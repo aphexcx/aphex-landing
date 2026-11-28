@@ -269,7 +269,7 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
     const nowAbs = performance.now() / 1000;
     let dt = nowAbs - clock.last;
     clock.last = nowAbs;
-    if (dt > 0.1) dt = 0.1;
+    if (dt > 0.5) dt = 0.5; // only a long stall is clamped, so the beat clock keeps real time at low fps
     if (dt <= 0) dt = 0.001;
     const now = nowAbs - startT;
     frames++;
