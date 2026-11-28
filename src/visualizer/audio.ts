@@ -57,6 +57,8 @@ export class AudioEngine {
   private queue = new Float32Array(QUEUE_BLOCKS * 3);
   private qHead = 0;
   private qLen = 0;
+  private produced = 0;      // hops measured so far (the audio sample clock)
+  private clockOffset = NaN; // render time minus audio time
   private hop = HOP / 48000;
   private sB = -100; private sM = -100; private sH = -100; // smoothed band levels (dB)
   private signal = false;
@@ -213,12 +215,15 @@ export class AudioEngine {
         const w = ((self.qHead + self.qLen) % QUEUE_BLOCKS) * 3;
         self.queue[w] = a / HOP; self.queue[w + 1] = b / HOP; self.queue[w + 2] = c / HOP;
         self.qLen++;
+        self.produced++;
       }
     };
     this.proc = proc;
     this.nodes = [src, lo, lo2, midA, midB, hi, merger, proc, mute];
     this.hop = HOP / ctx.sampleRate;
     this.qLen = 0;
+    this.produced = 0;
+    this.clockOffset = NaN;
   }
 
   private disconnect(): void {
@@ -272,9 +277,16 @@ export class AudioEngine {
       this.qLen -= n - maxBlocks;
       n = maxBlocks;
     }
+    // Time-stamp hops by the audio sample clock, not by when the frame
+    // happened to run: the newest hop ended "now" at the latest, so the
+    // smallest offset seen is the true one (it may drift up slowly).
+    const cand = time - this.produced * this.hop;
+    if (!(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
+    else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
+    const base = this.clockOffset + (this.produced - n + 1) * this.hop;
     for (let k = 0; k < n; k++) {
       const r = this.qHead * 3;
-      this.block(time - (n - 1 - k) * this.hop, time, this.queue[r], this.queue[r + 1], this.queue[r + 2]);
+      this.block(base + k * this.hop, time, this.queue[r], this.queue[r + 1], this.queue[r + 2]);
       this.qHead = (this.qHead + 1) % QUEUE_BLOCKS;
       this.qLen--;
     }
@@ -325,7 +337,7 @@ export class AudioEngine {
     if (f.onBeat && f.beatInBar === 0) f.onBar = true;
     if (f.onBeat && ((relInt % 16) + 16) % 16 === 0) f.onPhrase = true;
     f.bpm = this.bpm;
-    f.locked = this.confidence > 0.12 && time - this.lastMatchedOnset < 4;
+    f.locked = this.confidence > 0.1 && time - this.lastMatchedOnset < 4;
     f.confidence = this.confidence;
     f.beat = Math.exp(-f.beatPhase * 5.0);
     this.kickEnv *= Math.exp(-dt * 9);
@@ -460,39 +472,40 @@ export class AudioEngine {
     const ws = this.onsetStrengths;
     const n = ts.length;
     if (n < 6) { this.confidence *= 0.7; return; }
-    const h = this.hist;
-    h.fill(0);
-    let total = 0;
+    // Comb fit: for every candidate tempo, how many onset-to-onset gaps are
+    // a whole number of beats long? Each fit is scored against what random
+    // gaps would get by chance, so double tempo does not win by default.
+    const h = this.hist; // 0.5 BPM steps
+    const SIG = 0.012;
+    let best = 0, bestV = -1e9, totalW = 0;
     for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n && j < i + 12; j++) {
+      const lim = Math.min(n, i + 16);
+      for (let j = i + 1; j < lim; j++) {
         const d = ts[j] - ts[i];
-        if (d < 0.15 || d > 3) continue;
-        const age = now - ts[j];
-        const w0 = ws[i] * ws[j] * Math.exp(-age / 6) / (j - i);
-        // The gap may span half a beat, or 1, 2, 3 or 4 beats: vote for each
-        // reading that lands in range. Only the true tempo collects votes
-        // from all of them.
-        for (let m = 0; m < 5; m++) {
-          const bpm = 60 * SPANS[m] / d;
-          if (bpm < MIN_BPM || bpm >= MAX_BPM) continue;
-          const w = w0 * SPAN_W[m];
-          const k = (bpm - MIN_BPM) * 2;
-          const k0 = Math.floor(k);
-          // Spread over neighbouring bins (about 1.5 BPM either side)
-          for (let o = -3; o <= 3; o++) {
-            const idx = k0 + o;
-            if (idx < 0 || idx >= h.length) continue;
-            const dd = (idx - k) / 2;
-            const g = w * Math.exp(-dd * dd / 0.8);
-            h[idx] += g;
-            total += g;
-          }
-        }
+        if (d > 0.15 && d < 4) totalW += ws[i] * ws[j] * Math.exp(-(now - ts[j]) / 6);
       }
     }
-    if (total <= 0) return;
-    let best = 0, bestV = 0;
-    for (let i = 0; i < h.length; i++) if (h[i] > bestV) { bestV = h[i]; best = i; }
+    if (totalW <= 0) return;
+    for (let c = 0; c < h.length; c++) {
+      const P = 60 / (MIN_BPM + c * 0.5);
+      const chance = 2.5 * SIG / P;
+      let sc = 0;
+      for (let i = 0; i < n; i++) {
+        const lim = Math.min(n, i + 16);
+        for (let j = i + 1; j < lim; j++) {
+          const d = ts[j] - ts[i];
+          if (d < 0.15 || d > 4) continue;
+          const w = ws[i] * ws[j] * Math.exp(-(now - ts[j]) / 6);
+          const r = d / P;
+          const m = Math.round(r);
+          if (m < 1) { sc -= w * chance; continue; }
+          const err = (r - m) * P;
+          sc += w * (Math.exp(-err * err / (2 * SIG * SIG)) - chance);
+        }
+      }
+      h[c] = sc;
+      if (sc > bestV) { bestV = sc; best = c; }
+    }
     // Sub-bin refine (parabolic)
     let off = 0;
     if (best > 0 && best < h.length - 1) {
@@ -501,11 +514,11 @@ export class AudioEngine {
       if (den !== 0) off = 0.5 * (a - c) / den;
     }
     const est = MIN_BPM + (best + off) / 2;
-    const conf = bestV / total * 7; // ~0..1
+    const conf = Math.max(0, bestV / totalW); // share of gaps that fit the grid
     this.confidence += 0.3 * (Math.min(1, conf) - this.confidence);
 
     if (Math.abs(est - this.bpm) / this.bpm < 0.03) {
-      this.bpm += 0.25 * (est - this.bpm);
+      this.bpm += 0.12 * (est - this.bpm);
       this.candidateHits = 0;
     } else if (Math.abs(est - this.candidate) / this.candidate < 0.03) {
       this.candidateHits++;
