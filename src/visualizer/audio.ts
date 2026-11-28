@@ -30,6 +30,7 @@ export interface AudioFrame {
   breakdown: boolean;
   // Events, true for exactly one frame
   onBeat: boolean;
+  onKick: boolean;     // a kick/onset was heard this frame
   onBar: boolean;
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
@@ -75,6 +76,7 @@ export class AudioEngine {
   private onsetTimes: number[] = [];
   private onsetStrengths: number[] = [];
   private kickEnv = 0;
+  private frameDt = 0;
   private bfMean = 0;
   private bfVar = 0;
   private bfPrev = 0;
@@ -122,7 +124,7 @@ export class AudioEngine {
     time: 0, dt: 0, bpm: DEFAULT_BPM, beatPos: 0, beatPhase: 0, beatIndex: 0,
     beatInBar: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0,
     level: 0, intensity: 0.6, dropFlash: 0, micState: 'off', hasSignal: false,
-    locked: false, confidence: 0, breakdown: false, onBeat: false, onBar: false,
+    locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false,
     onPhrase: false, onDrop: false, onBreakdown: false,
   };
 
@@ -267,7 +269,8 @@ export class AudioEngine {
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
-    f.onBeat = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
+    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
+    this.frameDt = dt;
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
     let n = this.qLen;
@@ -450,6 +453,7 @@ export class AudioEngine {
   private onOnset(t: number, now: number, strength: number): void {
     this.lastOnset = t;
     this.kickEnv = 1;
+    this.frame.onKick = true;
     const w = Math.min(4, Math.max(0.5, strength));
     this.onsetTimes.push(t);
     this.onsetStrengths.push(w);
@@ -459,7 +463,8 @@ export class AudioEngine {
     }
     // Phase error of this onset relative to the beat clock
     // Where the beat clock stood when the onset happened (it is slightly in the past)
-    const at = this.beatPos - (now - t) * this.bpm / 60;
+    // beatPos has not been advanced for this frame yet, so project it to "now" first
+    const at = this.beatPos + (this.frameDt - (now - t)) * this.bpm / 60;
     const e = at - Math.round(at); // -0.5..0.5
     const ang = e * 2 * Math.PI;
     this.phaseC += Math.cos(ang) * w * 0.25;

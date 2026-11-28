@@ -318,7 +318,7 @@ export class Particles extends Base {
     const a = f.audio;
     this.uSize.value = 34 * (window.innerHeight / 1080) * Math.max(1, window.devicePixelRatio || 1);
     // Kicks blow the cloud apart a little; it springs back
-    if (a.kick > 0.95) this.explode = Math.max(this.explode, 0.35 * a.intensity);
+    if (a.onKick) this.explode = Math.max(this.explode, 0.35 * a.intensity);
     this.explode *= Math.exp(-f.dt * 4);
     this.uExplode.value = this.explode + a.beat * a.intensity * 0.12;
     // Morph to another shape every other phrase (and back to the logo)
