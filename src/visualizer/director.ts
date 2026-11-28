@@ -1,0 +1,166 @@
+// The "VJ": decides which scene plays, when to switch, and the colors.
+// Scenes come in two kinds. Peak scenes are the hype journeys that play
+// while the kick is in; break scenes are restful ones for breakdowns.
+// When a breakdown is detected the current scene melts into a break scene,
+// and the drop hard-cuts to a fresh peak scene. So a scene lasts from one
+// drop to the next breakdown. If nothing changes for a long time it moves
+// on by itself.
+
+import * as THREE from 'three';
+import { AudioFrame } from './audio';
+import { Colors, Frame, PALETTES, Scene } from './scene';
+
+/** With no drop at all, move on after this long. */
+const MAX_SCENE_SEC = 200;
+
+export interface Slot {
+  scene: Scene;
+  startTime: number;
+  startBeat: number;
+  frame: Frame;
+}
+
+function makeColors(): Colors {
+  return { a: new THREE.Color(), b: new THREE.Color(), c: new THREE.Color() };
+}
+
+export class Director {
+  cur: Slot;
+  prev: Slot | null = null;
+  /** Transition progress 0..1 (1 = done) and style. */
+  mix = 1;
+  mixType = 0;
+  private mixBeats = 2;
+  private want: 'peak' | 'break' = 'break';
+  private playing: 'peak' | 'break' = 'break';
+  private travel = 0; // scene-independent journey distance, in beats
+  private recent: number[] = [];
+  private broken = new Set<Scene>();
+  private pal = 0;
+  private colors = makeColors();
+  private target = makeColors();
+  private variant = 0;
+  locked: Scene | null = null;
+  auto = true;
+
+  constructor(public scenes: Scene[], time: number) {
+    this.pal = Math.floor(Math.random() * PALETTES.length);
+    this.setPalette(this.pal, true);
+    const calm = scenes.filter(function (s) { return s.kind !== 'peak'; });
+    const first = (calm.length ? calm : scenes)[Math.floor(Math.random() * (calm.length || scenes.length))];
+    this.cur = this.slot(first, time, 0);
+    this.recent.push(scenes.indexOf(first));
+  }
+
+  private slot(scene: Scene, time: number, beat: number): Slot {
+    try { scene.enter(); } catch (e) { this.broken.add(scene); console.error(e); }
+    return {
+      scene, startTime: time, startBeat: beat,
+      frame: { audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant },
+    };
+  }
+
+  private setPalette(i: number, instant: boolean): void {
+    this.pal = ((i % PALETTES.length) + PALETTES.length) % PALETTES.length;
+    const p = PALETTES[this.pal];
+    this.target.a.set(p.a); this.target.b.set(p.b); this.target.c.set(p.c);
+    if (instant) { this.colors.a.copy(this.target.a); this.colors.b.copy(this.target.b); this.colors.c.copy(this.target.c); }
+  }
+
+  nextPalette(): void {
+    // Mono comes back often: it is the brand's own look
+    if (this.pal !== 0 && Math.random() < 0.3) this.setPalette(0, false);
+    else this.setPalette(this.pal + 1 + Math.floor(Math.random() * (PALETTES.length - 1)), false);
+  }
+
+  private pick(kind: 'peak' | 'break'): Scene {
+    const ok = this.scenes.filter((s) => !this.broken.has(s) && s !== this.cur.scene && (s.kind === kind || s.kind === 'both'));
+    // Don't repeat a scene until most of the others of its kind have had a turn
+    const avoid = this.recent.slice(-Math.max(1, ok.length - 2));
+    let pool = ok.filter((s) => avoid.indexOf(this.scenes.indexOf(s)) < 0);
+    if (!pool.length) pool = ok.length ? ok : this.scenes;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  /** Manual control (keyboard). */
+  jump(dir: number | Scene, a: AudioFrame): void {
+    const s = typeof dir === 'number'
+      ? this.scenes[(this.scenes.indexOf(this.cur.scene) + dir + this.scenes.length) % this.scenes.length]
+      : dir;
+    this.switchTo(s, a, 1, 0);
+  }
+
+  private switchTo(scene: Scene, a: AudioFrame, beats: number, type: number): void {
+    if (scene === this.cur.scene) return;
+    this.prev = this.cur;
+    this.cur = this.slot(scene, a.time, a.beatPos);
+    this.mix = beats <= 0 ? 1 : 0;
+    this.mixBeats = Math.max(0.01, beats);
+    this.mixType = type;
+    if (beats <= 0) this.prev = null;
+    this.recent.push(this.scenes.indexOf(scene));
+    while (this.recent.length > this.scenes.length) this.recent.shift();
+    this.playing = this.want;
+    this.nextPalette();
+  }
+
+  markBroken(s: Scene, a: AudioFrame): void {
+    this.broken.add(s);
+    if (this.locked === s) this.locked = null;
+    if (this.cur.scene === s) this.switchTo(this.pick(this.want), a, 0, 0);
+    if (this.prev && this.prev.scene === s) { this.prev = null; this.mix = 1; }
+  }
+
+  update(a: AudioFrame): void {
+    const dwellSec = a.time - this.cur.startTime;
+    // Journey distance: full speed with the kick, a slow drift in breakdowns
+    this.travel += a.dt * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * a.intensity);
+    if (this.travel > 4096) this.travel -= 4096; // keep shader floats precise over long sets
+    if (a.onPhrase) this.variant++;
+    this.want = a.breakdown ? 'break' : 'peak';
+    if (this.locked) {
+      if (this.cur.scene !== this.locked) this.switchTo(this.locked, a, 1, 0);
+    } else if (this.auto) {
+      if (this.want !== this.playing) {
+        if (this.want === 'break') {
+          // Breakdown: let the hype scene melt away over two bars
+          this.switchTo(this.pick('break'), a, 8, 0);
+        } else {
+          // The kick is back. A real drop gets a hard cut behind the flash;
+          // a short pause just glides back over a beat.
+          this.switchTo(this.pick('peak'), a, a.onDrop ? 0 : 1, a.onDrop ? 0 : 2);
+        }
+      } else if (a.onDrop) {
+        this.nextPalette();
+      } else if (a.onPhrase && dwellSec > MAX_SCENE_SEC) {
+        // Nothing has changed for a long time (long mix, ambient, no mic)
+        this.switchTo(this.pick(this.want), a, 4, 1 + Math.floor(Math.random() * 3));
+      }
+    }
+
+    if (this.mix < 1) {
+      this.mix = Math.min(1, this.mix + a.dt * (a.bpm / 60) / this.mixBeats);
+      if (this.mix >= 1) this.prev = null;
+    }
+    // Palette glide (~1 beat)
+    const k = 1 - Math.exp(-a.dt * 3);
+    this.colors.a.lerp(this.target.a, k);
+    this.colors.b.lerp(this.target.b, k);
+    this.colors.c.lerp(this.target.c, k);
+
+    this.fill(this.cur, a);
+    if (this.prev) this.fill(this.prev, a);
+  }
+
+  private fill(s: Slot, a: AudioFrame): void {
+    const f = s.frame;
+    f.audio = a;
+    f.t = a.time - s.startTime;
+    f.beats = a.beatPos - s.startBeat;
+    f.travel = this.travel;
+    f.dt = a.dt;
+    f.variant = this.variant;
+  }
+
+  paletteName(): string { return PALETTES[this.pal].name; }
+}

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Aphex Live</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23000'/><path d='M16 4 L4 28 L10 28 L16 16 L22 28 L28 28 Z' fill='%23fff'/></svg>">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    body.nocursor, body.nocursor * { cursor: none; }
+    #viz { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    #intro {
+      position: fixed; inset: 0; z-index: 2;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.2vh;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0.35), rgba(0,0,0,0.8));
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      color: rgba(255,255,255,0.85); text-align: center;
+      transition: opacity 1.2s ease; pointer-events: none;
+    }
+    #intro.gone { opacity: 0; }
+    #intro .title { font-size: clamp(14px, 2.4vh, 26px); letter-spacing: 0.5em; text-transform: uppercase; }
+    #intro .sub { font-size: clamp(12px, 1.8vh, 18px); letter-spacing: 0.15em; color: rgba(255,255,255,0.5); }
+    #intro .keys { font-size: clamp(10px, 1.4vh, 14px); letter-spacing: 0.1em; color: rgba(255,255,255,0.35); }
+
+    #mic-note {
+      position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); z-index: 3;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      font-size: clamp(11px, 1.5vh, 15px); letter-spacing: 0.12em; color: rgba(255,255,255,0.45);
+      pointer-events: none; white-space: nowrap;
+    }
+    #hud {
+      display: none; position: fixed; top: 12px; left: 12px; z-index: 3;
+      font: 12px/1.5 ui-monospace, Menlo, monospace; color: #9f9; white-space: pre;
+      background: rgba(0,0,0,0.6); padding: 8px 10px; border-radius: 4px; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viz"></canvas>
+  <div id="intro">
+    <div class="title">Aphex Live</div>
+    <div class="sub">click anywhere to go fullscreen and start listening</div>
+    <div class="keys">F fullscreen · H stats · ← → change scene · 1–9 lock scene · L back to auto</div>
+  </div>
+  <div id="mic-note"></div>
+  <div id="hud"></div>
+  <script src="/dist/visualizer.js"></script>
+</body>
+</html>
