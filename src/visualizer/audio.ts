@@ -60,6 +60,7 @@ export class AudioEngine {
   private qLen = 0;
   private produced = 0;      // hops measured so far (the audio sample clock)
   private clockOffset = NaN; // render time minus audio time
+  private lastHopAt = -1e9;
   private hop = HOP / 48000;
   private sB = -100; private sM = -100; private sH = -100; // smoothed band levels (dB)
   private signal = false;
@@ -283,9 +284,14 @@ export class AudioEngine {
     // Time-stamp hops by the audio sample clock, not by when the frame
     // happened to run: the newest hop ended "now" at the latest, so the
     // smallest offset seen is the true one (it may drift up slowly).
-    const cand = time - this.produced * this.hop;
-    if (!(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
-    else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
+    // Only measured while hops are arriving; a gap (context suspended,
+    // not started yet) throws the old offset away.
+    if (n > 0) {
+      const cand = time - this.produced * this.hop;
+      if (time - this.lastHopAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
+      else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
+      this.lastHopAt = time;
+    }
     const base = this.clockOffset + (this.produced - n + 1) * this.hop;
     for (let k = 0; k < n; k++) {
       const r = this.qHead * 3;
