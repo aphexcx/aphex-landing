@@ -149,7 +149,7 @@ void main() {
   bool hit = false;
   for (int i = 0; i < 80; i++) {
     float d = map(ro + rd * t, id);
-    glow += exp(-max(d, 0.0) * 14.0) * 0.003;
+    glow += exp(-max(d, 0.0) * 18.0) * 0.0012;
     if (d < 0.0015 + 0.001 * t) { hit = true; break; }
     t += d * 0.85;
     if (t > 44.0) break;

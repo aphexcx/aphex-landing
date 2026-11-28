@@ -51,7 +51,7 @@ export class Hero extends Base {
   constructor() {
     super();
     this.mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, metalness: 1, roughness: 0.16, envMapIntensity: 0.55,
+      color: 0xffffff, metalness: 1, roughness: 0.2, envMapIntensity: 0.4,
     });
     this.logo = new THREE.Mesh(logoGeometry({ depth: 0.7, bevel: 0.05 }), this.mat);
     this.scene.add(this.logo);
@@ -436,7 +436,7 @@ export class Letters extends Base {
     const geos = letterGeometries({ depth: 0.8, bevel: 0.04 });
     geos.forEach((g) => {
       const m = new THREE.MeshStandardMaterial({
-        color: 0xffffff, metalness: 0.9, roughness: 0.25, emissive: 0x000000, envMapIntensity: 0.5,
+        color: 0xffffff, metalness: 0.9, roughness: 0.25, emissive: 0x000000, envMapIntensity: 0.35,
       });
       const mesh = new THREE.Mesh(g, m);
       this.letters.push(mesh);

@@ -43,7 +43,7 @@ export class Machine extends Base {
   constructor() {
     super();
     const count = this.rings * this.per;
-    this.housingMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, metalness: 0.95, roughness: 0.32, envMapIntensity: 0.9 });
+    this.housingMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, metalness: 0.95, roughness: 0.32, envMapIntensity: 0.35 });
     this.housing = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.housingMat, count);
     this.panels = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), count);
     [this.housing, this.panels].forEach((m) => {
@@ -52,7 +52,7 @@ export class Machine extends Base {
       for (let i = 0; i < count; i++) m.setColorAt(i, this.col.setRGB(1, 1, 1));
       this.scene.add(m);
     });
-    this.logoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.2, envMapIntensity: 0.8 });
+    this.logoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.28, envMapIntensity: 0.28 });
     this.logo = new THREE.Mesh(logoGeometry({ depth: 0.6, bevel: 0.05 }), this.logoMat);
     this.scene.add(this.logo);
     this.scene.fog = new THREE.FogExp2(0x000000, 0.04);
@@ -119,13 +119,13 @@ export class Machine extends Base {
     this.logo.position.set(0, 0, -10.5 + pulse * 0.9);
     this.logo.rotation.set(Math.sin(t * 0.4) * 0.12, Math.sin(t * 0.3) * 0.3, this.camera.rotation.z + Math.sin(t * 0.25) * 0.08);
     this.logo.scale.setScalar(0.85);
-    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.35 + 0.5 * pulse + a.dropFlash);
-    this.light.position.set(0, 0, -3);
+    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.3 + 0.3 * pulse + 0.6 * a.dropFlash);
+    this.light.position.set(0, 0, -13); // behind the logo: lights the shaft, no glare on the logo face
     this.light.color.copy(f.colors.b);
     this.light.intensity = 14 + 30 * pulse;
-    this.key.position.set(Math.sin(t) * 3, Math.cos(t * 0.8) * 3, -6);
+    this.key.position.set(Math.sin(t) * 4, Math.cos(t * 0.8) * 4, -15);
     this.key.color.copy(f.colors.a);
-    this.key.intensity = 14 + 22 * pulse;
+    this.key.intensity = 8 + 10 * pulse;
   }
 }
 
@@ -173,7 +173,7 @@ export class Chamber extends Base {
     const frameGeo = new THREE.TorusGeometry(5.6, 0.09, 4, 8);
     const bulkGeo = new THREE.TorusGeometry(7.3, 1.25, 4, 8);
     this.frames = new THREE.InstancedMesh(frameGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), this.rings * 2);
-    this.bulkMat = new THREE.MeshStandardMaterial({ color: 0x2a221c, metalness: 0.9, roughness: 0.38, envMapIntensity: 0.8 });
+    this.bulkMat = new THREE.MeshStandardMaterial({ color: 0x15120f, metalness: 0.9, roughness: 0.45, envMapIntensity: 0.12 });
     this.bulk = new THREE.InstancedMesh(bulkGeo, this.bulkMat, this.rings);
     this.lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.22, 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff }), this.rings * 8);
     [this.frames, this.bulk, this.lamps].forEach((m) => {
@@ -182,7 +182,7 @@ export class Chamber extends Base {
       for (let i = 0; i < m.count; i++) m.setColorAt(i, this.col.setRGB(1, 1, 1));
       this.scene.add(m);
     });
-    this.logoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.22, envMapIntensity: 1.0 });
+    this.logoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.3, envMapIntensity: 0.3 });
     this.logo = new THREE.Mesh(logoGeometry({ depth: 0.9, bevel: 0.06 }), this.logoMat);
     this.scene.add(this.logo);
 
@@ -204,8 +204,8 @@ export class Chamber extends Base {
     sparks.frustumCulled = false;
     this.scene.add(sparks);
 
-    this.scene.fog = new THREE.FogExp2(0x000000, 0.05);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+    this.scene.fog = new THREE.FogExp2(0x000000, 0.06);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.04));
     this.scene.add(this.light);
     this.scene.add(this.fill);
   }
@@ -240,7 +240,7 @@ export class Chamber extends Base {
         this.dummy.updateMatrix();
         this.frames.setMatrixAt(r * 2 + j, this.dummy.matrix);
         const on = j === 0 ? 1 : (mod(ringId, 4) < 2 ? 1 : 0.25);
-        this.col.copy(j ? f.colors.b : f.colors.a).multiplyScalar(on * (0.6 + wave * 1.6));
+        this.col.copy(j ? f.colors.b : f.colors.a).multiplyScalar(on * (0.45 + wave * 1.0));
         this.frames.setColorAt(r * 2 + j, this.col);
       }
       // Lamps set into each bulkhead face
@@ -272,12 +272,12 @@ export class Chamber extends Base {
     this.logo.rotation.set(Math.sin(t * 0.33) * 0.2 - 0.08, Math.sin(t * 0.27) * 0.4, this.camera.rotation.z + Math.sin(t * 0.21) * 0.08);
     this.logo.scale.setScalar(0.95);
     this.logoMat.color.copy(f.colors.a).lerp(this.col.setRGB(1, 1, 1), 0.5);
-    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.3 + 0.45 * pulse + a.dropFlash);
-    this.light.position.set(Math.sin(t * 0.9) * 4, Math.cos(t * 0.7) * 3, -5);
+    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.3 + 0.3 * pulse + 0.6 * a.dropFlash);
+    this.light.position.set(Math.sin(t * 0.9) * 4, Math.cos(t * 0.7) * 3, -12); // behind the logo
     this.light.color.copy(f.colors.a);
-    this.light.intensity = 16 + 26 * pulse;
-    this.fill.position.set(0, 0, -1);
+    this.light.intensity = 8 + 10 * pulse;
+    this.fill.position.set(0, 0, -16);
     this.fill.color.copy(f.colors.b);
-    this.fill.intensity = 10 + 18 * pulse;
+    this.fill.intensity = 3 + 5 * pulse;
   }
 }
