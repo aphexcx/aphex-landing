@@ -101,7 +101,7 @@ export class Machine extends Base {
         const lit = h2 > 0.35 ? 1 : 0.08;
         const flick = hash(ringId + k * 17 + a.beatIndex * 3.3) > 0.8 ? 1 : 0;
         this.col.copy(h > 0.5 ? f.colors.b : f.colors.c).lerp(f.colors.a, h2 * 0.35)
-          .multiplyScalar(lit * (0.9 + wave * 5 + flick * pulse * 3));
+          .multiplyScalar(lit * (0.55 + wave * 2.2 + flick * pulse * 1.2));
         this.panels.setColorAt(idx, this.col);
         idx++;
       }
@@ -118,14 +118,14 @@ export class Machine extends Base {
     // The logo hovers ahead in the middle of the shaft, level with the horizon
     this.logo.position.set(0, 0, -10.5 + pulse * 0.9);
     this.logo.rotation.set(Math.sin(t * 0.4) * 0.12, Math.sin(t * 0.3) * 0.3, this.camera.rotation.z + Math.sin(t * 0.25) * 0.08);
-    this.logo.scale.setScalar(0.62);
-    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.25 + 0.9 * pulse + a.dropFlash);
+    this.logo.scale.setScalar(0.85);
+    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.35 + 0.5 * pulse + a.dropFlash);
     this.light.position.set(0, 0, -3);
     this.light.color.copy(f.colors.b);
-    this.light.intensity = 30 + 100 * pulse;
+    this.light.intensity = 14 + 30 * pulse;
     this.key.position.set(Math.sin(t) * 3, Math.cos(t * 0.8) * 3, -6);
     this.key.color.copy(f.colors.a);
-    this.key.intensity = 50 + 90 * pulse;
+    this.key.intensity = 14 + 22 * pulse;
   }
 }
 
@@ -170,7 +170,7 @@ export class Chamber extends Base {
   constructor() {
     super();
     // A torus with 8 segments around = an octagonal frame with a square section
-    const frameGeo = new THREE.TorusGeometry(5.6, 0.14, 4, 8);
+    const frameGeo = new THREE.TorusGeometry(5.6, 0.09, 4, 8);
     const bulkGeo = new THREE.TorusGeometry(7.3, 1.25, 4, 8);
     this.frames = new THREE.InstancedMesh(frameGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), this.rings * 2);
     this.bulkMat = new THREE.MeshStandardMaterial({ color: 0x2a221c, metalness: 0.9, roughness: 0.38, envMapIntensity: 0.8 });
@@ -204,7 +204,7 @@ export class Chamber extends Base {
     sparks.frustumCulled = false;
     this.scene.add(sparks);
 
-    this.scene.fog = new THREE.FogExp2(0x000000, 0.032);
+    this.scene.fog = new THREE.FogExp2(0x000000, 0.05);
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.25));
     this.scene.add(this.light);
     this.scene.add(this.fill);
@@ -240,7 +240,7 @@ export class Chamber extends Base {
         this.dummy.updateMatrix();
         this.frames.setMatrixAt(r * 2 + j, this.dummy.matrix);
         const on = j === 0 ? 1 : (mod(ringId, 4) < 2 ? 1 : 0.25);
-        this.col.copy(j ? f.colors.b : f.colors.a).multiplyScalar(on * (1.1 + wave * 5));
+        this.col.copy(j ? f.colors.b : f.colors.a).multiplyScalar(on * (0.6 + wave * 1.6));
         this.frames.setColorAt(r * 2 + j, this.col);
       }
       // Lamps set into each bulkhead face
@@ -252,7 +252,7 @@ export class Chamber extends Base {
         this.dummy.updateMatrix();
         this.lamps.setMatrixAt(r * 8 + k, this.dummy.matrix);
         const on = mod(k + ringId + a.beatIndex, 4) === 0 ? 1 : 0.15;
-        this.col.copy(f.colors.c).multiplyScalar(0.6 + on * (1.5 + 3 * pulse));
+        this.col.copy(f.colors.c).multiplyScalar(0.3 + on * (0.7 + 1.2 * pulse));
         this.lamps.setColorAt(r * 8 + k, this.col);
       }
     }
@@ -269,15 +269,15 @@ export class Chamber extends Base {
     this.camera.updateProjectionMatrix();
     // Big, tilted logo filling the portal, swaying like a hanging sign
     this.logo.position.set(0, 0, -9 + pulse * 0.8);
-    this.logo.rotation.set(Math.sin(t * 0.33) * 0.22 - 0.1, Math.sin(t * 0.27) * 0.45, this.camera.rotation.z * 0.6 + 0.08);
-    this.logo.scale.setScalar(0.8);
+    this.logo.rotation.set(Math.sin(t * 0.33) * 0.2 - 0.08, Math.sin(t * 0.27) * 0.4, this.camera.rotation.z + Math.sin(t * 0.21) * 0.08);
+    this.logo.scale.setScalar(0.95);
     this.logoMat.color.copy(f.colors.a).lerp(this.col.setRGB(1, 1, 1), 0.5);
-    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.18 + 0.7 * pulse + a.dropFlash);
+    this.logoMat.emissive.copy(f.colors.a).multiplyScalar(0.3 + 0.45 * pulse + a.dropFlash);
     this.light.position.set(Math.sin(t * 0.9) * 4, Math.cos(t * 0.7) * 3, -5);
     this.light.color.copy(f.colors.a);
-    this.light.intensity = 60 + 120 * pulse;
+    this.light.intensity = 16 + 26 * pulse;
     this.fill.position.set(0, 0, -1);
     this.fill.color.copy(f.colors.b);
-    this.fill.intensity = 25 + 60 * pulse;
+    this.fill.intensity = 10 + 18 * pulse;
   }
 }

@@ -86,7 +86,7 @@ void main() {
   float sky = smoothstep(0.55, 0.0, y) * step(0.0, y);
   col += uColC * sky * 0.25;
   vec2 hl = logo((p - vec2(0.0, 0.16)) * 1.35);
-  col += mix(uColA, uColB, smoothstep(0.0, 0.3, y)) * hl.x * (0.9 + uBeat * 0.8) + uColB * hl.y * (0.4 + uBeat);
+  col += mix(uColA, uColB, smoothstep(0.0, 0.3, y)) * hl.x * (0.7 + uBeat * 0.4) + uColB * hl.y * (0.25 + uBeat * 0.4);
   // Floor (and mirrored ceiling on some phrases)
   float ceil = mod(uVar, 2.0);
   if (y < 0.0 || ceil > 0.5) {
@@ -170,7 +170,7 @@ void main() {
     col += base * (blink * 0.8 + wave * 0.9) * uBeat;
   }
   col *= exp(-t * 0.07);
-  col += mix(uColB, uColC, 0.5 + 0.5 * sin(uTime * 0.3)) * glow * (0.5 + 1.2 * uBeat);
+  col += mix(uColB, uColC, 0.5 + 0.5 * sin(uTime * 0.3)) * glow * (0.25 + 0.5 * uBeat);
   col += uColA * uDrop * 0.5;
   gl_FragColor = vec4(col, 1.0);
 }`);

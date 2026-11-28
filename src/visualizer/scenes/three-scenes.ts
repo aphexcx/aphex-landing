@@ -391,7 +391,7 @@ export class WireEcho extends Base {
     const cols = [f.colors.a, f.colors.b, f.colors.c];
     const N = this.copies.length;
     for (let i = 0; i < N; i++) {
-      const pose = this.hist[Math.min(this.hist.length - 1, i * 8)];
+      const pose = this.hist[Math.min(this.hist.length - 1, i * 3)];
       const c = this.copies[i];
       c.rotation.set(pose.rx, pose.ry, pose.rz);
       c.scale.setScalar(pose.s);
@@ -498,16 +498,16 @@ export class Letters extends Base {
       const flip = fk * Math.PI * 2;
       m.rotation.set(this.flipAxis === 0 ? flip : 0, this.flipAxis === 1 ? flip : 0, 0);
       const mat = this.mats[i];
-      mat.emissive.copy(cols[i % 3]).multiplyScalar(this.pops[i] * 1.6 * a.intensity + a.dropFlash);
+      mat.emissive.copy(cols[i % 3]).multiplyScalar(0.12 + this.pops[i] * 0.7 * a.intensity + a.dropFlash * 0.6);
       mat.color.copy(cols[(i + 1) % 3]).lerp(cols[0], 0.6);
     }
     const gm = this.grid.material as THREE.LineBasicMaterial;
     gm.color.copy(f.colors.b);
-    gm.opacity = 0.15 + 0.35 * a.beat * a.intensity;
+    gm.opacity = 0.3 + 0.4 * a.beat * a.intensity;
     this.grid.position.z = (f.travel * 0.5) % 2;
     this.light.color.copy(f.colors.a);
     this.light.position.set(Math.sin(t * 0.6) * 5, 3, 4);
-    this.light.intensity = 40 + 80 * a.beat * a.intensity;
+    this.light.intensity = 14 + 24 * a.beat * a.intensity;
     const v = f.variant % 3;
     const yaw = Math.sin(t * 0.15) * 0.35 + (v === 1 ? 0.4 : 0);
     const dist = this.layoutTo === 1 ? 13 : 11;

@@ -39,6 +39,10 @@ export interface AudioFrame {
 const MIN_BPM = 85;
 const MAX_BPM = 170;
 const DEFAULT_BPM = 124;
+const HOP = 512;            // samples per analysis hop (~10.7ms at 48kHz)
+const QUEUE_BLOCKS = 512;   // ~5s of hops
+const SPANS = [1, 2, 0.5, 4, 3];
+const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
 
 function ema(dt: number, tau: number): number {
   return 1 - Math.exp(-dt / tau);
@@ -46,11 +50,16 @@ function ema(dt: number, tau: number): number {
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
   private stream: MediaStream | null = null;
-  private spec: Float32Array | null = null;
-  private prevSpec: Float32Array | null = null;
-  private binHz = 23.4;
+  private nodes: AudioNode[] = [];
+  private proc: ScriptProcessorNode | null = null;
+  // Band energies arrive here from the audio callback, one triple per hop
+  private queue = new Float32Array(QUEUE_BLOCKS * 3);
+  private qHead = 0;
+  private qLen = 0;
+  private hop = HOP / 48000;
+  private sB = -100; private sM = -100; private sH = -100; // smoothed band levels (dB)
+  private signal = false;
   private requesting = false;
   private lastStartAttempt = -1e9;
   private silentSince = 0;
@@ -154,6 +163,7 @@ export class AudioEngine {
     this.connect(ctx, ctx.createMediaStreamSource(stream));
     this.stream = stream;
     this.silentSince = 0;
+    this.signal = false;
     this.state = 'live';
     const self = this;
     stream.getAudioTracks().forEach(function (t) {
@@ -165,26 +175,65 @@ export class AudioEngine {
     if (ctx.state === 'suspended') ctx.resume().catch(function () { /* gesture needed */ });
   }
 
+  /**
+   * Split the input into bass / mid / high with filters and measure each
+   * band's energy every ~10ms in an audio callback. The callback sees every
+   * sample even when rendering is slow, so no kick is ever missed and onset
+   * times do not depend on the frame rate.
+   */
   private connect(ctx: AudioContext, src: AudioNode): void {
-    const an = ctx.createAnalyser();
-    an.fftSize = 2048;
-    an.smoothingTimeConstant = 0;
-    an.minDecibels = -100;
-    an.maxDecibels = 0;
-    src.connect(an);
-    this.analyser = an;
-    this.spec = new Float32Array(an.frequencyBinCount);
-    this.prevSpec = new Float32Array(an.frequencyBinCount);
-    this.binHz = ctx.sampleRate / an.fftSize;
+    this.disconnect();
+    const mk = function (type: BiquadFilterType, hz: number): BiquadFilterNode {
+      const f = ctx.createBiquadFilter();
+      f.type = type; f.frequency.value = hz; f.Q.value = 0.707;
+      return f;
+    };
+    const lo = mk('lowpass', 150), lo2 = mk('lowpass', 150);
+    const midA = mk('highpass', 200), midB = mk('lowpass', 2000);
+    const hi = mk('highpass', 2500);
+    const merger = ctx.createChannelMerger(3);
+    src.connect(lo); lo.connect(lo2); lo2.connect(merger, 0, 0);
+    src.connect(midA); midA.connect(midB); midB.connect(merger, 0, 1);
+    src.connect(hi); hi.connect(merger, 0, 2);
+    const proc = ctx.createScriptProcessor(HOP * 2, 3, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0; // the processor must reach the destination to run; it stays silent
+    merger.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    const self = this;
+    proc.onaudioprocess = function (e: AudioProcessingEvent): void {
+      const ib = e.inputBuffer;
+      const n = ib.length;
+      const c0 = ib.getChannelData(0);
+      const c1 = ib.numberOfChannels > 1 ? ib.getChannelData(1) : c0;
+      const c2 = ib.numberOfChannels > 2 ? ib.getChannelData(2) : c0;
+      for (let o = 0; o + HOP <= n; o += HOP) {
+        let a = 0, b = 0, c = 0;
+        for (let i = o; i < o + HOP; i++) { a += c0[i] * c0[i]; b += c1[i] * c1[i]; c += c2[i] * c2[i]; }
+        if (self.qLen === QUEUE_BLOCKS) { self.qHead = (self.qHead + 1) % QUEUE_BLOCKS; self.qLen--; }
+        const w = ((self.qHead + self.qLen) % QUEUE_BLOCKS) * 3;
+        self.queue[w] = a / HOP; self.queue[w + 1] = b / HOP; self.queue[w + 2] = c / HOP;
+        self.qLen++;
+      }
+    };
+    this.proc = proc;
+    this.nodes = [src, lo, lo2, midA, midB, hi, merger, proc, mute];
+    this.hop = HOP / ctx.sampleRate;
+    this.qLen = 0;
+  }
+
+  private disconnect(): void {
+    if (this.proc) this.proc.onaudioprocess = null;
+    this.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* already gone */ } });
+    this.nodes = [];
+    this.proc = null;
   }
 
   private detach(): void {
+    this.disconnect();
     if (this.stream) {
       this.stream.getTracks().forEach(function (t) { t.stop(); });
     }
     this.stream = null;
-    this.analyser = null;
-    this.spec = null;
   }
 
   /** Call on any user gesture: resumes a suspended context, retries the mic. */
@@ -215,70 +264,27 @@ export class AudioEngine {
     f.dt = dt;
     f.onBeat = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
 
-    let bass = 0, mid = 0, high = 0, level = 0, odf = 0, bf = 0;
-    let signal = false;
-
-    if (this.analyser && this.spec && this.prevSpec) {
-      const spec = this.spec;
-      const prev = this.prevSpec;
-      this.analyser.getFloatFrequencyData(spec as Float32Array<ArrayBuffer>);
-      const hz = this.binHz;
-      const b0 = Math.max(1, Math.round(30 / hz));
-      const b1 = Math.max(b0 + 1, Math.round(150 / hz));
-      const m1 = Math.round(2000 / hz);
-      const h1 = Math.min(spec.length - 1, Math.round(11000 / hz));
-      let bassFlux = 0, fullFlux = 0, maxDb = -200;
-      for (let i = 1; i <= h1; i++) {
-        let db = spec[i];
-        if (!(db > -100)) db = -100; // also catches -Infinity / NaN
-        if (db > maxDb) maxDb = db;
-        const p = Math.pow(10, db / 10);
-        const d = db - prev[i];
-        prev[i] = db;
-        if (i >= b0 && i <= b1) { bass += p; if (d > 0) bassFlux += d; }
-        else if (i <= m1) mid += p;
-        else high += p;
-        if (d > 0) fullFlux += d;
-        level += p;
-      }
-      bass /= (b1 - b0 + 1);
-      mid /= Math.max(1, m1 - b1);
-      high /= Math.max(1, h1 - m1);
-      level /= h1;
-      bassFlux /= (b1 - b0 + 1);
-      fullFlux /= h1;
-      odf = bassFlux + 0.6 * fullFlux;
-      bf = bassFlux;
-      signal = maxDb > -85;
-      if (!signal) { if (this.silentSince === 0) this.silentSince = time; }
-      else this.silentSince = 0;
+    // ---- Drain the audio callback's queue: onsets, kicks, levels ----
+    let n = this.qLen;
+    const maxBlocks = Math.ceil(1 / this.hop);
+    if (n > maxBlocks) { // long stall (tab was hidden): only the last second matters
+      this.qHead = (this.qHead + n - maxBlocks) % QUEUE_BLOCKS;
+      this.qLen -= n - maxBlocks;
+      n = maxBlocks;
     }
+    for (let k = 0; k < n; k++) {
+      const r = this.qHead * 3;
+      this.block(time - (n - 1 - k) * this.hop, time, this.queue[r], this.queue[r + 1], this.queue[r + 2]);
+      this.qHead = (this.qHead + 1) % QUEUE_BLOCKS;
+      this.qLen--;
+    }
+    if (!this.proc) this.signal = false;
+    const signal = this.signal;
+    if (!signal) { if (this.silentSince === 0) this.silentSince = time; }
+    else this.silentSince = 0;
+    while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) this.kickTimes.shift();
     f.micState = this.state;
     f.hasSignal = signal;
-
-    // ---- Onset detection: adaptive threshold on the onset function ----
-    const aOdf = ema(dt, 1.2);
-    this.odfMean += aOdf * (odf - this.odfMean);
-    const dv = odf - this.odfMean;
-    this.odfVar += aOdf * (dv * dv - this.odfVar);
-    const thresh = this.odfMean + 1.4 * Math.sqrt(this.odfVar) + 0.4;
-    // Peak picking on the previous sample (one frame of latency)
-    const p = this.odfPrev;
-    // A kick is an onset that is also a clear jump in the bass band
-    this.bfMean += aOdf * (bf - this.bfMean);
-    const db = bf - this.bfMean;
-    this.bfVar += aOdf * (db * db - this.bfVar);
-    if (signal && p > thresh && p >= odf && p > this.odfPrev2 && time - this.lastOnset > 0.2) {
-      this.onOnset(time - dt, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
-      if (Math.max(this.bfPrev, bf) > this.bfMean + 1.0 * Math.sqrt(this.bfVar) + 1.0) {
-        this.lastKick = time;
-        this.kickTimes.push(time);
-      }
-    }
-    while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) this.kickTimes.shift();
-    this.bfPrev = bf;
-    this.odfPrev2 = this.odfPrev;
-    this.odfPrev = odf;
 
     // ---- Tempo estimate (twice a second) ----
     if (time - this.lastTempoEst > 0.5) {
@@ -326,11 +332,6 @@ export class AudioEngine {
     f.kick = this.kickEnv;
 
     // ---- Levels, normalized against a slowly adapting room reference ----
-    this.bassFast += ema(dt, 0.25) * (bass - this.bassFast);
-    this.bassMid += ema(dt, 1.5) * (bass - this.bassMid);
-    this.midMid += ema(dt, 0.3) * (mid - this.midMid);
-    this.highMid += ema(dt, 0.2) * (high - this.highMid);
-    this.levelMid += ema(dt, 0.5) * (level - this.levelMid);
     this.bassRef = adaptRef(this.bassRef, this.bassMid, dt);
     this.midRef = adaptRef(this.midRef, this.midMid, dt);
     this.highRef = adaptRef(this.highRef, this.highMid, dt);
@@ -375,7 +376,7 @@ export class AudioEngine {
         f.beatPhase = 0; f.beat = 1; f.beatIndex = 0; f.beatInBar = 0; f.barPhase = 0;
       }
     }
-    f.breakdown = this.inBreakdown && this.state === 'live';
+    f.breakdown = this.inBreakdown && (this.state === 'live' || this.state === 'pending');
     this.dropEnv *= Math.exp(-dt / 0.7);
     f.dropFlash = this.dropEnv;
 
@@ -390,7 +391,51 @@ export class AudioEngine {
     return f;
   }
 
-  private onOnset(t: number, strength: number): void {
+  /** One ~10ms hop of band energies (mean square per band). */
+  private block(t: number, now: number, eB: number, eM: number, eH: number): void {
+    const dt = this.hop;
+    const dB = 10 * Math.log10(eB + 1e-10);
+    const dM = 10 * Math.log10(eM + 1e-10);
+    const dH = 10 * Math.log10(eH + 1e-10);
+    this.signal = Math.max(dB, dM, dH) > -72;
+    // Flux = how far each band jumped above its own recent level
+    const fB = Math.max(0, dB - this.sB);
+    const fM = Math.max(0, dM - this.sM);
+    const fH = Math.max(0, dH - this.sH);
+    const k = ema(dt, 0.03);
+    this.sB += k * (dB - this.sB); this.sM += k * (dM - this.sM); this.sH += k * (dH - this.sH);
+    const odf = fB + 0.35 * (fM + fH);
+
+    const aOdf = ema(dt, 1.2);
+    this.odfMean += aOdf * (odf - this.odfMean);
+    const dv = odf - this.odfMean;
+    this.odfVar += aOdf * (dv * dv - this.odfVar);
+    this.bfMean += aOdf * (fB - this.bfMean);
+    const db = fB - this.bfMean;
+    this.bfVar += aOdf * (db * db - this.bfVar);
+    const thresh = this.odfMean + 1.5 * Math.sqrt(this.odfVar) + 2.0;
+    // Peak picking on the previous hop
+    const p = this.odfPrev;
+    if (this.signal && p > thresh && p >= odf && p > this.odfPrev2 && t - this.lastOnset > 0.1) {
+      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
+      // A kick is an onset that is also a clear jump in the bass band
+      if (Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0) {
+        this.lastKick = t;
+        this.kickTimes.push(t);
+      }
+    }
+    this.bfPrev = fB;
+    this.odfPrev2 = this.odfPrev;
+    this.odfPrev = odf;
+
+    this.bassFast += ema(dt, 0.25) * (eB - this.bassFast);
+    this.bassMid += ema(dt, 1.5) * (eB - this.bassMid);
+    this.midMid += ema(dt, 0.3) * (eM - this.midMid);
+    this.highMid += ema(dt, 0.2) * (eH - this.highMid);
+    this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
+  }
+
+  private onOnset(t: number, now: number, strength: number): void {
     this.lastOnset = t;
     this.kickEnv = 1;
     const w = Math.min(4, Math.max(0.5, strength));
@@ -401,7 +446,9 @@ export class AudioEngine {
       this.onsetStrengths.shift();
     }
     // Phase error of this onset relative to the beat clock
-    const e = this.beatPos - Math.round(this.beatPos); // -0.5..0.5
+    // Where the beat clock stood when the onset happened (it is slightly in the past)
+    const at = this.beatPos - (now - t) * this.bpm / 60;
+    const e = at - Math.round(at); // -0.5..0.5
     const ang = e * 2 * Math.PI;
     this.phaseC += Math.cos(ang) * w * 0.25;
     this.phaseS += Math.sin(ang) * w * 0.25;
@@ -417,25 +464,29 @@ export class AudioEngine {
     h.fill(0);
     let total = 0;
     for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n && j < i + 10; j++) {
+      for (let j = i + 1; j < n && j < i + 12; j++) {
         const d = ts[j] - ts[i];
-        if (d < 0.18 || d > 3) continue;
-        let bpm = 60 / d;
-        // Fold into the target range
-        while (bpm < MIN_BPM) bpm *= 2;
-        while (bpm >= MAX_BPM) bpm /= 2;
+        if (d < 0.15 || d > 3) continue;
         const age = now - ts[j];
-        const w = ws[i] * ws[j] * Math.exp(-age / 6) / (j - i);
-        const k = (bpm - MIN_BPM) * 2;
-        const k0 = Math.floor(k);
-        // Spread over neighbouring bins (±1.5 BPM)
-        for (let o = -3; o <= 3; o++) {
-          const idx = k0 + o;
-          if (idx < 0 || idx >= h.length) continue;
-          const dd = (idx - k) / 2;
-          const g = w * Math.exp(-dd * dd / 0.8);
-          h[idx] += g;
-          total += g;
+        const w0 = ws[i] * ws[j] * Math.exp(-age / 6) / (j - i);
+        // The gap may span half a beat, or 1, 2, 3 or 4 beats: vote for each
+        // reading that lands in range. Only the true tempo collects votes
+        // from all of them.
+        for (let m = 0; m < 5; m++) {
+          const bpm = 60 * SPANS[m] / d;
+          if (bpm < MIN_BPM || bpm >= MAX_BPM) continue;
+          const w = w0 * SPAN_W[m];
+          const k = (bpm - MIN_BPM) * 2;
+          const k0 = Math.floor(k);
+          // Spread over neighbouring bins (about 1.5 BPM either side)
+          for (let o = -3; o <= 3; o++) {
+            const idx = k0 + o;
+            if (idx < 0 || idx >= h.length) continue;
+            const dd = (idx - k) / 2;
+            const g = w * Math.exp(-dd * dd / 0.8);
+            h[idx] += g;
+            total += g;
+          }
         }
       }
     }
@@ -458,7 +509,12 @@ export class AudioEngine {
       this.candidateHits = 0;
     } else if (Math.abs(est - this.candidate) / this.candidate < 0.03) {
       this.candidateHits++;
-      if (this.candidateHits >= 3 && conf > 0.1) {
+      // A jump to 2/3, 3/4, 4/3 or 3/2 of a tempo we were happy with is
+      // usually the same track heard through its off-beats: be very slow
+      // to believe it.
+      const ratio = est / this.bpm;
+      const alias = [2 / 3, 3 / 4, 4 / 3, 3 / 2].some(function (r) { return Math.abs(ratio / r - 1) < 0.04; });
+      if (this.candidateHits >= (alias ? 24 : 4) && conf > 0.1) {
         this.bpm = est;
         this.candidateHits = 0;
       }
