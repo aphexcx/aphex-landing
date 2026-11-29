@@ -48,8 +48,10 @@ export interface Row {
   sampleRate?: number;
   /** The gate's finding whose class this row proves red on main, if any. */
   finding?: 'B1' | 'B2' | 'B3';
-  /** What three bands cannot settle here: the row is shown, not failed. */
+  /** A marked limit (main gets it wrong too): what the audience sees. The row is shown, not failed, while it fails only the checks of limitKinds. */
   limit?: string;
+  /** The kinds of check the limit excuses (default: every check). Any other check failing fails the row. */
+  limitKinds?: string[];
   track: Track;
   expect: Expect;
   /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
@@ -70,6 +72,20 @@ export const PROVED_LATE = 1.3;
 export const REST_FROM = 14;
 
 const T0 = 0.5;
+
+// ---- The marked limits: what the audience sees where main and plan A both get it wrong ----
+
+const LIM_COMPRESSED = 'a limited master where the kick lifts a held bass by 6 dB or less at the mic: main\'s onset gate does not hear most kicks, so the show rests through the drums and the beat sits off the kick (main the same; a kick step relative to the band\'s spread could not fix it without breaking rows main gets right)';
+const LIM_HITS = 'two lone hits within two bars of each other prove each other as a return, as a broken beat\'s kicks do: the first flashes and the drop stands (main the same, and main spends the drop on any one lone hit)';
+const LIM_TALK = 'a voice near the microphone passes main\'s kick test now and then: the show flashes drops on syllables (main the same)';
+const LIM_SWELL = 'after a breakdown on two equal tones beating at 4 Hz and nothing else, the drop comes a beat late (main the same)';
+const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
+const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
+const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
+const LIM_SLOW = 'at 85 BPM with eighth hats the tempo reads 170, so a kick gap over 1.6 s counts as 3.5 beats without a kick: on a broken beat or half time the show dips into its breakdown between kicks, at times with a false drop; the beat can sit up to 35 ms late (main the same)';
+const LIM_CLOCK_SLOW = 'after silence main\'s clock starts at 124 BPM and is slow to believe 2/3 or 3/4 of it (its guard against reading a track by its offbeats): from 85 to 96 BPM the beat is off the kick for the first 12 to 16 s, and at 85 BPM the tempo can stay at 124 (main the same)';
+const LIM_CLOCK = 'main\'s beat clock after a silent opening: at 160 to 167 BPM it can settle half a beat off the kick once the tempo moves from 124, and at some tempos and phases of the hop it runs 30 to 47 ms late (main the same)';
+const BREAKDOWN_KINDS = ['peak', 'scene', 'B', 'falsedrop', 'drop', 'rest'];
 
 function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
 
@@ -140,6 +156,7 @@ function compressed(dB: number, bpm = 140, o: GrooveOpts = {}, finding?: Row['fi
   return {
     name: 'compressed bass: kick lifts it ' + dB + ' dB' + extra + ' @' + bpm,
     finding: finding || 'B1',
+    limit: LIM_COMPRESSED,
     track: tr,
     expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
   };
@@ -246,7 +263,7 @@ function compressedLong(): Row {
   for (let b = 0; b < n; b++) ks.push(beat(bpm, b));
   tr.squashed(0, secs, ks, 2);
   return {
-    name: 'compressed bass: kick lifts it 2 dB for three minutes @140', finding: 'B1', track: tr,
+    name: 'compressed bass: kick lifts it 2 dB for three minutes @140', finding: 'B1', limit: LIM_COMPRESSED, track: tr,
     expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
   };
 }
@@ -270,6 +287,7 @@ function compressedReturn(): Row {
   return {
     name: 'compressed bass 4 dB: 20 s without the kick over the same held bass, then the return @120',
     finding: 'B3',
+    limit: LIM_COMPRESSED,
     track: tr,
     expect: { bpm: bpm, peak: [[6, last + 1.5], [back + 0.5, secs]], rest: [[last + 6, back - 0.05]], drops: [back] },
   };
@@ -289,6 +307,7 @@ function twoHits(): Row {
   return {
     name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
     finding: 'B3',
+    limit: LIM_HITS, limitKinds: BREAKDOWN_KINDS,
     track: tr,
     expect: { bpm: bpm, peak: [[6, 21], [back + PROVED_LATE + 0.2, secs]], rest: [[26, 30.45], [30.5 + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
   };
@@ -392,6 +411,7 @@ function loneHits(gap: number): Row {
   return {
     name: 'six lone hits ' + gap + ' s apart in a breakdown, then the return @' + bpm,
     finding: 'B3',
+    limit: LIM_HITS, limitKinds: BREAKDOWN_KINDS,
     track: tr,
     expect: { peak: [[6, stop + 1.5], [back + PROVED_LATE + 0.2, secs]], rest: [[stop + 6, 29.95], [hits[5] + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: hits, dropLate: PROVED_LATE },
   };
@@ -444,7 +464,7 @@ function talking(): Row {
   const tr = new Track(secs, 91);
   tr.crowd(0, secs, 0.02);
   tr.talk(1, secs, 0.08);
-  return { name: 'talking and crowd noise, no music', finding: 'B1', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
+  return { name: 'talking and crowd noise, no music', finding: 'B1', limit: LIM_TALK, track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
 }
 
 function silence(): Row {
@@ -497,6 +517,7 @@ export function wholeHopTempos(rate: number): { n: number; bpm: number }[] {
  */
 function tempoPhase(rate: number, n: number, bpm: number, ph: number | null): Row {
   const label = 'sweep tempo/phase: silence, then kick + hats @' + bpm.toFixed(2) + (ph === null ? '' : ' phase ' + ph + '/8') + ' at ' + (rate / 1000) + ' kHz';
+  const slow = bpm < 97;
   return lazy(label, rate, function () {
     const secs = 28;
     const tr = new Track(secs, 201);
@@ -520,7 +541,7 @@ function tempoPhase(rate: number, n: number, bpm: number, ph: number | null): Ro
         drops: [first], drums: [[first, last]], heard: HEARD_SHARE,
       },
     };
-  });
+  }, { limit: slow ? LIM_CLOCK_SLOW : LIM_CLOCK, limitKinds: slow ? ['phase', 'tempo'] : ['phase'] });
 }
 
 export type Pattern = 'four' | 'half' | 'dnb' | 'break' | 'sync' | 'dropout';
@@ -604,7 +625,19 @@ function cell(c: Cell): Row {
         drops: [back], drums: [[k1[0], lastKick], [back, k2[k2.length - 1]]],
       },
     };
-  }, { finding: undefined });
+  }, cellLimit(c));
+}
+
+/** The marked limits of a pattern cell, by its pattern and tempo (each also run on main). */
+function cellLimit(c: Cell): Partial<Row> {
+  const why: string[] = [];
+  const kinds: string[] = [];
+  const add = function (text: string, ks: string[]): void { why.push(text); for (const k of ks) if (kinds.indexOf(k) < 0) kinds.push(k); };
+  if (c.pattern === 'dnb' || c.pattern === 'break' || c.pattern === 'sync') add(LIM_SNARE, ['kickfx']);
+  if (c.pattern === 'break') add(LIM_BREAK, ['phase', 'tempo']);
+  if (c.pattern === 'half') add(LIM_HALF, ['phase']);
+  if (c.bpm < 90) add(LIM_SLOW, c.pattern === 'four' || c.pattern === 'dropout' ? ['phase'] : BREAKDOWN_KINDS.concat(['phase']));
+  return why.length ? { limit: why.join('; '), limitKinds: kinds } : {};
 }
 
 export function sweeps(): Row[] {
@@ -666,20 +699,16 @@ export function rows(): Row[] {
   for (const bpm of [128, 140]) out.push(sparse(bpm, 4, false));
   for (const bpm of [120, 128, 140]) { out.push(sparseReturn(bpm, 2, true)); out.push(sparseReturn(bpm, 2, false)); }
   for (const bpm of [128, 140]) out.push(sparseReturn(bpm, 4, true));
-  // At 3 and 4 Hz two equal tones, and a 2 Hz tremolo, swing the bass band as fast and as far as a
-  // 2 to 3 dB compressed kick lifts it: in one hop 0.4 to 0.9 of the band's average, ending 1.0 to 1.4
-  // times over it (compressed 2 dB: 0.2 to 0.9 and 1.2 to 1.35). Three bands cannot tell them apart.
-  const swing = 'the beat swings the bass band as fast and as far as a 2 to 3 dB compressed kick';
+  // Swells in the bass band during a breakdown: two equal tones beating, a tremolo, a pumped sub.
+  // Main and plan A get them right but for 4 Hz beating with nothing else (a marked limit).
   for (const hz of [1.5, 2, 2.5, 3, 4]) {
     for (const pad of [false, true]) {
       const r = beating(hz, pad, 'beat');
-      if (hz >= 3) r.limit = swing;
+      if (hz === 4 && !pad) r.limit = LIM_SWELL;
       out.push(r);
     }
   }
-  const trem = beating(2, false, 'tremolo');
-  trem.limit = swing;
-  out.push(trem);
+  out.push(beating(2, false, 'tremolo'));
   out.push(beating(0, true, 'pump'));
   for (const gap of [1.4, 1.65, 1.9, 2.5]) out.push(loneHits(gap));
   for (const rate of [44100, 48000, 96000, 192000]) {

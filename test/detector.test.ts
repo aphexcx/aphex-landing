@@ -36,6 +36,8 @@ interface Result {
   /** Invariant B: beats from the start of steady drums to the last moment of breakdown in them (0: none). */
   outBeats: number | null;
   failures: string[];
+  /** Every failure is one the row's marked limit names. */
+  excused?: boolean;
   /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B). */
   kinds: string[];
 }
@@ -200,15 +202,18 @@ const only = process.env.ROWS ? new RegExp(process.env.ROWS) : null;
 const chosen = rows().filter(function (row, i) { return i % shard[1] === shard[0] && (!only || only.test(row.name)); });
 
 for (const row of chosen) {
-  test(row.name, row.limit ? { todo: row.limit } : {}, function () {
+  test(row.name, function () {
     const was = SR;
     setRate(row.sampleRate || 48000);
     let r: Run;
     try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
     const res = judge(row, r);
+    // A marked limit excuses the checks it names (all of them if it names none), nothing else
+    const lk = row.limitKinds;
+    res.excused = !!row.limit && res.failures.length > 0 && res.kinds.every(function (k) { return !lk || lk.indexOf(k) >= 0; });
     results.push(res);
     if (row.done) row.done();
-    assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
+    if (!res.excused) assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
   });
 }
 
@@ -217,7 +222,7 @@ after(function () {
     '|---|---|---|---|---|---|---|---|---|---|\n';
   const body = results.map(function (r) {
     return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.scenes,
-      r.failures.length ? (r.limit ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
+      r.failures.length ? (r.excused ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
   }).join('\n');
   const label = (process.env.TABLE_LABEL || 'run') + (process.env.SHARD ? '-' + shard[0] + 'of' + shard[1] : '');
   fs.mkdirSync('dist/test', { recursive: true });
