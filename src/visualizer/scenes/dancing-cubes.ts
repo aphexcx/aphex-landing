@@ -83,8 +83,7 @@ float voxSize(vec3 id) {
   float wv = exp(-sq((id.x / VOX - uWave) * 1.6));
   return 0.455 + 0.03 * uKick * hs + 0.025 * wv;
 }
-float mapLogo(vec3 p) {
-  vec3 q = logoLocal(p);
+float mapLogoQ(vec3 q) {
   vec3 bq = abs(q) - vec3(2.52, 0.52, 0.12);
   float bd = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
   if (bd > 0.08) return bd;
@@ -103,14 +102,15 @@ float mapLogo(vec3 p) {
 
 // Inside the clearing no cube can be nearer than its walls (cubes grow only from cells whose centres lie
 // beyond them): a safe step there, so rays across the clearing and down the tunnel do not creep cell by cell.
-float clearSafe(vec3 p) {
-  vec3 q = logoLocal(p);
+float clearSafe(vec3 q) {
   float behind = clamp(-q.z / 16.0, 0.0, 1.0);
   vec2 hw = mix(vec2(3.7, 1.9), vec2(2.6, 2.1), behind);
   return min(min(hw.x - abs(q.x), hw.y - abs(q.y)), min(q.z + 18.0, uClear - q.z)) - 0.4;
 }
+float mapLogo(vec3 p) { return mapLogoQ(logoLocal(p)); }
 float map(vec3 p) {
-  return min(max(mapLattice(p), clearSafe(p)), mapLogo(p));
+  vec3 q = logoLocal(p);
+  return min(max(mapLattice(p), clearSafe(q)), mapLogoQ(q));
 }
 
 // ---- Shane's traces ------------------------------------------------------------------------------
@@ -264,17 +264,22 @@ void main() {
     vec3 sn = getNormal(sp);
     hitLogo = isLogo(sp);
     sceneColor = doColor(sp, rd, sn, lp, hitLogo);
-    float sh = softShadow(sp, lp, 16.);
+    // deep in the haze the shadow and the reflection hardly show: they fade out, and are not traced
+    // where they would add nothing
+    float sh = fog < 0.8 ? mix(softShadow(sp, lp, 16.), 1.0, smoothstep(0.6, 0.8, fog)) : 1.0;
 
     // SECOND PASS - REFLECTED RAY
-    vec3 rr = reflect(rd, sn);
-    float t2 = traceRef(sp + rr * .01, rr);
-    vec3 rp = sp + rr * .01 + rr * t2;
-    vec3 rn = getNormal(rp);
-    bool rLogo = isLogo(rp);
-    float rfog = smoothstep(0., .95, t2 / FAR);
-    vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
-    sceneColor += refl * (hitLogo ? 0.25 : .35);
+    float rw = 1.0 - smoothstep(0.5, 0.75, fog);
+    if (rw > 0.0) {
+      vec3 rr = reflect(rd, sn);
+      float t2 = traceRef(sp + rr * .01, rr);
+      vec3 rp = sp + rr * .01 + rr * t2;
+      vec3 rn = getNormal(rp);
+      bool rLogo = isLogo(rp);
+      float rfog = smoothstep(0., .95, t2 / FAR);
+      vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
+      sceneColor += refl * (hitLogo ? 0.25 : .35) * rw;
+    }
 
     sceneColor *= sh;
     sceneColor += emission(sp, rd, t, hitLogo);
