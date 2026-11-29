@@ -192,7 +192,6 @@ export class AudioEngine {
   private backLowSince = -1;
   private backFlash = false;
   private backDoubt = false; // this return waits for its proof inside the breakdown
-  private openedBy = -1e9;   // the kick that opened the last return (one kick opens one return)
   private lastWrong = -1e9;  // when a return last failed to stand
   private lastDrop = -1e9;
   private dropEnv = 0;
@@ -551,9 +550,8 @@ export class AudioEngine {
     // after a long one it is the drop. It stands, and spends the drop, only
     // when kicks at a tempo follow it; a lone hit, or hits with no tempo
     // between them, put the show back in its breakdown with the drop still
-    // to come. One kick opens at most one return, and for DOUBT_SEC after a
-    // return that did not stand, a return waits inside the breakdown and
-    // drops only once it stands.
+    // to come. For DOUBT_SEC after a return that did not stand, a return
+    // waits inside the breakdown and drops only once it stands.
     if (this.backAt >= 0) {
       const back = this.backAt;
       const ks = this.kickTimes;
@@ -585,9 +583,8 @@ export class AudioEngine {
         this.backAt = -1;
       }
     }
-    if (this.inBreakdown && this.backAt < 0 && signal && time - this.lastKick < 0.25 && this.lastKick > this.openedBy) {
+    if (this.inBreakdown && this.backAt < 0 && signal && time - this.lastKick < 0.25) {
       const long = this.lowSince >= 0 && time - this.lowSince > 6;
-      this.openedBy = this.lastKick;
       this.backAt = this.lastKick;
       this.backLowSince = this.lowSince;
       this.backFlash = long && time - this.lastDrop > 20;
