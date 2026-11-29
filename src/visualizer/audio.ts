@@ -2,6 +2,7 @@
 // BPM estimation, a beat clock that keeps time through gaps, and
 // breakdown / drop detection. Designed to run unattended for hours:
 // it reconnects the mic if it drops and free-runs when there is no input.
+// What it says about its input comes from samples actually arriving.
 
 export interface AudioFrame {
   time: number;
@@ -44,27 +45,54 @@ const HOP = 512;            // samples per analysis hop (~10.7ms at 48kHz)
 const QUEUE_BLOCKS = 512;   // ~5s of hops
 const SPANS = [1, 2, 0.5, 4, 3];
 const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
+const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
+const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
+const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
+
+/** One analysis graph on the page's context: what the engine hears, or a replacement waiting to take over. */
+interface Input {
+  ctx: AudioContext;
+  stream: MediaStream | null; // null for a source the page made itself (demo)
+  nodes: AudioNode[];
+  proc: ScriptProcessorNode;
+}
+
+function noop(): void { /* */ }
+
+function newContext(): AudioContext | null {
+  const w = window as Window & { webkitAudioContext?: typeof AudioContext };
+  const Ctx = window.AudioContext || w.webkitAudioContext;
+  try { return Ctx ? new Ctx() : null; } catch (e) { return null; }
+}
 
 function ema(dt: number, tau: number): number {
   return 1 - Math.exp(-dt / tau);
 }
 
 export class AudioEngine {
+  // THE page's one context: made once (in the first gesture, or when the first stream arrives),
+  // never closed or replaced by the engine; made again only if the browser closed it
   private ctx: AudioContext | null = null;
-  private stream: MediaStream | null = null;
-  private nodes: AudioNode[] = [];
-  private proc: ScriptProcessorNode | null = null;
+  private input: Input | null = null;      // what the analysis hears
+  private spare: Input | null = null;      // a replacement: takes over with its first hop, until then the input stays
+  private spareAt = 0;
   // Band energies arrive here from the audio callback, one triple per hop
   private queue = new Float32Array(QUEUE_BLOCKS * 3);
   private qHead = 0;
   private qLen = 0;
   private produced = 0;      // hops measured so far (the audio sample clock)
   private clockOffset = NaN; // render time minus audio time
-  private lastHopAt = -1e9;
+  private lastHopAt = -1e9;  // when the audio callback last delivered hops, on the page's clock
+  private drainedAt = -1e9;  // when a frame last drained hops (for the sample-clock offset)
+  // The page's clock is performance.now()/1000 - epoch: the clock update() and watchdog() are given
+  // (they keep epoch exact), read here where no time is given, as in the audio callback
+  private epoch = performance.now() / 1000;
   private hop = HOP / 48000;
   private sB = -100; private sM = -100; private sH = -100; // smoothed band levels (dB)
   private signal = false;
   private requesting = false;
+  private refused = false;   // the last request was refused: not asked again without a gesture
+  private recoverStep = 0;
   private lastStartAttempt = -1e9;
   private silentSince = 0;
 
@@ -129,16 +157,20 @@ export class AudioEngine {
     onPhrase: false, onDrop: false, onBreakdown: false,
   };
 
-  /** Ask for the mic. Safe to call repeatedly; it only acts when needed. */
+  /**
+   * Ask for the mic. Safe to call repeatedly; it only acts when needed. With an
+   * input attached the new stream is a replacement: the input stays until the
+   * new one is heard, and a failure leaves the input and its state as they were.
+   */
   start(): void {
     if (this.requesting) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      this.state = 'error';
+      if (!this.input) this.state = 'error';
       return;
     }
     this.requesting = true;
-    this.lastStartAttempt = performance.now() / 1000;
-    if (this.state !== 'live') this.state = 'pending';
+    this.lastStartAttempt = this.clock();
+    if (!this.input) this.state = 'pending';
     const self = this;
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -147,37 +179,70 @@ export class AudioEngine {
       self.attach(stream);
     }).catch(function (err: { name?: string }) {
       self.requesting = false;
-      self.state = err && err.name === 'NotAllowedError' ? 'denied' : 'error';
+      const denied = !!err && err.name === 'NotAllowedError';
+      if (denied) self.refused = true; // asked again only after a gesture (poke)
+      if (!self.input) self.state = denied ? 'denied' : 'error';
     });
   }
 
   /** Analyse an existing node instead of the mic (demo mode). */
   useSource(ctx: AudioContext, node: AudioNode): void {
     this.ctx = ctx;
-    this.connect(ctx, node);
-    this.state = 'live';
+    this.use(this.connect(ctx, node, null));
+  }
+
+  private clock(): number { return performance.now() / 1000 - this.epoch; }
+
+  /** The page's one context: made when first needed, and again only if the browser closed it. */
+  private context(): AudioContext | null {
+    if (!this.ctx || this.ctx.state === 'closed') this.ctx = newContext();
+    return this.ctx;
   }
 
   private attach(stream: MediaStream): void {
-    this.detach();
-    const w = window as Window & { webkitAudioContext?: typeof AudioContext };
-    const Ctx = window.AudioContext || w.webkitAudioContext;
-    if (!Ctx) { this.state = 'error'; return; }
-    if (!this.ctx || this.ctx.state === 'closed') this.ctx = new Ctx();
-    const ctx = this.ctx;
-    this.connect(ctx, ctx.createMediaStreamSource(stream));
-    this.stream = stream;
-    this.silentSince = 0;
-    this.signal = false;
-    this.state = 'live';
+    const ctx = this.context();
+    if (!ctx || !this.build(ctx, stream)) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      if (!this.input) this.state = 'error';
+      return;
+    }
     const self = this;
     stream.getAudioTracks().forEach(function (t) {
       t.addEventListener('ended', function () {
         // Device unplugged / switched: the watchdog will re-request it
-        if (self.stream === stream) { self.detach(); self.state = 'error'; }
+        if (self.spare && self.spare.stream === stream) { const sp = self.spare; self.spare = null; self.release(sp); }
+        if (self.input && self.input.stream === stream) {
+          const old = self.input;
+          self.input = null;
+          self.release(old);
+          if (self.spare) self.use(self.spare); // a replacement on its way takes over now
+          else self.state = self.refused ? 'denied' : 'error'; // refused: only a click and Allow bring it back
+        }
       });
     });
-    if (ctx.state === 'suspended') ctx.resume().catch(function () { /* gesture needed */ });
+    if (ctx.state === 'suspended') ctx.resume().catch(noop);
+  }
+
+  /**
+   * An input on ctx from stream: the input at once if there is none (or `now`), else a spare that
+   * takes over with its first hop. Leaves nothing behind if it throws.
+   */
+  private build(ctx: AudioContext, stream: MediaStream, now?: boolean): boolean {
+    let src: AudioNode | null = null;
+    try {
+      src = ctx.createMediaStreamSource(stream);
+      const inp = this.connect(ctx, src, stream);
+      if (now || !this.input) this.use(inp);
+      else {
+        if (this.spare) { const old = this.spare; this.spare = null; this.release(old); }
+        this.spare = inp;
+        this.spareAt = this.clock();
+      }
+      return true;
+    } catch (e) {
+      if (src) { try { src.disconnect(); } catch (e2) { /* already gone */ } }
+      return false;
+    }
   }
 
   /**
@@ -186,8 +251,7 @@ export class AudioEngine {
    * sample even when rendering is slow, so no kick is ever missed and onset
    * times do not depend on the frame rate.
    */
-  private connect(ctx: AudioContext, src: AudioNode): void {
-    this.disconnect();
+  private connect(ctx: AudioContext, src: AudioNode, stream: MediaStream | null): Input {
     const mk = function (type: BiquadFilterType, hz: number): BiquadFilterNode {
       const f = ctx.createBiquadFilter();
       f.type = type; f.frequency.value = hz; f.Q.value = 0.707;
@@ -205,7 +269,10 @@ export class AudioEngine {
     mute.gain.value = 0; // the processor must reach the destination to run; it stays silent
     merger.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
     const self = this;
+    const inp: Input = { ctx, stream, nodes: [src, lo, lo2, midA, midB, hi, merger, proc, mute], proc };
     proc.onaudioprocess = function (e: AudioProcessingEvent): void {
+      // Only the input is heard; a spare takes over with its first hop
+      if (inp !== self.input) { if (inp !== self.spare) return; self.use(inp); }
       const ib = e.inputBuffer;
       const n = ib.length;
       const c0 = ib.getChannelData(0);
@@ -220,53 +287,103 @@ export class AudioEngine {
         self.qLen++;
         self.produced++;
       }
+      self.lastHopAt = self.clock(); // when samples arrive is stamped where they arrive
     };
-    this.proc = proc;
-    this.nodes = [src, lo, lo2, midA, midB, hi, merger, proc, mute];
-    this.hop = HOP / ctx.sampleRate;
+    return inp;
+  }
+
+  /** Make inp the input the analysis hears, taking the old one down. */
+  private use(inp: Input): void {
+    const old = this.input;
+    this.input = inp;
+    if (this.spare === inp) this.spare = null;
+    if (old) this.release(old);
+    this.hop = HOP / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
     this.clockOffset = NaN;
+    this.silentSince = 0;
+    this.signal = false;
+    this.state = 'live';
   }
 
-  private disconnect(): void {
-    if (this.proc) this.proc.onaudioprocess = null;
-    this.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* already gone */ } });
-    this.nodes = [];
-    this.proc = null;
-  }
-
-  private detach(): void {
-    this.disconnect();
-    if (this.stream) {
-      this.stream.getTracks().forEach(function (t) { t.stop(); });
+  /** Take an input's graph down, and its stream unless the input or spare still uses it. Never the context. */
+  private release(inp: Input): void {
+    inp.proc.onaudioprocess = null;
+    inp.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* already gone */ } });
+    const keep = [this.input, this.spare].filter(function (k) { return k !== null && k !== inp; }) as Input[];
+    if (inp.stream && !keep.some(function (k) { return k.stream === inp.stream; })) {
+      inp.stream.getTracks().forEach(function (t) { t.stop(); });
     }
-    this.stream = null;
   }
 
-  /** Call on any user gesture: resumes a suspended context, retries the mic. */
+  /**
+   * The context the input is on was closed (the engine never closes one: the browser did, or a
+   * fault): make the page's context again and put the stream that is still live on it; ask for a
+   * new stream only if there is none.
+   */
+  private reopen(): void {
+    const ctx = this.context();
+    const inp = this.input;
+    const live = inp && inp.stream && inp.stream.getAudioTracks().some(function (t) { return t.readyState === 'live'; });
+    if (ctx && inp && inp.stream && live && this.build(ctx, inp.stream, true)) {
+      if (ctx.state === 'suspended') ctx.resume().catch(noop);
+    } else if (!this.refused) this.start();
+  }
+
+  /**
+   * Call on any user gesture: it ends in the page's context running with the current stream on it.
+   * A closed context is seen by its state (before any question of how recent the last hop was) and
+   * made again inside the gesture with the live stream on it; the context is made or resumed inside
+   * the gesture; with no input it asks for the mic, also after a refusal.
+   */
   poke(): void {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(function () { /* */ });
-    if (this.state !== 'live') this.start();
+    this.refused = false;
+    if (this.input && this.input.ctx.state === 'closed') this.reopen();
+    const ctx = this.context();
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(noop);
+    if (!this.input) this.start();
   }
 
-  /** Run every few seconds: keeps the mic alive through long sets. */
-  watchdog(): void {
-    const now = performance.now() / 1000;
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(function () { /* */ });
-    const live = this.stream && this.stream.getAudioTracks().some(function (t) { return t.readyState === 'live'; });
-    if (!live && this.state !== 'denied' && now - this.lastStartAttempt > 5) {
-      this.start();
+  /** Run every few seconds, on the clock update() is given: keeps the mic alive through long sets. */
+  watchdog(time: number): void {
+    this.epoch = performance.now() / 1000 - time;
+    // A replacement that has not delivered by now never will: drop it, the input stays
+    if (this.spare && time - this.spareAt > SPARE_SEC) { const sp = this.spare; this.spare = null; this.release(sp); }
+    const inp = this.input;
+    if (!inp) {
+      if (!this.refused && time - this.lastStartAttempt > 5) this.start();
+      return;
     }
-    // A live track delivering pure digital silence for a long time usually
-    // means the input device changed under us; re-open it occasionally.
-    if (live && this.silentSince > 0 && now - this.silentSince > 30 && now - this.lastStartAttempt > 60) {
-      this.start();
+    if (!inp.stream) return; // a source the page made itself (demo)
+    // A closed context is seen by its state, before any question of how recent the last hop was
+    if (inp.ctx.state === 'closed') { this.reopen(); return; }
+    if (time - this.lastHopAt < STALL_SEC) {
+      this.recoverStep = 0;
+      // A live track delivering pure digital silence for a long time usually
+      // means the input device changed under us; re-open it occasionally.
+      if (this.silentSince > 0 && time - this.silentSince > 30 && time - this.lastStartAttempt > 60 && !this.refused) {
+        this.start();
+      }
+      return;
     }
+    // Nothing arrives although an input is attached: recover in steps on the page's one context,
+    // one step per look (every 3 s), so it never spins and never gives up.
+    if (this.spare) return; // the last step's replacement is still on its way
+    if (inp.ctx.state !== 'running') {
+      // 1. Resume it. Until it runs (a browser may hold it until a click), a graph or a stream on it could not either
+      inp.ctx.resume().catch(noop);
+      return;
+    }
+    // 2. A new graph with the stream that is there; 3. a new stream on it. A refused request for a
+    // new stream never stops the ladder from using the stream it has.
+    if (this.recoverStep++ % 2 === 0 && this.build(inp.ctx, inp.stream)) return;
+    if (!this.refused && !this.requesting) this.start();
   }
 
   update(time: number, dt: number): AudioFrame {
     const f = this.frame;
+    this.epoch = performance.now() / 1000 - time;
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
@@ -275,6 +392,14 @@ export class AudioEngine {
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
     let n = this.qLen;
+    // Heard = hops arrived (the callback stamps when) within the last second. Hops that
+    // arrived before that and were never drained (a hidden tab) are history, not input.
+    const hearing = this.input !== null && time - this.lastHopAt < HEAR_SEC;
+    if (!hearing && n > 0) {
+      this.qHead = (this.qHead + n) % QUEUE_BLOCKS;
+      this.qLen = 0;
+      n = 0;
+    }
     const maxBlocks = Math.ceil(1 / this.hop);
     if (n > maxBlocks) { // long stall (tab was hidden): only the last second matters
       this.qHead = (this.qHead + n - maxBlocks) % QUEUE_BLOCKS;
@@ -288,9 +413,9 @@ export class AudioEngine {
     // not started yet) throws the old offset away.
     if (n > 0) {
       const cand = time - this.produced * this.hop;
-      if (time - this.lastHopAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
+      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
-      this.lastHopAt = time;
+      this.drainedAt = time;
     }
     const base = this.clockOffset + (this.produced - n + 1) * this.hop;
     for (let k = 0; k < n; k++) {
@@ -299,12 +424,13 @@ export class AudioEngine {
       this.qHead = (this.qHead + 1) % QUEUE_BLOCKS;
       this.qLen--;
     }
-    if (!this.proc) this.signal = false;
+    if (!hearing) this.signal = false; // nothing arrives: no signal, whatever the last hop said
     const signal = this.signal;
-    if (!signal) { if (this.silentSince === 0) this.silentSince = time; }
+    if (hearing && !signal) { if (this.silentSince === 0) this.silentSince = time; }
     else this.silentSince = 0;
     while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) this.kickTimes.shift();
-    f.micState = this.state;
+    // 'live' only while hops arrive; an input that delivers nothing is as good as off
+    f.micState = !this.input ? this.state : hearing ? 'live' : 'off';
     f.hasSignal = signal;
 
     // ---- Tempo estimate (twice a second) ----
@@ -331,24 +457,9 @@ export class AudioEngine {
     this.phaseC = nc * decay;
     this.phaseS = ns * decay;
 
-    const beatInt = Math.floor(this.beatPos);
-    if (beatInt > this.lastBeatInt) {
-      this.lastBeatInt = beatInt;
-      f.onBeat = true;
-    }
-    const rel = this.beatPos - this.phraseOrigin;
-    const relInt = Math.floor(rel);
-    f.beatPos = this.beatPos;
-    f.beatPhase = this.beatPos - beatInt;
-    f.beatIndex = relInt;
-    f.beatInBar = ((relInt % 4) + 4) % 4;
-    f.barPhase = (f.beatInBar + f.beatPhase) / 4;
-    if (f.onBeat && f.beatInBar === 0) f.onBar = true;
-    if (f.onBeat && ((relInt % 16) + 16) % 16 === 0) f.onPhrase = true;
     f.bpm = this.bpm;
     f.locked = this.confidence > 0.1 && time - this.lastMatchedOnset < 4;
     f.confidence = this.confidence;
-    f.beat = Math.exp(-f.beatPhase * 5.0);
     this.kickEnv *= Math.exp(-dt * 9);
     f.kick = this.kickEnv;
 
@@ -371,6 +482,8 @@ export class AudioEngine {
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
+    // Nothing arrives: no breakdown, and time without input never counts towards one
+    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; }
     if (!signal || ratio < 0.22 || kickless) {
       if (this.lowSince < 0) this.lowSince = time;
       if (!this.inBreakdown && time - this.lowSince > 3 && warm) {
@@ -389,21 +502,37 @@ export class AudioEngine {
         this.lastDrop = time;
         f.onDrop = true;
         this.dropEnv = 1;
-        // The drop lands on a downbeat: start a new phrase here
+        // The drop lands on a downbeat: start a new phrase here (published below)
         this.beatPos = Math.round(this.beatPos);
-        this.lastBeatInt = Math.floor(this.beatPos);
-        this.phraseOrigin = this.lastBeatInt;
-        f.onBeat = f.onBar = f.onPhrase = true;
-        f.beatPhase = 0; f.beat = 1; f.beatIndex = 0; f.beatInBar = 0; f.barPhase = 0;
+        this.phraseOrigin = this.beatPos;
+        this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
       }
     }
-    f.breakdown = this.inBreakdown && (this.state === 'live' || this.state === 'pending');
+
+    // ---- Publish the beat clock, after every adjustment this frame made to it ----
+    const beatInt = Math.floor(this.beatPos);
+    if (beatInt > this.lastBeatInt) {
+      this.lastBeatInt = beatInt;
+      f.onBeat = true;
+    }
+    const rel = this.beatPos - this.phraseOrigin;
+    const relInt = Math.floor(rel);
+    f.beatPos = this.beatPos;
+    f.beatPhase = this.beatPos - beatInt;
+    f.beatIndex = relInt;
+    f.beatInBar = ((relInt % 4) + 4) % 4;
+    f.barPhase = (f.beatInBar + f.beatPhase) / 4;
+    if (f.onBeat && f.beatInBar === 0) f.onBar = true;
+    if (f.onBeat && ((relInt % 16) + 16) % 16 === 0) f.onPhrase = true;
+    f.beat = Math.exp(-f.beatPhase * 5.0);
+
+    f.breakdown = this.inBreakdown;
     this.dropEnv *= Math.exp(-dt / 0.7);
     f.dropFlash = this.dropEnv;
 
     // Intensity: 0.15 in breakdowns / silence, ~1 when the floor is going
     let target: number;
-    if (this.state !== 'live') target = 0.65; // no mic: keep a lively default
+    if (f.micState !== 'live') target = 0.65; // no mic, or nothing arrives: keep a lively default
     else if (!signal) target = 0.25;
     else if (this.inBreakdown) target = 0.18;
     else target = Math.max(0.15, Math.min(1.1, 0.25 + 0.85 * Math.min(1.2, ratio)));
