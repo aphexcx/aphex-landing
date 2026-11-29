@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
-import { Colors, Frame, PALETTES, Scene } from './scene';
+import { AT_REST, Colors, Frame, PALETTES, Scene } from './scene';
 
 /** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
 export const MAX_SCENE_SEC = 200;
@@ -93,7 +93,7 @@ export class Director {
     return {
       scene, startTime: time, startBeat: beat,
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
-      frame: { audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant },
+      frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant }, AT_REST),
     };
   }
 

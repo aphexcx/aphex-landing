@@ -134,6 +134,7 @@ uniform vec4 iDate;
 uniform float iSampleRate;
 ${ch}
 uniform float aphexTime, aphexBeats, aphexTravel, aphexBeat, aphexKick, aphexBar, aphexBass, aphexMid, aphexHigh, aphexInt, aphexDrop, aphexVar;
+uniform float aphexExit, aphexArrive; // Frame.exit and Frame.arrive (a change of show: transitions-interface.md)
 uniform vec3 aphexColA, aphexColB, aphexColC;
 uniform sampler2D aphexLogoTex, aphexSdfTex;
 // p in logo space: x -1..1, y -0.25..0.25. Returns (crisp, glow), 0 outside the logo's box.
@@ -435,7 +436,7 @@ export class ShadertoyScene implements Scene {
     const shared: { [name: string]: THREE.IUniform } = Object.assign({}, this.uniforms, this.s, {
       aphexTime: U.uTime, aphexBeats: U.uBeats, aphexTravel: U.uTravel, aphexBeat: U.uBeat, aphexKick: U.uKick,
       aphexBar: U.uBar, aphexBass: U.uBass, aphexMid: U.uMid, aphexHigh: U.uHigh, aphexInt: U.uInt,
-      aphexDrop: U.uDrop, aphexVar: U.uVar, aphexColA: U.uColA, aphexColB: U.uColB, aphexColC: U.uColC,
+      aphexDrop: U.uDrop, aphexVar: U.uVar, aphexExit: U.uExit, aphexArrive: U.uArrive, aphexColA: U.uColA, aphexColB: U.uColB, aphexColC: U.uColC,
       aphexLogoTex: U.uLogo, aphexSdfTex: U.uSdf,
     });
 

@@ -36,10 +36,59 @@ export interface Frame {
   dt: number;
   colors: Colors;
   variant: number; // bumps every phrase; scenes use it to change camera etc.
+  // ---- A change of show (the contract: artifacts/aphex-landing/briefs-20261128/transitions-interface.md) ----
+  /** 0 while the show plays; 0 to 1 as it leaves. It can run back towards 0: a change that is called off. */
+  exit: number;
+  /** 1 while the show plays; 0 to 1 as it comes in. It can run back towards 0: a change that is called off. */
+  arrive: number;
+  /** The moment of the change this show is part of; null while it simply plays. */
+  moment: Moment | null;
+  /** True while the page plays this show's OWN exit or entrance (one it declared 'own' in `moves`): draw it. */
+  own: boolean;
+  /** How many beats this show's exit or entrance runs over (0 while it simply plays). */
+  moveBeats: number;
 }
+
+/** The change fields of a show that simply plays: for a test's frame, `Object.assign({ ... }, AT_REST)`. */
+export const AT_REST: Readonly<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBeats'>> = {
+  exit: 0, arrive: 1, moment: null, own: false, moveBeats: 0,
+};
 
 /** peak = hype scenes for when the kick is in; break = restful scenes for breakdowns. */
 export type Kind = 'peak' | 'break' | 'both';
+
+/**
+ * Why the show changes, which decides how hard and how long:
+ * drop   - the kick slams back after a real breakdown: on the kick, done within one beat, hard;
+ * break  - a breakdown has begun: at once, 8 to 32 beats, gradual;
+ * return - the kick is back with no drop, or a change is called off and the picture goes back: 2 to 4 beats;
+ * phrase - moving on in steady music: from a bar line, 4 or 8 beats, to a bar line;
+ * manual - a key or a lock: 1 beat.
+ */
+export type Moment = 'drop' | 'break' | 'return' | 'phrase' | 'manual';
+
+/** The shared hand-overs between two pictures (src/visualizer/transitions.ts), by the energy of their moment. */
+export type HardHandOver = 'flash-cut' | 'white-out' | 'zoom-punch' | 'shockwave' | 'glitch-burst';
+export type SlowHandOver = 'luma-melt' | 'defocus' | 'sink' | 'drift';
+export type MediumHandOver = 'push' | 'logo-iris' | 'radial-wipe' | 'zoom-through' | 'glitch-slices' | 'rgb-split';
+/** The plain hand-over that goes under an own exit or entrance. On a drop it is always a cut. */
+export type Under = 'cut' | 'fade' | 'add';
+
+/** The show animates this part of the change itself, over `own` beats (fitted inside the moment's length). */
+export interface Own {
+  own: number;
+  under: Under;
+}
+
+/**
+ * How a show leaves and how it comes in, per moment: a hand-over from the shared set that suits it, or
+ * its own. A moment left out takes the page's pick. There is no exit on a drop: a drop gives no warning.
+ * The manual moment takes no declaration (a key changes in one beat, with the set's pick).
+ */
+export interface Moves {
+  exit?: { break?: SlowHandOver | Own; return?: MediumHandOver | Own; phrase?: MediumHandOver | Own };
+  arrive?: { drop?: HardHandOver | Own; break?: SlowHandOver | Own; return?: MediumHandOver | Own; phrase?: MediumHandOver | Own };
+}
 
 export interface Scene {
   name: string;
@@ -48,6 +97,8 @@ export interface Scene {
   camera: THREE.Camera;
   /** Bloom amount this scene looks best with (0..2). */
   bloom: number;
+  /** How it leaves and comes in (optional: a show that declares nothing gets the shared set). */
+  moves?: Moves;
   enter(): void;
   update(f: Frame): void;
   resize(w: number, h: number): void;
@@ -68,6 +119,8 @@ export const U = {
   uInt: { value: 0.6 },
   uDrop: { value: 0 },
   uVar: { value: 0 },
+  uExit: { value: 0 },   // Frame.exit of the show being drawn
+  uArrive: { value: 1 }, // Frame.arrive of the show being drawn
   uRes: { value: new THREE.Vector2(1920, 1080) },
   uColA: { value: new THREE.Color() },
   uColB: { value: new THREE.Color() },
@@ -91,6 +144,8 @@ export function updateShared(f: Frame): void {
   U.uInt.value = a.intensity;
   U.uDrop.value = a.dropFlash;
   U.uVar.value = f.variant;
+  U.uExit.value = f.exit;
+  U.uArrive.value = f.arrive;
   U.uColA.value.copy(f.colors.a);
   U.uColB.value.copy(f.colors.b);
   U.uColC.value.copy(f.colors.c);
@@ -98,6 +153,7 @@ export function updateShared(f: Frame): void {
 
 export const GLSL_COMMON = /* glsl */ `
 uniform float uTime, uBeats, uPhase, uTravel, uBeat, uKick, uBar, uBass, uMid, uHigh, uInt, uDrop, uVar;
+uniform float uExit, uArrive; // Frame.exit and Frame.arrive of the show being drawn
 uniform vec2 uRes;
 uniform vec3 uColA, uColB, uColC;
 uniform sampler2D uLogo;
@@ -132,6 +188,7 @@ export class ShaderScene implements Scene {
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   material: THREE.ShaderMaterial;
   uSeed = { value: 0 };
+  moves?: Moves;
 
   constructor(
     public name: string,
