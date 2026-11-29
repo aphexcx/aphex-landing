@@ -88,3 +88,4 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 ## Credits
 
 - Horizon (`src/visualizer/scenes/horizon.ts`): the eclipse's lensed ring and disc band are after the look of 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (the look only; no code from it).
+- Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
