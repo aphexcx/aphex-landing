@@ -55,6 +55,8 @@ float RandomStep(vec2 Input, float Seed) {
   return fract(sin(dot(Input + fract(11.4514 * sin(Seed)), vec2(12.9898, 78.233))) * 43758.5453);
 }
 float CubicInterpolate(float x) { return x * x * (3.0 - 2.0 * x); }
+// atan(0, 0) is undefined in GLSL (NaN on some GPUs): give it a direction
+float atanSafe(float y, float x) { return atan(y, (x == 0.0 && y == 0.0) ? 1.0 : x); }
 float PerlinNoiseCell(vec3 PosInt, vec3 PosFloat, float NextX) {
   float Sx = CubicInterpolate(PosFloat.x);
   float Sy = CubicInterpolate(PosFloat.y);
@@ -76,7 +78,7 @@ float PerlinNoise(vec3 Position) {
   return PerlinNoiseCell(PosInt, fract(Position), PosInt.x + 1.0);
 }
 float InnerCloudNoise(vec2 PlanarPos, float Radius, float Height, float TimePhase) {
-  float Turns = fract((-atan(PlanarPos.y, PlanarPos.x) + (4.0 / 3.0) * TimePhase) / (2.0 * kPi));
+  float Turns = fract((-atanSafe(PlanarPos.y, PlanarPos.x) + (4.0 / 3.0) * TimePhase) / (2.0 * kPi));
   float NoiseAccumulator = 10.0;
   for (int i = 0; i < 4; i++) { // the reference sums 6; the two finest fall under a pixel here
     float Frequency = pow(3.0, float(i));
@@ -107,14 +109,14 @@ float GenerateAccretionDiskNoise(vec3 Position, float NoiseStartLevel, float Noi
 float Vec2ToThetaUnit(float lengthV1, vec2 v1, vec2 v2) {
   float VecDot = dot(v1, v2);
   float VecCross = v1.x * v2.y - v1.y * v2.x;
-  float Angle = asin(0.999999 * VecCross / lengthV1);
+  float Angle = asin(0.999999 * VecCross / max(lengthV1, 1e-6));
   float Dx = step(0.0, VecDot);
   float Cx = step(0.0, VecCross);
   return mix(mix(-kPi - Angle, kPi - Angle, Cx), Angle, Dx);
 }
 float Shape(float x, float Alpha, float Beta) {
   float k = pow(Alpha + Beta, Alpha + Beta) / (pow(Alpha, Alpha) * pow(Beta, Beta));
-  return k * pow(x, Alpha) * pow(1.0 - x, Beta);
+  return k * pow(max(x, 0.0), Alpha) * pow(max(1.0 - x, 0.0), Beta);
 }
 vec3 KelvinToRgb(float Kelvin) {
   if (Kelvin < 400.01) return vec3(0.0);
@@ -220,7 +222,8 @@ vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float 
     vec4 Col = vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 2.0 * abs(1.0 - pow(length(TwistedPos) * ShapeVal, 2.0))) * ShapeVal;
     Col *= 1.0 - exp(-PosY / InterRadius * PosY / InterRadius);
     Col *= exp(-0.005 * PosY / InterRadius * PosY / InterRadius);
-    Col *= 0.5 * exp(-pow(PosY / uJetLen, 2.0));
+    float yl = PosY / uJetLen;
+    Col *= 0.5 * exp(-yl * yl);
     vec4 AccumColor = Col * StepSize;
     // Outflow at 0.8 c along the axis, seen by the ray: its Doppler and gravitational shift
     float E_emit = 1.6666667 * (1.0 + 0.8 * dir.y * sign(PosY)) * inversesqrt(max(0.05, 1.0 - 1.0 / PosR));
@@ -280,7 +283,7 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
     float SamplePlanarRadius = length(SamplePos.xz);
     float GeometricThin = Thin + max(0.0, (SamplePlanarRadius - 3.0) * Hopper);
     float InterCloudEffectiveRadius = (PosR - InterRadius) / min(OuterRadius - InterRadius, 12.0);
-    float InnerCloudBound = max(GeometricThin, Thin) * max(0.0, 1.0 - 5.0 * pow(InterCloudEffectiveRadius, 2.0));
+    float InnerCloudBound = max(GeometricThin, Thin) * max(0.0, 1.0 - 5.0 * InterCloudEffectiveRadius * InterCloudEffectiveRadius);
     float UnionBound = max(GeometricThin * 1.5, max(0.0, InnerCloudBound));
     if (!(abs(PosY) < UnionBound && PosR < OuterRadius && PosR > InterRadius)) continue;
     float NoiseLevel = max(0.0, 2.0 - 0.6 * GeometricThin);
@@ -344,7 +347,8 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
     VisionTemperature *= 1.0 + iPhotonRingColorTempBoost * shell;
     if (abs(PosY) < InnerCloudBound) {
       float InnerCloudTimePhase = GetKeplerianAngularVelocity(max(3.0, InterRadius)) * EmissionTime;
-      float DustIntensity = max(1.0 - pow(PosY / (GeometricThin * max(1.0 - 5.0 * pow(InterCloudEffectiveRadius, 2.0), 0.0001)), 2.0), 0.0);
+      float dy = PosY / (GeometricThin * max(1.0 - 5.0 * InterCloudEffectiveRadius * InterCloudEffectiveRadius, 0.0001));
+      float DustIntensity = max(1.0 - dy * dy, 0.0);
       DustIntensity *= smoothstep(0.0, iInnerCloudFadeRs, PosR - InterRadius);
       if (DustIntensity > 0.0) {
         float DustVal = DustIntensity * InnerCloudNoise(SamplePos.zx, PosR, PosY, InnerCloudTimePhase);
@@ -352,7 +356,8 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
       }
     }
     // The bar's wave: a ring of extra heat rolling out through the disk
-    float wave = exp(-pow((PosR - uWave) * 0.9, 2.0)) * aphexInt;
+    float wd = (PosR - uWave) * 0.9;
+    float wave = exp(-wd * wd) * aphexInt;
     VisionTemperature *= 1.0 + 0.35 * wave;
     SampleColor.xyz *= (1.0 + 1.5 * wave) * BrightWithoutRedshift * DiskRgb(VisionTemperature);
     SampleColor.xyz *= min(pow(FreqRatio, iRedShiftIntensityExponent), 1.0);
@@ -381,9 +386,9 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
       float r001 = Sum_rgb * StepColor.r * weightR / Denominator;
       float g001 = Sum_rgb * StepColor.g * weightG / Denominator;
       float b001 = Sum_rgb * StepColor.b * weightB / Denominator;
-      r001 *= pow(3.0 * r001 / (r001 + g001 + b001), iSaturation);
-      g001 *= pow(3.0 * g001 / (r001 + g001 + b001), iSaturation);
-      b001 *= pow(3.0 * b001 / (r001 + g001 + b001), iSaturation);
+      r001 *= pow(3.0 * r001 / max(r001 + g001 + b001, 1e-9), iSaturation);
+      g001 *= pow(3.0 * g001 / max(r001 + g001 + b001, 1e-9), iSaturation);
+      b001 *= pow(3.0 * b001 / max(r001 + g001 + b001, 1e-9), iSaturation);
       CurrentResult.rgb += vec3(r001, g001, b001);
     }
     // Clamped: our samples are four times the reference's, so one can carry more than the opacity left
@@ -405,7 +410,7 @@ float sdLogo(vec2 p) {
 vec2 crownSpace(vec2 q) {
   float beta = length(q) / uSignDs;
   float theta = 0.5 * (beta + sqrt(beta * beta + 4.0 * uCrown.w * uCrown.w));
-  float phi = atan(q.x, q.y + 1e-7); // never atan(0, 0)
+  float phi = atanSafe(q.x, q.y);
   return vec2(phi / uCrown.z, (theta - uCrown.x) / uCrown.y * 0.25);
 }
 vec4 inscription(vec2 lp, float lod) {
@@ -414,9 +419,10 @@ vec4 inscription(vec2 lp, float lod) {
   vec2 L = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) ? vec2(0.0) : textureLod(aphexLogoTex, uv, lod).rg;
   float sd = sdLogo(lp);
   float rim = exp(-abs(sd) * 110.0);
-  float inner = smoothstep(0.0, -0.03, sd);
+  float inner = 1.0 - smoothstep(-0.03, 0.0, sd);
   float scan = 0.85 + 0.15 * sin(lp.y * 260.0);
-  float sweep = exp(-pow((lp.x - uSweep) * 4.0, 2.0));
+  float sx = (lp.x - uSweep) * 4.0;
+  float sweep = exp(-sx * sx);
   vec3 fill = mix(aphexColB, aphexColA, 0.3 + 0.4 * inner + 0.2 * sin(lp.x * 2.5 + iTime * 0.2));
   vec3 c = fill * L.x * (0.3 + 0.12 * inner) * scan;
   c += mix(aphexColA, vec3(1.0), 0.3) * rim * (0.5 + 0.2 * aphexBeat + 0.1 * aphexKick);
