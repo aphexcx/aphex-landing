@@ -1,0 +1,224 @@
+// The adaptive quality, over the frame model the gate used: a frame that costs `fixed + cost x q^2` ms of
+// work (the cost follows the pixels) is shown on the first refresh of the screen at or after its work is
+// done, so its interval is the screen's period times a whole number, with a little jitter.
+//
+// THE PROPERTY: for every screen in {60, 50, 30 Hz}, every start step, a fixed cost of 0 or 5 ms and a cost
+// that crosses every refresh boundary at every step, the governor comes to THE HIGHEST STEP THAT HOLDS THE
+// SCREEN'S OWN RATE (the lowest step when none does) within SETTLE seconds and stays there; and after a
+// change of scene cost, or of screen with or without a display event, it comes there again within the
+// stated time. "Stays" allows the measuring sweeps the governor states (3 s each: every five minutes on a
+// slow screen, and while no step holds the rate, its spacing doubling from one minute to eight); they are
+// left out of the count, and must stay under 5% of the time.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Quality, screenPeriod, STEPS } from '../src/visualizer/quality';
+
+const LAST = STEPS.length - 1;
+const SETTLE = 70;       // seconds from the start or from a change of scene or of display
+const SETTLE_NO_EVENT = 380; // ... from a screen that got faster without telling (its five-minute check)
+const HOLD = 0.95;       // the share of the seconds after that spent on the right step
+
+interface Phase {
+  sec: number;
+  hz: number;
+  /** ms of work at full quality on top of `fixed`, or a function of the time (s) into the phase. */
+  cost: number | ((t: number) => number);
+  fixed?: number;
+  /** A display event at the start of the phase (a new display: its size or ratio changed). */
+  display?: boolean;
+  /** A new scene at the start of the phase. */
+  scene?: boolean;
+  /** Each frame's work varies by up to this share, either way. */
+  wobble?: number;
+}
+
+function rand(seed: number): () => number {
+  let s = seed;
+  return function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+}
+
+/** The highest step that holds the screen's own rate (60 a second at most), else the lowest. */
+function best(hz: number, cost: number, fixed: number): number {
+  const p = 1000 / Math.min(hz, 60);
+  for (let L = 0; L <= LAST; L++) if (fixed + cost * STEPS[L] * STEPS[L] <= p) return L;
+  return LAST;
+}
+
+interface Run { levels: number[]; measuring: boolean[]; changes: number }
+
+/** Plays the phases; the level the governor is on at every whole second. */
+function play(phases: Phase[], start: number, seed?: number): Run {
+  const g = new Quality();
+  g.level = start;
+  const r = rand(seed || 7);
+  let t = 0, changes = 0;
+  const levels: number[] = [];
+  const measuring: boolean[] = [];
+  for (const ph of phases) {
+    if (ph.display) g.displayChanged();
+    if (ph.scene) g.sceneChanged();
+    const P = 1000 / ph.hz;
+    const t0 = t, end = t + ph.sec;
+    while (t < end) {
+      const cost = typeof ph.cost === 'number' ? ph.cost : ph.cost(t - t0);
+      let work = (ph.fixed || 0) + cost * g.q * g.q;
+      if (ph.wobble) work *= 1 + (r() - 0.5) * 2 * ph.wobble;
+      const ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + (r() - 0.5) * 0.4;
+      const before = Math.floor(t);
+      t += ms / 1000;
+      for (let s = before + 1; s <= Math.floor(t); s++) { levels[s] = g.level; measuring[s] = g.measuring; }
+      if (g.frame(t, ms)) changes++;
+    }
+  }
+  return { levels, measuring, changes };
+}
+
+/**
+ * It is on `want` from `from` + settle (HOLD of the seconds after: a step up tried and taken back counts
+ * against it) and is still there at the end (8 of the last 10 seconds).
+ */
+function settles(run: Run, want: number, from: number, settle: number, end: number): string | null {
+  let on = 0, n = 0, meas = 0, late = 0, lateN = 0;
+  for (let s = from + settle; s < end; s++) {
+    if (run.measuring[s]) { meas++; continue; }
+    n++;
+    if (run.levels[s] === want) on++;
+    if (s >= end - 10) { lateN++; if (run.levels[s] === want) late++; }
+  }
+  if (meas > 0.05 * (end - from - settle)) return meas + ' s measuring';
+  if (late < lateN - 2) return 'not on step ' + want + ' at the end (steps ' + run.levels.slice(end - 10, end).join(',') + ')';
+  if (on / n < HOLD) return 'on step ' + want + ' only ' + on + ' of ' + n + ' s after settling';
+  return null;
+}
+
+// ---- THE PROPERTY, over the whole table ----
+const SCREENS = [60, 50, 30];
+const FIXED = [0, 5];
+function costsCrossing(hz: number, fixed: number): number[] {
+  const p = 1000 / hz, out: number[] = [];
+  for (let L = 0; L <= LAST; L++) {
+    for (let k = 1; k <= 3; k++) {
+      const c = (k * p - fixed) / (STEPS[L] * STEPS[L]);
+      if (c > 0) out.push(c * 0.985, c * 1.015); // just under and just over the boundary, at this step
+    }
+  }
+  out.push(1); // a trivial scene
+  return out;
+}
+
+for (const hz of SCREENS) {
+  for (const fixed of FIXED) {
+    test('the property: a ' + hz + ' Hz screen, fixed ' + fixed + ' ms, every start step, every cost across every boundary', function (t) {
+      const fails: string[] = [];
+      let runs = 0;
+      for (const cost of costsCrossing(hz, fixed)) {
+        for (let start = 0; start <= LAST; start++) {
+          const want = best(hz, cost, fixed);
+          const run = play([{ sec: 160, hz, cost, fixed }], start);
+          runs++;
+          const why = settles(run, want, 0, SETTLE, 160);
+          if (why) fails.push('cost ' + cost.toFixed(2) + ' from step ' + start + ': ' + why);
+        }
+      }
+      t.diagnostic(runs + ' runs, ' + fails.length + ' fail');
+      assert.deepEqual(fails.slice(0, 8), [], fails.length + ' of ' + runs + ' runs fail');
+    });
+  }
+}
+
+// ---- After a change: of the scene's cost, or of the screen with or without a display event ----
+interface Change { name: string; a: Phase; b: Phase; settle?: number }
+const CHANGES: Change[] = [];
+for (const hz of SCREENS) {
+  for (const ca of [6, 33, 90]) {
+    for (const cb of [6, 33, 90]) {
+      if (ca === cb) continue;
+      CHANGES.push({ name: hz + ' Hz, a scene costing ' + ca + ' then one costing ' + cb, a: { sec: 150, hz, cost: ca }, b: { sec: 200, hz, cost: cb, scene: true } });
+    }
+  }
+}
+for (const [ha, hb] of [[60, 30], [30, 60], [60, 50], [50, 60], [50, 30], [30, 50]]) {
+  for (const c of [6, 21, 33, 45, 90]) {
+    CHANGES.push({ name: ha + ' to ' + hb + ' Hz with a display event, cost ' + c, a: { sec: 150, hz: ha, cost: c }, b: { sec: 200, hz: hb, cost: c, display: true } });
+    CHANGES.push({
+      name: ha + ' to ' + hb + ' Hz with no display event, cost ' + c, a: { sec: 150, hz: ha, cost: c }, b: { sec: 520, hz: hb, cost: c },
+      settle: hb > ha ? SETTLE_NO_EVENT : SETTLE + 80,
+    });
+  }
+}
+test('after a change of scene or of screen, with or without a display event: the right step again', function (t) {
+  const fails: string[] = [];
+  for (const ch of CHANGES) {
+    for (const start of [0, LAST]) {
+      const run = play([ch.a, ch.b], start);
+      const want = best(ch.b.hz, ch.b.cost as number, ch.b.fixed || 0);
+      const why = settles(run, want, ch.a.sec, ch.settle || SETTLE, ch.a.sec + ch.b.sec);
+      if (why) fails.push(ch.name + ' (from step ' + start + '): ' + why);
+    }
+  }
+  t.diagnostic(CHANGES.length * 2 + ' runs, ' + fails.length + ' fail');
+  assert.deepEqual(fails.slice(0, 8), [], fails.length + ' of ' + CHANGES.length * 2 + ' fail');
+});
+
+// ---- The gate's three cases (round 1 on 265f736), by name ----
+test('G1: a 60 Hz screen and a scene costing 33 ms: 60 a second at step 3, not 30 a second at full quality', function () {
+  const run = play([{ sec: 160, hz: 60, cost: 33 }], 0);
+  assert.equal(settles(run, 3, 0, SETTLE, 160), null);
+});
+test('G1 with a fixed cost: 5 ms + 25 ms on a 60 Hz screen', function () {
+  const run = play([{ sec: 160, hz: 60, cost: 25, fixed: 5 }], 0);
+  assert.equal(settles(run, best(60, 25, 5), 0, SETTLE, 160), null);
+});
+test('G2: pushed to the lowest step on a 60 Hz screen, then a 30 Hz projector with a light scene: full quality', function () {
+  const run = play([{ sec: 90, hz: 60, cost: 120 }, { sec: 200, hz: 30, cost: 8, display: true, scene: true }], 0);
+  assert.equal(run.levels[89], LAST, 'the heavy scene took it to the lowest step');
+  assert.equal(settles(run, 0, 90, SETTLE, 290), null);
+});
+test('G4: from 50 Hz back to 60 Hz with no display event, a scene whose frames sometimes miss: it steps down to hold 60', function () {
+  const run = play([{ sec: 120, hz: 50, cost: 8 }, { sec: 300, hz: 60, cost: 15.6, wobble: 0.12 }], 0);
+  // 15.6 +- 12% at full quality misses 60 Hz on about one frame in five (a mean near 20 ms: fine against a
+  // 50 Hz pace held over, lost against 60); one step down (11.3 +- 12%) holds it
+  assert.equal(settles(run, 1, 120, SETTLE, 420), null);
+});
+
+// ---- The screen's period from the intervals ----
+const PERIODS: Array<[string, number[], number]> = [
+  ['one refresh of a 60 Hz screen', [16.67], 1000 / 60],
+  ['one of 120 Hz', [8.33, 8.34], 1000 / 120],
+  ['33 ms alone reads as 30 Hz (and is then measured)', [33.33], 1000 / 30],
+  ['33 and 50 ms: two and three refreshes of 60 Hz', [33.33, 50], 1000 / 60],
+  ['33 and 67 ms: 30 Hz', [33.33, 66.67, 33.4], 1000 / 30],
+  ['20 and 40 ms: 50 Hz', [20, 40, 20.1], 1000 / 50],
+  ['41.7 ms: 24 Hz', [41.67], 1000 / 24],
+  ['20.8 and 41.7: 48 Hz', [20.83, 41.67], 1000 / 48],
+];
+for (const [name, xs, want] of PERIODS) {
+  test('the period: ' + name, function () { assert.ok(Math.abs(screenPeriod(xs) - want) < 0.05, String(screenPeriod(xs))); });
+}
+
+// ---- Behaviour kept from the first round ----
+test('a hitch (a shader compiling) does not lower the quality', function () {
+  const g = new Quality();
+  let t = 0;
+  for (let i = 0; i < 60 * 30; i++) {
+    const ms = i % 300 === 150 ? 400 : 1000 / 60;
+    t += ms / 1000;
+    g.frame(t, ms);
+  }
+  assert.equal(g.q, 1);
+});
+test('sustained 4 frames a second: it steps down as far as it can', function () {
+  const run = play([{ sec: 90, hz: 60, cost: 250 }], 0);
+  assert.equal(run.levels[89], LAST);
+});
+test('a scene heavy for 6 s of every 18: it settles, not flapping', function () {
+  const run = play([{ sec: 360, hz: 60, cost: function (t: number) { return t % 18 < 6 ? 30 : 8; } }], 0);
+  let ch = 0;
+  for (let i = 181; i < 360; i++) if (run.levels[i] !== run.levels[i - 1]) ch++;
+  assert.ok(ch <= 4, ch + ' changes in the last three minutes');
+});
+test('a 120 Hz screen: judged against 60 a second (a scene of 12 ms keeps full quality, untouched)', function () {
+  const run = play([{ sec: 120, hz: 120, cost: 12 }], 0);
+  assert.equal(run.changes, 0);
+  assert.equal(run.levels[119], 0);
+});
