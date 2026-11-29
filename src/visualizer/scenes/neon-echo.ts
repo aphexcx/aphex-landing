@@ -175,6 +175,8 @@ function outline(): { segs: Seg[]; corners: Corner[] } {
 
 const SKY = /* glsl */ `
 uniform vec3 uVanish;
+// A square, never pow(x, 2.0): GLSL leaves pow() undefined for a negative base (NaN on some drivers, and bloom spreads a NaN).
+float sq(float x) { return x * x; }
 // Horizon haze and the glow the trail vanishes into, behind the logo.
 vec3 skyCol(vec3 dir) {
   float h = dir.y;
@@ -218,7 +220,7 @@ void main() {
   // Shafts fanning out of the glow on the horizon
   vec3 ax = normalize(cross(uVanish, vec3(0.0, 1.0, 0.0)));
   vec3 ay = cross(ax, uVanish);
-  float ang = atan(dot(dir, ay), dot(dir, ax));
+  float ang = atan(dot(dir, ay), dot(dir, ax) + 1e-5);   // never atan(0, 0)
   float vd = max(1.0 - dot(dir, uVanish), 0.0);
   float rays = fbm(vec2(ang * 4.0, uTime * 0.04));
   rays = smoothstep(0.4, 0.9, rays) * exp(-vd * 3.0) * smoothstep(-0.02, 0.08, h);
@@ -230,9 +232,9 @@ void main() {
     float edge = exp(-h * 5.0);
     col += mix(uColC, uColB, smoothstep(0.4, 0.8, c)) * smoothstep(0.42, 0.85, c) * 0.035 * edge;
     // An aurora curtain hanging high over the horizon, folding slowly
-    float ax2 = atan(dir.x, -dir.z);
+    float ax2 = atan(dir.x, -dir.z + 1e-5);
     float fold = fbm(vec2(ax2 * 3.0 + uTime * 0.015, uTime * 0.03));
-    float curtain = exp(-pow((h - 0.3 - 0.12 * fold) * 6.0, 2.0)) * smoothstep(0.3, 0.8, fbm(vec2(ax2 * 5.0 + fold * 2.0, uTime * 0.04)));
+    float curtain = exp(-sq((h - 0.3 - 0.12 * fold) * 6.0)) * smoothstep(0.3, 0.8, fbm(vec2(ax2 * 5.0 + fold * 2.0, uTime * 0.04)));
     col += mix(uColC, uColB, fold) * curtain * 0.03 * (0.85 + 0.3 * uMid);
     // stars, faint, twinkling with the highs
     vec2 sg = dir.xz / (h + 0.3) * 160.0;
@@ -240,7 +242,7 @@ void main() {
     float st = hash21(si);
     float tw = 0.6 + 0.4 * sin(uTime * (1.0 + st * 3.0) + st * 40.0) + uHigh * 0.6;
     float sd = length(fract(sg) - 0.5);
-    col += uColA * step(0.985, st) * smoothstep(0.12, 0.0, sd) * tw * 0.35 * smoothstep(0.04, 0.3, h);
+    col += uColA * step(0.985, st) * (1.0 - smoothstep(0.0, 0.12, sd)) * tw * 0.35 * smoothstep(0.04, 0.3, h);
   }
   gl_FragColor = vec4(col, 1.0);
 }
@@ -407,7 +409,7 @@ void main() {
     col = cw * (inner * 0.6 * uGlow + deep * 0.08 + 0.035 + 0.04 * uBeat);
     // Glint: a bright band sweeping the glass
     float gx = p.x + p.y * 1.6;
-    float band = exp(-pow((gx - uGlint) * 7.0, 2.0)) + 0.35 * exp(-pow((gx - uGlint + 0.12) * 18.0, 2.0));
+    float band = exp(-sq((gx - uGlint) * 7.0)) + 0.35 * exp(-sq((gx - uGlint + 0.12) * 18.0));
     col += mix(uColA, vec3(1.0), 0.6) * band * 0.55;
     // Fine horizontal lines in the glass, for the viewer up close
     col *= 0.88 + 0.12 * sin(vL.y * 160.0);
@@ -456,7 +458,7 @@ void main() {
     vec4 r = uRip[i];
     float rr = length(vW.xz - r.xy);
     float rad = r.z * 7.0;
-    rip += r.w * exp(-pow((rr - rad) / (0.5 + r.z * 0.8), 2.0)) * exp(-r.z * 1.1);
+    rip += r.w * exp(-sq((rr - rad) / (0.5 + r.z * 0.8))) * exp(-r.z * 1.1);
   }
   vec2 hp = vW.xz - uHead.xz;
   float pool = exp(-dot(hp, hp * vec2(0.035, 0.09)));
@@ -504,7 +506,7 @@ void main() {
   vec3 dh = p - uHead;
   float lit = 0.2 + 2.2 * exp(-dot(dh, dh) * 0.03);
   float tw = 0.75 + 0.25 * sin(uTime * (0.7 + aRand.z * 2.0) + aRand.w * 30.0) + 0.5 * uHigh * aRand.z;
-  float fade = smoothstep(${(DUST_DEPTH - 10).toFixed(1)}, ${(DUST_DEPTH - 18).toFixed(1)}, -p.z) * smoothstep(9.5, 6.0, p.z) * smoothstep(0.0, 0.6, p.y - uFloorY);
+  float fade = (1.0 - smoothstep(${(DUST_DEPTH - 18).toFixed(1)}, ${(DUST_DEPTH - 10).toFixed(1)}, -p.z)) * (1.0 - smoothstep(6.0, 9.5, p.z)) * smoothstep(0.0, 0.6, p.y - uFloorY);
   float energy = min(1.0, (px * px) / (sz * sz) + 0.02);
   vCol = mix(uColB, uColA, aRand.z) * lit * tw * fade * mix(1.0, 0.12, vSoft) * max(energy, 0.02) * 0.9;
 }
@@ -518,7 +520,7 @@ void main() {
   float r = length(d) * 2.0;
   if (r > 1.0) discard;
   float dot_ = exp(-r * r * 5.0);
-  float disc = smoothstep(1.0, 0.8, r) * (0.7 + 0.3 * smoothstep(0.5, 0.95, r));
+  float disc = (1.0 - smoothstep(0.8, 1.0, r)) * (0.7 + 0.3 * smoothstep(0.5, 0.95, r));
   gl_FragColor = vec4(vCol * mix(dot_, disc, vSoft), 1.0);
 }
 `;
