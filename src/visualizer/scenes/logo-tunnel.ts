@@ -38,7 +38,7 @@ uniform float uLogoSize;
 uniform vec2 uLogoScr, uSunScr;
 uniform vec4 uLogoInv;
 uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze;
-uniform float uWave, uKickL, uSweep, uGlow, uRingRot;
+uniform float uWave, uKickL, uSweep, uGlow, uRingRot, uTrail;
 varying vec2 vUv;
 
 #define R 3.0
@@ -202,7 +202,7 @@ vec3 emissive(Hit h, float zRel) {
     float gap = ss(0.02, 0.1, hw - abs(u));
     e += (uCRib * s2 * (1.1 + wv * 2.4 + kk * 2.0) + uCLine * dash * (0.25 + wv * 1.4)) * gap;
   } else if (h.m == 4.0) {
-    // gate front: lit inner and outer lips, and the logo emblem on its top and bottom beams
+    // gate front: lit inner and outer lips, and the logo emblem on its top beam
     float lips = aline(abs(ap - (R - HG)), 0.009) * (1.0 + wv * 2.0 + kk) + aline(abs(ap - (R - 0.05)), 0.005) * 0.4;
     e += uCLine * lips;
     if (fn.y > 0.9 && h.n.z < 0.0) {
@@ -224,7 +224,7 @@ vec3 emissive(Hit h, float zRel) {
     float seamU = aline(abs(abs(u) - hw * 0.5), 0.005);
     float seamZ = aline(abs(pz - 0.5) * (SEGL - WT), 0.005);
     e += uCRib * (seamU + seamZ) * (0.05 + 0.3 * uHigh + 0.8 * wv);
-    // backlit panels (frosted glass with a light behind): a few per segment, breathing on the bar
+    // a few panels per segment are level meters (3 panels across the face, 2 along the segment)
     float iu = clamp(floor((u + hw * 1.5) / hw), 0.0, 2.0);   // 3 panels across the face
     float iz = step(0.5, pz);                                 // 2 along the segment
     float ph = segHash(seg * 7.0 + iu * 2.0 + iz, floor(fn.x * 5.0 + fn.y * 11.0) + 3.0);
@@ -247,7 +247,7 @@ vec3 emissive(Hit h, float zRel) {
     }
     // light trails racing past along the walls
     float tu = hw * (segHash(floor(fn.x * 5.0 + fn.y * 11.0), 77.0) - 0.5) * 1.5;
-    float run = fract((zA + uTime * 26.0) / 32.0) * 32.0;
+    float run = fract((zA + uTrail) / 32.0) * 32.0;
     float trail = ss(0.0, 0.15, run) * (exp(-run * 1.2) * 2.0 + ss(8.0, 0.5, run) * 0.4);
     e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt);
     // status lights: a pair of tiny LEDs at the foot of each panel, blinking on the beat
@@ -554,7 +554,6 @@ class LogoTunnel implements Scene {
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private mat: THREE.ShaderMaterial;
   private u = {
-    uSeed: { value: 0 },
     uCamPos: { value: new THREE.Vector3() },
     uCamRot: { value: new THREE.Matrix3() },
     uTanHalf: { value: 0.68 },
@@ -578,6 +577,7 @@ class LogoTunnel implements Scene {
     uSweep: { value: -3 },
     uGlow: { value: 0 },
     uRingRot: { value: 0 },
+    uTrail: { value: 0 },
   };
   // smoothed state
   private roll = 0;
@@ -614,7 +614,6 @@ class LogoTunnel implements Scene {
   }
 
   enter(): void {
-    this.u.uSeed.value = Math.floor(Math.random() * 1000);
     this.rollDir = Math.random() < 0.5 ? -1 : 1;
     this.roll = 0;
     this.lastVariant = -1;
@@ -725,6 +724,8 @@ class LogoTunnel implements Scene {
     const notch = Math.floor(beatsF) + Math.min(1, (beatsF - Math.floor(beatsF)) * 4);
     this.ringRot = (notch / 36) % 1;
     u.uRingRot.value = this.ringRot * this.rollDir;
+    // the wall trails' phase, kept small (it would lose precision if the scene stayed locked for hours)
+    u.uTrail.value = (t * 26) % 32;
     u.uWave.value = fb;
     u.uKickL.value = (a.kick || 0) * int;
   }
