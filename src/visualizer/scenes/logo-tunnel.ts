@@ -4,7 +4,17 @@
 // One fullscreen shader, but a 3D world: the tunnel (a polygon shaft with
 // ribs and logo gates) is intersected analytically, so it costs a handful of
 // dot products per pixel at any resolution; only the solid logo is raymarched,
-// and only inside its own box. Everything moves to the beat.
+// and only inside its own box. Everything moves to the beat:
+//   kick    a shove down the tunnel, the nearest rings and the logo's neon lift
+//   beat    a ring of light runs from the camera to the far end; wall plates light as it passes
+//   bar     a light sweeps across the logo's face, the gate emblems flare, the meter panels breathe
+//   phrase  a new look (camera: centre, low glide, barrel roll, orbit; colour routing),
+//           and the logo turns once about its upright axis
+//   bands   bass pumps the light behind the logo, mids the emblems, highs the dust and the seams
+//   break   the travel slows (the director's), the light and its shafts open up, the rest calms
+//   drop    the shafts and beams burst behind the page's own flash
+// Original work (no Shadertoy source); look after the logo-in-the-middle tunnels of the
+// visuals Scott Pagano made for Gareth Emery, which Afik named as the reference.
 
 import * as THREE from 'three';
 import { Colors, Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
@@ -14,7 +24,8 @@ const GATE = 4;       // a logo gate every GATE segments (once per bar at full s
 const BLOCK = 64;     // segments per z block (keeps shader z small and precise)
 const WRAP = 4096;    // segment hash period: the director's travel wraps at 4096 beats = 4096 segments
 const LOGO_D = 4.4;   // how far ahead of the camera the logo hangs
-const LOGO_W = 1.8;   // logo half-width (world)
+const LOGO_W = 2.05;  // logo half-width (world): fits inside every gate of every shaft
+const SIDES = [8, 8, 6, 10]; // the shaft's cross-section, picked on each visit
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -27,7 +38,7 @@ uniform float uLogoSize;
 uniform vec2 uLogoScr, uSunScr;
 uniform vec4 uLogoInv;
 uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze;
-uniform float uWave, uKickL, uSweep, uGlow;
+uniform float uWave, uKickL, uSweep, uGlow, uRingRot;
 varying vec2 vUv;
 
 #define R 3.0
@@ -43,13 +54,19 @@ varying vec2 vUv;
 
 float gPx; // world size of one pixel at the point being shaded (antialiasing)
 
+// Smoothstep written out: falling ramps (edges reversed) are undefined for the built-in on some GPUs.
+// Every call site has a non-zero edge span.
+float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+// atan(y, x) is undefined at the origin (an exact centre pixel, a ray down the axis): never ask it there.
+float atan2s(float y, float x) { return atan(y, abs(x) + abs(y) < 1e-7 ? 1e-7 : x); }
+
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
 // A line of half-width w at distance d, antialiased for the pixel size: it keeps its energy
 // when it gets thinner than a pixel instead of shimmering.
 float aline(float d, float w) {
   float f = w + gPx;
-  return smoothstep(f, 0.0, d) * (w / f);
+  return ss(f, 0.0, d) * (w / f);
 }
 
 float sdLogo(vec2 p) {
@@ -137,7 +154,7 @@ Hit tunnel(vec3 ro, vec3 rd) {
 // Polygon face frame at a point: face normal (outward), tangent, u along the face.
 void faceAt(vec2 xy, out vec2 n, out vec2 tg, out float u) {
   float da = TAU / uN;
-  float a = atan(xy.y, xy.x) - uRot0;
+  float a = atan2s(xy.y, xy.x) - uRot0;
   float an = uRot0 + floor(a / da + 0.5) * da;
   n = vec2(cos(an), sin(an));
   tg = vec2(-n.y, n.x);
@@ -150,11 +167,12 @@ float segHash(float s, float salt) { return hash12(vec2(mod(s, WRAPN), salt)); }
 float waveAt(float z) {
   float front = 3.0 + uWave * 44.0;
   float tail = 1.0 - uWave;
-  return exp(-abs(z - front) * 0.5) * tail * sqrt(tail) * smoothstep(0.0, 0.08, uWave) * 1.8 * uInt;
+  return exp(-abs(z - front) * 0.5) * tail * sqrt(max(tail, 0.0)) * ss(0.0, 0.08, uWave) * 1.8 * uInt;
 }
 
 // What glows by itself at a tunnel hit (used directly and in reflections).
 vec3 emissive(Hit h, float zRel) {
+  if (h.t > 1e5) return vec3(0.0);                      // no surface: nothing glows
   float zA = uZOff + h.p.z;
   float segF = floor(zA / SEGL);
   float seg = segF + uSegBase;
@@ -170,7 +188,7 @@ vec3 emissive(Hit h, float zRel) {
   if (h.m == 1.0) {
     // rib inner face: a strip light, broken at the polygon corners
     float strip = aline(abs(zz - WT * 0.5), 0.018);
-    float gap = smoothstep(0.02, 0.1, hw - abs(u));
+    float gap = ss(0.02, 0.1, hw - abs(u));
     float on = 0.55 + 0.45 * sin(seg * 1.7 + uTime * 0.8);
     e += uCRib * strip * gap * (0.9 * on + wv * 2.4 + kk * 2.2);
   } else if (h.m == 2.0) {
@@ -181,19 +199,19 @@ vec3 emissive(Hit h, float zRel) {
     float zg = zA - floor(zA / (SEGL * GATEN)) * SEGL * GATEN;
     float s2 = aline(abs(zg - 0.08), 0.014) + aline(abs(zg - (WG - 0.08)), 0.014);
     float dash = step(0.45, fract(u * 1.6 + seg * 0.37)) * aline(abs(zg - WG * 0.5), 0.05);
-    float gap = smoothstep(0.02, 0.1, hw - abs(u));
+    float gap = ss(0.02, 0.1, hw - abs(u));
     e += (uCRib * s2 * (1.1 + wv * 2.4 + kk * 2.0) + uCLine * dash * (0.25 + wv * 1.4)) * gap;
   } else if (h.m == 4.0) {
     // gate front: lit inner and outer lips, and the logo emblem on its top and bottom beams
     float lips = aline(abs(ap - (R - HG)), 0.009) * (1.0 + wv * 2.0 + kk) + aline(abs(ap - (R - 0.05)), 0.005) * 0.4;
     e += uCLine * lips;
-    if (abs(fn.y) > 0.9 && h.n.z < 0.0) {
+    if (fn.y > 0.9 && h.n.z < 0.0) {
       // upright in the world, centred on the beam
       float sc = R * tn * 0.78;
       vec2 lp = vec2(h.p.x, h.p.y - fn.y * (R - HG * 0.5)) / sc;
       float d = sdLogo(lp);
-      float pxl = gPx / sc;
-      float fill = smoothstep(pxl, -pxl, d);
+      float pxl = max(gPx / sc, 1e-5);
+      float fill = ss(pxl, -pxl, d);
       float gl = exp(-max(d, 0.0) * 40.0) * 0.18;
       float bar = exp(-uBar * 9.0) * uInt;               // flares on the downbeat of every bar
       e += uCLogo * (fill + gl) * (0.45 + 1.6 * wv + 1.0 * bar + 0.3 * uMid);
@@ -222,22 +240,22 @@ vec3 emissive(Hit h, float zRel) {
       float yy = (pc.y + 0.42) / 0.84;                        // 0 at the panel's near end
       float cell = fract(yy * 10.0), colm = fract((pc.x + 0.42) / 0.84 * nb);
       float cellPx = (0.84 * (SEGL - WT) * 0.5 / 10.0) / max(gPx, 1e-4);
-      float led = mix(0.45, step(0.18, cell) * step(0.15, colm) * step(colm, 0.85), smoothstep(2.0, 5.0, cellPx));
+      float led = mix(0.45, ss(0.1, 0.3, cell) * ss(0.08, 0.25, colm) * ss(0.92, 0.75, colm), ss(2.0, 5.0, cellPx));
       float on = step(yy, lvl) * led;
       vec3 lc = mix(uCRib, uCLogo, yy);
-      e += inside * (lc * on * 0.75 + uCHaze * 0.012) * (1.0 + wv);
+      e += inside * (lc * on * 0.45 + uCHaze * 0.01) * (1.0 + wv);
     }
     // light trails racing past along the walls
     float tu = hw * (segHash(floor(fn.x * 5.0 + fn.y * 11.0), 77.0) - 0.5) * 1.5;
     float run = fract((zA + uTime * 26.0) / 32.0) * 32.0;
-    float trail = smoothstep(0.0, 0.15, run) * (exp(-run * 1.2) * 2.0 + smoothstep(8.0, 0.5, run) * 0.4);
+    float trail = ss(0.0, 0.15, run) * (exp(-run * 1.2) * 2.0 + ss(8.0, 0.5, run) * 0.4);
     e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt);
     // status lights: a pair of tiny LEDs at the foot of each panel, blinking on the beat
     vec2 led = vec2(abs(u) - hw * 0.82, zz - (SEGL - 0.12));
     float ledOn = step(0.5, segHash(seg + floor(uBeats), floor(fn.x * 7.0 + fn.y * 3.0) + 9.0));
     e += uCLine * aline(length(led), 0.012) * (0.25 + 1.8 * ledOn * uInt);
     float hsh = segHash(seg, floor(fn.x * 5.0 + fn.y * 11.0) + 21.0);
-    if (hsh > 0.72) {
+    if (hsh > 0.9) {
       float zc = WT + (SEGL - WT) * 0.5;
       float sc;
       vec2 lp;
@@ -253,9 +271,9 @@ vec3 emissive(Hit h, float zRel) {
         lp = vec2(-sg * u, -sg * (zz - zc)) / sc;
       }
       float d = sdLogo(lp);
-      float pxl = gPx / sc;
-      float fill = smoothstep(pxl, -pxl, d);
-      float rim = smoothstep(pxl + 0.006, 0.0, abs(d - 0.012));
+      float pxl = max(gPx / sc, 1e-5);
+      float fill = ss(pxl, -pxl, d);
+      float rim = ss(pxl + 0.006, 0.0, abs(d - 0.012));
       e += uCLogo * (fill * (0.04 + wv * 2.2 + kk * 0.6) + rim * (0.08 + wv * 0.8));
     }
   }
@@ -324,7 +342,8 @@ void main() {
   vec3 col;
 
   // --- the tunnel's surface: dark brushed metal, lit by its own lights ---
-  {
+  col = vec3(0.0);
+  if (h.t < 1e5) {
     gPx = h.t * pxAng;
     vec2 fn, tg; float u;
     faceAt(h.p.xy, fn, tg, u);
@@ -335,8 +354,8 @@ void main() {
     if (h.m == 0.0) {
       // panel bevels: tilt the normal near the panel borders so they catch the light
       float pz = (zz - WT) / (SEGL - WT);
-      float bz = smoothstep(0.05, 0.0, pz) - smoothstep(0.95, 1.0, pz) + 0.6 * (smoothstep(0.47, 0.5, pz) - smoothstep(0.5, 0.53, pz));
-      float bu = (smoothstep(hw * 0.95, hw, abs(u)) - 0.6 * smoothstep(0.03, 0.0, abs(abs(u) - hw * 0.5))) * sign(u);
+      float bz = ss(0.05, 0.0, pz) - ss(0.95, 1.0, pz) + 0.6 * (ss(0.47, 0.5, pz) - ss(0.5, 0.53, pz));
+      float bu = (ss(hw * 0.95, hw, abs(u)) - 0.6 * ss(0.03, 0.0, abs(abs(u) - hw * 0.5))) * sign(u);
       // some panels are vents: slats that throw the reflections into stripes
       float iu = clamp(floor((u + hw * 1.5) / hw), 0.0, 2.0);
       float iz = step(0.5, pz);
@@ -344,7 +363,7 @@ void main() {
       float vh = segHash(seg * 7.0 + iu * 2.0 + iz, floor(fn.x * 5.0 + fn.y * 11.0) + 3.0);
       if (vh < 0.3 && fn.y > -0.9) {
         float sl = sin(zz * 70.0);
-        bz += 0.5 * sl * (1.0 - smoothstep(0.008, 0.025, gPx));   // fade before the slats alias
+        bz += 0.5 * sl * (1.0 - ss(0.008, 0.025, gPx));   // fade before the slats alias
       }
       n = normalize(n + vec3(tg * bu * 0.7, -bz * 0.7));
     }
@@ -363,7 +382,7 @@ void main() {
     vec3 re = emissive(h2, h2.p.z) * exp(-h2.t * 0.05);
     float fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 5.0);
     // the floor is wet and mirror-like; the other plates are satin
-    float gloss = h.m == 0.0 ? (fn.y < -0.9 ? 0.75 : 0.32) : 0.18;
+    float gloss = h.m == 0.0 ? (fn.y < -0.9 ? 0.55 : 0.3) : 0.18;
     col += re * gloss * (0.2 + 0.8 * fres);
     // glints from the light at the end of the tunnel on edges that face it
     float sp = pow(max(rr.z, 0.0), 90.0);
@@ -377,6 +396,25 @@ void main() {
   vec3 far = uCSun * (pow(toward, 200.0) * 0.5 + pow(toward, 30.0) * 0.06) * (0.85 + 0.3 * uBass + 0.3 * calm);
   vec3 haze = uCHaze * 0.012 + far;
   col = mix(col, haze, fog);
+
+  // --- the portal behind the logo: the destination, a ring of light that never comes closer ---
+  {
+    float zp = uLogoPos.z + 2.2;
+    float tp = (zp - ro.z) / max(rd.z, 1e-4);
+    if (tp > 0.0 && tp < h.t) {
+      gPx = tp * pxAng;
+      vec2 q = ro.xy + rd.xy * tp;
+      float rr = length(q);
+      float a = atan2s(q.y, q.x) / TAU + 0.5;
+      float dash = step(0.42, fract(a * 36.0 + uRingRot));
+      float tick = step(0.8, fract(a * 72.0 - uRingRot * 0.5));
+      float ring = aline(abs(rr - 2.05), 0.012) * (1.0 + 2.0 * uGlow)
+                 + aline(abs(rr - 1.86), 0.03) * dash * (0.55 + 1.2 * uGlow)
+                 + aline(abs(rr - 2.2), 0.004) * 0.8
+                 + aline(abs(rr - 1.74), 0.006) * tick * 0.7;
+      col += mix(uCLine, uCSun, 0.4) * ring;
+    }
+  }
 
   // --- the light the logo hangs in front of (drawn before the logo, so the letters cut it) ---
   float rs = length(p - uSunScr);
@@ -401,7 +439,7 @@ void main() {
       float rr = length(xy - c);
       float sz = 0.004 + 0.008 * fract(hh * 13.7);
       float pxl = tl * pxAng;
-      float g = smoothstep(sz + pxl, 0.0, rr) * (sz / (sz + pxl));
+      float g = ss(sz + pxl, 0.0, rr) * (sz / (sz + pxl));
       float tw = 0.5 + 0.5 * sin(hh * 60.0 + uTime * 4.0);
       col += mix(uCSun, uCRib, fract(hh * 7.3)) * g * (0.35 + 1.2 * uHigh * tw) * exp(-tl * 0.06);
     }
@@ -423,41 +461,58 @@ void main() {
     // black chrome face: the tunnel's lights slide across it, with a soft vertical sheen
     float sheen = 0.5 + 0.5 * qh.y * 4.0;
     vec3 lc = vec3(0.004) + uCSun * 0.02 * sheen + re * (0.45 + 0.55 * fres);
+    // a dim solid fill, so the letters read as shapes from the back of the room, not as outlines
+    lc += uCLogo * face * (0.1 + 0.05 * uMid);
     // a light that sweeps across the face on every bar, and a lift on every beat
     float sw = (qh.x - uSweep) * 2.5;
     lc += uCLogo * face * (exp(-sw * sw) * (0.5 + 0.9 * uInt) + uGlow * 0.12);
     // the rounded bevel is a neon lip; the extruded sides are tinted metal (so a turning logo stays a solid, not a slab of light)
-    float lip = smoothstep(0.12, 0.35, face) * (1.0 - smoothstep(0.88, 0.98, face));
-    float side = 1.0 - smoothstep(0.08, 0.2, face);
+    float lip = ss(0.12, 0.35, face) * (1.0 - ss(0.88, 0.98, face));
+    float side = 1.0 - ss(0.08, 0.2, face);
     lc += uCLogo * (lip * (1.1 + 1.4 * uGlow) + side * (0.08 + 0.12 * uGlow));
     // backlight wraps around the rim
     lc += uCSun * fres * 0.6;
+    // an iridescent sheen that travels across the face
+    float ir = qh.x * 1.7 + fres * 5.0 + uTime * 0.35;
+    lc += mix(mix(uColA, uColB, 0.5 + 0.5 * sin(ir)), uColC, 0.5 + 0.5 * sin(ir * 0.7 + 2.0)) * face * 0.045;
     col = lc;
   } else if (dmin < 0.03) {
     // just missed: soft neon spill and an antialiased edge
     float pxl = length(uLogoPos - ro) * pxAng / uLogoSize;
-    col += uCLogo * (smoothstep(pxl, 0.0, dmin) * 0.5 + smoothstep(0.03, 0.0, dmin) * 0.12) * (1.0 + uGlow);
+    col += uCLogo * (ss(pxl, 0.0, dmin) * 0.5 + ss(0.03, 0.0, dmin) * 0.12) * (1.0 + uGlow);
   }
 
   // --- light shafts streaming from behind the logo ---
   {
     vec2 dir = uSunScr - p;
     float jit = hash12(gl_FragCoord.xy + fract(uTime) * 17.0);
-    float acc = 0.0;
-    for (int i = 0; i < 20; i++) {
-      vec2 s = p + dir * ((float(i) + jit) / 20.0);
-      float r = length(s - uSunScr);
-      acc += exp(-r * 16.0) * (1.0 - logoMaskScr(s));
+    float acc = 0.0, acc0 = 0.0;
+    for (int i = 0; i < 24; i++) {
+      vec2 s = p + dir * ((float(i) + jit) / 24.0);
+      float w = exp(-length(s - uSunScr) * 16.0);
+      acc += w * (1.0 - logoMaskScr(s));
+      acc0 += w;
     }
-    col += uCSun * (acc / 20.0) * (0.22 + 0.12 * uBass + 0.1 * calm + 0.25 * uDrop);
+    float front = tl < h.t ? 0.25 : 1.0;                 // the logo is nearer than the haze: little light in front of it
+    col += uCSun * (acc / 24.0) * (0.22 + 0.12 * uBass + 0.1 * calm + 0.25 * uDrop) * front;
+    // volumetric beams fanning out from the light through the haze, cut by the letters
+    float vis = acc / max(acc0, 1e-4);
+    vec2 db = p - uSunScr;
+    float ab = atan2s(db.y, db.x) / TAU * 28.0;
+    float i0 = floor(ab), fa = fract(ab);
+    float n0 = hash12(vec2(mod(i0, 28.0), 3.0)), n1 = hash12(vec2(mod(i0 + 1.0, 28.0), 3.0));
+    float beam = mix(n0, n1, fa * fa * (3.0 - 2.0 * fa));
+    beam = beam * beam * beam * (0.6 + 0.4 * sin(uTime * 0.7 + i0));
+    float rb = length(db);
+    col += uCSun * beam * vis * vis * exp(-rb * 2.6) * ss(0.02, 0.12, rb) * (0.1 + 0.16 * uKickL + 0.06 * calm + 0.35 * uDrop) * front;
     // an anamorphic streak through the light, leaking between the letters
     vec2 d = p - uSunScr;
     float streak = exp(-abs(d.y) * 140.0) * exp(-abs(d.x) * 1.8) * (1.0 - logoMaskScr(p));
     col += mix(uCSun, uCLogo, 0.5) * streak * (0.3 + 0.4 * uGlow);
   }
 
-  // The bloom smears any single wild pixel over the whole frame: no NaN, no infinity, a hard ceiling.
-  if (!(col.r + col.g + col.b < 1e5)) col = vec3(0.0);
+  // The bloom smears any single wild pixel over the whole frame: every NaN source above is guarded
+  // where it arises, and this ceiling keeps one hot pixel from becoming a blot.
   gl_FragColor = vec4(clamp(col, 0.0, 16.0), 1.0);
 }
 `;
@@ -473,12 +528,18 @@ const ROUTES: number[][] = [
   [1, 0, 0, /**/ 0, 1, 0, /**/ 0.6, 0.4, 0, /**/ 0.55, 0, 0.45],
 ];
 
-function mixColor(out: THREE.Color, c: Colors, w: THREE.Vector3): void {
+function capLuma(c: THREE.Color, max: number): THREE.Color {
+  const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return l > max ? c.multiplyScalar(max / l) : c;
+}
+
+function mixColor(out: THREE.Color, c: Colors, w: THREE.Vector3, maxLuma: number): void {
   out.setRGB(
     c.a.r * w.x + c.b.r * w.y + c.c.r * w.z,
     c.a.g * w.x + c.b.g * w.y + c.c.g * w.z,
     c.a.b * w.x + c.b.b * w.y + c.c.b * w.z,
   );
+  capLuma(out, maxLuma);
 }
 
 function damp(cur: number, target: number, rate: number, dt: number): number {
@@ -488,7 +549,7 @@ function damp(cur: number, target: number, rate: number, dt: number): number {
 class LogoTunnel implements Scene {
   name = 'Logo Tunnel';
   kind: Kind = 'peak';
-  bloom = 1.0;
+  bloom = 0.85;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private mat: THREE.ShaderMaterial;
@@ -516,6 +577,7 @@ class LogoTunnel implements Scene {
     uKickL: { value: 0 },
     uSweep: { value: -3 },
     uGlow: { value: 0 },
+    uRingRot: { value: 0 },
   };
   // smoothed state
   private roll = 0;
@@ -535,6 +597,7 @@ class LogoTunnel implements Scene {
   private sy = new THREE.Vector2();
   private lastVariant = -1;
   private spin360 = 1; // 0..1 progress of the logo's turn at a phrase change (1 = at rest)
+  private ringRot = 0;
 
   constructor() {
     this.mat = new THREE.ShaderMaterial({
@@ -555,6 +618,8 @@ class LogoTunnel implements Scene {
     this.roll = 0;
     this.lastVariant = -1;
     this.spin360 = 1;
+    // each visit picks its shaft: mostly the octagon, sometimes a hexagon or a decagon (floor face flat in all)
+    this.u.uN.value = SIDES[Math.floor(Math.random() * SIDES.length)];
   }
 
   resize(_w: number, _h: number): void { /* uRes is shared */ }
@@ -589,11 +654,12 @@ class LogoTunnel implements Scene {
     const k = 1 - Math.exp(-dt * 1.2);
     for (let i = 0; i < 4; i++) this.route[i].lerp(this.routeT[i], k);
     const C = f.colors;
-    mixColor(u.uCRib.value, C, this.route[0]);
-    mixColor(u.uCLine.value, C, this.route[1]);
-    mixColor(u.uCLogo.value, C, this.route[2]);
-    mixColor(u.uCSun.value, C, this.route[3]);
-    u.uCHaze.value.copy(C.c);
+    // each role's brightness is capped, so a white palette lights the tunnel no harder than a coloured one
+    mixColor(u.uCRib.value, C, this.route[0], 0.32);
+    mixColor(u.uCLine.value, C, this.route[1], 0.38);
+    mixColor(u.uCLogo.value, C, this.route[2], 0.6);
+    mixColor(u.uCSun.value, C, this.route[3], 0.55);
+    capLuma(u.uCHaze.value.copy(C.c), 0.12);
 
     // --- camera ---
     const calm = 0.35 + 0.65 * Math.min(1, int);
@@ -650,6 +716,11 @@ class LogoTunnel implements Scene {
     this.project(this.w, u.uSunScr.value);
 
     // --- beat lights ---
+    // the portal's dashes click round a notch on every beat
+    const beatsF = (f.beats || 0);
+    const notch = Math.floor(beatsF) + Math.min(1, (beatsF - Math.floor(beatsF)) * 4);
+    this.ringRot = (notch / 36) % 1;
+    u.uRingRot.value = this.ringRot * this.rollDir;
     u.uWave.value = fb;
     u.uKickL.value = (a.kick || 0) * int;
   }
