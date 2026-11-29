@@ -26,7 +26,7 @@ const float LT = 0.09;  // logo half thickness, logo units
 
 // ---- ported: the original's palette, in the live colours ----
 vec3 palette(float d) {
-  vec3 inner = mix(uColB, uColA, uRoute);
+  vec3 inner = mix(uColB, mix(uColA, uColB, 0.3), uRoute);
   vec3 outer = mix(mix(uColC, uColA, 0.25), uColC, uRoute);
   return mix(inner, outer, clamp(d, 0.0, 1.0));
 }
@@ -121,7 +121,7 @@ void main() {
     float lit = max(dot(n, toC), 0.0);
     float gl = pow(max(dot(reflect(rd, n), toC), 0.0), 16.0);
     vec3 cc = palette(length(p) * 0.1);
-    col = col * 0.75 + cc * lit * 0.35 + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat);
+    col = col * 0.75 + cc * lit * 0.35 + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat + 2.0 * uDrop);
   } else {
     // ---- far behind: a slow nebula and a few stars ----
     vec2 dir = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
@@ -209,7 +209,6 @@ void main() {
   // the logo's own soft halo
   col += uColA * logo(qf).y * 0.18 * (1.0 - cov) * (0.6 + 0.6 * uPulse);
 
-  col *= 1.0 + 0.7 * uDrop;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -316,7 +315,7 @@ class FractalPyramid extends ShaderScene {
     // the glow is as bright in a dark palette as in a light one
     const route = this.look('route');
     const c = f.colors;
-    const inner = luma(c.b) + (luma(c.a) - luma(c.b)) * route;
+    const inner = luma(c.b) + 0.7 * (luma(c.a) - luma(c.b)) * route;
     const outer = luma(c.c) * (1 - 0.25 * (1 - route)) + luma(c.a) * 0.25 * (1 - route);
     const gain = Math.max(0.45, Math.min(1.6, 0.28 / Math.max(0.15, 0.6 * inner + 0.4 * outer)));
     this.uSym.value.set(this.look('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
