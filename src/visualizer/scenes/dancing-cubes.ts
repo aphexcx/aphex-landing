@@ -31,6 +31,7 @@ vec3 logoLocal(vec3 p) {
   vec3 d = p - uLogoPos;
   return vec3(dot(d, uLogoX), dot(d, uLogoY), dot(d, uLogoZ));
 }
+float sq(float x) { return x * x; }
 float beatEq(vec3 fp, float n) {
   float bin = fract(n);
   float fam = mod(fp.x + fp.y + fp.z, 3.0);
@@ -39,8 +40,8 @@ float beatEq(vec3 fp, float n) {
   vec3 c = fp + 0.5;
   float dl = length(c - uLogoPos);
   // a shell out of the logo on every bar, a bigger one on the phrase
-  float shell = exp(-pow((dl - uBar * 26.0) / 1.6, 2.0)) * (1.0 - uBar);
-  float big = exp(-pow((dl - uPhrase * 34.0) / 2.4, 2.0)) * (1.0 - uPhrase);
+  float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar);
+  float big = exp(-sq((dl - uPhrase * 34.0) / 2.4)) * (1.0 - uPhrase);
   float e = 0.06 + 0.44 * lvl * bin * bin * dance
           + (fam < 0.5 ? 0.3 * uKick * (0.4 + 0.6 * bin) * dance : 0.0)
           + (0.24 * shell + 0.3 * big) * dance
@@ -74,7 +75,7 @@ float logoSd(vec2 lp) {
 }
 float voxSize(vec3 id) {
   float hs = hash21(id.xy + id.z * 7.7);
-  float wv = exp(-pow((id.x / VOX - uWave) * 1.6, 2.0));
+  float wv = exp(-sq((id.x / VOX - uWave) * 1.6));
   return 0.455 + 0.03 * uKick * hs + 0.025 * wv;
 }
 float mapLogo(vec3 p) {
@@ -179,7 +180,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
     float m2 = a.x + a.y + a.z - m1 - m3;
     float edge = 1.0 - smoothstep(0.0, 0.05 + px * VOX * 1.5, m1 - m2);
     float front = smoothstep(0.3, 0.42, a.z) * step(0.0, q.z);
-    float wv = exp(-pow((q.x - uWave) * 1.6, 2.0));
+    float wv = exp(-sq((q.x - uWave) * 1.6));
     vec3 c = mix(uColA, mix(uColA, uColB, 0.5), 0.35 + 0.35 * sin(q.x * 1.3 - uTime * 0.7));
     c = mix(c, vec3(1.0), 0.25 * front);
     return c * (0.25 + 0.42 * front - 0.12 * edge * front + 0.22 * uKick + 0.45 * wv);
@@ -195,7 +196,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
   float fam = mod(fp.x + fp.y + fp.z, 3.0);
   float lvl = fam < 0.5 ? uBass + uKick : (fam < 1.5 ? uMid : uHigh);
   float dl = length(fp + 0.5 - uLogoPos);
-  float shell = exp(-pow((dl - uBar * 26.0) / 1.6, 2.0)) * (1.0 - uBar);
+  float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar);
   return pal((fam + uRoute) / 3.0) * edge * (0.08 + 0.5 * lvl * uInt + 1.2 * shell);
 }
 
