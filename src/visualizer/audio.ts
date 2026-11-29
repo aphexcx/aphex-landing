@@ -489,12 +489,14 @@ export class AudioEngine {
     const warm = time - this.startTime > 10;
     // "Low" = the kick drum is gone: either the bass fell away, or there is
     // still sub-bass but nothing is hitting in it (pads, sustained notes).
+    // The level counts only while kicks are not going on: a turn of the master
+    // or the room during steady kicks is not a breakdown.
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
     // Nothing arrives: no breakdown, and time without input never counts towards one
     if (!hearing) { this.inBreakdown = false; this.lowSince = -1; }
-    if (!signal || ratio < 0.22 || kickless) {
+    if (!signal || (ratio < 0.22 && !kicking) || kickless) {
       if (this.lowSince < 0) this.lowSince = time;
       if (!this.inBreakdown && time - this.lowSince > 3 && warm) {
         this.inBreakdown = true;
