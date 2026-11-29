@@ -42,7 +42,7 @@ export interface AudioFrame {
 const MIN_BPM = 85;
 const MAX_BPM = 170;
 const DEFAULT_BPM = 124;
-const HOP = 512;            // samples per analysis hop (~10.7ms at 48kHz)
+const HOP = 512;            // samples per analysis hop at 44.1 and 48 kHz (11.6 and 10.7 ms)
 const QUEUE_BLOCKS = 512;   // ~5s of hops
 const SPANS = [1, 2, 0.5, 4, 3];
 const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
@@ -61,12 +61,16 @@ const KICK_OVER_AVG = 1;
 // under the mids and its own wobble is no kick.
 const KICK_MID_SHARE = 0.2;
 // Kicks at a tempo: three kicks evenly spaced (within this share of the
-// spacing) at a spacing between MAX_BPM and MIN_BPM. Found from the kicks
-// alone, so a tempo estimate thrown off by a quiet minute cannot hide them.
+// spacing), from a kick on every beat at MAX_BPM to a half-time kick at
+// 100 BPM (PULSE_MAX_SEC). Found from the kicks alone, so a tempo estimate
+// thrown off by a quiet minute cannot hide them.
 const PULSE_TOL = 0.08;
-// A drop stands once kicks at a tempo follow it within this long (the
-// third kick, two beats on, at MIN_BPM).
-const RETURN_WAIT = 1.5;
+const PULSE_MAX_SEC = 1.2;
+const KICK_MEMORY = 3; // seconds of kicks kept: three at PULSE_MAX_SEC
+// After a return that did not stand, every return for this long waits for
+// its proof inside the breakdown (no flash, no cut until it stands): a wrong
+// return costs the audience one flash, never a storm.
+const DOUBT_SEC = 20;
 const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -85,6 +89,15 @@ function newContext(): AudioContext | null {
   const w = window as Window & { webkitAudioContext?: typeof AudioContext };
   const Ctx = window.AudioContext || w.webkitAudioContext;
   try { return Ctx ? new Ctx() : null; } catch (e) { return null; }
+}
+
+/**
+ * Samples per analysis hop at a sample rate: 512, doubled at 88.2 and 96 kHz
+ * and again at 176.4 and 192 kHz, so a hop is 10.7 to 11.6 ms at every rate
+ * and every count of hops in the rules below means the same time.
+ */
+function hopSamples(rate: number): number {
+  return HOP * Math.pow(2, Math.round(Math.log(Math.max(1, rate / 48000)) / Math.LN2));
 }
 
 function ema(dt: number, tau: number): number {
@@ -175,9 +188,12 @@ export class AudioEngine {
   // Drop detection
   private lowSince = -1;     // when the kick first fell away (-1: it has not)
   private inBreakdown = true; // until the first kicks arrive
-  private backAt = -1;       // the kick that ended the breakdown, until a second one confirms it
+  private backAt = -1;       // the kick that opened a return, until kicks at a tempo confirm it
   private backLowSince = -1;
   private backFlash = false;
+  private backDoubt = false; // this return waits for its proof inside the breakdown
+  private openedBy = -1e9;   // the kick that opened the last return (one kick opens one return)
+  private lastWrong = -1e9;  // when a return last failed to stand
   private lastDrop = -1e9;
   private dropEnv = 0;
   private startTime = -1;
@@ -299,7 +315,8 @@ export class AudioEngine {
     src.connect(lo); lo.connect(lo2); lo2.connect(merger, 0, 0);
     src.connect(midA); midA.connect(midB); midB.connect(merger, 0, 1);
     src.connect(hi); hi.connect(merger, 0, 2);
-    const proc = ctx.createScriptProcessor(HOP * 2, 3, 1);
+    const hopN = hopSamples(ctx.sampleRate);
+    const proc = ctx.createScriptProcessor(hopN * 2, 3, 1);
     const mute = ctx.createGain();
     mute.gain.value = 0; // the processor must reach the destination to run; it stays silent
     merger.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
@@ -313,12 +330,12 @@ export class AudioEngine {
       const c0 = ib.getChannelData(0);
       const c1 = ib.numberOfChannels > 1 ? ib.getChannelData(1) : c0;
       const c2 = ib.numberOfChannels > 2 ? ib.getChannelData(2) : c0;
-      for (let o = 0; o + HOP <= n; o += HOP) {
+      for (let o = 0; o + hopN <= n; o += hopN) {
         let a = 0, b = 0, c = 0;
-        for (let i = o; i < o + HOP; i++) { a += c0[i] * c0[i]; b += c1[i] * c1[i]; c += c2[i] * c2[i]; }
+        for (let i = o; i < o + hopN; i++) { a += c0[i] * c0[i]; b += c1[i] * c1[i]; c += c2[i] * c2[i]; }
         if (self.qLen === QUEUE_BLOCKS) { self.qHead = (self.qHead + 1) % QUEUE_BLOCKS; self.qLen--; }
         const w = ((self.qHead + self.qLen) % QUEUE_BLOCKS) * 3;
-        self.queue[w] = a / HOP; self.queue[w + 1] = b / HOP; self.queue[w + 2] = c / HOP;
+        self.queue[w] = a / hopN; self.queue[w + 1] = b / hopN; self.queue[w + 2] = c / hopN;
         self.qLen++;
         self.produced++;
       }
@@ -333,7 +350,7 @@ export class AudioEngine {
     this.input = inp;
     if (this.spare === inp) this.spare = null;
     if (old) this.release(old);
-    this.hop = HOP / inp.ctx.sampleRate;
+    this.hop = hopSamples(inp.ctx.sampleRate) / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
     this.clockOffset = NaN;
@@ -463,7 +480,7 @@ export class AudioEngine {
     const signal = this.signal;
     if (hearing && !signal) { if (this.silentSince === 0) this.silentSince = time; }
     else this.silentSince = 0;
-    while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) {
+    while (this.kickTimes.length && time - this.kickTimes[0] > KICK_MEMORY) {
       this.kickTimes.shift(); this.kickPulse.shift();
     }
     // 'live' only while hops arrive; an input that delivers nothing is as good as off
@@ -531,41 +548,54 @@ export class AudioEngine {
       this.lowSince = -1;
     }
     // The kick is back: its first kick ends the breakdown on the spot, and
-    // after a long one it is the drop. It stands,
-    // and spends the drop, only when kicks at a tempo follow within
-    // RETURN_WAIT; a lone hit, or hits with no tempo between them, put the
-    // show back in its breakdown with the drop still to come.
+    // after a long one it is the drop. It stands, and spends the drop, only
+    // when kicks at a tempo follow it; a lone hit, or hits with no tempo
+    // between them, put the show back in its breakdown with the drop still
+    // to come. One kick opens at most one return, and for DOUBT_SEC after a
+    // return that did not stand, a return waits inside the breakdown and
+    // drops only once it stands.
     if (this.backAt >= 0) {
       const back = this.backAt;
       const ks = this.kickTimes;
-      let confirmed = false;
+      const far = PULSE_MAX_SEC * (1 + PULSE_TOL);
+      let confirmed = false, followed = false;
       for (let i = 0; i < ks.length; i++) {
-        if (ks[i] - back > 0 && this.kickPulse[i]) confirmed = true;
+        if (ks[i] <= back) continue;
+        if (ks[i] - back <= far) followed = true;
+        if (this.kickPulse[i]) confirmed = true;
       }
+      // Proof can come until two spacings of a half-time kick have passed;
+      // a hit that no kick follows within one spacing is alone
+      const wait = (followed ? 2 * far : far) + 0.25;
       if (confirmed) {
+        if (this.backDoubt) {
+          this.inBreakdown = false;
+          this.lowSince = -1;
+          if (this.backFlash) this.drop(f, back, time);
+        }
         if (this.backFlash) this.lastDrop = back;
         this.backAt = -1;
-      } else if (time - back > RETURN_WAIT + 0.25) {
-        this.inBreakdown = true;
-        this.lowSince = this.backLowSince;
+      } else if (time - back > wait) {
+        if (!this.backDoubt) {
+          this.inBreakdown = true;
+          this.lowSince = this.backLowSince;
+          f.onFalseReturn = true;
+        }
+        this.lastWrong = time;
         this.backAt = -1;
-        f.onFalseReturn = true;
       }
     }
-    if (this.inBreakdown && signal && time - this.lastKick < 0.25) {
+    if (this.inBreakdown && this.backAt < 0 && signal && time - this.lastKick < 0.25 && this.lastKick > this.openedBy) {
       const long = this.lowSince >= 0 && time - this.lowSince > 6;
-      this.inBreakdown = false;
+      this.openedBy = this.lastKick;
       this.backAt = this.lastKick;
       this.backLowSince = this.lowSince;
       this.backFlash = long && time - this.lastDrop > 20;
-      this.lowSince = -1;
-      if (this.backFlash) {
-        f.onDrop = true;
-        this.dropEnv = 1;
-        // The drop lands on a downbeat: start a new phrase here (published below)
-        this.beatPos = Math.round(this.beatPos);
-        this.phraseOrigin = this.beatPos;
-        this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
+      this.backDoubt = time - this.lastWrong < DOUBT_SEC;
+      if (!this.backDoubt) {
+        this.inBreakdown = false;
+        this.lowSince = -1;
+        if (this.backFlash) this.drop(f, this.backAt, time);
       }
     }
 
@@ -679,6 +709,15 @@ export class AudioEngine {
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
   }
 
+  /** The drop: the flash, and a new phrase from the kick it landed on (published below). */
+  private drop(f: AudioFrame, at: number, time: number): void {
+    f.onDrop = true;
+    this.dropEnv = 1;
+    this.beatPos = Math.round(this.beatPos);
+    this.phraseOrigin = Math.round(this.beatPos - (time - at) * this.bpm / 60);
+    this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat (and a bar and a phrase when on the kick)
+  }
+
   /** An onset (any sound starting): it feeds the tempo estimate only. */
   private onOnset(t: number, strength: number): void {
     if (t - this.lastOnset <= 0.1) return;
@@ -704,7 +743,7 @@ export class AudioEngine {
     for (let j = ks.length - 1; j >= 0 && !pulse; j--) {
       const gap = t - ks[j];
       if (gap < 60 / MAX_BPM * (1 - PULSE_TOL)) continue;
-      if (gap > 60 / MIN_BPM * (1 + PULSE_TOL)) break;
+      if (gap > PULSE_MAX_SEC * (1 + PULSE_TOL)) break;
       for (let i = j - 1; i >= 0; i--) {
         const d = ks[j] - ks[i] - gap;
         if (Math.abs(d) < PULSE_TOL * gap) { pulse = true; break; }

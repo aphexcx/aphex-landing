@@ -44,7 +44,7 @@ export interface Row {
 
 export const PHASE_MS = 30;
 export const DROP_LATE = 0.25;
-export const CALL_OFF = 2;
+export const CALL_OFF = 3;
 /** A drop that waits for its proof (kicks at a tempo) comes this late at most. */
 export const PROVED_LATE = 1.3;
 /** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
@@ -167,7 +167,7 @@ function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
     track: tr,
     expect: {
       bpm: bpm, phase: [back + 5, secs],
-      peak: [[6, lastKick + 1.5], [back + 0.5, secs]],
+      peak: [[6, lastKick + 1.5], [back + (o.impact && back - hit < 22 ? PROVED_LATE + 0.2 : 0.5), secs]],
       rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + CALL_OFF + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
       drops: [back],
       lone: o.impact ? [hit] : undefined,
@@ -269,7 +269,7 @@ function twoHits(): Row {
     name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
     finding: 'B3',
     track: tr,
-    expect: { bpm: bpm, peak: [[6, 21], [back + 0.5, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
+    expect: { bpm: bpm, peak: [[6, 21], [back + PROVED_LATE + 0.2, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
   };
 }
 
@@ -311,7 +311,7 @@ function sparseReturn(bpm: number, every: number, hats: boolean): Row {
     track: tr,
     expect: half
       ? { peak: [[6, lastKick + 1.5], [back + PROVED_LATE + 0.5, secs]], rest: [[lastKick + 6, back - 0.05]], drops: [back], dropLate: PROVED_LATE }
-      : { maxFlashes: 1 },
+      : { maxFlashes: 1, lone: tr.kickTimes },
   };
 }
 
@@ -326,7 +326,7 @@ function sparse(bpm: number, every: number, hats: boolean): Row {
     finding: 'B3',
     track: tr,
     // Half-time is a peak with no drop after the first kick; once a bar may rest, but flashes at most once
-    expect: half ? { peak: [[6, secs]], drops: [] } : { maxFlashes: 1 },
+    expect: half ? { peak: [[6, secs]], drops: [] } : { maxFlashes: 1, lone: tr.kickTimes },
   };
 }
 
@@ -465,8 +465,20 @@ export function rows(): Row[] {
   for (const bpm of [128, 140]) out.push(sparse(bpm, 4, false));
   for (const bpm of [120, 128, 140]) { out.push(sparseReturn(bpm, 2, true)); out.push(sparseReturn(bpm, 2, false)); }
   for (const bpm of [128, 140]) out.push(sparseReturn(bpm, 4, true));
-  for (const hz of [1.5, 2, 2.5, 3, 4]) { out.push(beating(hz, false, 'beat')); out.push(beating(hz, true, 'beat')); }
-  out.push(beating(2, false, 'tremolo'));
+  // At 3 and 4 Hz two equal tones, and a 2 Hz tremolo, swing the bass band as fast and as far as a
+  // 2 to 3 dB compressed kick lifts it: in one hop 0.4 to 0.9 of the band's average, ending 1.0 to 1.4
+  // times over it (compressed 2 dB: 0.2 to 0.9 and 1.2 to 1.35). Three bands cannot tell them apart.
+  const swing = 'the beat swings the bass band as fast and as far as a 2 to 3 dB compressed kick';
+  for (const hz of [1.5, 2, 2.5, 3, 4]) {
+    for (const pad of [false, true]) {
+      const r = beating(hz, pad, 'beat');
+      if (hz >= 3) r.limit = swing;
+      out.push(r);
+    }
+  }
+  const trem = beating(2, false, 'tremolo');
+  trem.limit = swing;
+  out.push(trem);
   out.push(beating(0, true, 'pump'));
   for (const gap of [1.4, 1.65, 1.9, 2.5]) out.push(loneHits(gap));
   for (const rate of [44100, 48000, 96000, 192000]) {
