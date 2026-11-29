@@ -156,6 +156,7 @@ void main() {
     float lid = mod(id, 8.0);                        // 8 divides the 1024-layer wrap of the travel
     // each layer's trim takes the next colour along; the palette's saturated colour leads
     vec3 trimC = mix(neon(route(uRoute.x + lid * 0.375)), neon(uColB), 0.3);
+    trimC *= min(3.0, inversesqrt(max(luma(trimC), 0.05) / 0.45));   // a deep blue reads as bright as a white
     float toCore = length(P) / sg;                    // scale-free distance to the core
     float E = 1.0 / (0.15 + sq(toCore));              // core light reaching this layer
 
@@ -175,7 +176,9 @@ void main() {
       float brushed = 0.8 + 0.2 * hash11(floor(q.y * 1400.0) + lid * 31.0);
       float band = exp(-sq((R.y - uSweep) * 8.0)) + 0.3 * exp(-sq((R.y + 0.35) * 4.0)) + 0.15 * exp(-sq(R.x * 2.0));
       vec3 env = mix(uColC, uColA, 0.4) * 0.05 * band * brushed * mix(1.0, 0.55 + 0.9 * tone, pdet);
-      cF = neon(uColC) * 0.004 + env + hazeCol * 0.008 * E;
+      // glossy dark metal: a soft gradient across the letters, brighter toward the core
+      float sheen = 0.5 + 0.5 * clamp(1.0 - length((q - OL) * vec2(0.7, 3.0)), 0.0, 1.0);
+      cF = neon(uColC) * (0.006 + 0.012 * sheen) + env + hazeCol * 0.01 * E * sheen;
       // panel grooves: an inset seam, cross seams, and the plates' gaps
       float seam = boxLine(ins - 0.024, 0.0014, fp);
       float cross = boxLine(fract(q.x * 7.0 + lid * 0.37) - 0.5, 0.0035 * 7.0, fp * 7.0) * step(0.03, ins);
@@ -186,7 +189,11 @@ void main() {
       // the neon trim just inside the edge
       // the neon trim just inside the edge, with a bright band running across it once a bar
       float chase = exp(-sq((q.x - (uSweep * -1.6 + 0.0)) * 5.0)) * (0.4 + 0.6 * uInt);
-      cF += trimC * glowLine(ins - 0.007, 0.0026, fp) * (0.9 + 0.4 * uBeat + 2.4 * pulse + 1.2 * uDrop + 1.0 * uRoute.w + 1.3 * chase);
+      // (never thinner than about three pixels, so a logo far down the nest still reads from the back of the room)
+      float tw = max(0.0026, 1.5 * fp);
+      cF += trimC * glowLine(ins - max(0.007, tw + 0.0008), tw, fp) * (0.9 + 0.4 * uBeat + 2.4 * pulse + 1.2 * uDrop + 1.0 * uRoute.w + 1.3 * chase);
+      // a faint glow in the letter's own colour, so the letters read as solid shapes, not outlines
+      cF += trimC * 0.03 * (1.0 + 1.5 * pulse) * smoothstep(0.0, 0.02, ins);
       // bevel: the very edge catches the core light
       cF += coreCol * glowLine(ins - 0.0008, 0.0008, fp) * (0.6 + 2.0 * pulse) * E * 0.4;
     }
@@ -216,6 +223,23 @@ void main() {
     if (T < 0.01) break;
   }
   float T0 = 1.0;  // the haze and dust are drawn in front of the first solid surface (tEnd)
+
+  // ---- far behind the core: a faint nebula, so no corner is flat black ----
+  if (T > 0.0) {
+    vec2 dv = rd.xy / -rd.z;
+    vec2 nq = rot(uTime * 0.01) * dv * 1.6;
+    float nb = 0.0, amp = 0.5;
+    for (int o = 0; o < 4; o++) {
+      vec2 i = floor(nq), fq = fract(nq);
+      fq = fq * fq * (3.0 - 2.0 * fq);
+      float n = mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), fq.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), fq.x), fq.y);
+      nb += amp * n;
+      nq = nq * 2.03 + vec2(1.7, 9.2);
+      amp *= 0.5;
+    }
+    nb = smoothstep(0.35, 0.95, nb);
+    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.035 * (0.6 + 0.4 * length(dv));
+  }
 
   // ---- light in the haze ----
   {
@@ -305,9 +329,14 @@ void main() {
 function fineSdf(): THREE.DataTexture {
   const logo = U.uLogo.value;
   const img = logo ? (logo.image as HTMLCanvasElement | null) : null;
-  const ctx = img && img.getContext ? img.getContext('2d') : null;
-  if (!img || !ctx) throw new Error('Zoom Through needs the shared logo texture (a 2D canvas)');
+  if (!img || !img.width) throw new Error('Zoom Through needs the shared logo texture (a canvas)');
   const W = img.width, H = img.height;
+  // Read a copy (one readback, so the browser does not warn about the shared canvas)
+  const copy = document.createElement('canvas');
+  copy.width = W; copy.height = H;
+  const ctx = copy.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Zoom Through: no 2D canvas');
+  ctx.drawImage(img, 0, 0);
   const src = ctx.getImageData(0, 0, W, H).data;
   const n = W * H;
   const outside = new Float32Array(n), inside = new Float32Array(n);
