@@ -16,6 +16,10 @@ import { Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
 const S = 4.5;            // length of one bay (bulkhead to bulkhead)
 const CELLS = 32;         // the corridor pattern repeats after this many bays
 const PERIOD = S * CELLS; // so the scroll can wrap without a seam
+// Everything that moves with the scroll repeats on a length that divides PERIOD (bays, panels, clamps,
+// pipe pulses, dust, the portal's rings: 48 per PERIOD), so the wrap from PERIOD back to 0 never shows.
+const PANEL_ROWS = PERIOD / 2.25;          // wall panel rows per PERIOD (panels are 2.25 long): 64
+const DUST_LEN = PERIOD / 2;               // the dust's depth: 72
 const LOGO_S = 4.2;       // half the logo's width
 const LOGO_Z = -8.6;      // the logo's distance ahead of the camera
 const PORTAL_Z = -27;     // the portal's distance ahead of the camera
@@ -301,7 +305,7 @@ void main() {
       vec2 cell = floor(pg);
       vec2 g = fract(pg) - 0.5;
       float seam = smoothstep(0.485, 0.5, max(abs(g.x), abs(g.y)));
-      float ph = hash21(mod(cell, vec2(64.0, ${CELLS * 3}.0)) + floor(u * 0.1));
+      float ph = hash21(mod(cell, vec2(64.0, ${PANEL_ROWS}.0)) + floor(u * 0.1));
       vec3 alb = vec3(0.02 + 0.05 * ph) * (1.0 - seam * 0.5);
       col = alb * lit * ao;
       float vent = step(0.82, ph) * (1.0 - smoothstep(0.0, 0.08, abs(g.y))) * step(abs(g.x), 0.3);
@@ -316,7 +320,7 @@ void main() {
       vec3 alb = vec3(0.1);
       float face = step(0.7, n.z);
       float seam = (1.0 - smoothstep(0.0, 0.03, abs(fract(v / 1.0) - 0.5) - 0.47)) * face;
-      float bolt = face * (1.0 - smoothstep(0.04, 0.07, length(vec2(fract(v / 0.62) - 0.5, (u - (RI + 2.15)) / 0.62))));
+      float bolt = face * (1.0 - smoothstep(0.04, 0.07, length(vec2(fract(v / 0.62) - 0.5, (u - (RI + 1.72)) / 0.62))));
       col = alb * (1.0 - seam * 0.6) * lit * ao;
       col += lit * bolt * 0.12;
       col += spc * 0.09 * (1.0 - seam * 0.8) * ao;
@@ -349,11 +353,13 @@ void main() {
       vec3 rl = uLogoRot * rr;
       float sky = smoothstep(-0.35, 0.55, rl.y);
       vec3 grad = mix(uHazeCol * 0.04, mix(vec3(1.0), uLogoTint, 0.5) * 1.15, sky);
-      grad += uLogoTint * 1.1 * exp(-pow((rl.y - 0.12) * 9.0, 2.0)); // a bright horizon line across the letters
+      float hy = (rl.y - 0.12) * 9.0;
+      grad += uLogoTint * 1.1 * exp(-hy * hy); // a bright horizon line across the letters
       vec3 chrome = (refl * 0.8 + grad * 0.8) * mix(vec3(0.9), uLogoTint, 0.25) * (0.85 + 0.5 * fres);
       float front = smoothstep(0.6, 0.9, nl.z);
       float sweepX = (q.x / uLogoS) * 0.8 + (q.y / uLogoS) * 1.5;
-      float glint = exp(-pow((sweepX - uSweep) * 3.2, 2.0)) * front;
+      float gx = (sweepX - uSweep) * 3.2;
+      float glint = exp(-gx * gx) * front;
       col = chrome + uLogoTint * 0.06 * front;
       col += uEdgeCol * (1.0 - front) * (0.9 + 1.2 * uPulse);
       col += mix(vec3(1.0), uLogoTint, 0.4) * glint * (0.25 + 0.6 * uPulse);
@@ -374,7 +380,7 @@ void main() {
     float oc = fold8(q).x;
     float rr = max(oc, 0.02);
     float lz = log(rr);
-    float z = lz * 1.4 - uScroll * 0.32;
+    float z = lz * 1.4 - uScroll * 48.0 / ${PERIOD}.0;
     float rings = pow(0.5 + 0.5 * cos(z * TAU), 8.0);
     float ang = atan(q.y, q.x);
     float swirl = pow(0.5 + 0.5 * sin(ang * 3.0 + lz * 4.0 - uTime * 0.8), 3.0);
@@ -415,7 +421,7 @@ void main() {
     float along;
     float dist = lineGlow(ro, rd, vec3(0.0, 0.0, uPortalZ), d, tHit, along);
     float wdt = 0.035 + along * 0.007;
-    float b = exp(-dist * dist / (wdt * wdt)) * smoothstep(0.0, 3.0, along) * (1.0 - smoothstep(-uPortalZ - 14.0, -uPortalZ - 2.0, along));
+    float b = exp(-dist * dist / (wdt * wdt)) * smoothstep(1.0, 7.0, along) * (1.0 - smoothstep(-uPortalZ - 14.0, -uPortalZ - 2.0, along));
     col += mix(uPortalCol, uFrameCol, mod(float(i), 2.0)) * b * uBeamAmt * 0.22;
   }
   // An anamorphic streak through the portal's core (dimmed where the logo hides the core, and on the logo)
@@ -429,7 +435,7 @@ void main() {
     vec3 lq = uLogoRot * (ro + pc * tl - uLogoPos);
     float vis = 1.0 - 0.75 * logo(lq.xy / uLogoS).x;
     float onLogo = (hit && h.y > 3.5 && h.y < 4.5) ? 0.25 : 1.0;
-    float streak = exp(-abs(dd.y) * 70.0) * exp(-abs(dd.x) * 1.1) + exp(-length(dd) * 9.0) * 0.4;
+    float streak = exp(-abs(dd.y) * 70.0) * exp(-abs(dd.x) * 1.1) * smoothstep(0.02, 0.25, abs(dd.x));
     col += mix(uPortalCol, uFrameCol, 0.4) * streak * uFlare * vis * onLogo;
   }
 
@@ -437,7 +443,7 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
   float vz = -dot(pos - ro, uCamFwd);
   float nd = (uDepthAB.x * vz + uDepthAB.y) / -vz;
-  gl_FragDepth = hit ? clamp(nd * 0.5 + 0.5, 0.0, 1.0) : 1.0;
+  gl_FragDepth = (hit || tPortal < 1e3) ? clamp(nd * 0.5 + 0.5, 0.0, 1.0) : 1.0;
 }`;
 
 // Sparks: embers in the corridor's air that rush past the camera faster than the walls do;
@@ -494,13 +500,13 @@ attribute vec4 aRand;
 varying vec3 vCol;
 void main() {
   vec3 p = position;
-  p.z = -mod(-position.z - uScroll * 0.999, 64.0) + 3.0;
+  p.z = -mod(-position.z - uScroll, ${DUST_LEN}.0) + 3.0;
   p.xy += vec2(sin(uTime * 0.3 + aRand.x * 6.28), cos(uTime * 0.25 + aRand.y * 6.28)) * 0.15;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uSize * (0.5 + aRand.z) / max(0.6, -mv.z);
   float tw = 0.4 + 0.6 * step(0.7, fract(aRand.w * 13.0 + uTime * (0.5 + aRand.x)));
-  vCol = mix(uColA, uColB, aRand.y) * (0.12 + 0.45 * uHigh2 * tw) * (1.0 - smoothstep(30.0, 64.0, -mv.z)) * smoothstep(0.6, 2.0, -mv.z);
+  vCol = mix(uColA, uColB, aRand.y) * (0.12 + 0.45 * uHigh2 * tw) * (1.0 - smoothstep(30.0, ${DUST_LEN - 6}.0, -mv.z)) * smoothstep(0.6, 2.0, -mv.z);
 }`;
 
 const DUST_FS = /* glsl */ `
@@ -611,7 +617,7 @@ export class Chamber implements Scene {
     const dp = new Float32Array(DUST * 3), dr = new Float32Array(DUST * 4);
     for (let i = 0; i < DUST; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 6.2;
-      dp[i * 3] = Math.cos(a) * r; dp[i * 3 + 1] = Math.sin(a) * r; dp[i * 3 + 2] = -Math.random() * 64;
+      dp[i * 3] = Math.cos(a) * r; dp[i * 3 + 1] = Math.sin(a) * r; dp[i * 3 + 2] = -Math.random() * DUST_LEN;
       for (let k = 0; k < 4; k++) dr[i * 4 + k] = Math.random();
     }
     const dg = new THREE.BufferGeometry();
@@ -709,7 +715,7 @@ export class Chamber implements Scene {
     this.sway = Math.sin(t * 0.21) * 0.9;
     const cam = this.camera;
     cam.position.set(this.sway, this.camY + Math.cos(t * 0.17) * 0.5, 0);
-    cam.rotation.set(Math.sin(t * 0.13) * 0.04 + (this.camY < -0.5 ? 0.04 : 0), Math.sin(t * 0.11) * 0.06 - this.sway * 0.03,
+    cam.rotation.set(Math.sin(t * 0.13) * 0.04 + 0.04 * Math.min(1, Math.max(0, -this.camY / 1.6)), Math.sin(t * 0.11) * 0.06 - this.sway * 0.03,
       Math.sin(t * 0.09) * 0.25 + this.roll);
     cam.fov = 62 + 3 * pulse + 10 * a.dropFlash;
     cam.updateProjectionMatrix();
