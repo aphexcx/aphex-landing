@@ -32,7 +32,7 @@ uniform vec3 uSignC, uSignR, uSignU, uSignN;
 uniform vec4 uCrown;       // the inscription, in angles seen from the camera: middle radius, half height, half arc, Einstein radius
 uniform float uSignDs;     // camera to sign distance
 uniform float uSweep;
-uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop and the kick)
+uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop)
 uniform float uJetLen;     // how far up the axis they reach (horizon radii)
 
 #define kPi 3.1415926535897932
@@ -181,8 +181,8 @@ float PerlinNoise1D(float Position) {
 }
 
 // ---- the reference's JetColor (its twisted jet shell at 0.8 c), for a Schwarzschild hole ----
-// The reference shows it only above an accretion rate of 1e-2 Eddington; here uJet (the drop, and the
-// kick) sets its brightness and uJetLen how far it reaches before it fades.
+// The reference shows it only above an accretion rate of 1e-2 Eddington; here uJet (the drop, fading over about
+// 6 s) sets its brightness and uJetLen how far it reaches before it fades.
 vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float RayMarchPhase) {
   vec4 CurrentResult = BaseColor;
   const float InterRadius = iInterRadiusRs, OuterRadius = iOuterRadiusRs;
