@@ -79,3 +79,7 @@ Because Pages can't serve a second domain, `aphex.dj` forwards to `aphex.cx`. Pa
 ### Making aphex.dj the primary instead
 
 Swap the roles, following the same order as above: verify `aphex.dj` in your account's Pages settings, change the repo's custom domain (and the `CNAME` file) to `aphex.dj`, then put the GitHub Pages records above on `aphex.dj` and re-enable **Enforce HTTPS**. Finally, redirect `aphex.cx` to `aphex.dj` the same way.
+
+## Credits
+
+- Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
