@@ -79,11 +79,39 @@ void main() {
   vec2 qb = vec2(dot(pb, lx), dot(pb, ly)) / LW;
   float df = logo2(qf), db = logo2(qb);
   float px = (length(ro) / 3.0) / (uRes.x * LW);   // one pixel, in logo units
+  // The solid between the caps is the letter's outline swept from qf to qb: its
+  // nearest distance (dsw), and how deep along the wall a ray first meets it (s1).
+  // Only where the wall can come within two pixels of the ray: the outline moves
+  // at most |qv| over the sweep, so the sweep is never nearer than (df + db - |qv|) / 2.
+  vec2 qv = qb - qf;
+  float dsw = min(df, db);
+  float ssw = df <= db ? 0.0 : 1.0;
+  float s1 = df < 0.0 ? 0.0 : 2.0;
+  if (df > -px && 0.5 * (df + db - length(qv)) < 2.0 * px) {
+    float dPrev = df;
+    for (int k = 1; k < 7; k++) {
+      float sk = float(k) / 7.0;
+      float d = logo2(qf + qv * sk);
+      if (d < dsw) { dsw = d; ssw = sk; }
+      if (d < 0.0 && dPrev >= 0.0 && s1 > 1.5) s1 = sk + (1.0 / 7.0) * d / (dPrev - d);
+      dPrev = d;
+    }
+    if (db < 0.0 && dPrev >= 0.0 && s1 > 1.5) s1 = 1.0 + (1.0 / 7.0) * db / (dPrev - db);
+    // close in on the nearest point (half a pixel at the largest tilt)
+    float h = 0.5 / 7.0;
+    for (int k = 0; k < 2; k++) {
+      float sa = clamp(ssw - h, 0.0, 1.0), sb = clamp(ssw + h, 0.0, 1.0);
+      float da = logo2(qf + qv * sa), dc = logo2(qf + qv * sb);
+      if (da < dsw) { dsw = da; ssw = sa; }
+      if (dc < dsw) { dsw = dc; ssw = sb; }
+      h *= 0.5;
+    }
+  }
   float covF = 1.0 - smoothstep(-px, px, df);
-  float covB = 1.0 - smoothstep(-px, px, db);
-  float covS = max(covB - covF, 0.0);
-  float cov = max(covF, covB);
-  float dmin = min(df, db);
+  float cov = max(covF, 1.0 - smoothstep(-px, px, dsw));
+  float covS = max(cov - covF, 0.0);
+  float dmin = dsw;
+  float wallS = s1 < 1.5 ? s1 : ssw;   // 0 at the front edge, 1 at the back
 
   // ---- ported raymarch, with the glow of the original ----
   float t = 0.0;
@@ -94,14 +122,15 @@ void main() {
     for (int i = 0; i < 64; i++) {
       vec3 p = ro + rd * t;
       float mF = mapF(p) * 0.5;
-      // nothing of the fold stands in front of the letters (a clear margin round them)
+      // nothing of the fold stands in front of the letters: near them, the crystals in
+      // front thin away smoothly to nothing (a margin round the letters)
       float front = step(t, tf);
-      float clear = front * (1.0 - step(0.07, dmin));
-      if (mF < thr && clear < 0.5) { hit = 1.0; break; }
+      float keep = mix(1.0, smoothstep(0.02, 0.09, dmin), front);
+      if (mF < thr * keep) { hit = 1.0; break; }
       if (mF > 100.0) break;
       float fade = mix(1.0, 0.15 + 0.85 * smoothstep(0.0, 0.07, dmin), front);
       col += palette(length(p) * 0.1) / (400.0 * max(mF, 0.004)) * fade;
-      t += max(mF, clear * 0.05);
+      t += max(mF, (1.0 - keep) * (1.0 - keep) * 0.05);
     }
   }
   // the original wrote its glow straight to the screen: bring it to linear light
@@ -128,19 +157,25 @@ void main() {
   } else if (cov < 0.999) {
     // ---- far behind: a slow nebula and a few stars (not under the solid letters) ----
     vec2 hz = dot(rd.xz, rd.xz) > 1e-12 ? rd.xz : vec2(1.0, 0.0);
-    vec2 dir = vec2(atan(hz.y, hz.x), asin(clamp(rd.y, -1.0, 1.0)));
-    vec2 np = dir * vec2(5.0, 7.0) + vec2(uTime * 0.01, 0.0);
+    // round the sky with no seam: a whole number of cells per turn, the cells wrapped
+    float az = atan(hz.y, hz.x) / TAU + 0.5;
+    float el = asin(clamp(rd.y, -1.0, 1.0));
+    vec2 np = vec2(az * 32.0 + uTime * 0.01, el * 7.0);
+    float per = 32.0;
     float nb = 0.0, amp = 0.55;
     for (int o = 0; o < 3; o++) {
       vec2 i0 = floor(np), f0 = fract(np);
       f0 = f0 * f0 * (3.0 - 2.0 * f0);
-      nb += amp * mix(mix(hash21(i0), hash21(i0 + vec2(1.0, 0.0)), f0.x), mix(hash21(i0 + vec2(0.0, 1.0)), hash21(i0 + 1.0), f0.x), f0.y);
-      np = np * 2.07 + 3.1; amp *= 0.5;
+      float xa = mod(i0.x, per), xb = mod(i0.x + 1.0, per);
+      nb += amp * mix(mix(hash21(vec2(xa, i0.y)), hash21(vec2(xb, i0.y)), f0.x),
+                      mix(hash21(vec2(xa, i0.y + 1.0)), hash21(vec2(xb, i0.y + 1.0)), f0.x), f0.y);
+      np = np * 2.0 + vec2(0.0, 3.1); per *= 2.0; amp *= 0.5;
     }
     nb = smoothstep(0.35, 0.95, nb);
     col += mix(uColC, uColB, nb) * nb * nb * 0.08 * (0.7 + 0.3 * uBass);
-    vec2 sq = dir * 150.0;
+    vec2 sq = vec2(az * 960.0, el * 150.0);
     vec2 id = floor(sq);
+    id.x = mod(id.x, 960.0);
     vec2 fs = fract(sq) - 0.5;
     float h = hash21(id);
     vec2 o = vec2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5;
@@ -157,7 +192,7 @@ void main() {
       vec2 s2 = uv * (1.0 - fk * 0.9);
       vec3 r2 = normalize(cf * 3.0 + s2.x * cs + s2.y * cu);
       vec3 p2 = ro + r2 * (-oz / dot(r2, lz));
-      occ += logo(vec2(dot(p2, lx), dot(p2, ly)) / LW).x;
+      occ += step(logo2(vec2(dot(p2, lx), dot(p2, ly)) / LW), 0.0);
     }
     float open = 1.0 - occ / 12.0;
     float r = length(uv);
@@ -210,7 +245,7 @@ void main() {
       face += mix(uColC, rg, 0.5) * rg * 0.7 * (0.12 + 0.35 * fres);
     }
     // side walls: lit hard by the swarm behind
-    float along = clamp(df / max(df - db, 1e-4), 0.0, 1.0);   // 0 at the front edge, 1 at the back
+    float along = clamp(wallS, 0.0, 1.0);
     vec3 side = palette(0.2 + 0.3 * along) * (0.5 + 0.45 * uBeat + 0.4 * uPulse) * (0.6 + 0.4 * along);
     vec3 lcol = (face * covF + side * covS) / max(cov, 1e-4);
     col = mix(col, lcol, cov);
