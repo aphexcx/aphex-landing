@@ -1,7 +1,7 @@
 // Aphex live visualizer — /live/
-// Open it on the screen behind the decks, click once (fullscreen + mic),
-// and it runs on its own: beat/BPM/drop detection from the microphone
-// drives a rotation of logo scenes.
+// Open it on the screen behind the decks (the mic starts as it opens),
+// click once for fullscreen, and it runs on its own: beat/BPM/drop
+// detection from the microphone drives a rotation of logo scenes.
 //
 // Keys: F fullscreen · H stats · → / ← next / previous scene ·
 //       1-9 lock a scene · 0 or L unlock (auto) · P change palette
@@ -27,6 +27,7 @@ import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
 import { chillwavePlanet } from './scenes/chillwave-planet';
 import { DemoSource } from './demo';
+import { fixedQuality } from './options';
 
 declare global {
   interface Window {
@@ -115,7 +116,8 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
   });
 
   const maxRatio = Math.min(window.devicePixelRatio || 1, 1.5);
-  let quality = params.has('q') ? Math.max(0.3, Math.min(1, parseFloat(params.get('q') || '1'))) : 1;
+  const fixedQ = fixedQuality(params.get('q')); // null: not given, or not a number
+  let quality = fixedQ === null ? 1 : fixedQ;
   let W = 0, H = 0;
 
   const rtOpts = { type: THREE.HalfFloatType, samples: 4, depthBuffer: true };
@@ -182,6 +184,9 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
   resize();
 
   // ---- Audio ----
+  // One clock for the frames and the mic watchdog
+  const clock = { last: performance.now() / 1000 };
+  const startT = clock.last;
   const audio = new AudioEngine();
   let demo: DemoSource | null = null;
   if (params.has('demo')) {
@@ -190,10 +195,8 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
   } else {
     audio.start();
   }
-  setInterval(function () { if (!demo) audio.watchdog(); }, 3000);
+  setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
 
-  const clock = { last: performance.now() / 1000 };
-  const startT = clock.last;
   const director = new Director(scenes, 0);
   const lockName = params.get('scene');
   if (lockName) {
@@ -288,7 +291,7 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
 
     // Adaptive quality: hold ~60fps on whatever machine drives the screen
     frameAvg += 0.05 * (dt * 1000 - frameAvg);
-    if (!params.has('q') && now - lastQualityChange > 3) {
+    if (fixedQ === null && now - lastQualityChange > 3) {
       if (frameAvg > 21 && quality > 0.45) { quality *= 0.85; lastQualityChange = now; resize(); }
       else if (frameAvg < 15 && quality < 1) { quality = Math.min(1, quality * 1.1); lastQualityChange = now; resize(); }
     }
