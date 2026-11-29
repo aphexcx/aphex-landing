@@ -30,7 +30,10 @@ interface Phase {
   scene?: boolean;
   /** Each frame's work varies by up to this share, either way. */
   wobble?: number;
+  /** That share of the frames (at random) does `factor` times the work: a late frame wherever it no longer fits a period. */
+  spikes?: Spikes;
 }
+interface Spikes { share: number; factor: number }
 
 function rand(seed: number): () => number {
   let s = seed;
@@ -63,6 +66,7 @@ function play(phases: Phase[], start: number, seed?: number): Run {
       const cost = typeof ph.cost === 'number' ? ph.cost : ph.cost(t - t0);
       let work = (ph.fixed || 0) + cost * g.q * g.q;
       if (ph.wobble) work *= 1 + (r() - 0.5) * 2 * ph.wobble;
+      if (ph.spikes && r() < ph.spikes.share) work *= ph.spikes.factor; // no draw without spikes: the other rows play as before
       const ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + (r() - 0.5) * 0.4;
       const before = Math.floor(t);
       t += ms / 1000;
@@ -179,6 +183,15 @@ test('G4: from 50 Hz back to 60 Hz with no display event, a scene whose frames s
   // 15.6 +- 12% at full quality misses 60 Hz on about one frame in five (a mean near 20 ms: fine against a
   // 50 Hz pace held over, lost against 60); one step down (11.3 +- 12%) holds it
   assert.equal(settles(run, 1, 120, SETTLE, 420), null);
+});
+
+test('a 60 Hz screen, one frame in ten late (two periods), the rest on time, for a minute: one step down, every frame on time', function () {
+  // 10 ms of work fits a 60 Hz period at full quality; one frame in ten does twice that (20 ms: two periods, a
+  // picture shown twice). The mean is 1.1 periods: never lost (over 1.2), never held (1.08 or under), so a
+  // judge of the mean alone stays at full quality for ever. One step down (7.2 ms, its heavy frames 14.5) holds
+  // every frame on time.
+  const run = play([{ sec: 60, hz: 60, cost: 10, spikes: { share: 0.1, factor: 2 } }], 0);
+  assert.equal(settles(run, 1, 0, 10, 60), null);
 });
 
 test('gate r2 (1): a long spell on the edge, then the window moves to a 1080p projector: full quality again without waiting out the old back-off', function () {
