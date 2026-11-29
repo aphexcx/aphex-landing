@@ -8,7 +8,7 @@
 import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import { B_BEATS, CALL_OFF, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 
 /** What a wrong return may cost: two called off inside this long is a storm. */
@@ -42,12 +42,16 @@ interface Result {
 
 const s1 = function (x: number): string { return x === Infinity ? 'end' : x.toFixed(1); };
 
-/** A flash is called off when the breakdown comes back within 3 s of it. */
-function drops(r: Run): { t: number; off: number }[] {
-  const iv = intervals(r);
+/**
+ * A flash is called off when the show takes it back: within callOff(bpm) s of it (two bars and the
+ * time to see it) the director goes back to the break scene the drop cut away from. A drop followed
+ * by a new breakdown that melts in is a drop that stood.
+ */
+function drops(r: Run, bpm: number): { t: number; off: number }[] {
+  const within = callOff(bpm);
   return r.drops.map(function (t) {
-    const back = iv.filter(function (b) { return b[0] > t && b[0] - t < 3; })[0];
-    return { t: t, off: back ? back[0] : -1 };
+    const back = r.scenes.filter(function (c) { return c.how === 'back' && c.t > t && c.t - t < within; })[0];
+    return { t: t, off: back ? back.t : -1 };
   });
 }
 
@@ -116,7 +120,7 @@ function judge(row: Row, r: Run): Result {
     const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
     if (!whole) fail('rest', 'no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
   }
-  const ds = drops(r);
+  const ds = drops(r, e.bpm || 120);
   const standing = ds.filter(function (d) { return d.off < 0; });
   const late = e.dropLate || DROP_LATE;
   if (e.drops) {
@@ -153,7 +157,7 @@ function judge(row: Row, r: Run): Result {
     if (d.off < 0) continue;
     const lone = (e.lone || []).some(function (h) { return d.t >= h && d.t <= h + DROP_LATE; });
     if (!lone) fail('lone', 'flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
-    else if (d.off - d.t > CALL_OFF) fail('lone', 'lone hit at ' + d.t.toFixed(2) + ' called off only after ' + (d.off - d.t).toFixed(1) + ' s');
+    else if (d.off - d.t > callOff(e.bpm || 120)) fail('lone', 'lone hit at ' + d.t.toFixed(2) + ' called off only after ' + (d.off - d.t).toFixed(1) + ' s');
   }
   // Which real kicks the engine heard
   const all = row.track.kickTimes;

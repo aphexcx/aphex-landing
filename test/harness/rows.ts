@@ -26,7 +26,7 @@ export interface Expect {
   dropLate?: number;
   /**
    * A lone hit at these times may flash (the cut stays on the first kick
-   * back) but must be called off within CALL_OFF s: the show goes back to
+   * back) but must be called off within callOff(bpm) s: the show goes back to
    * its breakdown and the drop is still to come.
    */
   lone?: number[];
@@ -58,7 +58,12 @@ export interface Row {
 
 export const PHASE_MS = 30;
 export const DROP_LATE = 0.25;
-export const CALL_OFF = 3;
+/** A return stands when another kick follows its first within two bars; a lone hit is called off then. */
+export const PROOF_BEATS = 8;
+/** After a return was called off, returns wait this long for their proof (no flash until a second kick). */
+export const DOUBT_SEC = 20;
+/** By when a lone hit's flash is called off: two bars at the row's tempo, and the time to see it. */
+export function callOff(bpm: number): number { return PROOF_BEATS * 60 / bpm + 0.3; }
 /** A drop that waits for its proof (kicks at a tempo) comes this late at most. */
 export const PROVED_LATE = 1.3;
 /** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
@@ -174,6 +179,8 @@ function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
   groove(tr, bpm, b2, b3, { bass: true });
   const lastKick = beat(bpm, b1 - 1), back = beat(bpm, b2);
   tr.returns.push(back);
+  // The impact is called off two bars after it; a return within DOUBT_SEC of that waits for its second kick
+  const doubt = !!o.impact && back < hit + callOff(bpm) + DOUBT_SEC;
   return {
     name: bars + '-bar breakdown on held sub' + (o.impact ? ', a lone impact in it' : '') +
       (o.build ? ', snare roll and riser' : '') + ', then the return @' + bpm,
@@ -181,11 +188,11 @@ function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
     track: tr,
     expect: {
       bpm: bpm, phase: [back + 5, secs],
-      peak: [[6, lastKick + 1.5], [back + (o.impact && back - hit < 22 ? PROVED_LATE + 0.2 : 0.5), secs]],
-      rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + CALL_OFF + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
+      peak: [[6, lastKick + 1.5], [back + (doubt ? PROVED_LATE + 0.2 : 0.5), secs]],
+      rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
       drops: [back],
       lone: o.impact ? [hit] : undefined,
-      dropLate: o.impact && back - hit < 22 ? PROVED_LATE : undefined,
+      dropLate: doubt ? PROVED_LATE : undefined,
     },
   };
 }
@@ -283,7 +290,7 @@ function twoHits(): Row {
     name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
     finding: 'B3',
     track: tr,
-    expect: { bpm: bpm, peak: [[6, 21], [back + PROVED_LATE + 0.2, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
+    expect: { bpm: bpm, peak: [[6, 21], [back + PROVED_LATE + 0.2, secs]], rest: [[26, 30.45], [30.5 + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
   };
 }
 
@@ -386,7 +393,7 @@ function loneHits(gap: number): Row {
     name: 'six lone hits ' + gap + ' s apart in a breakdown, then the return @' + bpm,
     finding: 'B3',
     track: tr,
-    expect: { peak: [[6, stop + 1.5], [back + PROVED_LATE + 0.2, secs]], rest: [[stop + 6, 29.95], [hits[5] + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: hits, dropLate: PROVED_LATE },
+    expect: { peak: [[6, stop + 1.5], [back + PROVED_LATE + 0.2, secs]], rest: [[stop + 6, 29.95], [hits[5] + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: hits, dropLate: PROVED_LATE },
   };
 }
 

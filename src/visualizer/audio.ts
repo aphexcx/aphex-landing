@@ -36,6 +36,7 @@ export interface AudioFrame {
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
   onBreakdown: boolean;
+  onFalseReturn: boolean; // the kick that ended a breakdown was a lone hit: back in the breakdown
 }
 
 const MIN_BPM = 85;
@@ -45,6 +46,14 @@ const HOP = 512;            // samples per analysis hop at 44.1 and 48 kHz (11.6
 const QUEUE_BLOCKS = 512;   // ~5s of hops
 const SPANS = [1, 2, 0.5, 4, 3];
 const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
+// A return from a breakdown stands when another kick follows its first within
+// this many beats (two bars: four on the floor, half time and broken beats
+// alike); a first kick with none after it was a lone hit and is called off.
+const PROOF_BEATS = 8;
+// After a return that was called off, every return for this long waits for
+// its proof inside the breakdown (no flash, no cut until a second kick): a
+// wrong return costs the audience one flash, never a storm.
+const DOUBT_SEC = 20;
 const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -153,6 +162,11 @@ export class AudioEngine {
   private lowSince = 0;      // when the kick first fell away
   private inBreakdown = true; // until the first kicks arrive
   private lastDrop = -1e9;
+  private backKick = -1;     // the kick that opened a return, until another kick proves it (-1: none pending)
+  private backLowSince = -1; // the breakdown's lowSince, put back if that return is called off
+  private backLastDrop = -1e9; // lastDrop before that return's flash, put back if it is called off
+  private waitKick = -1;     // in doubt: the first kick of a return that waits for its proof (-1: none)
+  private lastWrong = -1e9;  // when a return was last called off
   private dropEnv = 0;
   private startTime = -1;
 
@@ -163,7 +177,7 @@ export class AudioEngine {
     beatInBar: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0,
     level: 0, intensity: 0.6, dropFlash: 0, micState: 'off', hasSignal: false,
     locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false,
+    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
   };
 
   /**
@@ -397,7 +411,7 @@ export class AudioEngine {
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
-    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
+    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = f.onFalseReturn = false;
     this.frameDt = dt;
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
@@ -495,10 +509,25 @@ export class AudioEngine {
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
     // Nothing arrives: no breakdown, and time without input never counts towards one
-    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; }
+    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; this.backKick = -1; this.waitKick = -1; }
+    // A return waiting for its proof: another kick within two bars and it stands; none, and it was a
+    // lone hit: called off, back into the breakdown it interrupted, which goes on as it was (the drop
+    // it flashed is not spent)
+    const proofSec = PROOF_BEATS * beatSec;
+    if (this.backKick >= 0) {
+      if (this.lastKick !== this.backKick) this.backKick = -1;
+      else if (time - this.backKick > proofSec) {
+        this.backKick = -1;
+        this.inBreakdown = true;
+        this.lowSince = this.backLowSince;
+        this.lastDrop = this.backLastDrop;
+        this.lastWrong = time;
+        f.onFalseReturn = true;
+      }
+    }
     if (!signal || (ratio < 0.22 && !kicking) || kickless) {
       if (this.lowSince < 0) this.lowSince = time;
-      if (!this.inBreakdown && time - this.lowSince > 3 && warm) {
+      if (!this.inBreakdown && this.backKick < 0 && time - this.lowSince > 3 && warm) {
         this.inBreakdown = true;
         f.onBreakdown = true;
       }
@@ -507,17 +536,32 @@ export class AudioEngine {
     }
     // Drop: the kick slams back in with full bass after a real breakdown
     if (this.inBreakdown && signal && fastRatio > 0.55 && time - this.lastKick < 0.25) {
-      const long = this.lowSince > 0 && time - this.lowSince > 6;
-      this.inBreakdown = false;
-      this.lowSince = -1;
-      if (long && time - this.lastDrop > 20) {
-        this.lastDrop = time;
-        f.onDrop = true;
-        this.dropEnv = 1;
-        // The drop lands on a downbeat: start a new phrase here (published below)
-        this.beatPos = Math.round(this.beatPos);
-        this.phraseOrigin = this.beatPos;
-        this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
+      // Soon after a return that was called off, a return waits inside the breakdown for its
+      // second kick and stands with it
+      const doubt = time - this.lastWrong < DOUBT_SEC;
+      if (this.waitKick >= 0 && this.lastKick - this.waitKick > proofSec) this.waitKick = -1;
+      const proven = this.waitKick >= 0 && this.lastKick !== this.waitKick;
+      if (doubt && !proven) {
+        if (this.waitKick < 0) this.waitKick = this.lastKick;
+      } else {
+        const long = this.lowSince > 0 && time - this.lowSince > 6;
+        if (!proven) { // the first kick back: it stands when another kick follows within two bars
+          this.backKick = this.lastKick;
+          this.backLowSince = this.lowSince;
+          this.backLastDrop = this.lastDrop;
+        }
+        this.waitKick = -1;
+        this.inBreakdown = false;
+        this.lowSince = -1;
+        if (long && time - this.lastDrop > 20) {
+          this.lastDrop = time;
+          f.onDrop = true;
+          this.dropEnv = 1;
+          // The drop lands on a downbeat: start a new phrase here (published below)
+          this.beatPos = Math.round(this.beatPos);
+          this.phraseOrigin = this.beatPos;
+          this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
+        }
       }
     }
 

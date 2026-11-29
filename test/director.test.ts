@@ -23,7 +23,7 @@ function frame(time: number, breakdown: boolean): AudioFrame {
     time, dt: 1 / 60, bpm: 120, beatPos: time * 2, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0,
     beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 0.6, dropFlash: 0, micState: 'live',
     hasSignal: true, locked: false, confidence: 0, breakdown, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false,
+    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
   };
 }
 
