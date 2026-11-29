@@ -21,6 +21,7 @@ uniform vec3 uLight;    // his key light, view-space (-1, 1, -1), in world
 uniform vec3 uAnchor;   // the logo's centre, in world
 uniform vec4 uCam;      // zoom, logo scale, logo half thickness, night (0 day .. 1 night)
 uniform vec4 uWave;     // kick ring radius, ring strength, stripe phase, light pulse
+uniform vec2 uRing2;    // the ring before it (radius, strength): it runs out and fades while a new one starts
 uniform vec4 uLand;     // plaza (0 none .. 1 the city cleared under the logo), sweep position, drop, the music's beat position mod 64
 
 // 1 below lo, 0 above hi (smoothstep with edge0 > edge1 is undefined in GLSL ES, so never write it that way)
@@ -95,7 +96,11 @@ float de(vec3 p) {   // p in world: his rotations and pan are already applied
   float h = (r1 * .7 + r2 * 1.2) * (1.0 - pz * 0.65);
   // a ring of lift runs out from under the logo on every kick (the ground only: nothing rises past 4.6)
   float ring = 0.0;
-  if (uWave.y > 0.01) { float rd = (length(w.xz - uAnchor.xz) - uWave.x) * 0.9; ring = exp(-rd * rd) * min(uWave.y, 1.0); }
+  if (uWave.y > 0.01 || uRing2.y > 0.01) {
+    float rl = length(w.xz - uAnchor.xz);
+    float r1 = (rl - uWave.x) * 0.9, r2 = (rl - uRing2.x) * 0.9;
+    ring = min(exp(-r1 * r1) * uWave.y + exp(-r2 * r2) * uRing2.y, 1.0);
+  }
   float d = min(p.y - h * (1.0 + ring * 0.45), struc(p) + pz * 6.0 - h);   // his min(p.y, struc) - h
   return d * .5;
 }
@@ -210,8 +215,9 @@ void main() {
   float stripe = sdown(-wy, wy, abs(fract(sv - hw + .5) - .5) - hw);
 
   // the ring that runs out on the kick, and the logo's light falling on the city
-  float rdist = (length(p.xz - uAnchor.xz) - uWave.x) * 0.9;
-  float ring = exp(-rdist * rdist) * uWave.y;
+  float rl = length(p.xz - uAnchor.xz);
+  float rd1 = (rl - uWave.x) * 0.9, rd2 = (rl - uRing2.x) * 0.9;
+  float ring = min(exp(-rd1 * rd1) * uWave.y + exp(-rd2 * rd2) * uRing2.y, 1.0);
   float under = sdLogo2(logoPlan(p.xz));
   float pool = sdown(-0.03, 0.02, under) * smoothstep(-3.5, 0.0, p.y - uAnchor.y);
 
@@ -331,6 +337,7 @@ export class IsoCity extends ShaderScene {
   private uAnchor = { value: new THREE.Vector3() };
   private uCam = { value: new THREE.Vector4() };
   private uWave = { value: new THREE.Vector4() };
+  private uRing2 = { value: new THREE.Vector2() };
   private uLand = { value: new THREE.Vector4() };
   private ex = new THREE.Vector3();
   private ey = new THREE.Vector3();
@@ -346,13 +353,15 @@ export class IsoCity extends ShaderScene {
   private dip = 0;
   private ringAge = 99;
   private ringPow = 0;
+  private ring2Age = 99;   // the ring before the current one: a second onset never snaps it away
+  private ring2Pow = 0;
   private stripe = 0;
 
   constructor() {
     super('Iso City', 'both', 0.6, FRAG);
     Object.assign(this.material.uniforms, {
       uRot: this.uRot, uPan: this.uPan, uLight: this.uLight, uAnchor: this.uAnchor,
-      uCam: this.uCam, uWave: this.uWave, uLand: this.uLand,
+      uCam: this.uCam, uWave: this.uWave, uRing2: this.uRing2, uLand: this.uLand,
     });
   }
 
@@ -363,6 +372,7 @@ export class IsoCity extends ShaderScene {
     this.panZ = Math.random() * CITY;
     this.lastJ = -1;
     this.ringAge = 99;
+    this.ring2Age = 99;
     this.dip = 0;
   }
 
@@ -430,11 +440,17 @@ export class IsoCity extends ShaderScene {
     this.uCam.value.set(this.zoom, s, half, this.night);
 
     // The ring of light: starts under the logo on every kick and runs out across the city
-    if (a.onKick) { this.ringAge = 0; this.ringPow = 0.35 + 0.65 * int; }
-    if (a.onDrop) { this.ringAge = 0; this.ringPow = 1.0; }
+    // A new ring on every onset; the one on screen moves to the second slot and keeps running out
+    // (a snare or a double hit 0.15 to 0.3 s after the kick used to snap it away mid-screen)
+    if (a.onKick || a.onDrop) {
+      this.ring2Age = this.ringAge; this.ring2Pow = this.ringPow;
+      this.ringAge = 0; this.ringPow = a.onDrop ? 1.0 : 0.35 + 0.65 * int;
+    }
     this.ringAge = Math.min(this.ringAge + dt * bps, 64);
+    this.ring2Age = Math.min(this.ring2Age + dt * bps, 64);
     this.stripe = (this.stripe + dt * bps * 0.06 * (0.25 + int)) % 1;
     this.uWave.value.set(this.ringAge * 8.5, this.ringPow * Math.exp(-this.ringAge * 1.3) * (1 - 0.6 * this.land), this.stripe, a.beat * int + a.dropFlash);
+    this.uRing2.value.set(this.ring2Age * 8.5, this.ring2Pow * Math.exp(-this.ring2Age * 1.3) * (1 - 0.6 * this.land));
     // a sheen crosses the roof once a bar
     // the music's own beat position (not the scene's count, which starts between two beats), mod 64
     this.uLand.value.set(this.land, -1.6 + 3.2 * a.barPhase, a.dropFlash, ((a.beatPos % 64) + 64) % 64);
