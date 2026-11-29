@@ -1,7 +1,7 @@
 // The live visualizer's microphone engine, driven by fake Web Audio on one clock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { breakdown, FakeContext, flush, Gen, groove, install, reset, world } from './fakes';
+import { breakdown, FakeContext, flush, Gen, groove, install, mark, reset, world } from './fakes';
 import { AudioEngine, AudioFrame } from '../src/visualizer/audio';
 
 install();
@@ -21,8 +21,10 @@ async function run(e: AudioEngine, until: number, each?: (s: Seen) => void, noWa
     n++;
     world.t = n / FPS;
     world.contexts.forEach(function (c) { c.advance(); });
-    const f = e.update(world.t, DT);
-    if (each) each({ t: world.t, f: Object.assign({}, f) });
+    if (!world.hidden) {
+      const f = e.update(world.t, DT);
+      if (each) each({ t: world.t, f: Object.assign({}, f) });
+    }
     if (!noWatchdog && Math.floor(world.t / 3) > Math.floor(prev / 3)) {
       (e as unknown as { watchdog(t: number): void }).watchdog(world.t);
     }
@@ -176,6 +178,114 @@ test('demo mode: an existing source is heard without the watchdog', async functi
   await run(e, 3, undefined, true);
   assert.ok(hearing(e.frame));
   assert.equal(world.gumCalls.length, 0);
+});
+
+// ---- Recovery never stalls and never needs what it cannot get ----
+// One look of the watchdog every 3 s. Steps, as the fakes log them: resume (a held context the page
+// had), ask (a new stream), graph (a new graph on a context the page had), graph* (on a new context).
+
+interface LadderRow {
+  name: string;
+  gated?: boolean;       // from the fault on, a context runs only if made or resumed in a gesture
+  fault: () => void;     // at 20 s, while a groove plays and the page hears it
+  click?: boolean;       // a click 2 s after the fault
+  steps: string;         // the steps taken, in order, until the page hears again (or the first ones, if it never does)
+  hearsBy: number | null; // seconds after the fault; null: not without a click (watched for 60 s)
+}
+
+function procsDie(): void { world.contexts.forEach(function (c) { c.procs.forEach(function (p) { p.dead = true; }); }); }
+function ctxDies(): void { world.contexts.forEach(function (c) { c.dead = true; }); }
+function ctxSuspended(): void { world.contexts.forEach(function (c) { c.suspend(); }); }
+function ctxClosed(): void { world.contexts.forEach(function (c) { c.close(); }); }
+
+const LADDER: LadderRow[] = [
+  { name: 'running, its graph stalled', fault: procsDie, steps: 'graph', hearsBy: 5 },
+  { name: 'running, its graph stalled', fault: procsDie, click: true, steps: 'graph*', hearsBy: 2.1 },
+  { name: 'running but delivering nothing', fault: ctxDies, steps: 'graph ask graph*', hearsBy: 8 },
+  { name: 'running but delivering nothing', fault: ctxDies, click: true, steps: 'graph*', hearsBy: 2.1 },
+  { name: 'suspended, resumable', fault: ctxSuspended, steps: 'resume', hearsBy: 5 },
+  { name: 'suspended, resumable', fault: ctxSuspended, click: true, steps: 'resume', hearsBy: 2.1 },
+  { name: 'suspended, held until a gesture', gated: true, fault: ctxSuspended, steps: 'resume ask graph* resume ask graph*', hearsBy: null },
+  { name: 'suspended, held until a gesture', gated: true, fault: ctxSuspended, click: true, steps: 'resume', hearsBy: 2.1 },
+  { name: 'closed', fault: ctxClosed, steps: 'ask graph*', hearsBy: 5 },
+  { name: 'closed', fault: ctxClosed, click: true, steps: 'graph*', hearsBy: 2.1 },
+  { name: 'closed, new contexts held until a gesture', gated: true, fault: ctxClosed, steps: 'ask graph* ask graph*', hearsBy: null },
+  { name: 'closed, new contexts held until a gesture', gated: true, fault: ctxClosed, click: true, steps: 'graph*', hearsBy: 2.1 },
+  { name: 'none: the track ended', fault: function () { world.streams[0].tracks[0].end(); }, steps: 'ask graph', hearsBy: 2 },
+  // The device goes quiet under a live track: after 30 s of digital silence the page asks again,
+  // and the new stream goes on the context that runs, so no gesture is needed
+  {
+    name: 'running and silent (the device went quiet), contexts held until a gesture',
+    gated: true, fault: function () { world.streams[0].dead = true; }, steps: 'ask graph', hearsBy: 46,
+  },
+];
+
+function heldOpen(e: AudioEngine): string {
+  const x = e as unknown as { input: { stream: unknown; ctx: unknown } | null; spare: { stream: unknown; ctx: unknown } | null };
+  const ok = [x.input, x.spare].filter(function (i) { return i !== null; }) as Array<{ stream: unknown; ctx: unknown }>;
+  const streams = world.streams.filter(function (s) { return !s.stopped && !ok.some(function (i) { return i.stream === s; }); }).length;
+  const ctxs = world.contexts.filter(function (c) { return c.state !== 'closed' && !ok.some(function (i) { return i.ctx === c; }); }).length;
+  return (x.input ? '' : 'no input; ') + (streams ? streams + ' stray stream(s); ' : '') + (ctxs ? ctxs + ' stray context(s)' : '');
+}
+
+for (const row of LADDER) {
+  test('recovery ladder: ' + row.name + (row.click ? ', with a click' : ''), async function (t) {
+    const e = await startMic();
+    await run(e, 20);
+    assert.ok(hearing(e.frame), 'hears the groove before the fault');
+    if (row.gated) world.autoplay = false;
+    row.fault();
+    mark();
+    const T = world.t;
+    let stale = false, back = -1;
+    const watch = function (s: Seen): void {
+      if (!hearing(s.f)) stale = true;
+      else if (stale && back < 0) back = s.t;
+    };
+    if (row.click) {
+      await run(e, T + 2, watch);
+      world.gesture = true; e.poke(); world.gesture = false;
+    }
+    const until = T + (row.hearsBy === null ? 60 : row.hearsBy + 10);
+    await run(e, until, watch);
+    const steps = world.log.filter(function (l) { return back < 0 || l.t <= back; }).map(function (l) { return l.what; });
+    const got = steps.slice(0, row.steps.split(' ').length).join(' ');
+    t.diagnostic('steps ' + steps.slice(0, 8).join(' ') + ' | hears again ' + (back < 0 ? 'never' : '+' + (back - T).toFixed(2) + ' s') + ' | asks ' + world.gumCalls.length);
+    assert.equal(got, row.steps, 'steps taken');
+    if (row.hearsBy === null) assert.equal(back, -1, 'cannot hear without a gesture');
+    else assert.ok(back >= 0 && back - T <= row.hearsBy, 'hears again within ' + row.hearsBy + ' s (' + (back < 0 ? 'never' : (back - T).toFixed(2) + ' s') + ')');
+    assert.equal(heldOpen(e), '', 'nothing left open but the input and a replacement on its way');
+  });
+}
+
+// ---- A hidden tab: what the page says comes from when samples arrived, not when someone looked ----
+
+test('hidden tab: the input dies while hidden and the watchdog looks just before the tab returns', async function () {
+  const e = await startMic();
+  await run(e, 15);
+  world.hidden = true;
+  await run(e, 15.5);
+  ctxDies();             // the last samples arrived at 15.5 s
+  await run(e, 18.1 - DT); // the watchdog looks at 18 s
+  world.hidden = false;
+  let first: AudioFrame | null = null;
+  await run(e, 18.1, function (s) { if (!first) first = s.f; });
+  assert.ok(first, 'a frame ran');
+  const f = first as unknown as AudioFrame;
+  assert.ok(!(f.micState === 'live' || f.hasSignal), 'says ' + f.micState + (f.hasSignal ? ' with signal' : '') + ' 2.6 s after the last samples');
+});
+
+test('hidden tab: a working input is left alone while no frame runs', async function () {
+  const e = await startMic();
+  await run(e, 15);
+  world.hidden = true;
+  mark();
+  await run(e, 75);
+  world.hidden = false;
+  let first: AudioFrame | null = null;
+  await run(e, 76, function (s) { if (!first) first = s.f; });
+  assert.deepEqual(world.log.map(function (l) { return l.what; }), [], 'no recovery step');
+  assert.ok(first && hearing(first), 'hears on return');
 });
 
 // ---- The mic is never asked for again in a loop without a gesture ----

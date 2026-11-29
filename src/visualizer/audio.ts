@@ -80,9 +80,11 @@ export class AudioEngine {
   private qLen = 0;
   private produced = 0;      // hops measured so far (the audio sample clock)
   private clockOffset = NaN; // render time minus audio time
-  private lastHopAt = -1e9;  // when hops last arrived, on the page's clock
-  private seen = 0;          // `produced` as the watchdog last saw it
-  private now = 0;           // the page's clock: the latest time update() or watchdog() was given
+  private lastHopAt = -1e9;  // when the audio callback last delivered hops, on the page's clock
+  private drainedAt = -1e9;  // when a frame last drained hops (for the sample-clock offset)
+  // The page's clock is performance.now()/1000 - epoch: the clock update() and watchdog() are given
+  // (they keep epoch exact), read here where no time is given, as in the audio callback
+  private epoch = performance.now() / 1000;
   private hop = HOP / 48000;
   private sB = -100; private sM = -100; private sH = -100; // smoothed band levels (dB)
   private signal = false;
@@ -165,7 +167,7 @@ export class AudioEngine {
       return;
     }
     this.requesting = true;
-    this.lastStartAttempt = this.now;
+    this.lastStartAttempt = this.clock();
     if (!this.input) this.state = 'pending';
     const self = this;
     navigator.mediaDevices.getUserMedia({
@@ -187,9 +189,15 @@ export class AudioEngine {
     this.use(this.connect(ctx, node, null));
   }
 
+  private clock(): number { return performance.now() / 1000 - this.epoch; }
+
+  private hearing(): boolean { return this.input !== null && this.clock() - this.lastHopAt < HEAR_SEC; }
+
   private attach(stream: MediaStream): void {
-    // A replacement gets a context of its own, so the input it replaces keeps running until it is heard
-    const reuse = !this.input && this.ctx && this.ctx.state !== 'closed' ? this.ctx : null;
+    // The new stream goes on a context that runs and delivers (no gesture needed), else on the one
+    // the page has when it has no input; a context of its own only when neither will do
+    const ctx0 = this.ctx && this.ctx.state !== 'closed' ? this.ctx : null;
+    const reuse = ctx0 && (this.input ? ctx0.state === 'running' && this.hearing() : true) ? ctx0 : null;
     const ctx = reuse || newContext();
     if (!ctx || !this.build(ctx, stream)) {
       stream.getTracks().forEach(function (t) { t.stop(); });
@@ -202,7 +210,13 @@ export class AudioEngine {
       t.addEventListener('ended', function () {
         // Device unplugged / switched: the watchdog will re-request it
         if (self.spare && self.spare.stream === stream) { const sp = self.spare; self.spare = null; self.release(sp); }
-        if (self.input && self.input.stream === stream) { const old = self.input; self.input = null; self.release(old); self.state = 'error'; }
+        if (self.input && self.input.stream === stream) {
+          const old = self.input;
+          self.input = null;
+          self.release(old);
+          if (self.spare) self.use(self.spare); // a replacement on its way takes over now
+          else self.state = 'error';
+        }
       });
     });
     if (ctx.state === 'suspended') ctx.resume().catch(noop);
@@ -218,7 +232,7 @@ export class AudioEngine {
       else {
         if (this.spare) { const old = this.spare; this.spare = null; this.release(old); }
         this.spare = inp;
-        this.spareAt = this.now;
+        this.spareAt = this.clock();
       }
       return true;
     } catch (e) {
@@ -269,6 +283,7 @@ export class AudioEngine {
         self.qLen++;
         self.produced++;
       }
+      self.lastHopAt = self.clock(); // when samples arrive is stamped where they arrive
     };
     return inp;
   }
@@ -285,7 +300,6 @@ export class AudioEngine {
     this.hop = HOP / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
-    this.seen = 0;
     this.clockOffset = NaN;
     this.silentSince = 0;
     this.signal = false;
@@ -310,23 +324,31 @@ export class AudioEngine {
   }
 
   /**
-   * Call on any user gesture. Makes or resumes the context inside the gesture
-   * (a browser may hold one made later, outside it, until another click), and
-   * asks for the mic again if there is none, also after a refusal.
+   * Call on any user gesture. It ends in a context that runs with the current
+   * stream on it, whatever it finds (a browser may hold a context made or
+   * resumed outside a gesture): a held one is resumed inside the gesture; a
+   * closed one, or one that delivers nothing, gives way to a context made in
+   * the gesture with the current stream on it; with no input it makes or
+   * resumes a context and asks for the mic, also after a refusal.
    */
   poke(): void {
-    if (!this.ctx || this.ctx.state === 'closed') this.ctx = newContext();
+    this.refused = false;
+    const inp = this.input;
+    if (!inp) {
+      if (!this.ctx || this.ctx.state === 'closed') this.ctx = newContext();
+    } else if (inp.stream && !this.hearing() && inp.ctx.state !== 'suspended') {
+      const ctx = newContext();
+      if (ctx && !this.build(ctx, inp.stream)) ctx.close().catch(noop);
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(noop);
+    }
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(noop);
     if (this.spare && this.spare.ctx.state === 'suspended') this.spare.ctx.resume().catch(noop);
-    this.refused = false;
     if (!this.input) this.start();
   }
 
   /** Run every few seconds, on the clock update() is given: keeps the mic alive through long sets. */
   watchdog(time: number): void {
-    this.now = time;
-    // Hops the callback delivered since the last look count, also when no frame drained them (a hidden tab)
-    if (this.produced !== this.seen) { this.seen = this.produced; this.lastHopAt = time; }
+    this.epoch = performance.now() / 1000 - time;
     // A replacement that has not delivered by now never will: drop it, the input stays
     if (this.spare && time - this.spareAt > SPARE_SEC) { const sp = this.spare; this.spare = null; this.release(sp); }
     const inp = this.input;
@@ -344,21 +366,28 @@ export class AudioEngine {
       }
       return;
     }
-    // Nothing arrives although an input is attached: recover in steps, one per look (every 3 s)
+    // Nothing arrives although an input is attached: recover in steps. Each look (every 3 s) runs the
+    // next step that can work in the state it finds, passing over those that cannot; after the last,
+    // the ladder starts again from the top. One step per look: it never spins and never gives up.
     if (this.spare) return; // the last step's replacement is still on its way
-    if (inp.ctx.state !== 'running') {
-      // 1. Resume the context. While it stays held (no gesture yet), so would a new graph or context
-      inp.ctx.resume().catch(noop);
-    } else if (this.recoverStep++ % 2 === 0) {
-      this.build(inp.ctx, inp.stream); // 2. a new graph on the same context and stream
-    } else if (!this.refused) {
-      this.start(); // 3. a new context and a new stream (not while a request is still open)
+    for (let k = 0; k < 3; k++) {
+      const step = this.recoverStep++ % 3;
+      const st = inp.ctx.state;
+      if (step === 0 && st !== 'running' && st !== 'closed') {
+        inp.ctx.resume().catch(noop); // 1. resume a context that can be resumed
+        return;
+      }
+      if (step === 1 && st === 'running' && this.build(inp.ctx, inp.stream)) return; // 2. a new graph on the same context and stream
+      if (step === 2 && !this.refused && !this.requesting) {
+        this.start(); // 3. a new stream, on a new context (this one delivers nothing)
+        return;
+      }
     }
   }
 
   update(time: number, dt: number): AudioFrame {
     const f = this.frame;
-    this.now = time;
+    this.epoch = performance.now() / 1000 - time;
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
@@ -367,11 +396,10 @@ export class AudioEngine {
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
     let n = this.qLen;
-    // Hops count as arriving once, when first noticed (here, or by the watchdog in a hidden
-    // tab). Hops noticed over a second ago and never drained are history, not input.
-    const fresh = this.produced !== this.seen;
-    this.seen = this.produced;
-    if (!fresh && n > 0 && time - this.lastHopAt >= HEAR_SEC) {
+    // Heard = hops arrived (the callback stamps when) within the last second. Hops that
+    // arrived before that and were never drained (a hidden tab) are history, not input.
+    const hearing = this.input !== null && time - this.lastHopAt < HEAR_SEC;
+    if (!hearing && n > 0) {
       this.qHead = (this.qHead + n) % QUEUE_BLOCKS;
       this.qLen = 0;
       n = 0;
@@ -389,9 +417,9 @@ export class AudioEngine {
     // not started yet) throws the old offset away.
     if (n > 0) {
       const cand = time - this.produced * this.hop;
-      if (time - this.lastHopAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
+      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
-      if (fresh) this.lastHopAt = time;
+      this.drainedAt = time;
     }
     const base = this.clockOffset + (this.produced - n + 1) * this.hop;
     for (let k = 0; k < n; k++) {
@@ -400,7 +428,6 @@ export class AudioEngine {
       this.qHead = (this.qHead + 1) % QUEUE_BLOCKS;
       this.qLen--;
     }
-    const hearing = this.input !== null && time - this.lastHopAt < HEAR_SEC;
     if (!hearing) this.signal = false; // nothing arrives: no signal, whatever the last hop said
     const signal = this.signal;
     if (hearing && !signal) { if (this.silentSince === 0) this.silentSince = time; }

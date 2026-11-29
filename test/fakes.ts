@@ -16,6 +16,11 @@ export const world = {
   streams: [] as FakeStream[],
   sources: 0,         // oscillators and buffer sources started (demo)
   asking: [] as Array<() => void>, // prompts left unanswered ('hang'): call one to answer Allow
+  hidden: false,      // the tab is hidden: no frame runs (timers and audio callbacks still do)
+  // What the page did since `mark`: 'resume' (a held context the page already had), 'ask' (getUserMedia),
+  // 'graph' (a new analysis graph on a context the page already had), 'graph*' (one on a new context)
+  mark: 0,
+  log: [] as Array<{ t: number; what: string }>,
 };
 
 export function reset(): void {
@@ -30,7 +35,13 @@ export function reset(): void {
   world.streams = [];
   world.sources = 0;
   world.asking = [];
+  world.hidden = false;
+  world.mark = 0;
+  world.log = [];
 }
+
+/** Start a fresh step log from now. */
+export function mark(): void { world.mark = world.t; world.log = []; }
 
 class FakeParam {
   value = 0;
@@ -46,7 +57,7 @@ class FakeNode {
 class FakeProc extends FakeNode {
   onaudioprocess: ((e: unknown) => void) | null = null;
   dead = false; // its callbacks stopped
-  constructor(public size: number) { super(); }
+  constructor(public size: number, public stream: FakeStream | null) { super(); }
 }
 
 class FakeTrack {
@@ -60,6 +71,7 @@ class FakeTrack {
 
 export class FakeStream {
   tracks = [new FakeTrack()];
+  dead = false; // its device went quiet under it (delivers digital silence)
   getAudioTracks(): FakeTrack[] { return this.tracks; }
   getTracks(): FakeTrack[] { return this.tracks; }
   get stopped(): boolean { return this.tracks.every(function (t) { return t.readyState === 'ended'; }); }
@@ -72,14 +84,18 @@ export class FakeContext {
   destination = new FakeNode();
   dead = false; // running, but no callback of it fires (its audio thread died)
   procs: FakeProc[] = [];
-  private samples = 0;
+  private samples = Math.floor(world.t * 48000); // a context's clock starts when it is made
   private bufs = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
+  private zeros = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
+  private lastSource: FakeStream | null = null;
+  bornAt = world.t;
 
   constructor() {
     this.state = world.autoplay || world.gesture ? 'running' : 'suspended';
     world.contexts.push(this);
   }
   resume(): Promise<void> {
+    if (this.state === 'suspended' && this.bornAt < world.mark) world.log.push({ t: world.t, what: 'resume' });
     if (this.state === 'suspended' && (world.autoplay || world.gesture)) this.state = 'running';
     return Promise.resolve();
   }
@@ -88,11 +104,13 @@ export class FakeContext {
   createBiquadFilter(): unknown { return Object.assign(new FakeNode(), { type: '', frequency: new FakeParam(), Q: new FakeParam() }); }
   createChannelMerger(): unknown { return new FakeNode(); }
   createGain(): unknown { return Object.assign(new FakeNode(), { gain: new FakeParam() }); }
-  createMediaStreamSource(): unknown { return new FakeNode(); }
+  createMediaStreamSource(s: FakeStream): unknown { this.lastSource = s; return new FakeNode(); }
   createScriptProcessor(size: number): unknown {
     if (world.failBuild) { world.failBuild = false; throw new Error('createScriptProcessor failed'); }
-    const p = new FakeProc(size);
+    // The page builds a graph from the source it just made: this processor hears that stream
+    const p = new FakeProc(size, this.lastSource);
     this.procs.push(p);
+    world.log.push({ t: world.t, what: this.bornAt < world.mark ? 'graph' : 'graph*' });
     return p;
   }
   createBuffer(_ch: number, len: number): unknown {
@@ -121,7 +139,10 @@ export class FakeContext {
         for (let c = 0; c < 3; c++) this.bufs[c].fill(Math.sqrt(e[c]), h, h + 512);
       }
       const ev = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.bufs[c]; } } };
-      this.procs.slice().forEach(function (p) { if (!p.dead && p.onaudioprocess) p.onaudioprocess(ev); });
+      const quiet = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.zeros[c]; } } };
+      this.procs.slice().forEach(function (p) {
+        if (!p.dead && p.onaudioprocess) p.onaudioprocess(p.stream && p.stream.dead ? quiet : ev);
+      });
     }
   }
 }
@@ -136,6 +157,7 @@ export function install(): void {
     mediaDevices: {
       getUserMedia: function (): Promise<FakeStream> {
         world.gumCalls.push(world.t);
+        world.log.push({ t: world.t, what: 'ask' });
         if (world.gum === 'hang') {
           return new Promise(function (resolve) {
             world.asking.push(function () { const s = new FakeStream(); world.streams.push(s); resolve(s); });
