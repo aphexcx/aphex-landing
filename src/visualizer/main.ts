@@ -116,6 +116,8 @@ interface Stage {
   /** Before drawing: the quality governor hears of the last frame, and the targets are resized if it says so. */
   pace(now: number, interval: number): void;
   draw(a: AudioFrame, now: number, dt: number): Shown;
+  /** Scenes that threw or whose shaders would not run. */
+  faults(): number;
   /** For the stats: the display, the targets and the GPU. */
   lines(): string;
   info(): Record<string, unknown>;
@@ -285,13 +287,13 @@ interface Stage {
         '\nmic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') + (note ? ': ' + note : '') +
         '\n' + (1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up') +
         '\npicture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode +
-        (errors ? ' · ' + errors + ' errors' : '');
+        (errors + (stage ? stage.faults() : 0) ? ' · ' + (errors + (stage ? stage.faults() : 0)) + ' errors' : '');
     } else if (!hudOn && hud.style.display !== 'none') hud.style.display = 'none';
 
     // Debug hook for testing / remote inspection
     window.__viz = Object.assign({
       scene: cur ? cur.name : null, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
-      breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors, frames: frames, beatPos: a.beatPos,
+      breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors + (stage ? stage.faults() : 0), frames: frames, beatPos: a.beatPos,
       mode: mode, hud: hudOn, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
       wake: wake.state,
     }, stage ? stage.info() : {});
@@ -446,6 +448,8 @@ function setUp(restored: () => void): Stage {
     bloom.setSize(w, h);
   }
 
+  let faults = 0;
+
   /** Allocates every target now and asks the GPU whether each framebuffer is complete. */
   function complete(): boolean {
     const gl = renderer.getContext();
@@ -542,6 +546,7 @@ function setUp(restored: () => void): Stage {
         cur.scene.update(cur.frame);
         renderSlot(cur.scene, rtA);
       } catch (e) {
+        faults++;
         console.error('scene error', cur.scene.name, e);
         director.markBroken(cur.scene, a);
         return 'failed';
@@ -552,10 +557,14 @@ function setUp(restored: () => void): Stage {
           prev.scene.update(prev.frame);
           renderSlot(prev.scene, rtB);
         } catch (e) {
+          faults++;
           director.markBroken(prev.scene, a);
         }
         updateShared(cur.frame); // restore shared uniforms for consistency
       }
+      // A scene whose shader would not compile drew black without throwing: it goes like one that threw
+      const bad = director.checkPrograms(a, runs);
+      if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
       mixMat.uniforms.uMix.value = prev ? director.mix : 1;
       mixMat.uniforms.uType.value = prev ? director.mixType : 0;
       mixMat.uniforms.uSeed.value = cur.startBeat;
@@ -578,6 +587,7 @@ function setUp(restored: () => void): Stage {
       if (renderer.getContext().isContextLost()) return 'lost';
       return runs(mixMat) && runs(finalMat) ? 'shown' : 'broken pass';
     },
+    faults: function (): number { return faults; },
     lines: function (): string {
       return 'q ' + quality().toFixed(2) + ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
         (gov.cap ? ' (held to ' + (1000 / gov.cap).toFixed(0) + ')' : '') +

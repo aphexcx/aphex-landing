@@ -153,6 +153,26 @@ export class Director {
     if (this.prev && this.prev.scene === s) { this.prev = null; this.mix = 1; }
   }
 
+  /**
+   * After the scenes of a frame are drawn: a scene with a shader program that would not compile or link
+   * draws black without throwing, so it is marked broken like one that threw (the one at fault, in a
+   * crossfade). `runs` says whether a material's program runs. The number of scenes marked.
+   */
+  checkPrograms(a: AudioFrame, runs: (m: THREE.Material) => boolean): number {
+    let n = 0;
+    const slots = [this.cur, this.prev];
+    for (const slot of slots) {
+      if (!slot || !slot.scene || this.broken.has(slot.scene) || !slot.scene.scene) continue;
+      let ok = true;
+      slot.scene.scene.traverse(function (o) {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        (Array.isArray(m) ? m : m ? [m] : []).forEach(function (mat) { if (!runs(mat)) ok = false; });
+      });
+      if (!ok) { console.error('scene shader did not compile', slot.scene.name); this.markBroken(slot.scene, a); n++; }
+    }
+    return n;
+  }
+
   update(a: AudioFrame): void {
     this.now = a.time;
     const dwellSec = a.time - this.cur.startTime;

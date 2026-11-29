@@ -1,5 +1,6 @@
 // The director never brings back a scene that threw.
 import test from 'node:test';
+import * as THREE from 'three';
 import assert from 'node:assert/strict';
 import { Director, MAX_SCENE_SEC } from '../src/visualizer/director';
 import { Kind, Scene } from '../src/visualizer/scene';
@@ -165,3 +166,92 @@ test('lock: back to automatic from the keys clears a key lock and a URL lock ali
   d.update(frame(1, false));
   assert.equal(d.locked, null);
 });
+
+// ---- A scene whose shader would not compile or link: treated as a scene that throws ----
+interface GlScene extends Scene { mats: THREE.Material[] }
+function glScenes(specs: Array<{ name: string; kind: Kind; mats?: number }>): GlScene[] {
+  return specs.map(function (s): GlScene {
+    const sc = new THREE.Scene();
+    const mats: THREE.Material[] = [];
+    for (let i = 0; i < (s.mats || 1); i++) {
+      const m = new THREE.MeshBasicMaterial();
+      mats.push(m);
+      const g = new THREE.Group(); // nested, as the scenes build them
+      g.add(new THREE.Mesh(new THREE.BufferGeometry(), i === 2 ? [new THREE.MeshBasicMaterial(), m] : m));
+      sc.add(g);
+    }
+    return {
+      name: s.name, kind: s.kind, scene: sc, camera: null as never, bloom: 1, mats,
+      enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ },
+    };
+  });
+}
+interface ProgRow {
+  name: string;
+  specs: Array<{ name: string; kind: Kind; mats?: number }>;
+  /** The materials whose programs fail, as scene name: material index. */
+  bad: (s: GlScene[]) => THREE.Material[];
+  setup?: (d: Director, s: GlScene[]) => void;
+  marked: number;
+  /** The scenes that end broken (never current again); a healthy one plays unless all are. */
+  broken: string[];
+  lock?: 'gone' | 'kept';
+}
+const PROGS: ProgRow[] = [
+  { name: 'every program runs: nothing happens', specs: [{ name: 'a', kind: 'break' }, { name: 'b', kind: 'peak' }], bad: function () { return []; }, marked: 0, broken: [] },
+  {
+    name: 'the current scene\'s only program fails, and so does the next one picked: a healthy one within two frames', specs: [{ name: 'a', kind: 'break' }, { name: 'b', kind: 'break' }, { name: 'c', kind: 'peak' }],
+    bad: function (s) { return s[0].mats.concat(s[1].mats); }, marked: 2, broken: ['a', 'b'],
+  },
+  {
+    name: 'one of five programs fails (inside a material array)', specs: [{ name: 'a', kind: 'break', mats: 5 }, { name: 'b', kind: 'break', mats: 5 }, { name: 'c', kind: 'peak' }],
+    bad: function (s) { return [s[0].mats[2], s[1].mats[2]]; }, marked: 2, broken: ['a', 'b'],
+  },
+  {
+    name: 'in a crossfade the scene going out fails: the blame is its, the one coming in plays on', specs: [{ name: 'out', kind: 'peak' }, { name: 'in', kind: 'peak' }, { name: 'brk', kind: 'break' }],
+    setup: function (d, s) { d.lock(s[0], true); d.update(frame(1, false)); d.update(frame(2, false)); d.lock(s[1], true); d.update(frame(3, false)); },
+    bad: function (s) { return s[0].mats; }, marked: 1, broken: ['out'],
+  },
+  {
+    name: 'in a crossfade the scene coming in fails: the blame is its', specs: [{ name: 'out', kind: 'peak' }, { name: 'in', kind: 'peak' }, { name: 'brk', kind: 'break' }],
+    setup: function (d, s) { d.lock(s[0], true); d.update(frame(1, false)); d.update(frame(2, false)); d.lock(s[1], false); d.update(frame(3, false)); },
+    bad: function (s) { return s[1].mats; }, marked: 1, broken: ['in'], lock: 'gone',
+  },
+  {
+    name: 'a scene locked by ?scene= fails: the lock lets go', specs: [{ name: 'a', kind: 'peak' }, { name: 'b', kind: 'peak' }],
+    setup: function (d, s) { d.lock(s[1], true); d.update(frame(1, false)); d.update(frame(9, false)); },
+    bad: function (s) { return s[1].mats; }, marked: 1, broken: ['b'], lock: 'gone',
+  },
+  {
+    name: 'every scene fails: none is left (the still logo)', specs: [{ name: 'a', kind: 'break' }, { name: 'b', kind: 'peak' }],
+    bad: function (s) { return s[0].mats.concat(s[1].mats); }, marked: 2, broken: ['a', 'b'],
+  },
+];
+for (const row of PROGS) {
+  test('shaders that do not compile: ' + row.name, function () {
+    const s = glScenes(row.specs);
+    const d = new Director(s, 0);
+    if (row.setup) row.setup(d, s);
+    const bad = new Set(row.bad(s));
+    const runs = function (m: THREE.Material): boolean { return !bad.has(m); };
+    // the frame that draws them, then the frames after it: every one checked, as the page does
+    let marked = 0;
+    for (let i = 0; i < 2; i++) marked += d.checkPrograms(frame(9, false), runs);
+    if (row.broken.length < s.length) {
+      const curMats = (d.cur.scene as GlScene).mats;
+      assert.ok(d.alive && curMats.every(function (m) { return !bad.has(m); }), 'a healthy scene within two frames');
+    }
+    for (let i = 0; i < 200; i++) { marked += d.checkPrograms(frame(10 + i * 0.5, i % 40 > 30), runs); d.update(frame(10 + i * 0.5, i % 40 > 30)); }
+    assert.equal(marked, row.marked, 'scenes marked');
+    const want = row.broken;
+    for (const n of want) {
+      for (let i = 0; i < 100; i++) {
+        d.update(frame(200 + i, i % 20 > 10));
+        assert.ok(!d.alive || d.cur.scene.name !== n, n + ' came back');
+      }
+    }
+    if (want.length === s.length) assert.equal(d.alive, false);
+    else assert.equal(d.alive, true);
+    if (row.lock === 'gone') assert.equal(d.locked, null);
+  });
+}
