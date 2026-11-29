@@ -124,13 +124,15 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat) {
   vec2 rc = railCentre(pw.xy);
   vec2 rq = pw.xy - rc;
   float rk = smoothstep(0.4, 1.6, sdBore(vec3(rc, pw.z)));
-  float dRail = rk > 0.01
-    ? length(rq) - max(RAIL_R, gCone * length(pw - uCamPos)) * rk
-    : min(length(rq - vec2(sign(rq.x) * RAIL.x, 0.0)), length(rq - vec2(0.0, sign(rq.y) * RAIL.y))) - RAIL_R; // gone: the next is at least the second-nearest
+  float rr = max(RAIL_R, gCone * length(pw - uCamPos));
+  // every other rail is at least as far as the second-nearest centre
+  float dNext = min(length(rq - vec2(sign(rq.x) * RAIL.x, 0.0)), length(rq - vec2(0.0, sign(rq.y) * RAIL.y))) - rr;
+  float dRail = rk > 0.01 ? min(length(rq) - rr * rk, dNext) : dNext;
   mat = dRail < d ? 1.0 : 0.0;
   d = min(d, dRail);
-  // deep in the bore, nothing at all is near
-  return max(d, (-sdBore(pw) - EXTL * LS) / BORE_L);
+  // deep in the bore, nothing at all is near: every logo and rail lies where
+  // sdBore >= -BORE_L * EXTL * LS, and sdBore changes at most BORE_L per unit
+  return max(d, -sdBore(pw) / BORE_L - EXTL * LS);
 }
 
 float mapD(vec3 p) { vec3 a, b; float s, m; return map(p, a, b, s, m); }
