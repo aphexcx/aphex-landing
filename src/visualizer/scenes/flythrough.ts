@@ -360,7 +360,7 @@ void main() {
     e = line(d, 0.14) * 0.22 + exp(-abs(d) * 2.6) * 0.1 + exp(-abs(d) * 0.6) * 0.012;
     if (style > 0.5 && style < 1.5) {
       // a second, finer line just outside the first
-      e += line(d - 0.5, 0.035) * 1.1 + exp(-abs(d - 0.5) * 3.0) * 0.04;
+      e += line(d - 0.3, 0.03) * 1.0 + exp(-abs(d - 0.3) * 3.0) * 0.03;
     } else if (style > 1.5) {
       // a hologram: scan lines fill the letters
       float inside = 1.0 - smoothstep(-0.2, 0.05, d);
@@ -712,7 +712,7 @@ export class Flythrough extends Base {
   private assign(slot: number, k: number, variant: number): void {
     const h = hash(k * 1.37 + 0.5);
     const sv = mod(variant, 3);
-    this.slotStyle[slot] = sv === 0 ? (h < 0.75 ? 0 : 1) : sv === 1 ? (h < 0.7 ? 1 : h < 0.85 ? 0 : 2) : (h < 0.6 ? 2 : 0);
+    this.slotStyle[slot] = sv === 0 ? (h < 0.85 ? 0 : 2) : sv === 1 ? (h < 0.6 ? 0 : h < 0.85 ? 1 : 2) : (h < 0.5 ? 2 : 0);
     const cv = mod(variant, 4);
     const kk = mod(k, 240);
     // Palette positions: 0 = A (often near white: accents only), 1 = B, 2 = C, between = a mix
@@ -789,7 +789,7 @@ export class Flythrough extends Base {
     const front = this.look.dot(this.tmp.set(L.x - cx, L.y - cy, L.z)) > 0 ? 1 : 0;
     this.tmp.copy(L).project(cam);
     this.bgU.uLightScr.value.set(this.tmp.x, this.tmp.y, front);
-    this.u.uGlow.value = (0.75 + 0.35 * kin + 0.25 * pulse + 0.6 * pass * kin) * (1 + drop);
+    this.u.uGlow.value = (0.75 + 0.35 * kin + 0.25 * pulse + 0.6 * pass * kin) * (1 + 0.3 * drop);
     this.u.uZoff.value = mod(vis * SP, 400);
     this.u.uRun.value = mod(vis * SP, 4800);
     this.u.uPass.value = pass;
@@ -813,7 +813,7 @@ export class Flythrough extends Base {
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const bar = (a.beatInBar === 0 ? 0.3 : 0.1) * pulse;
       const near = 0.15 + 0.85 * smooth(0.8, 3.0, r);
-      info[i * 4] = isGate ? 0 : near * (0.38 + 0.12 * kin + 1.4 * chase + 2.0 * wave + bar + 0.6 * drop);
+      info[i * 4] = isGate ? 0 : near * (0.38 + 0.12 * kin + 1.4 * chase + 2.0 * wave + bar + 0.25 * drop);
       info[i * 4 + 1] = this.slotCol[slot];
       info[i * 4 + 2] = this.slotStyle[slot];
       info[i * 4 + 3] = hash(k);
@@ -860,6 +860,6 @@ export class Flythrough extends Base {
     this.sparkU.uBurstPos.value.set(pathX(this.burstK), pathY(this.burstK), -(this.burstK - vis) * SP);
     this.streakU.uCamXY.value.set(cx, cy);
     this.streakU.uLen.value = 1.5 + this.speed * 2.2 + 10 * pass * kin;
-    this.streakU.uStreakGain.value = (0.25 + 0.5 * kin + 0.8 * kick + 1.2 * pass * kin) * (1 + drop);
+    this.streakU.uStreakGain.value = (0.25 + 0.5 * kin + 0.8 * kick + 1.2 * pass * kin) * (1 + 0.5 * drop);
   }
 }
