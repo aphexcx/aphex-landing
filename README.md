@@ -3,7 +3,7 @@
 The Aphex site. Two pages:
 
 - `/` is the landing page: a single `index.html` plus a Three.js particle scene in `src/particles.ts`. Add `?show` or `#show` to the URL for kiosk mode (logo and Instagram QR) at live shows.
-- `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. Open it and click once (fullscreen and microphone). From then on it runs by itself: it follows the kick, the tempo, breakdowns and drops from the microphone and moves through a set of logo scenes.
+- `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. The microphone starts by itself as the page opens; click once for fullscreen (in a browser that holds sound back until a click, that click also starts the listening). From then on it runs by itself: it follows the kick, the tempo, breakdowns and drops from the microphone and moves through a set of logo scenes.
 
 ### Live visualizer keys and options
 
