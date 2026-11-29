@@ -69,6 +69,16 @@ test('Lattice: the director wrapping travel by 4096 beats does not move the came
   for (const x of [0, 0.3, 17.7, 100.25]) assert.ok(Math.abs(z(4096 + x) - z(x)) < 1e-6, 'at travel ' + x);
 });
 
+test('Lattice: the kick shove follows the live beat, wherever between two beats the scene began', function () {
+  const s = lattice();
+  s.enter();
+  const z = (sceneBeats: number): number => {
+    s.update(frame({ travel: 50, beats: sceneBeats, audio: audio({ beatPos: 120.25, beatPhase: 0.25, intensity: 1 }) }));
+    return (s.material.uniforms.uCamPos.value as THREE.Vector3).z;
+  };
+  assert.ok(Math.abs(z(7.0) - z(7.6)) < 1e-9, 'the scene\'s own beat count must not move the shove');
+});
+
 test('Lattice shader: every smoothstep with literal edges has them in order (reversed edges are undefined in GLSL)', function () {
   const src = lattice().material.fragmentShader;
   const re = /smoothstep\(\s*(-?\d*\.?\d+)\s*,\s*(-?\d*\.?\d+)\s*,/g;

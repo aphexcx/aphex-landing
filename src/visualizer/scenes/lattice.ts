@@ -37,7 +37,7 @@ uniform vec4 uMat;    // lightbox faces, gloss, fog density, light sheet strengt
 uniform vec3 uRimCol, uHeroCol, uFogCol, uFaceCol;
 uniform float uYaw;   // every logo turned this far round its vertical axis
 uniform float uEnvRot;// the studio lights' turn: swings round on every kick
-uniform float uB64;   // the scene's beat count wrapped to 64 (every beat pattern here repeats within it)
+uniform float uB64;   // the music's beat count wrapped to 64 (every beat pattern here repeats within it)
 
 const float LS = ${LS.toFixed(2)};
 const float PZ = ${PERIOD_Z.toFixed(4)};   // the world's period along z
@@ -502,10 +502,13 @@ class LatticeScene extends ShaderScene {
     for (let i = 0; i < NP; i++) this.cur[i] += (target[i] - this.cur[i]) * k;
     const c = this.cur;
 
-    // Journey: the shared journey() in double precision, wrapped to the world's period
+    // Journey: the shared journey() (live beat phase) in double precision, wrapped to the world's period
     const inten = a ? Math.max(0, Math.min(1, finite(a.intensity, 0.6))) : 0.6;
-    const beats = finite(f.beats, 0);
-    const fb = beats - Math.floor(beats);
+    // The music's own beat (not the scene's, which starts wherever between two beats the scene began):
+    // the shove lands on the kick, and every beat pattern in the shader steps with the music.
+    const sceneBeats = finite(f.beats, 0);
+    const beats = a ? finite(a.beatPos, sceneBeats) : sceneBeats;
+    const fb = a ? Math.max(0, Math.min(1, finite(a.beatPhase, beats - Math.floor(beats)))) : beats - Math.floor(beats);
     const j = finite(f.travel, 0) + (1 - Math.pow(1 - fb, 3) - fb) * inten;
     const z = -((((j * SPEED) % PERIOD_Z) + PERIOD_Z) % PERIOD_Z);
     this.uB64.value = ((beats % 64) + 64) % 64; // small, so beat phases stay exact over hours
