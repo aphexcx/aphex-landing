@@ -1,0 +1,130 @@
+// Every scene is made ready before it can be shown.
+//
+// A scene's first frame used to pay for all that three and the GPU make lazily: its programs compiled and
+// linked, the pipelines the GPU builds at a program's first draw, its geometry and textures sent over, and
+// whatever the scene does in its first update (the Shadertoy kit's passes and targets). That frame came at
+// a breakdown or on a drop, and the picture stood still for up to seconds. Now the page pays it before the
+// show: every scene's programs start compiling at once (side by side, where the browser can), then each
+// scene is drawn once off screen as the show would draw it, as soon as its programs are done, and last the
+// page's own passes. Meanwhile the page shows its still logo. A scene that cannot be made ready is dropped
+// through the director, like one that fails in the show, and the others go on.
+//
+// The same round runs again whenever the GPU's state is new: after a restored context, and when the scene
+// targets come back of another kind (other samples or format: other pipelines).
+
+import { AudioFrame } from './audio';
+import { Mode } from './controls';
+import { Frame, Scene } from './scene';
+
+/** What one round asks of the page (main.ts gives it three's renderer and the director). */
+export interface WarmGpu {
+  /** Starts every program of the scene compiling, as it will be drawn. */
+  compile(s: Scene): void;
+  /** The scene's programs are done compiling (true when the browser cannot tell: drawing it then waits for them). */
+  compiled(s: Scene): boolean;
+  /** Draws the scene once off screen as the show draws it; false when a program of it would not run. */
+  draw(s: Scene): boolean;
+  /** Draws the page's own passes once (the mix, the bloom, the final pass). */
+  shared(): void;
+  /** Drops a scene that cannot be made ready (the director marks it broken). */
+  drop(s: Scene): void;
+}
+
+/** How long a round waits for programs compiling side by side before it draws the rest anyway (seconds). */
+export const COMPILE_WAIT = 10;
+
+/** How far a round has come. */
+export interface Readiness {
+  /** Every scene is ready or dropped, and the page's own passes are drawn: the picture may be shown. */
+  done: boolean;
+  /** Scenes made ready, and scenes dropped, in this round. */
+  ready: number;
+  dropped: number;
+  total: number;
+}
+
+export class Warmup implements Readiness {
+  ready = 0;
+  dropped = 0;
+  private cold: Scene[] = [];
+  private started = -1;   // when this round's compiles began; -1: not yet
+  private passes = true;  // the page's own passes are still to be drawn
+
+  constructor(private scenes: Scene[]) { this.reset(); }
+
+  get total(): number { return this.scenes.length; }
+  get done(): boolean { return this.started >= 0 && !this.cold.length && !this.passes; }
+
+  /** Everything cold again: a new round. */
+  reset(): void {
+    this.cold = this.scenes.slice();
+    this.started = -1;
+    this.passes = true;
+    this.ready = this.dropped = 0;
+  }
+
+  /**
+   * One frame's work: in the first frame every scene's programs start compiling; from then on one scene is
+   * drawn a frame, the first in order whose programs are done (any of them once COMPILE_WAIT has passed);
+   * last, the page's own passes.
+   */
+  step(now: number, gpu: WarmGpu): void {
+    if (this.done) return;
+    if (this.started < 0) {
+      this.started = now;
+      this.cold = this.cold.filter((s) => this.attempt(s, gpu, function () { gpu.compile(s); return true; }));
+      return;
+    }
+    const late = now - this.started >= COMPILE_WAIT;
+    for (let i = 0; i < this.cold.length; i++) {
+      const s = this.cold[i];
+      if (!late && !this.attempt(s, null, function () { return gpu.compiled(s); })) continue;
+      this.cold.splice(i, 1);
+      if (this.attempt(s, gpu, function () { return gpu.draw(s); })) this.ready++;
+      return;
+    }
+    if (!this.cold.length) {
+      this.passes = false;
+      try { gpu.shared(); } catch (e) { console.error('the page\'s own passes could not be drawn', e); } // the show's frames say so
+    }
+  }
+
+  /** Runs one step for a scene; false when it fails, and with a gpu to drop it, the scene is dropped. */
+  private attempt(s: Scene, gpu: WarmGpu | null, fn: () => boolean): boolean {
+    let ok = false;
+    try { ok = fn(); } catch (e) {
+      if (!gpu) return true; // it cannot say whether it compiled: drawing it will tell
+      console.error('scene could not be made ready', s.name, e);
+    }
+    if (!ok && gpu) {
+      console.error('scene dropped before it was shown', s.name);
+      this.dropped++;
+      gpu.drop(s);
+    }
+    return ok;
+  }
+}
+
+/**
+ * The frame a scene that the director is not drawing is drawn with: the live sound without any of its
+ * one-frame events (no beat, bar or phrase starts in it), and the scene's own clock at its start.
+ */
+export function warmFrame(like: Frame): Frame {
+  const audio = Object.assign({}, like.audio) as AudioFrame & { [k: string]: unknown };
+  Object.keys(audio).forEach(function (k) { if (/^on[A-Z]/.test(k) && typeof audio[k] === 'boolean') audio[k] = false; });
+  return { audio, t: 0, beats: 0, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant };
+}
+
+/** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */
+export function showStarts(mode: Mode, asked: boolean, ready: boolean): boolean {
+  return mode === 'setup' && asked && ready;
+}
+
+/** What the intro says while the page sets up. */
+export function readyText(r: Readiness, asked: boolean): string {
+  if (!r.done) {
+    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (asked ? ' · the show starts when they are' : '');
+  }
+  return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
+    (r.dropped ? ' · ' + r.dropped + ' left out: ' + (r.dropped === 1 ? 'it' : 'they') + ' would not run' : '');
+}

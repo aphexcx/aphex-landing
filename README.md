@@ -7,7 +7,7 @@ The Aphex site. Two pages:
 
 ### Live visualizer keys and options
 
-Until its first click or key the page is setting up: the intro is shown (for 12 seconds), and so is a line if the microphone is blocked or missing. The first click or key starts the show, which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
+Until its first click or key the page is setting up. First it gets every scene ready, so that no scene's first frame holds up the picture in the show (the intro counts them: getting scenes ready: 7 of 12; meanwhile the screen shows the logo, still). The intro stays up until 12 seconds after they are ready, and a line says so if the microphone is blocked or missing. The first click or key starts the show (one made before the scenes are ready starts it once they are), which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
 
 | Key (with Shift) | Does |
 | --- | --- |
@@ -18,7 +18,7 @@ Until its first click or key the page is setting up: the intro is shown (for 12 
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
 | `Shift`+`P` | Next palette |
 
-If the GPU resets, the picture comes back in the same page, with the sound and the show running on; while nothing can be drawn the screen shows the logo, still. Only if the picture has not come back after a while does the page reload (at most three times an hour, each after a longer wait), and then it goes straight to the show.
+If the GPU resets, the picture comes back in the same page, with the sound and the show running on; while nothing can be drawn, and while every scene is made ready again after it, the screen shows the logo, still. Only if the picture has not come back after a while does the page reload (at most three times an hour, each after a longer wait), and then it goes straight to the show.
 
 | URL option | Does |
 | --- | --- |
