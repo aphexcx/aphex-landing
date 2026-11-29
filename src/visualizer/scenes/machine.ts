@@ -116,7 +116,9 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   float surge = uSurge.y * exp(-ds * ds * 0.12);
   float lvl = lit * (base + uLevel.y * 0.25) + wave * (1.4 + uWave.z) * (0.4 + lit) + chase * 1.1 + uDropE * 0.8 * lit + surge * (1.2 + lit);
   vec3 wc = mix(c, normCol(uP3), clamp(uWave.z * 0.6 * wave + surge, 0.0, 1.0));
-  return wc * lvl;
+  // the light gathers towards the logo: the big blocks at the edges of the frame stay calmer
+  float toLogo = mix(0.42, 1.0, 1.0 - smoothstep(-9.0, -1.5, z));
+  return wc * lvl * toLogo;
 }
 // Light from the shaft's own panels, seen along ray P + tR (cheap analytic reflection)
 const float RC = 5.9;
@@ -133,7 +135,7 @@ vec3 panelSeen(vec3 H, float blur) {
   float zr = uZb * SLEN + uZm - n * SP;
   float b = 0.06 + blur;
   float win = (1.0 - smoothstep(0.32 - b, 0.32 + b, abs(w))) * (1.0 - smoothstep(0.34 - b, 0.34 + b, abs(v)));
-  return blockLight(n, k, -zr + 0.0, h) * win;
+  return blockLight(n, k, zr, h) * win;    // zr is the ring's own z, the z BLOCK_VS lights it at
 }
 vec3 envRefl(vec3 P, vec3 R, float rough) {
   vec3 c = vec3(0.0);
@@ -161,16 +163,16 @@ vec3 shadeMetal(vec3 P, vec3 N, vec3 V, vec3 alb, float rough, float specK) {
   vec3 Hv = L + V;
   vec3 Hh = Hv * inversesqrt(max(dot(Hv, Hv), 1e-8));
   float sp = pow(max(dot(N, Hh), 0.0), mix(160.0, 14.0, rough)) * mix(3.0, 0.5, rough);
-  vec3 core = normCol(uCore) * uCoreI * 6.0 / (1.0 + d2 * 0.06);
+  vec3 core = normCol(uCore) * uCoreI * 3.0 / (1.0 + d2 * 0.06);
   // the beat wave is a ring of light on the axis
   vec3 Lw = vec3(0.0, 0.0, uWave.x) - P;
   float dw2 = dot(Lw, Lw);
   float ndw = max(dot(N, Lw * inversesqrt(max(dw2, 1e-6))), 0.0);
-  vec3 wl = normCol(uP1) * uWave.y * 1.6 / (1.0 + dw2 * 0.25);
+  vec3 wl = normCol(uP1) * uWave.y * 1.05 / (1.0 + dw2 * 0.25);
   float fres = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
   vec3 env = envRefl(P, reflect(-V, N), rough);
   vec3 amb = normCol(uHaze) * 0.02;
-  return alb * (core * ndl + wl * ndw + amb) + mix(0.025, 0.55, fres) * (1.0 - 0.55 * rough) * specK * (env + core * sp * 0.6);
+  return alb * (core * ndl + wl * ndw + amb) + mix(0.02, 0.32, fres) * (1.0 - 0.55 * rough) * specK * (env + core * sp * 0.45);
 }
 vec3 fogIt(vec3 col, float dist) {
   float f = exp(-dist * FOGK);
@@ -284,7 +286,7 @@ void main() {
   float rin = 6.0 - reach;
   float ang = k * (TAU / PER) + twist(n) + uSpin;
   vec2 er = vec2(cos(ang), sin(ang));
-  vec2 et = vec2(-er.y, er.x);
+  vec2 et = vec2(er.y, -er.x);   // (et, er, z) right-handed: det +1, so the modules are not drawn inside out
   vec3 sc = vec3(0.82 + 0.26 * h.w, 0.85 + 0.3 * h.y, 1.0);
   vec3 lp = position * sc;
   vec3 w = vec3(et * lp.x + er * (rin + lp.y), z0 + lp.z);
@@ -380,7 +382,7 @@ void main() {
     float groove = max(gx, gy) * clamp(1.5 - max(fw.x, fw.y) * 3.0, 0.0, 1.0);
     vec2 cid = floor(cell);
     float tone = hash21(cid + vH.zw * 7.0);
-    vec3 alb = vec3(0.05, 0.055, 0.065) * (0.7 + 0.6 * tone) * (1.0 - groove * 0.8);
+    vec3 alb = vec3(0.032, 0.035, 0.042) * (0.7 + 0.6 * tone) * (1.0 - groove * 0.8);
     float rough = 0.25 + 0.35 * tone;
     col = shadeMetal(vW, N, V, alb, rough, 1.0 - groove * 0.7);
     // light spilling from the module's own panel onto its lips and fins
@@ -469,7 +471,9 @@ void main() {
   float bph = vLoc.y * 140.0 + sin(vLoc.x * 3.0) * 2.0;
   float brush = 0.9 + 0.1 * sin(bph) * clamp(1.5 - fwidth(bph) * 0.5, 0.0, 1.0);
   float grad = 0.8 + 0.2 * clamp(vLoc.y, -1.0, 1.0);
-  vec3 face = mix(edge, vec3(1.0), 0.65) * (0.46 + 0.18 * uPulse + 0.28 * uArrive + 0.3 * uFace) * grad * brush;
+  // the beat flares the neon edges; the face itself only lifts a little (a white face on a white
+  // palette blooms into a blot if it carries the whole beat)
+  vec3 face = mix(edge, vec3(1.0), 0.65) * (0.42 + 0.08 * uPulse + 0.1 * uArrive + 0.3 * uFace) * grad * brush;
   vec3 col = face + env * mix(0.32, 0.8, fres) + normCol(uP1) * front * 0.25;
   col += vec3(1.0) * glint * 0.75 * brush;
 #endif
@@ -642,6 +646,9 @@ void main() {
   if (uStreak > 0.5) {
     float x = abs(vQ.x), y = abs(vQ.y);
     v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.2 * uDropE);
+    // a horizon line from the logo's ends outwards: faint across the letters, where it would fill
+    // the gaps between the stacked bars
+    v *= mix(0.25, 1.0, smoothstep(0.3, 0.45, x));
     c = mix(c, normCol(uEdge), 0.4);
   } else {
     float r = length(vQ);
@@ -670,7 +677,7 @@ void main() {
     bright = (1.0 - age) * (1.0 - age) * clamp(uInt, 0.0, 1.0) * (1.0 - uCalm) * step(0.35, aRand.z) * 2.5;
     vCol = normCol(mix(uP3, uEdge, aRand.y)) * bright;
   } else {
-    p.z = -mod(-position.z + uZm, 32.0);
+    p.z = -mod(-position.z - uZm, 32.0);   // towards the camera, with the shaft
     p.xy += vec2(sin(uTime * (0.2 + aRand.z * 0.3) + aRand.w * 6.28), cos(uTime * (0.17 + aRand.x * 0.3) + aRand.y * 6.28)) * 0.5;
     vec3 Ld = uCoreP - p;
     float d2 = dot(Ld, Ld);
@@ -841,8 +848,9 @@ export class Machine implements Scene {
     this.roll += (L.roll - this.roll) * k;
     M.uAper.value += (L.aper - M.uAper.value) * k;
     M.uFace.value += (L.face - M.uFace.value) * k;
-    this.calm += ((a.breakdown ? 1 : clamp01(1 - inten * 1.6)) - this.calm) * (1 - Math.exp(-dt * 1.5));
-    const ks = 1 - Math.exp(-dt * 8);
+    // every smoothed field snaps on entry: a drop that cuts back to Machine hits at full strength at once
+    this.calm += ((a.breakdown ? 1 : clamp01(1 - inten * 1.6)) - this.calm) * (snap ? 1 : 1 - Math.exp(-dt * 1.5));
+    const ks = snap ? 1 : 1 - Math.exp(-dt * 8);
     this.lvB += (a.bass - this.lvB) * ks; this.lvM += (a.mid - this.lvM) * ks; this.lvH += (a.high - this.lvH) * ks;
 
     // ---- colour routing: the three live colours, rotated per phrase (slower than the looks) ----
@@ -884,7 +892,7 @@ export class Machine implements Scene {
     M.uArrive.value = inten * Math.exp(-Math.pow((fb - 0.1) / 0.09, 2)) * (0.6 + 0.6 * bar) + 0.3 * pulse;
     M.uGlint.value = -1.7 + 3.4 * smooth01(a.barPhase / 0.45);
     if (a.onBar) this.ringTarget += Math.PI / 20 * (a.beatIndex % 16 === 0 ? 5 : 1);
-    this.ringRot += (this.ringTarget - this.ringRot) * (1 - Math.exp(-dt * 9));
+    this.ringRot += (this.ringTarget - this.ringRot) * (snap ? 1 : 1 - Math.exp(-dt * 9));
     if (this.ringTarget > 1000) { this.ringTarget -= Math.PI * 200; this.ringRot -= Math.PI * 200; }
     M.uRingRot.value = this.ringRot;
     M.uPulse.value = pulse;
