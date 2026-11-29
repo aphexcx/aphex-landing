@@ -28,6 +28,8 @@ The Aphex site. Two pages:
 ```sh
 npm ci
 npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
+npm test        # the visualizer's detector on named signals: one table of its decisions (also in dist/test/)
+npm run detect -- recording.wav   # what the detector decides on a recording
 ```
 
 ## Hosting
