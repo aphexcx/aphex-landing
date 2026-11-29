@@ -22,7 +22,7 @@ uniform float uRound, uPhrase, uRoute, uClear, uWave, uGain;
 
 #define FAR 30.
 #define VOX 15.0
-#define WRAP 960.0   // the lattice repeats every 960 cells: a multiple of 3 (the families) and of 0.8 (the sparks)
+#define WRAP 960.0   // the lattice repeats every 960 cells: a multiple of 3 (the families) and of the sparks' cell
 
 
 // ---- the beat in place of the spectrum ----------------------------------------------------------
@@ -60,16 +60,24 @@ float beatEq(vec3 fp, float n) {
 }
 
 // ---- the lattice (Shane's map, the box size from the beat) --------------------------------------
+// The last cell's offset and size, kept per pixel: most march steps (and all four normal samples) stay in
+// the cell of the step before, and its sizing is most of a step's cost. The same numbers either way.
+vec3 gCell = vec3(1e9);
+vec3 gRnd;
+float gBox;
 float mapLattice(vec3 p) {
   vec3 fp = floor(p);
-  float n = sin(dot(mod(fp, WRAP), vec3(7, 157, 113)));
-  vec3 rnd = fract(vec3(2097152, 262144, 32768) * n) * .16 - .08;
-  p = fract(p + rnd) - .5;
-  // capped so every box stays inside its own cell (face <= 0.42 at the lowest roundness, plus the 0.08 offset):
-  // a bigger box is cut by the cell walls and the march can oscillate on the cut
-  float boxsize = min(0.1 + beatEq(fp, n) * 0.6, 0.48);
+  if (any(notEqual(fp, gCell))) {
+    gCell = fp;
+    float n = sin(dot(mod(fp, WRAP), vec3(7, 157, 113)));
+    gRnd = fract(vec3(2097152, 262144, 32768) * n) * .16 - .08;
+    // capped so every box stays inside its own cell (face <= 0.42 at the lowest roundness, plus the 0.08
+    // offset): a bigger box is cut by the cell walls and the march can oscillate on the cut
+    gBox = min(0.1 + beatEq(fp, n) * 0.6, 0.48);
+  }
+  p = fract(p + gRnd) - .5;
   p = abs(p);
-  return max(p.x, max(p.y, p.z)) - boxsize + dot(p, p) * uRound;
+  return max(p.x, max(p.y, p.z)) - gBox + dot(p, p) * uRound;
 }
 
 // ---- the logo: voxels of the same rounded cubes. Its 48px rows land on exactly 3 voxels. ----------
@@ -91,11 +99,15 @@ float mapLogoQ(vec3 q) {
   vec3 id = floor(g);
   vec3 f = g - id - 0.5;
   vec3 af = abs(f);
-  // Out of an empty voxel: at least to its wall and a little beyond (a ray that grazes a wall plane
-  // must not crawl along it), and in the gaps between letters a long step, as far as the letters allow.
-  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.15) / VOX;
+  // Out of an empty voxel column (the letters are the same in all three layers, so the nearest cube is in
+  // another column): at least to its side walls and a little beyond (a ray that grazes a wall plane must not
+  // crawl along it), and in the gaps between letters a long step, as far as the letters allow.
   float sd = logoSd(vec2(id.x + 0.5, id.y) / (VOX * 2.5)) * 37.5;
-  if (sd > 0.0 || abs(id.z) > 1.0) return max(bd, max(wall, (sd - 1.4) / VOX));
+  if (sd > 0.0 || abs(id.z) > 1.0) {
+    float side = (0.5 - max(af.x, af.y) + 0.15) / VOX;
+    return max(bd, max(side, (sd - 1.4) / VOX));
+  }
+  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.15) / VOX;
   float cube = (max(af.x, max(af.y, af.z)) - voxSize(id) + dot(f, f) * 0.22) / VOX;
   return min(cube, wall);
 }
@@ -118,22 +130,22 @@ float trace(vec3 ro, vec3 rd) {
   float t = 0., d;
   for (int i = 0; i < 96; i++) {
     d = map(ro + rd * t);
-    if (abs(d) < .002 || t > FAR) break;
+    if (abs(d) < .002 || t > FAR * .95) break;   // (past 0.95 FAR the haze hides everything)
     t += d * .75;
   }
   return t;
 }
 float traceRef(vec3 ro, vec3 rd) {
   float t = 0., d;
-  for (int i = 0; i < 48; i++) {
+  for (int i = 0; i < 32; i++) {   // Shane's 48: the reflection is a third of the colour, and fogged
     d = map(ro + rd * t);
-    if (abs(d) < .0025 || t > FAR) break;
+    if (abs(d) < .006 || t > FAR) break;
     t += d;
   }
   return t;
 }
 float softShadow(vec3 ro, vec3 lp, float k) {
-  const int maxIterationsShad = 24;
+  const int maxIterationsShad = 16;   // Shane's 24, at his 0.2 stride; 16 at the 0.5 stride below reach further
   vec3 rd = (lp - ro);
   float shade = 1.;
   float dist = .005;
@@ -216,17 +228,17 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
 
 // Sparks drifting through the lattice: walk the first cells along the ray, at most one spark in each.
 vec3 sparks(vec3 ro, vec3 rd, float tMax) {
-  const float S = 0.8;
+  const float S = 1.0;
   vec3 col = vec3(0.0);
   vec3 p = ro / S;
   vec3 c = floor(p);
   vec3 sg = vec3(rd.x >= 0.0 ? 1.0 : -1.0, rd.y >= 0.0 ? 1.0 : -1.0, rd.z >= 0.0 ? 1.0 : -1.0);
   vec3 ird = 1.0 / max(abs(rd), vec3(1e-5));
   vec3 tM = (c + max(sg, 0.0) - p) * sg * ird;
-  for (int i = 0; i < 14; i++) {
-    vec3 hc = mod(c, 1200.0);   // WRAP / S: the same sparks after the camera's wrap
+  for (int i = 0; i < 8; i++) {
+    vec3 hc = mod(c, 960.0);   // WRAP / S: the same sparks after the camera's wrap
     float h = hash21(hc.xy + hc.z * 17.31 + 3.7);
-    if (h > 0.62) {
+    if (h > 0.45) {
       vec3 o = vec3(hash21(hc.yz + 1.3), hash21(hc.zx + 5.1), hash21(hc.xy + 9.7));
       vec3 sp = (c + 0.15 + 0.7 * o) * S;
       sp.y += sin(uTime * (0.4 + o.x) + o.z * TAU) * 0.15 * S;
@@ -236,7 +248,7 @@ vec3 sparks(vec3 ro, vec3 rd, float tMax) {
         float d = length(w - rd * tt);
         float r = max(0.012, 1.6 * tt / (uRes.y * uFocal));
         float tw = 0.5 + 0.5 * sin(uTime * (3.0 + 5.0 * o.y) + h * 40.0);
-        float e = (0.6 + 1.2 * uHigh * tw + 1.5 * uKick * step(0.8, h)) * (0.012 * 0.012) / (r * r);
+        float e = (0.6 + 1.2 * uHigh * tw + 1.5 * uKick * step(0.85, h)) * (0.012 * 0.012) / (r * r);
         col += mix(uColA, uColB, o.x) * e * exp(-d * d / (r * r)) * (1.0 - smoothstep(3.0, 9.0, tt));
       }
     }
@@ -303,11 +315,13 @@ void main() {
       sceneColor += uColA * (exp(-max(sd, 0.0) * 45.0) * 0.12 + logo(lq.xy).y * 0.18) * vis * (0.85 + 0.3 * uKick);
       // light streaming out of the letters, longer on the kick
       if (vis > 0.0 && sd > 0.0) {   // (zero where the hit is in front of the logo, or on a letter)
-        float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
-        float acc = 0.0, w = 1.0;
-        for (int i = 1; i <= 12; i++) {
-          acc += logo(lq.xy * (1.0 - float(i) * len)).y * w;
-          w *= 0.86;
+        float len = (0.035 + 0.025 * uKick + 0.02 * uDrop) * 1.5;
+        float acc = 0.0, w = 1.5;
+        for (int i = 1; i <= 8; i++) {
+          vec2 rp = lq.xy * (1.0 - float(i) * len);
+          vec2 ruv = vec2(rp.x * 0.5 + 0.5, rp.y * 2.0 + 0.5);
+          if (ruv.x > 0.0 && ruv.x < 1.0 && ruv.y > 0.0 && ruv.y < 1.0) acc += textureLod(uLogo, ruv, 2.0).g * w;
+          w *= 0.8;
         }
         float rays = acc * smoothstep(0.0, 0.03, sd) * vis;
         sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.6 + 0.35 * uKick + 0.25 * uBeat);
