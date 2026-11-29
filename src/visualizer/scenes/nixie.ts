@@ -96,7 +96,7 @@ export class NixieDriver {
     // one lights them all together. A drop scrambles them all at once.
     if (a && a.onDrop) this.dropAt = t;
     const pp = ((beatIndex % 16) + 16) % 16 + beatPhase;
-    const phrase = Math.floor((f.beats || 0) / 16);
+    const phrase = Math.floor(beatIndex / 16); // the music's phrase count (never the scene's own beats)
     const bar = Math.floor(pp / 4);
     for (let i = 0; i < 5; i++) {
       let r = -1;

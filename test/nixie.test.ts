@@ -113,6 +113,28 @@ test('a short visit leaves nothing behind: back on screen, no tube is scrambling
   }
 });
 
+test('beat moves follow the music: the scene\'s own beat count moves nothing', function () {
+  // two visits that entered at different moments: the same live music, different Frame.beats
+  const d1 = new NixieDriver(), d2 = new NixieDriver();
+  const a = audio();
+  const f1 = frame(a), f2 = frame(a);
+  const spb = 60 / 126;
+  for (let s = 0; s < 60 * 40; s++) {
+    const t = s / 60, beatPos = t / spb, bi = Math.floor(beatPos);
+    a.beatPos = beatPos; a.beatPhase = beatPos - bi; a.beatIndex = bi; a.beatInBar = bi % 4;
+    a.kick = Math.exp(-a.beatPhase * 4); a.intensity = 1;
+    f1.t = f2.t = t; f1.travel = f2.travel = beatPos;
+    f1.beats = beatPos + 0.4;   // came on 0.4 of a beat before a beat
+    f2.beats = beatPos + 7.3;   // and another visit, 7.3 beats off
+    d1.update(f1); d2.update(f2);
+    const u1 = d1.uniforms as unknown as Record<string, { value: unknown }>;
+    const u2 = d2.uniforms as unknown as Record<string, { value: unknown }>;
+    for (const k of Object.keys(u1)) {
+      assert.deepEqual(u2[k].value, u1[k].value, k + ' differs at ' + t.toFixed(2) + ' s');
+    }
+  }
+});
+
 /** Each call of fn in src, as its list of top-level arguments. */
 function calls(src: string, fn: string): string[][] {
   const out: string[][] = [];
