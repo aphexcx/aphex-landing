@@ -18,12 +18,11 @@ uniform vec3 uCamPos, uCamR, uCamU, uCamF;
 uniform float uFocal;
 uniform vec3 uLogoPos, uLogoX, uLogoY, uLogoZ;
 uniform vec3 uLightPos, uBackPos;
-uniform float uRound, uPhrase, uRoute, uClear, uWave;
+uniform float uRound, uPhrase, uRoute, uClear, uWave, uGain;
 
 #define FAR 30.
 #define VOX 15.0
 
-float gLogoD;   // distance to the logo at the last map() call (for its halo)
 
 // ---- the beat in place of the spectrum ----------------------------------------------------------
 // The original reads a smoothed FFT bin per cube. Here the cube's bin picks its size within its family,
@@ -49,7 +48,9 @@ float beatEq(vec3 fp, float n) {
           + 0.22 * uDrop;
   // the clearing the logo flies in
   vec3 q = logoLocal(c);
-  vec3 cq = max(vec3(abs(q.x) - 3.3, abs(q.y) - 1.5, max(-3.2 - q.z, q.z - uClear)), 0.0);
+  float behind = clamp(-q.z / 16.0, 0.0, 1.0);
+  vec2 hw = mix(vec2(3.3, 1.6), vec2(2.4, 2.0), behind);
+  vec3 cq = max(vec3(abs(q.x) - hw.x, abs(q.y) - hw.y, max(-18.0 - q.z, q.z - uClear)), 0.0);
   float clear = smoothstep(0.0, 2.4, length(cq));
   return mix(-0.35, e, clear);
 }
@@ -93,17 +94,14 @@ float mapLogo(vec3 p) {
 }
 
 float map(vec3 p) {
-  gLogoD = mapLogo(p);
-  return min(mapLattice(p), gLogoD);
+  return min(mapLattice(p), mapLogo(p));
 }
 
 // ---- Shane's traces ------------------------------------------------------------------------------
-float trace(vec3 ro, vec3 rd, out float glow) {
+float trace(vec3 ro, vec3 rd) {
   float t = 0., d;
-  glow = 0.0;
   for (int i = 0; i < 96; i++) {
     d = map(ro + rd * t);
-    glow += exp(-gLogoD * 5.0);
     if (abs(d) < .002 || t > FAR) break;
     t += d * .75;
   }
@@ -155,8 +153,8 @@ vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool logo) {
   float atten = 1. / (1.0 + lDist * 0.2 + lDist * lDist * 0.1);
   float diff = max(dot(sn, ld), 0.);
   float spec = pow(max(dot(reflect(-ld, sn), -rd), 0.0), 8.0);
-  vec3 objCol = logo ? uColA * 0.5 + 0.05 : getObjectColor(sp);
-  vec3 sceneCol = (objCol * (diff + 0.15) + mix(uColA, vec3(1.0), 0.5) * spec * 2.) * atten;
+  vec3 objCol = logo ? uColA * 0.2 + 0.03 : getObjectColor(sp);
+  vec3 sceneCol = (objCol * (diff + 0.15) + mix(uColA, vec3(1.0), 0.5) * spec * 2.) * atten * uGain;
   // a second light behind the logo: rim on the cubes around the clearing
   vec3 bd = uBackPos - sp;
   float bDist = max(length(bd), 0.001);
@@ -181,7 +179,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool logo) {
     float front = smoothstep(0.3, 0.45, a.z) * step(0.0, q.z);
     float wv = exp(-pow((q.x - uWave) * 1.6, 2.0));
     vec3 c = mix(uColA, mix(uColA, uColB, 0.5), 0.5 + 0.5 * sin(q.x * 1.3 - uTime * 0.7));
-    return c * (0.55 + 0.75 * front + 0.6 * edge + 0.5 * uKick + 0.9 * wv);
+    return c * (0.3 + 0.45 * front + 0.35 * edge + 0.3 * uKick + 0.6 * wv);
   }
   vec3 fp = floor(p);
   float n = sin(dot(mod(fp, 1024.0), vec3(7, 157, 113)));
@@ -198,6 +196,39 @@ vec3 emission(vec3 p, vec3 rd, float t, bool logo) {
   return pal((fam + uRoute) / 3.0) * edge * (0.08 + 0.5 * lvl * uInt + 1.2 * shell);
 }
 
+// Sparks drifting through the lattice: walk the first cells along the ray, at most one spark in each.
+vec3 sparks(vec3 ro, vec3 rd, float tMax) {
+  const float S = 0.8;
+  vec3 col = vec3(0.0);
+  vec3 p = ro / S;
+  vec3 c = floor(p);
+  vec3 sg = vec3(rd.x >= 0.0 ? 1.0 : -1.0, rd.y >= 0.0 ? 1.0 : -1.0, rd.z >= 0.0 ? 1.0 : -1.0);
+  vec3 ird = 1.0 / max(abs(rd), vec3(1e-5));
+  vec3 tM = (c + max(sg, 0.0) - p) * sg * ird;
+  for (int i = 0; i < 14; i++) {
+    float h = hash21(c.xy + c.z * 17.31 + 3.7);
+    if (h > 0.62) {
+      vec3 o = vec3(hash21(c.yz + 1.3), hash21(c.zx + 5.1), hash21(c.xy + 9.7));
+      vec3 sp = (c + 0.15 + 0.7 * o) * S;
+      sp.y += sin(uTime * (0.4 + o.x) + o.z * TAU) * 0.15 * S;
+      vec3 w = sp - ro;
+      float tt = dot(w, rd);
+      if (tt > 0.15 && tt < tMax) {
+        float d = length(w - rd * tt);
+        float r = max(0.012, 1.6 * tt / (uRes.y * uFocal));
+        float tw = 0.5 + 0.5 * sin(uTime * (3.0 + 5.0 * o.y) + h * 40.0);
+        float e = (0.6 + 1.2 * uHigh * tw + 1.5 * uKick * step(0.8, h)) * (0.012 * 0.012) / (r * r);
+        col += mix(uColA, uColB, o.x) * e * exp(-d * d / (r * r)) * smoothstep(9.0, 3.0, tt);
+      }
+    }
+    vec3 m = step(tM, tM.yzx) * step(tM, tM.zxy);
+    if (dot(m, vec3(1.0)) < 0.5) m = vec3(1.0, 0.0, 0.0);
+    c += m * sg;
+    tM += m * ird;
+  }
+  return col;
+}
+
 void main() {
   vec2 uv = (gl_FragCoord.xy - uRes * .5) / uRes.y;
   vec3 rd = normalize(uCamR * uv.x + uCamU * uv.y + uCamF * uFocal);
@@ -205,8 +236,7 @@ void main() {
   vec3 lp = uLightPos;
 
   // FIRST PASS
-  float glow;
-  float t = trace(ro, rd, glow);
+  float t = trace(ro, rd);
   float fog = smoothstep(0., .95, t / FAR);
   vec3 sp = ro + rd * t;
   vec3 sn = getNormal(sp);
@@ -227,10 +257,32 @@ void main() {
   sceneColor *= sh;
   sceneColor += emission(sp, rd, t, logo);
 
-  // haze in place of black, the logo's halo
-  vec3 haze = uColC * 0.05 + uColB * 0.015;
+  // haze in place of black, lit down the tunnel behind the logo
+  vec3 toBack = normalize(uBackPos - ro);
+  float aura = max(dot(rd, toBack), 0.0);
+  vec3 haze = uColC * 0.04 + uColB * (0.02 + 0.22 * pow(aura, 10.0) + 0.5 * pow(aura, 60.0)) * (0.8 + 0.4 * uBass);
   sceneColor = mix(sceneColor, haze, fog);
-  sceneColor += uColA * glow * 0.006 * (0.8 + 0.6 * uKick);
+  // the logo's halo, shaped like its letters: where the ray crosses the logo's plane
+  float den = dot(rd, uLogoZ);
+  if (abs(den) > 1e-3) {
+    float tp = dot(uLogoPos - ro, uLogoZ) / den;
+    if (tp > 0.0) {
+      vec3 lq = logoLocal(ro + rd * tp) / 2.5;
+      float sd = logoSd(lq.xy);
+      float vis = smoothstep(-0.4, 0.1, t - tp);
+      sceneColor += uColA * (exp(-max(sd, 0.0) * 28.0) * 0.22 + logo(lq.xy).y * 0.25) * vis * (0.8 + 0.5 * uKick);
+      // light streaming out of the letters, longer on the kick
+      float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
+      float acc = 0.0, w = 1.0;
+      for (int i = 1; i <= 12; i++) {
+        acc += logo(lq.xy * (1.0 - float(i) * len)).y * w;
+        w *= 0.86;
+      }
+      float rays = acc * smoothstep(0.0, 0.03, sd) * vis;
+      sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.55 + 0.6 * uKick + 0.4 * uBeat);
+    }
+  }
+  sceneColor += sparks(ro, rd, t);
   sceneColor += uColA * uDrop * 0.12;
   gl_FragColor = vec4(sceneColor, 1.0);
 }
@@ -271,6 +323,7 @@ export class DancingCubes extends ShaderScene {
   private fresh = true;
   private look: Look = { ...LOOKS[0] };
   private seed = 0;
+  private bar = 0;
 
   constructor() {
     super('Dancing Cubes', 'peak', 1.0, FRAG);
@@ -291,6 +344,7 @@ export class DancingCubes extends ShaderScene {
     u.uRoute = { value: 0 };
     u.uClear = { value: 7 };
     u.uWave = { value: 0 };
+    u.uGain = { value: 1 };
     this.place(0, 0, 0, 0, 1);
   }
 
@@ -334,6 +388,7 @@ export class DancingCubes extends ShaderScene {
     u.uRoute.value = this.route;
     u.uPhrase.value = a ? (((a.beatIndex % 16) + 16) % 16 + a.beatPhase) / 16 : 0;
     u.uWave.value = a ? -3.2 + 6.4 * a.barPhase : 0;
+    this.bar = a ? a.barPhase : 0;
     this.place(s, f.t || 0, a ? a.kick * inten : 0, a ? a.dropFlash : 0, k);
     this.fresh = false;
   }
@@ -373,8 +428,12 @@ export class DancingCubes extends ShaderScene {
     const u = this.material.uniforms;
     u.uClear.value = D + 2.0;
     u.uFocal.value = 1.0 - 0.12 * drop;
-    // Shane's light: just above and behind the eye (turning with it); a second one behind the logo
-    this.lightPos.copy(this.camPos).addScaledVector(this.U, 1).addScaledVector(this.F, -0.5);
+    // Shane's light: just above and behind the eye (turning with it), circling once a bar so the
+    // speculars sweep across the cubes; brighter on the kick. A second light behind the logo.
+    const ba = this.bar * TAU;
+    this.lightPos.copy(this.camPos).addScaledVector(this.U, 1 + 0.35 * Math.sin(ba)).addScaledVector(this.F, -0.5)
+      .addScaledVector(this.R, 0.9 * Math.cos(ba));
+    u.uGain.value = 1 + 0.35 * kick;
     this.backPos.copy(this.logoPos).addScaledVector(this.lZ, -1.2);
   }
 }

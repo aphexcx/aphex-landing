@@ -23,6 +23,12 @@ The Aphex site. Two pages:
 | `?hud` | Starts with the stats overlay shown |
 | `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself |
 
+## Credits
+
+Scenes of the live visualizer ported from Shadertoy shaders:
+
+- Dancing Cubes (`src/visualizer/scenes/dancing-cubes.ts`): ported from ['dancing cubes'](https://www.shadertoy.com/view/MsdBR8) by sclavel, which is built on ['Raymarched Reflections'](https://www.shadertoy.com/view/4dt3zn) by Shane.
+
 ## Build
 
 ```sh
