@@ -591,6 +591,7 @@ class LogoTunnel implements Scene {
   private euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private m4 = new THREE.Matrix4();
   private m4b = new THREE.Matrix4();
+  private m4c = new THREE.Matrix4();
   private v = new THREE.Vector3();
   private w = new THREE.Vector3();
   private sx = new THREE.Vector2();
@@ -689,8 +690,11 @@ class LogoTunnel implements Scene {
     const turn = sp * sp * (3 - 2 * sp) * Math.PI * 2 * this.rollDir;
     const beat = (a.beat || 0) * int;
     u.uLogoPos.value.set(0, Math.sin(t * 0.5) * 0.08, LOGO_D - 0.35 * beat);
-    this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2 + turn, roll + Math.sin(t * 0.25) * 0.04);
+    this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2, roll + Math.sin(t * 0.25) * 0.04);
     this.m4b.makeRotationFromEuler(this.euler);
+    // the turn is about the logo's own upright axis (after its roll), so it spins upright on screen
+    // whatever the camera's roll
+    this.m4b.multiply(this.m4c.makeRotationY(turn));
     u.uLogoRot.value.setFromMatrix4(this.m4b);
     u.uLogoSize.value = LOGO_W;
     u.uGlow.value = beat + 0.6 * (a.dropFlash || 0);
