@@ -113,10 +113,12 @@ function edt(g: Float64Array, W: number, H: number): void {
 }
 
 // ---------------------------------------------------------------------------
-// One NaN or Inf pixel would spread through the bloom and black out the whole screen:
-// every fragment shader here passes its colour through this.
+// One NaN or Inf pixel would spread through the bloom and black out the whole screen. Every
+// operation GLSL leaves undefined (normalize of zero, a division by what can be zero, pow of
+// what can dip under zero, atan(0, 0)) is guarded where it happens; this only keeps every
+// output in a range the half-float target holds.
 const SAFE = /* glsl */ `
-vec3 safe(vec3 c) { return (any(isnan(c)) || any(isinf(c))) ? vec3(0.0) : clamp(c, 0.0, 64.0); }
+vec3 safe(vec3 c) { return clamp(c, 0.0, 64.0); }
 `;
 
 const FLY = GLSL_COMMON + /* glsl */ `
@@ -126,6 +128,9 @@ uniform vec4 uGateA, uGateB;     // the next two gates: xyz = centre, w = 1 when
 uniform float uFloorY, uZoff, uPass, uGlow;
 #define GW 8.0
 #define SPW 10.0
+
+// normalize() that a zero vector cannot turn into a NaN
+vec3 nrm(vec3 v) { return v / max(length(v), 1e-6); }
 
 // Signed distance to the logo's outline in logo units (x -5..5); < 0 inside the letters.
 // The field reaches ${(SDF_R * 10 / SDF_W).toFixed(4)} logo units; past the logo's box it grows with the distance to the box.
@@ -137,14 +142,14 @@ float logoSd(vec2 q) {
 // How much of the core's light gets past one gate to reach p (1 = all of it).
 float gateLight(vec3 p, vec4 g) {
   if (g.w < 0.5 || p.z <= g.z) return 1.0;
-  float k = (g.z - uLight.z) / (p.z - uLight.z);
+  float k = (g.z - uLight.z) / max(p.z - uLight.z, 1e-3);
   vec2 q = uLight.xy + (p.xy - uLight.xy) * k - g.xy;
   return 1.0 - logo(q / (GW * 5.0)).x;
 }
 float lightAt(vec3 p) { return gateLight(p, uGateA) * gateLight(p, uGateB); }
 // The haze seen along a direction: dark, warming toward the core.
 vec3 haze(vec3 rd) {
-  float c = max(dot(rd, normalize(uLight - cameraPosition)), 0.0);
+  float c = max(dot(rd, nrm(uLight - cameraPosition)), 0.0);
   return uColC * 0.012 + mix(uColB, uColA, 0.4) * (pow(c, 6.0) * 0.05 + pow(c, 40.0) * 0.18);
 }
 vec3 palCol(float t) {
@@ -171,7 +176,7 @@ uniform mat4 uCamWorld, uInvProj;
 varying vec3 vDir;
 void main() {
   vec4 v = uInvProj * vec4(position.xy, 1.0, 1.0);
-  vDir = mat3(uCamWorld) * (v.xyz / v.w);
+  vDir = mat3(uCamWorld) * (v.xyz / (abs(v.w) < 1e-6 ? 1e-6 : v.w));
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
@@ -190,7 +195,8 @@ float fbm(vec2 p) {
   return s;
 }
 vec3 sky(vec3 rd) {
-  vec2 sp = vec2(atan(rd.x, -rd.z), asin(clamp(rd.y, -1.0, 1.0)));
+  float zz = abs(rd.x) + abs(rd.z) < 1e-6 ? 1e-6 : -rd.z;   // atan(0, 0) straight up or down
+  vec2 sp = vec2(atan(rd.x, zz), asin(clamp(rd.y, -1.0, 1.0)));
   vec3 col = haze(rd);
   float up = smoothstep(-0.02, 0.3, sp.y);
   float n = fbm(sp * 2.4 + vec2(uTime * 0.004, 0.0));
@@ -225,7 +231,7 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col) {
 }
 vec3 ndcRay(vec2 q) {
   vec4 v = uInvProj * vec4(q, 1.0, 1.0);
-  return normalize(mat3(uCamWorld) * (v.xyz / v.w));
+  return nrm(mat3(uCamWorld) * (v.xyz / (abs(v.w) < 1e-6 ? 1e-6 : v.w)));
 }
 // How much of the core can be seen at screen point q: the two gates ahead and the far logo block it.
 float coreVis(vec2 q, vec3 ro, vec3 dirL, vec3 rt, vec3 up) {
@@ -240,18 +246,18 @@ float coreVis(vec2 q, vec3 ro, vec3 dirL, vec3 rt, vec3 up) {
   return vis;
 }
 void main() {
-  vec3 rd = normalize(vDir);
+  vec3 rd = nrm(vDir);
   vec3 ro = cameraPosition;
-  vec3 toL = normalize(uLight - ro);
-  vec3 rt = normalize(cross(toL, vec3(0.0, 1.0, 0.0)));
+  vec3 toL = nrm(uLight - ro);
+  vec3 rt = nrm(cross(toL, vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(rt, toL);
   float c = max(dot(rd, toL), 0.0);
   vec3 col;
   if (rd.y < -1e-4) {
     // The floor is a dark mirror (it is drawn over this): the sky, the core and the far logo seen in it
     vec3 rr = vec3(rd.x, -rd.y, rd.z);
-    vec3 lr = normalize(uLight - vec3(ro.x, 2.0 * uFloorY - ro.y, ro.z));
-    vec3 rtr = normalize(cross(lr, vec3(0.0, 1.0, 0.0)));
+    vec3 lr = nrm(uLight - vec3(ro.x, 2.0 * uFloorY - ro.y, ro.z));
+    vec3 rtr = nrm(cross(lr, vec3(0.0, 1.0, 0.0)));
     float cm = max(dot(rr, lr), 0.0);
     col = dest(rr, lr, rtr, cross(rtr, lr), sky(rr) * 0.4 + uColA * (pow(cm, 1500.0) * 3.0 + pow(cm, 80.0) * 0.3) * 0.6);
   } else {
@@ -302,7 +308,7 @@ void main() {
   vec3 p = vW;
   vec3 v = p - cameraPosition;
   float dist = length(v);
-  vec3 V = v / dist;
+  vec3 V = v / max(dist, 1e-4);
   float lit = lightAt(p);
   vec2 dl = uLight.xz - p.xz;
   float pool = 9000.0 / (dot(dl, dl) + 9000.0);
@@ -316,7 +322,7 @@ void main() {
   col += mix(uColC, uColB, 0.5) * (seamZ * 0.6 + seamX * 0.3) * (0.25 + 1.2 * lit * pool + 0.5 * uBeat + 2.0 * uPass);
   col += uColA * exp(-fz * 1.3) * 0.12 * (0.3 + 0.7 * uBeat) * lit;
   // A mirror at grazing angles, dark underfoot; gone into the haze far away
-  float fres = 0.05 + 0.95 * pow(1.0 - abs(V.y), 5.0);
+  float fres = 0.05 + 0.95 * pow(max(1.0 - abs(V.y), 0.0), 5.0);
   float alpha = mix(0.88, 0.22, fres) * exp(-dist * 0.0055);
   gl_FragColor = vec4(safe(col), clamp(alpha, 0.0, 1.0));
 }`;
@@ -410,7 +416,7 @@ void main() {
   vec3 N = nl > 1e-5 ? vN / nl : vec3(0.0, 0.0, 1.0);
   vec3 v = vW - cameraPosition;
   float dist = length(v);
-  vec3 V = v / dist;
+  vec3 V = v / max(dist, 1e-4);
   float sd = logoSd(vL.xy) * GW;      // world units, < 0 inside
   float cap = smoothstep(0.6, 0.9, abs(N.z));
   float side = 1.0 - cap;
