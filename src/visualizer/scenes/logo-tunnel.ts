@@ -328,7 +328,9 @@ float logoMaskScr(vec2 s) {
   vec2 lq = vec2(dot(uLogoInv.xy, d), dot(uLogoInv.zw, d));
   vec2 uv = vec2(lq.x * 0.5 + 0.5, lq.y * 2.0 + 0.5);
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
-  return texture2D(uLogo, uv, 1.0).r;
+  // An explicit mip level: inside the jittered shaft loop the implicit derivatives jump from one
+  // 2x2 pixel quad to the next, and a biased lookup would pick its mip per quad (a flicker).
+  return textureLod(uLogo, uv, 2.0).r;
 }
 
 void main() {
