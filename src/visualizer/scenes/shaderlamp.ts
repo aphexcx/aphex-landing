@@ -3,12 +3,13 @@
 // map(), distort(), the trace, the trap colouring and the odd but lovely
 // reflection term (a second trace from the camera along the reflected ray)
 // are his, line for line. What is added: the camera travels round the
-// torus, his three compile-time variants (rings, polar, warp) come and go
+// torus, two of his compile-time variants (polar, warp) come and go
 // with the phrase, the beat drives the flow and the light in place of the
 // microphone, the palette replaces his fixed red and blue, and a solid Aphex
 // logo rides in the tube as the lamp itself: lit glass faces, chrome bevels
 // that reflect the tunnel, light thrown on the walls, dust and shafts in its
-// beam. His rings are a touch thinner here and glow as neon.
+// beam. (His third variant, rings, crossed the logo in every framing and
+// read as a glitch, so it is not used.)
 
 import * as THREE from 'three';
 import { Frame, ShaderScene } from '../scene';
@@ -29,7 +30,6 @@ interface Look {
   roll: number;
   focal: number; // 1 = the original's lens
   dist: number;  // how far ahead the logo rides
-  rings: number; // the original's #define rings
   warp: number;  // the original's #define warp
   polar: number; // the original's #define polar
   route: number; // colour routing: 0 = hot B / cold C, 1 = swapped
@@ -37,24 +37,26 @@ interface Look {
 
 const LOOKS: Look[] = [
   // 0: the original framing, the hole's pillar behind the logo
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, rings: 0, warp: 0, polar: 0, route: 0 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 0 },
   // 1: down the tube, the bend ahead
-  { rho: 0.0, h: 0.0, yaw: 1.2, pitch: 0.0, roll: 0.0, focal: 1.1, dist: 0.36, rings: 0, warp: 0, polar: 0, route: 0 },
-  // 2: the original framing with his rings, one arc above the logo and one below
-  { rho: 0.2, h: 0.05, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, rings: 1, warp: 0, polar: 0, route: 1 },
+  { rho: 0.0, h: 0.0, yaw: 1.2, pitch: 0.0, roll: 0.0, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 0 },
+  // 2: the original framing from a little below, tilted, colours swapped
+  { rho: 0.2, h: -0.06, yaw: 0.0, pitch: 0.1, roll: 0.15, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 1 },
   // 3: down the tube, rolled so the bend climbs
-  { rho: 0.05, h: 0.05, yaw: 1.25, pitch: 0.0, roll: 1.2, focal: 1.1, dist: 0.36, rings: 0, warp: 0, polar: 0, route: 1 },
+  { rho: 0.05, h: 0.05, yaw: 1.25, pitch: 0.0, roll: 1.2, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 1 },
   // 4: his warp: a kaleidoscope round the logo
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, rings: 0, warp: 1, polar: 0, route: 0 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 1, polar: 0, route: 0 },
   // 5: down the tube, low
-  { rho: 0.0, h: -0.15, yaw: 1.15, pitch: 0.12, roll: -0.25, focal: 1.0, dist: 0.34, rings: 0, warp: 0, polar: 0, route: 1 },
+  { rho: 0.0, h: -0.15, yaw: 1.15, pitch: 0.12, roll: -0.25, focal: 1.0, dist: 0.34, warp: 0, polar: 0, route: 1 },
   // 6: his polar twist
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, rings: 0, warp: 0, polar: 1, route: 1 },
-  // 7: wide, from the outer wall, looking across the hole
-  { rho: 0.35, h: 0.1, yaw: 0.25, pitch: -0.1, roll: 0.1, focal: 0.9, dist: 0.48, rings: 1, warp: 0, polar: 0, route: 0 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 1, route: 1 },
+  // 7: wide, from near the outer wall, looking across the hole. Its camera clears his walls by at
+  // least 0.088 (17 x his eps) over the whole lap and flow at the strongest bass and kick, and so do
+  // every other look and every move between them (checked by evaluating his map at the camera).
+  { rho: 0.26, h: 0.06, yaw: 0.25, pitch: -0.1, roll: 0.1, focal: 0.9, dist: 0.48, warp: 0, polar: 0, route: 0 },
 ];
 
-const KEYS: Array<keyof Look> = ['rho', 'h', 'yaw', 'pitch', 'roll', 'focal', 'dist', 'rings', 'warp', 'polar', 'route'];
+const KEYS: Array<keyof Look> = ['rho', 'h', 'yaw', 'pitch', 'roll', 'focal', 'dist', 'warp', 'polar', 'route'];
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -67,7 +69,7 @@ uniform float uLogoAng;
 uniform vec3 uLogoPos;
 uniform mat3 uLogoRot;    // logo to world: right, up, out of its face
 uniform float uLogoScale; // world units per logo unit (the logo spans x -1..1)
-uniform float uRings, uWarp, uPolar, uRoute;
+uniform float uWarp, uPolar, uRoute;
 uniform float uBP;        // live beat phase 0..1
 uniform float uKickE;     // kick, smoothed
 uniform float uSweep;     // a light that swings across the logo and back every two bars
@@ -90,25 +92,12 @@ float distort(vec3 p) {
   return dot(tri(p + uFlow) + sin(tri(p + uFlow)), vec3(.666));
 }
 float trap;
-float matId;
 float gAmp;
-float gRing = 1e3;   // closest approach to the rings (added: their neon halo)
 float map(vec3 p) {
   p.z += .2;
   p += distort(p * distort(p)) * gAmp;
   trap = dot(sin(p), 1. - abs(p)) * 1.2;
   float d = -sdTorus(p, vec2(1., .7)) + distort(p) * .05;
-  matId = 0.;
-  if (uRings > 0.001) {           // #define rings
-    float rr = mix(-.03, .007, uRings);
-    p.y -= .2;
-    for (int i = 0; i < 3; i++) {
-      p.y += float(i) * .1;
-      float dr = sdTorus(p, vec2(.75, rr)) - distort(p * float(i)) * .01;
-      gRing = min(gRing, dr);
-      if (dr < d) { d = dr; matId = 1.; }
-    }
-  }
   return d;
 }
 vec3 calcNormal(vec3 p) {
@@ -136,7 +125,7 @@ mat3 palM() {
   vec3 A = lift(uColA, 0.5), B = lift(uColB, 0.45), C = lift(uColC, 0.3);
   return mat3(mix(B, C, uRoute), A * 0.5, mix(C, B, uRoute));
 }
-vec3 objColor(float tr) { return vec3(tr / abs(1. - tr), tr * tr, 1. - tr); }   // his
+vec3 objColor(float tr) { return vec3(tr / max(abs(1. - tr), 1e-4), tr * tr, 1. - tr); }   // his (divide guarded)
 
 // ---------------- the solid logo: the lamp of Shaderlamp ----------------
 const float LH = 0.08;   // half depth (logo units)
@@ -167,7 +156,7 @@ vec3 logoNormal(vec3 q, float d2) {
 // approach, y: the miss distance (0 on a hit); x < 0 when the box is missed.
 vec2 traceLogo(vec3 lo, vec3 ld) {
   vec3 bmax = vec3(1.03, 0.28, LH + 0.03);
-  vec3 inv = 1.0 / ld;
+  vec3 inv = 1.0 / mix(vec3(1e-6), ld, step(1e-6, abs(ld)));
   vec3 t0 = (-bmax - lo) * inv, t1 = (bmax - lo) * inv;
   vec3 tmn = min(t0, t1), tmx = max(t0, t1);
   float tn = max(max(tmn.x, tmn.y), tmn.z), tf = min(min(tmx.x, tmx.y), tmx.z);
@@ -190,7 +179,7 @@ float lampAt(vec3 p, vec3 n) {
   float dd = dot(v, v);
   // it shines from its face: walls on the camera's side of it get the light, the far end keeps his
   float front = mix(0.12, 1.0, smoothstep(-0.1, 0.3, dot(p - uLogoPos, uLogoRot[2])));
-  return max(dot(n, v * inversesqrt(dd)), 0.0) / (1.0 + dd * 18.0) * front;
+  return max(dot(n, v * inversesqrt(max(dd, 1e-8))), 0.0) / (1.0 + dd * 18.0) * front;
 }
 
 // Dust in the lamp's light: one mote in some of the cells of a world grid, found by
@@ -218,10 +207,10 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
       float al = dot(w, rd);
       if (al > 0.03 && al < tmax) {
         float dd = length(w - rd * al);
-        float rad = 0.0014 * (0.5 + h.y) + 0.0022 * smoothstep(0.3, 0.05, al);   // near motes blur into discs
+        float rad = 0.0014 * (0.5 + h.y) + 0.0022 * (1.0 - smoothstep(0.05, 0.3, al));   // near motes blur into discs
         float s = max(rad, al * pixK);
         float k = rad / s;
-        float disc = smoothstep(s, s * 0.6, dd) * k * k * mix(1.0, 0.45, smoothstep(0.2, 0.05, al));
+        float disc = (1.0 - smoothstep(s * 0.6, s, dd)) * k * k * mix(1.0, 0.45, 1.0 - smoothstep(0.05, 0.2, al));
         float lit = 0.25 + 1.6 / (1.0 + dot(m - uLogoPos, m - uLogoPos) * 10.0);
         float tw = 0.55 + 0.45 * sin(h.z * 60.0 + uTime * (2.0 + 6.0 * h.y));
         acc += mix(lampC, vec3(1.0), 0.4 * h.z) * disc * lit * tw * lampPow * (0.5 + 0.8 * uHigh);
@@ -239,14 +228,17 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
 void main() {
   vec2 u = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;   // the original's u
   vec2 uw = u;
-  if (uPolar > 0.001) uw = mix(uw, rotate(uw, 2. * atan(uw.y, uw.x) + uCamAng), uPolar);   // #define polar
+  if (uPolar > 0.001 && dot(uw, uw) > 1e-10) uw = mix(uw, rotate(uw, 2. * atan(uw.y, uw.x) + uCamAng), uPolar);   // #define polar
   if (uWarp > 0.001) uw = mix(uw, abs(uw) / max(dot(uw, uw), 1e-3) - vec2(1.0), uWarp);   // #define warp
 
   float inten = clamp(uInt, 0.0, 1.0);
   float kick = clamp(uKickE, 0.0, 1.0) * inten;
-  gAmp = 0.1 + 0.02 * uBass + 0.015 * kick;
+  gAmp = 0.1 + 0.02 * clamp(uBass, 0.0, 1.0) + 0.015 * kick;
   mat3 PM = palM();
   vec3 lampC = lift(mix(uColA, uColB, 0.3), 0.5);
+  // a pale palette (mono) gets a darker tunnel, so the white logo still stands out
+  float sat = 1.0 - min(uColB.r, min(uColB.g, uColB.b)) / max(max(uColB.r, max(uColB.g, uColB.b)), 1e-3);
+  float gain = mix(0.62, 1.0, smoothstep(0.45, 0.8, sat));
   float lampPow = 0.55 + 0.35 * inten + 0.9 * kick + 0.5 * uDrop;
   float downbeat = 1.0 - step(0.25, uBar);           // the first beat of the bar
 
@@ -258,11 +250,10 @@ void main() {
   // ---- his tunnel ----
   vec3 col = vec3(0.0);
   float t = trace(r, d, 0.);
-  float ringGlow = exp(-max(gRing, 0.0) * 70.0) * uRings;
   vec3 p = r + d * t;
   vec3 n = calcNormal(p);
   map(p);
-  float tr = trap, mid = matId;
+  float tr = trap;
   float crease = smoothstep(0.12, 0.7, length(fwidth(n)));
   if (t < far) {
     vec3 objcol = objColor(tr);
@@ -276,37 +267,29 @@ void main() {
     float spec = pow(max(0., dot(reflect(-ld, n), back)), 8.);
     float ref = trace(r, reflect(d, n), eps * 5.);
     col = objcol * (((diff * .8 + amb * .8) + .1 * spec) + atten * .1) * ref;
-    col = PM * pow(clamp(col, 0.0, 1.0), vec3(1.6)) * 0.42;               // his picture, as Shadertoy shows it, in the palette
+    col = PM * pow(clamp(col, 0.0, 1.0), vec3(1.6)) * 0.42 * gain;               // his picture, as Shadertoy shows it, in the palette
 
     // the logo lights the tunnel
     float lw = lampAt(p, n);
-    col += lampC * lw * lampPow * (0.5 + 0.5 * diff) * 0.8;
+    col += lampC * lw * lampPow * (0.5 + 0.5 * diff) * 0.8 * gain;
 
     // a ring of light leaves the logo along the tube on every beat
-    float ang = atan(p.x, p.z + .2);
+    float ang = atan(p.x, p.z + .2 + 1e-6);    // walls never reach the torus axis
     float da = abs(mod(ang - uLogoAng + PI, TAU) - PI);
     float R = 0.15 + uBP * 2.4;
-    float band = exp(-pow((da - R) * 6.0, 2.0)) * pow(1.0 - uBP, 1.6) * (0.15 + 0.85 * inten);
+    float bd = (da - R) * 6.0;
+    float band = exp(-bd * bd) * pow(clamp(1.0 - uBP, 0.0, 1.0), 1.6) * (0.15 + 0.85 * inten);
     col += lift(mix(uColB, uColA, downbeat), 0.5) * band * (0.25 + 0.75 * diff) * (0.6 + 0.6 * downbeat);
     // the facets' creases catch the light
     col += lift(mix(uColA, uColB, 0.5), 0.5) * crease * (0.05 + 0.9 * band + 0.25 * uHigh * inten + 0.3 * lw * lampPow);
 
-    if (mid > 0.5) {                     // his rings, as neon
-      float run = fract(ang / TAU * 4.0 - uBP);
-      vec3 rc = lift(mix(uColB, uColA, 0.35), 0.5);
-      float core = pow(max(dot(n, -d), 0.0), 3.0);
-      vec3 neon = (rc * 0.9 + vec3(1.0) * core * 0.7) * (0.55 + 1.6 * exp(-run * 10.0) * (0.25 + inten));
-      col = mix(col, neon, uRings);
-    } else {
-      col += lift(mix(uColB, uColA, 0.35), 0.5) * ringGlow * (0.5 + 0.6 * inten);
-    }
   }
   col = max(col, 0.0);
 
   // ---- the logo ----
   vec3 lo = (r - uLogoPos) * uLogoRot / uLogoScale;
   vec3 ldl = dl * uLogoRot;
-  float tp = -lo.z / ldl.z;
+  float tp = ldl.z < -1e-4 ? -lo.z / ldl.z : -1.0;
   if (tp > 0.0) {
     vec2 xy = (lo + ldl * tp).xy;
     vec2 g = logo(xy);
@@ -322,14 +305,14 @@ void main() {
       w *= 0.86;
     }
     rays /= ws;
-    float a = atan(xy.y * 2.0, xy.x);
+    float a = atan(xy.y * 2.0, abs(xy.x) < 1e-6 ? 1e-6 : xy.x);
     float streak = (0.35 + 0.65 * pow(abs(sin(a * 17.0 + uCamAng * 2.0) * sin(a * 7.0 - uCamAng)), 3.0)) * mix(1.0, 0.5, dot(lampC, vec3(0.2126, 0.7152, 0.0722)));
     col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x);
     col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x);   // the shafts flare on the kick
   }
   vec2 lh = traceLogo(lo, ldl);
   if (lh.x >= 0.0) {
-    float pix = lh.x * 3.0 / (uRes.y * uFocal);
+    float pix = max(lh.x * 3.0 / (uRes.y * uFocal), 1e-5);
     float cov = lh.y == 0.0 ? 1.0 : 1.0 - smoothstep(0.0, pix, lh.y);
     if (cov > 0.0) {
       vec3 q = lo + ldl * lh.x;
@@ -339,7 +322,7 @@ void main() {
       float tw = lh.x * uLogoScale;
       vec3 pw = r + dl * tw;
       float ndv = max(dot(nw, -dl), 0.0);
-      float fres = pow(1.0 - ndv, 3.0);
+      float fres = pow(clamp(1.0 - ndv, 0.0, 1.0), 3.0);
       // chrome: the tunnel reflected
       vec3 rr = reflect(dl, nw);
       float trf = trace(pw, rr, 0.01);
@@ -349,13 +332,14 @@ void main() {
       vec3 kd = normalize(uCamRot * vec3(uSweep * 2.0, 1.2, 1.5));
       float sp = pow(max(dot(reflect(-kd, nw), -dl), 0.0), 36.0);
       float face = smoothstep(0.86, 0.97, nl.z);
-      float sweep = exp(-pow((q.x - uSweep * 1.4) * 2.4, 2.0));
+      float sw = (q.x - uSweep * 1.4) * 2.4;
+      float sweep = exp(-sw * sw);
       // the face is the lamp: lit glass, brighter at the top
       vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.58 + 0.2 * inten + 0.45 * kick);
-      em *= 0.75 + 0.55 * smoothstep(-0.02, -0.04, d2);    // light gathers in the core of each stroke
+      em *= 0.75 + 0.55 * (1.0 - smoothstep(-0.04, -0.02, d2));    // light gathers in the core of each stroke
       vec3 glass = em + refl * (0.2 + 0.6 * fres) + vec3(1.0) * sweep * 0.25;
       // the bevels and sides are chrome
-      vec3 chrome = refl * (0.45 + 0.9 * fres) + lampC * pow(1.0 - abs(nl.z), 2.0) * 0.35 * lampPow;
+      vec3 chrome = refl * (0.45 + 0.9 * fres) + lampC * pow(clamp(1.0 - abs(nl.z), 0.0, 1.0), 2.0) * 0.35 * lampPow;
       vec3 lcol = mix(chrome, glass, face) + vec3(1.0) * sp * (0.6 + 1.2 * kick);
       col = mix(col, lcol, cov);
     }
@@ -382,7 +366,6 @@ export class Shaderlamp extends ShaderScene {
   private uLogoPos = { value: new THREE.Vector3(0, 0, 0.58) };
   private uLogoRot = { value: new THREE.Matrix3() };
   private uLogoScale = { value: 0.37 };
-  private uRings = { value: 0 };
   private uWarp = { value: 0 };
   private uPolar = { value: 0 };
   private uRoute = { value: 0 };
@@ -418,7 +401,7 @@ export class Shaderlamp extends ShaderScene {
     Object.assign(this.material.uniforms, {
       uCamPos: this.uCamPos, uCamRot: this.uCamRot, uFocal: this.uFocal, uFlow: this.uFlow,
       uCamAng: this.uCamAng, uLogoAng: this.uLogoAng, uLogoPos: this.uLogoPos, uLogoRot: this.uLogoRot,
-      uLogoScale: this.uLogoScale, uRings: this.uRings, uWarp: this.uWarp, uPolar: this.uPolar,
+      uLogoScale: this.uLogoScale, uWarp: this.uWarp, uPolar: this.uPolar,
       uRoute: this.uRoute, uBP: this.uBP, uKickE: this.uKickE, uSweep: this.uSweep,
     });
   }
@@ -524,7 +507,6 @@ export class Shaderlamp extends ShaderScene {
     this.m4.makeBasis(this.lr, this.lu, this.lf);
     this.uLogoRot.value.setFromMatrix4(this.m4);
 
-    this.uRings.value = L.rings;
     this.uWarp.value = L.warp;
     this.uPolar.value = L.polar;
     this.uRoute.value = L.route;
