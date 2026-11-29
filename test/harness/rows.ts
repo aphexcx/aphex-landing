@@ -199,7 +199,6 @@ function kickIntro(): Row {
 function compressedStep(dB: number): Row {
   const r = compressed(2);
   r.track.gainAt(24.4, dB);
-  if (dB < 0) r.limit = 'a 2 dB kick is at the edge of what the bass band shows';
   r.name = 'compressed bass: kick lifts it 2 dB, level ' + (dB > 0 ? 'rise ' : 'cut ') + Math.abs(dB) + ' dB at 24.4 s @140';
   return r;
 }
@@ -215,7 +214,7 @@ function compressedLong(): Row {
   tr.squashed(0, secs, ks, 2);
   return {
     name: 'compressed bass: kick lifts it 2 dB for three minutes @140', finding: 'B1', track: tr,
-    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] }, limit: 'a 2 dB kick is at the edge of what the bass band shows',
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
   };
 }
 
