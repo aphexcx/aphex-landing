@@ -136,7 +136,8 @@ float softShadow(vec3 ro, vec3 lp, float k) {
 }
 vec3 getNormal(in vec3 p) {
   vec2 e = vec2(0.0035, -0.0035);
-  return normalize(e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx));
+  vec3 g = e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx);
+  return g / max(length(g), 1e-7);   // four equal samples (the exact centre of an empty cell) give a zero vector
 }
 
 // ---- colour: Shane's diffuse, specular and falloff, in the palette, plus emission ----------------
