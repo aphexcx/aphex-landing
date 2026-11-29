@@ -544,7 +544,7 @@ void main() {
   col *= mix(1.0, 0.45, cap * smoothstep(0.36, 0.5, abs(fract(vL.y * 55.0) - 0.5)));
   // A neon inlay just inside each letter's edge
   float inl = line(sd + 0.45, 0.05);
-  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 1.0 * uCharge + 2.0 * uFlashG);
+  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 0.6 * uCharge + 1.0 * uFlashG);
   // (min: at an edge-on sliver the interpolated position lands far outside the logo and exp() would overflow)
   col += uColA * exp(min(sd, 0.0) * 3.0) * cap * 0.06 * (0.5 + uCharge);
   // LED cells; a sweep runs across the logo every bar
@@ -1107,7 +1107,7 @@ export class Flythrough extends Base {
       const gx = pathX(kg), gy = pathY(kg) - ny, gz = -(warp(kg) - w0) * SP;
       const visible = r > -0.8 && gz > -LIGHT_AHEAD * SP + 40;   // never out past the core
       const charge = smooth(5, 0.3, r) * (0.4 + 0.6 * kin) + gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.15) * 1.5;
-      const through = smooth(1.2, 0, Math.abs(r));
+      const through = smooth(0.6, 0, Math.abs(r));   // the slot's walls blaze as the camera goes through (the rush makes it short)
       for (let m = 0; m < 2; m++) {
         const gm = this.gates[j + m * NG];
         const gu = this.gateU[j + m * NG];
