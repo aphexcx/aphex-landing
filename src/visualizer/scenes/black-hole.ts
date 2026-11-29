@@ -78,7 +78,7 @@ float PerlinNoise(vec3 Position) {
 float InnerCloudNoise(vec2 PlanarPos, float Radius, float Height, float TimePhase) {
   float Turns = fract((-atan(PlanarPos.y, PlanarPos.x) + (4.0 / 3.0) * TimePhase) / (2.0 * kPi));
   float NoiseAccumulator = 10.0;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 4; i++) { // the reference sums 6; the two finest fall under a pixel here
     float Frequency = pow(3.0, float(i));
     float Period = floor(2.0 * kPi * 2.25 * Frequency + 0.5);
     vec3 Position = vec3(Turns * Period, Radius * Frequency, Height * Frequency);
@@ -553,12 +553,12 @@ const DISK_ARG = 1.0361e20;
 const PEAK_T = 49222;
 
 /** The scene's own state: the camera, the beat-driven disk, the inscription. Drives the kit's uniforms. */
-class Hole {
+export class Hole {
   u = {
     uCamPos: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() },
     uCamF: { value: new THREE.Vector3() }, uTanH: { value: 0.38 },
     uDiskTime: { value: 0 }, uBright: { value: 1 }, uThin: { value: 0.75 }, uRingBoost: { value: 7 },
-    uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.6 },
+    uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.75 },
     uSignC: { value: new THREE.Vector3() }, uSignR: { value: new THREE.Vector3() }, uSignU: { value: new THREE.Vector3() },
     uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
     uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 },
@@ -607,11 +607,11 @@ class Hole {
     u.uWave.value = 2 + (1 - Math.pow(1 - bp, 2)) * 18;
     // A glint runs along the inscription once a bar
     u.uSweep.value = -1.6 + 3.2 * bp;
-    // The jets: a blast on the drop (when this scene comes in as a peak scene), a flicker on the kick
+    // The jets: a blast on the drop (when this scene comes in as a peak scene), gone in about 6 s
     if (a.onDrop) this.blast = 1;
-    this.blast *= Math.exp(-dt / 2.2);
-    u.uJet.value = 2.2 * this.blast + 0.3 * a.kick * int * (1 - this.calm);
-    u.uJetLen.value = 4 + 3 * a.kick * int + 36 * Math.sqrt(this.blast);
+    this.blast = this.blast < 0.005 ? 0 : this.blast * Math.exp(-dt / 2.2);
+    u.uJet.value = 2.2 * this.blast;
+    u.uJetLen.value = 4 + 36 * Math.sqrt(this.blast);
     const fb = a.beatPhase;
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * int;
     this.place(L, f.travel * ORBIT_PER_BEAT + this.orbit0, f.t, shove + 0.5 * a.dropFlash);
@@ -656,7 +656,7 @@ export function blackHole(): ShadertoyScene {
     name: 'Black Hole',
     kind: 'both',
     bloom: 0.28,
-    maxPixels: 1280 * 720,
+    maxPixels: 960 * 540, // a 960x540 trace, filtered up: 8.8 ms a frame at 1920x1080 on an M2 Max
     common: COMMON,
     uniforms: hole.u,
     onFrame: function (f) { hole.update(f); },
