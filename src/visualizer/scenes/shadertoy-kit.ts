@@ -103,7 +103,11 @@ out vec4 aphexFragColor;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 acesInverse(vec3 y) { vec3 a = 2.51 - 2.43 * y, b = 0.03 - 0.59 * y; return (-b + sqrt(b * b + 0.56 * a * y)) / (2.0 * a); }
 void main() {
-  vec3 c = min(toLinear(texture(aphexImage, vUv).rgb), ${LEVELS_TOP.toFixed(2)}); // display values 0..1: the image pass clamps
+  vec3 c = texture(aphexImage, vUv).rgb; // display values 0..1: the image pass clamps
+  // The NaN/Inf guard reads the stored picture, here. Compiled into a port's own program after its mainImage,
+  // it fired on intermediate NaNs the port's own clamp hides, and blacked NIXIE's tubes (ANGLE Metal).
+  if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+  c = min(toLinear(clamp(c, 0.0, 1.0)), ${LEVELS_TOP.toFixed(2)});
   aphexFragColor = vec4(acesInverse(c) / (0.75 + 0.2 * aphexInt), 1.0);
 }`;
 
@@ -160,12 +164,12 @@ out vec4 aphexFragColor;
 void main() { vec4 aphexColor = vec4(0.0); mainImage(aphexColor, gl_FragCoord.xy); aphexFragColor = aphexColor; }`;
 
 // The Image pass stores what Shadertoy would show (display values, clamped) before the kit filters it up.
+// No NaN guard here: see SHOW_FS.
 const IMAGE_MAIN = /* glsl */ `
 out vec4 aphexFragColor;
 void main() {
   vec4 aphexColor = vec4(0.0);
   mainImage(aphexColor, gl_FragCoord.xy);
-  if (any(isnan(aphexColor)) || any(isinf(aphexColor))) aphexColor = vec4(0.0);
   aphexFragColor = vec4(clamp(aphexColor, 0.0, 1.0).rgb, 1.0);
 }`;
 

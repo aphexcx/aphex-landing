@@ -389,13 +389,18 @@ test('the code the kit puts after a port uses only its own aphex names', functio
   });
 });
 
-test('the image pass hands on Shadertoy display values: clamped to 0..1, NaN and Inf black; buffers keep raw values', function () {
-  const kit = new ShadertoyScene(desc([{ id: 'A', glsl: '//PORT' }, { id: 'image', glsl: '//PORT' }]), function () { return null; });
+// The NaN/Inf guard reads the STORED picture, in the quad that shows it. Compiled into a port's own program,
+// after its mainImage, it blacked NIXIE's tubes on ANGLE Metal (captures nixie-final, nixie-noguard).
+test('the image pass clamps to display values; the NaN/Inf guard is never in a port\'s program, only in the quad that shows it', function () {
+  const kit = new ShadertoyScene(desc([{ id: 'A', glsl: '//PORT' }, { id: 'cube', glsl: '//PORT' }, { id: 'image', glsl: '//PORT' }]), function () { return null; });
   const tail = function (id: string): string {
     return kit.passes.filter(function (p) { return p.id === id; })[0].material.fragmentShader.split('//PORT')[1];
   };
-  assert.ok(/clamp\(aphexColor, 0\.0, 1\.0\)/.test(tail('image')) && /isnan/.test(tail('image')), tail('image'));
-  assert.ok(!/clamp|isnan/.test(tail('A')), tail('A'));
+  assert.ok(/clamp\(aphexColor, 0\.0, 1\.0\)/.test(tail('image')), tail('image'));
+  assert.ok(!/clamp/.test(tail('A')) && !/clamp/.test(tail('cube')), 'buffers keep raw values');
+  ['A', 'cube', 'image'].forEach(function (id) { assert.ok(!/isnan|isinf/.test(tail(id)), id + ' has a guard after the port'); });
+  const show = (kit.scene.children[0] as THREE.Mesh).material as THREE.RawShaderMaterial;
+  assert.ok(/isnan/.test(show.fragmentShader) && /isinf/.test(show.fragmentShader), 'the showing quad guards NaN and Inf');
 });
 
 // ---- the sound texture ----
