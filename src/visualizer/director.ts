@@ -56,7 +56,12 @@ export class Director {
   /** Enter a scene; one that throws is marked broken and never installed. */
   private enter(scene: Scene): boolean {
     if (this.broken.has(scene)) return false;
-    try { scene.enter(); return true; } catch (e) { this.broken.add(scene); console.error(e); return false; }
+    try { scene.enter(); return true; } catch (e) {
+      this.broken.add(scene);
+      if (this.locked === scene) this.locked = null; // a key or ?scene= lock lets go at once
+      console.error(e);
+      return false;
+    }
   }
 
   private slot(scene: Scene, time: number, beat: number): Slot {

@@ -71,22 +71,29 @@ const STALLS: StallRow[] = [
     fault: function () { world.contexts.forEach(function (c) { c.suspend(); }); },
     recoverBy: 6,
   },
+  {
+    name: 'the device is unplugged: the browser ends the track',
+    fault: function () { world.streams.forEach(function (s) { s.tracks.forEach(function (t) { t.end(); }); }); },
+    recoverBy: 10,
+  },
 ];
 
-for (const row of STALLS) {
-  test('input stall: ' + row.name, async function (t) {
+// Each stall at two moments: well before a watchdog look (they come every 3 s), and just before one
+for (const row of STALLS) for (const at of [18.2, 20.05]) {
+  test('input stall at ' + at + ' s: ' + row.name, async function (t) {
     const e = await startMic();
-    await run(e, 20);
+    await run(e, at);
     assert.ok(hearing(e.frame), 'hears the groove before the fault');
     row.fault();
     const T = world.t;
-    let staleAt = -1, backAt = -1, minIntensity = 9, breakdownWhileStale = false;
+    let staleAt = -1, backAt = -1, minIntensity = 9, breakdownWhileStale = false, liveWhileStale = '';
     await run(e, T + 120, function (s) {
       if (staleAt < 0 && !s.f.hasSignal && s.f.micState !== 'live') staleAt = s.t;
       if (staleAt >= 0 && backAt < 0) {
         if (hearing(s.f)) backAt = s.t;
         else {
           if (s.f.breakdown) breakdownWhileStale = true;
+          if (s.f.micState === 'live' && !liveWhileStale) liveWhileStale = 'says live at +' + (s.t - T).toFixed(2) + ' s';
           if (s.t - staleAt > 2) minIntensity = Math.min(minIntensity, s.f.intensity);
         }
       }
@@ -96,6 +103,7 @@ for (const row of STALLS) {
     assert.ok(staleAt - T <= 1.2, 'says so within about a second (took ' + (staleAt - T).toFixed(2) + ' s)');
     assert.ok(backAt >= 0, 'recovers (it never did in 120 s)');
     assert.ok(backAt - T <= row.recoverBy, 'recovers within ' + row.recoverBy + ' s (took ' + (backAt - T).toFixed(2) + ' s)');
+    assert.equal(liveWhileStale, '', 'never says live again until hops arrive');
     assert.equal(breakdownWhileStale, false, 'no breakdown while nothing arrives');
     assert.ok(minIntensity >= 0.5, 'the picture stays lively while nothing arrives (intensity fell to ' + minIntensity.toFixed(2) + ')');
     assert.equal(liveStreams(), 1, 'one stream left running');
@@ -105,33 +113,38 @@ for (const row of STALLS) {
 
 interface ReplaceRow {
   name: string;
-  fault: () => void; // at 40 s, during 15..75 s of digital silence (the watchdog re-opens the mic)
+  at: number;        // when the fault happens, during 15..135 s of digital silence (the watchdog re-opens the mic at 63 s and 123 s)
+  fault: () => void;
 }
 
 const REPLACEMENTS: ReplaceRow[] = [
-  { name: 'the re-open is refused', fault: function () { world.gum = 'deny'; } },
-  { name: 'the re-open finds no device', fault: function () { world.gum = 'notfound'; } },
-  { name: 'the new stream arrives but building its graph throws', fault: function () { world.failBuild = true; } },
+  { name: 'the re-open is refused', at: 40, fault: function () { world.gum = 'deny'; } },
+  { name: 'the re-open finds no device', at: 40, fault: function () { world.gum = 'notfound'; } },
+  { name: 'the new stream arrives but building its graph throws', at: 40, fault: function () { world.failBuild = true; } },
+  // The re-open's spare exists (on a context of its own) but has not delivered yet
+  { name: 'the old track ends while its replacement is on its way', at: 63, fault: function () { world.streams[0].tracks[0].end(); } },
 ];
 
+const QUIET_END = 135;
+
 for (const row of REPLACEMENTS) {
-  test('replacement that fails while the old track works: ' + row.name, async function (t) {
+  test('replacement during digital silence: ' + row.name, async function (t) {
     const music = groove(0.5);
-    const e = await startMic({ gen: function (t) { return t >= 15 && t < 75 ? silence(t) : music(t); } });
-    await run(e, 40);
+    const e = await startMic({ gen: function (t) { return t >= 15 && t < QUIET_END ? silence(t) : music(t); } });
+    await run(e, row.at);
     row.fault();
-    // The old track delivers samples the whole time (silent ones, then music): the page says live throughout
+    // Samples arrive the whole time (silent ones, then music): the page says live throughout
     let wrongState = '';
     const watch = function (s: Seen): void { if (s.f.micState !== 'live') wrongState = s.f.micState + ' at ' + s.t.toFixed(1) + ' s'; };
-    await run(e, 75, watch);
+    await run(e, QUIET_END, watch);
     assert.ok(world.gumCalls.length >= 2, 'the watchdog did re-open the mic during the silence');
-    const callsAtReturn = world.gumCalls.length;
     let back = -1;
-    await run(e, 120, function (s) { watch(s); if (back < 0 && hearing(s.f)) back = s.t; });
-    t.diagnostic('mic asked at ' + world.gumCalls.map(function (c) { return c.toFixed(0); }).join(', ') + ' s; heard again at +' + (back - 75).toFixed(2) + ' s');
-    assert.ok(back >= 0 && back - 75 < 1, 'hears the old track again when the music returns');
+    await run(e, QUIET_END + 45, function (s) { watch(s); if (back < 0 && hearing(s.f)) back = s.t; });
+    t.diagnostic('mic asked at ' + world.gumCalls.map(function (c) { return c.toFixed(0); }).join(', ') + ' s; heard again at +' + (back - QUIET_END).toFixed(2) + ' s');
+    assert.ok(back >= 0 && back - QUIET_END < 1, 'hears the music when it returns');
     assert.equal(wrongState, '', 'says live while samples arrive');
-    if (row.name.indexOf('refused') >= 0) assert.equal(world.gumCalls.length, callsAtReturn, 'a refusal is not asked again without a gesture');
+    // The 60 s spacing of re-opens has run out by 123 s, still in the silence: only the refusal holds it back
+    if (row.name.indexOf('refused') >= 0) assert.deepEqual(world.gumCalls.map(Math.round), [0, 63], 'a refusal is not asked again without a gesture');
     assert.equal(liveStreams(), 1, 'nothing acquired is left running');
     assert.equal(openContexts(), 1, 'no context left open');
   });

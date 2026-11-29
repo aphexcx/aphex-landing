@@ -63,7 +63,12 @@ const ROWS: Row[] = [
   {
     name: 'a scene locked by key or ?scene= is broken',
     specs: [{ name: 'a', kind: 'peak' }, { name: 'bad', kind: 'peak', throws: true }, { name: 'c', kind: 'break' }],
-    act: function (d, s, tick) { d.locked = s[1]; for (let i = 0; i < 60; i++) tick(false); },
+    act: function (d, s, tick) {
+      d.locked = s[1];
+      tick(false);
+      assert.equal(d.locked, null, 'the lock lets go in the frame the scene fails');
+      for (let i = 0; i < 60; i++) tick(false);
+    },
   },
   {
     name: 'a scene that throws while rendering is never picked again',

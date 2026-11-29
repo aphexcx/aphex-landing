@@ -276,10 +276,12 @@ export class AudioEngine {
   /** Make inp the input the analysis hears, taking the old one down. */
   private use(inp: Input): void {
     const old = this.input;
+    const before = this.ctx;
     this.input = inp;
     if (this.spare === inp) this.spare = null;
     this.ctx = inp.ctx;
     if (old) this.release(old);
+    if (before) this.closeUnused(before); // e.g. the context of an input whose track ended while this one was a spare
     this.hop = HOP / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
@@ -298,7 +300,13 @@ export class AudioEngine {
     if (inp.stream && !keep.some(function (k) { return k.stream === inp.stream; })) {
       inp.stream.getTracks().forEach(function (t) { t.stop(); });
     }
-    if (inp.ctx !== this.ctx && !keep.some(function (k) { return k.ctx === inp.ctx; })) inp.ctx.close().catch(noop);
+    this.closeUnused(inp.ctx);
+  }
+
+  /** Close a context nothing uses: not the input, not the spare, not the one inputs are built on. */
+  private closeUnused(ctx: AudioContext): void {
+    if (ctx === this.ctx || (this.input && this.input.ctx === ctx) || (this.spare && this.spare.ctx === ctx)) return;
+    if (ctx.state !== 'closed') ctx.close().catch(noop);
   }
 
   /**
@@ -359,6 +367,15 @@ export class AudioEngine {
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
     let n = this.qLen;
+    // Hops count as arriving once, when first noticed (here, or by the watchdog in a hidden
+    // tab). Hops noticed over a second ago and never drained are history, not input.
+    const fresh = this.produced !== this.seen;
+    this.seen = this.produced;
+    if (!fresh && n > 0 && time - this.lastHopAt >= HEAR_SEC) {
+      this.qHead = (this.qHead + n) % QUEUE_BLOCKS;
+      this.qLen = 0;
+      n = 0;
+    }
     const maxBlocks = Math.ceil(1 / this.hop);
     if (n > maxBlocks) { // long stall (tab was hidden): only the last second matters
       this.qHead = (this.qHead + n - maxBlocks) % QUEUE_BLOCKS;
@@ -374,7 +391,7 @@ export class AudioEngine {
       const cand = time - this.produced * this.hop;
       if (time - this.lastHopAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
-      this.lastHopAt = time;
+      if (fresh) this.lastHopAt = time;
     }
     const base = this.clockOffset + (this.produced - n + 1) * this.hop;
     for (let k = 0; k < n; k++) {

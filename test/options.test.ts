@@ -15,6 +15,9 @@ const ROWS: Array<[string | null, number | null]> = [
   ['0.1', 0.3],      // clamped to 0.3..1
   ['2', 1],
   ['.75', 0.75],
+  [' 0.5 ', 0.5],
+  ['1foo', null],
+  ['50%', null],
 ];
 
 for (const [q, want] of ROWS) {
