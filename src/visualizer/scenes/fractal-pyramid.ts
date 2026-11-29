@@ -134,7 +134,7 @@ void main() {
       np = np * 2.07 + 3.1; amp *= 0.5;
     }
     nb = smoothstep(0.35, 0.95, nb);
-    col += mix(uColC, uColB, nb) * nb * nb * 0.05 * (0.7 + 0.3 * uBass);
+    col += mix(uColC, uColB, nb) * nb * nb * 0.08 * (0.7 + 0.3 * uBass);
     vec2 sq = dir * 150.0;
     vec2 id = floor(sq);
     vec2 fs = fract(sq) - 0.5;
@@ -184,6 +184,22 @@ void main() {
     float band = smoothstep(0.12, 0.0, abs(qf.x * 0.5 + qf.y * 0.9 - sweep));
     face += mix(uColA, vec3(1.0), 0.4) * band * (0.25 + 0.5 * uInt) * (1.0 - bev * 0.5);
     face += uColB * (0.5 + 0.5 * sin(qf.y * 420.0)) * 0.02;
+    // the black face is a mirror: the swarm's glow, seen in it
+    if (covF > 0.01) {
+      vec3 rr = reflect(rd, n);
+      float rt = 0.05;
+      vec3 rg = vec3(0.0);
+      for (int k = 0; k < 24; k++) {
+        vec3 p3 = pf + rr * rt;
+        float m3 = mapF(p3) * 0.5;
+        rg += palette(length(p3) * 0.1) / (400.0 * max(m3, 0.01));
+        rt += max(m3, 0.02);
+        if (rt > 30.0) break;
+      }
+      rg *= uSym.y;
+      rg = rg / (1.0 + 0.3 * rg);
+      face += rg * rg * 0.7 * (0.3 + 0.5 * fres);
+    }
     // side walls: lit hard by the swarm behind
     float along = clamp((db - df) * 4.0, 0.0, 1.0);
     vec3 side = palette(0.2 + 0.3 * along) * (0.5 + 0.45 * uBeat + 0.4 * uPulse) * (0.6 + 0.4 * along);
@@ -193,18 +209,6 @@ void main() {
   // the logo's own soft halo
   col += uColA * logo(qf).y * 0.18 * (1.0 - cov) * (0.6 + 0.6 * uPulse);
 
-  // ---- foreground: soft out-of-focus crystals drifting past the lens ----
-  {
-    vec2 bp = uv * 5.0 + vec2(uCam.x * 6.0, uCam.z * 0.2);
-    vec2 bid = floor(bp);
-    vec2 bf = fract(bp) - 0.5;
-    float bh = hash21(bid + 11.0);
-    vec2 bo = (vec2(hash21(bid + 2.0), hash21(bid + 5.0)) - 0.5) * 0.5;
-    float br = 0.12 + 0.1 * hash21(bid + 9.0);
-    float bd = length(bf - bo);
-    float disc = smoothstep(br, br - 0.02, bd) * (0.35 + 0.65 * smoothstep(br - 0.05, br, bd));
-    col += palette(bh) * disc * step(0.86, bh) * 0.07 * (0.6 + 0.4 * uMid) * smoothstep(0.12, 0.45, length(uv));
-  }
   col *= 1.0 + 0.7 * uDrop;
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -269,6 +273,12 @@ class FractalPyramid extends ShaderScene {
     this.pulse = 0;
   }
 
+  /** One property of the look, part way from the last phrase's to this one's. */
+  private look(k: keyof Look): number {
+    const A = LOOKS[this.lookFrom], B = LOOKS[this.lookTo];
+    return A[k] + (B[k] - A[k]) * smooth(this.lookMix);
+  }
+
   update(f: Frame): void {
     const a = f.audio;
     const dt = Math.max(0, Math.min(f.dt || 0, 0.1));
@@ -285,9 +295,6 @@ class FractalPyramid extends ShaderScene {
       this.variant = variant;
     }
     this.lookMix = Math.min(1, this.lookMix + dt * bps / 2);
-    const m = smooth(this.lookMix);
-    const A = LOOKS[this.lookFrom], B = LOOKS[this.lookTo];
-    const mix = (k: keyof Look): number => A[k] + (B[k] - A[k]) * m;
 
     // Beat: the fold turns a step on every beat (eased), a slow drift between
     const beats = f.beats || 0;
@@ -299,7 +306,7 @@ class FractalPyramid extends ShaderScene {
     const dFold = dStep * 0.07 * inten + dt * 0.03;
     // both turns kept small and exact over hours
     this.fold = (this.fold + dFold) % TAU;
-    this.ratioPhase = (this.ratioPhase + dFold * mix('ratio')) % TAU;
+    this.ratioPhase = (this.ratioPhase + dFold * this.look('ratio')) % TAU;
     this.uRot.value.set(Math.cos(this.fold), Math.sin(this.fold), Math.cos(this.ratioPhase), Math.sin(this.ratioPhase));
 
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 6), a ? (a.kick || 0) * inten : 0);
@@ -307,12 +314,12 @@ class FractalPyramid extends ShaderScene {
 
     const drop = a ? a.dropFlash || 0 : 0;
     // the glow is as bright in a dark palette as in a light one
-    const route = mix('route');
+    const route = this.look('route');
     const c = f.colors;
     const inner = luma(c.b) + (luma(c.a) - luma(c.b)) * route;
     const outer = luma(c.c) * (1 - 0.25 * (1 - route)) + luma(c.a) * 0.25 * (1 - route);
     const gain = Math.max(0.45, Math.min(1.6, 0.28 / Math.max(0.15, 0.6 * inner + 0.4 * outer)));
-    this.uSym.value.set(mix('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
+    this.uSym.value.set(this.look('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
     this.uRoute.value = route;
 
     // Camera: the original's orbit, carried by the journey (a shove on each beat)
@@ -321,10 +328,10 @@ class FractalPyramid extends ShaderScene {
     let dj = isNaN(this.lastJr) ? 0 : jr - this.lastJr;
     if (dj < 0 || dj > 4) dj = 0; // the director's journey wraps after 4096 beats
     this.lastJr = jr;
-    this.orbit = (this.orbit + dj * (TAU / 64) * mix('dir')) % TAU;
+    this.orbit = (this.orbit + dj * (TAU / 64) * this.look('dir')) % TAU;
     const bob = Math.sin(jr * TAU / 128);
-    this.uCam.value.set(this.orbit, mix('dist'), mix('height') + bob * 3, Math.sin(jr * TAU / 256) * 0.05);
-    this.uTilt.value.set(Math.sin(jr * TAU / 64) * 0.22, Math.sin(jr * TAU / 96 + 1.0) * 0.12);
+    this.uCam.value.set(this.orbit, this.look('dist'), this.look('height') + bob * 3, Math.sin(jr * TAU / 256) * 0.05);
+    this.uTilt.value.set(Math.sin(jr * TAU / 64) * 0.22, Math.sin(jr * TAU / 128 + 1.0) * 0.12);
   }
 }
 
