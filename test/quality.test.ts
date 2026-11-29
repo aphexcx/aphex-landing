@@ -2,13 +2,17 @@
 // work (the cost follows the pixels) is shown on the first refresh of the screen at or after its work is
 // done, so its interval is the screen's period times a whole number, with a little jitter.
 //
-// THE PROPERTY: for every screen in {60, 50, 30 Hz}, every start step, a fixed cost of 0 or 5 ms and a cost
-// that crosses every refresh boundary at every step, the governor comes to THE HIGHEST STEP THAT HOLDS THE
-// SCREEN'S OWN RATE (the lowest step when none does) within SETTLE seconds and stays there; and after a
-// change of scene cost, or of screen with or without a display event, it comes there again within the
-// stated time. "Stays" allows the measuring sweeps the governor states (3 s each: every five minutes on a
-// slow screen, and while no step holds the rate, its spacing doubling from one minute to eight); they are
-// left out of the count, and must stay under 5% of the time.
+// THE PROPERTY: for every screen in {60, 50, 30 Hz}, every start step, a fixed cost of 0 or 5 ms, a cost
+// that crosses every refresh boundary at every step, and a share of heavier frames (none, rare, or enough
+// to stutter), the governor comes to THE HIGHEST STEP THAT HOLDS THE SCREEN'S OWN RATE (the lowest step when
+// none does) within SETTLE seconds and stays there; and after a change of scene cost, or of screen with or
+// without a display event, it comes there again within the stated time. "Stays" allows the measuring sweeps
+// the governor states (3 s each: every five minutes on a slow screen, and while no step holds the rate, its
+// spacing doubling from one minute to eight); they are left out of the count, and must stay under 5% of the
+// time. A step holds the rate when its frames fit a period, all but a rare few: more than STUTTER of them
+// late is a stutter an audience sees (Lattice on a 4K screen drops 7.6%), a rare late frame is not. Once on
+// that step the governor never goes below it, and it steps at most CALM times after settling: a step up on
+// trial that brings the late frames back is taken back, and its wait doubles.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Quality, screenPeriod, STEPS } from '../src/visualizer/quality';
@@ -17,6 +21,8 @@ const LAST = STEPS.length - 1;
 const SETTLE = 70;       // seconds from the start or from a change of scene or of display
 const SETTLE_NO_EVENT = 380; // ... from a screen that got faster without telling (its five-minute check)
 const HOLD = 0.95;       // the share of the seconds after that spent on the right step
+const STUTTER = 0.05;    // more late frames than this share is a stutter: 3 a second at 60 a second (one alone never is)
+const CALM = 6;          // steps after settling, at most (three step-up tries; a try every wait of 8 s would be 20)
 
 interface Phase {
   sec: number;
@@ -41,9 +47,12 @@ function rand(seed: number): () => number {
 }
 
 /** The highest step that holds the screen's own rate (60 a second at most), else the lowest. */
-function best(hz: number, cost: number, fixed: number): number {
+function best(hz: number, cost: number, fixed: number, spikes?: Spikes): number {
   const p = 1000 / Math.min(hz, 60);
-  for (let L = 0; L <= LAST; L++) if (fixed + cost * STEPS[L] * STEPS[L] <= p) return L;
+  for (let L = 0; L <= LAST; L++) {
+    const work = fixed + cost * STEPS[L] * STEPS[L];
+    if (work <= p && !(spikes && spikes.share > STUTTER && work * spikes.factor > p)) return L;
+  }
   return LAST;
 }
 
@@ -110,18 +119,53 @@ function costsCrossing(hz: number, fixed: number): number[] {
   return out;
 }
 
+// The share of heavier frames: none (the table as it was), rare, or a stutter. The stutters keep clear of the
+// STUTTER edge on every screen: a second's count of late frames varies, and at 30 a second the smallest lost
+// second is 2 late of 28 (7%), so a share near the edge is lost on some seconds and held on others.
+const SPIKES: Array<Spikes | undefined> = [
+  undefined,
+  { share: 0.0005, factor: 2 },  // the 1080p page: 2 to 4 late frames in 110 s
+  { share: 0.003, factor: 3 },   // a rare late frame, about one in six seconds
+  { share: 0.1, factor: 2 },     // one frame in ten twice as heavy
+  { share: 0.12, factor: 1.3 },  // one in eight a little heavier: late only near a boundary
+  { share: 0.18, factor: 2 },    // just under the share the mean alone sees (one in five)
+];
+
+/** Seconds below `want` (a lower quality) after first reaching it, leaving out the measuring sweeps. */
+function under(run: Run, want: number, end: number): number {
+  let reached = false, n = 0;
+  for (let s = 1; s < end; s++) {
+    if (run.measuring[s]) continue;
+    if (run.levels[s] === want) reached = true;
+    else if (reached && run.levels[s] > want) n++;
+  }
+  return n;
+}
+
+/** Steps from `from` to `end`, leaving out the measuring sweeps. */
+function steps(run: Run, from: number, end: number): number {
+  let n = 0;
+  for (let s = from + 1; s < end; s++) if (!run.measuring[s] && !run.measuring[s - 1] && run.levels[s] !== run.levels[s - 1]) n++;
+  return n;
+}
+
 for (const hz of SCREENS) {
   for (const fixed of FIXED) {
-    test('the property: a ' + hz + ' Hz screen, fixed ' + fixed + ' ms, every start step, every cost across every boundary', function (t) {
+    test('the property: a ' + hz + ' Hz screen, fixed ' + fixed + ' ms, every start step, every cost across every boundary, every share of late frames', function (t) {
       const fails: string[] = [];
       let runs = 0;
-      for (const cost of costsCrossing(hz, fixed)) {
-        for (let start = 0; start <= LAST; start++) {
-          const want = best(hz, cost, fixed);
-          const run = play([{ sec: 160, hz, cost, fixed }], start);
-          runs++;
-          const why = settles(run, want, 0, SETTLE, 160);
-          if (why) fails.push('cost ' + cost.toFixed(2) + ' from step ' + start + ': ' + why);
+      for (const spikes of SPIKES) {
+        for (const cost of costsCrossing(hz, fixed)) {
+          for (let start = 0; start <= LAST; start++) {
+            const want = best(hz, cost, fixed, spikes);
+            const run = play([{ sec: 160, hz, cost, fixed, spikes }], start);
+            runs++;
+            const below = under(run, want, 160), n = steps(run, SETTLE, 160);
+            const why = settles(run, want, 0, SETTLE, 160) ||
+              (below ? below + ' s below step ' + want + ' after reaching it' : null) ||
+              (n > CALM ? n + ' steps after settling' : null);
+            if (why) fails.push((spikes ? spikes.share * 100 + '% of frames x' + spikes.factor + ', ' : '') + 'cost ' + cost.toFixed(2) + ' from step ' + start + ': ' + why);
+          }
         }
       }
       t.diagnostic(runs + ' runs, ' + fails.length + ' fail');
