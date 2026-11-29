@@ -21,6 +21,9 @@ import { Frame, ShaderScene, U } from '../scene';
 
 /** Layers per beat of travel. 4096 (the director's travel wrap) times this is whole, so the wrap is seamless. */
 const RATE = 0.25;
+/** How much each layer's cycle lingers (0: not at all), and where: the moment the next logo fills most of the frame. */
+const WARP = 0.75;
+const WARP_AT = 0.27;
 
 const FRAG = /* glsl */ `
 uniform sampler2D uFine;  // the logo's distance field, fine (see fineSdf)
@@ -155,7 +158,7 @@ void main() {
     float pulse = pulseAt(Lj) * mix(0.25, 1.0, smoothstep(2.2, 0.7, m));
     float lid = mod(id, 8.0);                        // 8 divides the 1024-layer wrap of the travel
     // each layer's trim takes the next colour along; the palette's saturated colour leads
-    vec3 trimC = mix(neon(route(uRoute.x + lid * 0.375)), neon(uColB), 0.3);
+    vec3 trimC = mix(neon(route(uRoute.x + lid * 0.375)), neon(uColB), 0.45);
     trimC *= min(3.0, inversesqrt(max(luma(trimC), 0.05) / 0.45));   // a deep blue reads as bright as a white
     float toCore = length(P) / sg;                    // scale-free distance to the core
     float E = 1.0 / (0.15 + sq(toCore));              // core light reaching this layer
@@ -191,7 +194,10 @@ void main() {
       float chase = exp(-sq((q.x - (uSweep * -1.6 + 0.0)) * 5.0)) * (0.4 + 0.6 * uInt);
       // (never thinner than about three pixels, so a logo far down the nest still reads from the back of the room)
       float tw = max(0.0026, 1.5 * fp);
-      cF += trimC * glowLine(ins - max(0.007, tw + 0.0008), tw, fp) * (0.9 + 0.4 * uBeat + 2.4 * pulse + 1.2 * uDrop + 1.0 * uRoute.w + 1.3 * chase);
+      // a letter bigger than the screen recedes so the eye goes to the logo in its gap;
+      // on the drop every trim blazes, bright enough to read through the page's own flash
+      float near = mix(1.0, 0.55, smoothstep(1.2, 3.0, m));
+      cF += trimC * glowLine(ins - max(0.007, tw + 0.0008), tw, fp) * ((0.9 + 0.4 * uBeat + 2.4 * pulse + 1.0 * uRoute.w + 1.3 * chase) * near + 6.0 * uDrop * uDrop);
       // a faint glow in the letter's own colour, so the letters read as solid shapes, not outlines
       cF += trimC * 0.03 * (1.0 + 1.5 * pulse) * smoothstep(0.0, 0.02, ins);
       // bevel: the very edge catches the core light
@@ -270,7 +276,7 @@ void main() {
     }
     acc *= tS / float(NH);
     col += hazeCol * acc * (0.022 + 0.012 * uBass) * (1.0 + 0.7 * uCalm) * T0;
-    col += coreCol * (0.0011 * halo + 0.00001 * halo * halo) * (0.8 + 0.6 * uFx.x);
+    col += coreCol * (0.0008 * halo + 0.000004 * halo * halo) * (0.8 + 0.6 * uFx.x);
   }
 
   // ---- dust in the gaps: one self-similar shell between each pair of layers ----
@@ -307,12 +313,12 @@ void main() {
     vec3 cv = transpose(uCamM) * (-ro);
     vec2 dp = p - cv.xy * uFoc / cv.z;
     float fl = 0.5 + 1.5 * uFx.x + 0.3 * uBass;
-    col += coreCol * fl * exp(-abs(dp.y) * 260.0) * exp(-abs(dp.x) * 3.0) * 0.25 * T0;
+    col += coreCol * fl * exp(-abs(dp.y) * 300.0) * exp(-abs(dp.x) * 3.5) * 0.17 * T0;
     // a slow starburst of thin spikes
     float ra = atan(dp.y, dp.x) + uFx.w * 0.3;
     float rl = length(dp);
     float spikes = pow(abs(cos(ra * 3.0)), 60.0) + 0.5 * pow(abs(cos(ra * 3.0 + 0.5236)), 90.0);
-    col += coreCol * fl * spikes * exp(-rl * 9.0) * 0.12 * T0;
+    col += coreCol * fl * spikes * exp(-rl * 12.0) * 0.06 * T0;
   }
 
   col += uColA * uDrop * 0.03;
@@ -473,8 +479,14 @@ class ZoomThrough extends ShaderScene {
 
     // Travel: the director's (slow in breakdowns) plus a shove on each beat
     const surge = (1 - Math.pow(1 - phase, 3) - phase) * inten;
-    this.u.uZoom.value = (f.travel + surge) * RATE;
-    const speed = bpm / 60 * RATE * (0.12 + 0.9 * inten) * (1 + 3 * (Math.pow(1 - phase, 2) - 1 / 3) * inten);
+    // Within each layer's cycle the zoom lingers while the next logo is big and whole, then
+    // rushes through the gap: a smooth periodic warp (same speed at both ends: no seam)
+    const z = (f.travel + surge) * RATE;
+    const cyc = Math.floor(z), u = z - cyc;
+    const w = u - WARP / (2 * Math.PI) * (Math.sin(2 * Math.PI * (u - WARP_AT)) + Math.sin(2 * Math.PI * WARP_AT));
+    this.u.uZoom.value = cyc + w;
+    const dw = 1 - WARP * Math.cos(2 * Math.PI * (u - WARP_AT));
+    const speed = bpm / 60 * RATE * (0.12 + 0.9 * inten) * (1 + 3 * (Math.pow(1 - phase, 2) - 1 / 3) * inten) * dw;
 
     // Variant (every phrase): camera and colour routing, eased in
     const v = ((f.variant % 4) + 4) % 4;
