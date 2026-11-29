@@ -228,13 +228,14 @@ void main() {
   } else {
     col = sky(rd);
   }
-  col += uColA * (pow(c, 4000.0) * 4.0 + pow(c, 350.0) * 0.6) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * 0.1;
+  // The core: kept small and not too hot, as it shines through the slot between the logo's middle letters
+  col += uColA * (pow(c, 4000.0) * 2.2 + pow(c, 350.0) * 0.32) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * 0.1;
   col = dest(rd, toL, rt, up, col);
   // An anamorphic streak through the core, flat on the screen
   vec2 sp = gl_FragCoord.xy / uRes * 2.0 - 1.0;
   vec2 asp = vec2(uRes.x / uRes.y, 1.0);
   vec2 dl = (sp - uLightScr.xy) * asp;
-  col += mix(uColB, uColA, 0.35) * exp(-abs(dl.y) * 110.0) * exp(-abs(dl.x) * 1.1) * uLightScr.z * (0.5 + 0.5 * uBeat) * 1.0;
+  col += mix(uColB, uColA, 0.35) * exp(-abs(dl.y) * 110.0) * exp(-abs(dl.x) * 1.1) * uLightScr.z * (0.35 + 0.4 * uBeat);
   // God rays: beams fanning out from the core. March from this pixel toward the core on the
   // screen to find how much of the core this beam sees past the gates and the far logo: they
   // cut dark wedges out of the fan.
@@ -252,7 +253,7 @@ void main() {
   float b1 = vn(ang * 4.5 + vec2(uTime * 0.05, 0.0));
   float b2 = vn(ang * 11.0 - vec2(uTime * 0.08, 5.0));
   float beams = pow(b1, 4.0) * 1.3 + pow(b2, 6.0) * 0.9;
-  col += mix(uColB, uColA, 0.4) * beams * seen * exp(-r * 1.7) * smoothstep(0.02, 0.12, r) * (0.3 + 0.35 * uBeat) * uGlow * uLightScr.z;
+  col += mix(uColB, uColA, 0.4) * beams * seen * exp(-r * 1.7) * smoothstep(0.02, 0.12, r) * (0.24 + 0.3 * uBeat) * uGlow * uLightScr.z;
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
 
@@ -1143,7 +1144,8 @@ export class Flythrough extends Base {
     const ring = this.passBeats < 4 ? Math.exp(-this.passBeats * 0.7) * smooth(4, 3, this.passBeats) * (0.4 + 0.6 * kin) : 0;
     this.floorU.uRing.value.set(pathX(this.burstK), bz, 3 + 60 * this.passBeats, ring);
     this.streakU.uCamXY.value.set(cx, cy);
-    this.streakU.uLen.value = 1.5 + this.speed * 2.2 + 10 * pass * kin;
-    this.streakU.uStreakGain.value = (0.25 + 0.5 * kin + 0.8 * kick + 1.2 * pass * kin) * (1 + 0.5 * drop);
+    // Longer with the speed (the rush stretches them), but never a curtain over the picture
+    this.streakU.uLen.value = 1.5 + Math.min(this.speed, 14) * 1.7 + 4 * pass * kin;
+    this.streakU.uStreakGain.value = (0.25 + 0.5 * kin + 0.7 * kick + 0.45 * pass * kin) * (1 + 0.5 * drop);
   }
 }
