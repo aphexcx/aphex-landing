@@ -35,6 +35,8 @@ const GRID = 3;
 const DUST_DEPTH = 48;
 const ENERGY_LEN = 256;
 const ENERGY_HZ = 60;
+/** Beat-energy samples the shaders read (newest first): covers the trail's longest delay, 0.09 s per gap. */
+const NENERGY = 96;
 /** Bollards lining the path: travel (beats) between them (divides 4096), how many per side, how far out, how tall. */
 const PILLAR_GAP = 2;
 const PILLARS = 26;
@@ -179,6 +181,8 @@ const SKY = /* glsl */ `
 uniform vec3 uVanish;
 // A square, never pow(x, 2.0): GLSL leaves pow() undefined for a negative base (NaN on some drivers, and bloom spreads a NaN).
 float sq(float x) { return x * x; }
+// atan(y, x) is undefined at (0, 0): the vanishing point and the zenith
+float atan2s(float y, float x) { return abs(x) + abs(y) < 1e-6 ? 0.0 : atan(y, x); }
 // Horizon haze and the glow the trail vanishes into, behind the logo.
 vec3 skyCol(vec3 dir) {
   float h = dir.y;
@@ -222,7 +226,7 @@ void main() {
   // Shafts fanning out of the glow on the horizon
   vec3 ax = normalize(cross(uVanish, vec3(0.0, 1.0, 0.0)));
   vec3 ay = cross(ax, uVanish);
-  float ang = atan(dot(dir, ay), dot(dir, ax) + 1e-5);   // never atan(0, 0)
+  float ang = atan2s(dot(dir, ay), dot(dir, ax));
   float vd = max(1.0 - dot(dir, uVanish), 0.0);
   float rays = fbm(vec2(ang * 4.0, uTime * 0.04));
   rays = smoothstep(0.4, 0.9, rays) * exp(-vd * 3.0) * smoothstep(-0.02, 0.08, h);
@@ -234,7 +238,7 @@ void main() {
     float edge = exp(-h * 5.0);
     col += mix(uColC, uColB, smoothstep(0.4, 0.8, c)) * smoothstep(0.42, 0.85, c) * 0.035 * edge;
     // An aurora curtain hanging high over the horizon, folding slowly
-    float ax2 = atan(dir.x, -dir.z + 1e-5);
+    float ax2 = atan2s(dir.x, -dir.z);
     float fold = fbm(vec2(ax2 * 3.0 + uTime * 0.015, uTime * 0.03));
     float curtain = exp(-sq((h - 0.3 - 0.12 * fold) * 6.0)) * smoothstep(0.3, 0.8, fbm(vec2(ax2 * 5.0 + fold * 2.0, uTime * 0.04)));
     col += mix(uColC, uColB, fold) * curtain * 0.03 * (0.85 + 0.3 * uMid);
@@ -250,18 +254,38 @@ void main() {
 }
 `;
 
-// Where the logo is along its journey, on the GPU. x is the echo index
-// (0 = the head; fractions lie between echoes, for the rails). Every pose is
-// a pure function of the travel distance, the same maths as pose() below.
+// Where the logo is along its journey, and how its trail looks, on the GPU. x is the echo index
+// (0 = the head; fractions lie between echoes, for the rails), mapped to age: the travel since that
+// point was laid. Every value is a pure function of age, so nothing jumps when a new echo is laid,
+// and the pose is the same maths as pathX/pathY and the body in update().
 const POSE = /* glsl */ `
 #define NE ${NE}
 #define GAP ${GAP.toFixed(2)}
 #define SPEED ${SPEED.toFixed(2)}
+#define NENERGY ${NENERGY}
 uniform vec3 uPh;          // path phases at the head: TAU * fract(s / 32, s / 16, s / 64)
 uniform float uAge1;       // travel since the newest echo was laid
 uniform float uYawX, uHeadScale, uFront;
-uniform vec4 uFx[NE];      // per echo: brightness, hue, width, pulse
+uniform float uTau, uHue0, uHueDir, uHeadGain;
+uniform float uEnergy[NENERGY];   // the beat energy, newest first, one sample per 1/60 s
 float ageOf(float x) { return x < 1.0 ? uAge1 * x : uAge1 + (x - 1.0) * GAP; }
+float energyAt(float i) {
+  i = clamp(i, 0.0, float(NENERGY - 2));
+  float f = floor(i);
+  int k = int(f);
+  return mix(uEnergy[k], uEnergy[k + 1], i - f);
+}
+// brightness, hue, width, pulse of the trail at a given age (the head is x = 0)
+vec4 fxAt(float x) {
+  if (x < 0.001) return vec4(uHeadGain, uHue0, 1.0, 0.0);
+  float age = ageOf(x);
+  float r = clamp((age - 0.8) / 4.0, 0.0, 1.0);
+  float rise = r * r * (3.0 - 2.0 * r);   // dark right behind the head, brightest a few echoes back
+  float fadeOut = clamp((float(NE - 1) * GAP - age) / (GAP * 4.0), 0.0, 1.0);
+  // each kick runs back down the trail: an echo shows the beat of 0.09 s per gap ago
+  return vec4(exp(-age / uTau) * rise * fadeOut * 0.5, uHue0 + uHueDir * age * 0.016, 1.0 + age * 0.035,
+              1.6 * energyAt(age / GAP * 0.09 * 60.0));
+}
 vec3 place(vec2 lp, float x) {
   float age = ageOf(x);
   float sr = -age;
@@ -273,7 +297,7 @@ vec3 place(vec2 lp, float x) {
   float yaw = atan(dv.x, SPEED) * 0.6 + uYawX;
   float pitch = -atan(dv.y, SPEED) * 0.8;
   float roll = -atan(dv.x, SPEED) * 0.35 + 0.06 * sw;
-  float sc = mix(uHeadScale, 1.0, clamp(x, 0.0, 1.0)) + age * 0.01;
+  float sc = mix(uHeadScale, 1.0, clamp(age / GAP, 0.0, 1.0)) + age * 0.01;
   vec3 v = vec3(lp, uFront) * sc;
   float cs = cos(roll), sn = sin(roll);
   v.xy = vec2(cs * v.x - sn * v.y, sn * v.x + cs * v.y);
@@ -282,11 +306,6 @@ vec3 place(vec2 lp, float x) {
   cs = cos(yaw); sn = sin(yaw);
   v.xz = vec2(cs * v.x + sn * v.z, -sn * v.x + cs * v.z);
   return vec3(xy, sr * SPEED) + v;
-}
-vec4 fxAt(float x) {
-  float f = floor(x);
-  int i = int(f);
-  return mix(uFx[i], uFx[i + 1 < NE ? i + 1 : NE - 1], x - f);
 }
 `;
 
@@ -307,7 +326,8 @@ vec3 world(vec2 lp, float x) {
   if (uMirror > 0.5) {
     float hgt = w.y - uFloorY;
     w.y = uFloorY - hgt;
-    w.x += sin(w.z * 1.7 + uTime * 0.9) * 0.05 * hgt;   // a wet floor is never a perfect mirror
+    // a wet floor is never a perfect mirror (the head's own reflection stays on its mirrored body)
+    w.x += sin(w.z * 1.7 + uTime * 0.9) * 0.05 * hgt * smoothstep(0.5, 1.5, x);
   }
   return w;
 }
@@ -317,9 +337,10 @@ void main() {
   vec4 cb = projectionMatrix * viewMatrix * vec4(wb, 1.0);
   vec4 fa = fxAt(aX.x), fb = fxAt(aX.y);
   if (ca.w < 0.2 || cb.w < 0.2 || fa.x + fb.x < 0.002) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  float ageA = ageOf(aX.x), ageB = ageOf(aX.y);
   vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * uRes;
   vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * uRes;
-  float soft = clamp(ageOf(0.5 * (aX.x + aX.y)) / (float(NE - 1) * GAP), 0.0, 1.0) * (1.0 - uRail);
+  float soft = clamp(0.5 * (ageA + ageB) / (float(NE - 1) * GAP), 0.0, 1.0) * (1.0 - uRail);
   float pxu = projectionMatrix[1][1] * uRes.y * 0.5;
   float hw = uWidth * 0.5 * (fa.z + fb.z) * pxu / min(ca.w, cb.w);
   float hwc = max(hw, 0.75 * uRes.y / 1080.0);
@@ -336,7 +357,7 @@ void main() {
   // Depth haze: the far echoes sink into the dark
   float fogA = exp(-max(-wa.z - 4.0, 0.0) * 0.04), fogB = exp(-max(-wb.z - 4.0, 0.0) * 0.04);
   // Rails grow out of the logo rather than start at it
-  float railA = mix(1.0, smoothstep(0.0, 1.5, aX.x), uRail), railB = mix(1.0, smoothstep(0.0, 1.5, aX.y), uRail);
+  float railA = mix(1.0, smoothstep(0.0, 2.4, ageA), uRail), railB = mix(1.0, smoothstep(0.0, 2.4, ageB), uRail);
   // A rail seen end-on (looking down the trail) has all its segments on the same pixels: each one
   // gives light in proportion to its length on screen, so the pile-up is one point, not a blob.
   float endOn = mix(1.0, clamp(len / (hwc * uHalo), 0.0, 1.0), uRail);
@@ -345,7 +366,8 @@ void main() {
   vPulse = vec2(fa.w, fb.w);
   vWh = vec2(aX.x < 0.5 ? 1.0 : 0.12, aX.y < 0.5 ? 1.0 : 0.12);
   vU = aU.xy; vLen = aU.z; vPhase = aU.w;
-  vSpark = fract(vec2(uSpark - aX.x * 0.07 + aU.w, uSpark - aX.y * 0.07 + aU.w));
+  // the spark spirals back down the trail by age; no fract() here (the fragment shader takes it after mixing)
+  vSpark = vec2(uSpark - ageA * (0.07 / GAP) + aU.w, uSpark - ageB * (0.07 / GAP) + aU.w);
 }
 `;
 
@@ -557,7 +579,14 @@ export class WireEcho extends Base {
   bloom = 1.2;
   camera = persp(38);
 
-  private fx = new Float32Array(NE * 4);
+  private uEnergy = { value: new Float32Array(NENERGY) };
+  private uTau = { value: 10 };
+  private uHue0 = { value: 0.3 };
+  private uHueDir = { value: 1 };
+  private uHeadGain = { value: 1 };
+  private hue0 = 0.3;
+  private hueDir = 1;
+  private spark = 0;
   private uPh = { value: new THREE.Vector3() };
   private uAge1 = { value: 0 };
   private uYawX = { value: 0 };
@@ -604,7 +633,10 @@ export class WireEcho extends Base {
 
   constructor() {
     super();
-    const pose = { uPh: this.uPh, uAge1: this.uAge1, uYawX: this.uYawX, uHeadScale: this.uHeadScale, uFront: { value: FRONT }, uFx: { value: this.fx } };
+    const pose = {
+      uPh: this.uPh, uAge1: this.uAge1, uYawX: this.uYawX, uHeadScale: this.uHeadScale, uFront: { value: FRONT },
+      uTau: this.uTau, uHue0: this.uHue0, uHueDir: this.uHueDir, uHeadGain: this.uHeadGain, uEnergy: this.uEnergy,
+    };
     const common = GLSL_COMMON + SKY;
 
     // Sky
@@ -754,8 +786,12 @@ export class WireEcho extends Base {
     const t = f.t;
     const int = Math.max(0, Math.min(1, a.intensity));
     const s = journey(f);
+    const snap = this.snap;
+    this.snap = false;
+    // Everything that follows a discrete event (a phrase, a breakdown) glides to it over about a second
+    const glide = snap ? 1 : 1 - Math.exp(-dt / 1.5);
 
-    // ---- Beat energy: sampled at a fixed rate, read back with a delay per echo
+    // ---- Beat energy: sampled at a fixed rate; the shaders read it back with a delay by age
     if (a.onBar) this.barEnv = 1;
     this.barEnv *= Math.exp(-dt * 3.0);
     const e = Math.max(a.kick * int, this.barEnv * 0.45 * (1 - int * 0.6), a.dropFlash * 1.3);
@@ -766,42 +802,39 @@ export class WireEcho extends Base {
       this.energy[this.eHead] = e;
     }
     this.energy[this.eHead] = Math.max(this.energy[this.eHead], e);
+    const ue = this.uEnergy.value;
+    for (let i = 0; i < NENERGY; i++) ue[i] = this.energy[(this.eHead - i + ENERGY_LEN) % ENERGY_LEN];
 
-    // ---- Variant: camera framing and colour routing (glides, never cuts)
+    // ---- Variant: camera framing and colour routing (both glide, never cut)
     const v = ((f.variant % 4) + 4) % 4;
     const route = ((Math.floor(f.variant / 2) % 3) + 3) % 3;
-    const headHue = HEAD_HUES[route];
-    const hueDir = (f.variant % 2) === 0 ? 1 : -0.6;
-    this.uHue.value = headHue;
+    this.hue0 += (HEAD_HUES[route] - this.hue0) * glide;
+    this.hueDir += (((f.variant % 2) === 0 ? 1 : -0.6) - this.hueDir) * glide;
+    const headHue = this.hue0;
+    this.uHue.value = this.uHue0.value = headHue;
+    this.uHueDir.value = this.hueDir;
     const V = this.variants[v];
-
-    // ---- The head and its echoes (the shaders place them; see POSE)
-    const slot = Math.floor(s / GAP);
-    const age1 = s - slot * GAP;
-    this.uAge1.value = age1;
-    this.uPh.value.set(TAU * mod(s / 32, 1), TAU * mod(s / 16, 1), TAU * mod(s / 64, 1));
     const hx = pathX(s), hy = pathY(s);
+
+    // ---- Camera first (the head turns a little toward it): glides to the variant's framing, follows the logo loosely, breathes
+    this.tv.set(hx * 0.7 + V.pos.x + Math.sin(t * 0.11) * 0.9, hy * 0.5 + V.pos.y + Math.sin(t * 0.083) * 0.35, V.pos.z + Math.sin(t * 0.07) * 0.8);
+    this.tv2.set(hx * 0.85 + V.look.x, hy * 0.6 + V.look.y, V.look.z);
+    const k = snap ? 1 : 1 - Math.exp(-dt / 2.2);
+    this.camPos.lerp(this.tv, k);
+    this.camLook.lerp(this.tv2, k);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+    this.camera.rotateZ(Math.sin(t * 0.05) * 0.03);
+    this.camera.updateMatrixWorld();
+
+    // ---- The head and its echoes: the shaders place and light them by age (POSE)
+    this.uAge1.value = s - Math.floor(s / GAP) * GAP;
+    this.uPh.value.set(TAU * mod(s / 32, 1), TAU * mod(s / 16, 1), TAU * mod(s / 64, 1));
     this.uYawX.value = Math.atan2(this.camPos.x - hx, 12) * 0.35;
     const pulseHead = 0.35 * a.kick * int + 0.25 * a.dropFlash;
     this.uHeadScale.value = 1 + 0.025 * pulseHead;
-    const tau = 7 + 7 * (1 - int);
-    for (let k = 0; k < NE; k++) {
-      const age = k === 0 ? 0 : age1 + (k - 1) * GAP;
-      const o = k * 4;
-      if (k === 0) {
-        this.fx[0] = 1 + pulseHead + 0.05 * a.mid * Math.sin(t * 37.0);   // a neon tube hums with the mids
-        this.fx[3] = 0;
-      } else {
-        // Dark right behind the head (the gaps between its letters stay clean), brightest a few echoes back
-        const rise = ease((age - 0.8) / 4.0);
-        const fadeOut = Math.max(0, Math.min(1, ((NE - 1) * GAP - age) / (GAP * 4)));
-        this.fx[o] = Math.exp(-age / tau) * rise * fadeOut * 0.5;
-        const lag = Math.round(k * 0.09 * ENERGY_HZ);
-        this.fx[o + 3] = 1.6 * this.energy[(this.eHead - lag + ENERGY_LEN * 4) % ENERGY_LEN];
-      }
-      this.fx[o + 1] = headHue + hueDir * age * 0.016;
-      this.fx[o + 2] = 1 + age * 0.035;
-    }
+    this.uHeadGain.value = 1 + pulseHead + 0.05 * a.mid * Math.sin(t * 37.0);   // a neon tube hums with the mids
+    this.uTau.value = 7 + 7 * (1 - int);   // a longer, calmer trail in a breakdown
 
     // ---- Head body: the same pose as echo 0 on the GPU; its reflection is the mirror image
     const dx = (pathX(s + 0.05) - pathX(s - 0.05)) * 10;
@@ -815,18 +848,24 @@ export class WireEcho extends Base {
     this.mirrorBody.matrixWorldNeedsUpdate = true;
     this.uHead.value.set(hx, hy, 0);
 
-    // Spark laps each letter once a bar (slowly in a breakdown: once every two)
-    this.uSpark.value = a.breakdown ? (Math.floor(a.beatIndex / 4) % 2 + a.barPhase) * 0.5 : a.barPhase;
-    // Glint sweeps the glass on the first beat of the bar
+    // Spark: laps each letter once a bar (once every two in a breakdown), locked to the bar by a glide, so
+    // it never jumps when a breakdown starts or ends
+    const bars = a.breakdown ? 0.5 : 1;
+    const target = a.breakdown ? ((Math.floor(a.beatIndex / 4) % 2 + 2) % 2 + a.barPhase) * 0.5 : a.barPhase;
+    this.spark += dt * (a.bpm / 240) * bars;
+    const err = mod(target - this.spark + 0.5, 1) - 0.5;
+    this.spark = mod(this.spark + err * (snap ? 1 : 1 - Math.exp(-dt / 0.4)), 1);
+    this.uSpark.value = this.spark;
+    // Glint sweeps the glass on the first beat of the bar, entering and leaving off the glass
     const gb = a.barPhase * 4;
-    this.uGlint.value = gb < 1.6 ? -1.6 + (gb / 1.6) * 3.4 : -9;
+    this.uGlint.value = gb < 1.6 ? -1.9 + (gb / 1.6) * 3.8 : -9;
 
-    // ---- Floor scroll, ripples, dust
+    // ---- Floor scroll, ripples, dust (all world-fixed: they stream away as the logo travels)
     const ds = s - this.lastS;
     this.lastS = s;
     const travelZ = s * SPEED;
     this.uFloorZ.value = mod(travelZ, GRID * 64);
-    this.uDustZ.value = mod(-travelZ, DUST_DEPTH);
+    this.uDustZ.value = mod(travelZ, DUST_DEPTH);
     const rip = this.uRip.value;
     for (let i = 0; i < 4; i++) {
       rip[i * 4 + 1] -= (Math.abs(ds) < 4 ? ds : 0) * SPEED;
@@ -847,14 +886,16 @@ export class WireEcho extends Base {
     const pbase = Math.floor(s / PILLAR_GAP);
     const pHue = headHue + 0.3;
     for (let j = 0; j < PILLARS; j++) {
-      const sj = (pbase + 6 - j) * PILLAR_GAP;
+      const n = pbase + 6 - j;                 // the bollard's own index in the world: its colour stays with it
+      const sj = n * PILLAR_GAP;
       const z = (sj - s) * SPEED;
       const lag = Math.round(Math.max(0, -z) / 28 * ENERGY_HZ);
       const pulse = lag < ENERGY_LEN ? this.energy[(this.eHead - lag + ENERGY_LEN * 4) % ENERGY_LEN] : 0;
-      const fade = Math.exp(-Math.max(0, -z - 6) * 0.03) * Math.min(1, Math.max(0, (-z + 62) / 10)) * ease((4 - z) / 8);
+      // fade in past the camera's near edge, out into the haze, and to nothing before the last one is dropped
+      const fade = Math.exp(-Math.max(0, -z - 6) * 0.03) * Math.min(1, Math.max(0, (z + 57) / 10)) * ease((4 - z) / 8);
       const b = fade * (0.6 + 2.6 * pulse);
       // pal() in JS: the hue between the palette's three colours
-      const h = mod(pHue + (j % 2) * 0.08, 1) * 3;
+      const h = mod(pHue + mod(n, 2) * 0.08, 1) * 3;
       const ca = h < 1 ? f.colors.a : h < 2 ? f.colors.b : f.colors.c;
       const cb = h < 1 ? f.colors.b : h < 2 ? f.colors.c : f.colors.a;
       this.col.copy(ca).lerp(cb, h - Math.floor(h)).multiplyScalar(b);
@@ -876,18 +917,6 @@ export class WireEcho extends Base {
     this.pillars.instanceMatrix.needsUpdate = this.pillarsMirror.instanceMatrix.needsUpdate = true;
     if (this.pillars.instanceColor) this.pillars.instanceColor.needsUpdate = true;
     if (this.pillarsMirror.instanceColor) this.pillarsMirror.instanceColor.needsUpdate = true;
-
-    // ---- Camera: glides to the variant's framing, follows the logo loosely, breathes
-    this.tv.set(hx * 0.7 + V.pos.x + Math.sin(t * 0.11) * 0.9, hy * 0.5 + V.pos.y + Math.sin(t * 0.083) * 0.35, V.pos.z + Math.sin(t * 0.07) * 0.8);
-    this.tv2.set(hx * 0.85 + V.look.x, hy * 0.6 + V.look.y, V.look.z);
-    const k = this.snap ? 1 : 1 - Math.exp(-dt / 2.2);
-    this.snap = false;
-    this.camPos.lerp(this.tv, k);
-    this.camLook.lerp(this.tv2, k);
-    this.camera.position.copy(this.camPos);
-    this.camera.lookAt(this.camLook);
-    this.camera.rotateZ(Math.sin(t * 0.05) * 0.03);
-    this.camera.updateMatrixWorld();
 
     // ---- Sky basis
     const cam = this.camera;
