@@ -2,13 +2,15 @@
 // Open it on the screen behind the decks (the mic starts as it opens),
 // click once for fullscreen, and it runs on its own: beat/BPM/drop
 // detection from the microphone drives a rotation of logo scenes.
+// From that first click or key on it is in performance mode: nothing but
+// the picture is drawn, and only keys with Shift held do anything.
 //
-// Keys: F fullscreen · H stats · → / ← next / previous scene ·
+// Keys, with Shift: F fullscreen · H stats · → / ← next / previous scene ·
 //       1-9 lock a scene · 0 or L unlock (auto) · P change palette
 
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { AudioEngine } from './audio';
+import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
@@ -28,6 +30,12 @@ import { Machine } from './scenes/machine';
 import { Solines } from './scenes/solines';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
+import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
+import { Quality } from './quality';
+import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
+import { Wake, WakeLockApi } from './wake';
+import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
+import { envTex } from './scenes/kit'; // read after a restore, when it is drawn again
 
 declare global {
   interface Window {
@@ -96,28 +104,250 @@ void main() {
 
 const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+/** Seconds of frames that failed to show the picture before the still logo stands in for it. */
+const STILL_AFTER = 0.5;
+
+/** What a frame came to: the picture, or why not ('failed' is an error, the rest are known states). */
+type Shown = 'shown' | 'failed' | 'no stage' | 'lost' | 'no targets' | 'no scene' | 'broken pass';
+
+/** Everything that draws, built in one piece by setUp(). */
+interface Stage {
+  scenes: Scene[];
+  director: Director;
+  /** Before drawing: the quality governor hears of the last frame, and the targets are resized if it says so. */
+  pace(now: number, interval: number): void;
+  draw(a: AudioFrame, now: number, dt: number): Shown;
+  /** Scenes that threw or whose shaders would not run. */
+  faults(): number;
+  /** For the stats: the display, the targets and the GPU. */
+  lines(): string;
+  info(): Record<string, unknown>;
+}
+
 (function main(): void {
-  const canvas = document.getElementById('viz') as HTMLCanvasElement;
   const hud = document.getElementById('hud') as HTMLElement;
   const intro = document.getElementById('intro') as HTMLElement;
   const micNote = document.getElementById('mic-note') as HTMLElement;
+  const still = document.getElementById('still') as HTMLElement;
 
-  let renderer: THREE.WebGLRenderer;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
-  } catch (e) {
-    intro.innerHTML = '<div class="title">APHEX</div><div class="sub">WebGL is not available in this browser</div>';
-    return;
+  // ---- The picture, or the still logo while there is none ----
+  // A frame that cannot show the picture for a known reason (no renderer, a lost GPU context, no complete
+  // targets, no scene left, a shared pass that cannot run) brings up the logo, drawn without WebGL, at
+  // once; a frame that fails with an error, after STILL_AFTER. A frame that shows the picture takes it
+  // away. Only when nothing has shown for a while does the page reload, guarded so that it cannot loop.
+  let store: Store | null = null;
+  try { store = window.sessionStorage; } catch (e) { store = null; }
+  let failSec = 0;
+  let reloadWait: number | null = null; // for the run of frames without a picture under way
+  let reloading = false;
+  let graced = false; // this outage's wait has been started again by a restore already
+  function picture(shown: Shown, dt: number): void {
+    if (shown === 'shown') { failSec = 0; graced = false; if (!still.hidden) still.hidden = true; return; }
+    if (failSec === 0) reloadWait = reloadAfter(readLog(store), Date.now());
+    failSec += dt;
+    if ((shown !== 'failed' || failSec > STILL_AFTER) && still.hidden) still.hidden = false;
+    if (reloadWait !== null && failSec > reloadWait && !reloading) {
+      const log = readLog(store);
+      if (log && countReload(store, log, Date.now())) { reloading = true; location.reload(); }
+      else reloadWait = null; // it could not be counted: no reload
+    }
   }
-  // GPU reset / driver hiccup during a long set: reload to recover
-  canvas.addEventListener('webglcontextlost', function (e) {
-    e.preventDefault();
-    setTimeout(function () { location.reload(); }, 1500);
-  });
+  /** The GPU context came back: the wait before a reload starts again, once an outage (a GPU that keeps
+   *  losing it without drawing a frame still comes to the reload). */
+  function restored(): void { if (!graced) { failSec = 0; graced = true; } }
 
-  const maxRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+  // A page that a recovery reload opened goes straight to the show
+  let mode: Mode = takeRecovery(store) ? 'show' : 'setup';
+  function enterShow(): void {
+    mode = 'show';
+    intro.classList.add('gone');
+    intro.hidden = true;  // at once: nothing over the picture from the first click or key
+    micNote.hidden = true;
+    clearTimeout(cursorTimer);
+    document.body.classList.add('nocursor');
+  }
+  let cursorTimer = 0;
+  if (mode === 'show') enterShow();
+
+  // ---- Audio (it needs no GPU) ----
+  // One clock for the frames and the mic watchdog
+  const clock = { last: performance.now() / 1000 };
+  const startT = clock.last;
+  const audio = new AudioEngine();
+  let demo: DemoSource | null = null;
+  if (params.has('demo')) {
+    demo = new DemoSource();
+    audio.useSource(demo.ctx, demo.output);
+  } else {
+    audio.start();
+  }
+  setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
+
+  // ---- Keep the screen awake ----
+  const nav = navigator as Navigator & { wakeLock?: WakeLockApi };
+  const wake = new Wake(nav.wakeLock, function () { return !document.hidden; });
+  wake.keep();
+  document.addEventListener('visibilitychange', function () { wake.keep(); });
+  setInterval(function () { wake.keep(); }, 10000); // a refused request is asked again
+
+  // ---- The picture: if any of it cannot be set up, the page shows its still logo ----
+  let stage: Stage | null = null;
+  try { stage = setUp(restored); } catch (e) { console.error('the picture could not be set up', e); }
+
+  // ---- Input: performance mode (controls.ts) ----
+  function fullscreen(): void {
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+    if (el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(function () { /* */ });
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  }
+  function toggleFullscreen(): void {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (doc.exitFullscreen) doc.exitFullscreen().catch(function () { /* */ });
+      else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+    } else fullscreen();
+  }
+  let hudOn = params.has('hud');
+  let hudUntil = hudOn ? Infinity : 0; // ?hud keeps it (a preview); Shift+H shows it for HUD_SEC
+  function act(a: Act): void {
+    const t = performance.now() / 1000 - startT;
+    if (a === 'hud') { hudOn = !hudOn; hudUntil = t + HUD_SEC; return; }
+    if (!stage) return;
+    const d = stage.director;
+    if (a === 'next') { d.lock(null, false); d.jump(1, audio.frame); }
+    else if (a === 'prev') { d.lock(null, false); d.jump(-1, audio.frame); }
+    else if (a === 'auto') d.lock(null, false);
+    else if (a === 'palette') d.nextPalette();
+    else if (stage.scenes[a - 1]) d.lock(stage.scenes[a - 1], false); // lets go after the scene's longest time
+  }
+  function input(inp: Input, ev: Event): void {
+    const e = decide(mode, inp);
+    if (e.cancel && ev.cancelable) ev.preventDefault();
+    if (e.mode === 'show' && mode === 'setup') enterShow();
+    if (e.poke) {
+      audio.poke();
+      if (demo) demo.resume();
+      wake.keep();
+    }
+    if (e.fullscreen === 'enter') fullscreen();
+    else if (e.fullscreen === 'toggle') toggleFullscreen();
+    if (e.act !== null) act(e.act);
+    if (e.cursor) {
+      document.body.classList.remove('nocursor');
+      clearTimeout(cursorTimer);
+      cursorTimer = window.setTimeout(function () { document.body.classList.add('nocursor'); }, 2000);
+    }
+  }
+  window.addEventListener('click', function (e) { input({ type: 'click' }, e); });
+  window.addEventListener('dblclick', function (e) { input({ type: 'dblclick' }, e); });
+  window.addEventListener('keydown', function (e) {
+    input({ type: 'key', code: keyCode(e.key || '', e.code), shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat }, e);
+  });
+  window.addEventListener('mousemove', function (e) { input({ type: 'move' }, e); });
+  window.addEventListener('contextmenu', function (e) { input({ type: 'menu' }, e); });
+  window.addEventListener('auxclick', function (e) { input({ type: 'aux' }, e); });
+  window.addEventListener('mousedown', function (e) { if (e.button === 1) input({ type: 'aux' }, e); });
+  window.addEventListener('wheel', function (e) { if (e.ctrlKey) input({ type: 'zoom' }, e); }, { passive: false });
+  document.body.classList.add('nocursor');
+  // The intro fades by itself so an unattended screen never sits on it
+  setTimeout(function () { intro.classList.add('gone'); }, 12000);
+
+  // ---- Render loop ----
+  let hudT = 0;
+  let errors = 0;
+  let frames = 0;
+  let lastTs = -1;
+  let frameMs = 16;
+
+  /** What the page says about the microphone: in SETUP on the screen, in SHOW only in the stats. */
+  function micText(ms: AudioFrame['micState']): string {
+    return ms === 'denied' ? 'Microphone blocked: allow it in the address bar, then click'
+      : ms === 'pending' ? 'Waiting for microphone permission…'
+      : ms === 'error' ? 'No microphone found: retrying'
+      : '';
+  }
+
+  function report(a: AudioFrame, now: number, dt: number, shown: Shown): void {
+    const note = micText(a.micState);
+    const shownNote = mode === 'setup' ? note : '';
+    if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
+
+    if (hudOn && now > hudUntil) hudOn = false; // what an operator turned on turns itself off
+    hudT += dt;
+    const d = stage ? stage.director : null;
+    const cur = d && d.cur.scene ? d.cur.scene : null;
+    if (hudOn && hudT > 0.25) {
+      hudT = 0;
+      hud.style.display = 'block';
+      hud.textContent =
+        (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
+        '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
+        '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
+        '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
+        '\nintensity ' + a.intensity.toFixed(2) + (a.breakdown ? '  BREAKDOWN' : '') +
+        '\nmic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') + (note ? ': ' + note : '') +
+        '\n' + (1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up') +
+        '\npicture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode +
+        (errors + (stage ? stage.faults() : 0) ? ' · ' + (errors + (stage ? stage.faults() : 0)) + ' errors' : '');
+    } else if (!hudOn && hud.style.display !== 'none') hud.style.display = 'none';
+
+    // Debug hook for testing / remote inspection
+    window.__viz = Object.assign({
+      scene: cur ? cur.name : null, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
+      breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors + (stage ? stage.faults() : 0), frames: frames, beatPos: a.beatPos,
+      mode: mode, hud: hudOn, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
+      wake: wake.state,
+    }, stage ? stage.info() : {});
+    if (a.onDrop) {
+      const w = window as unknown as { __drops?: number };
+      w.__drops = (w.__drops || 0) + 1;
+    }
+  }
+
+  let lastShown = false;
+  function step(ts: number): void {
+    requestAnimationFrame(step); // first, whatever happens below
+    const nowAbs = performance.now() / 1000;
+    let dt = nowAbs - clock.last;
+    clock.last = nowAbs;
+    if (dt > 0.5) dt = 0.5; // only a long stall is clamped, so the beat clock keeps real time at low fps
+    if (dt <= 0) dt = 0.001;
+    const now = nowAbs - startT;
+    const interval = lastTs < 0 ? 0 : ts - lastTs; // the display's own timestamps, for its cadence
+    lastTs = ts;
+    if (interval > 0) frameMs += 0.05 * (interval - frameMs);
+    frames++;
+    let a: AudioFrame | null = null;
+    let shown: Shown = stage ? 'failed' : 'no stage';
+    try {
+      a = audio.update(now, dt);
+      if (stage) {
+        if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
+        stage.director.update(a);
+        shown = stage.draw(a, now, dt);
+      }
+    } catch (e) {
+      errors++;
+      console.error(e);
+    }
+    lastShown = shown === 'shown';
+    // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
+    try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
+    try { picture(shown, dt); } catch (e) { console.error(e); }
+  }
+  requestAnimationFrame(step);
+})();
+
+/** Builds everything that draws. Throws if any of it cannot be made (then the page shows its still logo). */
+function setUp(restored: () => void): Stage {
+  const canvas = document.getElementById('viz') as HTMLCanvasElement;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
+
   const fixedQ = fixedQuality(params.get('q')); // null: not given, or not a number
-  let quality = fixedQ === null ? 1 : fixedQ;
+  const gov = new Quality();
+  function quality(): number { return fixedQ === null ? gov.q : fixedQ; }
   let W = 0, H = 0;
 
   const rtOpts = { type: THREE.HalfFloatType, samples: 4, depthBuffer: true };
@@ -147,6 +377,7 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
   finalQuad.frustumCulled = false;
   finalScene.add(finalQuad);
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 1.0, 0.5, 0.75);
+  const bloomTargets = [bloom.renderTargetBright].concat(bloom.renderTargetsHorizontal, bloom.renderTargetsVertical);
 
   U.uLogo.value = logoTexture();
   U.uSdf.value = logoSdfTexture();
@@ -163,114 +394,134 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
   builders.forEach(function (b) {
     try { scenes.push(b()); } catch (e) { console.error('scene failed to build', e); }
   });
-
-  function resize(): void {
-    const cw = window.innerWidth, ch = window.innerHeight;
-    const pr = maxRatio * quality;
-    W = Math.max(2, Math.floor(cw * pr));
-    H = Math.max(2, Math.floor(ch * pr));
-    renderer.setPixelRatio(1);
-    renderer.setSize(W, H, false);
-    canvas.style.width = cw + 'px';
-    canvas.style.height = ch + 'px';
-    rtA.setSize(W, H);
-    rtB.setSize(W, H);
-    rtMix.setSize(W, H);
-    bloom.setSize(W, H);
-    U.uRes.value.set(W, H);
-    scenes.forEach(function (s) { s.resize(W, H); });
-  }
-  window.addEventListener('resize', resize);
-  resize();
-
-  // ---- Audio ----
-  // One clock for the frames and the mic watchdog
-  const clock = { last: performance.now() / 1000 };
-  const startT = clock.last;
-  const audio = new AudioEngine();
-  let demo: DemoSource | null = null;
-  if (params.has('demo')) {
-    demo = new DemoSource();
-    audio.useSource(demo.ctx, demo.output);
-  } else {
-    audio.start();
-  }
-  setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
-
   const director = new Director(scenes, 0);
   const lockName = params.get('scene');
   if (lockName) {
     const s = scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === lockName.toLowerCase(); })[0];
-    if (s) director.locked = s;
+    if (s) director.lock(s, true); // a preview: it stays
   }
 
-  // ---- Input ----
-  function fullscreen(): void {
-    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
-    const doc = document as Document & { webkitFullscreenElement?: Element | null };
-    if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
-    if (el.requestFullscreen) el.requestFullscreen().catch(function () { /* */ });
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  }
-  function toggleFullscreen(): void {
-    const doc = document as Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
-    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-      if (doc.exitFullscreen) doc.exitFullscreen().catch(function () { /* */ });
-      else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
-    } else fullscreen();
-  }
-  let introGone = false;
-  function hideIntro(): void {
-    if (introGone) return;
-    introGone = true;
-    intro.classList.add('gone');
-  }
-  window.addEventListener('click', function () {
-    audio.poke();
-    if (demo) demo.resume();
-    fullscreen();
-    hideIntro();
+  // ---- A lost GPU context comes back in this page ----
+  // Three rebuilds its own state (programs, buffers, textures from their CPU copies, render targets); the
+  // page rebuilds what was drawn on the GPU or in a canvas the reset may have cleared: the kit's reflection
+  // map and the logo's mask. The audio and the director run on meanwhile.
+  let lost = false;
+  let restores = 0;
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault(); // so the browser gives it back
+    lost = true;
   });
-  window.addEventListener('dblclick', toggleFullscreen);
-  let hudOn = params.has('hud');
-  window.addEventListener('keydown', function (e) {
-    audio.poke();
-    if (demo) demo.resume();
-    const k = e.key.toLowerCase();
-    if (k === 'f') toggleFullscreen();
-    else if (k === 'h') hudOn = !hudOn;
-    else if (k === 'arrowright' || k === 'n') { director.locked = null; director.jump(1, audio.frame); }
-    else if (k === 'arrowleft') { director.locked = null; director.jump(-1, audio.frame); }
-    else if (k === '0' || k === 'l') director.locked = null;
-    else if (k === 'p') director.nextPalette();
-    else if (/^[1-9]$/.test(k) && scenes[parseInt(k, 10) - 1]) director.locked = scenes[parseInt(k, 10) - 1];
-    hideIntro();
+  canvas.addEventListener('webglcontextrestored', function () {
+    lost = false;
+    restores++;
+    restored();
+    try { restoreBaked(); } catch (e) { console.error(e); }
+    rung = 0;
+    resize();
   });
-  // Intro fades by itself so an unattended screen never sits on it
-  setTimeout(hideIntro, 12000);
+  function restoreBaked(): void {
+    const logo = U.uLogo.value;
+    if (logo) { logo.image = logoTexture().image; logo.needsUpdate = true; } // the same texture object, drawn again
+    const old = envTex;
+    initEnv(renderer);
+    scenes.forEach(function (s) {
+      if (old && s.scene.environment === old) s.scene.environment = envTex;
+      s.scene.traverse(function (o) {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        (Array.isArray(m) ? m : m ? [m] : []).forEach(function (mat) {
+          const x = mat as THREE.MeshStandardMaterial;
+          if (old && x.envMap === old) { x.envMap = envTex; x.needsUpdate = true; }
+        });
+      });
+    });
+  }
 
-  // Hide the cursor when it is still
-  let cursorTimer = 0;
-  window.addEventListener('mousemove', function () {
-    document.body.classList.remove('nocursor');
-    clearTimeout(cursorTimer);
-    cursorTimer = window.setTimeout(function () { document.body.classList.add('nocursor'); }, 2000);
-  });
-  document.body.classList.add('nocursor');
+  // ---- Render targets: bounded, and proven complete before a frame is shown ----
+  let rung = 0;          // the rung the targets stand on; the next allocation starts from it
+  let drawable = false;  // every target is complete
+  let targetsNote = '';
 
-  // Keep the screen awake
-  const nav = navigator as Navigator & { wakeLock?: { request(t: string): Promise<unknown> } };
-  function wake(): void { if (nav.wakeLock) nav.wakeLock.request('screen').catch(function () { /* */ }); }
-  wake();
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); });
-  setInterval(wake, 60000);
+  function build(r: Rung, w: number, h: number): void {
+    const type = r.float ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    // Every target is freed and made again, so that a retry never keeps an allocation that failed
+    [rtA, rtB, rtMix].concat(bloomTargets).forEach(function (rt) { rt.dispose(); rt.texture.type = type; });
+    rtA.samples = rtB.samples = r.samples;
+    rtA.setSize(w, h);
+    rtB.setSize(w, h);
+    rtMix.setSize(w, h);
+    bloom.setSize(w, h);
+  }
 
-  // ---- Render loop ----
-  let frameAvg = 16;
-  let lastQualityChange = 0;
-  let hudT = 0;
-  let errors = 0;
-  let frames = 0;
+  let faults = 0;
+  let paced = director.cur;
+
+  /** Allocates every target now and asks the GPU whether each framebuffer is complete. */
+  function complete(): boolean {
+    const gl = renderer.getContext();
+    if (gl.isContextLost()) return false;
+    for (let i = 0; i < 32 && gl.getError() !== gl.NO_ERROR; i++) { /* errors left from before */ }
+    let ok = true;
+    [rtA, rtB, rtMix].concat(bloomTargets).forEach(function (rt) {
+      renderer.setRenderTarget(rt);
+      const p = renderer.properties.get(rt) as { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFramebuffer?: WebGLFramebuffer };
+      [p.__webglMultisampledFramebuffer, p.__webglFramebuffer].forEach(function (fb) {
+        if (!fb) return;
+        renderer.state.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) ok = false;
+      });
+    });
+    renderer.setRenderTarget(null);
+    if (gl.getError() !== gl.NO_ERROR) ok = false; // out of memory, or more samples than the format takes
+    return ok && !gl.isContextLost();
+  }
+
+  function resize(): void {
+    if (lost) return; // the restore does it
+    const cw = window.innerWidth, ch = window.innerHeight, ratio = window.devicePixelRatio || 1;
+    let i = -1;
+    try {
+      i = climbDown(rung, function (r) {
+        const s = targetSize(cw, ch, ratio, quality(), r.pixels);
+        W = s.w; H = s.h;
+        build(r, W, H);
+        return complete();
+      });
+    } catch (e) { console.error(e); }
+    drawable = i >= 0;
+    if (!drawable) { rung = RUNGS.length - 1; targetsNote = 'none complete'; return; }
+    rung = i;
+    targetsNote = describe(W, H, RUNGS[i]);
+    renderer.setPixelRatio(1);
+    renderer.setSize(W, H, false);
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    U.uRes.value.set(W, H);
+    scenes.forEach(function (s) { try { s.resize(W, H); } catch (e) { console.error('scene resize', s.name, e); } });
+  }
+
+  // The window changed size, ratio or fullscreen: new targets. A new display (its size or ratio): the
+  // quality governor learns its cadence again.
+  function displayKey(): string { return screen.width + 'x' + screen.height + '@' + (window.devicePixelRatio || 1); }
+  let display = displayKey();
+  function changed(): void {
+    const k = displayKey();
+    if (k !== display) { display = k; gov.displayChanged(); }
+    resize();
+  }
+  resize();
+  window.addEventListener('resize', changed);
+  document.addEventListener('fullscreenchange', changed);
+  // The ratio changes when the window moves to another display; this asks to hear of it each time
+  (function watchRatio(): void {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+    const once = function (): void {
+      if (mq.removeEventListener) mq.removeEventListener('change', once); else mq.removeListener(once);
+      changed();
+      watchRatio();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', once); else mq.addListener(once);
+  })();
 
   function renderSlot(scene: Scene, rt: THREE.WebGLRenderTarget): void {
     renderer.setRenderTarget(rt);
@@ -278,108 +529,80 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
     renderer.clear();
     renderer.render(scene.scene, scene.camera);
   }
-
-  function step(): void {
-    requestAnimationFrame(step);
-    const nowAbs = performance.now() / 1000;
-    let dt = nowAbs - clock.last;
-    clock.last = nowAbs;
-    if (dt > 0.5) dt = 0.5; // only a long stall is clamped, so the beat clock keeps real time at low fps
-    if (dt <= 0) dt = 0.001;
-    const now = nowAbs - startT;
-    frames++;
-
-    // Adaptive quality: hold ~60fps on whatever machine drives the screen
-    frameAvg += 0.05 * (dt * 1000 - frameAvg);
-    if (fixedQ === null && now - lastQualityChange > 3) {
-      if (frameAvg > 21 && quality > 0.45) { quality *= 0.85; lastQualityChange = now; resize(); }
-      else if (frameAvg < 15 && quality < 1) { quality = Math.min(1, quality * 1.1); lastQualityChange = now; resize(); }
-    }
-
-    let a;
-    try {
-      a = audio.update(now, dt);
-      director.update(a);
-    } catch (e) {
-      errors++;
-      console.error(e);
-      return;
-    }
-
-    const cur = director.cur;
-    const prev = director.prev;
-    try {
-      updateShared(cur.frame);
-      cur.scene.update(cur.frame);
-      renderSlot(cur.scene, rtA);
-    } catch (e) {
-      errors++;
-      console.error('scene error', cur.scene.name, e);
-      director.markBroken(cur.scene, a);
-      return;
-    }
-    if (prev && director.mix < 1) {
-      try {
-        updateShared(prev.frame);
-        prev.scene.update(prev.frame);
-        renderSlot(prev.scene, rtB);
-      } catch (e) {
-        director.markBroken(prev.scene, a);
-      }
-      updateShared(cur.frame); // restore shared uniforms for consistency
-    }
-    mixMat.uniforms.uMix.value = prev ? director.mix : 1;
-    mixMat.uniforms.uType.value = prev ? director.mixType : 0;
-    mixMat.uniforms.uSeed.value = cur.startBeat;
-    renderer.setRenderTarget(rtMix);
-    renderer.render(mixScene, quadCam);
-
-    // Bloom pumps a little with the beat
-    const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-    bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
-    bloom.render(renderer, rtMix, rtMix, dt, false);
-
-    const fu = finalMat.uniforms;
-    fu.uTime.value = now % 100;
-    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
-    fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5;
-    fu.uFlashCol.value.copy(cur.frame.colors.a);
-    fu.uExposure.value = 0.75 + 0.2 * a.intensity;
-    renderer.setRenderTarget(null);
-    renderer.render(finalScene, quadCam);
-
-    // Mic status note (only while there is something to say)
-    const ms = a.micState;
-    const note = ms === 'denied' ? 'Microphone blocked: allow it in the address bar, then click'
-      : ms === 'pending' ? 'Waiting for microphone permission…'
-      : ms === 'error' ? 'No microphone found: retrying'
-      : '';
-    if (micNote.textContent !== note) micNote.textContent = note;
-
-    hudT += dt;
-    if (hudOn && hudT > 0.25) {
-      hudT = 0;
-      hud.style.display = 'block';
-      hud.textContent =
-        cur.scene.name + (director.locked ? ' (locked)' : '') + ' · ' + director.paletteName() +
-        '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
-        '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
-        '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
-        '\nintensity ' + a.intensity.toFixed(2) + (a.breakdown ? '  BREAKDOWN' : '') +
-        '\nmic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') +
-        '\n' + (1000 / frameAvg).toFixed(0) + ' fps · ' + W + 'x' + H + ' · q ' + quality.toFixed(2);
-    } else if (!hudOn && hud.style.display !== 'none') hud.style.display = 'none';
-
-    // Debug hook for testing / remote inspection
-    window.__viz = {
-      scene: cur.scene.name, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
-      breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameAvg, quality: quality, errors: errors,
-      frames: frames, beatPos: a.beatPos,
-    };
-    if (a.onDrop) {
-      const w = window as unknown as { __drops?: number };
-      w.__drops = (w.__drops || 0) + 1;
-    }
+  /** A shader that would not compile or link draws nothing, and three says so only in its diagnostics. */
+  function runs(mat: THREE.Material): boolean {
+    const p = (renderer.properties.get(mat) as { currentProgram?: { diagnostics?: { runnable: boolean } } }).currentProgram;
+    return !(p && p.diagnostics && p.diagnostics.runnable === false);
   }
-  requestAnimationFrame(step);
-})();
+
+  return {
+    scenes, director,
+    pace: function (now: number, interval: number): void {
+      if (director.cur !== paced) { paced = director.cur; gov.sceneChanged(); } // a new scene, a new cost
+      if (fixedQ === null && gov.frame(now, interval)) resize();
+    },
+    draw: function (a: AudioFrame, now: number, dt: number): Shown {
+      if (lost || renderer.getContext().isContextLost()) return 'lost';
+      if (!drawable) return 'no targets';
+      if (!director.alive) return 'no scene';
+      const cur = director.cur;
+      const prev = director.prev;
+      try {
+        updateShared(cur.frame);
+        cur.scene.update(cur.frame);
+        renderSlot(cur.scene, rtA);
+      } catch (e) {
+        faults++;
+        console.error('scene error', cur.scene.name, e);
+        director.markBroken(cur.scene, a);
+        return 'failed';
+      }
+      if (prev && director.mix < 1) {
+        try {
+          updateShared(prev.frame);
+          prev.scene.update(prev.frame);
+          renderSlot(prev.scene, rtB);
+        } catch (e) {
+          faults++;
+          director.markBroken(prev.scene, a);
+        }
+        updateShared(cur.frame); // restore shared uniforms for consistency
+      }
+      // A scene whose shader would not compile drew black without throwing: it goes like one that threw
+      const bad = director.checkPrograms(a, runs);
+      if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
+      mixMat.uniforms.uMix.value = prev ? director.mix : 1;
+      mixMat.uniforms.uType.value = prev ? director.mixType : 0;
+      mixMat.uniforms.uSeed.value = cur.startBeat;
+      renderer.setRenderTarget(rtMix);
+      renderer.render(mixScene, quadCam);
+
+      // Bloom pumps a little with the beat
+      const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
+      bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
+      bloom.render(renderer, rtMix, rtMix, dt, false);
+
+      const fu = finalMat.uniforms;
+      fu.uTime.value = now % 100;
+      fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
+      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5;
+      fu.uFlashCol.value.copy(cur.frame.colors.a);
+      fu.uExposure.value = 0.75 + 0.2 * a.intensity;
+      renderer.setRenderTarget(null);
+      renderer.render(finalScene, quadCam);
+      if (renderer.getContext().isContextLost()) return 'lost';
+      return runs(mixMat) && runs(finalMat) ? 'shown' : 'broken pass';
+    },
+    faults: function (): number { return faults; },
+    lines: function (): string {
+      return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
+        ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
+        (gov.measuring ? ' (measuring)' : '')) +
+        '\ntargets ' + targetsNote + (lost ? ' · GPU CONTEXT LOST' : '') + (restores ? ' · restored ' + restores + 'x' : '') +
+        (director.alive ? '' : ' · NO SCENE LEFT');
+    },
+    info: function (): Record<string, unknown> {
+      return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring };
+    },
+  };
+}
