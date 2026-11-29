@@ -64,9 +64,6 @@ const KICK_MID_SHARE = 0.2;
 // spacing) at a spacing between MAX_BPM and MIN_BPM. Found from the kicks
 // alone, so a tempo estimate thrown off by a quiet minute cannot hide them.
 const PULSE_TOL = 0.08;
-// A drop's kick must stand this many deviations clear of the bass band's
-// recent flux: the room's noise stays under it.
-const RETURN_Z = 6;
 // A drop stands once kicks at a tempo follow it within this long (the
 // third kick, two beats on, at MIN_BPM).
 const RETURN_WAIT = 1.5;
@@ -142,8 +139,6 @@ export class AudioEngine {
   private lastKick = -1e9;
   private kSharePrev = 0;
   private kOverPrev = 0;
-  private lastPulse = -1e9;  // the last kick at the tempo
-  private lastClear = -1e9;  // the last kick standing RETURN_Z clear of the room
   private kickTimes: number[] = [];
   private kickPulse: boolean[] = [];
 
@@ -524,8 +519,6 @@ export class AudioEngine {
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
-    let pulses = 0;
-    for (let i = 0; i < this.kickPulse.length; i++) if (this.kickPulse[i]) pulses++;
     // Nothing arrives: no breakdown, and time without input never counts towards one
     if (!hearing) { this.inBreakdown = false; this.lowSince = -1; this.backAt = -1; }
     if (!signal || kickless) {
@@ -537,8 +530,8 @@ export class AudioEngine {
     } else if (!this.inBreakdown && kicking) {
       this.lowSince = -1;
     }
-    // The kick is back: a kick standing clear of the room ends the
-    // breakdown on the spot, and after a long one it is the drop. It stands,
+    // The kick is back: its first kick ends the breakdown on the spot, and
+    // after a long one it is the drop. It stands,
     // and spends the drop, only when kicks at a tempo follow within
     // RETURN_WAIT; a lone hit, or hits with no tempo between them, put the
     // show back in its breakdown with the drop still to come.
@@ -559,14 +552,10 @@ export class AudioEngine {
         f.onFalseReturn = true;
       }
     }
-    if (this.inBreakdown && signal && pulses >= 2 && time - this.lastPulse < 0.25) {
-      // Kicks at a tempo without a clear first one: back to the peak, quietly
-      this.inBreakdown = false;
-      this.lowSince = -1;
-    } else if (this.inBreakdown && signal && time - this.lastClear < 0.25) {
+    if (this.inBreakdown && signal && time - this.lastKick < 0.25) {
       const long = this.lowSince >= 0 && time - this.lowSince > 6;
       this.inBreakdown = false;
-      this.backAt = this.lastClear;
+      this.backAt = this.lastKick;
       this.backLowSince = this.lowSince;
       this.backFlash = long && time - this.lastDrop > 20;
       this.lowSince = -1;
@@ -723,8 +712,6 @@ export class AudioEngine {
       }
     }
     this.lastKick = t;
-    if (pulse) this.lastPulse = t;
-    if (strength >= RETURN_Z) this.lastClear = t;
     this.kickTimes.push(t);
     this.kickPulse.push(pulse);
     this.kickEnv = 1;
