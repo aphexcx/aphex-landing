@@ -257,20 +257,20 @@ void main() {
   } else {
     col = sky(rd);
   }
-  col += uColA * (pow(c, 4000.0) * 9.0 + pow(c, 350.0) * 1.3) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * 0.15;
+  col += uColA * (pow(c, 4000.0) * 4.0 + pow(c, 350.0) * 0.6) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * 0.1;
   col = dest(rd, toL, rt, up, col);
   // An anamorphic streak through the core, flat on the screen
   vec2 sp = gl_FragCoord.xy / uRes * 2.0 - 1.0;
   vec2 asp = vec2(uRes.x / uRes.y, 1.0);
   vec2 dl = (sp - uLightScr.xy) * asp;
-  col += mix(uColB, uColA, 0.35) * exp(-abs(dl.y) * 110.0) * exp(-abs(dl.x) * 1.1) * uLightScr.z * (0.5 + 0.5 * uBeat) * 1.4;
+  col += mix(uColB, uColA, 0.35) * exp(-abs(dl.y) * 110.0) * exp(-abs(dl.x) * 1.1) * uLightScr.z * (0.5 + 0.5 * uBeat) * 1.0;
   // God rays: beams fanning out from the core. March from this pixel toward the core on the
   // screen to find how much of the core this beam sees past the gates and the far logo: they
   // cut dark wedges out of the fan.
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float seen = 0.0, wsum = 0.0;
-  for (int i = 0; i < 20; i++) {
-    vec2 q = mix(sp, uLightScr.xy, (float(i) + j) / 20.0);
+  for (int i = 0; i < 14; i++) {
+    vec2 q = mix(sp, uLightScr.xy, (float(i) + j) / 14.0);
     float w = exp(-length((q - uLightScr.xy) * asp) * 6.0);
     seen += coreVis(q, ro, toL, rt, up) * w;
     wsum += w;
@@ -281,7 +281,7 @@ void main() {
   float b1 = vn(ang * 4.5 + vec2(uTime * 0.05, 0.0));
   float b2 = vn(ang * 11.0 - vec2(uTime * 0.08, 5.0));
   float beams = pow(b1, 4.0) * 1.3 + pow(b2, 6.0) * 0.9;
-  col += mix(uColB, uColA, 0.4) * beams * seen * exp(-r * 1.7) * (0.3 + 0.35 * uBeat) * uGlow * uLightScr.z;
+  col += mix(uColB, uColA, 0.4) * beams * seen * exp(-r * 1.7) * smoothstep(0.02, 0.12, r) * (0.3 + 0.35 * uBeat) * uGlow * uLightScr.z;
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
 
@@ -370,7 +370,7 @@ void main() {
   }
   vec3 col = c * e * b + mix(c, vec3(1.0), 0.4) * core * b * 1.8 * step(style, 2.5);
   float dist = length(vW - cameraPosition);
-  col *= exp(-dist * 0.011) * (1.0 - smoothstep(170.0, 250.0, dist)) * (1.0 - uMirror * 0.5);
+  col *= exp(-dist * 0.011) * (1.0 - smoothstep(35.0, 75.0, dist)) * (1.0 - uMirror * 0.5);
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
 
@@ -397,9 +397,11 @@ uniform float uMirror, uCharge, uFlashG, uSeedG;
 varying vec3 vL;
 varying vec3 vN;
 varying vec3 vW;
-vec3 env(vec3 r) {
+vec3 env(vec3 r, float cap) {
   vec3 c = uColC * 0.02 + uColB * 0.04 * smoothstep(-0.4, 0.6, r.y);
-  c += uColA * (pow(max(-r.z, 0.0), 400.0) * 3.0 + pow(max(-r.z, 0.0), 40.0) * 0.12);
+  float fwd = max(-r.z, 0.0);
+  // The core mirrored: a soft highlight on the faces, only a thin streak on the slab's sides (seen at grazing angles)
+  c += uColA * (cap * (pow(fwd, 400.0) * 3.0 + pow(fwd, 40.0) * 0.12) + (1.0 - cap) * pow(fwd, 3000.0) * 2.0);
   c += mix(uColB, uColA, 0.3) * pow(max(r.z, 0.0), 2.0) * 0.03;
   return c;
 }
@@ -413,10 +415,13 @@ void main() {
   float cap = smoothstep(0.6, 0.9, abs(N.z));
   float side = 1.0 - cap;
   float ndv = clamp(-dot(V, N), 0.0, 1.0);
-  vec3 col = env(reflect(V, N)) * (0.35 + 0.65 * pow(1.0 - ndv, 4.0)) * (0.3 + 0.7 * cap);
+  vec3 col = env(reflect(V, N), cap) * (0.35 + 0.65 * pow(1.0 - ndv, 4.0)) * (0.3 + 0.7 * cap);
   // A specular sweep crosses the faces once a bar
   float sweep = exp(-abs(fract(vL.x * 0.08 + vL.y * 0.15 - uBar + 0.5) - 0.5) * 40.0);
   col += mix(uColB, uColA, 0.5) * sweep * cap * (0.2 + 0.7 * uBeat);
+  // From afar the faces glow in the palette so the gate reads as a solid logo; close up they go
+  // dark so the neon carries the slot
+  col += mix(uColC, uColB, 0.35 + 0.4 * clamp(vL.y + 0.5, 0.0, 1.0)) * cap * smoothstep(14.0, 60.0, dist) * (0.32 + 0.25 * uBeat);
   // Machined grooves along the bars
   col *= mix(1.0, 0.45, cap * smoothstep(0.36, 0.5, abs(fract(vL.y * 55.0) - 0.5)));
   // A neon inlay just inside each letter's edge
@@ -433,7 +438,7 @@ void main() {
   // The slab's sides: a seam of light half way through, and bands across the depth
   col += uColB * exp(-abs(vL.z) * 28.0) * side * (0.4 + 0.8 * uCharge + 3.0 * uFlashG);
   col += uColC * line(abs(fract(vL.z * 6.0 + 0.5) - 0.5), 0.04) * side * (0.25 + 1.5 * uFlashG);
-  col = mix(haze(V), col, exp(-dist * 0.005));
+  col = mix(col, haze(V), smoothstep(90.0, 230.0, dist) * 0.85);
   if (uMirror > 0.5) col *= 0.55;
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
@@ -524,7 +529,7 @@ type Uni = { [k: string]: THREE.IUniform };
 export class Flythrough extends Base {
   name = 'Flythrough';
   kind: Kind = 'peak';
-  bloom = 1.0;
+  bloom = 0.85;
   camera = persp(74);
 
   // Uniforms every material here shares (plus the page's U)
