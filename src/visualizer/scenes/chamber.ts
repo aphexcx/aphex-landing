@@ -253,8 +253,9 @@ void main() {
   float pz = pos.z - uScroll;
   if (hit) {
     float m = h.y;
-    // the logo's SDF comes from a 512x128 texture: sample its normal no finer than a texel, or its sides go stripy
-    vec3 n = calcNormal(pos, abs(m - 4.0) < 0.5 ? 0.014 : 0.0015 * max(1.0, t * 0.5));
+    // the logo's SDF comes from a 512x128 texture (a texel is 0.016 here): sample its normal across two texels,
+    // or its sides go stripy
+    vec3 n = calcNormal(pos, abs(m - 4.0) < 0.5 ? 0.03 : 0.0015 * max(1.0, t * 0.5));
     vec2 f = fold8(pos.xy);
     float u = f.x, v = f.y;
     float id = floor(pz / S_);
@@ -360,7 +361,7 @@ void main() {
       float sweepX = (q.x / uLogoS) * 0.8 + (q.y / uLogoS) * 1.5;
       float gx = (sweepX - uSweep) * 3.2;
       float glint = exp(-gx * gx) * front;
-      col = chrome + uLogoTint * 0.06 * front;
+      col = chrome * mix(0.3, 1.0, front) + uLogoTint * 0.06 * front;
       col += uEdgeCol * (1.0 - front) * (0.9 + 1.2 * uPulse);
       col += mix(vec3(1.0), uLogoTint, 0.4) * glint * (0.25 + 0.6 * uPulse);
       col += uPortalCol * fres * 0.5;
