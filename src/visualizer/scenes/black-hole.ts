@@ -520,7 +520,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 // Image, as the reference's: its tone curve (its warm/cool channel split is left to the live palette)
 const IMAGE = String.raw`
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-  vec3 color = texelFetch(iChannel0, ivec2(fragCoord), 0).rgb * (1.0 + 0.25 * aphexDrop);
+  vec3 color = texelFetch(iChannel0, ivec2(fragCoord), 0).rgb; // the drop's flash is the page's; the jets are ours
   color = pow(color, vec3(1.5));
   color = color / (1.0 + color);
   color = pow(color, vec3(1.0 / 1.5));
@@ -610,7 +610,8 @@ export class Hole {
     u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
     // Frame.t restarts with every visit, so this stays small; only a scene locked for hours wraps (one cut)
     if (u.uDiskTime.value > 20000) u.uDiskTime.value -= 20000;
-    u.uBright.value = 1 + 0.18 * this.heat + 0.3 * a.dropFlash;
+    // The reference's iBrightmut is 1; 0.9 keeps the white-hot side from clipping in the white palettes
+    u.uBright.value = 0.9 + 0.15 * this.heat;
     u.uThin.value = 0.75 + 0.12 * a.bass + 0.1 * this.calm;
     u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash);
     // Hotter when the room goes harder (temperature goes as the fourth root of DiskArgument)
@@ -627,7 +628,7 @@ export class Hole {
     const fb = a.beatPhase;
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * int;
     this.place(L, f.travel * ORBIT_PER_BEAT + this.orbit0, f.t, shove + 0.5 * a.dropFlash);
-    u.uTanH.value = Math.tan(THREE.MathUtils.degToRad(L.fov + 4 * this.calm + 0.8 * a.beat * int + 4 * a.dropFlash) / 2);
+    u.uTanH.value = Math.tan(THREE.MathUtils.degToRad(L.fov + 4 * this.calm + 0.8 * a.beat * int + 2 * a.dropFlash) / 2);
   }
 
   private place(L: Look, az: number, t: number, shove: number): void {
