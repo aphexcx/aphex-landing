@@ -249,7 +249,8 @@ void main() {
       // a rail: dark metal carrying pulses of light toward us, two to a bar
       vec2 rc = railCentre(pos.xy);
       float hr = hash21(rc * 0.37);
-      vec3 n = vec3(normalize(pos.xy - rc + 1e-5), 0.0);
+      vec2 rv = pos.xy - rc;
+      vec3 n = vec3(dot(rv, rv) > 1e-12 ? normalize(rv) : vec2(0.0, 1.0), 0.0);   // never normalize(0)
       float thin = RAIL_R / max(RAIL_R, gCone * t);
       float u = fract(pos.z / (PZ / 24.0) - uB64 * 0.5 + hr);
       float pulse = pow(u, 16.0) * 3.5 + pow(u, 3.0) * 0.2;
