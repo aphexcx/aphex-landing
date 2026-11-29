@@ -18,9 +18,9 @@ function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3
 /** Framings, one per phrase variant: zoom (< 1 = wider), pan x, pan y. */
 const SHOTS: Array<[number, number, number]> = [
   [1.0, 0, 0],          // the original's framing: the row fills the screen
-  [0.76, 0, -0.3],      // pulled back: the floor's reflection of the letters below
-  [0.9, 0.05, -0.08],
-  [0.7, -0.03, -0.34],  // wide
+  [0.84, 0, -0.22],     // pulled back: the floor's reflection of the letters below
+  [0.92, 0.05, -0.07],
+  [0.8, -0.03, -0.26],  // wide
 ];
 
 /**
@@ -30,7 +30,7 @@ const SHOTS: Array<[number, number, number]> = [
  * the framing. Fills uniforms; nothing is allocated per frame.
  */
 export class NixieDriver {
-  bloom = 0.1;
+  bloom = 0.15;
   readonly uniforms = {
     uNxLvl: { value: 0 },
     uNxRoll: { value: [-1, -1, -1, -1, -1] },
@@ -96,10 +96,13 @@ export class NixieDriver {
     if (a && a.onDrop) this.dropAt = t;
     const pp = ((beatIndex % 16) + 16) % 16 + beatPhase;
     const phrase = Math.floor((f.beats || 0) / 16);
+    const bar = Math.floor(pp / 4);
     for (let i = 0; i < 5; i++) {
       let r = -1;
       const s = 12 + i * 0.75;
       if (peak > 0.5 && pp >= s && pp < s + 0.6) r = phrase * 5 + i;
+      // and on the one of the phrase's first three bars, one tube (a different one each bar) rolls quickly
+      if (peak > 0.5 && bar < 3 && pp - bar * 4 < 0.3 && i === (phrase * 3 + bar) % 5) r = 500 + phrase * 5 + i;
       if (t - this.dropAt < 0.45 + i * 0.07) r = 1000 + i;
       u.uNxRoll.value[i] = r;
       // the moment a cathode lands back on its letter, the tube flashes
@@ -111,7 +114,6 @@ export class NixieDriver {
     const one = beatInBar === 0 ? Math.exp(-beatPhase * 3) * peak * (pp < 1 ? 1 : 0.35) : 0;
     u.uNxFlare.value = one + (a ? a.dropFlash : 0);
     // A band of light crosses the glass every other bar (once a phrase, slowly, in a breakdown)
-    const bar = Math.floor(pp / 4);
     u.uNxSweep.value = peak > 0.5 ? (bar % 2 === 0 ? Math.min(1.2, (pp % 4) / 2.5) : -1) : pp / 16;
 
     // The background layers travel with the music (and so slow down in a breakdown).

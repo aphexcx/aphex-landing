@@ -1,8 +1,9 @@
 // Nixie's beat driver: it never throws or writes a non-number, whatever the page hands it, and the logo
 // always reads: in a phrase's roll at most one tube scrambles at a time, and in a breakdown none does.
+// And its Image pass holds no maths that GLSL leaves undefined (a NaN on some GPUs, a black blot after the bloom).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NixieDriver } from '../src/visualizer/scenes/nixie';
+import { IMAGE, NixieDriver } from '../src/visualizer/scenes/nixie';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Frame } from '../src/visualizer/scene';
 
@@ -92,3 +93,44 @@ for (const [name, edit] of EDGES) {
     assert.ok(tb >= 0 && tb < 500, name + ': background time ' + tb);
   });
 }
+
+/** Each call of fn in src, as its list of top-level arguments. */
+function calls(src: string, fn: string): string[][] {
+  const out: string[][] = [];
+  const re = new RegExp('(^|[^A-Za-z0-9_])' + fn + '\\(', 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    let i = m.index + m[0].length, depth = 1, start = i;
+    const args: string[] = [];
+    for (; depth > 0 && i < src.length; i++) {
+      const c = src[i];
+      if (c === '(') depth++;
+      else if (c === ')') { depth--; if (depth === 0) args.push(src.slice(start, i).trim()); }
+      else if (c === ',' && depth === 1) { args.push(src.slice(start, i).trim()); start = i + 1; }
+    }
+    out.push(args);
+  }
+  return out;
+}
+
+// The class: a function whose result GLSL leaves undefined for some inputs gets a guarded argument
+const GUARDS: Array<[string, (args: string[]) => boolean, string]> = [
+  ['pow', function (a) { return /^max\(/.test(a[0]); }, 'its base is not max()-guarded (pow of a negative base)'],
+  ['sqrt', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
+  ['inversesqrt', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
+  ['log', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
+  ['log2', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
+  ['asin', function (a) { return /^clamp\(/.test(a[0]); }, 'its argument is not clamped to -1..1'],
+  ['acos', function (a) { return /^clamp\(/.test(a[0]); }, 'its argument is not clamped to -1..1'],
+  ['atan', function (a) { return a.length < 2 || /abs\(|max\(/.test(a[1]); }, 'atan(y, x) where both can be 0'],
+  ['normalize', function () { return false; }, 'normalize of what can be a zero vector'],
+];
+for (const [fn, ok, why] of GUARDS) {
+  test('the Image pass guards every ' + fn + '()', function () {
+    for (const args of calls(IMAGE, fn)) assert.ok(ok(args), fn + '(' + args.join(', ') + '): ' + why);
+  });
+}
+test('the scan finds the calls it checks', function () {
+  assert.ok(calls(IMAGE, 'pow').length >= 4 && calls(IMAGE, 'sqrt').length >= 4 && calls(IMAGE, 'atan').length >= 1);
+  assert.equal(calls('a=pow(x,2.0)+pow(max(y,0.0),3.0);', 'pow').length, 2);
+});
