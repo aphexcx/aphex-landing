@@ -5,13 +5,15 @@
 //   edges (a white-hot core in a coloured halo), frosted glass lit from the
 //   tubes, and a glint that sweeps the glass on every bar.
 // - Echoes are laid in world space along a curving path as the logo travels
-//   (Frame.travel), so the trail is a real trail in depth. Every pose is a
-//   pure function of the travel distance: nothing is stored, nothing pops.
+//   (Frame.travel), so the trail is a real trail in depth; light rails join
+//   them. Every pose is a pure function of the travel distance, computed on
+//   the GPU (POSE): nothing is stored, nothing pops.
 // - Colour travels along the wire (true arc length); a spark laps every
 //   letter once a bar and spirals down the trail; each kick sends a pulse of
-//   light down the echoes, and a ripple across the floor.
-// - The floor mirrors everything; the sky glows on the horizon behind the
-//   logo with slow shafts and clouds; dust drifts, lit by the neon.
+//   light down the echoes and the bollard rows, and a ripple across the floor.
+// - The wet floor mirrors everything; bollards line the path; the sky glows
+//   on the horizon behind the logo with slow shafts, clouds, an aurora and
+//   stars; dust drifts, lit by the neon.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, U } from '../scene';
