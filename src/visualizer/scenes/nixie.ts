@@ -71,7 +71,7 @@ export class NixieDriver {
   update(f: Frame): void {
     const a = f.audio;
     const t = f.t || 0;
-    if (t < this.lastT - 0.25) this.enter(); // Frame.t restarts when the director brings the scene back
+    if (t < this.lastT) this.enter(); // Frame.t restarts when the director brings the scene back
     this.lastT = t;
     const dt = Math.max(0, Math.min(0.1, f.dt || 0));
     const intensity = a ? a.intensity : 0.6;
@@ -104,12 +104,12 @@ export class NixieDriver {
       if (peak > 0.5 && pp >= s && pp < s + 0.6) r = phrase * 5 + i;
       // and on the one of the phrase's first three bars, one tube (a different one each bar) rolls quickly
       if (peak > 0.5 && bar < 3 && pp - bar * 4 < 0.3 && i === (phrase * 3 + bar) % 5) r = 500 + phrase * 5 + i;
-      if (t - this.dropAt < 0.45 + i * 0.07) r = 1000 + i;
+      if (t >= this.dropAt && t - this.dropAt < 0.45 + i * 0.07) r = 1000 + i;
       u.uNxRoll.value[i] = r;
       // the moment a cathode lands back on its letter, the tube flashes
       if (this.wasRolling[i] && r < 0) this.landed[i] = t;
       this.wasRolling[i] = r >= 0;
-      u.uNxHit.value[i] = Math.exp(-Math.max(0, t - this.landed[i]) * 9);
+      u.uNxHit.value[i] = t >= this.landed[i] ? Math.exp(-(t - this.landed[i]) * 9) : 0;
     }
     u.uNxDot.value = peak > 0.5 ? beatInBar : -1;
     const one = beatInBar === 0 ? Math.exp(-beatPhase * 3) * peak * (pp < 1 ? 1 : 0.35) : 0;

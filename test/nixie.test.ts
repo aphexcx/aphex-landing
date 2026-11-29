@@ -94,6 +94,25 @@ for (const [name, edit] of EDGES) {
   });
 }
 
+test('a short visit leaves nothing behind: back on screen, no tube is scrambling or flashing', function () {
+  const d = new NixieDriver();
+  const a = audio();
+  const f = frame(a);
+  a.intensity = 1;
+  a.beatIndex = 2; a.beatInBar = 2; a.beatPhase = 0.5; // mid-bar: no roll is due
+  // a visit of 0.2 s with a drop in it at 0.15 s
+  for (let s = 0; s <= 12; s++) {
+    f.t = s / 60; a.onDrop = s === 9; d.update(f);
+  }
+  // the director brings the scene back: Frame.t starts again at 0
+  a.onDrop = false;
+  for (let s = 0; s <= 6; s++) {
+    f.t = s / 60; d.update(f);
+    assert.ok(d.uniforms.uNxRoll.value.every(function (r) { return r < 0; }), 'a tube scrambles at ' + f.t.toFixed(3) + ' s');
+    assert.ok(d.uniforms.uNxHit.value.every(function (h) { return h === 0; }), 'a tube flashes at ' + f.t.toFixed(3) + ' s');
+  }
+});
+
 /** Each call of fn in src, as its list of top-level arguments. */
 function calls(src: string, fn: string): string[][] {
   const out: string[][] = [];
