@@ -8,21 +8,22 @@ install();
 
 const FPS = 60;
 const DT = 1 / FPS;
+let fps = FPS; // frames per second of run()
 const silence: Gen = function () { return [0, 0, 0]; };
 
 interface Seen { t: number; f: AudioFrame }
 
 /** Render frames up to `until` seconds (world clock), with the page's 3 s watchdog unless `noWatchdog`. */
 async function run(e: AudioEngine, until: number, each?: (s: Seen) => void, noWatchdog?: boolean): Promise<void> {
-  let n = Math.round(world.t * FPS);
-  const end = Math.round(until * FPS);
+  let n = Math.round(world.t * fps);
+  const end = Math.round(until * fps);
   while (n < end) {
     const prev = world.t;
     n++;
-    world.t = n / FPS;
+    world.t = n / fps;
     world.contexts.forEach(function (c) { c.advance(); });
     if (!world.hidden) {
-      const f = e.update(world.t, DT);
+      const f = e.update(world.t, 1 / fps);
       if (each) each({ t: world.t, f: Object.assign({}, f) });
     }
     if (!noWatchdog && Math.floor(world.t / 3) > Math.floor(prev / 3)) {
@@ -62,11 +63,6 @@ const STALLS: StallRow[] = [
     name: 'the processor callbacks stop while the track stays live',
     fault: function () { world.contexts.forEach(function (c) { c.procs.forEach(function (p) { p.dead = true; }); }); },
     recoverBy: 10,
-  },
-  {
-    name: 'the context stops delivering anything while it says running and the track stays live',
-    fault: function () { world.contexts.forEach(function (c) { c.dead = true; }); },
-    recoverBy: 12,
   },
   {
     name: 'the context is suspended under the page',
@@ -180,83 +176,159 @@ test('demo mode: an existing source is heard without the watchdog', async functi
   assert.equal(world.gumCalls.length, 0);
 });
 
-// ---- Recovery never stalls and never needs what it cannot get ----
-// One look of the watchdog every 3 s. Steps, as the fakes log them: resume (a held context the page
-// had), ask (a new stream), graph (a new graph on a context the page had), graph* (on a new context).
+// ---- Recovery never stalls and never needs what it cannot get: ONE context for the life of the page ----
+// Rows are timelines of events at world times (s); the page asks for the mic at load ('load'), the
+// watchdog looks every 3 s. Steps, as the fakes log them from `from` on: resume (a held context is
+// resumed), ask (a new stream), graph (a new graph on a context made before `from`), graph* (on a
+// context made after it).
+
+type Ev = 'mark' | 'load' | 'click' | 'allow' | 'hang' | 'ok' | 'refuse' | 'stall' | 'dead' | 'suspend' | 'close' | 'end' | 'silent';
+
+function act(e: AudioEngine, ev: Ev): void {
+  switch (ev) {
+    case 'mark': mark(); break;
+    case 'load': e.start(); break;
+    case 'click': world.gesture = true; e.poke(); world.gesture = false; break;
+    case 'allow': { const a = world.asking; world.asking = []; a.forEach(function (f) { f(); }); break; }
+    case 'hang': world.gum = 'hang'; break;
+    case 'ok': world.gum = 'ok'; break;
+    case 'refuse': world.gum = 'deny'; break;
+    case 'stall': world.contexts.forEach(function (c) { c.procs.forEach(function (p) { p.dead = true; }); }); break;
+    case 'dead': world.contexts.forEach(function (c) { c.dead = true; }); break;
+    case 'suspend': world.contexts.forEach(function (c) { c.suspend(); }); break;
+    case 'close': world.contexts.forEach(function (c) { c.browserClose(); }); break;
+    case 'end': world.streams.forEach(function (s) { if (!s.stopped) s.tracks.forEach(function (t) { t.end(); }); }); break;
+    case 'silent': world.streams.forEach(function (s) { s.dead = true; }); break;
+  }
+}
 
 interface LadderRow {
   name: string;
-  gated?: boolean;       // from the fault on, a context runs only if made or resumed in a gesture
-  fault: () => void;     // at 20 s, while a groove plays and the page hears it
-  click?: boolean;       // a click 2 s after the fault
-  steps: string;         // the steps taken, in order, until the page hears again (or the first ones, if it never does)
-  hearsBy: number | null; // seconds after the fault; null: not without a click (watched for 60 s)
+  gated?: boolean;                  // a context runs only if made or resumed in a gesture
+  events: Array<[number, Ev]>;      // in time order
+  from: number;                     // the step log starts here (the first fault)
+  steps?: string;                   // the steps taken from `from` until it hears again (or the first ones)
+  hearsBy: number | null;           // world time by which it hears, and goes on hearing; null: it cannot (watched 40 s)
+  contexts: number;                 // contexts ever made
+  status?: Array<[number, string]>; // the mic state published at these times
 }
 
-function procsDie(): void { world.contexts.forEach(function (c) { c.procs.forEach(function (p) { p.dead = true; }); }); }
-function ctxDies(): void { world.contexts.forEach(function (c) { c.dead = true; }); }
-function ctxSuspended(): void { world.contexts.forEach(function (c) { c.suspend(); }); }
-function ctxClosed(): void { world.contexts.forEach(function (c) { c.close(); }); }
+const PRE: Array<[number, Ev]> = [[0, 'load'], [1, 'click']]; // the page asks at load, the operator clicks
 
 const LADDER: LadderRow[] = [
-  { name: 'running, its graph stalled', fault: procsDie, steps: 'graph', hearsBy: 5 },
-  { name: 'running, its graph stalled', fault: procsDie, click: true, steps: 'graph*', hearsBy: 2.1 },
-  { name: 'running but delivering nothing', fault: ctxDies, steps: 'graph ask graph*', hearsBy: 8 },
-  { name: 'running but delivering nothing', fault: ctxDies, click: true, steps: 'graph*', hearsBy: 2.1 },
-  { name: 'suspended, resumable', fault: ctxSuspended, steps: 'resume', hearsBy: 5 },
-  { name: 'suspended, resumable', fault: ctxSuspended, click: true, steps: 'resume', hearsBy: 2.1 },
-  { name: 'suspended, held until a gesture', gated: true, fault: ctxSuspended, steps: 'resume ask graph* resume ask graph*', hearsBy: null },
-  { name: 'suspended, held until a gesture', gated: true, fault: ctxSuspended, click: true, steps: 'resume', hearsBy: 2.1 },
-  { name: 'closed', fault: ctxClosed, steps: 'ask graph*', hearsBy: 5 },
-  { name: 'closed', fault: ctxClosed, click: true, steps: 'graph*', hearsBy: 2.1 },
-  { name: 'closed, new contexts held until a gesture', gated: true, fault: ctxClosed, steps: 'ask graph* ask graph*', hearsBy: null },
-  { name: 'closed, new contexts held until a gesture', gated: true, fault: ctxClosed, click: true, steps: 'graph*', hearsBy: 2.1 },
-  { name: 'none: the track ended', fault: function () { world.streams[0].tracks[0].end(); }, steps: 'ask graph', hearsBy: 2 },
-  // The device goes quiet under a live track: after 30 s of digital silence the page asks again,
-  // and the new stream goes on the context that runs, so no gesture is needed
-  {
-    name: 'running and silent (the device went quiet), contexts held until a gesture',
-    gated: true, fault: function () { world.streams[0].dead = true; }, steps: 'ask graph', hearsBy: 46,
-  },
+  // The order of events at the start, in a browser that runs new contexts and in one that holds them
+  { name: 'start: request pending, a click, then Allow', events: [[0, 'hang'], [0, 'load'], [2, 'click'], [4, 'allow']], from: 0, hearsBy: 4.2, contexts: 1, status: [[3, 'pending']] },
+  { name: 'start: request pending, a click, then Allow', gated: true, events: [[0, 'hang'], [0, 'load'], [2, 'click'], [4, 'allow']], from: 0, hearsBy: 4.2, contexts: 1, status: [[3, 'pending']] },
+  { name: 'start: Allow, then a click', events: [[0, 'hang'], [0, 'load'], [2, 'allow'], [4, 'click']], from: 0, hearsBy: 2.2, contexts: 1 },
+  { name: 'start: Allow, then a click', gated: true, events: [[0, 'hang'], [0, 'load'], [2, 'allow'], [4, 'click']], from: 0, hearsBy: 4.2, contexts: 1, status: [[3, 'off']] },
+  { name: 'start: a click before the page asks, then Allow', events: [[0, 'hang'], [0, 'click'], [0.05, 'load'], [2, 'allow']], from: 0, hearsBy: 2.2, contexts: 1 },
+  { name: 'start: a click before the page asks, then Allow', gated: true, events: [[0, 'hang'], [0, 'click'], [0.05, 'load'], [2, 'allow']], from: 0, hearsBy: 2.2, contexts: 1 },
+  { name: 'start: refused, then a click and Allow', events: [[0, 'refuse'], [0, 'load'], [2, 'hang'], [2, 'click'], [4, 'allow']], from: 0, hearsBy: 4.2, contexts: 1, status: [[1, 'denied'], [3, 'pending']] },
+  { name: 'start: refused, then a click and Allow', gated: true, events: [[0, 'refuse'], [0, 'load'], [2, 'hang'], [2, 'click'], [4, 'allow']], from: 0, hearsBy: 4.2, contexts: 1, status: [[1, 'denied'], [3, 'pending']] },
+  // A closure at each point (the browser's doing: the engine never closes its context)
+  { name: 'closed before the first hop, then a click', gated: true, events: [[0, 'hang'], [0, 'load'], [2, 'allow'], [3, 'close'], [5, 'click']], from: 3, steps: 'graph*', hearsBy: 5.2, contexts: 2, status: [[4, 'off']] },
+  { name: 'closed mid-stream, the track live: the live stream goes on a new context, nothing asked', events: PRE.concat([[10, 'close']]), from: 10, steps: 'graph*', hearsBy: 12.2, contexts: 2 },
+  { name: 'closed mid-stream, the track live, no click', gated: true, events: PRE.concat([[10, 'close']]), from: 10, steps: 'graph* resume resume resume', hearsBy: null, contexts: 2, status: [[20, 'off']] },
+  { name: 'closed mid-stream, the track live, then a click', gated: true, events: PRE.concat([[10, 'close'], [20, 'click']]), from: 10, hearsBy: 20.2, contexts: 2 },
+  { name: 'closed within a second before a click', gated: true, events: PRE.concat([[10, 'close'], [10.5, 'click']]), from: 10, steps: 'graph*', hearsBy: 10.7, contexts: 2 },
+  { name: 'closed with the track ended: a new stream on a new context', events: PRE.concat([[10, 'end'], [10, 'close']]), from: 10, steps: 'ask graph*', hearsBy: 12.2, contexts: 2 },
+  { name: 'closed after a refusal: the live stream is used, nothing asked', events: PRE.concat([[10, 'refuse'], [10, 'close']]), from: 10, steps: 'graph*', hearsBy: 12.2, contexts: 2 },
+  { name: 'closed while a request is pending, then a click and Allow at once', gated: true, events: PRE.concat([[20, 'silent'], [55, 'hang'], [64, 'close'], [66, 'click'], [66, 'allow']]), from: 64, hearsBy: 66.2, contexts: 2 },
+  // Stalls on the one context
+  { name: 'running, its graph stalled', events: PRE.concat([[20, 'stall']]), from: 20, steps: 'graph', hearsBy: 24.2, contexts: 1 },
+  { name: 'suspended, resumable', events: PRE.concat([[20, 'suspend']]), from: 20, steps: 'resume', hearsBy: 24.2, contexts: 1 },
+  { name: 'suspended, resumable, then a click', events: PRE.concat([[20, 'suspend'], [22, 'click']]), from: 20, steps: 'resume', hearsBy: 22.2, contexts: 1 },
+  { name: 'suspended, held, no click: it only resumes, nothing asked', gated: true, events: PRE.concat([[20, 'suspend']]), from: 20, steps: 'resume resume resume', hearsBy: null, contexts: 1, status: [[30, 'off']] },
+  { name: 'suspended, held, then a click', gated: true, events: PRE.concat([[20, 'suspend'], [30, 'click']]), from: 20, hearsBy: 30.2, contexts: 1 },
+  { name: 'running but delivering nothing, a click too: not replaced (Known)', events: PRE.concat([[20, 'dead'], [30, 'click']]), from: 20, steps: 'graph ask graph', hearsBy: null, contexts: 1 },
+  { name: 'the track ended', events: PRE.concat([[20, 'end']]), from: 20, steps: 'ask graph', hearsBy: 21.2, contexts: 1 },
+  { name: 'the device went quiet: the new stream goes on the one context', gated: true, events: PRE.concat([[20, 'silent']]), from: 20, steps: 'ask graph', hearsBy: 63.2, contexts: 1 },
+  { name: 'a replacement refused, then the track ends: denied until a click and Allow', events: PRE.concat([[20, 'silent'], [40, 'refuse'], [70, 'end'], [80, 'ok'], [80, 'click']]), from: 20, hearsBy: 80.2, contexts: 1, status: [[71, 'denied'], [79, 'denied']] },
 ];
 
 function heldOpen(e: AudioEngine): string {
   const x = e as unknown as { input: { stream: unknown; ctx: unknown } | null; spare: { stream: unknown; ctx: unknown } | null };
   const ok = [x.input, x.spare].filter(function (i) { return i !== null; }) as Array<{ stream: unknown; ctx: unknown }>;
   const streams = world.streams.filter(function (s) { return !s.stopped && !ok.some(function (i) { return i.stream === s; }); }).length;
-  const ctxs = world.contexts.filter(function (c) { return c.state !== 'closed' && !ok.some(function (i) { return i.ctx === c; }); }).length;
-  return (x.input ? '' : 'no input; ') + (streams ? streams + ' stray stream(s); ' : '') + (ctxs ? ctxs + ' stray context(s)' : '');
+  return (x.input ? '' : 'no input; ') + (streams ? streams + ' stray stream(s)' : '');
+}
+
+/** Play a row's events; every frame's published state is checked against when samples last arrived. */
+async function play(e: AudioEngine, events: Array<[number, Ev]>, until: number, each: (s: Seen) => void): Promise<string> {
+  let lie = '';
+  const watch = function (s: Seen): void {
+    if (!lie && s.f.micState === 'live' && s.t - world.lastFire > 1.05) lie = 'says live at ' + s.t.toFixed(2) + ' s with no samples since ' + world.lastFire.toFixed(2) + ' s';
+    each(s);
+  };
+  for (const [at, ev] of events) { await run(e, at, watch); act(e, ev); await flush(); }
+  await run(e, until, watch);
+  return lie;
 }
 
 for (const row of LADDER) {
-  test('recovery ladder: ' + row.name + (row.click ? ', with a click' : ''), async function (t) {
-    const e = await startMic();
-    await run(e, 20);
-    assert.ok(hearing(e.frame), 'hears the groove before the fault');
+  test('one context: ' + row.name + (row.gated ? ' (contexts held until a gesture)' : ''), async function (t) {
+    reset();
+    world.gen = groove(0.5);
     if (row.gated) world.autoplay = false;
-    row.fault();
-    mark();
-    const T = world.t;
-    let stale = false, back = -1;
-    const watch = function (s: Seen): void {
-      if (!hearing(s.f)) stale = true;
-      else if (stale && back < 0) back = s.t;
-    };
-    if (row.click) {
-      await run(e, T + 2, watch);
-      world.gesture = true; e.poke(); world.gesture = false;
-    }
-    const until = T + (row.hearsBy === null ? 60 : row.hearsBy + 10);
-    await run(e, until, watch);
-    const steps = world.log.filter(function (l) { return back < 0 || l.t <= back; }).map(function (l) { return l.what; });
-    const got = steps.slice(0, row.steps.split(' ').length).join(' ');
-    t.diagnostic('steps ' + steps.slice(0, 8).join(' ') + ' | hears again ' + (back < 0 ? 'never' : '+' + (back - T).toFixed(2) + ' s') + ' | asks ' + world.gumCalls.length);
-    assert.equal(got, row.steps, 'steps taken');
-    if (row.hearsBy === null) assert.equal(back, -1, 'cannot hear without a gesture');
-    else assert.ok(back >= 0 && back - T <= row.hearsBy, 'hears again within ' + row.hearsBy + ' s (' + (back < 0 ? 'never' : (back - T).toFixed(2) + ' s') + ')');
+    const e = new AudioEngine();
+    const last = row.events[row.events.length - 1][0];
+    const until = row.hearsBy === null ? Math.max(last, row.from) + 40 : row.hearsBy + 5;
+    let heardAt = -1, deaf = false, afterHears = '';
+    const status: string[] = [];
+    // The step log starts at `from`, before the events of that moment
+    const i0 = row.events.findIndex(function (x) { return x[0] >= row.from; });
+    const events = row.events.slice();
+    events.splice(i0 < 0 ? events.length : i0, 0, [row.from, 'mark']);
+    const lie = await play(e, events, until, function (s) {
+      if (s.t > row.from && !hearing(s.f)) deaf = true;
+      if (s.t > row.from && heardAt < 0 && hearing(s.f) && (deaf || row.from === 0)) heardAt = s.t;
+      if (row.hearsBy !== null && s.t >= row.hearsBy && !hearing(s.f) && !afterHears) afterHears = 'not hearing at ' + s.t.toFixed(2) + ' s';
+      if (row.hearsBy === null && s.t > Math.max(last, row.from) + 2 && hearing(s.f) && !afterHears) afterHears = 'hears at ' + s.t.toFixed(2) + ' s';
+      (row.status || []).forEach(function (st, i) { if (status[i] === undefined && s.t >= st[0]) status[i] = s.f.micState; });
+    });
+    const steps = world.log.filter(function (l) { return l.t >= row.from && (heardAt < 0 || l.t <= heardAt); }).map(function (l) { return l.what; });
+    t.diagnostic('steps ' + (steps.slice(0, 8).join(' ') || '-') + ' | hears ' + (heardAt < 0 ? 'never' : 'at ' + heardAt.toFixed(2) + ' s') +
+      ' | contexts made ' + world.contexts.length + ', closed by the page ' + world.closedByPage + ' | asks ' + world.gumCalls.length + ' | status ' + status.join(','));
+    assert.equal(lie, '', 'the published state is true');
+    assert.equal(world.closedByPage, 0, 'the page never closes a context');
+    assert.equal(world.contexts.length, row.contexts, 'contexts ever made');
+    if (row.steps) assert.equal(steps.slice(0, row.steps.split(' ').length).join(' '), row.steps, 'steps taken');
+    assert.equal(afterHears, '', row.hearsBy === null ? 'cannot hear without a gesture' : 'hears by ' + row.hearsBy + ' s and goes on');
+    (row.status || []).forEach(function (st, i) { assert.equal(status[i], st[1], 'status at ' + st[0] + ' s'); });
     assert.equal(heldOpen(e), '', 'nothing left open but the input and a replacement on its way');
   });
 }
+
+test('one context, property: 200 random orders of events never leave the page deaf after a click with permission granted', async function (t) {
+  const POOL: Ev[] = ['click', 'allow', 'hang', 'refuse', 'ok', 'stall', 'close', 'end', 'silent', 'suspend'];
+  let seed = 20261129;
+  const rnd = function (): number { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const fails: string[] = [];
+  fps = 20;
+  try {
+    for (let k = 0; k < 200; k++) {
+      reset();
+      world.gen = groove(0.5);
+      const gated = rnd() < 0.5;
+      if (gated) world.autoplay = false;
+      const evs: Array<[number, Ev]> = PRE.slice();
+      const times: number[] = [];
+      for (let i = 0; i < 6; i++) times.push(3 + rnd() * 32);
+      times.sort(function (a, b) { return a - b; });
+      times.forEach(function (x) { evs.push([Math.round(x * 20) / 20, POOL[Math.floor(rnd() * POOL.length)]]); });
+      // The end: permission granted, any prompt answered, and a click
+      evs.push([40, 'ok'], [40, 'allow'], [40, 'click']);
+      const e = new AudioEngine();
+      let deafAt = '';
+      const lie = await play(e, evs, 45, function (s) { if (s.t >= 45 - 1e-9 && s.f.micState !== 'live') deafAt = s.f.micState; });
+      if (lie || deafAt || world.closedByPage) {
+        fails.push((gated ? 'held: ' : 'runs: ') + evs.slice(2, 8).map(function (x) { return x[1] + '@' + x[0]; }).join(' ') + ' -> ' + (lie || deafAt + ' 5 s after the click') + (world.closedByPage ? ', closed ' + world.closedByPage : ''));
+      }
+    }
+  } finally { fps = FPS; }
+  t.diagnostic(fails.length + ' of 200 orders fail' + (fails.length ? ': ' + fails.slice(0, 3).join(' | ') : ''));
+  assert.deepEqual(fails, []);
+});
 
 // ---- A hidden tab: what the page says comes from when samples arrived, not when someone looked ----
 
@@ -265,7 +337,7 @@ test('hidden tab: the input dies while hidden and the watchdog looks just before
   await run(e, 15);
   world.hidden = true;
   await run(e, 15.5);
-  ctxDies();             // the last samples arrived at 15.5 s
+  act(e, 'dead');        // the last samples arrived at 15.5 s
   await run(e, 18.1 - DT); // the watchdog looks at 18 s
   world.hidden = false;
   let first: AudioFrame | null = null;

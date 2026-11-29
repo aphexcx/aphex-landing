@@ -17,10 +17,12 @@ export const world = {
   sources: 0,         // oscillators and buffer sources started (demo)
   asking: [] as Array<() => void>, // prompts left unanswered ('hang'): call one to answer Allow
   hidden: false,      // the tab is hidden: no frame runs (timers and audio callbacks still do)
-  // What the page did since `mark`: 'resume' (a held context the page already had), 'ask' (getUserMedia),
-  // 'graph' (a new analysis graph on a context the page already had), 'graph*' (one on a new context)
+  // What the page did since `mark`: 'resume' (of a suspended context), 'ask' (getUserMedia),
+  // 'graph' (a new analysis graph on a context made before `mark`), 'graph*' (one on a context made after)
   mark: 0,
   log: [] as Array<{ t: number; what: string }>,
+  closedByPage: 0,    // contexts the page code closed (the engine never should)
+  lastFire: -1e9,     // when an audio callback last fired into a page handler
 };
 
 export function reset(): void {
@@ -38,6 +40,8 @@ export function reset(): void {
   world.hidden = false;
   world.mark = 0;
   world.log = [];
+  world.closedByPage = 0;
+  world.lastFire = -1e9;
 }
 
 /** Start a fresh step log from now. */
@@ -95,12 +99,14 @@ export class FakeContext {
     world.contexts.push(this);
   }
   resume(): Promise<void> {
-    if (this.state === 'suspended' && this.bornAt < world.mark) world.log.push({ t: world.t, what: 'resume' });
+    if (this.state === 'suspended') world.log.push({ t: world.t, what: 'resume' });
     if (this.state === 'suspended' && (world.autoplay || world.gesture)) this.state = 'running';
     return Promise.resolve();
   }
   suspend(): Promise<void> { if (this.state === 'running') this.state = 'suspended'; return Promise.resolve(); }
-  close(): Promise<void> { this.state = 'closed'; return Promise.resolve(); }
+  close(): Promise<void> { if (this.state !== 'closed') world.closedByPage++; this.state = 'closed'; return Promise.resolve(); }
+  /** The browser closes the context (or a fault does): not the page. */
+  browserClose(): void { this.state = 'closed'; }
   createBiquadFilter(): unknown { return Object.assign(new FakeNode(), { type: '', frequency: new FakeParam(), Q: new FakeParam() }); }
   createChannelMerger(): unknown { return new FakeNode(); }
   createGain(): unknown { return Object.assign(new FakeNode(), { gain: new FakeParam() }); }
@@ -141,7 +147,7 @@ export class FakeContext {
       const ev = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.bufs[c]; } } };
       const quiet = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.zeros[c]; } } };
       this.procs.slice().forEach(function (p) {
-        if (!p.dead && p.onaudioprocess) p.onaudioprocess(p.stream && p.stream.dead ? quiet : ev);
+        if (!p.dead && p.onaudioprocess) { world.lastFire = world.t; p.onaudioprocess(p.stream && p.stream.dead ? quiet : ev); }
       });
     }
   }

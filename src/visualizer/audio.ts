@@ -49,7 +49,7 @@ const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the la
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
 
-/** One analysis graph: what the engine hears, or a replacement waiting to take over. */
+/** One analysis graph on the page's context: what the engine hears, or a replacement waiting to take over. */
 interface Input {
   ctx: AudioContext;
   stream: MediaStream | null; // null for a source the page made itself (demo)
@@ -70,7 +70,9 @@ function ema(dt: number, tau: number): number {
 }
 
 export class AudioEngine {
-  private ctx: AudioContext | null = null; // the context inputs are built on (made in a gesture when possible)
+  // THE page's one context: made once (in the first gesture, or when the first stream arrives),
+  // never closed or replaced by the engine; made again only if the browser closed it
+  private ctx: AudioContext | null = null;
   private input: Input | null = null;      // what the analysis hears
   private spare: Input | null = null;      // a replacement: takes over with its first hop, until then the input stays
   private spareAt = 0;
@@ -191,17 +193,16 @@ export class AudioEngine {
 
   private clock(): number { return performance.now() / 1000 - this.epoch; }
 
-  private hearing(): boolean { return this.input !== null && this.clock() - this.lastHopAt < HEAR_SEC; }
+  /** The page's one context: made when first needed, and again only if the browser closed it. */
+  private context(): AudioContext | null {
+    if (!this.ctx || this.ctx.state === 'closed') this.ctx = newContext();
+    return this.ctx;
+  }
 
   private attach(stream: MediaStream): void {
-    // The new stream goes on a context that runs and delivers (no gesture needed), else on the one
-    // the page has when it has no input; a context of its own only when neither will do
-    const ctx0 = this.ctx && this.ctx.state !== 'closed' ? this.ctx : null;
-    const reuse = ctx0 && (this.input ? ctx0.state === 'running' && this.hearing() : true) ? ctx0 : null;
-    const ctx = reuse || newContext();
+    const ctx = this.context();
     if (!ctx || !this.build(ctx, stream)) {
       stream.getTracks().forEach(function (t) { t.stop(); });
-      if (ctx && ctx !== reuse) ctx.close().catch(noop);
       if (!this.input) this.state = 'error';
       return;
     }
@@ -215,20 +216,23 @@ export class AudioEngine {
           self.input = null;
           self.release(old);
           if (self.spare) self.use(self.spare); // a replacement on its way takes over now
-          else self.state = 'error';
+          else self.state = self.refused ? 'denied' : 'error'; // refused: only a click and Allow bring it back
         }
       });
     });
     if (ctx.state === 'suspended') ctx.resume().catch(noop);
   }
 
-  /** An input on ctx from stream: the input at once if there is none, else a spare. Leaves nothing behind if it throws. */
-  private build(ctx: AudioContext, stream: MediaStream): boolean {
+  /**
+   * An input on ctx from stream: the input at once if there is none (or `now`), else a spare that
+   * takes over with its first hop. Leaves nothing behind if it throws.
+   */
+  private build(ctx: AudioContext, stream: MediaStream, now?: boolean): boolean {
     let src: AudioNode | null = null;
     try {
       src = ctx.createMediaStreamSource(stream);
       const inp = this.connect(ctx, src, stream);
-      if (!this.input) this.use(inp);
+      if (now || !this.input) this.use(inp);
       else {
         if (this.spare) { const old = this.spare; this.spare = null; this.release(old); }
         this.spare = inp;
@@ -291,12 +295,9 @@ export class AudioEngine {
   /** Make inp the input the analysis hears, taking the old one down. */
   private use(inp: Input): void {
     const old = this.input;
-    const before = this.ctx;
     this.input = inp;
     if (this.spare === inp) this.spare = null;
-    this.ctx = inp.ctx;
     if (old) this.release(old);
-    if (before) this.closeUnused(before); // e.g. the context of an input whose track ended while this one was a spare
     this.hop = HOP / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
@@ -306,7 +307,7 @@ export class AudioEngine {
     this.state = 'live';
   }
 
-  /** Take an input down, keeping the stream or context the input or spare still uses. */
+  /** Take an input's graph down, and its stream unless the input or spare still uses it. Never the context. */
   private release(inp: Input): void {
     inp.proc.onaudioprocess = null;
     inp.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* already gone */ } });
@@ -314,35 +315,33 @@ export class AudioEngine {
     if (inp.stream && !keep.some(function (k) { return k.stream === inp.stream; })) {
       inp.stream.getTracks().forEach(function (t) { t.stop(); });
     }
-    this.closeUnused(inp.ctx);
-  }
-
-  /** Close a context nothing uses: not the input, not the spare, not the one inputs are built on. */
-  private closeUnused(ctx: AudioContext): void {
-    if (ctx === this.ctx || (this.input && this.input.ctx === ctx) || (this.spare && this.spare.ctx === ctx)) return;
-    if (ctx.state !== 'closed') ctx.close().catch(noop);
   }
 
   /**
-   * Call on any user gesture. It ends in a context that runs with the current
-   * stream on it, whatever it finds (a browser may hold a context made or
-   * resumed outside a gesture): a held one is resumed inside the gesture; a
-   * closed one, or one that delivers nothing, gives way to a context made in
-   * the gesture with the current stream on it; with no input it makes or
-   * resumes a context and asks for the mic, also after a refusal.
+   * The context the input is on was closed (the engine never closes one: the browser did, or a
+   * fault): make the page's context again and put the stream that is still live on it; ask for a
+   * new stream only if there is none.
+   */
+  private reopen(): void {
+    const ctx = this.context();
+    const inp = this.input;
+    const live = inp && inp.stream && inp.stream.getAudioTracks().some(function (t) { return t.readyState === 'live'; });
+    if (ctx && inp && inp.stream && live && this.build(ctx, inp.stream, true)) {
+      if (ctx.state === 'suspended') ctx.resume().catch(noop);
+    } else if (!this.refused) this.start();
+  }
+
+  /**
+   * Call on any user gesture: it ends in the page's context running with the current stream on it.
+   * A closed context is seen by its state (before any question of how recent the last hop was) and
+   * made again inside the gesture with the live stream on it; the context is made or resumed inside
+   * the gesture; with no input it asks for the mic, also after a refusal.
    */
   poke(): void {
     this.refused = false;
-    const inp = this.input;
-    if (!inp) {
-      if (!this.ctx || this.ctx.state === 'closed') this.ctx = newContext();
-    } else if (inp.stream && !this.hearing() && inp.ctx.state !== 'suspended') {
-      const ctx = newContext();
-      if (ctx && !this.build(ctx, inp.stream)) ctx.close().catch(noop);
-      if (ctx && ctx.state === 'suspended') ctx.resume().catch(noop);
-    }
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(noop);
-    if (this.spare && this.spare.ctx.state === 'suspended') this.spare.ctx.resume().catch(noop);
+    if (this.input && this.input.ctx.state === 'closed') this.reopen();
+    const ctx = this.context();
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(noop);
     if (!this.input) this.start();
   }
 
@@ -357,6 +356,8 @@ export class AudioEngine {
       return;
     }
     if (!inp.stream) return; // a source the page made itself (demo)
+    // A closed context is seen by its state, before any question of how recent the last hop was
+    if (inp.ctx.state === 'closed') { this.reopen(); return; }
     if (time - this.lastHopAt < STALL_SEC) {
       this.recoverStep = 0;
       // A live track delivering pure digital silence for a long time usually
@@ -366,23 +367,18 @@ export class AudioEngine {
       }
       return;
     }
-    // Nothing arrives although an input is attached: recover in steps. Each look (every 3 s) runs the
-    // next step that can work in the state it finds, passing over those that cannot; after the last,
-    // the ladder starts again from the top. One step per look: it never spins and never gives up.
+    // Nothing arrives although an input is attached: recover in steps on the page's one context,
+    // one step per look (every 3 s), so it never spins and never gives up.
     if (this.spare) return; // the last step's replacement is still on its way
-    for (let k = 0; k < 3; k++) {
-      const step = this.recoverStep++ % 3;
-      const st = inp.ctx.state;
-      if (step === 0 && st !== 'running' && st !== 'closed') {
-        inp.ctx.resume().catch(noop); // 1. resume a context that can be resumed
-        return;
-      }
-      if (step === 1 && st === 'running' && this.build(inp.ctx, inp.stream)) return; // 2. a new graph on the same context and stream
-      if (step === 2 && !this.refused && !this.requesting) {
-        this.start(); // 3. a new stream, on a new context (this one delivers nothing)
-        return;
-      }
+    if (inp.ctx.state !== 'running') {
+      // 1. Resume it. Until it runs (a browser may hold it until a click), a graph or a stream on it could not either
+      inp.ctx.resume().catch(noop);
+      return;
     }
+    // 2. A new graph with the stream that is there; 3. a new stream on it. A refused request for a
+    // new stream never stops the ladder from using the stream it has.
+    if (this.recoverStep++ % 2 === 0 && this.build(inp.ctx, inp.stream)) return;
+    if (!this.refused && !this.requesting) this.start();
   }
 
   update(time: number, dt: number): AudioFrame {
