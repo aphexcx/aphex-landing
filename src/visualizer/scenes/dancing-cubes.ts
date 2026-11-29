@@ -336,7 +336,6 @@ const LOOKS: Look[] = [
 ];
 
 export class DancingCubes extends ShaderScene {
-  private pos = new THREE.Vector3();
   private F = new THREE.Vector3(0, 0, 1);
   private U = new THREE.Vector3(0, 1, 0);
   private R = new THREE.Vector3(1, 0, 0);
