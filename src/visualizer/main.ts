@@ -589,8 +589,9 @@ function setUp(restored: () => void): Stage {
     },
     faults: function (): number { return faults; },
     lines: function (): string {
-      return 'q ' + quality().toFixed(2) + ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
-        (gov.cap ? ' (held to ' + (1000 / gov.cap).toFixed(0) + ')' : '') +
+      return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
+        ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
+        (gov.cap ? ' (held to ' + (1000 / gov.cap).toFixed(0) + ')' : '')) +
         '\ntargets ' + targetsNote + (lost ? ' · GPU CONTEXT LOST' : '') + (restores ? ' · restored ' + restores + 'x' : '') +
         (director.alive ? '' : ' · NO SCENE LEFT');
     },
