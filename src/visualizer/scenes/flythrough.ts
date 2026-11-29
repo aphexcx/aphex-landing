@@ -724,6 +724,7 @@ export class Flythrough extends Base {
 
   update(f: Frame): void {
     const a = f.audio;
+    if (!a) return; // no audio frame yet: keep the last picture rather than throw
     const dt = clamp(f.dt || 0, 0, 0.25);
     const bpm = isFinite(a.bpm) && a.bpm > 0 ? a.bpm : 0;
     const inten = clamp(isFinite(a.intensity) ? a.intensity : 0.5, 0, 1.2);
