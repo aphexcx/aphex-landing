@@ -449,7 +449,7 @@ interface View { d: number; e: number; fov: number; roll: number; az: number; ox
 const VIEWS: View[] = [
   { d: 34, e: 0.42, fov: 50, roll: 0.0, az: 0.0, ox: 0 },      // three-quarter: the classic
   { d: 25, e: 0.2, fov: 60, roll: 0.13, az: 1.4, ox: 0 },      // skimming low over the arms, banked
-  { d: 47, e: 1.12, fov: 50, roll: -0.04, az: -1.0, ox: 0 },   // high above: the whole spiral, face on
+  { d: 41, e: 1.12, fov: 50, roll: -0.04, az: -1.0, ox: 0 },   // high above: the whole spiral, face on
   { d: 23, e: 0.34, fov: 54, roll: -0.07, az: 2.3, ox: 1.8 },  // close to the heart, the arms sweeping past
 ];
 
@@ -477,7 +477,6 @@ export class Galaxy implements Scene {
   private waveStart = -100;
   private lift = 1;
   private tmp = new THREE.Vector3();
-  private m4 = new THREE.Matrix4();
 
   // uniforms owned by this scene (the shared ones come from U)
   private u = {
@@ -762,6 +761,7 @@ export class Galaxy implements Scene {
 
     // ---- camera: glide to this phrase's vantage point; the orbit and a slow dolly are the journey ----
     const view = VIEWS[((f.variant % VIEWS.length) + VIEWS.length) % VIEWS.length];
+    const first = this.snap;
     const k = this.snap ? 1 : 1 - Math.exp(-dt * (0.35 + 0.25 * (1 - calm)));
     if (this.snap) { this.cD.set(view.d); this.cE.set(view.e); this.cF.set(view.fov); this.cR.set(view.roll); this.cA.set(view.az); this.cX.set(view.ox); this.snap = false; }
     const tr = this.tau;
@@ -818,7 +818,7 @@ export class Galaxy implements Scene {
     // ---- colour routing: changes every four phrases ----
     const route = Math.floor(f.variant / 4) % 3;
     const C = f.colors;
-    const kc = 1 - Math.exp(-dt * 1.5);
+    const kc = first ? 1 : 1 - Math.exp(-dt * 1.5);
     const armSrc = route === 1 ? C.c : C.b;
     const knotSrc = route === 1 ? C.b : route === 2 ? C.a : C.c;
     this.colArm.lerp(atLum(this.tc, armSrc, 0.55), kc);
