@@ -7,11 +7,12 @@
 // glow sit behind. Every particle is drawn as a short streak from where it was a moment ago to where it is now, so
 // bursts, orbits and the journey leave trails, and particles far from the focal plane open into soft bokeh.
 //
-// Music: a kick makes the logo's sparks leap off its surface and spring back, sends a shock front out through the
-// letters, the swarm and the floor, and lunges the camera; each bar sweeps a band of light across the letters; each
-// phrase morphs the swarm into its next shape (the logo stays); the highs make sparks flare into four-point glints;
-// the bass swells the floor; breakdowns slow everything to a drift (travel, camera, swarm); a drop blows the swarm
-// and half of the logo's sparks outward and pulls them back in.
+// Music: a kick makes a fifth of the logo's sparks leap off its surface and spring back, sends a shock front out
+// through the letters, the swarm and the floor, and lunges the camera; the bar's first kick also throws a ring of
+// sparks out round the logo, and each bar sweeps a band of light across the letters; each phrase morphs the swarm
+// into its next shape (the logo stays) and moves the camera to its next path; the highs make sparks flare into
+// four-point glints; the bass swells the floor; breakdowns slow everything to a drift and dim the floor and the
+// shafts; a drop blows the swarm and a quarter of the logo's sparks outward and pulls them back in.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, U } from '../scene';
@@ -39,7 +40,7 @@ const SHAPES = 5;           // halo, ring, helix, echo, vortex
 const HEAD = GLSL_COMMON + /* glsl */ `
 #define FLOOR_Y ${FLOOR_Y.toFixed(2)}
 // state now: (time, travel, burst, shock radius) (shock amp, morph, pulse, drop) (shape a, shape b, spin, -)
-// (the kick before's shock radius and amp, -, -)
+// (the kick before's shock radius and amp, the bar's blast radius and amp)
 uniform vec4 uSa, uSb, uSc, uSd;
 uniform vec4 uPa, uPb, uPc, uPd;   // the same a moment ago
 uniform mat4 uPrevVP;         // the camera a moment ago
@@ -139,8 +140,8 @@ vec3 logoPos(vec4 sa, vec4 sb, vec4 sd) {
   float dd = length(p.xy);
   float wave = shock(dd, sa, sb, sd, 1.5, 1.0);
   p += vec3(p.xy / max(dd, 0.3) * 0.06, 0.18) * wave;
-  // a drop blows the loose half away; it falls back in as the flash fades
-  p += dir * sb.w * step(0.5, aC.w) * (1.5 + 7.0 * aB.y);
+  // a drop blows a loose quarter away; it falls back in as the flash fades
+  p += dir * sb.w * step(0.75, aC.w) * (1.0 + 4.0 * aB.y);
   return p;
 }
 void main() {
@@ -167,9 +168,9 @@ void main() {
   float scan = 1.0 - (1.0 - wall) * 0.35 * smoothstep(0.3, 1.0, sin(aA.y * 34.0 - uSa.x * 1.5));
   float lift = (0.6 + 1.2 * wall + 1.6 * rim) * scan * (0.85 + 0.35 * uBeat + 0.2 * uKick) + 1.6 * band;
   // sparks thrown off by the kick or the drop burn hotter
-  lift += abs(uSa.z) * 3.0 * smoothstep(0.8, 1.0, aB.w) + uSb.w * 1.5 * step(0.5, aC.w);
+  lift += abs(uSa.z) * 3.0 * smoothstep(0.8, 1.0, aB.w) + uSb.w * 1.5 * step(0.75, aC.w);
   lift += 1.1 * shock(length(aA.xy), uSa, uSb, uSd, 1.5, 1.0);
-  vec3 col = c * 0.13 * lift * shade;
+  vec3 col = c * 0.115 * lift * shade;
   float g = glintOf(aB.x, uSa.x, uGlintP) * shade;
   emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * 0.45, 1.0, 0.2);
 }`;
@@ -280,7 +281,7 @@ void main() {
   emit(p1, p0, 0.016 * (1.0 - 0.6 * age) * (0.6 + 0.8 * aB.w), c * b, 0.0, 0.0, uMaxStreak, 1.0, 1.0);
 }`;
 
-// The blast: a ring of sparks thrown out round the logo by each of the last two kicks. aA, aB: random.
+// The blast: on the bar's first kick, a ring of sparks thrown out round the logo. aA, aB: random.
 const BLAST_VS = HEAD + /* glsl */ `
 // an ellipse just outside the logo's outline, growing from there
 vec3 blastPos(float R, float t) {
@@ -289,13 +290,12 @@ vec3 blastPos(float R, float t) {
   return vec3(cos(a) * (5.9 + k), sin(a) * (1.75 + k * 0.7), (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3);
 }
 void main() {
-  float second = step(0.5, aA.y);               // half the sparks draw the kick before
-  float R1 = mix(uSa.w, uSd.x, second) * 0.85, R0 = mix(uPa.w, uPd.x, second) * 0.85;
-  float A = mix(uSb.x, uSd.y, second);
+  float R1 = uSd.z * 0.85, R0 = uPd.z * 0.85;
+  float A = uSd.w;
   vec3 p1 = blastPos(R1, uSa.x);
   vec3 p0 = blastPos(R0, uPa.x);
   if (R0 > R1) p0 = p1;                         // a new kick restarts the ring: no streak back across the screen
-  float b = A * A * exp(-R1 * 0.25) * smoothstep(0.0, 0.4, R1) * 0.55;
+  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8;
   vec3 c = mix(uHot, uLogoB, aB.z * 0.7);
   emit(p1, p0, 0.016 + 0.01 * aB.w, c * b, 0.0, 0.0, uMaxStreak * 1.4, 0.6, 1.0);
 }`;
@@ -336,7 +336,8 @@ void main() {
   vec3 p0 = floorPos(uPa, uPb, uPd, ring0);
   float dist = length(p1 - cameraPosition);
   float fog = exp(-dist * 0.035) * smoothstep(-48.0, -36.0, p1.z);
-  vec3 c = mix(uSwB, uLogoA, min(1.0, ring)) * (0.12 + 2.2 * ring) * fog * (0.85 + 0.3 * uBeat * uInt);
+  vec3 c = mix(uSwB, uLogoA, min(1.0, ring)) * (0.12 + 2.2 * ring) * fog * (0.85 + 0.3 * uBeat * uInt)
+          * (0.3 + 0.7 * clamp(uInt, 0.0, 1.0));
   emit(p1, p0, 0.02 + 0.01 * aB.x, c, 0.0, 0.0, uMaxStreak * 0.2, 0.6, 0.5);
 }`;
 
@@ -361,7 +362,7 @@ void main() {
   float h = dir.y;
   vec3 col = uSkyB * 0.005;
   // the horizon: a thin bright line in a wide haze
-  col += uSkyB * (exp(-abs(h) * 40.0) * 0.12 + exp(-abs(h) * 7.0) * 0.022) * (1.0 + 0.35 * uBeat * uInt);
+  col += uSkyB * (exp(-abs(h) * 40.0) * 0.06 + exp(-abs(h) * 7.0) * 0.018) * (1.0 + 0.35 * uBeat * uInt);
   // a nebula above it
   vec3 np = dir * 2.2 + vec3(0.0, 0.0, uClock * 0.012);
   float n = vn(np) * 0.55 + vn(np * 2.1 + 3.0) * 0.3 + vn(np * 4.3 + 7.0) * 0.15;
@@ -551,6 +552,7 @@ export class Particles extends Base {
   private burst = 0; private burstV = 0;
   private pulse = 0; private pulseV = 0;
   private shockR = 200; private shockA = 0; private shock2R = 200; private shock2A = 0;
+  private blastR = 200; private blastA = 0; private blastAt = -99;
   private dropT = 99;
   private shapeA = 0; private shapeB = 0; private morph = 0; private morphStart = -1; private morphBeats = 4;
   private order: number[] = [];
@@ -660,7 +662,7 @@ export class Particles extends Base {
     this.clock = 0;
     this.lastTravel = NaN;
     this.burst = this.burstV = this.pulse = this.pulseV = 0;
-    this.shockR = this.shock2R = 200; this.shockA = this.shock2A = 0;
+    this.shockR = this.shock2R = this.blastR = 200; this.shockA = this.shock2A = this.blastA = 0; this.blastAt = -99;
     this.dropT = 99;
     this.order = [];
     this.shapeA = this.shapeB = this.nextShape();
@@ -735,6 +737,9 @@ export class Particles extends Base {
       this.shock2R = this.shockR; this.shock2A = this.shockA;
       this.shockR = 0;
       this.shockA = hit;
+      // the bar's first kick also throws the blast ring
+      const bp = a.barPhase || 0;
+      if ((bp < 0.15 || bp > 0.9) && f.beats - this.blastAt > 2) { this.blastR = 0; this.blastA = hit; this.blastAt = f.beats; }
     }
     const steps = Math.min(8, Math.ceil(dt * 240));
     const h = steps > 0 ? dt / steps : 0;
@@ -746,6 +751,8 @@ export class Particles extends Base {
     this.shockA *= Math.exp(-dt * 1.8);
     this.shock2R = Math.min(200, this.shock2R + dt * 15);
     this.shock2A *= Math.exp(-dt * 1.8);
+    this.blastR = Math.min(200, this.blastR + dt * 15);
+    this.blastA *= Math.exp(-dt * 1.2);
     if (a.onDrop) this.dropT = 0;
     this.dropT = Math.min(99, this.dropT + dt);
     const drop = (1 - Math.exp(-this.dropT * 22)) * Math.pow(a.dropFlash || 0, 2);
@@ -776,11 +783,11 @@ export class Particles extends Base {
     s[0] = this.clock; s[1] = this.trav + shove; s[2] = this.burst; s[3] = this.shockR;
     s[4] = this.shockA; s[5] = this.morph; s[6] = this.pulse; s[7] = drop;
     s[8] = this.shapeA; s[9] = this.shapeB; s[10] = this.spin; s[11] = 0;
-    s[12] = this.shock2R; s[13] = this.shock2A; s[14] = 0; s[15] = 0;
+    s[12] = this.shock2R; s[13] = this.shock2A; s[14] = this.blastR; s[15] = this.blastA;
 
-    // Camera: each pair of phrases picks a path; the move to it glides over a few seconds
+    // Camera: each phrase picks the next path; the move to it glides over a few seconds
     this.camT += dt * (0.3 + 0.7 * i1);
-    const cv = ((Math.floor(f.variant / 2) % 4) + 4) % 4;
+    const cv = ((f.variant % 4) + 4) % 4;
     this.camTarget(cv, this.camT, this.camTgt);
     if (this.snapCam) { this.cam.set(this.camTgt); this.camV.fill(0); this.snapCam = false; }
     const w = 1.3;
@@ -827,9 +834,9 @@ export class Particles extends Base {
     this.u.uGlintP.value = 0.0003 + 0.0016 * Math.min(1.5, a.high || 0) * (0.3 + 0.7 * i1);
     this.u.uMaxStreak.value = 30 + 25 * i1;
 
-    // Colours: the logo's face is always the palette's brightest; every pair of phrases routes the rest anew
+    // Colours: the logo's face is always the palette's brightest; each phrase routes the rest anew
     const C = [f.colors.a, f.colors.b, f.colors.c];
-    const route = ((Math.floor(f.variant / 2) % 3) + 3) % 3;
+    const route = ((f.variant % 3) + 3) % 3;
     const T = this.tgt;
     lumTo(T.la, C[0], 1.0);
     lumTo(T.lb, C[route === 1 ? 2 : 1], 0.7);
@@ -844,14 +851,14 @@ export class Particles extends Base {
     u.uSwA.value.lerp(T.sa, ck); u.uSwB.value.lerp(T.sb, ck); u.uHot.value.lerp(T.hot, ck);
     this.sky.uSkyA.value.lerp(T.ka, ck); this.sky.uSkyB.value.lerp(T.kb, ck);
     this.card.uGlowCol.value.copy(u.uLogoB.value);
-    this.card.uGlow.value = 0.22 + 0.22 * (a.beat || 0) * i1 + 0.15 * (a.bass || 0) * i1;
+    this.card.uGlow.value = 0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1;
 
     // Sky
     this.sky.uInvProj.value.copy(this.camera.projectionMatrixInverse);
     this.sky.uCamWorld.value.copy(this.camera.matrixWorld);
     this.v3.set(0, 0, 0).project(this.camera);
     this.sky.uLogoScr.value.set(this.v3.x, this.v3.y);
-    this.sky.uShaft.value = 0.35 + 0.3 * (a.beat || 0) * i1 + 0.6 * drop;
+    this.sky.uShaft.value = (0.2 + 0.15 * i1) + 0.3 * (a.beat || 0) * i1 + 0.6 * drop;
     this.sky.uClock.value = this.clock;
   }
 }
