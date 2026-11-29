@@ -196,7 +196,7 @@ vec3 emissive(Hit h, float zRel) {
       float fill = smoothstep(pxl, -pxl, d);
       float gl = exp(-max(d, 0.0) * 40.0) * 0.18;
       float bar = exp(-uBar * 9.0) * uInt;               // flares on the downbeat of every bar
-      e += uCLogo * (fill + gl) * (0.8 + 1.8 * wv + 1.2 * bar + 0.4 * uMid);
+      e += uCLogo * (fill + gl) * (0.45 + 1.6 * wv + 1.0 * bar + 0.3 * uMid);
     }
   } else {
     // wall: corner light lines, glowing seams, status lights and the odd engraved logo plate
@@ -210,17 +210,28 @@ vec3 emissive(Hit h, float zRel) {
     float iu = clamp(floor((u + hw * 1.5) / hw), 0.0, 2.0);   // 3 panels across the face
     float iz = step(0.5, pz);                                 // 2 along the segment
     float ph = segHash(seg * 7.0 + iu * 2.0 + iz, floor(fn.x * 5.0 + fn.y * 11.0) + 3.0);
-    if (ph > 0.86) {
-      vec2 pc = vec2((u - (iu - 1.0) * hw * 0.75) / (iu == 1.0 ? hw : hw * 0.5), fract(pz * 2.0) - 0.5);
-      float inside = smoothstep(0.5, 0.42, max(abs(pc.x), abs(pc.y)));
-      float breathe = 0.5 + 0.5 * exp(-uBar * 5.0) * uInt + 0.25 * uMid;
-      e += mix(uCHaze, uCRib, 0.35) * inside * (0.06 + 0.08 * (1.0 - length(pc))) * (1.0 + 2.5 * breathe) * (1.0 + wv * 1.5);
+    if (ph > 0.88) {
+      // a level meter behind smoked glass: bars that dance with the bass, mids and highs
+      float pwid = iu == 1.0 ? hw : hw * 0.5;
+      vec2 pc = vec2((u - (iu - 1.0) * hw * 0.75) / pwid, fract(pz * 2.0) - 0.5);
+      float inside = step(max(abs(pc.x), abs(pc.y)), 0.42);
+      float nb = iu == 1.0 ? 12.0 : 6.0;
+      float bi = floor((pc.x + 0.42) / 0.84 * nb);
+      float band = bi < nb * 0.34 ? uBass : bi < nb * 0.67 ? uMid : uHigh;
+      float lvl = clamp(band * (0.45 + 0.55 * hash12(vec2(bi + ph * 50.0, floor(uBeats * 2.0)))) * (0.5 + 0.6 * uInt), 0.0, 1.0);
+      float yy = (pc.y + 0.42) / 0.84;                        // 0 at the panel's near end
+      float cell = fract(yy * 10.0), colm = fract((pc.x + 0.42) / 0.84 * nb);
+      float cellPx = (0.84 * (SEGL - WT) * 0.5 / 10.0) / max(gPx, 1e-4);
+      float led = mix(0.45, step(0.18, cell) * step(0.15, colm) * step(colm, 0.85), smoothstep(2.0, 5.0, cellPx));
+      float on = step(yy, lvl) * led;
+      vec3 lc = mix(uCRib, uCLogo, yy);
+      e += inside * (lc * on * 0.75 + uCHaze * 0.012) * (1.0 + wv);
     }
     // light trails racing past along the walls
     float tu = hw * (segHash(floor(fn.x * 5.0 + fn.y * 11.0), 77.0) - 0.5) * 1.5;
     float run = fract((zA + uTime * 26.0) / 32.0) * 32.0;
-    float trail = smoothstep(0.0, 0.4, run) * smoothstep(7.0, 0.5, run);
-    e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.008) * trail * (0.2 + 1.6 * uInt * uInt);
+    float trail = smoothstep(0.0, 0.15, run) * (exp(-run * 1.2) * 2.0 + smoothstep(8.0, 0.5, run) * 0.4);
+    e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt);
     // status lights: a pair of tiny LEDs at the foot of each panel, blinking on the beat
     vec2 led = vec2(abs(u) - hw * 0.82, zz - (SEGL - 0.12));
     float ledOn = step(0.5, segHash(seg + floor(uBeats), floor(fn.x * 7.0 + fn.y * 3.0) + 9.0));
@@ -415,10 +426,10 @@ void main() {
     // a light that sweeps across the face on every bar, and a lift on every beat
     float sw = (qh.x - uSweep) * 2.5;
     lc += uCLogo * face * (exp(-sw * sw) * (0.5 + 0.9 * uInt) + uGlow * 0.12);
-    // the sides and the bevel's outer lip: neon edges
-    float side = 1.0 - smoothstep(0.2, 0.55, face);
-    float lip = smoothstep(0.55, 0.75, face) * (1.0 - smoothstep(0.85, 0.97, face));
-    lc += uCLogo * (side * (1.1 + 2.0 * uGlow) + lip * (0.35 + 0.9 * uGlow));
+    // the rounded bevel is a neon lip; the extruded sides are tinted metal (so a turning logo stays a solid, not a slab of light)
+    float lip = smoothstep(0.12, 0.35, face) * (1.0 - smoothstep(0.88, 0.98, face));
+    float side = 1.0 - smoothstep(0.08, 0.2, face);
+    lc += uCLogo * (lip * (1.1 + 1.4 * uGlow) + side * (0.08 + 0.12 * uGlow));
     // backlight wraps around the rim
     lc += uCSun * fres * 0.6;
     col = lc;
@@ -522,6 +533,8 @@ class LogoTunnel implements Scene {
   private w = new THREE.Vector3();
   private sx = new THREE.Vector2();
   private sy = new THREE.Vector2();
+  private lastVariant = -1;
+  private spin360 = 1; // 0..1 progress of the logo's turn at a phrase change (1 = at rest)
 
   constructor() {
     this.mat = new THREE.ShaderMaterial({
@@ -540,6 +553,8 @@ class LogoTunnel implements Scene {
     this.u.uSeed.value = Math.floor(Math.random() * 1000);
     this.rollDir = Math.random() < 0.5 ? -1 : 1;
     this.roll = 0;
+    this.lastVariant = -1;
+    this.spin360 = 1;
   }
 
   resize(_w: number, _h: number): void { /* uRes is shared */ }
@@ -599,9 +614,16 @@ class LogoTunnel implements Scene {
     u.uTanHalf.value = 0.68 * (1 + 0.03 * (a.kick || 0) * int + 0.06 * (a.dropFlash || 0));
 
     // --- the logo: on the axis ahead, upright on screen, nudged toward us on the beat ---
+    // and at every phrase change it turns once about its upright axis (over a beat and a half)
+    if (this.lastVariant >= 0 && v !== this.lastVariant) this.spin360 = 0;
+    this.lastVariant = v;
+    const bpm = Math.max(60, Math.min(200, (a as { bpm?: number }).bpm || 120));
+    this.spin360 = Math.min(1, this.spin360 + dt * (bpm / 60) / 1.5);
+    const sp = this.spin360;
+    const turn = sp * sp * (3 - 2 * sp) * Math.PI * 2 * this.rollDir;
     const beat = (a.beat || 0) * int;
     u.uLogoPos.value.set(0, Math.sin(t * 0.5) * 0.08, LOGO_D - 0.35 * beat);
-    this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2, roll + Math.sin(t * 0.25) * 0.04);
+    this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2 + turn, roll + Math.sin(t * 0.25) * 0.04);
     this.m4b.makeRotationFromEuler(this.euler);
     u.uLogoRot.value.setFromMatrix4(this.m4b);
     u.uLogoSize.value = LOGO_W;
@@ -620,7 +642,9 @@ class LogoTunnel implements Scene {
     const ax = this.sx.x - ls.x, ay = this.sx.y - ls.y;
     const bx = this.sy.x - ls.x, by = this.sy.y - ls.y;
     const det = ax * by - bx * ay;
-    if (Math.abs(det) > 1e-6) u.uLogoInv.value.set(by / det, -bx / det, -ay / det, ax / det);
+    // edge-on (mid-turn) the logo casts no shafts: map everything outside its texture
+    if (Math.abs(det) > 2e-3) u.uLogoInv.value.set(by / det, -bx / det, -ay / det, ax / det);
+    else u.uLogoInv.value.set(1e4, 0, 0, 1e4);
     // the light hangs just behind the logo
     this.w.set(0, 0, LOGO_D + 2.5);
     this.project(this.w, u.uSunScr.value);
