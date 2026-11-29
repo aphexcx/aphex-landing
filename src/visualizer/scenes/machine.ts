@@ -458,7 +458,9 @@ void main() {
   col += edge * glint * 2.2;
   col += 0.4 * envRefl(vW, R, 0.1);
 #else
-  vec3 env = envRefl(vW, R, 0.06);
+  // the shaft mirrored in the face, held under the bloom threshold (a pale palette's panels and the
+  // beat wave would otherwise turn the face into a white blot)
+  vec3 env = min(envRefl(vW, R, 0.06), vec3(0.7));
   // the wave lights the face as it arrives
   float front = uWave.y * exp(-abs(uWave.x - LOGO_Z - 1.5) * 0.35);
   // satin white face, lit from above and brushed: the brightest solid thing in the frame
@@ -467,7 +469,7 @@ void main() {
   float brush = 0.9 + 0.1 * sin(bph) * clamp(1.5 - fwidth(bph) * 0.5, 0.0, 1.0);
   float grad = 0.8 + 0.2 * clamp(vLoc.y, -1.0, 1.0);
   vec3 face = mix(edge, vec3(1.0), 0.65) * (0.46 + 0.18 * uPulse + 0.28 * uArrive + 0.3 * uFace) * grad * brush;
-  vec3 col = face + env * mix(0.45, 0.9, fres) + normCol(uP1) * front * 0.25;
+  vec3 col = face + env * mix(0.32, 0.8, fres) + normCol(uP1) * front * 0.25;
   col += vec3(1.0) * glint * 0.75 * brush;
 #endif
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
