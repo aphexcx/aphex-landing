@@ -337,7 +337,10 @@ void main() {
   float fogA = exp(-max(-wa.z - 4.0, 0.0) * 0.04), fogB = exp(-max(-wb.z - 4.0, 0.0) * 0.04);
   // Rails grow out of the logo rather than start at it
   float railA = mix(1.0, smoothstep(0.0, 1.5, aX.x), uRail), railB = mix(1.0, smoothstep(0.0, 1.5, aX.y), uRail);
-  vGain = vec2(fa.x * fogA * railA, fb.x * fogB * railB) * (hw / hwc);
+  // A rail seen end-on (looking down the trail) has all its segments on the same pixels: each one
+  // gives light in proportion to its length on screen, so the pile-up is one point, not a blob.
+  float endOn = mix(1.0, clamp(len / (hwc * uHalo), 0.0, 1.0), uRail);
+  vGain = vec2(fa.x * fogA * railA, fb.x * fogB * railB) * (hw / hwc) * endOn;
   vHue = vec2(fa.y, fb.y);
   vPulse = vec2(fa.w, fb.w);
   vWh = vec2(aX.x < 0.5 ? 1.0 : 0.12, aX.y < 0.5 ? 1.0 : 0.12);
@@ -399,7 +402,7 @@ float sdf(vec2 p) { return (texture2D(uSdf, vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.
 void main() {
   vec3 N = normalize(vN);
   vec3 V = normalize(cameraPosition - vW);
-  float fres = pow(1.0 - abs(dot(N, V)), 4.0);
+  float fres = pow(max(1.0 - abs(dot(N, V)), 0.0), 4.0);   // |dot| can round past 1
   vec2 p = vL.xy / 5.0;
   vec3 cw = pal(uHue + 0.06 * sin(p.x * 4.0 - uTime * 0.3));
   vec3 col;
@@ -479,7 +482,7 @@ void main() {
   col += cw * pool * 0.18 * (0.7 + 0.5 * uBass + 0.3 * uBeat);
   // sky reflected in the wet surface, stronger at grazing angles
   vec3 R = reflect(dir, vec3(0.0, 1.0, 0.0));
-  float fres = 0.04 + 0.96 * pow(1.0 - abs(dir.y), 5.0);
+  float fres = 0.04 + 0.96 * pow(max(1.0 - abs(dir.y), 0.0), 5.0);
   col += skyCol(R) * fres * 0.6;
   col = mix(skyCol(dir) * 1.1, col, fog);
   float alpha = mix(0.98, mix(0.42, 0.75, 1.0 - fres), fog);
