@@ -312,8 +312,6 @@ export class DancingCubes extends ShaderScene {
   private F = new THREE.Vector3(0, 0, 1);
   private U = new THREE.Vector3(0, 1, 0);
   private R = new THREE.Vector3(1, 0, 0);
-  private tF = new THREE.Vector3();
-  private tU = new THREE.Vector3();
   private lX = new THREE.Vector3();
   private lY = new THREE.Vector3();
   private lZ = new THREE.Vector3();
@@ -328,6 +326,9 @@ export class DancingCubes extends ShaderScene {
   private look: Look = { ...LOOKS[0] };
   private seed = 0;
   private bar = 0;
+  private sPrev = 0;
+  private rollAcc = 0;
+  private yawAcc = 0;
 
   constructor() {
     super('Dancing Cubes', 'peak', 0.8, FRAG);
@@ -357,6 +358,8 @@ export class DancingCubes extends ShaderScene {
     this.seed = Math.floor(Math.random() * LOOKS.length);
     this.lastTravel = -1;
     this.beats = Math.random() * 64;
+    this.rollAcc = Math.random() * TAU;
+    this.yawAcc = 0;
     this.fresh = true;
   }
 
@@ -374,7 +377,8 @@ export class DancingCubes extends ShaderScene {
     const fb = a ? a.beatPhase : 0;
     const s = this.beats + (1 - Math.pow(1 - fb, 3) - fb) * inten; // a shove on every beat
 
-    const want = LOOKS[(((f.variant + this.seed) % LOOKS.length) + LOOKS.length) % LOOKS.length];
+    const variant = f.variant || 0;
+    const want = LOOKS[(((variant + this.seed) % LOOKS.length) + LOOKS.length) % LOOKS.length];
     const k = this.fresh ? 1 : 1 - Math.exp(-dt / 1.6);
     const L = this.look;
     L.spin += (want.spin - L.spin) * k;
@@ -384,7 +388,7 @@ export class DancingCubes extends ShaderScene {
     L.pitch += (want.pitch - L.pitch) * k;
     L.dist += (want.dist - L.dist) * k;
     L.round += (want.round - L.round) * k;
-    const routeWant = f.variant || 0;
+    const routeWant = variant;
     this.route = this.fresh ? routeWant : this.route + (routeWant - this.route) * (1 - Math.exp(-dt / 1.2));
 
     const u = this.material.uniforms;
@@ -400,20 +404,21 @@ export class DancingCubes extends ShaderScene {
   /** The original's camera: forward along z, the view turning; then the logo ahead in the clearing. */
   private place(s: number, t: number, kick: number, drop: number, k: number): void {
     const L = this.look;
-    const ang = s * TURN;
-    // the view, as the original rotates its ray: xy (roll) then xz (yaw)
-    const roll = ang * L.roll;
-    const yaw = ang * L.spin + L.yaw + L.yawSwing * Math.sin(s * TAU / 96);
+    // the view, as the original rotates its ray: xy (roll) then xz (yaw), at its 0.25 rad a second.
+    // The angles are integrated, so a new look changes only how fast they turn (no whip); a look that
+    // does not spin eases the turn back to straight down the travel.
+    const dAng = (this.fresh ? 0 : Math.max(0, s - this.sPrev)) * TURN;
+    this.sPrev = s;
+    this.rollAcc = (this.rollAcc + dAng * L.roll) % TAU;
+    this.yawAcc = (this.yawAcc + dAng * L.spin) % TAU;
+    this.yawAcc += (Math.round(this.yawAcc / TAU) * TAU - this.yawAcc) * k * (1 - L.spin);
+    const yaw = this.yawAcc + L.yaw + L.yawSwing * Math.sin(s * TAU / 96);
     const pitch = L.pitch * Math.sin(s * TAU / 128 + 1);
-    this.tF.set(0, 0, 1);
-    this.tU.set(0, 1, 0);
-    rotView(this.tF, roll, yaw, pitch);
-    rotView(this.tU, roll, yaw, pitch);
-    // glide (smoothly between looks)
-    this.F.lerp(this.tF, k).normalize();
-    this.U.lerp(this.tU, k);
+    this.F.set(0, 0, 1);
+    this.U.set(0, 1, 0);
+    rotView(this.F, this.rollAcc, yaw, pitch);
+    rotView(this.U, this.rollAcc, yaw, pitch);
     this.R.crossVectors(this.U, this.F).normalize();
-    this.U.crossVectors(this.F, this.R).normalize();
     // forward along z like the original, wrapped (the lattice repeats every 1024 cells)
     const z = s * SPEED;
     this.camPos.set(Math.sin(t * 0.17) * 0.2, Math.cos(t * 0.13) * 0.2, z - Math.floor(z / 1024) * 1024);
