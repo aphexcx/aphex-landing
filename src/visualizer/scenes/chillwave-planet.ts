@@ -27,6 +27,24 @@ import * as THREE from 'three';
 import { Frame } from '../scene';
 import { ShadertoyScene } from './shadertoy-kit';
 
+// Phases that onFrame keeps and wraps, and the effects that restart on the beat clock. Each wrap must be a whole
+// number of periods of everything that reads it, and each restart must begin and end invisible, or the picture
+// jumps (test/chillwave-planet.test.ts checks every one). The GLSL below reads these same numbers.
+export const SPIN_WRAP = 1000;       // radians of planet spin before it wraps (the noise moves 10 and 13 repeats)
+export const PLANET_LON = 0.01;      // noise texture units per radian of planet longitude
+export const PLANET_LAT = 0.02;      // noise texture units per radian of planet latitude
+export const WARP_SCALE = 1.3;       // the warp noise reads the planet's coordinates this much finer
+export const FBM_LAC = 2;            // each fbm octave reads the texture this much finer (whole: octaves repeat too)
+export const TURN_WRAP = Math.PI * 2; // radians of ray turn before it wraps
+export const RAY_FREQS = [12, 7, 5]; // z0rg's three ray fans: sin(an * f)
+export const SCAN_WRAP = 1;          // the logo's scan lines: fract(h * 40 + scroll)
+export const SHEEN_FROM = -2.2;      // the logo's sheen sweeps from here to SHEEN_TO in the first half of a bar,
+export const SHEEN_TO = 2.2;         // entering and leaving outside the logo
+export const SHEEN_SLOPE = 2.5;      // the sheen is the line x + SHEEN_SLOPE * y = sweep, in logo units
+export const SHEEN_SHARP = 9;
+export const STAR_FADE_IN = 0.08;    // share of a shooting star's flight over which it fades in
+const g = function (x: number): string { return x.toFixed(6); };
+
 const COMMON = String.raw`
 // This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0
 // Unported License. To view a copy of this license, visit http://creativecommons.org/licenses/by-nc-sa/3.0/
@@ -166,7 +184,7 @@ vec3 shadeMon(vec3 p, vec3 rd, vec3 n)
         vec3 grad = mix(aphexColC, aphexColB, sat(h * 1.6));
         grad = mix(grad, aphexColA, sat(h * 1.8 - .9));
         // fine scan lines that slide down each bar, and the faint seams of the panels the monument is built from
-        float stripe = .82 + .18 * smoothstep(.2, .5, abs(fract(h * 40. + uMove.z) - .5));
+        float stripe = .82 + .18 * smoothstep(.2, .5, abs(fract(h * 40. + uMove.z / ${g(SCAN_WRAP)}) - .5));
         float panel = .8 + .2 * smoothstep(.0, .03, abs(fract(lp.x * 10.) - .5));
         // the upper half glows (it stands against the planet's dark side), the lower half stays a dark silhouette
         // (it stands against the white-hot horizon): the letters read against both
@@ -176,8 +194,8 @@ vec3 shadeMon(vec3 p, vec3 rd, vec3 n)
         vec3 neon = mix(aphexPal(lp.x * .22 - iTime * .03), vec3(1.), .45);
         col += neon * (exp(-e * 200.) + .5 * exp(-e * 40.)) * (1. + 1.6 * light + 2. * aphexDrop);
         // a sheen sweeps across the face in the first half of every bar
-        float sw = mix(-1.5, 1.5, smoothstep(0., .5, aphexBar));
-        float sheen = exp(-abs(lp.x + lp.y * 2.5 - sw) * 9.) * (1. - smoothstep(.35, .5, aphexBar));
+        float sw = mix(${g(SHEEN_FROM)}, ${g(SHEEN_TO)}, smoothstep(0., .5, aphexBar));
+        float sheen = exp(-abs(lp.x + lp.y * ${g(SHEEN_SLOPE)} - sw) * ${g(SHEEN_SHARP)}) * (1. - smoothstep(.35, .5, aphexBar));
         col += mix(aphexColA, vec3(1.), .5) * sheen * (.15 + .45 * aphexInt) * (stripe * .7 + .3);
     }
     else
@@ -213,7 +231,7 @@ float fbm(vec2 p)
     for (int i = 0; i < 4; ++i)
     {
         v += a * texture(iChannel2, p).x;
-        p = p * 2.03 + vec2(.17, .31);
+        p = p * ${g(FBM_LAC)} + vec2(.17, .31);
         a *= .5;
     }
     return v;
@@ -224,8 +242,8 @@ float planetSurf(vec2 q)
     float z = sqrt(max(0., 1. - dot(q, q)));
     float lon = atan2s(q.x, z) + uMove.x;
     float lat = asin(clamp(q.y, -1., 1.));
-    vec2 sp = vec2(lon * .5, lat) * .02;
-    float warp = fbm(sp * 1.3 + vec2(.3, .7));
+    vec2 sp = vec2(lon * ${g(PLANET_LON)}, lat * ${g(PLANET_LAT)});
+    float warp = fbm(sp * ${g(WARP_SCALE)} + vec2(.3, .7));
     float v = fbm(sp + vec2(warp * .03, warp * .05));
     float veins = 1. - abs(v * 2. - 1.);                // ridges: the dark cracks of an organic surface
     return sat(.2 + .95 * pow(max(veins, 0.), 1.6));
@@ -246,9 +264,9 @@ vec3 getEnv(vec3 rd)
 
     uv.x *= 1.75;
     float an = atan2s(uv.y, uv.x) + uMove.y;
-    back += (.35*tone(vec3(0.945,0.220,0.310), aphexColB)*sat(sin(an*12.)+.8))*(1.-sat(length(uv*2.)))+
-    .5*tone(vec3(0.945,0.263,0.216), aphexColB)*sat(sin(an*7.+1.)+.7)*(1.-sat(length(uv*1.5)))+
-    .5*tone(vec3(1.000,0.533,0.502), aphexColA)*sat(sin(an*5.)+.5)*(1.-sat(length(uv*1.)));
+    back += (.35*tone(vec3(0.945,0.220,0.310), aphexColB)*sat(sin(an*${g(RAY_FREQS[0])})+.8))*(1.-sat(length(uv*2.)))+
+    .5*tone(vec3(0.945,0.263,0.216), aphexColB)*sat(sin(an*${g(RAY_FREQS[1])}+1.)+.7)*(1.-sat(length(uv*1.5)))+
+    .5*tone(vec3(1.000,0.533,0.502), aphexColA)*sat(sin(an*${g(RAY_FREQS[2])})+.5)*(1.-sat(length(uv*1.)));
 
         float rep = 0.05;
     vec2 uv2 = uv-vec2(0.,0.05);
@@ -284,7 +302,7 @@ vec3 getEnv(vec3 rd)
         vec2 rel = uv - head;
         float along = dot(rel, -dir), across = abs(dot(rel, vec2(-dir.y, dir.x)));
         float trail = sat(1. - along / .35) * step(0., along) * exp(-across * 900.) + exp(-length(rel) * 300.);
-        col += aphexColA * trail * (1. - sp) * 1.5 * sat(planet * 20.);
+        col += aphexColA * trail * (1. - sp) * smoothstep(0., ${g(STAR_FADE_IN)}, sp) * 1.5 * sat(planet * 20.);
     }
     return col;
 }
@@ -454,8 +472,9 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
 
     // Aphex: this feedback reads its own last frame, so one bad value would stay forever: both sides are kept in range
     // (the maths above is guarded at its sources; min and max also drop a NaN on Metal and D3D11)
-    vec3 prev = clamp(texture(iChannel0, fragCoord.xy/iResolution.xy).xyz, 0., 64.);
     col = clamp(col, 0., 64.);
+    // (and on the first frame after the kit clears the targets, on entry or a resize, there is no last frame yet)
+    vec3 prev = iFrame == 0 ? col : clamp(texture(iChannel0, fragCoord.xy/iResolution.xy).xyz, 0., 64.);
     col = mix(col, prev,.5);
 
     fragColor = vec4(col,1.0);
@@ -526,9 +545,11 @@ export function chillwavePlanet(): ShadertoyScene {
       const dt = Math.max(0, f.dt);
       const v = ((f.variant % CAMS.length) + CAMS.length) % CAMS.length;
       const c = CAMS[v];
-      const entered = f.t < lastT || lastT < 0;
+      // the director starts a scene's clock at exactly 0 on the frame it enters
+      const entered = f.t === 0 || f.t < lastT || lastT < 0;
       lastT = f.t;
       if (entered) {
+        kickAge = 64; phraseAge = 1e4; light = 0; turnLeft = 0;
         cam.set(c[0], c[1], c[2], c[3]);
         aim.value = c[4];
         lastVar = f.variant;
@@ -549,13 +570,13 @@ export function chillwavePlanet(): ShadertoyScene {
       palAmt += ((f.variant % 2 === 0 ? 0 : 0.6) - palAmt) * Math.min(1, dt * 0.5);
       fill.value += (FILLS[((f.variant % 3) + 3) % 3] - fill.value) * Math.min(1, dt * 0.5);
       const travelRate = Math.min(1, 0.12 + 0.9 * a.intensity);
-      spin = (spin + dt * 0.02 * travelRate) % 6.2831853;
+      spin = (spin + dt * 0.02 * travelRate) % SPIN_WRAP;
       // the rays turn one notch on each bar, eased over about half a beat
       if (a.onBar) turnLeft += 0.09;
       const step = turnLeft * Math.min(1, dt * 5);
       turnLeft -= step;
-      turn = (turn + step + dt * 0.01) % 6.2831853;
-      stripes = (stripes + dt * bps * 0.25 * travelRate) % 1;
+      turn = (turn + step + dt * 0.01) % TURN_WRAP;
+      stripes = (stripes + dt * bps * 0.25 * travelRate) % SCAN_WRAP;
       mood.set(kickAge, light, palAmt, phraseAge);
       move.set(spin, turn, stripes, move.w);
     },
