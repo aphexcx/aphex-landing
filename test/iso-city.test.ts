@@ -108,7 +108,7 @@ const ROWS: Row[] = [
     return { a: { onKick: i === 2, kick: 1, beat: 1 }, travel: tr, beats: 100 + i, variant: 3, dt: 1 / 60 };
   }) },
   { name: 'a drop after a breakdown, beats far past the 64-beat wrap', frames: [true, true, false, false].map(function (bd, i) {
-    return { a: { breakdown: bd, onDrop: i === 2, dropFlash: i >= 2 ? 1 : 0, onKick: i === 3, intensity: bd ? 0.1 : 1 }, travel: i, beats: 1e7 + i, variant: 7, dt: 1 / 60 };
+    return { a: { breakdown: bd, onDrop: i === 2, dropFlash: i >= 2 ? 1 : 0, onKick: i === 3, intensity: bd ? 0.1 : 1, beatPos: 1e7 + i + 0.37, beatPhase: 0.37 }, travel: i, beats: 1e7 + i, variant: 7, dt: 1 / 60 };
   }) },
 ];
 
