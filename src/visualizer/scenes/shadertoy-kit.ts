@@ -55,6 +55,7 @@ export interface KitRenderer {
   compile(scene: THREE.Object3D, camera: THREE.Camera): unknown;
   extensions: { has(name: string): boolean };
   properties: { get(object: object): unknown };
+  domElement?: { addEventListener(type: string, listener: () => void): void }; // the canvas
 }
 
 const ORDER: PassId[] = ['A', 'B', 'C', 'D', 'cube', 'image'];
@@ -562,6 +563,9 @@ export class ShadertoyScene implements Scene {
 
   private build(r: KitRenderer | null): void {
     this.built = true;
+    // A restored WebGL context comes back with every stored picture empty: start over as on enter,
+    // so a port that seeds its state at iFrame == 0 seeds again
+    if (r && r.domElement) r.domElement.addEventListener('webglcontextrestored', () => { this.needsClear = true; });
     const renderFloat = !!r && r.extensions.has('EXT_color_buffer_float');
     const filterFloat = !!r && r.extensions.has('OES_texture_float_linear');
     for (let i = 0; i < this.passes.length; i++) {

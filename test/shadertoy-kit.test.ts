@@ -30,6 +30,7 @@ class FakeRenderer implements KitRenderer {
   private face = 0;
   constructor(private kit: () => ShadertoyScene, exts: string[] = []) { this.exts = new Set(exts); }
   extensions = { has: (n: string): boolean => this.exts.has(n) };
+  domElement = new EventTarget(); // the canvas: it fires webglcontextrestored
   properties = {
     get: (o: object): unknown => {
       const p = this.kit().passes.filter(function (x) { return x.material === o; })[0];
@@ -281,6 +282,21 @@ test('a pass that fails to link is reported once with its name, and update throw
     assert.throws(function () { kit.update(frame(1 / 60)); }, /pass C failed to compile/);
   } finally { console.error = e; }
   assert.equal(logged.filter(function (m) { return /pass C/.test(m); }).length, 1);
+});
+
+// After a lost WebGL context is restored every stored picture is empty: the scene starts over as on enter,
+// so a port that seeds its state at iFrame == 0 seeds again (lane P's PR 10 keeps the page running through it)
+test('a restored WebGL context starts the scene over: every target cleared, iFrame from 0', function () {
+  const { kit, gl } = make(desc(ALL));
+  for (let i = 0; i < 3; i++) kit.update(frame(i / 60));
+  const clears = gl.clears.length;
+  gl.domElement.dispatchEvent(new Event('webglcontextrestored'));
+  gl.draws = [];
+  kit.update(frame(3 / 60));
+  assert.equal(gl.clears.length, 2 * clears, 'every target cleared once more');
+  assert.deepEqual(gl.draws.filter(function (d) { return d.pass === 'image'; }).map(function (d) { return d.frame; }), [0]);
+  kit.update(frame(4 / 60));
+  assert.equal(gl.clears.length, 2 * clears, 'and only once');
 });
 
 test('every pass is compiled once, at the first resize', function () {
