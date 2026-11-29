@@ -227,7 +227,7 @@ vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float 
     float FreqRatio = 1.0 / max(1e-6, E_emit);
     AccumColor.xyz *= DiskRgb(min(100000.0 * FreqRatio, 100000.0));
     AccumColor.xyz *= min(pow(FreqRatio, 2.0), 3.0) * uJet;
-    float transmission = 1.0 - CurrentResult.a;
+    float transmission = max(0.0, 1.0 - CurrentResult.a);
     float weightG = pow(transmission, 1.0 + iReddening * 2.0);
     CurrentResult.rgb += AccumColor.rgb * vec3(transmission, weightG, pow(transmission, 1.0 + iReddening * 5.0));
   }
@@ -371,7 +371,7 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
     SampleColor.a *= iDarkmut * (1.0 + (1.0 + InnerBrightenFac) * InnerBrightenRatio);
     if (E_emit < 0.0) SampleColor = vec4(0.0);
     vec4 StepColor = SampleColor * StepSize;
-    float transmission = 1.0 - CurrentResult.a;
+    float transmission = max(0.0, 1.0 - CurrentResult.a);
     float weightR = transmission;
     float weightG = pow(transmission, 1.0 + iReddening * 2.0);
     float weightB = pow(transmission, 1.0 + iReddening * 5.0);
@@ -386,7 +386,8 @@ vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi,
       b001 *= pow(3.0 * b001 / (r001 + g001 + b001), iSaturation);
       CurrentResult.rgb += vec3(r001, g001, b001);
     }
-    CurrentResult.a += StepColor.a * (1.0 - CurrentResult.a);
+    // Clamped: our samples are four times the reference's, so one can carry more than the opacity left
+    CurrentResult.a = min(1.0, CurrentResult.a + StepColor.a * (1.0 - CurrentResult.a));
   }
   return CurrentResult;
 }
@@ -404,7 +405,7 @@ float sdLogo(vec2 p) {
 vec2 crownSpace(vec2 q) {
   float beta = length(q) / uSignDs;
   float theta = 0.5 * (beta + sqrt(beta * beta + 4.0 * uCrown.w * uCrown.w));
-  float phi = atan(q.x, q.y);
+  float phi = atan(q.x, q.y + 1e-7); // never atan(0, 0)
   return vec2(phi / uCrown.z, (theta - uCrown.x) / uCrown.y * 0.25);
 }
 vec4 inscription(vec2 lp, float lod) {
@@ -490,7 +491,7 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   }
   if (!captured) {
     vec4 Bg = vec4(stars(d), 1.0);
-    float invA = 1.0 - FinalColor.a;
+    float invA = max(0.0, 1.0 - FinalColor.a);
     FinalColor += 0.9999 * Bg * vec4(invA, pow(invA, 1.6), pow(invA, 2.5), 1.0);
   }
   return ApplyToneMapping(FinalColor, 1.0);
@@ -504,7 +505,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 jitter = vec2(RandomStep(uv, fract(iTime + 0.5)), RandomStep(uv, fract(iTime))) - 0.5;
   vec4 c = traceHole(fragCoord + jitter, fract(iTime * 0.37));
   vec4 prev = texelFetch(iChannel0, ivec2(fragCoord), 0);
-  fragColor = iFrame == 0 ? c : mix(prev, c, 0.5);
+  // The blend keeps half of every value for ever after: never let it keep a NaN or an Inf
+  if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0);
+  if (iFrame == 0 || any(isnan(prev)) || any(isinf(prev))) prev = c;
+  fragColor = clamp(mix(prev, c, 0.5), 0.0, 64.0);
 }`;
 
 // Image, as the reference's: its tone curve (its warm/cool channel split is left to the live palette)
@@ -598,6 +602,8 @@ export class Hole {
     const u = this.u;
     // The reference's clock runs at 2 horizon radii a second; the room sets the pace
     u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
+    // Frame.t restarts with every visit, so this stays small; only a scene locked for hours wraps (one cut)
+    if (u.uDiskTime.value > 20000) u.uDiskTime.value -= 20000;
     u.uBright.value = 1 + 0.18 * this.heat + 0.3 * a.dropFlash;
     u.uThin.value = 0.75 + 0.12 * a.bass + 0.1 * this.calm;
     u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash);
