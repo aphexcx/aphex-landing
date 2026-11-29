@@ -505,9 +505,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 jitter = vec2(RandomStep(uv, fract(iTime + 0.5)), RandomStep(uv, fract(iTime))) - 0.5;
   vec4 c = traceHole(fragCoord + jitter, fract(iTime * 0.37));
   vec4 prev = texelFetch(iChannel0, ivec2(fragCoord), 0);
-  // The blend keeps half of every value for ever after: never let it keep a NaN or an Inf
-  if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0);
-  if (iFrame == 0 || any(isnan(prev)) || any(isinf(prev))) prev = c;
+  if (iFrame == 0) prev = c;
+  // The blend keeps half of every value for ever after, so what goes in is bounded. (NaN is kept out at its
+  // sources in traceHole, not by an isnan test: on Metal those fire on values the maths has already clamped.)
   fragColor = clamp(mix(prev, c, 0.5), 0.0, 64.0);
 }`;
 
