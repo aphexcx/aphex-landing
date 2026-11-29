@@ -66,6 +66,11 @@ vec2 fold8(vec2 p) {
   return p; // x: distance along the nearest side's normal, y: along that side
 }
 float sdBox2(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+// Undefined maths gives NaN on some GPUs (and the bloom spreads one NaN pixel into a blot), so every
+// normalize, inversesqrt, pow, atan and division here is guarded at its source.
+vec3 safeNorm(vec3 v) { return v * inversesqrt(max(dot(v, v), 1e-12)); }
+float angle(vec2 p) { return atan(p.y, abs(p.x) + abs(p.y) < 1e-6 ? 1e-6 : p.x); }
+float fresnel(vec3 rd, vec3 n, float k) { return pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), k); }
 
 float sdLogo2(vec2 p) {
   vec2 b = vec2(1.0, 0.25);
@@ -73,14 +78,13 @@ float sdLogo2(vec2 p) {
   float d = (textureLod(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5), 0.0).r - 0.5) * 0.25;
   return d + length(p - q);
 }
-float logoD2; // 2D distance to the letters at the last logo evaluation (world units)
+float logoD; // 3D distance to the logo at the last map() (world units): its outline and glow follow it
 float sdLogo(vec3 p) {
   vec3 q = uLogoRot * (p - uLogoPos);
   vec3 bq = abs(q) - vec3(uLogoS * 1.01 + 0.05, uLogoS * 0.26 + 0.05, LZH + 0.05);
   float bd = length(max(bq, 0.0));
-  if (bd > 0.4) { logoD2 = bd; return bd; }
+  if (bd > 0.4) return bd;
   float d2 = sdLogo2(q.xy / uLogoS) * uLogoS;
-  logoD2 = d2;
   vec2 w = vec2(d2 + BEV, abs(q.z) - LZH + BEV);
   return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - BEV;
 }
@@ -137,14 +141,15 @@ vec2 map(vec3 p) {
   if (dFN < res.x) res = vec2(dFN, 5.0);
 
   float dL = sdLogo(p);
+  logoD = dL;
   if (dL < res.x) res = vec2(dL, 4.0);
   return res;
 }
 
 vec3 calcNormal(vec3 p, float e) {
   vec2 k = vec2(1.0, -1.0);
-  return normalize(k.xyy * map(p + k.xyy * e).x + k.yyx * map(p + k.yyx * e).x +
-                   k.yxy * map(p + k.yxy * e).x + k.xxx * map(p + k.xxx * e).x);
+  return safeNorm(k.xyy * map(p + k.xyy * e).x + k.yyx * map(p + k.yyx * e).x +
+                  k.yxy * map(p + k.yxy * e).x + k.xxx * map(p + k.xxx * e).x);
 }
 
 // How bright the neon of a bay is: a wave runs away from the camera on every beat
@@ -193,7 +198,7 @@ vec3 env(vec3 p, vec3 r, bool withLogo) {
 // Light pulses racing down the corner strips, away from the camera
 float chase(float z) {
   float x = fract((z - uScroll) / 9.0 + uChase);
-  return pow(1.0 - x, 12.0) * (1.0 + 1.5 * uPulse) + 0.05;
+  return pow(max(0.0, 1.0 - x), 12.0) * (1.0 + 1.5 * uPulse) + 0.05;
 }
 
 float lineGlow(vec3 ro, vec3 rd, vec3 o, vec3 d, float tHit, out float along) {
@@ -239,14 +244,14 @@ void main() {
     gT += exp(-max(gTube, 0.0) * 9.0) * sl;
     gF += exp(-max(gFrame, 0.0) * 10.0) * sl;
     gC += exp(-max(gChase, 0.0) * 12.0) * sl * chase(p.z);
-    gL += exp(-max(logoD2, 0.0) * 10.0) * sl;
-    minL = min(minL, logoD2);
+    gL += exp(-max(logoD, 0.0) * 10.0) * sl;
+    minL = min(minL, logoD);
     if (h.x < 0.0012 * t) { hit = true; break; }
     t += h.x * 0.92;
     if (t > tMax) break;
   }
   if (!hit && t < tMax && h.x < 0.3) hit = true; // out of steps at a grazing angle: shade what is there
-  if (!hit) t = min(t, tMax);
+  if (!hit) t = tMax;
 
   vec3 col = vec3(0.0);
   vec3 pos = ro + rd * t;
@@ -269,23 +274,24 @@ void main() {
     float tubeU = RI + 0.06;
     vec3 lit = vec3(0.0), spc = vec3(0.0);
     vec3 vv = -rd;
+    float sb = zl >= 0.0 ? 1.0 : -1.0, sf = zf >= 0.0 ? 1.0 : -1.0;
     for (int k = 0; k < 2; k++) {
-      float dz = k == 0 ? zl : zl - sign(zl) * S_;
+      float dz = k == 0 ? zl : zl - sb * S_;
       vec3 lp = vec3(pos.xy * (tubeU / max(u, 0.1)), pos.z - dz);
       vec3 L = lp - pos;
       float d2 = dot(L, L);
-      L *= inversesqrt(d2);
-      vec3 li = uTubeCol * (k == 0 ? bg : bayGlow(pos.z - dz, id - sign(zl))) / (1.0 + d2 * 0.9);
+      L *= inversesqrt(max(d2, 1e-6));
+      vec3 li = uTubeCol * (k == 0 ? bg : bayGlow(pos.z - dz, id + sb)) / (1.0 + d2 * 0.9);
       lit += li * (max(dot(n, L), 0.0) * 0.8 + 0.2) * 1.6;
-      spc += li * pow(max(dot(n, normalize(L + vv)), 0.0), 48.0) * 6.0;
-      float dzf = k == 0 ? zf : zf - sign(zf) * S_;
+      spc += li * pow(clamp(dot(n, safeNorm(L + vv)), 0.0, 1.0), 48.0) * 6.0;
+      float dzf = k == 0 ? zf : zf - sf * S_;
       vec3 lf = vec3(pos.xy * ((RF - 0.19) / max(u, 0.1)), pos.z - dzf);
       vec3 Lf = lf - pos;
       float d2f = dot(Lf, Lf);
-      Lf *= inversesqrt(d2f);
-      vec3 lfi = uFrameCol * (k == 0 ? fg : bayGlow(pos.z - dzf, fid - sign(zf))) / (1.0 + d2f * 0.45);
+      Lf *= inversesqrt(max(d2f, 1e-6));
+      vec3 lfi = uFrameCol * (k == 0 ? fg : bayGlow(pos.z - dzf, fid + sf)) / (1.0 + d2f * 0.45);
       lit += lfi * (max(dot(n, Lf), 0.0) * 0.8 + 0.2) * 1.4;
-      spc += lfi * pow(max(dot(n, normalize(Lf + vv)), 0.0), 48.0) * 6.0;
+      spc += lfi * pow(clamp(dot(n, safeNorm(Lf + vv)), 0.0, 1.0), 48.0) * 6.0;
     }
     // light bouncing around a corridor full of neon
     lit += (uTubeCol + uFrameCol) * 0.025 * (0.8 + 0.4 * uPulse);
@@ -314,20 +320,20 @@ void main() {
       float rough = 0.25 + 0.5 * ph;
       col += spc * 0.05 * (1.0 - rough) * (1.0 - seam) * ao;
       vec3 rr = reflect(rd, n);
-      float fr = 0.03 + 0.3 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
+      float fr = 0.03 + 0.3 * fresnel(rd, n, 5.0);
       col += env(pos, rr, true) * fr * (1.0 - rough) * (1.0 - seam) * ao * (0.5 + uFloorGloss * step(0.5, n.y));
     } else if (m < 1.5) {
       // Bulkheads: dark painted metal, seams, bolts; lamps on the faces that look at the camera
-      vec3 alb = vec3(0.1);
+      vec3 alb = vec3(0.045);
       float face = step(0.7, n.z);
-      float seam = (1.0 - smoothstep(0.0, 0.03, abs(fract(v / 1.0) - 0.5) - 0.47)) * face;
+      float seam = smoothstep(0.47, 0.5, abs(fract(v) - 0.5)) * face;
       float bolt = face * (1.0 - smoothstep(0.04, 0.07, length(vec2(fract(v / 0.62) - 0.5, (u - (RI + 1.72)) / 0.62))));
       col = alb * (1.0 - seam * 0.6) * lit * ao;
       col += lit * bolt * 0.12;
-      col += spc * 0.09 * (1.0 - seam * 0.8) * ao;
+      col += spc * 0.035 * (1.0 - seam * 0.8) * ao;
       // lamps: one per side, chasing around the octagon on the beat
       vec2 ap = pos.xy;
-      float sector = floor(mod(atan(ap.y, ap.x) / 0.78539816 + 0.5, 8.0));
+      float sector = floor(mod(angle(ap) / 0.78539816 + 0.5, 8.0));
       float on = step(mod(sector + id + floor(uBeats), 4.0), 0.5);
       float lamp = face * step(abs(v), 0.8) * step(abs(u - (RI + 1.2)), 0.16);
       col += uLampCol * lamp * (0.12 + on * (0.5 + 0.7 * uPulse));
@@ -335,7 +341,7 @@ void main() {
       float lip = face * (1.0 - smoothstep(0.0, 0.035, abs(u - (RI + 0.22))));
       col += mix(uFrameCol, uTubeCol, 0.5) * lip * (0.35 + 0.5 * bg);
       vec3 rr = reflect(rd, n);
-      float fr = 0.06 + 0.6 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
+      float fr = 0.06 + 0.6 * fresnel(rd, n, 5.0);
       col += env(pos, rr, true) * fr * 0.7 * ao;
     } else if (m < 2.5) {
       col = (uTubeCol * 1.2 + 0.25) * bg;
@@ -343,14 +349,14 @@ void main() {
       vec3 alb = vec3(0.06);
       col = alb * lit * ao + spc * 0.12 * ao;
       vec3 rr = reflect(rd, n);
-      col += env(pos, rr, true) * (0.1 + 0.5 * pow(1.0 - max(dot(-rd, n), 0.0), 4.0));
+      col += env(pos, rr, true) * (0.1 + 0.5 * fresnel(rd, n, 4.0));
     } else if (m < 4.5) {
       // The logo: chrome, reflecting the corridor, with a glowing edge and a glint that sweeps on the bar
       vec3 q = uLogoRot * (pos - uLogoPos);
       vec3 nl = uLogoRot * n;
       vec3 rr = reflect(rd, n);
       vec3 refl = env(pos, rr, false);
-      float fres = pow(1.0 - max(dot(-rd, n), 0.0), 3.0);
+      float fres = fresnel(rd, n, 3.0);
       vec3 rl = uLogoRot * rr;
       float sky = smoothstep(-0.35, 0.55, rl.y);
       vec3 grad = mix(uHazeCol * 0.04, mix(vec3(1.0), uLogoTint, 0.5) * 1.15, sky);
@@ -371,7 +377,7 @@ void main() {
       vec3 alb = vec3(0.04);
       col = alb * lit * ao + spc * 0.12 * ao;
       vec3 rr = reflect(rd, n);
-      col += env(pos, rr, false) * (0.12 + 0.6 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0));
+      col += env(pos, rr, false) * (0.12 + 0.6 * fresnel(rd, n, 5.0));
     } else {
       col = (uLampCol * 1.2 + 0.2) * chase(pos.z);
     }
@@ -382,9 +388,9 @@ void main() {
     float rr = max(oc, 0.02);
     float lz = log(rr);
     float z = lz * 1.4 - uScroll * 48.0 / ${PERIOD}.0;
-    float rings = pow(0.5 + 0.5 * cos(z * TAU), 8.0);
-    float ang = atan(q.y, q.x);
-    float swirl = pow(0.5 + 0.5 * sin(ang * 3.0 + lz * 4.0 - uTime * 0.8), 3.0);
+    float rings = pow(max(0.0, 0.5 + 0.5 * cos(z * TAU)), 8.0);
+    float ang = angle(q);
+    float swirl = pow(max(0.0, 0.5 + 0.5 * sin(ang * 3.0 + lz * 4.0 - uTime * 0.8)), 3.0);
     float edge = (1.0 - smoothstep(RI - 1.2, RI - 0.35, oc));
     float core = exp(-rr * 2.2);
     float depth = smoothstep(0.0, 3.5, rr);
@@ -400,7 +406,7 @@ void main() {
   col = col * fog + hz * (1.0 - fog) * uHaze;
   // a thin shadow just around the letters: the logo stands out of the light behind it
   bool onLogoHit = hit && abs(h.y - 4.0) < 0.5;
-  float halo = onLogoHit ? 1.0 : mix(0.2, 1.0, smoothstep(0.0, 0.16, minL));
+  float halo = onLogoHit ? 1.0 : mix(0.15, 1.0, smoothstep(0.0, 0.2, minL));
   // far neon that the march stepped over: an anti-aliased line from the nearest approach
   {
     float zcT = zT - uScroll;
@@ -413,7 +419,7 @@ void main() {
   col += uTubeCol * gT * 0.0035 * (0.6 + 1.2 * uKickE) * uHaze;
   col += uFrameCol * gF * 0.003 * (0.6 + 1.2 * uKickE) * uHaze;
   col += uLampCol * gC * 0.03 * (0.5 + 1.0 * uPulse);
-  col += uEdgeCol * gL * 0.0012 * uLogoGlow;
+  col += uEdgeCol * gL * 0.0009 * uLogoGlow;
 
   float tHit = hit ? t : 1e3;
   for (int i = 0; i < 8; i++) {
@@ -421,7 +427,7 @@ void main() {
     vec3 d = normalize(vec3(cos(a) * uBeamSpread, sin(a) * uBeamSpread, 1.0));
     float along;
     float dist = lineGlow(ro, rd, vec3(0.0, 0.0, uPortalZ), d, tHit, along);
-    float wdt = 0.035 + along * 0.007;
+    float wdt = 0.035 + max(along, 0.0) * 0.007;
     float b = exp(-dist * dist / (wdt * wdt)) * smoothstep(1.0, 7.0, along) * (1.0 - smoothstep(-uPortalZ - 14.0, -uPortalZ - 2.0, along));
     col += mix(uPortalCol, uFrameCol, mod(float(i), 2.0)) * b * uBeamAmt * 0.22;
   }
@@ -443,7 +449,7 @@ void main() {
   col *= halo;
   gl_FragColor = vec4(col, 1.0);
   float vz = -dot(pos - ro, uCamFwd);
-  float nd = (uDepthAB.x * vz + uDepthAB.y) / -vz;
+  float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
   gl_FragDepth = (hit || tPortal < 1e3) ? clamp(nd * 0.5 + 0.5, 0.0, 1.0) : 1.0;
 }`;
 
@@ -468,7 +474,7 @@ void main() {
   float tail = uStreak * (0.5 + aRand.w);
   vec4 h = projectionMatrix * viewMatrix * vec4(hp, 1.0);
   vec4 t = projectionMatrix * viewMatrix * vec4(sparkPos(tail), 1.0);
-  vec2 hs = h.xy / h.w, ts = t.xy / t.w;
+  vec2 hs = h.xy / max(h.w, 1e-3), ts = t.xy / max(t.w, 1e-3);
   vec2 dir = (hs - ts) * vec2(uAspect, 1.0);
   float len = length(dir);
   dir = len > 1e-5 ? dir / len : vec2(0.0, 1.0);
