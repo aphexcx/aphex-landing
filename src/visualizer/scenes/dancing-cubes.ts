@@ -264,7 +264,7 @@ void main() {
   // haze in place of black, lit down the tunnel behind the logo
   vec3 toBack = normalize(uBackPos - ro);
   float aura = max(dot(rd, toBack), 0.0);
-  vec3 haze = uColC * 0.03 + uColB * (0.01 + 0.1 * pow(aura, 12.0) + 0.3 * pow(aura, 120.0)) * (0.8 + 0.4 * uBass);
+  vec3 haze = uColC * 0.03 + uColB * (0.01 + 0.065 * pow(aura, 12.0) + 0.22 * pow(aura, 120.0)) * (0.8 + 0.4 * uBass);
   sceneColor = mix(sceneColor, haze, fog);
   // the logo's halo, shaped like its letters: where the ray crosses the logo's plane
   float den = dot(rd, uLogoZ);
