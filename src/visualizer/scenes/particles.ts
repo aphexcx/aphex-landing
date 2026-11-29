@@ -45,6 +45,7 @@ uniform vec4 uSa, uSb, uSc, uSd;
 uniform vec4 uPa, uPb, uPc, uPd;   // the same a moment ago
 uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
+uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
 uniform vec3 uLogoA, uLogoB, uSwA, uSwB, uHot;
 attribute vec4 aA, aB, aC;
 varying vec3 vCol;
@@ -63,7 +64,7 @@ float shock(float d, vec4 sa, vec4 sb, vec4 sd, float k, float v) {
 // A few sparks at a time flare into four-point stars; p is the share of sparks lit at once.
 float glintOf(float seed, float t, float p) {
   float s = t * 2.2 + seed * 17.0;
-  float on = step(1.0 - p, hash11(floor(s) * 7.31 + seed * 413.7));
+  float on = step(1.0 - p, hash11(mod(floor(s), 4096.0) * 7.31 + seed * 413.7));   // mod: precise after hours
   return on * sin(fract(s) * PI);
 }
 
@@ -159,7 +160,7 @@ void main() {
   p0.y = 2.0 * FLOOR_Y - p0.y;
   float rip = sin(p1.x * 1.7 + uSa.x * 1.9) * 0.035 + sin(p1.x * 0.6 - uSa.x * 1.1) * 0.05;
   p1.z += rip; p0.z += rip;
-  shade = 0.2 * exp(-(above - 2.2) * 0.55);
+  shade = above > 0.0 ? 0.2 * exp(-max(above - 2.2, 0.0) * 0.55) : 0.0;   // a spark under the floor has none
 #endif
   float size = mix(0.0135, 0.011, wall) * (0.7 + 0.6 * aB.y);
   // colour by depth: the face in the bright colour, the back in the second, the walls between and hotter
@@ -170,7 +171,7 @@ void main() {
   float band = exp(-sq((aA.x + 0.3 * aA.y - uSweep) * 1.5)) * uSweepAmp;
   float rim = wall * pow(max(0.0, dot(aC.xy, vec2(cos(uSc.z * 1.7), sin(uSc.z * 1.7)))), 3.0);
   float scan = 1.0 - (1.0 - wall) * 0.35 * smoothstep(0.3, 1.0, sin(aA.y * 34.0 - uSa.x * 1.5));
-  float lift = (0.6 + 1.2 * wall + 1.6 * rim) * scan * (0.85 + 0.35 * uBeat + 0.2 * uKick) + 1.6 * band;
+  float lift = (0.6 + 1.2 * wall + 1.6 * rim) * scan * (0.85 + 0.35 * uBeat + 0.2 * uKickG) + 1.6 * band;
   // sparks thrown off by the kick or the drop burn hotter
   lift += abs(uSa.z) * 3.0 * smoothstep(0.8, 1.0, aB.w) + uSb.w * 1.5 * step(0.75, aC.w);
   lift += 1.1 * shock(length(aA.xy), uSa, uSb, uSd, 1.5, 1.0);
@@ -212,7 +213,7 @@ vec4 shape(float s, vec4 sa, vec4 sc) {
     vec3 B = vec3(xr, -cos(a0) * 2.5, -sin(a0) * 2.5);
     vec3 q = rung > 0.5 ? mix(A, B, r.w) : (r.y < 0.5 ? A : B);
     q += (aB.zxy - 0.5) * 0.24;
-    return vec4(q, smoothstep(10.0, 7.5, abs(x)));
+    return vec4(q, 1.0 - smoothstep(7.5, 10.0, abs(x)));
   }
   if (s < 3.5) {
     // echo: outlines of the logo swell out of it and sink back into the dark, a tunnel of logos
@@ -256,7 +257,7 @@ void main() {
   float dz = clamp(q1.z / 9.0 + 0.5, 0.0, 1.0);
   vec3 c = mix(uSwB, uSwA, dz * 0.7 + aB.x * 0.3);
   c = mix(c, uHot, step(0.93, aB.x) * 0.85);
-  float b = 0.085 * clamp(q1.w, 0.0, 1.5) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKick) * (1.0 + 2.2 * comet + 0.6 * big);
+  float b = 0.085 * clamp(q1.w, 0.0, 1.5) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big);
   float g = glintOf(aB.y, uSa.x, uGlintP * 2.0) * step(0.2, q1.w);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
 }`;
@@ -279,6 +280,7 @@ void main() {
   float age, age0;
   vec3 p1 = emberPos(uSa, uSb, age);
   vec3 p0 = emberPos(uPa, uPb, age0);
+  if (age0 > age) p0 = p1;                      // reborn: no streak back from where it died
   float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.45, 1.0, age));
   vec3 c = mix(uHot, mix(uLogoB, uSwB, 0.5), smoothstep(0.0, 0.5, age));
   float b = 0.28 * fade * (0.7 + 0.5 * uBeat * uInt + 0.4 * uHigh);
@@ -392,7 +394,7 @@ uniform float uGlow;
 varying vec2 vUv;
 void main() {
   vec2 uv = (vUv - 0.5) * vec2(1.6, 2.0) + 0.5;      // the plane is 1.6x the logo's box wide, 2x tall
-  vec2 e = smoothstep(vec2(0.0), vec2(0.25), vUv) * smoothstep(vec2(1.0), vec2(0.75), vUv);
+  vec2 e = smoothstep(vec2(0.0), vec2(0.25), vUv) * (1.0 - smoothstep(vec2(0.75), vec2(1.0), vUv));
   float g = texture2D(uLogo, uv, 2.0).g * 0.5;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398;
@@ -537,7 +539,7 @@ export class Particles extends Base {
     uPd: { value: new THREE.Vector4() },
     uPrevVP: { value: new THREE.Matrix4() },
     uFocus: { value: 12 }, uAperture: { value: 0.02 }, uGlintP: { value: 0.002 },
-    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 },
+    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 },
     uLogoA: { value: new THREE.Color(1, 1, 1) }, uLogoB: { value: new THREE.Color(0.5, 0.5, 0.5) },
     uSwA: { value: new THREE.Color(0.5, 0.5, 0.5) }, uSwB: { value: new THREE.Color(0.2, 0.2, 0.2) },
     uHot: { value: new THREE.Color(1, 1, 1) },
@@ -770,11 +772,11 @@ export class Particles extends Base {
     if (this.morphStart >= 0) {
       // (a drop rounds the beat clock, which can step back a little: the morph then holds, it does not snap)
       const k = (f.beats - this.morphStart) / this.morphBeats;
-      this.morph = Math.max(0.0001, Math.min(1, k));
+      this.morph = Math.max(this.morph, 0.0001, Math.min(1, k));
       if (k >= 1) { this.shapeA = this.shapeB; this.morph = 0; this.morphStart = -1; }
     }
+    // never wrapped: each spark turns at its own multiple of it, so no period is seamless (8 hours is ~13k rad)
     this.spin += dt * bps * (0.05 + 0.16 * i1);
-    if (this.spin > Math.PI * 200) this.spin -= Math.PI * 200;
 
     // Bar: a band of light sweeps across the letters (one beat from left to right)
     if (a.onBar) this.sweepT = 0;
@@ -806,7 +808,7 @@ export class Particles extends Base {
     this.camera.position.set(cx, c[2], Math.cos(c[1]) * dist);
     this.camera.up.set(Math.sin(c[6]), Math.cos(c[6]), 0);
     this.camera.lookAt(c[3] * 0.55, c[4], 0);
-    this.camera.fov = c[5] + 0.6 * (a.kick || 0) * i1 + 8 * drop;
+    this.camera.fov = c[5] + 0.6 * (a.kick || 0) * hit + 8 * drop;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.vp.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
@@ -837,18 +839,19 @@ export class Particles extends Base {
     this.u.uAperture.value = 0.012 + 0.01 * (1 - i1);
     this.u.uGlintP.value = 0.0003 + 0.0016 * Math.min(1.5, a.high || 0) * (0.3 + 0.7 * i1);
     this.u.uMaxStreak.value = 30 + 25 * i1;
+    this.u.uKickG.value = (a.kick || 0) * hit;
 
     // Colours: the logo's face is always the palette's brightest; each phrase routes the rest anew
-    const C = [f.colors.a, f.colors.b, f.colors.c];
+    const ca = f.colors.a, cb = f.colors.b, cc = f.colors.c;
     const route = ((f.variant % 3) + 3) % 3;
     const T = this.tgt;
-    lumTo(T.la, C[0], 1.0);
-    lumTo(T.lb, C[route === 1 ? 2 : 1], 0.7);
-    lumTo(T.sa, C[route === 2 ? 0 : 1], 0.65);
-    lumTo(T.sb, C[route === 1 ? 1 : 2], 0.42);
-    lumTo(T.hot, C[0], 1.3);
-    lumTo(T.ka, C[route === 1 ? 2 : 1], 0.5);
-    lumTo(T.kb, C[2], 0.3);
+    lumTo(T.la, ca, 1.0);
+    lumTo(T.lb, route === 1 ? cc : cb, 0.7);
+    lumTo(T.sa, route === 2 ? ca : cb, 0.65);
+    lumTo(T.sb, route === 1 ? cb : cc, 0.42);
+    lumTo(T.hot, ca, 1.3);
+    lumTo(T.ka, route === 1 ? cc : cb, 0.5);
+    lumTo(T.kb, cc, 0.3);
     const ck = this.colInit ? 1 - Math.exp(-dt * 2) : 1;
     this.colInit = true;
     u.uLogoA.value.lerp(T.la, ck); u.uLogoB.value.lerp(T.lb, ck);
