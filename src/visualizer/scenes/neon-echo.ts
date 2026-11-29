@@ -372,7 +372,7 @@ void main() {
   // A spark laps the loop once a bar, with a comet tail
   float sp = mix(vSpark.x, vSpark.y, t);
   float dd = fract(sp - u);
-  float spark = (0.5 * exp(-dd * vLen * 2.5) + exp(-(1.0 - dd) * vLen * 30.0)) * uSparkGain * sharp;
+  float spark = (0.5 * exp(-dd * vLen * 2.5) + exp(-max(1.0 - dd, 0.0) * vLen * 30.0)) * uSparkGain * sharp;
   float k = g * (1.0 + mix(vPulse.x, vPulse.y, t));
   vec3 c = (mix(hot, vec3(1.0), uWhite * mix(vWh.x, vWh.y, t)) * core * uCore + hot * h * uHaloGain) * k;
   c += mix(uColA, vec3(1.0), 0.5) * spark * (core * 0.9 + h * 0.12) * g;
@@ -389,7 +389,8 @@ void main() {
   vL = position; vNl = normal;
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
+  vec3 n = mat3(modelMatrix) * normal;
+  vN = n / max(length(n), 1e-6);
   gl_Position = projectionMatrix * viewMatrix * w;
 }
 `;
@@ -400,8 +401,8 @@ uniform float uHue, uGlint, uGlow, uRefl, uFloorY, uFront;
 varying vec3 vL, vNl, vW, vN;
 float sdf(vec2 p) { return (texture2D(uSdf, vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5)).r - 0.5) * 0.25; }
 void main() {
-  vec3 N = normalize(vN);
-  vec3 V = normalize(cameraPosition - vW);
+  vec3 N = vN / max(length(vN), 1e-6);
+  vec3 V = (cameraPosition - vW) / max(length(cameraPosition - vW), 1e-6);
   float fres = pow(max(1.0 - abs(dot(N, V)), 0.0), 4.0);   // |dot| can round past 1
   vec2 p = vL.xy / 5.0;
   vec3 cw = pal(uHue + 0.06 * sin(p.x * 4.0 - uTime * 0.3));
@@ -421,12 +422,13 @@ void main() {
   } else if (vNl.z < -0.5) {
     col = cw * 0.01;
   } else {
-    float edge = exp(-(uFront - vL.z) * 10.0);
+    // max(): with MSAA a varying is extrapolated past its triangle at silhouette edges, so vL.z can pass uFront
+    float edge = exp(-max(uFront - vL.z, 0.0) * 10.0);
     vec3 R = reflect(-V, N);
     vec3 env = skyCol(R) * 2.0;
     col = cw * edge * 0.55 + env * (0.35 + fres) + cw * fres * 0.2;
   }
-  if (uRefl > 0.5) col *= 0.3 * exp(-(uFloorY - vW.y) * 0.6);
+  if (uRefl > 0.5) col *= 0.3 * exp(-max(uFloorY - vW.y, 0.0) * 0.6);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -453,7 +455,7 @@ float gridLine(vec2 g, float w) {
 void main() {
   vec3 V = vW - cameraPosition;
   float dist = length(V);
-  vec3 dir = V / dist;
+  vec3 dir = V / max(dist, 1e-4);
   vec2 g = vec2(vW.x, vW.z + uZoff);
   float major = gridLine(g / ${GRID.toFixed(1)}, 1.0);
   float minor = gridLine(g / ${(GRID / 4).toFixed(3)}, 0.8) * 0.35;
