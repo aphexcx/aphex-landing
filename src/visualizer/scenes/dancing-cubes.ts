@@ -41,8 +41,8 @@ float beatEq(vec3 fp, float n) {
   // a shell out of the logo on every bar, a bigger one on the phrase
   float shell = exp(-pow((dl - uBar * 26.0) / 1.6, 2.0)) * (1.0 - uBar);
   float big = exp(-pow((dl - uPhrase * 34.0) / 2.4, 2.0)) * (1.0 - uPhrase);
-  float e = 0.14 + 0.36 * lvl * (0.3 + 0.7 * bin) * dance
-          + (fam < 0.5 ? 0.26 * uKick * dance : 0.0)
+  float e = 0.06 + 0.44 * lvl * bin * bin * dance
+          + (fam < 0.5 ? 0.3 * uKick * (0.4 + 0.6 * bin) * dance : 0.0)
           + (0.24 * shell + 0.3 * big) * dance
           + 0.07 * sin(uTime * 0.8 + bin * TAU) * (1.1 - dance)
           + 0.22 * uDrop;
@@ -143,7 +143,7 @@ vec3 getObjectColor(vec3 p) {
   // the original's 3D checker of two colours, made a 3-colouring in the palette's three colours
   vec3 fp = floor(p);
   float fam = mod(fp.x + fp.y + fp.z, 3.0);
-  return pal((fam + uRoute) / 3.0) * 0.85 + 0.06;
+  return pal((fam + uRoute) / 3.0) * 0.7 + 0.04;
 }
 
 vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool onLogo) {
@@ -153,7 +153,7 @@ vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool onLogo) {
   float atten = 1. / (1.0 + lDist * 0.2 + lDist * lDist * 0.1);
   float diff = max(dot(sn, ld), 0.);
   float spec = pow(max(dot(reflect(-ld, sn), -rd), 0.0), 8.0);
-  vec3 objCol = onLogo ? uColA * 0.2 + 0.03 : getObjectColor(sp);
+  vec3 objCol = onLogo ? uColA * 0.15 + 0.02 : getObjectColor(sp);
   vec3 sceneCol = (objCol * (diff + 0.15) + mix(uColA, vec3(1.0), 0.5) * spec * 2.) * atten * uGain;
   // a second light behind the logo: rim on the cubes around the clearing
   vec3 bd = uBackPos - sp;
@@ -179,7 +179,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
     float front = smoothstep(0.3, 0.45, a.z) * step(0.0, q.z);
     float wv = exp(-pow((q.x - uWave) * 1.6, 2.0));
     vec3 c = mix(uColA, mix(uColA, uColB, 0.5), 0.5 + 0.5 * sin(q.x * 1.3 - uTime * 0.7));
-    return c * (0.3 + 0.45 * front + 0.35 * edge + 0.3 * uKick + 0.6 * wv);
+    return c * (0.22 + 0.35 * front + 0.3 * edge + 0.25 * uKick + 0.5 * wv);
   }
   vec3 fp = floor(p);
   float n = sin(dot(mod(fp, 1024.0), vec3(7, 157, 113)));
@@ -260,7 +260,7 @@ void main() {
   // haze in place of black, lit down the tunnel behind the logo
   vec3 toBack = normalize(uBackPos - ro);
   float aura = max(dot(rd, toBack), 0.0);
-  vec3 haze = uColC * 0.04 + uColB * (0.02 + 0.22 * pow(aura, 10.0) + 0.5 * pow(aura, 60.0)) * (0.8 + 0.4 * uBass);
+  vec3 haze = uColC * 0.03 + uColB * (0.01 + 0.1 * pow(aura, 12.0) + 0.3 * pow(aura, 120.0)) * (0.8 + 0.4 * uBass);
   sceneColor = mix(sceneColor, haze, fog);
   // the logo's halo, shaped like its letters: where the ray crosses the logo's plane
   float den = dot(rd, uLogoZ);
@@ -270,7 +270,9 @@ void main() {
       vec3 lq = logoLocal(ro + rd * tp) / 2.5;
       float sd = logoSd(lq.xy);
       float vis = smoothstep(-0.4, 0.1, t - tp);
-      sceneColor += uColA * (exp(-max(sd, 0.0) * 28.0) * 0.22 + logo(lq.xy).y * 0.25) * vis * (0.8 + 0.5 * uKick);
+      // a soft dark backing behind the letters, then the glow on top: they read from the back of the room
+      if (!hitLogo) sceneColor *= 1.0 - 0.6 * vis * exp(-max(sd, 0.0) * 18.0);
+      sceneColor += uColA * (exp(-max(sd, 0.0) * 45.0) * 0.12 + logo(lq.xy).y * 0.18) * vis * (0.8 + 0.5 * uKick);
       // light streaming out of the letters, longer on the kick
       float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
       float acc = 0.0, w = 1.0;
