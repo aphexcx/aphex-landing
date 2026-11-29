@@ -18,7 +18,8 @@ import { Base, persp } from './kit';
 const SP = 10;          // world units between logo frames: one beat of travel at full speed
 const G = 8;            // logo units to world units: frames and gates are 80 wide
 const GATE = 8;         // every 8th frame is a solid gate: one every two bars
-const NF = 28;          // frames drawn ahead of the camera
+const NF = 9;           // frames drawn ahead of the camera (FRAME_FS has faded them out by FADE_R)
+const FADE_R = 7.6;     // frames: 75 world units, where FRAME_FS fades them to nothing
 const NG = 4;           // gates drawn (the one just passed, and three ahead)
 const NOTCH = 0.42;     // camera height above the logo's centre (logo units): the slot under the top bars
 const FLOOR_Y = -NOTCH * G - 9.6;
@@ -42,76 +43,6 @@ function pathX(d: number): number {
 }
 function pathY(d: number): number { return 0.6 * Math.sin(d * 0.13 + 1.1); }
 
-// A distance field of the logo four times finer than the shared one (whose corners round
-// off when a frame is close), built once from the crisp channel of the shared logo texture.
-const SDF_W = 2048, SDF_H = 512, SDF_R = 96; // texels; the field spans +-SDF_R texels
-function sharpSdf(): THREE.DataTexture {
-  const img = (U.uLogo.value as THREE.Texture).image as HTMLCanvasElement;
-  const cv = document.createElement('canvas');
-  cv.width = SDF_W; cv.height = SDF_H;
-  const cx = cv.getContext('2d', { willReadFrequently: true })!;
-  cx.drawImage(img, 0, 0, SDF_W, SDF_H);
-  const src = cx.getImageData(0, 0, SDF_W, SDF_H).data;
-  const n = SDF_W * SDF_H;
-  const outside = new Float64Array(n), inside = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const on = src[i * 4] >= 128;
-    outside[i] = on ? 0 : 1e20;
-    inside[i] = on ? 1e20 : 0;
-  }
-  edt(outside, SDF_W, SDF_H);
-  edt(inside, SDF_W, SDF_H);
-  const data = new Uint8Array(n);
-  for (let y = 0; y < SDF_H; y++) {
-    for (let x = 0; x < SDF_W; x++) {
-      const i = y * SDF_W + x;
-      const d = Math.sqrt(outside[i]) - Math.sqrt(inside[i]);
-      data[(SDF_H - 1 - y) * SDF_W + x] = clamp(Math.round((d / SDF_R * 0.5 + 0.5) * 255), 0, 255);
-    }
-  }
-  const tex = new THREE.DataTexture(data, SDF_W, SDF_H, THREE.RedFormat, THREE.UnsignedByteType);
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
-}
-/** Squared Euclidean distance transform in place (Felzenszwalb and Huttenlocher). */
-function edt(g: Float64Array, W: number, H: number): void {
-  const n = Math.max(W, H);
-  const f = new Float64Array(n), d = new Float64Array(n), z = new Float64Array(n + 1);
-  const v = new Int32Array(n);
-  function pass(len: number): void {
-    let k = 0;
-    v[0] = 0; z[0] = -1e20; z[1] = 1e20;
-    for (let q = 1; q < len; q++) {
-      let s = 0;
-      do {
-        const r = v[k];
-        s = (f[q] + q * q - f[r] - r * r) / (2 * q - 2 * r);
-      } while (s <= z[k] && --k > -1);
-      k++;
-      v[k] = q; z[k] = s; z[k + 1] = 1e20;
-    }
-    k = 0;
-    for (let q = 0; q < len; q++) {
-      while (z[k + 1] < q) k++;
-      const r = v[k];
-      d[q] = (q - r) * (q - r) + f[r];
-    }
-  }
-  for (let x = 0; x < W; x++) {
-    for (let y = 0; y < H; y++) f[y] = g[y * W + x];
-    pass(H);
-    for (let y = 0; y < H; y++) g[y * W + x] = d[y];
-  }
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) f[x] = g[y * W + x];
-    pass(W);
-    for (let x = 0; x < W; x++) g[y * W + x] = d[x];
-  }
-}
-
 // ---------------------------------------------------------------------------
 // One NaN or Inf pixel would spread through the bloom and black out the whole screen. Every
 // operation GLSL leaves undefined (normalize of zero, a division by what can be zero, pow of
@@ -122,7 +53,7 @@ vec3 safe(vec3 c) { return clamp(c, 0.0, 64.0); }
 `;
 
 const FLY = GLSL_COMMON + /* glsl */ `
-uniform sampler2D uSdfHi;
+uniform sampler2D uSdf;
 uniform vec3 uLight;
 uniform vec4 uGateA, uGateB;     // the next two gates: xyz = centre, w = 1 when there
 uniform float uFloorY, uZoff, uPass, uGlow;
@@ -133,11 +64,12 @@ uniform float uFloorY, uZoff, uPass, uGlow;
 vec3 nrm(vec3 v) { return v / max(length(v), 1e-6); }
 
 // Signed distance to the logo's outline in logo units (x -5..5); < 0 inside the letters.
-// The field reaches ${(SDF_R * 10 / SDF_W).toFixed(4)} logo units; past the logo's box it grows with the distance to the box.
+// The shared field (exact, from the letters' polygons) reaches 0.625 logo units; past the logo's box it grows
+// with the distance to the box.
 float logoSd(vec2 q) {
   vec2 uv = vec2(q.x * 0.1 + 0.5, q.y * 0.4 + 0.5);
   vec2 o = max(abs(uv - 0.5) - 0.5, 0.0) * vec2(10.0, 2.5);
-  return (texture2D(uSdfHi, clamp(uv, 0.0, 1.0)).r - 0.5) * ${(2 * SDF_R * 10 / SDF_W).toFixed(4)} + length(o);
+  return (texture2D(uSdf, clamp(uv, 0.0, 1.0)).r - 0.5) * 1.25 + length(o);
 }
 // How much of the core's light gets past one gate to reach p (1 = all of it).
 float gateLight(vec3 p, vec4 g) {
@@ -302,7 +234,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
-const FLOOR_FS = FLY_FS + /* glsl */ `
+export const FLOOR_FS = FLY_FS + /* glsl */ `
 varying vec3 vW;
 void main() {
   vec3 p = vW;
@@ -314,7 +246,7 @@ void main() {
   float pool = 9000.0 / (dot(dl, dl) + 9000.0);
   vec3 col = mix(uColB, uColA, 0.5) * lit * pool * 0.5;
   // Panel seams: lanes along the path, and one across under every frame
-  float zw = p.z + uZoff;
+  float zw = p.z - uZoff;   // the seams come toward the camera with the frames
   float fz = abs(fract(zw / SPW + 0.5) - 0.5) * SPW;
   float fx = abs(fract(p.x / 5.0 + 0.5) - 0.5) * 5.0;
   float seamZ = line(fz, 0.035);
@@ -452,7 +384,7 @@ void main() {
 
 // ---------------------------------------------------------------------------
 // Speed lines streaming past, and dust glinting in the shafts.
-const STREAK_VS = /* glsl */ `
+export const STREAK_VS = /* glsl */ `
 uniform float uRun, uLen;
 uniform vec2 uCamXY;
 uniform vec3 uColA, uColB, uColC;
@@ -461,7 +393,7 @@ varying vec3 vC;
 void main() {
   float span = 240.0;
   float speed = (3.0 + floor(aS.w * 4.0)) * 0.25;
-  float z = 12.0 - mod(aS.z * span + uRun * speed, span);
+  float z = 12.0 - mod(aS.z * span - uRun * speed, span);   // toward the camera, as the frames
   float len = 0.5 + uLen * (0.6 + aS.w * 1.6);
   vec2 dir = vec2(cos(aS.x), sin(aS.x));
   vec2 side = vec2(-dir.y, dir.x);
@@ -470,7 +402,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   float fade = smoothstep(-230.0, -150.0, z) * (1.0 - smoothstep(4.0, 12.0, z));
   vec3 c = aS.w < 0.33 ? uColA : aS.w < 0.75 ? uColB : uColC;
-  vC = mix(c, vec3(1.0), 0.3) * fade * (1.0 - position.y * 0.85);
+  vC = mix(c, vec3(1.0), 0.3) * fade * (0.15 + position.y * 0.85);   // bright at the head, the end nearest the camera
 }`;
 
 const STREAK_FS = SAFE + /* glsl */ `
@@ -478,13 +410,13 @@ uniform float uStreakGain;
 varying vec3 vC;
 void main() { gl_FragColor = vec4(safe(vC * uStreakGain), 1.0); }`;
 
-const DUST_VS = FLY + /* glsl */ `
+export const DUST_VS = FLY + /* glsl */ `
 uniform float uRun, uSize;
 attribute vec4 aS;
 varying vec3 vCol;
 void main() {
   float span = 160.0;
-  vec3 p = vec3((aS.x - 0.5) * 80.0, uFloorY + aS.y * 36.0, 6.0 - mod(aS.z * span + uRun, span));
+  vec3 p = vec3((aS.x - 0.5) * 80.0, uFloorY + aS.y * 36.0, 6.0 - mod(aS.z * span - uRun, span));
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uSize * (0.35 + aS.w) / max(1.0, -mv.z);
@@ -541,7 +473,6 @@ export class Flythrough extends Base {
 
   // Uniforms every material here shares (plus the page's U)
   private u = {
-    uSdfHi: { value: sharpSdf() },
     uLight: { value: new THREE.Vector3(0, 0, -340) },
     uGateA: { value: new THREE.Vector4() },
     uGateB: { value: new THREE.Vector4() },
@@ -568,7 +499,11 @@ export class Flythrough extends Base {
   private gateU: Uni[] = [];
   private floor: THREE.Mesh;
 
-  private dist = 0;          // frames travelled (phase-locked to the beat when the kick is in)
+  private dist = 0;          // frames travelled: in a groove the music's clock (base + the phrase's beat)
+  private base = 0;          // whole gates added so the travel only goes forward (drops, drifts)
+  private drifting = false;  // in a breakdown: drifting on from the clock
+  private glide = 1;         // 0..1 over the beat that glides from a drift back onto the clock
+  private glideFrom = 0;
   private started = false;
   private lastGate = 0;
   private passBeats = 99;    // beats since the camera last went through a gate
@@ -611,6 +546,8 @@ export class Flythrough extends Base {
       const m = new THREE.Mesh(fg, new THREE.ShaderMaterial({
         uniforms: shared({ uMirror: { value: mirror } }), vertexShader: FRAME_VS, fragmentShader: FRAME_FS,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        // mirrored in the shader, so its faces turn inside out (as the gates')
+        side: mirror ? THREE.BackSide : THREE.FrontSide,
       }));
       m.frustumCulled = false;
       m.renderOrder = mirror ? -4 : 5;
@@ -715,6 +652,15 @@ export class Flythrough extends Base {
     this.dustU.uSize.value = 46 * Math.max(1, h) / 1080;
   }
 
+  /** The camera's look for a variant (sway, look-ahead, FOV, pitch), eased by k (1 = at once). */
+  private camLook(vt: number, k: number): void {
+    const c = this.cam;
+    c.sway += ((vt === 1 ? 0.06 : vt === 2 ? 0.1 : 0.02) - c.sway) * k;
+    c.la += ((vt === 2 ? 4.5 : vt === 1 ? 2.2 : 3.2) - c.la) * k;
+    c.fov += ((vt === 1 ? 80 : vt === 3 ? 70 : 75) - c.fov) * k;
+    c.pitch += ((vt === 3 ? 0.035 : vt === 2 ? -0.02 : 0) - c.pitch) * k;
+  }
+
   /** Style (0 line, 1 double line, 2 hologram) and colour of a frame, fixed when it first comes into view. */
   private assign(slot: number, k: number, variant: number): void {
     const h = hash(k * 1.37 + 0.5);
@@ -742,42 +688,61 @@ export class Flythrough extends Base {
     const drop = a.dropFlash || 0;
     const v = f.variant || 0;
 
-    // ---- Travel: a frame a beat, phase-locked so the camera goes through a gate on the downbeat ----
-    const target = (a.beatIndex || 0) + fb;
+    // ---- Travel: frame k passes on beat k of the phrase, the gates on its beats 0 and 8 ----
+    // In a groove the travel IS the music's clock (the phrase's running beat) plus a whole number of gates
+    // that only grows, so a new phrase (a drop) carries on forward. The intensity changes how it looks (the
+    // depth of the shove after each kick), never where the beat lands. In a breakdown there is no kick to land
+    // on: the scene drifts on slowly from where the clock left it; when the kick is back it glides onto the
+    // clock within one beat, or jumps there under the drop's flash.
+    const live = (isFinite(a.beatIndex) ? a.beatIndex : 0) + fb;
+    const vt = mod(v, 4);
     if (!this.started) {
       this.started = true;
-      this.dist = mod(target, GATE);
+      this.base = 0;
+      this.dist = live;
+      this.drifting = false;
+      this.glide = 1;
       this.lastGate = Math.floor(this.dist / GATE);
       this.lastVis = this.dist;
+      this.camLook(vt, 1); // the variant's look at once: a visit is the same whenever it began
     }
-    if (a.onDrop) this.dist += mod(target - this.dist, GATE); // a warp to the next gate, under the drop's flash
-    let err = target - this.dist;
-    err -= GATE * Math.floor(err / GATE + 0.5);
-    const lockW = smooth(0.35, 0.75, inten);
-    const cruise = Math.min(1, 0.12 + 0.9 * inten);
-    const rate = (bpm / 60) * (cruise + (1 - cruise) * lockW);
-    this.dist += dt * rate * (1 + clamp(err * 0.9, -0.6, 1.5) * lockW);
+    if (a.breakdown) {
+      this.drifting = true;
+      this.dist += dt * (bpm / 60) * Math.min(1, 0.12 + 0.9 * inten);
+    } else {
+      let locked = this.base + live;
+      if (locked < this.dist) {
+        // The clock is behind the travel (after a drift, or a new phrase at a drop): whole gates forward
+        this.base += GATE * Math.ceil((this.dist - locked) / GATE - 1e-9);
+        locked = this.base + live;
+      }
+      if (this.drifting) {
+        this.drifting = false;
+        if (!a.onDrop) { this.glideFrom = this.dist; this.glide = 0; }
+      }
+      if (this.glide < 1) {
+        this.glide = Math.min(1, this.glide + dt * bpm / 60);
+        const e = this.glide * this.glide * (3 - 2 * this.glide);
+        this.dist = Math.max(this.dist, this.glideFrom + (locked - this.glideFrom) * e);
+      } else this.dist = locked;
+    }
     const vis = this.dist + (1 - Math.pow(1 - fb, 3) - fb) * kin;
-    const gi = Math.floor(vis / GATE);
-    if (gi > this.lastGate) { this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0; }
+    // A gate is passed once, going forward, when the travel (not its shove) reaches it: on its downbeat
+    const gi = Math.floor(this.dist / GATE);
+    if (gi > this.lastGate) { this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0; }
     this.burstT = Math.min(99, this.burstT + dt);
-    this.lastGate = gi;
     this.passBeats = Math.min(99, this.passBeats + dt * bpm / 60);
     const pass = Math.exp(-this.passBeats * 2.2);
     if (dt > 0) this.speed += (clamp((vis - this.lastVis) / dt, 0, 12) - this.speed) * (1 - Math.exp(-dt * 10));
     this.lastVis = vis;
 
     // ---- Camera ----
-    const vt = mod(v, 4);
+    this.camLook(vt, 1 - Math.exp(-dt * 0.8));
     const c = this.cam;
-    const ke = 1 - Math.exp(-dt * 0.8);
-    c.sway += ((vt === 1 ? 0.06 : vt === 2 ? 0.1 : 0.02) - c.sway) * ke;
-    c.la += ((vt === 2 ? 4.5 : vt === 1 ? 2.2 : 3.2) - c.la) * ke;
-    c.fov += ((vt === 1 ? 80 : vt === 3 ? 70 : 75) - c.fov) * ke;
-    c.pitch += ((vt === 3 ? 0.035 : vt === 2 ? -0.02 : 0) - c.pitch) * ke;
     const cx = pathX(vis), cy = pathY(vis);
     const accel = pathX(vis + 1) - 2 * cx + pathX(vis - 1);
-    const roll = -accel * 0.35 + c.sway * Math.sin(f.t * 0.37 + 1.0);
+    const at = isFinite(a.time) ? a.time : 0; // the page's clock: the slow sway is the same whenever the visit began
+    const roll = -accel * 0.35 + c.sway * Math.sin(at * 0.37 + 1.0);
     const cam = this.camera;
     cam.position.set(cx, cy, 0);
     this.look.set(pathX(vis + c.la), pathY(vis + c.la) + c.pitch * c.la * SP, -c.la * SP);
@@ -849,7 +814,7 @@ export class Flythrough extends Base {
       off[ai * 3] = gx;
       off[ai * 3 + 1] = gy;
       off[ai * 3 + 2] = gz - 4.6;
-      info[ai * 4] = visible && r > 0.2 ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) : 0;
+      info[ai * 4] = visible && r > 0.2 && r < FADE_R ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) : 0;
       info[ai * 4 + 1] = 0.3;
       info[ai * 4 + 2] = 3;
       info[ai * 4 + 3] = 0;

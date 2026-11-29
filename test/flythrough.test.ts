@@ -1,0 +1,224 @@
+// The Flythrough scene: what is drawn and when.
+// - Every pass mirrored under the floor turns its faces inside out, so it must cull the other side.
+// - Every layer that scrolls with the travel comes TOWARD the camera, as the frames and gates do.
+// - Everything that keeps time with the beat follows the MUSIC's beat clock: the frames pass on the
+//   kick at any intensity in a groove, each gate is passed once on its downbeat, and a visit that
+//   began 0.4 beat later shows the same picture at the same live beat.
+// - update() never throws and keeps every uniform finite, whatever the frame holds.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { DUST_VS, FLOOR_FS, Flythrough, STREAK_VS } from '../src/visualizer/scenes/flythrough';
+import { Frame } from '../src/visualizer/scene';
+
+const BPM = 126;
+const DT = 1 / 60;
+
+function colors() {
+  return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
+}
+/** The page's audio frame for a perfect clock at live beat `pos` (one phrase from beat 0). */
+function audio(pos: number, intensity: number, over: Record<string, unknown> = {}): Frame['audio'] {
+  const bi = Math.floor(pos);
+  const ph = pos - bi;
+  return Object.assign({
+    time: pos * 60 / BPM, dt: DT, bpm: BPM, beatPos: pos, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4,
+    barPhase: (((bi % 4) + 4) % 4 + ph) / 4, beat: Math.exp(-ph * 5), kick: 0.5, bass: 0.6, mid: 0.5, high: 0.5, level: 0.5,
+    intensity, dropFlash: 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
+    onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false,
+  }, over) as Frame['audio'];
+}
+
+type Internals = { dist: number; passBeats: number; burstT: number; fOff: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
+function inner(s: Flythrough): Internals { return s as unknown as Internals; }
+
+/** Run a visit from live beat `from` to live beat `to` (frames at 60 a second). `onStep` sees every frame. */
+function visit(s: Flythrough, from: number, to: number, intensity: number, sceneBeatsOffset: number,
+  onStep?: (pos: number, a: Frame['audio']) => void): void {
+  const n = Math.round((to - from) / (DT * BPM / 60));
+  const step = (to - from) / n;   // ends exactly on `to`
+  for (let i = 0; i <= n; i++) {
+    const pos = i === n ? to : from + i * step;
+    const a = audio(pos, intensity, { onBeat: Math.floor(pos) > Math.floor(pos - step) });
+    const t = (pos - from) * 60 / BPM;
+    s.update({ audio: a, t, beats: pos - from + sceneBeatsOffset, travel: (pos - from) * 0.8 + sceneBeatsOffset, dt: DT, colors: colors(), variant: 0 });
+    if (onStep) onStep(pos, a);
+  }
+}
+
+// ---- 1. Mirrored passes cull the other side --------------------------------------------------
+test('Flythrough: every pass mirrored under the floor culls the other side (its faces turn inside out)', function () {
+  const s = new Flythrough();
+  const rows: Array<[string, number]> = [];
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m && m.uniforms && m.uniforms.uMirror && m.uniforms.uMirror.value === 1) rows.push([o.type + ' ro' + o.renderOrder, m.side]);
+  });
+  assert.ok(rows.length >= 2, 'the frames and the gates are mirrored');
+  const wrong = rows.filter(function (r) { return r[1] !== THREE.BackSide && r[1] !== THREE.DoubleSide; }).map(function (r) { return r[0]; });
+  assert.deepEqual(wrong, []);
+});
+
+// ---- 2. Every scrolling layer comes toward the camera ------------------------------------------
+// The shipped GLSL expressions, evaluated: GLSL mod() is x - y * floor(x / y).
+function gmod(x: number, y: number): number { return x - y * Math.floor(x / y); }
+function glsl(src: string, re: RegExp, what: string): string {
+  const m = re.exec(src);
+  assert.ok(m, what + ': its line is not in the shader any more; update this test with it');
+  return m![1];
+}
+function fn(expr: string, args: string[]): (...v: unknown[]) => number {
+  // The expression is a line of this repo's own shader: plain arithmetic only, nothing else is evaluated
+  assert.ok(/^[A-Za-z0-9_\s.+\-*/(),]+$/.test(expr), 'not plain arithmetic: ' + expr);
+  // eslint-disable-next-line no-new-func
+  const f = new Function(...args, 'gmod', 'return ' + expr.replace(/\bmod\(/g, 'gmod(') + ';') as (...v: unknown[]) => number;
+  return function (...v: unknown[]): number { return f(...v, gmod); };
+}
+
+test('Flythrough: the floor seams, the speed lines and the dust come toward the camera with the travel (as the frames do)', function () {
+  // A frame k sits at z = -(k - vis) * 10: its z grows with the travel. Each layer's pattern must move the same way.
+  const run = 37.3, dRun = 0.5;   // world units of travel, away from any wrap
+  const seam = fn(glsl(FLOOR_FS, /float zw = ([^;]+);/, 'the floor seams'), ['p', 'uZoff']);
+  // a seam is where zw is a multiple of 10: follow the one near p.z = -50 as uZoff grows
+  const zSeam = function (u: number): number { const zw0 = seam({ z: -50 }, u); return -50 + (Math.round(zw0 / 10) * 10 - zw0) / (seam({ z: -49 }, u) - zw0); };
+  const streak = fn(glsl(STREAK_VS, /float z = ([^;]+);/, 'the speed lines'), ['aS', 'span', 'uRun', 'speed']);
+  const dust = fn(glsl(DUST_VS, /vec3 p = vec3\([^,]+,[^,]+, ([^;]+)\);/, 'the dust'), ['aS', 'span', 'uRun']);
+  const rows: Array<[string, number]> = [
+    ['floor seams', zSeam(run + dRun) - zSeam(run)],
+    ['speed lines', streak({ z: 0.3 }, 240, run + dRun, 1) - streak({ z: 0.3 }, 240, run, 1)],
+    ['dust', dust({ z: 0.3 }, 160, run + dRun) - dust({ z: 0.3 }, 160, run)],
+  ];
+  const away = rows.filter(function (r) { return !(r[1] > 0); }).map(function (r) { return r[0] + ' moves ' + r[1].toFixed(2); });
+  assert.deepEqual(away, []);
+});
+
+test('Flythrough: a speed line is brightest at its head, the end nearest the camera', function () {
+  const line = /vC = [^;]*\* \(([^()]*position\.y[^()]*)\);/.exec(STREAK_VS);
+  assert.ok(line, 'the streak colour line is not in the shader any more; update this test with it');
+  const glow = fn(line![1], ['position']);
+  // the quad runs from z (position.y = 0) to z + len (position.y = 1): y = 1 is the end nearest the camera
+  assert.ok(/z \+ position\.y \* len/.test(STREAK_VS), 'the streak geometry changed; update this test with it');
+  assert.ok(glow({ y: 1 }) > glow({ y: 0 }), 'brighter at the head than at the tail');
+});
+
+// ---- 3. The beat clock -----------------------------------------------------------------------
+const INTENSITIES = [0.45, 0.5, 0.55, 0.6, 0.75, 1];
+
+for (const I of INTENSITIES) {
+  test('Flythrough at intensity ' + I + ' in a groove: the frames pass on the kick (travel on the music\'s clock, no lag)', function () {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    visit(s, 16.4, 48.0, I, 0);
+    const live = 48.0;
+    const lag = gmod(live - inner(s).dist + 0.5, 1) - 0.5;   // beats the travel trails the live beat (mod 1)
+    assert.ok(Math.abs(lag) < 1e-6, 'the travel is ' + lag.toFixed(3) + ' beat off the live beat');
+    const gateLag = gmod(live - inner(s).dist + 4, 8) - 4;    // and on the 8-beat gate grid of the phrase
+    assert.ok(Math.abs(gateLag) < 1e-6, 'the gates are ' + gateLag.toFixed(3) + ' beat off the phrase');
+  });
+}
+
+for (const I of [0.5, 0.75, 1]) {
+  test('Flythrough at intensity ' + I + ': each gate is passed once, on its downbeat', function () {
+    const s = new Flythrough();
+    s.enter();
+    let last = inner(s).burstT;
+    const fired: number[] = [];
+    visit(s, 3.3, 41.0, I, 0, function (pos) {
+      const b = inner(s).burstT;
+      if (b < last) fired.push(pos);   // burstT is set back to 0 by a pass
+      last = b;
+    });
+    const step = DT * BPM / 60;
+    const expected = [8, 16, 24, 32, 40];
+    assert.equal(fired.length, expected.length, 'passes at ' + fired.map(function (p) { return p.toFixed(2); }).join(', '));
+    fired.forEach(function (p, i) { assert.ok(p >= expected[i] - 1e-9 && p < expected[i] + step + 1e-9, 'a pass at beat ' + p.toFixed(3) + ', not on ' + expected[i]); });
+  });
+}
+
+test('Flythrough: a visit that began 0.4 beat later shows the same picture at the same live beat', function () {
+  const runs = [16.0, 16.4].map(function (from, i) {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    visit(s, from, 48.0, 0.45, i * 7.3);   // a quiet groove; the scene's own counts differ as well
+    return {
+      camera: s.camera.position.toArray(),
+      frames: Array.from(inner(s).fOff.array as Float32Array),
+      gate: inner(s).u.uGateA.value.toArray(),
+    };
+  });
+  const close = function (a: number[], b: number[]): boolean { return a.length === b.length && a.every(function (v, k) { return Math.abs(v - b[k]) < 1e-6; }); };
+  assert.ok(close(runs[0].camera, runs[1].camera), 'camera ' + runs[0].camera + ' vs ' + runs[1].camera);
+  assert.ok(close(runs[0].gate, runs[1].gate), 'gate ' + runs[0].gate + ' vs ' + runs[1].gate);
+  assert.ok(close(runs[0].frames, runs[1].frames), 'frame positions differ');
+});
+
+for (const dropAtReturn of [false, true]) {
+  test('Flythrough: after a breakdown the kick ' + (dropAtReturn ? 'drops back in (a new phrase)' : 'comes back without a drop') + ': the travel never goes back and is on the clock within a beat', function () {
+    const s = new Flythrough();
+    s.enter();
+    let last = -Infinity, back = 0;
+    const watch = function (): void { const d = inner(s).dist; if (d < last - 1e-9) back++; last = d; };
+    visit(s, 0, 16, 1, 0, watch);                                                    // groove
+    const step = DT * BPM / 60;
+    for (let pos = 16; pos < 32; pos += step) {                                      // breakdown: slow drift
+      s.update({ audio: audio(pos, 0.18, { breakdown: true }), t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
+      watch();
+    }
+    // the kick is back at live beat 32; with a drop the page starts a new phrase there (beatIndex from 0)
+    const origin = dropAtReturn ? 32 : 0;
+    for (let pos = 32; pos <= 40 + 1e-9; pos += step) {
+      const rel = pos - origin;
+      const a = audio(rel, 1, { onDrop: dropAtReturn && pos === 32, dropFlash: dropAtReturn ? Math.exp(-(pos - 32) / 1.5) : 0 });
+      s.update({ audio: a, t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
+      watch();
+      if (pos >= 33.05) {
+        const lag = gmod(rel - inner(s).dist + 0.5, 1) - 0.5;
+        assert.ok(Math.abs(lag) < 1e-6, 'at live beat ' + pos.toFixed(2) + ' the travel is ' + lag.toFixed(3) + ' beat off');
+      }
+    }
+    assert.equal(back, 0, 'the travel went backwards');
+  });
+}
+
+// ---- 4. Robust whatever the frame holds -------------------------------------------------------
+const NAN = Number.NaN;
+const ROWS: Array<[string, Partial<Frame>]> = [
+  ['a normal frame', {}],
+  ['no audio at all', { audio: undefined as unknown as Frame['audio'] }],
+  ['dt 0', { dt: 0 }],
+  ['bpm 0 and silence', { audio: audio(20.3, 0, { bpm: 0, kick: 0, beat: 0 }) }],
+  ['NaN everywhere', { t: NAN, beats: NAN, travel: NAN, dt: NAN, variant: NAN, audio: audio(20.3, NAN, { beatPos: NAN, beatPhase: NAN, bpm: NAN, beatIndex: NAN }) }],
+  ['a negative variant', { variant: -7 }],
+  ['a huge variant', { variant: 1e9 + 3 }],
+  ['a breakdown', { audio: audio(20.3, 0.18, { breakdown: true }) }],
+  ['a drop', { audio: audio(0, 1, { onDrop: true, dropFlash: 1, beatIndex: 0, beatPhase: 0 }) }],
+  ['hours into a set', { t: 4e4, beats: 9e4, travel: 9e4, audio: audio(1e6 + 0.3, 0.9) }],
+];
+function numbers(v: unknown): number[] {
+  return typeof v === 'number' ? [v]
+    : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
+    : v instanceof THREE.Color ? [v.r, v.g, v.b]
+    : v instanceof THREE.Matrix3 || v instanceof THREE.Matrix4 ? Array.from(v.elements)
+    : [];
+}
+for (const [name, over] of ROWS) {
+  test('Flythrough update() with ' + name + ': no throw, every uniform and instance value finite', function () {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    const base = { audio: audio(20.3, 0.9), t: 10, beats: 20, travel: 20, dt: DT, colors: colors(), variant: 0 };
+    for (let i = 0; i < 3; i++) s.update(Object.assign({}, base, over) as Frame);
+    const bad: string[] = [];
+    s.scene.traverse(function (o) {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (!m || !m.uniforms) return;
+      for (const k of Object.keys(m.uniforms)) if (numbers(m.uniforms[k].value).some(function (n) { return !Number.isFinite(n); })) bad.push(k);
+    });
+    const arrays = [inner(s).fOff.array as Float32Array];
+    arrays.forEach(function (arr) { if (Array.from(arr).some(function (n) { return !Number.isFinite(n); })) bad.push('instances'); });
+    if (!s.camera.position.toArray().every(Number.isFinite)) bad.push('camera');
+    assert.deepEqual(Array.from(new Set(bad)), []);
+  });
+}
