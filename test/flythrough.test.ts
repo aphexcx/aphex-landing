@@ -29,7 +29,7 @@ function audio(pos: number, intensity: number, over: Record<string, unknown> = {
   }, over) as Frame['audio'];
 }
 
-type Internals = { dist: number; passBeats: number; burstT: number; fOff: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
+type Internals = { dist: number; passBeats: number; burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
 
 /** Run a visit from live beat `from` to live beat `to` (frames at 60 a second). `onStep` sees every frame. */
@@ -154,33 +154,81 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
   assert.ok(close(runs[0].frames, runs[1].frames), 'frame positions differ');
 });
 
-for (const dropAtReturn of [false, true]) {
-  test('Flythrough: after a breakdown the kick ' + (dropAtReturn ? 'drops back in (a new phrase)' : 'comes back without a drop') + ': the travel never goes back and is on the clock within a beat', function () {
-    const s = new Flythrough();
-    s.enter();
-    let last = -Infinity, back = 0;
-    const watch = function (): void { const d = inner(s).dist; if (d < last - 1e-9) back++; last = d; };
-    visit(s, 0, 16, 1, 0, watch);                                                    // groove
-    const step = DT * BPM / 60;
-    for (let pos = 16; pos < 32; pos += step) {                                      // breakdown: slow drift
-      s.update({ audio: audio(pos, 0.18, { breakdown: true }), t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
-      watch();
-    }
-    // the kick is back at live beat 32; with a drop the page starts a new phrase there (beatIndex from 0)
-    const origin = dropAtReturn ? 32 : 0;
-    for (let pos = 32; pos <= 40 + 1e-9; pos += step) {
+// ---- 3b. Every way the travel leaves the music's clock and comes back --------------------------
+const GLIDE_MAX = 2.5;     // the fastest the travel may move, frames a beat (a frame a beat is normal); the drop's snap aside
+const REJOIN_BEATS = 32;   // back on the clock within this many beats of the kick's return
+interface Phase { beats: number; breakdown: boolean; drop?: boolean; jump?: number }
+interface Outcome { back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number }
+/** Play phases of the page's clock through one visit and watch the travel. */
+function play(phases: Phase[]): Outcome {
+  const s = new Flythrough();
+  s.enter();
+  const step = DT * BPM / 60;
+  let pos = 3.3, origin = 0, last = NaN, back = 0, fastest = 0, lastBurst = 99, rejoin = 0;   // burstT is 99 until a pass
+  const offBeatPasses: string[] = [];
+  let returnAt = NaN;
+  for (const p of phases) {
+    if (p.jump) pos += p.jump;                   // the clock steps (a hidden page, a re-lock)
+    if (p.drop) origin = pos;                    // a drop starts a new phrase where it lands
+    if (!p.breakdown && !p.jump) returnAt = pos;
+    const end = pos + p.beats;
+    let first = true;
+    while (pos < end - 1e-9) {
       const rel = pos - origin;
-      const a = audio(rel, 1, { onDrop: dropAtReturn && pos === 32, dropFlash: dropAtReturn ? Math.exp(-(pos - 32) / 1.5) : 0 });
-      s.update({ audio: a, t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
-      watch();
-      if (pos >= 33.05) {
-        const lag = gmod(rel - inner(s).dist + 0.5, 1) - 0.5;
-        assert.ok(Math.abs(lag) < 1e-6, 'at live beat ' + pos.toFixed(2) + ' the travel is ' + lag.toFixed(3) + ' beat off');
+      const dropNow = !!p.drop && first;
+      s.update({ audio: audio(rel, p.breakdown ? 0.18 : 1, { breakdown: p.breakdown, onDrop: dropNow, dropFlash: dropNow ? 1 : 0 }), t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
+      const d = inner(s).dist;
+      if (d < last - 1e-9) back++;
+      if (!dropNow && Number.isFinite(last)) fastest = Math.max(fastest, (d - last) / step);
+      const b = inner(s).burstT;
+      if (b < lastBurst && gmod(rel, 1) > step + 1e-9) offBeatPasses.push('gate ' + Math.round(d) + ' at phrase beat ' + rel.toFixed(3));
+      lastBurst = b;
+      if (!p.breakdown && Number.isFinite(returnAt) && inner(s).mode === 'locked' && Math.abs(gmod(rel - d + 4, 8) - 4) < 1e-6) {
+        rejoin = Math.max(rejoin, pos - returnAt);
+        returnAt = NaN;
+      }
+      last = d;
+      pos += step;
+      first = false;
+    }
+  }
+  const endLag = Math.abs(gmod(pos - step - origin - last + 4, 8) - 4);
+  return { back, fastest, offBeatPasses, rejoin, endLag };
+}
+
+test('Flythrough: every way the travel leaves the music\'s clock comes back with a bounded speed, no gate off the beat, never backwards', function () {
+  const rows: Array<[string, Phase[]]> = [];
+  for (const L of [1, 4, 16, 32, 64, 128]) {
+    for (const finalDrop of [false, true]) {
+      const ends = ' then the kick ' + (finalDrop ? 'drops back in' : 'is back without a drop');
+      rows.push(['a breakdown of ' + L + ' beats' + ends,
+        [{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: 48, breakdown: false, drop: finalDrop }]]);
+      // the same breakdown ending without a drop, broken into by a second breakdown part-way through the glide back
+      const glide = play([{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: 48, breakdown: false }]).rejoin || 1;
+      for (const f of [0.25, 0.5, 0.75]) {
+        if (glide * f < DT * BPM / 60) continue;
+        rows.push(['a breakdown of ' + L + ' beats, another at ' + f + ' of the glide back,' + ends,
+          [{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: glide * f, breakdown: false },
+            { beats: 4, breakdown: true }, { beats: 48, breakdown: false, drop: finalDrop }]]);
       }
     }
-    assert.equal(back, 0, 'the travel went backwards');
-  });
-}
+  }
+  for (const j of [0.37, 3.9, 13.3, 64.6]) {
+    rows.push(['the clock steps ' + j + ' beats forward in a groove', [{ beats: 16, breakdown: false }, { beats: 40, breakdown: false, jump: j }]]);
+  }
+  rows.push(['a breakdown at the scene\'s entry, then the kick', [{ beats: 12, breakdown: true }, { beats: 48, breakdown: false }]]);
+  const bad: string[] = [];
+  for (const [name, phases] of rows) {
+    const o = play(phases);
+    if (o.back) bad.push(name + ': went backwards ' + o.back + ' times');
+    if (o.fastest > GLIDE_MAX + 1e-6) bad.push(name + ': moved ' + o.fastest.toFixed(2) + ' frames a beat');
+    if (o.offBeatPasses.length) bad.push(name + ': ' + o.offBeatPasses.join(', '));
+    if (o.rejoin > REJOIN_BEATS) bad.push(name + ': on the clock only ' + o.rejoin.toFixed(1) + ' beats after the kick');
+    if (o.endLag > 1e-6) bad.push(name + ': ends ' + o.endLag.toFixed(3) + ' beat off the clock');
+  }
+  assert.ok(rows.length >= 50, rows.length + ' rows');
+  assert.deepEqual(bad, []);
+});
 
 // ---- 4. Robust whatever the frame holds -------------------------------------------------------
 const NAN = Number.NaN;
@@ -216,7 +264,7 @@ for (const [name, over] of ROWS) {
       if (!m || !m.uniforms) return;
       for (const k of Object.keys(m.uniforms)) if (numbers(m.uniforms[k].value).some(function (n) { return !Number.isFinite(n); })) bad.push(k);
     });
-    const arrays = [inner(s).fOff.array as Float32Array];
+    const arrays = [inner(s).fOff.array as Float32Array, inner(s).fInfo.array as Float32Array];
     arrays.forEach(function (arr) { if (Array.from(arr).some(function (n) { return !Number.isFinite(n); })) bad.push('instances'); });
     if (!s.camera.position.toArray().every(Number.isFinite)) bad.push('camera');
     assert.deepEqual(Array.from(new Set(bad)), []);

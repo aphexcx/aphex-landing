@@ -20,6 +20,7 @@ const G = 8;            // logo units to world units: frames and gates are 80 wi
 const GATE = 8;         // every 8th frame is a solid gate: one every two bars
 const NF = 9;           // frames drawn ahead of the camera (FRAME_FS has faded them out by FADE_R)
 const FADE_R = 7.6;     // frames: 75 world units, where FRAME_FS fades them to nothing
+const GLIDE_MAX = 2.5;  // the fastest the travel rejoins the clock, in frames a beat (a frame a beat is normal)
 const NG = 4;           // gates drawn (the one just passed, and three ahead)
 const NOTCH = 0.42;     // camera height above the logo's centre (logo units): the slot under the top bars
 const FLOOR_Y = -NOTCH * G - 9.6;
@@ -161,6 +162,19 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col) {
   col *= 1.0 - L.x * 0.94;
   return col + uColC * L.x * 0.025 + mix(uColA, uColB, 0.3) * halo * corona * (0.3 + 0.35 * uBeat);
 }
+// The logo at a fixed mip level for the god rays' march: a lookup inside a loop with a jitter per pixel has no
+// usable derivatives, so the level is given (2: soft-edged shadows, and cheaper)
+vec2 logoLod(vec2 p) {
+  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec2(0.0);
+  return textureLod(uLogo, uv, 2.0).rg;
+}
+float destLod(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
+  float fz = dot(rd, dirL);
+  if (fz < 0.85) return 0.0;
+  vec2 q = vec2(dot(rd, rt), dot(rd, up)) / fz;
+  return logoLod(q / (DEST * (1.0 + 0.015 * uBeat)) + vec2(0.0, 0.105)).x;
+}
 vec3 ndcRay(vec2 q) {
   vec4 v = uInvProj * vec4(q, 1.0, 1.0);
   return nrm(mat3(uCamWorld) * (v.xyz / (abs(v.w) < 1e-6 ? 1e-6 : v.w)));
@@ -168,12 +182,12 @@ vec3 ndcRay(vec2 q) {
 // How much of the core can be seen at screen point q: the two gates ahead and the far logo block it.
 float coreVis(vec2 q, vec3 ro, vec3 dirL, vec3 rt, vec3 up) {
   vec3 d = ndcRay(q);
-  float vis = 1.0 - destL(d, dirL, rt, up).x;
+  float vis = 1.0 - destLod(d, dirL, rt, up);
   if (d.z < -1e-3) {
     float t = (uGateA.z - ro.z) / d.z;
-    if (t > 0.0) vis *= 1.0 - logo((ro.xy + d.xy * t - uGateA.xy) / (GW * 5.0)).x;
+    if (t > 0.0) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateA.xy) / (GW * 5.0)).x;
     t = (uGateB.z - ro.z) / d.z;
-    if (t > 0.0) vis *= 1.0 - logo((ro.xy + d.xy * t - uGateB.xy) / (GW * 5.0)).x;
+    if (t > 0.0) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateB.xy) / (GW * 5.0)).x;
   }
   return vis;
 }
@@ -309,6 +323,8 @@ void main() {
   vec3 col = c * e * b + mix(c, vec3(1.0), 0.4) * core * b * 1.8 * step(style, 2.5);
   float dist = length(vW - cameraPosition);
   col *= exp(-dist * 0.011) * (1.0 - smoothstep(35.0, 75.0, dist)) * (1.0 - uMirror * 0.5);
+  // each pass stays on its own side of the floor (the plane crosses it; the mirror pass would glow over the letters)
+  if (uMirror > 0.5 ? vW.y > uFloorY : vW.y < uFloorY) discard;
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
 
@@ -498,12 +514,14 @@ export class Flythrough extends Base {
   private gates: THREE.Mesh[] = [];
   private gateU: Uni[] = [];
   private floor: THREE.Mesh;
+  private sparks: THREE.Points;
 
   private dist = 0;          // frames travelled: in a groove the music's clock (base + the phrase's beat)
-  private base = 0;          // whole gates added so the travel only goes forward (drops, drifts)
-  private drifting = false;  // in a breakdown: drifting on from the clock
-  private glide = 1;         // 0..1 over the beat that glides from a drift back onto the clock
-  private glideFrom = 0;
+  private mode: 'locked' | 'drift' | 'glide' = 'locked';
+  private base = 0;          // locked: dist = base + the phrase's beat (base is whole gates)
+  private prevLive = 0;      // the phrase's beat last frame (to see the clock step)
+  // A glide segment: dist = d0 + v * (live - l0) until live reaches the beat L, where dist is the gate G
+  private seg = { d0: 0, l0: 0, v: 1, L: 0, G: 0 };
   private started = false;
   private lastGate = 0;
   private passBeats = 99;    // beats since the camera last went through a gate
@@ -630,7 +648,7 @@ export class Flythrough extends Base {
     for (let i = 0; i < ka.length; i++) ka[i] = Math.random();
     kg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3));
     kg.setAttribute('aS', new THREE.BufferAttribute(ka, 4));
-    const sparks = new THREE.Points(kg, new THREE.ShaderMaterial({
+    const sparks = this.sparks = new THREE.Points(kg, new THREE.ShaderMaterial({
       uniforms: shared(Object.assign({}, this.dustU, this.sparkU)), vertexShader: SPARK_VS, fragmentShader: DUST_FS,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
@@ -650,6 +668,37 @@ export class Flythrough extends Base {
   resize(w: number, h: number): void {
     super.resize(w, h);
     this.dustU.uSize.value = 46 * Math.max(1, h) / 1080;
+  }
+
+  /**
+   * Rejoin the clock from travel d at the phrase's beat l: on the clock already, lock; else glide to the next
+   * gate and land it exactly on a beat, at a speed (frames a beat) of at most GLIDE_MAX, as near 1 as the beats
+   * allow, a downbeat of the phrase preferred (it hands over to the lock).
+   */
+  private plan(d: number, l: number): void {
+    const off = mod(l - d, GATE);
+    if (off < 1e-6 || off > GATE - 1e-6) { this.mode = 'locked'; this.base = d - l; return; }
+    this.mode = 'glide';
+    this.segment(d, l, 1, true);
+  }
+
+  /**
+   * The next segment from travel d at the phrase's beat l: reach the next gate exactly on a beat, at a speed
+   * (frames a beat) of at most GLIDE_MAX and as near `speed` as the beats allow; `downbeat` prefers landing on
+   * a downbeat of the phrase. Used by the glide back to the clock (speed 1) and by a breakdown's slow drift.
+   */
+  private segment(d: number, l: number, speed: number, downbeat: boolean): void {
+    const G = GATE * Math.floor(d / GATE + 1e-9) + GATE;
+    const D = G - d;
+    let bestL = Math.floor(l) + 1, best = Infinity;
+    for (let L = Math.floor(l) + 1; L <= Math.floor(l) + 6 * GATE; L++) {
+      const v = D / (L - l);
+      if (v > GLIDE_MAX) continue;
+      const score = Math.abs(Math.log(v / speed)) - (downbeat && mod(L, GATE) === 0 ? 0.9 : 0);
+      if (score < best) { best = score; bestL = L; }
+    }
+    this.seg.d0 = d; this.seg.l0 = l; this.seg.L = bestL; this.seg.G = G;
+    this.seg.v = D / (bestL - l);
   }
 
   /** The camera's look for a variant (sway, look-ahead, FOV, pitch), eased by k (1 = at once). */
@@ -689,42 +738,51 @@ export class Flythrough extends Base {
     const v = f.variant || 0;
 
     // ---- Travel: frame k passes on beat k of the phrase, the gates on its beats 0 and 8 ----
-    // In a groove the travel IS the music's clock (the phrase's running beat) plus a whole number of gates
-    // that only grows, so a new phrase (a drop) carries on forward. The intensity changes how it looks (the
-    // depth of the shove after each kick), never where the beat lands. In a breakdown there is no kick to land
-    // on: the scene drifts on slowly from where the clock left it; when the kick is back it glides onto the
-    // clock within one beat, or jumps there under the drop's flash.
+    // LOCKED (a groove): the travel IS the music's clock, the phrase's running beat plus whole gates, so a frame
+    // passes on every kick at any intensity (the intensity only sets the depth of the shove after it).
+    // DRIFT (a breakdown, no kick to land on): it drifts on slowly from where the clock left it, still landing
+    // each gate on a beat (segments as below, at the breakdown's slow speed).
+    // GLIDE (leaving a drift, or the clock stepped: a hidden page, a re-lock): it rejoins the clock in segments,
+    // each landing the next gate exactly on a beat at between 0.4 and 2.5 times the normal speed (slower only
+    // right before a gate); a segment that lands on a downbeat of the phrase hands over to the lock. So no gate
+    // is passed off the beat and nothing warps. A DROP snaps forward (under one gate) under the page's flash.
     const live = (isFinite(a.beatIndex) ? a.beatIndex : 0) + fb;
+    const step = dt * bpm / 60;
     const vt = mod(v, 4);
     if (!this.started) {
       this.started = true;
+      this.mode = 'locked';
       this.base = 0;
       this.dist = live;
-      this.drifting = false;
-      this.glide = 1;
+      this.prevLive = live;
       this.lastGate = Math.floor(this.dist / GATE);
       this.lastVis = this.dist;
       this.camLook(vt, 1); // the variant's look at once: a visit is the same whenever it began
     }
+    // the clock stepped (its own phase correction moves it by at most about 0.01 beat a frame)
+    const jumped = Math.abs(live - this.prevLive - step) > 0.05;
+    this.prevLive = live;
     if (a.breakdown) {
-      this.drifting = true;
-      this.dist += dt * (bpm / 60) * Math.min(1, 0.12 + 0.9 * inten);
+      // The slow drift lands each gate on a beat too
+      const cruise = Math.min(1, 0.12 + 0.9 * inten);
+      if (this.mode !== 'drift' || jumped) { this.mode = 'drift'; this.segment(this.dist, live, cruise, false); }
+      const sg = this.seg;
+      for (let guard = 0; guard < 4 && live >= sg.L; guard++) { this.dist = sg.G; this.segment(sg.G, sg.L, cruise, false); }
+      this.dist = Math.max(this.dist, sg.d0 + sg.v * (live - sg.l0));
+    } else if (a.onDrop) {
+      this.base = GATE * Math.ceil((this.dist - live) / GATE - 1e-9);
+      this.dist = this.base + live;
+      this.mode = 'locked';
+    } else if (this.mode === 'locked' && !jumped) {
+      this.dist = this.base + live;
     } else {
-      let locked = this.base + live;
-      if (locked < this.dist) {
-        // The clock is behind the travel (after a drift, or a new phrase at a drop): whole gates forward
-        this.base += GATE * Math.ceil((this.dist - locked) / GATE - 1e-9);
-        locked = this.base + live;
+      if (this.mode !== 'glide' || jumped) this.plan(this.dist, live);
+      const sg = this.seg;
+      for (let guard = 0; guard < 4 && this.mode === 'glide' && live >= sg.L; guard++) {
+        this.dist = sg.G; // the gate, on the beat
+        if (mod(sg.L, GATE) === 0) { this.mode = 'locked'; this.base = sg.G - sg.L; } else this.plan(sg.G, sg.L);
       }
-      if (this.drifting) {
-        this.drifting = false;
-        if (!a.onDrop) { this.glideFrom = this.dist; this.glide = 0; }
-      }
-      if (this.glide < 1) {
-        this.glide = Math.min(1, this.glide + dt * bpm / 60);
-        const e = this.glide * this.glide * (3 - 2 * this.glide);
-        this.dist = Math.max(this.dist, this.glideFrom + (locked - this.glideFrom) * e);
-      } else this.dist = locked;
+      this.dist = this.mode === 'locked' ? this.base + live : Math.max(this.dist, sg.d0 + sg.v * (live - sg.l0));
     }
     const vis = this.dist + (1 - Math.pow(1 - fb, 3) - fb) * kin;
     // A gate is passed once, going forward, when the travel (not its shove) reaches it: on its downbeat
@@ -828,6 +886,7 @@ export class Flythrough extends Base {
 
     // ---- Floor, streaks ----
     this.floor.position.set(cx, FLOOR_Y, -330);
+    this.sparks.visible = this.burstT < 2.6; // drawn only while a burst lives
     this.sparkU.uBurstT.value = this.burstT;
     this.sparkU.uBurstPos.value.set(pathX(this.burstK), pathY(this.burstK), -(this.burstK - vis) * SP);
     this.streakU.uCamXY.value.set(cx, cy);
