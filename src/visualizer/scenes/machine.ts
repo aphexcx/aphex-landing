@@ -68,10 +68,11 @@ const M = {
   uHaze: { value: new THREE.Color() },
   uPx: { value: 1 },
   uBeatN: { value: 0 },                    // integer beat count, for spark bursts
+  uBeatM: { value: 0 },                    // the MUSIC's beat position (audio.beatPos) mod 1024: every beat pattern runs on it
 };
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
-uniform float uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uFace, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
+uniform float uBeatM, uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uFace, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
 uniform vec4 uWave;
 uniform vec2 uSurge;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze;
@@ -108,7 +109,7 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   float ch = fract(nm * 0.0625 - uChase + k * 0.1875);
   float chase = smoothstep(0.88, 0.97, ch) * (1.0 - uCalm * 0.8);
   // slow breathing in breakdowns
-  float breath = 0.5 + 0.5 * sin(uBeats * 0.785 + nm * 0.21 + k * 0.4);
+  float breath = 0.5 + 0.5 * sin(uBeatM * TAU / 8.0 + nm * 0.21 + k * 0.4);
   float base = mix(0.28, 0.18 + 0.36 * breath, uCalm);
   // the phrase's surge: one bright ring racing up the shaft towards the camera
   float ds = z - uSurge.x;
@@ -320,7 +321,7 @@ float panelPattern(vec2 q, vec4 h, float n, out float detail) {
     float rows = 8.0;
     float i = floor(q.y * rows), f = fract(q.y * rows);
     float band = h.w < 0.33 ? uLevel.x : h.w < 0.66 ? uLevel.y : uLevel.z;
-    float lvl = clamp(band * 0.9 + 0.12 * sin(uBeats * 3.0 + n), 0.0, 1.0) * mix(1.0, 0.5, uCalm);
+    float lvl = clamp(band * 0.9 + 0.12 * sin(uBeatM * PI + n), 0.0, 1.0) * mix(1.0, 0.5, uCalm);
     float onb = step(i / rows, lvl);
     float bar = aaStep(0.18, f) * (1.0 - aaStep(0.82, f)) * aaStep(0.06, q.x) * (1.0 - aaStep(0.94, q.x));
     p = bar * (0.12 + 1.1 * onb * (0.7 + 0.3 * i / rows));
@@ -328,15 +329,15 @@ float panelPattern(vec2 q, vec4 h, float n, out float detail) {
     vec2 g = q * vec2(6.0, 7.0);
     vec2 id = floor(g), fp = fract(g) - 0.5;
     float dm = 1.0 - smoothstep(0.2, 0.34, length(fp));
-    float blink = step(0.55 - 0.35 * uLevel.z, hash21(id + vec2(mod(n, 97.0), floor(uBeats * 4.0))));
+    float blink = step(0.55 - 0.35 * uLevel.z, hash21(id + vec2(mod(n, 97.0), floor(uBeatM * 4.0))));
     p = dm * (0.1 + 1.1 * blink);
   } else if (t < 4.0) {                // a tube with dashes running down the shaft
     float tx = (q.x - 0.5) * 7.0;
     float tube = exp(-tx * tx);
-    float dash = smoothstep(0.35, 0.5, fract(q.y * 2.0 + uBeats * 2.0)) * (1.0 - smoothstep(0.85, 1.0, fract(q.y * 2.0 + uBeats * 2.0)));
+    float dash = smoothstep(0.35, 0.5, fract(q.y * 2.0 + uBeatM * 2.0)) * (1.0 - smoothstep(0.85, 1.0, fract(q.y * 2.0 + uBeatM * 2.0)));
     p = tube * (0.45 + 0.9 * dash) + 0.1 + 0.3 * frame;
   } else if (t < 5.0) {                // the logo, scrolling as an LED marquee
-    vec2 g = vec2(q.y * 34.0 + uBeats * 3.0, q.x * 9.0);
+    vec2 g = vec2(q.y * 34.0 + uBeatM * 3.625, q.x * 9.0);   // 58/16 columns a beat: whole laps of 58 over 1024 beats
     vec2 id = floor(g), fp = fract(g) - 0.5;
     float col = mod(id.x, 58.0);
     vec2 lp = vec2((col - 5.0) / 24.0 - 1.0, (id.y + 0.5) / 9.0 * 0.5 - 0.25);
@@ -347,7 +348,7 @@ float panelPattern(vec2 q, vec4 h, float n, out float detail) {
     vec2 g = q * vec2(3.0, 5.0);
     vec2 id = floor(g), fp = fract(g) - 0.5;
     float s = hash21(id + mod(n, 53.0));
-    float led = (1.0 - smoothstep(0.08, 0.16, length(fp * vec2(1.0, 0.6)))) * step(0.6, s) * (0.4 + 0.6 * step(0.5, fract(s * 7.0 + uBeats * 0.5)));
+    float led = (1.0 - smoothstep(0.08, 0.16, length(fp * vec2(1.0, 0.6)))) * step(0.6, s) * (0.4 + 0.6 * step(0.5, fract(s * 7.0 + uBeatM * 0.5)));
     p = 0.05 + led * 2.0 + 0.25 * frame;
   }
   float avg = t < 1.0 ? 0.7 : t < 2.0 ? 0.35 : t < 3.0 ? 0.3 : t < 4.0 ? 0.35 : t < 5.0 ? 0.25 : 0.12;
@@ -366,7 +367,7 @@ void main() {
     col = vEmit * p * 1.5;
     col += 0.25 * envRefl(vW, reflect(-V, N), 0.05);      // glass over the light
   } else if (vPart > 1.5) {
-    float blink = 0.5 + 0.5 * step(0.5, fract(vH.y * 9.0 + uBeats * (0.5 + floor(vH.x * 3.0) * 0.5)));
+    float blink = 0.5 + 0.5 * step(0.5, fract(vH.y * 9.0 + uBeatM * (0.5 + floor(vH.x * 3.0) * 0.5)));
     col = normCol(mix(uP3, uP2, step(0.5, vH.z))) * (0.5 + 1.6 * blink * (0.4 + uLevel.z)) + vEmit * 0.5;
   } else {
     // machined panel seams on every face of the housing
@@ -413,7 +414,7 @@ void main() {
   float hh = hash21(vec2(mod(id.x, 48.0), mod(id.y, NPER)));
   float rib = smoothstep(0.42, 0.5, abs(f.x - 0.5));
   float win = step(0.86, hh) * (1.0 - smoothstep(0.25, 0.35, abs(f.x - 0.5))) * (1.0 - smoothstep(0.3, 0.42, abs(f.y - 0.5)));
-  float blink = 0.4 + 0.6 * step(0.3, fract(hh * 13.0 + uBeats * 0.25));
+  float blink = 0.4 + 0.6 * step(0.3, fract(hh * 13.0 + uBeatM * 0.25));
   vec3 lamp = normCol(hh > 0.95 ? uP3 : uP2) * win * blink * 0.9;
   float dist = length(cameraPosition - vW);
   // a hot band of light running down the wall with the beat
@@ -451,9 +452,9 @@ void main() {
   float glint = exp(-gd * gd);
 #ifdef EDGE
   // bevels and sides: light running round the letters
-  float run = 0.75 + 0.25 * sin(vLoc.x * 2.2 - uBeats * 3.14159);
+  float run = 0.75 + 0.25 * sin(vLoc.x * 2.2 - uBeatM * PI);
   // neon in the saturated colour round a white face
-  vec3 ec = mix(edge, hueOf(uP1), 0.55 + 0.25 * sin(vLoc.x * 0.5 - uBeats * 0.4));
+  vec3 ec = mix(edge, hueOf(uP1), 0.55 + 0.25 * sin(vLoc.x * 0.5 - uBeatM * TAU / 16.0));
   vec3 col = ec * (1.3 + 0.8 * uPulse + 2.2 * uArrive + 1.5 * uDropE) * run;
   col += edge * glint * 2.2;
   col += 0.4 * envRefl(vW, R, 0.1);
@@ -507,7 +508,7 @@ void main() {
   vec3 col;
   if (vPart > 0.5) {
     float segs = 40.0;
-    float ch = fract((vSeg - uBeats * 4.0) / segs);
+    float ch = fract((vSeg - uBeatM * 5.0) / segs);
     float chase = smoothstep(0.8, 1.0, ch) + smoothstep(0.8, 1.0, fract(ch + 0.5));
     float lvl = 0.35 + chase * (0.8 + uPulse) * (1.0 - 0.6 * uCalm) + uArrive * 1.4 + uDropE * 2.0;
     vec3 c = vPart > 1.5 ? hueOf(uEdge) * (1.4 + uArrive * 2.0) : normCol(mix(uP1, uP3, chase * 0.5)) * lvl;
@@ -869,7 +870,9 @@ export class Machine implements Scene {
     this.spin = mod(this.spin + this.spinSpeed * dt * (0.35 + 0.65 * inten), Math.PI * 2);
     this.orbit = mod(this.orbit + this.orbitSpeed * dt * (0.4 + 0.6 * inten), Math.PI * 2);
     M.uSpin.value = this.spin;
-    M.uChase.value = mod(M.uChase.value + dt * bps * 0.5 * (0.3 + 0.7 * inten), 1024);
+    // every beat pattern runs on the music's beat clock, never on the scene's own count
+    M.uBeatM.value = mod(a.beatPos, 1024);
+    M.uChase.value = mod(a.beatPos * 0.5, 1024);
 
     // ---- the beat wave, the bar's sweep, the phrase ----
     const bar = a.beatInBar === 0 ? 1 : 0;
