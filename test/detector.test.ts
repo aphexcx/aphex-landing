@@ -36,7 +36,7 @@ interface Result {
   /** Invariant B: beats from the start of steady drums to the last moment of breakdown in them (0: none). */
   outBeats: number | null;
   failures: string[];
-  /** The kind of each failure (tempo, lock, phase, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B). */
+  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B). */
   kinds: string[];
 }
 
@@ -86,7 +86,7 @@ function judge(row: Row, r: Run): Result {
     const n = beatKicks.filter(function (t) { return t >= e.phase![0] && t <= e.phase![1]; }).length;
     const m = median(errs);
     phase = errs.length ? (m >= 0 ? '+' : '') + m.toFixed(0) + ' (' + errs.length + '/' + n + ' locked)' : 'never locked';
-    if (!errs.length || errs.length < n / 2) fail('lock', 'locked on ' + errs.length + ' of ' + n + ' kicks');
+    if (!errs.length || errs.length < n / 2) fail('phase', 'locked on ' + errs.length + ' of ' + n + ' kicks');
     else if (Math.abs(m) > PHASE_MS) fail('phase', 'beat ' + m.toFixed(0) + ' ms off the kick');
     // The kick effects (onKick: the Particles burst, the kick envelope) fire on kicks
     const ks = row.track.kickTimes;

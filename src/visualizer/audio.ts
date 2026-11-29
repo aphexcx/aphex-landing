@@ -31,7 +31,7 @@ export interface AudioFrame {
   breakdown: boolean;
   // Events, true for exactly one frame
   onBeat: boolean;
-  onKick: boolean;     // a kick/onset was heard this frame
+  onKick: boolean;     // a kick was heard this frame
   onBar: boolean;
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
@@ -577,9 +577,10 @@ export class AudioEngine {
     // Peak picking on the previous hop
     const p = this.odfPrev;
     if (this.signal && p > thresh && p >= odf && p > this.odfPrev2 && t - this.lastOnset > 0.1) {
-      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
       // A kick is an onset that is also a clear jump in the bass band
-      if (Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0) {
+      const kick = Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0;
+      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6), kick);
+      if (kick) {
         this.lastKick = t;
         this.kickTimes.push(t);
       }
@@ -595,16 +596,22 @@ export class AudioEngine {
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
   }
 
-  private onOnset(t: number, now: number, strength: number): void {
+  /**
+   * Every onset feeds the tempo and the beat clock's phase; only a kick fires the kick effects
+   * (kick, onKick), so hats, snares and a lead never burst the picture as if they were the kick.
+   */
+  private onOnset(t: number, now: number, strength: number, kick: boolean): void {
     this.lastOnset = t;
-    this.kickEnv = 1;
-    this.frame.onKick = true;
     const w = Math.min(4, Math.max(0.5, strength));
     this.onsetTimes.push(t);
     this.onsetStrengths.push(w);
     while (this.onsetTimes.length > 0 && t - this.onsetTimes[0] > 10) {
       this.onsetTimes.shift();
       this.onsetStrengths.shift();
+    }
+    if (kick) {
+      this.kickEnv = 1;
+      this.frame.onKick = true;
     }
     // Phase error of this onset relative to the beat clock
     // Where the beat clock stood when the onset happened (it is slightly in the past)
