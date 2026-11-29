@@ -15,7 +15,7 @@ import { Frame, ShaderScene } from '../scene';
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
 uniform vec4 uRot;      // cos, sin of the two turns of every fold (the original's t and t*1.89)
-uniform vec4 uSym;      // x fold offset (0.5), y glow gain, z crystal size, w logo halo
+uniform vec3 uSym;      // x fold offset (0.5), y glow gain, z crystal size
 uniform vec4 uCam;      // x orbit angle, y distance, z height, w roll
 uniform float uPulse;   // eased kick
 uniform float uRoute;   // colour routing: 0 = secondary at the heart, 1 = primary at the heart
@@ -79,8 +79,8 @@ void main() {
   vec2 qb = vec2(dot(pb, lx), dot(pb, ly)) / LW;
   float df = logo2(qf), db = logo2(qb);
   float px = (length(ro) / 3.0) / (uRes.x * LW);   // one pixel, in logo units
-  float covF = smoothstep(px, -px, df);
-  float covB = smoothstep(px, -px, db);
+  float covF = 1.0 - smoothstep(-px, px, df);
+  float covB = 1.0 - smoothstep(-px, px, db);
   float covS = max(covB - covF, 0.0);
   float cov = max(covF, covB);
   float dmin = min(df, db);
@@ -113,20 +113,22 @@ void main() {
     // ---- a crystal: facets lit from the heart of the fold, a glint on the beat ----
     vec3 p = ro + rd * t;
     vec2 e = vec2(0.003, 0.0);
-    vec3 n = normalize(vec3(
+    vec3 n = vec3(
       mapF(p + e.xyy) - mapF(p - e.xyy),
       mapF(p + e.yxy) - mapF(p - e.yxy),
-      mapF(p + e.yyx) - mapF(p - e.yyx)));
-    vec3 toC = normalize(-p);
+      mapF(p + e.yyx) - mapF(p - e.yyx));
+    n *= inversesqrt(max(dot(n, n), 1e-12));
+    vec3 toC = -p * inversesqrt(max(dot(p, p), 1e-12));
     float lit = max(dot(n, toC), 0.0);
     float gl = pow(max(dot(reflect(rd, n), toC), 0.0), 16.0);
     vec3 cc = palette(length(p) * 0.1);
     float key = max(dot(n, normalize(cu * 0.7 - cf * 0.7 + cs * 0.2)), 0.0);
     col = col * 0.7 + cc * lit * 0.6 + mix(cc, uColA, 0.5) * key * key * 0.35
         + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat + 2.0 * uDrop);
-  } else {
-    // ---- far behind: a slow nebula and a few stars ----
-    vec2 dir = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
+  } else if (cov < 0.999) {
+    // ---- far behind: a slow nebula and a few stars (not under the solid letters) ----
+    vec2 hz = dot(rd.xz, rd.xz) > 1e-12 ? rd.xz : vec2(1.0, 0.0);
+    vec2 dir = vec2(atan(hz.y, hz.x), asin(clamp(rd.y, -1.0, 1.0)));
     vec2 np = dir * vec2(5.0, 7.0) + vec2(uTime * 0.01, 0.0);
     float nb = 0.0, amp = 0.55;
     for (int o = 0; o < 3; o++) {
@@ -142,12 +144,12 @@ void main() {
     vec2 fs = fract(sq) - 0.5;
     float h = hash21(id);
     vec2 o = vec2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5;
-    float star = smoothstep(0.12, 0.0, length(fs - o * 0.6)) * step(0.975, h);
+    float star = (1.0 - smoothstep(0.0, 0.12, length(fs - o * 0.6))) * step(0.975, h);
     col += mix(uColA, vec3(1.0), 0.5) * star * (0.12 + 0.1 * sin(uTime * 2.0 + h * 50.0) + 0.25 * uHigh);
   }
 
-  // ---- the heart's light, breaking round the letters ----
-  {
+  // ---- the heart's light, breaking round the letters (not under the solid letters) ----
+  if (cov < 0.999) {
     float occ = 0.0;
     float jit = hash21(gl_FragCoord.xy + fract(uTime) * 7.0);
     for (int k = 0; k < 12; k++) {
@@ -159,7 +161,8 @@ void main() {
     }
     float open = 1.0 - occ / 12.0;
     float r = length(uv);
-    float ang = atan(uv.y, uv.x);
+    vec2 au = r > 1e-6 ? uv : vec2(1.0, 0.0);   // the centre pixel at odd sizes: uv is exactly 0
+    float ang = atan(au.y, au.x);
     float streak = 0.55 + 0.45 * sin(ang * 31.0 + sin(ang * 5.0 + uTime * 0.4) * 3.0);
     float fall = 0.008 / (0.008 + r * r * 5.0);
     col += mix(uColA, palette(0.15), 0.5) * open * streak * fall * (0.2 + 0.25 * uBeat + 0.2 * uInt);
@@ -176,17 +179,18 @@ void main() {
     float bev = smoothstep(-0.022, 0.0, df);
     vec3 nl = normalize(vec3(g * bev * 1.8, -1.0));
     vec3 n = normalize(nl.x * lx + nl.y * ly + nl.z * lz);
-    float fres = pow(1.0 - max(dot(-rd, n), 0.0), 3.0);
+    float fr = clamp(1.0 - dot(-rd, n), 0.0, 1.0);
+    float fres = fr * fr * fr;
     // polished black face: a sheen of the swarm's colour, brighter toward the top
     vec3 face = vec3(0.006) + palette(0.15 + 0.6 * (0.5 - qf.y)) * (0.03 + 0.1 * smoothstep(-0.25, 0.25, qf.y));
     face += palette(0.25) * (bev * 1.3 + fres * 0.6) * (0.7 + 0.5 * uBeat);
     // neon inlay just inside each edge
     float w = 0.008 + px;
-    float inl = smoothstep(w, w * 0.3, abs(df + 0.016));
+    float inl = 1.0 - smoothstep(w * 0.3, w, abs(df + 0.016));
     face += mix(uColA, vec3(1.0), 0.2) * inl * (1.6 + 1.6 * uPulse + 0.6 * uBass);
     // a highlight sweeping across with the bar
     float sweep = fract(uBar) * 3.2 - 1.1;
-    float band = smoothstep(0.12, 0.0, abs(qf.x * 0.5 + qf.y * 0.9 - sweep));
+    float band = 1.0 - smoothstep(0.0, 0.12, abs(qf.x * 0.5 + qf.y * 0.9 - sweep));
     face += mix(uColA, vec3(1.0), 0.4) * band * (0.25 + 0.5 * uInt) * (1.0 - bev * 0.5);
     face += uColB * (0.5 + 0.5 * sin(qf.y * 420.0)) * 0.02;
     // the black face is a mirror: the swarm's glow, seen in it
@@ -206,7 +210,7 @@ void main() {
       face += mix(uColC, rg, 0.5) * rg * 0.7 * (0.12 + 0.35 * fres);
     }
     // side walls: lit hard by the swarm behind
-    float along = clamp((db - df) * 4.0, 0.0, 1.0);
+    float along = clamp(df / max(df - db, 1e-4), 0.0, 1.0);   // 0 at the front edge, 1 at the back
     vec3 side = palette(0.2 + 0.3 * along) * (0.5 + 0.45 * uBeat + 0.4 * uPulse) * (0.6 + 0.4 * along);
     vec3 lcol = (face * covF + side * covS) / max(cov, 1e-4);
     col = mix(col, lcol, cov);
@@ -242,7 +246,7 @@ const TAU = Math.PI * 2;
 
 class FractalPyramid extends ShaderScene {
   private uRot = { value: new THREE.Vector4(1, 0, 1, 0) };
-  private uSym = { value: new THREE.Vector4(0.5, 1, 1, 1) };
+  private uSym = { value: new THREE.Vector3(0.5, 1, 1) };
   private uCam = { value: new THREE.Vector4(0, 50, 0, 0) };
   private uPulse = { value: 0 };
   private uRoute = { value: 0 };
@@ -324,7 +328,7 @@ class FractalPyramid extends ShaderScene {
     const inner = luma(c.b) + 0.7 * (luma(c.a) - luma(c.b)) * route;
     const outer = luma(c.c) * (1 - 0.25 * (1 - route)) + luma(c.a) * 0.25 * (1 - route);
     const gain = Math.max(0.45, Math.min(1.6, 0.28 / Math.max(0.15, 0.6 * inner + 0.4 * outer)));
-    this.uSym.value.set(this.look('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
+    this.uSym.value.set(this.look('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse);
     this.uRoute.value = route;
 
     // Camera: the original's orbit, carried by the journey (a shove on each beat)
