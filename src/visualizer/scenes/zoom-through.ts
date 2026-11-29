@@ -126,6 +126,7 @@ void main() {
     if (lo.x > 1.02 || hi.x < -1.02 || lo.y > 0.23 || hi.y < -0.23) continue;
     float fp = max(pix * max(t0, 1e-3) / (uFoc * sg), 1e-5);   // one pixel, in logo units
     float d = sdLogo(qa);
+    float d0 = d;
     float dmin = d;
     float aF = tf > 0.0 ? clamp(0.5 - d / fp, 0.0, 1.0) : 0.0;
     // Walls: trace the ray's path through the slab in 2D
@@ -144,7 +145,8 @@ void main() {
       }
     }
     float aW = hitS >= 0.0 ? 1.0 : clamp(0.5 - dmin / fp, 0.0, 1.0);
-    float a = max(aF, aW);
+    float a0 = max(aF, aW);
+    float a = a0;
     // The deepest layers melt into the core glow instead of popping in
     float m = uFoc * sg / max(ro.z - zf, 1e-3);
     a *= smoothstep(0.003, 0.012, m);
@@ -155,7 +157,7 @@ void main() {
     vec3 P = ro + rd * tw;
     // the pulse lands on the logos you can read whole; a layer filling the screen only glints,
     // so a beat never flashes the full frame
-    float pulse = pulseAt(Lj) * mix(0.25, 1.0, smoothstep(2.2, 0.7, m));
+    float pulse = pulseAt(Lj) * mix(0.25, 1.0, 1.0 - smoothstep(0.7, 2.2, m));
     float lid = mod(id, 8.0);                        // 8 divides the 1024-layer wrap of the travel
     // each layer's trim takes the next colour along; the palette's saturated colour leads
     vec3 trimC = mix(neon(route(uRoute.x + lid * 0.375)), neon(uColB), 0.45);
@@ -168,13 +170,13 @@ void main() {
     vec3 cF = vec3(0.0);
     if (aF > 0.0) {
       vec2 q = qa;
-      float ins = -sdLogo(q);
+      float ins = -d0;
       vec3 R = reflect(rd, vec3(0.0, 0.0, 1.0));
       // small plates with hairline gaps, each a slightly different tone (only where a plate is a few pixels)
       vec2 pc = q * vec2(34.0, 68.0);
       vec2 pf = fract(pc);
       float tone = hash21(floor(pc) + lid * 7.0);
-      float pdet = smoothstep(0.0016, 0.0005, fp) * step(0.032, ins);
+      float pdet = (1.0 - smoothstep(0.0005, 0.0016, fp)) * step(0.032, ins);
       float gap = max(boxLine(min(pf.x, 1.0 - pf.x) / 34.0, 0.00045, fp), boxLine(min(pf.y, 1.0 - pf.y) / 68.0, 0.00045, fp));
       float brushed = 0.8 + 0.2 * hash11(floor(q.y * 1400.0) + lid * 31.0);
       float band = exp(-sq((R.y - uSweep) * 8.0)) + 0.3 * exp(-sq((R.y + 0.35) * 4.0)) + 0.15 * exp(-sq(R.x * 2.0));
@@ -191,7 +193,7 @@ void main() {
       cF += trimC * glowLine(ins - 0.024, 0.0007, fp) * (0.2 + 1.6 * pulse) * led;
       // the neon trim just inside the edge
       // the neon trim just inside the edge, with a bright band running across it once a bar
-      float chase = exp(-sq((q.x - (uSweep * -1.6 + 0.0)) * 5.0)) * (0.4 + 0.6 * uInt);
+      float chase = exp(-sq((q.x + uSweep * 1.67) * 5.0)) * (0.4 + 0.6 * uInt);
       // (never thinner than about three pixels, so a logo far down the nest still reads from the back of the room)
       float tw = max(0.0026, 1.5 * fp);
       // a letter bigger than the screen recedes so the eye goes to the logo in its gap;
@@ -205,12 +207,12 @@ void main() {
     }
     // ---- inner walls: lit by the core ----
     vec3 cW = vec3(0.0);
-    if (aF < a) {
+    if (aF < a0) {
       vec3 n = vec3(sdGrad(qw), 0.0);
-      vec3 Ld = normalize(-P);
+      vec3 Ld = -P / max(length(P), 1e-6);
       float dif = max(dot(n, Ld), 0.0);
       float k = clamp((zf - P.z) / max(zf - zb, 1e-6), 0.0, 1.0);   // 0 at the front edge, 1 at the back
-      vec3 H = normalize(Ld - rd);
+      vec3 H = (Ld - rd) / max(length(Ld - rd), 1e-6);
       float spec = pow(max(dot(n, H), 0.0), 40.0);
       float lit = coneLit(P - n * 0.002 * sg + Ld * 0.03 * sg, 0.03);
       vec3 wallC = mix(coreCol, neon(route(uRoute.x + lid * 0.375 + 1.0)) * 0.6, 0.45);
@@ -222,7 +224,7 @@ void main() {
       cW *= 1.0 - 0.5 * boxLine(fract(k * 4.0) - 0.5, 0.04, max(fp * 4.0 / TH, 0.02));
       cW += trimC * glowLine((k - 0.03) * TH, 0.02 * TH, fp) * (0.5 + 3.0 * pulse);
     }
-    c = mix(cW, cF, aF / max(a, 1e-4));
+    c = mix(cW, cF, aF / max(a0, 1e-4));   // the face/wall split of this pixel; a carries the fade
     col += T * a * c;
     T *= 1.0 - a;
     if (a > 0.5 && tEnd > 5.0) tEnd = tw;
@@ -265,10 +267,14 @@ void main() {
       // The core shines mostly through the logo's own footprint, so the gaps between
       // the letters become shafts and the rest of the room stays dark
       vec2 bq = qc - OL;
-      lit *= 0.12 + 0.88 * smoothstep(1.7, 0.7, length(bq * vec2(0.85, 3.6)));
+      lit *= 0.12 + 0.88 * (1.0 - smoothstep(0.7, 1.7, length(bq * vec2(0.85, 3.6))));
       // club beams from the core (some phrases): spokes turning around the gap
-      float spoke = pow(0.5 + 0.5 * cos(atan(bq.y, bq.x) * 5.0 + uFx.w * 2.0), 6.0);
-      lit *= 1.0 + uFx.z * (2.5 * spoke - 0.6);
+      if (uFx.z > 0.001) {
+        float ang = dot(bq, bq) > 1e-12 ? atan(bq.y, bq.x) : 0.0;
+        float sp = clamp(0.5 + 0.5 * cos(ang * 5.0 + uFx.w * 2.0), 0.0, 1.0);
+        sp *= sp;
+        lit *= 1.0 + uFx.z * (2.5 * sp * sp * sp - 0.6);
+      }
       float L = log(max(sqrt(r2), 1e-5) / (sgPass * A)) / -LNS;
       // the pulse rings out through the deep haze and fades before it reaches the camera,
       // so a beat lifts the light around the logos and never flips the whole frame
@@ -299,7 +305,7 @@ void main() {
     vec2 rdir = normalize(pos + 1e-5);
     float rad = cs * 0.025 * (0.4 + hh.x);
     float rr = max(rad, fpw * 0.7);
-    float ln = rr * (1.0 + 7.0 * uFx.y);
+    float ln = max(rr, min(rr * (1.0 + 7.0 * uFx.y), 0.2 * cs));
     float al = dot(dv, rdir), ac = dot(dv, vec2(-rdir.y, rdir.x));
     float gl = exp(-sq(al / ln) - sq(ac / rr)) * (rad * rad) / (rr * ln);
     if (gl < 0.003) continue;
@@ -315,7 +321,7 @@ void main() {
     float fl = 0.5 + 1.5 * uFx.x + 0.3 * uBass;
     col += coreCol * fl * exp(-abs(dp.y) * 300.0) * exp(-abs(dp.x) * 3.5) * 0.17 * T0;
     // a slow starburst of thin spikes
-    float ra = atan(dp.y, dp.x) + uFx.w * 0.3;
+    float ra = (dot(dp, dp) > 1e-12 ? atan(dp.y, dp.x) : 0.0) + uFx.w / 3.0;
     float rl = length(dp);
     float spikes = pow(abs(cos(ra * 3.0)), 60.0) + 0.5 * pow(abs(cos(ra * 3.0 + 0.5236)), 90.0);
     col += coreCol * fl * spikes * exp(-rl * 12.0) * 0.06 * T0;
@@ -443,6 +449,7 @@ class ZoomThrough extends ShaderScene {
   private right = new THREE.Vector3();
   private up = new THREE.Vector3();
   private sway = 0;
+  private swayY = 0;
   private roll = 0;
   private swayAmp = 0;
   private rollAmp = 0;
@@ -465,7 +472,7 @@ class ZoomThrough extends ShaderScene {
 
   enter(): void {
     super.enter();
-    this.sway = 0; this.roll = 0; this.accent = 0;
+    this.sway = 0; this.swayY = 0; this.roll = 0; this.accent = 0;
     this.fresh = true;
   }
 
@@ -509,10 +516,11 @@ class ZoomThrough extends ShaderScene {
     this.beams += (Math.max(v === 2 ? 1 : 0, 0.85 * this.calm) - this.beams) * k;
     this.beamAng = (this.beamAng + dt * (0.12 + 0.3 * inten)) % (Math.PI * 2);
     this.sway = (this.sway + dt * (0.35 + 0.25 * inten)) % (Math.PI * 2);
+    this.swayY = (this.swayY + dt * 1.7 * (0.35 + 0.25 * inten)) % (Math.PI * 2);
     this.roll = (this.roll + dt * 0.21) % (Math.PI * 2);
 
     const cx = this.swayAmp * Math.sin(this.sway);
-    const cy = 0.006 * Math.sin(this.sway * 1.7);
+    const cy = 0.006 * Math.sin(this.swayY);
     const r = this.rollAmp * Math.sin(this.roll) - 0.6 * cx;
     this.u.uRo.value.set(cx, cy, 1);
     // Look at the core (with a little lead in the sway's direction)
@@ -540,7 +548,8 @@ class ZoomThrough extends ShaderScene {
     this.u.uWave.value.w = df > 0.002 ? 2.0 * Math.min(1, df * 2) : 0;
     this.u.uFx.value.set(kick * (0.3 + 0.7 * inten), speed, this.beams, this.beamAng);
     this.u.uRoute.value.set(this.trim * 0.75, this.warm, this.haze, this.accent);
-    this.u.uSweep.value = a ? 0.6 - 1.2 * a.barPhase : 0;
+    // from just past one side to just past the other, so the wrap at the bar line is never seen
+    this.u.uSweep.value = a ? 0.9 - 1.8 * a.barPhase : 0;
     this.u.uCalm.value = this.calm;
     this.fresh = false;
   }
