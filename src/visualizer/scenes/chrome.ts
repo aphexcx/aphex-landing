@@ -666,6 +666,7 @@ void main() {
 // Star glints on the letters' corners: they fire when a sweep's reflection crosses them.
 const GLINT_VS = /* glsl */ `
 attribute float aSeed;
+uniform float uBeatIdx;
 varying float vB;
 varying vec3 vC;
 void main() {
@@ -677,7 +678,8 @@ void main() {
   float g = exp(-sq((az - mix(-0.95, 0.95, uSweep.x)) / 0.05)) * uSweepAmt.x
           + exp(-sq((az - mix(-0.95, 0.95, uSweep.y)) / 0.08)) * uSweepAmt.y * 0.3;
   // a few corners catch the light on the kick, all of them on the drop
-  g += step(0.84, fract(aSeed * 7.13 + floor(uBeats) * 0.618)) * uKick * uInt * 0.8;
+  // which corners: by the music's beat count, so the set changes on the kick, never beside it
+  g += step(0.84, fract(aSeed * 7.13 + uBeatIdx * 0.618)) * uKick * uInt * 0.8;
   g += uDrop * (0.4 + 0.6 * aSeed);
   vB = g;
   vC = mix(vec3(1.0), uR0, 0.3);
