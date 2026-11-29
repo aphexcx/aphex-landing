@@ -6,6 +6,8 @@
   "scripts": {
     "build": "tsc --noEmit && esbuild src/particles.ts --bundle --outfile=dist/particles.js --format=iife --minify --target=es2015 && esbuild src/visualizer/main.ts --bundle --outfile=dist/visualizer.js --format=iife --minify --target=es2017",
     "build:check": "tsc --noEmit",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --outdir=dist/test --log-level=warning && node --test dist/test/*.test.js",
+    "detect": "esbuild test/detect.ts --bundle --platform=node --outfile=dist/test/detect.js --log-level=warning && node dist/test/detect.js",
     "clean": "rm -rf dist"
   },
   "devDependencies": {

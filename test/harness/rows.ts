@@ -1,0 +1,247 @@
+// The rows of the detector's table: named signals, each with what the
+// show must decide on it. Times are in seconds; a beat grid starts at 0.5 s.
+
+import { Track } from './synth';
+
+export interface Expect {
+  /** The tempo read at the end of the row, within 1 BPM. */
+  bpm?: number;
+  /** Kicks in this window: the picture's beat within PHASE_MS of the kick (median). */
+  phase?: [number, number];
+  /** No breakdown anywhere in these windows. */
+  peak?: [number, number][];
+  /** A breakdown throughout these windows. */
+  rest?: [number, number][];
+  /** The drops that stand, each within DROP_LATE s after these times; no other drop stands. */
+  drops?: number[];
+  /** No drop flash at all, not even one called off. */
+  noFlash?: boolean;
+  /**
+   * A lone hit at these times may flash (the cut stays on the first kick
+   * back) but must be called off within CALL_OFF s: the show goes back to
+   * its breakdown and the drop is still to come.
+   */
+  lone?: number[];
+}
+
+export interface Row {
+  name: string;
+  /** The gate's finding this row proves (red on main), if any. */
+  finding?: 'B1' | 'B2' | 'B3';
+  /** A case the three bands cannot settle: shown in the table, not failed. */
+  limit?: string;
+  track: Track;
+  expect: Expect;
+}
+
+export const PHASE_MS = 30;
+export const DROP_LATE = 0.25;
+export const CALL_OFF = 2;
+
+const T0 = 0.5;
+
+function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
+
+interface GrooveOpts {
+  kick?: number;        // kick amplitude (0 = no kick)
+  hats?: boolean;       // closed 16th hats
+  loudHat?: boolean;    // an open hat on every offbeat, louder than the kick at the mic
+  bass?: boolean;       // a plucked bass note on every offbeat
+  pad?: boolean;
+  sub?: number;         // a held sub under it all (the bass band of a loud room is never empty)
+}
+
+/** Bars of four-on-the-floor from beat b0 (inclusive) to b1 (exclusive). */
+function groove(tr: Track, bpm: number, b0: number, b1: number, o: GrooveOpts = {}): void {
+  const kick = o.kick === undefined ? 0.6 : o.kick;
+  const bs = 60 / bpm;
+  for (let b = b0; b < b1; b++) {
+    const t = beat(bpm, b);
+    if (kick > 0) tr.kick(t, kick);
+    if (o.hats !== false) for (let s = 1; s < 4; s++) if (s !== 2 || !o.loudHat) tr.hat(t + s * bs / 4, 0.05);
+    if (o.loudHat) tr.hat(t + bs / 2, 0.8, 0.15, 1000);
+    if (o.bass) tr.bassNote(t + bs / 2, bs * 0.35, 0.3);
+  }
+  if (o.pad !== false) tr.pad(beat(bpm, b0), beat(bpm, b1), 0.04);
+  if (o.sub) tr.sub(beat(bpm, b0), beat(bpm, b1), o.sub, 45);
+}
+
+function steady(bpm: number, label: string, o: GrooveOpts, finding?: Row['finding']): Row {
+  const secs = 40;
+  const tr = new Track(secs, 11);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, o);
+  return {
+    name: 'steady kicks ' + label + ' @' + bpm,
+    finding: finding,
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+/** Steady 140 BPM kicks with a level change at 24.4 s (the gate's run). */
+function level(dB: number): Row {
+  const bpm = 140;
+  const secs = dB < 0 ? 260 : 60;
+  const tr = new Track(secs, 21);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  if (dB > 0) tr.gainAt(0, -dB);
+  tr.gainAt(24.4, dB < 0 ? dB : 0);
+  return {
+    name: (dB < 0 ? 'level cut ' : 'level rise ') + Math.abs(dB) + ' dB at 24.4 s @140',
+    finding: dB <= -9 ? 'B1' : undefined,
+    track: tr,
+    expect: { bpm: bpm, phase: [30, secs], peak: [[6, secs]], drops: [] },
+  };
+}
+
+/** Compressed bass: a limited master where each kick lifts the held bass by only `dB`. */
+function compressed(dB: number, bpm = 140, o: GrooveOpts = {}, finding?: Row['finding']): Row {
+  const secs = 40;
+  const tr = new Track(secs, 41);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, { kick: 0, loudHat: o.loudHat, bass: o.bass });
+  const ks: number[] = [];
+  for (let b = 0; b < n; b++) ks.push(beat(bpm, b));
+  tr.squashed(0, secs, ks, dB);
+  const extra = (o.loudHat ? ' + louder offbeat hat' : '') + (o.bass ? ' + offbeat bass' : '');
+  return {
+    name: 'compressed bass: kick lifts it ' + dB + ' dB' + extra + ' @' + bpm,
+    finding: finding || (dB <= 4 ? 'B1' : undefined),
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+function clipped(bpm: number): Row {
+  const secs = 40;
+  const tr = new Track(secs, 51);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  tr.clip(12);
+  return {
+    name: 'clipped (+12 dB into full scale) @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+interface BreakOpts { impact?: boolean; build?: boolean }
+
+/** 32 bars of groove, a breakdown of `bars` on held sub and a pad, then 16 bars back. */
+function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
+  const b1 = 32 * 4, b2 = b1 + bars * 4, b3 = b2 + 16 * 4;
+  const secs = beat(bpm, b3) + 1;
+  const tr = new Track(secs, 61 + bars);
+  groove(tr, bpm, 0, b1, { bass: true });
+  tr.sub(beat(bpm, b1), beat(bpm, b2), 0.3, 45);
+  tr.pad(beat(bpm, b1), beat(bpm, b2), 0.05);
+  const hit = beat(bpm, b1 + Math.round(bars * 4 * 0.6));
+  if (o.impact) tr.impact(hit, 0.8);
+  if (o.build) {
+    tr.riser(beat(bpm, b2 - 16), beat(bpm, b2), 0.25);
+    for (let b = b2 - 8; b < b2; b++) {
+      const per = b < b2 - 4 ? 2 : 4; // a bar of eighths, then a bar of sixteenths
+      for (let s = 0; s < per; s++) tr.snare(beat(bpm, b) + s * 60 / bpm / per, 0.2 + 0.2 * (b - (b2 - 8)) / 8);
+    }
+  }
+  groove(tr, bpm, b2, b3, { bass: true });
+  const lastKick = beat(bpm, b1 - 1), back = beat(bpm, b2);
+  tr.returns.push(back);
+  return {
+    name: bars + '-bar breakdown on held sub' + (o.impact ? ', a lone impact in it' : '') +
+      (o.build ? ', snare roll and riser' : '') + ', then the return @' + bpm,
+    finding: o.impact ? 'B3' : undefined,
+    track: tr,
+    expect: {
+      bpm: bpm, phase: [back + 5, secs],
+      peak: [[6, lastKick + 1.5], [back + 0.5, secs]],
+      rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + CALL_OFF + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
+      drops: [back],
+      lone: o.impact ? [hit] : undefined,
+    },
+  };
+}
+
+function silentOpening(): Row {
+  const bpm = 138, start = 60, secs = 90;
+  const tr = new Track(secs, 71);
+  tr.floor(0, secs);
+  const b0 = Math.ceil((start - T0) * bpm / 60);
+  groove(tr, bpm, b0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const first = beat(bpm, b0);
+  return {
+    name: 'a silent minute, then the first kick @138',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, phase: [first + 10, secs], rest: [[1, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+  };
+}
+
+function quietMinute(): Row {
+  const bpm = 128, secs = 130;
+  const tr = new Track(secs, 81);
+  const n1 = Math.floor((40 - T0) * bpm / 60);
+  groove(tr, bpm, 0, n1, { bass: true });
+  tr.crowd(beat(bpm, n1), 100, 0.01);
+  tr.talk(beat(bpm, n1) + 5, 95, 0.04);
+  const n2 = Math.ceil((100 - T0) * bpm / 60);
+  groove(tr, bpm, n2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, n2);
+  return {
+    name: 'a quiet minute between two DJs (crowd, talking) @128',
+    track: tr,
+    expect: {
+      bpm: bpm, phase: [back + 10, secs],
+      peak: [[6, beat(bpm, n1 - 1) + 1.5], [back + 0.5, secs]],
+      rest: [[beat(bpm, n1 - 1) + 6, back - 0.05]], drops: [back],
+    },
+  };
+}
+
+function talking(): Row {
+  const secs = 180;
+  const tr = new Track(secs, 91);
+  tr.crowd(0, secs, 0.02);
+  tr.talk(1, secs, 0.08);
+  return { name: 'talking and crowd noise, no music', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
+}
+
+function silence(): Row {
+  const secs = 600;
+  const tr = new Track(secs, 101);
+  tr.floor(0, secs);
+  return { name: 'silence for ten minutes', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
+}
+
+export function rows(): Row[] {
+  const out: Row[] = [];
+  // A loud room: a held sub under the kick. The louder hat is an open hat
+  // above 1 kHz at 0.8 over the kick's 0.6: at the microphone it wins the
+  // broadband onsets, as in the gate's run.
+  for (const bpm of [120, 128, 138, 150]) {
+    out.push(steady(bpm, '', { sub: 0.3 }));
+    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }, 'B2'));
+    out.push(steady(bpm, '+ offbeat bass', { sub: 0.3, bass: true }));
+    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }, 'B2'));
+  }
+  for (const dB of [-6, -9, -12, 6, 9, 12]) out.push(level(dB));
+  for (const dB of [6, 4, 3, 2]) out.push(compressed(dB));
+  // The gate's B2 run: the hat louder than the kick, over a limited master
+  for (const bpm of [128, 140]) out.push(compressed(6, bpm, { loudHat: true }, 'B2'));
+  const both = compressed(6, 140, { loudHat: true, bass: true }, 'B2');
+  both.limit = 'at the microphone the offbeat bass note adds more bass than the limited kick';
+  out.push(both);
+  out.push(clipped(140));
+  for (const bpm of [128, 140]) {
+    for (const bars of [8, 32]) {
+      out.push(breakdown(bpm, bars, {}));
+      out.push(breakdown(bpm, bars, { impact: true }));
+      out.push(breakdown(bpm, bars, { build: true }));
+    }
+  }
+  out.push(silentOpening());
+  out.push(quietMinute());
+  out.push(talking());
+  out.push(silence());
+  return out;
+}
