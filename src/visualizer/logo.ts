@@ -8,7 +8,7 @@ type Pt = [number, number];
 // Each letter is a list of simple polygons (SVG coordinates, y down).
 // The A's inner cut-out touches the baseline, so it is drawn as one
 // concave outline (a notch) rather than a shape with a hole.
-const LETTERS: Pt[][][] = [
+export const LETTERS: Pt[][][] = [
   // A
   [[[1, 270], [106, 30], [211, 270], [154.3, 270], [106, 126], [57.7, 270]]],
   // P
@@ -188,31 +188,56 @@ export function logoPoints(count: number): Float32Array {
 
 /**
  * Signed distance field of the logo (512x128, red channel; 0.5 = edge,
- * full range = +-32px = +-0.125 logo units). Lets shaders raymarch a solid
- * 3D logo. Exact Euclidean transform (Felzenszwalb), run once at startup.
+ * full range = +-32px = +-0.125 logo units, negative inside). Lets shaders
+ * raymarch a solid 3D logo. Exact, from the polygons (no raster, so no
+ * staircase on the A's and the X's diagonals): each texel centre's distance
+ * to the outline, signed by an inside test. Run once at startup.
  */
 export function logoSdfTexture(): THREE.Texture {
   const W = 512, H = 128, R = 32;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d')!;
-  drawLogo(ctx, 0, 0, W);
-  const src = ctx.getImageData(0, 0, W, H).data;
-  const INF = 1e20;
-  const outside = new Float64Array(W * H);
-  const inside = new Float64Array(W * H);
-  for (let i = 0; i < W * H; i++) {
-    const a = src[i * 4 + 3] / 255;
-    outside[i] = a >= 0.5 ? 0 : INF;
-    inside[i] = a >= 0.5 ? INF : 0;
+  const k = W / 1200; // pixels per SVG unit
+  const polys: Pt[][] = [];
+  LETTERS.forEach(function (l) { l.forEach(function (p) { polys.push(p); }); });
+  const segs = outline(polys);
+  // Nearest outline point within R of each texel centre (squared, in pixels); farther ones saturate anyway
+  const best = new Float32Array(W * H).fill(R * R);
+  for (let s = 0; s < segs.length; s += 4) {
+    const ax = segs[s] * k, ay = segs[s + 1] * k, bx = segs[s + 2] * k, by = segs[s + 3] * k;
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - R)), x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx) + R));
+    const y0 = Math.max(0, Math.floor(Math.min(ay, by) - R)), y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by) + R));
+    for (let y = y0; y <= y1; y++) {
+      const py = y + 0.5;
+      for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5;
+        let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = ax + dx * t - px, ey = ay + dy * t - py;
+        const d2 = ex * ex + ey * ey;
+        if (d2 < best[y * W + x]) best[y * W + x] = d2;
+      }
+    }
   }
-  edt(outside, W, H);
-  edt(inside, W, H);
   const data = new Uint8Array(W * H * 4);
+  // Inside test by scanline (even-odd per polygon, as inPoly): a texel centre between two crossings of its row
+  const inside = new Uint8Array(W * H);
+  const xs: number[] = [];
+  for (let y = 0; y < H; y++) {
+    const sy = (y + 0.5) / k;
+    polys.forEach(function (p) {
+      xs.length = 0;
+      for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+        if ((p[i][1] > sy) !== (p[j][1] > sy)) xs.push(((p[j][0] - p[i][0]) * (sy - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) * k);
+      }
+      xs.sort(function (m, n) { return m - n; });
+      for (let n = 0; n + 1 < xs.length; n += 2) {
+        for (let x = Math.max(0, Math.ceil(xs[n] - 0.5)); x < Math.min(W, Math.ceil(xs[n + 1] - 0.5)); x++) inside[y * W + x] = 1;
+      }
+    });
+  }
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      const d = Math.sqrt(outside[i]) - Math.sqrt(inside[i]);
+      const d = Math.sqrt(best[y * W + x]) * (inside[y * W + x] ? -1 : 1);
       const o = ((H - 1 - y) * W + x) * 4; // flip: texture v points up
       data[o] = Math.max(0, Math.min(255, Math.round((d / R * 0.5 + 0.5) * 255)));
       data[o + 3] = 255;
@@ -225,37 +250,52 @@ export function logoSdfTexture(): THREE.Texture {
   return tex;
 }
 
-function edt(g: Float64Array, W: number, H: number): void {
-  const n = Math.max(W, H);
-  const f = new Float64Array(n), d = new Float64Array(n), z = new Float64Array(n + 1);
-  const v = new Int32Array(n);
-  function pass(len: number): void {
-    let k = 0;
-    v[0] = 0; z[0] = -1e20; z[1] = 1e20;
-    for (let q = 1; q < len; q++) {
-      let s: number;
-      do {
-        const r = v[k];
-        s = (f[q] + q * q - f[r] - r * r) / (2 * q - 2 * r);
-      } while (s <= z[k] && --k > -1);
-      k++;
-      v[k] = q; z[k] = s; z[k + 1] = 1e20;
+/**
+ * The logo's outline as segments (x0, y0, x1, y1, ... in SVG units): every
+ * polygon edge, less the parts inside another polygon (the X's two strokes
+ * cross, and their edges inside the crossing are not the outline).
+ */
+function outline(polys: Pt[][]): number[] {
+  const out: number[] = [];
+  polys.forEach(function (p, pi) {
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      const ts = [0, 1];
+      polys.forEach(function (q, qi) {
+        if (qi === pi) return;
+        for (let j = 0; j < q.length; j++) {
+          const t = crossAt(a, b, q[j], q[(j + 1) % q.length]);
+          if (t > 0 && t < 1) ts.push(t);
+        }
+      });
+      ts.sort(function (m, n) { return m - n; });
+      for (let n = 0; n + 1 < ts.length; n++) {
+        const tm = (ts[n] + ts[n + 1]) / 2;
+        const mx = a[0] + (b[0] - a[0]) * tm, my = a[1] + (b[1] - a[1]) * tm;
+        if (polys.some(function (q, qi) { return qi !== pi && inPoly(q, mx, my); })) continue;
+        out.push(a[0] + (b[0] - a[0]) * ts[n], a[1] + (b[1] - a[1]) * ts[n],
+          a[0] + (b[0] - a[0]) * ts[n + 1], a[1] + (b[1] - a[1]) * ts[n + 1]);
+      }
     }
-    k = 0;
-    for (let q = 0; q < len; q++) {
-      while (z[k + 1] < q) k++;
-      const r = v[k];
-      d[q] = (q - r) * (q - r) + f[r];
-    }
+  });
+  return out;
+}
+
+/** Where along a->b (0..1) the segment c->d crosses it; -1 when it does not. */
+function crossAt(a: Pt, b: Pt, c: Pt, d: Pt): number {
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+  const den = rx * sy - ry * sx;
+  if (den === 0) return -1;
+  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den;
+  const u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+  return u >= 0 && u <= 1 ? t : -1;
+}
+
+/** Even-odd inside test. */
+function inPoly(p: Pt[], x: number, y: number): boolean {
+  let c = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
   }
-  for (let x = 0; x < W; x++) {
-    for (let y = 0; y < H; y++) f[y] = g[y * W + x];
-    pass(H);
-    for (let y = 0; y < H; y++) g[y * W + x] = d[y];
-  }
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) f[x] = g[y * W + x];
-    pass(W);
-    for (let x = 0; x < W; x++) g[y * W + x] = d[x];
-  }
+  return c;
 }

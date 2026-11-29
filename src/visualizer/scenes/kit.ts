@@ -11,8 +11,11 @@ export function persp(fov: number): THREE.PerspectiveCamera {
 export function ease(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x); }
 
 export let envTex: THREE.Texture | null = null;
+/** The page's renderer, for scenes that render passes of their own (the Shadertoy kit). */
+export let pageRenderer: THREE.WebGLRenderer | null = null;
 /** Shared studio reflection map for the metal materials (built once). */
 export function initEnv(renderer: THREE.WebGLRenderer): void {
+  pageRenderer = renderer;
   const pm = new THREE.PMREMGenerator(renderer);
   envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture;
   pm.dispose();
