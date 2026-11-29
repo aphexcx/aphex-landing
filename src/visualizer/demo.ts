@@ -38,6 +38,12 @@ export class DemoSource {
     const ctx = this.ctx;
     if (ctx.state !== 'running') { this.next = ctx.currentTime + 0.1; return; }
     const sixteenth = 60 / this.bpm / 4;
+    // The timer stalled (a hidden tab): skip the steps that are past, keeping the arrangement's place in its loop
+    if (this.next < ctx.currentTime) {
+      const missed = Math.ceil((ctx.currentTime - this.next) / sixteenth);
+      this.step += missed;
+      this.next += missed * sixteenth;
+    }
     while (this.next < ctx.currentTime + 0.2) {
       const s = this.step;
       const bar = Math.floor(s / 16) % 24;
