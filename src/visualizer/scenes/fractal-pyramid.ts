@@ -18,13 +18,17 @@ uniform vec4 uRot;      // cos, sin of the two turns of every fold (the original
 uniform vec4 uSym;      // x fold offset (0.5), y glow gain, z crystal size, w logo halo
 uniform vec4 uCam;      // x orbit angle, y distance, z height, w roll
 uniform float uPulse;   // eased kick
+uniform float uRoute;   // colour routing: 0 = secondary at the heart, 1 = primary at the heart
+uniform vec2 uTilt;     // the logo's small turn (yaw, pitch), so its depth shows
 
 const float LW = 3.1;   // logo half width, world units
-const float LT = 0.06;  // logo half thickness, logo units
+const float LT = 0.09;  // logo half thickness, logo units
 
 // ---- ported: the original's palette, in the live colours ----
 vec3 palette(float d) {
-  return mix(uColB, mix(uColC, uColA, 0.25), clamp(d, 0.0, 1.0));
+  vec3 inner = mix(uColB, uColA, uRoute);
+  vec3 outer = mix(mix(uColC, uColA, 0.25), uColC, uRoute);
+  return mix(inner, outer, clamp(d, 0.0, 1.0));
 }
 
 // ---- ported: rotate and fold space eight times, one octahedron ----
@@ -40,18 +44,12 @@ float mapF(vec3 p) {
   return dot(sign(p), p) / 5.0;
 }
 
-// ---- the logo: solid, extruded from the shared SDF ----
+// ---- the logo: a solid slab cut from the shared SDF, drawn exactly ----
 float logo2(vec2 q) {
   vec2 b = vec2(1.0, 0.25);
   vec2 c = clamp(q, -b, b);
   return (texture2D(uSdf, vec2(c.x * 0.5 + 0.5, c.y * 2.0 + 0.5)).r - 0.5) * 0.25 + length(q - c);
 }
-// q: logo space (x right, y up, z away from the camera), in logo units
-float logoSolid(float d2, float z) {
-  vec2 w = vec2(d2 + 0.005, abs(z) - LT);
-  return ((min(max(w.x, w.y), 0.0) + length(max(w, 0.0))) - 0.005) * LW;
-}
-float logoDE(vec3 q) { return logoSolid(logo2(q.xy), q.z); }
 
 void main() {
   // ported camera: uv by width, a lens 3 units ahead, orbiting the origin
@@ -65,63 +63,53 @@ void main() {
   vec3 cu = cross(cf, cs);               // screen up
   vec3 rd = normalize(cf * 3.0 + uv.x * cs + uv.y * cu);
 
+  // The logo faces the room from the heart of the fold, turned a little so
+  // its depth shows. It is a slab: front face, back face, side walls.
+  float cy = cos(uTilt.x), sy = sin(uTilt.x), cp = cos(uTilt.y), sp = sin(uTilt.y);
+  vec3 lx = cy * cs + sy * cf;
+  vec3 lz = -sy * cs + cy * cf;
+  vec3 ly = cp * cu + sp * lz;
+  lz = -sp * cu + cp * lz;
+  float dz = dot(rd, lz), oz = dot(ro, lz);
+  float tf = (-LT * LW - oz) / dz;
+  float tb = (LT * LW - oz) / dz;
+  vec3 pf = ro + rd * tf;
+  vec2 qf = vec2(dot(pf, lx), dot(pf, ly)) / LW;
+  vec3 pb = ro + rd * tb;
+  vec2 qb = vec2(dot(pb, lx), dot(pb, ly)) / LW;
+  float df = logo2(qf), db = logo2(qb);
+  float px = (length(ro) / 3.0) / (uRes.x * LW);   // one pixel, in logo units
+  float covF = smoothstep(px, -px, df);
+  float covB = smoothstep(px, -px, db);
+  float covS = max(covB - covF, 0.0);
+  float cov = max(covF, covB);
+  float dmin = min(df, db);
+
+  // ---- ported raymarch, with the glow of the original ----
   float t = 0.0;
   vec3 col = vec3(0.0);
-  vec3 lcol = vec3(0.0);
-  float d = 1.0, dF = 1.0, dL = 1.0;
   float hit = 0.0;
   float thr = 0.02 * uSym.z;
-  for (int i = 0; i < 72; i++) {
-    vec3 p = ro + rd * t;
-    // logo space: the logo faces the camera at the centre of the fold
-    vec3 q = vec3(dot(p, cs), dot(p, cu), dot(p, cf)) / LW;
-    float d2 = logo2(q.xy);
-    dL = logoSolid(d2, q.z) * 0.5;
-    // the fold never crosses the logo or the window in front of it
-    float win = max(d2 - 0.06, q.z) * LW;
-    float mF = mapF(p) * 0.5;
-    dF = max(mF, -win * 0.5);
-    d = min(dF, dL);
-    if (dL < 0.002) { hit = 2.0; break; }
-    if (dF < thr) { hit = 1.0; break; }
-    if (d > 100.0) break;
-    // ported glow: the swarm's light, weighted to the original's step
-    float wgt = d / max(mF, 1e-4);
-    float inWin = 0.3 + 0.7 * smoothstep(-0.1, 0.4, win);
-    col += palette(length(p) * 0.1) / (400.0 * max(mF, 0.004)) * wgt * inWin;
-    lcol += uColA * exp(-dL * 14.0) * min(d, 0.25) * 0.5;
-    t += d;
+  if (cov < 0.999) {
+    for (int i = 0; i < 72; i++) {
+      vec3 p = ro + rd * t;
+      float mF = mapF(p) * 0.5;
+      // nothing of the fold stands in front of the letters (a clear margin round them)
+      float front = step(t, tf);
+      float clear = front * (1.0 - step(0.07, dmin));
+      if (mF < thr && clear < 0.5) { hit = 1.0; break; }
+      if (mF > 100.0) break;
+      float fade = mix(1.0, 0.15 + 0.85 * smoothstep(0.0, 0.07, dmin), front);
+      col += palette(length(p) * 0.1) / (400.0 * max(mF, 0.004)) * fade;
+      t += max(mF, clear * 0.05);
+    }
   }
   // the original wrote its glow straight to the screen: bring it to linear light
-  col = min(col * uSym.y, vec3(2.5));
+  col *= uSym.y;
+  col = col / (1.0 + 0.3 * col);
   col = col * col * 0.7;
-  col += lcol * uSym.w;
 
-  if (hit > 1.5) {
-    // ---- the logo: dark polished face, neon inlay, rim light from the swarm ----
-    vec3 p = ro + rd * t;
-    vec3 q = vec3(dot(p, cs), dot(p, cu), dot(p, cf)) / LW;
-    vec2 e = vec2(0.0015, 0.0);
-    vec3 nq = normalize(vec3(
-      logoDE(q + e.xyy) - logoDE(q - e.xyy),
-      logoDE(q + e.yxy) - logoDE(q - e.yxy),
-      logoDE(q + e.yyx) - logoDE(q - e.yyx)));
-    float d2 = logo2(q.xy);
-    float face = smoothstep(-0.6, -0.9, nq.z);
-    vec3 n = normalize(nq.x * cs + nq.y * cu + nq.z * cf);
-    float fres = pow(1.0 - max(dot(-rd, n), 0.0), 4.0);
-    // polished face: it mirrors the swarm's light, brighter toward the top
-    vec3 lc = vec3(0.008) + palette(0.15 + 0.6 * (0.5 - q.y)) * (0.05 + 0.12 * smoothstep(-0.25, 0.25, q.y)) * face;
-    lc += palette(0.2 + 0.5 * (1.0 - face)) * (1.0 - face) * 1.6 * (0.7 + 0.5 * uBeat);
-    float inl = smoothstep(0.011, 0.0, abs(d2 + 0.014)) * face;
-    lc += uColA * inl * (1.1 + 1.6 * uPulse + 0.6 * uBass);
-    float sweep = fract(uBar) * 3.2 - 1.1;
-    float band = smoothstep(0.12, 0.0, abs(q.x * 0.5 + q.y * 0.9 - sweep)) * face;
-    lc += mix(uColA, vec3(1.0), 0.4) * band * (0.35 + 0.6 * uInt);
-    lc += uColB * (0.5 + 0.5 * sin(q.y * 420.0)) * 0.025 * face;
-    lc += palette(0.3) * fres * 0.5;
-    col = col * 0.2 + lc;
-  } else if (hit > 0.5) {
+  if (hit > 0.5) {
     // ---- a crystal: facets lit from the heart of the fold, a glint on the beat ----
     vec3 p = ro + rd * t;
     vec2 e = vec2(0.003, 0.0);
@@ -134,62 +122,112 @@ void main() {
     float gl = pow(max(dot(reflect(rd, n), toC), 0.0), 16.0);
     vec3 cc = palette(length(p) * 0.1);
     col = col * 0.75 + cc * lit * 0.35 + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat);
-  }
-
-  // ---- what lies behind: stars, and the heart's light breaking round the letters ----
-  if (hit < 0.5) {
-    vec2 sp = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0))) * 260.0;
-    vec2 id = floor(sp);
-    vec2 fs = fract(sp) - 0.5;
+  } else {
+    // ---- far behind: a slow nebula and a few stars ----
+    vec2 dir = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
+    vec2 np = dir * vec2(5.0, 7.0) + vec2(uTime * 0.01, 0.0);
+    float nb = 0.0, amp = 0.55;
+    for (int o = 0; o < 3; o++) {
+      vec2 i0 = floor(np), f0 = fract(np);
+      f0 = f0 * f0 * (3.0 - 2.0 * f0);
+      nb += amp * mix(mix(hash21(i0), hash21(i0 + vec2(1.0, 0.0)), f0.x), mix(hash21(i0 + vec2(0.0, 1.0)), hash21(i0 + 1.0), f0.x), f0.y);
+      np = np * 2.07 + 3.1; amp *= 0.5;
+    }
+    nb = smoothstep(0.35, 0.95, nb);
+    col += mix(uColC, uColB, nb) * nb * nb * 0.05 * (0.7 + 0.3 * uBass);
+    vec2 sq = dir * 150.0;
+    vec2 id = floor(sq);
+    vec2 fs = fract(sq) - 0.5;
     float h = hash21(id);
     vec2 o = vec2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5;
-    float star = smoothstep(0.16, 0.0, length(fs - o * 0.6)) * step(0.93, h);
-    col += mix(uColA, uColB, hash21(id + 1.3)) * star * (0.25 + 0.35 * sin(uTime * 2.0 + h * 50.0) + 0.6 * uHigh);
+    float star = smoothstep(0.12, 0.0, length(fs - o * 0.6)) * step(0.975, h);
+    col += mix(uColA, vec3(1.0), 0.5) * star * (0.12 + 0.1 * sin(uTime * 2.0 + h * 50.0) + 0.25 * uHigh);
   }
+
+  // ---- the heart's light, breaking round the letters ----
   {
-    // shafts: march across the screen toward the centre, looking for the letters
-    float dist = length(ro);
     float occ = 0.0;
     float jit = hash21(gl_FragCoord.xy + fract(uTime) * 7.0);
     for (int k = 0; k < 12; k++) {
       float fk = (float(k) + jit) / 12.0;
-      vec2 sq = uv * (1.0 - fk * 0.9) * (dist / 3.0) / LW;
-      occ += logo(sq).x;
+      vec2 s2 = uv * (1.0 - fk * 0.9);
+      vec3 r2 = normalize(cf * 3.0 + s2.x * cs + s2.y * cu);
+      vec3 p2 = ro + r2 * (-oz / dot(r2, lz));
+      occ += logo(vec2(dot(p2, lx), dot(p2, ly)) / LW).x;
     }
     float open = 1.0 - occ / 12.0;
     float r = length(uv);
     float ang = atan(uv.y, uv.x);
     float streak = 0.55 + 0.45 * sin(ang * 31.0 + sin(ang * 5.0 + uTime * 0.4) * 3.0);
-    float fall = 0.012 / (0.012 + r * r * 6.0);
-    float behind = hit > 1.5 ? 0.15 : 1.0;
-    col += mix(uColA, palette(0.15), 0.4) * open * streak * fall * behind * (0.35 + 0.35 * uBeat + 0.3 * uInt);
+    float fall = 0.008 / (0.008 + r * r * 5.0);
+    col += mix(uColA, palette(0.15), 0.5) * open * streak * fall * (0.2 + 0.25 * uBeat + 0.2 * uInt);
   }
+
+  // ---- the logo ----
+  if (cov > 0.0) {
+    // bevel: the face tips outward in the last sliver before each edge
+    vec2 e = vec2(0.004, 0.0);
+    vec2 g = vec2(logo2(qf + e.xy) - logo2(qf - e.xy), logo2(qf + e.yx) - logo2(qf - e.yx)) / (2.0 * e.x);
+    float bev = smoothstep(-0.022, 0.0, df);
+    vec3 nl = normalize(vec3(g * bev * 1.8, -1.0));
+    vec3 n = normalize(nl.x * lx + nl.y * ly + nl.z * lz);
+    float fres = pow(1.0 - max(dot(-rd, n), 0.0), 3.0);
+    // polished black face: a sheen of the swarm's colour, brighter toward the top
+    vec3 face = vec3(0.006) + palette(0.15 + 0.6 * (0.5 - qf.y)) * (0.03 + 0.1 * smoothstep(-0.25, 0.25, qf.y));
+    face += palette(0.25) * (bev * 1.3 + fres * 0.6) * (0.7 + 0.5 * uBeat);
+    // neon inlay just inside each edge
+    float w = 0.006 + px;
+    float inl = smoothstep(w, w * 0.3, abs(df + 0.016));
+    face += mix(uColA, vec3(1.0), 0.2) * inl * (1.6 + 1.6 * uPulse + 0.6 * uBass);
+    // a highlight sweeping across with the bar
+    float sweep = fract(uBar) * 3.2 - 1.1;
+    float band = smoothstep(0.12, 0.0, abs(qf.x * 0.5 + qf.y * 0.9 - sweep));
+    face += mix(uColA, vec3(1.0), 0.4) * band * (0.25 + 0.5 * uInt) * (1.0 - bev * 0.5);
+    face += uColB * (0.5 + 0.5 * sin(qf.y * 420.0)) * 0.02;
+    // side walls: lit hard by the swarm behind
+    float along = clamp((db - df) * 4.0, 0.0, 1.0);
+    vec3 side = palette(0.2 + 0.3 * along) * (0.5 + 0.45 * uBeat + 0.4 * uPulse) * (0.6 + 0.4 * along);
+    vec3 lcol = (face * covF + side * covS) / max(cov, 1e-4);
+    col = mix(col, lcol, cov);
+  }
+  // the logo's own soft halo
+  col += uColA * logo(qf).y * 0.18 * (1.0 - cov) * (0.6 + 0.6 * uPulse);
+
   // ---- foreground: soft out-of-focus crystals drifting past the lens ----
   {
-    vec2 bp = uv * 3.2 + vec2(uCam.x * 4.0, 0.0);
+    vec2 bp = uv * 5.0 + vec2(uCam.x * 6.0, uCam.z * 0.2);
     vec2 bid = floor(bp);
     vec2 bf = fract(bp) - 0.5;
     float bh = hash21(bid + 11.0);
-    vec2 bo = (vec2(hash21(bid + 2.0), hash21(bid + 5.0)) - 0.5) * 0.4;
-    float br = 0.18 + 0.12 * hash21(bid + 9.0);
+    vec2 bo = (vec2(hash21(bid + 2.0), hash21(bid + 5.0)) - 0.5) * 0.5;
+    float br = 0.12 + 0.1 * hash21(bid + 9.0);
     float bd = length(bf - bo);
-    float disc = smoothstep(br, br - 0.03, bd) * (0.5 + 0.5 * smoothstep(br - 0.08, br, bd));
-    col += palette(bh) * disc * step(0.82, bh) * 0.05 * (0.6 + 0.4 * uMid) * smoothstep(0.1, 0.45, length(uv));
+    float disc = smoothstep(br, br - 0.02, bd) * (0.35 + 0.65 * smoothstep(br - 0.05, br, bd));
+    col += palette(bh) * disc * step(0.86, bh) * 0.07 * (0.6 + 0.4 * uMid) * smoothstep(0.12, 0.45, length(uv));
   }
   col *= 1.0 + 0.7 * uDrop;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-interface Symmetry { ratio: number; offset: number; }
+/** One look per phrase: a fold symmetry, a camera and a colour routing. */
+interface Look {
+  ratio: number;  // the second turn per first turn (the original's 1.89)
+  offset: number; // how far each fold moves space (the original's 0.5)
+  dist: number;   // camera distance (the original's 50)
+  height: number; // camera height
+  dir: number;    // orbit direction
+  route: number;  // colour routing
+}
 
-// One fold symmetry per phrase, in turn. The first is the original's.
-const SYMMETRIES: Symmetry[] = [
-  { ratio: 1.89, offset: 0.5 },
-  { ratio: 1.0, offset: 0.55 },
-  { ratio: 2.62, offset: 0.46 },
-  { ratio: 1.41, offset: 0.6 },
+// In turn, one per phrase. The first is the original's.
+const LOOKS: Look[] = [
+  { ratio: 1.89, offset: 0.5, dist: 50, height: 0, dir: 1, route: 0 },
+  { ratio: 1.0, offset: 0.55, dist: 42, height: 13, dir: -1, route: 1 },
+  { ratio: 2.62, offset: 0.46, dist: 36, height: -6, dir: 1, route: 0 },
+  { ratio: 1.41, offset: 0.6, dist: 46, height: 6, dir: -1, route: 1 },
 ];
 
+function luma(c: THREE.Color): number { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
 function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
 function ease3(x: number): number { return 1 - Math.pow(1 - x, 3); }
 const TAU = Math.PI * 2;
@@ -199,50 +237,57 @@ class FractalPyramid extends ShaderScene {
   private uSym = { value: new THREE.Vector4(0.5, 1, 1, 1) };
   private uCam = { value: new THREE.Vector4(0, 50, 0, 0) };
   private uPulse = { value: 0 };
-  private fold = 0;     // the fold angle (the original's iTime * 0.2)
+  private uRoute = { value: 0 };
+  private uTilt = { value: new THREE.Vector2() };
+  private fold = 0;       // the first turn (the original's iTime * 0.2)
+  private ratioPhase = 0; // the second turn (the original's iTime * 0.2 * 1.89)
   private lastStep = NaN;
-  private symFrom = 0;
-  private symTo = 0;
-  private symMix = 1;
+  private lookFrom = 0;
+  private lookTo = 0;
+  private lookMix = 1;
   private variant = NaN;
   private pulse = 0;
-  private ratioPhase = 0;
+  private orbit = 0;
+  private lastJr = NaN;
 
   constructor() {
     super('Fractal Pyramid', 'both', 0.8, FRAG);
     Object.assign(this.material.uniforms, {
-      uRot: this.uRot, uSym: this.uSym, uCam: this.uCam, uPulse: this.uPulse,
+      uRot: this.uRot, uSym: this.uSym, uCam: this.uCam, uPulse: this.uPulse, uRoute: this.uRoute, uTilt: this.uTilt,
     });
   }
 
   enter(): void {
     super.enter();
     this.fold = 1.0 + (this.uSeed.value % 13) * 0.37;
+    this.ratioPhase = this.fold * LOOKS[0].ratio % TAU;
+    this.orbit = (this.uSeed.value % 17) * 0.37;
     this.lastStep = NaN;
+    this.lastJr = NaN;
     this.variant = NaN;
-    this.symMix = 1;
+    this.lookMix = 1;
     this.pulse = 0;
   }
 
   update(f: Frame): void {
     const a = f.audio;
     const dt = Math.max(0, Math.min(f.dt || 0, 0.1));
-    const inten = a ? Math.max(0, Math.min(1, a.intensity)) : 0.5;
+    const inten = a ? Math.max(0, Math.min(1, a.intensity || 0)) : 0.5;
     const bps = a && a.bpm > 0 ? a.bpm / 60 : 2;
 
-    // Phrase: a new fold symmetry, eased in over two beats
-    if (f.variant !== this.variant) {
-      const n = SYMMETRIES.length;
-      const next = (((f.variant | 0) % n) + n) % n;
-      if (isNaN(this.variant)) { this.symFrom = next; this.symTo = next; this.symMix = 1; }
-      else { this.symFrom = this.symTo; this.symTo = next; this.symMix = 0; }
-      this.variant = f.variant;
+    // Phrase: the next look, eased in over two beats
+    const variant = f.variant | 0;
+    if (variant !== this.variant) {
+      const n = LOOKS.length;
+      const next = ((variant % n) + n) % n;
+      if (isNaN(this.variant)) { this.lookFrom = next; this.lookTo = next; this.lookMix = 1; }
+      else { this.lookFrom = this.lookTo; this.lookTo = next; this.lookMix = 0; }
+      this.variant = variant;
     }
-    this.symMix = Math.min(1, this.symMix + dt * bps / 2);
-    const m = smooth(this.symMix);
-    const A = SYMMETRIES[this.symFrom], B = SYMMETRIES[this.symTo];
-    const ratio = A.ratio + (B.ratio - A.ratio) * m;
-    const offset = A.offset + (B.offset - A.offset) * m;
+    this.lookMix = Math.min(1, this.lookMix + dt * bps / 2);
+    const m = smooth(this.lookMix);
+    const A = LOOKS[this.lookFrom], B = LOOKS[this.lookTo];
+    const mix = (k: keyof Look): number => A[k] + (B[k] - A[k]) * m;
 
     // Beat: the fold turns a step on every beat (eased), a slow drift between
     const beats = f.beats || 0;
@@ -252,23 +297,34 @@ class FractalPyramid extends ShaderScene {
     if (dStep < 0 || dStep > 2) dStep = 0;
     this.lastStep = stepNow;
     const dFold = dStep * 0.07 * inten + dt * 0.03;
-    this.fold += dFold;
-    // keep both turn angles small and exact over hours
-    this.ratioPhase = (this.ratioPhase + dFold * ratio) % TAU;
-    if (this.fold > TAU) this.fold -= TAU;
+    // both turns kept small and exact over hours
+    this.fold = (this.fold + dFold) % TAU;
+    this.ratioPhase = (this.ratioPhase + dFold * mix('ratio')) % TAU;
     this.uRot.value.set(Math.cos(this.fold), Math.sin(this.fold), Math.cos(this.ratioPhase), Math.sin(this.ratioPhase));
 
-    this.pulse = Math.max(this.pulse * Math.exp(-dt * 6), a ? a.kick * inten : 0);
+    this.pulse = Math.max(this.pulse * Math.exp(-dt * 6), a ? (a.kick || 0) * inten : 0);
     this.uPulse.value = this.pulse;
 
-    const drop = a ? a.dropFlash : 0;
-    this.uSym.value.set(offset * (1 + 0.25 * drop), 0.9 + 0.5 * this.pulse, 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
+    const drop = a ? a.dropFlash || 0 : 0;
+    // the glow is as bright in a dark palette as in a light one
+    const route = mix('route');
+    const c = f.colors;
+    const inner = luma(c.b) + (luma(c.a) - luma(c.b)) * route;
+    const outer = luma(c.c) * (1 - 0.25 * (1 - route)) + luma(c.a) * 0.25 * (1 - route);
+    const gain = Math.max(0.45, Math.min(1.6, 0.28 / Math.max(0.15, 0.6 * inner + 0.4 * outer)));
+    this.uSym.value.set(mix('offset') * (1 + 0.25 * drop), gain * (0.9 + 0.5 * this.pulse), 1 + 0.6 * this.pulse, 0.5 + 0.5 * this.pulse);
+    this.uRoute.value = route;
 
     // Camera: the original's orbit, carried by the journey (a shove on each beat)
-    const fb = a ? a.beatPhase : 0;
+    const fb = a ? a.beatPhase || 0 : 0;
     const jr = (f.travel || 0) + (1 - Math.pow(1 - fb, 3) - fb) * inten;
-    const orbit = (jr / 64) * TAU;
-    this.uCam.value.set(orbit % TAU, 50, Math.sin(jr * 0.05) * 6, Math.sin(jr * 0.03) * 0.05);
+    let dj = isNaN(this.lastJr) ? 0 : jr - this.lastJr;
+    if (dj < 0 || dj > 4) dj = 0; // the director's journey wraps after 4096 beats
+    this.lastJr = jr;
+    this.orbit = (this.orbit + dj * (TAU / 64) * mix('dir')) % TAU;
+    const bob = Math.sin(jr * TAU / 128);
+    this.uCam.value.set(this.orbit, mix('dist'), mix('height') + bob * 3, Math.sin(jr * TAU / 256) * 0.05);
+    this.uTilt.value.set(Math.sin(jr * TAU / 64) * 0.22, Math.sin(jr * TAU / 96 + 1.0) * 0.12);
   }
 }
 

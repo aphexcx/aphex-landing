@@ -23,6 +23,10 @@ The Aphex site. Two pages:
 | `?hud` | Starts with the stats overlay shown |
 | `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself |
 
+## Credits
+
+- The live visualizer's Fractal Pyramid scene is ported from ['fractal pyramid' by bradjamesgrant](https://www.shadertoy.com/view/tsXBzS) on Shadertoy.
+
 ## Build
 
 ```sh
