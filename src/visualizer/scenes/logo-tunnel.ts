@@ -22,7 +22,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
 const SEG = 2.0;      // tunnel segment length (world units); the camera covers one per beat
 const GATE = 4;       // a logo gate every GATE segments (once per bar at full speed)
 const BLOCK = 64;     // segments per z block (keeps shader z small and precise)
-const WRAP = 4096;    // segment hash period: the director's travel wraps at 4096 beats = 4096 segments
+const WRAP = 4096;    // segment hash period (z is continuous for a whole visit, so any period is seamless)
 const LOGO_D = 4.4;   // how far ahead of the camera the logo hangs
 const LOGO_W = 2.05;  // logo half-width (world): fits inside every gate of every shaft
 const SIDES = [8, 8, 6, 10]; // the shaft's cross-section, picked on each visit
@@ -38,7 +38,7 @@ uniform float uLogoSize;
 uniform vec2 uLogoScr, uSunScr;
 uniform vec4 uLogoInv;
 uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze;
-uniform float uWave, uKickL, uSweep, uGlow, uRingRot, uTrail;
+uniform float uWave, uKickL, uSweep, uGlow, uRingRot, uTrail, uBeatPos;
 varying vec2 vUv;
 
 #define R 3.0
@@ -236,7 +236,7 @@ vec3 emissive(Hit h, float zRel) {
       float nb = iu == 1.0 ? 12.0 : 6.0;
       float bi = floor((pc.x + 0.42) / 0.84 * nb);
       float band = bi < nb * 0.34 ? uBass : bi < nb * 0.67 ? uMid : uHigh;
-      float lvl = clamp(band * (0.45 + 0.55 * hash12(vec2(bi + ph * 50.0, floor(uBeats * 2.0)))) * (0.5 + 0.6 * uInt), 0.0, 1.0);
+      float lvl = clamp(band * (0.45 + 0.55 * hash12(vec2(bi + ph * 50.0, floor(uBeatPos * 2.0)))) * (0.5 + 0.6 * uInt), 0.0, 1.0);
       float yy = (pc.y + 0.42) / 0.84;                        // 0 at the panel's near end
       float cell = fract(yy * 10.0), colm = fract((pc.x + 0.42) / 0.84 * nb);
       float cellPx = (0.84 * (SEGL - WT) * 0.5 / 10.0) / max(gPx, 1e-4);
@@ -252,7 +252,7 @@ vec3 emissive(Hit h, float zRel) {
     e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt);
     // status lights: a pair of tiny LEDs at the foot of each panel, blinking on the beat
     vec2 led = vec2(abs(u) - hw * 0.82, zz - (SEGL - 0.12));
-    float ledOn = step(0.5, segHash(seg + floor(uBeats), floor(fn.x * 7.0 + fn.y * 3.0) + 9.0));
+    float ledOn = step(0.5, segHash(seg + floor(uBeatPos), floor(fn.x * 7.0 + fn.y * 3.0) + 9.0));
     e += uCLine * aline(length(led), 0.012) * (0.25 + 1.8 * ledOn * uInt);
     float hsh = segHash(seg, floor(fn.x * 5.0 + fn.y * 11.0) + 21.0);
     if (hsh > 0.9) {
@@ -517,8 +517,11 @@ void main() {
 }
 `;
 
+/** Stand-in colours for a frame that comes without any (never from the director). */
+const NO_COLORS: Colors = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.5, 0.6, 0.7), c: new THREE.Color(0.1, 0.12, 0.15) };
+
 const ZERO_AUDIO = {
-  beatPhase: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0, intensity: 0.5, dropFlash: 0,
+  beatPos: 0, beatPhase: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0, intensity: 0.5, dropFlash: 0,
 };
 
 /** Colour routes, one per look: weights of the palette's a, b, c for ribs, corner lines, logo, sun. */
@@ -577,6 +580,7 @@ class LogoTunnel implements Scene {
     uSweep: { value: -3 },
     uGlow: { value: 0 },
     uRingRot: { value: 0 },
+    uBeatPos: { value: 0 },
     uTrail: { value: 0 },
   };
   // smoothed state
@@ -598,7 +602,6 @@ class LogoTunnel implements Scene {
   private sy = new THREE.Vector2();
   private lastVariant = -1;
   private spin360 = 1; // 0..1 progress of the logo's turn at a phrase change (1 = at rest)
-  private ringRot = 0;
 
   constructor() {
     this.mat = new THREE.ShaderMaterial({
@@ -653,7 +656,7 @@ class LogoTunnel implements Scene {
     for (let i = 0; i < 4; i++) this.routeT[i].set(R[i * 3], R[i * 3 + 1], R[i * 3 + 2]);
     const k = 1 - Math.exp(-dt * 1.2);
     for (let i = 0; i < 4; i++) this.route[i].lerp(this.routeT[i], k);
-    const C = f.colors;
+    const C = f.colors || NO_COLORS;
     // each role's brightness is capped, so a white palette lights the tunnel no harder than a coloured one
     mixColor(u.uCRib.value, C, this.route[0], 0.32);
     mixColor(u.uCLine.value, C, this.route[1], 0.38);
@@ -719,11 +722,14 @@ class LogoTunnel implements Scene {
     this.project(this.w, u.uSunScr.value);
 
     // --- beat lights ---
-    // the portal's dashes click round a notch on every beat
-    const beatsF = (f.beats || 0);
-    const notch = Math.floor(beatsF) + Math.min(1, (beatsF - Math.floor(beatsF)) * 4);
-    this.ringRot = (notch / 36) % 1;
-    u.uRingRot.value = this.ringRot * this.rollDir;
+    // Everything that keeps time with the beat reads the MUSIC's beat clock (the audio's beatPos and
+    // beatPhase), never the scene's own count (f.beats starts wherever the scene came on, mid-beat).
+    // beatPos is wrapped to 4096 beats: every pattern below repeats over a period that divides it.
+    const bpos = ((a as { beatPos?: number }).beatPos || 0) % 4096;
+    u.uBeatPos.value = bpos;
+    // the portal's dashes click round one dash on every beat (in its first quarter)
+    const bi0 = Math.floor(bpos);
+    u.uRingRot.value = (bi0 + Math.min(1, (bpos - bi0) * 4)) * this.rollDir;
     // the wall trails' phase, kept small (it would lose precision if the scene stayed locked for hours)
     u.uTrail.value = (t * 26) % 32;
     u.uWave.value = fb;
