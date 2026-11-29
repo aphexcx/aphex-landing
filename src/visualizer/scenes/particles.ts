@@ -135,10 +135,10 @@ vec3 logoPos(vec4 sa, vec4 sb, vec4 sd) {
   vec3 dir = normalize(n * 0.8 + vec3(p.x * 0.05, p.y * 0.25, 0.45) + (aB.xyz - 0.5) * 0.9);
   float leap = smoothstep(0.8, 1.0, aB.w);
   p += dir * sa.z * (0.05 + 1.8 * leap);
-  // the kick's shock front runs out from the middle through the letters
+  // the kick's shock front runs out from the middle through the letters (a ripple: it lights them more than it moves them)
   float dd = length(p.xy);
   float wave = shock(dd, sa, sb, sd, 1.5, 1.0);
-  p += vec3(p.xy / max(dd, 0.3) * 0.16, 0.5) * wave;
+  p += vec3(p.xy / max(dd, 0.3) * 0.06, 0.18) * wave;
   // a drop blows the loose half away; it falls back in as the flash fades
   p += dir * sb.w * step(0.5, aC.w) * (1.5 + 7.0 * aB.y);
   return p;
@@ -168,9 +168,10 @@ void main() {
   float lift = (0.6 + 1.2 * wall + 1.6 * rim) * scan * (0.85 + 0.35 * uBeat + 0.2 * uKick) + 1.6 * band;
   // sparks thrown off by the kick or the drop burn hotter
   lift += abs(uSa.z) * 3.0 * smoothstep(0.8, 1.0, aB.w) + uSb.w * 1.5 * step(0.5, aC.w);
+  lift += 1.1 * shock(length(aA.xy), uSa, uSb, uSd, 1.5, 1.0);
   vec3 col = c * 0.13 * lift * shade;
   float g = glintOf(aB.x, uSa.x, uGlintP) * shade;
-  emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * 0.6, 1.0, 0.2);
+  emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * 0.45, 1.0, 0.2);
 }`;
 
 // The swarm. aA: random (where in a shape); aB: random (look, timing); aC.xy: a point on the logo's outline.
@@ -281,10 +282,11 @@ void main() {
 
 // The blast: a ring of sparks thrown out round the logo by each of the last two kicks. aA, aB: random.
 const BLAST_VS = HEAD + /* glsl */ `
+// an ellipse just outside the logo's outline, growing from there
 vec3 blastPos(float R, float t) {
   float a = aA.x * TAU;
-  float r = R * (0.92 + 0.16 * aB.x) + 1.2;
-  return vec3(cos(a) * r * 1.3, sin(a) * r * 0.8, (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3);
+  float k = R * (0.92 + 0.16 * aB.x);
+  return vec3(cos(a) * (5.9 + k), sin(a) * (1.75 + k * 0.7), (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3);
 }
 void main() {
   float second = step(0.5, aA.y);               // half the sparks draw the kick before
@@ -293,7 +295,7 @@ void main() {
   vec3 p1 = blastPos(R1, uSa.x);
   vec3 p0 = blastPos(R0, uPa.x);
   if (R0 > R1) p0 = p1;                         // a new kick restarts the ring: no streak back across the screen
-  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.6, R1) * 0.5;
+  float b = A * A * exp(-R1 * 0.25) * smoothstep(0.0, 0.4, R1) * 0.55;
   vec3 c = mix(uHot, uLogoB, aB.z * 0.7);
   emit(p1, p0, 0.016 + 0.01 * aB.w, c * b, 0.0, 0.0, uMaxStreak * 1.4, 0.6, 1.0);
 }`;
