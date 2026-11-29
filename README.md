@@ -7,21 +7,25 @@ The Aphex site. Two pages:
 
 ### Live visualizer keys and options
 
-| Key | Does |
+Until its first click or key the page is setting up: the intro is shown (for 12 seconds), and so is a line if the microphone is blocked or missing. The first click or key starts the show, which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click does nothing, and a key does something only with Shift held:
+
+| Key (with Shift) | Does |
 | --- | --- |
-| `F` | Fullscreen on and off |
-| `H` | Stats overlay on and off |
-| `→` (or `N`), `←` | Next and previous scene |
-| `1`–`9` | Lock a scene |
-| `0` or `L` | Back to automatic |
-| `P` | Next palette |
+| `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
+| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds) |
+| `Shift`+`→` (or `Shift`+`N`), `Shift`+`←` | Next and previous scene |
+| `Shift`+`1`–`9` | Lock a scene (it lets go after 200 seconds, the longest a scene plays) |
+| `Shift`+`0` or `Shift`+`L` | Back to automatic |
+| `Shift`+`P` | Next palette |
+
+If the GPU resets, the picture comes back in the same page, with the sound and the show running on; while nothing can be drawn the screen shows the logo, still. Only if the picture has not come back after a while does the page reload (at most three times an hour, each after a longer wait), and then it goes straight to the show.
 
 | URL option | Does |
 | --- | --- |
 | `?demo` | Feeds a silent built-in drum loop (a groove, a breakdown, a drop) in place of the microphone, for a preview without music |
-| `?scene=<name>` | Locks one scene (its name in lower case, without spaces) |
-| `?hud` | Starts with the stats overlay shown |
-| `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself |
+| `?scene=<name>` | Locks one scene for good (its name in lower case, without spaces), for a preview |
+| `?hud` | Keeps the stats overlay shown, for a preview |
+| `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself to the display's own frame rate |
 
 ## Build
 

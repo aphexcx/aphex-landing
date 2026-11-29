@@ -11,6 +11,10 @@
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
     body.nocursor, body.nocursor * { cursor: none; }
     #viz { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+    /* The still logo: shown while nothing can be drawn (no WebGL, a lost GPU context, every scene broken) */
+    #still { position: fixed; inset: 0; z-index: 1; background: #000; display: flex; align-items: center; justify-content: center; }
+    #still[hidden] { display: none; }
+    #still svg { width: min(60vw, 160vh); height: auto; }
 
     #intro {
       position: fixed; inset: 0; z-index: 2;
@@ -43,7 +47,27 @@
   <div id="intro">
     <div class="title">Aphex Live</div>
     <div class="sub">the microphone starts by itself · click anywhere for fullscreen</div>
-    <div class="keys">F fullscreen · H stats · ← → change scene · 1–9 lock scene · L back to auto</div>
+    <div class="keys">hold Shift: F fullscreen · H stats · ← → change scene · 1–9 lock scene · L back to auto · P palette</div>
+  </div>
+  <div id="still" hidden>
+    <!-- /aphex-logo.svg, inline: it needs neither WebGL nor the network -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" aria-label="APHEX">
+      <polygon points="106,30 211,270 1,270" fill="#fff"/>
+      <polygon points="106,126 154.3,270 57.7,270" fill="#000"/>
+      <rect x="248" y="30" width="210" height="48" fill="#fff"/>
+      <rect x="248" y="126" width="210" height="48" fill="#fff"/>
+      <rect x="248" y="222" width="42" height="48" fill="#fff"/>
+      <rect x="495" y="30" width="42" height="48" fill="#fff"/>
+      <rect x="663" y="30" width="42" height="48" fill="#fff"/>
+      <rect x="495" y="222" width="42" height="48" fill="#fff"/>
+      <rect x="663" y="222" width="42" height="48" fill="#fff"/>
+      <rect x="495" y="126" width="210" height="48" fill="#fff"/>
+      <rect x="742" y="30" width="210" height="48" fill="#fff"/>
+      <rect x="742" y="126" width="210" height="48" fill="#fff"/>
+      <rect x="742" y="222" width="210" height="48" fill="#fff"/>
+      <polygon points="989,30 1035.2,30 1199,270 1152.8,270" fill="#fff"/>
+      <polygon points="1152.8,30 1199,30 1035.2,270 989,270" fill="#fff"/>
+    </svg>
   </div>
   <div id="mic-note"></div>
   <div id="hud"></div>

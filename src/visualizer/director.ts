@@ -10,13 +10,22 @@ import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { Colors, Frame, PALETTES, Scene } from './scene';
 
-/** With no drop at all, move on after this long. */
-const MAX_SCENE_SEC = 200;
+/** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
+export const MAX_SCENE_SEC = 200;
+
+/**
+ * The journey distance never wraps. A scene sees it less the whole multiple of this that was behind it
+ * as it entered: under 4096 as it enters (precise in the shaders' 32-bit floats) and then without a
+ * step for as long as it plays, whatever the periods it moves in.
+ */
+const TRAVEL_BLOCK = 4096;
 
 export interface Slot {
   scene: Scene;
   startTime: number;
   startBeat: number;
+  /** The journey distance this scene's travel counts from. */
+  travelBase: number;
   frame: Frame;
 }
 
@@ -33,7 +42,8 @@ export class Director {
   private mixBeats = 2;
   private want: 'peak' | 'break' = 'break';
   private playing: 'peak' | 'break' = 'break';
-  private travel = 0; // scene-independent journey distance, in beats
+  private travel = 0; // scene-independent journey distance, in beats (a double: exact for days)
+  private now = 0;    // the time of the last update
   private recent: number[] = [];
   private broken = new Set<Scene>();
   private pal = 0;
@@ -41,9 +51,12 @@ export class Director {
   private target = makeColors();
   private variant = 0;
   locked: Scene | null = null;
+  /** When a lock from the keys lets go (a lock from the URL never does). */
+  private lockEnds = Infinity;
   auto = true;
 
   constructor(public scenes: Scene[], time: number) {
+    this.now = time;
     this.pal = Math.floor(Math.random() * PALETTES.length);
     this.setPalette(this.pal, true);
     // A calm scene first; one that fails to enter is passed over like anywhere else
@@ -51,6 +64,18 @@ export class Director {
     while (first && !this.enter(first)) first = this.pick('break');
     this.cur = this.slot(first || scenes[0], time, 0);
     this.recent.push(scenes.indexOf(this.cur.scene));
+  }
+
+  /** There is a scene to draw: false when every scene has failed (the page then shows its still logo). */
+  get alive(): boolean { return !!this.cur.scene && !this.broken.has(this.cur.scene); }
+
+  /**
+   * Lock a scene (null: back to automatic). A lock from the keys lets go once the scene has played
+   * MAX_SCENE_SEC from the lock, like any scene; one from the URL (?scene=, a preview) stays.
+   */
+  lock(scene: Scene | null, stays: boolean): void {
+    this.locked = scene;
+    this.lockEnds = scene && !stays ? this.now + MAX_SCENE_SEC : Infinity;
   }
 
   /** Enter a scene; one that throws is marked broken and never installed. */
@@ -67,6 +92,7 @@ export class Director {
   private slot(scene: Scene, time: number, beat: number): Slot {
     return {
       scene, startTime: time, startBeat: beat,
+      travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
       frame: { audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant },
     };
   }
@@ -128,13 +154,14 @@ export class Director {
   }
 
   update(a: AudioFrame): void {
+    this.now = a.time;
     const dwellSec = a.time - this.cur.startTime;
     // Journey distance: full speed with the kick, a slow drift in breakdowns
     this.travel += a.dt * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * a.intensity);
-    if (this.travel > 4096) this.travel -= 4096; // keep shader floats precise over long sets
     if (a.onPhrase) this.variant++;
     this.want = a.breakdown ? 'break' : 'peak';
     if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
+    if (this.locked && a.time >= this.lockEnds) this.lock(null, false); // a key lock has had its time
     if (this.locked) {
       if (this.cur.scene !== this.locked) this.switchTo(this.locked, a, 1, 0);
     } else if (this.auto) {
@@ -174,7 +201,7 @@ export class Director {
     f.audio = a;
     f.t = a.time - s.startTime;
     f.beats = a.beatPos - s.startBeat;
-    f.travel = this.travel;
+    f.travel = this.travel - s.travelBase;
     f.dt = a.dt;
     f.variant = this.variant;
   }
