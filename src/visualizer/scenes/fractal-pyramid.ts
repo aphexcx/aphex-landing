@@ -91,7 +91,7 @@ void main() {
   float hit = 0.0;
   float thr = 0.02 * uSym.z;
   if (cov < 0.999) {
-    for (int i = 0; i < 72; i++) {
+    for (int i = 0; i < 64; i++) {
       vec3 p = ro + rd * t;
       float mF = mapF(p) * 0.5;
       // nothing of the fold stands in front of the letters (a clear margin round them)
@@ -189,11 +189,11 @@ void main() {
       vec3 rr = reflect(rd, n);
       float rt = 0.05;
       vec3 rg = vec3(0.0);
-      for (int k = 0; k < 24; k++) {
+      for (int k = 0; k < 18; k++) {
         vec3 p3 = pf + rr * rt;
         float m3 = mapF(p3) * 0.5;
         rg += palette(length(p3) * 0.1) / (400.0 * max(m3, 0.01));
-        rt += max(m3, 0.02);
+        rt += max(m3, 0.03);
         if (rt > 30.0) break;
       }
       rg *= uSym.y;
