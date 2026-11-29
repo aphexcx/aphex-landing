@@ -1,4 +1,4 @@
-// Microphone analysis for the live visualizer: onset and kick detection,
+// Microphone analysis for the live visualizer: onset (kick) detection,
 // BPM estimation, a beat clock that keeps time through gaps, and
 // breakdown / drop detection. Designed to run unattended for hours:
 // it reconnects the mic if it drops and free-runs when there is no input.
@@ -31,12 +31,11 @@ export interface AudioFrame {
   breakdown: boolean;
   // Events, true for exactly one frame
   onBeat: boolean;
-  onKick: boolean;     // a kick was heard this frame
+  onKick: boolean;     // a kick/onset was heard this frame
   onBar: boolean;
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
   onBreakdown: boolean;
-  onFalseReturn: boolean; // the kick that ended a breakdown was a lone hit: back in the breakdown
 }
 
 const MIN_BPM = 85;
@@ -46,31 +45,6 @@ const HOP = 512;            // samples per analysis hop at 44.1 and 48 kHz (11.6
 const QUEUE_BLOCKS = 512;   // ~5s of hops
 const SPANS = [1, 2, 0.5, 4, 3];
 const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
-// A kick: the bass band's flux peaks this many deviations above its own
-// recent mean (relative to what the room sounds like now, at any level),
-// plus a small floor so a steady tone's ripple is never a kick.
-const KICK_SIGMA = 1.5;
-const KICK_FLOOR_DB = 0.5;
-// ...and is the loud moment of the bass: held above this times the band's
-// average of the half second before it (which follows a turn of the master
-// within a second). Two subs beating, a bass note between kicks and the
-// tail of a sub drop climb out of their dips without getting there.
-const KICK_OVER_AVG = 1;
-// ...and the bass energy it adds (held over those hops) must reach this
-// share of the mids' level: in a crowd's babble the bass band sits far
-// under the mids and its own wobble is no kick.
-const KICK_MID_SHARE = 0.2;
-// Kicks at a tempo: three kicks evenly spaced (within this share of the
-// spacing), from a kick on every beat at MAX_BPM to a half-time kick at
-// 100 BPM (PULSE_MAX_SEC). Found from the kicks alone, so a tempo estimate
-// thrown off by a quiet minute cannot hide them.
-const PULSE_TOL = 0.08;
-const PULSE_MAX_SEC = 1.2;
-const KICK_MEMORY = 3; // seconds of kicks kept: three at PULSE_MAX_SEC
-// After a return that did not stand, every return for this long waits for
-// its proof inside the breakdown (no flash, no cut until it stands): a wrong
-// return costs the audience one flash, never a storm.
-const DOUBT_SEC = 20;
 const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -144,16 +118,8 @@ export class AudioEngine {
   private bfMean = 0;
   private bfVar = 0;
   private bfPrev = 0;
-  private bfPrev2 = 0;
-  private dBHist = [-100, -100];  // the bass band's level one and two hops back (dB)
-  private sBHist = [-100, -100];  // its smoothed level two and three hops back
-  private gainB = [0, 0, 0]; // new energy in the bass and mid bands, one to three hops back
-  private gainM = [0, 0, 0];
   private lastKick = -1e9;
-  private kSharePrev = 0;
-  private kOverPrev = 0;
   private kickTimes: number[] = [];
-  private kickPulse: boolean[] = [];
 
   // Tempo
   private bpm = DEFAULT_BPM;
@@ -174,8 +140,6 @@ export class AudioEngine {
   // Levels
   private bassFast = 0;
   private bassMid = 0;
-  private bassAvg = 0;  // the bass band's average of the last half second (for kicks)
-  private avgHist = [0, 0]; // that average two and three hops back
   private midMid = 0;
   private highMid = 0;
   private levelMid = 0;
@@ -186,13 +150,8 @@ export class AudioEngine {
   private intensity = 0.6;
 
   // Drop detection
-  private lowSince = -1;     // when the kick first fell away (-1: it has not)
+  private lowSince = 0;      // when the kick first fell away
   private inBreakdown = true; // until the first kicks arrive
-  private backAt = -1;       // the kick that opened a return, until kicks at a tempo confirm it
-  private backLowSince = -1;
-  private backFlash = false;
-  private backDoubt = false; // this return waits for its proof inside the breakdown
-  private lastWrong = -1e9;  // when a return last failed to stand
   private lastDrop = -1e9;
   private dropEnv = 0;
   private startTime = -1;
@@ -204,7 +163,7 @@ export class AudioEngine {
     beatInBar: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0,
     level: 0, intensity: 0.6, dropFlash: 0, micState: 'off', hasSignal: false,
     locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
+    onPhrase: false, onDrop: false, onBreakdown: false,
   };
 
   /**
@@ -438,7 +397,7 @@ export class AudioEngine {
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
-    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = f.onFalseReturn = false;
+    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
     this.frameDt = dt;
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
@@ -479,9 +438,7 @@ export class AudioEngine {
     const signal = this.signal;
     if (hearing && !signal) { if (this.silentSince === 0) this.silentSince = time; }
     else this.silentSince = 0;
-    while (this.kickTimes.length && time - this.kickTimes[0] > KICK_MEMORY) {
-      this.kickTimes.shift(); this.kickPulse.shift();
-    }
+    while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) this.kickTimes.shift();
     // 'live' only while hops arrive; an input that delivers nothing is as good as off
     f.micState = !this.input ? this.state : hearing ? 'live' : 'off';
     f.hasSignal = signal;
@@ -528,71 +485,37 @@ export class AudioEngine {
 
     // ---- Breakdown / drop ----
     const ratio = this.bassMid / this.bassRef;      // sustained bass vs the room's loud level
+    const fastRatio = this.bassFast / this.bassRef;
     const warm = time - this.startTime > 10;
-    // A breakdown is the kick being away, at any level: no kick for 3.5
-    // beats (pads, held sub, risers, or the bass gone; the room's noise, a
-    // held sub's beating and the notes between kicks are no kicks).
+    // "Low" = the kick drum is gone: either the bass fell away, or there is
+    // still sub-bass but nothing is hitting in it (pads, sustained notes).
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
     // Nothing arrives: no breakdown, and time without input never counts towards one
-    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; this.backAt = -1; }
-    if (!signal || kickless) {
+    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; }
+    if (!signal || ratio < 0.22 || kickless) {
       if (this.lowSince < 0) this.lowSince = time;
       if (!this.inBreakdown && time - this.lowSince > 3 && warm) {
         this.inBreakdown = true;
         f.onBreakdown = true;
       }
-    } else if (!this.inBreakdown && kicking) {
+    } else if (!this.inBreakdown && ratio > 0.4 && kicking) {
       this.lowSince = -1;
     }
-    // The kick is back: its first kick ends the breakdown on the spot, and
-    // after a long one it is the drop. It stands, and spends the drop, only
-    // when kicks at a tempo follow it; a lone hit, or hits with no tempo
-    // between them, put the show back in its breakdown with the drop still
-    // to come. For DOUBT_SEC after a return that did not stand, a return
-    // waits inside the breakdown and drops only once it stands.
-    if (this.backAt >= 0) {
-      const back = this.backAt;
-      const ks = this.kickTimes;
-      const far = PULSE_MAX_SEC * (1 + PULSE_TOL);
-      let confirmed = false, followed = false;
-      for (let i = 0; i < ks.length; i++) {
-        if (ks[i] <= back) continue;
-        if (ks[i] - back <= far) followed = true;
-        if (this.kickPulse[i]) confirmed = true;
-      }
-      // Proof can come until two spacings of a half-time kick have passed;
-      // a hit that no kick follows within one spacing is alone
-      const wait = (followed ? 2 * far : far) + 0.25;
-      if (confirmed) {
-        if (this.backDoubt) {
-          this.inBreakdown = false;
-          this.lowSince = -1;
-          if (this.backFlash) this.drop(f, back, time);
-        }
-        if (this.backFlash) this.lastDrop = back;
-        this.backAt = -1;
-      } else if (time - back > wait) {
-        if (!this.backDoubt) {
-          this.inBreakdown = true;
-          this.lowSince = this.backLowSince;
-          f.onFalseReturn = true;
-        }
-        this.lastWrong = time;
-        this.backAt = -1;
-      }
-    }
-    if (this.inBreakdown && this.backAt < 0 && signal && time - this.lastKick < 0.25) {
-      const long = this.lowSince >= 0 && time - this.lowSince > 6;
-      this.backAt = this.lastKick;
-      this.backLowSince = this.lowSince;
-      this.backFlash = long && time - this.lastDrop > 20;
-      this.backDoubt = time - this.lastWrong < DOUBT_SEC;
-      if (!this.backDoubt) {
-        this.inBreakdown = false;
-        this.lowSince = -1;
-        if (this.backFlash) this.drop(f, this.backAt, time);
+    // Drop: the kick slams back in with full bass after a real breakdown
+    if (this.inBreakdown && signal && fastRatio > 0.55 && time - this.lastKick < 0.25) {
+      const long = this.lowSince > 0 && time - this.lowSince > 6;
+      this.inBreakdown = false;
+      this.lowSince = -1;
+      if (long && time - this.lastDrop > 20) {
+        this.lastDrop = time;
+        f.onDrop = true;
+        this.dropEnv = 1;
+        // The drop lands on a downbeat: start a new phrase here (published below)
+        this.beatPos = Math.round(this.beatPos);
+        this.phraseOrigin = this.beatPos;
+        this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
       }
     }
 
@@ -639,19 +562,6 @@ export class AudioEngine {
     const fB = Math.max(0, dB - this.sB);
     const fM = Math.max(0, dM - this.sM);
     const fH = Math.max(0, dH - this.sH);
-    const gB = Math.max(0, eB - Math.pow(10, this.sB / 10));
-    const gM = Math.max(0, eM - Math.pow(10, this.sM / 10));
-    // The kick's flux: how far the bass rose over its level of three hops
-    // ago and stayed up for three hops (32 ms). A kick holds its bass for
-    // 100 ms and more; the noise of a crowd or a mic jumps for a hop.
-    const held = Math.min(dB, this.dBHist[0], this.dBHist[1]);
-    const kf = Math.max(0, held - this.sBHist[1]);
-    // ...the level it holds, against the band's average before it
-    const kOver = Math.pow(10, held / 10) / (this.avgHist[1] + 1e-12);
-    // ...and that rise in energy, against the mids' level
-    const kShare = Math.pow(10, this.sBHist[1] / 10) * (Math.pow(10, kf / 10) - 1) / (Math.pow(10, this.sM / 10) + 1e-12);
-    this.dBHist[1] = this.dBHist[0]; this.dBHist[0] = dB;
-    this.sBHist[1] = this.sBHist[0]; this.sBHist[0] = this.sB;
     const k = ema(dt, 0.03);
     this.sB += k * (dB - this.sB); this.sM += k * (dM - this.sM); this.sH += k * (dH - this.sH);
     const odf = fB + 0.35 * (fM + fH);
@@ -660,65 +570,35 @@ export class AudioEngine {
     this.odfMean += aOdf * (odf - this.odfMean);
     const dv = odf - this.odfMean;
     this.odfVar += aOdf * (dv * dv - this.odfVar);
-    // (These measure the band's own wobble: a rise far past it is a kick or
-    // a level change, and counts as 3 deviations plus 2 dB, or one jump out
-    // of silence or one turn of the master would blind the detector to the
-    // next kicks for seconds.)
-    const kfs = Math.min(kf, this.bfMean + 3 * Math.sqrt(this.bfVar) + 2);
-    this.bfMean += aOdf * (kfs - this.bfMean);
-    const db = kfs - this.bfMean;
+    this.bfMean += aOdf * (fB - this.bfMean);
+    const db = fB - this.bfMean;
     this.bfVar += aOdf * (db * db - this.bfVar);
     const thresh = this.odfMean + 1.5 * Math.sqrt(this.odfVar) + 2.0;
-    // Peak picking on the previous hop. Every onset feeds the tempo.
+    // Peak picking on the previous hop
     const p = this.odfPrev;
-    if (this.signal && p > thresh && p >= odf && p > this.odfPrev2) {
-      this.onOnset(t - dt, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
+    if (this.signal && p > thresh && p >= odf && p > this.odfPrev2 && t - this.lastOnset > 0.1) {
+      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
+      // A kick is an onset that is also a clear jump in the bass band
+      if (Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0) {
+        this.lastKick = t;
+        this.kickTimes.push(t);
+      }
     }
-    // A kick: a peak in the bass band's own (held) flux, clear of what the
-    // bass is doing now, that brought more new energy to the bass than to
-    // the mids over the hops it was held (a snare, a hat or a voice bring
-    // theirs to the mids), a share of the mids' level and a level above the
-    // band's average. The peak is the previous hop's; the kick started two
-    // hops before it.
-    const sd = Math.sqrt(this.bfVar);
-    const q = this.bfPrev;
-    const heldB = this.gainB[0] + this.gainB[1] + this.gainB[2];
-    const heldM = this.gainM[0] + this.gainM[1] + this.gainM[2];
-    if (this.signal && q > this.bfMean + KICK_SIGMA * sd + KICK_FLOOR_DB && q >= kf && q > this.bfPrev2 &&
-        heldB > heldM && this.kSharePrev > KICK_MID_SHARE && this.kOverPrev > KICK_OVER_AVG && t - 3 * dt - this.lastKick > 0.1) {
-      this.onKickHeard(t - 3 * dt, now, (q - this.bfMean) / (sd + 1e-6));
-    }
-    this.bfPrev2 = this.bfPrev;
-    this.bfPrev = kf;
-    this.kSharePrev = kShare;
-    this.kOverPrev = kOver;
-    this.gainB[2] = this.gainB[1]; this.gainB[1] = this.gainB[0]; this.gainB[0] = gB;
-    this.gainM[2] = this.gainM[1]; this.gainM[1] = this.gainM[0]; this.gainM[0] = gM;
+    this.bfPrev = fB;
     this.odfPrev2 = this.odfPrev;
     this.odfPrev = odf;
 
     this.bassFast += ema(dt, 0.25) * (eB - this.bassFast);
     this.bassMid += ema(dt, 1.5) * (eB - this.bassMid);
-    this.avgHist[1] = this.avgHist[0]; this.avgHist[0] = this.bassAvg;
-    this.bassAvg += ema(dt, 0.5) * (eB - this.bassAvg);
     this.midMid += ema(dt, 0.3) * (eM - this.midMid);
     this.highMid += ema(dt, 0.2) * (eH - this.highMid);
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
   }
 
-  /** The drop: the flash, and a new phrase from the kick it landed on (published below). */
-  private drop(f: AudioFrame, at: number, time: number): void {
-    f.onDrop = true;
-    this.dropEnv = 1;
-    this.beatPos = Math.round(this.beatPos);
-    this.phraseOrigin = Math.round(this.beatPos - (time - at) * this.bpm / 60);
-    this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat (and a bar and a phrase when on the kick)
-  }
-
-  /** An onset (any sound starting): it feeds the tempo estimate only. */
-  private onOnset(t: number, strength: number): void {
-    if (t - this.lastOnset <= 0.1) return;
+  private onOnset(t: number, now: number, strength: number): void {
     this.lastOnset = t;
+    this.kickEnv = 1;
+    this.frame.onKick = true;
     const w = Math.min(4, Math.max(0.5, strength));
     this.onsetTimes.push(t);
     this.onsetStrengths.push(w);
@@ -726,35 +606,7 @@ export class AudioEngine {
       this.onsetTimes.shift();
       this.onsetStrengths.shift();
     }
-  }
-
-  /**
-   * A kick: the beat the picture moves to. Kicks alone steer the phase,
-   * hold the lock, fire onKick and decide breakdowns and drops.
-   * `strength`: deviations clear of the bass band's recent flux.
-   */
-  private onKickHeard(t: number, now: number, strength: number): void {
-    // At a tempo: the third of three evenly spaced kicks
-    const ks = this.kickTimes;
-    let pulse = false;
-    for (let j = ks.length - 1; j >= 0 && !pulse; j--) {
-      const gap = t - ks[j];
-      if (gap < 60 / MAX_BPM * (1 - PULSE_TOL)) continue;
-      if (gap > PULSE_MAX_SEC * (1 + PULSE_TOL)) break;
-      for (let i = j - 1; i >= 0; i--) {
-        const d = ks[j] - ks[i] - gap;
-        if (Math.abs(d) < PULSE_TOL * gap) { pulse = true; break; }
-        if (d > 0) break;
-      }
-    }
-    this.lastKick = t;
-    this.kickTimes.push(t);
-    this.kickPulse.push(pulse);
-    this.kickEnv = 1;
-    this.frame.onKick = true;
-    this.onOnset(t, strength);
-    const w = Math.min(4, Math.max(0.5, strength));
-    // Phase error of this kick relative to the beat clock
+    // Phase error of this onset relative to the beat clock
     // Where the beat clock stood when the onset happened (it is slightly in the past)
     // beatPos has not been advanced for this frame yet, so project it to "now" first
     const at = this.beatPos + (this.frameDt - (now - t)) * this.bpm / 60;

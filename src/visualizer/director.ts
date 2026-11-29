@@ -3,9 +3,8 @@
 // while the kick is in; break scenes are restful ones for breakdowns.
 // When a breakdown is detected the current scene melts into a break scene,
 // and the drop hard-cuts to a fresh peak scene. So a scene lasts from one
-// drop to the next breakdown. A lone hit that only looked like the kick
-// coming back returns to the break scene it interrupted. If nothing changes
-// for a long time it moves on by itself.
+// drop to the next breakdown. If nothing changes for a long time it moves
+// on by itself.
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
@@ -46,7 +45,6 @@ export class Director {
   private travel = 0; // scene-independent journey distance, in beats (a double: exact for days)
   private now = 0;    // the time of the last update
   private recent: number[] = [];
-  private rest: Scene | null = null; // the break scene the last return cut away from
   private broken = new Set<Scene>();
   private pal = 0;
   private colors = makeColors();
@@ -189,17 +187,11 @@ export class Director {
     } else if (this.auto) {
       if (this.want !== this.playing) {
         if (this.want === 'break') {
-          if (a.onFalseReturn && this.rest && !this.broken.has(this.rest)) {
-            // A lone hit, not the kick: back to the breakdown it interrupted
-            this.switchTo(this.rest, a, 2, 0);
-          } else {
-            // Breakdown: let the hype scene melt away over two bars
-            this.switchTo(this.pick('break'), a, 8, 0);
-          }
+          // Breakdown: let the hype scene melt away over two bars
+          this.switchTo(this.pick('break'), a, 8, 0);
         } else {
           // The kick is back. A real drop gets a hard cut behind the flash;
           // a short pause just glides back over a beat.
-          this.rest = this.cur.scene;
           this.switchTo(this.pick('peak'), a, a.onDrop ? 0 : 1, a.onDrop ? 0 : 2);
         }
       } else if (a.onDrop) {
