@@ -1,106 +1,173 @@
-// The adaptive render quality. It steps down when the frames lose their pacing and back up when a step
-// up keeps it, in both directions, and settles: a step up that fails doubles the wait before the next.
+// The adaptive render quality: it holds the highest quality step whose frames keep the screen's own rate
+// (60 a second at most), and the lowest step when none does; it finds that step again after any change of
+// scene or of screen, and stays there.
 //
-// The pacing is judged against 60 frames a second, or against the cadence the display (or the browser)
-// holds the frames to when that is slower: a 30 Hz screen, a browser saving energy. That cadence is
-// found, never assumed: when two steps down in a row do not make the frames come any faster, they are
-// held to a cadence, not slowed by the work; the steps are given back and the cadence is learnt. It is
-// let go as soon as the frames come clearly faster than it.
+// The screen's rate is found, never assumed. Every frame comes on a refresh of the screen, so every interval
+// between frames is a whole number of the screen's periods: the period is the slowest common refresh rate
+// whose period divides every interval seen. One interval can deceive (33 ms is one refresh of a 30 Hz
+// screen, or two of a 60 Hz one): whenever the screen looks slower than 60 Hz, the page measures every
+// step once, from the lowest up (a sweep of three seconds), and reads both the period and the step from
+// that table. It sweeps again when the frames stop fitting the period, when a new display comes, when the
+// lowest step has lost the pacing for a while (a screen that slowed without telling), and every five
+// minutes on a slow screen (one that got faster without telling).
 
 /** The quality steps (a share of the render size, each way). */
 export const STEPS = [1, 0.85, 0.72, 0.61, 0.52, 0.44];
 
-const TARGET_MS = 1000 / 60; // frames are never asked to come faster than 60 a second
-const BAD = 1.2;       // a second whose frames came 1.2x the target or slower: the pacing is lost
-const GOOD = 1.08;     // ... 1.08x or faster: the pacing holds
-const HITCH_MS = 250;  // one interval this long among others is a hitch (a shader compiling), not pacing
-const MIN_FRAMES = 5;  // a second with fewer frames than this has lost the pacing, whatever they were
-const DOWN_AFTER = 2;  // seconds of lost pacing in a row before a step down
-const MIN_GAP = 3;     // seconds between steps down
-const WAIT0 = 8;       // seconds of held pacing before a step up is tried ...
-const WAIT_MAX = 128;  // ... doubling after each failed try, up to this
-const TRIAL = 4;       // a step up is taken back at once if the pacing is lost within this ...
-const KEEP = 30;       // ... and counts as failed if a step down follows within this
-const SAME = 0.9;      // frames after a step down that come no faster than this share of before: held, not slowed
+const TARGET_MS = 1000 / 60;  // frames are never asked to come faster than 60 a second
+/** Refresh rates a screen (or the browser's pace) can have, slowest first. */
+const RATES = [24, 25, 30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 240];
+const FIT_MS = 1.2;     // an interval within this of a whole number of periods fits the period
+const SLOW_MS = 18;     // a screen slower than about 55 Hz is measured before it is believed
+const BAD = 1.2;        // a second whose frames came 1.2x the screen's interval or slower: the pacing is lost
+const GOOD = 1.08;      // ... 1.08x or faster: the pacing holds
+const HITCH_MS = 250;   // one interval this long among others is a hitch (a shader compiling), not pacing
+const MIN_FRAMES = 5;   // a second with fewer frames than this has lost the pacing, whatever they were
+const DOWN_AFTER = 2;   // seconds of lost pacing in a row before a step down
+const MIN_GAP = 3;      // seconds between steps down
+const WAIT0 = 8;        // seconds of held pacing before a step up is tried ...
+const WAIT_MAX = 128;   // ... doubling after each failed try, up to this (a new scene starts it small again)
+const TRIAL = 4;        // a step up is taken back at once if the pacing is lost within this ...
+const KEEP = 30;        // ... and counts as failed if a step down follows within this
+const SWEEP_SEC = 0.5;  // how long each step is measured in a sweep
+const STUCK0 = 60;      // seconds at the lowest step with the pacing lost before a sweep, doubling ...
+const STUCK_MAX = 480;  // ... up to this
+const RECHECK = 300;    // a slow screen is measured again this often
+
+/** Whether an interval is a whole number (at least one) of the period. */
+function fits(x: number, p: number): boolean {
+  return x >= p * 0.95 && Math.abs(x - Math.round(x / p) * p) <= FIT_MS;
+}
+
+/** The screen's period: the slowest common rate whose period divides every interval (the fastest interval if none). */
+export function screenPeriod(intervals: number[]): number {
+  const lo = Math.min.apply(null, intervals);
+  for (const r of RATES) {
+    const p = 1000 / r;
+    if (p <= lo * 1.03 && intervals.every(function (x) { return fits(x, p); })) return p;
+  }
+  return lo;
+}
 
 export class Quality {
   level = 0;
-  /** The fastest steady interval seen since the display last changed (ms): for the stats. */
-  period = Infinity;
-  /** The cadence the frames are held to (ms), when slower than the target; 0: none found. */
-  cap = 0;
+  /** The screen's period (ms); NaN until the first second is seen. */
+  period = NaN;
+  /** The period has been measured (a fast screen needs no sweep: it is judged against 60 a second). */
+  private proven = false;
+  /** The step being measured in a sweep (from the lowest up); -1: none. */
+  private sweep = -1;
+  private table: number[] = [];
+  private nextCheck = Infinity;
+  private stuckSince = -1;
+  private stuckWait = STUCK0;
   private sec: number[] = [];
   private secStart = -1;
   private lastChange = -Infinity;
   private badRun = 0;
   private goodRun = 0;
   private wait = WAIT0;
-  private trialEnds = -1;      // a step up on trial until then
-  private upAt = -1;           // a step up on probation (for KEEP seconds) since then; -1: none
-  private downRun = 0;         // steps down in a row whose frames came no faster
-  private downFrom = 0;        // the level before them
-  private before = 0;          // the frames' p10 before them
-  private judgeDown = false;   // the next second tells whether the last step down made them faster
+  private trialEnds = -1;  // a step up on trial until then
+  private upAt = -1;       // a step up on probation (for KEEP seconds) since then; -1: none
 
   get q(): number { return STEPS[this.level]; }
+  get measuring(): boolean { return this.sweep >= 0; }
 
-  /** The page moved to another display: what was learnt about the last one goes. */
+  /** The page moved to another display: its rate is found again. */
   displayChanged(): void {
-    this.period = Infinity;
-    this.cap = 0;
+    this.period = NaN;
+    this.proven = false;
+    this.sweep = -1;
     this.sec = [];
     this.secStart = -1;
     this.badRun = this.goodRun = 0;
-    this.downRun = 0;
-    this.judgeDown = false;
+    this.stuckSince = -1;
+    this.stuckWait = STUCK0;
+    this.nextCheck = Infinity;
+  }
+
+  /** A new scene: a new cost, so a step up may be tried again soon. */
+  sceneChanged(): void {
+    this.wait = WAIT0;
+    this.stuckWait = STUCK0;
   }
 
   /** One drawn frame: t the time (s), ms the interval since the one before. True when the quality changed. */
   frame(t: number, ms: number): boolean {
     if (this.secStart < 0 || t - this.secStart > 2) { this.secStart = t; this.sec = []; return false; } // after a gap: start afresh
     if (ms > 0) this.sec.push(ms);
-    if (t - this.secStart < 1) return false;
+    if (t - this.secStart < (this.sweep >= 0 ? SWEEP_SEC : 1)) return false;
     const d = this.sec;
     this.sec = [];
     this.secStart = t;
     return this.judge(t, d);
   }
 
-  private set(level: number, t: number): true {
+  private set(level: number, t: number): boolean {
+    const changed = level !== this.level;
     this.level = level;
     this.lastChange = t;
     this.badRun = this.goodRun = 0;
     this.sec = [];
     this.secStart = t;
-    return true;
+    return changed;
+  }
+
+  private startSweep(t: number): boolean {
+    this.sweep = STEPS.length - 1;
+    this.table = [];
+    this.trialEnds = -1;
+    this.upAt = -1;
+    return this.set(this.sweep, t);
   }
 
   private judge(t: number, d: number[]): boolean {
+    if (!d.length) return false;
     const steady = d.filter(function (x) { return x < HITCH_MS; });
     const use = steady.length ? steady : d;
     const sorted = use.slice().sort(function (a, b) { return a - b; });
-    const p10 = sorted.length ? sorted[Math.floor((sorted.length - 1) * 0.1)] : Infinity;
-    this.period = Math.min(this.period, p10);
-    if (this.cap && p10 < this.cap * 0.75) this.cap = 0; // the frames come faster again
-    const mean = d.length >= MIN_FRAMES ? use.reduce(function (a, b) { return a + b; }, 0) / use.length : Infinity;
-    const load = mean / Math.max(TARGET_MS, this.cap);
-    this.badRun = load > BAD ? this.badRun + 1 : 0;
-    this.goodRun = load <= GOOD ? this.goodRun + 1 : 0;
-    if (this.goodRun > 0) this.downRun = 0; // the pacing holds: no run of steps down is under way
+    const m = sorted[Math.floor(sorted.length / 2)];
     const last = STEPS.length - 1;
 
-    // Did the last step down make the frames come faster? Twice not: they are held to a cadence
-    if (this.judgeDown) {
-      this.judgeDown = false;
-      if (p10 >= this.before * SAME) {
-        if (this.downRun >= 2) {
-          this.cap = p10;
-          this.downRun = 0;
-          this.trialEnds = -1;
-          return this.set(this.downFrom, t);
-        }
-      } else this.downRun = 0;
+    // A sweep: measure this step, then the next one up; at the top, read the period and the step from the table
+    if (this.sweep >= 0) {
+      this.table[this.sweep] = m;
+      if (this.sweep > 0) { this.sweep--; return this.set(this.sweep, t); }
+      this.sweep = -1;
+      const was = this.period;
+      this.period = screenPeriod(this.table);
+      this.proven = true;
+      if (!(Math.abs(this.period - was) < 0.5)) this.wait = WAIT0; // another screen: step-up tries start small again
+      this.nextCheck = this.period > SLOW_MS ? t + RECHECK : Infinity;
+      const target = Math.max(this.period, TARGET_MS);
+      let best = last;
+      for (let L = 0; L <= last; L++) if (this.table[L] <= target * GOOD) { best = L; break; }
+      return this.set(best, t);
     }
+
+    // The screen: frames that do not fit its period mean another pace (a display, the browser saving energy)
+    if (!isFinite(this.period) || !fits(m, this.period)) {
+      this.period = screenPeriod([m]);
+      this.proven = this.period <= SLOW_MS;
+    }
+    if (!this.proven || (this.period > SLOW_MS && t >= this.nextCheck)) return this.startSweep(t);
+
+    const target = Math.max(this.period, TARGET_MS);
+    const mean = d.length >= MIN_FRAMES ? use.reduce(function (a, b) { return a + b; }, 0) / use.length : Infinity;
+    const load = mean / target;
+    this.badRun = load > BAD ? this.badRun + 1 : 0;
+    this.goodRun = load <= GOOD ? this.goodRun + 1 : 0;
+
+    // At the lowest step with the pacing lost for a while: too heavy for any step, or a screen that slowed?
+    if (this.level === last && load > BAD) {
+      if (this.stuckSince < 0) this.stuckSince = t;
+      else if (t - this.stuckSince >= this.stuckWait) {
+        this.stuckWait = Math.min(STUCK_MAX, this.stuckWait * 2);
+        this.stuckSince = -1;
+        return this.startSweep(t);
+      }
+    } else this.stuckSince = -1;
+
     // A step up on trial: taken back at its first lost second
     if (this.trialEnds >= 0) {
       if (this.badRun > 0) {
@@ -116,15 +183,11 @@ export class Quality {
     if (this.upAt >= 0 && t - this.upAt >= KEEP) { this.upAt = -1; this.wait = WAIT0; }
     if (this.badRun >= DOWN_AFTER && this.level < last && t - this.lastChange >= MIN_GAP) {
       if (this.upAt >= 0) { this.wait = Math.min(WAIT_MAX, this.wait * 2); this.upAt = -1; } // the step up failed late
-      if (this.downRun === 0) { this.downFrom = this.level; this.before = p10; }
-      this.downRun++;
-      this.judgeDown = true;
       return this.set(this.level + 1, t);
     }
     if (this.goodRun >= this.wait && this.level > 0) {
       this.trialEnds = t + TRIAL;
       this.upAt = t;
-      this.downRun = 0;
       return this.set(this.level - 1, t);
     }
     return false;

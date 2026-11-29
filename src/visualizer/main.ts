@@ -139,8 +139,9 @@ interface Stage {
   let failSec = 0;
   let reloadWait: number | null = null; // for the run of frames without a picture under way
   let reloading = false;
+  let graced = false; // this outage's wait has been started again by a restore already
   function picture(shown: Shown, dt: number): void {
-    if (shown === 'shown') { failSec = 0; if (!still.hidden) still.hidden = true; return; }
+    if (shown === 'shown') { failSec = 0; graced = false; if (!still.hidden) still.hidden = true; return; }
     if (failSec === 0) reloadWait = reloadAfter(readLog(store), Date.now());
     failSec += dt;
     if ((shown !== 'failed' || failSec > STILL_AFTER) && still.hidden) still.hidden = false;
@@ -150,8 +151,9 @@ interface Stage {
       else reloadWait = null; // it could not be counted: no reload
     }
   }
-  /** The GPU context came back: the wait before a reload starts again. */
-  function restored(): void { failSec = 0; }
+  /** The GPU context came back: the wait before a reload starts again, once an outage (a GPU that keeps
+   *  losing it without drawing a frame still comes to the reload). */
+  function restored(): void { if (!graced) { failSec = 0; graced = true; } }
 
   // A page that a recovery reload opened goes straight to the show
   let mode: Mode = takeRecovery(store) ? 'show' : 'setup';
@@ -449,6 +451,7 @@ function setUp(restored: () => void): Stage {
   }
 
   let faults = 0;
+  let paced = director.cur;
 
   /** Allocates every target now and asks the GPU whether each framebuffer is complete. */
   function complete(): boolean {
@@ -533,6 +536,7 @@ function setUp(restored: () => void): Stage {
   return {
     scenes, director,
     pace: function (now: number, interval: number): void {
+      if (director.cur !== paced) { paced = director.cur; gov.sceneChanged(); } // a new scene, a new cost
       if (fixedQ === null && gov.frame(now, interval)) resize();
     },
     draw: function (a: AudioFrame, now: number, dt: number): Shown {
@@ -591,12 +595,12 @@ function setUp(restored: () => void): Stage {
     lines: function (): string {
       return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
         ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
-        (gov.cap ? ' (held to ' + (1000 / gov.cap).toFixed(0) + ')' : '')) +
+        (gov.measuring ? ' (measuring)' : '')) +
         '\ntargets ' + targetsNote + (lost ? ' · GPU CONTEXT LOST' : '') + (restores ? ' · restored ' + restores + 'x' : '') +
         (director.alive ? '' : ' · NO SCENE LEFT');
     },
     info: function (): Record<string, unknown> {
-      return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, cap: gov.cap };
+      return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring };
     },
   };
 }
