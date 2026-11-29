@@ -37,6 +37,8 @@ export interface Row {
 export const PHASE_MS = 30;
 export const DROP_LATE = 0.25;
 export const CALL_OFF = 2;
+/** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
+export const REST_FROM = 14;
 
 const T0 = 0.5;
 
@@ -173,7 +175,7 @@ function silentOpening(): Row {
     name: 'a silent minute, then the first kick @138',
     finding: 'B3',
     track: tr,
-    expect: { bpm: bpm, phase: [first + 10, secs], rest: [[1, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+    expect: { bpm: bpm, phase: [first + 10, secs], rest: [[REST_FROM, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
   };
 }
 
@@ -189,7 +191,7 @@ function kickIntro(): Row {
     name: 'silence, then a kick-only intro @120',
     finding: 'B3',
     track: tr,
-    expect: { bpm: bpm, phase: [first + 6, secs], rest: [[1, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+    expect: { bpm: bpm, phase: [first + 6, secs], rest: [[REST_FROM, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
   };
 }
 
@@ -307,14 +309,14 @@ function talking(): Row {
   const tr = new Track(secs, 91);
   tr.crowd(0, secs, 0.02);
   tr.talk(1, secs, 0.08);
-  return { name: 'talking and crowd noise, no music', finding: 'B1', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
+  return { name: 'talking and crowd noise, no music', finding: 'B1', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
 }
 
 function silence(): Row {
   const secs = 600;
   const tr = new Track(secs, 101);
   tr.floor(0, secs);
-  return { name: 'silence for ten minutes', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
+  return { name: 'silence for ten minutes', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
 }
 
 export function rows(): Row[] {

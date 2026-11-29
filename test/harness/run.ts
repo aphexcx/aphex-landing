@@ -47,6 +47,17 @@ function fakeScene(name: string, kind: 'peak' | 'break'): Scene {
 export function run(src: Source, opts: { sampleRate?: number; fps?: number; keepHops?: boolean } = {}): Run {
   const sr = opts.sampleRate || 48000;
   const fps = opts.fps || 60;
+  // The engine reads the page's clock (performance.now) where no time is
+  // given to it, as when hops arrive: keep that clock on the signal's time.
+  let now = 0;
+  const realNow = Object.getOwnPropertyDescriptor(performance, 'now');
+  Object.defineProperty(performance, 'now', { value: function () { return now * 1000; }, configurable: true, writable: true });
+  try { return drive(src, sr, fps, opts, function (t: number) { now = t; }); } finally {
+    if (realNow) Object.defineProperty(performance, 'now', realNow); else delete (performance as { now?: unknown }).now;
+  }
+}
+
+function drive(src: Source, sr: number, fps: number, opts: { keepHops?: boolean }, setNow: (t: number) => void): Run {
   const ctx = new FakeContext(sr);
   const input = new FakeNode('source');
   const engine = new AudioEngine();
@@ -81,6 +92,7 @@ export function run(src: Source, opts: { sampleRate?: number; fps?: number; keep
   for (let i = 0; i < nFrames; i++) {
     const t = (i + 1) / fps;
     while (delivered + size <= src.length && (delivered + size) / sr <= t) {
+      setNow((delivered + size) / sr);
       src.render(x, delivered);
       graph.process(x);
       if (opts.keepHops) {
@@ -96,6 +108,7 @@ export function run(src: Source, opts: { sampleRate?: number; fps?: number; keep
       (proc.onaudioprocess as (e: unknown) => void)(event);
       delivered += size;
     }
+    setNow(t);
     const f: AudioFrame = engine.update(t, 1 / fps);
     director.update(f);
     r.times[i] = t;

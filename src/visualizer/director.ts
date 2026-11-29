@@ -48,14 +48,25 @@ export class Director {
   constructor(public scenes: Scene[], time: number) {
     this.pal = Math.floor(Math.random() * PALETTES.length);
     this.setPalette(this.pal, true);
-    const calm = scenes.filter(function (s) { return s.kind !== 'peak'; });
-    const first = (calm.length ? calm : scenes)[Math.floor(Math.random() * (calm.length || scenes.length))];
-    this.cur = this.slot(first, time, 0);
-    this.recent.push(scenes.indexOf(first));
+    // A calm scene first; one that fails to enter is passed over like anywhere else
+    let first = this.pick('break');
+    while (first && !this.enter(first)) first = this.pick('break');
+    this.cur = this.slot(first || scenes[0], time, 0);
+    this.recent.push(scenes.indexOf(this.cur.scene));
+  }
+
+  /** Enter a scene; one that throws is marked broken and never installed. */
+  private enter(scene: Scene): boolean {
+    if (this.broken.has(scene)) return false;
+    try { scene.enter(); return true; } catch (e) {
+      this.broken.add(scene);
+      if (this.locked === scene) this.locked = null; // a key or ?scene= lock lets go at once
+      console.error(e);
+      return false;
+    }
   }
 
   private slot(scene: Scene, time: number, beat: number): Slot {
-    try { scene.enter(); } catch (e) { this.broken.add(scene); console.error(e); }
     return {
       scene, startTime: time, startBeat: beat,
       frame: { audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant },
@@ -75,13 +86,16 @@ export class Director {
     else this.setPalette(this.pal + 1 + Math.floor(Math.random() * (PALETTES.length - 1)), false);
   }
 
+  /** A healthy scene of the kind, else any healthy one; the current scene only when no other is healthy. */
   private pick(kind: 'peak' | 'break'): Scene {
-    const ok = this.scenes.filter((s) => !this.broken.has(s) && s !== this.cur.scene && (s.kind === kind || s.kind === 'both'));
+    const cur = this.cur ? this.cur.scene : null; // none yet while constructing
+    const healthy = this.scenes.filter((s) => !this.broken.has(s) && s !== cur);
+    const ok = healthy.filter((s) => s.kind === kind || s.kind === 'both');
     // Don't repeat a scene until most of the others of its kind have had a turn
     const avoid = this.recent.slice(-Math.max(1, ok.length - 2));
     let pool = ok.filter((s) => avoid.indexOf(this.scenes.indexOf(s)) < 0);
-    if (!pool.length) pool = ok.length ? ok : this.scenes;
-    return pool[Math.floor(Math.random() * pool.length)];
+    if (!pool.length) pool = ok.length ? ok : healthy;
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : cur as Scene;
   }
 
   /** Manual control (keyboard). */
@@ -93,6 +107,8 @@ export class Director {
   }
 
   private switchTo(scene: Scene, a: AudioFrame, beats: number, type: number): void {
+    // Never a broken scene, by any path: one that fails to enter gives way to a healthy pick
+    while (scene !== this.cur.scene && !this.enter(scene)) scene = this.pick(this.want);
     if (scene === this.cur.scene) return;
     this.prev = this.cur;
     this.cur = this.slot(scene, a.time, a.beatPos);
@@ -120,6 +136,7 @@ export class Director {
     if (this.travel > 4096) this.travel -= 4096; // keep shader floats precise over long sets
     if (a.onPhrase) this.variant++;
     this.want = a.breakdown ? 'break' : 'peak';
+    if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
     if (this.locked) {
       if (this.cur.scene !== this.locked) this.switchTo(this.locked, a, 1, 0);
     } else if (this.auto) {
