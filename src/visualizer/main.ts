@@ -25,7 +25,7 @@ import { Particles } from './scenes/particles';
 import { WireEcho } from './scenes/neon-echo';
 import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
-import { BlackHole } from './scenes/black-hole';
+import { blackHole } from './scenes/black-hole';
 import { DemoSource } from './demo';
 
 declare global {
@@ -155,7 +155,7 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
     function () { return new Galaxy(); }, function () { return new Machine(); }, function () { return new Chamber(); }, lattice, function () { return new Flythrough(); },
     tunnel, function () { return new Hero(); }, function () { return new Particles(); }, infiniteZoom,
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
-    function () { return new BlackHole(); },
+    blackHole,
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {

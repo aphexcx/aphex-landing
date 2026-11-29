@@ -1,212 +1,465 @@
-// Black Hole: after 'Kerr Newman Black Hole' by baopinsui, shadertoy.com/view/wXdfzj.
-// The reference is a physically exact general-relativity renderer; this scene is our own code and takes
-// only the look: a black hole with a glowing accretion disk whose light is bent over and under the
-// shadow, a thin photon ring, stars smeared around the edge, and a slow, majestic orbit.
+// Black Hole: ported from 'Kerr Newman Black Hole' by baopinsui, shadertoy.com/view/wXdfzj
+// (whose header names github.com/baopinshui/NPGS, GPL-3.0).
 //
-// How it draws: every pixel's ray is bent by the hole on its way out (photon paths in a Schwarzschild
-// field obey x'' = -1.5 h^2 x / r^5 in units of the horizon radius, h = |x cross x'|), stepping with a
-// leapfrog integrator. On the way the ray picks up the disk wherever it crosses the disk's plane, the
-// disk's glowing haze, the photon ring where it skims r = 1.5, and the Aphex logo: a colossal luminous
-// sign hanging far behind the hole, whose light the hole bends into an arc above it. What is left of
-// the ray reaches the lensed stars and nebula.
+// What is the reference's own code here: its accretion disk (the volume's shape, thickness and inflow
+// noise, the Keplerian Doppler and gravitational shift, the blackbody colour, the photon-ring boost and
+// the reddening composite: DiskColor and the noise and colour functions it calls), its star field and
+// its tone curve. What is not: the reference integrates exact Kerr-Newman geodesics, which costs about
+// 0.6 s a frame at 1280x720 on an M2 Max; here every ray is bent by a Schwarzschild hole with the
+// photon equation x'' = -1.5 h^2 x / r^5 (units of the horizon radius, h = |x cross x'|), which holds
+// 60 frames a second. It runs through the Shadertoy kit as the reference does: Buffer A traces this
+// frame's rays (jittered) and blends them with its last frame, Image applies the reference's tone curve.
+// Added for the show: the camera's slow orbit and its looks, the beat (the disk's heat, brightness,
+// thickness and spin, the photon ring, a wave each bar), the live palette, and the Aphex logo: an
+// inscription round a vast sign hanging far behind the hole, which the hole's lens wraps round itself.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame } from '../scene';
+import { ShadertoyScene } from './shadertoy-kit';
 
-const FRAG = /* glsl */ `
-uniform sampler2D uSdf;
+const COMMON = String.raw`
 uniform vec3 uCamPos, uCamR, uCamU, uCamF;
 uniform float uTanH;
-uniform vec3 uSpin;          // two shear-limited disk clocks (x, y) and their crossfade (z)
-uniform vec3 uLogoC, uLogoR, uLogoU, uLogoN;
-uniform float uWave;         // radius of the bar's flare wave in the disk
-uniform float uHeat;         // smoothed bass + kick: how hot the inner disk runs
-uniform float uCalm;         // 0 with the kick in, 1 in a breakdown (smoothed)
-uniform float uSweep;        // position of the glint that sweeps the logo
+uniform float uDiskTime;   // the reference's iBlackHoleTime (horizon radii of light travel), beat-aware
+uniform float uBright;     // its iBrightmut
+uniform float uThin;       // its iThinRs
+uniform float uRingBoost;  // its iPhotonRingBoost
+uniform float uDiskArg;    // its DiskArgument (sets the disk's temperature)
+uniform float uPeakT;      // its PeakTemperature
+uniform float uWave;       // radius of the bar's wave through the disk
+uniform float uPalMix;     // how far the disk's blackbody colours lean to the live palette
+uniform vec3 uSignC, uSignR, uSignU, uSignN;
+uniform vec4 uCrown;       // the inscription, in angles seen from the camera: middle radius, half height, half arc, Einstein radius
+uniform float uSignDs;     // camera to sign distance
+uniform float uSweep;
+uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop and the kick)
+uniform float uJetLen;     // how far up the axis they reach (horizon radii)
 
-const float RIN = 3.0;       // inner edge of the disk (innermost stable orbit)
-const float ROUT = 17.0;
+#define kPi 3.1415926535897932
+const float iInterRadiusRs = 2.0;
+const float iOuterRadiusRs = 20.0;
+const float iHopper = 0.24;
+const float iDarkmut = 0.5;
+const float iReddening = 0.3;
+const float iSaturation = 0.5;
+const float iBlackbodyIntensityExponent = 0.5;
+const float iRedShiftColorExponent = 3.0;
+const float iRedShiftIntensityExponent = 4.0;
+const float iPhotonRingColorTempBoost = 2.0;
+const float iInnerCloudFadeRs = 0.5;
+const float STEP_SCALE = 4.0;   // the volume's sample spacing against the reference's (cost; Buffer A's blend fills in)
+const int MAX_SUB = 6;          // samples of the volume per ray step at most
 
-float h31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-
-// Value noise, periodic in x with period per (so it wraps cleanly round the disk)
-float pnoise(vec2 x, float per) {
-  vec2 i = floor(x), f = fract(x);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float i0 = mod(i.x, per), i1 = mod(i.x + 1.0, per);
-  float a = hash21(vec2(i0, i.y)), b = hash21(vec2(i1, i.y));
-  float c = hash21(vec2(i0, i.y + 1.0)), d = hash21(vec2(i1, i.y + 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+// ---- the reference's noise and colour functions ----
+float RandomStep(vec2 Input, float Seed) {
+  return fract(sin(dot(Input + fract(11.4514 * sin(Seed)), vec2(12.9898, 78.233))) * 43758.5453);
 }
-float fbmP(vec2 x, float per) {
-  float s = 0.0, a = 0.55;
-  for (int i = 0; i < 4; i++) {
-    s += a * pnoise(x, per);
-    x = vec2(x.x * 2.0, x.y * 2.0 + 3.1);
-    per *= 2.0;
-    a *= 0.5;
+float CubicInterpolate(float x) { return x * x * (3.0 - 2.0 * x); }
+float PerlinNoiseCell(vec3 PosInt, vec3 PosFloat, float NextX) {
+  float Sx = CubicInterpolate(PosFloat.x);
+  float Sy = CubicInterpolate(PosFloat.y);
+  float Sz = CubicInterpolate(PosFloat.z);
+  const vec3 K = vec3(12.9898, 78.233, 213.765);
+  float v000 = 2.0 * fract(sin(dot(vec3(PosInt.x, PosInt.y, PosInt.z), K)) * 43758.5453) - 1.0;
+  float v100 = 2.0 * fract(sin(dot(vec3(NextX, PosInt.y, PosInt.z), K)) * 43758.5453) - 1.0;
+  float v010 = 2.0 * fract(sin(dot(vec3(PosInt.x, PosInt.y + 1.0, PosInt.z), K)) * 43758.5453) - 1.0;
+  float v110 = 2.0 * fract(sin(dot(vec3(NextX, PosInt.y + 1.0, PosInt.z), K)) * 43758.5453) - 1.0;
+  float v001 = 2.0 * fract(sin(dot(vec3(PosInt.x, PosInt.y, PosInt.z + 1.0), K)) * 43758.5453) - 1.0;
+  float v101 = 2.0 * fract(sin(dot(vec3(NextX, PosInt.y, PosInt.z + 1.0), K)) * 43758.5453) - 1.0;
+  float v011 = 2.0 * fract(sin(dot(vec3(PosInt.x, PosInt.y + 1.0, PosInt.z + 1.0), K)) * 43758.5453) - 1.0;
+  float v111 = 2.0 * fract(sin(dot(vec3(NextX, PosInt.y + 1.0, PosInt.z + 1.0), K)) * 43758.5453) - 1.0;
+  return mix(mix(mix(v000, v100, Sx), mix(v010, v110, Sx), Sy),
+             mix(mix(v001, v101, Sx), mix(v011, v111, Sx), Sy), Sz);
+}
+float PerlinNoise(vec3 Position) {
+  vec3 PosInt = floor(Position);
+  return PerlinNoiseCell(PosInt, fract(Position), PosInt.x + 1.0);
+}
+float InnerCloudNoise(vec2 PlanarPos, float Radius, float Height, float TimePhase) {
+  float Turns = fract((-atan(PlanarPos.y, PlanarPos.x) + (4.0 / 3.0) * TimePhase) / (2.0 * kPi));
+  float NoiseAccumulator = 10.0;
+  for (int i = 0; i < 6; i++) {
+    float Frequency = pow(3.0, float(i));
+    float Period = floor(2.0 * kPi * 2.25 * Frequency + 0.5);
+    vec3 Position = vec3(Turns * Period, Radius * Frequency, Height * Frequency);
+    vec3 PosInt = floor(Position);
+    if (PosInt.x >= Period) PosInt.x = 0.0;
+    float NextX = PosInt.x + 1.0;
+    if (NextX >= Period) NextX = 0.0;
+    NoiseAccumulator *= 1.0 + 0.1 * PerlinNoiseCell(PosInt, fract(Position), NextX);
   }
-  return s;
+  return log(1.0 + pow(0.1 * NoiseAccumulator, 80.0));
 }
-float vn3(vec3 x) {
-  vec3 i = floor(x), f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
-
-// Disk colour by temperature (0 cold .. 1 white hot), from the live palette
-vec3 ramp(float t) {
-  vec3 hot = mix(uColA, vec3(1.0), 0.3);
-  vec3 c = mix(uColC * 0.5, uColB, smoothstep(0.05, 0.55, t));
-  return mix(c, hot, smoothstep(0.55, 1.0, t));
-}
-
-// One crossing of the disk plane at hp, ray travelling along dir. rgb = light, a = opacity.
-vec4 disk(vec3 hp, vec3 dir) {
-  float r = length(hp.xz);
-  float phi = atan(hp.z, hp.x);
-  float om = pow(r / RIN, -1.5);
-  float lr = log(r);
-  vec2 q1 = vec2((phi - om * uSpin.x) * (32.0 / TAU), lr * 10.0);
-  vec2 q2 = vec2((phi - om * uSpin.y) * (32.0 / TAU), lr * 10.0 + 17.0);
-  float n = mix(fbmP(q2, 32.0), fbmP(q1, 32.0), uSpin.z);
-  // Fine orbit-aligned filaments
-  float fil = mix(pnoise(vec2((phi - om * uSpin.y) * (96.0 / TAU), lr * 60.0 + 5.0), 96.0),
-                  pnoise(vec2((phi - om * uSpin.x) * (96.0 / TAU), lr * 60.0), 96.0), uSpin.z);
-  float env = smoothstep(RIN * 0.92, RIN * 1.06, r) * (1.0 - smoothstep(ROUT * 0.5, ROUT, r));
-  // Doppler beaming and gravitational redshift
-  float v = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.6) * 0.8;
-  vec3 vt = normalize(vec3(-hp.z, 0.0, hp.x));
-  float g = sqrt(1.0 - v * v) / (1.0 + v * dot(vt, dir));
-  float D = g * sqrt(max(1.0 - 1.0 / r, 0.05));
-  float x = (r - RIN) / (ROUT - RIN);
-  float temp = clamp(1.05 - x * 1.4 + (n - 0.5) * 0.5 + (D - 1.0) * 0.7 + uHeat * 0.15, 0.0, 1.0);
-  float dens = env * (0.35 + 1.3 * n * n) * (0.75 + 0.5 * fil);
-  float rings = 0.82 + 0.18 * sin(r * 7.0 + n * 6.0);
-  float bright = exp(-x * 3.2) * 3.2 + 0.25;
-  bright *= rings * pow(D, 3.0);
-  bright *= 1.0 + (0.35 * uKick + 0.25 * uBeat) * uInt * exp(-x * 4.0);
-  // The bar's flare wave rolling outward through the disk
-  float wave = exp(-pow((r - uWave) * 1.1, 2.0)) * uInt * (1.0 - smoothstep(RIN, ROUT, uWave) * 0.7);
-  vec3 col = ramp(temp) * bright * dens + ramp(0.9) * wave * dens * 1.6;
-  // Sparks: small hot clumps riding the flow
-  float spark = 0.0;
-  for (int k = 0; k < 2; k++) {
-    vec2 sq = vec2((phi - om * (k == 0 ? uSpin.x : uSpin.y)) * (48.0 / TAU), lr * 14.0 + float(k) * 0.5);
-    vec2 sid = floor(sq);
-    float sh = hash21(vec2(mod(sid.x, 48.0), sid.y + float(k) * 31.0));
-    vec2 sf = fract(sq) - 0.5;
-    spark += step(0.93, sh) * exp(-dot(sf, sf) * 40.0) * (k == 0 ? uSpin.z : 1.0 - uSpin.z);
+float SoftSaturate(float x) { return 1.0 - 1.0 / (max(x, 0.0) + 1.0); }
+float GenerateAccretionDiskNoise(vec3 Position, float NoiseStartLevel, float NoiseEndLevel, float ContrastLevel) {
+  float NoiseAccumulator = 10.0;
+  int iStart = int(floor(NoiseStartLevel));
+  int maxIterations = int(ceil(NoiseEndLevel)) - iStart;
+  for (int delta = 0; delta < 4; delta++) {
+    if (delta >= maxIterations) break;
+    float iFloat = float(iStart + delta);
+    float w = max(0.0, min(NoiseEndLevel, iFloat + 1.0) - max(NoiseStartLevel, iFloat));
+    if (w <= 0.0) continue;
+    NoiseAccumulator *= (1.0 + 0.1 * PerlinNoise(pow(3.0, iFloat) * Position) * w);
   }
-  col += ramp(1.0) * spark * env * (0.6 + 2.5 * uHigh);
-  float alpha = clamp(dens * (1.1 - x * 0.6), 0.0, 0.97);
-  return vec4(col, alpha);
+  return log(1.0 + pow(0.1 * NoiseAccumulator, ContrastLevel));
+}
+float Vec2ToThetaUnit(float lengthV1, vec2 v1, vec2 v2) {
+  float VecDot = dot(v1, v2);
+  float VecCross = v1.x * v2.y - v1.y * v2.x;
+  float Angle = asin(0.999999 * VecCross / lengthV1);
+  float Dx = step(0.0, VecDot);
+  float Cx = step(0.0, VecCross);
+  return mix(mix(-kPi - Angle, kPi - Angle, Cx), Angle, Dx);
+}
+float Shape(float x, float Alpha, float Beta) {
+  float k = pow(Alpha + Beta, Alpha + Beta) / (pow(Alpha, Alpha) * pow(Beta, Beta));
+  return k * pow(x, Alpha) * pow(1.0 - x, Beta);
+}
+vec3 KelvinToRgb(float Kelvin) {
+  if (Kelvin < 400.01) return vec3(0.0);
+  float Teff = (Kelvin - 6500.0) / (6500.0 * Kelvin * 2.2);
+  vec3 RgbColor = vec3(exp(2.05539304e4 * Teff), exp(2.63463675e4 * Teff), exp(3.30145739e4 * Teff));
+  float BrightnessScale = 1.0 / max(max(1.5 * RgbColor.r, RgbColor.g), RgbColor.b);
+  if (Kelvin < 1000.0) BrightnessScale *= (Kelvin - 400.0) / 600.0;
+  return RgbColor * BrightnessScale;
+}
+// The blackbody colour leaned toward the live palette: cool gas to C, warm to B, white hot to A
+vec3 DiskRgb(float Kelvin) {
+  vec3 bb = KelvinToRgb(Kelvin);
+  float t = clamp((log(max(Kelvin, 1.0)) - 7.6) / 2.6, 0.0, 1.0); // 2000 K .. 27000 K
+  vec3 pc = t < 0.5 ? mix(aphexColC, aphexColB, t * 2.0) : mix(aphexColB, aphexColA, t * 2.0 - 1.0);
+  pc /= max(max(pc.r, pc.g), max(pc.b, 1e-3));
+  pc *= max(max(bb.r, bb.g), bb.b) * (0.75 + 0.25 * t);
+  return mix(bb, pc, uPalMix);
+}
+vec4 hash43x(vec3 p) {
+  uvec3 x = uvec3(ivec3(p));
+  x = 1103515245U * ((x.xyz >> 1U) ^ (x.yzx));
+  uint h = 1103515245U * ((x.x ^ x.z) ^ (x.y >> 3U));
+  uvec4 rz = uvec4(h, h * 16807U, h * 48271U, h * 69621U);
+  return vec4((rz >> 1) & uvec4(0x7fffffffU)) / float(0x7fffffff);
+}
+vec3 stars(vec3 p) {
+  vec3 col = vec3(0); float rad = .087 * iResolution.y; float dens = 0.15; float id = 0.; float z = 1.;
+  for (float i = 0.; i < 5.; i++) {
+    p *= mat3(0.86564, -0.28535, 0.41140, 0.50033, 0.46255, -0.73193, 0.01856, 0.83942, 0.54317);
+    vec3 q = abs(p); vec3 p2 = p / max(q.x, max(q.y, q.z)); p2 *= rad;
+    vec3 ip = floor(p2 + 1e-5); vec3 fp = fract(p2 + 1e-5);
+    vec4 rand = hash43x(ip * 283.1); vec3 q2 = abs(p2);
+    vec3 pl = 1.0 - step(max(q2.x, max(q2.y, q2.z)), q2);
+    vec3 pp = fp - ((rand.xyz - 0.5) * .6 + 0.5) * pl;
+    float pr = length(ip) - rad;
+    if (rand.w > (dens - dens * pr * 0.035)) pp += 1e6;
+    float d = dot(pp, pp) / (pow(fract(rand.w * 172.1), 32.) + .25);
+    float bri = dot(rand.xyz * (1. - pl), vec3(1));
+    id = fract(rand.w * 101.);
+    col += bri * z * .00009 / pow(d + 0.025, 3.0) * (mix(vec3(1.0, 0.45, 0.1), vec3(0.75, 0.85, 1.), id) * 0.6 + 0.4);
+    rad = floor(rad * 1.08); dens *= 1.45; z *= 0.6; p = p.yxz;
+  }
+  return col;
+}
+vec4 ApplyToneMapping(vec4 Result, float shift) {
+  float s = Result.r + Result.b + Result.g + 1e-6;
+  float BloomMax = max(8.0, shift) + log(max(shift - 8.0 + 1.0, 1.0));
+  vec4 Mapped;
+  Mapped.r = min(-4.0 * log(1.0 - pow(clamp(Result.r, 0.0, 0.999), 2.2)), BloomMax * 3.0 * Result.r / s);
+  Mapped.g = min(-4.0 * log(1.0 - pow(clamp(Result.g, 0.0, 0.999), 2.2)), BloomMax * 3.0 * Result.g / s);
+  Mapped.b = min(-4.0 * log(1.0 - pow(clamp(Result.b, 0.0, 0.999), 2.2)), BloomMax * 3.0 * Result.b / s);
+  Mapped.a = min(-4.0 * log(1.0 - pow(clamp(Result.a, 0.0, 0.999), 2.2)), 4.0);
+  return Mapped;
+}
+float GetKeplerianAngularVelocity(float Radius) { float s = sqrt(0.5 * Radius); return s / (Radius * Radius); }
+float PerlinNoise1D(float Position) {
+  float PosInt = floor(Position);
+  float PosFloat = fract(Position);
+  float v0 = 2.0 * fract(sin(PosInt * 12.9898) * 43758.5453) - 1.0;
+  float v1 = 2.0 * fract(sin((PosInt + 1.0) * 12.9898) * 43758.5453) - 1.0;
+  return v1 * CubicInterpolate(PosFloat) + v0 * CubicInterpolate(1.0 - PosFloat);
 }
 
+// ---- the reference's JetColor (its twisted jet shell at 0.8 c), for a Schwarzschild hole ----
+// The reference shows it only above an accretion rate of 1e-2 Eddington; here uJet (the drop, and the
+// kick) sets its brightness and uJetLen how far it reaches before it fades.
+vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float RayMarchPhase) {
+  vec4 CurrentResult = BaseColor;
+  const float InterRadius = iInterRadiusRs, OuterRadius = iOuterRadiusRs;
+  float MaxY = max(abs(StartPos.y), abs(EndPos.y));
+  // Past where the jet has faded, on one side of the disk: nothing to sample
+  if (StartPos.y * EndPos.y > 0.0 && min(abs(StartPos.y), abs(EndPos.y)) > uJetLen * 2.5) return BaseColor;
+  vec2 P0 = StartPos.xz, V = EndPos.xz - P0;
+  float LenSq = dot(V, V);
+  float tc = LenSq > 1e-8 ? clamp(-dot(P0, V) / LenSq, 0.0, 1.0) : 0.0;
+  if (length(P0 + V * tc) > 1.3 * InterRadius + 0.25 * MaxY) return BaseColor; // misses the cone
+  float TotalDist = length(EndPos - StartPos);
+  float TraveledDist = 0.0;
+  for (int it = 0; it < MAX_SUB + 2; it++) {
+    if (TraveledDist >= TotalDist) break;
+    vec3 CurrentPos = mix(StartPos, EndPos, clamp(TraveledDist / max(1e-9, TotalDist), 0.0, 1.0));
+    float DistanceToBlackHole = length(CurrentPos);
+    float StepSize = 0.15 * min(1.0 + 0.25 * max(DistanceToBlackHole - 12.0, 0.0), DistanceToBlackHole);
+    StepSize = max(max(0.01, StepSize) * STEP_SCALE, TotalDist / float(MAX_SUB));
+    float NextTarget = min(TotalDist, TraveledDist + RayMarchPhase * StepSize);
+    if (NextTarget >= TotalDist) {
+      RayMarchPhase = max(0.0, RayMarchPhase - (TotalDist - TraveledDist) / StepSize);
+      break;
+    }
+    RayMarchPhase = 1.0;
+    TraveledDist = NextTarget;
+    vec3 SamplePos = mix(StartPos, EndPos, NextTarget / max(1e-9, TotalDist));
+    float EmissionTime = uDiskTime;
+    float PosR = length(SamplePos);
+    float PosY = SamplePos.y;
+    float Rho = length(SamplePos.xz);
+    float Wid = abs(PosY);
+    if (!(Rho < 1.3 * InterRadius + 0.25 * Wid && Rho > 0.7 * InterRadius + 0.15 * Wid && PosR < 30.0 * InterRadius)) continue;
+    float InnerTheta = 2.0 * GetKeplerianAngularVelocity(InterRadius) * (EmissionTime - 1.0 / 0.8 * abs(PosY));
+    float ShapeVal = 1.0 / max(1e-9, (InterRadius + 0.2 * Wid));
+    float Twist = 0.2 * (1.1 - exp(-0.1 * 0.1 * PosY * PosY)) * (PerlinNoise1D(0.35 * (EmissionTime - 1.0 / 0.8 * abs(PosY)) / (1.0 / 0.8)) - 0.5);
+    vec2 TwistedPos = SamplePos.xz + Twist * vec2(cos(0.666666 * InnerTheta), -sin(0.666666 * InnerTheta));
+    vec4 Col = vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 2.0 * abs(1.0 - pow(length(TwistedPos) * ShapeVal, 2.0))) * ShapeVal;
+    Col *= 1.0 - exp(-PosY / InterRadius * PosY / InterRadius);
+    Col *= exp(-0.005 * PosY / InterRadius * PosY / InterRadius);
+    Col *= 0.5 * exp(-pow(PosY / uJetLen, 2.0));
+    vec4 AccumColor = Col * StepSize;
+    // Outflow at 0.8 c along the axis, seen by the ray: its Doppler and gravitational shift
+    float E_emit = 1.6666667 * (1.0 + 0.8 * dir.y * sign(PosY)) * inversesqrt(max(0.05, 1.0 - 1.0 / PosR));
+    float FreqRatio = 1.0 / max(1e-6, E_emit);
+    AccumColor.xyz *= DiskRgb(min(100000.0 * FreqRatio, 100000.0));
+    AccumColor.xyz *= min(pow(FreqRatio, 2.0), 3.0) * uJet;
+    float transmission = 1.0 - CurrentResult.a;
+    float weightG = pow(transmission, 1.0 + iReddening * 2.0);
+    CurrentResult.rgb += AccumColor.rgb * vec3(transmission, weightG, pow(transmission, 1.0 + iReddening * 5.0));
+  }
+  return CurrentResult;
+}
+
+// ---- the reference's DiskColor, for a Schwarzschild hole (spin 0, no charge) ----
+// StartPos -> EndPos: one step of the bent ray. dir: its direction. Pphi: the photon's angular momentum
+// about the spin axis (per unit energy). The volume is sampled every StepSize along the chord.
+vec4 DiskColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, float Pphi, float ThetaInShell, inout float RayMarchPhase) {
+  vec4 CurrentResult = BaseColor;
+  const float InterRadius = iInterRadiusRs, OuterRadius = iOuterRadiusRs, Hopper = iHopper;
+  float Thin = uThin;
+  float MaxDiskHalfHeight = Thin + max(0.0, Hopper * OuterRadius) + 2.0;
+  if (StartPos.y > MaxDiskHalfHeight && EndPos.y > MaxDiskHalfHeight) return BaseColor;
+  if (StartPos.y < -MaxDiskHalfHeight && EndPos.y < -MaxDiskHalfHeight) return BaseColor;
+  vec2 P0 = StartPos.xz, V = EndPos.xz - P0;
+  float LenSq = dot(V, V);
+  float t_closest = LenSq > 1e-8 ? clamp(-dot(P0, V) / LenSq, 0.0, 1.0) : 0.0;
+  vec2 ClosestPoint = P0 + V * t_closest;
+  if (dot(ClosestPoint, ClosestPoint) > (OuterRadius * 1.1) * (OuterRadius * 1.1)) return BaseColor;
+  if (max(length(StartPos), length(EndPos)) < InterRadius * 0.9) return BaseColor;
+  float TotalDist = length(EndPos - StartPos);
+  float TraveledDist = 0.0;
+  for (int it = 0; it < MAX_SUB + 2; it++) {
+    if (TraveledDist >= TotalDist || CurrentResult.a > 0.99) break;
+    vec3 CurrentPos = mix(StartPos, EndPos, clamp(TraveledDist / max(1e-9, TotalDist), 0.0, 1.0));
+    float DistanceToBlackHole = length(CurrentPos);
+    float SmallStepBoundary = max(OuterRadius, 12.0);
+    float StepSize = 0.15 + 0.25 * min(max(0.0, 0.5 * (0.5 * DistanceToBlackHole / max(10.0, SmallStepBoundary) - 1.0)), 1.0);
+    if (DistanceToBlackHole >= 2.0 * SmallStepBoundary) StepSize *= DistanceToBlackHole;
+    else if (DistanceToBlackHole >= SmallStepBoundary) StepSize *= ((1.0 + 0.25 * max(DistanceToBlackHole - 12.0, 0.0)) * (2.0 * SmallStepBoundary - DistanceToBlackHole) + DistanceToBlackHole * (DistanceToBlackHole - SmallStepBoundary)) / SmallStepBoundary;
+    else StepSize *= min(1.0 + 0.25 * max(DistanceToBlackHole - 12.0, 0.0), DistanceToBlackHole);
+    StepSize = max(max(0.01, StepSize) * STEP_SCALE, TotalDist / float(MAX_SUB));
+    float NextTarget = min(TotalDist, TraveledDist + RayMarchPhase * StepSize);
+    vec3 SamplePos = mix(StartPos, EndPos, clamp(NextTarget / max(1e-9, TotalDist), 0.0, 1.0));
+    bool shouldSample = false;
+    if (NextTarget < TotalDist) {
+      shouldSample = true;
+      RayMarchPhase = 1.0;
+      TraveledDist = NextTarget;
+    } else {
+      RayMarchPhase = max(0.0, RayMarchPhase - (TotalDist - TraveledDist) / StepSize);
+      TraveledDist = TotalDist;
+    }
+    if (!shouldSample) continue;
+
+    float PosR = length(SamplePos);
+    float PosY = SamplePos.y;
+    float SamplePlanarRadius = length(SamplePos.xz);
+    float GeometricThin = Thin + max(0.0, (SamplePlanarRadius - 3.0) * Hopper);
+    float InterCloudEffectiveRadius = (PosR - InterRadius) / min(OuterRadius - InterRadius, 12.0);
+    float InnerCloudBound = max(GeometricThin, Thin) * max(0.0, 1.0 - 5.0 * pow(InterCloudEffectiveRadius, 2.0));
+    float UnionBound = max(GeometricThin * 1.5, max(0.0, InnerCloudBound));
+    if (!(abs(PosY) < UnionBound && PosR < OuterRadius && PosR > InterRadius)) continue;
+    float NoiseLevel = max(0.0, 2.0 - 0.6 * GeometricThin);
+    float x = (PosR - InterRadius) / max(1e-6, OuterRadius - InterRadius);
+    float a_param = max(1.0, (OuterRadius - InterRadius) / 10.0);
+    float EffectiveRadius = (-1.0 + sqrt(max(0.0, 1.0 + 4.0 * a_param * a_param * x - 4.0 * x * a_param))) / (2.0 * a_param - 2.0);
+    float DenAndThiFactor = Shape(EffectiveRadius, 0.9, 1.5);
+    float ThicknessCap = max(1e-6, GeometricThin * DenAndThiFactor);
+    if (!(abs(PosY) < max(ThicknessCap, InnerCloudBound))) continue;
+    float EmissionTime = uDiskTime;
+    float RotPosR_ForThick = PosR + 0.25 / 3.0 * EmissionTime;
+    float lr = -2.0 * log(max(1e-6, PosR));
+    float PosLogTheta_ForThick = Vec2ToThetaUnit(SamplePlanarRadius, SamplePos.zx, vec2(cos(lr), sin(lr)));
+    float ThickNoise = GenerateAccretionDiskNoise(vec3(1.5 * PosLogTheta_ForThick, RotPosR_ForThick, 0.0), -0.7 + NoiseLevel, 1.3 + NoiseLevel, 80.0);
+    float tf = 0.4 + 0.6 * clamp(GeometricThin - 0.5, 0.0, 2.5) / 2.5;
+    float PerturbedThickness = max(1e-6, GeometricThin * DenAndThiFactor * (tf + (1.0 - tf) * SoftSaturate(ThickNoise)));
+    if (!(abs(PosY) < PerturbedThickness || abs(PosY) < InnerCloudBound)) continue;
+
+    float AngularVelocity = GetKeplerianAngularVelocity(max(InterRadius, PosR));
+    float norm_metric = -(1.0 - 1.0 / PosR) + AngularVelocity * AngularVelocity * PosR * PosR;
+    float u_t = inversesqrt(max(0.01, -norm_metric));
+    float E_emit = u_t * (1.0 - AngularVelocity * Pphi);
+    float FreqRatio = 1.0 / max(1e-6, E_emit);
+    float DiskTemperature = pow(uDiskArg * pow(1.0 / max(1e-6, PosR), 3.0) * max(1.0 - sqrt(InterRadius / max(1e-6, PosR)), 0.000001), 0.25);
+    float VisionTemperature = DiskTemperature * pow(FreqRatio, iRedShiftColorExponent);
+    float BrightWithoutRedshift = 0.05 * min(OuterRadius / 1000.0, 1000.0 / OuterRadius) + 0.55 / exp(5.0 * EffectiveRadius) * mix(0.2 + 0.8 * abs(dir.y), 1.0, clamp(GeometricThin - 0.8, 0.2, 1.0));
+    BrightWithoutRedshift *= pow(DiskTemperature / uPeakT, iBlackbodyIntensityExponent);
+    float RotPosR = RotPosR_ForThick;
+    float Density = DenAndThiFactor;
+    vec4 SampleColor = vec4(0.0);
+    if (abs(PosY) < PerturbedThickness) {
+      float SpiralTheta = -16.9705627 / sqrt(max(1e-6, PosR));
+      float PosTheta = Vec2ToThetaUnit(SamplePlanarRadius, SamplePos.zx, vec2(cos(-SpiralTheta), sin(-SpiralTheta)));
+      float PosLogarithmicTheta = PosLogTheta_ForThick;
+      float Levelmut = 0.91 * log(1.0 + (0.06 / 0.91 * max(0.0, min(1000.0, PosR) - 10.0)));
+      float Conmut = 80.0 * log(1.0 + (0.1 * 0.06 * max(0.0, min(1000000.0, PosR) - 10.0)));
+      float zs = 0.02 * pow(OuterRadius, 0.7);
+      SampleColor = vec4(GenerateAccretionDiskNoise(vec3(0.1 * RotPosR, 0.1 * PosY, zs * PosTheta), NoiseLevel + 2.0 - Levelmut, NoiseLevel + 4.0 - Levelmut, 80.0 - Conmut));
+      if (PosTheta + kPi < 0.1 * kPi) {
+        SampleColor *= (PosTheta + kPi) / (0.1 * kPi);
+        SampleColor += (1.0 - ((PosTheta + kPi) / (0.1 * kPi))) * vec4(GenerateAccretionDiskNoise(vec3(0.1 * RotPosR, 0.1 * PosY, zs * (PosTheta + 2.0 * kPi)), NoiseLevel + 2.0 - Levelmut, NoiseLevel + 4.0 - Levelmut, 80.0 - Conmut));
+      }
+      if (PosR > max(0.15379 * OuterRadius, 0.15379 * 64.0)) {
+        float TimeShiftedRadiusTerm = PosR * (4.65114e-6) - 0.1 / 3.0 * EmissionTime;
+        float Spir = GenerateAccretionDiskNoise(vec3(0.1 * (TimeShiftedRadiusTerm - 0.08 * OuterRadius * PosLogarithmicTheta), 0.1 * PosY, zs * PosLogarithmicTheta), NoiseLevel + 2.0 - Levelmut, NoiseLevel + 3.0 - Levelmut, 80.0 - Conmut);
+        if (PosLogarithmicTheta + kPi < 0.1 * kPi) {
+          Spir *= (PosLogarithmicTheta + kPi) / (0.1 * kPi);
+          Spir += (1.0 - ((PosLogarithmicTheta + kPi) / (0.1 * kPi))) * GenerateAccretionDiskNoise(vec3(0.1 * (TimeShiftedRadiusTerm - 0.08 * OuterRadius * (PosLogarithmicTheta + 2.0 * kPi)), 0.1 * PosY, zs * (PosLogarithmicTheta + 2.0 * kPi)), NoiseLevel + 2.0 - Levelmut, NoiseLevel + 3.0 - Levelmut, 80.0 - Conmut);
+        }
+        SampleColor *= mix(1.0, clamp(0.7 * Spir * 1.5 - 0.5, 0.0, 3.0), 0.5 + 0.5 * max(-1.0, 1.0 - exp(-1.5 * 0.1 * (100.0 * PosR / max(OuterRadius, 64.0) - 20.0))));
+      }
+      float VerticalMixFactor = max(0.0, 1.0 - abs(PosY) / PerturbedThickness);
+      Density *= 0.7 * VerticalMixFactor * Density;
+      SampleColor.xyz *= Density * 1.4;
+      SampleColor.a *= Density * Density / 0.3;
+      float RelHeight = clamp(abs(PosY) / PerturbedThickness, 0.0, 1.0);
+      SampleColor.xyz *= max(0.0, 0.2 + 2.0 * sqrt(max(0.0, RelHeight * RelHeight + 0.001)));
+    }
+    float shell = clamp(0.3 * ThetaInShell - 0.1, 0.0, 1.0);
+    SampleColor.xyz *= 1.0 + clamp(uRingBoost, 0.0, 10.0) * shell;
+    VisionTemperature *= 1.0 + iPhotonRingColorTempBoost * shell;
+    if (abs(PosY) < InnerCloudBound) {
+      float InnerCloudTimePhase = GetKeplerianAngularVelocity(max(3.0, InterRadius)) * EmissionTime;
+      float DustIntensity = max(1.0 - pow(PosY / (GeometricThin * max(1.0 - 5.0 * pow(InterCloudEffectiveRadius, 2.0), 0.0001)), 2.0), 0.0);
+      DustIntensity *= smoothstep(0.0, iInnerCloudFadeRs, PosR - InterRadius);
+      if (DustIntensity > 0.0) {
+        float DustVal = DustIntensity * InnerCloudNoise(SamplePos.zx, PosR, PosY, InnerCloudTimePhase);
+        SampleColor += 0.02 * vec4(vec3(DustVal), 0.2 * DustVal) * sqrt(max(0.0, 1.0001 - dir.y * dir.y));
+      }
+    }
+    // The bar's wave: a ring of extra heat rolling out through the disk
+    float wave = exp(-pow((PosR - uWave) * 0.9, 2.0)) * aphexInt;
+    VisionTemperature *= 1.0 + 0.35 * wave;
+    SampleColor.xyz *= (1.0 + 1.5 * wave) * BrightWithoutRedshift * DiskRgb(VisionTemperature);
+    SampleColor.xyz *= min(pow(FreqRatio, iRedShiftIntensityExponent), 1.0);
+    SampleColor.xyz *= min(1.0, 1.3 * (OuterRadius - PosR) / (OuterRadius - InterRadius));
+    SampleColor.a *= 0.125;
+    float DilutionOuterRadius = mix(min(OuterRadius, 25.0), OuterRadius, smoothstep(6.0, max(0.05 * OuterRadius, 12.0), PosR));
+    vec4 BoostFactor = max(vec4(5.0 / (max(Thin, 0.2) + Hopper * 0.5 * DilutionOuterRadius)),
+      mix(vec4(100.0 / DilutionOuterRadius), vec4(vec3(0.3 + 0.7 * 100.0 / DilutionOuterRadius), 1.0), exp(-pow(20.0 * PosR / DilutionOuterRadius, 2.0))));
+    SampleColor *= BoostFactor;
+    float InnerBrightenFac = 3.0;
+    float InnerBrightenRatio = 1.0 - clamp(6.0 * (PosR - InterRadius) / (OuterRadius - InterRadius), 0.0, 1.0);
+    InnerBrightenRatio *= InnerBrightenRatio;
+    SampleColor.xyz *= mix(1.0, max(1.0, abs(dir.y) / 0.2), clamp(0.3 - 0.6 * (PerturbedThickness / max(1e-6, Density) - 1.0), 0.0, 0.3));
+    SampleColor.xyz *= 1.0 + 1.2 * max(0.0, max(0.0, min(1.0, 3.0 - 2.0 * Thin)) * min(0.5, 1.0 - 5.0 * Hopper));
+    SampleColor.xyz *= uBright * (1.0 + InnerBrightenFac * InnerBrightenRatio);
+    SampleColor.a *= iDarkmut * (1.0 + (1.0 + InnerBrightenFac) * InnerBrightenRatio);
+    if (E_emit < 0.0) SampleColor = vec4(0.0);
+    vec4 StepColor = SampleColor * StepSize;
+    float transmission = 1.0 - CurrentResult.a;
+    float weightR = transmission;
+    float weightG = pow(transmission, 1.0 + iReddening * 2.0);
+    float weightB = pow(transmission, 1.0 + iReddening * 5.0);
+    float Sum_rgb = (StepColor.r + StepColor.g + StepColor.b) * weightG;
+    float Denominator = StepColor.r * weightR + StepColor.g * weightG + StepColor.b * weightB;
+    if (Denominator > 0.000001) {
+      float r001 = Sum_rgb * StepColor.r * weightR / Denominator;
+      float g001 = Sum_rgb * StepColor.g * weightG / Denominator;
+      float b001 = Sum_rgb * StepColor.b * weightB / Denominator;
+      r001 *= pow(3.0 * r001 / (r001 + g001 + b001), iSaturation);
+      g001 *= pow(3.0 * g001 / (r001 + g001 + b001), iSaturation);
+      b001 *= pow(3.0 * b001 / (r001 + g001 + b001), iSaturation);
+      CurrentResult.rgb += vec3(r001, g001, b001);
+    }
+    CurrentResult.a += StepColor.a * (1.0 - CurrentResult.a);
+  }
+  return CurrentResult;
+}
+
+// ---- the Aphex inscription (ours) ----
 float sdLogo(vec2 p) {
   vec2 b = vec2(1.0, 0.25);
   vec2 q = clamp(p, -b, b);
-  float d = (textureLod(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5), 0.0).r - 0.5) * 0.25;
-  return d + length(p - q);
+  return (textureLod(aphexSdfTex, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5), 0.0).r - 0.5) * 0.25 + length(p - q);
 }
-
-// The luminous sign behind the hole. lp in logo space, lod for the logo texture. rgb = light, a = cover
-vec4 beacon(vec2 lp, float lod) {
-  if (abs(lp.x) > 1.4 || abs(lp.y) > 0.6) return vec4(0.0);
+// q: where the ray meets the sign's plane, in world units from the point straight behind the hole.
+// The letters are laid out round the hole in the angles the camera would see them at after the hole's
+// lens (a point lens: theta = (beta + sqrt(beta^2 + 4 thetaE^2)) / 2), so the lens wraps them round
+// the Einstein ring whole instead of tearing them.
+vec2 crownSpace(vec2 q) {
+  float beta = length(q) / uSignDs;
+  float theta = 0.5 * (beta + sqrt(beta * beta + 4.0 * uCrown.w * uCrown.w));
+  float phi = atan(q.x, q.y);
+  return vec2(phi / uCrown.z, (theta - uCrown.x) / uCrown.y * 0.25);
+}
+vec4 inscription(vec2 lp, float lod) {
+  if (abs(lp.x) > 1.3 || abs(lp.y) > 0.6) return vec4(0.0);
   vec2 uv = vec2(lp.x * 0.5 + 0.5, lp.y * 2.0 + 0.5);
-  vec2 L = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) ? vec2(0.0) : textureLod(uLogo, uv, lod).rg;
+  vec2 L = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) ? vec2(0.0) : textureLod(aphexLogoTex, uv, lod).rg;
   float sd = sdLogo(lp);
-  float rim = exp(-abs(sd) * 160.0);
+  float rim = exp(-abs(sd) * 110.0);
   float inner = smoothstep(0.0, -0.03, sd);
-  float gas = vn3(vec3(lp * vec2(9.0, 9.0), uTime * 0.15)) * 0.6 + vn3(vec3(lp * 31.0, uTime * 0.3)) * 0.4;
-  float scan = 0.82 + 0.18 * sin(lp.y * 520.0);
-  float sweep = exp(-pow((lp.x + lp.y * 0.8 - uSweep) * 5.0, 2.0));
-  vec3 c = mix(uColC, uColB, gas) * L.x * (0.45 + 0.4 * inner) * scan;
-  c += uColA * rim * (1.6 + 1.2 * uBeat);
-  c += mix(uColB, uColA, 0.5) * L.y * 0.28;
-  c += uColA * sweep * L.x * (0.5 + 1.2 * uBeat);
-  return vec4(c, L.x * 0.9);
+  float scan = 0.85 + 0.15 * sin(lp.y * 260.0);
+  float sweep = exp(-pow((lp.x - uSweep) * 4.0, 2.0));
+  vec3 fill = mix(aphexColB, aphexColA, 0.3 + 0.4 * inner + 0.2 * sin(lp.x * 2.5 + iTime * 0.2));
+  vec3 c = fill * L.x * (0.3 + 0.12 * inner) * scan;
+  c += mix(aphexColA, vec3(1.0), 0.3) * rim * (0.5 + 0.2 * aphexBeat + 0.1 * aphexKick);
+  c += mix(aphexColB, aphexColA, 0.5) * L.y * 0.07;
+  c += aphexColA * sweep * (L.x * 0.22 + rim * 0.4) * (0.4 + 0.6 * aphexInt);
+  return vec4(c, L.x);
 }
 
-vec3 sky(vec3 d, float pix) {
-  vec3 col = vec3(0.0);
-  for (int l = 0; l < 3; l++) {
-    float sc = 90.0 * pow(2.1, float(l));
-    vec3 q = d * sc;
-    vec3 id = floor(q);
-    float h = h31(id + float(l) * 19.7);
-    if (h > 0.86) {
-      vec3 off = vec3(h31(id + 3.1), h31(id + 7.7), h31(id + 11.3)) - 0.5;
-      vec3 f = fract(q) - 0.5 - off * 0.6;
-      float s = max(0.06, pix * sc * 0.75);
-      float b = exp(-dot(f, f) / (s * s)) * (0.06 / s) * pow((h - 0.86) / 0.14, 3.0) * 3.0;
-      b = min(b, 4.0);
-      float tw = 0.75 + 0.25 * sin(uTime * (3.0 + h * 9.0) + h * 40.0) * (0.4 + uHigh);
-      vec3 sc2 = mix(uColA, vec3(1.0), 0.6);
-      sc2 = mix(sc2, uColB, step(0.97, h31(id + 5.5)) * 0.7);
-      col += sc2 * b * tw;
-    }
-  }
-  // A faint galactic band with dust lanes
-  vec3 gn = normalize(vec3(0.35, 1.0, 0.25));
-  float band = exp(-pow(dot(d, gn), 2.0) * 9.0);
-  float neb = vn3(d * 3.0) * 0.5 + vn3(d * 7.0) * 0.3 + vn3(d * 17.0) * 0.2;
-  float dust = smoothstep(0.35, 0.75, vn3(d * 5.0 + 4.0));
-  col += mix(uColC, uColB, neb) * band * neb * neb * (0.22 + 0.12 * uCalm) * (1.0 - dust * 0.8);
-  col += uColC * 0.012;
-  return col;
-}
-
-void main() {
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+// One ray from the camera through pixel fragCoord: what the reference's Buffer A holds before its blend
+vec4 traceHole(vec2 fragCoord, float seed) {
+  vec2 p = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
   vec3 rd = normalize(uCamF + (p.x * uCamR + p.y * uCamU) * (2.0 * uTanH));
   vec3 pos = uCamPos, vel = rd;
   vec3 hv = cross(pos, vel);
   float h2 = dot(hv, hv);
-  vec3 col = vec3(0.0);
-  float T = 1.0;
-  float ring = 0.0;
+  // The photon runs back along the ray: its angular momentum about the spin axis
+  float Pphi = -hv.y;
+  vec4 Result = vec4(0.0);
+  float RayMarchPhase = RandomStep(fragCoord / iResolution.xy, seed);
+  float JetPhase = RayMarchPhase;
+  float ThetaInShell = 0.0;
   bool captured = false;
   bool signDone = false;
   vec2 slp = vec2(9.0);
-  float sT = 0.0;
+  float sA = 0.0;
   float r = length(pos);
-  for (int i = 0; i < 160; i++) {
+  for (int i = 0; i < 150; i++) {
     float dt = r * mix(0.05, 0.12, smoothstep(3.0, 18.0, r));
-    vec3 acc = -1.5 * h2 * pos / pow(r, 5.0);
-    vec3 vh = vel + acc * (0.5 * dt);
+    vec3 vh = vel - 1.5 * h2 * pos / pow(r, 5.0) * (0.5 * dt);
     vec3 np = pos + vh * dt;
     float nr = length(np);
     vel = vh - 1.5 * h2 * np / pow(nr, 5.0) * (0.5 * dt);
-    // Disk plane crossing
-    if (pos.y * np.y < 0.0) {
-      vec3 hp = mix(pos, np, pos.y / (pos.y - np.y));
-      float hr = length(hp.xz);
-      if (hr > RIN * 0.9 && hr < ROUT) {
-        vec4 d = disk(hp, normalize(vel));
-        col += T * d.rgb * d.a;
-        T *= 1.0 - d.a;
-      }
+    if (nr < 1.6) {
+      float drdl = (nr - r) / max(dt, 1e-9);
+      ThetaInShell += dt / (0.5 * (r + nr)) / (1.0 + 1000.0 * drdl * drdl);
     }
-    // The haze over the disk, integrated exactly over the step's height profile
-    float rho = 0.5 * (length(pos.xz) + length(np.xz));
-    float hh = 0.25 + 0.06 * rho;
-    float y0 = abs(pos.y), y1 = abs(np.y), dy = abs(np.y - pos.y);
-    float prof = pos.y * np.y < 0.0
-      ? hh * (2.0 - exp(-y0 / hh) - exp(-y1 / hh)) / max(dy, 1e-4)
-      : (dy < 1e-3 ? exp(-y0 / hh) : hh * abs(exp(-y0 / hh) - exp(-y1 / hh)) / dy);
-    float hz = prof * dt * smoothstep(RIN * 0.8, RIN * 1.4, rho) * exp(-(rho - RIN) * 0.22);
-    col += T * ramp(0.62 + 0.25 * uHeat) * hz * (0.05 + 0.04 * uBass);
-    // Light skimming the photon sphere
-    ring += exp(-abs(nr - 1.5) * 30.0) * dt;
-    // The sign
+    Result = DiskColor(Result, pos, np, normalize(vel), Pphi, ThetaInShell, RayMarchPhase);
+    if (uJet > 0.002) Result = JetColor(Result, pos, np, normalize(vel), JetPhase);
     if (!signDone) {
-      float s0 = dot(pos - uLogoC, uLogoN), s1 = dot(np - uLogoC, uLogoN);
+      float s0 = dot(pos - uSignC, uSignN), s1 = dot(np - uSignC, uSignN);
       if (s0 * s1 < 0.0) {
         vec3 hp = mix(pos, np, s0 / (s0 - s1));
-        slp = vec2(dot(hp - uLogoC, uLogoR), dot(hp - uLogoC, uLogoU));
-        sT = T;
+        slp = crownSpace(vec2(dot(hp - uSignC, uSignR), dot(hp - uSignC, uSignU)));
+        sA = Result.a;
         signDone = true;
       }
     }
@@ -214,106 +467,118 @@ void main() {
     r = nr;
     if (r < 1.0) { captured = true; break; }
     if (r > 48.0 && dot(pos, vel) > 0.0) break;
-    if (T < 0.02) break;
+    if (Result.a > 0.99) break;
   }
-  if (r < 1.6) captured = true; // ran out of steps orbiting the hole
-  col += uColA * mix(vec3(1.0), uColB, 0.25) * ring * (0.35 + 0.5 * uKick * uInt + 0.3 * uBeat);
+  if (r < 1.6) captured = true;
   vec3 d = normalize(vel);
   if (!signDone && !captured) {
-    // Past the last step the ray is straight
-    float s0 = dot(pos - uLogoC, uLogoN), dn = dot(d, uLogoN);
+    float s0 = dot(pos - uSignC, uSignN), dn = dot(d, uSignN);
     if (s0 * dn < 0.0) {
       vec3 hp = pos - d * (s0 / dn);
-      slp = vec2(dot(hp - uLogoC, uLogoR), dot(hp - uLogoC, uLogoU));
-      sT = T;
+      slp = crownSpace(vec2(dot(hp - uSignC, uSignR), dot(hp - uSignC, uSignU)));
+      sA = Result.a;
       signDone = true;
     }
   }
-  // Derivatives here, in uniform control flow: texture lod for the sign, star size for the sky
   vec2 lx = dFdx(slp), ly = dFdy(slp);
-  float lod = clamp(log2(max(length(lx) * 1024.0, length(ly) * 1024.0) + 1e-6), 0.0, 5.0);
-  vec3 fw = fwidth(d);
-  float pix = max(max(fw.x, fw.y), fw.z);
+  float lod = clamp(log2(max(length(lx), length(ly)) * 1024.0 + 1e-6), 0.0, 5.0);
+  vec4 FinalColor = Result;
   if (signDone) {
-    vec4 s = beacon(slp, lod);
-    col += sT * s.rgb;
-    T *= 1.0 - s.a;
+    vec4 s = inscription(slp, lod);
+    FinalColor.rgb += s.rgb * (1.0 - 0.8 * sA); // it glows through the disk's thin outer haze
+    FinalColor.a += s.a * (1.0 - FinalColor.a) * 0.9;
   }
-  if (!captured && T > 0.02) col += T * sky(d, pix);
-  col += uColA * uDrop * 0.25;
-  gl_FragColor = vec4(col, 1.0);
+  if (!captured) {
+    vec4 Bg = vec4(stars(d), 1.0);
+    float invA = 1.0 - FinalColor.a;
+    FinalColor += 0.9999 * Bg * vec4(invA, pow(invA, 1.6), pow(invA, 2.5), 1.0);
+  }
+  return ApplyToneMapping(FinalColor, 1.0);
+}
+`;
+
+// Buffer A, as the reference's: this frame's rays, jittered inside the pixel, blended with the last frame
+const BUF_A = String.raw`
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+  vec2 uv = fragCoord / iResolution.xy;
+  vec2 jitter = vec2(RandomStep(uv, fract(iTime + 0.5)), RandomStep(uv, fract(iTime))) - 0.5;
+  vec4 c = traceHole(fragCoord + jitter, fract(iTime * 0.37));
+  vec4 prev = texelFetch(iChannel0, ivec2(fragCoord), 0);
+  fragColor = iFrame == 0 ? c : mix(prev, c, 0.5);
 }`;
 
-function fract(x: number): number { return x - Math.floor(x); }
+// Image, as the reference's: its tone curve (its warm/cool channel split is left to the live palette)
+const IMAGE = String.raw`
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+  vec3 color = texelFetch(iChannel0, ivec2(fragCoord), 0).rgb * (1.0 + 0.25 * aphexDrop);
+  color = pow(color, vec3(1.5));
+  color = color / (1.0 + color);
+  color = pow(color, vec3(1.0 / 1.5));
+  color = color * color * (3.0 - 2.0 * color);
+  color = pow(color, vec3(1.2));
+  color = clamp(color * 1.01, 0.0, 1.0);
+  color = pow(color, vec3(0.7 / 2.2));
+  fragColor = vec4(color, 1.0);
+}`;
+
 function smooth(cur: number, target: number, dt: number, tau: number): number {
   return cur + (target - cur) * (1 - Math.exp(-dt / tau));
 }
 
-/** One look of the scene: where the camera sits and where the sign hangs. A phrase change glides to the next. */
+/** One look of the scene. Every second phrase glides to the next. */
 interface Look {
   elev: number;   // camera height above the disk plane (radians)
   roll: number;   // horizon tilt (radians)
   dist: number;   // distance from the hole (horizon radii)
   fov: number;    // vertical field of view (degrees)
   aim: number;    // how far above the hole the camera looks (world units)
-  signY: number;  // the sign's height above the hole (world units, in the sign's plane)
+  aimX: number;   // and how far to the side
+  arc: number;    // half the arc APHEX spans round the hole (radians)
+  ring: number;   // the inscription's middle, in Einstein radii (out past the disk's lensed far side)
 }
+// Look 0 is the reference's own opening shot, tilted the same way but from above the disk: from below,
+// the disk's near side would cross the inscription.
 const LOOKS: Look[] = [
-  { elev: 0.15, roll: -0.12, dist: 27, fov: 46, aim: 1.6, signY: 13 },
-  { elev: 0.06, roll: 0.08, dist: 24, fov: 50, aim: 2.2, signY: 14 },
-  { elev: 0.30, roll: -0.05, dist: 30, fov: 44, aim: 1.2, signY: 12 },
-  { elev: 0.10, roll: 0.16, dist: 26, fov: 48, aim: 1.8, signY: 13.5 },
+  { elev: 0.14, roll: 0.42, dist: 22.4, fov: 42, aim: 0.8, aimX: -0.6, arc: 1.0, ring: 1.32 },
+  { elev: 0.10, roll: -0.28, dist: 24, fov: 42, aim: 1.0, aimX: 0.6, arc: 0.95, ring: 1.3 },
+  { elev: 0.04, roll: 0.05, dist: 26, fov: 42, aim: 1.2, aimX: 0, arc: 1.05, ring: 1.25 },
+  { elev: 0.26, roll: 0.16, dist: 25, fov: 42, aim: 1.0, aimX: -0.4, arc: 1.0, ring: 1.5 },
 ];
 
 /** 16 orbits in 4096 beats, so the director's travel wrap (4096) never shows as a jump. */
 const ORBIT_PER_BEAT = (Math.PI * 2 * 16) / 4096;
-const SPIN_PERIOD = 10;
-const SIGN_DEPTH = 34;      // how far behind the hole the sign hangs
-const SIGN_HALF_WIDTH = 26; // world units from the sign's centre to the end of the X
+const SIGN_DEPTH = 18;  // how far behind the hole the sign hangs
+// The reference's disk temperature for its settings (10^7 solar masses, accretion 5e-4 Eddington, spin 0.99)
+const DISK_ARG = 1.0361e20;
+const PEAK_T = 49222;
 
-export class BlackHole extends ShaderScene {
-  private uCamPos = { value: new THREE.Vector3() };
-  private uCamR = { value: new THREE.Vector3() };
-  private uCamU = { value: new THREE.Vector3() };
-  private uCamF = { value: new THREE.Vector3() };
-  private uTanH = { value: 0.4 };
-  private uSpin = { value: new THREE.Vector3() };
-  private uLogoC = { value: new THREE.Vector3() };
-  private uLogoR = { value: new THREE.Vector3() };
-  private uLogoU = { value: new THREE.Vector3() };
-  private uLogoN = { value: new THREE.Vector3() };
-  private uWave = { value: 0 };
-  private uHeat = { value: 0 };
-  private uCalm = { value: 0 };
-  private uSweep = { value: -3 };
+/** The scene's own state: the camera, the beat-driven disk, the inscription. Drives the kit's uniforms. */
+class Hole {
+  u = {
+    uCamPos: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() },
+    uCamF: { value: new THREE.Vector3() }, uTanH: { value: 0.38 },
+    uDiskTime: { value: 0 }, uBright: { value: 1 }, uThin: { value: 0.75 }, uRingBoost: { value: 7 },
+    uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.6 },
+    uSignC: { value: new THREE.Vector3() }, uSignR: { value: new THREE.Vector3() }, uSignU: { value: new THREE.Vector3() },
+    uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
+    uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 },
+  };
   private look: Look = { ...LOOKS[0] };
-  private spin = 0;
   private calm = 1;
   private heat = 0;
-  private sweep = -3;
-  private orbit0 = 0;
+  private blast = 0; // the jets' envelope: 1 at a drop, gone in about 6 s
+  private lastT = Infinity;
+  private orbit0 = 1.66;
   private target = new THREE.Vector3();
   private worldUp = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
 
-  constructor() {
-    super('Black Hole', 'both', 0.9, FRAG);
-    Object.assign(this.material.uniforms, {
-      uCamPos: this.uCamPos, uCamR: this.uCamR, uCamU: this.uCamU, uCamF: this.uCamF, uTanH: this.uTanH,
-      uSpin: this.uSpin, uLogoC: this.uLogoC, uLogoR: this.uLogoR, uLogoU: this.uLogoU, uLogoN: this.uLogoN,
-      uWave: this.uWave, uHeat: this.uHeat, uCalm: this.uCalm, uSweep: this.uSweep,
-    });
-    this.place(this.look, 0, 0, 0);
-  }
-
-  enter(): void {
-    super.enter();
-    this.orbit0 = Math.random() * Math.PI * 2;
-    this.spin = Math.random() * SPIN_PERIOD;
-  }
+  constructor() { this.place(this.look, this.orbit0, 0, 0); }
 
   update(f: Frame): void {
     const a = f.audio;
+    if (f.t < this.lastT) { this.u.uDiskTime.value = Math.random() * 40; this.blast = 0; } // a fresh entry
+    this.lastT = f.t;
     const dt = Math.min(Math.max(f.dt, 0), 0.1);
     const int = Math.max(0, Math.min(1, a.intensity));
     const n = LOOKS.length;
@@ -325,46 +590,79 @@ export class BlackHole extends ShaderScene {
     L.dist = smooth(L.dist, want.dist, dt, glide);
     L.fov = smooth(L.fov, want.fov, dt, glide);
     L.aim = smooth(L.aim, want.aim, dt, glide);
-    L.signY = smooth(L.signY, want.signY, dt, glide);
+    L.aimX = smooth(L.aimX, want.aimX, dt, glide);
+    L.arc = smooth(L.arc, want.arc, dt, glide);
+    L.ring = smooth(L.ring, want.ring, dt, glide);
     this.calm = smooth(this.calm, a.breakdown ? 1 : 1 - int, dt, 1.5);
-    this.heat = smooth(this.heat, Math.min(1.2, a.bass * 0.7 + a.kick * 0.6 * int), dt, 0.12);
-    // The disk turns faster when the room goes harder
-    this.spin = (this.spin + dt * (0.25 + 0.85 * int)) % (SPIN_PERIOD * 64);
-    const ph = fract(this.spin / SPIN_PERIOD);
-    this.uSpin.value.set(ph * SPIN_PERIOD, fract(ph + 0.5) * SPIN_PERIOD, 1 - Math.abs(2 * ph - 1));
-    // The bar's wave leaves the inner edge on the downbeat and rolls out
+    this.heat = smooth(this.heat, Math.min(1.5, a.bass * 0.6 + a.kick * 0.8 * int), dt, 0.1);
+    const u = this.u;
+    // The reference's clock runs at 2 horizon radii a second; the room sets the pace
+    u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
+    u.uBright.value = 1 + 0.18 * this.heat + 0.3 * a.dropFlash;
+    u.uThin.value = 0.75 + 0.12 * a.bass + 0.1 * this.calm;
+    u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash);
+    // Hotter when the room goes harder (temperature goes as the fourth root of DiskArgument)
+    u.uDiskArg.value = DISK_ARG * (0.55 + 0.45 * int + 0.25 * this.heat);
     const bp = Math.max(0, Math.min(1, a.barPhase));
-    this.uWave.value = 3 + (1 - Math.pow(1 - bp, 2)) * 15;
-    this.uHeat.value = this.heat;
-    this.uCalm.value = this.calm;
-    this.sweep += dt * (0.3 + 1.6 * int);
-    if (this.sweep > 3) this.sweep -= 6;
-    this.uSweep.value = this.sweep;
-    // Shove in on the beat while the kick is in
+    u.uWave.value = 2 + (1 - Math.pow(1 - bp, 2)) * 18;
+    // A glint runs along the inscription once a bar
+    u.uSweep.value = -1.6 + 3.2 * bp;
+    // The jets: a blast on the drop (when this scene comes in as a peak scene), a flicker on the kick
+    if (a.onDrop) this.blast = 1;
+    this.blast *= Math.exp(-dt / 2.2);
+    u.uJet.value = 2.2 * this.blast + 0.3 * a.kick * int * (1 - this.calm);
+    u.uJetLen.value = 4 + 3 * a.kick * int + 36 * Math.sqrt(this.blast);
     const fb = a.beatPhase;
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * int;
     this.place(L, f.travel * ORBIT_PER_BEAT + this.orbit0, f.t, shove + 0.5 * a.dropFlash);
-    this.uTanH.value = Math.tan(THREE.MathUtils.degToRad(L.fov + 6 * this.calm + 2.5 * a.beat * int + 8 * a.dropFlash) / 2);
+    u.uTanH.value = Math.tan(THREE.MathUtils.degToRad(L.fov + 4 * this.calm + 0.8 * a.beat * int + 4 * a.dropFlash) / 2);
   }
 
   private place(L: Look, az: number, t: number, shove: number): void {
+    const u = this.u;
     const elev = L.elev + 0.03 * Math.sin(t * 0.13);
-    const dist = L.dist * (1 + 0.22 * this.calm) - shove * 1.2;
-    const cp = this.uCamPos.value;
+    const dist = L.dist * (1 + 0.15 * this.calm) - shove * 0.6;
+    const cp = u.uCamPos.value;
     cp.set(Math.cos(elev) * Math.cos(az), Math.sin(elev), Math.cos(elev) * Math.sin(az)).multiplyScalar(dist);
-    this.target.set(0, L.aim, 0);
-    const F = this.uCamF.value.copy(this.target).sub(cp).normalize();
-    const R = this.uCamR.value.crossVectors(F, this.worldUp).normalize();
-    const U = this.uCamU.value.crossVectors(R, F).normalize();
+    // Aim: a little off the hole (side offset taken across the line of sight)
+    this.tmp.set(-Math.sin(az), 0, Math.cos(az));
+    this.target.set(0, L.aim, 0).addScaledVector(this.tmp, -L.aimX);
+    const F = u.uCamF.value.copy(this.target).sub(cp).normalize();
+    const R = u.uCamR.value.crossVectors(F, this.worldUp).normalize();
+    const U = u.uCamU.value.crossVectors(R, F).normalize();
+    // The sign hangs straight behind the hole as the camera sees it, square to the disk's axis
+    const N = u.uSignN.value.copy(cp).negate().normalize();
+    u.uSignC.value.copy(N).multiplyScalar(SIGN_DEPTH);
+    const SR = u.uSignR.value.crossVectors(N, this.worldUp).normalize();
+    u.uSignU.value.crossVectors(SR, N);
+    const ds = dist + SIGN_DEPTH;
+    const thetaE = Math.sqrt((2 * SIGN_DEPTH) / (dist * ds));
+    const mid = L.ring * thetaE;
+    u.uSignDs.value = ds;
+    // Letters keep their own shape (height about 1.14 x width) with five across the arc
+    u.uCrown.value.set(mid, mid * L.arc * 0.25, L.arc, thetaE);
+    // Roll the camera last (the sign stays square to the disk)
     const roll = L.roll + 0.03 * Math.sin(t * 0.09);
     const c = Math.cos(roll), s = Math.sin(roll);
     this.tmp.copy(R).multiplyScalar(c).addScaledVector(U, s);
     U.multiplyScalar(c).addScaledVector(R, -s);
     R.copy(this.tmp);
-    // The sign hangs behind the hole, facing the camera, level with the screen
-    this.uLogoN.value.copy(F);
-    this.uLogoC.value.copy(this.target).addScaledVector(F, SIGN_DEPTH).addScaledVector(U, L.signY);
-    this.uLogoR.value.copy(R).multiplyScalar(1 / SIGN_HALF_WIDTH);
-    this.uLogoU.value.copy(U).multiplyScalar(1 / SIGN_HALF_WIDTH);
   }
+}
+
+export function blackHole(): ShadertoyScene {
+  const hole = new Hole();
+  return new ShadertoyScene({
+    name: 'Black Hole',
+    kind: 'both',
+    bloom: 0.28,
+    maxPixels: 1280 * 720,
+    common: COMMON,
+    uniforms: hole.u,
+    onFrame: function (f) { hole.update(f); },
+    passes: [
+      { id: 'A', glsl: BUF_A, channels: { 0: { source: 'A' } } },
+      { id: 'image', glsl: IMAGE, channels: { 0: { source: 'A' } } },
+    ],
+  });
 }
