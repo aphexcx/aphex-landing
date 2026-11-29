@@ -271,7 +271,7 @@ void main() {
   float raw = uPx * (0.3 + 2.6 * m * m * m) * 30.0 / dist;
   float sz = clamp(raw, 1.6 * uPx, 9.0 * uPx);
   gl_PointSize = sz;
-  float e = raw / sz;
+  float e = min(raw / sz, 1.5);
   float tw = 1.0 + uTw * (0.6 * sin(uTime * (2.0 + aRand.y * 5.0) + aRand.y * 40.0));
   // colour temperature: hot blue-white, white, warm
   vec3 col = aRand.x < 0.33 ? mix(uStarB, vec3(1.0), aRand.x * 2.0) : aRand.x < 0.75 ? mix(vec3(1.0), uStarA, (aRand.x - 0.33) * 1.6) : mix(uStarA, uStarC, (aRand.x - 0.75) * 2.0);
@@ -297,7 +297,7 @@ varying vec3 vCol;
 varying float vRot;
 void main() {
   vec3 p = position;
-  float a = uRotA * uSpin;
+  float a = uRotA * uSpin * aRand.w; // the far ones (w = 0) stay put
   float c = cos(a), s = sin(a);
   p.xz = vec2(c * p.x - s * p.z, s * p.x + c * p.z);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -418,7 +418,7 @@ void main() {
     vec2 c = floor(sq);
     float h = hash21(c + fk * 13.7);
     vec2 f = fract(sq) - 0.5 - (vec2(hash21(c + 5.1), hash21(c + 9.7)) - 0.5) * 0.5;
-    float tw = 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 40.0) * (0.4 + uHigh);
+    float tw = max(0.0, 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 40.0) * (0.4 + uHigh));
     inner += mix(uInB, vec3(1.0), 0.6) * step(0.93, h) * exp(-dot(f, f) * 45.0) * tw * (1.3 / (1.0 + fk));
   }
   // light welling up inside: churning, breathing with the pads, stronger toward the base
@@ -758,7 +758,8 @@ export class Galaxy implements Scene {
     const calm = 1 - Math.min(1, a.intensity);
 
     // The galaxy turns: the arm pattern rigidly (no winding up), dust flows along the arms
-    this.rotA = (this.rotA + dTr * 0.0105) % TAU;
+    // wraps at five turns: the motes turn at 0.6x, so that is three whole turns of theirs (no jump)
+    this.rotA = (this.rotA + dTr * 0.0105) % (5 * TAU);
     const u = this.u;
     u.uRotA.value = this.rotA;
     u.uFlow.value = (this.tau * 0.0016) % 1;
