@@ -226,7 +226,7 @@ vec3 floorEmit(vec3 p, float px) {
   // a brighter seam every 4 cells, with lights running along it
   vec2 g4 = g * 0.25;
   vec2 l4 = abs(fract(g4 - 0.5) - 0.5) / max(vec2(px * 0.125), vec2(1e-4));
-  float run = pow(0.5 + 0.5 * sin(g.y * PI * 0.5 + uTime * 3.0), 6.0);
+  float run = pow(max(0.0, 0.5 + 0.5 * sin(g.y * PI * 0.5 + uTime * 3.0)), 6.0);
   c += uR1 * (1.0 - min(l4.x, 1.0)) * lineFade * (0.03 + 0.4 * run) * runway * gridFade;
   // kick rings: the last two kicks spread out from under the logo
   float r = length(vec2(p.x * 0.55, p.z));
@@ -288,10 +288,11 @@ vec3 traceWorld(vec3 p, vec3 rd, float rough) {
   } else {
     c = skyEnv(p, rd, rough);
   }
-  // the gates
+  // the gates (a ray parallel to their planes never meets one: no 0 / 0)
+  float rz = abs(rd.z) < 1e-6 ? 1e-6 : rd.z;
   for (int k = 0; k < NG; k++) {
     float z = gateZ(float(k));
-    float t = (z - p.z) / rd.z;
+    float t = (z - p.z) / rz;
     if (t <= 0.0 || t > tF) continue;
     vec3 h = p + rd * t;
     c += gateEmit(vec2(h.x, h.y - FLOOR_Y), z, 0.08 + t * 0.002 + rough * 0.3) * gateFade(z);
@@ -456,8 +457,9 @@ void main() {
   for (int i = 0; i < 3; i++) {
     vec3 L = uLightP[i] - P;
     float dl = length(L);
-    L /= dl;
-    vec3 H = normalize(L + V);
+    L /= max(dl, 1e-4);
+    vec3 H = L + V;
+    H /= max(length(H), 1e-5);
     float nh = max(dot(N, H), 0.0);
     float att = 30.0 / (1.0 + dl * dl);
     col += uLightC[i] * (pow(nh, 400.0) * 6.0 + pow(nh, 40.0) * 0.4) * att * tint;
@@ -466,10 +468,11 @@ void main() {
   for (int i = 0; i < NS; i++) {
     vec3 L = uSpotA[i].xyz - P;
     float dl = length(L);
-    L /= dl;
+    L /= max(dl, 1e-4);
     float cs = dot(-L, uSpotB[i].xyz);
     float inCone = smoothstep(uSpotA[i].w - 0.01, uSpotA[i].w + 0.03, cs);
-    vec3 H = normalize(L + V);
+    vec3 H = L + V;
+    H /= max(length(H), 1e-5);
     float nh = max(dot(N, H), 0.0);
     vec3 sc = i == 0 ? uR0 : i == 1 ? uR2 : i == 2 ? uR1 : mix(uR0, uR2, 0.5);
     col += sc * inCone * uSpotB[i].w * (pow(nh, 120.0) * 3.0 + max(dot(N, L), 0.0) * 0.05) * tint;
@@ -647,7 +650,7 @@ void main() {
   float tw = 0.55 + 0.45 * sin(uTime * (2.0 + aRand.x * 4.0) + aRand.y * 30.0);
   vC = lc * lit * tw * (0.6 + 1.4 * uHigh * aRand.z);
   vec4 mv = viewMatrix * vec4(p, 1.0);
-  gl_PointSize = clamp((1.0 + aRand.z * 2.2) * uRes.y / 1080.0 * 18.0 / -mv.z, 1.0, 8.0);
+  gl_PointSize = clamp((1.0 + aRand.z * 2.2) * uRes.y / 1080.0 * 18.0 / max(-mv.z, 0.1), 1.0, 8.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
