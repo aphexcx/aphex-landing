@@ -22,6 +22,7 @@ uniform float uRound, uPhrase, uRoute, uClear, uWave, uGain;
 
 #define FAR 30.
 #define VOX 15.0
+#define WRAP 960.0   // the lattice repeats every 960 cells: a multiple of 3 (the families) and of 0.8 (the sparks)
 
 
 // ---- the beat in place of the spectrum ----------------------------------------------------------
@@ -59,10 +60,12 @@ float beatEq(vec3 fp, float n) {
 // ---- the lattice (Shane's map, the box size from the beat) --------------------------------------
 float mapLattice(vec3 p) {
   vec3 fp = floor(p);
-  float n = sin(dot(mod(fp, 1024.0), vec3(7, 157, 113)));
+  float n = sin(dot(mod(fp, WRAP), vec3(7, 157, 113)));
   vec3 rnd = fract(vec3(2097152, 262144, 32768) * n) * .16 - .08;
   p = fract(p + rnd) - .5;
-  float boxsize = min(0.1 + beatEq(fp, n) * 0.6, 0.56);
+  // capped so every box stays inside its own cell (face <= 0.42 at the lowest roundness, plus the 0.08 offset):
+  // a bigger box is cut by the cell walls and the march can oscillate on the cut
+  float boxsize = min(0.1 + beatEq(fp, n) * 0.6, 0.48);
   p = abs(p);
   return max(p.x, max(p.y, p.z)) - boxsize + dot(p, p) * uRound;
 }
@@ -187,7 +190,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
     return c * (0.25 + 0.42 * front - 0.12 * edge * front + 0.22 * uKick + 0.45 * wv);
   }
   vec3 fp = floor(p);
-  float n = sin(dot(mod(fp, 1024.0), vec3(7, 157, 113)));
+  float n = sin(dot(mod(fp, WRAP), vec3(7, 157, 113)));
   vec3 rnd = fract(vec3(2097152, 262144, 32768) * n) * .16 - .08;
   vec3 a = abs(fract(p + rnd) - .5);
   float m1 = max(a.x, max(a.y, a.z));
@@ -211,9 +214,10 @@ vec3 sparks(vec3 ro, vec3 rd, float tMax) {
   vec3 ird = 1.0 / max(abs(rd), vec3(1e-5));
   vec3 tM = (c + max(sg, 0.0) - p) * sg * ird;
   for (int i = 0; i < 14; i++) {
-    float h = hash21(c.xy + c.z * 17.31 + 3.7);
+    vec3 hc = mod(c, 1200.0);   // WRAP / S: the same sparks after the camera's wrap
+    float h = hash21(hc.xy + hc.z * 17.31 + 3.7);
     if (h > 0.62) {
-      vec3 o = vec3(hash21(c.yz + 1.3), hash21(c.zx + 5.1), hash21(c.xy + 9.7));
+      vec3 o = vec3(hash21(hc.yz + 1.3), hash21(hc.zx + 5.1), hash21(hc.xy + 9.7));
       vec3 sp = (c + 0.15 + 0.7 * o) * S;
       sp.y += sin(uTime * (0.4 + o.x) + o.z * TAU) * 0.15 * S;
       vec3 w = sp - ro;
@@ -223,7 +227,7 @@ vec3 sparks(vec3 ro, vec3 rd, float tMax) {
         float r = max(0.012, 1.6 * tt / (uRes.y * uFocal));
         float tw = 0.5 + 0.5 * sin(uTime * (3.0 + 5.0 * o.y) + h * 40.0);
         float e = (0.6 + 1.2 * uHigh * tw + 1.5 * uKick * step(0.8, h)) * (0.012 * 0.012) / (r * r);
-        col += mix(uColA, uColB, o.x) * e * exp(-d * d / (r * r)) * smoothstep(9.0, 3.0, tt);
+        col += mix(uColA, uColB, o.x) * e * exp(-d * d / (r * r)) * (1.0 - smoothstep(3.0, 9.0, tt));
       }
     }
     vec3 m = step(tM, tM.yzx) * step(tM, tM.zxy);
@@ -243,24 +247,28 @@ void main() {
   // FIRST PASS
   float t = trace(ro, rd);
   float fog = smoothstep(0., .95, t / FAR);
-  vec3 sp = ro + rd * t;
-  vec3 sn = getNormal(sp);
-  bool hitLogo = isLogo(sp);
-  vec3 sceneColor = doColor(sp, rd, sn, lp, hitLogo);
-  float sh = softShadow(sp, lp, 16.);
+  bool hitLogo = false;
+  vec3 sceneColor = vec3(0.0);
+  if (fog < 1.0) {   // where the haze below hides the hit completely, nothing under it needs shading
+    vec3 sp = ro + rd * t;
+    vec3 sn = getNormal(sp);
+    hitLogo = isLogo(sp);
+    sceneColor = doColor(sp, rd, sn, lp, hitLogo);
+    float sh = softShadow(sp, lp, 16.);
 
-  // SECOND PASS - REFLECTED RAY
-  vec3 rr = reflect(rd, sn);
-  float t2 = traceRef(sp + rr * .01, rr);
-  vec3 rp = sp + rr * .01 + rr * t2;
-  vec3 rn = getNormal(rp);
-  bool rLogo = isLogo(rp);
-  float rfog = smoothstep(0., .95, t2 / FAR);
-  vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
-  sceneColor += refl * (hitLogo ? 0.25 : .35);
+    // SECOND PASS - REFLECTED RAY
+    vec3 rr = reflect(rd, sn);
+    float t2 = traceRef(sp + rr * .01, rr);
+    vec3 rp = sp + rr * .01 + rr * t2;
+    vec3 rn = getNormal(rp);
+    bool rLogo = isLogo(rp);
+    float rfog = smoothstep(0., .95, t2 / FAR);
+    vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
+    sceneColor += refl * (hitLogo ? 0.25 : .35);
 
-  sceneColor *= sh;
-  sceneColor += emission(sp, rd, t, hitLogo);
+    sceneColor *= sh;
+    sceneColor += emission(sp, rd, t, hitLogo);
+  }
 
   // haze in place of black, lit down the tunnel behind the logo
   vec3 toBack = normalize(uBackPos - ro);
@@ -279,14 +287,16 @@ void main() {
       if (!hitLogo) sceneColor *= 1.0 - 0.75 * vis * exp(-max(sd, 0.0) * 11.0);
       sceneColor += uColA * (exp(-max(sd, 0.0) * 45.0) * 0.12 + logo(lq.xy).y * 0.18) * vis * (0.85 + 0.3 * uKick);
       // light streaming out of the letters, longer on the kick
-      float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
-      float acc = 0.0, w = 1.0;
-      for (int i = 1; i <= 12; i++) {
-        acc += logo(lq.xy * (1.0 - float(i) * len)).y * w;
-        w *= 0.86;
+      if (vis > 0.0 && sd > 0.0) {   // (zero where the hit is in front of the logo, or on a letter)
+        float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
+        float acc = 0.0, w = 1.0;
+        for (int i = 1; i <= 12; i++) {
+          acc += logo(lq.xy * (1.0 - float(i) * len)).y * w;
+          w *= 0.86;
+        }
+        float rays = acc * smoothstep(0.0, 0.03, sd) * vis;
+        sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.6 + 0.35 * uKick + 0.25 * uBeat);
       }
-      float rays = acc * smoothstep(0.0, 0.03, sd) * vis;
-      sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.6 + 0.35 * uKick + 0.25 * uBeat);
     }
   }
   sceneColor += sparks(ro, rd, t);
@@ -422,9 +432,9 @@ export class DancingCubes extends ShaderScene {
     rotView(this.F, this.rollAcc, yaw, pitch);
     rotView(this.U, this.rollAcc, yaw, pitch);
     this.R.crossVectors(this.U, this.F).normalize();
-    // forward along z like the original, wrapped (the lattice repeats every 1024 cells)
+    // forward along z like the original, wrapped where the lattice repeats (WRAP in the shader)
     const z = s * SPEED;
-    this.camPos.set(Math.sin(t * 0.17) * 0.2, Math.cos(t * 0.13) * 0.2, z - Math.floor(z / 1024) * 1024);
+    this.camPos.set(Math.sin(t * 0.17) * 0.2, Math.cos(t * 0.13) * 0.2, z - Math.floor(z / 960) * 960);
     // the logo, ahead of the view, upright on screen, swaying
     const D = L.dist * (1 - 0.03 * kick + 0.12 * drop);
     this.logoPos.copy(this.camPos).addScaledVector(this.F, D);
