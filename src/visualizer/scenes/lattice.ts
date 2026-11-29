@@ -9,7 +9,7 @@
 // bore, avenue, canyon, drift) and the camera and colours glide to the new
 // look.
 //
-// Cost: one raymarch of up to 96 steps (one SDF texture read each), a 4-tap
+// Cost: one raymarch of up to 120 steps (one SDF texture read each), a 4-tap
 // normal and one ambient-occlusion tap, and a handful of analytic plane hits
 // for the big logo, its echoes, the light sheet, reflections and dust. The
 // bore has an analytic distance bound, so rays down the tunnel take long
@@ -134,15 +134,16 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out fl
   vec2 rq = pw.xy - rc;
   float lr = length(rq);
   float vb = sdBore(vec3(rc, pw.z));
-  float rk = smoothstep(0.4, 1.6, vb);
+  float rk = smoothstep(0.5, 1.6, vb);          // the rail is there exactly where rk > 0
   float rr = clamp(gCone * length(pw - uCamPos), RAIL_R, 0.12);
   // every other rail is at least as far as the nearest adjacent centre on either axis
   float dNext = min(length(vec2(RAIL.x - abs(rq.x), rq.y)), length(vec2(rq.x, RAIL.y - abs(rq.y)))) - rr;
-  // this rail: its radius tapers through the chamber (slope < 0.1, hence / 1.01); where it is
-  // absent it starts no nearer along z than its bore distance allows (sdBore moves <= 0.64 per unit z)
-  float dz = max(0.0, (0.4 - vb) / 0.64);
-  float dThis = rk > 0.0 ? (lr - rr * rk) / 1.01 : sqrt(lr * lr + dz * dz) - rr;
-  float railSurf = rk > 0.02 ? lr - rr * rk : 1e3;
+  // this rail: a tube whose radius rr * rk tapers through the chamber (slope < 0.11, hence / 1.01).
+  // Where it is absent: no nearer than its axis, and no nearer along z than where it starts
+  // (sdBore moves <= 0.64 per unit z). The hit test uses the same surface, so nothing stalls.
+  float dz = max(0.0, (0.5 - vb) / 0.64);
+  float dThis = rk > 0.0 ? (lr - rr * rk) / 1.01 : max(lr / 1.01, sqrt(lr * lr + dz * dz) - rr);
+  float railSurf = rk > 0.0 ? lr - rr * rk : 1e3;
   ds = min(dOwn, railSurf);
   mat = railSurf < dOwn ? 1.0 : 0.0;
   d = min(d, min(dThis, dNext));
@@ -213,15 +214,15 @@ void main() {
   float sc = 1.0, mat = 0.0, ds = 1e3, wb = 0.0;
   bool hit = false;
   float tMax = 75.0;
-  for (int i = 0; i < 96; i++) {
+  for (int i = 0; i < 120; i++) {
     vec3 pos = ro + rd * t;
     float d = map(pos, id, ql, sc, mat, ds, wb);
     float nearG = exp(-max(ds, 0.0) * 6.0);
     glow += nearG;
     sglow += nearG * exp(-abs(pos.z - sheetZ) * 0.8);
     if (ds < 0.0008 + 0.6 * fp * t) { hit = true; break; }
-    // this deep in a wall everything is dark and fogged: stop here (the fog below covers it)
-    if (wb > 9.0) break;
+    // past this depth in a wall every surface has faded out (depthFade below): stop here
+    if (wb > 8.0) break;
     t += d * 0.92;
     if (t > tMax) break;
   }
@@ -241,7 +242,9 @@ void main() {
     vec3 pos = ro + rd * t;
     float behind = sheetZ - pos.z;           // > 0: the sheet has passed this point
     float sheetLit = (behind > 0.0 ? exp(-behind * 0.5) : exp(behind * 3.0)) * sheetI;
-    float wallK = exp(-max(sdBore(pos), 0.0) * 0.45);   // the bore's own surface is lit, the depths fall dark
+    float wdep = sdBore(pos);
+    float wallK = exp(-max(wdep, 0.0) * 0.45);           // the bore's own surface is lit, the depths fall dark
+    float depthFade = 1.0 - smoothstep(5.5, 8.0, wdep);  // and by the march's cut-off at 8 nothing is left
     if (mat > 0.5) {
       // a rail: dark metal carrying pulses of light toward us, two to a bar
       vec2 rc = railCentre(pos.xy);
@@ -275,9 +278,9 @@ void main() {
       float fres = 0.18 + 0.82 * pow(1.0 - ndv, 5.0);
       vec3 r = reflect(rd, n);
       vec3 refl = studio(r) * (0.2 + 0.8 * wallK) * (0.75 + 0.35 * uBeat);
-      if (r.z < -0.05 && pos.z > heroPos.z) {   // only toward the big logo, never behind it
-        float th = (pos.z - heroPos.z) / -r.z;
-        vec3 H = heroAt(pos.xy + r.xy * th, uHero.y);
+      float thr = abs(r.z) > 0.05 ? (heroPos.z - pos.z) / r.z : -1.0;
+      if (thr > 0.0) {                          // the reflected ray reaches the big logo's plane, from either side
+        vec3 H = heroAt(pos.xy + r.xy * thr, uHero.y);
         refl += uHeroCol * (H.x * 1.4 + H.y * 0.4) + uHeroCol * pow(max(dot(r, normalize(heroPos - pos)), 0.0), 20.0) * 0.5;
       }
       if (r.z > 0.05 && behind > 0.0) {
@@ -293,6 +296,7 @@ void main() {
       col += uHeroCol * blink * face * 0.8 * scan;
       col *= 0.6 + 0.4 * smoothstep(0.0, 0.3, mapS(pos + n * 0.3));
     }
+    col *= depthFade;
   }
 
   // ---- fog over what we hit ----
