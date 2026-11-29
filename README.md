@@ -27,6 +27,10 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 | `?hud` | Keeps the stats overlay shown, for a preview |
 | `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself to the display's own frame rate |
 
+## Credits
+
+- The live visualizer's Liquid Metal scene (`src/visualizer/scenes/liquid-metal.ts`) is ported from ['Liquid metal pour' by JJCreate](https://www.shadertoy.com/view/sXy3Wd) on Shadertoy.
+
 ## Build
 
 ```sh
