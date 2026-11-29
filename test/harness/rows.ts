@@ -26,7 +26,7 @@ export interface Expect {
 
 export interface Row {
   name: string;
-  /** The gate's finding this row proves (red on main), if any. */
+  /** The gate's finding whose class this row proves red on main, if any. */
   finding?: 'B1' | 'B2' | 'B3';
   /** A case the three bands cannot settle: shown in the table, not failed. */
   limit?: string;
@@ -107,7 +107,7 @@ function compressed(dB: number, bpm = 140, o: GrooveOpts = {}, finding?: Row['fi
   const extra = (o.loudHat ? ' + louder offbeat hat' : '') + (o.bass ? ' + offbeat bass' : '');
   return {
     name: 'compressed bass: kick lifts it ' + dB + ' dB' + extra + ' @' + bpm,
-    finding: finding || (dB <= 4 ? 'B1' : undefined),
+    finding: finding || 'B1',
     track: tr,
     expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
   };
@@ -203,7 +203,7 @@ function talking(): Row {
   const tr = new Track(secs, 91);
   tr.crowd(0, secs, 0.02);
   tr.talk(1, secs, 0.08);
-  return { name: 'talking and crowd noise, no music', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
+  return { name: 'talking and crowd noise, no music', finding: 'B1', track: tr, expect: { rest: [[0, secs]], drops: [], noFlash: true } };
 }
 
 function silence(): Row {
@@ -220,9 +220,9 @@ export function rows(): Row[] {
   // broadband onsets, as in the gate's run.
   for (const bpm of [120, 128, 138, 150]) {
     out.push(steady(bpm, '', { sub: 0.3 }));
-    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }, 'B2'));
+    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }));
     out.push(steady(bpm, '+ offbeat bass', { sub: 0.3, bass: true }));
-    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }, 'B2'));
+    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }));
   }
   for (const dB of [-6, -9, -12, 6, 9, 12]) out.push(level(dB));
   for (const dB of [6, 4, 3, 2]) out.push(compressed(dB));
