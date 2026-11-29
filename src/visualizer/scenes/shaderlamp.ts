@@ -238,7 +238,7 @@ void main() {
   vec3 lampC = lift(mix(uColA, uColB, 0.3), 0.5);
   // a pale palette (mono) gets a darker tunnel, so the white logo still stands out
   float sat = 1.0 - min(uColB.r, min(uColB.g, uColB.b)) / max(max(uColB.r, max(uColB.g, uColB.b)), 1e-3);
-  float gain = mix(0.62, 1.0, smoothstep(0.45, 0.8, sat));
+  float gain = mix(0.5, 1.0, smoothstep(0.45, 0.8, sat));
   float lampPow = 0.55 + 0.35 * inten + 0.9 * kick + 0.5 * uDrop;
   float downbeat = 1.0 - step(0.25, uBar);           // the first beat of the bar
 
@@ -271,7 +271,7 @@ void main() {
 
     // the logo lights the tunnel
     float lw = lampAt(p, n);
-    col += lampC * lw * lampPow * (0.5 + 0.5 * diff) * 0.8 * gain;
+    col += lampC * lw * lampPow * (0.5 + 0.5 * diff) * 0.8 * gain * gain;
 
     // a ring of light leaves the logo along the tube on every beat
     float ang = atan(p.x, p.z + .2 + 1e-6);    // walls never reach the torus axis
@@ -307,8 +307,8 @@ void main() {
     rays /= ws;
     float a = atan(xy.y * 2.0, abs(xy.x) < 1e-6 ? 1e-6 : xy.x);
     float streak = (0.35 + 0.65 * pow(abs(sin(a * 17.0 + uCamAng * 2.0) * sin(a * 7.0 - uCamAng)), 3.0)) * mix(1.0, 0.5, dot(lampC, vec3(0.2126, 0.7152, 0.0722)));
-    col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x);
-    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x);   // the shafts flare on the kick
+    col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x) * gain;
+    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x) * gain;   // the shafts flare on the kick
   }
   vec2 lh = traceLogo(lo, ldl);
   if (lh.x >= 0.0) {
