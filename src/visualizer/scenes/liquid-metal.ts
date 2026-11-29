@@ -66,6 +66,7 @@ uniform vec4 lmCam;      // pitch from straight down, yaw, distance, look-at y
 uniform vec4 lmSplash;   // the last two kick splashes: xy where (pool units) ...
 uniform vec4 lmSplashB;  // ... and zw of lmSplash = seconds since each, strength; lmSplashB = the one before
 uniform float lmCalm;    // 0 while the kick is in, 1 in a breakdown (eased): the studio dims, the letters stay lit
+uniform float lmPhase;   // 0..1 inside the MUSIC's beat (audio.beatPhase), never the scene's own beat count
 
 #define SIM_H 600.       // the ripple grid's height in texels, whatever the screen's size
 #define SIM_EXT 1.       // it covers pool y -1 .. 1 (x by the screen's aspect)
@@ -183,9 +184,10 @@ vec3 env(vec3 r, float t){
     return c*(1. + lmLift);
 }
 
-// how far the metal has streamed toward the viewer: the travel clock (it never jumps) plus a shove on each beat
+// how far the metal has streamed toward the viewer: the travel clock (it never jumps) plus a shove on each beat,
+// timed by the music's beat phase so it lands on the kick however the scene came in
 float flow(){
-    float fb = fract(aphexBeats);
+    float fb = lmPhase;
     return iTime*2. + (1. - pow(1. - fb, 3.) - fb)*clamp(aphexInt, 0., 1.);
 }
 
@@ -500,6 +502,7 @@ export function liquidMetal(): ShadertoyScene {
     lmSplash: { value: new THREE.Vector4(0, 0, 9, 0) },
     lmSplashB: { value: new THREE.Vector4(0, 0, 9, 0) },
     lmCalm: { value: 0 },
+    lmPhase: { value: 0 },
   };
   let spinTarget = 0;
   let lastT = Infinity;
@@ -570,6 +573,7 @@ export function liquidMetal(): ShadertoyScene {
       const bp = a.barPhase;
       u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, bp * 1.6), 3));
       u.lmLift.value = 0.25 * a.beat * a.intensity;
+      u.lmPhase.value = a.beatPhase;
       // colour routing: some phrases mix in the original's rainbow film
       const wantRainbow = f.variant % 3 === 2 ? 0.45 : 0;
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
