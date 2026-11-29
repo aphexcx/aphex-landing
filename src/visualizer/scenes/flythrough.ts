@@ -433,7 +433,8 @@ void main() {
   // A neon inlay just inside each letter's edge
   float inl = line(sd + 0.45, 0.05);
   col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 1.0 * uCharge + 2.0 * uFlashG);
-  col += uColA * exp(sd * 3.0) * cap * 0.06 * (0.5 + uCharge);
+  // (min: at an edge-on sliver the interpolated position lands far outside the logo and exp() would overflow)
+  col += uColA * exp(min(sd, 0.0) * 3.0) * cap * 0.06 * (0.5 + uCharge);
   // LED cells; a sweep runs across the logo every bar
   vec2 cg = vL.xy * 30.0;
   float h = hash21(floor(cg) + uSeedG * 13.0);
