@@ -4,7 +4,9 @@
 // microphone (lows rolled off below 100 Hz) and clipped at full scale.
 // Everything is seeded, so a row sounds the same on every run.
 
-export const SR = 48000;
+/** The sample rate tracks are built and rendered at (a row at another rate sets it around both). */
+export let SR = 48000;
+export function setRate(r: number): void { SR = r; }
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -144,6 +146,30 @@ export class Track {
       const r = this.rand();
       this.add(voice(k, 0.004, function (s) { return 0.1 * (r() * 2 - 1) * (1 - s / 0.004); }));
     }
+    return this;
+  }
+
+  /** A held sine whose level swings by `depth` at `rate` Hz (a tremolo). */
+  tremolo(t0: number, t1: number, amp: number, hz: number, rate: number, depth: number): this {
+    const dur = t1 - t0;
+    this.add(voice(t0, dur, function (s) {
+      const fade = Math.min(1, s / 0.05, Math.max(0, dur - s) / 0.05);
+      return amp * fade * (1 - depth * (0.5 + 0.5 * Math.cos(2 * Math.PI * rate * s))) * Math.sin(2 * Math.PI * hz * s);
+    }));
+    return this;
+  }
+
+  /** A held sub and pad ducked on every beat and let back over 150 ms (a sidechain left on). */
+  pumped(t0: number, t1: number, bpm: number, amp: number, hz: number): this {
+    const dur = t1 - t0, bs = 60 / bpm;
+    const fs = [220, 277.2, 329.6];
+    this.add(voice(t0, dur, function (s) {
+      const fade = Math.min(1, s / 0.05, Math.max(0, dur - s) / 0.05);
+      const duck = 1 - 0.8 * Math.exp(-(s % bs) / 0.15);
+      let pad = 0;
+      for (const f of fs) { const p = (f * s) % 1; pad += 4 * Math.abs(p - 0.5) - 1; }
+      return fade * duck * (amp * Math.sin(2 * Math.PI * hz * s) + 0.05 * pad);
+    }));
     return this;
   }
 

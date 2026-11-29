@@ -9,6 +9,10 @@ import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import { CALL_OFF, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { SR, setRate } from './harness/synth';
+
+/** What a wrong return may cost: two called off inside this long is a storm. */
+const STORM_SEC = 20;
 
 /** Kick effects (onKick) heard this long after a real kick count as on it. */
 const KICK_LATE = 0.12;
@@ -80,19 +84,30 @@ function judge(row: Row, r: Run): Result {
   }
   const ds = drops(r);
   const standing = ds.filter(function (d) { return d.off < 0; });
+  const late = e.dropLate || DROP_LATE;
   if (e.drops) {
     for (const want of e.drops) {
-      if (!standing.some(function (d) { return d.t >= want && d.t <= want + DROP_LATE; })) {
+      if (!standing.some(function (d) { return d.t >= want && d.t <= want + late; })) {
         fails.push('no drop at the return ' + want.toFixed(2));
       }
     }
     for (const d of standing) {
-      if (!e.drops.some(function (want) { return d.t >= want && d.t <= want + DROP_LATE; })) {
+      if (!e.drops.some(function (want) { return d.t >= want && d.t <= want + late; })) {
         fails.push('false drop ' + d.t.toFixed(2));
       }
     }
   }
   if (e.noFlash && ds.length) fails.push(ds.length + ' drop flash(es)');
+  if (e.noKicksFrom !== undefined) {
+    const k = r.kicks.filter(function (t) { return t >= e.noKicksFrom!; }).length;
+    if (k) fails.push(k + ' kick effects where there is no kick');
+  }
+  if (e.maxFlashes !== undefined && ds.length > e.maxFlashes) fails.push(ds.length + ' drop flashes (at most ' + e.maxFlashes + ')');
+  // Over every row: a wrong return costs one flash, never a storm
+  const off = ds.filter(function (d) { return d.off >= 0; });
+  for (let i = 1; i < off.length; i++) {
+    if (off[i].t - off[i - 1].t < STORM_SEC) { fails.push('two returns called off within ' + STORM_SEC + ' s (' + off[i - 1].t.toFixed(2) + ', ' + off[i].t.toFixed(2) + ')'); break; }
+  }
   for (const d of ds) {
     // A drop is a hard cut to a peak scene; a lone hit goes back to the break scene it interrupted
     const cut = r.scenes.filter(function (c) { return Math.abs(c.t - d.t) < 0.02 && c.how === 'cut' && c.kind === 'peak'; })[0];
@@ -123,7 +138,11 @@ const results: Result[] = [];
 
 for (const row of rows()) {
   test(row.name, row.limit ? { todo: row.limit } : {}, function () {
-    const res = judge(row, run(row.track));
+    const was = SR;
+    setRate(row.sampleRate || 48000);
+    let r: Run;
+    try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
+    const res = judge(row, r);
     results.push(res);
     assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
   });

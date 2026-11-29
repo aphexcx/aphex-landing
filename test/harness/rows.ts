@@ -1,7 +1,7 @@
 // The rows of the detector's table: named signals, each with what the
 // show must decide on it. Times are in seconds; a beat grid starts at 0.5 s.
 
-import { Track } from './synth';
+import { SR, setRate, Track } from './synth';
 
 export interface Expect {
   /** The tempo read at the end of the row, within 1 BPM. */
@@ -16,6 +16,12 @@ export interface Expect {
   drops?: number[];
   /** No drop flash at all, not even one called off. */
   noFlash?: boolean;
+  /** At most this many drop flashes over the whole row. */
+  maxFlashes?: number;
+  /** No kick effects (onKick) from this time on. */
+  noKicksFrom?: number;
+  /** A drop may come this late after the return (default DROP_LATE): a return soon after a called-off hit waits for its proof. */
+  dropLate?: number;
   /**
    * A lone hit at these times may flash (the cut stays on the first kick
    * back) but must be called off within CALL_OFF s: the show goes back to
@@ -26,6 +32,8 @@ export interface Expect {
 
 export interface Row {
   name: string;
+  /** Built and run at this sample rate (default 48 kHz). */
+  sampleRate?: number;
   /** The gate's finding whose class this row proves red on main, if any. */
   finding?: 'B1' | 'B2' | 'B3';
   /** What three bands cannot settle here: the row is shown, not failed. */
@@ -37,6 +45,8 @@ export interface Row {
 export const PHASE_MS = 30;
 export const DROP_LATE = 0.25;
 export const CALL_OFF = 2;
+/** A drop that waits for its proof (kicks at a tempo) comes this late at most. */
+export const PROVED_LATE = 1.3;
 /** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
 export const REST_FROM = 14;
 
@@ -46,6 +56,7 @@ function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
 
 interface GrooveOpts {
   kick?: number;        // kick amplitude (0 = no kick)
+  kickEvery?: number;   // a kick on every Nth beat (1: four on the floor, 2: half-time, 4: once a bar)
   hats?: boolean;       // closed 16th hats
   loudHat?: boolean;    // an open hat on every offbeat, louder than the kick at the mic
   bass?: boolean;       // a plucked bass note on every offbeat
@@ -59,7 +70,7 @@ function groove(tr: Track, bpm: number, b0: number, b1: number, o: GrooveOpts = 
   const bs = 60 / bpm;
   for (let b = b0; b < b1; b++) {
     const t = beat(bpm, b);
-    if (kick > 0) tr.kick(t, kick);
+    if (kick > 0 && b % (o.kickEvery || 1) === 0) tr.kick(t, kick);
     if (o.hats !== false) for (let s = 1; s < 4; s++) if (s !== 2 || !o.loudHat) tr.hat(t + s * bs / 4, 0.05);
     if (o.loudHat) tr.hat(t + bs / 2, 0.8, 0.15, 1000);
     if (o.bass) tr.bassNote(t + bs / 2, bs * 0.35, 0.3);
@@ -160,6 +171,7 @@ function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
       rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + CALL_OFF + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
       drops: [back],
       lone: o.impact ? [hit] : undefined,
+      dropLate: o.impact && back - hit < 22 ? PROVED_LATE : undefined,
     },
   };
 }
@@ -257,7 +269,7 @@ function twoHits(): Row {
     name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
     finding: 'B3',
     track: tr,
-    expect: { bpm: bpm, peak: [[6, 21], [back + 0.5, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7] },
+    expect: { bpm: bpm, peak: [[6, 21], [back + 0.5, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
   };
 }
 
@@ -280,6 +292,109 @@ function beatingSubs(): Row {
     track: tr,
     expect: { bpm: bpm, peak: [[6, stop + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
   };
+}
+
+/** Sparse kicks coming back after an 8-bar breakdown on held sub (the gate's G1). */
+function sparseReturn(bpm: number, every: number, hats: boolean): Row {
+  const b1 = 32, b2 = b1 + 32, b3 = b2 + 64;
+  const secs = beat(bpm, b3) + 1;
+  const tr = new Track(secs, 15);
+  groove(tr, bpm, 0, b1, { bass: true });
+  tr.sub(beat(bpm, b1), beat(bpm, b2), 0.3, 45);
+  tr.pad(beat(bpm, b1), beat(bpm, b2), 0.05);
+  groove(tr, bpm, b2, b3, { sub: 0.3, kickEvery: every, hats: hats });
+  const back = beat(bpm, b2), lastKick = beat(bpm, b1 - 1);
+  const half = every === 2;
+  return {
+    name: (half ? 'half-time kick' : 'a kick once a bar') + ' back after a breakdown' + (hats ? ' with hats' : ', no hats') + ' @' + bpm,
+    finding: 'B3',
+    track: tr,
+    expect: half
+      ? { peak: [[6, lastKick + 1.5], [back + PROVED_LATE + 0.5, secs]], rest: [[lastKick + 6, back - 0.05]], drops: [back], dropLate: PROVED_LATE }
+      : { maxFlashes: 1 },
+  };
+}
+
+/** Sparse but regular kicks (the gate's G1): half-time or once a bar, with or without hats. */
+function sparse(bpm: number, every: number, hats: boolean): Row {
+  const secs = 40;
+  const tr = new Track(secs, 13);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { sub: 0.3, kickEvery: every, hats: hats });
+  const half = every === 2;
+  return {
+    name: (half ? 'half-time kick (every 2nd beat)' : 'a kick once a bar') + (hats ? ' with hats' : ', no hats') + ' @' + bpm,
+    finding: 'B3',
+    track: tr,
+    // Half-time is a peak with no drop after the first kick; once a bar may rest, but flashes at most once
+    expect: half ? { peak: [[6, secs]], drops: [] } : { maxFlashes: 1 },
+  };
+}
+
+/** A breakdown on two tones beating against each other (the gate's G2), with or without a pad, then the return. */
+function beating(hz: number, pad: boolean, kind: 'beat' | 'tremolo' | 'pump'): Row {
+  const bpm = 128, secs = 55;
+  const tr = new Track(secs, 53);
+  const b1 = Math.round((15 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  if (kind === 'beat') { tr.sub(stop, 45, 0.3, 60); tr.sub(stop, 45, 0.3, 60 + hz); }
+  if (kind === 'tremolo') tr.tremolo(stop, 45, 0.4, 60, hz, 0.5);
+  if (kind === 'pump') tr.pumped(stop, 45, bpm, 0.35, 55);
+  if (pad) tr.pad(stop, 45, 0.05);
+  const b2 = Math.round((45 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  const what = kind === 'beat' ? 'two tones (60 and ' + (60 + hz) + ' Hz) beating at ' + hz + ' Hz'
+    : kind === 'tremolo' ? 'one tone (60 Hz) with a ' + hz + ' Hz tremolo' : 'a sub and pad pumped at the tempo, no kick';
+  return {
+    name: 'a breakdown on ' + what + (pad && kind !== 'pump' ? ' and a pad' : '') + ', then the return @' + bpm,
+    finding: 'B1',
+    track: tr,
+    expect: { peak: [[6, stop + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/** Lone hits in a breakdown, six of them, `gap` s apart (the gate's G3), then the return. */
+function loneHits(gap: number): Row {
+  const bpm = 128, secs = 60;
+  const tr = new Track(secs, 57);
+  const b1 = Math.round((15 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  tr.sub(stop, 50, 0.3, 45);
+  tr.pad(stop, 50, 0.05);
+  const hits: number[] = [];
+  for (let k = 0; k < 6; k++) { hits.push(30 + k * gap); tr.impact(30 + k * gap, 0.8); }
+  const b2 = Math.round((50 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'six lone hits ' + gap + ' s apart in a breakdown, then the return @' + bpm,
+    finding: 'B3',
+    track: tr,
+    expect: { peak: [[6, stop + 1.5], [back + PROVED_LATE + 0.2, secs]], rest: [[stop + 6, 29.95], [hits[5] + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: hits, dropLate: PROVED_LATE },
+  };
+}
+
+/** A row built at another sample rate (the gate's G4). */
+function atRate(rate: number, make: () => Row): Row {
+  const was = SR;
+  setRate(rate);
+  try {
+    const r = make();
+    r.sampleRate = rate;
+    r.name += ' at ' + (rate / 1000) + ' kHz';
+    r.finding = 'B1';
+    return r;
+  } finally { setRate(was); }
+}
+
+/** A held 45 Hz sine and nothing else: no kick, ever. */
+function heldSine(): Row {
+  const secs = 30;
+  const tr = new Track(secs, 59);
+  tr.sub(0.5, secs, 0.3, 45);
+  return { name: 'a held 45 Hz sine alone', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true, noKicksFrom: 1 } };
 }
 
 function quietMinute(): Row {
@@ -343,6 +458,22 @@ export function rows(): Row[] {
       out.push(breakdown(bpm, bars, { impact: true }));
       out.push(breakdown(bpm, bars, { build: true }));
     }
+  }
+  for (const bpm of [120, 128, 140]) out.push(sparse(bpm, 2, true));
+  for (const bpm of [128, 140]) out.push(sparse(bpm, 4, true));
+  for (const bpm of [120, 128, 140]) out.push(sparse(bpm, 2, false));
+  for (const bpm of [128, 140]) out.push(sparse(bpm, 4, false));
+  for (const bpm of [120, 128, 140]) { out.push(sparseReturn(bpm, 2, true)); out.push(sparseReturn(bpm, 2, false)); }
+  for (const bpm of [128, 140]) out.push(sparseReturn(bpm, 4, true));
+  for (const hz of [1.5, 2, 2.5, 3, 4]) { out.push(beating(hz, false, 'beat')); out.push(beating(hz, true, 'beat')); }
+  out.push(beating(2, false, 'tremolo'));
+  out.push(beating(0, true, 'pump'));
+  for (const gap of [1.4, 1.65, 1.9, 2.5]) out.push(loneHits(gap));
+  for (const rate of [44100, 48000, 96000, 192000]) {
+    out.push(atRate(rate, function () { return steady(128, '', { sub: 0.3 }); }));
+    out.push(atRate(rate, function () { return compressed(2); }));
+    out.push(atRate(rate, heldSine));
+    out.push(atRate(rate, function () { return breakdown(140, 8, {}); }));
   }
   out.push(compressedStep(12));
   out.push(compressedStep(-12));
