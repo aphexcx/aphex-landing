@@ -44,7 +44,13 @@ function fakeScene(name: string, kind: 'peak' | 'break'): Scene {
   };
 }
 
-export function run(src: Source, opts: { sampleRate?: number; fps?: number; keepHops?: boolean } = {}): Run {
+export interface RunOpts {
+  sampleRate?: number;
+  fps?: number;
+  keepHops?: boolean;
+}
+
+export function run(src: Source, opts: RunOpts = {}): Run {
   const sr = opts.sampleRate || 48000;
   const fps = opts.fps || 60;
   // The engine reads the page's clock (performance.now) where no time is
@@ -57,7 +63,7 @@ export function run(src: Source, opts: { sampleRate?: number; fps?: number; keep
   }
 }
 
-function drive(src: Source, sr: number, fps: number, opts: { keepHops?: boolean }, setNow: (t: number) => void): Run {
+function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: number) => void): Run {
   const ctx = new FakeContext(sr);
   const input = new FakeNode('source');
   const engine = new AudioEngine();

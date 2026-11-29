@@ -518,14 +518,14 @@ export class AudioEngine {
     // ---- Breakdown / drop ----
     const ratio = this.bassMid / this.bassRef;      // sustained bass vs the room's loud level
     const warm = time - this.startTime > 10;
-    // A breakdown is the kick being away, at any level: no kick has landed
-    // at the tempo for 3.5 beats (pads, held sub, risers, lone hits, the
-    // room's noise, or the bass gone). Kicks at the tempo are a peak.
+    // A breakdown is the kick being away, at any level: no kick for 3.5
+    // beats (pads, held sub, risers, or the bass gone; the room's noise, a
+    // held sub's beating and the notes between kicks are no kicks).
     const beatSec = 60 / this.bpm;
-    const kickless = time - this.lastPulse > Math.max(1.6, beatSec * 3.5);
+    const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
+    const kicking = this.kickTimes.length >= 3;
     let pulses = 0;
     for (let i = 0; i < this.kickPulse.length; i++) if (this.kickPulse[i]) pulses++;
-    const kicking = pulses >= 2;
     // Nothing arrives: no breakdown, and time without input never counts towards one
     if (!hearing) { this.inBreakdown = false; this.lowSince = -1; this.backAt = -1; }
     if (!signal || kickless) {
@@ -559,8 +559,8 @@ export class AudioEngine {
         f.onFalseReturn = true;
       }
     }
-    if (this.inBreakdown && signal && kicking && time - this.lastPulse < 0.25) {
-      // Kicks at the tempo without a clear first one: back to the peak, quietly
+    if (this.inBreakdown && signal && pulses >= 2 && time - this.lastPulse < 0.25) {
+      // Kicks at a tempo without a clear first one: back to the peak, quietly
       this.inBreakdown = false;
       this.lowSince = -1;
     } else if (this.inBreakdown && signal && time - this.lastClear < 0.25) {
