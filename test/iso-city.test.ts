@@ -139,3 +139,21 @@ for (const row of ROWS) {
     }
   });
 }
+
+// Everything that moves on the beat follows the music's beat clock: the same live beat with two different
+// scene beat counts (the scene came on at a different moment) moves nothing.
+test('Iso City update(): beat moves follow the music\'s clock, not the scene\'s own count', function () {
+  const a = new IsoCity(), b = new IsoCity();
+  a.enter(); b.enter();
+  for (let i = 0; i < 40; i++) {
+    const beatPos = 100 + i * 0.13;
+    const fa = audio({ beatPos: beatPos, beatPhase: beatPos % 1, barPhase: (beatPos / 4) % 1, beat: Math.exp(-(beatPos % 1) * 4), onKick: i % 8 === 0, kick: 1 });
+    const fb = audio({ beatPos: beatPos, beatPhase: beatPos % 1, barPhase: (beatPos / 4) % 1, beat: Math.exp(-(beatPos % 1) * 4), onKick: i % 8 === 0, kick: 1 });
+    a.update({ audio: fa, t: i / 60, beats: i * 0.13, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
+    b.update({ audio: fb, t: i / 60, beats: i * 0.13 + 0.4, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
+    for (const k of ['uWave', 'uLand', 'uCam', 'uRot', 'uLight']) {
+      assert.deepEqual((a.material.uniforms[k].value as { toArray(): number[] }).toArray(),
+        (b.material.uniforms[k].value as { toArray(): number[] }).toArray(), k + ' moved with the scene\'s own beat count');
+    }
+  }
+});

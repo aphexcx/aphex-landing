@@ -21,7 +21,7 @@ uniform vec3 uLight;    // his key light, view-space (-1, 1, -1), in world
 uniform vec3 uAnchor;   // the logo's centre, in world
 uniform vec4 uCam;      // zoom, logo scale, logo half thickness, night (0 day .. 1 night)
 uniform vec4 uWave;     // kick ring radius, ring strength, stripe phase, light pulse
-uniform vec4 uLand;     // plaza (0 none .. 1 the city cleared under the logo), sweep position, drop, beats mod 64
+uniform vec4 uLand;     // plaza (0 none .. 1 the city cleared under the logo), sweep position, drop, the music's beat position mod 64
 
 // 1 below lo, 0 above hi (smoothstep with edge0 > edge1 is undefined in GLSL ES, so never write it that way)
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
@@ -436,6 +436,7 @@ export class IsoCity extends ShaderScene {
     this.stripe = (this.stripe + dt * bps * 0.06 * (0.25 + int)) % 1;
     this.uWave.value.set(this.ringAge * 8.5, this.ringPow * Math.exp(-this.ringAge * 1.3) * (1 - 0.6 * this.land), this.stripe, a.beat * int + a.dropFlash);
     // a sheen crosses the roof once a bar
-    this.uLand.value.set(this.land, -1.6 + 3.2 * a.barPhase, a.dropFlash, ((f.beats % 64) + 64) % 64);
+    // the music's own beat position (not the scene's count, which starts between two beats), mod 64
+    this.uLand.value.set(this.land, -1.6 + 3.2 * a.barPhase, a.dropFlash, ((a.beatPos % 64) + 64) % 64);
   }
 }
