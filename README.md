@@ -23,6 +23,10 @@ The Aphex site. Two pages:
 | `?hud` | Starts with the stats overlay shown |
 | `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself |
 
+### Credits
+
+- Nixie: ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz
+
 ## Build
 
 ```sh
