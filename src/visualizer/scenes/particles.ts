@@ -392,14 +392,20 @@ uniform sampler2D uLogo;
 uniform vec3 uGlowCol;
 uniform float uGlow;
 varying vec2 vUv;
+// one blurred tap of the logo's glow, fading out just past the texture's edges (the A and the X touch them, and the
+// clamped edge column would otherwise smear sideways to the card's ends; a hard cut would leave a straight edge)
+float tap(vec2 uv, float bias) {
+  vec2 inb = smoothstep(vec2(-0.08), vec2(0.0), uv) * (1.0 - smoothstep(vec2(1.0), vec2(1.08), uv));
+  return texture2D(uLogo, uv, bias).g * inb.x * inb.y;
+}
 void main() {
   vec2 uv = (vUv - 0.5) * vec2(1.6, 2.0) + 0.5;      // the plane is 1.6x the logo's box wide, 2x tall
   vec2 e = smoothstep(vec2(0.0), vec2(0.25), vUv) * (1.0 - smoothstep(vec2(0.75), vec2(1.0), vUv));
-  float g = texture2D(uLogo, uv, 2.0).g * 0.5;
+  float g = tap(uv, 2.0) * 0.5;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398;
     vec2 o = vec2(cos(a) * 0.035, sin(a) * 0.13);
-    g += (texture2D(uLogo, uv + o, 3.0).g + texture2D(uLogo, uv + o * 2.2, 4.0).g) * 0.11;
+    g += (tap(uv + o, 3.0) + tap(uv + o * 2.2, 4.0)) * 0.11;
   }
   gl_FragColor = vec4(uGlowCol * g * uGlow * e.x * e.y, 1.0);
 }`;
@@ -411,7 +417,8 @@ void main() {
 
 interface Surface { pos: Float32Array; nrm: Float32Array; kind: Float32Array; }
 
-function sampleLogoSurface(n: number, wallShare: number, frontShare: number): Surface {
+/** Builds the logo's distance field and extruded triangles once; the returned sampler draws points from them. */
+function logoSurfaceSampler(): (n: number, wallShare: number, frontShare: number) => Surface {
   const sdfTex = logoSdfTexture() as THREE.DataTexture;
   const sd = sdfTex.image.data as Uint8Array;
   sdfTex.dispose();
@@ -425,6 +432,8 @@ function sampleLogoSurface(n: number, wallShare: number, frontShare: number): Su
   const raw = logoGeometry({ depth: LOGO_DEPTH, bevel: 0 });
   const g = raw.index ? raw.toNonIndexed() : raw;
   const P = (g.getAttribute('position') as THREE.BufferAttribute).array as ArrayLike<number>;
+  g.dispose();                                         // never drawn: only its triangles are read, below
+  if (g !== raw) raw.dispose();
   const tris = Math.floor(P.length / 9);
   const capCum: number[] = [], capIdx: number[] = [];
   const wallCum: number[] = [], wallIdx: number[] = [];
@@ -446,44 +455,44 @@ function sampleLogoSurface(n: number, wallShare: number, frontShare: number): Su
     while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < x) lo = m + 1; else hi = m; }
     return idx[lo];
   }
-  const out: Surface = { pos: new Float32Array(n * 3), nrm: new Float32Array(n * 3), kind: new Float32Array(n) };
-  const nWall = Math.round(n * wallShare);
-  const nFront = Math.round(n * frontShare);
-  let i = 0, guard = 0;
-  while (i < n && guard < n * 20) {
-    guard++;
-    const wall = i < nWall;
-    const t = wall ? pick(wallCum, wallIdx, wallA) : pick(capCum, capIdx, capA);
-    let a = Math.random(), b = Math.random();
-    if (a + b > 1) { a = 1 - a; b = 1 - b; }
-    const o = t * 9;
-    const x = P[o] + (P[o + 3] - P[o]) * a + (P[o + 6] - P[o]) * b;
-    const y = P[o + 1] + (P[o + 4] - P[o + 1]) * a + (P[o + 7] - P[o + 1]) * b;
-    let z = P[o + 2] + (P[o + 5] - P[o + 2]) * a + (P[o + 8] - P[o + 2]) * b;
-    let nx = 0, ny = 0, nz = 0, kind = 0;
-    if (wall) {
-      if (sdf(x, y) < -0.07) continue;               // an inner wall of the X: inside the logo
-      const e = 0.03;
-      nx = sdf(x + e, y) - sdf(x - e, y);
-      ny = sdf(x, y + e) - sdf(x, y - e);
-      const l = Math.sqrt(nx * nx + ny * ny) || 1;
-      nx /= l; ny /= l;
-      kind = 2;
-    } else {
-      // caps: the first share become the front face, the rest the back
-      const front = i - nWall < nFront;
-      z = (front ? 0.5 : -0.5) * LOGO_DEPTH;
-      nz = front ? 1 : -1;
-      kind = front ? 0 : 1;
+  return function (n: number, wallShare: number, frontShare: number): Surface {
+    const out: Surface = { pos: new Float32Array(n * 3), nrm: new Float32Array(n * 3), kind: new Float32Array(n) };
+    const nWall = Math.round(n * wallShare);
+    const nFront = Math.round(n * frontShare);
+    let i = 0, guard = 0;
+    while (i < n && guard < n * 20) {
+      guard++;
+      const wall = i < nWall;
+      const t = wall ? pick(wallCum, wallIdx, wallA) : pick(capCum, capIdx, capA);
+      let a = Math.random(), b = Math.random();
+      if (a + b > 1) { a = 1 - a; b = 1 - b; }
+      const o = t * 9;
+      const x = P[o] + (P[o + 3] - P[o]) * a + (P[o + 6] - P[o]) * b;
+      const y = P[o + 1] + (P[o + 4] - P[o + 1]) * a + (P[o + 7] - P[o + 1]) * b;
+      let z = P[o + 2] + (P[o + 5] - P[o + 2]) * a + (P[o + 8] - P[o + 2]) * b;
+      let nx = 0, ny = 0, nz = 0, kind = 0;
+      if (wall) {
+        if (sdf(x, y) < -0.07) continue;               // an inner wall of the X: inside the logo
+        const e = 0.03;
+        nx = sdf(x + e, y) - sdf(x - e, y);
+        ny = sdf(x, y + e) - sdf(x, y - e);
+        const l = Math.sqrt(nx * nx + ny * ny) || 1;
+        nx /= l; ny /= l;
+        kind = 2;
+      } else {
+        // caps: the first share become the front face, the rest the back
+        const front = i - nWall < nFront;
+        z = (front ? 0.5 : -0.5) * LOGO_DEPTH;
+        nz = front ? 1 : -1;
+        kind = front ? 0 : 1;
+      }
+      out.pos[i * 3] = x; out.pos[i * 3 + 1] = y; out.pos[i * 3 + 2] = z;
+      out.nrm[i * 3] = nx; out.nrm[i * 3 + 1] = ny; out.nrm[i * 3 + 2] = nz;
+      out.kind[i] = kind;
+      i++;
     }
-    out.pos[i * 3] = x; out.pos[i * 3 + 1] = y; out.pos[i * 3 + 2] = z;
-    out.nrm[i * 3] = nx; out.nrm[i * 3 + 1] = ny; out.nrm[i * 3 + 2] = nz;
-    out.kind[i] = kind;
-    i++;
-  }
-  g.dispose();
-  if (g !== raw) raw.dispose();
-  return out;
+    return out;
+  };
 }
 
 /** Shuffle n records of `size` floats in place, so any prefix is an even sample of the whole. */
@@ -610,6 +619,7 @@ export class Particles extends Base {
     add(cardGeo, cardMat, 1);
 
     // The logo's sparks (and their reflection: the first N_MIRROR of the same shuffled sparks)
+    const sampleLogoSurface = logoSurfaceSampler();
     const s = sampleLogoSurface(N_LOGO, 0.48, 0.32);
     const la = new Float32Array(N_LOGO * 4), lc = new Float32Array(N_LOGO * 4);
     for (let i = 0; i < N_LOGO; i++) {
