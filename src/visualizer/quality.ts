@@ -73,7 +73,7 @@ export class Quality {
   get q(): number { return STEPS[this.level]; }
   get measuring(): boolean { return this.sweep >= 0; }
 
-  /** The page moved to another display: its rate is found again. */
+  /** The page moved to another display: its rate is found again, and step-up tries start small. */
   displayChanged(): void {
     this.period = NaN;
     this.proven = false;
@@ -84,6 +84,9 @@ export class Quality {
     this.stuckSince = -1;
     this.stuckWait = STUCK0;
     this.nextCheck = Infinity;
+    this.wait = WAIT0;     // the last display's back-off says nothing about this one
+    this.trialEnds = -1;
+    this.upAt = -1;
   }
 
   /** A new scene: a new cost, so a step up may be tried again soon. */
