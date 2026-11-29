@@ -283,7 +283,7 @@ vec4 fxAt(float x) {
   float rise = r * r * (3.0 - 2.0 * r);   // dark right behind the head, brightest a few echoes back
   float fadeOut = clamp((float(NE - 1) * GAP - age) / (GAP * 4.0), 0.0, 1.0);
   // each kick runs back down the trail: an echo shows the beat of 0.09 s per gap ago
-  return vec4(exp(-age / uTau) * rise * fadeOut * 0.5, uHue0 + uHueDir * age * 0.016, 1.0 + age * 0.035,
+  return vec4(exp(-age / uTau) * rise * fadeOut * 0.33, uHue0 + uHueDir * age * 0.016, 1.0 + age * 0.035,
               1.6 * energyAt(age / GAP * 0.09 * 60.0));
 }
 vec3 place(vec2 lp, float x) {
@@ -576,7 +576,7 @@ function railCorners(corners: Corner[]): Corner[] {
 export class WireEcho extends Base {
   name = 'Neon Echo';
   kind: Kind = 'break';
-  bloom = 1.2;
+  bloom = 0.95;
   camera = persp(38);
 
   private uEnergy = { value: new Float32Array(NENERGY) };
@@ -684,7 +684,7 @@ export class WireEcho extends Base {
     };
     addMesh(wires, wireMat(1, 0, 0.045, 0.32, 0.2, max), -40);
     addMesh(rails, wireMat(1, 1, 0.02, 0.25, 0.0, add), -41);
-    addMesh(rails, wireMat(0, 1, 0.011, 0.7, 0.1, add), 10);
+    addMesh(rails, wireMat(0, 1, 0.011, 0.5, 0.1, add), 10);
     addMesh(wires, wireMat(0, 0, 0.022, 1.0, 0.25, max), 20);
 
     // The head's body and its reflection
@@ -834,7 +834,7 @@ export class WireEcho extends Base {
     const pulseHead = 0.35 * a.kick * int + 0.25 * a.dropFlash;
     this.uHeadScale.value = 1 + 0.025 * pulseHead;
     this.uHeadGain.value = 1 + pulseHead + 0.05 * a.mid * Math.sin(t * 37.0);   // a neon tube hums with the mids
-    this.uTau.value = 7 + 7 * (1 - int);   // a longer, calmer trail in a breakdown
+    this.uTau.value = 6 + 6 * (1 - int);   // a longer, calmer trail in a breakdown
 
     // ---- Head body: the same pose as echo 0 on the GPU; its reflection is the mirror image
     const dx = (pathX(s + 0.05) - pathX(s - 0.05)) * 10;
