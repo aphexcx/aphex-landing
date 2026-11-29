@@ -181,6 +181,15 @@ test('G4: from 50 Hz back to 60 Hz with no display event, a scene whose frames s
   assert.equal(settles(run, 1, 120, SETTLE, 420), null);
 });
 
+test('gate r2 (1): a long spell on the edge, then the window moves to a 1080p projector: full quality again without waiting out the old back-off', function () {
+  // Ten minutes on the edge (full quality misses 60, one step down holds) back the step-up tries off to their
+  // longest wait. Then a display event and the same scene at 1920x1080 in place of 2880x1620: 0.44 of the
+  // pixels, so full quality holds; no new scene comes (a locked scene) to start the tries small again.
+  const run = play([{ sec: 600, hz: 60, cost: 21 }, { sec: 200, hz: 60, cost: 21 * (1920 * 1080) / (2880 * 1620), display: true }], 0);
+  assert.equal(run.levels[599], 1, 'on the edge: one step down');
+  assert.equal(settles(run, 0, 600, SETTLE, 800), null);
+});
+
 // ---- The screen's period from the intervals ----
 const PERIODS: Array<[string, number[], number]> = [
   ['one refresh of a 60 Hz screen', [16.67], 1000 / 60],
