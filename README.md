@@ -79,3 +79,7 @@ Because Pages can't serve a second domain, `aphex.dj` forwards to `aphex.cx`. Pa
 ### Making aphex.dj the primary instead
 
 Swap the roles, following the same order as above: verify `aphex.dj` in your account's Pages settings, change the repo's custom domain (and the `CNAME` file) to `aphex.dj`, then put the GitHub Pages records above on `aphex.dj` and re-enable **Enforce HTTPS**. Finally, redirect `aphex.cx` to `aphex.dj` the same way.
+
+## Credits
+
+- Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
