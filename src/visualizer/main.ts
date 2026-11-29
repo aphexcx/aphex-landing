@@ -317,7 +317,7 @@ interface Stage {
     const now = nowAbs - startT;
     const interval = lastTs < 0 ? 0 : ts - lastTs; // the display's own timestamps, for its cadence
     lastTs = ts;
-    if (interval > 0) frameMs += 0.05 * (interval - frameMs);
+    if (interval > 0 && interval < 500) frameMs += 0.05 * (interval - frameMs); // not the gap of a hidden tab
     frames++;
     let a: AudioFrame | null = null;
     let shown: Shown = stage ? 'failed' : 'no stage';
