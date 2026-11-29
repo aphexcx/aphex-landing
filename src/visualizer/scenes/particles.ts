@@ -726,13 +726,15 @@ export class Particles extends Base {
     const fb = a.beatPhase || 0;
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * i1;
 
-    // Kick: the logo's sparks leap and spring back, a shock front runs out, the swarm breathes
-    if (a.onKick) {
-      this.burstV += 1.4 + 2.2 * i1;
-      this.pulseV += 1.0 + 1.5 * i1;
+    // Kick: the logo's sparks leap and spring back, a shock front runs out, the swarm breathes. Scaled by how hard
+    // the room is going, so a stray onset in a breakdown (a pad, a riser) leaves the rest calm.
+    const hit = i1 < 0.25 ? 0 : i1 > 0.7 ? 1 : ((i1 - 0.25) / 0.45) * ((i1 - 0.25) / 0.45) * (3 - 2 * (i1 - 0.25) / 0.45);
+    if (a.onKick && hit > 0) {
+      this.burstV += 3.6 * hit;
+      this.pulseV += 2.5 * hit;
       this.shock2R = this.shockR; this.shock2A = this.shockA;
       this.shockR = 0;
-      this.shockA = 0.35 + 0.65 * i1;
+      this.shockA = hit;
     }
     const steps = Math.min(8, Math.ceil(dt * 240));
     const h = steps > 0 ? dt / steps : 0;
