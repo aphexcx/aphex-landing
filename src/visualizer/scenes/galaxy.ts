@@ -215,18 +215,20 @@ void main() {
     float ph = NA * s + (n1.r - 0.5) * 2.2;
     float cph = 0.5 + 0.5 * cos(ph);
     float arm = cph * cph * cph * cph * cph;
-    float lane = pow(0.5 + 0.5 * cos(ph + 1.15), 6.0);
+    float lane = pow(max(0.5 + 0.5 * cos(ph + 1.15), 0.0), 6.0);
     float env = smoothstep(11.0, 19.0, r) * exp(-r / 19.0) * smoothstep(RG, RG - 12.0, r);
     float h = 0.3 + r * 0.008;
     float y2 = p.y * p.y;
     float vz = exp(-y2 / (h * h));
     float vzd = exp(-y2 / (h * h * 0.35));
-    float wave = 1.0 + uWaveA * exp(-pow((r - uWaveR) * 0.22, 2.0));
+    float wr = (r - uWaveR) * 0.22;
+    float wave = 1.0 + uWaveA * exp(-wr * wr);
     float clump = n2.b * n2.b;
     // dust: lanes along the arms' inner edge and wisps, lit by the core when near it
     float fil = n2.g;
     float dust = vzd * smoothstep(8.0, 13.0, r) * exp(-r / 30.0) * (lane * (1.4 + 4.5 * fil) + 0.9 * fil * fil * fil);
-    dust += exp(-pow((r - 11.8) / 1.3, 2.0)) * vzd * (0.6 + 1.2 * fil);
+    float dr = (r - 11.8) / 1.3;
+    dust += exp(-dr * dr) * vzd * (0.6 + 1.2 * fil);
     float shade = exp(-dust * 3.5);
     // star light: old disc between the arms, young clouds on them, pink knots
     vec3 armC = mix(uCoreCol, uArmCol, smoothstep(12.0, 34.0, r));
@@ -237,7 +239,8 @@ void main() {
     // the bulge glows behind the logo, not in front of it, so the letters stay crisp
     float behind = mix(1.0, 0.1, smoothstep(-0.5, 2.5, dot(p, uLogoN)));
     j += uBulgeCol * (exp(-rb2 / 30.0) * 0.026 * behind + exp(-rb2 / 160.0) * 0.005 * behind + exp(-rb2 / 700.0) * 0.0014) * uBreath * uBreath;
-    float ring = exp(-pow((r - 14.5) / 1.5, 2.0)) * exp(-y2 / 0.4);
+    float rg = (r - 14.5) / 1.5;
+    float ring = exp(-rg * rg) * exp(-y2 / 0.4);
     j += uRingCol * ring * (0.08 + 1.4 * n2.a * n2.a * n2.b) * uBreath * uBreath * 0.5 * wave;
     j += uDustCol * dust * exp(-r / 14.0) * 0.18 * uBreath;
     float sig = dust * 1.35 * uDisc;
@@ -400,7 +403,7 @@ void main() {
   float edge = clamp((0.5 - texture2D(uSdf, suv).r) * 0.25, 0.0, 0.125);
   float face = smoothstep(0.55, 0.9, abs(vNL.z));
   vec3 R = reflect(-V, N);
-  float fr = 0.05 + 0.95 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+  float fr = 0.05 + 0.95 * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
   // FACES: each letter is a window into deep space. Three layers of nebula and
   // stars sit behind the glass and slide with parallax as the camera moves.
   vec3 Vo = normalize(uCamObj - vL);
@@ -424,7 +427,8 @@ void main() {
   // blazing edges: a hairline and a softer halo just inside it
   float rim = exp(-edge * 120.0) + 0.1 * exp(-edge * 30.0);
   // a bright bar of light slides across the letters every two bars
-  float sweep = exp(-pow((lp.x - uSweep) * 3.2 - lp.y * 2.0, 2.0)) * uSweepA;
+  float sx = (lp.x - uSweep) * 3.2 - lp.y * 2.0;
+  float sweep = exp(-sx * sx) * uSweepA;
   float fill = uGlow * (0.75 + 0.5 * n.b) * (0.8 + 0.4 * grad);
   vec3 faceC = uFaceCol * fill + inner * 0.8 + env(R) * fr * 0.6 + uSweepCol * sweep * (0.35 + 0.65 * exp(-edge * 20.0))
     + uRimCol * rim * (1.0 + 0.35 * uBeat);
