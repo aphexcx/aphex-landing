@@ -273,6 +273,26 @@ test('a hitch (a shader compiling) does not lower the quality', function () {
   }
   assert.equal(g.q, 1);
 });
+test('five late frames in a row at each new scene (its shaders warming up), wherever a second starts: the quality stays', function () {
+  // Three late frames in one second lose it, and a step down takes two lost seconds in a row: five in a row
+  // make at most one (3 and 2), wherever the edge of a second falls. (The 1080p walk shows Galaxy's start as
+  // three late frames in a third of a second.)
+  const P = 1000 / 60;
+  for (let shift = 0; shift < 60; shift++) {
+    const g = new Quality();
+    let t = 0, changes = 0;
+    for (let i = 0; i < shift; i++) { t += P / 1000; g.frame(t, P); }
+    for (let scene = 0; scene < 15; scene++) {
+      g.sceneChanged();
+      for (let i = 0; i < 240; i++) {
+        const ms = i < 5 ? 2 * P : P;
+        t += ms / 1000;
+        if (g.frame(t, ms)) changes++;
+      }
+    }
+    assert.equal(changes, 0, 'shifted by ' + shift + ' frames');
+  }
+});
 test('sustained 4 frames a second: it steps down as far as it can', function () {
   const run = play([{ sec: 90, hz: 60, cost: 250 }], 0);
   assert.equal(run.levels[89], LAST);
