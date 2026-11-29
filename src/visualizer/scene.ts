@@ -57,6 +57,7 @@ export interface Scene {
 export const U = {
   uTime: { value: 0 },
   uBeats: { value: 0 },
+  uPhase: { value: 0 }, // 0..1 within the live beat (the music's, not the scene's)
   uTravel: { value: 0 },
   uBeat: { value: 0 },
   uKick: { value: 0 },
@@ -79,6 +80,7 @@ export function updateShared(f: Frame): void {
   const a = f.audio;
   U.uTime.value = f.t;
   U.uBeats.value = f.beats;
+  U.uPhase.value = a.beatPhase;
   U.uTravel.value = f.travel;
   U.uBeat.value = a.beat * a.intensity;
   U.uKick.value = a.kick;
@@ -95,7 +97,7 @@ export function updateShared(f: Frame): void {
 }
 
 export const GLSL_COMMON = /* glsl */ `
-uniform float uTime, uBeats, uTravel, uBeat, uKick, uBar, uBass, uMid, uHigh, uInt, uDrop, uVar;
+uniform float uTime, uBeats, uPhase, uTravel, uBeat, uKick, uBar, uBass, uMid, uHigh, uInt, uDrop, uVar;
 uniform vec2 uRes;
 uniform vec3 uColA, uColB, uColC;
 uniform sampler2D uLogo;
@@ -112,9 +114,10 @@ vec2 logo(vec2 p) {
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 float hash21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
-// Forward motion: steady travel plus a shove on every beat when the kick is in
+// Forward motion: steady travel plus a shove on every beat when the kick is in (on the live beat,
+// wherever between two beats the scene began)
 float journey() {
-  float fb = fract(uBeats);
+  float fb = uPhase;
   return uTravel + (1.0 - pow(1.0 - fb, 3.0) - fb) * clamp(uInt, 0.0, 1.0);
 }
 vec3 pal(float t) {
