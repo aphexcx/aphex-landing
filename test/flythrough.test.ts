@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DUST_VS, FLOOR_FS, Flythrough, STREAK_VS } from '../src/visualizer/scenes/flythrough';
+import { DUST_VS, FLOOR_FS, Flythrough, STREAK_VS, TOWER_VS, warp } from '../src/visualizer/scenes/flythrough';
 import { Frame } from '../src/visualizer/scene';
 
 const BPM = 126;
@@ -29,7 +29,7 @@ function audio(pos: number, intensity: number, over: Record<string, unknown> = {
   }, over) as Frame['audio'];
 }
 
-type Internals = { dist: number; passBeats: number; burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
+type Internals = { dist: number; passBeats: number; burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
 
 /** Run a visit from live beat `from` to live beat `to` (frames at 60 a second). `onStep` sees every frame. */
@@ -83,10 +83,12 @@ test('Flythrough: the floor seams, the speed lines and the dust come toward the 
   const zSeam = function (u: number): number { const zw0 = seam({ z: -50 }, u); return -50 + (Math.round(zw0 / 10) * 10 - zw0) / (seam({ z: -49 }, u) - zw0); };
   const streak = fn(glsl(STREAK_VS, /float z = ([^;]+);/, 'the speed lines'), ['aS', 'span', 'uRun', 'speed']);
   const dust = fn(glsl(DUST_VS, /vec3 p = vec3\([^,]+,[^,]+, ([^;]+)\);/, 'the dust'), ['aS', 'span', 'uRun']);
+  const tower = fn(glsl(TOWER_VS, /float z = ([^;]+);/, 'the monoliths'), ['aT', 'span', 'uRun']);
   const rows: Array<[string, number]> = [
     ['floor seams', zSeam(run + dRun) - zSeam(run)],
     ['speed lines', streak({ z: 0.3 }, 240, run + dRun, 1) - streak({ z: 0.3 }, 240, run, 1)],
     ['dust', dust({ z: 0.3 }, 160, run + dRun) - dust({ z: 0.3 }, 160, run)],
+    ['monoliths', tower({ y: 0.3 }, 800, run + dRun) - tower({ y: 0.3 }, 800, run)],
   ];
   const away = rows.filter(function (r) { return !(r[1] > 0); }).map(function (r) { return r[0] + ' moves ' + r[1].toFixed(2); });
   assert.deepEqual(away, []);
@@ -99,6 +101,33 @@ test('Flythrough: a speed line is brightest at its head, the end nearest the cam
   // the quad runs from z (position.y = 0) to z + len (position.y = 1): y = 1 is the end nearest the camera
   assert.ok(/z \+ position\.y \* len/.test(STREAK_VS), 'the streak geometry changed; update this test with it');
   assert.ok(glow({ y: 1 }) > glow({ y: 0 }), 'brighter at the head than at the tail');
+});
+
+// ---- 2b. The rush into a gate ------------------------------------------------------------------
+test('Flythrough: the rush through a gate keeps every frame on its beat (the distance is continuous, increasing, the same each gate)', function () {
+  const bad: string[] = [];
+  const h = 1e-4;
+  let last = warp(-20);
+  let peak = 0;
+  for (let d = -20 + 0.01; d < 60; d += 0.01) {
+    const w = warp(d);
+    if (!(w > last)) bad.push('not increasing at ' + d.toFixed(2));
+    if (w - last > 0.01 * 5 + 1e-6) bad.push('jumps at ' + d.toFixed(2));
+    last = w;
+    const each = warp(d + 8) - warp(d);
+    if (Math.abs(each - warp(8) + warp(0)) > 1e-9) bad.push('a gate of ' + each.toFixed(4) + ' at ' + d.toFixed(2));
+  }
+  for (const g of [-8, 0, 8, 16, 8 * 125000]) {
+    const sp = (warp(g + h) - warp(g - h)) / (2 * h);
+    peak = Math.max(peak, sp);
+    if (Math.abs(sp - 5) > 1e-3) bad.push('speed ' + sp.toFixed(3) + ' through the gate at ' + g);
+    for (const away of [2, 4, 6]) {
+      const sa = (warp(g + away + h) - warp(g + away - h)) / (2 * h);
+      if (Math.abs(sa - 1) > 1e-3) bad.push('speed ' + sa.toFixed(3) + ' ' + away + ' beats after the gate at ' + g);
+    }
+  }
+  assert.deepEqual(bad, []);
+  assert.equal(peak > 4.99, true);
 });
 
 // ---- 3. The beat clock -----------------------------------------------------------------------
@@ -145,6 +174,7 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
     return {
       camera: s.camera.position.toArray(),
       frames: Array.from(inner(s).fOff.array as Float32Array),
+      ribs: Array.from(inner(s).rOff.array as Float32Array),
       gate: inner(s).u.uGateA.value.toArray(),
     };
   });
@@ -152,6 +182,7 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
   assert.ok(close(runs[0].camera, runs[1].camera), 'camera ' + runs[0].camera + ' vs ' + runs[1].camera);
   assert.ok(close(runs[0].gate, runs[1].gate), 'gate ' + runs[0].gate + ' vs ' + runs[1].gate);
   assert.ok(close(runs[0].frames, runs[1].frames), 'frame positions differ');
+  assert.ok(close(runs[0].ribs, runs[1].ribs), 'rib positions differ');
 });
 
 // ---- 3b. Every way the travel leaves the music's clock and comes back --------------------------
@@ -264,7 +295,7 @@ for (const [name, over] of ROWS) {
       if (!m || !m.uniforms) return;
       for (const k of Object.keys(m.uniforms)) if (numbers(m.uniforms[k].value).some(function (n) { return !Number.isFinite(n); })) bad.push(k);
     });
-    const arrays = [inner(s).fOff.array as Float32Array, inner(s).fInfo.array as Float32Array];
+    const arrays = [inner(s).fOff.array, inner(s).fInfo.array, inner(s).rOff.array, inner(s).rInfo.array] as Float32Array[];
     arrays.forEach(function (arr) { if (Array.from(arr).some(function (n) { return !Number.isFinite(n); })) bad.push('instances'); });
     if (!s.camera.position.toArray().every(Number.isFinite)) bad.push('camera');
     assert.deepEqual(Array.from(new Set(bad)), []);
