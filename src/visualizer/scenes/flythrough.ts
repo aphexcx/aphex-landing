@@ -313,7 +313,7 @@ void main() {
   float fx = abs(fract(p.x / 5.0 + 0.5) - 0.5) * 5.0;
   float seamZ = line(fz, 0.035);
   float seamX = line(fx, 0.025);
-  col += mix(uColC, uColB, 0.5) * (seamZ * 0.6 + seamX * 0.3) * (0.25 + 1.2 * lit * pool + 0.5 * uBeat);
+  col += mix(uColC, uColB, 0.5) * (seamZ * 0.6 + seamX * 0.3) * (0.25 + 1.2 * lit * pool + 0.5 * uBeat + 2.0 * uPass);
   col += uColA * exp(-fz * 1.3) * 0.12 * (0.3 + 0.7 * uBeat) * lit;
   // A mirror at grazing angles, dark underfoot; gone into the haze far away
   float fres = 0.05 + 0.95 * pow(1.0 - abs(V.y), 5.0);
@@ -400,7 +400,7 @@ varying vec3 vW;
 vec3 env(vec3 r) {
   vec3 c = uColC * 0.02 + uColB * 0.04 * smoothstep(-0.4, 0.6, r.y);
   c += uColA * (pow(max(-r.z, 0.0), 400.0) * 3.0 + pow(max(-r.z, 0.0), 40.0) * 0.12);
-  c += mix(uColB, uColA, 0.3) * pow(max(r.z, 0.0), 2.0) * 0.08;
+  c += mix(uColB, uColA, 0.3) * pow(max(r.z, 0.0), 2.0) * 0.03;
   return c;
 }
 void main() {
@@ -420,9 +420,9 @@ void main() {
   // Machined grooves along the bars
   col *= mix(1.0, 0.45, cap * smoothstep(0.36, 0.5, abs(fract(vL.y * 55.0) - 0.5)));
   // A neon inlay just inside each letter's edge
-  float inl = line(sd + 0.45, 0.08);
-  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.9 + 2.2 * uCharge + 3.0 * uFlashG);
-  col += uColA * exp(sd * 2.5) * cap * 0.1 * (0.5 + uCharge);
+  float inl = line(sd + 0.45, 0.05);
+  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 1.0 * uCharge + 2.0 * uFlashG);
+  col += uColA * exp(sd * 3.0) * cap * 0.06 * (0.5 + uCharge);
   // LED cells; a sweep runs across the logo every bar
   vec2 cg = vL.xy * 30.0;
   float h = hash21(floor(cg) + uSeedG * 13.0);
@@ -431,7 +431,7 @@ void main() {
   float run = exp(-abs(fract(vL.x * 0.1 + 0.5 - uBar) - 0.5) * 10.0);
   col += mix(uColB, uColC, step(0.97, h)) * led * (0.12 + 1.2 * run * (0.3 + uBeat) + uFlashG);
   // The slab's sides: a seam of light half way through, and bands across the depth
-  col += uColB * exp(-abs(vL.z) * 28.0) * side * (0.4 + 1.4 * uCharge + 3.0 * uFlashG);
+  col += uColB * exp(-abs(vL.z) * 28.0) * side * (0.4 + 0.8 * uCharge + 3.0 * uFlashG);
   col += uColC * line(abs(fract(vL.z * 6.0 + 0.5) - 0.5), 0.04) * side * (0.25 + 1.5 * uFlashG);
   col = mix(haze(V), col, exp(-dist * 0.005));
   if (uMirror > 0.5) col *= 0.55;
@@ -566,7 +566,7 @@ export class Flythrough extends Base {
   private slotStyle = new Float32Array(64);
   private slotCol = new Float32Array(64);
   // Camera look per variant, eased toward its target
-  private cam = { roll: 0, sway: 0, la: 3, fov: 74, pitch: 0 };
+  private cam = { sway: 0, la: 3, fov: 74, pitch: 0 };
   private tmp = new THREE.Vector3();
   private look = new THREE.Vector3();
 
@@ -806,7 +806,7 @@ export class Flythrough extends Base {
       const chase = Math.exp(-(r - fb * 7) * (r - fb * 7) * 0.45) * Math.pow(1 - fb, 1.5) * kin;
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const bar = (a.beatInBar === 0 ? 0.3 : 0.1) * pulse;
-      const near = 0.3 + 0.7 * smooth(0.6, 2.6, r);
+      const near = 0.15 + 0.85 * smooth(0.8, 3.0, r);
       info[i * 4] = isGate ? 0 : near * (0.38 + 0.12 * kin + 1.4 * chase + 2.0 * wave + bar + 0.6 * drop);
       info[i * 4 + 1] = this.slotCol[slot];
       info[i * 4 + 2] = this.slotStyle[slot];
