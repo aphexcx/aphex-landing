@@ -121,7 +121,9 @@ void main() {
     float lit = max(dot(n, toC), 0.0);
     float gl = pow(max(dot(reflect(rd, n), toC), 0.0), 16.0);
     vec3 cc = palette(length(p) * 0.1);
-    col = col * 0.75 + cc * lit * 0.35 + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat + 2.0 * uDrop);
+    float key = max(dot(n, normalize(cu * 0.7 - cf * 0.7 + cs * 0.2)), 0.0);
+    col = col * 0.7 + cc * lit * 0.6 + mix(cc, uColA, 0.5) * key * key * 0.35
+        + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat + 2.0 * uDrop);
   } else {
     // ---- far behind: a slow nebula and a few stars ----
     vec2 dir = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
@@ -163,6 +165,9 @@ void main() {
     col += mix(uColA, palette(0.15), 0.5) * open * streak * fall * (0.2 + 0.25 * uBeat + 0.2 * uInt);
   }
 
+  // a dark aura round the letters keeps them readable on the brightest glow
+  col *= mix(0.28, 1.0, smoothstep(0.0, 0.1, dmin));
+
   // ---- the logo ----
   if (cov > 0.0) {
     // bevel: the face tips outward in the last sliver before each edge
@@ -176,7 +181,7 @@ void main() {
     vec3 face = vec3(0.006) + palette(0.15 + 0.6 * (0.5 - qf.y)) * (0.03 + 0.1 * smoothstep(-0.25, 0.25, qf.y));
     face += palette(0.25) * (bev * 1.3 + fres * 0.6) * (0.7 + 0.5 * uBeat);
     // neon inlay just inside each edge
-    float w = 0.006 + px;
+    float w = 0.008 + px;
     float inl = smoothstep(w, w * 0.3, abs(df + 0.016));
     face += mix(uColA, vec3(1.0), 0.2) * inl * (1.6 + 1.6 * uPulse + 0.6 * uBass);
     // a highlight sweeping across with the bar
@@ -198,7 +203,7 @@ void main() {
       }
       rg *= uSym.y;
       rg = rg / (1.0 + 0.3 * rg);
-      face += rg * rg * 0.7 * (0.3 + 0.5 * fres);
+      face += mix(uColC, rg, 0.5) * rg * 0.7 * (0.12 + 0.35 * fres);
     }
     // side walls: lit hard by the swarm behind
     float along = clamp((db - df) * 4.0, 0.0, 1.0);
