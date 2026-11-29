@@ -15,6 +15,7 @@ import {
 type Target = THREE.WebGLRenderTarget;
 interface Draw { pass: string; target: Target; face: number; channels: Array<THREE.Texture | null>; frame: number; time: number }
 interface Clear { target: Target; face: number }
+interface Mips { target: Target; face: number }
 
 class FakeRenderer implements KitRenderer {
   autoClear = true;
@@ -23,6 +24,8 @@ class FakeRenderer implements KitRenderer {
   compiled = 0;
   exts: Set<string>;
   broken = new Set<string>(); // pass ids whose program does not link
+  compileThrows = '';          // a pass id whose compile throws (three's include resolver does)
+  mips: Mips[] = [];
   private target: Target | null = null;
   private face = 0;
   constructor(private kit: () => ShadertoyScene, exts: string[] = []) { this.exts = new Set(exts); }
@@ -36,8 +39,14 @@ class FakeRenderer implements KitRenderer {
   setRenderTarget(t: Target | null, face = 0): void { this.target = t; this.face = face; }
   setClearColor(): void { /* */ }
   clear(): void { this.clears.push({ target: this.target as Target, face: this.face }); }
-  compile(): unknown { this.compiled++; return null; }
+  compile(scene: THREE.Object3D): unknown {
+    const p = this.kit().passes.filter(function (x) { return x.scene === scene; })[0];
+    if (p && p.id === this.compileThrows) throw new Error('Can not resolve #include <missing>');
+    this.compiled++;
+    return null;
+  }
   render(scene: THREE.Object3D): void {
+    if (scene.children.length === 0) { this.mips.push({ target: this.target as Target, face: this.face }); return; }
     const mat = (scene.children[0] as THREE.Mesh).material as THREE.RawShaderMaterial;
     const p = this.kit().passes.filter(function (x) { return x.material === mat; })[0];
     assert.ok(p, 'render of a scene that is not a kit pass');
@@ -236,7 +245,11 @@ test('float: full where asked and the device has it, else half; half by default'
   assert.equal(texOf(full, 'A', 0).type, THREE.FloatType);
   assert.equal(texOf(full, 'B', 0).type, THREE.HalfFloatType);
   const none = make(d, ['EXT_color_buffer_float']).kit;
-  assert.equal(texOf(none, 'A', 0).type, THREE.HalfFloatType);
+  assert.equal(texOf(none, 'A', 0).type, THREE.HalfFloatType, 'a linear reader needs OES_texture_float_linear');
+  const nearest = desc([{ id: 'A', glsl: SRC, float: 'full', channels: { 0: { source: 'A', filter: 'nearest' } } },
+    { id: 'image', glsl: SRC, channels: { 0: { source: 'A', filter: 'nearest' } } }]);
+  assert.equal(texOf(make(nearest, ['EXT_color_buffer_float']).kit, 'A', 0).type, THREE.FloatType, 'nearest readers need only EXT_color_buffer_float');
+  assert.equal(texOf(make(nearest, []).kit, 'A', 0).type, THREE.HalfFloatType);
 });
 
 test('iTime per pass: seconds since entry, or travel turned into seconds; both restart on entry', function () {
@@ -305,6 +318,84 @@ test('the kit\'s header gives the page\'s values only under aphex names, so a sh
       assert.ok(head.indexOf(n) >= 0, p.id + ' header lacks ' + n);
     });
   });
+});
+
+test('a pass whose compile throws at startup does not stop the page: update throws once, naming it', function () {
+  let kit: ShadertoyScene | null = null;
+  const gl = new FakeRenderer(function () { return kit as ShadertoyScene; });
+  gl.compileThrows = 'B';
+  kit = new ShadertoyScene(desc(ALL), function () { return gl; });
+  const logged: string[] = [];
+  const e = console.error;
+  console.error = function (m: string) { logged.push(String(m)); };
+  try {
+    kit.resize(800, 450); // main.ts calls this outside its scene-error handler
+    kit.enter();
+    assert.throws(function () { (kit as ShadertoyScene).update(frame(0)); }, /pass B failed to compile/);
+    assert.throws(function () { (kit as ShadertoyScene).update(frame(1 / 60)); }, /pass B failed to compile/);
+  } finally { console.error = e; }
+  assert.equal(logged.filter(function (m) { return /pass B/.test(m); }).length, 1);
+  assert.equal(gl.draws.length, 0);
+});
+
+test('entering clears every mip level too: a mipmapped target has its mips rebuilt after the clear', function () {
+  const d = desc([{ id: 'A', glsl: SRC, channels: { 0: { source: 'A', filter: 'mipmap' } } },
+    { id: 'cube', glsl: CUBE_SRC, channels: { 0: { source: 'cube', filter: 'mipmap' } } },
+    { id: 'image', glsl: SRC, channels: { 0: { source: 'A' }, 1: { source: 'cube' } } }]);
+  const { kit, gl } = make(d);
+  kit.update(frame(0));
+  const rebuilt = new Set(gl.mips.map(function (m) { return m.target.texture; }));
+  ['A', 'cube'].forEach(function (id) {
+    [0, 1].forEach(function (i) { assert.ok(rebuilt.has(texOf(kit, id, i)), id + ' target ' + i + ' mips rebuilt after the clear'); });
+  });
+  assert.ok(!rebuilt.has(texOf(kit, 'image', 0)), 'no mips, nothing to rebuild');
+});
+
+test('channel metadata: an empty channel has resolution 0; only the sound channel has a playback time', function () {
+  const { kit } = make(desc([{ id: 'image', glsl: SRC, channels: { 1: { source: 'sound' }, 2: { source: 'grey-noise-small' } } }]));
+  kit.update(frame(5));
+  const u = kit.passes[0].material.uniforms;
+  const res = (u.iChannelResolution.value as THREE.Vector3[]).map(function (v) { return v.toArray(); });
+  assert.deepEqual(res, [[0, 0, 0], [512, 2, 1], [64, 64, 1], [0, 0, 0]]);
+  assert.deepEqual(u.iChannelTime.value, [0, 5, 0, 0]);
+});
+
+test('iDate follows the wall clock across midnight', function () {
+  const now = Date.now;
+  const midnight = new Date(2026, 10, 29, 0, 0, 0).getTime();
+  try {
+    Date.now = function () { return midnight - 1000; };
+    const { kit } = make(desc([{ id: 'image', glsl: SRC }]));
+    kit.update(frame(0));
+    const d = kit.passes[0].material.uniforms.iDate.value as THREE.Vector4;
+    assert.deepEqual([d.x, d.y, d.z, Math.round(d.w)], [2026, 10, 28, 86399]);
+    Date.now = function () { return midnight + 2000; };
+    kit.update(frame(3));
+    assert.deepEqual([d.x, d.y, d.z, Math.round(d.w)], [2026, 10, 29, 2]);
+  } finally { Date.now = now; }
+});
+
+// The kit's code after the port's: every name in it must be the kit's own, a GLSL word, or Shadertoy's,
+// so a port's macro (#define c ..., #define d ...) can never rewrite it
+const WRAPPER_WORDS = ['void', 'main', 'vec2', 'vec3', 'vec4', 'int', 'out', 'uniform', 'gl_FragCoord', 'normalize', 'clamp',
+  'any', 'isnan', 'isinf', 'if', 'mainImage', 'mainCubemap', 'iResolution', 'xy'];
+test('the code the kit puts after a port uses only its own aphex names', function () {
+  const kit = new ShadertoyScene(desc([{ id: 'A', glsl: '//PORT' }, { id: 'cube', glsl: '//PORT' }, { id: 'image', glsl: '//PORT' }]), function () { return null; });
+  kit.passes.forEach(function (p) {
+    const tail = p.material.fragmentShader.split('//PORT')[1].replace(/\/\/.*$/gm, '').replace(/\.[A-Za-z_]\w*/g, ''); // names, not .xy
+    (tail.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).forEach(function (w) {
+      assert.ok(/^aphex/.test(w) || WRAPPER_WORDS.indexOf(w) >= 0, p.id + ' wrapper uses ' + w);
+    });
+  });
+});
+
+test('the image pass hands on Shadertoy display values: clamped to 0..1, NaN and Inf black; buffers keep raw values', function () {
+  const kit = new ShadertoyScene(desc([{ id: 'A', glsl: '//PORT' }, { id: 'image', glsl: '//PORT' }]), function () { return null; });
+  const tail = function (id: string): string {
+    return kit.passes.filter(function (p) { return p.id === id; })[0].material.fragmentShader.split('//PORT')[1];
+  };
+  assert.ok(/clamp\(aphexColor, 0\.0, 1\.0\)/.test(tail('image')) && /isnan/.test(tail('image')), tail('image'));
+  assert.ok(!/clamp|isnan/.test(tail('A')), tail('A'));
 });
 
 // ---- the sound texture ----

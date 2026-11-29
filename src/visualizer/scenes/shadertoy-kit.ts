@@ -103,9 +103,7 @@ out vec4 aphexFragColor;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 acesInverse(vec3 y) { vec3 a = 2.51 - 2.43 * y, b = 0.03 - 0.59 * y; return (-b + sqrt(b * b + 0.56 * a * y)) / (2.0 * a); }
 void main() {
-  vec3 c = texture(aphexImage, vUv).rgb;
-  if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
-  c = min(toLinear(clamp(c, 0.0, 1.0)), ${LEVELS_TOP.toFixed(2)});
+  vec3 c = min(toLinear(texture(aphexImage, vUv).rgb), ${LEVELS_TOP.toFixed(2)}); // display values 0..1: the image pass clamps
   aphexFragColor = vec4(acesInverse(c) / (0.75 + 0.2 * aphexInt), 1.0);
 }`;
 
@@ -156,25 +154,36 @@ vec3 aphexPal(float t) {
 `;
 }
 
+// The code after a port's uses aphex names only, so a port's macro (#define c ...) cannot rewrite it.
+const BUFFER_MAIN = /* glsl */ `
+out vec4 aphexFragColor;
+void main() { vec4 aphexColor = vec4(0.0); mainImage(aphexColor, gl_FragCoord.xy); aphexFragColor = aphexColor; }`;
+
+// The Image pass stores what Shadertoy would show (display values, clamped) before the kit filters it up.
 const IMAGE_MAIN = /* glsl */ `
 out vec4 aphexFragColor;
-void main() { vec4 c = vec4(0.0); mainImage(c, gl_FragCoord.xy); aphexFragColor = c; }`;
+void main() {
+  vec4 aphexColor = vec4(0.0);
+  mainImage(aphexColor, gl_FragCoord.xy);
+  if (any(isnan(aphexColor)) || any(isinf(aphexColor))) aphexColor = vec4(0.0);
+  aphexFragColor = vec4(clamp(aphexColor, 0.0, 1.0).rgb, 1.0);
+}`;
 
 // Face directions as the GL cube map defines them (the same as Shadertoy's Cube A corners).
 const CUBE_MAIN = /* glsl */ `
 uniform int aphexCubeFace;
 out vec4 aphexFragColor;
 void main() {
-  vec2 st = gl_FragCoord.xy / iResolution.xy * 2.0 - 1.0;
-  vec3 d = aphexCubeFace == 0 ? vec3(1.0, -st.y, -st.x)
-         : aphexCubeFace == 1 ? vec3(-1.0, -st.y, st.x)
-         : aphexCubeFace == 2 ? vec3(st.x, 1.0, st.y)
-         : aphexCubeFace == 3 ? vec3(st.x, -1.0, -st.y)
-         : aphexCubeFace == 4 ? vec3(st.x, -st.y, 1.0)
-         : vec3(-st.x, -st.y, -1.0);
-  vec4 c = vec4(0.0);
-  mainCubemap(c, gl_FragCoord.xy, vec3(0.0), normalize(d));
-  aphexFragColor = c;
+  vec2 aphexSt = gl_FragCoord.xy / iResolution.xy * 2.0 - 1.0;
+  vec3 aphexDir = aphexCubeFace == 0 ? vec3(1.0, -aphexSt.y, -aphexSt.x)
+         : aphexCubeFace == 1 ? vec3(-1.0, -aphexSt.y, aphexSt.x)
+         : aphexCubeFace == 2 ? vec3(aphexSt.x, 1.0, aphexSt.y)
+         : aphexCubeFace == 3 ? vec3(aphexSt.x, -1.0, -aphexSt.y)
+         : aphexCubeFace == 4 ? vec3(aphexSt.x, -aphexSt.y, 1.0)
+         : vec3(-aphexSt.x, -aphexSt.y, -1.0);
+  vec4 aphexColor = vec4(0.0);
+  mainCubemap(aphexColor, gl_FragCoord.xy, vec3(0.0), normalize(aphexDir));
+  aphexFragColor = aphexColor;
 }`;
 
 // ---- Stock textures, made in code (shared by every kit scene) ----
@@ -355,7 +364,7 @@ export class PassRun {
       glslVersion: THREE.GLSL3,
       uniforms,
       vertexShader: QUAD_VS,
-      fragmentShader: header(cube) + glsl + (id === 'cube' ? CUBE_MAIN : IMAGE_MAIN),
+      fragmentShader: header(cube) + glsl + (id === 'cube' ? CUBE_MAIN : id === 'image' ? IMAGE_MAIN : BUFFER_MAIN),
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
@@ -367,6 +376,7 @@ export class PassRun {
 }
 
 const QUAD = new THREE.PlaneGeometry(2, 2);
+const EMPTY = new THREE.Scene(); // rendering it draws nothing; three then rebuilds a mipmapped target's mips
 
 function fail(name: string, msg: string): Error { return new Error('shadertoy kit: ' + name + ': ' + msg); }
 
@@ -397,7 +407,7 @@ export class ShadertoyScene implements Scene {
   private travelStep = 0;
   private lastTravel = -1;
   private fps = 60;
-  private dateSec = 0;
+  private date = new Date();
   private usesSound = false;
   private failed = '';
   private s: {
@@ -507,14 +517,12 @@ export class ShadertoyScene implements Scene {
     const quad = new THREE.Mesh(QUAD, this.show);
     quad.frustumCulled = false;
     this.scene.add(quad);
-    this.setDate();
   }
 
   enter(): void {
     this.needsClear = true;
     this.travelSec = 0;
     this.lastTravel = -1;
-    this.setDate();
   }
 
   resize(w: number, h: number): void {
@@ -532,19 +540,30 @@ export class ShadertoyScene implements Scene {
     }
     this.needsClear = true;
     if (r && !this.compiled) {
-      // Start every program compiling now (behind the intro), not on the scene's first frame in the set
+      // Start every program compiling now (behind the intro), not on the scene's first frame in the set.
+      // main.ts calls resize() outside its scene-error handler, so a throw here is kept for update(), which the page handles.
       this.compiled = true;
-      for (let i = 0; i < this.passes.length; i++) r.compile(this.passes[i].scene, this.camera);
+      for (let i = 0; i < this.passes.length; i++) {
+        try {
+          r.compile(this.passes[i].scene, this.camera);
+        } catch (e) {
+          this.failed = 'shadertoy kit: ' + this.name + ' pass ' + this.passes[i].id + ' failed to compile: ' + (e as Error).message;
+          console.error(this.failed);
+          return;
+        }
+      }
       r.compile(this.scene, this.camera);
     }
   }
 
   private build(r: KitRenderer | null): void {
     this.built = true;
-    const canFull = !!r && r.extensions.has('EXT_color_buffer_float') && r.extensions.has('OES_texture_float_linear');
+    const renderFloat = !!r && r.extensions.has('EXT_color_buffer_float');
+    const filterFloat = !!r && r.extensions.has('OES_texture_float_linear');
     for (let i = 0; i < this.passes.length; i++) {
       const p = this.passes[i];
-      const opts = { type: p.full && canFull ? THREE.FloatType : THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, samples: 0 };
+      const full = p.full && renderFloat && (p.filter === 'nearest' || filterFloat); // nearest readers need no float filtering
+      const opts = { type: full ? THREE.FloatType : THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, samples: 0 };
       const n = p.feedback ? 2 : 1;
       for (let j = 0; j < n; j++) {
         const t: Target = p.id === 'cube'
@@ -558,9 +577,10 @@ export class ShadertoyScene implements Scene {
   }
 
   private setDate(): void {
-    const d = new Date();
-    this.dateSec = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-    this.s.iDate.value.set(d.getFullYear(), d.getMonth(), d.getDate(), this.dateSec);
+    const d = this.date;
+    d.setTime(Date.now());
+    this.s.iDate.value.set(d.getFullYear(), d.getMonth(), d.getDate(),
+      d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000);
   }
 
   update(f: Frame): void {
@@ -578,7 +598,7 @@ export class ShadertoyScene implements Scene {
     this.travelSec += this.travelStep;
     if (f.dt > 0) this.fps += (1 / f.dt - this.fps) * 0.05;
     this.s.iFrameRate.value = this.fps;
-    this.s.iDate.value.w = this.dateSec + f.t;
+    this.setDate();
     this.s.iMouse.value.set(this.mouse.x * this.w, this.mouse.y * this.h, this.mouse.z * this.w, this.mouse.w * this.h);
     if (this.usesSound) sound.update(a);
 
@@ -606,6 +626,8 @@ export class ShadertoyScene implements Scene {
         for (let face = 0; face < faces; face++) {
           r.setRenderTarget(p.targets[j] as THREE.WebGLRenderTarget, face);
           r.clear(true, false, false);
+          // three rebuilds a mipmapped target's mips after a render: the stale levels of the last visit go too
+          if (face === faces - 1 && p.targets[j].texture.generateMipmaps) r.render(EMPTY, this.camera);
         }
       }
     }
@@ -618,28 +640,27 @@ export class ShadertoyScene implements Scene {
     for (let i = 0; i < 4; i++) {
       const c = p.channels[i];
       let tex: THREE.Texture | null = c.tex;
-      let w = 512, h = 2;
+      let w = 0, h = 0; // an empty channel reports 0, as on Shadertoy
       if (c.pass) {
         tex = c.pass.targets[c.pass.latest].texture;
         w = c.pass.id === 'cube' ? this.cubeSize : this.w;
         h = c.pass.id === 'cube' ? this.cubeSize : this.h;
-      } else {
+      } else if (c.stock) {
         if (c.stock === 'logo') tex = U.uLogo.value || BLACK;
         else if (c.stock === 'logo-sdf') tex = U.uSdf.value || BLACK;
         const img = tex && (tex.image as { width?: number; height?: number } | null);
-        w = img && img.width || 1;
-        h = img && img.height || 1;
+        w = img && img.width || 0;
+        h = img && img.height || 0;
       }
       p.u.ch[i].value = tex;
-      p.u.iChannelResolution.value[i].set(w, h, 1);
-      p.u.iChannelTime.value[i] = time;
+      p.u.iChannelResolution.value[i].set(w, h, w > 0 ? 1 : 0);
+      p.u.iChannelTime.value[i] = c.stock === 'sound' ? time : 0; // only a playing input has a playback time
     }
     const write = p.feedback ? 1 - p.latest : p.latest;
     const target = p.targets[write];
     if (p.id === 'cube') {
       for (let face = 0; face < 6; face++) {
-        p.u.face.value = face;
-        p.material.uniformsNeedUpdate = true;
+        p.u.face.value = face; // uploaded on each render(): three resets its current material after every render
         r.setRenderTarget(target as THREE.WebGLRenderTarget, face);
         r.render(p.scene, this.camera);
       }
