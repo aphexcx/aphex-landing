@@ -51,9 +51,13 @@ varying vec3 vCol;
 varying vec3 vQ;   // position in the capsule, in radii: x along the streak, y across, z = half the streak's length
 varying vec3 vFx;  // glint, comet tail, bokeh
 
+// NaN guards: a square, never pow() of what can be negative; a unit vector, never normalize() of what can be zero
+float sq(float x) { return x * x; }
+vec3 unit(vec3 v) { return v / max(length(v), 1e-4); }
+
 // The shock fronts of the last two kicks at distance d (k: how sharp, v: how fast relative to the logo's)
 float shock(float d, vec4 sa, vec4 sb, vec4 sd, float k, float v) {
-  return sb.x * exp(-pow((d - sa.w * v) * k, 2.0)) + sd.y * exp(-pow((d - sd.x * v) * k, 2.0));
+  return sb.x * exp(-sq((d - sa.w * v) * k)) + sd.y * exp(-sq((d - sd.x * v) * k));
 }
 
 // A few sparks at a time flare into four-point stars; p is the share of sparks lit at once.
@@ -133,7 +137,7 @@ vec3 logoPos(vec4 sa, vec4 sb, vec4 sd) {
   p += vec3(sin(t * 1.7 + aB.y * 31.0), cos(t * 1.3 + aB.z * 29.0), sin(t * 1.1 + aB.w * 23.0))
        * (0.006 + 0.022 * uHigh * uInt);
   // the kick: a fifth of the sparks leap off the surface and spring back; the rest hold the letter
-  vec3 dir = normalize(n * 0.8 + vec3(p.x * 0.05, p.y * 0.25, 0.45) + (aB.xyz - 0.5) * 0.9);
+  vec3 dir = unit(n * 0.8 + vec3(p.x * 0.05, p.y * 0.25, 0.45) + (aB.xyz - 0.5) * 0.9);
   float leap = smoothstep(0.8, 1.0, aB.w);
   p += dir * sa.z * (0.05 + 1.8 * leap);
   // the kick's shock front runs out from the middle through the letters (a ripple: it lights them more than it moves them)
@@ -163,7 +167,7 @@ void main() {
   vec3 c = mix(uLogoB, uLogoA, zc * zc);
   c = mix(c, uLogoA, wall * 0.35);
   // the bar's sweep: a band of light runs across the letters
-  float band = exp(-pow((aA.x + 0.3 * aA.y - uSweep) * 1.5, 2.0)) * uSweepAmp;
+  float band = exp(-sq((aA.x + 0.3 * aA.y - uSweep) * 1.5)) * uSweepAmp;
   float rim = wall * pow(max(0.0, dot(aC.xy, vec2(cos(uSc.z * 1.7), sin(uSc.z * 1.7)))), 3.0);
   float scan = 1.0 - (1.0 - wall) * 0.35 * smoothstep(0.3, 1.0, sin(aA.y * 34.0 - uSa.x * 1.5));
   float lift = (0.6 + 1.2 * wall + 1.6 * rim) * scan * (0.85 + 0.35 * uBeat + 0.2 * uKick) + 1.6 * band;
@@ -230,7 +234,7 @@ vec4 swarmPos(vec4 sa, vec4 sb, vec4 sc, vec4 sd) {
     float m = smoothstep(aB.w * 0.5, aB.w * 0.5 + 0.5, sb.y);
     vec4 Q = shape(sc.y, sa, sc);
     P = mix(P, Q, m);
-    P.xyz += normalize(aB.xyz - 0.5 + vec3(0.0, 0.0, 0.01)) * sin(m * PI) * 2.4;
+    P.xyz += unit(aB.xyz - 0.5 + vec3(0.0, 0.0, 0.01)) * sin(m * PI) * 2.4;
   }
   vec3 p = P.xyz * (1.0 + sb.z * 0.07);
   float d = length(p);
@@ -267,7 +271,7 @@ vec3 emberPos(vec4 sa, vec4 sb, out float age) {
   vec3 p = aA.xyz + aC.xyz * 0.03;
   vec3 v = aC.xyz * 0.3 + vec3(0.0, 0.5, -0.3) * (0.5 + 0.9 * aB.z);
   p += v * t + vec3(sin(t * 1.3 + aB.w * 30.0), sin(t * 1.1 + aB.z * 25.0), cos(t * 0.9 + aB.x * 20.0)) * age * age * 1.1;
-  vec3 o = normalize(p - vec3(0.0, 0.0, -1.0));
+  vec3 o = unit(p - vec3(0.0, 0.0, -1.0));
   p += o * (sa.z * 1.4 * (0.3 + age) + sb.w * (2.0 + 6.0 * aB.z));
   return p;
 }
