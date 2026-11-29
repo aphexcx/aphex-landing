@@ -15,6 +15,7 @@ import { Scene, U, updateShared } from './scene';
 import { horizon, infiniteZoom, lattice, tunnel } from './scenes/shaders';
 import { Flythrough, Galaxy, Hero, initEnv, Letters, Particles, WireEcho } from './scenes/three-scenes';
 import { Chamber, Machine } from './scenes/machine';
+import { fractalPyramid } from './scenes/fractal-pyramid';
 import { DemoSource } from './demo';
 
 declare global {
@@ -144,6 +145,7 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
     function () { return new Galaxy(); }, function () { return new Machine(); }, function () { return new Chamber(); }, lattice, function () { return new Flythrough(); },
     tunnel, function () { return new Hero(); }, function () { return new Particles(); }, infiniteZoom,
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
+    fractalPyramid,
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
