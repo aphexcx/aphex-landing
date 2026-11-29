@@ -146,14 +146,14 @@ vec3 getObjectColor(vec3 p) {
   return pal((fam + uRoute) / 3.0) * 0.85 + 0.06;
 }
 
-vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool logo) {
+vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool onLogo) {
   vec3 ld = lp - sp;
   float lDist = max(length(ld), 0.001);
   ld /= lDist;
   float atten = 1. / (1.0 + lDist * 0.2 + lDist * lDist * 0.1);
   float diff = max(dot(sn, ld), 0.);
   float spec = pow(max(dot(reflect(-ld, sn), -rd), 0.0), 8.0);
-  vec3 objCol = logo ? uColA * 0.2 + 0.03 : getObjectColor(sp);
+  vec3 objCol = onLogo ? uColA * 0.2 + 0.03 : getObjectColor(sp);
   vec3 sceneCol = (objCol * (diff + 0.15) + mix(uColA, vec3(1.0), 0.5) * spec * 2.) * atten * uGain;
   // a second light behind the logo: rim on the cubes around the clearing
   vec3 bd = uBackPos - sp;
@@ -165,9 +165,9 @@ vec3 doColor(in vec3 sp, in vec3 rd, in vec3 sn, in vec3 lp, bool logo) {
 }
 
 // Emission (not shadowed): the logo's voxels glow, the lattice's edges glow with their band.
-vec3 emission(vec3 p, vec3 rd, float t, bool logo) {
+vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
   float px = t / (uRes.y * uFocal);
-  if (logo) {
+  if (onLogo) {
     vec3 q = logoLocal(p);
     vec3 g = q * VOX + vec3(0.0, 0.5, 0.5);
     vec3 id = floor(g);
@@ -240,8 +240,8 @@ void main() {
   float fog = smoothstep(0., .95, t / FAR);
   vec3 sp = ro + rd * t;
   vec3 sn = getNormal(sp);
-  bool logo = isLogo(sp);
-  vec3 sceneColor = doColor(sp, rd, sn, lp, logo);
+  bool hitLogo = isLogo(sp);
+  vec3 sceneColor = doColor(sp, rd, sn, lp, hitLogo);
   float sh = softShadow(sp, lp, 16.);
 
   // SECOND PASS - REFLECTED RAY
@@ -249,13 +249,13 @@ void main() {
   float t2 = traceRef(sp + rr * .01, rr);
   vec3 rp = sp + rr * .01 + rr * t2;
   vec3 rn = getNormal(rp);
-  bool rlogo = isLogo(rp);
+  bool rLogo = isLogo(rp);
   float rfog = smoothstep(0., .95, t2 / FAR);
-  vec3 refl = (doColor(rp, rr, rn, lp, rlogo) + emission(rp, rr, t + t2, rlogo)) * (1.0 - rfog);
-  sceneColor += refl * (logo ? 0.25 : .35);
+  vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
+  sceneColor += refl * (hitLogo ? 0.25 : .35);
 
   sceneColor *= sh;
-  sceneColor += emission(sp, rd, t, logo);
+  sceneColor += emission(sp, rd, t, hitLogo);
 
   // haze in place of black, lit down the tunnel behind the logo
   vec3 toBack = normalize(uBackPos - ro);
