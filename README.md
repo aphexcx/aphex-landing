@@ -34,6 +34,7 @@ Scenes of the live visualizer ported from Shadertoy shaders:
 ```sh
 npm ci
 npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
+npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test
 ```
 
 ## Hosting
