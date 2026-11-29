@@ -33,6 +33,8 @@ vec3 logoLocal(vec3 p) {
   return vec3(dot(d, uLogoX), dot(d, uLogoY), dot(d, uLogoZ));
 }
 float sq(float x) { return x * x; }
+// a cheap bell, close to exp(-x*x): 1 at 0, 0 beyond |x| = 1.6
+float bump(float x) { float b = max(1.0 - x * x * 0.39, 0.0); return b * b; }
 float beatEq(vec3 fp, float n) {
   float bin = fract(n);
   float fam = mod(fp.x + fp.y + fp.z, 3.0);
@@ -41,8 +43,8 @@ float beatEq(vec3 fp, float n) {
   vec3 c = fp + 0.5;
   float dl = length(c - uLogoPos);
   // a shell out of the logo on every bar, a bigger one on the phrase
-  float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar);
-  float big = exp(-sq((dl - uPhrase * 34.0) / 2.4)) * (1.0 - uPhrase);
+  float shell = bump((dl - uBar * 26.0) / 1.6) * (1.0 - uBar);
+  float big = bump((dl - uPhrase * 34.0) / 2.4) * (1.0 - uPhrase);
   float e = 0.06 + 0.44 * lvl * bin * bin * dance
           + (fam < 0.5 ? 0.3 * uKick * (0.4 + 0.6 * bin) * dance : 0.0)
           + (0.24 * shell + 0.3 * big) * dance
@@ -99,8 +101,16 @@ float mapLogo(vec3 p) {
   return min(cube, wall);
 }
 
+// Inside the clearing no cube can be nearer than its walls (cubes grow only from cells whose centres lie
+// beyond them): a safe step there, so rays across the clearing and down the tunnel do not creep cell by cell.
+float clearSafe(vec3 p) {
+  vec3 q = logoLocal(p);
+  float behind = clamp(-q.z / 16.0, 0.0, 1.0);
+  vec2 hw = mix(vec2(3.7, 1.9), vec2(2.6, 2.1), behind);
+  return min(min(hw.x - abs(q.x), hw.y - abs(q.y)), min(q.z + 18.0, uClear - q.z)) - 0.4;
+}
 float map(vec3 p) {
-  return min(mapLattice(p), mapLogo(p));
+  return min(max(mapLattice(p), clearSafe(p)), mapLogo(p));
 }
 
 // ---- Shane's traces ------------------------------------------------------------------------------
@@ -132,8 +142,8 @@ float softShadow(vec3 ro, vec3 lp, float k) {
   for (int i = 0; i < maxIterationsShad; i++) {
     float h = map(ro + rd * dist);
     shade = min(shade, smoothstep(0.0, 1.0, k * h / dist));
-    dist += clamp(h, .02, .2);
-    if (h < 0.0 || dist > end) break;
+    dist += clamp(h, .02, .5);   // Shane's stride cap was 0.2; a step never passes the nearest surface either way
+    if (h < 0.0 || dist > end || shade < 0.02) break;
   }
   return min(max(shade, 0.) + 0.25, 1.0);
 }
