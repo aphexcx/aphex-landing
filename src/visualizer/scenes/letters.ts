@@ -27,6 +27,21 @@ const SPARKS = 1200;
 const SLOTS = 4;            // spark bursts alive at once
 const DUST = 1800;
 const DUST_LEN = 64;
+/**
+ * The floor's travelling coordinate wraps at FLOOR_WRAP world units. Everything it feeds must repeat with a period
+ * that divides the wrap, or the floor jumps at the wrap: the grid lines (cells of 1 and 4 units) and the noise
+ * layers below (scale = noise cells per world unit; each octave doubles it).
+ */
+export const FLOOR_WRAP = 64;
+export const FLOOR_GRID = [1, 4];
+export const FLOOR_NOISE = [
+  { name: 'puddles', scale: 0.125, octaves: 4, tiled: true },
+  { name: 'asphalt grain', scale: 14, octaves: 1, tiled: true },
+  { name: 'ripples', scale: 1.25, octaves: 1, tiled: true },
+];
+/** Noise cells per wrap for a floor noise layer (a whole number: the layer repeats across the wrap). */
+function cellsPerWrap(i: number): string { return (FLOOR_WRAP * FLOOR_NOISE[i].scale).toFixed(1); }
+const LOCKED = 0.15;       // under this the pieces count as home
 const SDF_K = 2 * 32 * (10 / 512); // SDF texel value -> world units (logo 10 wide, 512 texels, +-32 px range)
 const FY = '(' + FLOOR_Y.toFixed(2) + ')'; // the floor's height, for the shaders
 
@@ -95,6 +110,19 @@ varying vec4 vUv;
 varying vec3 vWP;
 ${SQ}
 ${NOISE}
+// Value noise whose lattice repeats every per cells along y: the floor's scroll wraps at FLOOR_WRAP world units,
+// so every layer it feeds is given a whole number of cells per wrap (FLOOR_NOISE) and never jumps at the wrap.
+float vnoiseT(vec2 p, float per) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float y0 = mod(i.y, per), y1 = mod(i.y + 1.0, per);
+  return mix(mix(lh(vec2(i.x, y0)), lh(vec2(i.x + 1.0, y0)), u.x), mix(lh(vec2(i.x, y1)), lh(vec2(i.x + 1.0, y1)), u.x), u.y);
+}
+float fbmT(vec2 p, float per) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * vnoiseT(p, per); p = p * 2.0 + vec2(17.1, 0.0); per *= 2.0; a *= 0.5; }
+  return s;
+}
 float gridLine(vec2 p, float cell, float w) {
   vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell;
   vec2 fw = fwidth(p);
@@ -110,10 +138,11 @@ void main() {
   vec2 fp = vWP.xz;
   vec2 sp = vec2(fp.x, fp.y - uScroll);          // floor coordinates that travel with the world
   // Puddles: some of the floor is a clean mirror, some is wet asphalt
-  float pud = smoothstep(0.38, 0.62, fbm(sp * 0.11 + 3.7));
-  float grain = vnoise(sp * 14.0);
+  float pud = smoothstep(0.38, 0.62, fbmT(sp * ${FLOOR_NOISE[0].scale.toFixed(4)} + 3.7, ${cellsPerWrap(0)}));
+  float grain = vnoiseT(sp * ${FLOOR_NOISE[1].scale.toFixed(4)}, ${cellsPerWrap(1)});
   // Ripples bend the reflection a little
-  vec2 rip = vec2(vnoise(sp * 1.3 + uTime * 0.15), vnoise(sp * 1.3 + 7.1 - uTime * 0.12)) - 0.5;
+  vec2 rip = vec2(vnoiseT(sp * ${FLOOR_NOISE[2].scale.toFixed(4)} + uTime * 0.15, ${cellsPerWrap(2)}),
+                  vnoiseT(sp * ${FLOOR_NOISE[2].scale.toFixed(4)} + 7.1 - uTime * 0.12, ${cellsPerWrap(2)})) - 0.5;
   vec4 uv = vUv;
   uv.xy += rip * (0.012 - 0.008 * pud) * uv.w;
   // Streaky wet reflection: a vertical blur in screen space, wider on the asphalt than in the puddles
@@ -499,14 +528,19 @@ function stageEnvironment(): THREE.DataTexture {
   return tex;
 }
 
-interface Piece {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshStandardMaterial;
+/** A piece of the word: its geometry and how it moves (plain data, so the choreography can be tested). */
+export interface PieceShape {
+  geo: THREE.BufferGeometry;
   letter: number;
   home: THREE.Vector3;      // where it sits in the word (world)
   dirs: THREE.Vector3[];    // break-apart offset for each pattern
   axis: THREE.Vector3;      // its own tumble axis
   phase: number;
+}
+
+interface Piece extends PieceShape {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
   pulse: { value: number };
 }
 
@@ -572,6 +606,177 @@ function splitLetter(g: THREE.BufferGeometry): Array<{ geo: THREE.BufferGeometry
   return out;
 }
 
+/** The fourteen pieces, cut from the letters of logo.ts, with their break-apart directions (seeded, so stable). */
+export function pieceShapes(): PieceShape[] {
+  const R = rng(0xA9E7);
+  const out: PieceShape[] = [];
+  letterGeometries({ depth: DEPTH, bevel: BEVEL }).forEach(function (lg, li) {
+    splitLetter(lg).forEach(function (pc) {
+      const home = new THREE.Vector3(pc.center.x + LETTER_CENTERS[li], pc.center.y, 0);
+      const rel = home.x - LETTER_CENTERS[li];
+      const sgn = (out.length % 2 === 0 ? 1 : -1);
+      const dirs = [
+        // 0: exploded view, mostly in depth: from the front the word still reads
+        new THREE.Vector3(rel * 0.18, (R() - 0.5) * 0.22, sgn * (0.55 + R() * 0.95)),
+        // 1: split-flap: the bars of each letter spread up and down a little
+        new THREE.Vector3(rel * 0.25 + home.x * 0.04, home.y * 0.55 + (R() - 0.5) * 0.15, (R() - 0.5) * 0.8),
+        // 2: wave: the letters ride up on a curve (the pieces of a letter stay together)
+        new THREE.Vector3(rel * 0.12, 0.5 * Math.sin(li * 1.3 + 0.6) + 0.3, 0.45),
+        // 3: lift: the whole word rises, its bars a little apart
+        new THREE.Vector3(rel * 0.12, 0.45 + 0.15 * Math.sin(li * 1.7) + home.y * 0.2, 0.35),
+      ];
+      const axis = new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
+      out.push({ geo: pc.geo, letter: li, home, dirs, axis, phase: R() * Math.PI * 2 });
+    });
+    lg.dispose();
+  });
+  return out;
+}
+
+/**
+ * The choreography on the music's clock: the break over the 16-beat phrase, the bang on a drop or an entrance,
+ * the lock-in impacts, and where each piece is. No three.js scene objects, so it is tested on its own.
+ */
+export class Choreo {
+  pattern = 0;
+  amp = 0;
+  E = 0;              // the phrase's break envelope
+  B = 0;              // the bang (drop / entrance)
+  apart = 0;
+  calm = 0;
+  flo = 0;            // the bar-4 flourish, 0..1
+  impact = false;     // a lock-in landed this frame
+  impactAt = -99;     // scene time of the last lock-in
+  private prevP16 = 0;
+  private wasApart = 0;
+  private bangStart = -99;
+  private bangT = -99;
+  private bangLen = 2;
+  private bangPeak = 0;
+  private bangPending = false;
+  private entering = true;
+  private lastImpact = -99;   // in beats
+  private v1 = new THREE.Vector3();
+  private v2 = new THREE.Vector3();
+  private q2 = new THREE.Quaternion();
+  private e1 = new THREE.Euler();
+  private yAxis = new THREE.Vector3(0, 1, 0);
+  private xAxis = new THREE.Vector3(1, 0, 0);
+
+  enter(): void {
+    this.entering = true;
+    this.bangPending = false;
+    this.impactAt = -99;
+    this.bangStart = this.bangT = this.lastImpact = -99;
+    this.wasApart = 0;
+  }
+
+  step(a: AudioFrame, beats: number, t: number, dt: number, travel: number): void {
+    const amp = this.amp = smooth(0.3, 0.75, a.intensity);
+    const p16 = mod(a.beatIndex, 16) + clamp01(a.beatPhase);
+    const wrapped = p16 < this.prevP16 - 8;               // the phrase turned over: the one
+    this.prevP16 = p16;
+    // Drop or a fresh entrance: blow the word apart and land it on a beat. A plain entrance bursts only when it
+    // can land before the phrase's break (bar 3); later in the phrase the word comes on as the phrase has it,
+    // and its own lock-in on the one is the landing.
+    if (this.entering) {
+      this.entering = false;
+      const len = (1 - clamp01(a.beatPhase)) + 1;
+      if (a.onDrop || p16 + len <= 7.75) {
+        this.bangStart = beats;
+        this.bangT = t;
+        this.bangPeak = a.onDrop ? 1.7 : 1.2;
+        this.bangLen = a.onDrop ? 2 : len;
+        this.bangPending = true;
+      }
+    } else if (a.onDrop) {
+      this.bangStart = beats;
+      this.bangT = t;
+      this.bangPeak = 1.7;
+      this.bangLen = 2;
+      this.bangPending = true;
+    }
+    // ---- Break envelope over the phrase ----
+    let E = 0;
+    if (p16 >= 8 && p16 < 9) E = outBack(p16 - 8);
+    else if (p16 >= 9 && p16 < 15) E = 1 + 0.035 * (p16 - 9) + 0.12 * a.kick;
+    else if (p16 >= 15) E = (1.21 + 0.12 * a.kick) * (1 - inCubic(p16 - 15));
+    E *= amp;
+    this.E = E;
+    // calm drift apart in a breakdown, slow as breathing
+    this.calm = (1 - amp) * 0.22 * (0.5 - 0.5 * Math.cos(travel * Math.PI / 8));   // 16 beats a breath
+    let B = 0;
+    // in beats; with no tempo at all the bang still lands, at two beats a second
+    const bb = a.bpm > 0 ? beats - this.bangStart : (t - this.bangT) * 2;
+    if (bb >= 0 && bb < this.bangLen) {
+      const rise = Math.min(0.12, this.bangLen * 0.2);
+      B = bb < rise && this.bangPeak > 1.5 ? this.bangPeak * (bb / rise) : this.bangPeak * (1 - inCubic((bb - rise) / (this.bangLen - rise)));
+    }
+    this.B = B;
+    const apart = this.apart = Math.max(E, B);
+    // ---- Impacts: the one, and the bang landing; only when the pieces are home, once per lock-in ----
+    let impact = false;
+    if (this.bangPending && bb >= this.bangLen) { this.bangPending = false; impact = E < LOCKED; }
+    if (wrapped && this.wasApart > 0.25 && !this.bangPending && apart < LOCKED) impact = true;
+    this.wasApart = Math.max(E, this.wasApart * Math.exp(-dt * 0.5));   // the phrase's break alone
+    if (wrapped) this.wasApart = E;
+    if (impact && beats - this.lastImpact < 1.5) impact = false;
+    this.impact = impact;
+    if (impact) { this.impactAt = t; this.lastImpact = beats; }
+    this.flo = p16 >= 12 && p16 < 15 ? (p16 - 12) / 3 : p16 >= 15 ? 1 : 0;
+  }
+
+  /** Where a piece is now (pop: its letter's kick pop, 0..1). */
+  place(p: PieceShape, t: number, pop: number, kick: number, pos: THREE.Vector3, quat: THREE.Quaternion): void {
+    const pat = this.pattern, amp = this.amp, E = this.E, B = this.B, apart = this.apart, flo = this.flo;
+    const li = p.letter;
+    const lc = LETTER_CENTERS[li];
+    // offset from home: the phrase's break and the bang add (both are continuous, so their sum is)
+    const v1 = this.v1;
+    v1.copy(p.dirs[pat]).multiplyScalar(E).addScaledVector(p.dirs[0], B * 0.8).addScaledVector(p.dirs[1], B * 0.6);
+    v1.z += this.calm * p.dirs[0].z;
+    // the flourish on bar 4 runs across the word as a wave, so most of the word faces front at any time;
+    // a bang in flight fades it out smoothly
+    const fl = amp * clamp01(1 - B * 2.5);
+    const thL = inOut((flo * 3 - li * 0.5) / 0.95) * fl;                 // per letter: 0.95 beat each, half a beat apart
+    const thP = inOut((flo * 3 - (p.home.x + 5) * 0.22) / 0.75) * fl;    // per piece, left to right
+    quat.identity();
+    const v2 = this.v2.set(p.home.x + v1.x - lc, p.home.y + v1.y, v1.z);    // relative to the letter's pivot
+    if (pat === 0) {
+      // exploded view: each letter turns once around its upright
+      this.q2.setFromAxisAngle(this.yAxis, thL * Math.PI * 2);
+      v2.applyQuaternion(this.q2);
+      quat.copy(this.q2);
+    } else if (pat === 1) {
+      // split-flap: every piece flips over once, in a wave from A to X
+      quat.setFromAxisAngle(this.xAxis, thP * Math.PI * 2 - apart * 0.22);
+    } else if (pat === 2) {
+      // wave: the letters ride up and each tumbles forward once
+      this.q2.setFromAxisAngle(this.xAxis, -thL * Math.PI * 2);
+      v2.applyQuaternion(this.q2);
+      quat.copy(this.q2);
+    } else {
+      // lift: the word levitates and the letters hop in turn, then it slams down on the one
+      v2.y += Math.sin(Math.PI * clamp01((flo * 3 - li * 0.38) / 0.75)) * 0.45 * fl;
+      quat.setFromAxisAngle(this.xAxis, Math.sin(Math.PI * clamp01((flo * 3 - li * 0.38) / 0.75)) * 0.25 * fl);
+    }
+    if (apart > 0 && pat !== 1) {
+      // a slight lean while apart
+      this.e1.set(Math.sin(p.phase) * 0.12 * apart, Math.cos(p.phase) * 0.16 * apart, 0);
+      this.q2.setFromEuler(this.e1);
+      quat.multiply(this.q2);
+    }
+    pos.set(lc + v2.x, v2.y, v2.z);
+    pos.y += Math.sin(t * 1.3 + li * 0.9) * 0.05 * (0.4 + 0.6 * amp);
+    // never into the floor, whatever the turn (a bar's half-diagonal is under 0.6)
+    pos.y = Math.max(pos.y, FLOOR_Y + 0.6);
+    pos.z += pop * 0.55 * amp + kick * 0.06 * amp;
+    // the landing: a short recoil after the impact
+    const si = t - this.impactAt;
+    if (si >= 0 && si < 0.4) pos.z -= Math.sin(si / 0.4 * Math.PI) * 0.12 * Math.exp(-si * 6);
+  }
+}
+
 // Colour routing: for each role, a weight over the palette's (a, b, c), one set per routing.
 // Roles: body, edge, beamA, beamB, gate, grid, horizon, halo
 const ROUTES: number[][][] = [
@@ -620,17 +825,8 @@ export class Letters extends Base {
   private roleCol: THREE.Color[] = [];
 
   // choreography state
-  private pattern = 0;
+  private ch = new Choreo();
   private lastVariant = -1;
-  private prevP16 = 0;
-  private wasApart = 0;
-  private bangStart = -99;
-  private bangT = -99;
-  private bangLen = 2;
-  private bangPeak = 0;
-  private bangPending = false;
-  private entering = true;
-  private impactAt = -99;
   private sweepAt = -99;
   private kickAt = -99;
   private kickRing = 0;
@@ -646,13 +842,6 @@ export class Letters extends Base {
   private fogCol = new THREE.Color();
   private tmpC = new THREE.Color();
   private tmpC2 = new THREE.Color();
-  private v1 = new THREE.Vector3();
-  private v2 = new THREE.Vector3();
-  private q1 = new THREE.Quaternion();
-  private q2 = new THREE.Quaternion();
-  private e1 = new THREE.Euler();
-  private yAxis = new THREE.Vector3(0, 1, 0);
-  private xAxis = new THREE.Vector3(1, 0, 0);
   private look = new THREE.Vector3(0, 0.1, 0);
 
   constructor() {
@@ -665,45 +854,27 @@ export class Letters extends Base {
     this.applyRoute(0, true);
 
     // ---- The pieces ----
-    const letters = letterGeometries({ depth: DEPTH, bevel: BEVEL });
     const shared = {
       uEdge: this.uEdge, uGlow: this.uGlow, uSweep: this.uSweep, uSweepCol: this.uSweepCol, uScan: this.uScan,
       uSdf: U.uSdf, uKick: U.uKick, uInt: U.uInt,
     };
-    letters.forEach((lg, li) => {
-      splitLetter(lg).forEach((pc) => {
-        const home = new THREE.Vector3(pc.center.x + LETTER_CENTERS[li], pc.center.y, 0);
-        const pulse = { value: 0 };
-        const uHome = { value: new THREE.Vector2(home.x, home.y) };
-        const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.16, envMap: this.env, envMapIntensity: 0.85 });
-        mat.onBeforeCompile = function (sh) {
-          Object.assign(sh.uniforms, shared, { uPulse: pulse, uHome: uHome });
-          sh.vertexShader = 'varying vec3 vOP;\nvarying vec3 vON;\nvarying vec3 vWP;\n' + sh.vertexShader.replace(
-            '#include <project_vertex>',
-            '#include <project_vertex>\n  vOP = position; vON = normal; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-          sh.fragmentShader = PIECE_FS_HEAD + sh.fragmentShader
-            .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + PIECE_ROUGH)
-            .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + PIECE_EMISSIVE);
-        };
-        const mesh = new THREE.Mesh(pc.geo, mat);
-        mesh.position.copy(home);
-        const rel = home.x - LETTER_CENTERS[li];
-        const sgn = (this.pieces.length % 2 === 0 ? 1 : -1);
-        const dirs = [
-          // 0: exploded view, mostly in depth: from the front the word still reads
-          new THREE.Vector3(rel * 0.18, (R() - 0.5) * 0.22, sgn * (0.55 + R() * 0.95)),
-          // 1: split-flap: the bars of each letter spread up and down a little
-          new THREE.Vector3(rel * 0.25 + home.x * 0.04, home.y * 0.55 + (R() - 0.5) * 0.15, (R() - 0.5) * 0.8),
-          // 2: wave: the letters ride up on a curve (the pieces of a letter stay together)
-          new THREE.Vector3(rel * 0.12, 0.5 * Math.sin(li * 1.3 + 0.6) + 0.3, 0.45),
-          // 3: lift: the whole word rises, its bars a little apart
-          new THREE.Vector3(rel * 0.12, 0.45 + 0.15 * Math.sin(li * 1.7) + home.y * 0.2, 0.35),
-        ];
-        const axis = new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
-        this.pieces.push({ mesh, mat, letter: li, home, dirs, axis, phase: R() * Math.PI * 2, pulse });
-        this.scene.add(mesh);
-      });
-      lg.dispose();
+    pieceShapes().forEach((ps) => {
+      const pulse = { value: 0 };
+      const uHome = { value: new THREE.Vector2(ps.home.x, ps.home.y) };
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.16, envMap: this.env, envMapIntensity: 0.85 });
+      mat.onBeforeCompile = function (sh) {
+        Object.assign(sh.uniforms, shared, { uPulse: pulse, uHome: uHome });
+        sh.vertexShader = 'varying vec3 vOP;\nvarying vec3 vON;\nvarying vec3 vWP;\n' + sh.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n  vOP = position; vON = normal; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.fragmentShader = PIECE_FS_HEAD + sh.fragmentShader
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + PIECE_ROUGH)
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + PIECE_EMISSIVE);
+      };
+      const mesh = new THREE.Mesh(ps.geo, mat);
+      mesh.position.copy(ps.home);
+      this.pieces.push(Object.assign({ mesh, mat, pulse }, ps));
+      this.scene.add(mesh);
     });
 
     // ---- The floor: a mirror (renders the scene once more, at half size) ----
@@ -881,12 +1052,9 @@ export class Letters extends Base {
 
   enter(): void {
     for (let i = 0; i < this.pieces.length; i++) this.pieces[i].pulse.value = 0;
-    this.entering = true;
+    this.ch.enter();
     this.lastVariant = -1;   // a fresh entrance cuts straight to its camera and colours
-    this.bangPending = false;
-    this.impactAt = this.sweepAt = this.kickAt = -99;
-    this.bangStart = this.bangT = -99;
-    this.wasApart = 0;
+    this.sweepAt = this.kickAt = -99;
     this.kickRing = 0;
     this.shake = 0;
     for (let i = 0; i < SLOTS; i++) (this.sparkU.uBT.value as number[])[i] = -99;
@@ -923,7 +1091,7 @@ export class Letters extends Base {
       const first = this.lastVariant < 0;
       this.lastVariant = f.variant;
       const v = f.variant;
-      this.pattern = mod(v, 4);
+      this.ch.pattern = mod(v, 4);
       this.applyRoute(mod(v, 3), first);
       const cm = mod(v + 1, 4);
       const ct = this.camT;
@@ -943,54 +1111,11 @@ export class Letters extends Base {
     }
     const body = this.roleCol[0], edge = this.roleCol[1];
 
-    // ---- Phrase clock ----
-    const p16 = mod(a.beatIndex, 16) + clamp01(a.beatPhase);
-    const wrapped = p16 < this.prevP16 - 8;               // the phrase turned over: the one
-    this.prevP16 = p16;
-
-    // Drop or a fresh entrance: blow the word apart and land it on a beat
-    if (this.entering) {
-      this.entering = false;
-      this.bangStart = beats;
-      this.bangT = t;
-      this.bangPeak = 1.2;
-      this.bangLen = (1 - clamp01(a.beatPhase)) + 1;
-      this.bangPending = true;
-      if (a.onDrop) { this.bangPeak = 1.7; this.bangLen = 2; }
-    } else if (a.onDrop) {
-      this.bangStart = beats;
-      this.bangT = t;
-      this.bangPeak = 1.7;
-      this.bangLen = 2;
-      this.bangPending = true;
-    }
-
-    // ---- Break envelope over the phrase ----
-    let E = 0;
-    if (p16 >= 8 && p16 < 9) E = outBack(p16 - 8);
-    else if (p16 >= 9 && p16 < 15) E = 1 + 0.035 * (p16 - 9) + 0.12 * a.kick;
-    else if (p16 >= 15) E = (1.21 + 0.12 * a.kick) * (1 - inCubic(p16 - 15));
-    E *= amp;
-    // calm drift apart in a breakdown, slow as breathing
-    const calm = (1 - amp) * 0.22 * (0.5 - 0.5 * Math.cos(f.travel * Math.PI / 8));   // 16 beats a breath: seamless where travel wraps
-    // the bang (drop / entrance)
-    let B = 0;
-    // in beats; with no tempo at all the bang still lands, at two beats a second
-    const bb = a.bpm > 0 ? beats - this.bangStart : (t - this.bangT) * 2;
-    if (bb >= 0 && bb < this.bangLen) {
-      const rise = Math.min(0.12, this.bangLen * 0.2);
-      B = bb < rise && this.bangPeak > 1.5 ? this.bangPeak * (bb / rise) : this.bangPeak * (1 - inCubic((bb - rise) / (this.bangLen - rise)));
-    }
-    const apart = Math.max(E, B);
-
-    // ---- Impacts: the one, and the bang landing ----
-    let impact = false;
-    if (wrapped && this.wasApart > 0.25) impact = true;
-    if (this.bangPending && bb >= this.bangLen) { this.bangPending = false; impact = true; }
-    this.wasApart = Math.max(apart, this.wasApart * Math.exp(-dt * 0.5));
-    if (wrapped) this.wasApart = apart;
-    if (impact) {
-      this.impactAt = t;
+    // ---- The choreography (break, bang, impacts) on the music's clock ----
+    const ch = this.ch;
+    ch.step(a, beats, t, dt, f.travel);
+    const apart = ch.apart;
+    if (ch.impact) {
       this.shake = 1;
       this.burst(t, 0, 99, 0.95, 1.0);
       for (let i = 0; i < this.pieces.length; i++) this.pieces[i].pulse.value = 1;
@@ -1010,60 +1135,15 @@ export class Letters extends Base {
     for (let i = 0; i < 5; i++) this.pops[i] *= Math.exp(-dt * 6);
 
     // ---- The pieces ----
-    const pat = this.pattern;
-    const flo = p16 >= 12 && p16 < 15 ? (p16 - 12) / 3 : p16 >= 15 ? 1 : 0;
-    const sinceImpact = t - this.impactAt;
+    const sinceImpact = t - ch.impactAt;
     const spots = this.floorU.uPieces.value as THREE.Vector3[];
-    const banging = B > E;
     for (let i = 0; i < this.pieces.length; i++) {
       const p = this.pieces[i];
-      const li = p.letter;
-      const lc = LETTER_CENTERS[li];
-      // offset from home
-      const v1 = this.v1;
-      if (banging) v1.copy(p.dirs[0]).multiplyScalar(B * 0.8).addScaledVector(p.dirs[1], B * 0.6);
-      else v1.copy(p.dirs[pat]).multiplyScalar(apart);
-      v1.z += calm * p.dirs[0].z;
-      // the flourish on bar 4 runs across the word as a wave, so most of the word faces front at any time
-      const fl = banging ? 0 : amp;
-      const thL = inOut((flo * 3 - li * 0.5) / 0.95) * fl;                 // per letter: 0.95 beat each, half a beat apart
-      const thP = inOut((flo * 3 - (p.home.x + 5) * 0.22) / 0.75) * fl;    // per piece, left to right
-      this.q1.identity();
-      this.v2.set(p.home.x + v1.x - lc, p.home.y + v1.y, v1.z);    // relative to the letter's pivot
-      if (pat === 0) {
-        // exploded view: each letter turns once around its upright
-        this.q2.setFromAxisAngle(this.yAxis, thL * Math.PI * 2);
-        this.v2.applyQuaternion(this.q2);
-        this.q1.copy(this.q2);
-      } else if (pat === 1) {
-        // split-flap: every piece flips over once, in a wave from A to X
-        this.q1.setFromAxisAngle(this.xAxis, thP * Math.PI * 2 - apart * 0.22);
-      } else if (pat === 2) {
-        // wave: the letters ride up and each tumbles forward once
-        this.q2.setFromAxisAngle(this.xAxis, -thL * Math.PI * 2);
-        this.v2.applyQuaternion(this.q2);
-        this.q1.copy(this.q2);
-      } else {
-        // lift: the word levitates and the letters hop in turn, then it slams down on the one
-        this.v2.y += Math.sin(Math.PI * clamp01((flo * 3 - li * 0.38) / 0.75)) * 0.45 * fl;
-        this.q1.setFromAxisAngle(this.xAxis, Math.sin(Math.PI * clamp01((flo * 3 - li * 0.38) / 0.75)) * 0.25 * fl);
-      }
-      if (apart > 0 && pat !== 1) {
-        // a slight lean while apart
-        this.e1.set(Math.sin(p.phase) * 0.12 * apart, Math.cos(p.phase) * 0.16 * apart, 0);
-        this.q2.setFromEuler(this.e1);
-        this.q1.multiply(this.q2);
-      }
       const m = p.mesh;
-      m.position.set(lc + this.v2.x, this.v2.y, this.v2.z);
-      m.position.y += Math.sin(t * 1.3 + li * 0.9) * 0.05 * (0.4 + 0.6 * amp);
-      m.position.z += this.pops[li] * 0.55 * amp + a.kick * 0.06 * amp;
-      // the landing: a short recoil after the impact
-      if (sinceImpact >= 0 && sinceImpact < 0.4) m.position.z -= Math.sin(sinceImpact / 0.4 * Math.PI) * 0.12 * Math.exp(-sinceImpact * 6);
-      m.quaternion.copy(this.q1);
+      ch.place(p, t, this.pops[p.letter], a.kick, m.position, m.quaternion);
       if (i < spots.length) spots[i].copy(m.position);
       // material
-      p.pulse.value = Math.max(p.pulse.value * Math.exp(-dt * 4), this.pops[li] * 0.45 * amp);
+      p.pulse.value = Math.max(p.pulse.value * Math.exp(-dt * 4), this.pops[p.letter] * 0.45 * amp);
       p.mat.color.copy(body).lerp(this.tmpC.setRGB(1, 1, 1), 0.4).multiplyScalar(0.5);
     }
 
@@ -1158,8 +1238,8 @@ export class Letters extends Base {
 
     // the lens streak behind the word, fired by the lock-in
     const fi = sinceImpact >= 0 ? Math.exp(-sinceImpact * 3.5) : 0;
+    // parallel to the word (not turned to the camera): behind every letter at any yaw
     this.flare.position.set(0, 0.1, -1.7);
-    this.flare.quaternion.copy(this.camera.quaternion);
     (this.flareU.uCol.value as THREE.Color).copy(f.colors.a).lerp(this.tmpC.setRGB(1, 1, 1), 0.3);
     this.flareU.uAmt.value = fi * 0.9;
     // trails
