@@ -86,9 +86,11 @@ float mapLogo(vec3 p) {
   vec3 id = floor(g);
   vec3 f = g - id - 0.5;
   vec3 af = abs(f);
-  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.035) / VOX;
+  // Out of an empty voxel: at least to its wall and a little beyond (a ray that grazes a wall plane
+  // must not crawl along it), and in the gaps between letters a long step, as far as the letters allow.
+  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.15) / VOX;
   float sd = logoSd(vec2(id.x + 0.5, id.y) / (VOX * 2.5)) * 37.5;
-  if (sd > 0.0 || abs(id.z) > 1.0) return max(bd, wall);
+  if (sd > 0.0 || abs(id.z) > 1.0) return max(bd, max(wall, (sd - 1.4) / VOX));
   float cube = (max(af.x, max(af.y, af.z)) - voxSize(id) + dot(f, f) * 0.22) / VOX;
   return min(cube, wall);
 }
@@ -287,7 +289,6 @@ void main() {
   }
   sceneColor += sparks(ro, rd, t);
   sceneColor *= 1.0 - 0.4 * smoothstep(0.45, 1.0, length(uv * vec2(0.75, 1.15)));
-  sceneColor += uColA * uDrop * 0.12;
   gl_FragColor = vec4(sceneColor, 1.0);
 }
 `;
