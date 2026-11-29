@@ -47,12 +47,13 @@ void main() {
 
 const WORLD_FS = /* glsl */ `
 uniform sampler2D uSdf;
-uniform float uScroll, uSpin, uTwist, uPulse, uKickE, uSweep, uBeamRot, uBeamAmt, uBeamSpread;
+uniform float uScroll, uPulse, uKickE, uSweep, uBeamRot, uBeamAmt, uBeamSpread;
 uniform float uWave, uChase, uHaze, uPortalZ, uLogoS, uLogoGlow, uFloorGloss, uPix;
 uniform vec3 uCamPos, uLogoPos, uFrameCol, uTubeCol, uHazeCol, uPortalCol, uLampCol, uEdgeCol, uLogoTint;
 uniform mat3 uLogoRot;
 uniform mat4 uCamWorld;
-uniform float uFlare;
+uniform float uFlare, uLampStep;
+uniform vec2 uFR; // cos and sin of the frames' turn (spin + twist), once per frame
 uniform vec2 uDepthAB;
 uniform vec3 uCamFwd;
 varying vec3 vDir;
@@ -71,6 +72,12 @@ float sdBox2(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) +
 vec3 safeNorm(vec3 v) { return v * inversesqrt(max(dot(v, v), 1e-12)); }
 float angle(vec2 p) { return atan(p.y, abs(p.x) + abs(p.y) < 1e-6 ? 1e-6 : p.x); }
 float fresnel(vec3 rd, vec3 n, float k) { return pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), k); }
+// The shared logo() at a fixed mip level: it is read inside branches, where derivatives are undefined
+vec2 logoLod(vec2 p, float lod) {
+  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec2(0.0);
+  return textureLod(uLogo, uv, lod).rg;
+}
 
 float sdLogo2(vec2 p) {
   vec2 b = vec2(1.0, 0.25);
@@ -133,7 +140,7 @@ vec2 map(vec3 p) {
   float fid = floor(zc / S_ + 0.5);
   float zf = zc - fid * S_;
   float sgn = mod(fid, 2.0) * 2.0 - 1.0;
-  vec2 ff = fold8(rot(sgn * uSpin + sgn * uTwist) * p.xy);
+  vec2 ff = fold8(mat2(uFR.x, -sgn * uFR.y, sgn * uFR.y, uFR.x) * p.xy); // rot(sgn * (spin + twist))
   float dF = sdBox2(vec2(ff.x - RF, zf), vec2(0.13, 0.13)) - 0.025;
   if (dF < res.x) res = vec2(dF, 3.0);
   float dFN = length(vec2(ff.x - (RF - 0.18), zf)) - 0.045;
@@ -189,7 +196,7 @@ vec3 env(vec3 p, vec3 r, bool withLogo) {
   if (withLogo && r.z * (uLogoPos.z - p.z) > 0.0) {
     float tl = (uLogoPos.z - p.z) / r.z;
     vec3 lp = uLogoRot * (p + r * tl - uLogoPos);
-    vec2 L = logo(lp.xy / uLogoS);
+    vec2 L = logoLod(lp.xy / uLogoS, 1.0);
     c += (uLogoTint * L.x * 1.2 + uEdgeCol * L.y * 0.6) * exp(-tl * 0.03);
   }
   return c;
@@ -243,7 +250,7 @@ void main() {
     if (rF < cF) { cF = rF; zF = p.z; }
     gT += exp(-max(gTube, 0.0) * 9.0) * sl;
     gF += exp(-max(gFrame, 0.0) * 10.0) * sl;
-    gC += exp(-max(gChase, 0.0) * 12.0) * sl * chase(p.z);
+    if (gChase < 0.8) gC += exp(-max(gChase, 0.0) * 12.0) * sl * chase(p.z);
     gL += exp(-max(logoD, 0.0) * 10.0) * sl;
     minL = min(minL, logoD);
     if (h.x < 0.0012 * t) { hit = true; break; }
@@ -273,6 +280,8 @@ void main() {
     // Light from the nearest tube rings (this bay's and the next) and the nearest frames
     float tubeU = RI + 0.06;
     vec3 lit = vec3(0.0), spc = vec3(0.0);
+    float ao = 1.0;
+    if (m < 1.5 || abs(m - 3.0) < 0.5 || abs(m - 6.0) < 0.5) {
     vec3 vv = -rd;
     float sb = zl >= 0.0 ? 1.0 : -1.0, sf = zf >= 0.0 ? 1.0 : -1.0;
     for (int k = 0; k < 2; k++) {
@@ -303,8 +312,9 @@ void main() {
     lit += uPortalCol * 0.25 * max(dot(n, vec3(0.0, 0.0, -1.0)), 0.0) * (0.6 + 0.6 * uPulse);
     lit += uHazeCol * 0.05 * (0.5 + 0.5 * max(dot(n, -rd), 0.0));
 
-    float ao = clamp(map(pos + n * 0.35).x / 0.35, 0.0, 1.0);
+    ao = clamp(map(pos + n * 0.35).x / 0.35, 0.0, 1.0);
     ao = 0.35 + 0.65 * ao;
+    }
 
     if (m < 0.5) {
       // Wall plates: panel seams, rivets, some glowing vents
@@ -334,7 +344,7 @@ void main() {
       // lamps: one per side, chasing around the octagon on the beat
       vec2 ap = pos.xy;
       float sector = floor(mod(angle(ap) / 0.78539816 + 0.5, 8.0));
-      float on = step(mod(sector + id + floor(uBeats), 4.0), 0.5);
+      float on = step(mod(sector + id + uLampStep, 4.0), 0.5);
       float lamp = face * step(abs(v), 0.8) * step(abs(u - (RI + 1.2)), 0.16);
       col += uLampCol * lamp * (0.12 + on * (0.5 + 0.7 * uPulse));
       // a fine light line on the collar's lip, tracing the bulkhead's opening
@@ -440,7 +450,7 @@ void main() {
     vec2 dd = sp - sc;
     float tl = (uLogoPos.z - ro.z) / pc.z;
     vec3 lq = uLogoRot * (ro + pc * tl - uLogoPos);
-    float vis = 1.0 - 0.75 * logo(lq.xy / uLogoS).x;
+    float vis = 1.0 - 0.75 * logoLod(lq.xy / uLogoS, 0.0).x;
     float onLogo = (hit && h.y > 3.5 && h.y < 4.5) ? 0.25 : 1.0;
     float streak = exp(-abs(dd.y) * 70.0) * exp(-abs(dd.x) * 1.1) * smoothstep(0.02, 0.25, abs(dd.x));
     col += mix(uPortalCol, uFrameCol, 0.4) * streak * uFlare * vis * onLogo;
@@ -552,10 +562,10 @@ export class Chamber implements Scene {
   private sparkMat: THREE.ShaderMaterial;
   private dustMat: THREE.ShaderMaterial;
   private u = {
-    uScroll: { value: 0 }, uSpin: { value: 0 }, uTwist: { value: 0 }, uPulse: { value: 0 }, uKickE: { value: 0 },
+    uScroll: { value: 0 }, uPulse: { value: 0 }, uKickE: { value: 0 },
     uSweep: { value: 0 }, uBeamRot: { value: 0 }, uBeamAmt: { value: 0 }, uBeamSpread: { value: 0.12 },
     uWave: { value: 0 }, uChase: { value: 0 }, uHaze: { value: 1 },
-    uPortalZ: { value: PORTAL_Z }, uLogoS: { value: LOGO_S }, uLogoGlow: { value: 1 }, uFloorGloss: { value: 0.6 }, uPix: { value: 0.001 }, uFlare: { value: 0.3 },
+    uPortalZ: { value: PORTAL_Z }, uLogoS: { value: LOGO_S }, uLogoGlow: { value: 1 }, uFloorGloss: { value: 0.6 }, uPix: { value: 0.001 }, uFlare: { value: 0.3 }, uLampStep: { value: 0 }, uFR: { value: new THREE.Vector2(1, 0) },
     uCamPos: { value: new THREE.Vector3() }, uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
     uLogoPos: { value: new THREE.Vector3(0, 0, LOGO_Z) }, uLogoRot: { value: new THREE.Matrix3() },
     uFrameCol: { value: new THREE.Color() }, uTubeCol: { value: new THREE.Color() }, uHazeCol: { value: new THREE.Color() },
@@ -673,15 +683,17 @@ export class Chamber implements Scene {
     u.uPulse.value = pulse;
     u.uKickE.value = this.kickE;
     u.uWave.value = a.beatPhase;
-    u.uChase.value = (u.uChase.value + dt * (a.bpm / 60) * 0.5) % 1;
+    // Beat clock: what steps or pulses with the beat follows the music's beat position, not the scene's own count
+    const bp = a.beatPos;
+    u.uChase.value = ((bp * 0.5) % 1 + 1) % 1;
+    u.uLampStep.value = ((Math.floor(bp) % 4) + 4) % 4;
     u.uSweep.value = -2.2 + a.barPhase * 4.4;
 
     // Frames spin in some phrases (alternate bays each way), stand still in others
     this.spinRate = approach(this.spinRate, v === 1 || v === 3 ? (v === 1 ? 0.35 : -0.22) : 0.0, 1.5, dt);
     this.spin = (this.spin + dt * this.spinRate * (0.4 + 1.2 * pulse)) % (Math.PI / 4);
-    u.uSpin.value = this.spin;
     this.twist = approach(this.twist, v === 2 ? Math.PI / 16 : 0, 1.2, dt);
-    u.uTwist.value = this.twist;
+    u.uFR.value.set(Math.cos(this.spin + this.twist), Math.sin(this.spin + this.twist));
 
     // Beams out of the portal
     this.beamRot += dt * (0.08 + 0.25 * inten) * (v % 2 === 0 ? 1 : -1);
