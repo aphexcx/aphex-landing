@@ -921,7 +921,8 @@ export class Flythrough extends Base {
     for (let L = Math.floor(l) + 1; L <= Math.floor(l) + 6 * GATE; L++) {
       const v = D / (L - l);
       if (v > GLIDE_MAX) continue;
-      const score = Math.abs(Math.log(v / speed)) - (downbeat && mod(L, GATE) === 0 ? 0.9 : 0);
+      // a downbeat is preferred only at a sensible speed (else a gate just ahead would wait two beats for one)
+      const score = Math.abs(Math.log(v / speed)) - (downbeat && mod(L, GATE) === 0 && v >= 0.4 ? 0.9 : 0);
       if (score < best) { best = score; bestL = L; }
     }
     this.seg.d0 = d; this.seg.l0 = l; this.seg.L = bestL; this.seg.G = G;
@@ -974,7 +975,8 @@ export class Flythrough extends Base {
     // right before a gate); a segment that lands on a downbeat of the phrase hands over to the lock. So no gate
     // is passed off the beat and nothing warps. A DROP snaps forward (under one gate) under the page's flash.
     const live = (isFinite(a.beatIndex) ? a.beatIndex : 0) + fb;
-    const step = dt * bpm / 60;
+    // The clock's step this frame: the page passes a long frame on whole (up to 0.5 s), so a stall is not a clock step
+    const step = clamp(f.dt || 0, 0, 0.5) * bpm / 60;
     const vt = mod(v, 4);
     if (!this.started) {
       this.started = true;
@@ -1011,7 +1013,13 @@ export class Flythrough extends Base {
       }
       this.dist = this.mode === 'locked' ? this.base + live : Math.max(this.dist, sg.d0 + sg.v * (live - sg.l0));
     }
-    const vis = this.dist + (1 - Math.pow(1 - fb, 3) - fb) * kin;
+    // The kick's shove (a surge after each kick that settles by the next) rides on the travel. Its depth is at most the
+    // travel's own rate (frames a beat), so what is drawn never runs backwards and reaches a gate no sooner than the
+    // travel does (the shove is 0 on every beat, where a rate changes); the clamps hold that through a change of mode
+    // inside a beat (a breakdown's onset, a clock step).
+    const rate = this.mode === 'locked' ? 1 : clamp(this.seg.v, 0, 1);
+    const gNext = GATE * Math.floor(this.dist / GATE + 1e-9) + GATE;
+    const vis = Math.min(Math.max(this.dist + (1 - Math.pow(1 - fb, 3) - fb) * kin * rate, this.lastVis), gNext);
     // A gate is passed once, going forward, when the travel (not its shove) reaches it: on its downbeat
     const gi = Math.floor(this.dist / GATE);
     if (gi > this.lastGate) { this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0; }

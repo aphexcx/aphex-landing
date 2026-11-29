@@ -29,7 +29,7 @@ function audio(pos: number, intensity: number, over: Record<string, unknown> = {
   }, over) as Frame['audio'];
 }
 
-type Internals = { dist: number; passBeats: number; burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
+type Internals = { dist: number; lastVis: number; seg: { L: number; v: number }; passBeats: number; burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 } } };
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
 
 /** Run a visit from live beat `from` to live beat `to` (frames at 60 a second). `onStep` sees every frame. */
@@ -188,8 +188,8 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
 // ---- 3b. Every way the travel leaves the music's clock and comes back --------------------------
 const GLIDE_MAX = 2.5;     // the fastest the travel may move, frames a beat (a frame a beat is normal); the drop's snap aside
 const REJOIN_BEATS = 32;   // back on the clock within this many beats of the kick's return
-interface Phase { beats: number; breakdown: boolean; drop?: boolean; jump?: number }
-interface Outcome { back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number }
+interface Phase { beats: number; breakdown: boolean; drop?: boolean; jump?: number; stall?: number }
+interface Outcome { back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number; visBack: string[]; offBeatVisGates: string[] }
 /** Play phases of the page's clock through one visit and watch the travel. */
 function play(phases: Phase[]): Outcome {
   const s = new Flythrough();
@@ -198,7 +198,26 @@ function play(phases: Phase[]): Outcome {
   let pos = 3.3, origin = 0, last = NaN, back = 0, fastest = 0, lastBurst = 99, rejoin = 0;   // burstT is 99 until a pass
   const offBeatPasses: string[] = [];
   let returnAt = NaN;
+  // What is DRAWN (the travel plus the kick's shove): it never moves backwards, and it crosses each gate on a beat
+  let lastV = NaN;
+  const visBack: string[] = [];
+  const offBeatVisGates: string[] = [];
+  const watchVis = function (rel: number): void {
+    const v = inner(s).lastVis;
+    if (Number.isFinite(lastV) && v < lastV - 1e-9 && visBack.length < 3) visBack.push('back ' + (lastV - v).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
+    const off = Math.min(gmod(rel, 1), 1 - gmod(rel, 1));   // from the nearest beat
+    if (Number.isFinite(lastV) && Math.floor(v / 8) > Math.floor(lastV / 8) && off > step + 1e-9 && offBeatVisGates.length < 3) {
+      offBeatVisGates.push('drawn past gate ' + 8 * Math.floor(v / 8) + ' at phrase beat ' + rel.toFixed(3));
+    }
+    lastV = v;
+  };
   for (const p of phases) {
+    if (p.stall) {                               // one long frame (the page clamps dt at 0.5 s; the clock keeps real time)
+      pos += p.stall * BPM / 60;
+      s.update({ audio: audio(pos - origin, 1, { dt: p.stall }), t: pos, beats: pos, travel: pos, dt: p.stall, colors: colors(), variant: 0 });
+      last = inner(s).dist;
+      watchVis(pos - origin);
+    }
     if (p.jump) pos += p.jump;                   // the clock steps (a hidden page, a re-lock)
     if (p.drop) origin = pos;                    // a drop starts a new phrase where it lands
     if (!p.breakdown && !p.jump) returnAt = pos;
@@ -214,6 +233,7 @@ function play(phases: Phase[]): Outcome {
       const b = inner(s).burstT;
       if (b < lastBurst && gmod(rel, 1) > step + 1e-9) offBeatPasses.push('gate ' + Math.round(d) + ' at phrase beat ' + rel.toFixed(3));
       lastBurst = b;
+      watchVis(rel);
       if (!p.breakdown && Number.isFinite(returnAt) && inner(s).mode === 'locked' && Math.abs(gmod(rel - d + 4, 8) - 4) < 1e-6) {
         rejoin = Math.max(rejoin, pos - returnAt);
         returnAt = NaN;
@@ -224,7 +244,7 @@ function play(phases: Phase[]): Outcome {
     }
   }
   const endLag = Math.abs(gmod(pos - step - origin - last + 4, 8) - 4);
-  return { back, fastest, offBeatPasses, rejoin, endLag };
+  return { back, fastest, offBeatPasses, rejoin, endLag, visBack, offBeatVisGates };
 }
 
 test('Flythrough: every way the travel leaves the music\'s clock comes back with a bounded speed, no gate off the beat, never backwards', function () {
@@ -248,6 +268,9 @@ test('Flythrough: every way the travel leaves the music\'s clock comes back with
     rows.push(['the clock steps ' + j + ' beats forward in a groove', [{ beats: 16, breakdown: false }, { beats: 40, breakdown: false, jump: j }]]);
   }
   rows.push(['a breakdown at the scene\'s entry, then the kick', [{ beats: 12, breakdown: true }, { beats: 48, breakdown: false }]]);
+  for (const st of [0.3, 0.4, 0.5]) {
+    rows.push(['a ' + st + ' s frame (a stall) in a groove', [{ beats: 16, breakdown: false }, { beats: 24, breakdown: false, stall: st }]]);
+  }
   const bad: string[] = [];
   for (const [name, phases] of rows) {
     const o = play(phases);
@@ -256,9 +279,40 @@ test('Flythrough: every way the travel leaves the music\'s clock comes back with
     if (o.offBeatPasses.length) bad.push(name + ': ' + o.offBeatPasses.join(', '));
     if (o.rejoin > REJOIN_BEATS) bad.push(name + ': on the clock only ' + o.rejoin.toFixed(1) + ' beats after the kick');
     if (o.endLag > 1e-6) bad.push(name + ': ends ' + o.endLag.toFixed(3) + ' beat off the clock');
+    if (o.visBack.length) bad.push(name + ': the drawn travel went backwards (' + o.visBack.join('; ') + ')');
+    if (o.offBeatVisGates.length) bad.push(name + ': ' + o.offBeatVisGates.join(', '));
   }
   assert.ok(rows.length >= 50, rows.length + ' rows');
   assert.deepEqual(bad, []);
+});
+
+test('Flythrough: a long frame (0.3 to 0.5 s, which the page passes on whole) is not taken for a clock step: the groove stays locked', function () {
+  const bad: string[] = [];
+  for (const st of [0.3, 0.4, 0.5]) {
+    const s = new Flythrough();
+    s.enter();
+    visit(s, 16.0, 24.3, 1, 0);
+    const pos = 24.3 + st * BPM / 60;
+    s.update({ audio: audio(pos, 1, { dt: st }), t: 9, beats: pos, travel: pos, dt: st, colors: colors(), variant: 0 });
+    if (inner(s).mode !== 'locked') bad.push(st + ' s: mode ' + inner(s).mode);
+    const lag = Math.abs(gmod(pos - inner(s).dist + 4, 8) - 4);
+    if (lag > 1e-6) bad.push(st + ' s: ' + lag.toFixed(3) + ' beat off the clock');
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Flythrough: a glide that starts just short of a gate lands it on the next beat, not two beats on for a downbeat', function () {
+  const s = new Flythrough();
+  const seg = (s as unknown as { segment(d: number, l: number, speed: number, downbeat: boolean): void });
+  const rows: string[] = [];
+  for (const short of [0.02, 0.05, 0.1, 0.2]) {
+    for (const l of [5.5, 5.9, 6.0, 6.2]) {   // beat 8 (a downbeat) is two beats on from beat 6
+      seg.segment.call(s, 16 - short, l, 1, true);
+      const L = inner(s).seg.L;
+      if (L !== Math.floor(l) + 1) rows.push(short + ' short at beat ' + l + ': lands on beat ' + L + ' at ' + inner(s).seg.v.toFixed(3) + ' frames a beat');
+    }
+  }
+  assert.deepEqual(rows, []);
 });
 
 // ---- 4. Robust whatever the frame holds -------------------------------------------------------
