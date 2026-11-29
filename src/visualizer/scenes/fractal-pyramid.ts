@@ -301,7 +301,8 @@ class FractalPyramid extends ShaderScene {
     this.lookMix = Math.min(1, this.lookMix + dt * bps / 2);
 
     // Beat: the fold turns a step on every beat (eased), a slow drift between
-    const beats = f.beats || 0;
+    // the beat clock itself (f.beats counts from the scene's entry, part way into a beat)
+    const beats = a && isFinite(a.beatPos) ? a.beatPos : f.beats || 0;
     const stepNow = Math.floor(beats) + ease3(beats - Math.floor(beats));
     if (isNaN(this.lastStep)) this.lastStep = stepNow;
     let dStep = stepNow - this.lastStep;
