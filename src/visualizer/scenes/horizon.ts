@@ -47,6 +47,7 @@ const LOOKS: Look[] = [
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf, uNoise;
 uniform float uSeed, uZ, uPhr;
+uniform float uBP;      // the music's running beat position (audio.beatPos), wrapped at 4096
 uniform vec4 uCam;      // x height, y side, z roll, w pitch
 uniform vec4 uLookA;    // x eclipse, y terrain, z lit face, w ringed planet
 uniform vec4 uLookB;    // x sun slats, y searchlights, z sun elevation
@@ -61,7 +62,7 @@ uniform vec4 uRingAmp;
 #define SUN_R 0.15
 #define FOCAL 1.25
 #define FAR 240.0
-#define HMAX 40.0
+#define HMAX 60.0
 // One turn per travel wrap: the director wraps travel every 4096 beats (16384 units here), so every
 // pattern along z has a period that divides 16384 (grid 4, lamps 8, chase 128, noise 8192/3276.8/1489.45,
 // ripples n * WZ, motes 256) and the wrap never shows.
@@ -191,8 +192,8 @@ vec3 sky(vec3 rd, float detail) {
 
   // A meteor every two bars, high in the sky
   if (detail > 1.5) {
-    float id = floor(uBeats / 8.0);
-    float pr = fract(uBeats / 8.0) * 3.0;
+    float id = floor(uBP / 8.0);
+    float pr = fract(uBP / 8.0) * 3.0;
     if (pr < 1.0) {
       vec2 m0 = vec2(hash11(id * 3.1 + uSeed) * 1.2 - 0.6, 0.2 + 0.18 * hash11(id * 7.7));
       vec2 md = normalize(vec2(hash11(id * 1.3) > 0.5 ? 1.0 : -1.0, -0.45));
@@ -246,10 +247,12 @@ vec3 sky(vec3 rd, float detail) {
   if (detail > 0.5) {
     float yy = (el - SUN_EL) / SUN_R;
     float disk = (1.0 - smoothstep(SUN_R - 0.002, SUN_R, sr));
-    float s = yy * 7.0 + uBeats * 0.25;
+    float s = yy * 7.0 + uBP * 0.25;
     float gw = clamp((0.25 - yy) * 0.42, 0.0, 0.55) * uLookB.x;
     float aa = 7.0 / SUN_R / (uRes.y * FOCAL) * 1.5;   // one pixel of the band pattern
-    float slat = smoothstep(gw - aa, gw + aa, fract(s));
+    float fs = fract(s);
+    float gap = (1.0 - smoothstep(gw - aa, gw + aa, fs)) + smoothstep(1.0 - aa, 1.0 + aa, fs);
+    float slat = 1.0 - clamp(gap * smoothstep(0.0, 2.0 * aa, gw), 0.0, 1.0);   // no gap, no seam
     vec2 mo = vec2((1.0 - ecl) * SUN_R * 2.5, (1.0 - ecl) * SUN_R * 0.7);
     float md = length(sv - mo);
     float moon = (1.0 - smoothstep(SUN_R * 0.985 - 0.002, SUN_R * 0.985, md)) * smoothstep(0.3, 0.6, ecl);
@@ -259,8 +262,8 @@ vec3 sky(vec3 rd, float detail) {
     col = mix(col, sc, disk * slat * (1.0 - moon));
     // Corona and a lensed ring of light around the covered sun
     float cor = max(sr - SUN_R, 0.0);
-    float ang = atan(sv.y, abs(sv.x) < 1e-6 ? 1e-6 : sv.x);   // never atan(0, 0)
-    float streak = 0.6 + 0.4 * vnoise(vec2(ang * 5.0 + 3.0, uTime * 0.05)) + 0.5 * pow(vnoise(vec2(ang * 13.0, 1.0 + uTime * 0.08)), 3.0);
+    vec2 dir = sv / max(sr, 1e-4);   // streaks around the circle: no angle, so no branch cut
+    float streak = 0.6 + 0.4 * vnoise(dir * 5.0 + vec2(3.0, uTime * 0.05)) + 0.5 * pow(vnoise(dir * 13.0 + vec2(1.0 + uTime * 0.08, 7.0)), 3.0);
     float corona = (exp(-cor * 28.0) * streak * 0.75 + exp(-abs(sr - SUN_R * 1.02) * 260.0) * 1.3) * (1.0 - moon);
     float disc = exp(-sq(sv.y / (0.0035 + 0.02 * abs(sv.x)))) * (1.0 - smoothstep(SUN_R * 0.9, SUN_R * 4.0, abs(sv.x)));
     float lens = exp(-abs(sr - SUN_R * 1.14) * 140.0) * smoothstep(-0.3, 0.5, sv.y / max(sr, 1e-3));
@@ -270,7 +273,7 @@ vec3 sky(vec3 rd, float detail) {
 
   // Far mountains, low on the horizon, clear of the monument
   float ridge = (0.004 + 0.05 * (vnoise(vec2(az * 9.0 + 40.0, 3.0)) * 0.65 + vnoise(vec2(az * 26.0, 7.0)) * 0.35)) * smoothstep(0.14, 0.55, abs(az));
-  if (el < ridge && el > -0.05) {
+  if (detail > 0.5 && el < ridge) {
     float edge = exp(-(ridge - el) * 260.0);
     vec3 haze = mix(nB, nC, 0.5) * 0.09 * (1.0 - 0.5 * ecl);
     col = haze * (0.45 + 0.55 * (1.0 - smoothstep(-0.03, 0.0, el - ridge + 0.03))) + mix(nB, nA, 0.4) * edge * 0.5 * exp(-abs(az) * 1.6);
@@ -289,7 +292,7 @@ vec3 beams(vec2 lp) {
     float side = fi < 2.0 ? -1.0 : 1.0;
     float k = mod(fi, 2.0);
     vec2 o = vec2(side * (0.3 + 0.48 * k), -0.19);
-    float a = side * (0.12 + 0.3 * k + 0.32 * sin(uBeats * TAU / 16.0 + k * 1.7));
+    float a = side * (0.12 + 0.3 * k + 0.32 * sin(uBP * TAU / 16.0 + k * 1.7));
     vec2 dir = vec2(sin(a), cos(a));
     vec2 q = lp - o;
     float along = dot(q, dir);
@@ -315,7 +318,7 @@ vec3 face(vec2 lp) {
   float scan = smoothstep(0.38, 0.5, abs(fract(lp.y * 70.0) - 0.5));
   c *= 1.0 - 0.22 * scan;
   // a glint sweeps across the letters every two bars
-  float sw = fract(uBeats / 8.0) * 3.4 - 1.7;
+  float sw = fract(uBP / 8.0) * 3.4 - 1.7;
   float g = exp(-sq((lp.x + lp.y * 1.4 - sw) * 9.0));
   c += mix(nA, vec3(0.6), 0.4) * g * (0.22 + 0.45 * uInt) * (1.0 - 0.5 * lit);
   // the kick lights the lines
@@ -389,8 +392,7 @@ void main() {
   float sunRl = D * tan(SUN_R) / MW;
   float lpH = (ro.y - MY) / MW;
 
-  vec3 col = sky(rd, 2.0);
-  col += beams(lp);
+  vec3 col;
 
   // ---- ground: the valley's mountains, marched; the road between them is flat
   float tFloor = rd.y < -1e-5 ? -ro.y / rd.y : 1e5;
@@ -419,7 +421,9 @@ void main() {
   float fwz = fwidth(P.z);
   float fwx = fwidth(P.x);
 
-  if (tg < FAR && tg < tm) {
+  // the haze the valley fades into, and what shows below the horizon past the ground's reach
+  vec3 fogC = sky(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.3, rd.z)), 0.0) * 0.55;
+  if (tg < FAR) {
     vec3 gc;
     float dm = length(vec2(P.x, P.z - (uZ - D)));
     float rl = ringLight(dm, fwz);
@@ -445,22 +449,25 @@ void main() {
       vec2 rq = P.xz;
       float rx = 0.005 * sin(rq.y * (4433.0 * WZ) + uTime * 1.9) + 0.003 * sin(rq.y * (8084.0 * WZ) - rq.x * 0.8 + uTime * 1.3);
       float rz = 0.008 * sin(rq.y * (2347.0 * WZ) - uTime * 1.1) + 0.005 * sin(rq.y * (5997.0 * WZ) + rq.x * 1.1 + uTime * 2.1);
-      vec3 nrm = normalize(vec3(rx, 1.0, rz * (1.0 + uBass)));
-      vec3 rr = reflect(rd, nrm);
-      vec3 refl = sky(rr, 1.0);
-      float tmr = (P.z - (uZ - D)) / max(-rr.z, 1e-3);
-      vec3 pr = P + rr * tmr;
-      vec2 lpr = vec2(pr.x / MW, (pr.y - MY) / MW);
-      float covr = logoCov(lpr, 1.0);
-      refl = monument(refl + beams(lpr), lpr, lpS, sunRl, covr);
-      float fres = 0.05 + 0.95 * pow(clamp(1.0 - dot(nrm, -rd), 0.0, 1.0), 5.0);
-      vec3 mirror = refl * mix(0.25, 0.75, fres);
-      // glitter where the road holds the sun: tiny glints that twinkle with the hats
-      vec2 gq = P.xz * vec2(2.2, 0.9);
-      float gh = hash21(floor(gq) + floor(uTime * 9.0) * 13.0);
-      float gdd = length(fract(gq) - 0.5);
-      float glit = step(0.93, gh) * (1.0 - smoothstep(0.0, 0.35, gdd)) * (1.0 - smoothstep(0.1, 0.6, fwz));
-      mirror += mix(nA, vec3(0.6), 0.5) * glit * smoothstep(0.2, 0.9, dot(refl, vec3(0.33))) * (0.8 + 1.5 * uHigh);
+      vec3 mirror = vec3(0.0);
+      if (road > 0.0) {
+        vec3 nrm = normalize(vec3(rx, 1.0, rz * (1.0 + uBass)));
+        vec3 rr = reflect(rd, nrm);
+        vec3 refl = sky(rr, 1.0);
+        float tmr = (P.z - (uZ - D)) / max(-rr.z, 1e-3);   // < 0: this bit of road lies past the monument
+        vec3 pr = P + rr * tmr;
+        vec2 lpr = vec2(pr.x / MW, (pr.y - MY) / MW);
+        float covr = logoCov(lpr, 1.0) * step(0.0, tmr);
+        if (tmr > 0.0) refl = monument(refl + beams(lpr), lpr, lpS, sunRl, covr);
+        float fres = 0.05 + 0.95 * pow(clamp(1.0 - dot(nrm, -rd), 0.0, 1.0), 5.0);
+        mirror = refl * mix(0.25, 0.75, fres);
+        // glitter where the road holds the sun: tiny glints that twinkle with the hats
+        vec2 gq = P.xz * vec2(2.2, 0.9);
+        float gh = hash21(floor(gq) + floor(uTime * 9.0) * 13.0);
+        float gdd = length(fract(gq) - 0.5);
+        float glit = step(0.93, gh) * (1.0 - smoothstep(0.0, 0.35, gdd)) * (1.0 - smoothstep(0.1, 0.6, fwz));
+        mirror += mix(nA, vec3(0.6), 0.5) * glit * smoothstep(0.2, 0.9, dot(refl, vec3(0.33))) * (0.8 + 1.5 * uHigh);
+      }
       gc = mix(nC * 0.002, mirror, road);
       gc += lineC * line * pulse * mix(0.45, 0.13, road);
       // road edges and the chase lights beside them
@@ -470,26 +477,31 @@ void main() {
       float lx = abs(P.x) - (ROAD + 1.2);
       float lr = 0.18 + fwz * 1.2;
       float lamp = exp(-(lx * lx + lz * lz) / (lr * lr)) * (0.18 * 0.18) / (lr * lr);
-      float chase = exp(-fract(floor(P.z / 8.0) / 16.0 + uBeats * 0.5) * 6.0);
+      float chase = exp(-fract(floor(P.z / 8.0) / 16.0 + uBP * 0.5) * 6.0);
       gc += mix(nB, nA, chase) * lamp * (0.6 + 2.2 * chase * uInt);
       gc += nA * rl * mix(0.5, 0.28, road);
     }
-    // haze: the valley dissolves into the horizon's glow
-    float fog = 1.0 - exp(-tg * 0.0055);
-    vec3 fogC = sky(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.3, rd.z)), 0.0) * 0.55;
+    // haze: the valley dissolves into the horizon's glow, all the way at the ground's reach
+    float fog = max(1.0 - exp(-tg * 0.0055), smoothstep(FAR * 0.55, FAR, tg));
     col = mix(gc, fogC, fog);
+  } else if (rd.y < 0.0) {
+    col = fogC;
+  } else {
+    col = sky(rd, 2.0);
   }
 
-  // ---- the monument
+  // ---- the monument, the searchlights behind it, with everything nearer than its plane in front
   float lc = (tm < tg) ? 1.0 : 0.0;
   float covHere = logoCov(lp, 0.0) * lc;
-  if (lc > 0.5) col = monument(col, lp, lpS, sunRl, covHere);
+  if (lc > 0.5) col = monument(col + beams(lp), lp, lpS, sunRl, covHere);
 
   // ---- light shafts through the letters, in the air above the ground
-  float sh = shafts(lp, lpS, sunRl, lpH) * (1.0 - covHere) * exp(-length(lp - lpS) * 1.2) * (1.0 - 0.5 * uLookA.x);
-  sh *= smoothstep(lpH - 0.12, lpH + 0.04, lp.y);
-  vec3 shC = mix(sunCol(0.2), nA, 0.3);
-  col += shC * sh * (0.26 + 0.13 * uBass + 0.13 * uKick * uInt);
+  if (covHere < 1.0 && lp.y > lpH - 0.12) {
+    float sh = shafts(lp, lpS, sunRl, lpH) * (1.0 - covHere) * exp(-length(lp - lpS) * 1.2) * (1.0 - 0.5 * uLookA.x);
+    sh *= smoothstep(lpH - 0.12, lpH + 0.04, lp.y);
+    vec3 shC = mix(sunCol(0.2), nA, 0.3);
+    col += shC * sh * (0.26 + 0.13 * uBass + 0.13 * uKick * uInt);
+  }
 
   // ---- dust motes drifting toward the camera, lit by the sun
   vec3 sd = normalize(vec3(0.0, SUN_EL, -1.0));
@@ -550,6 +562,7 @@ class Horizon implements Scene {
     uSeed: { value: 0 },
     uZ: { value: 0 },
     uPhr: { value: 0 },
+    uBP: { value: 0 },
     uCam: { value: new THREE.Vector4() },
     uLookA: { value: new THREE.Vector4() },
     uLookB: { value: new THREE.Vector4() },
@@ -605,8 +618,9 @@ class Horizon implements Scene {
     L.lit += (target.lit - L.lit) * k; L.arc += (target.arc - L.arc) * k;
     L.slats += (target.slats - L.slats) * k; L.beams += (target.beams - L.beams) * k;
 
-    // Travel, with the same shove on each beat as journey() in the shaders
-    const fb = f.beats - Math.floor(f.beats);
+    // Travel, with the same shove on each beat as journey() in the shaders: on the LIVE beat (the music's
+    // phase), wherever between two beats this scene began
+    const fb = a ? clamp(a.beatPhase, 0, 1) : 0;
     const j = f.travel + (1 - Math.pow(1 - fb, 3) - fb) * clamp(intensity, 0, 1);
     this.u.uZ.value = -j * SPEED;
 
@@ -633,6 +647,8 @@ class Horizon implements Scene {
     this.u.uRingAge.value.set(this.ringAge[0], this.ringAge[1], this.ringAge[2], this.ringAge[3]);
     this.u.uRingAmp.value.set(this.ringAmp[0], this.ringAmp[1], this.ringAmp[2], this.ringAmp[3]);
     this.u.uPhr.value = a ? ((((a.beatIndex % 16) + 16) % 16) + a.beatPhase) / 16 : 0;
+    // The music's running beat for the patterns over beats (every period divides 4096, so the wrap is unseen)
+    this.u.uBP.value = a && Number.isFinite(a.beatPos) ? ((a.beatPos % 4096) + 4096) % 4096 : 0;
   }
 
   resize(_w: number, _h: number): void { /* uRes is shared */ }
