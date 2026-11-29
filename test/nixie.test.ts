@@ -3,7 +3,8 @@
 // And its Image pass holds no maths that GLSL leaves undefined (a NaN on some GPUs, a black blot after the bloom).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IMAGE, NixieDriver } from '../src/visualizer/scenes/nixie';
+import { IMAGE, LETTER_X, NixieDriver } from '../src/visualizer/scenes/nixie';
+import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Frame } from '../src/visualizer/scene';
 
@@ -90,7 +91,7 @@ for (const [name, edit] of EDGES) {
       assert.ok(allFinite(d), name + ': a uniform is not a number');
     }
     const tb = d.uniforms.uNxTime.value;
-    assert.ok(tb >= 0 && tb < 500, name + ': background time ' + tb);
+    assert.ok(tb >= 0 && tb < 50000, name + ': background time ' + tb);
   });
 }
 
@@ -109,6 +110,17 @@ test('a short visit leaves nothing behind: back on screen, no tube is scrambling
   for (let s = 0; s <= 6; s++) {
     f.t = s / 60; d.update(f);
     assert.ok(d.uniforms.uNxRoll.value.every(function (r) { return r < 0; }), 'a tube scrambles at ' + f.t.toFixed(3) + ' s');
+    assert.ok(d.uniforms.uNxHit.value.every(function (h) { return h === 0; }), 'a tube flashes at ' + f.t.toFixed(3) + ' s');
+  }
+});
+
+test('the first visit starts calm: no tube flashes as if a roll had just landed', function () {
+  const d = new NixieDriver();
+  const a = audio();
+  const f = frame(a);
+  a.intensity = 0.15; a.beatIndex = 5; a.beatInBar = 1; a.beatPhase = 0.3; // a calm entry, mid-bar
+  for (let s = 0; s < 30; s++) {
+    f.t = s / 60; d.update(f);
     assert.ok(d.uniforms.uNxHit.value.every(function (h) { return h === 0; }), 'a tube flashes at ' + f.t.toFixed(3) + ' s');
   }
 });
@@ -174,4 +186,22 @@ for (const [fn, ok, why] of GUARDS) {
 test('the scan finds the calls it checks', function () {
   assert.ok(calls(IMAGE, 'pow').length >= 4 && calls(IMAGE, 'sqrt').length >= 4 && calls(IMAGE, 'atan').length >= 1);
   assert.equal(calls('a=pow(x,2.0)+pow(max(y,0.0),3.0);', 'pow').length, 2);
+});
+
+// The class: a lookup of the logo's field outside its texture repeats the border texel (clamp-to-edge)
+// and smears a bright flag out of the letters at the texture's edges. Every cathode lookup stays inside.
+test('every letter looks the logo field up inside its texture', function () {
+  const halfTexelU = 0.5 / 512, halfTexelV = 0.5 / 128;
+  assert.equal(LETTER_X.length, 10);
+  LETTER_CENTERS.forEach(function (w, i) {
+    const c = w / (LOGO_WIDTH / 2);
+    const u0 = (c + LETTER_X[2 * i]) * 0.5 + 0.5, u1 = (c + LETTER_X[2 * i + 1]) * 0.5 + 0.5;
+    assert.ok(u0 >= halfTexelU - 1e-9, 'letter ' + i + ' reaches u = ' + u0);
+    assert.ok(u1 <= 1 - halfTexelU + 1e-9, 'letter ' + i + ' reaches u = ' + u1);
+    assert.ok(LETTER_X[2 * i] < 0 && LETTER_X[2 * i + 1] > 0, 'letter ' + i + ' keeps its centre');
+  });
+  const v1 = 0.235 * 2 + 0.5; // the shader's y clamp
+  assert.ok(v1 <= 1 - halfTexelV && 1 - v1 >= halfTexelV);
+  assert.ok(/clamp\(q\.x,uNxLX\[2\*i\],uNxLX\[2\*i\+1\]\)/.test(IMAGE), 'the Image pass clamps with LETTER_X');
+  assert.equal((IMAGE.match(/aphexSdfTex|aphexLogoTex|aphexLogo\(/g) || []).length, 1, 'one logo lookup, in letterSd');
 });

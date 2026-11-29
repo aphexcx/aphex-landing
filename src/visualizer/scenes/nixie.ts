@@ -14,6 +14,18 @@ import { ShadertoyScene } from './shadertoy-kit';
 /** Letter centres in logo space (the logo spans x -1..1), for the cathodes. */
 const LC = LETTER_CENTERS.map(function (c) { return c / (LOGO_WIDTH / 2); });
 
+/** Half a texel of the logo's distance field (512 wide over the logo's 2 units), in logo units. */
+const HALF_TEXEL = 1 / 512;
+/**
+ * Each letter's x range for its distance-field lookup, as (lo, hi) pairs relative to its centre: the
+ * letter's box (0.203 each side) cut to the texture, half a texel in from its edges, so the lookup never
+ * leaves the texture (where clamp-to-edge would repeat the border texel).
+ */
+export const LETTER_X: number[] = [];
+LC.forEach(function (c) {
+  LETTER_X.push(Math.max(-0.203, -1 + HALF_TEXEL - c), Math.min(0.203, 1 - HALF_TEXEL - c));
+});
+
 function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
 
 /** Framings, one per phrase variant: zoom (< 1 = wider), pan x, pan y. */
@@ -44,6 +56,7 @@ export class NixieDriver {
     uNxCam: { value: new THREE.Vector2() },
     uNxZoom: { value: 1 },
     uNxLC: { value: LC.slice() },
+    uNxLX: { value: LETTER_X.slice() },
   };
   private lvl = 0;
   private calm = 0;
@@ -55,7 +68,7 @@ export class NixieDriver {
   private from = [1, 0, 0];
   private cur = [1, 0, 0];
   private lastT = 0;
-  private landed = [0, 0, 0, 0, 0];
+  private landed = [-1e9, -1e9, -1e9, -1e9, -1e9];
   private wasRolling = [false, false, false, false, false];
 
   enter(): void {
@@ -118,7 +131,9 @@ export class NixieDriver {
     u.uNxSweep.value = peak > 0.5 ? (bar % 2 === 0 ? Math.min(1.2, (pp % 4) / 2.5) : -1) : pp / 16;
 
     // The background layers travel with the music (and so slow down in a breakdown).
-    // Wrapped at 500: a whole number of turns for every layer's own speed.
+    // Wrapped at 50000: a whole number of turns for the equations, the clock rings and the binary bands,
+    // and so long (about 13 hours at full speed) that the non-periodic faint layers (bokeh, haze, dust)
+    // never meet the wrap in a set.
     const tr = f.travel || 0;
     if (this.lastTravel === this.lastTravel) {
       let d = tr - this.lastTravel;
@@ -126,7 +141,7 @@ export class NixieDriver {
       if (d > 0 && d < 50) this.tb += d * 0.5;
     }
     this.lastTravel = tr;
-    if (this.tb > 500) this.tb -= 500;
+    if (this.tb > 50000) this.tb -= 50000;
     u.uNxTime.value = this.tb;
 
     // Framing: one per phrase variant, glided between, with a slow breathing push
@@ -149,7 +164,7 @@ export class NixieDriver {
 /** The scene: the original's passes through the shared Shadertoy kit, with the driver's uniforms. */
 export function nixie(): ShadertoyScene {
   const drv = new NixieDriver();
-  return new ShadertoyScene({
+  const scene = new ShadertoyScene({
     name: 'Nixie',
     kind: 'both',
     bloom: drv.bloom,
@@ -165,6 +180,10 @@ export function nixie(): ShadertoyScene {
       { id: 'image', glsl: IMAGE, channels: { 0: { source: 'cube' } } },
     ],
   });
+  // the director's enter() reaches the driver too, so every visit starts calm
+  const kitEnter = scene.enter.bind(scene);
+  scene.enter = function (): void { kitEnter(); drv.enter(); };
+  return scene;
 }
 
 // Aphex: the driver's uniforms, declared once for every pass
@@ -173,6 +192,7 @@ uniform float uNxLvl, uNxDot, uNxFlare, uNxCalm, uNxSweep, uNxTime, uNxZoom;
 uniform float uNxRoll[5];
 uniform float uNxHit[5];
 uniform float uNxLC[5];
+uniform float uNxLX[10];
 uniform vec2 uNxCam;
 `;
 
@@ -273,9 +293,11 @@ float digit(vec2 p, int n){
 
 // Aphex: the logo's letter i as a cathode. q is in logo units around the letter's centre
 // (a letter is 0.35 x 0.4); returns the signed distance to the letter's outline (< 0 inside).
+// The lookup stays inside the texture (uNxLX: each letter's x range, half a texel in from the
+// edges, from NixieDriver): past its edge clamp-to-edge would repeat the border texel and draw a
+// bright flag out of the A's foot and the X's tips; the length() term carries the rest.
 float letterSd(vec2 q, int i){
-    vec2 b=vec2(0.203,0.235);
-    vec2 qc=clamp(q,-b,b);
+    vec2 qc=vec2(clamp(q.x,uNxLX[2*i],uNxLX[2*i+1]), clamp(q.y,-0.235,0.235));
     vec2 uv=vec2((uNxLC[i]+qc.x)*0.5+0.5, qc.y*2.0+0.5);
     return (texture(aphexSdfTex,uv).r-0.5)*0.25+length(q-qc);
 }
@@ -380,7 +402,9 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
             // to the logo's shape (so it reads as the solid mark from the back of the room), with
             // the hot wire running round its edge
             vec2 sp=vec2(dp.x*0.66*gTw, dp.y*0.56*gTh);         // screen units from the cage centre
-            float k=0.4/(0.62*gTh*1.12);                       // letter 0.4 logo units tall
+            // letter 0.4 logo units tall: by the tube's height, and never wider than 84 % of the cage
+            // (on 16:10 and 4:3 screens the tubes are narrower than at 16:9)
+            float k=0.4/min(0.62*gTh*1.12, 0.84*0.8*gTw/0.875);
             float ls=letterSd(sp*k*vec2(1.0,1.0)+vec2(0.0,0.0), n-10);
             float lw=abs(ls+0.006)/k/(0.56*gTh);               // back to the digit box's units
             float fill=smoothstep(0.004,-0.004,ls);
