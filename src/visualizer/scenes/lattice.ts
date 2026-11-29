@@ -37,12 +37,13 @@ uniform vec4 uMat;    // lightbox faces, gloss, fog density, light sheet strengt
 uniform vec3 uRimCol, uHeroCol, uFogCol, uFaceCol;
 uniform float uYaw;   // every logo turned this far round its vertical axis
 uniform float uEnvRot;// the studio lights' turn: swings round on every kick
+uniform float uB64;   // the scene's beat count wrapped to 64 (every beat pattern here repeats within it)
 
 const float LS = ${LS.toFixed(2)};
 const float PZ = ${PERIOD_Z.toFixed(4)};   // the world's period along z
 const vec3 CELL = vec3(3.0, 1.5, 3.0);     // lattice units
 const vec3 HALF = CELL * 0.5;
-const vec3 EXT = vec3(1.0, 0.25, 1.15);    // farthest a cell's logo reaches from its centre
+const vec3 EXT = vec3(1.01, 0.25, 1.15);   // farthest a cell's logo reaches from its centre (turned: hypot(1, TH) in x)
 const float EXTL = 1.56;                   // length(EXT), rounded up
 const float TH = 0.13;                     // half thickness of a lattice logo
 const float BEV = 0.025;                   // bevel radius
@@ -54,11 +55,14 @@ float gCone;                               // pixel footprint per unit of distan
 float sq(float x) { return x * x; }
 
 // 2D distance to the logo outline, logo space (x -1..1, y -0.25..0.25).
+// Outside the texture's box this stays a lower bound: q is p's projection on
+// the (convex) box and the logo lies inside it, so |p-g|^2 >= |p-q|^2 + |q-g|^2.
 float sdLogo2(vec2 p) {
   vec2 b = vec2(1.0, 0.25);
   vec2 q = clamp(p, -b, b);
-  float d = (texture2D(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5)).r - 0.5) * 0.25;
-  return d + length(p - q);
+  float s = (texture2D(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5)).r - 0.5) * 0.25;
+  float o = length(p - q);
+  return o > 0.0 ? sqrt(o * o + sq(max(s, 0.0))) : s;
 }
 
 // The bore: a rounded box round the z axis (world units); the kick shoves its
@@ -83,9 +87,9 @@ float cellHash(vec3 id) { return hash21(id.xy * vec2(1.0, 1.31) + mod(id.z, 64.0
 
 // Some logos spin once round their vertical axis, in a sweep every two bars.
 float flipAngle(vec2 c, float h) {
-  if (h > 0.4) return 0.0;
-  float ang = atan(c.y, c.x + 1e-5) / TAU + 0.5;
-  float ph = mod(uBeats, 8.0) - 3.5 - ang * 3.0 - h * 1.5;
+  if (h > 0.4 || dot(c, c) < 1.0) return 0.0;   // (cells near the axis are in the bore anyway; no atan(0, 0))
+  float ang = atan(c.y, c.x) / TAU + 0.5;
+  float ph = mod(uB64 - 3.5 - ang * 3.0 - h * 1.5, 8.0);   // wrapped after the delay: a turn never snaps
   return TAU * smoothstep(0.0, 1.6, ph);
 }
 
@@ -99,8 +103,12 @@ vec2 railCentre(vec2 p) {
   return vec2(floor(p.x / RAIL.x + 0.5) * RAIL.x, floor((p.y - RAIL_Y0) / RAIL.y + 0.5) * RAIL.y + RAIL_Y0);
 }
 
-// pw in world units. id/ql: the cell and the point in its logo's own space; sc: the cell's scale; mat: 1 on a rail.
-float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat) {
+// pw in world units. Returns a lower bound on the distance to anything (for
+// stepping). id/ql: the cell and the point in its logo's own space; sc: the
+// cell's scale; ds: the distance to a surface that really exists here (for the
+// hit test, normals and occlusion); mat: 1 when that surface is a rail; wb: how
+// deep in the wall the point is (sdBore).
+float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out float ds, out float wb) {
   vec3 p = pw / LS;
   float layer = floor(p.z / CELL.z + 0.5);
   float sh = layerShift(layer);
@@ -117,29 +125,39 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat) {
     ql.xz = rot(flipAngle(cw, h) + uYaw) * ql.xz;
     dOwn = sdSlab(ql) * sc;
   }
+  dOwn *= LS;
   // nothing in a neighbouring cell is nearer than its box
   vec3 g = (2.0 * HALF - EXT) - abs(q);
-  float d = min(dOwn, min(g.x, min(g.y, g.z))) * LS;
-  // rails: thin tubes along z, fattened with distance so they never break up into dots
+  float d = min(dOwn, min(g.x, min(g.y, g.z)) * LS);
+  // rails: thin tubes along z, fattened with distance (capped) so they never break up into dots
   vec2 rc = railCentre(pw.xy);
   vec2 rq = pw.xy - rc;
-  float rk = smoothstep(0.4, 1.6, sdBore(vec3(rc, pw.z)));
-  float rr = max(RAIL_R, gCone * length(pw - uCamPos));
-  // every other rail is at least as far as the second-nearest centre
-  float dNext = min(length(rq - vec2(sign(rq.x) * RAIL.x, 0.0)), length(rq - vec2(0.0, sign(rq.y) * RAIL.y))) - rr;
-  float dRail = rk > 0.01 ? min(length(rq) - rr * rk, dNext) : dNext;
-  mat = dRail < d ? 1.0 : 0.0;
-  d = min(d, dRail);
+  float lr = length(rq);
+  float vb = sdBore(vec3(rc, pw.z));
+  float rk = smoothstep(0.4, 1.6, vb);
+  float rr = clamp(gCone * length(pw - uCamPos), RAIL_R, 0.12);
+  // every other rail is at least as far as the nearest adjacent centre on either axis
+  float dNext = min(length(vec2(RAIL.x - abs(rq.x), rq.y)), length(vec2(rq.x, RAIL.y - abs(rq.y)))) - rr;
+  // this rail: its radius tapers through the chamber (slope < 0.1, hence / 1.01); where it is
+  // absent it starts no nearer along z than its bore distance allows (sdBore moves <= 0.64 per unit z)
+  float dz = max(0.0, (0.4 - vb) / 0.64);
+  float dThis = rk > 0.0 ? (lr - rr * rk) / 1.01 : sqrt(lr * lr + dz * dz) - rr;
+  float railSurf = rk > 0.02 ? lr - rr * rk : 1e3;
+  ds = min(dOwn, railSurf);
+  mat = railSurf < dOwn ? 1.0 : 0.0;
+  d = min(d, min(dThis, dNext));
   // deep in the bore, nothing at all is near: every logo and rail lies where
   // sdBore >= -BORE_L * EXTL * LS, and sdBore changes at most BORE_L per unit
-  return max(d, -sdBore(pw) / BORE_L - EXTL * LS);
+  wb = sdBore(pw);
+  return max(d, -wb / BORE_L - EXTL * LS);
 }
 
-float mapD(vec3 p) { vec3 a, b; float s, m; return map(p, a, b, s, m); }
+// distance to what really exists (normals, occlusion)
+float mapS(vec3 p) { vec3 a, b; float s, m, ds, wb; map(p, a, b, s, m, ds, wb); return ds; }
 
 vec3 calcNormal(vec3 p) {
   vec2 e = vec2(0.003, -0.003);
-  return normalize(e.xyy * mapD(p + e.xyy) + e.yyx * mapD(p + e.yyx) + e.yxy * mapD(p + e.yxy) + e.xxx * mapD(p + e.xxx) + vec3(0.0, 0.0, 1e-7));
+  return normalize(e.xyy * mapS(p + e.xyy) + e.yyx * mapS(p + e.yyx) + e.yxy * mapS(p + e.yxy) + e.xxx * mapS(p + e.xxx) + vec3(0.0, 0.0, 1e-7));
 }
 
 // The light sheet: a plane across the tunnel, drawn as a crisp ring at the
@@ -192,20 +210,23 @@ void main() {
   // ---- march ----
   float t = 0.05, glow = 0.0, sglow = 0.0;
   vec3 id = vec3(0.0), ql = vec3(0.0);
-  float sc = 1.0, mat = 0.0;
+  float sc = 1.0, mat = 0.0, ds = 1e3, wb = 0.0;
   bool hit = false;
   float tMax = 75.0;
   for (int i = 0; i < 96; i++) {
     vec3 pos = ro + rd * t;
-    float d = map(pos, id, ql, sc, mat);
-    float nearG = exp(-max(d, 0.0) * 6.0);
+    float d = map(pos, id, ql, sc, mat, ds, wb);
+    float nearG = exp(-max(ds, 0.0) * 6.0);
     glow += nearG;
     sglow += nearG * exp(-abs(pos.z - sheetZ) * 0.8);
-    if (d < 0.0008 + 0.6 * fp * t) { hit = true; break; }
+    if (ds < 0.0008 + 0.6 * fp * t) { hit = true; break; }
+    // this deep in a wall everything is dark and fogged: stop here (the fog below covers it)
+    if (wb > 9.0) break;
     t += d * 0.92;
     if (t > tMax) break;
   }
-  float tEnd = hit ? t : tMax;
+  // a hit, the far plane, or as far as the steps (or the wall's depths) let us see
+  float tEnd = min(t, tMax);
 
   // ---- fog: deep colour in the walls, the big logo's light down the middle ----
   vec3 heroPos = vec3(0.0, uHero.z, ro.z - D);
@@ -227,7 +248,7 @@ void main() {
       float hr = hash21(rc * 0.37);
       vec3 n = vec3(normalize(pos.xy - rc + 1e-5), 0.0);
       float thin = RAIL_R / max(RAIL_R, gCone * t);
-      float u = fract(pos.z / (PZ / 24.0) - uBeats * 0.5 + hr);
+      float u = fract(pos.z / (PZ / 24.0) - uB64 * 0.5 + hr);
       float pulse = pow(u, 16.0) * 3.5 + pow(u, 3.0) * 0.2;
       float spec = pow(max(dot(reflect(rd, n), heroDir), 0.0), 10.0);
       col = uFogCol * 0.03 + uHeroCol * spec * 0.3;
@@ -245,16 +266,16 @@ void main() {
       float aa = max(fpl * 0.7, 1e-4);
       float inlay = exp(-dd * dd / (lw * lw + aa * aa)) * lw / sqrt(lw * lw + aa * aa) * face;
       // logos that flash on the beat, and the ones growing out of the bore wall
-      float blink = step(0.955, hash21(id.xy * 1.7 + mod(id.z, 64.0) * 3.1 + floor(uBeats))) * uBeat;
+      float blink = step(0.955, hash21(id.xy * 1.7 + mod(id.z, 64.0) * 3.1 + floor(uB64))) * uBeat;
       float birth = sc * (1.0 - sc) * 4.0;
       // fine scanlines on the faces, faded out before they alias
-      float scan = 0.7 + 0.3 * cos(ql.y * TAU * 30.0) * smoothstep(0.012, 0.004, fpl);
+      float scan = 0.7 + 0.3 * cos(ql.y * TAU * 30.0) * (1.0 - smoothstep(0.004, 0.012, fpl));
       // polished black: studio lights, the big logo in the sides, the sheet in the faces
       float ndv = clamp(dot(n, -rd), 0.0, 1.0);
       float fres = 0.18 + 0.82 * pow(1.0 - ndv, 5.0);
       vec3 r = reflect(rd, n);
       vec3 refl = studio(r) * (0.2 + 0.8 * wallK) * (0.75 + 0.35 * uBeat);
-      if (r.z < -0.05) {
+      if (r.z < -0.05 && pos.z > heroPos.z) {   // only toward the big logo, never behind it
         float th = (pos.z - heroPos.z) / -r.z;
         vec3 H = heroAt(pos.xy + r.xy * th, uHero.y);
         refl += uHeroCol * (H.x * 1.4 + H.y * 0.4) + uHeroCol * pow(max(dot(r, normalize(heroPos - pos)), 0.0), 20.0) * 0.5;
@@ -270,7 +291,7 @@ void main() {
       float rimK = (0.6 + 1.0 * uKick * inten + 0.25 * uBeat + 1.2 * uDrop) * drive;
       col += uRimCol * inlay * (2.8 * rimK * (0.1 + 0.9 * wallK) + 2.2 * sheetLit + 2.0 * birth);
       col += uHeroCol * blink * face * 0.8 * scan;
-      col *= 0.6 + 0.4 * smoothstep(0.0, 0.3, mapD(pos + n * 0.3));
+      col *= 0.6 + 0.4 * smoothstep(0.0, 0.3, mapS(pos + n * 0.3));
     }
   }
 
@@ -290,7 +311,7 @@ void main() {
       float lines = 0.84 + 0.16 * cos(lp.y * 95.0 + uTime * 2.0);
       float breath = (1.0 - drive) * 0.15 * sin(uTime * 0.9);
       float emit = 0.7 + breath + 0.3 * uKick * inten + 0.15 * uBeat + 0.7 * uDrop + 0.35 * exp(-uBar * 14.0) * drive;
-      float hot = smoothstep(0.7, 0.0, length(lp * vec2(0.8, 3.2)));
+      float hot = 1.0 - smoothstep(0.0, 0.7, length(lp * vec2(0.8, 3.2)));
       vec3 core = (uHeroCol * (0.75 + 0.25 * shimmer) + vec3(0.8) * hot * 0.3) * emit * lines;
       vec3 echo = vec3(0.0);
       for (int k = 1; k <= 5; k++) {
@@ -323,12 +344,14 @@ void main() {
     vec2 sp = hv.xy * focal / -hv.z;
     vec2 dv = p - sp;
     float rr = length(dv);
-    float ang = atan(dv.y, dv.x + 1e-5) / TAU * 56.0 + uTime * 0.25;   // + 1e-5: never atan(0, 0)
-    float a0 = floor(ang);
-    float ray = mix(hash11(mod(a0, 56.0)), hash11(mod(a0 + 1.0, 56.0)), smoothstep(0.0, 1.0, fract(ang)));
-    ray = pow(ray, 3.0) * smoothstep(0.05, 0.18, rr) * exp(-rr * 2.6);
-    float open = smoothstep(9.0, 22.0, tEnd);    // the rays only show where we look into the chamber
-    col += uHeroCol * ray * open * (0.07 + 0.06 * uBass + 0.08 * uKick * inten);
+    if (rr > 0.05) {                             // the rays start here: atan never sees (0, 0)
+      float ang = atan(dv.y, dv.x) / TAU * 56.0 + uTime * 0.25;
+      float a0 = floor(ang);
+      float ray = mix(hash11(mod(a0, 56.0)), hash11(mod(a0 + 1.0, 56.0)), smoothstep(0.0, 1.0, fract(ang)));
+      ray = pow(ray, 3.0) * smoothstep(0.05, 0.18, rr) * exp(-rr * 2.6);
+      float open = smoothstep(9.0, 22.0, tEnd);  // the rays only show where we look into the chamber
+      col += uHeroCol * ray * open * (0.07 + 0.06 * uBass + 0.08 * uKick * inten);
+    }
     float streak = exp(-abs(p.y - sp.y) * 160.0) * exp(-abs(p.x - sp.x) * 1.4);
     col += mix(uHeroCol, uRimCol, 0.4) * streak * (0.12 + 0.3 * uKick * inten + 0.4 * uDrop);
   }
@@ -351,7 +374,8 @@ void main() {
       float sz = 0.0003 + px * px;
       float spark = 0.0003 / sz * exp(-r2 / sz) * step(0.7, hh);
       float tw = 0.5 + 0.5 * sin(hh * 40.0 + uTime * (2.0 + hh * 3.0));
-      col += mix(uRimCol, uHeroCol, fract(hh * 7.0)) * spark * tw * dustK * smoothstep(0.3, 1.5, tk) * exp(-sigma * tk);
+      float fadeFar = 1.0 - smoothstep(4.0, 6.0, (ro.z - zk) / S);   // the farthest plane fades in, never pops
+      col += mix(uRimCol, uHeroCol, fract(hh * 7.0)) * spark * tw * dustK * smoothstep(0.3, 1.5, tk) * fadeFar * exp(-sigma * tk);
     }
   }
 
@@ -438,6 +462,7 @@ class LatticeScene extends ShaderScene {
   private uFaceCol = { value: new THREE.Color() };
   private uYaw = { value: 0 };
   private uEnvRot = { value: 0 };
+  private uB64 = { value: 0 };
   private fw = new THREE.Vector3();
   private rt = new THREE.Vector3();
   private up = new THREE.Vector3();
@@ -448,7 +473,7 @@ class LatticeScene extends ShaderScene {
     Object.assign(this.material.uniforms, {
       uCamPos: this.uCamPos, uCamM: this.uCamM, uFocal: this.uFocal, uBore: this.uBore, uHero: this.uHero,
       uMat: this.uMat, uRimCol: this.uRimCol, uHeroCol: this.uHeroCol, uFogCol: this.uFogCol, uFaceCol: this.uFaceCol,
-      uYaw: this.uYaw, uEnvRot: this.uEnvRot,
+      uYaw: this.uYaw, uEnvRot: this.uEnvRot, uB64: this.uB64,
     });
     this.cur.set(LOOK_VECS[0]);
   }
@@ -478,6 +503,7 @@ class LatticeScene extends ShaderScene {
     const fb = beats - Math.floor(beats);
     const j = finite(f.travel, 0) + (1 - Math.pow(1 - fb, 3) - fb) * inten;
     const z = -((((j * SPEED) % PERIOD_Z) + PERIOD_Z) % PERIOD_Z);
+    this.uB64.value = ((beats % 64) + 64) % 64; // small, so beat phases stay exact over hours
 
     const t = finite(f.t, 0);
     const cx = c[4] + c[6] * Math.sin(t * 0.23) + 0.25 * Math.sin(t * 0.71);
