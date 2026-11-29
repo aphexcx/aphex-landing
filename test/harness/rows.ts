@@ -6,6 +6,8 @@ import { SR, setRate, Track } from './synth';
 export interface Expect {
   /** The tempo read at the end of the row, within 1 BPM. */
   bpm?: number;
+  /** Double or half `bpm` is right too (a pattern whose hats or kicks make the octave a matter of taste). */
+  octave?: boolean;
   /** Kicks in this window: the picture's beat within PHASE_MS of the kick (median). */
   phase?: [number, number];
   /** No breakdown anywhere in these windows. */
@@ -28,6 +30,16 @@ export interface Expect {
    * its breakdown and the drop is still to come.
    */
   lone?: number[];
+  /**
+   * Steady drums play from the first to the last time of each window (invariant B: the show is out of
+   * its breakdown within B_BEATS of the window's start and stays out to its end). Default: the runs of
+   * the row's kicks no more than 3.5 beats apart, at least 8 kicks long.
+   */
+  drums?: [number, number][];
+  /** The share of the row's kicks the engine must hear (every kick of the row). */
+  heard?: number;
+  /** The kicks the beat should land on, for the phase test (default: every kick); a broken beat's kicks between beats are not among them. */
+  onBeat?: number[];
 }
 
 export interface Row {
@@ -40,6 +52,8 @@ export interface Row {
   limit?: string;
   track: Track;
   expect: Expect;
+  /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
+  done?: () => void;
 }
 
 export const PHASE_MS = 30;
@@ -433,6 +447,186 @@ function silence(): Row {
   return { name: 'silence for ten minutes', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
 }
 
+
+// ---- The sweeps (round 3): the table grows by axes, not by hand-picked rows ----
+
+/** Invariant B: the show is out of its breakdown within this many beats of steady drums starting, and stays out. */
+export const B_BEATS = 8;
+/** The share of kicks the engine hears on the tempo and phase sweep, at every tempo and phase. */
+export const HEARD_SHARE = 0.9;
+/** The engine's analysis hop at 44.1 and 48 kHz (samples). */
+const HOP_SAMPLES = 512;
+
+/** A row built when it is first run, at its own sample rate, and dropped after it is judged. */
+function lazy(name: string, rate: number, make: () => { track: Track; expect: Expect }, extra: Partial<Row> = {}): Row {
+  let built: { track: Track; expect: Expect } | null = null;
+  const get = function (): { track: Track; expect: Expect } {
+    if (!built) {
+      const was = SR;
+      setRate(rate);
+      try { built = make(); } finally { setRate(was); }
+    }
+    return built;
+  };
+  const r = { name: name, sampleRate: rate === 48000 ? undefined : rate, done: function () { built = null; } } as Row;
+  for (const k in extra) (r as unknown as Record<string, unknown>)[k] = (extra as Record<string, unknown>)[k];
+  Object.defineProperty(r, 'track', { get: function () { return get().track; }, enumerable: true });
+  Object.defineProperty(r, 'expect', { get: function () { return get().expect; }, enumerable: true });
+  return r;
+}
+
+/** The tempos whose beat is a whole number of hops at a rate, from 85 to 170 BPM (n hops per beat). */
+export function wholeHopTempos(rate: number): { n: number; bpm: number }[] {
+  const out: { n: number; bpm: number }[] = [];
+  const per = rate * 60 / HOP_SAMPLES; // hops per minute
+  for (let n = Math.ceil(per / 170); n <= Math.floor(per / 85); n++) out.push({ n: n, bpm: per / n });
+  return out;
+}
+
+/**
+ * The gate's G1 class: silence, then a dry kick with offbeat hats from about 12.5 s. With `n` hops per
+ * beat and `ph` in eighths of a hop, every kick starts at that phase inside its hop; with `bpm` alone
+ * the phase drifts. The show rests in the silence, drops on the first kick, and hears the kicks.
+ */
+function tempoPhase(rate: number, n: number, bpm: number, ph: number | null): Row {
+  const label = 'sweep tempo/phase: silence, then kick + hats @' + bpm.toFixed(2) + (ph === null ? '' : ' phase ' + ph + '/8') + ' at ' + (rate / 1000) + ' kHz';
+  return lazy(label, rate, function () {
+    const secs = 28;
+    const tr = new Track(secs, 201);
+    tr.floor(0, secs);
+    const k0 = Math.ceil(12.5 * SR / HOP_SAMPLES);
+    const s0 = k0 * HOP_SAMPLES + (ph === null ? 0.3 * HOP_SAMPLES : ph * HOP_SAMPLES / 8);
+    const step = n > 0 ? n * HOP_SAMPLES : SR * 60 / bpm; // samples per beat
+    const first = s0 / SR;
+    let last = first;
+    for (let j = 0; ; j++) {
+      const t = (s0 + j * step) / SR;
+      if (t > secs - 0.6) break;
+      tr.kick(t, 0.6);
+      tr.hat(t + step / SR / 2, 0.05);
+      last = t;
+    }
+    return {
+      track: tr,
+      expect: {
+        bpm: bpm, phase: [first + 6, secs], rest: [[11, first - 0.05]], peak: [[first + 0.5, secs]],
+        drops: [first], drums: [[first, last]], heard: HEARD_SHARE,
+      },
+    };
+  });
+}
+
+export type Pattern = 'four' | 'half' | 'dnb' | 'break' | 'sync' | 'dropout';
+/** Where each pattern's kicks fall in a bar (beats). */
+const KICK_AT: Record<Pattern, number[]> = {
+  four: [0, 1, 2, 3], half: [0, 2], dnb: [0, 2.5], break: [0, 0.75, 2.5], sync: [0, 1.5], dropout: [0, 1, 2, 3],
+};
+const SNARE_AT: Record<Pattern, number[]> = { four: [], half: [], dnb: [1, 3], break: [1, 3], sync: [1, 3], dropout: [] };
+const PATTERN_NAME: Record<Pattern, string> = {
+  four: 'four on the floor', half: 'half time (kick on 1 and 3)', dnb: 'two-step drum and bass (kick on 1 and 3.5, snare on 2 and 4)',
+  break: 'a breakbeat (kick on 1, 1.75 and 3.5, snare on 2 and 4)', sync: 'the syncopated kick (on 1 and 2.5, snare on 2 and 4)',
+  dropout: 'four on the floor, the kick out every fourth bar',
+};
+export const PATTERNS: Pattern[] = ['four', 'half', 'dnb', 'break', 'sync', 'dropout'];
+export const CELL_TEMPOS = [85, 125, 170];
+
+export interface Cell {
+  pattern: Pattern;
+  bpm: number;
+  rate?: number;
+  pad?: number;   // a held chord in the mids, all through the row (default 0.04)
+  lead?: number;  // a plucked saw arpeggio in eighths, all through the row
+  sub?: number;   // a held 45 Hz sub under it all
+  comp?: number;  // dB of gain into the master's limiter (0: none)
+  mic?: boolean;  // through the laptop microphone's low cut (default true)
+}
+
+/**
+ * One cell of the pattern sweep: about 16 s of the pattern, about 12 s of breakdown (held sub, the
+ * pad and lead go on), then about 16 s of the pattern again. The show plays peak scenes while the
+ * drums play, rests in the breakdown, drops once on the return, and keeps the beat on the kicks.
+ */
+function cell(c: Cell): Row {
+  const rate = c.rate || 48000;
+  const pad = c.pad === undefined ? 0.04 : c.pad;
+  const parts = ['pad ' + pad];
+  if (c.lead) parts.push('lead ' + c.lead);
+  if (c.sub) parts.push('sub ' + c.sub);
+  if (c.comp) parts.push('limiter ' + c.comp + ' dB');
+  if (c.mic === false) parts.push('no mic model');
+  const label = 'sweep ' + c.pattern + ' @' + c.bpm + ', ' + parts.join(', ') + (rate !== 48000 ? ' at ' + (rate / 1000) + ' kHz' : '');
+  return lazy(label, rate, function () {
+    const bs = 60 / c.bpm, bar = 4 * bs;
+    const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar), b3 = b2 + Math.ceil(16 / bar);
+    const secs = T0 + b3 * bar + 1;
+    const tr = new Track(secs, 301);
+    const onBeat: number[] = [];
+    const play = function (from: number, to: number): number[] {
+      const ks: number[] = [];
+      for (let b = from; b < to; b++) {
+        const t = T0 + b * bar;
+        const out = c.pattern === 'dropout' && (b - from) % 4 === 3;
+        if (!out) {
+          for (const k of KICK_AT[c.pattern]) {
+            tr.kick(t + k * bs, 0.6); ks.push(t + k * bs);
+            if (k === Math.round(k)) onBeat.push(t + k * bs);
+          }
+        }
+        for (const sn of SNARE_AT[c.pattern]) tr.snare(t + sn * bs, 0.3);
+        for (let h = 0; h < 8; h++) tr.hat(t + h * bs / 2, 0.05);
+      }
+      return ks;
+    };
+    const k1 = play(0, b1);
+    tr.sub(T0 + b1 * bar, T0 + b2 * bar, 0.3, 45);
+    const k2 = play(b2, b3);
+    tr.pad(T0, secs - 0.5, pad);
+    if (c.lead) tr.lead(T0, secs - 0.5, c.bpm, c.lead);
+    if (c.sub) tr.sub(T0, secs - 0.5, c.sub, 45);
+    if (c.comp) tr.limit(c.comp, 0.6 + (c.sub || 0));
+    if (c.mic === false) tr.noMic();
+    const lastKick = k1[k1.length - 1], back = k2[0];
+    // The breakdown's sub comes in where the drums stop: without the mic's low cut it is heard as a kick
+    const stop = T0 + b1 * bar;
+    tr.returns.push(back);
+    return {
+      track: tr,
+      expect: {
+        bpm: c.bpm, octave: true, phase: [back + 5, secs], onBeat: onBeat,
+        peak: [[6, lastKick + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]],
+        drops: [back], drums: [[k1[0], lastKick], [back, k2[k2.length - 1]]],
+      },
+    };
+  }, { finding: undefined });
+}
+
+export function sweeps(): Row[] {
+  const out: Row[] = [];
+  // G1's class: every tempo whose beat is a whole number of hops, at eight phases of the hop, and a
+  // drifting phase at every 2.5 BPM, at 48 and 44.1 kHz
+  for (const rate of [48000, 44100]) {
+    for (const w of wholeHopTempos(rate)) for (let ph = 0; ph < 8; ph++) out.push(tempoPhase(rate, w.n, w.bpm, ph));
+    for (let bpm = 85; bpm <= 170; bpm += 2.5) out.push(tempoPhase(rate, 0, bpm, null));
+  }
+  // G2's and G3's classes: pattern x tempo x the level of the pad (or a lead) over them
+  for (const p of PATTERNS) {
+    for (const bpm of CELL_TEMPOS) {
+      for (const pad of [0.04, 0.1, 0.15, 0.3, 0.5, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad }));
+      for (const lead of [0.1, 0.3, 0.7]) out.push(cell({ pattern: p, bpm: bpm, lead: lead }));
+    }
+  }
+  // One axis at a time from those cells: the master's limiter (with a held sub for it to squeeze the
+  // kick against), the microphone model off, and 44.1 kHz
+  for (const p of PATTERNS) {
+    for (const bpm of CELL_TEMPOS) {
+      for (const pad of [0.15, 0.7]) for (const comp of [0, 4, 6]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, sub: 0.15, comp: comp }));
+      for (const pad of [0.04, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, mic: false }));
+      for (const pad of [0.04, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, rate: 44100 }));
+    }
+  }
+  return out;
+}
+
 export function rows(): Row[] {
   const out: Row[] = [];
   // A loud room: a held sub under the kick. The louder hat is an open hat
@@ -498,5 +692,5 @@ export function rows(): Row[] {
   out.push(quietMinute());
   out.push(talking());
   out.push(silence());
-  return out;
+  return out.concat(sweeps());
 }

@@ -8,7 +8,7 @@
 import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import { CALL_OFF, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { B_BEATS, CALL_OFF, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 
 /** What a wrong return may cost: two called off inside this long is a storm. */
@@ -16,6 +16,9 @@ const STORM_SEC = 20;
 
 /** Kick effects (onKick) heard this long after a real kick count as on it. */
 const KICK_LATE = 0.12;
+
+/** A kick the engine heard counts as that real kick from this long before it to this long after (s). */
+const HEARD_EARLY = 0.02, HEARD_LATE = 0.08;
 import { bpmAt, intervals, median, phaseErrors, run, Run } from './harness/run';
 
 interface Result {
@@ -27,7 +30,14 @@ interface Result {
   breakdowns: string;
   drops: string;
   scenes: string;
+  /** The real kicks the engine heard, of all the row's kicks. */
+  heard: string;
+  share: number;
+  /** Invariant B: beats from the start of steady drums to the last moment of breakdown in them (0: none). */
+  outBeats: number | null;
   failures: string[];
+  /** The kind of each failure (tempo, lock, phase, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B). */
+  kinds: string[];
 }
 
 const s1 = function (x: number): string { return x === Infinity ? 'end' : x.toFixed(1); };
@@ -41,33 +51,57 @@ function drops(r: Run): { t: number; off: number }[] {
   });
 }
 
+/** Runs of the row's kicks no more than 3.5 beats apart, at least 8 long: where steady drums play. */
+function drumWindows(row: Row): [number, number][] {
+  const e = row.expect;
+  if (e.drums) return e.drums;
+  const ks = row.track.kickTimes.slice().sort(function (a, b) { return a - b; });
+  const gap = e.bpm ? 3.5 * 60 / e.bpm : 1.6;
+  const out: [number, number][] = [];
+  let i0 = 0;
+  for (let i = 1; i <= ks.length; i++) {
+    if (i === ks.length || ks[i] - ks[i - 1] > gap) {
+      if (i - i0 >= 8) out.push([ks[i0], ks[i - 1]]);
+      i0 = i;
+    }
+  }
+  return out;
+}
+
 function judge(row: Row, r: Run): Result {
   const e = row.expect;
   const fails: string[] = [];
+  const kinds: string[] = [];
+  const fail = function (kind: string, msg: string): void { fails.push(msg); if (kinds.indexOf(kind) < 0) kinds.push(kind); };
   const end = r.seconds;
   const bpm = bpmAt(r, end);
-  if (e.bpm !== undefined && Math.abs(bpm - e.bpm) > 1) fails.push('tempo ' + bpm.toFixed(1) + ', not ' + e.bpm);
+  if (e.bpm !== undefined) {
+    const want = e.octave ? [e.bpm, e.bpm * 2, e.bpm / 2] : [e.bpm];
+    if (!want.some(function (w) { return Math.abs(bpm - w) <= 1; })) fail('tempo', 'tempo ' + bpm.toFixed(1) + ', not ' + e.bpm + (e.octave ? ' (or double or half)' : ''));
+  }
   let phase = '';
   if (e.phase) {
-    const errs = phaseErrors(r, row.track.kickTimes, e.phase[0], e.phase[1]);
-    const n = row.track.kickTimes.filter(function (t) { return t >= e.phase![0] && t <= e.phase![1]; }).length;
+    const beatKicks = e.onBeat || row.track.kickTimes;
+    const errs = phaseErrors(r, beatKicks, e.phase[0], e.phase[1]);
+    const n = beatKicks.filter(function (t) { return t >= e.phase![0] && t <= e.phase![1]; }).length;
     const m = median(errs);
     phase = errs.length ? (m >= 0 ? '+' : '') + m.toFixed(0) + ' (' + errs.length + '/' + n + ' locked)' : 'never locked';
-    if (!errs.length || errs.length < n / 2) fails.push('locked on ' + errs.length + ' of ' + n + ' kicks');
-    else if (Math.abs(m) > PHASE_MS) fails.push('beat ' + m.toFixed(0) + ' ms off the kick');
+    if (!errs.length || errs.length < n / 2) fail('lock', 'locked on ' + errs.length + ' of ' + n + ' kicks');
+    else if (Math.abs(m) > PHASE_MS) fail('phase', 'beat ' + m.toFixed(0) + ' ms off the kick');
     // The kick effects (onKick: the Particles burst, the kick envelope) fire on kicks
     const ks = row.track.kickTimes;
+    const nk = ks.filter(function (t) { return t >= e.phase![0] && t <= e.phase![1]; }).length;
     const off = r.kicks.filter(function (t) {
       return t >= e.phase![0] && t <= e.phase![1] && !ks.some(function (k) { return t >= k && t - k <= KICK_LATE; });
     }).length;
-    if (off > 0.1 * n) fails.push(off + ' kick effects off the ' + n + ' kicks');
+    if (off > 0.1 * nk) fail('kickfx', off + ' kick effects off the ' + nk + ' kicks');
   }
   const iv = intervals(r);
   const breakAt = function (t0: number, t1: number): boolean {
     return iv.some(function (b) { return b[0] < t1 && b[1] > t0; });
   };
   for (const w of e.peak || []) {
-    if (breakAt(w[0], w[1])) fails.push('breakdown during the kick ' + s1(w[0]) + '-' + s1(w[1]));
+    if (breakAt(w[0], w[1])) fail('peak', 'breakdown during the kick ' + s1(w[0]) + '-' + s1(w[1]));
   }
   // The director's scenes follow: peak scenes while the kick plays, break scenes in a breakdown
   const sceneIs = function (w: [number, number], peak: number): boolean {
@@ -76,11 +110,11 @@ function judge(row: Row, r: Run): Result {
     }
     return true;
   };
-  for (const w of e.peak || []) if (!sceneIs(w, 1)) fails.push('a break scene during the kick ' + s1(w[0]) + '-' + s1(w[1]));
-  for (const w of e.rest || []) if (!sceneIs(w, 0)) fails.push('a peak scene in the breakdown ' + s1(w[0]) + '-' + s1(w[1]));
+  for (const w of e.peak || []) if (!sceneIs(w, 1)) fail('scene', 'a break scene during the kick ' + s1(w[0]) + '-' + s1(w[1]));
+  for (const w of e.rest || []) if (!sceneIs(w, 0)) fail('scene', 'a peak scene in the breakdown ' + s1(w[0]) + '-' + s1(w[1]));
   for (const w of e.rest || []) {
     const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
-    if (!whole) fails.push('no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
+    if (!whole) fail('rest', 'no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
   }
   const ds = drops(r);
   const standing = ds.filter(function (d) { return d.off < 0; });
@@ -88,38 +122,54 @@ function judge(row: Row, r: Run): Result {
   if (e.drops) {
     for (const want of e.drops) {
       if (!standing.some(function (d) { return d.t >= want && d.t <= want + late; })) {
-        fails.push('no drop at the return ' + want.toFixed(2));
+        fail('drop', 'no drop at the return ' + want.toFixed(2));
       }
     }
     for (const d of standing) {
       if (!e.drops.some(function (want) { return d.t >= want && d.t <= want + late; })) {
-        fails.push('false drop ' + d.t.toFixed(2));
+        fail('falsedrop', 'false drop ' + d.t.toFixed(2));
       }
     }
   }
-  if (e.noFlash && ds.length) fails.push(ds.length + ' drop flash(es)');
+  if (e.noFlash && ds.length) fail('flash', ds.length + ' drop flash(es)');
   if (e.noKicksFrom !== undefined) {
     const k = r.kicks.filter(function (t) { return t >= e.noKicksFrom!; }).length;
-    if (k) fails.push(k + ' kick effects where there is no kick');
+    if (k) fail('kicks', k + ' kick effects where there is no kick');
   }
-  if (e.maxFlashes !== undefined && ds.length > e.maxFlashes) fails.push(ds.length + ' drop flashes (at most ' + e.maxFlashes + ')');
+  if (e.maxFlashes !== undefined && ds.length > e.maxFlashes) fail('flash', ds.length + ' drop flashes (at most ' + e.maxFlashes + ')');
   // Over every row: a wrong return costs one flash, never a storm
   const off = ds.filter(function (d) { return d.off >= 0; });
   for (let i = 1; i < off.length; i++) {
-    if (off[i].t - off[i - 1].t < STORM_SEC) { fails.push('two returns called off within ' + STORM_SEC + ' s (' + off[i - 1].t.toFixed(2) + ', ' + off[i].t.toFixed(2) + ')'); break; }
+    if (off[i].t - off[i - 1].t < STORM_SEC) { fail('storm', 'two returns called off within ' + STORM_SEC + ' s (' + off[i - 1].t.toFixed(2) + ', ' + off[i].t.toFixed(2) + ')'); break; }
   }
   for (const d of ds) {
     // A drop is a hard cut to a peak scene; a lone hit goes back to the break scene it interrupted
     const cut = r.scenes.filter(function (c) { return Math.abs(c.t - d.t) < 0.02 && c.how === 'cut' && c.kind === 'peak'; })[0];
-    if (!cut) fails.push('no hard cut at the drop ' + d.t.toFixed(2));
+    if (!cut) fail('cut', 'no hard cut at the drop ' + d.t.toFixed(2));
     if (d.off >= 0) {
       const back = r.scenes.filter(function (c) { return Math.abs(c.t - d.off) < 0.02; })[0];
-      if (!back || !cut || back.how !== 'back' || back.name !== cut.from) fails.push('the lone hit at ' + d.t.toFixed(2) + ' did not go back to its break scene');
+      if (!back || !cut || back.how !== 'back' || back.name !== cut.from) fail('lone', 'the lone hit at ' + d.t.toFixed(2) + ' did not go back to its break scene');
     }
     if (d.off < 0) continue;
     const lone = (e.lone || []).some(function (h) { return d.t >= h && d.t <= h + DROP_LATE; });
-    if (!lone) fails.push('flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
-    else if (d.off - d.t > CALL_OFF) fails.push('lone hit at ' + d.t.toFixed(2) + ' called off only after ' + (d.off - d.t).toFixed(1) + ' s');
+    if (!lone) fail('lone', 'flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
+    else if (d.off - d.t > CALL_OFF) fail('lone', 'lone hit at ' + d.t.toFixed(2) + ' called off only after ' + (d.off - d.t).toFixed(1) + ' s');
+  }
+  // Which real kicks the engine heard
+  const all = row.track.kickTimes;
+  let nHeard = 0;
+  for (const k of all) if (r.heard.some(function (h) { return h >= k - HEARD_EARLY && h <= k + HEARD_LATE; })) nHeard++;
+  const share = all.length ? nHeard / all.length : 1;
+  if (e.heard !== undefined && share < e.heard) fail('heard', 'heard ' + nHeard + ' of ' + all.length + ' kicks (under ' + Math.round(e.heard * 100) + ' %)');
+  // Invariant B: out of the breakdown within B_BEATS of steady drums starting, and out to their end
+  let outBeats: number | null = null;
+  const beatSec = 60 / (e.bpm || 120);
+  for (const w of drumWindows(row)) {
+    let lastIn = -1;
+    for (let i = 0; i < r.times.length; i++) if (r.times[i] >= w[0] && r.times[i] <= w[1] && r.breakdown[i] === 1) lastIn = r.times[i];
+    const b = lastIn < 0 ? 0 : (lastIn - w[0]) / beatSec;
+    outBeats = outBeats === null ? b : Math.max(outBeats, b);
+    if (b > B_BEATS) fail('B', 'in a breakdown ' + b.toFixed(1) + ' beats into the drums from ' + w[0].toFixed(1) + (lastIn >= w[1] - 2 * beatSec ? ' (to their end)' : ''));
   }
   return {
     name: row.name,
@@ -130,13 +180,22 @@ function judge(row: Row, r: Run): Result {
     breakdowns: iv.map(function (b) { return s1(b[0]) + '-' + s1(b[1]); }).join(', ') || 'none',
     drops: ds.map(function (d) { return d.t.toFixed(2) + (d.off >= 0 ? ' (called off ' + d.off.toFixed(2) + ')' : ''); }).join(', ') || 'none',
     scenes: r.scenes.map(function (c) { return s1(c.t) + ' ' + (c.kind === 'peak' ? 'P' : 'B') + ' ' + c.how; }).join(', ') || 'none',
+    heard: nHeard + '/' + all.length,
+    share: share,
+    outBeats: outBeats,
     failures: fails,
+    kinds: kinds,
   };
 }
 
 const results: Result[] = [];
 
-for (const row of rows()) {
+// SHARD=i/n runs every n-th row from the i-th (for parallel runs); ROWS=<regexp> runs the rows it matches
+const shard = (process.env.SHARD || '0/1').split('/').map(Number);
+const only = process.env.ROWS ? new RegExp(process.env.ROWS) : null;
+const chosen = rows().filter(function (row, i) { return i % shard[1] === shard[0] && (!only || only.test(row.name)); });
+
+for (const row of chosen) {
   test(row.name, row.limit ? { todo: row.limit } : {}, function () {
     const was = SR;
     setRate(row.sampleRate || 48000);
@@ -144,20 +203,21 @@ for (const row of rows()) {
     try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
     const res = judge(row, r);
     results.push(res);
+    if (row.done) row.done();
     assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
   });
 }
 
 after(function () {
-  const head = '| row | gate | BPM read | beat vs kick, ms | breakdowns (s) | drops (s) | scenes (s, kind, how) | verdict |\n' +
-    '|---|---|---|---|---|---|---|---|\n';
+  const head = '| row | gate | BPM read | beat vs kick, ms | kicks heard | B, beats | breakdowns (s) | drops (s) | scenes (s, kind, how) | verdict |\n' +
+    '|---|---|---|---|---|---|---|---|---|---|\n';
   const body = results.map(function (r) {
-    return '| ' + [r.name, r.finding, r.bpm, r.phase, r.breakdowns, r.drops, r.scenes,
+    return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.scenes,
       r.failures.length ? (r.limit ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
   }).join('\n');
-  const label = process.env.TABLE_LABEL || 'run';
+  const label = (process.env.TABLE_LABEL || 'run') + (process.env.SHARD ? '-' + shard[0] + 'of' + shard[1] : '');
   fs.mkdirSync('dist/test', { recursive: true });
   fs.writeFileSync('dist/test/detector-' + label + '.md', head + body + '\n');
   fs.writeFileSync('dist/test/detector-' + label + '.json', JSON.stringify(results, null, 1));
-  console.log('\n' + head + body + '\n');
+  if (!process.env.QUIET) console.log('\n' + head + body + '\n');
 });

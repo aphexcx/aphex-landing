@@ -59,7 +59,12 @@ export class Track {
   private clipAt = 0;
   private seed = 1;
   // A laptop's microphone: its small capsule rolls the lows off below 100 Hz
-  private mic = new Shape('hp', 100, 0.7);
+  private mic: Shape | null = new Shape('hp', 100, 0.7);
+  // The master's limiter: `drive` of gain into a ceiling (off when drive is 1)
+  private drive = 1;
+  private ceiling = 1;
+  private env = 0;
+  private rel = Math.exp(-1 / (0.12 * SR));
   /** True onset times of every kick (s): what the beat should follow. */
   readonly kickTimes: number[] = [];
   /** When the kick really comes back after a breakdown (s). */
@@ -77,6 +82,15 @@ export class Track {
   gainAt(t: number, dB: number): this { this.gains.push({ t: t, g: Math.pow(10, dB / 20) }); return this; }
   /** Hard-limit the mix at full scale after `driveDb` of gain. */
   clip(driveDb: number): this { this.clipAt = Math.pow(10, driveDb / 20); return this; }
+  /** Heard straight, not through the laptop microphone's low cut. */
+  noMic(): this { this.mic = null; return this; }
+  /**
+   * A mastering limiter: `dB` of gain into a ceiling at `ceiling` (instant
+   * attack, 120 ms release), so a peak that reached the ceiling loses `dB`
+   * and everything under it is `dB` louder: the kick stands `dB` less far
+   * above the rest of the mix. Applied to the mix before the room and mic.
+   */
+  limit(dB: number, ceiling: number): this { this.drive = Math.pow(10, dB / 20); this.ceiling = ceiling; return this; }
 
   kick(t: number, amp = 0.6): this {
     this.kickTimes.push(t);
@@ -183,6 +197,23 @@ export class Track {
       for (const f of fs) { const p = (f * s) % 1; v += 4 * Math.abs(p - 0.5) - 1; }
       return amp * fade * v;
     }));
+    return this;
+  }
+
+  /** A plucked saw lead: an arpeggio of eighth notes in the mids (A minor, 440 to 880 Hz). */
+  lead(t0: number, t1: number, bpm: number, amp: number): this {
+    const step = 30 / bpm, notes = [440, 523.25, 659.26, 880, 659.26, 523.25];
+    let k = 0;
+    for (let t = t0; t < t1 - step * 0.5; t += step) {
+      const hz = notes[k++ % notes.length], dur = step * 0.9;
+      const lp = new Shape('lp', 2500, 0.7);
+      let ph = 0;
+      this.add(voice(t, dur, function (s) {
+        ph += hz / SR; if (ph >= 1) ph -= 1;
+        const env = Math.min(1, s / 0.002, Math.max(0, dur - s) / 0.01) * (0.35 + 0.65 * Math.exp(-s / 0.12));
+        return amp * env * lp.step(2 * ph - 1);
+      }));
+    }
     return this;
   }
 
@@ -316,7 +347,14 @@ export class Track {
         const k = Math.min(1, (t - gs[j].t) / 0.02);
         g = gs[j - 1].g + (gs[j].g - gs[j - 1].g) * k;
       }
-      let x = this.mic.step(out[i] * g);
+      let y = out[i];
+      if (this.drive !== 1) {
+        y *= this.drive;
+        const a = y < 0 ? -y : y;
+        this.env = a > this.env ? a : this.env * this.rel;
+        if (this.env > this.ceiling) y *= this.ceiling / this.env;
+      }
+      let x = this.mic ? this.mic.step(y * g) : y * g;
       if (this.clipAt) { x *= this.clipAt; x = x > 1 ? 1 : x < -1 ? -1 : x; }
       out[i] = x;
     }

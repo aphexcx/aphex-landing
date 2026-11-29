@@ -31,6 +31,8 @@ export interface Run {
   peakScene: Uint8Array;
   drops: number[];
   kicks: number[];   // frames with onKick
+  /** Every kick the engine heard (its lastKick, on the sample clock): what the breakdown and the return go by. */
+  heard: number[];
   scenes: SceneChange[];
   /** Hop energies (bass, mid, high) as the engine's callback measured them. */
   hops?: Float32Array;
@@ -83,8 +85,11 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     seconds: seconds, fps: fps, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
     locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames),
-    drops: [], kicks: [], scenes: [],
+    drops: [], kicks: [], heard: [], scenes: [],
   };
+  // The engine's own record of its last kick (a private field, read here only to count what it heard)
+  const eng = engine as unknown as { lastKick: number };
+  let lastKick = eng.lastKick;
   const hopList: number[] = [];
   const x = new Float32Array(size);
   const event = {
@@ -102,7 +107,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
       src.render(x, delivered);
       graph.process(x);
       if (opts.keepHops) {
-        const hop = 512;
+        const hop = size / 2; // the engine's hop: half its callback buffer, at every rate
         for (let o = 0; o + hop <= size; o += hop) {
           for (const c of graph.channels) {
             let e = 0;
@@ -124,6 +129,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     r.breakdown[i] = f.breakdown ? 1 : 0;
     if (f.onDrop) r.drops.push(t);
     if (f.onKick) r.kicks.push(t);
+    if (eng.lastKick !== lastKick) { lastKick = eng.lastKick; r.heard.push(lastKick); }
     r.peakScene[i] = director.cur.scene.kind === 'peak' ? 1 : 0;
     if (director.cur !== cur) {
       const from = cur.scene.name;
