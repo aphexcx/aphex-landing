@@ -49,7 +49,7 @@ float beatEq(vec3 fp, float n) {
   // the clearing the logo flies in
   vec3 q = logoLocal(c);
   float behind = clamp(-q.z / 16.0, 0.0, 1.0);
-  vec2 hw = mix(vec2(3.3, 1.6), vec2(2.4, 2.0), behind);
+  vec2 hw = mix(vec2(3.7, 1.9), vec2(2.6, 2.1), behind);
   vec3 cq = max(vec3(abs(q.x) - hw.x, abs(q.y) - hw.y, max(-18.0 - q.z, q.z - uClear)), 0.0);
   float clear = smoothstep(0.0, 2.4, length(cq));
   return mix(-0.35, e, clear);
@@ -75,7 +75,7 @@ float logoSd(vec2 lp) {
 float voxSize(vec3 id) {
   float hs = hash21(id.xy + id.z * 7.7);
   float wv = exp(-pow((id.x / VOX - uWave) * 1.6, 2.0));
-  return 0.40 + 0.05 * uKick * hs + 0.04 * wv;
+  return 0.455 + 0.03 * uKick * hs + 0.025 * wv;
 }
 float mapLogo(vec3 p) {
   vec3 q = logoLocal(p);
@@ -86,10 +86,10 @@ float mapLogo(vec3 p) {
   vec3 id = floor(g);
   vec3 f = g - id - 0.5;
   vec3 af = abs(f);
-  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.09) / VOX;
+  float wall = (0.5 - max(af.x, max(af.y, af.z)) + 0.035) / VOX;
   float sd = logoSd(vec2(id.x + 0.5, id.y) / (VOX * 2.5)) * 37.5;
   if (sd > 0.0 || abs(id.z) > 1.0) return max(bd, wall);
-  float cube = (max(af.x, max(af.y, af.z)) - voxSize(id) + dot(f, f) * uRound) / VOX;
+  float cube = (max(af.x, max(af.y, af.z)) - voxSize(id) + dot(f, f) * 0.22) / VOX;
   return min(cube, wall);
 }
 
@@ -175,11 +175,12 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
     float m1 = max(a.x, max(a.y, a.z));
     float m3 = min(a.x, min(a.y, a.z));
     float m2 = a.x + a.y + a.z - m1 - m3;
-    float edge = 1.0 - smoothstep(0.0, 0.06 + px * VOX * 1.5, m1 - m2);
-    float front = smoothstep(0.3, 0.45, a.z) * step(0.0, q.z);
+    float edge = 1.0 - smoothstep(0.0, 0.05 + px * VOX * 1.5, m1 - m2);
+    float front = smoothstep(0.3, 0.42, a.z) * step(0.0, q.z);
     float wv = exp(-pow((q.x - uWave) * 1.6, 2.0));
-    vec3 c = mix(uColA, mix(uColA, uColB, 0.5), 0.5 + 0.5 * sin(q.x * 1.3 - uTime * 0.7));
-    return c * (0.22 + 0.35 * front + 0.3 * edge + 0.25 * uKick + 0.5 * wv);
+    vec3 c = mix(uColA, mix(uColA, uColB, 0.5), 0.35 + 0.35 * sin(q.x * 1.3 - uTime * 0.7));
+    c = mix(c, vec3(1.0), 0.25 * front);
+    return c * (0.25 + 0.42 * front - 0.12 * edge * front + 0.22 * uKick + 0.45 * wv);
   }
   vec3 fp = floor(p);
   float n = sin(dot(mod(fp, 1024.0), vec3(7, 157, 113)));
@@ -271,8 +272,8 @@ void main() {
       float sd = logoSd(lq.xy);
       float vis = smoothstep(-0.4, 0.1, t - tp);
       // a soft dark backing behind the letters, then the glow on top: they read from the back of the room
-      if (!hitLogo) sceneColor *= 1.0 - 0.6 * vis * exp(-max(sd, 0.0) * 18.0);
-      sceneColor += uColA * (exp(-max(sd, 0.0) * 45.0) * 0.12 + logo(lq.xy).y * 0.18) * vis * (0.8 + 0.5 * uKick);
+      if (!hitLogo) sceneColor *= 1.0 - 0.75 * vis * exp(-max(sd, 0.0) * 11.0);
+      sceneColor += uColA * (exp(-max(sd, 0.0) * 45.0) * 0.12 + logo(lq.xy).y * 0.18) * vis * (0.85 + 0.3 * uKick);
       // light streaming out of the letters, longer on the kick
       float len = 0.035 + 0.025 * uKick + 0.02 * uDrop;
       float acc = 0.0, w = 1.0;
@@ -281,10 +282,11 @@ void main() {
         w *= 0.86;
       }
       float rays = acc * smoothstep(0.0, 0.03, sd) * vis;
-      sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.55 + 0.6 * uKick + 0.4 * uBeat);
+      sceneColor += mix(uColA, uColB, 0.35) * rays * 0.055 * (0.6 + 0.35 * uKick + 0.25 * uBeat);
     }
   }
   sceneColor += sparks(ro, rd, t);
+  sceneColor *= 1.0 - 0.4 * smoothstep(0.45, 1.0, length(uv * vec2(0.75, 1.15)));
   sceneColor += uColA * uDrop * 0.12;
   gl_FragColor = vec4(sceneColor, 1.0);
 }
@@ -299,10 +301,10 @@ interface Look { spin: number; yaw: number; yawSwing: number; roll: number; pitc
 
 /** One look per phrase: the camera's tumble and the cubes' shape. */
 const LOOKS: Look[] = [
-  { spin: 1, yaw: 0, yawSwing: 0, roll: 1, pitch: 0, dist: 5.0, round: 0.5 },             // the original's tumble
-  { spin: 0, yaw: 0, yawSwing: 0.35, roll: 0.45, pitch: 0, dist: 5.4, round: 0.35 },      // down the travel: a tunnel
-  { spin: 0, yaw: 1.35, yawSwing: 0.3, roll: 0.15, pitch: 0, dist: 4.8, round: 0.7 },     // sideways, the lattice streams past
-  { spin: 0, yaw: 0, yawSwing: 0.3, roll: 0.7, pitch: 0.55, dist: 5.2, round: 0.45 },     // diving
+  { spin: 1, yaw: 0, yawSwing: 0, roll: 1, pitch: 0, dist: 4.1, round: 0.5 },             // the original's tumble
+  { spin: 0, yaw: 0, yawSwing: 0.35, roll: 0.45, pitch: 0, dist: 4.4, round: 0.35 },      // down the travel: a tunnel
+  { spin: 0, yaw: 1.35, yawSwing: 0.3, roll: 0.15, pitch: 0, dist: 4.0, round: 0.7 },     // sideways, the lattice streams past
+  { spin: 0, yaw: 0, yawSwing: 0.3, roll: 0.7, pitch: 0.55, dist: 4.3, round: 0.45 },     // diving
 ];
 
 export class DancingCubes extends ShaderScene {
@@ -328,7 +330,7 @@ export class DancingCubes extends ShaderScene {
   private bar = 0;
 
   constructor() {
-    super('Dancing Cubes', 'peak', 1.0, FRAG);
+    super('Dancing Cubes', 'peak', 0.8, FRAG);
     const u = this.material.uniforms;
     u.uCamPos = { value: this.camPos };
     u.uCamR = { value: this.R };
@@ -421,7 +423,7 @@ export class DancingCubes extends ShaderScene {
     this.lX.copy(this.R);
     this.lY.copy(this.U);
     this.lZ.copy(this.F).negate();
-    const sw = 0.28 * Math.sin(s * TAU / 32) + 0.06 * Math.sin(t * 0.7);
+    const sw = 0.22 * Math.sin(s * TAU / 32) + 0.05 * Math.sin(t * 0.7);
     const tl = 0.12 * Math.sin(s * TAU / 48 + 2) + 0.15 * kick;
     this.lX.applyAxisAngle(this.lY, sw);
     this.lZ.applyAxisAngle(this.lY, sw);
