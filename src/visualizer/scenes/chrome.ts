@@ -96,7 +96,7 @@ float gateDist(vec2 q) {
   float dSide = abs(p.x - GATE_W) + max(0.0, p.y - (GATE_H - c)) * 9.0;
   float dTop = abs(p.y - GATE_H) + max(0.0, p.x - (GATE_W - c)) * 9.0;
   vec2 cc = p - vec2(GATE_W - c, GATE_H - c);
-  float dCh = abs(dot(cc, vec2(0.7071)) - c * 0.7071) + max(0.0, abs(cc.x - cc.y) - c * 1.4142) * 9.0;
+  float dCh = abs(dot(cc, vec2(0.7071)) - c * 0.7071) + max(0.0, abs(cc.x - cc.y) - c) * 9.0;
   float rect = min(min(dSide, dTop), c > 0.01 ? dCh : 1e3);
   // arch: a half circle on two posts
   float r = GATE_W;
@@ -307,16 +307,26 @@ vec3 traceWorld(vec3 p, vec3 rd, float rough) {
 // so that the chrome always reads, whatever the stage is doing. (Fragment
 // shaders only: it samples a blurred mip level.)
 const AURA = /* glsl */ `
+uniform sampler2D uSdf;
+// Distance to the logo's outline in object units (negative inside), right
+// everywhere in the plane: the field is read only inside its texture (the A
+// and the X touch its edges, so a lookup past them would smear the edge's
+// value outwards), and the distance from there to the point is added back.
+float logoDist(vec2 o) {
+  vec2 p = o / 5.0;                                   // logo units: x -1..1, y -0.25..0.25
+  vec2 pc = clamp(p, vec2(-1.0, -0.25), vec2(1.0, 0.25));
+  vec2 uv = vec2(pc.x * 0.5 + 0.5, pc.y * 2.0 + 0.5);
+  float d = (texture2D(uSdf, uv).r - 0.5) * 0.25;     // +-0.125 logo units
+  return (d + length(p - pc)) * 5.0;
+}
 float logoAura(vec3 ro, vec3 rd) {
   vec3 o = (uLogoInv * vec4(ro, 1.0)).xyz;
   vec3 d = mat3(uLogoInv) * rd;
   if (abs(d.z) < 1e-4) return 0.0;
   float t = -o.z / d.z;
   if (t <= 0.0) return 0.0;
-  vec2 p = (o + d * t).xy / 5.0;
-  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
-  if (uv.x < -0.1 || uv.x > 1.1 || uv.y < -0.4 || uv.y > 1.4) return 0.0;
-  return clamp(texture2D(uLogo, uv, 4.5).r * 3.0, 0.0, 1.0);
+  // a soft halo in the letters' own shape, gone half a unit out
+  return 1.0 - smoothstep(-0.05, 0.55, logoDist((o + d * t).xy));
 }
 `;
 
@@ -385,18 +395,13 @@ void main() {
 }`;
 
 const LOGO_FS = /* glsl */ `
-uniform sampler2D uSdf;
 uniform float uMirror, uRim;
 uniform vec3 uLightP[3];
 uniform vec3 uLightC[3];
 varying vec3 vW, vN, vO, vON, vTx, vTy;
 
 // Signed distance to the logo's outline in object units (negative inside).
-float sdfObj(vec2 o) {
-  vec2 lp = o / 5.0;
-  vec2 uv = vec2(lp.x * 0.5 + 0.5, lp.y * 2.0 + 0.5);
-  return (texture2D(uSdf, uv).r - 0.5) * 2.0 * 0.125 * 5.0;
-}
+float sdfObj(vec2 o) { return logoDist(o); }
 
 void main() {
   if (uMirror > 0.5 && vW.y > FLOOR_Y) discard;
@@ -645,7 +650,7 @@ void main() {
     float cs = dot(normalize(v), uSpotB[i].xyz);
     float inside = smoothstep(uSpotA[i].w - 0.01, uSpotA[i].w + 0.02, cs) * uSpotB[i].w;
     lit += inside * 1.6;
-    lc = mix(lc, i == 0 ? uR0 : i == 1 ? uR2 : i == 2 ? uR1 : uR0, inside);
+    lc = mix(lc, i == 0 ? uR0 : i == 1 ? uR2 : i == 2 ? uR1 : mix(uR0, uR2, 0.5), inside);
   }
   float tw = 0.55 + 0.45 * sin(uTime * (2.0 + aRand.x * 4.0) + aRand.y * 30.0);
   vC = lc * lit * tw * (0.6 + 1.4 * uHigh * aRand.z);
@@ -1180,7 +1185,9 @@ export class Hero extends Base {
       S.uSpotA.value[i].set(apex.x, apex.y, apex.z, Math.cos(half));
       S.uSpotB.value[i].set(dir.x, dir.y, dir.z, bright);
       const su = this.shaftU[i];
-      su.uCol.value.copy(i === 0 ? this.hue[0] : i === 1 ? this.hue[2] : i === 2 ? this.hue[1] : this.hue[0]);
+      // each shaft has one colour, the same in its cone, its dust, its pool and its highlight
+      if (i === 3) su.uCol.value.copy(this.hue[0]).lerp(this.hue[2], 0.5);
+      else su.uCol.value.copy(i === 0 ? this.hue[0] : i === 1 ? this.hue[2] : this.hue[1]);
       su.uBright.value = bright * 0.3;
     }
 
