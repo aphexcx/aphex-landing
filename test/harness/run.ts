@@ -16,7 +16,7 @@ export interface Source {
 }
 
 /** cut: hard cut (a drop); glide: back to a peak; melt: into a breakdown; back: to the break scene a lone hit interrupted. */
-export interface SceneChange { t: number; kind: string; how: 'cut' | 'glide' | 'melt' | 'back' }
+export interface SceneChange { t: number; kind: string; how: 'cut' | 'glide' | 'melt' | 'back'; name: string; from: string }
 
 export interface Run {
   seconds: number;
@@ -27,6 +27,8 @@ export interface Run {
   bpm: Float32Array;
   locked: Uint8Array;
   breakdown: Uint8Array;
+  /** The kind of scene the director plays, per frame (1 = peak). */
+  peakScene: Uint8Array;
   drops: number[];
   kicks: number[];   // frames with onKick
   scenes: SceneChange[];
@@ -63,7 +65,7 @@ export function run(src: Source, opts: { sampleRate?: number; fps?: number; keep
   const r: Run = {
     seconds: seconds, fps: fps, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
-    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames),
+    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames),
     drops: [], kicks: [], scenes: [],
   };
   const hopList: number[] = [];
@@ -103,11 +105,13 @@ export function run(src: Source, opts: { sampleRate?: number; fps?: number; keep
     r.breakdown[i] = f.breakdown ? 1 : 0;
     if (f.onDrop) r.drops.push(t);
     if (f.onKick) r.kicks.push(t);
+    r.peakScene[i] = director.cur.scene.kind === 'peak' ? 1 : 0;
     if (director.cur !== cur) {
+      const from = cur.scene.name;
       cur = director.cur;
       const lone = (f as AudioFrame & { onFalseReturn?: boolean }).onFalseReturn;
       const how = director.prev === null ? 'cut' : lone ? 'back' : cur.scene.kind === 'break' ? 'melt' : 'glide';
-      r.scenes.push({ t: t, kind: cur.scene.kind, how: how });
+      r.scenes.push({ t: t, kind: cur.scene.kind, how: how, name: cur.scene.name, from: from });
     }
   }
   if (opts.keepHops) r.hops = new Float32Array(hopList);

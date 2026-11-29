@@ -28,7 +28,7 @@ export interface Row {
   name: string;
   /** The gate's finding whose class this row proves red on main, if any. */
   finding?: 'B1' | 'B2' | 'B3';
-  /** A case the three bands cannot settle: shown in the table, not failed. */
+  /** What three bands cannot settle here: the row is shown, not failed. */
   limit?: string;
   track: Track;
   expect: Expect;
@@ -177,6 +177,110 @@ function silentOpening(): Row {
   };
 }
 
+/** A track that opens on its kick alone, after silence (the second reader's case). */
+function kickIntro(): Row {
+  const bpm = 120, secs = 45;
+  const tr = new Track(secs, 71);
+  tr.floor(0, secs);
+  const b0 = Math.round((30 - T0) * bpm / 60);
+  for (let b = b0; beat(bpm, b) < secs - 0.5; b++) tr.kick(beat(bpm, b), 0.6);
+  const first = beat(bpm, b0);
+  return {
+    name: 'silence, then a kick-only intro @120',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, phase: [first + 6, secs], rest: [[1, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+  };
+}
+
+/** Kicks lifting a held bass by 2 dB under a level step (the second reader's case). */
+function compressedStep(dB: number): Row {
+  const r = compressed(2);
+  r.track.gainAt(24.4, dB);
+  if (dB < 0) r.limit = 'a 2 dB kick is at the edge of what the bass band shows';
+  r.name = 'compressed bass: kick lifts it 2 dB, level ' + (dB > 0 ? 'rise ' : 'cut ') + Math.abs(dB) + ' dB at 24.4 s @140';
+  return r;
+}
+
+/** Three minutes of kicks lifting a held bass by 2 dB. */
+function compressedLong(): Row {
+  const bpm = 140, secs = 180;
+  const tr = new Track(secs, 43);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, { kick: 0 });
+  const ks: number[] = [];
+  for (let b = 0; b < n; b++) ks.push(beat(bpm, b));
+  tr.squashed(0, secs, ks, 2);
+  return {
+    name: 'compressed bass: kick lifts it 2 dB for three minutes @140', finding: 'B1', track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] }, limit: 'a 2 dB kick is at the edge of what the bass band shows',
+  };
+}
+
+/** A limited master: the kick (4 dB over the held bass) stops for 20 s and comes back over the same bass. */
+function compressedReturn(): Row {
+  const bpm = 120, secs = 60;
+  const tr = new Track(secs, 45);
+  const ks: number[] = [];
+  let back = 0;
+  for (let b = 0; beat(bpm, b) < secs - 0.5; b++) {
+    const t = beat(bpm, b);
+    if (t >= 20 && t < 40) continue;
+    if (t >= 40 && !back) back = t;
+    ks.push(t);
+  }
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { kick: 0 });
+  tr.squashed(0, secs, ks, 4);
+  const last = ks.filter(function (k) { return k < 20; }).pop() as number;
+  tr.returns.push(back);
+  return {
+    name: 'compressed bass 4 dB: 20 s without the kick over the same held bass, then the return @120',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, last + 1.5], [back + 0.5, secs]], rest: [[last + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/** After the kick stops, two hits 1.2 s apart (no tempo between them), then the return (the second reader's case). */
+function twoHits(): Row {
+  const bpm = 120, secs = 55;
+  const tr = new Track(secs, 47);
+  groove(tr, bpm, 0, Math.round((20 - T0) * bpm / 60), { bass: true });
+  tr.pad(20, 40.5, 0.05);
+  tr.kick(30.5, 0.6);
+  tr.kick(31.7, 0.6);
+  const b2 = Math.round((40.5 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, 21], [back + 0.5, secs]], rest: [[26, 30.45], [30.5 + CALL_OFF + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7] },
+  };
+}
+
+/** A breakdown on two held subs beating against each other at 2.5 Hz (150 BPM), then the return (the second reader's case). */
+function beatingSubs(): Row {
+  const bpm = 140, secs = 75;
+  const tr = new Track(secs, 49);
+  const b1 = Math.round((20 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  tr.sub(stop, 65, 0.3, 45);
+  tr.sub(stop, 65, 0.3, 47.5);
+  tr.pad(stop, 65, 0.04);
+  const b2 = Math.round((65 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'a breakdown on two held subs beating at 2.5 Hz, then the return @140',
+    finding: 'B1',
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
 function quietMinute(): Row {
   const bpm = 128, secs = 130;
   const tr = new Track(secs, 81);
@@ -216,20 +320,20 @@ function silence(): Row {
 export function rows(): Row[] {
   const out: Row[] = [];
   // A loud room: a held sub under the kick. The louder hat is an open hat
-  // above 1 kHz at 0.8 over the kick's 0.6: at the microphone it wins the
-  // broadband onsets, as in the gate's run.
+  // above 1 kHz at 0.8 over the kick's 0.6; the offbeat bass a plucked
+  // 55 Hz note. Main pulses the picture on them (onKick off the kick).
   for (const bpm of [120, 128, 138, 150]) {
     out.push(steady(bpm, '', { sub: 0.3 }));
-    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }));
-    out.push(steady(bpm, '+ offbeat bass', { sub: 0.3, bass: true }));
-    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }));
+    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }, 'B2'));
+    out.push(steady(bpm, '+ offbeat bass', { sub: 0.3, bass: true }, 'B2'));
+    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }, 'B2'));
   }
   for (const dB of [-6, -9, -12, 6, 9, 12]) out.push(level(dB));
   for (const dB of [6, 4, 3, 2]) out.push(compressed(dB));
   // The gate's B2 run: the hat louder than the kick, over a limited master
   for (const bpm of [128, 140]) out.push(compressed(6, bpm, { loudHat: true }, 'B2'));
   const both = compressed(6, 140, { loudHat: true, bass: true }, 'B2');
-  both.limit = 'at the microphone the offbeat bass note adds more bass than the limited kick';
+  both.limit = 'at the microphone the offbeat bass note is louder in the bass band than the limited kick';
   out.push(both);
   out.push(clipped(140));
   for (const bpm of [128, 140]) {
@@ -239,7 +343,14 @@ export function rows(): Row[] {
       out.push(breakdown(bpm, bars, { build: true }));
     }
   }
+  out.push(compressedStep(12));
+  out.push(compressedStep(-12));
+  out.push(compressedLong());
+  out.push(compressedReturn());
+  out.push(twoHits());
+  out.push(beatingSubs());
   out.push(silentOpening());
+  out.push(kickIntro());
   out.push(quietMinute());
   out.push(talking());
   out.push(silence());

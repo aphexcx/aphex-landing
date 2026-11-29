@@ -50,6 +50,11 @@ const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
 // plus a small floor so a steady tone's ripple is never a kick.
 const KICK_SIGMA = 1.5;
 const KICK_FLOOR_DB = 0.5;
+// ...and is the loud moment of the bass: held above this times the band's
+// average of the half second before it (which follows a turn of the master
+// within a second). Two subs beating, a bass note between kicks and the
+// tail of a sub drop climb out of their dips without getting there.
+const KICK_OVER_AVG = 1;
 // ...and the bass energy it adds (held over those hops) must reach this
 // share of the mids' level: in a crowd's babble the bass band sits far
 // under the mids and its own wobble is no kick.
@@ -59,12 +64,10 @@ const KICK_MID_SHARE = 0.2;
 // alone, so a tempo estimate thrown off by a quiet minute cannot hide them.
 const PULSE_TOL = 0.08;
 // A drop's kick must stand this many deviations clear of the bass band's
-// recent flux (the room's noise and a held sub's beating stay under it)
-// and lift the bass band by this many dB (a snare's body does not).
+// recent flux: the room's noise stays under it.
 const RETURN_Z = 6;
-const RETURN_DB = 6;
-// A drop stands once a second such kick, or kicks at a tempo, follow it
-// within this long (two beats at MIN_BPM).
+// A drop stands once kicks at a tempo follow it within this long (the
+// third kick, two beats on, at MIN_BPM).
 const RETURN_WAIT = 1.5;
 
 function ema(dt: number, tau: number): number {
@@ -109,12 +112,11 @@ export class AudioEngine {
   private gainB = [0, 0, 0]; // new energy in the bass and mid bands, one to three hops back
   private gainM = [0, 0, 0];
   private lastKick = -1e9;
-  private lastKickW = 0;
   private kSharePrev = 0;
+  private kOverPrev = 0;
   private lastPulse = -1e9;  // the last kick at the tempo
-  private lastClear = -1e9;  // the last kick standing clear of the room (RETURN_Z, RETURN_DB)
+  private lastClear = -1e9;  // the last kick standing RETURN_Z clear of the room
   private kickTimes: number[] = [];
-  private kickClear: boolean[] = [];
   private kickPulse: boolean[] = [];
 
   // Tempo
@@ -136,6 +138,8 @@ export class AudioEngine {
   // Levels
   private bassFast = 0;
   private bassMid = 0;
+  private bassAvg = 0;  // the bass band's average of the last half second (for kicks)
+  private avgHist = [0, 0]; // that average two and three hops back
   private midMid = 0;
   private highMid = 0;
   private levelMid = 0;
@@ -340,7 +344,7 @@ export class AudioEngine {
     if (!signal) { if (this.silentSince === 0) this.silentSince = time; }
     else this.silentSince = 0;
     while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) {
-      this.kickTimes.shift(); this.kickClear.shift(); this.kickPulse.shift();
+      this.kickTimes.shift(); this.kickPulse.shift();
     }
     f.micState = this.state;
     f.hasSignal = signal;
@@ -422,16 +426,15 @@ export class AudioEngine {
     }
     // The kick is back: a kick standing clear of the room ends the
     // breakdown on the spot, and after a long one it is the drop. It stands,
-    // and spends the drop, only when a second clear kick or kicks at a tempo
-    // follow within RETURN_WAIT; a lone hit puts the show back in its
-    // breakdown with the drop still to come.
+    // and spends the drop, only when kicks at a tempo follow within
+    // RETURN_WAIT; a lone hit, or hits with no tempo between them, put the
+    // show back in its breakdown with the drop still to come.
     if (this.backAt >= 0) {
       const back = this.backAt;
       const ks = this.kickTimes;
       let confirmed = false;
       for (let i = 0; i < ks.length; i++) {
-        if (ks[i] - back < 60 / MAX_BPM * (1 - PULSE_TOL)) continue;
-        if (this.kickPulse[i] || this.kickClear[i]) confirmed = true;
+        if (ks[i] - back > 0 && this.kickPulse[i]) confirmed = true;
       }
       if (confirmed) {
         if (this.backFlash) this.lastDrop = back;
@@ -496,7 +499,10 @@ export class AudioEngine {
     // The kick's flux: how far the bass rose over its level of three hops
     // ago and stayed up for three hops (32 ms). A kick holds its bass for
     // 100 ms and more; the noise of a crowd or a mic jumps for a hop.
-    const kf = Math.max(0, Math.min(dB, this.dBHist[0], this.dBHist[1]) - this.sBHist[1]);
+    const held = Math.min(dB, this.dBHist[0], this.dBHist[1]);
+    const kf = Math.max(0, held - this.sBHist[1]);
+    // ...the level it holds, against the band's average before it
+    const kOver = Math.pow(10, held / 10) / (this.avgHist[1] + 1e-12);
     // ...and that rise in energy, against the mids' level
     const kShare = Math.pow(10, this.sBHist[1] / 10) * (Math.pow(10, kf / 10) - 1) / (Math.pow(10, this.sM / 10) + 1e-12);
     this.dBHist[1] = this.dBHist[0]; this.dBHist[0] = dB;
@@ -509,10 +515,11 @@ export class AudioEngine {
     this.odfMean += aOdf * (odf - this.odfMean);
     const dv = odf - this.odfMean;
     this.odfVar += aOdf * (dv * dv - this.odfVar);
-    // (These measure the band's own wobble: a rise past 12 dB is a kick,
-    // and counts as 12, or one jump out of silence would blind the
-    // detector to the next kicks for seconds.)
-    const kfs = Math.min(kf, 12);
+    // (These measure the band's own wobble: a rise far past it is a kick or
+    // a level change, and counts as 3 deviations plus 2 dB, or one jump out
+    // of silence or one turn of the master would blind the detector to the
+    // next kicks for seconds.)
+    const kfs = Math.min(kf, this.bfMean + 3 * Math.sqrt(this.bfVar) + 2);
     this.bfMean += aOdf * (kfs - this.bfMean);
     const db = kfs - this.bfMean;
     this.bfVar += aOdf * (db * db - this.bfVar);
@@ -524,21 +531,22 @@ export class AudioEngine {
     }
     // A kick: a peak in the bass band's own (held) flux, clear of what the
     // bass is doing now, that brought more new energy to the bass than to
-    // the mids (a snare, a hat or a voice bring theirs to the mids). The
-    // peak is the previous hop's; the kick started two hops before it.
+    // the mids over the hops it was held (a snare, a hat or a voice bring
+    // theirs to the mids), a share of the mids' level and a level above the
+    // band's average. The peak is the previous hop's; the kick started two
+    // hops before it.
     const sd = Math.sqrt(this.bfVar);
     const q = this.bfPrev;
-    // (A weak bump just before the kick must not hide it: within 100 ms of
-    // the last kick, only a bigger hit counts.)
-    const kw = this.gainB[2] / (this.bassMid + 1e-12);
+    const heldB = this.gainB[0] + this.gainB[1] + this.gainB[2];
+    const heldM = this.gainM[0] + this.gainM[1] + this.gainM[2];
     if (this.signal && q > this.bfMean + KICK_SIGMA * sd + KICK_FLOOR_DB && q >= kf && q > this.bfPrev2 &&
-        this.gainB[2] > this.gainM[2] && this.kSharePrev > KICK_MID_SHARE && (t - 3 * dt - this.lastKick > 0.1 || kw > this.lastKickW)) {
-      this.lastKickW = kw;
-      this.onKickHeard(t - 3 * dt, now, (q - this.bfMean) / (sd + 1e-6), q, kw);
+        heldB > heldM && this.kSharePrev > KICK_MID_SHARE && this.kOverPrev > KICK_OVER_AVG && t - 3 * dt - this.lastKick > 0.1) {
+      this.onKickHeard(t - 3 * dt, now, (q - this.bfMean) / (sd + 1e-6));
     }
     this.bfPrev2 = this.bfPrev;
     this.bfPrev = kf;
     this.kSharePrev = kShare;
+    this.kOverPrev = kOver;
     this.gainB[2] = this.gainB[1]; this.gainB[1] = this.gainB[0]; this.gainB[0] = gB;
     this.gainM[2] = this.gainM[1]; this.gainM[1] = this.gainM[0]; this.gainM[0] = gM;
     this.odfPrev2 = this.odfPrev;
@@ -546,6 +554,8 @@ export class AudioEngine {
 
     this.bassFast += ema(dt, 0.25) * (eB - this.bassFast);
     this.bassMid += ema(dt, 1.5) * (eB - this.bassMid);
+    this.avgHist[1] = this.avgHist[0]; this.avgHist[0] = this.bassAvg;
+    this.bassAvg += ema(dt, 0.5) * (eB - this.bassAvg);
     this.midMid += ema(dt, 0.3) * (eM - this.midMid);
     this.highMid += ema(dt, 0.2) * (eH - this.highMid);
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
@@ -568,10 +578,8 @@ export class AudioEngine {
    * A kick: the beat the picture moves to. Kicks alone steer the phase,
    * hold the lock, fire onKick and decide breakdowns and drops.
    * `strength`: deviations clear of the bass band's recent flux.
-   * `jump`: how far it lifted the bass band (dB).
-   * `weight`: the bass energy it added, against the room's bass level.
    */
-  private onKickHeard(t: number, now: number, strength: number, jump: number, weight: number): void {
+  private onKickHeard(t: number, now: number, strength: number): void {
     // At a tempo: the third of three evenly spaced kicks
     const ks = this.kickTimes;
     let pulse = false;
@@ -587,17 +595,13 @@ export class AudioEngine {
     }
     this.lastKick = t;
     if (pulse) this.lastPulse = t;
-    const clear = strength >= RETURN_Z && jump >= RETURN_DB;
-    if (clear) this.lastClear = t;
+    if (strength >= RETURN_Z) this.lastClear = t;
     this.kickTimes.push(t);
-    this.kickClear.push(clear);
     this.kickPulse.push(pulse);
     this.kickEnv = 1;
     this.frame.onKick = true;
     this.onOnset(t, strength);
-    // The bigger the hit, the harder it steers: the kick, not a bass note
-    // between kicks or the kick's own tail beating against the sub
-    const w = Math.min(4, Math.max(0.1, weight));
+    const w = Math.min(4, Math.max(0.5, strength));
     // Phase error of this kick relative to the beat clock
     // Where the beat clock stood when the onset happened (it is slightly in the past)
     // beatPos has not been advanced for this frame yet, so project it to "now" first

@@ -9,6 +9,9 @@ import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import { CALL_OFF, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+
+/** Kick effects (onKick) heard this long after a real kick count as on it. */
+const KICK_LATE = 0.12;
 import { bpmAt, intervals, median, phaseErrors, run, Run } from './harness/run';
 
 interface Result {
@@ -48,6 +51,12 @@ function judge(row: Row, r: Run): Result {
     phase = errs.length ? (m >= 0 ? '+' : '') + m.toFixed(0) + ' (' + errs.length + '/' + n + ' locked)' : 'never locked';
     if (!errs.length || errs.length < n / 2) fails.push('locked on ' + errs.length + ' of ' + n + ' kicks');
     else if (Math.abs(m) > PHASE_MS) fails.push('beat ' + m.toFixed(0) + ' ms off the kick');
+    // The kick effects (onKick: the Particles burst, the kick envelope) fire on kicks
+    const ks = row.track.kickTimes;
+    const off = r.kicks.filter(function (t) {
+      return t >= e.phase![0] && t <= e.phase![1] && !ks.some(function (k) { return t >= k && t - k <= KICK_LATE; });
+    }).length;
+    if (off > 0.1 * n) fails.push(off + ' kick effects off the ' + n + ' kicks');
   }
   const iv = intervals(r);
   const breakAt = function (t0: number, t1: number): boolean {
@@ -56,6 +65,15 @@ function judge(row: Row, r: Run): Result {
   for (const w of e.peak || []) {
     if (breakAt(w[0], w[1])) fails.push('breakdown during the kick ' + s1(w[0]) + '-' + s1(w[1]));
   }
+  // The director's scenes follow: peak scenes while the kick plays, break scenes in a breakdown
+  const sceneIs = function (w: [number, number], peak: number): boolean {
+    for (let i = 0; i < r.times.length; i++) {
+      if (r.times[i] >= w[0] && r.times[i] <= w[1] && r.peakScene[i] !== peak) return false;
+    }
+    return true;
+  };
+  for (const w of e.peak || []) if (!sceneIs(w, 1)) fails.push('a break scene during the kick ' + s1(w[0]) + '-' + s1(w[1]));
+  for (const w of e.rest || []) if (!sceneIs(w, 0)) fails.push('a peak scene in the breakdown ' + s1(w[0]) + '-' + s1(w[1]));
   for (const w of e.rest || []) {
     const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
     if (!whole) fails.push('no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
@@ -76,6 +94,13 @@ function judge(row: Row, r: Run): Result {
   }
   if (e.noFlash && ds.length) fails.push(ds.length + ' drop flash(es)');
   for (const d of ds) {
+    // A drop is a hard cut to a peak scene; a lone hit goes back to the break scene it interrupted
+    const cut = r.scenes.filter(function (c) { return Math.abs(c.t - d.t) < 0.02 && c.how === 'cut' && c.kind === 'peak'; })[0];
+    if (!cut) fails.push('no hard cut at the drop ' + d.t.toFixed(2));
+    if (d.off >= 0) {
+      const back = r.scenes.filter(function (c) { return Math.abs(c.t - d.off) < 0.02; })[0];
+      if (!back || !cut || back.how !== 'back' || back.name !== cut.from) fails.push('the lone hit at ' + d.t.toFixed(2) + ' did not go back to its break scene');
+    }
     if (d.off < 0) continue;
     const lone = (e.lone || []).some(function (h) { return d.t >= h && d.t <= h + DROP_LATE; });
     if (!lone) fails.push('flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
@@ -109,7 +134,7 @@ after(function () {
     '|---|---|---|---|---|---|---|---|\n';
   const body = results.map(function (r) {
     return '| ' + [r.name, r.finding, r.bpm, r.phase, r.breakdowns, r.drops, r.scenes,
-      (r.failures.length ? (r.limit ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok')].join(' | ') + ' |';
+      r.failures.length ? (r.limit ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
   }).join('\n');
   const label = process.env.TABLE_LABEL || 'run';
   fs.mkdirSync('dist/test', { recursive: true });
