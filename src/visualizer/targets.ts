@@ -7,7 +7,7 @@ export const MAX_RATIO = 1.5;
  * The most pixels a scene target holds: 2880x1620, what a 1920x1080 window asks at the ratio cap (a 4K
  * screen in the Mac's "looks like 1080p" mode). Every 1920x1080 window is drawn as before. A bigger one
  * (a 4K screen at ratio 1, 2560x1440 at 1.5) draws at 2880x1620 and the screen scales it up by 4/3, which
- * cannot be told from the floor; the two scene targets then ask about 498 MiB in place of 886 (their
+ * cannot be told from the floor; the two scene targets then ask about 534 MiB in place of 949 (their
  * 4-sample color alone: 285 MiB in place of 506).
  */
 export const PIXEL_BUDGET = 2880 * 1620;
@@ -40,12 +40,13 @@ export function targetSize(cssW: number, cssH: number, ratio: number, quality: n
 
 /**
  * What the two scene targets hold, in bytes (an estimate: drivers pad): color and a 4-byte depth at every
- * sample, plus the resolved color when multisampled.
+ * sample, and when multisampled also the color and depth they resolve into (three r183 gives the resolve
+ * framebuffer a depth buffer of its own).
  */
 export function targetBytes(w: number, h: number, rung: Rung): number {
   const color = rung.float ? 8 : 4;
   const px = w * h;
-  const one = rung.samples > 0 ? px * (rung.samples * (color + 4) + color) : px * (color + 4);
+  const one = px * (rung.samples * (color + 4) + color + 4);
   return 2 * one;
 }
 
@@ -55,7 +56,7 @@ export function climbDown(from: number, complete: (rung: Rung) => boolean): numb
   return -1;
 }
 
-/** For the stats overlay: "2880x1620 4x half-float 498 MiB". */
+/** For the stats overlay: "2880x1620 4x half-float 534 MiB". */
 export function describe(w: number, h: number, rung: Rung): string {
   return w + 'x' + h + ' ' + (rung.samples > 0 ? rung.samples + 'x' : 'no AA') + ' ' +
     (rung.float ? 'half-float' : '8-bit') + ' ' + Math.round(targetBytes(w, h, rung) / 1048576) + ' MiB';

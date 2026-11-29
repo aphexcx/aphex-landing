@@ -102,16 +102,19 @@ test('journey: scenes switching and crossfading across the old wrap: no slot eve
 
 // ---- the shove ----
 
-/** The phase the shader's journey() takes its shove from, read from GLSL_COMMON itself. */
-function shaderPhase(): number {
-  const m = /float journey\(\) \{\s*float fb = ([^;]+);/.exec(GLSL_COMMON);
+/**
+ * The shader's journey(), run as written in GLSL_COMMON: its body is plain arithmetic, so it is evaluated
+ * here on the uniforms updateShared() set (a function it does not know makes the test fail, not pass).
+ */
+function shaderJourney(): number {
+  const m = /float journey\(\) \{([\s\S]*?)\n\}/.exec(GLSL_COMMON);
   assert.ok(m, 'journey() in GLSL_COMMON');
-  const expr = (m as RegExpExecArray)[1].trim();
-  if (expr === 'uPhase') return U.uPhase.value;
-  if (expr === 'fract(uBeats)') return U.uBeats.value - Math.floor(U.uBeats.value);
-  throw new Error('journey() takes its phase from ' + expr);
+  const body = (m as RegExpExecArray)[1].replace(/\bfloat\s+/g, 'let ');
+  const clamp = function (x: number, a: number, b: number): number { return Math.min(b, Math.max(a, x)); };
+  const fract = function (x: number): number { return x - Math.floor(x); };
+  const run = new Function('uPhase', 'uBeats', 'uTravel', 'uInt', 'pow', 'clamp', 'fract', body);
+  return run(U.uPhase.value, U.uBeats.value, U.uTravel.value, U.uInt.value, Math.pow, clamp, fract) as number;
 }
-function shove(fb: number): number { return 1 - Math.pow(1 - fb, 3) - fb; }
 
 for (const entry of [0, 0.25, 0.5, 0.73, 0.98]) {
   test('journey: the shove peaks on the live beat for a scene that began ' + entry + ' of a beat after one', function () {
@@ -124,13 +127,14 @@ for (const entry of [0, 0.25, 0.5, 0.73, 0.98]) {
     // 1 ms frames for four beats; the shove's speed peaks where its phase starts again
     const ms = 0.001;
     for (const which of ['shader', 'kit'] as const) {
-      let prevPos = NaN, prevV = NaN, rising = false;
+      let prevPos = NaN, prevV = NaN, rising = false, peak = 0;
       const peaks: number[] = [];
       for (let t = t0; t < t0 + 4 * beatSec; t += ms) {
         const a = Object.assign(frame(t, bpm, false), { dt: ms });
         d.update(a);
         updateShared(d.cur.frame);
-        const pos = which === 'shader' ? shove(shaderPhase()) : kitJourney(d.cur.frame) - d.cur.frame.travel;
+        const pos = which === 'shader' ? shaderJourney() - U.uTravel.value : kitJourney(d.cur.frame) - d.cur.frame.travel;
+        peak = Math.max(peak, pos);
         if (!isNaN(prevPos)) {
           const v = pos - prevPos;
           if (!isNaN(prevV)) {
@@ -141,6 +145,7 @@ for (const entry of [0, 0.25, 0.5, 0.73, 0.98]) {
         }
         prevPos = pos;
       }
+      assert.ok(peak > 0.3, which + ': a shove of ' + peak.toFixed(2) + ' (none, or too small)');
       assert.ok(peaks.length >= 3, which + ': ' + peaks.length + ' shoves');
       for (const p of peaks) {
         const off = p / beatSec - Math.round(p / beatSec);

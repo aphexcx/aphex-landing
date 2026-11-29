@@ -9,11 +9,13 @@
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    /* No swipe back to another page, no selection showing on the picture */
+    html, body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+    [hidden] { display: none !important; }
     body.nocursor, body.nocursor * { cursor: none; }
     #viz { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
     /* The still logo: shown while nothing can be drawn (no WebGL, a lost GPU context, every scene broken) */
     #still { position: fixed; inset: 0; z-index: 1; background: #000; display: flex; align-items: center; justify-content: center; }
-    #still[hidden] { display: none; }
     #still svg { width: min(60vw, 160vh); height: auto; }
 
     #intro {

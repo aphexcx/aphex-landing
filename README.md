@@ -7,13 +7,13 @@ The Aphex site. Two pages:
 
 ### Live visualizer keys and options
 
-Until its first click or key the page is setting up: the intro is shown (for 12 seconds), and so is a line if the microphone is blocked or missing. The first click or key starts the show, which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click does nothing, and a key does something only with Shift held:
+Until its first click or key the page is setting up: the intro is shown (for 12 seconds), and so is a line if the microphone is blocked or missing. The first click or key starts the show, which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
 
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
 | `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds) |
-| `Shift`+`→` (or `Shift`+`N`), `Shift`+`←` | Next and previous scene |
+| `Shift`+`→`, `Shift`+`←` | Next and previous scene |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 200 seconds, the longest a scene plays) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
 | `Shift`+`P` | Next palette |

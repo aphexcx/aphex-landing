@@ -7,7 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Quality, STEPS } from '../src/visualizer/quality';
 
-interface Phase { sec: number; hz: number; cost: number; display?: boolean }
+/** cost: GPU ms a frame at full quality, or a function of the time (s) into the phase. */
+interface Phase { sec: number; hz: number; cost: number | ((t: number) => number); display?: boolean }
 interface Run { qs: number[]; changes: number; lostSec: number; seconds: number; final: number }
 
 function rand(seed: number): () => number {
@@ -24,10 +25,11 @@ function play(phases: Phase[], g: Quality, fromSec?: number): Run {
   for (const ph of phases) {
     if (ph.display) g.displayChanged();
     const P = 1000 / ph.hz;
-    const end = t + ph.sec;
+    const start = t, end = t + ph.sec;
     let secT = Math.floor(t), secSum = 0, secN = 0;
     while (t < end) {
-      const work = ph.cost * g.q * g.q;
+      const cost = typeof ph.cost === 'number' ? ph.cost : ph.cost(t - start);
+      const work = cost * g.q * g.q;
       const ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + (r() - 0.5) * 0.4;
       t += ms / 1000;
       secSum += ms; secN++;
@@ -94,9 +96,47 @@ const ROWS: Row[] = [
     final: STEPS[1], changes: 14, from: 20, lost: 14,
   },
   {
-    name: 'a 30 Hz screen (4K over an old HDMI), a light scene: full quality (it is the screen\'s cadence)',
+    name: 'a 30 Hz screen (4K over an old HDMI), a light scene: full quality, after two steps down for a few seconds',
     phases: [{ sec: 120, hz: 30, cost: 8 }],
-    final: 1, changes: 2, from: 0, lost: 0,
+    final: 1, changes: 3, from: 0, lost: 0,
+    check: function (run) { assert.ok(Math.min.apply(null, run.qs) >= STEPS[2], 'never below ' + STEPS[2]); },
+  },
+  {
+    name: 'a 50 Hz screen, a light scene: full quality, after two steps down for a few seconds',
+    phases: [{ sec: 120, hz: 50, cost: 8 }],
+    final: 1, changes: 3, from: 0, lost: 0,
+    check: function (run) { assert.ok(Math.min.apply(null, run.qs) >= STEPS[2], 'never below ' + STEPS[2]); },
+  },
+  {
+    name: 'a 144 Hz display, a light scene: full quality, untouched',
+    phases: [{ sec: 120, hz: 144, cost: 5 }],
+    final: 1, changes: 0, from: 0, lost: 0,
+  },
+  {
+    name: 'the browser drops to 30 a second (saving energy) with no display event: no needless drop',
+    phases: [{ sec: 60, hz: 60, cost: 8 }, { sec: 240, hz: 30, cost: 8 }],
+    final: 1, changes: 3, from: 0, lost: 0,
+    check: function (run) { assert.ok(Math.min.apply(null, run.qs) >= STEPS[2], 'never below ' + STEPS[2]); },
+  },
+  {
+    name: 'and back to 60 a second with no display event: the heavier scene that comes next is stepped down',
+    phases: [{ sec: 60, hz: 30, cost: 8 }, { sec: 20, hz: 60, cost: 8 }, { sec: 120, hz: 60, cost: 30 }],
+    final: STEPS[2], changes: 14, from: 120, lost: 4,
+  },
+  {
+    name: 'sustained 4 frames a second: it steps down as far as it can',
+    phases: [{ sec: 60, hz: 60, cost: 250 }],
+    final: STEPS[STEPS.length - 1], changes: 6, from: 0, lost: 60,
+  },
+  {
+    name: 'a scene heavy for 6 s of every 18: it settles, not flapping',
+    phases: [{ sec: 6 * MIN, hz: 60, cost: function (t: number) { return t % 18 < 6 ? 30 : 8; } }],
+    final: STEPS[2], changes: 24, from: 0, lost: 60,
+    check: function (run) {
+      let ch = 0;
+      for (let i = 3 * MIN + 1; i < run.qs.length; i++) if (run.qs[i] !== run.qs[i - 1]) ch++;
+      assert.ok(ch <= 4, ch + ' changes in the last three minutes');
+    },
   },
   {
     name: 'a machine that never keeps up, from the first frame (60 Hz): it finds the cadence and steps down',
@@ -106,7 +146,7 @@ const ROWS: Row[] = [
   {
     name: 'the window moves from a 60 Hz panel to a 30 Hz screen: no needless drop',
     phases: [{ sec: 60, hz: 60, cost: 8 }, { sec: 120, hz: 30, cost: 8, display: true }],
-    final: 1, changes: 2, from: 0, lost: 0,
+    final: 1, changes: 3, from: 0, lost: 0,
   },
   {
     name: 'the window moves from a 120 Hz panel to a 60 Hz projector: no needless drop',

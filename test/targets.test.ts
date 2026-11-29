@@ -44,10 +44,10 @@ test('size: no window and no ratio asks more than the budget', function () {
 
 // bytes of the two scene targets (estimate) for a size and a rung
 const BYTES: Array<[string, number, number, Rung, number]> = [
-  ['the gate\'s case: 3840x2160, 4 samples, half-float, unbounded', 3840, 2160, RUNGS[0], 885.9],
-  ['the same screen within the budget', 2880, 1620, RUNGS[0], 498.3],
-  ['1080p, 4 samples, half-float', 1920, 1080, RUNGS[0], 221.5],
-  ['the budget, 2 samples', 2880, 1620, RUNGS[1], 284.8],
+  ['the gate\'s case: 3840x2160, 4 samples, half-float, unbounded', 3840, 2160, RUNGS[0], 949.2],
+  ['the same screen within the budget', 2880, 1620, RUNGS[0], 533.9],
+  ['1080p, 4 samples, half-float', 1920, 1080, RUNGS[0], 237.3],
+  ['the budget, 2 samples', 2880, 1620, RUNGS[1], 320.4],
   ['the budget, no multisampling', 2880, 1620, RUNGS[2], 106.8],
   ['the plainest rung (a quarter of the pixels, 8-bit)', 1440, 810, RUNGS[5], 17.8],
 ];
