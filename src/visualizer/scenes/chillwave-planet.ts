@@ -76,6 +76,9 @@ float fftBeat(float x)
 }
 #define FFT(a) max(fftBeat(a)-.25, 0.)
 
+// Aphex: atan(0, 0) is undefined in GLSL (a NaN on some GPUs): the planet's centre pixel, a ray straight up
+float atan2s(float y, float x) { return atan(y, abs(x) + abs(y) < 1e-9 ? 1. : x); }
+
 float seed;
 float rand()
 {
@@ -141,7 +144,8 @@ float traceMon(vec3 ro, vec3 rd, float tmax)
 vec3 monNorm(vec3 p)
 {
     vec2 e = vec2(.03, 0.);
-    return normalize(vec3(sdMon(p + e.xyy) - sdMon(p - e.xyy), sdMon(p + e.yxy) - sdMon(p - e.yxy), sdMon(p + e.yyx) - sdMon(p - e.yyx)));
+    vec3 g = vec3(sdMon(p + e.xyy) - sdMon(p - e.xyy), sdMon(p + e.yxy) - sdMon(p - e.yxy), sdMon(p + e.yyx) - sdMon(p - e.yyx));
+    return g / max(length(g), 1e-6);
 }
 
 vec3 getEnv(vec3 rd);
@@ -218,19 +222,19 @@ float planetSurf(vec2 q)
 {
     // q: point on the planet's disc, radius 1; the surface turns slowly about the planet's axis
     float z = sqrt(max(0., 1. - dot(q, q)));
-    float lon = atan(q.x, z) + uMove.x;
+    float lon = atan2s(q.x, z) + uMove.x;
     float lat = asin(clamp(q.y, -1., 1.));
     vec2 sp = vec2(lon * .5, lat) * .02;
     float warp = fbm(sp * 1.3 + vec2(.3, .7));
     float v = fbm(sp + vec2(warp * .03, warp * .05));
     float veins = 1. - abs(v * 2. - 1.);                // ridges: the dark cracks of an organic surface
-    return sat(.2 + .95 * pow(veins, 1.6));
+    return sat(.2 + .95 * pow(max(veins, 0.), 1.6));
 }
 
 vec3 getEnv(vec3 rd)
 {
     rd.xy *= r2d(.5);
-    vec2 uv = vec2(atan(rd.z, rd.x)/PI, (acos(clamp(rd.y, -1., 1.))/PI-.5)*2.);
+    vec2 uv = vec2(atan2s(rd.z, rd.x)/PI, (acos(clamp(rd.y, -1., 1.))/PI-.5)*2.);
     float gradf = 3.;
     vec3 up = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.639,0.059,0.341), aphexColC),sat(uv.y*gradf));
     vec3 low = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.157,0.345,0.337), aphexColB),sat(-uv.y*gradf));
@@ -241,7 +245,7 @@ vec3 getEnv(vec3 rd)
     stars *= .55 + .45 * sin(texture(iChannel2, uv * 1.3).x * 40. + iTime * 3.) + .6 * aphexHigh;
 
     uv.x *= 1.75;
-    float an = atan(uv.y, uv.x) + uMove.y;
+    float an = atan2s(uv.y, uv.x) + uMove.y;
     back += (.35*tone(vec3(0.945,0.220,0.310), aphexColB)*sat(sin(an*12.)+.8))*(1.-sat(length(uv*2.)))+
     .5*tone(vec3(0.945,0.263,0.216), aphexColB)*sat(sin(an*7.+1.)+.7)*(1.-sat(length(uv*1.5)))+
     .5*tone(vec3(1.000,0.533,0.502), aphexColA)*sat(sin(an*5.)+.5)*(1.-sat(length(uv*1.)));
@@ -446,12 +450,12 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     seed+=fract(float(iFrame)*.6180339);
     vec3 col = rdr(uv);
     col *= 1.-sat(length(uv*1.25));   // Aphex: z0rg's vignette at 1.5, eased because the page adds its own
-    col = pow(col, vec3(1.2));
+    col = pow(max(col, 0.), vec3(1.2));
 
-    // Aphex: a NaN would live forever in this feedback loop (each frame reads the last), so neither side may carry one
-    vec3 prev = texture(iChannel0, fragCoord.xy/iResolution.xy).xyz;
-    if (any(isnan(col)) || any(isinf(col))) col = vec3(0.);
-    if (any(isnan(prev)) || any(isinf(prev))) prev = col;
+    // Aphex: this feedback reads its own last frame, so one bad value would stay forever: both sides are kept in range
+    // (the maths above is guarded at its sources; min and max also drop a NaN on Metal and D3D11)
+    vec3 prev = clamp(texture(iChannel0, fragCoord.xy/iResolution.xy).xyz, 0., 64.);
+    col = clamp(col, 0., 64.);
     col = mix(col, prev,.5);
 
     fragColor = vec4(col,1.0);
