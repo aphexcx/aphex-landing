@@ -37,8 +37,7 @@ vec3 palette(float d) {
 }
 
 // ---- ported: rotate and fold space eight times, one octahedron ----
-float mapF(vec3 p) {
-  vec3 q = abs(p);
+float mapFold(vec3 p) {
   mat2 uR1 = mat2(uRot.x, -uRot.y, uRot.y, uRot.x); // = the original's p * mat2(c, s, -s, c)
   mat2 uR2 = mat2(uRot.z, -uRot.w, uRot.w, uRot.z);
   for (int i = 0; i < 8; ++i) {
@@ -47,9 +46,15 @@ float mapF(vec3 p) {
     p.xz = abs(p.xz);
     p.xz -= uSym.x * uFoldW[i];
   }
-  float d = dot(sign(p), p) / 5.0;
-  // the one crystal (its own move): a true bound to its faces, so the march meets its silhouette cleanly
-  if (uGem > 0.0) d = min(d, (q.x + q.y + q.z - uGem) * 0.57735);
+  return dot(sign(p), p) / 5.0;
+}
+
+// The fold and (its own move) the one crystal, for the readers that come to the crystal from outside it (the march
+// from the camera, the normal at a hit). The logo's mirror starts inside the crystal: it reads the fold alone.
+float mapF(vec3 p) {
+  float d = mapFold(p);
+  // the crystal: a true bound to its faces, so the march meets its silhouette cleanly
+  if (uGem > 0.0) { vec3 q = abs(p); d = min(d, (q.x + q.y + q.z - uGem) * 0.57735); }
   return d;
 }
 
@@ -266,7 +271,7 @@ void main() {
       vec3 rg = vec3(0.0);
       for (int k = 0; k < 18; k++) {
         vec3 p3 = pf + rr * rt;
-        float m3 = mapF(p3) * 0.5;
+        float m3 = mapFold(p3) * 0.5;   // from inside the crystal: the swarm alone (mapF's comment)
         rg += palette(length(p3) * 0.1) / (400.0 * max(m3, 0.01));
         rt += max(m3, 0.03);
         if (rt > 30.0) break;
