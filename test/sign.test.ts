@@ -219,7 +219,7 @@ test('Sign: the bar\'s right, up and facing make a right-handed frame, and every
   // all through a dive, while the totem is drawn
   play(s, 18, {
     v0: 2,
-    each: function (sc) { if ((sc as unknown as { world: THREE.Group }).world.visible && !(sc as unknown as { tunnel: THREE.Mesh }).tunnel.visible) check('dive'); },
+    each: function (sc) { if ((sc as unknown as { world: THREE.Group }).world.visible && !(sc as unknown as { tunnelShown: boolean }).tunnelShown) check('dive'); },
   });
   assert.equal(POSES.length, 4);
 });

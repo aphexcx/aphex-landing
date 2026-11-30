@@ -1325,14 +1325,14 @@ export class Sign extends Base {
     this.tunnel = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.tunMat);
     this.tunnel.frustumCulled = false;
     this.tunnel.renderOrder = 100;
-    this.tunnel.visible = false;
+    this.tunnelOn(false);
     this.scene.add(this.tunnel);
   }
 
   enter(): void {
     this.entered = false;
     this.diving = false;
-    this.tunnel.visible = false;
+    this.tunnelOn(false);
     this.world.visible = true;
     this.haveLook = false;
     this.swing.set(0, 0, 0);
@@ -1346,6 +1346,14 @@ export class Sign extends Base {
   resize(w: number, h: number): void {
     super.resize(w, h);
   }
+
+  /** The inside of the sign is drawn (a dive) or not. The mesh stays in the scene with nothing to draw, so its
+   *  program is built with the scene's first frame and not in the middle of the first dive. */
+  tunnelOn(on: boolean): void {
+    this.tunnel.geometry.setDrawRange(0, on ? Infinity : 0);
+    this.tunnelShown = on;
+  }
+  tunnelShown = false;
 
   // ---------------------------------------------------------------------------------------------------
   update(f: Frame): void {
@@ -1466,9 +1474,8 @@ export class Sign extends Base {
     this.tv.set(WIN_X, 0, 0).applyMatrix4(this.totem.matrixWorld);
     this.u.uBarB.value.copy(this.tv);
     this.dome.position.copy(this.camera.position);
-    // close to the bar (the dive) a strand covers hundreds of pixels: draw fewer of them
-    this.tv.setFromMatrixPosition(this.totem.matrixWorld);
-    this.u.uKeep.value = clamp((this.camera.position.distanceTo(this.tv) - 0.15) / 0.9, 0.3, 1);
+    // rushing at the bar (the dive) a strand covers hundreds of pixels: draw a third of them from its first beat
+    this.u.uKeep.value = this.diving && b < 12 ? 1 - 0.7 * smooth(0.05, 0.9, b) : 1;
     this.dome.updateMatrixWorld(true);
 
     // ---- the inside of the sign ----
@@ -1501,7 +1508,7 @@ export class Sign extends Base {
 
   private endDive(beatPos: number, variant: number): void {
     this.diving = false;
-    this.tunnel.visible = false;
+    this.tunnelOn(false);
     this.world.visible = true;
     this.copyPose(this.from, this.cur);
     this.setPose(this.to, poseFor(variant));
@@ -1610,8 +1617,8 @@ export class Sign extends Base {
   // ---------------------------------------------------------------------------------------------------
   private updateTunnel(b: number, beatPos: number, phase: number): void {
     const u = this.u;
-    if (!this.diving || b < 1.0) { this.tunnel.visible = false; this.world.visible = true; return; }
-    this.tunnel.visible = true;
+    if (!this.diving || b < 1.0) { this.tunnelOn(false); this.world.visible = true; return; }
+    this.tunnelOn(true);
     const cam = this.camera;
     // the dot's disc on the screen
     const d = dotPosition(this.targetCol, this.targetRow, this.tmpDot).applyMatrix4(this.totem.matrixWorld);
@@ -1632,7 +1639,7 @@ export class Sign extends Base {
     const exitOpen = b > 12.0;
     u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
     this.world.visible = !(cover && !exitOpen) || inside;
-    if (inside) this.tunnel.visible = false;
+    if (inside) this.tunnelOn(false);
     u.uTP.value.set(0.06 * Math.sin(b * 0.9), -0.5 + 0.08 * Math.sin(b * 1.3 + 1.0), tz);
     // its axes: a slow roll
     const rl = 0.12 * Math.sin(b * 0.55) * smooth(3, 6, b);
