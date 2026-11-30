@@ -100,3 +100,152 @@ test('no pass reads the scene\'s own beat count (aphexBeats, or aphexJourney, wh
     assert.equal(n, base, 'pass ' + p.id + ' reads the scene\'s own beat count ' + (n - base) + ' time(s)');
   });
 });
+
+// ---- The pool's forcing (round 2 of the gate) ----
+// Every push into the ripple buffer is a term the scene sets frame by frame (the kick's splash, the drips, the
+// letters' thump), so how long each stays on is visible here; the bead landings are one-frame events in Buffer A.
+
+/** How often a pass's own code (not the kit's header) matches re: the count in the pass minus a bare kit pass's. */
+function ownCount(s: ShadertoyScene, id: string, re: RegExp): number {
+  const bare = new ShadertoyScene({ name: 'Bare', kind: 'both', bloom: 0, passes: [
+    { id: 'A', glsl: 'void mainImage(out vec4 c, in vec2 f) { c = vec4(0.0); }' },
+    { id: 'image', glsl: 'void mainImage(out vec4 c, in vec2 f) { c = vec4(0.0); }' },
+  ] });
+  const src = function (k: ShadertoyScene): string { return k.passes.filter(function (p) { return p.id === id; })[0].material.fragmentShader; };
+  return (src(s).match(re) || []).length - (src(bare).match(re) || []).length;
+}
+
+/** The buffer's ripple scheme on a CPU grid (h' = half the four neighbours' sum - last h, times DAMP), forced at its
+ *  centre frame by frame: by a spot (sigma2 in texels^2) or by a ring 9 texels off a wall (the letters' thump).
+ *  Returns the deepest h. */
+function poolPeak(seq: number[], sigma2: number, ring = false): number {
+  const size = 161, steps = 240, m = size >> 1, DAMP = 0.992;
+  let a = new Float32Array(size * size), b = new Float32Array(size * size), c = new Float32Array(size * size);
+  let lo = 0;
+  for (let s = 0; s < steps; s++) {
+    const amp = seq[s] || 0;
+    for (let y = 1; y < size - 1; y++) {
+      for (let x = 1; x < size - 1; x++) {
+        const i = y * size + x;
+        let h = ((a[i + 1] + a[i - 1] + a[i + size] + a[i - size]) * 0.5 - b[i]) * DAMP;
+        if (amp) {
+          if (ring) { const u = (x - m) / 9 - 1; h -= amp * Math.exp(-u * u); } else { const dx = x - m, dy = y - m; h -= amp * Math.exp(-(dx * dx + dy * dy) / sigma2); }
+        }
+        if (ring && x < m) h = 0;
+        c[i] = h;
+        if (h < lo) lo = h;
+      }
+    }
+    const t = b; b = a; a = c; c = t;
+  }
+  return lo;
+}
+const BR = 6 * 300 / 450; // the brush in texels, as Buffer A works it out (BRUSH x texels per pool unit / 450)
+
+interface Run { forcing: { [name: string]: number[] }; spots: number[][]; variants: Set<number> }
+
+/** 300 s of a set at 60 frames a second through the scene's frame hook: the demo's arrangement (64 beats with the
+ *  kick, 32 without, the drop) when kicks, else the page with no music in (intensity 0.65, no kick). */
+function play(kicks: boolean): Run {
+  const s = liquidMetal();
+  const run: Run = { forcing: { lmSplashNow: [], lmDrip: [], lmThump: [] }, spots: [], variants: new Set<number>() };
+  const dt = 1 / 60, bpm = 126;
+  let beatPos = 0, travel = 0, kick = 0, variant = 0, wasBreak = false;
+  for (let i = 0; i < 300 * 60; i++) {
+    const before = beatPos;
+    beatPos += dt * bpm / 60;
+    const beatInt = Math.floor(beatPos), onBeat = beatInt !== Math.floor(before);
+    const inCycle = ((beatInt % 96) + 96) % 96;
+    const breakdown = kicks && inCycle >= 64;
+    const level = !kicks ? 0.65 : breakdown ? 0.15 : 1;
+    const onKick = kicks && onBeat && !breakdown;
+    const onDrop = kicks && onBeat && wasBreak && !breakdown;
+    wasBreak = breakdown;
+    kick = onKick ? 1 : kick * Math.exp(-dt * 9);
+    const onPhrase = onBeat && beatInt % 16 === 0;
+    if (onPhrase) variant++;
+    run.variants.add(breakdown ? -1 : variant % 4);
+    travel += dt * bpm / 60 * Math.min(1, 0.12 + 0.9 * level);
+    const a = audio({
+      time: i * dt, bpm, beatPos, beatPhase: beatPos - beatInt, beatIndex: beatInt, beatInBar: beatInt % 4,
+      barPhase: ((beatInt % 4) + beatPos - beatInt) / 4, beat: Math.exp(-(beatPos - beatInt) * 5), kick, intensity: level,
+      breakdown, onBeat, onKick, onBar: onBeat && beatInt % 4 === 0, onPhrase, onDrop, dropFlash: onDrop ? 1 : 0,
+    });
+    const f: Frame = Object.assign(frame(a, beatPos), { t: i * dt, travel, dt, variant });
+    onFrame(s)(f, s);
+    Object.keys(run.forcing).forEach(function (n) { run.forcing[n].push(s.uniforms[n].value as number); });
+    if (onKick) run.spots.push([(s.uniforms.lmSplash.value as THREE.Vector4).x, (s.uniforms.lmSplash.value as THREE.Vector4).y]);
+    if ((s.uniforms.lmDrip.value as number) > 0) run.spots.push([(s.uniforms.lmDripAt.value as THREE.Vector2).x, (s.uniforms.lmDripAt.value as THREE.Vector2).y]);
+  }
+  return run;
+}
+
+/** The runs of frames a term is on: each run's sequence of strengths. */
+function events(seq: number[]): number[][] {
+  const out: number[][] = [];
+  let cur: number[] | null = null;
+  seq.forEach(function (v) {
+    if (v > 0) { if (!cur) { cur = []; out.push(cur); } cur.push(v); } else cur = null;
+  });
+  return out;
+}
+
+test('the pool\'s forcing: no term stays on longer than meant, no push drives the pool past its bound (300 s, with and without kicks, every look)', function (t) {
+  const kickPeak = poolPeak(events(play(true).forcing.lmSplashNow)[0], BR * BR * 1.5);
+  assert.ok(kickPeak < -1 && kickPeak > -3, 'a full kick splash reaches ' + kickPeak);
+  // term: [longest it may stay on, in frames; the gaussian's width (0 = the ring); the bound, in full kick splashes]
+  const TERMS: { [name: string]: [number, number, number] } = {
+    lmSplashNow: [5, BR * BR * 1.5, 1.01],
+    lmDrip: [1, BR * BR * 1.2, 2.5],
+    lmThump: [1, 0, 2.5],
+  };
+  [true, false].forEach(function (kicks) {
+    const run = play(kicks);
+    if (kicks) assert.deepEqual(Array.from(run.variants).sort(), [-1, 0, 1, 2, 3], 'every look and the breakdown visited');
+    Object.keys(TERMS).forEach(function (n) {
+      const ev = events(run.forcing[n]);
+      const seen: { [key: string]: boolean } = {};
+      let longest = 0, deepest = 0;
+      ev.forEach(function (e) {
+        assert.ok(e.length <= TERMS[n][0], n + ' stayed on ' + e.length + ' frames (meant at most ' + TERMS[n][0] + ')' + (kicks ? '' : ' without music'));
+        const key = e.map(function (v) { return v.toFixed(3); }).join(',');
+        if (seen[key]) return;
+        seen[key] = true;
+        const drop = n === 'lmThump' && e[0] > 0.9; // the drop's thump: the show's biggest push, once a drop
+        const bound = (drop ? 5 : TERMS[n][2]) * kickPeak;
+        const p = poolPeak(e, TERMS[n][1], TERMS[n][1] === 0);
+        assert.ok(p >= bound, n + ' [' + key + '] drives the pool to ' + p.toFixed(2) + ', past ' + bound.toFixed(2));
+        deepest = Math.min(deepest, p);
+      });
+      ev.forEach(function (e) { longest = Math.max(longest, e.length); });
+      t.diagnostic((kicks ? 'with kicks' : 'no music') + ': ' + n + ' ' + ev.length + ' pushes, longest ' + longest +
+        ' frame(s), deepest ' + (deepest / kickPeak).toFixed(2) + ' kick splashes (a kick splash: ' + kickPeak.toFixed(2) + ')');
+    });
+  });
+  // Buffer A pushes nothing by time of its own (the ambient drip did: a period's fraction read as seconds)
+  assert.equal(ownCount(liquidMetal(), 'A', /\biTime\b/g), 0, 'Buffer A gates a push on iTime');
+});
+
+test('splashes and drips land off the letters, the column over and under the H included (300 s)', function () {
+  const spots = play(true).spots.concat(play(false).spots);
+  const inBox = spots.filter(function (p) { return Math.abs(p[0]) < 0.54 && Math.abs(p[1]) < 0.16; });
+  const overH = spots.filter(function (p) { return Math.abs(p[0]) < 0.12; });
+  assert.ok(spots.length > 500, 'spots: ' + spots.length);
+  assert.equal(inBox.length, 0, inBox.length + ' of ' + spots.length + ' land inside the letters\' box');
+  assert.ok(overH.length > spots.length * 0.02, 'only ' + overH.length + ' land in the column over and under the H');
+});
+
+test('entering on the drop: the drop\'s thump reaches the buffer (no frames thrown away at entry)', function () {
+  const s = liquidMetal();
+  const a = audio({ onBeat: true, onBar: true, onPhrase: true, onDrop: true, onKick: true, kick: 1, dropFlash: 1 });
+  onFrame(s)(frame(a, 0), s);
+  assert.equal(s.uniforms.lmThump.value, 1.2, 'the drop\'s thump is set on the entry frame');
+  assert.equal(ownCount(s, 'A', /\biFrame\b/g), 0, 'Buffer A reads iFrame (a guard that drops the entry frames\' pushes)');
+});
+
+test('entering on a beat frame adds the beat\'s shove once', function () {
+  const s = liquidMetal();
+  const a = audio({ onBeat: true, beatPhase: 0.1, intensity: 1 });
+  onFrame(s)(frame(a, 0), s);
+  assert.ok(Math.abs((s.uniforms.lmFlow.value as number) - shove(0.1)) < 1e-9, 'lmFlow ' + s.uniforms.lmFlow.value + ', want ' + shove(0.1));
+});

@@ -44,7 +44,6 @@ const COMMON = String.raw`
 #define MATERIAL  3       // 0 liquid gold, 1 chrome, 2 mercury, 3 prismatic
 #define FLOW      .23     // how fast the slow swell moves
 #define SWELL     1.      // size of the slow swell
-#define DROPS     .01      // drips per second
 #define DAMP      .992    // ripple fade, closer to 1 = longer
 #define BRUSH     6.      // mouse stir size, pixels
 #define SPIN      .04     // how fast the studio lights turn
@@ -54,6 +53,7 @@ const COMMON = String.raw`
 float h21(vec2 p){ vec3 q = fract(p.xyx*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
 
 // ---- the page's additions ----
+uniform float lmSplashNow; // the kick's splash this frame: its strength (the scene sets it from the kick)
 uniform float lmThump;   // the letters thump: > 0 on the frame a bar starts (and at the drop)
 uniform float lmDrip;    // a drip lands this frame (every other beat in breakdowns, and on each phrase)
 uniform vec2 lmDripAt;   // where, in pool units
@@ -93,7 +93,8 @@ void mainImage(out vec4 o, in vec2 fc){
     vec2 S = simSize();
     if(fc.x > S.x || fc.y > S.y){ o = vec4(0); return; }
     ivec2 ip = ivec2(fc), m = ivec2(S) - 1;
-    if(iFrame < 2){ o = vec4(0); return; }
+    // (the original's guard on the first two frames is gone: the kit clears this buffer before the scene's first frame, and
+    // the guard threw away the pushes of the first two frames: the drop's thump when the show cuts in on a drop)
     vec2 c = texelFetch(iChannel0, ip, 0).xy;
     float n = texelFetch(iChannel0, clamp(ip + ivec2(1, 0), ivec2(0), m), 0).x
             + texelFetch(iChannel0, clamp(ip - ivec2(1, 0), ivec2(0), m), 0).x
@@ -104,19 +105,12 @@ void mainImage(out vec4 o, in vec2 fc){
     float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
     vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
 
-    // a drip now and then
-    float k = floor(iTime*DROPS);
-    vec2 dp = vec2(h21(vec2(k, 1.3)), h21(vec2(2.7, k)))*S;
-    float age = fract(iTime*DROPS);
-    if(age < .05){
-        vec2 d = fc - dp;
-        h -= 1.2*exp(-dot(d, d)/(br*br*1.5));
-    }
-    // and extra splashes on the kicks
-    float kick = smoothstep(.55, 1., aphexKick)*AUDIO_AMT;
-    if(kick > 0.){
+    // (the original's 'drip now and then' is out: as written it pushed for 5 s, not 0.05, a pit 20 times a kick's
+    // depth; even put right it lands off the beat. The phrase's drip and the breakdown's drips do its job on the beat.)
+    // extra splashes on the kicks: the strength comes from the page's kick, frame by frame (the scene sets it)
+    if(lmSplashNow > 0.){
         vec2 d = (q - lmSplash.xy)*tpu; // where the page threw it, so the beads fly from the same spot
-        h -= .25*kick*exp(-dot(d, d)/(br*br*1.5));
+        h -= lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
     }
     // breakdown drips: one clean ring at a time
     if(lmDrip > 0.){
@@ -484,8 +478,19 @@ const LOOKS: number[][] = [
 const BREAK_LOOK = [0.12, 0.0, 1.95, 0.0]; // breakdowns: wide, from nearly straight above
 const BAR_TURN = 0.35; // radians the lights turn on each bar
 
+/** A spot in the pool off the letters (their box, with a margin), anywhere else within x and y (pool units). */
+function offLetters(out: { x: number; y: number }, xr: number, yr: number): void {
+  for (let i = 0; i < 16; i++) {
+    const x = (Math.random() * 2 - 1) * xr, y = (Math.random() * 2 - 1) * yr;
+    if (Math.abs(x) >= 0.56 || Math.abs(y) >= 0.18) { out.x = x; out.y = y; return; }
+  }
+  out.x = (Math.random() < 0.5 ? -1 : 1) * (0.56 + Math.random() * (xr - 0.56));
+  out.y = (Math.random() * 2 - 1) * yr;
+}
+
 export function liquidMetal(): ShadertoyScene {
   const u = {
+    lmSplashNow: { value: 0 },
     lmThump: { value: 0 },
     lmDrip: { value: 0 },
     lmDripAt: { value: new THREE.Vector2() },
@@ -522,10 +527,13 @@ export function liquidMetal(): ShadertoyScene {
       drawn = shoveAmp * shove(fb);
       lastTravel = f.travel;
       lastFb = fb;
+    } else if (a.onBeat) {
+      // a new beat: latch the shove's size; its phase starts from 0 (on an entry frame the shove is counted above)
+      shoveAmp = Math.min(1, Math.max(0, a.intensity));
+      lastFb = 0;
     }
     const d = f.travel - lastTravel;
     lastTravel = f.travel;
-    if (a.onBeat) { shoveAmp = Math.min(1, Math.max(0, a.intensity)); lastFb = 0; }
     const step = (d > 0 && d < 1 ? d : 0) + shoveAmp * (shove(fb) - shove(lastFb));
     lastFb = fb;
     drawn += Math.max(0, step);
@@ -568,9 +576,13 @@ export function liquidMetal(): ShadertoyScene {
       sa.z += dt; sb.z += dt;
       if (a.onKick) {
         sb.copy(sa);
-        const side = Math.random() < 0.5 ? -1 : 1;
-        sa.set(side * (0.12 + Math.random() * 0.68), (Math.random() * 2 - 1) * 0.55, 0, Math.min(1, 0.3 + a.intensity));
+        offLetters(sa, 0.8, 0.55);
+        sa.z = 0;
+        sa.w = Math.min(1, 0.3 + a.intensity);
       }
+      // the original's kick splash, its strength from the page's kick envelope (in place of the mic's 30-150 Hz band)
+      const kx = Math.min(1, Math.max(0, (a.kick - 0.55) / 0.45));
+      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx);
       // the letters thump once a bar and jump on every kick; the drop: a big thump
       u.lmThump.value = a.onDrop ? 1.2 : a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
       // the letters jump on each kick; at the drop they surge up out of the metal and settle back over seconds
@@ -585,8 +597,7 @@ export function liquidMetal(): ShadertoyScene {
       // and a big one on every phrase
       const breakdownDrip = a.onBeat && a.intensity < 0.45 && a.beatIndex % 2 === 0;
       if (breakdownDrip || (a.onPhrase && !a.onDrop)) {
-        const side = Math.random() < 0.5 ? -1 : 1;
-        u.lmDripAt.value.set(side * (0.15 + Math.random() * 0.75), (Math.random() * 2 - 1) * 0.6);
+        offLetters(u.lmDripAt.value, 0.9, 0.6);
         u.lmDrip.value = a.onPhrase ? 1.4 : 0.7;
       }
       // the lights turn a step on every bar; a light sweeps across the letters through the bar
