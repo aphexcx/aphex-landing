@@ -633,6 +633,9 @@ float eqTex(vec2 u){
 
 vec3 eqLayer(vec2 p, float t, float aspect, float sc, float spd, float ox, float oy, float amp){
     if(iFrame<18) return vec3(0);
+    // Aphex: the picture is decoded again on every visit (the kit starts iFrame at 0): fade it in over 24
+    // frames once it is ready, never a pop in the show's own entrance (exactly 1 from frame 42 on)
+    amp*=min(float(iFrame-18)/24.0,1.0);
     vec2 u=vec2(p.x/(2.0*aspect)*sc+0.5+ox+t*spd, p.y*0.5*sc+0.5+oy);
     if(u.y<0.0||u.y>1.0) return vec3(0);
     u.x=fract(u.x);

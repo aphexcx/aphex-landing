@@ -441,3 +441,10 @@ test('the Image pass adds no grain of its own (the page\'s grain keeps black bla
   // and the move's uniforms scale the tubes' light (exactly 1 at rest)
   for (const name of ['uNxPow', 'uNxFill', 'uNxRoom']) assert.ok(IMAGE.indexOf(name) >= 0, name + ' is not read');
 });
+
+test('the equations fade in once decoded, on every visit (no pop in its own entrance)', function () {
+  // the kit starts iFrame at 0 on every visit and the picture is ready at frame 18: from there a ramp, exactly 1
+  // from frame 42 (the usual picture)
+  const body = IMAGE.slice(IMAGE.indexOf('vec3 eqLayer('), IMAGE.indexOf('// ---- Aphex: eye candy'));
+  assert.ok(/if\(iFrame<18\) return vec3\(0\);\s*\n(\s*\/\/.*\n)*\s*amp\*=min\(float\(iFrame-18\)\/24\.0,1\.0\);/.test(body), 'no fade-in after the decode');
+});
