@@ -357,12 +357,14 @@ RESTS.forEach(function ([name, change]) {
 });
 
 test('every pour term of the Image pass is behind its guard, which the front at rest is past', function () {
-  const src = liquidMetal().passes.filter(function (p) { return p.id === 'image'; })[0].material.fragmentShader;
+  // the code only: comments stripped (they name the functions too)
+  const src = liquidMetal().passes.filter(function (p) { return p.id === 'image'; })[0].material.fragmentShader.replace(/\/\/[^\n]*/g, '');
   const count = function (re: RegExp): number { return (src.match(re) || []).length; };
   assert.ok(POUR_FULL >= 2, 'the front at rest is past the guard');
   assert.equal(count(/if\(lmFront\.x < 2\.\)/g), 3, 'three guarded places: the walls\' mirror, the lip, the floor');
-  // pourWet and bareFloor are defined once and called only in the three guarded places; POUR_LIP only in the lip's
-  assert.equal(count(/pourWet\(/g), 3, 'pourWet: its definition and two guarded calls');
+  // pourWet and bareFloor are defined once and called only in guarded places; POUR_LIP only in the lip's
+  assert.equal(count(/pourWet\(/g), 4, 'pourWet: its definition, two calls in guarded blocks and the beads\' (round 2)');
+  assert.ok(/float vis = lmFront\.x < 2\. \? pourWet\(sp\.xy, SWELL_MAX\) : 1\.;/.test(src), 'the beads\' call is guarded');
   assert.equal(count(/bareFloor\(/g), 3, 'bareFloor: its definition and two guarded calls');
   assert.ok(/if\(lmFront\.x < 2\.\) c = mix\(bareFloor\(r\), c, pourWet\(qq, h0\)\);/.test(src), 'the walls\' mirror of the bare floor is guarded');
   assert.ok(/if\(lmFront\.x < 2\.\)\{\s*wet = pourWet\(q, h0\);[^}]*POUR_LIP[^}]*\}/.test(src), 'the lip is inside the guarded block');

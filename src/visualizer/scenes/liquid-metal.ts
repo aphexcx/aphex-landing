@@ -87,6 +87,19 @@ vec3 beadLaunch(vec2 at, float amp, float fi){
     float a = h21(at*91.7 + fi)*6.2832, v = .1 + .2*h21(at.yx*53.1 + fi*1.7);
     return vec3(cos(a)*v, sin(a)*v, (.45 + .35*h21(vec2(fi, at.x*17.3)))*amp);
 }
+
+// ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
+#define POUR_CAP .42    // the metal wells up from under the letters' midline, pool x -CAP .. CAP
+#define POUR_LOBE .22   // how far the swell's folds push the metal's front out (pool units): it flows in lobes
+#define SWELL_MAX .93   // the swell's highest (.6 + .25 + .08): pourWet(q, SWELL_MAX) is the metal SURELY at q
+// how far out a spot lies from where the metal wells up, as the vector from the nearest point of the midline
+// (a smooth field, so the front stays round; the logo's own field is stepped past its box)
+vec2 pourOut(vec2 q){ return vec2(max(abs(q.x) - POUR_CAP, 0.)*sign(q.x), q.y); }
+// how much metal lies at q, the swell there h0: 1 where the front has passed it. A spot past what the camera sees
+// counts as at its edge, so it is metal with the rest (the walls' grazing reflections reach out there).
+float pourWet(vec2 q, float h0){
+    return smoothstep(0., 1., (lmFront.x - min((length(pourOut(q)) + POUR_LOBE*h0)/lmFront.z, 1.))/lmFront.y);
+}
 `;
 
 // ---- Buffer A: the ripples. x = height, y = last height ----
@@ -108,18 +121,22 @@ void mainImage(out vec4 o, in vec2 fc){
     float tpu = S.y/(2.*SIM_EXT);   // texels per pool unit
     float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
     vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
+    // its own exit and entrance: every push lands only where the metal surely is (none on the bare floor, so no
+    // ripple waits there for the metal to come); 1 while no move of mine plays
+    float sure = 1.;
+    if(lmFront.x < 2.) sure = pourWet(q, SWELL_MAX);
 
     // (the original's 'drip now and then' is out: as written it pushed for 5 s, not 0.05, a pit 20 times a kick's
     // depth; even put right it lands off the beat. The phrase's drip and the breakdown's drips do its job on the beat.)
     // extra splashes on the kicks: the strength comes from the page's kick, frame by frame (the scene sets it)
     if(lmSplashNow > 0.){
         vec2 d = (q - lmSplash.xy)*tpu; // where the page threw it, so the beads fly from the same spot
-        h -= lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
+        h -= sure*lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
     }
     // breakdown drips: one clean ring at a time
     if(lmDrip > 0.){
         vec2 d = (q - lmDripAt)*tpu;
-        h -= lmDrip*exp(-dot(d, d)/(br*br*1.2));
+        h -= sure*lmDrip*exp(-dot(d, d)/(br*br*1.2));
     }
     // the beads land: a small ring where each one falls back in
     for(int s = 0; s < 2; s++){
@@ -130,7 +147,7 @@ void mainImage(out vec4 o, in vec2 fc){
             float tl = L.z/BEAD_G;
             if(sp.z >= tl && sp.z - min(iTimeDelta, .1) < tl){ // the frame hook ages splashes by at most .1 s a frame
                 vec2 d = (q - sp.xy - L.xy*tl)*tpu;
-                h -= .35*exp(-dot(d, d)/(br*br*.35));
+                h -= sure*.35*exp(-dot(d, d)/(br*br*.35));
             }
         }
     }
@@ -138,7 +155,7 @@ void mainImage(out vec4 o, in vec2 fc){
     float ld = logoD(q);
     if(lmThump > 0.){
         float x = ld*tpu/9. - 1.;
-        h -= lmThump*exp(-x*x);
+        h -= sure*lmThump*exp(-x*x);
     }
     // the logo is solid: the metal pours around it
     h *= smoothstep(0., 1.5/tpu, ld);
@@ -197,16 +214,8 @@ vec3 film(float th){
 }
 
 // ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
-#define POUR_CAP .42    // the metal wells up from under the letters' midline, pool x -CAP .. CAP
-#define POUR_LOBE .22   // how far the swell's folds push the metal's front out (pool units): it flows in lobes
+// (the front's field, pourOut and pourWet, is in Common: Buffer A gates its pushes by it too)
 #define POUR_LIP .7     // how steeply the metal's rounded lip falls away at its front
-// how far out a spot lies from where the metal wells up, as the vector from the nearest point of the midline
-// (a smooth field, so the front stays round; the logo's own field is stepped past its box)
-vec2 pourOut(vec2 q){ return vec2(max(abs(q.x) - POUR_CAP, 0.)*sign(q.x), q.y); }
-// how much metal lies at q, the swell there h0: 1 where the front has passed it
-float pourWet(vec2 q, float h0){
-    return smoothstep(0., 1., (lmFront.x - (length(pourOut(q)) + POUR_LOBE*h0)/lmFront.z)/lmFront.y);
-}
 // the pool's bare floor where the metal is not: black glass, the studio faint in it
 vec3 bareFloor(vec3 rd){ return env(reflect(rd, vec3(0, 0, 1)), iTime)*.11; }
 
@@ -374,13 +383,16 @@ vec3 chrome(vec3 pos, vec3 rd, vec3 n, float t, bool deep){
 // metal beads thrown up by a kick's splash: ten little chrome spheres on ballistic arcs
 void beads(vec3 ro, vec3 rd, vec4 sp, float amp, inout float tBest, inout vec3 col){
     float age = sp.z;
-    if(age > .55 || amp <= 0.) return;
+    // its own exit and entrance: a splash throws beads only as far as the metal surely is at its spot (none from the
+    // bare floor; they shrink away as the metal drains from under them); 1 while no move of mine plays
+    float vis = lmFront.x < 2. ? pourWet(sp.xy, SWELL_MAX) : 1.;
+    if(age > .55 || amp <= 0. || vis <= 0.) return;
     for(int i = 0; i < 10; i++){
         float fi = float(i);
         vec3 L = beadLaunch(sp.xy, amp, fi);
         vec3 c = vec3(sp.xy + L.xy*age, L.z*age - BEAD_G*age*age);
         if(c.z < 0.) continue;
-        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)));
+        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)))*vis;
         vec3 oc = ro - c;
         float b = dot(oc, rd), cc = dot(oc, oc) - rad*rad, hh = b*b - cc;
         if(hh > 0.){
@@ -428,7 +440,8 @@ void mainImage(out vec4 O, in vec2 fc){
         wet = pourWet(q, h0);
         vec2 po = pourOut(q);
         vec2 gf = po/max(length(po), 1e-4) + POUR_LOBE*gs;
-        g -= gf/max(length(gf), 1e-4)*POUR_LIP*4.*wet*(1. - wet);
+        // (let go along the midline, where its lean away from the letters turns over in the gaps between them)
+        g -= gf/max(length(gf), 1e-4)*POUR_LIP*4.*wet*(1. - wet)*smoothstep(0., .03, length(po));
     }
     vec3 n = normalize(vec3(-g, 1));
     vec3 r = reflect(rd, n);
