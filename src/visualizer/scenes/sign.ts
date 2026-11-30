@@ -252,7 +252,7 @@ const LIGHT_GLSL = /* glsl */ `
 uniform sampler2D uLight;
 // the sign's light at bar x (metres), wide 0 = the light of the nearest few dots, 1 = of a long stretch
 vec3 barLight(float x, float wide) {
-  float u = clamp((x + 1.0) * 60.0 + ${LIGHT_PAD}.0 - 0.5, 0.0, ${LIGHT_W - 2}.0);
+  float u = clamp((x + ${WIN_X.toFixed(4)}) * ${(1 / PITCH).toFixed(4)} + ${LIGHT_PAD}.0 - 0.5, 0.0, ${LIGHT_W - 2}.0);
   float i0 = floor(u);
   float fu = u - i0;
   ivec2 t0 = ivec2(int(i0), 0), t1 = ivec2(int(i0) + 1, 0);
@@ -636,7 +636,7 @@ void main() {
   vec3 pb = uBarA + bd * (sx * bl);
   float db = length(cross(rd, pb - ro));
   float aroundBar = exp(-sq(db / 0.32)) * 0.45 + exp(-sq(db / 0.9)) * 0.1;
-  col += barLight(sx * 2.0 - 1.0, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
+  col += barLight((sx * 2.0 - 1.0) * ${WIN_X.toFixed(4)}, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -730,7 +730,7 @@ void main() {
   vFade = smoothstep(0.0, 0.1, f.x) * smoothstep(0.0, 0.1, 1.0 - f.x) * smoothstep(0.0, 0.1, f.y) * smoothstep(0.0, 0.1, 1.0 - f.y) * smoothstep(0.0, 0.1, f.z) * smoothstep(0.0, 0.1, 1.0 - f.z);
   vec3 wp = uBoxO + f * uBoxS;
   vec3 lp = (uToBar * vec4(wp, 1.0)).xyz;
-  vec2 q = vec2(clamp(lp.x, -1.0, 1.0), clamp(lp.y, -0.06, 0.06));
+  vec2 q = vec2(clamp(lp.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(lp.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
   float d = length(vec3(lp.xy - q, lp.z));
   vCol = barLight(lp.x, 0.6) * (1.2 / (1.0 + d * d * 6.0)) + 0.01;
   vec4 mv = viewMatrix * vec4(wp, 1.0);
@@ -942,20 +942,22 @@ function buildFur(): THREE.InstancedBufferGeometry {
   // top and bottom of the bar
   addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
   addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
-  // the front, above and below the dots: it frames them
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, LF, [6, 9]);
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, LF, [6, 9]);
+  // the front, above and below the dots: it frames them (a clump spreads up to 13 mm round its root, 10 mm of it
+  // across the bar: started 11 mm out, none of it grows out of the window of dots)
+  const MARGIN_FUR = 0.011;
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, LF, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, LF, [6, 9]);
   // the back is a face of dots too: fur round its edges, as on the front
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), BAR_BACK - 0.002); n.set(0, 0.6, -0.8); }, none, LF, [6, 9]);
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), BAR_BACK - 0.002); n.set(0, -0.6, -0.8); }, none, LF, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); n.set(0, 0.6, -0.8); }, none, LF, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); n.set(0, -0.6, -0.8); }, none, LF, [6, 9]);
   // the ends: round tufts
   for (let e = -1; e <= 1; e += 2) {
     addFur(fd, R, 80, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
   }
-  // the pole's fur, hanging down from under the bar
+  // the pole's fur, hanging down from under the bar (the pole runs on up between the two faces: no fur there)
   addFur(fd, R, 720, function (p, n) {
     const a = R() * Math.PI * 2;
-    const y = U01(FUR_POLE_LOW, -0.02);
+    const y = U01(FUR_POLE_LOW, -BAR_Y);
     n.set(Math.cos(a), 0, Math.sin(a));
     p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
   }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2], [6, 9]);
@@ -1758,13 +1760,15 @@ export class Sign extends Base {
       const data = fig === FIG.INVADERS ? ENEMY1 : ENEMY2;
       const step = Math.floor(t);
       const dir = ((this.phraseNo % 2) + 2) % 2 ? 1 : -1;     // the phrase's own count (a drop moves the origin)
-      const x0 = 6 + dir * (step * 2 - 3);
+      // a rank of as many as the panel holds with room to march three columns either way, centred
+      const n = Math.floor((COLS - ICON_W - 6) / 16) + 1;
+      const x0 = Math.floor((COLS - ((n - 1) * 16 + ICON_W)) / 2) + dir * (step * 2 - 3);
       const shift = Math.min(0, -7 + Math.floor(t * 28));        // drops in a row at a time in the first sixteenth
       this.ledColor(this.hue + 0.45, this.paintCol);
       this.flashW = kf * 0.5;
       this.bright = 1;
       const shot = t >= 3.5;
-      for (let i = 0; i < Math.ceil(COLS / 16); i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
+      for (let i = 0; i < n; i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
     } else if (fig === FIG.COUNTDOWN) {
       if (t < 3.75) {
         // a number on each beat, flashing and fading (the flashy style), the beats left counting down in red each side
