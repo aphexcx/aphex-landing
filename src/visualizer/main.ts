@@ -27,6 +27,13 @@ import { Particles } from './scenes/particles';
 import { WireEcho } from './scenes/neon-echo';
 import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
+import { blackHole } from './scenes/black-hole';
+import { IsoCity } from './scenes/iso-city';
+import { nixie } from './scenes/nixie';
+import { chillwavePlanet } from './scenes/chillwave-planet';
+import { Solines } from './scenes/solines';
+import { Shaderlamp } from './scenes/shaderlamp';
+import { fractalPyramid } from './scenes/fractal-pyramid';
 import { CyberFuji } from './scenes/cyber-fuji';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
@@ -388,6 +395,13 @@ function setUp(restored: () => void): Stage {
     function () { return new Galaxy(); }, function () { return new Machine(); }, function () { return new Chamber(); }, lattice, function () { return new Flythrough(); },
     tunnel, function () { return new Hero(); }, function () { return new Particles(); }, infiniteZoom,
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
+    blackHole,
+    function () { return new IsoCity(); },
+    nixie,
+    chillwavePlanet,
+    function () { return new Solines(); },
+    function () { return new Shaderlamp(); },
+    fractalPyramid,
     function () { return new CyberFuji(); },
   ];
   const scenes: Scene[] = [];

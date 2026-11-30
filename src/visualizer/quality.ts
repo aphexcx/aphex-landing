@@ -21,6 +21,13 @@ const FIT_MS = 1.2;     // an interval within this of a whole number of periods 
 const SLOW_MS = 18;     // a screen slower than about 55 Hz is measured before it is believed
 const BAD = 1.2;        // a second whose frames came 1.2x the screen's interval or slower: the pacing is lost
 const GOOD = 1.08;      // ... 1.08x or faster: the pacing holds
+// The mean hides a steady share of late frames: on a paced screen a frame is on time (one period) or late (two),
+// so a mean of 1.2 is one frame in five late, and a scene that drops one in ten sits between BAD and GOOD for
+// ever. A second is therefore judged by its late frames as well: an audience sees 3 a second at 60 a second as
+// stutter, a rare one (a scene's first frame) not.
+const LATE = 1.9;       // an interval of this many targets or more is a late frame (a picture shown twice at 60 a
+                        // second); 1.9 lies clear of every whole number of periods of every rate in RATES
+const LATE_SHARE = 0.05; // a second with more late frames than this share has lost the pacing (one never does)
 const HITCH_MS = 250;   // one interval this long among others is a hitch (a shader compiling), not pacing
 const MIN_FRAMES = 5;   // a second with fewer frames than this has lost the pacing, whatever they were
 const DOWN_AFTER = 2;   // seconds of lost pacing in a row before a step down
@@ -158,10 +165,13 @@ export class Quality {
     const target = Math.max(this.period, TARGET_MS);
     const mean = d.length >= MIN_FRAMES ? use.reduce(function (a, b) { return a + b; }, 0) / use.length : Infinity;
     const load = mean / target;
-    this.badRun = load > BAD ? this.badRun + 1 : 0;
-    this.goodRun = load <= GOOD ? this.goodRun + 1 : 0;
+    const late = use.filter(function (x) { return x >= target * LATE; }).length / use.length;
+    this.badRun = load > BAD || late > LATE_SHARE ? this.badRun + 1 : 0;
+    this.goodRun = load <= GOOD && late <= LATE_SHARE ? this.goodRun + 1 : 0;
 
-    // At the lowest step with the pacing lost for a while: too heavy for any step, or a screen that slowed?
+    // At the lowest step with the mean lost for a while: too heavy for any step, or a screen that slowed? (A
+    // share of late frames alone is not asked: a screen that slowed makes every frame late, and a sweep reads
+    // the median, which a share of late frames under half leaves on time.)
     if (this.level === last && load > BAD) {
       if (this.stuckSince < 0) this.stuckSince = t;
       else if (t - this.stuckSince >= this.stuckWait) {
