@@ -17,7 +17,7 @@ function frame(time: number, bpm: number, breakdown: boolean, beatPos?: number):
     time, dt: 0, bpm, beatPos: bp, beatPhase: bp - Math.floor(bp), beatIndex: Math.floor(bp), beatInBar: 0, barPhase: 0,
     beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 1, dropFlash: 0, micState: 'live',
     hasSignal: true, locked: true, confidence: 1, breakdown, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false,
+    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
   };
 }
 
