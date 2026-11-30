@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  COLS, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels, WAY, WORDS,
-  divesOn, dotPosition, figureFor, glyphColumn, logoDots, poseFor, signHue, textWidth, wayFor,
+  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels,
+  WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, logoDots, poseFor, signHue, textWidth, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { Colors, Frame, updateShared } from '../src/visualizer/scene';
 
@@ -225,6 +225,23 @@ test('Sign: the bar\'s right, up and facing make a right-handed frame, and every
   assert.equal(POSES.length, 4);
 });
 
+/** The countdown's chonky number (1..4) at column COUNT_X, or 0 when the sign shows none. */
+function countdownDigit(px: SignPixels): number {
+  for (let n = 1; n <= 4; n++) {
+    let same = true;
+    for (let i = 0; i < 8 && same; i++) {
+      const bits = glyphColumn(FONT_CHONK, 48 + n, i);
+      for (let r = 0; r < ROWS; r++) {
+        const o = (r * COLS + COUNT_X + i) * 4;
+        const lit = px.data[o] + px.data[o + 1] + px.data[o + 2] > 0.01;
+        if (lit !== (((bits >> (7 - r)) & 1) === 1)) { same = false; break; }
+      }
+    }
+    if (same) return n;
+  }
+  return 0;
+}
+
 test('Sign: the countdown counts the last bar down to the phrase\'s one (4, 3, 2, 1), then APHEX', function () {
   const s = new Sign();
   const seen: number[] = [];
@@ -232,18 +249,9 @@ test('Sign: the countdown counts the last bar down to the phrase\'s one (4, 3, 2
     v0: 2,
     each: function (sc, beat) {
       if (beat < 12.1 || beat > 15.7 || beat % 1 > 0.5) return;
-      // the chonky digit at column 56: which of 1..4 is it?
-      for (let n = 1; n <= 4; n++) {
-        let same = true;
-        for (let i = 0; i < 8 && same; i++) {
-          const bits = glyphColumn(FONT_CHONK, 48 + n, i);
-          for (let r = 0; r < ROWS; r++) {
-            const lit = sc.pixels.data[(r * COLS + 56 + i) * 4] + sc.pixels.data[(r * COLS + 56 + i) * 4 + 1] + sc.pixels.data[(r * COLS + 56 + i) * 4 + 2] > 0.01;
-            if (lit !== (((bits >> (7 - r)) & 1) === 1)) { same = false; break; }
-          }
-        }
-        if (same && seen[seen.length - 1] !== n) seen.push(n);
-      }
+      // the chonky digit at column COUNT_X: which of 1..4 is it?
+      const n = countdownDigit(sc.pixels);
+      if (n > 0 && seen[seen.length - 1] !== n) seen.push(n);
     },
   });
   assert.deepEqual(seen, [4, 3, 2, 1]);
@@ -284,7 +292,7 @@ test('Sign: the invaders march one way through their bar wherever a drop put the
         if (step < 0 || pbT % 1 < 0.3 || pbT % 1 > 0.45) return;        // mid-beat, before the shot
         let left = -1, lit = 0;
         for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) { if (left < 0) left = c; lit++; }
-        if (lit < 250) return;                                            // the invaders' rank of seven (not the countdown)
+        if (lit < 134 || countdownDigit(s.pixels) > 0) return;           // the invaders' rank (142 dots at least), not the countdown
         const k = Math.floor(rel / 16);
         const xs = bars.get(k) || [];
         if (xs[step] === undefined) xs[step] = left;
@@ -320,7 +328,7 @@ test('Sign: with the clock pulled or pushed, the sign changes colour only where 
 test('Sign: coming out of a dive into the typing way, the word is typed whole (not being deleted) all the way out', function () {
   const s = new Sign();
   const sc = s as unknown as { diving: boolean; diveB: number; diveVariant: number };
-  // the word's dots as typing draws it whole, from column 42
+  // the word's dots as typing draws it whole, from its first column (the word and its cursor centred)
   const full = art('APHEX', FONT_STD).join('').split('').filter(function (ch) { return ch === '#'; }).length;
   const counts: number[] = [];
   play(s, 18, {
@@ -329,7 +337,8 @@ test('Sign: coming out of a dive into the typing way, the word is typed whole (n
       if (!sc.diving || sc.diveB < 12.1) return;
       assert.equal(wayFor(sc.diveVariant + 1, false), WAY.TYPE);
       let n = 0;
-      for (let c = 42; c < 42 + 29; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) n++;
+      const x0 = Math.floor((COLS - (5 * 6 + 5)) / 2);
+      for (let c = x0; c < x0 + 29; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) n++;
       counts.push(n);
     },
   });
@@ -357,4 +366,66 @@ test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the ro
   const L = logoDots();
   assert.equal(L.w, Math.ceil(1200 / (240 / ROWS / 1.2)));
   assert.ok(L.w <= COLS, 'the logo fits the bar');
+});
+
+test('Sign: a side is 60 columns by 7 rows (the sign is double sided), APHEX centred on it, the dive going into the H\'s crossbar at the bar\'s middle', function () {
+  assert.equal(COLS, 60);
+  assert.equal(ROWS, 7);
+  // a side is a metre long: 60 dots at 60 a metre
+  assert.ok(Math.abs(dotPosition(COLS - 1, 0, new THREE.Vector3()).x - dotPosition(0, 0, new THREE.Vector3()).x - 59 / 60) < 1e-12);
+  assert.ok(Math.abs(dotPosition(0, 0, new THREE.Vector3()).x + dotPosition(COLS - 1, 0, new THREE.Vector3()).x) < 1e-12, 'centred on the pole');
+  // the slam: the fat word centred on the panel (8 dark columns either side, as near as 60 - 44 allows)
+  const s = new Sign();
+  const px = s.pixels;
+  px.clear();
+  const wC = textWidth('APHEX', FONT_CHONK);
+  assert.equal(wC, 44);
+  const home = Math.floor((COLS - wC) / 2);
+  px.text('APHEX', FONT_CHONK, home, 99, function (_ci, col, row) { px.dot(col, row, 1, 1, 1); });
+  let first = COLS, last = -1;
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (px.data[(r * COLS + c) * 4] > 0) { first = Math.min(first, c); last = Math.max(last, c); }
+  assert.equal(first, 8);
+  assert.equal(COLS - 1 - last, 9, 'the last glyph column is blank: the word itself is centred to a column');
+  // the dot a dive goes into is lit in the slammed word: the H's crossbar (its middle row), one column from the bar's centre
+  assert.equal(DOT_ROW, 3);
+  assert.ok(px.data[(DOT_ROW * COLS + DOT_COL) * 4] > 0, 'the dive\'s dot is one of the word\'s');
+  const hCols = [home + 18, home + 24];   // the H: art columns 18..24
+  assert.ok(DOT_COL > hCols[0] && DOT_COL < hCols[1], 'inside the H, on its crossbar');
+  assert.ok(Math.abs(dotPosition(DOT_COL, DOT_ROW, new THREE.Vector3()).x) <= 1 / 60, 'at the bar\'s middle');
+});
+
+test('Sign: double sided: the back face shows the same text, reading left to right and the right way up from behind (not mirrored)', function () {
+  const s = new Sign() as unknown as { totem: THREE.Group };
+  const faces = s.totem.children.filter(function (o) { return ((o as THREE.Mesh).geometry as THREE.BufferGeometry).type === 'PlaneGeometry'; }) as THREE.Mesh[];
+  assert.equal(faces.length, 2, 'two faces of dots');
+  s.totem.updateMatrixWorld(true);
+  // the dots at (u, v) of each face, in the bar's frame: u 0 is column 0, v 1 is row 0
+  const at = function (m: THREE.Mesh, u: number, v: number): THREE.Vector3 {
+    const g = m.geometry as THREE.BufferGeometry;
+    const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) if (uv.getX(i) === u && uv.getY(i) === v) return new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(m.matrix);
+    throw new Error('no corner ' + u + ',' + v);
+  };
+  const normal = function (m: THREE.Mesh): THREE.Vector3 { return new THREE.Vector3(0, 0, 1).applyQuaternion(m.quaternion); };
+  const front = faces.filter(function (m) { return normal(m).z > 0; })[0], back = faces.filter(function (m) { return normal(m).z < 0; })[0];
+  assert.ok(front && back, 'one faces the front, one the back');
+  assert.ok(at(back, 0, 1).z < at(front, 0, 1).z, 'the back face behind the front one');
+  // a viewer in front, and one behind, each looking at the bar: column 0 on their left, row 0 on top
+  const views: Array<{ name: string; m: THREE.Mesh; eye: THREE.Vector3 }> = [
+    { name: 'from the front', m: front, eye: new THREE.Vector3(0.1, -0.3, 1.5) },
+    { name: 'from behind', m: back, eye: new THREE.Vector3(-0.1, -0.3, -1.6) },
+    { name: 'from behind, to one side', m: back, eye: new THREE.Vector3(0.8, 0.2, -1.2) },
+  ];
+  for (const v of views) {
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.01, 100);
+    cam.position.copy(v.eye);
+    cam.lookAt(0, 0, -0.025);
+    cam.updateMatrixWorld(true);
+    const c0 = at(v.m, 0, 1).project(cam), c1 = at(v.m, 1, 1).project(cam), r6 = at(v.m, 0, 0).project(cam);
+    const facing = normal(v.m).dot(new THREE.Vector3().subVectors(v.eye, at(v.m, 0, 1))) > 0;
+    assert.ok(facing, v.name + ': the face looks at the viewer');
+    assert.ok(c1.x > c0.x, v.name + ': the text runs left to right');
+    assert.ok(c0.y > r6.y, v.name + ': row 0 on top');
+    assert.ok((c1.x - c0.x) * (c0.y - r6.y) - (c1.y - c0.y) * (c0.x - r6.x) > 0, v.name + ': not mirrored');
+  }
 });

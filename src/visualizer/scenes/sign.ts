@@ -6,8 +6,10 @@
 // at the bar and into one dot, flies through the inside of the sign (rows of glowing orbs, the word as a pattern
 // of lit orbs), and comes back out to the totem with APHEX in another of its ways and another colour.
 //
-// The sign is the real one: 7 rows by 120 columns of full-colour LEDs (seven strips at 60 a metre, two panels of
-// 60 columns; the strips 10 mm wide with 10 mm between them, so its rows are 20 mm apart), and its glyphs are the firmware's own: FontStd5x7 (the thin font; after the 5x7 GLCD font of
+// The sign is the real one, double sided: on each side a panel of 7 rows by 60 columns of full-colour LEDs (seven
+// strips at 60 a metre, 10 mm wide with 10 mm between them, so the rows are 20 mm apart), the two panels back to
+// back showing the same text, each readable from its own side. Its glyphs are the firmware's own: FontStd5x7 (the
+// thin font; after the 5x7 GLCD font of
 // sunge.awardspace.com/glcd-sd/node4.html) and FontChonk (the fat block letters; an arcade font from
 // jared.geek.nz/2014/jan/custom-fonts-for-microcontrollers), byte for byte from Fonts.h in
 // github.com/aphexcx/arduino-led-marquee (his own), and the invaders are ENEMY1, ENEMY2 and EXPLOSION from its
@@ -17,7 +19,8 @@
 // showAsInputStyle, showAsFlashyStyle, showIconInvaders, showAsCountdownStyle, showstarfield), moved onto the
 // music's clock.
 //
-// How it is drawn. The sign's 840 dots are computed on the CPU each frame into a 120x7 float texture; a
+// How it is drawn. The 420 dots of a side are computed on the CPU each frame into a 60x7 float texture (both
+// faces show it, the back one with its columns running the other way); a
 // second small texture holds each column's light, blurred along the bar (tight and wide), which is what the
 // fur, the frame, the pole and the haze round the sign are lit by: so each stretch of fur takes the colour of
 // the dots next to it. The fur is about 37,000 strands (camera-facing ribbons of six segments, in clumps,
@@ -95,7 +98,7 @@ export function textWidth(text: string, font: Font): number {
   return text.length ? text.length * (font.w + 1) - 1 : 0;
 }
 
-export const COLS = 120;
+export const COLS = 60;            // a side's panel (the sign is double sided: Afik, 2026-11-30)
 export const ROWS = 7;
 
 /** Is the dot at (column, row of the glyph's 7) lit? Row 0 is the top row: bit 7. */
@@ -210,13 +213,13 @@ const PITCH = 1 / 60;               // between dots along a strip (60 a metre)
 // space between the rows"), as his photos show it
 export const ROW_PITCH = 0.02;
 const RY = ROW_PITCH / PITCH;       // a row's height in dots along the strip (1.2)
-const WIN_X = 1.0;                  // the dots span x -1..1
+const WIN_X = COLS * PITCH / 2;     // the dots span x -0.5..0.5
 const WIN_Y = ROWS * ROW_PITCH / 2; // and y -0.07..0.07
-const BAR_X = 1.03;                 // the bar's body
+const BAR_X = WIN_X + 0.03;         // the bar's body
 const BAR_Y = WIN_Y + 0.02;
 const BAR_BACK = -0.05;
-const POLE_Z = -0.078;              // the pole runs down behind the bar
-const POLE_R = 0.028;
+const POLE_Z = BAR_BACK / 2;         // the pole runs into the bar between its two faces
+const POLE_R = 0.026;
 const FUR_POLE_LOW = -0.62;         // the pole's fur ends here; the bare pipe goes on down
 const POLE_TOP = 0.17;              // the pole stands a little above the bar: the tuft
 const GRIP_Y = -1.7;                // where the hand holds it: the totem swings about this point
@@ -311,8 +314,8 @@ varying vec3 vL;
 varying vec3 vN;
 ${LIGHT_GLSL}
 void main() {
-  float front = max(vN.z, 0.0);
-  vec3 spill = barLight(vL.x, 0.3) * front * 0.12 * uLedGain;
+  // the light of the face on each side (the back's columns run the other way)
+  vec3 spill = (barLight(vL.x, 0.3) * max(vN.z, 0.0) + barLight(-vL.x, 0.3) * max(-vN.z, 0.0)) * 0.12 * uLedGain;
   gl_FragColor = vec4(uAmbF * 0.3 + vec3(0.012) + spill * 2.0, 1.0);
 }
 `;
@@ -367,15 +370,20 @@ void main() {
   strand(s, P, T);
   T = T / max(length(T), 1e-4);
 
-  // ---- light (in the bar's frame) ----
+  // ---- light (in the bar's frame): the face of dots on the strand's side, the front (z 0) or the back
+  // (z ${BAR_BACK}, its columns running the other way); a strand over the bar's edge between them takes both ----
+  float wb = sdown(${(BAR_BACK / 2 - 0.012).toFixed(4)}, ${(BAR_BACK / 2 + 0.012).toFixed(4)}, P.z);
   vec2 q = vec2(clamp(P.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(P.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
-  vec3 dv = vec3(P.x - q.x, P.y - q.y, P.z);
+  float out1 = mix(P.z, ${BAR_BACK.toFixed(3)} - P.z, wb);    // out of that face
+  vec3 dv = vec3(P.x - q.x, P.y - q.y, P.z - wb * ${BAR_BACK.toFixed(3)});
   float dl = length(dv);
   vec3 ldir = -dv / max(dl, 1e-4);
   float hairL = sqrt(max(0.0, 1.0 - sq(dot(T, ldir))));
-  float behind = clamp(1.0 + P.z / 0.08, 0.1, 1.0);          // behind the face the light comes only through the fur
+  float behind = clamp(1.0 + out1 / 0.08, 0.1, 1.0);         // behind a face its light comes only through the fur
   float fall = 1.0 / (1.0 + dl * dl * 380.0);
-  vec3 led = barLight(P.x, smoothstep(0.0, 0.14, dl)) * fall * behind * (0.4 + 0.6 * hairL) * uLedGain;
+  float wide = smoothstep(0.0, 0.14, dl);
+  vec3 face = wb > 0.999 ? barLight(-P.x, wide) : wb < 0.001 ? barLight(P.x, wide) : mix(barLight(P.x, wide), barLight(-P.x, wide), wb);
+  vec3 led = face * fall * behind * (0.4 + 0.6 * hairL) * uLedGain;
 
   vec3 V = uCamL - P;
   V = V / max(length(V), 1e-4);
@@ -825,13 +833,13 @@ void main() {
     if (t <= 0.0 || t > exitT) continue;
     vec3 h = ro + rd * t;
     float fog = exp(-t * 0.012);
-    float c0 = floor(h.x + 59.5), r0 = floor(3.0 - h.y / ${RY.toFixed(4)});
+    float c0 = floor(h.x + ${((COLS - 1) / 2).toFixed(1)}), r0 = floor(3.0 - h.y / ${RY.toFixed(4)});
     for (int j = 0; j < 4; j++) {
       float c = c0 + float(j / 2), r = r0 + float(j - (j / 2) * 2);
       if (c < 0.0 || c > ${COLS - 1}.0 || r < 0.0 || r > ${ROWS - 1}.0) continue;
       vec3 lit = texelFetch(uLed, ivec2(int(c), int(r)), 0).rgb;
       lit *= min(1.0, 0.42 / max(luma(lit), 1e-3));     // a white orb no brighter than a coloured one: no wash of white
-      col += orb(ro, rd, vec3(c - 59.5, (3.0 - r) * ${RY.toFixed(4)}, gz), 0.32, lit, pxw) * fog;
+      col += orb(ro, rd, vec3(c - ${((COLS - 1) / 2).toFixed(1)}, (3.0 - r) * ${RY.toFixed(4)}, gz), 0.32, lit, pxw) * fog;
     }
   }
 
@@ -925,18 +933,21 @@ function buildFur(): THREE.InstancedBufferGeometry {
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
   const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
   const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
-  const L: [number, number] = [0.09, 0.22];
+  // the fur round the bar, as long against it as in his photos (about a tenth of a side's length)
+  const L: [number, number] = [0.055, 0.13];
+  const LF: [number, number] = [0.036, 0.09];
   // top and bottom of the bar
-  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
-  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
+  addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
+  addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
   // the front, above and below the dots: it frames them
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
-  // the back
-  addFur(fd, R, 700, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(-BAR_Y, BAR_Y), BAR_BACK); n.set(0, p.y * 6, -1).normalize(); }, none, L, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, LF, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, LF, [6, 9]);
+  // the back is a face of dots too: fur round its edges, as on the front
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), BAR_BACK - 0.002); n.set(0, 0.6, -0.8); }, none, LF, [6, 9]);
+  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), BAR_BACK - 0.002); n.set(0, -0.6, -0.8); }, none, LF, [6, 9]);
   // the ends: round tufts
   for (let e = -1; e <= 1; e += 2) {
-    addFur(fd, R, 110, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
+    addFur(fd, R, 80, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
   }
   // the pole's fur, hanging down from under the bar
   addFur(fd, R, 720, function (p, n) {
@@ -950,7 +961,7 @@ function buildFur(): THREE.InstancedBufferGeometry {
     const a = R() * Math.PI * 2;
     n.set(Math.cos(a), 0, Math.sin(a));
     p.set(n.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + n.z * POLE_R * 0.9);
-  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.14, 0.27], [8, 11]);
+  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.1, 0.2], [8, 11]);
 
   // the template ribbon: SEG segments, s 0..1 along, side -1 / +1
   const SEG = 6;
@@ -987,6 +998,7 @@ const BREAK_WAYS = [WAY.SCROLL_SLOW, WAY.BREATHE, WAY.CYCLE_SLOW, WAY.TYPE_SLOW]
 export const FIG = { NONE: 0, INVADERS: 1, CRABS: 2, COUNTDOWN: 3, STARS: 4 } as const;
 export const FIG_NAMES = ['none', 'invaders', 'invaders (crabs)', 'countdown', 'starfield'];
 const FIG_FROM = 12;   // the figure's bar: the phrase's last
+export const COUNT_X = Math.floor((COLS - 8) / 2);   // the countdown's number, between the two counters (x 1 and COLS - 24)
 
 function loopPhrase(variant: number): number { return ((Math.floor(variant) % 4) + 4) % 4; }
 
@@ -1027,11 +1039,12 @@ interface Pose { eye: [number, number, number]; look: [number, number, number]; 
 // eye and look in the bar's own frame at rest (x along the bar, y up its face, z out of the dots; metres from the
 // centre of the dots); reveal: metres the look drops while a figure plays and the word is off the bar, to bring
 // the stage's logo into the picture
+// (nearer than for a 2 m sign: a side is 1 m long, and fills as much of the picture as in his photos)
 export const POSES: Pose[] = [
-  { eye: [0.25, -0.8, 1.3], look: [0.0, -0.5, 0.0], fov: 72, roll: -8, reveal: 0.35 },   // close, from below (the photos)
-  { eye: [0.9, -0.5, 3.0], look: [0.2, -0.75, -0.3], fov: 58, roll: 3, reveal: 0.0 },    // further back (the video)
-  { eye: [-0.85, -0.55, 2.0], look: [-0.45, -0.65, -0.9], fov: 68, roll: 4, reveal: 0.3 }, // from the left
-  { eye: [0.12, -0.95, 0.95], look: [0.0, -0.45, -0.1], fov: 72, roll: -5, reveal: 0.6 }, // right under it
+  { eye: [0.18, -0.58, 0.94], look: [0.0, -0.36, 0.0], fov: 72, roll: -8, reveal: 0.25 },     // close, from below (the photos)
+  { eye: [0.65, -0.36, 2.16], look: [0.14, -0.54, -0.22], fov: 58, roll: 3, reveal: 0.0 },    // further back (the video)
+  { eye: [-0.61, -0.4, 1.44], look: [-0.32, -0.47, -0.65], fov: 68, roll: 4, reveal: 0.22 },  // from the left
+  { eye: [0.09, -0.68, 0.68], look: [0.0, -0.32, -0.07], fov: 72, roll: -5, reveal: 0.43 },   // right under it
 ];
 const PIVOT = new THREE.Vector3(0, 2.05, 0);   // the hand that holds it (world)
 const BASE_PITCH = 0.45;                       // the face is tipped down towards the crowd, as he holds it
@@ -1058,6 +1071,10 @@ const DIVE_BEATS = 16;
 export function divesOn(variant: number): boolean {
   return ((Math.floor(variant) % DIVE_EVERY) + DIVE_EVERY) % DIVE_EVERY === DIVE_EVERY - 1;
 }
+
+// the dot a dive goes into: the H's crossbar of the slammed word, in the bar's middle
+export const DOT_COL = 29;
+export const DOT_ROW = 3;
 
 // tunnel: dots a beat, where it starts, its gates and its exit orb
 const TUN_SPEED = 8;
@@ -1186,8 +1203,8 @@ export class Sign extends Base {
   private diveLat = new THREE.Vector3();
   private diveQ0 = new THREE.Quaternion();
   private diveFov0 = 60;
-  private targetCol = 59;
-  private targetRow = 3;
+  private targetCol = DOT_COL;
+  private targetRow = DOT_ROW;
   private diveHue = 0;
 
   // temporaries
@@ -1251,6 +1268,11 @@ export class Sign extends Base {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(2 * WIN_X, 2 * WIN_Y), this.faceMat);
     face.position.z = 0.0006;
     this.totem.add(face);
+    // the other side: the same panel turned round, so its text reads left to right from behind
+    const back = new THREE.Mesh(face.geometry, this.faceMat);
+    back.rotation.y = Math.PI;
+    back.position.z = BAR_BACK - 0.0006;
+    this.totem.add(back);
     this.bodyMat = mat(BODY_VS, BODY_FS);
     const body = new THREE.Mesh(new THREE.BoxGeometry(2 * BAR_X, 2 * BAR_Y, -BAR_BACK), this.bodyMat);
     body.position.z = BAR_BACK / 2;
@@ -1511,8 +1533,8 @@ export class Sign extends Base {
     this.diveB = 0;
     this.diveVariant = variant;
     // the dot it dives into: the H's crossbar of the word, nearest the bar's middle
-    this.targetCol = 59;
-    this.targetRow = 3;
+    this.targetCol = DOT_COL;
+    this.targetRow = DOT_ROW;
     // where the camera is now, in the bar's frame
     this.tm.copy(this.totem.matrixWorld).invert();
     const e = this.tv.copy(this.camera.position).applyMatrix4(this.tm);
@@ -1739,7 +1761,7 @@ export class Sign extends Base {
       this.flashW = kf * 0.5;
       this.bright = 1;
       const shot = t >= 3.5;
-      for (let i = 0; i < 7; i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
+      for (let i = 0; i < Math.ceil(COLS / 16); i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
     } else if (fig === FIG.COUNTDOWN) {
       if (t < 3.75) {
         // a number on each beat, flashing and fading (the flashy style), the beats left counting down in red each side
@@ -1747,14 +1769,14 @@ export class Sign extends Base {
         this.ledColor(this.hue, this.paintCol);
         this.flashW = Math.exp(-phase * 5);
         this.bright = 0.2 + 0.8 * Math.pow(1 - phase, 2);
-        px.char(48 + n, FONT_CHONK, 56, 0, this.paintFig);
+        px.char(48 + n, FONT_CHONK, COUNT_X, 0, this.paintFig);
         const left = Math.max(0, 16 - pb);
         const d1 = Math.floor(left), d2 = Math.floor(left * 10) % 10, d3 = Math.floor(left * 100) % 10;
         this.ledColor(this.hue + 0.66, this.paintCol);
         this.flashW = 0;
         this.bright = 0.85;
         for (let p = 0; p < 2; p++) {
-          const x = p === 0 ? 14 : 83;
+          const x = p === 0 ? 1 : COLS - 24;
           px.char(48 + d1, FONT_STD, x, 0, this.paintFig);
           px.char(46, FONT_STD, x + 6, 0, this.paintFig);
           px.char(48 + d2, FONT_STD, x + 12, 0, this.paintFig);
@@ -1821,13 +1843,13 @@ export class Sign extends Base {
         break;
       }
       case WAY.ONE_BY_ONE: {
-        // a letter lands on each beat, on both panels; blank for the last half beat of eight
+        // a letter lands on each beat (the firmware's 'both panels' are the two sides); blank for the last half beat of eight
         const cyc = ((pb % 8) + 8) % 8;
         if (cyc < 7.5) {
           const n = Math.min(word.length, Math.floor(cyc) + 1);
           for (let i = 0; i < n; i++) this.charFlash[i & 15] = Math.exp(-(cyc - i) * 5);
           this.flashW = kf * 0.3;
-          for (let p = 0; p < 2; p++) px.text(word, std, p * 60 + Math.floor((60 - wS) / 2), n, this.paintChar);
+          px.text(word, std, Math.floor((COLS - wS) / 2), n, this.paintChar);
         }
         break;
       }
@@ -1863,10 +1885,10 @@ export class Sign extends Base {
         break;
       }
       case WAY.FLASHY: {
-        // the word on both panels, flashing white on every beat and fading
+        // the word, flashing white on every beat and fading
         this.bright = 0.12 + 0.88 * Math.pow(1 - phase, 2.2);
         this.flashW = 0.55;
-        for (let p = 0; p < 2; p++) px.text(word, std, p * 60 + Math.floor((60 - wS) / 2), 99, this.paintGrad);
+        px.text(word, std, Math.floor((COLS - wS) / 2), 99, this.paintGrad);
         break;
       }
       case WAY.LOGO: {
