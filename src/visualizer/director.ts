@@ -362,7 +362,7 @@ export class Director {
           const t = turn > 0 ? this.cur : this.prev;
           c.serves = null; c.manual = true;
           t.role = role; t.cameIn = a.beatPos; t.keyedAt = a.time;
-          if (turn < 0) t.arrived = NaN; // it has come in again when the change has run back
+          t.arrived = NaN; // it comes in anew when the change ends (also a show gone back to: its 16 bars are the key's)
         }
         return;
       }
