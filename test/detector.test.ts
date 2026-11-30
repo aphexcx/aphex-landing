@@ -43,7 +43,7 @@ interface Result {
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
-  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, rest, drop, falsedrop, lone, storm, flash, kicks, heard, B, frame, return). */
+  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, rest, drop, falsedrop, lone, storm, flash, kicks, heard, B, frame, return, limit: past what a marked limit allows). */
   kinds: string[];
 }
 
@@ -104,6 +104,10 @@ function judge(row: Row, r: Run): Result {
   for (const w of e.rest || []) {
     const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
     if (!whole) fail('rest', 'no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
+  }
+  for (const w of e.limitRest || []) {
+    const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
+    if (!whole) fail('limit', 'beyond its marked limit: no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
   }
   const ds = drops(r, e.bpm || 120);
   const standing = ds.filter(function (d) { return d.off < 0; });
