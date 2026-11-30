@@ -450,6 +450,8 @@ void main() {
 
 // ---- the festival: one shader on a dome round the camera ----
 const N_BEAMS = 10;
+/** The stage's centre across the field (world x): left of the totem, so the pole never crosses its logo. */
+export const STAGE_X = -18;
 const N_LASER = 7;    // lines a laser sheet; two sheets
 const DOME_VS = /* glsl */ `
 varying vec3 vW;
@@ -518,7 +520,7 @@ void main() {
   if (rd.z < -0.05) {
     float t = (-70.0 - ro.z) / rd.z;
     vec3 h = ro + rd * t;
-    vec2 pw = vec2(h.x - 8.0, h.y - 12.0);
+    vec2 pw = vec2(h.x - (${STAGE_X.toFixed(1)}), h.y - 12.0);
     // the screen: 21 x 8 m, a fine grid of pixels, the logo in light on a slow pattern
     vec2 box = abs(pw) - vec2(10.5, 4.0);
     float inWall = sdown(-0.05, 0.25, max(box.x, box.y));
@@ -536,7 +538,7 @@ void main() {
     col = mix(col, vec3(0.002), frame * 0.8);
     // two towers of three light strips each side, chasing
     for (int s = 0; s < 6; s++) {
-      float sx = (s < 3 ? -6.5 : 22.5) + float(s - (s < 3 ? 1 : 4)) * 1.4;
+      float sx = (s < 3 ? ${(STAGE_X - 14.5).toFixed(1)} : ${(STAGE_X + 14.5).toFixed(1)}) + float(s - (s < 3 ? 1 : 4)) * 1.4;
       float dx = abs(h.x - sx);
       float on = sdown(2.0, 2.3, abs(h.y - 10.5) - 7.0);
       float dots = fract(h.y / 0.5) - 0.5;
@@ -546,12 +548,12 @@ void main() {
       col += uStripCol * d * on * lit * 1.6 * (0.12 / w);
     }
     // the deck: a band of light under the screen
-    float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - 8.0) - 22.0);
+    float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - (${STAGE_X.toFixed(1)})) - 22.0);
     col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
   }
 
   // ---- the haze over the stage, lit by its lights: a glowing cloud low behind the totem and the crowd ----
-  vec3 toStage = vec3(8.0, 9.0, -70.0) - ro;
+  vec3 toStage = vec3(${STAGE_X.toFixed(1)}, 9.0, -70.0) - ro;
   toStage = toStage / max(length(toStage), 1e-4);
   float sa = max(dot(rd, toStage), 0.0);
   float cloud = exp(-(1.0 - sa) * 9.0) * (0.35 + 0.65 * haze(rd * 90.0 + vec3(uStage.w * 0.4, 0.0, 0.0)));
@@ -1912,7 +1914,7 @@ export class Sign extends Base {
     lumCap(this.tc.copy(C.a), 0.85, u.uLogoCol.value);
     lumCap(this.tc.copy(C.b), 0.6, u.uStripCol.value);
     lumCap(this.tc.copy(C.b).lerp(C.a, 0.3), 0.7, u.uLaserCol.value);
-    u.uStageW.value.set(0.12, 0.18, -1).normalize();
+    u.uStageW.value.set(STAGE_X / 70, 0.18, -1).normalize();
     // the stage
     // while a figure plays and the word is off the bar, the stage's logo carries the name
     this.logoBoost += ((this.figureOn ? 1 : 0) - this.logoBoost) * (1 - Math.exp(-fin(f.dt) * 6));
@@ -1925,7 +1927,7 @@ export class Sign extends Base {
     for (let i = 0; i < N_BEAMS; i++) {
       const top = i < 6;
       const n = top ? i / 5 : (i - 6) / 3;
-      const o = u.uBeamO.value[i].set(top ? -14 + n * 48 : -8 + n * 36, top ? 21 : 3.2, -68);
+      const o = u.uBeamO.value[i].set(STAGE_X + (top ? -22 + n * 48 : -16 + n * 36), top ? 21 : 3.2, -68);
       let ax = 0, tilt = 0.06;
       if (calm > 0.5 || prog === 0) ax = (n - 0.5) * (0.6 + 0.9 * open * peak) + 0.15 * Math.sin(time * 0.2);
       else if (prog === 1) ax = (i % 2 ? 1 : -1) * (0.25 + 0.4 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 4)));
@@ -1941,7 +1943,7 @@ export class Sign extends Base {
     const lg = (prog === 1 || prog === 3 ? 1 : 0) * peak * peak * (0.6 + 0.4 * (Math.floor(beatPos * 2) % 2 === 0 ? 1 : 0.5)) * Math.min(1, inten + 0.2);
     u.uLaserCol.value.multiplyScalar(lg);
     for (let s = 0; s < 2; s++) {
-      const o = u.uLaserO.value[s].set(s === 0 ? -6 : 26, 19.5, -62);
+      const o = u.uLaserO.value[s].set(STAGE_X + (s === 0 ? -14 : 18), 19.5, -62);
       void o;
       const tiltL = -0.2 + 0.16 * Math.sin(Math.PI * 2 * pb / 16 + s * 1.7);
       const yawL = (s === 0 ? 0.1 : -0.25) + 0.25 * Math.sin(Math.PI * 2 * pb / 8 + s);
