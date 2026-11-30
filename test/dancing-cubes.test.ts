@@ -113,3 +113,54 @@ test('three hours at 126 BPM: finite, a unit view, no whip, the travel wrap at 4
   }
   assert.ok(worst < 0.05, 'the view never turns more than 0.05 rad in a frame: ' + worst);
 });
+
+// 4. A wrapped value never makes a jump: what a wrapping clock feeds is the same just either side of its wrap.
+/** Every term the bar's or the phrase's position feeds through (1 - x) must also fade in from x = 0. */
+const WRAPPING_CLOCKS: Array<[string, RegExp]> = [
+  ['the bar shell (uBar)', /[^\n]*\(1\.0 - uBar\)[^\n]*/g],
+  ['the phrase shell (uPhrase)', /[^\n]*\(1\.0 - uPhrase\)[^\n]*/g],
+];
+for (const [name, re] of WRAPPING_CLOCKS) {
+  test('wrap: ' + name + ' fades in from the wrap, so nothing jumps there', () => {
+    const lines = CODE.match(re) || [];
+    assert.ok(lines.length > 0, name + ': found');
+    const clock = name.includes('uBar') ? 'uBar' : 'uPhrase';
+    for (const l of lines) assert.match(l, new RegExp('smoothstep\\(0\\.0, [\\d.]+, ' + clock + '\\)'), l.trim());
+  });
+}
+
+test('wrap: the light wave through the letters is dark at both ends of the bar, so it does not jump at the wrap', () => {
+  const width = Number((FRAG.match(/exp\(-sq\(\(q\.x - uWave\) \* ([\d.]+)\)\)/) || [])[1]);
+  assert.ok(width > 0);
+  const sc = new DancingCubes();
+  sc.enter();
+  for (const bar of [0, 0.9999]) {
+    const a = { ...(quiet as object), bpm: 126, barPhase: bar, intensity: 0.65 } as unknown as Audio;
+    sc.update({ audio: a, t: 1, beats: 1, travel: 10, dt: 1 / 60, colors, variant: 0 });
+    const wave = sc.material.uniforms.uWave.value as number;
+    for (const edge of [-2.5, 2.5]) {
+      const lit = Math.exp(-Math.pow((edge - wave) * width, 2));
+      assert.ok(lit < 0.01, 'bar ' + bar + ': the wave lights the letter edge at ' + edge + ' by ' + lit.toFixed(3));
+    }
+  }
+});
+
+test('drawn: the camera never runs backwards, also when the tracker pulls the beat phase back', () => {
+  const sc = new DancingCubes();
+  sc.enter();
+  const u = sc.material.uniforms;
+  const a = { ...(quiet as object), bpm: 126, intensity: 0.65 } as Record<string, number>;
+  let travel = 0, prevZ = -1, phase = 0;
+  for (let i = 0; i < 60 * 120; i++) {
+    const dt = 1 / 60;
+    travel += dt * 2.1 * Math.min(1, 0.12 + 0.9 * a.intensity);
+    phase += dt * 2.1;
+    if (i % 600 === 300) phase -= 0.3;            // a tempo re-lock pulls the phase back
+    a.beatPhase = ((phase % 1) + 1) % 1;
+    a.intensity = [0.3, 0.65, 0.75, 0.9][Math.floor(i / 1800) % 4];
+    sc.update({ audio: a as unknown as Audio, t: i * dt, beats: phase, travel, dt, colors, variant: 0 });
+    const z = (u.uCamPos.value as THREE.Vector3).z;
+    if (prevZ >= 0 && !(prevZ - z > 900)) assert.ok(z >= prevZ - 1e-9, 'frame ' + i + ': z ' + prevZ.toFixed(4) + ' -> ' + z.toFixed(4));
+    prevZ = z;
+  }
+});

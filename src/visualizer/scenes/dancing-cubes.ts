@@ -42,9 +42,10 @@ float beatEq(vec3 fp, float n) {
   float dance = 0.3 + 0.7 * clamp(uInt, 0.0, 1.0);
   vec3 c = fp + 0.5;
   float dl = length(c - uLogoPos);
-  // a shell out of the logo on every bar, a bigger one on the phrase
-  float shell = bump((dl - uBar * 26.0) / 1.6) * (1.0 - uBar);
-  float big = bump((dl - uPhrase * 34.0) / 2.4) * (1.0 - uPhrase);
+  // a shell out of the logo on every bar, a bigger one on the phrase (each fades in from the downbeat and out
+  // by the next, so nothing jumps where the bar's and the phrase's positions wrap)
+  float shell = bump((dl - uBar * 26.0) / 1.6) * (1.0 - uBar) * smoothstep(0.0, 0.06, uBar);
+  float big = bump((dl - uPhrase * 34.0) / 2.4) * (1.0 - uPhrase) * smoothstep(0.0, 0.03, uPhrase);
   float e = 0.06 + 0.44 * lvl * bin * bin * dance
           + (fam < 0.5 ? 0.3 * uKick * (0.4 + 0.6 * bin) * dance : 0.0)
           + (0.24 * shell + 0.3 * big) * dance
@@ -222,7 +223,7 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
   float fam = mod(fp.x + fp.y + fp.z, 3.0);
   float lvl = fam < 0.5 ? uBass + uKick : (fam < 1.5 ? uMid : uHigh);
   float dl = length(fp + 0.5 - uLogoPos);
-  float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar);
+  float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar) * smoothstep(0.0, 0.06, uBar);
   return pal((fam + uRoute) / 3.0) * edge * (0.08 + 0.5 * lvl * uInt + 1.2 * shell);
 }
 
@@ -368,6 +369,7 @@ export class DancingCubes extends ShaderScene {
   private seed = 0;
   private bar = 0;
   private sPrev = 0;
+  private sDrawn = 0;
   private rollAcc = 0;
   private yawAcc = 0;
 
@@ -416,7 +418,10 @@ export class DancingCubes extends ShaderScene {
     this.beats += d;
     const inten = a ? Math.min(1, Math.max(0, a.intensity)) : 0.5;
     const fb = a ? a.beatPhase : 0;
-    const s = this.beats + (1 - Math.pow(1 - fb, 3) - fb) * inten; // a shove on every beat
+    // a shove on every beat; what is drawn never runs backwards, also when the tracker pulls the beat phase back
+    const sNow = this.beats + (1 - Math.pow(1 - fb, 3) - fb) * inten;
+    if (this.fresh || sNow > this.sDrawn) this.sDrawn = sNow;
+    const s = this.sDrawn;
 
     const variant = f.variant || 0;
     const want = LOOKS[(((variant + this.seed) % LOOKS.length) + LOOKS.length) % LOOKS.length];
@@ -436,7 +441,7 @@ export class DancingCubes extends ShaderScene {
     u.uRound.value = L.round;
     u.uRoute.value = this.route;
     u.uPhrase.value = a ? (((a.beatIndex % 16) + 16) % 16 + a.beatPhase) / 16 : 0;
-    u.uWave.value = a ? -3.2 + 6.4 * a.barPhase : 0;
+    u.uWave.value = a ? -4.5 + 9.0 * a.barPhase : 0;   // starts and ends off the letters (|x| <= 2.5): no jump at the wrap
     this.bar = a ? a.barPhase : 0;
     this.place(s, f.t || 0, a ? a.kick * inten : 0, a ? a.dropFlash : 0, k);
     this.fresh = false;
