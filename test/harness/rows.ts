@@ -690,6 +690,53 @@ function quietThumps(bpm: number): Row {
 }
 
 /**
+ * The gate's round 5 majors (red first, no fix), at 128 BPM after 16 bars of groove (kick, hats, offbeat
+ * bass, pad). M1: a breakdown with no kick and no bass but snares, on 2 and 4 with hats over a pad
+ * (12 bars), or in quarters over a pad (8 bars): the show rests in it and drops on the return. M2: a pad
+ * breakdown of 16 bars, a lone impact in it, then 2 s later a thump 12 dB under the kick, or a bar later a
+ * four-bar snare build to the return: the impact is called off, the show rests again, and the return drops.
+ */
+function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quiet thump' | 'impact, then a snare build'): Row {
+  const bpm = 128, bs = 60 / bpm, bar = 4 * bs;
+  const m1 = kind === 'snares 2 and 4' || kind === 'quarter snares';
+  const b1 = 16, bars = kind === 'snares 2 and 4' ? 12 : kind === 'quarter snares' ? 8 : 16;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 20;
+  const tr = new Track(secs, 43);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  for (let b = 0; b < bars; b++) {
+    const t = stop + b * bar;
+    if (kind === 'snares 2 and 4') { tr.snare(t + bs, 0.3); tr.snare(t + 3 * bs, 0.3); for (let h = 0; h < 8; h++) tr.hat(t + h * bs / 2, 0.05); }
+    if (kind === 'quarter snares') for (let k = 0; k < 4; k++) tr.snare(t + k * bs, 0.3);
+  }
+  let hit = 0;
+  if (!m1) {
+    hit = kind === 'impact, then a quiet thump' ? back - 6 * bar : back - 5 * bar;
+    tr.impact(hit, 0.8);
+    if (kind === 'impact, then a quiet thump') tr.kick(hit + 2, 0.6 * Math.pow(10, -12 / 20));
+    else for (let i = 0; i < 4; i++) {
+      const per = i < 2 ? 1 : i === 2 ? 2 : 4;
+      for (let s = 0; s < 4 * per; s++) tr.snare(back - (4 - i) * bar + s * bs / per, 0.2 + 0.2 * (i * 4 * per + s) / (16 * per));
+    }
+  }
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  const lastKick = stop - bs;
+  // After a called-off hit, a return within DOUBT_SEC waits for its second kick
+  const doubt = !m1 && back < hit + callOff(bpm) + DOUBT_SEC;
+  return {
+    name: 'gate r5 ' + (m1 ? 'M1' : 'M2') + ': ' + (m1 ? bars + '-bar breakdown with no kick and no bass, ' + kind + (kind === 'snares 2 and 4' ? ' and hats' : '') + ' over a pad' : '16-bar pad breakdown, a lone ' + kind) + ', then the return @' + bpm,
+    track: tr,
+    expect: {
+      bpm: bpm,
+      peak: [[6, lastKick + 1.5], [back + (doubt ? PROVED_LATE + 0.2 : 0.5), secs]],
+      rest: m1 ? [[stop + 6, back - 0.05]] : [[stop + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, back - 0.05]],
+      drops: [back], lone: m1 ? undefined : [hit], dropLate: doubt ? PROVED_LATE : undefined,
+    },
+  };
+}
+
+/**
  * Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so
  * 'kicking' drops out between kicks. Round 5: the count towards a breakdown ends at each kick (lowNext),
  * so it never reaches 3 s: steady peak scenes.
@@ -1024,5 +1071,6 @@ export function rows(): Row[] {
   for (const p of CUT_PATTERNS) for (const bass of [true, false]) for (const dB of CUT_DB) { out.push(cutGroove(dB, p, bass)); out.push(cutGrooveBreak(dB, p, bass)); out.push(cutReturn(dB, p, bass)); }
   for (const bpm of [128, 140]) for (const sub of [false, true]) out.push(snareBuild(bpm, sub));
   for (const bpm of [128, 140]) out.push(quietThumps(bpm));
+  for (const k of ['snares 2 and 4', 'quarter snares', 'impact, then a quiet thump', 'impact, then a snare build'] as const) out.push(gateR5(k));
   return out.concat(sweeps());
 }
