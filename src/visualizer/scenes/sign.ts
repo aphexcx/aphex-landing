@@ -7,7 +7,7 @@
 // of lit orbs), and comes back out to the totem with APHEX in another of its ways and another colour.
 //
 // The sign is the real one: 7 rows by 120 columns of full-colour LEDs (seven strips at 60 a metre, two panels of
-// 60 columns), and its glyphs are the firmware's own: FontStd5x7 (the thin font; after the 5x7 GLCD font of
+// 60 columns; the strips 10 mm wide with 10 mm between them, so its rows are 20 mm apart), and its glyphs are the firmware's own: FontStd5x7 (the thin font; after the 5x7 GLCD font of
 // sunge.awardspace.com/glcd-sd/node4.html) and FontChonk (the fat block letters; an arcade font from
 // jared.geek.nz/2014/jan/custom-fonts-for-microcontrollers), byte for byte from Fonts.h in
 // github.com/aphexcx/arduino-led-marquee (his own), and the invaders are ENEMY1, ENEMY2 and EXPLOSION from its
@@ -106,7 +106,8 @@ export function glyphDot(font: Font, code: number, i: number, row: number): bool
 /** The logo (logo.ts's polygons) as a dot pattern 7 rows tall: coverage 0..1 per dot, columns x rows. */
 export function logoDots(): { w: number; cov: Float32Array } {
   const rowH = 240 / ROWS;                  // the letters span y 30..270 of the 1200x300 artwork
-  const w = Math.ceil(1200 / rowH);
+  const colW = rowH * PITCH / ROW_PITCH;    // a column is narrower than a row is tall: the logo keeps its shape
+  const w = Math.ceil(1200 / colW);
   const cov = new Float32Array(w * ROWS);
   const N = 5;
   for (let c = 0; c < w; c++) {
@@ -114,7 +115,7 @@ export function logoDots(): { w: number; cov: Float32Array } {
       let hit = 0;
       for (let sy = 0; sy < N; sy++) {
         for (let sx = 0; sx < N; sx++) {
-          const x = (c + (sx + 0.5) / N) * rowH;
+          const x = (c + (sx + 0.5) / N) * colW;
           const y = 30 + (r + (sy + 0.5) / N) * rowH;
           if (inLogo(x, y)) hit++;
         }
@@ -204,11 +205,15 @@ export class SignPixels {
 // y up the bar, z out of the dots towards the viewer; the origin at the centre of the dots)
 // ---------------------------------------------------------------------------------------------------------
 
-const PITCH = 1 / 60;               // between dots (60 a metre, rows as close)
+const PITCH = 1 / 60;               // between dots along a strip (60 a metre)
+// between the rows: each strip is 10 mm wide and there are 10 mm between strips (Afik, 2026-11-29: "10mm of
+// space between the rows"), as his photos show it
+export const ROW_PITCH = 0.02;
+const RY = ROW_PITCH / PITCH;       // a row's height in dots along the strip (1.2)
 const WIN_X = 1.0;                  // the dots span x -1..1
-const WIN_Y = ROWS * PITCH / 2;     // and y -0.058..0.058
+const WIN_Y = ROWS * ROW_PITCH / 2; // and y -0.07..0.07
 const BAR_X = 1.03;                 // the bar's body
-const BAR_Y = 0.078;
+const BAR_Y = WIN_Y + 0.02;
 const BAR_BACK = -0.05;
 const POLE_Z = -0.078;              // the pole runs down behind the bar
 const POLE_R = 0.028;
@@ -219,7 +224,7 @@ const CORE_R = 0.26;                // a lit dot's lens, in dots
 
 /** The face's dot (column, row) at the bar's own coordinates (its centre). */
 export function dotPosition(col: number, row: number, out: THREE.Vector3): THREE.Vector3 {
-  return out.set(((col + 0.5) / COLS) * 2 * WIN_X - WIN_X, (ROWS / 2 - 0.5 - row) * PITCH, 0.0006);
+  return out.set(((col + 0.5) / COLS) * 2 * WIN_X - WIN_X, (ROWS / 2 - 0.5 - row) * ROW_PITCH, 0.0006);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -266,9 +271,10 @@ ${SDOWN}
 void main() {
   vec2 g = vec2(vUv.x * ${COLS}.0, (1.0 - vUv.y) * ${ROWS}.0);   // in dots: column, row (row 0 at the top)
   vec2 cell = clamp(floor(g), vec2(0.0), vec2(${COLS - 1}.0, ${ROWS - 1}.0));
-  vec2 f = g - cell - 0.5;
+  // from the dot's centre, in dots along the strip (a row is ${RY.toFixed(2)} of them tall): the dots stay round
+  vec2 f = (g - cell - 0.5) * vec2(1.0, ${RY.toFixed(4)});
   vec3 c = texelFetch(uLed, ivec2(cell), 0).rgb;
-  vec2 fw = fwidth(g);
+  vec2 fw = fwidth(g) * vec2(1.0, ${RY.toFixed(4)});
   float px = max(max(fw.x, fw.y), 1e-5);         // dots a pixel
   float r = length(f);
   float coreR = ${CORE_R.toFixed(3)};
@@ -280,13 +286,13 @@ void main() {
   float lens = sqrt(max(0.0, 1.0 - sq(r / coreR)));   // a dome: hotter in the middle
   vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.35 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))) * sdown(2.0, 14.0, corePx));
   vec3 lit = hot * gain * core * (0.3 + 0.7 * lens * lens) + c * mix(1.1, 0.35, smoothstep(2.0, 30.0, corePx)) * exp(-r * r * 12.0);
-  // unlit: the LED's small white package, the dark strip, a darker gap between strips
+  // unlit: the LED's small white package, the dark strip (10 mm wide), the darker 10 mm between strips
   float pk = sdown(0.15, 0.17 + aa, max(abs(f.x), abs(f.y)));
-  float strip = sdown(0.44, 0.47 + aa, abs(f.y));
+  float strip = sdown(0.28, 0.31 + aa, abs(f.y));
   vec3 base = uAmbF * (0.25 + 0.55 * strip) + (vec3(0.09, 0.09, 0.1) + uAmbF * 3.0) * pk * (1.0 - core) + c * 0.05 * pk;
   vec3 near = base + lit;
-  // far: what a dot averages to over its cell
-  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.65 + 1.1 * 3.14159 / 12.0) + 0.012;
+  // far: what a dot averages to over its cell (a row tall)
+  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.65 + 1.1 * 3.14159 / 12.0) / ${RY.toFixed(4)} + 0.012;
   vec3 col = mix(near, far, smoothstep(0.32, 0.75, px));
   gl_FragColor = vec4(col, 1.0);
 }
@@ -735,9 +741,9 @@ void main() {
 `;
 
 // ---- the inside of the sign (the dive), drawn over everything ----
-// Its own space: dots one unit apart, the camera flying down -z. Every bar a "gate" (the sign's whole face as
-// a wall of glass orbs, lit as the sign is lit) passes the camera, which flies through between the dots of the
-// H; rows of bulbs line the floor and the ceiling. At the end a big glowing orb: inside it, the festival again.
+// Its own space: dots one unit apart along a row, the rows RY apart (as on the sign), the camera flying down
+// -z. Every bar a "gate" (the sign's whole face as a wall of glass orbs, lit as the sign is lit) passes the
+// camera, which flies through between the dots of the H; rows of bulbs line the floor and the ceiling. At the end a big glowing orb: inside it, the festival again.
 const TUN_VS = /* glsl */ `
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
@@ -790,7 +796,7 @@ void main() {
   // ---- the exit orb ----
   float exitT = 1e9;
   if (uExit.x < 0.0) {
-    vec3 ce = vec3(0.0, -0.5, uExit.x);
+    vec3 ce = vec3(0.0, ${(-0.5 * RY).toFixed(4)}, uExit.x);
     vec3 oc = ce - ro;
     float tca = dot(oc, rd);
     float d2 = dot(oc, oc) - tca * tca;
@@ -819,18 +825,18 @@ void main() {
     if (t <= 0.0 || t > exitT) continue;
     vec3 h = ro + rd * t;
     float fog = exp(-t * 0.012);
-    float c0 = floor(h.x + 59.5), r0 = floor(3.0 - h.y);
+    float c0 = floor(h.x + 59.5), r0 = floor(3.0 - h.y / ${RY.toFixed(4)});
     for (int j = 0; j < 4; j++) {
       float c = c0 + float(j / 2), r = r0 + float(j - (j / 2) * 2);
       if (c < 0.0 || c > ${COLS - 1}.0 || r < 0.0 || r > ${ROWS - 1}.0) continue;
       vec3 lit = texelFetch(uLed, ivec2(int(c), int(r)), 0).rgb;
       lit *= min(1.0, 0.42 / max(luma(lit), 1e-3));     // a white orb no brighter than a coloured one: no wash of white
-      col += orb(ro, rd, vec3(c - 59.5, 3.0 - r, gz), 0.32, lit, pxw) * fog;
+      col += orb(ro, rd, vec3(c - 59.5, (3.0 - r) * ${RY.toFixed(4)}, gz), 0.32, lit, pxw) * fog;
     }
   }
 
   // ---- rows of bulbs on the floor and the ceiling, a chase running down them on the beat ----
-  float ys = rd.y < 0.0 ? -4.5 : 4.0;
+  float ys = rd.y < 0.0 ? ${(-3 * RY - 1.5).toFixed(3)} : ${(3 * RY + 1.0).toFixed(3)};
   float tp = (ys - ro.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
   if (tp > 0.0 && tp < exitT) {
     vec3 h = ro + rd * tp;
@@ -1658,7 +1664,7 @@ export class Sign extends Base {
     u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
     this.world.visible = !(cover && !exitOpen) || inside;
     if (inside) this.tunnelOn(false);
-    u.uTP.value.set(0.06 * Math.sin(b * 0.9), -0.5 + 0.08 * Math.sin(b * 1.3 + 1.0), tz);
+    u.uTP.value.set(0.06 * Math.sin(b * 0.9), (-0.5 + 0.08 * Math.sin(b * 1.3 + 1.0)) * RY, tz);
     // its axes: a slow roll
     const rl = 0.12 * Math.sin(b * 0.55) * smooth(3, 6, b);
     const cr = Math.cos(rl), sr = Math.sin(rl);

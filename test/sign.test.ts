@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  COLS, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, Sign, SignPixels, WAY, WORDS,
-  divesOn, figureFor, glyphColumn, poseFor, signHue, textWidth, wayFor,
+  COLS, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels, WAY, WORDS,
+  divesOn, dotPosition, figureFor, glyphColumn, logoDots, poseFor, signHue, textWidth, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { Colors, Frame, updateShared } from '../src/visualizer/scene';
 
@@ -335,4 +335,26 @@ test('Sign: coming out of a dive into the typing way, the word is typed whole (n
   });
   assert.ok(counts.length > 60, 'frames of the landing: ' + counts.length);
   assert.ok(counts.every(function (n) { return n === full; }), 'dots of the word: ' + Math.min.apply(null, counts) + '..' + Math.max.apply(null, counts) + ' of ' + full);
+});
+
+test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the rows 20 mm apart (10 mm strips, 10 mm between)', function () {
+  assert.equal(ROW_PITCH, 0.02);
+  const a = dotPosition(0, 0, new THREE.Vector3()), b = dotPosition(1, 0, new THREE.Vector3()), c = dotPosition(0, 1, new THREE.Vector3());
+  assert.ok(Math.abs(b.x - a.x - 1 / 60) < 1e-12, 'columns 1/60 m apart');
+  assert.ok(Math.abs(a.y - c.y - 0.02) < 1e-12, 'rows 20 mm apart, row 0 at the top');
+  // the seven rows centred on the bar: the middle row (the dive's dot, column 59, row 3) at its centre line
+  assert.equal(dotPosition(59, 3, new THREE.Vector3()).y, 0);
+  assert.ok(Math.abs(dotPosition(0, 0, new THREE.Vector3()).y + dotPosition(0, 6, new THREE.Vector3()).y) < 1e-12);
+  // the face of dots and the bar round it, taller than they were (0.117 m of dots, now 0.14 m)
+  const s = new Sign() as unknown as { totem: THREE.Group };
+  const box = new THREE.Box3();
+  s.totem.children.forEach(function (o) {
+    const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry;
+    if (g && g.type === 'PlaneGeometry') { g.computeBoundingBox(); box.copy(g.boundingBox!); }
+  });
+  assert.ok(Math.abs(box.max.y - box.min.y - 7 * 0.02) < 1e-9, 'the face is seven rows tall: ' + (box.max.y - box.min.y));
+  // the logo in dots keeps its shape: about 1200 / 300 * (240 / 300) wide per height of its letters, with the rows taller
+  const L = logoDots();
+  assert.equal(L.w, Math.ceil(1200 / (240 / ROWS / 1.2)));
+  assert.ok(L.w <= COLS, 'the logo fits the bar');
 });
