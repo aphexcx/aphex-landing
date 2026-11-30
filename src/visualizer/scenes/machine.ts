@@ -30,7 +30,7 @@ const PER = 16;          // modules per ring
 const Z_PER_BEAT = 2.0;  // one ring passes per beat at full speed
 const LOGO_Z = -8.5;
 const CORE_Z = -11.4;
-const RING_Z = -10.2;
+const RING_Z = -10.9;   // clear of the logo's back edge at its widest sway (round-2 gate)
 
 function clamp01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 function smooth01(x: number): number { const t = clamp01(x); return t * t * (3 - 2 * t); }
@@ -310,7 +310,7 @@ varying vec4 vH;
 varying float vPart, vRing;
 
 float aaStep(float e, float x) { float w = fwidth(x) * 0.75 + 1e-4; return smoothstep(e - w, e + w, x); }
-float panelPattern(vec2 q, vec4 h, float n, out float detail) {
+float panelPattern(vec2 q, vec4 h, float n, float up, out float detail) {
   float t = floor(h.z * 6.0);
   vec2 fw = fwidth(q);
   detail = clamp(1.6 - max(fw.x, fw.y) * 22.0, 0.0, 1.0);
@@ -339,7 +339,10 @@ float panelPattern(vec2 q, vec4 h, float n, out float detail) {
     float dash = smoothstep(0.35, 0.5, fract(q.y * 2.0 + uBeatM * 2.0)) * (1.0 - smoothstep(0.85, 1.0, fract(q.y * 2.0 + uBeatM * 2.0)));
     p = tube * (0.45 + 0.9 * dash) + 0.1 + 0.3 * frame;
   } else if (t < 5.0) {                // the logo, scrolling as an LED marquee
-    vec2 g = vec2(q.y * 34.0 + uBeatM * 3.625, q.x * 9.0);   // 58/16 columns a beat: whole laps of 58 over 1024 beats
+    // the right way round on every wall (local x runs along et), turned 180 degrees where it would
+    // otherwise stand on its head (up: this face's text-up points to the world's up)
+    vec2 qm = up > 0.5 ? vec2(1.0 - q.x, q.y) : vec2(q.x, 1.0 - q.y);
+    vec2 g = vec2(qm.y * 34.0 + uBeatM * 3.625, qm.x * 9.0);   // 58/16 columns a beat: whole laps of 58 over 1024 beats
     vec2 id = floor(g), fp = fract(g) - 0.5;
     float col = mod(id.x, 58.0);
     vec2 lp = vec2((col - 5.0) / 24.0 - 1.0, (id.y + 0.5) / 9.0 * 0.5 - 0.25);
@@ -365,7 +368,7 @@ void main() {
   vec3 col;
   if (vPart > 0.5 && vPart < 1.5) {
     float detail;
-    float p = panelPattern(vUv, vH, vRing, detail);
+    float p = panelPattern(vUv, vH, vRing, step(0.0, -N.x), detail);
     col = vEmit * p * 1.5;
     col += 0.25 * envRefl(vW, reflect(-V, N), 0.05);      // glass over the light
   } else if (vPart > 1.5) {
@@ -565,6 +568,13 @@ void main() {
 }`;
 const HAZE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec3 vDir;
+// the logo's coverage at full resolution: the shaft samples sit at jittered spots, whose screen
+// derivatives would otherwise pick a blurred mip and soften the gaps
+float logoLod(vec2 p) {
+  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  return textureLod(uLogo, uv, 0.0).r;
+}
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vDir);
@@ -616,7 +626,7 @@ void main() {
     vec2 dv = P - cp;
     // the source is the hot haze right behind the letters: as wide as the logo, peaked in the middle
     float src = (1.0 - smoothstep(4.2, 5.2, abs(dv.x))) * (1.0 - smoothstep(0.9, 1.5, abs(dv.y))) * (0.45 + 0.55 * exp(-dv.x * dv.x * 0.08));
-    float occ = logo(P / 5.0).x;
+    float occ = logoLod(P / 5.0);
     shaft += src * (1.0 - occ) * decay;
     decay *= 0.89;
   }
@@ -648,7 +658,8 @@ void main() {
     v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.2 * uDropE);
     // a horizon line from the logo's ends outwards: faint across the letters, where it would fill
     // the gaps between the stacked bars
-    v *= mix(0.25, 1.0, smoothstep(0.3, 0.45, x));
+    // a lens flare: drawn over everything, absent across the logo, full from the logo's ends outwards
+    v *= smoothstep(0.19, 0.28, x);
     c = mix(c, normCol(uEdge), 0.4);
   } else {
     float r = length(vQ);
@@ -686,7 +697,7 @@ void main() {
     float fwd = pow(max(dot(V, Ld * inversesqrt(max(d2, 1e-8))), 0.0), 6.0);
     float dzw = p.z - uWave.x;
     bright = uCoreI * (0.25 + 2.0 * fwd) * 14.0 / (6.0 + d2) + uWave.y * exp(-dzw * dzw * 0.3) * 0.6;
-    bright *= smoothstep(-32.0, -26.0, p.z) * (1.0 - smoothstep(-1.0, 0.0, p.z));
+    bright *= smoothstep(-32.0, -26.0, p.z) * (1.0 - smoothstep(-1.2, -0.2, p.z - cameraPosition.z));
     vCol = mix(normCol(uCore), vec3(1.0), 0.3) * bright * (0.4 + aRand.x);
   }
   vec4 mv = viewMatrix * vec4(p, 1.0);
@@ -777,6 +788,7 @@ export class Machine implements Scene {
       uniforms: Object.assign({}, uni, { uSize: { value: new THREE.Vector2(1.8, 1.8) }, uStreak: { value: 0 } }),
     })));
     this.streak = new THREE.Mesh(quad, mat(GLOW_VS, GLOW_FS, Object.assign({}, add, {
+      depthTest: false, // a lens flare, over everything (behind the shaft walls its wings were never drawn)
       uniforms: Object.assign({}, uni, { uSize: { value: new THREE.Vector2(34, 0.38) }, uStreak: { value: 1 } }),
     })));
     [this.coreGlow, this.streak].forEach((m) => { m.position.set(0, 0, CORE_Z + 0.5); m.frustumCulled = false; m.renderOrder = 1; this.scene.add(m); });
@@ -918,7 +930,7 @@ export class Machine implements Scene {
 
     const lz = LOGO_Z - 0.2 * pulse;
     this.logo.position.set(0, 0, lz);
-    this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.12 + ox * 0.05, -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
+    this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.09 + ox * 0.035, -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
     this.logo.scale.setScalar(1.0);
     this.logo.updateMatrixWorld();
     M.uLogoInv.value.copy(this.logo.matrixWorld).invert();
