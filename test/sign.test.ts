@@ -201,9 +201,9 @@ test('Sign: the bar\'s right, up and facing make a right-handed frame, and every
     const cam = s.camera;
     cam.updateMatrixWorld(true);
     assert.ok(z.dot(new THREE.Vector3().subVectors(cam.position, centre)) > 0, what + ': the camera faces the dots');
-    // the first column (x -1) left of the last (x +1) on screen, and the top row above the bottom row
-    const l = new THREE.Vector3(-1, 0, 0).applyMatrix4(m).project(cam);
-    const rr = new THREE.Vector3(1, 0, 0).applyMatrix4(m).project(cam);
+    // the bar's left end (x -WIN_X) left of its right end on screen, and the top row above the bottom row
+    const l = new THREE.Vector3(-GEOM.WIN_X, 0, 0).applyMatrix4(m).project(cam);
+    const rr = new THREE.Vector3(GEOM.WIN_X, 0, 0).applyMatrix4(m).project(cam);
     const top = new THREE.Vector3(0, 0.05, 0).applyMatrix4(m).project(cam);
     const bot = new THREE.Vector3(0, -0.05, 0).applyMatrix4(m).project(cam);
     const right = new THREE.Vector2(rr.x - l.x, rr.y - l.y), up = new THREE.Vector2(top.x - bot.x, top.y - bot.y);
@@ -460,10 +460,11 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
     const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
     if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
   }
-  // the invaders' rank on the panel, over every step of its bar, both ways (the leftmost and rightmost lit column)
+  // the invaders' rank on the panel, over every step of its bar in two phrases running, so marching both ways (the
+  // phrase's own count sets the way: phrase 0 marches left, phrase 1 right; the leftmost and rightmost lit column)
   let left = COLS, right = -1, frames = 0;
-  for (const v0 of [0, 1]) {
-    play(s, 7.6, {
+  for (const v0 of [0]) {
+    play(s, 15.4, {
       v0,
       each: function (sc2, beat) {
         const pb = beat % 16;
@@ -765,5 +766,111 @@ test('Sign: through its own move the dot stays on screen, the text reads the rig
     }, c.v0);
     assert.equal(worst, '', worst);
     assert.equal(inner(s).u.uField.value.w, 1, c.name + ': ends in the dot\'s light');
+  }
+});
+
+/** A frame of the music at `beat` (126 BPM, phrases every 16 beats from variant 2), with an own move's fields. */
+function frameAt(beat: number, dt: number, mv: MoveF | null): Frame {
+  const bi = Math.floor(beat), ph = beat - bi, prev = Math.floor(beat - dt * 126 / 60);
+  const onBeat = bi > prev, onPhrase = onBeat && bi % 16 === 0;
+  const a = audio({
+    time: beat * 60 / 126, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
+  });
+  const f = Object.assign({ audio: a, t: beat * 60 / 126, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16) }, AT_REST) as Frame;
+  if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'phrase', own: true, moveBeats: 3 }, mv);
+  return f;
+}
+
+test('Sign: what it believes when it is seen again comes from the frame: its own entrance is the same for a new show, one brought back with no enter(), and one whose own exit was called off or cut before it went unseen', function () {
+  const DT = 1 / 60, STEP = DT * 126 / 60, AT = 100.2;
+  type Hist = (s: Sign) => void;
+  const feed = function (s: Sign, from: number, to: number, mv: (beat: number) => MoveF | null): void {
+    for (let b = from; b < to; b += STEP) { const f = frameAt(b, DT, mv(b)); updateShared(f); s.update(f); }
+  };
+  const hists: Array<{ name: string; h: Hist }> = [
+    { name: 'a new show (enter())', h: function () { /* nothing before */ } },
+    { name: 'brought back with no enter(), after a phrase and a dive of its own', h: function (s) { feed(s, 0.2, 40, function () { return null; }); } },
+    { name: 'its own exit called off, then unseen', h: function (s) { feed(s, 0.2, 20, function (b) { return b < 10 || b > 18 ? null : { exit: b < 14 ? (b - 10) / 4 * 0.6 : (18 - b) / 4 * 0.6 }; }); } },
+    { name: 'cut in the middle of its own exit, then unseen', h: function (s) { feed(s, 0.2, 13, function (b) { return b < 10 ? null : { exit: (b - 10) / 4 }; }); } },
+    // unseen for a tenth of a second only: no gap or count can tell this entrance from the show simply going on
+    { name: 'brought back after a tenth of a second unseen', h: function (s) { feed(s, 0.2, AT - 0.21, function () { return null; }); } },
+  ];
+  const look = function (s: Sign): string {
+    const u = inner(s).u as unknown as { uField: { value: THREE.Vector4 }; uFieldHot: { value: THREE.Color } };
+    const o = (DOT_ROW * COLS + DOT_COL) * 4;
+    return [u.uField.value.toArray().join(','), u.uFieldHot.value.toArray().join(','), Array.from(s.pixels.data.slice(o, o + 3)).join(',')].join(' | ');
+  };
+  let ref: string[] | null = null;
+  for (const hh of hists) {
+    const s = new Sign();
+    s.enter();
+    hh.h(s);
+    // its entrance at a phrase, three beats, from AT (the show was not updated in between: unseen)
+    const seen: string[] = [];
+    for (let b = AT; b < AT + 3.5; b += STEP) {
+      const f = frameAt(b, DT, { exit: 0, arrive: Math.min(1, (b - AT) / 3) });
+      updateShared(f);
+      s.update(f);
+      seen.push(look(s));
+    }
+    assert.ok(seen[0].indexOf(',1 |') > 0, hh.name + ': the entrance begins in the dot\'s light: ' + seen[0]);
+    if (!ref) ref = seen;
+    else seen.forEach(function (v, i) { assert.equal(v, ref![i], hh.name + ': frame ' + i + ' of the entrance'); });
+  }
+});
+
+test('Sign: every layer it draws follows its own move: at 0 exactly the usual picture, half way the camera nearer the dot and no light yet, at 1 only the dot\'s light (in a crowd view, inside its own dive, coming out of it)', function () {
+  const DT = 1 / 60, STEP = DT * 126 / 60;
+  const states = [
+    { name: 'a crowd view', until: 10.1 },
+    { name: 'inside its own dive', until: 24.1 },      // the dive from beat 16: b 8, the world hidden by the inside
+    { name: 'coming out of its own dive', until: 30.0 }, // b 14: the flight out over the crowd
+  ];
+  const rows: string[] = [];
+  for (const st of states) {
+    const run = function (x: number | null): { s: Sign; hash: string; dist: number } {
+      const s = new Sign();
+      s.enter();
+      let last: Frame | null = null;
+      for (let b = 0.2; b < st.until; b += STEP) { last = frameAt(b, DT, null); updateShared(last); s.update(last); }
+      const f = frameAt(st.until, DT, x === null ? null : { exit: x, moment: 'break', moveBeats: 8 });
+      updateShared(f);
+      s.update(f);
+      const d = dotPosition(DOT_COL, DOT_ROW, new THREE.Vector3()).applyMatrix4(inner(s).totem.matrixWorld);
+      return { s, hash: snapHash(s), dist: d.distanceTo(s.camera.position) };
+    };
+    const plain = run(null), at0 = run(0), half = run(0.5), full = run(1);
+    const I = function (r: { s: Sign }): Inner { return inner(r.s); };
+    const check = function (what: string, ok: boolean): void { if (!ok) rows.push(st.name + ': ' + what); };
+    check('at 0 exactly the usual picture', at0.hash === plain.hash);
+    check('half way: no light of the dot yet', I(half).u.uField.value.w === 0);
+    check('half way: the camera nearer the dot (or in it already, inside the dive)', half.dist < Math.max(plain.dist * 0.5, 0.0012));
+    check('half way: the fur thinned', I(half).u.uKeep.value <= 0.3 + 1e-9);
+    check('half way: the totem drawn as the usual picture draws it', I(half).world.visible === I(plain).world.visible);
+    check('at 1: the dot\'s light over everything', I(full).u.uField.value.w === 1 && I(full).tunnelShown);
+    check('at 1: nothing under it drawn', I(full).world.visible === false);
+    check('at 1: the dot lit in its light', Math.abs(full.s.pixels.data[(DOT_ROW * COLS + DOT_COL) * 4] - (I(full).u as unknown as { uFieldHot: { value: THREE.Color } }).uFieldHot.value.r * 0.55) < 1e-6);
+  }
+  assert.deepEqual(rows, [], '3 states x 8 checks');
+});
+
+test('Sign: a move called off in the middle of the show\'s own dive (inside it, and as it comes out and lands) leaves the dive exactly where it would have been', function () {
+  // beats at 126 BPM: frame k is beat 0.37 + 0.035 k; the dive runs beats 16 to 32
+  const windows: Array<[number, number, number]> = [[560, 680, 760], [840, 900, 950]];
+  const n = 1100;
+  const A = hashes(126, n, function () { return { dt: 1 / 60, mv: null }; });
+  for (const w of windows) {
+    const xOf = function (k: number): number { return k < w[0] || k >= w[2] ? -1 : k < w[1] ? (k - w[0]) / (w[1] - w[0]) : (w[2] - k) / (w[2] - w[1]); };
+    for (const mm of [{ moment: 'break' as Moment, beats: 8 }, { moment: 'return' as Moment, beats: 3 }]) {
+      let moved = false;
+      const s = new Sign();
+      drive(s, 126, n, function (k) { const x = xOf(k); return { dt: 1 / 60, mv: x < 0 ? null : { moment: mm.moment, exit: 0.6 * x, moveBeats: mm.beats } }; }, function (k) {
+        const h = snapHash(s);
+        if (xOf(k) > 0 && h !== A[k]) moved = true;
+        if (xOf(k) < 0) assert.equal(h, A[k], 'window ' + w.join('-') + ' ' + mm.moment + ': frame ' + k);
+      });
+      assert.ok(moved, 'window ' + w.join('-') + ': the move showed');
+    }
   }
 });
