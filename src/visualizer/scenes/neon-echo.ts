@@ -94,11 +94,11 @@ const FILL_SPAN = 1.7, FILL_STAGGER = 0.6, FILL_EDGE = 40, STRIKE_W = 900;
 export function fillAt(x: number, ph: number, u: number): number {
   return c01((x * FILL_SPAN - FILL_STAGGER * ph - u) * FILL_EDGE);
 }
-/** How the dust is lit (DUST_VS: change both together): its ambient share and the sign's light near it (near: 0 far
- *  from the sign, 1 at it), with the sign's light uLight. */
+/** How the dust is lit (DUST_VS: change both together): its ambient share, which is the sky's light (uLight.w), and
+ *  the sign's light near it (uLight.z; near: 0 far from the sign, 1 at it). */
 const DUST_AMBIENT = 0.2, DUST_NEON = 2.2;
 export function dustAt(light: THREE.Vector4, near: number): number {
-  return DUST_AMBIENT + DUST_NEON * near * light.z;
+  return DUST_AMBIENT * light.w + DUST_NEON * near * light.z;
 }
 /** The white-hot point where the light has got to, at its gain g (uLight.y): 0 at rest. */
 export function strikeAt(x: number, g: number, ph: number, u: number): number {
@@ -602,7 +602,7 @@ void main() {
 const DUST_VS = /* glsl */ `
 uniform float uDustZ, uSize;
 uniform vec3 uHead;
-uniform vec4 uLight;   // z: the sign's light, which lights the dust near it
+uniform vec4 uLight;   // z: the sign's light, which lights the dust near it; w: the sky's, which lights the rest
 attribute vec4 aRand;
 varying vec3 vCol;
 varying float vSoft;
@@ -619,7 +619,7 @@ void main() {
   gl_PointSize = sz;
   vSoft = smoothstep(6.0, 24.0, sz);
   vec3 dh = p - uHead;
-  float lit = ${DUST_AMBIENT.toFixed(1)} + ${DUST_NEON.toFixed(1)} * exp(-dot(dh, dh) * 0.03) * uLight.z;   // dustAt()
+  float lit = ${DUST_AMBIENT.toFixed(1)} * uLight.w + ${DUST_NEON.toFixed(1)} * exp(-dot(dh, dh) * 0.03) * uLight.z;   // dustAt()
   float tw = 0.75 + 0.25 * sin(uTime * (0.7 + aRand.z * 2.0) + aRand.w * 30.0) + 0.5 * uHigh * aRand.z;
   float fade = (1.0 - smoothstep(${(DUST_DEPTH - 18).toFixed(1)}, ${(DUST_DEPTH - 10).toFixed(1)}, -p.z)) * (1.0 - smoothstep(6.0, 9.5, p.z)) * smoothstep(0.0, 0.6, p.y - uFloorY);
   float energy = min(1.0, (px * px) / (sz * sz) + 0.02);
@@ -895,13 +895,14 @@ export class WireEcho extends Base {
     }
     if (into > 0) {
       // Strike, as the move goes on (p 0 to 1): out of the dark night the tubes fill (every one full by p 0.27), the
-      // glass lights behind them; only then the light spills out of the sign (p 0.28 to 0.95) with a crest running
-      // with it; the sky comes up as it reaches the horizon, swelling a little as it gets there (p 0.7 to 1)
+      // glass lights behind them once every letter has a lit stroke (the X's first, the last, at p 0.047); only then
+      // the light spills out of the sign (p 0.28 to 0.95) with a crest running with it; the sky comes up as it
+      // reaches the horizon, swelling a little as it gets there (p 0.7 to 1)
       const p = 1 - into;
       const fill = c01(p / STRIKE_FILL);
       const x = c01((p - 0.7) / 0.3);
       sp.set(-w / 2 + (1 + w) * c01((p - STRIKE_FILL) / (0.95 - STRIKE_FILL)), w, 0.8 * c01((0.95 - p) / 0.15));
-      li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), ease((p - 0.04) / 0.32), 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
+      li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), ease((p - 0.05) / 0.31), 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
       return 1;
     }
     sp.set(SPILL_REST[0], SPILL_REST[1], SPILL_REST[2]);
