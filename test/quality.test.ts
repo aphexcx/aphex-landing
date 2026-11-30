@@ -237,6 +237,14 @@ test('a 60 Hz screen, one frame in ten late (two periods), the rest on time, for
   const run = play([{ sec: 60, hz: 60, cost: 10, spikes: { share: 0.1, factor: 2 } }], 0);
   assert.equal(settles(run, 1, 0, 10, 60), null);
 });
+test('a 120 Hz screen, one frame in ten slips a refresh (25 ms), the rest on time (16.7 ms), for a minute: one step down', function () {
+  // The same scene on a 120 Hz screen (a MacBook's own, a 120 Hz TV): 10 ms of work shows at the second refresh
+  // (16.7 ms, 60 a second), its heavy frames (20 ms) at the third (25 ms), later than 60 a second allows. One
+  // step down (7.2 ms, its heavy frames 14.5) shows every frame within 16.7 ms.
+  const run = play([{ sec: 60, hz: 120, cost: 10, spikes: { share: 0.1, factor: 2 } }], 0);
+  assert.equal(best(120, 10, 0, { share: 0.1, factor: 2 }), 1);
+  assert.equal(settles(run, 1, 0, 10, 60), null);
+});
 
 test('gate r2 (1): a long spell on the edge, then the window moves to a 1080p projector: full quality again without waiting out the old back-off', function () {
   // Ten minutes on the edge (full quality misses 60, one step down holds) back the step-up tries off to their
@@ -273,25 +281,31 @@ test('a hitch (a shader compiling) does not lower the quality', function () {
   }
   assert.equal(g.q, 1);
 });
-test('five late frames in a row at each new scene (its shaders warming up), wherever a second starts: the quality stays', function () {
+test('five late frames in a row at each new scene (its shaders warming up), after a hitch or not, wherever a second starts: the quality stays', function () {
   // Three late frames in one second lose it, and a step down takes two lost seconds in a row: five in a row
-  // make at most one (3 and 2), wherever the edge of a second falls. (The 1080p walk shows Galaxy's start as
-  // three late frames in a third of a second.)
+  // make at most one (3 and 2), wherever the edge of a second falls. A hitch (a shader compiling, 250 ms or
+  // more) is no pacing and leaves a second with fewer frames, but not with a larger share of late ones: one late
+  // frame beside it never loses the second. (The 1080p walk shows Galaxy's start as three late frames in a third
+  // of a second.)
   const P = 1000 / 60;
-  for (let shift = 0; shift < 60; shift++) {
-    const g = new Quality();
-    let t = 0, changes = 0;
-    for (let i = 0; i < shift; i++) { t += P / 1000; g.frame(t, P); }
-    for (let scene = 0; scene < 15; scene++) {
-      g.sceneChanged();
-      for (let i = 0; i < 240; i++) {
-        const ms = i < 5 ? 2 * P : P;
-        t += ms / 1000;
-        if (g.frame(t, ms)) changes++;
+  const fails: string[] = [];
+  for (const hitch of [0, 400, 700]) {
+    for (let shift = 0; shift < 60; shift++) {
+      const g = new Quality();
+      let t = 0, changes = 0;
+      for (let i = 0; i < shift; i++) { t += P / 1000; g.frame(t, P); }
+      for (let scene = 0; scene < 15; scene++) {
+        g.sceneChanged();
+        for (let i = 0; i < 240; i++) {
+          const ms = i === 0 && hitch ? hitch : i < (hitch ? 6 : 5) ? 2 * P : P;
+          t += ms / 1000;
+          if (g.frame(t, ms)) changes++;
+        }
       }
+      if (changes) fails.push((hitch ? 'a ' + hitch + ' ms hitch, ' : 'no hitch, ') + 'shifted by ' + shift + ' frames: ' + changes + ' changes');
     }
-    assert.equal(changes, 0, 'shifted by ' + shift + ' frames');
   }
+  assert.deepEqual(fails, []);
 });
 test('sustained 4 frames a second: it steps down as far as it can', function () {
   const run = play([{ sec: 90, hz: 60, cost: 250 }], 0);
