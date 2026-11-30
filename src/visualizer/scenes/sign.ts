@@ -245,6 +245,9 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 const LIGHT_PAD = 14;
 const LIGHT_W = COLS + 2 * LIGHT_PAD;
 
+/** The bar's measures, every one from the grid (a side's columns and rows and their pitches). */
+export const GEOM = { PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, LIGHT_PAD, LIGHT_W } as const;
+
 const LIGHT_GLSL = /* glsl */ `
 uniform sampler2D uLight;
 // the sign's light at bar x (metres), wide 0 = the light of the nearest few dots, 1 = of a long stretch

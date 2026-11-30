@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels,
+  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, GEOM, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels,
   WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, logoDots, poseFor, signHue, textWidth, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { Colors, Frame, updateShared } from '../src/visualizer/scene';
@@ -351,8 +351,8 @@ test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the ro
   const a = dotPosition(0, 0, new THREE.Vector3()), b = dotPosition(1, 0, new THREE.Vector3()), c = dotPosition(0, 1, new THREE.Vector3());
   assert.ok(Math.abs(b.x - a.x - 1 / 60) < 1e-12, 'columns 1/60 m apart');
   assert.ok(Math.abs(a.y - c.y - 0.02) < 1e-12, 'rows 20 mm apart, row 0 at the top');
-  // the seven rows centred on the bar: the middle row (the dive's dot, column 59, row 3) at its centre line
-  assert.equal(dotPosition(59, 3, new THREE.Vector3()).y, 0);
+  // the seven rows centred on the bar: the middle row (the dive's dot's row) at its centre line
+  assert.equal(dotPosition(DOT_COL, DOT_ROW, new THREE.Vector3()).y, 0);
   assert.ok(Math.abs(dotPosition(0, 0, new THREE.Vector3()).y + dotPosition(0, 6, new THREE.Vector3()).y) < 1e-12);
   // the face of dots and the bar round it, taller than they were (0.117 m of dots, now 0.14 m)
   const s = new Sign() as unknown as { totem: THREE.Group };
@@ -428,4 +428,72 @@ test('Sign: double sided: the back face shows the same text, reading left to rig
     assert.ok(c0.y > r6.y, v.name + ': row 0 on top');
     assert.ok((c1.x - c0.x) * (c0.y - r6.y) - (c1.y - c0.y) * (c0.x - r6.x) > 0, v.name + ': not mirrored');
   }
+});
+
+test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7): the light, the haze, the dust, the fur, the tunnel, the invaders', function () {
+  const G = GEOM;
+  const s = new Sign();
+  const sc = s as unknown as { furMat: THREE.ShaderMaterial; domeMat: THREE.ShaderMaterial; dustMat: THREE.ShaderMaterial; tunMat: THREE.ShaderMaterial; totem: THREE.Group };
+  const num = function (src: string, re: RegExp, what: string): number[] {
+    const m = re.exec(src);
+    assert.ok(m, what + ': not found in the shader');
+    return m!.slice(1).map(Number);
+  };
+  // the light along the bar: the texel barLight() reads for bar x (its formula as the shader has it)
+  const lu = /float u = clamp\(\(x \+ ([-\d.]+)\) \* ([\d.]+) \+ ([\d.]+) - ([\d.]+), 0\.0, ([\d.]+)\)/.exec(sc.furMat.vertexShader);
+  assert.ok(lu, 'barLight: not found in the shader');
+  const [ax, bx, cx, dx, umax] = lu!.slice(1).map(Number);
+  const texel = function (x: number): number { return (x + ax) * bx + cx - dx; };
+  // the haze round the sign: bar x at the two ends of the bar (sx 0 and 1)
+  const hm = /barLight\(\(?sx \* 2\.0 - 1\.0\)?(?: \* ([\d.]+))?, 1\.0\)/.exec(sc.domeMat.fragmentShader);
+  assert.ok(hm, 'the haze: not found in the shader');
+  const hk = hm![1] === undefined ? 1 : Number(hm![1]);
+  // the windows the dust and the fur measure the dots' distance from
+  const dust = num(sc.dustMat.vertexShader, /vec2 q = vec2\(clamp\(lp\.x, (-[\d.]+), ([\d.]+)\), clamp\(lp\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the dust');
+  const fur = num(sc.furMat.vertexShader, /vec2 q = vec2\(clamp\(P\.x, (-[\d.]+), ([\d.]+)\), clamp\(P\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the fur');
+  const [gate] = num(sc.tunMat.fragmentShader, /float c0 = floor\(h\.x \+ ([\d.]+)\)/, 'the tunnel');
+  // fur: no strand grows out of a face of dots (a root inside a window, in front of the front face or behind the back)
+  const g = (s.scene.getObjectByProperty('material', sc.furMat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+  const root = g.getAttribute('aRoot');
+  let through = 0;
+  for (let i = 0; i < root.count; i++) {
+    const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
+    if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
+  }
+  // the invaders' rank on the panel, over every step of its bar, both ways (the leftmost and rightmost lit column)
+  let left = COLS, right = -1, frames = 0;
+  for (const v0 of [0, 1]) {
+    play(s, 7.6, {
+      v0,
+      each: function (sc2, beat) {
+        const pb = beat % 16;
+        if (!(sc2 as unknown as { figureOn: boolean }).figureOn || pb < 12.3 || pb % 1 < 0.3 || pb % 1 > 0.45) return;
+        frames++;
+        for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
+          const o = (r * COLS + c) * 4;
+          if (sc2.pixels.data[o] + sc2.pixels.data[o + 1] + sc2.pixels.data[o + 2] > 0.01) { left = Math.min(left, c); right = Math.max(right, c); }
+        }
+      },
+    });
+  }
+  const close = function (a: number, b: number): boolean { return Math.abs(a - b) < 1e-3; };
+  const rows: Array<[string, boolean, string]> = [
+    ['the dots span the window, x', close(dotPosition(0, 0, new THREE.Vector3()).x - G.PITCH / 2, -G.WIN_X) && close(dotPosition(COLS - 1, 0, new THREE.Vector3()).x + G.PITCH / 2, G.WIN_X), String(G.WIN_X)],
+    ['the dots span the window, y', close(dotPosition(0, 0, new THREE.Vector3()).y + G.ROW_PITCH / 2, G.WIN_Y) && close(dotPosition(0, ROWS - 1, new THREE.Vector3()).y - G.ROW_PITCH / 2, -G.WIN_Y), String(G.WIN_Y)],
+    ['the light texture holds a side', G.LIGHT_W === COLS + 2 * G.LIGHT_PAD, String(G.LIGHT_W)],
+    ['barLight: column 0\'s own light', close(texel(dotPosition(0, 0, new THREE.Vector3()).x), G.LIGHT_PAD), String(texel(dotPosition(0, 0, new THREE.Vector3()).x))],
+    ['barLight: the middle column\'s own light', close(texel(dotPosition(DOT_COL, 0, new THREE.Vector3()).x), G.LIGHT_PAD + DOT_COL), String(texel(dotPosition(DOT_COL, 0, new THREE.Vector3()).x))],
+    ['barLight: the last column\'s own light', close(texel(dotPosition(COLS - 1, 0, new THREE.Vector3()).x), G.LIGHT_PAD + COLS - 1), String(texel(dotPosition(COLS - 1, 0, new THREE.Vector3()).x))],
+    ['barLight: the bar\'s ends inside the texture', texel(-G.BAR_X) >= 0 && texel(G.BAR_X) <= umax, texel(-G.BAR_X) + '..' + texel(G.BAR_X) + ' of ' + umax],
+    ['the haze: the bar\'s ends at the window\'s', close(hk, G.WIN_X), String(hk)],
+    ['the dust\'s window', close(dust[0], -G.WIN_X) && close(dust[1], G.WIN_X) && close(dust[2], -G.WIN_Y) && close(dust[3], G.WIN_Y), dust.join(',')],
+    ['the fur\'s window', close(fur[0], -G.WIN_X) && close(fur[1], G.WIN_X) && close(fur[2], -G.WIN_Y) && close(fur[3], G.WIN_Y), fur.join(',')],
+    ['the tunnel\'s gates centred on the columns', close(gate, (COLS - 1) / 2), String(gate)],
+    ['no fur grows out of a face', through === 0, through + ' roots'],
+    ['the invaders seen', frames > 20, frames + ' frames'],
+    ['the invaders\' rank clear of the panel\'s left edge', left >= 1, String(left)],
+    ['the invaders\' rank clear of the panel\'s right edge', right <= COLS - 2, String(right)],
+  ];
+  const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
+  assert.deepEqual(bad, [], rows.length + ' measures');
 });
