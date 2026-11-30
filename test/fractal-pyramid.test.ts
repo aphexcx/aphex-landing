@@ -302,3 +302,24 @@ test('Fractal Pyramid: a reader of the map that starts inside the crystal reads 
   const full = bodyOf('mapF');
   assert.ok(full.indexOf('mapFold(p)') >= 0 && full.indexOf('uGem') >= 0, 'mapF is the fold with the crystal');
 });
+
+// ---- The folds come undone from the move's first frame (gate r2 minor 2, follow-up) ----
+// Fold 7 (the first to come undone) begins to move on the first frame of an own exit, so no beat of the move passes
+// with nothing drawn moving; and fold 0 (the last) still ends exactly where the folds' share of the move ends.
+const FIRST: Array<[string, Moment, number]> = [['a breakdown', 'break', 8], ['a return', 'return', 3]];
+for (const [name, moment, beats] of FIRST) {
+  for (const bpm of [120, 174]) {
+    test('Fractal Pyramid, its exit at ' + name + ' at ' + bpm + ' BPM: the first fold moves on the move\'s first frame, the last ends at the span\'s end', function () {
+      const s = pinned();
+      const frame = 1 / (beats * 60 / bpm * 60);   // one frame of the move, as a share of it
+      s.update(at(bpm, 30, 1 / 60, { exit: frame, moment: moment, own: true, moveBeats: beats }));
+      const w1 = own(s).uFoldW;
+      assert.ok(w1[7] < 1, 'fold 7 after one frame: ' + w1[7]);
+      assert.deepEqual(w1.slice(0, 7), [1, 1, 1, 1, 1, 1, 1], 'the other folds wait their turn');
+      s.update(at(bpm, 30, 1 / 60, { exit: 0.7, moment: moment, own: true, moveBeats: beats }));
+      assert.deepEqual(own(s).uFoldW, [0, 0, 0, 0, 0, 0, 0, 0], 'every fold undone at the span\'s end');
+      s.update(at(bpm, 30, 1 / 60, { exit: 0.69, moment: moment, own: true, moveBeats: beats }));
+      assert.ok(own(s).uFoldW[0] > 0, 'fold 0 still moving just before it: ' + own(s).uFoldW[0]);
+    });
+  }
+}
