@@ -325,6 +325,7 @@ uniform vec3 uFillL;      // towards the fill light from below, in the bar's fra
 uniform vec3 uStageCol, uFillCol, uAmbF, uTint;
 uniform float uLedGain;   // the dots' light on the fur: flares with the kick, breathes with the bass
 uniform float uPx;        // pixels a metre at a metre's distance
+uniform float uKeep;      // the share of strands drawn: fewer as the camera comes close (each one is then huge)
 // centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
 // runs far past its range (one such strand bloomed into a white disc)
 centroid varying vec3 vCol;
@@ -387,11 +388,13 @@ void main() {
   vec3 Tv = mat3(modelViewMatrix) * T;
   vec3 sd = cross(Tv, mv.xyz);
   sd = sd / max(length(sd), 1e-6);
-  float wid = aP.w * (1.0 - 0.86 * s);
+  // a strand left out (close up), or one right at the lens, has no width and so draws nothing
+  float keep = step(fract(aP.y * 13.71 + 0.37), uKeep) * smoothstep(0.03, 0.09, length(mv.xyz));
+  float wid = aP.w * (1.0 - 0.86 * s) * keep;
   float ppm = uPx / max(-mv.z, 1e-3);                         // pixels a metre at this depth
   float wpx = wid * ppm;
-  float wpxC = max(wpx, 1.1);
-  vA = wpx / wpxC;
+  float wpxC = keep > 0.0 ? max(wpx, 1.1) : 0.0;
+  vA = keep > 0.0 ? wpx / wpxC : 0.0;
   mv.xyz += sd * (side * 0.5 * wpxC / ppm);
   vSide = side;
   vS = s;
@@ -592,16 +595,18 @@ void main() {
     vec3 c = closest(ro, rd, uBeamO[i], uBeamD[i]);
     float r = 0.09 + c.y * 0.02;
     float I = (exp(-sq(c.z / r)) + 0.1 * exp(-sq(c.z / (r * 6.0)))) * (0.16 / max(r, 0.09)) * exp(-c.y * 0.014);
-    float occl = c.x < crowdT ? 1.0 : 0.0;
-    col += uBeamC[i] * I * haze(uBeamO[i] + uBeamD[i] * c.y) * occl;
+    if (I < 0.0015 || c.x > crowdT) continue;           // the haze's noise only where the beam shows
+    col += uBeamC[i] * I * haze(uBeamO[i] + uBeamD[i] * c.y);
   }
   // ---- two laser sheets over the crowd ----
   float pa = uMisc.x;
   for (int i = 0; i < ${2 * N_LASER}; i++) {
+    if (dot(uLaserCol, uLaserCol) < 1e-8) break;        // the lasers are off in this phrase
     vec3 o = uLaserO[i < ${N_LASER} ? 0 : 1];
     vec3 c = closest(ro, rd, o, uLaserD[i]);
     float w = max(0.02, c.x * pa * 0.9);
     float I = (0.006 / w) * exp(-sq(c.z / w)) * exp(-c.y * 0.012);
+    if (I < 0.001) continue;
     col += uLaserCol * I * (0.55 + 0.45 * haze(o + uLaserD[i] * c.y));
   }
 
@@ -1102,6 +1107,7 @@ export class Sign extends Base {
     uFillCol: { value: new THREE.Color() },
     uTint: { value: new THREE.Color(0.93, 0.9, 1.0) },
     uPx: { value: 1000 },
+    uKeep: { value: 1 },
     uStageW: { value: new THREE.Vector3() },
     uSignAvg: { value: new THREE.Color() },
     uBarW: { value: new THREE.Vector3() },
@@ -1351,7 +1357,7 @@ export class Sign extends Base {
     const inten = clamp(fin(a.intensity, 0.6), 0, 1.2);
     const kick = clamp(fin(a.kick), 0, 1.5);
     const bass = clamp(fin(a.bass), 0, 2);
-    const time = fin(f.t);
+    const time = fin(a.time, fin(f.t));   // the page's clock: slow sways look the same whenever the scene began
     this.colors = f.colors;
     const variant = Math.floor(fin(f.variant));
     const relInt = Math.floor(fin(a.beatIndex));
@@ -1442,7 +1448,7 @@ export class Sign extends Base {
     this.placeCamera(f, b, beatPos, phase, inten, calm, time);
 
     // ---- light and colour ----
-    this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten);
+    this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, clamp(fin(a.dropFlash), 0, 1));
     this.u.uLedGain.value = (4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * (0.75 + 0.25 * peak) + 0.6 * calm * (0.5 + 0.5 * Math.sin(time * 0.9));
     this.u.uDotGain.value = 1.0 + 0.25 * this.flare * peak;
     this.festival(a, beatPos, pb, phase, inten, kick, calm, time, f);
@@ -1460,6 +1466,9 @@ export class Sign extends Base {
     this.tv.set(WIN_X, 0, 0).applyMatrix4(this.totem.matrixWorld);
     this.u.uBarB.value.copy(this.tv);
     this.dome.position.copy(this.camera.position);
+    // close to the bar (the dive) a strand covers hundreds of pixels: draw fewer of them
+    this.tv.setFromMatrixPosition(this.totem.matrixWorld);
+    this.u.uKeep.value = clamp((this.camera.position.distanceTo(this.tv) - 0.15) / 0.9, 0.3, 1);
     this.dome.updateMatrixWorld(true);
 
     // ---- the inside of the sign ----
@@ -1936,8 +1945,9 @@ export class Sign extends Base {
     }
     // bubbles and dust drift slowly on the journey
     const tr = fin(f.travel);
-    u.uDrift.value.set(tr * 0.004 + time * 0.003, tr * 0.006 + time * 0.004, -tr * 0.003);
-    this.dustU.uDrift.value.set(time * 0.006, time * 0.01, time * 0.004);
+    const st = fin(f.t);   // the scene's own time (it stays small) for what goes to the shaders
+    u.uDrift.value.set(tr * 0.004 + st * 0.003, tr * 0.006 + st * 0.004, -tr * 0.003);
+    this.dustU.uDrift.value.set(st * 0.006, st * 0.01, st * 0.004);
     u.uGain.value = 0.55 + 0.4 * calm;
     void a;
   }
