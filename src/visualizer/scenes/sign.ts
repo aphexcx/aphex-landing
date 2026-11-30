@@ -20,7 +20,7 @@
 // How it is drawn. The sign's 840 dots are computed on the CPU each frame into a 120x7 float texture; a
 // second small texture holds each column's light, blurred along the bar (tight and wide), which is what the
 // fur, the frame, the pole and the haze round the sign are lit by: so each stretch of fur takes the colour of
-// the dots next to it. The fur is about 21,000 strands (camera-facing ribbons of six segments, in clumps,
+// the dots next to it. The fur is about 37,000 strands (camera-facing ribbons of six segments, in clumps,
 // drooping, curling and swinging with the totem), alpha-to-coverage on the page's multisampled target. The
 // festival (a stage with the logo on its screen, beams, laser sheets, haze, a crowd's edge) is one shader on a
 // dome round the camera, raycast against the real camera position. The inside of the sign is one more
@@ -1150,7 +1150,6 @@ export class Sign extends Base {
   // state
   private calm = 0;
   private flare = 0;
-  private wayV = 0;
   private hue = 0;
   private diving = false;
   private diveStart = 0;      // the music's beat the dive began on
@@ -1181,7 +1180,6 @@ export class Sign extends Base {
 
   // temporaries
   private tq = new THREE.Quaternion();
-  private tq2 = new THREE.Quaternion();
   private te = new THREE.Euler();
   private tv = new THREE.Vector3();
   private tv2 = new THREE.Vector3();
@@ -1384,7 +1382,6 @@ export class Sign extends Base {
       this.copyPose(this.cur, this.to);
       this.transStart = -1e9;
       this.lastPhraseVar = variant;
-      this.wayV = variant;
     }
     this.calm += ((a.breakdown ? 1 : 0) - this.calm) * (1 - Math.exp(-dt * 1.1));
     const calm = this.calm;
