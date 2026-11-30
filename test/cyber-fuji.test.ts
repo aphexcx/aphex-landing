@@ -65,9 +65,10 @@ function settle(s: CyberFuji, over: Record<string, unknown>, seconds: number, en
   const steps = Math.round(seconds * 60);
   for (let i = 0; i <= steps; i++) {
     const t = 10 + i / 60;
-    const beatPos = (t - seconds) * 2.1 + end;
+    const beatPos = end + i / 60 * 2.1; // 126 BPM from the beat given, never negative
     const ph = beatPos - Math.floor(beatPos);
-    s.update(frame({ t, audio: audio(Object.assign({ beatPos, beatPhase: ph, barPhase: ((Math.floor(beatPos) % 4) + ph) / 4, kick: Math.exp(-ph * 4.3), beat: Math.exp(-ph * 5), onPhrase: false }, over)) }));
+    const bar = ((Math.floor(beatPos) % 4) + 4) % 4;
+    s.update(frame({ t, audio: audio(Object.assign({ beatPos, beatPhase: ph, barPhase: (bar + ph) / 4, kick: Math.exp(-ph * 4.3), beat: Math.exp(-ph * 5), onPhrase: false }, over)) }));
   }
 }
 
