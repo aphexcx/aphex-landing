@@ -181,25 +181,16 @@ float logoDist(vec2 p) {
   vec2 q = clamp(uv, 0.0, 1.0);
   return (texture2D(uSdf, q).r - 0.5) * 0.25 + length((uv - q) * vec2(2.0, 0.5));
 }
-// A soft disc blur of radius r (height units), 8 taps on a golden-angle spiral (the targets' linear filtering
+// A soft disc blur of radius r (height units), 6 taps on a golden-angle spiral (the targets' linear filtering
 // smooths between them)
 vec3 blurA(vec2 uv, float r) {
   vec3 s = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 6; i++) {
     float fi = float(i) + 0.5;
-    float a = fi * 2.39996323, rr = r * sqrt(fi / 8.0);
+    float a = fi * 2.39996323, rr = r * sqrt(fi / 6.0);
     s += A(uv + vec2(cos(a), sin(a)) * rr / vec2(uAspect, 1.0));
   }
-  return s / 8.0;
-}
-vec3 blurB(vec2 uv, float r) {
-  vec3 s = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    float fi = float(i) + 0.5;
-    float a = fi * 2.39996323, rr = r * sqrt(fi / 8.0);
-    s += B(uv + vec2(cos(a), sin(a)) * rr / vec2(uAspect, 1.0));
-  }
-  return s / 8.0;
+  return s / 6.0;
 }
 
 // ---- plain: what goes under an own exit or entrance ----
@@ -273,13 +264,11 @@ vec3 lumaMelt(vec2 uv, float p) {       // the last picture's bright parts linge
   float keep = 1.0 - smoothstep(tf - 0.15, tf + 0.15, p);
   return mix(b * ease(p / 0.85), a, keep);
 }
-vec3 defocus(vec2 uv, float p) {        // the last picture blurs and blooms away as the next one sharpens
+vec3 defocus(vec2 uv, float p) {        // the last picture blurs and blooms away as the next one comes up, sharp, under it
   float e = ease(p);
-  float w = ease((p - 0.15) / 0.7);
-  // each blur only while its picture still counts (p is the same for every pixel: no divergence)
-  vec3 a = w < 1.0 ? blurA(uv, 0.04 * e) * (1.0 + 0.25 * sin(PI * p)) : vec3(0.0);
-  vec3 b = w > 0.0 ? blurB(uv, 0.04 * (1.0 - e)) : vec3(0.0);
-  return pos3(mix(a, b, w));
+  float w = ease((p - 0.1) / 0.75);
+  vec3 a = w < 1.0 ? blurA(uv, 0.03 * e) * (1.0 + 0.25 * sin(PI * p)) : vec3(0.0); // only while it still counts
+  return pos3(mix(a, B(uv), w));
 }
 vec3 sink(vec2 uv, float p) {           // the last picture closes to black from the edges; the next rises in the middle
   float d = length(cen(uv));
