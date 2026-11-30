@@ -31,20 +31,31 @@ export interface AudioFrame {
   breakdown: boolean;
   // Events, true for exactly one frame
   onBeat: boolean;
-  onKick: boolean;     // a kick/onset was heard this frame
+  onKick: boolean;     // a kick was heard this frame
   onBar: boolean;
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
   onBreakdown: boolean;
+  // The kick that ended a breakdown was a lone hit: back in the breakdown. The engine always sets it;
+  // a frame built elsewhere (a scene's or a test's) may leave it out: absent means no call-off
+  onFalseReturn?: boolean;
 }
 
 const MIN_BPM = 85;
 const MAX_BPM = 170;
 const DEFAULT_BPM = 124;
-const HOP = 512;            // samples per analysis hop (~10.7ms at 48kHz)
+const HOP = 512;            // samples per analysis hop at 44.1 and 48 kHz (11.6 and 10.7 ms)
 const QUEUE_BLOCKS = 512;   // ~5s of hops
 const SPANS = [1, 2, 0.5, 4, 3];
 const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
+// A return from a breakdown stands when another kick follows its first within
+// this many beats (two bars: four on the floor, half time and broken beats
+// alike); a first kick with none after it was a lone hit and is called off.
+const PROOF_BEATS = 8;
+// After a return that was called off, every return for this long waits for
+// its proof inside the breakdown (no flash, no cut until a second kick): a
+// wrong return costs the audience one flash, never a storm.
+const DOUBT_SEC = 20;
 const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -65,8 +76,34 @@ function newContext(): AudioContext | null {
   try { return Ctx ? new Ctx() : null; } catch (e) { return null; }
 }
 
+/**
+ * Samples per analysis hop at a sample rate: 512, doubled at 88.2 and 96 kHz
+ * and again at 176.4 and 192 kHz, so a hop is 10.7 to 11.6 ms at every rate
+ * and every count of hops in the rules below means the same time.
+ */
+function hopSamples(rate: number): number {
+  return HOP * Math.pow(2, Math.round(Math.log(Math.max(1, rate / 48000)) / Math.LN2));
+}
+
 function ema(dt: number, tau: number): number {
   return 1 - Math.exp(-dt / tau);
+}
+
+/**
+ * The count towards a breakdown, from this frame's facts: when the kick fell away (kept from `prev`,
+ * or now), or -1 for none. The one place lowSince is decided, once a frame, after the return's
+ * verdict; its truth table is test/low-since.test.ts. It counts only while something is heard, no
+ * return waits for its proof, the show is not in a breakdown already, and the kick is gone: silence,
+ * no kick for 3.5 beats (kickless), or the sustained bass fallen away (quiet: under 0.22 of the
+ * room's loud level) with no kicks going on (three in 2.5 s: kicking), so a turn of the master or
+ * the room during steady kicks is not a breakdown. Anything else ends the count, whatever the level:
+ * steady kicks at any level are the drums. A breakdown keeps its own start (breakSince).
+ */
+export function lowNext(prev: number, time: number, hearing: boolean, waiting: boolean, inBreakdown: boolean,
+  signal: boolean, kickless: boolean, quiet: boolean, kicking: boolean): number {
+  if (!hearing || waiting || inBreakdown) return -1;
+  if (signal && !kickless && (!quiet || kicking)) return -1;
+  return prev >= 0 ? prev : time;
 }
 
 export class AudioEngine {
@@ -141,9 +178,15 @@ export class AudioEngine {
   private intensity = 0.6;
 
   // Drop detection
-  private lowSince = 0;      // when the kick first fell away
+  private lowSince = -1;     // when the kick fell away: the count towards a breakdown, decided by lowNext alone (-1: none)
   private inBreakdown = true; // until the first kicks arrive
+  private breakSince = 0;    // when the low the breakdown came from began (0: the opening's, which never flashes)
   private lastDrop = -1e9;
+  private backKick = -1;     // the kick that opened a return, until another kick proves it (-1: none pending)
+  private backBreakSince = -1; // the breakdown's breakSince, put back if that return is called off
+  private backLastDrop = -1e9; // lastDrop before that return's flash, put back if it is called off
+  private waitKick = -1;     // in doubt: the first kick of a return that waits for its proof (-1: none)
+  private lastWrong = -1e9;  // when a return was last called off
   private dropEnv = 0;
   private startTime = -1;
 
@@ -154,7 +197,7 @@ export class AudioEngine {
     beatInBar: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0,
     level: 0, intensity: 0.6, dropFlash: 0, micState: 'off', hasSignal: false,
     locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false,
+    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
   };
 
   /**
@@ -264,7 +307,8 @@ export class AudioEngine {
     src.connect(lo); lo.connect(lo2); lo2.connect(merger, 0, 0);
     src.connect(midA); midA.connect(midB); midB.connect(merger, 0, 1);
     src.connect(hi); hi.connect(merger, 0, 2);
-    const proc = ctx.createScriptProcessor(HOP * 2, 3, 1);
+    const hopN = hopSamples(ctx.sampleRate);
+    const proc = ctx.createScriptProcessor(hopN * 2, 3, 1);
     const mute = ctx.createGain();
     mute.gain.value = 0; // the processor must reach the destination to run; it stays silent
     merger.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
@@ -278,12 +322,12 @@ export class AudioEngine {
       const c0 = ib.getChannelData(0);
       const c1 = ib.numberOfChannels > 1 ? ib.getChannelData(1) : c0;
       const c2 = ib.numberOfChannels > 2 ? ib.getChannelData(2) : c0;
-      for (let o = 0; o + HOP <= n; o += HOP) {
+      for (let o = 0; o + hopN <= n; o += hopN) {
         let a = 0, b = 0, c = 0;
-        for (let i = o; i < o + HOP; i++) { a += c0[i] * c0[i]; b += c1[i] * c1[i]; c += c2[i] * c2[i]; }
+        for (let i = o; i < o + hopN; i++) { a += c0[i] * c0[i]; b += c1[i] * c1[i]; c += c2[i] * c2[i]; }
         if (self.qLen === QUEUE_BLOCKS) { self.qHead = (self.qHead + 1) % QUEUE_BLOCKS; self.qLen--; }
         const w = ((self.qHead + self.qLen) % QUEUE_BLOCKS) * 3;
-        self.queue[w] = a / HOP; self.queue[w + 1] = b / HOP; self.queue[w + 2] = c / HOP;
+        self.queue[w] = a / hopN; self.queue[w + 1] = b / hopN; self.queue[w + 2] = c / hopN;
         self.qLen++;
         self.produced++;
       }
@@ -298,7 +342,7 @@ export class AudioEngine {
     this.input = inp;
     if (this.spare === inp) this.spare = null;
     if (old) this.release(old);
-    this.hop = HOP / inp.ctx.sampleRate;
+    this.hop = hopSamples(inp.ctx.sampleRate) / inp.ctx.sampleRate;
     this.qLen = 0;
     this.produced = 0;
     this.clockOffset = NaN;
@@ -387,7 +431,7 @@ export class AudioEngine {
     if (this.startTime < 0) this.startTime = time;
     f.time = time;
     f.dt = dt;
-    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = false;
+    f.onBeat = f.onKick = f.onBar = f.onPhrase = f.onDrop = f.onBreakdown = f.onFalseReturn = false;
     this.frameDt = dt;
 
     // ---- Drain the audio callback's queue: onsets, kicks, levels ----
@@ -477,35 +521,62 @@ export class AudioEngine {
     const ratio = this.bassMid / this.bassRef;      // sustained bass vs the room's loud level
     const fastRatio = this.bassFast / this.bassRef;
     const warm = time - this.startTime > 10;
-    // "Low" = the kick drum is gone: either the bass fell away, or there is
-    // still sub-bass but nothing is hitting in it (pads, sustained notes).
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
-    // Nothing arrives: no breakdown, and time without input never counts towards one
-    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; }
-    if (!signal || ratio < 0.22 || kickless) {
-      if (this.lowSince < 0) this.lowSince = time;
-      if (!this.inBreakdown && time - this.lowSince > 3 && warm) {
-        this.inBreakdown = true;
-        f.onBreakdown = true;
-      }
-    } else if (!this.inBreakdown && ratio > 0.4 && kicking) {
-      this.lowSince = -1;
+    const proofSec = PROOF_BEATS * beatSec;
+    // Nothing arrives: no breakdown; a return waiting for its proof ends without a verdict, and a
+    // doubtful first kick is forgotten
+    if (!hearing) {
+      this.inBreakdown = false;
+      if (this.backKick >= 0) this.endReturn('lost', time, f);
+      this.waitKick = -1;
+    }
+    // A return waiting for its proof: another kick within two bars and it stands; none, and it was a lone hit
+    if (this.backKick >= 0) {
+      if (this.lastKick !== this.backKick) this.endReturn('proven', time, f);
+      else if (time - this.backKick > proofSec) this.endReturn('called off', time, f);
+    }
+    // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
+    if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
+    // The count towards a breakdown: the kick drum gone, either the bass fell away, or there is still
+    // sub-bass but nothing is hitting in it (pads, sustained notes)
+    this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking);
+    // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it
+    const fresh = time - this.lastKick < 0.25;
+    if (this.lowSince >= 0 && !fresh && time - this.lowSince > 3 && warm) {
+      this.inBreakdown = true;
+      this.breakSince = this.lowSince;
+      f.onBreakdown = true;
     }
     // Drop: the kick slams back in with full bass after a real breakdown
-    if (this.inBreakdown && signal && fastRatio > 0.55 && time - this.lastKick < 0.25) {
-      const long = this.lowSince > 0 && time - this.lowSince > 6;
-      this.inBreakdown = false;
-      this.lowSince = -1;
-      if (long && time - this.lastDrop > 20) {
-        this.lastDrop = time;
-        f.onDrop = true;
-        this.dropEnv = 1;
-        // The drop lands on a downbeat: start a new phrase here (published below)
-        this.beatPos = Math.round(this.beatPos);
-        this.phraseOrigin = this.beatPos;
-        this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
+    if (this.inBreakdown && signal && fastRatio > 0.55 && fresh) {
+      // Soon after a return that was called off, a return waits inside the breakdown for its
+      // second kick and stands with it; a first kick that began to wait waits on, also when the
+      // doubt runs out in its quarter second
+      const doubt = time - this.lastWrong < DOUBT_SEC;
+      const waiting = this.waitKick >= 0 && this.lastKick === this.waitKick;
+      const proven = this.waitKick >= 0 && this.lastKick !== this.waitKick;
+      if ((doubt || waiting) && !proven) {
+        if (this.waitKick < 0) this.waitKick = this.lastKick;
+      } else {
+        const long = this.breakSince > 0 && time - this.breakSince > 6;
+        if (!proven) { // the first kick back: it stands when another kick follows within two bars
+          this.backKick = this.lastKick;
+          this.backBreakSince = this.breakSince;
+          this.backLastDrop = this.lastDrop;
+        }
+        this.waitKick = -1;
+        this.inBreakdown = false;
+        if (long && time - this.lastDrop > 20) {
+          this.lastDrop = time;
+          f.onDrop = true;
+          this.dropEnv = 1;
+          // The drop lands on a downbeat: start a new phrase here (published below)
+          this.beatPos = Math.round(this.beatPos);
+          this.phraseOrigin = this.beatPos;
+          this.lastBeatInt = this.beatPos - 1; // so this frame starts a beat, a bar and a phrase
+        }
       }
     }
 
@@ -541,6 +612,26 @@ export class AudioEngine {
     return f;
   }
 
+  /**
+   * The return waiting for its proof ends one of three ways, and everything the wait armed or saved is
+   * settled on each. Proven (another kick came): it stands, its flash spent the drop. Called off (none
+   * within two bars): a lone hit; back into the breakdown as it was, the drop not spent, and returns
+   * wait for their proof for DOUBT_SEC. Lost (nothing arrives): no verdict, the drop not spent. The
+   * count towards a breakdown is lowNext's, after this, on each.
+   */
+  private endReturn(how: 'proven' | 'called off' | 'lost', time: number, f: AudioFrame): void {
+    if (how === 'called off') {
+      this.inBreakdown = true;
+      this.breakSince = this.backBreakSince;
+      this.lastWrong = time;
+      f.onFalseReturn = true;
+    }
+    if (how !== 'proven') this.lastDrop = this.backLastDrop;
+    this.backKick = -1;
+    this.backBreakSince = -1;
+    this.backLastDrop = -1e9;
+  }
+
   /** One ~10ms hop of band energies (mean square per band). */
   private block(t: number, now: number, eB: number, eM: number, eH: number): void {
     const dt = this.hop;
@@ -567,9 +658,10 @@ export class AudioEngine {
     // Peak picking on the previous hop
     const p = this.odfPrev;
     if (this.signal && p > thresh && p >= odf && p > this.odfPrev2 && t - this.lastOnset > 0.1) {
-      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6));
       // A kick is an onset that is also a clear jump in the bass band
-      if (Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0) {
+      const kick = Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0;
+      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6), kick);
+      if (kick) {
         this.lastKick = t;
         this.kickTimes.push(t);
       }
@@ -585,16 +677,22 @@ export class AudioEngine {
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
   }
 
-  private onOnset(t: number, now: number, strength: number): void {
+  /**
+   * Every onset feeds the tempo and the beat clock's phase; only a kick fires the kick effects
+   * (kick, onKick), so hats, snares and a lead never burst the picture as if they were the kick.
+   */
+  private onOnset(t: number, now: number, strength: number, kick: boolean): void {
     this.lastOnset = t;
-    this.kickEnv = 1;
-    this.frame.onKick = true;
     const w = Math.min(4, Math.max(0.5, strength));
     this.onsetTimes.push(t);
     this.onsetStrengths.push(w);
     while (this.onsetTimes.length > 0 && t - this.onsetTimes[0] > 10) {
       this.onsetTimes.shift();
       this.onsetStrengths.shift();
+    }
+    if (kick) {
+      this.kickEnv = 1;
+      this.frame.onKick = true;
     }
     // Phase error of this onset relative to the beat clock
     // Where the beat clock stood when the onset happened (it is slightly in the past)
