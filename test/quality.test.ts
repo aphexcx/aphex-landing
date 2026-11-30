@@ -39,12 +39,26 @@ interface Phase {
   wobble?: number;
   /** That share of the frames (at random) does `factor` times the work: a late frame wherever it no longer fits a period. */
   spikes?: Spikes;
+  /** The timing noise on each interval; without it, uniform within 0.2 ms either way (the table as it was built). */
+  jitter?: Jitter;
+  /** One frame a second comes this many ms after its refresh: off the screen's grid of periods. */
+  offGrid?: number;
 }
 interface Spikes { share: number; factor: number }
+/** Gaussian with this sigma (ms), or uniform within this (ms) either way; {} is none. */
+interface Jitter { gauss?: number; uniform?: number }
 
 function rand(seed: number): () => number {
   let s = seed;
   return function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+}
+
+/** Timing noise for one interval (ms). */
+function noise(j: Jitter | undefined, r: () => number): number {
+  if (!j) return (r() - 0.5) * 0.4;
+  if (j.gauss) return j.gauss * Math.sqrt(-2 * Math.log(r())) * Math.cos(2 * Math.PI * r());
+  if (j.uniform) return (r() - 0.5) * 2 * j.uniform;
+  return 0;
 }
 
 /**
@@ -69,7 +83,7 @@ function play(phases: Phase[], start: number, seed?: number): Run {
   const g = new Quality();
   g.level = start;
   const r = rand(seed || 7);
-  let t = 0, changes = 0;
+  let t = 0, changes = 0, offSec = -1;
   const levels: number[] = [];
   const measuring: boolean[] = [];
   for (const ph of phases) {
@@ -82,7 +96,8 @@ function play(phases: Phase[], start: number, seed?: number): Run {
       let work = (ph.fixed || 0) + cost * g.q * g.q;
       if (ph.wobble) work *= 1 + (r() - 0.5) * 2 * ph.wobble;
       if (ph.spikes && r() < ph.spikes.share) work *= ph.spikes.factor; // no draw without spikes: the other rows play as before
-      const ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + (r() - 0.5) * 0.4;
+      let ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + noise(ph.jitter, r);
+      if (ph.offGrid && Math.floor(t) > offSec) { ms += ph.offGrid; offSec = Math.floor(t); }
       const before = Math.floor(t);
       t += ms / 1000;
       for (let s = before + 1; s <= Math.floor(t); s++) { levels[s] = g.level; measuring[s] = g.measuring; }
@@ -251,6 +266,46 @@ test('a 120 Hz screen, one frame in ten slips a refresh (25 ms), the rest on tim
   const run = play([{ sec: 60, hz: 120, cost: 10, spikes: { share: 0.1, factor: 2 } }], 0);
   assert.equal(best(120, 10, 0, { share: 0.1, factor: 2 }), 1);
   assert.equal(settles(run, 1, 0, 10, 60), null);
+});
+
+// ---- The gate's rows on PR 51 (round 1 on a8b0757): a second's period read from its raw intervals ----
+// A threshold hung on one noisy sample: the second's period was inferred from its minimum interval with every
+// interval on the grid, so timing jitter well inside FIT_MS or one frame off the grid read a faster harmonic (a
+// 50 Hz screen as 100 Hz), every on-time frame counted as late, and a scene that never misses a refresh fell to
+// the lowest step; on a 120 Hz screen the fallback to the raw minimum put the line under frames on time, and one
+// frame off the grid hid the very stutter of 25 ms. Each row: it comes to `want`, never goes below it, and calm.
+interface GateRow { name: string; ph: Phase; want: number }
+const GATE51: GateRow[] = [
+  { name: 'G1: a 2 ms scene on a 50 Hz screen, Gaussian jitter of 0.2 ms', ph: { sec: 160, hz: 50, cost: 2, jitter: { gauss: 0.2 } }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 48 Hz screen, Gaussian jitter of 0.2 ms', ph: { sec: 160, hz: 48, cost: 2, jitter: { gauss: 0.2 } }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, Gaussian jitter of 0.3 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: { gauss: 0.3 } }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, Gaussian jitter of 0.4 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: { gauss: 0.4 } }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, uniform jitter of 0.6 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: { uniform: 0.6 } }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 50 Hz screen, one frame a second at 21.5 ms', ph: { sec: 160, hz: 50, cost: 2, jitter: {}, offGrid: 1.5 }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, one frame a second at 37.3 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: {}, offGrid: 4 }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, one frame a second at 41.8 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: {}, offGrid: 8.5 }, want: 0 },
+  { name: 'G1: a 2 ms scene on a 30 Hz screen, one frame a second at 49.5 ms', ph: { sec: 160, hz: 30, cost: 2, jitter: {}, offGrid: 16.2 }, want: 0 },
+  { name: 'G2: 120 Hz, 10 ms with one frame in ten twice as heavy, Gaussian jitter of 0.4 ms: one step down, no more', ph: { sec: 160, hz: 120, cost: 10, spikes: { share: 0.1, factor: 2 }, jitter: { gauss: 0.4 } }, want: 1 },
+  { name: 'G2: 120 Hz, 10 ms with one frame in ten twice as heavy, Gaussian jitter of 0.5 ms: one step down, no more', ph: { sec: 160, hz: 120, cost: 10, spikes: { share: 0.1, factor: 2 }, jitter: { gauss: 0.5 } }, want: 1 },
+  { name: 'G2: 120 Hz, 9 ms with 20% wobble (every frame within 16.7 ms), Gaussian jitter of 0.4 ms', ph: { sec: 160, hz: 120, cost: 9, wobble: 0.2, jitter: { gauss: 0.4 } }, want: 0 },
+  { name: 'G2: 120 Hz, 9 ms with 20% wobble (every frame within 16.7 ms), Gaussian jitter of 0.5 ms', ph: { sec: 160, hz: 120, cost: 9, wobble: 0.2, jitter: { gauss: 0.5 } }, want: 0 },
+  { name: 'G2: 120 Hz, 16.7 ms frames and one in ten at 25 ms, one frame a second off the grid (18.7 ms): one step down', ph: { sec: 160, hz: 120, cost: 10, spikes: { share: 0.1, factor: 2 }, jitter: {}, offGrid: 2 }, want: 1 },
+  { name: 'G3: a 100 Hz screen, every frame at full quality two refreshes (20 ms, 50 a second): down to one refresh', ph: { sec: 160, hz: 100, cost: 15, jitter: {} }, want: 2 }, // no jitter: 20 / 16.67 sits a hair under BAD
+];
+test('the gate\'s rows on PR 51: a second\'s period never read from one raw sample (G1 slow screens, G2 the 120 Hz panel, G3 100 Hz)', function () {
+  assert.equal(best(100, 15, 0), 2);
+  const fails: string[] = [];
+  for (const row of GATE51) {
+    let bad = 0, first = '';
+    for (let seed = 1; seed <= 10; seed++) { // ten runs each, as the gate counted them
+      const run = play([row.ph], 0, seed * 7919);
+      const below = under(run, row.want, 160), n = steps(run, SETTLE, 160);
+      const why = settles(run, row.want, 0, SETTLE, 160) || (below ? below + ' s below step ' + row.want : null) || (n > CALM ? n + ' steps after settling' : null);
+      if (why) { bad++; if (!first) first = why + ' (steps ' + run.levels.slice(1, 160).join('') + ')'; }
+    }
+    if (bad) fails.push(row.name + ': ' + bad + ' of 10 runs; ' + first);
+  }
+  assert.deepEqual(fails, []);
 });
 
 test('gate r2 (1): a long spell on the edge, then the window moves to a 1080p projector: full quality again without waiting out the old back-off', function () {
