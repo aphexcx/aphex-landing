@@ -825,6 +825,7 @@ void main() {
       float c = c0 + float(j / 2), r = r0 + float(j - (j / 2) * 2);
       if (c < 0.0 || c > ${COLS - 1}.0 || r < 0.0 || r > ${ROWS - 1}.0) continue;
       vec3 lit = texelFetch(uLed, ivec2(int(c), int(r)), 0).rgb;
+      lit *= min(1.0, 0.42 / max(luma(lit), 1e-3));     // a white orb no brighter than a coloured one: no wash of white
       col += orb(ro, rd, vec3(c - 59.5, 3.0 - r, gz), 0.32, lit, pxw) * fog;
     }
   }
@@ -854,9 +855,9 @@ void main() {
     float m = sdown(R * 0.9, R, dpx);
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
     float mx = max(uSignCol.r, max(uSignCol.g, uSignCol.b));
-    vec3 hot = mix(uSignCol, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * 0.75 * uExit.w;
+    vec3 hot = mix(uSignCol, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * 0.6 * uExit.w;
     float open = smoothstep(14.0, 260.0, R);
-    vec3 inner = uSignCol * 1.6 * sdown(0.0, R * 0.3, R - dpx);
+    vec3 inner = uSignCol * 1.2 * sdown(0.0, min(R * 0.3, 90.0), R - dpx) * (1.0 - smoothstep(300.0, 1400.0, R));
     col = mix(hot, col + inner, open);
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
     alpha *= m;
@@ -1650,9 +1651,9 @@ export class Sign extends Base {
     u.uTR.value.set(cr, -sr, 0, sr, cr, 0, 0, 0, 1);
     u.uTC.value.set(Math.tan(58 * Math.PI / 360), 2 * Math.tan(58 * Math.PI / 360) / Math.max(1, H), -beatPos * 0.5 % 1, 1);
     // the colour of the dot dived into
-    this.ledColor(this.diveHue, this.tc);
+    capLum(this.ledColor(this.diveHue, this.tc), 0.5);
     u.uSignCol.value.lerp(this.tc, b < 1.1 ? 1 : 0.08);
-    this.ledColor(this.diveHue + 0.4, this.tc2);
+    capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
     u.uSignCol2.value.lerp(this.tc2, b < 1.1 ? 1 : 0.08);
     void phase;
   }
@@ -1996,6 +1997,12 @@ function blur(src: Float32Array, k: Float32Array, out: Float32Array, base: numbe
     const o = base + t * 4;
     out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 1;
   }
+}
+
+/** A colour no brighter (by luminance) than lum; a darker one is left as it is. */
+function capLum(c: THREE.Color, lum: number): THREE.Color {
+  const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return l > lum ? c.multiplyScalar(lum / l) : c;
 }
 
 /** The colour's hue held to a luminance (pale and saturated palettes light the scene alike). */
