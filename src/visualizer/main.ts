@@ -536,8 +536,10 @@ function setUp(restored: () => void): Stage {
     // The final pass draws the canvas at the size the scenes have at full quality, whatever the quality and the
     // rung: the picture is scaled up to it there, and the grain keeps one size on the screen
     const out = targetSize(cw, ch, ratio, 1, 1);
-    renderer.setPixelRatio(1);
-    renderer.setSize(out.w, out.h, false);
+    if (canvas.width !== out.w || canvas.height !== out.h) { // a quality step leaves it: a new size clears its buffer
+      renderer.setPixelRatio(1); // three sets the size here too
+      renderer.setSize(out.w, out.h, false);
+    }
     canvas.style.width = cw + 'px';
     canvas.style.height = ch + 'px';
     U.uRes.value.set(W, H);
