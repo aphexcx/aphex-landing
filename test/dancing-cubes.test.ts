@@ -189,11 +189,13 @@ test('move: the shader\'s front is the one the tests read (its constants, its sa
   const margins = [...CODE.matchAll(/uMove\.w - ([\d.]+) - r|r - uMove\.w - ([\d.]+)/g)].map((m) => Number(m[1] || m[2]));
   assert.equal(margins.length, 2);
   for (const k of margins) assert.ok(k >= Math.sqrt(3) / 2, 'margin ' + k);
-  // nothing of the move runs while it simply plays (mode 0): each use sits behind the gate
-  const uses = (CODE.match(/moveGone\(dl\)|moveSafe\(length/g) || []).length;
-  const gated = (CODE.match(/if \(uMove\.z > 0\.5\)[^\n]*\n?[^\n]*(moveGone\(dl\)|moveSafe\()/g) || []).length;
-  assert.equal(uses, 3);
-  assert.equal(gated, 3);
+  // nothing of the move runs while it simply plays (mode 0): outside its two helpers every line that reads uMove
+  // is behind the mode's gate (the size, the flare, the safe step, the burst's bang)
+  const HELPER = /^\s*(uniform vec4 uMove;|float ec = \(1\.0 - uMove\.y\)|float s = smoothstep\(ec, ec \+ uMove\.y, uMove\.x\);|return uMove\.z < 1\.5 \? s : 1\.0 - s;|float moveSafe\(float r\) \{)/;
+  const reads = CODE.split('\n').filter((l) => l.includes('uMove') && !HELPER.test(l));
+  for (const l of reads) assert.match(l, /^\s*if \(uMove\.z > [01]\.5\)/, l.trim());
+  assert.equal(reads.length, 4);
+  assert.equal((CODE.match(/moveGone\(dl\)|moveSafe\(length/g) || []).length, 3);
 });
 
 test('move: Dancing Cubes declares its own moves where the contract allows them, and the engine takes them so', () => {

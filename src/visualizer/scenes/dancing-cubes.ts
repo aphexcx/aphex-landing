@@ -336,6 +336,10 @@ void main() {
   vec3 toBack = normalize(uBackPos - ro);
   float aura = max(dot(rd, toBack), 0.0);
   vec3 haze = uColC * 0.03 + uColB * (0.01 + 0.065 * pow(aura, 12.0) + 0.22 * pow(aura, 120.0)) * (0.8 + 0.4 * uBass);
+  // its burst on a drop is its own bang: the cut lands in the light from down the tunnel (its colour, not the
+  // logo's, so the letters read against it), which floods the haze and thins within the beat as the lattice
+  // comes out of it (the page's flash keeps only a share on an own entrance)
+  if (uMove.z > 1.5) haze = mix(haze, uColB * 0.6, sq(1.0 - uMove.x));
   sceneColor = mix(sceneColor, haze, fog);
   // the logo's halo, shaped like its letters: where the ray crosses the logo's plane
   float den = dot(rd, uLogoZ);
