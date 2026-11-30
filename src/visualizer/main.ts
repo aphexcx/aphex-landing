@@ -29,6 +29,11 @@ import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
 import { blackHole } from './scenes/black-hole';
 import { IsoCity } from './scenes/iso-city';
+import { nixie } from './scenes/nixie';
+import { chillwavePlanet } from './scenes/chillwave-planet';
+import { Solines } from './scenes/solines';
+import { Shaderlamp } from './scenes/shaderlamp';
+import { fractalPyramid } from './scenes/fractal-pyramid';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -391,6 +396,11 @@ function setUp(restored: () => void): Stage {
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
     blackHole,
     function () { return new IsoCity(); },
+    nixie,
+    chillwavePlanet,
+    function () { return new Solines(); },
+    function () { return new Shaderlamp(); },
+    fractalPyramid,
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
