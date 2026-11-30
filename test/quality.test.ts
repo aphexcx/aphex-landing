@@ -12,11 +12,13 @@
 // and must stay under 5% of the time. A step holds the rate when its frames are shown within the target (one
 // period; on a screen faster than 60 Hz as many whole periods as 16.7 ms holds), all but a rare few: STUTTER or
 // more of them late is a stutter an audience sees (Lattice on a 4K screen drops 7.6%), a rare late frame is
-// not. Once on that step the governor never goes below it, and it steps at most CALM times after settling: a
-// step up on trial that brings the late frames back is taken back, and its wait doubles.
+// not (a rare share is one late frame a second at most). Once on that step the governor never goes below it, and
+// it steps at most CALM times after settling: a step up on trial that brings the late frames back is taken back,
+// and its wait doubles. The same claims hold on every rate in RATES with timing jitter and a frame a second off
+// the grid (the second table below): a threshold never hangs on one noisy interval.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Quality, lateAfter, screenPeriod, STEPS } from '../src/visualizer/quality';
+import { Quality, lateAfter, screenPeriod, secondPeriod, STEPS } from '../src/visualizer/quality';
 
 const LAST = STEPS.length - 1;
 const SETTLE = 70;       // seconds from the start or from a change of scene or of display
@@ -67,13 +69,18 @@ function noise(j: Jitter | undefined, r: () => number): number {
  * holds (two at 120 Hz, one at 75 Hz, two at 144 Hz).
  */
 function best(hz: number, cost: number, fixed: number, spikes?: Spikes): number {
-  const p = 1000 / hz;
-  const allow = Math.max(1, Math.floor(Math.max(p, 1000 / 60) / p + 0.05)) * p;
+  const a = allowed(hz);
   for (let L = 0; L <= LAST; L++) {
     const work = fixed + cost * STEPS[L] * STEPS[L];
-    if (work <= allow && !(spikes && spikes.share > STUTTER && work * spikes.factor > allow)) return L;
+    if (work <= a && !(spikes && spikes.share >= STUTTER && work * spikes.factor > a)) return L;
   }
   return LAST;
+}
+
+/** The longest a frame may take on a screen and be on time: as many whole periods as the target holds (one at least). */
+function allowed(hz: number): number {
+  const p = 1000 / hz;
+  return Math.max(1, Math.floor(Math.max(p, 1000 / 60) / p + 0.05)) * p;
 }
 
 interface Run { levels: number[]; measuring: boolean[]; changes: number }
@@ -83,7 +90,7 @@ function play(phases: Phase[], start: number, seed?: number): Run {
   const g = new Quality();
   g.level = start;
   const r = rand(seed || 7);
-  let t = 0, changes = 0, offSec = -1;
+  let t = 0, changes = 0, offSec = -1, spikeSec = -1;
   const levels: number[] = [];
   const measuring: boolean[] = [];
   for (const ph of phases) {
@@ -95,7 +102,9 @@ function play(phases: Phase[], start: number, seed?: number): Run {
       const cost = typeof ph.cost === 'number' ? ph.cost : ph.cost(t - t0);
       let work = (ph.fixed || 0) + cost * g.q * g.q;
       if (ph.wobble) work *= 1 + (r() - 0.5) * 2 * ph.wobble;
-      if (ph.spikes && r() < ph.spikes.share) work *= ph.spikes.factor; // no draw without spikes: the other rows play as before
+      // No draw without spikes: the other rows play as before. A rare share (under STUTTER) is a rare late frame,
+      // one a second at most: the generator's draws cluster now and then, and a cluster is a burst (its own row)
+      if (ph.spikes && r() < ph.spikes.share && (ph.spikes.share >= STUTTER || Math.floor(t) > spikeSec)) { work *= ph.spikes.factor; spikeSec = Math.floor(t); }
       let ms = P * Math.max(1, Math.ceil(work / P - 1e-9)) + noise(ph.jitter, r);
       if (ph.offGrid && Math.floor(t) > offSec) { ms += ph.offGrid; offSec = Math.floor(t); }
       const before = Math.floor(t);
@@ -194,6 +203,43 @@ for (const hz of SCREENS.concat(FAST)) {
       assert.deepEqual(fails.slice(0, 8), [], fails.length + ' of ' + runs + ' runs fail');
     });
   }
+}
+
+// ---- THE PROPERTY on every rate the governor knows, with timing noise and a frame off the grid ----
+// Every rate in RATES x the share axis x timing jitter (none; Gaussian 0.2, 0.35, 0.5 ms; uniform 0.6 and 1.0 ms:
+// all inside FIT_MS) x one frame a second off the grid (none; one, 0.4 of a period after its refresh: off the grid,
+// under the late line). On the costs that carry the property's two claims: a 2 ms scene, and 0.6 and 0.985 of the
+// time a frame may take: every frame on time at full quality, so a scene with no stutter ends at full quality (no
+// false step down) and the stutter rows step down to best(); from the top step and from the lowest.
+const ALL_RATES = [24, 25, 30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 240];
+const JITTERS: Jitter[] = [{}, { gauss: 0.2 }, { gauss: 0.35 }, { gauss: 0.5 }, { uniform: 0.6 }, { uniform: 1.0 }];
+function jitterName(j: Jitter): string { return j.gauss ? 'sigma ' + j.gauss : j.uniform ? 'uniform ' + j.uniform : 'no jitter'; }
+for (const hz of ALL_RATES) {
+  test('the property with timing noise and a frame off the grid: a ' + hz + ' Hz screen, every share of late frames, every jitter', function (t) {
+    const fails: string[] = [];
+    let runs = 0;
+    const P = 1000 / hz, a = allowed(hz);
+    for (const spikes of SPIKES) {
+      for (const jitter of JITTERS) {
+        for (const off of [0, 0.4 * P]) {
+          for (const cost of [2, 0.6 * a, 0.985 * a]) {
+            for (const start of [0, LAST]) {
+              const want = best(hz, cost, 0, spikes);
+              const run = play([{ sec: 160, hz, cost, spikes, jitter, offGrid: off || undefined }], start);
+              runs++;
+              const below = under(run, want, 160), n = steps(run, SETTLE, 160);
+              const why = settles(run, want, 0, SETTLE, 160) ||
+                (below ? below + ' s below step ' + want + ' after reaching it' : null) ||
+                (n > CALM ? n + ' steps after settling' : null);
+              if (why) fails.push((spikes ? spikes.share * 100 + '% of frames x' + spikes.factor + ', ' : '') + jitterName(jitter) + (off ? ', a frame off the grid' : '') + ', cost ' + cost.toFixed(2) + ' from step ' + start + ': ' + why);
+            }
+          }
+        }
+      }
+    }
+    t.diagnostic(runs + ' runs, ' + fails.length + ' fail');
+    assert.deepEqual(fails.slice(0, 8), [], fails.length + ' of ' + runs + ' runs fail');
+  });
 }
 
 // ---- After a change: of the scene's cost, or of the screen with or without a display event ----
@@ -330,6 +376,23 @@ const PERIODS: Array<[string, number[], number]> = [
 ];
 for (const [name, xs, want] of PERIODS) {
   test('the period: ' + name, function () { assert.ok(Math.abs(screenPeriod(xs) - want) < 0.05, String(screenPeriod(xs))); });
+}
+
+// ---- A second's period: from the proven one and a share of the second, never from one interval ----
+function times(x: number, n: number): number[] { const out: number[] = []; for (let i = 0; i < n; i++) out.push(x); return out; }
+const SECOND_PERIODS: Array<[string, number[], number, number]> = [
+  ['a 50 Hz screen with jitter: the proven 20 ms, whatever its shortest interval', [19.3, 20.4, 20.9, 19.4, 20.1, 19.8, 20.6, 19.5], 20, 20],
+  ['a 50 Hz screen with a frame at 21.5 ms: 20, not 144 Hz', times(20, 49).concat([21.5]), 20, 20],
+  ['a 30 Hz screen with a frame at 49.5 ms: 33.3, not 60 Hz', times(1000 / 30, 29).concat([49.5]), 1000 / 30, 1000 / 30],
+  ['a 120 Hz screen proven as 60 Hz, one frame in ten at 25 ms: 120 Hz', times(1000 / 60, 54).concat(times(25, 6)), 1000 / 60, 1000 / 120],
+  ['... and one frame off the grid (18.7 ms): still 120 Hz', times(1000 / 60, 53).concat(times(25, 6), [18.7]), 1000 / 60, 1000 / 120],
+  ['a 60 Hz screen with one frame at 21.5 ms: 60 Hz', times(1000 / 60, 59).concat([21.5]), 1000 / 60, 1000 / 60],
+  ['a 60 Hz screen, a few frames late (two periods): 60 Hz, not 120', times(1000 / 60, 55).concat(times(1000 / 30, 2)), 1000 / 60, 1000 / 60],
+  ['a second off every grid: the proven period, never its shortest interval', [12.1, 19.9, 23.4, 14.2, 21.0, 13.0, 18.9, 22.2], 1000 / 60, 1000 / 60],
+  ['a 100 Hz screen, every frame two refreshes (20 ms): the proven 10 ms', times(20, 50), 10, 10],
+];
+for (const [name, xs, proven, want] of SECOND_PERIODS) {
+  test('a second\'s period: ' + name, function () { assert.ok(Math.abs(secondPeriod(xs, proven) - want) < 0.01, String(secondPeriod(xs, proven))); });
 }
 
 // ---- A late frame on every screen ----

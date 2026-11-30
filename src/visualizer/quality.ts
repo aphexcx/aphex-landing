@@ -56,6 +56,38 @@ export function lateAfter(p: number): number {
   return (Math.max(1, Math.floor(target / p + 0.05)) + 0.5) * p;
 }
 
+/**
+ * The period a second's frames came on, from the proven one and shares of the second, never from one interval.
+ * On a slow screen it is the proven period (a sweep measured it). On a fast screen it is the proven period while
+ * its grid holds more than 1 - LATE_SHARE of the second's intervals; else the slowest whole fraction of it, in
+ * RATES, whose grid holds that share AND puts at least LATE_SHARE of a full second's frames between the proven
+ * grid's whole periods (enough to be a stutter): a 120 Hz screen whose frames take two refreshes is proven as
+ * 60 Hz, and when a tenth of them come a refresh late (25 ms) the 120 Hz grid holds them all. Timing noise inside
+ * FIT_MS fits every grid, and a frame or two off the grid never move the period (a finer grid needs a stutter's
+ * worth of frames between the proven grid's periods); when no grid holds the second it is the proven period, never
+ * a raw interval.
+ */
+export function secondPeriod(intervals: number[], proven: number): number {
+  const n = intervals.length;
+  if (!(proven <= SLOW_MS) || !n) return proven;
+  // On a grid: within FIT_MS of a whole number of periods, either way (fits() also wants 0.95 of a period at least,
+  // which would hand a short-jittered frame of the proven grid to every finer one)
+  const near = function (x: number, p: number): boolean { return Math.abs(x - Math.max(1, Math.round(x / p)) * p) <= FIT_MS; };
+  let held = 0;
+  for (const x of intervals) if (near(x, proven)) held++;
+  if (held > (1 - LATE_SHARE) * n) return proven;
+  const need = LATE_SHARE * Math.max(n, Math.round(1000 / TARGET_MS));
+  for (const r of RATES) {
+    const p = 1000 / r;
+    const k = Math.round(proven / p);
+    if (k < 2 || Math.abs(proven - k * p) > 0.01) continue; // a whole fraction of the proven period, finer than it
+    let on = 0, between = 0;
+    for (const x of intervals) if (near(x, p)) { on++; if (!near(x, proven)) between++; }
+    if (on > (1 - LATE_SHARE) * n && between >= need) return p;
+  }
+  return proven;
+}
+
 /** The screen's period: the slowest common rate whose period divides every interval (the fastest interval if none). */
 export function screenPeriod(intervals: number[]): number {
   const lo = Math.min.apply(null, intervals);
@@ -175,9 +207,9 @@ export class Quality {
     const target = Math.max(this.period, TARGET_MS);
     const mean = d.length >= MIN_FRAMES ? use.reduce(function (a, b) { return a + b; }, 0) / use.length : Infinity;
     const load = mean / target;
-    // Late frames by this second's own period: the screen's can read as a multiple of it (a 120 Hz screen whose
-    // frames take two refreshes reads as 60 Hz, and its frames that slip a refresh would sit on the line)
-    const after = lateAfter(screenPeriod(use));
+    // Late frames by the period this second came on: the proven one, or on a fast screen a whole fraction of it
+    // that holds the second (a 120 Hz screen whose frames take two refreshes is proven as 60 Hz)
+    const after = lateAfter(secondPeriod(use, this.period));
     const late = use.filter(function (x) { return x > after; }).length / Math.max(use.length, Math.round(1000 / target));
     this.badRun = load > BAD || late >= LATE_SHARE ? this.badRun + 1 : 0;
     this.goodRun = load <= GOOD && late < LATE_SHARE ? this.goodRun + 1 : 0;
