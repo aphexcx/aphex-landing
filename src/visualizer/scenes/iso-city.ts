@@ -10,7 +10,7 @@
 // smoothed analytically instead. About 6 ms a frame at 1920x1080 on an M2 Max (his: ~45 ms).
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 import { journey } from './kit';
 
 const FRAG = /* glsl */ `
@@ -23,9 +23,21 @@ uniform vec4 uCam;      // zoom, logo scale, logo half thickness, night (0 day .
 uniform vec4 uWave;     // kick ring radius, ring strength, stripe phase, light pulse
 uniform vec2 uRing2;    // the ring before it (radius, strength): it runs out and fades while a new one starts
 uniform vec4 uLand;     // plaza (0 none .. 1 the city cleared under the logo), sweep position, drop, the music's beat position mod 64
+uniform vec4 uFront;    // its own exit and entrance: the front's centre (x, z), its radius and its width; all 0 while it simply plays
+uniform vec4 uMove;     // its own exit and entrance: the front's glow, the light the sunk ground keeps, its lift
 
 // 1 below lo, 0 above hi (smoothstep with edge0 > edge1 is undefined in GLSL ES, so never write it that way)
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
+
+// Its own exit and entrance (only while one plays: uFront.w > 0). The city stands inside a front round the ground
+// seen behind the logo and lies sunk into the ground outside it: the front runs in to the logo as the city sinks,
+// out from it as the city rises. x: how much of the city stands at a ground point; y: how far the front lifts the
+// terraces past their height there (behind its edge); z: its glow (a rim at the edge, where the city breaks ground).
+vec3 cityRise(vec2 w) {
+  float s = clamp((uFront.z - length(w - uFront.xy)) / uFront.w, 0.0, 1.0);
+  float r = 1.0 - s;
+  return vec3(s * s * (3.0 - 2.0 * s), 6.75 * s * s * r * uMove.z, 9.48 * s * r * r * r * uMove.x);
+}
 // a normal from a gradient, with a finite answer where the field is flat (normalize(0) is NaN)
 vec3 safeNormal(vec3 g, vec3 fallback) { float l2 = dot(g, g); return l2 > 1e-14 ? g * inversesqrt(l2) : fallback; }
 
@@ -101,6 +113,11 @@ float de(vec3 p) {   // p in world: his rotations and pan are already applied
     float r1 = (rl - uWave.x) * 0.9, r2 = (rl - uRing2.x) * 0.9;
     ring = min(exp(-r1 * r1) * uWave.y + exp(-r2 * r2) * uRing2.y, 1.0);
   }
+  if (uFront.w > 0.0) {   // its own exit and entrance: the city sinks into the ground, the front lifts it past its height
+    vec3 m = cityRise(w.xz);
+    h *= m.x;
+    ring = min(ring + m.y, 1.0);
+  }
   float d = min(p.y - h * (1.0 + ring * 0.45), struc(p) + pz * 6.0 - h);   // his min(p.y, struc) - h
   return d * .5;
 }
@@ -136,6 +153,7 @@ vec3 drones(vec3 from, vec3 dir, float tHit) {
     float cell = mod(floor(s * (6.0 / 16.0)), 6.0);
     float along = (fract(s * (6.0 / 16.0)) - 0.5) * (16.0 / 6.0);
     float on = step(0.6, hash21(vec2(lane, cell) + fk * 17.0));
+    if (uFront.w > 0.0) on *= cityRise(w).x;   // they fly over the city that stands
     float core = exp(-(across * across + along * along) * 700.0);
     float behind = -along * sgn;           // > 0: behind the light (it moves toward +a.x when sgn > 0), where its trail is
     float trail = exp(-across * across * 1600.0) * exp(-behind * 5.0) * step(0.0, behind);
@@ -218,6 +236,8 @@ void main() {
   float rl = length(p.xz - uAnchor.xz);
   float rd1 = (rl - uWave.x) * 0.9, rd2 = (rl - uRing2.x) * 0.9;
   float ring = min(exp(-rd1 * rd1) * uWave.y + exp(-rd2 * rd2) * uRing2.y, 1.0);
+  vec3 mv = vec3(1.0, 0.0, 0.0);   // its own exit and entrance: how much of the city stands here, its lift, its glow
+  if (uFront.w > 0.0) { mv = cityRise(p.xz); ring = min(ring + mv.z, 1.0); }
   float under = sdLogo2(logoPlan(p.xz));
   float pool = sdown(-0.03, 0.02, under) * smoothstep(-3.5, 0.0, p.y - uAnchor.y);
 
@@ -243,6 +263,7 @@ void main() {
   float lit = step(0.8 - 0.25 * night, wh) * pane * wall;
   float twinkle = 0.65 + 0.35 * sin(wh * 60.0 + uLand.w * 3.14159265) * uHigh;
   col += lit * mix(vec3(1.0, 0.75, 0.45), mix(cA, cB, step(0.5, fract(wh * 7.0))), 0.6) * (0.08 + 0.75 * night) * twinkle;
+  if (uFront.w > 0.0) col *= uMove.y + (1.0 - uMove.y) * mv.x;   // the sunk city's lights are out
   // depth: the further the ray goes below the rooftops, the more the city falls away into a dark haze
   float below = max(0.0, length(p - from) - (from.y - 4.6) / -dir.y);
   vec3 fogc = mix(vec3(0.015, 0.04, 0.05), cC * 0.06, 0.5);
@@ -324,13 +345,31 @@ const ELEV = 0.6;
 const BASE_AZ = 0.6;
 const CITY = 16; // the city repeats every 16 units in x and z
 
+// Its own exit and entrance: the front is centred on the ground seen behind the logo, at this height, and reaches
+// the ground the camera sees between these heights (the march starts at 4.6: nothing stands above it)
+const LIFT_Y = 1.5;
+const GROUND_LO = -0.5;
+const GROUND_HI = 4.6;
+
 function wrapCity(x: number): number { return x - Math.floor(x / CITY) * CITY; }
+function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }   // NaN: 0
 function approach(cur: number, target: number, rate: number, dt: number): number {
   return cur + (target - cur) * (1 - Math.exp(-dt * rate));
 }
 
 /** Kali's isometric fractal city, crossed on the beat, with the logo hovering over it. */
 export class IsoCity extends ShaderScene {
+  /**
+   * Its own exit and entrance (transitions-interface.md): the city itself. Leaving at a breakdown, it sinks into the
+   * ground from the edges of the picture in to the logo, its lights going out, until the logo hangs alone over the
+   * dark ground in its own light. Coming in, it rises out of the ground round the logo and spreads to the edges, the
+   * front lifting the terraces past their height as it passes: on a drop it slams out from the kick, at a breakdown
+   * it grows slowly through the night. At a phrase or a return it is pushed on, a step a beat, as its journey goes.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: 'push', phrase: 'push' },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
   private uRot = { value: new THREE.Matrix3() };
   private uPan = { value: new THREE.Vector3() };
   private uLight = { value: new THREE.Vector3() };
@@ -339,6 +378,8 @@ export class IsoCity extends ShaderScene {
   private uWave = { value: new THREE.Vector4() };
   private uRing2 = { value: new THREE.Vector2() };
   private uLand = { value: new THREE.Vector4() };
+  private uFront = { value: new THREE.Vector4() };
+  private uMove = { value: new THREE.Vector4() };
   private ex = new THREE.Vector3();
   private ey = new THREE.Vector3();
   private ez = new THREE.Vector3();
@@ -356,14 +397,17 @@ export class IsoCity extends ShaderScene {
   private ring2Age = 99;   // the ring before the current one: a second onset never snaps it away
   private ring2Pow = 0;
   private stripe = 0;
+  private aspect = 16 / 9;
 
   constructor() {
     super('Iso City', 'both', 0.6, FRAG);
     Object.assign(this.material.uniforms, {
       uRot: this.uRot, uPan: this.uPan, uLight: this.uLight, uAnchor: this.uAnchor,
-      uCam: this.uCam, uWave: this.uWave, uRing2: this.uRing2, uLand: this.uLand,
+      uCam: this.uCam, uWave: this.uWave, uRing2: this.uRing2, uLand: this.uLand, uFront: this.uFront, uMove: this.uMove,
     });
   }
+
+  resize(w: number, h: number): void { if (w > 0 && h > 0) this.aspect = w / h; }
 
   enter(): void {
     super.enter();
@@ -438,6 +482,45 @@ export class IsoCity extends ShaderScene {
     const t = (oy - hov) / -this.ez.y;
     this.uAnchor.value.set(ox + this.ez.x * t, hov, oz + this.ez.z * t);
     this.uCam.value.set(this.zoom, s, half, this.night);
+
+    // --- its own exit and entrance: the city sinks into the ground toward the logo, or rises out of it ---
+    // `fall`: how far the city has gone into the ground (its exit, or its entrance played backwards). 0 while no own
+    // move plays: then both uniforms are 0 and the shader skips the move, so the picture is exactly the usual one at
+    // exit 0 and arrive 1. Every value is a pure function of it and of this frame's camera, so a change that runs
+    // back undoes it frame for frame.
+    const fall = f.own ? clamp01(f.exit > 0 ? f.exit : 1 - f.arrive) : 0;
+    if (fall > 0) {
+      const drop = f.moment === 'drop', coming = !(f.exit > 0);
+      const rise = 1 - fall;
+      // the front's run: out through the ground behind the logo at speed (an entrance soon shows past it), easing
+      // to the edges; on a drop all of it inside the kick's beat. Played as an exit, the city sinks from the edges
+      // in, gathering pace as it closes on the logo. Finite slopes at both ends: no jump at either.
+      const e = rise * (1 + 0.5 * fall);
+      // the front's centre: the ground seen behind the logo (on the ray through it, at LIFT_Y)
+      const tc = (oy - LIFT_Y) / -this.ez.y;
+      const cx = ox + this.ez.x * tc, cz = oz + this.ez.z * tc;
+      // how far from it the camera sees ground: the corners of the picture, at the lowest and the highest ground
+      let reach = 0;
+      for (let k = 0; k < 8; k++) {
+        const cu = (k & 1 ? 0.5 : -0.5) * this.aspect * this.zoom, cv = (k & 2 ? 0.5 : -0.5) * this.zoom;
+        const px = o.x + this.ex.x * cu + this.ey.x * cv, py = o.y + this.ey.y * cv, pz = o.z + this.ex.z * cu + this.ey.z * cv;
+        const tt = (py - (k & 4 ? GROUND_HI : GROUND_LO)) / -this.ez.y;
+        reach = Math.max(reach, Math.hypot(px + this.ez.x * tt - cx, pz + this.ez.z * tt - cz));
+      }
+      // the front's width: a share of its run, wider for a shorter move, so no block of the city stands up in a frame
+      const mb = f.moveBeats > 0 ? f.moveBeats : 1;
+      const width = reach * Math.min(0.5, 0.15 + 0.3 / Math.max(mb, 0.25));
+      // the front runs from the logo (all sunk) to past the corners (all standing: the usual picture)
+      this.uFront.value.set(cx, cz, e * (reach + width), width);
+      // its glow (the terraces flare where the city breaks ground) and its lift (they overshoot their height behind
+      // it): most on a drop, a little as the city sinks
+      const glow = !coming ? 0.25 : drop ? 1 : f.moment === 'break' ? 0.4 : 0.55;
+      const lift = !coming ? 0.1 : drop ? 0.5 : 0.15;
+      this.uMove.value.set(glow, 0.3, lift, 0);
+    } else {
+      this.uFront.value.set(0, 0, 0, 0);
+      this.uMove.value.set(0, 0, 0, 0);
+    }
 
     // The ring of light: starts under the logo on every kick and runs out across the city
     // A new ring on every onset; the one on screen moves to the second slot and keeps running out
