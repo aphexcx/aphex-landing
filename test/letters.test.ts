@@ -14,6 +14,12 @@
 //    monotone in the move and exact at its ends; a whole exit and a whole entrance stay finite and bounded at 120,
 //    128, 140 and 174 BPM, with a frame of dt 0 and a stall; an entrance lands with one lock-in, a move run back
 //    with none.
+// 5. (PR 62 gate r1) Three classes, one table each: the light of what happens to the word (its lock-in's sparks,
+//    streak, shockwave and hologram flash and ripple, a kick's sparks and ring) is seen only as much as the word is
+//    home (0 at home 0, exactly the usual at home 1); every member the choreography keeps between frames is, on
+//    the first frame of an entrance, what a fresh entrance has, whichever way the show comes in (a new slot with
+//    enter(); its old slot brought back with no enter(); an exit called off that never left); and no piece goes
+//    into the floor in any move, whatever its turn.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -545,4 +551,174 @@ test('Letters: an own entrance lands with one lock-in, wherever in the phrase it
   const plain = play((b) => ({ own: false, moment: 'manual', moveBeats: 1, exit: 0, arrive: clamp(b) }), true, 4, 0);
   if (!(plain.maxB > 1)) bad.push('the plain drop entrance did not burst');
   assert.deepEqual(bad, []);
+});
+
+// ---- 5. Round 2 of PR 62 ----
+
+type Uniforms = Record<string, { value: unknown }>;
+interface Inside {
+  ch: Choreo; sparkU: Uniforms; flareU: Uniforms; floorU: Uniforms; ghostU: Uniforms;
+  pieces: Array<{ mesh: THREE.Mesh; letter: number }>;
+}
+const inside = (s: Letters): Inside => s as unknown as Inside;
+const num = (u: Uniforms, k: string): number => u[k].value as number;
+const vy = (u: Uniforms, k: string): number => (u[k].value as THREE.Vector2).y;
+
+test('Letters: the light of what happens to the word is seen only as much as the word is home (class table)', () => {
+  // Two scenes on one clock: both come on in bar 4 and lock in on the one (beat 4) with the kick on every beat; from
+  // beat 3.5 one holds its own exit at x (the word home by 1 - drift), the other rests. Every row is the light of
+  // something that happens to the word, worked out from the uniforms; it must be home x what the resting one shows.
+  // (The floor's reflection draws the same materials with the same uniforms, so it follows each row.)
+  const ROWS: Array<[string, (s: Letters) => number]> = [
+    ['sparks (their amount)', (s) => { const u = inside(s).sparkU; return u.uAmt ? num(u, 'uAmt') : NaN; }],
+    ['sparks (their colours carry no part of it)', (s) => { const u = inside(s).sparkU; return (u.uHot.value as THREE.Color).r + (u.uCool.value as THREE.Color).g; }],
+    ['the lock-in streak', (s) => num(inside(s).flareU, 'uAmt')],
+    ['the floor shockwave', (s) => vy(inside(s).floorU, 'uShock')],
+    ['the floor kick ring (over the floor level)', (s) => vy(inside(s).floorU, 'uRing') / Math.max(inside(s).ch.mv.floor, 1e-9)],
+    ['the hologram lock-in flash', (s) => num(inside(s).ghostU, 'uAmt') - inside(s).ch.mv.ghost - 0.1 - 0.32 * clamp(inside(s).ch.apart)],
+    ['the hologram lock-in ripple', (s) => { const a = (s as unknown as { last: AudioFrame }).last; return num(inside(s).ghostU, 'uRipple') - 0.6 * inside(s).ch.mv.ghost - 0.4 * a.kick * a.intensity; }],
+  ];
+  // which rows are the same at every home (the colours: the amount carries home)
+  const FLAT = new Set(['sparks (their colours carry no part of it)']);
+  const bad: string[] = [];
+  const lit = ROWS.map(() => 0);
+  for (const [x, home] of [[0, 1], [0.5, 0.5], [1, 0]]) {
+    const sa = new Letters(), sb = new Letters();
+    sa.enter(); sb.enter();
+    let prev = T0 - DT;
+    for (let i = 0; i < Math.round(7 / (128 / 60) * FPS); i++) {
+      const t = T0 + i * DT, beat = i * DT * 128 / 60;
+      const fa = frameAt(t, prev, 128, 0.9, -1, beat >= 3.5 && x > 0 ? { own: true, moment: 'break', moveBeats: 8, exit: x, arrive: 1 } : {}, 12);
+      const fb = frameAt(t, prev, 128, 0.9, -1, {}, 12);
+      (sa as unknown as { last: AudioFrame }).last = fa.audio; (sb as unknown as { last: AudioFrame }).last = fb.audio;
+      sa.update(fa); sb.update(fb);
+      prev = t;
+      if (beat < 3.6) continue;
+      if (Math.abs(inside(sa).ch.mv.home - home) > 1e-12) { bad.push('x ' + x + ': home ' + inside(sa).ch.mv.home); break; }
+      ROWS.forEach(([name, get], k) => {
+        const moved = get(sa), rest = get(sb);
+        lit[k] = Math.max(lit[k], Math.abs(rest));
+        const want = FLAT.has(name) ? rest : rest * home;
+        if (!(Math.abs(moved - want) <= 1e-9 * (1 + Math.abs(rest)))) bad.push('home ' + home + ', beat ' + beat.toFixed(2) + ': ' + name + ' ' + moved + ' (want ' + want + ')');
+      });
+    }
+  }
+  ROWS.forEach(([name], k) => { if (!(lit[k] > 0.05)) bad.push(name + ': never lit in the run (' + lit[k] + ')'); });
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+});
+
+/** The members the choreography keeps between frames, as one list of numbers (its own clock left out: declared). */
+const CARRIED = new Set(['lastBeats']);
+function members(ch: Choreo, paths: string[] | null = null): number[] {
+  const vals: number[] = [];
+  const seen = new Set<unknown>();
+  for (const k of Object.keys(ch)) {
+    if (SKIP.has(k) || CARRIED.has(k) || k === 'mv') continue;
+    walk((ch as unknown as Record<string, unknown>)[k], 'ch.' + k, seen, vals, paths);
+  }
+  return vals;
+}
+
+test('Letters: on the first frame of an entrance its choreography is a fresh one, whichever way the show comes in (class table)', () => {
+  const BPM = 128, BPS = BPM / 60;
+  const ENTER = 3, MIX = 1;                                  // its own return entrance: a beat's hand-over, then 3
+  const arriveAt = (b: number): number => clamp((b - MIX) / ENTER);
+  /** One visit plan: frames at beat b of the clock, each seen or not, with its move. */
+  interface Visit { p0: number; enter: boolean; seen: (b: number) => boolean; mv: (b: number) => Move; from: number; secs: number }
+  /** Play a visit; return the members on the first frame of the entrance (at beat `from`) and what the landing did. */
+  const play = (v: Visit) => {
+    const s = new Letters();
+    s.enter();
+    const ch = inside(s).ch;
+    let first: number[] | null = null, firstPaths: string[] = [];
+    const out = { first: [] as number[], paths: [] as string[], impacts: [] as number[], apartAtLanding: NaN, sparksAlive: 0 };
+    for (let i = 0; i < Math.round(v.secs * FPS); i++) {
+      const t = T0 + i * DT, b = i * DT * BPS;
+      if (!v.seen(b)) continue;                            // the page works out only the shows it shows (its clock runs on)
+      s.update(frameAt(t, t - DT, BPM, 0.9, -1, v.mv(b), v.p0));
+      if (b >= v.from && !first) {
+        firstPaths = [];
+        first = members(ch, firstPaths);
+        // bursts of the last visit still alive (one fired on this very frame is the new visit's)
+        const bt = inside(s).sparkU.uBT.value as number[];
+        out.sparksAlive = bt.filter((x) => x > -99 && x < t - T0 - 1e-9 && (t - T0) - x < 1.5).length;
+      }
+      if (b >= v.from && ch.impact) out.impacts.push(b - v.from);
+      if (b >= v.from + MIX + ENTER && !(out.apartAtLanding === out.apartAtLanding)) out.apartAtLanding = ch.apart;
+    }
+    out.first = first || []; out.paths = firstPaths;
+    return out;
+  };
+  const bad: string[] = [];
+  for (const P of [0, 4, 8, 12]) {
+    // (a) a new slot with enter(): the entrance from its first frame, P beats into the phrase
+    const fresh = play({ p0: P, enter: true, seen: () => true, mv: (b) => OWN_IN('return', ENTER, (x) => arriveAt(x))(b), from: 0, secs: 6 / BPS });
+    if (fresh.impacts.length !== 1 || Math.abs(fresh.impacts[0] - MIX - ENTER) > 0.05) bad.push('new slot at ' + P + ': lock-ins ' + fresh.impacts.map((x) => x.toFixed(2)));
+    for (const L of [0, 4, 8, 12]) {
+      // (b) its old slot brought back with no enter(): it played from the phrase line, left at a breakdown (its own
+      // exit of 8 beats ending L beats into a phrase), was not seen, and comes back P beats into a later phrase
+      const exitFrom = 16 + L - 8, gone = 16 + L, back = gone + 4 + ((((P - L - 4) % 16) + 16) % 16);
+      const old = play({
+        p0: 0, enter: false,
+        seen: (b) => b < gone || b >= back,
+        mv: (b) => (b < exitFrom ? {} : b < gone ? OWN_EXIT((x) => clamp((x - exitFrom) / 8))(b) : OWN_IN('return', ENTER, (x) => arriveAt(x - back))(b)),
+        from: back, secs: (back + 6) / BPS,
+      });
+      const tag = 'left at ' + L + ', back at ' + P;
+      if (old.impacts.length !== 1 || Math.abs(old.impacts[0] - MIX - ENTER) > 0.05) bad.push(tag + ': lock-ins at ' + old.impacts.map((x) => x.toFixed(2)).join(', '));
+      if (!(old.apartAtLanding < 0.15)) bad.push(tag + ': apart ' + old.apartAtLanding.toFixed(2) + ' where it lands');
+      if (old.sparksAlive) bad.push(tag + ': ' + old.sparksAlive + ' spark bursts of the last visit alive');
+      for (let k = 0; k < fresh.first.length; k++) {
+        if (old.first.length !== fresh.first.length) { bad.push(tag + ': member count'); break; }
+        if (Math.abs(old.first[k] - fresh.first[k]) > 1e-9 * (1 + Math.abs(fresh.first[k]))) { bad.push(tag + ': ' + fresh.paths[k] + ' ' + old.first[k] + ' (fresh ' + fresh.first[k] + ')'); break; }
+      }
+    }
+  }
+  // (c) an exit called off that never left: back at exit 0 it is the scene that never moved
+  const brk = (b: number): number => (b < 2 ? 0.9 : b < 7 ? 0.2 : 0.9);
+  const exitBack = excursion(2, 8, 0.6, 4);
+  const d = twins(BPM, { secs: 7, mv: (b) => (b >= 2 && b < 10.8 ? OWN_EXIT(exitBack)(b) : {}), intensity: brk },
+    { secs: 7, mv: REST, intensity: brk }, 10.8);
+  if (d) bad.push('exit called off: ' + d);
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+});
+
+test('Letters: no piece goes into the floor in any own move, whatever its turn (class table)', () => {
+  const corner = new THREE.Vector3();
+  const lowest = (m: THREE.Mesh): number => {
+    const bb = m.geometry.boundingBox!;
+    let low = Infinity;
+    for (let c = 0; c < 8; c++) {
+      corner.set(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyQuaternion(m.quaternion).add(m.position);
+      low = Math.min(low, corner.y);
+    }
+    return low;
+  };
+  const ramp = (beats: number) => (b: number): number => clamp(b / beats);
+  const MOVES: Array<[string, MoveAt, number]> = [
+    ['exit', (b) => (b < 0 ? {} : OWN_EXIT(ramp(8))(b)), 8],
+    ['drop', OWN_IN('drop', 1, ramp(1)), 1],
+    ['phrase', OWN_IN('phrase', 3, ramp(3)), 3],
+    ['return', OWN_IN('return', 3, ramp(3)), 3],
+  ];
+  const bad: string[] = [];
+  for (const [name, mv, beats] of MOVES) {
+    for (const variant of [4, 5, 6, 7]) {
+      for (const p0 of [0, 8]) {
+        const s = new Letters();
+        s.enter();
+        let prev = T0 - DT, worst = Infinity, at = '';
+        for (let i = 0; i < Math.round((beats + 2) / (174 / 60) * FPS); i++) {
+          const t = T0 + i * DT, b = i * DT * 174 / 60;
+          const f = frameAt(t, prev, 174, 0.9, name === 'drop' ? T0 : -1, mv(b), p0);
+          f.variant = variant;
+          s.update(f);
+          prev = t;
+          inside(s).pieces.forEach((p, k) => { const y = lowest(p.mesh); if (y < worst) { worst = y; at = 'piece ' + k + ' at beat ' + b.toFixed(2); } });
+        }
+        if (worst < -1.75 - 1e-6) bad.push(name + ', variant ' + variant + ', from ' + p0 + ': ' + at + ' reaches ' + worst.toFixed(3) + ' (the floor is at -1.75)');
+      }
+    }
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
 });
