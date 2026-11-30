@@ -2,26 +2,27 @@
 // work (the cost follows the pixels) is shown on the first refresh of the screen at or after its work is
 // done, so its interval is the screen's period times a whole number, with a little jitter.
 //
-// THE PROPERTY: for every screen in {60, 50, 30 Hz}, every start step, a fixed cost of 0 or 5 ms, a cost
-// that crosses every refresh boundary at every step, and a share of heavier frames (none, rare, or enough
-// to stutter), the governor comes to THE HIGHEST STEP THAT HOLDS THE SCREEN'S OWN RATE (the lowest step when
-// none does) within SETTLE seconds and stays there; and after a change of scene cost, or of screen with or
-// without a display event, it comes there again within the stated time. "Stays" allows the measuring sweeps
-// the governor states (3 s each: every five minutes on a slow screen, and while no step holds the rate, its
-// spacing doubling from one minute to eight); they are left out of the count, and must stay under 5% of the
-// time. A step holds the rate when its frames fit a period, all but a rare few: more than STUTTER of them
-// late is a stutter an audience sees (Lattice on a 4K screen drops 7.6%), a rare late frame is not. Once on
-// that step the governor never goes below it, and it steps at most CALM times after settling: a step up on
-// trial that brings the late frames back is taken back, and its wait doubles.
+// THE PROPERTY: for every screen in {60, 50, 30 Hz} (and, judged against 60 a second, {75, 120, 144 Hz}), every
+// start step, a fixed cost of 0 or 5 ms, a cost that crosses every refresh boundary at every step, and a share
+// of heavier frames (none, rare, or enough to stutter), the governor comes to THE HIGHEST STEP THAT HOLDS THE
+// SCREEN'S OWN RATE (the lowest step when none does) within SETTLE seconds and stays there; and after a change
+// of scene cost, or of screen with or without a display event, it comes there again within the stated time.
+// "Stays" allows the measuring sweeps the governor states (3 s each: every five minutes on a slow screen, and
+// while no step holds the rate, its spacing doubling from one minute to eight); they are left out of the count,
+// and must stay under 5% of the time. A step holds the rate when its frames are shown within the target (one
+// period; on a screen faster than 60 Hz as many whole periods as 16.7 ms holds), all but a rare few: STUTTER or
+// more of them late is a stutter an audience sees (Lattice on a 4K screen drops 7.6%), a rare late frame is
+// not. Once on that step the governor never goes below it, and it steps at most CALM times after settling: a
+// step up on trial that brings the late frames back is taken back, and its wait doubles.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Quality, screenPeriod, STEPS } from '../src/visualizer/quality';
+import { Quality, lateAfter, screenPeriod, STEPS } from '../src/visualizer/quality';
 
 const LAST = STEPS.length - 1;
 const SETTLE = 70;       // seconds from the start or from a change of scene or of display
 const SETTLE_NO_EVENT = 380; // ... from a screen that got faster without telling (its five-minute check)
 const HOLD = 0.95;       // the share of the seconds after that spent on the right step
-const STUTTER = 0.05;    // more late frames than this share is a stutter: 3 a second at 60 a second (one alone never is)
+const STUTTER = 0.05;    // this share of a second's frames late, or more, is a stutter: 3 a second at 60 a second (one alone never is)
 const CALM = 6;          // steps after settling, at most (three step-up tries; a try every wait of 8 s would be 20)
 
 interface Phase {
@@ -46,12 +47,17 @@ function rand(seed: number): () => number {
   return function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
 }
 
-/** The highest step that holds the screen's own rate (60 a second at most), else the lowest. */
+/**
+ * The highest step that holds the screen's own rate (60 a second at most), else the lowest. A frame holds it when
+ * it is shown within the target: one period, or on a screen faster than 60 Hz as many whole periods as 16.7 ms
+ * holds (two at 120 Hz, one at 75 Hz, two at 144 Hz).
+ */
 function best(hz: number, cost: number, fixed: number, spikes?: Spikes): number {
-  const p = 1000 / Math.min(hz, 60);
+  const p = 1000 / hz;
+  const allow = Math.max(1, Math.floor(Math.max(p, 1000 / 60) / p + 0.05)) * p;
   for (let L = 0; L <= LAST; L++) {
     const work = fixed + cost * STEPS[L] * STEPS[L];
-    if (work <= p && !(spikes && spikes.share > STUTTER && work * spikes.factor > p)) return L;
+    if (work <= allow && !(spikes && spikes.share > STUTTER && work * spikes.factor > allow)) return L;
   }
   return LAST;
 }
@@ -106,6 +112,7 @@ function settles(run: Run, want: number, from: number, settle: number, end: numb
 
 // ---- THE PROPERTY, over the whole table ----
 const SCREENS = [60, 50, 30];
+const FAST = [75, 120, 144]; // screens faster than 60 a second, judged against 60 a second (the property only)
 const FIXED = [0, 5];
 function costsCrossing(hz: number, fixed: number): number[] {
   const p = 1000 / hz, out: number[] = [];
@@ -149,7 +156,7 @@ function steps(run: Run, from: number, end: number): number {
   return n;
 }
 
-for (const hz of SCREENS) {
+for (const hz of SCREENS.concat(FAST)) {
   for (const fixed of FIXED) {
     test('the property: a ' + hz + ' Hz screen, fixed ' + fixed + ' ms, every start step, every cost across every boundary, every share of late frames', function (t) {
       const fails: string[] = [];
@@ -269,6 +276,23 @@ const PERIODS: Array<[string, number[], number]> = [
 for (const [name, xs, want] of PERIODS) {
   test('the period: ' + name, function () { assert.ok(Math.abs(screenPeriod(xs) - want) < 0.05, String(screenPeriod(xs))); });
 }
+
+// ---- A late frame on every screen ----
+test('a late frame on every rate the governor knows: later than 60 a second allows, and never mistaken for a whole number of periods', function () {
+  // On a screen of period p a frame is shown after a whole number of periods. It is on time when that is within
+  // the target (16.7 ms, or one period on a slower screen), late when it is more; the line between lies more than
+  // FIT_MS (1.2 ms: an interval that close to a whole number of periods is taken for it) from every whole number.
+  const fails: string[] = [];
+  for (const r of [24, 25, 30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 240]) {
+    const p = 1000 / r, target = Math.max(p, 1000 / 60), after = lateAfter(p);
+    for (let k = 1; k * p < 200; k++) {
+      const x = k * p, late = x > target + 0.01;
+      if ((x > after) !== late) fails.push(r + ' Hz: ' + k + ' periods (' + x.toFixed(1) + ' ms) taken as ' + (late ? 'on time' : 'late'));
+      if (Math.abs(x - after) <= 1.2) fails.push(r + ' Hz: the line (' + after.toFixed(2) + ' ms) within 1.2 ms of ' + k + ' periods');
+    }
+  }
+  assert.deepEqual(fails, []);
+});
 
 // ---- Behaviour kept from the first round ----
 test('a hitch (a shader compiling) does not lower the quality', function () {
