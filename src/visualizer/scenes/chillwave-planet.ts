@@ -43,6 +43,12 @@ export const SHEEN_TO = 2.2;         // entering and leaving outside the logo
 export const SHEEN_SLOPE = 2.5;      // the sheen is the line x + SHEEN_SLOPE * y = sweep, in logo units
 export const SHEEN_SHARP = 9;
 export const STAR_FADE_IN = 0.08;    // share of a shooting star's flight over which it fades in
+export const ENV_CUT = 2;            // the sky's azimuth (atan / PI) jumps by this behind the camera (seen in the logo's mirror)
+export const STAR_SCALE = 4;         // the stars read the noise at the sky's coordinates times this
+export const TWINKLE_SCALE = 1.5;    // the stars' twinkle reads the noise at the sky's coordinates times this
+export const MOTE_EDGE = 0.15;       // fireflies fade to nothing over this share of a cell before its border
+export const MOTE_FADE_H = 0.25;      // fireflies fade over this height (world units) at the top and bottom of their layer
+export const HALO_EDGE = 0.05;       // the logo's halo fades over this many logo units before the logo texture's box ends
 const g = function (x: number): string { return x.toFixed(6); };
 
 const COMMON = String.raw`
@@ -212,8 +218,11 @@ vec3 monHalo(vec3 ro, vec3 rd)
     float t = (MON_X - MON_T - ro.x) / rd.x;
     if (t < 0.) return vec3(0.);
     vec3 p = ro + rd * t;
-    vec2 g = aphexLogo(monLogo(p));
-    return mix(aphexColB, aphexColA, .4) * g.y * (.2 + .3 * uMood.y);
+    vec2 lp = monLogo(p);
+    // the glow fades out before the logo texture's box ends (outside it the lookup is 0: a hard edge otherwise)
+    float win = sat((1. - abs(lp.x)) / ${g(HALO_EDGE)}) * sat((.25 - abs(lp.y)) / ${g(HALO_EDGE)});
+    vec2 g = aphexLogo(lp);
+    return mix(aphexColB, aphexColA, .4) * g.y * win * (.2 + .3 * uMood.y);
 }
 
 vec2 map(vec3 p)
@@ -258,9 +267,9 @@ vec3 getEnv(vec3 rd)
     vec3 low = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.157,0.345,0.337), aphexColB),sat(-uv.y*gradf));
     vec3 back = mix(low, up, float(uv.y > 0. ? low : up));
 
-    float stars = pow(texture(iChannel2, uv*4.).x, 10.);
+    float stars = pow(texture(iChannel2, uv*${g(STAR_SCALE)}).x, 10.);
     // Aphex: the stars twinkle, more with the highs
-    stars *= .55 + .45 * sin(texture(iChannel2, uv * 1.3).x * 40. + iTime * 3.) + .6 * aphexHigh;
+    stars *= .55 + .45 * sin(texture(iChannel2, uv * ${g(TWINKLE_SCALE)}).x * 40. + iTime * 3.) + .6 * aphexHigh;
 
     uv.x *= 1.75;
     float an = atan2s(uv.y, uv.x) + uMove.y;
@@ -366,18 +375,21 @@ vec3 motes(vec3 ro, vec3 rd, float tmax)
         vec2 f = fract(cell);
         float h = hash11(id.x * 17.31 + id.y * 131.7 + fk * 7.1);
         if (h < .55) continue;
-        vec2 c = vec2(hash11(h * 91.3), hash11(h * 57.9)) * .7 + .15;
-        c += .1 * vec2(sin(iTime * (.6 + h) + h * 30.), cos(iTime * (.5 + h) + h * 20.));
-        float y = (id.y + c.y) * .9;           // world y of the mote (must be above the ground: y < 0)
-        if (y > -.15 || y < -2.4) continue;
+        // kept away from its cell's border (its glow fades out before the border: a cell never cuts a glow)
+        vec2 c = vec2(hash11(h * 91.3), hash11(h * 57.9)) * .4 + .3;
+        c += .08 * vec2(sin(iTime * (.6 + h) + h * 30.), cos(iTime * (.5 + h) + h * 20.));
+        float y = (id.y + c.y) * .9;           // world y of the mote (above the ground: y < 0)
+        float hf = sat((-.15 - y) / ${g(MOTE_FADE_H)}) * sat((y + 2.4) / ${g(MOTE_FADE_H)});
+        if (hf <= 0.) continue;
         float r = .05 + .05 * hash11(h * 13.7);
         float px = t * .0045;                  // about a pixel at this distance
         float re = max(r, px);
         float dd = length(f - c) * .9;
-        float glow = exp(-dd * dd / (re * re)) * (r * r) / (re * re) + .08 * exp(-dd / (re * 4.));
+        float edge = min(min(f.x, 1. - f.x), min(f.y, 1. - f.y));
+        float glow = (exp(-dd * dd / (re * re)) * (r * r) / (re * re) + .08 * exp(-dd / (re * 2.))) * smoothstep(0., ${g(MOTE_EDGE)}, edge);
         float fade = sat((D - 1.2) / 2.) * sat((16.2 - D) / 4.);
         float tw = .6 + .4 * sin(iTime * (2. + 3. * h) + h * 50.);
-        acc += mix(aphexColA, aphexColB, hash11(h * 3.3)) * glow * fade * tw * (1. + 1.5 * aphexKick * aphexInt);
+        acc += mix(aphexColA, aphexColB, hash11(h * 3.3)) * glow * fade * tw * hf * (1. + 1.5 * aphexKick * aphexInt);
     }
     return acc * 1.4;
 }

@@ -56,3 +56,28 @@ for (const r of RESTARTS) {
     assert.ok(r.visible < 0.01, r.name + ': ' + r.visible.toFixed(4) + ' of full brightness on the restart frame');
   });
 }
+
+// The same class in space: a pattern read across the sky's azimuth cut (behind the camera, seen in the logo's
+// mirror face) must repeat across it; a per-cell or per-box glow must be gone before its cell or box ends.
+const SEAMS: Array<{ name: string; wrap: number; scale: number; period: number }> = [
+  { name: 'sky azimuth cut -> stars', wrap: C.ENV_CUT, scale: C.STAR_SCALE, period: 1 },
+  { name: 'sky azimuth cut -> twinkle', wrap: C.ENV_CUT, scale: C.TWINKLE_SCALE, period: 1 },
+];
+for (const r of SEAMS) {
+  test('seam is invisible: ' + r.name, function () {
+    const turns = r.wrap * r.scale / r.period;
+    assert.ok(whole(turns), r.name + ': the cut moves the reader by ' + turns.toFixed(6) + ' periods, not a whole number');
+  });
+}
+// A fade of width w (0 = a hard cut) leaves this much of the glow at the border itself.
+function atBorder(w: number): number { return w > 0 ? smoothstep(0, w, 0) : 1; }
+const EDGES: Array<{ name: string; visible: number }> = [
+  { name: 'a firefly at its cell border', visible: atBorder(C.MOTE_EDGE) },
+  { name: 'a firefly at the top or bottom of its layer', visible: atBorder(C.MOTE_FADE_H) },
+  { name: 'the logo halo where the logo texture ends', visible: atBorder(C.HALO_EDGE) },
+];
+for (const r of EDGES) {
+  test('edge is invisible: ' + r.name, function () {
+    assert.ok(r.visible < 0.01, r.name + ': ' + r.visible.toFixed(4) + ' of the glow is cut off there');
+  });
+}
