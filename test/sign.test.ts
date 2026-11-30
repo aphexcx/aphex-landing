@@ -1,0 +1,318 @@
+// Sign: the sign's dots are the firmware's (its two fonts and its invaders, byte for byte), its text reads the
+// right way round from every camera of the show, its figures keep to the music's clock, and update() never throws
+// and keeps every uniform finite whatever the page feeds it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  COLS, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, Sign, SignPixels, WAY, WORDS,
+  divesOn, figureFor, glyphColumn, poseFor, signHue, textWidth, wayFor,
+} from '../src/visualizer/scenes/sign';
+import { Colors, Frame, updateShared } from '../src/visualizer/scene';
+
+/** A word as the sign draws it: one row of '#' and '.' per LED row. */
+function art(word: string, font: typeof FONT_STD): string[] {
+  const px = new SignPixels();
+  px.clear();
+  px.text(word, font, 0, 99, function (_ci, col, row) { px.dot(col, row, 1, 1, 1); });
+  const w = textWidth(word, font);
+  const out: string[] = [];
+  for (let r = 0; r < ROWS; r++) {
+    let s = '';
+    for (let c = 0; c < w; c++) s += px.data[(r * COLS + c) * 4] > 0 ? '#' : '.';
+    out.push(s);
+  }
+  return out;
+}
+
+test('Sign: the fonts are the firmware\'s, byte for byte (APHEX in both, as the real sign lights it)', function () {
+  assert.equal(FONT_STD.cols.length, 95 * 5);
+  assert.equal(FONT_CHONK.cols.length, 95 * 8);
+  assert.deepEqual(art('APHEX', FONT_STD), [
+    '.###..####..#...#.#####.#...#',
+    '#...#.#...#.#...#.#.....#...#',
+    '#...#.#...#.#...#.#......#.#.',
+    '#...#.####..#####.####....#..',
+    '#####.#.....#...#.#......#.#.',
+    '#...#.#.....#...#.#.....#...#',
+    '#...#.#.....#...#.#####.#...#',
+  ]);
+  assert.deepEqual(art('APHEX', FONT_CHONK), [
+    '#######..#######..##...##..#######..##...##.',
+    '#######..#######..##...##..#######..##...##.',
+    '##...##..##...##..##...##..##.......###.###.',
+    '#######..#######..#######..#######...#####..',
+    '#######..#######..#######..##.......###.###.',
+    '##...##..##.......##...##..#######..##...##.',
+    '##...##..##.......##...##..#######..##...##.',
+  ]);
+  // anything outside the firmware's table draws as '?'
+  for (let i = 0; i < 5; i++) assert.equal(glyphColumn(FONT_STD, 0x2603, i), glyphColumn(FONT_STD, 63, i));
+  // the invader (Icons.h ENEMY1, its open frame)
+  const rows: string[] = [];
+  for (let r = 0; r < ROWS; r++) {
+    let s = '';
+    for (let c = 0; c < ICON_W; c++) s += (ENEMY1[c] >> (7 - r)) & 1 ? '#' : '.';
+    rows.push(s);
+  }
+  assert.deepEqual(rows, ['.##########.', '############', '###..##..###', '############', '..###..###..', '.##..##..##.', '..##....##..']);
+});
+
+test('Sign: the word list holds the one word, and every phrase shows it for most of the phrase', function () {
+  assert.deepEqual(WORDS, ['APHEX']);
+  for (let v = 0; v < 56; v++) {
+    for (const calm of [false, true]) {
+      const way = wayFor(v, calm);
+      assert.ok(way >= 0 && way <= WAY.DIVE, 'a way for ' + v);
+      const fig = figureFor(v, calm);
+      // a figure only plays in the phrase's last bar: the word is on the bar for 12 of 16 beats at least
+      assert.ok(fig === FIG.NONE || fig <= FIG.STARS);
+    }
+    // the countdown is the bar before the dive's phrase: APHEX slams in on the one as the camera rushes in
+    if (figureFor(v, false) === FIG.COUNTDOWN) assert.ok(divesOn(v + 1), 'countdown at ' + v + ' leads into the dive');
+    if (divesOn(v)) assert.equal(wayFor(v, false), WAY.SLAM);
+  }
+});
+
+function audio(o: Record<string, unknown>): Frame['audio'] {
+  return Object.assign({
+    time: 0, dt: 0, bpm: 0, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0, beat: 0, kick: 0,
+    bass: 0, mid: 0, high: 0, level: 0, intensity: 0, dropFlash: 0, micState: 'off', hasSignal: false, locked: false,
+    confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false,
+    onBreakdown: false,
+  }, o) as Frame['audio'];
+}
+const colors: Colors = { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.02, 0.8, 1), c: new THREE.Color(0.15, 0, 1) };
+
+interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
+
+/** Plays the scene on a clock: 126 BPM, phrases bumping the variant, a breakdown and a drop if asked. */
+function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?: number; dt?: (n: number) => number; each?: (s: Sign, beat: number) => void; pull?: number } = {}): Run {
+  s.enter();
+  let beat = 0, t = 0, variant = opts.v0 || 0, lastInt = -1, origin = 0;
+  const run: Run = { frames: 0, dives: 0, diveStarts: [], diveFrames: 0, maxStep: 0, bad: null };
+  const prev = new THREE.Vector3();
+  let had = false, was = false;
+  const n = Math.round(secs * 60);
+  for (let i = 0; i < n; i++) {
+    const dt = opts.dt ? opts.dt(i) : 1 / 60;
+    t += dt;
+    const before = beat;
+    // the engine's clock is pulled back (or pushed on) a little while the kicks lag (or lead): audio.ts's step
+    beat += dt * 126 / 60 - (opts.pull || 0) * dt;
+    const bd = opts.bdFrom !== undefined && beat >= opts.bdFrom && beat < (opts.bdTo === undefined ? 1e9 : opts.bdTo);
+    let onDrop = false;
+    if (opts.bdTo !== undefined && before < opts.bdTo && beat >= opts.bdTo) { onDrop = true; beat = Math.round(beat); origin = beat; lastInt = beat - 1; }
+    const bi = Math.floor(beat);
+    const onBeat = bi > lastInt;
+    if (onBeat) lastInt = bi;
+    const rel = Math.floor(beat - origin);
+    const onPhrase = onBeat && ((rel % 16) + 16) % 16 === 0 && i > 0;
+    if (onPhrase) variant++;
+    const ph = beat - bi;
+    const a = audio({
+      time: t, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: rel, beatInBar: ((rel % 4) + 4) % 4,
+      barPhase: ((((rel % 4) + 4) % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4),
+      bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4, intensity: bd ? 0.2 : 0.85, dropFlash: onDrop ? 1 : 0, breakdown: bd,
+      onBeat, onBar: onBeat && rel % 4 === 0, onPhrase, onDrop,
+    });
+    const f: Frame = { audio: a, t, beats: beat, travel: beat, dt, colors, variant };
+    updateShared(f);
+    s.update(f);
+    run.frames++;
+    const diving = (s as unknown as { diving: boolean }).diving;
+    if (diving) run.diveFrames++;
+    if (diving && !was) { run.dives++; run.diveStarts.push(beat); }
+    was = diving;
+    const vis = (s as unknown as { world: THREE.Group }).world.visible;
+    if (had && vis && dt < 0.05) run.maxStep = Math.max(run.maxStep, prev.distanceTo(s.camera.position) / dt);
+    had = vis;
+    prev.copy(s.camera.position);
+    if (opts.each) opts.each(s, beat);
+    if (!run.bad) run.bad = nonFinite(s);
+  }
+  return run;
+}
+
+function nonFinite(s: Sign): string | null {
+  const bad: string[] = [];
+  const take = (x: unknown, out: number[]): void => {
+    if (typeof x === 'number') out.push(x);
+    else if (x instanceof THREE.Vector3) out.push(x.x, x.y, x.z);
+    else if (x instanceof THREE.Vector4) out.push(x.x, x.y, x.z, x.w);
+    else if (x instanceof THREE.Vector2) out.push(x.x, x.y);
+    else if (x instanceof THREE.Color) out.push(x.r, x.g, x.b);
+    else if (x instanceof THREE.Matrix4 || x instanceof THREE.Matrix3) out.push(...x.elements);
+    else if (Array.isArray(x)) x.forEach(function (y) { take(y, out); });
+  };
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial;
+    if (!(m instanceof THREE.ShaderMaterial)) return;
+    for (const k of Object.keys(m.uniforms)) {
+      const nums: number[] = [];
+      take(m.uniforms[k].value, nums);
+      if (nums.some(function (x) { return !isFinite(x); })) bad.push(k);
+    }
+  });
+  const c = s.camera;
+  if (![c.position.x, c.position.y, c.position.z, c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w, c.fov, c.near].every(isFinite)) bad.push('camera');
+  return bad.length ? bad.join(',') : null;
+}
+
+test('Sign update(): no audio at all, a bpm of 0 and a dt of 0 never throw and keep every uniform finite', function () {
+  const s = new Sign();
+  s.enter();
+  for (let i = 0; i < 10; i++) {
+    const f: Frame = { audio: audio({}), t: 0, beats: 0, travel: 0, dt: 0, colors, variant: 0 };
+    updateShared(f);
+    s.update(f);
+  }
+  assert.equal(nonFinite(s), null);
+  s.resize(1, 1);
+  s.resize(3840, 2160);
+});
+
+test('Sign update(): seven minutes of phrases, a breakdown, a drop and stalls: finite, dives on the clock, the totem most of the time', function () {
+  const s = new Sign();
+  const r = play(s, 420, { v0: 2, bdFrom: 300, bdTo: 380, dt: function (n) { return n % 1201 === 600 ? 0.5 : 1 / 60; } });
+  assert.equal(r.bad, null);
+  assert.ok(r.dives >= 8, 'dives: ' + r.dives);
+  // every dive starts on a phrase's one (the music's beat), never in the breakdown
+  for (const b of r.diveStarts) {
+    assert.ok(Math.abs(b - Math.round(b)) < 0.05, 'dive at beat ' + b);
+    assert.ok(!(b >= 300 && b < 380), 'no dive in the breakdown: ' + b);
+  }
+  // the totem owns at least two thirds of the time
+  assert.ok(r.diveFrames / r.frames < 1 / 3, 'share in dives ' + (r.diveFrames / r.frames).toFixed(3));
+  // a held camera: never faster than a rush (metres a second) while the totem is drawn
+  assert.ok(r.maxStep < 12, 'camera speed ' + r.maxStep.toFixed(2) + ' m/s');
+});
+
+test('Sign: the bar\'s right, up and facing make a right-handed frame, and every camera of the show sees its dots the right way round', function () {
+  const s = new Sign();
+  const totem = (s as unknown as { totem: THREE.Group }).totem;
+  const check = function (what: string): void {
+    totem.updateMatrixWorld(true);
+    const m = totem.matrixWorld;
+    const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
+    m.extractBasis(x, y, z);
+    assert.ok(new THREE.Matrix3().setFromMatrix4(m).determinant() > 0.99, what + ': right-handed');
+    const centre = new THREE.Vector3().setFromMatrixPosition(m);
+    const cam = s.camera;
+    cam.updateMatrixWorld(true);
+    assert.ok(z.dot(new THREE.Vector3().subVectors(cam.position, centre)) > 0, what + ': the camera faces the dots');
+    // the first column (x -1) left of the last (x +1) on screen, and the top row above the bottom row
+    const l = new THREE.Vector3(-1, 0, 0).applyMatrix4(m).project(cam);
+    const rr = new THREE.Vector3(1, 0, 0).applyMatrix4(m).project(cam);
+    const top = new THREE.Vector3(0, 0.05, 0).applyMatrix4(m).project(cam);
+    const bot = new THREE.Vector3(0, -0.05, 0).applyMatrix4(m).project(cam);
+    const right = new THREE.Vector2(rr.x - l.x, rr.y - l.y), up = new THREE.Vector2(top.x - bot.x, top.y - bot.y);
+    assert.ok(right.x > 0, what + ': text runs left to right');
+    assert.ok(right.x * up.y - right.y * up.x > 0, what + ': not mirrored');
+  };
+  // each pose, settled
+  for (let v = 0; v < 8; v++) {
+    play(s, 5, { v0: v });
+    check('variant ' + v + ' (' + JSON.stringify(poseFor(v).eye) + ')');
+  }
+  // the breakdown's poses
+  for (let v = 0; v < 2; v++) { play(s, 6, { v0: v, bdFrom: 0 }); check('breakdown ' + v); }
+  // all through a dive, while the totem is drawn
+  play(s, 18, {
+    v0: 2,
+    each: function (sc) { if ((sc as unknown as { world: THREE.Group }).world.visible && !(sc as unknown as { tunnelShown: boolean }).tunnelShown) check('dive'); },
+  });
+  assert.equal(POSES.length, 4);
+});
+
+test('Sign: the countdown counts the last bar down to the phrase\'s one (4, 3, 2, 1), then APHEX', function () {
+  const s = new Sign();
+  const seen: number[] = [];
+  play(s, 7.4, {
+    v0: 2,
+    each: function (sc, beat) {
+      if (beat < 12.1 || beat > 15.7 || beat % 1 > 0.5) return;
+      // the chonky digit at column 56: which of 1..4 is it?
+      for (let n = 1; n <= 4; n++) {
+        let same = true;
+        for (let i = 0; i < 8 && same; i++) {
+          const bits = glyphColumn(FONT_CHONK, 48 + n, i);
+          for (let r = 0; r < ROWS; r++) {
+            const lit = sc.pixels.data[(r * COLS + 56 + i) * 4] + sc.pixels.data[(r * COLS + 56 + i) * 4 + 1] + sc.pixels.data[(r * COLS + 56 + i) * 4 + 2] > 0.01;
+            if (lit !== (((bits >> (7 - r)) & 1) === 1)) { same = false; break; }
+          }
+        }
+        if (same && seen[seen.length - 1] !== n) seen.push(n);
+      }
+    },
+  });
+  assert.deepEqual(seen, [4, 3, 2, 1]);
+});
+
+test('Sign: the dive lands on the music\'s phrase: with the clock pulled or pushed, nothing of the old phrase shows once the new one has', function () {
+  for (const pull of [0.1, 0.3, 0.6, -0.3]) {
+    const s = new Sign();
+    const sc = s as unknown as { hue: number; diving: boolean; diveVariant: number; to: { eye: THREE.Vector3 } };
+    let dv = -1, sawNew = false, arrive: THREE.Vector3 | null = null, landed = -1;
+    const bad: string[] = [];
+    play(s, 24, {
+      v0: 2, pull,
+      each: function (_s, beat) {
+        if (sc.diving && dv < 0) { dv = sc.diveVariant; arrive = sc.to.eye.clone(); }
+        if (dv < 0) return;
+        if (Math.abs(sc.hue - signHue(dv + 1)) < 1e-9) sawNew = true;
+        if (sawNew && Math.abs(sc.hue - signHue(dv)) < 1e-9 && signHue(dv) !== signHue(dv + 1)) bad.push('old colour at beat ' + beat.toFixed(3));
+        if (!sc.diving && landed < 0) landed = beat;
+        if (landed >= 0 && beat < landed + 3 && arrive && sc.to.eye.distanceTo(arrive) > 1e-6) bad.push('old pose at beat ' + beat.toFixed(3));
+      },
+    });
+    assert.ok(dv >= 0 && sawNew && landed > 0, 'a dive ran to its end (pull ' + pull + ')');
+    assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull + ' beats a second');
+  }
+});
+
+test('Sign: the invaders march one way through their bar wherever a drop put the phrase\'s one (origin 1, 2, 3, 5)', function () {
+  for (const origin of [49, 50, 51, 53]) {
+    const s = new Sign();
+    const sc = s as unknown as { figureOn: boolean };
+    const bars = new Map<number, number[]>();
+    play(s, 60, {
+      v0: 0, bdFrom: 33, bdTo: origin,
+      each: function (_s, beat) {
+        if (beat < origin + 0.5 || !sc.figureOn) return;
+        const rel = beat - origin, pbT = rel % 16, step = Math.floor(pbT) - 12;
+        if (step < 0 || pbT % 1 < 0.3 || pbT % 1 > 0.45) return;        // mid-beat, before the shot
+        let left = -1, lit = 0;
+        for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) { if (left < 0) left = c; lit++; }
+        if (lit < 250) return;                                            // the invaders' rank of seven (not the countdown)
+        const k = Math.floor(rel / 16);
+        const xs = bars.get(k) || [];
+        if (xs[step] === undefined) xs[step] = left;
+        bars.set(k, xs);
+      },
+    });
+    assert.ok(bars.size >= 2, 'figure bars after the drop at ' + origin);
+    bars.forEach(function (xs, k) {
+      const d = xs.filter(function (x) { return x !== undefined; });
+      const up = d.every(function (x, i) { return i === 0 || x >= d[i - 1]; }), down = d.every(function (x, i) { return i === 0 || x <= d[i - 1]; });
+      assert.ok(up || down, 'origin ' + origin + ' phrase ' + k + ': ' + d.join(','));
+    });
+  }
+});
+
+test('Sign: with the clock pulled or pushed, the sign changes colour only where the music\'s phrase turns (or inside a dive)', function () {
+  for (const pull of [0.3, 0.6, -0.3]) {
+    const s = new Sign();
+    const sc = s as unknown as { hue: number; diving: boolean; phraseNo: number };
+    let hue = -1, ph = -1, was = false;
+    const bad: string[] = [];
+    play(s, 70, {
+      v0: 1, pull,
+      each: function (_s, beat) {
+        if (hue >= 0 && sc.hue !== hue && !sc.diving && !was && sc.phraseNo === ph) bad.push('beat ' + beat.toFixed(3));
+        hue = sc.hue; ph = sc.phraseNo; was = sc.diving;
+      },
+    });
+    assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull);
+  }
+});
