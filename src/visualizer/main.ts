@@ -14,7 +14,7 @@ import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
 import { flashLevel, Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
-import { Scene, U } from './scene';
+import { Scene, U, updateShared } from './scene';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -47,6 +47,7 @@ import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
 import { envTex } from './scenes/kit'; // read after a restore, when it is drawn again
+import { drawWhole, Readiness, readyText, showStarts, Warmup, warmFrame } from './warmup';
 
 declare global {
   interface Window {
@@ -107,8 +108,9 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
 /** Seconds of frames that failed to show the picture before the still logo stands in for it. */
 const STILL_AFTER = 0.5;
 
-/** What a frame came to: the picture, or why not ('failed' is an error, the rest are known states). */
-type Shown = 'shown' | 'failed' | 'no stage' | 'lost' | 'no targets' | 'no scene' | 'broken pass';
+/** What a frame came to: the picture, or why not ('failed' is an error, the rest are known states; while
+ *  'warming' the scenes are being made ready, warmup.ts). */
+type Shown = 'shown' | 'failed' | 'no stage' | 'lost' | 'no targets' | 'no scene' | 'broken pass' | 'warming';
 
 /** Everything that draws, built in one piece by setUp(). */
 interface Stage {
@@ -119,6 +121,8 @@ interface Stage {
   draw(a: AudioFrame, now: number, dt: number): Shown;
   /** Scenes that threw or whose shaders would not run. */
   faults(): number;
+  /** How far the scenes are made ready; no picture is shown before they are. */
+  readiness(): Readiness;
   /** For the stats: the display, the targets and the GPU. */
   lines(): string;
   info(): Record<string, unknown>;
@@ -128,6 +132,7 @@ interface Stage {
   const hud = document.getElementById('hud') as HTMLElement;
   const intro = document.getElementById('intro') as HTMLElement;
   const micNote = document.getElementById('mic-note') as HTMLElement;
+  const readyLine = document.getElementById('ready') as HTMLElement;
   const still = document.getElementById('still') as HTMLElement;
 
   // ---- The picture, or the still logo while there is none ----
@@ -143,6 +148,7 @@ interface Stage {
   let graced = false; // this outage's wait has been started again by a restore already
   function picture(shown: Shown, dt: number): void {
     if (shown === 'shown') { failSec = 0; graced = false; if (!still.hidden) still.hidden = true; return; }
+    if (shown === 'warming') { if (still.hidden) still.hidden = false; return; } // scenes being made ready: no outage, no reload
     if (failSec === 0) reloadWait = reloadAfter(readLog(store), Date.now());
     failSec += dt;
     if ((shown !== 'failed' || failSec > STILL_AFTER) && still.hidden) still.hidden = false;
@@ -158,6 +164,10 @@ interface Stage {
 
   // A page that a recovery reload opened goes straight to the show
   let mode: Mode = takeRecovery(store) ? 'show' : 'setup';
+  let asked = false; // a click or key asked for the show: it starts once the scenes are ready
+  function startShow(): void {
+    if (showStarts(mode, asked, !stage || stage.readiness().done)) enterShow();
+  }
   function enterShow(): void {
     mode = 'show';
     intro.classList.add('gone');
@@ -225,7 +235,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (e.mode === 'show' && mode === 'setup') enterShow();
+    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(); }
     if (e.poke) {
       audio.poke();
       if (demo) demo.resume();
@@ -251,8 +261,13 @@ interface Stage {
   window.addEventListener('mousedown', function (e) { if (e.button === 1) input({ type: 'aux' }, e); });
   window.addEventListener('wheel', function (e) { if (e.ctrlKey) input({ type: 'zoom' }, e); }, { passive: false });
   document.body.classList.add('nocursor');
-  // The intro fades by itself so an unattended screen never sits on it
-  setTimeout(function () { intro.classList.add('gone'); }, 12000);
+  // The intro fades by itself, 12 seconds after the scenes are ready, so an unattended screen never sits on it
+  let fading = false;
+  function introFades(): void {
+    if (fading || (stage && !stage.readiness().done)) return;
+    fading = true;
+    setTimeout(function () { intro.classList.add('gone'); }, 12000);
+  }
 
   // ---- Render loop ----
   let hudT = 0;
@@ -273,6 +288,8 @@ interface Stage {
     const note = micText(a.micState);
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
+    const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked) : '';
+    if (readyLine.textContent !== readyNote) readyLine.textContent = readyNote;
 
     if (hudOn && now > hudUntil) hudOn = false; // what an operator turned on turns itself off
     hudT += dt;
@@ -334,6 +351,7 @@ interface Stage {
     }
     lastShown = shown === 'shown';
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
+    try { startShow(); introFades(); } catch (e) { console.error(e); }
     try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
     try { picture(shown, dt); } catch (e) { console.error(e); }
   }
@@ -411,6 +429,7 @@ function setUp(restored: () => void): Stage {
     const s = byName(lockName);
     if (s) director.lock(s, true); // a preview: it stays
   }
+  const warm = new Warmup(director); // every scene the director can show
 
   // ---- A lost GPU context comes back in this page ----
   // Three rebuilds its own state (programs, buffers, textures from their CPU copies, render targets); the
@@ -429,6 +448,7 @@ function setUp(restored: () => void): Stage {
     try { restoreBaked(); } catch (e) { console.error(e); }
     rung = 0;
     resize();
+    warm.reset(); // three compiles every program again: every scene is made ready again before it is shown
   });
   function restoreBaked(): void {
     const logo = U.uLogo.value;
@@ -449,6 +469,7 @@ function setUp(restored: () => void): Stage {
 
   // ---- Render targets: bounded, and proven complete before a frame is shown ----
   let rung = 0;          // the rung the targets stand on; the next allocation starts from it
+  let warmRung = -1;     // the rung the scenes are (being) made ready on
   let drawable = false;  // every target is complete
   let targetsNote = '';
 
@@ -551,6 +572,67 @@ function setUp(restored: () => void): Stage {
     return !(p && p.diagnostics && p.diagnostics.runnable === false);
   }
 
+  /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
+  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
+    const v = director.view;
+    mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
+    renderer.setRenderTarget(rtMix);
+    renderer.render(mixScene, quadCam);
+
+    // Bloom pumps a little with the beat
+    const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
+    bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
+    bloom.render(renderer, rtMix, rtMix, dt, false);
+
+    const fu = finalMat.uniforms;
+    fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
+    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
+    fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
+    fu.uFlashCol.value.copy(cur.frame.colors.a);
+    fu.uExposure.value = 0.75 + 0.2 * a.intensity;
+    renderer.setRenderTarget(null);
+    renderer.render(finalScene, quadCam);
+  }
+
+  // ---- Every scene made ready before it can be shown (warmup.ts): one frame's step of the round ----
+  function materials(s: Scene, fn: (m: THREE.Material) => void): void {
+    s.scene.traverse(function (o) {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      (Array.isArray(m) ? m : m ? [m] : []).forEach(fn);
+    });
+  }
+  function makeReady(a: AudioFrame, now: number, dt: number): void {
+    warm.step(now, {
+      compile: function (s: Scene): void {
+        // A scene the director is not drawing enters, as before it is shown: what it sets then is part of its programs
+        if (director.cur.scene !== s && !(director.prev && director.prev.scene === s)) s.enter();
+        renderer.setRenderTarget(rtB); // its programs as they are made for a scene target
+        renderer.compile(s.scene, s.camera);
+      },
+      compiled: function (s: Scene): boolean {
+        let done = true;
+        materials(s, function (m) {
+          const p = (renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+          if (done && p && !p.isReady()) done = false;
+        });
+        return done;
+      },
+      draw: function (s: Scene): boolean {
+        const c = director.cur, p = director.prev;
+        const f = c.scene === s ? c.frame : p && p.scene === s ? p.frame : warmFrame(c.frame);
+        updateShared(f);
+        s.update(f);
+        // Every part of it, wherever its camera looks and whatever this frame of it hides
+        drawWhole(s.scene, function () { renderSlot(s, rtB); });
+        let ok = true;
+        materials(s, function (m) { if (!runs(m)) ok = false; });
+        return ok;
+      },
+      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev); },
+      drop: function (s: Scene): void { faults++; director.markBroken(s, a); },
+    });
+  }
+
   return {
     scenes, director,
     pace: function (now: number, interval: number): void {
@@ -560,6 +642,8 @@ function setUp(restored: () => void): Stage {
     draw: function (a: AudioFrame, now: number, dt: number): Shown {
       if (lost || renderer.getContext().isContextLost()) return 'lost';
       if (!drawable) return 'no targets';
+      if (rung !== warmRung) { warmRung = rung; warm.reset(); } // targets of another kind (samples, format): new pipelines
+      if (!warm.done) { makeReady(a, now, dt); return 'warming'; } // it ends even when every scene is dropped
       if (!director.alive) return 'no scene';
       const cur = director.cur;
       // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
@@ -570,38 +654,23 @@ function setUp(restored: () => void): Stage {
       // What is composited must have been drawn this frame: a show that broke may have handed the screen to one
       // that was not (the next frame draws it)
       if (director.cur !== cur || !director.complete(drew)) return 'failed';
-      const prev = director.prev;
-      const v = director.view;
-      mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
-      renderer.setRenderTarget(rtMix);
-      renderer.render(mixScene, quadCam);
-
-      // Bloom pumps a little with the beat
-      const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-      bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
-      bloom.render(renderer, rtMix, rtMix, dt, false);
-
-      const fu = finalMat.uniforms;
-      fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-      fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
-      fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
-      fu.uFlashCol.value.copy(cur.frame.colors.a);
-      fu.uExposure.value = 0.75 + 0.2 * a.intensity;
-      renderer.setRenderTarget(null);
-      renderer.render(finalScene, quadCam);
+      composite(a, now, dt, cur, director.prev);
       if (renderer.getContext().isContextLost()) return 'lost';
       return runs(mixMat) && runs(finalMat) ? 'shown' : 'broken pass';
     },
     faults: function (): number { return faults; },
+    readiness: function (): Readiness { return warm; },
     lines: function (): string {
       return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
         ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
         (gov.measuring ? ' (measuring)' : '')) +
         '\ntargets ' + targetsNote + (lost ? ' · GPU CONTEXT LOST' : '') + (restores ? ' · restored ' + restores + 'x' : '') +
-        (director.alive ? '' : ' · NO SCENE LEFT');
+        (director.alive ? '' : ' · NO SCENE LEFT') +
+        (warm.done ? '' : ' · making scenes ready ' + (warm.ready + warm.dropped) + '/' + warm.total);
     },
     info: function (): Record<string, unknown> {
-      return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring };
+      return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring,
+        ready: warm.done, warmed: warm.ready, dropped: warm.dropped };
     },
   };
 }
