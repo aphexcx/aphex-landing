@@ -998,8 +998,9 @@ export function wayFor(variant: number, calm: boolean): number {
 export function figureFor(variant: number, calm: boolean): number {
   const v = Math.floor(variant);
   if (calm) return v % 2 ? FIG.STARS : FIG.NONE;
-  return [FIG.INVADERS, FIG.CRABS, FIG.COUNTDOWN, FIG.NONE][loopPhrase(v)];
+  return LOOP_FIGS[loopPhrase(v)];
 }
+const LOOP_FIGS = [FIG.INVADERS, FIG.CRABS, FIG.COUNTDOWN, FIG.NONE];
 
 /** The sign's colour in a phrase: a point on the palette's loop, kept off its palest colour (A). */
 export function signHue(variant: number): number {
@@ -1346,7 +1347,7 @@ export class Sign extends Base {
   }
 
   resize(w: number, h: number): void {
-    super.resize(w, h);
+    if (w > 0 && h > 0 && isFinite(w) && isFinite(h)) super.resize(w, h);
   }
 
   /** The inside of the sign is drawn (a dive) or not. The mesh stays in the scene with nothing to draw, so its
