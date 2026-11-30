@@ -115,12 +115,11 @@ test('Zoom Through: an own exit changes its picture (the light goes in), at rest
 });
 
 /** Two instances fed the same music: `moving` with a change of fields per frame, `still` at rest. */
-function twins(bpm: number, frames: number, move: (k: number) => Partial<Frame>): { diverged: number[]; after: number } {
+function twins(bpm: number, frames: number, move: (k: number) => Partial<Frame>): { diverged: number[] } {
   const moving = infiniteZoom(), still = infiniteZoom();
   moving.enter(); still.enter();
   const cm: Clock = { t: 10, beatPos: 64.3, travel: 50.2 }, cs: Clock = { t: 10, beatPos: 64.3, travel: 50.2 };
   const diverged: number[] = [];
-  let after = -1;
   for (let k = 0; k < frames; k++) {
     const variant = k < frames / 2 ? 1 : 2;   // a phrase's new variant lands mid-run, in both
     const inten = 0.9 - 0.6 * Math.min(1, k / 200);
@@ -130,9 +129,8 @@ function twins(bpm: number, frames: number, move: (k: number) => Partial<Frame>)
     still.update(frame(as, cs, variant, {}));
     const same = JSON.stringify(snap(moving)) === JSON.stringify(snap(still));
     if (!same) diverged.push(k);
-    if (mv.own === undefined && after < 0) after = k;
   }
-  return { diverged, after };
+  return { diverged };
 }
 
 test('Zoom Through: an exit run 0 to 0.6 and back to 0 ends exactly where never having moved would, frame for frame', function () {
