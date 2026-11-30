@@ -32,11 +32,12 @@ float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
 // Its own exit and entrance (only while one plays: uFront.w > 0). The city stands inside a front round the ground
 // seen behind the logo and lies sunk into the ground outside it: the front runs in to the logo as the city sinks,
 // out from it as the city rises. x: how much of the city stands at a ground point; y: how far the front lifts the
-// terraces past their height there (behind its edge); z: its glow (a rim at the edge, where the city breaks ground).
+// terraces past their height there (behind its edge); z: its glow (a rim near the edge, where the city breaks
+// ground; smooth at both ends, so no hard leading edge). Both profiles peak at 1.
 vec3 cityRise(vec2 w) {
   float s = clamp((uFront.z - length(w - uFront.xy)) / uFront.w, 0.0, 1.0);
   float r = 1.0 - s;
-  return vec3(s * s * (3.0 - 2.0 * s), 6.75 * s * s * r * uMove.z, 9.48 * s * r * r * r * uMove.x);
+  return vec3(s * s * (3.0 - 2.0 * s), 6.75 * s * s * r * uMove.z, 28.94 * s * s * r * r * r * uMove.x);
 }
 // a normal from a gradient, with a finite answer where the field is flat (normalize(0) is NaN)
 vec3 safeNormal(vec3 g, vec3 fallback) { float l2 = dot(g, g); return l2 > 1e-14 ? g * inversesqrt(l2) : fallback; }
