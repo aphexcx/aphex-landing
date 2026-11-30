@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, GEOM, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels,
-  WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, intoDot, logoDots, poseFor, signHue, textWidth, wayFor,
+  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, FUR_SAG, FurMotion, GEOM, ICON_W, POSES, RESP_DT, RESP_N, ROWS,
+  ROW_PITCH, Sign, SignPixels, WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, intoDot, logoDots, poseFor, signHue,
+  textWidth, totemPose, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { AT_REST, Colors, Frame, Moment, updateShared } from '../src/visualizer/scene';
 
@@ -433,7 +434,7 @@ test('Sign: double sided: the back face shows the same text, reading left to rig
 test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7): the light, the haze, the dust, the fur, the tunnel, the invaders', function () {
   const G = GEOM;
   const s = new Sign();
-  const sc = s as unknown as { furMat: THREE.ShaderMaterial; domeMat: THREE.ShaderMaterial; dustMat: THREE.ShaderMaterial; tunMat: THREE.ShaderMaterial; totem: THREE.Group };
+  const sc = s as unknown as { furMat: THREE.ShaderMaterial; fuzzMat: THREE.ShaderMaterial; domeMat: THREE.ShaderMaterial; dustMat: THREE.ShaderMaterial; tunMat: THREE.ShaderMaterial; totem: THREE.Group };
   const num = function (src: string, re: RegExp, what: string): number[] {
     const m = re.exec(src);
     assert.ok(m, what + ': not found in the shader');
@@ -452,13 +453,21 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
   const dust = num(sc.dustMat.vertexShader, /vec2 q = vec2\(clamp\(lp\.x, (-[\d.]+), ([\d.]+)\), clamp\(lp\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the dust');
   const fur = num(sc.furMat.vertexShader, /vec2 q = vec2\(clamp\(P\.x, (-[\d.]+), ([\d.]+)\), clamp\(P\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the fur');
   const [gate] = num(sc.tunMat.fragmentShader, /float c0 = floor\(h\.x \+ ([\d.]+)\)/, 'the tunnel');
-  // fur: no strand grows out of a face of dots (a root inside a window, in front of the front face or behind the back)
-  const g = (s.scene.getObjectByProperty('material', sc.furMat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
-  const root = g.getAttribute('aRoot');
-  let through = 0;
-  for (let i = 0; i < root.count; i++) {
-    const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
-    if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
+  // fur: no lock (or stray fibre) grows out of a face of dots (a root inside a window, in front of the front face or
+  // behind the back); the pole's locks hang from under the bar (rooted below it, growing down) or are its tuft above
+  let through = 0, roots = 0, poleUp = 0, poleBetween = 0, poleLocks = 0;
+  for (const mat of [sc.furMat, sc.fuzzMat]) {
+    const g = (s.scene.getObjectByProperty('material', mat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    const root = g.getAttribute('aRoot'), dir = g.getAttribute('aDir'), q = g.getAttribute('aQ');
+    for (let i = 0; i < root.count; i++) {
+      const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
+      roots++;
+      if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
+      if (q.getY(i) < 0.5) continue;
+      poleLocks++;
+      if (y > -G.BAR_Y && y < G.BAR_Y) poleBetween++;
+      if (y < -G.BAR_Y && dir.getY(i) >= 0) poleUp++;
+    }
   }
   // the invaders' rank on the panel, over every step of its bar in two phrases running, so marching both ways (the
   // phrase's own count sets the way: phrase 0 marches left, phrase 1 right; the leftmost and rightmost lit column)
@@ -490,7 +499,9 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
     ['the dust\'s window', close(dust[0], -G.WIN_X) && close(dust[1], G.WIN_X) && close(dust[2], -G.WIN_Y) && close(dust[3], G.WIN_Y), dust.join(',')],
     ['the fur\'s window', close(fur[0], -G.WIN_X) && close(fur[1], G.WIN_X) && close(fur[2], -G.WIN_Y) && close(fur[3], G.WIN_Y), fur.join(',')],
     ['the tunnel\'s gates centred on the columns', close(gate, (COLS - 1) / 2), String(gate)],
-    ['no fur grows out of a face', through === 0, through + ' roots'],
+    ['no fur grows out of a face', through === 0 && roots > 20000, through + ' of ' + roots + ' roots'],
+    ['the pole\'s fur hangs from under the bar (none between the faces)', poleBetween === 0 && poleLocks > 3000, poleBetween + ' of ' + poleLocks],
+    ['the pole\'s fur under the bar grows down', poleUp === 0, poleUp + ' growing up'],
     ['the invaders seen', frames > 20, frames + ' frames'],
     ['the invaders\' rank clear of the panel\'s left edge', left >= 1, String(left)],
     ['the invaders\' rank clear of the panel\'s right edge', right <= COLS - 2, String(right)],
@@ -939,4 +950,255 @@ test('Sign: the show\'s own clock may fire under its own move (a phrase line, a 
   }
   assert.equal(runs, 6 * 9 * 4);
   assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + runs + ' runs');
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// The fur (bead al-b3t): locks that move as physics would. The totem's sway and bob are known functions of the page's
+// clock and the beat, so the fur's answer (two damped springs to the apparent gravity in the bar's frame) is computed
+// in closed form from the last RESP_N steps of that motion: a function of the frame, nothing kept from frame to frame.
+// The claims: it hangs still at rest, settles after a stop, is the same at 60 and 120 frames a second, finite at any
+// dt, tips later than roots, long fur more than short; it keeps nothing (seen again it is the show simply playing); and
+// no point of it goes through the bar, the faces of dots or the pole.
+
+type PoseFn = (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3) => void;
+const showPose: PoseFn = function (t, beat, e, q, p) { totemPose(t, beat, 0, 0.85, e, q, p); };
+/** The totem's gravity in its own frame at a pose, in g. */
+function gravityIn(pose: PoseFn, t: number, beat: number): THREE.Vector3 {
+  const q = new THREE.Quaternion(), p = new THREE.Vector3();
+  pose(t, beat, new THREE.Euler(), q, p);
+  return new THREE.Vector3(0, -1, 0).applyQuaternion(q.invert());
+}
+/** A lock's tip tilt (a tangent: the shader's lockAt, its answer at s = 1 without the crimp) for rest direction d. */
+function tipTilt(m: FurMotion, c: number, d: THREE.Vector3, root: THREE.Vector3, L: number): THREE.Vector3 {
+  const G = m.b2[c].clone().sub(m.w2[c].clone().cross(root));
+  const along = G.dot(d);
+  return G.sub(d.clone().multiplyScalar(along)).multiplyScalar(FUR_SAG * L);
+}
+
+test('Sign: the fur moves as physics would: still at rest, settles after a stop, the same at 60 and 120 frames a second, finite at any dt, tips later than roots, long locks more than short', function () {
+  const rows: Array<[string, boolean, string]> = [];
+  const BPS = 126 / 60;
+  // ---- at rest: the answer is gravity in the bar's frame, exactly, every frame (no jitter, no drift) ----
+  {
+    const still: PoseFn = function (_t, _b, e, q, p) { showPose(3.7, 7.77, e, q, p); };
+    const m = new FurMotion();
+    const g = gravityIn(still, 0, 0);
+    let worst = 0, first = '', same = true;
+    for (let k = 0; k < 600; k++) {
+      m.answer(k / 60, k / 60 * BPS, 126, still);
+      for (let c = 0; c < 2; c++) {
+        worst = Math.max(worst, m.b1[c].distanceTo(g), m.b2[c].distanceTo(g), m.w1[c].length(), m.w2[c].length());
+      }
+      const h = [m.b1, m.b2, m.w1, m.w2].map(function (v) { return v.map(function (x) { return x.toArray().join(','); }).join(';'); }).join('|');
+      if (k === 0) first = h; else if (h !== first) same = false;
+    }
+    rows.push(['at rest it hangs as gravity pulls it', worst < 1e-12, worst.toExponential(2)]);
+    rows.push(['at rest nothing changes from frame to frame', same, '']);
+  }
+  // ---- a sudden stop: it swings on, decays, and from one window after the stop it is still ----
+  {
+    const T0 = 6.0;
+    const stop: PoseFn = function (t, beat, e, q, p) { if (t > T0) { beat = T0 * BPS; t = T0; } showPose(t, beat, e, q, p); };
+    const g = gravityIn(stop, T0, T0 * BPS);
+    const m = new FurMotion();
+    let early = 0, late = 0, turns = 0, prevSide = 0, prevH = '', stillAfter = true, after = 0;
+    for (let k = 0; k <= 180; k++) {
+      const t = T0 + k / 60;
+      m.answer(t, t * BPS, 126, stop);
+      for (let c = 0; c < 2; c++) {
+        const dev = m.b2[c].clone().sub(g).length() + m.w2[c].length() * 0.5;
+        if (t - T0 <= 0.4) early = Math.max(early, dev);
+        if (t - T0 >= 1.0 && t - T0 < RESP_N * RESP_DT) late = Math.max(late, dev);
+      }
+      const side = Math.sign(m.b2[1].clone().sub(g).x);
+      if (k > 0 && side !== 0 && prevSide !== 0 && side !== prevSide) turns++;
+      if (side !== 0) prevSide = side;
+      if (t - T0 > RESP_N * RESP_DT + RESP_DT) {
+        const h = m.b2[1].toArray().join(',') + m.b1[0].toArray().join(',');
+        if (after > 0 && h !== prevH) stillAfter = false;
+        prevH = h; after++;
+      }
+    }
+    rows.push(['after a stop it swings past (the long locks turn back at least twice)', turns >= 2, turns + ' turns']);
+    rows.push(['after a stop the swing decays (1 s on, under a fifth of the first 0.4 s)', late < early / 5, late.toFixed(4) + ' of ' + early.toFixed(4)]);
+    rows.push(['one window after a stop it is still', stillAfter && after > 10, after + ' frames']);
+  }
+  // ---- the same show at 60 and at 120 frames a second: the fur's motion the same at the same moment ----
+  {
+    const a = new Sign(), b = new Sign();
+    a.enter(); b.enter();
+    let differ = -1;
+    for (let k = 0; k < 1200 && differ < 0; k++) {
+      const fa = furFrame(k / 60, 1 / 60);
+      updateShared(fa); a.update(fa);
+      for (const kk of [2 * k - 1, 2 * k]) { if (kk < 0) continue; const fb = furFrame(kk / 120, 1 / 120); updateShared(fb); b.update(fb); }
+      if (furMotionOf(a) !== furMotionOf(b)) differ = k;
+    }
+    rows.push(['the whole show at 60 and at 120 frames a second: the same', differ < 0, differ < 0 ? '' : 'frame ' + differ]);
+  }
+  // ---- the whole show for four minutes (14,400 frames) at any dt (0, 3 s stalls, up to 0.1 s): finite, bounded ----
+  {
+    const s = new Sign();
+    const R = (function () { let x = 7; return function () { x = (x * 16807) % 2147483647; return x / 2147483647; }; })();
+    let bad: string | null = null, maxG = 0;
+    const fm = (s as unknown as { furMotion: FurMotion }).furMotion;
+    play(s, 240, { v0: 2, bdFrom: 200, bdTo: 300, dt: function (n) { return n % 997 === 500 ? 3 : n % 13 === 0 ? 0 : R() * 0.1; }, each: function () {
+      for (let c = 0; c < 2; c++) maxG = Math.max(maxG, fm.b1[c].length(), fm.b2[c].length());
+      if (!bad) bad = nonFinite(s);
+    } });
+    rows.push(['14,400 frames at any dt, stalls and dt 0: finite', bad === null, String(bad)]);
+    rows.push(['... and the apparent gravity bounded (under 4 g)', maxG < 4, maxG.toFixed(2) + ' g']);
+  }
+  // ---- tips later than roots; long locks more than short ----
+  {
+    // the tips' half (stage 2) peaks later after a jolt than the roots' half (stage 1)
+    const T0 = 6.0;
+    const jolt: PoseFn = function (t, beat, e, q, p) { showPose(T0, T0 * BPS, e, q, p); if (t > T0 && t < T0 + 0.05) p.y += 0.02; };
+    const g = gravityIn(jolt, T0, 0);
+    const m = new FurMotion();
+    const peak = [[0, 0], [0, 0]], at = [[0, 0], [0, 0]];
+    for (let k = 0; k <= 120; k++) {
+      const t = T0 + k / 120;
+      m.answer(t, t * BPS, 126, jolt);
+      for (let c = 0; c < 2; c++) {
+        const d1 = m.b1[c].clone().sub(g).length(), d2 = m.b2[c].clone().sub(g).length();
+        if (d1 > peak[c][0]) { peak[c][0] = d1; at[c][0] = t; }
+        if (d2 > peak[c][1]) { peak[c][1] = d2; at[c][1] = t; }
+      }
+    }
+    rows.push(['after a jolt the tips peak later than the roots (the bar\'s fur)', at[0][1] > at[0][0] + 0.01, (at[0][0] - T0).toFixed(3) + ' s, ' + (at[0][1] - T0).toFixed(3) + ' s']);
+    rows.push(['after a jolt the tips peak later than the roots (the long locks)', at[1][1] > at[1][0] + 0.01, (at[1][0] - T0).toFixed(3) + ' s, ' + (at[1][1] - T0).toFixed(3) + ' s']);
+    // over the show's beats a long lock of the pole swings further than a short lock of the bar's front
+    const pole = { c: 1, d: new THREE.Vector3(0.3, -1, 0).normalize(), r: new THREE.Vector3(0.026, -0.4, GEOM.POLE_Z), L: 0.15 };
+    const front = { c: 0, d: new THREE.Vector3(0, 0.6, 0.8), r: new THREE.Vector3(0.2, GEOM.WIN_Y + 0.015, 0.002), L: 0.05 };
+    const swing = function (l: typeof pole): number {
+      const mm = new FurMotion();
+      let lo = 1e9, hi = -1e9;
+      for (let k = 0; k < 240; k++) {
+        const t = 10 + k / 60;
+        mm.answer(t, t * BPS, 126, showPose);
+        const x = tipTilt(mm, l.c, l.d, l.r, l.L).length();
+        lo = Math.min(lo, x); hi = Math.max(hi, x);
+      }
+      return hi - lo;
+    };
+    const sp = swing(pole), sf = swing(front);
+    rows.push(['over the beats a long lock swings further than a short one', sp > 2 * sf, sp.toFixed(3) + ' vs ' + sf.toFixed(3)]);
+  }
+  // ---- the shader reads it as tested: the tilt towards the apparent gravity across a lock, by its length ----
+  {
+    const fs = (new Sign() as unknown as { furMat: THREE.ShaderMaterial }).furMat.vertexShader;
+    rows.push(['the shader: a lock feels the springs\' answer, root half to tip half', /vec3 G = mix\(uB1\[c\] - cross\(uW1\[c\], aRoot\), uB2\[c\] - cross\(uW2\[c\], aRoot\), s\);/.test(fs), '']);
+    rows.push(['the shader: it tilts by the answer across it, times its length', /vec3 tilt = \(G - aDir \* along [^;]*\) \* \(uSag \* L \* aQ\.z\);/.test(fs), '']);
+  }
+  const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
+  assert.deepEqual(bad, [], rows.length + ' claims');
+});
+
+/** The frame of the music at time t, 126 BPM from beat 0.37 (t and beat not summed: two runs meet at the same frame). */
+function furFrame(t: number, dt: number): Frame {
+  const beat = 0.37 + t * 126 / 60, bi = Math.floor(beat), ph = beat - bi;
+  const prev = Math.floor(beat - Math.max(dt, 1 / 60) * 126 / 60);
+  const onBeat = bi > prev;
+  const a = audio({
+    time: t, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat,
+    onBar: onBeat && bi % 4 === 0, onPhrase: onBeat && bi % 16 === 0,
+  });
+  return Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16) }, AT_REST) as Frame;
+}
+
+/** The fur's motion as the shader gets it (main's uSwing and uGrav before al-b3t; the springs' answers after). */
+function furMotionOf(s: Sign): string {
+  const u = (s as unknown as { furMat: THREE.ShaderMaterial }).furMat.uniforms;
+  const keys = Object.keys(u).filter(function (k) { return /^u(Swing|Grav|B1|B2|W1|W2)$/.test(k); }).sort();
+  assert.ok(keys.length > 0, 'the fur\'s motion uniforms');
+  return keys.map(function (k) {
+    const v = u[k].value as THREE.Vector3 | THREE.Vector3[];
+    return k + '=' + (Array.isArray(v) ? v.map(function (x) { return x.toArray().join(','); }).join(';') : v.toArray().join(','));
+  }).join(' ');
+}
+
+test('Sign: the fur keeps nothing from frame to frame: seen again after a gap (with or without enter()), after a 3 s stall in one frame, or after frames of dt 0, it moves exactly as a show that never stopped', function () {
+  const motion = furMotionOf;
+  const N = 900;
+  const A: string[] = [];
+  const a = new Sign();
+  a.enter();
+  for (let k = 0; k < N; k++) { const f = furFrame(k / 60, 1 / 60); updateShared(f); a.update(f); A.push(motion(a)); }
+  const cases: Array<{ name: string; skip: (k: number) => boolean; dt: (k: number) => number; enterAt?: number }> = [
+    { name: 'unseen for 2 s, back with no enter()', skip: function (k) { return k >= 300 && k < 420; }, dt: function () { return 1 / 60; } },
+    { name: 'unseen for 2 s, back with enter()', skip: function (k) { return k >= 300 && k < 420; }, dt: function () { return 1 / 60; }, enterAt: 420 },
+    { name: 'a stall of 3 s in one frame', skip: function (k) { return k >= 300 && k < 479; }, dt: function (k) { return k === 479 ? 3 : 1 / 60; } },
+    { name: 'frames of dt 0', skip: function () { return false; }, dt: function (k) { return k % 7 === 3 ? 0 : 1 / 60; } },
+  ];
+  const bad: string[] = [];
+  for (const c of cases) {
+    const s = new Sign();
+    s.enter();
+    for (let k = 0; k < N; k++) {
+      if (c.skip(k)) continue;
+      if (c.enterAt === k) s.enter();
+      const f = furFrame(k / 60, c.dt(k));
+      updateShared(f);
+      s.update(f);
+      if (k >= 300 && motion(s) !== A[k]) { bad.push(c.name + ': frame ' + k); break; }
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Sign: no point of the fur goes through the bar, the faces of dots or the pole: every lock and stray fibre ends in keepOut, whose measures are the grid\'s', function () {
+  const G = GEOM;
+  const s = new Sign();
+  const sc = s as unknown as { furMat: THREE.ShaderMaterial; fuzzMat: THREE.ShaderMaterial };
+  const rows: Array<[string, boolean, string]> = [];
+  for (const [name, m] of [['the locks', sc.furMat], ['the stray fibres', sc.fuzzMat]] as Array<[string, THREE.ShaderMaterial]>) {
+    rows.push([name + ': every point of a lock is kept out', /return keepOut\(aRoot \+ dir \* \(L \* s\) \+ cr\);/.test(m.vertexShader) && /vec3 P = lockAt\(s, t1, t2, lean\);/.test(m.vertexShader), '']);
+  }
+  const vs = sc.furMat.vertexShader;
+  const num = function (re: RegExp): number[] { const r = re.exec(vs); return r ? r.slice(1).map(Number) : [NaN]; };
+  const box = num(/vec3 h = vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\);/);
+  const ctr = num(/vec3 c = vec3\(0\.0, 0\.0, ([-\d.]+)\);/);
+  const win = num(/bool inWin = abs\(P\.x\) < ([\d.]+) && abs\(P\.y\) < ([\d.]+);/);
+  const slab = num(/\(P\.z > 0\.0 && P\.z < ([\d.]+)\) \|\| \(P\.z < ([-\d.]+) && P\.z > ([-\d.]+)\)/);
+  const pole = num(/vec2 rp = P\.xz - vec2\(0\.0, ([-\d.]+)\);/).concat(num(/P\.y > ([-\d.]+) && P\.y < ([\d.]+) && rl < ([\d.]+)\)/));
+  const close = function (a: number, b: number): boolean { return Math.abs(a - b) < 1e-4; };
+  rows.push(['the bar: its body and the gap', close(box[0], G.BAR_X + G.FUR_GAP) && close(box[1], G.BAR_Y + G.FUR_GAP) && close(box[2], -G.BAR_BACK / 2 + G.FUR_GAP) && close(ctr[0], G.BAR_BACK / 2), box.join(',') + ' @ ' + ctr[0]]);
+  rows.push(['the faces: the windows of dots', close(win[0], G.WIN_X) && close(win[1], G.WIN_Y), win.join(',')]);
+  rows.push(['the faces: the clear space in front of each', close(slab[0], G.FACE_CLEAR) && close(slab[1], G.BAR_BACK) && close(slab[2], G.BAR_BACK - G.FACE_CLEAR), slab.join(',')]);
+  rows.push(['the pole', close(pole[0], G.POLE_Z) && close(pole[1], G.FUR_POLE_LOW - 0.05) && close(pole[2], G.POLE_TOP) && close(pole[3], G.POLE_R + G.FUR_GAP), pole.join(',')]);
+  // keepOut as the shader has it (its three steps with the numbers read above), over points all round the totem:
+  // nothing it returns is inside the bar, in front of a window of dots, or inside the pole
+  const keep = function (P: THREE.Vector3): THREE.Vector3 {
+    const q = P.clone().sub(new THREE.Vector3(0, 0, ctr[0]));
+    const pen = [box[0] - Math.abs(q.x), box[1] - Math.abs(q.y), box[2] - Math.abs(q.z)];
+    if (pen[0] > 0 && pen[1] > 0 && pen[2] > 0) {
+      if (pen[0] < pen[1] && pen[0] < pen[2]) q.x = q.x < 0 ? -box[0] : box[0];
+      else if (pen[1] < pen[2]) q.y = q.y < 0 ? -box[1] : box[1];
+      else q.z = q.z < 0 ? -box[2] : box[2];
+      P = q.add(new THREE.Vector3(0, 0, ctr[0]));
+    }
+    if (Math.abs(P.x) < win[0] && Math.abs(P.y) < win[1] && ((P.z > 0 && P.z < slab[0]) || (P.z < slab[1] && P.z > slab[2]))) P.y = P.y < 0 ? -win[1] : win[1];
+    const rx = P.x, rz = P.z - pole[0], rl = Math.hypot(rx, rz);
+    if ((P.y < -box[1] + G.FUR_GAP || P.y > box[1] - G.FUR_GAP) && P.y > pole[1] && P.y < pole[2] && rl < pole[3]) {
+      const k = pole[3] / Math.max(rl, 1e-5);
+      P.x = rx * k; P.z = pole[0] + rz * k;
+    }
+    return P;
+  };
+  const R = (function () { let x = 3; return function () { x = (x * 16807) % 2147483647; return x / 2147483647; }; })();
+  let inBar = 0, inFace = 0, inPole = 0;
+  for (let i = 0; i < 200000; i++) {
+    const P = keep(new THREE.Vector3((R() - 0.5) * 1.3, -0.7 + R() * 0.95, -0.12 + R() * 0.2));
+    const e = 1e-9;
+    if (Math.abs(P.x) < G.BAR_X - e && Math.abs(P.y) < G.BAR_Y - e && P.z < -e && P.z > G.BAR_BACK + e) inBar++;
+    if (Math.abs(P.x) < G.WIN_X - e && Math.abs(P.y) < G.WIN_Y - e && ((P.z > e && P.z < G.FACE_CLEAR - e) || (P.z < G.BAR_BACK - e && P.z > G.BAR_BACK - G.FACE_CLEAR + e))) inFace++;
+    if (P.y > G.FUR_POLE_LOW && P.y < G.POLE_TOP && Math.hypot(P.x, P.z - G.POLE_Z) < G.POLE_R - e) inPole++;
+  }
+  rows.push(['200,000 points round the totem kept out: none in the bar', inBar === 0, String(inBar)]);
+  rows.push(['... none in front of a window of dots', inFace === 0, String(inFace)]);
+  rows.push(['... none in the pole', inPole === 0, String(inPole)]);
+  const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
+  assert.deepEqual(bad, [], rows.length + ' rows');
 });
