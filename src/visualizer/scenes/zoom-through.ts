@@ -28,7 +28,8 @@ const WARP_AT = 0.27;
  * Its own move (transitions-interface.md): the light's front, in log-depth (layers from the camera), from where
  * the whole nest is lit (OUT_FROM: nearer than the passing layer) to where all of it is dark, the nebula too
  * (OUT_TO: past the deepest layer drawn, NL = 5, and the nebula behind it at 6); its softness; the flare riding it;
- * and how much the lens opens (the nest falls away as its light goes in).
+ * and how much wider the lens is when an entrance begins (it closes to the usual one as the light pours out: a push
+ * into the nest on top of the flight; an exit leaves the lens alone, so the flight never runs backwards on screen).
  */
 export const OUT_FROM = -1.2;
 export const OUT_TO = 7.5;
@@ -515,9 +516,9 @@ class ZoomThrough extends ShaderScene {
 
   /**
    * Its own exit and entrance: the light is drawn back down the nest into the core, logo by logo from the camera
-   * in, each trim flaring as the front goes past, the lens opening as the nest falls away, until the logos are
-   * embers round the glowing core; and it pours back out of the core the same way (on a drop in one beat, the
-   * page's flash on top). At a phrase it leaves through the set's zoom-through: into its own core and out.
+   * in, each trim flaring as the front goes past, until the logos are embers round the glowing core; and it pours
+   * back out of the core the same way, the lens pushing in as it comes (on a drop in one beat, the page's flash on
+   * top). At a phrase it leaves through the set's zoom-through: into its own core and out.
    */
   moves: Moves = {
     exit: { break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
@@ -599,7 +600,7 @@ class ZoomThrough extends ShaderScene {
     const g = moveOf(f);
     const ge = g * g * (3 - 2 * g);
     this.u.uOut.value.set(outFront(g), OUT_SOFT, OUT_FLARE * Math.min(1, g * 10), g);
-    this.u.uFoc.value = this.foc * (1 - OUT_LENS * ge);
+    this.u.uFoc.value = this.foc * (1 - (f.exit > 0 ? 0 : OUT_LENS * ge));
 
     // A pulse leaves the core on the off-beat and lands on the big logo on the kick
     // (stronger when it lands on the bar's downbeat)

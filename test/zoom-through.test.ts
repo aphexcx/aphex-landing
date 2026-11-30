@@ -109,7 +109,9 @@ test('Zoom Through: an own exit changes its picture (the light goes in), at rest
   s.update(frame(step(c, 1 / 60, 128, 0.9), c, 0, { exit: 0.5, own: true, moment: 'break', moveBeats: 12 }));
   const mid = snap(s);
   assert.ok(mid.uOut[3] === 0.5 && mid.uOut[2] > 0, 'half way, the move is drawn: ' + mid.uOut);
-  assert.ok(mid.uFoc[0] < rest.uFoc[0], 'the lens opens as the nest falls away');
+  assert.equal(mid.uFoc[0], rest.uFoc[0], 'an exit leaves the lens alone');
+  s.update(frame(step(c, 1 / 60, 128, 0.9), c, 0, { arrive: 0.5, own: true, moment: 'phrase', moveBeats: 3 }));
+  assert.ok(snap(s).uFoc[0] < rest.uFoc[0], 'half way into an entrance the lens is still wider than the usual one');
 });
 
 /** Two instances fed the same music: `moving` with a change of fields per frame, `still` at rest. */
@@ -176,7 +178,7 @@ function whole(bpm: number, side: 'exit' | 'arrive', moment: Moment, beats: numb
   const s = infiniteZoom();
   s.enter();
   const c: Clock = { t: 5, beatPos: 31.7, travel: 22.1 };
-  const fronts: number[] = [], bad: string[] = [];
+  const fronts: number[] = [], focs: number[] = [], bad: string[] = [];
   let lo = Infinity, hi = -Infinity, focLo = Infinity, focHi = -Infinity;
   let pos = 0;
   for (let k = 0; pos < beats && k < 100000; k++) {
@@ -189,10 +191,11 @@ function whole(bpm: number, side: 'exit' | 'arrive', moment: Moment, beats: numb
     const u = snap(s);
     bad.push(...allFinite(u));
     fronts.push(u.uOut[0]);
+    focs.push(u.uFoc[0]);
     lo = Math.min(lo, ...u.uOut); hi = Math.max(hi, ...u.uOut);
     focLo = Math.min(focLo, u.uFoc[0]); focHi = Math.max(focHi, u.uFoc[0]);
   }
-  return { s, fronts, bad, lo, hi, focLo, focHi };
+  return { s, fronts, focs, bad, lo, hi, focLo, focHi };
 }
 
 test('Zoom Through: a whole exit and a whole entrance are finite and bounded at 120, 128, 140 and 174 BPM, with dt 0 and a stall', function () {
@@ -204,10 +207,13 @@ test('Zoom Through: a whole exit and a whole entrance are finite and bounded at 
       assert.deepEqual([...new Set(w.bad)], [], at + ': every uniform finite');
       assert.ok(w.lo >= OUT_FROM && w.hi <= OUT_TO, at + ': the move\'s uniforms inside their range: ' + w.lo + '..' + w.hi);
       assert.ok(w.focLo >= 1.2 * 0.8 - 1e-9 && w.focHi <= 1.2 + 1e-9, at + ': the lens inside its range: ' + w.focLo + '..' + w.focHi);
-      // the drawn front goes one way only while the move goes on: in for an exit, out for an entrance
+      // the drawn front goes one way only while the move goes on: in for an exit, out for an entrance; and the
+      // flight is never drawn backwards: an exit leaves the lens alone, an entrance only closes it (a push in)
       for (let i = 1; i < w.fronts.length; i++) {
         const d = w.fronts[i] - w.fronts[i - 1];
         assert.ok(side === 'exit' ? d >= 0 : d <= 0, at + ': the light\'s front stepped back at frame ' + i);
+        const dl = w.focs[i] - w.focs[i - 1];
+        assert.ok(side === 'exit' ? dl === 0 : dl >= 0, at + ': the lens opened (the flight drawn backwards) at frame ' + i);
       }
       const end = snap(w.s);
       if (side === 'exit') assert.deepEqual(end.uOut.slice(2), [OUT_FLARE, 1], at + ': the exit ends with the light all the way in');
