@@ -383,16 +383,19 @@ vec3 chrome(vec3 pos, vec3 rd, vec3 n, float t, bool deep){
 // metal beads thrown up by a kick's splash: ten little chrome spheres on ballistic arcs
 void beads(vec3 ro, vec3 rd, vec4 sp, float amp, inout float tBest, inout vec3 col){
     float age = sp.z;
-    // its own exit and entrance: a splash throws beads only as far as the metal surely is at its spot (none from the
-    // bare floor; they shrink away as the metal drains from under them); 1 while no move of mine plays
-    float vis = lmFront.x < 2. ? pourWet(sp.xy, SWELL_MAX) : 1.;
-    if(age > .55 || amp <= 0. || vis <= 0.) return;
+    // (its own exit and entrance: amp is the splash's strength as decided on its kick's frame, 0 for a kick on the
+    // bare floor, so such a splash never throws a bead however the metal comes after)
+    if(age > .55 || amp <= 0.) return;
     for(int i = 0; i < 10; i++){
         float fi = float(i);
         vec3 L = beadLaunch(sp.xy, amp, fi);
         vec3 c = vec3(sp.xy + L.xy*age, L.z*age - BEAD_G*age*age);
         if(c.z < 0.) continue;
-        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)))*vis;
+        // each bead is drawn as the metal surely under it now: it shrinks away over the bare floor (a drain passing
+        // under it, or flying out past the metal's edge); 1 while no move of mine plays
+        float vb = lmFront.x < 2. ? pourWet(c.xy, SWELL_MAX) : 1.;
+        if(vb <= 0.) continue;
+        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)))*vb;
         vec3 oc = ro - c;
         float b = dot(oc, rd), cc = dot(oc, oc) - rad*rad, hh = b*b - cc;
         if(hh > 0.){
@@ -562,6 +565,15 @@ export function pourFront(f: Pick<Frame, 'exit' | 'arrive' | 'own' | 'moveBeats'
   return [POUR_FULL, 0];
 }
 const POUR_CAP = 0.42; // as the GLSL's: the metal wells up from under the letters' midline, pool x -CAP .. CAP
+const SWELL_MAX = 0.93; // as the GLSL's: the swell's highest
+const THUMP_REACH = 0.24; // the letters' thump ring's farthest from their midline (its peak .03 out of the outline, +1 width)
+/** The metal SURELY at pool spot (x, y) for the front `fr` (lmFront): the shader's pourWet at the swell's highest. */
+function pourSureAt(fr: THREE.Vector3, x: number, y: number): number {
+  if (fr.x >= 2) return 1;
+  const d = Math.sqrt(Math.pow(Math.max(Math.abs(x) - POUR_CAP, 0), 2) + y * y);
+  const k = Math.min(1, Math.max(0, (fr.x - Math.min((d + POUR_LOBE * SWELL_MAX) / fr.z, 1)) / fr.y));
+  return k * k * (3 - 2 * k);
+}
 /**
  * The farthest out from where the metal wells up (the distance to the letters' midline, the shader's pourOut, pool
  * units) that the camera lmCam sees on a screen of this aspect. The distance to a segment is convex, so its most
@@ -617,6 +629,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves } {
   let lastT = Infinity;
   let rise = 0;
   let surge = 0;
+  let splashMetal = 1; // the metal surely at the last splash's spot on its kick's frame (decided then, kept)
+  let thumpDue = NaN;  // the music's beat of a drop whose thump is owed (NaN: none)
   // The metal's stream, as drawn: the travel (slows right down in breakdowns) plus a shove on each beat. The
   // shove follows the MUSIC's beat phase (never the scene's own count) and its size is latched when the beat
   // starts. What is drawn moves by the frame's step of the two, and a step back (the shove's ease-out outrunning a
@@ -685,21 +699,33 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves } {
         cam[2] * (1 + 0.04 * Math.sin(t * 0.09)) * lift,
         cam[3],
       );
-      // the kick: a splash somewhere off the letters throws up beads (the last two are tracked)
+      // its own exit and entrance: how far out the metal reaches, as a share of what the camera sees now (set before
+      // anything below decides by it)
+      const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
+      // the kick: a splash somewhere off the letters throws up beads (the last two are tracked). Its strength is
+      // decided on the kick's frame by the metal surely at its spot then, and kept: a splash that struck the bare floor
+      // never throws a bead or pushes a ring, however the metal comes after (1 while no move of mine plays)
       const sa = u.lmSplash.value, sb = u.lmSplashB.value;
-      if (entered) { sa.z = 9; sb.z = 9; }
+      if (entered) { sa.z = 9; sb.z = 9; splashMetal = pourSureAt(front, sa.x, sa.y); }
       sa.z += dt; sb.z += dt;
       if (a.onKick) {
         sb.copy(sa);
         offLetters(sa, 0.8, 0.55);
         sa.z = 0;
-        sa.w = Math.min(1, 0.3 + a.intensity);
+        splashMetal = pourSureAt(front, sa.x, sa.y);
+        sa.w = Math.min(1, 0.3 + a.intensity) * splashMetal;
       }
       // the original's kick splash, its strength from the page's kick envelope (in place of the mic's 30-150 Hz band)
       const kx = Math.min(1, Math.max(0, (a.kick - 0.55) / 0.45));
-      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx);
-      // the letters thump once a bar and jump on every kick; the drop: a big thump
-      u.lmThump.value = a.onDrop ? 1.2 : a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
+      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx) * splashMetal;
+      // the letters thump once a bar and jump on every kick; the drop: a big thump. The drop's is owed on the drop's
+      // frame and lands inside the drop's beat on the first frame the metal surely covers its ring (on the drop's
+      // frame itself while no move of mine plays; on an own drop entrance a few frames into the flood)
+      if (entered) thumpDue = NaN;
+      if (a.onDrop) thumpDue = a.beatPos;
+      let thump = a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
+      if (a.beatPos - thumpDue < 1 && pourSureAt(front, 0, THUMP_REACH) >= 0.9) { thump = 1.2; thumpDue = NaN; }
+      u.lmThump.value = thump;
       // the letters jump on each kick; at the drop they surge up out of the metal and settle back over seconds
       if (entered) { rise = 0; surge = 0; }
       if (a.onKick) rise = Math.max(rise, 0.006 * Math.min(1, a.intensity + 0.2));
@@ -726,8 +752,6 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves } {
       // colour routing: some phrases mix in the original's rainbow film
       const wantRainbow = f.variant % 3 === 2 ? 0.45 : 0;
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
-      // its own exit and entrance: how far out the metal reaches, as a share of what the camera sees now
-      u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
     },
   });
   return Object.assign(scene, { moves: MOVES });

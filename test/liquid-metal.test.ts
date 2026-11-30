@@ -330,6 +330,24 @@ function playSteps(steps: Step[], bpm: number, breakdown = false): Array<Record<
   });
 }
 function still(n: number): Step[] { const r: Step[] = []; for (let i = 0; i < n; i++) r.push({ dt: 1 / 60, change: {} }); return r; }
+/**
+ * Frame i of a moved run and of a run that never moved, as the show draws them once its move is over: every uniform
+ * exactly, but a splash launched while the move played (the front not past everything on its kick's frame) keeps the
+ * strength decided then for its whole life (round 3: a kick on the bare floor never throws a bead later), so its
+ * strength, and while it is the newest its push, are left out (past 0.8 s nothing reads them: its landings and beads are
+ * over). The time rows check those splashes themselves.
+ */
+function atHome(moved: Array<Record<string, number[]>>, plain: Array<Record<string, number[]>>, i: number): [Record<string, number[]>, Record<string, number[]>] {
+  let launchA = -1, launchB = -1;
+  for (let j = 0; j <= i; j++) {
+    if (j > 0 && moved[j].lmSplash[2] < moved[j - 1].lmSplash[2]) { launchB = launchA; launchA = j; }
+  }
+  const inMove = function (j: number): boolean { return j >= 0 && moved[j].lmFront[0] < 2; };
+  const a = JSON.parse(JSON.stringify(moved[i])), b = JSON.parse(JSON.stringify(plain[i]));
+  if (inMove(launchA)) { a.lmSplash[3] = b.lmSplash[3] = -1; a.lmSplashNow[0] = b.lmSplashNow[0] = -1; }
+  if (inMove(launchB)) a.lmSplashB[3] = b.lmSplashB[3] = -1;
+  return [a, b];
+}
 
 test('Liquid Metal declares its own moves: the drain at a breakdown and a phrase, the pour at a breakdown, a return, a phrase and on a drop', function () {
   const m = liquidMetal().moves;
@@ -396,7 +414,7 @@ RUN_BACK.forEach(function ([name, change, peak, breakdown]) {
     let differed = false;
     moved.forEach(function (u, i) {
       if (i > 0 && i < 2 * N && JSON.stringify(u) !== JSON.stringify(plain[i])) differed = true;
-      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(u, plain[i], 'frame ' + i);
+      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) { const [x, y] = atHome(moved, plain, i); assert.deepEqual(x, y, 'frame ' + i); }
     });
     assert.ok(differed, 'the move showed at all');
   });
@@ -442,7 +460,7 @@ TEMPI.forEach(function (bpm) {
         const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
         assert.deepEqual(bad, [], 'frame ' + i + ': not finite');
         const [x, y, z] = u.lmFront;
-        if (Object.keys(steps[i].change).length === 0) { assert.deepEqual(u, plain[i], 'at home after the move, frame ' + i); return; }
+        if (Object.keys(steps[i].change).length === 0) { const [x, y] = atHome(moved, plain, i); assert.deepEqual(x, y, 'at home after the move, frame ' + i); return; }
         assert.ok(x >= 0 && x <= 1 + edge + 1e-12 && y === edge && z > 0 && z <= 4, 'frame ' + i + ': front ' + u.lmFront);
         // the front, as a share of what is seen, only ever goes the move's way (equal on a frame of dt 0)
         assert.ok(m.side === 'exit' ? x <= last + 1e-12 : x >= last - 1e-12, 'frame ' + i + ': the front went back (' + last + ' to ' + x + ')');
