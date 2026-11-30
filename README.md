@@ -88,3 +88,13 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 ## Credits
 
 - Horizon (`src/visualizer/scenes/horizon.ts`): the eclipse's lensed ring and disc band are after the look of 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (the look only; no code from it).
+- Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
+- Iso City (`src/visualizer/scenes/iso-city.ts`) is ported from [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali.
+- Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
+- Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
+- Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
+- The live visualizer's Shaderlamp scene (`src/visualizer/scenes/shaderlamp.ts`) is ported from [Shaderlamp](https://www.shadertoy.com/view/MdjyRm) by lherm.
+- Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
+- The live visualizer's Cyber Fuji scene (`src/visualizer/scenes/cyber-fuji.ts`) is ported from [Cyber Fuji 2020 audio reactive](https://www.shadertoy.com/view/fd2GRw) by Chaotnix, which is built on [Cyber Fuji 2020](https://www.shadertoy.com/view/Wt33Wf) by kaiware007.
+- Dancing Cubes (`src/visualizer/scenes/dancing-cubes.ts`): ported from 'dancing cubes' by sclavel, https://www.shadertoy.com/view/MsdBR8, which is built on 'Raymarched Reflections' by Shane, https://www.shadertoy.com/view/4dt3zn.
+- Liquid Metal (`src/visualizer/scenes/liquid-metal.ts`): ported from 'Liquid metal pour' by JJCreate, https://www.shadertoy.com/view/sXy3Wd.

@@ -251,7 +251,7 @@ vec3 sky(vec3 rd, float detail) {
     float gw = clamp((0.25 - yy) * 0.42, 0.0, 0.55) * uLookB.x;
     float aa = 7.0 / SUN_R / (uRes.y * FOCAL) * 1.5;   // one pixel of the band pattern
     float fs = fract(s);
-    float gap = (1.0 - smoothstep(gw - aa, gw + aa, fs)) + smoothstep(1.0 - aa, 1.0 + aa, fs);
+    float gap = smoothstep(-aa, aa, fs) * (1.0 - smoothstep(gw - aa, gw + aa, fs)) + smoothstep(1.0 - aa, 1.0 + aa, fs);
     float slat = 1.0 - clamp(gap * smoothstep(0.0, 2.0 * aa, gw), 0.0, 1.0);   // no gap, no seam
     vec2 mo = vec2((1.0 - ecl) * SUN_R * 2.5, (1.0 - ecl) * SUN_R * 0.7);
     float md = length(sv - mo);
@@ -273,10 +273,10 @@ vec3 sky(vec3 rd, float detail) {
 
   // Far mountains, low on the horizon, clear of the monument
   float ridge = (0.004 + 0.05 * (vnoise(vec2(az * 9.0 + 40.0, 3.0)) * 0.65 + vnoise(vec2(az * 26.0, 7.0)) * 0.35)) * smoothstep(0.14, 0.55, abs(az));
-  if (detail > 0.5 && el < ridge) {
+  if (detail > 0.5 && ridge > 0.0 && el < ridge) {
     float edge = exp(-(ridge - el) * 260.0);
     vec3 haze = mix(nB, nC, 0.5) * 0.09 * (1.0 - 0.5 * ecl);
-    col = haze * (0.45 + 0.55 * (1.0 - smoothstep(-0.03, 0.0, el - ridge + 0.03))) + mix(nB, nA, 0.4) * edge * 0.5 * exp(-abs(az) * 1.6);
+    col = haze * (0.45 + 0.55 * (1.0 - smoothstep(-0.03, 0.0, el - ridge))) + mix(nB, nA, 0.4) * edge * 0.5 * exp(-abs(az) * 1.6);
   }
   return col;
 }
@@ -447,18 +447,21 @@ void main() {
       // valley floor and the mirror road
       float road = 1.0 - smoothstep(ROAD - 0.15, ROAD + 0.15, abs(P.x));
       vec2 rq = P.xz;
-      float rx = 0.005 * sin(rq.y * (4433.0 * WZ) + uTime * 1.9) + 0.003 * sin(rq.y * (8084.0 * WZ) - rq.x * 0.8 + uTime * 1.3);
-      float rz = 0.008 * sin(rq.y * (2347.0 * WZ) - uTime * 1.1) + 0.005 * sin(rq.y * (5997.0 * WZ) + rq.x * 1.1 + uTime * 2.1);
+      float rf = 1.0 - smoothstep(0.4, 2.0, fwz);   // ripples finer than a pixel would only speckle
+      float rx = rf * (0.005 * sin(rq.y * (4433.0 * WZ) + uTime * 1.9) + 0.003 * sin(rq.y * (8084.0 * WZ) - rq.x * 0.8 + uTime * 1.3));
+      float rz = rf * (0.008 * sin(rq.y * (2347.0 * WZ) - uTime * 1.1) + 0.005 * sin(rq.y * (5997.0 * WZ) + rq.x * 1.1 + uTime * 2.1));
       vec3 mirror = vec3(0.0);
       if (road > 0.0) {
         vec3 nrm = normalize(vec3(rx, 1.0, rz * (1.0 + uBass)));
         vec3 rr = reflect(rd, nrm);
+        rr = normalize(vec3(rr.x, max(rr.y, 0.002), rr.z));   // a ripple never tips it under the horizon
         vec3 refl = sky(rr, 1.0);
         float tmr = (P.z - (uZ - D)) / max(-rr.z, 1e-3);   // < 0: this bit of road lies past the monument
-        vec3 pr = P + rr * tmr;
-        vec2 lpr = vec2(pr.x / MW, (pr.y - MY) / MW);
-        float covr = logoCov(lpr, 1.0) * step(0.0, tmr);
-        if (tmr > 0.0) refl = monument(refl + beams(lpr), lpr, lpS, sunRl, covr);
+        if (tmr > 0.0) {
+          vec3 pr = P + rr * tmr;
+          vec2 lpr = vec2(pr.x / MW, (pr.y - MY) / MW);
+          refl = monument(refl + beams(lpr), lpr, lpS, sunRl, logoCov(lpr, 1.0));
+        }
         float fres = 0.05 + 0.95 * pow(clamp(1.0 - dot(nrm, -rd), 0.0, 1.0), 5.0);
         mirror = refl * mix(0.25, 0.75, fres);
         // glitter where the road holds the sun: tiny glints that twinkle with the hats
