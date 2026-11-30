@@ -493,13 +493,16 @@ export class Director {
     const c = this.change;
     const beat = a.beatPos;
     // A real drop: a new peak show on its kick. The show on screen decides: a rest show (however it came in) is
-    // always ended by it; a peak show only from DROP_CUT_BEATS after its own coming in
+    // always ended by it, and so is one that a change the music cannot take back (a key's, a lock's) is bringing
+    // in; a peak show only from DROP_CUT_BEATS after its own coming in
     if (a.onDrop) {
       const on = this.shown();
-      if (on.role === 'break' || beat - on.cameIn >= DROP_CUT_BEATS) {
+      const to = this.next ? this.next.role : c && this.prev && !c.serves ? (c.dir > 0 ? this.cur : this.prev).role : on.role;
+      if (on.role === 'break' || to === 'break' || beat - on.cameIn >= DROP_CUT_BEATS) {
         this.begin('drop', this.pick('peak'), 'peak', a);
-      } else this.nextPalette();
-      return;
+        return;
+      }
+      this.nextPalette(); // the show stays, the palette changes; a change the music has taken back turns on this frame
     }
     if (this.next) return; // a key's or a lock's change is waiting for the MIX under way to clear
     // A breakdown's change or a return the music has taken back runs backwards, and on again if it comes back

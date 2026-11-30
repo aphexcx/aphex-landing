@@ -448,7 +448,7 @@ test('M3 minor 3: a drop that does not cut (a young peak show) turns a return th
     s.until(function () { return !!d.change && d.cur.role === 'peak'; }, 20);
     s.until(function () { return !d.change; }, 8);
     s.bd = true;                                   // the breakdown at once: straight back to the rest show
-    s.until(function () { return !!d.change && d.cur.role === 'break'; }, 2);
+    s.until(function () { return !!d.change && d.cur.role === 'break' && d.mix >= 0.2; }, 2); // a fifth into its MIX
     const c = d.change, peak = d.prev && d.prev.scene;
     s.bd = false;
     s.step({ onDrop: true });                      // the peak show still most on screen, a few beats old: no cut
