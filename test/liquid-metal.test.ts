@@ -364,7 +364,7 @@ test('every pour term of the Image pass is behind its guard, which the front at 
   assert.equal(count(/if\(lmFront\.x < 2\.\)/g), 3, 'three guarded places: the walls\' mirror, the lip, the floor');
   // pourWet and bareFloor are defined once and called only in guarded places; POUR_LIP only in the lip's
   assert.equal(count(/pourWet\(/g), 4, 'pourWet: its definition, two calls in guarded blocks and the beads\' (round 2)');
-  assert.ok(/float vis = lmFront\.x < 2\. \? pourWet\(sp\.xy, SWELL_MAX\) : 1\.;/.test(src), 'the beads\' call is guarded');
+  assert.ok(/float vb = lmFront\.x < 2\. \? pourWet\(c\.xy, SWELL_MAX\) : 1\.;/.test(src), 'the beads\' call is guarded (round 3: each bead\'s own ground)');
   assert.equal(count(/bareFloor\(/g), 3, 'bareFloor: its definition and two guarded calls');
   assert.ok(/if\(lmFront\.x < 2\.\) c = mix\(bareFloor\(r\), c, pourWet\(qq, h0\)\);/.test(src), 'the walls\' mirror of the bare floor is guarded');
   assert.ok(/if\(lmFront\.x < 2\.\)\{\s*wet = pourWet\(q, h0\);[^}]*POUR_LIP[^}]*\}/.test(src), 'the lip is inside the guarded block');
@@ -531,7 +531,7 @@ const LAYERS: Array<[string, string, RegExp, (fr: number[], x: number, y: number
   ['the pool: the swell, the ripples, the meniscus, the letters mirrored in it', 'image', /col = mix\(bareFloor\(rd\), col, wet\);/, pourWetAt],
   ['the lip (the metal\'s own normal, its colour drawn x the metal)', 'image', /g -= [^;]*POUR_LIP\*4\.\*wet\*\(1\. - wet\)/, pourWetAt],
   ['the letters\' walls mirroring the pool', 'image', /c = mix\(bareFloor\(r\), c, pourWet\(qq, h0\)\);/, pourWetAt],
-  ['the beads a kick\'s splash throws', 'image', /float vis = lmFront\.x < 2\. \? pourWet\(sp\.xy, SWELL_MAX\) : 1\.;/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+  ['the beads a kick\'s splash throws (each at its own ground, round 3)', 'image', /float vb = lmFront\.x < 2\. \? pourWet\(c\.xy, SWELL_MAX\) : 1\.;/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
   ['a kick\'s splash pushed into the ripple grid', 'A', /h -= sure\*lmSplashNow\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
   ['a drip pushed into the ripple grid', 'A', /h -= sure\*lmDrip\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
   ['a bead\'s landing pushed into the ripple grid', 'A', /h -= sure\*\.35\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
@@ -589,6 +589,152 @@ test('Liquid Metal: at a pour\'s end and a drain\'s start the pool past what the
     for (const d of [0.5, 1, 1.5, 3, 8]) assert.ok(pourWetAt(fr, SEG + d, 0, SWELL_MAX) > 0.999, m.name + ': bare ' + d + ' out');
   });
   assert.ok(/min\(\(length\(pourOut\(q\)\) \+ POUR_LOBE\*h0\)\/lmFront\.z, 1\.\)/.test(passSource('image')), 'the shader counts a spot past the reach as at its edge');
+});
+
+// ---- Round 3 (gate r2): what is decided at one moment stays decided (TIME rows: the front moves) ----
+// A kick's splash is decided on the kick's frame by that frame's front: its strength is the metal surely at its spot
+// then, kept for its whole life (a splash that struck the bare floor never throws a bead or pushes a ring, however the
+// front moves after). Each bead is drawn as the metal under it now, and once gone it never comes back. The drop's
+// thump, owed on the drop's frame, lands inside the drop's beat on the first frame the metal surely covers its ring.
+
+const BASE_SPLASH = 1; // the splash's strength at intensity 0.9: min(1, 0.3 + 0.9)
+const THUMP_REACH = 0.24; // the thump ring's farthest from the letters' midline (its peak 0.03 out of the outline, +1 width)
+interface TimedStep { dt: number; change: Change; kick?: boolean; drop?: boolean }
+/**
+ * Plays timed steps through a fresh Liquid Metal at bpm: a groove at intensity 0.9 with no kick, bar or phrase but
+ * where a step says (a kick, the drop), every splash at `spot` (Math.random answers so); look `variant`. Returns every
+ * uniform after each step.
+ */
+function playTimed(steps: TimedStep[], bpm: number, spot: [number, number], variant = 1): Array<Record<string, number[]>> {
+  const orig = Math.random;
+  const r = [(spot[0] / 0.8 + 1) / 2, (spot[1] / 0.55 + 1) / 2];
+  let n = 0;
+  Math.random = function () { return r[n++ % 2]; };
+  try {
+    const s = liquidMetal();
+    const out: Array<Record<string, number[]>> = [];
+    const colors = { a: new THREE.Color(1, 0.3, 0.8), b: new THREE.Color(0.2, 0.9, 1), c: new THREE.Color(0.4, 0, 1) };
+    let sec = 0, beatPos = 20.37, travel = 50, kick = 0;
+    steps.forEach(function (st) {
+      sec += st.dt;
+      beatPos += st.dt * bpm / 60;
+      const bi = Math.floor(beatPos);
+      kick = st.kick || st.drop ? 1 : kick * Math.exp(-st.dt * 9);
+      travel += st.dt * bpm / 60;
+      const a = audio({
+        time: sec, dt: st.dt, bpm, beatPos, beatPhase: beatPos - bi, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + beatPos - bi) / 4,
+        beat: Math.exp(-(beatPos - bi) * 5), kick, intensity: 0.9, onBeat: !!(st.kick || st.drop), onKick: !!(st.kick || st.drop),
+        onDrop: !!st.drop, dropFlash: st.drop ? 1 : 0,
+      });
+      const f = Object.assign({ audio: a, t: sec, beats: beatPos - 20.37, travel, dt: st.dt, colors, variant }, AT_REST, st.change) as Frame;
+      onFrame(s)(f, s);
+      out.push(snapshot(s));
+    });
+    return out;
+  } finally { Math.random = orig; }
+}
+/** A whole own move at bpm and fps as the page plays it (its first frame one frame's worth in), then `after` s at rest. */
+function moveSteps(side: 'exit' | 'arrive', moment: Moment, beats: number, bpm: number, fps: number, after: number): TimedStep[] {
+  const steps: TimedStep[] = [];
+  const dt = 1 / fps, total = Math.ceil(beats * 60 / bpm * fps) + Math.ceil(after * fps);
+  for (let i = 1; i <= total; i++) {
+    const v = i * dt * bpm / 60 / beats;
+    steps.push({ dt, change: v >= 1 ? {} : side === 'exit' ? { exit: v, moment, own: true, moveBeats: beats } : { arrive: v, moment, own: true, moveBeats: beats } });
+  }
+  return steps;
+}
+const TIMED: Array<{ name: string; side: 'exit' | 'arrive'; moment: Moment; beats: number }> = [
+  { name: 'the flood on a drop', side: 'arrive', moment: 'drop', beats: 1 },
+  { name: 'the pour at a return', side: 'arrive', moment: 'return', beats: 3 },
+  { name: 'the pour at a return, fitted', side: 'arrive', moment: 'return', beats: 12 / 7 },
+  { name: 'the pour at a phrase', side: 'arrive', moment: 'phrase', beats: 6 },
+  { name: 'the drain at a phrase', side: 'exit', moment: 'phrase', beats: 4 },
+  { name: 'the drain at a breakdown', side: 'exit', moment: 'break', beats: 8 },
+];
+const SPOTS: Array<[number, number]> = [[0.65, 0.3], [-0.7, 0.35], [0.2, -0.45], [-0.75, -0.1]];
+// beads in flight, sampled over the shader's launch ranges: a direction every 45 degrees, speeds 0.1 and 0.3 a second
+const BEAD_V: Array<[number, number]> = [];
+for (let k = 0; k < 8; k++) for (const sp of [0.1, 0.3]) BEAD_V.push([Math.cos(k * Math.PI / 4) * sp, Math.sin(k * Math.PI / 4) * sp]);
+
+test('Liquid Metal: a splash is decided on its kick\'s frame and stays so; a bead once gone never comes back (TIME rows: moving fronts x a kick before, as and after the front passes x 0.8 s after)', function () {
+  let rows = 0;
+  const bad: string[] = [];
+  TIMED.forEach(function (m) {
+    [120, 128, 140, 174].forEach(function (bpm) {
+      SPOTS.forEach(function (spot) {
+        const steps = moveSteps(m.side, m.moment, m.beats, bpm, 60, 1);
+        if (m.moment === 'drop') steps[0].drop = true; // the drop's frame carries the drop and its kick
+        // the metal surely at the spot, frame by frame, with no kick of mine (the drop's own kick is at the spot too)
+        const probe = playTimed(steps, bpm, spot);
+        const sure = probe.map(function (u) { return pourWetAt(u.lmFront, spot[0], spot[1], SWELL_MAX); });
+        const moving = steps.map(function (s) { return Object.keys(s.change).length > 0; });
+        const at: { [k: string]: number } = {};
+        const firstDry = sure.findIndex(function (v, i) { return moving[i] && v === 0; });
+        const firstAs = sure.findIndex(function (v, i) { return moving[i] && v > 0 && v < 1; });
+        const firstWet = sure.findIndex(function (v, i) { return moving[i] && v === 1; });
+        if (firstDry >= 0) at.dry = firstDry;
+        if (firstAs >= 0) at.as = firstAs;
+        if (firstWet >= 0) at.wet = firstWet;
+        Object.keys(at).forEach(function (when) {
+          const k = at[when];
+          const run = steps.map(function (s, i) { return Object.assign({}, s, { kick: s.kick || i === k }); });
+          const u = playTimed(run, bpm, spot);
+          const launched = pourWetAt(u[k].lmFront, spot[0], spot[1], SWELL_MAX); // the metal surely there at the kick
+          const w = u[k].lmSplash[3];
+          const label = m.name + ' ' + bpm + ' BPM, spot ' + spot + ', kick ' + when + ' (frame ' + k + ', metal ' + launched.toFixed(3) + ')';
+          if (Math.abs(w - BASE_SPLASH * launched) > 1e-9) bad.push(label + ': strength ' + w + ', the metal there at the kick ' + launched);
+          const seenOnce = BEAD_V.map(function () { return false; }), goneAfter = BEAD_V.map(function () { return false; });
+          for (let j = k; j < u.length && (j - k) / 60 <= 0.8; j++) {
+            const sa = u[j].lmSplash;
+            if (Math.abs(sa[0] - spot[0]) > 1e-12 || Math.abs(sa[1] - spot[1]) > 1e-12 || sa[3] !== w) { bad.push(label + ': the splash changed at frame ' + j + ' (' + sa + ')'); break; }
+            if (launched === 0 && u[j].lmSplashNow[0] !== 0) { bad.push(label + ': a ring pushed at frame ' + j + ' from a splash that struck the bare floor'); break; }
+            if (u[j].lmSplashNow[0] > 0.25 * launched + 1e-12) { bad.push(label + ': the splash pushes more than the metal at its kick at frame ' + j); break; }
+            const age = sa[2];
+            if (w <= 0 || age > 0.55) continue;
+            BEAD_V.forEach(function (v, b) {
+              const vis = pourWetAt(u[j].lmFront, spot[0] + v[0] * age, spot[1] + v[1] * age, SWELL_MAX);
+              if (vis > 0 && goneAfter[b]) bad.push(label + ': bead ' + b + ' came back at frame ' + j);
+              if (vis > 0) seenOnce[b] = true; else if (seenOnce[b]) goneAfter[b] = true;
+            });
+          }
+          rows++;
+        });
+      });
+    });
+  });
+  console.log('# time rows (moving front x kick before / as / after the front passes x 0.8 s): ' + rows);
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+  assert.ok(rows >= 100, 'rows: ' + rows);
+});
+
+// The drop's thump, owed on the drop's frame, lands inside the drop's beat on the metal: fed the real drop frame (own,
+// moment drop, moveBeats 1, arrive one frame's worth, the drop and its kick) at 120 to 174 BPM, 60 and 120 frames a
+// second, the straight-down look and a tilted one; and while it simply plays, on the drop's frame itself as before.
+test('Liquid Metal: the drop\'s thump lands on the metal inside the drop\'s beat (TIME rows: the real drop frame)', function () {
+  const rows: string[] = [];
+  [120, 128, 140, 174].forEach(function (bpm) {
+    [60, 120].forEach(function (fps) {
+      [0, 1].forEach(function (variant) {
+        const steps = moveSteps('arrive', 'drop', 1, bpm, fps, 1);
+        steps[0].drop = true;
+        const u = playTimed(steps, bpm, [0.65, 0.3], variant);
+        const thumps = u.map(function (x, i) { return [i, x.lmThump[0]]; }).filter(function (p) { return p[1] > 0; });
+        const label = bpm + ' BPM ' + fps + ' fps look ' + variant;
+        assert.equal(thumps.length, 1, label + ': thumps ' + JSON.stringify(thumps));
+        const [i, v] = thumps[0];
+        assert.equal(v, 1.2, label + ': the drop\'s thump');
+        assert.ok((i + 1) / fps * bpm / 60 <= 1, label + ': it landed after the drop\'s beat (frame ' + i + ')');
+        const ring = pourWetAt(u[i].lmFront, 0, THUMP_REACH, SWELL_MAX);
+        assert.ok(ring >= 0.9, label + ': it landed where the metal is not (the ring\'s farthest ' + ring.toFixed(3) + ', frame ' + i + ')');
+        rows.push(label + ' frame ' + i + ' (' + ((i + 1) / fps * bpm / 60).toFixed(2) + ' beat)');
+      });
+    });
+    // simply playing: the drop's frame itself, as before
+    const rest: TimedStep[] = [{ dt: 1 / 60, change: {}, drop: true }, { dt: 1 / 60, change: {} }];
+    const u = playTimed(rest, bpm, [0.65, 0.3]);
+    assert.deepEqual([u[0].lmThump[0], u[1].lmThump[0]], [1.2, 0], bpm + ' BPM at rest');
+  });
+  console.log('# the drop\'s thump lands: ' + rows.join('; '));
 });
 
 // Gate r1, minor 3: the lip leans away from the letters' midline, which turns over across it in the gaps between the
