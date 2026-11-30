@@ -14,7 +14,7 @@ import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
 import { Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
-import { Scene, U, updateShared } from './scene';
+import { Scene, U } from './scene';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -533,33 +533,15 @@ function setUp(restored: () => void): Stage {
       if (!drawable) return 'no targets';
       if (!director.alive) return 'no scene';
       const cur = director.cur;
-      const prev = director.prev;
-      try {
-        updateShared(cur.frame);
-        cur.scene.update(cur.frame);
-        // During the leaving show's own exit only its picture is seen (the mixer reads rtB alone): the show
-        // coming in is updated but not drawn yet
-        if (!prev || director.mix > 0) renderSlot(cur.scene, rtA);
-      } catch (e) {
-        faults++;
-        console.error('scene error', cur.scene.name, e);
-        director.markBroken(cur.scene, a);
-        return 'failed';
-      }
-      if (prev && director.mix < 1) {
-        try {
-          updateShared(prev.frame);
-          prev.scene.update(prev.frame);
-          renderSlot(prev.scene, rtB);
-        } catch (e) {
-          faults++;
-          director.markBroken(prev.scene, a);
-        }
-        updateShared(cur.frame); // restore shared uniforms for consistency
-      }
+      // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
+      const drew = director.drawSeen(a, function (s, which) { renderSlot(s.scene, which === 'cur' ? rtA : rtB); });
+      faults += drew.faults;
       // A scene whose shader would not compile drew black without throwing: it goes like one that threw
-      const bad = director.checkPrograms(a, runs);
-      if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
+      faults += director.checkPrograms(a, runs);
+      // What is composited must have been drawn this frame: a show that broke may have handed the screen to one
+      // that was not (the next frame draws it)
+      if (director.cur !== cur || !director.complete(drew)) return 'failed';
+      const prev = director.prev;
       const v = director.view;
       mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
       renderer.setRenderTarget(rtMix);
