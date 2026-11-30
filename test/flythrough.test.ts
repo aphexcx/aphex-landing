@@ -837,3 +837,49 @@ test('Flythrough: lights out is not beat-shaped: it draws the same whatever beat
   for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(curves[0][i] - curves[1][i]), Math.abs(curves[0][i] - curves[2][i]));
   assert.ok(n > 400 && worst < 0.02, n + ' samples, worst difference ' + worst);
 });
+
+// ---- 7. The ignition run forward, called off, and resumed (the gate's r2 m2 and m3) ----------------------------------
+// arrive advancing, falling (a called-off or interrupted entrance runs back), and falling then advancing again, from
+// five beat phases at 174 BPM: no light changes faster than the bound; while arrive falls the front never moves forward
+// and no flare rises; an entrance ending just after a beat lets its flare go without a jump.
+test('Flythrough: the ignition forward, called off and resumed: nothing pops, the retreat only retreats, no flare fires in it', function () {
+  const bad: string[] = [];
+  const rows: string[] = [];
+  const bpm = 174, rate = function (B: number, at: number): number { return Math.max(1, at * B / 4) / B; };
+  for (const B of [1, 12 / 7, 3, 6]) for (const ph of [0, 0.08, 2 / 7, 0.38, 0.64]) for (const kind of ['forward', 'calloff', 'resume']) {
+    const s = fresh(1)[0];
+    const start = 16 + ph;
+    // arrive as the director moves it: forward 1/B a beat; called off at 0.7, back at its undo speed; resumed at 0.3
+    let ar = 0, dir = 1, last = start;
+    const at: Array<[number, number]> = [];
+    side([s], 12, start + B + 6, bpm, function (p) {
+      const db = Math.max(0, p - Math.max(last, start)); last = Math.max(last, p);
+      if (p > start) {
+        if (dir > 0) { ar = Math.min(1, ar + db / B); if (kind !== 'forward' && ar >= 0.7 && at.length === 0) { dir = -1; at.push([p, ar]); } }
+        else { ar = Math.max(0, ar - db * rate(B, 0.7)); if (kind === 'resume' && ar <= 0.3) { dir = 1; at.push([p, ar]); } }
+      }
+      return { own: true, moment: 'return', moveBeats: B, exit: 0, arrive: ar };
+    }, function () { return {}; }, (function () {
+      let prevAr = 0, prevY = -1, prevZ = 0, prevL: number[] | null = null;
+      return function () {
+        const u = (s as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+        const L = u.uLights.value, W = u.uLitW.value;
+        const now: number[] = [];
+        for (let a = 0; a <= 1000; a += 5) now.push(lightsOn(L, W, a));
+        const tag = 'B ' + B.toFixed(2) + ' from ' + ph.toFixed(2) + ' ' + kind + ' at arrive ' + ar.toFixed(3);
+        if (prevL) {
+          let w = 0; for (let i = 0; i < now.length; i++) w = Math.max(w, Math.abs(now[i] - prevL[i]));
+          if (w > (B <= 1 ? 0.5 : 0.34)) bad.push(tag + ': a light changes by ' + w.toFixed(3) + ' in one frame');
+        }
+        if (ar < prevAr && ar > 0) {
+          if (L.y > prevY + 1e-9) bad.push(tag + ': the front moves forward while arrive falls');
+          if (L.z > prevZ + 1e-9) bad.push(tag + ': a flare rises while arrive falls');
+        }
+        prevAr = ar; prevY = L.y; prevZ = L.z; prevL = now;
+      };
+    })());
+    rows.push(B.toFixed(2) + '/' + ph.toFixed(2) + '/' + kind);
+  }
+  assert.ok(rows.length === 60);
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
+});
