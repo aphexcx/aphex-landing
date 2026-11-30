@@ -86,6 +86,11 @@ export function litAt(ahead: number): number {
 function litFront(g: number, w: number): number {
   return -w + g * (1 + 2 * w);
 }
+/** The ignition's staircase on the music's beat x: a step on every whole beat, leaping on it and settling. */
+function litStep(x: number): number {
+  const n = Math.floor(x), f = x - n;
+  return n + 1 - (1 - f) * (1 - f);
+}
 /** A soft edge for a move of `beats` beats: as wide a share of it as each light needs to take 3 frames at 174 BPM. */
 function litEdge(beats: number, k: number): number {
   return clamp(k / Math.max(beats, 0.25), 0.04, 0.5);
@@ -1066,6 +1071,7 @@ export class Flythrough extends Base {
     const kick = (a.kick || 0) * kin;
     const drop = a.dropFlash || 0;
     const v = f.variant || 0;
+    const live = (isFinite(a.beatIndex) ? a.beatIndex : 0) + fb;   // the music's running beat
 
     // ---- Its own exit and entrance: the corridor's lights ----
     // Pure functions of exit and arrive (a change that runs backwards undoes them; nothing here is stepped or
@@ -1086,15 +1092,20 @@ export class Flythrough extends Base {
         gather = ex * ex * (3 - 2 * ex);
       }
       if (ar < 1) {
-        // Ignition: a stretch on each beat of the move (the front leaps on the beat and settles), so the lights catch
-        // on the music's beats; normalised so that arrive 1 is all of them, whatever the move's length
-        const b = ar * B, n = Math.floor(b), fr = b - n;
-        const nB = Math.floor(B), frB = B - nB;
-        const P = (n + 1 - (1 - fr) * (1 - fr)) / (nB + 1 - (1 - frB) * (1 - frB));
+        // Ignition: a stretch on each beat of the MUSIC (the front leaps on the beat and settles), wherever the move
+        // began (after a leaving show's own exit it begins off the beat): the steps are the live beat's, normalised
+        // over the move from where arrive began (s0) to where it ends (s1). A pure function of arrive, moveBeats and the
+        // live beat: arrive 0 is none of it, arrive 1 all, and a called-off entrance runs back exactly.
+        const s0 = live - ar * B, den = Math.max(litStep(s0 + B) - litStep(s0), 1e-6);
+        const P = clamp((litStep(live) - litStep(s0)) / den, 0, 1);
         Lw.y = litEdge(B, 0.6);
         Lt.y = litFront(P + 0.6 * P * (1 - P), Lw.y);   // (a little faster near: a stretch you see on the first beat)
-        // each stretch flares as it catches: a bump inside its beat, 0 at both ends, gone by the end of the move
-        Lt.z = 0.8 * 16 * fr * fr * (1 - fr) * (1 - fr) * Math.min(1, 8 * (1 - P));
+        // each stretch flares as it catches, on the beat: a bump round each whole beat of the music, as strong as the
+        // move stands at that beat (none at its start or its end); the strength changes only at half-beats, where the
+        // bump is nothing
+        const k = Math.round(live), d = live - k;
+        const Pk = clamp((litStep(k) - litStep(s0)) / den, 0, 1);
+        Lt.z = 0.8 * Math.exp(-(d * d) / 0.0225) * Math.min(1, 8 * Math.min(P, Pk)) * Math.min(1, 8 * (1 - Pk));
         gather = Math.max(gather, (1 - P) * (1 - P));
       }
       Lt.w = gather;
@@ -1109,7 +1120,6 @@ export class Flythrough extends Base {
     // each landing the next gate exactly on a beat at between 0.4 and 2.5 times the normal speed (slower only
     // right before a gate); a segment that lands on a downbeat of the phrase hands over to the lock. So no gate
     // is passed off the beat and nothing warps. A DROP snaps forward (under one gate) under the page's flash.
-    const live = (isFinite(a.beatIndex) ? a.beatIndex : 0) + fb;
     // The clock's step this frame: the page passes a long frame on whole (up to 0.5 s), so a stall is not a clock step
     const step = clamp(f.dt || 0, 0, 0.5) * bpm / 60;
     const vt = mod(v, 4);

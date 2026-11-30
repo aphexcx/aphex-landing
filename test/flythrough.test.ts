@@ -736,9 +736,13 @@ test('Flythrough: in its own moves no light comes on or goes out in one frame, a
   const bad: string[] = [];
   for (const mv of MOVES) {
     let worst = 0, where = '';
-    for (const bpm of TEMPI) {
+    // an entrance also from off the beat (after a leaving show's own exit), at the fastest tempo
+    const runs: Array<[number, number]> = [];
+    for (const bpm of TEMPI) runs.push([bpm, 0]);
+    if (mv.field === 'arrive') runs.push([174, 2 / 7], [174, 0.64]);
+    for (const [bpm, ph] of runs) {
       const s = fresh(1)[0];
-      const start = 16, len = mv.back ? mv.beats * mv.back * 2 : mv.beats;
+      const start = 16 + ph, len = mv.back ? mv.beats * mv.back * 2 : mv.beats;
       let last: number[] | null = null;
       side([s], 12, start + len + 1, bpm, function (p) {
         // outside its run the move holds its ends, as the page does (an entrance waits at 0, an exit leaves at 1)
@@ -748,7 +752,7 @@ test('Flythrough: in its own moves no light comes on or goes out in one frame, a
         return mv.field === 'exit' ? { own: true, moment: mv.moment, moveBeats: mv.beats, exit: v, arrive: 1 } : { own: true, moment: mv.moment, moveBeats: mv.beats, exit: 0, arrive: v };
       }, function () { return {}; }, function (p) {
         const now = lights(s);
-        if (last) for (let i = 0; i < now.length; i++) if (Math.abs(now[i] - last[i]) > worst) { worst = Math.abs(now[i] - last[i]); where = bpm + ' BPM, beat ' + (p - start).toFixed(3) + ' of the move, ' + i * 2 + ' ahead'; }
+        if (last) for (let i = 0; i < now.length; i++) if (Math.abs(now[i] - last[i]) > worst) { worst = Math.abs(now[i] - last[i]); where = bpm + ' BPM from ' + ph.toFixed(2) + ', beat ' + (p - start).toFixed(3) + ' of the move, ' + i * 2 + ' ahead'; }
         last = now;
       });
     }
@@ -793,8 +797,10 @@ test('Flythrough: the ignition leaps and flares on the music\'s beats, whatever 
       // (both steps wholly inside the move: the frame that holds its start is only part of a step)
       const grows = b > 1e-9 && b > a * 1.05 && ps[i - 2] >= start - 1e-9 && ps[i] < end;
       if (grows && !was) {
-        leaps++; leapAt.push(Math.floor(ps[i]));
-        if (Math.floor(ps[i]) === Math.floor(ps[i - 1])) bad.push(tag + ': a leap at ' + ps[i].toFixed(3) + ', off the beat');
+        // the step that grows is the frame's from ps[i - 1] to ps[i]: a whole beat must lie in it (either end counts)
+        const k = Math.ceil(ps[i - 1] - 1e-9);
+        leaps++; leapAt.push(k);
+        if (k > ps[i] + 1e-9) bad.push(tag + ': a leap at ' + ps[i].toFixed(3) + ', off the beat');
       }
       was = grows;
     }
