@@ -447,13 +447,15 @@ class FractalPyramid extends ShaderScene {
     // on a drop it bursts from the kick: most of it in the first third of the beat
     if (coming && f.moment === 'drop') undone = undone * undone * undone;
     // The folds come undone the last first, each over a soft edge of at least FOLD_EDGE beats of the move (a share
-    // of the move, wider for a short one: a drop's one beat opens all eight almost together)
+    // of the move, wider for a short one: a drop's one beat opens all eight almost together). Fold 7 begins on the
+    // move's first frame and fold 0 ends at the span's end: fold i over (7 - i) / (7 + soft) to (7 - i + soft) /
+    // (7 + soft) of the span (the order of the sums keeps both ends exact: 1 at rest, 0 at the span's end).
     const mb = f.moveBeats > 0 ? f.moveBeats : 1;
     const r = FOLD_EDGE / (mb * FOLD_SPAN);
-    const soft = r < 0.97 ? Math.min(32, Math.max(1.5, 8 * r / (1 - r))) : 32;
-    const done = 1 - clamp01(undone / FOLD_SPAN);
+    const soft = r < 0.97 ? Math.min(32, Math.max(1.5, 7 * r / (1 - r))) : 32;
+    const u = clamp01(undone / FOLD_SPAN);
     const w = this.uFoldW.value;
-    for (let i = 0; i < 8; i++) w[i] = smooth((done * (8 + soft) - i) / soft);
+    for (let i = 0; i < 8; i++) w[i] = smooth((7 - i + soft - u * (7 + soft)) / soft);
     // the one crystal grows out of the heart (quickly at first, so it is there before the swarm has gone), as big
     // on screen in every look; and the swarm's light gathers at the heart
     const gx = clamp01((undone - GEM_FROM) / (GEM_TO - GEM_FROM));
