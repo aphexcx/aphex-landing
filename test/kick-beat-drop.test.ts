@@ -7,7 +7,12 @@
 // minor 1) a kick beat that proves the waiting first kick while that kick's click is still under a
 // quarter second old: the kick beat's peak lies 0.2 s or more after the click (so it is a second kick)
 // and is read before the click's quarter second ends. Forced here: the counted kick beat is put in at
-// that moment. A drop a kick beat proves leaves the clock where it is. One table.
+// that moment. Its sibling (the gate's PR 98 minor): a kick of the kick test's heard without the full bass
+// while the first waits (it proves nothing), then 0.2 s or more later a kick beat counted as the bass
+// comes in, inside that onset's quarter second. Forced the same way. The class: on a proven drop the
+// click's branch is taken only when the proof is the kick test's own kick. A drop a kick beat proves
+// leaves the clock where it is; a second kick of the kick test's that proves a waiting one (the normal
+// groove's return in doubt) still lands its drop on a downbeat. One table.
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
@@ -18,7 +23,8 @@ import { SR, setRate } from './harness/synth';
 interface Eng { lastKick: number; bassFast: number; bassRef: number; beatKick: number; beatHeardAt: number; waitKick: number; inBreakdown: boolean }
 interface Pub { t: number; pos: number; phase: number; beat: boolean; bar: boolean; phrase: boolean }
 
-type Order = 'in the beat its kick beat was read on' | 'after the next beat began' | 'while the waiting kick\'s click is fresh';
+type Order = 'in the beat its kick beat was read on' | 'after the next beat began' | 'while the waiting kick\'s click is fresh' |
+  'after a kick of the kick test\'s without the full bass' | 'on a second click of the kick test\'s';
 interface Row { bpm: number; order: Order }
 const TABLE: Row[] = [
   { bpm: 140, order: 'in the beat its kick beat was read on' },
@@ -27,15 +33,21 @@ const TABLE: Row[] = [
   { bpm: 150, order: 'after the next beat began' },
   { bpm: 140, order: 'while the waiting kick\'s click is fresh' },
   { bpm: 150, order: 'while the waiting kick\'s click is fresh' },
+  { bpm: 140, order: 'after a kick of the kick test\'s without the full bass' },
+  { bpm: 150, order: 'after a kick of the kick test\'s without the full bass' },
+  { bpm: 140, order: 'on a second click of the kick test\'s' },
+  { bpm: 150, order: 'on a second click of the kick test\'s' },
 ];
 
 function check(row: Row): void {
-  const name = 'the kick in, as the doubt window\'s proof reads it: a late-bass groove @' + row.bpm;
+  const click = row.order === 'on a second click of the kick test\'s';
+  const name = 'the kick in, as the doubt window\'s proof reads it: ' + (click ? 'a normal groove' : 'a late-bass groove') + ' @' + row.bpm;
   const r = rows().filter(function (x) { return x.name === name; })[0];
   assert.ok(r, 'row ' + name);
   const back = r.track.returns[0];
   const pubs: Pub[] = [];
   let drop = -1, dropPos = 0, byClick = true, first = -1, armed = -1, forced = false, prevPos = 0, step = 0, waitingAtDrop = false;
+  let onset = -1, kickAtDrop = -1, beatAtDrop = false;
   const was = SR; setRate(48000);
   try {
     run(r.track, {
@@ -44,6 +56,7 @@ function check(row: Row): void {
         if (f.onDrop && drop < 0 && t > back) {
           drop = t; dropPos = f.beatPos; step = f.beatPos - prevPos;
           byClick = t - e.lastKick < 0.25; waitingAtDrop = armed >= 0 && e.lastKick === armed;
+          kickAtDrop = e.lastKick; beatAtDrop = f.onBeat;
         }
         prevPos = f.beatPos;
         if (row.order === 'while the waiting kick\'s click is fresh' && drop < 0 && t > back && e.inBreakdown) {
@@ -51,6 +64,16 @@ function check(row: Row): void {
           // A kick beat counted now, its peak just before this frame and 0.2 s or more after the waiting click
           if (armed >= 0 && !forced && e.lastKick === armed && t - armed >= 0.205 && t - armed < 0.232) {
             e.beatKick = t - 0.004; e.beatHeardAt = t; e.bassFast = Math.max(e.bassFast, e.bassRef); forced = true;
+          }
+        }
+        if (row.order === 'after a kick of the kick test\'s without the full bass' && drop < 0 && t > back && e.inBreakdown) {
+          if (armed < 0 && e.waitKick >= 0) armed = e.waitKick;
+          // A kick of the kick test's 0.1 s after the waiting one, heard without the full bass (held down);
+          // then a kick beat counted 0.2 s or more after it, as the bass comes in, inside its quarter second
+          if (armed >= 0 && onset < 0 && t - armed >= 0.1) { e.lastKick = t; onset = t; }
+          if (onset >= 0 && !forced) {
+            if (t - onset >= 0.205 && t - onset < 0.232) { e.beatKick = t - 0.004; e.beatHeardAt = t; e.bassFast = Math.max(e.bassFast, e.bassRef); forced = true; }
+            else e.bassFast = 0;
           }
         }
         if (row.order === 'after the next beat began' && drop < 0 && t > back && e.waitKick >= 0 && e.inBreakdown) {
@@ -66,9 +89,18 @@ function check(row: Row): void {
     });
   } finally { setRate(was); r.done && r.done(); }
   assert.ok(drop > 0, 'the return drops');
+  if (click) {
+    // A second kick of the kick test's proves it: the drop lands on a downbeat (the clock moves onto it)
+    assert.ok(byClick, 'a kick of the kick test\'s proves it');
+    assert.ok(Math.abs(dropPos - Math.round(dropPos)) < 1e-9 && beatAtDrop, 'the drop lands on a downbeat and starts a beat there (at ' + dropPos.toFixed(3) + ')');
+    return;
+  }
   if (row.order === 'while the waiting kick\'s click is fresh') {
     assert.ok(forced, 'the kick beat was put in inside the waiting click\'s quarter second');
     assert.ok(byClick && waitingAtDrop, 'the kick beat proves it while the waiting kick\'s click is still fresh');
+  } else if (row.order === 'after a kick of the kick test\'s without the full bass') {
+    assert.ok(forced, 'the kick beat was put in inside the onset\'s quarter second');
+    assert.ok(byClick && kickAtDrop === onset && kickAtDrop !== armed, 'the kick beat proves it while that onset (not the waiting kick) is still fresh');
   } else assert.equal(byClick, false, 'a kick beat proves it (the kick test heard no kick in the last quarter second)');
   if (row.order === 'after the next beat began') assert.ok(dropPos - Math.floor(dropPos) < 0.3, 'the drop lands early in a beat (at ' + dropPos.toFixed(3) + ')');
   if (row.order === 'in the beat its kick beat was read on') assert.ok(dropPos - Math.floor(dropPos) >= 0.3, 'the drop lands late in its beat (at ' + dropPos.toFixed(3) + ')');
