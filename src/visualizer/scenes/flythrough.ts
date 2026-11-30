@@ -268,9 +268,10 @@ float coreVis(vec2 q, vec3 ro, vec3 dirL, vec3 rt, vec3 up) {
   float vis = 1.0 - destLod(d, dirL, rt, up);
   if (d.z < -1e-3) {
     float t = (uGateA.z - ro.z) / d.z;
-    if (t > 0.0) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateA.xy) / (GW * 5.0)).x;
+    // (a gate only where it stands above the floor: one sunk into it by the show's own move casts no shaft)
+    if (t > 0.0 && ro.y + d.y * t > uFloorY) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateA.xy) / (GW * 5.0)).x;
     t = (uGateB.z - ro.z) / d.z;
-    if (t > 0.0) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateB.xy) / (GW * 5.0)).x;
+    if (t > 0.0 && ro.y + d.y * t > uFloorY) vis *= 1.0 - logoLod((ro.xy + d.xy * t - uGateB.xy) / (GW * 5.0)).x;
   }
   return vis;
 }
@@ -509,12 +510,13 @@ void main() {
   float span = 800.0;
   float z = 30.0 - mod(aT.y * span - uRun, span);   // toward the camera, as the frames
   vSize = vec3(aT.z, aU.x * smoothstep(-770.0, -540.0, z), aT.w);   // they rise out of the haze far ahead
-  vSize.y *= litBase(-z);   // and sink into the floor as their lights go out (the show's own exit and entrance)
   vL = position * vSize;
+  // and sink into the floor as their lights go out (the show's own exit and entrance): clipped at it, whole
+  float sunk = (1.0 - litBase(-z)) * (vSize.y + 1.0);
   vN = normal;
   vSeed = aU.y;
   vOn = lightsOn(-z);
-  vec3 w = vec3(aT.x, uFloorY, z) + vL;
+  vec3 w = vec3(aT.x, uFloorY - sunk, z) + vL;
   if (uMirror > 0.5) { w.y = 2.0 * uFloorY - w.y; vN.y = -vN.y; }
   vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -529,6 +531,8 @@ varying vec3 vW;
 varying float vSeed;
 flat varying float vOn;
 void main() {
+  // each pass stays on its own side of the floor: only a slab sinking into it (the show's own move) crosses it
+  if (uMirror > 0.5 ? vW.y > uFloorY + 0.05 : vW.y < uFloorY - 0.05) discard;
   vec3 v = vW - cameraPosition;
   float dist = length(v);
   vec3 V = v / max(dist, 1e-4);
@@ -1270,7 +1274,8 @@ export class Flythrough extends Base {
       const through = smooth(0.6, 0, Math.abs(r));   // the slot's walls blaze as the camera goes through (the rush makes it short)
       const on = lightsOn(Lt, Lw, -gz);
       // its own move: a gate sinks into its reflection as its lights go out, and rises as they come on
-      const sink = GATE_SINK * (1 - litBase(Lt, Lw, -gz));
+      const lit = litBase(Lt, Lw, -gz);
+      const sink = GATE_SINK * (1 - lit);
       for (let m = 0; m < 2; m++) {
         const gm = this.gates[j + m * NG];
         const gu = this.gateU[j + m * NG];
@@ -1287,8 +1292,8 @@ export class Flythrough extends Base {
       off[ai * 3] = gx;
       off[ai * 3 + 1] = gy - sink;   // (it sinks with its gate: the frames' passes are clipped at the floor)
       off[ai * 3 + 2] = gz - 4.6;
-      // (the core's light round the gate: it stays when the lights go out, and carries the light gathered into the core)
-      info[ai * 4] = visible && r > 0.2 && r < FADE_R ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) * (1 + 0.6 * gather) : 0;
+      // (the core's light round the gate: it goes down with its gate, and carries the light gathered into the core)
+      info[ai * 4] = visible && r > 0.2 && r < FADE_R ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) * (1 + 0.6 * gather) * lit : 0;
       info[ai * 4 + 1] = 0.3;
       info[ai * 4 + 2] = 3;
       info[ai * 4 + 3] = 0;
