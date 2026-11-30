@@ -173,6 +173,34 @@ export function drawWhole(root: THREE.Object3D, draw: () => void): THREE.Object3
   return left;
 }
 
+/**
+ * Every graph a show draws: its own scene, then whatever it renders by itself (a Shadertoy kit show's passes,
+ * through its passScenes()). The round compiles and checks them all, so a pass starts compiling with the rest
+ * (also after a restored context) and a pass that would not run drops its show before it is shown.
+ */
+export function graphsOf(s: Scene): THREE.Object3D[] {
+  const own = (s as Scene & { passScenes?: () => THREE.Object3D[] }).passScenes;
+  return [s.scene as THREE.Object3D].concat(own ? own.call(s) : []);
+}
+
+/**
+ * The program of a material runs: three has not found it broken. A program read while the context is lost says
+ * 'not runnable' with nothing wrong in it, so then it runs (the restore makes every scene ready again).
+ */
+export function programRuns(gl: { isContextLost(): boolean }, props: { get(m: THREE.Material): unknown }, mat: THREE.Material): boolean {
+  if (gl.isContextLost()) return true;
+  const p = (props.get(mat) as { currentProgram?: { diagnostics?: { runnable: boolean } } }).currentProgram;
+  return !(p && p.diagnostics && p.diagnostics.runnable === false);
+}
+
+/**
+ * An element of live/index.html, or a stand-in in no page when the page file lacks it (a stale cached page with
+ * a fresh script): the frame loop reads and writes it and nothing throws.
+ */
+export function pageElement(doc: { getElementById(id: string): HTMLElement | null; createElement(tag: string): HTMLElement }, id: string): HTMLElement {
+  return doc.getElementById(id) || doc.createElement('div');
+}
+
 /** The scene's own clock in the warm frame (seconds): far past any entry, see warmFrame. */
 export const WARM_T = 3600;
 

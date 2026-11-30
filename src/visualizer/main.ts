@@ -47,7 +47,7 @@ import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
 import { envTex } from './scenes/kit'; // read after a restore, when it is drawn again
-import { drawWhole, Readiness, readyText, showStarts, Warmup, warmFrame } from './warmup';
+import { drawWhole, graphsOf, pageElement, programRuns, Readiness, readyText, showStarts, Warmup, warmFrame } from './warmup';
 
 declare global {
   interface Window {
@@ -129,11 +129,12 @@ interface Stage {
 }
 
 (function main(): void {
-  const hud = document.getElementById('hud') as HTMLElement;
-  const intro = document.getElementById('intro') as HTMLElement;
-  const micNote = document.getElementById('mic-note') as HTMLElement;
-  const readyLine = document.getElementById('ready') as HTMLElement;
-  const still = document.getElementById('still') as HTMLElement;
+  // A stand-in for any the page file lacks (pageElement): the frame loop never throws on one
+  const hud = pageElement(document, 'hud');
+  const intro = pageElement(document, 'intro');
+  const micNote = pageElement(document, 'mic-note');
+  const readyLine = pageElement(document, 'ready');
+  const still = pageElement(document, 'still');
 
   // ---- The picture, or the still logo while there is none ----
   // A frame that cannot show the picture for a known reason (no renderer, a lost GPU context, no complete
@@ -567,10 +568,7 @@ function setUp(restored: () => void): Stage {
     renderer.render(scene.scene, scene.camera);
   }
   /** A shader that would not compile or link draws nothing, and three says so only in its diagnostics. */
-  function runs(mat: THREE.Material): boolean {
-    const p = (renderer.properties.get(mat) as { currentProgram?: { diagnostics?: { runnable: boolean } } }).currentProgram;
-    return !(p && p.diagnostics && p.diagnostics.runnable === false);
-  }
+  function runs(mat: THREE.Material): boolean { return programRuns(renderer.getContext(), renderer.properties, mat); }
 
   /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
   function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
@@ -596,9 +594,11 @@ function setUp(restored: () => void): Stage {
 
   // ---- Every scene made ready before it can be shown (warmup.ts): one frame's step of the round ----
   function materials(s: Scene, fn: (m: THREE.Material) => void): void {
-    s.scene.traverse(function (o) {
-      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-      (Array.isArray(m) ? m : m ? [m] : []).forEach(fn);
+    graphsOf(s).forEach(function (g) {
+      g.traverse(function (o) {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        (Array.isArray(m) ? m : m ? [m] : []).forEach(fn);
+      });
     });
   }
   function makeReady(a: AudioFrame, now: number, dt: number): void {
@@ -607,7 +607,7 @@ function setUp(restored: () => void): Stage {
         // A scene the director is not drawing enters, as before it is shown: what it sets then is part of its programs
         if (director.cur.scene !== s && !(director.prev && director.prev.scene === s)) s.enter();
         renderer.setRenderTarget(rtB); // its programs as they are made for a scene target
-        renderer.compile(s.scene, s.camera);
+        graphsOf(s).forEach(function (g) { renderer.compile(g, s.camera); });
       },
       compiled: function (s: Scene): boolean {
         let done = true;
