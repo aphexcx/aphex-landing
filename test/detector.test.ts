@@ -19,7 +19,7 @@ const KICK_LATE = 0.12;
 
 /** A kick the engine heard counts as that real kick from this long before it to this long after (s). */
 const HEARD_EARLY = 0.02, HEARD_LATE = 0.08;
-import { bpmAt, intervals, median, phaseErrors, run, Run } from './harness/run';
+import { bpmAt, drops, intervals, median, phaseErrors, run, Run } from './harness/run';
 
 interface Result {
   name: string;
@@ -38,24 +38,11 @@ interface Result {
   failures: string[];
   /** Every failure is one the row's marked limit names. */
   excused?: boolean;
-  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B). */
+  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B, frame, return). */
   kinds: string[];
 }
 
 const s1 = function (x: number): string { return x === Infinity ? 'end' : x.toFixed(1); };
-
-/**
- * A flash is called off when the show takes it back: within callOff(bpm) s of it (two bars and the
- * time to see it) the director goes back to the break scene the drop cut away from. A drop followed
- * by a new breakdown that melts in is a drop that stood.
- */
-function drops(r: Run, bpm: number): { t: number; off: number }[] {
-  const within = callOff(bpm);
-  return r.drops.map(function (t) {
-    const back = r.scenes.filter(function (c) { return c.how === 'back' && c.t > t && c.t - t < within; })[0];
-    return { t: t, off: back ? back.t : -1 };
-  });
-}
 
 /** Runs of the row's kicks no more than 3.5 beats apart, at least 8 long: where steady drums play. */
 function drumWindows(row: Row): [number, number][] {
@@ -160,6 +147,17 @@ function judge(row: Row, r: Run): Result {
     const lone = (e.lone || []).some(function (h) { return d.t >= h && d.t <= h + DROP_LATE; });
     if (!lone) fail('lone', 'flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
     else if (d.off - d.t > callOff(e.bpm || 120)) fail('lone', 'lone hit at ' + d.t.toFixed(2) + ' called off only after ' + (d.off - d.t).toFixed(1) + ' s');
+  }
+  // Every frame says one thing: never onBreakdown with breakdown false, never two of onDrop, onBreakdown, onFalseReturn
+  if (r.faults.length) fail('frame', r.faults.length + ' frame(s) contradict themselves, the first at ' + r.faults[0].toFixed(2));
+  if (e.oneReturn !== undefined) {
+    const from = e.oneReturn - 0.05;
+    const sc = r.scenes.filter(function (c) { return c.t >= from; });
+    const bd = r.breakdownEvents.filter(function (t) { return t >= from; });
+    const fr = r.falseReturns.filter(function (t) { return t >= from; });
+    if (sc.length !== 1 || sc[0].kind !== 'peak' || sc[0].how !== 'cut') fail('return', 'scene changes from ' + e.oneReturn.toFixed(2) + ': ' + (sc.map(function (c) { return c.t.toFixed(2) + ' ' + c.kind + ' ' + c.how; }).join(', ') || 'none') + ' (one cut to a peak scene wanted)');
+    if (bd.length) fail('return', 'onBreakdown at ' + bd.map(function (t) { return t.toFixed(2); }).join(', ') + ' after the return');
+    if (fr.length) fail('return', 'the return called off at ' + fr[0].toFixed(2));
   }
   // Which real kicks the engine heard
   const all = row.track.kickTimes;

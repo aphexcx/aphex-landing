@@ -40,6 +40,11 @@ export interface Expect {
   heard?: number;
   /** The kicks the beat should land on, for the phase test (default: every kick); a broken beat's kicks between beats are not among them. */
   onBeat?: number[];
+  /**
+   * From this time the show makes one return: one scene change, a hard cut to a peak scene, and no
+   * frame says onBreakdown or calls a return off (the proof window's way out when its proof comes).
+   */
+  oneReturn?: number;
 }
 
 export interface Row {
@@ -85,6 +90,7 @@ const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms of
 const LIM_SLOW = 'at 85 BPM with eighth hats the tempo reads 170, so a kick gap over 1.6 s counts as 3.5 beats without a kick: on a broken beat or half time the show dips into its breakdown between kicks, at times with a false drop; the beat can sit up to 35 ms late (main the same)';
 const LIM_CLOCK_SLOW = 'after silence main\'s clock starts at 124 BPM and is slow to believe 2/3 or 3/4 of it (its guard against reading a track by its offbeats): from 85 to 96 BPM the beat is off the kick for the first 12 to 16 s, and at 85 BPM the tempo can stay at 124 (main the same)';
 const LIM_CLOCK = 'main\'s beat clock after a silent opening: at 160 to 167 BPM it can settle half a beat off the kick once the tempo moves from 124, and at some tempos and phases of the hop it runs 30 to 47 ms late (main the same)';
+const LIM_HALF_LEVEL = 'a half-time kick under 144 BPM after the master is turned down 9 dB: main\'s measure of kicks going on (three in 2.5 s) drops out between kicks, so the level ends the peak and the show rests through the drums (main rests on the level at any pattern)';
 const BREAKDOWN_KINDS = ['peak', 'scene', 'B', 'falsedrop', 'drop', 'rest'];
 
 function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
@@ -417,6 +423,60 @@ function loneHits(gap: number): Row {
   };
 }
 
+/**
+ * The proof window (round 4's G1): a breakdown, the first kick back at t0, the confirming kick d s
+ * later (inside the two bars the return waits for its proof), then steady kicks from there. The show
+ * drops once, on the first kick: one hard cut to a peak scene, no breakdown, nothing called off.
+ */
+function proofWindow(bpm: number, d: number, label: string): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
+  const t0 = T0 + b2 * bar;
+  const secs = t0 + d + 16;
+  const tr = new Track(secs, 401);
+  for (let b = 0; b < b1 * 4; b++) { const t = T0 + b * bs; tr.kick(t, 0.6); tr.hat(t + bs / 2, 0.05); }
+  const stop = T0 + b1 * bar, lastKick = stop - bs;
+  tr.sub(stop, t0, 0.3, 45);
+  tr.pad(stop, t0, 0.05);
+  tr.kick(t0, 0.6);
+  let last = t0 + d;
+  for (let t = t0 + d; t < secs - 0.6; t += bs) { tr.kick(t, 0.6); tr.hat(t + bs / 2, 0.05); last = t; }
+  tr.returns.push(t0);
+  return {
+    name: 'proof window: the confirming kick ' + label + ' after the first kick back, then steady kicks @' + bpm,
+    track: tr,
+    expect: {
+      bpm: bpm, peak: [[6, lastKick + 1.5], [t0 + 0.3, secs]], rest: [[stop + 6, t0 - 0.05]], drops: [t0],
+      oneReturn: t0, drums: [[t0 + d, last]],
+    },
+  };
+}
+
+/** The window's rows: the confirming kick 1 to 3.5 s after the first, and at the window's last moment, at each tempo. */
+function proofWindows(): Row[] {
+  const out: Row[] = [];
+  for (const bpm of [85, 120, 128, 140, 159]) {
+    const win = PROOF_BEATS * 60 / bpm;
+    for (const d of [1, 2, 2.9, 3.1, 3.5]) if (d < win - 0.1) out.push(proofWindow(bpm, d, d + ' s'));
+    out.push(proofWindow(bpm, win - 0.1, (win - 0.1).toFixed(2) + ' s (the window\'s last moment)'));
+  }
+  return out;
+}
+
+/** Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so 'kicking' drops out between kicks. */
+function halfTimeLevel(bpm: number): Row {
+  const secs = 60;
+  const tr = new Track(secs, 23);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true, kickEvery: 2 });
+  tr.gainAt(24.4, -9);
+  return {
+    name: 'half-time kick, level cut 9 dB at 24.4 s @' + bpm,
+    limit: LIM_HALF_LEVEL, limitKinds: BREAKDOWN_KINDS,
+    track: tr,
+    expect: { bpm: bpm, octave: true, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
 /** A row built at another sample rate (the gate's G4). */
 function atRate(rate: number, make: () => Row): Row {
   const was = SR;
@@ -728,5 +788,7 @@ export function rows(): Row[] {
   out.push(quietMinute());
   out.push(talking());
   out.push(silence());
+  for (const r of proofWindows()) out.push(r);
+  for (const bpm of [120, 140]) out.push(halfTimeLevel(bpm));
   return out.concat(sweeps());
 }

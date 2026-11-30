@@ -8,6 +8,7 @@ import { AudioEngine, AudioFrame } from '../../src/visualizer/audio';
 import { Director } from '../../src/visualizer/director';
 import { Scene } from '../../src/visualizer/scene';
 import { FakeContext, FakeNode, Graph } from './fake-audio';
+import { callOff } from './rows';
 
 /** Anything that can fill consecutive chunks of a mono signal. */
 export interface Source {
@@ -33,6 +34,11 @@ export interface Run {
   kicks: number[];   // frames with onKick
   /** Every kick the engine heard (its lastKick, on the sample clock): what the breakdown and the return go by. */
   heard: number[];
+  /** Frames that said onBreakdown, and frames that said onFalseReturn (a return called off). */
+  breakdownEvents: number[];
+  falseReturns: number[];
+  /** Frames that contradict themselves: onBreakdown with breakdown false, or two of onDrop, onBreakdown, onFalseReturn. */
+  faults: number[];
   scenes: SceneChange[];
   /** Hop energies (bass, mid, high) as the engine's callback measured them. */
   hops?: Float32Array;
@@ -50,6 +56,10 @@ export interface RunOpts {
   sampleRate?: number;
   fps?: number;
   keepHops?: boolean;
+  /** The input stalls in these spans (s): its samples never reach the engine's callback, as a dead input. */
+  stalls?: [number, number][];
+  /** Called after every frame with the engine, the director and the frame (tests that read the engine's state). */
+  probe?: (t: number, engine: AudioEngine, director: Director, f: AudioFrame) => void;
 }
 
 export function run(src: Source, opts: RunOpts = {}): Run {
@@ -85,7 +95,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     seconds: seconds, fps: fps, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
     locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames),
-    drops: [], kicks: [], heard: [], scenes: [],
+    drops: [], kicks: [], heard: [], breakdownEvents: [], falseReturns: [], faults: [], scenes: [],
   };
   // The engine's own record of its last kick (a private field, read here only to count what it heard)
   const eng = engine as unknown as { lastKick: number };
@@ -116,7 +126,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
           }
         }
       }
-      (proc.onaudioprocess as (e: unknown) => void)(event);
+      const at = delivered / sr;
+      const stalled = (opts.stalls || []).some(function (w) { return at >= w[0] && at < w[1]; });
+      if (!stalled) (proc.onaudioprocess as (e: unknown) => void)(event);
       delivered += size;
     }
     setNow(t);
@@ -129,6 +141,10 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     r.breakdown[i] = f.breakdown ? 1 : 0;
     if (f.onDrop) r.drops.push(t);
     if (f.onKick) r.kicks.push(t);
+    const fr = f as AudioFrame & { onFalseReturn?: boolean };
+    if (f.onBreakdown) r.breakdownEvents.push(t);
+    if (fr.onFalseReturn) r.falseReturns.push(t);
+    if ((f.onBreakdown && !f.breakdown) || (f.onDrop ? 1 : 0) + (f.onBreakdown ? 1 : 0) + (fr.onFalseReturn ? 1 : 0) > 1) r.faults.push(t);
     if (eng.lastKick !== lastKick) { lastKick = eng.lastKick; r.heard.push(lastKick); }
     r.peakScene[i] = director.cur.scene.kind === 'peak' ? 1 : 0;
     if (director.cur !== cur) {
@@ -138,6 +154,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
       const how = director.prev === null ? 'cut' : lone ? 'back' : cur.scene.kind === 'break' ? 'melt' : 'glide';
       r.scenes.push({ t: t, kind: cur.scene.kind, how: how, name: cur.scene.name, from: from });
     }
+    if (opts.probe) opts.probe(t, engine, director, f);
   }
   if (opts.keepHops) r.hops = new Float32Array(hopList);
   return r;
@@ -194,4 +211,18 @@ export function median(xs: number[]): number {
 export function bpmAt(r: Run, t: number): number {
   const i = Math.min(r.times.length - 1, Math.max(0, Math.floor(t * r.fps) - 1));
   return r.bpm[i];
+}
+
+/**
+ * The drops of a run, each with when it was called off (-1: it stood). A flash is called off when the
+ * show takes it back: within callOff(bpm) s of it (two bars and the time to see it) the director goes
+ * back to the break scene the drop cut away from. A drop followed by a new breakdown that melts in
+ * stood. With no bpm, each drop's own tempo reading counts (a recording).
+ */
+export function drops(r: Run, bpm?: number): { t: number; off: number }[] {
+  return r.drops.map(function (t) {
+    const within = callOff(bpm || bpmAt(r, t));
+    const back = r.scenes.filter(function (c) { return c.how === 'back' && c.t > t && c.t - t < within; })[0];
+    return { t: t, off: back ? back.t : -1 };
+  });
 }

@@ -3,7 +3,7 @@
 // table's rows are run) and prints what the show decides.
 
 import { readWav } from './harness/wav';
-import { intervals, run } from './harness/run';
+import { drops, intervals, run } from './harness/run';
 
 const path = process.argv[2];
 if (!path) { console.error('usage: npm run detect -- recording.wav'); process.exit(2); }
@@ -18,8 +18,7 @@ for (let t = 30; t <= r.seconds; t += 30) {
 }
 const iv = intervals(r);
 console.log('breakdowns: ' + (iv.map(function (b) { return mmss(b[0]) + '-' + mmss(b[1]); }).join(', ') || 'none'));
-console.log('drops: ' + (r.drops.map(function (t) {
-  const back = iv.filter(function (b) { return b[0] > t && b[0] - t < 3; })[0];
-  return mmss(t) + (back ? ' (a lone hit: called off ' + mmss(back[0]) + ')' : '');
+console.log('drops: ' + (drops(r).map(function (d) {
+  return mmss(d.t) + (d.off >= 0 ? ' (a lone hit: called off ' + mmss(d.off) + ')' : '');
 }).join(', ') || 'none'));
 console.log('scenes: ' + (r.scenes.map(function (c) { return mmss(c.t) + ' ' + c.kind + ' ' + c.how; }).join(', ') || 'none'));
