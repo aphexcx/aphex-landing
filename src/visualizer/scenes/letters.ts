@@ -630,10 +630,9 @@ export class OwnMove {
     // On a drop the page's own flash is the light at the kick: the stage is part lit, the pieces' landing is the bang
     const drop = f.moment === 'drop';
     const base = drop ? 0.3 : 0.08;
-    const on = (u: number): number => base + (1 - base) * smooth(0.6, 1, u);
-    this.beams = on(this.land[0]);
-    this.gates = on(this.land[1]);
-    this.floor = on(this.land[1]);
+    this.beams = base + (1 - base) * smooth(0.6, 1, this.land[0]);
+    this.gates = base + (1 - base) * smooth(0.6, 1, this.land[1]);
+    this.floor = this.gates;
     this.sky = 0.4 + 0.6 * smooth(0.6, 1, this.land[2]);
     this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
     this.ghost = 0.45 * out;
