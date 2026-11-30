@@ -107,26 +107,42 @@ const FRAMES: Array<[string, Partial<Frame>]> = [
   ['travel at the director\'s wrap', { travel: 4095.99 }],
 ];
 test('the spins cross their wraps without a jump (the real scene, a frame either side)', () => {
-  const h = new Hero() as unknown as Record<string, unknown> & Hero;
+  const h = new Hero();
+  type Spins = { ringSpin: number; spinA: number; spinB: number };
+  const sp = h as unknown as Spins & { seed: number };
   const S = (h as unknown as { S: { uRingSpin: { value: number }; uBeamB: { value: THREE.Vector4[] } } }).S;
+  // the turn of a beam over x, y, z only (.w is its colour blend, not a direction)
+  const turn = (a: THREE.Vector4, b: THREE.Vector4) => {
+    const dot = a.x * b.x + a.y * b.y + a.z * b.z;
+    const la = Math.hypot(a.x, a.y, a.z), lb = Math.hypot(b.x, b.y, b.z);
+    return Math.acos(Math.max(-1, Math.min(1, dot / (la * lb))));
+  };
+  const dashes = () => fract(0.3 * RING_DASHES + S.uRingSpin.value);
+  const ticks = () => fract(0.3 * RING_TICKS - S.uRingSpin.value * 0.5);
+  const step = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, 1 - d); };
   for (const pattern of [0, 1]) {
     h.enter();
-    const f = Object.assign({ audio: audio({ intensity: 1 }), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: pattern }, {}) as Frame;
-    (h as unknown as { seed: number }).seed = 0;
-    h.update(f);                                   // first frame: settles the phrase state for this pattern
-    (h as unknown as { ringSpin: number }).ringSpin = SPIN_WRAPS.ring - 1e-4;
-    (h as unknown as { spinA: number }).spinA = SPIN_WRAPS.laser - 1e-4;
-    (h as unknown as { spinB: number }).spinB = SPIN_WRAPS.laser - 1e-4;
-    h.update(f);
+    sp.seed = 0;
+    const f = { audio: audio({ intensity: 1 }), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: pattern } as Frame;
+    h.update(f);                                   // settles the phrase state for this pattern
+    // each spin just short of its wrap; an update with dt 0 writes the uniforms without moving them,
+    // so 'before' really is the pre-wrap state and the next frame is the crossing
+    sp.ringSpin = SPIN_WRAPS.ring - 1e-4;
+    sp.spinA = SPIN_WRAPS.laser - 1e-4;
+    sp.spinB = SPIN_WRAPS.laser - 1e-4;
+    h.update(Object.assign({}, f, { dt: 0 }));
+    const was: Spins = { ringSpin: sp.ringSpin, spinA: sp.spinA, spinB: sp.spinB };
     const before = S.uBeamB.value.map((v) => v.clone());
-    const dashBefore = fract(0.3 * RING_DASHES + S.uRingSpin.value);
+    const dashBefore = dashes(), ticksBefore = ticks();
     h.update(f);                                   // this frame crosses every wrap
-    const dashAfter = fract(0.3 * RING_DASHES + S.uRingSpin.value);
-    const dd = Math.min(Math.abs(dashAfter - dashBefore), 1 - Math.abs(dashAfter - dashBefore));
-    assert.ok(dd < 0.01, 'pattern ' + pattern + ': the ring dashes jump by ' + dd);
+    for (const k of ['ringSpin', 'spinA', 'spinB'] as const) {
+      assert.ok(sp[k] < was[k], 'pattern ' + pattern + ': ' + k + ' did not wrap (' + was[k] + ' -> ' + sp[k] + ')');
+    }
+    assert.ok(step(dashes(), dashBefore) < 0.01, 'pattern ' + pattern + ': the ring dashes jump by ' + step(dashes(), dashBefore));
+    assert.ok(step(ticks(), ticksBefore) < 0.01, 'pattern ' + pattern + ': the ring ticks jump by ' + step(ticks(), ticksBefore));
     S.uBeamB.value.forEach((v, i) => {
-      const ang = Math.acos(Math.max(-1, Math.min(1, v.dot(before[i]) / (v.length() * before[i].length()))));
-      assert.ok(ang < 0.01, 'pattern ' + pattern + ', beam ' + i + ': turns by ' + ang + ' rad in one frame');
+      const ang = turn(v, before[i]);
+      assert.ok(ang < 0.01, 'pattern ' + pattern + ', beam ' + i + ': turns by ' + ang.toFixed(3) + ' rad in one frame');
     });
   }
 });
