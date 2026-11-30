@@ -589,23 +589,50 @@ function factors(e: string): string[] {
   return out;
 }
 
-// The class (finding 2): a tube's light laid over what is under it with mix() (the hot wire round the cathode, the
-// decimal point) goes with the tube's power. Its colour has the power in it (flick or pw), so its weight must too: else
-// a cold tube (power 0) mixes toward black at full weight, and its dark metal letter and the cathode stack behind it
-// are painted out in black. Exactly the usual picture at rest (the power is exactly 1 there).
+// The class (finding 2): what a cold tube shows. Its lights laid over what is under it with mix() (the hot wire round
+// the cathode, the decimal point) go with the tube's power: their colour has the power in it (flick or pw), so their
+// weight must too, else a cold tube (power 0) mixes toward black at full weight and its dark metal letter and the
+// cathode stack behind it are painted out in black. And its own letter cathode stays behind any digit rolling in
+// front of it, so the dark metal plate never goes off or on in one frame as a roll starts or ends near no power
+// (gate r2's minor). Exactly the usual picture at rest (the power and the plate's glow are exactly 1 there).
 const LIGHTS: Array<[string, string]> = [
   ['the hot wire\'s glow round the cathode', 'vec3(1.0,0.42,0.08)*flick'],
   ['the hot wire itself', 'vec3(1.0,0.74,0.40)*flick'],
   ['the decimal point', 'vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw'],
 ];
-test('a cold tube shows what is under its lights: every mix toward a powered light is weighted by the power', function () {
+/** The body of the first `head{ ... }` block in src ('' when there is none). */
+function block(src: string, head: string): string {
+  const at = src.indexOf(head);
+  if (at < 0) return '';
+  const open = src.indexOf('{', at);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) return src.slice(open + 1, i);
+  }
+  return '';
+}
+const PLATE = 'vec3(0.075,0.062,0.055)'; // the cold plate's dark metal
+const COLD: Array<[string, (tube: string, lights: string[][]) => string | null]> = LIGHTS.map(function ([name, colour]) {
+  return [name + ' is weighted by the power', function (tube: string, lights: string[][]) {
+    const a = lights.filter(function (x) { return x[1] === colour; })[0];
+    return factors(a[2]).indexOf('pw') >= 0 ? null : 'mix(' + a.join(', ') + ') paints a cold tube black';
+  }] as [string, (tube: string, lights: string[][]) => string | null];
+}).concat([
+  ['its dark metal letter stays behind a rolling digit', function (tube: string) {
+    const lit = block(tube, 'if(lit)'), letter = block(lit, 'if(n>=10)');
+    return lit.indexOf(PLATE) >= 0 && letter.indexOf(PLATE) < 0 ? null : 'the plate is drawn only while the letter is lit (it goes off as a roll starts)';
+  }],
+]);
+test('a cold tube shows what is under its lights, and its letter behind a rolling digit', function () {
   const tube = IMAGE.slice(IMAGE.indexOf('vec3 tube('), IMAGE.indexOf('// handwritten equations'));
-  const found = calls(tube, 'mix').filter(function (a) {
+  const lights = calls(tube, 'mix').filter(function (a) {
     return a.length === 3 && factors(a[1]).some(function (x) { return x === 'flick' || x === 'pw'; });
   });
-  assert.deepEqual(found.map(function (a) { return a[1]; }), LIGHTS.map(function (l) { return l[1]; }), 'the scan finds the tube\'s lights');
-  for (const [name, colour] of LIGHTS) {
-    const a = found.filter(function (x) { return x[1] === colour; })[0];
-    assert.ok(factors(a[2]).indexOf('pw') >= 0, name + ': mix(' + a.join(', ') + ') paints a cold tube black');
+  assert.deepEqual(lights.map(function (a) { return a[1]; }), LIGHTS.map(function (l) { return l[1]; }), 'the scan finds the tube\'s lights');
+  assert.ok(block(tube, 'if(lit)').length > 0 && block(block(tube, 'if(lit)'), 'if(n>=10)').length > 0, 'the scan finds the lit cathode and its letter');
+  for (const [name, check] of COLD) {
+    const why = check(tube, lights);
+    assert.equal(why, null, name + ': ' + why);
   }
 });
