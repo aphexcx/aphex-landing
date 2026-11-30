@@ -85,7 +85,7 @@ function judge(row: Row, r: Run): Result {
     const m = median(errs);
     phase = errs.length ? (m >= 0 ? '+' : '') + m.toFixed(0) + ' (' + errs.length + '/' + n + ' locked)' : 'never locked';
     if (!errs.length || errs.length < n / 2) fail('phase', 'locked on ' + errs.length + ' of ' + n + ' kicks');
-    else if (Math.abs(m) > PHASE_MS) fail('phase', 'beat ' + m.toFixed(0) + ' ms off the kick');
+    else if (Math.abs(m) > (e.phaseMs || PHASE_MS)) fail('phase', 'beat ' + m.toFixed(0) + ' ms off the kick');
     // The kick effects (onKick: the Particles burst, the kick envelope) fire on kicks
     const ks = row.track.kickTimes;
     const nk = ks.filter(function (t) { return t >= e.phase![0] && t <= e.phase![1]; }).length;

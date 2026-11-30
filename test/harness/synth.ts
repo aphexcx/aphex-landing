@@ -233,6 +233,25 @@ export class Track {
     return this;
   }
 
+  /**
+   * A held bass or a low pad under a sidechain left on, with no kick: on every beat from t0 it falls by
+   * `depth` (linear) over 10 ms, then comes back with time constant `release` s. 'bass': a 55 Hz sine;
+   * 'pad': a low chord (55, 82.4, 110, 164.8 Hz triangles).
+   */
+  ducked(t0: number, t1: number, bpm: number, what: 'bass' | 'pad', amp: number, release: number, depth = 0.85): this {
+    const dur = t1 - t0, bs = 60 / bpm;
+    const fs = what === 'bass' ? [55] : [55, 82.4, 110, 164.8];
+    this.add(voice(t0, dur, function (s) {
+      const fade = Math.min(1, s / 0.05, Math.max(0, dur - s) / 0.05);
+      const u = s % bs;
+      const duck = u < 0.01 ? 1 - depth * (u / 0.01) : 1 - depth * Math.exp(-(u - 0.01) / release);
+      let v = 0;
+      for (const f of fs) v += what === 'bass' ? Math.sin(2 * Math.PI * f * s) : 4 * Math.abs((f * s) % 1 - 0.5) - 1;
+      return amp * fade * duck * v / fs.length;
+    }));
+    return this;
+  }
+
   /** A held chord in the mids. */
   pad(t0: number, t1: number, amp = 0.05): this {
     const dur = t1 - t0;
