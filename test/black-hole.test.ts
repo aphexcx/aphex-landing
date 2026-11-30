@@ -264,3 +264,53 @@ test('black hole: a whole fall and a whole way out are finite and bounded at 120
   });
   console.log('black hole: worst one-frame steps (log distance / light / view, rad): ' + worst.join('; '));
 });
+
+// Gate r1 (PR 69) MAJOR: Buffer A keeps half of its last picture in every frame, and a show that is not seen is not
+// updated, so when the same instance is brought back with no enter() (a return), the first frames of its own
+// entrance (held fallen in: black) showed the disk it left with. The class: everything it draws, and the history
+// it blends with, must follow its move: all there at rest, gone when it has fallen in, decided from the FRAME
+// (never from a count of updates or a gap in time), whatever came before. uLit is that one control: it multiplies
+// everything traced (the disk, the jets, APHEX, the stars) and is Buffer A's weight on its history.
+test('black hole: everything it draws and the history it blends with follow its move, decided from the frame whatever came before', function () {
+  const bright = audio({ beatPhase: 0.2, barPhase: 0.3, beat: 0.6, kick: 0.5, bass: 0.8, intensity: 0.15, breakdown: true });
+  const at = function (t: number, mv: Partial<Frame> | null): Frame {
+    return Object.assign(frame(t, Object.assign({}, bright, { time: t })), AT_REST, mv || {}) as Frame;
+  };
+  const rest = function (h: Hole, t0: number, n: number): number { for (let k = 0; k < n; k++) h.update(at(t0 + k / 60, null)); return t0 + n / 60; };
+  const own = { own: true, moveBeats: 3 };
+  type Row = { name: string; before: (h: Hole) => number; mv: Partial<Frame> | null; lit: number | 'between' };
+  const rows: Row[] = [
+    { name: 'at rest', before: function (h) { return rest(h, 0, 60); }, mv: null, lit: 1 },
+    { name: 'a set hand-over leaving (not own), exit 0.7', before: function (h) { return rest(h, 0, 60); }, mv: { moment: 'phrase', exit: 0.7, moveBeats: 4 }, lit: 1 },
+    { name: 'a set hand-over arriving (not own), arrive 0', before: function () { return 0; }, mv: { moment: 'phrase', arrive: 0, moveBeats: 4 }, lit: 1 },
+    { name: 'own, at exit 0', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'break', exit: 0 }, own), lit: 1 },
+    { name: 'own, at arrive 1', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'return', arrive: 1 }, own), lit: 1 },
+    { name: 'own fall, half way', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'break', exit: 0.5 }, own), lit: 1 },
+    { name: 'own fall, the light going out (exit 0.85)', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'break', exit: 0.85 }, own), lit: 'between' },
+    { name: 'own fall, fallen in (exit 1, held through the hand-over)', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'break', exit: 1 }, own), lit: 0 },
+    { name: 'a key mid-fall: its fall carried on at 0.95, moment kept', before: function (h) { return rest(h, 0, 60); }, mv: Object.assign({ moment: 'break', exit: 0.95 }, own), lit: 'between' },
+    { name: 'a new slot (enter, t 0): its entrance at a breakdown held at arrive 0', before: function () { return 0; }, mv: Object.assign({ moment: 'break', arrive: 0 }, own), lit: 0 },
+    { name: 'a drop: its entrance at arrive 0', before: function () { return 0; }, mv: Object.assign({ moment: 'drop', arrive: 0 }, own, { moveBeats: 1 }), lit: 0 },
+    { name: 'the same instance back after 4 s unseen, no enter(): its return entrance held at arrive 0', before: function (h) { return rest(h, 0, 180) + 4; }, mv: Object.assign({ moment: 'return', arrive: 0 }, own), lit: 0 },
+    { name: 'cut away bright by a drop (no exit of its own), back 1 s later with no enter(): its return at arrive 0', before: function (h) { return rest(h, 10, 60) + 1; }, mv: Object.assign({ moment: 'return', arrive: 0 }, own), lit: 0 },
+    { name: 'its entrance called off at 0.4 before it went unseen, back with no enter() at arrive 0', before: function (h) {
+      let t = rest(h, 0, 30);
+      for (let k = 0; k <= 40; k++) { h.update(at(t, Object.assign({ moment: 'break', arrive: Math.min(k, 40 - k) / 50 }, own))); t += 1 / 60; }
+      return t + 3;
+    }, mv: Object.assign({ moment: 'return', arrive: 0 }, own), lit: 0 },
+    { name: 'back with no enter(), out of the hole half way', before: function (h) { return rest(h, 0, 120) + 2; }, mv: Object.assign({ moment: 'return', arrive: 0.5 }, own), lit: 1 },
+  ];
+  rows.forEach(function (row) {
+    const h = make();
+    const t = row.before(h);
+    const f = at(t, row.mv);
+    h.update(f);
+    const lit = h.u.uLit.value;
+    if (row.lit === 'between') assert.ok(lit > 0 && lit < 1, row.name + ': between, ' + lit);
+    else assert.equal(lit, row.lit, row.name);
+    // from the frame alone: a show fed nothing but this frame decides the same
+    const fresh = make();
+    fresh.update(Object.assign({}, f));
+    assert.equal(fresh.u.uLit.value, lit, row.name + ': the same from the frame alone');
+  });
+});
