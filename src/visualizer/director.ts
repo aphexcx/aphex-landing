@@ -52,6 +52,8 @@ export interface Slot {
   arrived: number;
   /** The beat the change that brought it in began (a show gone back to keeps its own): a real drop cuts a peak show only from DROP_CUT_BEATS on. */
   cameIn: number;
+  /** When a key or a lock last took it over in a change under way: its longest time on screen counts from then. */
+  keyedAt: number;
   /** Not seen yet (the leaving show's own exit plays first): its clocks start on the frame it is first seen. */
   unseen: boolean;
 }
@@ -78,6 +80,8 @@ interface Change {
   base: number;
   /** The music's beat at the change's pos 0 (its MIX begins at origin + base + plan.out). */
   origin: number;
+  /** A key's or a lock's (it began it, or took it over): the music does not turn it, and a key counts on from its target. */
+  manual: boolean;
 }
 
 /** What the mixer draws this frame (main.ts). */
@@ -93,16 +97,20 @@ export interface MixView {
 }
 
 /**
- * Where a change stands after `beats` of the music: it moves at its speed, but through its MIX never faster than
- * the MIX's own pace or a beat for the whole MIX (a change run back fast would flick its picture over).
+ * Where a change stands after `beats` of the music: it moves at its speed, but through each of its parts (the carried
+ * move, OUT, MIX, IN) never faster than that part's own pace or one whole swing of it a beat (a change run back fast
+ * would flick a picture over or snap a show's move).
  */
 function travel(c: Change, beats: number): number {
-  const lo = c.base + c.plan.out, hi = lo + c.plan.mix, cap = Math.max(1, c.plan.mix);
+  const pl = c.plan;
+  const edges = [0, c.base, c.base + pl.out, c.base + pl.out + pl.mix, c.base + pl.out + pl.mix + pl.into];
+  const swings = [c.carry ? c.carry.moveBeats : c.base, pl.out, pl.mix, pl.into];
   let pos = c.pos, t = beats;
-  for (let i = 0; i < 4 && t > 0; i++) {
-    const inMix = c.dir > 0 ? pos >= lo && pos < hi : pos > lo && pos <= hi;
-    const v = inMix ? Math.min(c.speed, cap) : c.speed;
-    const edge = c.dir > 0 ? (pos < lo ? lo : pos < hi ? hi : Infinity) : (pos > hi ? hi : pos > lo ? lo : -Infinity);
+  for (let i = 0; i < 8 && t > 0; i++) {
+    let j = -1;
+    for (let q = 0; q < 4 && j < 0; q++) if (c.dir > 0 ? pos >= edges[q] && pos < edges[q + 1] : pos > edges[q] && pos <= edges[q + 1]) j = q;
+    const v = j < 0 ? c.speed : Math.min(c.speed, Math.max(1, swings[j]));
+    const edge = j < 0 ? (c.dir > 0 ? Infinity : -Infinity) : c.dir > 0 ? edges[j + 1] : edges[j];
     const need = Math.abs(edge - pos) / v;
     if (need >= t) { pos += c.dir * v * t; break; }
     pos = edge;
@@ -217,7 +225,7 @@ export class Director {
 
   private slot(scene: Scene, time: number, beat: number, role: Role): Slot {
     return {
-      scene, startTime: time, startBeat: beat, role, arrived: NaN, cameIn: beat, unseen: false,
+      scene, startTime: time, startBeat: beat, role, arrived: NaN, cameIn: beat, keyedAt: -Infinity, unseen: false,
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
       frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant }, AT_REST),
     };
@@ -278,7 +286,7 @@ export class Director {
     const c = this.change;
     if (c) {
       // a breakdown's change called off at 60%: it runs back as a called-off breakdown does
-      if (L.calloff && !this.next && c.dir > 0 && c.pos - c.base >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
+      if (L.calloff && !this.next && !c.manual && c.dir > 0 && c.pos - c.base >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
       return;
     }
     if (L.ended === -Infinity) {
@@ -302,7 +310,7 @@ export class Director {
   jump(dir: number | Scene, a: AudioFrame): void {
     const c = this.change;
     const from = this.next ? this.next.scene
-      : c && this.prev && c.plan.moment === 'manual' ? (c.dir > 0 ? this.cur : this.prev).scene
+      : c && this.prev && c.manual ? (c.dir > 0 ? this.cur : this.prev).scene
       : this.shown().scene;
     const s = typeof dir === 'number'
       ? this.scenes[(this.scenes.indexOf(from) + dir + this.scenes.length) % this.scenes.length]
@@ -323,12 +331,22 @@ export class Director {
     const c = this.change;
     if (c && this.prev && !back) {
       // A change to a show of the change under way turns it, never snaps it: on to the arriving show, or back to
-      // the leaving one (as a change the music takes back, within UNDO_BEATS)
-      if (scene === this.cur.scene) { this.next = null; c.dir = 1; c.speed = 1; return; }
-      if (scene === this.prev.scene) {
+      // the leaving one (as a change the music takes back, within UNDO_BEATS). A cut that has happened is not run
+      // back: the leaving show is gone from the picture (it would come back in one frame), so a new change brings it.
+      // A key's or a lock's turn takes the change over: the music no longer turns it, and its show is the key's.
+      const turn = scene === this.cur.scene ? 1 : scene === this.prev.scene && !(c.plan.mix === 0 && this.at.p >= 1) ? -1 : 0;
+      if (turn) {
+        const waited = !!this.next;
         this.next = null;
-        c.speed = Math.max(c.dir < 0 ? c.speed : 1, c.pos / UNDO_BEATS);
-        c.dir = -1;
+        if (turn > 0) { c.dir = 1; c.speed = 1; }
+        else { c.speed = Math.max(c.dir < 0 && !waited ? c.speed : 1, c.pos / UNDO_BEATS); c.dir = -1; }
+        if (moment === 'manual') {
+          // the show is the key's, as a key's own change makes it: its role, its coming in, its 16 bars and its time
+          const t = turn > 0 ? this.cur : this.prev;
+          c.serves = null; c.manual = true;
+          t.role = role; t.cameIn = a.beatPos; t.keyedAt = a.time;
+          if (turn < 0) t.arrived = NaN; // it has come in again when the change has run back
+        }
         return;
       }
       if (moment !== 'drop') {
@@ -379,7 +397,7 @@ export class Director {
     to.role = role;
     // A phrase change runs from the bar line it starts on (this frame's advance brings it to the beat clock)
     const pos = (MOMENTS[moment].bars ? a.beatPos - Math.floor(a.beatPos) - this.dBeat : 0) + base;
-    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry, base, origin: a.beatPos - pos };
+    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry, base, origin: a.beatPos - pos, manual: moment === 'manual' };
     // Where it stands from now on: a second change in this same frame starts from the show this one shows
     at(pl, pos - base, this.at);
     // A drop's hand-over or an own entrance brings its own bang (and must be seen): the page's flash keeps its share
@@ -467,7 +485,7 @@ export class Director {
     if (this.look) {
       this.rehearsal(a);
     } else if (this.locked) {
-      if (this.cur.scene !== this.locked || (this.change && this.change.dir < 0)) this.begin('manual', this.locked, this.want, a);
+      if (this.cur.scene !== this.locked || (this.change && this.change.dir < 0) || this.next) this.begin('manual', this.locked, this.want, a);
     } else if (this.auto) {
       this.direct(a);
     }
@@ -515,7 +533,7 @@ export class Director {
     const cur = this.cur;
     if (this.want === cur.role) {
       // Nothing has changed for a long time (long mix, ambient, no mic)
-      if (a.onPhrase && a.time - cur.startTime > MAX_SCENE_SEC) this.begin('phrase', this.pick(cur.role), cur.role, a);
+      if (a.onPhrase && a.time - Math.max(cur.startTime, cur.keyedAt) > MAX_SCENE_SEC) this.begin('phrase', this.pick(cur.role), cur.role, a);
       return;
     }
     // The music wants the other kind of show. Going back is to the show that left just before the music
@@ -555,6 +573,7 @@ export class Director {
         // Run all the way back: the show that was coming in is the one kept
         this.left = { slot: this.cur, at: this.lastBeat };
         this.cur = this.prev;
+        if (!(this.cur.arrived === this.cur.arrived)) this.cur.arrived = this.lastBeat;
         this.prev = null;
         this.change = null;
       }
@@ -562,7 +581,15 @@ export class Director {
     if (this.change) at(this.change.plan, this.change.pos - this.change.base, this.at);
     if (n && cleared) {
       this.next = null;
-      if (this.change) { this.fill(this.cur, a, 'in'); if (this.prev) this.fill(this.prev, a, 'out'); }
+      if (this.change) {
+        // at the MIX's end the picture is exactly the one show (the parts' lengths are not exact in floats)
+        const e = this.change.dir > 0 ? 1 : 0, pl = this.change.plan;
+        this.at.p = e;
+        if (!pl.outOwn) this.at.exit = e;
+        if (!pl.inOwn) this.at.arrive = e;
+        this.fill(this.cur, a, 'in');
+        if (this.prev) this.fill(this.prev, a, 'out');
+      }
       this.begin(n.moment, n.scene, n.role, a);
     } else if (!this.change && this.look && c) this.look.ended = this.lastBeat;
   }
