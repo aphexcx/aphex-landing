@@ -235,6 +235,11 @@ const POLE_Z = BAR_BACK / 2;         // the pole runs into the bar between its t
 const POLE_R = 0.026;
 const FUR_POLE_LOW = -0.62;         // the pole's fur ends here; the bare pipe goes on down
 const POLE_TOP = 0.17;              // the pole stands a little above the bar: the tuft
+const PIPE_LEN = 3.6;               // below the fur the bare pipe runs on down, through the hand
+const PIPE_TOP = FUR_POLE_LOW + 0.05;
+const CABLE_R = 0.031;              // the cable wound round the pipe: its helix's radius, its tube's, where it starts
+const CABLE_TUBE = 0.0042;
+const CABLE_TOP = FUR_POLE_LOW + 0.02;
 const GRIP_Y = -1.7;                // where the hand holds it: the totem swings about this point
 const CORE_R = 0.26;                // a lit dot's lens, in dots
 const FUR_GAP = 0.003;              // the fur keeps this far off the bar and the pole
@@ -264,7 +269,10 @@ const LIGHT_PAD = 14;
 const LIGHT_W = COLS + 2 * LIGHT_PAD;
 
 /** The bar's measures, every one from the grid (a side's columns and rows and their pitches). */
-export const GEOM = { PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, POLE_R, POLE_TOP, FUR_POLE_LOW, FUR_GAP, FACE_CLEAR, LIGHT_PAD, LIGHT_W } as const;
+export const GEOM = {
+  PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, POLE_R, POLE_TOP, FUR_POLE_LOW, FUR_GAP, FACE_CLEAR, LIGHT_PAD, LIGHT_W,
+  PIPE_BOTTOM: PIPE_TOP - PIPE_LEN, CABLE_TOP, CABLE_OUT: CABLE_R + CABLE_TUBE,
+} as const;
 
 const LIGHT_GLSL = /* glsl */ `
 uniform sampler2D uLight;
@@ -370,7 +378,7 @@ ${SDOWN}
 ${LIGHT_GLSL}
 
 // a point of fur is kept out of the bar, out of the ${(FACE_CLEAR * 1000).toFixed(0)} mm in front of each window of dots
-// (held at the window's frame) and out of the pole
+// (held at the window's frame) and out of the pole, the pipe below it and the cable wound round that
 vec3 keepOut(vec3 P) {
   vec3 c = vec3(0.0, 0.0, ${(BAR_BACK / 2).toFixed(4)});
   vec3 h = vec3(${(BAR_X + FUR_GAP).toFixed(4)}, ${(BAR_Y + FUR_GAP).toFixed(4)}, ${(-BAR_BACK / 2 + FUR_GAP).toFixed(4)});
@@ -386,10 +394,13 @@ vec3 keepOut(vec3 P) {
   if (inWin && ((P.z > 0.0 && P.z < ${FACE_CLEAR.toFixed(4)}) || (P.z < ${BAR_BACK.toFixed(4)} && P.z > ${(BAR_BACK - FACE_CLEAR).toFixed(4)}))) {
     P.y = P.y < 0.0 ? -${WIN_Y.toFixed(4)} : ${WIN_Y.toFixed(4)};
   }
+  // the pole, and below the fur the bare pipe it runs on as, to its end far below anything the fur reaches; from the
+  // cable's top down the fur keeps out of the cable's whole round (wound round the pipe)
   vec2 rp = P.xz - vec2(0.0, ${POLE_Z.toFixed(4)});
   float rl = length(rp);
-  if ((P.y < -${BAR_Y.toFixed(4)} || P.y > ${BAR_Y.toFixed(4)}) && P.y > ${(FUR_POLE_LOW - 0.05).toFixed(4)} && P.y < ${POLE_TOP.toFixed(4)} && rl < ${(POLE_R + FUR_GAP).toFixed(4)}) {
-    P.xz = vec2(0.0, ${POLE_Z.toFixed(4)}) + rp / max(rl, 1e-5) * ${(POLE_R + FUR_GAP).toFixed(4)};
+  float rk = P.y < ${CABLE_TOP.toFixed(4)} ? ${(CABLE_R + CABLE_TUBE + FUR_GAP).toFixed(4)} : ${(POLE_R + FUR_GAP).toFixed(4)};
+  if ((P.y < -${BAR_Y.toFixed(4)} || P.y > ${BAR_Y.toFixed(4)}) && P.y < ${POLE_TOP.toFixed(4)} && rl < rk) {
+    P.xz = vec2(0.0, ${POLE_Z.toFixed(4)}) + rp / max(rl, 1e-5) * rk;
   }
   return P;
 }
@@ -1047,7 +1058,10 @@ interface FurData { root: number[]; dir: number[]; p: number[]; q: number[] }
 interface LockKind { kind: number; width: [number, number]; crimp: [number, number]; waves: [number, number]; len: [number, number]; spread: number }
 const LOCK: LockKind = { kind: 0, width: [0.0075, 0.012], crimp: [0.05, 0.1], waves: [2.2, 3.6], len: [0.8, 1.05], spread: 0.75 };
 const UNDER: LockKind = { kind: 1, width: [0.009, 0.014], crimp: [0.08, 0.15], waves: [2.5, 4.0], len: [0.35, 0.55], spread: 0.9 };
-const STRAY: LockKind = { kind: 2, width: [0.0005, 0.0009], crimp: [0.07, 0.16], waves: [3.5, 6.5], len: [0.75, 1.3], spread: 1.1 };
+const STRAY: LockKind = { kind: 2, width: [0.0005, 0.0009], crimp: [0.07, 0.16], waves: [2.5, 4.0], len: [0.75, 1.3], spread: 1.1 };
+// segments a ribbon: the locks', the stray fibres'
+const LOCK_SEG = 16;
+const STRAY_SEG = 12;
 
 /** n locks of a kind rooted by `where` (a root and a normal), growing along normal + lean; spring class cls. */
 function addLocks(fd: FurData, R: () => number, n: number, k: LockKind, cls: number, where: (p: THREE.Vector3, nrm: THREE.Vector3) => void,
@@ -1579,12 +1593,12 @@ export class Sign extends Base {
     body.position.z = BAR_BACK / 2;
     this.totem.add(body);
     this.furMat = mat(FUR_VS, FUR_FS, { alphaToCoverage: true, side: THREE.DoubleSide });
-    const fur = new THREE.Mesh(furGeometry([furData(LOCK, 1), furData(UNDER, 0.8)], 12), this.furMat);
+    const fur = new THREE.Mesh(furGeometry([furData(LOCK, 1), furData(UNDER, 0.8)], LOCK_SEG), this.furMat);
     fur.frustumCulled = false;
     this.totem.add(fur);
     // the stray fibres, after the locks, adding the light they cover
     this.fuzzMat = mat(FUR_VS, FUZZ_FS, { defines: { FUZZ: '' }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-    const fuzz = new THREE.Mesh(furGeometry([furData(STRAY, 2.2)], 10), this.fuzzMat);
+    const fuzz = new THREE.Mesh(furGeometry([furData(STRAY, 2.2)], STRAY_SEG), this.fuzzMat);
     fuzz.frustumCulled = false;
     fuzz.renderOrder = 2;
     this.totem.add(fuzz);
@@ -1593,19 +1607,18 @@ export class Sign extends Base {
     this.totem.add(poleCore);
     this.pipeMat = mat(PIPE_VS, PIPE_FS, {});
     this.pipeMat.uniforms = Object.assign({}, this.pipeMat.uniforms, { uAlbedo: { value: 1 } });
-    const pipeLen = 3.6;
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, pipeLen, 24, 1, true), this.pipeMat);
-    pipe.position.set(0, FUR_POLE_LOW + 0.05 - pipeLen / 2, POLE_Z);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(POLE_R, POLE_R, PIPE_LEN, 24, 1, true), this.pipeMat);
+    pipe.position.set(0, PIPE_TOP - PIPE_LEN / 2, POLE_Z);
     this.totem.add(pipe);
     this.cableMat = mat(PIPE_VS, PIPE_FS, {});
     this.cableMat.uniforms = Object.assign({}, this.cableMat.uniforms, { uAlbedo: { value: 0.35 } });
     const helix: THREE.Vector3[] = [];
     for (let i = 0; i <= 160; i++) {
-      const y = FUR_POLE_LOW + 0.02 - i * 0.02;
+      const y = CABLE_TOP - i * 0.02;
       const a = i * 0.02 / 0.42 * Math.PI * 2;
-      helix.push(new THREE.Vector3(Math.cos(a) * 0.031, y, POLE_Z + Math.sin(a) * 0.031));
+      helix.push(new THREE.Vector3(Math.cos(a) * CABLE_R, y, POLE_Z + Math.sin(a) * CABLE_R));
     }
-    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, 0.0042, 6, false), this.cableMat);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, CABLE_TUBE, 6, false), this.cableMat);
     this.totem.add(cable);
     this.world.add(this.totem);
 

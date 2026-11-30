@@ -1162,12 +1162,12 @@ test('Sign: no point of the fur goes through the bar, the faces of dots or the p
   const ctr = num(/vec3 c = vec3\(0\.0, 0\.0, ([-\d.]+)\);/);
   const win = num(/bool inWin = abs\(P\.x\) < ([\d.]+) && abs\(P\.y\) < ([\d.]+);/);
   const slab = num(/\(P\.z > 0\.0 && P\.z < ([\d.]+)\) \|\| \(P\.z < ([-\d.]+) && P\.z > ([-\d.]+)\)/);
-  const pole = num(/vec2 rp = P\.xz - vec2\(0\.0, ([-\d.]+)\);/).concat(num(/P\.y > ([-\d.]+) && P\.y < ([\d.]+) && rl < ([\d.]+)\)/));
+  const pole = num(/vec2 rp = P\.xz - vec2\(0\.0, ([-\d.]+)\);/).concat(num(/float rk = P\.y < ([-\d.]+) \? ([\d.]+) : ([\d.]+);/), num(/&& P\.y < ([\d.]+) && rl < rk\)/));
   const close = function (a: number, b: number): boolean { return Math.abs(a - b) < 1e-4; };
   rows.push(['the bar: its body and the gap', close(box[0], G.BAR_X + G.FUR_GAP) && close(box[1], G.BAR_Y + G.FUR_GAP) && close(box[2], -G.BAR_BACK / 2 + G.FUR_GAP) && close(ctr[0], G.BAR_BACK / 2), box.join(',') + ' @ ' + ctr[0]]);
   rows.push(['the faces: the windows of dots', close(win[0], G.WIN_X) && close(win[1], G.WIN_Y), win.join(',')]);
   rows.push(['the faces: the clear space in front of each', close(slab[0], G.FACE_CLEAR) && close(slab[1], G.BAR_BACK) && close(slab[2], G.BAR_BACK - G.FACE_CLEAR), slab.join(',')]);
-  rows.push(['the pole', close(pole[0], G.POLE_Z) && close(pole[1], G.FUR_POLE_LOW - 0.05) && close(pole[2], G.POLE_TOP) && close(pole[3], G.POLE_R + G.FUR_GAP), pole.join(',')]);
+  rows.push(['the pole, the pipe below it, the cable round that', close(pole[0], G.POLE_Z) && close(pole[1], G.CABLE_TOP) && close(pole[2], G.CABLE_OUT + G.FUR_GAP) && close(pole[3], G.POLE_R + G.FUR_GAP) && close(pole[4], G.POLE_TOP), pole.join(',')]);
   // keepOut as the shader has it (its three steps with the numbers read above), over points all round the totem:
   // nothing it returns is inside the bar, in front of a window of dots, or inside the pole
   const keep = function (P: THREE.Vector3): THREE.Vector3 {
@@ -1181,24 +1181,40 @@ test('Sign: no point of the fur goes through the bar, the faces of dots or the p
     }
     if (Math.abs(P.x) < win[0] && Math.abs(P.y) < win[1] && ((P.z > 0 && P.z < slab[0]) || (P.z < slab[1] && P.z > slab[2]))) P.y = P.y < 0 ? -win[1] : win[1];
     const rx = P.x, rz = P.z - pole[0], rl = Math.hypot(rx, rz);
-    if ((P.y < -box[1] + G.FUR_GAP || P.y > box[1] - G.FUR_GAP) && P.y > pole[1] && P.y < pole[2] && rl < pole[3]) {
-      const k = pole[3] / Math.max(rl, 1e-5);
+    const rk = P.y < pole[1] ? pole[2] : pole[3];
+    if ((P.y < -box[1] + G.FUR_GAP || P.y > box[1] - G.FUR_GAP) && P.y < pole[4] && rl < rk) {
+      const k = rk / Math.max(rl, 1e-5);
       P.x = rx * k; P.z = pole[0] + rz * k;
     }
     return P;
   };
   const R = (function () { let x = 3; return function () { x = (x * 16807) % 2147483647; return x / 2147483647; }; })();
-  let inBar = 0, inFace = 0, inPole = 0;
+  // the pole and, below the fur, the bare pipe it runs on as (down to the pipe's end) with the cable wound round it
+  // (its whole round, from the cable's top down): points from above the bar to well below the longest hanging lock
+  let inBar = 0, inFace = 0, inPole = 0, inCable = 0;
   for (let i = 0; i < 200000; i++) {
-    const P = keep(new THREE.Vector3((R() - 0.5) * 1.3, -0.7 + R() * 0.95, -0.12 + R() * 0.2));
+    const P = keep(new THREE.Vector3((R() - 0.5) * 1.3, -1.4 + R() * 1.65, -0.12 + R() * 0.2));
     const e = 1e-9;
     if (Math.abs(P.x) < G.BAR_X - e && Math.abs(P.y) < G.BAR_Y - e && P.z < -e && P.z > G.BAR_BACK + e) inBar++;
     if (Math.abs(P.x) < G.WIN_X - e && Math.abs(P.y) < G.WIN_Y - e && ((P.z > e && P.z < G.FACE_CLEAR - e) || (P.z < G.BAR_BACK - e && P.z > G.BAR_BACK - G.FACE_CLEAR + e))) inFace++;
-    if (P.y > G.FUR_POLE_LOW && P.y < G.POLE_TOP && Math.hypot(P.x, P.z - G.POLE_Z) < G.POLE_R - e) inPole++;
+    const rr = Math.hypot(P.x, P.z - G.POLE_Z);
+    if (P.y > G.PIPE_BOTTOM && P.y < G.POLE_TOP && rr < G.POLE_R - e) inPole++;
+    if (P.y < G.CABLE_TOP && P.y > G.PIPE_BOTTOM && rr < G.CABLE_OUT - e) inCable++;
   }
   rows.push(['200,000 points round the totem kept out: none in the bar', inBar === 0, String(inBar)]);
   rows.push(['... none in front of a window of dots', inFace === 0, String(inFace)]);
-  rows.push(['... none in the pole', inPole === 0, String(inPole)]);
+  rows.push(['... none in the pole or the bare pipe below the fur', inPole === 0, String(inPole)]);
+  rows.push(['... none in the cable wound round the pipe', inCable === 0, String(inCable)]);
+  // the crimp is drawn, not aliased: every fur mesh has at least three segments a wave of its waviest lock (fewer
+  // and the ribbon folds back on itself, segment against segment)
+  for (const [name, m] of [['the locks', sc.furMat], ['the stray fibres', sc.fuzzMat]] as Array<[string, THREE.ShaderMaterial]>) {
+    const g = (s.scene.getObjectByProperty('material', m) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    const seg = g.getAttribute('position').count / 2 - 1;
+    const q = g.getAttribute('aQ');
+    let waves = 0;
+    for (let i = 0; i < q.count; i++) waves = Math.max(waves, q.getX(i));
+    rows.push([name + ': at least three segments a wave of the crimp', seg >= 3 * waves, seg + ' segments, ' + waves.toFixed(2) + ' waves']);
+  }
   const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
   assert.deepEqual(bad, [], rows.length + ' rows');
 });
