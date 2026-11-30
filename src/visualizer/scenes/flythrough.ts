@@ -6,8 +6,9 @@
 // runs out over the floor. A light core far down the path shines through the gates, so each one throws
 // logo-shaped shafts through the haze. Speed lines and dust give the near space depth.
 //
-// Its own exit and entrance are the corridor's lights: they go out from under the camera to the far end while
-// the light gathers into the core (lights out), and come on again stretch by stretch on the beat (ignition).
+// Its own exit and entrance are the corridor's lights: they go out from under the camera to the far end, the gates
+// sinking into the mirror, while the light gathers into the core behind the far logo (lights out); and they come on
+// again stretch by stretch on the beat, the gates rising (ignition).
 //
 // The camera's z is always 0: the world is drawn relative to it, so the
 // numbers stay small however long the set runs.
@@ -725,11 +726,12 @@ export class Flythrough extends Base {
   /**
    * Its own exit and entrance (transitions-interface.md) are the corridor's lights. LIGHTS OUT, leaving at a
    * breakdown: they go out from under the camera to the far end, portal by portal, the floor's seams and the
-   * monoliths' trims with them, and their light gathers into the core, until the gates stand as dark logos in its
-   * shafts and the far logo hangs in eclipse, its corona flared: a calm picture for the fade. IGNITION, coming in:
-   * from that picture they come on again from under the camera to the core, a stretch on each beat of the move, each
-   * portal flaring as it catches (on a drop all within its beat, from the kick). At a phrase it leaves through the
-   * shared zoom-through (it flies on, through the logo).
+   * monoliths' trims with them; each gate sinks into its reflection and each monolith into the floor as its lights
+   * die, and the light gathers into the core, until only the far logo is left over the open mirror, grown, in
+   * eclipse, its corona flared: a calm picture for the fade. IGNITION, coming in: from that picture they come on
+   * again from under the camera to the core, a stretch on each beat of the move, each portal flaring and each gate
+   * rising as it catches (on a drop all within its beat, from the kick). At a phrase it leaves through the shared
+   * zoom-through (it flies on, through the logo).
    */
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
