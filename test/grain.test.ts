@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { targetSize } from '../src/visualizer/targets';
+import { climbDown, describe, RUNGS, targetSize } from '../src/visualizer/targets';
 
 const SRC = readFileSync('src/visualizer/main.ts', 'utf8');
 const FINAL = (SRC.match(/const FINAL_FS = \/\* glsl \*\/ `([\s\S]*?)`;/) || [])[1] || '';
@@ -170,8 +170,12 @@ test('pattern: the shader hashes integers the way this test does (no sin)', func
     'gl_FragColor = vec4(grain(clamp(toSRGB(col), 0.0, 1.0), n) + dz, 1.0);',
   ]) assert.ok(code.indexOf(s) >= 0, 'the shader has: ' + s);
   assert.ok(FPS >= 24 && FPS <= 30, 'film\'s rate');
-  assert.ok(WRAP * FPS > 600 && WRAP <= 65536, 'the film frame stays a whole number a float holds, and under the dither\'s hash (z + 65536)');
+  assert.ok(wrapOk(WRAP, FPS), 'the film frame wraps at ' + WRAP + ' (' + (WRAP / FPS).toFixed(0) + ' s)');
+  assert.ok(!wrapOk(21, FPS), 'the guard sees a wrap of 21 (0.7 s)');
 });
+/** The film frame's wrap: the patterns repeat no sooner than every ten minutes, a float holds it exactly, and it
+ *  stays under the dither's hash (z + 65536). */
+function wrapOk(wrap: number, fps: number): boolean { return wrap / fps > 600 && wrap <= 65536; }
 
 // The dither: d uniform in -0.5..0.5 of a step of 255, then the framebuffer rounds to the nearest step (and clamps).
 // Black stays 0 for every noise and dither; the rounded mean is the picture (to a hundredth of a step), so the
@@ -220,16 +224,57 @@ for (const [name, t] of [['the first second', 0], ['after 2 h', 7200], ['after 6
 // ---- 3. Size -------------------------------------------------------------------------------------------------
 // resize(): the scenes draw at targetSize(..., quality(), rung) and the final pass draws the canvas. The grain is
 // one canvas pixel (soft), so its size on the screen is the device pixels per canvas pixel.
-const canvasArgs = line(SRC, /const out = targetSize\(cw, ch, ratio, ([^)]+)\);[^\n]*\n[^\n]*renderer\.setPixelRatio\(1\);\s*renderer\.setSize\(out\.w, out\.h, false\);/, 'the canvas size').split(',').map(function (s) { return s.trim(); });
+const canvasArgs = line(SRC, /const out = targetSize\(cw, ch, ratio, ([^)]+)\);/, 'the canvas size').split(',').map(function (s) { return s.trim(); });
+/** Device pixels per canvas pixel (the grain's size) for a 1920x1080 window: the canvas is 1920x1080 at ratio 1, and
+ *  2880x1620 (the ratio cap and the pixel budget) at ratio 2. */
+const GRAIN_PX: Record<number, number> = { 1: 1, 2: 4 / 3 };
 for (const ratio of [1, 2]) {
   for (const q of [1, 0.85, 0.6]) {
-    test('size: a 1920x1080 window at device pixel ratio ' + ratio + ', quality ' + q + ': the grain is 1 to 1.5 device pixels, whatever the quality', function () {
+    test('size: a 1920x1080 window at device pixel ratio ' + ratio + ', quality ' + q + ': the grain is ' + GRAIN_PX[ratio].toFixed(2) + ' device pixels, whatever the quality', function () {
       assert.deepEqual(canvasArgs, ['1', '1'], 'the canvas follows neither the quality nor the rung');
-      const head = 1920 * ratio / targetSize(1920, 1080, ratio, 1, 1).w;
+      const head = 1920 * ratio / targetSize(1920, 1080, ratio, Number(canvasArgs[0]), Number(canvasArgs[1])).w;
       const main = 1920 * ratio / targetSize(1920, 1080, ratio, q, 1).w; // main drew the canvas at the scenes' size
-      assert.ok(head >= 1 && head <= 1.5, 'the grain is ' + head.toFixed(2) + ' device pixels');
-      assert.equal(head, 1920 * ratio / targetSize(1920, 1080, ratio, 1, 1).w);
+      assert.ok(Math.abs(head - GRAIN_PX[ratio]) < 1e-9, 'the grain is ' + head.toFixed(4) + ' device pixels');
       if (q < 1) assert.ok(main > head * 1.1, 'main\'s grain grew with the quality: ' + main.toFixed(2) + ' device pixels');
     });
   }
 }
+
+// resize() itself, from main.ts, with a fake window, renderer and canvas. three's setPixelRatio sets the size too, and
+// setting a canvas's size clears and reallocates its drawing buffer: a quality step (the governor's) must not.
+const RESIZE = line(SRC, /\n  function resize\(\): void \{\n([\s\S]*?)\n  \}\n/, 'resize()');
+function resizeHarness(): { resize: () => void; calls: string[]; built: string[]; win: { innerWidth: number; innerHeight: number; devicePixelRatio: number }; setQ: (q: number) => void } {
+  const calls: string[] = [], built: string[] = [];
+  const canvas = { width: 300, height: 150, style: { width: '', height: '' } };
+  const renderer = {
+    setPixelRatio: function (r: number): void { calls.push('setPixelRatio ' + r); },
+    setSize: function (w: number, h: number): void { calls.push('setSize ' + w + 'x' + h); canvas.width = w; canvas.height = h; },
+  };
+  const win = { innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1 };
+  let q = 1;
+  // eslint-disable-next-line no-new-func
+  const make = new Function('window', 'canvas', 'renderer', 'quality', 'targetSize', 'climbDown', 'build', 'complete', 'describe', 'RUNGS', 'U', 'scenes',
+    'let lost = false, rung = 0, W = 0, H = 0, drawable = false, targetsNote = "";\nreturn function resize() {\n' + RESIZE + '\n};');
+  const resize = make(win, canvas, renderer, function () { return q; }, targetSize, climbDown,
+    function (_r: unknown, w: number, h: number) { built.push(w + 'x' + h); }, function () { return true; }, describe, RUNGS,
+    { uRes: { value: { set: function () { /* */ } } } }, []) as () => void;
+  return { resize, calls, built, win, setQ: function (x: number) { q = x; } };
+}
+
+test('resize(): the canvas is sized from the window; a quality step rebuilds the scenes\' targets and leaves the canvas untouched', function () {
+  const h = resizeHarness();
+  h.setQ(0.6);
+  h.resize(); // the first call, at quality 0.6: the scenes at 0.6, the canvas at the full-quality size
+  assert.deepEqual(h.built, ['1152x648']);
+  assert.deepEqual(h.calls, ['setPixelRatio 1', 'setSize 1920x1080']);
+  h.calls.length = 0;
+  for (const q of [0.85, 1, 0.72, 0.44]) { // the governor's steps
+    h.setQ(q);
+    h.resize();
+  }
+  assert.deepEqual(h.built.slice(1), ['1632x918', '1920x1080', '1382x777', '844x475'], 'the scenes\' targets follow the quality');
+  assert.deepEqual(h.calls, [], 'the canvas is left as it is (no setPixelRatio, no setSize)');
+  h.win.innerWidth = 1280; h.win.innerHeight = 720;
+  h.resize(); // a new window: the canvas follows it
+  assert.deepEqual(h.calls, ['setPixelRatio 1', 'setSize 1280x720']);
+});
