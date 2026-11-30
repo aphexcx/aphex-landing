@@ -200,8 +200,9 @@ export class NixieDriver {
 
     // The roll: in the phrase's last bar the tubes scramble one at a time, left
     // to right (never more than one at once, so the logo always reads), and the
-    // one lights them all together. A drop scrambles them all at once.
-    if (a && a.onDrop) this.dropAt = t;
+    // one lights them all together. A drop scrambles them all at once, unless the drop is its own entrance (the
+    // frame says so): then the entrance's strike is the drop's scramble, and it lands in the beat (power, below).
+    if (a && a.onDrop && !(f.own && f.moment === 'drop' && !(f.exit > 0))) this.dropAt = t;
     const pp = ((beatIndex % 16) + 16) % 16 + beatPhase;
     const phrase = Math.floor(beatIndex / 16); // the music's phrase count (never the scene's own beats)
     const bar = Math.floor(pp / 4);
@@ -273,8 +274,8 @@ export class NixieDriver {
     const q = 1 - Math.min(1, m);
     // The move holds the cathodes: its own roll, or the letter (lit or cold). The beat's rolls wait till it is
     // done (so one tube rolls at a time and the logo reads), and their flashes fade out with the move's start
-    // (in again with its end); a drop's scramble goes on where a tube is lit, and on a drop entrance through all.
-    const k = style === 'slam' ? 1 : 1 - smooth(m / 0.15);
+    // (in again with its end); a drop that cuts into its move as it leaves scrambles the tubes still lit.
+    const k = 1 - smooth(m / 0.15);
     let room = 0;
     for (let i = 0; i < 5; i++) {
       const p = tubePower(style, q, i, t, this.tp);
@@ -282,7 +283,7 @@ export class NixieDriver {
       u.uNxFill.value[i] = p.fill;
       room += p.pow;
       const r = u.uNxRoll.value[i];
-      u.uNxRoll.value[i] = p.roll ? 2000 + i : r >= 1000 && (p.on || style === 'slam') ? r : -1;
+      u.uNxRoll.value[i] = p.roll ? 2000 + i : r >= 1000 && p.on ? r : -1;
       u.uNxHit.value[i] = p.hit + u.uNxHit.value[i] * k;
     }
     room /= 5;
@@ -561,15 +562,17 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
         col+=neon*glow*flick;
         float vy=smoothstep(0.80,0.45,abs(uv.y-0.02));
         col+=mix(vec3(0.05,0.01,0.0),vec3(0.42,0.15,0.04),pow(max(nz,0.0),2.2))*vy*flick;   // glowing gas fills the bulb
-        col=mix(col,vec3(1.0,0.42,0.08)*flick,smoothstep(0.090,0.060,d));
-        col=mix(col,vec3(1.0,0.74,0.40)*flick,smoothstep(0.055,0.020,d));
+        // Aphex: the hot wire is the tube's light, laid over the plate as far as the tube has power: a cold tube
+        // shows its dark metal letter and the cathode stack under it, never black (exactly the original at power 1)
+        col=mix(col,vec3(1.0,0.42,0.08)*flick,smoothstep(0.090,0.060,d)*pw);
+        col=mix(col,vec3(1.0,0.74,0.40)*flick,smoothstep(0.055,0.020,d)*pw);
     }
     // Aphex: the decimal point, bottom right, lit on its beat
     if(i<4.0){
         float dd=length(uv-vec2(0.60,-0.58));
         float on=1.0-step(0.5,abs(uNxDot-i));
         col+=neon*exp(-dd*16.0)*(0.15+0.9*on)*flick;
-        col=mix(col,vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw,smoothstep(0.05,0.03,dd));
+        col=mix(col,vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw,smoothstep(0.05,0.03,dd)*pw);
     }
     // honeycomb anode mesh in front: dark wires, lit by the glow
     float he=hexEdge(vec2(ux*gTw*0.5/gTh*0.74,uy*0.74)*34.0);   // Aphex: regular hexagons at any tube width
