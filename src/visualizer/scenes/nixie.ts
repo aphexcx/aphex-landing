@@ -537,22 +537,24 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
     float plateGlow=0.0;
     if(lit){
         float d;
+        // Aphex: the tube's own letter, in screen units scaled to logo units: a cathode plate cut to the
+        // logo's shape (so it reads as the solid mark from the back of the room), with the hot wire
+        // running round its edge when it is lit
+        vec2 sp=vec2(dp.x*0.66*gTw, dp.y*0.56*gTh);             // screen units from the cage centre
+        // letter 0.4 logo units tall: by the tube's height, and never wider than 84 % of the cage
+        // (on 16:10 and 4:3 screens the tubes are narrower than at 16:9)
+        float k=0.4/min(0.62*gTh*1.12, 0.84*0.8*gTw/0.875);
+        float ls=letterSd(sp*k*vec2(1.0,1.0)+vec2(0.0,0.0), int(i));
+        float fill=smoothstep(0.004,-0.004,ls);
+        float pf=uNxFill[int(i)];                        // Aphex: the plate's glow (its own exit and entrance; 1 at rest)
+        // Aphex: a cold plate is dark metal: the letter still reads, also behind a digit rolling in front of it
+        // (so the plate never goes off or on in one frame as a roll starts or ends near no power; 0 at rest)
+        col+=vec3(0.075,0.062,0.055)*fill*(1.0-pf);
         if(n>=10){
-            // Aphex: the letter, in screen units scaled to logo units: a glowing cathode plate cut
-            // to the logo's shape (so it reads as the solid mark from the back of the room), with
-            // the hot wire running round its edge
-            vec2 sp=vec2(dp.x*0.66*gTw, dp.y*0.56*gTh);         // screen units from the cage centre
-            // letter 0.4 logo units tall: by the tube's height, and never wider than 84 % of the cage
-            // (on 16:10 and 4:3 screens the tubes are narrower than at 16:9)
-            float k=0.4/min(0.62*gTh*1.12, 0.84*0.8*gTw/0.875);
-            float ls=letterSd(sp*k*vec2(1.0,1.0)+vec2(0.0,0.0), n-10);
             float lw=abs(ls+0.006)/k/(0.56*gTh);               // back to the digit box's units
-            float fill=smoothstep(0.004,-0.004,ls);
             float body=smoothstep(-0.004,-0.03,ls);
             d=lw;
-            float pf=uNxFill[int(i)];                    // Aphex: the plate's glow (its own exit and entrance; 1 at rest)
             col+=neon*fill*pf*(0.5+0.2*body)*flick;
-            col+=vec3(0.075,0.062,0.055)*fill*(1.0-pf); // Aphex: a cold plate is dark metal: the letter still reads
             plateGlow=fill*pf*0.8;
         } else {
             d=digit(dpd,n);
