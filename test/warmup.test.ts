@@ -203,8 +203,11 @@ test('warm-up: a scene registered with the director is made ready without a line
   const seen = new Set<string>();
   for (let i = 0; i < list.length * 2; i++) {
     director.jump(1, audioFrame());
-    seen.add(director.cur.scene.name);
-    assert.ok(drawnInRound.has(director.cur.scene.name), director.cur.scene.name + ' shown without being made ready');
+    // where the key goes: the arriving show, or the show on screen when the key turned the change back to it
+    const c = director.change;
+    const to = c && director.prev && c.dir < 0 ? director.prev : director.cur;
+    seen.add(to.scene.name);
+    assert.ok(drawnInRound.has(to.scene.name), to.scene.name + ' shown without being made ready');
   }
   assert.equal(seen.size, list.length);
   // The list is read at each round's start: a scene the director gets later is in the next round
