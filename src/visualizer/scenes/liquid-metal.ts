@@ -66,7 +66,7 @@ uniform vec4 lmCam;      // pitch from straight down, yaw, distance, look-at y
 uniform vec4 lmSplash;   // the last two kick splashes: xy where (pool units) ...
 uniform vec4 lmSplashB;  // ... and zw of lmSplash = seconds since each, strength; lmSplashB = the one before
 uniform float lmCalm;    // 0 while the kick is in, 1 in a breakdown (eased): the studio dims, the letters stay lit
-uniform float lmPhase;   // 0..1 inside the MUSIC's beat (audio.beatPhase), never the scene's own beat count
+uniform float lmFlow;    // how far the metal has streamed toward the viewer, as drawn (set by the scene: never back)
 
 #define SIM_H 600.       // the ripple grid's height in texels, whatever the screen's size
 #define SIM_EXT 1.       // it covers pool y -1 .. 1 (x by the screen's aspect)
@@ -184,12 +184,8 @@ vec3 env(vec3 r, float t){
     return c*(1. + lmLift);
 }
 
-// how far the metal has streamed toward the viewer: the travel clock (it never jumps) plus a shove on each beat,
-// timed by the music's beat phase so it lands on the kick however the scene came in
-float flow(){
-    float fb = lmPhase;
-    return iTime*2. + (1. - pow(1. - fb, 3.) - fb)*clamp(aphexInt, 0., 1.);
-}
+// how far the metal has streamed toward the viewer, in beats of travel (the scene works it out: see flowStep)
+float flow(){ return lmFlow; }
 
 // the page's palette as display colours
 vec3 disp(vec3 c){ return pow(max(c, 0.), vec3(1./2.2)); }
@@ -502,12 +498,39 @@ export function liquidMetal(): ShadertoyScene {
     lmSplash: { value: new THREE.Vector4(0, 0, 9, 0) },
     lmSplashB: { value: new THREE.Vector4(0, 0, 9, 0) },
     lmCalm: { value: 0 },
-    lmPhase: { value: 0 },
+    lmFlow: { value: 0 },
   };
   let spinTarget = 0;
   let lastT = Infinity;
   let rise = 0;
   let surge = 0;
+  // The metal's stream, as drawn: the travel (slows right down in breakdowns) plus a shove on each beat. The
+  // shove follows the MUSIC's beat phase (never the scene's own count) and its size is latched when the beat
+  // starts. What is drawn moves by the frame's step of the two, and a step back (the shove's ease-out outrunning a
+  // slow travel, a falling intensity, the phase reset at a drop) counts as none: never backwards, never held, and
+  // every beat moves on by at least its travel.
+  const shove = function (fb: number): number { return 1 - Math.pow(1 - fb, 3) - fb; };
+  let lastTravel = 0;
+  let lastFb = 0;
+  let shoveAmp = 0;
+  let drawn = 0;
+  function flowStep(f: Frame, entered: boolean): void {
+    const a = f.audio;
+    const fb = Math.min(1, Math.max(0, a.beatPhase));
+    if (entered) {
+      shoveAmp = Math.min(1, Math.max(0, a.intensity));
+      drawn = shoveAmp * shove(fb);
+      lastTravel = f.travel;
+      lastFb = fb;
+    }
+    const d = f.travel - lastTravel;
+    lastTravel = f.travel;
+    if (a.onBeat) { shoveAmp = Math.min(1, Math.max(0, a.intensity)); lastFb = 0; }
+    const step = (d > 0 && d < 1 ? d : 0) + shoveAmp * (shove(fb) - shove(lastFb));
+    lastFb = fb;
+    drawn += Math.max(0, step);
+    u.lmFlow.value = drawn;
+  }
   const cam = [0, 0, 1 / 0.6, 0];
   return new ShadertoyScene({
     name: 'Liquid Metal',
@@ -573,7 +596,7 @@ export function liquidMetal(): ShadertoyScene {
       const bp = a.barPhase;
       u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, bp * 1.6), 3));
       u.lmLift.value = 0.25 * a.beat * a.intensity;
-      u.lmPhase.value = a.beatPhase;
+      flowStep(f, entered);
       // colour routing: some phrases mix in the original's rainbow film
       const wantRainbow = f.variant % 3 === 2 ? 0.45 : 0;
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
