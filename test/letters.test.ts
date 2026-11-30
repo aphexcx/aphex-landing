@@ -15,6 +15,8 @@ import { Choreo, pieceShapes, FLOOR_WRAP, FLOOR_GRID, FLOOR_NOISE } from '../src
 import { AudioFrame } from '../src/visualizer/audio';
 
 const FPS = 60, BPM = 126, BPS = BPM / 60, DT = 1 / FPS;
+// the last frame step before each phrase end (wider than one frame's step, so no phrase end is stepped over)
+const END = 16 - DT * BPS * 1.01;
 const SHAPES = pieceShapes();
 
 type Level = (rel: number) => number;
@@ -34,7 +36,9 @@ function audio(rel: number, prevRel: number, drop: boolean, intensity = 0.9): Au
 
 interface Run {
   maxMove: number; maxTurn: number; impacts: Array<{ beat: number; p16: number; apart: number }>;
-  crooked: number;   // the largest turn away from upright at the end of the phrase (p16 15.97 to 16), in radians
+  crooked: number;   // the largest turn away from upright at the end of the phrase, in radians
+  ends: number;      // phrase ends the run crossed
+  checked: number;   // phrase ends at which the upright check ran
 }
 
 /** Enter the scene at phrase position p16 (a drop resets the phrase to 0, as audio.ts does) and play 20 beats. */
@@ -45,14 +49,18 @@ function run(p16: number, drop: boolean, pattern: number, level: Level = FULL): 
   const pos = SHAPES.map(() => new THREE.Vector3()), quat = SHAPES.map(() => new THREE.Quaternion());
   const ppos = SHAPES.map(() => new THREE.Vector3()), pquat = SHAPES.map(() => new THREE.Quaternion());
   let rel = drop ? 0 : p16, prev = rel - DT * BPS;
-  const out: Run = { maxMove: 0, maxTurn: 0, impacts: [], crooked: 0 };
+  const out: Run = { maxMove: 0, maxTurn: 0, impacts: [], crooked: 0, ends: 0, checked: 0 };
+  let lastChecked = -1;
   const upright = new THREE.Quaternion();
   const frames = Math.round(20 / BPS * FPS);
   for (let n = 0; n < frames; n++) {
     const t = n * DT;
     ch.step(audio(rel, prev, drop && n === 0, level(rel)), n * DT * BPS, t, n === 0 ? 0 : DT, 200 + n * DT * BPS);
     const ph = ((rel % 16) + 16) % 16;
-    const atEnd = ph > 15.97 && n > 0;
+    const atEnd = ph > END && n > 0;
+    const phrase = Math.floor(rel / 16);
+    if (atEnd && phrase !== lastChecked) { out.checked++; lastChecked = phrase; }
+    if (n > 0 && Math.floor(prev / 16) !== phrase) out.ends++;
     for (let i = 0; i < SHAPES.length; i++) {
       ch.place(SHAPES[i], t, 0, 0, pos[i], quat[i]);
       if (n > 0) {
@@ -148,6 +156,7 @@ function check(name: string, r: Run): string[] {
   const bad: string[] = [];
   if (r.maxMove > MOVE_BOUND * TOL) bad.push(name + ': moved ' + r.maxMove.toFixed(3) + ' in one frame');
   if (r.maxTurn > TURN_BOUND * TOL) bad.push(name + ': turned ' + r.maxTurn.toFixed(3) + ' rad in one frame');
+  if (r.checked < r.ends) bad.push(name + ': ' + (r.ends - r.checked) + ' of ' + r.ends + ' phrase ends stepped over unchecked');
   if (r.crooked > CROOKED) bad.push(name + ': ' + (r.crooked * 180 / Math.PI).toFixed(0) + ' deg from upright at the end of the phrase');
   for (const im of r.impacts) if (im.apart >= LOCKED) bad.push(name + ': impact with the pieces apart');
   return bad;

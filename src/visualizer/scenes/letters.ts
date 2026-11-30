@@ -101,7 +101,7 @@ void main() {
 const FLOOR_FS = /* glsl */ `
 uniform sampler2D tDiffuse;
 uniform vec3 color;
-uniform float uScroll, uKick, uInt, uTime;
+uniform float uScroll, uInt, uTime;
 uniform vec3 uGrid, uGlow, uShockCol, uFogCol;
 uniform vec3 uPieces[14];
 uniform vec2 uShock, uRing;
@@ -190,7 +190,7 @@ void main() {
 
 const SKY_FS = /* glsl */ `
 uniform vec3 uHorizon, uSun, uZenith;
-uniform float uTime, uKick, uInt, uBar;
+uniform float uTime, uKick, uInt;
 varying vec3 vDir;
 ${NOISE}
 void main() {
@@ -320,7 +320,7 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
 const GHOST_FS = /* glsl */ `
-uniform sampler2D uSdf, uLogo;
+uniform sampler2D uSdf;
 uniform vec3 uCol;
 uniform float uAmt, uTime, uRipple;
 varying vec2 vUv;
@@ -534,7 +534,6 @@ export interface PieceShape {
   letter: number;
   home: THREE.Vector3;      // where it sits in the word (world)
   dirs: THREE.Vector3[];    // break-apart offset for each pattern
-  axis: THREE.Vector3;      // its own tumble axis
   phase: number;
   clear: number;            // height its centre keeps above the floor, whatever it turns (its half-diagonal across y and z)
 }
@@ -626,11 +625,11 @@ export function pieceShapes(): PieceShape[] {
         // 3: lift: the whole word rises, its bars a little apart
         new THREE.Vector3(rel * 0.12, 0.45 + 0.15 * Math.sin(li * 1.7) + home.y * 0.2, 0.35),
       ];
-      const axis = new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
+      R(); R(); R();   // (once a tumble axis: still drawn, so the seeded phases below stay as they were)
       pc.geo.computeBoundingBox();
       const bb = pc.geo.boundingBox!;
       const hy = Math.max(-bb.min.y, bb.max.y), hz = Math.max(-bb.min.z, bb.max.z);
-      out.push({ geo: pc.geo, letter: li, home, dirs, axis, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02 });
+      out.push({ geo: pc.geo, letter: li, home, dirs, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02 });
     });
     lg.dispose();
   });
@@ -821,6 +820,8 @@ export class Letters extends Base {
   private gateU: Array<Record<string, THREE.IUniform>> = [];
   private beams: THREE.Mesh[] = [];
   private beamU: Array<Record<string, THREE.IUniform>> = [];
+  private beamAng = [0, 0, 0, 0, 0, 0];   // each beam's angle, eased toward its pattern's (a new pattern never snaps)
+  private beamSnap = true;
   private ghost: THREE.Mesh;
   private ghostU: Record<string, THREE.IUniform>;
   private sparkU: Record<string, THREE.IUniform>;
@@ -860,7 +861,6 @@ export class Letters extends Base {
   private shake = 0;
   private fogCol = new THREE.Color();
   private tmpC = new THREE.Color();
-  private tmpC2 = new THREE.Color();
   private look = new THREE.Vector3(0, 0.1, 0);
 
   constructor() {
@@ -875,7 +875,7 @@ export class Letters extends Base {
     // ---- The pieces ----
     const shared = {
       uEdge: this.uEdge, uGlow: this.uGlow, uSweep: this.uSweep, uSweepCol: this.uSweepCol, uScan: this.uScan,
-      uSdf: U.uSdf, uKick: U.uKick, uInt: U.uInt,
+      uSdf: U.uSdf,
     };
     pieceShapes().forEach((ps) => {
       const pulse = { value: 0 };
@@ -908,7 +908,7 @@ export class Letters extends Base {
     for (let i = 0; i < 14; i++) pieceSpots.push(new THREE.Vector3(0, 0, 0));
     this.floorU = fm.uniforms;
     Object.assign(this.floorU, {
-      uScroll: { value: 0 }, uKick: U.uKick, uInt: U.uInt, uTime: U.uTime,
+      uScroll: { value: 0 }, uInt: U.uInt, uTime: U.uTime,
       uGrid: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uShockCol: { value: new THREE.Color() },
       uFogCol: { value: this.fogCol }, uFogDen: { value: 0.013 }, uPieces: { value: pieceSpots },
       uShock: { value: new THREE.Vector2(0, 0) }, uRing: { value: new THREE.Vector2(0, 0) },
@@ -918,7 +918,7 @@ export class Letters extends Base {
     // ---- Sky ----
     this.skyU = {
       uHorizon: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() },
-      uTime: U.uTime, uKick: U.uKick, uInt: U.uInt, uBar: U.uBar,
+      uTime: U.uTime, uKick: U.uKick, uInt: U.uInt,
     };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(180, 48, 24), new THREE.ShaderMaterial({
       uniforms: this.skyU, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, depthTest: false,
@@ -969,7 +969,7 @@ export class Letters extends Base {
     }
 
     // ---- Hologram of the word, just behind the pieces ----
-    this.ghostU = { uSdf: U.uSdf, uLogo: U.uLogo, uCol: { value: new THREE.Color() }, uAmt: { value: 0.3 }, uTime: U.uTime, uRipple: { value: 0 } };
+    this.ghostU = { uSdf: U.uSdf, uCol: { value: new THREE.Color() }, uAmt: { value: 0.3 }, uTime: U.uTime, uRipple: { value: 0 } };
     this.ghost = new THREE.Mesh(new THREE.PlaneGeometry(12, 4), new THREE.ShaderMaterial({
       uniforms: this.ghostU, vertexShader: GHOST_VS, fragmentShader: GHOST_FS, transparent: true,
       blending: THREE.AdditiveBlending, depthWrite: false,
@@ -1073,6 +1073,7 @@ export class Letters extends Base {
     for (let i = 0; i < this.pieces.length; i++) this.pieces[i].pulse.value = 0;
     this.ch.enter();
     this.lastVariant = -1;   // a fresh entrance cuts straight to its camera and colours
+    this.beamSnap = true;
     this.sweepAt = this.kickAt = -99;
     this.kickRing = 0;
     this.shake = 0;
@@ -1238,13 +1239,16 @@ export class Letters extends Base {
       if (bp === 0) ang = k * 1.1 + Math.sin(tc * 0.7) * 0.35;                       // a fan that breathes
       else if (bp === 1) ang = side * (0.25 + 0.35 * Math.sin(tc * 1.1 + i * 0.9));  // crossing pairs
       else ang = Math.sin(tc * 0.5 + i * 0.25) * 0.6;                                 // a sweep, all together
-      b.rotation.set(0.14 + 0.08 * Math.sin(tc * 0.4 + i), 0, Math.PI + ang);
+      // eased (about a third of a second): the pattern changes on a phrase, and at low intensity no lock-in hides it
+      this.beamAng[i] = this.beamSnap ? ang : this.beamAng[i] + (ang - this.beamAng[i]) * (1 - Math.exp(-dt * 3));
+      b.rotation.set(0.14 + 0.08 * Math.sin(tc * 0.4 + i), 0, Math.PI + this.beamAng[i]);
       const u = this.beamU[i];
       (u.uCol.value as THREE.Color).copy(i % 2 === 0 ? this.roleCol[2] : this.roleCol[3]);
       glowNorm(u.uCol.value as THREE.Color, 0.3);
       const on = (i + Math.floor(a.beatIndex)) % 3 === 0 ? 1 : 0.45;
       u.uAmt.value = 0.04 + 0.13 * amp * on * (0.5 + 0.5 * a.beat) + 0.15 * a.dropFlash;
     }
+    this.beamSnap = false;
 
     // sparks and dust
     this.sparkU.uT.value = t;
@@ -1318,7 +1322,7 @@ const PIECE_FS_HEAD = /* glsl */ `
 uniform sampler2D uSdf;
 uniform vec3 uEdge, uSweepCol;
 uniform vec2 uHome, uSweep, uScan;
-uniform float uGlow, uPulse, uKick, uInt;
+uniform float uGlow, uPulse;
 varying vec3 vOP;
 varying vec3 vON;
 varying vec3 vWP;
