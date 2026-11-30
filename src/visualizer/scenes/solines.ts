@@ -184,7 +184,7 @@ vec3 bubbles(vec2 p, inout float cover) {
     float disc = smoothstep(rad, rad + 0.015, 1.0 - d);            // the original's circle
     float e = R - 0.0075;
     float ring = exp(-sq((d - e) * 260.0)) * step(0.004, e);
-    float hl = (1.0 - smoothstep(0.0, e * 0.5, length(p - rnd2 + vec2(0.38, -0.38) * e)));
+    float hl = (1.0 - smoothstep(0.0, max(e * 0.5, 1e-4), length(p - rnd2 + vec2(0.38, -0.38) * e))) * step(0.004, e);
     acc += cBub * (disc * 0.14 + ring * 0.85 + hl * disc * 1.0);
     cover = max(cover, disc);
   }
@@ -282,7 +282,8 @@ void main() {
     vec3 n = normalize(vec3(g * slope * 0.6, 1.0));
     float inside = (1.0 - smoothstep(-px, px, sd));
     vec2 refr = -n.xy * 0.07 * gLs * inside;
-    vec3 behind = world(p + refr);
+    vec3 behind = vec3(0.0);
+    if (inside > 0.0) behind = world(p + refr);                               // the world is drawn once a pixel away from the rim
     vec3 face = behind * mix(0.25, 0.05, ecl) + cSun * (1.0 - ecl) * (1.15 + 0.35 * t);   // dark glass, or white-hot
     face += cLine * (0.15 + 0.25 * uBeat) * (1.0 - t) * mix(1.0, 0.4, ecl);                  // light caught in the glass
     // key light from the upper left, rim from the sun behind, a glint sweeping on each bar
@@ -296,8 +297,9 @@ void main() {
     face += pal(ang / TAU + uTime * 0.04) * rim * (0.5 + 0.5 * uBeat);   // the bevel splits the light into the palette
     // solines inside the glass: thin wavy threads of light running through the letters
     float fl = abs(fract(lp.y * 13.0 + 0.3 * sin(lp.x * 5.0 + uTime * 0.75)) - 0.5);
-    face += cLine2 * (1.0 - smoothstep(0.0, 0.07, fl - 0.4)) * t * (0.12 + 0.35 * uBeat * ecl + 0.2 * ecl);
-    vec3 outside = world(p);
+    face += cLine2 * smoothstep(0.44, 0.5, fl) * t * (0.3 + 0.6 * uBeat * ecl + 0.5 * ecl);   // a thin thread where fl nears 0.5
+    vec3 outside = vec3(0.0);
+    if (inside < 1.0) outside = world(p);
     outside += cSun * (exp(-max(sd, 0.0) * 22.0) * (0.12 + 0.15 * uBeat) + exp(-max(sd, 0.0) * 40.0) * (0.5 + 0.25 * uBeat) * ecl);
     col = mix(outside, face, inside);
     col += cSun * exp(-abs(sd) / px * 0.7) * (0.9 + 0.8 * uBeat) * smoothstep(-0.02, 0.0, sd);   // the edge itself

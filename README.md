@@ -94,3 +94,6 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 - Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
 - Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
 - Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
+- The live visualizer's Shaderlamp scene (`src/visualizer/scenes/shaderlamp.ts`) is ported from [Shaderlamp](https://www.shadertoy.com/view/MdjyRm) by lherm.
+- Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
+- The live visualizer's Cyber Fuji scene (`src/visualizer/scenes/cyber-fuji.ts`) is ported from [Cyber Fuji 2020 audio reactive](https://www.shadertoy.com/view/fd2GRw) by Chaotnix, which is built on [Cyber Fuji 2020](https://www.shadertoy.com/view/Wt33Wf) by kaiware007.

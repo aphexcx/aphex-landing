@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Hero, GATE_SP, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS } from '../src/visualizer/scenes/chrome';
+import { Hero, GATE_SP, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS, SPIN_WRAPS } from '../src/visualizer/scenes/chrome';
 import { Frame } from '../src/visualizer/scene';
 
 const PI = Math.PI, TAU = 2 * Math.PI, EPS = 1e-9;
@@ -35,6 +35,11 @@ const ROWS: Array<[string, number, number]> = [
   ['floor cells over the travel wrap', mod(1024 * GATE_SP, 2), 0],
   ['floor seams over the travel wrap', mod(1024 * GATE_SP, 8), 0],
   ['floor tiles over the travel wrap', mod(1024 * GATE_SP / 4, 64), 0],
+  // the spins: each wraps at a period its readers repeat over (the ring's dashes and ticks, the lasers' angles)
+  ['ring dashes over the ring spin wrap', fract(0.3 * RING_DASHES + SPIN_WRAPS.ring), fract(0.3 * RING_DASHES + 0)],
+  ['ring ticks over the ring spin wrap', fract(0.3 * RING_TICKS - SPIN_WRAPS.ring * 0.5), fract(0.3 * RING_TICKS - 0)],
+  ['burst lasers over their spin wrap', Math.cos(0.7 + SPIN_WRAPS.laser), Math.cos(0.7 + 0)],
+  ['tunnel lasers over their spin wrap', Math.sin(0.7 - SPIN_WRAPS.laser), Math.sin(0.7 - 0)],
   ['the scene\'s own travel modulus', mod(GATE_SP * NG * 8, GATE_SP * NG) + mod(GATE_SP * NG * 8, 8) + mod(GATE_SP * NG * 8 / 4, 64), 0],
 ];
 
@@ -101,6 +106,47 @@ const FRAMES: Array<[string, Partial<Frame>]> = [
   ['the drop', { audio: audio({ onDrop: true, dropFlash: 1 }) }],
   ['travel at the director\'s wrap', { travel: 4095.99 }],
 ];
+test('the spins cross their wraps without a jump (the real scene, a frame either side)', () => {
+  const h = new Hero();
+  type Spins = { ringSpin: number; spinA: number; spinB: number };
+  const sp = h as unknown as Spins & { seed: number };
+  const S = (h as unknown as { S: { uRingSpin: { value: number }; uBeamB: { value: THREE.Vector4[] } } }).S;
+  // the turn of a beam over x, y, z only (.w is its colour blend, not a direction)
+  const turn = (a: THREE.Vector4, b: THREE.Vector4) => {
+    const dot = a.x * b.x + a.y * b.y + a.z * b.z;
+    const la = Math.hypot(a.x, a.y, a.z), lb = Math.hypot(b.x, b.y, b.z);
+    return Math.acos(Math.max(-1, Math.min(1, dot / (la * lb))));
+  };
+  const dashes = () => fract(0.3 * RING_DASHES + S.uRingSpin.value);
+  const ticks = () => fract(0.3 * RING_TICKS - S.uRingSpin.value * 0.5);
+  const step = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, 1 - d); };
+  for (const pattern of [0, 1]) {
+    h.enter();
+    sp.seed = 0;
+    const f = { audio: audio({ intensity: 1 }), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: pattern } as Frame;
+    h.update(f);                                   // settles the phrase state for this pattern
+    // each spin just short of its wrap; an update with dt 0 writes the uniforms without moving them,
+    // so 'before' really is the pre-wrap state and the next frame is the crossing
+    sp.ringSpin = SPIN_WRAPS.ring - 1e-4;
+    sp.spinA = SPIN_WRAPS.laser - 1e-4;
+    sp.spinB = SPIN_WRAPS.laser - 1e-4;
+    h.update(Object.assign({}, f, { dt: 0 }));
+    const was: Spins = { ringSpin: sp.ringSpin, spinA: sp.spinA, spinB: sp.spinB };
+    const before = S.uBeamB.value.map((v) => v.clone());
+    const dashBefore = dashes(), ticksBefore = ticks();
+    h.update(f);                                   // this frame crosses every wrap
+    for (const k of ['ringSpin', 'spinA', 'spinB'] as const) {
+      assert.ok(sp[k] < was[k], 'pattern ' + pattern + ': ' + k + ' did not wrap (' + was[k] + ' -> ' + sp[k] + ')');
+    }
+    assert.ok(step(dashes(), dashBefore) < 0.01, 'pattern ' + pattern + ': the ring dashes jump by ' + step(dashes(), dashBefore));
+    assert.ok(step(ticks(), ticksBefore) < 0.01, 'pattern ' + pattern + ': the ring ticks jump by ' + step(ticks(), ticksBefore));
+    S.uBeamB.value.forEach((v, i) => {
+      const ang = turn(v, before[i]);
+      assert.ok(ang < 0.01, 'pattern ' + pattern + ', beam ' + i + ': turns by ' + ang.toFixed(3) + ' rad in one frame');
+    });
+  }
+});
+
 test('enter, resize and update are safe on every kind of frame', () => {
   hero.enter();
   hero.resize(1920, 1080);
