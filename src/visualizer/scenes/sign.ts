@@ -274,19 +274,19 @@ void main() {
   float coreR = ${CORE_R.toFixed(3)};
   float corePx = coreR / px;                     // the core's radius in pixels
   // hot when small (a camera overexposes a far LED), a calm glowing dome close up
-  float gain = uDotGain * mix(6.5, 1.8, smoothstep(4.0, 90.0, corePx));
+  float gain = uDotGain * mix(6.5, 1.4, smoothstep(2.0, 30.0, corePx));
   float aa = max(px, 0.012);
   float core = sdown(coreR - aa, coreR + aa, r);
   float lens = sdown(coreR * 0.35, coreR, r);    // hotter in the middle
-  vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.55 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))));
-  vec3 lit = hot * gain * core * (0.55 + 0.45 * lens) + c * 1.3 * exp(-r * r * 16.0);
+  vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.55 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))) * sdown(2.0, 14.0, corePx));
+  vec3 lit = hot * gain * core * (0.55 + 0.45 * lens) + c * mix(1.3, 0.45, smoothstep(2.0, 30.0, corePx)) * exp(-r * r * 16.0);
   // unlit: the LED's small white package, the dark strip, a darker gap between strips
   float pk = sdown(0.15, 0.17 + aa, max(abs(f.x), abs(f.y)));
   float strip = sdown(0.44, 0.47 + aa, abs(f.y));
-  vec3 base = uAmbF * (0.25 + 0.55 * strip) + vec3(0.05, 0.05, 0.055) * pk * (1.0 - core) + c * 0.25 * pk;
+  vec3 base = uAmbF * (0.25 + 0.55 * strip) + (vec3(0.09, 0.09, 0.1) + uAmbF * 3.0) * pk * (1.0 - core) + c * 0.25 * pk;
   vec3 near = base + lit;
   // far: what a dot averages to over its cell
-  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.8 + 1.3 * 3.14159 / 16.0) + 0.006;
+  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.8 + 1.3 * 3.14159 / 16.0) + 0.012;
   vec3 col = mix(near, far, smoothstep(0.32, 0.75, px));
   gl_FragColor = vec4(col, 1.0);
 }
@@ -307,7 +307,7 @@ ${LIGHT_GLSL}
 void main() {
   float front = max(vN.z, 0.0);
   vec3 spill = barLight(vL.x, 0.3) * front * 0.12 * uLedGain;
-  gl_FragColor = vec4(uAmbF * 0.3 + vec3(0.006) + spill, 1.0);
+  gl_FragColor = vec4(uAmbF * 0.3 + vec3(0.012) + spill * 2.0, 1.0);
 }
 `;
 
@@ -373,7 +373,8 @@ void main() {
   float through = max(dot(-V, uStageL), 0.0);                // looking through the fur towards the stage
   float hairS = sqrt(max(0.0, 1.0 - sq(dot(T, uStageL))));
   vec3 stage = uStageCol * hairS * (0.18 + 0.55 * through * through * s) * (0.55 + 0.45 * max(dot(aDir, uStageL), 0.0));
-  vec3 fill = uFillCol * (0.35 + 0.65 * max(dot(aDir, uFillL), 0.0)) * (0.4 + 0.6 * hairL);
+  float hairF = sqrt(max(0.0, 1.0 - sq(dot(T, uFillL))));
+  vec3 fill = uFillCol * (0.4 + 0.6 * max(dot(aDir, uFillL), 0.0)) * (0.45 + 0.55 * hairF);
 
   float ao = mix(0.22, 1.0, smoothstep(0.0, 0.65, s));
   float alb = 0.72 + 0.28 * fract(aP.y * 7.13);
@@ -443,7 +444,7 @@ void main() {
 
 // ---- the festival: one shader on a dome round the camera ----
 const N_BEAMS = 10;
-const N_LASER = 12;   // lines a laser sheet; two sheets
+const N_LASER = 7;    // lines a laser sheet; two sheets
 const DOME_VS = /* glsl */ `
 varying vec3 vW;
 void main() {
@@ -502,32 +503,32 @@ void main() {
   float el = rd.y;
   vec3 col = mix(uHazeCol * 0.05, vec3(0.0015, 0.002, 0.005), smoothstep(-0.05, 0.75, el));
   float wash = exp(-max(el, 0.0) * 5.5) * (0.5 + 0.5 * haze(rd * 60.0));
-  col += uWashCol * wash * 0.32;
+  col += uWashCol * wash * 0.12;
 
   // ---- the stage, 70 m off: its screen with the logo, light towers, the deck ----
   float crowdT = 1e9;
   if (rd.z < -0.05) {
     float t = (-70.0 - ro.z) / rd.z;
     vec3 h = ro + rd * t;
-    vec2 pw = vec2(h.x - 10.0, h.y - 13.5);
-    // the screen: 34 x 13 m, a fine grid of pixels, the logo in light on a slow pattern
-    vec2 box = abs(pw) - vec2(17.0, 6.5);
+    vec2 pw = vec2(h.x - 8.0, h.y - 12.5);
+    // the screen: 26 x 10 m, a fine grid of pixels, the logo in light on a slow pattern
+    vec2 box = abs(pw) - vec2(13.0, 5.0);
     float inWall = sdown(-0.05, 0.25, max(box.x, box.y));
     float pxw = uMisc.x * t;                                   // metres a pixel there
     vec2 g = fract(pw / 0.22) - 0.5;
     float grid = mix(sdown(0.3, 0.46, max(abs(g.x), abs(g.y))) * 0.8 + 0.2, 0.75, smoothstep(0.05, 0.16, pxw));
     float bars = 0.5 + 0.5 * sin(pw.x * 0.35 + uStage.y * 6.2831853);
     vec3 wall = uWallCol * (0.05 + 0.1 * bars * bars) * grid;
-    vec2 lg = logo(pw / 14.5);
-    vec3 logoC = uLogoCol * uStage.x * (lg.x * grid * 2.6 + lg.y * 0.7);
+    vec2 lg = logo(pw / 11.0);
+    vec3 logoC = uLogoCol * uStage.x * (lg.x * grid * 1.25 + lg.y * 0.3);
     col += (wall + logoC) * inWall;
-    col += uLogoCol * uStage.x * lg.y * 0.25 * (1.0 - inWall);
+    col += uLogoCol * uStage.x * lg.y * 0.1 * (1.0 - inWall);
     // the frame round the screen
     float frame = sdown(0.0, 0.35, abs(max(box.x, box.y) - 0.3));
     col = mix(col, vec3(0.002), frame * 0.8);
     // two towers of three light strips each side, chasing
     for (int s = 0; s < 6; s++) {
-      float sx = (s < 3 ? -13.5 : 33.5) + float(s - (s < 3 ? 1 : 4)) * 1.4;
+      float sx = (s < 3 ? -9.5 : 25.5) + float(s - (s < 3 ? 1 : 4)) * 1.4;
       float dx = abs(h.x - sx);
       float on = sdown(2.0, 2.3, abs(h.y - 10.5) - 7.0);
       float dots = fract(h.y / 0.5) - 0.5;
@@ -537,8 +538,8 @@ void main() {
       col += uStripCol * d * on * lit * 1.6 * (0.12 / w);
     }
     // the deck: a band of light under the screen
-    float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - 10.0) - 26.0);
-    col += uWashCol * deck * 0.45 * (0.6 + 0.4 * haze(h));
+    float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - 8.0) - 22.0);
+    col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
     // the crowd's edge: rows of heads in front of the stage (planes at 14, 26 and 40 m)
     for (int k = 0; k < 3; k++) {
       float zc = -14.0 - float(k) * 12.0 - float(k * k) * 1.0;
@@ -568,8 +569,8 @@ void main() {
   // ---- beams from the stage's fixtures through the haze ----
   for (int i = 0; i < ${N_BEAMS}; i++) {
     vec3 c = closest(ro, rd, uBeamO[i], uBeamD[i]);
-    float r = 0.16 + c.y * 0.045;
-    float I = exp(-sq(c.z / r)) * (0.55 / max(r, 0.16)) * exp(-c.y * 0.012);
+    float r = 0.09 + c.y * 0.02;
+    float I = exp(-sq(c.z / r)) * (0.16 / max(r, 0.09)) * exp(-c.y * 0.014);
     float occl = c.x < crowdT ? 1.0 : 0.0;
     col += uBeamC[i] * I * haze(uBeamO[i] + uBeamD[i] * c.y) * occl;
   }
@@ -579,7 +580,7 @@ void main() {
     vec3 o = uLaserO[i < ${N_LASER} ? 0 : 1];
     vec3 c = closest(ro, rd, o, uLaserD[i]);
     float w = max(0.02, c.x * pa * 0.9);
-    float I = (0.02 / w) * exp(-sq(c.z / w)) * exp(-c.y * 0.008);
+    float I = (0.006 / w) * exp(-sq(c.z / w)) * exp(-c.y * 0.012);
     col += uLaserCol * I * (0.55 + 0.45 * haze(o + uLaserD[i] * c.y));
   }
 
@@ -591,7 +592,7 @@ void main() {
   float sx = clamp(cb.y / bl, 0.0, 1.0);
   vec3 pb = uBarA + bd * (sx * bl);
   float db = length(cross(rd, pb - ro));
-  float aroundBar = exp(-sq(db / 0.55)) * 0.5 + exp(-sq(db / 1.6)) * 0.18;
+  float aroundBar = exp(-sq(db / 0.32)) * 0.45 + exp(-sq(db / 0.9)) * 0.1;
   col += barLight(sx * 2.0 - 1.0, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
 
   gl_FragColor = vec4(col, 1.0);
@@ -669,7 +670,7 @@ void main() {
   vec3 irid = 0.5 + 0.5 * cos(6.2831853 * (r * 1.6 + vSeed * 3.0 + vec3(0.0, 0.33, 0.67)));
   float hl1 = exp(-dot(vQ - vec2(-0.38, 0.42), vQ - vec2(-0.38, 0.42)) * 60.0);
   float hl2 = exp(-dot(vQ - vec2(0.33, -0.36), vQ - vec2(0.33, -0.36)) * 120.0);
-  vec3 col = (irid * 0.5 + 0.5) * film * (uStageCol * 0.5 + uSignAvg * 0.9 + 0.02) + uSignAvg * hl1 * 2.2 + uStageCol * hl2 * 1.4;
+  vec3 col = (irid * 0.5 + 0.5) * film * (uStageCol * 0.12 + uSignAvg * 0.3 + 0.006) + uSignAvg * hl1 * 1.4 + uStageCol * hl2 * 0.6;
   gl_FragColor = vec4(col * vFade * uGain, 1.0);
 }
 `;
@@ -737,7 +738,7 @@ vec3 orb(vec3 ro, vec3 rd, vec3 c, float rad, vec3 lit, float pxw) {
   float z = sqrt(max(0.0, 1.0 - x * x));
   float on = max(lit.r, max(lit.g, lit.b));
   vec3 glass = vec3(0.012, 0.014, 0.02) + uSignCol * 0.03;
-  vec3 hot = lit * (1.1 + 2.4 * z * z) + vec3(on) * 1.6 * pow(z, 8.0);
+  vec3 hot = lit * (0.45 + 0.85 * z * z) + vec3(on) * 0.35 * pow(z, 12.0);
   vec3 rim = (lit * 0.6 + uSignCol * 0.05 + 0.02) * pow(max(1.0 - z, 0.0), 3.0);
   float spec = exp(-dot(vec2(x * 0.7 + 0.35, z - 0.75), vec2(x * 0.7 + 0.35, z - 0.75)) * 30.0);
   vec3 inside = mix(glass, hot, step(0.02, on)) + rim + vec3(spec) * (0.08 + on * 0.25);
@@ -757,17 +758,17 @@ void main() {
 
   // the far glow down the tunnel and a faint haze in the sign's colour
   float ax = length(rd.xy);
-  col += uSignCol * (0.06 + 0.5 * exp(-ax * ax * 60.0)) * 0.35;
+  col += uSignCol * (0.015 + 0.3 * exp(-ax * ax * 60.0)) * 0.25;
 
   // ---- the exit orb ----
   float exitT = 1e9;
-  if (uExit.z > 0.5) {
+  if (uExit.x < 0.0) {
     vec3 ce = vec3(0.0, -0.5, uExit.x);
     vec3 oc = ce - ro;
     float tca = dot(oc, rd);
     float d2 = dot(oc, oc) - tca * tca;
     float R = uExit.y;
-    if (dot(oc, oc) < R * R) { alpha = 0.0; exitT = 0.0; }
+    if (dot(oc, oc) < R * R) { alpha = 1.0 - uExit.z; exitT = 0.0; }
     else if (tca > 0.0) {
       float d = sqrt(max(d2, 0.0));
       float x = d / R;
@@ -775,9 +776,9 @@ void main() {
       float disc = sdown(1.0 - fw, 1.0 + fw, x);
       float z = sqrt(max(0.0, 1.0 - x * x));
       // its middle shows through to the festival; its rim burns in the sign's colour
-      alpha = 1.0 - disc * smoothstep(0.15, 0.85, z);
-      col += uSignCol * 2.2 * pow(max(1.0 - z, 0.0), 2.0) * disc;
-      add += uSignCol * 0.8 * exp(-sq(max(x - 1.0, 0.0) * 4.0)) * (1.0 - disc);
+      alpha = 1.0 - disc * smoothstep(0.15, 0.85, z) * uExit.z;
+      col += uSignCol * 1.1 * pow(max(1.0 - z, 0.0), 2.0) * disc;
+      add += uSignCol * 0.35 * exp(-sq(max(x - 1.0, 0.0) * 4.0)) * (1.0 - disc);
       if (disc > 0.5) exitT = tca - R * z;
     }
   }
@@ -796,25 +797,25 @@ void main() {
       float c = c0 + float(j / 2), r = r0 + float(j - (j / 2) * 2);
       if (c < 0.0 || c > ${COLS - 1}.0 || r < 0.0 || r > ${ROWS - 1}.0) continue;
       vec3 lit = texelFetch(uLed, ivec2(int(c), int(r)), 0).rgb;
-      col += orb(ro, rd, vec3(c - 59.5, 3.0 - r, gz), 0.32, lit * 1.4, pxw) * fog;
+      col += orb(ro, rd, vec3(c - 59.5, 3.0 - r, gz), 0.32, lit, pxw) * fog;
     }
   }
 
   // ---- rows of bulbs on the floor and the ceiling, a chase running down them on the beat ----
-  float ys = rd.y < 0.0 ? -7.0 : 7.0;
+  float ys = rd.y < 0.0 ? -4.5 : 4.0;
   float tp = (ys - ro.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
   if (tp > 0.0 && tp < exitT) {
     vec3 h = ro + rd * tp;
-    float si = clamp(floor(h.x / 2.4 + 0.5), -9.0, 9.0);
-    float qi = floor(h.z / 1.2 + 0.5);
-    float fog = exp(-tp * 0.016) * sdown(-110.0, -96.0, -h.z);
+    float si = clamp(floor(h.x / 2.0 + 0.5), -12.0, 12.0);
+    float qi = floor(h.z / 1.5 + 0.5);
+    float fog = exp(-tp * 0.016) * sdown(96.0, 110.0, -h.z);
     for (int j = -1; j <= 1; j++) {
       float q = qi + float(j);
-      vec3 c = vec3(si * 2.4, ys, q * 1.2);
+      vec3 c = vec3(si * 2.0, ys, q * 1.5);
       float chase = fract(q / 8.0 + uTC.z);                    // period 8 bulbs: divides the beat's wrap
-      float on = 0.25 + 0.75 * sdown(0.0, 0.25, chase) + 0.35 * sdown(0.0, 0.5, abs(si) / 9.0);
+      float on = 0.2 + 0.8 * sdown(0.0, 0.25, chase) + 0.3 * sdown(0.0, 0.5, abs(si) / 12.0);
       vec3 lit = mix(uSignCol, vec3(max(uSignCol.r, max(uSignCol.g, uSignCol.b))), 0.25) * on;
-      col += orb(ro, rd, c, 0.24, lit, pxw) * fog;
+      col += orb(ro, rd, c, 0.34, lit, pxw) * fog;
     }
   }
 
@@ -825,7 +826,7 @@ void main() {
     float m = sdown(R * 0.9, R, dpx);
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
     float mx = max(uSignCol.r, max(uSignCol.g, uSignCol.b));
-    vec3 hot = mix(uSignCol, vec3(mx), 0.55 * smoothstep(0.3, 1.0, mx)) * mix(6.5, 1.8, smoothstep(4.0, 90.0, R)) * 0.8 * uExit.w;
+    vec3 hot = mix(uSignCol, vec3(mx), 0.55 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(6.5, 1.4, smoothstep(2.0, 30.0, R)) * 0.8 * uExit.w;
     float open = smoothstep(40.0, 700.0, R);
     vec3 inner = uSignCol * 1.6 * sdown(0.0, R * 0.3, R - dpx);
     col = mix(hot, col + inner, open);
@@ -864,7 +865,7 @@ function addFur(fd: FurData, R: () => number, clumps: number, where: (p: THREE.V
     d.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(0.7).add(n).add(b).normalize();
     let L = len[0] + (len[1] - len[0]) * Math.pow(R(), 0.8);
     if (R() < 0.07) L *= 1.45;   // a few long wisps
-    const curl = 0.05 + R() * 0.16;
+    const curl = 0.08 + R() * 0.22;
     const k = per[0] + Math.floor(R() * (per[1] - per[0] + 1));
     const rad = 0.005 + R() * 0.008;
     up.set(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0);
@@ -876,7 +877,7 @@ function addFur(fd: FurData, R: () => number, clumps: number, where: (p: THREE.V
       fd.root.push(p.x + t1.x * ox + t2.x * oy, p.y + t1.y * ox + t2.y * oy, p.z + t1.z * ox + t2.z * oy);
       fd.clump.push(p.x, p.y, p.z);
       fd.dir.push(d.x, d.y, d.z);
-      fd.p.push(L * (0.75 + 0.3 * R()), R(), curl * (0.7 + 0.6 * R()), 0.0016 + R() * 0.0012);
+      fd.p.push(L * (0.75 + 0.3 * R()), R(), curl * (0.7 + 0.6 * R()), 0.0034 + R() * 0.0022);
     }
   }
 }
@@ -887,26 +888,26 @@ function buildFur(): THREE.InstancedBufferGeometry {
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
   const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
   const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
-  const L: [number, number] = [0.06, 0.15];
+  const L: [number, number] = [0.08, 0.19];
   // top and bottom of the bar
-  addFur(fd, R, 560, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
-  addFur(fd, R, 560, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
+  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
+  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
   // the front, above and below the dots: it frames them
-  addFur(fd, R, 380, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.8, 0.6); }, none, [0.05, 0.12], [6, 9]);
-  addFur(fd, R, 380, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.8, 0.6); }, none, [0.05, 0.12], [6, 9]);
+  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, [0.05, 0.13], [6, 9]);
+  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, [0.05, 0.13], [6, 9]);
   // the back
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(-BAR_Y, BAR_Y), BAR_BACK); n.set(0, p.y * 6, -1).normalize(); }, none, L, [6, 9]);
+  addFur(fd, R, 700, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(-BAR_Y, BAR_Y), BAR_BACK); n.set(0, p.y * 6, -1).normalize(); }, none, L, [6, 9]);
   // the ends: round tufts
   for (let e = -1; e <= 1; e += 2) {
-    addFur(fd, R, 70, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
+    addFur(fd, R, 110, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
   }
   // the pole's fur, hanging down from under the bar
-  addFur(fd, R, 420, function (p, n) {
+  addFur(fd, R, 560, function (p, n) {
     const a = R() * Math.PI * 2;
     const y = U01(FUR_POLE_LOW, -0.02);
     n.set(Math.cos(a), 0, Math.sin(a));
     p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
-  }, function (p, o) { o.set(0, -0.35 - 0.3 * Math.max(0, -p.y - 0.4), 0); }, [0.06, 0.13], [6, 9]);
+  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.08, 0.17], [6, 9]);
   // the tuft on top
   addFur(fd, R, 110, function (p, n) {
     const a = R() * Math.PI * 2;
@@ -972,6 +973,12 @@ export function figureFor(variant: number, calm: boolean): number {
   return [FIG.INVADERS, FIG.CRABS, FIG.COUNTDOWN, FIG.NONE][loopPhrase(v)];
 }
 
+/** The sign's colour in a phrase: a point on the palette's loop, kept off its palest colour (A). */
+export function signHue(variant: number): number {
+  const x = Math.floor(variant) * 0.382 + 0.07;
+  return 0.25 + 0.6 * (x - Math.floor(x));
+}
+
 function hashN(i: number): number { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -981,15 +988,24 @@ function hashN(i: number): number { const x = Math.sin(i * 12.9898 + 78.233) * 4
 interface Pose { eye: [number, number, number]; look: [number, number, number]; fov: number; roll: number }
 // look: the point looked at, relative to the bar's centre
 export const POSES: Pose[] = [
-  { eye: [0.75, 1.72, 2.25], look: [-0.05, -0.55, 0.0], fov: 60, roll: -4 },   // close, from below (the photos)
-  { eye: [1.35, 1.62, 4.3], look: [0.7, -1.5, -3.0], fov: 54, roll: 2 },      // further back: the stage and the sky
-  { eye: [-1.55, 1.58, 2.25], look: [0.35, -0.6, 0.0], fov: 58, roll: 6 },    // from the left, low
-  { eye: [0.4, 1.8, 1.2], look: [0.05, 0.05, -0.6], fov: 66, roll: -7 },      // right under it
+  { eye: [0.4, 2.15, 1.6], look: [0.05, -0.78, 0.0], fov: 64, roll: -5 },      // close, from below (the photos)
+  { eye: [1.0, 1.95, 3.1], look: [0.15, -0.5, 0.0], fov: 56, roll: 3 },       // further back: the stage, the crowd (the video)
+  { eye: [-1.15, 2.1, 1.75], look: [0.1, -0.62, 0.0], fov: 62, roll: 5 },       // from the left
+  { eye: [0.2, 2.3, 0.95], look: [0.0, -0.62, 0.0], fov: 70, roll: -5 },      // right under it
 ];
 const PIVOT = new THREE.Vector3(0, 2.05, 0);   // the hand that holds it (world)
 const BASE_PITCH = 0.13;                       // the face is tipped a little towards the crowd
+const BASE_YAW = -0.25;                        // and turned a little, its right end nearer
 
-export function poseFor(variant: number): Pose { return POSES[Math.abs(Math.floor(variant)) % POSES.length]; }
+/** Where the camera stands in a phrase: the three crowd views in turn (shifting each loop), right under it in the
+ *  dive's phrase when there is no dive; near it in a breakdown. */
+export function poseFor(variant: number, calm = false): Pose {
+  const v = Math.floor(variant);
+  if (calm) return POSES[((v % 2) + 2) % 2 === 0 ? 0 : 2];
+  const lp = loopPhrase(v);
+  if (lp === 3) return POSES[3];
+  return POSES[(((lp + Math.floor(v / 4)) % 3) + 3) % 3];
+}
 
 const DIVE_EVERY = 4;       // phrases a loop: the last of them is the dive
 const DIVE_BEATS = 16;
@@ -1122,6 +1138,7 @@ export class Sign extends Base {
   private diveFov0 = 60;
   private targetCol = 59;
   private targetRow = 3;
+  private diveHue = 0;
 
   // temporaries
   private tq = new THREE.Quaternion();
@@ -1239,7 +1256,7 @@ export class Sign extends Base {
     const bq = new THREE.InstancedBufferGeometry();
     bq.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
     bq.setIndex([0, 1, 2, 0, 2, 3]);
-    const NB = 44;
+    const NB = 18;
     const bs = new Float32Array(NB * 4);
     for (let i = 0; i < NB * 4; i++) bs[i] = R();
     bq.setAttribute('aSeed', new THREE.InstancedBufferAttribute(bs, 4));
@@ -1315,8 +1332,8 @@ export class Sign extends Base {
       this.entered = true;
       this.enterBeat = beatPos;
       this.calm = a.breakdown ? 1 : 0;
-      this.setPose(this.from, poseFor(variant));
-      this.setPose(this.to, poseFor(variant));
+      this.setPose(this.from, poseFor(variant, a.breakdown));
+      this.setPose(this.to, poseFor(variant, a.breakdown));
       this.copyPose(this.cur, this.to);
       this.transStart = -1e9;
       this.lastPhraseVar = variant;
@@ -1332,7 +1349,7 @@ export class Sign extends Base {
       if (divesOn(variant) && !a.breakdown && inten > 0.3 && beatPos - this.enterBeat >= 8) this.startDive(beatPos - phase, variant);
       else {
         this.copyPose(this.from, this.cur);
-        this.setPose(this.to, poseFor(variant));
+        this.setPose(this.to, poseFor(variant, a.breakdown));
         this.transStart = beatPos - phase;
       }
     }
@@ -1349,10 +1366,10 @@ export class Sign extends Base {
     }
 
     // ---- what the sign says ----
-    const wayVariant = this.diving ? (b < 8 ? this.diveVariant : this.diveVariant + 1) : variant;
-    const way = this.diving && b < 8 ? WAY.DIVE : wayFor(wayVariant, a.breakdown);
+    const wayVariant = this.diving ? (b < 12 ? this.diveVariant : this.diveVariant + 1) : variant;
+    const way = this.diving && b < 12 ? WAY.DIVE : wayFor(wayVariant, a.breakdown);
     const fig = this.diving ? FIG.NONE : figureFor(variant, a.breakdown);
-    this.hue = (wayVariant * 0.382 + 0.07) % 1;
+    this.hue = signHue(wayVariant);
     this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pb, beatPos, phase, kick, inten, bass);
     this.ledTex.needsUpdate = true;
     this.computeLight();
@@ -1362,7 +1379,7 @@ export class Sign extends Base {
     const tSlow = time;
     const roll = sway * (Math.sin(tSlow * 0.83) * 0.65 + Math.sin(tSlow * 2.03 + 1.3) * 0.35)
       + 0.045 * peak * inten * Math.cos(Math.PI * beatPos);                       // rocks side to side, two beats a swing
-    const yaw = 0.09 * Math.sin(tSlow * 0.37 + 0.4) + 0.04 * Math.sin(tSlow * 1.1);
+    const yaw = BASE_YAW + 0.09 * Math.sin(tSlow * 0.37 + 0.4) + 0.04 * Math.sin(tSlow * 1.1);
     const pitch = BASE_PITCH + 0.035 * Math.sin(tSlow * 0.61 + 2.0) + 0.03 * peak * inten * bobShape(phase);
     const bob = 0.045 * peak * Math.min(1, inten) * bobShape(phase);
     this.te.set(pitch, yaw, roll, 'YXZ');
@@ -1435,6 +1452,11 @@ export class Sign extends Base {
     this.diveLat.set(e.x - d.x, e.y - d.y, 0);
     this.diveQ0.copy(this.camera.quaternion);
     this.diveFov0 = this.camera.fov;
+    this.diveHue = signHue(variant);
+    // it comes out to the next phrase's look
+    this.setPose(this.from, poseFor(variant + 1));
+    this.setPose(this.to, poseFor(variant + 1));
+    this.transStart = -1e9;
   }
 
   private endDive(beatPos: number, variant: number): void {
@@ -1522,8 +1544,8 @@ export class Sign extends Base {
       away.y = 0;
       if (away.lengthSq() < 1e-6) away.set(0, 0, 1);
       away.normalize();
-      const start = this.tmpLook.copy(eye).addScaledVector(away, 7.5);
-      start.y += 2.6;
+      const start = this.tmpLook.copy(eye).addScaledVector(away, 4.2);
+      start.y += 1.3;
       const pos = start.lerp(eye, e);
       const tgt = this.tmpShake.copy(barC).lerp(this.lookS, e);
       this.aim(pos, tgt, roll * e, 50 + (P.fov - 50) * e);
@@ -1563,8 +1585,8 @@ export class Sign extends Base {
     const tz = -TUN_SPEED * (b + shove(b % 1));
     const ez = EXIT_Z;
     const inside = Math.hypot(0, tz - ez) < EXIT_R;
-    u.uExit.value.set(ez, EXIT_R, 1, u.uDotGain.value);
-    const exitOpen = b > 12.2;
+    const exitOpen = b > 12.0;
+    u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
     this.world.visible = !(cover && !exitOpen) || inside;
     if (inside) this.tunnel.visible = false;
     u.uTP.value.set(0.06 * Math.sin(b * 0.9), -0.5 + 0.08 * Math.sin(b * 1.3 + 1.0), tz);
@@ -1574,10 +1596,7 @@ export class Sign extends Base {
     u.uTR.value.set(cr, -sr, 0, sr, cr, 0, 0, 0, 1);
     u.uTC.value.set(Math.tan(58 * Math.PI / 360), 2 * Math.tan(58 * Math.PI / 360) / Math.max(1, H), -beatPos * 0.5 % 1, 1);
     // the colour of the dot dived into
-    const o = (this.targetRow * COLS + this.targetCol) * 4;
-    const pd = this.pixels.data;
-    this.tc.setRGB(pd[o], pd[o + 1], pd[o + 2]);
-    if (this.tc.r + this.tc.g + this.tc.b < 0.05) this.tc.copy(this.ledColor(this.hue, this.tc2));
+    this.ledColor(this.diveHue, this.tc);
     u.uSignCol.value.lerp(this.tc, b < 1.1 ? 1 : 0.08);
     void phase;
   }
@@ -1680,7 +1699,7 @@ export class Sign extends Base {
     const px = this.pixels;
     px.clear();
     const hue = this.hue;
-    const kf = Math.min(1, Math.pow(Math.max(kick, 0), 0.45) * Math.min(1, inten) * 0.85);   // the firmware's white flash on the beat, fading
+    const kf = Math.min(1, Math.pow(Math.max(kick, 0), 0.45) * Math.min(1, inten) * 0.6);   // the firmware's white flash on the beat, fading
     this.flashW = 0;
     this.bright = 1;
     this.gradBase = hue;
@@ -1738,7 +1757,7 @@ export class Sign extends Base {
         // the colour cycle running through the letters (the firmware steps its colour each column)
         const slow = way === WAY.CYCLE_SLOW;
         this.gradStep = way === WAY.DIVE ? 0.006 : 0.018;
-        this.gradBase = hue - beatPos * (slow ? 0.03 : 0.125);
+        this.gradBase = hue - beatPos * (way === WAY.DIVE ? 0.01 : slow ? 0.03 : 0.125);
         this.bright = slow ? 0.6 : 0.8 + 0.2 * Math.exp(-phase * 4);
         this.flashW = slow ? 0 : Math.max(kf * 0.6, landing);
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
@@ -1827,16 +1846,16 @@ export class Sign extends Base {
     const peak = 1 - calm;
     const v = Math.floor(fin(f.variant));
     // colours: the stage's light is B, the logo A, the haze C; each held to an even brightness
-    lumCap(this.tc.copy(C.b), 0.55, u.uStageCol.value);
-    u.uStageCol.value.multiplyScalar(0.55 + 0.25 * peak);
-    lumCap(this.tc.copy(C.c).lerp(C.b, 0.35), 0.4, u.uFillCol.value);
-    u.uFillCol.value.multiplyScalar(0.16);
+    lumCap(this.tc.copy(C.b).lerp(C.a, 0.3), 0.5, u.uStageCol.value);
+    u.uStageCol.value.multiplyScalar(0.5 + 0.25 * peak);
+    lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.3), 0.2, u.uFillCol.value);
+    u.uFillCol.value.multiplyScalar(0.75 + 0.25 * peak);
     lumCap(this.tc.copy(C.c), 0.3, u.uAmbF.value);
     u.uAmbF.value.multiplyScalar(0.05);
-    lumCap(this.tc.copy(C.c).lerp(C.b, 0.3), 0.35, u.uHazeCol.value);
-    lumCap(this.tc.copy(C.b).lerp(C.c, 0.4), 0.4, u.uWashCol.value);
+    lumCap(this.tc.copy(C.c).lerp(C.b, 0.3), 0.2, u.uHazeCol.value);
+    lumCap(this.tc.copy(C.b).lerp(C.c, 0.4), 0.16, u.uWashCol.value);
     u.uWashCol.value.multiplyScalar(0.7 + 0.3 * peak + 0.25 * kick * peak);
-    lumCap(this.tc.copy(C.c), 0.3, u.uWallCol.value);
+    lumCap(this.tc.copy(C.c), 0.12, u.uWallCol.value);
     lumCap(this.tc.copy(C.a), 0.85, u.uLogoCol.value);
     lumCap(this.tc.copy(C.b), 0.6, u.uStripCol.value);
     lumCap(this.tc.copy(C.b).lerp(C.a, 0.3), 0.7, u.uLaserCol.value);
@@ -1854,19 +1873,19 @@ export class Sign extends Base {
       const top = i < 6;
       const n = top ? i / 5 : (i - 6) / 3;
       const o = u.uBeamO.value[i].set(top ? -14 + n * 48 : -8 + n * 36, top ? 21 : 3.2, -68);
-      let ax = 0, tilt = 0.28;
+      let ax = 0, tilt = 0.06;
       if (calm > 0.5 || prog === 0) ax = (n - 0.5) * (0.6 + 0.9 * open * peak) + 0.15 * Math.sin(time * 0.2);
       else if (prog === 1) ax = (i % 2 ? 1 : -1) * (0.25 + 0.4 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 4)));
       else if (prog === 2) ax = 0.65 * Math.sin(Math.PI * 2 * pb / 8) + (n - 0.5) * 0.3;
-      else { ax = (n - 0.5) * 0.7; tilt = 0.25 + 0.4 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 16)); }
-      if (!top) tilt += 0.15;
+      else { ax = (n - 0.5) * 0.7; tilt = 0.05 + 0.16 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 16)); }
+      if (!top) tilt += 0.05;
       u.uBeamD.value[i].set(Math.sin(ax), Math.cos(ax), 0).multiplyScalar(Math.cos(tilt)).add(this.tv.set(0, 0, Math.sin(tilt))).normalize();
       void o;
       const g = (top ? 0.55 : 0.4) * (0.35 + 0.65 * peak) * (0.8 + 0.5 * kick * peak) * (calm > 0.5 && i % 2 ? 0.3 : 1);
       lumCap(this.tc.copy(i % 3 === 2 ? C.a : C.b), 0.6, u.uBeamC.value[i]).multiplyScalar(g);
     }
     // lasers: two fans over the crowd, scanning up and down over the phrase; off in a breakdown
-    const lg = peak * peak * (0.55 + 0.45 * (Math.floor(beatPos * 2) % 2 === 0 ? 1 : 0.4)) * Math.min(1, inten + 0.2);
+    const lg = (prog === 1 || prog === 3 ? 1 : 0) * peak * peak * (0.6 + 0.4 * (Math.floor(beatPos * 2) % 2 === 0 ? 1 : 0.5)) * Math.min(1, inten + 0.2);
     u.uLaserCol.value.multiplyScalar(lg);
     for (let s = 0; s < 2; s++) {
       const o = u.uLaserO.value[s].set(s === 0 ? -6 : 26, 19.5, -62);
@@ -1874,7 +1893,7 @@ export class Sign extends Base {
       const tiltL = -0.2 + 0.16 * Math.sin(Math.PI * 2 * pb / 16 + s * 1.7);
       const yawL = (s === 0 ? 0.1 : -0.25) + 0.25 * Math.sin(Math.PI * 2 * pb / 8 + s);
       for (let j = 0; j < N_LASER; j++) {
-        const th = (j / (N_LASER - 1) - 0.5) * 1.25 + yawL + 0.02 * Math.sin(time * 3 + j);
+        const th = (j / (N_LASER - 1) - 0.5) * 1.1 + yawL + 0.02 * Math.sin(time * 3 + j);
         u.uLaserD.value[s * N_LASER + j].set(Math.sin(th) * Math.cos(tiltL), Math.sin(-tiltL) * -1, Math.cos(th) * Math.cos(tiltL)).normalize();
       }
     }
@@ -1882,7 +1901,7 @@ export class Sign extends Base {
     const tr = fin(f.travel);
     u.uDrift.value.set(tr * 0.004 + time * 0.003, tr * 0.006 + time * 0.004, -tr * 0.003);
     this.dustU.uDrift.value.set(time * 0.006, time * 0.01, time * 0.004);
-    u.uGain.value = 0.7 + 0.5 * calm;
+    u.uGain.value = 0.55 + 0.4 * calm;
     void a;
   }
 }
