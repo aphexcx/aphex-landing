@@ -658,6 +658,42 @@ test('PR 83 gate r2 major 2: a lock on the rest show the music goes back to from
   assert.equal(ownRow(ownStart(setup), setup, 'lock on, let go, then a drop', 63), null);
 });
 
+// ---- PR 83's gate, round 3, minor 1: a key or a lock that takes over a return to the show that left makes its 16 bars new ----
+test('PR 83 gate r3 minor 1: a key or a lock takes over the return to the peak show that left; then a breakdown: the show holds its 16 bars', function () {
+  const faults: string[] = [];
+  for (const by of ['key', 'lock'] as const) {
+    const r = withRandom(35, function (): string | null {
+      const s = new Sim(new Director(castOf(undefined, undefined), 0, 35));
+      const want: { [k: string]: Scene | undefined } = {};
+      steer(s.d, want);
+      const d = s.d;
+      if (!onScreen(s, 'X', false)) return 'not built';
+      s.beats(MIN_SHOW_BEATS + 2, COARSE);
+      want.break = sceneNamed(d, 'Y');
+      s.bd = true;                                   // the breakdown takes X to the rest show Y
+      if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y'; }, 8)) return 'not built';
+      if (!s.until(function () { return !d.change; }, 40)) return 'not built';
+      s.bd = false;                                  // the kick is back at once: the music goes back to X (the same slot)
+      if (!s.until(function () { return !!d.change && d.cur.scene.name === 'X'; }, 16)) return 'not built';
+      if (d.change!.plan.moment !== 'return') return 'not built: ' + d.change!.plan.moment;
+      if (by === 'key') s.key(sceneNamed(d, 'X')); else d.lock(sceneNamed(d, 'X'), false);
+      if (!s.until(function () { return !d.change; }, 16)) return 'the return did not end';
+      d.lock(null, false);
+      const came = s.b;
+      // a breakdown later than BACK beats (sooner, the music goes straight back to the rest show, the rule for a drop
+      // it takes back) and well inside the 16 bars
+      s.beats(BACK + 4);
+      if (d.change || d.cur.scene.name !== 'X') return 'X did not stay with the kick';
+      s.bd = true;
+      if (!s.until(function () { return !!d.change; }, MIN_SHOW_BEATS)) return 'no breakdown change';
+      const held = s.b - came;
+      return held >= MIN_SHOW_BEATS - 0.05 ? null : by + ': the breakdown took X ' + held.toFixed(2) + ' beats after the ' + by + '\'s return ended';
+    });
+    if (r) faults.push(r);
+  }
+  assert.deepEqual(faults, []);
+});
+
 // ======================================================================================================================
 // PR 83's gate, round 2, major 1: a change is run back only when its PICTURE can run back. Every hand-over of the set x
 // a key back, a key on, a lock back, a lock on a third show x p 0.1, 0.3, 0.5, 0.8: a one-way MIX is cleared FORWARD
