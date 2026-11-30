@@ -27,6 +27,9 @@ import { Particles } from './scenes/particles';
 import { WireEcho } from './scenes/neon-echo';
 import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
+import { blackHole } from './scenes/black-hole';
+import { IsoCity } from './scenes/iso-city';
+import { nixie } from './scenes/nixie';
 import { chillwavePlanet } from './scenes/chillwave-planet';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
@@ -317,7 +320,7 @@ interface Stage {
     const now = nowAbs - startT;
     const interval = lastTs < 0 ? 0 : ts - lastTs; // the display's own timestamps, for its cadence
     lastTs = ts;
-    if (interval > 0) frameMs += 0.05 * (interval - frameMs);
+    if (interval > 0 && interval < 500) frameMs += 0.05 * (interval - frameMs); // not the gap of a hidden tab
     frames++;
     let a: AudioFrame | null = null;
     let shown: Shown = stage ? 'failed' : 'no stage';
@@ -388,6 +391,9 @@ function setUp(restored: () => void): Stage {
     function () { return new Galaxy(); }, function () { return new Machine(); }, function () { return new Chamber(); }, lattice, function () { return new Flythrough(); },
     tunnel, function () { return new Hero(); }, function () { return new Particles(); }, infiniteZoom,
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
+    blackHole,
+    function () { return new IsoCity(); },
+    nixie,
     chillwavePlanet,
   ];
   const scenes: Scene[] = [];
