@@ -8,11 +8,18 @@
 // 3. (round 3) No level leaves a piece away from home: with the intensity at every level from 0 to 1 in steps of
 //    0.05, and changing during the move (ramps up and down across bar 4, steps), on every pattern and entry phase,
 //    no piece jumps over the bound in one frame and every piece is upright again when the phrase says home.
+// 4. (bead al-s7x) The show's own exit and entrance (transitions-interface.md): with no own move, or at exit 0 and
+//    arrive 1, the whole scene is its usual one; a move run part way and back (exit 0 to 0.6 to 0, arrive 0 to 0.4
+//    to 0) leaves the scene exactly where it would be had it never moved, frame for frame; every level is
+//    monotone in the move and exact at its ends; a whole exit and a whole entrance stay finite and bounded at 120,
+//    128, 140 and 174 BPM, with a frame of dt 0 and a stall; an entrance lands with one lock-in, a move run back
+//    with none.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Choreo, pieceShapes, FLOOR_WRAP, FLOOR_GRID, FLOOR_NOISE } from '../src/visualizer/scenes/letters';
+import { Choreo, pieceShapes, FLOOR_WRAP, FLOOR_GRID, FLOOR_NOISE, Letters, OwnMove } from '../src/visualizer/scenes/letters';
 import { AudioFrame } from '../src/visualizer/audio';
+import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 
 const FPS = 60, BPM = 126, BPS = BPM / 60, DT = 1 / FPS;
 // the last frame step before each phrase end (wider than one frame's step, so no phrase end is stepped over)
@@ -190,3 +197,352 @@ for (const pat of PATTERNS) {
     assert.deepEqual(bad.slice(0, 12), [], bad.length + ' failures');
   });
 }
+
+// ---- 4. The show's own exit and entrance (bead al-s7x) ----
+
+// The scene is made whole here (its constructor draws the logo on a canvas for the spark origins): a canvas
+// whose every pixel is covered is enough for that.
+(globalThis as unknown as { document: unknown }).document = {
+  createElement: function () {
+    const c = {
+      width: 0, height: 0,
+      getContext: function () {
+        const nop = function (): void { /* */ };
+        return {
+          fillStyle: '', save: nop, restore: nop, translate: nop, scale: nop, beginPath: nop, moveTo: nop, lineTo: nop,
+          closePath: nop, fill: nop,
+          getImageData: function () { return { data: new Uint8ClampedArray(c.width * c.height * 4).fill(255) }; },
+        };
+      },
+    };
+    return c;
+  },
+};
+
+type Move = Partial<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBeats'>>;
+const COLORS = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.35, 0.45, 0.6), c: new THREE.Color(0.05, 0.08, 0.13) };
+
+/**
+ * The music at time t: a steady beat at bpm with its kick, the bar and the phrase, a drop at dropAt. The scenes
+ * here come on at T0, `p0` beats into a phrase (a drop's kick is the phrase's one, as audio.ts has it).
+ */
+const T0 = 10;
+function clock(t: number, prevT: number, bpm: number, intensity: number, dropAt: number, p0: number): AudioFrame {
+  const bps = bpm / 60, at = (x: number): number => 1024 + p0 + (x - T0) * bps;
+  const bp = at(t), bi = Math.floor(bp), ph = bp - bi;
+  const crossed = t > prevT && Math.floor(at(prevT)) !== bi;
+  const drop = dropAt >= 0 && prevT < dropAt && t >= dropAt;
+  const sinceDrop = dropAt >= 0 && t >= dropAt ? t - dropAt : 99;
+  return {
+    time: t, dt: Math.max(0, t - prevT), bpm, beatPos: bp, beatPhase: ph, beatIndex: bi,
+    beatInBar: ((bi % 4) + 4) % 4, barPhase: ((((bi % 4) + 4) % 4) + ph) / 4, beat: Math.exp(-ph * 5),
+    kick: intensity > 0.3 ? Math.exp(-ph * 8) : 0, bass: 0.7, mid: 0.5, high: 0.4, level: 0.6, intensity,
+    dropFlash: sinceDrop < 99 ? Math.exp(-sinceDrop / 0.7) : 0, micState: 'live', hasSignal: true, locked: true,
+    confidence: 1, breakdown: intensity < 0.3, onBeat: crossed, onKick: crossed && intensity > 0.3,
+    onBar: crossed && bi % 4 === 0, onPhrase: crossed && bi % 16 === 0, onDrop: drop, onBreakdown: false,
+  };
+}
+
+/** One frame of the scene: its time, and the change's fields over AT_REST. */
+function frameAt(t: number, prevT: number, bpm: number, intensity: number, dropAt: number, mv: Move, p0 = 0): Frame {
+  const a = clock(t, prevT, bpm, intensity, dropAt, p0);
+  const st = t - T0;
+  return Object.assign({
+    audio: a, t: st, beats: st * bpm / 60, travel: 300 + st * bpm / 60 * Math.min(1, 0.12 + 0.9 * intensity),
+    dt: a.dt, colors: COLORS, variant: 6,
+  }, AT_REST, mv) as Frame;
+}
+
+// Everything the scene holds that a frame can change: every number, flag, vector, colour, quaternion and matrix
+// reachable from it (its scene graph, uniforms, materials, lights, camera and its own state), in a fixed order.
+// Left out: ids (they differ between two scenes), geometry and textures (made once), functions, and the scratch
+// vectors a frame writes before it reads them (the choreography's v1, v2, q2, q3, e1; the scene's tmpC).
+const SKIP = new Set(['uuid', 'id', 'parent', 'geometry', 'image', 'source', 'data', '_listeners', 'userData', 'onBeforeCompile',
+  'v1', 'v2', 'q2', 'q3', 'e1', 'tmpC']);
+function walk(o: unknown, path: string, seen: Set<unknown>, vals: number[], paths: string[] | null): void {
+  if (typeof o === 'number') { vals.push(o); if (paths) paths.push(path); return; }
+  if (typeof o === 'boolean') { vals.push(o ? 1 : 0); if (paths) paths.push(path); return; }
+  if (!o || typeof o !== 'object' || seen.has(o)) return;
+  if (ArrayBuffer.isView(o) || o instanceof THREE.BufferGeometry || o instanceof THREE.Texture || o instanceof THREE.RenderTarget) return;
+  if (o instanceof Map || o instanceof Set) return;
+  seen.add(o);
+  for (const k of Object.keys(o)) {
+    if (SKIP.has(k)) continue;
+    walk((o as Record<string, unknown>)[k], path + '.' + k, seen, vals, paths);
+  }
+}
+function snap(s: Letters, paths: string[] | null = null): number[] {
+  const vals: number[] = [];
+  walk(s, 'letters', new Set(), vals, paths);
+  return vals;
+}
+function firstDiff(a: number[], b: number[], s: Letters, tol: number): string | null {
+  if (a.length !== b.length) return 'the scene holds ' + a.length + ' values, its twin ' + b.length;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i]);
+    if (!(d <= tol * (1 + Math.abs(b[i])))) {
+      const paths: string[] = [];
+      snap(s, paths);
+      return paths[i] + ': ' + a[i] + ' (its twin ' + b[i] + ')';
+    }
+  }
+  return null;
+}
+
+type MoveAt = (beat: number) => Move;
+interface Plan { secs: number; mv: MoveAt; dropAt?: number; intensity?: (beat: number) => number }
+
+/**
+ * Two scenes on one clock, frame for frame, each with its own moves: the first frame from `compareFrom` on that
+ * they differ in. (From the frame after the move is back: three's camera.matrix holds the last frame's look until
+ * the renderer brings it up to date, so on the very frame the move returns it still has the moved one.)
+ */
+function twins(bpm: number, a: Plan, b: Plan, compareFrom: number): string | null {
+  const sa = new Letters(), sb = new Letters();
+  sa.enter(); sb.enter();
+  const n = Math.round(a.secs * FPS);
+  let prev = T0 - DT;
+  for (let i = 0; i < n; i++) {
+    const t = T0 + i * DT;
+    const beat = (t - T0) * bpm / 60;
+    const ia = a.intensity ? a.intensity(beat) : 0.9, ib = b.intensity ? b.intensity(beat) : 0.9;
+    sa.update(frameAt(t, prev, bpm, ia, a.dropAt ?? -1, a.mv(beat)));
+    sb.update(frameAt(t, prev, bpm, ib, b.dropAt ?? -1, b.mv(beat)));
+    prev = t;
+    if (beat >= compareFrom + 1.01 * DT * bpm / 60) {
+      const d = firstDiff(snap(sa), snap(sb), sa, 1e-9);
+      if (d) return 'beat ' + beat.toFixed(2) + ': ' + d;
+    }
+  }
+  return null;
+}
+
+const clamp = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** A move that runs from 0 towards 1 over its beats from `from`, up to `peak`, then back to 0 in `back` beats. */
+function excursion(from: number, beats: number, peak: number, back: number): (beat: number) => number {
+  return function (b: number): number {
+    const up = peak * beats;
+    if (b < from) return 0;
+    if (b < from + up) return (b - from) / beats;
+    return clamp(peak - (b - from - up) * peak / back);
+  };
+}
+const REST: MoveAt = () => ({});
+const OWN_EXIT = (x: (b: number) => number): MoveAt => (b) => ({ own: true, moment: 'break', moveBeats: 8, exit: x(b), arrive: 1 });
+const OWN_IN = (moment: Moment, beats: number, x: (b: number) => number): MoveAt => (b) => ({ own: true, moment, moveBeats: beats, exit: 0, arrive: x(b) });
+
+test('Letters: at rest the scene is its usual one (an own move at exit 0 or arrive 1; a change it is not own for)', () => {
+  const quiet = (b: number): number => (b < 8 ? 0.9 : 0.2);   // the music goes into a breakdown half way
+  const rows: Array<[string, MoveAt]> = [
+    ['own exit at exit 0', () => ({ own: true, moment: 'break', moveBeats: 8, exit: 0, arrive: 1 })],
+    ['own drop entrance at arrive 1', () => ({ own: true, moment: 'drop', moveBeats: 1, exit: 0, arrive: 1 })],
+    ['own phrase entrance at arrive 1', () => ({ own: true, moment: 'phrase', moveBeats: 3, exit: 0, arrive: 1 })],
+    ['own return entrance at arrive 1', () => ({ own: true, moment: 'return', moveBeats: 3, exit: 0, arrive: 1 })],
+    // the page's hand-over runs exit / arrive over its MIX: the show draws its usual picture under it
+    ['a phrase exit it is not own for', (b) => ({ own: false, moment: 'phrase', moveBeats: 4, exit: clamp(b / 4), arrive: 1 })],
+    ['a manual entrance it is not own for', (b) => ({ own: false, moment: 'manual', moveBeats: 1, exit: 0, arrive: clamp(b) })],
+    ['a break exit it is not own for', (b) => ({ own: false, moment: 'break', moveBeats: 16, exit: clamp(b / 16), arrive: 1 })],
+  ];
+  const bad: string[] = [];
+  for (const [name, mv] of rows) {
+    const d = twins(128, { secs: 8, mv, intensity: quiet }, { secs: 8, mv: REST, intensity: quiet }, 0);
+    if (d) bad.push(name + ': ' + d);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Letters: a move run part way and back leaves the scene where it would be had it never moved, frame for frame', () => {
+  const bad: string[] = [];
+  for (const bpm of [120, 174]) {
+    // a breakdown's change called off: the exit to 0.6 and back within 4 beats, the kick back meanwhile
+    const brk = (b: number): number => (b < 2 ? 0.9 : b < 7 ? 0.2 : 0.9);
+    const exitBack = excursion(2, 8, 0.6, 4);
+    let d = twins(bpm, { secs: 9, mv: (b) => (b >= 2 && b < 2 + 4.8 + 4 ? OWN_EXIT(exitBack)(b) : {}), intensity: brk },
+      { secs: 9, mv: REST, intensity: brk }, 2 + 4.8 + 4);
+    if (d) bad.push(bpm + ' BPM, exit 0 to 0.6 and back: ' + d);
+    // an entrance called off (a return the music takes back), or interrupted (its arrive runs back to 0)
+    for (const [moment, beats] of [['return', 3], ['phrase', 3], ['drop', 1]] as Array<[Moment, number]>) {
+      const inBack = excursion(1, beats, 0.4, 3);
+      d = twins(bpm, { secs: 7, mv: OWN_IN(moment, beats, inBack) }, { secs: 7, mv: OWN_IN(moment, beats, () => 0) }, 1 + 0.4 * beats + 3);
+      if (d) bad.push(bpm + ' BPM, ' + moment + ' entrance 0 to 0.4 and back: ' + d);
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Letters: every level of the own move is monotone in it, exact at its ends, and lands a group a beat', () => {
+  const m = new OwnMove();
+  const f = Object.assign({}, AT_REST) as Frame;
+  const LEVELS = ['beams', 'gates', 'floor', 'sky', 'chrome'] as const;
+  const copy = (): OwnMove => Object.assign(new OwnMove(), m, { fly: m.fly.slice(), land: m.land.slice(), lit: m.lit.slice() });
+  const rest = (): string[] => {
+    const bad: string[] = [];
+    if (m.drift !== 0 || m.entering || m.punch !== 0 || m.ghost !== 0) bad.push('drift/entering/punch/ghost not at rest');
+    for (const k of LEVELS) if (m[k] !== 1) bad.push(k + ' ' + m[k]);
+    for (let g = 0; g < 3; g++) if (m.fly[g] !== 0 || m.lit[g] !== 0) bad.push('group ' + g + ' fly ' + m.fly[g] + ' lit ' + m.lit[g]);
+    return bad;
+  };
+  m.read(f);
+  assert.deepEqual(rest(), [], 'AT_REST');
+  // the exit: everything goes one way as the word comes undone
+  Object.assign(f, { own: true, moment: 'break', moveBeats: 8, arrive: 1 });
+  let prev: OwnMove | null = null;
+  for (let i = 0; i <= 200; i++) {
+    f.exit = i / 200;
+    m.read(f);
+    if (i === 0) assert.deepEqual(rest(), [], 'exit 0');
+    if (prev) {
+      assert.ok(m.drift >= prev.drift && m.ghost >= prev.ghost, 'exit ' + f.exit + ': the drift or the hologram went back');
+      for (const k of LEVELS) assert.ok(m[k] <= prev[k], 'exit ' + f.exit + ': ' + k + ' came back up');
+    }
+    prev = copy();
+  }
+  assert.equal(m.drift, 1, 'undone at exit 1');
+  for (const k of LEVELS) assert.equal(m[k], 0, k + ' is out at exit 1');
+  // the entrances: everything goes the other way as the word comes together
+  for (const [moment, beats] of [['drop', 1], ['phrase', 3], ['return', 3], ['return', 1.71]] as Array<[Moment, number]>) {
+    Object.assign(f, { own: true, moment, moveBeats: beats, exit: 0 });
+    prev = null;
+    const landed = [-1, -1, -1];
+    for (let i = 0; i <= 600; i++) {
+      f.arrive = i / 600;
+      m.read(f);
+      const tag = moment + ' over ' + beats + ' beats, arrive ' + f.arrive.toFixed(3);
+      if (i === 0) for (let g = 0; g < 3; g++) assert.equal(m.fly[g], 1, tag + ': group ' + g + ' starts out');
+      if (i === 600) assert.deepEqual(rest(), [], tag);
+      if (prev && i < 600) {
+        for (let g = 0; g < 3; g++) assert.ok(m.fly[g] <= prev.fly[g], tag + ': group ' + g + ' flew back out');
+        for (const k of LEVELS) assert.ok(m[k] >= prev[k], tag + ': ' + k + ' went down');
+        assert.ok(m.ghost <= prev.ghost && m.punch <= prev.punch, tag + ': the hologram or the punch came back up');
+      }
+      for (let g = 0; g < 3; g++) if (landed[g] < 0 && m.fly[g] === 0) landed[g] = f.arrive;
+      prev = copy();
+    }
+    if (beats >= 3) {
+      // a landing on each beat of the move: the outer letters, then P and E, the H on the last
+      for (let g = 0; g < 3; g++) assert.ok(Math.abs(landed[g] - (g + 1) / 3) < 2 / 600, moment + ': group ' + g + ' landed at ' + landed[g]);
+    } else if (beats <= 1) {
+      for (let g = 0; g < 3; g++) assert.equal(landed[g], 1, moment + ': group ' + g + ' lands with the others at the end of its one beat');
+    }
+  }
+  // the moves declared: the exit at a breakdown, the entrances on a drop (under a cut), a phrase and a return
+  assert.deepEqual(new Letters().moves, {
+    exit: { break: { own: 8, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, phrase: { own: 3, under: 'fade' }, return: { own: 3, under: 'fade' } },
+  });
+});
+
+// The fastest a piece may move or turn in one frame of a move: the slam's own landing (it lands at full speed: its
+// flight of one beat, from its farthest start, at twice its mean speed), or the phrase's own fastest frame. A jump
+// (a piece put out or home in one frame) is many times more.
+const FLY_MAX = Math.max(...SHAPES.map((p) => p.fly.length()));
+const SPIN_MAX = Math.max(...SHAPES.map((p) => Math.abs(p.spin)));
+const stepBound = (bpm: number): number => Math.max(MOVE_BOUND * TOL, 2 * 1.1 * FLY_MAX * bpm / 60 / FPS);
+const turnBound = (bpm: number): number => Math.max(TURN_BOUND * TOL, 2 * 1.1 * SPIN_MAX * bpm / 60 / FPS);
+
+/**
+ * A whole move played at bpm, with a frame of dt 0 and a stall in it: every value finite and bounded. The scene
+ * comes on at T0 as the engine brings it (on a drop, on the drop's kick), the move from `start` beats on.
+ */
+function whole(bpm: number, mv: MoveAt, beats: number, drop: boolean, start: number): string[] {
+  const s = new Letters();
+  s.enter();
+  const pcs = (s as unknown as { pieces: Array<{ mesh: THREE.Mesh }> }).pieces;
+  const bad: string[] = [];
+  const bps = bpm / 60;
+  const end = (start + beats + 3) / bps;
+  const prevPos = pcs.map(() => new THREE.Vector3());
+  const prevQ = pcs.map(() => new THREE.Quaternion());
+  let t = T0, prev = T0 - DT, n = 0, maxStep = 0, maxTurn = 0, zeroDt = 0, stalls = 0;
+  const dropAt = drop ? T0 : -1;
+  while (t < T0 + end) {
+    const beat = (t - T0) * bps;
+    s.update(frameAt(t, prev, bpm, 0.9, dropAt, mv(beat - start)));
+    const vals = snap(s);
+    for (let i = 0; i < vals.length; i++) {
+      if (!Number.isFinite(vals[i])) { const p: string[] = []; snap(s, p); bad.push('beat ' + beat.toFixed(2) + ': ' + p[i] + ' = ' + vals[i]); break; }
+    }
+    const stalled = t - prev > 0.05;
+    for (let i = 0; i < pcs.length; i++) {
+      const q = pcs[i].mesh.position;
+      if (Math.abs(q.x) > 24 || q.y < -1.75 || q.y > 16 || q.z < -24 || q.z > 9) bad.push('beat ' + beat.toFixed(2) + ': piece ' + i + ' at ' + q.toArray().map((v) => v.toFixed(2)).join(', '));
+      if (n > 0 && !stalled) {
+        maxStep = Math.max(maxStep, q.distanceTo(prevPos[i]));
+        maxTurn = Math.max(maxTurn, pcs[i].mesh.quaternion.angleTo(prevQ[i]));
+      }
+      prevPos[i].copy(q); prevQ[i].copy(pcs[i].mesh.quaternion);
+    }
+    const fov = s.camera.fov;
+    if (!(fov >= 30 && fov <= 56)) bad.push('beat ' + beat.toFixed(2) + ': fov ' + fov);
+    n++;
+    prev = t;
+    // one frame of dt 0 a third of the way in, one stall of 0.4 s two thirds of the way in
+    const k = (beat - start) / beats, half = bps * DT / beats / 2;
+    if (zeroDt === 0 && Math.abs(k - 0.33) < half) zeroDt++;
+    else if (stalls === 0 && Math.abs(k - 0.66) < half) { stalls++; t += 0.4; }
+    else t += DT;
+  }
+  if (zeroDt !== 1 || stalls !== 1) bad.push(bpm + ' BPM: the run had ' + zeroDt + ' frames of dt 0 and ' + stalls + ' stalls');
+  if (maxStep > stepBound(bpm)) bad.push(bpm + ' BPM: a piece moved ' + maxStep.toFixed(3) + ' in one frame (bound ' + stepBound(bpm).toFixed(3) + ')');
+  if (maxTurn > turnBound(bpm)) bad.push(bpm + ' BPM: a piece turned ' + maxTurn.toFixed(3) + ' rad in one frame (bound ' + turnBound(bpm).toFixed(3) + ')');
+  return bad;
+}
+
+for (const bpm of [120, 128, 140, 174]) {
+  test('Letters: a whole own exit and a whole own entrance at ' + bpm + ' BPM (dt 0 and a stall): finite and bounded', () => {
+    const bad: string[] = [];
+    const ramp = (beats: number) => (b: number): number => clamp(b / beats);
+    bad.push(...whole(bpm, (b) => (b < 0 ? {} : OWN_EXIT(ramp(8))(b)), 8, false, 1));
+    bad.push(...whole(bpm, OWN_IN('drop', 1, ramp(1)), 1, true, 0));
+    bad.push(...whole(bpm, OWN_IN('phrase', 3, ramp(3)), 3, false, 1));   // after the hand-over's beat
+    bad.push(...whole(bpm, OWN_IN('return', 3, ramp(3)), 3, false, 1));
+    assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+  });
+}
+
+test('Letters: an own entrance lands with one lock-in, wherever in the phrase it comes; a move run back lands none', () => {
+  /** The scene comes on p0 beats into a phrase and plays for some beats: its lock-ins and its bang. */
+  const play = (mv: MoveAt, drop: boolean, beats: number, p0: number): { impacts: number[]; maxB: number } => {
+    const s = new Letters();
+    s.enter();
+    const ch = (s as unknown as { ch: Choreo }).ch;
+    const out = { impacts: [] as number[], maxB: 0 };
+    const bpm = 128, bps = bpm / 60;
+    let prev = T0 - DT;
+    for (let i = 0; i < Math.round(beats / bps * FPS); i++) {
+      const t = T0 + i * DT, beat = i * DT * bps;
+      s.update(frameAt(t, prev, bpm, 0.9, drop ? T0 : -1, mv(beat), p0));
+      if (ch.impact) out.impacts.push(beat);
+      out.maxB = Math.max(out.maxB, ch.B);
+      prev = t;
+    }
+    return out;
+  };
+  // [moment, its beats, the hand-over's beats before it (the engine's MIX), where in the phrase the change starts]
+  const ROWS: Array<[Moment, number, number, number]> = [
+    ['drop', 1, 0, 0],                                        // a drop's kick is the phrase's one
+    ['phrase', 3, 1, 0],                                      // a phrase's change starts on the phrase line
+    ['return', 3, 1, 0], ['return', 3, 1, 4], ['return', 3, 1, 8], ['return', 3, 1, 12],   // a return on any bar line
+  ];
+  const bad: string[] = [];
+  for (const [moment, beats, mix, p0] of ROWS) {
+    const tag = moment + ' from beat ' + p0 + ' of the phrase';
+    const lands = mix + beats;
+    const r = play(OWN_IN(moment, beats, (b) => clamp((b - mix) / beats)), moment === 'drop', lands + 6, p0);
+    if (r.impacts.length !== 1) bad.push(tag + ': lock-ins at ' + r.impacts.map((b) => b.toFixed(2)).join(', '));
+    else if (Math.abs(r.impacts[0] - lands) > 0.05) bad.push(tag + ': the lock-in at beat ' + r.impacts[0].toFixed(2) + ', not where it lands (' + lands + ')');
+    if (r.maxB !== 0) bad.push(tag + ': the entering burst played under the own entrance');
+    const back = play(OWN_IN(moment, beats, excursion(mix, beats, 0.4, 3)), moment === 'drop', lands + 6, p0);
+    if (back.impacts.length) bad.push(tag + ', run back: lock-ins at ' + back.impacts.map((b) => b.toFixed(2)).join(', '));
+  }
+  // an exit run back: the phrase's own lock-ins as a scene that never moved has them, and no more
+  for (const p0 of [0, 4, 8, 12]) {
+    const exitBack = play(OWN_EXIT(excursion(0, 8, 0.6, 4)), false, 12, p0).impacts.map((b) => b.toFixed(3)).join(', ');
+    const never = play(REST, false, 12, p0).impacts.map((b) => b.toFixed(3)).join(', ');
+    if (exitBack !== never) bad.push('exit run back from beat ' + p0 + ': lock-ins at ' + exitBack + ' (never moved: ' + never + ')');
+  }
+  // a plain entrance (one it is not own for) bursts and lands as before
+  const plain = play((b) => ({ own: false, moment: 'manual', moveBeats: 1, exit: 0, arrive: clamp(b) }), true, 4, 0);
+  if (!(plain.maxB > 1)) bad.push('the plain drop entrance did not burst');
+  assert.deepEqual(bad, []);
+});

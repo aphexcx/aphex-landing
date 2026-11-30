@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { AudioFrame } from '../audio';
-import { Frame, Kind, U } from '../scene';
+import { Frame, Kind, Moves, U } from '../scene';
 import { letterGeometries, LETTER_CENTERS, logoPoints } from '../logo';
 import { Base, mod, persp } from './kit';
 
@@ -536,12 +536,105 @@ export interface PieceShape {
   dirs: THREE.Vector3[];    // break-apart offset for each pattern
   phase: number;
   clear: number;            // height its centre keeps above the floor, whatever it turns (its half-diagonal across y and z)
+  // Its part in the show's own exit and entrance (OwnMove)
+  group: number;            // landing group of its letter (A X first, then P E, the H last)
+  drift: THREE.Vector3;     // the exit: where it has drifted to when the word has come undone (from home)
+  fly: THREE.Vector3;       // the entrance: where it flies in from, round the camera (from home)
+  axis: THREE.Vector3;      // the axis it turns about on either move (unit)
+  tumble: number;           // how far it has turned when the word has come undone (radians)
+  spin: number;             // how far it is turned where it flies in from (radians)
 }
 
 interface Piece extends PieceShape {
   mesh: THREE.Mesh;
   mat: THREE.MeshStandardMaterial;
   pulse: { value: number };
+  glow: number;             // its edges' flash (a kick pop, a lock-in), decaying; the uniform adds a landing's light
+}
+
+/** The landing group of each letter (A P H E X) in an own entrance: the outer letters first, the H last. */
+const GROUP = [0, 1, 2, 1, 0];
+
+/**
+ * The show's own exit and entrance (transitions-interface.md), read from the frame each frame: a pure function
+ * of exit or arrive (and of the moment and moveBeats, fixed for a change), so a change that runs backwards
+ * undoes it exactly, and with no own move, or at exit 0 or arrive 1, every level is its usual one.
+ * - The exit at a breakdown: the word comes undone. Its pieces drift up and away into the dark, turning slowly;
+ *   the stage goes out part by part over the move (the beams, then the gates, the floor's grid and trails, the
+ *   sky, last the chrome's own light) and the word's hologram, left behind, glows on: the logo in the dark.
+ * - The entrance (a drop, a phrase, a return): the word slams itself together. Its pieces fly in from round the
+ *   camera, faster and faster, the outer letters landing first and the H last when the move has beats for it
+ *   (all at once in a drop's one beat); each landing turns its part of the stage on, and when the last piece is
+ *   home the lock-in fires (Choreo.step). On a drop the camera's lens is wide at the kick and closes as they land.
+ */
+export class OwnMove {
+  drift = 0;            // the exit: how far the word has come undone (eased), 0..1
+  fly = [0, 0, 0];      // the entrance: how far each landing group still has to fly (1 out, 0 home)
+  land = [1, 1, 1];     // the entrance: each landing group's flight, 0..1 (1 landed)
+  lit = [0, 0, 0];      // the entrance: each landing group's edges lighting as it lands, then fading (0..0.8)
+  entering = false;     // an own entrance is under way (not yet home)
+  punch = 0;            // a drop's entrance: the wide lens, 0..1
+  // the stage's light, 1 as usual: beams, gates, the floor's grid and trails, the sky's horizon and halo, the
+  // chrome's own light (inlays, bevels, the lights on it); and the hologram's added light
+  beams = 1;
+  gates = 1;
+  floor = 1;
+  sky = 1;
+  chrome = 1;
+  ghost = 0;
+  /**
+   * How much of the word is home (1 as usual): what the phrase does to the word while it is out (a lock-in's
+   * sparks, shockwave, streak and shake; a kick's sparks and ring) is seen only as much, so a move hides it, and
+   * runs back to it, without changing what the phrase does.
+   */
+  home = 1;
+
+  read(f: Frame): void {
+    this.drift = 0; this.entering = false; this.punch = 0; this.home = 1;
+    this.beams = this.gates = this.floor = this.sky = this.chrome = 1;
+    this.ghost = 0;
+    for (let g = 0; g < 3; g++) { this.fly[g] = 0; this.land[g] = 1; this.lit[g] = 0; }
+    if (!f.own) return;
+    if (f.exit > 0) {
+      const x = clamp01(f.exit);
+      this.drift = smooth(0, 1, x);
+      this.beams = 1 - smooth(0, 0.35, x);
+      this.gates = 1 - smooth(0.15, 0.55, x);
+      this.floor = 1 - smooth(0.3, 0.75, x);
+      this.sky = 1 - smooth(0.4, 1, x);
+      this.chrome = 1 - smooth(0.5, 1, x);
+      this.ghost = 0.45 * smooth(0.1, 0.8, x);
+      this.home = 1 - this.drift;
+      return;
+    }
+    const ar = clamp01(f.arrive);
+    if (ar >= 1) return;
+    this.entering = true;
+    // one landing a beat when the move has three beats or more; all three at its end in a single beat
+    const st = clamp01((f.moveBeats - 1) / 2);
+    let out = 0;
+    for (let g = 0; g < 3; g++) {
+      const L = 1 - st * (2 - g) / 3;     // where in the move this group lands
+      const u = clamp01(ar / L);
+      this.land[g] = u;
+      this.fly[g] = 1 - u * u;            // faster and faster: it lands at full speed
+      out += this.fly[g] / 3;
+      // its edges light as it comes in to land and fade over the beat after (the last group's lock-in takes over)
+      this.lit[g] = 0.8 * (u < 1 ? smooth(0.8, 1, u) : Math.exp(-(ar - L) * Math.max(f.moveBeats, 1) * 3));
+    }
+    // On a drop the page's own flash is the light at the kick: the stage is part lit, the pieces' landing is the bang
+    const drop = f.moment === 'drop';
+    const base = drop ? 0.3 : 0.08;
+    const on = (u: number): number => base + (1 - base) * smooth(0.6, 1, u);
+    this.beams = on(this.land[0]);
+    this.gates = on(this.land[1]);
+    this.floor = on(this.land[1]);
+    this.sky = 0.4 + 0.6 * smooth(0.6, 1, this.land[2]);
+    this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
+    this.ghost = 0.45 * out;
+    this.home = 1 - out;
+    this.punch = drop ? out * out : 0;
+  }
 }
 
 /**
@@ -609,6 +702,7 @@ function splitLetter(g: THREE.BufferGeometry): Array<{ geo: THREE.BufferGeometry
 /** The fourteen pieces, cut from the letters of logo.ts, with their break-apart directions (seeded, so stable). */
 export function pieceShapes(): PieceShape[] {
   const R = rng(0xA9E7);
+  const M = rng(0x5EA7);   // the own moves' own seed, so the phrase's pieces keep theirs
   const out: PieceShape[] = [];
   letterGeometries({ depth: DEPTH, bevel: BEVEL }).forEach(function (lg, li) {
     splitLetter(lg).forEach(function (pc) {
@@ -629,7 +723,18 @@ export function pieceShapes(): PieceShape[] {
       pc.geo.computeBoundingBox();
       const bb = pc.geo.boundingBox!;
       const hy = Math.max(-bb.min.y, bb.max.y), hz = Math.max(-bb.min.z, bb.max.z);
-      out.push({ geo: pc.geo, letter: li, home, dirs, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02 });
+      // The own moves. Undone: up and away into the dark, spread a little wider than the word. Flying in: from
+      // round the camera, out past the frame's sides and above it (the nearest a few units from the lens).
+      const side = home.x < -0.05 ? -1 : home.x > 0.05 ? 1 : sgn;
+      const drift = new THREE.Vector3(home.x * 0.45 + (M() - 0.5) * 3, 2.2 + M() * 4.5 + home.y * 0.6, -(3 + M() * 11));
+      const fly = new THREE.Vector3(home.x * 0.7 + side * (2.5 + M() * 4.5), home.y * 1.5 + (M() - 0.3) * 5.5, 3.5 + M() * 4);
+      const axis = new THREE.Vector3(M() - 0.5, M() - 0.5, M() - 0.5);
+      if (axis.lengthSq() < 1e-4) axis.set(0, 1, 0);
+      axis.normalize();
+      out.push({
+        geo: pc.geo, letter: li, home, dirs, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02,
+        group: GROUP[li], drift, fly, axis, tumble: (0.5 + M() * 1.1) * (M() < 0.5 ? -1 : 1), spin: (1.6 + M() * 2.2) * (M() < 0.5 ? -1 : 1),
+      });
     });
     lg.dispose();
   });
@@ -649,8 +754,13 @@ export class Choreo {
   calm = 0;
   flo = 0;            // the bar-4 flourish, 0..1
   turn = 0;           // 1: this phrase's bar-4 full turn runs; 0: it does not (latched at the start of bar 4)
+  sitOut = false;     // this phrase's break is sat out: the show's own entrance comes in or lands in it (latched)
   impact = false;     // a lock-in landed this frame
   impactAt = -99;     // scene time of the last lock-in
+  /** The show's own exit or entrance as this frame has it (read from the frame before step()). */
+  mv = new OwnMove();
+  private wasEntering = false;
+  private landedAt = -99;     // in beats: when the show's own entrance last landed
   private prevP16 = 0;
   private wasApart = 0;
   private bangStart = -99;
@@ -664,6 +774,7 @@ export class Choreo {
   private v1 = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private q2 = new THREE.Quaternion();
+  private q3 = new THREE.Quaternion();
   private e1 = new THREE.Euler();
   private yAxis = new THREE.Vector3(0, 1, 0);
   private xAxis = new THREE.Vector3(1, 0, 0);
@@ -674,6 +785,9 @@ export class Choreo {
     this.impactAt = -99;
     this.bangStart = this.bangT = this.lastImpact = -99;
     this.wasApart = 0;
+    this.wasEntering = false;
+    this.landedAt = -99;
+    this.sitOut = false;
     this.fresh = true;
     this.turn = 0;
   }
@@ -687,19 +801,26 @@ export class Choreo {
     const amp = this.amp;
     const p16 = mod(a.beatIndex, 16) + clamp01(a.beatPhase);
     const wrapped = p16 < this.prevP16 - 8;               // the phrase turned over: the one
+    // The show's own entrance is the phrase's landing: the phrase's break that it comes in or lands in is sat out,
+    // whole or none (latched where bar 3 begins, or as the show comes on inside it), and the word stays home to
+    // the phrase's end; the next phrase plays as ever.
+    const ownIn = this.mv.entering || this.wasEntering || beats - this.landedAt < 2;
+    if (this.fresh) this.sitOut = ownIn && p16 >= 8;
+    else if (wrapped) this.sitOut = false;
+    else if (p16 >= 8 && this.prevP16 < 8) this.sitOut = ownIn;
     // The bar-4 full turn is never scaled by a level (a part turn would leave the letters crooked and snap them
     // home on the one): it is latched where bar 4 begins, whole or none. An entry inside bar 4 sits it out.
-    if (!this.fresh && p16 >= 12 && this.prevP16 < 12) this.turn = amp >= 0.5 ? 1 : 0;
+    if (!this.fresh && p16 >= 12 && this.prevP16 < 12) this.turn = amp >= 0.5 && !this.sitOut ? 1 : 0;
     if (this.fresh && p16 >= 12) this.turn = 0;
     this.prevP16 = p16;
     this.fresh = false;
     // Drop or a fresh entrance: blow the word apart and land it on a beat. A plain entrance bursts only when it
     // can land before the phrase's break (bar 3); later in the phrase the word comes on as the phrase has it,
-    // and its own lock-in on the one is the landing.
+    // and its own lock-in on the one is the landing. The show's own entrance is its own landing: no burst.
     if (this.entering) {
       this.entering = false;
       const len = (1 - clamp01(a.beatPhase)) + 1;
-      if (a.onDrop || p16 + len <= 7.75) {
+      if (!this.mv.entering && (a.onDrop || p16 + len <= 7.75)) {
         this.bangStart = beats;
         this.bangT = t;
         this.bangPeak = a.onDrop ? 1.7 : 1.2;
@@ -719,6 +840,7 @@ export class Choreo {
     else if (p16 >= 9 && p16 < 15) E = 1 + 0.035 * (p16 - 9) + 0.12 * a.kick;
     else if (p16 >= 15) E = (1.21 + 0.12 * a.kick) * (1 - inCubic(p16 - 15));
     E *= amp;
+    if (this.sitOut) E = 0;
     this.E = E;
     // calm drift apart in a breakdown, slow as breathing
     this.calm = (1 - amp) * 0.22 * (0.5 - 0.5 * Math.cos(travel * Math.PI / 8));   // 16 beats a breath
@@ -735,6 +857,9 @@ export class Choreo {
     let impact = false;
     if (this.bangPending && bb >= this.bangLen) { this.bangPending = false; impact = E < LOCKED; }
     if (wrapped && this.wasApart > 0.25 && !this.bangPending && apart < LOCKED) impact = true;
+    // the show's own entrance lands: its last piece is home (an entrance that runs back out never lands)
+    if (this.wasEntering && !this.mv.entering) { this.landedAt = beats; if (apart < LOCKED) impact = true; }
+    this.wasEntering = this.mv.entering;
     this.wasApart = Math.max(E, this.wasApart * Math.exp(-dt * 0.5));   // the phrase's break alone
     if (wrapped) this.wasApart = E;
     if (impact && beats - this.lastImpact < 1.5) impact = false;
@@ -786,6 +911,22 @@ export class Choreo {
     }
     pos.set(lc + v2.x, v2.y, v2.z);
     pos.y += Math.sin(t * 1.3 + li * 0.9) * 0.05 * (0.4 + 0.6 * amp);
+    // The show's own exit or entrance, on top of the phrase's choreography: a pure function of how far the move
+    // is (and of time, for a slow float that keeps a held piece alive), so it is gone at rest and runs backwards
+    const mv = this.mv;
+    if (mv.drift > 0) {
+      const k = mv.drift;
+      pos.addScaledVector(p.drift, k);
+      pos.y += Math.sin(t * 0.5 + p.phase) * 0.3 * k;
+      this.q3.setFromAxisAngle(p.axis, k * (p.tumble + 0.15 * Math.sin(t * 0.4 + p.phase)));
+      quat.premultiply(this.q3);
+    } else if (mv.entering) {
+      const r = mv.fly[p.group];
+      pos.addScaledVector(p.fly, r);
+      pos.y += Math.sin(t * 0.9 + p.phase) * 0.2 * r;
+      this.q3.setFromAxisAngle(p.axis, r * p.spin);
+      quat.premultiply(this.q3);
+    }
     // never into the floor, whatever the turn (each piece keeps its own half-diagonal clear of it)
     pos.y = Math.max(pos.y, FLOOR_Y + p.clear);
     pos.z += pop * 0.55 * amp + kick * 0.06 * amp;
@@ -809,6 +950,16 @@ export class Letters extends Base {
   kind: Kind = 'peak';
   bloom = 0.75;
   camera = persp(38);
+  /**
+   * Its own exit and entrance (transitions-interface.md; OwnMove): at a breakdown the word comes undone (its
+   * pieces drift up and away, the stage goes out part by part, its hologram glows on in the dark); it comes in by
+   * slamming itself together, on a drop in the beat after the kick, at a phrase or a return over three beats with
+   * a landing on each (the outer letters first, the H last), each landing turning its part of the stage on.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, phrase: { own: 3, under: 'fade' }, return: { own: 3, under: 'fade' } },
+  };
 
   private pieces: Piece[] = [];
   private env: THREE.DataTexture;
@@ -892,7 +1043,7 @@ export class Letters extends Base {
       };
       const mesh = new THREE.Mesh(ps.geo, mat);
       mesh.position.copy(ps.home);
-      this.pieces.push(Object.assign({ mesh, mat, pulse }, ps));
+      this.pieces.push(Object.assign({ mesh, mat, pulse, glow: 0 }, ps));
       this.scene.add(mesh);
     });
 
@@ -1070,7 +1221,7 @@ export class Letters extends Base {
   }
 
   enter(): void {
-    for (let i = 0; i < this.pieces.length; i++) this.pieces[i].pulse.value = 0;
+    for (let i = 0; i < this.pieces.length; i++) { this.pieces[i].pulse.value = 0; this.pieces[i].glow = 0; }
     this.ch.enter();
     this.lastVariant = -1;   // a fresh entrance cuts straight to its camera and colours
     this.beamSnap = true;
@@ -1131,14 +1282,16 @@ export class Letters extends Base {
     }
     const body = this.roleCol[0], edge = this.roleCol[1];
 
-    // ---- The choreography (break, bang, impacts) on the music's clock ----
+    // ---- The choreography (break, bang, impacts) on the music's clock, and the show's own exit or entrance ----
     const ch = this.ch;
+    const mv = ch.mv;
+    mv.read(f);
     ch.step(a, beats, t, dt, f.travel);
     const apart = ch.apart;
     if (ch.impact) {
       this.shake = 1;
       this.burst(t, 0, 99, 0.95, 1.0);
-      for (let i = 0; i < this.pieces.length; i++) this.pieces[i].pulse.value = 1;
+      for (let i = 0; i < this.pieces.length; i++) this.pieces[i].glow = 1;
     }
 
     // ---- Kicks: the chase, small bursts, rings on the floor ----
@@ -1162,26 +1315,28 @@ export class Letters extends Base {
       const m = p.mesh;
       ch.place(p, t, this.pops[p.letter], a.kick, m.position, m.quaternion);
       if (i < spots.length) spots[i].copy(m.position);
-      // material
-      p.pulse.value = Math.max(p.pulse.value * Math.exp(-dt * 4), this.pops[p.letter] * 0.45 * amp);
+      // material: the edges' flash (a kick pop, a lock-in) and, in an own entrance, its letter's landing
+      p.glow = Math.max(p.glow * Math.exp(-dt * 4), this.pops[p.letter] * 0.45 * amp);
+      p.pulse.value = Math.max(p.glow, mv.lit[p.group]);
       p.mat.color.copy(body).lerp(this.tmpC.setRGB(1, 1, 1), 0.4).multiplyScalar(0.5);
+      p.mat.envMapIntensity = 0.85 * (0.3 + 0.7 * mv.chrome);
     }
 
     // ---- Shared piece-shader values ----
     this.uEdge.value.copy(edge);
     glowNorm(this.uEdge.value, 0.4);
-    this.uGlow.value = 0.9 + 0.8 * a.beat * a.intensity + 1.5 * a.dropFlash;
+    this.uGlow.value = (0.9 + 0.8 * a.beat * a.intensity + 1.5 * a.dropFlash) * (0.12 + 0.88 * mv.chrome);
     const sw = beats - this.sweepAt;
-    this.uSweep.value.set(-9 + sw * 20, sw >= 0 && sw < 1.1 ? (0.55 + 0.45 * amp) * Math.sin(Math.PI * clamp01(sw / 1.1)) : 0);
+    this.uSweep.value.set(-9 + sw * 20, sw >= 0 && sw < 1.1 ? (0.55 + 0.45 * amp) * Math.sin(Math.PI * clamp01(sw / 1.1)) * mv.chrome : 0);
     this.uSweepCol.value.copy(f.colors.a).lerp(this.tmpC.setRGB(1, 1, 1), 0.5).multiplyScalar(2.2);
-    this.uScan.value.set(1 - clamp01(a.beatPhase), (0.25 + 0.75 * amp) * a.beat);
+    this.uScan.value.set(1 - clamp01(a.beatPhase), (0.25 + 0.75 * amp) * a.beat * mv.chrome);
 
     // ---- Hologram ----
     const gu = this.ghostU;
     (gu.uCol.value as THREE.Color).copy(edge);
     glowNorm(gu.uCol.value as THREE.Color, 0.3);
-    gu.uAmt.value = 0.1 + 0.32 * clamp01(apart) + 0.35 * Math.exp(-Math.max(0, sinceImpact) * 3) * (sinceImpact >= 0 ? 1 : 0);
-    gu.uRipple.value = 0.4 * a.kick * a.intensity + (sinceImpact >= 0 && sinceImpact < 1 ? 1 - sinceImpact : 0);
+    gu.uAmt.value = 0.1 + 0.32 * clamp01(apart) + 0.35 * Math.exp(-Math.max(0, sinceImpact) * 3) * (sinceImpact >= 0 ? 1 : 0) * mv.home + mv.ghost;
+    gu.uRipple.value = 0.4 * a.kick * a.intensity + (sinceImpact >= 0 && sinceImpact < 1 ? 1 - sinceImpact : 0) + 0.6 * mv.ghost;
 
     // ---- Journey: the world streams toward the camera ----
     const fb = clamp01(a.beatPhase);
@@ -1197,21 +1352,23 @@ export class Letters extends Base {
     const su = this.skyU;
     (su.uHorizon.value as THREE.Color).copy(this.roleCol[6]);
     glowNorm(su.uHorizon.value as THREE.Color, 0.25);
+    (su.uHorizon.value as THREE.Color).multiplyScalar(0.15 + 0.85 * mv.sky);
     (su.uSun.value as THREE.Color).copy(this.roleCol[7]);
     glowNorm(su.uSun.value as THREE.Color, 0.25);
-    (su.uSun.value as THREE.Color).multiplyScalar(0.9 + 0.3 * a.beat * a.intensity);
+    (su.uSun.value as THREE.Color).multiplyScalar((0.9 + 0.3 * a.beat * a.intensity) * (0.45 + 0.55 * mv.sky));
     (su.uZenith.value as THREE.Color).copy(f.colors.c);
 
     // floor
     const fu = this.floorU;
     (fu.uGrid.value as THREE.Color).copy(this.roleCol[5]);
     glowNorm(fu.uGrid.value as THREE.Color, 0.25);
-    (fu.uGlow.value as THREE.Color).copy(this.uEdge.value);
+    (fu.uGrid.value as THREE.Color).multiplyScalar(mv.floor);
+    (fu.uGlow.value as THREE.Color).copy(this.uEdge.value).multiplyScalar(0.2 + 0.8 * mv.chrome);
     (fu.uShockCol.value as THREE.Color).copy(f.colors.a);
     const sk = t - this.kickAt;
     this.kickRing = sk >= 0 && sk < 1.2 ? 1 : 0;
-    (fu.uRing.value as THREE.Vector2).set(1.2 + sk * 14, this.kickRing * Math.exp(-sk * 2.5) * a.intensity);
-    (fu.uShock.value as THREE.Vector2).set(sinceImpact * 11, sinceImpact >= 0 && sinceImpact < 1.6 ? Math.exp(-sinceImpact * 2.2) : 0);
+    (fu.uRing.value as THREE.Vector2).set(1.2 + sk * 14, this.kickRing * Math.exp(-sk * 2.5) * a.intensity * mv.floor * mv.home);
+    (fu.uShock.value as THREE.Vector2).set(sinceImpact * 11, sinceImpact >= 0 && sinceImpact < 1.6 ? Math.exp(-sinceImpact * 2.2) * mv.home : 0);
 
     // gates
     for (let i = 0; i < GATE_N; i++) {
@@ -1222,9 +1379,9 @@ export class Letters extends Base {
       (u.uCol.value as THREE.Color).copy(this.roleCol[4]);
       glowNorm(u.uCol.value as THREE.Color, 0.28);
       const far = smooth(14 - (GATE_N - 1) * GATE_GAP, 44 - (GATE_N - 1) * GATE_GAP, z);
-      u.uAmt.value = far * (0.55 + 0.45 * amp);
+      u.uAmt.value = far * (0.55 + 0.45 * amp) * mv.gates;
       // a gate flares as it passes the word, and on each kick
-      u.uFlare.value = Math.exp(-Math.abs(z) * 0.4) * 1.3 + a.kick * a.intensity * 0.5;
+      u.uFlare.value = (Math.exp(-Math.abs(z) * 0.4) * 1.3 + a.kick * a.intensity * 0.5) * mv.gates;
     }
 
     // beams
@@ -1246,30 +1403,30 @@ export class Letters extends Base {
       (u.uCol.value as THREE.Color).copy(i % 2 === 0 ? this.roleCol[2] : this.roleCol[3]);
       glowNorm(u.uCol.value as THREE.Color, 0.3);
       const on = (i + Math.floor(a.beatIndex)) % 3 === 0 ? 1 : 0.45;
-      u.uAmt.value = 0.04 + 0.13 * amp * on * (0.5 + 0.5 * a.beat) + 0.15 * a.dropFlash;
+      u.uAmt.value = (0.04 + 0.13 * amp * on * (0.5 + 0.5 * a.beat) + 0.15 * a.dropFlash) * mv.beams;
     }
     this.beamSnap = false;
 
     // sparks and dust
     this.sparkU.uT.value = t;
-    (this.sparkU.uHot.value as THREE.Color).copy(f.colors.a);
+    (this.sparkU.uHot.value as THREE.Color).copy(f.colors.a).multiplyScalar(mv.home);
     (this.sparkU.uCool.value as THREE.Color).copy(edge);
-    glowNorm(this.sparkU.uCool.value as THREE.Color, 0.35);
+    glowNorm(this.sparkU.uCool.value as THREE.Color, 0.35 * mv.home);
     (this.dustU.uColA.value as THREE.Color).copy(f.colors.a).multiplyScalar(0.5);
     (this.dustU.uColB.value as THREE.Color).copy(edge).multiplyScalar(0.5);
-    this.dustU.uAmt.value = 0.6 + 0.4 * a.intensity;
+    this.dustU.uAmt.value = (0.6 + 0.4 * a.intensity) * (0.35 + 0.65 * mv.floor);
 
     // the lens streak behind the word, fired by the lock-in
     const fi = sinceImpact >= 0 ? Math.exp(-sinceImpact * 3.5) : 0;
     // parallel to the word (not turned to the camera): behind every letter at any yaw
     this.flare.position.set(0, 0.1, -1.7);
     (this.flareU.uCol.value as THREE.Color).copy(f.colors.a).lerp(this.tmpC.setRGB(1, 1, 1), 0.3);
-    this.flareU.uAmt.value = fi * 0.9;
+    this.flareU.uAmt.value = fi * 0.9 * mv.home;
     // trails
     this.trailU.uScrollT.value = mod(dist * 3, 96);
     (this.trailU.uCol.value as THREE.Color).copy(this.roleCol[5]);
     glowNorm(this.trailU.uCol.value as THREE.Color, 0.3);
-    this.trailU.uAmt.value = 0.25 + 0.75 * amp;
+    this.trailU.uAmt.value = (0.25 + 0.75 * amp) * mv.floor;
 
     // lights: three faint coloured lights orbit above, a rim light from the halo behind
     for (let i = 0; i < 3; i++) {
@@ -1279,10 +1436,10 @@ export class Letters extends Base {
       l.position.set(Math.sin(ph) * 7, 3.6 + Math.cos(ph * 1.3) * 1.0, 1.5 + Math.cos(ph) * 2.5);
       l.color.copy(i === 0 ? f.colors.a : i === 1 ? f.colors.b : f.colors.c);
       // faint: on metal a point light is only a specular spot, and a strong one blooms into a blob on a letter
-      l.intensity = 1.2 + 2 * a.beat * a.intensity + 1.5 * a.dropFlash;
+      l.intensity = (1.2 + 2 * a.beat * a.intensity + 1.5 * a.dropFlash) * mv.chrome;
     }
     this.rim.color.copy(this.roleCol[7]);
-    this.rim.intensity = 2 + 2 * a.beat * a.intensity;
+    this.rim.intensity = (2 + 2 * a.beat * a.intensity) * (0.3 + 0.7 * mv.chrome);
 
     // ---- Camera ----
     const kc = 1 - Math.exp(-dt * 0.9);
@@ -1291,18 +1448,21 @@ export class Letters extends Base {
     c.roll += (ct.roll - c.roll) * kc; c.fov += (ct.fov - c.fov) * kc;
     const tc = this.camClock;
     const yaw = c.yaw + Math.sin(tc * 0.21) * 0.16;
-    const h = c.h + Math.sin(tc * 0.17) * 0.35;
-    let dd = c.dist + Math.sin(tc * 0.13) * 0.8 - a.kick * a.intensity * 0.22;
+    const h = c.h + Math.sin(tc * 0.17) * 0.35 + 1.0 * mv.drift;
+    // the own exit draws back and up from the word coming undone
+    let dd = c.dist + Math.sin(tc * 0.13) * 0.8 - a.kick * a.intensity * 0.22 + 3.2 * mv.drift;
     this.shake *= Math.exp(-dt * 7);
-    dd -= this.shake * 0.35;
+    const shake = this.shake * mv.home;
+    dd -= shake * 0.35;
     const cam = this.camera;
     cam.position.set(Math.sin(yaw) * dd, h, Math.cos(yaw) * dd);
-    cam.position.x += Math.sin(t * 47) * this.shake * 0.05;
-    cam.position.y += Math.cos(t * 39) * this.shake * 0.05;
+    cam.position.x += Math.sin(t * 47) * shake * 0.05;
+    cam.position.y += Math.cos(t * 39) * shake * 0.05;
     this.look.set(0, 0.1 + (h - 0.4) * 0.05, 0);
     cam.up.set(Math.sin(c.roll * Math.sin(tc * 0.3)), 1, 0).normalize();
     cam.lookAt(this.look);
-    if (Math.abs(cam.fov - c.fov) > 0.01) { cam.fov = c.fov; cam.updateProjectionMatrix(); }
+    const fov = c.fov + 12 * mv.punch;   // a drop's own entrance: wide at the kick, closing as the pieces land
+    if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
     this.sky.position.copy(cam.position);
   }
 }
