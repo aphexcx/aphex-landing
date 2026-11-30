@@ -32,6 +32,7 @@ import { IsoCity } from './scenes/iso-city';
 import { nixie } from './scenes/nixie';
 import { chillwavePlanet } from './scenes/chillwave-planet';
 import { Solines } from './scenes/solines';
+import { Shaderlamp } from './scenes/shaderlamp';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -397,6 +398,7 @@ function setUp(restored: () => void): Stage {
     nixie,
     chillwavePlanet,
     function () { return new Solines(); },
+    function () { return new Shaderlamp(); },
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
