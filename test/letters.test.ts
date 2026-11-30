@@ -650,14 +650,16 @@ test('Letters: on the first frame of an entrance its choreography is a fresh one
     return out;
   };
   const bad: string[] = [];
+  const STEP = DT * BPS;                                   // beats a frame
   for (const P of [0, 4, 8, 12]) {
-    // (a) a new slot with enter(): the entrance from its first frame, P beats into the phrase
-    const fresh = play({ p0: P, enter: true, seen: () => true, mv: (b) => OWN_IN('return', ENTER, (x) => arriveAt(x))(b), from: 0, secs: 6 / BPS });
-    if (fresh.impacts.length !== 1 || Math.abs(fresh.impacts[0] - MIX - ENTER) > 0.05) bad.push('new slot at ' + P + ': lock-ins ' + fresh.impacts.map((x) => x.toFixed(2)));
     for (const L of [0, 4, 8, 12]) {
       // (b) its old slot brought back with no enter(): it played from the phrase line, left at a breakdown (its own
       // exit of 8 beats ending L beats into a phrase), was not seen, and comes back P beats into a later phrase
       const exitFrom = 16 + L - 8, gone = 16 + L, back = gone + 4 + ((((P - L - 4) % 16) + 16) % 16);
+      // (a) a new slot with enter(), on the same beat of the same phrase as (b)'s first frame back
+      const off = Math.ceil(back / STEP - 1e-9) * STEP - back;
+      const fresh = play({ p0: P + off, enter: true, seen: () => true, mv: (b) => OWN_IN('return', ENTER, (x) => arriveAt(x + off))(b), from: 0, secs: 6 / BPS });
+      if (fresh.impacts.length !== 1 || Math.abs(fresh.impacts[0] + off - MIX - ENTER) > 0.05) bad.push('new slot at ' + P + ': lock-ins ' + fresh.impacts.map((x) => x.toFixed(2)));
       const old = play({
         p0: 0, enter: false,
         seen: (b) => b < gone || b >= back,

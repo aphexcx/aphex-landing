@@ -399,13 +399,14 @@ void main() {
 
 const SPARK_FS = /* glsl */ `
 uniform vec3 uHot, uCool;
+uniform float uAmt;
 varying float vHeat;
 varying float vX;
 varying float vNear;
 void main() {
   float core = (1.0 - abs(vX)) * vNear;
   vec3 c = mix(uCool, mix(uHot, vec3(1.0), 0.5), vHeat * vHeat);
-  gl_FragColor = vec4(c * core * (0.6 + 4.0 * vHeat * vHeat), 1.0);
+  gl_FragColor = vec4(c * core * (0.6 + 4.0 * vHeat * vHeat) * uAmt, 1.0);
 }`;
 
 /** Dust in the air, streaming past with the journey; the nearest motes are big soft bokeh. */
@@ -543,6 +544,7 @@ export interface PieceShape {
   axis: THREE.Vector3;      // the axis it turns about on either move (unit)
   tumble: number;           // how far it has turned when the word has come undone (radians)
   spin: number;             // how far it is turned where it flies in from (radians)
+  box: THREE.Box3;          // its own box (about its centre): an own move's free turn keeps its lowest corner off the floor
 }
 
 interface Piece extends PieceShape {
@@ -743,6 +745,7 @@ export function pieceShapes(): PieceShape[] {
       out.push({
         geo: pc.geo, letter: li, home, dirs, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02,
         group: GROUP[li], drift, fly, axis, tumble: (0.5 + M() * 1.1) * (M() < 0.5 ? -1 : 1), spin: (1.6 + M() * 2.2) * (M() < 0.5 ? -1 : 1),
+        box: bb.clone(),
       });
     });
     lg.dispose();
@@ -770,6 +773,7 @@ export class Choreo {
   mv = new OwnMove();
   private wasEntering = false;
   private landedAt = -99;     // in beats: when the show's own entrance last landed
+  private lastBeats = NaN;    // the show's beats at its last frame (its own clock: carried on purpose)
   private prevP16 = 0;
   private wasApart = 0;
   private bangStart = -99;
@@ -793,6 +797,8 @@ export class Choreo {
     this.bangPending = false;
     this.impactAt = -99;
     this.bangStart = this.bangT = this.lastImpact = -99;
+    this.bangLen = 2;
+    this.bangPeak = 0;
     this.wasApart = 0;
     this.wasEntering = false;
     this.landedAt = -99;
@@ -802,6 +808,13 @@ export class Choreo {
   }
 
   step(a: AudioFrame, beats: number, t: number, dt: number, travel: number): void {
+    // A visit begins with enter(), or as the frame says: the page brings a show back on its old slot with no
+    // enter(), and then its own entrance begins (own, arrive under 1, after a frame that was not one), or its
+    // clock has run on while it was not shown (more beats than the frame's own). Either is a fresh visit: nothing
+    // of the last one (the phrase it left in, a latched turn, a break it had seen) carries into it.
+    const gap = beats - this.lastBeats;
+    if (!this.fresh && ((this.mv.entering && !this.wasEntering) || gap > 2 + 2 * Math.max(a.dt, 0) * Math.max(a.bpm, 0) / 60)) this.enter();
+    this.lastBeats = beats;
     // How hard the choreography goes. Smoothed (a quarter second), so no level can move a piece in one frame;
     // every move it scales goes out and comes back by itself (the break, the lean, the hop, the drift).
     const target = smooth(0.3, 0.75, a.intensity);
@@ -936,8 +949,16 @@ export class Choreo {
       this.q3.setFromAxisAngle(p.axis, r * p.spin);
       quat.premultiply(this.q3);
     }
-    // never into the floor, whatever the turn (each piece keeps its own half-diagonal clear of it)
+    // never into the floor, whatever the turn (each piece keeps its own half-diagonal clear of it); in an own move,
+    // whose turn is about any axis, by its turned box's lowest corner too (at rest the clearance is as ever)
     pos.y = Math.max(pos.y, FLOOR_Y + p.clear);
+    if (mv.drift > 0 || mv.entering) {
+      // the lowest corner of the box turned by quat: the y row of its rotation against the box's extent on each axis
+      const qx = quat.x, qy = quat.y, qz = quat.z, qw = quat.w, b = p.box;
+      const r0 = 2 * (qx * qy + qw * qz), r1 = 1 - 2 * (qx * qx + qz * qz), r2 = 2 * (qy * qz - qw * qx);
+      const low = Math.min(r0 * b.min.x, r0 * b.max.x) + Math.min(r1 * b.min.y, r1 * b.max.y) + Math.min(r2 * b.min.z, r2 * b.max.z);
+      pos.y = Math.max(pos.y, FLOOR_Y - low + 0.02);
+    }
     pos.z += pop * 0.55 * amp + kick * 0.06 * amp;
     // the landing: a short recoil after the impact
     const si = t - this.impactAt;
@@ -1153,7 +1174,7 @@ export class Letters extends Base {
     for (let i = 0; i < SLOTS; i++) bx.push(new THREE.Vector4(0, 0, 0, 1));
     this.sparkU = {
       uT: { value: 0 }, uBT: { value: [-99, -99, -99, -99] }, uBX: { value: bx }, uWidth: { value: 0.022 },
-      uHot: { value: new THREE.Color() }, uCool: { value: new THREE.Color() },
+      uHot: { value: new THREE.Color() }, uCool: { value: new THREE.Color() }, uAmt: { value: 1 },
     };
     const sparks = new THREE.Mesh(sg, new THREE.ShaderMaterial({
       uniforms: this.sparkU, vertexShader: SPARK_VS, fragmentShader: SPARK_FS, transparent: true,
@@ -1345,7 +1366,7 @@ export class Letters extends Base {
     (gu.uCol.value as THREE.Color).copy(edge);
     glowNorm(gu.uCol.value as THREE.Color, 0.3);
     gu.uAmt.value = 0.1 + 0.32 * clamp01(apart) + 0.35 * Math.exp(-Math.max(0, sinceImpact) * 3) * (sinceImpact >= 0 ? 1 : 0) * mv.home + mv.ghost;
-    gu.uRipple.value = 0.4 * a.kick * a.intensity + (sinceImpact >= 0 && sinceImpact < 1 ? 1 - sinceImpact : 0) + 0.6 * mv.ghost;
+    gu.uRipple.value = 0.4 * a.kick * a.intensity + (sinceImpact >= 0 && sinceImpact < 1 ? 1 - sinceImpact : 0) * mv.home + 0.6 * mv.ghost;
 
     // ---- Journey: the world streams toward the camera ----
     const fb = clamp01(a.beatPhase);
@@ -1418,9 +1439,10 @@ export class Letters extends Base {
 
     // sparks and dust
     this.sparkU.uT.value = t;
-    (this.sparkU.uHot.value as THREE.Color).copy(f.colors.a).multiplyScalar(mv.home);
+    (this.sparkU.uHot.value as THREE.Color).copy(f.colors.a);
     (this.sparkU.uCool.value as THREE.Color).copy(edge);
-    glowNorm(this.sparkU.uCool.value as THREE.Color, 0.35 * mv.home);
+    glowNorm(this.sparkU.uCool.value as THREE.Color, 0.35);
+    this.sparkU.uAmt.value = mv.home;   // all of a spark's light, its white too: seen as much as the word is home
     (this.dustU.uColA.value as THREE.Color).copy(f.colors.a).multiplyScalar(0.5);
     (this.dustU.uColB.value as THREE.Color).copy(edge).multiplyScalar(0.5);
     this.dustU.uAmt.value = (0.6 + 0.4 * a.intensity) * (0.35 + 0.65 * mv.floor);
