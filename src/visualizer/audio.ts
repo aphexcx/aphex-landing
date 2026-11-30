@@ -215,7 +215,6 @@ export class AudioEngine {
   private kbRun = 0;          // kick beats in a row, each peak at the place of the one before
   private kbLastPlace = 0;    // the place on the beat before
   private beatKick = -1e9;    // the last kick beat counted (its bass peak's time)
-  private beatKickBeat = 0;   // the clock's beat it was read on
   private beatHeardAt = -1e9; // when the state heard it (its beat judged)
   private beatKickTimes: number[] = [];
 
@@ -668,7 +667,9 @@ export class AudioEngine {
           this.lastDrop = time;
           f.onDrop = true;
           this.dropEnv = 1;
-          if (fullBass) {
+          // On a click: the first kick back, or a second kick of the kick test's that proves a waiting one. A
+          // kick beat that proves the waiting kick while that kick's click is still fresh is no click.
+          if (fullBass && (!proven || this.lastKick !== first)) {
             // On the kick test's kick (the click's instant) the drop lands on a downbeat: the clock moves
             // onto it and this frame starts a beat, a bar and a phrase (published below); the beat reading
             // starts over
@@ -832,7 +833,6 @@ export class AudioEngine {
     if (this.kbRun < KB_RUN || this.lastKick > this.kbMaxT - sameKickSec(this.bpm)) return;
     this.beatKick = this.kbMaxT;
     this.beatKickTimes.push(this.kbMaxT);
-    this.beatKickBeat = this.kbBeat;
     this.beatHeardAt = t;
   }
 
