@@ -56,7 +56,20 @@ const PROOF_BEATS = 8;
 // its proof inside the breakdown (no flash, no cut until a second kick): a
 // wrong return costs the audience one flash, never a storm.
 const DOUBT_SEC = 20;
-const HEAR_SEC = 1;   // no hop for this long: nothing is heard, whatever the last hop said
+// The beat's own kick (a kick beat), read once a beat on the beat clock for the state (rest, return, proof),
+// never for the kick effects. A kick whose bass peaks well after its click (70 to 100 ms, as on tech trance)
+// has too little bass in its onset's own hop for the kick test in block(); read over its beat it is whole.
+// Windows in beats from the clock's beat: the bass band's lowest level in PRE, its highest in WIN.
+export const KB_PRE0 = -0.40, KB_PRE1 = 0.05;
+export const KB_WIN0 = -0.05, KB_WIN1 = 0.40;
+export const KB_RISE = 8;     // dB from the lowest level to the highest
+export const KB_LEVEL = 1.0;  // the highest level against the room's loud bass level (bassRef)
+export const KB_CLICK = 3;    // dB: the mids' and highs' largest jump within KB_CLICKW beat of the beat
+export const KB_CLICKW = 0.15;
+export const KB_EDGE = 0.05;  // the peak lies this far (beat) before WIN closes: a peak, not a ramp
+export const KB_PLACE = 20;   // ms: each peak at the place in its beat of the one before
+export const KB_RUN = 3;      // the third steady kick beat in a row counts
+const HEAR_SEC = 1;  // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
 
@@ -120,6 +133,21 @@ export function returnVerdict(hearing: boolean, newKick: boolean, fullBass: bool
   return null;
 }
 
+/**
+ * One beat read on the beat clock, and the run of kick beats it makes (0: not a kick beat). A kick beat:
+ * the bass band rose at least KB_RISE dB into the beat (`rise`), its peak reached the room's loud bass
+ * level (`overRoom`, the peak's energy over bassRef), the mids and highs jumped at least KB_CLICK dB near
+ * the beat (`click`), and the peak lies at `place` ms from the beat, at least KB_EDGE beat before the
+ * window closes. It extends the run when the beat before was one too, its peak within KB_PLACE ms of
+ * the same place (`lastPlace`); the engine counts it from KB_RUN in a row. Its truth table:
+ * test/kick-beat.test.ts.
+ */
+export function kickBeat(run: number, lastPlace: number, rise: number, overRoom: number, click: number, place: number, bpm: number): number {
+  const peaked = place * bpm / 60000 <= KB_WIN1 - KB_EDGE;
+  if (!peaked || rise < KB_RISE || overRoom < KB_LEVEL || click < KB_CLICK) return 0;
+  return run > 0 && Math.abs(place - lastPlace) <= KB_PLACE ? run + 1 : 1;
+}
+
 export class AudioEngine {
   // THE page's one context: made once (in the first gesture, or when the first stream arrives),
   // never closed or replaced by the engine; made again only if the browser closed it
@@ -162,6 +190,19 @@ export class AudioEngine {
   private bfPrev = 0;
   private lastKick = -1e9;
   private kickTimes: number[] = [];
+  // Kick beats (the state's reading on the beat clock)
+  private kbBeat = -1e9;      // the clock's beat being read
+  private kbDone = true;      // that beat is judged
+  private kbMin = Infinity;   // the bass band's lowest level (dB) in PRE
+  private kbMax = -Infinity;  // its highest in WIN
+  private kbMaxE = 0;         // the energy there
+  private kbMaxT = 0;         // when
+  private kbPlace = 0;        // where in the beat (ms)
+  private kbClick = 0;        // the mids' and highs' largest jump near the beat (dB)
+  private kbRun = 0;          // kick beats in a row, each peak at the place of the one before
+  private kbLastPlace = 0;    // the place on the beat before
+  private beatKick = -1e9;    // the last kick beat counted (its bass peak's time)
+  private beatKickTimes: number[] = [];
 
   // Tempo
   private bpm = DEFAULT_BPM;
@@ -487,6 +528,7 @@ export class AudioEngine {
     if (hearing && !signal) { if (this.silentSince === 0) this.silentSince = time; }
     else this.silentSince = 0;
     while (this.kickTimes.length && time - this.kickTimes[0] > 2.5) this.kickTimes.shift();
+    while (this.beatKickTimes.length && time - this.beatKickTimes[0] > 2.5) this.beatKickTimes.shift();
     // 'live' only while hops arrive; an input that delivers nothing is as good as off
     f.micState = !this.input ? this.state : hearing ? 'live' : 'off';
     f.hasSignal = signal;
@@ -536,13 +578,19 @@ export class AudioEngine {
     const fastRatio = this.bassFast / this.bassRef;
     const warm = time - this.startTime > 10;
     const beatSec = 60 / this.bpm;
-    const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
-    const kicking = this.kickTimes.length >= 3;
+    // The state hears a kick when the kick test does or a kick beat counts (the kick effects and the
+    // drop go by the kick test alone)
+    const heard = Math.max(this.lastKick, this.beatKick);
+    const kickless = time - heard > Math.max(1.6, beatSec * 3.5);
+    let kicks = this.kickTimes.length;
+    for (const b of this.beatKickTimes) if (!this.kickTimes.some(function (k) { return Math.abs(k - b) < 0.2; })) kicks++;
+    const kicking = kicks >= 3;
     const proofSec = PROOF_BEATS * beatSec;
-    // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it;
-    // with the full bass a return has, it is what a drop and the proof of a return ask
-    const fresh = time - this.lastKick < 0.25;
-    const fullBass = signal && fastRatio > 0.55 && fresh;
+    // A kick heard in the last quarter second: the drop below can end a breakdown on it, so none begins
+    // on it; with the full bass a return has, it proves a return. A drop opens on the kick test's own kick.
+    const fresh = time - heard < 0.25;
+    const fullBass = signal && fastRatio > 0.55 && time - this.lastKick < 0.25;
+    const fullBassHeard = signal && fastRatio > 0.55 && fresh;
     // Nothing arrives: no breakdown, and a doubtful first kick is forgotten
     if (!hearing) {
       this.inBreakdown = false;
@@ -551,7 +599,7 @@ export class AudioEngine {
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
     // and it was a lone hit; nothing heard, no verdict
     if (this.backKick >= 0) {
-      const verdict = returnVerdict(hearing, this.lastKick !== this.backKick, fullBass, time - this.backKick > proofSec);
+      const verdict = returnVerdict(hearing, heard !== this.backKick, fullBassHeard, time - this.backKick > proofSec);
       if (verdict) this.endReturn(verdict, time, f);
     }
     // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
@@ -681,6 +729,7 @@ export class AudioEngine {
         this.kickTimes.push(t);
       }
     }
+    this.readBeat(t, now, eB, dB, fM + fH);
     this.bfPrev = fB;
     this.odfPrev2 = this.odfPrev;
     this.odfPrev = odf;
@@ -690,6 +739,46 @@ export class AudioEngine {
     this.midMid += ema(dt, 0.3) * (eM - this.midMid);
     this.highMid += ema(dt, 0.2) * (eH - this.highMid);
     this.levelMid += ema(dt, 0.5) * (eB + eM + eH - this.levelMid);
+  }
+
+  /**
+   * Reads the beat clock's beats for kick beats, one hop at a time, on the clock projected to the hop's
+   * time as an onset's phase is: the lowest bass level in PRE and the highest in WIN of the beat nearest
+   * the hop, and the mids' and highs' largest jump near it; judged once WIN closes or the next beat begins.
+   */
+  private readBeat(t: number, now: number, eB: number, dB: number, click: number): void {
+    const pos = this.beatPos + (this.frameDt - (now - t)) * this.bpm / 60;
+    const n = Math.round(pos);
+    const off = pos - n;
+    if (n !== this.kbBeat) {
+      if (!this.kbDone) this.judgeBeat();
+      this.kbBeat = n;
+      this.kbMin = Infinity;
+      this.kbMax = -Infinity;
+      this.kbClick = 0;
+      this.kbDone = false;
+    }
+    if (this.kbDone) return;
+    if (off >= KB_PRE0 && off < KB_PRE1 && dB < this.kbMin) this.kbMin = dB;
+    if (Math.abs(off) <= KB_CLICKW && click > this.kbClick) this.kbClick = click;
+    if (off >= KB_WIN0 && dB > this.kbMax) {
+      this.kbMax = dB;
+      this.kbMaxE = eB;
+      this.kbMaxT = t;
+      this.kbPlace = Math.round(off * 60000 / this.bpm);
+    }
+    if (off >= KB_WIN1) this.judgeBeat();
+  }
+
+  /** A beat read: its run of kick beats, and from KB_RUN in a row a kick beat the state hears. */
+  private judgeBeat(): void {
+    this.kbDone = true;
+    this.kbRun = kickBeat(this.kbRun, this.kbLastPlace, this.kbMax - this.kbMin, this.kbMaxE / this.bassRef, this.kbClick, this.kbPlace, this.bpm);
+    this.kbLastPlace = this.kbPlace;
+    // A kick the kick test heard on this beat is that kick, not a second one
+    if (this.kbRun < KB_RUN || this.lastKick > this.kbMaxT - 0.2) return;
+    this.beatKick = this.kbMaxT;
+    this.beatKickTimes.push(this.kbMaxT);
   }
 
   /**
