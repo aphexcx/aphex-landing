@@ -11,7 +11,13 @@
 //
 // The same round runs again whenever the GPU's state is new: after a restored context, and when the scene
 // targets come back of another kind (other samples or format: other pipelines).
+//
+// Every scene: the round takes the director's own list, so a scene the show can play is one it makes ready,
+// without a line of its own. Every part of a scene: the one draw shows what the scene's first frame hides (a
+// mesh kept hidden until a burst, an empty draw range until a dive), since the GPU builds a program's
+// pipeline at the program's first real draw, wherever in the set that comes.
 
+import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { Mode } from './controls';
 import { Frame, Scene } from './scene';
@@ -50,14 +56,15 @@ export class Warmup implements Readiness {
   private started = -1;   // when this round's compiles began; -1: not yet
   private passes = true;  // the page's own passes are still to be drawn
 
-  constructor(private scenes: Scene[]) { this.reset(); }
+  /** `show` is the director: its list is the one this round makes ready (read at each round's start). */
+  constructor(private show: { scenes: Scene[] }) { this.reset(); }
 
-  get total(): number { return this.scenes.length; }
+  get total(): number { return this.show.scenes.length; }
   get done(): boolean { return this.started >= 0 && !this.cold.length && !this.passes; }
 
   /** Everything cold again: a new round. */
   reset(): void {
-    this.cold = this.scenes.slice();
+    this.cold = this.show.scenes.slice();
     this.started = -1;
     this.passes = true;
     this.ready = this.dropped = 0;
@@ -103,6 +110,67 @@ export class Warmup implements Readiness {
     }
     return ok;
   }
+}
+
+/** What drawWhole changed on one part, to put it back. */
+interface Changed {
+  o: THREE.Object3D;
+  culled: boolean;
+  visible: boolean;
+  range: number;     // the geometry's draw range count
+  instances: number; // an instanced geometry's instance count
+  count: number;     // an instanced mesh's count
+}
+
+/** Something in it is a light: shown, it would change every lit program of the scene (three compiles per light count). */
+function holdsLight(o: THREE.Object3D): boolean {
+  let lit = false;
+  o.traverse(function (c) { if ((c as THREE.Light).isLight) lit = true; });
+  return lit;
+}
+
+/**
+ * Runs `draw` (the scene drawn once off screen) with every part of `root` in it: nothing culled by the camera,
+ * nothing hidden, no empty draw range or instance count, no hidden material. Puts every part back as it was
+ * after, also when `draw` throws. A hidden part that holds a light stays hidden (it is returned): showing it
+ * would warm programs for another number of lights than the show draws.
+ */
+export function drawWhole(root: THREE.Object3D, draw: () => void): THREE.Object3D[] {
+  const changed: Changed[] = [];
+  const mats = new Map<THREE.Material, boolean>();
+  const left: THREE.Object3D[] = [];
+  root.traverse(function (o) {
+    const g = (o as THREE.Mesh).geometry as (THREE.BufferGeometry & { instanceCount?: number }) | undefined;
+    const im = o as THREE.InstancedMesh;
+    const c: Changed = { o, culled: o.frustumCulled, visible: o.visible,
+      range: g && g.drawRange ? g.drawRange.count : 0, instances: g && g.instanceCount !== undefined ? g.instanceCount : 0,
+      count: im.isInstancedMesh ? im.count : 0 };
+    o.frustumCulled = false;
+    if (!o.visible) { if (holdsLight(o)) left.push(o); else o.visible = true; }
+    if (g && g.drawRange && g.drawRange.count === 0) g.drawRange.count = Infinity;
+    if (g && g.instanceCount === 0) g.instanceCount = Infinity;
+    if (im.isInstancedMesh && im.count === 0) im.count = im.instanceMatrix.count;
+    changed.push(c);
+    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    (Array.isArray(m) ? m : m ? [m] : []).forEach(function (x) {
+      if (!mats.has(x)) { mats.set(x, x.visible); x.visible = true; }
+    });
+  });
+  try {
+    draw();
+  } finally {
+    for (let i = changed.length - 1; i >= 0; i--) {
+      const c = changed[i], o = c.o;
+      const g = (o as THREE.Mesh).geometry as (THREE.BufferGeometry & { instanceCount?: number }) | undefined;
+      o.frustumCulled = c.culled;
+      o.visible = c.visible;
+      if (g && g.drawRange) g.drawRange.count = c.range;
+      if (g && g.instanceCount !== undefined) g.instanceCount = c.instances;
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).count = c.count;
+    }
+    mats.forEach(function (v, x) { x.visible = v; });
+  }
+  return left;
 }
 
 /**

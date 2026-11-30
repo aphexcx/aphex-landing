@@ -45,7 +45,7 @@ import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
 import { envTex } from './scenes/kit'; // read after a restore, when it is drawn again
-import { Readiness, readyText, showStarts, Warmup, warmFrame } from './warmup';
+import { drawWhole, Readiness, readyText, showStarts, Warmup, warmFrame } from './warmup';
 
 declare global {
   interface Window {
@@ -436,7 +436,7 @@ function setUp(restored: () => void): Stage {
     const s = scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === lockName.toLowerCase(); })[0];
     if (s) director.lock(s, true); // a preview: it stays
   }
-  const warm = new Warmup(scenes);
+  const warm = new Warmup(director); // every scene the director can show
 
   // ---- A lost GPU context comes back in this page ----
   // Three rebuilds its own state (programs, buffers, textures from their CPU copies, render targets); the
@@ -626,10 +626,8 @@ function setUp(restored: () => void): Stage {
         const f = c.scene === s ? c.frame : p && p.scene === s ? p.frame : warmFrame(c.frame);
         updateShared(f);
         s.update(f);
-        // Every object of it, wherever its camera looks in this frame
-        const culled: THREE.Object3D[] = [];
-        s.scene.traverse(function (o) { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
-        try { renderSlot(s, rtB); } finally { culled.forEach(function (o) { o.frustumCulled = true; }); }
+        // Every part of it, wherever its camera looks and whatever this frame of it hides
+        drawWhole(s.scene, function () { renderSlot(s, rtB); });
         let ok = true;
         materials(s, function (m) { if (!runs(m)) ok = false; });
         return ok;

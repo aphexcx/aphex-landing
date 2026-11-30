@@ -3,8 +3,10 @@
 // during the round.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMPILE_WAIT, readyText, showStarts, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
-import { Frame, Scene } from '../src/visualizer/scene';
+import * as THREE from 'three';
+import { COMPILE_WAIT, drawWhole, readyText, showStarts, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
+import { Director } from '../src/visualizer/director';
+import { Frame, Kind, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 
 interface Spec {
@@ -18,8 +20,8 @@ interface Spec {
   badProgram?: boolean;
 }
 
-function scene(name: string): Scene {
-  return { name, kind: 'both', scene: null as never, camera: null as never, bloom: 1,
+function scene(name: string, kind: Kind = 'both'): Scene {
+  return { name, kind, scene: null as never, camera: null as never, bloom: 1,
     enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
 }
 
@@ -30,7 +32,7 @@ function round(specs: Spec[], opts: { dt?: number; max?: number; sharedThrows?: 
   const ss = specs.map(function (s) { return scene(s.name); });
   const byName = new Map<Scene, Spec>();
   ss.forEach(function (s, i) { byName.set(s, specs[i]); });
-  const w = new Warmup(ss);
+  const w = new Warmup({ scenes: ss });
   const r = drive(w, byName, opts);
   return Object.assign(r, { w, byName });
 }
@@ -172,13 +174,145 @@ test('warm-up: a reset (a restored context, targets of another kind) makes every
 test('warm-up: a reset in the middle of a round starts it over', function () {
   const ss = [scene('a'), scene('b'), scene('c')];
   const byName = new Map<Scene, Spec>(ss.map(function (s): [Scene, Spec] { return [s, { name: s.name }]; }));
-  const w = new Warmup(ss);
+  const w = new Warmup({ scenes: ss });
   const first = drive(w, byName, { max: 2 }); // compile, and one draw
   assert.deepEqual(first.log, ['0 compile a', '0 compile b', '0 compile c', '1 draw a']);
   w.reset();
   const second = drive(w, byName);
   assert.deepEqual(second.log, ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw b', '3 draw c', '4 shared']);
   assert.equal(w.ready, 3);
+});
+
+// ---- Every scene: the round makes ready the director's own list, so registering a scene is all it takes ----
+
+test('warm-up: a scene registered with the director is made ready without a line of its own, and every scene the show can reach was drawn first', function () {
+  const list = [scene('galaxy', 'peak'), scene('machine', 'break'), scene('a scene registered in this test', 'peak'), scene('chamber', 'break')];
+  const director = new Director(list, 0); // as main.ts does with its builders' scenes
+  const byName = new Map<Scene, Spec>(list.map(function (s): [Scene, Spec] { return [s, { name: s.name }]; }));
+  const w = new Warmup(director);
+  const r = drive(w, byName);
+  assert.ok(r.doneAt >= 0);
+  assert.ok(r.log.indexOf('3 draw a scene registered in this test') >= 0, r.log.join(', '));
+  const drawnInRound = new Set(r.log.filter(function (l) { return / draw /.test(l); }).map(function (l) { return l.replace(/^\d+ draw /, ''); }));
+  // The operator's 'next scene', twice round the list: every scene it shows was drawn in the round
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length * 2; i++) {
+    director.jump(1, audioFrame());
+    seen.add(director.cur.scene.name);
+    assert.ok(drawnInRound.has(director.cur.scene.name), director.cur.scene.name + ' shown without being made ready');
+  }
+  assert.equal(seen.size, list.length);
+  // The list is read at each round's start: a scene the director gets later is in the next round
+  const later = scene('added later');
+  director.scenes.push(later);
+  byName.set(later, { name: 'added later' });
+  w.reset();
+  assert.equal(w.total, 5);
+  const again = drive(w, byName);
+  assert.ok(again.log.indexOf('5 draw added later') >= 0, again.log.join(', '));
+});
+
+// ---- Every part of a scene: what its first frame hides is drawn in the round too ----
+
+/** What three would draw of `root` with a camera that sees none of it (the worst case for culling). */
+function drawn(root: THREE.Object3D): string[] {
+  const out: string[] = [];
+  (function walk(o: THREE.Object3D): void {
+    if (!o.visible) return;
+    const m = o as THREE.Mesh & { isPoints?: boolean; count?: number; isInstancedMesh?: boolean };
+    if ((m.isMesh || m.isPoints) && !o.frustumCulled) {
+      const g = m.geometry as THREE.BufferGeometry & { instanceCount?: number };
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const empty = g.drawRange.count === 0 || g.instanceCount === 0 || (m.isInstancedMesh && m.count === 0);
+      if (!empty && mats.some(function (x) { return x.visible; })) out.push(o.name);
+    }
+    o.children.forEach(walk);
+  })(root);
+  return out;
+}
+
+/** Every property drawWhole may touch, for every part: it must all come back as it was. */
+function state(root: THREE.Object3D): unknown[] {
+  const out: unknown[] = [];
+  root.traverse(function (o) {
+    const m = o as THREE.Mesh & { count?: number };
+    const g = m.geometry as (THREE.BufferGeometry & { instanceCount?: number }) | undefined;
+    const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+    out.push([o.name, o.visible, o.frustumCulled, g ? g.drawRange.count : null, g ? g.instanceCount : null,
+      m.count === undefined ? null : m.count, mats.map(function (x) { return x.visible; })]);
+  });
+  return out;
+}
+
+function mesh(name: string, parts: { geo?: THREE.BufferGeometry; mat?: THREE.Material } = {}): THREE.Mesh {
+  const m = new THREE.Mesh(parts.geo || new THREE.PlaneGeometry(1, 1), parts.mat || new THREE.MeshBasicMaterial());
+  m.name = name;
+  return m;
+}
+
+interface PartRow {
+  name: string;
+  build(root: THREE.Scene): void;
+  /** What the round's draw draws (the camera sees none of it). */
+  inDraw: string[];
+  /** Hidden parts left hidden. */
+  left?: string[];
+}
+const PART_ROWS: PartRow[] = [
+  { name: 'a part the camera does not see in this frame (culled)', build: function (r) { r.add(mesh('m')); }, inDraw: ['m'] },
+  { name: 'a mesh hidden until a burst (Flythrough\'s sparks)', build: function (r) {
+    const p = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), new THREE.PointsMaterial());
+    p.name = 'sparks'; p.visible = false; r.add(p); r.add(mesh('floor'));
+  }, inDraw: ['sparks', 'floor'] },
+  { name: 'a hidden group: what is in it', build: function (r) {
+    const g = new THREE.Group(); g.name = 'world'; g.visible = false; g.add(mesh('a')); g.add(mesh('b')); r.add(g);
+  }, inDraw: ['a', 'b'] },
+  { name: 'an empty draw range until a dive (the Sign\'s tunnel)', build: function (r) {
+    const m = mesh('tunnel'); m.geometry.setDrawRange(0, 0); r.add(m);
+  }, inDraw: ['tunnel'] },
+  { name: 'one geometry with an empty draw range in two parts: it comes back empty', build: function (r) {
+    const geo = new THREE.PlaneGeometry(1, 1); geo.setDrawRange(0, 0); r.add(mesh('x', { geo })); r.add(mesh('y', { geo }));
+  }, inDraw: ['x', 'y'] },
+  { name: 'an instanced geometry with no instances yet', build: function (r) {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    geo.instanceCount = 0;
+    r.add(mesh('trails', { geo }));
+  }, inDraw: ['trails'] },
+  { name: 'an instanced mesh with a count of 0', build: function (r) {
+    const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), 8); m.name = 'pillars'; m.count = 0; r.add(m);
+  }, inDraw: ['pillars'] },
+  { name: 'a hidden material, shared by two parts', build: function (r) {
+    const mat = new THREE.MeshBasicMaterial(); mat.visible = false; r.add(mesh('p', { mat })); r.add(mesh('q', { mat }));
+  }, inDraw: ['p', 'q'] },
+  { name: 'a hidden light stays hidden (it would change every lit program)', build: function (r) {
+    const l = new THREE.PointLight(); l.name = 'flash'; l.visible = false; r.add(l); r.add(mesh('lit', { mat: new THREE.MeshStandardMaterial() }));
+  }, inDraw: ['lit'], left: ['flash'] },
+  { name: 'a hidden group that holds a light stays hidden, and so does what is in it', build: function (r) {
+    const g = new THREE.Group(); g.name = 'rig'; g.visible = false; g.add(new THREE.PointLight()); g.add(mesh('lamp')); r.add(g); r.add(mesh('room'));
+  }, inDraw: ['room'], left: ['rig'] },
+];
+
+for (const row of PART_ROWS) {
+  test('warm-up draws every part: ' + row.name, function () {
+    const root = new THREE.Scene();
+    row.build(root);
+    root.traverse(function (o) { o.frustumCulled = true; }); // the camera sees nothing: only what is never culled is drawn
+    const before = state(root);
+    let inDraw: string[] = [];
+    const left = drawWhole(root, function () { inDraw = drawn(root); });
+    assert.deepEqual(inDraw.slice().sort(), row.inDraw.slice().sort(), 'drawn in the round');
+    assert.deepEqual(left.map(function (o) { return o.name; }), row.left || [], 'left hidden');
+    assert.deepEqual(state(root), before, 'every part as it was after');
+  });
+}
+
+test('warm-up draws every part: a draw that throws puts every part back too', function () {
+  const root = new THREE.Scene();
+  const hidden = mesh('hidden'); hidden.visible = false; hidden.geometry.setDrawRange(0, 0); root.add(hidden);
+  const before = state(root);
+  assert.throws(function () { drawWhole(root, function () { throw new Error('a program would not run'); }); });
+  assert.deepEqual(state(root), before);
 });
 
 function audioFrame(): AudioFrame {
