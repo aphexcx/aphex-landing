@@ -114,7 +114,7 @@ const ROWS: Row[] = [
 
 function finiteUniforms(s: IsoCity): void {
   const u = s.material.uniforms;
-  for (const k of ['uRot', 'uPan', 'uLight', 'uAnchor', 'uCam', 'uWave', 'uLand']) {
+  for (const k of ['uRot', 'uPan', 'uLight', 'uAnchor', 'uCam', 'uWave', 'uRing2', 'uLand']) {
     const v = u[k].value as { toArray(): number[] };
     for (const x of v.toArray()) assert.ok(Number.isFinite(x), k + ' has ' + x);
   }
@@ -151,9 +151,31 @@ test('Iso City update(): beat moves follow the music\'s clock, not the scene\'s 
     const fb = audio({ beatPos: beatPos, beatPhase: beatPos % 1, barPhase: (beatPos / 4) % 1, beat: Math.exp(-(beatPos % 1) * 4), onKick: i % 8 === 0, kick: 1 });
     a.update({ audio: fa, t: i / 60, beats: i * 0.13, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
     b.update({ audio: fb, t: i / 60, beats: i * 0.13 + 0.4, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
-    for (const k of ['uWave', 'uLand', 'uCam', 'uRot', 'uLight']) {
+    for (const k of ['uWave', 'uRing2', 'uLand', 'uCam', 'uRot', 'uLight']) {
       assert.deepEqual((a.material.uniforms[k].value as { toArray(): number[] }).toArray(),
         (b.material.uniforms[k].value as { toArray(): number[] }).toArray(), k + ' moved with the scene\'s own beat count');
+    }
+  }
+});
+
+// A second onset soon after a kick (a snare, a double hit) starts a new ring and never snaps away the one on
+// screen: the old ring carries on, running out and fading, in the second slot.
+test('Iso City update(): a double hit keeps the ring that is on screen', function () {
+  const s = new IsoCity();
+  s.enter();
+  const dt = 1 / 60;
+  let before: number[] = [];
+  for (let i = 0; i <= 13; i++) {
+    const onKick = i === 1 || i === 13;          // a kick, then a second onset 0.2 s later
+    s.update({ audio: audio({ onKick: onKick, kick: 1, beatPos: 100 + i * dt * 2.1, dt: dt }), t: i * dt, beats: i * dt * 2.1, travel: i * dt * 2, dt: dt, colors, variant: 0 });
+    const w = (s.material.uniforms.uWave.value as THREE.Vector4).toArray();
+    if (i === 12) before = w;
+    if (i === 13) {
+      const r2 = (s.material.uniforms.uRing2.value as THREE.Vector2).toArray();
+      assert.ok(before[1] > 0.2, 'the first ring is still strong on screen: ' + before[1]);
+      assert.ok(Math.abs(r2[0] - before[0]) < 0.5, 'the old ring carries on from its radius: ' + r2[0] + ' vs ' + before[0]);
+      assert.ok(Math.abs(r2[1] - before[1]) < 0.05, 'the old ring keeps its strength: ' + r2[1] + ' vs ' + before[1]);
+      assert.ok(w[0] < 0.5, 'and a new ring starts under the logo: ' + w[0]);
     }
   }
 });
