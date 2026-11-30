@@ -10,7 +10,7 @@
 // the centre of the fold, always facing the room, lit by the swarm.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -20,6 +20,11 @@ uniform vec4 uCam;      // x orbit angle, y distance, z height, w roll
 uniform float uPulse;   // eased kick
 uniform float uRoute;   // colour routing: 0 = secondary at the heart, 1 = primary at the heart
 uniform vec2 uTilt;     // the logo's small turn (yaw, pitch), so its depth shows
+// Its own exit and entrance (the fold): how much of each of the eight folds is done (all 1 while it simply
+// plays), and how much of the heart's light the crystal has taken in (0 while it simply plays)
+uniform float uFoldW[8];
+uniform float uHeart;
+uniform float uGem;     // the size of the one crystal growing out of the heart (0 while it simply plays)
 
 const float LW = 3.1;   // logo half width, world units
 const float LT = 0.09;  // logo half thickness, logo units
@@ -32,16 +37,25 @@ vec3 palette(float d) {
 }
 
 // ---- ported: rotate and fold space eight times, one octahedron ----
-float mapF(vec3 p) {
+float mapFold(vec3 p) {
   mat2 uR1 = mat2(uRot.x, -uRot.y, uRot.y, uRot.x); // = the original's p * mat2(c, s, -s, c)
   mat2 uR2 = mat2(uRot.z, -uRot.w, uRot.w, uRot.z);
   for (int i = 0; i < 8; ++i) {
     p.xz = uR1 * p.xz;
     p.xy = uR2 * p.xy;
     p.xz = abs(p.xz);
-    p.xz -= uSym.x;
+    p.xz -= uSym.x * uFoldW[i];
   }
   return dot(sign(p), p) / 5.0;
+}
+
+// The fold and (its own move) the one crystal, for the readers that come to the crystal from outside it (the march
+// from the camera, the normal at a hit). The logo's mirror starts inside the crystal: it reads the fold alone.
+float mapF(vec3 p) {
+  float d = mapFold(p);
+  // the crystal: a true bound to its faces, so the march meets its silhouette cleanly
+  if (uGem > 0.0) { vec3 q = abs(p); d = min(d, (q.x + q.y + q.z - uGem) * 0.57735); }
+  return d;
 }
 
 // ---- the logo: a solid slab cut from the shared SDF, drawn exactly ----
@@ -126,7 +140,9 @@ void main() {
       // front thin away smoothly to nothing (a margin round the letters)
       float front = step(t, tf);
       float keep = mix(1.0, smoothstep(0.02, 0.09, dmin), front);
-      if (mF < thr * keep) { hit = 1.0; break; }
+      // the one crystal (its own move) is whole: the letters are drawn over it, no margin thins it
+      float mG = uGem > 0.0 ? (abs(p.x) + abs(p.y) + abs(p.z) - uGem) * 0.288675 : 1e9;
+      if (mF < thr * keep || mG < thr) { hit = 1.0; break; }
       if (mF > 100.0) break;
       float fade = mix(1.0, 0.15 + 0.85 * smoothstep(0.0, 0.07, dmin), front);
       col += palette(length(p) * 0.1) / (400.0 * max(mF, 0.004)) * fade;
@@ -138,6 +154,7 @@ void main() {
   col = col / (1.0 + 0.3 * col);
   col = col * col * 0.7;
 
+  float gemCov = 0.0;
   if (hit > 0.5) {
     // ---- a crystal: facets lit from the heart of the fold, a glint on the beat ----
     vec3 p = ro + rd * t;
@@ -154,6 +171,23 @@ void main() {
     float key = max(dot(n, normalize(cu * 0.7 - cf * 0.7 + cs * 0.2)), 0.0);
     col = col * 0.7 + cc * lit * 0.6 + mix(cc, uColA, 0.5) * key * key * 0.35
         + mix(uColA, vec3(1.0), 0.3) * gl * (0.5 + 1.5 * uBeat + 2.0 * uDrop);
+    // the one crystal (its own exit and entrance): polished black like the logo's face, neon on its edges
+    if (uGem > 0.0) {
+      vec3 qa = abs(p);
+      // the march stops on it within thr / 0.29 of its faces: the crystal's own band
+      float onGem = 1.0 - smoothstep(uGem + 6.0 * thr, uGem + 12.0 * thr, qa.x + qa.y + qa.z);
+      float ed = min(min(qa.x, qa.y), qa.z);
+      // its edges glow, and pass behind the logo (they fade out round the logo's box, not along each letter)
+      float box = length(max(abs(qf) - vec2(1.0, 0.25), 0.0));
+      float edge = (1.0 - smoothstep(0.0, 0.025 * uGem + 0.025, ed)) * smoothstep(0.0, 0.14, box);
+      float fr = clamp(1.0 - abs(dot(n, rd)), 0.0, 1.0);
+      // the heart's light, held inside: faint through the faces that face the room
+      vec3 glass = (uColC * 0.02 + palette(0.35) * (0.01 + 0.25 * fr * fr * fr) + cc * key * key * 0.05
+                   + palette(0.15) * (1.0 - fr) * (1.0 - fr) * 0.07 * uHeart) * min(uSym.y, 1.0)
+                 + mix(uColA, vec3(1.0), 0.2) * edge * (1.0 + 0.5 * uBeat) * clamp(uSym.y * 1.3, 0.5, 1.0);
+      col = mix(col, glass, onGem);
+      gemCov = onGem;
+    }
   } else if (cov < 0.999) {
     // ---- far behind: a slow nebula and a few stars (not under the solid letters) ----
     vec2 hz = dot(rd.xz, rd.xz) > 1e-12 ? rd.xz : vec2(1.0, 0.0);
@@ -200,7 +234,9 @@ void main() {
     float ang = atan(au.y, au.x);
     float streak = 0.55 + 0.45 * sin(ang * 31.0 + sin(ang * 5.0 + uTime * 0.4) * 3.0);
     float fall = 0.008 / (0.008 + r * r * 5.0);
-    col += mix(uColA, palette(0.15), 0.5) * open * streak * fall * (0.2 + 0.25 * uBeat + 0.2 * uInt);
+    // (its own move: the crystal takes the heart's light in, so it shines less round it, and not through its faces)
+    col += mix(uColA, palette(0.15), 0.5) * open * streak * fall * (0.2 + 0.25 * uBeat + 0.2 * uInt)
+         * (1.0 - gemCov) * (1.0 - 0.75 * uHeart);
   }
 
   // a dark aura round the letters keeps them readable on the brightest glow
@@ -235,7 +271,7 @@ void main() {
       vec3 rg = vec3(0.0);
       for (int k = 0; k < 18; k++) {
         vec3 p3 = pf + rr * rt;
-        float m3 = mapF(p3) * 0.5;
+        float m3 = mapFold(p3) * 0.5;   // from inside the crystal: the swarm alone (mapF's comment)
         rg += palette(length(p3) * 0.1) / (400.0 * max(m3, 0.01));
         rt += max(m3, 0.03);
         if (rt > 30.0) break;
@@ -274,10 +310,23 @@ const LOOKS: Look[] = [
   { ratio: 1.41, offset: 0.6, dist: 46, height: 6, dir: -1, route: 1 },
 ];
 
+/** 0..1, and 0 for NaN. */
+function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 function luma(c: THREE.Color): number { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
 function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
 function ease3(x: number): number { return 1 - Math.pow(1 - x, 3); }
 const TAU = Math.PI * 2;
+
+// Its own exit and entrance (transitions-interface.md): THE FOLD. Leaving, the eight folds come undone, the last
+// first, and the swarm falls back into the one crystal it was folded out of: a double pyramid of polished black
+// with neon edges, like the logo's own face, grown out of the heart behind the logo. Coming in, the swarm folds
+// itself out of that crystal again: slowly at a breakdown, in three beats when the kick is back, and on a drop in
+// one beat, all eight folds bursting open together.
+const FOLD_SPAN = 0.7;   // the folds come undone over this share of the move
+const FOLD_EDGE = 0.6;   // each fold over at least this many beats of the move
+const GEM_FROM = 0.1;    // the crystal grows out of the heart from here...
+const GEM_TO = 0.85;     // ...to its full size here
+const GEM_SIZE = 0.055;  // its size per unit of camera distance (the same size on screen in every look)
 
 class FractalPyramid extends ShaderScene {
   private uRot = { value: new THREE.Vector4(1, 0, 1, 0) };
@@ -286,6 +335,9 @@ class FractalPyramid extends ShaderScene {
   private uPulse = { value: 0 };
   private uRoute = { value: 0 };
   private uTilt = { value: new THREE.Vector2() };
+  private uFoldW = { value: [1, 1, 1, 1, 1, 1, 1, 1] };
+  private uHeart = { value: 0 };
+  private uGem = { value: 0 };
   private fold = 0;       // the first turn (the original's iTime * 0.2)
   private ratioPhase = 0; // the second turn (the original's iTime * 0.2 * 1.89)
   private lastStep = NaN;
@@ -301,7 +353,17 @@ class FractalPyramid extends ShaderScene {
     super('Fractal Pyramid', 'both', 0.8, FRAG);
     Object.assign(this.material.uniforms, {
       uRot: this.uRot, uSym: this.uSym, uCam: this.uCam, uPulse: this.uPulse, uRoute: this.uRoute, uTilt: this.uTilt,
+      uFoldW: this.uFoldW, uHeart: this.uHeart, uGem: this.uGem,
     });
+    // Its own exit and entrance (transitions-interface.md): the fold. It folds back into its one crystal when it
+    // leaves at a breakdown or when the kick comes back; it unfolds out of it when it comes in at a breakdown (slowly),
+    // when the kick is back, and on a drop (in the beat, from the kick: the page's own flash is the bang). At a
+    // phrase it names the set's rgb-split both ways: a crystal splits the light into its colours.
+    const moves: Moves = {
+      exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'rgb-split' },
+      arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'rgb-split' },
+    };
+    this.moves = moves;
   }
 
   enter(): void {
@@ -376,6 +438,27 @@ class FractalPyramid extends ShaderScene {
     const bob = Math.sin(jr * TAU / 128);
     this.uCam.value.set(this.orbit, this.look('dist'), this.look('height') + bob * 3, Math.sin(jr * TAU / 256) * 0.05);
     this.uTilt.value.set(Math.sin(jr * TAU / 64) * 0.22, Math.sin(jr * TAU / 128 + 1.0) * 0.12);
+
+    // Its own exit and entrance: the fold. `undone`: how far it has come undone (its exit, or its entrance played
+    // backwards). 0 while no own move plays, so every value below is its usual one at exit 0 and arrive 1; each is
+    // a pure function of it, so a change that runs back undoes them frame for frame.
+    const coming = !(f.exit > 0);
+    let undone = f.own ? clamp01(coming ? 1 - f.arrive : f.exit) : 0;
+    // on a drop it bursts from the kick: most of it in the first third of the beat
+    if (coming && f.moment === 'drop') undone = undone * undone * undone;
+    // The folds come undone the last first, each over a soft edge of at least FOLD_EDGE beats of the move (a share
+    // of the move, wider for a short one: a drop's one beat opens all eight almost together)
+    const mb = f.moveBeats > 0 ? f.moveBeats : 1;
+    const r = FOLD_EDGE / (mb * FOLD_SPAN);
+    const soft = r < 0.97 ? Math.min(32, Math.max(1.5, 8 * r / (1 - r))) : 32;
+    const done = 1 - clamp01(undone / FOLD_SPAN);
+    const w = this.uFoldW.value;
+    for (let i = 0; i < 8; i++) w[i] = smooth((done * (8 + soft) - i) / soft);
+    // the one crystal grows out of the heart (quickly at first, so it is there before the swarm has gone), as big
+    // on screen in every look; and the swarm's light gathers at the heart
+    const gx = clamp01((undone - GEM_FROM) / (GEM_TO - GEM_FROM));
+    this.uGem.value = GEM_SIZE * this.look('dist') * gx * (2 - gx);
+    this.uHeart.value = smooth(undone);
   }
 }
 
