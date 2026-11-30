@@ -29,6 +29,7 @@ import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
 import { blackHole } from './scenes/black-hole';
 import { IsoCity } from './scenes/iso-city';
+import { nixie } from './scenes/nixie';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -391,6 +392,7 @@ function setUp(restored: () => void): Stage {
     function () { return new WireEcho(); }, horizon, function () { return new Letters(); },
     blackHole,
     function () { return new IsoCity(); },
+    nixie,
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
