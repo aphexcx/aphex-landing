@@ -576,19 +576,17 @@ export const MOVES: Moves = {
   exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
   arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
 };
-/** The fall: where it ends (horizon radii from the hole: the shadow fills about 70 degrees round the view), how
- *  high over the disk the camera dives from (radians), and how far round the hole it spirals on the way (radians). */
-export const FALL = { END: 1.9, ELEV: 1.15, SPIRAL: 1.4 };
+/** The fall: where it ends (horizon radii from the hole: its shadow covers the frame from about 4), how high over
+ *  the disk the camera dives from (radians), and how far round the hole it spirals on the way (radians). */
+export const FALL = { END: 3.5, ELEV: 1.15, SPIRAL: 1.4 };
 
 /**
- * How deep in the hole its own move has the camera, 0 (the usual picture) to 1 (fallen in: black): its exit, or its
- * entrance played backwards, eased. 0 whenever no own move plays. A pure function of the frame's change fields, so
- * a change that runs backwards undoes it exactly.
+ * How far into the hole its own move is, 0 (the usual picture) to 1 (fallen in: black): its exit, or its entrance
+ * played backwards. 0 whenever no own move plays. A pure function of the frame's change fields, so a change that
+ * runs backwards undoes it exactly.
  */
 export function fallOf(f: Frame): number {
-  const fall = !f.own ? 0 : Math.min(1, Math.max(0, f.exit > 0 ? f.exit : 1 - f.arrive));
-  // smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the kick) and settles
-  return f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
+  return !f.own ? 0 : Math.min(1, Math.max(0, f.exit > 0 ? f.exit : 1 - f.arrive));
 }
 
 /** The scene's own state: the camera, the beat-driven disk, the inscription. Drives the kit's uniforms. */
@@ -638,9 +636,13 @@ export class Hole {
     // Its own move: how deep it has fallen into the hole. Everything it changes below is a function of this
     // frame's value laid over the usual values, kept nowhere: exactly the usual picture at 0, and a change that
     // runs backwards leaves the show exactly where it would have been.
-    const fk = fallOf(f);
-    // The light goes out over the last half of the fall (and comes on over the first half of the way out)
-    const lx = Math.min(1, Math.max(0, 2 * fk - 1));
+    const fall = fallOf(f);
+    // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
+    // kick) and settles over the beat
+    const fk = f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
+    // The disk's light goes out over the last 30 % of the fall, as the shadow takes the frame (and comes back on over
+    // the first 30 % of the way out: on a drop over about six frames, even at 174 BPM)
+    const lx = Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
     const lit = 1 - lx * lx * (3 - 2 * lx);
     // The reference's clock runs at 2 horizon radii a second; the room sets the pace
     u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
