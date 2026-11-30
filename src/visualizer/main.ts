@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
-import { Mixer } from './transitions';
+import { flashLevel, Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U } from './scene';
 import { horizon } from './scenes/horizon';
@@ -584,7 +584,7 @@ function setUp(restored: () => void): Stage {
       const fu = finalMat.uniforms;
       fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
       fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
-      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5 * director.flash; // a drop's hand-over may bring its own bang
+      fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
       fu.uFlashCol.value.copy(cur.frame.colors.a);
       fu.uExposure.value = 0.75 + 0.2 * a.intensity;
       renderer.setRenderTarget(null);
