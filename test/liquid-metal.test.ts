@@ -249,3 +249,21 @@ test('entering on a beat frame adds the beat\'s shove once', function () {
   onFrame(s)(frame(a, 0), s);
   assert.ok(Math.abs((s.uniforms.lmFlow.value as number) - shove(0.1)) < 1e-9, 'lmFlow ' + s.uniforms.lmFlow.value + ', want ' + shove(0.1));
 });
+
+// The engine's intensity rises from the breakdown's over about 0.3 s after a drop: the drop must not open calm.
+test('a drop opens in the groove: no calm, no breakdown look, no drip on top of the thump (entered on the drop, or playing)', function () {
+  [true, false].forEach(function (cutIn) {
+    const s = liquidMetal();
+    const step = function (a: AudioFrame, sec: number): void {
+      onFrame(s)(Object.assign(frame(a, sec * a.bpm / 60), { t: sec, variant: 1 }), s);
+    };
+    if (!cutIn) for (let i = 0; i < 120; i++) step(audio({ intensity: 0.15, breakdown: true, time: i / 60 }), i / 60);
+    const t0 = cutIn ? 0 : 2;
+    step(audio({ intensity: 0.23, breakdown: false, onDrop: true, onBeat: true, onBar: true, onPhrase: true, onKick: true, kick: 1, dropFlash: 1 }), t0);
+    assert.equal(s.uniforms.lmDrip.value, 0, (cutIn ? 'cut in' : 'playing') + ': a drip on top of the drop\'s thump');
+    assert.equal(s.uniforms.lmThump.value, 1.2, 'the drop\'s thump');
+    for (let i = 1; i <= 30; i++) step(audio({ intensity: Math.min(1, 0.23 + 0.77 * i / 18), breakdown: false, time: t0 + i / 60 }), t0 + i / 60);
+    assert.ok((s.uniforms.lmCalm.value as number) < 0.1, (cutIn ? 'cut in' : 'playing') + ': still calm half a second into the drop (' + s.uniforms.lmCalm.value + ')');
+    if (cutIn) assert.ok((s.uniforms.lmCam.value as THREE.Vector4).x > 0.5, 'cut in on the drop: the camera opens in the breakdown look');
+  });
+});

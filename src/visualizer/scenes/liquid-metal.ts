@@ -124,7 +124,7 @@ void mainImage(out vec4 o, in vec2 fc){
         for(int i = 0; i < 10; i++){
             vec3 L = beadLaunch(sp.xy, sp.w, float(i));
             float tl = L.z/BEAD_G;
-            if(sp.z >= tl && sp.z - iTimeDelta < tl){
+            if(sp.z >= tl && sp.z - min(iTimeDelta, .1) < tl){ // the frame hook ages splashes by at most .1 s a frame
                 vec2 d = (q - sp.xy - L.xy*tl)*tpu;
                 h -= .35*exp(-dot(d, d)/(br*br*.35));
             }
@@ -557,8 +557,11 @@ export function liquidMetal(): ShadertoyScene {
       const entered = f.t < lastT;
       lastT = f.t;
       // breakdowns: the studio dims and the camera settles into a wide, calm view from above
-      const calmTarget = 1 - Math.min(1, Math.max(0, (a.intensity - 0.3) / 0.4));
-      u.lmCalm.value += (calmTarget - u.lmCalm.value) * (entered ? 1 : 1 - Math.exp(-dt * 1.5));
+      // (the engine's breakdown flag, not its intensity: at a drop the intensity is still rising from the breakdown's,
+      // and the drop must open in the groove's light and look, not the calm one; the calm lets go fast)
+      const calmTarget = a.breakdown && !a.onDrop ? 1 - Math.min(1, Math.max(0, (a.intensity - 0.3) / 0.4)) : 0;
+      const calmRate = calmTarget < u.lmCalm.value ? 5 : 1.5;
+      u.lmCalm.value += (calmTarget - u.lmCalm.value) * (entered ? 1 : 1 - Math.exp(-dt * calmRate));
       const look = calmTarget > 0.5 ? BREAK_LOOK : LOOKS[((f.variant % LOOKS.length) + LOOKS.length) % LOOKS.length];
       // the camera glides to this phrase's look (slowly in breakdowns), with a slow drift on top
       const k = entered ? 1 : 1 - Math.exp(-dt * (0.25 + 0.55 * Math.min(1, a.intensity)));
@@ -595,7 +598,7 @@ export function liquidMetal(): ShadertoyScene {
       // breakdowns: a drip on every other beat, somewhere around the letters, never on them
       u.lmDrip.value = 0;
       // and a big one on every phrase
-      const breakdownDrip = a.onBeat && a.intensity < 0.45 && a.beatIndex % 2 === 0;
+      const breakdownDrip = a.onBeat && a.breakdown && !a.onDrop && a.intensity < 0.45 && a.beatIndex % 2 === 0;
       if (breakdownDrip || (a.onPhrase && !a.onDrop)) {
         offLetters(u.lmDripAt.value, 0.9, 0.6);
         u.lmDrip.value = a.onPhrase ? 1.4 : 0.7;
