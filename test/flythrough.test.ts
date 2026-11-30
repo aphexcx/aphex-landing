@@ -758,3 +758,76 @@ test('Flythrough: in its own moves no light comes on or goes out in one frame, a
   console.log('# fastest light change in one frame: ' + rows.join('; '));
   assert.deepEqual(bad, [], rows.join('; '));
 });
+
+// ---- 6. Every beat-shaped part of its moves is on the MUSIC's beat, whatever beat the move starts on ----------------
+// After a leaving show's own exit the entrance starts off the beat (Galaxy's return: 16/7 beats in; a 4-beat own phrase
+// exit: 40/11). The ignition's leaps and flares must still land on the music's beats; the exit's parts are not
+// beat-shaped, so they must not depend on where the move starts at all.
+const PHASES = [0, 2 / 7, 0.64];
+type Lv = { u: { uLights: { value: THREE.Vector4 } } };
+test('Flythrough: the ignition leaps and flares on the music\'s beats, whatever beat its entrance starts on', function () {
+  const ENTRANCES: Array<{ name: string; B: number; moment: Moment }> = [
+    { name: 'drop', B: 1, moment: 'drop' }, { name: 'return beside an own exit', B: 12 / 7, moment: 'return' },
+    { name: 'return', B: 3, moment: 'return' }, { name: 'phrase', B: 6, moment: 'phrase' },
+  ];
+  const bad: string[] = [];
+  let leaps = 0, peaks = 0;
+  for (const bpm of [120, 174]) for (const e of ENTRANCES) for (const ph of PHASES) {
+    const s = fresh(1)[0];
+    const start = 16 + ph, end = start + e.B, frame = bpm / 3600;
+    const ys: number[] = [], zs: number[] = [], ps: number[] = [];
+    side([s], 12, end + 1, bpm, function (p) {
+      const ar = Math.max(0, Math.min(1, (p - start) / e.B));
+      return { own: true, moment: e.moment, moveBeats: e.B, exit: 0, arrive: ar };
+    }, function () { return {}; }, function (p) {
+      const L = (s as unknown as Lv).u.uLights.value;
+      ys.push(L.y); zs.push(L.z); ps.push(p);
+    });
+    const tag = e.name + ' from ' + ph.toFixed(3) + ' of a beat at ' + bpm + ' BPM';
+    // a leap: the front's step per frame grows again (the move's own start aside); it must cross a whole beat
+    // (a restart can span two frames: the frame that crosses the beat carries only part of the new step; count its first)
+    const leapAt: number[] = [];
+    let was = false;
+    for (let i = 2; i < ys.length; i++) {
+      const a = ys[i - 1] - ys[i - 2], b = ys[i] - ys[i - 1];
+      // (both steps wholly inside the move: the frame that holds its start is only part of a step)
+      const grows = b > 1e-9 && b > a * 1.05 && ps[i - 2] >= start - 1e-9 && ps[i] < end;
+      if (grows && !was) {
+        leaps++; leapAt.push(Math.floor(ps[i]));
+        if (Math.floor(ps[i]) === Math.floor(ps[i - 1])) bad.push(tag + ': a leap at ' + ps[i].toFixed(3) + ', off the beat');
+      }
+      was = grows;
+    }
+    for (let k = Math.floor(start) + 1; k < end - 1e-9; k++) if (leapAt.indexOf(k) < 0) bad.push(tag + ': no leap on beat ' + k);
+    // a flare's peak: within a frame of a whole beat
+    for (let i = 1; i + 1 < zs.length; i++) {
+      if (zs[i] > 0.01 && zs[i] > zs[i - 1] && zs[i] >= zs[i + 1]) {
+        peaks++;
+        if (Math.abs(ps[i] - Math.round(ps[i])) > frame + 1e-9) bad.push(tag + ': a flare peaks at ' + ps[i].toFixed(3) + ', off the beat');
+      }
+    }
+  }
+  assert.ok(leaps > 20 && peaks > 10, leaps + ' leaps, ' + peaks + ' flare peaks seen');
+  assert.deepEqual(bad.slice(0, 8), []);
+});
+
+test('Flythrough: lights out is not beat-shaped: it draws the same whatever beat it starts on', function () {
+  const curves: number[][] = [];
+  for (const ph of PHASES) {
+    const s = fresh(1)[0];
+    const start = 16 + ph, c: number[] = [];
+    side([s], 12, start + 9, 126, function (p) {
+      const ex = Math.max(0, Math.min(1, (p - start) / 8));
+      return { own: true, moment: 'break', moveBeats: 8, exit: ex, arrive: 1 };
+    }, function () { return {}; }, function (p) {
+      const L = (s as unknown as Lv).u.uLights.value;
+      if (p >= start && p <= start + 8) c.push(L.x, L.w);
+    });
+    curves.push(c);
+  }
+  // the same samples of the move (each run's frames are the move's own beats, shifted by the phase)
+  const n = Math.min(curves[0].length, curves[1].length, curves[2].length);
+  let worst = 0;
+  for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(curves[0][i] - curves[1][i]), Math.abs(curves[0][i] - curves[2][i]));
+  assert.ok(n > 400 && worst < 0.02, n + ' samples, worst difference ' + worst);
+});
