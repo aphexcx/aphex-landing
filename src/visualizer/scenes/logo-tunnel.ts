@@ -13,11 +13,15 @@
 //   bands   bass pumps the light behind the logo, mids the emblems, highs the dust and the seams
 //   break   the travel slows (the director's), the light and its shafts open up, the rest calms
 //   drop    the shafts and beams burst behind the page's own flash
+// Its own exit and entrance (transitions-interface.md): the tunnel's POWER. Leaving at a breakdown, its lights
+// go out bank by bank from the camera down to the far end, until the logo hangs alone in its light; coming in,
+// they come back on from the far end toward the camera (on a drop in one beat, the camera hurled forward and the
+// logo flying in out of its light).
 // Original work (no Shadertoy source); look after the logo-in-the-middle tunnels of the
 // visuals Scott Pagano made for Gareth Emery, which Afik named as the reference.
 
 import * as THREE from 'three';
-import { Colors, Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
+import { Colors, Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 
 const SEG = 2.0;      // tunnel segment length (world units); the camera covers one per beat
 const GATE = 4;       // a logo gate every GATE segments (once per bar at full speed)
@@ -26,6 +30,13 @@ const WRAP = 4096;    // segment hash period (z is continuous for a whole visit,
 const LOGO_D = 4.4;   // how far ahead of the camera the logo hangs
 const LOGO_W = 2.05;  // logo half-width (world): fits inside every gate of every shaft
 const SIDES = [8, 8, 6, 10]; // the shaft's cross-section, picked on each visit
+// Its own move: the front of the dark runs out from FRONT_NEAR (the screen's corners) to FRONT_FAR ahead of the
+// camera (the haze), the logo comes in from FLY further on, a drop hurls the camera LUNGE.
+const EDGE = 4.4;          // the depth at which the shaft's walls meet the top and bottom of the frame
+const FRONT_NEAR = EDGE / 1.6;
+const FRONT_FAR = EDGE / 0.07;
+const FLY = 3.5;
+const LUNGE = 6;
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -39,6 +50,12 @@ uniform vec2 uLogoScr, uSunScr;
 uniform vec4 uLogoInv;
 uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze;
 uniform float uWave, uKickL, uSweep, uGlow, uRingRot, uTrail, uBeatPos;
+// Its own exit and entrance. uPow: how dark (x), the flare where the lights come on (y), how far the light behind
+// the logo opens (z), the power left beyond the front (w); (0, 0, 0, 1) while it simply plays. uPowFront: the depth
+// ahead of the camera where the dark ends, and how soft its edge is. uPowSun: the light's size (1 while it plays).
+uniform vec4 uPow;
+uniform vec2 uPowFront;
+uniform float uPowSun;
 varying vec2 vUv;
 
 #define R 3.0
@@ -163,6 +180,14 @@ void faceAt(vec2 xy, out vec2 n, out vec2 tg, out float u) {
 
 float segHash(float s, float salt) { return hash12(vec2(mod(s, WRAPN), salt)); }
 
+// Its own exit and entrance: how much of its power the tunnel's lights have at depth z (the dark runs from the
+// camera to uPowFront.x; the lights flare where they come on). Exactly 1 while the show simply plays.
+float powerAt(float z) {
+  float x = (z - uPowFront.x) / uPowFront.y;
+  float y = x - 0.6;
+  return 1.0 - uPow.x + uPow.x * ss(0.0, 1.0, x) * uPow.w + uPow.y * exp(-y * y * 4.0);
+}
+
 // A ring of light that runs from the camera down the tunnel on every beat.
 float waveAt(float z) {
   float front = 3.0 + uWave * 44.0;
@@ -277,7 +302,7 @@ vec3 emissive(Hit h, float zRel) {
       e += uCLogo * (fill * (0.04 + wv * 2.2 + kk * 0.6) + rim * (0.08 + wv * 0.8));
     }
   }
-  return e;
+  return e * powerAt(zRel);
 }
 
 // ---- logo -----------------------------------------------------------------
@@ -375,7 +400,7 @@ void main() {
     float pool = exp(-zz * 2.2) + exp(-(SEGL - zz) * 3.0);
     float ndl = 0.3 + 0.7 * clamp(dot(n, -rd), 0.0, 1.0);
     float grain = 0.75 + 0.25 * hash12(floor(vec2(u * 40.0, zA * 6.0)));  // brushed plates
-    vec3 base = (vec3(0.006, 0.0065, 0.008) * grain + uCRib * pool * 0.022 * (1.0 + wv * 1.5 + kk)) * ndl;
+    vec3 base = (vec3(0.006, 0.0065, 0.008) * grain + uCRib * pool * 0.022 * (1.0 + wv * 1.5 + kk) * powerAt(zRel)) * ndl;
     col = base + e;
     // glossy reflection of the tunnel's lights
     vec3 rr = reflect(rd, n);
@@ -419,9 +444,9 @@ void main() {
   }
 
   // --- the light the logo hangs in front of (drawn before the logo, so the letters cut it) ---
-  float rs = length(p - uSunScr);
+  float rs = length(p - uSunScr) / uPowSun;
   float pump = 1.0 + 0.2 * uBass + 0.3 * uGlow;
-  col += uCSun * (exp(-rs * 45.0) * 2.0 + exp(-rs * 11.0) * 0.16 + exp(-rs * 3.0) * 0.025) * pump;
+  col += uCSun * (exp(-rs * 45.0) * 2.0 + exp(-rs * 11.0) * 0.16 + exp(-rs * 3.0) * 0.025) * pump * uPowSun;
 
   // --- dust drifting in the light ---
   {
@@ -506,7 +531,7 @@ void main() {
     float beam = mix(n0, n1, fa * fa * (3.0 - 2.0 * fa));
     beam = beam * beam * beam * (0.6 + 0.4 * sin(uTime * 0.7 + i0));
     float rb = length(db);
-    col += uCSun * beam * vis * vis * exp(-rb * 2.6) * ss(0.02, 0.12, rb) * (0.1 + 0.16 * uKickL + 0.06 * calm + 0.35 * uDrop) * front;
+    col += uCSun * beam * vis * vis * exp(-rb * 2.6) * ss(0.02, 0.12, rb) * (0.1 + 0.16 * uKickL + 0.06 * calm + 0.35 * uDrop + 0.4 * uPow.z) * front;
     // an anamorphic streak through the light, leaking between the letters
     vec2 d = p - uSunScr;
     float streak = exp(-abs(d.y) * 140.0) * exp(-abs(d.x) * 1.8) * (1.0 - logoMaskScr(p));
@@ -547,6 +572,11 @@ function mixColor(out: THREE.Color, c: Colors, w: THREE.Vector3, maxLuma: number
   capLuma(out, maxLuma);
 }
 
+/** 0..1, and 0 for NaN. */
+function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
+/** Smoothstep of x over 0..1 (clamped). */
+function smooth01(x: number): number { const c = clamp01(x); return c * c * (3 - 2 * c); }
+
 function damp(cur: number, target: number, rate: number, dt: number): number {
   return cur + (target - cur) * (1 - Math.exp(-rate * dt));
 }
@@ -557,6 +587,16 @@ class LogoTunnel implements Scene {
   bloom = 0.85;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /**
+   * Its own exit and entrance (transitions-interface.md), the tunnel's power: at a breakdown (or a drop taken
+   * back) its lights go out from the camera down to the far end, the logo left hanging in its light; when the kick
+   * is back they come back on from the far end toward the camera, and on a drop they slam on in the beat, the
+   * camera hurled forward and the logo flying in out of its light. At a phrase it flies on through: the zoom.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+  };
   private mat: THREE.ShaderMaterial;
   private u = {
     uCamPos: { value: new THREE.Vector3() },
@@ -584,6 +624,9 @@ class LogoTunnel implements Scene {
     uRingRot: { value: 0 },
     uBeatPos: { value: 0 },
     uTrail: { value: 0 },
+    uPow: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uPowFront: { value: new THREE.Vector2(FRONT_NEAR, 0.5 + 0.25 * FRONT_NEAR) },
+    uPowSun: { value: 1 },
   };
   // smoothed state
   private roll = 0;
@@ -637,9 +680,32 @@ class LogoTunnel implements Scene {
     const fb = a.beatPhase || 0;
     const u = this.u;
 
+    // --- its own exit and entrance: the tunnel's power ---
+    // `down`: how far its power is gone (its exit, or its entrance played backwards). 0 while no own move plays,
+    // so every value below is its usual one at exit 0 and arrive 1; all are pure functions of it, so a change that
+    // runs back undoes them frame for frame. Eased gracefully; on a drop linear in its one beat (the front's
+    // rush and the lunge carry their own curves).
+    const coming = !(f.exit > 0);
+    const down = f.own ? clamp01(coming ? 1 - f.arrive : f.exit) : 0;
+    const drop = f.moment === 'drop';
+    const e = drop ? down : smooth01(down);
+    // the front: leaving (and coming back in at a return), its size on screen closes at an even pace toward the
+    // logo; on a drop it rushes down the tunnel at the camera (on screen faster and faster), landing at the end
+    const front = drop ? FRONT_NEAR + (FRONT_FAR - FRONT_NEAR) * e * e : EDGE / (1.6 + (0.07 - 1.6) * e);
+    u.uPowFront.value.set(front, 0.5 + 0.25 * front);
+    u.uPow.value.set(
+      Math.min(1, e * 12),                                  // the dark comes in from the camera's own depth
+      (coming ? 1.2 : 1.0) * 4 * e * (1 - e),              // the lights flare at the front (no flash: on a drop
+                                                            // the page's own flash is the bang)
+      coming ? 0 : e,                                       // leaving, the light's beams fan out through the haze
+      1 - smooth01((e - 0.8) / 0.2));                       // and at the end the far tunnel goes dark too
+    const fly = coming ? FLY * e : 0;               // coming in, the logo flies in out of its light
+    u.uPowSun.value = (LOGO_D + 2.5) / (LOGO_D + 2.5 + fly);  // and its light is as far
+    const lunge = drop ? LUNGE * e * e : 0;         // on a drop the camera is hurled forward (fast from the kick)
+
     // --- travel: one segment per beat, with a shove on each beat ---
     const journey = (f.travel || 0) + (1 - Math.pow(1 - fb, 3) - fb) * Math.min(1, int);
-    const camZ = journey * SEG;
+    const camZ = journey * SEG - lunge;
     const block = SEG * BLOCK;
     const bi = Math.floor(camZ / block);
     u.uZOff.value = camZ - bi * block;
@@ -693,7 +759,7 @@ class LogoTunnel implements Scene {
     const sp = this.spin360;
     const turn = sp * sp * (3 - 2 * sp) * Math.PI * 2 * this.rollDir;
     const beat = (a.beat || 0) * int;
-    u.uLogoPos.value.set(0, Math.sin(t * 0.5) * 0.08, LOGO_D - 0.35 * beat);
+    u.uLogoPos.value.set(0, Math.sin(t * 0.5) * 0.08, LOGO_D - 0.35 * beat + fly);
     this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2, roll + Math.sin(t * 0.25) * 0.04);
     this.m4b.makeRotationFromEuler(this.euler);
     // the turn is about the logo's own upright axis (after its roll), so it spins upright on screen
@@ -720,7 +786,7 @@ class LogoTunnel implements Scene {
     if (Math.abs(det) > 2e-3) u.uLogoInv.value.set(by / det, -bx / det, -ay / det, ax / det);
     else u.uLogoInv.value.set(1e4, 0, 0, 1e4);
     // the light hangs just behind the logo
-    this.w.set(0, 0, LOGO_D + 2.5);
+    this.w.set(0, 0, LOGO_D + 2.5 + fly);
     this.project(this.w, u.uSunScr.value);
 
     // --- beat lights ---
