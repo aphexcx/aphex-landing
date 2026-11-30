@@ -278,3 +278,12 @@ test('Lattice moves: the front, the camera and the bore move without a step anyw
     }
   }
 });
+
+test('Lattice moves: the front is behind us from the start, before any update() (no smoothstep with equal edges)', function () {
+  const s = lattice();
+  const before = gone(s).toArray();
+  s.enter();
+  s.update(tick(128, 0));
+  assert.ok(before[1] > 0, 'the band is not empty: ' + before);
+  assert.deepEqual(before, gone(s).toArray(), 'the same front as a show that simply plays');
+});
