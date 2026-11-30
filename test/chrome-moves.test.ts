@@ -263,6 +263,49 @@ test('a whole exit and a whole entrance are finite and bounded at 120, 128, 140 
   });
 });
 
+test('a drop entrance with the page\'s drop (onDrop, dropFlash 1): the sparks are thrown from where the logo is, from the surface while it is under', function () {
+  // as the page runs it: the kick fires onDrop on the change's first frame, the arriving show is seen and updated on
+  // that frame (the cut), and its own entrance runs over the beat while the drop's flash decays
+  [128, 174].forEach(function (bpm) {
+    const label = bpm + ' BPM';
+    const h = make(), ref = make();
+    const clk = new Clock(bpm), clkR = new Clock(bpm);
+    const lift = function (x: Hero): number { return (x as unknown as { S: { uSparkLift: { value: number } } }).S.uSparkLift.value; };
+    const age = function (x: Hero): number { return (x as unknown as { sparkAge: { value: number } }).sparkAge.value; };
+    let start = -1, t0 = -1, under = 0;
+    for (let k = 0; k < 300; k++) {
+      const a = clk.step(1 / 60, false), aR = clkR.step(1 / 60, false);
+      [a, aR].forEach(function (x) {
+        x.onDrop = k === 100;
+        x.dropFlash = k >= 100 ? Math.exp(-(k - 100) / 60 / 0.7) : 0;
+      });
+      if (k === 100) { start = a.beatPos; t0 = a.time; }
+      let mv: Move | null = null;
+      if (k >= 100) {
+        const x = Math.min(1, (a.beatPos - start) / 1);
+        mv = { moment: 'drop', exit: 0, arrive: x, moveBeats: 1 };
+      }
+      h.update(frame(a, k, mv));
+      ref.update(frame(aR, k, null));
+      if (k === 100) assert.equal(age(h), 0, label + ': the drop fires the sparks on the change\'s first frame');
+      // the sparks' origin is the logo's own height off its place (the move's share), never under the floor
+      const dy = move(h)[3] - move(ref)[3];
+      assert.ok(Math.abs(lift(h) - dy) < 1e-12, label + ': the sparks\' lift ' + lift(h) + ' against the logo\'s ' + dy + ' at frame ' + k);
+      const origin = Math.max(0.9 + lift(h), FLOOR_Y + 0.05);
+      if (k >= 100 && logoSpan(h)[1] < FLOOR_Y) {
+        under++;
+        assert.equal(origin, FLOOR_Y + 0.05, label + ': with the logo still under the mirror the sparks burst from its surface');
+      }
+      assert.ok(origin <= 0.9 + 4 * Math.pow(SINK.BACK, 3) / (27 * Math.pow(SINK.BACK + 1, 2)) * SINK.DEPTH + 1e-9 && origin >= FLOOR_Y + 0.05, label + ': the origin between the surface and the logo\'s overshoot: ' + origin);
+    }
+    assert.ok(under > 0, label + ': the entrance began with the logo under the mirror');
+    assert.ok(t0 >= 0);
+    // home: exactly the show that simply played the same drop, sparks included
+    assert.equal(lift(h), 0, label + ': no lift at rest');
+    assert.deepEqual(snap(h), snap(ref), label + ': exactly the usual show at the end, sparks and all');
+  });
+});
+
 test('no fragment shader takes exp() of a bare varying: MSAA extrapolates varyings past a triangle, and the exponent turns positive', function () {
   // (the light shafts' exp(-vAlong * 40) overflowed the half-float target in the drop entrance's camera: a NaN that
   // the bloom spread over the whole frame; a varying is clamped to its own range before an exponential reads it)
@@ -282,7 +325,9 @@ test('no fragment shader takes exp() of a bare varying: MSAA extrapolates varyin
       const arg = fs.slice(i + 4, j).replace(/\s+/g, '');
       exps++;
       varyings.forEach(function (v) {
-        const bare = new RegExp('^-?\\(?' + v + '\\)?\\*[\\d.]+$|^-?[\\d.]+\\*' + v + '$');
+        // the varying alone or one of its components, with or without a constant factor, either side
+        const one = '\\(?' + v + '(\\.[xyzw]+)?\\)?';
+        const bare = new RegExp('^-?' + one + '(\\*[\\d.]+)?$|^-?[\\d.]+\\*' + one + '$');
         assert.ok(!bare.test(arg), 'exp(' + arg + ') takes the varying ' + v + ' bare');
       });
       i = fs.indexOf('exp(', j);

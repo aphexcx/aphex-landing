@@ -12,7 +12,7 @@
 // read as a glitch, so it is not used.)
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 import { ease, journey, mod } from './kit';
 
 /** One full lap of the torus, in beats (a power of two, so the travel wrap is seamless). */
@@ -21,6 +21,24 @@ const LAP_BEATS = 32;
 const FLOW_PER_BEAT = 0.125;
 /** A camera move between looks lasts this many beats. */
 const MOVE_BEATS = 4;
+
+// ---- its own exit and entrance: the lamp goes out, the lamp strikes ----
+// The lamp's reach is measured in shares of the walls the camera sees, nearest the lamp first: their distances from
+// the logo's bar of light are spread about as a logistic in ln(distance), its median and spread per look (Look.mid,
+// Look.spread; measured by artifacts/aphex-landing/shows/shaderlamp/moves/tools/reach.ts), so the dark takes the
+// picture at an even pace. The reach's front runs from beyond every wall (share 1) to inside every wall (share 0),
+// its soft edge outside both.
+/** How long one wall takes to go dark or light, in beats (at the move's fastest): the soft edge is that share of
+ *  the move, at least a fifth, so a short move (a drop's one beat, a return squeezed into its 4) never pops. */
+const RAMP_BEATS = 0.3;
+/** The rim of light at the reach's edge (at its strongest, mid-move), its width a share of the soft edge's. */
+const RIM = 0.9, RIM_DROP = 1.0, RIM_W = 0.35;
+/** The lamp's own glow at the end of its exit: the logo is the last light, dimmed but readable. */
+const EMBER = 0.4;
+/** On a drop the camera is hurled forward round the torus: this many beats of travel, made up within the beat. */
+const LUNGE = 1.5;
+
+function clamp01(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x; }
 
 interface Look {
   rho: number;   // offset from the tube's core circle, outward (the original sits at +0.2)
@@ -33,30 +51,32 @@ interface Look {
   warp: number;  // the original's #define warp
   polar: number; // the original's #define polar
   route: number; // colour routing: 0 = hot B / cold C, 1 = swapped
+  mid: number;    // the walls it sees: the median of ln(their distance from the lamp), for its own exit and entrance
+  spread: number; // and their spread (a logistic's scale, in ln)
 }
 
 const LOOKS: Look[] = [
   // 0: the original framing, the hole's pillar behind the logo
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 0 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 0, mid: 0.27, spread: 0.25 },
   // 1: down the tube, the bend ahead
-  { rho: 0.0, h: 0.0, yaw: 1.2, pitch: 0.0, roll: 0.0, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 0 },
+  { rho: 0.0, h: 0.0, yaw: 1.2, pitch: 0.0, roll: 0.0, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 0, mid: -0.28, spread: 0.32 },
   // 2: the original framing from a little below, tilted, colours swapped
-  { rho: 0.2, h: -0.06, yaw: 0.0, pitch: 0.1, roll: 0.15, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 1 },
+  { rho: 0.2, h: -0.06, yaw: 0.0, pitch: 0.1, roll: 0.15, focal: 1.0, dist: 0.38, warp: 0, polar: 0, route: 1, mid: 0.27, spread: 0.25 },
   // 3: down the tube, rolled so the bend climbs
-  { rho: 0.05, h: 0.05, yaw: 1.25, pitch: 0.0, roll: 1.2, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 1 },
+  { rho: 0.05, h: 0.05, yaw: 1.25, pitch: 0.0, roll: 1.2, focal: 1.1, dist: 0.36, warp: 0, polar: 0, route: 1, mid: -0.30, spread: 0.35 },
   // 4: his warp: a kaleidoscope round the logo
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 1, polar: 0, route: 0 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 1, polar: 0, route: 0, mid: -0.15, spread: 0.25 },
   // 5: down the tube, low
-  { rho: 0.0, h: -0.15, yaw: 1.15, pitch: 0.12, roll: -0.25, focal: 1.0, dist: 0.34, warp: 0, polar: 0, route: 1 },
+  { rho: 0.0, h: -0.15, yaw: 1.15, pitch: 0.12, roll: -0.25, focal: 1.0, dist: 0.34, warp: 0, polar: 0, route: 1, mid: -0.35, spread: 0.31 },
   // 6: his polar twist
-  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 1, route: 1 },
+  { rho: 0.2, h: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, focal: 1.0, dist: 0.38, warp: 0, polar: 1, route: 1, mid: -0.10, spread: 0.26 },
   // 7: wide, from near the outer wall, looking across the hole. Its camera clears his walls by at
   // least 0.088 (17 x his eps) over the whole lap and flow at the strongest bass and kick, and so do
   // every other look and every move between them (checked by evaluating his map at the camera).
-  { rho: 0.26, h: 0.06, yaw: 0.25, pitch: -0.1, roll: 0.1, focal: 0.9, dist: 0.48, warp: 0, polar: 0, route: 0 },
+  { rho: 0.26, h: 0.06, yaw: 0.25, pitch: -0.1, roll: 0.1, focal: 0.9, dist: 0.48, warp: 0, polar: 0, route: 0, mid: -0.01, spread: 0.25 },
 ];
 
-const KEYS: Array<keyof Look> = ['rho', 'h', 'yaw', 'pitch', 'roll', 'focal', 'dist', 'warp', 'polar', 'route'];
+const KEYS: Array<keyof Look> = ['rho', 'h', 'yaw', 'pitch', 'roll', 'focal', 'dist', 'warp', 'polar', 'route', 'mid', 'spread'];
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -73,6 +93,12 @@ uniform float uWarp, uPolar, uRoute;
 uniform float uBP;        // live beat phase 0..1
 uniform float uKickE;     // kick, smoothed
 uniform float uSweep;     // a light that swings across the logo and back every two bars
+// Its own exit and entrance (the lamp goes out, the lamp strikes): uMove is 0 while it simply plays
+uniform float uMove;
+uniform float uReach;     // how far the lamp's light reaches, in shares of the walls seen (dark beyond)
+uniform vec3 uEdge;       // the reach's soft edge (half width), its rim's sharpness, the rim's strength
+uniform vec2 uShare;      // the walls seen: the median of ln(their distance from the lamp), and their spread
+uniform float uEmber;     // the lamp's own glow (1 while it simply plays)
 
 // ---------------- lherm's Shaderlamp (MdjyRm) ----------------
 #define eps 0.005
@@ -181,6 +207,15 @@ float lampAt(vec3 p, vec3 n) {
   float front = mix(0.12, 1.0, smoothstep(-0.1, 0.3, dot(p - uLogoPos, uLogoRot[2])));
   return max(dot(n, v * inversesqrt(max(dd, 1e-8))), 0.0) / (1.0 + dd * 18.0) * front;
 }
+// Its own exit and entrance: how far the lamp's light reaches. x: 1 inside the reach, 0 beyond it (the tunnel is
+// dark there); y: the rim of light at its edge. A point's place is its share of the walls the camera sees that are
+// nearer the lamp (distances from the logo's bar of light, as lampAt measures), so the dark goes at an even pace.
+vec2 reach(vec3 p) {
+  vec3 lr = uLogoRot[0];
+  vec3 v = p - uLogoPos - lr * clamp(dot(p - uLogoPos, lr), -uLogoScale, uLogoScale);
+  float x = 1.0 / (1.0 + exp((uShare.x - 0.5 * log(max(dot(v, v), 1e-8))) / uShare.y)) - uReach;
+  return vec2(1.0 - smoothstep(-uEdge.x, uEdge.x, x), exp(-x * x * uEdge.y));
+}
 
 // Dust in the lamp's light: one mote in some of the cells of a world grid, found by
 // walking the cells the ray crosses, so each mote stays put as the camera flies through.
@@ -212,6 +247,7 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
         float k = rad / s;
         float disc = (1.0 - smoothstep(s * 0.6, s, dd)) * k * k * mix(1.0, 0.45, 1.0 - smoothstep(0.05, 0.2, al));
         float lit = 0.25 + 1.6 / (1.0 + dot(m - uLogoPos, m - uLogoPos) * 10.0);
+        if (uMove > 0.0) lit *= reach(m).x;                 // beyond the lamp's reach the dust is dark too
         float tw = 0.55 + 0.45 * sin(h.z * 60.0 + uTime * (2.0 + 6.0 * h.y));
         acc += mix(lampC, vec3(1.0), 0.4 * h.z) * disc * lit * tw * lampPow * (0.5 + 0.8 * uHigh);
       }
@@ -239,7 +275,7 @@ void main() {
   // a pale palette (mono) gets a darker tunnel, so the white logo still stands out
   float sat = 1.0 - min(uColB.r, min(uColB.g, uColB.b)) / max(max(uColB.r, max(uColB.g, uColB.b)), 1e-3);
   float gain = mix(0.5, 1.0, smoothstep(0.45, 0.8, sat));
-  float lampPow = 0.55 + 0.35 * inten + 0.9 * kick + 0.5 * uDrop;
+  float lampPow = (0.55 + 0.35 * inten + 0.9 * kick + 0.5 * uDrop) * uEmber;
   float downbeat = 1.0 - step(0.25, uBar);           // the first beat of the bar
 
   vec3 r = uCamPos;
@@ -283,6 +319,11 @@ void main() {
     // the facets' creases catch the light
     col += lift(mix(uColA, uColB, 0.5), 0.5) * crease * (0.05 + 0.9 * band + 0.25 * uHigh * inten + 0.3 * lw * lampPow);
 
+    // its own exit and entrance: beyond the lamp's reach the tunnel is dark, a rim of its light at the edge
+    if (uMove > 0.0) {
+      vec2 rc = reach(p);
+      col = col * rc.x + lift(mix(uColB, uColA, 0.25), 0.5) * rc.y * uEdge.z * (0.35 + 0.65 * diff) * gain;
+    }
   }
   col = max(col, 0.0);
 
@@ -308,7 +349,7 @@ void main() {
     float a = atan(xy.y * 2.0, abs(xy.x) < 1e-6 ? 1e-6 : xy.x);
     float streak = (0.35 + 0.65 * pow(abs(sin(a * 17.0 + uCamAng * 2.0) * sin(a * 7.0 - uCamAng)), 3.0)) * mix(1.0, 0.5, dot(lampC, vec3(0.2126, 0.7152, 0.0722)));
     col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x) * gain;
-    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x) * gain;   // the shafts flare on the kick
+    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x) * gain * uEmber;   // the shafts flare on the kick (dim with the lamp)
   }
   vec2 lh = traceLogo(lo, ldl);
   if (lh.x >= 0.0) {
@@ -328,6 +369,7 @@ void main() {
       float trf = trace(pw, rr, 0.01);
       map(pw + rr * trf);
       vec3 refl = PM * clamp(objColor(trap) * 0.9, 0.0, 1.0) * 0.6;
+      if (uMove > 0.0) refl *= reach(pw + rr * trf).x;     // the chrome reflects the tunnel as lit
       // a key light that swings across with the bar: speculars sweep the bevels
       vec3 kd = normalize(uCamRot * vec3(uSweep * 2.0, 1.2, 1.5));
       float sp = pow(max(dot(reflect(-kd, nw), -dl), 0.0), 36.0);
@@ -335,7 +377,7 @@ void main() {
       float sw = (q.x - uSweep * 1.4) * 2.4;
       float sweep = exp(-sw * sw);
       // the face is the lamp: lit glass, brighter at the top
-      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.58 + 0.2 * inten + 0.45 * kick);
+      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.58 + 0.2 * inten + 0.45 * kick) * uEmber;
       em *= 0.75 + 0.55 * (1.0 - smoothstep(-0.04, -0.02, d2));    // light gathers in the core of each stroke
       vec3 glass = em + refl * (0.2 + 0.6 * fres) + vec3(1.0) * sweep * 0.25;
       // the bevels and sides are chrome
@@ -360,6 +402,19 @@ function fin(x: number, d: number): number { return Number.isFinite(x) ? x : d; 
 
 /** lherm's torus tunnel, travelled, with the Aphex logo riding in it. */
 export class Shaderlamp extends ShaderScene {
+  /**
+   * Its own exit and entrance (transitions-interface.md): the logo is the lamp that lights the tunnel. At a
+   * breakdown (or a drop taken back) the lamp goes out: its light draws back into it, the dark closing in from the
+   * far end along the tube, a rim of light at the edge, until the logo hangs alone as the last light. It strikes
+   * up again on the way in: when the kick is back and at a phrase the light spreads out of it along the tube; on a
+   * drop it bursts out within the beat and the camera is hurled forward with it. At a phrase it leaves through
+   * the logo's iris: the next show seen through the lamp.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'logo-iris' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+  };
+
   private uCamPos = { value: new THREE.Vector3(0, 0, 1) };
   private uCamRot = { value: new THREE.Matrix3() };
   private uFocal = { value: 1 };
@@ -375,6 +430,11 @@ export class Shaderlamp extends ShaderScene {
   private uBP = { value: 0 };
   private uKickE = { value: 0 };
   private uSweep = { value: 0 };
+  private uMove = { value: 0 };
+  private uReach = { value: 1 };
+  private uEdge = { value: new THREE.Vector3(0, 0, 0) };
+  private uShare = { value: new THREE.Vector2(0, 1) };
+  private uEmber = { value: 1 };
 
   private lookIdx = -1;
   private from: Look = Object.assign({}, LOOKS[0]);
@@ -412,6 +472,7 @@ export class Shaderlamp extends ShaderScene {
       uCamAng: this.uCamAng, uLogoAng: this.uLogoAng, uLogoPos: this.uLogoPos, uLogoRot: this.uLogoRot,
       uLogoScale: this.uLogoScale, uWarp: this.uWarp, uPolar: this.uPolar,
       uRoute: this.uRoute, uBP: this.uBP, uKickE: this.uKickE, uSweep: this.uSweep,
+      uMove: this.uMove, uReach: this.uReach, uEdge: this.uEdge, uShare: this.uShare, uEmber: this.uEmber,
     });
   }
 
@@ -460,6 +521,28 @@ export class Shaderlamp extends ShaderScene {
     }
     const L = this.cur;
 
+    // ---- its own exit and entrance: the lamp goes out, the lamp strikes ----
+    // `out`: how far the lamp is out (its exit, or its entrance played backwards). 0 while no own move plays, and
+    // then every value below is exactly its usual one; all are pure functions of it, so a change that runs back
+    // undoes them frame for frame. Eased gracefully; on a drop linear in its one beat (the burst at a steady pace).
+    const coming = !(f.exit > 0);
+    const out = f.own ? clamp01(fin(coming ? 1 - f.arrive : f.exit, 0)) : 0;
+    const drop = out > 0 && f.moment === 'drop';
+    const e = drop ? out : out * out * (3 - 2 * out);
+    // the soft edge: each wall goes dark (or light) over RAMP_BEATS at the move's fastest (an eased move's is 1.5
+    // times its mean), a share of the move; at rest it is 0 and the reach is past every wall (share 1)
+    const q = out > 0 ? Math.min(0.6, Math.max(0.2, RAMP_BEATS * (drop ? 1 : 1.5) / Math.max(fin(f.moveBeats, 1), 0.25))) : 0;
+    const edge = q / (2 * (1 - q));
+    this.uMove.value = out > 0 ? 1 : 0;
+    this.uReach.value = 1 + edge - (1 + 2 * edge) * e;
+    this.uEdge.value.set(edge, out > 0 ? 1 / ((RIM_W * edge) * (RIM_W * edge)) : 0, (drop ? RIM_DROP : RIM) * 4 * e * (1 - e));
+    this.uShare.value.set(L.mid, L.spread);
+    // the lamp dims at the end of its exit (on a drop it blazes from the kick)
+    const dim = drop ? 0 : clamp01((e - 0.7) / 0.3);
+    this.uEmber.value = 1 - EMBER * dim * dim * (3 - 2 * dim);
+    // on a drop the camera is hurled forward with the burst: fastest at the kick, at its usual place by the beat's end
+    const lunge = drop ? LUNGE * out * out : 0;
+
     // ---- travel round the torus: the DRAWN journey only ever moves forward ----
     // journey() is the travel plus the beat's shove; when a drop re-sets the music's beat clock mid-beat
     // the shove falls back to nothing and journey() steps back: the drawn journey waits for it instead.
@@ -469,7 +552,7 @@ export class Shaderlamp extends ShaderScene {
       else if (jr > this.lastJ) this.drawn += jr - this.lastJ;
       this.lastJ = jr;
     }
-    const j = this.drawn;
+    const j = this.drawn - lunge;
     const ang = (mod(j, LAP_BEATS) / LAP_BEATS) * Math.PI * 2;
     this.uCamAng.value = ang;
     this.uFlow.value = mod(j * FLOW_PER_BEAT, 1);

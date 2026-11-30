@@ -183,7 +183,8 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out fl
   // (at most 0.12 * 1.5 / uGone.y = 0.015 over its band of 12): under 0.142 in all, hence / 1.01.
   // Where it is absent: no nearer than its axis, and no nearer along z than where it starts
   // (sdBore moves <= 0.64 per unit z). The hit test uses the same surface, so nothing stalls.
-  float dz = max(0.0, (0.5 - vb) / 0.64);
+  // (nor nearer than the crystal's front: a rail starts there; while the show simply plays this is below 0)
+  float dz = max(max(0.0, (0.5 - vb) / 0.64), uGone.x - (uCamPos.z - pw.z));
   float dThis = rk > 0.0 ? (lr - rr * rk) / 1.01 : max(lr / 1.01, sqrt(lr * lr + dz * dz) - rr);
   float railSurf = rk > 0.0 ? lr - rr * rk : 1e3;
   ds = min(dOwn, railSurf);
@@ -542,7 +543,7 @@ class LatticeScene extends ShaderScene {
   private uYaw = { value: 0 };
   private uEnvRot = { value: 0 };
   private uB64 = { value: 0 };
-  private uGone = { value: new THREE.Vector3() };
+  private uGone = { value: new THREE.Vector3(FRONT_REST, FRONT_BAND, FRONT_JIT) }; // sound before the first update()
   private fw = new THREE.Vector3();
   private rt = new THREE.Vector3();
   private up = new THREE.Vector3();

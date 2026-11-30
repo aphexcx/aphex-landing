@@ -10,7 +10,7 @@
 // the camera; glowing edges, a halo, a light behind the logo, coloured haze and drifting sparks.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -19,10 +19,30 @@ uniform float uFocal;
 uniform vec3 uLogoPos, uLogoX, uLogoY, uLogoZ;
 uniform vec3 uLightPos, uBackPos;
 uniform float uRound, uPhrase, uRoute, uClear, uWave, uGain;
+uniform vec4 uMove;   // its own exit and entrance: the front's progress, its soft width, the mode, a safe radius
 
 #define FAR 30.
 #define VOX 15.0
 #define WRAP 960.0   // the lattice repeats every 960 cells: a multiple of 3 (the families) and of the sparks' cell
+
+// ---- its own exit and entrance: a front out of the logo through the lattice -----------------------
+// A cell's turn comes at its share of the move: a cell MOVE_R0 from the logo (where the clearing's walls show)
+// at 0, one e^MOVE_LN times further (24, deep in the haze) at 1 - the width, spaced as the perspective shows them;
+// each cell takes the width (uMove.y, a share of the move) to go or to come, so none does in one frame.
+#define MOVE_R0 3.0
+#define MOVE_LN 2.0794415
+// How far the cell whose centre is dl from the logo is gone: 0 as usual, 1 gone. Mode 1 (uMove.z): the front
+// takes the cubes away as it passes (its exit; its gathering is that exit run back). Mode 2: the front brings
+// them out of the logo (its burst on a drop). Mode 0 while it simply plays: nothing of this runs.
+float moveGone(float dl) {
+  float ec = (1.0 - uMove.y) * clamp(log(max(dl, MOVE_R0) / MOVE_R0) / MOVE_LN, 0.0, 1.0);
+  float s = smoothstep(ec, ec + uMove.y, uMove.x);
+  return uMove.z < 1.5 ? s : 1.0 - s;
+}
+// No cube is nearer than this to a point r from the logo, for the march's step: every cube lies in its own cell
+// (within 0.87 of its centre), and no cell is left inside the sphere the exit has emptied (uMove.w), nor outside
+// the one the burst has filled.
+float moveSafe(float r) { return uMove.z < 1.5 ? uMove.w - 1.0 - r : r - uMove.w - 1.0; }
 
 
 // ---- the beat in place of the spectrum ----------------------------------------------------------
@@ -57,6 +77,13 @@ float beatEq(vec3 fp, float n) {
   vec2 hw = mix(vec2(3.7, 1.9), vec2(2.6, 2.1), behind);
   vec3 cq = max(vec3(abs(q.x) - hw.x, abs(q.y) - hw.y, max(-18.0 - q.z, q.z - uClear)), 0.0);
   float clear = smoothstep(0.0, 2.4, length(cq));
+  // its own exit and entrance: as the front reaches it a cube swells (its edges flare, in emission()), then it
+  // is gone; coming, it swells out of nothing and settles
+  if (uMove.z > 0.5) {
+    float g = moveGone(dl);
+    e += 1.4 * g * (1.0 - g);
+    clear *= 1.0 - g * g;
+  }
   return mix(-0.35, e, clear);
 }
 
@@ -124,6 +151,7 @@ float mapLogo(vec3 p) { return mapLogoQ(logoLocal(p)); }
 float map(vec3 p) {
   vec3 q = logoLocal(p);
   float dl = mapLogoQ(q), dc = clearSafe(q);
+  if (uMove.z > 0.5) dc = max(dc, moveSafe(length(q)));   // its own move empties more of the lattice
   if (dl <= dc) return dl;   // no cube can be nearer than the clearing's wall: the lattice need not be asked
   return min(max(mapLattice(p), dc), dl);
 }
@@ -226,7 +254,9 @@ vec3 emission(vec3 p, vec3 rd, float t, bool onLogo) {
   float lvl = fam < 0.5 ? uBass + uKick : (fam < 1.5 ? uMid : uHigh);
   float dl = length(fp + 0.5 - uLogoPos);
   float shell = exp(-sq((dl - uBar * 26.0) / 1.6)) * (1.0 - uBar) * smoothstep(0.0, 0.06, uBar);
-  return pal((fam + uRoute) / 3.0) * edge * (0.08 + 0.5 * lvl * uInt + 1.2 * shell);
+  float flare = 0.0;   // its own move's front: the edges of the cubes it passes flare
+  if (uMove.z > 0.5) { float g = moveGone(dl); flare = 4.0 * g * (1.0 - g); }
+  return pal((fam + uRoute) / 3.0) * edge * (0.08 + 0.5 * lvl * uInt + 1.2 * shell + 1.2 * flare);
 }
 
 // Sparks drifting through the lattice: walk the first cells along the ray, at most one spark in each.
@@ -306,6 +336,10 @@ void main() {
   vec3 toBack = normalize(uBackPos - ro);
   float aura = max(dot(rd, toBack), 0.0);
   vec3 haze = uColC * 0.03 + uColB * (0.01 + 0.065 * pow(aura, 12.0) + 0.22 * pow(aura, 120.0)) * (0.8 + 0.4 * uBass);
+  // its burst on a drop is its own bang: the cut lands in the light from down the tunnel (its colour, not the
+  // logo's, so the letters read against it), which floods the haze and thins within the beat as the lattice
+  // comes out of it (the page's flash keeps only a share on an own entrance)
+  if (uMove.z > 1.5) haze = mix(haze, uColB * 0.6, sq(1.0 - uMove.x));
   sceneColor = mix(sceneColor, haze, fog);
   // the logo's halo, shaped like its letters: where the ray crosses the logo's plane
   float den = dot(rd, uLogoZ);
@@ -340,6 +374,9 @@ void main() {
 `;
 
 const TAU = Math.PI * 2;
+/** Its own move's front (MOVE_R0 and MOVE_LN in the shader): from the clearing's edge (3) deep into the haze (24). */
+export const MOVE_R0 = 3.0;
+export const MOVE_LN = Math.log(8);
 /** The original moves 1.5 units a second and turns 0.25 rad a second: at 126 BPM, per beat. */
 const SPEED = 1.5 * 60 / 126;
 const TURN = 0.25 * 60 / 126;
@@ -355,6 +392,19 @@ const LOOKS: Look[] = [
 ];
 
 export class DancingCubes extends ShaderScene {
+  /**
+   * Its own exit and entrance (transitions-interface.md): the lattice parts and gathers around the logo.
+   * Leaving at a breakdown, one last shell goes out of the logo through the lattice: each cube swells as it
+   * comes, its edges flare, and it is gone, out to the haze, until the logo of cubes hangs alone in its light
+   * (calm, for the fade). On a drop the lattice bursts back out of the logo inside the beat, every cube swelling
+   * out of nothing as the front passes. At a return or a phrase it gathers in again out of the haze, the far
+   * cubes first, around the logo (the exit run back). At a phrase it leaves through the shared zoom-through:
+   * the flight goes on through the logo.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  };
   private F = new THREE.Vector3(0, 0, 1);
   private U = new THREE.Vector3(0, 1, 0);
   private R = new THREE.Vector3(1, 0, 0);
@@ -397,6 +447,7 @@ export class DancingCubes extends ShaderScene {
     u.uClear = { value: 7 };
     u.uWave = { value: 0 };
     u.uGain = { value: 1 };
+    u.uMove = { value: new THREE.Vector4(0, 0.5, 0, 0) };
     this.place(0, 0, 0, 0, 1);
   }
 
@@ -449,6 +500,13 @@ export class DancingCubes extends ShaderScene {
     this.bar = a ? a.barPhase : 0;
     this.place(s, f.t || 0, a ? a.kick * inten : 0, a ? a.dropFlash : 0, k);
     this.fresh = false;
+
+    // Its own move: how far from its usual picture (its exit, or its entrance played backwards). 0 while no own
+    // move plays, and then the shader's move does not run at all: exactly the usual picture at exit 0 and
+    // arrive 1. Set from the frame alone, so a change that runs back undoes it frame for frame; the camera, the
+    // travel and every clock are the move's no business.
+    const fall = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    setMove(u.uMove.value as THREE.Vector4, fall, f.exit > 0 ? false : f.moment === 'drop', f.moveBeats);
   }
 
   /** The original's camera: forward along z, the view turning; then the logo ahead in the clearing. */
@@ -495,6 +553,26 @@ export class DancingCubes extends ShaderScene {
     u.uGain.value = 1 + 0.35 * kick;
     this.backPos.copy(this.logoPos).addScaledVector(this.lZ, -1.2);
   }
+}
+
+/**
+ * Its own move's front, as the shader's moveGone() reads it: m = (progress p, soft width w, mode, safe radius).
+ * `fall` is how far the picture is from the usual one (0..1); `burst` the drop's entrance (the front brings the
+ * cubes); else the front takes them (the exit, and the gathering run back). The width is a share of the move,
+ * wider for a shorter one. The safe radius: no cell is left inside it (the exit) or outside it (the burst).
+ */
+export function setMove(m: THREE.Vector4, fall: number, burst: boolean, beats: number): void {
+  const x = fall >= 1 ? 1 : fall > 0 ? fall : 0;   // (a NaN is no move)
+  if (x === 0) { m.set(0, 0.5, 0, 0); return; }
+  const w = Math.min(0.45, Math.max(0.12, 0.4 / Math.sqrt(beats >= 1 ? beats : 1)));
+  // the burst comes out of the logo fast from the kick and slows; the exit and the gathering glide
+  const p = burst ? 1 - Math.pow(x, 1.5) : x * x * (3 - 2 * x);
+  const far = 1e4;
+  // the exit: cells whose turn ended by p (ec + w <= p) are gone; the burst: cells whose turn has not come (ec >= p)
+  const r = burst
+    ? (p >= 1 - w ? far : MOVE_R0 * Math.exp(MOVE_LN * p / (1 - w)))
+    : (p >= 1 ? far : p > w ? MOVE_R0 * Math.exp(MOVE_LN * (p - w) / (1 - w)) : 0);
+  m.set(p, w, burst ? 2 : 1, r);
 }
 
 const AX_Y = new THREE.Vector3(0, 1, 0);

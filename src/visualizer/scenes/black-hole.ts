@@ -12,9 +12,10 @@
 // Added for the show: the camera's slow orbit and its looks, the beat (the disk's heat, brightness,
 // thickness and spin, the photon ring, a wave each bar), the live palette, and the Aphex logo: an
 // inscription round a vast sign hanging far behind the hole, which the hole's lens wraps round itself.
+// Its own exit and entrance (a change of show): the camera falls into the hole, or comes back out of it.
 
 import * as THREE from 'three';
-import { Frame } from '../scene';
+import { Frame, Moves, Scene } from '../scene';
 import { ShadertoyScene } from './shadertoy-kit';
 
 const COMMON = String.raw`
@@ -34,6 +35,7 @@ uniform float uSignDs;     // camera to sign distance
 uniform float uSweep;
 uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop)
 uniform float uJetLen;     // how far up the axis they reach (horizon radii)
+uniform float uLit;        // its own move: 1 while it plays, 0 fallen into the hole (all it draws and Buffer A's history gone)
 
 #define kPi 3.1415926535897932
 const float iInterRadiusRs = 2.0;
@@ -500,7 +502,8 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     float invA = max(0.0, 1.0 - FinalColor.a);
     FinalColor += 0.9999 * Bg * vec4(invA, pow(invA, 1.6), pow(invA, 2.5), 1.0);
   }
-  return ApplyToneMapping(FinalColor, 1.0);
+  // its own move: everything traced (the disk, the jets, APHEX, the stars) goes out as it falls in
+  return ApplyToneMapping(FinalColor * uLit, 1.0);
 }
 `;
 
@@ -514,7 +517,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   if (iFrame == 0) prev = c;
   // The blend keeps half of every value for ever after, so what goes in is bounded. (NaN is kept out at its
   // sources in traceHole, not by an isnan test: on Metal those fire on values the maths has already clamped.)
-  fragColor = clamp(mix(prev, c, 0.5), 0.0, 64.0);
+  // Its own move takes the history with the light: none is kept once it has fallen in, so a picture from before it
+  // went unseen (the same instance brought back with no enter()) never shows through its black.
+  fragColor = clamp(mix(prev, c, 1.0 - 0.5 * uLit), 0.0, 64.0);
 }`;
 
 // Image, as the reference's: its tone curve (its warm/cool channel split is left to the live palette)
@@ -562,6 +567,32 @@ const SIGN_DEPTH = 18;  // how far behind the hole the sign hangs
 const DISK_ARG = 1.0361e20;
 const PEAK_T = 49222;
 
+/**
+ * Its own exit and entrance (transitions-interface.md): it swallows the picture. Leaving at a breakdown, the camera
+ * falls into the hole: it rises over the disk, spirals in and dives down the axis; the shadow swells over the frame,
+ * the disk's fire and the ring of APHEX sweep out past its edges, and the frame ends black (calm, for the fade).
+ * Coming in, it comes back out of the dark (the fall played backwards): slow and vast at a breakdown, in three beats
+ * at a return, and on a drop it bursts open on the kick (the cut lands on black, the hole throws the picture open
+ * and settles over the beat, its jets coming out with it). At a phrase the set's zoom-through: into the hole's
+ * middle and out of it (a fall to black in steady music would be a lull).
+ */
+export const MOVES: Moves = {
+  exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+  arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+};
+/** The fall: where it ends (horizon radii from the hole: its shadow covers the frame from about 4), how high over
+ *  the disk the camera dives from (radians), and how far round the hole it spirals on the way (radians). */
+export const FALL = { END: 3.5, ELEV: 1.15, SPIRAL: 1.4 };
+
+/**
+ * How far into the hole its own move is, 0 (the usual picture) to 1 (fallen in: black): its exit, or its entrance
+ * played backwards. 0 whenever no own move plays. A pure function of the frame's change fields, so a change that
+ * runs backwards undoes it exactly.
+ */
+export function fallOf(f: Frame): number {
+  return !f.own ? 0 : Math.min(1, Math.max(0, f.exit > 0 ? f.exit : 1 - f.arrive));
+}
+
 /** The scene's own state: the camera, the beat-driven disk, the inscription. Drives the kit's uniforms. */
 export class Hole {
   u = {
@@ -571,7 +602,7 @@ export class Hole {
     uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.75 },
     uSignC: { value: new THREE.Vector3() }, uSignR: { value: new THREE.Vector3() }, uSignU: { value: new THREE.Vector3() },
     uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
-    uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 },
+    uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
   };
   private look: Look = { ...LOOKS[0] };
   private calm = 1;
@@ -583,7 +614,7 @@ export class Hole {
   private worldUp = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
 
-  constructor() { this.place(this.look, this.orbit0, 0, 0); }
+  constructor() { this.place(this.look, this.orbit0, 0, 0, 0); }
 
   update(f: Frame): void {
     const a = f.audio;
@@ -606,6 +637,18 @@ export class Hole {
     this.calm = smooth(this.calm, a.breakdown ? 1 : 1 - int, dt, 1.5);
     this.heat = smooth(this.heat, Math.min(1.5, a.bass * 0.6 + a.kick * 0.8 * int), dt, 0.1);
     const u = this.u;
+    // Its own move: how deep it has fallen into the hole. Everything it changes below is a function of this
+    // frame's value laid over the usual values, kept nowhere: exactly the usual picture at 0, and a change that
+    // runs backwards leaves the show exactly where it would have been.
+    const fall = fallOf(f);
+    // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
+    // kick) and settles over the beat
+    const fk = f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
+    // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
+    // frame (and comes back on over the first 30 % of the way out: on a drop over about six frames, even at 174 BPM).
+    // From this frame's fields alone, so a show brought back unseen with no enter() starts black, as its move says.
+    const lx = Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
+    u.uLit.value = 1 - lx * lx * (3 - 2 * lx);
     // The reference's clock runs at 2 horizon radii a second; the room sets the pace
     u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
     // Frame.t restarts with every visit, so this stays small; only a scene locked for hours wraps (one cut)
@@ -623,23 +666,33 @@ export class Hole {
     // The jets: a blast on the drop (when this scene comes in as a peak scene), gone in about 6 s
     if (a.onDrop) this.blast = 1;
     this.blast = this.blast < 0.005 ? 0 : this.blast * Math.exp(-dt / 2.2);
-    u.uJet.value = 2.2 * this.blast;
+    // (deep in the hole the camera is on the axis, inside the jets: they come out with it as it pulls out)
+    u.uJet.value = 2.2 * this.blast * (1 - fk);
     u.uJetLen.value = 4 + 36 * Math.sqrt(this.blast);
     const fb = a.beatPhase;
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * int;
-    this.place(L, f.travel * ORBIT_PER_BEAT + this.orbit0, f.t, shove + 0.5 * a.dropFlash);
+    this.place(L, f.travel * ORBIT_PER_BEAT + this.orbit0, f.t, shove + 0.5 * a.dropFlash, fk);
     u.uTanH.value = Math.tan(THREE.MathUtils.degToRad(L.fov + 4 * this.calm + 0.8 * a.beat * int + 2 * a.dropFlash) / 2);
   }
 
-  private place(L: Look, az: number, t: number, shove: number): void {
+  /** fk: how deep its own move has fallen into the hole (0: exactly the usual camera). */
+  private place(L: Look, az0: number, t: number, shove: number, fk: number): void {
     const u = this.u;
-    const elev = L.elev + 0.03 * Math.sin(t * 0.13);
-    const dist = L.dist * (1 + 0.15 * this.calm) - shove * 0.6;
+    // The fall: the camera rises over the disk early (so it never flies through it), spirals round the hole and
+    // closes in on it evenly to the eye (the distance geometric in the fall). Each term is exact at fk = 0.
+    const rise = 1 - Math.pow(1 - fk, 4);
+    const elev0 = L.elev + 0.03 * Math.sin(t * 0.13);
+    const elev = elev0 + (FALL.ELEV - elev0) * rise;
+    const az = az0 + FALL.SPIRAL * fk;
+    const dist0 = L.dist * (1 + 0.15 * this.calm) - shove * 0.6;
+    const dist = dist0 * Math.exp(fk * Math.log(FALL.END / dist0));
     const cp = u.uCamPos.value;
     cp.set(Math.cos(elev) * Math.cos(az), Math.sin(elev), Math.cos(elev) * Math.sin(az)).multiplyScalar(dist);
-    // Aim: a little off the hole (side offset taken across the line of sight)
+    // Aim: a little off the hole (side offset taken across the line of sight); the same angle as the camera
+    // closes in, and on to the hole itself as it falls
+    const ak = (dist / dist0) * (1 - fk);
     this.tmp.set(-Math.sin(az), 0, Math.cos(az));
-    this.target.set(0, L.aim, 0).addScaledVector(this.tmp, -L.aimX);
+    this.target.set(0, L.aim * ak, 0).addScaledVector(this.tmp, -L.aimX * ak);
     const F = u.uCamF.value.copy(this.target).sub(cp).normalize();
     const R = u.uCamR.value.crossVectors(F, this.worldUp).normalize();
     const U = u.uCamU.value.crossVectors(R, F).normalize();
@@ -663,9 +716,9 @@ export class Hole {
   }
 }
 
-export function blackHole(): ShadertoyScene {
+export function blackHole(): Scene {
   const hole = new Hole();
-  return new ShadertoyScene({
+  const s: Scene = new ShadertoyScene({
     name: 'Black Hole',
     kind: 'both',
     bloom: 0.28,
@@ -678,4 +731,6 @@ export function blackHole(): ShadertoyScene {
       { id: 'image', glsl: IMAGE, channels: { 0: { source: 'A' } } },
     ],
   });
+  s.moves = MOVES;
+  return s;
 }

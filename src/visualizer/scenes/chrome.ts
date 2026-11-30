@@ -818,11 +818,15 @@ void main() {
 const SPARK_VS = /* glsl */ `
 attribute vec4 aRand;
 uniform float uSparkAge;
+uniform float uSparkLift;   // its own move: how far the logo is from its place (0 while it simply plays)
 varying vec3 vC;
 varying float vA;
 void main() {
   float age = uSparkAge - aRand.w * 0.12;
-  vec3 p0 = vec3((aRand.x - 0.5) * 9.6, 0.9, (aRand.y - 0.5) * 0.9);
+  // thrown off the logo where it is: in its own drop entrance the logo is still coming up out of the mirror, so
+  // they burst from the surface while it is under and follow it up (never from under the floor: the bounce below
+  // needs a start above it); at rest the lift is 0 and this is the logo's own place
+  vec3 p0 = vec3((aRand.x - 0.5) * 9.6, max(0.9 + uSparkLift, FLOOR_Y + 0.05), (aRand.y - 0.5) * 0.9);
   vec3 v = vec3((aRand.x - 0.5) * 6.0 + (aRand.z - 0.5) * 3.0, 1.5 + aRand.y * 5.0, (aRand.z - 0.5) * 5.0 + 1.8);
   float g = -9.8;
   float tt = max(age, 0.0);
@@ -927,6 +931,7 @@ export class Hero extends Base {
     uKickRing: { value: new THREE.Vector4() },
     uLogoInv: { value: new THREE.Matrix4() },
     uSink: { value: new THREE.Vector4() },
+    uSparkLift: { value: 0 },
     uBeatIdx: { value: 0 },
     uRim: { value: 0 },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
@@ -1223,6 +1228,9 @@ export class Hero extends Base {
     const run = !fr.own ? 1 : fr.exit > 0 ? fr.exit : fr.arrive;
     const rip = ease((under - 0.2) / 0.2) * (1 - ease((under - 0.75) / 0.25));
     S.uSink.value.set(seam, SINK.RING_R0 + SINK.RING_R1 * run, rip, 0);
+    // the drop's sparks are thrown from where the logo is (exactly 0 at rest: written 0 - x, one zero whatever sign
+    // of zero the moment's ease gives)
+    S.uSparkLift.value = 0 - SINK.DEPTH * sk;
 
     // ---- camera: glides to the phrase's shot, drifts, opens up in a breakdown ----
     const sh = SHOTS[((v % 4) + 4) % 4];

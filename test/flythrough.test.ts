@@ -5,11 +5,14 @@
 //   kick at any intensity in a groove, each gate is passed once on its downbeat, and a visit that
 //   began 0.4 beat later shows the same picture at the same live beat.
 // - update() never throws and keeps every uniform finite, whatever the frame holds.
+// - Its own exit and entrance (the corridor's lights) are drawn from exit and arrive alone: exactly the usual picture
+//   at rest, the same state after a change that runs out and back, bounded at every tempo, nothing popping on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DUST_VS, FLOOR_FS, Flythrough, SPARK_VS, STREAK_VS, TOWER_VS, warp } from '../src/visualizer/scenes/flythrough';
-import { Frame } from '../src/visualizer/scene';
+import { DUST_VS, FLOOR_FS, Flythrough, SPARK_VS, STREAK_VS, TOWER_VS, lightsOn, litBase, warp } from '../src/visualizer/scenes/flythrough';
+import { AT_REST, Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
+import { plan } from '../src/visualizer/transitions';
 
 const BPM = 126;
 const DT = 1 / 60;
@@ -479,6 +482,13 @@ const ROWS: Array<[string, Partial<Frame>]> = [
   ['a breakdown', { audio: audio(20.3, 0.18, { breakdown: true }) }],
   ['a drop', { audio: audio(0, 1, { onDrop: true, dropFlash: 1, beatIndex: 0, beatPhase: 0 }) }],
   ['hours into a set', { t: 4e4, beats: 9e4, travel: 9e4, audio: audio(1e6 + 0.3, 0.9) }],
+  // its own exit and entrance, whatever their fields hold
+  ['its own exit at its end', { own: true, moment: 'break', exit: 1, arrive: 1, moveBeats: 8 }],
+  ['its own entrance at its start, on a drop', { own: true, moment: 'drop', exit: 0, arrive: 0, moveBeats: 1, audio: audio(0, 1, { onDrop: true, dropFlash: 1, beatIndex: 0, beatPhase: 0 }) }],
+  ['its own move with NaN fields', { own: true, moment: 'break', exit: NAN, arrive: NAN, moveBeats: NAN }],
+  ['its own entrance with no beats', { own: true, moment: 'phrase', exit: 0, arrive: 0.5, moveBeats: 0 }],
+  ['its own entrance with a huge length', { own: true, moment: 'phrase', exit: 0, arrive: 0.5, moveBeats: 1e9 }],
+  ['its own move out of range', { own: true, moment: 'return', exit: -3, arrive: 7, moveBeats: -2 }],
 ];
 function numbers(v: unknown): number[] {
   return typeof v === 'number' ? [v]
@@ -506,3 +516,393 @@ for (const [name, over] of ROWS) {
     assert.deepEqual(Array.from(new Set(bad)), []);
   });
 }
+
+// ---- 5. Its own exit and entrance: the corridor's lights (transitions-interface.md) -------------------------------
+function stub(name: string, kind: Kind, moves?: Moves): Scene {
+  return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
+    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+}
+
+test('Flythrough: its moves are taken by the engine as declared (lights out at a breakdown, ignition coming in, the zoom-through at a phrase)', function () {
+  const fly = new Flythrough();
+  const rest = stub('rest', 'break'), peak = stub('peak', 'peak');
+  const r = function () { return 0.3; };
+  const rows: Array<[string, Moment, Scene, Scene, Record<string, unknown>]> = [
+    ['leaving at a breakdown', 'break', fly, rest, { outOwn: true, out: 8, style: 'fade' }],
+    ['leaving at a phrase', 'phrase', fly, peak, { outOwn: false, out: 0, style: 'zoom-through' }],
+    ['coming in on a drop', 'drop', rest, fly, { inOwn: true, into: 1, style: 'cut', beats: 1 }],
+    ['coming in at a return', 'return', rest, fly, { inOwn: true, into: 3, style: 'fade' }],
+    ['coming in at a phrase', 'phrase', peak, fly, { inOwn: true, into: 6, style: 'fade', beats: 8 }],
+  ];
+  const bad: string[] = [];
+  for (const [name, m, from, to, want] of rows) {
+    const pl = plan(m, from, to, r, null) as unknown as Record<string, unknown>;
+    for (const k of Object.keys(want)) if (pl[k] !== want[k]) bad.push(name + ': ' + k + ' ' + pl[k] + ' (want ' + want[k] + ')');
+  }
+  assert.deepEqual(bad, []);
+});
+
+/** Every number the scene hands the GPU: every uniform of every material, which meshes are drawn, the instances, the camera. */
+function snap(s: Flythrough): number[] {
+  const out: number[] = [];
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    out.push(o.visible ? 1 : 0);
+    if (!m || !m.uniforms) return;
+    for (const k of Object.keys(m.uniforms).sort()) for (const n of numbers(m.uniforms[k].value)) out.push(n);
+  });
+  for (const arr of [inner(s).fOff.array, inner(s).fInfo.array, inner(s).rOff.array, inner(s).rInfo.array] as Float32Array[]) for (const n of arr) out.push(n);
+  for (const n of s.camera.position.toArray()) out.push(n);
+  out.push(s.camera.fov);
+  return out;
+}
+function firstDiff(a: number[], b: number[]): string {
+  if (a.length !== b.length) return 'length ' + a.length + ' vs ' + b.length;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return 'value ' + i + ': ' + a[i] + ' vs ' + b[i];
+  return '';
+}
+type Move = Partial<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBeats'>>;
+/**
+ * Plays scenes side by side on one clock at 60 frames a second, live beats `from` to `to` at `bpm`; `move(pos)` gives
+ * each scene's change fields (null: a frame without them, as before the contract), `music(pos)` the audio's extras.
+ */
+function side(scenes: Flythrough[], from: number, to: number, bpm: number, move: (pos: number, k: number) => Move | null,
+  music: (pos: number) => Record<string, unknown>, onFrame: (pos: number) => void, dtAt?: (i: number) => number): void {
+  const step = bpm / 60 / 60;
+  const n = Math.round((to - from) / step);
+  for (let i = 0; i <= n; i++) {
+    const pos = from + (to - from) * i / n;
+    const dt = dtAt ? dtAt(i) : DT;
+    const a = audio(pos, 0.9, Object.assign({ bpm, time: pos * 60 / bpm, dt }, music(pos)));
+    scenes.forEach(function (s, k) {
+      const f = { audio: a, t: pos * 60 / bpm, beats: pos, travel: pos * 0.8, dt, colors: colors(), variant: 0 } as Frame;
+      const m = move(pos, k);
+      s.update(m ? Object.assign(f, AT_REST, m) : f);
+    });
+    onFrame(pos);
+  }
+}
+function fresh(n: number): Flythrough[] {
+  const r: Flythrough[] = [];
+  for (let i = 0; i < n; i++) { const s = new Flythrough(); s.enter(); s.resize(1920, 1080); r.push(s); }
+  return r;
+}
+
+test('Flythrough: at rest (AT_REST, or an own move at exit 0 and arrive 1) it hands the GPU exactly its usual numbers, frame for frame', function () {
+  // 0: the usual frame (no change fields); 1: AT_REST; 2, 3: an own exit and an own entrance at their resting ends
+  const s = fresh(4);
+  const moves: Array<Move | null> = [null, {}, { own: true, moment: 'break', moveBeats: 8, exit: 0, arrive: 1 }, { own: true, moment: 'phrase', moveBeats: 6, exit: 0, arrive: 1 }];
+  const bad: string[] = [];
+  // a groove, a breakdown and the kick back: the usual picture through all of the scene's own modes
+  side(s, 12.3, 60, 126, function (_p, k) { return moves[k]; }, function (p) { return { breakdown: p > 30 && p < 44 }; }, function (p) {
+    const ref = snap(s[0]);
+    for (let k = 1; k < 4; k++) { const d = firstDiff(ref, snap(s[k])); if (d && bad.length < 5) bad.push('scene ' + k + ' at beat ' + p.toFixed(2) + ': ' + d); }
+  });
+  assert.deepEqual(bad, []);
+});
+
+test('Flythrough: an own exit run 0 to 0.6 and back to 0 leaves it exactly as if it had never moved, frame for frame', function () {
+  for (const bpm of [120, 174]) {
+    const s = fresh(2);
+    const start = 20, turn = start + 0.6 * 8, back = turn + 0.6 * 8 / Math.max(1, 0.6 * 8 / 4);
+    const exitAt = function (p: number): number { return p < start ? 0 : p < turn ? (p - start) / 8 : Math.max(0, 0.6 - (p - turn) * Math.max(1, 0.6 * 8 / 4) / 8); };
+    let moved = 0, after = 0, home = false;
+    const bad: string[] = [];
+    side(s, 8, back + 24, bpm, function (p, k) {
+      if (k === 0) return {};
+      const e = exitAt(p);
+      return p >= start && p <= back && e > 0 ? { own: true, moment: 'break', moveBeats: 8, exit: e, arrive: 1 } : {};
+    }, function (p) { return { breakdown: p >= start && p < turn, intensity: p >= start && p < turn ? 0.2 : 0.9 }; }, function (p) {
+      const d = firstDiff(snap(s[0]), snap(s[1]));
+      if (p > start + 0.5 && p < back - 0.5 && d) moved++;
+      home = home || (p > turn && exitAt(p) === 0);   // back at exactly 0: from here on, the same
+      if (home) { after++; if (d && bad.length < 5) bad.push(bpm + ' BPM, beat ' + p.toFixed(2) + ': ' + d); }
+    });
+    assert.ok(moved > 100, bpm + ' BPM: the exit shows (' + moved + ' frames differ)');
+    assert.ok(after > 100);
+    assert.deepEqual(bad, []);
+  }
+});
+
+test('Flythrough: an own entrance run 0 to 0.4 and back to 0 is as if it never moved, then comes in the same, frame for frame', function () {
+  for (const bpm of [120, 174]) {
+    const s = fresh(2);
+    // 1 holds at arrive 0 (the arriving show waiting through the leaving one's exit); 0 goes to 0.4 and back first
+    const start = 20, turn = start + 0.4 * 6, back = turn + 0.4 * 6, go = back + 8;
+    const arriveAt = function (p: number, k: number): number {
+      if (p >= go) return Math.min(1, (p - go) / 6);
+      if (k === 1 || p < start) return 0;
+      return p < turn ? (p - start) / 6 : Math.max(0, 0.4 - (p - turn) / 6);
+    };
+    let moved = 0, after = 0, home = false;
+    const bad: string[] = [];
+    side(s, 8, go + 14, bpm, function (p, k) {
+      const ar = arriveAt(p, k);
+      return ar < 1 ? { own: true, moment: 'phrase', moveBeats: 6, exit: 0, arrive: ar } : {};
+    }, function () { return {}; }, function (p) {
+      const d = firstDiff(snap(s[0]), snap(s[1]));
+      if (p > start + 0.5 && p < back - 0.5 && d) moved++;
+      home = home || (p > turn && arriveAt(p, 0) === 0);   // back at exactly 0: from here on, the same
+      if (home) { after++; if (d && bad.length < 5) bad.push(bpm + ' BPM, beat ' + p.toFixed(2) + ': ' + d); }
+    });
+    assert.ok(moved > 50, bpm + ' BPM: the entrance shows (' + moved + ' frames differ)');
+    assert.ok(after > 100);
+    assert.deepEqual(bad, []);
+  }
+});
+
+test('Flythrough: lights out ends dark with every gate sunk under the floor and the light in the core; arrive 0 begins there', function () {
+  const FLOOR = -0.42 * 8 - 9.6;
+  const ends: Array<[string, Move]> = [
+    ['exit 1', { own: true, moment: 'break', moveBeats: 8, exit: 1, arrive: 1 }],
+    ['arrive 0, a drop', { own: true, moment: 'drop', moveBeats: 1, exit: 0, arrive: 0 }],
+    ['arrive 0, a phrase', { own: true, moment: 'phrase', moveBeats: 6, exit: 0, arrive: 0 }],
+  ];
+  const bad: string[] = [];
+  for (const [name, m] of ends) {
+    const s = fresh(1)[0];
+    side([s], 10, 30, 126, function (p) { return p > 20 ? m : {}; }, function () { return {}; }, function () { /* */ });
+    const u = (s as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+    const L = u.uLights.value, W = u.uLitW.value;
+    for (let ahead = -40; ahead <= 1000; ahead += 1) if (litBase(L, W, ahead) !== 0) { bad.push(name + ': lit ' + litBase(L, W, ahead) + ' at ' + ahead); break; }
+    if (L.w !== 1) bad.push(name + ': gathered ' + L.w);
+    const fi = inner(s).fInfo.array as Float32Array, ri = inner(s).rInfo.array as Float32Array;
+    for (let i = 0; i < 2; i++) if (fi[i * 4] !== 0) bad.push(name + ': outline ' + i + ' ' + fi[i * 4]);
+    for (let i = 0; i < ri.length; i += 4) if (ri[i] !== 0) { bad.push(name + ': rib ' + i / 4 + ' ' + ri[i]); break; }
+    inner(s).gateU.forEach(function (g, j) {
+      const u = g as unknown as { uOn: { value: number }; uSink: { value: number }; uOff: { value: THREE.Vector3 } };
+      if (u.uOn.value !== 0) bad.push(name + ': gate ' + j + ' lit ' + u.uOn.value);
+      // the logo stands 8.17 above its centre: sunk, its top is under the floor
+      if (!(u.uOff.value.y - u.uSink.value + 8.17 < FLOOR)) bad.push(name + ': gate ' + j + ' not under the floor');
+    });
+  }
+  assert.deepEqual(bad, []);
+});
+
+/** The lights (with their flare) at each distance ahead, every 2 world units out to the far plane. */
+function lights(s: Flythrough): number[] {
+  const u = (s as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+  const r: number[] = [];
+  for (let ahead = 0; ahead <= 1000; ahead += 2) r.push(lightsOn(u.uLights.value, u.uLitW.value, ahead));
+  return r;
+}
+const TEMPI = [120, 128, 140, 174];
+// Each moment's own move as the page plays it: exit and arrive linear in beats, a stall and frames of dt 0 inside it;
+// the call-off runs the exit back at the page's speed (4 beats at most)
+// `step`: the most a light may change in one frame (at least 3 frames to come on or go out, a drop's at least 2)
+const MOVES: Array<{ name: string; beats: number; field: 'exit' | 'arrive'; moment: Moment; back?: number; step: number }> = [
+  { name: 'lights out at a breakdown', beats: 8, field: 'exit', moment: 'break', step: 0.34 },
+  { name: 'lights out called off at 0.6', beats: 8, field: 'exit', moment: 'break', back: 0.6, step: 0.34 },
+  { name: 'ignition on a drop', beats: 1, field: 'arrive', moment: 'drop', step: 0.5 },
+  { name: 'ignition at a return', beats: 3, field: 'arrive', moment: 'return', step: 0.34 },
+  { name: 'ignition at a return beside an own exit', beats: 12 / 7, field: 'arrive', moment: 'return', step: 0.34 },
+  { name: 'ignition at a phrase', beats: 6, field: 'arrive', moment: 'phrase', step: 0.34 },
+];
+
+test('Flythrough: a whole own exit and entrance is finite and bounded at 120, 128, 140 and 174 BPM, with dt 0 and a stall', function () {
+  const bad: string[] = [];
+  for (const bpm of TEMPI) for (const mv of MOVES) {
+    const s = fresh(1)[0];
+    const start = 16, len = mv.back ? mv.beats * mv.back * 2 : mv.beats;
+    // exit, or arrive: linear in beats; a call-off runs it back as fast as it came
+    const value = function (p: number): number {
+      const x = (p - start) / mv.beats;
+      return mv.back ? (x < mv.back ? x : Math.max(0, 2 * mv.back - x)) : Math.min(1, x);
+    };
+    let fovLo = 999, fovHi = -999;
+    side([s], 8, start + len + 4, bpm, function (p) {
+      if (p < start || p > start + len) return {};
+      const v = Math.max(0, Math.min(1, value(p)));
+      return mv.field === 'exit' ? { own: true, moment: mv.moment, moveBeats: mv.beats, exit: v, arrive: 1 } : { own: true, moment: mv.moment, moveBeats: mv.beats, exit: 0, arrive: v };
+    }, function (p) { return mv.moment === 'drop' && Math.abs(p - start) < 1e-9 ? { onDrop: true, dropFlash: 1 } : {}; }, function () {
+      const v = snap(s);
+      if (v.some(function (n) { return !Number.isFinite(n); })) bad.push(mv.name + ' at ' + bpm + ': not finite');
+      const ri = inner(s).rInfo.array as Float32Array, fi = inner(s).fInfo.array as Float32Array;
+      for (let i = 0; i < ri.length; i += 4) if (ri[i] < 0 || ri[i] > 12) { bad.push(mv.name + ' at ' + bpm + ': rib ' + ri[i]); break; }
+      for (let i = 0; i < fi.length; i += 4) if (fi[i] < 0 || fi[i] > 12) { bad.push(mv.name + ' at ' + bpm + ': outline ' + fi[i]); break; }
+      inner(s).gateU.forEach(function (g) {
+        const u = g as unknown as { uOn: { value: number }; uSink: { value: number } };
+        if (u.uOn.value < 0 || u.uOn.value > 2.61 || u.uSink.value < 0 || u.uSink.value > 20) bad.push(mv.name + ' at ' + bpm + ': gate ' + u.uOn.value + ' ' + u.uSink.value);
+      });
+      fovLo = Math.min(fovLo, s.camera.fov); fovHi = Math.max(fovHi, s.camera.fov);
+    }, function (i) { return i % 7 === 3 ? 0 : i === 40 ? 0.5 : DT; });
+    if (fovLo < 50 || fovHi > 110) bad.push(mv.name + ' at ' + bpm + ': fov ' + fovLo.toFixed(1) + '..' + fovHi.toFixed(1));
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 8), []);
+});
+
+test('Flythrough: in its own moves no light comes on or goes out in one frame, at 120 to 174 BPM (a drop within two)', function () {
+  const rows: string[] = [];
+  const bad: string[] = [];
+  for (const mv of MOVES) {
+    let worst = 0, where = '';
+    // an entrance also from off the beat (after a leaving show's own exit), at the fastest tempo
+    const runs: Array<[number, number]> = [];
+    for (const bpm of TEMPI) runs.push([bpm, 0]);
+    if (mv.field === 'arrive') runs.push([174, 2 / 7], [174, 0.64]);
+    for (const [bpm, ph] of runs) {
+      const s = fresh(1)[0];
+      const start = 16 + ph, len = mv.back ? mv.beats * mv.back * 2 : mv.beats;
+      let last: number[] | null = null;
+      side([s], 12, start + len + 1, bpm, function (p) {
+        // outside its run the move holds its ends, as the page does (an entrance waits at 0, an exit leaves at 1)
+        const x = Math.max(0, (p - start) / mv.beats);
+        // the call-off runs back at the page's speed: max(1, done / 4) beats a beat
+        const v = mv.back ? (x < mv.back ? x : Math.max(0, mv.back - (x - mv.back) * Math.max(1, mv.back * mv.beats / 4))) : Math.min(1, x);
+        return mv.field === 'exit' ? { own: true, moment: mv.moment, moveBeats: mv.beats, exit: v, arrive: 1 } : { own: true, moment: mv.moment, moveBeats: mv.beats, exit: 0, arrive: v };
+      }, function () { return {}; }, function (p) {
+        const now = lights(s);
+        if (last) for (let i = 0; i < now.length; i++) if (Math.abs(now[i] - last[i]) > worst) { worst = Math.abs(now[i] - last[i]); where = bpm + ' BPM from ' + ph.toFixed(2) + ', beat ' + (p - start).toFixed(3) + ' of the move, ' + i * 2 + ' ahead'; }
+        last = now;
+      });
+    }
+    rows.push(mv.name + ' ' + worst.toFixed(3) + ' (' + where + ')');
+    if (worst > mv.step) bad.push(mv.name + ': a light changes by ' + worst.toFixed(3) + ' in one frame (bound ' + mv.step + ')');
+  }
+  console.log('# fastest light change in one frame: ' + rows.join('; '));
+  assert.deepEqual(bad, [], rows.join('; '));
+});
+
+// ---- 6. Every beat-shaped part of its moves is on the MUSIC's beat, whatever beat the move starts on ----------------
+// After a leaving show's own exit the entrance starts off the beat (Galaxy's return: 16/7 beats in; a 4-beat own phrase
+// exit: 40/11). The ignition's leaps and flares must still land on the music's beats; the exit's parts are not
+// beat-shaped, so they must not depend on where the move starts at all.
+const PHASES = [0, 2 / 7, 0.64];
+type Lv = { u: { uLights: { value: THREE.Vector4 } } };
+test('Flythrough: the ignition leaps and flares on the music\'s beats, whatever beat its entrance starts on', function () {
+  const ENTRANCES: Array<{ name: string; B: number; moment: Moment }> = [
+    { name: 'drop', B: 1, moment: 'drop' }, { name: 'return beside an own exit', B: 12 / 7, moment: 'return' },
+    { name: 'return', B: 3, moment: 'return' }, { name: 'phrase', B: 6, moment: 'phrase' },
+  ];
+  const bad: string[] = [];
+  let leaps = 0, peaks = 0;
+  for (const bpm of [120, 174]) for (const e of ENTRANCES) for (const ph of PHASES) {
+    const s = fresh(1)[0];
+    const start = 16 + ph, end = start + e.B, frame = bpm / 3600;
+    const ys: number[] = [], zs: number[] = [], ps: number[] = [];
+    side([s], 12, end + 1, bpm, function (p) {
+      const ar = Math.max(0, Math.min(1, (p - start) / e.B));
+      return { own: true, moment: e.moment, moveBeats: e.B, exit: 0, arrive: ar };
+    }, function () { return {}; }, function (p) {
+      const L = (s as unknown as Lv).u.uLights.value;
+      ys.push(L.y); zs.push(L.z); ps.push(p);
+    });
+    const tag = e.name + ' from ' + ph.toFixed(3) + ' of a beat at ' + bpm + ' BPM';
+    // a leap: the front's step per frame grows again (the move's own start aside); it must cross a whole beat
+    // (a restart can span two frames: the frame that crosses the beat carries only part of the new step; count its first)
+    const leapAt: number[] = [];
+    let was = false;
+    for (let i = 2; i < ys.length; i++) {
+      const a = ys[i - 1] - ys[i - 2], b = ys[i] - ys[i - 1];
+      // (both steps wholly inside the move: the frame that holds its start is only part of a step)
+      const grows = b > 1e-9 && b > a * 1.05 && ps[i - 2] >= start - 1e-9 && ps[i] < end;
+      if (grows && !was) {
+        // the step that grows is the frame's from ps[i - 1] to ps[i]: a whole beat must lie in it (either end counts)
+        const k = Math.ceil(ps[i - 1] - 1e-9);
+        leaps++; leapAt.push(k);
+        if (k > ps[i] + 1e-9) bad.push(tag + ': a leap at ' + ps[i].toFixed(3) + ', off the beat');
+      }
+      was = grows;
+    }
+    for (let k = Math.floor(start) + 1; k < end - 1e-9; k++) if (leapAt.indexOf(k) < 0) bad.push(tag + ': no leap on beat ' + k);
+    // a flare's peak: within a frame of a whole beat
+    for (let i = 1; i + 1 < zs.length; i++) {
+      if (zs[i] > 0.01 && zs[i] > zs[i - 1] && zs[i] >= zs[i + 1]) {
+        peaks++;
+        if (Math.abs(ps[i] - Math.round(ps[i])) > frame + 1e-9) bad.push(tag + ': a flare peaks at ' + ps[i].toFixed(3) + ', off the beat');
+      }
+    }
+  }
+  assert.ok(leaps > 20 && peaks > 10, leaps + ' leaps, ' + peaks + ' flare peaks seen');
+  assert.deepEqual(bad.slice(0, 8), []);
+});
+
+test('Flythrough: lights out is not beat-shaped: it draws the same whatever beat it starts on', function () {
+  const curves: number[][] = [];
+  for (const ph of PHASES) {
+    const s = fresh(1)[0];
+    const start = 16 + ph, c: number[] = [];
+    side([s], 12, start + 9, 126, function (p) {
+      const ex = Math.max(0, Math.min(1, (p - start) / 8));
+      return { own: true, moment: 'break', moveBeats: 8, exit: ex, arrive: 1 };
+    }, function () { return {}; }, function (p) {
+      const L = (s as unknown as Lv).u.uLights.value;
+      if (p >= start && p <= start + 8) c.push(L.x, L.w);
+    });
+    curves.push(c);
+  }
+  // the same samples of the move (each run's frames are the move's own beats, shifted by the phase)
+  const n = Math.min(curves[0].length, curves[1].length, curves[2].length);
+  let worst = 0;
+  for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(curves[0][i] - curves[1][i]), Math.abs(curves[0][i] - curves[2][i]));
+  assert.ok(n > 400 && worst < 0.02, n + ' samples, worst difference ' + worst);
+});
+
+// ---- 7. The ignition run forward, called off, and resumed (the gate's r2 m2 and m3) ----------------------------------
+// arrive advancing, falling (a called-off or interrupted entrance runs back), and falling then advancing again, from
+// five beat phases at 174 BPM: no light changes faster than the bound; while arrive falls the front never moves forward
+// and no flare rises; an entrance ending just after a beat lets its flare go without a jump.
+test('Flythrough: the ignition forward, called off and resumed: nothing pops, the retreat only retreats, no flare fires in it', function () {
+  const bad: string[] = [];
+  const rows: string[] = [];
+  const bpm = 174, rate = function (B: number, at: number): number { return Math.max(1, at * B / 4) / B; };
+  for (const B of [1, 12 / 7, 3, 6]) for (const ph of [0, 0.08, 2 / 7, 0.38, 0.64]) for (const kind of ['forward', 'calloff', 'resume', 'twice']) {
+    const s = fresh(1)[0];
+    const start = 16 + ph;
+    // arrive as the director moves it: forward 1/B a beat; called off at 0.7, back at its undo speed; resumed at 0.3
+    // the turns: called off at 0.7; resumed at 0.3; ('twice') called off again at 0.9, after it passed where it first turned
+    const turns = kind === 'forward' ? [] : kind === 'calloff' ? [0.7] : kind === 'resume' ? [0.7, 0.3] : [0.7, 0.3, 0.9];
+    let ar = 0, dir = 1, last = start;
+    const at: Array<[number, number]> = [];
+    side([s], 12, start + 3 * B + 8, bpm, function (p) {
+      const db = Math.max(0, p - Math.max(last, start)); last = Math.max(last, p);
+      if (p > start) {
+        if (dir > 0) { ar = Math.min(1, ar + db / B); if (at.length < turns.length && ar >= turns[at.length]) { dir = -1; at.push([p, ar]); } }
+        else { ar = Math.max(0, ar - db * rate(B, 0.7)); if (at.length < turns.length && ar <= turns[at.length]) { dir = 1; at.push([p, ar]); } }
+      }
+      return { own: true, moment: 'return', moveBeats: B, exit: 0, arrive: ar };
+    }, function () { return {}; }, (function () {
+      let prevAr = 0, prevY = -1, prevZ = 0, prevL: number[] | null = null;
+      return function () {
+        const u = (s as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+        const L = u.uLights.value, W = u.uLitW.value;
+        const now: number[] = [];
+        for (let a = 0; a <= 1000; a += 5) now.push(lightsOn(L, W, a));
+        const tag = 'B ' + B.toFixed(2) + ' from ' + ph.toFixed(2) + ' ' + kind + ' at arrive ' + ar.toFixed(3);
+        if (prevL) {
+          let w = 0; for (let i = 0; i < now.length; i++) w = Math.max(w, Math.abs(now[i] - prevL[i]));
+          if (w > (B <= 1 ? 0.5 : 0.34)) bad.push(tag + ': a light changes by ' + w.toFixed(3) + ' in one frame');
+        }
+        if (ar < prevAr && ar > 0) {
+          if (L.y > prevY + 1e-9) bad.push(tag + ': the front moves forward while arrive falls');
+          if (L.z > prevZ + 1e-9) bad.push(tag + ': a flare rises while arrive falls');
+        }
+        prevAr = ar; prevY = L.y; prevZ = L.z; prevL = now;
+      };
+    })());
+    rows.push(B.toFixed(2) + '/' + ph.toFixed(2) + '/' + kind);
+  }
+  assert.ok(rows.length === 80);
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
+});
+
+test('Flythrough: enter() starts an entrance fresh, whatever an earlier one left (a called-off return cut short, then a drop)', function () {
+  const [a, b] = fresh(2);
+  // a: a return's ignition called off at 0.7 and left mid-retreat: the show leaves the screen, no more updates
+  side([a], 12, 20, 174, function (p) {
+    const ar = p < 16 ? 0 : p < 18.1 ? Math.min(1, (p - 16) / 3) : Math.max(0, 0.7 - (p - 18.1) / 3);
+    return { own: true, moment: 'return', moveBeats: 3, exit: 0, arrive: ar };
+  }, function () { return {}; }, function () { /* */ });
+  a.enter(); b.enter();
+  // both come in again on a drop whose first seen frame is already a little way in: the lights must match frame for frame
+  const bad: string[] = [];
+  side([a, b], 40.03, 42, 174, function (p) {
+    return { own: true, moment: 'drop', moveBeats: 1, exit: 0, arrive: Math.min(1, Math.max(0, p - 40)) };
+  }, function () { return {}; }, function (p) {
+    const ua = (a as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+    const ub = (b as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+    const d = firstDiff(ua.uLights.value.toArray().concat(ua.uLitW.value.toArray()), ub.uLights.value.toArray().concat(ub.uLitW.value.toArray()));
+    if (d && bad.length < 3) bad.push('beat ' + p.toFixed(3) + ': ' + d);
+  });
+  assert.deepEqual(bad, []);
+});
