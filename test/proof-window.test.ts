@@ -1,5 +1,5 @@
 // The proof window (round 4): a return from a breakdown waits two bars for its proof, and in doubt a
-// first kick waits two bars for its second. Each window has its ways out: proven (another kick),
+// first kick waits two bars for its second. Each window has its ways out: proven (another kick with the full bass),
 // called off or forgotten (none within two bars), lost (nothing arrives), and for a first kick in
 // doubt (round 5) the doubt running out while it is fresh. On every way out, every field the window
 // arms, saves or suppresses is settled. Table-driven over the exits and the tempos.
@@ -22,6 +22,16 @@
 //   backKick      -1                     -1 (stands at once)  -1                     -1      -1
 //   lowSince      -1 (in a breakdown)    lowNext              -1                     -1      -1
 //
+// How a waiting return ends (returnVerdict, round 5's M2: the proof wants the full bass, as the doubt
+// window's does), first matching row; a kick has the full bass with a signal, the bass over 0.55 of the
+// room's loud level, in its quarter second:
+//
+//   #  hearing  another kick  full bass  two bars passed | verdict      why
+//   1  no       -             -          -               | lost         no input, no verdict (round 4)
+//   2  yes      yes           yes        -               | proven       the drums are back
+//   3  yes      -             -          yes             | called off   two bars and no kick with the full bass: a lone hit
+//   4  yes      -             -          no              | (waits on)   a thump, a snare or nothing yet: it proves nothing
+//
 // kickTimes keeps its own 2.5 s memory and is never touched by a window.
 
 import { test } from 'node:test';
@@ -29,7 +39,7 @@ import * as assert from 'node:assert/strict';
 import { run } from './harness/run';
 import { DOUBT_SEC } from './harness/rows';
 import { setRate, Track } from './harness/synth';
-import { AudioEngine, AudioFrame } from '../src/visualizer/audio';
+import { AudioEngine, AudioFrame, returnVerdict } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
 import { Scene } from '../src/visualizer/scene';
 
@@ -62,13 +72,13 @@ function drums(tr: Track, bpm: number, t0: number, t1: number): void {
 }
 
 /** A groove, a breakdown on a held sub and a pad, and the first kick back at t0 (the breakdown material goes on). */
-function base(bpm: number, secs: number): { tr: Track; t0: number; win: number } {
+function base(bpm: number, secs: number, sub = true): { tr: Track; t0: number; win: number } {
   const bar = 240 / bpm;
   const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
   const stop = T0 + b1 * bar, t0 = T0 + b2 * bar;
   const tr = new Track(t0 + secs, 501);
   drums(tr, bpm, T0, stop);
-  tr.sub(stop, t0 + secs, 0.3, 45);
+  if (sub) tr.sub(stop, t0 + secs, 0.3, 45);
   tr.pad(stop, t0 + secs, 0.05);
   tr.kick(t0, 0.6);
   return { tr: tr, t0: t0, win: PROOF_BEATS * 60 / bpm };
@@ -82,6 +92,36 @@ function drive(tr: Track, stalls?: [number, number][]): Fields[] {
 }
 
 const near = function (a: number, b: number, tol: number): boolean { return Math.abs(a - b) <= tol; };
+
+// The verdict's table, each row a test over every combination of the facts it decides
+const VERDICTS: { n: number; hearing: boolean | null; kick: boolean | null; bass: boolean | null; late: boolean | null; want: ReturnType<typeof returnVerdict>; why: string }[] = [
+  { n: 1, hearing: false, kick: null, bass: null, late: null, want: 'lost', why: 'nothing heard' },
+  { n: 2, hearing: true, kick: true, bass: true, late: null, want: 'proven', why: 'another kick with the full bass' },
+  { n: 3, hearing: true, kick: null, bass: null, late: true, want: 'called off', why: 'two bars with no kick with the full bass' },
+  { n: 4, hearing: true, kick: null, bass: null, late: false, want: null, why: 'a thump, a snare or nothing yet' },
+];
+const verdictCombos = function (): boolean[][] {
+  const out: boolean[][] = [];
+  for (let m = 0; m < 16; m++) out.push([0, 1, 2, 3].map(function (i) { return (m >> i & 1) === 1; }));
+  return out;
+};
+const firstVerdict = function (c: boolean[]): typeof VERDICTS[number] {
+  return VERDICTS.filter(function (r) { return [r.hearing, r.kick, r.bass, r.late].every(function (v, i) { return v === null || v === c[i]; }); })[0];
+};
+test('the verdict table covers every combination of its facts', function () {
+  for (const c of verdictCombos()) assert.ok(firstVerdict(c), JSON.stringify(c));
+});
+for (const row of VERDICTS) {
+  test('returnVerdict, row ' + row.n + ': ' + row.why + ' -> ' + (row.want || 'waits on'), function () {
+    let seen = 0;
+    for (const c of verdictCombos()) {
+      if (firstVerdict(c) !== row) continue;
+      seen++;
+      assert.equal(returnVerdict(c[0], c[1], c[2], c[3]), row.want, JSON.stringify(c));
+    }
+    assert.ok(seen > 0);
+  });
+}
 
 /** The return's window: its entry frame, the frames inside it, and its exit frame. */
 function returnWindow(fs: Fields[], t0: number): { entry: Fields; inside: Fields[]; exit: Fields; after: Fields[]; before: Fields } {
@@ -180,6 +220,21 @@ for (const bpm of TEMPOS) {
     assert.ok(drop[0].t > tR && drop[0].t < tR + 60 / bpm + 0.3, 'on its second kick');
     assert.equal(drop[0].backKick, -1, 'a proven return stands at once');
     assert.equal(fs.filter(function (f) { return f.t > x.t && f.onFalseReturn; }).length, 0, 'never a second call-off');
+  });
+
+  for (const sub of [true, false]) test('the return\'s window ' + (sub ? 'over a held sub' : 'over a pad') + ', a kick 12 dB down two beats after the first proves nothing: called off @' + bpm, function () {
+    const b = base(bpm, b0secs(bpm), sub);
+    b.tr.kick(b.t0 + 2 * 60 / bpm, 0.6 * Math.pow(10, -12 / 20));
+    const fs = drive(b.tr);
+    const w = returnWindow(fs, b.t0);
+    checkEntry(w);
+    const x = w.exit;
+    checkSettled(x);
+    assert.ok(x.onFalseReturn, 'called off');
+    assert.ok(x.t - w.entry.backKick > b.win && x.t - w.entry.backKick < b.win + 0.05, 'two bars after the hit');
+    assert.equal(x.inBreakdown, true);
+    assert.equal(x.lastDrop, w.entry.backLastDrop, 'the drop is not spent');
+    assert.ok(w.inside.some(function (f) { return f.t > b.t0 + 2 * 60 / bpm; }), 'the quiet kick came inside the window');
   });
 
   test('the return\'s window, lost: the input stalls while it waits @' + bpm, function () {
