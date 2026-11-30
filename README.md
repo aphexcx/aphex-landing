@@ -45,7 +45,8 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 ```sh
 npm ci
 npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
-npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test
+npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test; among them a table of the detector's decisions on named signals (printed, and in dist/test/)
+npm run detect -- recording.wav   # what the detector decides on a recording
 ```
 
 ## Hosting

@@ -1,0 +1,1028 @@
+// The rows of the detector's table: named signals, each with what the
+// show must decide on it. Times are in seconds; a beat grid starts at 0.5 s.
+
+import { SR, setRate, Track } from './synth';
+
+export interface Expect {
+  /** The tempo read at the end of the row, within 1 BPM. */
+  bpm?: number;
+  /** Double or half `bpm` is right too (a pattern whose hats or kicks make the octave a matter of taste). */
+  octave?: boolean;
+  /** Kicks in this window: the picture's beat within PHASE_MS of the kick (median). */
+  phase?: [number, number];
+  /** No breakdown anywhere in these windows. */
+  peak?: [number, number][];
+  /** A breakdown throughout these windows. */
+  rest?: [number, number][];
+  /** The drops that stand, each within DROP_LATE s after these times; no other drop stands. */
+  drops?: number[];
+  /** No drop flash at all, not even one called off. */
+  noFlash?: boolean;
+  /** At most this many drop flashes over the whole row. */
+  maxFlashes?: number;
+  /** No kick effects (onKick) from this time on. */
+  noKicksFrom?: number;
+  /** A drop may come this late after the return (default DROP_LATE): a return soon after a called-off hit waits for its proof. */
+  dropLate?: number;
+  /**
+   * A lone hit at these times may flash (the cut stays on the first kick
+   * back) but must be called off within callOff(bpm) s: the show goes back to
+   * its breakdown and the drop is still to come.
+   */
+  lone?: number[];
+  /**
+   * Steady drums play from the first to the last time of each window (invariant B: the show is out of
+   * its breakdown within B_BEATS of the window's start and stays out to its end). Default: the runs of
+   * the row's kicks no more than 3.5 beats apart, at least 8 kicks long.
+   */
+  drums?: [number, number][];
+  /** The share of the row's kicks the engine must hear (every kick of the row). */
+  heard?: number;
+  /** The kicks the beat should land on, for the phase test (default: every kick); a broken beat's kicks between beats are not among them. */
+  onBeat?: number[];
+  /**
+   * From this time the show makes one return: no frame says onBreakdown or calls a return off (the proof
+   * window's way out when its proof comes).
+   */
+  oneReturn?: number;
+}
+
+export interface Row {
+  name: string;
+  /** Built and run at this sample rate (default 48 kHz). */
+  sampleRate?: number;
+  /** The gate's finding whose class this row proves red on main, if any. */
+  finding?: 'B1' | 'B2' | 'B3';
+  /** A marked limit (main gets it wrong too): what the audience sees. The row is shown, not failed, while it fails only the checks of limitKinds. */
+  limit?: string;
+  /** The kinds of check the limit excuses (default: every check). Any other check failing fails the row. */
+  limitKinds?: string[];
+  track: Track;
+  expect: Expect;
+  /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
+  done?: () => void;
+}
+
+export const PHASE_MS = 30;
+export const DROP_LATE = 0.25;
+/** A return stands when another kick follows its first within two bars; a lone hit is called off then. */
+export const PROOF_BEATS = 8;
+/** After a return was called off, returns wait this long for their proof (no flash until a second kick). */
+export const DOUBT_SEC = 20;
+/** By when a lone hit's flash is called off: two bars at the row's tempo, and the time to see it. */
+export function callOff(bpm: number): number { return PROOF_BEATS * 60 / bpm + 0.3; }
+/** A drop that waits for its proof (kicks at a tempo) comes this late at most. */
+export const PROVED_LATE = 1.3;
+/** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
+export const REST_FROM = 14;
+
+const T0 = 0.5;
+
+// ---- The marked limits: what the audience sees where main and plan A both get it wrong ----
+
+const LIM_COMPRESSED = 'a limited master where the kick lifts a held bass by 6 dB or less at the mic: main\'s onset gate does not hear most kicks, so the show rests through the drums and the beat sits off the kick (main the same; a kick step relative to the band\'s spread could not fix it without breaking rows main gets right)';
+const LIM_HITS = 'two lone hits within two bars of each other prove each other as a return, as a broken beat\'s kicks do: the first flashes and the drop stands (main the same, and main spends the drop on any one lone hit)';
+const LIM_TALK = 'a voice near the microphone passes main\'s kick test now and then: the show flashes drops on syllables (main the same)';
+const LIM_SWELL = 'after a breakdown on two equal tones beating at 4 Hz and nothing else, the drop comes a beat late (main the same)';
+const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
+const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
+const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
+const LIM_SLOW = 'at 85 BPM with eighth hats the tempo reads 170, so a kick gap over 1.6 s counts as 3.5 beats without a kick: on a broken beat or half time the show dips into its breakdown between kicks, at times with a false drop; the beat can sit up to 35 ms late (main the same)';
+const LIM_CLOCK_SLOW = 'after silence main\'s clock starts at 124 BPM and is slow to believe 2/3 or 3/4 of it (its guard against reading a track by its offbeats): from 85 to 96 BPM the beat is off the kick for the first 12 to 16 s, and at 85 BPM the tempo can stay at 124 (main the same)';
+const LIM_CLOCK = 'main\'s beat clock after a silent opening: at 160 to 167 BPM it can settle half a beat off the kick once the tempo moves from 124, and at some tempos and phases of the hop it runs 30 to 47 ms late (main the same)';
+const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud level of the last minutes (a quieter next track, or the master turned down during the breakdown or shortly before it): its kicks do not pass the drop test against that level, so the drop comes on a later kick, or the show rests on in its break scenes until the level has decayed, for a minute or more at 9 dB and below (main the same). Two ways out were measured and left out: ending a breakdown on three kicks at any level ends it on a snare build over a pad (in the bass band the build\'s snares are as loud as the kicks of a track 12 dB down), and letting the bass reference follow a cut while kicks play puts two more called-off flashes into a real track\'s long breakdown and its drop 1.8 s late'
+const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
+
+function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
+
+interface GrooveOpts {
+  kick?: number;        // kick amplitude (0 = no kick)
+  kickEvery?: number;   // a kick on every Nth beat (1: four on the floor, 2: half-time, 4: once a bar)
+  hats?: boolean;       // closed 16th hats
+  loudHat?: boolean;    // an open hat on every offbeat, louder than the kick at the mic
+  bass?: boolean;       // a plucked bass note on every offbeat
+  pad?: boolean;
+  sub?: number;         // a held sub under it all (the bass band of a loud room is never empty)
+}
+
+/** Bars of four-on-the-floor from beat b0 (inclusive) to b1 (exclusive). */
+function groove(tr: Track, bpm: number, b0: number, b1: number, o: GrooveOpts = {}): void {
+  const kick = o.kick === undefined ? 0.6 : o.kick;
+  const bs = 60 / bpm;
+  for (let b = b0; b < b1; b++) {
+    const t = beat(bpm, b);
+    if (kick > 0 && b % (o.kickEvery || 1) === 0) tr.kick(t, kick);
+    if (o.hats !== false) for (let s = 1; s < 4; s++) if (s !== 2 || !o.loudHat) tr.hat(t + s * bs / 4, 0.05);
+    if (o.loudHat) tr.hat(t + bs / 2, 0.8, 0.15, 1000);
+    if (o.bass) tr.bassNote(t + bs / 2, bs * 0.35, 0.3);
+  }
+  if (o.pad !== false) tr.pad(beat(bpm, b0), beat(bpm, b1), 0.04);
+  if (o.sub) tr.sub(beat(bpm, b0), beat(bpm, b1), o.sub, 45);
+}
+
+function steady(bpm: number, label: string, o: GrooveOpts, finding?: Row['finding']): Row {
+  const secs = 40;
+  const tr = new Track(secs, 11);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, o);
+  return {
+    name: 'steady kicks ' + label + ' @' + bpm,
+    finding: finding,
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+/** Steady 140 BPM kicks with a level change at 24.4 s (the gate's run). */
+function level(dB: number): Row {
+  const bpm = 140;
+  const secs = dB < 0 ? 260 : 60;
+  const tr = new Track(secs, 21);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  if (dB > 0) tr.gainAt(0, -dB);
+  tr.gainAt(24.4, dB < 0 ? dB : 0);
+  return {
+    name: (dB < 0 ? 'level cut ' : 'level rise ') + Math.abs(dB) + ' dB at 24.4 s @140',
+    finding: dB <= -9 ? 'B1' : undefined,
+    track: tr,
+    expect: { bpm: bpm, phase: [30, secs], peak: [[6, secs]], drops: [] },
+  };
+}
+
+/** Compressed bass: a limited master where each kick lifts the held bass by only `dB`. */
+function compressed(dB: number, bpm = 140, o: GrooveOpts = {}, finding?: Row['finding']): Row {
+  const secs = 40;
+  const tr = new Track(secs, 41);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, { kick: 0, loudHat: o.loudHat, bass: o.bass });
+  const ks: number[] = [];
+  for (let b = 0; b < n; b++) ks.push(beat(bpm, b));
+  tr.squashed(0, secs, ks, dB);
+  const extra = (o.loudHat ? ' + louder offbeat hat' : '') + (o.bass ? ' + offbeat bass' : '');
+  return {
+    name: 'compressed bass: kick lifts it ' + dB + ' dB' + extra + ' @' + bpm,
+    finding: finding || 'B1',
+    limit: LIM_COMPRESSED,
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+function clipped(bpm: number): Row {
+  const secs = 40;
+  const tr = new Track(secs, 51);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  tr.clip(12);
+  return {
+    name: 'clipped (+12 dB into full scale) @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+interface BreakOpts { impact?: boolean; build?: boolean }
+
+/** 32 bars of groove, a breakdown of `bars` on held sub and a pad, then 16 bars back. */
+function breakdown(bpm: number, bars: number, o: BreakOpts): Row {
+  const b1 = 32 * 4, b2 = b1 + bars * 4, b3 = b2 + 16 * 4;
+  const secs = beat(bpm, b3) + 1;
+  const tr = new Track(secs, 61 + bars);
+  groove(tr, bpm, 0, b1, { bass: true });
+  tr.sub(beat(bpm, b1), beat(bpm, b2), 0.3, 45);
+  tr.pad(beat(bpm, b1), beat(bpm, b2), 0.05);
+  const hit = beat(bpm, b1 + Math.round(bars * 4 * 0.6));
+  if (o.impact) tr.impact(hit, 0.8);
+  if (o.build) {
+    tr.riser(beat(bpm, b2 - 16), beat(bpm, b2), 0.25);
+    for (let b = b2 - 8; b < b2; b++) {
+      const per = b < b2 - 4 ? 2 : 4; // a bar of eighths, then a bar of sixteenths
+      for (let s = 0; s < per; s++) tr.snare(beat(bpm, b) + s * 60 / bpm / per, 0.2 + 0.2 * (b - (b2 - 8)) / 8);
+    }
+  }
+  groove(tr, bpm, b2, b3, { bass: true });
+  const lastKick = beat(bpm, b1 - 1), back = beat(bpm, b2);
+  tr.returns.push(back);
+  // The impact is called off two bars after it; a return within DOUBT_SEC of that waits for its second kick
+  const doubt = !!o.impact && back < hit + callOff(bpm) + DOUBT_SEC;
+  return {
+    name: bars + '-bar breakdown on held sub' + (o.impact ? ', a lone impact in it' : '') +
+      (o.build ? ', snare roll and riser' : '') + ', then the return @' + bpm,
+    finding: o.impact ? 'B3' : undefined,
+    track: tr,
+    expect: {
+      bpm: bpm, phase: [back + 5, secs],
+      peak: [[6, lastKick + 1.5], [back + (doubt ? PROVED_LATE + 0.2 : 0.5), secs]],
+      rest: o.impact ? [[lastKick + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, back - 0.05]] : [[lastKick + 6, back - 0.05]],
+      drops: [back],
+      lone: o.impact ? [hit] : undefined,
+      dropLate: doubt ? PROVED_LATE : undefined,
+    },
+  };
+}
+
+function silentOpening(): Row {
+  const bpm = 138, start = 60, secs = 90;
+  const tr = new Track(secs, 71);
+  tr.floor(0, secs);
+  const b0 = Math.ceil((start - T0) * bpm / 60);
+  groove(tr, bpm, b0, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const first = beat(bpm, b0);
+  return {
+    name: 'a silent minute, then the first kick @138',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, phase: [first + 10, secs], rest: [[REST_FROM, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+  };
+}
+
+/** A track that opens on its kick alone, after silence (the second reader's case). */
+function kickIntro(): Row {
+  const bpm = 120, secs = 45;
+  const tr = new Track(secs, 71);
+  tr.floor(0, secs);
+  const b0 = Math.round((30 - T0) * bpm / 60);
+  for (let b = b0; beat(bpm, b) < secs - 0.5; b++) tr.kick(beat(bpm, b), 0.6);
+  const first = beat(bpm, b0);
+  return {
+    name: 'silence, then a kick-only intro @120',
+    finding: 'B3',
+    track: tr,
+    expect: { bpm: bpm, phase: [first + 6, secs], rest: [[REST_FROM, first - 0.05]], peak: [[first + 0.5, secs]], drops: [first] },
+  };
+}
+
+/** Kicks lifting a held bass by 2 dB under a level step (the second reader's case). */
+function compressedStep(dB: number): Row {
+  const r = compressed(2);
+  r.track.gainAt(24.4, dB);
+  r.name = 'compressed bass: kick lifts it 2 dB, level ' + (dB > 0 ? 'rise ' : 'cut ') + Math.abs(dB) + ' dB at 24.4 s @140';
+  return r;
+}
+
+/** Three minutes of kicks lifting a held bass by 2 dB. */
+function compressedLong(): Row {
+  const bpm = 140, secs = 180;
+  const tr = new Track(secs, 43);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, { kick: 0 });
+  const ks: number[] = [];
+  for (let b = 0; b < n; b++) ks.push(beat(bpm, b));
+  tr.squashed(0, secs, ks, 2);
+  return {
+    name: 'compressed bass: kick lifts it 2 dB for three minutes @140', finding: 'B1', limit: LIM_COMPRESSED, track: tr,
+    expect: { bpm: bpm, phase: [15, secs], peak: [[6, secs]] },
+  };
+}
+
+/** A limited master: the kick (4 dB over the held bass) stops for 20 s and comes back over the same bass. */
+function compressedReturn(): Row {
+  const bpm = 120, secs = 60;
+  const tr = new Track(secs, 45);
+  const ks: number[] = [];
+  let back = 0;
+  for (let b = 0; beat(bpm, b) < secs - 0.5; b++) {
+    const t = beat(bpm, b);
+    if (t >= 20 && t < 40) continue;
+    if (t >= 40 && !back) back = t;
+    ks.push(t);
+  }
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { kick: 0 });
+  tr.squashed(0, secs, ks, 4);
+  const last = ks.filter(function (k) { return k < 20; }).pop() as number;
+  tr.returns.push(back);
+  return {
+    name: 'compressed bass 4 dB: 20 s without the kick over the same held bass, then the return @120',
+    finding: 'B3',
+    limit: LIM_COMPRESSED,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, last + 1.5], [back + 0.5, secs]], rest: [[last + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/** After the kick stops, two hits 1.2 s apart (no tempo between them), then the return (the second reader's case). */
+function twoHits(): Row {
+  const bpm = 120, secs = 55;
+  const tr = new Track(secs, 47);
+  groove(tr, bpm, 0, Math.round((20 - T0) * bpm / 60), { bass: true });
+  tr.pad(20, 40.5, 0.05);
+  tr.kick(30.5, 0.6);
+  tr.kick(31.7, 0.6);
+  const b2 = Math.round((40.5 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'two lone hits 1.2 s apart in a breakdown, then the return @120',
+    finding: 'B3',
+    limit: LIM_HITS, limitKinds: BREAKDOWN_KINDS,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, 21], [back + PROVED_LATE + 0.2, secs]], rest: [[26, 30.45], [30.5 + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: [30.5, 31.7], dropLate: PROVED_LATE },
+  };
+}
+
+/** A breakdown on two held subs beating against each other at 2.5 Hz (150 BPM), then the return (the second reader's case). */
+function beatingSubs(): Row {
+  const bpm = 140, secs = 75;
+  const tr = new Track(secs, 49);
+  const b1 = Math.round((20 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  tr.sub(stop, 65, 0.3, 45);
+  tr.sub(stop, 65, 0.3, 47.5);
+  tr.pad(stop, 65, 0.04);
+  const b2 = Math.round((65 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'a breakdown on two held subs beating at 2.5 Hz, then the return @140',
+    finding: 'B1',
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/** Sparse kicks coming back after an 8-bar breakdown on held sub (the gate's G1). */
+function sparseReturn(bpm: number, every: number, hats: boolean): Row {
+  const b1 = 32, b2 = b1 + 32, b3 = b2 + 64;
+  const secs = beat(bpm, b3) + 1;
+  const tr = new Track(secs, 15);
+  groove(tr, bpm, 0, b1, { bass: true });
+  tr.sub(beat(bpm, b1), beat(bpm, b2), 0.3, 45);
+  tr.pad(beat(bpm, b1), beat(bpm, b2), 0.05);
+  groove(tr, bpm, b2, b3, { sub: 0.3, kickEvery: every, hats: hats });
+  const back = beat(bpm, b2), lastKick = beat(bpm, b1 - 1);
+  const half = every === 2;
+  return {
+    name: (half ? 'half-time kick' : 'a kick once a bar') + ' back after a breakdown' + (hats ? ' with hats' : ', no hats') + ' @' + bpm,
+    finding: 'B3',
+    track: tr,
+    expect: half
+      ? { peak: [[6, lastKick + 1.5], [back + PROVED_LATE + 0.5, secs]], rest: [[lastKick + 6, back - 0.05]], drops: [back], dropLate: PROVED_LATE }
+      : { maxFlashes: 1, lone: tr.kickTimes },
+  };
+}
+
+/** Sparse but regular kicks (the gate's G1): half-time or once a bar, with or without hats. */
+function sparse(bpm: number, every: number, hats: boolean): Row {
+  const secs = 40;
+  const tr = new Track(secs, 13);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { sub: 0.3, kickEvery: every, hats: hats });
+  const half = every === 2;
+  return {
+    name: (half ? 'half-time kick (every 2nd beat)' : 'a kick once a bar') + (hats ? ' with hats' : ', no hats') + ' @' + bpm,
+    finding: 'B3',
+    track: tr,
+    // Half-time is a peak with no drop after the first kick; once a bar may rest, but flashes at most once
+    expect: half ? { peak: [[6, secs]], drops: [] } : { maxFlashes: 1, lone: tr.kickTimes },
+  };
+}
+
+/** A breakdown on two tones beating against each other (the gate's G2), with or without a pad, then the return. */
+function beating(hz: number, pad: boolean, kind: 'beat' | 'tremolo' | 'pump'): Row {
+  const bpm = 128, secs = 55;
+  const tr = new Track(secs, 53);
+  const b1 = Math.round((15 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  if (kind === 'beat') { tr.sub(stop, 45, 0.3, 60); tr.sub(stop, 45, 0.3, 60 + hz); }
+  if (kind === 'tremolo') tr.tremolo(stop, 45, 0.4, 60, hz, 0.5);
+  if (kind === 'pump') tr.pumped(stop, 45, bpm, 0.35, 55);
+  if (pad) tr.pad(stop, 45, 0.05);
+  const b2 = Math.round((45 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  const what = kind === 'beat' ? 'two tones (60 and ' + (60 + hz) + ' Hz) beating at ' + hz + ' Hz'
+    : kind === 'tremolo' ? 'one tone (60 Hz) with a ' + hz + ' Hz tremolo' : 'a sub and pad pumped at the tempo, no kick';
+  return {
+    name: 'a breakdown on ' + what + (pad && kind !== 'pump' ? ' and a pad' : '') + ', then the return @' + bpm,
+    finding: 'B1',
+    track: tr,
+    expect: { peak: [[6, stop + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/** Lone hits in a breakdown, six of them, `gap` s apart (the gate's G3), then the return. */
+function loneHits(gap: number): Row {
+  const bpm = 128, secs = 60;
+  const tr = new Track(secs, 57);
+  const b1 = Math.round((15 - T0) * bpm / 60);
+  groove(tr, bpm, 0, b1, { bass: true });
+  const stop = beat(bpm, b1);
+  tr.sub(stop, 50, 0.3, 45);
+  tr.pad(stop, 50, 0.05);
+  const hits: number[] = [];
+  for (let k = 0; k < 6; k++) { hits.push(30 + k * gap); tr.impact(30 + k * gap, 0.8); }
+  const b2 = Math.round((50 - T0) * bpm / 60);
+  groove(tr, bpm, b2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, b2);
+  return {
+    name: 'six lone hits ' + gap + ' s apart in a breakdown, then the return @' + bpm,
+    finding: 'B3',
+    limit: LIM_HITS, limitKinds: BREAKDOWN_KINDS,
+    track: tr,
+    expect: { peak: [[6, stop + 1.5], [back + PROVED_LATE + 0.2, secs]], rest: [[stop + 6, 29.95], [hits[5] + callOff(bpm) + 0.1, back - 0.05]], drops: [back], lone: hits, dropLate: PROVED_LATE },
+  };
+}
+
+/**
+ * The proof window (round 4's G1): a breakdown, the first kick back at t0, the confirming kick d s
+ * later (inside the two bars the return waits for its proof), then steady kicks from there. The show
+ * drops once, on the first kick: one hard cut to a peak scene, no breakdown, nothing called off.
+ */
+function proofWindow(bpm: number, d: number, label: string): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
+  const t0 = T0 + b2 * bar;
+  const secs = t0 + d + 16;
+  const tr = new Track(secs, 401);
+  for (let b = 0; b < b1 * 4; b++) { const t = T0 + b * bs; tr.kick(t, 0.6); tr.hat(t + bs / 2, 0.05); }
+  const stop = T0 + b1 * bar, lastKick = stop - bs;
+  tr.sub(stop, t0, 0.3, 45);
+  tr.pad(stop, t0, 0.05);
+  tr.kick(t0, 0.6);
+  let last = t0 + d;
+  for (let t = t0 + d; t < secs - 0.6; t += bs) { tr.kick(t, 0.6); tr.hat(t + bs / 2, 0.05); last = t; }
+  tr.returns.push(t0);
+  return {
+    name: 'proof window: the confirming kick ' + label + ' after the first kick back, then steady kicks @' + bpm,
+    track: tr,
+    expect: {
+      bpm: bpm, peak: [[6, lastKick + 1.5], [t0 + 0.3, secs]], rest: [[stop + 6, t0 - 0.05]], drops: [t0],
+      oneReturn: t0, drums: [[t0 + d, last]],
+    },
+  };
+}
+
+/** The window's rows: the confirming kick 1 to 3.5 s after the first, and at the window's last moment, at each tempo. */
+function proofWindows(): Row[] {
+  const out: Row[] = [];
+  for (const bpm of [85, 120, 128, 140, 159]) {
+    const win = PROOF_BEATS * 60 / bpm;
+    for (const d of [1, 2, 2.9, 3.1, 3.5]) if (d < win - 0.1) out.push(proofWindow(bpm, d, d + ' s'));
+    out.push(proofWindow(bpm, win - 0.1, (win - 0.1).toFixed(2) + ' s (the window\'s last moment)'));
+  }
+  return out;
+}
+
+/**
+ * The gate's major on e8c008e (round 5, red first): steady kicks at a reduced level, with the kick out
+ * one bar in four (dropout) or two one-bar fills (a snare roll, no kick), the master cut by dB at
+ * 24.4 s. The show stays in its peak throughout: a fill or a dropout is not a breakdown.
+ */
+function levelFill(dB: number, kind: 'dropout' | 'fills', bass: boolean): Row {
+  const bpm = 140, secs = 200, bs = 60 / bpm;
+  const tr = new Track(secs, 29);
+  const n = Math.floor((secs - T0) / bs);
+  const fills = [Math.floor((50 - T0) / (4 * bs)), Math.floor((80 - T0) / (4 * bs))];
+  for (let b = 0; b < n; b++) {
+    const bar = Math.floor(b / 4), t = beat(bpm, b);
+    const out = kind === 'dropout' ? bar % 4 === 3 : fills.indexOf(bar) >= 0;
+    // In the bar out, the kick and the bass stop (the offbeat bass passes main's kick test)
+    if (!out) { tr.kick(t, 0.6); if (bass) tr.bassNote(t + bs / 2, bs * 0.35, 0.3); }
+    else if (kind === 'fills') { tr.snare(t, 0.2); tr.snare(t + bs / 2, 0.2); }
+    for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(24.4, dB);
+  return {
+    name: 'round 5 red: ' + (kind === 'dropout' ? 'the kick out one bar in four' : 'steady kicks with one-bar fills at 50 and 80 s') + (bass ? ' (with an offbeat bass, out with the kick)' : ' (kick and hats)') + (dB ? ', level cut ' + -dB + ' dB at 24.4 s' : ', no level cut') + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/**
+ * The gate's kick-2 path (round 5, red first): a loud groove with an offbeat bass, a breakdown on a
+ * pad alone (no sub), then a quieter track (kick and hats only, the master down dB) with one-bar fills
+ * 12 and 24 s after its return. One drop at the return, then the peak throughout.
+ */
+function quieterReturn(dB: number, snares: boolean): Row {
+  const bpm = 140, bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
+  const back = T0 + b2 * bar, secs = back + 150;
+  const tr = new Track(secs, 31);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  const stop = T0 + b1 * bar;
+  tr.pad(stop, back, 0.05);
+  const fills = [b2 + Math.round(12 / bar), b2 + Math.round(24 / bar)];
+  for (let b = b2 * 4; T0 + b * bs < secs - 0.6; b++) {
+    const t = T0 + b * bs;
+    if (fills.indexOf(Math.floor(b / 4)) < 0) tr.kick(t, 0.6);
+    else if (snares) { tr.snare(t, 0.2); tr.snare(t + bs / 2, 0.2); }
+    for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  if (dB) tr.gainAt(back - 0.02, dB);
+  tr.returns.push(back);
+  return {
+    limit: dB <= -3.5 ? LIM_QUIET_RETURN : undefined, limitKinds: dB <= -3.5 ? BREAKDOWN_KINDS : undefined,
+    name: 'round 5 red: a loud groove, a breakdown on a pad alone, then a quieter kick-and-hats track' + (dB ? ' ' + -dB + ' dB down' : '') + (snares ? ' with one-bar snare fills' : ' with one bar of hats alone twice') + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+// ---- Round 5's table: a level cut against the pattern, made in the groove or inside a breakdown ----
+
+export type CutPattern = 'four' | 'dropout' | 'fills' | 'half' | 'broken';
+export const CUT_PATTERNS: CutPattern[] = ['four', 'dropout', 'fills', 'half', 'broken'];
+export const CUT_DB = [0, 3, 6, 9, 12];
+/** Where each pattern's kicks fall in a bar (beats); dropout and fills leave every fourth bar without its kick. */
+const CUT_KICKS: Record<CutPattern, number[]> = { four: [0, 1, 2, 3], dropout: [0, 1, 2, 3], fills: [0, 1, 2, 3], half: [0, 2], broken: [0, 0.75, 2.5] };
+const CUT_NAME: Record<CutPattern, string> = {
+  four: 'steady four on the floor', dropout: 'the kick and its bass out one bar in four', fills: 'a one-bar snare fill (no kick, no bass) one bar in four',
+  half: 'half time (the kick on 1 and 3)', broken: 'a broken beat (the kick on 1, 1.75 and 3.5, the snare on 2 and 4)',
+};
+
+/** `bars` bars of a round 5 pattern from t0, hats on the 16ths, an offbeat bass if `bass`. Returns its kicks. */
+function cutBars(tr: Track, bpm: number, t0: number, bars: number, p: CutPattern, bass: boolean): number[] {
+  const bs = 60 / bpm, ks: number[] = [];
+  for (let i = 0; i < bars; i++) {
+    const t = t0 + i * 4 * bs;
+    const out = (p === 'dropout' || p === 'fills') && i % 4 === 3;
+    for (let b = 0; b < 4; b++) {
+      const tb = t + b * bs;
+      if (!out && bass) tr.bassNote(tb + bs / 2, bs * 0.35, 0.3);
+      if (out && p === 'fills') { tr.snare(tb, 0.2); tr.snare(tb + bs / 2, 0.2); }
+      for (let s = 1; s < 4; s++) tr.hat(tb + s * bs / 4, 0.05);
+    }
+    if (!out) for (const k of CUT_KICKS[p]) { tr.kick(t + k * bs, 0.6); ks.push(t + k * bs); }
+    if (p === 'broken') { tr.snare(t + bs, 0.3); tr.snare(t + 3 * bs, 0.3); }
+  }
+  return ks;
+}
+
+/** A count of bars of about `secs` that ends on a bar with its kick (dropout and fills leave out bars 4, 8, ...). */
+function cutBarCount(bpm: number, secs: number): number { return 4 * Math.ceil((secs / (240 / bpm) + 1) / 4) - 1; }
+
+/**
+ * The cut made in the groove: about 70 s of the pattern at 140 BPM over a quiet pad, the master turned
+ * down dB at 24.4 s. Steady drums, whatever their level: the show plays peak scenes throughout and
+ * never drops.
+ */
+function cutGroove(dB: number, p: CutPattern, bass: boolean): Row {
+  const bpm = 140, bars = cutBarCount(bpm, 68);
+  const secs = T0 + bars * 240 / bpm + 1;
+  const tr = new Track(secs, 33);
+  const ks = cutBars(tr, bpm, T0, bars, p, bass);
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(24.4, -dB);
+  return {
+    name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB in the groove' : ', no cut') + ' @' + bpm,
+    limit: limitsOf(p, [], []).limit, limitKinds: limitsOf(p, [], []).limitKinds,
+    track: tr,
+    expect: { bpm: bpm, octave: true, peak: [[6, secs]], drops: [], drums: [[T0, ks[ks.length - 1]]] },
+  };
+}
+
+/**
+ * The cut made inside a breakdown (the quieter return): about 16 s of the pattern at full level, 12 s
+ * of breakdown on a pad alone with the master turned down dB in its middle, then about 40 s of the
+ * pattern at that level. The show rests in the breakdown, drops once on the return and plays peak
+ * scenes from there. From 3.5 dB down a marked limit (main the same).
+ */
+function cutReturn(dB: number, p: CutPattern, bass: boolean): Row {
+  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? BREAKDOWN_KINDS : []);
+  const bpm = 140, bar = 240 / bpm;
+  const b1 = cutBarCount(bpm, 16), b2 = b1 + Math.ceil(12 / bar), b3 = cutBarCount(bpm, 40);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + b3 * bar + 1;
+  const tr = new Track(secs, 35);
+  const k1 = cutBars(tr, bpm, T0, b1, p, bass);
+  const k2 = cutBars(tr, bpm, back, b3, p, bass);
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(stop + 6, -dB);
+  tr.returns.push(back);
+  return {
+    name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB inside a breakdown' : ', a breakdown, no cut') + ' @' + bpm,
+    limit: lim.limit, limitKinds: lim.limitKinds,
+    track: tr,
+    expect: {
+      bpm: bpm, octave: true, peak: [[6, k1[k1.length - 1] + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]],
+      drops: [back], drums: [[k1[0], k1[k1.length - 1]], [back, k2[k2.length - 1]]],
+    },
+  };
+}
+
+/**
+ * The cut made in the groove, then a breakdown: the pattern at full level, the master turned down dB at
+ * 24.4 s, the pattern on at that level to about 44 s, 12 s of breakdown on a pad alone, then about 24 s
+ * of the pattern again, all at the cut level. The show plays peak scenes through the cut, rests in the
+ * breakdown and drops once, on the return. From 3.5 dB down a marked limit (main the same).
+ */
+function cutGrooveBreak(dB: number, p: CutPattern, bass: boolean): Row {
+  const bpm = 140, bar = 240 / bpm;
+  const b1 = cutBarCount(bpm, 44), b2 = b1 + Math.ceil(12 / bar), b3 = cutBarCount(bpm, 24);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + b3 * bar + 1;
+  const tr = new Track(secs, 34);
+  const k1 = cutBars(tr, bpm, T0, b1, p, bass);
+  const k2 = cutBars(tr, bpm, back, b3, p, bass);
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(24.4, -dB);
+  tr.returns.push(back);
+  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? BREAKDOWN_KINDS : []);
+  return {
+    name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB in the groove, then a breakdown' : ', no cut, then a breakdown') + ' @' + bpm,
+    limit: lim.limit, limitKinds: lim.limitKinds,
+    track: tr,
+    expect: {
+      bpm: bpm, octave: true, peak: [[6, k1[k1.length - 1] + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]],
+      drops: [back], drums: [[k1[0], k1[k1.length - 1]], [back, k2[k2.length - 1]]],
+    },
+  };
+}
+
+/** A round 5 row's marked limits: the breakbeat's tempo (by its pattern), and any others by its class. */
+function limitsOf(p: CutPattern, texts: string[], kinds: string[]): Partial<Row> {
+  const why = texts.slice(), ks = kinds.slice();
+  if (p === 'broken') { why.push(LIM_BREAK); if (ks.indexOf('tempo') < 0) ks.push('tempo'); }
+  return why.length ? { limit: why.join('; '), limitKinds: ks } : {};
+}
+
+/**
+ * What must not end a breakdown (round 5: the cost of ending one on kicks at any level). A snare build
+ * in the breakdown's last four bars (two bars of quarters, a bar of eighths, a bar of sixteenths,
+ * rising), on a pad alone or over a held sub, then the return at full level: the show rests through
+ * the build and drops on the return.
+ */
+function snareBuild(bpm: number, sub: boolean): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + 4 * Math.ceil(16 / bar / 4);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + 20;
+  const tr = new Track(secs, 37);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  if (sub) tr.sub(stop, back, 0.3, 45);
+  tr.riser(back - 4 * bar, back, 0.25);
+  for (let i = 0; i < 4; i++) {
+    const per = i < 2 ? 1 : i === 2 ? 2 : 4;
+    for (let s = 0; s < 4 * per; s++) tr.snare(back - (4 - i) * bar + s * bs / per, 0.2 + 0.2 * (i * 4 * per + s) / (16 * per));
+  }
+  groove(tr, bpm, b2 * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'round 5: a snare build (quarters, eighths, sixteenths) over the last four bars of a breakdown on ' + (sub ? 'a held sub and a pad' : 'a pad alone') + ', then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/**
+ * What must not end a breakdown (round 5): quiet kick-like thumps in a breakdown on a pad alone (a kick
+ * 12 dB under the groove's, once, then twice a beat apart), then the return at full level. The show
+ * rests through them, never flashes on them, and drops on the return.
+ */
+function quietThumps(bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(16 / bar);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + 20;
+  const tr = new Track(secs, 39);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  const q = 0.6 * Math.pow(10, -12 / 20);
+  tr.kick(stop + 7, q);
+  tr.kick(stop + 11, q);
+  tr.kick(stop + 11 + bs, q);
+  groove(tr, bpm, b2 * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'round 5: quiet thumps (a kick 12 dB down, once, then twice a beat apart) in a breakdown on a pad alone, then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+/**
+ * Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so
+ * 'kicking' drops out between kicks. Round 5: the count towards a breakdown ends at each kick (lowNext),
+ * so it never reaches 3 s: steady peak scenes.
+ */
+function halfTimeLevel(bpm: number): Row {
+  const secs = 60;
+  const tr = new Track(secs, 23);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true, kickEvery: 2 });
+  tr.gainAt(24.4, -9);
+  return {
+    name: 'half-time kick, level cut 9 dB at 24.4 s @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, octave: true, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/** A row built at another sample rate (the gate's G4). */
+function atRate(rate: number, make: () => Row): Row {
+  const was = SR;
+  setRate(rate);
+  try {
+    const r = make();
+    r.sampleRate = rate;
+    r.name += ' at ' + (rate / 1000) + ' kHz';
+    r.finding = 'B1';
+    return r;
+  } finally { setRate(was); }
+}
+
+/** A held 45 Hz sine and nothing else: no kick, ever. */
+function heldSine(): Row {
+  const secs = 30;
+  const tr = new Track(secs, 59);
+  tr.sub(0.5, secs, 0.3, 45);
+  return { name: 'a held 45 Hz sine alone', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true, noKicksFrom: 1 } };
+}
+
+function quietMinute(): Row {
+  const bpm = 128, secs = 130;
+  const tr = new Track(secs, 81);
+  const n1 = Math.floor((40 - T0) * bpm / 60);
+  groove(tr, bpm, 0, n1, { bass: true });
+  tr.crowd(beat(bpm, n1), 100, 0.01);
+  tr.talk(beat(bpm, n1) + 5, 95, 0.04);
+  const n2 = Math.ceil((100 - T0) * bpm / 60);
+  groove(tr, bpm, n2, Math.floor((secs - T0) * bpm / 60), { bass: true });
+  const back = beat(bpm, n2);
+  return {
+    name: 'a quiet minute between two DJs (crowd, talking) @128',
+    track: tr,
+    expect: {
+      bpm: bpm, phase: [back + 10, secs],
+      peak: [[6, beat(bpm, n1 - 1) + 1.5], [back + 0.5, secs]],
+      rest: [[beat(bpm, n1 - 1) + 6, back - 0.05]], drops: [back],
+    },
+  };
+}
+
+function talking(): Row {
+  const secs = 180;
+  const tr = new Track(secs, 91);
+  tr.crowd(0, secs, 0.02);
+  tr.talk(1, secs, 0.08);
+  return { name: 'talking and crowd noise, no music', finding: 'B1', limit: LIM_TALK, track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
+}
+
+function silence(): Row {
+  const secs = 600;
+  const tr = new Track(secs, 101);
+  tr.floor(0, secs);
+  return { name: 'silence for ten minutes', track: tr, expect: { rest: [[REST_FROM, secs]], drops: [], noFlash: true } };
+}
+
+
+// ---- The sweeps (round 3): the table grows by axes, not by hand-picked rows ----
+
+/** Invariant B: the show is out of its breakdown within this many beats of steady drums starting, and stays out. */
+export const B_BEATS = 8;
+/** The share of kicks the engine hears on the tempo and phase sweep, at every tempo and phase. */
+export const HEARD_SHARE = 0.9;
+/** The engine's analysis hop at 44.1 and 48 kHz (samples). */
+const HOP_SAMPLES = 512;
+
+/** A row built when it is first run, at its own sample rate, and dropped after it is judged. */
+function lazy(name: string, rate: number, make: () => { track: Track; expect: Expect }, extra: Partial<Row> = {}): Row {
+  let built: { track: Track; expect: Expect } | null = null;
+  const get = function (): { track: Track; expect: Expect } {
+    if (!built) {
+      const was = SR;
+      setRate(rate);
+      try { built = make(); } finally { setRate(was); }
+    }
+    return built;
+  };
+  const r = { name: name, sampleRate: rate === 48000 ? undefined : rate, done: function () { built = null; } } as Row;
+  for (const k in extra) (r as unknown as Record<string, unknown>)[k] = (extra as Record<string, unknown>)[k];
+  Object.defineProperty(r, 'track', { get: function () { return get().track; }, enumerable: true });
+  Object.defineProperty(r, 'expect', { get: function () { return get().expect; }, enumerable: true });
+  return r;
+}
+
+/** The tempos whose beat is a whole number of hops at a rate, from 85 to 170 BPM (n hops per beat). */
+export function wholeHopTempos(rate: number): { n: number; bpm: number }[] {
+  const out: { n: number; bpm: number }[] = [];
+  const per = rate * 60 / HOP_SAMPLES; // hops per minute
+  for (let n = Math.ceil(per / 170); n <= Math.floor(per / 85); n++) out.push({ n: n, bpm: per / n });
+  return out;
+}
+
+/**
+ * The gate's G1 class: silence, then a dry kick with offbeat hats from about 12.5 s. With `n` hops per
+ * beat and `ph` in eighths of a hop, every kick starts at that phase inside its hop; with `bpm` alone
+ * the phase drifts. The show rests in the silence, drops on the first kick, and hears the kicks.
+ */
+function tempoPhase(rate: number, n: number, bpm: number, ph: number | null): Row {
+  const label = 'sweep tempo/phase: silence, then kick + hats @' + bpm.toFixed(2) + (ph === null ? '' : ' phase ' + ph + '/8') + ' at ' + (rate / 1000) + ' kHz';
+  const slow = bpm < 97;
+  return lazy(label, rate, function () {
+    const secs = 28;
+    const tr = new Track(secs, 201);
+    tr.floor(0, secs);
+    const k0 = Math.ceil(12.5 * SR / HOP_SAMPLES);
+    const s0 = k0 * HOP_SAMPLES + (ph === null ? 0.3 * HOP_SAMPLES : ph * HOP_SAMPLES / 8);
+    const step = n > 0 ? n * HOP_SAMPLES : SR * 60 / bpm; // samples per beat
+    const first = s0 / SR;
+    let last = first;
+    for (let j = 0; ; j++) {
+      const t = (s0 + j * step) / SR;
+      if (t > secs - 0.6) break;
+      tr.kick(t, 0.6);
+      tr.hat(t + step / SR / 2, 0.05);
+      last = t;
+    }
+    return {
+      track: tr,
+      expect: {
+        bpm: bpm, phase: [first + 6, secs], rest: [[11, first - 0.05]], peak: [[first + 0.5, secs]],
+        drops: [first], drums: [[first, last]], heard: HEARD_SHARE,
+      },
+    };
+  }, { limit: slow ? LIM_CLOCK_SLOW : LIM_CLOCK, limitKinds: slow ? ['phase', 'tempo'] : ['phase'] });
+}
+
+export type Pattern = 'four' | 'half' | 'dnb' | 'break' | 'sync' | 'dropout';
+/** Where each pattern's kicks fall in a bar (beats). */
+const KICK_AT: Record<Pattern, number[]> = {
+  four: [0, 1, 2, 3], half: [0, 2], dnb: [0, 2.5], break: [0, 0.75, 2.5], sync: [0, 1.5], dropout: [0, 1, 2, 3],
+};
+const SNARE_AT: Record<Pattern, number[]> = { four: [], half: [], dnb: [1, 3], break: [1, 3], sync: [1, 3], dropout: [] };
+const PATTERN_NAME: Record<Pattern, string> = {
+  four: 'four on the floor', half: 'half time (kick on 1 and 3)', dnb: 'two-step drum and bass (kick on 1 and 3.5, snare on 2 and 4)',
+  break: 'a breakbeat (kick on 1, 1.75 and 3.5, snare on 2 and 4)', sync: 'the syncopated kick (on 1 and 2.5, snare on 2 and 4)',
+  dropout: 'four on the floor, the kick out every fourth bar',
+};
+export const PATTERNS: Pattern[] = ['four', 'half', 'dnb', 'break', 'sync', 'dropout'];
+export const CELL_TEMPOS = [85, 125, 170];
+
+export interface Cell {
+  pattern: Pattern;
+  bpm: number;
+  rate?: number;
+  pad?: number;   // a held chord in the mids, all through the row (default 0.04)
+  lead?: number;  // a plucked saw arpeggio in eighths, all through the row
+  sub?: number;   // a held 45 Hz sub under it all
+  comp?: number;  // dB of gain into the master's limiter (0: none)
+  mic?: boolean;  // through the laptop microphone's low cut (default true)
+}
+
+/**
+ * One cell of the pattern sweep: about 16 s of the pattern, about 12 s of breakdown (held sub, the
+ * pad and lead go on), then about 16 s of the pattern again. The show plays peak scenes while the
+ * drums play, rests in the breakdown, drops once on the return, and keeps the beat on the kicks.
+ */
+function cell(c: Cell): Row {
+  const rate = c.rate || 48000;
+  const pad = c.pad === undefined ? 0.04 : c.pad;
+  const parts = ['pad ' + pad];
+  if (c.lead) parts.push('lead ' + c.lead);
+  if (c.sub) parts.push('sub ' + c.sub);
+  if (c.comp) parts.push('limiter ' + c.comp + ' dB');
+  if (c.mic === false) parts.push('no mic model');
+  const label = 'sweep ' + c.pattern + ' @' + c.bpm + ', ' + parts.join(', ') + (rate !== 48000 ? ' at ' + (rate / 1000) + ' kHz' : '');
+  return lazy(label, rate, function () {
+    const bs = 60 / c.bpm, bar = 4 * bs;
+    const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar), b3 = b2 + Math.ceil(16 / bar);
+    const secs = T0 + b3 * bar + 1;
+    const tr = new Track(secs, 301);
+    const onBeat: number[] = [];
+    const play = function (from: number, to: number): number[] {
+      const ks: number[] = [];
+      for (let b = from; b < to; b++) {
+        const t = T0 + b * bar;
+        const out = c.pattern === 'dropout' && (b - from) % 4 === 3;
+        if (!out) {
+          for (const k of KICK_AT[c.pattern]) {
+            tr.kick(t + k * bs, 0.6); ks.push(t + k * bs);
+            if (k === Math.round(k)) onBeat.push(t + k * bs);
+          }
+        }
+        for (const sn of SNARE_AT[c.pattern]) tr.snare(t + sn * bs, 0.3);
+        for (let h = 0; h < 8; h++) tr.hat(t + h * bs / 2, 0.05);
+      }
+      return ks;
+    };
+    const k1 = play(0, b1);
+    tr.sub(T0 + b1 * bar, T0 + b2 * bar, 0.3, 45);
+    const k2 = play(b2, b3);
+    tr.pad(T0, secs - 0.5, pad);
+    if (c.lead) tr.lead(T0, secs - 0.5, c.bpm, c.lead);
+    if (c.sub) tr.sub(T0, secs - 0.5, c.sub, 45);
+    if (c.comp) tr.limit(c.comp, 0.6 + (c.sub || 0));
+    if (c.mic === false) tr.noMic();
+    const lastKick = k1[k1.length - 1], back = k2[0];
+    // The breakdown's sub comes in where the drums stop: without the mic's low cut it is heard as a kick
+    const stop = T0 + b1 * bar;
+    tr.returns.push(back);
+    return {
+      track: tr,
+      expect: {
+        bpm: c.bpm, octave: true, phase: [back + 5, secs], onBeat: onBeat,
+        peak: [[6, lastKick + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]],
+        drops: [back], drums: [[k1[0], lastKick], [back, k2[k2.length - 1]]],
+      },
+    };
+  }, cellLimit(c));
+}
+
+/** The marked limits of a pattern cell, by its pattern and tempo (each also run on main). */
+function cellLimit(c: Cell): Partial<Row> {
+  const why: string[] = [];
+  const kinds: string[] = [];
+  const add = function (text: string, ks: string[]): void { why.push(text); for (const k of ks) if (kinds.indexOf(k) < 0) kinds.push(k); };
+  if (c.pattern === 'dnb' || c.pattern === 'break' || c.pattern === 'sync') add(LIM_SNARE, ['kickfx']);
+  if (c.pattern === 'break') add(LIM_BREAK, ['phase', 'tempo']);
+  if (c.pattern === 'half') add(LIM_HALF, ['phase']);
+  if (c.bpm < 90) add(LIM_SLOW, c.pattern === 'four' || c.pattern === 'dropout' ? ['phase'] : BREAKDOWN_KINDS.concat(['phase']));
+  return why.length ? { limit: why.join('; '), limitKinds: kinds } : {};
+}
+
+export function sweeps(): Row[] {
+  const out: Row[] = [];
+  // G1's class: every tempo whose beat is a whole number of hops, at eight phases of the hop, and a
+  // drifting phase at every 2.5 BPM, at 48 and 44.1 kHz
+  for (const rate of [48000, 44100]) {
+    for (const w of wholeHopTempos(rate)) for (let ph = 0; ph < 8; ph++) out.push(tempoPhase(rate, w.n, w.bpm, ph));
+    for (let bpm = 85; bpm <= 170; bpm += 2.5) out.push(tempoPhase(rate, 0, bpm, null));
+  }
+  // G2's and G3's classes: pattern x tempo x the level of the pad (or a lead) over them
+  for (const p of PATTERNS) {
+    for (const bpm of CELL_TEMPOS) {
+      for (const pad of [0.04, 0.1, 0.15, 0.3, 0.5, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad }));
+      for (const lead of [0.1, 0.3, 0.7]) out.push(cell({ pattern: p, bpm: bpm, lead: lead }));
+    }
+  }
+  // One axis at a time from those cells: the master's limiter (with a held sub for it to squeeze the
+  // kick against), the microphone model off, and 44.1 kHz
+  for (const p of PATTERNS) {
+    for (const bpm of CELL_TEMPOS) {
+      for (const pad of [0.15, 0.7]) for (const comp of [0, 4, 6]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, sub: 0.15, comp: comp }));
+      for (const pad of [0.04, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, mic: false }));
+      for (const pad of [0.04, 0.7]) out.push(cell({ pattern: p, bpm: bpm, pad: pad, rate: 44100 }));
+    }
+  }
+  return out;
+}
+
+export function rows(): Row[] {
+  const out: Row[] = [];
+  // A loud room: a held sub under the kick. The louder hat is an open hat
+  // above 1 kHz at 0.8 over the kick's 0.6; the offbeat bass a plucked
+  // 55 Hz note. Main pulses the picture on them (onKick off the kick).
+  for (const bpm of [120, 128, 138, 150]) {
+    out.push(steady(bpm, '', { sub: 0.3 }));
+    out.push(steady(bpm, '+ louder offbeat hat', { sub: 0.3, loudHat: true }, 'B2'));
+    out.push(steady(bpm, '+ offbeat bass', { sub: 0.3, bass: true }, 'B2'));
+    out.push(steady(bpm, '+ both', { sub: 0.3, loudHat: true, bass: true }, 'B2'));
+  }
+  for (const dB of [-6, -9, -12, 6, 9, 12]) out.push(level(dB));
+  for (const dB of [6, 4, 3, 2]) out.push(compressed(dB));
+  // The gate's B2 run: the hat louder than the kick, over a limited master
+  for (const bpm of [128, 140]) out.push(compressed(6, bpm, { loudHat: true }, 'B2'));
+  const both = compressed(6, 140, { loudHat: true, bass: true }, 'B2');
+  both.limit = 'at the microphone the offbeat bass note is louder in the bass band than the limited kick';
+  out.push(both);
+  out.push(clipped(140));
+  for (const bpm of [128, 140]) {
+    for (const bars of [8, 32]) {
+      out.push(breakdown(bpm, bars, {}));
+      out.push(breakdown(bpm, bars, { impact: true }));
+      out.push(breakdown(bpm, bars, { build: true }));
+    }
+  }
+  for (const bpm of [120, 128, 140]) out.push(sparse(bpm, 2, true));
+  for (const bpm of [128, 140]) out.push(sparse(bpm, 4, true));
+  for (const bpm of [120, 128, 140]) out.push(sparse(bpm, 2, false));
+  for (const bpm of [128, 140]) out.push(sparse(bpm, 4, false));
+  for (const bpm of [120, 128, 140]) { out.push(sparseReturn(bpm, 2, true)); out.push(sparseReturn(bpm, 2, false)); }
+  for (const bpm of [128, 140]) out.push(sparseReturn(bpm, 4, true));
+  // Swells in the bass band during a breakdown: two equal tones beating, a tremolo, a pumped sub.
+  // Main and plan A get them right but for 4 Hz beating with nothing else (a marked limit).
+  for (const hz of [1.5, 2, 2.5, 3, 4]) {
+    for (const pad of [false, true]) {
+      const r = beating(hz, pad, 'beat');
+      if (hz === 4 && !pad) r.limit = LIM_SWELL;
+      out.push(r);
+    }
+  }
+  out.push(beating(2, false, 'tremolo'));
+  out.push(beating(0, true, 'pump'));
+  for (const gap of [1.4, 1.65, 1.9, 2.5]) out.push(loneHits(gap));
+  for (const rate of [44100, 48000, 96000, 192000]) {
+    out.push(atRate(rate, function () { return steady(128, '', { sub: 0.3 }); }));
+    out.push(atRate(rate, function () { return compressed(2); }));
+    out.push(atRate(rate, heldSine));
+    out.push(atRate(rate, function () { return breakdown(140, 8, {}); }));
+  }
+  out.push(compressedStep(12));
+  out.push(compressedStep(-12));
+  out.push(compressedLong());
+  out.push(compressedReturn());
+  out.push(twoHits());
+  out.push(beatingSubs());
+  out.push(silentOpening());
+  out.push(kickIntro());
+  out.push(quietMinute());
+  out.push(talking());
+  out.push(silence());
+  for (const r of proofWindows()) out.push(r);
+  for (const bpm of [120, 140]) out.push(halfTimeLevel(bpm));
+  for (const kind of ['dropout', 'fills'] as const) for (const bass of [true, false]) for (const dB of [0, -6, -9, -12]) out.push(levelFill(dB, kind, bass));
+  for (const dB of [0, -3, -3.5, -4, -5, -6, -9]) for (const sn of [true, false]) out.push(quieterReturn(dB, sn));
+  for (const p of CUT_PATTERNS) for (const bass of [true, false]) for (const dB of CUT_DB) { out.push(cutGroove(dB, p, bass)); out.push(cutGrooveBreak(dB, p, bass)); out.push(cutReturn(dB, p, bass)); }
+  for (const bpm of [128, 140]) for (const sub of [false, true]) out.push(snareBuild(bpm, sub));
+  for (const bpm of [128, 140]) out.push(quietThumps(bpm));
+  return out.concat(sweeps());
+}
