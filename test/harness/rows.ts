@@ -94,7 +94,6 @@ const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud 
 const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
 /** The quieter return's kinds: a breakdown's, and a flash taken back when the kicks after it fall short of a drop's bass. */
 const QUIET_RETURN_KINDS = BREAKDOWN_KINDS.concat(['lone']);
-const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression against 79af6c0, its fix the next PR: a breakdown with no kick and no bass carried by snares over a pad is heard as steady kicks at a low level (a turn of the master), so the show never rests in it and the return gets no drop';
 
 function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
 
@@ -730,7 +729,6 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   // After a called-off hit, a return within DOUBT_SEC waits for its second kick
   const doubt = !m1 && back < hit + callOff(bpm) + DOUBT_SEC;
   return {
-    limit: m1 ? KNOWN_M1 : undefined, limitKinds: m1 ? BREAKDOWN_KINDS : undefined,
     name: 'gate r5 ' + (m1 ? 'M1' : 'M2') + ': ' + (m1 ? bars + '-bar breakdown with no kick and no bass, ' + kind + (kind === 'snares 2 and 4' ? ' and hats' : '') + ' over a pad' : '16-bar ' + (subbed ? 'held-sub' : 'pad') + ' breakdown, a lone ' + kind.replace(' over a held sub', '')) + ', then the return @' + bpm,
     track: tr,
     expect: {

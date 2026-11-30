@@ -52,6 +52,9 @@ const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
 // this many beats (two bars: four on the floor, half time and broken beats
 // alike); a first kick with none after it was a lone hit and is called off.
 const PROOF_BEATS = 8;
+// The mids and the highs both under this share of their loud levels: every band fell together (a turn
+// of the master); a breakdown carried by percussion keeps one of them over it
+const ALL_FELL = 0.33;
 // After a return that was called off, every return for this long waits for
 // its proof inside the breakdown (no flash, no cut until a second kick): a
 // wrong return costs the audience one flash, never a storm.
@@ -95,14 +98,16 @@ function ema(dt: number, tau: number): number {
  * verdict; its truth table is test/low-since.test.ts. It counts only while something is heard, no
  * return waits for its proof, the show is not in a breakdown already, and the kick is gone: silence,
  * no kick for 3.5 beats (kickless), or the sustained bass fallen away (quiet: under 0.22 of the
- * room's loud level) with no kicks going on (three in 2.5 s: kicking), so a turn of the master or
- * the room during steady kicks is not a breakdown. Anything else ends the count, whatever the level:
+ * room's loud level). Only kicks going on (three in 2.5 s: kicking) with every band fallen together
+ * (all: the mids and the highs too) are a turn of the master or the room, not a breakdown; the bass
+ * alone gone (a breakdown carried by snares or claps heard as kicks, a DJ's bass kill) or a quiet room
+ * (a voice now and then heard as a kick) counts. Anything else ends the count, whatever the level:
  * steady kicks at any level are the drums. A breakdown keeps its own start (breakSince).
  */
 export function lowNext(prev: number, time: number, hearing: boolean, waiting: boolean, inBreakdown: boolean,
-  signal: boolean, kickless: boolean, quiet: boolean, kicking: boolean): number {
+  signal: boolean, kickless: boolean, quiet: boolean, kicking: boolean, all: boolean): number {
   if (!hearing || waiting || inBreakdown) return -1;
-  if (signal && !kickless && (!quiet || kicking)) return -1;
+  if (signal && !kickless && (!quiet || (kicking && all))) return -1;
   return prev >= 0 ? prev : time;
 }
 
@@ -538,6 +543,9 @@ export class AudioEngine {
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
+    // Every band fell together (the mids and the highs too, under ALL_FELL of their loud levels): the
+    // master or the room was turned down, while a breakdown that keeps its percussion keeps one of them
+    const all = this.midMid < ALL_FELL * this.midRef && this.highMid < ALL_FELL * this.highRef;
     const proofSec = PROOF_BEATS * beatSec;
     // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it;
     // with the full bass a return has, it is what a drop and the proof of a return ask
@@ -558,7 +566,7 @@ export class AudioEngine {
     if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
     // The count towards a breakdown: the kick drum gone, either the bass fell away, or there is still
     // sub-bass but nothing is hitting in it (pads, sustained notes)
-    this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking);
+    this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking, all);
     if (this.lowSince >= 0 && !fresh && time - this.lowSince > 3 && warm) {
       this.inBreakdown = true;
       this.breakSince = this.lowSince;
