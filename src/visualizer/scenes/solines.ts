@@ -74,7 +74,7 @@ vec3 lineField(vec2 p, float side, float camH, float refl) {
   float nf = (gCam + z) / DZ;
   float n0 = floor(nf);
   float waveF = mix(16.0, 0.3, smoothstep(0.0, 0.16, uPhrase));          // a light front rolls in on each phrase
-  float waveA = 1.0 - smoothstep(0.12, 0.2, uPhrase);
+  float waveA = smoothstep(0.0, 0.025, uPhrase) * (1.0 - smoothstep(0.12, 0.2, uPhrase));   // 0 on both sides of the phrase's wrap
   float dropF = 0.3 + 22.0 * uDrop * uDrop;                                // and a brighter one on the drop
   vec3 acc = vec3(0.0);
   for (int k = -2; k <= 3; k++) {
@@ -289,7 +289,7 @@ void main() {
     vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
     float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
     float rim = pow(max(1.0 - n.z, 0.0), 1.2);
-    float sw = mix(-1.5, 1.5, smoothstep(0.0, 0.4, uBar));
+    float sw = mix(-2.2, 2.2, smoothstep(0.0, 0.4, uBar));                     // starts and ends off the logo: no pop at the bar's wrap
     float sweep = exp(-sq((lp.x + lp.y * 1.6 - sw) * 5.0)) * (1.0 - smoothstep(0.35, 0.45, uBar));
     face += cSun * (spec * 2.2 + rim * mix(0.6, 1.0, ecl) * (1.6 + 1.2 * uBeat + 1.5 * uDrop)) + cSun * sweep * (0.5 + 2.2 * (1.0 - t)) * (0.5 + 0.5 * uInt);
     float ang = length(n.xy) > 1e-4 ? atan(n.y, n.x) : 0.0;                         // atan(0, 0) is undefined (the flat face)
