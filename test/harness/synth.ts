@@ -106,6 +106,52 @@ export class Track {
     return this;
   }
 
+  /**
+   * A kick whose bass comes late, as on tech trance: its click and a short knock in the mids at t, and a
+   * `hz` sub that starts 14 dB under its peak, swells evenly (in dB) to the peak `late` s after the click
+   * and dies away (10 dB in about 100 ms). Recorded as a kick at its click.
+   */
+  lateKick(t: number, amp = 0.6, late = 0.07, hz = 50, knock = 0.3): this {
+    this.kickTimes.push(t);
+    const r = this.rand();
+    let kp = 0;
+    this.add(voice(t, late + 0.6, function (s) {
+      const env = s < late ? Math.min(1, s / 0.002) * Math.pow(10, -14 * (1 - s / late) / 20) : Math.exp(-(s - late) / 0.087);
+      const click = s < 0.004 ? (r() * 2 - 1) * 0.25 * (1 - s / 0.004) : 0;
+      kp += 2 * Math.PI * (200 + 300 * Math.exp(-s / 0.01)) / SR;
+      const top = knock * Math.min(1, s / 0.0005) * Math.exp(-s / 0.02) * Math.sin(kp);
+      return amp * (env * Math.sin(2 * Math.PI * hz * s) + click + top);
+    }));
+    return this;
+  }
+
+  /** A kick without its fundamental (a small speaker or a laptop microphone): its click and its 150 to 90 Hz punch. */
+  punchKick(t: number, amp = 0.6): this {
+    this.kickTimes.push(t);
+    const r = this.rand();
+    let ph = 0;
+    this.add(voice(t, 0.25, function (s) {
+      const f = 90 + 60 * Math.exp(-s / 0.03);
+      ph += 2 * Math.PI * f / SR;
+      const env = Math.min(1, s / 0.001) * Math.exp(-s / 0.05);
+      const click = s < 0.004 ? (r() * 2 - 1) * 0.25 * (1 - s / 0.004) : 0;
+      return amp * (env * Math.sin(ph) + click);
+    }));
+    return this;
+  }
+
+  /** A bass note with a soft attack (`attack` s): a 55 Hz saw rolled off above 200 Hz. */
+  rollNote(t: number, dur: number, amp = 0.2, hz = 55, attack = 0.02): this {
+    const lp = new Shape('lp', 200, 0.7);
+    let ph = 0;
+    this.add(voice(t, dur + 0.03, function (s) {
+      ph += hz / SR; if (ph >= 1) ph -= 1;
+      const env = Math.min(1, Math.pow(Math.sin(0.5 * Math.PI * Math.min(1, s / attack)), 2), s < dur ? 1 : Math.max(0, 1 - (s - dur) / 0.03));
+      return amp * env * lp.step(2 * ph - 1);
+    }));
+    return this;
+  }
+
   hat(t: number, amp = 0.12, decay = 0.04, hpHz = 7000): this {
     const r = this.rand();
     const hp = new Shape('hp', hpHz, 0.7);
@@ -183,6 +229,25 @@ export class Track {
       let pad = 0;
       for (const f of fs) { const p = (f * s) % 1; pad += 4 * Math.abs(p - 0.5) - 1; }
       return fade * duck * (amp * Math.sin(2 * Math.PI * hz * s) + 0.05 * pad);
+    }));
+    return this;
+  }
+
+  /**
+   * A held bass or a low pad under a sidechain left on, with no kick: on every beat from t0 it falls by
+   * `depth` (linear) over 10 ms, then comes back with time constant `release` s. 'bass': a 55 Hz sine;
+   * 'pad': a low chord (55, 82.4, 110, 164.8 Hz triangles).
+   */
+  ducked(t0: number, t1: number, bpm: number, what: 'bass' | 'pad', amp: number, release: number, depth = 0.85): this {
+    const dur = t1 - t0, bs = 60 / bpm;
+    const fs = what === 'bass' ? [55] : [55, 82.4, 110, 164.8];
+    this.add(voice(t0, dur, function (s) {
+      const fade = Math.min(1, s / 0.05, Math.max(0, dur - s) / 0.05);
+      const u = s % bs;
+      const duck = u < 0.01 ? 1 - depth * (u / 0.01) : 1 - depth * Math.exp(-(u - 0.01) / release);
+      let v = 0;
+      for (const f of fs) v += what === 'bass' ? Math.sin(2 * Math.PI * f * s) : 4 * Math.abs((f * s) % 1 - 0.5) - 1;
+      return amp * fade * duck * v / fs.length;
     }));
     return this;
   }
