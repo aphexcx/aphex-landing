@@ -2,12 +2,14 @@
 // (and a bad frame does not poison what it carries to the next); the DRAWN journey (the camera round the
 // torus, the facets' flow) never runs backwards, also when the music's beat clock is re-set at a drop or
 // the intensity falls; the light that swings across the logo never jumps; only the music's clock moves
-// anything on the beat; and the director's 4096-beat travel blocks never show.
+// anything on the beat; and the director's 4096-beat travel blocks never show. Its own exit and entrance (the
+// lamp goes out, the lamp strikes): at rest exactly its usual uniforms, a change run back leaves it where it would
+// have been, and a whole move at a set's tempos is finite, bounded, even (no wall's light jumps) and ends at home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Shaderlamp } from '../src/visualizer/scenes/shaderlamp';
-import { Frame } from '../src/visualizer/scene';
+import { AT_REST, Frame, Moment, U } from '../src/visualizer/scene';
 
 function colors() {
   return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
@@ -149,3 +151,171 @@ test('Shaderlamp: a travel 4096 beats on (the director\'s next block) draws the 
     assert.ok(Math.abs((ua.uFlow.value as number) - (ub.uFlow.value as number)) < 1e-6, 'flow at ' + x);
   }
 });
+
+// ---- Its own exit and entrance (transitions-interface.md): the lamp goes out, the lamp strikes ----
+
+const SHARED = new Set(Object.keys(U).concat(['uSeed']));
+/** The scene's own uniforms (not the shared ones, not enter()'s random seed), as numbers. */
+function ownUniforms(s: Shaderlamp): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const k of Object.keys(s.material.uniforms)) {
+    if (SHARED.has(k)) continue;
+    const v = s.material.uniforms[k].value as unknown;
+    out[k] = typeof v === 'number' ? [v] : v instanceof THREE.Matrix3 ? Array.from(v.elements) : (v as THREE.Vector3).toArray();
+  }
+  return out;
+}
+function lamp(): Shaderlamp {
+  const s = new Shaderlamp();
+  s.enter();
+  s.resize(1920, 1080);
+  return s;
+}
+/** The music's clock at `beat` (bpm), as the page's audio frame has it, the kick in. */
+function clock(bpm: number, beat: number, dt: number): Frame['audio'] {
+  const bi = Math.floor(beat), ph = beat - bi;
+  return audio({ time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4,
+    barPhase: ((bi % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 8), onKick: ph < 60 / bpm / 60, onBeat: false, onBar: false });
+}
+/** A frame of a show `beat` beats into a groove at `bpm`, with the change fields given. */
+function at(bpm: number, beat: number, dt: number, change: Partial<Frame>, variant = 0): Frame {
+  return Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt: dt,
+    colors: colors(), variant: variant }, AT_REST, change);
+}
+
+test('Shaderlamp declares the lamp going out and striking up where the contract allows them, the logo iris at a phrase', function () {
+  const m = new Shaderlamp().moves!;
+  assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'logo-iris' });
+  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } });
+});
+
+// Every way a frame says 'no own move of mine now': the uniforms are bit for bit those of the show simply playing.
+const RESTS: Array<[string, Partial<Frame>]> = [
+  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
+  ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
+  ['the set\'s hand-over playing over it as it comes in on a drop (not own)', { arrive: 0.3, moment: 'drop', own: false, moveBeats: 1 }],
+  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }],
+  ['its own drop entrance at its last frame (arrive 1)', { arrive: 1, moment: 'drop', own: true, moveBeats: 1 }],
+  ['its own phrase entrance at its last frame (arrive 1)', { arrive: 1, moment: 'phrase', own: true, moveBeats: 4 }],
+];
+for (const [name, change] of RESTS) {
+  test('Shaderlamp at rest, ' + name + ': exactly its usual picture', function () {
+    for (const variant of [0, 3, 6]) {
+      const a = lamp(), b = lamp();
+      for (let i = 0; i < 30; i++) {
+        a.update(at(128, 20 + i / 30, 1 / 60, {}, variant));
+        b.update(at(128, 20 + i / 30, 1 / 60, change, variant));
+        assert.deepEqual(ownUniforms(b), ownUniforms(a), 'look ' + variant + ', frame ' + i);
+      }
+      // and the move's own uniforms are at home: no move, the reach past every wall, the lamp at full
+      const u = ownUniforms(a);
+      assert.deepEqual([u.uMove, u.uReach, u.uEdge, u.uEmber], [[0], [1], [0, 0, 0], [1]]);
+    }
+  });
+}
+
+// A change that runs back (a breakdown called off, an entrance called off) leaves the show exactly where it would
+// have been had it never moved: from the frame its value is home again, every uniform, frame for frame.
+const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number]> = [
+  ['its exit at a breakdown, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'break', own: true, moveBeats: 8 }; }, 0.6],
+  ['its exit at a return, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.6],
+  ['its entrance on a drop, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'drop', own: true, moveBeats: 1 }; }, 0.4],
+  ['its entrance on a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4],
+  ['its entrance at a phrase, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'phrase', own: true, moveBeats: 4 }; }, 0.4],
+];
+for (const [name, change, peak] of RUN_BACK) {
+  test('Shaderlamp runs back cleanly: ' + name, function () {
+    const entrance = 'arrive' in change(0);
+    const still = lamp(), moved = lamp();
+    const N = 60;
+    let differed = false;
+    for (let i = 0; i <= 2 * N + 30; i++) {
+      const beat = 20 + i * (128 / 60) / 60;
+      // to the peak over N frames, back over N, then 30 frames at rest
+      const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
+      // an exit runs back to exit 0; an entrance runs back to arrive 0 (it is then not shown), and drawn
+      // again later it is simply playing: from then on both are the show that never moved
+      const c = entrance ? (i <= 2 * N ? change(v) : {}) : change(v);
+      still.update(at(128, beat, 1 / 60, {}));
+      moved.update(at(128, beat, 1 / 60, c));
+      if (i > 0 && i < 2 * N && JSON.stringify(ownUniforms(moved)) !== JSON.stringify(ownUniforms(still))) differed = true;
+      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(ownUniforms(moved), ownUniforms(still), 'frame ' + i);
+    }
+    assert.ok(differed, 'the move showed at all');
+  });
+}
+
+// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the move's values
+// in their bounds, even (between two frames no wall's light changes by more than a quarter, and the rim slides less
+// than its own width), its end exactly the show's usual picture, and the camera's drawn place never going back.
+const BPMS = [120, 128, 140, 174];
+const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
+  { name: 'exit at a breakdown', moment: 'break', side: 'exit', beats: 8 },
+  { name: 'exit at a return', moment: 'return', side: 'exit', beats: 3 },
+  { name: 'entrance on a drop', moment: 'drop', side: 'arrive', beats: 1 },
+  { name: 'entrance on a return', moment: 'return', side: 'arrive', beats: 3 },
+  { name: 'entrance on a return, squeezed (after a show\'s own exit)', moment: 'return', side: 'arrive', beats: 12 / 7 },
+  { name: 'entrance at a phrase', moment: 'phrase', side: 'arrive', beats: 4 },
+];
+for (const bpm of BPMS) {
+  for (const m of MOVES) {
+    test('Shaderlamp, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, even, ends at home', function () {
+      const s = lamp(), ref = lamp();
+      const spb = 60 / bpm;
+      let beat = 16, step = 0, last = -Infinity, unwrapped = 0, prevAng = NaN, dark = 0;
+      let prev: Record<string, number[]> | null = null;
+      const frames = Math.ceil(m.beats * spb * 60) + 3;
+      const stall = Math.floor(frames / 3);
+      for (let i = 0; i <= frames + 40; i++) {
+        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
+        const dt = i % 7 === 3 ? 0 : i === stall ? 0.4 : 1 / 60;
+        beat += dt / spb;
+        step += dt / spb;
+        const v = Math.min(1, step / m.beats);
+        const done = step >= m.beats;
+        const change: Partial<Frame> = done ? {} : m.side === 'exit'
+          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
+          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
+        s.update(at(bpm, beat, dt, change));
+        ref.update(at(bpm, beat, dt, {}));
+        const u = ownUniforms(s);
+        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
+        assert.deepEqual(bad, [], 'frame ' + i);
+        const [edge, rimK, rim] = u.uEdge, reach = u.uReach[0], ember = u.uEmber[0];
+        if (u.uMove[0] > 0) {
+          assert.ok(edge >= 0.125 - 1e-9 && edge <= 0.75 + 1e-9 && rimK > 0, 'edge ' + u.uEdge);
+          assert.ok(reach >= -edge - 1e-9 && reach <= 1 + edge + 1e-9, 'reach ' + reach);
+          assert.ok(rim >= 0 && rim <= 1, 'rim ' + rim);
+          if (reach < 0.5) dark++;
+          // even: a wall's light is 1 - smoothstep over two edges of the reach (its slope at most 1.5 / (2 edge)),
+          // and the rim (half width 1 / sqrt(rimK), its full width at half height 1.665 times that) slides. Its
+          // first frame is measured from rest, where the reach is past every wall (1 + edge lights them all).
+          if (prev && i !== stall) {
+            const d = Math.abs(reach - (prev.uMove[0] > 0 ? prev.uReach[0] : 1 + edge));
+            assert.ok(1.5 * d / (2 * edge) <= 0.25, 'a wall\'s light jumped by ' + (1.5 * d / (2 * edge)).toFixed(3) + ' at frame ' + i);
+            assert.ok(d < 1.665 / Math.sqrt(rimK), 'the rim jumped by ' + d.toFixed(3) + ' (its width ' + (1.665 / Math.sqrt(rimK)).toFixed(3) + ')');
+            if (prev.uMove[0] === 0) assert.ok(rim < 0.05, 'the rim came in at ' + rim);
+          }
+        } else {
+          assert.deepEqual([reach, u.uEdge, ember], [1, [0, 0, 0], 1], 'at rest, frame ' + i);
+          // an entrance ends at rest without a jump: its last frame had every wall lit, and no rim
+          if (prev && prev.uMove[0] > 0 && m.side === 'arrive' && i !== stall) {
+            const pe = prev.uEdge[0];
+            assert.ok(1.5 * Math.abs(1 + pe - prev.uReach[0]) / (2 * pe) <= 0.25 && prev.uEdge[2] < 0.05, 'the entrance ended with a jump at frame ' + i);
+          }
+        }
+        // the logo stays the lamp: dimmed at most to 60% at the end of an exit
+        assert.ok(ember >= 0.6 - 1e-9 && ember <= 1, 'ember ' + ember);
+        // the camera's drawn place round the torus never steps back (a drop's lunge only ever adds speed)
+        const ang = u.uCamAng[0];
+        if (Number.isFinite(prevAng)) { let da = ang - prevAng; da -= Math.round(da / (Math.PI * 2)) * Math.PI * 2; unwrapped += da; }
+        prevAng = ang;
+        assert.ok(unwrapped >= last - 1e-9, 'the camera went back at frame ' + i);
+        last = unwrapped;
+        if (done) assert.deepEqual(u, ownUniforms(ref), 'at home after the move, frame ' + i);
+        prev = u;
+      }
+      assert.ok(dark > 0, 'the move showed at all');
+    });
+  }
+}
