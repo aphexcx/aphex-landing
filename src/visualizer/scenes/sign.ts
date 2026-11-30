@@ -241,7 +241,7 @@ const FUR_GAP = 0.003;              // the fur keeps this far off the bar and th
 const FACE_CLEAR = 0.03;            // and no fur in the 30 mm in front of a window of dots
 const FUR_PILE = 0.09;              // the pile's depth: the outside's light is dimmed through it
 const FUR_GLOW = 18;                // how fast the dots' light carried on through the pile fades (a metre)
-export const FUR_SAG = 2.2;         // a lock's tilt towards the apparent gravity: a tangent per g per metre of length
+export const FUR_SAG = 3.0;         // a lock's tilt towards the apparent gravity: a tangent per g per metre of length
 
 /** The face's dot (column, row) at the bar's own coordinates (its centre). */
 export function dotPosition(col: number, row: number, out: THREE.Vector3): THREE.Vector3 {
@@ -1138,7 +1138,7 @@ export const FUR_SPRINGS = [{ hz: 5.0, zeta: 0.45 }, { hz: 2.6, zeta: 0.35 }];
 export const RESP_DT = 1 / 120;          // the motion's samples, seconds apart
 export const RESP_N = 192;               // 1.6 s of them: past that every spring's answer to a jolt is under 1% of it
 const GRAV = 9.81;
-const DRAG = 1.6;                        // the air's drag on the fur: m/s² for each m/s of the bar's speed
+const DRAG = 10;                        // the air's drag on the fur: m/s² for each m/s of the bar's speed (a fluffy lock falls at about 1 m/s)
 
 /** The share of the motion i steps ago in each spring's answer now: stage 1 (the roots' half) and 2 (the tips'). */
 export function springKernels(hz: number, zeta: number): [Float64Array, Float64Array] {
