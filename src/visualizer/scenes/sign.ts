@@ -438,7 +438,7 @@ void main() {
   // a dark sky with the stage's band of light on the horizon, the sign's light from above
   float band = exp(-sq((R.y + 0.02) * 9.0)) * (0.6 + 0.4 * max(dot(normalize(vec3(R.x, 0.0, R.z) + 1e-4), normalize(vec3(uStageW.x, 0.0, uStageW.z) + 1e-4)), 0.0));
   float below = max(dot(vW - uBarW, -uBarUp), 0.0);
-  vec3 env = uStageCol * band * 0.9 + uSignAvg * uLedGain * smoothstep(0.1, 0.9, R.y) * 1.4 / (1.0 + below * below * 3.0) + vec3(0.004, 0.005, 0.009);
+  vec3 env = uStageCol * band * 1.1 + uSignAvg * uLedGain * smoothstep(0.1, 0.9, R.y) * 1.2 / (1.0 + below * below * 3.0) + vec3(0.03, 0.032, 0.04) * (0.6 + 0.4 * R.y);
   float spec = pow(max(dot(R, uStageW), 0.0), 40.0) * 0.8;
   vec3 col = (env * fres + uStageCol * spec) * uAlbedo + vec3(0.003) * (1.0 - uAlbedo);
   gl_FragColor = vec4(col, 1.0);
@@ -506,7 +506,7 @@ void main() {
   float el = rd.y;
   vec3 col = mix(uHazeCol * 0.05, vec3(0.0015, 0.002, 0.005), smoothstep(-0.05, 0.75, el));
   float wash = exp(-max(el, 0.0) * 5.5) * (0.5 + 0.5 * haze(rd * 60.0));
-  col += uWashCol * wash * 0.12;
+  col += uWashCol * wash * 0.09;
   float sheets = haze(rd * 140.0 + vec3(0.0, 0.0, uStage.w * 0.6));
   col += uHazeCol * smoothstep(0.45, 0.95, sheets) * exp(-max(el, 0.0) * 2.2) * 0.07;
 
@@ -545,29 +545,38 @@ void main() {
     // the deck: a band of light under the screen
     float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - 8.0) - 22.0);
     col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
-    // the crowd's edge: rows of heads in front of the stage (planes at 14, 26 and 40 m)
-    for (int k = 0; k < 3; k++) {
-      float zc = -14.0 - float(k) * 12.0 - float(k * k) * 1.0;
-      float tc = (zc - ro.z) / rd.z;
-      vec3 c = ro + rd * tc;
-      float cell = floor(c.x / 0.55 + float(k) * 0.37);
-      float hh = hash11(cell * 1.7 + float(k) * 13.1);
-      float jump = uMisc.z * sin(6.2831853 * hh) * 0.06;
-      float cx = (cell + 0.5 - float(k) * 0.37) * 0.55 + (hh - 0.5) * 0.2;
-      float top = 1.5 + hh * 0.28 + jump;
-      float head = length(vec2((c.x - cx) * 1.15, c.y - top)) - 0.13;
-      float body = c.y - (top - 0.22);
-      float arm = hh > 0.86 ? max(abs(c.x - cx - 0.16) - 0.035, abs(c.y - top - 0.25) - 0.33) : 1.0;
-      float pole = fract(hh * 91.7) > 0.93 ? max(abs(c.x - cx + 0.1) - 0.018, c.y - top - 1.6) : 1.0;
-      float flag = fract(hh * 91.7) > 0.93 ? max(abs(c.x - cx + 0.1 - 0.35) - 0.35, abs(c.y - top - 1.35) - 0.22) : 1.0;
-      float sdf = min(min(min(head, body), arm), min(pole, flag));
-      float edge = max(uMisc.x * tc, 0.01);
-      float cov = sdown(-edge, edge, sdf);
-      if (cov > 0.0 && tc < crowdT) {
-        vec3 rim = uWashCol * 0.07 * sdown(0.0, 0.06, abs(sdf + 0.03)) * (1.0 - float(k) * 0.25);
-        col = mix(col, vec3(0.0015, 0.0015, 0.002) + rim, cov);
-        if (cov > 0.5) crowdT = tc;
-      }
+  }
+
+  // ---- the crowd's edge: rings of heads round the field (13, 24 and 38 m), seen against the stage's light ----
+  for (int k = 0; k < 3; k++) {
+    float R = k == 0 ? 13.0 : (k == 1 ? 24.0 : 38.0);
+    float N = k == 0 ? 148.0 : (k == 1 ? 274.0 : 434.0);       // heads round the ring: a whole number, so the ring closes
+    vec2 o = ro.xz - vec2(0.0, 1.0);
+    vec2 d = rd.xz;
+    float qa = dot(d, d);
+    if (qa < 1e-6) continue;
+    float qb = dot(o, d), qc = dot(o, o) - R * R;
+    float tc = (-qb + sqrt(max(qb * qb - qa * qc, 0.0))) / qa;
+    vec3 c = ro + rd * tc;
+    float az = atan(c.x, -(c.z - 1.0)) / 6.2831853 * N;         // in heads; the cut is behind the camera, at a cell's edge
+    float cell = floor(az);
+    float hh = hash11(cell * 1.7 + float(k) * 13.1 + 5.0);
+    float jump = uMisc.z * sin(6.2831853 * hh) * 0.06;
+    float x = (az - cell - 0.5) * 6.2831853 * R / N + (hh - 0.5) * 0.2;
+    float top = 1.5 + hh * 0.28 + jump;
+    float head = length(vec2(x * 1.15, c.y - top)) - 0.13;
+    float body = c.y - (top - 0.22);
+    float arm = hh > 0.86 ? max(abs(x - 0.16) - 0.035, abs(c.y - top - 0.25) - 0.33) : 1.0;
+    float other = fract(hh * 91.7);
+    float pole = other > 0.93 ? max(abs(x + 0.1) - 0.018, c.y - top - 1.6) : 1.0;
+    float flag = other > 0.93 ? max(abs(x + 0.1 - 0.35) - 0.35, abs(c.y - top - 1.35) - 0.22) : 1.0;
+    float sdf = min(min(min(head, body), arm), min(pole, flag));
+    float edge = max(uMisc.x * tc, 0.01);
+    float cov = sdown(-edge, edge, sdf);
+    if (cov > 0.0 && tc < crowdT) {
+      vec3 rim = uWashCol * 0.07 * sdown(0.0, 0.06, abs(sdf + 0.03)) * (1.0 - float(k) * 0.25);
+      col = mix(col, vec3(0.0015, 0.0015, 0.002) + rim, cov);
+      if (cov > 0.5) crowdT = tc;
     }
   }
 
@@ -728,6 +737,7 @@ uniform vec4 uTC;          // tan(half fov), radians a pixel, chase phase, insid
 uniform vec4 uPortal;      // the dot the camera dives into: centre (pixels), radius (pixels), on
 uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of the dot it is in
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
+uniform vec3 uSignCol2;    // and a second colour of the palette, for every other row of bulbs
 ${SDOWN}
 
 // one orb of radius rad at c: its emission seen along the ray (lit = its colour)
@@ -817,8 +827,8 @@ void main() {
       float q = qi + float(j);
       vec3 c = vec3(si * 2.0, ys, q * 1.5);
       float chase = fract(q / 8.0 + uTC.z);                    // period 8 bulbs: divides the beat's wrap
-      float on = 0.2 + 0.8 * sdown(0.0, 0.25, chase) + 0.3 * sdown(0.0, 0.5, abs(si) / 12.0);
-      vec3 lit = mix(uSignCol, vec3(max(uSignCol.r, max(uSignCol.g, uSignCol.b))), 0.25) * on;
+      float on = 0.08 + 0.62 * sdown(0.0, 0.25, chase) + 0.2 * sdown(0.0, 0.5, abs(si) / 12.0);
+      vec3 lit = (mod(si, 2.0) < 0.5 ? uSignCol : uSignCol2) * on;
       col += orb(ro, rd, c, 0.34, lit, pxw) * fog;
     }
   }
@@ -834,7 +844,7 @@ void main() {
     float open = smoothstep(40.0, 700.0, R);
     vec3 inner = uSignCol * 1.6 * sdown(0.0, R * 0.3, R - dpx);
     col = mix(hot, col + inner, open);
-    add += uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
+    add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
     alpha *= m;
   }
   gl_FragColor = vec4(col * alpha + add, alpha);
@@ -892,13 +902,13 @@ function buildFur(): THREE.InstancedBufferGeometry {
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
   const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
   const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
-  const L: [number, number] = [0.08, 0.19];
+  const L: [number, number] = [0.09, 0.22];
   // top and bottom of the bar
   addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
   addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
   // the front, above and below the dots: it frames them
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, [0.05, 0.13], [6, 9]);
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, [0.05, 0.13], [6, 9]);
+  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
+  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
   // the back
   addFur(fd, R, 700, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(-BAR_Y, BAR_Y), BAR_BACK); n.set(0, p.y * 6, -1).normalize(); }, none, L, [6, 9]);
   // the ends: round tufts
@@ -906,12 +916,12 @@ function buildFur(): THREE.InstancedBufferGeometry {
     addFur(fd, R, 110, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
   }
   // the pole's fur, hanging down from under the bar
-  addFur(fd, R, 560, function (p, n) {
+  addFur(fd, R, 720, function (p, n) {
     const a = R() * Math.PI * 2;
     const y = U01(FUR_POLE_LOW, -0.02);
     n.set(Math.cos(a), 0, Math.sin(a));
     p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
-  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.08, 0.17], [6, 9]);
+  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2], [6, 9]);
   // the tuft on top
   addFur(fd, R, 110, function (p, n) {
     const a = R() * Math.PI * 2;
@@ -989,17 +999,23 @@ function hashN(i: number): number { const x = Math.sin(i * 12.9898 + 78.233) * 4
 // Camera poses: where a fan stands, looking up at the totem (world: y up, the stage towards -z)
 // ---------------------------------------------------------------------------------------------------------
 
-interface Pose { eye: [number, number, number]; look: [number, number, number]; fov: number; roll: number }
-// look: the point looked at, relative to the bar's centre
+interface Pose { eye: [number, number, number]; look: [number, number, number]; fov: number; roll: number; reveal: number }
+// eye and look in the bar's own frame at rest (x along the bar, y up its face, z out of the dots; metres from the
+// centre of the dots); reveal: metres the look drops while a figure plays and the word is off the bar, to bring
+// the stage's logo into the picture
 export const POSES: Pose[] = [
-  { eye: [0.4, 2.2, 1.6], look: [0.05, -0.72, 0.0], fov: 72, roll: -3 },      // close, from below (the photos)
-  { eye: [1.0, 1.95, 3.1], look: [0.15, -0.5, 0.0], fov: 56, roll: 3 },       // further back: the stage, the crowd (the video)
-  { eye: [-1.05, 2.15, 1.8], look: [0.1, -0.56, 0.0], fov: 68, roll: 3 },       // from the left
-  { eye: [0.2, 2.3, 0.95], look: [0.0, -0.62, 0.0], fov: 70, roll: -5 },      // right under it
+  { eye: [0.25, -0.8, 1.3], look: [0.0, -0.5, 0.0], fov: 72, roll: -8, reveal: 0.35 },   // close, from below (the photos)
+  { eye: [0.9, -0.5, 3.0], look: [0.2, -0.75, -0.3], fov: 58, roll: 3, reveal: 0.0 },    // further back (the video)
+  { eye: [-0.85, -0.55, 2.0], look: [-0.45, -0.65, -0.9], fov: 68, roll: 4, reveal: 0.3 }, // from the left
+  { eye: [0.12, -0.95, 0.95], look: [0.0, -0.45, -0.1], fov: 72, roll: -5, reveal: 0.6 }, // right under it
 ];
 const PIVOT = new THREE.Vector3(0, 2.05, 0);   // the hand that holds it (world)
-const BASE_PITCH = 0.13;                       // the face is tipped a little towards the crowd
+const BASE_PITCH = 0.45;                       // the face is tipped down towards the crowd, as he holds it
 const BASE_YAW = -0.25;                        // and turned a little, its right end nearer
+const REST_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(BASE_PITCH, BASE_YAW, 0, 'YXZ'));
+const REST_BAR = PIVOT.clone().sub(new THREE.Vector3(0, GRIP_Y, POLE_Z).applyQuaternion(REST_Q));
+
+interface RigPose { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: number; reveal: number }
 
 /** Where the camera stands in a phrase: the three crowd views in turn (shifting each loop), right under it in the
  *  dive's phrase when there is no dive; near it in a breakdown. */
@@ -1110,6 +1126,7 @@ export class Sign extends Base {
     uPortal: { value: new THREE.Vector4() },
     uExit: { value: new THREE.Vector4() },
     uSignCol: { value: new THREE.Color() },
+    uSignCol2: { value: new THREE.Color() },
   };
   private dustU = { uDrift: { value: new THREE.Vector3() } };
 
@@ -1123,9 +1140,10 @@ export class Sign extends Base {
   private diveB = 0;          // beats into the dive, on the music's clock (glides over any step of the clock)
   private diveVariant = 0;
   private lastPhraseVar = -1;
-  private from = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0 };
-  private to = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0 };
-  private cur = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0 };
+  private from: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
+  private to: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
+  private cur: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
+  private figWin = 0;         // 0..1: a figure plays and the word is off the bar (the camera shows the stage's logo)
   private transStart = -1e9;
   private entered = false;
   private enterBeat = 0;
@@ -1220,7 +1238,7 @@ export class Sign extends Base {
     this.pipeMat = mat(PIPE_VS, PIPE_FS, {});
     this.pipeMat.uniforms = Object.assign({}, this.pipeMat.uniforms, { uAlbedo: { value: 1 } });
     const pipeLen = 3.6;
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, pipeLen, 20, 1, true), this.pipeMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, pipeLen, 20, 1, true), this.pipeMat);
     pipe.position.set(0, FUR_POLE_LOW + 0.05 - pipeLen / 2, POLE_Z);
     this.totem.add(pipe);
     this.cableMat = mat(PIPE_VS, PIPE_FS, {});
@@ -1229,7 +1247,7 @@ export class Sign extends Base {
     for (let i = 0; i <= 160; i++) {
       const y = FUR_POLE_LOW + 0.02 - i * 0.02;
       const a = i * 0.02 / 0.42 * Math.PI * 2;
-      helix.push(new THREE.Vector3(Math.cos(a) * 0.021, y, POLE_Z + Math.sin(a) * 0.021));
+      helix.push(new THREE.Vector3(Math.cos(a) * 0.026, y, POLE_Z + Math.sin(a) * 0.026));
     }
     const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, 0.0042, 6, false), this.cableMat);
     this.totem.add(cable);
@@ -1373,6 +1391,8 @@ export class Sign extends Base {
     const wayVariant = this.diving ? (b < 12 ? this.diveVariant : this.diveVariant + 1) : variant;
     const way = this.diving && b < 12 ? WAY.DIVE : wayFor(wayVariant, a.breakdown);
     const fig = this.diving ? FIG.NONE : figureFor(variant, a.breakdown);
+    // the figure's bar: the look eases down to the stage over the beat before it and back up over its last beat
+    this.figWin = fig !== FIG.NONE ? smooth(FIG_FROM - 1, FIG_FROM, pb) * (1 - smooth(15, 16, pb)) : 0;
     this.hue = signHue(wayVariant);
     this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pb, beatPos, phase, kick, inten, bass);
     this.ledTex.needsUpdate = true;
@@ -1416,7 +1436,7 @@ export class Sign extends Base {
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten);
-    this.u.uLedGain.value = (3.4 + 3.2 * this.flare * peak + 0.8 * bass * peak) * (0.75 + 0.25 * peak) + 0.6 * calm * (0.5 + 0.5 * Math.sin(time * 0.9));
+    this.u.uLedGain.value = (4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * (0.75 + 0.25 * peak) + 0.6 * calm * (0.5 + 0.5 * Math.sin(time * 0.9));
     this.u.uDotGain.value = 1.0 + 0.25 * this.flare * peak;
     this.festival(a, beatPos, pb, phase, inten, kick, calm, time, f);
     this.u.uCamL.value.copy(this.camera.position);
@@ -1473,14 +1493,16 @@ export class Sign extends Base {
     this.lastPhraseVar = variant;
   }
 
-  private setPose(out: { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: number }, p: Pose): void {
-    out.eye.set(p.eye[0], p.eye[1], p.eye[2]);
-    out.look.set(p.look[0], p.look[1], p.look[2]);
+  /** A pose in world: its eye from the bar's resting place, its look as an offset from the bar's centre. */
+  private setPose(out: RigPose, p: Pose): void {
+    out.eye.set(p.eye[0], p.eye[1], p.eye[2]).applyQuaternion(REST_Q).add(REST_BAR);
+    out.look.set(p.look[0], p.look[1], p.look[2]).applyQuaternion(REST_Q);
     out.fov = p.fov;
     out.roll = p.roll * Math.PI / 180;
+    out.reveal = p.reveal;
   }
-  private copyPose(out: { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: number }, p: { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: number }): void {
-    out.eye.copy(p.eye); out.look.copy(p.look); out.fov = p.fov; out.roll = p.roll;
+  private copyPose(out: RigPose, p: RigPose): void {
+    out.eye.copy(p.eye); out.look.copy(p.look); out.fov = p.fov; out.roll = p.roll; out.reveal = p.reveal;
   }
 
   /** Points the camera from eye at target with a roll; fov in degrees. */
@@ -1513,6 +1535,7 @@ export class Sign extends Base {
     P.look.lerpVectors(this.from.look, this.to.look, u);
     P.fov = this.from.fov + (this.to.fov - this.from.fov) * u;
     P.roll = this.from.roll + (this.to.roll - this.from.roll) * u;
+    P.reveal = this.from.reveal + (this.to.reveal - this.from.reveal) * u;
     // a hand-held camera: drift, a little shake, a dip on the beat
     const peak = 1 - calm;
     const sx = 0.035 * Math.sin(time * 0.71) + 0.012 * Math.sin(time * 2.3 + 1.0);
@@ -1520,6 +1543,7 @@ export class Sign extends Base {
     const sz = 0.03 * Math.sin(time * 0.43 + 0.7);
     const eye = this.tmpEye.copy(P.eye).add(this.tmpShake.set(sx, sy, sz));
     const look = this.tmpLook.copy(barC).add(P.look);
+    look.y -= this.figWin * P.reveal;
     if (!this.haveLook) { this.lookS.copy(look); this.haveLook = true; }
     this.lookS.lerp(look, 1 - Math.exp(-fin(f.dt) * 3.5));
     const roll = P.roll + 0.018 * Math.sin(time * 0.9 + 0.3);
@@ -1588,7 +1612,7 @@ export class Sign extends Base {
     // the exit orb
     const tz = -TUN_SPEED * (b + shove(b % 1));
     const ez = EXIT_Z;
-    const inside = Math.hypot(0, tz - ez) < EXIT_R;
+    const inside = tz < ez + EXIT_R;              // through the orb's near side: the festival from here on
     const exitOpen = b > 12.0;
     u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
     this.world.visible = !(cover && !exitOpen) || inside;
@@ -1602,6 +1626,8 @@ export class Sign extends Base {
     // the colour of the dot dived into
     this.ledColor(this.diveHue, this.tc);
     u.uSignCol.value.lerp(this.tc, b < 1.1 ? 1 : 0.08);
+    this.ledColor(this.diveHue + 0.4, this.tc2);
+    u.uSignCol2.value.lerp(this.tc2, b < 1.1 ? 1 : 0.08);
     void phase;
   }
 
@@ -1852,12 +1878,12 @@ export class Sign extends Base {
     // colours: the stage's light is B, the logo A, the haze C; each held to an even brightness
     lumCap(this.tc.copy(C.b).lerp(C.a, 0.3), 0.5, u.uStageCol.value);
     u.uStageCol.value.multiplyScalar(0.5 + 0.25 * peak);
-    lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.3), 0.2, u.uFillCol.value);
+    lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.3), 0.11, u.uFillCol.value);
     u.uFillCol.value.multiplyScalar(0.75 + 0.25 * peak);
     lumCap(this.tc.copy(C.c), 0.3, u.uAmbF.value);
     u.uAmbF.value.multiplyScalar(0.05);
-    lumCap(this.tc.copy(C.c).lerp(C.b, 0.3), 0.2, u.uHazeCol.value);
-    lumCap(this.tc.copy(C.b).lerp(C.c, 0.4), 0.16, u.uWashCol.value);
+    lumCap(this.tc.copy(C.c).lerp(C.b, 0.3), 0.14, u.uHazeCol.value);
+    lumCap(this.tc.copy(C.b).lerp(C.c, 0.4), 0.11, u.uWashCol.value);
     u.uWashCol.value.multiplyScalar(0.7 + 0.3 * peak + 0.25 * kick * peak);
     lumCap(this.tc.copy(C.c), 0.12, u.uWallCol.value);
     lumCap(this.tc.copy(C.a), 0.85, u.uLogoCol.value);
