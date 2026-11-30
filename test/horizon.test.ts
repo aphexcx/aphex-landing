@@ -3,6 +3,8 @@
 // everything it moves on the beat follows the music's beat clock, not the scene's own count.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as THREE from 'three';
 import { horizon } from '../src/visualizer/scenes/horizon';
 import { AT_REST, Frame, Scene } from '../src/visualizer/scene';
@@ -273,6 +275,52 @@ test('horizon: a whole sunset, sunrise and eruption are finite and bounded at 12
         assert.ok(lift >= -40 && lift <= 2.2, 'lift ' + lift + ' at ' + at);
         assert.deepEqual([snap(s).uCam, u.uZ.value, u.uRingAge.value, u.uRingAmp.value], [snap(twin).uCam, ut.uZ.value, ut.uRingAge.value, ut.uRingAmp.value], 'the camera or the journey moved at ' + at);
         if (x >= 1 && m.side === 'arrive') assert.deepEqual(snap(s), snap(twin), 'not home at the end at ' + at);
+      }
+    }
+  }
+});
+
+// ------------------------------------------------------------------ the sun's lights go down with the sun
+// Gate r1 on PR 66 (M1, m2): in the Eclipse look the corona and the lensed ring stayed bright on the horizon through
+// the night, and the streak slid down the road while the sun was half set. THE CLASS: every light Horizon draws that
+// belongs to the sun is gone when the sun has set, and exactly as before while it plays. One factor does it, SUN_UP
+// (how much of the sun is over the horizon: smoothstep(-SUN_R, 0, SUN_EL)); its reflections in the road go through the
+// same sky() and monument(). The table: each light (its term in the shader carries SUN_UP) x each of the five looks x
+// dusk 0, 0.5, 0.75, 1 (the factor read from the scene's own sun: 1 exactly at rest, 0 once the sun has set).
+
+const SUN_LIGHTS: Array<{ light: string; term: RegExp }> = [
+  { light: 'the disk', term: /col = mix\(col, sc, disk \* slat \* \(1\.0 - moon\) \* SUN_UP\);/ },
+  { light: 'its glow (the afterglow over the horizon)', term: /col \+= mix\(nB, nA, 0\.35\) \* glow \* \(1\.0 - 0\.65 \* ecl\) \* SUN_UP;/ },
+  { light: 'the clouds it lights from behind', term: /exp\(-sr \* 4\.0\) \* \(1\.0 - 0\.6 \* ecl\) \* SUN_UP\)/ },
+  { light: 'the eclipse\'s corona, disc band and lensed ring', term: /\(corona \+ \(disc \* 0\.9 \+ lens \* 0\.75\) \* \(1\.0 - moon\)\) \* ecl \* SUN_UP \*/ },
+  { light: 'the far ridges\' rim', term: /float edge = exp\(-\(ridge - el\) \* 260\.0\) \* SUN_UP;/ },
+  { light: 'the shafts through the letters (its disk and the eclipse\'s ring)', term: /return s \* step\(lpH, q\.y\) \* SUN_UP;/ },
+  { light: 'the monument\'s back light and halo', term: /float back = [^;]*\* SUN_UP;/ },
+  { light: 'the slopes\' glints', term: /float spec = [^;]*\* SUN_UP;/ },
+  { light: 'the motes it lights', term: /float fwd = [^;]*\* SUN_UP;/ },
+  { light: 'the anamorphic streak', term: /float sv = \(1\.0 - uLookA\.x \* 0\.6\) \* SUN_UP;/ },
+  { light: 'the streak\'s and the motes\' place: the sun on screen, never under the horizon', term: /vec3 sun = normalize\(vec3\(0\.0, max\(SUN_EL, 0\.0\), -1\.0\)\);/ },
+];
+
+function smoothstep(a: number, b: number, x: number): number { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+test('horizon: every light of the sun goes down with it (each light x each look x dusk 0, 0.5, 0.75, 1)', function () {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'horizon.ts'), 'utf8');
+  for (const l of SUN_LIGHTS) assert.ok(l.term.test(src), l.light + ': its term does not go down with the sun (SUN_UP)');
+  assert.ok(/#define SUN_UP smoothstep\(-SUN_R, 0\.0, SUN_EL\)/.test(src) && /#define SUN_R 0\.15/.test(src), 'SUN_UP is how much of the sun is up');
+  for (const look of [0, 2, 4, 6, 8]) {        // the five looks (Frame.variant, the seed at 0)
+    for (const dusk of [0, 0.5, 0.75, 1]) {
+      LOOK = look;
+      for (const way of ['sunset', 'sunrise'] as const) {
+        const s = fresh();
+        const ch = dusk === 0 ? AT_REST : way === 'sunset' ? own('break', 'exit', dusk, 12) : own('phrase', 'arrive', 1 - dusk, 6);
+        for (let i = 0; i < 60; i++) s.update(moveFrame(i, ch));
+        const lb = uniforms(s).uLookB.value as THREE.Vector4;
+        const up = smoothstep(-0.15, 0, lb.z);
+        const at = 'look ' + look + ', ' + way + ' at dusk ' + dusk + ': the sun at ' + lb.z.toFixed(3) + ', its lights at ' + up;
+        if (dusk === 0) assert.ok(up === 1 && lb.w === 0, at + ' (at rest they are exactly as before)');
+        else if (dusk >= 0.75) assert.ok(up === 0 && lb.w > 0.8, at + ' (the sun has set: its lights are gone)');
+        else assert.ok(up > 0 && up < 1, at + ' (half way the sun is going down)');
       }
     }
   }
