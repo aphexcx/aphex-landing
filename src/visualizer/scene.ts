@@ -119,8 +119,9 @@ export const U = {
   uInt: { value: 0.6 },
   uDrop: { value: 0 },
   uVar: { value: 0 },
-  uExit: { value: 0 },   // Frame.exit of the show being drawn
-  uArrive: { value: 1 }, // Frame.arrive of the show being drawn
+  // Frame.exit and Frame.arrive of the show being drawn (names no show's own uniform uses: GLSL_COMMON declares them)
+  uShowExit: { value: 0 },
+  uShowArrive: { value: 1 },
   uRes: { value: new THREE.Vector2(1920, 1080) },
   uColA: { value: new THREE.Color() },
   uColB: { value: new THREE.Color() },
@@ -144,8 +145,8 @@ export function updateShared(f: Frame): void {
   U.uInt.value = a.intensity;
   U.uDrop.value = a.dropFlash;
   U.uVar.value = f.variant;
-  U.uExit.value = f.exit;
-  U.uArrive.value = f.arrive;
+  U.uShowExit.value = f.exit;
+  U.uShowArrive.value = f.arrive;
   U.uColA.value.copy(f.colors.a);
   U.uColB.value.copy(f.colors.b);
   U.uColC.value.copy(f.colors.c);
@@ -153,7 +154,7 @@ export function updateShared(f: Frame): void {
 
 export const GLSL_COMMON = /* glsl */ `
 uniform float uTime, uBeats, uPhase, uTravel, uBeat, uKick, uBar, uBass, uMid, uHigh, uInt, uDrop, uVar;
-uniform float uExit, uArrive; // Frame.exit and Frame.arrive of the show being drawn
+uniform float uShowExit, uShowArrive; // Frame.exit and Frame.arrive of the show being drawn
 uniform vec2 uRes;
 uniform vec3 uColA, uColB, uColC;
 uniform sampler2D uLogo;

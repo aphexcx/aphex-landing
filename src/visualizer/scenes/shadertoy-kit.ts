@@ -436,7 +436,7 @@ export class ShadertoyScene implements Scene {
     const shared: { [name: string]: THREE.IUniform } = Object.assign({}, this.uniforms, this.s, {
       aphexTime: U.uTime, aphexBeats: U.uBeats, aphexTravel: U.uTravel, aphexBeat: U.uBeat, aphexKick: U.uKick,
       aphexBar: U.uBar, aphexBass: U.uBass, aphexMid: U.uMid, aphexHigh: U.uHigh, aphexInt: U.uInt,
-      aphexDrop: U.uDrop, aphexVar: U.uVar, aphexExit: U.uExit, aphexArrive: U.uArrive, aphexColA: U.uColA, aphexColB: U.uColB, aphexColC: U.uColC,
+      aphexDrop: U.uDrop, aphexVar: U.uVar, aphexExit: U.uShowExit, aphexArrive: U.uShowArrive, aphexColA: U.uColA, aphexColB: U.uColB, aphexColC: U.uColC,
       aphexLogoTex: U.uLogo, aphexSdfTex: U.uSdf,
     });
 
