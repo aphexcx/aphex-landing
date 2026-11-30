@@ -93,6 +93,13 @@ vec4 blockHash(float n, float k) {
 }
 // hueOf: the colour at full strength (for thin glowing edges). normCol: the same hue with its
 // luminance capped, so a white or pale palette lights the scene no harder than a saturated one
+// the logo's coverage at full resolution: its lookups sit at jittered spots or on a
+// stepped LED grid, whose screen derivatives would otherwise pick a blurred mip
+float logoLod(vec2 p) {
+  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  return textureLod(uLogo, uv, 0.0).r;
+}
 vec3 hueOf(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.02); }
 vec3 normCol(vec3 c) { vec3 n = hueOf(c); return n * min(1.0, 0.36 / max(dot(n, vec3(0.2126, 0.7152, 0.0722)), 0.01)); }
 // Panel light of one module (colour * level), from its hash and where it is in the shaft
@@ -310,6 +317,8 @@ varying vec4 vH;
 varying float vPart, vRing;
 
 float aaStep(float e, float x) { float w = fwidth(x) * 0.75 + 1e-4; return smoothstep(e - w, e + w, x); }
+// the same with a width given (for a fract'ed coordinate: fwidth across its wrap is ~1 and bled a line)
+float aaStepW(float e, float x, float w) { w = w * 0.75 + 1e-4; return smoothstep(e - w, e + w, x); }
 float panelPattern(vec2 q, vec4 h, float n, float up, out float detail) {
   float t = floor(h.z * 6.0);
   vec2 fw = fwidth(q);
@@ -325,7 +334,8 @@ float panelPattern(vec2 q, vec4 h, float n, float up, out float detail) {
     float band = h.w < 0.33 ? uLevel.x : h.w < 0.66 ? uLevel.y : uLevel.z;
     float lvl = clamp(band * 0.9 + 0.12 * sin(uBeatM * PI + n), 0.0, 1.0) * mix(1.0, 0.5, uCalm);
     float onb = step(i / rows, lvl);
-    float bar = aaStep(0.18, f) * (1.0 - aaStep(0.82, f)) * aaStep(0.06, q.x) * (1.0 - aaStep(0.94, q.x));
+    float fwr = fwidth(q.y * rows);
+    float bar = aaStepW(0.18, f, fwr) * (1.0 - aaStepW(0.82, f, fwr)) * aaStep(0.06, q.x) * (1.0 - aaStep(0.94, q.x));
     p = bar * (0.12 + 1.1 * onb * (0.7 + 0.3 * i / rows));
   } else if (t < 3.0) {                // LED matrix, twinkling with the highs
     vec2 g = q * vec2(6.0, 7.0);
@@ -340,15 +350,16 @@ float panelPattern(vec2 q, vec4 h, float n, float up, out float detail) {
     p = tube * (0.45 + 0.9 * dash) + 0.1 + 0.3 * frame;
   } else if (t < 5.0) {                // the logo, scrolling as an LED marquee
     // the right way round on every wall (local x runs along et), turned 180 degrees where it would
-    // otherwise stand on its head (up: this face's text-up points to the world's up)
-    vec2 qm = up > 0.5 ? vec2(1.0 - q.x, q.y) : vec2(q.x, 1.0 - q.y);
+    // otherwise stand on its head (up: -N.x, > 0 where the face's text-up points to the world's up)
+    vec2 qm = up > 0.0 ? vec2(1.0 - q.x, q.y) : vec2(q.x, 1.0 - q.y);
+    float turn = smoothstep(0.08, 0.3, abs(up));   // dark through the turn at 12 and 6 o'clock
     vec2 g = vec2(qm.y * 34.0 + uBeatM * 3.625, qm.x * 9.0);   // 58/16 columns a beat: whole laps of 58 over 1024 beats
     vec2 id = floor(g), fp = fract(g) - 0.5;
     float col = mod(id.x, 58.0);
     vec2 lp = vec2((col - 5.0) / 24.0 - 1.0, (id.y + 0.5) / 9.0 * 0.5 - 0.25);
-    float lit = col > 4.0 && col < 54.0 ? logo(lp).x : 0.0;
+    float lit = col > 4.0 && col < 54.0 ? logoLod(lp) : 0.0;
     float dm = 1.0 - smoothstep(0.24, 0.42, length(fp));
-    p = dm * (0.06 + 1.5 * step(0.4, lit));
+    p = dm * (0.06 + 1.5 * step(0.4, lit) * turn);
   } else {                             // dark panel with status lights
     vec2 g = q * vec2(3.0, 5.0);
     vec2 id = floor(g), fp = fract(g) - 0.5;
@@ -368,7 +379,7 @@ void main() {
   vec3 col;
   if (vPart > 0.5 && vPart < 1.5) {
     float detail;
-    float p = panelPattern(vUv, vH, vRing, step(0.0, -N.x), detail);
+    float p = panelPattern(vUv, vH, vRing, -N.x, detail);
     col = vEmit * p * 1.5;
     col += 0.25 * envRefl(vW, reflect(-V, N), 0.05);      // glass over the light
   } else if (vPart > 1.5) {
@@ -568,13 +579,6 @@ void main() {
 }`;
 const HAZE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec3 vDir;
-// the logo's coverage at full resolution: the shaft samples sit at jittered spots, whose screen
-// derivatives would otherwise pick a blurred mip and soften the gaps
-float logoLod(vec2 p) {
-  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
-  return textureLod(uLogo, uv, 0.0).r;
-}
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vDir);
