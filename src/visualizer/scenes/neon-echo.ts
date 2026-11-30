@@ -75,7 +75,8 @@ function c01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 export function spillAt(sp: THREE.Vector3, d: number): number {
   const r = d / (d + REACH);
   const k = (sp.x - 0.5 * sp.y - r) / sp.y;
-  return c01((sp.x - r) / sp.y + 0.5) * (1 + sp.z * Math.exp(-k * k));
+  const lit = c01((sp.x - r) / sp.y + 0.5);
+  return lit + lit * sp.z * Math.exp(-k * k);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,11 +226,14 @@ vec3 skyCol(vec3 dir) {
 // Its own moves: the light at a distance from the sign (spillAt() in the scene's code: change both together).
 const MOVE = /* glsl */ `
 uniform vec3 uSpill;   // the front of the light in reach (x), its soft width (y), the crest's gain (z); (2, 1, 0) at rest
-float spillAt(float d) {
+// (lit, crest): 1 and 0 wherever the front has passed when the move is over, and always at rest
+vec2 spill2(float d) {
   float r = d / (d + ${REACH.toFixed(1)});
   float k = (uSpill.x - 0.5 * uSpill.y - r) / uSpill.y;
-  return clamp((uSpill.x - r) / uSpill.y + 0.5, 0.0, 1.0) * (1.0 + uSpill.z * exp(-k * k));
+  float lit = clamp((uSpill.x - r) / uSpill.y + 0.5, 0.0, 1.0);
+  return vec2(lit, lit * uSpill.z * exp(-k * k));
 }
+float spillAt(float d) { vec2 s = spill2(d); return s.x + s.y; }
 `;
 
 const NOISE = /* glsl */ `
@@ -545,14 +549,17 @@ void main() {
   float bz = fract(g.y / ${(PILLAR_GAP * SPEED).toFixed(1)} + 0.5) - 0.5;
   float lamps = exp(-bx * bx * 1.5 - bz * bz * 14.0);
   float fog = exp(-max(dist - 6.0, 0.0) * 0.022);
-  // its own moves: the floor's lights come on (or go out) with the light spreading from the sign, a crest with it;
-  // the pool under the sign is the sign's own light
-  float lit = spillAt(length(hp));
+  // its own moves: the floor's lights come on (or go out) with the light spreading from the sign, and its crest is a
+  // band of light on the wet floor (a ring opening out from the sign, or closing in on it); the pool under the sign
+  // is the sign's own light
+  vec2 sl = spill2(length(hp));
+  float lit = sl.x + sl.y;
   vec3 col = uColC * 0.012;
   col += pal(uHue + 0.3) * lamps * 0.09 * lit;
   col += cw * (major * 0.16 + minor * 0.06) * (1.0 + rip * 3.0) * lit;
   col += cw * rip * 0.05 * lit;
   col += cw * pool * 0.18 * (0.7 + 0.5 * uBass + 0.3 * uBeat) * uLight.z;
+  col += cw * sl.y * 0.08;
   // sky reflected in the wet surface, stronger at grazing angles
   vec3 R = reflect(dir, vec3(0.0, 1.0, 0.0));
   float fres = 0.04 + 0.96 * pow(max(1.0 - abs(dir.y), 0.0), 5.0);
