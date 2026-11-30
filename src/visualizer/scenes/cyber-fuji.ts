@@ -17,7 +17,9 @@ uniform float uBat;     // the original's "battery": 1 while the floor is going,
 uniform float uStripe;  // sun stripe scroll (integrated, so a change of speed never jumps)
 uniform float uCloudX;  // cloud drift (integrated, wraps at 4)
 uniform float uPhr;     // phrase accent: 1 at a new phrase, decays
-uniform float uMicS;   // the level, smoothed, for the clouds
+uniform vec2 uJolt;     // the original's grid offset (0.7 - level^0.7): x jolts on the kick and back, y stays home
+uniform vec2 uWave;     // the light wave down the floor: x its depth, y its strength (0 where the beat wraps)
+uniform float uCloudBob; // the clouds' bob, out and back on the bar
 uniform float uStrafe; // sideways drift of the camera over the floor
 uniform vec4 uCam;      // x pan, y horizon lift, z zoom, w roll
 uniform vec4 uSunP;     // x, y (sun up), radius scale, y (sun set)
@@ -37,10 +39,10 @@ vec2 fall(vec2 hi, vec2 lo, vec2 x) { return 1.0 - smoothstep(lo, hi, x); }
 // ---------------------------------------------------------------- the original (fd2GRw)
 // (its sun() is inlined in sky() below, same maths, so the sun can take the palette and the beat)
 // x: the lines, y: their glow (the original sums the two)
-vec2 grid(vec2 uv, float battery, float mic, float travel) {
+vec2 grid(vec2 uv, float battery, vec2 jolt, float travel) {
   vec2 size = vec2(uv.y, uv.y * uv.y * 0.2) * 0.01;
   uv += vec2(0.0, travel);
-  uv = abs(fract(uv - 0.7 + pow(mic, 0.7) + 0.5) - 0.5); // the original's line offset, measured both ways
+  uv = abs(fract(uv - jolt + 0.5) - 0.5); // the original's line offset, measured both ways
   vec2 lines = fall(size, vec2(0.0), uv);
   vec2 glow = fall(size * 5.0, vec2(0.0), uv) * 0.4 * battery;
   return vec2(clamp(lines.x + lines.y, 0.0, 1.0), clamp(glow.x + glow.y, 0.0, 2.0));
@@ -261,7 +263,7 @@ vec3 sky(vec2 w, float mic, bool full) {
     // clouds (the original's two pills, drifting), above the logo
     vec2 cloudUV = vec2(mod(w.x + uCloudX - 1.15 * uFujiP.x, 4.0) - 2.0, w.y - 0.59 - 0.3);
     float cloudTime = uTime * 0.5;
-    float cm = pow(max(uMicS, 0.0), 0.7);
+    float cm = 0.48 + uCloudBob; // the original's pow(level, 0.7) at the resting level, bobbing on the bar
     float cloudY = -0.9 + cm;
     float cloudVal1 = sdCloud(cloudUV,
       vec2(0.1 + sin(cloudTime + 140.5) * 0.1, cloudY),
@@ -301,7 +303,7 @@ void main() {
   float sa = sat(uColA), sb = sat(uColB);
   cF = lumTo(mix(uColA, uColB, smoothstep(-0.15, 0.15, sb - sa) * (1.0 - uRoute * 0.5)), 0.32);
   // the stand-in for the original's microphone level: lifted by the kick
-  float mic = clamp(0.32 + 0.06 * uMid + 0.24 * uKick * clamp(uInt, 0.0, 1.0), 0.0, 1.0);
+  float mic = clamp(0.32 + 0.24 * uKick * clamp(uInt, 0.0, 1.0), 0.0, 1.0);
   // camera
   vec2 w = rot(uCam.w) * uv0 / uCam.z;
   w.x += uCam.x;
@@ -315,10 +317,9 @@ void main() {
     g.y = 3.0 / (abs(w.y - HZ) + 0.05);
     g.x = g.x * g.y + uStrafe;
     float tr = journey() * 2.0;
-    vec2 gridVal = grid(g, uBat, mic, tr);
+    vec2 gridVal = grid(g, uBat, uJolt, tr);
     // a wave of light runs down the grid on every beat
-    float zp = mix(48.0, 1.0, pow(clamp(uBt.x, 0.0, 1.0), 0.7));
-    float wave = exp(-abs(g.y - zp) * 0.3) * clamp(uInt, 0.0, 1.0);
+    float wave = exp(-abs(g.y - uWave.x) * 0.3) * uWave.y;
     // wet floor: the sky mirrored, rippled
     vec2 rq = vec2(w.x + sin(g.y * 1.7 + tr * 1.3) * 0.004 * (1.0 + g.y * 0.04), 2.0 * HZ - w.y);
     float fres = 0.25 + 0.75 * exp(-(HZ - w.y) * 3.0);
@@ -329,12 +330,12 @@ void main() {
     col = mix(col, lit * (0.15 + 0.85 * near), gridVal.x * mix(0.5, 1.0, near));
     col += lit * gridVal.y * (0.03 + 0.12 * near);
     // finer lines between the big ones, near the camera only
-    vec2 gm = abs(fract((vec2(g.x, g.y + tr) - 0.7 + pow(mic, 0.7)) * 4.0) - 0.5);
+    vec2 gm = abs(fract((vec2(g.x, g.y + tr) - uJolt) * 4.0) - 0.5);
     vec2 msz = vec2(g.y, g.y * g.y * 0.2) * 0.025;
     vec2 ml = fall(msz, vec2(0.0), 0.5 - gm);
     col += lc * clamp(ml.x + ml.y, 0.0, 1.0) * 0.18 * near * near;
     // glints at the crossings, a new set on each beat
-    vec2 gq = vec2(g.x, g.y + tr) - 0.7 + pow(mic, 0.7) + 0.5;
+    vec2 gq = vec2(g.x, g.y + tr) - uJolt + 0.5;
     float gh = hash21(floor(gq) + uBt.y * 13.1);
     vec2 gf = fract(gq) - 0.5;
     col += mix(cA, vec3(1.0), 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 300.0 / (1.0 + g.y * 0.15)) * 2.0 * uBeat * near;
@@ -351,6 +352,13 @@ void main() {
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
 
+/** The original's grid offset at its resting level: 0.7 - 0.32^0.7. */
+const JOLT_HOME = 0.7 - Math.pow(0.32, 0.7);
+function smooth(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
 /** One framing per phrase: the camera (pan, horizon lift, zoom, roll sway), where Fuji stands, the colour routing. */
 interface Look { cam: [number, number, number, number]; fuji: [number, number, number]; sun: number; route: number }
 const LOOKS: Look[] = [
@@ -366,7 +374,8 @@ export class CyberFuji extends ShaderScene {
   private stripe = 0;
   private cloudX = 0;
   private phr = 0;
-  private micS = 0.35;
+  private jolt = new THREE.Vector2(JOLT_HOME, JOLT_HOME);
+  private wave = new THREE.Vector2(48, 0);
   private cam = new THREE.Vector4(0, 0, 1, 0);
   private camT = new THREE.Vector4(0, 0, 1, 0);
   private camOut = new THREE.Vector4(0, 0, 1, 0);
@@ -389,7 +398,9 @@ export class CyberFuji extends ShaderScene {
     this.u.uStripe = { value: 0 };
     this.u.uCloudX = { value: 0 };
     this.u.uPhr = { value: 0 };
-    this.u.uMicS = { value: 0.35 };
+    this.u.uJolt = { value: this.jolt };
+    this.u.uWave = { value: this.wave };
+    this.u.uCloudBob = { value: 0 };
     this.u.uStrafe = { value: 0 };
     this.u.uCam = { value: this.camOut };
     this.u.uSunP = { value: this.sunP };
@@ -412,8 +423,10 @@ export class CyberFuji extends ShaderScene {
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1);
     const t = f.t || 0;
     const inten = a ? a.intensity : 0.65;
-    // the original's battery: the sun is up while the kick is in, it sets in a breakdown
-    const batT = Math.min(1, Math.max(0, (inten - 0.2) / 0.65));
+    const lvl = Math.min(1, Math.max(0, inten || 0));
+    // the original's battery: the sun is up, and it sets when the page says breakdown. Never a level in
+    // between: a level that stays (no music sits at 0.65) would park the sun behind the logo
+    const batT = a && a.breakdown ? 0 : 1;
     this.bat += (batT - this.bat) * (1 - Math.exp(-dt / (batT > this.bat ? 1.2 : 2.5)));
     this.stripe = (this.stripe + dt * 0.2 * (this.bat + 0.02)) % (Math.PI * 2 / 100);
     this.cloudX = (this.cloudX + dt * 0.1 * (0.4 + 0.6 * this.bat)) % 4;
@@ -427,11 +440,18 @@ export class CyberFuji extends ShaderScene {
     } else if (this.shoot.w < 2) {
       this.shoot.w += dt / 1.1;
     }
-    const mic = a ? 0.32 + 0.06 * a.mid + 0.24 * a.kick * Math.min(1, a.intensity) : 0.35;
-    this.micS += (mic - this.micS) * (1 - Math.exp(-dt / 0.35));
-    if (this.look < 0) { this.bat = batT; this.micS = mic; } // entering: start where the music is
-    const bp = a ? a.beatPos : 0;
-    this.bt.set(a ? a.beatPhase : 0, Math.floor(bp) % 4096);
+    if (this.look < 0) this.bat = batT; // entering: start where the music is
+    // the original's level, from the live kick: the grid jolts sideways on the kick and back. Its depth
+    // offset stays home, so the drawn floor only ever moves forward (the shared journey())
+    const mic = 0.32 + 0.24 * (a ? a.kick || 0 : 0) * lvl;
+    this.jolt.set(0.7 - Math.pow(mic, 0.7), JOLT_HOME);
+    // the light wave runs from the horizon to the camera once a beat, fading in and out so the beat's
+    // wrap shows no cut; the clouds bob once a bar, out and back
+    const ph = Math.min(1, Math.max(0, a ? a.beatPhase || 0 : 0));
+    this.wave.set(48 - 47 * Math.pow(ph, 0.7), smooth(0, 0.08, ph) * (1 - smooth(0.75, 1, ph)) * lvl);
+    this.u.uCloudBob.value = 0.03 * Math.sin(Math.PI * 2 * (a ? a.barPhase || 0 : 0)) * lvl;
+    const bp = a ? a.beatPos || 0 : 0;
+    this.bt.set(ph, Math.floor(bp) % 4096);
     const v = (f.variant || 0) + this.uSeed.value;
     const look = ((v % LOOKS.length) + LOOKS.length) % LOOKS.length;
     if (look !== this.look) {
@@ -460,7 +480,6 @@ export class CyberFuji extends ShaderScene {
     this.u.uStripe.value = this.stripe;
     this.u.uCloudX.value = this.cloudX;
     this.u.uPhr.value = this.phr;
-    this.u.uMicS.value = this.micS;
     // the grid is nearer than Fuji: when Fuji moves to a new place, the floor slides further (parallax)
     this.u.uStrafe.value = 1.5 * Math.sin(t * 0.06) - 6 * this.fuji.x;
     this.u.uRoute.value = this.route;
