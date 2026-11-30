@@ -1009,6 +1009,13 @@ export class Flythrough extends Base {
     this.passBeats = 99;
     this.speed = 0;
     this.slotK.fill(-1e9);
+    this.resetIgn();   // nothing an earlier entrance left (one cut short as the show left the screen) reaches this one
+  }
+
+  /** The ignition's direction state, as at rest. */
+  private resetIgn(): void {
+    const ig = this.ign;
+    ig.prev = 0; ig.plain = false; ig.amin = 1; ig.lastP = 0; ig.lastZ = 0;
   }
 
   resize(w: number, h: number): void {
@@ -1126,7 +1133,8 @@ export class Flythrough extends Base {
           // it had then only dies away
           P = ar <= ig.a1 ? ig.p1 * ar / ig.a1 : ig.p1 + (1 - ig.p1) * (ar - ig.a1) / Math.max(1 - ig.a1, 1e-6);
           ig.amin = Math.min(ig.amin, ar);
-          Lt.z = ig.z1 * (ig.amin / Math.max(ig.a1, 1e-6)) * Math.min(1, (1 - ar) / Math.max(1 - ig.a1, 1e-6));
+          // (never rising again: not on a second reversal either)
+          Lt.z = Math.min(ig.lastZ, ig.z1 * (ig.amin / Math.max(ig.a1, 1e-6)) * Math.min(1, (1 - ar) / Math.max(1 - ig.a1, 1e-6)));
         }
         ig.prev = ar; ig.lastP = P; ig.lastZ = Lt.z;
         Lw.y = litEdge(B, 0.6);
@@ -1135,7 +1143,7 @@ export class Flythrough extends Base {
       }
       Lt.w = gather;
     }
-    if (!f.own || !(f.arrive < 1)) { const ig = this.ign; ig.prev = 0; ig.plain = false; ig.amin = 1; ig.lastP = 0; ig.lastZ = 0; }
+    if (!f.own || !(f.arrive < 1)) this.resetIgn();
 
     // ---- Travel: frame k passes on beat k of the phrase, the gates on its beats 0 and 8 ----
     // LOCKED (a groove): the travel IS the music's clock, the phrase's running beat plus whole gates, so a frame
