@@ -693,6 +693,8 @@ export class Flythrough extends Base {
   private lastGate = 0;
   private passBeats = 99;    // beats since the camera last went through a gate
   private lastVis = 0;
+  private shoveA = 0;        // the depth of the kick's shove (frames), at most the travel's rate
+  private shoveBeat = NaN;   // the beat it was last set on
   private speed = 0;         // frames per second, smoothed
   private slotK = new Float64Array(64);
   private slotStyle = new Float32Array(64);
@@ -886,6 +888,7 @@ export class Flythrough extends Base {
 
   enter(): void {
     this.started = false;
+    this.shoveBeat = NaN;
     this.burstT = 99;
     this.passBeats = 99;
     this.speed = 0;
@@ -1017,9 +1020,14 @@ export class Flythrough extends Base {
     // travel's own rate (frames a beat), so what is drawn never runs backwards and reaches a gate no sooner than the
     // travel does (the shove is 0 on every beat, where a rate changes); the clamps hold that through a change of mode
     // inside a beat (a breakdown's onset, a clock step).
-    const rate = this.mode === 'locked' ? 1 : clamp(this.seg.v, 0, 1);
+    // The depth may fall at once but rises only on a beat (where the shove is 0), so a change of mode inside a beat
+    // (the kick back after a breakdown) never pops the picture forward.
+    const shoveTo = kin * (this.mode === 'locked' ? 1 : clamp(this.seg.v, 0, 1));
+    const beatNow = Math.floor(live);
+    this.shoveA = beatNow !== this.shoveBeat ? shoveTo : Math.min(this.shoveA, shoveTo);
+    this.shoveBeat = beatNow;
     const gNext = GATE * Math.floor(this.dist / GATE + 1e-9) + GATE;
-    const vis = Math.min(Math.max(this.dist + (1 - Math.pow(1 - fb, 3) - fb) * kin * rate, this.lastVis), gNext);
+    const vis = Math.min(Math.max(this.dist + (1 - Math.pow(1 - fb, 3) - fb) * this.shoveA, this.lastVis), gNext);
     // A gate is passed once, going forward, when the travel (not its shove) reaches it: on its downbeat
     const gi = Math.floor(this.dist / GATE);
     if (gi > this.lastGate) { this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0; }

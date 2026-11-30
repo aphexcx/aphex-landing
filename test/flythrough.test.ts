@@ -189,7 +189,10 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
 const GLIDE_MAX = 2.5;     // the fastest the travel may move, frames a beat (a frame a beat is normal); the drop's snap aside
 const REJOIN_BEATS = 32;   // back on the clock within this many beats of the kick's return
 interface Phase { beats: number; breakdown: boolean; drop?: boolean; jump?: number; stall?: number }
-interface Outcome { back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number; visBack: string[]; offBeatVisGates: string[] }
+interface Outcome {
+  back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number; visBack: string[]; offBeatVisGates: string[];
+  drawnBack: string[]; gateAway: string[]; gatesDrawn: number; fastestDrawn: number; frames: number;
+}
 /** Play phases of the page's clock through one visit and watch the travel. */
 function play(phases: Phase[]): Outcome {
   const s = new Flythrough();
@@ -202,8 +205,32 @@ function play(phases: Phase[]): Outcome {
   let lastV = NaN;
   const visBack: string[] = [];
   const offBeatVisGates: string[] = [];
-  const watchVis = function (rel: number): void {
+  // ... and with the rush (5x through each gate): the camera's distance down the corridor, warp(drawn travel), never
+  // goes back, and the gate ahead as drawn (uGateA.z, its z from the camera) only ever comes nearer, until it is
+  // passed and the next one takes its place, which happens on a beat
+  let lastW = NaN, lastGz = NaN, lastGate = NaN, gatesDrawn = 0, fastestDrawn = 0, frames = 0;
+  const drawnBack: string[] = [];
+  const gateAway: string[] = [];
+  const watchVis = function (rel: number, tol: number = step, snap = false): void {
     const v = inner(s).lastVis;
+    const w = warp(v);
+    const gz = inner(s).u.uGateA.value.z;
+    const gate = w * 10 - gz;   // where the gate ahead stands down the corridor (world units): which gate it is
+    const offBeat = Math.min(gmod(rel, 1), 1 - gmod(rel, 1)) > tol + 1e-9;
+    frames++;
+    if (Number.isFinite(lastW)) {
+      if (w < lastW - 1e-9 && drawnBack.length < 3) drawnBack.push('distance back ' + (lastW - w).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
+      if (!snap) fastestDrawn = Math.max(fastestDrawn, (w - lastW) / tol);   // (the drop's snap under its flash aside)
+      if (Math.abs(gate - lastGate) > 1) {      // the gate ahead was passed: the next one took its place
+        gatesDrawn++;
+        if (offBeat && gateAway.length < 3) gateAway.push('drawn through a gate at phrase beat ' + rel.toFixed(3));
+      } else if (gz < lastGz - 1e-6 && gateAway.length < 3) {
+        gateAway.push('the gate ahead moved away ' + (lastGz - gz).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
+      }
+    }
+    lastW = w;
+    lastGz = gz;
+    lastGate = gate;
     if (Number.isFinite(lastV) && v < lastV - 1e-9 && visBack.length < 3) visBack.push('back ' + (lastV - v).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
     const off = Math.min(gmod(rel, 1), 1 - gmod(rel, 1));   // from the nearest beat
     if (Number.isFinite(lastV) && Math.floor(v / 8) > Math.floor(lastV / 8) && off > step + 1e-9 && offBeatVisGates.length < 3) {
@@ -216,7 +243,7 @@ function play(phases: Phase[]): Outcome {
       pos += p.stall * BPM / 60;
       s.update({ audio: audio(pos - origin, 1, { dt: p.stall }), t: pos, beats: pos, travel: pos, dt: p.stall, colors: colors(), variant: 0 });
       last = inner(s).dist;
-      watchVis(pos - origin);
+      watchVis(pos - origin, p.stall * BPM / 60);
     }
     if (p.jump) pos += p.jump;                   // the clock steps (a hidden page, a re-lock)
     if (p.drop) origin = pos;                    // a drop starts a new phrase where it lands
@@ -233,7 +260,7 @@ function play(phases: Phase[]): Outcome {
       const b = inner(s).burstT;
       if (b < lastBurst && gmod(rel, 1) > step + 1e-9) offBeatPasses.push('gate ' + Math.round(d) + ' at phrase beat ' + rel.toFixed(3));
       lastBurst = b;
-      watchVis(rel);
+      watchVis(rel, step, dropNow);
       if (!p.breakdown && Number.isFinite(returnAt) && inner(s).mode === 'locked' && Math.abs(gmod(rel - d + 4, 8) - 4) < 1e-6) {
         rejoin = Math.max(rejoin, pos - returnAt);
         returnAt = NaN;
@@ -244,7 +271,7 @@ function play(phases: Phase[]): Outcome {
     }
   }
   const endLag = Math.abs(gmod(pos - step - origin - last + 4, 8) - 4);
-  return { back, fastest, offBeatPasses, rejoin, endLag, visBack, offBeatVisGates };
+  return { back, fastest, offBeatPasses, rejoin, endLag, visBack, offBeatVisGates, drawnBack, gateAway, gatesDrawn, fastestDrawn, frames };
 }
 
 test('Flythrough: every way the travel leaves the music\'s clock comes back with a bounded speed, no gate off the beat, never backwards', function () {
@@ -272,8 +299,18 @@ test('Flythrough: every way the travel leaves the music\'s clock comes back with
     rows.push(['a ' + st + ' s frame (a stall) in a groove', [{ beats: 16, breakdown: false }, { beats: 24, breakdown: false, stall: st }]]);
   }
   const bad: string[] = [];
+  const total = { rows: rows.length, frames: 0, gatesDrawn: 0, fastest: 0, fastestDrawn: 0, back: 0, drawnBack: 0, offBeat: 0 };
   for (const [name, phases] of rows) {
     const o = play(phases);
+    total.frames += o.frames;
+    total.gatesDrawn += o.gatesDrawn;
+    total.fastest = Math.max(total.fastest, o.fastest);
+    total.fastestDrawn = Math.max(total.fastestDrawn, o.fastestDrawn);
+    total.back += o.back + o.visBack.length;
+    total.drawnBack += o.drawnBack.length;
+    total.offBeat += o.offBeatPasses.length + o.offBeatVisGates.length + o.gateAway.length;
+    if (o.drawnBack.length) bad.push(name + ': the camera went back down the corridor (' + o.drawnBack.join('; ') + ')');
+    if (o.gateAway.length) bad.push(name + ': ' + o.gateAway.join(', '));
     if (o.back) bad.push(name + ': went backwards ' + o.back + ' times');
     if (o.fastest > GLIDE_MAX + 1e-6) bad.push(name + ': moved ' + o.fastest.toFixed(2) + ' frames a beat');
     if (o.offBeatPasses.length) bad.push(name + ': ' + o.offBeatPasses.join(', '));
@@ -283,6 +320,10 @@ test('Flythrough: every way the travel leaves the music\'s clock comes back with
     if (o.offBeatVisGates.length) bad.push(name + ': ' + o.offBeatVisGates.join(', '));
   }
   assert.ok(rows.length >= 50, rows.length + ' rows');
+  console.log('TABLE ' + JSON.stringify(total));
+  // the fastest the camera moves down the corridor: the rush (5x) on the fastest glide (2.5) with the shove's surge
+  // (up to 3x the rate at the start of a beat): never a pop
+  assert.ok(total.fastestDrawn <= 5 * (2.5 + 2) + 0.5, 'the camera moved ' + total.fastestDrawn.toFixed(1) + ' beats of distance in a beat');
   assert.deepEqual(bad, []);
 });
 
