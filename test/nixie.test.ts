@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { IMAGE, LETTER_X, MOVES, NixieDriver, PowerStyle, TubePower, tubePower } from '../src/visualizer/scenes/nixie';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 import { AudioFrame } from '../src/visualizer/audio';
-import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
+import { Director } from '../src/visualizer/director';
 
 function audio(): AudioFrame {
   return {
@@ -447,4 +448,164 @@ test('the equations fade in once decoded, on every visit (no pop in its own entr
   // from frame 42 (the usual picture)
   const body = IMAGE.slice(IMAGE.indexOf('vec3 eqLayer('), IMAGE.indexOf('// ---- Aphex: eye candy'));
   assert.ok(/if\(iFrame<18\) return vec3\(0\);\s*\n(\s*\/\/.*\n)*\s*amp\*=min\(float\(iFrame-18\)\/24\.0,1\.0\);/.test(body), 'no fade-in after the decode');
+});
+
+// ---- Gate round 1 (PR 71) ----
+
+// The class (finding 1): a drop that meets Nixie is either its own drop entrance or a drop on its screen, and that is
+// decided from the frame (own, moment 'drop', no exit). On its own drop entrance the move alone says what each cathode
+// does (all strike on the kick, each lands inside the beat and stays on its letter): the driver's drop scramble, which
+// runs on seconds and flashes as it lands, must not run under it or after it. On screen at rest the scramble plays as
+// it always did; leaving on a drop (its move carried out), it goes on where a tube is lit.
+
+/**
+ * The page's own Director: a rest show on screen through a breakdown, then a drop on a phrase line (beat 48), on
+ * which Nixie arrives with its own drop entrance, and 3.5 beats more. Every frame Nixie is drawn, `look` gets the frame
+ * the Director filled, the driver, and a twin driver fed the same frames with the drop not heard.
+ */
+function dropInto(bpm: number, look: (f: Frame, d: NixieDriver, twin: NixieDriver) => void): void {
+  const d = new NixieDriver(), twin = new NixieDriver();
+  let fault: unknown = null; // the Director catches what a show throws (and marks it broken): kept, thrown after
+  const nx: Scene = {
+    name: 'Nixie', kind: 'both', moves: MOVES, scene: null as never, camera: null as never, bloom: d.bloom,
+    enter: function () { d.enter(); twin.enter(); },
+    update: function (f: Frame) {
+      d.update(f);
+      twin.update(Object.assign({}, f, { audio: Object.assign({}, f.audio, { onDrop: false }) }));
+      try { look(f, d, twin); } catch (e) { if (!fault) fault = e; }
+    },
+    resize: function () { /* */ },
+  };
+  const rest: Scene = { name: 'Rest', kind: 'break', scene: null as never, camera: null as never, bloom: 1,
+    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+  // the Director picks shows with Math.random: held at 0 while it is made, so the rest show (first) opens the set
+  const random = Math.random;
+  Math.random = function () { return 0; };
+  let dir: Director;
+  try { dir = new Director([rest, nx], 0, 1); } finally { Math.random = random; }
+  assert.equal(dir.cur.scene, rest, 'the rest show opens the set');
+  const a = audio();
+  a.bpm = bpm;
+  const spb = 60 / bpm;
+  let t = 0, last = -1, dropped = false;
+  while (t < 51.5 * spb) {
+    t += 1 / 60;
+    const bp = t / spb, bi = Math.floor(bp);
+    const drop = !dropped && bi >= 48;
+    if (drop) dropped = true;
+    a.time = t; a.dt = 1 / 60; a.beatPos = bp; a.beatIndex = bi; a.beatPhase = bp - bi; a.beatInBar = bi % 4;
+    a.barPhase = (bi % 4 + a.beatPhase) / 4;
+    a.onBeat = bi !== last; a.onBar = a.onBeat && bi % 4 === 0; a.onPhrase = a.onBeat && bi % 16 === 0; last = bi;
+    a.breakdown = !dropped; a.intensity = dropped ? 1 : 0.15; a.kick = dropped ? Math.exp(-a.beatPhase * 8) : 0;
+    a.onDrop = drop; a.dropFlash = drop ? 1 : a.dropFlash * Math.exp(-(1 / 60) / 0.7);
+    if (drop) assert.equal(dir.cur.scene, rest, 'the rest show is on screen at the drop');
+    dir.update(a);
+    dir.drawSeen(a, function () { /* */ });
+  }
+  if (fault) throw fault;
+}
+
+/** A driver through `seconds` of frames from mid-bar (no beat roll due), the drop heard on the first; `shape` makes each frame. */
+function dropOn(seconds: number, shape: (f: Frame, s: number) => Frame, look: (f: Frame, d: NixieDriver, s: number) => void): void {
+  const d = new NixieDriver();
+  const a = audio();
+  a.intensity = 1;
+  const f = frame(a);
+  const spb = 60 / 126;
+  for (let s = 0; s / 60 < seconds; s++) {
+    const bp = 4.5 + (s / 60) / spb; // bar 1, past its one: no roll of the beat's is due before beat 8
+    a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
+    a.onDrop = s === 0; a.dropFlash = s === 0 ? 1 : a.dropFlash * Math.exp(-(1 / 60) / 0.7);
+    f.t = s / 60; f.beats = bp; f.travel = bp;
+    const g = shape(f, s);
+    d.update(g);
+    look(g, d, s);
+  }
+}
+
+const DROPS: Array<[string, number, 'entrance' | 'rest' | 'leaving']> = [
+  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 120, 'entrance'],
+  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 126, 'entrance'],
+  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 140, 'entrance'],
+  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 174, 'entrance'],
+  ['a drop while it is on screen at rest: the scramble as it always was', 126, 'rest'],
+  ['a drop that cuts into its own exit at a phrase: the scramble goes on where a tube is lit', 126, 'leaving'],
+];
+for (const [name, bpm, kind] of DROPS) {
+  test('a drop meets Nixie: ' + name + (kind === 'entrance' ? ', at ' + bpm + ' BPM' : ''), function () {
+    const tp: TubePower = { pow: 0, fill: 0, roll: false, hit: 0, on: false };
+    if (kind === 'entrance') {
+      let n = 0, moved = 0, after = 0;
+      dropInto(bpm, function (f, d, twin) {
+        const at = 'frame ' + n + ' (' + (f.own ? f.moment + ' entrance, arrive ' + f.arrive.toFixed(3) : 'at rest') + ')';
+        if (n++ === 0) assert.ok(f.audio.onDrop && f.own && f.moment === 'drop' && !(f.exit > 0), 'its first frame is not its own drop entrance with the drop on it');
+        // the drop's own reaction adds nothing: every uniform is the twin's that never heard the drop
+        assert.equal(snap(d), snap(twin), at + ': the driver\'s drop scramble runs on its own drop entrance');
+        const moving = f.own && f.moment === 'drop' && f.arrive < 1;
+        if (moving) moved++; else after++;
+        for (let i = 0; i < 5; i++) {
+          const r = d.uniforms.uNxRoll.value[i];
+          // in the move, a tube rolls exactly when the move rolls it; after it, every tube stays on its letter
+          const want = moving ? tubePower('slam', f.arrive, i, f.t, tp).roll : false;
+          assert.equal(r >= 0, want, at + ': tube ' + i + (want ? ' does not roll' : ' rolls'));
+        }
+      });
+      assert.ok(moved >= 15 && after >= 30, 'the entrance was seen for ' + moved + ' frames, the beats after for ' + after);
+    } else if (kind === 'rest') {
+      // all five scramble on the drop; tube i lands at 0.45 + 0.07 i s, flashing as it lands
+      dropOn(1.2, function (f) { return Object.assign({}, f, AT_REST); }, function (f, d) {
+        for (let i = 0; i < 5; i++) {
+          const left = 0.45 + i * 0.07 - f.t;
+          if (left > 1e-9) assert.ok(d.uniforms.uNxRoll.value[i] >= 0, 'tube ' + i + ' is not scrambling at ' + f.t.toFixed(3) + ' s');
+          else assert.ok(d.uniforms.uNxRoll.value[i] < 0, 'tube ' + i + ' still scrambles at ' + f.t.toFixed(3) + ' s');
+          if (left <= 1e-9 && left > -1 / 60 + 1e-9) assert.equal(d.uniforms.uNxHit.value[i], 1, 'tube ' + i + ' lands without its flash');
+        }
+      });
+    } else {
+      // the exit at a phrase, 30% gone when the drop cuts in, runs out over the drop's beat
+      const spb = 60 / bpm, frames = Math.round(spb * 60);
+      dropOn(spb, function (f, s) { return own(f, true, 0.3 + 0.7 * Math.min(1, s / frames), 'phrase', 4); }, function (f, d) {
+        for (let i = 0; i < 5; i++) {
+          const p = tubePower('scramble', 1 - f.exit, i, f.t, tp);
+          const want = p.roll || (p.on && f.t < 0.45 + i * 0.07);
+          assert.equal(d.uniforms.uNxRoll.value[i] >= 0, want, 'tube ' + i + ' at exit ' + f.exit.toFixed(3) + (want ? ' does not roll' : ' rolls'));
+        }
+      });
+    }
+  });
+}
+
+/** The top-level factors of a GLSL product (`a*(b+c)*d` gives a, (b+c), d). */
+function factors(e: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < e.length; i++) {
+    const c = e[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (c === '*' && depth === 0) { out.push(e.slice(start, i).trim()); start = i + 1; }
+  }
+  out.push(e.slice(start).trim());
+  return out;
+}
+
+// The class (finding 2): a tube's light laid over what is under it with mix() (the hot wire round the cathode, the
+// decimal point) goes with the tube's power. Its colour has the power in it (flick or pw), so its weight must too: else
+// a cold tube (power 0) mixes toward black at full weight, and its dark metal letter and the cathode stack behind it
+// are painted out in black. Exactly the usual picture at rest (the power is exactly 1 there).
+const LIGHTS: Array<[string, string]> = [
+  ['the hot wire\'s glow round the cathode', 'vec3(1.0,0.42,0.08)*flick'],
+  ['the hot wire itself', 'vec3(1.0,0.74,0.40)*flick'],
+  ['the decimal point', 'vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw'],
+];
+test('a cold tube shows what is under its lights: every mix toward a powered light is weighted by the power', function () {
+  const tube = IMAGE.slice(IMAGE.indexOf('vec3 tube('), IMAGE.indexOf('// handwritten equations'));
+  const found = calls(tube, 'mix').filter(function (a) {
+    return a.length === 3 && factors(a[1]).some(function (x) { return x === 'flick' || x === 'pw'; });
+  });
+  assert.deepEqual(found.map(function (a) { return a[1]; }), LIGHTS.map(function (l) { return l[1]; }), 'the scan finds the tube\'s lights');
+  for (const [name, colour] of LIGHTS) {
+    const a = found.filter(function (x) { return x[1] === colour; })[0];
+    assert.ok(factors(a[2]).indexOf('pw') >= 0, name + ': mix(' + a.join(', ') + ') paints a cold tube black');
+  }
 });
