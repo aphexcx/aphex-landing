@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPILE_WAIT, drawWhole, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
+import { COMPILE_WAIT, drawWhole, graphsOf, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
 import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
 import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
@@ -433,3 +433,53 @@ for (const row of TEXT_ROWS) {
     assert.equal(readyText(row, row.asked), row.text);
   });
 }
+
+// ---- Follow-up of the gate's minors (r2): every graph a show draws, a lost context, a missing element ----
+
+test('warm-up checks every graph a show draws: a kit show\'s passes with its own scene', function () {
+  const kits: Array<[string, ShadertoyScene]> = [['Liquid Metal', liquidMetal()], ['Black Hole', blackHole()], ['Nixie', nixie()], ['Chillwave Planet', chillwavePlanet()]];
+  for (const [name, s] of kits) {
+    const gs = graphsOf(s);
+    assert.equal(gs[0], s.scene, name + ': its own scene first');
+    assert.deepEqual(gs.slice(1), s.passes.map(function (p) { return p.scene; }), name + ': then every pass, in order');
+    const mats = new Set<THREE.Material>();
+    gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
+    s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });
+  }
+  const plain = scene('a plain show');
+  (plain as { scene: THREE.Scene }).scene = new THREE.Scene();
+  assert.deepEqual(graphsOf(plain), [plain.scene], 'a show without passes: its scene alone');
+});
+
+interface RunsRow { name: string; lost: boolean; program: { diagnostics?: { runnable: boolean } } | undefined; runs: boolean }
+const RUNS_ROWS: RunsRow[] = [
+  { name: 'no program yet (never drawn)', lost: false, program: undefined, runs: true },
+  { name: 'linked, no diagnostics', lost: false, program: {}, runs: true },
+  { name: 'runnable', lost: false, program: { diagnostics: { runnable: true } }, runs: true },
+  { name: 'would not compile or link', lost: false, program: { diagnostics: { runnable: false } }, runs: false },
+  { name: 'reads not runnable because the context was lost mid-draw: not a broken show (the restore warms it again)', lost: true, program: { diagnostics: { runnable: false } }, runs: true },
+];
+for (const row of RUNS_ROWS) {
+  test('a program runs: ' + row.name, function () {
+    const mat = new THREE.MeshBasicMaterial();
+    const gl = { isContextLost: function () { return row.lost; } };
+    const props = { get: function (m: unknown) { assert.equal(m, mat); return { currentProgram: row.program }; } };
+    assert.equal(programRuns(gl, props, mat), row.runs);
+  });
+}
+
+test('a page element the page file lacks is a stand-in: the frame loop reads and writes it without a throw', function () {
+  const real = { id: 'ready', textContent: '' } as unknown as HTMLElement;
+  const made: HTMLElement[] = [];
+  const doc = {
+    getElementById: function (id: string) { return id === 'ready' ? real : null; },
+    createElement: function () { const e = { textContent: '', hidden: false, style: { display: '' }, classList: { add: function () { /* */ } } } as unknown as HTMLElement; made.push(e); return e; },
+  };
+  assert.equal(pageElement(doc, 'ready'), real, 'present: the element itself');
+  for (const id of ['mic-note', 'hud', 'still', 'intro']) {
+    const e = pageElement(doc, id);
+    assert.ok(e && made.indexOf(e) >= 0, id + ': a stand-in, in no page');
+    e.textContent = 'x'; e.hidden = !e.hidden; e.style.display = 'none'; e.classList.add('gone');
+    assert.equal(e.textContent, 'x');
+  }
+});
