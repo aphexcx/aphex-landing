@@ -199,10 +199,10 @@ vec3 sky(vec3 rd, float detail) {
   }
 
   // Glow around the sun: swells on the kick, the bass, the first beats of a phrase and the drop; it is the
-  // afterglow over the horizon when the sun has set, and goes out with the night
+  // afterglow over the horizon while the sun sets, and goes with its last light (every light of the sun: SUN_UP)
   float flare = exp(-uPhr * 16.0 * 0.9) * uInt + uDrop;
   float glow = (0.34 * exp(-sr * 12.0) + 0.05 * exp(-sr * 3.5)) * (1.0 + 0.35 * uBass + 0.3 * uKick * uInt + 0.7 * flare);
-  col += mix(nB, nA, 0.35) * glow * (1.0 - 0.65 * ecl) * (1.0 - 0.8 * NIGHT);
+  col += mix(nB, nA, 0.35) * glow * (1.0 - 0.65 * ecl) * SUN_UP;
 
   // A meteor every two bars, high in the sky
   if (detail > 1.5) {
@@ -253,11 +253,12 @@ vec3 sky(vec3 rd, float detail) {
     vec2 cq = vec2(az * 3.0 + uTime * 0.004, el * 30.0);
     float n = vnoise(cq * vec2(1.0, 0.55) + vec2(11.0, 3.0)) * 0.6 + vnoise(cq * vec2(2.7, 1.3) + 5.0) * 0.28 + vnoise(cq * vec2(7.0, 3.1)) * 0.12;
     float cl = smoothstep(0.44, 0.78, n) * (1.0 - smoothstep(0.1, 0.42, el)) * smoothstep(-0.01, 0.04, el);
-    vec3 lit = mix(nC * 0.008, mix(nA, nB, 0.5) * 0.7, exp(-sr * 4.0) * (1.0 - 0.6 * ecl) * (1.0 - 0.85 * NIGHT)) * (0.8 + 0.4 * uMid);
+    vec3 lit = mix(nC * 0.008, mix(nA, nB, 0.5) * 0.7, exp(-sr * 4.0) * (1.0 - 0.6 * ecl) * SUN_UP) * (0.8 + 0.4 * uMid);
     col = mix(col, lit, cl * 0.75);
   }
 
-  // The sun: banded, setting, or covered by a moon
+  // The sun: banded, setting, or covered by a moon. Its disk, corona, disc band and lensed ring go down with it
+  // (the ring is wider than the sun is deep when set: without SUN_UP its top stayed on the horizon all night)
   if (detail > 0.5) {
     float yy = (el - SUN_EL) / SUN_R;
     float disk = (1.0 - smoothstep(SUN_R - 0.002, SUN_R, sr));
@@ -273,7 +274,7 @@ vec3 sky(vec3 rd, float detail) {
     vec3 sc = sunCol(yy) * (0.95 + 0.3 * uKick * uInt);
     sc += nA * exp(-sr * 30.0) * 0.25;
     sc *= 0.88 + 0.24 * vnoise(sv * 70.0 + vec2(uTime * 0.3, 0.0));
-    col = mix(col, sc, disk * slat * (1.0 - moon));
+    col = mix(col, sc, disk * slat * (1.0 - moon) * SUN_UP);
     // Corona and a lensed ring of light around the covered sun
     float cor = max(sr - SUN_R, 0.0);
     vec2 dir = sv / max(sr, 1e-4);   // streaks around the circle: no angle, so no branch cut
@@ -281,14 +282,14 @@ vec3 sky(vec3 rd, float detail) {
     float corona = (exp(-cor * 28.0) * streak * 0.75 + exp(-abs(sr - SUN_R * 1.02) * 260.0) * 1.3) * (1.0 - moon);
     float disc = exp(-sq(sv.y / (0.0035 + 0.02 * abs(sv.x)))) * (1.0 - smoothstep(SUN_R * 0.9, SUN_R * 4.0, abs(sv.x)));
     float lens = exp(-abs(sr - SUN_R * 1.14) * 140.0) * smoothstep(-0.3, 0.5, sv.y / max(sr, 1e-3));
-    col += sunCol(yy) * (corona + (disc * 0.9 + lens * 0.75) * (1.0 - moon)) * ecl * (1.0 + 0.4 * uKick * uInt + 0.5 * flare);
+    col += sunCol(yy) * (corona + (disc * 0.9 + lens * 0.75) * (1.0 - moon)) * ecl * SUN_UP * (1.0 + 0.4 * uKick * uInt + 0.5 * flare);
     col = mix(col, nC * 0.001, moon);
   }
 
   // Far mountains, low on the horizon, clear of the monument
   float ridge = (0.004 + 0.05 * (vnoise(vec2(az * 9.0 + 40.0, 3.0)) * 0.65 + vnoise(vec2(az * 26.0, 7.0)) * 0.35)) * smoothstep(0.14, 0.55, abs(az));
   if (detail > 0.5 && ridge > 0.0 && el < ridge) {
-    float edge = exp(-(ridge - el) * 260.0) * (1.0 - 0.85 * NIGHT);
+    float edge = exp(-(ridge - el) * 260.0) * SUN_UP;
     vec3 haze = mix(nB, nC, 0.5) * 0.09 * (1.0 - 0.5 * ecl) * (1.0 - 0.6 * NIGHT);
     col = haze * (0.45 + 0.55 * (1.0 - smoothstep(-0.03, 0.0, el - ridge))) + mix(nB, nA, 0.4) * edge * 0.5 * exp(-abs(az) * 1.6);
   }
@@ -366,7 +367,7 @@ float sunSource(vec2 q, vec2 lpS, float R, float lpH) {
   float disk = (1.0 - smoothstep(R * 0.55, R * 0.97, d));
   float ring = exp(-abs(d - R * 1.02) * 30.0 / R) * 1.4 + exp(-max(d - R, 0.0) * 6.0 / R) * 0.5;
   float s = mix(disk, ring, ecl);
-  return s * step(lpH, q.y);
+  return s * step(lpH, q.y) * SUN_UP;   // the eclipse's ring is wider than the set sun is deep
 }
 float shafts(vec2 lp0, vec2 lpS, float R, float lpH) {
   vec2 dv = lpS - lp0;
@@ -525,9 +526,10 @@ void main() {
   }
 
   // ---- dust motes drifting toward the camera, lit by the sun
-  vec3 sd = normalize(vec3(0.0, SUN_EL, -1.0));
-  vec3 sl = vec3(dot(sd, rt2), dot(sd, up2), dot(sd, fw));
-  vec2 sp = sl.xy / max(sl.z, 1e-3) * FOCAL;   // the sun on screen
+  // the sun on screen, never under the horizon: while it sets, its streak stays on the horizon and goes with it
+  vec3 sun = normalize(vec3(0.0, max(SUN_EL, 0.0), -1.0));
+  vec3 sl = vec3(dot(sun, rt2), dot(sun, up2), dot(sun, fw));
+  vec2 sp = sl.xy / max(sl.z, 1e-3) * FOCAL;
   float motes = 0.0;
   for (int i = 0; i < 5; i++) {
     float fi = float(i);

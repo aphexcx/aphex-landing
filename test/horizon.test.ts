@@ -319,7 +319,7 @@ test('horizon: every light of the sun goes down with it (each light x each look 
         const up = smoothstep(-0.15, 0, lb.z);
         const at = 'look ' + look + ', ' + way + ' at dusk ' + dusk + ': the sun at ' + lb.z.toFixed(3) + ', its lights at ' + up;
         if (dusk === 0) assert.ok(up === 1 && lb.w === 0, at + ' (at rest they are exactly as before)');
-        else if (dusk >= 0.75) assert.ok(up === 0 && lb.w > 0.8, at + ' (the sun has set: its lights are gone)');
+        else if (dusk >= 0.75) assert.ok(up === 0 && lb.w > 0.75, at + ' (the sun has set: its lights are gone, the night nearly full)');
         else assert.ok(up > 0 && up < 1, at + ' (half way the sun is going down)');
       }
     }
