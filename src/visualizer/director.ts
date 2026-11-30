@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
-import { AT_REST, Colors, Frame, Moment, PALETTES, Scene } from './scene';
+import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
 import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, Plan, plan, styleOf } from './transitions';
 
 /** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
@@ -48,6 +48,8 @@ export interface Slot {
   role: Role;
   /** The beat it had fully come in (NaN while it comes in). */
   arrived: number;
+  /** Not seen yet (the leaving show's own exit plays first): its clocks start on the frame it is first seen. */
+  unseen: boolean;
 }
 
 /** A change of show under way: prev (leaving) to cur (arriving). */
@@ -59,6 +61,11 @@ interface Change {
   speed: number;
   /** What the music must want for it to go on: when that is gone a break or a return runs backwards. */
   serves: Role | null;
+  /**
+   * The leaving show was in the middle of a move when this change began (a drop, a key): it runs that move out
+   * from where it was over this change's MIX, keeping its own, moment and beats, so no field jumps on screen.
+   */
+  carry: { own: boolean; moment: Moment | null; moveBeats: number; exit: number; arrive: number; leaving: boolean } | null;
 }
 
 /** What the mixer draws this frame (main.ts). */
@@ -175,7 +182,7 @@ export class Director {
 
   private slot(scene: Scene, time: number, beat: number, role: Role): Slot {
     return {
-      scene, startTime: time, startBeat: beat, role, arrived: NaN,
+      scene, startTime: time, startBeat: beat, role, arrived: NaN, unseen: false,
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
       frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant }, AT_REST),
     };
@@ -239,7 +246,12 @@ export class Director {
       if (L.calloff && c.dir > 0 && c.pos >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
       return;
     }
-    if (L.ended === -Infinity) L.ended = a.beatPos;
+    if (L.ended === -Infinity) {
+      // The first show of the pair takes the screen at once: a called-off rehearsal plays its exit every time
+      L.ended = a.beatPos;
+      const first = L.pair[0];
+      if (first && first !== this.cur.scene && this.enter(first)) this.settle(this.slot(first, a.time, a.beatPos, first.kind === 'break' ? 'break' : 'peak'), a);
+    }
     if (!a.onPhrase || a.beatPos - L.ended < 8) return;
     const cur = this.cur.scene;
     let to = L.pair.filter((s) => s !== cur && !this.broken.has(s))[0];
@@ -267,21 +279,30 @@ export class Director {
    */
   private begin(moment: Moment, scene: Scene, role: Role, a: AudioFrame, back = false, force?: HandOver): void {
     const from = this.shown();
+    // A show in the middle of a move (its frame not at rest) runs it out in the new change: no new exit for it
+    const f0 = from.frame;
+    const mid = !!this.change && (f0.own || f0.exit > 0 || f0.arrive < 1);
+    const carry = mid ? { own: f0.own, moment: f0.moment, moveBeats: f0.moveBeats, exit: f0.exit, arrive: f0.arrive, leaving: from === this.prev } : null;
     let to: Slot;
     if (back && this.left) {
       to = this.left.slot;
       this.left = null;
     } else {
-      // Never a broken scene, by any path: one that fails to enter gives way to a healthy pick
-      while (scene !== from.scene && !this.enter(scene)) scene = this.pick(role);
-      if (scene === from.scene) { this.settle(from, a); return; }
+      // Never a broken scene, by any path: one that fails to enter gives way to a healthy pick (at most once
+      // per scene: with none left the show on screen simply stays)
+      let ok = false;
+      for (let i = 0; i <= this.scenes.length && scene && scene !== from.scene; i++) {
+        if (this.enter(scene)) { ok = true; break; }
+        scene = this.pick(role);
+      }
+      if (!ok) { this.settle(from, a); return; }
       to = this.slot(scene, a.time, a.beatPos, role);
       this.recent.push(this.scenes.indexOf(scene));
       while (this.recent.length > this.scenes.length) this.recent.shift();
       this.nextPalette();
     }
     const energy = MOMENTS[moment].energy;
-    const pl = plan(moment, from.scene, to.scene, this.rnd, this.lastStyle[energy], force);
+    const pl = plan(moment, from.scene, to.scene, this.rnd, this.lastStyle[energy], force, mid);
     if (pl.style !== 'cut' && pl.style !== 'fade' && pl.style !== 'add') this.lastStyle[energy] = pl.style;
     this.prev = from;
     this.cur = to;
@@ -289,8 +310,12 @@ export class Director {
     to.role = role;
     // A phrase change runs from the bar line it starts on (this frame's advance brings it to the beat clock)
     const pos = MOMENTS[moment].bars ? a.beatPos - Math.floor(a.beatPos) - this.dBeat : 0;
-    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null };
-    if (moment !== 'break' && !back) this.dropClock = a.beatPos;
+    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry };
+    // A new show that will not be seen until the leaving one's own exit is over starts its clocks then
+    if (!back) to.unseen = pl.out > 0;
+    // The drop clock: a real drop may not cut a peak show within DROP_CUT_BEATS of its coming in; a rest show
+    // (however it came in) is always ended by its drop
+    if (role !== 'break' && !back) this.dropClock = a.beatPos;
   }
 
   /** `s` takes the whole screen at once, with no change. */
@@ -305,8 +330,12 @@ export class Director {
   /** A healthy show of the role takes the screen at once (the one on it broke). */
   private replace(a: AudioFrame): void {
     let s = this.pick(this.cur.role);
-    while (s !== this.cur.scene && !this.enter(s)) s = this.pick(this.cur.role);
-    if (s === this.cur.scene) { this.prev = null; this.change = null; return; }
+    let ok = false;
+    for (let i = 0; i <= this.scenes.length && s && s !== this.cur.scene; i++) {
+      if (this.enter(s)) { ok = true; break; }
+      s = this.pick(this.cur.role);
+    }
+    if (!ok) { this.prev = null; this.change = null; return; }
     const slot = this.slot(s, a.time, a.beatPos, this.cur.role);
     this.recent.push(this.scenes.indexOf(s));
     while (this.recent.length > this.scenes.length) this.recent.shift();
@@ -351,8 +380,13 @@ export class Director {
     // The music's clock, as it moved this frame. A jump of it (a drop's snap to its downbeat) moves no change
     // further than twice the frame's own beats.
     const db = a.beatPos - this.lastBeat;
-    this.dBeat = db === db && db > 0 ? Math.min(db, 2 * Math.max(0, a.dt) * Math.max(0, a.bpm) / 60) : 0;
+    const nominal = Math.max(0, a.dt) * Math.max(0, a.bpm) / 60;
+    this.dBeat = db === db && db > 0 ? Math.min(db, 2 * nominal) : 0;
+    // A drop is the change that must be on its own frame: when its snap to the downbeat took the clock back, the
+    // frame's own beats move it
+    if (a.onDrop && this.dBeat === 0) this.dBeat = nominal;
     this.lastBeat = a.beatPos;
+    if (a.onDrop) this.flash = 1; // a drop flashes in full unless its hand-over brings its own (also when locked)
     // Journey distance: full speed with the kick, a slow drift in breakdowns
     this.travel += a.dt * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * a.intensity);
     if (a.onPhrase) this.variant++;
@@ -368,6 +402,12 @@ export class Director {
       this.direct(a);
     }
     this.advance();
+    // A show seen for the first time (the leaving one's own exit is over) starts its clocks on this frame
+    if (this.cur.unseen && (!this.prev || this.mix > 0)) {
+      this.cur.unseen = false;
+      this.cur.startTime = a.time;
+      this.cur.startBeat = a.beatPos;
+    }
     // Palette glide (~1 beat)
     const k = 1 - Math.exp(-a.dt * 3);
     this.colors.a.lerp(this.target.a, k);
@@ -384,7 +424,6 @@ export class Director {
     const beat = a.beatPos;
     // A real drop: a new peak show on its kick, unless the show on screen came in less than DROP_CUT_BEATS ago
     if (a.onDrop) {
-      this.flash = 1;
       if (beat - this.dropClock >= DROP_CUT_BEATS) {
         this.begin('drop', this.pick('peak'), 'peak', a);
         if (this.change && this.change.plan.moment === 'drop') this.flash = HAND_OVERS[styleOf(this.change.plan.style)].flash;
@@ -455,9 +494,53 @@ export class Director {
     f.moment = pl.moment;
     if (side === 'in') {
       f.exit = 0; f.arrive = this.at.arrive; f.own = pl.inOwn; f.moveBeats = pl.inOwn ? pl.into : pl.mix;
+    } else if (c.carry) {
+      // An interrupted move runs out from where it was, at this change's pace (its MIX), keeping its fields
+      const k = c.carry, q = this.at.exit;
+      f.moment = k.moment; f.own = k.own; f.moveBeats = k.moveBeats;
+      if (k.leaving) { f.exit = k.exit + (1 - k.exit) * q; f.arrive = 1; } else { f.exit = 0; f.arrive = k.arrive * (1 - q); }
     } else {
       f.exit = this.at.exit; f.arrive = 1; f.own = pl.outOwn; f.moveBeats = pl.outOwn ? pl.out : pl.mix;
     }
+  }
+
+  /** Which shows are seen this frame: the arriving one once its MIX begins, the leaving one until it ends. */
+  seen(): { cur: boolean; prev: boolean } {
+    return { cur: !this.prev || this.mix > 0, prev: !!this.prev && this.mix < 1 };
+  }
+
+  /**
+   * Updates and draws the shows seen this frame, and only those (a show nobody sees is not worked out: a kit
+   * scene runs its passes in update()). `render` draws a slot into its target. A show that throws is marked
+   * broken. Returns the slots drawn: pass it to complete() once the frame's checks are done.
+   */
+  drawSeen(a: AudioFrame, render: (s: Slot, which: 'cur' | 'prev') => void): { cur: Slot | null; prev: Slot | null; faults: number } {
+    const sn = this.seen();
+    const cur = this.cur, prev = this.prev;
+    const drew: { cur: Slot | null; prev: Slot | null; faults: number } = { cur: null, prev: null, faults: 0 };
+    if (sn.cur) {
+      try { updateShared(cur.frame); cur.scene.update(cur.frame); render(cur, 'cur'); drew.cur = cur; } catch (e) {
+        console.error('scene error', cur.scene.name, e);
+        drew.faults++;
+        this.markBroken(cur.scene, a);
+        return drew;
+      }
+    }
+    if (sn.prev && prev) {
+      try { updateShared(prev.frame); prev.scene.update(prev.frame); render(prev, 'prev'); drew.prev = prev; } catch (e) {
+        console.error('scene error', prev.scene.name, e);
+        drew.faults++;
+        this.markBroken(prev.scene, a);
+      }
+      if (drew.cur) updateShared(cur.frame); // the shared uniforms are the current show's again
+    }
+    return drew;
+  }
+
+  /** Every show seen now (after any that broke this frame) was drawn this frame: the picture can be shown. */
+  complete(drew: { cur: Slot | null; prev: Slot | null }): boolean {
+    const sn = this.seen();
+    return (!sn.cur || drew.cur === this.cur) && (!sn.prev || (!!this.prev && drew.prev === this.prev));
   }
 
   paletteName(): string { return PALETTES[this.pal].name; }
