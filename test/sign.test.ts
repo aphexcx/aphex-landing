@@ -292,7 +292,7 @@ test('Sign: the invaders march one way through their bar wherever a drop put the
         if (step < 0 || pbT % 1 < 0.3 || pbT % 1 > 0.45) return;        // mid-beat, before the shot
         let left = -1, lit = 0;
         for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) { if (left < 0) left = c; lit++; }
-        if (lit < 134 || countdownDigit(s.pixels) > 0) return;           // the invaders' rank (142 dots at least), not the countdown
+        if (lit < 90 || countdownDigit(s.pixels) > 0) return;            // the invaders' rank of three (not the countdown)
         const k = Math.floor(rel / 16);
         const xs = bars.get(k) || [];
         if (xs[step] === undefined) xs[step] = left;
