@@ -14,9 +14,17 @@
 // for the big logo, its echoes, the light sheet, reflections and dust. The
 // bore has an analytic distance bound, so rays down the tunnel take long
 // strides.
+//
+// Its own exit and entrance (moves, below; transitions-interface.md): the
+// crystal has a front. Leaving at a breakdown, the lattice falls away layer by
+// layer from us toward the big logo, each logo burning down to nothing as the
+// front passes, until the big logo hangs alone in its haze. Coming in, the
+// crystal builds out of that haze toward us (the exit played backwards); on a
+// drop it slams into being within the beat while the camera is hurled down the
+// forming tunnel and its walls close in on the next kick.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 
 /** Lattice scale: world units per lattice unit. */
 const LS = 1.4;
@@ -25,6 +33,28 @@ const CELL_Z = 3.0 * LS;
 const PERIOD_Z = CELL_Z * 64;
 /** Units per beat of journey. 4096 beats (the director's travel wrap) x 0.75 layers is 48 periods. */
 const SPEED = CELL_Z * 0.75;
+
+// Its own move: the crystal's front, how far ahead of the camera nothing of the lattice is left (world units).
+/** Past the far plane (75) and the farthest slab's reach toward us: the front here has taken everything. */
+const FRONT_FAR = 90;
+/** How much sooner than its layer one logo may go (by its cell's hash): the layers fray instead of going as walls. */
+const FRONT_JIT = 4;
+/** Over this far beyond the front a logo grows back to its size (a rail too: its taper stays under the bound's budget). */
+const FRONT_BAND = 12;
+/**
+ * Where the front is while the show simply plays, and where every move starts and ends: behind us by more than its
+ * band, a logo's lateness and a slab's reach (EXT.z * LS = 1.61), so nothing in front of the camera has gone.
+ */
+const FRONT_REST = -(FRONT_BAND + FRONT_JIT + 2);
+/** How sharply the front's path bends from slow (near) to fast (far). */
+const FRONT_K = 2.5;
+/** On a drop the front sets out from deep in the fog behind the big logo (about 60 ahead), not from beyond the far
+ * plane: no dead time in its one beat. */
+const DROP_FROM = 0.72;
+/** On a drop the camera starts this far back down the tunnel and is hurled to its place within the beat... */
+const HURL = 30;
+/** ...and the bore's walls start this much further out and close in on the next kick. */
+const SLAM = 3;
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -38,6 +68,9 @@ uniform vec3 uRimCol, uHeroCol, uFogCol, uFaceCol;
 uniform float uYaw;   // every logo turned this far round its vertical axis
 uniform float uEnvRot;// the studio lights' turn: swings round on every kick
 uniform float uB64;   // the music's beat count wrapped to 64 (every beat pattern here repeats within it)
+uniform vec3 uGone;   // its own exit and entrance, the crystal's front: x, nothing of the lattice is left nearer
+                      // than this ahead of us; y, over this far beyond it the logos grow back to their size;
+                      // z, how much sooner one logo may go than its layer. While it simply plays x is behind us.
 
 const float LS = ${LS.toFixed(2)};
 const float PZ = ${PERIOD_Z.toFixed(4)};   // the world's period along z
@@ -79,6 +112,10 @@ float sdBore(vec3 p) {
   return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
 }
 
+// How much of the crystal stands dz ahead of the camera (along the tunnel): 0 nearer than the front, 1 from a
+// band beyond it. Exactly 1 everywhere we look while the show simply plays (the front is behind us).
+float stands(float dz) { return smoothstep(uGone.x, uGone.x + uGone.y, dz); }
+
 float layerShift(float layer) {
   return mod(layer, 2.0) * HALF.x + sin(mod(layer, 64.0) * 1.7 + uTime * 0.21) * 0.45;
 }
@@ -117,7 +154,10 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out fl
   vec3 q = pp - CELL * id;
   vec2 cw = vec2(CELL.x * id.x - sh, CELL.y * id.y) * LS;
   float h = cellHash(id);
-  sc = h < 0.08 ? 0.0 : smoothstep(0.0, uBore.w, sdBore(vec3(cw, id.z * CELL.z * LS)));
+  float zc = id.z * CELL.z * LS;
+  // grown out of the bore wall, and standing where the crystal's front has not taken it (a logo there stands
+  // only if its centre is beyond the front: the bound at the end of map() counts on that)
+  sc = h < 0.08 ? 0.0 : smoothstep(0.0, uBore.w, sdBore(vec3(cw, zc))) * stands(uCamPos.z - zc - h * uGone.z);
   ql = q;
   float dOwn = 1e3;
   if (sc > 0.002) {
@@ -134,11 +174,13 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out fl
   vec2 rq = pw.xy - rc;
   float lr = length(rq);
   float vb = sdBore(vec3(rc, pw.z));
-  float rk = smoothstep(0.5, 1.6, vb);          // the rail is there exactly where rk > 0
+  // the rail is there exactly where rk > 0: out of the bore, and where the crystal's front has not taken it
+  float rk = smoothstep(0.5, 1.6, vb) * stands(uCamPos.z - pw.z);
   float rr = clamp(gCone * length(pw - uCamPos), RAIL_R, 0.12);
   // every other rail is at least as far as the nearest adjacent centre on either axis
   float dNext = min(length(vec2(RAIL.x - abs(rq.x), rq.y)), length(vec2(rq.x, RAIL.y - abs(rq.y)))) - rr;
-  // this rail: a tube whose radius rr * rk tapers through the chamber (slope < 0.11, hence / 1.01).
+  // this rail: a tube whose radius rr * rk tapers through the chamber (slope < 0.11) and at the crystal's front
+  // (at most 0.12 * 1.5 / uGone.y = 0.015 over its band of 12): under 0.142 in all, hence / 1.01.
   // Where it is absent: no nearer than its axis, and no nearer along z than where it starts
   // (sdBore moves <= 0.64 per unit z). The hit test uses the same surface, so nothing stalls.
   float dz = max(0.0, (0.5 - vb) / 0.64);
@@ -150,7 +192,10 @@ float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out fl
   // deep in the bore, nothing at all is near: every logo and rail lies where
   // sdBore >= -BORE_L * EXTL * LS, and sdBore changes at most BORE_L per unit
   wb = sdBore(pw);
-  return max(d, -wb / BORE_L - EXTL * LS);
+  // and nothing stands nearer than the crystal's front: a logo's centre is beyond it and its slab reaches at
+  // most EXT.z toward us; a rail starts at it. (While the show simply plays this is far below d.)
+  float front = uGone.x - EXT.z * LS - (uCamPos.z - pw.z);
+  return max(d, max(-wb / BORE_L - EXTL * LS, front));
 }
 
 // distance to what really exists (normals, occlusion)
@@ -206,7 +251,7 @@ void main() {
   float D = uHero.x;
   float sheetDz = (D + 1.0) * (1.0 - uBar);
   float sheetZ = ro.z - sheetDz;
-  float sheetI = uMat.w * smoothstep(0.4, 5.0, sheetDz) * drive * (0.8 + 0.5 * uMid + 1.5 * uDrop);
+  float sheetI = uMat.w * smoothstep(0.4, 5.0, sheetDz) * drive * (0.8 + 0.5 * uMid + 1.5 * uDrop) * stands(sheetDz);
 
   // ---- march ----
   float t = 0.05, glow = 0.0, sglow = 0.0;
@@ -221,8 +266,9 @@ void main() {
     glow += nearG;
     sglow += nearG * exp(-abs(pos.z - sheetZ) * 0.8);
     if (ds < 0.0008 + 0.6 * fp * t) { hit = true; break; }
-    // past this depth in a wall every surface has faded out (depthFade below): stop here
-    if (wb > 8.0) break;
+    // past this depth in a wall every surface has faded out (depthFade below): stop here, where the crystal
+    // stands (nearer than its front the walls are gone: look on through them)
+    if (wb > 8.0 && ro.z - pos.z > uGone.x) break;
     t += d * 0.92;
     if (t > tMax) break;
   }
@@ -272,6 +318,9 @@ void main() {
       // logos that flash on the beat, and the ones growing out of the bore wall
       float blink = step(0.955, hash21(id.xy * 1.7 + mod(id.z, 64.0) * 3.1 + floor(uB64))) * uBeat;
       float birth = sc * (1.0 - sc) * 4.0;
+      // burning away at the crystal's front (its own exit, or its entrance backwards): 0 while it simply plays
+      float st = stands(ro.z - id.z * CELL.z * LS - h * uGone.z);
+      float burn = st * (1.0 - st) * 4.0;
       // fine scanlines on the faces, faded out before they alias
       float scan = 0.7 + 0.3 * cos(ql.y * TAU * 30.0) * (1.0 - smoothstep(0.004, 0.012, fpl));
       // polished black: studio lights, the big logo in the sides, the sheet in the faces
@@ -295,6 +344,7 @@ void main() {
       float rimK = (0.6 + 1.0 * uKick * inten + 0.25 * uBeat + 1.2 * uDrop) * drive;
       col += uRimCol * inlay * (2.8 * rimK * (0.1 + 0.9 * wallK) + 2.2 * sheetLit + 2.0 * birth);
       col += uHeroCol * blink * face * 0.8 * scan;
+      col += mix(uRimCol, uHeroCol, 0.5) * burn * (0.5 * face * scan + 4.0 * inlay);
       col *= 0.6 + 0.4 * smoothstep(0.0, 0.3, mapS(pos + n * 0.3));
     }
     col *= depthFade;
@@ -305,6 +355,7 @@ void main() {
   col = col * T + fogC * (1.0 - T);
 
   // ---- the big logo, with echoes behind it that only parallax reveals ----
+  float heroCov = 0.0;   // how much of this pixel the big logo covers (it hides what is behind it)
   if (rd.z < -0.02) {
     float th = D / -rd.z;
     if (th < tEnd) {
@@ -327,6 +378,7 @@ void main() {
           echo += mix(uHeroCol, uRimCol, float(k) / 5.0) * (E.x * 0.12 + E.z * 0.9) * (1.0 - float(k) / 6.5);
         }
       }
+      heroCov = H.x;
       col *= 1.0 - H.x * 0.95;
       col += (core * H.x + mix(uRimCol, uHeroCol, 0.3) * H.z * (1.5 + 0.8 * uKick * inten + 0.4 * uBeat)) * Th;
       col += echo * (1.0 - H.x) * Th * 0.5;
@@ -338,6 +390,14 @@ void main() {
   if (rd.z < -0.02) {
     float ts = sheetDz / -rd.z;
     if (ts < tEnd) col += uRimCol * sheetPattern(ro.xy + rd.xy * ts, sheetZ) * sheetI * 0.5 * exp(-sigma * ts);
+  }
+  // ---- its own move: the crystal's front is a sheet of light of its own, carrying the crystal off toward the
+  // big logo (its exit) or building it on its way to us (its entrance). Behind us while it simply plays ----
+  float zF = uGone.x + 0.5 * uGone.y;
+  if (zF > 0.0 && rd.z < -0.02) {
+    float tf = zF / -rd.z;
+    if (tf < tEnd) col += mix(uRimCol, uHeroCol, 0.35) * sheetPattern(ro.xy + rd.xy * tf, ro.z - zF) * (0.8 + 0.8 * drive) * smoothstep(0.0, 6.0, zF)
+                        * exp(-sigma * tf) * (zF > D ? 1.0 - heroCov : 1.0);   // behind the big logo: hidden by it
   }
   // a faint haze round the logos, lit up where the sheet is
   col += mix(uFogCol, uRimCol, 0.4) * glow * 0.0005 * drive;
@@ -449,7 +509,21 @@ function finite(x: number, fallback: number): number {
   return typeof x === 'number' && isFinite(x) ? x : fallback;
 }
 
+function clamp01(x: number): number {
+  return x <= 0 ? 0 : x >= 1 ? 1 : x;
+}
+
 class LatticeScene extends ShaderScene {
+  /**
+   * Its own exit and entrance (transitions-interface.md), all one move of its own world: the crystal's front.
+   * At a breakdown the lattice falls away from us toward the big logo until the logo hangs alone in its haze
+   * (calm, for the fade). Coming back with the kick or at a phrase it builds out of that haze toward us; on a
+   * drop it slams into being within the beat. Moving on in steady music: into the tunnel's middle and out.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  };
   private cur = new Float32Array(NP);
   private look = -1;
   private seedLook = 0;
@@ -468,6 +542,7 @@ class LatticeScene extends ShaderScene {
   private uYaw = { value: 0 };
   private uEnvRot = { value: 0 };
   private uB64 = { value: 0 };
+  private uGone = { value: new THREE.Vector3() };
   private fw = new THREE.Vector3();
   private rt = new THREE.Vector3();
   private up = new THREE.Vector3();
@@ -478,7 +553,7 @@ class LatticeScene extends ShaderScene {
     Object.assign(this.material.uniforms, {
       uCamPos: this.uCamPos, uCamM: this.uCamM, uFocal: this.uFocal, uBore: this.uBore, uHero: this.uHero,
       uMat: this.uMat, uRimCol: this.uRimCol, uHeroCol: this.uHeroCol, uFogCol: this.uFogCol, uFaceCol: this.uFaceCol,
-      uYaw: this.uYaw, uEnvRot: this.uEnvRot, uB64: this.uB64,
+      uYaw: this.uYaw, uEnvRot: this.uEnvRot, uB64: this.uB64, uGone: this.uGone,
     });
     this.cur.set(LOOK_VECS[0]);
   }
@@ -502,6 +577,19 @@ class LatticeScene extends ShaderScene {
     for (let i = 0; i < NP; i++) this.cur[i] += (target[i] - this.cur[i]) * k;
     const c = this.cur;
 
+    // Its own move: how much of the crystal has fallen away (its own exit, or its own entrance played
+    // backwards). 0 while no own move plays, so the picture is exactly the usual one at exit 0 and arrive 1.
+    // Everything it moves is a pure function of it, so a change that runs backwards undoes itself.
+    const gone = !f.own ? 0 : clamp01(f.exit > 0 ? finite(f.exit, 0) : 1 - finite(f.arrive, 1));
+    const slam = f.own === true && f.moment === 'drop';
+    // an exponential path: the walls near us (big on screen) go gently, the far tunnel (small, in the fog) quickly,
+    // so the mouth of the tunnel seems to draw away from us at an even pace. On a drop a straight one: the far
+    // tunnel forms first and the walls round us slam in at the end of the beat.
+    const ge = slam ? gone * DROP_FROM : (Math.exp(FRONT_K * gone) - 1) / (Math.exp(FRONT_K) - 1);
+    this.uGone.value.set(FRONT_REST + (FRONT_FAR - FRONT_REST) * ge, FRONT_BAND, FRONT_JIT);
+    // on a drop: hurled down the forming tunnel, its walls closing in, both landing on the next kick
+    const hurl = slam ? gone * gone : 0;
+
     // Journey: the shared journey() (live beat phase) in double precision, wrapped to the world's period
     const inten = a ? Math.max(0, Math.min(1, finite(a.intensity, 0.6))) : 0.6;
     // The music's own beat (not the scene's, which starts wherever between two beats the scene began):
@@ -510,7 +598,7 @@ class LatticeScene extends ShaderScene {
     const beats = a ? finite(a.beatPos, sceneBeats) : sceneBeats;
     const fb = a ? Math.max(0, Math.min(1, finite(a.beatPhase, beats - Math.floor(beats)))) : beats - Math.floor(beats);
     const j = finite(f.travel, 0) + (1 - Math.pow(1 - fb, 3) - fb) * inten;
-    const z = -((((j * SPEED) % PERIOD_Z) + PERIOD_Z) % PERIOD_Z);
+    const z = -((((j * SPEED - HURL * hurl) % PERIOD_Z) + PERIOD_Z) % PERIOD_Z);
     this.uB64.value = ((beats % 64) + 64) % 64; // small, so beat phases stay exact over hours
 
     const t = finite(f.t, 0);
@@ -532,7 +620,7 @@ class LatticeScene extends ShaderScene {
       this.rt.z, this.up.z, -this.fw.z,
     );
     this.uFocal.value = c[10];
-    this.uBore.value.set(c[0], c[1], c[2], c[3]);
+    this.uBore.value.set(c[0] + SLAM * hurl, c[1] + SLAM * hurl, c[2] + SLAM * hurl, c[3]);
     this.uMat.value.set(c[11], c[12], c[13], c[14]);
     this.uHero.value.set(c[15], c[16], c[17], c[18]);
 
