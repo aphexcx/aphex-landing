@@ -30,6 +30,7 @@ function drive(d: Director, seconds: number, breakdownAt: (t: number) => boolean
     const a = frame(t, BPM, breakdownAt(t));
     a.dt = DT;
     a.onPhrase = Math.floor(t * BPM / 60 / 16) !== Math.floor((t - DT) * BPM / 60 / 16);
+    a.onBar = Math.floor(t * BPM / 60 / 4) !== Math.floor((t - DT) * BPM / 60 / 4); // the director moves on bar lines
     d.update(a);
     each(d.cur, d.cur.frame.travel);
     if (d.prev) each(d.prev, d.prev.frame.travel);

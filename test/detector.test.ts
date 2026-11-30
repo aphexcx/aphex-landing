@@ -1,7 +1,9 @@
 // The detector's decisions on named signals, as one table: the tempo it
 // reads, where the picture's beat lands against the kick, every breakdown,
-// every drop, and the scene kinds the director plays. Each row also states
-// what the show must decide on it; a row that decides otherwise fails.
+// every drop and every call-off. Each row also states what the show must
+// decide on it; a row that decides otherwise fails. The director (PR 54's)
+// runs on every frame and its changes are recorded, but its own rules (how
+// long a show stays, how a change looks) are judged by its own suites.
 //
 // npm test prints the table and writes it to dist/test/.
 
@@ -41,7 +43,7 @@ interface Result {
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
-  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B, frame, return). */
+  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, rest, drop, falsedrop, lone, storm, flash, kicks, heard, B, frame, return). */
   kinds: string[];
 }
 
@@ -99,15 +101,6 @@ function judge(row: Row, r: Run): Result {
   for (const w of e.peak || []) {
     if (breakAt(w[0], w[1])) fail('peak', 'breakdown during the kick ' + s1(w[0]) + '-' + s1(w[1]));
   }
-  // The director's scenes follow: peak scenes while the kick plays, break scenes in a breakdown
-  const sceneIs = function (w: [number, number], peak: number): boolean {
-    for (let i = 0; i < r.times.length; i++) {
-      if (r.times[i] >= w[0] && r.times[i] <= w[1] && r.peakScene[i] !== peak) return false;
-    }
-    return true;
-  };
-  for (const w of e.peak || []) if (!sceneIs(w, 1)) fail('scene', 'a break scene during the kick ' + s1(w[0]) + '-' + s1(w[1]));
-  for (const w of e.rest || []) if (!sceneIs(w, 0)) fail('scene', 'a peak scene in the breakdown ' + s1(w[0]) + '-' + s1(w[1]));
   for (const w of e.rest || []) {
     const whole = iv.some(function (b) { return b[0] <= w[0] && b[1] >= w[1]; });
     if (!whole) fail('rest', 'no breakdown throughout ' + s1(w[0]) + '-' + s1(w[1]));
@@ -139,13 +132,6 @@ function judge(row: Row, r: Run): Result {
     if (off[i].t - off[i - 1].t < STORM_SEC) { fail('storm', 'two returns called off within ' + STORM_SEC + ' s (' + off[i - 1].t.toFixed(2) + ', ' + off[i].t.toFixed(2) + ')'); break; }
   }
   for (const d of ds) {
-    // A drop is a hard cut to a peak scene; a lone hit goes back to the break scene it interrupted
-    const cut = r.scenes.filter(function (c) { return Math.abs(c.t - d.t) < 0.02 && c.how === 'cut' && c.kind === 'peak'; })[0];
-    if (!cut) fail('cut', 'no hard cut at the drop ' + d.t.toFixed(2));
-    if (d.off >= 0) {
-      const back = r.scenes.filter(function (c) { return Math.abs(c.t - d.off) < 0.02; })[0];
-      if (!back || !cut || back.how !== 'back' || back.name !== cut.from) fail('lone', 'the lone hit at ' + d.t.toFixed(2) + ' did not go back to its break scene');
-    }
     if (d.off < 0) continue;
     const lone = (e.lone || []).some(function (h) { return d.t >= h && d.t <= h + DROP_LATE; });
     if (!lone) fail('lone', 'flash called off at ' + d.t.toFixed(2) + ' (no lone hit there)');
@@ -155,10 +141,8 @@ function judge(row: Row, r: Run): Result {
   if (r.faults.length) fail('frame', r.faults.length + ' frame(s) contradict themselves, the first at ' + r.faults[0].toFixed(2));
   if (e.oneReturn !== undefined) {
     const from = e.oneReturn - 0.05;
-    const sc = r.scenes.filter(function (c) { return c.t >= from; });
     const bd = r.breakdownEvents.filter(function (t) { return t >= from; });
     const fr = r.falseReturns.filter(function (t) { return t >= from; });
-    if (sc.length !== 1 || sc[0].kind !== 'peak' || sc[0].how !== 'cut') fail('return', 'scene changes from ' + e.oneReturn.toFixed(2) + ': ' + (sc.map(function (c) { return c.t.toFixed(2) + ' ' + c.kind + ' ' + c.how; }).join(', ') || 'none') + ' (one cut to a peak scene wanted)');
     if (bd.length) fail('return', 'onBreakdown at ' + bd.map(function (t) { return t.toFixed(2); }).join(', ') + ' after the return');
     if (fr.length) fail('return', 'the return called off at ' + fr[0].toFixed(2));
   }

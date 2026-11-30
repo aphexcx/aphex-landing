@@ -16,7 +16,11 @@ export interface Source {
   render(out: Float32Array, s0: number): void;
 }
 
-/** cut: hard cut (a drop); glide: back to a peak; melt: into a breakdown; back: to the break scene a lone hit interrupted. */
+/**
+ * How the director (PR 54's) changed the show, for the record: cut, a drop's change; melt, a breakdown's;
+ * back, to a show it had replaced (as after a lone hit); glide, any other. The table judges the detector's
+ * own events; the director's rules are its own suites' (test/round2.test.ts, test/director-time.test.ts).
+ */
 export interface SceneChange { t: number; kind: string; how: 'cut' | 'glide' | 'melt' | 'back'; name: string; from: string }
 
 export interface Run {
@@ -87,7 +91,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
 
   const scenes = [fakeScene('p1', 'peak'), fakeScene('p2', 'peak'), fakeScene('p3', 'peak'),
     fakeScene('b1', 'break'), fakeScene('b2', 'break'), fakeScene('b3', 'break')];
-  const director = new Director(scenes, 0);
+  const director = new Director(scenes, 0, 1); // seeded: the same hand-overs on every run
 
   const seconds = src.length / sr;
   const nFrames = Math.floor(seconds * fps);
@@ -110,6 +114,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   };
   let delivered = 0; // samples handed to the callback
   let cur = director.cur;
+  const seen = new Set([cur]);
   for (let i = 0; i < nFrames; i++) {
     const t = (i + 1) / fps;
     while (delivered + size <= src.length && (delivered + size) / sr <= t) {
@@ -150,8 +155,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     if (director.cur !== cur) {
       const from = cur.scene.name;
       cur = director.cur;
-      const lone = (f as AudioFrame & { onFalseReturn?: boolean }).onFalseReturn;
-      const how = director.prev === null ? 'cut' : lone ? 'back' : cur.scene.kind === 'break' ? 'melt' : 'glide';
+      const moment = director.change ? director.change.plan.moment : null;
+      const how = seen.has(cur) ? 'back' : moment === 'drop' ? 'cut' : moment === 'break' ? 'melt' : 'glide';
+      seen.add(cur);
       r.scenes.push({ t: t, kind: cur.scene.kind, how: how, name: cur.scene.name, from: from });
     }
     if (opts.probe) opts.probe(t, engine, director, f);
@@ -215,14 +221,13 @@ export function bpmAt(r: Run, t: number): number {
 
 /**
  * The drops of a run, each with when it was called off (-1: it stood). A flash is called off when the
- * show takes it back: within callOff(bpm) s of it (two bars and the time to see it) the director goes
- * back to the break scene the drop cut away from. A drop followed by a new breakdown that melts in
- * stood. With no bpm, each drop's own tempo reading counts (a recording).
+ * detector takes it back (onFalseReturn) within callOff(bpm) s of it (two bars and the time to see it).
+ * A drop followed by a new breakdown stood. With no bpm, each drop's own tempo reading counts (a recording).
  */
 export function drops(r: Run, bpm?: number): { t: number; off: number }[] {
   return r.drops.map(function (t) {
     const within = callOff(bpm || bpmAt(r, t));
-    const back = r.scenes.filter(function (c) { return c.how === 'back' && c.t > t && c.t - t < within; })[0];
-    return { t: t, off: back ? back.t : -1 };
+    const back = r.falseReturns.filter(function (x) { return x > t && x - t < within; })[0];
+    return { t: t, off: back === undefined ? -1 : back };
   });
 }

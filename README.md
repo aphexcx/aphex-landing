@@ -5,6 +5,18 @@ The Aphex site. Two pages:
 - `/` is the landing page: a single `index.html` plus a Three.js particle scene in `src/particles.ts`. Add `?show` or `#show` to the URL for kiosk mode (logo and Instagram QR) at live shows.
 - `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. The microphone starts by itself as the page opens; click once for fullscreen (in a browser that holds sound back until a click, that click also starts the listening). From then on it runs by itself: it follows the kick, the tempo, breakdowns and drops from the microphone and moves through a set of logo scenes.
 
+### When the show changes, and how
+
+A show stays at least 16 bars once it has come in; a real drop may cut it after 4 bars. A change the music takes back (a filter dip, a lone hit, a breakdown called off) runs backwards or goes back to the show it left, never on to a new one, and no rest show stays once the kick has been back two bars. Each change has a moment, which sets how hard and how long it is, and a hand-over between the two pictures: one a show asks for, or one of the shared set (`src/visualizer/transitions.ts`), never the same twice in a row. A show may also play its own exit and entrance (the contract: `Frame.exit`, `Frame.arrive` and `moves` in `src/visualizer/scene.ts`).
+
+| Moment | When | Length | The shared set |
+| --- | --- | --- | --- |
+| drop | the kick slams back after a real breakdown | on the kick, done within 1 beat | `flash-cut`, `white-out`, `zoom-punch`, `shockwave`, `glitch-burst` |
+| break | a breakdown has begun | 8 to 32 beats, at once | `luma-melt`, `defocus`, `sink`, `drift` |
+| return | the kick is back with no drop, or a change is called off | 2 to 4 beats | `push`, `logo-iris`, `radial-wipe`, `zoom-through`, `glitch-slices`, `rgb-split` |
+| phrase | nothing has changed for 200 seconds | 4 or 8 beats, bar line to bar line | as return |
+| manual | a key or a lock | 1 beat | as return |
+
 ### Live visualizer keys and options
 
 Until its first click or key the page is setting up: the intro is shown (for 12 seconds), and so is a line if the microphone is blocked or missing. The first click or key starts the show, which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
@@ -13,7 +25,7 @@ Until its first click or key the page is setting up: the intro is shown (for 12 
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
 | `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds) |
-| `Shift`+`→`, `Shift`+`←` | Next and previous scene |
+| `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once: never held back by the 16 bars) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 200 seconds, the longest a scene plays) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
 | `Shift`+`P` | Next palette |
@@ -24,6 +36,7 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 | --- | --- |
 | `?demo` | Feeds a silent built-in drum loop (a groove, a breakdown, a drop) in place of the microphone, for a preview without music |
 | `?scene=<name>` | Locks one scene for good (its name in lower case, without spaces), for a preview |
+| `?look=<what>&scene=<a>,<b>` | Plays one kind of change again and again between scenes a and b (on a phrase line, 8 beats after the last one ends), in place of the automatic changes, for a preview: `<what>` is a moment (`drop`, `break`, `return`, `phrase`, `manual`: the scenes' own exits and entrances play), a hand-over of the set by name (it alone), or `calloff` (a breakdown's change called off at 60%) |
 | `?hud` | Keeps the stats overlay shown, for a preview |
 | `?q=<0.3 to 1>` | Fixes the render quality; without it the quality adjusts by itself to the display's own frame rate |
 
@@ -98,3 +111,5 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 - Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
 - The live visualizer's Cyber Fuji scene (`src/visualizer/scenes/cyber-fuji.ts`) is ported from [Cyber Fuji 2020 audio reactive](https://www.shadertoy.com/view/fd2GRw) by Chaotnix, which is built on [Cyber Fuji 2020](https://www.shadertoy.com/view/Wt33Wf) by kaiware007.
 - Dancing Cubes (`src/visualizer/scenes/dancing-cubes.ts`): ported from 'dancing cubes' by sclavel, https://www.shadertoy.com/view/MsdBR8, which is built on 'Raymarched Reflections' by Shane, https://www.shadertoy.com/view/4dt3zn.
+- Liquid Metal (`src/visualizer/scenes/liquid-metal.ts`): ported from 'Liquid metal pour' by JJCreate, https://www.shadertoy.com/view/sXy3Wd.
+- Sign (`src/visualizer/scenes/sign.ts`): Afik's LED marquee totem. Its glyphs are the firmware's own, from `Fonts.h` in [arduino-led-marquee](https://github.com/aphexcx/arduino-led-marquee) (FontStd5x7, after the 5x7 GLCD font of sunge.awardspace.com/glcd-sd/node4.html, and FontChonk, an arcade font from jared.geek.nz/2014/jan/custom-fonts-for-microcontrollers), and its invaders are ENEMY1, ENEMY2 and EXPLOSION from that firmware's `Icons.h`.

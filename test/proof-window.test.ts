@@ -14,7 +14,7 @@
 //   lastWrong       as before                    as before            now                       as before
 //   waitKick        -1                           -1                   -1                        -1
 //   inBreakdown     false                        false                true                      false
-//   director        peak cut, rest = the break   the same peak        back on rest, break       peak
+//   (what the show does on each is PR 54's director's: its own rules and suites)
 //
 //   doubt window  entry (a first kick)   proven (a second)    forgotten (two bars)   lost    the doubt runs out (its first kick fresh)
 //   waitKick      the kick               -1, the drop now     -1                     -1      the kick: it waits on for its second
@@ -41,18 +41,18 @@ interface Fields {
   t: number; backKick: number; backBreakSince: number; backLastDrop: number; lowSince: number; breakSince: number; lastDrop: number;
   lastWrong: number; waitKick: number; inBreakdown: boolean; kicks: number;
   onDrop: boolean; onBreakdown: boolean; onFalseReturn: boolean; breakdown: boolean;
-  scene: string; kind: string; playing: string; rest: string;
+  scene: string; kind: string; role: string;
 }
 
 function snapshot(t: number, e: AudioEngine, d: Director, f: AudioFrame): Fields {
   const x = e as unknown as Record<string, number | boolean | number[]>;
-  const y = d as unknown as { cur: { scene: Scene }; playing: string; rest: Scene | null };
+  const y = d as unknown as { cur: { scene: Scene; role: string } };
   return {
     t: t, backKick: x.backKick as number, backBreakSince: x.backBreakSince as number, backLastDrop: x.backLastDrop as number,
     lowSince: x.lowSince as number, breakSince: x.breakSince as number, lastDrop: x.lastDrop as number, lastWrong: x.lastWrong as number,
     waitKick: x.waitKick as number, inBreakdown: x.inBreakdown as boolean, kicks: (x.kickTimes as number[]).length,
     onDrop: f.onDrop, onBreakdown: f.onBreakdown, onFalseReturn: !!f.onFalseReturn, breakdown: f.breakdown,
-    scene: y.cur.scene.name, kind: y.cur.scene.kind, playing: y.playing, rest: y.rest ? y.rest.name : '',
+    scene: y.cur.scene.name, kind: y.cur.scene.kind, role: y.cur.role,
   };
 }
 
@@ -102,9 +102,8 @@ function checkEntry(w: ReturnType<typeof returnWindow>): void {
   assert.equal(e.backLastDrop, w.before.lastDrop, 'it saves the drop before its flash');
   assert.ok(near(e.lastDrop, e.t, 1e-9), 'its flash is the drop');
   assert.equal(e.waitKick, -1);
-  assert.equal(e.kind, 'peak');
-  assert.equal(e.playing, 'peak');
-  assert.equal(e.rest, w.before.scene, 'the director keeps the break scene it cut away from');
+  assert.equal(e.kind, 'peak', 'the first kick back cuts to a peak show');
+  assert.equal(e.role, 'peak');
   for (const f of w.inside) {
     assert.equal(f.lowSince, -1, 'nothing counts towards a breakdown while the return waits (' + f.t.toFixed(2) + ')');
     assert.equal(f.inBreakdown, false);
@@ -175,8 +174,6 @@ for (const bpm of TEMPOS) {
     assert.equal(x.lowSince, -1, 'in a breakdown nothing counts towards one');
     assert.equal(x.lastDrop, w.entry.backLastDrop, 'the drop is not spent');
     assert.ok(near(x.lastWrong, x.t, 1e-9));
-    assert.equal(x.scene, w.before.scene, 'back on the break scene the hit cut away from');
-    assert.equal(x.playing, 'break');
     // The real return, inside the doubt: it waits for its second kick and drops with it
     const drop = fs.filter(function (f) { return f.t > x.t && f.onDrop; });
     assert.equal(drop.length, 1, 'one drop at the real return');
@@ -214,7 +211,6 @@ for (const bpm of TEMPOS) {
       assert.equal(e.inBreakdown, true);
       assert.equal(e.onDrop, false, 'no flash for a first kick in doubt');
       assert.equal(e.backKick, -1);
-      assert.equal(e.playing, 'break');
       let j = i;
       while (j < fs.length && fs[j].waitKick >= 0) j++;
       assert.ok(j < fs.length, 'the wait ends');
@@ -225,7 +221,6 @@ for (const bpm of TEMPOS) {
         assert.ok(x.onDrop, 'the second kick drops');
         assert.equal(x.inBreakdown, false);
         assert.ok(near(x.lastDrop, x.t, 1e-9));
-        assert.equal(x.kind, 'peak');
         for (const f of fs.slice(j + 1)) if (f.t < tA + 8) assert.equal(f.onFalseReturn || f.onBreakdown, false, 'it stands while the drums play');
       } else if (exit === 'forgotten') {
         assert.equal(x.onDrop, false);
@@ -270,44 +265,5 @@ for (const bpm of TEMPOS) {
     }
     checkSettled(drop[0]);
     assert.equal(drop[0].inBreakdown, false);
-    assert.equal(drop[0].kind, 'peak');
   });
 }
-
-// Round 4's G4: the operator jumps back to the rest scene while the return waits; the call-off keeps it
-test('a call-off on the rest scene a key already went back to stays there', function () {
-  const mk = function (name: string, kind: 'peak' | 'break'): Scene {
-    return {
-      name: name, kind: kind, bloom: 1, scene: null as unknown as Scene['scene'], camera: null as unknown as Scene['camera'],
-      enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ },
-    };
-  };
-  const scenes = [mk('p1', 'peak'), mk('p2', 'peak'), mk('b1', 'break'), mk('b2', 'break'), mk('b3', 'break')];
-  const d = new Director(scenes, 0);
-  let t = 0;
-  const frame = function (bd: boolean, ev: Partial<AudioFrame>): AudioFrame {
-    t += 1 / 60;
-    const f = {
-      time: t, dt: 1 / 60, bpm: 120, beatPos: t * 2, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0,
-      beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 0.6, dropFlash: 0, micState: 'live',
-      hasSignal: true, locked: true, confidence: 1, breakdown: bd, onBeat: false, onKick: false, onBar: false,
-      onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
-    } as AudioFrame;
-    for (const k in ev) (f as unknown as Record<string, unknown>)[k] = (ev as Record<string, unknown>)[k];
-    d.update(f);
-    return f;
-  };
-  for (let i = 0; i < 120; i++) frame(true, {});            // a breakdown on a break scene
-  const rest = d.cur.scene;
-  assert.equal(rest.kind, 'break');
-  frame(false, { onDrop: true });                           // the first kick back: the cut
-  assert.equal(d.cur.scene.kind, 'peak');
-  for (let i = 0; i < 30; i++) frame(false, {});
-  d.jump(rest, frame(false, {}));                           // a key takes it back to the rest scene
-  assert.equal(d.cur.scene, rest);
-  frame(true, { onFalseReturn: true });                     // the hit is called off
-  for (let i = 0; i < 240; i++) {
-    frame(true, {});
-    assert.equal(d.cur.scene, rest, 'it stays on the rest scene (frame ' + i + ')');
-  }
-});

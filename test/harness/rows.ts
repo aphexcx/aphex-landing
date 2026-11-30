@@ -41,8 +41,8 @@ export interface Expect {
   /** The kicks the beat should land on, for the phase test (default: every kick); a broken beat's kicks between beats are not among them. */
   onBeat?: number[];
   /**
-   * From this time the show makes one return: one scene change, a hard cut to a peak scene, and no
-   * frame says onBreakdown or calls a return off (the proof window's way out when its proof comes).
+   * From this time the show makes one return: no frame says onBreakdown or calls a return off (the proof
+   * window's way out when its proof comes).
    */
   oneReturn?: number;
 }
@@ -91,7 +91,7 @@ const LIM_SLOW = 'at 85 BPM with eighth hats the tempo reads 170, so a kick gap 
 const LIM_CLOCK_SLOW = 'after silence main\'s clock starts at 124 BPM and is slow to believe 2/3 or 3/4 of it (its guard against reading a track by its offbeats): from 85 to 96 BPM the beat is off the kick for the first 12 to 16 s, and at 85 BPM the tempo can stay at 124 (main the same)';
 const LIM_CLOCK = 'main\'s beat clock after a silent opening: at 160 to 167 BPM it can settle half a beat off the kick once the tempo moves from 124, and at some tempos and phases of the hop it runs 30 to 47 ms late (main the same)';
 const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud level of the last minutes (a quieter next track, or the master turned down during the breakdown or shortly before it): its kicks do not pass the drop test against that level, so the drop comes on a later kick, or the show rests on in its break scenes until the level has decayed, for a minute or more at 9 dB and below (main the same). Two ways out were measured and left out: ending a breakdown on three kicks at any level ends it on a snare build over a pad (in the bass band the build\'s snares are as loud as the kicks of a track 12 dB down), and letting the bass reference follow a cut while kicks play puts two more called-off flashes into a real track\'s long breakdown and its drop 1.8 s late'
-const BREAKDOWN_KINDS = ['peak', 'scene', 'B', 'falsedrop', 'drop', 'rest'];
+const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
 
 function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
 

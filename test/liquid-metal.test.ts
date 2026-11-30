@@ -1,0 +1,269 @@
+// Liquid Metal: everything that moves on the beat follows the MUSIC's beat clock, never the scene's own count.
+// A scene comes on between two beats nearly always; a pulse timed by its own count would land beside the kick.
+// Run with `npm test` (esbuild bundles this for node, then node --test runs it).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { AudioFrame } from '../src/visualizer/audio';
+import { Frame } from '../src/visualizer/scene';
+import { ShadertoyDesc, ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
+import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
+
+function audio(o: Partial<AudioFrame> = {}): AudioFrame {
+  return Object.assign({
+    time: 0, dt: 1 / 60, bpm: 126, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0, beat: 0, kick: 0,
+    bass: 0, mid: 0, high: 0, level: 0, intensity: 1, dropFlash: 0, micState: 'live', hasSignal: true, locked: true,
+    confidence: 1, breakdown: false, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false,
+  }, o) as AudioFrame;
+}
+
+/** A frame of the live beat `a`, for a scene that came on `sceneBeats` beats ago (its own count). */
+function frame(a: AudioFrame, sceneBeats: number): Frame {
+  const sec = sceneBeats * 60 / a.bpm;
+  return {
+    audio: a, t: sec, beats: sceneBeats, travel: 100 + sceneBeats, dt: 1 / 60,
+    colors: { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.5, 0.5, 0.5), c: new THREE.Color(0.1, 0.1, 0.1) }, variant: 0,
+  };
+}
+
+function onFrame(s: ShadertoyScene): (f: Frame, s: ShadertoyScene) => void {
+  return (s as unknown as { desc: ShadertoyDesc }).desc.onFrame as (f: Frame, s: ShadertoyScene) => void;
+}
+
+// What the scene drives from the beat (deterministic on a frame; the random splash spot is not compared)
+const BEAT_UNIFORMS = ['lmFlow', 'lmSweep', 'lmLift', 'lmThump'];
+const shove = function (fb: number): number { return 1 - Math.pow(1 - fb, 3) - fb; };
+
+test('beat uniforms follow the live beat, whatever beat the scene came on at', function () {
+  const lives: AudioFrame[] = [
+    audio({ beatPhase: 0.25, barPhase: 0.3125, beat: Math.exp(-1.25), beatInBar: 1 }),
+    audio({ beatPhase: 0, barPhase: 0, beat: 1, kick: 1, onBeat: true, onKick: true, onBar: true }),
+    audio({ beatPhase: 0.7, barPhase: 0.925, beat: Math.exp(-3.5), beatInBar: 3, intensity: 0.2, breakdown: true }),
+  ];
+  lives.forEach(function (live) {
+    const seen: string[] = [];
+    [0, 0.4, 2.7, 13.55].forEach(function (cameOnAgo) {
+      const s = liquidMetal();
+      onFrame(s)(frame(live, cameOnAgo), s);
+      seen.push(JSON.stringify(BEAT_UNIFORMS.map(function (n) { return s.uniforms[n].value; })));
+      assert.ok(Math.abs(s.uniforms.lmFlow.value - shove(live.beatPhase) * Math.min(1, live.intensity)) < 1e-9,
+        'on entry the stream is the shove at the music\'s beat phase');
+    });
+    assert.deepEqual(seen, seen.map(function () { return seen[0]; }), 'same live beat, same beat uniforms: ' + seen.join(' | '));
+  });
+});
+
+// The stream as drawn, over 12 s of a set: never back, and forward over every beat. The travel advances as the
+// director's (dt * bpm/60 * min(1, .12 + .9 * intensity)); the beat clock wraps on its own; cases: tempos, levels,
+// a level that falls mid-beat (into a breakdown) and the drop's phase reset to 0 mid-beat.
+test('the metal\'s stream, as drawn, never runs backwards and moves on every beat', function () {
+  interface Case { name: string; bpm: number; level: (sec: number) => number; resetAt?: number }
+  const cases: Case[] = [
+    { name: '126 bpm, full', bpm: 126, level: function () { return 1; } },
+    { name: '140 bpm, full', bpm: 140, level: function () { return 1; } },
+    { name: '140 bpm, no music (0.65)', bpm: 140, level: function () { return 0.65; } },
+    { name: '126 bpm, 0.3', bpm: 126, level: function () { return 0.3; } },
+    { name: '132 bpm, falls mid-beat', bpm: 132, level: function (sec) { return sec < 4.1 ? 1 : 0.15; } },
+    { name: '126 bpm, drop resets the phase', bpm: 126, level: function () { return 1; }, resetAt: 6.2 },
+  ];
+  cases.forEach(function (c) {
+    const s = liquidMetal();
+    const dt = 1 / 60;
+    let travel = 7.3, beatPos = 0.37, prev = -1, beatStart = -1;
+    let minGain = Infinity;
+    for (let i = 0; i < 720; i++) {
+      const sec = i * dt, level = c.level(sec);
+      travel += dt * c.bpm / 60 * Math.min(1, 0.12 + 0.9 * level);
+      const before = beatPos;
+      beatPos += dt * c.bpm / 60;
+      if (c.resetAt !== undefined && Math.abs(sec - c.resetAt) < dt / 2) beatPos = Math.ceil(beatPos);
+      const onBeat = Math.floor(beatPos) !== Math.floor(before);
+      const a = audio({ time: sec, bpm: c.bpm, beatPos, beatPhase: beatPos - Math.floor(beatPos), onBeat, intensity: level });
+      const f: Frame = Object.assign(frame(a, sec * c.bpm / 60), { t: sec, travel, dt });
+      onFrame(s)(f, s);
+      const v = s.uniforms.lmFlow.value as number;
+      assert.ok(v >= prev, c.name + ': ran backwards at ' + sec.toFixed(3) + ' s (' + prev + ' to ' + v + ')');
+      if (onBeat) { if (beatStart >= 0) minGain = Math.min(minGain, v - beatStart); beatStart = v; }
+      prev = v;
+    }
+    assert.ok(minGain > 0.05, c.name + ': a beat passed with the stream at a standstill (gain ' + minGain + ')');
+  });
+});
+
+test('no pass reads the scene\'s own beat count (aphexBeats, or aphexJourney, which is built on it)', function () {
+  const own = /aphexBeats|aphexJourney/g;
+  const header = new ShadertoyScene({ name: 'Bare', kind: 'both', bloom: 0, passes: [{ id: 'image', glsl: 'void mainImage(out vec4 c, in vec2 f) { c = vec4(0.0); }' }] });
+  const base = (header.passes[0].material.fragmentShader.match(own) || []).length;
+  liquidMetal().passes.forEach(function (p) {
+    const n = (p.material.fragmentShader.match(own) || []).length;
+    assert.equal(n, base, 'pass ' + p.id + ' reads the scene\'s own beat count ' + (n - base) + ' time(s)');
+  });
+});
+
+// ---- The pool's forcing (round 2 of the gate) ----
+// Every push into the ripple buffer is a term the scene sets frame by frame (the kick's splash, the drips, the
+// letters' thump), so how long each stays on is visible here; the bead landings are one-frame events in Buffer A.
+
+/** How often a pass's own code (not the kit's header) matches re: the count in the pass minus a bare kit pass's. */
+function ownCount(s: ShadertoyScene, id: string, re: RegExp): number {
+  const bare = new ShadertoyScene({ name: 'Bare', kind: 'both', bloom: 0, passes: [
+    { id: 'A', glsl: 'void mainImage(out vec4 c, in vec2 f) { c = vec4(0.0); }' },
+    { id: 'image', glsl: 'void mainImage(out vec4 c, in vec2 f) { c = vec4(0.0); }' },
+  ] });
+  const src = function (k: ShadertoyScene): string { return k.passes.filter(function (p) { return p.id === id; })[0].material.fragmentShader; };
+  return (src(s).match(re) || []).length - (src(bare).match(re) || []).length;
+}
+
+/** The buffer's ripple scheme on a CPU grid (h' = half the four neighbours' sum - last h, times DAMP), forced at its
+ *  centre frame by frame: by a spot (sigma2 in texels^2) or by a ring 9 texels off a wall (the letters' thump).
+ *  Returns the deepest h. */
+function poolPeak(seq: number[], sigma2: number, ring = false): number {
+  const size = 161, steps = 240, m = size >> 1, DAMP = 0.992;
+  let a = new Float32Array(size * size), b = new Float32Array(size * size), c = new Float32Array(size * size);
+  let lo = 0;
+  for (let s = 0; s < steps; s++) {
+    const amp = seq[s] || 0;
+    for (let y = 1; y < size - 1; y++) {
+      for (let x = 1; x < size - 1; x++) {
+        const i = y * size + x;
+        let h = ((a[i + 1] + a[i - 1] + a[i + size] + a[i - size]) * 0.5 - b[i]) * DAMP;
+        if (amp) {
+          if (ring) { const u = (x - m) / 9 - 1; h -= amp * Math.exp(-u * u); } else { const dx = x - m, dy = y - m; h -= amp * Math.exp(-(dx * dx + dy * dy) / sigma2); }
+        }
+        if (ring && x < m) h = 0;
+        c[i] = h;
+        if (h < lo) lo = h;
+      }
+    }
+    const t = b; b = a; a = c; c = t;
+  }
+  return lo;
+}
+const BR = 6 * 300 / 450; // the brush in texels, as Buffer A works it out (BRUSH x texels per pool unit / 450)
+
+interface Run { forcing: { [name: string]: number[] }; spots: number[][]; variants: Set<number> }
+
+/** 300 s of a set at 60 frames a second through the scene's frame hook: the demo's arrangement (64 beats with the
+ *  kick, 32 without, the drop) when kicks, else the page with no music in (intensity 0.65, no kick). */
+function play(kicks: boolean): Run {
+  const s = liquidMetal();
+  const run: Run = { forcing: { lmSplashNow: [], lmDrip: [], lmThump: [] }, spots: [], variants: new Set<number>() };
+  const dt = 1 / 60, bpm = 126;
+  let beatPos = 0, travel = 0, kick = 0, variant = 0, wasBreak = false;
+  for (let i = 0; i < 300 * 60; i++) {
+    const before = beatPos;
+    beatPos += dt * bpm / 60;
+    const beatInt = Math.floor(beatPos), onBeat = beatInt !== Math.floor(before);
+    const inCycle = ((beatInt % 96) + 96) % 96;
+    const breakdown = kicks && inCycle >= 64;
+    const level = !kicks ? 0.65 : breakdown ? 0.15 : 1;
+    const onKick = kicks && onBeat && !breakdown;
+    const onDrop = kicks && onBeat && wasBreak && !breakdown;
+    wasBreak = breakdown;
+    kick = onKick ? 1 : kick * Math.exp(-dt * 9);
+    const onPhrase = onBeat && beatInt % 16 === 0;
+    if (onPhrase) variant++;
+    run.variants.add(breakdown ? -1 : variant % 4);
+    travel += dt * bpm / 60 * Math.min(1, 0.12 + 0.9 * level);
+    const a = audio({
+      time: i * dt, bpm, beatPos, beatPhase: beatPos - beatInt, beatIndex: beatInt, beatInBar: beatInt % 4,
+      barPhase: ((beatInt % 4) + beatPos - beatInt) / 4, beat: Math.exp(-(beatPos - beatInt) * 5), kick, intensity: level,
+      breakdown, onBeat, onKick, onBar: onBeat && beatInt % 4 === 0, onPhrase, onDrop, dropFlash: onDrop ? 1 : 0,
+    });
+    const f: Frame = Object.assign(frame(a, beatPos), { t: i * dt, travel, dt, variant });
+    onFrame(s)(f, s);
+    Object.keys(run.forcing).forEach(function (n) { run.forcing[n].push(s.uniforms[n].value as number); });
+    if (onKick) run.spots.push([(s.uniforms.lmSplash.value as THREE.Vector4).x, (s.uniforms.lmSplash.value as THREE.Vector4).y]);
+    if ((s.uniforms.lmDrip.value as number) > 0) run.spots.push([(s.uniforms.lmDripAt.value as THREE.Vector2).x, (s.uniforms.lmDripAt.value as THREE.Vector2).y]);
+  }
+  return run;
+}
+
+/** The runs of frames a term is on: each run's sequence of strengths. */
+function events(seq: number[]): number[][] {
+  const out: number[][] = [];
+  let cur: number[] | null = null;
+  seq.forEach(function (v) {
+    if (v > 0) { if (!cur) { cur = []; out.push(cur); } cur.push(v); } else cur = null;
+  });
+  return out;
+}
+
+test('the pool\'s forcing: no term stays on longer than meant, no push drives the pool past its bound (300 s, with and without kicks, every look)', function (t) {
+  const kickPeak = poolPeak(events(play(true).forcing.lmSplashNow)[0], BR * BR * 1.5);
+  assert.ok(kickPeak < -1 && kickPeak > -3, 'a full kick splash reaches ' + kickPeak);
+  // term: [longest it may stay on, in frames; the gaussian's width (0 = the ring); the bound, in full kick splashes]
+  const TERMS: { [name: string]: [number, number, number] } = {
+    lmSplashNow: [5, BR * BR * 1.5, 1.01],
+    lmDrip: [1, BR * BR * 1.2, 2.5],
+    lmThump: [1, 0, 2.5],
+  };
+  [true, false].forEach(function (kicks) {
+    const run = play(kicks);
+    if (kicks) assert.deepEqual(Array.from(run.variants).sort(), [-1, 0, 1, 2, 3], 'every look and the breakdown visited');
+    Object.keys(TERMS).forEach(function (n) {
+      const ev = events(run.forcing[n]);
+      const seen: { [key: string]: boolean } = {};
+      let longest = 0, deepest = 0;
+      ev.forEach(function (e) {
+        assert.ok(e.length <= TERMS[n][0], n + ' stayed on ' + e.length + ' frames (meant at most ' + TERMS[n][0] + ')' + (kicks ? '' : ' without music'));
+        const key = e.map(function (v) { return v.toFixed(3); }).join(',');
+        if (seen[key]) return;
+        seen[key] = true;
+        const drop = n === 'lmThump' && e[0] > 0.9; // the drop's thump: the show's biggest push, once a drop
+        const bound = (drop ? 5 : TERMS[n][2]) * kickPeak;
+        const p = poolPeak(e, TERMS[n][1], TERMS[n][1] === 0);
+        assert.ok(p >= bound, n + ' [' + key + '] drives the pool to ' + p.toFixed(2) + ', past ' + bound.toFixed(2));
+        deepest = Math.min(deepest, p);
+      });
+      ev.forEach(function (e) { longest = Math.max(longest, e.length); });
+      t.diagnostic((kicks ? 'with kicks' : 'no music') + ': ' + n + ' ' + ev.length + ' pushes, longest ' + longest +
+        ' frame(s), deepest ' + (deepest / kickPeak).toFixed(2) + ' kick splashes (a kick splash: ' + kickPeak.toFixed(2) + ')');
+    });
+  });
+  // Buffer A pushes nothing by time of its own (the ambient drip did: a period's fraction read as seconds)
+  assert.equal(ownCount(liquidMetal(), 'A', /\biTime\b/g), 0, 'Buffer A gates a push on iTime');
+});
+
+test('splashes and drips land off the letters, the column over and under the H included (300 s)', function () {
+  const spots = play(true).spots.concat(play(false).spots);
+  const inBox = spots.filter(function (p) { return Math.abs(p[0]) < 0.54 && Math.abs(p[1]) < 0.16; });
+  const overH = spots.filter(function (p) { return Math.abs(p[0]) < 0.12; });
+  assert.ok(spots.length > 500, 'spots: ' + spots.length);
+  assert.equal(inBox.length, 0, inBox.length + ' of ' + spots.length + ' land inside the letters\' box');
+  assert.ok(overH.length > spots.length * 0.02, 'only ' + overH.length + ' land in the column over and under the H');
+});
+
+test('entering on the drop: the drop\'s thump reaches the buffer (no frames thrown away at entry)', function () {
+  const s = liquidMetal();
+  const a = audio({ onBeat: true, onBar: true, onPhrase: true, onDrop: true, onKick: true, kick: 1, dropFlash: 1 });
+  onFrame(s)(frame(a, 0), s);
+  assert.equal(s.uniforms.lmThump.value, 1.2, 'the drop\'s thump is set on the entry frame');
+  assert.equal(ownCount(s, 'A', /\biFrame\b/g), 0, 'Buffer A reads iFrame (a guard that drops the entry frames\' pushes)');
+});
+
+test('entering on a beat frame adds the beat\'s shove once', function () {
+  const s = liquidMetal();
+  const a = audio({ onBeat: true, beatPhase: 0.1, intensity: 1 });
+  onFrame(s)(frame(a, 0), s);
+  assert.ok(Math.abs((s.uniforms.lmFlow.value as number) - shove(0.1)) < 1e-9, 'lmFlow ' + s.uniforms.lmFlow.value + ', want ' + shove(0.1));
+});
+
+// The engine's intensity rises from the breakdown's over about 0.3 s after a drop: the drop must not open calm.
+test('a drop opens in the groove: no calm, no breakdown look, no drip on top of the thump (entered on the drop, or playing)', function () {
+  [true, false].forEach(function (cutIn) {
+    const s = liquidMetal();
+    const step = function (a: AudioFrame, sec: number): void {
+      onFrame(s)(Object.assign(frame(a, sec * a.bpm / 60), { t: sec, variant: 1 }), s);
+    };
+    if (!cutIn) for (let i = 0; i < 120; i++) step(audio({ intensity: 0.15, breakdown: true, time: i / 60 }), i / 60);
+    const t0 = cutIn ? 0 : 2;
+    step(audio({ intensity: 0.23, breakdown: false, onDrop: true, onBeat: true, onBar: true, onPhrase: true, onKick: true, kick: 1, dropFlash: 1 }), t0);
+    assert.equal(s.uniforms.lmDrip.value, 0, (cutIn ? 'cut in' : 'playing') + ': a drip on top of the drop\'s thump');
+    assert.equal(s.uniforms.lmThump.value, 1.2, 'the drop\'s thump');
+    for (let i = 1; i <= 30; i++) step(audio({ intensity: Math.min(1, 0.23 + 0.77 * i / 18), breakdown: false, time: t0 + i / 60 }), t0 + i / 60);
+    assert.ok((s.uniforms.lmCalm.value as number) < 0.1, (cutIn ? 'cut in' : 'playing') + ': still calm half a second into the drop (' + s.uniforms.lmCalm.value + ')');
+    if (cutIn) assert.ok((s.uniforms.lmCam.value as THREE.Vector4).x > 0.5, 'cut in on the drop: the camera opens in the breakdown look');
+  });
+});
