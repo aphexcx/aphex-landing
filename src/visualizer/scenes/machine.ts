@@ -334,7 +334,8 @@ attribute float aPart, aGrp;
 varying vec3 vW, vN, vLoc, vLN, vEmit;
 varying vec2 vUv;
 varying vec4 vH;
-varying float vPart, vRing, vPow;
+varying float vPart, vRing;
+flat varying float vPow;   // per module: exactly its vertices' value
 void main() {
   float r = aInst.x, k = aInst.y;
   float z0 = -mod(r * SP - uZm, SLEN);
@@ -371,7 +372,8 @@ void main() {
   // its own move: a module drawn back also folds over like a flap (about its middle, across the shaft; half one
   // way, half the other); exactly upright while no move plays (the turn is added as a change: + 0 at rest)
   float tilt = (1.0 - mech) * (h.w < 0.5 ? 1.1 : -1.1);
-  float ct = cos(tilt) - 1.0, st = sin(tilt);
+  float th = sin(0.5 * tilt);
+  float ct = -2.0 * th * th, st = sin(tilt);   // cos(tilt) - 1, written so that it is exactly 0 at rest
   vec3 lq = lp;
   lq.yz += vec2((lp.y - 1.3) * ct - lp.z * st, (lp.y - 1.3) * st + lp.z * ct);
   vec3 w = vec3(et * lq.x + er * (rin + lq.y), z0 + lq.z);
@@ -393,7 +395,8 @@ const BLOCK_FS = GLSL_MACHINE + /* glsl */ `
 varying vec3 vW, vN, vLoc, vLN, vEmit;
 varying vec2 vUv;
 varying vec4 vH;
-varying float vPart, vRing, vPow;
+varying float vPart, vRing;
+flat varying float vPow;   // per module: exactly its vertices' value
 
 float aaStep(float e, float x) { float w = fwidth(x) * 0.75 + 1e-4; return smoothstep(e - w, e + w, x); }
 // the same with a width given (for a fract'ed coordinate: fwidth across its wrap is ~1 and bled a line)
@@ -614,7 +617,8 @@ void main() {
     float lvl = 0.35 + chase * (0.8 + uPulse) * (1.0 - 0.6 * uCalm) + uArrive * 1.4 + uDropE * 2.0;
     vec3 c = vPart > 1.5 ? hueOf(uEdge) * (1.4 + uArrive * 2.0) : normCol(mix(uP1, uP3, chase * 0.5)) * lvl;
     // its own move: the ring's lights go out segment by segment, round it like a clock; the hoop keeps an ember
-    col = c * mix(vPart > 1.5 ? 0.15 : 0.0, 1.0, powerAt(vW.z, PJ * vSeg / 40.0));
+    // (as 1 - (1 - power) * k: exactly 1 at rest, where a mix(0.15, 1.0, 1.0) may round below it)
+    col = c * (1.0 - (1.0 - powerAt(vW.z, PJ * vSeg / 40.0)) * (vPart > 1.5 ? 0.85 : 1.0));
   } else {
     col = shadeMetal(vW, N, V, vec3(0.05), 0.3, 1.0);
   }
