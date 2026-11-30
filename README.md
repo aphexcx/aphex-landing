@@ -97,3 +97,4 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 - Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
 - The live visualizer's Cyber Fuji scene (`src/visualizer/scenes/cyber-fuji.ts`) is ported from [Cyber Fuji 2020 audio reactive](https://www.shadertoy.com/view/fd2GRw) by Chaotnix, which is built on [Cyber Fuji 2020](https://www.shadertoy.com/view/Wt33Wf) by kaiware007.
 - Dancing Cubes (`src/visualizer/scenes/dancing-cubes.ts`): ported from 'dancing cubes' by sclavel, https://www.shadertoy.com/view/MsdBR8, which is built on 'Raymarched Reflections' by Shane, https://www.shadertoy.com/view/4dt3zn.
+- Liquid Metal (`src/visualizer/scenes/liquid-metal.ts`): ported from 'Liquid metal pour' by JJCreate, https://www.shadertoy.com/view/sXy3Wd.
