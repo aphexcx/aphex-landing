@@ -568,7 +568,7 @@ export class Chamber implements Scene {
   /**
    * Its own exit and entrance (transitions-interface.md): at a breakdown it falls into its portal (the corridor
    * rushes, the portal comes up to the logo and floods the frame with its light); it comes in out of that light
-   * (on a drop in one beat, the page's flash being the light).
+   * (on a drop in one beat: its own bang, the page's flash keeping only a share).
    */
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' } },
@@ -694,7 +694,7 @@ export class Chamber implements Scene {
     const fall = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
     const fk = fall * fall * (3 - 2 * fall);
     u.uPortalZ.value = PORTAL_Z + (LOGO_Z - 2 - PORTAL_Z) * fk;
-    u.uFlood.value = f.moment === 'drop' ? 0 : fk * fk * fk; // on a drop the page's flash is the light
+    u.uFlood.value = fk * fk * fk; // its portal's light (on a drop too: the page's flash keeps only a share there)
 
     // Journey: steady travel plus a shove on each beat; the scroll wraps every PERIOD
     const j = f.travel + (1 - Math.pow(1 - a.beatPhase, 3) - a.beatPhase) * inten;

@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
-import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, Plan, plan, styleOf } from './transitions';
+import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, Plan, plan, styleOf } from './transitions';
 
 /** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
 export const MAX_SCENE_SEC = 200;
@@ -425,7 +425,8 @@ export class Director {
       const on = this.shown();
       if (on.role === 'break' || beat - on.cameIn >= DROP_CUT_BEATS) {
         this.begin('drop', this.pick('peak'), 'peak', a);
-        if (this.change && this.change.plan.moment === 'drop') this.flash = HAND_OVERS[styleOf(this.change.plan.style)].flash;
+        // the hand-over's share of the page's flash; an own entrance is its own bang (and must be seen)
+        if (this.change && this.change.plan.moment === 'drop') this.flash = this.change.plan.inOwn ? OWN_DROP_FLASH : HAND_OVERS[styleOf(this.change.plan.style)].flash;
       } else this.nextPalette();
       return;
     }
