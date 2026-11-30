@@ -547,6 +547,13 @@ void main() {
     col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
   }
 
+  // ---- the haze over the stage, lit by its lights: a glowing cloud low behind the totem and the crowd ----
+  vec3 toStage = vec3(8.0, 9.0, -70.0) - ro;
+  toStage = toStage / max(length(toStage), 1e-4);
+  float sa = max(dot(rd, toStage), 0.0);
+  float cloud = exp(-(1.0 - sa) * 9.0) * (0.35 + 0.65 * haze(rd * 90.0 + vec3(uStage.w * 0.4, 0.0, 0.0)));
+  col += uWashCol * cloud * 0.55 * (0.75 + 0.25 * uStage.x) * sdown(0.12, 0.55, rd.y);
+
   // ---- the crowd's edge: rings of heads round the field (13, 24 and 38 m), seen against the stage's light ----
   for (int k = 0; k < 3; k++) {
     float R = k == 0 ? 13.0 : (k == 1 ? 24.0 : 38.0);
@@ -841,7 +848,7 @@ void main() {
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
     float mx = max(uSignCol.r, max(uSignCol.g, uSignCol.b));
     vec3 hot = mix(uSignCol, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * 0.75 * uExit.w;
-    float open = smoothstep(40.0, 700.0, R);
+    float open = smoothstep(14.0, 260.0, R);
     vec3 inner = uSignCol * 1.6 * sdown(0.0, R * 0.3, R - dpx);
     col = mix(hot, col + inner, open);
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
@@ -1766,7 +1773,7 @@ export class Sign extends Base {
         const off = ((Math.floor(beatPos * speed) % period) + period) % period;
         this.gradBase = hue + beatPos * 0.004;
         this.flashW = way === WAY.SCROLL ? kf : 0;
-        this.bright = way === WAY.SCROLL ? 1 : 0.6;
+        this.bright = way === WAY.SCROLL ? 1 : 0.78;
         for (let k = -1; k <= Math.ceil(COLS / period) + 1; k++) px.text(word, std, COLS - off + k * period, 99, this.paintGrad);
         break;
       }
@@ -1788,7 +1795,7 @@ export class Sign extends Base {
         const slow = way === WAY.CYCLE_SLOW;
         this.gradStep = way === WAY.DIVE ? 0.006 : 0.018;
         this.gradBase = hue - beatPos * (way === WAY.DIVE ? 0.01 : slow ? 0.03 : 0.125);
-        this.bright = slow ? 0.6 : 0.8 + 0.2 * Math.exp(-phase * 4);
+        this.bright = slow ? 0.78 : 0.8 + 0.2 * Math.exp(-phase * 4);
         this.flashW = slow ? 0 : Math.max(kf * 0.6, landing);
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
         break;
@@ -1801,7 +1808,7 @@ export class Sign extends Base {
         if (!slow && pb >= 12) n = Math.max(0, word.length - Math.floor((pb - 12) * 2));
         if (slow && pb >= 14) n = 0;
         const x0 = Math.floor((COLS - (word.length * 6 + 5)) / 2);
-        this.bright = slow ? 0.65 : 1;
+        this.bright = slow ? 0.8 : 1;
         this.flashW = slow ? 0 : kf * 0.4;
         px.text(word, std, x0, n, this.paintGrad);
         if (phase < 0.5) {
@@ -1835,7 +1842,7 @@ export class Sign extends Base {
       }
       case WAY.BREATHE: {
         // held dim, breathing over eight beats and with the bass
-        this.bright = 0.22 + 0.2 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 8)) + 0.12 * Math.min(1, bass);
+        this.bright = 0.42 + 0.3 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 8)) + 0.12 * Math.min(1, bass);
         this.gradStep = 0.006;
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
         break;
