@@ -874,3 +874,69 @@ test('Sign: a move called off in the middle of the show\'s own dive (inside it, 
     }
   }
 });
+
+test('Sign: the show\'s own clock may fire under its own move (a phrase line, a dive beginning, opening and turning, a breakdown starting or ending): nothing drawn steps past its bound on that frame', function () {
+  const BPM = 126, STEP = 126 / 60 / 60;
+  // each event: the beat it fires on, the variant the run starts from, the breakdown before and after
+  const events: Array<{ name: string; at: number; v0: number; bd?: (beat: number) => boolean }> = [
+    { name: 'a phrase line where a dive begins', at: 16, v0: 2 },
+    { name: 'a phrase line', at: 16, v0: 0 },
+    { name: 'the dive opening (b 1)', at: 17, v0: 2 },
+    { name: 'the dive turning its way (b 12)', at: 28, v0: 2 },
+    { name: 'a breakdown ending', at: 13.7, v0: 0, bd: function (b) { return b > 6 && b < 13.7; } },
+    { name: 'a breakdown beginning', at: 13.7, v0: 0, bd: function (b) { return b >= 13.7; } },
+  ];
+  const lengths: Array<{ moment: Moment; beats: number }> = [
+    { moment: 'break', beats: 8 }, { moment: 'return', beats: 12 / 7 }, { moment: 'return', beats: 3 }, { moment: 'phrase', beats: 2.4 }, { moment: 'drop', beats: 1 },
+  ];
+  const BOUND = { share: 0.5, colour: 0.12, open: 0.25, hot: 0.15 };
+  const xFor = function (m: number): number { let lo = 0, hi = 1; for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (mid * mid * (3 - 2 * mid) < m) lo = mid; else hi = mid; } return (lo + hi) / 2; };
+  const bad: string[] = [];
+  let runs = 0;
+  for (const ev of events) {
+    for (const side of ['exit', 'arrive'] as const) {
+      for (const L of lengths) {
+        if (side === 'exit' && L.moment === 'drop') continue;
+        for (const mStar of [0.1, 0.4, 0.8, 1]) {
+          // the move runs at its moment's pace and is at mStar on the event's beat (a whole move ends there, then holds)
+          const x0 = xFor(mStar);
+          const start = side === 'exit' ? ev.at - x0 * L.beats : ev.at - (1 - x0) * L.beats;
+          const s = new Sign();
+          const si = s as unknown as { u: Record<string, { value: { x: number; y: number; z: number; w: number } & THREE.Color & number }>; tunnelShown: boolean };
+          let prev: number[] | null = null, worst = [0, 0, 0, 0];
+          drive(s, BPM, Math.round((ev.at + 0.6) / STEP), function (k) {
+            const beat = 0.37 + (k + 1) * STEP;
+            const bd = ev.bd ? ev.bd(beat) : false;
+            // an arriving show is held at arrive 0 before its entrance runs (the leaving show's exit and the mix)
+            if (beat < start - (side === 'arrive' ? 2 : 0)) return { dt: 1 / 60, bd, mv: null };
+            const x = Math.max(0, Math.min(1, (beat - start) / L.beats));
+            return { dt: 1 / 60, bd, mv: side === 'exit' ? { moment: L.moment, exit: x, moveBeats: L.beats } : { moment: L.moment, exit: 0, arrive: x, moveBeats: L.beats } };
+          }, function (_k, beat) {
+            const u = si.u;
+            const fld = u.uField.value as unknown as THREE.Vector4, hot = u.uSignHot.value as unknown as THREE.Color;
+            const portal = u.uPortal.value as unknown as THREE.Vector4;
+            const on = si.tunnelShown && portal.w > 0.5 && (u.uTC.value as unknown as THREE.Vector4).w > 0;
+            const R = portal.z, openR = R <= 14 ? 0 : R >= 260 ? 1 : ((R - 14) / 246) * ((R - 14) / 246) * (3 - 2 * (R - 14) / 246);
+            const open = on ? Math.min(openR, u.uOpen ? (u.uOpen.value as unknown as number) : 1) : 0;
+            const v = [fld.w, fld.x, fld.y, fld.z, open, on ? hot.r : -1, on ? hot.g : -1, on ? hot.b : -1];
+            if (prev && Math.abs(beat - ev.at) < 0.08) {
+              worst[0] = Math.max(worst[0], Math.abs(v[0] - prev[0]));
+              if (v[0] > 0 && prev[0] > 0) worst[1] = Math.max(worst[1], Math.abs(v[1] - prev[1]), Math.abs(v[2] - prev[2]), Math.abs(v[3] - prev[3]));
+              worst[2] = Math.max(worst[2], Math.abs(v[4] - prev[4]));
+              if (v[5] >= 0 && prev[5] >= 0) worst[3] = Math.max(worst[3], Math.abs(v[5] - prev[5]), Math.abs(v[6] - prev[6]), Math.abs(v[7] - prev[7]));
+            }
+            prev = v;
+          }, ev.v0);
+          runs++;
+          const what = ev.name + ', ' + side + ' ' + L.moment + ' ' + L.beats.toFixed(2) + ' beats, at m ' + mStar;
+          if (worst[0] > BOUND.share) bad.push(what + ': the light\'s share steps ' + worst[0].toFixed(3));
+          if (worst[1] > BOUND.colour) bad.push(what + ': its colour steps ' + worst[1].toFixed(3));
+          if (worst[2] > BOUND.open) bad.push(what + ': the dot opens ' + worst[2].toFixed(3) + ' in a frame');
+          if (worst[3] > BOUND.hot) bad.push(what + ': the dot\'s disc steps ' + worst[3].toFixed(3));
+        }
+      }
+    }
+  }
+  assert.equal(runs, 6 * 9 * 4);
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + runs + ' runs');
+});
