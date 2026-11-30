@@ -33,6 +33,7 @@ import { nixie } from './scenes/nixie';
 import { chillwavePlanet } from './scenes/chillwave-planet';
 import { Solines } from './scenes/solines';
 import { Shaderlamp } from './scenes/shaderlamp';
+import { fractalPyramid } from './scenes/fractal-pyramid';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -399,6 +400,7 @@ function setUp(restored: () => void): Stage {
     chillwavePlanet,
     function () { return new Solines(); },
     function () { return new Shaderlamp(); },
+    fractalPyramid,
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
