@@ -215,7 +215,7 @@ const POLE_R = 0.028;
 const FUR_POLE_LOW = -0.62;         // the pole's fur ends here; the bare pipe goes on down
 const POLE_TOP = 0.17;              // the pole stands a little above the bar: the tuft
 const GRIP_Y = -1.7;                // where the hand holds it: the totem swings about this point
-const CORE_R = 0.17;                // a lit dot's hot core, in dots
+const CORE_R = 0.26;                // a lit dot's lens, in dots
 
 /** The face's dot (column, row) at the bar's own coordinates (its centre). */
 export function dotPosition(col: number, row: number, out: THREE.Vector3): THREE.Vector3 {
@@ -274,19 +274,19 @@ void main() {
   float coreR = ${CORE_R.toFixed(3)};
   float corePx = coreR / px;                     // the core's radius in pixels
   // hot when small (a camera overexposes a far LED), a calm glowing dome close up
-  float gain = uDotGain * mix(6.5, 1.4, smoothstep(2.0, 30.0, corePx));
+  float gain = uDotGain * mix(4.2, 1.3, smoothstep(2.0, 30.0, corePx));
   float aa = max(px, 0.012);
   float core = sdown(coreR - aa, coreR + aa, r);
-  float lens = sdown(coreR * 0.35, coreR, r);    // hotter in the middle
-  vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.55 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))) * sdown(2.0, 14.0, corePx));
-  vec3 lit = hot * gain * core * (0.55 + 0.45 * lens) + c * mix(1.3, 0.45, smoothstep(2.0, 30.0, corePx)) * exp(-r * r * 16.0);
+  float lens = sqrt(max(0.0, 1.0 - sq(r / coreR)));   // a dome: hotter in the middle
+  vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.35 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))) * sdown(2.0, 14.0, corePx));
+  vec3 lit = hot * gain * core * (0.3 + 0.7 * lens * lens) + c * mix(1.1, 0.35, smoothstep(2.0, 30.0, corePx)) * exp(-r * r * 12.0);
   // unlit: the LED's small white package, the dark strip, a darker gap between strips
   float pk = sdown(0.15, 0.17 + aa, max(abs(f.x), abs(f.y)));
   float strip = sdown(0.44, 0.47 + aa, abs(f.y));
-  vec3 base = uAmbF * (0.25 + 0.55 * strip) + (vec3(0.09, 0.09, 0.1) + uAmbF * 3.0) * pk * (1.0 - core) + c * 0.25 * pk;
+  vec3 base = uAmbF * (0.25 + 0.55 * strip) + (vec3(0.09, 0.09, 0.1) + uAmbF * 3.0) * pk * (1.0 - core) + c * 0.05 * pk;
   vec3 near = base + lit;
   // far: what a dot averages to over its cell
-  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.8 + 1.3 * 3.14159 / 16.0) + 0.012;
+  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.65 + 1.1 * 3.14159 / 12.0) + 0.012;
   vec3 col = mix(near, far, smoothstep(0.32, 0.75, px));
   gl_FragColor = vec4(col, 1.0);
 }
@@ -325,10 +325,12 @@ uniform vec3 uFillL;      // towards the fill light from below, in the bar's fra
 uniform vec3 uStageCol, uFillCol, uAmbF, uTint;
 uniform float uLedGain;   // the dots' light on the fur: flares with the kick, breathes with the bass
 uniform float uPx;        // pixels a metre at a metre's distance
-varying vec3 vCol;
-varying float vA;
-varying float vSide;
-varying float vS;
+// centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
+// runs far past its range (one such strand bloomed into a white disc)
+centroid varying vec3 vCol;
+centroid varying float vA;
+centroid varying float vSide;
+centroid varying float vS;
 ${SDOWN}
 ${LIGHT_GLSL}
 
@@ -365,7 +367,7 @@ void main() {
   vec3 ldir = -dv / max(dl, 1e-4);
   float hairL = sqrt(max(0.0, 1.0 - sq(dot(T, ldir))));
   float behind = clamp(1.0 + P.z / 0.08, 0.1, 1.0);          // behind the face the light comes only through the fur
-  float fall = 1.0 / (1.0 + dl * dl * 520.0);
+  float fall = 1.0 / (1.0 + dl * dl * 380.0);
   vec3 led = barLight(P.x, smoothstep(0.0, 0.14, dl)) * fall * behind * (0.4 + 0.6 * hairL) * uLedGain;
 
   vec3 V = uCamL - P;
@@ -398,14 +400,15 @@ void main() {
 `;
 
 const FUR_FS = /* glsl */ `
-varying vec3 vCol;
-varying float vA;
-varying float vSide;
-varying float vS;
+centroid varying vec3 vCol;
+centroid varying float vA;
+centroid varying float vSide;
+centroid varying float vS;
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
 void main() {
-  float a = vA * sdown(0.78, 1.0, vS);
-  gl_FragColor = vec4(vCol * (1.0 - 0.4 * vSide * vSide), a);
+  float a = clamp(vA, 0.0, 1.0) * sdown(0.78, 1.0, vS);
+  float sd = clamp(vSide, -1.0, 1.0);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * (1.0 - 0.4 * sd * sd), a);
 }
 `;
 
@@ -504,23 +507,25 @@ void main() {
   vec3 col = mix(uHazeCol * 0.05, vec3(0.0015, 0.002, 0.005), smoothstep(-0.05, 0.75, el));
   float wash = exp(-max(el, 0.0) * 5.5) * (0.5 + 0.5 * haze(rd * 60.0));
   col += uWashCol * wash * 0.12;
+  float sheets = haze(rd * 140.0 + vec3(0.0, 0.0, uStage.w * 0.6));
+  col += uHazeCol * smoothstep(0.45, 0.95, sheets) * exp(-max(el, 0.0) * 2.2) * 0.07;
 
   // ---- the stage, 70 m off: its screen with the logo, light towers, the deck ----
   float crowdT = 1e9;
   if (rd.z < -0.05) {
     float t = (-70.0 - ro.z) / rd.z;
     vec3 h = ro + rd * t;
-    vec2 pw = vec2(h.x - 8.0, h.y - 12.5);
-    // the screen: 26 x 10 m, a fine grid of pixels, the logo in light on a slow pattern
-    vec2 box = abs(pw) - vec2(13.0, 5.0);
+    vec2 pw = vec2(h.x - 8.0, h.y - 12.0);
+    // the screen: 21 x 8 m, a fine grid of pixels, the logo in light on a slow pattern
+    vec2 box = abs(pw) - vec2(10.5, 4.0);
     float inWall = sdown(-0.05, 0.25, max(box.x, box.y));
     float pxw = uMisc.x * t;                                   // metres a pixel there
     vec2 g = fract(pw / 0.22) - 0.5;
     float grid = mix(sdown(0.3, 0.46, max(abs(g.x), abs(g.y))) * 0.8 + 0.2, 0.75, smoothstep(0.05, 0.16, pxw));
     float bars = 0.5 + 0.5 * sin(pw.x * 0.35 + uStage.y * 6.2831853);
     vec3 wall = uWallCol * (0.05 + 0.1 * bars * bars) * grid;
-    vec2 lg = logo(pw / 11.0);
-    vec3 logoC = uLogoCol * uStage.x * (lg.x * grid * 1.25 + lg.y * 0.3);
+    vec2 lg = logo(pw / 8.8);
+    vec3 logoC = uLogoCol * uStage.x * (lg.x * grid * 1.0 + lg.y * 0.25);
     col += (wall + logoC) * inWall;
     col += uLogoCol * uStage.x * lg.y * 0.1 * (1.0 - inWall);
     // the frame round the screen
@@ -528,7 +533,7 @@ void main() {
     col = mix(col, vec3(0.002), frame * 0.8);
     // two towers of three light strips each side, chasing
     for (int s = 0; s < 6; s++) {
-      float sx = (s < 3 ? -9.5 : 25.5) + float(s - (s < 3 ? 1 : 4)) * 1.4;
+      float sx = (s < 3 ? -6.5 : 22.5) + float(s - (s < 3 ? 1 : 4)) * 1.4;
       float dx = abs(h.x - sx);
       float on = sdown(2.0, 2.3, abs(h.y - 10.5) - 7.0);
       float dots = fract(h.y / 0.5) - 0.5;
@@ -570,7 +575,7 @@ void main() {
   for (int i = 0; i < ${N_BEAMS}; i++) {
     vec3 c = closest(ro, rd, uBeamO[i], uBeamD[i]);
     float r = 0.09 + c.y * 0.02;
-    float I = exp(-sq(c.z / r)) * (0.16 / max(r, 0.09)) * exp(-c.y * 0.014);
+    float I = (exp(-sq(c.z / r)) + 0.1 * exp(-sq(c.z / (r * 6.0)))) * (0.16 / max(r, 0.09)) * exp(-c.y * 0.014);
     float occl = c.x < crowdT ? 1.0 : 0.0;
     col += uBeamC[i] * I * haze(uBeamO[i] + uBeamD[i] * c.y) * occl;
   }
@@ -622,12 +627,11 @@ void main() {
   vec3 V = cameraPosition - vW;
   V = V / max(length(V), 1e-4);
   vec3 N = vN / max(length(vN), 1e-4);
-  float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
-  float back = max(dot(-V, uStageW), 0.0);
+  float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 4.0) * smoothstep(0.0, 0.7, dot(N, uStageW));
   vec3 toBar = uBarW - vW;
   float db = length(toBar);
   float up = max(dot(N, toBar / max(db, 1e-4)), 0.0);
-  vec3 col = vec3(0.0012) + uStageCol * rim * (0.15 + 0.6 * back) + uSignAvg * up * 1.5 / (1.0 + db * db * 0.4);
+  vec3 col = vec3(0.0008) + uStageCol * rim * 0.35 + uSignAvg * up * up * 0.9 / (1.0 + db * db * 0.5);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -652,7 +656,7 @@ void main() {
   vQ = position.xy * 2.0;
   vSeed = aSeed.w;
   // nearer than 30 cm: fade (a bubble on the lens would fill the frame)
-  vFade *= smoothstep(0.3, 0.8, -mv.z);
+  vFade *= smoothstep(0.7, 1.6, -mv.z);
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -826,7 +830,7 @@ void main() {
     float m = sdown(R * 0.9, R, dpx);
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
     float mx = max(uSignCol.r, max(uSignCol.g, uSignCol.b));
-    vec3 hot = mix(uSignCol, vec3(mx), 0.55 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(6.5, 1.4, smoothstep(2.0, 30.0, R)) * 0.8 * uExit.w;
+    vec3 hot = mix(uSignCol, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * 0.75 * uExit.w;
     float open = smoothstep(40.0, 700.0, R);
     vec3 inner = uSignCol * 1.6 * sdown(0.0, R * 0.3, R - dpx);
     col = mix(hot, col + inner, open);
@@ -988,9 +992,9 @@ function hashN(i: number): number { const x = Math.sin(i * 12.9898 + 78.233) * 4
 interface Pose { eye: [number, number, number]; look: [number, number, number]; fov: number; roll: number }
 // look: the point looked at, relative to the bar's centre
 export const POSES: Pose[] = [
-  { eye: [0.4, 2.15, 1.6], look: [0.05, -0.78, 0.0], fov: 64, roll: -5 },      // close, from below (the photos)
+  { eye: [0.4, 2.2, 1.6], look: [0.05, -0.72, 0.0], fov: 72, roll: -3 },      // close, from below (the photos)
   { eye: [1.0, 1.95, 3.1], look: [0.15, -0.5, 0.0], fov: 56, roll: 3 },       // further back: the stage, the crowd (the video)
-  { eye: [-1.15, 2.1, 1.75], look: [0.1, -0.62, 0.0], fov: 62, roll: 5 },       // from the left
+  { eye: [-1.05, 2.15, 1.8], look: [0.1, -0.56, 0.0], fov: 68, roll: 3 },       // from the left
   { eye: [0.2, 2.3, 0.95], look: [0.0, -0.62, 0.0], fov: 70, roll: -5 },      // right under it
 ];
 const PIVOT = new THREE.Vector3(0, 2.05, 0);   // the hand that holds it (world)
@@ -1412,7 +1416,7 @@ export class Sign extends Base {
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten);
-    this.u.uLedGain.value = (2.6 + 3.2 * this.flare * peak + 0.8 * bass * peak) * (0.75 + 0.25 * peak) + 0.6 * calm * (0.5 + 0.5 * Math.sin(time * 0.9));
+    this.u.uLedGain.value = (3.4 + 3.2 * this.flare * peak + 0.8 * bass * peak) * (0.75 + 0.25 * peak) + 0.6 * calm * (0.5 + 0.5 * Math.sin(time * 0.9));
     this.u.uDotGain.value = 1.0 + 0.25 * this.flare * peak;
     this.festival(a, beatPos, pb, phase, inten, kick, calm, time, f);
     this.u.uCamL.value.copy(this.camera.position);
