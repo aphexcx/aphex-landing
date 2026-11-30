@@ -2,7 +2,7 @@
 // director plays them on the music's clock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Director, MIN_SHOW_BEATS } from '../src/visualizer/director';
+import { CLEAR_BEATS, Director, MIN_SHOW_BEATS } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { at, HAND_OVERS, HandOver, MOMENTS, pickHandOver, plan } from '../src/visualizer/transitions';
@@ -114,8 +114,9 @@ test('pick: never the same hand-over twice in a row, and the same seed gives the
     const d = new Director(s, 0, seed);
     const out: string[] = [];
     for (let i = 0; i < 40; i++) {
+      const c = d.change;
       d.jump(1, frame(i, 128, false, i * 2));
-      if (d.change) out.push(d.change.plan.style);
+      if (d.change && d.change !== c) out.push(d.change.plan.style); // a key back to the show on screen turns the change, it plans none
     }
     return out;
   };
@@ -178,7 +179,11 @@ test('a lock and a key are never held back by the minimum (I7)', function () {
   for (let i = 0; i < 30; i++) step();
   for (const target of [s[0], s[1], s[2]]) {
     d.jump(target, frame(b * 60 / 128, 128, false, b));
-    assert.equal(d.cur.scene, target, 'the key changes the show at once');
+    // at once; during a MIX, once that MIX has reached its nearer end (within CLEAR_BEATS: no picture jumps)
+    let frames = 0;
+    while (d.cur.scene !== target && frames < 60) { step(); frames++; }
+    assert.equal(d.cur.scene, target, 'the key changes the show');
+    assert.ok(frames <= Math.ceil(CLEAR_BEATS * 3600 / 128), 'within ' + CLEAR_BEATS + ' of a beat: ' + frames + ' frames');
     step();
   }
   for (let i = 0; i < 40; i++) step(); // p3 has fully come in
