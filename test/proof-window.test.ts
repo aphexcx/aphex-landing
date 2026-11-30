@@ -24,6 +24,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { run } from './harness/run';
+import { DOUBT_SEC } from './harness/rows';
 import { setRate, Track } from './harness/synth';
 import { AudioEngine, AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
@@ -238,6 +239,36 @@ for (const bpm of TEMPOS) {
 
 /** Long enough for a called-off hit and a return within the doubt after it. */
 function b0secs(bpm: number): number { return PROOF_BEATS * 60 / bpm + 16; }
+
+// Round 5's G2: the doubt runs out in the quarter second its first kick is fresh. The kick it deferred
+// waits on for its second kick: no drop when the doubt runs out, a drop on the second kick.
+for (const bpm of TEMPOS) {
+  test('the doubt window, the doubt runs out while its first kick waits: that kick waits on for its second @' + bpm, function () {
+    const secs = PROOF_BEATS * 60 / bpm + DOUBT_SEC + 12;
+    const off = drive(base(bpm, secs).tr).filter(function (f) { return f.onFalseReturn; })[0];
+    assert.ok(off, 'the lone hit is called off');
+    const b = base(bpm, secs); // the same signal, then a first kick 0.1 s before the doubt runs out
+    const tA = off.t + DOUBT_SEC - 0.1;
+    b.tr.kick(tA, 0.6);
+    drums(b.tr, bpm, tA + 60 / bpm, tA + 8);
+    const fs = drive(b.tr);
+    const i = fs.findIndex(function (f) { return f.t >= tA && f.waitKick >= 0; });
+    assert.ok(i > 0, 'the first kick waits, in doubt');
+    assert.ok(fs[i].t - off.t < DOUBT_SEC, 'it came while the doubt lasted');
+    const drop = fs.filter(function (f) { return f.t > off.t && f.onDrop; });
+    assert.equal(drop.length, 1, 'one drop');
+    assert.ok(drop[0].t > tA + 60 / bpm - 0.05, 'the drop on the second kick, not when the doubt runs out (' + (drop[0].t - tA).toFixed(3) + ' s after the first kick)');
+    for (const f of fs) {
+      if (f.t < fs[i].t || f.t >= drop[0].t) continue;
+      assert.equal(f.inBreakdown, true, 'it waits in the breakdown (' + f.t.toFixed(2) + ')');
+      assert.equal(f.waitKick, fs[i].waitKick, 'the first kick waits on (' + f.t.toFixed(2) + ')');
+      assert.equal(f.onBreakdown || f.onFalseReturn || f.onDrop, false, 'no event while it waits');
+    }
+    checkSettled(drop[0]);
+    assert.equal(drop[0].inBreakdown, false);
+    assert.equal(drop[0].kind, 'peak');
+  });
+}
 
 // Round 4's G4: the operator jumps back to the rest scene while the return waits; the call-off keeps it
 test('a call-off on the rest scene a key already went back to stays there', function () {

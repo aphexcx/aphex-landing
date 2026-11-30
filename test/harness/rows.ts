@@ -519,6 +519,141 @@ function quieterReturn(dB: number, snares: boolean): Row {
   };
 }
 
+// ---- Round 5's table: a level cut against the pattern, made in the groove or inside a breakdown ----
+
+export type CutPattern = 'four' | 'dropout' | 'fills' | 'half' | 'broken';
+export const CUT_PATTERNS: CutPattern[] = ['four', 'dropout', 'fills', 'half', 'broken'];
+export const CUT_DB = [0, 3, 6, 9, 12];
+/** Where each pattern's kicks fall in a bar (beats); dropout and fills leave every fourth bar without its kick. */
+const CUT_KICKS: Record<CutPattern, number[]> = { four: [0, 1, 2, 3], dropout: [0, 1, 2, 3], fills: [0, 1, 2, 3], half: [0, 2], broken: [0, 0.75, 2.5] };
+const CUT_NAME: Record<CutPattern, string> = {
+  four: 'steady four on the floor', dropout: 'the kick and its bass out one bar in four', fills: 'a one-bar snare fill (no kick, no bass) one bar in four',
+  half: 'half time (the kick on 1 and 3)', broken: 'a broken beat (the kick on 1, 1.75 and 3.5, the snare on 2 and 4)',
+};
+
+/** `bars` bars of a round 5 pattern from t0, hats on the 16ths, an offbeat bass if `bass`. Returns its kicks. */
+function cutBars(tr: Track, bpm: number, t0: number, bars: number, p: CutPattern, bass: boolean): number[] {
+  const bs = 60 / bpm, ks: number[] = [];
+  for (let i = 0; i < bars; i++) {
+    const t = t0 + i * 4 * bs;
+    const out = (p === 'dropout' || p === 'fills') && i % 4 === 3;
+    for (let b = 0; b < 4; b++) {
+      const tb = t + b * bs;
+      if (!out && bass) tr.bassNote(tb + bs / 2, bs * 0.35, 0.3);
+      if (out && p === 'fills') { tr.snare(tb, 0.2); tr.snare(tb + bs / 2, 0.2); }
+      for (let s = 1; s < 4; s++) tr.hat(tb + s * bs / 4, 0.05);
+    }
+    if (!out) for (const k of CUT_KICKS[p]) { tr.kick(t + k * bs, 0.6); ks.push(t + k * bs); }
+    if (p === 'broken') { tr.snare(t + bs, 0.3); tr.snare(t + 3 * bs, 0.3); }
+  }
+  return ks;
+}
+
+/** A count of bars of about `secs` that ends on a bar with its kick (dropout and fills leave out bars 4, 8, ...). */
+function cutBarCount(bpm: number, secs: number): number { return 4 * Math.ceil((secs / (240 / bpm) + 1) / 4) - 1; }
+
+/**
+ * The cut made in the groove: about 70 s of the pattern at 140 BPM over a quiet pad, the master turned
+ * down dB at 24.4 s. Steady drums, whatever their level: the show plays peak scenes throughout and
+ * never drops.
+ */
+function cutGroove(dB: number, p: CutPattern, bass: boolean): Row {
+  const bpm = 140, bars = cutBarCount(bpm, 68);
+  const secs = T0 + bars * 240 / bpm + 1;
+  const tr = new Track(secs, 33);
+  const ks = cutBars(tr, bpm, T0, bars, p, bass);
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(24.4, -dB);
+  return {
+    name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB in the groove' : ', no cut') + ' @' + bpm,
+    limit: p === 'broken' ? LIM_BREAK : undefined, limitKinds: p === 'broken' ? ['tempo'] : undefined,
+    track: tr,
+    expect: { bpm: bpm, octave: true, peak: [[6, secs]], drops: [], drums: [[T0, ks[ks.length - 1]]] },
+  };
+}
+
+/**
+ * The cut made inside a breakdown (the quieter return): about 16 s of the pattern at full level, 12 s
+ * of breakdown on a pad alone with the master turned down dB in its middle, then about 40 s of the
+ * pattern at that level. The show rests in the breakdown and returns once, at the latest on the
+ * return's third kick (a quieter track is the drums back by its kicks, not by its level), and plays
+ * peak scenes from there.
+ */
+function cutReturn(dB: number, p: CutPattern, bass: boolean): Row {
+  const bpm = 140, bar = 240 / bpm;
+  const b1 = cutBarCount(bpm, 16), b2 = b1 + Math.ceil(12 / bar), b3 = cutBarCount(bpm, 40);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + b3 * bar + 1;
+  const tr = new Track(secs, 35);
+  const k1 = cutBars(tr, bpm, T0, b1, p, bass);
+  const k2 = cutBars(tr, bpm, back, b3, p, bass);
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(stop + 6, -dB);
+  tr.returns.push(back);
+  const third = k2[2];
+  return {
+    name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB inside a breakdown' : ', a breakdown, no cut') + ' @' + bpm,
+    limit: p === 'broken' ? LIM_BREAK : undefined, limitKinds: p === 'broken' ? ['tempo'] : undefined,
+    track: tr,
+    expect: {
+      bpm: bpm, octave: true, peak: [[6, k1[k1.length - 1] + 1.5], [third + 0.3, secs]], rest: [[stop + 6, back - 0.05]],
+      drops: [back], dropLate: third - back + DROP_LATE, drums: [[k1[0], k1[k1.length - 1]], [back, k2[k2.length - 1]]],
+    },
+  };
+}
+
+/**
+ * What must not end a breakdown (round 5: the cost of ending one on kicks at any level). A snare build
+ * in the breakdown's last four bars (two bars of quarters, a bar of eighths, a bar of sixteenths,
+ * rising), on a pad alone or over a held sub, then the return at full level: the show rests through
+ * the build and drops on the return.
+ */
+function snareBuild(bpm: number, sub: boolean): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + 4 * Math.ceil(16 / bar / 4);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + 20;
+  const tr = new Track(secs, 37);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  if (sub) tr.sub(stop, back, 0.3, 45);
+  tr.riser(back - 4 * bar, back, 0.25);
+  for (let i = 0; i < 4; i++) {
+    const per = i < 2 ? 1 : i === 2 ? 2 : 4;
+    for (let s = 0; s < 4 * per; s++) tr.snare(back - (4 - i) * bar + s * bs / per, 0.2 + 0.2 * (i * 4 * per + s) / (16 * per));
+  }
+  groove(tr, bpm, b2 * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'round 5: a snare build (quarters, eighths, sixteenths) over the last four bars of a breakdown on ' + (sub ? 'a held sub and a pad' : 'a pad alone') + ', then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+  };
+}
+
+/**
+ * What must not end a breakdown (round 5): quiet kick-like thumps in a breakdown on a pad alone (a kick
+ * 12 dB under the groove's, once, then twice a beat apart), then the return at full level. The show
+ * rests through them, never flashes on them, and drops on the return.
+ */
+function quietThumps(bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(16 / bar);
+  const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + 20;
+  const tr = new Track(secs, 39);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  const q = 0.6 * Math.pow(10, -12 / 20);
+  tr.kick(stop + 7, q);
+  tr.kick(stop + 11, q);
+  tr.kick(stop + 11 + bs, q);
+  groove(tr, bpm, b2 * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'round 5: quiet thumps (a kick 12 dB down, once, then twice a beat apart) in a breakdown on a pad alone, then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
 /** Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so 'kicking' drops out between kicks. */
 function halfTimeLevel(bpm: number): Row {
   const secs = 60;
@@ -848,5 +983,8 @@ export function rows(): Row[] {
   for (const bpm of [120, 140]) out.push(halfTimeLevel(bpm));
   for (const kind of ['dropout', 'fills'] as const) for (const bass of [true, false]) for (const dB of [0, -6, -9, -12]) out.push(levelFill(dB, kind, bass));
   for (const dB of [0, -3, -3.5, -4, -5, -6, -9]) for (const sn of [true, false]) out.push(quieterReturn(dB, sn));
+  for (const p of CUT_PATTERNS) for (const bass of [true, false]) for (const dB of CUT_DB) { out.push(cutGroove(dB, p, bass)); out.push(cutReturn(dB, p, bass)); }
+  for (const bpm of [128, 140]) for (const sub of [false, true]) out.push(snareBuild(bpm, sub));
+  for (const bpm of [128, 140]) out.push(quietThumps(bpm));
   return out.concat(sweeps());
 }
