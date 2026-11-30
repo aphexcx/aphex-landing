@@ -100,6 +100,7 @@ const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression 
 // The kick beats (the kick test, step 2b): what stays as main
 const LIM_LATE_DROP = 'a late-bass return whose bass passes the drop test 130 ms after its click (150 BPM, hats on the offbeats): the drop re-anchors the beat clock a third of a beat off the kick, the third steady kick beat comes a beat after the two bars of proof, and the return is called off (main the same: it calls off every late-bass return); the show rests on until the kick beats leave the breakdown (main rests on through the drums)';
 const LIM_BASS_NOTES = 'a breakdown whose bass notes rise in 40 ms or less passes main\'s kick test: the show rests late or not at all, and the drop comes late or not at all (main the same; the kick test\'s fault, which the kick beats leave as it is)';
+const LIM_HELD_SUB = 'a late-bass return over a held sub about a third of its kick\'s level, at 140 BPM: neither the kick test nor the kick beats hear its kicks (the sub fills the dip a kick beat rises from), so the show rests on through it (main the same; at 150 BPM the kick beats hear it)';
 const LIM_SLOW_OFFBEAT = 'at 90 and 100 BPM the groove\'s offbeat bass note passes main\'s kick test: the kick effects fire on it (half a beat after the kick) as well as on the kick (main the same; the kick test\'s own fault, as under a kick without its fundamental)';
 const LIM_PUNCH_BASS = 'under a kick without its fundamental, the offbeat bass note passes main\'s kick test: the kick effects fire on it as well as on the kick (main the same)';
 
@@ -1069,6 +1070,7 @@ export const EXIT_TEMPOS = [140, 150];
  * called off. With the late-bass groove the show leaves the breakdown on its kick beats, without a flash
  * (a flash marks a kick the kick test heard), within KB_PROVED_BEATS of the drums (of the call-off after a
  * called-off return). 128 BPM is left out: there the kick test hears this late-bass groove (115 of 128).
+ * At 140 BPM the held sub hides the late-bass return from both readings (LIM_HELD_SUB, main the same).
  */
 function kickExit(bpm: number, c: ExitCase, signal: 'a late-bass groove' | 'a normal groove'): Row {
   const late = signal === 'a late-bass groove';
@@ -1129,7 +1131,8 @@ function kickExit(bpm: number, c: ExitCase, signal: 'a late-bass groove' | 'a no
       track: tr,
       expect: { bpm: bpm, peak: [[6, lastKick + 1.5], [back + provedLate + 0.2, secs]], rest: rest, drops: [back], lone: hit ? [hit] : undefined, dropLate: doubt ? PROVED_LATE : undefined },
     };
-  }, c === 'after a called-off return' && late ? { limit: LIM_LATE_DROP, limitKinds: ['drop', 'lone'] } : {});
+  }, c === 'after a called-off return' && late ? { limit: LIM_LATE_DROP, limitKinds: ['drop', 'lone'] }
+    : c !== 'from the start' && c !== 'after a called-off return' && late && bpm === 140 ? { limit: LIM_HELD_SUB, limitKinds: ['peak', 'B'] } : {});
 }
 
 /** Round 3's table: leaving a breakdown, each case x a late-bass and a normal groove x each tempo. */

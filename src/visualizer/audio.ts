@@ -528,7 +528,9 @@ export class AudioEngine {
     // not started yet) throws the old offset away.
     if (n > 0) {
       const cand = time - this.produced * this.hop;
-      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) this.clockOffset = cand;
+      // A gap (no frame drawn for a while: a hidden tab, a long hitch; hops thrown away above) is a seam:
+      // the beat reading starts over on the clock the hops now get
+      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) { this.clockOffset = cand; this.kbOver(); }
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
       this.drainedAt = time;
     }
@@ -594,9 +596,12 @@ export class AudioEngine {
     const fastRatio = this.bassFast / this.bassRef;
     const warm = time - this.startTime > 10;
     const beatSec = 60 / this.bpm;
-    // The state hears a kick when the kick test does or a kick beat counts, and every reader of the
-    // state (rest, the breakdown's start, a return's proof, the doubt window's proof) reads this one
-    // answer (the kick effects and a drop's opening go by the kick test alone: the click's moment)
+    // The state hears a kick when the kick test does or a kick beat counts. Every reader of 'is the kick
+    // in' reads this one answer (heard, kicks, fresh, fullBassHeard): resting, the breakdown's start, its
+    // exit, a return's proof and the doubt window's proof. The kick test's own kick (lastKick, fullBass)
+    // is read only where the click's instant is what is needed: the kick effects (onOnset), which kick a
+    // return's first is (backKick, waitKick: their proofs read the one answer), whether a breakdown is left
+    // on a click or on kick beats alone, and the drop's flash and downbeat (on the click)
     const heard = Math.max(this.lastKick, this.beatKick);
     const kickless = time - heard > Math.max(1.6, beatSec * 3.5);
     const same = sameKickSec(this.bpm);
@@ -632,19 +637,27 @@ export class AudioEngine {
       this.breakSince = this.lowSince;
       f.onBreakdown = true;
     }
-    // Drop: the kick slams back in with full bass after a real breakdown. Soon after a return that was
-    // called off, a return waits inside the breakdown for its second kick, by either reading, with the
-    // full bass, and stands with it
+    // Leaving a breakdown reads the one answer too: a kick heard with the full bass. On the kick test's
+    // kick a return opens as ever (the drop and its flash on the click): it stands when another kick
+    // follows within two bars, and soon after a return that was called off it waits inside the breakdown
+    // for that second kick, by either reading. On a counted kick beat alone (the kick test heard no kick
+    // back: a kick whose bass comes late) the breakdown is left at once, proven already by its run of
+    // KB_RUN steady kicks, without a flash (a flash marks a kick the kick test heard) and with the phrase
+    // left as the clock has it, as a breakdown left without a flash always is
     const proven = this.waitKick >= 0 && heard !== this.waitKick && fullBassHeard;
-    if (this.inBreakdown && (fullBass || proven)) {
+    if (this.inBreakdown && fullBassHeard) {
       // A first kick that began to wait waits on, also when the doubt runs out in its quarter second
       const doubt = time - this.lastWrong < DOUBT_SEC;
       const waiting = this.waitKick >= 0;
-      if ((doubt || waiting) && !proven) {
-        if (this.waitKick < 0) this.waitKick = this.lastKick;
+      if (!fullBass && !proven) {
+        this.waitKick = -1;
+        this.inBreakdown = false;
+      } else if ((doubt || waiting) && !proven) {
+        if (this.waitKick < 0) this.waitKick = this.lastKick; // the click's instant: the return's first kick
       } else {
         const long = this.breakSince > 0 && time - this.breakSince > 6;
-        if (!proven) { // the first kick back: it stands when another kick follows within two bars
+        const first = this.waitKick;
+        if (!proven) { // the first kick back (the click's instant): it stands when another kick follows within two bars
           this.backKick = this.lastKick;
           this.backBreakSince = this.breakSince;
           this.backLastDrop = this.lastDrop;
@@ -655,15 +668,19 @@ export class AudioEngine {
           this.lastDrop = time;
           f.onDrop = true;
           this.dropEnv = 1;
-          // The drop lands on a downbeat and starts a new phrase there (published below): on the kick
-          // test's kick, this frame's beat (the clock moves onto it, so the beat reading starts over); on
-          // a kick beat (a proof in doubt), the beat it was read on, the clock left where it is
           if (fullBass) {
+            // On the kick test's kick (the click's instant) the drop lands on a downbeat: the clock moves
+            // onto it and this frame starts a beat, a bar and a phrase (published below); the beat reading
+            // starts over
             this.beatPos = Math.round(this.beatPos);
+            this.phraseOrigin = this.beatPos;
+            this.lastBeatInt = this.beatPos - 1;
             this.kbOver();
+          } else {
+            // A proof in doubt by a kick beat, read 0.4 beat after its beat: the clock stays on the kicks
+            // and its beats are published already; the phrase starts on the waiting first kick's beat
+            this.phraseOrigin = Math.round(this.beatPos - (time - first) * this.bpm / 60);
           }
-          this.phraseOrigin = fullBass ? this.beatPos : this.beatKickBeat;
-          this.lastBeatInt = Math.floor(this.beatPos) - 1; // so this frame starts a beat, a bar and a phrase
         }
       }
     }
