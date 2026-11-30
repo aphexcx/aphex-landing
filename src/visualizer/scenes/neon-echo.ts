@@ -94,6 +94,12 @@ const FILL_SPAN = 1.7, FILL_STAGGER = 0.6, FILL_EDGE = 40, STRIKE_W = 900;
 export function fillAt(x: number, ph: number, u: number): number {
   return c01((x * FILL_SPAN - FILL_STAGGER * ph - u) * FILL_EDGE);
 }
+/** How the dust is lit (DUST_VS: change both together): its ambient share and the sign's light near it (near: 0 far
+ *  from the sign, 1 at it), with the sign's light uLight. */
+const DUST_AMBIENT = 0.2, DUST_NEON = 2.2;
+export function dustAt(light: THREE.Vector4, near: number): number {
+  return DUST_AMBIENT + DUST_NEON * near * light.z;
+}
 /** The white-hot point where the light has got to, at its gain g (uLight.y): 0 at rest. */
 export function strikeAt(x: number, g: number, ph: number, u: number): number {
   const fr = x * FILL_SPAN - FILL_STAGGER * ph - u;
@@ -613,7 +619,7 @@ void main() {
   gl_PointSize = sz;
   vSoft = smoothstep(6.0, 24.0, sz);
   vec3 dh = p - uHead;
-  float lit = 0.2 + 2.2 * exp(-dot(dh, dh) * 0.03) * uLight.z;
+  float lit = ${DUST_AMBIENT.toFixed(1)} + ${DUST_NEON.toFixed(1)} * exp(-dot(dh, dh) * 0.03) * uLight.z;   // dustAt()
   float tw = 0.75 + 0.25 * sin(uTime * (0.7 + aRand.z * 2.0) + aRand.w * 30.0) + 0.5 * uHigh * aRand.z;
   float fade = (1.0 - smoothstep(${(DUST_DEPTH - 18).toFixed(1)}, ${(DUST_DEPTH - 10).toFixed(1)}, -p.z)) * (1.0 - smoothstep(6.0, 9.5, p.z)) * smoothstep(0.0, 0.6, p.y - uFloorY);
   float energy = min(1.0, (px * px) / (sz * sz) + 0.02);

@@ -9,7 +9,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WireEcho, fillAt, spill2, spillAt, strikeAt } from '../src/visualizer/scenes/neon-echo';
+import { WireEcho, dustAt, fillAt, spill2, spillAt, strikeAt } from '../src/visualizer/scenes/neon-echo';
+import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 
 function colors() {
@@ -262,7 +263,7 @@ for (const [name, c] of ODD) {
 const PHASES = Array.from({ length: 100 }, function (_, i) { return i / 100; });
 const US = [0, 0.001, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1];
 const DS = [0, 0.5, 1, 1.2, 2, 3, 5, 8, 12, 20, 35, 60, 120, 300];
-interface Layers { tubesMin: number; tubesMax: number; hot: number; trail: number[]; crest: number; bollards: number; bollardsUsual: boolean; glass: number; sky: number }
+interface Layers { tubesMin: number; tubesMax: number; hot: number; trail: number[]; crest: number; bollards: number; bollardsUsual: boolean; glass: number; sky: number; dustFar: number; dustUsual: number }
 function bollardColors(s: WireEcho): number[] {
   const m = s as unknown as { pillars: THREE.InstancedMesh; pillarsMirror: THREE.InstancedMesh };
   return Array.from(m.pillars.instanceColor!.array as Float32Array).concat(Array.from(m.pillarsMirror.instanceColor!.array as Float32Array));
@@ -278,7 +279,24 @@ function layers(s: WireEcho, ref: WireEcho): Layers {
   const trail = DS.map(function (d) { return spill2(spill, d)[0]; });
   const crest = Math.max.apply(null, DS.map(function (d) { return spill2(spill, d)[1]; }));
   const bc = bollardColors(s), br = bollardColors(ref);
-  return { tubesMin, tubesMax, hot, trail, crest, bollards: Math.max.apply(null, bc), bollardsUsual: JSON.stringify(bc) === JSON.stringify(br), glass: light.z, sky: light.w };
+  return { tubesMin, tubesMax, hot, trail, crest, bollards: Math.max.apply(null, bc), bollardsUsual: JSON.stringify(bc) === JSON.stringify(br), glass: light.z, sky: light.w,
+    dustFar: dustAt(light, 0), dustUsual: dustAt(moveUniforms(ref).light, 0) };
+}
+/** The phases of each letter's loops on the head, from the drawn geometry (the head's tubes, echo 0), A to X. */
+function letterLoops(s: WireEcho): number[][] {
+  let wires: THREE.Mesh | null = null;
+  s.scene.traverse(function (o) { if ((o as THREE.Mesh).renderOrder === 20) wires = o as THREE.Mesh; });
+  const g = (wires as unknown as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+  const seg = g.getAttribute('aSeg'), u = g.getAttribute('aU'), x = g.getAttribute('aX');
+  const out: number[][] = [[], [], [], [], []];
+  for (let i = 0; i < seg.count; i++) {
+    if (x.getX(i) !== 0) continue;
+    const mx = (seg.getX(i) + seg.getZ(i)) / 2;
+    let li = 0;
+    for (let k = 1; k < 5; k++) if (Math.abs(mx - LETTER_CENTERS[k]) < Math.abs(mx - LETTER_CENTERS[li])) li = k;
+    if (out[li].indexOf(u.getW(i)) < 0) out[li].push(u.getW(i));
+  }
+  return out;
 }
 const near = function (a: number, b: number): boolean { return Math.abs(a - b) <= 1e-12; };
 type Check = (l: Layers, say: string) => void;
@@ -320,7 +338,10 @@ for (const [name, c, check] of CLASS) {
       s.update(at(128, 20 + i / 28, 20 + (i - 1) / 28, 1 / 60, c));
       ref.update(at(128, 20 + i / 28, 20 + (i - 1) / 28, 1 / 60, {}));
     }
-    check(layers(s, ref), name);
+    const l = layers(s, ref);
+    check(l, name);
+    // the dust away from the sign is lit by the night sky: it dims with it (and is its usual light at rest)
+    assert.ok(near(l.dustFar, l.dustUsual * l.sky), name + ': the far dust at ' + l.dustFar + ', the sky at ' + l.sky + ' of ' + l.dustUsual);
   });
 }
 // ... and in order through whole moves at 60 frames a second: nothing ahead of what it belongs to
@@ -335,6 +356,8 @@ for (const m of ORDER) {
   test('Neon Echo, every layer in order through ' + m.name, function () {
     const s = scene(), ref = scene();
     const frames = Math.ceil(m.beats * 60 / m.bpm * 60);
+    const letters = letterLoops(s);
+    assert.equal(letters.filter(function (ph) { return ph.length > 0; }).length, 5, 'every letter has loops');
     for (let i = 0; i <= frames; i++) {
       const v = i / frames, beat = 16 + i / 60 * m.bpm / 60;
       const c: Partial<Frame> = m.side === 'exit' ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats } : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
@@ -346,6 +369,13 @@ for (const m of ORDER) {
       // the trail (from where an echo has light of its own, 1.2 out) and the glass light only from the sign's tubes
       if (spill2(moveUniforms(s).spill, 1.2)[0] > 0) assert.ok(l.tubesMin === 1, say + ': the trail lit before the tubes were full (' + l.tubesMin + ')');
       if (l.glass > 0) assert.ok(l.tubesMax > 0, say + ': the glass lit with every tube dark');
+      // the glass is one light over every letter: it lights only once every letter has a lit stroke of its own
+      if (l.glass > 0) {
+        const x = moveUniforms(s).light.x;
+        letters.forEach(function (ph, li) {
+          assert.ok(ph.some(function (p) { return fillAt(x, p, 0) > 0; }), say + ': the glass lit (' + l.glass + ') before letter ' + li + ' has a lit stroke');
+        });
+      }
       if (m.side === 'exit') assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the sign holds its light through the gather');
     }
   });
