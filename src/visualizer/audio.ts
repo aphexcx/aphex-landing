@@ -106,6 +106,20 @@ export function lowNext(prev: number, time: number, hearing: boolean, waiting: b
   return prev >= 0 ? prev : time;
 }
 
+/**
+ * How a return waiting for its proof ends this frame, from the frame's facts; null while it waits on.
+ * Nothing heard: lost, no verdict. Another kick with the full bass a return has (a signal, the bass over
+ * 0.55 of the room's loud level, in the kick's quarter second): proven, the drums are back. Two bars and
+ * none: called off, a lone hit. A thump, a snare or anything else heard as a kick without the full bass
+ * proves nothing, as in the doubt window. Its truth table: test/proof-window.test.ts.
+ */
+export function returnVerdict(hearing: boolean, newKick: boolean, fullBass: boolean, expired: boolean): 'lost' | 'proven' | 'called off' | null {
+  if (!hearing) return 'lost';
+  if (newKick && fullBass) return 'proven';
+  if (expired) return 'called off';
+  return null;
+}
+
 export class AudioEngine {
   // THE page's one context: made once (in the first gesture, or when the first stream arrives),
   // never closed or replaced by the engine; made again only if the browser closed it
@@ -525,32 +539,33 @@ export class AudioEngine {
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
     const proofSec = PROOF_BEATS * beatSec;
-    // Nothing arrives: no breakdown; a return waiting for its proof ends without a verdict, and a
-    // doubtful first kick is forgotten
+    // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it;
+    // with the full bass a return has, it is what a drop and the proof of a return ask
+    const fresh = time - this.lastKick < 0.25;
+    const fullBass = signal && fastRatio > 0.55 && fresh;
+    // Nothing arrives: no breakdown, and a doubtful first kick is forgotten
     if (!hearing) {
       this.inBreakdown = false;
-      if (this.backKick >= 0) this.endReturn('lost', time, f);
       this.waitKick = -1;
     }
-    // A return waiting for its proof: another kick within two bars and it stands; none, and it was a lone hit
+    // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
+    // and it was a lone hit; nothing heard, no verdict
     if (this.backKick >= 0) {
-      if (this.lastKick !== this.backKick) this.endReturn('proven', time, f);
-      else if (time - this.backKick > proofSec) this.endReturn('called off', time, f);
+      const verdict = returnVerdict(hearing, this.lastKick !== this.backKick, fullBass, time - this.backKick > proofSec);
+      if (verdict) this.endReturn(verdict, time, f);
     }
     // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
     if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
     // The count towards a breakdown: the kick drum gone, either the bass fell away, or there is still
     // sub-bass but nothing is hitting in it (pads, sustained notes)
     this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking);
-    // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it
-    const fresh = time - this.lastKick < 0.25;
     if (this.lowSince >= 0 && !fresh && time - this.lowSince > 3 && warm) {
       this.inBreakdown = true;
       this.breakSince = this.lowSince;
       f.onBreakdown = true;
     }
     // Drop: the kick slams back in with full bass after a real breakdown
-    if (this.inBreakdown && signal && fastRatio > 0.55 && fresh) {
+    if (this.inBreakdown && fullBass) {
       // Soon after a return that was called off, a return waits inside the breakdown for its
       // second kick and stands with it; a first kick that began to wait waits on, also when the
       // doubt runs out in its quarter second
