@@ -463,6 +463,62 @@ function proofWindows(): Row[] {
   return out;
 }
 
+/**
+ * The gate's major on e8c008e (round 5, red first): steady kicks at a reduced level, with the kick out
+ * one bar in four (dropout) or two one-bar fills (a snare roll, no kick), the master cut by dB at
+ * 24.4 s. The show stays in its peak throughout: a fill or a dropout is not a breakdown.
+ */
+function levelFill(dB: number, kind: 'dropout' | 'fills', bass: boolean): Row {
+  const bpm = 140, secs = 200, bs = 60 / bpm;
+  const tr = new Track(secs, 29);
+  const n = Math.floor((secs - T0) / bs);
+  const fills = [Math.floor((50 - T0) / (4 * bs)), Math.floor((80 - T0) / (4 * bs))];
+  for (let b = 0; b < n; b++) {
+    const bar = Math.floor(b / 4), t = beat(bpm, b);
+    const out = kind === 'dropout' ? bar % 4 === 3 : fills.indexOf(bar) >= 0;
+    // In the bar out, the kick and the bass stop (the offbeat bass passes main's kick test)
+    if (!out) { tr.kick(t, 0.6); if (bass) tr.bassNote(t + bs / 2, bs * 0.35, 0.3); }
+    else if (kind === 'fills') { tr.snare(t, 0.2); tr.snare(t + bs / 2, 0.2); }
+    for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  tr.pad(T0, secs - 0.5, 0.04);
+  if (dB) tr.gainAt(24.4, dB);
+  return {
+    name: 'round 5 red: ' + (kind === 'dropout' ? 'the kick out one bar in four' : 'steady kicks with one-bar fills at 50 and 80 s') + (bass ? ' (with an offbeat bass, out with the kick)' : ' (kick and hats)') + (dB ? ', level cut ' + -dB + ' dB at 24.4 s' : ', no level cut') + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/**
+ * The gate's kick-2 path (round 5, red first): a loud groove with an offbeat bass, a breakdown on a
+ * pad alone (no sub), then a quieter track (kick and hats only, the master down dB) with one-bar fills
+ * 12 and 24 s after its return. One drop at the return, then the peak throughout.
+ */
+function quieterReturn(dB: number, snares: boolean): Row {
+  const bpm = 140, bs = 60 / bpm, bar = 4 * bs;
+  const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
+  const back = T0 + b2 * bar, secs = back + 150;
+  const tr = new Track(secs, 31);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  const stop = T0 + b1 * bar;
+  tr.pad(stop, back, 0.05);
+  const fills = [b2 + Math.round(12 / bar), b2 + Math.round(24 / bar)];
+  for (let b = b2 * 4; T0 + b * bs < secs - 0.6; b++) {
+    const t = T0 + b * bs;
+    if (fills.indexOf(Math.floor(b / 4)) < 0) tr.kick(t, 0.6);
+    else if (snares) { tr.snare(t, 0.2); tr.snare(t + bs / 2, 0.2); }
+    for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  if (dB) tr.gainAt(back - 0.02, dB);
+  tr.returns.push(back);
+  return {
+    name: 'round 5 red: a loud groove, a breakdown on a pad alone, then a quieter kick-and-hats track' + (dB ? ' ' + -dB + ' dB down' : '') + (snares ? ' with one-bar snare fills' : ' with one bar of hats alone twice') + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
 /** Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so 'kicking' drops out between kicks. */
 function halfTimeLevel(bpm: number): Row {
   const secs = 60;
@@ -790,5 +846,7 @@ export function rows(): Row[] {
   out.push(silence());
   for (const r of proofWindows()) out.push(r);
   for (const bpm of [120, 140]) out.push(halfTimeLevel(bpm));
+  for (const kind of ['dropout', 'fills'] as const) for (const bass of [true, false]) for (const dB of [0, -6, -9, -12]) out.push(levelFill(dB, kind, bass));
+  for (const dB of [0, -3, -3.5, -4, -5, -6, -9]) for (const sn of [true, false]) out.push(quieterReturn(dB, sn));
   return out.concat(sweeps());
 }

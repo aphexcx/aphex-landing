@@ -38,6 +38,9 @@ interface Result {
   failures: string[];
   /** Every failure is one the row's marked limit names. */
   excused?: boolean;
+  /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
+  onBreakdown: number[];
+  restSec: number;
   /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, scene, rest, drop, falsedrop, cut, lone, storm, flash, kicks, heard, B, frame, return). */
   kinds: string[];
 }
@@ -184,6 +187,8 @@ function judge(row: Row, r: Run): Result {
     breakdowns: iv.map(function (b) { return s1(b[0]) + '-' + s1(b[1]); }).join(', ') || 'none',
     drops: ds.map(function (d) { return d.t.toFixed(2) + (d.off >= 0 ? ' (called off ' + d.off.toFixed(2) + ')' : ''); }).join(', ') || 'none',
     scenes: r.scenes.map(function (c) { return s1(c.t) + ' ' + (c.kind === 'peak' ? 'P' : 'B') + ' ' + c.how; }).join(', ') || 'none',
+    onBreakdown: r.breakdownEvents,
+    restSec: r.peakScene.reduce(function (n, p, i) { return n + (p === 0 && r.times[i] > 6 ? 1 / r.fps : 0); }, 0),
     heard: nHeard + '/' + all.length,
     share: share,
     outBeats: outBeats,
