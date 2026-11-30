@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, GEOM, ICON_W, POSES, ROWS, ROW_PITCH, Sign, SignPixels,
-  WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, logoDots, poseFor, signHue, textWidth, wayFor,
+  WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, intoDot, logoDots, poseFor, signHue, textWidth, wayFor,
 } from '../src/visualizer/scenes/sign';
-import { Colors, Frame, updateShared } from '../src/visualizer/scene';
+import { AT_REST, Colors, Frame, Moment, updateShared } from '../src/visualizer/scene';
 
 /** A word as the sign draws it: one row of '#' and '.' per LED row. */
 function art(word: string, font: typeof FONT_STD): string[] {
@@ -496,4 +496,274 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
   ];
   const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
   assert.deepEqual(bad, [], rows.length + ' measures');
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Its own exit (into a dot) and entrance (out of one): artifacts/aphex-landing/briefs-20261128/transitions-interface.md.
+// While no own move plays it is exactly the usual show; a move is a pure function of exit / arrive, so a change
+// called off leaves the show exactly where it was; a whole move is finite and bounded at any tempo, with dt 0 and a
+// stall; the dot it goes into stays on screen and its lens fills the frame before its light does.
+
+interface MoveF { exit?: number; arrive?: number; moment?: Moment; own?: boolean; moveBeats?: number }
+interface Step { dt: number; bd?: boolean; mv: MoveF | null }
+
+/** Plays a Sign from entry at `bpm` (phrases every 16 beats from v0), frame k as `at` says; `each` after each frame. */
+function drive(s: Sign, bpm: number, n: number, at: (k: number) => Step, each: (k: number, beat: number) => void, v0 = 2): void {
+  s.enter();
+  let beat = 0.37, t = 0, variant = v0, lastInt = Math.floor(beat);
+  for (let k = 0; k < n; k++) {
+    const w = at(k);
+    t += w.dt;
+    beat += w.dt * bpm / 60;
+    const bi = Math.floor(beat), ph = beat - bi;
+    const onBeat = bi > lastInt;
+    if (onBeat) lastInt = bi;
+    const onPhrase = onBeat && bi % 16 === 0;
+    if (onPhrase) variant++;
+    const bd = !!w.bd;
+    const a = audio({
+      time: t, dt: w.dt, bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4,
+      beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4), bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4,
+      intensity: bd ? 0.2 : 0.85, breakdown: bd, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
+    });
+    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt: w.dt, colors, variant }, AT_REST) as Frame;
+    if (w.mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, w.mv);
+    updateShared(f);
+    s.update(f);
+    each(k, beat);
+  }
+}
+
+type Inner = { world: THREE.Group; totem: THREE.Group; tunnelShown: boolean; lightData: Float32Array; diving: boolean; diveB: number; u: { uField: { value: THREE.Vector4 }; uKeep: { value: number } } };
+function inner(s: Sign): Inner { return s as unknown as Inner; }
+
+/** Everything the scene drives, to the bit (its own uniforms, not the contract's two; the camera; what is drawn;
+ *  the dots and their light), as one hash. */
+function snapHash(s: Sign): string {
+  const nums: number[] = [];
+  const take = (x: unknown): void => {
+    if (typeof x === 'number') nums.push(x);
+    else if (typeof x === 'boolean') nums.push(x ? 1 : 0);
+    else if (x instanceof THREE.Vector3) nums.push(x.x, x.y, x.z);
+    else if (x instanceof THREE.Vector4) nums.push(x.x, x.y, x.z, x.w);
+    else if (x instanceof THREE.Vector2) nums.push(x.x, x.y);
+    else if (x instanceof THREE.Color) nums.push(x.r, x.g, x.b);
+    else if (x instanceof THREE.Matrix4 || x instanceof THREE.Matrix3) nums.push(...x.elements);
+    else if (Array.isArray(x)) x.forEach(take);
+  };
+  const seen = new Set<unknown>();
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial;
+    if (!(m instanceof THREE.ShaderMaterial)) return;
+    for (const k of Object.keys(m.uniforms).sort()) {
+      if (k === 'uShowExit' || k === 'uShowArrive' || seen.has(m.uniforms[k])) continue;
+      seen.add(m.uniforms[k]);
+      take(m.uniforms[k].value);
+    }
+    take(o.visible);
+  });
+  const c = s.camera;
+  take([c.position, c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w, c.fov, c.near, inner(s).world.visible, inner(s).tunnelShown]);
+  const all = new Float64Array(nums.length + s.pixels.data.length + inner(s).lightData.length);
+  all.set(nums);
+  all.set(s.pixels.data, nums.length);
+  all.set(inner(s).lightData, nums.length + s.pixels.data.length);
+  const w = new Uint32Array(all.buffer);
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < w.length; i++) { h1 = Math.imul(h1 ^ w[i], 0x01000193) >>> 0; h2 = Math.imul(h2 + w[i], 0x5bd1e995) >>> 0; h2 ^= h2 >>> 13; }
+  return all.length + ':' + h1.toString(16) + ':' + h2.toString(16);
+}
+
+function hashes(bpm: number, n: number, at: (k: number) => Step, v0 = 2): string[] {
+  const s = new Sign();
+  const out: string[] = [];
+  drive(s, bpm, n, at, function () { out.push(snapHash(s)); }, v0);
+  return out;
+}
+
+test('Sign declares its own moves: into a dot when it leaves, out of one when it comes in', function () {
+  assert.deepEqual(new Sign().moves, {
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  });
+  // how far into the dot: only an own move, the exit or the entrance backwards, eased, 0 and 1 exactly at the ends
+  assert.equal(intoDot(AT_REST), 0);
+  assert.equal(intoDot({ own: false, exit: 0.7, arrive: 1 }), 0);
+  assert.equal(intoDot({ own: false, exit: 0, arrive: 0.2 }), 0);
+  assert.equal(intoDot({ own: true, exit: 0, arrive: 1 }), 0);
+  assert.equal(intoDot({ own: true, exit: 1, arrive: 1 }), 1);
+  assert.equal(intoDot({ own: true, exit: 0, arrive: 0 }), 1);
+  assert.ok(Math.abs(intoDot({ own: true, exit: 0.3, arrive: 1 }) - intoDot({ own: true, exit: 0, arrive: 0.7 })) < 1e-12);
+  assert.equal(intoDot({ own: true, exit: NaN, arrive: NaN }), 0);
+});
+
+test('Sign: while no own move plays, nothing differs from the show simply playing, whatever exit and arrive say (a dive and a breakdown included)', function () {
+  const cases: Array<{ name: string; mv: (x: number) => MoveF }> = [
+    { name: 'a hand-over of the set, leaving', mv: function (x) { return { moment: 'phrase', own: false, exit: x, moveBeats: 4 }; } },
+    { name: 'a hand-over of the set, arriving', mv: function (x) { return { moment: 'return', own: false, arrive: x, moveBeats: 4 }; } },
+    { name: 'a drop, not own', mv: function (x) { return { moment: 'drop', own: false, arrive: x, moveBeats: 1 }; } },
+    { name: 'own, at exit 0', mv: function () { return { moment: 'break', own: true, exit: 0 }; } },
+    { name: 'own, at arrive 1', mv: function () { return { moment: 'return', own: true, arrive: 1, moveBeats: 3 }; } },
+    { name: 'own drop entrance, at arrive 1', mv: function () { return { moment: 'drop', own: true, arrive: 1, moveBeats: 1 }; } },
+  ];
+  const n = 1500;   // 52 beats at 126: the dive from beat 16 to 32, the breakdown from frame 1100
+  const step = function (k: number, mv: MoveF | null): Step { return { dt: k % 97 === 50 ? 0 : 1 / 60, bd: k > 1100, mv }; };
+  const A = hashes(126, n, function (k) { return step(k, null); });
+  cases.forEach(function (c) {
+    const B = hashes(126, n, function (k) { return step(k, c.mv((k % 60) / 59)); });
+    for (let k = 0; k < n; k++) assert.equal(B[k], A[k], c.name + ': frame ' + k);
+  });
+});
+
+test('Sign: a change called off (exit 0 to 0.6 and back, arrive 0 to 0.4 and back, across the start of a dive) ends exactly where it never moved', function () {
+  const cases: Array<{ name: string; mv: (x: number) => MoveF }> = [
+    { name: 'into the dot at a breakdown, called off', mv: function (x) { return { moment: 'break', exit: 0.6 * x, moveBeats: 8 }; } },
+    { name: 'into the dot at a phrase, run back', mv: function (x) { return { moment: 'phrase', exit: 0.6 * x, moveBeats: 3 }; } },
+    { name: 'out of the dot at a return, called off', mv: function (x) { return { moment: 'return', arrive: 0.4 * x, moveBeats: 3 }; } },
+    { name: 'out of the dot at a breakdown, called off', mv: function (x) { return { moment: 'break', arrive: 0.4 * x, moveBeats: 8 }; } },
+    { name: 'out of the dot on a drop, run back', mv: function (x) { return { moment: 'drop', arrive: 0.4 * x, moveBeats: 1 }; } },
+  ];
+  // beats 12 to 22 at 126 BPM: the move goes out over frames 332..532 and back over 532..652, and the dive the show
+  // starts on its own at beat 16 (frame ~446) starts in the middle of it; both ways a ratio of whole numbers
+  const xOf = function (k: number): number { return k < 332 || k >= 652 ? -1 : k < 532 ? (k - 332) / 200 : (652 - k) / 120; };
+  const n = 1100;
+  const A = hashes(126, n, function () { return { dt: 1 / 60, mv: null }; });
+  cases.forEach(function (c) {
+    let moved = false, dived = false;
+    const s = new Sign();
+    drive(s, 126, n, function (k) { const x = xOf(k); return { dt: 1 / 60, mv: x < 0 ? null : c.mv(x) }; }, function (k) {
+      const h = snapHash(s);
+      if (xOf(k) > 0 && h !== A[k]) moved = true;
+      if (xOf(k) > 0 && inner(s).diving) dived = true;
+      // before and after the move (an entrance at arrive 0 is not at rest: it is the start, in the dot)
+      if (xOf(k) < 0) assert.equal(h, A[k], c.name + ': frame ' + k);
+    });
+    assert.ok(moved, c.name + ': the move showed');
+    assert.ok(dived, c.name + ': the show\'s own dive began during the move');
+  });
+});
+
+test('Sign: a whole exit and a whole entrance are finite and bounded at 120, 128, 140 and 174 BPM, with dt 0 and a stall', function () {
+  const moves: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number; bd: boolean }> = [
+    { name: 'into the dot at a breakdown', moment: 'break', side: 'exit', beats: 8, bd: true },
+    { name: 'into the dot at a return', moment: 'return', side: 'exit', beats: 3, bd: false },
+    { name: 'into the dot at a phrase', moment: 'phrase', side: 'exit', beats: 3, bd: false },
+    { name: 'out of the dot on a drop', moment: 'drop', side: 'arrive', beats: 1, bd: false },
+    { name: 'out of the dot at a breakdown', moment: 'break', side: 'arrive', beats: 8, bd: true },
+    { name: 'out of the dot at a return', moment: 'return', side: 'arrive', beats: 3, bd: false },
+    { name: 'out of the dot at a phrase', moment: 'phrase', side: 'arrive', beats: 3, bd: false },
+  ];
+  for (const bpm of [120, 128, 140, 174]) {
+    for (const mvd of moves) {
+      const s = new Sign();
+      const si = inner(s);
+      const what = bpm + ' BPM, ' + mvd.name;
+      let start = -1, prevField = -1, prevR = -1, worstField = 0, worstZoom = 1, firstField = -1, wasDiving = false;
+      // dt 0 twice, a stall of 3 s in the middle of the move, else 60 frames a second
+      const dtOf = function (k: number): number { return k === 120 || k === 121 ? 0 : k === 160 ? 3 : 1 / 60; };
+      let beatNow = 0;
+      drive(s, bpm, 700, function (k) {
+        const dt = dtOf(k);
+        if (k < 100) return { dt, bd: mvd.bd, mv: null };
+        const b = beatNow + dt * bpm / 60;
+        if (k === 100) start = b;
+        // as the director runs it: linear in beats over the move, then held at its end
+        const x = Math.min(1, (b - start) / mvd.beats);
+        return { dt, bd: mvd.bd, mv: mvd.side === 'exit' ? { moment: mvd.moment, exit: x, moveBeats: mvd.beats } : { moment: mvd.moment, exit: 0, arrive: x, moveBeats: mvd.beats } };
+      }, function (k, beat) {
+        beatNow = beat;
+        assert.equal(nonFinite(s), null, what + ': frame ' + k);
+        const fld = si.u.uField.value.w;
+        assert.ok(fld >= 0 && fld <= 1, what + ': the dot\'s light ' + fld);
+        assert.ok(si.u.uKeep.value >= 0.3 - 1e-12 && si.u.uKeep.value <= 1, what + ': the fur drawn ' + si.u.uKeep.value);
+        assert.ok(s.camera.fov > 30 && s.camera.fov < 110, what + ': the field of view ' + s.camera.fov);
+        assert.ok(s.camera.near > 0 && s.camera.near <= 0.05, what + ': the near plane ' + s.camera.near);
+        // the totem is drawn until the dot's light covers the frame, and the light is drawn while it shows (the
+        // show's own dive, which may run under the move, draws the inside of the sign besides)
+        if (fld >= 1) assert.equal(si.world.visible, false, what + ': the totem not drawn under the light');
+        if (fld > 0) assert.equal(si.tunnelShown, true, what + ': the light drawn');
+        if (!si.diving) {
+          assert.equal(si.world.visible, fld < 1, what + ': the totem drawn');
+          assert.equal(si.tunnelShown, fld > 0, what + ': nothing more drawn');
+        }
+        if (k === 100) firstField = fld;
+        // the dot's lens on screen, in pixels at 1080
+        s.camera.updateMatrixWorld(true);
+        const d = dotPosition(DOT_COL, DOT_ROW, new THREE.Vector3()).applyMatrix4(inner(s).totem.matrixWorld);
+        const dist = d.distanceTo(s.camera.position);
+        const R = 0.26 / 60 / dist * 540 / Math.tan(s.camera.fov * Math.PI / 360);
+        const dt = dtOf(k);
+        if (k > 100 && k !== 160 && dt > 0 && prevField >= 0) {
+          // nothing comes on or goes in one frame: the dot's light moves at most half its way in a frame, the dot
+          // grows or shrinks at most 2.2 times in a frame (the drop's burst at 174)
+          worstField = Math.max(worstField, Math.abs(fld - prevField));
+          if (fld < 1 && prevField < 1 && !si.diving && !wasDiving) worstZoom = Math.max(worstZoom, R / prevR, prevR / R);
+        }
+        prevField = fld; prevR = R; wasDiving = si.diving;
+      });
+      const m = intoDot({ own: true, exit: mvd.side === 'exit' ? 1 : 0, arrive: 1 });
+      if (mvd.side === 'exit') {
+        assert.equal(m, 1);
+        assert.equal(si.u.uField.value.w, 1, what + ': ends in the dot\'s light');
+        assert.equal(si.world.visible, false, what + ': the totem not drawn under it');
+      } else {
+        assert.equal(firstField, 1, what + ': begins in the dot\'s light');
+        assert.equal(si.u.uField.value.w, 0, what + ': ends with no light of its own');
+        assert.equal(si.world.visible, true, what + ': ends on the totem');
+      }
+      assert.ok(worstField <= 0.5, what + ': the dot\'s light moves ' + worstField.toFixed(3) + ' of its way in a frame');
+      assert.ok(worstZoom <= 2.2, what + ': the dot grows ' + worstZoom.toFixed(2) + ' times in a frame');
+    }
+  }
+});
+
+test('Sign: through its own move the dot stays on screen, the text reads the right way round, and the dot\'s lens fills the frame before its light does', function () {
+  const W = 1920, H = 1080;
+  const cases: Array<{ name: string; v0: number; bd: boolean; settle: number; move: number }> = [];
+  for (let v = 0; v < 8; v++) cases.push({ name: 'crowd view ' + v, v0: v, bd: false, settle: 300, move: 150 });
+  for (let v = 0; v < 2; v++) cases.push({ name: 'breakdown view ' + v, v0: v, bd: true, settle: 360, move: 150 });
+  // in the show's own dive, flying out over the crowd (the camera outside the sign: its beats 13.6 to 15.7)
+  cases.push({ name: 'the dive coming out', v0: 2, bd: false, settle: 836, move: 60 });
+  for (const c of cases) {
+    const s = new Sign();
+    const totem = inner(s).totem;
+    let worst = '';
+    const MOVE = c.move;
+    drive(s, 126, c.settle + MOVE + 1, function (k) {
+      if (k <= c.settle) return { dt: 1 / 60, bd: c.bd, mv: null };
+      return { dt: 1 / 60, bd: c.bd, mv: { moment: 'phrase', exit: (k - c.settle) / MOVE, moveBeats: 3 } };
+    }, function (k) {
+      if (k <= c.settle) return;
+      if (c.name === 'the dive coming out') assert.ok(inner(s).diving && inner(s).diveB > 13.4, 'still coming out of the dive: ' + inner(s).diveB);
+      const m = intoDot({ own: true, exit: (k - c.settle) / MOVE, arrive: 1 });
+      const cam = s.camera;
+      cam.updateMatrixWorld(true);
+      totem.updateMatrixWorld(true);
+      const M = totem.matrixWorld;
+      const d = dotPosition(DOT_COL, DOT_ROW, new THREE.Vector3()).applyMatrix4(M);
+      const p = d.clone().project(cam);
+      assert.ok(p.z > -1 && p.z < 1, c.name + ': the dot in front at m ' + m.toFixed(3));
+      assert.ok(Math.abs(p.x) < 0.95 && Math.abs(p.y) < 0.95, c.name + ': the dot on screen at m ' + m.toFixed(3) + ': ' + p.x.toFixed(3) + ',' + p.y.toFixed(3));
+      // the text the right way round while the totem is drawn
+      if (inner(s).world.visible) {
+        const a = dotPosition(DOT_COL - 1, DOT_ROW, new THREE.Vector3()).applyMatrix4(M).project(cam);
+        const b = dotPosition(DOT_COL + 1, DOT_ROW, new THREE.Vector3()).applyMatrix4(M).project(cam);
+        const t = dotPosition(DOT_COL, DOT_ROW - 1, new THREE.Vector3()).applyMatrix4(M).project(cam);
+        const u = dotPosition(DOT_COL, DOT_ROW + 1, new THREE.Vector3()).applyMatrix4(M).project(cam);
+        const rx = b.x - a.x, ry = b.y - a.y, ux = t.x - u.x, uy = t.y - u.y;
+        assert.ok(rx > 0, c.name + ': text runs left to right at m ' + m.toFixed(3));
+        assert.ok(rx * uy - ry * ux > 0, c.name + ': not mirrored at m ' + m.toFixed(3));
+      }
+      // once the dot's light is half in, the dot's lens covers every corner of the frame
+      if (inner(s).u.uField.value.w >= 0.5) {
+        const e = new THREE.Vector3(1, 0, 0).applyQuaternion(totem.quaternion).multiplyScalar(0.26 / 60).add(d).project(cam);
+        const cx = (p.x * 0.5 + 0.5) * W, cy = (p.y * 0.5 + 0.5) * H;
+        const R = Math.hypot((e.x - p.x) * 0.5 * W, (e.y - p.y) * 0.5 * H);
+        const far = Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy));
+        if (!(R > far)) worst = c.name + ': the lens ' + R.toFixed(0) + ' px, the far corner ' + far.toFixed(0) + ' px at m ' + m.toFixed(3);
+      }
+    }, c.v0);
+    assert.equal(worst, '', worst);
+    assert.equal(inner(s).u.uField.value.w, 1, c.name + ': ends in the dot\'s light');
+  }
 });
