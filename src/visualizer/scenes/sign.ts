@@ -23,8 +23,14 @@
 // faces show it, the back one with its columns running the other way); a
 // second small texture holds each column's light, blurred along the bar (tight and wide), which is what the
 // fur, the frame, the pole and the haze round the sign are lit by: so each stretch of fur takes the colour of
-// the dots next to it. The fur is about 29,300 strands (camera-facing ribbons of six segments, in clumps,
-// drooping, curling and swinging with the totem), alpha-to-coverage on the page's multisampled target. The
+// the dots next to it. The fur is made of locks, as the real sign's long curly faux fur is: about 6,500 soft cards
+// of fibres, each crimped along its length and fraying into fibres at its tip, over about 5,200 short wide locks (the
+// undercoat), alpha-to-coverage on the page's multisampled target, and about 14,000 sub-pixel stray fibres round
+// them drawn adding light (the pile's fuzzy edge). The pile is lit as a glowing volume: the nearest dots' light, the
+// light the pile carries on through itself, the outside's light dimmed with depth in it. It moves as physics would:
+// the totem's sway and bob are known functions of the page's clock and the beat, so each lock's answer to them (two
+// damped springs, the tips later than the roots) is computed in closed form from the last 1.6 s of that motion,
+// with nothing kept from frame to frame; and no lock goes through the bar, the faces of dots or the pole. The
 // festival (a stage with the logo on its screen, beams, laser sheets, haze, a crowd's edge) is one shader on a
 // dome round the camera, raycast against the real camera position. The inside of the sign is one more
 // fullscreen shader, drawn over the totem through the dot the camera dives into and gone again through the
@@ -231,6 +237,11 @@ const FUR_POLE_LOW = -0.62;         // the pole's fur ends here; the bare pipe g
 const POLE_TOP = 0.17;              // the pole stands a little above the bar: the tuft
 const GRIP_Y = -1.7;                // where the hand holds it: the totem swings about this point
 const CORE_R = 0.26;                // a lit dot's lens, in dots
+const FUR_GAP = 0.003;              // the fur keeps this far off the bar and the pole
+const FACE_CLEAR = 0.03;            // and no fur in the 30 mm in front of a window of dots
+const FUR_PILE = 0.09;              // the pile's depth: the outside's light is dimmed through it
+const FUR_GLOW = 18;                // how fast the dots' light carried on through the pile fades (a metre)
+export const FUR_SAG = 2.2;         // a lock's tilt towards the apparent gravity: a tangent per g per metre of length
 
 /** The face's dot (column, row) at the bar's own coordinates (its centre). */
 export function dotPosition(col: number, row: number, out: THREE.Vector3): THREE.Vector3 {
@@ -253,7 +264,7 @@ const LIGHT_PAD = 14;
 const LIGHT_W = COLS + 2 * LIGHT_PAD;
 
 /** The bar's measures, every one from the grid (a side's columns and rows and their pitches). */
-export const GEOM = { PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, LIGHT_PAD, LIGHT_W } as const;
+export const GEOM = { PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, POLE_R, POLE_TOP, FUR_POLE_LOW, FUR_GAP, FACE_CLEAR, LIGHT_PAD, LIGHT_W } as const;
 
 const LIGHT_GLSL = /* glsl */ `
 uniform sampler2D uLight;
@@ -331,57 +342,90 @@ void main() {
 `;
 
 // ---- the fur ----
-const FUR_VS = /* glsl */ `
-attribute vec3 aRoot;     // the strand's root
-attribute vec3 aClump;    // its clump's root
-attribute vec3 aDir;      // the clump's direction of growth (unit)
-attribute vec4 aP;        // length, seed, curl, width at the root
-uniform vec3 uGrav;       // down, in the bar's frame, times how much fur droops
-uniform vec3 uSwing;      // the tips' lag as the totem moves, in the bar's frame
+// Locks of white fur, as on the real sign: each lock a soft card of fibres that waves along its length (a crimped
+// lock), thinning and fraying into separate fibres at its tip; short wide locks under them fill the pile, and fine
+// stray fibres round them (drawn adding light) give the pile its fuzzy edge. Each point of a lock answers the
+// totem's motion as a damped spring would (the apparent gravity in the bar's frame: gravity, the bar's acceleration
+// and turn, the air's drag), its tip later than its root, and is kept out of the bar, the faces of dots and the pole.
+// The springs' answers are computed on the CPU each frame from the totem's motion over the last second and a half (a
+// known function of the page's clock and the beat): a pure function of the frame, no state.
+const FUR_GLSL = /* glsl */ `
+attribute vec3 aRoot;     // the lock's root (the bar's frame)
+attribute vec3 aDir;      // its direction of growth at rest (unit)
+attribute vec4 aP;        // length, seed, crimp (a share of the length), width at the root
+attribute vec4 aQ;        // crimp waves along it, its springs (0: the bar's fur, 1: the long locks), stiffness, kind
+uniform vec3 uB1[2];      // the apparent gravity (in g, the bar's frame) as each spring answers it at the root half
+uniform vec3 uB2[2];      // ... and at the tip half (later)
+uniform vec3 uW1[2];      // the bar's turn (angular acceleration, in g a metre) as each spring answers it
+uniform vec3 uW2[2];
+uniform float uSag;       // how far a lock tilts towards the apparent gravity: a tangent per g per metre of length
 uniform vec3 uCamL;       // the camera, in the bar's frame
 uniform vec3 uStageL;     // towards the stage's light, in the bar's frame
 uniform vec3 uFillL;      // towards the fill light from below, in the bar's frame
 uniform vec3 uStageCol, uFillCol, uAmbF, uTint;
 uniform float uLedGain;   // the dots' light on the fur: flares with the kick, breathes with the bass
 uniform float uPx;        // pixels a metre at a metre's distance
-uniform float uKeep;      // the share of strands drawn: fewer as the camera comes close (each one is then huge)
-// centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
-// runs far past its range (one such strand bloomed into a white disc)
-centroid varying vec3 vCol;
-centroid varying float vA;
-centroid varying float vSide;
-centroid varying float vS;
+uniform float uKeep;      // the share of locks drawn: fewer as the camera comes close (each one is then huge)
 ${SDOWN}
 ${LIGHT_GLSL}
 
-void strand(float s, out vec3 P, out vec3 T) {
-  float L = aP.x, ph = aP.y * 6.2831853, cu = aP.z;
-  vec3 d = aDir;
-  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-  vec3 t2 = cross(d, t1);
-  vec3 bend = uGrav * (L * 9.0) + uSwing;
-  float w = s * 4.2 + ph + uTime * 0.55;
-  float v = s * 3.3 + ph * 1.7 - uTime * 0.4;
-  vec3 curl = (t1 * sin(w) + t2 * cos(v)) * cu;
-  vec3 dcurl = (t1 * cos(w) * 4.2 - t2 * sin(v) * 3.3) * cu;
-  vec3 g = d * s + bend * s * s + curl * s;
-  vec3 dg = d + bend * (2.0 * s) + curl + dcurl * s;
-  float k = 1.0 - 0.82 * smoothstep(0.1, 1.0, s);       // strands close into their clump towards the tip
-  float fr = 0.0035 * s;
-  vec3 frz = (t1 * sin(s * 17.0 + ph * 3.0) + t2 * cos(s * 13.0 + ph * 5.0)) * fr;
-  P = aClump + (aRoot - aClump) * k + g * L + frz;
-  T = dg;
+// a point of fur is kept out of the bar, out of the ${(FACE_CLEAR * 1000).toFixed(0)} mm in front of each window of dots
+// (held at the window's frame) and out of the pole
+vec3 keepOut(vec3 P) {
+  vec3 c = vec3(0.0, 0.0, ${(BAR_BACK / 2).toFixed(4)});
+  vec3 h = vec3(${(BAR_X + FUR_GAP).toFixed(4)}, ${(BAR_Y + FUR_GAP).toFixed(4)}, ${(-BAR_BACK / 2 + FUR_GAP).toFixed(4)});
+  vec3 q = P - c;
+  vec3 pen = h - abs(q);
+  if (pen.x > 0.0 && pen.y > 0.0 && pen.z > 0.0) {
+    if (pen.x < pen.y && pen.x < pen.z) q.x = q.x < 0.0 ? -h.x : h.x;
+    else if (pen.y < pen.z) q.y = q.y < 0.0 ? -h.y : h.y;
+    else q.z = q.z < 0.0 ? -h.z : h.z;
+    P = q + c;
+  }
+  bool inWin = abs(P.x) < ${WIN_X.toFixed(4)} && abs(P.y) < ${WIN_Y.toFixed(4)};
+  if (inWin && ((P.z > 0.0 && P.z < ${FACE_CLEAR.toFixed(4)}) || (P.z < ${BAR_BACK.toFixed(4)} && P.z > ${(BAR_BACK - FACE_CLEAR).toFixed(4)}))) {
+    P.y = P.y < 0.0 ? -${WIN_Y.toFixed(4)} : ${WIN_Y.toFixed(4)};
+  }
+  vec2 rp = P.xz - vec2(0.0, ${POLE_Z.toFixed(4)});
+  float rl = length(rp);
+  if ((P.y < -${BAR_Y.toFixed(4)} || P.y > ${BAR_Y.toFixed(4)}) && P.y > ${(FUR_POLE_LOW - 0.05).toFixed(4)} && P.y < ${POLE_TOP.toFixed(4)} && rl < ${(POLE_R + FUR_GAP).toFixed(4)}) {
+    P.xz = vec2(0.0, ${POLE_Z.toFixed(4)}) + rp / max(rl, 1e-5) * ${(POLE_R + FUR_GAP).toFixed(4)};
+  }
+  return P;
 }
 
-void main() {
-  float s = position.x;
-  float side = position.y;
-  vec3 P, T;
-  strand(s, P, T);
-  T = T / max(length(T), 1e-4);
+// a lock's point at s (0 root .. 1 tip), in the bar's frame
+vec3 lockAt(float s, vec3 t1, vec3 t2, vec3 lean) {
+  float L = aP.x, ph = aP.y * 6.2831853;
+  int c = aQ.y > 0.5 ? 1 : 0;
+  // the apparent gravity this lock feels as its springs answer it: the root half sooner, the tip half later
+  vec3 G = mix(uB1[c] - cross(uW1[c], aRoot), uB2[c] - cross(uW2[c], aRoot), s);
+  float along = dot(G, aDir);
+  // it tilts towards the apparent gravity across it, and splays (bends on along its lean) when pushed down onto its
+  // root; longer and softer locks more
+  vec3 tilt = (G - aDir * along + lean * max(-along, 0.0) * 0.5) * (uSag * L * aQ.z);
+  // a slow stir of the air
+  tilt += (t1 * sin(uTime * 0.7 + ph) + t2 * cos(uTime * 0.53 + ph * 1.3)) * 0.05;
+  vec3 dir = normalize(aDir + tilt * s);
+  // the crimp: a lock waves along its length, more towards its tip
+  float cw = aQ.x * 6.2831853 * s + ph * 3.0;
+  vec3 cr = (t1 * sin(cw) + t2 * (0.6 * cos(cw * 1.13 + ph))) * (aP.z * L * pow(s, 0.7));
+  return keepOut(aRoot + dir * (L * s) + cr);
+}
 
-  // ---- light (in the bar's frame): the face of dots on the strand's side, the front (z 0) or the back
-  // (z ${BAR_BACK}, its columns running the other way); a strand over the bar's edge between them takes both ----
+float sdPile(vec3 P) {
+  vec3 q = abs(P - vec3(0.0, 0.0, ${(BAR_BACK / 2).toFixed(4)})) - vec3(${BAR_X.toFixed(4)}, ${BAR_Y.toFixed(4)}, ${(-BAR_BACK / 2).toFixed(4)});
+  float box = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+  float pole = length(P.xz - vec2(0.0, ${POLE_Z.toFixed(4)})) - ${POLE_R.toFixed(4)};
+  pole = max(pole, max(${(FUR_POLE_LOW - 0.02).toFixed(4)} - P.y, P.y - ${POLE_TOP.toFixed(4)}));
+  return min(box, pole);
+}
+
+// the light a point of fur sends towards the camera: the dots' light, scattered on through the pile; the stage and the
+// fill from outside, dimmer deep in the pile, glowing through its fringe when it is between the camera and the light
+vec3 furLight(vec3 P, vec3 T, float s) {
+  // the face of dots on the strand's side, the front (z 0) or the back (z ${BAR_BACK}, its columns running the other
+  // way); a strand over the bar's edge between them takes both
   float wb = sdown(${(BAR_BACK / 2 - 0.012).toFixed(4)}, ${(BAR_BACK / 2 + 0.012).toFixed(4)}, P.z);
   vec2 q = vec2(clamp(P.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(P.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
   float out1 = mix(P.z, ${BAR_BACK.toFixed(3)} - P.z, wb);    // out of that face
@@ -390,52 +434,123 @@ void main() {
   vec3 ldir = -dv / max(dl, 1e-4);
   float hairL = sqrt(max(0.0, 1.0 - sq(dot(T, ldir))));
   float behind = clamp(1.0 + out1 / 0.08, 0.1, 1.0);         // behind a face its light comes only through the fur
-  float fall = 1.0 / (1.0 + dl * dl * 380.0);
+  float fall = 1.0 / (1.0 + dl * dl * 380.0);                  // the nearest dots' own light
+  float glow = exp(-dl * ${FUR_GLOW.toFixed(1)});             // and the light the pile carries on, deep and soft
   float wide = smoothstep(0.0, 0.14, dl);
   vec3 face = wb > 0.999 ? barLight(-P.x, wide) : wb < 0.001 ? barLight(P.x, wide) : mix(barLight(P.x, wide), barLight(-P.x, wide), wb);
-  vec3 led = face * fall * behind * (0.4 + 0.6 * hairL) * uLedGain;
+  vec3 led = face * (fall * (0.4 + 0.6 * hairL) + 0.14 * glow) * behind * uLedGain;
 
+  // how deep in the pile (0 at its outside, 1 at the bar or the pole), and the pile's outward direction
+  float dp = sdPile(P);
+  float depth = 1.0 - clamp(dp / ${FUR_PILE.toFixed(3)}, 0.0, 1.0);
+  vec2 e = vec2(0.004, 0.0);
+  vec3 nP = vec3(sdPile(P + e.xyy) - sdPile(P - e.xyy), sdPile(P + e.yxy) - sdPile(P - e.yxy), sdPile(P + e.yyx) - sdPile(P - e.yyx));
+  nP = nP / max(length(nP), 1e-5);
   vec3 V = uCamL - P;
   V = V / max(length(V), 1e-4);
-  float through = max(dot(-V, uStageL), 0.0);                // looking through the fur towards the stage
+  float shade = exp(-2.2 * depth);                             // the outside's light, dimmed on its way into the pile
+  float through = max(dot(-V, uStageL), 0.0);                  // looking through the fringe towards the stage
   float hairS = sqrt(max(0.0, 1.0 - sq(dot(T, uStageL))));
-  vec3 stage = uStageCol * hairS * (0.18 + 0.55 * through * through * s) * (0.55 + 0.45 * max(dot(aDir, uStageL), 0.0));
+  vec3 stage = uStageCol * (shade * (0.3 + 0.7 * max(dot(nP, uStageL) * 0.6 + 0.4, 0.0)) * (0.6 + 0.4 * hairS)
+    + through * through * (1.0 - depth) * 0.55);
   float hairF = sqrt(max(0.0, 1.0 - sq(dot(T, uFillL))));
-  vec3 fill = uFillCol * (0.4 + 0.6 * max(dot(aDir, uFillL), 0.0)) * (0.45 + 0.55 * hairF);
+  vec3 fill = uFillCol * shade * (0.35 + 0.65 * max(dot(nP, uFillL) * 0.6 + 0.4, 0.0)) * (0.55 + 0.45 * hairF);
+  // each lock a little lighter or darker than the next, and dimmer down among the others towards its root (the
+  // locks shade each other: the pile shows its locks)
+  float alb = 0.58 + 0.42 * fract(aP.y * 7.13);
+  float occ = mix(0.42, 1.0, smoothstep(0.0, 0.75, s));
+  return min(uTint * alb * occ * (led + stage + fill + uAmbF * mix(1.0, 0.45, depth)), vec3(6.0));
+}
 
-  float ao = mix(0.22, 1.0, smoothstep(0.0, 0.65, s));
-  float alb = 0.72 + 0.28 * fract(aP.y * 7.13);
-  vCol = min(uTint * alb * ao * (led + stage + fill + uAmbF), vec3(6.0));
+// centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
+// runs far past its range (one such strand bloomed into a white disc)
+centroid varying vec3 vCol;
+centroid varying float vA;
+centroid varying float vSide;
+centroid varying float vS;
+centroid varying float vSeed;
+centroid varying float vWpx;
+`;
+
+const FUR_VS = /* glsl */ `
+${FUR_GLSL}
+void main() {
+  float s = position.x;
+  float side = position.y;
+  vec3 d = aDir;
+  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 t2 = cross(d, t1);
+  float la = aP.y * 23.0;
+  vec3 lean = t1 * cos(la) + t2 * sin(la);
+  vec3 P = lockAt(s, t1, t2, lean);
+  float e = s < 0.96 ? 0.04 : -0.04;
+  vec3 T = (lockAt(s + e, t1, t2, lean) - P) * sign(e);
+  T = T / max(length(T), 1e-5);
+  vCol = furLight(P, T, s);
 
   // ---- a ribbon facing the camera, never thinner than a pixel (a thinner one is drawn fainter) ----
   vec4 mv = modelViewMatrix * vec4(P, 1.0);
   vec3 Tv = mat3(modelViewMatrix) * T;
   vec3 sd = cross(Tv, mv.xyz);
   sd = sd / max(length(sd), 1e-6);
-  // a strand left out (close up), or one right at the lens, has no width and so draws nothing
+  // a lock left out (close up), or one right at the lens, has no width and so draws nothing
   float keep = step(fract(aP.y * 13.71 + 0.37), uKeep) * smoothstep(0.03, 0.09, length(mv.xyz));
-  float wid = aP.w * (1.0 - 0.86 * s) * keep;
+#ifdef FUZZ
+  float taper = 1.0 - 0.5 * s;
+#else
+  float taper = aQ.w > 0.5 ? 1.0 - 0.45 * s : 1.0 - 0.6 * s * s;
+#endif
+  float wid = aP.w * taper * keep;
   float ppm = uPx / max(-mv.z, 1e-3);                         // pixels a metre at this depth
   float wpx = wid * ppm;
   float wpxC = keep > 0.0 ? max(wpx, 1.1) : 0.0;
   vA = keep > 0.0 ? wpx / wpxC : 0.0;
+  vWpx = wpxC;
   mv.xyz += sd * (side * 0.5 * wpxC / ppm);
   vSide = side;
   vS = s;
+  vSeed = aP.y;
   gl_Position = projectionMatrix * mv;
 }
 `;
 
+// a lock: a soft card, fullest along its middle, its tip opening into fibres that end at different lengths (only
+// where the lock is wide enough on screen to show them; else what they average to)
 const FUR_FS = /* glsl */ `
+centroid varying vec3 vCol;
+centroid varying float vA;
+centroid varying float vSide;
+centroid varying float vS;
+centroid varying float vSeed;
+centroid varying float vWpx;
+void main() {
+  float u = clamp(vSide, -1.0, 1.0);
+  float s = clamp(vS, 0.0, 1.0);
+  float body = 1.0 - u * u;
+  float x = (u * 0.5 + 0.5) * 5.0;
+  float fi = floor(min(x, 4.999));
+  float h = fract(sin(fi * 12.9898 + vSeed * 78.233) * 43758.5453);
+  float fibre = (1.0 - smoothstep(0.18, 0.46, abs(fract(x) - 0.5))) * step(s, 0.68 + 0.32 * h);
+  float ends = clamp((1.0 - s) / 0.32, 0.0, 1.0);
+  float tip = mix(0.62 * ends, fibre, smoothstep(3.0, 9.0, vWpx));
+  float a = clamp(vA, 0.0, 1.0) * mix(body, tip * (0.55 + 0.45 * body), smoothstep(0.42, 0.9, s));
+  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * (0.55 + 0.45 * body), a);
+}
+`;
+
+// a stray fibre, adding its light (as much as it covers of the pixel)
+const FUZZ_FS = /* glsl */ `
+uniform float uFuzz;
 centroid varying vec3 vCol;
 centroid varying float vA;
 centroid varying float vSide;
 centroid varying float vS;
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
 void main() {
-  float a = clamp(vA, 0.0, 1.0) * sdown(0.78, 1.0, vS);
-  float sd = clamp(vSide, -1.0, 1.0);
-  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * (1.0 - 0.4 * sd * sd), a);
+  float u = clamp(vSide, -1.0, 1.0);
+  float s = clamp(vS, 0.0, 1.0);
+  float a = clamp(vA, 0.0, 1.0) * (1.0 - u * u) * sdown(0.55, 1.0, s) * smoothstep(0.0, 0.2, s);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * uFuzz, a);
 }
 `;
 
@@ -922,90 +1037,205 @@ function rng(seed: number): () => number {
   };
 }
 
-interface FurData { root: number[]; clump: number[]; dir: number[]; p: number[] }
+interface FurData { root: number[]; dir: number[]; p: number[]; q: number[] }
+/** A kind of lock: its width at the root (m), crimp (a share of its length), crimp waves, length (times the place's). */
+interface LockKind { kind: number; width: [number, number]; crimp: [number, number]; waves: [number, number]; len: [number, number]; spread: number }
+const LOCK: LockKind = { kind: 0, width: [0.0075, 0.012], crimp: [0.05, 0.1], waves: [2.2, 3.6], len: [0.8, 1.05], spread: 0.75 };
+const UNDER: LockKind = { kind: 1, width: [0.009, 0.014], crimp: [0.08, 0.15], waves: [2.5, 4.0], len: [0.35, 0.55], spread: 0.9 };
+const STRAY: LockKind = { kind: 2, width: [0.0005, 0.0009], crimp: [0.07, 0.16], waves: [3.5, 6.5], len: [0.75, 1.3], spread: 1.1 };
 
-/** Clumps of strands rooted by `where` (a root and a normal), growing along normal + lean. */
-function addFur(fd: FurData, R: () => number, clumps: number, where: (p: THREE.Vector3, n: THREE.Vector3) => void,
-  lean: (p: THREE.Vector3, out: THREE.Vector3) => void, len: [number, number], per: [number, number]): void {
-  const p = new THREE.Vector3(), n = new THREE.Vector3(), d = new THREE.Vector3(), b = new THREE.Vector3();
-  const t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), up = new THREE.Vector3();
-  for (let i = 0; i < clumps; i++) {
-    where(p, n);
+/** n locks of a kind rooted by `where` (a root and a normal), growing along normal + lean; spring class cls. */
+function addLocks(fd: FurData, R: () => number, n: number, k: LockKind, cls: number, where: (p: THREE.Vector3, nrm: THREE.Vector3) => void,
+  lean: (p: THREE.Vector3, out: THREE.Vector3) => void, len: [number, number]): void {
+  const p = new THREE.Vector3(), nrm = new THREE.Vector3(), d = new THREE.Vector3(), b = new THREE.Vector3();
+  const U = function (r: [number, number]): number { return r[0] + (r[1] - r[0]) * R(); };
+  for (let i = 0; i < n; i++) {
+    where(p, nrm);
     lean(p, b);
-    d.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(0.7).add(n).add(b).normalize();
-    let L = len[0] + (len[1] - len[0]) * Math.pow(R(), 0.8);
-    if (R() < 0.07) L *= 1.45;   // a few long wisps
-    const curl = 0.08 + R() * 0.22;
-    const k = per[0] + Math.floor(R() * (per[1] - per[0] + 1));
-    const rad = 0.005 + R() * 0.008;
-    up.set(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0);
-    t1.crossVectors(n, up).normalize();
-    t2.crossVectors(n, t1);
-    for (let j = 0; j < k; j++) {
-      const a = R() * Math.PI * 2, rr = rad * Math.sqrt(R());
-      const ox = Math.cos(a) * rr, oy = Math.sin(a) * rr;
-      fd.root.push(p.x + t1.x * ox + t2.x * oy, p.y + t1.y * ox + t2.y * oy, p.z + t1.z * ox + t2.z * oy);
-      fd.clump.push(p.x, p.y, p.z);
-      fd.dir.push(d.x, d.y, d.z);
-      fd.p.push(L * (0.75 + 0.3 * R()), R(), curl * (0.7 + 0.6 * R()), 0.0034 + R() * 0.0022);
-    }
+    d.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(k.spread).add(nrm).add(b).normalize();
+    let L = (len[0] + (len[1] - len[0]) * Math.pow(R(), 0.8)) * U(k.len);
+    if (k.kind === 0 && R() < 0.06) L *= 1.35;   // a few long locks
+    fd.root.push(p.x, p.y, p.z);
+    fd.dir.push(d.x, d.y, d.z);
+    fd.p.push(L, R(), U(k.crimp), U(k.width));
+    fd.q.push(U(k.waves), cls, 0.75 + 0.5 * R(), k.kind);
   }
 }
 
-function buildFur(): THREE.InstancedBufferGeometry {
-  const R = rng(20261121);
-  const fd: FurData = { root: [], clump: [], dir: [], p: [] };
+/** The fur as three sets of the same places: the locks, the short locks under them, the stray fibres. */
+function furData(k: LockKind, scale: number): FurData {
+  const R = rng(20261121 + k.kind * 7919);
+  const fd: FurData = { root: [], dir: [], p: [], q: [] };
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
+  const n = function (x: number): number { return Math.round(x * scale); };
   const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
   const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
   // the fur round the bar, as long against it as in his photos (about a tenth of a side's length)
   const L: [number, number] = [0.055, 0.13];
   const LF: [number, number] = [0.036, 0.09];
   // top and bottom of the bar
-  addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
-  addFur(fd, R, 530, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
-  // the front, above and below the dots: it frames them (a clump spreads up to 13 mm round its root, 10 mm of it
-  // across the bar: started 11 mm out, none of it grows out of the window of dots)
+  addLocks(fd, R, n(1000), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); q.set(0, 1, 0); }, fwd, L);
+  addLocks(fd, R, n(1000), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); q.set(0, -1, 0); }, fwd, L);
+  // the front, above and below the dots: it frames them (started 11 mm out from the window: none of it grows out of
+  // the window of dots)
   const MARGIN_FUR = 0.011;
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, LF, [6, 9]);
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, LF, [6, 9]);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, 0.6, 0.8); }, none, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, -0.6, 0.8); }, none, LF);
   // the back is a face of dots too: fur round its edges, as on the front
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); n.set(0, 0.6, -0.8); }, none, LF, [6, 9]);
-  addFur(fd, R, 400, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); n.set(0, -0.6, -0.8); }, none, LF, [6, 9]);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, 0.6, -0.8); }, none, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, -0.6, -0.8); }, none, LF);
   // the ends: round tufts
   for (let e = -1; e <= 1; e += 2) {
-    addFur(fd, R, 80, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
+    addLocks(fd, R, n(170), k, 0, function (p, q) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); q.set(e, p.y * 5, 0.2).normalize(); }, none, L);
   }
   // the pole's fur, hanging down from under the bar (the pole runs on up between the two faces: no fur there)
-  addFur(fd, R, 720, function (p, n) {
+  addLocks(fd, R, n(1500), k, 1, function (p, q) {
     const a = R() * Math.PI * 2;
     const y = U01(FUR_POLE_LOW, -BAR_Y);
-    n.set(Math.cos(a), 0, Math.sin(a));
-    p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
-  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2], [6, 9]);
+    q.set(Math.cos(a), 0, Math.sin(a));
+    p.set(q.x * POLE_R, y, POLE_Z + q.z * POLE_R);
+  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2]);
   // the tuft on top
-  addFur(fd, R, 170, function (p, n) {
+  addLocks(fd, R, n(380), k, 1, function (p, q) {
     const a = R() * Math.PI * 2;
-    n.set(Math.cos(a), 0, Math.sin(a));
-    p.set(n.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + n.z * POLE_R * 0.9);
-  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.1, 0.2], [8, 11]);
+    q.set(Math.cos(a), 0, Math.sin(a));
+    p.set(q.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + q.z * POLE_R * 0.9);
+  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.1, 0.2]);
+  return fd;
+}
 
-  // the template ribbon: SEG segments, s 0..1 along, side -1 / +1
-  const SEG = 6;
+/** One instanced ribbon a lock: SEG segments, s 0..1 along, side -1 / +1. */
+function furGeometry(fds: FurData[], seg: number): THREE.InstancedBufferGeometry {
   const pos: number[] = [];
   const idx: number[] = [];
-  for (let i = 0; i <= SEG; i++) { const s = i / SEG; pos.push(s, -1, 0, s, 1, 0); }
-  for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  for (let i = 0; i <= seg; i++) { const s = i / seg; pos.push(s, -1, 0, s, 1, 0); }
+  for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const cat = function (key: keyof FurData): Float32Array {
+    const out: number[] = [];
+    for (const fd of fds) for (const x of fd[key]) out.push(x);
+    return new Float32Array(out);
+  };
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  g.setAttribute('aRoot', new THREE.InstancedBufferAttribute(new Float32Array(fd.root), 3));
-  g.setAttribute('aClump', new THREE.InstancedBufferAttribute(new Float32Array(fd.clump), 3));
-  g.setAttribute('aDir', new THREE.InstancedBufferAttribute(new Float32Array(fd.dir), 3));
-  g.setAttribute('aP', new THREE.InstancedBufferAttribute(new Float32Array(fd.p), 4));
-  g.instanceCount = fd.p.length / 4;
+  g.setAttribute('aRoot', new THREE.InstancedBufferAttribute(cat('root'), 3));
+  g.setAttribute('aDir', new THREE.InstancedBufferAttribute(cat('dir'), 3));
+  g.setAttribute('aP', new THREE.InstancedBufferAttribute(cat('p'), 4));
+  g.setAttribute('aQ', new THREE.InstancedBufferAttribute(cat('q'), 4));
+  g.instanceCount = g.getAttribute('aP').count;
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -0.2, 0), 2.0);
   return g;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The fur's motion: two damped springs (the bar's fur; the long locks of the pole and the tuft), each answering the
+// apparent gravity in the bar's frame. The answer is the response of the spring to the bar's motion over the last
+// RESP_N steps (its impulse response, a known kernel, against the motion's samples): a pure function of the frame.
+// A second stage (the first's answer driving the same spring again) is the tips' half: later than the roots'.
+// ---------------------------------------------------------------------------------------------------------
+
+export const FUR_SPRINGS = [{ hz: 5.0, zeta: 0.45 }, { hz: 2.6, zeta: 0.35 }];
+export const RESP_DT = 1 / 120;          // the motion's samples, seconds apart
+export const RESP_N = 192;               // 1.6 s of them: past that every spring's answer to a jolt is under 1% of it
+const GRAV = 9.81;
+const DRAG = 1.6;                        // the air's drag on the fur: m/s² for each m/s of the bar's speed
+
+/** The share of the motion i steps ago in each spring's answer now: stage 1 (the roots' half) and 2 (the tips'). */
+export function springKernels(hz: number, zeta: number): [Float64Array, Float64Array] {
+  const w = 2 * Math.PI * hz, wd = w * Math.sqrt(1 - zeta * zeta);
+  const k1 = new Float64Array(RESP_N), k2 = new Float64Array(RESP_N);
+  let s1 = 0, s2 = 0;
+  for (let i = 0; i < RESP_N; i++) { const t = i * RESP_DT; k1[i] = Math.exp(-zeta * w * t) * Math.sin(wd * t); s1 += k1[i]; }
+  for (let i = 0; i < RESP_N; i++) k1[i] /= s1;
+  for (let i = 0; i < RESP_N; i++) { let a = 0; for (let j = 0; j <= i; j++) a += k1[j] * k1[i - j]; k2[i] = a; s2 += a; }
+  for (let i = 0; i < RESP_N; i++) k2[i] /= s2;
+  return [k1, k2];
+}
+const KERNELS = FUR_SPRINGS.map(function (sp) { return springKernels(sp.hz, sp.zeta); });
+
+/** The totem in the hand at the page's time t and the music's beat: sways slowly, rocks two beats a swing and bobs on
+ *  the beat as hard as the music goes (a pure function: the fur's springs read its past from it). */
+export function totemPose(t: number, beat: number, calm: number, inten: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3): void {
+  const peak = 1 - calm;
+  const phase = beat - Math.floor(beat);
+  const sway = 0.065 + 0.05 * calm;
+  const roll = sway * (Math.sin(t * 0.83) * 0.65 + Math.sin(t * 2.03 + 1.3) * 0.35)
+    + 0.045 * peak * inten * Math.cos(Math.PI * beat);                       // rocks side to side, two beats a swing
+  const yaw = BASE_YAW + 0.09 * Math.sin(t * 0.37 + 0.4) + 0.04 * Math.sin(t * 1.1);
+  const pitch = BASE_PITCH + 0.035 * Math.sin(t * 0.61 + 2.0) + 0.03 * peak * inten * bobShape(phase);
+  const bob = 0.045 * peak * Math.min(1, inten) * bobShape(phase);
+  e.set(pitch, yaw, roll, 'YXZ');
+  q.setFromEuler(e);
+  p.set(0, GRIP_Y, POLE_Z).applyQuaternion(q);
+  p.set(PIVOT.x - p.x, PIVOT.y - p.y + bob, PIVOT.z - p.z);
+}
+
+/** What the totem's motion was at the samples of the last RESP_N steps; out: the springs' answers (see FUR_GLSL). */
+export class FurMotion {
+  readonly b1 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly b2 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly w1 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly w2 = [new THREE.Vector3(), new THREE.Vector3()];
+  private hp = new Float64Array((RESP_N + 2) * 3);
+  private hq = new Float64Array((RESP_N + 2) * 4);
+  private e = new THREE.Euler();
+  private q = new THREE.Quaternion();
+  private qc = new THREE.Quaternion();
+  private p = new THREE.Vector3();
+  private v = new THREE.Vector3();
+  private acc = new Float64Array(24);
+
+  /** pose(t, beat, out q, out p): the totem's pose; sampled at now and every RESP_DT back (beats at the tempo). */
+  answer(t: number, beat: number, bpm: number, pose: (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3) => void): void {
+    const N = RESP_N, D = RESP_DT, hp = this.hp, hq = this.hq, acc = this.acc;
+    const bps = bpm / 60;
+    for (let i = 0; i < N + 2; i++) {
+      const back = (i - 1) * D;
+      pose(t - back, beat - back * bps, this.e, this.q, this.p);
+      hp[i * 3] = this.p.x; hp[i * 3 + 1] = this.p.y; hp[i * 3 + 2] = this.p.z;
+      hq[i * 4] = this.q.x; hq[i * 4 + 1] = this.q.y; hq[i * 4 + 2] = this.q.z; hq[i * 4 + 3] = this.q.w;
+    }
+    acc.fill(0);
+    let wlx = 0, wly = 0, wlz = 0;
+    for (let i = 0; i <= N; i++) {
+      // the turn over the half step after moment i (i + 1 is earlier): the body's angular velocity
+      const a = (i + 1) * 4, b = i * 4;
+      // dq = conj(q[i+1]) * q[i]
+      const ax = -hq[a], ay = -hq[a + 1], az = -hq[a + 2], aw = hq[a + 3];
+      const bx = hq[b], by = hq[b + 1], bz = hq[b + 2], bw = hq[b + 3];
+      let dx = aw * bx + ax * bw + ay * bz - az * by;
+      let dy = aw * by - ax * bz + ay * bw + az * bx;
+      let dz = aw * bz + ax * by - ay * bx + az * bw;
+      const dw = aw * bw - ax * bx - ay * by - az * bz;
+      if (dw < 0) { dx = -dx; dy = -dy; dz = -dz; }
+      const wex = 2 * dx / D, wey = 2 * dy / D, wez = 2 * dz / D;
+      if (i >= 1) {
+        // moment i (i - 1 steps back): the bar's acceleration and speed (central differences), the apparent gravity
+        // in its own frame, in g; and its angular acceleration (later half step less earlier), in g a metre
+        const j = i * 3, jn = (i - 1) * 3, jp = (i + 1) * 3;
+        const accX = (hp[jn] + hp[jp] - 2 * hp[j]) / (D * D), accY = (hp[jn + 1] + hp[jp + 1] - 2 * hp[j + 1]) / (D * D), accZ = (hp[jn + 2] + hp[jp + 2] - 2 * hp[j + 2]) / (D * D);
+        const velX = (hp[jn] - hp[jp]) / (2 * D), velY = (hp[jn + 1] - hp[jp + 1]) / (2 * D), velZ = (hp[jn + 2] - hp[jp + 2]) / (2 * D);
+        this.qc.set(-hq[b], -hq[b + 1], -hq[b + 2], hq[b + 3]);
+        this.v.set(-accX - DRAG * velX, -GRAV - accY - DRAG * velY, -accZ - DRAG * velZ).applyQuaternion(this.qc).multiplyScalar(1 / GRAV);
+        const alx = (wlx - wex) / D / GRAV, aly = (wly - wey) / D / GRAV, alz = (wlz - wez) / D / GRAV;
+        for (let c = 0; c < 2; c++) {
+          const k1 = KERNELS[c][0][i - 1], k2 = KERNELS[c][1][i - 1], o = c * 12;
+          acc[o] += k1 * this.v.x; acc[o + 1] += k1 * this.v.y; acc[o + 2] += k1 * this.v.z;
+          acc[o + 3] += k2 * this.v.x; acc[o + 4] += k2 * this.v.y; acc[o + 5] += k2 * this.v.z;
+          acc[o + 6] += k1 * alx; acc[o + 7] += k1 * aly; acc[o + 8] += k1 * alz;
+          acc[o + 9] += k2 * alx; acc[o + 10] += k2 * aly; acc[o + 11] += k2 * alz;
+        }
+      }
+      wlx = wex; wly = wey; wlz = wez;
+    }
+    for (let c = 0; c < 2; c++) {
+      const o = c * 12;
+      this.b1[c].set(acc[o], acc[o + 1], acc[o + 2]);
+      this.b2[c].set(acc[o + 3], acc[o + 4], acc[o + 5]);
+      this.w1[c].set(acc[o + 6], acc[o + 7], acc[o + 8]);
+      this.w2[c].set(acc[o + 9], acc[o + 10], acc[o + 11]);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1161,6 +1391,7 @@ export class Sign extends Base {
   private dome: THREE.Mesh;
   private tunnel: THREE.Mesh;
   private furMat: THREE.ShaderMaterial;
+  private fuzzMat: THREE.ShaderMaterial;
   private faceMat: THREE.ShaderMaterial;
   private bodyMat: THREE.ShaderMaterial;
   private pipeMat: THREE.ShaderMaterial;
@@ -1171,6 +1402,9 @@ export class Sign extends Base {
   private dustMat: THREE.ShaderMaterial;
   private tunMat: THREE.ShaderMaterial;
 
+  // the fur's springs, answering the totem's motion (see FurMotion)
+  private furMotion = new FurMotion();
+
   // uniforms of our own
   private u = {
     uLed: { value: null as THREE.Texture | null },
@@ -1178,8 +1412,12 @@ export class Sign extends Base {
     uDotGain: { value: 1 },
     uAmbF: { value: new THREE.Color() },
     uLedGain: { value: 1 },
-    uGrav: { value: new THREE.Vector3() },
-    uSwing: { value: new THREE.Vector3() },
+    uB1: { value: this.furMotion.b1 },
+    uB2: { value: this.furMotion.b2 },
+    uW1: { value: this.furMotion.w1 },
+    uW2: { value: this.furMotion.w2 },
+    uSag: { value: FUR_SAG },
+    uFuzz: { value: 0.25 },
     uCamL: { value: new THREE.Vector3() },
     uStageL: { value: new THREE.Vector3() },
     uFillL: { value: new THREE.Vector3() },
@@ -1245,11 +1483,6 @@ export class Sign extends Base {
   private transStart = -1e9;
   private entered = false;
   private enterBeat = 0;
-  private swing = new THREE.Vector3();
-  private swingV = new THREE.Vector3();
-  private lastBar = new THREE.Vector3();
-  private haveBar = false;
-  private barVel = new THREE.Vector3();
   private lookS = new THREE.Vector3();
   private haveLook = false;
   // the dive's latched start, in the bar's frame
@@ -1338,9 +1571,15 @@ export class Sign extends Base {
     body.position.z = BAR_BACK / 2;
     this.totem.add(body);
     this.furMat = mat(FUR_VS, FUR_FS, { alphaToCoverage: true, side: THREE.DoubleSide });
-    const fur = new THREE.Mesh(buildFur(), this.furMat);
+    const fur = new THREE.Mesh(furGeometry([furData(LOCK, 1), furData(UNDER, 0.8)], 12), this.furMat);
     fur.frustumCulled = false;
     this.totem.add(fur);
+    // the stray fibres, after the locks, adding the light they cover
+    this.fuzzMat = mat(FUR_VS, FUZZ_FS, { defines: { FUZZ: '' }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const fuzz = new THREE.Mesh(furGeometry([furData(STRAY, 2.2)], 10), this.fuzzMat);
+    fuzz.frustumCulled = false;
+    fuzz.renderOrder = 2;
+    this.totem.add(fuzz);
     const poleCore = new THREE.Mesh(new THREE.CylinderGeometry(POLE_R * 0.9, POLE_R * 0.9, POLE_TOP - FUR_POLE_LOW, 10, 1, true), this.bodyMat);
     poleCore.position.set(0, (POLE_TOP + FUR_POLE_LOW) / 2, POLE_Z);
     this.totem.add(poleCore);
@@ -1431,14 +1670,10 @@ export class Sign extends Base {
     this.tunnelOn(false);
     this.world.visible = true;
     this.haveLook = false;
-    this.swing.set(0, 0, 0);
-    this.swingV.set(0, 0, 0);
-    this.barVel.set(0, 0, 0);
     this.calm = 0;
     this.flare = 0;
     this.lastPhraseVar = -1;
     this.logoBoost = 0;
-    this.haveBar = false;
     this.figWin = 0;
   }
 
@@ -1535,39 +1770,13 @@ export class Sign extends Base {
     this.ledTex.needsUpdate = true;
     this.computeLight();
 
-    // ---- the totem in the hand ----
-    const sway = 0.065 + 0.05 * calm;
-    const tSlow = time;
-    const roll = sway * (Math.sin(tSlow * 0.83) * 0.65 + Math.sin(tSlow * 2.03 + 1.3) * 0.35)
-      + 0.045 * peak * inten * Math.cos(Math.PI * beatPos);                       // rocks side to side, two beats a swing
-    const yaw = BASE_YAW + 0.09 * Math.sin(tSlow * 0.37 + 0.4) + 0.04 * Math.sin(tSlow * 1.1);
-    const pitch = BASE_PITCH + 0.035 * Math.sin(tSlow * 0.61 + 2.0) + 0.03 * peak * inten * bobShape(phase);
-    const bob = 0.045 * peak * Math.min(1, inten) * bobShape(phase);
-    this.te.set(pitch, yaw, roll, 'YXZ');
-    this.totem.quaternion.setFromEuler(this.te);
-    this.tv.set(0, GRIP_Y, POLE_Z).applyQuaternion(this.totem.quaternion);
-    this.totem.position.copy(PIVOT).sub(this.tv);
-    this.totem.position.y += bob;
+    // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
+    this.poseCalm = calm;
+    this.poseInten = inten;
+    this.totemAt(time, beatPos, this.te, this.totem.quaternion, this.totem.position);
     this.totem.updateMatrixWorld(true);
-
-    // the fur's lag: a damped spring on the bar's motion
-    this.tv.setFromMatrixPosition(this.totem.matrixWorld);
-    if (dt > 0 && this.haveBar) {
-      this.tv2.copy(this.tv).sub(this.lastBar).divideScalar(dt);
-      if (this.tv2.length() > 5) this.tv2.setLength(5);
-      this.barVel.lerp(this.tv2, 1 - Math.exp(-dt * 12));
-    }
-    this.lastBar.copy(this.tv);
-    this.haveBar = true;
     this.invQ.copy(this.totem.quaternion).invert();
-    this.tv2.copy(this.barVel).multiplyScalar(-0.9).applyQuaternion(this.invQ);
-    const k = 60, damp = 2 * Math.sqrt(k) * 0.55;
-    const h = Math.min(dt, 1 / 30);
-    this.swingV.addScaledVector(this.tv3.copy(this.tv2).sub(this.swing).multiplyScalar(k).addScaledVector(this.swingV, -damp), h);
-    this.swing.addScaledVector(this.swingV, h);
-    if (this.swing.length() > 0.45) this.swing.setLength(0.45);
-    this.u.uSwing.value.copy(this.swing);
-    this.u.uGrav.value.set(0, -1, 0).applyQuaternion(this.invQ).multiplyScalar(0.35);
+    this.furMotion.answer(time, beatPos, bpm, this.totemAt);
 
     // ---- the camera ----
     this.placeCamera(b, beatPos, phase, inten, calm, time, m);
@@ -1606,6 +1815,13 @@ export class Sign extends Base {
     this.u.uSignHot.value.copy(this.signHot);
     if (m > 0) this.u.uSignHot.value.lerp(this.tc.copy(this.intoCol).multiplyScalar(1 - 0.45 * smooth(0.5, INTO.FIELD[0], m)), smooth(0, INTO.LIT, m));
   }
+
+  private poseCalm = 0;
+  private poseInten = 0;
+  /** The totem's pose at a moment (the page's time, the music's beat) at this frame's levels. */
+  totemAt = (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3): void => {
+    totemPose(t, beat, this.poseCalm, this.poseInten, e, q, p);
+  };
 
   // ---------------------------------------------------------------------------------------------------
   private startDive(beat: number, variant: number): void {
@@ -1819,7 +2035,7 @@ export class Sign extends Base {
     u.uSignCol2.value.lerp(this.tc2, 1 - Math.exp(-this.dtC * 5));
     this.ledColor(this.diveHue, this.tc3);
     this.signHot.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
-    u.uSignHot.value.copy(this.signHot);
+    // (uSignHot is set from signHot by update() right after this)
     // the dot opens into the inside on the dive's own clock (b 1 to 2.3, as a crowd view's camera sees it open)
     u.uOpen.value = smooth(1.0, 2.3, b);
   }
