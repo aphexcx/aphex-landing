@@ -65,6 +65,8 @@ const REACH = 12;
 /** The spill (front in reach, its soft width, the crest's gain) and the sign's light (the tubes' fill, the white-hot
  *  point's gain, the glass and its pool, the sky) when no move of its own plays: all lit, no crest, all as usual. */
 const SPILL_REST: [number, number, number] = [2, 1, 0];
+/** Share of the strike in which the tubes fill (all full at 0.956 of it, see fillAt); the light spills out after it. */
+const STRIKE_FILL = 0.28;
 const LIGHT_REST: [number, number, number, number] = [1, 0, 1, 1];
 function c01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 /**
@@ -83,12 +85,14 @@ export function spill2(sp: THREE.Vector3, d: number): [number, number] {
   const lit = c01((sp.x - r) / sp.y + 0.5);
   return [lit, lit * sp.z * Math.exp(-k * k)];
 }
-// The head's tubes in the strike (WIRE_FS: change both together). A loop of phase ph strikes when the fill x reaches
-// FILL_STAGGER * ph / FILL_SPAN, and its light runs round it (u 0 to 1) as x goes on; every loop is full by x = 1.
-const FILL_SPAN = 1.7, FILL_STAGGER = 0.6, FILL_EDGE = 40, FILL_BIAS = 1, STRIKE_W = 900;
+// The head's tubes in the strike (WIRE_FS: change both together). A loop of phase ph strikes when the fill x passes
+// FILL_STAGGER * ph / FILL_SPAN, and its light runs round it (u 0 to 1) as x goes on. At x = 0 every tube is dark
+// (the light starts behind the front, fr > 0); every loop is full by x = (1 + 1 / FILL_EDGE + FILL_STAGGER) /
+// FILL_SPAN = 0.956 (fr >= 1 / FILL_EDGE at u = 1 for a phase under 1), and so exactly 1 at rest (x = 1).
+const FILL_SPAN = 1.7, FILL_STAGGER = 0.6, FILL_EDGE = 40, STRIKE_W = 900;
 /** How much of the head's tube at u (0..1 round a loop of phase ph) is lit at fill x (uLight.x): 1 at rest. */
 export function fillAt(x: number, ph: number, u: number): number {
-  return c01((x * FILL_SPAN - FILL_STAGGER * ph - u) * FILL_EDGE + FILL_BIAS);
+  return c01((x * FILL_SPAN - FILL_STAGGER * ph - u) * FILL_EDGE);
 }
 /** The white-hot point where the light has got to, at its gain g (uLight.y): 0 at rest. */
 export function strikeAt(x: number, g: number, ph: number, u: number): number {
@@ -461,9 +465,11 @@ void main() {
   c += mix(uColA, vec3(1.0), 0.5) * spark * (core * 0.9 + h * 0.12) * g;
   if (vHead > 0.5) {
     // Its own entrance: the head's tubes strike one after another (by the loop's phase), the light running round
-    // each from its start with a white-hot point where it has got to. At rest fr > 1 everywhere: fill 1, no point.
+    // each from its start with a white-hot point where it has got to. Dark everywhere at uLight.x 0; at rest fr is
+    // at least 0.107 (fill exactly 1) and the point's gain is 0. The point is this material's tube light, so it takes
+    // the material's gain (uHaloGain / 0.5: 1 on the head, 0.32 in its reflection).
     float fr = uLight.x * ${FILL_SPAN.toFixed(2)} - ${FILL_STAGGER.toFixed(2)} * vPhase - u;   // fillAt() and strikeAt()
-    c = c * clamp(fr * ${FILL_EDGE.toFixed(1)} + ${FILL_BIAS.toFixed(1)}, 0.0, 1.0) + mix(hot, vec3(1.0), 0.7) * exp(-fr * fr * ${STRIKE_W.toFixed(1)}) * uLight.y * (core * 2.2 + h * 0.5) * g;
+    c = c * clamp(fr * ${FILL_EDGE.toFixed(1)}, 0.0, 1.0) + mix(hot, vec3(1.0), 0.7) * exp(-fr * fr * ${STRIKE_W.toFixed(1)}) * uLight.y * (core * 2.2 + h * 0.5) * (uHaloGain / 0.5) * g;
   }
   gl_FragColor = vec4(c, 1.0);
 }
@@ -882,13 +888,13 @@ export class WireEcho extends Base {
       return 1 + 0.7 * h;
     }
     if (into > 0) {
-      // Strike, as the move goes on (p 0 to 1): out of the dark night the tubes fill (p 0 to 0.32), the glass lights
-      // behind them; then the light spills out of the sign (p 0.2 to 0.95) with a crest running with it; the sky
-      // comes up as it reaches the horizon, swelling a little as it gets there (p 0.7 to 1) and settling
+      // Strike, as the move goes on (p 0 to 1): out of the dark night the tubes fill (every one full by p 0.27), the
+      // glass lights behind them; only then the light spills out of the sign (p 0.28 to 0.95) with a crest running
+      // with it; the sky comes up as it reaches the horizon, swelling a little as it gets there (p 0.7 to 1)
       const p = 1 - into;
-      const fill = c01(p / 0.32);
+      const fill = c01(p / STRIKE_FILL);
       const x = c01((p - 0.7) / 0.3);
-      sp.set(-w / 2 + (1 + w) * c01((p - 0.2) / 0.75), w, 0.8 * c01((0.95 - p) / 0.15));
+      sp.set(-w / 2 + (1 + w) * c01((p - STRIKE_FILL) / (0.95 - STRIKE_FILL)), w, 0.8 * c01((0.95 - p) / 0.15));
       li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), ease((p - 0.04) / 0.32), 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
       return 1;
     }
