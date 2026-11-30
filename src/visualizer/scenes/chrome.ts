@@ -22,10 +22,10 @@ import { logoGeometry } from '../logo';
 import { Base, journey, persp } from './kit';
 
 const NB = 24;            // laser beams
-const NG = 8;             // light gates in the hall (must divide 1024: see the hall in update())
+export const NG = 8;      // light gates in the hall (must divide 1024: see the hall in update())
 const NS = 4;             // light shafts from above
 const FLOOR_Y = -2.0;
-const GATE_SP = 12.0;     // distance between gates
+export const GATE_SP = 12.0; // distance between gates
 const GATE_W = 9.5;       // gate half width
 const GATE_H = 9.8;       // gate height above the floor
 const GATE_NEAR = 22.0;   // gates wrap from here back to the far end
@@ -34,6 +34,11 @@ const RING_Z = -46.0;     // the backdrop ring's plane
 const RING_Y = 1.6;
 const RING_R = 15.0;
 const BEAM_LEN = 110.0;
+// Patterns laid out by an angle repeat a whole number of times per turn, so the angle's cut never shows
+// (test/chrome-wrap.test.ts checks each against the shader's own formula).
+export const RING_DASHES = 48;
+export const RING_TICKS = 96;
+export const SHAFT_CELLS = 7;
 const DEPTH = 0.9;        // extrusion of the logo
 
 function f(n: number): string { return n.toFixed(4); }
@@ -55,6 +60,9 @@ const float RING_Z = ${f(RING_Z)};
 const float RING_Y = ${f(RING_Y)};
 const float RING_R = ${f(RING_R)};
 const float BEAM_LEN = ${f(BEAM_LEN)};
+const float RING_DASHES = ${f(RING_DASHES)};
+const float RING_TICKS = ${f(RING_TICKS)};
+const float SHAFT_CELLS = ${f(SHAFT_CELLS)};
 uniform vec3 uR0, uR1, uR2;          // routed palette: ring, lasers, gates/floor
 uniform float uGateTravel, uGateShape, uRingShape, uRingShapeB, uRingMorph, uRingSpin, uCalm, uRingPulse, uGateFlash;
 uniform vec2 uSweep, uSweepAmt;      // light sweeps behind the camera: bar sweep, slow sweep
@@ -68,6 +76,14 @@ uniform mat4 uLogoInv;               // world to logo space
 float sq(float x) { return x * x; }
 // atan(y, x) that is defined at the origin
 float atan2s(float y, float x) { return atan(y, abs(x) + abs(y) < 1e-7 ? 1.0 : x); }
+// Value noise that repeats exactly every 'period' cells in x (for patterns round a cylinder).
+float vnoiseP(vec2 p, float period) {
+  vec2 i = floor(p), u = fract(p);
+  u = u * u * (3.0 - 2.0 * u);
+  float x0 = mod(i.x, period), x1 = mod(i.x + 1.0, period);
+  float a = hash21(vec2(x0, i.y)), b = hash21(vec2(x1, i.y)), c = hash21(vec2(x0, i.y + 1.0)), d = hash21(vec2(x1, i.y + 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 float vnoise(vec2 p) {
   vec2 i = floor(p), u = fract(p);
   u = u * u * (3.0 - 2.0 * u);
@@ -111,6 +127,15 @@ float gateMask(vec2 q, float z) {
   float top = mix(0.5, 1.1, closed) * GATE_H;
   return 1.0 - smoothstep(top - 0.6, top + 0.6, q.y);
 }
+// 1 inside the gate's own outline (chamfered rectangle or arch, as gateDist draws it), 0 outside.
+float gateInside(vec2 q) {
+  vec2 p = vec2(abs(q.x), q.y);
+  float c = mix(2.6, 0.0, clamp(uGateShape, 0.0, 1.0));
+  float rect = step(p.x, GATE_W) * step(p.y, GATE_H) * step(p.x + p.y, GATE_W + GATE_H - c);
+  float cy = GATE_H - GATE_W;
+  float arch = step(p.x, GATE_W) * (p.y < cy ? 1.0 : step(length(p - vec2(0.0, cy)), GATE_W));
+  return mix(rect, arch, step(1.5, uGateShape));
+}
 vec3 gateEmit(vec2 q, float z, float w) {
   float d = gateDist(q);
   return uR2 * (exp(-d * d / (w * w)) * 2.0 + exp(-d * d / 0.06) * 0.1) * gateMask(q, z) * gateGlow(z);
@@ -149,11 +174,11 @@ vec3 backdrop(vec3 ro, vec3 rd, float rough) {
   c += uR0 * (exp(-d0 * d0 / (w0 * w0)) * 2.4 * (0.16 / w0) + exp(-abs(d0) * 0.5) * 0.07) * pulse;
   // outer dashed ring, spinning
   float d1 = abs(polyD(q, RING_R + 2.4));
-  float dash = smoothstep(0.35, 0.55, abs(fract(ang / TAU * 48.0 + uRingSpin) - 0.5) * 2.0);
+  float dash = smoothstep(0.35, 0.55, abs(fract(ang / TAU * RING_DASHES + uRingSpin) - 0.5) * 2.0);
   c += uR2 * exp(-d1 * d1 / ((0.09 + px) * (0.09 + px))) * dash * 1.6 * (0.6 + 0.6 * uRingPulse);
   // inner thin ring with ticks
   float d2 = abs(polyD(q, RING_R - 2.0));
-  float ticks = smoothstep(0.82, 0.9, abs(fract(ang / TAU * 96.0 - uRingSpin * 0.5) - 0.5) * 2.0);
+  float ticks = smoothstep(0.82, 0.9, abs(fract(ang / TAU * RING_TICKS - uRingSpin * 0.5) - 0.5) * 2.0);
   c += uR1 * exp(-d2 * d2 / ((0.06 + px) * (0.06 + px))) * (0.3 + ticks * 1.2);
   // portal haze inside the ring
   c += mix(uR0, uR1, 0.5) * 0.02 * smoothstep(RING_R + 1.0, 0.0, r) * (0.6 + 0.4 * vnoise(q * 0.18 + uTime * 0.05));
@@ -190,7 +215,8 @@ vec3 studio(vec3 d, float rough) {
   return c;
 }
 
-vec3 skyEnv(vec3 ro, vec3 rd, float rough) {
+// withRing: the chrome's reflections add the backdrop here; on screen it is drawn on its own planes.
+vec3 skyEnv(vec3 ro, vec3 rd, float rough, float withRing) {
   float h = rd.y;
   vec3 c = hazeCol() * (exp(-max(h, 0.0) * 7.0) * 1.0 + 0.12);
   // the horizon line
@@ -199,13 +225,16 @@ vec3 skyEnv(vec3 ro, vec3 rd, float rough) {
   vec2 sp = vec2(atan2s(rd.x, -rd.z) * 1.6, h * 4.0);
   float n = fbm(sp * 1.4 + vec2(uTime * 0.012, 0.0));
   float n2 = fbm(sp * 3.1 - vec2(uTime * 0.02, 0.0) + n);
-  c += mix(uR0, uR2, n2) * 0.07 * smoothstep(0.35, 0.85, n) * smoothstep(-0.02, 0.25, h) * exp(-max(h, 0.0) * 1.5);
+  // clouds and pinpoints are laid out by angle, whose cut runs straight behind the camera: they are
+  // gone before it (rd.z over 0.35), so no pattern ever meets the cut
+  float front = 1.0 - smoothstep(-0.1, 0.35, rd.z);
+  c += mix(uR0, uR2, n2) * 0.07 * smoothstep(0.35, 0.85, n) * smoothstep(-0.02, 0.25, h) * exp(-max(h, 0.0) * 1.5) * front;
   // pinpoint lights far above
   vec2 sg = vec2(atan2s(rd.x, -rd.z), h) * 90.0;
   float st = hash21(floor(sg));
   float tw = 0.6 + 0.4 * sin(uTime * (1.0 + st * 3.0) + st * 40.0);
-  c += vec3(0.8, 0.9, 1.0) * step(0.985, st) * smoothstep(0.28, 0.0, length(fract(sg) - 0.5)) * tw * smoothstep(0.08, 0.3, h) * 0.6;
-  c += backdrop(ro, rd, rough);
+  c += vec3(0.8, 0.9, 1.0) * step(0.985, st) * smoothstep(0.28, 0.0, length(fract(sg) - 0.5)) * tw * smoothstep(0.08, 0.3, h) * 0.6 * front;
+  if (withRing > 0.5) c += backdrop(ro, rd, rough);
   c += studio(rd, rough);
   return c;
 }
@@ -283,10 +312,10 @@ vec3 traceWorld(vec3 p, vec3 rd, float rough) {
     vec3 h = p + rd * tF;
     float px = tF * 0.004 + rough * 0.5;
     vec3 md = vec3(rd.x, -rd.y, rd.z);
-    c = floorEmit(h, px) + skyEnv(h, md, 0.5 + rough) * 0.3;
+    c = floorEmit(h, px) + skyEnv(h, md, 0.5 + rough, 1.0) * 0.3;
     c = mix(c, hazeCol(), fogAmt(tF));
   } else {
-    c = skyEnv(p, rd, rough);
+    c = skyEnv(p, rd, rough, 1.0);
   }
   // the gates (a ray parallel to their planes never meets one: no 0 / 0)
   float rz = abs(rd.z) < 1e-6 ? 1e-6 : rd.z;
@@ -343,12 +372,41 @@ varying vec3 vW;
 void main() {
   vec3 rd = normalize(vW - cameraPosition);
   vec3 c;
-  if (rd.y >= 0.0) c = skyEnv(cameraPosition, rd, 0.0) * (1.0 - 0.7 * logoAura(cameraPosition, rd));
+  if (rd.y >= 0.0) c = skyEnv(cameraPosition, rd, 0.0, 0.0) * (1.0 - 0.7 * logoAura(cameraPosition, rd));
   else {
-    // below the horizon: the floor's mirror image of the sky (the floor draws over it)
+    // Below the horizon: the floor's mirror image of the sky, under the floor's own fog by the distance
+    // to the floor along this ray. Where the floor's plane ends (or the far plane cuts it) the ray meets
+    // what the floor would have shown there: its far fog colour, with no edge.
     vec3 ro = vec3(cameraPosition.x, 2.0 * FLOOR_Y - cameraPosition.y, cameraPosition.z);
-    c = skyEnv(ro, vec3(rd.x, -rd.y, rd.z), 0.25);
+    float tF = (cameraPosition.y - FLOOR_Y) / max(-rd.y, 1e-5);
+    c = mix(skyEnv(ro, vec3(rd.x, -rd.y, rd.z), 0.25, 0.0), hazeCol() * 1.12, fogAmt(tF));
   }
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+// The backdrop ring on its own plane at z = RING_Z, so it stands ON the floor: cut where the floor is,
+// not at the camera's eye line. Drawn again mirrored under the floor for the floor's reflection.
+const RING_VS = /* glsl */ `
+uniform float uMirror;
+varying vec3 vW;
+void main() {
+  vec3 p = vec3(position.x * (RING_R + 9.0), RING_Y + position.y * (RING_R + 9.0), RING_Z);
+  if (uMirror > 0.5) p.y = 2.0 * FLOOR_Y - p.y;
+  vW = p;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const RING_FS = /* glsl */ `
+uniform float uMirror;
+varying vec3 vW;
+void main() {
+  if (uMirror > 0.5 ? vW.y > FLOOR_Y : vW.y < FLOOR_Y) discard;
+  vec3 ro = cameraPosition;
+  vec3 pr = vW;
+  if (uMirror > 0.5) { ro.y = 2.0 * FLOOR_Y - ro.y; pr.y = 2.0 * FLOOR_Y - pr.y; }
+  vec3 rd = normalize(pr - ro);
+  vec3 c = backdrop(ro, rd, uMirror > 0.5 ? 0.25 : 0.0);
+  if (uMirror < 0.5) c *= 1.0 - 0.7 * logoAura(cameraPosition, normalize(vW - cameraPosition));
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -530,10 +588,11 @@ void main() {
   float li = floor(vQ.y / 0.9);
   vec2 dl = vec2(abs(vQ.x) - (GATE_W - 0.42), (fract(vQ.y / 0.9) - 0.5) * 0.9);
   float lampOn = mod(li - uBeatIdx * 2.0 + vK * 3.0, 8.0) < 1.5 ? 1.0 : 0.2;
-  float lamp = exp(-dot(dl, dl) / 0.006) * m * step(0.3, vQ.y);
+  // a lamp shows only where it sits just inside the gate's own outline (not beside an arch, not above a top)
+  float inside = gateInside(vQ);
+  float lamp = exp(-dot(dl, dl) / 0.006) * m * step(0.3, vQ.y) * inside * exp(-sq((d - 0.42) / 0.12));
   c += mix(uR0, uR2, 0.3) * lamp * lampOn * (0.5 + 1.6 * uBeat) * (0.6 + 0.4 * gateGlow(vZ));
   // a second, thinner frame just inside
-  float inside = step(abs(vQ.x), GATE_W) * step(vQ.y, GATE_H);
   float d2 = abs(d - 0.9);
   c += uR1 * exp(-d2 * d2 / 0.0025) * 0.4 * gateGlow(vZ) * inside * m;
   if (uMirror > 0.5) c *= 0.25;
@@ -598,11 +657,12 @@ void main() {
 // Light shafts: cones from the rig above, brightest where you look through most of them.
 const SHAFT_VS = /* glsl */ `
 varying vec3 vW, vN;
-varying float vAlong, vAng;
+varying float vAlong, vU;
 varying vec3 vAxis;
 void main() {
   vAlong = -position.y;
-  vAng = atan(position.x, position.z);
+  // round the shaft by the cylinder's own u: its seam vertices are split, so nothing is interpolated across the cut
+  vU = uv.x;
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
   // the cone is scaled the same across, so its radial direction survives the model matrix
@@ -615,7 +675,7 @@ const SHAFT_FS = /* glsl */ `
 uniform vec3 uCol;
 uniform float uBright;
 varying vec3 vW, vN;
-varying float vAlong, vAng;
+varying float vAlong, vU;
 varying vec3 vAxis;
 void main() {
   if (vW.y < FLOOR_Y) discard;
@@ -624,7 +684,7 @@ void main() {
   // seen end-on, a cone would read as a blob of fog: it fades instead
   float body = facing * facing * facing * smoothstep(0.15, 0.55, 1.0 - abs(dot(v, normalize(vAxis))));
   // rays inside the beam, and slow rolling haze
-  float rays = vnoise(vec2(vAng * 7.0, vAlong * 1.2 - uTime * 0.06));
+  float rays = vnoiseP(vec2(vU * SHAFT_CELLS, vAlong * 1.2 - uTime * 0.06), SHAFT_CELLS);
   rays = rays * rays * 1.6 + 0.25;
   float haze = 0.45 + 0.55 * vnoise(vec2(vW.x * 0.5 + vW.z * 0.3 + uTime * 0.1, vW.y * 0.7 - uTime * 0.2));
   float along = smoothstep(0.0, 0.06, vAlong) * (0.12 + 0.88 * (1.0 - vAlong) * (1.0 - vAlong));
@@ -900,7 +960,12 @@ export class Hero extends Base {
       uniforms: uni({ uMirror: { value: mirror } }), vertexShader: GLSL_COMMON + WORLD + vs, fragmentShader: pre + fs,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
+    const ringGeo = new THREE.PlaneGeometry(2, 2);
     [1, 0].forEach((mirror) => {
+      const ring = new THREE.Mesh(ringGeo, additive(RING_VS, RING_FS, mirror));
+      ring.frustumCulled = false;
+      ring.renderOrder = mirror ? 4 : 15;
+      this.scene.add(ring);
       const g = new THREE.Mesh(gateGeo, additive(GATE_VS, GATE_FS, mirror));
       g.frustumCulled = false;
       g.renderOrder = mirror ? 5 : 20;
