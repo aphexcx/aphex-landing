@@ -251,3 +251,54 @@ for (const [name, change] of ODD) {
     }
   });
 }
+
+// ---- The crystal is seen only by the map's readers that come to it from outside (gate r1 major, round 2) ----
+// The class: a reader of the scene's map that starts INSIDE the crystal sits in its negative distance (its glow pinned
+// at the floor and its step at the minimum, every step), so it must read the fold alone; a reader that comes to the
+// crystal from outside, or stands on it, reads both. The table: each reader of the map in the shader, where it starts
+// at the end of an exit (the crystal whole) in every look, from the scene's own uniforms, and the map it must read.
+const FRAG_SRC = fractalPyramid().material.fragmentShader;
+function bodyOf(name: string): string {
+  const i = FRAG_SRC.indexOf('float ' + name + '(vec3 p) {');
+  assert.ok(i >= 0, name + ' is defined in the shader');
+  return FRAG_SRC.slice(i, FRAG_SRC.indexOf('\n}', i));
+}
+function lineOf(marker: string): string {
+  const ls = FRAG_SRC.split('\n').filter(function (l) { return l.indexOf(marker) >= 0; });
+  assert.equal(ls.length, 1, 'one line of the shader has ' + marker);
+  return ls[0];
+}
+const LW = 3.1, LT = 0.09;   // the shader's logo half width (world) and half thickness (logo units)
+type Start = 'camera' | 'crystal surface' | 'logo face';
+const READERS: Array<{ reader: string; marker: string; start: Start }> = [
+  { reader: 'the march (its hit and its glow)', marker: 'float mF = ', start: 'camera' },
+  { reader: 'the normal at a hit', marker: 'e.xyy) - ', start: 'crystal surface' },
+  { reader: 'the logo\'s mirror (the swarm seen in its black face)', marker: 'float m3 = ', start: 'logo face' },
+];
+test('Fractal Pyramid: a reader of the map that starts inside the crystal reads the fold alone, every other reads both', function () {
+  // where each kind of start lies against the whole crystal (L1 radius uGem), in every look
+  for (let look = 0; look < 4; look++) {
+    const s = pinned();
+    s.update(at(128, 30, 1 / 60, { exit: 1, moment: 'break', own: true, moveBeats: 8 }, look));
+    const u = own(s);
+    const R = u.uGem[0];
+    assert.ok(R > 1.5, 'the crystal is whole at exit 1: ' + R);
+    const [orbit, dist, height] = u.uCam;
+    const cam = Math.abs(Math.sin(orbit) * dist) + Math.abs(height) + Math.abs(Math.cos(orbit) * dist);
+    // the logo's front face at its centre lies LT * LW from the origin (the logo faces the camera from the heart)
+    const face = LT * LW * Math.sqrt(3);
+    const inside: Record<Start, boolean> = { 'camera': cam < R, 'crystal surface': false, 'logo face': face < R };
+    assert.equal(inside.camera, false, 'look ' + look + ': the camera is outside the crystal');
+    assert.equal(inside['logo face'], true, 'look ' + look + ': the logo\'s face is inside the crystal');
+    for (const r of READERS) {
+      const line = lineOf(r.marker);
+      const want = inside[r.start] ? 'mapFold(' : 'mapF(';
+      const not = inside[r.start] ? 'mapF(' : 'mapFold(';
+      assert.ok(line.indexOf(want) >= 0 && line.indexOf(not) < 0, 'look ' + look + ', ' + r.reader + ' (from the ' + r.start + ') reads ' + want + ': ' + line.trim());
+    }
+  }
+  // and the two maps are what they say: the fold alone has no crystal; the full map is the fold with the crystal
+  assert.ok(bodyOf('mapFold').indexOf('uGem') < 0, 'mapFold has no crystal');
+  const full = bodyOf('mapF');
+  assert.ok(full.indexOf('mapFold(p)') >= 0 && full.indexOf('uGem') >= 0, 'mapF is the fold with the crystal');
+});
