@@ -947,8 +947,10 @@ export class Particles extends Base {
     u.uSwA.value.lerp(T.sa, ck); u.uSwB.value.lerp(T.sb, ck); u.uHot.value.lerp(T.hot, ck);
     this.sky.uSkyA.value.lerp(T.ka, ck); this.sky.uSkyB.value.lerp(T.kb, ck);
     this.card.uGlowCol.value.copy(u.uLogoB.value);
-    // (the logo's glow goes with the logo in its own move)
-    this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * (1 - ae) * (1 - point) * (1 - point);
+    // (the logo's glow goes with the logo in its own move: gone by the time most of its sparks are, so no blurred
+    // ghost of the letters hangs where they were; and it comes back as they settle)
+    const lg = (1 - ae) * (1 - point);
+    this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg;
 
     // Sky
     this.sky.uInvProj.value.copy(this.camera.projectionMatrixInverse);
