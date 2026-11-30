@@ -13,26 +13,30 @@ import { HardHandOver, MediumHandOver, Moment, Own, Scene, SlowHandOver, U, Unde
 export type HandOver = HardHandOver | SlowHandOver | MediumHandOver | Under;
 export type Energy = 'hard' | 'slow' | 'medium';
 
-/** The shared set, in the mixer's order (the index is the shader's style). `beats`: its own length. */
-export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number }> = [
-  { name: 'cut', energy: 'plain', beats: 0 },
-  { name: 'fade', energy: 'plain', beats: 1 },
-  { name: 'add', energy: 'plain', beats: 1 },
-  { name: 'flash-cut', energy: 'hard', beats: 1 },
-  { name: 'white-out', energy: 'hard', beats: 1 },
-  { name: 'zoom-punch', energy: 'hard', beats: 1 },
-  { name: 'shockwave', energy: 'hard', beats: 1 },
-  { name: 'glitch-burst', energy: 'hard', beats: 1 },
-  { name: 'luma-melt', energy: 'slow', beats: 16 },
-  { name: 'defocus', energy: 'slow', beats: 16 },
-  { name: 'sink', energy: 'slow', beats: 16 },
-  { name: 'drift', energy: 'slow', beats: 16 },
-  { name: 'push', energy: 'medium', beats: 4 },
-  { name: 'logo-iris', energy: 'medium', beats: 8 },
-  { name: 'radial-wipe', energy: 'medium', beats: 4 },
-  { name: 'zoom-through', energy: 'medium', beats: 4 },
-  { name: 'glitch-slices', energy: 'medium', beats: 4 },
-  { name: 'rgb-split', energy: 'medium', beats: 4 },
+/**
+ * The shared set, in the mixer's order (the index is the shader's style). `beats`: its own length. `flash`: how
+ * much of the page's own drop flash (main.ts's final pass) it keeps when it brings in a drop: a hand-over that
+ * is its own bang takes less, so that a drop is one flash, not two on top of each other.
+ */
+export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number; flash: number }> = [
+  { name: 'cut', energy: 'plain', beats: 0, flash: 1 },
+  { name: 'fade', energy: 'plain', beats: 1, flash: 1 },
+  { name: 'add', energy: 'plain', beats: 1, flash: 1 },
+  { name: 'flash-cut', energy: 'hard', beats: 1, flash: 1 },
+  { name: 'white-out', energy: 'hard', beats: 1, flash: 0 },
+  { name: 'zoom-punch', energy: 'hard', beats: 1, flash: 0 },
+  { name: 'shockwave', energy: 'hard', beats: 1, flash: 0 },
+  { name: 'glitch-burst', energy: 'hard', beats: 1, flash: 0 },
+  { name: 'luma-melt', energy: 'slow', beats: 16, flash: 1 },
+  { name: 'defocus', energy: 'slow', beats: 16, flash: 1 },
+  { name: 'sink', energy: 'slow', beats: 16, flash: 1 },
+  { name: 'drift', energy: 'slow', beats: 16, flash: 1 },
+  { name: 'push', energy: 'medium', beats: 4, flash: 1 },
+  { name: 'logo-iris', energy: 'medium', beats: 8, flash: 1 },
+  { name: 'radial-wipe', energy: 'medium', beats: 4, flash: 1 },
+  { name: 'zoom-through', energy: 'medium', beats: 4, flash: 1 },
+  { name: 'glitch-slices', energy: 'medium', beats: 4, flash: 1 },
+  { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1 },
 ];
 
 /** Each moment's energy and the length of its whole change, in beats (phrase: whole bars, 4 or 8). */
@@ -226,7 +230,8 @@ vec3 zoomPunch(vec2 uv, float p) {      // the next show punches in from the cen
   vec3 a = vec3(0.0);
   for (int i = 0; i < 4; i++) a += A(c / (1.0 + (2.2 + 0.25 * float(i)) * k) + 0.5);
   a *= 0.25 * (1.0 + 1.2 * k) * (1.0 - k);
-  return mix(pos3(a), pos3(B(qb)), inB);
+  float lift = 1.0 + 0.6 * (1.0 - p) * (1.0 - p);  // its own bang: the new picture arrives hot and settles
+  return mix(pos3(a), pos3(B(qb)) * lift, inB);
 }
 vec3 shockwave(vec2 uv, float p) {      // a bright ring from the centre opens the next show inside half a beat
   float s = clamp(p / 0.5, 0.0, 1.0);
@@ -239,10 +244,11 @@ vec3 shockwave(vec2 uv, float p) {      // a bright ring from the centre opens t
   vec2 off = dir * ring * 0.035 / vec2(uAspect, 1.0);
   float inB = 1.0 - smoothstep(r - 0.015, r + 0.015, d);
   vec3 col = mix(pos3(A(uv + off)), pos3(B(uv - off)), inB);
-  return col + (mix(vec3(1.0), uColA, 0.4) * 2.2) * ring;
+  float k = 1.0 - p;
+  return col * (1.0 + 0.5 * k * k * k) + (mix(vec3(1.0), uColA, 0.4) * 2.2) * ring;
 }
 vec3 glitchBurst(vec2 uv, float p) {    // three steps of torn slices, then the next show, clean
-  if (p >= 0.3) return B(uv);
+  if (p >= 0.3) { float k = 1.0 - p; return pos3(B(uv)) * (1.0 + 0.5 * k * k * k); }
   float st = floor(p / 0.1);
   float rows = 10.0 + 9.0 * st;
   float row = floor(uv.y * rows);
@@ -267,7 +273,7 @@ vec3 lumaMelt(vec2 uv, float p) {       // the last picture's bright parts linge
 }
 vec3 defocus(vec2 uv, float p) {        // the last picture blurs and blooms away as the next one sharpens
   float e = ease(p);
-  vec3 a = blurA(uv, 0.04 * e) * (1.0 + 0.5 * sin(PI * p));
+  vec3 a = blurA(uv, 0.04 * e) * (1.0 + 0.25 * sin(PI * p));
   vec3 b = blurB(uv, 0.04 * (1.0 - e));
   return pos3(mix(a, b, ease((p - 0.15) / 0.7)));
 }
@@ -307,13 +313,13 @@ vec3 push(vec2 uv, float p) {           // the next show pushes the last one out
 }
 vec3 logoIris(vec2 uv, float p) {       // the next show opens through the logo's own shape, then through its H
   float e = ease(p);
-  float w = 0.25 * pow(80.0, e);                 // the logo's half-width in frame heights: 0.25 to 20
+  float w = 0.004 * pow(5000.0, e);              // the logo's half-width in frame heights: a dot, 0.28 halfway, 20
   vec2 lp = cen(uv) / w;
   float d = logoDist(lp) * w;                    // in frame heights
   float r = 1.25 * ease((p - 0.82) / 0.18);      // a disc closes the last of it exactly
   float inB = max(1.0 - smoothstep(-0.002, 0.002, d), 1.0 - smoothstep(r - 0.02, r, length(cen(uv))));
   float g = d / 0.006;
-  float rim = exp(-g * g) * (1.0 - ease((p - 0.55) / 0.35));
+  float rim = exp(-g * g) * ease(p / 0.12) * (1.0 - ease((p - 0.55) / 0.35));
   return mix(pos3(A(uv)), pos3(B(uv)), inB) + mix(vec3(1.0), uColA, 0.5) * 1.8 * rim;
 }
 vec3 radialWipe(vec2 uv, float p) {     // a circle opens the next show from the centre
@@ -325,7 +331,7 @@ vec3 radialWipe(vec2 uv, float p) {     // a circle opens the next show from the
 }
 vec3 zoomThrough(vec2 uv, float p) {    // into the last picture's middle and out into the next
   vec2 c = uv - 0.5;
-  vec3 a = pos3(A(c / (1.0 + p * p * 6.0) + 0.5)) * (1.0 + 2.0 * p);
+  vec3 a = pos3(A(c / (1.0 + p * p * 6.0) + 0.5)) * (1.0 - 0.35 * p);
   vec3 b = pos3(B(c * (1.0 + (1.0 - p) * 0.6) + 0.5));
   return mix(a, b, smoothstep(0.35, 1.0, p));
 }

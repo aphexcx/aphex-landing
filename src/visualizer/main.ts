@@ -550,7 +550,7 @@ function setUp(restored: () => void): Stage {
       const fu = finalMat.uniforms;
       fu.uTime.value = now % 100;
       fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
-      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5;
+      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5 * director.flash; // a drop's hand-over may bring its own bang
       fu.uFlashCol.value.copy(cur.frame.colors.a);
       fu.uExposure.value = 0.75 + 0.2 * a.intensity;
       renderer.setRenderTarget(null);

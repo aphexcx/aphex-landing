@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene } from './scene';
-import { at, At, Energy, HandOver, MOMENTS, Plan, plan, styleOf } from './transitions';
+import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, Plan, plan, styleOf } from './transitions';
 
 /** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
 export const MAX_SCENE_SEC = 200;
@@ -113,6 +113,8 @@ export class Director {
   private lastStyle: { [e in Energy]: HandOver | null } = { hard: null, slow: null, medium: null };
   private at: At = { exit: 0, arrive: 1, p: 1 };
   private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0 };
+  /** How much of the page's drop flash the last drop keeps (its hand-over's share; 1 when it changed no show). */
+  flash = 1;
   locked: Scene | null = null;
   /** When a lock from the keys lets go (a lock from the URL never does). */
   private lockEnds = Infinity;
@@ -253,6 +255,7 @@ export class Director {
     this.cur = s;
     this.prev = null;
     this.change = null;
+    Object.assign(s.frame, AT_REST);
     if (!(s.arrived === s.arrived)) s.arrived = a.beatPos;
   }
 
@@ -336,8 +339,11 @@ export class Director {
     const beat = a.beatPos;
     // A real drop: a new peak show on its kick, unless the show on screen came in less than DROP_CUT_BEATS ago
     if (a.onDrop) {
-      if (beat - this.dropClock >= DROP_CUT_BEATS) this.begin('drop', this.pick('peak'), 'peak', a);
-      else this.nextPalette();
+      this.flash = 1;
+      if (beat - this.dropClock >= DROP_CUT_BEATS) {
+        this.begin('drop', this.pick('peak'), 'peak', a);
+        if (this.change && this.change.plan.moment === 'drop') this.flash = HAND_OVERS[styleOf(this.change.plan.style)].flash;
+      } else this.nextPalette();
       return;
     }
     // A breakdown's change or a return the music has taken back runs backwards, and on again if it comes back
