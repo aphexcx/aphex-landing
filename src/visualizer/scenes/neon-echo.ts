@@ -262,7 +262,7 @@ varying vec2 vUv;
 void main() {
   vec2 ndc = vUv * 2.0 - 1.0;
   vec3 dir = normalize(uCamF + ndc.x * uTan.x * uCamR + ndc.y * uTan.y * uCamU);
-  vec3 col = vec3(0.0);   // what the sky adds to its haze and glow (skyCol), dimmed with them in its own moves
+  vec3 col = skyCol(dir);   // what it adds to the haze and glow is dimmed with them in its own moves (uLight.w)
   float h = dir.y;
   // Shafts fanning out of the glow on the horizon
   vec3 ax = normalize(cross(uVanish, vec3(0.0, 1.0, 0.0)));
@@ -271,27 +271,27 @@ void main() {
   float vd = max(1.0 - dot(dir, uVanish), 0.0);
   float rays = fbm(vec2(ang * 4.0, uTime * 0.04));
   rays = smoothstep(0.4, 0.9, rays) * exp(-vd * 3.0) * smoothstep(-0.02, 0.08, h);
-  col += mix(uColB, uColA, 0.3) * rays * 0.014 * (0.8 + 0.4 * uBass);
+  col += mix(uColB, uColA, 0.3) * rays * 0.014 * (0.8 + 0.4 * uBass) * uLight.w;
   // A high cloud deck drifting over, lit from the horizon
   if (h > 0.0) {
     vec2 cp = dir.xz / (h + 0.04) * 6.0 + vec2(uTime * 0.05, -uTime * 0.4);
     float c = fbm(cp * 0.11);
     float edge = exp(-h * 5.0);
-    col += mix(uColC, uColB, smoothstep(0.4, 0.8, c)) * smoothstep(0.42, 0.85, c) * 0.035 * edge;
+    col += mix(uColC, uColB, smoothstep(0.4, 0.8, c)) * smoothstep(0.42, 0.85, c) * 0.035 * edge * uLight.w;
     // An aurora curtain hanging high over the horizon, folding slowly
     float ax2 = atan2s(dir.x, -dir.z);
     float fold = fbm(vec2(ax2 * 3.0 + uTime * 0.015, uTime * 0.03));
     float curtain = exp(-sq((h - 0.3 - 0.12 * fold) * 6.0)) * smoothstep(0.3, 0.8, fbm(vec2(ax2 * 5.0 + fold * 2.0, uTime * 0.04)));
-    col += mix(uColC, uColB, fold) * curtain * 0.03 * (0.85 + 0.3 * uMid);
+    col += mix(uColC, uColB, fold) * curtain * 0.03 * (0.85 + 0.3 * uMid) * uLight.w;
     // stars, faint, twinkling with the highs
     vec2 sg = dir.xz / (h + 0.3) * 160.0;
     vec2 si = floor(sg);
     float st = hash21(si);
     float tw = 0.6 + 0.4 * sin(uTime * (1.0 + st * 3.0) + st * 40.0) + uHigh * 0.6;
     float sd = length(fract(sg) - 0.5);
-    col += uColA * step(0.985, st) * (1.0 - smoothstep(0.0, 0.12, sd)) * tw * 0.35 * smoothstep(0.04, 0.3, h);
+    col += uColA * step(0.985, st) * (1.0 - smoothstep(0.0, 0.12, sd)) * tw * 0.35 * smoothstep(0.04, 0.3, h) * uLight.w;
   }
-  gl_FragColor = vec4(skyCol(dir) + col * uLight.w, 1.0);
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
@@ -498,7 +498,7 @@ void main() {
     float edge = exp(-max(uFront - vL.z, 0.0) * 10.0);
     vec3 R = reflect(-V, N);
     vec3 env = skyCol(R) * 2.0;
-    col = cw * (edge * 0.55 + fres * 0.2) * uLight.z + env * (0.35 + fres);
+    col = cw * edge * 0.55 * uLight.z + env * (0.35 + fres) + cw * fres * 0.2 * uLight.z;
   }
   if (uRefl > 0.5) col *= 0.3 * exp(-max(uFloorY - vW.y, 0.0) * 0.6);
   gl_FragColor = vec4(col, 1.0);
