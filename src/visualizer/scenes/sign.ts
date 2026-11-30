@@ -573,7 +573,7 @@ void main() {
     float az = atan(c.x, -(c.z - 1.0)) / 6.2831853 * N;         // in heads; the cut is behind the camera, at a cell's edge
     float cell = floor(az);
     float hh = hash11(cell * 1.7 + float(k) * 13.1 + 5.0);
-    float jump = uMisc.z * sin(6.2831853 * hh) * 0.06;
+    float jump = uMisc.z * 0.07 * sq(sin(3.14159265 * fract(uPhase + hh * 0.25)));   // on the beat (period 1: uPhase's wrap)
     float x = (az - cell - 0.5) * 6.2831853 * R / N + (hh - 0.5) * 0.2;
     float top = 1.5 + hh * 0.28 + jump;
     float head = length(vec2(x * 1.15, c.y - top)) - 0.13;
@@ -747,7 +747,7 @@ const TUN_FS = /* glsl */ `
 uniform sampler2D uLed;
 uniform vec3 uTP;          // the camera, tunnel space
 uniform mat3 uTR;          // its axes: right, up, back
-uniform vec4 uTC;          // tan(half fov), radians a pixel, chase phase, inside (0 in the portal .. 1 all round)
+uniform vec4 uTC;          // tan(half fov), radians a pixel, chase phase, the whole overlay's fade (out at the exit)
 uniform vec4 uPortal;      // the dot the camera dives into: centre (pixels), radius (pixels), on
 uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of the dot it is in
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
@@ -862,7 +862,7 @@ void main() {
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
     alpha *= m;
   }
-  gl_FragColor = vec4(col * alpha + add, alpha);
+  gl_FragColor = vec4(col * alpha + add, alpha) * uTC.w;
 }
 `;
 
@@ -1159,6 +1159,7 @@ export class Sign extends Base {
   private from: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
   private to: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
   private cur: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
+  private phraseNo = 0;      // phrases since the music's phrase origin
   private figWin = 0;         // 0..1: a figure plays and the word is off the bar (the camera shows the stage's logo)
   private transStart = -1e9;
   private entered = false;
@@ -1166,6 +1167,7 @@ export class Sign extends Base {
   private swing = new THREE.Vector3();
   private swingV = new THREE.Vector3();
   private lastBar = new THREE.Vector3();
+  private haveBar = false;
   private barVel = new THREE.Vector3();
   private lookS = new THREE.Vector3();
   private haveLook = false;
@@ -1343,6 +1345,9 @@ export class Sign extends Base {
     this.calm = 0;
     this.flare = 0;
     this.lastPhraseVar = -1;
+    this.logoBoost = 0;
+    this.haveBar = false;
+    this.figWin = 0;
   }
 
   resize(w: number, h: number): void {
@@ -1372,6 +1377,7 @@ export class Sign extends Base {
     const variant = Math.floor(fin(f.variant));
     const relInt = Math.floor(fin(a.beatIndex));
     const pb = (((relInt % 16) + 16) % 16) + phase;   // beat in the phrase, on the music's clock
+    this.phraseNo = Math.floor(relInt / 16);
 
     if (!this.entered) {
       this.entered = true;
@@ -1404,9 +1410,10 @@ export class Sign extends Base {
       const target = beatPos - this.diveStart;
       let nb = this.diveB + dt * bpm / 60;
       nb += (target - nb) * (1 - Math.exp(-dt * 4));
-      this.diveB = Math.max(this.diveB, nb);
+      this.diveB = Math.min(DIVE_BEATS, Math.max(this.diveB, nb));   // it rests at its end...
       b = this.diveB;
-      if (b >= DIVE_BEATS) this.endDive(beatPos, variant);
+      // ...until the MUSIC's phrase has turned (the variant has moved on); a stall that skipped the phrase: a beat later
+      if ((b >= DIVE_BEATS && variant !== this.diveVariant) || target >= DIVE_BEATS + 1) this.endDive(beatPos, variant, a.breakdown);
     }
 
     // ---- what the sign says ----
@@ -1437,12 +1444,13 @@ export class Sign extends Base {
 
     // the fur's lag: a damped spring on the bar's motion
     this.tv.setFromMatrixPosition(this.totem.matrixWorld);
-    if (dt > 0) {
+    if (dt > 0 && this.haveBar) {
       this.tv2.copy(this.tv).sub(this.lastBar).divideScalar(dt);
       if (this.tv2.length() > 5) this.tv2.setLength(5);
       this.barVel.lerp(this.tv2, 1 - Math.exp(-dt * 12));
     }
     this.lastBar.copy(this.tv);
+    this.haveBar = true;
     this.invQ.copy(this.totem.quaternion).invert();
     this.tv2.copy(this.barVel).multiplyScalar(-0.9).applyQuaternion(this.invQ);
     const k = 60, damp = 2 * Math.sqrt(k) * 0.55;
@@ -1501,18 +1509,21 @@ export class Sign extends Base {
     this.diveQ0.copy(this.camera.quaternion);
     this.diveFov0 = this.camera.fov;
     this.diveHue = signHue(variant);
+    // its colours from its first frame, whatever the frame rate (they glide after it, with the palette)
+    this.u.uSignCol.value.copy(capLum(this.ledColor(this.diveHue, this.tc), 0.5));
+    this.u.uSignCol2.value.copy(capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5));
     // it comes out to the next phrase's look
     this.setPose(this.from, poseFor(variant + 1));
     this.setPose(this.to, poseFor(variant + 1));
     this.transStart = -1e9;
   }
 
-  private endDive(beatPos: number, variant: number): void {
+  private endDive(beatPos: number, variant: number, calm: boolean): void {
     this.diving = false;
     this.tunnelOn(false);
     this.world.visible = true;
     this.copyPose(this.from, this.cur);
-    this.setPose(this.to, poseFor(variant));
+    this.setPose(this.to, poseFor(variant, calm));
     this.transStart = beatPos;
     this.lastPhraseVar = variant;
   }
@@ -1646,12 +1657,14 @@ export class Sign extends Base {
     const rl = 0.12 * Math.sin(b * 0.55) * smooth(3, 6, b);
     const cr = Math.cos(rl), sr = Math.sin(rl);
     u.uTR.value.set(cr, -sr, 0, sr, cr, 0, 0, 0, 1);
-    u.uTC.value.set(Math.tan(58 * Math.PI / 360), 2 * Math.tan(58 * Math.PI / 360) / Math.max(1, H), -beatPos * 0.5 % 1, 1);
+    // the whole inside fades over the half beat before the camera reaches the orb's near side (no rim left in a corner)
+    const fadeOut = smooth(ez + EXIT_R, ez + EXIT_R + TUN_SPEED * 0.5, tz);
+    u.uTC.value.set(Math.tan(58 * Math.PI / 360), 2 * Math.tan(58 * Math.PI / 360) / Math.max(1, H), -beatPos * 0.5 % 1, fadeOut);
     // the colour of the dot dived into
     capLum(this.ledColor(this.diveHue, this.tc), 0.5);
-    u.uSignCol.value.lerp(this.tc, b < 1.1 ? 1 : 0.08);
+    u.uSignCol.value.lerp(this.tc, 0.08);
     capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
-    u.uSignCol2.value.lerp(this.tc2, b < 1.1 ? 1 : 0.08);
+    u.uSignCol2.value.lerp(this.tc2, 0.08);
     void phase;
   }
 
@@ -1706,7 +1719,7 @@ export class Sign extends Base {
     if (fig === FIG.INVADERS || fig === FIG.CRABS) {
       const data = fig === FIG.INVADERS ? ENEMY1 : ENEMY2;
       const step = Math.floor(t);
-      const dir = Math.floor(beatPos / 16) % 2 ? 1 : -1;
+      const dir = ((this.phraseNo % 2) + 2) % 2 ? 1 : -1;     // the phrase's own count (a drop moves the origin)
       const x0 = 6 + dir * (step * 2 - 3);
       const shift = Math.min(0, -7 + Math.floor(t * 28));        // drops in a row at a time in the first sixteenth
       this.ledColor(this.hue + 0.45, this.paintCol);

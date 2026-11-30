@@ -270,3 +270,49 @@ test('Sign: the dive lands on the music\'s phrase: with the clock pulled or push
     assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull + ' beats a second');
   }
 });
+
+test('Sign: the invaders march one way through their bar wherever a drop put the phrase\'s one (origin 1, 2, 3, 5)', function () {
+  for (const origin of [49, 50, 51, 53]) {
+    const s = new Sign();
+    const sc = s as unknown as { figureOn: boolean };
+    const bars = new Map<number, number[]>();
+    play(s, 60, {
+      v0: 0, bdFrom: 33, bdTo: origin,
+      each: function (_s, beat) {
+        if (beat < origin + 0.5 || !sc.figureOn) return;
+        const rel = beat - origin, pbT = rel % 16, step = Math.floor(pbT) - 12;
+        if (step < 0 || pbT % 1 < 0.3 || pbT % 1 > 0.45) return;        // mid-beat, before the shot
+        let left = -1, lit = 0;
+        for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) { if (left < 0) left = c; lit++; }
+        if (lit < 250) return;                                            // the invaders' rank of seven (not the countdown)
+        const k = Math.floor(rel / 16);
+        const xs = bars.get(k) || [];
+        if (xs[step] === undefined) xs[step] = left;
+        bars.set(k, xs);
+      },
+    });
+    assert.ok(bars.size >= 2, 'figure bars after the drop at ' + origin);
+    bars.forEach(function (xs, k) {
+      const d = xs.filter(function (x) { return x !== undefined; });
+      const up = d.every(function (x, i) { return i === 0 || x >= d[i - 1]; }), down = d.every(function (x, i) { return i === 0 || x <= d[i - 1]; });
+      assert.ok(up || down, 'origin ' + origin + ' phrase ' + k + ': ' + d.join(','));
+    });
+  }
+});
+
+test('Sign: with the clock pulled or pushed, the sign changes colour only where the music\'s phrase turns (or inside a dive)', function () {
+  for (const pull of [0.3, 0.6, -0.3]) {
+    const s = new Sign();
+    const sc = s as unknown as { hue: number; diving: boolean; phraseNo: number };
+    let hue = -1, ph = -1, was = false;
+    const bad: string[] = [];
+    play(s, 70, {
+      v0: 1, pull,
+      each: function (_s, beat) {
+        if (hue >= 0 && sc.hue !== hue && !sc.diving && !was && sc.phraseNo === ph) bad.push('beat ' + beat.toFixed(3));
+        hue = sc.hue; ph = sc.phraseNo; was = sc.diving;
+      },
+    });
+    assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull);
+  }
+});
