@@ -564,8 +564,9 @@ const GROUP = [0, 1, 2, 1, 0];
  *   sky, last the chrome's own light) and the word's hologram, left behind, glows on: the logo in the dark.
  * - The entrance (a drop, a phrase, a return): the word slams itself together. Its pieces fly in from round the
  *   camera, faster and faster, the outer letters landing first and the H last when the move has beats for it
- *   (all at once in a drop's one beat); each landing turns its part of the stage on, and when the last piece is
- *   home the lock-in fires (Choreo.step). On a drop the camera's lens is wide at the kick and closes as they land.
+ *   (all at once in a drop's one beat), and when the last piece is home the lock-in fires (Choreo.step). At a
+ *   phrase or a return each landing turns its part of the stage on, out of the dark; on a drop the whole stage is
+ *   on from the kick, the pieces come in glowing, and the camera's lens is wide at the kick, closing as they land.
  */
 export class OwnMove {
   drift = 0;            // the exit: how far the word has come undone (eased), 0..1
@@ -627,18 +628,21 @@ export class OwnMove {
       // its edges light as it comes in to land and fade over the beat after (the last group's lock-in takes over)
       this.lit[g] = 0.8 * (u < 1 ? smooth(0.8, 1, u) : Math.exp(-(ar - L) * Math.max(f.moveBeats, 1) * 3));
     }
-    // On a drop the page's own flash is the light at the kick: the stage is part lit, the pieces' landing is the bang
-    const drop = f.moment === 'drop';
-    const base = drop ? 0.3 : 0.08;
-    this.beams = base + (1 - base) * smooth(0.6, 1, this.land[0]);
-    this.gates = base + (1 - base) * smooth(0.6, 1, this.land[1]);
-    this.floor = this.gates;
-    this.sky = 0.4 + 0.6 * smooth(0.6, 1, this.land[2]);
-    this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
     this.ghost = 0.45 * out;
     this.home = 1 - out;
     this.lamps = this.home * this.home * this.home * this.home;
-    this.punch = drop ? out * out : 0;
+    if (f.moment === 'drop') {
+      // On a drop the whole stage is on from the kick and the pieces come in glowing, the lens wide; the bang is
+      // their landing on the next beat (the page's own flash is on top: none of the show's own)
+      this.punch = out * out;
+      return;
+    }
+    // At a phrase or a return the stage comes on with the landings, from the dark the hand-over left
+    this.beams = 0.08 + 0.92 * smooth(0.6, 1, this.land[0]);
+    this.gates = 0.08 + 0.92 * smooth(0.6, 1, this.land[1]);
+    this.floor = this.gates;
+    this.sky = 0.4 + 0.6 * smooth(0.6, 1, this.land[2]);
+    this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
   }
 }
 
