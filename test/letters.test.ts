@@ -938,3 +938,61 @@ test('Letters: a lock-in or a kick does not light a piece that is out (a row of 
   }
   assert.deepEqual(bad.slice(0, 8), [], bad.length + ' faults');
 });
+
+// ---- 7. Round 4 of PR 62: two rows of 'seen again', where it is seen all along through its entrance's start ----
+// A visit is cleared once, on its first frame; a frame held at arrive 0 (the hand-over before its own entrance, or a
+// called-off entrance run back down to 0 while it still fills the screen) clears nothing: the camera, the colour
+// routing, the beams, the bar's sweep and the choreography's level glide on, and a kick's pop decays as it does.
+interface Glide { cam: Record<string, number>; w: number[][]; beamAng: number[]; sweepAt: number; pops: number[] }
+const glide = (s: Letters): Glide => s as unknown as Glide;
+
+test('Letters: held at the start of its own entrance it clears nothing more (seen-again rows, round 4)', () => {
+  const BPM = 128, BPS = BPM / 60, ENTER = 3, MIX = 1;
+  const bad: string[] = [];
+  // the largest step of a glide in one frame (each eases by 1 - exp(-dt k) of what is left, at most its full range)
+  const STEP = { yaw: 0.05, h: 0.2, dist: 0.1, fov: 0.2, w: 0.04, beam: 0.15, amp: 1 - Math.exp(-DT / 0.25) + 1e-9 };
+  // Row 1: a return into Letters (a beat's hand-over, then 3), called off at arrive 0.67 just before a phrase line:
+  // the variant steps at the line, the change runs back (arrive to 0, then the hand-over back to 0)
+  // Row 2: a kick inside the hand-over at arrive 0, and the music's level stepping there
+  const ROWS: Array<[string, number, (b: number) => number, (b: number) => number]> = [
+    ['a return called off across a phrase line', 13.5, (b) => (b < MIX ? 0 : b < MIX + 2 ? (b - MIX) / ENTER : clamp((MIX + 2 - (b - MIX - 2)) / ENTER - MIX / ENTER)), () => 0.9],
+    ['a kick in the hand-over, the level stepping', 2.6, (b) => clamp((b - MIX) / ENTER), (b) => (b < 0.7 ? 0.9 : 0.4)],
+  ];
+  for (const [name, p0, arrive, level] of ROWS) {
+    const s = new Letters();
+    s.enter();
+    const pcs = inside(s).pieces;
+    const prevPos = pcs.map(() => new THREE.Vector3());
+    let prev: { cam: Record<string, number>; w: number[][]; beam: number[]; sweepAt: number; amp: number; pops: number[] } | null = null;
+    let kicked = -1;
+    for (let i = 0; i < Math.round(6 / BPS * FPS); i++) {
+      const t = T0 + i * DT, b = i * DT * BPS;
+      const ar = arrive(b);
+      const f = frameAt(t, t - DT, BPM, level(b), -1, { own: true, moment: 'return', moveBeats: ENTER, exit: 0, arrive: ar }, p0);
+      f.variant = 6 + Math.floor((p0 + b) / 16);                  // the page bumps it on every phrase line
+      s.update(f);
+      const g = glide(s), ch = inside(s).ch;
+      const now = { cam: Object.assign({}, g.cam), w: g.w.map((x) => x.slice()), beam: g.beamAng.slice(), sweepAt: g.sweepAt, amp: ch.amp, pops: g.pops.slice() };
+      const tag = name + ', beat ' + b.toFixed(2) + ' (arrive ' + ar.toFixed(2) + ')';
+      if (prev && i > 0) {
+        if (Math.abs(now.cam.yaw - prev.cam.yaw) > STEP.yaw) bad.push(tag + ': the camera turned ' + (now.cam.yaw - prev.cam.yaw).toFixed(3) + ' rad in a frame');
+        if (Math.abs(now.cam.h - prev.cam.h) > STEP.h) bad.push(tag + ': the camera rose ' + (now.cam.h - prev.cam.h).toFixed(3) + ' in a frame');
+        if (Math.abs(now.cam.dist - prev.cam.dist) > STEP.dist) bad.push(tag + ': the camera moved ' + (now.cam.dist - prev.cam.dist).toFixed(3) + ' in a frame');
+        if (Math.abs(now.cam.fov - prev.cam.fov) > STEP.fov) bad.push(tag + ': the lens changed ' + (now.cam.fov - prev.cam.fov).toFixed(3) + ' deg in a frame');
+        for (let k = 0; k < now.w.length; k++) for (let c = 0; c < 3; c++) if (Math.abs(now.w[k][c] - prev.w[k][c]) > STEP.w) { bad.push(tag + ': colour role ' + k + ' jumped'); k = now.w.length; break; }
+        for (let k = 0; k < now.beam.length; k++) if (Math.abs(now.beam[k] - prev.beam[k]) > STEP.beam) { bad.push(tag + ': beam ' + k + ' jumped ' + (now.beam[k] - prev.beam[k]).toFixed(3)); break; }
+        if (now.sweepAt < prev.sweepAt) bad.push(tag + ': the bar sweep was cut');
+        if (Math.abs(now.amp - prev.amp) > STEP.amp) bad.push(tag + ': the level jumped ' + (now.amp - prev.amp).toFixed(3));
+        for (let k = 0; k < 5; k++) if (prev.pops[k] > 0.5 && now.pops[k] < prev.pops[k] * 0.8) bad.push(tag + ': letter ' + k + "'s pop was wiped (" + prev.pops[k].toFixed(2) + ' to ' + now.pops[k].toFixed(2) + ')');
+        // (the frame a kick pops a letter is the kick's own step, as at rest; any other frame of the hand-over is small)
+        const popped = now.pops.some((x, k) => x > prev!.pops[k] + 1e-9);
+        if (!popped) pcs.forEach((p, k) => { const d = p.mesh.position.distanceTo(prevPos[k]); if (ar <= 0 && b < MIX && d > 0.12) bad.push(tag + ': piece ' + k + ' moved ' + d.toFixed(3) + ' in a frame of the hand-over'); });
+      }
+      if (kicked < 0 && now.pops.some((x) => x > 0.85)) kicked = b;   // the first pop (it reads 0.9 after its frame's decay)
+      pcs.forEach((p, k) => prevPos[k].copy(p.mesh.position));
+      prev = now;
+    }
+    if (name.indexOf('kick') >= 0 && !(kicked >= 0 && kicked < MIX)) bad.push(name + ': no kick in the hand-over (the row does not test what it says)');
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+});
