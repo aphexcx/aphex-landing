@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
+import { Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
 import { horizon } from './scenes/horizon';
@@ -45,39 +46,6 @@ declare global {
 }
 
 const params = new URLSearchParams(location.search);
-
-const MIX_FS = /* glsl */ `
-uniform sampler2D tA, tB;
-uniform float uMix, uType, uSeed;
-varying vec2 vUv;
-float h(float x) { return fract(sin(x * 91.7 + uSeed) * 43758.5453); }
-void main() {
-  vec2 uv = vUv;
-  float m = uMix;
-  vec3 a, b;
-  if (uType < 0.5) {                       // crossfade
-    a = texture2D(tA, uv).rgb; b = texture2D(tB, uv).rgb;
-    gl_FragColor = vec4(mix(b, a, smoothstep(0.0, 1.0, m)), 1.0);
-  } else if (uType < 1.5) {                // radial wipe from the centre
-    a = texture2D(tA, uv).rgb; b = texture2D(tB, uv).rgb;
-    float d = length((uv - 0.5) * vec2(1.78, 1.0));
-    float e = smoothstep(m * 1.3 - 0.15, m * 1.3, d);
-    vec3 edge = vec3(1.0) * (1.0 - abs(e - 0.5) * 2.0) * (1.0 - m) * 1.5;
-    gl_FragColor = vec4(mix(a, b, e) + edge, 1.0);
-  } else if (uType < 2.5) {                // zoom through into the next scene
-    vec2 c = uv - 0.5;
-    b = texture2D(tB, c / (1.0 + m * m * 6.0) + 0.5).rgb;
-    a = texture2D(tA, c * (1.0 + (1.0 - m) * 0.6) + 0.5).rgb;
-    gl_FragColor = vec4(mix(b * (1.0 + m * 2.0), a, smoothstep(0.35, 1.0, m)), 1.0);
-  } else {                                 // glitch slices
-    float row = floor(uv.y * 24.0);
-    float on = step(h(row), m * 1.1 - 0.05);
-    float off = (h(row + 7.0) - 0.5) * 0.15 * (1.0 - abs(m - 0.5) * 2.0);
-    a = texture2D(tA, uv + vec2(off * (1.0 - on), 0.0)).rgb;
-    b = texture2D(tB, uv + vec2(off * on, 0.0)).rgb;
-    gl_FragColor = vec4(mix(b, a, on), 1.0);
-  }
-}`;
 
 const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn;
@@ -358,10 +326,9 @@ function setUp(restored: () => void): Stage {
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const mixMat = new THREE.ShaderMaterial({
-    uniforms: { tA: { value: rtA.texture }, tB: { value: rtB.texture }, uMix: { value: 1 }, uType: { value: 0 }, uSeed: { value: 0 } },
-    vertexShader: QUAD_VS, fragmentShader: MIX_FS, depthTest: false, depthWrite: false,
-  });
+  // The change of show: the current show draws into rtA, the one leaving into rtB (transitions.ts)
+  const mixer = new Mixer(rtB.texture, rtA.texture);
+  const mixMat = mixer.material;
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, uTime: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
@@ -369,10 +336,7 @@ function setUp(restored: () => void): Stage {
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
-  const mixScene = new THREE.Scene();
-  const mixQuad = new THREE.Mesh(quadGeo, mixMat);
-  mixQuad.frustumCulled = false;
-  mixScene.add(mixQuad);
+  const mixScene = mixer.scene;
   const finalScene = new THREE.Scene();
   const finalQuad = new THREE.Mesh(quadGeo, finalMat);
   finalQuad.frustumCulled = false;
@@ -573,9 +537,8 @@ function setUp(restored: () => void): Stage {
       // A scene whose shader would not compile drew black without throwing: it goes like one that threw
       const bad = director.checkPrograms(a, runs);
       if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
-      mixMat.uniforms.uMix.value = prev ? director.mix : 1;
-      mixMat.uniforms.uType.value = prev ? director.mixType : 0;
-      mixMat.uniforms.uSeed.value = cur.startBeat;
+      const v = director.view;
+      mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
       renderer.setRenderTarget(rtMix);
       renderer.render(mixScene, quadCam);
 
