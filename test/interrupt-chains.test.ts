@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { Director, MIN_SHOW_BEATS, Slot } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { plan } from '../src/visualizer/transitions';
+import { HAND_OVERS, HandOver, plan } from '../src/visualizer/transitions';
 
 interface Spy extends Scene { updates: number }
 function show(name: string, kind: Kind, moves?: Moves): Spy {
@@ -121,8 +121,25 @@ class Sim {
   key(to: number | Scene): void { this.d.lock(null, false); this.d.jump(to, this.last); this.observe(); }
 }
 
-/** The slot most on screen (the director's own rule, read from what it shows). */
-function shown(d: Director): Slot { return d.prev && d.change && d.mix < 0.5 ? d.prev : d.cur; }
+/**
+ * The hand-overs whose picture cannot run back (PR 83's gate, round 2, major 1), read from the mixer's MIX_FS: a cut
+ * (its picture is the leaving show, then the arriving one), and a drop's five bangs, which draw none of the leaving
+ * show once p is over 0 (flash-cut, zoom-punch, shockwave, glitch-burst jump at p 0; white-out flashes again at 0.08).
+ * The GPU run says the same of every style (m1lab/r3: the A end, a flash, the largest step as p falls).
+ */
+const ONE_WAY = new Set<string>(['cut', 'flash-cut', 'white-out', 'zoom-punch', 'shockwave', 'glitch-burst']);
+const backOf = function (style: HandOver): boolean { return !ONE_WAY.has(style); };
+/**
+ * The arriving show's share of what the mixer DRAWS: p for a hand-over that can run back; a cut's is 0 or 1 (it cuts at
+ * p 0.5); a drop's bang has none of the leaving show from the first p over 0.
+ */
+function pictureShare(d: Director): number {
+  if (!d.prev || !d.change) return 1;
+  const st = d.change.plan.style;
+  return backOf(st) ? d.mix : st === 'cut' ? (d.mix >= 0.5 ? 1 : 0) : (d.mix > 0 ? 1 : 0);
+}
+/** The slot most on screen (the director's own rule, read from what the mixer draws). */
+function shown(d: Director): Slot { return d.prev && d.change && pictureShare(d) < 0.5 ? d.prev : d.cur; }
 function seen(d: Director): { cur: boolean; prev: boolean } { return { cur: !d.prev || d.mix > 0, prev: !!d.prev && d.mix < 1 }; }
 
 // ======================================================================================================================
@@ -140,8 +157,9 @@ function drawnNow(d: Director): Map<Scene, Drawn> {
     const f = s.frame;
     m.set(s.scene, { exit: f.exit, arrive: f.arrive, share, own: f.own, moment: f.moment, moveBeats: f.moveBeats });
   };
-  if (sn.cur) put(d.cur, d.prev ? d.mix : 1);
-  if (sn.prev && d.prev) put(d.prev, 1 - d.mix);
+  // the share of the picture the mixer draws (round 3: not p, which a drop's bang leaves behind on its first frame)
+  if (sn.cur) put(d.cur, pictureShare(d));
+  if (sn.prev && d.prev) put(d.prev, 1 - pictureShare(d));
   return m;
 }
 const atRest = function (v: Drawn): boolean { return v.exit === 0 && v.arrive === 1; };
@@ -170,6 +188,9 @@ class Watch {
       } else if (!dropFrame && v.share > STEP) bad(s.name + ' appears at share ' + v.share.toFixed(3));
     }
     for (const [s, p] of this.last) if (!now.has(s) && !dropFrame && p.share > STEP) bad(s.name + ' vanishes from share ' + p.share.toFixed(3));
+    // a hand-over that cannot run back is never run back once its picture has left the leaving show
+    const c = this.d.change;
+    if (c && this.d.prev && !backOf(c.plan.style) && pictureShare(this.d) > 0 && c.dir < 0) bad(c.plan.style + ' runs back at p ' + this.d.mix.toFixed(3));
     this.last = now;
   }
 }
@@ -383,8 +404,11 @@ function steer(d: Director, want: { [k: string]: Scene | undefined }): void {
 }
 
 type Owner = 'music' | 'key' | 'lock';
-type Hit = 'key back' | 'key on' | 'two quick keys' | 'lock back' | 'lock on' | 'lock third' | 'drop';
+type Hit = 'key back' | 'key on' | 'two quick keys' | 'lock back' | 'lock on' | 'lock third' | 'drop'
+  | 'lock on, the music turns, let go' | 'lock on, then Shift+Right' | 'lock on, let go, then a drop';
 const HITS: Hit[] = ['key back', 'key on', 'two quick keys', 'lock back', 'lock on', 'lock third', 'drop'];
+/** Round 3 (the gate's major 2): a lock on the arriving show takes the change over, whatever follows it. */
+const LOCK_HITS: Hit[] = ['lock on, the music turns, let go', 'lock on, then Shift+Right', 'lock on, let go, then a drop'];
 type When = 'OUT' | 'MIX' | 'after the cut' | 'IN';
 interface OwnSetup {
   name: string; owner: Owner; when: When; base: boolean; cast: Spy[];
@@ -472,6 +496,18 @@ function ownSetups(): OwnSetup[] {
       },
     });
   }
+  // Round 3: a young peak show (X, in by a drop) and a breakdown at once: the music goes straight back to the rest show
+  // (Y). A drop now does not cut (X is under DROP_CUT_BEATS old) and turns the music's change back: unless a lock took it
+  out.push({ name: 'the music: a breakdown just after a drop, back to the rest show, at MIX', owner: 'music', when: 'MIX', base: false, cast: castOf(undefined, undefined), build: function (s, want) {
+    const d = s.d;
+    if (!onScreen(s, 'Y', true)) return false;
+    want.peak = sceneNamed(d, 'X');
+    s.bd = false; s.step({ onDrop: true });
+    if (!s.until(function () { return !d.change && d.cur.scene.name === 'X'; }, 4)) return false;
+    s.bd = true;
+    if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y'; }, 4)) return false;
+    return d.change!.plan.moment === 'return' && !!d.change!.serves && armAt(s, 'MIX');
+  } });
   return out;
 }
 
@@ -492,7 +528,32 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
     // where a key counts from: the show on screen, or a key's or a lock's own change's target
     const from = setup.owner !== 'music' ? (c.dir > 0 ? curName : prevName) : shown(d).scene.name;
     let expect: string | null = null; // the show a key went to: the screen settles on it and stays there
-    if (hit === 'key back') { s.key(sceneNamed(d, prevName)); expect = prevName; }
+    let stays = true;                 // ...while the music does not change its mind
+    let notBack = false;              // the music never takes the lock's change back to the leaving show
+    const lockOn = function (): string | null {
+      d.lock(sceneNamed(d, curName), false);
+      tick(false);
+      return w.fault;
+    };
+    if (hit === 'lock on, the music turns, let go') {
+      if (lockOn()) return w.fault;
+      s.bd = !s.bd;
+      const end = s.b + 0.25;
+      while (s.b < end - 1e-9) { tick(false); if (w.fault) return w.fault; }
+      d.lock(null, false);
+      expect = curName; stays = false;
+    } else if (hit === 'lock on, then Shift+Right') {
+      if (lockOn()) return w.fault;
+      s.key(1);
+      expect = list[(list.indexOf(curName) + 1) % list.length];
+    } else if (hit === 'lock on, let go, then a drop') {
+      if (lockOn()) return w.fault;
+      d.lock(null, false);
+      tick(false);
+      if (w.fault) return w.fault;
+      s.bd = false; tick(true);
+      notBack = true;
+    } else if (hit === 'key back') { s.key(sceneNamed(d, prevName)); expect = prevName; }
     else if (hit === 'key on') { s.key(1); expect = list[(list.indexOf(from) + 1) % list.length]; }
     else if (hit === 'two quick keys') {
       s.key(1);
@@ -509,8 +570,10 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
     do { tick(false); if (w.fault) return w.fault; } while ((d.change || (d.locked && d.cur.scene !== d.locked)) && s.b < end);
     if (d.change) return 'hangs: a change still under way 96 beats after the event';
     if (d.locked && d.cur.scene !== d.locked) return 'settled on ' + d.cur.scene.name + ', the lock is on ' + d.locked.name;
+    if (notBack && d.cur.scene.name === prevName) return 'the drop took the lock\'s change back to ' + prevName;
     if (expect !== null) {
       if (d.cur.scene.name !== expect) return 'the key went to ' + expect + ', the screen settled on ' + d.cur.scene.name;
+      if (!stays) return null;
       // a key's change is never undone by the music: the show stays while the music does not change its mind
       const stay = s.b + 16;
       while (s.b < stay) {
@@ -558,7 +621,7 @@ test('owners table: every plan shape the real shows make x who began the change 
   assert.ok(real.length >= 14, 'the real shows\' moves were read: ' + real.length);
   assert.ok(real.filter(function (r) { const a = r.moves.arrive && r.moves.arrive.drop; return !!a && typeof a === 'object' && a.under === 'cut'; }).length >= 12, 'own drop entrances under a cut');
   const faults: string[] = [];
-  let rows = 0, setups = 0;
+  let rows = 0, setups = 0, lockRows = 0;
   for (const setup of OWN_SETUPS) {
     const start = ownStart(setup);
     if (!start) { faults.push(setup.name + ': the setup was not reached'); continue; }
@@ -568,10 +631,193 @@ test('owners table: every plan shape the real shows make x who began the change 
       const f = ownRow(start, setup, hit, 100 + rows);
       if (f) faults.push(setup.name + ' x ' + hit + ': ' + f);
     }
+    // round 3's lock rows (their own seeds: round 2's rows keep theirs)
+    for (const hit of LOCK_HITS) {
+      lockRows++;
+      const f = ownRow(start, setup, hit, 5000 + lockRows);
+      if (f) faults.push(setup.name + ' x ' + hit + ': ' + f);
+    }
   }
-  t.diagnostic('real shows with moves ' + real.length + ', shapes ' + realShapes().length + ', setups ' + setups + ' of ' + OWN_SETUPS.length + ', rows ' + rows);
+  rows += lockRows;
+  t.diagnostic('real shows with moves ' + real.length + ', shapes ' + realShapes().length + ', setups ' + setups + ' of ' + OWN_SETUPS.length + ', rows ' + rows + ' (' + lockRows + ' of them round 3\'s lock rows)');
   assert.ok(setups >= 30, 'setups run: ' + setups);
   assert.deepEqual(faults.slice(0, 12), [], faults.length + ' of ' + rows + ' rows fail');
+});
+
+// ---- PR 83's gate, round 2, major 2 (red on d2dc469): a lock on the arriving show takes the music's change over ----
+test('PR 83 gate r2 major 2: a lock on the show a breakdown brings in; the music turns and the lock is let go: the locked show stays', function () {
+  const setup = pickSetup(/^the music: break/, 'MIX');
+  assert.equal(ownRow(ownStart(setup), setup, 'lock on, the music turns, let go', 61), null);
+});
+test('PR 83 gate r2 major 2: a lock on the show a breakdown brings in (p under 0.5), then Shift+Right: a step from the locked show', function () {
+  const setup = pickSetup(/^the music: break/, 'MIX');
+  assert.equal(ownRow(ownStart(setup), setup, 'lock on, then Shift+Right', 62), null);
+});
+test('PR 83 gate r2 major 2: a lock on the rest show the music goes back to from a young peak show, let go, then a drop: the music does not take the lock\'s change back', function () {
+  const setup = pickSetup(/^the music: a breakdown just after a drop/);
+  assert.equal(ownRow(ownStart(setup), setup, 'lock on, let go, then a drop', 63), null);
+});
+
+// ======================================================================================================================
+// PR 83's gate, round 2, major 1: a change is run back only when its PICTURE can run back. Every hand-over of the set x
+// a key back, a key on, a lock back, a lock on a third show x p 0.1, 0.3, 0.5, 0.8: a one-way MIX is cleared FORWARD
+// and a new change brings the show back; one that can run back is run back.
+// ======================================================================================================================
+
+type StyleHit = 'key back' | 'key on' | 'lock back' | 'lock third';
+const STYLE_HITS: StyleHit[] = ['key back', 'key on', 'lock back', 'lock third'];
+const STYLE_PS = [0.1, 0.3, 0.5, 0.8];
+
+/**
+ * X on screen, then a change to Y by `style` alone, at p (a rehearsal's change, ?look=<style>; the rehearsal is then let
+ * go so that locks and the rules act). A cut has no p between 0 and 1 on the page (its MIX is 0 beats: a drop into an
+ * own entrance under it): it is the drop into T2's own entrance, at that entrance's own p.
+ */
+function styleStart(style: HandOver, p: number): Sim | null {
+  return withRandom(41, function () {
+    const s = new Sim(new Director(castOf(undefined, undefined), 0, 41));
+    const want: { [k: string]: Scene | undefined } = {};
+    steer(s.d, want);
+    const d = s.d;
+    if (style === 'cut') {
+      if (!onScreen(s, 'X', true)) return null;
+      want.peak = sceneNamed(d, 'T2');
+      s.bd = false; s.step({ onDrop: true });
+      if (!d.change || d.change.plan.style !== 'cut') return null;
+      return s.until(function () { return !!d.change && d.cur.frame.arrive >= p; }, 2) ? s : null;
+    }
+    d.rehearse(style, [sceneNamed(d, 'X'), sceneNamed(d, 'Y')]);
+    if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y' && d.mix >= p; }, 48)) return null;
+    (d as unknown as { look: unknown }).look = null;
+    return d.change!.plan.style === style ? s : null;
+  });
+}
+/** A drop into Y (no own entrance) that picks flash-cut, at p: the reviewer's frame. */
+function flashCutStart(p: number): Sim | null {
+  return withRandom(43, function () {
+    const s = new Sim(new Director(castOf(undefined, undefined), 0, 43));
+    const want: { [k: string]: Scene | undefined } = {};
+    steer(s.d, want);
+    const d = s.d;
+    if (!onScreen(s, 'X', true)) return null;
+    want.peak = sceneNamed(d, 'Y');
+    (d as unknown as { rnd: () => number }).rnd = function () { return 0.1; }; // the set's pick for a drop: flash-cut
+    s.bd = false; s.step({ onDrop: true });
+    if (!d.change || d.change.plan.style !== 'flash-cut') return null;
+    return s.until(function () { return d.mix >= p; }, 2) ? s : null;
+  });
+}
+/** One row: null when every claim holds (the Watch's, a show that can run back is run back, the screen settles where the key or the lock went and stays). */
+function styleRow(start: Sim | null, hit: StyleHit, seed: number): string | null {
+  if (!start) return 'the setup was not reached';
+  return withRandom(seed, function () {
+    const s = fork(start, seed);
+    const d = s.d;
+    steer(d, {});
+    const w = new Watch(d);
+    let n = 0;
+    const tick = function (): void { s.step(); w.frame(false, 'frame ' + (++n)); };
+    const c0 = d.change!;
+    const prevName = d.prev!.scene.name;
+    const list = d.scenes.map(function (x) { return x.name; });
+    let expect: string;
+    if (hit === 'key back') { s.key(sceneNamed(d, prevName)); expect = prevName; }
+    else if (hit === 'key on') { const from = shown(d).scene.name; s.key(1); expect = list[(list.indexOf(from) + 1) % list.length]; }
+    else if (hit === 'lock back') { d.lock(sceneNamed(d, prevName), false); expect = prevName; }
+    else { d.lock(sceneNamed(d, 'T1'), false); expect = 'T1'; }
+    w.frame(false, 'the ' + hit);
+    tick();
+    if (w.fault) return w.fault;
+    if ((hit === 'key back' || hit === 'lock back') && backOf(c0.plan.style) && !(d.change === c0 && c0.dir < 0)) return 'a ' + c0.plan.style + ' MIX, which can run back, was not run back';
+    const end = s.b + 96;
+    do { tick(); if (w.fault) return w.fault; } while ((d.change || (d.locked && d.cur.scene !== d.locked)) && s.b < end);
+    if (d.change) return 'hangs: a change still under way 96 beats after the ' + hit;
+    if (d.cur.scene.name !== expect) return 'the ' + hit + ' went to ' + expect + ', the screen settled on ' + d.cur.scene.name;
+    const stay = s.b + 16;
+    while (s.b < stay) {
+      tick();
+      if (w.fault) return w.fault;
+      if (d.change || d.cur.scene.name !== expect) return 'the music took the ' + hit + ' back: ' + d.cur.scene.name;
+    }
+    return null;
+  });
+}
+
+test('PR 83 gate r2 major 1: a drop into a show with no own entrance picks flash-cut; Shift+Right at p 0.3: no cut back to the show it left', function () {
+  assert.equal(styleRow(flashCutStart(0.3), 'key on', 51), null);
+});
+test('PR 83 gate r2 major 1: a drop into a show with no own entrance picks flash-cut; a lock back at p 0.8: no cut back on a frame that is no drop', function () {
+  assert.equal(styleRow(flashCutStart(0.8), 'lock back', 52), null);
+});
+test('the set says which hand-overs can run back (the director reads it): the cut and the drop\'s five bangs cannot', function () {
+  for (const h of HAND_OVERS) assert.equal((h as { back?: boolean }).back, backOf(h.name), h.name);
+});
+test('one-way table: every hand-over of the set x a key back, a key on, a lock back, a lock on a third show x p 0.1/0.3/0.5/0.8', function (t) {
+  const faults: string[] = [];
+  let rows = 0;
+  for (const h of HAND_OVERS) for (const p of STYLE_PS) {
+    const start = styleStart(h.name, p);
+    for (const hit of STYLE_HITS) {
+      rows++;
+      const f = styleRow(start, hit, 300 + rows);
+      if (f) faults.push(h.name + ' at p ' + p + ' x ' + hit + ': ' + f);
+    }
+  }
+  t.diagnostic('styles ' + HAND_OVERS.length + ', rows ' + rows + ', one-way ' + HAND_OVERS.filter(function (h) { return !backOf(h.name); }).length);
+  assert.equal(rows, HAND_OVERS.length * STYLE_HITS.length * STYLE_PS.length);
+  assert.deepEqual(faults.slice(0, 12), [], faults.length + ' of ' + rows + ' rows fail');
+});
+
+// ---- PR 83's gate, round 2, minors 1 and 2 ----
+test('PR 83 gate r2 minor 1: a push carrying an own entrance, run back into it and turned on again: its MIX steps on the music\'s beats', function () {
+  const r = withRandom(33, function (): string | null {
+    const s = new Sim(new Director(castOf({ arrive: { break: own(12, 'fade') } }, undefined), 0, 33));
+    const want: { [k: string]: Scene | undefined } = {};
+    steer(s.d, want);
+    const d = s.d;
+    if (!onScreen(s, 'T1', false)) return 'not built';
+    s.beats(MIN_SHOW_BEATS + 2, COARSE);
+    want.break = sceneNamed(d, 'X');
+    s.bd = true;
+    if (!s.until(function () { return !!d.change && d.mix === 1 && d.cur.scene.name === 'X' && d.cur.frame.arrive >= 0.5; }, 40)) return 'not built';
+    const dd = d as unknown as { rnd: () => number; lastStyle: { medium: unknown } };
+    dd.rnd = function () { return 0; }; dd.lastStyle.medium = null; // the key's hand-over: push
+    const to = d.scenes.filter(function (x) { return x !== d.cur.scene && x !== d.prev!.scene; })[0];
+    s.key(to);
+    const c = d.change;
+    if (!c || c.plan.style !== 'push' || c.base <= 0) return 'not built: ' + (c ? c.plan.style + ' base ' + c.base : 'no change');
+    s.beats(0.3);
+    s.key(sceneNamed(d, 'X'));                     // back, into the carried entrance
+    s.beats(0.5);
+    if (d.change !== c || c.dir > 0 || c.pos >= c.base) return 'not run back into its carried part';
+    s.key(to);                                     // and on again
+    let began = -1, phase = -1;
+    s.until(function () {
+      if (d.change === c && d.mix > 0) { began = s.b - (c.pos - c.base - c.plan.out); phase = d.view.phase; }
+      return began >= 0;
+    }, 8);
+    if (began < 0) return 'the MIX did not begin again';
+    const fr = 128 / 60 / 60;
+    const want0 = began - Math.floor(began), off = Math.abs(phase - want0), wrap = Math.min(off, 1 - off);
+    return wrap <= fr + 1e-9 ? null : 'the MIX began ' + want0.toFixed(3) + ' into its beat; the mixer was told ' + phase.toFixed(3);
+  });
+  assert.equal(r, null);
+});
+test('PR 83 gate r2 minor 2: a key during a MIX to T1 (waiting for the MIX to clear), and T1 breaks: no other show comes in for it', function () {
+  const r = withRandom(34, function (): string | null {
+    const s = new Sim(new Director(castOf(undefined, undefined), 0, 34));
+    steer(s.d, {});
+    const d = s.d;
+    if (!onScreen(s, 'X', false)) return 'not built';
+    s.key(sceneNamed(d, 'Y'));
+    if (!s.until(function () { return d.mix >= 0.6; }, 2)) return 'not built';
+    s.key(sceneNamed(d, 'T1'));                    // waits for the MIX to reach its end
+    s.step();
+    d.markBroken(sceneNamed(d, 'T1'), s.last);     // the warm-up drops it (main.ts, the stage's drop)
+    for (let i = 0; i < 240; i++) { s.step(); if (d.change && d.cur.scene.name !== 'Y') return 'a change to ' + d.cur.scene.name + ' began for the broken T1'; }
+    return d.cur.scene.name === 'Y' && !d.change ? null : 'settled on ' + d.cur.scene.name;
+  });
+  assert.equal(r, null);
 });
 
 // ---- The gate's minors 3 and 4 ----
