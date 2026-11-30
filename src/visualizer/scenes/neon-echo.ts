@@ -14,9 +14,14 @@
 // - The wet floor mirrors everything; bollards line the path; the sky glows
 //   on the horizon behind the logo with slow shafts, clouds, an aurora and
 //   stars; dust drifts, lit by the neon.
+// - Its own moves (transitions-interface.md): it comes in by STRIKING (out of the dark night the sign's tubes
+//   light one by one, the light running round each letter, then the light spills out of the sign down its trail of
+//   echoes, along the bollards and across the wet floor, out to the horizon) and leaves by GATHERING (the dark
+//   closes in from the horizon while the light runs up the trail into the sign, which holds it all, bright on
+//   black). Both are pure functions of exit / arrive (move() below): at rest every value is its usual one.
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { LETTER_CENTERS, letterGeometries, logoGeometry } from '../logo';
 import { Base, ease, journey, mod, persp } from './kit';
 
@@ -53,6 +58,25 @@ function pathX(s: number): number { return PX1 * Math.sin(TAU * s / 32) + PX2 * 
 function pathY(s: number): number { return PY * Math.sin(TAU * s / 64 + 0.7); }
 /** Slow sway shared by the drift of the echoes and the roll. */
 function sway(s: number): number { return Math.sin(TAU * s / 64); }
+
+// Its own moves light the world by distance from the sign, measured in REACH: a distance d is d / (d + REACH),
+// 0 at the sign and towards 1 at the horizon, so a front that moves evenly in reach moves about evenly on screen.
+const REACH = 12;
+/** The spill (front in reach, its soft width, the crest's gain) and the sign's light (the tubes' fill, the white-hot
+ *  point's gain, the glass and its pool, the sky) when no move of its own plays: all lit, no crest, all as usual. */
+const SPILL_REST: [number, number, number] = [2, 1, 0];
+const LIGHT_REST: [number, number, number, number] = [1, 0, 1, 1];
+function c01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
+/**
+ * The light its own move leaves at distance d from the sign: 1 as usual, 0 dark, more in the crest that runs with
+ * the front (MOVE's spillAt() on the GPU: change both together). 1 exactly wherever the front has passed, for
+ * any front at or past 1 + width / 2, which every move reaches before it ends.
+ */
+export function spillAt(sp: THREE.Vector3, d: number): number {
+  const r = d / (d + REACH);
+  const k = (sp.x - 0.5 * sp.y - r) / sp.y;
+  return c01((sp.x - r) / sp.y + 0.5) * (1 + sp.z * Math.exp(-k * k));
+}
 
 // ---------------------------------------------------------------------------
 // The logo's outline as closed loops, from the extruded shapes in logo.ts.
@@ -179,6 +203,9 @@ function outline(): { segs: Seg[]; corners: Corner[] } {
 
 const SKY = /* glsl */ `
 uniform vec3 uVanish;
+// The sign's light in its own moves (update()): x the head's tubes' fill, y its white-hot point, z the glass, its
+// pool and the dust it lights, w the sky. (1, 0, 1, 1) while no move of its own plays.
+uniform vec4 uLight;
 // A square, never pow(x, 2.0): GLSL leaves pow() undefined for a negative base (NaN on some drivers, and bloom spreads a NaN).
 float sq(float x) { return x * x; }
 // atan(y, x) is undefined at (0, 0): the vanishing point and the zenith
@@ -191,7 +218,17 @@ vec3 skyCol(vec3 dir) {
   c += mix(uColB, uColA, 0.25) * 0.06 * exp(-abs(h) * 45.0);
   float vd = max(1.0 - dot(dir, uVanish), 0.0);
   c += mix(uColB, uColA, 0.35) * (0.12 * exp(-vd * 500.0) + 0.035 * exp(-vd * 30.0)) * (0.85 + 0.3 * uBass);
-  return c;
+  return c * uLight.w;
+}
+`;
+
+// Its own moves: the light at a distance from the sign (spillAt() in the scene's code: change both together).
+const MOVE = /* glsl */ `
+uniform vec3 uSpill;   // the front of the light in reach (x), its soft width (y), the crest's gain (z); (2, 1, 0) at rest
+float spillAt(float d) {
+  float r = d / (d + ${REACH.toFixed(1)});
+  float k = (uSpill.x - 0.5 * uSpill.y - r) / uSpill.y;
+  return clamp((uSpill.x - r) / uSpill.y + 0.5, 0.0, 1.0) * (1.0 + uSpill.z * exp(-k * k));
 }
 `;
 
@@ -221,7 +258,7 @@ varying vec2 vUv;
 void main() {
   vec2 ndc = vUv * 2.0 - 1.0;
   vec3 dir = normalize(uCamF + ndc.x * uTan.x * uCamR + ndc.y * uTan.y * uCamU);
-  vec3 col = skyCol(dir);
+  vec3 col = vec3(0.0);   // what the sky adds to its haze and glow (skyCol), dimmed with them in its own moves
   float h = dir.y;
   // Shafts fanning out of the glow on the horizon
   vec3 ax = normalize(cross(uVanish, vec3(0.0, 1.0, 0.0)));
@@ -250,7 +287,7 @@ void main() {
     float sd = length(fract(sg) - 0.5);
     col += uColA * step(0.985, st) * (1.0 - smoothstep(0.0, 0.12, sd)) * tw * 0.35 * smoothstep(0.04, 0.3, h);
   }
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(skyCol(dir) + col * uLight.w, 1.0);
 }
 `;
 
@@ -282,8 +319,9 @@ vec4 fxAt(float x) {
   float r = clamp((age - 0.8) / 4.0, 0.0, 1.0);
   float rise = r * r * (3.0 - 2.0 * r);   // dark right behind the head, brightest a few echoes back
   float fadeOut = clamp((float(NE - 1) * GAP - age) / (GAP * 4.0), 0.0, 1.0);
-  // each kick runs back down the trail: an echo shows the beat of 0.09 s per gap ago
-  return vec4(exp(-age / uTau) * rise * fadeOut * 0.33, uHue0 + uHueDir * age * 0.016, 1.0 + age * 0.035,
+  // each kick runs back down the trail: an echo shows the beat of 0.09 s per gap ago; in its own moves the light
+  // spills down the trail or runs back up it (spillAt: 1 at rest)
+  return vec4(exp(-age / uTau) * rise * fadeOut * 0.33 * spillAt(age * SPEED), uHue0 + uHueDir * age * 0.016, 1.0 + age * 0.035,
               1.6 * energyAt(age / GAP * 0.09 * 60.0));
 }
 vec3 place(vec2 lp, float x) {
@@ -319,7 +357,7 @@ attribute vec4 aSeg;     // a.xy, b.xy (logo plane)
 attribute vec4 aU;       // u at a, u at b (0..1 round the loop), loop length, phase
 attribute vec2 aX;       // echo index at a and at b
 varying vec2 vA, vB, vU, vGain, vPulse, vWh, vHue, vSpark;
-varying float vHw, vLen, vPhase, vSoft;
+varying float vHw, vLen, vPhase, vSoft, vHead;
 
 vec3 world(vec2 lp, float x) {
   vec3 w = place(lp, x);
@@ -366,6 +404,7 @@ void main() {
   vPulse = vec2(fa.w, fb.w);
   vWh = vec2(aX.x < 0.5 ? 1.0 : 0.12, aX.y < 0.5 ? 1.0 : 0.12);
   vU = aU.xy; vLen = aU.z; vPhase = aU.w;
+  vHead = aX.x < 0.001 && aX.y < 0.001 && uRail < 0.5 ? 1.0 : 0.0;   // the head's own tubes (they strike)
   // the spark spirals back down the trail by age; no fract() here (the fragment shader takes it after mixing)
   vSpark = vec2(uSpark - ageA * (0.07 / GAP) + aU.w, uSpark - ageB * (0.07 / GAP) + aU.w);
 }
@@ -373,8 +412,9 @@ void main() {
 
 const WIRE_FS = /* glsl */ `
 uniform float uHalo, uCore, uHaloGain, uWhite, uHueAmp, uSparkGain;
+uniform vec4 uLight;   // x: the head's tubes' fill (1 = full), y: the white-hot point where the light has got to
 varying vec2 vA, vB, vU, vGain, vPulse, vWh, vHue, vSpark;
-varying float vHw, vLen, vPhase, vSoft;
+varying float vHw, vLen, vPhase, vSoft, vHead;
 void main() {
   vec2 p = gl_FragCoord.xy;
   vec2 ab = vB - vA;
@@ -398,6 +438,12 @@ void main() {
   float k = g * (1.0 + mix(vPulse.x, vPulse.y, t));
   vec3 c = (mix(hot, vec3(1.0), uWhite * mix(vWh.x, vWh.y, t)) * core * uCore + hot * h * uHaloGain) * k;
   c += mix(uColA, vec3(1.0), 0.5) * spark * (core * 0.9 + h * 0.12) * g;
+  if (vHead > 0.5) {
+    // Its own entrance: the head's tubes strike one after another (by the loop's phase), the light running round
+    // each from its start with a white-hot point where it has got to. At rest fr > 1 everywhere: fill 1, no point.
+    float fr = uLight.x * 1.7 - 0.6 * vPhase - u;
+    c = c * clamp(fr * 40.0 + 1.0, 0.0, 1.0) + mix(hot, vec3(1.0), 0.7) * exp(-fr * fr * 900.0) * uLight.y * (core * 2.2 + h * 0.5) * g;
+  }
   gl_FragColor = vec4(c, 1.0);
 }
 `;
@@ -439,16 +485,16 @@ void main() {
     float gx = p.x + p.y * 1.6;
     float band = exp(-sq((gx - uGlint) * 7.0)) + 0.35 * exp(-sq((gx - uGlint + 0.12) * 18.0));
     col += mix(uColA, vec3(1.0), 0.6) * band * 0.55;
-    // Fine horizontal lines in the glass, for the viewer up close
-    col *= 0.88 + 0.12 * sin(vL.y * 160.0);
+    // Fine horizontal lines in the glass, for the viewer up close; all of it the tubes' light (uLight.z)
+    col *= (0.88 + 0.12 * sin(vL.y * 160.0)) * uLight.z;
   } else if (vNl.z < -0.5) {
-    col = cw * 0.01;
+    col = cw * 0.01 * uLight.z;
   } else {
     // max(): with MSAA a varying is extrapolated past its triangle at silhouette edges, so vL.z can pass uFront
     float edge = exp(-max(uFront - vL.z, 0.0) * 10.0);
     vec3 R = reflect(-V, N);
     vec3 env = skyCol(R) * 2.0;
-    col = cw * edge * 0.55 + env * (0.35 + fres) + cw * fres * 0.2;
+    col = cw * (edge * 0.55 + fres * 0.2) * uLight.z + env * (0.35 + fres);
   }
   if (uRefl > 0.5) col *= 0.3 * exp(-max(uFloorY - vW.y, 0.0) * 0.6);
   gl_FragColor = vec4(col, 1.0);
@@ -499,11 +545,14 @@ void main() {
   float bz = fract(g.y / ${(PILLAR_GAP * SPEED).toFixed(1)} + 0.5) - 0.5;
   float lamps = exp(-bx * bx * 1.5 - bz * bz * 14.0);
   float fog = exp(-max(dist - 6.0, 0.0) * 0.022);
+  // its own moves: the floor's lights come on (or go out) with the light spreading from the sign, a crest with it;
+  // the pool under the sign is the sign's own light
+  float lit = spillAt(length(hp));
   vec3 col = uColC * 0.012;
-  col += pal(uHue + 0.3) * lamps * 0.09;
-  col += cw * (major * 0.16 + minor * 0.06) * (1.0 + rip * 3.0);
-  col += cw * rip * 0.05;
-  col += cw * pool * 0.18 * (0.7 + 0.5 * uBass + 0.3 * uBeat);
+  col += pal(uHue + 0.3) * lamps * 0.09 * lit;
+  col += cw * (major * 0.16 + minor * 0.06) * (1.0 + rip * 3.0) * lit;
+  col += cw * rip * 0.05 * lit;
+  col += cw * pool * 0.18 * (0.7 + 0.5 * uBass + 0.3 * uBeat) * uLight.z;
   // sky reflected in the wet surface, stronger at grazing angles
   vec3 R = reflect(dir, vec3(0.0, 1.0, 0.0));
   float fres = 0.04 + 0.96 * pow(max(1.0 - abs(dir.y), 0.0), 5.0);
@@ -517,6 +566,7 @@ void main() {
 const DUST_VS = /* glsl */ `
 uniform float uDustZ, uSize;
 uniform vec3 uHead;
+uniform vec4 uLight;   // z: the sign's light, which lights the dust near it
 attribute vec4 aRand;
 varying vec3 vCol;
 varying float vSoft;
@@ -533,7 +583,7 @@ void main() {
   gl_PointSize = sz;
   vSoft = smoothstep(6.0, 24.0, sz);
   vec3 dh = p - uHead;
-  float lit = 0.2 + 2.2 * exp(-dot(dh, dh) * 0.03);
+  float lit = 0.2 + 2.2 * exp(-dot(dh, dh) * 0.03) * uLight.z;
   float tw = 0.75 + 0.25 * sin(uTime * (0.7 + aRand.z * 2.0) + aRand.w * 30.0) + 0.5 * uHigh * aRand.z;
   float fade = (1.0 - smoothstep(${(DUST_DEPTH - 18).toFixed(1)}, ${(DUST_DEPTH - 10).toFixed(1)}, -p.z)) * (1.0 - smoothstep(6.0, 9.5, p.z)) * smoothstep(0.0, 0.6, p.y - uFloorY);
   float energy = min(1.0, (px * px) / (sz * sz) + 0.02);
@@ -578,7 +628,21 @@ export class WireEcho extends Base {
   kind: Kind = 'break';
   bloom = 0.95;
   camera = persp(38);
+  /**
+   * Its own exit and entrance (transitions-interface.md). It comes in by STRIKING, slowly at a breakdown (a break
+   * show arrives there), quicker when a long ambient stretch moves on or it is gone back to: out of the dark night
+   * its tubes light one by one, then the light spills down its echoes, the bollards and the floor to the horizon.
+   * It leaves by GATHERING when the kick is back or the phrase moves on: the dark closes in from the horizon and
+   * the light runs up the trail into the sign, bright on black (light on black: an 'add' hands it over well).
+   * No drop entrance: a break show is never brought in on a drop (the director picks a peak show there).
+   */
+  moves: Moves = {
+    arrive: { break: { own: 12, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
+    exit: { return: { own: 3, under: 'add' }, phrase: { own: 3, under: 'fade' } },
+  };
 
+  private uSpill = { value: new THREE.Vector3(SPILL_REST[0], SPILL_REST[1], SPILL_REST[2]) };
+  private uLight = { value: new THREE.Vector4(LIGHT_REST[0], LIGHT_REST[1], LIGHT_REST[2], LIGHT_REST[3]) };
   private uEnergy = { value: new Float32Array(NENERGY) };
   private uTau = { value: 10 };
   private uHue0 = { value: 0.3 };
@@ -604,6 +668,7 @@ export class WireEcho extends Base {
   private pillarsMirror: THREE.InstancedMesh;
   private dummy = new THREE.Object3D();
   private col = new THREE.Color();
+  private pcol = new THREE.Color();
   private bg = {
     uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) },
     uCamF: { value: new THREE.Vector3(0, 0, -1) }, uTan: { value: new THREE.Vector2(1, 1) },
@@ -636,12 +701,13 @@ export class WireEcho extends Base {
     const pose = {
       uPh: this.uPh, uAge1: this.uAge1, uYawX: this.uYawX, uHeadScale: this.uHeadScale, uFront: { value: FRONT },
       uTau: this.uTau, uHue0: this.uHue0, uHueDir: this.uHueDir, uHeadGain: this.uHeadGain, uEnergy: this.uEnergy,
+      uSpill: this.uSpill, uLight: this.uLight,
     };
     const common = GLSL_COMMON + SKY;
 
     // Sky
     const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      uniforms: Object.assign({ uVanish: this.uVanish }, this.bg, U),
+      uniforms: Object.assign({ uVanish: this.uVanish, uLight: this.uLight }, this.bg, U),
       vertexShader: BG_VS, fragmentShader: common + NOISE + BG_FS, depthTest: false, depthWrite: false, transparent: true, blending: THREE.NoBlending,
     }));
     sky.frustumCulled = false;
@@ -673,7 +739,7 @@ export class WireEcho extends Base {
         uCore: { value: 1.8 * gain }, uHaloGain: { value: 0.5 * gain }, uWhite: { value: white }, uHueAmp: { value: 1.0 },
         uSparkGain: { value: mirror ? 0.4 : 1.0 }, uSpark: this.uSpark, uFloorY: { value: FLOOR_Y },
       }, pose, U),
-      vertexShader: GLSL_COMMON + POSE + WIRE_VS, fragmentShader: GLSL_COMMON + WIRE_FS,
+      vertexShader: GLSL_COMMON + MOVE + POSE + WIRE_VS, fragmentShader: GLSL_COMMON + WIRE_FS,
       depthWrite: false, depthTest: true, transparent: true, side: THREE.DoubleSide,
     }, blend));
     const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, order: number): void => {
@@ -690,7 +756,7 @@ export class WireEcho extends Base {
     // The head's body and its reflection
     const bodyGeo = logoGeometry({ depth: BODY_DEPTH, bevel: 0 });
     const bodyMat = (refl: number): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-      uniforms: Object.assign({ uHue: this.uHue, uGlint: this.uGlint, uGlow: { value: 1 }, uRefl: { value: refl }, uVanish: this.uVanish, uSdf: U.uSdf, uFloorY: { value: FLOOR_Y }, uFront: { value: BODY_DEPTH / 2 } }, U),
+      uniforms: Object.assign({ uHue: this.uHue, uGlint: this.uGlint, uGlow: { value: 1 }, uRefl: { value: refl }, uVanish: this.uVanish, uSdf: U.uSdf, uFloorY: { value: FLOOR_Y }, uFront: { value: BODY_DEPTH / 2 }, uLight: this.uLight }, U),
       vertexShader: BODY_VS, fragmentShader: common + BODY_FS, transparent: true, blending: THREE.NoBlending,
     });
     this.body = new THREE.Mesh(bodyGeo, bodyMat(0));
@@ -706,8 +772,8 @@ export class WireEcho extends Base {
     floorGeo.rotateX(-Math.PI / 2);
     floorGeo.translate(0, FLOOR_Y, -100);
     const floor = new THREE.Mesh(floorGeo, new THREE.ShaderMaterial({
-      uniforms: Object.assign({ uZoff: this.uFloorZ, uHue: this.uHue, uRip: this.uRip, uHead: this.uHead, uVanish: this.uVanish, uPh: this.uPh }, U),
-      vertexShader: FLOOR_VS, fragmentShader: common + FLOOR_FS, transparent: true, depthWrite: true,
+      uniforms: Object.assign({ uZoff: this.uFloorZ, uHue: this.uHue, uRip: this.uRip, uHead: this.uHead, uVanish: this.uVanish, uPh: this.uPh, uSpill: this.uSpill, uLight: this.uLight }, U),
+      vertexShader: FLOOR_VS, fragmentShader: common + MOVE + FLOOR_FS, transparent: true, depthWrite: true,
     }));
     floor.frustumCulled = false;
     floor.renderOrder = -30;
@@ -749,7 +815,7 @@ export class WireEcho extends Base {
     dg.setAttribute('position', new THREE.BufferAttribute(dp, 3));
     dg.setAttribute('aRand', new THREE.BufferAttribute(dr, 4));
     const dust = new THREE.Points(dg, new THREE.ShaderMaterial({
-      uniforms: Object.assign({ uDustZ: this.uDustZ, uSize: this.uDustSize, uHead: this.uHead, uFloorY: { value: FLOOR_Y } }, U),
+      uniforms: Object.assign({ uDustZ: this.uDustZ, uSize: this.uDustSize, uHead: this.uHead, uFloorY: { value: FLOOR_Y }, uLight: this.uLight }, U),
       vertexShader: GLSL_COMMON + 'uniform float uFloorY;\n' + DUST_VS, fragmentShader: DUST_FS,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
@@ -772,6 +838,41 @@ export class WireEcho extends Base {
     return g;
   }
 
+  /**
+   * Its own move this frame, as a pure function of the frame's change fields (nothing is kept, so a change that runs
+   * back undoes it frame for frame): sets uSpill and uLight and returns what the head's tubes are multiplied by.
+   * Outside its own moves (and at exit 0 and arrive 1) every value is its rest value. The soft width of the light's
+   * front is a share of the move, wider for a shorter one, so nothing comes on in one frame even at 174 BPM.
+   */
+  private move(f: Frame): number {
+    const sp = this.uSpill.value, li = this.uLight.value;
+    const out = f.own === true && f.exit > 0 ? c01(f.exit) : 0;
+    const into = f.own === true && !(f.exit > 0) && f.arrive < 1 ? c01(1 - f.arrive) : 0;
+    const w = Math.min(0.45, Math.max(0.12, 0.9 / Math.max(1, f.moveBeats || 0)));
+    if (out > 0) {
+      // Gather: the dark closes in from the horizon (the far bollards, echoes and floor first) with a crest of light
+      // running up the trail, the sky dims, and the sign takes the light: its tubes and glass at their brightest
+      sp.set(1 + w / 2 - (1 + w) * c01(out / 0.85), w, 0.8 * c01(out / 0.2) * c01((0.85 - out) / 0.15));
+      const h = ease((out - 0.15) / 0.75);
+      li.set(1, 0, 1 + 0.8 * h, 1 - 0.7 * ease(out / 0.6));
+      return 1 + 0.7 * h;
+    }
+    if (into > 0) {
+      // Strike, as the move goes on (p 0 to 1): out of the dark night the tubes fill (p 0 to 0.32), the glass lights
+      // behind them; then the light spills out of the sign (p 0.2 to 0.95) with a crest running with it; the sky
+      // comes up as it reaches the horizon, swelling a little as it gets there (p 0.7 to 1) and settling
+      const p = 1 - into;
+      const fill = c01(p / 0.32);
+      const x = c01((p - 0.7) / 0.3);
+      sp.set(-w / 2 + (1 + w) * c01((p - 0.2) / 0.75), w, 0.8 * c01((0.95 - p) / 0.15));
+      li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), ease((p - 0.04) / 0.32), 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
+      return 1;
+    }
+    sp.set(SPILL_REST[0], SPILL_REST[1], SPILL_REST[2]);
+    li.set(LIGHT_REST[0], LIGHT_REST[1], LIGHT_REST[2], LIGHT_REST[3]);
+    return 1;
+  }
+
   enter(): void {
     this.energy.fill(0);
     this.eAcc = 0;
@@ -790,6 +891,7 @@ export class WireEcho extends Base {
     this.snap = false;
     // Everything that follows a discrete event (a phrase, a breakdown) glides to it over about a second
     const glide = snap ? 1 : 1 - Math.exp(-dt / 1.5);
+    const headK = this.move(f);
 
     // ---- Beat energy: sampled at a fixed rate; the shaders read it back with a delay by age
     if (a.onBar) this.barEnv = 1;
@@ -833,7 +935,7 @@ export class WireEcho extends Base {
     this.uYawX.value = Math.atan2(this.camPos.x - hx, 12) * 0.35;
     const pulseHead = 0.35 * a.kick * int + 0.25 * a.dropFlash;
     this.uHeadScale.value = 1 + 0.025 * pulseHead;
-    this.uHeadGain.value = 1 + pulseHead + 0.05 * a.mid * Math.sin(t * 37.0);   // a neon tube hums with the mids
+    this.uHeadGain.value = (1 + pulseHead + 0.05 * a.mid * Math.sin(t * 37.0)) * headK;   // a neon tube hums with the mids
     this.uTau.value = 6 + 6 * (1 - int);   // a longer, calmer trail in a breakdown
 
     // ---- Head body: the same pose as echo 0 on the GPU; its reflection is the mirror image
@@ -898,20 +1000,21 @@ export class WireEcho extends Base {
       const h = mod(pHue + mod(n, 2) * 0.08, 1) * 3;
       const ca = h < 1 ? f.colors.a : h < 2 ? f.colors.b : f.colors.c;
       const cb = h < 1 ? f.colors.b : h < 2 ? f.colors.c : f.colors.a;
-      this.col.copy(ca).lerp(cb, h - Math.floor(h)).multiplyScalar(b);
+      this.pcol.copy(ca).lerp(cb, h - Math.floor(h)).multiplyScalar(b);
       for (let side = 0; side < 2; side++) {
         const i = j * 2 + side;
-        this.dummy.position.set(pathX(sj) + (side ? PILLAR_X : -PILLAR_X), FLOOR_Y, z);
+        const bx = pathX(sj) + (side ? PILLAR_X : -PILLAR_X);
+        this.dummy.position.set(bx, FLOOR_Y, z);
         this.dummy.scale.set(1, 1, 1);
         this.dummy.updateMatrix();
         this.pillars.setMatrixAt(i, this.dummy.matrix);
+        // its own moves: the bollards come on (or go out) row by row with the light spreading from the sign
+        this.col.copy(this.pcol).multiplyScalar(spillAt(this.uSpill.value, Math.hypot(bx - hx, z)));
         this.pillars.setColorAt(i, this.col);
         this.dummy.scale.set(1, -1, 1);
         this.dummy.updateMatrix();
         this.pillarsMirror.setMatrixAt(i, this.dummy.matrix);
-        this.col.multiplyScalar(0.3);
-        this.pillarsMirror.setColorAt(i, this.col);
-        this.col.multiplyScalar(1 / 0.3);
+        this.pillarsMirror.setColorAt(i, this.col.multiplyScalar(0.3));
       }
     }
     this.pillars.instanceMatrix.needsUpdate = this.pillarsMirror.instanceMatrix.needsUpdate = true;
