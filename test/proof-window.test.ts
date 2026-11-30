@@ -72,13 +72,13 @@ function drums(tr: Track, bpm: number, t0: number, t1: number): void {
 }
 
 /** A groove, a breakdown on a held sub and a pad, and the first kick back at t0 (the breakdown material goes on). */
-function base(bpm: number, secs: number): { tr: Track; t0: number; win: number } {
+function base(bpm: number, secs: number, sub = true): { tr: Track; t0: number; win: number } {
   const bar = 240 / bpm;
   const b1 = Math.ceil(16 / bar), b2 = b1 + Math.ceil(12 / bar);
   const stop = T0 + b1 * bar, t0 = T0 + b2 * bar;
   const tr = new Track(t0 + secs, 501);
   drums(tr, bpm, T0, stop);
-  tr.sub(stop, t0 + secs, 0.3, 45);
+  if (sub) tr.sub(stop, t0 + secs, 0.3, 45);
   tr.pad(stop, t0 + secs, 0.05);
   tr.kick(t0, 0.6);
   return { tr: tr, t0: t0, win: PROOF_BEATS * 60 / bpm };
@@ -222,8 +222,8 @@ for (const bpm of TEMPOS) {
     assert.equal(fs.filter(function (f) { return f.t > x.t && f.onFalseReturn; }).length, 0, 'never a second call-off');
   });
 
-  test('the return\'s window, a kick without the full bass in it (12 dB down) proves nothing: called off @' + bpm, function () {
-    const b = base(bpm, b0secs(bpm));
+  for (const sub of [true, false]) test('the return\'s window ' + (sub ? 'over a held sub' : 'over a pad') + ', a kick 12 dB down two beats after the first proves nothing: called off @' + bpm, function () {
+    const b = base(bpm, b0secs(bpm), sub);
     b.tr.kick(b.t0 + 2 * 60 / bpm, 0.6 * Math.pow(10, -12 / 20));
     const fs = drive(b.tr);
     const w = returnWindow(fs, b.t0);

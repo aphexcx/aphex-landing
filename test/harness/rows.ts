@@ -90,8 +90,10 @@ const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms of
 const LIM_SLOW = 'at 85 BPM with eighth hats the tempo reads 170, so a kick gap over 1.6 s counts as 3.5 beats without a kick: on a broken beat or half time the show dips into its breakdown between kicks, at times with a false drop; the beat can sit up to 35 ms late (main the same)';
 const LIM_CLOCK_SLOW = 'after silence main\'s clock starts at 124 BPM and is slow to believe 2/3 or 3/4 of it (its guard against reading a track by its offbeats): from 85 to 96 BPM the beat is off the kick for the first 12 to 16 s, and at 85 BPM the tempo can stay at 124 (main the same)';
 const LIM_CLOCK = 'main\'s beat clock after a silent opening: at 160 to 167 BPM it can settle half a beat off the kick once the tempo moves from 124, and at some tempos and phases of the hop it runs 30 to 47 ms late (main the same)';
-const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud level of the last minutes (a quieter next track, or the master turned down during the breakdown or shortly before it): its kicks do not pass the drop test against that level, so the drop comes on a later kick, or the show rests on in its break scenes until the level has decayed, for a minute or more at 9 dB and below (main the same). Two ways out were measured and left out: ending a breakdown on three kicks at any level ends it on a snare build over a pad (in the bass band the build\'s snares are as loud as the kicks of a track 12 dB down), and letting the bass reference follow a cut while kicks play puts two more called-off flashes into a real track\'s long breakdown and its drop 1.8 s late'
+const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud level of the last minutes (a quieter next track, or the master turned down during the breakdown or shortly before it): its kicks do not pass the drop test against that level, so the drop comes on a later kick, or the show rests on in its break scenes until the level has decayed, for a minute or more at 9 dB and below (main the same). When its first kick does pass the drop test and the next ones fall short of it, that flash is taken back as a lone hit (the proof of a return wants a kick with the full bass, round 5\'s M2), and the show rests on through the drums until a kick passes again Two ways out were measured and left out: ending a breakdown on three kicks at any level ends it on a snare build over a pad (in the bass band the build\'s snares are as loud as the kicks of a track 12 dB down), and letting the bass reference follow a cut while kicks play puts two more called-off flashes into a real track\'s long breakdown and its drop 1.8 s late'
 const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
+/** The quieter return's kinds: a breakdown's, and a flash taken back when the kicks after it fall short of a drop's bass. */
+const QUIET_RETURN_KINDS = BREAKDOWN_KINDS.concat(['lone']);
 const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression against 79af6c0, its fix the next PR: a breakdown with no kick and no bass carried by snares over a pad is heard as steady kicks at a low level (a turn of the master), so the show never rests in it and the return gets no drop';
 
 function beat(bpm: number, n: number): number { return T0 + n * 60 / bpm; }
@@ -514,7 +516,7 @@ function quieterReturn(dB: number, snares: boolean): Row {
   if (dB) tr.gainAt(back - 0.02, dB);
   tr.returns.push(back);
   return {
-    limit: dB <= -3.5 ? LIM_QUIET_RETURN : undefined, limitKinds: dB <= -3.5 ? BREAKDOWN_KINDS : undefined,
+    limit: dB <= -3.5 ? LIM_QUIET_RETURN : undefined, limitKinds: dB <= -3.5 ? QUIET_RETURN_KINDS : undefined,
     name: 'round 5 red: a loud groove, a breakdown on a pad alone, then a quieter kick-and-hats track' + (dB ? ' ' + -dB + ' dB down' : '') + (snares ? ' with one-bar snare fills' : ' with one bar of hats alone twice') + ' @' + bpm,
     track: tr,
     expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
@@ -581,7 +583,7 @@ function cutGroove(dB: number, p: CutPattern, bass: boolean): Row {
  * scenes from there. From 3.5 dB down a marked limit (main the same).
  */
 function cutReturn(dB: number, p: CutPattern, bass: boolean): Row {
-  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? BREAKDOWN_KINDS : []);
+  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? QUIET_RETURN_KINDS : []);
   const bpm = 140, bar = 240 / bpm;
   const b1 = cutBarCount(bpm, 16), b2 = b1 + Math.ceil(12 / bar), b3 = cutBarCount(bpm, 40);
   const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = back + b3 * bar + 1;
@@ -618,7 +620,7 @@ function cutGrooveBreak(dB: number, p: CutPattern, bass: boolean): Row {
   tr.pad(T0, secs - 0.5, 0.04);
   if (dB) tr.gainAt(24.4, -dB);
   tr.returns.push(back);
-  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? BREAKDOWN_KINDS : []);
+  const lim = limitsOf(p, dB >= 3.5 ? [LIM_QUIET_RETURN] : [], dB >= 3.5 ? QUIET_RETURN_KINDS : []);
   return {
     name: 'round 5 table: ' + CUT_NAME[p] + (bass ? ', an offbeat bass' : ', kick and hats') + (dB ? ', the master cut ' + dB + ' dB in the groove, then a breakdown' : ', no cut, then a breakdown') + ' @' + bpm,
     limit: lim.limit, limitKinds: lim.limitKinds,
@@ -697,7 +699,7 @@ function quietThumps(bpm: number): Row {
  * breakdown of 16 bars, a lone impact in it, then 2 s later a thump 12 dB under the kick, or a bar later a
  * four-bar snare build to the return: the impact is called off, the show rests again, and the return drops.
  */
-function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quiet thump' | 'impact, then a snare build'): Row {
+function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quiet thump' | 'impact, then a snare build' | 'impact, then a quiet thump over a held sub'): Row {
   const bpm = 128, bs = 60 / bpm, bar = 4 * bs;
   const m1 = kind === 'snares 2 and 4' || kind === 'quarter snares';
   const b1 = 16, bars = kind === 'snares 2 and 4' ? 12 : kind === 'quarter snares' ? 8 : 16;
@@ -705,6 +707,8 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   const tr = new Track(secs, 43);
   groove(tr, bpm, 0, b1 * 4, { bass: true });
   tr.pad(stop, back, 0.05);
+  const subbed = kind === 'impact, then a quiet thump over a held sub';
+  if (subbed) tr.sub(stop, back, 0.3, 45);
   for (let b = 0; b < bars; b++) {
     const t = stop + b * bar;
     if (kind === 'snares 2 and 4') { tr.snare(t + bs, 0.3); tr.snare(t + 3 * bs, 0.3); for (let h = 0; h < 8; h++) tr.hat(t + h * bs / 2, 0.05); }
@@ -712,9 +716,9 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   }
   let hit = 0;
   if (!m1) {
-    hit = kind === 'impact, then a quiet thump' ? back - 6 * bar : back - 5 * bar;
+    hit = kind === 'impact, then a snare build' ? back - 5 * bar : back - 6 * bar;
     tr.impact(hit, 0.8);
-    if (kind === 'impact, then a quiet thump') tr.kick(hit + 2, 0.6 * Math.pow(10, -12 / 20));
+    if (kind !== 'impact, then a snare build') tr.kick(hit + 2, 0.6 * Math.pow(10, -12 / 20));
     else for (let i = 0; i < 4; i++) {
       const per = i < 2 ? 1 : i === 2 ? 2 : 4;
       for (let s = 0; s < 4 * per; s++) tr.snare(back - (4 - i) * bar + s * bs / per, 0.2 + 0.2 * (i * 4 * per + s) / (16 * per));
@@ -727,7 +731,7 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   const doubt = !m1 && back < hit + callOff(bpm) + DOUBT_SEC;
   return {
     limit: m1 ? KNOWN_M1 : undefined, limitKinds: m1 ? BREAKDOWN_KINDS : undefined,
-    name: 'gate r5 ' + (m1 ? 'M1' : 'M2') + ': ' + (m1 ? bars + '-bar breakdown with no kick and no bass, ' + kind + (kind === 'snares 2 and 4' ? ' and hats' : '') + ' over a pad' : '16-bar pad breakdown, a lone ' + kind) + ', then the return @' + bpm,
+    name: 'gate r5 ' + (m1 ? 'M1' : 'M2') + ': ' + (m1 ? bars + '-bar breakdown with no kick and no bass, ' + kind + (kind === 'snares 2 and 4' ? ' and hats' : '') + ' over a pad' : '16-bar ' + (subbed ? 'held-sub' : 'pad') + ' breakdown, a lone ' + kind.replace(' over a held sub', '')) + ', then the return @' + bpm,
     track: tr,
     expect: {
       bpm: bpm,
@@ -1073,6 +1077,6 @@ export function rows(): Row[] {
   for (const p of CUT_PATTERNS) for (const bass of [true, false]) for (const dB of CUT_DB) { out.push(cutGroove(dB, p, bass)); out.push(cutGrooveBreak(dB, p, bass)); out.push(cutReturn(dB, p, bass)); }
   for (const bpm of [128, 140]) for (const sub of [false, true]) out.push(snareBuild(bpm, sub));
   for (const bpm of [128, 140]) out.push(quietThumps(bpm));
-  for (const k of ['snares 2 and 4', 'quarter snares', 'impact, then a quiet thump', 'impact, then a snare build'] as const) out.push(gateR5(k));
+  for (const k of ['snares 2 and 4', 'quarter snares', 'impact, then a quiet thump', 'impact, then a snare build', 'impact, then a quiet thump over a held sub'] as const) out.push(gateR5(k));
   return out.concat(sweeps());
 }
