@@ -173,15 +173,20 @@ export function drawWhole(root: THREE.Object3D, draw: () => void): THREE.Object3
   return left;
 }
 
+/** The scene's own clock in the warm frame (seconds): far past any entry, see warmFrame. */
+export const WARM_T = 3600;
+
 /**
  * The frame a scene that the director is not drawing is drawn with: the live sound without any of its
- * one-frame events (no beat, bar or phrase starts in it), the scene's own clock at its start, and no change of
- * show under way (it simply plays: AT_REST).
+ * one-frame events (no beat, bar or phrase starts in it), no time passing in it, and no change of show under
+ * way (it simply plays: AT_REST). Its clock stands an hour into the scene: a show that finds its own entry by its
+ * clock running back (f.t < lastT) then takes its first real frame, at t 0, as an entry, as if never drawn.
  */
 export function warmFrame(like: Frame): Frame {
   const audio = Object.assign({}, like.audio) as AudioFrame & { [k: string]: unknown };
   Object.keys(audio).forEach(function (k) { if (/^on[A-Z]/.test(k) && typeof audio[k] === 'boolean') audio[k] = false; });
-  return Object.assign({ audio, t: 0, beats: 0, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant }, AT_REST); // it simply plays
+  const beats = WARM_T * Math.max(0, like.audio.bpm || 0) / 60;
+  return Object.assign({ audio, t: WARM_T, beats, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant }, AT_REST); // it simply plays
 }
 
 /** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */

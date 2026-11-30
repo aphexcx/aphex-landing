@@ -4,9 +4,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPILE_WAIT, drawWhole, readyText, showStarts, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
+import { COMPILE_WAIT, drawWhole, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
 import { Director } from '../src/visualizer/director';
-import { Frame, Kind, Scene } from '../src/visualizer/scene';
+import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
+import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
+import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
+import { blackHole } from '../src/visualizer/scenes/black-hole';
+import { nixie } from '../src/visualizer/scenes/nixie';
+import { chillwavePlanet } from '../src/visualizer/scenes/chillwave-planet';
 import { AudioFrame } from '../src/visualizer/audio';
 
 interface Spec {
@@ -334,8 +339,9 @@ test('warm-up: a scene the director is not drawing is drawn with the live sound 
   for (const k of ['onBeat', 'onKick', 'onBar', 'onPhrase', 'onDrop', 'onBreakdown', 'onFalseReturn'] as const) {
     assert.equal(ev[k], false, k + ' is cleared');
   }
-  assert.equal(f.t, 0, 'the scene\'s own clock at its start');
-  assert.equal(f.beats, 0);
+  assert.equal(f.t, WARM_T, 'the scene\'s own clock far past any entry (its first real frame, at 0, is earlier)');
+  assert.ok(WARM_T >= 600, 'past any time a show plays');
+  assert.equal(f.beats, WARM_T * 124 / 60, 'its beats with it, at the live tempo');
   assert.equal(f.dt, 0, 'no time passes in it');
   assert.equal(f.travel, 700.25, 'the journey as it stands');
   assert.equal(f.colors, colors, 'the live colours (the same objects)');
@@ -347,6 +353,56 @@ test('warm-up: a scene the director is not drawing is drawn with the live sound 
   assert.equal(audio.onBeat, true, 'the live frame is left as it was');
   assert.equal(like.t, 31);
 });
+
+// ---- A warm draw leaves no show believing it has already been entered ----
+// Shows that find their own entry by their clock running back (f.t < lastT: Liquid Metal, Black Hole, Nixie's
+// driver; Chillwave Planet also at t === 0) must take their entry look on their first real frame at t 0 after the
+// round drew them: that frame must leave the show as a fresh show's first frame does.
+
+type Kit = { uniforms: { [k: string]: { value: unknown } } };
+function kitStep(s: ShadertoyScene): (f: Frame) => void {
+  const on = (s as unknown as { desc: { onFrame?: (f: Frame, s: ShadertoyScene) => void } }).desc.onFrame;
+  return function (f: Frame) { if (on) on(f, s); };
+}
+/** Every number the show hands its shaders (textures left out). */
+function uniformsOf(s: Kit): unknown {
+  const out: { [k: string]: unknown } = {};
+  Object.keys(s.uniforms).sort().forEach(function (k) {
+    const v = s.uniforms[k].value as unknown;
+    if (typeof v === 'number') out[k] = v;
+    else if (v && typeof (v as { toArray?: unknown }).toArray === 'function' && !(v as { isTexture?: boolean }).isTexture) out[k] = (v as { toArray(): number[] }).toArray();
+  });
+  return out;
+}
+function withRandom<T>(seed: number, fn: () => T): T {
+  const was = Math.random;
+  let x = seed >>> 0;
+  Math.random = function () { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+  try { return fn(); } finally { Math.random = was; }
+}
+const ENTRY_ROWS: Array<{ name: string; make: () => ShadertoyScene }> = [
+  { name: 'Liquid Metal (its camera and light take the entry look, not a glide from the warm-up\'s)', make: liquidMetal },
+  { name: 'Black Hole (a fresh disk time at entry)', make: blackHole },
+  { name: 'Nixie (its driver enters again when the clock runs back)', make: nixie },
+  { name: 'Chillwave Planet (its entry at t 0)', make: chillwavePlanet },
+];
+for (const row of ENTRY_ROWS) {
+  test('warm-up leaves no show entered: ' + row.name, function () {
+    const colors = { a: new THREE.Color(1, 0, 0), b: new THREE.Color(0, 1, 0), c: new THREE.Color(0, 0, 1) };
+    // the live frame while the page warms up (variant 0, mid-groove), and the show's first real frame much later
+    // (another phrase's look, the director's clock at 0)
+    const live: Frame = Object.assign({ audio: audioFrame(), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0 }, AT_REST);
+    const first: Frame = Object.assign({ audio: Object.assign(audioFrame(), { onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false }),
+      t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3 }, AT_REST);
+    const fresh = row.make();
+    withRandom(42, function () { kitStep(fresh)(first); });
+    const warmed = row.make();
+    withRandom(7, function () { kitStep(warmed)(warmFrame(live)); });
+    warmed.enter(); // the director's switch
+    withRandom(42, function () { kitStep(warmed)(first); });
+    assert.deepEqual(uniformsOf(warmed), uniformsOf(fresh), 'its first real frame after the round is an entry, as on a fresh show');
+  });
+}
 
 interface ShowRow { name: string; mode: 'setup' | 'show'; asked: boolean; ready: boolean; starts: boolean }
 const SHOW_ROWS: ShowRow[] = [
