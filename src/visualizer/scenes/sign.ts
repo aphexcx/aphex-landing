@@ -451,15 +451,20 @@ vec3 furLight(vec3 P, vec3 T, float s) {
   float shade = exp(-2.2 * depth);                             // the outside's light, dimmed on its way into the pile
   float through = max(dot(-V, uStageL), 0.0);                  // looking through the fringe towards the stage
   float hairS = sqrt(max(0.0, 1.0 - sq(dot(T, uStageL))));
-  vec3 stage = uStageCol * (shade * (0.3 + 0.7 * max(dot(nP, uStageL) * 0.6 + 0.4, 0.0)) * (0.6 + 0.4 * hairS)
+  // a soft sheen along the fibres (synthetic fur shines a little where the stage's light glances off it)
+  vec3 H = uStageL + V;
+  H = H / max(length(H), 1e-4);
+  float sheen = pow(max(1.0 - sq(dot(T, H)), 0.0), 12.0) * 0.35;
+  vec3 stage = uStageCol * (shade * ((0.24 + 0.56 * max(dot(nP, uStageL) * 0.6 + 0.4, 0.0)) * (0.6 + 0.4 * hairS) + sheen)
     + through * through * (1.0 - depth) * 0.55);
   float hairF = sqrt(max(0.0, 1.0 - sq(dot(T, uFillL))));
-  vec3 fill = uFillCol * shade * (0.35 + 0.65 * max(dot(nP, uFillL) * 0.6 + 0.4, 0.0)) * (0.55 + 0.45 * hairF);
+  vec3 fill = uFillCol * shade * (0.28 + 0.52 * max(dot(nP, uFillL) * 0.6 + 0.4, 0.0)) * (0.55 + 0.45 * hairF);
   // each lock a little lighter or darker than the next, and dimmer down among the others towards its root (the
   // locks shade each other: the pile shows its locks)
-  float alb = 0.58 + 0.42 * fract(aP.y * 7.13);
-  float occ = mix(0.42, 1.0, smoothstep(0.0, 0.75, s));
-  return min(uTint * alb * occ * (led + stage + fill + uAmbF * mix(1.0, 0.45, depth)), vec3(6.0));
+  // (the short locks of the undercoat lie deepest: darker)
+  float alb = (0.55 + 0.45 * fract(aP.y * 7.13)) * (aQ.w > 0.5 && aQ.w < 1.5 ? 0.7 : 1.0);
+  float occ = mix(0.3, 1.0, smoothstep(0.0, 0.8, s));
+  return min(uTint * alb * occ * (led + stage + fill + uAmbF * mix(0.75, 0.3, depth)), vec3(6.0));
 }
 
 // centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
@@ -1069,7 +1074,10 @@ function furData(k: LockKind, scale: number): FurData {
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
   const n = function (x: number): number { return Math.round(x * scale); };
   const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
-  const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
+  // the pile lies over the bar's edges (as faux fur is combed): the top's and the bottom's towards the side each
+  // root is nearer, the margins' out from the window of dots
+  const fwd = function (p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, p.z > BAR_BACK / 2 ? 0.55 : -0.55); };
+  const outY = function (p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, p.y > 0 ? 0.45 : -0.45, 0); };
   // the fur round the bar, as long against it as in his photos (about a tenth of a side's length)
   const L: [number, number] = [0.055, 0.13];
   const LF: [number, number] = [0.036, 0.09];
@@ -1079,11 +1087,11 @@ function furData(k: LockKind, scale: number): FurData {
   // the front, above and below the dots: it frames them (started 11 mm out from the window: none of it grows out of
   // the window of dots)
   const MARGIN_FUR = 0.011;
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, 0.6, 0.8); }, none, LF);
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, -0.6, 0.8); }, none, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, 0.6, 0.8); }, outY, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, -0.6, 0.8); }, outY, LF);
   // the back is a face of dots too: fur round its edges, as on the front
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, 0.6, -0.8); }, none, LF);
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, -0.6, -0.8); }, none, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, 0.6, -0.8); }, outY, LF);
+  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, -0.6, -0.8); }, outY, LF);
   // the ends: round tufts
   for (let e = -1; e <= 1; e += 2) {
     addLocks(fd, R, n(170), k, 0, function (p, q) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); q.set(e, p.y * 5, 0.2).normalize(); }, none, L);
