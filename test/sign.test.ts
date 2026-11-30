@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   COLS, ENEMY1, FIG, FONT_CHONK, FONT_STD, ICON_W, POSES, ROWS, Sign, SignPixels, WAY, WORDS,
-  divesOn, figureFor, glyphColumn, poseFor, textWidth, wayFor,
+  divesOn, figureFor, glyphColumn, poseFor, signHue, textWidth, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { Colors, Frame, updateShared } from '../src/visualizer/scene';
 
@@ -87,7 +87,7 @@ const colors: Colors = { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.
 interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
 
 /** Plays the scene on a clock: 126 BPM, phrases bumping the variant, a breakdown and a drop if asked. */
-function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?: number; dt?: (n: number) => number; each?: (s: Sign, beat: number) => void } = {}): Run {
+function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?: number; dt?: (n: number) => number; each?: (s: Sign, beat: number) => void; pull?: number } = {}): Run {
   s.enter();
   let beat = 0, t = 0, variant = opts.v0 || 0, lastInt = -1, origin = 0;
   const run: Run = { frames: 0, dives: 0, diveStarts: [], diveFrames: 0, maxStep: 0, bad: null };
@@ -98,7 +98,8 @@ function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?
     const dt = opts.dt ? opts.dt(i) : 1 / 60;
     t += dt;
     const before = beat;
-    beat += dt * 126 / 60;
+    // the engine's clock is pulled back (or pushed on) a little while the kicks lag (or lead): audio.ts's step
+    beat += dt * 126 / 60 - (opts.pull || 0) * dt;
     const bd = opts.bdFrom !== undefined && beat >= opts.bdFrom && beat < (opts.bdTo === undefined ? 1e9 : opts.bdTo);
     let onDrop = false;
     if (opts.bdTo !== undefined && before < opts.bdTo && beat >= opts.bdTo) { onDrop = true; beat = Math.round(beat); origin = beat; lastInt = beat - 1; }
@@ -246,4 +247,26 @@ test('Sign: the countdown counts the last bar down to the phrase\'s one (4, 3, 2
     },
   });
   assert.deepEqual(seen, [4, 3, 2, 1]);
+});
+
+test('Sign: the dive lands on the music\'s phrase: with the clock pulled or pushed, nothing of the old phrase shows once the new one has', function () {
+  for (const pull of [0.1, 0.3, 0.6, -0.3]) {
+    const s = new Sign();
+    const sc = s as unknown as { hue: number; diving: boolean; diveVariant: number; to: { eye: THREE.Vector3 } };
+    let dv = -1, sawNew = false, arrive: THREE.Vector3 | null = null, landed = -1;
+    const bad: string[] = [];
+    play(s, 24, {
+      v0: 2, pull,
+      each: function (_s, beat) {
+        if (sc.diving && dv < 0) { dv = sc.diveVariant; arrive = sc.to.eye.clone(); }
+        if (dv < 0) return;
+        if (Math.abs(sc.hue - signHue(dv + 1)) < 1e-9) sawNew = true;
+        if (sawNew && Math.abs(sc.hue - signHue(dv)) < 1e-9 && signHue(dv) !== signHue(dv + 1)) bad.push('old colour at beat ' + beat.toFixed(3));
+        if (!sc.diving && landed < 0) landed = beat;
+        if (landed >= 0 && beat < landed + 3 && arrive && sc.to.eye.distanceTo(arrive) > 1e-6) bad.push('old pose at beat ' + beat.toFixed(3));
+      },
+    });
+    assert.ok(dv >= 0 && sawNew && landed > 0, 'a dive ran to its end (pull ' + pull + ')');
+    assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull + ' beats a second');
+  }
 });
