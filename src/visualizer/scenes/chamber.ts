@@ -461,7 +461,7 @@ void main() {
   // against it (a silhouette that stays readable)
   if (uFlood > 0.0) {
     float onL = onLogoHit ? 1.0 : 0.0;
-    vec3 light = mix(uPortalCol, vec3(1.0), 0.25) * 1.05;
+    vec3 light = mix(uPortalCol, vec3(1.0), 0.2) * 0.72;
     col = mix(col, light * (1.0 - 0.92 * onL), uFlood);
   }
   col *= halo;

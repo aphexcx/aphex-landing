@@ -880,7 +880,7 @@ export class Galaxy implements Scene {
     u.uInB.value.copy(this.colArm).lerp(this.colKnot, 0.3);
     u.uEnvBand.value.copy(this.colArm).lerp(u.uCoreCol.value, 0.35).multiplyScalar(0.9);
     u.uFlood.value = gk * gk * gk;
-    atLum(u.uFloodCol.value, C.a, 1).lerp(WHITE, 0.25).multiplyScalar(1.05);
+    atLum(u.uFloodCol.value, C.a, 1).lerp(WHITE, 0.2).multiplyScalar(0.72);
     u.uSideCol.value.copy(this.colArm).multiplyScalar(0.8);
     atLum(u.uSweepCol.value, C.b, 1.2).lerp(WHITE, 0.3);
     this.blobCols.knots.a.copy(this.colKnot).multiplyScalar(1.6); this.blobCols.knots.b.copy(this.colKnot).lerp(WHITE, 0.4).multiplyScalar(1.6);
