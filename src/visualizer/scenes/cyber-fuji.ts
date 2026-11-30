@@ -183,18 +183,20 @@ vec3 sky(vec2 w, float mic, bool full) {
     float night = 1.0 - bat;
     col += stars(w + vec2(uTravel * 0.0015, 0.0)) * smoothstep(-0.1, 0.5, w.y) * (0.35 + 0.9 * night);
     // the milky way, out when the sun is down
-    if (night > 0.05) {
+    // the moon and the milky way fade in from nothing as the sun goes down (no step at the guard)
+    float nf = smoothstep(0.05, 0.25, night);
+    if (nf > 0.0) {
       // a crescent moon rises with the night
       vec2 mp = w - vec2(-1.2 + 0.25 * uFujiP.x, 0.7);
       float md = length(mp);
       float lit = fall(0.072, 0.066, md) * smoothstep(0.058, 0.066, length(mp - vec2(0.03, 0.022)));
-      col += mix(cA, vec3(1.0), 0.75) * (lit * 1.3 + exp(-md * 9.0) * 0.06) * night;
+      col += mix(cA, vec3(1.0), 0.75) * (lit * 1.3 + exp(-md * 9.0) * 0.06) * night * nf;
       vec2 mw = w + vec2(uTravel * 0.0015, 0.0);
       float band = dot(mw - vec2(0.0, 0.75), normalize(vec2(0.35, 1.0)));
       float n = fbm(mw * vec2(2.5, 4.0) + vec2(uTime * 0.01, 0.0));
       float dust = exp(-band * band * 18.0) * smoothstep(0.35, 0.8, n) * smoothstep(0.0, 0.4, w.y);
-      col += mix(cB, cA, n) * dust * 0.07 * night;
-      col -= col * exp(-band * band * 60.0) * smoothstep(0.55, 0.75, fbm(mw * 6.0)) * 0.5 * night; // dark lanes
+      col += mix(cB, cA, n) * dust * 0.07 * night * nf;
+      col -= col * exp(-band * band * 60.0) * smoothstep(0.55, 0.75, fbm(mw * 6.0)) * 0.5 * night * nf; // dark lanes
     }
     // a shooting star at the start of each phrase
     if (uShoot.w > 0.0 && uShoot.w < 1.0) {
@@ -265,6 +267,7 @@ vec3 sky(vec2 w, float mic, bool full) {
     float cloudTime = uTime * 0.5;
     float cm = 0.48 + uCloudBob; // the original's pow(level, 0.7) at the resting level, bobbing on the bar
     float cloudY = -0.9 + cm;
+    float cloudY1 = cloudY;
     float cloudVal1 = sdCloud(cloudUV,
       vec2(0.1 + sin(cloudTime + 140.5) * 0.1, cloudY),
       vec2(1.05 + cos(cloudTime * 0.9 - 36.56) * 0.1, cloudY),
@@ -280,7 +283,8 @@ vec3 sky(vec2 w, float mic, bool full) {
     float cpx = 2.0 / uRes.y / uCam.z;
     float inC = fall(0.075 + cpx, 0.075 - cpx, cloudVal);
     // a dark body that the sun lights from below
-    float under = smoothstep(cloudY + 0.33, cloudY - 0.08, cloudUV.y); // lighter towards the bottom
+    float cy = cloudVal1 < cloudVal2 ? cloudY1 : cloudY; // each cloud's own base
+    float under = fall(cy + 0.33, cy - 0.08, cloudUV.y); // lighter towards the bottom
     vec3 cbody = mix(cC, cB, 0.3) * (0.06 + 0.08 * under) + scol * 0.1 * fall(0.9, 0.0, length(w - sc));
     col = mix(col, cbody, inC);
     vec3 cl = mix(cA, cB, 0.5 + 0.5 * uRoute);

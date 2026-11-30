@@ -35,6 +35,8 @@ import { Solines } from './scenes/solines';
 import { Shaderlamp } from './scenes/shaderlamp';
 import { fractalPyramid } from './scenes/fractal-pyramid';
 import { CyberFuji } from './scenes/cyber-fuji';
+import { DancingCubes } from './scenes/dancing-cubes';
+import { liquidMetal } from './scenes/liquid-metal';
 import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
@@ -404,6 +406,8 @@ function setUp(restored: () => void): Stage {
     function () { return new Shaderlamp(); },
     fractalPyramid,
     function () { return new CyberFuji(); },
+    function () { return new DancingCubes(); },
+    liquidMetal,
     function () { return new Sign(); },
   ];
   const scenes: Scene[] = [];
