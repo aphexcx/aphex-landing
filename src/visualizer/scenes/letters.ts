@@ -576,7 +576,6 @@ export class OwnMove {
   land = [1, 1, 1];     // the entrance: each landing group's flight, 0..1 (1 landed)
   lit = [0, 0, 0];      // the entrance: each landing group's edges lighting as it lands, then fading (0..0.8)
   entering = false;     // an own entrance is under way (not yet home)
-  start = false;        // an own entrance held at its start (arrive 0: through the hand-over before it)
   punch = 0;            // a drop's entrance: the wide lens, 0..1
   // the stage's light, 1 as usual: beams, gates, the floor's grid and trails, the sky's horizon and halo, the
   // chrome's own light (inlays, bevels, the lights on it); and the hologram's added light
@@ -598,7 +597,7 @@ export class OwnMove {
   home = 1;
 
   read(f: Frame): void {
-    this.drift = 0; this.entering = false; this.start = false; this.punch = 0; this.home = 1;
+    this.drift = 0; this.entering = false; this.punch = 0; this.home = 1;
     this.beams = this.gates = this.floor = this.sky = this.chrome = this.lamps = 1;
     this.ghost = 0;
     for (let g = 0; g < 3; g++) { this.fly[g] = 0; this.land[g] = 1; this.lit[g] = 0; }
@@ -619,7 +618,6 @@ export class OwnMove {
     const ar = clamp01(f.arrive);
     if (ar >= 1) return;
     this.entering = true;
-    this.start = ar <= 0;
     // one landing a beat when the move has three beats or more; all three at its end in a single beat
     const st = clamp01((f.moveBeats - 1) / 2);
     let out = 0;
@@ -1297,16 +1295,17 @@ export class Letters extends Base {
     const amp = smooth(0.3, 0.75, a.intensity);      // how hard the choreography goes: ~0 in breakdowns
 
     // ---- A visit begins ----
-    // Whether this is an entrance is the frame's word alone: its own entrance held at its start (own, exit 0,
-    // arrive 0, through the hand-over before it) or just begun. Shown again after the page did not show it (its
-    // slot's clock ran on), the show only clears what its last visit left (a phrase it is no longer in, a latched
-    // turn, a flash, a pop, the shake, the camera's pose): that arms no burst and fires no lock-in.
+    // Whether this is an entrance is the frame's word alone: its own entrance begun (own, exit 0, arrive under 1)
+    // on a frame after one that was not, once; held at its start (arrive 0) it clears nothing more. Shown again
+    // after the page did not show it (its slot's clock ran on), the show only clears what its last visit left (a
+    // phrase it is no longer in, a latched turn, a flash, a pop, the shake, the camera's pose): that arms no burst
+    // and fires no lock-in.
     const ch = this.ch;
     const mv = ch.mv;
     mv.read(f);
     const away = f.beats - this.lastBeats > 1 + 2 * Math.max(a.dt || 0, 0) * Math.max(a.bpm || 0, 0) / 60;
     this.lastBeats = f.beats;
-    if (mv.start || (mv.entering && !ch.inEntrance) || away) { this.clearVisit(); ch.resume(); }
+    if ((mv.entering && !ch.inEntrance) || away) { this.clearVisit(); ch.resume(); }
 
     // ---- Variant: camera, break pattern and colour routing ----
     if (f.variant !== this.lastVariant) {
