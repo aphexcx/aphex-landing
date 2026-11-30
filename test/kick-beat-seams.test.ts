@@ -1,6 +1,8 @@
-// Kick beats across a seam (round 2 of the kick test, the gate's r1 minors 3 and 4): the beat reading
-// keeps nothing across a seam. Nothing arrives for a while (the beats in it skipped), a new input, a drop
-// that moves the clock back onto its downbeat, a clock that steps back across a beat's edge: after each,
+// Kick beats across a seam (round 2 of the kick test, the gate's r1 minors 3 and 4; round 3, r2 minor 3):
+// the beat reading keeps nothing across a seam. Nothing arrives for a while (the beats in it skipped), a
+// new input, a drop that moves the clock back onto its downbeat, a clock that steps back across a beat's
+// edge, the page drawing no frame for a while (a hidden tab, a long hitch: the queued hops are thrown away
+// and the clock offset measured again): after each,
 // no beat is judged on hops from before it and the run of kick beats starts over (a clock stepping back
 // within a beat is no seam: the beat being read goes on). One table; each seam made for real (the
 // harness's stall and drop) or, where the harness cannot make it, on an engine fed hops at chosen places.
@@ -17,16 +19,28 @@ interface Engine {
   kbBeat: number; kbRun: number; kbMaxT: number; kbDone: boolean; bpm: number; beatPos: number; frameDt: number; bassRef: number;
   judgeBeat(...a: unknown[]): void; readBeat(t: number, now: number, eB: number, dB: number, click: number): void; use(inp: unknown): void;
 }
-/** One beat judged: when (the signal's time), which of the clock's beats, its peak's time, the run after it. */
-interface Judged { at: number; beat: number; peak: number; run: number }
+/**
+ * One beat judged: when (the signal's time), which of the clock's beats, its peak's time, the run after it,
+ * and the time of the first hop it was read from (0 where not recorded).
+ */
+interface Judged { at: number; beat: number; peak: number; run: number; from: number }
 
-/** Records every beat the engine judges (its private judgeBeat, wrapped; with or without its argument). */
+/**
+ * Records every beat the engine judges (its private judgeBeat, wrapped; with or without its argument), and
+ * from which hop each beat's reading began (readBeat wrapped: a reading begins where the beat read changes).
+ */
 function recordJudged(e: Engine, log: Judged[]): void {
-  const orig = e.judgeBeat;
+  const orig = e.judgeBeat, read = e.readBeat;
+  let from = -1;
+  e.readBeat = function (t: number, now: number, eB: number, dB: number, click: number): void {
+    const before = e.kbBeat;
+    read.call(e, t, now, eB, dB, click);
+    if (e.kbBeat !== before || from < 0) from = t;
+  };
   e.judgeBeat = function (...a: unknown[]): void {
     const beat = e.kbBeat, peak = e.kbMaxT;
     orig.apply(e, a);
-    log.push({ at: performance.now() / 1000, beat: beat, peak: peak, run: e.kbRun });
+    log.push({ at: performance.now() / 1000, beat: beat, peak: peak, run: e.kbRun, from: from });
   };
 }
 
@@ -51,7 +65,7 @@ function fedEngine(): { e: Engine; log: Judged[]; feed: (pos: number) => void; n
   e.judgeBeat = function (...a: unknown[]): void {
     const beat = e.kbBeat, peak = e.kbMaxT;
     orig.apply(e, a);
-    log.push({ at: clock, beat: beat, peak: peak, run: e.kbRun });
+    log.push({ at: clock, beat: beat, peak: peak, run: e.kbRun, from: 0 });
   };
   const feed = function (pos: number): void {
     clock += 512 / 48000;
@@ -73,6 +87,26 @@ function feedSpan(feed: (pos: number) => void, a: number, b: number): void {
 interface Seam { seam: string; check: () => void }
 const SEAMS: Seam[] = [
   {
+    seam: 'the page draws no frame for 2 s (a hidden tab or a long hitch: the hops queued in it are dropped)',
+    check: function () {
+      // A late-bass groove at 150 BPM, no frame drawn from 18.95 to 20.95 s (mid-beat); the audio goes on
+      const was = SR; setRate(48000);
+      const log: Judged[] = [];
+      try {
+        const tr = new Track(30, 131);
+        lateBars(tr, 0.5, 150, 0, 18);
+        let wrapped = false;
+        run(tr, { renderStalls: [[18.95, 20.95]], probe: function (_t, eng) { if (!wrapped) { recordJudged(eng as unknown as Engine, log); wrapped = true; } } });
+      } finally { setRate(was); }
+      const after = log.filter(function (j) { return j.at >= 20.95; });
+      assert.ok(after.length > 10, 'beats are read after the gap');
+      // The frame after the gap keeps the last second of hops (from 19.95 s): no reading begun before is judged
+      const stale = after.filter(function (j) { return j.from < 19.9 || j.peak < 19.9; });
+      assert.deepEqual(stale, [], 'no beat judged after the gap was read from hops before the ones it kept');
+      assert.ok(after[0].run <= 1, 'the run starts over after the gap (first beat after it: run ' + after[0].run + ')');
+    },
+  },
+  {
     seam: 'nothing arrives for 2.9 s (an input stall, the beats in it skipped)',
     check: function () {
       // The gate's case: a late-bass groove at 150 BPM, the input dead from 18.95 to 21.85 s (mid-beat)
@@ -86,8 +120,8 @@ const SEAMS: Seam[] = [
       } finally { setRate(was); }
       const after = log.filter(function (j) { return j.at > 21.85; });
       assert.ok(after.length > 10, 'beats are read after the stall');
-      const stale = after.filter(function (j) { return j.peak < 21.85; });
-      assert.deepEqual(stale, [], 'no beat judged after the stall holds a peak from before its end');
+      const stale = after.filter(function (j) { return j.from < 21.85 || j.peak < 21.85; });
+      assert.deepEqual(stale, [], 'no beat judged after the stall was read from hops before its end');
       assert.ok(after[0].run <= 1, 'the run starts over after the stall (first beat after it: run ' + after[0].run + ')');
     },
   },

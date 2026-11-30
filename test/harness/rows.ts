@@ -98,7 +98,7 @@ const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
 const QUIET_RETURN_KINDS = BREAKDOWN_KINDS.concat(['lone']);
 const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression against 79af6c0, its fix the next PR: a breakdown with no kick and no bass carried by snares over a pad is heard as steady kicks at a low level (a turn of the master), so the show never rests in it and the return gets no drop';
 // The kick beats (the kick test, step 2b): what stays as main
-const LIM_LATE_DROP = 'a late-bass return whose bass passes the drop test 130 ms after its click (150 BPM, hats on the offbeats): the drop re-anchors the beat clock a third of a beat off the kick, the third steady kick beat comes a beat after the two bars of proof, and the return is called off: the show rests on through the drums (main the same: it calls off every late-bass return)';
+const LIM_LATE_DROP = 'a late-bass return whose bass passes the drop test 130 ms after its click (150 BPM, hats on the offbeats): the drop re-anchors the beat clock a third of a beat off the kick, the third steady kick beat comes a beat after the two bars of proof, and the return is called off (main the same: it calls off every late-bass return); the show rests on until the kick beats leave the breakdown (main rests on through the drums)';
 const LIM_BASS_NOTES = 'a breakdown whose bass notes rise in 40 ms or less passes main\'s kick test: the show rests late or not at all, and the drop comes late or not at all (main the same; the kick test\'s fault, which the kick beats leave as it is)';
 const LIM_SLOW_OFFBEAT = 'at 90 and 100 BPM the groove\'s offbeat bass note passes main\'s kick test: the kick effects fire on it (half a beat after the kick) as well as on the kick (main the same; the kick test\'s own fault, as under a kick without its fundamental)';
 const LIM_PUNCH_BASS = 'under a kick without its fundamental, the offbeat bass note passes main\'s kick test: the kick effects fire on it as well as on the kick (main the same)';
@@ -813,11 +813,13 @@ function lateBass(bpm: number, late: number, hats: LateHats): Row {
     return {
       track: tr,
       expect: {
-        bpm: bpm, peak: [[6, k1[k1.length - 1] + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]],
-        drops: [back], drums: [[k1[0], k1[k1.length - 1]], [back, k2[k2.length - 1]]],
+        // Under LIM_LATE_DROP the return is called off two bars after its flash, and the grooves play from
+        // the end of that call-off's proof (the gate's r2 major 1: the breakdown is left on the kick beats)
+        bpm: bpm, peak: [[6, k1[k1.length - 1] + 1.5], [lateDrop ? back + callOff(bpm) + KB_PROVED_BEATS * bs + 0.2 : back + 0.5, secs]],
+        rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[k1[0], k1[k1.length - 1]], [back, k2[k2.length - 1]]],
       },
     };
-  }, lateDrop ? { limit: LIM_LATE_DROP, limitKinds: ['peak', 'drop', 'lone', 'B'] } : {});
+  }, lateDrop ? { limit: LIM_LATE_DROP, limitKinds: ['drop', 'lone', 'B'] } : {});
 }
 
 export type BassBreak = 'the groove\'s bass without its kick' | 'bass notes on every beat' | 'a rolling bass in sixteenths' | 'a lone impact, then a moving bass';
@@ -934,13 +936,13 @@ export const LATE_PHASE_MS = 60;
  */
 export const KB_PROVED_BEATS = 4.5;
 
-/** Bars b0 to b1 of the late-bass groove (the kick whose sub peaks 85 ms after its click, hats on the sixteenths). */
-function lateGroove(tr: Track, bpm: number, b0: number, b1: number): void {
+/** Bars b0 to b1 of the late-bass groove (the kick whose sub peaks 85 ms after its click, hats on the sixteenths or the offbeats). */
+function lateGroove(tr: Track, bpm: number, b0: number, b1: number, hats: LateHats = 'sixteenths'): void {
   const bs = 60 / bpm;
   for (let b = b0 * 4; b < b1 * 4; b++) {
     const t = T0 + b * bs;
     tr.lateKick(t, 0.6, 0.085, 50, 0.3);
-    for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+    for (let s = 1; s < 4; s++) if (hats === 'sixteenths' || s === 2) tr.hat(t + s * bs / 4, 0.05);
     tr.rollNote(t + bs / 4, bs * 0.62, 0.15, 55, 0.04);
   }
 }
@@ -1046,6 +1048,94 @@ export function round2Rows(): Row[] {
   const out: Row[] = [];
   for (const bpm of READER_TEMPOS) for (const reader of KICK_READERS) for (const signal of KICK_SIGNALS) out.push(kickReader(bpm, reader, signal));
   for (const bpm of READER_TEMPOS) for (const what of ['bass', 'pad'] as const) for (const rel of SIDECHAIN_RELEASE) out.push(sidechained(bpm, what, rel));
+  return out;
+}
+
+// ---- Round 3 of the kick test (the gate's r2): leaving a breakdown reads the one answer too ----
+
+export type ExitCase = 'from the start' | 'after a called-off return' | 'its first kick unheard' | 'its first kick unheard, in doubt';
+export const EXIT_CASES: ExitCase[] = ['from the start', 'after a called-off return', 'its first kick unheard', 'its first kick unheard, in doubt'];
+export const EXIT_TEMPOS = [140, 150];
+
+/**
+ * Leaving a breakdown, the one reader of the kick round 2 left on the kick test alone (the gate's r2 major 1).
+ * Each case with a late-bass groove (the kick test hears few of its kicks) and a normal one (it hears them):
+ * 'from the start': the groove with its bass and pad from bar 0, the tempo still locking from the default
+ * when the engine may first rest (10 s in). 'after a called-off return': 16 bars, 8 bars of a pad whose
+ * last 4 build with snares and a riser, 16 bars back, hats on the offbeats; at 150 BPM the late-bass return
+ * flashes and is called off (main the same, LIM_LATE_DROP's mechanism), then its grooves play. 'its first
+ * kick unheard': 16 bars, then 8 bars of a pad over a held sub that goes on under the return, so the
+ * kick test hears none of the late-bass return's kicks. '..., in doubt': the same 20 s after a lone impact was
+ * called off. With the late-bass groove the show leaves the breakdown on its kick beats, without a flash
+ * (a flash marks a kick the kick test heard), within KB_PROVED_BEATS of the drums (of the call-off after a
+ * called-off return). 128 BPM is left out: there the kick test hears this late-bass groove (115 of 128).
+ */
+function kickExit(bpm: number, c: ExitCase, signal: 'a late-bass groove' | 'a normal groove'): Row {
+  const late = signal === 'a late-bass groove';
+  const name = 'leaving a breakdown, ' + c + ': ' + signal + ' @' + bpm;
+  return lazy(name, 48000, function () {
+    const bs = 60 / bpm, bar = 4 * bs, proved = KB_PROVED_BEATS * bs;
+    const hats: LateHats = c === 'after a called-off return' ? 'offbeat' : 'sixteenths';
+    const play = function (tr: Track, b0: number, b1: number): void {
+      if (late) lateGroove(tr, bpm, b0, b1, hats);
+      else groove(tr, bpm, b0 * 4, b1 * 4, { bass: true, pad: false });
+    };
+    if (c === 'from the start') {
+      const secs = T0 + 32 * bar + 1;
+      const tr = new Track(secs, 151);
+      play(tr, 0, 32);
+      tr.pad(T0, secs - 0.5, 0.04);
+      // The engine may rest from 10 s while its tempo still locks; the drums must be playing by 20 s
+      return { track: tr, expect: { bpm: bpm, peak: [[20, secs]], drops: [], drums: [[20, secs - 1]] } };
+    }
+    const doubt = c === 'its first kick unheard, in doubt';
+    const b1 = 16, b2 = doubt ? 32 : 24, b3 = b2 + 16;
+    const stop = T0 + b1 * bar, back = T0 + b2 * bar, secs = T0 + b3 * bar + 1;
+    const tr = new Track(secs, 157);
+    play(tr, 0, b1);
+    tr.pad(stop, back, 0.05);
+    const hit = doubt ? back - 6 * bar : 0;
+    if (hit) tr.impact(hit, 0.5);
+    if (c === 'after a called-off return') {
+      tr.riser(back - 4 * bar, back, 0.25);
+      for (let b = 0; b < 16; b++) {
+        const per = b < 8 ? 2 : 4; // two bars of eighths, then two of sixteenths
+        for (let s = 0; s < per; s++) tr.snare(back - 4 * bar + b * bs + s * bs / per, 0.2 + 0.2 * b / 16);
+      }
+    }
+    if (c !== 'after a called-off return') tr.sub(stop, secs - 0.5, 0.25, 50);
+    play(tr, b2, b3);
+    tr.returns.push(back);
+    const lastKick = stop - bs, lastBack = T0 + b3 * bar - bs;
+    const restEnd = c === 'after a called-off return' ? back - 4 * bar - 0.05 : back - 0.05;
+    const rest: [number, number][] = hit ? [[stop + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, restEnd]] : [[stop + 6, restEnd]];
+    if (c === 'after a called-off return' && late) {
+      // The return's flash is called off two bars later (main the same); the grooves play from its proof's end
+      const off = back + callOff(bpm) + 0.3;
+      return {
+        track: tr,
+        expect: { bpm: bpm, peak: [[6, lastKick + 1.5], [off + proved + 0.2, secs]], rest: rest, drums: [[T0, lastKick], [off + proved, lastBack]] },
+      };
+    }
+    if (late) {
+      // No kick the kick test hears comes back: the kick beats leave the breakdown, with no flash
+      return {
+        track: tr,
+        expect: { bpm: bpm, peak: [[6, lastKick + 1.5], [back + proved + 0.2, secs]], rest: rest, drops: [], lone: hit ? [hit] : undefined, drums: [[T0, lastKick], [back + proved, lastBack]] },
+      };
+    }
+    const provedLate = doubt ? PROVED_LATE : DROP_LATE;
+    return {
+      track: tr,
+      expect: { bpm: bpm, peak: [[6, lastKick + 1.5], [back + provedLate + 0.2, secs]], rest: rest, drops: [back], lone: hit ? [hit] : undefined, dropLate: doubt ? PROVED_LATE : undefined },
+    };
+  }, c === 'after a called-off return' && late ? { limit: LIM_LATE_DROP, limitKinds: ['drop', 'lone'] } : {});
+}
+
+/** Round 3's table: leaving a breakdown, each case x a late-bass and a normal groove x each tempo. */
+export function round3Rows(): Row[] {
+  const out: Row[] = [];
+  for (const bpm of EXIT_TEMPOS) for (const c of EXIT_CASES) for (const s of ['a late-bass groove', 'a normal groove'] as const) out.push(kickExit(bpm, c, s));
   return out;
 }
 
@@ -1370,5 +1460,6 @@ export function rows(): Row[] {
   for (const k of ['snares 2 and 4', 'quarter snares', 'impact, then a quiet thump', 'impact, then a snare build', 'impact, then a quiet thump over a held sub'] as const) out.push(gateR5(k));
   for (const r of lateBassRows()) out.push(r);
   for (const r of round2Rows()) out.push(r);
+  for (const r of round3Rows()) out.push(r);
   return out.concat(sweeps());
 }

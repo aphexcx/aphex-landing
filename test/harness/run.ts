@@ -62,6 +62,12 @@ export interface RunOpts {
   keepHops?: boolean;
   /** The input stalls in these spans (s): its samples never reach the engine's callback, as a dead input. */
   stalls?: [number, number][];
+  /**
+   * The page draws no frame in these spans (s): a hidden tab or a long hitch. The audio callback goes on, so
+   * hops queue up; the frame after the span runs with the page's dt, clamped at 0.5 s as main.ts does. The
+   * run's per-frame records hold the last drawn frame meanwhile, and the probe is not called.
+   */
+  renderStalls?: [number, number][];
   /** Called after every frame with the engine, the director and the frame (tests that read the engine's state). */
   probe?: (t: number, engine: AudioEngine, director: Director, f: AudioFrame) => void;
 }
@@ -113,6 +119,8 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     },
   };
   let delivered = 0; // samples handed to the callback
+  let drawn = 0;     // when the last frame was drawn
+  let skipped = false;
   let cur = director.cur;
   const seen = new Set([cur]);
   for (let i = 0; i < nFrames; i++) {
@@ -137,7 +145,17 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
       delivered += size;
     }
     setNow(t);
-    const f: AudioFrame = engine.update(t, 1 / fps);
+    if ((opts.renderStalls || []).some(function (w) { return t >= w[0] && t < w[1]; })) {
+      if (i > 0) {
+        r.times[i] = t; r.beatPos[i] = r.beatPos[i - 1]; r.bpm[i] = r.bpm[i - 1]; r.locked[i] = r.locked[i - 1];
+        r.breakdown[i] = r.breakdown[i - 1]; r.peakScene[i] = r.peakScene[i - 1];
+      }
+      skipped = true;
+      continue;
+    }
+    const f: AudioFrame = engine.update(t, skipped ? Math.min(0.5, t - drawn) : 1 / fps);
+    drawn = t;
+    skipped = false;
     director.update(f);
     r.times[i] = t;
     r.beatPos[i] = f.beatPos;
