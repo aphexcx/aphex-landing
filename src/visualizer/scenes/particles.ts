@@ -13,9 +13,16 @@
 // into its next shape (the logo stays) and moves the camera to its next path; the highs make sparks flare into
 // four-point glints; the bass swells the floor; breakdowns slow everything to a drift and dim the floor and the
 // shafts; a drop blows the swarm and a quarter of the logo's sparks outward and pulls them back in.
+//
+// Its own exit and entrance (artifacts/aphex-landing/briefs-20261128/transitions-interface.md): the logo comes
+// apart into its sparks. As it leaves, a slow wind takes them off the letters, the far end of the logo first, each
+// spark flaring as it lets go and going out as it drifts away towards the lens, the swarm and the embers with them,
+// until only the floor, the dust and the sky are left; as it comes in, the same wind brings them back and they
+// settle into the letters. On a drop everything bursts out of one point of light at the logo's heart, each spark at
+// its own speed, overshooting its place and settling, and the floor and the dust come back behind a front of light.
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { logoGeometry, logoSdfTexture } from '../logo';
 import { Base, persp } from './kit';
 
@@ -33,6 +40,7 @@ const LAG = 0.05;           // seconds: a streak reaches back this far
 const HIST = 24;            // snapshots kept for the streaks
 const TRAVEL_WRAP = 1024;   // every travel-driven pattern repeats within this many beats
 const SHAPES = 5;           // halo, ring, helix, echo, vortex
+const STATE = 20;           // the state the streaks are drawn from: uSa..uSe (see HEAD)
 
 // ---------------------------------------------------------------------------
 // GLSL shared by every particle layer: state uniforms, and emit(), which draws one particle as a screen-space
@@ -41,8 +49,9 @@ const HEAD = GLSL_COMMON + /* glsl */ `
 #define FLOOR_Y ${FLOOR_Y.toFixed(2)}
 // state now: (time, travel, burst, shock radius) (shock amp, morph, pulse, drop) (shape a, shape b, spin, -)
 // (the kick before's shock radius and amp, the bar's blast radius and amp)
-uniform vec4 uSa, uSb, uSc, uSd;
-uniform vec4 uPa, uPb, uPc, uPd;   // the same a moment ago
+// (its own move: how far the logo has come apart on the wind, how far the drop's burst still is in its point, -, -)
+uniform vec4 uSa, uSb, uSc, uSd, uSe;
+uniform vec4 uPa, uPb, uPc, uPd, uPe;   // the same a moment ago
 uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
 uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
@@ -66,6 +75,35 @@ float glintOf(float seed, float t, float p) {
   float s = t * 2.2 + seed * 17.0;
   float on = step(1.0 - p, hash11(mod(floor(s), 4096.0) * 7.31 + seed * 413.7));   // mod: precise after hours
   return on * sin(fract(s) * PI);
+}
+
+// Its own exit and entrance. Each of these is exactly nothing (no offset, x1, 1) while the show simply plays
+// (apart = 0, point = 0), so the picture is then exactly the usual one.
+// How far along its way off on the wind a spark is (0 home, 1 gone): each lets go at its own moment, the logo's
+// downwind end (x = 5) first; x is a fixed place of the spark's (in the logo), r a random of its own.
+float awayOf(float apart, float x, float r) {
+  float o = clamp(0.55 * r + 0.45 * (0.5 - x * 0.0833), 0.0, 1.0);
+  return smoothstep(o * 0.6, o * 0.6 + 0.4, apart);
+}
+// Where the wind has carried it, g of its way: off to the right, up and towards the lens, each on its own line,
+// swirling a little as it goes (t: the scene's clock, so a spark held part of the way off still drifts).
+vec3 windOf(float g, vec3 q, float t) {
+  vec3 w = vec3(1.0, 0.45, 0.4) + (q - 0.5) * vec3(0.8, 1.0, 1.4);
+  return w * (g * g * 10.0) + vec3(sin(t * 0.9 + q.x * 40.0), sin(t * 0.7 + q.y * 40.0), cos(t * 0.8 + q.z * 40.0)) * g * 0.8;
+}
+// Its light on the way: it flares as it lets go and goes out as it drifts off.
+float fadeOf(float g) { return (1.0 + 0.9 * sin(g * PI)) * (1.0 - smoothstep(0.3, 1.0, g)); }
+// The drop's burst: how far out of the point a spark is (0 in the point, past 1 as it overshoots, 1 at home);
+// each at its own speed (r), all of them home exactly when the burst is over.
+float burstOf(float point, float r) {
+  float a = clamp((1.0 - point) / (1.0 - 0.45 * r), 0.0, 1.0);
+  float x = a - 1.0;
+  return 1.0 + x * x * (2.70158 * x + 1.70158);
+}
+// And its front: how far from the logo's heart the world has come back (80 at rest: past all of it); 1 inside.
+float revealOf(float d, float point) {
+  float R = 80.0 * (1.0 - point * point * point);
+  return 1.0 - smoothstep(R - 6.0, R, d);
 }
 
 // camBlur: how much of the camera's own motion the streak shows (the logo keeps its shape under camera moves)
@@ -130,7 +168,8 @@ void main() {
 // The logo's sparks. aA.xyz: a point on the surface of the extruded logo, aA.w: 0 front face, 1 back face, 2 wall;
 // aB: random; aC.xyz: the surface's outward normal, aC.w: random.
 const LOGO_VS = HEAD + /* glsl */ `
-vec3 logoPos(vec4 sa, vec4 sb, vec4 sd) {
+float own() { return fract(aB.x * 5.37 + aC.w * 3.11); }   // the spark's random for its own move
+vec3 logoPos(vec4 sa, vec4 sb, vec4 sd, vec4 se) {
   vec3 p = aA.xyz;
   vec3 n = aC.xyz;
   float t = sa.x;
@@ -147,11 +186,13 @@ vec3 logoPos(vec4 sa, vec4 sb, vec4 sd) {
   p += vec3(p.xy / max(dd, 0.3) * 0.06, 0.18) * wave;
   // a drop blows a loose quarter away; it falls back in as the flash fades
   p += dir * sb.w * step(0.75, aC.w) * (1.0 + 4.0 * aB.y);
-  return p;
+  // its own move: the wind takes it off the letter, or the drop's burst throws it out of the point
+  p += windOf(awayOf(se.x, aA.x, own()), aB.zwy, t);
+  return p * burstOf(se.y, own());
 }
 void main() {
-  vec3 p1 = logoPos(uSa, uSb, uSd);
-  vec3 p0 = logoPos(uPa, uPb, uPd);
+  vec3 p1 = logoPos(uSa, uSb, uSd, uSe);
+  vec3 p0 = logoPos(uPa, uPb, uPd, uPe);
   float wall = step(1.5, aA.w);
   float shade = 1.0;
 #ifdef MIRROR
@@ -175,8 +216,10 @@ void main() {
   // sparks thrown off by the kick or the drop burn hotter
   lift += abs(uSa.z) * 3.0 * smoothstep(0.8, 1.0, aB.w) + uSb.w * 1.5 * step(0.75, aC.w);
   lift += 1.1 * shock(length(aA.xy), uSa, uSb, uSd, 1.5, 1.0);
-  vec3 col = c * 0.115 * lift * shade;
-  float g = glintOf(aB.x, uSa.x, uGlintP) * shade;
+  // its own move: a spark flares and goes out on the wind; out of the drop's point its light grows with it
+  float mv = fadeOf(awayOf(uSe.x, aA.x, own())) * min(1.0, burstOf(uSe.y, own()));
+  vec3 col = c * 0.115 * lift * shade * mv;
+  float g = glintOf(aB.x, uSa.x, uGlintP) * shade * min(1.0, mv);
   emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * 0.45, 1.0, 0.2);
 }`;
 
@@ -228,7 +271,8 @@ vec4 shape(float s, vec4 sa, vec4 sc) {
   float th = r.y * TAU + zz * 0.11 + spin * 0.6;
   return vec4(cos(th) * rad, sin(th) * rad * 0.8, zz, smoothstep(-66.0, -50.0, zz));
 }
-vec4 swarmPos(vec4 sa, vec4 sb, vec4 sc, vec4 sd) {
+float own() { return fract(aB.w * 5.37 + aA.w * 3.11); }   // the spark's random for its own move
+vec4 swarmPos(vec4 sa, vec4 sb, vec4 sc, vec4 sd, vec4 se) {
   vec4 P = shape(sc.x, sa, sc);
   if (sb.y > 0.0) {
     // morphing: each spark leaves at its own moment and arcs out on its way to the next shape
@@ -243,29 +287,34 @@ vec4 swarmPos(vec4 sa, vec4 sb, vec4 sc, vec4 sd) {
   p += o * shock(d, sa, sb, sd, 0.7, 1.0) * 0.7;
   p += o * sb.w * (3.0 + 10.0 * aB.z);
   p += vec3(sin(sa.x * 0.9 + aB.x * 40.0), cos(sa.x * 0.7 + aB.y * 40.0), 0.0) * 0.04;
-  return vec4(p, P.w);
+  // its own move: the wind takes it off with the logo (in the order of the logo's outline point it carries), or
+  // the drop's burst throws it out of the point
+  p += windOf(awayOf(se.x, aC.x, own()), aB.yzx, sa.x);
+  return vec4(p * burstOf(se.y, own()), P.w);
 }
 void main() {
-  vec4 q1 = swarmPos(uSa, uSb, uSc, uSd);
+  vec4 q1 = swarmPos(uSa, uSb, uSc, uSd, uSe);
   float comet = step(0.986, aB.w);
   vec4 q0 = comet > 0.5
-    ? swarmPos(vec4(uSa.x, uSa.y - 0.5, uSa.zw), uSb, vec4(uSc.xy, uSc.z - 0.3, uSc.w), uSd)
-    : swarmPos(uPa, uPb, uPc, uPd);
+    ? swarmPos(vec4(uSa.x, uSa.y - 0.5, uSa.zw), uSb, vec4(uSc.xy, uSc.z - 0.3, uSc.w), uSd, uSe)
+    : swarmPos(uPa, uPb, uPc, uPd, uPe);
   float big = step(0.97, aB.z);
   float size = (0.011 + 0.014 * aB.y) * (1.0 + 2.0 * big + 0.8 * comet);
   // colour by depth: sparks in front of the logo run hot, those behind it cool
   float dz = clamp(q1.z / 9.0 + 0.5, 0.0, 1.0);
   vec3 c = mix(uSwB, uSwA, dz * 0.7 + aB.x * 0.3);
   c = mix(c, uHot, step(0.93, aB.x) * 0.85);
-  float b = 0.085 * clamp(q1.w, 0.0, 1.5) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big);
-  float g = glintOf(aB.y, uSa.x, uGlintP * 2.0) * step(0.2, q1.w);
+  float mv = fadeOf(awayOf(uSe.x, aC.x, own())) * min(1.0, burstOf(uSe.y, own()));   // its own move's light
+  float b = 0.085 * clamp(q1.w, 0.0, 1.5) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
+  float g = glintOf(aB.y, uSa.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
 }`;
 
 // Embers: sparks that peel off the letters' edges, rise and swirl away, cooling as they go. Same attributes as
 // the logo's sparks (a wall point, random, normal).
 const EMBER_VS = HEAD + /* glsl */ `
-vec3 emberPos(vec4 sa, vec4 sb, out float age) {
+float own() { return fract(aB.y * 5.37 + aC.w * 3.11); }   // the ember's random for its own move
+vec3 emberPos(vec4 sa, vec4 sb, vec4 se, out float age) {
   float life = 2.4 + 2.2 * aB.x;
   age = fract(sa.x / life + aB.y);
   float t = age * life;
@@ -274,14 +323,17 @@ vec3 emberPos(vec4 sa, vec4 sb, out float age) {
   p += v * t + vec3(sin(t * 1.3 + aB.w * 30.0), sin(t * 1.1 + aB.z * 25.0), cos(t * 0.9 + aB.x * 20.0)) * age * age * 1.1;
   vec3 o = unit(p - vec3(0.0, 0.0, -1.0));
   p += o * (sa.z * 1.4 * (0.3 + age) + sb.w * (2.0 + 6.0 * aB.z));
-  return p;
+  // its own move: it goes with the wall it rose from (on the wind, or out of the drop's point)
+  p += windOf(awayOf(se.x, aA.x, own()), aB.wxz, sa.x);
+  return p * burstOf(se.y, own());
 }
 void main() {
   float age, age0;
-  vec3 p1 = emberPos(uSa, uSb, age);
-  vec3 p0 = emberPos(uPa, uPb, age0);
+  vec3 p1 = emberPos(uSa, uSb, uSe, age);
+  vec3 p0 = emberPos(uPa, uPb, uPe, age0);
   if (age0 > age) p0 = p1;                      // reborn: no streak back from where it died
-  float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.45, 1.0, age));
+  float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.45, 1.0, age))
+             * fadeOf(awayOf(uSe.x, aA.x, own())) * min(1.0, burstOf(uSe.y, own()));
   vec3 c = mix(uHot, mix(uLogoB, uSwB, 0.5), smoothstep(0.0, 0.5, age));
   float b = 0.28 * fade * (0.7 + 0.5 * uBeat * uInt + 0.4 * uHigh);
   emit(p1, p0, 0.016 * (1.0 - 0.6 * age) * (0.6 + 0.8 * aB.w), c * b, 0.0, 0.0, uMaxStreak, 1.0, 1.0);
@@ -290,18 +342,20 @@ void main() {
 // The blast: on the bar's first kick, a ring of sparks thrown out round the logo. aA, aB: random.
 const BLAST_VS = HEAD + /* glsl */ `
 // an ellipse just outside the logo's outline, growing from there
-vec3 blastPos(float R, float t) {
+vec3 blastPos(float R, float t, vec4 se) {
   float a = aA.x * TAU;
   float k = R * (0.92 + 0.16 * aB.x);
-  return vec3(cos(a) * (5.9 + k), sin(a) * (1.75 + k * 0.7), (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3);
+  return vec3(cos(a) * (5.9 + k), sin(a) * (1.75 + k * 0.7), (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3)
+         * burstOf(se.y, aB.z);                 // its own move: out of the drop's point with the rest
 }
 void main() {
   float R1 = uSd.z * 0.85, R0 = uPd.z * 0.85;
   float A = uSd.w;
-  vec3 p1 = blastPos(R1, uSa.x);
-  vec3 p0 = blastPos(R0, uPa.x);
+  vec3 p1 = blastPos(R1, uSa.x, uSe);
+  vec3 p0 = blastPos(R0, uPa.x, uPe);
   if (R0 > R1) p0 = p1;                         // a new kick restarts the ring: no streak back across the screen
-  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8;
+  // (as the logo comes apart on the wind its ring goes out with it)
+  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8 * (1.0 - uSe.x) * min(1.0, burstOf(uSe.y, aB.z));
   vec3 c = mix(uHot, uLogoB, aB.z * 0.7);
   emit(p1, p0, 0.016 + 0.01 * aB.w, c * b, 0.0, 0.0, uMaxStreak * 1.4, 0.6, 1.0);
 }`;
@@ -318,7 +372,8 @@ void main() {
   vec3 p0 = dustPos(uPa);
   float mote = step(0.955, aB.z);
   float size = (0.012 + 0.016 * aB.y) * (1.0 + 4.0 * mote);
-  float fade = smoothstep(-44.0, -30.0, p1.z);
+  // (on a drop it comes back behind the burst's front)
+  float fade = smoothstep(-44.0, -30.0, p1.z) * revealOf(length(p1), uSe.y);
   vec3 c = mix(uSwB, uSwA, aB.x) * (0.07 + 0.22 * mote) * fade * (0.8 + 0.3 * uBeat * uInt);
   float g = glintOf(aB.w, uSa.x, uGlintP * 3.0) * fade;
   emit(p1, p0, size, c + uHot * g * 0.3, g, 0.0, uMaxStreak * 1.5, 1.5, 1.0);
@@ -344,6 +399,9 @@ void main() {
   float fog = exp(-dist * 0.035) * smoothstep(-48.0, -36.0, p1.z);
   vec3 c = mix(uSwB, uLogoA, min(1.0, ring)) * (0.12 + 2.2 * ring) * fog * (0.85 + 0.3 * uBeat * uInt)
           * (0.3 + 0.7 * clamp(uInt, 0.0, 1.0));
+  // its own move: on a drop the floor comes back behind the burst's front, a ring of light running out on it
+  float r = length(p1.xz), pt = uSe.y;
+  c = c * revealOf(r, pt) + uLogoA * fog * pt * 0.9 * exp(-sq((r - 80.0 * (1.0 - pt * pt * pt)) * 0.3));
   emit(p1, p0, 0.02 + 0.01 * aB.x, c, 0.0, 0.0, uMaxStreak * 0.2, 0.6, 0.5);
 }`;
 
@@ -540,12 +598,21 @@ export class Particles extends Base {
   kind: Kind = 'both';
   bloom = 0.7;
   camera = persp(50);
+  /**
+   * Its own exit and entrance (transitions-interface.md): the logo comes apart into its sparks on a slow wind as it
+   * leaves at a breakdown or moves on at a phrase, and the wind brings them back into the letters as it comes in at a
+   * breakdown or a return; on a drop it bursts out of one point of light, inside the beat, after the cut.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' } },
+  };
 
   private u = {
     uSa: { value: new THREE.Vector4() }, uSb: { value: new THREE.Vector4() }, uSc: { value: new THREE.Vector4() },
-    uSd: { value: new THREE.Vector4() },
+    uSd: { value: new THREE.Vector4() }, uSe: { value: new THREE.Vector4() },
     uPa: { value: new THREE.Vector4() }, uPb: { value: new THREE.Vector4() }, uPc: { value: new THREE.Vector4() },
-    uPd: { value: new THREE.Vector4() },
+    uPd: { value: new THREE.Vector4() }, uPe: { value: new THREE.Vector4() },
     uPrevVP: { value: new THREE.Matrix4() },
     uFocus: { value: 12 }, uAperture: { value: 0.02 }, uGlintP: { value: 0.002 },
     uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 },
@@ -581,7 +648,7 @@ export class Particles extends Base {
   private hist: Snap[] = [];
   private head = 0;
   private filled = 0;
-  private state = new Float32Array(16);
+  private state = new Float32Array(STATE);
   private vp = new THREE.Matrix4();
   private v3 = new THREE.Vector3();
   private tgt = { la: new THREE.Color(), lb: new THREE.Color(), sa: new THREE.Color(), sb: new THREE.Color(), hot: new THREE.Color(), ka: new THREE.Color(), kb: new THREE.Color() };
@@ -589,7 +656,7 @@ export class Particles extends Base {
 
   constructor() {
     super();
-    for (let i = 0; i < HIST; i++) this.hist.push({ t: -1e9, s: new Float32Array(16), vp: new THREE.Matrix4() });
+    for (let i = 0; i < HIST; i++) this.hist.push({ t: -1e9, s: new Float32Array(STATE), vp: new THREE.Matrix4() });
     const uni = Object.assign({}, U, this.u);
     const mat = (vs: string, defines?: Record<string, string>): THREE.ShaderMaterial => new THREE.ShaderMaterial({
       uniforms: uni, vertexShader: vs, fragmentShader: FS, defines: defines || {},
@@ -794,12 +861,22 @@ export class Particles extends Base {
     this.u.uSweep.value = -8 + this.sweepT * bps * 16;
     this.u.uSweepAmp.value = 0.35 + 0.65 * i1;
 
+    // Its own exit and entrance (transitions-interface.md): how far the logo has come apart on the wind (`apart`),
+    // or, on a drop, how far its burst still is in the point (`point`). Pure functions of exit / arrive, 0 while no
+    // own move plays, so the picture is then exactly the usual one and a change called off runs back cleanly; the
+    // streaks follow the move both ways, as it is in the state they are drawn from.
+    const down = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    const point = f.moment === 'drop' ? down : 0;
+    const apart = f.moment === 'drop' ? 0 : down;
+    const ae = apart * apart * (3 - 2 * apart);
+
     // State now
     const s = this.state;
     s[0] = this.clock; s[1] = this.trav + shove; s[2] = this.burst; s[3] = this.shockR;
     s[4] = this.shockA; s[5] = this.morph; s[6] = this.pulse; s[7] = drop;
     s[8] = this.shapeA; s[9] = this.shapeB; s[10] = this.spin; s[11] = 0;
     s[12] = this.shock2R; s[13] = this.shock2A; s[14] = this.blastR; s[15] = this.blastA;
+    s[16] = apart; s[17] = point; s[18] = 0; s[19] = 0;
 
     // Camera: each phrase picks the next path; the move to it glides over a few seconds
     this.camT += dt * (0.3 + 0.7 * i1);
@@ -812,8 +889,8 @@ export class Particles extends Base {
       this.cam[i] += this.camV[i] * dt;
     }
     const c = this.cam;
-    // a breakdown drifts the camera back for a wider, calmer picture
-    const dist = c[0] + 2.2 * (1 - i1) - 0.5 * shove - 0.25 * this.burst;
+    // a breakdown drifts the camera back for a wider, calmer picture (and so does the logo coming apart)
+    const dist = c[0] + 2.2 * (1 - i1) - 0.5 * shove - 0.25 * this.burst + 2.6 * ae;
     const cx = c[3] + Math.sin(c[1]) * dist;
     this.camera.position.set(cx, c[2], Math.cos(c[1]) * dist);
     this.camera.up.set(Math.sin(c[6]), Math.cos(c[6]), 0);
@@ -841,14 +918,16 @@ export class Particles extends Base {
     u.uSa.value.set(s[0], s[1], s[2], s[3]); u.uSb.value.set(s[4], s[5], s[6], s[7]); u.uSc.value.set(s[8], s[9], s[10], s[11]);
     u.uSd.value.set(s[12], s[13], s[14], s[15]);
     u.uPa.value.set(ps[0], ps[1], ps[2], ps[3]); u.uPb.value.set(ps[4], ps[5], ps[6], ps[7]); u.uPc.value.set(ps[8], ps[9], ps[10], ps[11]);
-    u.uPd.value.set(ps[12], ps[13], ps[14], ps[15]);
+    u.uPd.value.set(ps[12], ps[13], ps[14], ps[15]); u.uSe.value.set(s[16], s[17], s[18], s[19]);
+    u.uPe.value.set(ps[16], ps[17], ps[18], ps[19]);
     u.uPrevVP.value.copy(prev.vp);
 
-    // Focus on the logo; a breakdown opens the lens for a dreamier picture
+    // Focus on the logo; a breakdown (and the logo coming apart) opens the lens for a dreamier picture; the drop's
+    // burst draws long streaks out of its point
     this.u.uFocus.value = this.v3.set(0, 0, 0).applyMatrix4(this.camera.matrixWorldInverse).z * -1;
-    this.u.uAperture.value = 0.012 + 0.01 * (1 - i1);
+    this.u.uAperture.value = 0.012 + 0.01 * (1 - i1) + 0.012 * ae;
     this.u.uGlintP.value = 0.0003 + 0.0016 * Math.min(1.5, a.high || 0) * (0.3 + 0.7 * i1);
-    this.u.uMaxStreak.value = 30 + 25 * i1;
+    this.u.uMaxStreak.value = 30 + 25 * i1 + 70 * point;
     this.u.uKickG.value = (a.kick || 0) * hit;
 
     // Colours: the logo's face is always the palette's brightest; each phrase routes the rest anew
@@ -868,14 +947,16 @@ export class Particles extends Base {
     u.uSwA.value.lerp(T.sa, ck); u.uSwB.value.lerp(T.sb, ck); u.uHot.value.lerp(T.hot, ck);
     this.sky.uSkyA.value.lerp(T.ka, ck); this.sky.uSkyB.value.lerp(T.kb, ck);
     this.card.uGlowCol.value.copy(u.uLogoB.value);
-    this.card.uGlow.value = 0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1;
+    // (the logo's glow goes with the logo in its own move)
+    this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * (1 - ae) * (1 - point) * (1 - point);
 
     // Sky
     this.sky.uInvProj.value.copy(this.camera.projectionMatrixInverse);
     this.sky.uCamWorld.value.copy(this.camera.matrixWorld);
     this.v3.set(0, 0, 0).project(this.camera);
     this.sky.uLogoScr.value.set(this.v3.x, this.v3.y);
-    this.sky.uShaft.value = (0.2 + 0.15 * i1) + 0.3 * (a.beat || 0) * i1 + 0.6 * drop;
+    // (the shafts shine from behind the logo: they go out as it comes apart)
+    this.sky.uShaft.value = ((0.2 + 0.15 * i1) + 0.3 * (a.beat || 0) * i1 + 0.6 * drop) * (1 - ae);
     this.sky.uClock.value = this.clock;
   }
 }
