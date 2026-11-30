@@ -14,7 +14,7 @@
     [hidden] { display: none !important; }
     body.nocursor, body.nocursor * { cursor: none; }
     #viz { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
-    /* The still logo: shown while nothing can be drawn (no WebGL, a lost GPU context, every scene broken) */
+    /* The still logo: shown while nothing can be drawn (no WebGL, a lost GPU context, every scene broken) or the scenes are being made ready */
     #still { position: fixed; inset: 0; z-index: 1; background: #000; display: flex; align-items: center; justify-content: center; }
     #still svg { width: min(60vw, 160vh); height: auto; }
 
@@ -30,6 +30,7 @@
     #intro .title { font-size: clamp(14px, 2.4vh, 26px); letter-spacing: 0.5em; text-transform: uppercase; }
     #intro .sub { font-size: clamp(12px, 1.8vh, 18px); letter-spacing: 0.15em; color: rgba(255,255,255,0.5); }
     #intro .keys { font-size: clamp(10px, 1.4vh, 14px); letter-spacing: 0.1em; color: rgba(255,255,255,0.35); }
+    #intro .ready { font-size: clamp(11px, 1.5vh, 15px); letter-spacing: 0.12em; color: rgba(255,255,255,0.6); min-height: 1.5em; }
 
     #mic-note {
       position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); z-index: 3;
@@ -50,6 +51,7 @@
     <div class="title">Aphex Live</div>
     <div class="sub">the microphone starts by itself · click anywhere for fullscreen</div>
     <div class="keys">hold Shift: F fullscreen · H stats · ← → change scene · 1–9 lock scene · L back to auto · P palette</div>
+    <div class="ready" id="ready"></div>
   </div>
   <div id="still" hidden>
     <!-- /aphex-logo.svg, inline: it needs neither WebGL nor the network -->
