@@ -327,7 +327,8 @@ function audioFrame(): AudioFrame {
 test('warm-up: a scene the director is not drawing is drawn with the live sound but none of its one-frame events', function () {
   const colors = { a: {}, b: {}, c: {} } as Frame['colors'];
   const audio = Object.assign(audioFrame(), { onFalseReturn: true }); // an event added later is cleared too
-  const like: Frame = { audio, t: 31, beats: 62, travel: 700.25, dt: 1 / 60, colors, variant: 9 };
+  // the live frame is in the middle of a change of show (its own exit at a drop)
+  const like: Frame = { audio, t: 31, beats: 62, travel: 700.25, dt: 1 / 60, colors, variant: 9, exit: 0.4, arrive: 1, moment: 'drop', own: true, moveBeats: 8 };
   const f = warmFrame(like);
   const ev = f.audio as AudioFrame & { onFalseReturn?: boolean };
   for (const k of ['onBeat', 'onKick', 'onBar', 'onPhrase', 'onDrop', 'onBreakdown', 'onFalseReturn'] as const) {
@@ -339,6 +340,7 @@ test('warm-up: a scene the director is not drawing is drawn with the live sound 
   assert.equal(f.travel, 700.25, 'the journey as it stands');
   assert.equal(f.colors, colors, 'the live colours (the same objects)');
   assert.equal(f.variant, 9);
+  assert.deepEqual([f.exit, f.arrive, f.moment, f.own, f.moveBeats], [0, 1, null, false, 0], 'no change of show under way: it simply plays');
   assert.equal(f.audio.bpm, 124, 'the sound itself is the live one');
   assert.equal(f.audio.intensity, 0.9);
   assert.equal(f.audio.breakdown, false, 'a state, not an event: kept');

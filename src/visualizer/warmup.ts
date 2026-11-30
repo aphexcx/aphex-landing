@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { Mode } from './controls';
-import { Frame, Scene } from './scene';
+import { AT_REST, Frame, Scene } from './scene';
 
 /** What one round asks of the page (main.ts gives it three's renderer and the director). */
 export interface WarmGpu {
@@ -175,12 +175,13 @@ export function drawWhole(root: THREE.Object3D, draw: () => void): THREE.Object3
 
 /**
  * The frame a scene that the director is not drawing is drawn with: the live sound without any of its
- * one-frame events (no beat, bar or phrase starts in it), and the scene's own clock at its start.
+ * one-frame events (no beat, bar or phrase starts in it), the scene's own clock at its start, and no change of
+ * show under way (it simply plays: AT_REST).
  */
 export function warmFrame(like: Frame): Frame {
   const audio = Object.assign({}, like.audio) as AudioFrame & { [k: string]: unknown };
   Object.keys(audio).forEach(function (k) { if (/^on[A-Z]/.test(k) && typeof audio[k] === 'boolean') audio[k] = false; });
-  return { audio, t: 0, beats: 0, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant };
+  return Object.assign({ audio, t: 0, beats: 0, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant }, AT_REST); // it simply plays
 }
 
 /** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */
