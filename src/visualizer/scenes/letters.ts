@@ -581,6 +581,10 @@ export class OwnMove {
   floor = 1;
   sky = 1;
   chrome = 1;
+  // the lamps on the word (the three over it, the rim light behind it): out before the pieces turn and rise (a
+  // turning face of polished metal mirrors the rim light into the lens, and a lamp close by blooms, into a blot),
+  // on again once every piece is home
+  lamps = 1;
   ghost = 0;
   /**
    * How much of the word is home (1 as usual): what the phrase does to the word while it is out (a lock-in's
@@ -591,7 +595,7 @@ export class OwnMove {
 
   read(f: Frame): void {
     this.drift = 0; this.entering = false; this.punch = 0; this.home = 1;
-    this.beams = this.gates = this.floor = this.sky = this.chrome = 1;
+    this.beams = this.gates = this.floor = this.sky = this.chrome = this.lamps = 1;
     this.ghost = 0;
     for (let g = 0; g < 3; g++) { this.fly[g] = 0; this.land[g] = 1; this.lit[g] = 0; }
     if (!f.own) return;
@@ -603,6 +607,7 @@ export class OwnMove {
       this.floor = 1 - smooth(0.3, 0.75, x);
       this.sky = 1 - smooth(0.4, 1, x);
       this.chrome = 1 - smooth(0.5, 1, x);
+      this.lamps = 1 - smooth(0, 0.25, x);
       this.ghost = 0.45 * smooth(0.1, 0.8, x);
       this.home = 1 - this.drift;
       return;
@@ -633,6 +638,7 @@ export class OwnMove {
     this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
     this.ghost = 0.45 * out;
     this.home = 1 - out;
+    this.lamps = this.home * this.home * this.home * this.home;
     this.punch = drop ? out * out : 0;
   }
 }
@@ -723,10 +729,10 @@ export function pieceShapes(): PieceShape[] {
       pc.geo.computeBoundingBox();
       const bb = pc.geo.boundingBox!;
       const hy = Math.max(-bb.min.y, bb.max.y), hz = Math.max(-bb.min.z, bb.max.z);
-      // The own moves. Undone: up and away into the dark, spread a little wider than the word. Flying in: from
+      // The own moves. Undone: up and far back into the dark, spread a little wider than the word. Flying in: from
       // round the camera, out past the frame's sides and above it (the nearest a few units from the lens).
       const side = home.x < -0.05 ? -1 : home.x > 0.05 ? 1 : sgn;
-      const drift = new THREE.Vector3(home.x * 0.45 + (M() - 0.5) * 3, 2.2 + M() * 4.5 + home.y * 0.6, -(3 + M() * 11));
+      const drift = new THREE.Vector3(home.x * 0.6 + (M() - 0.5) * 4, 2.5 + M() * 5 + home.y * 0.6, -(10 + M() * 22));
       const fly = new THREE.Vector3(home.x * 0.7 + side * (2.5 + M() * 4.5), home.y * 1.5 + (M() - 0.3) * 5.5, 3.5 + M() * 4);
       const axis = new THREE.Vector3(M() - 0.5, M() - 0.5, M() - 0.5);
       if (axis.lengthSq() < 1e-4) axis.set(0, 1, 0);
@@ -1319,7 +1325,7 @@ export class Letters extends Base {
       p.glow = Math.max(p.glow * Math.exp(-dt * 4), this.pops[p.letter] * 0.45 * amp);
       p.pulse.value = Math.max(p.glow, mv.lit[p.group]);
       p.mat.color.copy(body).lerp(this.tmpC.setRGB(1, 1, 1), 0.4).multiplyScalar(0.5);
-      p.mat.envMapIntensity = 0.85 * (0.3 + 0.7 * mv.chrome);
+      p.mat.envMapIntensity = 0.85 * (0.15 + 0.85 * mv.chrome);
     }
 
     // ---- Shared piece-shader values ----
@@ -1436,10 +1442,10 @@ export class Letters extends Base {
       l.position.set(Math.sin(ph) * 7, 3.6 + Math.cos(ph * 1.3) * 1.0, 1.5 + Math.cos(ph) * 2.5);
       l.color.copy(i === 0 ? f.colors.a : i === 1 ? f.colors.b : f.colors.c);
       // faint: on metal a point light is only a specular spot, and a strong one blooms into a blob on a letter
-      l.intensity = (1.2 + 2 * a.beat * a.intensity + 1.5 * a.dropFlash) * mv.chrome;
+      l.intensity = (1.2 + 2 * a.beat * a.intensity + 1.5 * a.dropFlash) * mv.lamps;
     }
     this.rim.color.copy(this.roleCol[7]);
-    this.rim.intensity = (2 + 2 * a.beat * a.intensity) * (0.3 + 0.7 * mv.chrome);
+    this.rim.intensity = (2 + 2 * a.beat * a.intensity) * mv.lamps;
 
     // ---- Camera ----
     const kc = 1 - Math.exp(-dt * 0.9);

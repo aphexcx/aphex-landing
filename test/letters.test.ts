@@ -373,7 +373,7 @@ test('Letters: a move run part way and back leaves the scene where it would be h
 test('Letters: every level of the own move is monotone in it, exact at its ends, and lands a group a beat', () => {
   const m = new OwnMove();
   const f = Object.assign({}, AT_REST) as Frame;
-  const LEVELS = ['beams', 'gates', 'floor', 'sky', 'chrome'] as const;
+  const LEVELS = ['beams', 'gates', 'floor', 'sky', 'chrome', 'lamps'] as const;
   const copy = (): OwnMove => Object.assign(new OwnMove(), m, { fly: m.fly.slice(), land: m.land.slice(), lit: m.lit.slice() });
   const rest = (): string[] => {
     const bad: string[] = [];
@@ -465,7 +465,7 @@ function whole(bpm: number, mv: MoveAt, beats: number, drop: boolean, start: num
     const stalled = t - prev > 0.05;
     for (let i = 0; i < pcs.length; i++) {
       const q = pcs[i].mesh.position;
-      if (Math.abs(q.x) > 24 || q.y < -1.75 || q.y > 16 || q.z < -24 || q.z > 9) bad.push('beat ' + beat.toFixed(2) + ': piece ' + i + ' at ' + q.toArray().map((v) => v.toFixed(2)).join(', '));
+      if (Math.abs(q.x) > 24 || q.y < -1.75 || q.y > 16 || q.z < -40 || q.z > 9) bad.push('beat ' + beat.toFixed(2) + ': piece ' + i + ' at ' + q.toArray().map((v) => v.toFixed(2)).join(', '));
       if (n > 0 && !stalled) {
         maxStep = Math.max(maxStep, q.distanceTo(prevPos[i]));
         maxTurn = Math.max(maxTurn, pcs[i].mesh.quaternion.angleTo(prevQ[i]));
