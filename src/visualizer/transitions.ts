@@ -411,3 +411,15 @@ export class Mixer {
     u.uAspect.value = w / Math.max(1, h);
   }
 }
+
+/**
+ * How much of the page's drop flash a show's own drop entrance keeps: the entrance is the bang and must be seen in
+ * every palette (under the full flash a pale palette is white for its whole beat). The bloom and the aberration of
+ * the drop stay whole.
+ */
+export const OWN_DROP_FLASH = 0.2;
+
+/** main.ts's final pass adds the palette's first colour times this over the frame on a drop (`share`: the director's). */
+export function flashLevel(dropFlash: number, share: number): number {
+  return dropFlash * dropFlash * 1.5 * share;
+}
