@@ -552,7 +552,6 @@ function setUp(restored: () => void): Stage {
     } catch (e) { console.error(e); }
     drawable = i >= 0;
     if (!drawable) { rung = RUNGS.length - 1; targetsNote = 'none complete'; return; }
-    if (i !== warmRung) { warmRung = i; warm.reset(); } // targets of another kind (samples, format): new pipelines
     rung = i;
     targetsNote = describe(W, H, RUNGS[i]);
     // The final pass draws the canvas at the size the scenes have at full quality, whatever the quality and the
@@ -675,6 +674,7 @@ function setUp(restored: () => void): Stage {
     draw: function (a: AudioFrame, now: number, dt: number): Shown {
       if (lost || renderer.getContext().isContextLost()) return 'lost';
       if (!drawable) return 'no targets';
+      if (rung !== warmRung) { warmRung = rung; warm.reset(); } // targets of another kind (samples, format): new pipelines
       if (!warm.done) { makeReady(a, now, dt); return 'warming'; } // it ends even when every scene is dropped
       if (!director.alive) return 'no scene';
       const cur = director.cur;
