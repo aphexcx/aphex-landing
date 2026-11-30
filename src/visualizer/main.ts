@@ -37,6 +37,7 @@ import { fractalPyramid } from './scenes/fractal-pyramid';
 import { CyberFuji } from './scenes/cyber-fuji';
 import { DancingCubes } from './scenes/dancing-cubes';
 import { liquidMetal } from './scenes/liquid-metal';
+import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -429,6 +430,7 @@ function setUp(restored: () => void): Stage {
     function () { return new CyberFuji(); },
     function () { return new DancingCubes(); },
     liquidMetal,
+    function () { return new Sign(); },
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
