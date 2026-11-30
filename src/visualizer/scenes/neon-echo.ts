@@ -73,10 +73,27 @@ function c01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
  * any front at or past 1 + width / 2, which every move reaches before it ends.
  */
 export function spillAt(sp: THREE.Vector3, d: number): number {
+  const s = spill2(sp, d);
+  return s[0] + s[1];
+}
+/** The light at distance d as (lit, crest): MOVE's spill2() on the GPU (the floor draws its crest as a band). */
+export function spill2(sp: THREE.Vector3, d: number): [number, number] {
   const r = d / (d + REACH);
   const k = (sp.x - 0.5 * sp.y - r) / sp.y;
   const lit = c01((sp.x - r) / sp.y + 0.5);
-  return lit + lit * sp.z * Math.exp(-k * k);
+  return [lit, lit * sp.z * Math.exp(-k * k)];
+}
+// The head's tubes in the strike (WIRE_FS: change both together). A loop of phase ph strikes when the fill x reaches
+// FILL_STAGGER * ph / FILL_SPAN, and its light runs round it (u 0 to 1) as x goes on; every loop is full by x = 1.
+const FILL_SPAN = 1.7, FILL_STAGGER = 0.6, FILL_EDGE = 40, FILL_BIAS = 1, STRIKE_W = 900;
+/** How much of the head's tube at u (0..1 round a loop of phase ph) is lit at fill x (uLight.x): 1 at rest. */
+export function fillAt(x: number, ph: number, u: number): number {
+  return c01((x * FILL_SPAN - FILL_STAGGER * ph - u) * FILL_EDGE + FILL_BIAS);
+}
+/** The white-hot point where the light has got to, at its gain g (uLight.y): 0 at rest. */
+export function strikeAt(x: number, g: number, ph: number, u: number): number {
+  const fr = x * FILL_SPAN - FILL_STAGGER * ph - u;
+  return Math.exp(-fr * fr * STRIKE_W) * g;
 }
 
 // ---------------------------------------------------------------------------
@@ -445,8 +462,8 @@ void main() {
   if (vHead > 0.5) {
     // Its own entrance: the head's tubes strike one after another (by the loop's phase), the light running round
     // each from its start with a white-hot point where it has got to. At rest fr > 1 everywhere: fill 1, no point.
-    float fr = uLight.x * 1.7 - 0.6 * vPhase - u;
-    c = c * clamp(fr * 40.0 + 1.0, 0.0, 1.0) + mix(hot, vec3(1.0), 0.7) * exp(-fr * fr * 900.0) * uLight.y * (core * 2.2 + h * 0.5) * g;
+    float fr = uLight.x * ${FILL_SPAN.toFixed(2)} - ${FILL_STAGGER.toFixed(2)} * vPhase - u;   // fillAt() and strikeAt()
+    c = c * clamp(fr * ${FILL_EDGE.toFixed(1)} + ${FILL_BIAS.toFixed(1)}, 0.0, 1.0) + mix(hot, vec3(1.0), 0.7) * exp(-fr * fr * ${STRIKE_W.toFixed(1)}) * uLight.y * (core * 2.2 + h * 0.5) * g;
   }
   gl_FragColor = vec4(c, 1.0);
 }

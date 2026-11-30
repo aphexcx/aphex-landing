@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WireEcho, spillAt } from '../src/visualizer/scenes/neon-echo';
+import { WireEcho, fillAt, spill2, spillAt, strikeAt } from '../src/visualizer/scenes/neon-echo';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 
 function colors() {
@@ -250,5 +250,103 @@ for (const [name, c] of ODD) {
     for (let i = 0; i < 4; i++) s.update(at(128, 20 + i / 28, 20 + (i - 1) / 28, 1 / 60, c));
     const snap = snapshot(s);
     assert.deepEqual(Object.keys(snap).filter(function (k) { return snap[k].some(function (n) { return !Number.isFinite(n); }); }), []);
+  });
+}
+
+// ---- Every layer the show draws, at the move's value 0, mid and 1 (round 2, the gate's class: what must be gone, or
+// must follow the move, when the move says so). Each layer is read from the values the frame draws with: the head's
+// tubes and their white-hot point (fillAt / strikeAt, WIRE_FS's formulas), the trail and the floor's lights and band
+// (spill2, MOVE's), the bollards' colours as drawn, the glass with its pool and the dust it lights (uLight.z), the sky
+// (uLight.w). Exact at rest, gone when gone, and never ahead of what it belongs to: the trail and the glass light only
+// from the sign's tubes, and the light always spreads out from the sign (or closes in on it) in order.
+const PHASES = Array.from({ length: 100 }, function (_, i) { return i / 100; });
+const US = [0, 0.001, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1];
+const DS = [0, 0.5, 1, 1.2, 2, 3, 5, 8, 12, 20, 35, 60, 120, 300];
+interface Layers { tubesMin: number; tubesMax: number; hot: number; trail: number[]; crest: number; bollards: number; bollardsUsual: boolean; glass: number; sky: number }
+function bollardColors(s: WireEcho): number[] {
+  const m = s as unknown as { pillars: THREE.InstancedMesh; pillarsMirror: THREE.InstancedMesh };
+  return Array.from(m.pillars.instanceColor!.array as Float32Array).concat(Array.from(m.pillarsMirror.instanceColor!.array as Float32Array));
+}
+function layers(s: WireEcho, ref: WireEcho): Layers {
+  const { spill, light } = moveUniforms(s);
+  let tubesMin = 1, tubesMax = 0, hot = 0;
+  for (const ph of PHASES) for (const u of US) {
+    const f = fillAt(light.x, ph, u);
+    tubesMin = Math.min(tubesMin, f); tubesMax = Math.max(tubesMax, f);
+    hot = Math.max(hot, strikeAt(light.x, light.y, ph, u));
+  }
+  const trail = DS.map(function (d) { return spill2(spill, d)[0]; });
+  const crest = Math.max.apply(null, DS.map(function (d) { return spill2(spill, d)[1]; }));
+  const bc = bollardColors(s), br = bollardColors(ref);
+  return { tubesMin, tubesMax, hot, trail, crest, bollards: Math.max.apply(null, bc), bollardsUsual: JSON.stringify(bc) === JSON.stringify(br), glass: light.z, sky: light.w };
+}
+const near = function (a: number, b: number): boolean { return Math.abs(a - b) <= 1e-12; };
+type Check = (l: Layers, say: string) => void;
+const USUAL: Check = function (l, say) {
+  assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the tubes full, no white-hot point');
+  assert.ok(l.trail.every(function (x) { return x === 1; }) && l.crest === 0, say + ': the trail and floor fully lit, no band');
+  assert.ok(l.bollardsUsual && l.glass === 1 && l.sky === 1, say + ': the bollards, the glass and the sky as usual');
+};
+const DARK_NIGHT: Check = function (l, say) {
+  assert.ok(l.tubesMax === 0 && l.hot === 0, say + ': every tube dark (max ' + l.tubesMax + '), no white-hot point (' + l.hot + ')');
+  assert.ok(l.trail.every(function (x) { return x === 0; }) && l.crest === 0, say + ': no trail, no floor light, no band');
+  assert.ok(l.bollards === 0 && l.glass === 0 && near(l.sky, 0.55), say + ': the bollards and the glass dark, the sky dim (' + l.sky + ')');
+};
+const BRIGHT_ON_BLACK: Check = function (l, say) {
+  assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the tubes full');
+  assert.ok(l.trail.every(function (x) { return x === 0; }) && l.crest === 0 && l.bollards === 0, say + ': the world dark');
+  assert.ok(near(l.glass, 1.8) && near(l.sky, 0.3), say + ': the sign at its brightest (' + l.glass + '), the sky dim (' + l.sky + ')');
+};
+const MIDWAY: Check = function (l, say) {
+  assert.ok(l.tubesMin === 1, say + ': the tubes full');
+  assert.ok(l.trail[0] === 1 && l.trail[l.trail.length - 1] === 0, say + ': lit near the sign, dark at the horizon');
+};
+const CLASS: Array<[string, Partial<Frame>, Check]> = [
+  ['the strike held at arrive 0 (a breakdown, through the hand-over before it)', { arrive: 0, moment: 'break', own: true, moveBeats: 12 }, DARK_NIGHT],
+  ['the strike held at arrive 0 (a return)', { arrive: 0, moment: 'return', own: true, moveBeats: 3 }, DARK_NIGHT],
+  ['the strike held at arrive 0 (a phrase)', { arrive: 0, moment: 'phrase', own: true, moveBeats: 6 }, DARK_NIGHT],
+  ['the strike squeezed to 1.7 beats, at arrive 0', { arrive: 0, moment: 'return', own: true, moveBeats: 1.7 }, DARK_NIGHT],
+  ['the strike halfway (arrive 0.5)', { arrive: 0.5, moment: 'break', own: true, moveBeats: 12 }, MIDWAY],
+  ['the strike done (arrive 1)', { arrive: 1, moment: 'break', own: true, moveBeats: 12 }, USUAL],
+  ['the gather not begun (exit 0)', { exit: 0, moment: 'return', own: true, moveBeats: 3 }, USUAL],
+  ['the gather halfway (exit 0.5)', { exit: 0.5, moment: 'return', own: true, moveBeats: 3 }, MIDWAY],
+  ['the gather done (exit 1, held through the hand-over after it)', { exit: 1, moment: 'return', own: true, moveBeats: 3 }, BRIGHT_ON_BLACK],
+  ['the gather at a phrase done (exit 1)', { exit: 1, moment: 'phrase', own: true, moveBeats: 3 }, BRIGHT_ON_BLACK],
+];
+for (const [name, c, check] of CLASS) {
+  test('Neon Echo, every layer it draws: ' + name, function () {
+    const s = scene(), ref = scene();
+    for (let i = 0; i < 3; i++) {
+      s.update(at(128, 20 + i / 28, 20 + (i - 1) / 28, 1 / 60, c));
+      ref.update(at(128, 20 + i / 28, 20 + (i - 1) / 28, 1 / 60, {}));
+    }
+    check(layers(s, ref), name);
+  });
+}
+// ... and in order through whole moves at 60 frames a second: nothing ahead of what it belongs to
+const ORDER: Array<{ name: string; side: 'exit' | 'arrive'; moment: Moment; beats: number; bpm: number }> = [
+  { name: 'the strike at a breakdown, 12 beats at 120 BPM', side: 'arrive', moment: 'break', beats: 12, bpm: 120 },
+  { name: 'the strike at a return, 3 beats at 174 BPM', side: 'arrive', moment: 'return', beats: 3, bpm: 174 },
+  { name: 'the strike squeezed to 1.7 beats at 174 BPM', side: 'arrive', moment: 'return', beats: 1.7, bpm: 174 },
+  { name: 'the gather at a return, 3 beats at 128 BPM', side: 'exit', moment: 'return', beats: 3, bpm: 128 },
+  { name: 'the gather squeezed to 1.7 beats at 174 BPM', side: 'exit', moment: 'return', beats: 1.7, bpm: 174 },
+];
+for (const m of ORDER) {
+  test('Neon Echo, every layer in order through ' + m.name, function () {
+    const s = scene(), ref = scene();
+    const frames = Math.ceil(m.beats * 60 / m.bpm * 60);
+    for (let i = 0; i <= frames; i++) {
+      const v = i / frames, beat = 16 + i / 60 * m.bpm / 60;
+      const c: Partial<Frame> = m.side === 'exit' ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats } : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
+      s.update(at(m.bpm, beat, beat - m.bpm / 3600, 1 / 60, c));
+      ref.update(at(m.bpm, beat, beat - m.bpm / 3600, 1 / 60, {}));
+      const l = layers(s, ref), say = m.name + ', frame ' + i;
+      // the light spreads out from the sign, or closes in on it: never lit farther out than nearer in
+      for (let k = 1; k < l.trail.length; k++) assert.ok(l.trail[k] <= l.trail[k - 1], say + ': lit at ' + DS[k] + ' but less at ' + DS[k - 1]);
+      // the trail (from where an echo has light of its own, 1.2 out) and the glass light only from the sign's tubes
+      if (spill2(moveUniforms(s).spill, 1.2)[0] > 0) assert.ok(l.tubesMin === 1, say + ': the trail lit before the tubes were full (' + l.tubesMin + ')');
+      if (l.glass > 0) assert.ok(l.tubesMax > 0, say + ': the glass lit with every tube dark');
+      if (m.side === 'exit') assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the sign holds its light through the gather');
+    }
   });
 }
