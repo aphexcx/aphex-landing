@@ -434,7 +434,7 @@ test('Sign: double sided: the back face shows the same text, reading left to rig
 test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7): the light, the haze, the dust, the fur, the tunnel, the invaders', function () {
   const G = GEOM;
   const s = new Sign();
-  const sc = s as unknown as { furMat: THREE.ShaderMaterial; domeMat: THREE.ShaderMaterial; dustMat: THREE.ShaderMaterial; tunMat: THREE.ShaderMaterial; totem: THREE.Group };
+  const sc = s as unknown as { furMat: THREE.ShaderMaterial; fuzzMat: THREE.ShaderMaterial; domeMat: THREE.ShaderMaterial; dustMat: THREE.ShaderMaterial; tunMat: THREE.ShaderMaterial; totem: THREE.Group };
   const num = function (src: string, re: RegExp, what: string): number[] {
     const m = re.exec(src);
     assert.ok(m, what + ': not found in the shader');
@@ -453,13 +453,21 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
   const dust = num(sc.dustMat.vertexShader, /vec2 q = vec2\(clamp\(lp\.x, (-[\d.]+), ([\d.]+)\), clamp\(lp\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the dust');
   const fur = num(sc.furMat.vertexShader, /vec2 q = vec2\(clamp\(P\.x, (-[\d.]+), ([\d.]+)\), clamp\(P\.y, (-[\d.]+), ([\d.]+)\)\)/, 'the fur');
   const [gate] = num(sc.tunMat.fragmentShader, /float c0 = floor\(h\.x \+ ([\d.]+)\)/, 'the tunnel');
-  // fur: no strand grows out of a face of dots (a root inside a window, in front of the front face or behind the back)
-  const g = (s.scene.getObjectByProperty('material', sc.furMat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
-  const root = g.getAttribute('aRoot');
-  let through = 0;
-  for (let i = 0; i < root.count; i++) {
-    const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
-    if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
+  // fur: no lock (or stray fibre) grows out of a face of dots (a root inside a window, in front of the front face or
+  // behind the back); the pole's locks hang from under the bar (rooted below it, growing down) or are its tuft above
+  let through = 0, roots = 0, poleUp = 0, poleBetween = 0, poleLocks = 0;
+  for (const mat of [sc.furMat, sc.fuzzMat]) {
+    const g = (s.scene.getObjectByProperty('material', mat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    const root = g.getAttribute('aRoot'), dir = g.getAttribute('aDir'), q = g.getAttribute('aQ');
+    for (let i = 0; i < root.count; i++) {
+      const x = root.getX(i), y = root.getY(i), z = root.getZ(i);
+      roots++;
+      if (Math.abs(x) < G.WIN_X && Math.abs(y) < G.WIN_Y && (z > 0 || z < G.BAR_BACK)) through++;
+      if (q.getY(i) < 0.5) continue;
+      poleLocks++;
+      if (y > -G.BAR_Y && y < G.BAR_Y) poleBetween++;
+      if (y < -G.BAR_Y && dir.getY(i) >= 0) poleUp++;
+    }
   }
   // the invaders' rank on the panel, over every step of its bar in two phrases running, so marching both ways (the
   // phrase's own count sets the way: phrase 0 marches left, phrase 1 right; the leftmost and rightmost lit column)
@@ -491,7 +499,9 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
     ['the dust\'s window', close(dust[0], -G.WIN_X) && close(dust[1], G.WIN_X) && close(dust[2], -G.WIN_Y) && close(dust[3], G.WIN_Y), dust.join(',')],
     ['the fur\'s window', close(fur[0], -G.WIN_X) && close(fur[1], G.WIN_X) && close(fur[2], -G.WIN_Y) && close(fur[3], G.WIN_Y), fur.join(',')],
     ['the tunnel\'s gates centred on the columns', close(gate, (COLS - 1) / 2), String(gate)],
-    ['no fur grows out of a face', through === 0, through + ' roots'],
+    ['no fur grows out of a face', through === 0 && roots > 20000, through + ' of ' + roots + ' roots'],
+    ['the pole\'s fur hangs from under the bar (none between the faces)', poleBetween === 0 && poleLocks > 3000, poleBetween + ' of ' + poleLocks],
+    ['the pole\'s fur under the bar grows down', poleUp === 0, poleUp + ' growing up'],
     ['the invaders seen', frames > 20, frames + ' frames'],
     ['the invaders\' rank clear of the panel\'s left edge', left >= 1, String(left)],
     ['the invaders\' rank clear of the panel\'s right edge', right <= COLS - 2, String(right)],
