@@ -437,11 +437,11 @@ void main() {
   V = V / max(length(V), 1e-4);
   vec3 N = vN / max(length(vN), 1e-4);
   vec3 R = reflect(-V, N);
-  float fres = 0.25 + 0.75 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
+  float fres = 0.55 + 0.45 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
   // a dark sky with the stage's band of light on the horizon, the sign's light from above
   float band = exp(-sq((R.y + 0.02) * 9.0)) * (0.6 + 0.4 * max(dot(normalize(vec3(R.x, 0.0, R.z) + 1e-4), normalize(vec3(uStageW.x, 0.0, uStageW.z) + 1e-4)), 0.0));
   float below = max(dot(vW - uBarW, -uBarUp), 0.0);
-  vec3 env = uStageCol * band * 1.1 + uSignAvg * uLedGain * smoothstep(0.1, 0.9, R.y) * 1.2 / (1.0 + below * below * 3.0) + vec3(0.03, 0.032, 0.04) * (0.6 + 0.4 * R.y);
+  vec3 env = uStageCol * (band * 1.1 + 0.18) + uSignAvg * uLedGain * smoothstep(-0.2, 0.9, R.y) * 0.9 / (1.0 + below * below * 2.0) + vec3(0.09, 0.095, 0.11) * (0.7 + 0.3 * R.y);
   float spec = pow(max(dot(R, uStageW), 0.0), 40.0) * 0.8;
   vec3 col = (env * fres + uStageCol * spec) * uAlbedo + vec3(0.003) * (1.0 - uAlbedo);
   gl_FragColor = vec4(col, 1.0);
@@ -938,11 +938,11 @@ function buildFur(): THREE.InstancedBufferGeometry {
     p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
   }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2], [6, 9]);
   // the tuft on top
-  addFur(fd, R, 110, function (p, n) {
+  addFur(fd, R, 170, function (p, n) {
     const a = R() * Math.PI * 2;
     n.set(Math.cos(a), 0, Math.sin(a));
     p.set(n.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + n.z * POLE_R * 0.9);
-  }, function (_p, o) { o.set(0, 1.5, 0); }, [0.1, 0.2], [8, 11]);
+  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.14, 0.27], [8, 11]);
 
   // the template ribbon: SEG segments, s 0..1 along, side -1 / +1
   const SEG = 6;
@@ -1255,7 +1255,7 @@ export class Sign extends Base {
     this.pipeMat = mat(PIPE_VS, PIPE_FS, {});
     this.pipeMat.uniforms = Object.assign({}, this.pipeMat.uniforms, { uAlbedo: { value: 1 } });
     const pipeLen = 3.6;
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, pipeLen, 20, 1, true), this.pipeMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, pipeLen, 24, 1, true), this.pipeMat);
     pipe.position.set(0, FUR_POLE_LOW + 0.05 - pipeLen / 2, POLE_Z);
     this.totem.add(pipe);
     this.cableMat = mat(PIPE_VS, PIPE_FS, {});
@@ -1264,7 +1264,7 @@ export class Sign extends Base {
     for (let i = 0; i <= 160; i++) {
       const y = FUR_POLE_LOW + 0.02 - i * 0.02;
       const a = i * 0.02 / 0.42 * Math.PI * 2;
-      helix.push(new THREE.Vector3(Math.cos(a) * 0.026, y, POLE_Z + Math.sin(a) * 0.026));
+      helix.push(new THREE.Vector3(Math.cos(a) * 0.031, y, POLE_Z + Math.sin(a) * 0.031));
     }
     const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, 0.0042, 6, false), this.cableMat);
     this.totem.add(cable);
