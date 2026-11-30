@@ -1,23 +1,26 @@
 // The proof window (round 4): a return from a breakdown waits two bars for its proof, and in doubt a
-// first kick waits two bars for its second. Each window has three ways out: proven (another kick),
-// called off or forgotten (none within two bars), lost (nothing arrives). On every way out, every
-// field the window arms, saves or suppresses is settled. Table-driven over the exits and the tempos.
+// first kick waits two bars for its second. Each window has its ways out: proven (another kick),
+// called off or forgotten (none within two bars), lost (nothing arrives), and for a first kick in
+// doubt (round 5) the doubt running out while it is fresh. On every way out, every field the window
+// arms, saves or suppresses is settled. Table-driven over the exits and the tempos.
 //
-//   field         entry (first kick back)       proven               called off                lost (no input)
-//   backKick      the kick                      -1                   -1                        -1
-//   backLowSince  the breakdown's lowSince      -1                   -1                        -1
-//   backLastDrop  lastDrop before the flash     -1e9                 -1e9                      -1e9
-//   lowSince      -1, never armed in the wait   -1 (or this frame)   the breakdown's again     -1 (or this frame)
-//   lastDrop      the flash's time              the flash's (spent)  as before the flash       as before the flash
-//   lastWrong     as before                     as before            now                       as before
-//   waitKick      -1                            -1                   -1                        -1
-//   inBreakdown   false                         false                true                      false
-//   director      peak cut, rest = the break    the same peak        back on rest, break       peak
+//   field           entry (first kick back)      proven               called off                lost (no input)
+//   backKick        the kick                     -1                   -1                        -1
+//   backBreakSince  the breakdown's breakSince   -1                   -1                        -1
+//   backLastDrop    lastDrop before the flash    -1e9                 -1e9                      -1e9
+//   breakSince      as before (read only in a breakdown)  as before   the breakdown's again     as before
+//   lowSince        -1 (lowNext: a return waits) lowNext: -1, or this frame if low   -1 (lowNext: in a breakdown)   -1 (lowNext: nothing heard)
+//   lastDrop        the flash's time             the flash's (spent)  as before the flash       as before the flash
+//   lastWrong       as before                    as before            now                       as before
+//   waitKick        -1                           -1                   -1                        -1
+//   inBreakdown     false                        false                true                      false
+//   director        peak cut, rest = the break   the same peak        back on rest, break       peak
 //
-//   doubt window  entry (a first kick)          proven (a second)    forgotten (two bars)      lost
-//   waitKick      the kick                      -1, the drop now     -1                        -1
-//   inBreakdown   true                          false                true                      false
-//   backKick      -1                            -1 (stands at once)  -1                        -1
+//   doubt window  entry (a first kick)   proven (a second)    forgotten (two bars)   lost    the doubt runs out (its first kick fresh)
+//   waitKick      the kick               -1, the drop now     -1                     -1      the kick: it waits on for its second
+//   inBreakdown   true                   false                true                   false   true
+//   backKick      -1                     -1 (stands at once)  -1                     -1      -1
+//   lowSince      -1 (in a breakdown)    lowNext              -1                     -1      -1
 //
 // kickTimes keeps its own 2.5 s memory and is never touched by a window.
 
@@ -35,7 +38,7 @@ const PROOF_BEATS = 8;
 const TEMPOS = [85, 120, 128, 140, 159];
 
 interface Fields {
-  t: number; backKick: number; backLowSince: number; backLastDrop: number; lowSince: number; lastDrop: number;
+  t: number; backKick: number; backBreakSince: number; backLastDrop: number; lowSince: number; breakSince: number; lastDrop: number;
   lastWrong: number; waitKick: number; inBreakdown: boolean; kicks: number;
   onDrop: boolean; onBreakdown: boolean; onFalseReturn: boolean; breakdown: boolean;
   scene: string; kind: string; playing: string; rest: string;
@@ -45,8 +48,8 @@ function snapshot(t: number, e: AudioEngine, d: Director, f: AudioFrame): Fields
   const x = e as unknown as Record<string, number | boolean | number[]>;
   const y = d as unknown as { cur: { scene: Scene }; playing: string; rest: Scene | null };
   return {
-    t: t, backKick: x.backKick as number, backLowSince: x.backLowSince as number, backLastDrop: x.backLastDrop as number,
-    lowSince: x.lowSince as number, lastDrop: x.lastDrop as number, lastWrong: x.lastWrong as number,
+    t: t, backKick: x.backKick as number, backBreakSince: x.backBreakSince as number, backLastDrop: x.backLastDrop as number,
+    lowSince: x.lowSince as number, breakSince: x.breakSince as number, lastDrop: x.lastDrop as number, lastWrong: x.lastWrong as number,
     waitKick: x.waitKick as number, inBreakdown: x.inBreakdown as boolean, kicks: (x.kickTimes as number[]).length,
     onDrop: f.onDrop, onBreakdown: f.onBreakdown, onFalseReturn: !!f.onFalseReturn, breakdown: f.breakdown,
     scene: y.cur.scene.name, kind: y.cur.scene.kind, playing: y.playing, rest: y.rest ? y.rest.name : '',
@@ -95,7 +98,7 @@ function checkEntry(w: ReturnType<typeof returnWindow>): void {
   assert.ok(e.onDrop, 'the first kick back after a long breakdown flashes');
   assert.equal(e.inBreakdown, false);
   assert.equal(e.lowSince, -1, 'the return starts with no low time');
-  assert.ok(e.backLowSince > 0 && e.t - e.backLowSince > 6, 'it saves the breakdown it ended');
+  assert.ok(e.backBreakSince > 0 && e.t - e.backBreakSince > 6, 'it saves the breakdown it ended');
   assert.equal(e.backLastDrop, w.before.lastDrop, 'it saves the drop before its flash');
   assert.ok(near(e.lastDrop, e.t, 1e-9), 'its flash is the drop');
   assert.equal(e.waitKick, -1);
@@ -112,7 +115,7 @@ function checkEntry(w: ReturnType<typeof returnWindow>): void {
 
 function checkSettled(x: Fields): void {
   assert.equal(x.backKick, -1);
-  assert.equal(x.backLowSince, -1, 'the saved lowSince is let go');
+  assert.equal(x.backBreakSince, -1, 'the saved breakSince is let go');
   assert.equal(x.backLastDrop, -1e9, 'the saved drop is let go');
   assert.equal(x.waitKick, -1);
 }
@@ -168,7 +171,8 @@ for (const bpm of TEMPOS) {
     assert.equal(x.inBreakdown, true);
     assert.equal(x.breakdown, true);
     assert.equal(x.onBreakdown, false, 'the breakdown goes on: no new one');
-    assert.equal(x.lowSince, w.entry.backLowSince, 'as it was before the hit');
+    assert.equal(x.breakSince, w.entry.backBreakSince, 'the breakdown as it was before the hit');
+    assert.equal(x.lowSince, -1, 'in a breakdown nothing counts towards one');
     assert.equal(x.lastDrop, w.entry.backLastDrop, 'the drop is not spent');
     assert.ok(near(x.lastWrong, x.t, 1e-9));
     assert.equal(x.scene, w.before.scene, 'back on the break scene the hit cut away from');

@@ -89,6 +89,23 @@ function ema(dt: number, tau: number): number {
   return 1 - Math.exp(-dt / tau);
 }
 
+/**
+ * The count towards a breakdown, from this frame's facts: when the kick fell away (kept from `prev`,
+ * or now), or -1 for none. The one place lowSince is decided, once a frame, after the return's
+ * verdict; its truth table is test/low-since.test.ts. It counts only while something is heard, no
+ * return waits for its proof, the show is not in a breakdown already, and the kick is gone: silence,
+ * no kick for 3.5 beats (kickless), or the sustained bass fallen away (quiet: under 0.22 of the
+ * room's loud level) with no kicks going on (three in 2.5 s: kicking), so a turn of the master or
+ * the room during steady kicks is not a breakdown. Anything else ends the count, whatever the level:
+ * steady kicks at any level are the drums. A breakdown keeps its own start (breakSince).
+ */
+export function lowNext(prev: number, time: number, hearing: boolean, waiting: boolean, inBreakdown: boolean,
+  signal: boolean, kickless: boolean, quiet: boolean, kicking: boolean): number {
+  if (!hearing || waiting || inBreakdown) return -1;
+  if (signal && !kickless && (!quiet || kicking)) return -1;
+  return prev >= 0 ? prev : time;
+}
+
 export class AudioEngine {
   // THE page's one context: made once (in the first gesture, or when the first stream arrives),
   // never closed or replaced by the engine; made again only if the browser closed it
@@ -161,11 +178,12 @@ export class AudioEngine {
   private intensity = 0.6;
 
   // Drop detection
-  private lowSince = 0;      // when the kick first fell away
+  private lowSince = -1;     // when the kick fell away: the count towards a breakdown, decided by lowNext alone (-1: none)
   private inBreakdown = true; // until the first kicks arrive
+  private breakSince = 0;    // when the low the breakdown came from began (0: the opening's, which never flashes)
   private lastDrop = -1e9;
   private backKick = -1;     // the kick that opened a return, until another kick proves it (-1: none pending)
-  private backLowSince = -1; // the breakdown's lowSince, put back if that return is called off
+  private backBreakSince = -1; // the breakdown's breakSince, put back if that return is called off
   private backLastDrop = -1e9; // lastDrop before that return's flash, put back if it is called off
   private waitKick = -1;     // in doubt: the first kick of a return that waits for its proof (-1: none)
   private lastWrong = -1e9;  // when a return was last called off
@@ -503,19 +521,14 @@ export class AudioEngine {
     const ratio = this.bassMid / this.bassRef;      // sustained bass vs the room's loud level
     const fastRatio = this.bassFast / this.bassRef;
     const warm = time - this.startTime > 10;
-    // "Low" = the kick drum is gone: either the bass fell away, or there is
-    // still sub-bass but nothing is hitting in it (pads, sustained notes).
-    // The level counts only while kicks are not going on: a turn of the master
-    // or the room during steady kicks is not a breakdown.
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
     const proofSec = PROOF_BEATS * beatSec;
-    // Nothing arrives: no breakdown, and time without input never counts towards one; a return waiting
-    // for its proof ends without a verdict, and a doubtful first kick is forgotten
+    // Nothing arrives: no breakdown; a return waiting for its proof ends without a verdict, and a
+    // doubtful first kick is forgotten
     if (!hearing) {
       this.inBreakdown = false;
-      this.lowSince = -1;
       if (this.backKick >= 0) this.endReturn('lost', time, f);
       this.waitKick = -1;
     }
@@ -526,36 +539,35 @@ export class AudioEngine {
     }
     // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
     if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
+    // The count towards a breakdown: the kick drum gone, either the bass fell away, or there is still
+    // sub-bass but nothing is hitting in it (pads, sustained notes)
+    this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking);
     // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it
     const fresh = time - this.lastKick < 0.25;
-    if (!signal || (ratio < 0.22 && !kicking) || kickless) {
-      // While a return waits for its proof nothing counts towards a breakdown: the wait settles it
-      if (this.lowSince < 0 && this.backKick < 0) this.lowSince = time;
-      if (!this.inBreakdown && this.backKick < 0 && !fresh && time - this.lowSince > 3 && warm) {
-        this.inBreakdown = true;
-        f.onBreakdown = true;
-      }
-    } else if (!this.inBreakdown && ratio > 0.4 && kicking) {
-      this.lowSince = -1;
+    if (this.lowSince >= 0 && !fresh && time - this.lowSince > 3 && warm) {
+      this.inBreakdown = true;
+      this.breakSince = this.lowSince;
+      f.onBreakdown = true;
     }
     // Drop: the kick slams back in with full bass after a real breakdown
     if (this.inBreakdown && signal && fastRatio > 0.55 && fresh) {
       // Soon after a return that was called off, a return waits inside the breakdown for its
-      // second kick and stands with it
+      // second kick and stands with it; a first kick that began to wait waits on, also when the
+      // doubt runs out in its quarter second
       const doubt = time - this.lastWrong < DOUBT_SEC;
+      const waiting = this.waitKick >= 0 && this.lastKick === this.waitKick;
       const proven = this.waitKick >= 0 && this.lastKick !== this.waitKick;
-      if (doubt && !proven) {
+      if ((doubt || waiting) && !proven) {
         if (this.waitKick < 0) this.waitKick = this.lastKick;
       } else {
-        const long = this.lowSince > 0 && time - this.lowSince > 6;
+        const long = this.breakSince > 0 && time - this.breakSince > 6;
         if (!proven) { // the first kick back: it stands when another kick follows within two bars
           this.backKick = this.lastKick;
-          this.backLowSince = this.lowSince;
+          this.backBreakSince = this.breakSince;
           this.backLastDrop = this.lastDrop;
         }
         this.waitKick = -1;
         this.inBreakdown = false;
-        this.lowSince = -1;
         if (long && time - this.lastDrop > 20) {
           this.lastDrop = time;
           f.onDrop = true;
@@ -604,20 +616,19 @@ export class AudioEngine {
    * The return waiting for its proof ends one of three ways, and everything the wait armed or saved is
    * settled on each. Proven (another kick came): it stands, its flash spent the drop. Called off (none
    * within two bars): a lone hit; back into the breakdown as it was, the drop not spent, and returns
-   * wait for their proof for DOUBT_SEC. Lost (nothing arrives): no verdict, the drop not spent.
+   * wait for their proof for DOUBT_SEC. Lost (nothing arrives): no verdict, the drop not spent. The
+   * count towards a breakdown is lowNext's, after this, on each.
    */
   private endReturn(how: 'proven' | 'called off' | 'lost', time: number, f: AudioFrame): void {
     if (how === 'called off') {
       this.inBreakdown = true;
-      this.lowSince = this.backLowSince;
+      this.breakSince = this.backBreakSince;
       this.lastWrong = time;
       f.onFalseReturn = true;
-    } else {
-      this.lowSince = -1; // the drums are back, or nothing arrives: the wait counted no low time
     }
     if (how !== 'proven') this.lastDrop = this.backLastDrop;
     this.backKick = -1;
-    this.backLowSince = -1;
+    this.backBreakSince = -1;
     this.backLastDrop = -1e9;
   }
 
