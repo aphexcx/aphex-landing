@@ -23,17 +23,24 @@
 // faces show it, the back one with its columns running the other way); a
 // second small texture holds each column's light, blurred along the bar (tight and wide), which is what the
 // fur, the frame, the pole and the haze round the sign are lit by: so each stretch of fur takes the colour of
-// the dots next to it. The fur is about 37,000 strands (camera-facing ribbons of six segments, in clumps,
+// the dots next to it. The fur is about 29,300 strands (camera-facing ribbons of six segments, in clumps,
 // drooping, curling and swinging with the totem), alpha-to-coverage on the page's multisampled target. The
 // festival (a stage with the logo on its screen, beams, laser sheets, haze, a crowd's edge) is one shader on a
 // dome round the camera, raycast against the real camera position. The inside of the sign is one more
 // fullscreen shader, drawn over the totem through the dot the camera dives into and gone again through the
 // glowing orb it comes out of.
+//
+// Its own exit and entrance (the page's change of show: transitions-interface.md). It leaves INTO a dot: from
+// wherever the camera is, it rushes at the middle dot of the bar (the H's crossbar of the slammed word), which
+// lights up in the sign's colour; the word grows past the frame, the dot's lens fills it, and its light settles
+// into a calm field of the dot's colour, which the page then fades to the next show. It comes in OUT of one: the
+// same move backwards, from that field back out through the dot to the totem in the crowd. One value drives it
+// (how far into the dot), so a change that is called off runs it back exactly.
 
 import * as THREE from 'three';
 import { AudioFrame } from '../audio';
 import { LETTERS } from '../logo';
-import { Colors, Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Base } from './kit';
 
 /** What the sign says, in this order, one per phrase. Afik adds lines here when he wants more. */
@@ -768,7 +775,17 @@ uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of t
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
 uniform vec3 uSignCol2;    // and a second colour of the palette, for every other row of bulbs
 uniform vec3 uSignHot;     // the dot's own colour (not held down in luminance): the disc the dive opens
+uniform float uOpen;       // how far the dot may have opened by the dive's own clock (a move's camera never runs it ahead)
+uniform vec4 uField;       // my own exit and entrance: the dot's light (held down), how much of the frame it covers
+uniform vec3 uFieldHot;    // and its heart, the dot's own colour
 ${SDOWN}
+
+// inside the dot: a calm field of its colour, brighter towards the middle (the camera looks into its lens)
+vec3 field() {
+  vec2 q = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  float r2 = dot(q, q);
+  return uField.rgb * (0.5 + 0.3 * exp(-r2 * 2.5)) + uFieldHot * 0.22 * exp(-r2 * 6.0);
+}
 
 // one orb of radius rad at c: its emission seen along the ray (lit = its colour)
 vec3 orb(vec3 ro, vec3 rd, vec3 c, float rad, vec3 lit, float pxw) {
@@ -791,6 +808,8 @@ vec3 orb(vec3 ro, vec3 rd, vec3 c, float rad, vec3 lit, float pxw) {
 }
 
 void main() {
+  // no inside of the sign is drawn (only my own move's light): the field alone, over the totem
+  if (uTC.w <= 0.0) { gl_FragColor = vec4(field(), 1.0) * uField.w; return; }
   vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
   vec3 rd = uTR * vec3(ndc.x * uTC.x * uRes.x / uRes.y, ndc.y * uTC.x, -1.0);
   rd = rd / max(length(rd), 1e-4);
@@ -875,13 +894,16 @@ void main() {
     // lit as the face lights a dot: a dome, hotter in the middle, and its halo
     float lensP = sqrt(max(0.0, 1.0 - sq(dpx / R)));
     hot = hot * (0.3 + 0.7 * lensP * lensP) + uSignHot * mix(1.1, 0.35, smoothstep(2.0, 30.0, R)) * exp(-sq(dpx / R * ${CORE_R.toFixed(3)}) * 12.0);
-    float open = smoothstep(14.0, 260.0, R);
+    float open = min(smoothstep(14.0, 260.0, R), uOpen);
     vec3 inner = uSignCol * 1.2 * sdown(0.0, min(R * 0.3, 90.0), R - dpx) * (1.0 - smoothstep(300.0, 1400.0, R));
     col = mix(hot, col + inner, open);
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
     alpha *= m;
   }
-  gl_FragColor = vec4(col * alpha + add, alpha) * uTC.w;
+  vec4 o = vec4(col * alpha + add, alpha) * uTC.w;
+  // my own move's light over the inside too (a change that came in the middle of a dive)
+  if (uField.w > 0.0) o = mix(o, vec4(field(), 1.0), uField.w);
+  gl_FragColor = o;
 }
 `;
 
@@ -999,6 +1021,7 @@ export const WAY_NAMES = ['slam', 'scroll', 'one by one', 'colour cycle', 'typin
 const PEAK_WAYS = [WAY.SLAM, WAY.SCROLL, WAY.CYCLE, WAY.ONE_BY_ONE, WAY.LOGO, WAY.TYPE, WAY.FLASHY];
 const BREAK_WAYS = [WAY.SCROLL_SLOW, WAY.BREATHE, WAY.CYCLE_SLOW, WAY.TYPE_SLOW];
 
+
 /** The figures the sign plays without a word, in a phrase's last bar. */
 export const FIG = { NONE: 0, INVADERS: 1, CRABS: 2, COUNTDOWN: 3, STARS: 4 } as const;
 export const FIG_NAMES = ['none', 'invaders', 'invaders (crabs)', 'countdown', 'starfield'];
@@ -1077,7 +1100,8 @@ export function divesOn(variant: number): boolean {
   return ((Math.floor(variant) % DIVE_EVERY) + DIVE_EVERY) % DIVE_EVERY === DIVE_EVERY - 1;
 }
 
-// the dot a dive goes into: the H's crossbar of the slammed word, in the bar's middle
+// the dot a dive (the show's own, and its own exit and entrance) goes into: the H's crossbar of the slammed word,
+// in the bar's middle
 export const DOT_COL = 29;
 export const DOT_ROW = 3;
 
@@ -1085,6 +1109,21 @@ export const DOT_ROW = 3;
 const TUN_SPEED = 8;
 const EXIT_Z = -TUN_SPEED * 15;
 const EXIT_R = 6;
+
+/**
+ * My own exit and entrance, as a share `m` (0..1) of the way into the dot: where its parts happen.
+ * NEAR: metres from the face at m = 1 (the dot's lens then fills the frame from every pose: test);
+ * TURN: the camera has turned square to the face by here; THIN: the fur is thinned by here (close up each strand
+ * is huge); LIT: the dot is lit in the sign's colour by here; FIELD: the dot's light covers the frame over this span.
+ */
+export const INTO = { NEAR: 0.0012, TURN: 0.6, THIN: 0.2, LIT: 0.3, FIELD: [0.8, 0.98] } as const;
+
+/** How far into the dot from an own move's fields: my exit, or my entrance played backwards; 0 when none plays. */
+export function intoDot(f: Pick<Frame, 'own' | 'exit' | 'arrive'>): number {
+  if (!f.own) return 0;
+  const ex = fin(f.exit), x = clamp(ex > 0 ? ex : 1 - fin(f.arrive, 1), 0, 1);
+  return x * x * (3 - 2 * x);
+}
 
 function clamp(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
 function smooth(a: number, b: number, x: number): number { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
@@ -1099,6 +1138,13 @@ export class Sign extends Base {
   kind: Kind = 'both';
   bloom = 1.0;
   camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 420);
+  // It leaves into a dot and comes out of one (the dive's two ends) at every moment it can: slowly at a breakdown,
+  // in three beats at a return or a phrase, in the drop's one beat after the cut. The page fades between its
+  // dot's calm field and the other show.
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  };
 
   readonly pixels = new SignPixels();
   private ledTex: THREE.DataTexture;
@@ -1175,6 +1221,9 @@ export class Sign extends Base {
     uSignCol: { value: new THREE.Color() },
     uSignCol2: { value: new THREE.Color() },
     uSignHot: { value: new THREE.Color() },
+    uOpen: { value: 0 },
+    uField: { value: new THREE.Vector4() },
+    uFieldHot: { value: new THREE.Color() },
   };
   private dustU = { uDrift: { value: new THREE.Vector3() } };
 
@@ -1211,6 +1260,12 @@ export class Sign extends Base {
   private targetCol = DOT_COL;
   private targetRow = DOT_ROW;
   private diveHue = 0;
+  // the usual camera (before my own move takes it into the dot): what a dive starts from
+  private usualPos = new THREE.Vector3();
+  private usualQ = new THREE.Quaternion();
+  private usualFov = 60;
+  private intoCol = new THREE.Color();      // the colour of the dot my own move goes into (this frame's)
+  private signHot = new THREE.Color();      // the dive's dot colour, gliding with the palette (uSignHot unless a move)
 
   // temporaries
   private tq = new THREE.Quaternion();
@@ -1416,6 +1471,8 @@ export class Sign extends Base {
     const relInt = Math.floor(fin(a.beatIndex));
     const pb = (((relInt % 16) + 16) % 16) + phase;   // beat in the phrase, on the music's clock
     this.phraseNo = Math.floor(relInt / 16);
+    // my own exit or entrance: how far into the dot (0 while none plays: then nothing below differs)
+    const m = intoDot(f);
 
     if (!this.entered) {
       this.entered = true;
@@ -1464,6 +1521,17 @@ export class Sign extends Base {
     // coming out of the dive the next way is drawn whole (at its phrase's beat 6): typing must not be deleting
     const pbDraw = this.diving && b >= 12 ? 6 + phase : pb;
     this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pbDraw, beatPos, phase, kick, inten, bass);
+    // the colour my own move dives into: the phrase's own colour, crossfaded from the last phrase's over the first
+    // beat of each (a function of the frame alone; no breakdown flag or dive step moves it)
+    this.ledColor(signHue(variant - 1), this.tc);
+    this.ledColor(signHue(variant), this.intoCol).lerp(this.tc, 1 - smooth(0, 1, pb));
+    if (m > 0) {
+      // the dot it goes into lights up in the sign's colour as the camera comes for it, whatever the way showed
+      // there, and settles to the field's brightness as its lens fills the frame
+      const k = smooth(0, INTO.LIT, m), g = 1 - 0.45 * smooth(0.5, INTO.FIELD[0], m);   // (as the portal's disc, below)
+      const d = this.pixels.data, o = (DOT_ROW * COLS + DOT_COL) * 4, c = this.intoCol;
+      d[o] += (c.r * g - d[o]) * k; d[o + 1] += (c.g * g - d[o + 1]) * k; d[o + 2] += (c.b * g - d[o + 2]) * k;
+    }
     this.ledTex.needsUpdate = true;
     this.computeLight();
 
@@ -1502,7 +1570,7 @@ export class Sign extends Base {
     this.u.uGrav.value.set(0, -1, 0).applyQuaternion(this.invQ).multiplyScalar(0.35);
 
     // ---- the camera ----
-    this.placeCamera(f, b, beatPos, phase, inten, calm, time);
+    this.placeCamera(b, beatPos, phase, inten, calm, time, m);
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, clamp(fin(a.dropFlash), 0, 1));
@@ -1525,10 +1593,18 @@ export class Sign extends Base {
     this.dome.position.copy(this.camera.position);
     // rushing at the bar (the dive) a strand covers hundreds of pixels: draw a third of them from its first beat
     this.u.uKeep.value = this.diving && b < 12 ? 1 - 0.7 * smooth(0.05, 0.9, b) : 1;
+    if (m > 0) this.u.uKeep.value = Math.min(this.u.uKeep.value, 1 - 0.7 * smooth(0.02, INTO.THIN, m));
     this.dome.updateMatrixWorld(true);
 
-    // ---- the inside of the sign ----
-    this.updateTunnel(b, beatPos);
+    // ---- the inside of the sign, and my own move's light ----
+    this.u.uField.value.set(0, 0, 0, smooth(INTO.FIELD[0], INTO.FIELD[1], m));
+    capLum(this.tc.copy(this.intoCol), 0.3);
+    this.u.uField.value.x = this.tc.r; this.u.uField.value.y = this.tc.g; this.u.uField.value.z = this.tc.b;
+    this.u.uFieldHot.value.copy(this.intoCol);
+    this.updateTunnel(b, beatPos, this.u.uField.value.w);
+    // the dive's dot, its portal's disc: as the face shows that dot, under my own move too (no step where it opens)
+    this.u.uSignHot.value.copy(this.signHot);
+    if (m > 0) this.u.uSignHot.value.lerp(this.tc.copy(this.intoCol).multiplyScalar(1 - 0.45 * smooth(0.5, INTO.FIELD[0], m)), smooth(0, INTO.LIT, m));
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1540,19 +1616,20 @@ export class Sign extends Base {
     // the dot it dives into: the H's crossbar of the word, nearest the bar's middle
     this.targetCol = DOT_COL;
     this.targetRow = DOT_ROW;
-    // where the camera is now, in the bar's frame
+    // where the camera is now, in the bar's frame (the usual camera: not where an own move of mine has taken it)
     this.tm.copy(this.totem.matrixWorld).invert();
-    const e = this.tv.copy(this.camera.position).applyMatrix4(this.tm);
+    const e = this.tv.copy(this.usualPos).applyMatrix4(this.tm);
     const d = dotPosition(this.targetCol, this.targetRow, this.tv2);
     this.diveAlong = Math.max(0.3, e.z - d.z);
     this.diveLat.set(e.x - d.x, e.y - d.y, 0);
-    this.diveQ0.copy(this.camera.quaternion);
-    this.diveFov0 = this.camera.fov;
+    this.diveQ0.copy(this.usualQ);
+    this.diveFov0 = this.usualFov;
     this.diveHue = signHue(variant);
     // its colours from its first frame, whatever the frame rate (they glide after it, with the palette)
     this.u.uSignCol.value.copy(capLum(this.ledColor(this.diveHue, this.tc), 0.5));
     this.u.uSignCol2.value.copy(capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5));
-    this.ledColor(this.diveHue, this.u.uSignHot.value);
+    this.ledColor(this.diveHue, this.signHot);
+    this.u.uSignHot.value.copy(this.signHot);
     // it comes out to the next phrase's look
     this.setPose(this.from, poseFor(variant + 1));
     this.setPose(this.to, poseFor(variant + 1));
@@ -1601,7 +1678,7 @@ export class Sign extends Base {
     cam.fov = fov;
   }
 
-  private placeCamera(f: Frame, b: number, beatPos: number, phase: number, inten: number, calm: number, time: number): void {
+  private placeCamera(b: number, beatPos: number, phase: number, inten: number, calm: number, time: number, m: number): void {
     const cam = this.camera;
     const barC = this.tmpBar.setFromMatrixPosition(this.totem.matrixWorld);
     // the pose the rig is in (eased over four beats from the phrase's start)
@@ -1653,9 +1730,37 @@ export class Sign extends Base {
       this.aim(pos, tgt, roll * e, 50 + (P.fov - 50) * e);
       this.distToDot = 10;
     } else this.distToDot = 10;
-    cam.near = clamp(this.distToDot * 0.2, 0.0004, 0.05);
+    this.usualPos.copy(cam.position);
+    this.usualQ.copy(cam.quaternion);
+    this.usualFov = cam.fov;
+    cam.near = clamp((m > 0 ? Math.min(this.distToDot, this.rushIn(m)) : this.distToDot) * 0.2, 0.0004, 0.05);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
+  }
+
+  /**
+   * My own move: from wherever the usual camera is (a crowd view, or a dive of the show's own), the camera rushes
+   * into the dot, `m` of the way (0..1). The distance to it shrinks geometrically (the dot grows on screen at an
+   * even rate), the camera comes onto the dot's axis a little faster and turns square to the face. A pure function
+   * of m and the usual camera: at m = 0 nothing moves. Returns the distance to the face.
+   */
+  private rushIn(m: number): number {
+    const cam = this.camera;
+    this.tm.copy(this.totem.matrixWorld).invert();
+    const e = this.tmpEye.copy(cam.position).applyMatrix4(this.tm);
+    const d = dotPosition(DOT_COL, DOT_ROW, this.tmpDot);
+    const along0 = e.z - d.z;
+    let along = along0;
+    if (along0 > INTO.NEAR) {
+      along = along0 * Math.pow(INTO.NEAR / along0, m);
+      const lat = Math.pow(along / along0, 1.37);
+      e.set(d.x + (e.x - d.x) * lat, d.y + (e.y - d.y) * lat, d.z + along).applyMatrix4(this.totem.matrixWorld);
+      cam.position.copy(e);
+    }
+    const w = smooth(0, INTO.TURN, m);
+    cam.quaternion.slerp(this.totem.quaternion, w);
+    cam.fov += (58 - cam.fov) * w;
+    return Math.max(along, 0);
   }
   private distToDot = 10;
   private tmpEye = new THREE.Vector3();
@@ -1666,9 +1771,17 @@ export class Sign extends Base {
   private invQ = new THREE.Quaternion();
 
   // ---------------------------------------------------------------------------------------------------
-  private updateTunnel(b: number, beatPos: number): void {
+  private updateTunnel(b: number, beatPos: number, field: number): void {
     const u = this.u;
-    if (!this.diving || b < 1.0) { this.tunnelOn(false); this.world.visible = true; return; }
+    if (!this.diving || b < 1.0) {
+      // no inside of the sign; my own move's light over the totem while it shows, and the totem not drawn at all
+      // once that light covers the frame. The dive's portal is off (and holds nothing of a camera a move moved)
+      u.uPortal.value.set(0, 0, 1e5, 0);
+      this.tunnelOn(field > 0);
+      if (field > 0) u.uTC.value.w = 0;
+      this.world.visible = field < 1;
+      return;
+    }
     this.tunnelOn(true);
     const cam = this.camera;
     // the dot's disc on the screen
@@ -1689,8 +1802,8 @@ export class Sign extends Base {
     const inside = tz < ez + EXIT_R;              // through the orb's near side: the festival from here on
     const exitOpen = b > 12.0;
     u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
-    this.world.visible = !(cover && !exitOpen) || inside;
-    if (inside) this.tunnelOn(false);
+    this.world.visible = (!(cover && !exitOpen) || inside) && field < 1;
+    if (inside && !(field > 0)) this.tunnelOn(false);
     u.uTP.value.set(0.06 * Math.sin(b * 0.9), (-0.5 + 0.08 * Math.sin(b * 1.3 + 1.0)) * RY, tz);
     // its axes: a slow roll
     const rl = 0.12 * Math.sin(b * 0.55) * smooth(3, 6, b);
@@ -1705,7 +1818,10 @@ export class Sign extends Base {
     capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
     u.uSignCol2.value.lerp(this.tc2, 1 - Math.exp(-this.dtC * 5));
     this.ledColor(this.diveHue, this.tc3);
-    u.uSignHot.value.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    this.signHot.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    u.uSignHot.value.copy(this.signHot);
+    // the dot opens into the inside on the dive's own clock (b 1 to 2.3, as a crowd view's camera sees it open)
+    u.uOpen.value = smooth(1.0, 2.3, b);
   }
 
   // ---------------------------------------------------------------------------------------------------
