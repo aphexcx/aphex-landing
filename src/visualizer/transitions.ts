@@ -16,27 +16,29 @@ export type Energy = 'hard' | 'slow' | 'medium';
 /**
  * The shared set, in the mixer's order (the index is the shader's style). `beats`: its own length. `flash`: how
  * much of the page's own drop flash (main.ts's final pass) it keeps when it brings in a drop: a hand-over that
- * is its own bang takes less, so that a drop is one flash, not two on top of each other.
+ * is its own bang takes less, so that a drop is one flash, not two on top of each other. `back`: the director may run
+ * it back (its picture goes back to the leaving one as p falls to 0, with no step and no flash on the way); a cut and a
+ * drop's bangs cannot: they draw none of the leaving picture once p is over 0, or flash again.
  */
-export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number; flash: number }> = [
-  { name: 'cut', energy: 'plain', beats: 0, flash: 1 },
-  { name: 'fade', energy: 'plain', beats: 1, flash: 1 },
-  { name: 'add', energy: 'plain', beats: 1, flash: 1 },
-  { name: 'flash-cut', energy: 'hard', beats: 1, flash: 1 },
-  { name: 'white-out', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'zoom-punch', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'shockwave', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'glitch-burst', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'luma-melt', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'defocus', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'sink', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'drift', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'push', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'logo-iris', energy: 'medium', beats: 8, flash: 1 },
-  { name: 'radial-wipe', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'zoom-through', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'glitch-slices', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1 },
+export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number; flash: number; back: boolean }> = [
+  { name: 'cut', energy: 'plain', beats: 0, flash: 1, back: false },
+  { name: 'fade', energy: 'plain', beats: 1, flash: 1, back: true },
+  { name: 'add', energy: 'plain', beats: 1, flash: 1, back: true },
+  { name: 'flash-cut', energy: 'hard', beats: 1, flash: 1, back: false },
+  { name: 'white-out', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'zoom-punch', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'shockwave', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'glitch-burst', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'luma-melt', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'defocus', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'sink', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'drift', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'push', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'logo-iris', energy: 'medium', beats: 8, flash: 1, back: true },
+  { name: 'radial-wipe', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'zoom-through', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'glitch-slices', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1, back: true },
 ];
 
 /** Each moment's energy and the length of its whole change, in beats (phrase: whole bars, 4 or 8). */

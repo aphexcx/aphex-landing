@@ -286,7 +286,7 @@ export class Director {
     const c = this.change;
     if (c) {
       // a breakdown's change called off at 60%: it runs back as a called-off breakdown does
-      if (L.calloff && !this.next && !c.manual && c.dir > 0 && c.pos - c.base >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
+      if (L.calloff && !this.next && !c.manual && c.dir > 0 && !this.cutOver() && c.pos - c.base >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
       return;
     }
     if (L.ended === -Infinity) {
@@ -320,7 +320,23 @@ export class Director {
 
   /** The slot most on screen now: where a new change starts from. */
   private shown(): Slot {
-    return this.prev && this.change && this.at.p < 0.5 ? this.prev : this.cur;
+    return this.prev && this.change && this.at.p < 0.5 && !this.cutOver() ? this.prev : this.cur;
+  }
+
+  /**
+   * The leaving show is gone from the picture for good: a hand-over that cannot run back (HAND_OVERS' `back`: a cut,
+   * a drop's bang) has begun. Such a change is never run back: a key or a lock clears it forward, the music lets it
+   * play out, and the show on screen is the arriving one.
+   */
+  private cutOver(): boolean {
+    const c = this.change;
+    return !!c && !!this.prev && this.at.p > 0 && !HAND_OVERS[styleOf(c.plan.style)].back;
+  }
+
+  /** A change turned on again goes at the music's pace; turned before its MIX, its MIX still begins on the music's beat clock. */
+  private forward(c: Change, a: AudioFrame): void {
+    c.dir = 1; c.speed = 1;
+    if (this.at.p <= 0) c.origin = a.beatPos - c.pos;
   }
 
   /**
@@ -331,14 +347,15 @@ export class Director {
     const c = this.change;
     if (c && this.prev && !back) {
       // A change to a show of the change under way turns it, never snaps it: on to the arriving show, or back to
-      // the leaving one (as a change the music takes back, within UNDO_BEATS). A cut that has happened is not run
-      // back: the leaving show is gone from the picture (it would come back in one frame), so a new change brings it.
-      // A key's or a lock's turn takes the change over: the music no longer turns it, and its show is the key's.
-      const turn = scene === this.cur.scene ? 1 : scene === this.prev.scene && !(c.plan.mix === 0 && this.at.p >= 1) ? -1 : 0;
+      // the leaving one (as a change the music takes back, within UNDO_BEATS). A hand-over that cannot run back is
+      // not, once begun (cutOver: a cut, a drop's bang): the leaving show is gone from the picture (it would come back
+      // in one frame), so a new change brings it. A key's or a lock's turn takes the change over: the music no longer
+      // turns it, and its show is the key's.
+      const turn = scene === this.cur.scene ? 1 : scene === this.prev.scene && !this.cutOver() ? -1 : 0;
       if (turn) {
         const waited = !!this.next;
         this.next = null;
-        if (turn > 0) { c.dir = 1; c.speed = 1; }
+        if (turn > 0) this.forward(c, a);
         else { c.speed = Math.max(c.dir < 0 && !waited ? c.speed : 1, c.pos / UNDO_BEATS); c.dir = -1; }
         if (moment === 'manual') {
           // the show is the key's, as a key's own change makes it: its role, its coming in, its 16 bars and its time
@@ -351,9 +368,10 @@ export class Director {
       }
       if (moment !== 'drop') {
         if (this.next && this.next.scene === scene) return; // already on its way there
-        // A key or a lock during a MIX: the MIX first reaches its nearer end, so no picture jumps; then it begins
+        // A key or a lock during a MIX: the MIX first reaches its nearer end, so no picture jumps (one that cannot
+        // run back, its end), then it begins
         if (this.at.p > 0 && this.at.p < 1) {
-          const lo = c.base + c.plan.out, hi = lo + c.plan.mix, on = this.at.p >= 0.5;
+          const lo = c.base + c.plan.out, hi = lo + c.plan.mix, on = this.at.p >= 0.5 || this.cutOver();
           c.dir = on ? 1 : -1;
           c.speed = Math.max(1, (on ? hi - c.pos : c.pos - lo) / CLEAR_BEATS);
           this.next = { moment, scene, role, at: on ? hi : lo };
@@ -435,6 +453,7 @@ export class Director {
     this.broken.add(s);
     if (this.locked === s) this.locked = null;
     if (this.left && this.left.slot.scene === s) this.left = null;
+    if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
     if (this.prev && this.prev.scene === s) this.settle(this.cur, a);
     if (this.cur.scene === s) {
       // The show that was leaving takes the screen back at once; with none, a healthy pick does
@@ -485,7 +504,8 @@ export class Director {
     if (this.look) {
       this.rehearsal(a);
     } else if (this.locked) {
-      if (this.cur.scene !== this.locked || (this.change && this.change.dir < 0) || this.next) this.begin('manual', this.locked, this.want, a);
+      // a lock on the arriving show of a change it does not own yet takes it over (begin() turns it on, as a key's)
+      if (this.cur.scene !== this.locked || (this.change && (this.change.dir < 0 || !this.change.manual)) || this.next) this.begin('manual', this.locked, this.want, a);
     } else if (this.auto) {
       this.direct(a);
     }
@@ -523,10 +543,11 @@ export class Director {
       this.nextPalette(); // the show stays, the palette changes; a change the music has taken back turns on this frame
     }
     if (this.next) return; // a key's or a lock's change is waiting for the MIX under way to clear
-    // A breakdown's change or a return the music has taken back runs backwards, and on again if it comes back
+    // A breakdown's change or a return the music has taken back runs backwards (one that cannot run back plays out),
+    // and on again if it comes back
     if (c && c.serves) {
-      if (this.want !== c.serves && c.dir > 0) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
-      else if (this.want === c.serves && c.dir < 0) { c.dir = 1; c.speed = 1; }
+      if (this.want !== c.serves && c.dir > 0 && !this.cutOver()) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
+      else if (this.want === c.serves && c.dir < 0) this.forward(c, a);
       return;
     }
     if (c) return; // a drop's, a phrase's or a key's change plays out
