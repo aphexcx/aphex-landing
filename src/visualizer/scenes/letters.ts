@@ -576,6 +576,7 @@ export class OwnMove {
   land = [1, 1, 1];     // the entrance: each landing group's flight, 0..1 (1 landed)
   lit = [0, 0, 0];      // the entrance: each landing group's edges lighting as it lands, then fading (0..0.8)
   entering = false;     // an own entrance is under way (not yet home)
+  start = false;        // an own entrance held at its start (arrive 0: through the hand-over before it)
   punch = 0;            // a drop's entrance: the wide lens, 0..1
   // the stage's light, 1 as usual: beams, gates, the floor's grid and trails, the sky's horizon and halo, the
   // chrome's own light (inlays, bevels, the lights on it); and the hologram's added light
@@ -597,7 +598,7 @@ export class OwnMove {
   home = 1;
 
   read(f: Frame): void {
-    this.drift = 0; this.entering = false; this.punch = 0; this.home = 1;
+    this.drift = 0; this.entering = false; this.start = false; this.punch = 0; this.home = 1;
     this.beams = this.gates = this.floor = this.sky = this.chrome = this.lamps = 1;
     this.ghost = 0;
     for (let g = 0; g < 3; g++) { this.fly[g] = 0; this.land[g] = 1; this.lit[g] = 0; }
@@ -618,6 +619,7 @@ export class OwnMove {
     const ar = clamp01(f.arrive);
     if (ar >= 1) return;
     this.entering = true;
+    this.start = ar <= 0;
     // one landing a beat when the move has three beats or more; all three at its end in a single beat
     const st = clamp01((f.moveBeats - 1) / 2);
     let out = 0;
@@ -773,7 +775,6 @@ export class Choreo {
   mv = new OwnMove();
   private wasEntering = false;
   private landedAt = -99;     // in beats: when the show's own entrance last landed
-  private lastBeats = NaN;    // the show's beats at its last frame (its own clock: carried on purpose)
   private prevP16 = 0;
   private wasApart = 0;
   private bangStart = -99;
@@ -807,14 +808,16 @@ export class Choreo {
     this.turn = 0;
   }
 
+  /** A fresh visit that is no plain entrance: everything enter() clears, and no entering burst armed. */
+  resume(): void {
+    this.enter();
+    this.entering = false;
+  }
+
+  /** Its own entrance was under way at its last frame. */
+  get inEntrance(): boolean { return this.wasEntering; }
+
   step(a: AudioFrame, beats: number, t: number, dt: number, travel: number): void {
-    // A visit begins with enter(), or as the frame says: the page brings a show back on its old slot with no
-    // enter(), and then its own entrance begins (own, arrive under 1, after a frame that was not one), or its
-    // clock has run on while it was not shown (more beats than the frame's own). Either is a fresh visit: nothing
-    // of the last one (the phrase it left in, a latched turn, a break it had seen) carries into it.
-    const gap = beats - this.lastBeats;
-    if (!this.fresh && ((this.mv.entering && !this.wasEntering) || gap > 2 + 2 * Math.max(a.dt, 0) * Math.max(a.bpm, 0) / 60)) this.enter();
-    this.lastBeats = beats;
     // How hard the choreography goes. Smoothed (a quarter second), so no level can move a piece in one frame;
     // every move it scales goes out and comes back by itself (the break, the lean, the hop, the drift).
     const target = smooth(0.3, 0.75, a.intensity);
@@ -849,7 +852,7 @@ export class Choreo {
         this.bangLen = a.onDrop ? 2 : len;
         this.bangPending = true;
       }
-    } else if (a.onDrop) {
+    } else if (a.onDrop && !this.mv.entering) {
       this.bangStart = beats;
       this.bangT = t;
       this.bangPeak = 1.7;
@@ -1034,6 +1037,7 @@ export class Letters extends Base {
   private slot = 0;
   private pops = [0, 0, 0, 0, 0];
   private chase = 0;
+  private lastBeats = NaN;   // its beats at its last frame (its slot's own clock: carried on purpose)
 
   // camera state (smoothed)
   private camClock = 0;
@@ -1251,8 +1255,13 @@ export class Letters extends Base {
   }
 
   enter(): void {
-    for (let i = 0; i < this.pieces.length; i++) { this.pieces[i].pulse.value = 0; this.pieces[i].glow = 0; }
+    this.clearVisit();
     this.ch.enter();
+  }
+
+  /** What a visit leaves behind, cleared: the edges' flashes, the pops, the shake, the sparks, the camera's pose. */
+  private clearVisit(): void {
+    for (let i = 0; i < this.pieces.length; i++) { this.pieces[i].pulse.value = 0; this.pieces[i].glow = 0; }
     this.lastVariant = -1;   // a fresh entrance cuts straight to its camera and colours
     this.beamSnap = true;
     this.sweepAt = this.kickAt = -99;
@@ -1287,6 +1296,18 @@ export class Letters extends Base {
     const beats = f.beats;
     const amp = smooth(0.3, 0.75, a.intensity);      // how hard the choreography goes: ~0 in breakdowns
 
+    // ---- A visit begins ----
+    // Whether this is an entrance is the frame's word alone: its own entrance held at its start (own, exit 0,
+    // arrive 0, through the hand-over before it) or just begun. Shown again after the page did not show it (its
+    // slot's clock ran on), the show only clears what its last visit left (a phrase it is no longer in, a latched
+    // turn, a flash, a pop, the shake, the camera's pose): that arms no burst and fires no lock-in.
+    const ch = this.ch;
+    const mv = ch.mv;
+    mv.read(f);
+    const away = f.beats - this.lastBeats > 1 + 2 * Math.max(a.dt || 0, 0) * Math.max(a.bpm || 0, 0) / 60;
+    this.lastBeats = f.beats;
+    if (mv.start || (mv.entering && !ch.inEntrance) || away) { this.clearVisit(); ch.resume(); }
+
     // ---- Variant: camera, break pattern and colour routing ----
     if (f.variant !== this.lastVariant) {
       const first = this.lastVariant < 0;
@@ -1313,9 +1334,6 @@ export class Letters extends Base {
     const body = this.roleCol[0], edge = this.roleCol[1];
 
     // ---- The choreography (break, bang, impacts) on the music's clock, and the show's own exit or entrance ----
-    const ch = this.ch;
-    const mv = ch.mv;
-    mv.read(f);
     ch.step(a, beats, t, dt, f.travel);
     const apart = ch.apart;
     if (ch.impact) {
@@ -1345,9 +1363,10 @@ export class Letters extends Base {
       const m = p.mesh;
       ch.place(p, t, this.pops[p.letter], a.kick, m.position, m.quaternion);
       if (i < spots.length) spots[i].copy(m.position);
-      // material: the edges' flash (a kick pop, a lock-in) and, in an own entrance, its letter's landing
+      // material: the edges' flash (a kick pop, a lock-in: seen as much as the word is home) and, in an own
+      // entrance, its letter's landing
       p.glow = Math.max(p.glow * Math.exp(-dt * 4), this.pops[p.letter] * 0.45 * amp);
-      p.pulse.value = Math.max(p.glow, mv.lit[p.group]);
+      p.pulse.value = Math.max(p.glow * mv.home, mv.lit[p.group]);
       p.mat.color.copy(body).lerp(this.tmpC.setRGB(1, 1, 1), 0.4).multiplyScalar(0.5);
       p.mat.envMapIntensity = 0.85 * (0.15 + 0.85 * mv.chrome);
     }
