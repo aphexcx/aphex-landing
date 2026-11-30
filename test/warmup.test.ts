@@ -1,0 +1,485 @@
+// Every scene is made ready before the picture is shown: the order of a round, a scene that fails while being
+// made ready, a round that runs again (a restored context), the frame a scene is drawn with, and a click
+// during the round.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { COMPILE_WAIT, drawWhole, graphsOf, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
+import { Director } from '../src/visualizer/director';
+import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
+import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
+import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
+import { blackHole } from '../src/visualizer/scenes/black-hole';
+import { nixie } from '../src/visualizer/scenes/nixie';
+import { chillwavePlanet } from '../src/visualizer/scenes/chillwave-planet';
+import { AudioFrame } from '../src/visualizer/audio';
+
+interface Spec {
+  name: string;
+  /** The frame (counted from the round's first) from which its programs say they are compiled; Infinity: never. */
+  compiledAt?: number;
+  compileThrows?: boolean;
+  compiledThrows?: boolean;
+  drawThrows?: boolean;
+  /** A program of it would not run (drawn, but three's diagnostics say so). */
+  badProgram?: boolean;
+}
+
+function scene(name: string, kind: Kind = 'both'): Scene {
+  return { name, kind, scene: null as never, camera: null as never, bloom: 1,
+    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+}
+
+interface Run { log: string[]; doneAt: number; ready: number; dropped: number; drops: string[] }
+
+/** Runs a round frame by frame (one frame a `dt` seconds) until it is done, or `max` frames. */
+function round(specs: Spec[], opts: { dt?: number; max?: number; sharedThrows?: boolean } = {}): Run & { w: Warmup; byName: Map<Scene, Spec> } {
+  const ss = specs.map(function (s) { return scene(s.name); });
+  const byName = new Map<Scene, Spec>();
+  ss.forEach(function (s, i) { byName.set(s, specs[i]); });
+  const w = new Warmup({ scenes: ss });
+  const r = drive(w, byName, opts);
+  return Object.assign(r, { w, byName });
+}
+
+function drive(w: Warmup, byName: Map<Scene, Spec>, opts: { dt?: number; max?: number; sharedThrows?: boolean; t0?: number } = {}): Run {
+  const log: string[] = [];
+  const drops: string[] = [];
+  const dt = opts.dt || 1 / 60;
+  let frame = 0;
+  const gpu: WarmGpu = {
+    compile: function (s) { log.push(frame + ' compile ' + s.name); if (byName.get(s)!.compileThrows) throw new Error('no'); },
+    compiled: function (s) {
+      const sp = byName.get(s)!;
+      if (sp.compiledThrows) throw new Error('cannot tell');
+      return frame >= (sp.compiledAt === undefined ? 0 : sp.compiledAt);
+    },
+    draw: function (s) { log.push(frame + ' draw ' + s.name); const sp = byName.get(s)!; if (sp.drawThrows) throw new Error('no'); return !sp.badProgram; },
+    shared: function () { log.push(frame + ' shared'); if (opts.sharedThrows) throw new Error('no'); },
+    drop: function (s) { drops.push(s.name); },
+  };
+  let doneAt = -1;
+  for (; frame < (opts.max || 2000); frame++) {
+    assert.equal(w.done, false, 'no picture before the round is done (frame ' + frame + ')');
+    w.step((opts.t0 || 0) + frame * dt, gpu);
+    if (w.done) { doneAt = frame; break; }
+  }
+  return { log, doneAt, ready: w.ready, dropped: w.dropped, drops };
+}
+
+interface Row {
+  name: string;
+  specs: Spec[];
+  dt?: number;
+  sharedThrows?: boolean;
+  log: string[];
+  drops?: string[];
+}
+
+const ROWS: Row[] = [
+  {
+    name: 'every program starts compiling in the first frame; then one scene a frame, in order; the page\'s passes last',
+    specs: [{ name: 'a' }, { name: 'b' }, { name: 'c' }],
+    log: ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw b', '3 draw c', '4 shared'],
+  },
+  {
+    name: 'a scene still compiling is passed over for the next one whose programs are done',
+    specs: [{ name: 'a', compiledAt: 5 }, { name: 'b' }, { name: 'c', compiledAt: 3 }],
+    log: ['0 compile a', '0 compile b', '0 compile c', '1 draw b', '3 draw c', '5 draw a', '6 shared'],
+  },
+  {
+    name: 'programs that never say they are done are drawn anyway once COMPILE_WAIT has passed',
+    specs: [{ name: 'a', compiledAt: Infinity }, { name: 'b', compiledAt: Infinity }],
+    dt: 1,
+    log: ['0 compile a', '0 compile b', COMPILE_WAIT + ' draw a', (COMPILE_WAIT + 1) + ' draw b', (COMPILE_WAIT + 2) + ' shared'],
+  },
+  {
+    name: 'a scene that cannot say whether it compiled is drawn (the draw tells)',
+    specs: [{ name: 'a', compiledThrows: true }],
+    log: ['0 compile a', '1 draw a', '2 shared'],
+  },
+  {
+    name: 'a scene whose compile throws is dropped at once; the others are made ready',
+    specs: [{ name: 'a' }, { name: 'b', compileThrows: true }, { name: 'c' }],
+    log: ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw c', '3 shared'],
+    drops: ['b'],
+  },
+  {
+    name: 'a scene whose first draw throws (its update, its own passes) is dropped; the next frame goes on',
+    specs: [{ name: 'a', drawThrows: true }, { name: 'b' }],
+    log: ['0 compile a', '0 compile b', '1 draw a', '2 draw b', '3 shared'],
+    drops: ['a'],
+  },
+  {
+    name: 'a scene with a program that would not run is dropped',
+    specs: [{ name: 'a' }, { name: 'b', badProgram: true }, { name: 'c' }],
+    log: ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw b', '3 draw c', '4 shared'],
+    drops: ['b'],
+  },
+  {
+    name: 'every scene fails: the round still ends (the director then has no scene, and the page its still logo)',
+    specs: [{ name: 'a', compileThrows: true }, { name: 'b', drawThrows: true }, { name: 'c', badProgram: true }],
+    log: ['0 compile a', '0 compile b', '0 compile c', '1 draw b', '2 draw c', '3 shared'],
+    drops: ['a', 'b', 'c'],
+  },
+  {
+    name: 'the page\'s own passes throw: the round still ends (the show\'s frames then say what is wrong)',
+    specs: [{ name: 'a' }],
+    sharedThrows: true,
+    log: ['0 compile a', '1 draw a', '2 shared'],
+  },
+  {
+    name: 'no scene at all: the page\'s passes, and done',
+    specs: [],
+    log: ['1 shared'],
+  },
+];
+
+for (const row of ROWS) {
+  test('warm-up: ' + row.name, function () {
+    const r = round(row.specs, { dt: row.dt, sharedThrows: row.sharedThrows });
+    assert.deepEqual(r.log, row.log);
+    assert.ok(r.doneAt >= 0, 'the round ends');
+    const drops = row.drops || [];
+    assert.deepEqual(r.drops, drops, 'dropped through the director');
+    assert.equal(r.dropped, drops.length);
+    assert.equal(r.ready, row.specs.length - drops.length);
+    assert.equal(r.w.total, row.specs.length);
+  });
+}
+
+test('warm-up: a round that is done stays done and asks nothing more', function () {
+  const r = round([{ name: 'a' }]);
+  const before = r.log.length;
+  let asked = 0;
+  const gpu: WarmGpu = {
+    compile: function () { asked++; }, compiled: function () { asked++; return true; }, draw: function () { asked++; return true; },
+    shared: function () { asked++; }, drop: function () { asked++; },
+  };
+  for (let i = 0; i < 10; i++) r.w.step(100 + i, gpu);
+  assert.equal(asked, 0);
+  assert.equal(r.log.length, before);
+  assert.equal(r.w.done, true);
+});
+
+test('warm-up: a reset (a restored context, targets of another kind) makes every scene again, in a new round', function () {
+  const r = round([{ name: 'a' }, { name: 'b', badProgram: true }, { name: 'c' }]);
+  assert.equal(r.w.done, true);
+  r.w.reset();
+  assert.equal(r.w.done, false, 'no picture until the new round is done');
+  assert.equal(r.w.ready, 0);
+  assert.equal(r.w.dropped, 0);
+  // The new round starts late in the show: its compile wait counts from its own first frame
+  const again = drive(r.w, r.byName, { t0: 5000 });
+  assert.deepEqual(again.log, ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw b', '3 draw c', '4 shared']);
+  assert.deepEqual(again.drops, ['b']);
+  assert.equal(r.w.ready, 2);
+});
+
+test('warm-up: a reset in the middle of a round starts it over', function () {
+  const ss = [scene('a'), scene('b'), scene('c')];
+  const byName = new Map<Scene, Spec>(ss.map(function (s): [Scene, Spec] { return [s, { name: s.name }]; }));
+  const w = new Warmup({ scenes: ss });
+  const first = drive(w, byName, { max: 2 }); // compile, and one draw
+  assert.deepEqual(first.log, ['0 compile a', '0 compile b', '0 compile c', '1 draw a']);
+  w.reset();
+  const second = drive(w, byName);
+  assert.deepEqual(second.log, ['0 compile a', '0 compile b', '0 compile c', '1 draw a', '2 draw b', '3 draw c', '4 shared']);
+  assert.equal(w.ready, 3);
+});
+
+// ---- Every scene: the round makes ready the director's own list, so registering a scene is all it takes ----
+
+test('warm-up: a scene registered with the director is made ready without a line of its own, and every scene the show can reach was drawn first', function () {
+  const list = [scene('galaxy', 'peak'), scene('machine', 'break'), scene('a scene registered in this test', 'peak'), scene('chamber', 'break')];
+  const director = new Director(list, 0); // as main.ts does with its builders' scenes
+  const byName = new Map<Scene, Spec>(list.map(function (s): [Scene, Spec] { return [s, { name: s.name }]; }));
+  const w = new Warmup(director);
+  const r = drive(w, byName);
+  assert.ok(r.doneAt >= 0);
+  assert.ok(r.log.indexOf('3 draw a scene registered in this test') >= 0, r.log.join(', '));
+  const drawnInRound = new Set(r.log.filter(function (l) { return / draw /.test(l); }).map(function (l) { return l.replace(/^\d+ draw /, ''); }));
+  // The operator's 'next scene', twice round the list: every scene it shows was drawn in the round
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length * 2; i++) {
+    director.jump(1, audioFrame());
+    seen.add(director.cur.scene.name);
+    assert.ok(drawnInRound.has(director.cur.scene.name), director.cur.scene.name + ' shown without being made ready');
+  }
+  assert.equal(seen.size, list.length);
+  // The list is read at each round's start: a scene the director gets later is in the next round
+  const later = scene('added later');
+  director.scenes.push(later);
+  byName.set(later, { name: 'added later' });
+  w.reset();
+  assert.equal(w.total, 5);
+  const again = drive(w, byName);
+  assert.ok(again.log.indexOf('5 draw added later') >= 0, again.log.join(', '));
+});
+
+// ---- Every part of a scene: what its first frame hides is drawn in the round too ----
+
+/** What three would draw of `root` with a camera that sees none of it (the worst case for culling). */
+function drawn(root: THREE.Object3D): string[] {
+  const out: string[] = [];
+  (function walk(o: THREE.Object3D): void {
+    if (!o.visible) return;
+    const m = o as THREE.Mesh & { isPoints?: boolean; count?: number; isInstancedMesh?: boolean };
+    if ((m.isMesh || m.isPoints) && !o.frustumCulled) {
+      const g = m.geometry as THREE.BufferGeometry & { instanceCount?: number };
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const empty = g.drawRange.count === 0 || g.instanceCount === 0 || (m.isInstancedMesh && m.count === 0);
+      if (!empty && mats.some(function (x) { return x.visible; })) out.push(o.name);
+    }
+    o.children.forEach(walk);
+  })(root);
+  return out;
+}
+
+/** Every property drawWhole may touch, for every part: it must all come back as it was. */
+function state(root: THREE.Object3D): unknown[] {
+  const out: unknown[] = [];
+  root.traverse(function (o) {
+    const m = o as THREE.Mesh & { count?: number };
+    const g = m.geometry as (THREE.BufferGeometry & { instanceCount?: number }) | undefined;
+    const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+    out.push([o.name, o.visible, o.frustumCulled, g ? g.drawRange.count : null, g ? g.instanceCount : null,
+      m.count === undefined ? null : m.count, mats.map(function (x) { return x.visible; })]);
+  });
+  return out;
+}
+
+function mesh(name: string, parts: { geo?: THREE.BufferGeometry; mat?: THREE.Material } = {}): THREE.Mesh {
+  const m = new THREE.Mesh(parts.geo || new THREE.PlaneGeometry(1, 1), parts.mat || new THREE.MeshBasicMaterial());
+  m.name = name;
+  return m;
+}
+
+interface PartRow {
+  name: string;
+  build(root: THREE.Scene): void;
+  /** What the round's draw draws (the camera sees none of it). */
+  inDraw: string[];
+  /** Hidden parts left hidden. */
+  left?: string[];
+}
+const PART_ROWS: PartRow[] = [
+  { name: 'a part the camera does not see in this frame (culled)', build: function (r) { r.add(mesh('m')); }, inDraw: ['m'] },
+  { name: 'a mesh hidden until a burst (Flythrough\'s sparks)', build: function (r) {
+    const p = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), new THREE.PointsMaterial());
+    p.name = 'sparks'; p.visible = false; r.add(p); r.add(mesh('floor'));
+  }, inDraw: ['sparks', 'floor'] },
+  { name: 'a hidden group: what is in it', build: function (r) {
+    const g = new THREE.Group(); g.name = 'world'; g.visible = false; g.add(mesh('a')); g.add(mesh('b')); r.add(g);
+  }, inDraw: ['a', 'b'] },
+  { name: 'an empty draw range until a dive (the Sign\'s tunnel)', build: function (r) {
+    const m = mesh('tunnel'); m.geometry.setDrawRange(0, 0); r.add(m);
+  }, inDraw: ['tunnel'] },
+  { name: 'one geometry with an empty draw range in two parts: it comes back empty', build: function (r) {
+    const geo = new THREE.PlaneGeometry(1, 1); geo.setDrawRange(0, 0); r.add(mesh('x', { geo })); r.add(mesh('y', { geo }));
+  }, inDraw: ['x', 'y'] },
+  { name: 'an instanced geometry with no instances yet', build: function (r) {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    geo.instanceCount = 0;
+    r.add(mesh('trails', { geo }));
+  }, inDraw: ['trails'] },
+  { name: 'an instanced mesh with a count of 0', build: function (r) {
+    const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), 8); m.name = 'pillars'; m.count = 0; r.add(m);
+  }, inDraw: ['pillars'] },
+  { name: 'a hidden material, shared by two parts', build: function (r) {
+    const mat = new THREE.MeshBasicMaterial(); mat.visible = false; r.add(mesh('p', { mat })); r.add(mesh('q', { mat }));
+  }, inDraw: ['p', 'q'] },
+  { name: 'a hidden light stays hidden (it would change every lit program)', build: function (r) {
+    const l = new THREE.PointLight(); l.name = 'flash'; l.visible = false; r.add(l); r.add(mesh('lit', { mat: new THREE.MeshStandardMaterial() }));
+  }, inDraw: ['lit'], left: ['flash'] },
+  { name: 'a hidden group that holds a light stays hidden, and so does what is in it', build: function (r) {
+    const g = new THREE.Group(); g.name = 'rig'; g.visible = false; g.add(new THREE.PointLight()); g.add(mesh('lamp')); r.add(g); r.add(mesh('room'));
+  }, inDraw: ['room'], left: ['rig'] },
+];
+
+for (const row of PART_ROWS) {
+  test('warm-up draws every part: ' + row.name, function () {
+    const root = new THREE.Scene();
+    row.build(root);
+    root.traverse(function (o) { o.frustumCulled = true; }); // the camera sees nothing: only what is never culled is drawn
+    const before = state(root);
+    let inDraw: string[] = [];
+    const left = drawWhole(root, function () { inDraw = drawn(root); });
+    assert.deepEqual(inDraw.slice().sort(), row.inDraw.slice().sort(), 'drawn in the round');
+    assert.deepEqual(left.map(function (o) { return o.name; }), row.left || [], 'left hidden');
+    assert.deepEqual(state(root), before, 'every part as it was after');
+  });
+}
+
+test('warm-up draws every part: a draw that throws puts every part back too', function () {
+  const root = new THREE.Scene();
+  const hidden = mesh('hidden'); hidden.visible = false; hidden.geometry.setDrawRange(0, 0); root.add(hidden);
+  const before = state(root);
+  assert.throws(function () { drawWhole(root, function () { throw new Error('a program would not run'); }); });
+  assert.deepEqual(state(root), before);
+});
+
+function audioFrame(): AudioFrame {
+  return {
+    time: 12, dt: 1 / 60, bpm: 124, beatPos: 20.5, beatPhase: 0.5, beatIndex: 20, beatInBar: 0, barPhase: 0.1,
+    beat: 0.8, kick: 0.7, bass: 0.4, mid: 0.3, high: 0.2, level: 0.5, intensity: 0.9, dropFlash: 0.2, micState: 'live',
+    hasSignal: true, locked: true, confidence: 0.9, breakdown: false, onBeat: true, onKick: true, onBar: true,
+    onPhrase: true, onDrop: true, onBreakdown: true,
+  };
+}
+
+test('warm-up: a scene the director is not drawing is drawn with the live sound but none of its one-frame events', function () {
+  const colors = { a: {}, b: {}, c: {} } as Frame['colors'];
+  const audio = Object.assign(audioFrame(), { onFalseReturn: true }); // an event added later is cleared too
+  // the live frame is in the middle of a change of show (its own exit at a drop)
+  const like: Frame = { audio, t: 31, beats: 62, travel: 700.25, dt: 1 / 60, colors, variant: 9, exit: 0.4, arrive: 1, moment: 'drop', own: true, moveBeats: 8 };
+  const f = warmFrame(like);
+  const ev = f.audio as AudioFrame & { onFalseReturn?: boolean };
+  for (const k of ['onBeat', 'onKick', 'onBar', 'onPhrase', 'onDrop', 'onBreakdown', 'onFalseReturn'] as const) {
+    assert.equal(ev[k], false, k + ' is cleared');
+  }
+  assert.equal(f.t, WARM_T, 'the scene\'s own clock far past any entry (its first real frame, at 0, is earlier)');
+  assert.ok(WARM_T >= 600, 'past any time a show plays');
+  assert.equal(f.beats, WARM_T * 124 / 60, 'its beats with it, at the live tempo');
+  assert.equal(f.dt, 0, 'no time passes in it');
+  assert.equal(f.travel, 700.25, 'the journey as it stands');
+  assert.equal(f.colors, colors, 'the live colours (the same objects)');
+  assert.equal(f.variant, 9);
+  assert.deepEqual([f.exit, f.arrive, f.moment, f.own, f.moveBeats], [0, 1, null, false, 0], 'no change of show under way: it simply plays');
+  assert.equal(f.audio.bpm, 124, 'the sound itself is the live one');
+  assert.equal(f.audio.intensity, 0.9);
+  assert.equal(f.audio.breakdown, false, 'a state, not an event: kept');
+  assert.equal(audio.onBeat, true, 'the live frame is left as it was');
+  assert.equal(like.t, 31);
+});
+
+// ---- A warm draw leaves no show believing it has already been entered ----
+// Shows that find their own entry by their clock running back (f.t < lastT: Liquid Metal, Black Hole, Nixie's
+// driver; Chillwave Planet also at t === 0) must take their entry look on their first real frame at t 0 after the
+// round drew them: that frame must leave the show as a fresh show's first frame does.
+
+type Kit = { uniforms: { [k: string]: { value: unknown } } };
+function kitStep(s: ShadertoyScene): (f: Frame) => void {
+  const on = (s as unknown as { desc: { onFrame?: (f: Frame, s: ShadertoyScene) => void } }).desc.onFrame;
+  return function (f: Frame) { if (on) on(f, s); };
+}
+/** Every number the show hands its shaders (textures left out). */
+function uniformsOf(s: Kit): unknown {
+  const out: { [k: string]: unknown } = {};
+  Object.keys(s.uniforms).sort().forEach(function (k) {
+    const v = s.uniforms[k].value as unknown;
+    if (typeof v === 'number') out[k] = v;
+    else if (v && typeof (v as { toArray?: unknown }).toArray === 'function' && !(v as { isTexture?: boolean }).isTexture) out[k] = (v as { toArray(): number[] }).toArray();
+  });
+  return out;
+}
+function withRandom<T>(seed: number, fn: () => T): T {
+  const was = Math.random;
+  let x = seed >>> 0;
+  Math.random = function () { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+  try { return fn(); } finally { Math.random = was; }
+}
+const ENTRY_ROWS: Array<{ name: string; make: () => ShadertoyScene }> = [
+  { name: 'Liquid Metal (its camera and light take the entry look, not a glide from the warm-up\'s)', make: liquidMetal },
+  { name: 'Black Hole (a fresh disk time at entry)', make: blackHole },
+  { name: 'Nixie (its driver enters again when the clock runs back)', make: nixie },
+  { name: 'Chillwave Planet (its entry at t 0)', make: chillwavePlanet },
+];
+for (const row of ENTRY_ROWS) {
+  test('warm-up leaves no show entered: ' + row.name, function () {
+    const colors = { a: new THREE.Color(1, 0, 0), b: new THREE.Color(0, 1, 0), c: new THREE.Color(0, 0, 1) };
+    // the live frame while the page warms up (variant 0, mid-groove), and the show's first real frame much later
+    // (another phrase's look, the director's clock at 0)
+    const live: Frame = Object.assign({ audio: audioFrame(), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0 }, AT_REST);
+    const first: Frame = Object.assign({ audio: Object.assign(audioFrame(), { onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false }),
+      t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3 }, AT_REST);
+    const fresh = row.make();
+    withRandom(42, function () { kitStep(fresh)(first); });
+    const warmed = row.make();
+    withRandom(7, function () { kitStep(warmed)(warmFrame(live)); });
+    warmed.enter(); // the director's switch
+    withRandom(42, function () { kitStep(warmed)(first); });
+    assert.deepEqual(uniformsOf(warmed), uniformsOf(fresh), 'its first real frame after the round is an entry, as on a fresh show');
+  });
+}
+
+interface ShowRow { name: string; mode: 'setup' | 'show'; asked: boolean; ready: boolean; starts: boolean }
+const SHOW_ROWS: ShowRow[] = [
+  { name: 'setup, nobody asked: it stays in setup', mode: 'setup', asked: false, ready: true, starts: false },
+  { name: 'a click while the scenes are being made ready: not yet', mode: 'setup', asked: true, ready: false, starts: false },
+  { name: 'that click, once they are ready: the show starts', mode: 'setup', asked: true, ready: true, starts: true },
+  { name: 'a page already in the show (a recovery reload) stays in it', mode: 'show', asked: false, ready: false, starts: false },
+  { name: 'the show never starts twice', mode: 'show', asked: true, ready: true, starts: false },
+];
+for (const row of SHOW_ROWS) {
+  test('the show starts: ' + row.name, function () {
+    assert.equal(showStarts(row.mode, row.asked, row.ready), row.starts);
+  });
+}
+
+interface TextRow { name: string; done: boolean; ready: number; dropped: number; total: number; asked: boolean; text: string }
+const TEXT_ROWS: TextRow[] = [
+  { name: 'while it works', done: false, ready: 7, dropped: 0, total: 22, asked: false, text: 'getting scenes ready: 7 of 22' },
+  { name: 'a dropped scene counts as dealt with', done: false, ready: 6, dropped: 1, total: 22, asked: false, text: 'getting scenes ready: 7 of 22' },
+  { name: 'after a click', done: false, ready: 3, dropped: 0, total: 12, asked: true, text: 'getting scenes ready: 3 of 12 · the show starts when they are' },
+  { name: 'ready', done: true, ready: 12, dropped: 0, total: 12, asked: false, text: '12 scenes ready' },
+  { name: 'ready, one left out', done: true, ready: 11, dropped: 1, total: 12, asked: false, text: '11 scenes ready · 1 left out: it would not run' },
+  { name: 'ready, two left out', done: true, ready: 10, dropped: 2, total: 12, asked: false, text: '10 scenes ready · 2 left out: they would not run' },
+  { name: 'one scene', done: true, ready: 1, dropped: 0, total: 1, asked: false, text: '1 scene ready' },
+];
+for (const row of TEXT_ROWS) {
+  test('the setup says: ' + row.name, function () {
+    assert.equal(readyText(row, row.asked), row.text);
+  });
+}
+
+// ---- Follow-up of the gate's minors (r2): every graph a show draws, a lost context, a missing element ----
+
+test('warm-up checks every graph a show draws: a kit show\'s passes with its own scene', function () {
+  const kits: Array<[string, ShadertoyScene]> = [['Liquid Metal', liquidMetal()], ['Black Hole', blackHole()], ['Nixie', nixie()], ['Chillwave Planet', chillwavePlanet()]];
+  for (const [name, s] of kits) {
+    const gs = graphsOf(s);
+    assert.equal(gs[0], s.scene, name + ': its own scene first');
+    assert.deepEqual(gs.slice(1), s.passes.map(function (p) { return p.scene; }), name + ': then every pass, in order');
+    const mats = new Set<THREE.Material>();
+    gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
+    s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });
+  }
+  const plain = scene('a plain show');
+  (plain as { scene: THREE.Scene }).scene = new THREE.Scene();
+  assert.deepEqual(graphsOf(plain), [plain.scene], 'a show without passes: its scene alone');
+});
+
+interface RunsRow { name: string; lost: boolean; program: { diagnostics?: { runnable: boolean } } | undefined; runs: boolean }
+const RUNS_ROWS: RunsRow[] = [
+  { name: 'no program yet (never drawn)', lost: false, program: undefined, runs: true },
+  { name: 'linked, no diagnostics', lost: false, program: {}, runs: true },
+  { name: 'runnable', lost: false, program: { diagnostics: { runnable: true } }, runs: true },
+  { name: 'would not compile or link', lost: false, program: { diagnostics: { runnable: false } }, runs: false },
+  { name: 'reads not runnable because the context was lost mid-draw: not a broken show (the restore warms it again)', lost: true, program: { diagnostics: { runnable: false } }, runs: true },
+];
+for (const row of RUNS_ROWS) {
+  test('a program runs: ' + row.name, function () {
+    const mat = new THREE.MeshBasicMaterial();
+    const gl = { isContextLost: function () { return row.lost; } };
+    const props = { get: function (m: unknown) { assert.equal(m, mat); return { currentProgram: row.program }; } };
+    assert.equal(programRuns(gl, props, mat), row.runs);
+  });
+}
+
+test('a page element the page file lacks is a stand-in: the frame loop reads and writes it without a throw', function () {
+  const real = { id: 'ready', textContent: '' } as unknown as HTMLElement;
+  const made: HTMLElement[] = [];
+  const doc = {
+    getElementById: function (id: string) { return id === 'ready' ? real : null; },
+    createElement: function () { const e = { textContent: '', hidden: false, style: { display: '' }, classList: { add: function () { /* */ } } } as unknown as HTMLElement; made.push(e); return e; },
+  };
+  assert.equal(pageElement(doc, 'ready'), real, 'present: the element itself');
+  for (const id of ['mic-note', 'hud', 'still', 'intro']) {
+    const e = pageElement(doc, id);
+    assert.ok(e && made.indexOf(e) >= 0, id + ': a stand-in, in no page');
+    e.textContent = 'x'; e.hidden = !e.hidden; e.style.display = 'none'; e.classList.add('gone');
+    assert.equal(e.textContent, 'x');
+  }
+});
