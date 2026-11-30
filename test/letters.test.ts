@@ -5,6 +5,9 @@
 //    fires only when the pieces are home, at most once per lock-in.
 // 2. A wrapped travel value only feeds patterns whose period divides the wrap: the floor's grid and noise layers
 //    repeat across FLOOR_WRAP, so the floor never jumps where its scroll wraps.
+// 3. (round 3) No level leaves a piece away from home: with the intensity at every level from 0 to 1 in steps of
+//    0.05, and changing during the move (ramps up and down across bar 4, steps), on every pattern and entry phase,
+//    no piece jumps over the bound in one frame and every piece is upright again when the phrase says home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -14,33 +17,42 @@ import { AudioFrame } from '../src/visualizer/audio';
 const FPS = 60, BPM = 126, BPS = BPM / 60, DT = 1 / FPS;
 const SHAPES = pieceShapes();
 
-function audio(rel: number, prevRel: number, drop: boolean): AudioFrame {
+type Level = (rel: number) => number;
+const FULL: Level = () => 0.9;
+
+function audio(rel: number, prevRel: number, drop: boolean, intensity = 0.9): AudioFrame {
   const bi = Math.floor(rel);
   const crossed = Math.floor(prevRel) !== bi;
   return {
     time: 0, dt: DT, bpm: BPM, beatPos: 1000 + rel, beatPhase: rel - bi, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4,
-    barPhase: 0, beat: Math.exp(-(rel - bi) * 5), kick: 0, bass: 0.8, mid: 0.6, high: 0.5, level: 0.7, intensity: 0.9,
+    barPhase: 0, beat: Math.exp(-(rel - bi) * 5), kick: 0, bass: 0.8, mid: 0.6, high: 0.5, level: 0.7, intensity,
     dropFlash: drop ? 1 : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
     onBeat: crossed, onKick: false, onBar: crossed && bi % 4 === 0, onPhrase: crossed && bi % 16 === 0,
     onDrop: drop, onBreakdown: false,
   };
 }
 
-interface Run { maxMove: number; maxTurn: number; impacts: Array<{ beat: number; p16: number; apart: number }> }
+interface Run {
+  maxMove: number; maxTurn: number; impacts: Array<{ beat: number; p16: number; apart: number }>;
+  crooked: number;   // the largest turn away from upright at the end of the phrase (p16 15.97 to 16), in radians
+}
 
 /** Enter the scene at phrase position p16 (a drop resets the phrase to 0, as audio.ts does) and play 20 beats. */
-function run(p16: number, drop: boolean, pattern: number): Run {
+function run(p16: number, drop: boolean, pattern: number, level: Level = FULL): Run {
   const ch = new Choreo();
   ch.enter();
   ch.pattern = pattern;
   const pos = SHAPES.map(() => new THREE.Vector3()), quat = SHAPES.map(() => new THREE.Quaternion());
   const ppos = SHAPES.map(() => new THREE.Vector3()), pquat = SHAPES.map(() => new THREE.Quaternion());
   let rel = drop ? 0 : p16, prev = rel - DT * BPS;
-  const out: Run = { maxMove: 0, maxTurn: 0, impacts: [] };
+  const out: Run = { maxMove: 0, maxTurn: 0, impacts: [], crooked: 0 };
+  const upright = new THREE.Quaternion();
   const frames = Math.round(20 / BPS * FPS);
   for (let n = 0; n < frames; n++) {
     const t = n * DT;
-    ch.step(audio(rel, prev, drop && n === 0), n * DT * BPS, t, n === 0 ? 0 : DT, 200 + n * DT * BPS);
+    ch.step(audio(rel, prev, drop && n === 0, level(rel)), n * DT * BPS, t, n === 0 ? 0 : DT, 200 + n * DT * BPS);
+    const ph = ((rel % 16) + 16) % 16;
+    const atEnd = ph > 15.97 && n > 0;
     for (let i = 0; i < SHAPES.length; i++) {
       ch.place(SHAPES[i], t, 0, 0, pos[i], quat[i]);
       if (n > 0) {
@@ -48,6 +60,7 @@ function run(p16: number, drop: boolean, pattern: number): Run {
         out.maxTurn = Math.max(out.maxTurn, quat[i].angleTo(pquat[i]));
       }
       ppos[i].copy(pos[i]); pquat[i].copy(quat[i]);
+      if (atEnd) out.crooked = Math.max(out.crooked, quat[i].angleTo(upright));
     }
     if (ch.impact) out.impacts.push({ beat: rel, p16: ((rel % 16) + 16) % 16, apart: ch.apart });
     prev = rel;
@@ -124,3 +137,47 @@ test('Letters: every floor pattern fed by the wrapped scroll repeats across the 
     }
   }
 });
+
+// ---- Round 3: no level leaves a piece away from home ----
+const LEVELS: number[] = [];
+for (let k = 0; k <= 20; k++) LEVELS.push(k * 0.05);
+const LEVEL_ENTRIES = [0, 6.5, 12.5, 15.2];
+const CROOKED = 0.12;   // radians: at the end of the phrase every piece is upright again (the lean while apart is gone)
+
+function check(name: string, r: Run): string[] {
+  const bad: string[] = [];
+  if (r.maxMove > MOVE_BOUND * TOL) bad.push(name + ': moved ' + r.maxMove.toFixed(3) + ' in one frame');
+  if (r.maxTurn > TURN_BOUND * TOL) bad.push(name + ': turned ' + r.maxTurn.toFixed(3) + ' rad in one frame');
+  if (r.crooked > CROOKED) bad.push(name + ': ' + (r.crooked * 180 / Math.PI).toFixed(0) + ' deg from upright at the end of the phrase');
+  for (const im of r.impacts) if (im.apart >= LOCKED) bad.push(name + ': impact with the pieces apart');
+  return bad;
+}
+
+for (const pat of PATTERNS) {
+  test('Letters: every intensity from 0 to 1, pattern ' + pat + ': no jump, upright at the end of the phrase', () => {
+    const bad: string[] = [];
+    for (const lv of LEVELS) {
+      for (const p16 of LEVEL_ENTRIES) bad.push(...check('intensity ' + lv.toFixed(2) + ' entry ' + p16, run(p16, false, pat, () => lv)));
+      bad.push(...check('intensity ' + lv.toFixed(2) + ' drop', run(0, true, pat, () => lv)));
+    }
+    assert.deepEqual(bad.slice(0, 12), [], bad.length + ' failures');
+  });
+  test('Letters: the intensity changing during the move, pattern ' + pat + ': no jump, upright at the end of the phrase', () => {
+    // in phrase beats from the entry: ramps across bar 4 (p16 12 to 16) and steps in the middle of it
+    const bar4 = (rel: number) => ((rel % 16) + 16) % 16;
+    const PROFILES: Array<[string, Level]> = [
+      ['ramp up across bar 4', (r) => { const q = bar4(r); return q < 12 ? 0.3 : q < 16 ? 0.3 + (q - 12) / 4 * 0.6 : 0.9; }],
+      ['ramp down across bar 4', (r) => { const q = bar4(r); return q < 12 ? 0.9 : q < 16 ? 0.9 - (q - 12) / 4 * 0.7 : 0.2; }],
+      ['step down in bar 4', (r) => (bar4(r) < 13.3 ? 0.9 : 0.4)],
+      ['step up in bar 4', (r) => (bar4(r) < 13.3 ? 0.4 : 0.9)],
+      ['step down in the break', (r) => (bar4(r) < 10 ? 0.9 : 0.35)],
+      ['quiet room (0.65)', () => 0.65],
+    ];
+    const bad: string[] = [];
+    for (const [name, lv] of PROFILES) {
+      for (const p16 of [0, 6.5, 12.5, 15.2]) bad.push(...check(name + ' entry ' + p16, run(p16, false, pat, lv)));
+      bad.push(...check(name + ' drop', run(0, true, pat, lv)));
+    }
+    assert.deepEqual(bad.slice(0, 12), [], bad.length + ' failures');
+  });
+}

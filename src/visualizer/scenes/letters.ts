@@ -536,6 +536,7 @@ export interface PieceShape {
   dirs: THREE.Vector3[];    // break-apart offset for each pattern
   axis: THREE.Vector3;      // its own tumble axis
   phase: number;
+  clear: number;            // height its centre keeps above the floor, whatever it turns (its half-diagonal across y and z)
 }
 
 interface Piece extends PieceShape {
@@ -626,7 +627,10 @@ export function pieceShapes(): PieceShape[] {
         new THREE.Vector3(rel * 0.12, 0.45 + 0.15 * Math.sin(li * 1.7) + home.y * 0.2, 0.35),
       ];
       const axis = new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
-      out.push({ geo: pc.geo, letter: li, home, dirs, axis, phase: R() * Math.PI * 2 });
+      pc.geo.computeBoundingBox();
+      const bb = pc.geo.boundingBox!;
+      const hy = Math.max(-bb.min.y, bb.max.y), hz = Math.max(-bb.min.z, bb.max.z);
+      out.push({ geo: pc.geo, letter: li, home, dirs, axis, phase: R() * Math.PI * 2, clear: Math.sqrt(hy * hy + hz * hz) + 0.02 });
     });
     lg.dispose();
   });
@@ -645,6 +649,7 @@ export class Choreo {
   apart = 0;
   calm = 0;
   flo = 0;            // the bar-4 flourish, 0..1
+  turn = 0;           // 1: this phrase's bar-4 full turn runs; 0: it does not (latched at the start of bar 4)
   impact = false;     // a lock-in landed this frame
   impactAt = -99;     // scene time of the last lock-in
   private prevP16 = 0;
@@ -656,6 +661,7 @@ export class Choreo {
   private bangPending = false;
   private entering = true;
   private lastImpact = -99;   // in beats
+  private fresh = true;       // the first step after enter() takes the level as it is
   private v1 = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private q2 = new THREE.Quaternion();
@@ -669,13 +675,25 @@ export class Choreo {
     this.impactAt = -99;
     this.bangStart = this.bangT = this.lastImpact = -99;
     this.wasApart = 0;
+    this.fresh = true;
+    this.turn = 0;
   }
 
   step(a: AudioFrame, beats: number, t: number, dt: number, travel: number): void {
-    const amp = this.amp = smooth(0.3, 0.75, a.intensity);
+    // How hard the choreography goes. Smoothed (a quarter second), so no level can move a piece in one frame;
+    // every move it scales goes out and comes back by itself (the break, the lean, the hop, the drift).
+    const target = smooth(0.3, 0.75, a.intensity);
+    if (this.fresh || !(this.amp >= 0)) this.amp = target;
+    else this.amp += (target - this.amp) * (1 - Math.exp(-dt / 0.25));
+    const amp = this.amp;
     const p16 = mod(a.beatIndex, 16) + clamp01(a.beatPhase);
     const wrapped = p16 < this.prevP16 - 8;               // the phrase turned over: the one
+    // The bar-4 full turn is never scaled by a level (a part turn would leave the letters crooked and snap them
+    // home on the one): it is latched where bar 4 begins, whole or none. An entry inside bar 4 sits it out.
+    if (!this.fresh && p16 >= 12 && this.prevP16 < 12) this.turn = amp >= 0.5 ? 1 : 0;
+    if (this.fresh && p16 >= 12) this.turn = 0;
     this.prevP16 = p16;
+    this.fresh = false;
     // Drop or a fresh entrance: blow the word apart and land it on a beat. A plain entrance bursts only when it
     // can land before the phrase's break (bar 3); later in the phrase the word comes on as the phrase has it,
     // and its own lock-in on the one is the landing.
@@ -735,11 +753,12 @@ export class Choreo {
     const v1 = this.v1;
     v1.copy(p.dirs[pat]).multiplyScalar(E).addScaledVector(p.dirs[0], B * 0.8).addScaledVector(p.dirs[1], B * 0.6);
     v1.z += this.calm * p.dirs[0].z;
-    // the flourish on bar 4 runs across the word as a wave, so most of the word faces front at any time;
-    // a bang in flight fades it out smoothly
+    // the flourish on bar 4 runs across the word as a wave, so most of the word faces front at any time.
+    // The full turns (patterns 0 to 2) run whole or not at all (this.turn, latched); the hop of pattern 3 goes
+    // out and comes back, so it may follow the level (and fades under a bang in flight).
     const fl = amp * clamp01(1 - B * 2.5);
-    const thL = inOut((flo * 3 - li * 0.5) / 0.95) * fl;                 // per letter: 0.95 beat each, half a beat apart
-    const thP = inOut((flo * 3 - (p.home.x + 5) * 0.22) / 0.75) * fl;    // per piece, left to right
+    const thL = inOut((flo * 3 - li * 0.5) / 0.95) * this.turn;                 // per letter: 0.95 beat each, half a beat apart
+    const thP = inOut((flo * 3 - (p.home.x + 5) * 0.22) / 0.75) * this.turn;    // per piece, left to right
     quat.identity();
     const v2 = this.v2.set(p.home.x + v1.x - lc, p.home.y + v1.y, v1.z);    // relative to the letter's pivot
     if (pat === 0) {
@@ -768,8 +787,8 @@ export class Choreo {
     }
     pos.set(lc + v2.x, v2.y, v2.z);
     pos.y += Math.sin(t * 1.3 + li * 0.9) * 0.05 * (0.4 + 0.6 * amp);
-    // never into the floor, whatever the turn (a bar's half-diagonal is under 0.6)
-    pos.y = Math.max(pos.y, FLOOR_Y + 0.6);
+    // never into the floor, whatever the turn (each piece keeps its own half-diagonal clear of it)
+    pos.y = Math.max(pos.y, FLOOR_Y + p.clear);
     pos.z += pop * 0.55 * amp + kick * 0.06 * amp;
     // the landing: a short recoil after the impact
     const si = t - this.impactAt;
@@ -1167,7 +1186,7 @@ export class Letters extends Base {
     const fb = clamp01(a.beatPhase);
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * Math.min(1, a.intensity);
     const dist = (mod(f.travel, 4096) + shove) * SPEED;    // world units travelled
-    this.floorU.uScroll.value = mod(dist, 64);
+    this.floorU.uScroll.value = mod(dist, FLOOR_WRAP);
     this.dustU.uScrollD.value = mod(dist, DUST_LEN);
     this.camClock += dt * (0.3 + 0.7 * clamp01(a.intensity));
 
