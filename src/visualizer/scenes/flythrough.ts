@@ -6,11 +6,14 @@
 // runs out over the floor. A light core far down the path shines through the gates, so each one throws
 // logo-shaped shafts through the haze. Speed lines and dust give the near space depth.
 //
+// Its own exit and entrance are the corridor's lights: they go out from under the camera to the far end while
+// the light gathers into the core (lights out), and come on again stretch by stretch on the beat (ignition).
+//
 // The camera's z is always 0: the world is drawn relative to it, so the
 // numbers stay small however long the set runs.
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { logoGeometry } from '../logo';
 import { Base, persp } from './kit';
 
@@ -65,6 +68,58 @@ export function warp(d: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// The corridor's lights, for its own exit and entrance (transitions-interface.md). Distance ahead is measured in the
+// move's own terms, litAt(): 0 at the camera, 1 at the far plane, running like the perspective (slow near, fast far).
+// uLights: x = the front of the lights going out (out nearer than it), y = the front of the lights coming on (out
+// beyond it), z = the flare where they come on, w = the light gathered into the core. uLitW: the fronts' soft edges,
+// in the same measure: a share of the move, wider for a shorter move, so that no light comes on or goes out in one
+// frame at any tempo. While the show simply plays: (-LIT_REST, LIT_REST, 0, 0), every light exactly 1.
+export const LIT_REST = 10;
+const LIT_K = 4.5;
+const LIT_A = FAR / (Math.exp(LIT_K) - 1);
+/** Where a thing `ahead` world units ahead of the camera lies in the move's measure (0 at the camera, 1 at FAR). */
+export function litAt(ahead: number): number {
+  return Math.log(1 + Math.max(ahead, 0) / LIT_A) / LIT_K;
+}
+/** A front's place when its move is at g (0..1), with soft edge w: from just short of the camera to just past FAR. */
+function litFront(g: number, w: number): number {
+  return -w + g * (1 + 2 * w);
+}
+/** A soft edge for a move of `beats` beats: as wide a share of it as each light needs to take 3 frames at 174 BPM. */
+function litEdge(beats: number, k: number): number {
+  return clamp(k / Math.max(beats, 0.25), 0.04, 0.5);
+}
+/** How far on the lights `ahead` world units ahead of the camera are (0..1), without the flare. */
+export function litBase(L: THREE.Vector4, W: THREE.Vector2, ahead: number): number {
+  const q = litAt(ahead);
+  return smooth(L.x - W.x, L.x + W.x, q) * (1 - smooth(L.y - W.y, L.y + W.y, q));
+}
+/** How lit a thing `ahead` world units ahead of the camera is: the CPU twin of lightsOn() in the shaders. */
+export function lightsOn(L: THREE.Vector4, W: THREE.Vector2, ahead: number): number {
+  const d = (litAt(ahead) - L.y) / (1.5 * W.y);
+  return litBase(L, W, ahead) + L.z * Math.exp(-d * d);
+}
+const GATE_SINK = 20;   // how far a gate sinks into the mirror floor when its lights are out (it stands 18.4 above it)
+const DEST_GROW = 1.3;  // the far logo grows by this share of its size when the light is all gathered into the core
+const LIGHTS = /* glsl */ `
+uniform vec4 uLights;
+uniform vec2 uLitW;
+#define LIT_K ${LIT_K.toFixed(2)}
+#define LIT_A ${LIT_A.toFixed(5)}
+// 1 while the show simply plays; its own exit puts the lights out from the camera outward, its entrance brings them
+// back on the same way (a flare where they catch). Behind the camera counts as at it.
+float litAt(float ahead) { return log(1.0 + max(ahead, 0.0) / LIT_A) / LIT_K; }
+float litBase(float ahead) {
+  float q = litAt(ahead);
+  return smoothstep(uLights.x - uLitW.x, uLights.x + uLitW.x, q) * (1.0 - smoothstep(uLights.y - uLitW.y, uLights.y + uLitW.y, q));
+}
+float lightsOn(float ahead) {
+  float d = (litAt(ahead) - uLights.y) / (1.5 * uLitW.y);
+  return litBase(ahead) + uLights.z * exp(-d * d);
+}
+`;
+
+// ---------------------------------------------------------------------------
 // One NaN or Inf pixel would spread through the bloom and black out the whole screen. Every
 // operation GLSL leaves undefined (normalize of zero, a division by what can be zero, pow of
 // what can dip under zero, atan(0, 0)) is guarded where it happens; this only keeps every
@@ -73,7 +128,7 @@ const SAFE = /* glsl */ `
 vec3 safe(vec3 c) { return clamp(c, 0.0, 64.0); }
 `;
 
-const FLY = GLSL_COMMON + /* glsl */ `
+const FLY = GLSL_COMMON + LIGHTS + /* glsl */ `
 uniform sampler2D uSdf;
 uniform vec3 uLight;
 uniform vec4 uGateA, uGateB;     // the next two gates: xyz = centre, w = 1 when there
@@ -169,18 +224,25 @@ vec3 sky(vec3 rd) {
 // through its slot, where the corridor goes). Fixed in angle: it is far enough away never to
 // get closer. Returns the logo lookup there (x crisp, y glow), or 0 away from it.
 #define DEST 0.17
+#define DEST_GROW ${DEST_GROW.toFixed(2)}
 vec2 destL(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
   float fz = dot(rd, dirL);
   if (fz < 0.85) return vec2(0.0);
   vec2 q = vec2(dot(rd, rt), dot(rd, up)) / fz;
-  return logo(q / (DEST * (1.0 + 0.015 * uBeat)) + vec2(0.0, 0.105));
+  vec2 p = q / (DEST * (1.0 + 0.015 * uBeat) * (1.0 + DEST_GROW * uLights.w)) + vec2(0.0, 0.105);
+  vec2 L = logo(p);
+  // grown (its own move), its glow fades out before the edges of the logo's box rather than stopping at them
+  vec2 e = 1.0 - abs(vec2(p.x, p.y * 4.0));
+  L.y *= mix(1.0, smoothstep(0.0, 0.3, min(e.x, e.y)), uLights.w);
+  return L;
 }
 vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col) {
   vec2 L = destL(rd, dirL, rt, up);
   float halo = L.y * (1.0 - L.x);
-  float corona = 0.5 + 1.6 * exp(-acos(clamp(dot(rd, dirL), -1.0, 1.0)) * 14.0);
+  float corona = 0.5 + 1.6 * exp(-acos(clamp(dot(rd, dirL), -1.0, 1.0)) * 14.0 / (1.0 + DEST_GROW * uLights.w));
   col *= 1.0 - L.x * 0.94;
-  return col + uColC * L.x * 0.025 + mix(uColA, uColB, 0.3) * halo * corona * (0.3 + 0.35 * uBeat);
+  // (its own move gathers the corridor's light into the core: the far logo's corona flares, an eclipse)
+  return col + uColC * L.x * 0.025 + mix(uColA, uColB, 0.3) * halo * corona * (0.3 + 0.35 * uBeat + 0.5 * uLights.w);
 }
 // The logo at a fixed mip level for the god rays' march: a lookup inside a loop with a jitter per pixel has no
 // usable derivatives, so the level is given (2: soft-edged shadows, and cheaper)
@@ -193,7 +255,7 @@ float destLod(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
   float fz = dot(rd, dirL);
   if (fz < 0.85) return 0.0;
   vec2 q = vec2(dot(rd, rt), dot(rd, up)) / fz;
-  return logoLod(q / (DEST * (1.0 + 0.015 * uBeat)) + vec2(0.0, 0.105)).x;
+  return logoLod(q / (DEST * (1.0 + 0.015 * uBeat) * (1.0 + DEST_GROW * uLights.w)) + vec2(0.0, 0.105)).x;
 }
 vec3 ndcRay(vec2 q) {
   vec4 v = uInvProj * vec4(q, 1.0, 1.0);
@@ -230,7 +292,7 @@ void main() {
     col = sky(rd);
   }
   // The core: kept small and not too hot, as it shines through the slot between the logo's middle letters
-  col += uColA * (pow(c, 4000.0) * 2.2 + pow(c, 350.0) * 0.32) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * 0.1;
+  col += uColA * (pow(c, 4000.0) * 2.2 + pow(c, 350.0) * 0.32) + mix(uColA, uColB, 0.5) * pow(c, 80.0) * (0.1 + 0.15 * uLights.w);
   col = dest(rd, toL, rt, up, col);
   // An anamorphic streak through the core, flat on the screen
   vec2 sp = gl_FragCoord.xy / uRes * 2.0 - 1.0;
@@ -287,13 +349,14 @@ void main() {
   float fx = abs(fract(p.x / 5.0 + 0.5) - 0.5) * 5.0;
   float seamZ = line(fz, 0.035);
   float seamX = line(fx, 0.025);
-  col += mix(uColC, uColB, 0.5) * (seamZ * 0.6 + seamX * 0.3) * (0.25 + 1.2 * lit * pool + 0.5 * uBeat + 2.0 * uPass);
-  col += uColA * exp(-fz * 1.3) * 0.12 * (0.3 + 0.7 * uBeat) * lit;
+  float on = lightsOn(-p.z);   // the seams and the ring are the corridor's lights (the core's pool is not)
+  col += mix(uColC, uColB, 0.5) * (seamZ * 0.6 + seamX * 0.3) * (0.25 + 1.2 * lit * pool + 0.5 * uBeat + 2.0 * uPass) * on;
+  col += uColA * exp(-fz * 1.3) * 0.12 * (0.3 + 0.7 * uBeat) * lit * on;
   // The shock ring: light running out over the floor from the foot of the gate just passed
   if (uRing.w > 0.003) {
     float rr = length(p.xz - uRing.xy) - uRing.z;
     float wake = rr < 0.0 ? exp(rr * 0.06) * 0.1 : 0.0;   // the light it leaves behind, fading toward its centre
-    col += (mix(uColA, uColB, 0.35) * (line(rr, 0.15 + uRing.z * 0.004) * 1.2 + exp(-abs(rr) * 0.5) * 0.1) + mix(uColB, uColC, 0.5) * wake) * uRing.w;
+    col += (mix(uColA, uColB, 0.35) * (line(rr, 0.15 + uRing.z * 0.004) * 1.2 + exp(-abs(rr) * 0.5) * 0.1) + mix(uColB, uColC, 0.5) * wake) * uRing.w * on;
   }
   // A mirror at grazing angles, dark underfoot; gone into the haze far away
   float fres = 0.05 + 0.95 * pow(max(1.0 - abs(V.y), 0.0), 5.0);
@@ -431,7 +494,7 @@ void main() {
 // The monoliths: dark slabs flanking the corridor far out on both sides, with neon trims on their edges, a
 // light strip up their inner face and thin bands across; they rise out of the haze far ahead and pass at the
 // camera's speed, so the world has a middle distance that moves against the ribs and the sky.
-export const TOWER_VS = /* glsl */ `
+export const TOWER_VS = LIGHTS + /* glsl */ `
 uniform float uRun, uFloorY, uMirror;
 attribute vec4 aT;    // x, z phase (0..1), width, depth
 attribute vec4 aU;    // height, seed
@@ -440,13 +503,16 @@ varying vec3 vSize;
 varying vec3 vN;
 varying vec3 vW;
 varying float vSeed;
+flat varying float vOn;   // its lights (the trims, bands, windows and strip), one per slab
 void main() {
   float span = 800.0;
   float z = 30.0 - mod(aT.y * span - uRun, span);   // toward the camera, as the frames
   vSize = vec3(aT.z, aU.x * smoothstep(-770.0, -540.0, z), aT.w);   // they rise out of the haze far ahead
+  vSize.y *= litBase(-z);   // and sink into the floor as their lights go out (the show's own exit and entrance)
   vL = position * vSize;
   vN = normal;
   vSeed = aU.y;
+  vOn = lightsOn(-z);
   vec3 w = vec3(aT.x, uFloorY, z) + vL;
   if (uMirror > 0.5) { w.y = 2.0 * uFloorY - w.y; vN.y = -vN.y; }
   vW = w;
@@ -460,6 +526,7 @@ varying vec3 vSize;
 varying vec3 vN;
 varying vec3 vW;
 varying float vSeed;
+flat varying float vOn;
 void main() {
   vec3 v = vW - cameraPosition;
   float dist = length(v);
@@ -473,7 +540,7 @@ void main() {
   float inner = side * step(0.0, -vN.x * sign(vW.x));   // the face toward the corridor
   // Dark glass: a faint sheen of the core and the sky
   vec3 col = uColC * 0.015 + mix(uColB, uColC, 0.5) * pow(1.0 - clamp(-dot(V, vN), 0.0, 1.0), 3.0) * 0.06;
-  vec3 trim = mix(palCol(1.0 + vSeed * 1.2), vec3(1.0), 0.2);
+  vec3 trim = mix(palCol(1.0 + vSeed * 1.2), vec3(1.0), 0.2) * vOn;   // its lights: the trims, the bands, the strip
   // Neon trims on the vertical edges and round the top
   float edges = line(hw - abs(u), 0.06) + line(vSize.y - y, 0.08) * (1.0 - top);
   col += trim * edges * (0.55 + 0.45 * uBeat);
@@ -483,7 +550,7 @@ void main() {
   vec2 cell = floor(vec2(u / 2.2, y / 3.0));
   float lit = step(0.965, hash21(cell + vSeed * 91.0)) * step(abs(u), hw - 1.0) * (1.0 - top);
   vec2 fc = fract(vec2(u / 2.2, y / 3.0)) - 0.5;
-  col += mix(uColA, uColB, 0.6) * lit * (1.0 - smoothstep(0.18, 0.3, max(abs(fc.x), abs(fc.y)))) * (0.35 + 0.5 * uHigh);
+  col += mix(uColA, uColB, 0.6) * lit * (1.0 - smoothstep(0.18, 0.3, max(abs(fc.x), abs(fc.y)))) * (0.35 + 0.5 * uHigh) * vOn;
   // A light strip up the face toward the corridor; a pulse climbs it once a bar
   float strip = line(u, 0.12) * inner;
   float climb = exp(-abs(y / max(vSize.y, 1.0) - uBar) * 9.0);
@@ -498,14 +565,14 @@ void main() {
 // seam of light through the slab.
 const GATE_VS = /* glsl */ `
 uniform vec3 uOff;
-uniform float uFloorY, uMirror;
+uniform float uFloorY, uMirror, uSink;   // uSink: how far it has sunk into the floor (its own exit and entrance)
 varying vec3 vL;
 varying vec3 vN;
 varying vec3 vW;
 void main() {
   vL = position;
   vN = normal;
-  vec3 w = position * 8.0 + uOff;
+  vec3 w = position * 8.0 + uOff - vec3(0.0, uSink, 0.0);
   if (uMirror > 0.5) { w.y = 2.0 * uFloorY - w.y; vN.y = -vN.y; }
   vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -513,6 +580,7 @@ void main() {
 
 const GATE_FS = FLY_FS + /* glsl */ `
 uniform float uMirror, uCharge, uFlashG, uSeedG;
+uniform float uOn;   // its lights (all but the chrome's reflections), for the show's own exit and entrance
 varying vec3 vL;
 varying vec3 vN;
 varying vec3 vW;
@@ -525,6 +593,8 @@ vec3 env(vec3 r, float cap) {
   return c;
 }
 void main() {
+  // each pass stays on its own side of the floor: only a gate sinking into it (its own move) ever crosses it
+  if (uMirror > 0.5 ? vW.y > uFloorY : vW.y < uFloorY) discard;
   float nl = length(vN);
   vec3 N = nl > 1e-5 ? vN / nl : vec3(0.0, 0.0, 1.0);
   vec3 v = vW - cameraPosition;
@@ -537,27 +607,27 @@ void main() {
   vec3 col = env(reflect(V, N), cap) * (0.35 + 0.65 * pow(1.0 - ndv, 4.0)) * (0.3 + 0.7 * cap);
   // A specular sweep crosses the faces once a bar
   float sweep = exp(-abs(fract(vL.x * 0.08 + vL.y * 0.15 - uBar + 0.5) - 0.5) * 40.0);
-  col += mix(uColB, uColA, 0.5) * sweep * cap * (0.2 + 0.7 * uBeat);
+  col += mix(uColB, uColA, 0.5) * sweep * cap * (0.2 + 0.7 * uBeat) * uOn;
   // From afar the faces glow in the palette so the gate reads as a solid logo; close up they go
   // dark so the neon carries the slot
-  col += mix(uColC, uColB, 0.35 + 0.4 * clamp(vL.y + 0.5, 0.0, 1.0)) * cap * smoothstep(14.0, 60.0, dist) * (0.32 + 0.25 * uBeat);
+  col += mix(uColC, uColB, 0.35 + 0.4 * clamp(vL.y + 0.5, 0.0, 1.0)) * cap * smoothstep(14.0, 60.0, dist) * (0.32 + 0.25 * uBeat) * uOn;
   // Machined grooves along the bars
   col *= mix(1.0, 0.45, cap * smoothstep(0.36, 0.5, abs(fract(vL.y * 55.0) - 0.5)));
   // A neon inlay just inside each letter's edge
   float inl = line(sd + 0.45, 0.05);
-  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 0.6 * uCharge + 1.0 * uFlashG);
+  col += mix(uColA, vec3(1.0), 0.3) * inl * cap * (0.8 + 0.6 * uCharge + 1.0 * uFlashG) * uOn;
   // (min: at an edge-on sliver the interpolated position lands far outside the logo and exp() would overflow)
-  col += uColA * exp(min(sd, 0.0) * 3.0) * cap * 0.06 * (0.5 + uCharge);
+  col += uColA * exp(min(sd, 0.0) * 3.0) * cap * 0.06 * (0.5 + uCharge) * uOn;
   // LED cells; a sweep runs across the logo every bar
   vec2 cg = vL.xy * 30.0;
   float h = hash21(floor(cg) + uSeedG * 13.0);
   float sq = 1.0 - smoothstep(0.24, 0.34, max(abs(fract(cg.x) - 0.5), abs(fract(cg.y) - 0.5)));
   float led = step(0.93, h) * step(sd, -0.9) * sq * cap;
   float run = exp(-abs(fract(vL.x * 0.1 + 0.5 - uBar) - 0.5) * 10.0);
-  col += mix(uColB, uColC, step(0.97, h)) * led * (0.12 + 1.2 * run * (0.3 + uBeat) + uFlashG);
+  col += mix(uColB, uColC, step(0.97, h)) * led * (0.12 + 1.2 * run * (0.3 + uBeat) + uFlashG) * uOn;
   // The slab's sides: a seam of light half way through, and bands across the depth
-  col += uColB * exp(-abs(vL.z) * 28.0) * side * (0.4 + 0.8 * uCharge + 3.0 * uFlashG);
-  col += uColC * line(abs(fract(vL.z * 6.0 + 0.5) - 0.5), 0.04) * side * (0.25 + 1.5 * uFlashG);
+  col += uColB * exp(-abs(vL.z) * 28.0) * side * (0.4 + 0.8 * uCharge + 3.0 * uFlashG) * uOn;
+  col += uColC * line(abs(fract(vL.z * 6.0 + 0.5) - 0.5), 0.04) * side * (0.25 + 1.5 * uFlashG) * uOn;
   col = mix(col, haze(V), smoothstep(90.0, 230.0, dist) * 0.85);
   if (uMirror > 0.5) col *= 0.55;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -565,7 +635,7 @@ void main() {
 
 // ---------------------------------------------------------------------------
 // Speed lines streaming past, and dust glinting in the shafts.
-export const STREAK_VS = /* glsl */ `
+export const STREAK_VS = LIGHTS + /* glsl */ `
 uniform float uRun, uLen;
 uniform vec2 uCamXY;
 uniform vec3 uColA, uColB, uColC;
@@ -583,7 +653,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   float fade = smoothstep(-230.0, -150.0, z) * (1.0 - smoothstep(4.0, 12.0, z));
   vec3 c = aS.w < 0.33 ? uColA : aS.w < 0.75 ? uColB : uColC;
-  vC = mix(c, vec3(1.0), 0.3) * fade * (0.15 + position.y * 0.85);   // bright at the head, the end nearest the camera
+  vC = mix(c, vec3(1.0), 0.3) * fade * lightsOn(-z) * (0.15 + position.y * 0.85);   // bright at the head, the end nearest the camera
 }`;
 
 const STREAK_FS = SAFE + /* glsl */ `
@@ -652,6 +722,19 @@ export class Flythrough extends Base {
   kind: Kind = 'peak';
   bloom = 0.85;
   camera = persp(74);
+  /**
+   * Its own exit and entrance (transitions-interface.md) are the corridor's lights. LIGHTS OUT, leaving at a
+   * breakdown: they go out from under the camera to the far end, portal by portal, the floor's seams and the
+   * monoliths' trims with them, and their light gathers into the core, until the gates stand as dark logos in its
+   * shafts and the far logo hangs in eclipse, its corona flared: a calm picture for the fade. IGNITION, coming in:
+   * from that picture they come on again from under the camera to the core, a stretch on each beat of the move, each
+   * portal flaring as it catches (on a drop all within its beat, from the kick). At a phrase it leaves through the
+   * shared zoom-through (it flies on, through the logo).
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
 
   // Uniforms every material here shares (plus the page's U)
   private u = {
@@ -663,6 +746,8 @@ export class Flythrough extends Base {
     uPass: { value: 0 },
     uGlow: { value: 1 },
     uRun: { value: 0 },
+    uLights: { value: new THREE.Vector4(-LIT_REST, LIT_REST, 0, 0) },
+    uLitW: { value: new THREE.Vector2(0.04, 0.04) },
   };
   private bgU = {
     uCamWorld: { value: new THREE.Matrix4() },
@@ -675,6 +760,7 @@ export class Flythrough extends Base {
   private floorU = { uRing: { value: new THREE.Vector4() } };
   private burstK = 0;
   private burstT = 99;
+  private burstGain = 1;
 
   private fOff: THREE.InstancedBufferAttribute;
   private fInfo: THREE.InstancedBufferAttribute;
@@ -785,7 +871,7 @@ export class Flythrough extends Base {
     }
     for (let i = 0; i < NG * 2; i++) {
       const mirror = i >= NG ? 1 : 0;
-      const gu: Uni = { uOff: { value: new THREE.Vector3() }, uMirror: { value: mirror }, uCharge: { value: 0 }, uFlashG: { value: 0 }, uSeedG: { value: 0 } };
+      const gu: Uni = { uOff: { value: new THREE.Vector3() }, uMirror: { value: mirror }, uCharge: { value: 0 }, uFlashG: { value: 0 }, uSeedG: { value: 0 }, uOn: { value: 1 }, uSink: { value: 0 } };
       const m = new THREE.Mesh(gg, new THREE.ShaderMaterial({
         uniforms: shared(gu), vertexShader: GATE_VS, fragmentShader: GATE_FS,
         side: mirror ? THREE.BackSide : THREE.FrontSide,
@@ -975,6 +1061,39 @@ export class Flythrough extends Base {
     const drop = a.dropFlash || 0;
     const v = f.variant || 0;
 
+    // ---- Its own exit and entrance: the corridor's lights ----
+    // Pure functions of exit and arrive (a change that runs backwards undoes them; nothing here is stepped or
+    // kept), exactly the usual picture at exit 0 and arrive 1, and nothing at all while no own move plays.
+    const Lt = this.u.uLights.value, Lw = this.u.uLitW.value;
+    Lt.set(-LIT_REST, LIT_REST, 0, 0);
+    Lw.set(0.04, 0.04);
+    let gather = 0;   // the corridor's light gathered into the core (0 while it simply plays)
+    if (f.own) {
+      const ex = clamp(isFinite(f.exit) ? f.exit : 0, 0, 1);
+      const ar = clamp(isFinite(f.arrive) ? f.arrive : 1, 0, 1);
+      const B = isFinite(f.moveBeats) && f.moveBeats > 0 ? f.moveBeats : 1;
+      if (ex > 0) {
+        // Lights out: the front runs from under the camera out past everything (slowly at first), the light
+        // gathering into the core
+        Lw.x = litEdge(B, 0.14);
+        Lt.x = litFront(Math.pow(ex, 1.3), Lw.x);
+        gather = ex * ex * (3 - 2 * ex);
+      }
+      if (ar < 1) {
+        // Ignition: a stretch on each beat of the move (the front leaps on the beat and settles), so the lights catch
+        // on the music's beats; normalised so that arrive 1 is all of them, whatever the move's length
+        const b = ar * B, n = Math.floor(b), fr = b - n;
+        const nB = Math.floor(B), frB = B - nB;
+        const P = (n + 1 - (1 - fr) * (1 - fr)) / (nB + 1 - (1 - frB) * (1 - frB));
+        Lw.y = litEdge(B, 0.6);
+        Lt.y = litFront(P + 0.6 * P * (1 - P), Lw.y);   // (a little faster near: a stretch you see on the first beat)
+        // each stretch flares as it catches: a bump inside its beat, 0 at both ends, gone by the end of the move
+        Lt.z = 0.8 * 16 * fr * fr * (1 - fr) * (1 - fr) * Math.min(1, 8 * (1 - P));
+        gather = Math.max(gather, (1 - P) * (1 - P));
+      }
+      Lt.w = gather;
+    }
+
     // ---- Travel: frame k passes on beat k of the phrase, the gates on its beats 0 and 8 ----
     // LOCKED (a groove): the travel IS the music's clock, the phrase's running beat plus whole gates, so a frame
     // passes on every kick at any intensity (the intensity only sets the depth of the shove after it).
@@ -1051,7 +1170,7 @@ export class Flythrough extends Base {
     if (gi > this.lastGate) {
       this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0;
       // a pass in a breakdown (the camera drifting, the sparks hanging ahead) is a gentle shimmer, at a peak a shower
-      this.sparkU.uBurstGain.value = 0.3 + 0.7 * kin;
+      this.burstGain = 0.3 + 0.7 * kin;
     }
     this.burstT = Math.min(99, this.burstT + dt);
     this.passBeats = Math.min(99, this.passBeats + dt * bpm / 60);
@@ -1072,7 +1191,7 @@ export class Flythrough extends Base {
     this.look.set(pathX(vis + c.la), pathY(vis + c.la) + c.pitch * c.la * SP, -c.la * SP);
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
     cam.lookAt(this.look);
-    cam.fov = c.fov + 5 * kick + 10 * pass * kin + 14 * drop;
+    cam.fov = c.fov + 5 * kick + 10 * pass * kin + 14 * drop - 12 * gather;   // (its own move: on the destination)
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     this.bgU.uCamWorld.value.copy(cam.matrixWorld);
@@ -1085,7 +1204,7 @@ export class Flythrough extends Base {
     const front = this.look.dot(this.tmp.set(L.x - cx, L.y - cy, L.z)) > 0 ? 1 : 0;
     this.tmp.copy(L).project(cam);
     this.bgU.uLightScr.value.set(this.tmp.x, this.tmp.y, front);
-    this.u.uGlow.value = (0.75 + 0.35 * kin + 0.25 * pulse + 0.6 * pass * kin) * (1 + 0.3 * drop);
+    this.u.uGlow.value = (0.75 + 0.35 * kin + 0.25 * pulse + 0.6 * pass * kin) * (1 + 0.3 * drop) * (1 + 0.5 * gather);
     this.u.uZoff.value = mod(w0 * SP, 400);
     this.u.uRun.value = mod(w0 * SP, 4800);
     this.u.uPass.value = pass;
@@ -1109,7 +1228,7 @@ export class Flythrough extends Base {
       const chase = Math.exp(-(r - fb * 7) * (r - fb * 7) * 0.45) * Math.pow(1 - fb, 1.5) * kin;
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const near = 0.15 + 0.85 * smooth(0.8, 3.0, r);
-      info[i * 4] = near * (0.6 + 0.15 * kin + 1.4 * chase + 2.0 * wave + bar + 0.25 * drop);
+      info[i * 4] = near * (0.6 + 0.15 * kin + 1.4 * chase + 2.0 * wave + bar + 0.25 * drop) * lightsOn(Lt, Lw, -off[i * 3 + 2]);
       info[i * 4 + 1] = this.slotCol[slot];
       info[i * 4 + 2] = this.slotStyle[slot];
       info[i * 4 + 3] = hash(k);
@@ -1127,7 +1246,8 @@ export class Flythrough extends Base {
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const down = mod(kr, 4) === 0;   // a bar's downbeat: a logo passes there too
       const near = 0.45 + 0.55 * smooth(0.2, 1.6, r);
-      ri[i * 4] = near * ((down ? 0.6 : 0.36) + 0.12 * kin + 1.1 * chase + 1.6 * wave + 0.2 * drop) * (mod(kr, GATE) === 0 ? 1.25 : 1);
+      ri[i * 4] = near * ((down ? 0.6 : 0.36) + 0.12 * kin + 1.1 * chase + 1.6 * wave + 0.2 * drop) * (mod(kr, GATE) === 0 ? 1.25 : 1)
+        * lightsOn(Lt, Lw, -ro[i * 3 + 2]);
       // Palette positions: 0 = A (often near white: the downbeats), 1 = B, 2 = C
       ri[i * 4 + 1] = down ? (cv === 2 ? 1.0 : 0.4)
         : cv === 0 ? 1.0 : cv === 1 ? (mod(kr, 2) ? 1.0 : 1.6) : cv === 2 ? 1.25 + 0.35 * Math.sin(kr * 0.7) : 1.45;
@@ -1146,6 +1266,9 @@ export class Flythrough extends Base {
       const visible = r > -0.8 && gz > -LIGHT_AHEAD * SP + 40;   // never out past the core
       const charge = smooth(5, 0.3, r) * (0.4 + 0.6 * kin) + gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.15) * 1.5;
       const through = smooth(0.6, 0, Math.abs(r));   // the slot's walls blaze as the camera goes through (the rush makes it short)
+      const on = lightsOn(Lt, Lw, -gz);
+      // its own move: a gate sinks into its reflection as its lights go out, and rises as they come on
+      const sink = GATE_SINK * (1 - litBase(Lt, Lw, -gz));
       for (let m = 0; m < 2; m++) {
         const gm = this.gates[j + m * NG];
         const gu = this.gateU[j + m * NG];
@@ -1154,29 +1277,34 @@ export class Flythrough extends Base {
         gu.uCharge.value = charge + 0.5 * pulse;
         gu.uFlashG.value = through * kin + drop * 0.5;
         gu.uSeedG.value = mod(kg / GATE, 97);
+        gu.uOn.value = on;
+        gu.uSink.value = sink;
       }
       // The aura behind the gate, drawn as a frame with style 3
       const ai = NL + j;
       off[ai * 3] = gx;
-      off[ai * 3 + 1] = gy;
+      off[ai * 3 + 1] = gy - sink;   // (it sinks with its gate: the frames' passes are clipped at the floor)
       off[ai * 3 + 2] = gz - 4.6;
-      info[ai * 4] = visible && r > 0.2 && r < FADE_R ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) : 0;
+      // (the core's light round the gate: it stays when the lights go out, and carries the light gathered into the core)
+      info[ai * 4] = visible && r > 0.2 && r < FADE_R ? (0.5 + 0.6 * charge + 0.4 * pulse) * smooth(0.2, 1.5, r) * (1 + 0.6 * gather) : 0;
       info[ai * 4 + 1] = 0.3;
       info[ai * 4 + 2] = 3;
       info[ai * 4 + 3] = 0;
     }
     this.fOff.needsUpdate = true;
     this.fInfo.needsUpdate = true;
-    // The two gates ahead cast the shafts
+    // The two gates ahead cast the shafts (from where they stand: a sunk gate casts none above the floor)
     const n0 = (gBase + 1) * GATE;
-    this.u.uGateA.value.set(pathX(n0), pathY(n0) - ny, -(warp(n0) - w0) * SP, 1);
-    this.u.uGateB.value.set(pathX(n0 + GATE), pathY(n0 + GATE) - ny, -(warp(n0 + GATE) - w0) * SP, 1);
+    const zA = -(warp(n0) - w0) * SP, zB = -(warp(n0 + GATE) - w0) * SP;
+    this.u.uGateA.value.set(pathX(n0), pathY(n0) - ny - GATE_SINK * (1 - litBase(Lt, Lw, -zA)), zA, 1);
+    this.u.uGateB.value.set(pathX(n0 + GATE), pathY(n0 + GATE) - ny - GATE_SINK * (1 - litBase(Lt, Lw, -zB)), zB, 1);
 
     // ---- Floor, streaks ----
     this.floor.position.set(cx, FLOOR_Y, -330);
     this.sparks.visible = this.burstT < 2.6; // drawn only while a burst lives
     this.sparkU.uBurstT.value = this.burstT;
     const bz = -(warp(this.burstK) - w0) * SP;
+    this.sparkU.uBurstGain.value = this.burstGain * lightsOn(Lt, Lw, -bz);
     this.sparkU.uBurstPos.value.set(pathX(this.burstK), pathY(this.burstK), bz);
     // The shock ring runs out over the floor from the gate's foot for a few beats after the pass
     const ring = this.passBeats < 4 ? Math.exp(-this.passBeats * 0.7) * smooth(4, 3, this.passBeats) * (0.4 + 0.6 * kin) : 0;
