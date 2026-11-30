@@ -50,6 +50,8 @@ export interface Slot {
   role: Role;
   /** The beat it had fully come in (NaN while it comes in). */
   arrived: number;
+  /** The beat the change that brought it in began (a show gone back to keeps its own): a real drop cuts a peak show only from DROP_CUT_BEATS on. */
+  cameIn: number;
   /** Not seen yet (the leaving show's own exit plays first): its clocks start on the frame it is first seen. */
   unseen: boolean;
 }
@@ -133,8 +135,6 @@ export class Director {
   private want: Role = 'break';
   /** The beat the music last changed its mind (breakdown or kick). */
   private wantSince = 0;
-  /** The beat of the last change that a real drop may not cut within DROP_CUT_BEATS (any but a breakdown's). */
-  private dropClock = 0;
   /** The show the last change replaced, kept to go back to, and the beat it left. */
   private left: { slot: Slot; at: number } | null = null;
   /** A key's or a lock's change waiting for the MIX under way to reach its nearer end (the change's pos `at`). */
@@ -217,7 +217,7 @@ export class Director {
 
   private slot(scene: Scene, time: number, beat: number, role: Role): Slot {
     return {
-      scene, startTime: time, startBeat: beat, role, arrived: NaN, unseen: false,
+      scene, startTime: time, startBeat: beat, role, arrived: NaN, cameIn: beat, unseen: false,
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
       frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant }, AT_REST),
     };
@@ -386,9 +386,6 @@ export class Director {
     if (moment === 'drop') this.flash = pl.inOwn ? OWN_DROP_FLASH : HAND_OVERS[styleOf(pl.style)].flash;
     // A new show that will not be seen until the leaving one's own exit is over starts its clocks then
     if (!back) to.unseen = pl.out > 0;
-    // The drop clock: a real drop may not cut a peak show within DROP_CUT_BEATS of its coming in; a rest show
-    // (however it came in) is always ended by its drop
-    if (role !== 'break' && !back) this.dropClock = a.beatPos;
   }
 
   /** `s` takes the whole screen at once, with no change. */
@@ -495,9 +492,11 @@ export class Director {
   private direct(a: AudioFrame): void {
     const c = this.change;
     const beat = a.beatPos;
-    // A real drop: a new peak show on its kick, unless the show on screen came in less than DROP_CUT_BEATS ago
+    // A real drop: a new peak show on its kick. The show on screen decides: a rest show (however it came in) is
+    // always ended by it; a peak show only from DROP_CUT_BEATS after its own coming in
     if (a.onDrop) {
-      if (beat - this.dropClock >= DROP_CUT_BEATS) {
+      const on = this.shown();
+      if (on.role === 'break' || beat - on.cameIn >= DROP_CUT_BEATS) {
         this.begin('drop', this.pick('peak'), 'peak', a);
       } else this.nextPalette();
       return;

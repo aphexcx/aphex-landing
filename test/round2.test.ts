@@ -170,7 +170,7 @@ test('G5: after a drop whose hand-over took the whole flash, a drop on a locked 
   assert.equal(d.flash, 1, 'the locked show gets the page\'s flash');
 });
 
-// ---- G6: the drop clock follows the role: a rest show never outlives its drop ----
+// ---- G6: a rest show never outlives its drop (the whole class: test/drop-rule.test.ts) ----
 for (const way of ['a phrase change in a long breakdown', 'a key in a breakdown'] as const) {
   test('G6: ' + way + ', then a real drop 8 beats later: a new peak show on the drop', function () {
     const d = new Director([show('r1', 'break'), show('r2', 'break'), show('p1', 'peak'), show('p2', 'peak')], 0, 5);
