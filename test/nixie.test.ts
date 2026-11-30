@@ -1,12 +1,13 @@
 // Nixie's beat driver: it never throws or writes a non-number, whatever the page hands it, and the logo
 // always reads: in a phrase's roll at most one tube scrambles at a time, and in a breakdown none does.
 // And its Image pass holds no maths that GLSL leaves undefined (a NaN on some GPUs, a black blot after the bloom).
+// Its own exit and entrance (the tubes' power): exactly the usual show at rest, run back frame for frame, bounded.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IMAGE, LETTER_X, NixieDriver } from '../src/visualizer/scenes/nixie';
+import { IMAGE, LETTER_X, MOVES, NixieDriver, PowerStyle, TubePower, tubePower } from '../src/visualizer/scenes/nixie';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 import { AudioFrame } from '../src/visualizer/audio';
-import { Frame } from '../src/visualizer/scene';
+import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 
 function audio(): AudioFrame {
   return {
@@ -204,4 +205,239 @@ test('every letter looks the logo field up inside its texture', function () {
   assert.ok(v1 <= 1 - halfTexelV && 1 - v1 >= halfTexelV);
   assert.ok(/clamp\(q\.x,uNxLX\[2\*i\],uNxLX\[2\*i\+1\]\)/.test(IMAGE), 'the Image pass clamps with LETTER_X');
   assert.equal((IMAGE.match(/aphexSdfTex|aphexLogoTex|aphexLogo\(/g) || []).length, 1, 'one logo lookup, in letterSd');
+});
+
+// ---- Its own exit and entrance (transitions-interface.md): the tubes' power ----
+
+/** Every uniform's value, copied (so two drivers, or two frames, compare bit for bit). */
+function snap(d: NixieDriver): string {
+  const u = d.uniforms as unknown as Record<string, { value: unknown }>;
+  return JSON.stringify(Object.keys(u).map(function (k) {
+    const v = u[k].value as number | number[] | { x: number; y: number };
+    return [k, typeof v === 'number' ? v : Array.isArray(v) ? v.slice() : [v.x, v.y]];
+  }));
+}
+/** The driver's own state (what decides every frame after this one), without its scratch object. */
+function state(d: NixieDriver): string {
+  const o = d as unknown as Record<string, unknown>;
+  return JSON.stringify(Object.keys(o).filter(function (k) { return k !== 'uniforms' && k !== 'tp'; }).map(function (k) { return [k, o[k]]; }));
+}
+
+test('it declares its own moves where it has one, inside each moment\'s length', function () {
+  assert.deepEqual(MOVES, {
+    exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+  });
+  // own + its hand-over within the moment's longest (drop 1, break 32, return 4, phrase 8); a drop's under is a cut
+  const most: Record<string, number> = { drop: 1, break: 32, return: 4, phrase: 8 };
+  for (const side of [MOVES.exit, MOVES.arrive] as unknown as Array<Record<string, { own: number; under: string }>>) {
+    for (const k of Object.keys(side)) {
+      const o = side[k];
+      assert.ok(o.own + (o.under === 'cut' ? 0 : 1) <= most[k], k + ': ' + o.own + ' beats');
+    }
+  }
+});
+
+test('at rest it is exactly the usual show: AT_REST, or a change that is not its own, changes no uniform', function () {
+  // three drivers through the demo's arrangement: frames without the change fields (the show before moves),
+  // frames AT_REST, and frames of a change that is not its own (exit and arrive run, own false)
+  const d0 = new NixieDriver(), d1 = new NixieDriver(), d2 = new NixieDriver();
+  let n = 0;
+  run(d0, 100, function (a, f) {
+    const f1 = Object.assign({}, f, AT_REST);
+    const f2 = Object.assign({}, f, { exit: (n % 300) / 300, arrive: ((n + 77) % 300) / 300, moment: 'phrase' as Moment, own: false, moveBeats: 4 });
+    n++;
+    d1.update(f1); d2.update(f2);
+    const s0 = snap(d0);
+    assert.equal(snap(d1), s0, 'AT_REST differs at ' + f.t.toFixed(2) + ' s');
+    assert.equal(snap(d2), s0, 'a change not its own differs at ' + f.t.toFixed(2) + ' s');
+  });
+  assert.deepEqual(d0.uniforms.uNxPow.value, [1, 1, 1, 1, 1]);
+  assert.deepEqual(d0.uniforms.uNxFill.value, [1, 1, 1, 1, 1]);
+  assert.equal(d0.uniforms.uNxRoom.value, 1);
+});
+
+/** A frame of its own move: exit (if `out`) or arrive at v, for the moment. */
+function own(f: Frame, out: boolean, v: number, moment: Moment, beats: number): Frame {
+  return Object.assign({}, f, { exit: out ? v : 0, arrive: out ? 1 : v, moment: moment, own: true, moveBeats: beats });
+}
+
+// A change called off: the move runs part way and back. The show ends as if it had never moved, frame for frame.
+const CALLOFFS: Array<[string, boolean, Moment, number]> = [
+  ['the exit into a breakdown', true, 'break', 0.6],
+  ['the exit at a phrase', true, 'phrase', 0.6],
+  ['the entrance at a breakdown', false, 'break', 0.4],
+  ['the entrance at a return', false, 'return', 0.4],
+  ['the entrance at a phrase', false, 'phrase', 0.4],
+  ['the entrance on a drop', false, 'drop', 0.4],
+];
+for (const [name, out, moment, peak] of CALLOFFS) {
+  test(name + ' called off ends as if it had never moved, frame for frame', function () {
+    // the reference never moves; the other runs the move 10 s in (2 s out to its peak and back), through the
+    // demo's arrangement (rolls, flashes, a drop), then simply plays
+    const ref = new NixieDriver(), d = new NixieDriver();
+    const N = 240;
+    let s = 0, moved = false;
+    run(ref, 60, function (a, f) {
+      s++;
+      const k = s - 600;
+      let g: Frame = Object.assign({}, f, AT_REST);
+      if (k >= 0 && k < N) {
+        const x = (k <= N / 2 ? k / (N / 2) : 2 - k / (N / 2)) * peak; // 0 to its peak and back
+        g = own(f, out, x, moment, 8); // leaving: exit 0..0.6..0; arriving: arrive 0..0.4..0 (then not shown)
+      }
+      d.update(g);
+      if (k > 0 && k < N && snap(d) !== snap(ref)) moved = true;
+      if (k >= N) {
+        assert.equal(snap(d), snap(ref), name + ': differs ' + ((k - N) / 60).toFixed(2) + ' s after the move');
+        assert.equal(state(d), state(ref), name + ': its state differs after the move');
+      }
+    });
+    assert.ok(moved, name + ': the move changed nothing');
+  });
+}
+
+/** What a tube shows: every value the move writes, finite and in range. */
+function checkTubes(d: NixieDriver, at: string): void {
+  const u = d.uniforms;
+  assert.ok(allFinite(d), at + ': a uniform is not a number');
+  for (let i = 0; i < 5; i++) {
+    assert.ok(u.uNxPow.value[i] >= 0 && u.uNxPow.value[i] <= 1, at + ': power ' + u.uNxPow.value[i]);
+    assert.ok(u.uNxFill.value[i] >= 0 && u.uNxFill.value[i] <= 1, at + ': fill ' + u.uNxFill.value[i]);
+    assert.ok(u.uNxHit.value[i] >= 0 && u.uNxHit.value[i] <= 2, at + ': flash ' + u.uNxHit.value[i]);
+  }
+  assert.ok(u.uNxRoom.value >= 0 && u.uNxRoom.value <= 1, at + ': room ' + u.uNxRoom.value);
+  assert.ok(u.uNxZoom.value > 0.5 && u.uNxZoom.value < 1.5, at + ': zoom ' + u.uNxZoom.value);
+}
+
+const MOVE_CASES: Array<[string, boolean, Moment, number]> = [
+  ['exit break', true, 'break', 8], ['exit phrase', true, 'phrase', 4],
+  ['entrance drop', false, 'drop', 1], ['entrance break', false, 'break', 12],
+  ['entrance return', false, 'return', 3], ['entrance phrase', false, 'phrase', 4],
+];
+for (const bpm of [120, 128, 140, 174]) {
+  test('a whole exit and entrance at ' + bpm + ' BPM is finite and bounded, with a dt of 0 and a stall', function () {
+    for (const [name, out, moment, beats] of MOVE_CASES) {
+      const d = new NixieDriver();
+      const a = audio();
+      a.bpm = bpm; a.intensity = moment === 'break' ? 0.2 : 1;
+      const f = frame(a);
+      const spb = 60 / bpm, frames = Math.ceil(beats * spb * 60);
+      let t = 0;
+      for (let s = 0; s <= frames + 30; s++) {
+        const stall = s === 7, still = s % 5 === 3; // a 0.5 s stall, and frames with a dt of 0
+        f.dt = stall ? 0.5 : still ? 0 : 1 / 60;
+        t += f.dt;
+        const bp = t / spb;
+        a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
+        a.kick = Math.exp(-a.beatPhase * 6); a.onDrop = moment === 'drop' && s === 0;
+        f.t = t; f.beats = bp; f.travel = bp;
+        d.update(own(f, out, Math.min(1, s / frames), moment, beats));
+        checkTubes(d, name + ' at ' + bpm + ' BPM, frame ' + s);
+      }
+    }
+  });
+}
+
+/** The five tubes' power through a move at 60 fps, at a fixed show time (the neon's stutter held still). */
+function sweep(style: PowerStyle, frames: number, fn: (q: number, p: TubePower[]) => void): void {
+  const o: TubePower[] = [0, 1, 2, 3, 4].map(function () { return { pow: 0, fill: 0, roll: false, hit: 0, on: false }; });
+  for (let s = 0; s <= frames; s++) {
+    const q = s / frames;
+    for (let i = 0; i < 5; i++) tubePower(style, q, i, 0.01, o[i]);
+    fn(q, o);
+  }
+}
+
+test('nothing comes on or goes out in one frame: the largest change a frame at 174 BPM', function () {
+  // by style, over the frames of its shortest use at 174 BPM (a drop entrance is one beat: about 21 frames): the
+  // most a tube's power, its plate (where no digit rolls in front of it) or the room changes in one frame
+  const spb = 60 / 174;
+  const CASES: Array<[PowerStyle, number, number]> = [['down', 8, 0.08], ['scramble', 4, 0.25], ['warm', 12, 0.08], ['strike', 3, 0.3], ['slam', 1, 0.35]];
+  for (const [style, beats, most] of CASES) {
+    const frames = Math.round(beats * spb * 60);
+    let prev: number[] | null = null, worst = 0;
+    sweep(style, frames, function (q, p) {
+      const now: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        now.push(p[i].pow);
+        now.push(!p[i].roll && style !== 'strike' && style !== 'scramble' && style !== 'slam' ? p[i].fill : -1);
+      }
+      now.push(p.reduce(function (s, x) { return s + x.pow; }, 0) / 5);
+      if (prev) for (let j = 0; j < now.length; j++) if (now[j] >= 0 && prev[j] >= 0) worst = Math.max(worst, Math.abs(now[j] - prev[j]));
+      prev = now;
+    });
+    assert.ok(worst <= most, style + ': ' + worst.toFixed(3) + ' in one frame (at most ' + most + ')');
+  }
+});
+
+test('the logo reads through every move: one tube rolls at a time (a drop scrambles all, under its flash)', function () {
+  for (const style of ['down', 'scramble', 'warm', 'strike'] as PowerStyle[]) {
+    let rolled = 0;
+    sweep(style, 2000, function (q, p) {
+      const n = p.filter(function (x) { return x.roll; }).length;
+      assert.ok(n <= 1, style + ': ' + n + ' tubes roll at q ' + q.toFixed(3));
+      if (style === 'down' || style === 'warm') assert.equal(n, 0, style + ' rolls a tube');
+      rolled += n;
+    });
+    if (style === 'strike' || style === 'scramble') assert.ok(rolled > 0, style + ' never rolls');
+  }
+  // coming in they land left to right (going out, right to left: the same windows run back)
+  for (const style of ['warm', 'strike', 'slam'] as PowerStyle[]) {
+    const firstOn = [-1, -1, -1, -1, -1];
+    sweep(style, 2000, function (q, p) { p.forEach(function (x, i) { if (x.on && firstOn[i] < 0) firstOn[i] = q; }); });
+    for (let i = 1; i < 5; i++) assert.ok(firstOn[i] > firstOn[i - 1], style + ': tube ' + i + ' lands before tube ' + (i - 1));
+  }
+  // and in the driver, while a move plays the beat's own rolls wait: one tube rolls at a time in a phrase's
+  // last bar too (where the beat rolls them one by one)
+  const d = new NixieDriver();
+  const a = audio(); a.intensity = 1;
+  const f = frame(a);
+  const spb = 60 / 126, frames = Math.round(4 * spb * 60);
+  for (let s = 0; s <= frames; s++) {
+    const bp = 12 + s / frames * 4; // the phrase's last bar
+    a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
+    f.t = s / 60;
+    d.update(own(f, true, s / frames, 'phrase', 4));
+    const n = d.uniforms.uNxRoll.value.filter(function (r) { return r >= 0; }).length;
+    assert.ok(n <= 1, n + ' tubes roll at beat ' + bp.toFixed(2) + ' of the exit at a phrase');
+  }
+});
+
+test('at both ends of a move the tubes are exactly as usual, or cold', function () {
+  for (const style of ['down', 'scramble', 'warm', 'strike', 'slam'] as PowerStyle[]) {
+    for (let i = 0; i < 5; i++) {
+      const o: TubePower = { pow: 0, fill: 0, roll: true, hit: 1, on: false };
+      assert.deepEqual(tubePower(style, 1, i, 3.3, o), { pow: 1, fill: 1, roll: false, hit: 0, on: true }, style + ' at rest');
+      tubePower(style, 0, i, 3.3, o);
+      assert.ok(o.pow === 0 && o.fill === 0 && !o.roll && o.hit === 0, style + ': tube ' + i + ' is not cold at the far end');
+    }
+  }
+});
+
+test('a move a drop interrupts runs out from where it was, with no jump', function () {
+  // v4: own, moment and moveBeats are kept; the exit runs on to 1 over the drop's hand-over (one beat at 174)
+  const d = new NixieDriver();
+  const a = audio(); a.intensity = 1;
+  const f = frame(a);
+  const frames = Math.round(8 * (60 / 174) * 60), hand = Math.round((60 / 174) * 60), cut = Math.round(frames * 0.3);
+  let prev: number[] | null = null;
+  for (let s = 0; s <= cut + hand; s++) {
+    const x = s <= cut ? s / frames : cut / frames + (1 - cut / frames) * (s - cut) / hand;
+    f.t = s / 60;
+    d.update(own(f, true, Math.min(1, x), 'break', 8));
+    const now = d.uniforms.uNxPow.value.concat(d.uniforms.uNxFill.value, [d.uniforms.uNxRoom.value]);
+    if (prev) {
+      const p = prev;
+      now.forEach(function (v, j) { assert.ok(Math.abs(v - p[j]) <= 0.45, 'a jump of ' + Math.abs(v - p[j]).toFixed(3) + ' at frame ' + s); });
+    }
+    prev = now;
+  }
+  assert.ok(d.uniforms.uNxPow.value.every(function (v) { return v === 0; }), 'the exit did not run out to cold');
+});
+
+test('the Image pass adds no grain of its own (the page\'s grain keeps black black)', function () {
+  assert.ok(!/hash21\(fragCoord/.test(IMAGE), 'a grain of its own');
+  // and the move's uniforms scale the tubes' light (exactly 1 at rest)
+  for (const name of ['uNxPow', 'uNxFill', 'uNxRoom']) assert.ok(IMAGE.indexOf(name) >= 0, name + ' is not read');
 });
