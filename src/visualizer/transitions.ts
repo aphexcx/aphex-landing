@@ -104,10 +104,11 @@ export function pickHandOver(energy: Energy, rnd: () => number, last: HandOver |
  * Plans a change from `from` (null: nothing was on screen) to `to` at a moment. The hand-over: the arriving
  * show's word wins, else the leaving show's, else the set's pick (never `last` for this energy again).
  */
-export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => number, last: HandOver | null, force?: HandOver): Plan {
+export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => number, last: HandOver | null, force?: HandOver, noExit?: boolean): Plan {
   const M = MOMENTS[moment];
-  // `force` (a rehearsal of one hand-over, ?look=): that hand-over alone, without the shows' own parts
-  const ex = force ? null : side(from, 'exit', moment);
+  // `force` (a rehearsal of one hand-over, ?look=): that hand-over alone, without the shows' own parts.
+  // `noExit`: the leaving show is in the middle of a move that it runs out: no new exit of its own
+  const ex = force || noExit ? null : side(from, 'exit', moment);
   const ar = force ? (styleOf(force) >= 0 ? force : null) : side(to, 'arrive', moment);
   const outOwn = isOwn(ex), inOwn = isOwn(ar);
   let style: HandOver;
@@ -128,7 +129,9 @@ export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => n
   let beats = Math.max(total, M.lo);
   if (M.bars) beats = beats <= 4 ? 4 : 8;
   if (beats > total) {
-    if (style !== 'cut') mix += beats - total;
+    // A cut has no length: the own parts stretch to the moment's least length; with none, the MIX takes it
+    // (the cut falls halfway through it)
+    if (style !== 'cut' || out + into <= 0) mix += beats - total;
     else { const k = beats / (out + into); out *= k; into *= k; }
   }
   return { moment, style, out, mix, into, beats: out + mix + into, outOwn, inOwn, seed: rnd() };
@@ -139,7 +142,8 @@ export function at(pl: Plan, pos: number, outAt?: At): At {
   const r = outAt || { exit: 0, arrive: 0, p: 0 };
   const o = pl.out, m = pl.mix, i = pl.into;
   const x = pos <= 0 ? 0 : pos >= pl.beats ? pl.beats : pos;
-  const p = m > 0 ? clamp01((x - o) / m) : x >= o && x > 0 ? 1 : 0;
+  // a cut with nothing before it (a drop's cut into an own entrance) is the arriving picture from the first frame
+  const p = m > 0 ? clamp01((x - o) / m) : x >= o && (x > 0 || o === 0) ? 1 : 0;
   r.p = x >= pl.beats ? 1 : p;
   r.exit = x >= pl.beats ? 1 : pl.outOwn ? clamp01(x / o) : r.p;
   r.arrive = x >= pl.beats ? 1 : pl.inOwn ? clamp01((x - o - m) / i) : r.p;
@@ -170,6 +174,8 @@ float ease(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 float hash(float x) { return fract(sin(mod(x, 1000.0) * 91.7 + uSeed * 57.3) * 43758.5453); }
 // Centred, aspect-true coordinates: y -0.5..0.5, x -aspect/2..aspect/2
 vec2 cen(vec2 uv) { return (uv - 0.5) * vec2(uAspect, 1.0); }
+// The distance from the centre to a corner (1.02 at 16:9; 1.81 at 32:9): what a circle must pass to fill the frame
+float hd() { return length(vec2(uAspect * 0.5, 0.5)); }
 // 1 inside the unit square, falling to 0 within f outside it
 float inside01(vec2 q, float f) {
   vec2 o = max(max(-q, q - 1.0), 0.0);
@@ -228,7 +234,7 @@ vec3 zoomPunch(vec2 uv, float p) {      // the next show punches in from the cen
 }
 vec3 shockwave(vec2 uv, float p) {      // a bright ring from the centre opens the next show inside half a beat
   float s = clamp(p / 0.5, 0.0, 1.0);
-  float r = 1.25 * (1.0 - (1.0 - s) * (1.0 - s));
+  float r = (hd() + 0.23) * (1.0 - (1.0 - s) * (1.0 - s));
   vec2 c = cen(uv);
   float d = length(c);
   vec2 dir = d > 1e-5 ? c / d : vec2(0.0);
@@ -272,9 +278,9 @@ vec3 defocus(vec2 uv, float p) {        // the last picture blurs and blooms awa
 }
 vec3 sink(vec2 uv, float p) {           // the last picture closes to black from the edges; the next rises in the middle
   float d = length(cen(uv));
-  float ra = mix(1.32, -0.3, ease(p / 0.8));
+  float ra = mix(hd() + 0.3, -0.3, ease(p / 0.8));
   float ma = 1.0 - smoothstep(ra - 0.28, ra, d);
-  float rb = mix(0.0, 1.6, ease((p - 0.1) / 0.8));
+  float rb = mix(0.0, hd() + 0.58, ease((p - 0.1) / 0.8));
   float mb = (1.0 - smoothstep(rb - 0.45, rb, d)) * ease((p - 0.1) / 0.9);
   vec3 b = B((uv - 0.5) / mix(1.1, 1.0, ease(p)) + 0.5);
   return mix(pos3(A(uv)) * ma, pos3(b), mb);
@@ -309,7 +315,7 @@ vec3 logoIris(vec2 uv, float p) {       // the next show opens through the logo'
   float w = 0.004 * pow(5000.0, e);              // the logo's half-width in frame heights: a dot, 0.28 halfway, 20
   vec2 lp = cen(uv) / w;
   float d = logoDist(lp) * w;                    // in frame heights
-  float r = 1.25 * ease((p - 0.82) / 0.18);      // a disc closes the last of it exactly
+  float r = (hd() + 0.23) * ease((p - 0.82) / 0.18); // a disc closes the last of it exactly
   float inB = max(1.0 - smoothstep(-0.002, 0.002, d), 1.0 - smoothstep(r - 0.02, r, length(cen(uv))));
   float g = d / 0.006;
   float rim = exp(-g * g) * ease(p / 0.12) * (1.0 - ease((p - 0.55) / 0.35));
@@ -317,7 +323,7 @@ vec3 logoIris(vec2 uv, float p) {       // the next show opens through the logo'
 }
 vec3 radialWipe(vec2 uv, float p) {     // a circle opens the next show from the centre
   float d = length(cen(uv));
-  float r = p * 1.35;
+  float r = p * (hd() + 0.33);
   float e = 1.0 - smoothstep(r - 0.12, r, d);
   float g = (d - r + 0.06) / 0.02;
   return mix(pos3(A(uv)), pos3(B(uv)), e) + uColA * 1.2 * exp(-g * g) * (1.0 - p) * step(1e-4, p);
