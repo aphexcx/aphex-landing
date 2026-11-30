@@ -45,11 +45,6 @@ export interface Expect {
    * window's way out when its proof comes).
    */
   oneReturn?: number;
-  /**
-   * Under a marked limit that excuses 'rest': the rest the show still makes (a breakdown throughout these
-   * windows). Its kind is 'limit', which no limit excuses: the limit is held to what it says.
-   */
-  limitRest?: [number, number][];
   /** The phase check's bound (ms; default PHASE_MS). */
   phaseMs?: number;
 }
@@ -102,8 +97,7 @@ const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
 /** The quieter return's kinds: a breakdown's, and a flash taken back when the kicks after it fall short of a drop's bass. */
 const QUIET_RETURN_KINDS = BREAKDOWN_KINDS.concat(['lone']);
 const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression against 79af6c0, its fix the next PR: a breakdown with no kick and no bass carried by snares over a pad is heard as steady kicks at a low level (a turn of the master), so the show never rests in it and the return gets no drop';
-// The kick beats (the kick test, step 2b): what they fix, the one thing they make worse, and what stays as main
-const LIM_ROLLING_BASS_BREAK = 'KNOWN FAULT of the kick beats (step 2b, taken knowingly; the next round reads what a kick\'s click is): a breakdown without a kick, carried by a rolling bass in sixteenths about as loud as the groove\'s bass, with a hat on every beat, is read as kick beats (each beat\'s first sixteenth rises into the beat, peaks at the same place, and the hat on the beat passes the click test), so the show rests 4.3 s late: main rests from 35.2 s, the kick beats from 39.5 s (with an 80 ms attack and the bass at 0.5, 12.4 s late). It still rests by 40 s, and drops on the return';
+// The kick beats (the kick test, step 2b): what stays as main
 const LIM_LATE_DROP = 'a late-bass return whose bass passes the drop test 130 ms after its click (150 BPM, hats on the offbeats): the drop re-anchors the beat clock a third of a beat off the kick, the third steady kick beat comes a beat after the two bars of proof, and the return is called off: the show rests on through the drums (main the same: it calls off every late-bass return)';
 const LIM_BASS_NOTES = 'a breakdown whose bass notes rise in 40 ms or less passes main\'s kick test: the show rests late or not at all, and the drop comes late or not at all (main the same; the kick test\'s fault, which the kick beats leave as it is)';
 const LIM_SLOW_OFFBEAT = 'at 90 and 100 BPM the groove\'s offbeat bass note passes main\'s kick test: the kick effects fire on it (half a beat after the kick) as well as on the kick (main the same; the kick test\'s own fault, as under a kick without its fundamental)';
@@ -835,13 +829,15 @@ export const BASS_BREAKS: BassBreak[] = ['the groove\'s bass without its kick', 
  * groove's own bass without its kick; bass notes on every beat, or a rolling bass in sixteenths, about as
  * loud as the groove's bass; or a lone impact, then a bass falling an octave in quarter notes for two
  * bars. The show rests through them, calls the impact off as a lone hit, and drops on the return. Where
- * the notes rise in 40 ms or less main's kick test hears them too (LIM_BASS_NOTES); the rolling bass at
- * 128 is the kick beats' own known fault (LIM_ROLLING_BASS_BREAK).
+ * the notes rise in 40 ms or less main's kick test hears them too (LIM_BASS_NOTES). The rolling bass at
+ * 128 was the kick beats' own fault in step 2b (resting 4.3 s late): its beat's first sixteenth stands no
+ * higher than the bass before it, so since round 2 it is no kick beat and the show rests as main does.
  */
 function bassBreak(bpm: number, kind: BassBreak): Row {
   const rolling = kind === 'a rolling bass in sixteenths';
-  const lim: Partial<Row> = rolling && bpm === 128 ? { limit: LIM_ROLLING_BASS_BREAK, limitKinds: ['rest'] }
-    : rolling || kind !== 'the groove\'s bass without its kick' || bpm !== 128 ? { limit: LIM_BASS_NOTES, limitKinds: ['rest', 'drop', 'falsedrop'] } : {};
+  // Main's own (LIM_BASS_NOTES): every row but the groove's bass and the rolling bass at 128
+  const mains = bpm !== 128 || (kind !== 'the groove\'s bass without its kick' && !rolling);
+  const lim: Partial<Row> = mains ? { limit: LIM_BASS_NOTES, limitKinds: ['rest', 'drop', 'falsedrop'] } : {};
   return lazy('what must still rest: a breakdown on ' + kind + ', hats on the eighths, then the return @' + bpm, 48000, function () {
     const bs = 60 / bpm, bar = 4 * bs;
     const b1 = 16, b2 = b1 + 16, b3 = b2 + 8;
@@ -871,7 +867,6 @@ function bassBreak(bpm: number, kind: BassBreak): Row {
         bpm: bpm, peak: [[6, lastKick + 1.5], [back + (doubt ? PROVED_LATE + 0.2 : 0.5), secs]],
         rest: hit ? [[stop + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, back - 0.05]] : [[stop + 6, back - 0.05]],
         drops: [back], lone: hit ? [hit] : undefined, dropLate: doubt ? PROVED_LATE : undefined,
-        limitRest: lim.limit === LIM_ROLLING_BASS_BREAK ? [[stop + 9.5, back - 0.05]] : undefined,
       },
     };
   }, lim);
