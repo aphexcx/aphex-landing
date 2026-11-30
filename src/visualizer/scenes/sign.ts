@@ -850,7 +850,7 @@ void main() {
 
   // ---- the dot the camera dives into: a disc of light opening into all this ----
   if (uPortal.w > 0.5) {
-    float R = uPortal.z;
+    float R = max(uPortal.z, 1.0);                       // a pixel at least: the edges below must rise
     float dpx = length(gl_FragCoord.xy - uPortal.xy);
     float m = sdown(R * 0.9, R, dpx);
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
