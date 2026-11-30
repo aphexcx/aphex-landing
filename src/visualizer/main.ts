@@ -12,8 +12,9 @@ import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
+import { Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
-import { Scene, U, updateShared } from './scene';
+import { Scene, U } from './scene';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -54,39 +55,6 @@ declare global {
 }
 
 const params = new URLSearchParams(location.search);
-
-const MIX_FS = /* glsl */ `
-uniform sampler2D tA, tB;
-uniform float uMix, uType, uSeed;
-varying vec2 vUv;
-float h(float x) { return fract(sin(x * 91.7 + uSeed) * 43758.5453); }
-void main() {
-  vec2 uv = vUv;
-  float m = uMix;
-  vec3 a, b;
-  if (uType < 0.5) {                       // crossfade
-    a = texture2D(tA, uv).rgb; b = texture2D(tB, uv).rgb;
-    gl_FragColor = vec4(mix(b, a, smoothstep(0.0, 1.0, m)), 1.0);
-  } else if (uType < 1.5) {                // radial wipe from the centre
-    a = texture2D(tA, uv).rgb; b = texture2D(tB, uv).rgb;
-    float d = length((uv - 0.5) * vec2(1.78, 1.0));
-    float e = smoothstep(m * 1.3 - 0.15, m * 1.3, d);
-    vec3 edge = vec3(1.0) * (1.0 - abs(e - 0.5) * 2.0) * (1.0 - m) * 1.5;
-    gl_FragColor = vec4(mix(a, b, e) + edge, 1.0);
-  } else if (uType < 2.5) {                // zoom through into the next scene
-    vec2 c = uv - 0.5;
-    b = texture2D(tB, c / (1.0 + m * m * 6.0) + 0.5).rgb;
-    a = texture2D(tA, c * (1.0 + (1.0 - m) * 0.6) + 0.5).rgb;
-    gl_FragColor = vec4(mix(b * (1.0 + m * 2.0), a, smoothstep(0.35, 1.0, m)), 1.0);
-  } else {                                 // glitch slices
-    float row = floor(uv.y * 24.0);
-    float on = step(h(row), m * 1.1 - 0.05);
-    float off = (h(row + 7.0) - 0.5) * 0.15 * (1.0 - abs(m - 0.5) * 2.0);
-    a = texture2D(tA, uv + vec2(off * (1.0 - on), 0.0)).rgb;
-    b = texture2D(tB, uv + vec2(off * on, 0.0)).rgb;
-    gl_FragColor = vec4(mix(b, a, on), 1.0);
-  }
-}`;
 
 /** The film grain's strength: the most it moves a channel (in the low mids), as a share of the display's range.
  *  B of the sheet of 2026-11-29 (A 3 / 255, C 8 / 255); 0 takes the grain out. */
@@ -389,10 +357,9 @@ function setUp(restored: () => void): Stage {
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const mixMat = new THREE.ShaderMaterial({
-    uniforms: { tA: { value: rtA.texture }, tB: { value: rtB.texture }, uMix: { value: 1 }, uType: { value: 0 }, uSeed: { value: 0 } },
-    vertexShader: QUAD_VS, fragmentShader: MIX_FS, depthTest: false, depthWrite: false,
-  });
+  // The change of show: the current show draws into rtA, the one leaving into rtB (transitions.ts)
+  const mixer = new Mixer(rtB.texture, rtA.texture);
+  const mixMat = mixer.material;
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
@@ -400,10 +367,7 @@ function setUp(restored: () => void): Stage {
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
-  const mixScene = new THREE.Scene();
-  const mixQuad = new THREE.Mesh(quadGeo, mixMat);
-  mixQuad.frustumCulled = false;
-  mixScene.add(mixQuad);
+  const mixScene = mixer.scene;
   const finalScene = new THREE.Scene();
   const finalQuad = new THREE.Mesh(quadGeo, finalMat);
   finalQuad.frustumCulled = false;
@@ -438,8 +402,13 @@ function setUp(restored: () => void): Stage {
   });
   const director = new Director(scenes, 0);
   const lockName = params.get('scene');
-  if (lockName) {
-    const s = scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === lockName.toLowerCase(); })[0];
+  const byName = function (n: string): Scene { return scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === n.toLowerCase(); })[0]; };
+  const look = params.get('look');
+  if (look) {
+    // A rehearsal of one change (a preview): between the shows of ?scene=<a>,<b>
+    if (!director.rehearse(look, (lockName || '').split(',').map(byName))) console.warn('?look=' + look + ': not a moment or a hand-over');
+  } else if (lockName) {
+    const s = byName(lockName);
     if (s) director.lock(s, true); // a preview: it stays
   }
 
@@ -593,34 +562,17 @@ function setUp(restored: () => void): Stage {
       if (!drawable) return 'no targets';
       if (!director.alive) return 'no scene';
       const cur = director.cur;
-      const prev = director.prev;
-      try {
-        updateShared(cur.frame);
-        cur.scene.update(cur.frame);
-        renderSlot(cur.scene, rtA);
-      } catch (e) {
-        faults++;
-        console.error('scene error', cur.scene.name, e);
-        director.markBroken(cur.scene, a);
-        return 'failed';
-      }
-      if (prev && director.mix < 1) {
-        try {
-          updateShared(prev.frame);
-          prev.scene.update(prev.frame);
-          renderSlot(prev.scene, rtB);
-        } catch (e) {
-          faults++;
-          director.markBroken(prev.scene, a);
-        }
-        updateShared(cur.frame); // restore shared uniforms for consistency
-      }
+      // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
+      const drew = director.drawSeen(a, function (s, which) { renderSlot(s.scene, which === 'cur' ? rtA : rtB); });
+      faults += drew.faults;
       // A scene whose shader would not compile drew black without throwing: it goes like one that threw
-      const bad = director.checkPrograms(a, runs);
-      if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
-      mixMat.uniforms.uMix.value = prev ? director.mix : 1;
-      mixMat.uniforms.uType.value = prev ? director.mixType : 0;
-      mixMat.uniforms.uSeed.value = cur.startBeat;
+      faults += director.checkPrograms(a, runs);
+      // What is composited must have been drawn this frame: a show that broke may have handed the screen to one
+      // that was not (the next frame draws it)
+      if (director.cur !== cur || !director.complete(drew)) return 'failed';
+      const prev = director.prev;
+      const v = director.view;
+      mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
       renderer.setRenderTarget(rtMix);
       renderer.render(mixScene, quadCam);
 
@@ -632,7 +584,7 @@ function setUp(restored: () => void): Stage {
       const fu = finalMat.uniforms;
       fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
       fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
-      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5;
+      fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5 * director.flash; // a drop's hand-over may bring its own bang
       fu.uFlashCol.value.copy(cur.frame.colors.a);
       fu.uExposure.value = 0.75 + 0.2 * a.intensity;
       renderer.setRenderTarget(null);

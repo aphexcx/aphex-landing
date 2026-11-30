@@ -209,7 +209,8 @@ const PROGS: ProgRow[] = [
   },
   {
     name: 'in a crossfade the scene going out fails: the blame is its, the one coming in plays on', specs: [{ name: 'out', kind: 'peak' }, { name: 'in', kind: 'peak' }, { name: 'brk', kind: 'break' }],
-    setup: function (d, s) { d.lock(s[0], true); d.update(frame(1, false)); d.update(frame(2, false)); d.lock(s[1], true); d.update(frame(3, false)); },
+    // 'out' has fully come in (a change starts from the picture most on screen) when the lock moves to 'in'
+    setup: function (d, s) { d.lock(s[0], true); for (let i = 0; i <= 60; i++) d.update(frame(1 + i / 60, false)); d.lock(s[1], true); d.update(frame(3, false)); },
     bad: function (s) { return s[0].mats; }, marked: 1, broken: ['out'],
   },
   {
