@@ -521,7 +521,9 @@ function setUp(restored: () => void): Stage {
       try {
         updateShared(cur.frame);
         cur.scene.update(cur.frame);
-        renderSlot(cur.scene, rtA);
+        // During the leaving show's own exit only its picture is seen (the mixer reads rtB alone): the show
+        // coming in is updated but not drawn yet
+        if (!prev || director.mix > 0) renderSlot(cur.scene, rtA);
       } catch (e) {
         faults++;
         console.error('scene error', cur.scene.name, e);
