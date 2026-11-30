@@ -338,7 +338,8 @@ test('Cyber Fuji: its move is a pure function of the frame\'s change fields', fu
         : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
       a.update(at(126, 40.3, 1 / 60, change));
       b.update(at(140, 7.9, 0, change, true));
-      assert.ok(ownUniforms(a).uDusk[1] > 0 || ownUniforms(a).uDusk[0] > 0 || ownUniforms(a).uDuskB[3] > 0, m.name + ' at ' + v + ': the move shows');
+      assert.ok(ownUniforms(a).uDusk && ownUniforms(a).uDuskB, 'its move has its uniforms');
+      assert.notDeepEqual([ownUniforms(a).uDusk, ownUniforms(a).uDuskB], [[0, 0, 1.3, 0.1], [-0.6, 0, 0, 0]], m.name + ' at ' + v + ': the move shows');
       assert.deepEqual([ownUniforms(a).uDusk, ownUniforms(a).uDuskB], [ownUniforms(b).uDusk, ownUniforms(b).uDuskB], m.name + ' at ' + v);
     }
   }
