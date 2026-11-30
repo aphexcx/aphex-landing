@@ -252,9 +252,6 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 const LIGHT_PAD = 14;
 const LIGHT_W = COLS + 2 * LIGHT_PAD;
 
-/** The logo in dots' first column on the panel (it is drawn centred). */
-const LOGO_X0 = Math.floor((COLS - logoDots().w) / 2);
-
 /** The bar's measures, every one from the grid (a side's columns and rows and their pitches). */
 export const GEOM = { PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, LIGHT_PAD, LIGHT_W } as const;
 
@@ -778,6 +775,7 @@ uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of t
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
 uniform vec3 uSignCol2;    // and a second colour of the palette, for every other row of bulbs
 uniform vec3 uSignHot;     // the dot's own colour (not held down in luminance): the disc the dive opens
+uniform float uOpen;       // how far the dot may have opened by the dive's own clock (a move's camera never runs it ahead)
 uniform vec4 uField;       // my own exit and entrance: the dot's light (held down), how much of the frame it covers
 uniform vec3 uFieldHot;    // and its heart, the dot's own colour
 ${SDOWN}
@@ -896,7 +894,7 @@ void main() {
     // lit as the face lights a dot: a dome, hotter in the middle, and its halo
     float lensP = sqrt(max(0.0, 1.0 - sq(dpx / R)));
     hot = hot * (0.3 + 0.7 * lensP * lensP) + uSignHot * mix(1.1, 0.35, smoothstep(2.0, 30.0, R)) * exp(-sq(dpx / R * ${CORE_R.toFixed(3)}) * 12.0);
-    float open = smoothstep(14.0, 260.0, R);
+    float open = min(smoothstep(14.0, 260.0, R), uOpen);
     vec3 inner = uSignCol * 1.2 * sdown(0.0, min(R * 0.3, 90.0), R - dpx) * (1.0 - smoothstep(300.0, 1400.0, R));
     col = mix(hot, col + inner, open);
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
@@ -1023,20 +1021,6 @@ export const WAY_NAMES = ['slam', 'scroll', 'one by one', 'colour cycle', 'typin
 const PEAK_WAYS = [WAY.SLAM, WAY.SCROLL, WAY.CYCLE, WAY.ONE_BY_ONE, WAY.LOGO, WAY.TYPE, WAY.FLASHY];
 const BREAK_WAYS = [WAY.SCROLL_SLOW, WAY.BREATHE, WAY.CYCLE_SLOW, WAY.TYPE_SLOW];
 
-/**
- * The colour gradient a way paints the word with: the palette position at column c is base + c * step (the
- * palette's loop, A -> B -> C -> A). One place for the sign's drawing and for the dot my own move dives into, whose
- * colour is so a function of the frame alone (never of what the show saw before).
- */
-export function wayGrad(way: number, hue: number, beatPos: number, out: { base: number; step: number }): { base: number; step: number } {
-  out.base = hue; out.step = 0;
-  if (way === WAY.SLAM) { out.step = 0.009; out.base = hue - beatPos * 0.03; }
-  else if (way === WAY.SCROLL || way === WAY.SCROLL_SLOW) out.base = hue + beatPos * 0.004;
-  else if (way === WAY.CYCLE || way === WAY.CYCLE_SLOW) { out.step = 0.018; out.base = hue - beatPos * (way === WAY.CYCLE_SLOW ? 0.03 : 0.125); }
-  else if (way === WAY.BREATHE) out.step = 0.006;
-  else if (way === WAY.LOGO) { out.step = 0.012; out.base = hue - beatPos * 0.06 - LOGO_X0 * 0.012; }
-  return out;
-}
 
 /** The figures the sign plays without a word, in a phrase's last bar. */
 export const FIG = { NONE: 0, INVADERS: 1, CRABS: 2, COUNTDOWN: 3, STARS: 4 } as const;
@@ -1237,6 +1221,7 @@ export class Sign extends Base {
     uSignCol: { value: new THREE.Color() },
     uSignCol2: { value: new THREE.Color() },
     uSignHot: { value: new THREE.Color() },
+    uOpen: { value: 0 },
     uField: { value: new THREE.Vector4() },
     uFieldHot: { value: new THREE.Color() },
   };
@@ -1279,9 +1264,8 @@ export class Sign extends Base {
   private usualPos = new THREE.Vector3();
   private usualQ = new THREE.Quaternion();
   private usualFov = 60;
-  // the colour of the dot my own move goes into: the sign's, gliding (a phrase can turn in the middle of a move)
   private intoCol = new THREE.Color();      // the colour of the dot my own move goes into (this frame's)
-  private grad = { base: 0, step: 0 };
+  private signHot = new THREE.Color();      // the dive's dot colour, gliding with the palette (uSignHot unless a move)
 
   // temporaries
   private tq = new THREE.Quaternion();
@@ -1537,13 +1521,14 @@ export class Sign extends Base {
     // coming out of the dive the next way is drawn whole (at its phrase's beat 6): typing must not be deleting
     const pbDraw = this.diving && b >= 12 ? 6 + phase : pb;
     this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pbDraw, beatPos, phase, kick, inten, bass);
-    // the colour my own move dives into: the way's own colour at that dot (in a figure's bar too), from the frame
-    wayGrad(way, this.hue, beatPos, this.grad);
-    this.ledColor(this.grad.base + DOT_COL * this.grad.step, this.intoCol);
+    // the colour my own move dives into: the phrase's own colour, crossfaded from the last phrase's over the first
+    // beat of each (a function of the frame alone; no breakdown flag or dive step moves it)
+    this.ledColor(signHue(variant - 1), this.tc);
+    this.ledColor(signHue(variant), this.intoCol).lerp(this.tc, 1 - smooth(0, 1, pb));
     if (m > 0) {
       // the dot it goes into lights up in the sign's colour as the camera comes for it, whatever the way showed
       // there, and settles to the field's brightness as its lens fills the frame
-      const k = smooth(0, INTO.LIT, m), g = 1 - 0.45 * smooth(0.5, INTO.FIELD[0], m);
+      const k = smooth(0, INTO.LIT, m), g = 1 - 0.45 * smooth(0.5, INTO.FIELD[0], m);   // (as the portal's disc, below)
       const d = this.pixels.data, o = (DOT_ROW * COLS + DOT_COL) * 4, c = this.intoCol;
       d[o] += (c.r * g - d[o]) * k; d[o + 1] += (c.g * g - d[o + 1]) * k; d[o + 2] += (c.b * g - d[o + 2]) * k;
     }
@@ -1617,6 +1602,9 @@ export class Sign extends Base {
     this.u.uField.value.x = this.tc.r; this.u.uField.value.y = this.tc.g; this.u.uField.value.z = this.tc.b;
     this.u.uFieldHot.value.copy(this.intoCol);
     this.updateTunnel(b, beatPos, this.u.uField.value.w);
+    // the dive's dot, its portal's disc: as the face shows that dot, under my own move too (no step where it opens)
+    this.u.uSignHot.value.copy(this.signHot);
+    if (m > 0) this.u.uSignHot.value.lerp(this.tc.copy(this.intoCol).multiplyScalar(1 - 0.45 * smooth(0.5, INTO.FIELD[0], m)), smooth(0, INTO.LIT, m));
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1640,7 +1628,8 @@ export class Sign extends Base {
     // its colours from its first frame, whatever the frame rate (they glide after it, with the palette)
     this.u.uSignCol.value.copy(capLum(this.ledColor(this.diveHue, this.tc), 0.5));
     this.u.uSignCol2.value.copy(capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5));
-    this.ledColor(this.diveHue, this.u.uSignHot.value);
+    this.ledColor(this.diveHue, this.signHot);
+    this.u.uSignHot.value.copy(this.signHot);
     // it comes out to the next phrase's look
     this.setPose(this.from, poseFor(variant + 1));
     this.setPose(this.to, poseFor(variant + 1));
@@ -1829,7 +1818,10 @@ export class Sign extends Base {
     capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
     u.uSignCol2.value.lerp(this.tc2, 1 - Math.exp(-this.dtC * 5));
     this.ledColor(this.diveHue, this.tc3);
-    u.uSignHot.value.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    this.signHot.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    u.uSignHot.value.copy(this.signHot);
+    // the dot opens into the inside on the dive's own clock (b 1 to 2.3, as a crowd view's camera sees it open)
+    u.uOpen.value = smooth(1.0, 2.3, b);
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1950,9 +1942,8 @@ export class Sign extends Base {
         // the fat word slammed in from the right in the last sixteenth of each bar, the old one thrown out left
         const bar = (((pb % 4) + 4) % 4) / 4;
         const home = Math.floor((COLS - wC) / 2);
-        wayGrad(way, hue, beatPos, this.grad);
-        this.gradStep = this.grad.step;
-        this.gradBase = this.grad.base;
+        this.gradStep = 0.009;
+        this.gradBase = hue - beatPos * 0.03;
         this.flashW = Math.max(kf, landing);
         if (bar < 15 / 16) px.text(word, chonk, home, 99, this.paintGrad);
         else {
@@ -1968,7 +1959,7 @@ export class Sign extends Base {
         const speed = way === WAY.SCROLL ? 8 : 2;
         const period = Math.max(64, wS + 18);
         const off = ((Math.floor(beatPos * speed) % period) + period) % period;
-        this.gradBase = wayGrad(way, hue, beatPos, this.grad).base;
+        this.gradBase = hue + beatPos * 0.004;
         this.flashW = way === WAY.SCROLL ? kf : 0;
         this.bright = way === WAY.SCROLL ? 1 : 0.78;
         for (let k = -1; k <= Math.ceil(COLS / period) + 1; k++) px.text(word, std, COLS - off + k * period, 99, this.paintGrad);
@@ -1991,9 +1982,8 @@ export class Sign extends Base {
         // the colour cycle running through the letters (the firmware steps its colour each column)
         const slow = way === WAY.CYCLE_SLOW;
         // the dive's word is the dive's one colour: the dot it opens into is the colour of the portal
-        wayGrad(way, hue, beatPos, this.grad);
-        this.gradStep = this.grad.step;
-        this.gradBase = this.grad.base;
+        this.gradStep = way === WAY.DIVE ? 0 : 0.018;
+        this.gradBase = way === WAY.DIVE ? hue : hue - beatPos * (slow ? 0.03 : 0.125);
         this.bright = slow ? 0.78 : 0.8 + 0.2 * Math.exp(-phase * 4);
         this.flashW = slow ? 0 : Math.max(kf * 0.6, landing);
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
@@ -2042,7 +2032,7 @@ export class Sign extends Base {
       case WAY.BREATHE: {
         // held dim, breathing over eight beats and with the bass
         this.bright = 0.42 + 0.3 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * pb / 8)) + 0.12 * Math.min(1, bass);
-        this.gradStep = wayGrad(way, hue, beatPos, this.grad).step;
+        this.gradStep = 0.006;
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
         break;
       }
