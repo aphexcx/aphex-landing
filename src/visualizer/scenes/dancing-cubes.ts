@@ -123,7 +123,9 @@ float clearSafe(vec3 q) {
 float mapLogo(vec3 p) { return mapLogoQ(logoLocal(p)); }
 float map(vec3 p) {
   vec3 q = logoLocal(p);
-  return min(max(mapLattice(p), clearSafe(q)), mapLogoQ(q));
+  float dl = mapLogoQ(q), dc = clearSafe(q);
+  if (dl <= dc) return dl;   // no cube can be nearer than the clearing's wall: the lattice need not be asked
+  return min(max(mapLattice(p), dc), dl);
 }
 
 // ---- Shane's traces ------------------------------------------------------------------------------
@@ -140,7 +142,7 @@ float traceRef(vec3 ro, vec3 rd) {
   float t = 0., d;
   for (int i = 0; i < 32; i++) {   // Shane's 48: the reflection is a third of the colour, and fogged
     d = map(ro + rd * t);
-    if (abs(d) < .006 || t > FAR) break;
+    if (abs(d) < .006 || t > FAR * .95) break;
     t += d;
   }
   return t;
@@ -286,12 +288,14 @@ void main() {
     if (rw > 0.0) {
       vec3 rr = reflect(rd, sn);
       float t2 = traceRef(sp + rr * .01, rr);
-      vec3 rp = sp + rr * .01 + rr * t2;
-      vec3 rn = getNormal(rp);
-      bool rLogo = isLogo(rp);
       float rfog = smoothstep(0., .95, t2 / FAR);
-      vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
-      sceneColor += refl * (hitLogo ? 0.25 : .35) * rw;
+      if (rfog < 1.0) {   // a reflected ray lost in the haze adds nothing: no normal, no shading for it
+        vec3 rp = sp + rr * .01 + rr * t2;
+        vec3 rn = getNormal(rp);
+        bool rLogo = isLogo(rp);
+        vec3 refl = (doColor(rp, rr, rn, lp, rLogo) + emission(rp, rr, t + t2, rLogo)) * (1.0 - rfog);
+        sceneColor += refl * (hitLogo ? 0.25 : .35) * rw;
+      }
     }
 
     sceneColor *= sh;
