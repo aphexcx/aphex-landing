@@ -667,9 +667,10 @@ export class AudioEngine {
           this.lastDrop = time;
           f.onDrop = true;
           this.dropEnv = 1;
-          // On a click: the first kick back, or a second kick of the kick test's that proves a waiting one. A
-          // kick beat that proves the waiting kick while that kick's click is still fresh is no click.
-          if (fullBass && (!proven || this.lastKick !== first)) {
+          // On a click: the first kick back, or a proof that IS the kick test's kick (the latest kick heard; a
+          // kick beat counts only beyond the same-kick window after the kick test's last kick, so a proof by
+          // a kick beat is never this branch, whatever kick of the kick test's is still fresh)
+          if (fullBass && (!proven || heard === this.lastKick)) {
             // On the kick test's kick (the click's instant) the drop lands on a downbeat: the clock moves
             // onto it and this frame starts a beat, a bar and a phrase (published below); the beat reading
             // starts over
