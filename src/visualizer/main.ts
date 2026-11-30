@@ -14,7 +14,7 @@ import { AudioEngine, AudioFrame } from './audio';
 import { Director } from './director';
 import { Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
-import { Scene, U, updateShared } from './scene';
+import { Scene, U } from './scene';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -38,6 +38,7 @@ import { fractalPyramid } from './scenes/fractal-pyramid';
 import { CyberFuji } from './scenes/cyber-fuji';
 import { DancingCubes } from './scenes/dancing-cubes';
 import { liquidMetal } from './scenes/liquid-metal';
+import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -55,13 +56,32 @@ declare global {
 
 const params = new URLSearchParams(location.search);
 
+/** The film grain's strength: the most it moves a channel (in the low mids), as a share of the display's range.
+ *  B of the sheet of 2026-11-29 (A 3 / 255, C 8 / 255); 0 takes the grain out. */
+const GRAIN = 5 / 255;
+/** New grain patterns a second, whatever the screen's rate (film's rate). */
+const GRAIN_FPS = 30;
+
 const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn;
-uniform float uTime, uAberr, uFlash, uGrain, uExposure;
+uniform float uFilm, uAberr, uFlash, uGrain, uExposure;
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+// Film grain. The noise is white noise on the pixels' corners, each pixel the mean of its four: soft, in -1..1,
+// mean 0. The hash is on integers (pcg3d of the corner and the film frame, Jarzynski and Olano 2020): no sin, the
+// same after hours as at the start.
+uvec3 pcg3d(uvec3 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return v;
+}
+float white(uvec3 p) { return float(pcg3d(p).x >> 8u) * (2.0 / 16777216.0) - (1.0 - 1.0 / 16777216.0); }
+// The grain in display light: a channel at v moves by at most uGrain * 6.75 v (1 - v)^2 (nothing at black or
+// white, the most at a third, little in the highlights). It never leaves 0..1, so its mean is the picture.
+vec3 grain(vec3 v, float n) { return v + uGrain * 6.75 * v * (1.0 - v) * (1.0 - v) * n; }
 void main() {
   vec2 c = vUv - 0.5;
   float d = dot(c, c);
@@ -74,9 +94,12 @@ void main() {
   col += uFlashCol * uFlash;
   col = aces(col);
   col *= 1.0 - smoothstep(0.18, 0.7, d) * 0.55;          // vignette
-  float n = fract(sin(dot(vUv * 1000.0 + uTime, vec2(12.9898, 78.233))) * 43758.5453);
-  col += (n - 0.5) * uGrain;
-  gl_FragColor = vec4(toSRGB(max(col, 0.0)), 1.0);
+  uvec3 p = uvec3(uvec2(gl_FragCoord.xy), uint(uFilm));
+  float n = (white(p) + white(p + uvec3(1u, 0u, 0u)) + white(p + uvec3(0u, 1u, 0u)) + white(p + uvec3(1u, 1u, 0u))) * 0.25;
+  // and half a step of 255 of dither (a hash of its own: uFilm stays under 65536): the 8-bit rounding keeps the
+  // picture's mean, the dark glows do not band where the grain is near 0, and 0 still rounds to 0
+  float dz = white(p + uvec3(0u, 0u, 65536u)) * 0.5 / 255.0;
+  gl_FragColor = vec4(grain(clamp(toSRGB(col), 0.0, 1.0), n) + dz, 1.0);
 }`;
 
 const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -339,8 +362,8 @@ function setUp(restored: () => void): Stage {
   const mixMat = mixer.material;
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
-      tIn: { value: rtMix.texture }, uTime: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: 0.035 }, uExposure: { value: 1 },
+      tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -371,6 +394,7 @@ function setUp(restored: () => void): Stage {
     function () { return new CyberFuji(); },
     function () { return new DancingCubes(); },
     liquidMetal,
+    function () { return new Sign(); },
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
@@ -478,8 +502,11 @@ function setUp(restored: () => void): Stage {
     if (!drawable) { rung = RUNGS.length - 1; targetsNote = 'none complete'; return; }
     rung = i;
     targetsNote = describe(W, H, RUNGS[i]);
+    // The final pass draws the canvas at the size the scenes have at full quality, whatever the quality and the
+    // rung: the picture is scaled up to it there, and the grain keeps one size on the screen
+    const out = targetSize(cw, ch, ratio, 1, 1);
     renderer.setPixelRatio(1);
-    renderer.setSize(W, H, false);
+    renderer.setSize(out.w, out.h, false);
     canvas.style.width = cw + 'px';
     canvas.style.height = ch + 'px';
     U.uRes.value.set(W, H);
@@ -533,33 +560,15 @@ function setUp(restored: () => void): Stage {
       if (!drawable) return 'no targets';
       if (!director.alive) return 'no scene';
       const cur = director.cur;
-      const prev = director.prev;
-      try {
-        updateShared(cur.frame);
-        cur.scene.update(cur.frame);
-        // During the leaving show's own exit only its picture is seen (the mixer reads rtB alone): the show
-        // coming in is updated but not drawn yet
-        if (!prev || director.mix > 0) renderSlot(cur.scene, rtA);
-      } catch (e) {
-        faults++;
-        console.error('scene error', cur.scene.name, e);
-        director.markBroken(cur.scene, a);
-        return 'failed';
-      }
-      if (prev && director.mix < 1) {
-        try {
-          updateShared(prev.frame);
-          prev.scene.update(prev.frame);
-          renderSlot(prev.scene, rtB);
-        } catch (e) {
-          faults++;
-          director.markBroken(prev.scene, a);
-        }
-        updateShared(cur.frame); // restore shared uniforms for consistency
-      }
+      // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
+      const drew = director.drawSeen(a, function (s, which) { renderSlot(s.scene, which === 'cur' ? rtA : rtB); });
+      faults += drew.faults;
       // A scene whose shader would not compile drew black without throwing: it goes like one that threw
-      const bad = director.checkPrograms(a, runs);
-      if (bad) { faults += bad; if (director.cur !== cur) return 'failed'; }
+      faults += director.checkPrograms(a, runs);
+      // What is composited must have been drawn this frame: a show that broke may have handed the screen to one
+      // that was not (the next frame draws it)
+      if (director.cur !== cur || !director.complete(drew)) return 'failed';
+      const prev = director.prev;
       const v = director.view;
       mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
       renderer.setRenderTarget(rtMix);
@@ -571,7 +580,7 @@ function setUp(restored: () => void): Stage {
       bloom.render(renderer, rtMix, rtMix, dt, false);
 
       const fu = finalMat.uniforms;
-      fu.uTime.value = now % 100;
+      fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
       fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
       fu.uFlash.value = Math.pow(a.dropFlash, 2) * 1.5 * director.flash; // a drop's hand-over may bring its own bang
       fu.uFlashCol.value.copy(cur.frame.colors.a);
