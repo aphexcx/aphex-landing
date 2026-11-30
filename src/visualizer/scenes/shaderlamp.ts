@@ -349,7 +349,7 @@ void main() {
     float a = atan(xy.y * 2.0, abs(xy.x) < 1e-6 ? 1e-6 : xy.x);
     float streak = (0.35 + 0.65 * pow(abs(sin(a * 17.0 + uCamAng * 2.0) * sin(a * 7.0 - uCamAng)), 3.0)) * mix(1.0, 0.5, dot(lampC, vec3(0.2126, 0.7152, 0.0722)));
     col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x) * gain;
-    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x) * gain;   // the shafts flare on the kick
+    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.3 * uDrop) * (1.0 - g.x) * gain * uEmber;   // the shafts flare on the kick (dim with the lamp)
   }
   vec2 lh = traceLogo(lo, ldl);
   if (lh.x >= 0.0) {

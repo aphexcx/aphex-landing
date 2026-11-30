@@ -245,9 +245,11 @@ for (const [name, change, peak] of RUN_BACK) {
   });
 }
 
-// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the move's values
-// in their bounds, even (between two frames no wall's light changes by more than a quarter, and the rim slides less
-// than its own width), its end exactly the show's usual picture, and the camera's drawn place never going back.
+// A whole own move at the tempos of a set, with frames of dt 0, once with a stall and once without (a 0.4 s stall
+// carries a 1-beat drop to its end, so only the pass without one sees its second half): every uniform finite, the
+// move's values in their bounds, even (between two frames no wall's light changes by more than a quarter, and the rim
+// slides less than its own width), an exit leaving rest and an entrance coming to rest without a jump or a rim on any
+// wall, its end exactly the show's usual picture, and the camera's drawn place never going back.
 const BPMS = [120, 128, 140, 174];
 const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
   { name: 'exit at a breakdown', moment: 'break', side: 'exit', beats: 8 },
@@ -257,23 +259,31 @@ const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beat
   { name: 'entrance on a return, squeezed (after a show\'s own exit)', moment: 'return', side: 'arrive', beats: 12 / 7 },
   { name: 'entrance at a phrase', moment: 'phrase', side: 'arrive', beats: 4 },
 ];
+/** The rim as drawn on the walls: their shares lie in 0..1, so its peak on them is at the share nearest the reach. */
+function drawnRim(u: Record<string, number[]>): number {
+  const r = u.uReach[0], off = Math.max(0, r - 1, -r);
+  return u.uEdge[2] * Math.exp(-off * off * u.uEdge[1]);
+}
 for (const bpm of BPMS) {
   for (const m of MOVES) {
-    test('Shaderlamp, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, even, ends at home', function () {
+    for (const stalled of [true, false]) {
+    test('Shaderlamp, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0' + (stalled ? ' and a stall' : ', no stall') + '): finite, bounded, even, ends at home', function () {
       const s = lamp(), ref = lamp();
       const spb = 60 / bpm;
-      let beat = 16, step = 0, last = -Infinity, unwrapped = 0, prevAng = NaN, dark = 0;
+      let beat = 16, step = 0, last = -Infinity, unwrapped = 0, prevAng = NaN, dark = 0, fromRest = 0, toRest = 0;
       let prev: Record<string, number[]> | null = null;
+      // an exit starts from the show simply playing (ten frames of it first); an entrance starts unseen, at arrive 0
+      const START = m.side === 'exit' ? 10 : 0;
       const frames = Math.ceil(m.beats * spb * 60) + 3;
-      const stall = Math.floor(frames / 3);
-      for (let i = 0; i <= frames + 40; i++) {
-        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
+      const stall = stalled ? START + Math.floor(frames / 3) : -1;
+      for (let i = 0; i <= START + frames + 40; i++) {
+        // 60 frames a second, a frame of dt 0 every seventh, and (stalled) a 0.4 s stall a third of the way in
         const dt = i % 7 === 3 ? 0 : i === stall ? 0.4 : 1 / 60;
         beat += dt / spb;
-        step += dt / spb;
+        if (i >= START) step += dt / spb;
         const v = Math.min(1, step / m.beats);
         const done = step >= m.beats;
-        const change: Partial<Frame> = done ? {} : m.side === 'exit'
+        const change: Partial<Frame> = i < START || done ? {} : m.side === 'exit'
           ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
           : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
         s.update(at(bpm, beat, dt, change));
@@ -288,20 +298,25 @@ for (const bpm of BPMS) {
           assert.ok(rim >= 0 && rim <= 1, 'rim ' + rim);
           if (reach < 0.5) dark++;
           // even: a wall's light is 1 - smoothstep over two edges of the reach (its slope at most 1.5 / (2 edge)),
-          // and the rim (half width 1 / sqrt(rimK), its full width at half height 1.665 times that) slides. Its
+          // and the rim (half width 1 / sqrt(rimK), its full width at half height 1.665 times that) slides. An exit's
           // first frame is measured from rest, where the reach is past every wall (1 + edge lights them all).
           if (prev && i !== stall) {
             const d = Math.abs(reach - (prev.uMove[0] > 0 ? prev.uReach[0] : 1 + edge));
             assert.ok(1.5 * d / (2 * edge) <= 0.25, 'a wall\'s light jumped by ' + (1.5 * d / (2 * edge)).toFixed(3) + ' at frame ' + i);
             assert.ok(d < 1.665 / Math.sqrt(rimK), 'the rim jumped by ' + d.toFixed(3) + ' (its width ' + (1.665 / Math.sqrt(rimK)).toFixed(3) + ')');
-            if (prev.uMove[0] === 0) assert.ok(rim < 0.05, 'the rim came in at ' + rim);
+            if (prev.uMove[0] === 0) {
+              fromRest++;
+              assert.ok(drawnRim(u) < 0.05, 'the rim came in at ' + drawnRim(u).toFixed(3) + ' on a wall');
+            }
           }
         } else {
           assert.deepEqual([reach, u.uEdge, ember], [1, [0, 0, 0], 1], 'at rest, frame ' + i);
-          // an entrance ends at rest without a jump: its last frame had every wall lit, and no rim
+          // an entrance ends at rest without a jump: its last frame had every wall lit, and no rim on any wall
           if (prev && prev.uMove[0] > 0 && m.side === 'arrive' && i !== stall) {
-            const pe = prev.uEdge[0];
-            assert.ok(1.5 * Math.abs(1 + pe - prev.uReach[0]) / (2 * pe) <= 0.25 && prev.uEdge[2] < 0.05, 'the entrance ended with a jump at frame ' + i);
+            toRest++;
+            const pe = prev.uEdge[0], d = 1.5 * Math.abs(1 + pe - prev.uReach[0]) / (2 * pe);
+            assert.ok(d <= 0.25, 'the entrance ended with a wall\'s light jumping by ' + d.toFixed(3) + ' at frame ' + i);
+            assert.ok(drawnRim(prev) < 0.05, 'the entrance ended with a rim of ' + drawnRim(prev).toFixed(3) + ' on a wall');
           }
         }
         // the logo stays the lamp: dimmed at most to 60% at the end of an exit
@@ -312,10 +327,15 @@ for (const bpm of BPMS) {
         prevAng = ang;
         assert.ok(unwrapped >= last - 1e-9, 'the camera went back at frame ' + i);
         last = unwrapped;
-        if (done) assert.deepEqual(u, ownUniforms(ref), 'at home after the move, frame ' + i);
+        if (i < START || done) assert.deepEqual(u, ownUniforms(ref), 'at home, frame ' + i);
         prev = u;
       }
       assert.ok(dark > 0, 'the move showed at all');
+      // the checks at the two ends ran: an exit left rest once; an entrance came to rest once (unless the stall
+      // carried it there)
+      if (m.side === 'exit') assert.equal(fromRest, 1, 'the exit left rest');
+      else if (!stalled) assert.equal(toRest, 1, 'the entrance came to rest');
     });
+    }
   }
 }
