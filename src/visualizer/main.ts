@@ -575,7 +575,7 @@ function setUp(restored: () => void): Stage {
   /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
   function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
     const v = director.view;
-    mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H);
+    mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H, v.phase); // where in its beat the MIX began: push steps on the music's beats
     renderer.setRenderTarget(rtMix);
     renderer.render(mixScene, quadCam);
 

@@ -74,6 +74,8 @@ interface Change {
    * exit back to 0, or its entrance on to 1.
    */
   base: number;
+  /** The music's beat at the change's pos 0 (its MIX begins at origin + base + plan.out). */
+  origin: number;
 }
 
 /** What the mixer draws this frame (main.ts). */
@@ -84,6 +86,8 @@ export interface MixView {
   seed: number;
   /** The MIX's length in beats. */
   beats: number;
+  /** Where in its beat the MIX began (0..1): a hand-over that steps on the beat steps on the music's. */
+  phase: number;
 }
 
 /**
@@ -148,7 +152,7 @@ export class Director {
   private rnd: () => number;
   private lastStyle: { [e in Energy]: HandOver | null } = { hard: null, slow: null, medium: null };
   private at: At = { exit: 0, arrive: 1, p: 1 };
-  private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0 };
+  private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0, phase: 0 };
   /** How much of the page's drop flash the last drop keeps: its hand-over's share, or OWN_DROP_FLASH under an own entrance; 1 when it changed no show. */
   flash = 1;
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
@@ -181,11 +185,13 @@ export class Director {
   get view(): MixView {
     const v = this.mixView;
     const c = this.change;
-    if (!c || !this.prev) { v.style = 0; v.p = 1; v.seed = 0; v.beats = 0; return v; }
+    if (!c || !this.prev) { v.style = 0; v.p = 1; v.seed = 0; v.beats = 0; v.phase = 0; return v; }
     v.style = styleOf(c.plan.style);
     v.p = this.at.p;
     v.seed = c.plan.seed;
     v.beats = c.plan.mix;
+    const m = c.origin + c.base + c.plan.out;
+    v.phase = m - Math.floor(m);
     return v;
   }
 
@@ -373,7 +379,7 @@ export class Director {
     to.role = role;
     // A phrase change runs from the bar line it starts on (this frame's advance brings it to the beat clock)
     const pos = (MOMENTS[moment].bars ? a.beatPos - Math.floor(a.beatPos) - this.dBeat : 0) + base;
-    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry, base };
+    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry, base, origin: a.beatPos - pos };
     // Where it stands from now on: a second change in this same frame starts from the show this one shows
     at(pl, pos - base, this.at);
     // A drop's hand-over or an own entrance brings its own bang (and must be seen): the page's flash keeps its share

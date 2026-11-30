@@ -160,7 +160,7 @@ const MIX_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(posi
 
 export const MIX_FS = /* glsl */ `
 uniform sampler2D tFrom, tTo, uSdf;
-uniform float uP, uStyle, uSeed, uBeats, uAspect;
+uniform float uP, uStyle, uSeed, uBeats, uAspect, uPhase;
 uniform vec3 uColA, uColB;
 varying vec2 vUv;
 #define PI 3.14159265
@@ -297,7 +297,9 @@ vec3 drift(vec2 uv, float p) {          // the last picture recedes slowly as th
 // ---- medium (a return, a phrase, a key) ----
 vec3 push(vec2 uv, float p) {           // the next show pushes the last one out, a step on every beat
   float n = max(1.0, floor(uBeats + 0.5));
-  float q = (floor(p * n) + ease(fract(p * n))) / n;
+  // the steps rest on the music's beats: uPhase is where in its beat the MIX began (0 and 1 still exactly the ends)
+  float y = p * n + uPhase;
+  float q = (floor(y) + ease(fract(y)) - ease(uPhase)) / n;
   float k = floor(uSeed * 4.0);
   vec2 dir = k < 1.0 ? vec2(1.0, 0.0) : k < 2.0 ? vec2(-1.0, 0.0) : k < 3.0 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
   vec2 qa = uv - dir * q;                        // the last picture moves along dir by q
@@ -391,7 +393,7 @@ export class Mixer {
   constructor(from: THREE.Texture, to: THREE.Texture) {
     this.u = {
       tFrom: { value: from }, tTo: { value: to }, uSdf: U.uSdf, uColA: U.uColA, uColB: U.uColB,
-      uP: { value: 1 }, uStyle: { value: 0 }, uSeed: { value: 0 }, uBeats: { value: 1 }, uAspect: { value: 16 / 9 },
+      uP: { value: 1 }, uStyle: { value: 0 }, uSeed: { value: 0 }, uBeats: { value: 1 }, uAspect: { value: 16 / 9 }, uPhase: { value: 0 },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.u, vertexShader: MIX_VS, fragmentShader: MIX_FS, depthTest: false, depthWrite: false,
@@ -401,9 +403,13 @@ export class Mixer {
     this.scene.add(quad);
   }
 
-  /** What to draw: a style of the set, its progress (1: only `to`), seed and length in beats; the frame's size. */
-  set(style: number, p: number, seed: number, beats: number, w: number, h: number): void {
+  /**
+   * What to draw: a style of the set, its progress (1: only `to`), seed and length in beats; the frame's size; where
+   * in its beat the MIX began (a hand-over that steps on the beat steps on the music's).
+   */
+  set(style: number, p: number, seed: number, beats: number, w: number, h: number, phase = 0): void {
     const u = this.u;
+    u.uPhase.value = phase >= 0 && phase < 1 ? phase : 0;
     u.uStyle.value = style;
     u.uP.value = p === p ? p : 1;
     u.uSeed.value = seed;
