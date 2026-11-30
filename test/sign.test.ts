@@ -316,3 +316,23 @@ test('Sign: with the clock pulled or pushed, the sign changes colour only where 
     assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull);
   }
 });
+
+test('Sign: coming out of a dive into the typing way, the word is typed whole (not being deleted) all the way out', function () {
+  const s = new Sign();
+  const sc = s as unknown as { diving: boolean; diveB: number; diveVariant: number };
+  // the word's dots as typing draws it whole, from column 42
+  const full = art('APHEX', FONT_STD).join('').split('').filter(function (ch) { return ch === '#'; }).length;
+  const counts: number[] = [];
+  play(s, 18, {
+    v0: 14,
+    each: function () {
+      if (!sc.diving || sc.diveB < 12.1) return;
+      assert.equal(wayFor(sc.diveVariant + 1, false), WAY.TYPE);
+      let n = 0;
+      for (let c = 42; c < 42 + 29; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) n++;
+      counts.push(n);
+    },
+  });
+  assert.ok(counts.length > 60, 'frames of the landing: ' + counts.length);
+  assert.ok(counts.every(function (n) { return n === full; }), 'dots of the word: ' + Math.min.apply(null, counts) + '..' + Math.max.apply(null, counts) + ' of ' + full);
+});
