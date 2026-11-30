@@ -235,8 +235,8 @@ test('black hole: a whole fall and a whole way out are finite and bounded at 120
         assert.ok(F.dot(P) < -0.8 * d, tag + 'it looks at the hole');
         assert.ok(h.u.uTanH.value > 0.2 && h.u.uTanH.value < 1, tag + 'field of view stays sane');
         assert.ok(h.u.uCrown.value.w > 0 && h.u.uCrown.value.x > h.u.uCrown.value.w, tag + 'inscription sits outside the Einstein ring');
-        const lit = h.u.uBright.value;
-        assert.ok(lit >= 0 && lit <= 1.2 && h.u.uJet.value >= 0, tag + 'light bounded');
+        const lit = h.u.uLit.value;
+        assert.ok(lit >= 0 && lit <= 1 && h.u.uBright.value <= 1.2 && h.u.uJet.value >= 0, tag + 'light bounded');
         if (fallOf(fr) === 0) assert.deepEqual(snap(h), snap(twin), tag + 'out of its move it is exactly the usual show');
         // nothing comes on or goes in one frame (not the stall, nor dt 0, nor an entrance's first frame, where the
         // show comes on screen): how far the hole grows, the light changes and the view turns in one frame of 60 a second
@@ -250,7 +250,7 @@ test('black hole: a whole fall and a whole way out are finite and bounded at 120
       const P = h.u.uCamPos.value;
       if (mvd.side === 'exit') {
         assert.ok(Math.abs(P.length() - FALL.END) < 1e-9, bpm + ' ' + mvd.name + ': fallen in at its end');
-        assert.equal(h.u.uBright.value, 0, bpm + ' ' + mvd.name + ': the disk\'s light out at its end');
+        assert.equal(h.u.uLit.value, 0, bpm + ' ' + mvd.name + ': all it draws out at its end');
       } else {
         assert.deepEqual(snap(h), snap(twin), bpm + ' ' + mvd.name + ': exactly the usual show at its end');
       }

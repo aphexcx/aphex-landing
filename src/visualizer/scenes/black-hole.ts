@@ -35,6 +35,7 @@ uniform float uSignDs;     // camera to sign distance
 uniform float uSweep;
 uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop)
 uniform float uJetLen;     // how far up the axis they reach (horizon radii)
+uniform float uLit;        // its own move: 1 while it plays, 0 fallen into the hole (all it draws and Buffer A's history gone)
 
 #define kPi 3.1415926535897932
 const float iInterRadiusRs = 2.0;
@@ -501,7 +502,8 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     float invA = max(0.0, 1.0 - FinalColor.a);
     FinalColor += 0.9999 * Bg * vec4(invA, pow(invA, 1.6), pow(invA, 2.5), 1.0);
   }
-  return ApplyToneMapping(FinalColor, 1.0);
+  // its own move: everything traced (the disk, the jets, APHEX, the stars) goes out as it falls in
+  return ApplyToneMapping(FinalColor * uLit, 1.0);
 }
 `;
 
@@ -515,7 +517,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   if (iFrame == 0) prev = c;
   // The blend keeps half of every value for ever after, so what goes in is bounded. (NaN is kept out at its
   // sources in traceHole, not by an isnan test: on Metal those fire on values the maths has already clamped.)
-  fragColor = clamp(mix(prev, c, 0.5), 0.0, 64.0);
+  // Its own move takes the history with the light: none is kept once it has fallen in, so a picture from before it
+  // went unseen (the same instance brought back with no enter()) never shows through its black.
+  fragColor = clamp(mix(prev, c, 1.0 - 0.5 * uLit), 0.0, 64.0);
 }`;
 
 // Image, as the reference's: its tone curve (its warm/cool channel split is left to the live palette)
@@ -598,7 +602,7 @@ export class Hole {
     uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.75 },
     uSignC: { value: new THREE.Vector3() }, uSignR: { value: new THREE.Vector3() }, uSignU: { value: new THREE.Vector3() },
     uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
-    uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 },
+    uSignDs: { value: 40 }, uSweep: { value: -3 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
   };
   private look: Look = { ...LOOKS[0] };
   private calm = 1;
@@ -640,16 +644,17 @@ export class Hole {
     // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
     // kick) and settles over the beat
     const fk = f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
-    // The disk's light goes out over the last 30 % of the fall, as the shadow takes the frame (and comes back on over
-    // the first 30 % of the way out: on a drop over about six frames, even at 174 BPM)
+    // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
+    // frame (and comes back on over the first 30 % of the way out: on a drop over about six frames, even at 174 BPM).
+    // From this frame's fields alone, so a show brought back unseen with no enter() starts black, as its move says.
     const lx = Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
-    const lit = 1 - lx * lx * (3 - 2 * lx);
+    u.uLit.value = 1 - lx * lx * (3 - 2 * lx);
     // The reference's clock runs at 2 horizon radii a second; the room sets the pace
     u.uDiskTime.value += dt * 2 * (0.35 + 0.9 * int);
     // Frame.t restarts with every visit, so this stays small; only a scene locked for hours wraps (one cut)
     if (u.uDiskTime.value > 20000) u.uDiskTime.value -= 20000;
     // The reference's iBrightmut is 1; 0.9 keeps the white-hot side from clipping in the white palettes
-    u.uBright.value = (0.9 + 0.15 * this.heat) * lit;
+    u.uBright.value = 0.9 + 0.15 * this.heat;
     u.uThin.value = 0.75 + 0.12 * a.bass + 0.1 * this.calm;
     u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash);
     // Hotter when the room goes harder (temperature goes as the fourth root of DiskArgument)
