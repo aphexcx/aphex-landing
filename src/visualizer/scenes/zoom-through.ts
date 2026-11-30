@@ -17,13 +17,34 @@
 // routing; the drop fires a shock front out of the core.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene, U } from '../scene';
+import { Frame, Moves, ShaderScene, U } from '../scene';
 
 /** Layers per beat of travel. 4096 (the director's travel wrap) times this is whole, so the wrap is seamless. */
 const RATE = 0.25;
 /** How much each layer's cycle lingers (0: not at all), and where: the moment the next logo fills most of the frame. */
 const WARP = 0.75;
 const WARP_AT = 0.27;
+/**
+ * Its own move (transitions-interface.md): the light's front, in log-depth (layers from the camera), from where
+ * the whole nest is lit (OUT_FROM: nearer than the passing layer) to where all of it is dark, the nebula too
+ * (OUT_TO: past the deepest layer drawn, NL = 5, and the nebula behind it at 6); its softness; the flare riding it;
+ * and how much wider the lens is when an entrance begins (it closes to the usual one as the light pours out: a push
+ * into the nest on top of the flight; an exit leaves the lens alone, so the flight never runs backwards on screen).
+ */
+export const OUT_FROM = -1.2;
+export const OUT_TO = 7.5;
+export const OUT_SOFT = 0.7;
+export const OUT_FLARE = 1.3;
+export const OUT_LENS = 0.2;
+/**
+ * Where the front is when the move is at g (0..1): it spends the move on the logos one can see (a logo three
+ * layers in is a sixteenth of the first one's size), then runs through the deep ones into the core at the end.
+ * Rises all the way (its slope is never below 4.2), so the front never steps back while the move goes on.
+ */
+export function outFront(g: number): number {
+  const g3 = g * g * g;
+  return OUT_FROM + 4.2 * g + (OUT_TO - OUT_FROM - 4.2) * g3 * g3;
+}
 
 const FRAG = /* glsl */ `
 uniform sampler2D uFine;  // the logo's distance field, fine (see fineSdf)
@@ -36,6 +57,10 @@ uniform vec4 uFx;        // x: core flare, y: zoom speed (streaks), z: beams, w:
 uniform vec4 uRoute;     // x: trim colour offset, y: core warmth, z: haze colour, w: phrase accent
 uniform float uSweep;    // reflection sweep position (bar)
 uniform float uCalm;     // 0 with the kick in, 1 deep in a breakdown
+// Its own exit and entrance: the nest's light drawn back into the core (and poured back out of it).
+// x: the light's front in log-depth (layers from the camera; the nest is dark nearer than it), y: its softness,
+// z: the flare riding the front, w: how far the light has gone (exactly 0 while the show simply plays)
+uniform vec4 uOut;
 
 const float S = 4.0;
 const float LNS = 1.38629436;
@@ -89,6 +114,15 @@ float coneLit(vec3 X, float soft) {
 // Light pulse travelling out of the core: how much of it is at log-depth L (layers from the camera)
 float pulseAt(float L) {
   return uWave.y * exp(-sq((L - uWave.x) * 2.2)) + uWave.w * exp(-sq((L - uWave.z) * 1.4));
+}
+// Its own move: how lit the nest is at log-depth L (exactly 1 while the show simply plays). Behind the front
+// a logo keeps an ember, so the nest still reads as dark logos round the core.
+float litAt(float L, float ember) {
+  return uOut.w > 0.0 ? mix(ember, 1.0, smoothstep(uOut.x - uOut.y, uOut.x + uOut.y, L)) : 1.0;
+}
+// The flare riding the front: each logo's trim catches the light as it goes past (0 while the show simply plays)
+float flareAt(float L) {
+  return uOut.z * exp(-sq((L - uOut.x) / max(uOut.y, 0.05)));
 }
 
 void main() {
@@ -158,6 +192,9 @@ void main() {
     // the pulse lands on the logos you can read whole; a layer filling the screen only glints,
     // so a beat never flashes the full frame
     float pulse = pulseAt(Lj) * mix(0.25, 1.0, 1.0 - smoothstep(0.7, 2.2, m));
+    // its own move: this logo's light, and the flare as the front goes past it
+    float on = litAt(Lj, 0.05);
+    float fl = flareAt(Lj) * mix(0.35, 1.0, 1.0 - smoothstep(0.7, 2.2, m));
     float lid = mod(id, 8.0);                        // 8 divides the 1024-layer wrap of the travel
     // each layer's trim takes the next colour along; the palette's saturated colour leads
     vec3 trimC = mix(neon(route(uRoute.x + lid * 0.375)), neon(uColB), 0.45);
@@ -199,11 +236,14 @@ void main() {
       // a letter bigger than the screen recedes so the eye goes to the logo in its gap;
       // on the drop every trim blazes, bright enough to read through the page's own flash
       float near = mix(1.0, 0.55, smoothstep(1.2, 3.0, m));
-      cF += trimC * glowLine(ins - max(0.007, tw + 0.0008), tw, fp) * ((0.9 + 0.4 * uBeat + 2.4 * pulse + 1.0 * uRoute.w + 1.3 * chase) * near + 6.0 * uDrop * uDrop);
+      float trimL = glowLine(ins - max(0.007, tw + 0.0008), tw, fp);
+      cF += trimC * trimL * ((0.9 + 0.4 * uBeat + 2.4 * pulse + 1.0 * uRoute.w + 1.3 * chase) * near + 6.0 * uDrop * uDrop);
       // a faint glow in the letter's own colour, so the letters read as solid shapes, not outlines
       cF += trimC * 0.03 * (1.0 + 1.5 * pulse) * smoothstep(0.0, 0.02, ins);
       // bevel: the very edge catches the core light
       cF += coreCol * glowLine(ins - 0.0008, 0.0008, fp) * (0.6 + 2.0 * pulse) * E * 0.4;
+      // its own move: the logo's light goes out (or comes on) as the front goes past, its trim flaring
+      cF = cF * on + trimC * trimL * fl * near;
     }
     // ---- inner walls: lit by the core ----
     vec3 cW = vec3(0.0);
@@ -222,7 +262,9 @@ void main() {
       cW += neon(uColC) * 0.01;
       // ribs along each wall, and a lit line at its front edge
       cW *= 1.0 - 0.5 * boxLine(fract(k * 4.0) - 0.5, 0.04, max(fp * 4.0 / TH, 0.02));
-      cW += trimC * glowLine((k - 0.03) * TH, 0.02 * TH, fp) * (0.5 + 3.0 * pulse);
+      float edgeL = glowLine((k - 0.03) * TH, 0.02 * TH, fp);
+      cW += trimC * edgeL * (0.5 + 3.0 * pulse);
+      cW = cW * on + trimC * edgeL * fl;
     }
     c = mix(cW, cF, aF / max(a0, 1e-4));   // the face/wall split of this pixel; a carries the fade
     col += T * a * c;
@@ -246,8 +288,13 @@ void main() {
       amp *= 0.5;
     }
     nb = smoothstep(0.35, 0.95, nb);
-    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.035 * (0.6 + 0.4 * length(dv));
+    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.035 * (0.6 + 0.4 * length(dv)) * litAt(float(NL) + 1.0, 0.3);
   }
+
+  // Its own move: the core gathers the nest's light (it swells as the front reaches it and holds the light when
+  // the nest has gone out: a glow at its heart that the dark logos stand against); exactly 1 while it simply plays
+  float gather = uOut.w > 0.0 ? smoothstep(4.5, 7.5, uOut.x) : 0.0;
+  float coreOn = 1.0 + 0.6 * gather + 0.8 * flareAt(float(NL) + 1.2);
 
   // ---- light in the haze ----
   {
@@ -278,11 +325,13 @@ void main() {
       float L = log(max(sqrt(r2), 1e-5) / (sgPass * A)) / -LNS;
       // the pulse rings out through the deep haze and fades before it reaches the camera,
       // so a beat lifts the light around the logos and never flips the whole frame
-      acc += vec3(lit / (r2 + 0.05)) * (1.0 + 2.5 * pulseAt(L) * smoothstep(0.6, 2.0, L));
+      // its own move: the light in the haze is drawn back into the core with the nest's (the flare at its front
+      // rings out deep in the haze only, like the pulse)
+      acc += vec3(lit / (r2 + 0.05)) * ((1.0 + 2.5 * pulseAt(L) * smoothstep(0.6, 2.0, L)) * litAt(L, 0.04) + 1.5 * flareAt(L) * smoothstep(0.6, 2.0, L));
     }
     acc *= tS / float(NH);
     col += hazeCol * acc * (0.022 + 0.012 * uBass) * (1.0 + 0.7 * uCalm) * T0;
-    col += coreCol * (0.0008 * halo + 0.000004 * halo * halo) * (0.8 + 0.6 * uFx.x);
+    col += coreCol * (0.0008 * halo + 0.000004 * halo * halo) * (0.8 + 0.6 * uFx.x) * (coreOn + 2.5 * gather);
   }
 
   // ---- dust in the gaps: one self-similar shell between each pair of layers ----
@@ -311,14 +360,14 @@ void main() {
     if (gl < 0.003) continue;
     float lit = coneLit(X, 0.01);
     float tw = 0.5 + 0.5 * sin(uTime * (2.0 + 5.0 * hh.x) + hh.y * 40.0);
-    col += mix(uColA, neon(uColB) * 0.5, hh.x) * gl * fade * (0.08 + lit * (0.7 + 0.8 * tw * uHigh)) * T0;
+    col += mix(uColA, neon(uColB) * 0.5, hh.x) * gl * fade * (0.08 + lit * (0.7 + 0.8 * tw * uHigh)) * T0 * litAt(float(j) + 0.5 - fz, 0.0);
   }
 
   // ---- the core itself: a hot point and an anamorphic streak through it ----
   {
     vec3 cv = transpose(uCamM) * (-ro);
     vec2 dp = p - cv.xy * uFoc / cv.z;
-    float fl = 0.5 + 1.5 * uFx.x + 0.3 * uBass;
+    float fl = (0.5 + 1.5 * uFx.x + 0.3 * uBass) * coreOn;
     col += coreCol * fl * exp(-abs(dp.y) * 300.0) * exp(-abs(dp.x) * 3.5) * 0.17 * T0;
     // a slow starburst of thin spikes
     float ra = (dot(dp, dp) > 1e-12 ? atan(dp.y, dp.x) : 0.0) + uFx.w / 3.0;
@@ -444,6 +493,7 @@ class ZoomThrough extends ShaderScene {
     uRoute: { value: new THREE.Vector4() },
     uSweep: { value: 0 },
     uCalm: { value: 0 },
+    uOut: { value: new THREE.Vector4(OUT_FROM, OUT_SOFT, 0, 0) },
   };
   private fwd = new THREE.Vector3();
   private right = new THREE.Vector3();
@@ -463,6 +513,17 @@ class ZoomThrough extends ShaderScene {
   private accent = 0;
   private lastVariant = 0;
   private fresh = true;
+
+  /**
+   * Its own exit and entrance: the light is drawn back down the nest into the core, logo by logo from the camera
+   * in, each trim flaring as the front goes past, until the logos are embers round the glowing core; and it pours
+   * back out of the core the same way, the lens pushing in as it comes (on a drop in one beat, the page's flash on
+   * top). At a phrase it leaves through the set's zoom-through: into its own core and out.
+   */
+  moves: Moves = {
+    exit: { break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  };
 
   constructor() {
     super('Zoom Through', 'peak', 1.0, FRAG);
@@ -533,7 +594,13 @@ class ZoomThrough extends ShaderScene {
       this.right.y, this.up.y, this.fwd.y,
       this.right.z, this.up.z, this.fwd.z,
     );
-    this.u.uFoc.value = this.foc;
+    // Its own move: how far the light has gone into the core (its exit, or its entrance played backwards). 0 while
+    // no own move plays, so the picture is the usual one at exit 0 and arrive 1; everything it changes is a pure
+    // function of it (no state, no rate), so a change that runs backwards undoes it exactly.
+    const g = moveOf(f);
+    const ge = g * g * (3 - 2 * g);
+    this.u.uOut.value.set(outFront(g), OUT_SOFT, OUT_FLARE * Math.min(1, g * 10), g);
+    this.u.uFoc.value = this.foc * (1 - (f.exit > 0 ? 0 : OUT_LENS * ge));
 
     // A pulse leaves the core on the off-beat and lands on the big logo on the kick
     // (stronger when it lands on the bar's downbeat)
@@ -553,6 +620,13 @@ class ZoomThrough extends ShaderScene {
     this.u.uCalm.value = this.calm;
     this.fresh = false;
   }
+}
+
+/** How far its own move has gone, 0..1 (0 while no own move plays; a frame's bad value counts as none). */
+function moveOf(f: Frame): number {
+  if (!f.own) return 0;
+  const x = f.exit > 0 ? f.exit : 1 - f.arrive;
+  return x > 0 ? (x < 1 ? x : 1) : 0;
 }
 
 /** Infinite zoom: logos nested inside logos, flying through each one. */
