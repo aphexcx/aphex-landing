@@ -107,6 +107,11 @@ export function lightsOn(L: THREE.Vector4, W: THREE.Vector2, ahead: number): num
 }
 const GATE_SINK = 20;   // how far a gate sinks into the mirror floor when its lights are out (it stands 18.4 above it)
 const DEST_GROW = 1.3;  // the far logo grows by this share of its size when the light is all gathered into the core
+// and is lifted by this much (of the view's height, at the light all gathered; with the square root of the light, so it
+// clears its reflection from the first moment): its lowest edge stays above the floor line, its reflection wholly under
+// the horizon and clear of it (the same lift in the reflection's own frame lowers it). The core then shines in the gap
+// under the logo's crossbar.
+const DEST_LIFT = 0.1;
 const LIGHTS = /* glsl */ `
 uniform vec4 uLights;
 uniform vec2 uLitW;
@@ -231,10 +236,12 @@ vec3 sky(vec3 rd) {
 // get closer. Returns the logo lookup there (x crisp, y glow), or 0 away from it.
 #define DEST 0.17
 #define DEST_GROW ${DEST_GROW.toFixed(2)}
+#define DEST_LIFT ${DEST_LIFT.toFixed(3)}
 vec2 destL(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
   float fz = dot(rd, dirL);
   if (fz < 0.85) return vec2(0.0);
   vec2 q = vec2(dot(rd, rt), dot(rd, up)) / fz;
+  q.y -= DEST_LIFT * sqrt(max(uLights.w, 0.0));   // (grown, it is lifted: clear of the floor line and of its reflection)
   vec2 p = q / (DEST * (1.0 + 0.015 * uBeat) * (1.0 + DEST_GROW * uLights.w)) + vec2(0.0, 0.105);
   vec2 L = logo(p);
   // grown (its own move), its glow fades out before the edges of the logo's box rather than stopping at them
@@ -261,6 +268,7 @@ float destLod(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
   float fz = dot(rd, dirL);
   if (fz < 0.85) return 0.0;
   vec2 q = vec2(dot(rd, rt), dot(rd, up)) / fz;
+  q.y -= DEST_LIFT * sqrt(max(uLights.w, 0.0));   // (grown, it is lifted: clear of the floor line and of its reflection)
   return logoLod(q / (DEST * (1.0 + 0.015 * uBeat) * (1.0 + DEST_GROW * uLights.w)) + vec2(0.0, 0.105)).x;
 }
 vec3 ndcRay(vec2 q) {
@@ -772,6 +780,10 @@ export class Flythrough extends Base {
   private burstK = 0;
   private burstT = 99;
   private burstGain = 1;
+  // The ignition's direction: shaped on the music's beats while arrive advances; once it falls (a called-off or
+  // interrupted entrance) a plain function of arrive through where it turned (a1, p1), its flare dying away. Kept only
+  // inside an own entrance, and reset whenever arrive is 0 or 1 or no entrance plays (never touched at rest).
+  private ign = { prev: 0, plain: false, a1: 0, p1: 0, z1: 0, amin: 1, lastP: 0, lastZ: 0 };
 
   private fOff: THREE.InstancedBufferAttribute;
   private fInfo: THREE.InstancedBufferAttribute;
@@ -1096,20 +1108,34 @@ export class Flythrough extends Base {
         // began (after a leaving show's own exit it begins off the beat): the steps are the live beat's, normalised
         // over the move from where arrive began (s0) to where it ends (s1). A pure function of arrive, moveBeats and the
         // live beat: arrive 0 is none of it, arrive 1 all, and a called-off entrance runs back exactly.
-        const s0 = live - ar * B, den = Math.max(litStep(s0 + B) - litStep(s0), 1e-6);
-        const P = clamp((litStep(live) - litStep(s0)) / den, 0, 1);
+        const ig = this.ign;
+        if (ar <= 0) ig.plain = false;
+        else if (!ig.plain && ar < ig.prev) { ig.plain = true; ig.a1 = ig.prev; ig.p1 = ig.lastP; ig.z1 = ig.lastZ; ig.amin = ig.prev; }
+        let P: number;
+        if (!ig.plain) {
+          const s0 = live - ar * B, den = Math.max(litStep(s0 + B) - litStep(s0), 1e-6);
+          P = clamp((litStep(live) - litStep(s0)) / den, 0, 1);
+          // each stretch flares as it catches, on the beat: a bump round each whole beat of the music, as strong as the
+          // move stands at that beat (none at its start or its end, either side); the strength changes only at
+          // half-beats, where the bump is nothing
+          const k = Math.round(live), d = live - k;
+          const Pk = clamp((litStep(k) - litStep(s0)) / den, 0, 1);
+          Lt.z = 0.8 * Math.exp(-(d * d) / 0.0225) * Math.min(1, 8 * Math.min(P, Pk)) * Math.min(1, 8 * Math.min(1 - P, 1 - Pk));
+        } else {
+          // the retreat (and a resumed advance after it): plain, monotonic in arrive, through where it turned; the flare
+          // it had then only dies away
+          P = ar <= ig.a1 ? ig.p1 * ar / ig.a1 : ig.p1 + (1 - ig.p1) * (ar - ig.a1) / Math.max(1 - ig.a1, 1e-6);
+          ig.amin = Math.min(ig.amin, ar);
+          Lt.z = ig.z1 * (ig.amin / Math.max(ig.a1, 1e-6)) * Math.min(1, (1 - ar) / Math.max(1 - ig.a1, 1e-6));
+        }
+        ig.prev = ar; ig.lastP = P; ig.lastZ = Lt.z;
         Lw.y = litEdge(B, 0.6);
         Lt.y = litFront(P + 0.6 * P * (1 - P), Lw.y);   // (a little faster near: a stretch you see on the first beat)
-        // each stretch flares as it catches, on the beat: a bump round each whole beat of the music, as strong as the
-        // move stands at that beat (none at its start or its end); the strength changes only at half-beats, where the
-        // bump is nothing
-        const k = Math.round(live), d = live - k;
-        const Pk = clamp((litStep(k) - litStep(s0)) / den, 0, 1);
-        Lt.z = 0.8 * Math.exp(-(d * d) / 0.0225) * Math.min(1, 8 * Math.min(P, Pk)) * Math.min(1, 8 * (1 - Pk));
         gather = Math.max(gather, (1 - P) * (1 - P));
       }
       Lt.w = gather;
     }
+    if (!f.own || !(f.arrive < 1)) { const ig = this.ign; ig.prev = 0; ig.plain = false; ig.amin = 1; ig.lastP = 0; ig.lastZ = 0; }
 
     // ---- Travel: frame k passes on beat k of the phrase, the gates on its beats 0 and 8 ----
     // LOCKED (a groove): the travel IS the music's clock, the phrase's running beat plus whole gates, so a frame
