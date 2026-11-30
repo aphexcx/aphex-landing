@@ -406,3 +406,53 @@ test('G6 family table, the mirror: a peak show on screen that came in under ' + 
   assert.ok(ran >= 24, 'rows run: ' + ran);
   assert.deepEqual(faults, [], faults.length + ' of ' + ran + ' rows fail');
 });
+
+// ---- PR 68's gate, its three minors: the drop rule where a key or a change the music takes back is under way ----
+/** After the drop's frame: a drop change to a new peak show, seen on that frame (not `notTo`). */
+function cutTo(d: Director, notTo: Scene[]): boolean {
+  return !!d.change && d.change.plan.moment === 'drop' && d.cur.role === 'peak' && notTo.indexOf(d.cur.scene) < 0 && (!d.prev || d.mix > 0);
+}
+test('M3 minor 1: a drop on the frame after a key: the rule reads the show on screen (the key\'s show is not seen yet)', function () {
+  const r = withRandom(41, function () {
+    const d = new Director(cast(), 0, 41);
+    const s = new Sim(d);
+    s.bd = false;
+    s.to(2);                                       // the opening rest show, the kick on (a key's show is a peak show)
+    const rest = d.cur.scene;
+    const p = d.scenes.filter(function (x) { return x.kind === 'peak'; })[0];
+    s.key(p);
+    s.step({ onDrop: true });                      // the drop on the very next frame: the rest show is what is seen
+    return cutTo(d, [rest, p]);
+  });
+  assert.equal(r, true);
+});
+test('M3 minor 2: a key from a young peak show to a rest show, a drop in its first half-beat: the drop cuts (the key cannot be taken back)', function () {
+  const r = withRandom(42, function () {
+    const d = new Director(cast(), 0, 42);
+    const s = new Sim(d);
+    peakFirst(s, d.scenes[0]);                     // P1 came in a beat ago; the breakdown
+    const g = d.scenes[1];
+    s.key(g);                                      // to a rest show
+    s.step();
+    s.bd = false;
+    s.step({ onDrop: true });                      // P1 still most on screen, under 16 beats old
+    return cutTo(d, [g, d.scenes[0]]);
+  });
+  assert.equal(r, true);
+});
+test('M3 minor 3: a drop that does not cut (a young peak show) turns a return the music has taken back on its own frame', function () {
+  const r = withRandom(43, function () {
+    const d = new Director(cast(), 0, 43);
+    const s = new Sim(d);
+    s.bd = false;
+    s.until(function () { return !!d.change && d.cur.role === 'peak'; }, 20);
+    s.until(function () { return !d.change; }, 8);
+    s.bd = true;                                   // the breakdown at once: straight back to the rest show
+    s.until(function () { return !!d.change && d.cur.role === 'break' && d.mix >= 0.2; }, 2); // a fifth into its MIX
+    const c = d.change, peak = d.prev && d.prev.scene;
+    s.bd = false;
+    s.step({ onDrop: true });                      // the peak show still most on screen, a few beats old: no cut
+    return { same: d.change === c, back: !!d.change && d.change.dir < 0, onScreen: shown(d).scene === peak };
+  });
+  assert.deepEqual(r, { same: true, back: true, onScreen: true });
+});
