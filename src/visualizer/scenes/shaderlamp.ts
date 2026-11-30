@@ -25,8 +25,9 @@ const MOVE_BEATS = 4;
 // ---- its own exit and entrance: the lamp goes out, the lamp strikes ----
 // The lamp's reach is measured in shares of the walls the camera sees, nearest the lamp first: their distances from
 // the logo's bar of light are spread about as a logistic in ln(distance), its median and spread per look (Look.mid,
-// Look.spread; moves/tools/reach.ts), so the dark takes the picture at an even pace. The reach's front runs from
-// beyond every wall (share 1) to inside every wall (share 0), its soft edge outside both.
+// Look.spread; measured by artifacts/aphex-landing/shows/shaderlamp/moves/tools/reach.ts), so the dark takes the
+// picture at an even pace. The reach's front runs from beyond every wall (share 1) to inside every wall (share 0),
+// its soft edge outside both.
 /** How long one wall takes to go dark or light, in beats (at the move's fastest): the soft edge is that share of
  *  the move, at least a fifth, so a short move (a drop's one beat, a return squeezed into its 4) never pops. */
 const RAMP_BEATS = 0.3;
