@@ -7,7 +7,7 @@
 // replaced by the beat clock below.
 
 import * as THREE from 'three';
-import { Frame } from '../scene';
+import { Frame, Moves, Scene } from '../scene';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../logo';
 import { ShadertoyScene } from './shadertoy-kit';
 
@@ -27,6 +27,94 @@ LC.forEach(function (c) {
 });
 
 function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
+
+/**
+ * Its own exit and entrance (transitions-interface.md): the tubes' power. Leaving into a breakdown the tubes go
+ * out one by one, right to left, each cathode's glow drawing back from the plate to its wire and dying there,
+ * the light leaving the room with them, until a row of cold tubes with dark metal letters hangs in the
+ * equations. At a phrase each tube scrambles off its letter as it goes out. Coming in they strike left to right:
+ * gently, the glow catching on the wire and filling the plate, into a breakdown; at a return or a phrase each
+ * tube rolls through its digits and lands on its letter, A P H E X, like the divergence meter it is; on a drop
+ * all five strike on the kick, scrambling, and land in the beat.
+ */
+export const MOVES: Moves = {
+  exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+  arrive: {
+    drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' },
+    return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' },
+  },
+};
+
+/**
+ * How the tubes' power goes or comes, by the move: 'down' out (no roll), 'scramble' out (each tube scrambles off
+ * its letter as it dies), 'warm' in (no roll), 'strike' in (each rolls and lands, one at a time), 'slam' in (all
+ * strike at once, scrambling, landings staggered in the beat).
+ */
+export type PowerStyle = 'down' | 'scramble' | 'warm' | 'strike' | 'slam';
+
+export function powerStyle(f: Pick<Frame, 'exit' | 'moment'>): PowerStyle {
+  if (f.exit > 0) return f.moment === 'phrase' ? 'scramble' : 'down';
+  return f.moment === 'drop' ? 'slam' : f.moment === 'break' ? 'warm' : 'strike';
+}
+
+/** One tube in a move: glow power (0 cold to 1), plate fill (0 to 1), whether it rolls, its landing flash. */
+export interface TubePower { pow: number; fill: number; roll: boolean; hit: number; on: boolean }
+
+/** A tube's stutter as its neon catches or dies: a deterministic flicker on the show's clock (about 15 Hz). */
+function stutter(t: number, i: number): number {
+  const x = Math.sin((Math.floor(t * 15) * 0.37 + i * 1.7) * 127.1) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/**
+ * Tube i's power in a move, a pure function of q (1 = the usual picture, 0 = cold: the exit is 1 - exit, the
+ * entrance arrive), so a change that runs back undoes it frame for frame. The tubes come on left to right and go
+ * out right to left: one layout of windows in q serves both. At q = 1 every tube is exactly as usual
+ * (pow = fill = 1, no roll, no flash, on). Writes into `o` (nothing allocated).
+ */
+export function tubePower(style: PowerStyle, q: number, i: number, t: number, o: TubePower): TubePower {
+  if (q >= 1) { o.pow = 1; o.fill = 1; o.roll = false; o.hit = 0; o.on = true; return o; }
+  q = q > 0 ? q : 0;
+  if (style === 'slam') {
+    // all five strike on the kick (staggered by a frame or two), scrambling; they land one after another
+    const s = smooth((q - i * 0.025) / 0.2);
+    const land = 0.5 + i * 0.09;
+    o.pow = s;
+    o.fill = q >= land ? 1 : 0;
+    o.roll = q > i * 0.025 && q < land;
+    o.hit = 0; // the page's drop flash is the bang
+    o.on = q >= land;
+    return o;
+  }
+  if (style === 'down' || style === 'warm') {
+    // overlapping windows: a slow cascade. The glow catches on the wire first and the plate fills after it
+    // (going out, the plate empties first and the glow dies on the wire), stuttering while it is partial.
+    const a = i * 0.14;
+    const l = Math.min(1, Math.max(0, (q - a) / 0.44));
+    const g = smooth(l / 0.6);
+    const s = Math.min(1, l / 0.6);
+    o.pow = g * (1 - 0.4 * 4 * s * (1 - s) * stutter(t, i));
+    o.fill = smooth((l - 0.35) / 0.65);
+    o.roll = false;
+    o.hit = 0;
+    o.on = l >= 1;
+    return o;
+  }
+  // 'strike' and 'scramble': windows in a row, so at most one tube rolls at a time and the rest read as letters
+  const a = 0.04 + i * 0.18, land = a + 0.18;
+  const l = Math.min(1, Math.max(0, (q - a) / 0.18));
+  const s = Math.min(1, l / 0.5);
+  o.pow = smooth(s) * (1 - 0.35 * 4 * s * (1 - s) * stutter(t, i));
+  o.fill = l >= 1 ? 1 : 0;
+  o.roll = l > 0 && l < 1;
+  // coming in, the tube flashes as its cathode lands on its letter (up over the last bit of its roll, down
+  // after); the last lands at 0.94 and its flash is gone at q = 1
+  o.hit = style === 'strike'
+    ? (q < land ? smooth((q - land + 0.03) / 0.03) : 1 - smooth((q - land) / 0.06)) * 0.8
+    : 0;
+  o.on = l >= 1;
+  return o;
+}
 
 /** Framings, one per phrase variant: zoom (< 1 = wider), pan x, pan y. */
 const SHOTS: Array<[number, number, number]> = [
@@ -57,7 +145,13 @@ export class NixieDriver {
     uNxZoom: { value: 1 },
     uNxLC: { value: LC.slice() },
     uNxLX: { value: LETTER_X.slice() },
+    // its own exit and entrance: each tube's glow power and plate fill, and the light the tubes give the room
+    // (all exactly 1 while no own move plays, so the shader's products are the usual picture bit for bit)
+    uNxPow: { value: [1, 1, 1, 1, 1] },
+    uNxFill: { value: [1, 1, 1, 1, 1] },
+    uNxRoom: { value: 1 },
   };
+  private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
   private lvl = 0;
   private calm = 0;
   private tb = 0;
@@ -106,8 +200,9 @@ export class NixieDriver {
 
     // The roll: in the phrase's last bar the tubes scramble one at a time, left
     // to right (never more than one at once, so the logo always reads), and the
-    // one lights them all together. A drop scrambles them all at once.
-    if (a && a.onDrop) this.dropAt = t;
+    // one lights them all together. A drop scrambles them all at once, unless the drop is its own entrance (the
+    // frame says so): then the entrance's strike is the drop's scramble, and it lands in the beat (power, below).
+    if (a && a.onDrop && !(f.own && f.moment === 'drop' && !(f.exit > 0))) this.dropAt = t;
     const pp = ((beatIndex % 16) + 16) % 16 + beatPhase;
     const phrase = Math.floor(beatIndex / 16); // the music's phrase count (never the scene's own beats)
     const bar = Math.floor(pp / 4);
@@ -158,6 +253,45 @@ export class NixieDriver {
     }
     u.uNxZoom.value = this.cur[0] * (1 + 0.02 * Math.sin(t * 0.15)) * (1 + 0.012 * kick * intensity);
     u.uNxCam.value.set(this.cur[1], this.cur[2]);
+
+    this.power(f, t);
+  }
+
+  /**
+   * Its own exit and entrance, over what the beat wrote above: written from the change's value alone (no state
+   * of its own, nothing the driver's state sees), so it runs back frame for frame and leaves nothing behind.
+   */
+  private power(f: Frame, t: number): void {
+    const u = this.uniforms;
+    // how far the power is gone: its exit, or its entrance played backwards; 0 while no own move plays
+    const m = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    if (!(m > 0)) {
+      for (let i = 0; i < 5; i++) { u.uNxPow.value[i] = 1; u.uNxFill.value[i] = 1; }
+      u.uNxRoom.value = 1;
+      return;
+    }
+    const style = powerStyle(f);
+    const q = 1 - Math.min(1, m);
+    // The move holds the cathodes: its own roll, or the letter (lit or cold). The beat's rolls wait till it is
+    // done (so one tube rolls at a time and the logo reads), and their flashes fade out with the move's start
+    // (in again with its end); a drop that cuts into its move as it leaves scrambles the tubes still lit.
+    const k = 1 - smooth(m / 0.15);
+    let room = 0;
+    for (let i = 0; i < 5; i++) {
+      const p = tubePower(style, q, i, t, this.tp);
+      u.uNxPow.value[i] = p.pow;
+      u.uNxFill.value[i] = p.fill;
+      room += p.pow;
+      const r = u.uNxRoll.value[i];
+      u.uNxRoll.value[i] = p.roll ? 2000 + i : r >= 1000 && p.on ? r : -1;
+      u.uNxHit.value[i] = p.hit + u.uNxHit.value[i] * k;
+    }
+    room /= 5;
+    u.uNxRoom.value = room;
+    u.uNxLvl.value *= room;                       // the beat's glow leaves with the power
+    // the frame draws back as the power goes (and pushes in as it comes; on a drop, in the beat)
+    const e = f.moment === 'drop' ? m : smooth(m);
+    u.uNxZoom.value *= 1 - (f.moment === 'drop' ? 0.08 : 0.05) * e;
   }
 }
 
@@ -183,6 +317,9 @@ export function nixie(): ShadertoyScene {
   // the director's enter() reaches the driver too, so every visit starts calm
   const kitEnter = scene.enter.bind(scene);
   scene.enter = function (): void { kitEnter(); drv.enter(); };
+  // its own exit and entrance: the tubes' power (MOVES, NixieDriver.power)
+  const s: Scene = scene;
+  s.moves = MOVES;
   return scene;
 }
 
@@ -191,6 +328,7 @@ const COMMON = String.raw`
 uniform float uNxLvl, uNxDot, uNxFlare, uNxCalm, uNxSweep, uNxTime, uNxZoom;
 uniform float uNxRoll[5];
 uniform float uNxHit[5];
+uniform float uNxPow[5], uNxFill[5], uNxRoom;
 uniform float uNxLC[5];
 uniform float uNxLX[10];
 uniform vec2 uNxCam;
@@ -354,6 +492,8 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
     bool lit=true;                                   // Aphex: every tube is lit (no decimal-point tube)
     float flick=(TUBE_LOW+TUBE_SWING*gLvl)*(1.0-FLICKER*gLvl*hash11(floor(t*30.0)+i));
     flick*=1.0+0.8*uNxHit[int(i)];                  // Aphex: a tube flashes as its cathode lands
+    float pw=uNxPow[int(i)];                         // Aphex: its power in the show's own exit and entrance (1 at rest)
+    flick*=pw;
     vec3 neon=vec3(1.0,0.36,0.05);
     vec3 col=vec3(0.0);
     if(inPins>0.0 && inGlass<=0.0 && inBase<=0.0){
@@ -368,7 +508,7 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
         col+=vec3(0.10,0.09,0.09)*exp(-nxSq((gx/1.04+0.45)*4.0))*nz;       // soft sheen on the left
         col+=vec3(0.35,0.33,0.32)*exp(-nxSq((uv.y-yTop+0.005)*50.0))*nz;    // silver top rim, elliptical
         col+=vec3(0.18,0.17,0.17)*exp(-nxSq((uv.y-yBot-0.005)*60.0))*nz;    // lower edge, elliptical
-        col+=neon*0.05*nz*(lit?1.0:0.4);
+        col+=neon*0.05*nz*(lit?1.0:0.4)*pw;
         return col;
     }
     float nz=sqrt(max(1.0-ax*ax,0.0));
@@ -410,8 +550,10 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
             float fill=smoothstep(0.004,-0.004,ls);
             float body=smoothstep(-0.004,-0.03,ls);
             d=lw;
-            col+=neon*fill*(0.5+0.2*body)*flick;
-            plateGlow=fill*0.8;
+            float pf=uNxFill[int(i)];                    // Aphex: the plate's glow (its own exit and entrance; 1 at rest)
+            col+=neon*fill*pf*(0.5+0.2*body)*flick;
+            col+=vec3(0.075,0.062,0.055)*fill*(1.0-pf); // Aphex: a cold plate is dark metal: the letter still reads
+            plateGlow=fill*pf*0.8;
         } else {
             d=digit(dpd,n);
         }
@@ -420,20 +562,22 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
         col+=neon*glow*flick;
         float vy=smoothstep(0.80,0.45,abs(uv.y-0.02));
         col+=mix(vec3(0.05,0.01,0.0),vec3(0.42,0.15,0.04),pow(max(nz,0.0),2.2))*vy*flick;   // glowing gas fills the bulb
-        col=mix(col,vec3(1.0,0.42,0.08)*flick,smoothstep(0.090,0.060,d));
-        col=mix(col,vec3(1.0,0.74,0.40)*flick,smoothstep(0.055,0.020,d));
+        // Aphex: the hot wire is the tube's light, laid over the plate as far as the tube has power: a cold tube
+        // shows its dark metal letter and the cathode stack under it, never black (exactly the original at power 1)
+        col=mix(col,vec3(1.0,0.42,0.08)*flick,smoothstep(0.090,0.060,d)*pw);
+        col=mix(col,vec3(1.0,0.74,0.40)*flick,smoothstep(0.055,0.020,d)*pw);
     }
     // Aphex: the decimal point, bottom right, lit on its beat
     if(i<4.0){
         float dd=length(uv-vec2(0.60,-0.58));
         float on=1.0-step(0.5,abs(uNxDot-i));
         col+=neon*exp(-dd*16.0)*(0.15+0.9*on)*flick;
-        col=mix(col,vec3(1.0,0.74,0.40)*(0.25+0.9*on),smoothstep(0.05,0.03,dd));
+        col=mix(col,vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw,smoothstep(0.05,0.03,dd)*pw);
     }
     // honeycomb anode mesh in front: dark wires, lit by the glow
     float he=hexEdge(vec2(ux*gTw*0.5/gTh*0.74,uy*0.74)*34.0);   // Aphex: regular hexagons at any tube width
     float wire=smoothstep(0.09,0.02,he)*cage;
-    col=mix(col,neon*(0.05+0.45*clamp(glow,0.0,1.0))*(lit?1.0:0.5),wire*0.75);
+    col=mix(col,neon*(0.05+0.45*clamp(glow*pw,0.0,1.0))*(lit?1.0:0.5),wire*0.75);
     // cage frame
     float fr=min(abs(rax-0.80),abs(abs(uy-0.02)-0.64));
     col+=vec3(0.22,0.16,0.12)*smoothstep(0.012,0.0,fr)*step(rax,0.81)*step(abs(uy-0.02),0.65);
@@ -443,7 +587,7 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
         float blk=step(abs(rx),0.30)*step(abs(sy),0.8);                         // stem block
         float posts=smoothstep(0.05,0.02,abs(abs(rx)-0.55));                     // side posts
         float disc=exp(-nxSq((uv.y+0.625+BULB_CURVE*0.8*nz)*90.0))*step(rax,0.85);   // mica disc edge
-        vec3 metal=vec3(0.12,0.11,0.10)*(0.4+0.6*nz)+vec3(0.35,0.16,0.05)*0.25*(lit?1.0:0.4);
+        vec3 metal=vec3(0.12,0.11,0.10)*(0.4+0.6*nz)+vec3(0.35,0.16,0.05)*0.25*(lit?1.0:0.4)*pw;
         col=mix(col,metal*0.6,max(blk,posts)*BULB_STEM);
         col+=vec3(0.55,0.50,0.46)*0.25*exp(-nxSq((rx+0.18)*14.0))*blk*BULB_STEM;  // glint on the block
         col+=vec3(0.45,0.40,0.36)*disc*0.35*BULB_STEM;
@@ -472,7 +616,7 @@ vec3 tube(vec2 uv, float i, float t, out float mask){
     col+=vec3(0.45,0.44,0.46)*smoothstep(0.04,0.0,abs(dome-0.97))*step(0.66,uv.y)*GLASS_EDGE;
     col+=vec3(0.5,0.5,0.52)*exp(-length(vec2(gx+0.35,(uv.y-0.80)*2.5))*9.0)*0.35*step(0.62,uv.y);
     // warm reflection of the glow on the glass walls
-    col+=neon*fres*0.35*(lit?1.0:0.35);
+    col+=neon*fres*0.35*(lit?1.0:0.35)*pw;
     // Aphex: a band of palette light sweeping across the glass on the bar
     if(uNxSweep>=0.0){
         float sx=(uNxSweep*(NT+1.0)-0.5-i)*2.0-gx*0.6;
@@ -492,6 +636,9 @@ float eqTex(vec2 u){
 
 vec3 eqLayer(vec2 p, float t, float aspect, float sc, float spd, float ox, float oy, float amp){
     if(iFrame<18) return vec3(0);
+    // Aphex: the picture is decoded again on every visit (the kit starts iFrame at 0): fade it in over 24
+    // frames once it is ready, never a pop in the show's own entrance (exactly 1 from frame 42 on)
+    amp*=min(float(iFrame-18)/24.0,1.0);
     vec2 u=vec2(p.x/(2.0*aspect)*sc+0.5+ox+t*spd, p.y*0.5*sc+0.5+oy);
     if(u.y<0.0||u.y>1.0) return vec3(0);
     u.x=fract(u.x);
@@ -546,6 +693,7 @@ vec3 haze(vec2 p, float t){
     float cx=(floor(p.x/tw+NT*0.5)+0.5-NT*0.5)*tw;
     float up=max(p.y-0.55,0.0);
     float shaft=exp(-nxSq((p.x-cx)/(0.13+up*0.35)))*smoothstep(0.5,0.75,p.y)*exp(-up*1.3)*step(abs(p.x),tw*NT*0.5);
+    shaft*=uNxPow[int(clamp(floor(p.x/tw+NT*0.5),0.0,NT-1.0))];   // Aphex: each tube's shaft goes with its power
     float band=exp(-nxSq((p.y-0.05)*1.6));
     vec3 warm=vec3(1.0,0.32,0.05);
     vec3 cool=mix(aphexColC,aphexColB,0.5+0.5*sin(t*0.07));
@@ -579,7 +727,7 @@ vec3 background(vec2 ps, vec2 pz, float t){
     vec3 col=vec3(0.018,0.008,0.008)*(1.0+1.5*smoothstep(0.2,-1.0,pz.y));
     col=mix(col,aphexColC*0.03*(1.0+1.5*smoothstep(0.2,-1.0,pz.y)),0.6);   // Aphex: the room takes the palette
     // Aphex: a soft backlight behind the row, in the palette, so the glass reads against it
-    col+=mix(aphexColB,aphexColC,0.4)*0.06*exp(-pz.y*pz.y*2.5-pz.x*pz.x*0.25)*(0.8+0.3*gLvl);
+    col+=mix(aphexColB,aphexColC,0.4)*0.06*exp(-pz.y*pz.y*2.5-pz.x*pz.x*0.25)*(0.8+0.3*gLvl)*uNxRoom;
     // rotating clock-like rings (bottom right corner)
     vec2 c=p-vec2(0.9,-0.45);
     float r=length(c);
@@ -641,7 +789,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
             if(j<0.0||j>=NT) continue;
             float cxk=x0+(j+0.5)*tw;
             vec2 q=vec2((p.x-cxk)/(tw*0.5),(p.y-0.02)/(th*0.75));
-            float a=1.0;
+            float a=uNxPow[int(j)];                    // Aphex: each tube's spill goes with its power (1 at rest)
             bl+=a*exp(-dot(q,q)*1.2);
         }
         col+=vec3(1.0,0.32,0.04)*bl*0.10*(BLOOM_LOW+BLOOM_SWING*gLvl+0.4*uNxFlare);
@@ -657,15 +805,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
         // Aphex: the floor catches the palette and the tubes' warm light along the base line
         float fy=-th+0.02-p.y;
         col+=mix(aphexColB,aphexColC,0.5)*0.07*exp(-fy*5.0)*(0.8+0.4*gLvl);
-        col+=vec3(1.0,0.32,0.05)*0.10*exp(-fy*12.0)*(0.5+0.5*gLvl);
+        col+=vec3(1.0,0.32,0.05)*0.10*exp(-fy*12.0)*(0.5+0.5*gLvl)*uNxRoom;
     }
     col+=eqLayer(ps,tb,aspect,0.92,-0.010,0.0,0.0,0.75*(EQ_LOW+EQ_SWING*gLvl));   // near layer, in front
     col+=dust(mix(ps,p,1.3),tb,t);        // Aphex: dust is nearest, so it moves most with the framing
-    // vignette + grain
+    // vignette (Aphex: no grain of its own: the page's film grain keeps black black)
     vec2 v=fragCoord/iResolution.xy;
     col*=0.35+0.65*pow(max(16.0*v.x*v.y*(1.0-v.x)*(1.0-v.y),0.0),0.25);
     col=clamp(col,0.0,1.0);
-    col+=(hash21(fragCoord+fract(t)*91.0)-0.5)*0.01;
     fragColor=vec4(col,1.0);
 }
 `;
