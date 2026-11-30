@@ -227,6 +227,32 @@ export class Track {
     return this;
   }
 
+  /** A clap: three quick bursts of noise around 1.5 kHz, then a short tail. */
+  clap(t: number, amp = 0.3): this {
+    const r = this.rand();
+    const bp = new Shape('bp', 1500, 0.9);
+    this.add(voice(t, 0.25, function (s) {
+      const burst = s < 0.03 ? Math.exp(-(s % 0.01) / 0.003) : Math.exp(-(s - 0.03) / 0.06);
+      return amp * Math.min(1, s / 0.0005) * burst * bp.step(r() * 2 - 1) * 2;
+    }));
+    return this;
+  }
+
+  /** A kick through a DJ's bass kill: the kick above a 24 dB/octave low cut at 300 Hz (its click and what is left of its body). */
+  killedKick(t: number, amp = 0.6): this {
+    const r = this.rand();
+    const hpA = new Shape('hp', 300, 0.7), hpB = new Shape('hp', 300, 0.7);
+    let ph = 0;
+    this.add(voice(t, 0.42, function (s) {
+      const f = 50 + 100 * Math.exp(-s / 0.03);
+      ph += 2 * Math.PI * f / SR;
+      const env = Math.min(1, s / 0.001) * Math.exp(-s / 0.12);
+      const click = s < 0.004 ? (r() * 2 - 1) * 0.25 * (1 - s / 0.004) : 0;
+      return hpB.step(hpA.step(amp * (env * Math.sin(ph) + click)));
+    }));
+    return this;
+  }
+
   /** Noise swept up from 300 Hz to 8 kHz while it swells. */
   riser(t0: number, t1: number, amp = 0.2): this {
     const r = this.rand();

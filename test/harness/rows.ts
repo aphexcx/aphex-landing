@@ -738,6 +738,39 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   };
 }
 
+export type Percussion = 'snares on 2 and 4' | 'quarter snares' | 'claps on 2 and 4' | 'hats alone' | 'bass-killed kicks';
+export const PERCUSSION: Percussion[] = ['snares on 2 and 4', 'quarter snares', 'claps on 2 and 4', 'hats alone', 'bass-killed kicks'];
+
+/**
+ * M1's class (the gate's round 5, follow-up): after 16 bars of groove (kick, hats, offbeat bass, pad), a
+ * breakdown of `bars` with no kick and no bass carried by percussion over the pad (snares or claps on 2
+ * and 4 with hats, quarter-note snares, hats alone, or the groove's kicks through a DJ's bass kill with
+ * its hats), then the groove again. The show rests in it, as the detector live until PR 9 (79af6c0)
+ * did, and drops on the return.
+ */
+function percussionBreakdown(kind: Percussion, bars: number, bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs, b1 = 16;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 16;
+  const tr = new Track(secs, 45);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  for (let b = 0; b < bars * 4; b++) {
+    const t = stop + b * bs, two4 = b % 2 === 1;
+    if (kind === 'snares on 2 and 4' && two4) tr.snare(t, 0.3);
+    if (kind === 'claps on 2 and 4' && two4) tr.clap(t, 0.3);
+    if (kind === 'quarter snares') tr.snare(t, 0.3);
+    if (kind === 'bass-killed kicks') tr.killedKick(t, 0.6);
+    if (kind !== 'quarter snares') for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'M1: a ' + bars + '-bar breakdown with no kick and no bass, carried by ' + kind + ' over a pad, then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
 /**
  * Half-time kicks under a level cut (round 4's G3): under 144 BPM three kicks span more than 2.5 s, so
  * 'kicking' drops out between kicks. Round 5: the count towards a breakdown ends at each kick (lowNext),
@@ -1074,5 +1107,6 @@ export function rows(): Row[] {
   for (const bpm of [128, 140]) for (const sub of [false, true]) out.push(snareBuild(bpm, sub));
   for (const bpm of [128, 140]) out.push(quietThumps(bpm));
   for (const k of ['snares 2 and 4', 'quarter snares', 'impact, then a quiet thump', 'impact, then a snare build'] as const) out.push(gateR5(k));
+  for (const k of PERCUSSION) for (const bars of [8, 12]) for (const bpm of [120, 128, 140]) out.push(percussionBreakdown(k, bars, bpm));
   return out.concat(sweeps());
 }
