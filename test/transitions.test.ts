@@ -272,6 +272,23 @@ test('a phrase change starts on a bar line and ends on one (I6)', function () {
   }
 });
 
+test('a change that begins between beats: the mixer gets where in its beat the MIX began (push steps on the music\'s beats)', function () {
+  // a breakdown right after a peak show came in: straight back to the rest show, from wherever in the beat it begins
+  const s = [show('r1', 'break'), show('p1', 'peak'), show('p2', 'peak')];
+  for (const late of [0, 1 / 3, 0.7]) {
+    const d = new Director(s, 0, 3);
+    const flip = 30 + late; // the return to the peak show is done by beat 24: within BACK_BEATS of it
+    let seen = -1;
+    drive(d, 128, 0, flip + 4, function (b) { return b < 8 || b >= flip; }, [], function (b) {
+      if (seen < 0 && b >= flip && d.change && d.change.plan.moment === 'return') seen = d.view.phase;
+    });
+    assert.ok(seen >= 0, 'a return began');
+    const fr = 128 / 60 / 60;
+    const off = Math.abs(seen - late), wrap = Math.min(off, 1 - off);
+    assert.ok(wrap <= fr + 1e-9, 'began ' + late.toFixed(3) + ' into its beat: the MIX\'s phase ' + seen.toFixed(3));
+  }
+});
+
 test('a rehearsal (?look=): one hand-over again and again between the two shows; a called-off change; an unknown word', function () {
   const s = [show('p1', 'peak'), show('p2', 'peak'), show('r1', 'break'), show('r2', 'break')];
   const d = new Director(s, 0, 4);
