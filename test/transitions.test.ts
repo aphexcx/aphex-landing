@@ -271,3 +271,25 @@ test('a phrase change starts on a bar line and ends on one (I6)', function () {
     assert.ok(ended - Math.floor(ended / 4) * 4 < fr + 1e-9, 'ended on a bar line: ' + ended);
   }
 });
+
+test('a rehearsal (?look=): one hand-over again and again between the two shows; a called-off change; an unknown word', function () {
+  const s = [show('p1', 'peak'), show('p2', 'peak'), show('r1', 'break'), show('r2', 'break')];
+  const d = new Director(s, 0, 4);
+  assert.equal(d.rehearse('swirl', [s[0], s[2]]), false);
+  assert.equal(d.rehearse('white-out', [s[0], s[2]]), true);
+  const styles: string[] = [], shows: string[] = [];
+  drive(d, 128, 0, 200, function (b) { return b > 40 && b < 120; }, [], function () {
+    if (d.change && styles.length < 40 && (!shows.length || shows[shows.length - 1] !== d.cur.scene.name)) { styles.push(d.change.plan.style); shows.push(d.cur.scene.name); }
+  });
+  assert.ok(shows.length >= 4, 'changes: ' + shows.join(' '));
+  assert.ok(styles.every(function (x) { return x === 'white-out'; }), 'only the white-out: ' + styles.join(' '));
+  for (let i = 1; i < shows.length; i++) assert.notEqual(shows[i], shows[i - 1]);
+  assert.ok(shows.every(function (n) { return n === 'p1' || n === 'r1'; }), 'between the two shows: ' + shows.join(' '));
+  const c = new Director(s, 0, 4);
+  c.rehearse('calloff', [s[0], s[2]]);
+  let peak = 0, back = false;
+  drive(c, 128, 0, 120, function () { return false; }, [], function () {
+    if (c.change) { peak = Math.max(peak, c.mix); if (c.change.dir < 0) back = true; }
+  });
+  assert.ok(back && peak > 0 && peak < 1, 'it ran back before the end: ' + peak.toFixed(2));
+});

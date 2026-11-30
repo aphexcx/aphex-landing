@@ -362,8 +362,13 @@ function setUp(restored: () => void): Stage {
   });
   const director = new Director(scenes, 0);
   const lockName = params.get('scene');
-  if (lockName) {
-    const s = scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === lockName.toLowerCase(); })[0];
+  const byName = function (n: string): Scene { return scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === n.toLowerCase(); })[0]; };
+  const look = params.get('look');
+  if (look) {
+    // A rehearsal of one change (a preview): between the shows of ?scene=<a>,<b>
+    if (!director.rehearse(look, (lockName || '').split(',').map(byName))) console.warn('?look=' + look + ': not a moment or a hand-over');
+  } else if (lockName) {
+    const s = byName(lockName);
     if (s) director.lock(s, true); // a preview: it stays
   }
 

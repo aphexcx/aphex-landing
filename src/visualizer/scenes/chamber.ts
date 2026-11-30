@@ -10,7 +10,7 @@
 // middle while you zoom into something), as the first Chamber did.
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 
 // Corridor dimensions (world units). The logo is 2 * LOGO_S wide.
 const S = 4.5;            // length of one bay (bulkhead to bulkhead)
@@ -53,6 +53,7 @@ uniform vec3 uCamPos, uLogoPos, uFrameCol, uTubeCol, uHazeCol, uPortalCol, uLamp
 uniform mat3 uLogoRot;
 uniform mat4 uCamWorld;
 uniform float uFlare, uLampStep;
+uniform float uFlood; // its own exit or entrance: the portal's light over the frame (0 while it simply plays)
 uniform vec2 uFR; // cos and sin of the frames' turn (spin + twist), once per frame
 uniform vec2 uDepthAB;
 uniform vec3 uCamFwd;
@@ -456,6 +457,13 @@ void main() {
     col += mix(uPortalCol, uFrameCol, 0.4) * streak * uFlare * vis * onLogo;
   }
 
+  // Its own exit and entrance: fallen into the portal, the frame is the portal's light and the logo hangs dark
+  // against it (a silhouette that stays readable)
+  if (uFlood > 0.0) {
+    float onL = onLogoHit ? 1.0 : 0.0;
+    vec3 light = mix(uPortalCol, vec3(1.0), 0.25) * 1.05;
+    col = mix(col, light * (1.0 - 0.92 * onL), uFlood);
+  }
   col *= halo;
   gl_FragColor = vec4(col, 1.0);
   float vz = -dot(pos - ro, uCamFwd);
@@ -557,6 +565,15 @@ export class Chamber implements Scene {
   bloom = 0.65;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 200);
+  /**
+   * Its own exit and entrance (transitions-interface.md): at a breakdown it falls into its portal (the corridor
+   * rushes, the portal comes up to the logo and floods the frame with its light); it comes in out of that light
+   * (on a drop in one beat, the page's flash being the light).
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
 
   private world: THREE.ShaderMaterial;
   private sparkMat: THREE.ShaderMaterial;
@@ -570,7 +587,7 @@ export class Chamber implements Scene {
     uLogoPos: { value: new THREE.Vector3(0, 0, LOGO_Z) }, uLogoRot: { value: new THREE.Matrix3() },
     uFrameCol: { value: new THREE.Color() }, uTubeCol: { value: new THREE.Color() }, uHazeCol: { value: new THREE.Color() },
     uPortalCol: { value: new THREE.Color() }, uLampCol: { value: new THREE.Color() }, uEdgeCol: { value: new THREE.Color() },
-    uLogoTint: { value: new THREE.Color() },
+    uLogoTint: { value: new THREE.Color() }, uFlood: { value: 0 },
     uDepthAB: { value: new THREE.Vector2() },
     uInvProj: { value: this.camera.projectionMatrixInverse }, uCamWorld: { value: this.camera.matrixWorld },
   };
@@ -671,10 +688,19 @@ export class Chamber implements Scene {
     const u = this.u;
     const v = (f.variant + this.route) % 4;
 
+    // Its own move: how far into the portal (its exit, or its entrance played backwards). 0 while no own move
+    // plays, so the picture is the usual one at exit 0 and arrive 1; a pure function of the value, so a change
+    // that runs backwards undoes it, and what moves with it moves by rates.
+    const fall = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    const fk = fall * fall * (3 - 2 * fall);
+    u.uPortalZ.value = PORTAL_Z + (LOGO_Z - 2 - PORTAL_Z) * fk;
+    u.uFlood.value = f.moment === 'drop' ? 0 : fk * fk * fk; // on a drop the page's flash is the light
+
     // Journey: steady travel plus a shove on each beat; the scroll wraps every PERIOD
     const j = f.travel + (1 - Math.pow(1 - a.beatPhase, 3) - a.beatPhase) * inten;
     let dj = isNaN(this.lastJ) ? 0 : j - this.lastJ;
     if (dj < 0 || dj > 8) dj = 0; // the director's travel wrapped
+    dj *= 1 + 5 * fk;             // falling: the corridor rushes past
     this.lastJ = j;
     this.scroll = (this.scroll + dj * 2.6) % PERIOD;
     u.uScroll.value = this.scroll;
@@ -691,7 +717,7 @@ export class Chamber implements Scene {
 
     // Frames spin in some phrases (alternate bays each way), stand still in others
     this.spinRate = approach(this.spinRate, v === 1 || v === 3 ? (v === 1 ? 0.35 : -0.22) : 0.0, 1.5, dt);
-    this.spin = (this.spin + dt * this.spinRate * (0.4 + 1.2 * pulse)) % (Math.PI / 4);
+    this.spin = (this.spin + dt * (this.spinRate * (0.4 + 1.2 * pulse) + 1.6 * fk)) % (Math.PI / 4);
     this.twist = approach(this.twist, v === 2 ? Math.PI / 16 : 0, 1.2, dt);
     u.uFR.value.set(Math.cos(this.spin + this.twist), Math.sin(this.spin + this.twist));
 
@@ -736,7 +762,7 @@ export class Chamber implements Scene {
     cam.position.set(this.sway, this.camY + Math.cos(t * 0.17) * 0.5, 0);
     cam.rotation.set(Math.sin(t * 0.13) * 0.04 + 0.04 * Math.min(1, Math.max(0, -this.camY / 1.6)), Math.sin(t * 0.11) * 0.06 - this.sway * 0.03,
       Math.sin(t * 0.09) * 0.25 + this.roll);
-    cam.fov = 62 + 3 * pulse + 10 * a.dropFlash;
+    cam.fov = 62 + 3 * pulse + 10 * a.dropFlash + 16 * fk;
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     u.uPix.value = 2 * Math.tan(cam.fov * Math.PI / 360) / this.h;

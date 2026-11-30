@@ -104,10 +104,11 @@ export function pickHandOver(energy: Energy, rnd: () => number, last: HandOver |
  * Plans a change from `from` (null: nothing was on screen) to `to` at a moment. The hand-over: the arriving
  * show's word wins, else the leaving show's, else the set's pick (never `last` for this energy again).
  */
-export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => number, last: HandOver | null): Plan {
+export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => number, last: HandOver | null, force?: HandOver): Plan {
   const M = MOMENTS[moment];
-  const ex = side(from, 'exit', moment);
-  const ar = side(to, 'arrive', moment);
+  // `force` (a rehearsal of one hand-over, ?look=): that hand-over alone, without the shows' own parts
+  const ex = force ? null : side(from, 'exit', moment);
+  const ar = force ? (styleOf(force) >= 0 ? force : null) : side(to, 'arrive', moment);
   const outOwn = isOwn(ex), inOwn = isOwn(ar);
   let style: HandOver;
   if (typeof ar === 'string') style = ar;

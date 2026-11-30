@@ -115,6 +115,8 @@ export class Director {
   private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0 };
   /** How much of the page's drop flash the last drop keeps (its hand-over's share; 1 when it changed no show). */
   flash = 1;
+  /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
+  private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
   locked: Scene | null = null;
   /** When a lock from the keys lets go (a lock from the URL never does). */
   private lockEnds = Infinity;
@@ -205,6 +207,47 @@ export class Director {
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : cur as Scene;
   }
 
+  /**
+   * A rehearsal, for looking at one change on purpose (?look=): on every phrase line, 8 beats or more after the
+   * last change ended, a change between the two shows of `pair` (any two when it names fewer). `what` is a
+   * moment (the shows' own moves play), a hand-over of the set by name (it alone), or 'calloff' (a breakdown's
+   * change called off at 60%). False when `what` is none of these.
+   */
+  rehearse(what: string, pair: Scene[]): boolean {
+    const w = what.toLowerCase();
+    const moments: Moment[] = ['drop', 'break', 'return', 'phrase', 'manual'];
+    let moment: Moment | null = moments.indexOf(w as Moment) >= 0 ? w as Moment : null;
+    let force: HandOver | undefined;
+    const calloff = w === 'calloff';
+    if (calloff) moment = 'break';
+    const i = styleOf(w as HandOver);
+    if (!moment && i >= 0) {
+      force = w as HandOver;
+      const e = HAND_OVERS[i].energy;
+      moment = e === 'hard' ? 'drop' : e === 'slow' ? 'break' : e === 'medium' ? 'phrase' : 'return';
+    }
+    if (!moment) return false;
+    this.look = { moment, force, pair: pair.filter((s) => s && this.scenes.indexOf(s) >= 0).slice(0, 2), calloff, ended: -Infinity };
+    return true;
+  }
+
+  private rehearsal(a: AudioFrame): void {
+    const L = this.look!;
+    const c = this.change;
+    if (c) {
+      // a breakdown's change called off at 60%: it runs back as a called-off breakdown does
+      if (L.calloff && c.dir > 0 && c.pos >= 0.6 * c.plan.beats) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
+      return;
+    }
+    if (L.ended === -Infinity) L.ended = a.beatPos;
+    if (!a.onPhrase || a.beatPos - L.ended < 8) return;
+    const cur = this.cur.scene;
+    let to = L.pair.filter((s) => s !== cur && !this.broken.has(s))[0];
+    if (!to) to = this.pick(cur.kind === 'break' ? 'peak' : 'break');
+    const role: Role = to.kind === 'break' ? 'break' : 'peak';
+    this.begin(L.moment, to, role, a, false, L.force);
+  }
+
   /** Manual control (keyboard): never held back by the minimum. */
   jump(dir: number | Scene, a: AudioFrame): void {
     const s = typeof dir === 'number'
@@ -222,7 +265,7 @@ export class Director {
    * Begin a change to `scene` (a new instance of its slot), or back to the show that left (`back`). A scene
    * that fails to enter gives way to a healthy pick; nothing happens when that comes to the show on screen.
    */
-  private begin(moment: Moment, scene: Scene, role: Role, a: AudioFrame, back = false): void {
+  private begin(moment: Moment, scene: Scene, role: Role, a: AudioFrame, back = false, force?: HandOver): void {
     const from = this.shown();
     let to: Slot;
     if (back && this.left) {
@@ -238,7 +281,7 @@ export class Director {
       this.nextPalette();
     }
     const energy = MOMENTS[moment].energy;
-    const pl = plan(moment, from.scene, to.scene, this.rnd, this.lastStyle[energy]);
+    const pl = plan(moment, from.scene, to.scene, this.rnd, this.lastStyle[energy], force);
     if (pl.style !== 'cut' && pl.style !== 'fade' && pl.style !== 'add') this.lastStyle[energy] = pl.style;
     this.prev = from;
     this.cur = to;
@@ -317,7 +360,9 @@ export class Director {
     if (want !== this.want) { this.want = want; this.wantSince = a.beatPos; }
     if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
     if (this.locked && a.time >= this.lockEnds) this.lock(null, false); // a key lock has had its time
-    if (this.locked) {
+    if (this.look) {
+      this.rehearsal(a);
+    } else if (this.locked) {
       if (this.cur.scene !== this.locked) this.begin('manual', this.locked, this.want, a);
     } else if (this.auto) {
       this.direct(a);
@@ -393,6 +438,7 @@ export class Director {
       this.change = null;
     }
     if (this.change) at(this.change.plan, this.change.pos, this.at);
+    else if (this.look && c) this.look.ended = this.lastBeat;
   }
 
   private fill(s: Slot, a: AudioFrame, side: 'in' | 'out'): void {

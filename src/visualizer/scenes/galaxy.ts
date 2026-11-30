@@ -18,7 +18,7 @@
 // a new vantage point; hats make the stars twinkle; the drop bursts the stars.
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { LOGO_WIDTH, logoGeometry } from '../logo';
 
 const TAU = Math.PI * 2;
@@ -162,7 +162,21 @@ uniform sampler2D uNoise;
 uniform vec3 uCam, uLogoN, uLogoX, uLogoY;
 uniform vec3 uArmCol, uCoreCol, uRingCol, uKnotCol, uDustCol, uBulgeCol;
 uniform float uRotA, uFlow, uBreath, uArmLift, uWaveR, uWaveA, uLogoHW, uPixAng, uSteps, uDisc;
+uniform float uFlood; // its own exit or entrance: the core's light over the frame (0 while it simply plays)
+uniform vec3 uFloodCol;
 varying vec3 vRay;
+// 1 where the ray meets the logo's letters (in front of the camera)
+float logoHit(vec3 ro, vec3 rd) {
+  float dn = dot(rd, uLogoN);
+  if (abs(dn) < 1e-4) return 0.0;
+  float tl = -dot(ro, uLogoN) / dn;
+  if (tl <= 0.0) return 0.0;
+  vec3 q = ro + rd * tl;
+  return step(0.5, logo(vec2(dot(q, uLogoX), dot(q, uLogoY)) / uLogoHW).x);
+}
+// The pass's output (emission, transmittance), with the core's light over everything behind it when the show
+// plays its own move: the logo stays dark against the light, a silhouette that reads
+#define OUT(c, tr) { vec4 o_ = vec4((c), (tr)); if (uFlood > 0.0) { float l_ = logoHit(uCam, normalize(vRay)); o_ = vec4(o_.rgb * (1.0 - uFlood) + uFloodCol * uFlood * (1.0 - 0.92 * l_), o_.a * (1.0 - uFlood)); } gl_FragColor = o_; }
 const float HS = 3.4;
 const float RG = 66.0;
 const float BP = ${B_PITCH.toFixed(3)};
@@ -174,15 +188,15 @@ void main() {
   if (abs(rd.y) > 1e-5) {
     float ta = (HS - ro.y) / rd.y, tb = (-HS - ro.y) / rd.y;
     t0 = max(min(ta, tb), 0.0); t1 = max(ta, tb);
-  } else if (abs(ro.y) > HS) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  } else if (abs(ro.y) > HS) { OUT(vec3(0.0), 1.0); return; }
   vec2 o = ro.xz, dd = rd.xz;
   float qa = dot(dd, dd), qb = dot(o, dd), qc = dot(o, o) - RG * RG;
   float disc = qb * qb - qa * qc;
-  if (disc <= 0.0 || qa < 1e-8) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  if (disc <= 0.0 || qa < 1e-8) { OUT(vec3(0.0), 1.0); return; }
   float sq = sqrt(disc);
   t0 = max(t0, (-qb - sq) / qa);
   t1 = min(t1, (-qb + sq) / qa);
-  if (t1 <= t0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  if (t1 <= t0) { OUT(vec3(0.0), 1.0); return; }
   // The logo is solid: nothing behind it is drawn over it
   float dn = dot(rd, uLogoN);
   if (abs(dn) > 1e-4) {
@@ -249,7 +263,7 @@ void main() {
     T *= Ts;
     t += dt;
   }
-  gl_FragColor = vec4(acc, T);
+  OUT(acc, T);
 }`;
 
 /** Stars as soft points; aRand: x colour, y twinkle phase, z magnitude, w population. */
@@ -469,6 +483,15 @@ export class Galaxy implements Scene {
   bloom = 0.6;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1200);
+  /**
+   * Its own exit and entrance (transitions-interface.md): at a breakdown it forms out of its core's light (the
+   * camera draws back from the heart as the arms and stars come out); when the kick is back or the phrase moves
+   * on it collapses into that light (it spins up and the camera dives in).
+   */
+  moves: Moves = {
+    arrive: { break: { own: 12, under: 'fade' } },
+    exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
+  };
 
   private logo: THREE.Mesh;
   private noise: THREE.DataTexture;
@@ -530,6 +553,8 @@ export class Galaxy implements Scene {
     uInB: { value: new THREE.Color() },
     uCamObj: { value: new THREE.Vector3() },
     uEnvBand: { value: new THREE.Color() },
+    uFlood: { value: 0 },
+    uFloodCol: { value: new THREE.Color() },
   };
   private colArm = new THREE.Color(); private colKnot = new THREE.Color(); private colNeb = new THREE.Color();
   private tc = new THREE.Color(); private tc2 = new THREE.Color();
@@ -756,10 +781,14 @@ export class Galaxy implements Scene {
     if (this.tau > 1e6) this.tau -= 1e6;
     const pulse = a.beat * a.intensity;
     const calm = 1 - Math.min(1, a.intensity);
+    // Its own move: how far into the core's light (its exit, or its entrance played backwards). 0 while no own
+    // move plays; a pure function of the value, and what moves with it moves by rates, so it runs back cleanly.
+    const glow = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    const gk = glow * glow * (3 - 2 * glow);
 
     // The galaxy turns: the arm pattern rigidly (no winding up), dust flows along the arms
     // wraps at five turns: the motes turn at 0.6x, so that is three whole turns of theirs (no jump)
-    this.rotA = (this.rotA + dTr * 0.0105) % (5 * TAU);
+    this.rotA = (this.rotA + dTr * 0.0105 + dt * 0.5 * gk) % (5 * TAU);
     const u = this.u;
     u.uRotA.value = this.rotA;
     u.uFlow.value = (this.tau * 0.0016) % 1;
@@ -770,7 +799,7 @@ export class Galaxy implements Scene {
     const k = this.snap ? 1 : 1 - Math.exp(-dt * (0.35 + 0.25 * (1 - calm)));
     if (this.snap) { this.cD.set(view.d); this.cE.set(view.e); this.cF.set(view.fov); this.cR.set(view.roll); this.cA.set(view.az); this.cX.set(view.ox); this.snap = false; }
     const tr = this.tau;
-    const D = this.cD.step(view.d, k) * (1 + 0.14 * Math.sin(tr * TAU / 96)) * (1 - 0.025 * a.kick * a.intensity);
+    const D = this.cD.step(view.d, k) * (1 + 0.14 * Math.sin(tr * TAU / 96)) * (1 - 0.025 * a.kick * a.intensity) * (1 - 0.62 * gk);
     const E = this.cE.step(view.e, k) * (1 + 0.15 * Math.sin(tr * TAU / 150));
     const ox = this.cX.step(view.ox, k);
     const fov = this.cF.step(view.fov, k) - 1.5 * pulse + 12 * a.dropFlash;
@@ -850,6 +879,8 @@ export class Galaxy implements Scene {
     u.uInA.value.copy(this.colNeb).multiplyScalar(0.9);
     u.uInB.value.copy(this.colArm).lerp(this.colKnot, 0.3);
     u.uEnvBand.value.copy(this.colArm).lerp(u.uCoreCol.value, 0.35).multiplyScalar(0.9);
+    u.uFlood.value = gk * gk * gk;
+    atLum(u.uFloodCol.value, C.a, 1).lerp(WHITE, 0.25).multiplyScalar(1.05);
     u.uSideCol.value.copy(this.colArm).multiplyScalar(0.8);
     atLum(u.uSweepCol.value, C.b, 1.2).lerp(WHITE, 0.3);
     this.blobCols.knots.a.copy(this.colKnot).multiplyScalar(1.6); this.blobCols.knots.b.copy(this.colKnot).lerp(WHITE, 0.4).multiplyScalar(1.6);
