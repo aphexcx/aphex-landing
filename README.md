@@ -90,4 +90,10 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 - Horizon (`src/visualizer/scenes/horizon.ts`): the eclipse's lensed ring and disc band are after the look of 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (the look only; no code from it).
 - Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
 - Iso City (`src/visualizer/scenes/iso-city.ts`) is ported from [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali.
+- Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
+- Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
+- Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
+- The live visualizer's Shaderlamp scene (`src/visualizer/scenes/shaderlamp.ts`) is ported from [Shaderlamp](https://www.shadertoy.com/view/MdjyRm) by lherm.
+- Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
+- The live visualizer's Cyber Fuji scene (`src/visualizer/scenes/cyber-fuji.ts`) is ported from [Cyber Fuji 2020 audio reactive](https://www.shadertoy.com/view/fd2GRw) by Chaotnix, which is built on [Cyber Fuji 2020](https://www.shadertoy.com/view/Wt33Wf) by kaiware007.
 - Sign (`src/visualizer/scenes/sign.ts`): Afik's LED marquee totem. Its glyphs are the firmware's own, from `Fonts.h` in [arduino-led-marquee](https://github.com/aphexcx/arduino-led-marquee) (FontStd5x7, after the 5x7 GLCD font of sunge.awardspace.com/glcd-sd/node4.html, and FontChonk, an arcade font from jared.geek.nz/2014/jan/custom-fonts-for-microcontrollers), and its invaders are ENEMY1, ENEMY2 and EXPLOSION from that firmware's `Icons.h`.
