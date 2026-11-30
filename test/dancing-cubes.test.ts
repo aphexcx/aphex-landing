@@ -6,8 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { DancingCubes } from '../src/visualizer/scenes/dancing-cubes';
-import type { Frame } from '../src/visualizer/scene';
+import { DancingCubes, MOVE_LN, MOVE_R0, setMove } from '../src/visualizer/scenes/dancing-cubes';
+import { AT_REST, U } from '../src/visualizer/scene';
+import type { Frame, Moment, Scene } from '../src/visualizer/scene';
+import { plan } from '../src/visualizer/transitions';
 
 const SRC = readFileSync('src/visualizer/scenes/dancing-cubes.ts', 'utf8');
 const FRAG = (SRC.match(/const FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/) || [])[1] || '';
@@ -164,3 +166,241 @@ test('drawn: the camera never runs backwards, also when the tracker pulls the be
     prevZ = z;
   }
 });
+
+// ---- Its own exit and entrance (transitions-interface.md): the lattice parts and gathers around the logo ----
+
+/** The shader's moveGone(), line for line: how far the cell whose centre is dl from the logo is gone. */
+function gone(m: THREE.Vector4, dl: number): number {
+  const ec = (1 - m.y) * Math.min(1, Math.max(0, Math.log(Math.max(dl, MOVE_R0) / MOVE_R0) / MOVE_LN));
+  const t = Math.min(1, Math.max(0, (m.x - ec) / m.y));
+  const s = t * t * (3 - 2 * t);
+  return m.z < 1.5 ? s : 1 - s;
+}
+/** Cell centres from the logo out past the haze (the camera sees up to about 32). */
+const DLS: number[] = [];
+for (let d = 0; d <= 48; d += 0.05) DLS.push(d);
+
+test('move: the shader\'s front is the one the tests read (its constants, its safe margin, its gate)', () => {
+  assert.equal(Number((FRAG.match(/#define MOVE_R0 ([\d.]+)/) || [])[1]), MOVE_R0);
+  assert.ok(Math.abs(Number((FRAG.match(/#define MOVE_LN ([\d.]+)/) || [])[1]) - MOVE_LN) < 1e-6);
+  assert.match(CODE, /float ec = \(1\.0 - uMove\.y\) \* clamp\(log\(max\(dl, MOVE_R0\) \/ MOVE_R0\) \/ MOVE_LN, 0\.0, 1\.0\);/);
+  assert.match(CODE, /float s = smoothstep\(ec, ec \+ uMove\.y, uMove\.x\);\s*return uMove\.z < 1\.5 \? s : 1\.0 - s;/);
+  // every cube lies inside its cell, within sqrt(3)/2 of its centre: the safe step keeps at least that margin
+  const margins = [...CODE.matchAll(/uMove\.w - ([\d.]+) - r|r - uMove\.w - ([\d.]+)/g)].map((m) => Number(m[1] || m[2]));
+  assert.equal(margins.length, 2);
+  for (const k of margins) assert.ok(k >= Math.sqrt(3) / 2, 'margin ' + k);
+  // nothing of the move runs while it simply plays (mode 0): outside its two helpers every line that reads uMove
+  // is behind the mode's gate (the size, the flare, the safe step, the burst's bang)
+  const HELPER = /^\s*(uniform vec4 uMove;|float ec = \(1\.0 - uMove\.y\)|float s = smoothstep\(ec, ec \+ uMove\.y, uMove\.x\);|return uMove\.z < 1\.5 \? s : 1\.0 - s;|float moveSafe\(float r\) \{)/;
+  const reads = CODE.split('\n').filter((l) => l.includes('uMove') && !HELPER.test(l));
+  for (const l of reads) assert.match(l, /^\s*if \(uMove\.z > [01]\.5\)/, l.trim());
+  assert.equal(reads.length, 4);
+  assert.equal((CODE.match(/moveGone\(dl\)|moveSafe\(length/g) || []).length, 3);
+});
+
+test('move: Dancing Cubes declares its own moves where the contract allows them, and the engine takes them so', () => {
+  const sc = new DancingCubes();
+  assert.deepEqual(sc.moves, {
+    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  });
+  const other = { name: 'Other', kind: 'both', moves: undefined } as unknown as Scene;
+  const r = () => 0.3;
+  const row = (pl: ReturnType<typeof plan>) => [pl.style, pl.out, pl.mix, pl.into, pl.beats, pl.outOwn, pl.inOwn];
+  assert.deepEqual(row(plan('break', sc, other, r, null)), ['fade', 8, 1, 0, 9, true, false]);
+  assert.deepEqual(row(plan('phrase', sc, other, r, null)), ['zoom-through', 0, 4, 0, 4, false, false]);
+  assert.deepEqual(row(plan('drop', other, sc, r, null)), ['cut', 0, 0, 1, 1, false, true]);
+  assert.deepEqual(row(plan('return', other, sc, r, null)), ['fade', 0, 1, 3, 4, false, true]);
+  assert.deepEqual(row(plan('phrase', other, sc, r, null)), ['fade', 0, 1, 3, 4, false, true]);
+});
+
+/** Two shows alike: enter()'s random picks pinned. */
+function pinned(): DancingCubes {
+  const sc = new DancingCubes();
+  sc.enter();
+  const p = sc as unknown as { seed: number; beats: number; rollAcc: number };
+  p.seed = 1; p.beats = 20; p.rollAcc = 0.7;
+  sc.uSeed.value = 7;
+  return sc;
+}
+/** Every uniform the show owns (not the shared ones the page sets), as numbers. */
+function own(sc: DancingCubes): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [k, v] of Object.entries(sc.material.uniforms)) {
+    if (k in U) continue;
+    const x = v.value as unknown;
+    out[k] = typeof x === 'number' ? [x] : (x as THREE.Vector4).toArray ? Array.from((x as THREE.Vector4).toArray()) : [NaN];
+  }
+  return out;
+}
+function except(u: Record<string, number[]>, key: string): Record<string, number[]> {
+  const c = { ...u };
+  delete c[key];
+  return c;
+}
+const REST_MOVE = [0, 0.5, 0, 0];
+/** The music's clock at `beat` (bpm), the kick in. */
+function clock(bpm: number, beat: number): Audio {
+  const bi = Math.floor(beat), ph = beat - bi;
+  return { bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, barPhase: ((bi % 4) + ph) / 4, kick: Math.exp(-ph * 6),
+    beat: Math.exp(-ph * 5), intensity: 0.8, dropFlash: 0, bass: 0.6, mid: 0.5, high: 0.4 } as unknown as Audio;
+}
+function at(bpm: number, beat: number, dt: number, change: Partial<Frame>): Frame {
+  return Object.assign({ audio: clock(bpm, beat), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
+    variant: Math.floor(beat / 16) }, AT_REST, change) as Frame;
+}
+
+// Every way a frame says 'no own move of mine now': every uniform is exactly the show's usual one.
+const RESTS: Array<[string, Partial<Frame>]> = [
+  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
+  ['the set\'s hand-over over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
+  ['the set\'s hand-over over it as it comes in (not own)', { arrive: 0.3, moment: 'drop', own: false, moveBeats: 1 }],
+  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }],
+  ['its own drop entrance at its last frame (arrive 1)', { arrive: 1, moment: 'drop', own: true, moveBeats: 1 }],
+  ['its own return entrance at its last frame (arrive 1)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }],
+  ['its own phrase entrance at its last frame (arrive 1)', { arrive: 1, moment: 'phrase', own: true, moveBeats: 3 }],
+];
+for (const [name, change] of RESTS) {
+  test('move: at rest, ' + name + ': exactly its usual uniforms, frame for frame', () => {
+    const a = pinned(), b = pinned();
+    for (let i = 0; i < 6; i++) {
+      a.update(at(128, 20 + i / 28, 1 / 60, {}));
+      b.update(at(128, 20 + i / 28, 1 / 60, change));
+      assert.deepEqual(own(b), own(a), 'frame ' + i);
+    }
+    assert.deepEqual(own(a).uMove, REST_MOVE);
+  });
+}
+
+// A change that runs back (a breakdown called off, an entrance called off): the move touches nothing but its
+// front, and the front is home again with the value, so the show is exactly where it would have been.
+const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number]> = [
+  ['its exit at a breakdown, exit 0 to 0.6 and back', (v) => ({ exit: v, moment: 'break', own: true, moveBeats: 8 }), 0.6],
+  ['its entrance on a drop, arrive 0 to 0.4 and back', (v) => ({ arrive: v, moment: 'drop', own: true, moveBeats: 1 }), 0.4],
+  ['its entrance at a return, arrive 0 to 0.4 and back', (v) => ({ arrive: v, moment: 'return', own: true, moveBeats: 3 }), 0.4],
+  ['its entrance at a phrase, arrive 0 to 0.4 and back', (v) => ({ arrive: v, moment: 'phrase', own: true, moveBeats: 3 }), 0.4],
+];
+for (const bpm of [120, 174]) {
+  for (const [name, change, peak] of RUN_BACK) {
+    test('move: runs back cleanly at ' + bpm + ' BPM, ' + name, () => {
+      const entrance = 'arrive' in change(0);
+      const still = pinned(), moved = pinned();
+      const N = 60;
+      let showed = false;
+      for (let i = 0; i <= 2 * N + 30; i++) {
+        const beat = 20 + i * (bpm / 60) / 60;
+        const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
+        // an entrance runs back to arrive 0 (it is then not shown); drawn again later it simply plays
+        const c = entrance ? (i <= 2 * N ? change(v) : {}) : change(v);
+        still.update(at(bpm, beat, 1 / 60, {}));
+        moved.update(at(bpm, beat, 1 / 60, c));
+        const um = own(moved), us = own(still);
+        assert.deepEqual(except(um, 'uMove'), except(us, 'uMove'), 'frame ' + i + ': the move touched more than its front');
+        if (JSON.stringify(um.uMove) !== JSON.stringify(REST_MOVE)) showed = true;
+        if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(um, us, 'frame ' + i);
+      }
+      assert.ok(showed, 'the move showed at all');
+    });
+  }
+}
+
+// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the front in its
+// bounds and only ever going one way, its ends the contract's pictures, and the show at home after it.
+const BPMS = [120, 128, 140, 174];
+const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
+  { name: 'exit at a breakdown', moment: 'break', side: 'exit', beats: 8 },
+  { name: 'entrance on a drop', moment: 'drop', side: 'arrive', beats: 1 },
+  { name: 'entrance at a return', moment: 'return', side: 'arrive', beats: 3 },
+  { name: 'entrance at a phrase', moment: 'phrase', side: 'arrive', beats: 3 },
+];
+for (const bpm of BPMS) {
+  for (const m of MOVES) {
+    test('move: a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, one way, ends at home', () => {
+      const sc = pinned(), ref = pinned();
+      const spb = 60 / bpm;
+      let beat = 16, step = 0, lastP = -1;
+      const frames = Math.ceil(m.beats * spb * 60) + 3;
+      const burst = m.moment === 'drop';
+      for (let i = 0; i <= frames + 40; i++) {
+        const dt = i % 7 === 3 ? 0 : i === Math.floor(frames / 3) ? 0.4 : 1 / 60;
+        beat += dt / spb;
+        step += dt / spb;
+        const v = Math.min(1, step / m.beats);
+        const done = step >= m.beats;
+        const change: Partial<Frame> = done ? {} : m.side === 'exit'
+          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
+          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
+        sc.update(at(bpm, beat, dt, change));
+        ref.update(at(bpm, beat, dt, {}));
+        const u = own(sc);
+        const bad = Object.keys(u).filter((k) => u[k].some((n) => !Number.isFinite(n)));
+        assert.deepEqual(bad, [], 'frame ' + i);
+        const [p, w, mode, r] = u.uMove;
+        if (done) { assert.deepEqual(u, own(ref), 'at home after the move, frame ' + i); continue; }
+        if (mode === 0) continue;   // its value is at home (the first frame of an exit)
+        assert.ok(p >= 0 && p <= 1 && w >= 0.12 && w <= 0.45 && r >= 0, 'uMove ' + u.uMove);
+        assert.equal(mode, burst ? 2 : 1);
+        // the front goes one way through a whole move: out through an exit or a burst, in through a gathering
+        const fwd = m.side === 'exit' || burst ? p : 1 - p;
+        assert.ok(fwd >= lastP - 1e-12, 'the front stepped back at frame ' + i);
+        lastP = fwd;
+      }
+    });
+  }
+}
+
+test('move: its ends are the contract\'s pictures (the logo alone at exit 1 and arrive 0, the lattice whole at home)', () => {
+  const m = new THREE.Vector4();
+  for (const beats of [1, 3, 8, 0.5, 32]) {
+    setMove(m, 1, false, beats);    // exit 1, and a gathering's arrive 0
+    for (const d of DLS) assert.equal(gone(m, d), 1, 'exit 1, cell at ' + d);
+    setMove(m, 1, true, beats);     // a burst's arrive 0
+    for (const d of DLS) assert.equal(gone(m, d), 1, 'burst arrive 0, cell at ' + d);
+    setMove(m, 1e-9, false, beats); // a hair into an exit: every cell still there
+    for (const d of DLS) assert.ok(gone(m, d) < 1e-6, 'exit 0+, cell at ' + d);
+    setMove(m, 1e-9, true, beats);  // a hair before a burst's end
+    for (const d of DLS) assert.ok(gone(m, d) < 1e-6, 'burst arrive 1-, cell at ' + d);
+  }
+  for (const bad of [NaN, -1, 0]) {
+    setMove(m, bad, true, 1);
+    assert.deepEqual(m.toArray(), REST_MOVE, 'fall ' + bad);
+  }
+  setMove(m, 0.5, false, NaN);
+  assert.ok(m.toArray().every(Number.isFinite) && m.y >= 0.12 && m.y <= 0.45);
+});
+
+test('move: the march\'s safe step is sound: no cell is left where it says none is', () => {
+  const m = new THREE.Vector4();
+  for (const burst of [false, true]) {
+    for (const beats of [1, 3, 8]) {
+      for (let i = 0; i <= 400; i++) {
+        setMove(m, i / 400, burst, beats);
+        if (m.z === 0) continue;
+        for (const d of DLS) {
+          const inside = burst ? d > m.w : d < m.w;   // (a cell right at r: its cube is within 0.87 of r, the margin is 1)
+          // (a cell gone by more than 0.96 is empty: its box is below zero whatever its beat; 0.999 leaves room for rounding)
+          if (inside) assert.ok(gone(m, d) >= 0.999, (burst ? 'burst' : 'exit') + ' fall ' + i / 400 + ' r ' + m.w + ': a cell at ' + d + ' is ' + gone(m, d));
+        }
+      }
+    }
+  }
+});
+
+// No cube comes or goes in one frame (the class: a thing that enters the picture at full strength in one frame).
+// The front's width is a share of the move, so it holds at the fastest tempo of a set, frame by frame.
+for (const m of MOVES) {
+  test('move: in its ' + m.name + ' at 174 BPM no cube comes or goes in one frame', () => {
+    const frames = Math.ceil(m.beats * (60 / 174) * 60);
+    const mv = new THREE.Vector4();
+    let worst = 0, prev: number[] | null = null;
+    for (let i = 0; i <= frames; i++) {
+      const v = Math.min(1, i / frames);
+      const fall = m.side === 'exit' ? v : 1 - v;
+      setMove(mv, fall, m.moment === 'drop' && m.side === 'arrive', m.beats);
+      const g = DLS.map((d) => (mv.z === 0 ? 0 : gone(mv, d)));
+      if (prev) for (let k = 0; k < g.length; k++) worst = Math.max(worst, Math.abs(g[k] - prev[k]));
+      prev = g;
+    }
+    assert.ok(worst <= (m.moment === 'drop' ? 0.3 : 0.17), 'a cube changed by ' + worst.toFixed(3) + ' in one frame');
+  });
+}
