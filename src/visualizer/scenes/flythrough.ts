@@ -32,6 +32,7 @@ const NG = 4;           // gates drawn (the one just passed, and three ahead)
 const NOTCH = 0.42;     // camera height above the logo's centre (logo units): the slot under the top bars
 const FLOOR_Y = -NOTCH * G - 9.6;
 const LIGHT_AHEAD = 34; // the light core sits this many frames down the path
+const FAR = 1000;       // the camera's far plane (kit's persp() has 400)
 const STREAKS = 360;
 const TOWERS = 56;      // monoliths flanking the corridor, half each side
 const DUST = 1600;
@@ -607,10 +608,11 @@ void main() {
   vCol = mix(uColB, uColA, aS.w) * (0.08 + 0.9 * shaft) * tw * fade * (0.7 + 0.6 * uHigh);
 }`;
 
-// Sparks thrown off the slot when the camera goes through a gate: they shoot
-// ahead, slow, fall toward the floor, and the camera flies through them.
-const SPARK_VS = /* glsl */ `
-uniform float uBurstT, uSize, uFloorY;
+// Sparks thrown off the slot when the camera goes through a gate: they shoot ahead faster than the rush carries the
+// camera out of the gate (so they are in front of it through the first beat), slow, fall toward the floor, and the
+// camera flies through them over the next beats.
+export const SPARK_VS = /* glsl */ `
+uniform float uBurstT, uSize, uFloorY, uBurstGain;
 uniform vec3 uBurstPos;
 uniform vec3 uColA, uColB;
 attribute vec4 aS;
@@ -621,15 +623,15 @@ void main() {
   vec2 dir = vec2(cos(ang) * 1.8, sin(ang));
   float k = 1.6 + aS.w * 1.4;
   float e = (1.0 - exp(-k * t)) / k;
-  vec3 p = uBurstPos + vec3(dir * (1.2 + aS.y * 2.5), 0.0);
-  p += vec3(dir * (6.0 + aS.y * 22.0), -(45.0 + aS.z * 55.0)) * e;
+  float ahead = (50.0 + aS.z * 30.0) * (1.0 - exp(-(5.5 + aS.w * 2.0) * t));
+  vec3 p = uBurstPos + vec3(dir * (1.2 + aS.y * 2.5 + (6.0 + aS.y * 22.0) * e), -ahead);
   p.y -= 4.0 * t * t;
   p.y = max(p.y, uFloorY + 0.1);
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   float life = (1.0 - smoothstep(0.4, 2.6, t)) * step(0.0, t);
-  gl_PointSize = uSize * (0.5 + aS.w) * (0.6 + life) / max(0.5, -mv.z);
-  vCol = mix(mix(uColA, vec3(1.0), 0.6), uColB, smoothstep(0.0, 1.6, t + aS.w * 0.5)) * life * (1.4 + aS.z);
+  gl_PointSize = min(uSize * (0.5 + aS.w) * (0.6 + life) / max(0.5, -mv.z), uSize * 0.8);   // no blot as the camera passes one
+  vCol = mix(mix(uColA, vec3(1.0), 0.6), uColB, smoothstep(0.0, 1.6, t + aS.w * 0.5)) * life * (1.4 + aS.z) * uBurstGain;
 }`;
 
 const DUST_FS = SAFE + /* glsl */ `
@@ -669,7 +671,7 @@ export class Flythrough extends Base {
   };
   private streakU = { uLen: { value: 1 }, uCamXY: { value: new THREE.Vector2() }, uStreakGain: { value: 1 } };
   private dustU = { uSize: { value: 40 } };
-  private sparkU = { uBurstT: { value: 99 }, uBurstPos: { value: new THREE.Vector3() } };
+  private sparkU = { uBurstT: { value: 99 }, uBurstPos: { value: new THREE.Vector3() }, uBurstGain: { value: 1 } };
   private floorU = { uRing: { value: new THREE.Vector4() } };
   private burstK = 0;
   private burstT = 99;
@@ -694,6 +696,7 @@ export class Flythrough extends Base {
   private passBeats = 99;    // beats since the camera last went through a gate
   private lastVis = 0;
   private shoveA = 0;        // the depth of the kick's shove (frames), at most the travel's rate
+  private prevDist = 0;      // the travel last frame
   private shoveBeat = NaN;   // the beat it was last set on
   private speed = 0;         // frames per second, smoothed
   private slotK = new Float64Array(64);
@@ -706,6 +709,10 @@ export class Flythrough extends Base {
 
   constructor() {
     super();
+    // The far plane past everything drawn: the monoliths rise out of the haze up to 790 units ahead and the floor
+    // runs to 690 (the class test checks every stream against it)
+    this.camera.far = FAR;
+    this.camera.updateProjectionMatrix();
     const shared = (extra: Uni): Uni => Object.assign({}, U, this.u, extra);
 
     // Far layer
@@ -989,6 +996,7 @@ export class Flythrough extends Base {
       this.prevLive = live;
       this.lastGate = Math.floor(this.dist / GATE);
       this.lastVis = this.dist;
+      this.prevDist = this.dist;
       this.camLook(vt, 1); // the variant's look at once: a visit is the same whenever it began
     }
     // the clock stepped (its own phase correction moves it by at most about 0.01 beat a frame)
@@ -1027,10 +1035,24 @@ export class Flythrough extends Base {
     this.shoveA = beatNow !== this.shoveBeat ? shoveTo : Math.min(this.shoveA, shoveTo);
     this.shoveBeat = beatNow;
     const gNext = GATE * Math.floor(this.dist / GATE + 1e-9) + GATE;
-    const vis = Math.min(Math.max(this.dist + (1 - Math.pow(1 - fb, 3) - fb) * this.shoveA, this.lastVis), gNext);
+    const natural = Math.min(this.dist + (1 - Math.pow(1 - fb, 3) - fb) * this.shoveA, gNext);
+    let vis = natural;
+    if (this.lastVis > natural) {
+      // Ahead of its natural place (the shove's depth fell inside a beat): never back and never still while the travel
+      // moves: on at half the travel's speed, and closing on the next gate only as fast as the travel does, so the lead
+      // is gone when the gate is reached on its beat
+      const dd = Math.max(0, this.dist - this.prevDist);
+      const room = gNext - this.prevDist;
+      vis = Math.max(natural, this.lastVis + Math.min(0.5 * dd, room > 1e-9 ? (gNext - this.lastVis) * dd / room : 0));
+    }
+    this.prevDist = this.dist;
     // A gate is passed once, going forward, when the travel (not its shove) reaches it: on its downbeat
     const gi = Math.floor(this.dist / GATE);
-    if (gi > this.lastGate) { this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0; }
+    if (gi > this.lastGate) {
+      this.lastGate = gi; this.passBeats = 0; this.burstK = gi * GATE; this.burstT = 0;
+      // a pass in a breakdown (the camera drifting, the sparks hanging ahead) is a gentle shimmer, at a peak a shower
+      this.sparkU.uBurstGain.value = 0.3 + 0.7 * kin;
+    }
     this.burstT = Math.min(99, this.burstT + dt);
     this.passBeats = Math.min(99, this.passBeats + dt * bpm / 60);
     const pass = Math.exp(-this.passBeats * 2.2);
