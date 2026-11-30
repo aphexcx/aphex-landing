@@ -39,6 +39,9 @@ const BEAM_LEN = 110.0;
 export const RING_DASHES = 48;
 export const RING_TICKS = 96;
 export const SHAFT_CELLS = 7;
+// The ring reads its spin through fract(x + spin) and fract(x - spin * 0.5): a wrap of 2 moves both by whole
+// turns. The laser patterns read theirs through cos and sin: a wrap of TAU.
+export const SPIN_WRAPS = { ring: 2, laser: Math.PI * 2 };
 const DEPTH = 0.9;        // extrusion of the logo
 
 function f(n: number): string { return n.toFixed(4); }
@@ -877,7 +880,9 @@ export class Hero extends Base {
   private camYaw = 0; private camH = 0; private camDist = 13; private camLook = 0;
   private drift = 0;
   private gateTravel = 0;
-  private spin = 0;
+  // spins, each wrapped at a period its readers repeat over (see SPIN_WRAPS): the ring in dash units,
+  // the burst and tunnel laser patterns in radians
+  private ringSpin = 0; private spinA = 0; private spinB = 0;
   private sweepSlow = 0;
   private pattern = 0; private patternPrev = 0; private patternMix = 1;
   private lastVariant = -1;
@@ -1064,7 +1069,7 @@ export class Hero extends Base {
     this.kickAmp[0] = this.kickAmp[1] = 0;
     this.sparkAge.value = 10;
     this.drift = 0;
-    this.spin = 0;
+    this.ringSpin = 0; this.spinA = 0; this.spinB = 0;
     this.sweepSlow = 0;
   }
 
@@ -1072,11 +1077,11 @@ export class Hero extends Base {
   private beam(p: number, i: number, t: number, o: THREE.Vector3, d: THREE.Vector3): void {
     const k = i / NB;
     if (p === 0) {        // burst: spokes out of the ring's centre, leaning towards the room
-      const th = k * TAU + this.spin;
+      const th = k * TAU + this.spinA;
       o.set(0, RING_Y, RING_Z + 0.5);
       d.set(Math.cos(th), Math.sin(th), 0.42);
     } else if (p === 1) { // tunnel: a cone of beams flying past the camera
-      const th = k * TAU - this.spin * 1.3;
+      const th = k * TAU - this.spinB;
       const s = 0.2 + 0.05 * Math.sin(t * 0.7);
       o.set(0, RING_Y, RING_Z + 0.5);
       d.set(Math.cos(th) * s, Math.sin(th) * s + 0.035, 1);
@@ -1182,9 +1187,11 @@ export class Hero extends Base {
     S.uGateTravel.value = this.gateTravel % (GATE_SP * NG * 8);
     S.uGateFlash.value = kick * 0.35 + a.dropFlash * 0.3;
     S.uRingPulse.value = pulse * 0.6 + a.dropFlash * 0.4;
-    this.spin += dt * (0.04 + 0.22 * inten);
-    if (this.spin > 1000) this.spin -= 1000;
-    S.uRingSpin.value = this.spin * 0.6;
+    const ds = dt * (0.04 + 0.22 * inten);
+    this.ringSpin = (this.ringSpin + ds * 0.6) % SPIN_WRAPS.ring;
+    this.spinA = (this.spinA + ds) % SPIN_WRAPS.laser;
+    this.spinB = (this.spinB + ds * 1.3) % SPIN_WRAPS.laser;
+    S.uRingSpin.value = this.ringSpin;
     S.uCalm.value = calm;
     S.uBeatIdx.value = a.beatIndex % 64;
     S.uRim.value = kick * 1.0 + a.dropFlash * 0.6;

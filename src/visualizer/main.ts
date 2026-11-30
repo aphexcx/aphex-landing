@@ -34,6 +34,8 @@ import { chillwavePlanet } from './scenes/chillwave-planet';
 import { Solines } from './scenes/solines';
 import { Shaderlamp } from './scenes/shaderlamp';
 import { fractalPyramid } from './scenes/fractal-pyramid';
+import { CyberFuji } from './scenes/cyber-fuji';
+import { DancingCubes } from './scenes/dancing-cubes';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
@@ -401,6 +403,8 @@ function setUp(restored: () => void): Stage {
     function () { return new Solines(); },
     function () { return new Shaderlamp(); },
     fractalPyramid,
+    function () { return new CyberFuji(); },
+    function () { return new DancingCubes(); },
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
