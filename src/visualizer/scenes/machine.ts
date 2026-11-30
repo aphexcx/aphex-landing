@@ -19,7 +19,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { logoGeometry } from '../logo';
 
 // ---- Shaft layout (kept in step with the GLSL constants below) ----
@@ -35,6 +35,55 @@ const RING_Z = -10.9;   // clear of the logo's back edge at its widest sway (rou
 function clamp01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 function smooth01(x: number): number { const t = clamp01(x); return t * t * (3 - 2 * t); }
 function mod(a: number, n: number): number { return ((a % n) + n) % n; }
+
+/**
+ * Its own exit and entrance: the machine powers down and up. A front runs along the shaft between the two ends of
+ * what the camera sees of it (NEAR, where the first modules come into the frame, and FAR, where the fog takes the
+ * shaft: dn = 1, and everything beyond) and the core (dn = 0); a piece of the machine at dn, whose turn in the
+ * spiral is jit (0..J), runs at power clamp((front - dn - jit) / W): 1 as usual, 0 shut down.
+ * REST puts the front past both ends with the stagger and the width, so while no move plays every piece is at
+ * exactly 1; OFF puts it below the core, so every piece is at exactly 0. BAND: the light riding the front;
+ * SLAM: how far the modules overshoot as they punch home on a drop; EMBER: what is left of the core.
+ */
+export const POWER = { W: 0.25, J: 0.3, REST: 1.57, OFF: -0.02, BAND: 1.5, SLAM: 1.7, EMBER: 0.3, NEAR: -3.0, FAR: -40.0 };
+
+/**
+ * The move as the shaders see it, a pure function of the frame's move value: its exit (`down`, v = exit), its
+ * entrance (`up`, v = arrive) or a drop's entrance (`slam`, v = arrive). Sets uPow (front, band, slam, beat light)
+ * and returns the core's factor. Exactly the rest values at exit 0 and at arrive 1.
+ */
+function powerMove(side: 'down' | 'up' | 'slam', v: number, out: THREE.Vector4): number {
+  // q: how far the front has gone into the core (0: past both ends, all on; 1: below the core, all off)
+  let q: number, beat: number, core: number, band: number;
+  if (side === 'down') {
+    // the light runs into the core over the first 80%; the beat's light dies in the first half; the core takes
+    // the light in (a swell as the two fronts meet in it), then settles to an ember
+    q = smooth01(v / 0.8);
+    beat = 1 - smooth01(v / 0.55);
+    const swell = smooth01((v - 0.5) / 0.25) * (1 - smooth01((v - 0.75) / 0.25));
+    core = 1 - (1 - POWER.EMBER) * smooth01((v - 0.6) / 0.4) + 0.6 * swell;
+    band = 4 * q * (1 - q);
+  } else if (side === 'up') {
+    // the core charges first (it swells out of its ember), then the light runs out of it to both ends and the
+    // modules come home behind it; the beat's light comes back over the second half
+    q = 1 - smooth01((v - 0.1) / 0.75);
+    beat = smooth01((v - 0.3) / 0.55);
+    const swell = smooth01(v / 0.15) * (1 - smooth01((v - 0.15) / 0.3));
+    core = 1 - (1 - POWER.EMBER) * (1 - smooth01(v / 0.25)) + 0.6 * swell;
+    band = 4 * q * (1 - q);
+  } else {
+    // a drop: the light bursts out of the core and the modules punch home, the nearest last, in 80% of the beat
+    const u = clamp01(v / 0.8);
+    q = Math.pow(1 - u, 1.25);   // fast out of the core, the nearest last; each module still over two frames at 174
+    beat = smooth01(v / 0.5);
+    core = 1 - (1 - POWER.EMBER) * (1 - smooth01(v / 0.3));
+    const su = smooth01(u);   // the light riding the burst rises and falls with it, never in a frame
+    band = 4 * su * (1 - su);
+  }
+  // (the front as a weighted sum: exactly REST at q = 0 and exactly OFF at q = 1)
+  out.set(POWER.REST * (1 - q) + POWER.OFF * q, POWER.BAND * band, side === 'slam' && q > 0 ? POWER.SLAM : 0, beat);
+  return core;
+}
 
 // Uniforms of this scene only (shared by its materials; the page's own are in U)
 const M = {
@@ -69,6 +118,7 @@ const M = {
   uPx: { value: 1 },
   uBeatN: { value: 0 },                    // integer beat count, for spark bursts
   uBeatM: { value: 0 },                    // the MUSIC's beat position (audio.beatPos) mod 1024: every beat pattern runs on it
+  uPow: { value: new THREE.Vector4(POWER.REST, 0, 0, 1) }, // its own move: front, band, slam, beat light (see POWER)
 };
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
@@ -77,7 +127,10 @@ uniform vec4 uWave;
 uniform vec2 uSurge;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze;
 uniform mat4 uLogoInv;
+uniform vec4 uPow;
 const float SP = ${SP.toFixed(1)}, NR = ${NR.toFixed(1)}, SLEN = ${LEN.toFixed(1)}, PER = ${PER.toFixed(1)};
+const float CORE_Z = ${CORE_Z.toFixed(2)}, PW = ${POWER.W.toFixed(3)}, PJ = ${POWER.J.toFixed(3)};
+const float PNEAR = ${POWER.NEAR.toFixed(2)}, PFAR = ${POWER.FAR.toFixed(2)};
 const float NPER = 4096.0;               // ring ids repeat: travel wraps at 4096 beats = 4096 rings
 const float TW = TAU * 78.0 / NPER;      // mean twist per ring (whole turns over NPER rings)
 const float TWW = TAU * 40.0 / NPER;     // the twist rate itself drifts along the shaft
@@ -102,6 +155,15 @@ float logoLod(vec2 p) {
 }
 vec3 hueOf(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.02); }
 vec3 normCol(vec3 c) { vec3 n = hueOf(c); return n * min(1.0, 0.36 / max(dot(n, vec3(0.2126, 0.7152, 0.0722)), 0.01)); }
+// Its own move (POWER in the code): how far the piece of the machine at z, whose turn in the spiral is jit, runs:
+// 1 as usual (exactly, while no move plays), 0 shut down. The front runs between the shaft's two ends and the core.
+float powerAt(float z, float jit) {
+  float dn = z > CORE_Z ? (z - CORE_Z) / (PNEAR - CORE_Z) : (CORE_Z - z) / (CORE_Z - PFAR);
+  return clamp((uPow.x - min(dn, 1.0) - jit) / PW, 0.0, 1.0);
+}
+// a module's turn: round each ring like a clock hand, a little further round on each ring (a helix down the shaft)
+// (56 / 4096 of a turn a ring: whole turns over the NPER rings, so the order repeats exactly where the ids do)
+float powerJit(float nm, float k, vec4 h) { return PJ * (0.85 * fract(k / PER + nm * 0.013671875) + 0.15 * h.z); }
 // Panel light of one module (colour * level), from its hash and where it is in the shaft
 vec3 blockLight(float n, float k, float z, vec4 h) {
   if (h.x < 0.1) return vec3(0.0);
@@ -113,6 +175,9 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   float wave = uWave.y * (dz > 0.0 ? exp(-dz * 0.3) : exp(dz * 1.6));
   // chase lights running down the spiral rows
   float nm = mod(n, NPER);
+  // its own move: the panel dies (or comes on) as the front passes, flaring as it goes
+  float pw = powerAt(z, powerJit(nm, k, h));
+  float flare = uPow.y * pw * (1.0 - pw) * 4.0;
   float ch = fract(nm * 0.0625 - uChase + k * 0.1875);
   float chase = smoothstep(0.88, 0.97, ch) * (1.0 - uCalm * 0.8);
   // slow breathing in breakdowns
@@ -125,7 +190,7 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   vec3 wc = mix(c, normCol(uP3), clamp(uWave.z * 0.6 * wave + surge, 0.0, 1.0));
   // the light gathers towards the logo: the big blocks at the edges of the frame stay calmer
   float toLogo = mix(0.42, 1.0, 1.0 - smoothstep(-9.0, -1.5, z));
-  return wc * lvl * toLogo;
+  return wc * (lvl * pw + flare * (1.0 + lit)) * toLogo;
 }
 // Light from the shaft's own panels, seen along ray P + tR (cheap analytic reflection)
 const float RC = 5.9;
@@ -270,6 +335,7 @@ varying vec3 vW, vN, vLoc, vLN, vEmit;
 varying vec2 vUv;
 varying vec4 vH;
 varying float vPart, vRing;
+flat varying float vPow;   // per module: exactly its vertices' value
 void main() {
   float r = aInst.x, k = aInst.y;
   float z0 = -mod(r * SP - uZm, SLEN);
@@ -291,13 +357,28 @@ void main() {
   float reach = h.y * 0.35 + step(0.84, h.z) * 0.4;
   reach = min(reach, nearF * (0.8 + 0.9 * uAper) + farF * 0.35) + nearF * uAper * 0.5 * step(0.5, h.w);
   float rin = 6.0 - reach;
+  // its own move: a module that is shut down is drawn back into the wall, behind it (it punches home past its
+  // place and settles on a drop's slam: an ease that overshoots by uPow.z); exactly in place while no move plays
+  float pw = powerAt(z0, powerJit(mod(n, NPER), k, h));
+  float pe = pw - 1.0;
+  float mech = 1.0 + (uPow.z + 1.0) * pe * pe * pe + uPow.z * pe * pe;
+  rin += (9.3 - rin) * (1.0 - mech);
+  vPow = pw;
   float ang = k * (TAU / PER) + twist(n) + uSpin;
   vec2 er = vec2(cos(ang), sin(ang));
   vec2 et = vec2(er.y, -er.x);   // (et, er, z) right-handed: det +1, so the modules are not drawn inside out
   vec3 sc = vec3(0.82 + 0.26 * h.w, 0.85 + 0.3 * h.y, 1.0);
   vec3 lp = position * sc;
-  vec3 w = vec3(et * lp.x + er * (rin + lp.y), z0 + lp.z);
+  // its own move: a module drawn back also folds over like a flap (about its middle, across the shaft; half one
+  // way, half the other); exactly upright while no move plays (the turn is added as a change: + 0 at rest)
+  float tilt = (1.0 - mech) * (h.w < 0.5 ? 1.1 : -1.1);
+  float th = sin(0.5 * tilt);
+  float ct = -2.0 * th * th, st = sin(tilt);   // cos(tilt) - 1, written so that it is exactly 0 at rest
+  vec3 lq = lp;
+  lq.yz += vec2((lp.y - 1.3) * ct - lp.z * st, (lp.y - 1.3) * st + lp.z * ct);
+  vec3 w = vec3(et * lq.x + er * (rin + lq.y), z0 + lq.z);
   vec3 ln = normal / sc;
+  ln.yz += vec2(ln.y * ct - ln.z * st, ln.y * st + ln.z * ct);
   vN = normalize(vec3(et * ln.x + er * ln.y, ln.z));
   vW = w;
   vLoc = lp;
@@ -315,6 +396,7 @@ varying vec3 vW, vN, vLoc, vLN, vEmit;
 varying vec2 vUv;
 varying vec4 vH;
 varying float vPart, vRing;
+flat varying float vPow;   // per module: exactly its vertices' value
 
 float aaStep(float e, float x) { float w = fwidth(x) * 0.75 + 1e-4; return smoothstep(e - w, e + w, x); }
 // the same with a width given (for a fract'ed coordinate: fwidth across its wrap is ~1 and bled a line)
@@ -384,7 +466,7 @@ void main() {
     col += 0.25 * envRefl(vW, reflect(-V, N), 0.05);      // glass over the light
   } else if (vPart > 1.5) {
     float blink = 0.5 + 0.5 * step(0.5, fract(vH.y * 9.0 + uBeatM * (0.5 + floor(vH.x * 3.0) * 0.5)));
-    col = normCol(mix(uP3, uP2, step(0.5, vH.z))) * (0.5 + 1.6 * blink * (0.4 + uLevel.z)) + vEmit * 0.5;
+    col = normCol(mix(uP3, uP2, step(0.5, vH.z))) * (0.5 + 1.6 * blink * (0.4 + uLevel.z)) * vPow + vEmit * 0.5;
   } else {
     // machined panel seams on every face of the housing
     vec3 an = abs(vLN);
@@ -408,7 +490,7 @@ void main() {
       vec2 lid = floor(lg), lf = fract(lg) - 0.5;
       float s = hash21(lid + vec2(mod(vRing, 61.0), vH.w * 50.0));
       float led = (1.0 - smoothstep(0.1, 0.2, length(lf))) * step(0.82, s) * step(0.0, vLoc.y) * step(vLoc.y, 1.2);
-      col += normCol(s > 0.91 ? uP3 : uP2) * led * (0.6 + 1.4 * uLevel.z) * clamp(1.5 - max(fw.x, fw.y) * 3.0, 0.0, 1.0);
+      col += normCol(s > 0.91 ? uP3 : uP2) * led * (0.6 + 1.4 * uLevel.z) * clamp(1.5 - max(fw.x, fw.y) * 3.0, 0.0, 1.0) * vPow;
     }
   }
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
@@ -431,12 +513,16 @@ void main() {
   float rib = smoothstep(0.42, 0.5, abs(f.x - 0.5));
   float win = step(0.86, hh) * (1.0 - smoothstep(0.25, 0.35, abs(f.x - 0.5))) * (1.0 - smoothstep(0.3, 0.42, abs(f.y - 0.5)));
   float blink = 0.4 + 0.6 * step(0.3, fract(hh * 13.0 + uBeatM * 0.25));
-  vec3 lamp = normCol(hh > 0.95 ? uP3 : uP2) * win * blink * 0.9;
+  // its own move: the wall powers down (or up) with the modules in front of it, along the same helix (the turn
+  // of a module there), and the light riding the front winds along its ribs into the core
+  float wp = powerAt(vW.z, PJ * 0.85 * fract((atan(vW.y, vW.x) - twist(nc) - uSpin) / TAU + mod(nc, NPER) * 0.013671875));
+  vec3 lamp = normCol(hh > 0.95 ? uP3 : uP2) * win * blink * 0.9 * wp;
   float dist = length(cameraPosition - vW);
   // a hot band of light running down the wall with the beat
   float dz = vW.z - uWave.x;
   float wave = uWave.y * (dz > 0.0 ? exp(-dz * 0.15) : exp(dz * 1.2)) * (0.3 + rib);
   vec3 col = vec3(0.012, 0.013, 0.016) * (1.0 + rib * 2.0) + lamp + normCol(uP1) * wave * 0.5;
+  col += mix(normCol(uP1), normCol(uP3), 0.35) * uPow.y * wp * (1.0 - wp) * 4.0 * (0.2 + rib);
   float dzc = vW.z - uCoreP.z;
   col += normCol(uCore) * uCoreI * 0.6 / (1.0 + dzc * dzc * 0.02) * (0.15 + rib * 0.4);
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
@@ -530,7 +616,9 @@ void main() {
     float chase = smoothstep(0.8, 1.0, ch) + smoothstep(0.8, 1.0, fract(ch + 0.5));
     float lvl = 0.35 + chase * (0.8 + uPulse) * (1.0 - 0.6 * uCalm) + uArrive * 1.4 + uDropE * 2.0;
     vec3 c = vPart > 1.5 ? hueOf(uEdge) * (1.4 + uArrive * 2.0) : normCol(mix(uP1, uP3, chase * 0.5)) * lvl;
-    col = c;
+    // its own move: the ring's lights go out segment by segment, round it like a clock; the hoop keeps an ember
+    // (as 1 - (1 - power) * k: exactly 1 at rest, where a mix(0.15, 1.0, 1.0) may round below it)
+    col = c * (1.0 - (1.0 - powerAt(vW.z, PJ * vSeg / 40.0)) * (vPart > 1.5 ? 0.85 : 1.0));
   } else {
     col = shadeMetal(vW, N, V, vec3(0.05), 0.3, 1.0);
   }
@@ -659,7 +747,7 @@ void main() {
   float v;
   if (uStreak > 0.5) {
     float x = abs(vQ.x), y = abs(vQ.y);
-    v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.2 * uDropE);
+    v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.2 * uDropE) * uPow.w;
     // a horizon line from the logo's ends outwards: faint across the letters, where it would fill
     // the gaps between the stacked bars
     // a lens flare: drawn over everything, absent across the logo, full from the logo's ends outwards
@@ -689,7 +777,7 @@ void main() {
     vec3 born = vec3(cos(ang) * 5.4, sin(ang) * 5.4, zz);
     vec3 vel = vec3(-cos(ang) * (1.5 + 3.0 * aRand.x), -sin(ang) * (1.5 + 3.0 * aRand.x), 2.0 + aRand.y * 6.0);
     p = born + vel * age * 0.9 + vec3(0.0, -1.5, 0.0) * age * age;
-    bright = (1.0 - age) * (1.0 - age) * clamp(uInt, 0.0, 1.0) * (1.0 - uCalm) * step(0.35, aRand.z) * 2.5;
+    bright = (1.0 - age) * (1.0 - age) * clamp(uInt, 0.0, 1.0) * (1.0 - uCalm) * step(0.35, aRand.z) * 2.5 * uPow.w;
     vCol = normCol(mix(uP3, uEdge, aRand.y)) * bright;
   } else {
     p.z = -mod(-position.z - uZm, 32.0);   // towards the camera, with the shaft
@@ -734,6 +822,18 @@ export class Machine implements Scene {
   bloom = 0.8;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(66, 16 / 9, 0.05, 400);
+  /**
+   * Its own exit and entrance (transitions-interface.md): at a breakdown the machine powers down (a band of light
+   * spirals down the shaft into the core from both ends, the panels die behind it and the modules draw back into
+   * the walls, the core takes the light in and settles to an ember behind the logo); at a return or a phrase it
+   * powers up out of its core (the same, backwards); on a drop it slams on (the cut, then in one beat the light
+   * bursts out of the core and the modules punch home). At a phrase it leaves through the set's zoom-through:
+   * down its own shaft into the middle.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
   private logo: THREE.Mesh;
   private ring: THREE.Mesh;
   private coreGlow: THREE.Mesh;
@@ -898,14 +998,20 @@ export class Machine implements Scene {
     M.uBeatM.value = mod(a.beatPos, 1024);
     M.uChase.value = mod(a.beatPos * 0.5, 1024);
 
+    // ---- its own move: the machine powers down (its exit) or up (its entrance; on a drop it slams on) ----
+    // exactly the usual picture while no own move plays and at exit 0 and arrive 1; a pure function of the value
+    // (nothing integrated, nothing started once), so a change that runs back leaves no trace
+    const coreF = powerMove(!f.own || f.exit > 0 ? 'down' : f.moment === 'drop' ? 'slam' : 'up', !f.own ? 0 : f.exit > 0 ? f.exit : f.arrive, M.uPow.value);
+    const beatL = M.uPow.value.w;   // the beat's light (wave, bevel flare, surge, sparks) goes with the power
+
     // ---- the beat wave, the bar's sweep, the phrase ----
     const bar = a.beatInBar === 0 ? 1 : 0;
     const waveAmp = inten * Math.pow(1 - fb, 1.3) * (0.75 + 0.5 * bar);
-    M.uWave.value.set(1.0 - 62 * Math.pow(fb, 0.8), waveAmp, bar * inten, fb);
+    M.uWave.value.set(1.0 - 62 * Math.pow(fb, 0.8), waveAmp * beatL, bar * inten, fb);
     if (a.onPhrase) this.surge = 0;
     this.surge = Math.min(99, this.surge + dt * bps);
-    M.uSurge.value.set(-62 + 64 * smooth01(this.surge / 1.5), this.surge < 2.5 ? (1 - this.surge / 2.5) * Math.max(0.25, inten) : 0);
-    M.uArrive.value = inten * Math.exp(-Math.pow((fb - 0.1) / 0.09, 2)) * (0.6 + 0.6 * bar) + 0.3 * pulse;
+    M.uSurge.value.set(-62 + 64 * smooth01(this.surge / 1.5), (this.surge < 2.5 ? (1 - this.surge / 2.5) * Math.max(0.25, inten) : 0) * beatL);
+    M.uArrive.value = (inten * Math.exp(-Math.pow((fb - 0.1) / 0.09, 2)) * (0.6 + 0.6 * bar) + 0.3 * pulse) * beatL;
     M.uGlint.value = -1.7 + 3.4 * smooth01(a.barPhase / 0.45);
     if (a.onBar) this.ringTarget += Math.PI / 20 * (a.beatIndex % 16 === 0 ? 5 : 1);
     this.ringRot += (this.ringTarget - this.ringRot) * (snap ? 1 : 1 - Math.exp(-dt * 9));
@@ -916,7 +1022,7 @@ export class Machine implements Scene {
     M.uDropE.value = a.dropFlash;
     M.uLevel.value.set(Math.min(1.5, this.lvB), Math.min(1.5, this.lvM), Math.min(1.5, this.lvH));
     const breathe = 0.5 + 0.5 * Math.sin(a.beatPos * Math.PI / 4);
-    M.uCoreI.value = (1.0 + 0.55 * pulse + 0.25 * Math.min(1.5, this.lvB) + 0.7 * a.dropFlash) * (1 - this.calm * (0.45 - 0.25 * breathe));
+    M.uCoreI.value = (1.0 + 0.55 * pulse + 0.25 * Math.min(1.5, this.lvB) + 0.7 * a.dropFlash) * (1 - this.calm * (0.45 - 0.25 * breathe)) * coreF;
     M.uBeatN.value = mod(Math.floor(a.beatPos), 4096);
 
     // ---- camera: always looking at the logo, which stays level on screen ----

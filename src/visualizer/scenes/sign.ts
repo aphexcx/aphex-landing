@@ -505,7 +505,6 @@ void main() {
   vec3 ro = cameraPosition;
   vec3 rd = vW - ro;
   rd = rd / max(length(rd), 1e-4);
-  float calm = uMisc.w;
 
   // ---- sky and the haze over the field, lit from the stage ----
   float el = rd.y;
@@ -532,7 +531,6 @@ void main() {
     vec2 lg = logo(pw / 8.8);
     vec3 logoC = uLogoCol * uStage.x * (lg.x * grid * 1.0 + lg.y * 0.25);
     col += (wall + logoC) * inWall;
-    col += uLogoCol * uStage.x * lg.y * 0.1 * (1.0 - inWall);
     // the frame round the screen
     float frame = sdown(0.0, 0.35, abs(max(box.x, box.y) - 0.3));
     col = mix(col, vec3(0.002), frame * 0.8);
@@ -549,7 +547,7 @@ void main() {
     }
     // the deck: a band of light under the screen
     float deck = sdown(0.0, 1.2, abs(h.y - 2.2) - 1.0) * sdown(0.0, 4.0, abs(h.x - (${STAGE_X.toFixed(1)})) - 22.0);
-    col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
+    if (deck > 0.0) col += uWashCol * deck * 0.25 * (0.6 + 0.4 * haze(h));
   }
 
   // ---- the haze over the stage, lit by its lights: a glowing cloud low behind the totem and the crowd ----
@@ -721,7 +719,7 @@ void main() {
   vec4 mv = viewMatrix * vec4(wp, 1.0);
   float dist = max(-mv.z, 0.05);
   gl_PointSize = clamp(uPx * (0.004 + aSeed.w * 0.004) / dist, 1.0, 6.0);
-  vFade *= smoothstep(0.25, 0.6, dist) * (uPx * (0.004 + aSeed.w * 0.004) / dist) / gl_PointSize;
+  vFade *= smoothstep(0.25, 0.6, dist) * min(1.0, (uPx * (0.004 + aSeed.w * 0.004) / dist) / gl_PointSize);
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -752,6 +750,7 @@ uniform vec4 uPortal;      // the dot the camera dives into: centre (pixels), ra
 uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of the dot it is in
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
 uniform vec3 uSignCol2;    // and a second colour of the palette, for every other row of bulbs
+uniform vec3 uSignHot;     // the dot's own colour (not held down in luminance): the disc the dive opens
 ${SDOWN}
 
 // one orb of radius rad at c: its emission seen along the ray (lit = its colour)
@@ -854,8 +853,11 @@ void main() {
     float dpx = length(gl_FragCoord.xy - uPortal.xy);
     float m = sdown(R * 0.9, R, dpx);
     // small, the disc is the dot's own hot core (as the face draws it); bigger, it opens into the inside
-    float mx = max(uSignCol.r, max(uSignCol.g, uSignCol.b));
-    vec3 hot = mix(uSignCol, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * 0.6 * uExit.w;
+    float mx = max(uSignHot.r, max(uSignHot.g, uSignHot.b));
+    vec3 hot = mix(uSignHot, vec3(mx), 0.35 * smoothstep(0.3, 1.0, mx) * sdown(2.0, 14.0, R)) * mix(4.2, 1.3, smoothstep(2.0, 30.0, R)) * uExit.w;
+    // lit as the face lights a dot: a dome, hotter in the middle, and its halo
+    float lensP = sqrt(max(0.0, 1.0 - sq(dpx / R)));
+    hot = hot * (0.3 + 0.7 * lensP * lensP) + uSignHot * mix(1.1, 0.35, smoothstep(2.0, 30.0, R)) * exp(-sq(dpx / R * ${CORE_R.toFixed(3)}) * 12.0);
     float open = smoothstep(14.0, 260.0, R);
     vec3 inner = uSignCol * 1.2 * sdown(0.0, min(R * 0.3, 90.0), R - dpx) * (1.0 - smoothstep(300.0, 1400.0, R));
     col = mix(hot, col + inner, open);
@@ -1144,6 +1146,7 @@ export class Sign extends Base {
     uExit: { value: new THREE.Vector4() },
     uSignCol: { value: new THREE.Color() },
     uSignCol2: { value: new THREE.Color() },
+    uSignHot: { value: new THREE.Color() },
   };
   private dustU = { uDrift: { value: new THREE.Vector3() } };
 
@@ -1159,6 +1162,7 @@ export class Sign extends Base {
   private from: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
   private to: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
   private cur: RigPose = { eye: new THREE.Vector3(), look: new THREE.Vector3(), fov: 60, roll: 0, reveal: 0 };
+  private dtC = 0;           // this frame's dt, clamped (for the glides outside update())
   private phraseNo = 0;      // phrases since the music's phrase origin
   private figWin = 0;         // 0..1: a figure plays and the word is off the bar (the camera shows the stage's logo)
   private transStart = -1e9;
@@ -1366,6 +1370,7 @@ export class Sign extends Base {
   update(f: Frame): void {
     const a = f.audio;
     const dt = clamp(fin(f.dt), 0, 0.1);
+    this.dtC = dt;
     const bpm = fin(a.bpm) > 0 ? a.bpm : 0;
     const beatPos = fin(a.beatPos);
     const phase = clamp(fin(a.beatPhase), 0, 1);
@@ -1423,7 +1428,9 @@ export class Sign extends Base {
     // the figure's bar: the look eases down to the stage over the beat before it and back up over its last beat
     this.figWin = fig !== FIG.NONE ? smooth(FIG_FROM - 1, FIG_FROM, pb) * (1 - smooth(15, 16, pb)) : 0;
     this.hue = signHue(wayVariant);
-    this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pb, beatPos, phase, kick, inten, bass);
+    // coming out of the dive the next way is drawn whole (at its phrase's beat 6): typing must not be deleting
+    const pbDraw = this.diving && b >= 12 ? 6 + phase : pb;
+    this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pbDraw, beatPos, phase, kick, inten, bass);
     this.ledTex.needsUpdate = true;
     this.computeLight();
 
@@ -1488,7 +1495,7 @@ export class Sign extends Base {
     this.dome.updateMatrixWorld(true);
 
     // ---- the inside of the sign ----
-    this.updateTunnel(b, beatPos, phase);
+    this.updateTunnel(b, beatPos);
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1512,6 +1519,7 @@ export class Sign extends Base {
     // its colours from its first frame, whatever the frame rate (they glide after it, with the palette)
     this.u.uSignCol.value.copy(capLum(this.ledColor(this.diveHue, this.tc), 0.5));
     this.u.uSignCol2.value.copy(capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5));
+    this.ledColor(this.diveHue, this.u.uSignHot.value);
     // it comes out to the next phrase's look
     this.setPose(this.from, poseFor(variant + 1));
     this.setPose(this.to, poseFor(variant + 1));
@@ -1580,11 +1588,9 @@ export class Sign extends Base {
     const look = this.tmpLook.copy(barC).add(P.look);
     look.y -= this.figWin * P.reveal;
     if (!this.haveLook) { this.lookS.copy(look); this.haveLook = true; }
-    this.lookS.lerp(look, 1 - Math.exp(-fin(f.dt) * 3.5));
+    this.lookS.lerp(look, 1 - Math.exp(-this.dtC * 3.5));
     const roll = P.roll + 0.018 * Math.sin(time * 0.9 + 0.3);
-    if (!this.diving || b >= 12) {
-      this.aim(eye, this.lookS, roll, P.fov);
-    }
+    if (!this.diving) this.aim(eye, this.lookS, roll, P.fov);
     if (this.diving && b < 12) {
       // ---- into the dot: the distance to it shrinks by the same factor every beat ----
       const d = dotPosition(this.targetCol, this.targetRow, this.tmpDot);
@@ -1627,7 +1633,7 @@ export class Sign extends Base {
   private invQ = new THREE.Quaternion();
 
   // ---------------------------------------------------------------------------------------------------
-  private updateTunnel(b: number, beatPos: number, phase: number): void {
+  private updateTunnel(b: number, beatPos: number): void {
     const u = this.u;
     if (!this.diving || b < 1.0) { this.tunnelOn(false); this.world.visible = true; return; }
     this.tunnelOn(true);
@@ -1662,10 +1668,11 @@ export class Sign extends Base {
     u.uTC.value.set(Math.tan(58 * Math.PI / 360), 2 * Math.tan(58 * Math.PI / 360) / Math.max(1, H), -beatPos * 0.5 % 1, fadeOut);
     // the colour of the dot dived into
     capLum(this.ledColor(this.diveHue, this.tc), 0.5);
-    u.uSignCol.value.lerp(this.tc, 0.08);
+    u.uSignCol.value.lerp(this.tc, 1 - Math.exp(-this.dtC * 5));
     capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
-    u.uSignCol2.value.lerp(this.tc2, 0.08);
-    void phase;
+    u.uSignCol2.value.lerp(this.tc2, 1 - Math.exp(-this.dtC * 5));
+    this.ledColor(this.diveHue, this.tc3);
+    u.uSignHot.value.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1823,8 +1830,9 @@ export class Sign extends Base {
       case WAY.DIVE: {
         // the colour cycle running through the letters (the firmware steps its colour each column)
         const slow = way === WAY.CYCLE_SLOW;
-        this.gradStep = way === WAY.DIVE ? 0.006 : 0.018;
-        this.gradBase = hue - beatPos * (way === WAY.DIVE ? 0.01 : slow ? 0.03 : 0.125);
+        // the dive's word is the dive's one colour: the dot it opens into is the colour of the portal
+        this.gradStep = way === WAY.DIVE ? 0 : 0.018;
+        this.gradBase = way === WAY.DIVE ? hue : hue - beatPos * (slow ? 0.03 : 0.125);
         this.bright = slow ? 0.78 : 0.8 + 0.2 * Math.exp(-phase * 4);
         this.flashW = slow ? 0 : Math.max(kf * 0.6, landing);
         px.text(word, chonk, Math.floor((COLS - wC) / 2), 99, this.paintGrad);
@@ -1929,7 +1937,7 @@ export class Sign extends Base {
     u.uStageW.value.set(STAGE_X / 70, 0.18, -1).normalize();
     // the stage
     // while a figure plays and the word is off the bar, the stage's logo carries the name
-    this.logoBoost += ((this.figureOn ? 1 : 0) - this.logoBoost) * (1 - Math.exp(-fin(f.dt) * 6));
+    this.logoBoost += ((this.figureOn ? 1 : 0) - this.logoBoost) * (1 - Math.exp(-this.dtC * 6));
     u.uStage.value.set((1.0 + 0.35 * Math.exp(-phase * 5) * peak * inten) * (0.8 + 0.2 * peak) * (1 + 0.45 * this.logoBoost), (beatPos / 8) % 1, (beatPos / 4) % 1, fin(f.travel));
     u.uMisc.value.set(2 * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, U.uRes.value.y), 0.55 + 0.6 * this.flare * peak, peak * Math.min(1, inten), calm);
     u.uJump.value = 0.09 * peak * Math.min(1, inten);
