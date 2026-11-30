@@ -846,17 +846,19 @@ test('Flythrough: the ignition forward, called off and resumed: nothing pops, th
   const bad: string[] = [];
   const rows: string[] = [];
   const bpm = 174, rate = function (B: number, at: number): number { return Math.max(1, at * B / 4) / B; };
-  for (const B of [1, 12 / 7, 3, 6]) for (const ph of [0, 0.08, 2 / 7, 0.38, 0.64]) for (const kind of ['forward', 'calloff', 'resume']) {
+  for (const B of [1, 12 / 7, 3, 6]) for (const ph of [0, 0.08, 2 / 7, 0.38, 0.64]) for (const kind of ['forward', 'calloff', 'resume', 'twice']) {
     const s = fresh(1)[0];
     const start = 16 + ph;
     // arrive as the director moves it: forward 1/B a beat; called off at 0.7, back at its undo speed; resumed at 0.3
+    // the turns: called off at 0.7; resumed at 0.3; ('twice') called off again at 0.9, after it passed where it first turned
+    const turns = kind === 'forward' ? [] : kind === 'calloff' ? [0.7] : kind === 'resume' ? [0.7, 0.3] : [0.7, 0.3, 0.9];
     let ar = 0, dir = 1, last = start;
     const at: Array<[number, number]> = [];
-    side([s], 12, start + B + 6, bpm, function (p) {
+    side([s], 12, start + 3 * B + 8, bpm, function (p) {
       const db = Math.max(0, p - Math.max(last, start)); last = Math.max(last, p);
       if (p > start) {
-        if (dir > 0) { ar = Math.min(1, ar + db / B); if (kind !== 'forward' && ar >= 0.7 && at.length === 0) { dir = -1; at.push([p, ar]); } }
-        else { ar = Math.max(0, ar - db * rate(B, 0.7)); if (kind === 'resume' && ar <= 0.3) { dir = 1; at.push([p, ar]); } }
+        if (dir > 0) { ar = Math.min(1, ar + db / B); if (at.length < turns.length && ar >= turns[at.length]) { dir = -1; at.push([p, ar]); } }
+        else { ar = Math.max(0, ar - db * rate(B, 0.7)); if (at.length < turns.length && ar <= turns[at.length]) { dir = 1; at.push([p, ar]); } }
       }
       return { own: true, moment: 'return', moveBeats: B, exit: 0, arrive: ar };
     }, function () { return {}; }, (function () {
@@ -880,6 +882,27 @@ test('Flythrough: the ignition forward, called off and resumed: nothing pops, th
     })());
     rows.push(B.toFixed(2) + '/' + ph.toFixed(2) + '/' + kind);
   }
-  assert.ok(rows.length === 60);
+  assert.ok(rows.length === 80);
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
+});
+
+test('Flythrough: enter() starts an entrance fresh, whatever an earlier one left (a called-off return cut short, then a drop)', function () {
+  const [a, b] = fresh(2);
+  // a: a return's ignition called off at 0.7 and left mid-retreat: the show leaves the screen, no more updates
+  side([a], 12, 20, 174, function (p) {
+    const ar = p < 16 ? 0 : p < 18.1 ? Math.min(1, (p - 16) / 3) : Math.max(0, 0.7 - (p - 18.1) / 3);
+    return { own: true, moment: 'return', moveBeats: 3, exit: 0, arrive: ar };
+  }, function () { return {}; }, function () { /* */ });
+  a.enter(); b.enter();
+  // both come in again on a drop whose first seen frame is already a little way in: the lights must match frame for frame
+  const bad: string[] = [];
+  side([a, b], 40.03, 42, 174, function (p) {
+    return { own: true, moment: 'drop', moveBeats: 1, exit: 0, arrive: Math.min(1, Math.max(0, p - 40)) };
+  }, function () { return {}; }, function (p) {
+    const ua = (a as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+    const ub = (b as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
+    const d = firstDiff(ua.uLights.value.toArray().concat(ua.uLitW.value.toArray()), ub.uLights.value.toArray().concat(ub.uLitW.value.toArray()));
+    if (d && bad.length < 3) bad.push('beat ' + p.toFixed(3) + ': ' + d);
+  });
+  assert.deepEqual(bad, []);
 });
