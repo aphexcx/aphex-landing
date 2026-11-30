@@ -355,6 +355,9 @@ void main() {
 }
 `;
 
+/** A finite number, or the fallback: a bad frame never reaches the shader or the state carried on. */
+function fin(x: number, d: number): number { return Number.isFinite(x) ? x : d; }
+
 /** lherm's torus tunnel, travelled, with the Aphex logo riding in it. */
 export class Shaderlamp extends ShaderScene {
   private uCamPos = { value: new THREE.Vector3(0, 0, 1) };
@@ -383,6 +386,12 @@ export class Shaderlamp extends ShaderScene {
   private nod = 0;
   private nodV = 0;
   private kickE = 0;
+  // the drawn journey (only ever forward) and the journey() it last saw
+  private drawn = 0;
+  private lastJ = NaN;
+  // the two-bar swing of the light across the logo (glides when a drop re-sets the phrase)
+  private swing = 0;
+  private swingSet = false;
 
   // scratch vectors (nothing is allocated per frame)
   private er = new THREE.Vector3();
@@ -413,6 +422,8 @@ export class Shaderlamp extends ShaderScene {
     this.nod = 0;
     this.nodV = 0;
     this.kickE = 0;
+    this.lastJ = NaN;
+    this.swingSet = false;
   }
 
   resize(w: number, h: number): void {
@@ -424,6 +435,8 @@ export class Shaderlamp extends ShaderScene {
     if (!a) return;
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1);
     const bps = Math.max(a.bpm || 0, 60) / 60;
+    const t = fin(f.t, 0);
+    const phase = fin(a.beatPhase, 0);
 
     // ---- the look for this phrase, eased in over a few beats ----
     const li = mod(f.variant | 0, LOOKS.length);
@@ -447,8 +460,16 @@ export class Shaderlamp extends ShaderScene {
     }
     const L = this.cur;
 
-    // ---- travel round the torus ----
-    const j = journey(f);
+    // ---- travel round the torus: the DRAWN journey only ever moves forward ----
+    // journey() is the travel plus the beat's shove; when a drop re-sets the music's beat clock mid-beat
+    // the shove falls back to nothing and journey() steps back: the drawn journey waits for it instead.
+    const jr = journey(f);
+    if (Number.isFinite(jr)) {
+      if (!Number.isFinite(this.lastJ)) this.drawn = jr;
+      else if (jr > this.lastJ) this.drawn += jr - this.lastJ;
+      this.lastJ = jr;
+    }
+    const j = this.drawn;
     const ang = (mod(j, LAP_BEATS) / LAP_BEATS) * Math.PI * 2;
     this.uCamAng.value = ang;
     this.uFlow.value = mod(j * FLOW_PER_BEAT, 1);
@@ -468,7 +489,7 @@ export class Shaderlamp extends ShaderScene {
     this.right.copy(this.tmp);
     const pos = this.uCamPos.value;
     pos.set(0, 0, -0.2).addScaledVector(this.er, 1 + L.rho);
-    pos.y += L.h + 0.015 * Math.sin(f.t * 0.7);
+    pos.y += L.h + 0.015 * Math.sin(t * 0.7);
     this.tmp.copy(this.fwd).negate();
     this.m4.makeBasis(this.right, this.up, this.tmp);
     this.uCamRot.value.setFromMatrix4(this.m4);
@@ -478,11 +499,15 @@ export class Shaderlamp extends ShaderScene {
     const kick = Math.max(0, Math.min(1, a.kick || 0));
     this.kickE = Math.max(kick, this.kickE - dt * 4);
     this.uKickE.value = this.kickE;
-    this.uBP.value = a.beatPhase || 0;
-    const bar = a.barPhase || 0;
-    // a light swings across the logo and back every two bars (no jump at the bar line)
-    const two = (mod(a.beatIndex || 0, 8) + (a.beatPhase || 0)) / 8;
-    this.uSweep.value = -1.2 * Math.cos(two * Math.PI * 2);
+    this.uBP.value = phase;
+    // a light swings across the logo and back every two bars, on the music's bars; when a drop re-sets
+    // the phrase it glides to its new place instead of jumping
+    const target = (mod(fin(a.beatIndex, 0), 8) + phase) / 8;
+    if (!this.swingSet) { this.swing = target; this.swingSet = true; }
+    let off = target - this.swing;
+    off -= Math.round(off);
+    this.swing = mod(this.swing + dt * bps / 8 + off * Math.min(1, dt), 1);
+    this.uSweep.value = -1.2 * Math.cos(this.swing * Math.PI * 2);
 
     // the logo nods on each kick and springs back
     if (a.onKick) this.nodV += 0.9 * Math.min(1, 0.3 + (a.intensity || 0));
@@ -492,13 +517,13 @@ export class Shaderlamp extends ShaderScene {
     // ---- the logo rides ahead of the camera ----
     const lp = this.uLogoPos.value;
     lp.copy(pos).addScaledVector(this.fwd, L.dist);
-    lp.addScaledVector(this.up, 0.01 * Math.sin(f.t * 0.9));
+    lp.addScaledVector(this.up, 0.01 * Math.sin(t * 0.9));
     const sc = Math.min(0.56 * this.aspect, 1.6) * L.dist / L.focal;
     this.uLogoScale.value = sc * (1 + 0.03 * this.kickE * Math.min(1, a.intensity || 0));
     this.uLogoAng.value = Math.atan2(lp.x, lp.z + 0.2);
-    // orientation: facing the camera, with a slow sway and the nod
-    const yaw = 0.16 * Math.sin(f.t * 0.37) + 0.06 * Math.sin(bar * Math.PI * 2);
-    const pitch = 0.08 * Math.sin(f.t * 0.29) - this.nod;
+    // orientation: facing the camera, with a slow sway, a sway on the bar (from the swing) and the nod
+    const yaw = 0.16 * Math.sin(t * 0.37) + 0.06 * Math.sin(this.swing * Math.PI * 4);
+    const pitch = 0.08 * Math.sin(t * 0.29) - this.nod;
     this.lf.copy(this.fwd).negate();
     this.lr.copy(this.right).multiplyScalar(Math.cos(yaw)).addScaledVector(this.lf, Math.sin(yaw));
     this.lf.crossVectors(this.lr, this.up).normalize();
