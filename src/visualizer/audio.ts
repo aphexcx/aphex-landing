@@ -36,7 +36,9 @@ export interface AudioFrame {
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
   onBreakdown: boolean;
-  onFalseReturn: boolean; // the kick that ended a breakdown was a lone hit: back in the breakdown
+  // The kick that ended a breakdown was a lone hit: back in the breakdown. The engine always sets it;
+  // a frame built elsewhere (a scene's or a test's) may leave it out: absent means no call-off
+  onFalseReturn?: boolean;
 }
 
 const MIN_BPM = 85;
@@ -508,26 +510,28 @@ export class AudioEngine {
     const beatSec = 60 / this.bpm;
     const kickless = time - this.lastKick > Math.max(1.6, beatSec * 3.5);
     const kicking = this.kickTimes.length >= 3;
-    // Nothing arrives: no breakdown, and time without input never counts towards one
-    if (!hearing) { this.inBreakdown = false; this.lowSince = -1; this.backKick = -1; this.waitKick = -1; }
-    // A return waiting for its proof: another kick within two bars and it stands; none, and it was a
-    // lone hit: called off, back into the breakdown it interrupted, which goes on as it was (the drop
-    // it flashed is not spent)
     const proofSec = PROOF_BEATS * beatSec;
-    if (this.backKick >= 0) {
-      if (this.lastKick !== this.backKick) this.backKick = -1;
-      else if (time - this.backKick > proofSec) {
-        this.backKick = -1;
-        this.inBreakdown = true;
-        this.lowSince = this.backLowSince;
-        this.lastDrop = this.backLastDrop;
-        this.lastWrong = time;
-        f.onFalseReturn = true;
-      }
+    // Nothing arrives: no breakdown, and time without input never counts towards one; a return waiting
+    // for its proof ends without a verdict, and a doubtful first kick is forgotten
+    if (!hearing) {
+      this.inBreakdown = false;
+      this.lowSince = -1;
+      if (this.backKick >= 0) this.endReturn('lost', time, f);
+      this.waitKick = -1;
     }
+    // A return waiting for its proof: another kick within two bars and it stands; none, and it was a lone hit
+    if (this.backKick >= 0) {
+      if (this.lastKick !== this.backKick) this.endReturn('proven', time, f);
+      else if (time - this.backKick > proofSec) this.endReturn('called off', time, f);
+    }
+    // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
+    if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
+    // A kick in the last quarter second: the drop below can end a breakdown on it, so none begins on it
+    const fresh = time - this.lastKick < 0.25;
     if (!signal || (ratio < 0.22 && !kicking) || kickless) {
-      if (this.lowSince < 0) this.lowSince = time;
-      if (!this.inBreakdown && this.backKick < 0 && time - this.lowSince > 3 && warm) {
+      // While a return waits for its proof nothing counts towards a breakdown: the wait settles it
+      if (this.lowSince < 0 && this.backKick < 0) this.lowSince = time;
+      if (!this.inBreakdown && this.backKick < 0 && !fresh && time - this.lowSince > 3 && warm) {
         this.inBreakdown = true;
         f.onBreakdown = true;
       }
@@ -535,11 +539,10 @@ export class AudioEngine {
       this.lowSince = -1;
     }
     // Drop: the kick slams back in with full bass after a real breakdown
-    if (this.inBreakdown && signal && fastRatio > 0.55 && time - this.lastKick < 0.25) {
+    if (this.inBreakdown && signal && fastRatio > 0.55 && fresh) {
       // Soon after a return that was called off, a return waits inside the breakdown for its
       // second kick and stands with it
       const doubt = time - this.lastWrong < DOUBT_SEC;
-      if (this.waitKick >= 0 && this.lastKick - this.waitKick > proofSec) this.waitKick = -1;
       const proven = this.waitKick >= 0 && this.lastKick !== this.waitKick;
       if (doubt && !proven) {
         if (this.waitKick < 0) this.waitKick = this.lastKick;
@@ -595,6 +598,27 @@ export class AudioEngine {
     this.intensity += ema(dt, target > this.intensity ? 0.3 : 1.5) * (target - this.intensity);
     f.intensity = this.intensity;
     return f;
+  }
+
+  /**
+   * The return waiting for its proof ends one of three ways, and everything the wait armed or saved is
+   * settled on each. Proven (another kick came): it stands, its flash spent the drop. Called off (none
+   * within two bars): a lone hit; back into the breakdown as it was, the drop not spent, and returns
+   * wait for their proof for DOUBT_SEC. Lost (nothing arrives): no verdict, the drop not spent.
+   */
+  private endReturn(how: 'proven' | 'called off' | 'lost', time: number, f: AudioFrame): void {
+    if (how === 'called off') {
+      this.inBreakdown = true;
+      this.lowSince = this.backLowSince;
+      this.lastWrong = time;
+      f.onFalseReturn = true;
+    } else {
+      this.lowSince = -1; // the drums are back, or nothing arrives: the wait counted no low time
+    }
+    if (how !== 'proven') this.lastDrop = this.backLastDrop;
+    this.backKick = -1;
+    this.backLowSince = -1;
+    this.backLastDrop = -1e9;
   }
 
   /** One ~10ms hop of band energies (mean square per band). */

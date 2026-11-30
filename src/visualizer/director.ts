@@ -190,8 +190,9 @@ export class Director {
       if (this.want !== this.playing) {
         if (this.want === 'break') {
           if (a.onFalseReturn && this.rest && !this.broken.has(this.rest)) {
-            // A lone hit, not the kick: back to the breakdown it interrupted
-            this.switchTo(this.rest, a, 2, 0);
+            // A lone hit, not the kick: back to the breakdown it interrupted (a key may have gone there already)
+            if (this.cur.scene === this.rest) this.playing = 'break';
+            else this.switchTo(this.rest, a, 2, 0);
           } else {
             // Breakdown: let the hype scene melt away over two bars
             this.switchTo(this.pick('break'), a, 8, 0);
