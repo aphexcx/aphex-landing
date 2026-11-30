@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { Director } from '../src/visualizer/director';
 import { Kind, Moves, PALETTES, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { flashLevel } from '../src/visualizer/transitions';
+import { flashLevel, OWN_DROP_FLASH } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -49,4 +49,22 @@ test('a drop with no own entrance keeps the page\'s flash as it was (the flash c
   const r = whiteShare({ arrive: { drop: 'flash-cut' } });
   assert.equal(r.flash, 1);
   assert.ok(r.share > 0.5, 'the bang: over half white for ' + (100 * r.share).toFixed(0) + '% of the beat');
+});
+
+test('a rehearsal of a drop (?look=drop) just after a real drop: an own entrance keeps its share of the flash', function () {
+  const r = show('r', 'break'), p = show('p', 'peak', { arrive: { drop: { own: 1, under: 'cut' } } });
+  const d = new Director([r, p], 0, 1);
+  assert.equal(d.rehearse('drop', [r, p]), true);
+  const bpm = 128;
+  let t = 0, prev = -1e-9, began = false;
+  for (let b = bpm / 3600; b < 17 && !began; b += bpm / 3600) {
+    t += 1 / 60;
+    const bi = Math.floor(b), onBeat = bi > Math.floor(prev);
+    const realDrop = prev < 15.9 && b >= 15.9; // a real drop a tenth of a beat before the rehearsal's phrase line
+    d.update(Object.assign(frame(t, bpm, false, b, realDrop ? 1 : 0, realDrop), { onBeat, onBar: onBeat && bi % 4 === 0, onPhrase: onBeat && bi % 16 === 0 }));
+    prev = b;
+    if (d.change && d.change.plan.moment === 'drop' && d.cur.scene === p) began = true;
+  }
+  assert.ok(began, 'the rehearsal brought p in on its drop');
+  assert.equal(d.flash, OWN_DROP_FLASH);
 });
