@@ -506,6 +506,95 @@ test('Liquid Metal: in its own moves no spot of the pool goes bare or fills in o
   assert.deepEqual(bad, [], rows.join('; '));
 });
 
+// ---- Round 2 (gate r1, major 1): nothing of the metal where the metal is not ----
+// Every layer the show draws on or over the pool, or pushes into its ripple grid, follows the front: as much as the
+// metal at its spot, never more. The pool's own layers (the swell and ripples with the letters mirrored in it, the
+// lip, the walls' mirror) are drawn x the metal there; a push into the grid (a kick's splash, a drip, a bead's
+// landing, the letters' thump) and the beads a splash throws are gated by the metal SURELY there (the front's metal
+// for the swell's highest, 0.93: never more than what is drawn for any swell). Checked against the shader's own
+// source (each layer's gate is in its line) and, on a mirror of its pourWet, over the pool for every swell.
+
+const SEG = 0.42, LOBE = 0.22, SWELL_MAX = 0.93;
+/** The shader's pourWet: the metal at pool spot (x, y) with the swell there h0, for lmFront = [front, edge, reach]. */
+function pourWetAt(fr: number[], x: number, y: number, h0: number): number {
+  if (fr[0] >= 2) return 1;
+  const d = Math.hypot(Math.max(Math.abs(x) - SEG, 0), y);
+  return smooth01((fr[0] - Math.min((d + LOBE * h0) / fr[2], 1)) / fr[1]);
+}
+/** The image pass and Buffer A as the kit builds them. */
+function passSource(id: string): string { return liquidMetal().passes.filter(function (p) { return p.id === id; })[0].material.fragmentShader; }
+
+// layer: [its name, the pass, a pattern its gate must match in that pass's source, its strength at a spot as a share of the metal]
+const LAYERS: Array<[string, string, RegExp, (fr: number[], x: number, y: number, h0: number) => number]> = [
+  ['the pool: the swell, the ripples, the meniscus, the letters mirrored in it', 'image', /col = mix\(bareFloor\(rd\), col, wet\);/, pourWetAt],
+  ['the lip (the metal\'s own normal, its colour drawn x the metal)', 'image', /g -= [^;]*POUR_LIP\*4\.\*wet\*\(1\. - wet\)/, pourWetAt],
+  ['the letters\' walls mirroring the pool', 'image', /c = mix\(bareFloor\(r\), c, pourWet\(qq, h0\)\);/, pourWetAt],
+  ['the beads a kick\'s splash throws', 'image', /float vis = lmFront\.x < 2\. \? pourWet\(sp\.xy, SWELL_MAX\) : 1\.;/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+  ['a kick\'s splash pushed into the ripple grid', 'A', /h -= sure\*lmSplashNow\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+  ['a drip pushed into the ripple grid', 'A', /h -= sure\*lmDrip\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+  ['a bead\'s landing pushed into the ripple grid', 'A', /h -= sure\*\.35\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+  ['the letters\' thump pushed into the ripple grid', 'A', /h -= sure\*lmThump\*/, function (fr, x, y) { return pourWetAt(fr, x, y, SWELL_MAX); }],
+];
+
+test('Liquid Metal: nothing of the metal where the metal is not (every layer x exit and entrance x front 0, mid, full)', function () {
+  const image = passSource('image'), bufA = passSource('A');
+  // the shader's gate: the metal there, spots past what the camera sees counted at its edge; and Buffer A's 'sure'
+  assert.ok(/float pourWet\(vec2 q, float h0\)\{\s*return smoothstep\(0\., 1\., \(lmFront\.x - min\(\(length\(pourOut\(q\)\) \+ POUR_LOBE\*h0\)\/lmFront\.z, 1\.\)\)\/lmFront\.y\);/.test(bufA),
+    'pourWet (shared by both passes) is the mirror\'s: a spot past what the camera sees counts as at its edge');
+  assert.ok(/float sure = 1\.;\s*if\(lmFront\.x < 2\.\) sure = pourWet\(q, SWELL_MAX\);/.test(bufA), 'Buffer A gates its pushes by the metal surely at the texel');
+  const states: Array<[string, Change, string]> = [
+    ['exit 1 (all drained)', { exit: 1, moment: 'break', own: true, moveBeats: 8 }, 'none'],
+    ['exit 0.5', { exit: 0.5, moment: 'break', own: true, moveBeats: 8 }, 'mid'],
+    ['exit 0 (at rest)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }, 'full'],
+    ['arrive 0 (none yet)', { arrive: 0, moment: 'return', own: true, moveBeats: 3 }, 'none'],
+    ['arrive 0.5', { arrive: 0.5, moment: 'return', own: true, moveBeats: 3 }, 'mid'],
+    ['arrive 1 (at rest)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }, 'full'],
+  ];
+  const rows: string[] = [];
+  LAYERS.forEach(function ([name, pass, gate, strength]) {
+    assert.ok(gate.test(pass === 'A' ? bufA : image), name + ': its gate is not in the ' + pass + ' pass\'s source (' + gate + ')');
+    states.forEach(function ([label, change, kind]) {
+      const steps: Step[] = [];
+      for (let i = 0; i < 12; i++) steps.push({ dt: 1 / 60, change });
+      const fr = playSteps(steps, 128)[11].lmFront;
+      let most = 0, least = 1, worst = -1, where = '';
+      for (let x = -2.6; x <= 2.6; x += 0.05) {
+        for (let y = -2; y <= 2; y += 0.05) {
+          [0, 0.31, 0.62, SWELL_MAX].forEach(function (h0) {
+            const v = strength(fr, x, y, h0), drawn = pourWetAt(fr, x, y, h0);
+            most = Math.max(most, v); least = Math.min(least, v);
+            if (v - drawn > worst) { worst = v - drawn; where = x.toFixed(2) + ',' + y.toFixed(2) + ' swell ' + h0; }
+          });
+        }
+      }
+      assert.ok(worst <= 1e-12, name + ', ' + label + ': ' + worst.toFixed(4) + ' more than the metal there at ' + where);
+      if (kind === 'none') assert.equal(most, 0, name + ', ' + label + ': drawn where no metal is');
+      if (kind === 'full') assert.equal(least, 1, name + ', ' + label + ': not whole at rest');
+      if (kind === 'mid') assert.ok(most === 1 && least === 0, name + ', ' + label + ': the move shows in it (' + least + ' .. ' + most + ')');
+    });
+    rows.push(name);
+  });
+  console.log('# layers x 6 states: ' + rows.length + ' x 6 = ' + rows.length * 6 + ' rows');
+});
+
+// Gate r1, minor 2: at the end of a pour (and the start of a drain) the walls' grazing reflections sample the pool
+// past what the camera sees: those spots count as at its edge, so they are metal with the rest and nothing snaps.
+test('Liquid Metal: at a pour\'s end and a drain\'s start the pool past what the camera sees is metal too (no snap in the walls\' mirror)', function () {
+  WHOLE.forEach(function (m) {
+    const own = { own: true, moment: m.moment, moveBeats: m.beats };
+    const near = pourFront(Object.assign({}, AT_REST, own, m.side === 'exit' ? { exit: 1e-6 } : { arrive: 1 - 1e-6 }));
+    const fr = [near[0], near[1], 0.79];
+    for (const d of [0.5, 1, 1.5, 3, 8]) assert.ok(pourWetAt(fr, SEG + d, 0, SWELL_MAX) > 0.999, m.name + ': bare ' + d + ' out');
+  });
+  assert.ok(/min\(\(length\(pourOut\(q\)\) \+ POUR_LOBE\*h0\)\/lmFront\.z, 1\.\)/.test(passSource('image')), 'the shader counts a spot past the reach as at its edge');
+});
+
+// Gate r1, minor 3: the lip leans away from the letters' midline, which turns over across it in the gaps between the
+// letters; it is let go at the midline, so it has no crease there.
+test('Liquid Metal: the lip is let go along the letters\' midline (no crease where its lean turns over)', function () {
+  assert.ok(/g -= [^;]*\*smoothstep\(0\., \.03, length\(po\)\);/.test(passSource('image')), 'the lip fades to nothing within 0.03 of the midline');
+});
+
 // The front is a share of what the camera sees: seenReach must be the farthest spot from the letters' midline over
 // the whole screen, for any camera the scene can set (its looks, the drift, the camera risen by a move), at any aspect.
 test('Liquid Metal\'s front spans what the camera sees: seenReach is the farthest seen spot, over every pixel, any camera', function () {
