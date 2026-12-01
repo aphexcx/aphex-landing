@@ -1218,3 +1218,81 @@ test('Sign: no point of the fur goes through the bar, the faces of dots or the p
   const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
   assert.deepEqual(bad, [], rows.length + ' rows');
 });
+
+// The fur round the bar's edges, ends and corners (Afik, 2026-12-01: "corners need to be fuzzy too, right now corners
+// are relatively bald"). How much fur there is in the pile, region by region of the bar's outline: every lock and
+// stray fibre of the bar's fur as the code roots and points it (its straight centre line at rest, its width times its
+// length), summed where it lies 5 to 40 mm out of the bar's box, over that region's share of the shell's volume. A
+// region is which of |P - c| - h are out: one (a face: the top, the bottom, an end, the frame round the dots; the dots'
+// own column is left out, they stay clear), two (an edge: a long one, or one of an end's four), three (a corner). An
+// edge is three sectors round it and a corner four (its diagonal and towards each of its three faces): the fuzz must
+// stand out in every direction of it, as real fur does where faces meet, so each counts as its worst sector.
+test('Sign: every edge, end and corner of the bar is as fuzzy as its faces, its fur standing out in every direction round each corner, and the frame beside the dots as furry as above and below them', function () {
+  const G = GEOM;
+  const s = new Sign();
+  const sc = s as unknown as { furMat: THREE.ShaderMaterial; fuzzMat: THREE.ShaderMaterial };
+  const D1 = 0.005, D2 = 0.04;
+  const C = [0, 0, G.BAR_BACK / 2], H = [G.BAR_X, G.BAR_Y, -G.BAR_BACK / 2];
+  const sgn = function (x: number): string { return x > 0 ? '+' : '-'; };
+  const region = function (P: number[]): string | null {
+    const q = [0, 1, 2].map(function (i) { return Math.max(Math.abs(P[i] - C[i]) - H[i], 0); });
+    const out = [0, 1, 2].filter(function (i) { return q[i] > 0; });
+    const d = Math.hypot(q[0], q[1], q[2]);
+    if (!out.length || d < D1 || d > D2) return null;
+    const side = [0, 1, 2].map(function (i) { return sgn(P[i] - C[i]); });
+    if (out.length === 1) {
+      if (out[0] === 0) return 'end face ' + side[0];
+      if (out[0] === 1) return side[1] === '+' ? 'face top' : 'face bottom';
+      if (Math.abs(P[0]) < G.WIN_X && Math.abs(P[1]) < G.WIN_Y) return null;
+      return (Math.abs(P[0]) < G.WIN_X ? 'frame above/below ' : 'frame beside ' + side[0]) + (side[2] === '+' ? ' front' : ' back');
+    }
+    if (out.length === 2) {
+      const sec = Math.min(2, Math.floor(Math.atan2(q[out[1]], q[out[0]]) / (Math.PI / 2) * 3));
+      return (out[0] === 1 ? 'long edge ' : 'end edge ') + out.map(function (i) { return side[i] + 'xyz'[i]; }).join('') + ' sector ' + sec;
+    }
+    const n = q.map(function (x) { return x / d; });
+    return 'corner ' + side.join('') + (Math.min(n[0], n[1], n[2]) > 0.42 ? ' diagonal' : ' towards ' + 'xyz'[n.indexOf(Math.max(n[0], n[1], n[2]))]);
+  };
+  const fur: Record<string, number> = {};
+  for (const mat of [sc.furMat, sc.fuzzMat]) {
+    const g = (s.scene.getObjectByProperty('material', mat) as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    const root = g.getAttribute('aRoot'), dir = g.getAttribute('aDir'), p = g.getAttribute('aP'), q = g.getAttribute('aQ');
+    for (let i = 0; i < root.count; i++) {
+      if (q.getY(i) > 0.5) continue;                       // the bar's fur (not the pole's or its tuft)
+      const L = p.getX(i), M = 48;
+      for (let k = 0; k < M; k++) {
+        const t = L * (k + 0.5) / M;
+        const r = region([root.getX(i) + dir.getX(i) * t, root.getY(i) + dir.getY(i) * t, root.getZ(i) + dir.getZ(i) * t]);
+        if (r) fur[r] = (fur[r] || 0) + p.getW(i) * L / M;
+      }
+    }
+  }
+  // each region's volume: the cells of a 2.5 mm grid round the bar whose centres are in it
+  const vol: Record<string, number> = {};
+  const cell = 0.0025;
+  const n = [0, 1, 2].map(function (i) { return Math.ceil(2 * (H[i] + D2) / cell); });
+  for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
+    const r = region([(i + 0.5) * cell - H[0] - D2, (j + 0.5) * cell - H[1] - D2, C[2] + (k + 0.5) * cell - H[2] - D2]);
+    if (r) vol[r] = (vol[r] || 0) + cell * cell * cell;
+  }
+  const dens = function (k: string): number { return (fur[k] || 0) / vol[k]; };
+  const face = (dens('face top') + dens('face bottom')) / 2;
+  const of = function (prefix: string): string[] { return Object.keys(vol).filter(function (k) { return k.startsWith(prefix); }); };
+  const worst = function (prefix: string): [number, string] {
+    let w = Infinity, at = '';
+    for (const k of of(prefix)) if (dens(k) < w) { w = dens(k); at = k; }
+    return [w, at];
+  };
+  const above = of('frame above/below').reduce(function (a, k) { return a + dens(k); }, 0) / of('frame above/below').length;
+  const rows: Array<[string, boolean, string]> = [
+    ['the faces: the top and the bottom alike', Math.abs(dens('face top') / dens('face bottom') - 1) < 0.15, (dens('face top') / face).toFixed(2) + ' / ' + (dens('face bottom') / face).toFixed(2)],
+  ];
+  const beside = worst('frame beside');
+  rows.push(['the frame beside the dots, as above and below them', beside[0] >= 0.7 * above, (beside[0] / above).toFixed(2) + ' of above and below (' + beside[1] + ')']);
+  for (const [name, prefix, count] of [['the long edges', 'long edge', 12], ['the ends', 'end face', 2], ['the ends\' edges', 'end edge', 24], ['the corners', 'corner', 32]] as Array<[string, string, number]>) {
+    const w = worst(prefix);
+    rows.push([name + ', each part as fuzzy as the faces', of(prefix).length === count && w[0] >= 0.7 * face, (w[0] / face).toFixed(2) + ' of the faces at worst (' + w[1] + '), ' + of(prefix).length + ' parts']);
+  }
+  const bad = rows.filter(function (r) { return !r[1]; }).map(function (r) { return r[0] + ' (' + r[2] + ')'; });
+  assert.deepEqual(bad, [], rows.length + ' rows');
+});
