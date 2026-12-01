@@ -1087,28 +1087,61 @@ function furData(k: LockKind, scale: number): FurData {
   const fd: FurData = { root: [], dir: [], p: [], q: [] };
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
   const n = function (x: number): number { return Math.round(x * scale); };
-  const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
-  // the pile lies over the bar's edges (as faux fur is combed): the top's and the bottom's towards the side each
-  // root is nearer, the margins' out from the window of dots
-  const fwd = function (p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, p.z > BAR_BACK / 2 ? 0.55 : -0.55); };
-  const outY = function (p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, p.y > 0 ? 0.45 : -0.45, 0); };
-  // the fur round the bar, as long against it as in his photos (about a tenth of a side's length)
+  // the fur round the bar, as long against it as in his photos (about a tenth of a side's length); shorter on the
+  // frame round the dots
   const L: [number, number] = [0.055, 0.13];
   const LF: [number, number] = [0.036, 0.09];
-  // top and bottom of the bar
-  addLocks(fd, R, n(1000), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); q.set(0, 1, 0); }, fwd, L);
-  addLocks(fd, R, n(1000), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); q.set(0, -1, 0); }, fwd, L);
-  // the front, above and below the dots: it frames them (started 11 mm out from the window: none of it grows out of
-  // the window of dots)
+  // the bar's coat: every face of it outside the dots (the top, the bottom, the two ends, and on each side the frame
+  // round the dots, started 11 mm out from them so that none of it grows out of the window of dots), as thick on each
+  // as on the top (the frame thicker, as on the real sign). Every root leans out over each edge of the bar it is near
+  // (as faux fur lies where it is wrapped round a bar), the more the nearer: right at an edge half way round it. So
+  // where two faces meet the fur fans round the edge, where three meet it stands out in every direction of the
+  // corner, and the frame's fur (all of it near an edge of the bar) is combed away from the dots.
   const MARGIN_FUR = 0.011;
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, 0.6, 0.8); }, outY, LF);
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), 0.002); q.set(0, -0.6, 0.8); }, outY, LF);
-  // the back is a face of dots too: fur round its edges, as on the front
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, 0.6, -0.8); }, outY, LF);
-  addLocks(fd, R, n(560), k, 0, function (p, q) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + MARGIN_FUR, BAR_Y), BAR_BACK - 0.002); q.set(0, -0.6, -0.8); }, outY, LF);
-  // the ends: round tufts
-  for (let e = -1; e <= 1; e += 2) {
-    addLocks(fd, R, n(170), k, 0, function (p, q) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); q.set(e, p.y * 5, 0.2).normalize(); }, none, L);
+  const FRAME_X = WIN_X + MARGIN_FUR, FRAME_Y = WIN_Y + MARGIN_FUR;
+  const COAT = 1000 / (2 * BAR_X * -BAR_BACK);                       // locks a square metre of the coat
+  const FRAME = 560 / (2 * BAR_X * (BAR_Y - FRAME_Y));                // ... and of the frame round the dots
+  // the lean towards an edge (a tangent) by the distance from it: 1 at the edge, COMB from COMB_NEAR in (the top's
+  // and the bottom's half towards each long edge), none past COMB_FAR
+  const COMB = 0.55, COMB_NEAR = 0.025, COMB_FAR = 0.06;
+  const half = [BAR_X, BAR_Y, -BAR_BACK / 2], mid = [0, 0, BAR_BACK / 2];
+  const ss = THREE.MathUtils.smoothstep;
+  const comb = function (axis: number) {
+    return function (p: THREE.Vector3, o: THREE.Vector3): void {
+      o.set(0, 0, 0);
+      for (let a = 0; a < 3; a++) {
+        if (a === axis) continue;
+        const r = p.getComponent(a) - mid[a], e = half[a] - Math.abs(r);
+        o.setComponent(a, Math.sign(r) * (COMB * (1 - ss(e, COMB_NEAR, COMB_FAR)) + (1 - COMB) * (1 - ss(e, 0, COMB_NEAR))));
+      }
+    };
+  };
+  // the cover is gathered where it is sewn shut round the bar's ends, so it is thicker there (his photos: the ends
+  // are round puffs): GATHER times the coat at an end, easing to the coat's own GATHER_W in. A root's place along the
+  // bar is drawn by that density (by rejection, a fixed sequence from the seed); a stretch has its mean of it.
+  const GATHER = 1.5, GATHER_W = 0.06;
+  const gather = function (x: number): number { return 1 + (GATHER - 1) * (1 - ss(BAR_X - Math.abs(x), 0, GATHER_W)); };
+  const along = function (lo: number, hi: number): number {
+    for (;;) { const x = U01(lo, hi); if (R() * GATHER <= gather(x)) return x; }
+  };
+  const gathered = function (lo: number, hi: number): number {
+    let m = 0;
+    for (let i = 0; i < 256; i++) m += gather(lo + (hi - lo) * (i + 0.5) / 256) / 256;
+    return m * (hi - lo);
+  };
+  for (const sy of [1, -1]) {
+    addLocks(fd, R, n(COAT * gathered(-BAR_X, BAR_X) * -BAR_BACK), k, 0, function (p, q) { p.set(along(-BAR_X, BAR_X), sy * BAR_Y, U01(BAR_BACK, 0)); q.set(0, sy, 0); }, comb(1), L);
+  }
+  for (const sx of [1, -1]) {
+    addLocks(fd, R, n(COAT * GATHER * 2 * BAR_Y * -BAR_BACK), k, 0, function (p, q) { p.set(sx * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); q.set(sx, 0, 0); }, comb(0), L);
+  }
+  for (const [z, sz] of [[0.002, 1], [BAR_BACK - 0.002, -1]]) {
+    for (const sy of [1, -1]) {
+      addLocks(fd, R, n(FRAME * gathered(-BAR_X, BAR_X) * (BAR_Y - FRAME_Y)), k, 0, function (p, q) { p.set(along(-BAR_X, BAR_X), sy * U01(FRAME_Y, BAR_Y), z); q.set(0, 0, sz); }, comb(2), LF);
+    }
+    for (const sx of [1, -1]) {
+      addLocks(fd, R, n(FRAME * gathered(FRAME_X, BAR_X) * 2 * FRAME_Y), k, 0, function (p, q) { p.set(sx * along(FRAME_X, BAR_X), U01(-FRAME_Y, FRAME_Y), z); q.set(0, 0, sz); }, comb(2), LF);
+    }
   }
   // the pole's fur, hanging down from under the bar (the pole runs on up between the two faces: no fur there)
   addLocks(fd, R, n(1500), k, 1, function (p, q) {
