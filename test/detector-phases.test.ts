@@ -124,7 +124,7 @@ function shardsOf(rows: FR[], o: { crash?: number; stamp?: string } = {}): FShar
   });
 }
 interface Tmp { dir: string; out: string; tableFile: string; tableText: string }
-interface Out { said: string; bad: boolean }
+interface Out { said: string; bad: boolean; /** settle ran under --write-limits */ write?: boolean }
 interface Sweep { label?: string; base?: string; phases?: number[]; write?: boolean; check?: boolean; shards?: (k: number) => FShard[] | undefined }
 function sweep3(t: Tmp, s: Sweep): Out {
   const phases = s.phases || EVERY;
@@ -135,7 +135,7 @@ function sweep3(t: Tmp, s: Sweep): Out {
   }
   const r = settle({ dir: t.out, tableFile: t.tableFile, tableText: t.tableText, label: s.label || 'main', base: s.base || '', phases: phases,
     writeLimits: !!s.write, checkLimits: !!s.check, stamp: STAMP3, shards: shards });
-  return { said: r.lines.join('\n'), bad: r.bad > 0 };
+  return { said: r.lines.join('\n'), bad: r.bad > 0, write: !!s.write };
 }
 function opts(argv: string[], env: { [k: string]: string } = {}): Out {
   const p = parseOptions(argv, env);
@@ -265,6 +265,28 @@ const CASES3: Case3[] = [
     }, bad: true, says: [/ {4}- steady @120: spare excuse peak/] },
   { name: 'minor 4: the markdown verdict of a row red only for a spare excuse', act: function () { return { said: verdictCell({ name: 'x', failures: [], kinds: [], excused: false, spare: ['peak'], limit: '' }), bad: false }; },
     bad: false, says: [/^FAIL: spare excuse peak$/] },
+  // Round 4 (the gate's round 3 major): the value that makes the run red is the value that decides the write. A row
+  // with its own limit, ok on the base and 'limit' here, is an invariant A row and no problem (the writer strips the
+  // row's own checks before it compares): the run is red, so the limit table is not written; the phase table is
+  { name: '(round 4) --write-limits --base: an own-limited row ok on the base and limit here at phase 2 (invariant A, no problem): red, the limit table byte-identical',
+    before: function (t) { for (const k of EVERY) put(t, 'phase/old-p' + k + '.json', world(k).concat([fr('cut groove @128', [], ['phase'])])); },
+    act: function (t) {
+      return sweep3(t, { write: true, base: 'old', shards: function (k) {
+        return shardsOf(world(k).concat([k === 2 ? Object.assign(fr('cut groove @128', ['phase'], ['phase']), { excused: true }) : fr('cut groove @128', [], ['phase'])]));
+      } });
+    }, bad: true, says: [/INVARIANT A vs old at phase 2\/8: rows 1/, /limit table NOT written/], never: /PROBLEM/,
+    files: { 'limit-table.json': 'same', 'phase/main-p2.json': 'written' } },
+  // Round 4, minor 2: a base row that is missing or threw is named as such by the writer, never as a check it passes
+  { name: '(round 4, minor 2) the writer names a base row that is missing or threw as such',
+    act: function () {
+      const head: { [k: string]: FR[] } = {}, base: { [k: string]: FR[] } = {};
+      for (const k of EVERY) {
+        head[k] = world(k);
+        base[k] = k === 1 ? world(1).filter(function (r) { return r.name !== 'late bass @128'; }) : k === 2 ? world(2).map(function (r) { return r.name === 'late bass @128' ? threw(r.name) : r; }) : world(k);
+      }
+      const w = limitTableFrom(head, JSON.parse(TABLES.exact), base);
+      return { said: w.problems.join('\n'), bad: w.problems.length > 0 };
+    }, bad: true, says: [/phase 1: late bass @128 has no row in the base/, /phase 2: late bass @128: its row in the base threw/], never: /late bass @128 fails \w+, which the base passes/ },
 ];
 
 function snapshot(dir: string): Map<string, Buffer> {
@@ -278,20 +300,26 @@ function snapshot(dir: string): Map<string, Buffer> {
   return m;
 }
 
+/** Runs a case in a temp folder of its own: the limit table, the base's tables, the case's own setup, then its act. */
+function inTemp(c: Case3, fn: (t: Tmp, r: Out, was: Map<string, Buffer>) => void): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase-r3-'));
+  try {
+    const t: Tmp = { dir: dir, out: path.join(dir, 'phase'), tableFile: path.join(dir, 'limit-table.json'), tableText: TABLES[c.table || 'outdated'] };
+    fs.mkdirSync(t.out);
+    fs.writeFileSync(t.tableFile, t.tableText);
+    for (const k of EVERY) put(t, 'phase/old-p' + k + '.json', world(k));
+    if (c.before) c.before(t);
+    const was = snapshot(dir);
+    fn(t, c.act(t), was);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 for (const c of CASES3) {
   test('nothing written from a run with a problem: ' + c.name, function () {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase-r3-'));
-    try {
-      const t: Tmp = { dir: dir, out: path.join(dir, 'phase'), tableFile: path.join(dir, 'limit-table.json'), tableText: TABLES[c.table || 'outdated'] };
-      fs.mkdirSync(t.out);
-      fs.writeFileSync(t.tableFile, t.tableText);
-      for (const k of EVERY) put(t, 'phase/old-p' + k + '.json', world(k));
-      if (c.before) c.before(t);
-      const was = snapshot(dir);
-      const r = c.act(t);
+    inTemp(c, function (t, r, was) {
       // The files first (what a run with a problem must not write), then the verdict, then the words
       for (const rel of Object.keys(c.files || {})) {
-        const f = path.join(dir, rel), want = c.files![rel];
+        const f = path.join(t.dir, rel), want = c.files![rel];
         const now = fs.existsSync(f) ? fs.readFileSync(f) : null, before = was.get(rel) || null;
         if (want === 'absent') assert.equal(now, null, rel + ' was written');
         else if (want === 'same') assert.ok(before !== null && now !== null && before.equals(now), rel + ' changed (or is gone)');
@@ -301,6 +329,20 @@ for (const c of CASES3) {
       for (const re of c.says || []) assert.match(r.said, re);
       if (c.never) assert.doesNotMatch(r.said, c.never);
       if (c.after) c.after(t);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
   });
 }
+
+// Round 4, the general form: every case above where settle() is red under --write-limits leaves the limit table
+// byte-identical (whatever made it red: a problem, an invariant A row, or anything added later)
+test('nothing written from a run with a problem: (round 4) every red --write-limits run of the table above leaves the limit table byte-identical', function () {
+  const red: string[] = [];
+  for (const c of CASES3) {
+    inTemp(c, function (t, r, was) {
+      if (!r.write || !r.bad) return;
+      red.push(c.name);
+      assert.ok(was.get('limit-table.json')!.equals(fs.readFileSync(t.tableFile)), c.name + ': the limit table was written by a red --write-limits run');
+    });
+  }
+  assert.ok(red.length >= 7, 'red --write-limits runs in the table: ' + red.length + '\n' + red.join('\n'));
+});
