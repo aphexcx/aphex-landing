@@ -63,6 +63,8 @@ export interface Row {
   limitKinds?: string[];
   /** A limit of the limit table at this run's hop phase (applyLimitTable): the checks main fails here, and only those. */
   phaseLimit?: { limit: string; kinds: string[] };
+  /** The limit of a trade the row is on (TRADES): made worse on purpose; the sweep takes it where it is worse than the base. */
+  trade?: string;
   track: Track;
   expect: Expect;
   /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
@@ -99,7 +101,46 @@ const LIM_PERCUSSION = 'a breakdown with no kick and no bass carried by percussi
  * The limits of the limit table (test/harness/limit-table.json): each excuses only the checks main fails on a row, at
  * the hop phases where it fails them (applyLimitTable); test/detector.test.ts fails a row whose excuse is spare.
  */
-export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION };
+// The groove unheard (PR 102): the kick beats read on the clock's beat and its offbeat, a little more loosely
+const LIM_LANE_TRADE = 'a breakdown with no kick carried by a pumping (sidechained) pad or bass with hats on the beats, by two sub tones beating at 1.5 to 4 Hz, or by a rolling bass in sixteenths at full level with hats on the eighths: at some phases of the hop the kick beats (read on the clock\'s beat and its offbeat, the place within 40 ms, a peak far over the room standing from -1 dB) count its swells as kicks, so that breakdown plays under the full show instead of the calm one, and its return comes without a flash (main rests in it). The trade: on real tracks whose beat clock sits on the offbeat, or whose kick stands under a dB over a full-level rolling bass, the show stays up through the groove instead of resting in its calm shows for minutes';
+export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION, LIM_LANE_TRADE: LIM_LANE_TRADE };
+/**
+ * THE TRADES: rows a detector change makes worse on purpose, each list under the limit of the table that says what the
+ * audience sees. The list is the statement of the trade (its length is in the PR's first lines). Under --base the sweep
+ * (scripts/phase-judge.mjs) takes a listed row where it is worse than the base as a cell of that limit at that phase,
+ * an accepted trade; a row not on a list that gets worse is a regression, as ever; a listed row worse at no phase is a
+ * problem (a spare acceptance). A name that is no row of the table is an error (applyTrades).
+ */
+export const TRADES: { [limit: string]: string[] } = {
+  LIM_LANE_TRADE: [
+    "a breakdown on two tones (60 and 61.5 Hz) beating at 1.5 Hz, then the return @128",
+    "a breakdown on two tones (60 and 62 Hz) beating at 2 Hz and a pad, then the return @128",
+    "a breakdown on two tones (60 and 62 Hz) beating at 2 Hz, then the return @128",
+    "a breakdown on two tones (60 and 62.5 Hz) beating at 2.5 Hz and a pad, then the return @128",
+    "a breakdown on two tones (60 and 62.5 Hz) beating at 2.5 Hz, then the return @128",
+    "a breakdown on two tones (60 and 63 Hz) beating at 3 Hz and a pad, then the return @128",
+    "a breakdown on two tones (60 and 63 Hz) beating at 3 Hz, then the return @128",
+    "a breakdown on two tones (60 and 64 Hz) beating at 4 Hz and a pad, then the return @128",
+    "a breakdown on two tones (60 and 64 Hz) beating at 4 Hz, then the return @128",
+    "what must still rest: a breakdown on a rolling bass in sixteenths, hats on the eighths, then the return @128",
+    "what must still rest: a breakdown on a sidechained bass (no kick; back over 150 ms), hats on the beats, then the return @100",
+    "what must still rest: a breakdown on a sidechained bass (no kick; back over 150 ms), hats on the beats, then the return @140",
+    "what must still rest: a breakdown on a sidechained bass (no kick; back over 300 ms), hats on the beats, then the return @90",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @100",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @128",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @140",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @150",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @90",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @100",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @140",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @90",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @100",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @128",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @140",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @150",
+    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @90",
+  ],
+};
 const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
 const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
 const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
@@ -1766,14 +1807,34 @@ export interface LimitTable { cells: { row: string; limit: string; phases: { [k:
 export function applyLimitTable(all: Row[], phase: number, t: LimitTable, env: { [k: string]: string | undefined }): void {
   if (env.NO_LIMIT_TABLE === '1') return;
   const byName = new Map(all.map(function (r) { return [r.name, r]; }));
+  // A row may hold cells of two limits (a trade's at some phases, its usual limit's at others), never two at one phase
+  const held = new Set<string>();
   for (const c of t.cells) {
     const r = byName.get(c.row);
     if (!r) throw new Error('limit table: no row named ' + c.row + ' (regenerate it: scripts/detector-phases.mjs --write-limits)');
     const text = TABLE_LIMITS[c.limit];
     if (!text) throw new Error('limit table: no limit named ' + c.limit);
+    for (const k of Object.keys(c.phases)) {
+      if (held.has(c.row + '\n' + k)) throw new Error('limit table: two cells for ' + c.row + ' at hop phase ' + k);
+      held.add(c.row + '\n' + k);
+    }
     const kinds = c.phases[String(phase)];
     const at = Object.keys(c.phases).sort().join(', ');
     if (kinds) r.phaseLimit = { limit: c.limit + ': ' + text + ' (this row: at hop phases ' + at + ' of 8)', kinds: kinds };
+  }
+}
+
+/** Marks each row of a trade list with its trade's limit (Row.trade); a name that is no row, or a limit not of the table, is an error. */
+export function applyTrades(all: Row[], trades: { [limit: string]: string[] }): void {
+  const byName = new Map(all.map(function (r) { return [r.name, r]; }));
+  for (const lim of Object.keys(trades)) {
+    if (!TABLE_LIMITS[lim]) throw new Error('trade list: no limit of the table named ' + lim);
+    for (const n of trades[lim]) {
+      const r = byName.get(n);
+      if (!r) throw new Error('trade list: no row named ' + n);
+      if (r.trade) throw new Error('trade list: ' + n + ' is on two lists');
+      r.trade = lim;
+    }
   }
 }
 
@@ -1854,6 +1915,7 @@ export function rows(): Row[] {
   for (const r of m1Rows()) out.push(r);
   for (const r of kickLaneRows()) out.push(r);
   const all = out.concat(sweeps());
+  applyTrades(all, TRADES);
   applyLimitTable(all, hopPhase(), limitTable as LimitTable, process.env);
   return all;
 }

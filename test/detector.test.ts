@@ -49,6 +49,8 @@ interface Result {
   own?: string[];
   /** The checks the limit table excuses on the row at this run's hop phase. */
   table?: string[];
+  /** The limit of the trade the row is on (test/harness/rows.ts TRADES), for the sweep's comparison with its base. */
+  trade?: string;
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
@@ -223,7 +225,7 @@ for (const row of chosen) {
       // A row that throws is recorded as a FAIL (with its own limit, and its signal dropped), so a sweep names it as a row
       // that threw, never as a row that is not there
       results.push({ name: row.name, finding: row.finding || '', limit: '', bpm: '', phase: '', breakdowns: '', drops: '', scenes: '', heard: '',
-        share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, own: ownExcuse(row), onBreakdown: [], restSec: 0 });
+        share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, own: ownExcuse(row), trade: row.trade, onBreakdown: [], restSec: 0 });
       if (row.done) row.done();
       throw e;
     }
@@ -232,6 +234,7 @@ for (const row of chosen) {
     const own = ownExcuse(row), table = row.phaseLimit ? row.phaseLimit.kinds : [];
     res.own = own;
     res.table = table;
+    res.trade = row.trade;
     if (row.phaseLimit) res.limit = (res.limit ? res.limit + '; ' : '') + row.phaseLimit.limit;
     res.excused = res.failures.length > 0 && res.kinds.every(function (k) { return own.indexOf('*') >= 0 || own.indexOf(k) >= 0 || table.indexOf(k) >= 0; });
     const spare = table.filter(function (k) { return res.kinds.indexOf(k) < 0 || own.indexOf('*') >= 0 || own.indexOf(k) >= 0; });

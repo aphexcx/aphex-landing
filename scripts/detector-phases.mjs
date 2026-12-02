@@ -26,6 +26,12 @@
 // their FAILs are the new table's cells: the run is red only on a problem or an invariant A row, and then the table
 // is not written. With --base, a check the base passes is never written: that is a regression, not a limit. The
 // written table is then proved by a sweep with --check-limits.
+//
+// THE TRADE LIST (test/harness/rows.ts TRADES): rows a detector change makes worse on purpose, under the limit that
+// says what the audience sees. Under --base a listed row worse than the base at a phase is an ACCEPTED TRADE: in a
+// --write-limits run its checks there become a cell of that limit (and no regression problem), and in every run it is
+// not an invariant A row. A row not on a list that gets worse is a regression, as ever; a listed row worse at no phase
+// of a whole sweep is a problem (a spare acceptance). A PR with no trade has an empty list.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
