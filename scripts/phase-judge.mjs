@@ -12,6 +12,9 @@
 // table has, a row recorded twice, a row that threw (no verdict), a shard that exited non-zero with no FAIL recorded,
 // --base asked for and absent, a row of the base missing here or here missing from the base, a row of the base that
 // threw. Each is a problem that names its shard or row; scripts/phase-files.mjs writes nothing from a phase with one.
+// A row on the trade list (its result's `trade`) worse than the base is an accepted trade (tradeAt), not an
+// invariant A row; limitTableFrom writes its checks there as that trade's cells; spareTrades names a listed row worse
+// at no phase.
 
 /** A row's status: ok, limit (every failure excused), FAIL (a failure no limit excuses, or a spare excuse). */
 export function status(r) {
@@ -25,6 +28,42 @@ export function says(r) {
 }
 
 const threw = function (r) { return r.kinds.indexOf('threw') >= 0; };
+/** The checks a row fails beyond its own limit (each result's `own`; '*': every one is its own). */
+const beyondOwn = function (r) { const own = r.own || []; return r.kinds.filter(function (x) { return own.indexOf('*') < 0 && own.indexOf(x) < 0; }); };
+
+/**
+ * A row on the trade list (test/harness/rows.ts TRADES; its result's `trade`: the limit that names the trade) at one
+ * phase against the base's row there: when it fails a check there that the base passes (inside its own limit too: a
+ * row whose own limit excuses every check is still worse), it is worse on purpose: null when not, else `worse` (those
+ * checks) and `cell` (every check it fails there beyond its own limit: the trade's cell, a row having one excuse per
+ * phase; none when its own limit excuses them all). A row not on the list, or no base row: null.
+ */
+export function tradeAt(r, b) {
+  if (!r.trade || !b) return null;
+  const worse = r.kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
+  return worse.length ? { worse: worse.slice().sort(), cell: beyondOwn(r).slice().sort() } : null;
+}
+
+/**
+ * A listed row worse than the base at no phase of a whole sweep (all 8, every base phase there): a spare acceptance,
+ * a problem (as a spare excuse is). Anything less than the whole sweep compared: no verdict here.
+ */
+export function spareTrades(byPhase, base) {
+  const ks = Object.keys(byPhase).sort();
+  if (base === undefined || ks.join(',') !== '0,1,2,3,4,5,6,7' || !ks.every(function (k) { return base && Array.isArray(base[k]); })) return [];
+  const listed = new Map(), worse = new Set();
+  for (const k of ks) {
+    const B = new Map(base[k].map(function (b) { return [b.name, b]; }));
+    for (const r of byPhase[k]) {
+      if (!r.trade) continue;
+      listed.set(r.name, r.trade);
+      if (tradeAt(r, B.get(r.name))) worse.add(r.name);
+    }
+  }
+  const out = [];
+  for (const [n, lim] of listed) if (!worse.has(n)) out.push(n + ' (' + lim + ') is worse than the base at no phase: a spare acceptance (take it off the trade list)');
+  return out;
+}
 
 export function judgePhase(o) {
   const problems = [];
@@ -73,10 +112,13 @@ export function judgePhase(o) {
       if (threw(b)) problems.push('a row of the base threw: ' + b.name + ' (no verdict to compare)');
     }
     for (const b of o.base) if (!seen.has(b.name)) problems.push('a row of the base is missing here: ' + b.name);
-    invA = { rows: [], checks: [] };
+    invA = { rows: [], checks: [], trades: [] };
     for (const r of rows) {
       const b = B.get(r.name);
       if (!b) { problems.push('a row here is missing from the base: ' + r.name + ' (the base must be its detector\'s run of this table\'s rows)'); continue; }
+      // A row on the trade list worse than the base here: an accepted trade, not an invariant A row (its cells excuse it)
+      const t = threw(r) ? null : tradeAt(r, b);
+      if (t) { invA.trades.push({ row: r, limit: r.trade, kinds: t.worse }); continue; }
       if (status(b) === 'ok' && status(r) !== 'ok') invA.rows.push(r);
       for (const k of r.kinds) if (b.kinds.indexOf(k) < 0) invA.checks.push(r.name + ' [' + k + ']');
     }
@@ -93,10 +135,13 @@ export function limitFor(name) {
 
 /**
  * The limit table from a whole sweep of main's detector (all 8 phases): for every row and phase, the checks it fails
- * that its own limit does not excuse (each result's `own`). A row keeps its limit's name from the previous table; a new
- * one is named by limitFor and listed in `notes`. With a base sweep (base[k]: rows), a check the base passes at that
- * phase is never written (it would excuse a regression) and is a problem instead; a base phase that is not there is a
- * problem, and no cell comes from that phase. The previous table must be readable (its limits' names and its note).
+ * that its own limit does not excuse (each result's `own`). A row keeps its limit's name from the previous table (at
+ * each phase); a new one is named by limitFor and listed in `notes`. With a base sweep (base[k]: rows), a check the
+ * base passes at that phase is never written (it would excuse a regression) and is a problem instead, unless the row
+ * is on the trade list: then that phase's checks are a cell of the trade's limit (tradeAt), so one row can hold
+ * the trade's cell at some phases and its usual limit's at others; a listed row worse at no phase is a problem
+ * (spareTrades). A base phase that is not there is a problem, and no cell comes from that phase. The previous table
+ * must be readable (its limits' names and its note).
  *   limitTableFrom(byPhase: { [k]: rows }, prev: { _how, cells }, base?: { [k]: rows | null })
  *   -> { table: { _how, cells: [{ row, limit, phases: { k: kinds } }] }, notes, problems }
  */
@@ -106,7 +151,15 @@ export function limitTableFrom(byPhase, prev, base) {
   if (ks.join(',') !== '0,1,2,3,4,5,6,7') problems.push('the limit table needs all 8 phases, not ' + (ks.join(',') || 'none'));
   const readable = !!prev && typeof prev === 'object' && Array.isArray(prev.cells) && typeof prev._how === 'string' && prev._how.length > 0;
   if (!readable) problems.push('the limit table as it is now could not be read (it names the limits and holds the note)');
-  const prevLimit = new Map((readable ? prev.cells : []).map(function (c) { return [c.row, c.limit]; }));
+  const tradeLimits = new Set();
+  for (const k of ks) for (const r of byPhase[k]) if (r.trade) tradeLimits.add(r.trade);
+  // The previous table's names: per row and phase, and each row's usual (not a trade's) limit
+  const prevAt = new Map(), prevUsual = new Map(), prevPairs = new Set();
+  for (const c of readable ? prev.cells : []) {
+    prevPairs.add(c.row + '\n' + c.limit);
+    for (const k of Object.keys(c.phases || {})) prevAt.set(c.row + '\n' + k, c.limit);
+    if (!tradeLimits.has(c.limit)) prevUsual.set(c.row, c.limit);
+  }
   const cells = new Map();
   for (const k of ks) {
     let B = null;
@@ -117,7 +170,7 @@ export function limitTableFrom(byPhase, prev, base) {
     for (const r of byPhase[k]) {
       if (threw(r)) { problems.push('phase ' + k + ': ' + r.name + ' threw'); continue; }
       if (!r.own) { problems.push('phase ' + k + ': ' + r.name + ' has no `own` (a table from before the limit table: run the sweep again)'); continue; }
-      let kinds = r.kinds.filter(function (x) { return r.own.indexOf('*') < 0 && r.own.indexOf(x) < 0; });
+      let kinds = beyondOwn(r), lim = null;
       if (B) {
         const b = B.get(r.name);
         if (!b || threw(b)) {
@@ -125,20 +178,30 @@ export function limitTableFrom(byPhase, prev, base) {
           if (kinds.length) problems.push('phase ' + k + ': ' + r.name + (!b ? ' has no row in the base' : ': its row in the base threw') + ' (no comparison): no cell from it');
           continue;
         }
-        const reg = kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
-        for (const x of reg) problems.push('phase ' + k + ': ' + r.name + ' fails ' + x + ', which the base passes: a regression, not a limit');
-        kinds = kinds.filter(function (x) { return reg.indexOf(x) < 0; });
+        const t = tradeAt(r, b);
+        if (t) { lim = r.trade; kinds = t.cell; }
+        else {
+          const reg = kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
+          for (const x of reg) problems.push('phase ' + k + ': ' + r.name + ' fails ' + x + ', which the base passes: a regression, not a limit');
+          kinds = kinds.filter(function (x) { return reg.indexOf(x) < 0; });
+        }
       }
       if (!kinds.length) continue;
-      if (!cells.has(r.name)) {
-        const lim = prevLimit.get(r.name) || limitFor(r.name);
-        if (!prevLimit.has(r.name)) notes.push('new in the table: ' + r.name + ' (' + lim + ')');
-        cells.set(r.name, { row: r.name, limit: lim, phases: {} });
+      if (!lim) {
+        // The name the previous table gave this row at this phase; with a base, never a trade's where it is no trade
+        const p = prevAt.get(r.name + '\n' + k);
+        lim = p && (!B || !tradeLimits.has(p)) ? p : prevUsual.get(r.name) || limitFor(r.name);
       }
-      cells.get(r.name).phases[k] = kinds.slice().sort();
+      const key = r.name + '\n' + lim;
+      if (!cells.has(key)) {
+        if (!prevPairs.has(key)) notes.push('new in the table: ' + r.name + ' (' + lim + ')');
+        cells.set(key, { row: r.name, limit: lim, phases: {} });
+      }
+      cells.get(key).phases[k] = kinds.slice().sort();
     }
   }
-  for (const n of prevLimit.keys()) if (!cells.has(n)) notes.push('out of the table (no row of this name fails beyond its own limit: it passes now, or it was renamed or removed): ' + n);
+  for (const pr of spareTrades(byPhase, base)) problems.push(pr);
+  for (const key of prevPairs) if (!cells.has(key)) notes.push('out of the table (no row of this name fails beyond its own limit under this limit: it passes now, or it was renamed or removed): ' + key.replace('\n', ' (') + ')');
   const list = Array.from(cells.values()).sort(function (a, b) { return a.limit < b.limit ? -1 : a.limit > b.limit ? 1 : a.row < b.row ? -1 : a.row > b.row ? 1 : 0; });
   return { table: { _how: readable ? prev._how : '', cells: list }, notes: notes, problems: problems };
 }

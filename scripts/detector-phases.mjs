@@ -8,8 +8,8 @@
 // decide differently with where they fall. PAD8=k (test/harness/run.ts) starts the stream with k/8 of a hop of
 // zeros; each phase runs the whole table (test/detector.test.ts, SHARD-ed over --shards processes). At the end
 // scripts/phase-files.mjs judges every phase, collects every problem of the run, and only then writes: a phase's
-// table dist/phase/<label>-p<k>.json only when that phase had no problem, the limit table only when the run had
-// none. Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and every problem: the sweep is
+// table dist/phase/<label>-p<k>.json only when that phase had no problem, the limit table only from a green run (no
+// problem, no invariant A row: the one value that gives the exit code). Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and every problem: the sweep is
 // red when it did not run or could not compare (scripts/phase-judge.mjs). With --base <label> it prints INVARIANT A
 // per phase, over every row both ways: the base is the base detector's run of THIS table's rows (e.g. main's
 // src/visualizer/audio.ts in a checkout of this test/), its dist/phase/<base>-p<k>.json copied in; a row on one
@@ -26,6 +26,12 @@
 // their FAILs are the new table's cells: the run is red only on a problem or an invariant A row, and then the table
 // is not written. With --base, a check the base passes is never written: that is a regression, not a limit. The
 // written table is then proved by a sweep with --check-limits.
+//
+// THE TRADE LIST (test/harness/rows.ts TRADES): rows a detector change makes worse on purpose, under the limit that
+// says what the audience sees. Under --base a listed row worse than the base at a phase is an ACCEPTED TRADE: in a
+// --write-limits run its checks there become a cell of that limit (and no regression problem), and in every run it is
+// not an invariant A row. A row not on a list that gets worse is a regression, as ever; a listed row worse at no phase
+// of a whole sweep is a problem (a spare acceptance). A PR with no trade has an empty list.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

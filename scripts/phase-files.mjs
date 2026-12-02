@@ -20,7 +20,7 @@
 // beyond it is counted already, as a FAIL or (--write-limits --base) as a regression problem.
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatTable, judgePhase, limitTableFrom, says } from './phase-judge.mjs';
+import { formatTable, judgePhase, limitTableFrom, says, spareTrades } from './phase-judge.mjs';
 
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } }
 
@@ -43,8 +43,9 @@ export function settle(o) {
     else for (const r of v.fails) lines.push('  FAIL ' + r.name + ': ' + says(r));
     for (const pr of v.problems) { lines.push('  PROBLEM phase ' + k + ': ' + pr); problems.push('phase ' + k + ': ' + pr); }
     if (v.invA) {
-      lines.push('  INVARIANT A vs ' + o.base + ' at phase ' + k + '/8: rows ' + v.invA.rows.length + ', checks ' + v.invA.checks.length);
+      lines.push('  INVARIANT A vs ' + o.base + ' at phase ' + k + '/8: rows ' + v.invA.rows.length + ', checks ' + v.invA.checks.length + ', accepted trades ' + v.invA.trades.length);
       for (const r of v.invA.rows) lines.push('    - ' + r.name + ': ' + says(r));
+      for (const x of v.invA.trades) lines.push('  ACCEPTED TRADE (' + x.limit + ') at phase ' + k + ': ' + x.row.name + ': ' + x.kinds.join(', '));
       for (const c2 of v.invA.checks) lines.push('    check ' + c2);
     }
     invARows += v.invA ? v.invA.rows.length : 0;
@@ -53,6 +54,8 @@ export function settle(o) {
     if (!v.problems.length) writes.push({ file: f, text: JSON.stringify(v.rows, null, 1) });
     else lines.push('  ' + path.basename(f) + ' NOT written (this phase had a problem)' + (fs.existsSync(f) ? '; the one there is from an earlier run' : ''));
   }
+  // A plain --base run says a spare acceptance too (the limit table's writer and checker say it from limitTableFrom)
+  if (o.base && !o.writeLimits && !o.checkLimits) for (const pr of spareTrades(byPhase, baseByPhase)) problems.push('trade list: ' + pr);
   // 2. The limit table, from the table as the shards ran with it
   let table = null, count = 0;
   if (o.writeLimits || o.checkLimits) {
@@ -71,7 +74,7 @@ export function settle(o) {
       if (!same) bad++;
     }
   }
-  for (const pr of problems) if (pr.slice(0, 12) === 'limit table:') lines.push('  PROBLEM ' + pr);
+  for (const pr of problems) if (pr.slice(0, 12) === 'limit table:' || pr.slice(0, 11) === 'trade list:') lines.push('  PROBLEM ' + pr);
   bad += problems.length;
   // 3. One verdict for the run: it gives the exit code (bad) and decides the limit table's write, nothing beside it
   const green = bad === 0;

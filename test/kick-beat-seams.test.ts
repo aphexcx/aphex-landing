@@ -6,6 +6,7 @@
 // no beat is judged on hops from before it and the run of kick beats starts over (a clock stepping back
 // within a beat is no seam: the beat being read goes on). One table; each seam made for real (the
 // harness's stall and drop) or, where the harness cannot make it, on an engine fed hops at chosen places.
+// Every lane of the kick beats (the clock's beat and its offbeat) is held to it.
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
@@ -15,32 +16,33 @@ import { SR, setRate, Track } from './harness/synth';
 
 const BPM = 150;
 
+interface Lane { shift: number; beat: number; run: number; maxT: number }
 interface Engine {
-  kbBeat: number; kbRun: number; kbMaxT: number; kbDone: boolean; bpm: number; beatPos: number; frameDt: number; bassRef: number;
-  judgeBeat(...a: unknown[]): void; readBeat(t: number, now: number, eB: number, dB: number, click: number): void; use(inp: unknown): void;
+  lanes: Lane[]; bpm: number; beatPos: number; frameDt: number; bassRef: number;
+  judgeBeat(L: Lane, t: number): void; readBeat(t: number, now: number, eB: number, dB: number, click: number): void; use(inp: unknown): void;
 }
 /**
- * One beat judged: when (the signal's time), which of the clock's beats, its peak's time, the run after it,
- * and the time of the first hop it was read from (0 where not recorded).
+ * One beat judged: when (the signal's time), on which lane (its shift), which of the lane's beats, its peak's
+ * time, the run after it, and the time of the first hop it was read from (0 where not recorded).
  */
-interface Judged { at: number; beat: number; peak: number; run: number; from: number }
+interface Judged { at: number; lane: number; beat: number; peak: number; run: number; from: number }
 
 /**
- * Records every beat the engine judges (its private judgeBeat, wrapped; with or without its argument), and
- * from which hop each beat's reading began (readBeat wrapped: a reading begins where the beat read changes).
+ * Records every beat the engine judges (its private judgeBeat, wrapped), and from which hop each lane's beat's
+ * reading began (readBeat wrapped: a reading begins where the lane's beat changes).
  */
 function recordJudged(e: Engine, log: Judged[]): void {
   const orig = e.judgeBeat, read = e.readBeat;
-  let from = -1;
+  const from = new Map<Lane, number>();
   e.readBeat = function (t: number, now: number, eB: number, dB: number, click: number): void {
-    const before = e.kbBeat;
+    const before = e.lanes.map(function (L) { return L.beat; });
     read.call(e, t, now, eB, dB, click);
-    if (e.kbBeat !== before || from < 0) from = t;
+    e.lanes.forEach(function (L, i) { if (L.beat !== before[i] || !from.has(L)) from.set(L, t); });
   };
-  e.judgeBeat = function (...a: unknown[]): void {
-    const beat = e.kbBeat, peak = e.kbMaxT;
-    orig.apply(e, a);
-    log.push({ at: performance.now() / 1000, beat: beat, peak: peak, run: e.kbRun, from: from });
+  e.judgeBeat = function (L: Lane, t: number): void {
+    const beat = L.beat, peak = L.maxT;
+    orig.call(e, L, t);
+    log.push({ at: performance.now() / 1000, lane: L.shift, beat: beat, peak: peak, run: L.run, from: from.has(L) ? from.get(L)! : -1 });
   };
 }
 
@@ -62,10 +64,10 @@ function fedEngine(): { e: Engine; log: Judged[]; feed: (pos: number) => void; n
   const log: Judged[] = [];
   let clock = 0;
   const orig = e.judgeBeat;
-  e.judgeBeat = function (...a: unknown[]): void {
-    const beat = e.kbBeat, peak = e.kbMaxT;
-    orig.apply(e, a);
-    log.push({ at: clock, beat: beat, peak: peak, run: e.kbRun, from: 0 });
+  e.judgeBeat = function (L: Lane, t: number): void {
+    const beat = L.beat, peak = L.maxT;
+    orig.call(e, L, t);
+    log.push({ at: clock, lane: L.shift, beat: beat, peak: peak, run: L.run, from: 0 });
   };
   const feed = function (pos: number): void {
     clock += 512 / 48000;
@@ -131,14 +133,14 @@ const SEAMS: Seam[] = [
       // The input changes 0.3 beat into beat 4, after its bass peaked
       const { e, log, feed, now } = fedEngine();
       feedSpan(feed, -0.5, 4.3);
-      assert.ok(e.kbRun >= 3, 'a run of steady kick beats before the new input');
+      assert.ok(e.lanes[0].run >= 3, 'a run of steady kick beats before the new input');
       const was = log.length, at = now();
       e.use({ ctx: { sampleRate: 48000 }, proc: {}, nodes: [] });
       feedSpan(feed, 4.3, 5.45);
       const after = log.slice(was);
       assert.deepEqual(after.filter(function (j) { return j.peak < at; }), [], 'no beat judged after the new input holds a peak from before it');
       assert.ok(after[0].run <= 1, 'the run starts over (first beat after it: run ' + after[0].run + ')');
-      const five = after.filter(function (j) { return j.beat === 5; });
+      const five = after.filter(function (j) { return j.lane === 0 && j.beat === 5; });
       assert.equal(five.length === 1 && five[0].run, 1, 'the next whole beat is read and starts a new run');
     },
   },
@@ -167,8 +169,9 @@ const SEAMS: Seam[] = [
       } finally { setRate(was); }
       assert.ok(drop > 0, 'the return drops');
       const after = log.filter(function (j) { return j.at > drop; });
-      assert.equal(after[0].beat, dropBeat, 'the drop\'s own beat is read');
-      assert.ok(after[0].peak >= drop - 0.02, 'from hops after the drop only (its peak at ' + after[0].peak.toFixed(3) + ', the drop at ' + drop.toFixed(3) + ')');
+      const own = after.filter(function (j) { return j.lane === 0; });
+      assert.equal(own[0].beat, dropBeat, 'the drop\'s own beat is read');
+      for (const j of after.slice(0, 2)) assert.ok(j.peak >= drop - 0.02, 'from hops after the drop only (lane ' + j.lane + ': its peak at ' + j.peak.toFixed(3) + ', the drop at ' + drop.toFixed(3) + ')');
     },
   },
   {
@@ -176,11 +179,11 @@ const SEAMS: Seam[] = [
     check: function () {
       const { e, log, feed } = fedEngine();
       feedSpan(feed, -0.5, 3.52);   // three beats read, the fourth just begun (n = 4 from 3.5)
-      const runBefore = e.kbRun;
+      const runBefore = e.lanes[0].run;
       assert.ok(runBefore >= 3, 'a run before the step');
       feed(3.49);                   // the clock steps back across 3.5: beat 3's side again
       feedSpan(feed, 3.53, 4.45);   // and on: beat 4 is read whole
-      const four = log.filter(function (j) { return j.beat === 4; });
+      const four = log.filter(function (j) { return j.lane === 0 && j.beat === 4; });
       assert.equal(four.length, 1, 'beat 4 is judged once');
       assert.equal(four[0].run, runBefore + 1, 'and goes on with the run');
     },

@@ -63,13 +63,27 @@ const DOUBT_SEC = 20;
 export const KB_PRE0 = -0.40, KB_PRE1 = 0.05;
 export const KB_WIN0 = -0.05, KB_WIN1 = 0.40;
 export const KB_RISE = 8;     // dB from the lowest level before the peak to the peak
-export const KB_STANDS = 1;   // dB: the peak over the bass band's highest level since the last beat's WIN
+export const KB_STANDS = 1;   // dB: the peak over the bass band's highest level in the KB_GAP0 beat before WIN
+export const KB_GAP0 = -0.2;  // beat: where that stretch begins (the bass just before the beat, not the last beat's tail)
 export const KB_LEVEL = 1.0;  // the highest level against the room's loud bass level (bassRef)
 export const KB_CLICK = 3;    // dB: the mids' and highs' largest jump within KB_CLICKW beat of the beat
 export const KB_CLICKW = 0.15;
 export const KB_EDGE = 0.05;  // the peak lies this far (beat) before WIN closes: a peak, not a ramp
-export const KB_PLACE = 20;   // ms: each peak at the place in its beat of the one before
+export const KB_PLACE = 40;   // ms: each peak at the place in its beat of the one before (a flat bass top's wanders)
 export const KB_RUN = 3;      // the third steady kick beat in a row counts
+// A peak this far over the room's loud bass level stands from KB_LOUD_STANDS dB: a kick over a full-level rolling
+// bass stands only 0 to 1 dB over the bass before it
+export const KB_LOUD = 1.6;
+export const KB_LOUD_STANDS = -1;
+// The kick beats are read in lanes, beats from the clock's beat: on the beat and on the offbeat. In a groove whose
+// offbeat (hats, an offbeat bass) outweighs a kick that makes no jump under a full bass, the clock locks onto the
+// offbeat, and the beat's own kick lies half a beat from the clock's beat
+export const KB_LANES = [0, 0.5];
+// A lane off the clock's beat reads its peak against this much of the room's loud bass level: a rolling or offbeat
+// bass with no kick peaks at 1.1 to 1.4 of it, a groove's kick read on the offbeat at 2 or more
+export const KB_LANE_ROOM = 1.6;
+// Beats after a kick beat its run proved: a single kick beat (on any lane) counts for this long
+export const KB_HOLD = 8;
 const HEAR_SEC = 1;  // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -143,20 +157,47 @@ export function sameKickSec(bpm: number): number {
 }
 
 /**
- * One beat read on the beat clock, and the run of kick beats it makes (0: not a kick beat). A kick beat:
- * the bass band rose at least KB_RISE dB into its peak from its lowest level before it (`rise`), the
- * peak stands KB_STANDS dB over the bass between the last beat's WIN and this one's (`stands`: a level
- * the bass already had before it fell is no rise; a kick is its beat's loudest bass), the peak reached
- * the room's loud bass level (`overRoom`, the peak's energy over bassRef), the mids and highs jumped at
- * least KB_CLICK dB near the beat (`click`), and the peak lies at `place` ms from the beat, at least
- * KB_EDGE beat before the window closes. It extends the run when the beat before was one too, its peak
- * within KB_PLACE ms of the same place (`lastPlace`); the engine counts it from KB_RUN in a row. Its
- * truth table: test/kick-beat.test.ts.
+ * One beat read on a lane of the beat clock, and the run of kick beats it makes (0: not a kick beat). A
+ * kick beat: the bass band rose at least KB_RISE dB into its peak from its lowest level before it
+ * (`rise`), the peak stands KB_STANDS dB over the bass in the KB_GAP0 beat before WIN (`stands`: a level
+ * the bass already had before it fell is no rise; a kick is its beat's loudest bass), or KB_LOUD_STANDS
+ * dB at KB_LOUD of the room's loud level, the peak reached the loud level its lane reads against
+ * (`overRoom`, the peak's energy over bassRef, and over KB_LANE_ROOM off the clock's beat), the mids
+ * and highs jumped at least KB_CLICK dB near the beat (`click`), and the peak lies at `place` ms from
+ * the beat, at least KB_EDGE beat before the window closes. It extends the run when the beat before was
+ * one too, its peak within KB_PLACE ms of the same place (`lastPlace`); the engine counts it from KB_RUN
+ * in a row, or alone within KB_HOLD beats of a kick beat a run proved. Its truth table:
+ * test/kick-beat.test.ts; the lanes, the gap and the hold: test/kick-lanes.test.ts.
  */
 export function kickBeat(run: number, lastPlace: number, rise: number, stands: number, overRoom: number, click: number, place: number, bpm: number): number {
   const peaked = place * bpm / 60000 <= KB_WIN1 - KB_EDGE;
-  if (!peaked || rise < KB_RISE || stands < KB_STANDS || overRoom < KB_LEVEL || click < KB_CLICK) return 0;
+  const standsAt = overRoom >= KB_LOUD ? KB_LOUD_STANDS : KB_STANDS;
+  if (!peaked || rise < KB_RISE || stands < standsAt || overRoom < KB_LEVEL || click < KB_CLICK) return 0;
   return run > 0 && Math.abs(place - lastPlace) <= KB_PLACE ? run + 1 : 1;
+}
+
+/** One lane of the kick-beat reading: the clock's beats `shift` beat on, and what it read of the beat being read. */
+interface KbLane {
+  shift: number;
+  beat: number;      // the lane's beat being read
+  done: boolean;     // that beat is judged
+  min: number;       // the bass band's lowest level (dB) in PRE
+  max: number;       // its highest in WIN
+  maxE: number;      // the energy there
+  maxT: number;      // when
+  place: number;     // where in the beat (ms)
+  rise: number;      // the rise into that peak from the lowest level before it in PRE (dB)
+  gap: number;       // the bass band's highest level (dB) from KB_GAP0 to WIN
+  click: number;     // the mids' and highs' largest jump near the beat (dB)
+  run: number;       // kick beats in a row, each peak at the place of the one before
+  lastPlace: number; // the place on the beat before
+}
+
+function kbLane(shift: number): KbLane {
+  return {
+    shift: shift, beat: -1e9, done: true, min: Infinity, max: -Infinity, maxE: 0, maxT: 0, place: 0, rise: -Infinity,
+    gap: -Infinity, click: 0, run: 0, lastPlace: 0,
+  };
 }
 
 export class AudioEngine {
@@ -201,19 +242,9 @@ export class AudioEngine {
   private bfPrev = 0;
   private lastKick = -1e9;
   private kickTimes: number[] = [];
-  // Kick beats (the state's reading on the beat clock)
-  private kbBeat = -1e9;      // the clock's beat being read
-  private kbDone = true;      // that beat is judged
-  private kbMin = Infinity;   // the bass band's lowest level (dB) in PRE
-  private kbMax = -Infinity;  // its highest in WIN
-  private kbMaxE = 0;         // the energy there
-  private kbMaxT = 0;         // when
-  private kbPlace = 0;        // where in the beat (ms)
-  private kbRise = -Infinity; // the rise into that peak from the lowest level before it in PRE (dB)
-  private kbGap = -Infinity;  // the bass band's highest level (dB) from the last beat's WIN to this one's
-  private kbClick = 0;        // the mids' and highs' largest jump near the beat (dB)
-  private kbRun = 0;          // kick beats in a row, each peak at the place of the one before
-  private kbLastPlace = 0;    // the place on the beat before
+  // Kick beats (the state's reading on the beat clock, in lanes)
+  private lanes: KbLane[] = KB_LANES.map(kbLane);
+  private kbProvenAt = -1e9;  // the last kick beat counted by its run (its bass peak's time)
   private beatKick = -1e9;    // the last kick beat counted (its bass peak's time)
   private beatHeardAt = -1e9; // when the state heard it (its beat judged)
   private beatKickTimes: number[] = [];
@@ -787,65 +818,85 @@ export class AudioEngine {
 
   /**
    * Reads the beat clock's beats for kick beats, one hop at a time, on the clock projected to the hop's
-   * time as an onset's phase is: the lowest bass level in PRE and the highest in WIN of the beat nearest
-   * the hop, the rise into that peak from the lowest level before it, the highest level between the
-   * last beat's WIN and this one's, and the mids' and highs' largest jump near it; judged once WIN
-   * closes or the next beat begins. A beat is read only from the beat before it: when beats were
-   * skipped the reading starts over, and a clock that steps back across a beat's edge does not end the
-   * beat being read.
+   * time as an onset's phase is, on each lane (the clock's beats `shift` beat on): the lowest bass level
+   * in PRE and the highest in WIN of the lane's beat nearest the hop, the rise into that peak from the
+   * lowest level before it, the highest level from KB_GAP0 to WIN, and the mids' and highs' largest jump
+   * near it; judged once WIN closes or the lane's next beat begins. A beat is read only from the beat
+   * before it: when beats were skipped the reading starts over, and a clock that steps back across a
+   * beat's edge does not end the beat being read.
    */
   private readBeat(t: number, now: number, eB: number, dB: number, click: number): void {
-    const pos = this.beatPos + (this.frameDt - (now - t)) * this.bpm / 60;
-    const n = Math.round(pos);
-    const off = pos - n;
-    if (n !== this.kbBeat) {
-      if (n < this.kbBeat) return;
-      if (n === this.kbBeat + 1) { if (!this.kbDone) this.judgeBeat(t); }
-      else this.kbOver();
-      this.kbBeat = n;
-      this.kbMin = Infinity;
-      this.kbMax = -Infinity;
-      this.kbRise = -Infinity;
-      this.kbClick = 0;
-      this.kbDone = false;
+    const at = this.beatPos + (this.frameDt - (now - t)) * this.bpm / 60;
+    for (const L of this.lanes) {
+      const pos = at - L.shift;
+      const n = Math.round(pos);
+      const off = pos - n;
+      if (n !== L.beat) {
+        if (n < L.beat) continue;
+        if (n === L.beat + 1) { if (!L.done) this.judgeBeat(L, t); }
+        else this.laneOver(L);
+        L.beat = n;
+        L.min = Infinity;
+        L.max = -Infinity;
+        L.rise = -Infinity;
+        L.click = 0;
+        L.done = false;
+      }
+      if (L.done) continue;
+      if (off >= KB_GAP0 && off < KB_WIN0 && dB > L.gap) L.gap = dB;
+      if (off >= KB_PRE0 && off < KB_PRE1 && dB < L.min) L.min = dB;
+      if (Math.abs(off) <= KB_CLICKW && click > L.click) L.click = click;
+      if (off >= KB_WIN0 && dB > L.max) {
+        L.max = dB;
+        // From the lowest level before the peak (PRE and WIN overlap): a fall across the beat is no rise
+        L.rise = dB - L.min;
+        L.maxE = eB;
+        L.maxT = t;
+        L.place = Math.round(off * 60000 / this.bpm);
+      }
+      if (off >= KB_WIN1) this.judgeBeat(L, t);
     }
-    if ((this.kbDone || off < KB_WIN0) && dB > this.kbGap) this.kbGap = dB;
-    if (this.kbDone) return;
-    if (off >= KB_PRE0 && off < KB_PRE1 && dB < this.kbMin) this.kbMin = dB;
-    if (Math.abs(off) <= KB_CLICKW && click > this.kbClick) this.kbClick = click;
-    if (off >= KB_WIN0 && dB > this.kbMax) {
-      this.kbMax = dB;
-      // From the lowest level before the peak (PRE and WIN overlap): a fall across the beat is no rise
-      this.kbRise = dB - this.kbMin;
-      this.kbMaxE = eB;
-      this.kbMaxT = t;
-      this.kbPlace = Math.round(off * 60000 / this.bpm);
-    }
-    if (off >= KB_WIN1) this.judgeBeat(t);
-  }
-
-  /** A beat read (at hop time t): its run of kick beats, and from KB_RUN in a row a kick beat the state hears. */
-  private judgeBeat(t: number): void {
-    this.kbDone = true;
-    this.kbRun = kickBeat(this.kbRun, this.kbLastPlace, this.kbRise, this.kbMax - this.kbGap, this.kbMaxE / this.bassRef, this.kbClick, this.kbPlace, this.bpm);
-    this.kbGap = -Infinity;
-    this.kbLastPlace = this.kbPlace;
-    // A kick the kick test heard on this beat is that kick, not a second one
-    if (this.kbRun < KB_RUN || this.lastKick > this.kbMaxT - sameKickSec(this.bpm)) return;
-    this.beatKick = this.kbMaxT;
-    this.beatKickTimes.push(this.kbMaxT);
-    this.beatHeardAt = t;
   }
 
   /**
-   * A seam (nothing arrives, a new input, beats skipped, the clock moved onto a drop's downbeat): the
-   * beat being read is dropped unjudged and the run of kick beats starts over.
+   * A beat read on a lane (at hop time t): its run of kick beats, and a kick beat the state hears from KB_RUN
+   * in a row, or alone within KB_HOLD beats of the last kick beat counted by its run (a flat bass top or a
+   * fill breaks a run that the groove goes on through).
+   */
+  private judgeBeat(L: KbLane, t: number): void {
+    L.done = true;
+    // Off the clock's beat the peak is read against KB_LANE_ROOM of the room's loud level
+    const overRoom = L.maxE / this.bassRef / (L.shift === 0 ? 1 : KB_LANE_ROOM);
+    L.run = kickBeat(L.run, L.lastPlace, L.rise, L.max - L.gap, overRoom, L.click, L.place, this.bpm);
+    L.gap = -Infinity;
+    L.lastPlace = L.place;
+    const proven = L.run >= KB_RUN;
+    if (!proven && !(L.run >= 1 && L.maxT - this.kbProvenAt <= KB_HOLD * 60 / this.bpm)) return;
+    // A kick the kick test heard, or a kick beat another lane counted, this close is that kick, not a second one
+    const same = sameKickSec(this.bpm);
+    if (this.lastKick > L.maxT - same || this.beatKick > L.maxT - same) return;
+    if (proven) this.kbProvenAt = L.maxT;
+    this.beatKick = L.maxT;
+    this.beatKickTimes.push(L.maxT);
+    this.beatHeardAt = t;
+  }
+
+  /** A lane's seam: the beat it reads is dropped unjudged and its run of kick beats starts over. */
+  private laneOver(L: KbLane): void {
+    L.beat = -1e9;
+    L.done = true;
+    L.run = 0;
+    L.gap = -Infinity;
+  }
+
+  /**
+   * A seam (nothing arrives, a new input, the clock moved onto a drop's downbeat): on every lane the beat
+   * being read is dropped unjudged and the run of kick beats starts over, and no single kick beat counts
+   * until a run proves one again.
    */
   private kbOver(): void {
-    this.kbBeat = -1e9;
-    this.kbDone = true;
-    this.kbRun = 0;
-    this.kbGap = -Infinity;
+    for (const L of this.lanes) this.laneOver(L);
+    this.kbProvenAt = -1e9;
   }
 
   /**
