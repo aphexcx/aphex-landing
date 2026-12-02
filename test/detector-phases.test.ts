@@ -66,7 +66,7 @@ test('limit table: with a base, a check the base passes is a regression and is n
   const head = sweep(function (k) { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', k === 4 ? ['peak'] : [])]; });
   const base = sweep(function () { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', [])]; });
   const t = limitTableFrom(head, PREV, base);
-  assert.deepEqual(t.table.cells.map(function (c: { row: string; limit: string }) { return c.row + ' ' + c.limit; }), ['M1 class 1: snares LIM_PERCUSSION']);
+  assert.deepEqual(t.table.cells.map(function (c: { row: string; limit: string }) { return c.row + ' ' + c.limit; }), ['M1 class 1: snares LIM_HOP_PHASE']);
   assert.match(t.problems.join('\n'), /phase 4: kick-only guard: cut fails peak, which the base passes/);
 });
 

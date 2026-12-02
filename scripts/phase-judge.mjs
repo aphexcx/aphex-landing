@@ -132,11 +132,10 @@ export function judgePhase(o) {
 }
 
 /**
- * The limit a new cell of the table gets: M1's class, the two-tone beating at 2.5 Hz, the other two-tone rows (their
- * swells counted as kicks: the lanes' trade, PR 102), or the hop phase's.
+ * The limit a new cell of the table gets: the two-tone beating at 2.5 Hz, the other two-tone rows (their swells
+ * counted as kicks: the lanes' trade, PR 102), or the hop phase's (M1's class has no limit since PR 77's c2).
  */
 export function limitFor(name) {
-  if (/^(M1: |M1 class [13]: |gate PR77 M[13]: |gate r5 M1: )/.test(name)) return 'LIM_PERCUSSION';
   if (/beating at 2\.5 Hz/.test(name)) return 'LIM_BEATING_SUBS';
   if (/^a breakdown on two tones \(.*\) beating at /.test(name)) return 'LIM_LANE_TRADE';
   return 'LIM_HOP_PHASE';
