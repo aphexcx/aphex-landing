@@ -1142,6 +1142,118 @@ export function round3Rows(): Row[] {
   return out;
 }
 
+// ---- The groove unheard (kick beats in lanes): the kick the clock's beat misses ----
+
+/**
+ * The groove of a track whose beat clock sits on its offbeat: a kick whose bass comes late (the kick test hears
+ * none of it), closed hats on the second and fourth sixteenths, an open hat and a soft bass note on every
+ * offbeat. The offbeat's onsets outweigh the kick's, so the clock's beat lies half a beat from the kick (main's
+ * kick beats read the offbeat's bass note there, no kick, and the show rests through the groove); the kick beats'
+ * offbeat lane reads the kick.
+ */
+function offbeatGroove(tr: Track, bpm: number, b0: number, b1: number): void {
+  const bs = 60 / bpm;
+  for (let b = b0; b < b1; b++) {
+    const t = T0 + b * bs;
+    tr.lateKick(t, 0.6, 0.085, 50, 0.3);
+    tr.hat(t + bs / 4, 0.05);
+    tr.hat(t + 3 * bs / 4, 0.05);
+    tr.hat(t + bs / 2, 0.5, 0.15, 1000);
+    tr.rollNote(t + bs / 2, bs * 0.35, 0.2, 55, 0.06);
+  }
+}
+
+/** Forty bars of the groove whose clock sits on its offbeat: the show plays its peak scenes throughout. */
+function offbeatClock(bpm: number): Row {
+  return lazy('the kick on the clock\'s offbeat: a kick whose bass comes late under an open hat and a soft bass note on every offbeat (the clock sits half a beat off the kick, the kick test hears none) @' + bpm, 48000, function () {
+    const bs = 60 / bpm, bars = 40, end = T0 + bars * 4 * bs, secs = end + 1;
+    const tr = new Track(secs, 201);
+    offbeatGroove(tr, bpm, 0, bars * 4);
+    tr.pad(T0, end, 0.04);
+    return { track: tr, expect: { bpm: bpm, peak: [[14, secs]], drops: [] } };
+  });
+}
+
+/**
+ * Sixteen bars of the groove whose clock sits on its offbeat, eight of a pad, sixteen of the groove back. The show
+ * rests in the breakdown only, and the drop flashes on the return's first kick, which the kick test hears (after
+ * the pad its bass jump stands out): the flash's moment stays the kick test's, as the kick effects do.
+ */
+function offbeatReturn(bpm: number): Row {
+  return lazy('the kick on the clock\'s offbeat, a breakdown on a pad, then the groove back: the show rests in the breakdown only and drops on the kick test\'s kick @' + bpm, 48000, function () {
+    const bs = 60 / bpm, bar = 4 * bs;
+    const b1 = 16, b2 = b1 + 8, b3 = b2 + 16;
+    const stop = T0 + b1 * bar, back = T0 + b2 * bar, end = T0 + b3 * bar, secs = end + 1;
+    const tr = new Track(secs, 207);
+    offbeatGroove(tr, bpm, 0, b1 * 4);
+    tr.pad(stop, back, 0.05);
+    offbeatGroove(tr, bpm, b2 * 4, b3 * 4);
+    tr.pad(T0, end, 0.04);
+    tr.returns.push(back);
+    return {
+      track: tr,
+      expect: { bpm: bpm, peak: [[14, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back] },
+    };
+  });
+}
+
+/**
+ * The kick does not stand over the bass before it: eight bars of a kick whose bass comes late, a hat on each beat,
+ * then a rolling bass on the second, third and fourth sixteenths as loud as the kick's peak comes in under it
+ * for 32 bars (the bass before the beat stands within a dB of it: main's kick beats find no kick, its kick test
+ * hears a few). The kick beats read the bass just before the beat only, and a peak this far over the room's
+ * loud level stands from -1 dB: the show plays its peak scenes throughout.
+ */
+function rollingKick(bpm: number): Row {
+  return lazy('a rolling bass as loud as the kick comes in under it: the kick\'s bass comes late and stands under 1 dB over the bass before it @' + bpm, 48000, function () {
+    const bs = 60 / bpm, bars = 40, intro = 8, end = T0 + bars * 4 * bs, secs = end + 1;
+    const tr = new Track(secs, 205);
+    for (let b = 0; b < bars * 4; b++) {
+      const t = T0 + b * bs;
+      tr.lateKick(t, 0.6, 0.085, 50, 0.3);
+      if (b >= intro * 4) for (let q = 1; q < 4; q++) tr.rollNote(t + q * bs / 4, bs / 4 * 0.8, 0.35, 55, 0.04);
+      tr.hat(t, 0.08);
+    }
+    tr.pad(T0, end, 0.04);
+    return { track: tr, expect: { bpm: bpm, peak: [[14, secs]], drops: [] } };
+  });
+}
+
+/**
+ * What must still rest when the kick beats read the offbeat too: after the groove whose clock sits on its offbeat,
+ * sixteen bars of a rolling bass in sixteenths 7 dB under the groove's bass (a real track's percussion break),
+ * hats on the eighths and no kick, then the groove back. The show rests through the breakdown and leaves it on
+ * the kick beats within two bars of the return.
+ */
+function rollingRest(bpm: number): Row {
+  return lazy('what must still rest: after the kick on the clock\'s offbeat, a rolling bass in sixteenths 7 dB under the groove, hats on the eighths and no kick, then the groove back @' + bpm, 48000, function () {
+    const bs = 60 / bpm, bar = 4 * bs;
+    const b1 = 16, b2 = b1 + 16, b3 = b2 + 16;
+    const stop = T0 + b1 * bar, back = T0 + b2 * bar, end = T0 + b3 * bar, secs = end + 1;
+    const tr = new Track(secs, 209);
+    offbeatGroove(tr, bpm, 0, b1 * 4);
+    const g = Math.pow(10, -7 / 20);
+    for (let b = b1 * 4; b < b2 * 4; b++) {
+      const t = T0 + b * bs;
+      for (let q = 0; q < 4; q++) tr.rollNote(t + q * bs / 4, bs / 4 * 0.8, 0.2 * g, 55, 0.02);
+      tr.hat(t, 0.05 * g);
+      tr.hat(t + bs / 2, 0.05 * g);
+    }
+    offbeatGroove(tr, bpm, b2 * 4, b3 * 4);
+    tr.pad(T0, end, 0.04);
+    tr.returns.push(back);
+    return {
+      track: tr,
+      expect: { bpm: bpm, peak: [[14, stop - bs + 1.5], [back + 8 * bs, secs]], rest: [[stop + 6, back - 0.05]] },
+    };
+  });
+}
+
+/** The kick beats in lanes: a groove whose clock sits on its offbeat, a kick that stands under 1 dB, and what must still rest. */
+export function kickLaneRows(): Row[] {
+  return [offbeatClock(128), offbeatReturn(128), rollingKick(128), rollingRest(128)];
+}
+
 /** A row built at another sample rate (the gate's G4). */
 function atRate(rate: number, make: () => Row): Row {
   const was = SR;
@@ -1464,5 +1576,6 @@ export function rows(): Row[] {
   for (const r of lateBassRows()) out.push(r);
   for (const r of round2Rows()) out.push(r);
   for (const r of round3Rows()) out.push(r);
+  for (const r of kickLaneRows()) out.push(r);
   return out.concat(sweeps());
 }
