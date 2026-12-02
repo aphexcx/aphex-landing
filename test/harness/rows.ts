@@ -2,6 +2,8 @@
 // show must decide on it. Times are in seconds; a beat grid starts at 0.5 s.
 
 import { SR, setRate, Track } from './synth';
+import { hopPhase } from './phase';
+import limitTable from './limit-table.json';
 
 export interface Expect {
   /** The tempo read at the end of the row, within 1 BPM. */
@@ -59,6 +61,8 @@ export interface Row {
   limit?: string;
   /** The kinds of check the limit excuses (default: every check). Any other check failing fails the row. */
   limitKinds?: string[];
+  /** A limit of the limit table at this run's hop phase (applyLimitTable): the checks main fails here, and only those. */
+  phaseLimit?: { limit: string; kinds: string[] };
   track: Track;
   expect: Expect;
   /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
@@ -91,9 +95,11 @@ const LIM_BEATING_SUBS = 'a breakdown carried by two sub tones beating at 2.5 Hz
 const LIM_HOP_PHASE = 'where the engine\'s 512-sample hops fall against the music (a new place at every page start; the table tests 8) decides at some phases what the kick test hears near its threshold (main the same at those phases): bass notes at the threshold (a build\'s offbeat notes after a long breakdown has let the room level fall) flash the drop 0.2 to 1.3 s before the downbeat, or on it (about one start in four), and after an early drop the beat runs half a beat off the kicks for a bar or two; a drop whose first kicks the kick test misses comes 1 to 4 beats late; a late sub\'s kicks go unheard, so the show rests in the groove or calls its return off; a rolling, sidechained or kickless bass is heard as kicks, so the show does not rest or flashes a false drop; an offbeat bass note at 120 BPM fires the kick effects; the beat sits 30 to 45 ms off the kick at 170 BPM';
 // M1 (the gate's round 5, PR 77): a breakdown carried by percussion, left as main has it (PR 77 round 2)
 const LIM_PERCUSSION = 'a breakdown with no kick and no bass carried by percussion (snares or claps on 2 and 4 with hats, quarter or eighth snares, a sixteenth roll, the groove\'s kicks through a DJ\'s bass kill), with or without a pad: the kick test hears its hits as kicks (their body jumps in the bass band), so the show rests late or not at all and the return gets no drop (main the same). In ten real tracks the class occurs in six; the live page rests in five of them, late in one 8-bar break and only in the last seconds of one breakdown carried by hats and a rolling bass. Telling a kick from a snare at its onset fixes every row here but also stops hearing kicks that play on with their bass filtered out (the kick-only guard rows), which the show is to hold through as it does';
-const PERCUSSION_KINDS = ['rest', 'drop'];
-/** This PR's limits: each must excuse only the checks main fails, at the phases where it fails them (test/detector.test.ts). */
-export const TABLE_LIMIT_TEXTS = [LIM_HOP_PHASE, LIM_BEATING_SUBS, LIM_PERCUSSION];
+/**
+ * The limits of the limit table (test/harness/limit-table.json): each excuses only the checks main fails on a row, at
+ * the hop phases where it fails them (applyLimitTable); test/detector.test.ts fails a row whose excuse is spare.
+ */
+export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION };
 const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
 const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
 const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
@@ -753,7 +759,6 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
       rest: m1 ? [[stop + 6, back - 0.05]] : [[stop + 6, hit - 0.05], [hit + callOff(bpm) + 0.1, back - 0.05]],
       drops: [back], lone: m1 ? undefined : [hit], dropLate: doubt ? PROVED_LATE : undefined,
     },
-    limit: m1 ? LIM_PERCUSSION : undefined, limitKinds: m1 ? PERCUSSION_KINDS : undefined,
   };
 }
 
@@ -787,7 +792,6 @@ function percussionBreakdown(kind: Percussion, bars: number, bpm: number): Row {
     name: 'M1: a ' + bars + '-bar breakdown with no kick and no bass, carried by ' + kind + ' over a pad, then the return @' + bpm,
     track: tr,
     expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
-    limit: LIM_PERCUSSION, limitKinds: PERCUSSION_KINDS,
   };
 }
 
@@ -804,7 +808,7 @@ export const GATE_M1: GateM1[] = ['1a house break, no pad', '1b snares and hats,
  * peak scenes throughout (a guard).
  */
 function gateM1(kind: GateM1): Row {
-  const name = 'gate PR77 M' + kind.charAt(0) + ': ' + kind.slice(kind.indexOf(' ') + 1);
+  const name = 'gate PR77 M' + kind.charAt(0) + ': ' + kind.slice(kind.indexOf(' ') + 1).replace(/ @\d+$/, '');
   if (kind.charAt(0) === '2') {
     const bpm = 140, secs = 70;
     const tr = new Track(secs, 47);
@@ -839,7 +843,6 @@ function gateM1(kind: GateM1): Row {
   return {
     name: name + ' @' + bpm, track: tr,
     expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
-    limit: LIM_PERCUSSION, limitKinds: PERCUSSION_KINDS,
   };
 }
 
@@ -878,7 +881,6 @@ function m1Class1(kind: M1Carrier, pad: number, bpm: number): Row {
     name: 'M1 class 1: a 12-bar breakdown with no kick and no bass, ' + kind + ', ' + (pad > 0 ? 'pad ' + pad : 'no pad') + ', then the return @' + bpm,
     track: tr,
     expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
-    limit: LIM_PERCUSSION, limitKinds: PERCUSSION_KINDS,
   };
 }
 
@@ -928,7 +930,6 @@ function m1Class3(what: M1Fast, pad: number, bpm: number): Row {
     name: 'M1 class 3: 12 bars with no kick and no bass of ' + what + ' straight out of the groove, ' + (pad > 0 ? 'pad ' + pad : 'no pad') + ', then the return @' + bpm,
     track: tr,
     expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
-    limit: LIM_PERCUSSION, limitKinds: PERCUSSION_KINDS,
   };
 }
 
@@ -1642,31 +1643,23 @@ export function sweeps(): Row[] {
 }
 
 /**
- * The rows main gets wrong at some of the 8 hop phases (scripts/detector-phases.mjs on cba0654's detector, PR 77
- * round 2): each under LIM_HOP_PHASE with its phases, so a phase sweep shows them as limits, not as hidden failures.
- * The two-tone beating rows at 2.5 Hz have LIM_BEATING_SUBS instead.
+ * The limit table (limit-table.json, written by `node scripts/detector-phases.mjs --write-limits` from a sweep of
+ * main's detector): for each row and hop phase where main fails a check its own limit does not excuse, the limit of
+ * the table that names it and those checks. Applied to the rows for this run's phase only, so a row that main gets
+ * right at a phase is held to it there. A table row that names no row of the table's rows is an error.
  */
-const HOP_PHASE_ROWS: [string, number[], string[]][] = [
-  ['late bass: the sub peaks 100 ms after the click, a bass filling each beat, hats on the offbeats @128', [1, 2], ['peak', 'drop', 'lone', 'B']],
-  ['late bass: the sub peaks 100 ms after the click, a bass filling each beat, hats on the sixteenths @140', [3], ['peak', 'B']],
-  ['late bass: the sub peaks 70 ms after the click, a bass filling each beat, hats on the offbeats @128', [1, 2], ['peak', 'drop', 'lone', 'B']],
-  ['late bass: the sub peaks 70 ms after the click, a bass filling each beat, hats on the sixteenths @150', [3, 7], ['peak', 'B']],
-  ['late bass: the sub peaks 85 ms after the click, a bass filling each beat, hats on the offbeats @128', [1, 2], ['peak', 'drop', 'lone', 'B']],
-  ['late bass: the sub peaks 85 ms after the click, a bass filling each beat, hats on the sixteenths @150', [2, 3, 7], ['peak', 'B']],
-  ['steady kicks + both @120', [1, 3, 5, 7], ['kickfx']],
-  ['steady kicks + offbeat bass @120', [1, 3, 5, 7], ['kickfx']],
-  ['sweep dnb @170, pad 0.7, no mic model', [5], ['phase']],
-  ['what must still rest: a breakdown on a rolling bass in sixteenths, hats on the eighths, then the return @128', [1, 4, 5, 6], ['drop', 'falsedrop']],
-  ['what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @140', [2, 4, 5], ['rest', 'drop', 'falsedrop', 'lone']],
-  ['what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @90', [1, 5], ['rest', 'lone', 'drop', 'falsedrop']],
-  ['what must still rest: a breakdown on the groove\'s bass without its kick, hats on the eighths, then the return @128', [2, 3, 4, 5, 6], ['rest', 'drop']],
-];
-
-/** Adds a marked limit to a row, beside any it has (texts joined, kinds together; a limit of every kind stays so). */
-function addLimit(r: Row, text: string, kinds: string[]): void {
-  const all = !!r.limit && !r.limitKinds;
-  r.limit = r.limit ? r.limit + '; ' + text : text;
-  if (!all) r.limitKinds = (r.limitKinds || []).concat(kinds.filter(function (k) { return (r.limitKinds || []).indexOf(k) < 0; }));
+export function applyLimitTable(all: Row[], phase: number): void {
+  const t = limitTable as { cells: { row: string; limit: string; phases: { [k: string]: string[] } }[] };
+  const byName = new Map(all.map(function (r) { return [r.name, r]; }));
+  for (const c of t.cells) {
+    const r = byName.get(c.row);
+    if (!r) throw new Error('limit table: no row named ' + c.row + ' (regenerate it: scripts/detector-phases.mjs --write-limits)');
+    const text = TABLE_LIMITS[c.limit];
+    if (!text) throw new Error('limit table: no limit named ' + c.limit);
+    const kinds = c.phases[String(phase)];
+    const at = Object.keys(c.phases).sort().join(', ');
+    if (kinds) r.phaseLimit = { limit: c.limit + ': ' + text + ' (this row: at hop phases ' + at + ' of 8)', kinds: kinds };
+  }
 }
 
 export function rows(): Row[] {
@@ -1707,7 +1700,6 @@ export function rows(): Row[] {
     for (const pad of [false, true]) {
       const r = beating(hz, pad, 'beat');
       if (hz === 4 && !pad) r.limit = LIM_SWELL;
-      if (hz === 2.5) { r.limit = LIM_BEATING_SUBS; r.limitKinds = ['rest']; }
       out.push(r);
     }
   }
@@ -1746,10 +1738,6 @@ export function rows(): Row[] {
   for (const k of GATE_M1) out.push(gateM1(k));
   for (const r of m1Rows()) out.push(r);
   const all = out.concat(sweeps());
-  for (const h of HOP_PHASE_ROWS) {
-    const r = all.find(function (x) { return x.name === h[0]; });
-    if (!r) throw new Error('rows: no row named ' + h[0] + ' (HOP_PHASE_ROWS)');
-    addLimit(r, LIM_HOP_PHASE + ' (this row: at hop phases ' + h[1].join(', ') + ' of 8)', h[2]);
-  }
+  applyLimitTable(all, hopPhase());
   return all;
 }

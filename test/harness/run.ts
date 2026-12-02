@@ -9,6 +9,7 @@ import { Director } from '../../src/visualizer/director';
 import { Scene } from '../../src/visualizer/scene';
 import { FakeContext, FakeNode, Graph } from './fake-audio';
 import { callOff } from './rows';
+import { hopPhase } from './phase';
 
 /** Anything that can fill consecutive chunks of a mono signal. */
 export interface Source {
@@ -100,7 +101,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   // next. The page's timing stays as at 0 on the stream's own clock (frames at (i+1)/fps, the first frame
   // before the first buffer); every time recorded is given back on the signal's own time. Unset: 0, the
   // numbers as they always were
-  const pad = Math.round(Number(process.env.PAD8 || 0) * (size / 2) / 8);
+  const pad = Math.round(hopPhase() * (size / 2) / 8);
+  // A probe reads the engine's own fields, which run on the stream's clock: it would get signal time here
+  if (pad && opts.probe) throw new Error('harness: a probe reads the engine on the stream\'s clock; run probe tests at PAD8=0, not ' + process.env.PAD8);
   const off = pad / sr;
   const feed: Source = pad ? { length: src.length + pad, render: function (out: Float32Array, s0: number): void {
     if (s0 >= pad) { src.render(out, s0 - pad); return; }

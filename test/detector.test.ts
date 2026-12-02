@@ -10,7 +10,7 @@
 import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows, TABLE_LIMIT_TEXTS } from './harness/rows';
+import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 
 /** What a wrong return may cost: two called off inside this long is a storm. */
@@ -42,6 +42,10 @@ interface Result {
   excused?: boolean;
   /** The checks a limit of the table excuses here that the row passes (a spare excuse: the row fails for it). */
   spare?: string[];
+  /** The checks the row's own limit excuses ('*': every one), for the limit table's writer. */
+  own?: string[];
+  /** The checks the limit table excuses on the row at this run's hop phase. */
+  table?: string[];
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
@@ -186,37 +190,49 @@ function judge(row: Row, r: Run): Result {
 const results: Result[] = [];
 
 /**
- * The checks a limit of the table excuses on this row at this run's hop phase ('*': every check), or null. A limit
- * excuses only the cells main fails, at the phases where it fails them: each one must fail here, or it is spare.
+ * The checks a row's own marked limit excuses: every one ('*') when it names none, those of limitKinds, or none.
+ * The limit table's (row.phaseLimit, this run's hop phase only) are apart: a limit excuses only the cells main fails,
+ * at the phases where it fails them, so each check the table excuses here must fail here, or the excuse is spare.
  */
-function tableExcuse(row: Row): string[] | null {
-  const lim = row.limit;
-  if (!lim || !TABLE_LIMIT_TEXTS.some(function (t) { return lim.indexOf(t) >= 0; })) return null;
-  return row.limitKinds || ['*'];
+function ownExcuse(row: Row): string[] {
+  return !row.limit ? [] : row.limitKinds || ['*'];
 }
 
 // SHARD=i/n runs every n-th row from the i-th (for parallel runs); ROWS=<regexp> runs the rows it matches
 const shard = (process.env.SHARD || '0/1').split('/').map(Number);
 const only = process.env.ROWS ? new RegExp(process.env.ROWS) : null;
 const chosen = rows().filter(function (row, i) { return i % shard[1] === shard[0] && (!only || only.test(row.name)); });
+// The sweep (scripts/detector-phases.mjs) reads this run's stamp and how many rows it chose beside its table
+const tableLabel = (process.env.TABLE_LABEL || 'run') + (process.env.SHARD ? '-' + shard[0] + 'of' + shard[1] : '');
 
 for (const row of chosen) {
   test(row.name, function () {
     const was = SR;
     setRate(row.sampleRate || 48000);
-    let r: Run;
-    try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
-    const res = judge(row, r);
-    // A marked limit excuses the checks it names (all of them if it names none), nothing else
-    const lk = row.limitKinds;
-    res.excused = !!row.limit && res.failures.length > 0 && res.kinds.every(function (k) { return !lk || lk.indexOf(k) >= 0; });
+    let res: Result;
+    try {
+      let r: Run;
+      try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
+      res = judge(row, r);
+    } catch (e) {
+      // A row that throws is recorded as a FAIL, so a sweep sees it as one and never as a row that is not there
+      results.push({ name: row.name, finding: row.finding || '', limit: '', bpm: '', phase: '', breakdowns: '', drops: '', scenes: '', heard: '',
+        share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, onBreakdown: [], restSec: 0 });
+      throw e;
+    }
+    // A marked limit excuses the checks it names (all of them if it names none), and the limit table the checks main
+    // fails at this hop phase; nothing else
+    const own = ownExcuse(row), table = row.phaseLimit ? row.phaseLimit.kinds : [];
+    res.own = own;
+    res.table = table;
+    if (row.phaseLimit) res.limit = (res.limit ? res.limit + '; ' : '') + row.phaseLimit.limit;
+    res.excused = res.failures.length > 0 && res.kinds.every(function (k) { return own.indexOf('*') >= 0 || own.indexOf(k) >= 0 || table.indexOf(k) >= 0; });
+    const spare = table.filter(function (k) { return res.kinds.indexOf(k) < 0 || own.indexOf('*') >= 0 || own.indexOf(k) >= 0; });
+    res.spare = spare;
     results.push(res);
     if (row.done) row.done();
     if (!res.excused) assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
-    const te = tableExcuse(row);
-    const spare = !te ? [] : te.filter(function (k) { return k === '*' ? res.kinds.length === 0 : res.kinds.indexOf(k) < 0; });
-    res.spare = spare;
-    assert.deepEqual(spare, [], row.name + ': a spare excuse, its limit excuses checks it passes at this hop phase: ' + spare.join(', '));
+    assert.deepEqual(spare, [], row.name + ': a spare excuse, the limit table excuses checks it passes (or its own limit excuses) at this hop phase: ' + spare.join(', '));
   });
 }
 
@@ -227,9 +243,10 @@ after(function () {
     return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.scenes,
       r.failures.length ? (r.excused ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
   }).join('\n');
-  const label = (process.env.TABLE_LABEL || 'run') + (process.env.SHARD ? '-' + shard[0] + 'of' + shard[1] : '');
+  const label = tableLabel;
   fs.mkdirSync('dist/test', { recursive: true });
   fs.writeFileSync('dist/test/detector-' + label + '.md', head + body + '\n');
   fs.writeFileSync('dist/test/detector-' + label + '.json', JSON.stringify(results, null, 1));
+  fs.writeFileSync('dist/test/detector-' + label + '.meta.json', JSON.stringify({ stamp: process.env.TABLE_STAMP || '', expected: chosen.length, recorded: results.length }));
   if (!process.env.QUIET) console.log('\n' + head + body + '\n');
 });

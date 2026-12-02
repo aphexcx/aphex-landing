@@ -39,3 +39,28 @@ for (const c of CASES) {
     if (c.says) assert.match(said, c.says);
   });
 }
+
+// The limit table's writer (scripts/phase-judge.mjs limitTableFrom): only the checks a row fails beyond its own limit,
+// only at the phases where it fails them, never a check the base passes (a regression is not a limit)
+// @ts-ignore
+import { limitTableFrom } from '../scripts/phase-judge.mjs';
+interface W extends R { own: string[] }
+const w = function (name: string, kinds: string[], own: string[] = []): W { return { name: name, failures: kinds.map(function (k) { return k + ' failed'; }), kinds: kinds, excused: false, own: own }; };
+function sweep(perPhase: (k: number) => W[]): { [k: string]: W[] } { const o: { [k: string]: W[] } = {}; for (let k = 0; k < 8; k++) o[k] = perPhase(k); return o; }
+
+test('limit table: a row failing at two phases gets those phases only, with the checks it fails there', function () {
+  const t = limitTableFrom(sweep(function (k) { return [w('late bass @128', k === 1 ? ['peak', 'drop'] : k === 2 ? ['peak'] : []), w('steady @120', [])]; }), null);
+  assert.deepEqual(t.problems, []);
+  assert.deepEqual(t.table.cells, [{ row: 'late bass @128', limit: 'LIM_HOP_PHASE', phases: { 1: ['drop', 'peak'], 2: ['peak'] } }]);
+});
+test('limit table: a check the row\'s own limit excuses is not the table\'s', function () {
+  const t = limitTableFrom(sweep(function (k) { return [w('compressed @140', k === 3 ? ['phase', 'rest'] : ['phase'], ['phase']), w('swell', ['drop'], ['*'])]; }), null);
+  assert.deepEqual(t.table.cells, [{ row: 'compressed @140', limit: 'LIM_HOP_PHASE', phases: { 3: ['rest'] } }]);
+});
+test('limit table: with a base, a check the base passes is a regression and is not written', function () {
+  const head = sweep(function (k) { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', k === 4 ? ['peak'] : [])]; });
+  const base = sweep(function () { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', [])]; });
+  const t = limitTableFrom(head, null, base);
+  assert.deepEqual(t.table.cells.map(function (c: { row: string; limit: string }) { return c.row + ' ' + c.limit; }), ['M1 class 1: snares LIM_PERCUSSION']);
+  assert.match(t.problems.join('\n'), /phase 4: kick-only guard: cut fails peak, which the base passes/);
+});
