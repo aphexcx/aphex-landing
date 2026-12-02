@@ -204,8 +204,10 @@ function ownExcuse(row: Row): string[] {
 // SHARD=i/n runs every n-th row from the i-th (for parallel runs); ROWS=<regexp> runs the rows it matches
 const shard = (process.env.SHARD || '0/1').split('/').map(Number);
 const only = process.env.ROWS ? new RegExp(process.env.ROWS) : null;
-const chosen = rows().filter(function (row, i) { return i % shard[1] === shard[0] && (!only || only.test(row.name)); });
-// The sweep (scripts/detector-phases.mjs) reads this run's stamp and how many rows it chose beside its table
+const all = rows();
+const chosen = all.filter(function (row, i) { return i % shard[1] === shard[0] && (!only || only.test(row.name)); });
+// The sweep (scripts/detector-phases.mjs) reads this run's stamp, how many rows it chose of how many the table has,
+// and its ROWS beside its table
 const tableLabel = (process.env.TABLE_LABEL || 'run') + (process.env.SHARD ? '-' + shard[0] + 'of' + shard[1] : '');
 
 for (const row of chosen) {
@@ -218,9 +220,11 @@ for (const row of chosen) {
       try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
       res = judge(row, r);
     } catch (e) {
-      // A row that throws is recorded as a FAIL, so a sweep sees it as one and never as a row that is not there
+      // A row that throws is recorded as a FAIL (with its own limit, and its signal dropped), so a sweep names it as a row
+      // that threw, never as a row that is not there
       results.push({ name: row.name, finding: row.finding || '', limit: '', bpm: '', phase: '', breakdowns: '', drops: '', scenes: '', heard: '',
-        share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, onBreakdown: [], restSec: 0 });
+        share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, own: ownExcuse(row), onBreakdown: [], restSec: 0 });
+      if (row.done) row.done();
       throw e;
     }
     // A marked limit excuses the checks it names (all of them if it names none), and the limit table the checks main
@@ -250,6 +254,7 @@ after(function () {
   fs.mkdirSync('dist/test', { recursive: true });
   fs.writeFileSync('dist/test/detector-' + label + '.md', head + body + '\n');
   fs.writeFileSync('dist/test/detector-' + label + '.json', JSON.stringify(results, null, 1));
-  fs.writeFileSync('dist/test/detector-' + label + '.meta.json', JSON.stringify({ stamp: process.env.TABLE_STAMP || '', expected: chosen.length, recorded: results.length }));
+  fs.writeFileSync('dist/test/detector-' + label + '.meta.json', JSON.stringify({ stamp: process.env.TABLE_STAMP || '', expected: chosen.length, recorded: results.length,
+    total: all.length, only: process.env.ROWS || '' }));
   if (!process.env.QUIET) console.log('\n' + head + body + '\n');
 });

@@ -6,11 +6,15 @@
 //
 // A page start puts the engine's 512-sample hops anywhere against the music, and a row near a threshold can
 // decide differently with where they fall. PAD8=k (test/harness/run.ts) starts the stream with k/8 of a hop of
-// zeros; each phase runs the whole table (test/detector.test.ts, SHARD-ed over --shards processes) and writes
-// dist/phase/<label>-p<k>.json. Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and
-// every problem: the sweep is red when it did not run or could not compare (scripts/phase-judge.mjs). With --base
-// <label> (tables this script wrote, e.g. on main's checkout, copied into dist/phase) it prints INVARIANT A per
-// phase. Exit 1 on any FAIL, problem or invariant A row.
+// zeros; each phase runs the whole table (test/detector.test.ts, SHARD-ed over --shards processes). At the end
+// scripts/phase-files.mjs judges every phase, collects every problem of the run, and only then writes: a phase's
+// table dist/phase/<label>-p<k>.json only when that phase had no problem, the limit table only when the run had
+// none. Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and every problem: the sweep is
+// red when it did not run or could not compare (scripts/phase-judge.mjs). With --base <label> it prints INVARIANT A
+// per phase, over every row both ways: the base is the base detector's run of THIS table's rows (e.g. main's
+// src/visualizer/audio.ts in a checkout of this test/), its dist/phase/<base>-p<k>.json copied in; a row on one
+// side only, a base phase that is not there, a base row that threw is a problem. Exit 1 on any FAIL, problem or
+// invariant A row; exit 2 when an option is refused (each by name; nothing runs).
 //
 // THE LIMIT TABLE (test/harness/limit-table.json): the checks main fails on each row at each phase that the row's own
 // limit does not excuse, each under LIM_HOP_PHASE, LIM_BEATING_SUBS or LIM_PERCUSSION (test/harness/rows.ts applies
@@ -18,13 +22,15 @@
 // the table at the phases it runs). --check-limits (all 8 phases) also fails when the table differs from the one
 // this sweep would write. When main's detector changes, rewrite it from a sweep of that detector:
 //   node scripts/detector-phases.mjs --label main --write-limits [--base <the detector before>]
-// (the run itself may be red on rows whose cells changed; the written table is then proved by a sweep with
-// --check-limits). With --base, a check the base passes is never written: that is a regression, not a limit.
+// Its shards run without the old table (NO_LIMIT_TABLE=1, so a row renamed or removed since cannot stop them), so
+// their FAILs are the new table's cells: the run is red only on a problem or an invariant A row, and then the table
+// is not written. With --base, a check the base passes is never written: that is a regression, not a limit. The
+// written table is then proved by a sweep with --check-limits.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseOptions, shardEnv } from './phase-judge.mjs';
+import { judgePhase, parseOptions, shardEnv } from './phase-judge.mjs';
 import { settle } from './phase-files.mjs';
 
 const parsed = parseOptions(process.argv.slice(2), process.env);
@@ -36,13 +42,16 @@ const out = path.join(root, 'dist', 'phase');
 const tableFile = path.join(root, 'test', 'harness', 'limit-table.json');
 fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(path.join(root, 'dist', 'test'), { recursive: true });
-const tableText = fs.readFileSync(tableFile, 'utf8');
-const bundle = path.join(out, 'detector.test.js');
+// The limit table as the shards run with it (the bundle holds it); compared again before anything is written
+let tableText;
+try { tableText = fs.readFileSync(tableFile, 'utf8'); } catch (e) { console.log('detector-phases: cannot read the limit table ' + tableFile + ': ' + e.message); process.exit(2); }
+const stamp = o.label + '-' + Date.now().toString(36) + '-' + process.pid;
+// This run's own bundle: another sweep in this folder cannot change the code its later phases load
+const bundle = path.join(out, 'detector-' + stamp + '.test.js');
 const esb = spawnSync(path.join(root, 'node_modules', '.bin', 'esbuild'),
   ['test/detector.test.ts', '--bundle', '--platform=node', '--outfile=' + bundle, '--log-level=warning'], { cwd: root, stdio: 'inherit' });
 if (esb.status !== 0) process.exit(esb.status || 1);
 
-const stamp = o.label + '-' + Date.now().toString(36) + '-' + process.pid;
 function shardFile(k, i, ext) { return path.join(root, 'dist', 'test', 'detector-' + o.label + '-p' + k + '-' + i + 'of' + o.shards + ext); }
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } }
 function runShard(k, i) {
@@ -60,8 +69,11 @@ for (const k of o.phases) {
   for (let i = 0; i < o.shards; i++) for (const ext of ['.json', '.meta.json', '.md']) fs.rmSync(shardFile(k, i, ext), { force: true });
   const codes = await Promise.all(Array.from({ length: o.shards }, function (_, i) { return runShard(k, i); }));
   shards[k] = codes.map(function (code, i) { return { code: code, results: readJson(shardFile(k, i, '.json')), meta: readJson(shardFile(k, i, '.meta.json')) }; });
-  console.log('phase ' + k + '/8: the shards exited ' + codes.join(', ') + ' (' + Math.round((Date.now() - s0) / 1000) + ' s)');
+  const v = judgePhase({ stamp: stamp, shards: shards[k] });
+  console.log('phase ' + k + '/8 ran: ok ' + v.counts.ok + ', limit ' + v.counts.limit + ', FAIL ' + v.counts.FAIL + ', problems ' + v.problems.length +
+    ' (the shards exited ' + codes.join(', ') + '; ' + Math.round((Date.now() - s0) / 1000) + ' s)');
 }
+fs.rmSync(bundle, { force: true });
 const r = settle({ dir: out, tableFile: tableFile, tableText: tableText, label: o.label, base: o.base, phases: o.phases,
   writeLimits: o.writeLimits, checkLimits: o.checkLimits, stamp: stamp, shards: shards });
 for (const line of r.lines) console.log(line);

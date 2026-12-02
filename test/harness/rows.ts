@@ -1646,10 +1646,13 @@ export function sweeps(): Row[] {
  * The limit table (limit-table.json, written by `node scripts/detector-phases.mjs --write-limits` from a sweep of
  * main's detector): for each row and hop phase where main fails a check its own limit does not excuse, the limit of
  * the table that names it and those checks. Applied to the rows for this run's phase only, so a row that main gets
- * right at a phase is held to it there. A table row that names no row of the table's rows is an error.
+ * right at a phase is held to it there. A table row that names no row of the table's rows is an error. The sweep's
+ * writer (--write-limits) runs its shards with NO_LIMIT_TABLE=1: they load without the old table (which may name a
+ * row renamed or removed since), and their failures beyond each row's own limit are the new table's cells.
  */
 export interface LimitTable { cells: { row: string; limit: string; phases: { [k: string]: string[] } }[] }
-export function applyLimitTable(all: Row[], phase: number, t: LimitTable = limitTable as LimitTable, env: { [k: string]: string | undefined } = process.env): void {
+export function applyLimitTable(all: Row[], phase: number, t: LimitTable, env: { [k: string]: string | undefined }): void {
+  if (env.NO_LIMIT_TABLE === '1') return;
   const byName = new Map(all.map(function (r) { return [r.name, r]; }));
   for (const c of t.cells) {
     const r = byName.get(c.row);
@@ -1738,6 +1741,6 @@ export function rows(): Row[] {
   for (const k of GATE_M1) out.push(gateM1(k));
   for (const r of m1Rows()) out.push(r);
   const all = out.concat(sweeps());
-  applyLimitTable(all, hopPhase());
+  applyLimitTable(all, hopPhase(), limitTable as LimitTable, process.env);
   return all;
 }
