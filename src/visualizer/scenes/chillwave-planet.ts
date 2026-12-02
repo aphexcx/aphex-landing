@@ -22,9 +22,14 @@
 //   travel clock can stand nearly still); the one-second fade-in is gone (the director crossfades);
 //   rays that bounce off the ground look up the sky directly (z0rg's map has nothing above the ground,
 //   so his 256-step trace always missed); his vignette is eased because the page adds its own.
+// - ITS OWN EXIT AND ENTRANCE (transitions-interface.md): NIGHT FALLS and THE PLANET RISES. It comes in at a
+//   breakdown out of the night: the horizon glows first, the planet rises lit above it with its rays, the dusk
+//   spreads over the sky, the grid lights up from the horizon toward the camera, and the equaliser grows last.
+//   When the kick is back (or the phrase moves on) night falls the same way backwards, quickly, down to the
+//   logo's neon, the stars and the fireflies over a dark plain: light on black, which the next show adds over.
 
 import * as THREE from 'three';
-import { Frame } from '../scene';
+import { Frame, Scene } from '../scene';
 import { ShadertoyScene } from './shadertoy-kit';
 
 // Phases that onFrame keeps and wraps, and the effects that restart on the beat clock. Each wrap must be a whole
@@ -49,7 +54,46 @@ export const TWINKLE_SCALE = 1.5;    // the stars' twinkle reads the noise at th
 export const MOTE_EDGE = 0.15;       // fireflies fade to nothing over this share of a cell before its border
 export const MOTE_FADE_H = 0.25;      // fireflies fade over this height (world units) at the top and bottom of their layer
 export const HALO_EDGE = 0.05;       // the logo's halo fades over this many logo units before the logo texture's box ends
+// Its own exit and entrance (night falls, the planet rises): test/chillwave-planet.test.ts checks every number.
+export const NIGHT_SINK = 0.72;      // how far the planet (and its rays and equaliser) sinks at night, in sky units: the
+                                     // horizon is ~0.31 under its centre and its radius is 0.3, so it and its glow are gone
+export const GRID_FAR = 10;          // the grid's lines show within this distance of the camera (they fade out by it)
+export const GRID_EDGE = 5;          // the soft edge of the light front that lights the grid, in world units
 const g = function (x: number): string { return x.toFixed(6); };
+
+function smooth(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+function ramp(a: number, b: number, x: number): number { return Math.min(1, Math.max(0, (x - a) / (b - a))); }
+
+/**
+ * How far night has fallen: its own exit (night falls), or its own entrance played backwards (the planet rises).
+ * 0 while no own move of its plays (also on a frame without the change fields, or a broken one): the usual picture.
+ * A pure function of the frame, so a change that runs back runs the picture back with it.
+ */
+export function nightOf(f: Frame): number {
+  const n = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+  return n > 0 ? Math.min(1, n) : 0;
+}
+
+/**
+ * The night's uniforms at a dawn `r` (0 night, 1 the usual dusk), in the order the entrance plays them: the
+ * horizon's light (and the planet's own) first, the planet rising, the dusk over the sky, the grid's light front
+ * running from the horizon to the camera, the equaliser last. At r = 1 every value is exactly its rest value
+ * (the GLSL then multiplies by exactly 1 and adds exactly 0: the usual picture, to the bit).
+ */
+export function nightUniforms(r: number, out: THREE.Vector4): number {
+  // the planet: squared, so it passes the hidden part of its way (under the horizon, behind the logo) quickly
+  // and spends the move's middle rising in sight, settling gently onto its seat
+  const up = 1 - smooth(0, 0.85, r);
+  out.set(
+    NIGHT_SINK * up * up,                                                     // x: the planet's sink
+    1 - smooth(0.2, 0.85, r),                                                 // y: the sky's dark
+    GRID_FAR + GRID_EDGE - (GRID_FAR + 2 * GRID_EDGE) * ramp(0.45, 0.95, r), // z: the grid's light front
+    1 - smooth(0.55, 1, r));                                                  // w: the equaliser's dark
+  return 1 - smooth(0, 0.3, r);                                               // the horizon's dark
+}
 
 const COMMON = String.raw`
 // This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0
@@ -81,6 +125,10 @@ uniform vec4 uMood;  // x: beats since the last kick, y: logo light, z: palette 
 uniform vec4 uMove;  // x: planet spin, y: ray turn, z: scan-line scroll, w: shooting-star seed
 uniform float uFill; // how strongly the logo's face glows (changes by phrase)
 uniform float uAimY; // height of the point the camera looks at, on the monument (sets the camera's pitch)
+// its own exit and entrance (night falls, the planet rises): x the planet's sink, y the sky's dark, z the grid's
+// light front (lit beyond it), w the equaliser's dark; (0, 0, -GRID_EDGE, 0) while it simply plays
+uniform vec4 uNight;
+uniform float uNightHz; // the horizon's dark (its haze and its line) and the planet's own light's; 0 while it plays
 `;
 
 const BUF_A = String.raw`
@@ -194,7 +242,8 @@ vec3 shadeMon(vec3 p, vec3 rd, vec3 n)
         float panel = .8 + .2 * smoothstep(.0, .03, abs(fract(lp.x * 10.) - .5));
         // the upper half glows (it stands against the planet's dark side), the lower half stays a dark silhouette
         // (it stands against the white-hot horizon): the letters read against both
-        col += grad * stripe * panel * (.1 + .7 * uFill) * (.6 + .6 * light) * (.12 + .88 * smoothstep(.25, .95, h));
+        // (at night the face dims; the neon tube below stays, so the letters read on the dark plain)
+        col += grad * stripe * panel * (.1 + .7 * uFill) * (.6 + .6 * light) * (.12 + .88 * smoothstep(.25, .95, h)) * (1. - .6 * uNight.y);
         // the neon tube: palette colour that travels slowly along the letters, flaring on the kick and the drop
         float e = abs(d2 + .014);
         vec3 neon = mix(aphexPal(lp.x * .22 - iTime * .03), vec3(1.), .45);
@@ -206,8 +255,8 @@ vec3 shadeMon(vec3 p, vec3 rd, vec3 n)
     }
     else
     {
-        // sides and tops: catch the planet's rim light from behind
-        col += aphexColA * .25 * sat(-n.y) * (.4 + light);
+        // sides and tops: catch the planet's rim light from behind (none at night)
+        col += aphexColA * .25 * sat(-n.y) * (.4 + light) * (1. - uNight.y);
     }
     return col;
 }
@@ -222,7 +271,7 @@ vec3 monHalo(vec3 ro, vec3 rd)
     // the glow fades out before the logo texture's box ends (outside it the lookup is 0: a hard edge otherwise)
     float win = sat((1. - abs(lp.x)) / ${g(HALO_EDGE)}) * sat((.25 - abs(lp.y)) / ${g(HALO_EDGE)});
     vec2 g = aphexLogo(lp);
-    return mix(aphexColB, aphexColA, .4) * g.y * win * (.2 + .3 * uMood.y);
+    return mix(aphexColB, aphexColA, .4) * g.y * win * (.2 + .3 * uMood.y) * (1. - uNight.y);
 }
 
 vec2 map(vec3 p)
@@ -262,43 +311,52 @@ vec3 getEnv(vec3 rd)
 {
     rd.xy *= r2d(.5);
     vec2 uv = vec2(atan2s(rd.z, rd.x)/PI, (acos(clamp(rd.y, -1., 1.))/PI-.5)*2.);
+    // Aphex: its own exit and entrance (night falls, the planet rises). L: the dusk's light over the sky; dim: the
+    // night's dimming of the sky's base; E: the equaliser; PL: the planet's own light (it rises lit). All exactly 1
+    // while the show simply plays.
+    float L = 1. - uNight.y;
+    float dim = 1. - .45 * uNight.y;
+    float E = 1. - uNight.w;
+    float PL = 1. - uNightHz;
     float gradf = 3.;
-    vec3 up = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.639,0.059,0.341), aphexColC),sat(uv.y*gradf));
-    vec3 low = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.157,0.345,0.337), aphexColB),sat(-uv.y*gradf));
-    vec3 back = mix(low, up, float(uv.y > 0. ? low : up));
+    vec3 up = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.639,0.059,0.341), aphexColC),sat(uv.y*gradf) * L);
+    vec3 low = mix(vec3(0.161,0.055,0.239),toneBg(vec3(0.157,0.345,0.337), aphexColB),sat(-uv.y*gradf) * L);
+    vec3 back = mix(low, up, float(uv.y > 0. ? low : up)) * dim;
 
     float stars = pow(texture(iChannel2, uv*${g(STAR_SCALE)}).x, 10.);
-    // Aphex: the stars twinkle, more with the highs
-    stars *= .55 + .45 * sin(texture(iChannel2, uv * ${g(TWINKLE_SCALE)}).x * 40. + iTime * 3.) + .6 * aphexHigh;
+    // Aphex: the stars twinkle, more with the highs (and shine brighter at night)
+    stars *= (.55 + .45 * sin(texture(iChannel2, uv * ${g(TWINKLE_SCALE)}).x * 40. + iTime * 3.) + .6 * aphexHigh) * (1. + 1.5 * uNight.y);
 
     uv.x *= 1.75;
-    float an = atan2s(uv.y, uv.x) + uMove.y;
-    back += (.35*tone(vec3(0.945,0.220,0.310), aphexColB)*sat(sin(an*${g(RAY_FREQS[0])})+.8))*(1.-sat(length(uv*2.)))+
-    .5*tone(vec3(0.945,0.263,0.216), aphexColB)*sat(sin(an*${g(RAY_FREQS[1])}+1.)+.7)*(1.-sat(length(uv*1.5)))+
-    .5*tone(vec3(1.000,0.533,0.502), aphexColA)*sat(sin(an*${g(RAY_FREQS[2])})+.5)*(1.-sat(length(uv*1.)));
+    // Aphex: the planet, its rays and the equaliser sink below the horizon as night falls (pv: about the planet)
+    vec2 pv = uv + vec2(0., uNight.x);
+    float an = atan2s(pv.y, pv.x) + uMove.y;
+    back += ((.35*tone(vec3(0.945,0.220,0.310), aphexColB)*sat(sin(an*${g(RAY_FREQS[0])})+.8))*(1.-sat(length(pv*2.)))+
+    .5*tone(vec3(0.945,0.263,0.216), aphexColB)*sat(sin(an*${g(RAY_FREQS[1])}+1.)+.7)*(1.-sat(length(pv*1.5)))+
+    .5*tone(vec3(1.000,0.533,0.502), aphexColA)*sat(sin(an*${g(RAY_FREQS[2])})+.5)*(1.-sat(length(pv*1.)))) * L;
 
         float rep = 0.05;
-    vec2 uv2 = uv-vec2(0.,0.05);
+    vec2 uv2 = pv-vec2(0.,0.05);
     uv2 *= 1.5;
     float id = floor((uv2.x+rep*.5)/rep);
     uv2.x = mod(uv2.x+rep*.5,rep)-rep*.5;
-    float height = pow(FFT(abs(id*.01)),1.)*.8;
+    float height = pow(FFT(abs(id*.01)),1.)*.8 * E;
     float shape = max(abs(uv2.y)-height, abs(uv2.x)-0.001);
     vec3 rgbs = mix(vec3(0.208,0.675,0.431)*0., toneAcc(vec3(0.180+sin(id+iTime)*.5+.5,0.820,0.659+sin(-id+iTime)*.5+.5), aphexPal(id * .07 + iTime * .05)), sat((abs(uv2.y))*10.));
-    back += rgbs*(1.-sat(shape*400.))*(1.-sat(abs(uv.x*2.)-.5));
+    back += rgbs*(1.-sat(shape*400.))*(1.-sat(abs(uv.x*2.)-.5)) * E;
 
     float psz = .3;
-    float planet = length(uv)-psz;
+    float planet = length(pv)-psz;
     vec3 col = back+stars*toneAcc(vec3(0.580,0.804,0.820), aphexColA)*.5;
-    vec3 planetrgb = vec3(0.161,0.055,0.239)*.75
-    +tone(vec3(0.961,0.000,0.192), aphexColC)*pow(planet < .005 ? planetSurf(uv / psz) : 0.,3.)*sat(uv.y*5.);
-    planetrgb += tone(vec3(1.000,0.173,0.078), aphexColB)*(1.-sat((abs(planet)-.001)*50.))*sat(uv.y*5.);
+    vec3 planetrgb = vec3(0.161,0.055,0.239)*.75*dim
+    +tone(vec3(0.961,0.000,0.192), aphexColC)*pow(planet < .005 ? planetSurf(pv / psz) : 0.,3.)*sat(pv.y*5.)*PL;
+    planetrgb += tone(vec3(1.000,0.173,0.078), aphexColB)*(1.-sat((abs(planet)-.001)*50.))*sat(pv.y*5.)*PL;
     col = mix(col, planetrgb, 1.-sat(planet*400.));
 
-    col += .5*tone(vec3(1.000,0.173,0.078), aphexColB)*(1.-sat((abs(planet)-.01)*20.))*sat(uv.y*5.);
-    col += tone(vec3(1.000,0.314,0.141), aphexColB)*(1.-sat(planet*100.))*.15;
+    col += .5*tone(vec3(1.000,0.173,0.078), aphexColB)*(1.-sat((abs(planet)-.01)*20.))*sat(pv.y*5.)*PL;
+    col += tone(vec3(1.000,0.314,0.141), aphexColB)*(1.-sat(planet*100.))*.15*PL;
 
-    col += .25*rgbs*(1.-sat(shape*10.))*(1.-sat(abs(uv.x*2.)-.5))*sat(planet*10.);
+    col += .25*rgbs*(1.-sat(shape*10.))*(1.-sat(abs(uv.x*2.)-.5))*sat(planet*10.) * E;
 
     // Aphex: a shooting star across the upper sky at the start of each phrase
     float sp = uMood.w / 6.;
@@ -456,17 +514,21 @@ vec3 rdr(vec2 uv)
         // Aphex: a wave of light runs away down the grid on every kick
         float wave = exp(-abs(res.y - uMood.x * 9.) * 1.2) * exp(-uMood.x * .5) * aphexInt;
         vec3 gcol = tone(vec3(0.220,0.800,0.412), aphexColB);
-        col += sat(river*400.)*gcol*(1.-sat(grid*40.))*(1.-sat(res.y/10.)) * (1. + 2.5 * wave);
-        col += sat(river*400.)*gcol*(1.-sat(grid*12.))*wave*.6*(1.-sat(res.y/18.));
+        // Aphex: its own exit and entrance: the grid is lit beyond a soft front that runs from the horizon to the
+        // camera as the planet rises (and back as night falls); behind the camera, all lit, while it simply plays
+        float lit = sat((res.y - uNight.z) / ${g(GRID_EDGE)});
+        col += sat(river*400.)*gcol*(1.-sat(grid*40.))*(1.-sat(res.y/${g(GRID_FAR)})) * (1. + 2.5 * wave) * lit;
+        col += sat(river*400.)*gcol*(1.-sat(grid*12.))*wave*.6*(1.-sat(res.y/18.)) * lit;
         col += reflec*spec;
     }
     else
         col = sky(ro, rd);
     col += motes(ro, rd, d);
-    col += haze*toneBg(vec3(0.816,0.541,1.000), aphexColC)*(1.-sat(exp(-d*0.2+.5)))*sat(rd.y*1.+.5);
-    col += haze*toneBg(vec3(1.000,0.314,0.141), aphexColB)*(1.-sat(exp(-d*0.2+1.5)))*sat(rd.y*3.+.5);
+    // Aphex: at night the haze is all but gone and the horizon is a thin line of light (the dawn's first)
+    col += haze*toneBg(vec3(0.816,0.541,1.000), aphexColC)*(1.-sat(exp(-d*0.2+.5)))*sat(rd.y*1.+.5) * (1. - .85 * uNightHz);
+    col += haze*toneBg(vec3(1.000,0.314,0.141), aphexColB)*(1.-sat(exp(-d*0.2+1.5)))*sat(rd.y*3.+.5) * (1. - uNightHz);
 
-    col += haze*toneAcc(vec3(0.302,0.698,1.000), aphexColA)*pow(1.-sat(abs((rd.y-.05)*15.)),2.)*(1.-sat(abs(rd.z)));
+    col += haze*toneAcc(vec3(0.302,0.698,1.000), aphexColA)*pow(1.-sat(abs((rd.y-.05)*15.)),2.)*(1.-sat(abs(rd.z))) * (1. - .7 * uNightHz);
     return col;
 }
 
@@ -533,14 +595,16 @@ export function chillwavePlanet(): ShadertoyScene {
   const fill = { value: 0.6 };
   const aim = { value: -5.6 };
   const FILLS = [0.5, 0.1, 1.0];
+  const night = new THREE.Vector4(0, 0, -GRID_EDGE, 0);
+  const nightHz = { value: 0 };
 
-  return new ShadertoyScene({
+  const scene = new ShadertoyScene({
     name: 'Chillwave Planet',
     kind: 'break',
     bloom: 0,
     time: 'travel',
     common: COMMON,
-    uniforms: { uCam: { value: cam }, uMood: { value: mood }, uMove: { value: move }, uFill: fill, uAimY: aim },
+    uniforms: { uCam: { value: cam }, uMood: { value: mood }, uMove: { value: move }, uFill: fill, uAimY: aim, uNight: { value: night }, uNightHz: nightHz },
     passes: [
       {
         id: 'A', glsl: BUF_A,
@@ -591,6 +655,20 @@ export function chillwavePlanet(): ShadertoyScene {
       stripes = (stripes + dt * bps * 0.25 * travelRate) % SCAN_WRAP;
       mood.set(kickAge, light, palAmt, phraseAge);
       move.set(spin, turn, stripes, move.w);
+      // Its own exit and entrance: a pure function of this frame's exit / arrive, with no state of its own (so a
+      // change that runs back draws the way it came, and leaves the show as if it had never moved)
+      nightHz.value = nightUniforms(1 - nightOf(f), night);
     },
   });
+  // Its own exit and entrance (transitions-interface.md). A break show: it comes in at a breakdown, slowly, as the
+  // planet rises out of the night (16 beats, after a fade into the night); it comes back the same way, quickly, on a
+  // return, and at a phrase from another rest show. When the kick is back night falls in 3 beats, down to light on
+  // black (the logo's neon, the stars), which the next show comes up under (an add); at a phrase, a fade.
+  // (A drop never brings a rest show in, and a rest show does not leave at a breakdown.)
+  const s: Scene = scene;
+  s.moves = {
+    arrive: { break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
+  };
+  return scene;
 }

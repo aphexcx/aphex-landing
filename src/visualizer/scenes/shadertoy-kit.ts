@@ -525,6 +525,9 @@ export class ShadertoyScene implements Scene {
     this.scene.add(quad);
   }
 
+  /** The graphs this show renders by itself, one a pass: the page's warm-up compiles and checks them too. */
+  passScenes(): THREE.Scene[] { return this.passes.map(function (p) { return p.scene; }); }
+
   enter(): void {
     this.needsClear = true;
     this.travelSec = 0;

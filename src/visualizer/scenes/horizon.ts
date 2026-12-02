@@ -11,12 +11,18 @@
 // shadertoy.com/view/wXdfzj (the look only; no code from it).
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 
 /** World units travelled per beat (16384 per director wrap of 4096 beats: see WZ in the shader). */
 const SPEED = 4;
 /** Distance to the monument (it keeps its distance: it is the horizon). */
 const DIST = 150;
+/** Where the sun has gone at the end of its sunset: under the horizon (its radius is 0.15 radians). */
+const SET_EL = -0.17;
+/** How deep the monument stands in the ground when it erupts (its top is 20 over its centre, which is 16 up). */
+const SUNK = -40;
+/** The eruption's overshoot (a back-out ease): the monument rises 2.1 past its place and settles into it. */
+const BACK = 1.2;
 
 /**
  * The looks the scene moves through, one per two phrases (Frame.variant);
@@ -50,16 +56,20 @@ uniform float uSeed, uZ, uPhr;
 uniform float uBP;      // the music's running beat position (audio.beatPos), wrapped at 4096
 uniform vec4 uCam;      // x height, y side, z roll, w pitch
 uniform vec4 uLookA;    // x eclipse, y terrain, z lit face, w ringed planet
-uniform vec4 uLookB;    // x sun slats, y searchlights, z sun elevation
+uniform vec4 uLookB;    // x sun slats, y searchlights, z sun elevation, w night (its sunset: 0 while it simply plays)
 uniform vec4 uRingAge;  // beats since each of the last four kicks
 uniform vec4 uRingAmp;
+uniform float uLift;    // its eruption on a drop: the monument's height over its place (< 0 still in the ground)
 
 #define D ${DIST.toFixed(1)}
 #define MW 80.0          // half width of the monument (logo x -1..1)
 #define MY 16.0          // height of its centre: the letters stand on the ground
 #define ROAD 6.5         // half width of the mirror road
 #define SUN_EL uLookB.z  // the sun's height above the horizon (radians)
+#define NIGHT uLookB.w   // its sunset: the light of the day going out of the sky (exactly 0 while it simply plays)
 #define SUN_R 0.15
+// How much of the sun is over the horizon: exactly 1 while it simply plays (the sun is never under 0.015)
+#define SUN_UP smoothstep(-SUN_R, 0.0, SUN_EL)
 #define FOCAL 1.25
 #define FAR 240.0
 #define HMAX 60.0
@@ -165,13 +175,13 @@ vec3 sky(vec3 rd, float detail) {
   vec2 sv = vec2(az, el - SUN_EL);
   float sr = length(sv);
 
-  // Gradient: deep zenith, coloured middle, a hot band on the horizon
+  // Gradient: deep zenith, coloured middle, a hot band on the horizon (at night a thin cold line of it is left)
   vec3 col = mix(nC * 0.008, nC * 0.0008, smoothstep(0.03, 0.4, h));
-  col += mix(nB, nC, 0.6) * 0.03 * exp(-h * 7.0);
-  col += mix(nB, nA, 0.3) * 0.19 * exp(-h * 45.0) * (1.0 - 0.5 * ecl);
+  col += mix(nB, nC, 0.6) * 0.03 * exp(-h * 7.0) * (1.0 - 0.6 * NIGHT);
+  col += mix(nB, nA, 0.3) * 0.19 * exp(-h * 45.0) * (1.0 - 0.5 * ecl) * (1.0 - 0.88 * NIGHT);
   col *= 1.0 - 0.45 * ecl;
 
-  // Stars (more of them when the sun is covered or the room is resting)
+  // Stars (more of them when the sun is covered or the room is resting; at night they come out one by one)
   if (detail > 1.5) {
     vec2 sg = vec2(az, el) * 85.0;
     vec2 ci = floor(sg);
@@ -181,14 +191,18 @@ vec3 sky(vec3 rd, float detail) {
     float dd = length(cf - off * 0.7);
     float tw = 0.55 + 0.45 * sin(uTime * (1.5 + hs * 4.0) + hs * 40.0);
     float ssz = max(0.06, 85.0 / (uRes.y * FOCAL));   // never smaller than a pixel (no shimmer at low quality)
-    float star = step(0.9, hs) * exp(-dd * dd / (2.0 * ssz * ssz)) * (0.0036 / (ssz * ssz)) * tw * (0.5 + uHigh * 0.8);
-    col += mix(nA, vec3(0.6), 0.6) * star * smoothstep(0.05, 0.3, el) * (0.5 + 0.8 * ecl + 0.4 * (1.0 - uInt));
+    // a star of the night (hash 0.78 to 0.9) fades in as the night passes its own time (exactly 0 by day)
+    float born = (0.9 - hs) / 0.12;
+    float shown = step(0.9, hs) + step(0.78, hs) * (1.0 - step(0.9, hs)) * smoothstep(born * 0.8, born * 0.8 + 0.2, NIGHT);
+    float star = shown * exp(-dd * dd / (2.0 * ssz * ssz)) * (0.0036 / (ssz * ssz)) * tw * (0.5 + uHigh * 0.8);
+    col += mix(nA, vec3(0.6), 0.6) * star * smoothstep(0.05, 0.3, el) * (0.5 + 0.8 * ecl + 0.4 * (1.0 - uInt) + 0.7 * NIGHT);
   }
 
-  // Glow around the sun: swells on the kick, the bass, the first beats of a phrase and the drop
+  // Glow around the sun: swells on the kick, the bass, the first beats of a phrase and the drop; it is the
+  // afterglow over the horizon while the sun sets, and goes with its last light (every light of the sun: SUN_UP)
   float flare = exp(-uPhr * 16.0 * 0.9) * uInt + uDrop;
   float glow = (0.34 * exp(-sr * 12.0) + 0.05 * exp(-sr * 3.5)) * (1.0 + 0.35 * uBass + 0.3 * uKick * uInt + 0.7 * flare);
-  col += mix(nB, nA, 0.35) * glow * (1.0 - 0.65 * ecl);
+  col += mix(nB, nA, 0.35) * glow * (1.0 - 0.65 * ecl) * SUN_UP;
 
   // A meteor every two bars, high in the sky
   if (detail > 1.5) {
@@ -239,11 +253,12 @@ vec3 sky(vec3 rd, float detail) {
     vec2 cq = vec2(az * 3.0 + uTime * 0.004, el * 30.0);
     float n = vnoise(cq * vec2(1.0, 0.55) + vec2(11.0, 3.0)) * 0.6 + vnoise(cq * vec2(2.7, 1.3) + 5.0) * 0.28 + vnoise(cq * vec2(7.0, 3.1)) * 0.12;
     float cl = smoothstep(0.44, 0.78, n) * (1.0 - smoothstep(0.1, 0.42, el)) * smoothstep(-0.01, 0.04, el);
-    vec3 lit = mix(nC * 0.008, mix(nA, nB, 0.5) * 0.7, exp(-sr * 4.0) * (1.0 - 0.6 * ecl)) * (0.8 + 0.4 * uMid);
+    vec3 lit = mix(nC * 0.008, mix(nA, nB, 0.5) * 0.7, exp(-sr * 4.0) * (1.0 - 0.6 * ecl) * SUN_UP) * (0.8 + 0.4 * uMid);
     col = mix(col, lit, cl * 0.75);
   }
 
-  // The sun: banded, setting, or covered by a moon
+  // The sun: banded, setting, or covered by a moon. Its disk, corona, disc band and lensed ring go down with it
+  // (the ring is wider than the sun is deep when set: without SUN_UP its top stayed on the horizon all night)
   if (detail > 0.5) {
     float yy = (el - SUN_EL) / SUN_R;
     float disk = (1.0 - smoothstep(SUN_R - 0.002, SUN_R, sr));
@@ -259,7 +274,7 @@ vec3 sky(vec3 rd, float detail) {
     vec3 sc = sunCol(yy) * (0.95 + 0.3 * uKick * uInt);
     sc += nA * exp(-sr * 30.0) * 0.25;
     sc *= 0.88 + 0.24 * vnoise(sv * 70.0 + vec2(uTime * 0.3, 0.0));
-    col = mix(col, sc, disk * slat * (1.0 - moon));
+    col = mix(col, sc, disk * slat * (1.0 - moon) * SUN_UP);
     // Corona and a lensed ring of light around the covered sun
     float cor = max(sr - SUN_R, 0.0);
     vec2 dir = sv / max(sr, 1e-4);   // streaks around the circle: no angle, so no branch cut
@@ -267,15 +282,15 @@ vec3 sky(vec3 rd, float detail) {
     float corona = (exp(-cor * 28.0) * streak * 0.75 + exp(-abs(sr - SUN_R * 1.02) * 260.0) * 1.3) * (1.0 - moon);
     float disc = exp(-sq(sv.y / (0.0035 + 0.02 * abs(sv.x)))) * (1.0 - smoothstep(SUN_R * 0.9, SUN_R * 4.0, abs(sv.x)));
     float lens = exp(-abs(sr - SUN_R * 1.14) * 140.0) * smoothstep(-0.3, 0.5, sv.y / max(sr, 1e-3));
-    col += sunCol(yy) * (corona + (disc * 0.9 + lens * 0.75) * (1.0 - moon)) * ecl * (1.0 + 0.4 * uKick * uInt + 0.5 * flare);
+    col += sunCol(yy) * (corona + (disc * 0.9 + lens * 0.75) * (1.0 - moon)) * ecl * SUN_UP * (1.0 + 0.4 * uKick * uInt + 0.5 * flare);
     col = mix(col, nC * 0.001, moon);
   }
 
   // Far mountains, low on the horizon, clear of the monument
   float ridge = (0.004 + 0.05 * (vnoise(vec2(az * 9.0 + 40.0, 3.0)) * 0.65 + vnoise(vec2(az * 26.0, 7.0)) * 0.35)) * smoothstep(0.14, 0.55, abs(az));
   if (detail > 0.5 && ridge > 0.0 && el < ridge) {
-    float edge = exp(-(ridge - el) * 260.0);
-    vec3 haze = mix(nB, nC, 0.5) * 0.09 * (1.0 - 0.5 * ecl);
+    float edge = exp(-(ridge - el) * 260.0) * SUN_UP;
+    vec3 haze = mix(nB, nC, 0.5) * 0.09 * (1.0 - 0.5 * ecl) * (1.0 - 0.6 * NIGHT);
     col = haze * (0.45 + 0.55 * (1.0 - smoothstep(-0.03, 0.0, el - ridge))) + mix(nB, nA, 0.4) * edge * 0.5 * exp(-abs(az) * 1.6);
   }
   return col;
@@ -330,7 +345,7 @@ vec3 face(vec2 lp) {
 // sun is behind it, and a halo
 vec3 monument(vec3 bg, vec2 lp, vec2 lpS, float sunRl, float cov) {
   float sdist = sdLogo(lp);
-  float back = exp(-max(length(lp - lpS) - sunRl * 0.6, 0.0) * 2.2) * (1.0 - 0.5 * uLookA.x);
+  float back = exp(-max(length(lp - lpS) - sunRl * 0.6, 0.0) * 2.2) * (1.0 - 0.5 * uLookA.x) * SUN_UP;
   float rimIn = smoothstep(-0.0055, 0.0, sdist) * cov;
   float halo = exp(-max(sdist, 0.0) * 60.0) * (1.0 - cov);
   vec3 rimC = mix(nA, sunCol(0.3), 0.4);
@@ -352,7 +367,7 @@ float sunSource(vec2 q, vec2 lpS, float R, float lpH) {
   float disk = (1.0 - smoothstep(R * 0.55, R * 0.97, d));
   float ring = exp(-abs(d - R * 1.02) * 30.0 / R) * 1.4 + exp(-max(d - R, 0.0) * 6.0 / R) * 0.5;
   float s = mix(disk, ring, ecl);
-  return s * step(lpH, q.y);
+  return s * step(lpH, q.y) * SUN_UP;   // the eclipse's ring is wider than the set sun is deep
 }
 float shafts(vec2 lp0, vec2 lpS, float R, float lpH) {
   vec2 dv = lpS - lp0;
@@ -391,6 +406,10 @@ void main() {
   vec2 lpS = vec2(ro.x / MW, (ro.y + D * tan(SUN_EL) - MY) / MW);
   float sunRl = D * tan(SUN_R) / MW;
   float lpH = (ro.y - MY) / MW;
+  // Its eruption on a drop: the monument rises out of the ground. Everything in its plane is measured from the
+  // letters, so the letters move and the sun and the horizon stay (the lift is exactly 0 while it simply plays).
+  float lift = uLift / MW;
+  lp.y -= lift; lpS.y -= lift; lpH -= lift;
 
   vec3 col;
 
@@ -436,7 +455,7 @@ void main() {
       float h0 = terrain(P.xz, dz);
       vec3 n = normalize(vec3(h0 - terrain(P.xz + vec2(e, 0.0), dz), e, h0 - terrain(P.xz + vec2(0.0, e), dz)));
       vec3 sd = normalize(vec3(0.0, SUN_EL, -1.0));
-      float spec = pow(max(dot(reflect(rd, n), sd), 0.0), 24.0);
+      float spec = pow(max(dot(reflect(rd, n), sd), 0.0), 24.0) * SUN_UP;
       float rim = pow(clamp(1.0 - dot(n, -rd), 0.0, 1.0), 4.0);
       float hb = smoothstep(0.05, 1.5, P.y);   // 0 on the valley floor, 1 on a slope
       gc = nC * mix(0.002, 0.003 * (0.4 + 0.6 * n.y), hb);
@@ -459,7 +478,7 @@ void main() {
         float tmr = (P.z - (uZ - D)) / max(-rr.z, 1e-3);   // < 0: this bit of road lies past the monument
         if (tmr > 0.0) {
           vec3 pr = P + rr * tmr;
-          vec2 lpr = vec2(pr.x / MW, (pr.y - MY) / MW);
+          vec2 lpr = vec2(pr.x / MW, (pr.y - MY - uLift) / MW);
           refl = monument(refl + beams(lpr), lpr, lpS, sunRl, logoCov(lpr, 1.0));
         }
         float fres = 0.05 + 0.95 * pow(clamp(1.0 - dot(nrm, -rd), 0.0, 1.0), 5.0);
@@ -507,9 +526,10 @@ void main() {
   }
 
   // ---- dust motes drifting toward the camera, lit by the sun
-  vec3 sd = normalize(vec3(0.0, SUN_EL, -1.0));
-  vec3 sl = vec3(dot(sd, rt2), dot(sd, up2), dot(sd, fw));
-  vec2 sp = sl.xy / max(sl.z, 1e-3) * FOCAL;   // the sun on screen
+  // the sun on screen, never under the horizon: while it sets, its streak stays on the horizon and goes with it
+  vec3 sun = normalize(vec3(0.0, max(SUN_EL, 0.0), -1.0));
+  vec3 sl = vec3(dot(sun, rt2), dot(sun, up2), dot(sun, fw));
+  vec2 sp = sl.xy / max(sl.z, 1e-3) * FOCAL;
   float motes = 0.0;
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
@@ -524,11 +544,11 @@ void main() {
     float r = 0.05 + 0.04 * (1.0 - z);
     motes += step(0.85, hs) * (1.0 - smoothstep(r * 0.2, r, d)) * smoothstep(0.0, 0.25, z) * (1.0 - smoothstep(0.75, 1.0, z)) * (0.4 + 0.6 * z);
   }
-  float fwd = exp(-length(p - sp) * 2.0);
+  float fwd = exp(-length(p - sp) * 2.0) * SUN_UP;
   col += mix(nB, nA, 0.5) * motes * (0.04 + 0.4 * fwd) * (0.7 + 1.0 * uKick * uInt);
 
-  // ---- anamorphic streak through the sun (not across the letters)
-  float sv = 1.0 - uLookA.x * 0.6;
+  // ---- anamorphic streak through the sun (not across the letters; it sets with the sun)
+  float sv = (1.0 - uLookA.x * 0.6) * SUN_UP;
   col += mix(nB, nA, 0.5) * exp(-abs(p.y - sp.y) * 110.0) * exp(-abs(p.x - sp.x) * 1.4) * 0.24 * sv * (1.0 + uKick * uInt * 0.6) * (1.0 - covHere);
 
   gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -554,6 +574,8 @@ function noiseTexture(): THREE.DataTexture {
 }
 
 function clamp(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
+/** Smoothstep of x over 0..1 (exactly 0 at and under 0). */
+function ease(x: number): number { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); }
 
 class Horizon implements Scene {
   name = 'Horizon';
@@ -561,6 +583,18 @@ class Horizon implements Scene {
   bloom = 0.8;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /**
+   * Its own exit and entrance (transitions-interface.md). Leaving at a breakdown, its SUNSET: the sun goes down
+   * behind the monument (its last light through the letters), night falls over the valley, the stars come out one
+   * by one and the letters light up from within; the fade hands that calm night over. Coming in when the kick is
+   * back or the phrase moves on, its SUNRISE: the same, backwards, out of the night. On a drop, its ERUPTION: cut on
+   * the kick, the monument bursts up out of the ground in front of the sun and settles in its place within the
+   * beat (the page's drop flash is the light). Moving on at a phrase it flies on down the valley (zoom-through).
+   */
+  moves: Moves = {
+    exit: { break: { own: 12, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
   private u = {
     uSeed: { value: 0 },
     uZ: { value: 0 },
@@ -571,6 +605,7 @@ class Horizon implements Scene {
     uLookB: { value: new THREE.Vector4() },
     uRingAge: { value: new THREE.Vector4(99, 99, 99, 99) },
     uRingAmp: { value: new THREE.Vector4() },
+    uLift: { value: 0 },
     uNoise: { value: noiseTexture() },
   };
   private look: Look = Object.assign({}, LOOKS[0]);
@@ -635,8 +670,19 @@ class Horizon implements Scene {
       L.roll + Math.sin(t * 0.071) * 0.025,
       L.pitch + Math.sin(t * 0.13) * 0.006,
     );
-    this.u.uLookA.value.set(L.eclipse, L.terrain, L.lit, L.arc);
-    this.u.uLookB.value.set(L.slats, L.beams, L.sun, 0);
+    // ---- Its own exit and entrance. How far: its exit, or its entrance played backwards; 0 while no own move
+    // plays. Everything of it is a pure function of that value over the usual picture, and nothing of it is kept:
+    // the picture is exactly the usual one at exit 0 and arrive 1, and a change that runs back leaves nothing.
+    const mv = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    // the sunset (its sunrise is the same, backwards): the sun is down by three quarters of the way, the night
+    // follows it, and the letters light up as the sky goes dark
+    const dusk = f.moment === 'drop' ? 0 : mv;
+    const sunK = ease(dusk / 0.75), night = ease((dusk - 0.15) / 0.85), litK = ease((dusk - 0.3) / 0.5);
+    this.u.uLookA.value.set(L.eclipse, L.terrain, L.lit + (1 - L.lit) * litK, L.arc);
+    this.u.uLookB.value.set(L.slats, L.beams, L.sun + (SET_EL - L.sun) * sunK, night);
+    // the eruption: how far the monument still has to rise (1 at the kick), back-out eased (+ 0: never -0)
+    const sunk = f.moment === 'drop' ? mv : 0;
+    this.u.uLift.value = SUNK * sunk * sunk * (1 + (1 + BACK) * (sunk - 1)) + 0;
 
     // Kick rings: ages in beats, so one reaches the camera on a later beat
     const db = dt * bpm / 60;

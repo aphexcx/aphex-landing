@@ -15,11 +15,17 @@
 // floor rings punch, a light sweeps across the letters every bar. In a
 // breakdown it slows to a crawl: wide camera, a few slow beams, the shafts
 // and the dust take over.
+//
+// Its own exit and entrance go through the mirror: the chrome sinks into the
+// black floor, meeting its own reflection at the waterline, with a hot seam
+// where it cuts the mirror and ripples running out across the floor, until
+// only the stage is left; it comes in by rising out of it (on a drop, it
+// bursts up through the surface inside the beat).
 
 import * as THREE from 'three';
-import { Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { logoGeometry } from '../logo';
-import { Base, journey, persp } from './kit';
+import { Base, ease, journey, persp } from './kit';
 
 const NB = 24;            // laser beams
 export const NG = 8;      // light gates in the hall (must divide 1024: see the hall in update())
@@ -43,6 +49,17 @@ export const SHAFT_CELLS = 7;
 // turns. The laser patterns read theirs through cos and sin: a wrap of TAU.
 export const SPIN_WRAPS = { ring: 2, laser: Math.PI * 2 };
 const DEPTH = 0.9;        // extrusion of the logo
+// Its own move, through the mirror (see update()). The logo reaches 1.06 above its centre and sways by at most
+// about 0.3, and the floor is 2 below: sunk by DEPTH its top is under the floor with room to spare.
+export const SINK = {
+  DEPTH: 3.7,             // how far the logo goes down, fully sunk
+  TURN: 0.32,             // the turn it makes as it goes (radians about the vertical)
+  LOOK: 0.9,              // the camera looks down after it by this much at the end
+  CAM: 0.35,              // and comes down by this much
+  RING_R0: 1.5,           // the ripples' radius as the move starts (they come out from under the logo)
+  RING_R1: 12.0,          // and how far they run out over the move
+  BACK: 1.70158,          // the drop's overshoot (a back-out ease: 10% of DEPTH above its place, then home)
+};
 
 function f(n: number): string { return n.toFixed(4); }
 
@@ -66,6 +83,7 @@ const float BEAM_LEN = ${f(BEAM_LEN)};
 const float RING_DASHES = ${f(RING_DASHES)};
 const float RING_TICKS = ${f(RING_TICKS)};
 const float SHAFT_CELLS = ${f(SHAFT_CELLS)};
+const float LOGO_HD = ${f(DEPTH / 2 + 0.07)};   // half the logo's depth, bevel included (logo space)
 uniform vec3 uR0, uR1, uR2;          // routed palette: ring, lasers, gates/floor
 uniform float uGateTravel, uGateShape, uRingShape, uRingShapeB, uRingMorph, uRingSpin, uCalm, uRingPulse, uGateFlash;
 uniform vec2 uSweep, uSweepAmt;      // light sweeps behind the camera: bar sweep, slow sweep
@@ -75,6 +93,9 @@ uniform vec4 uSpotA[NS];             // apex.xyz, cos(half angle)
 uniform vec4 uSpotB[NS];             // axis.xyz, brightness
 uniform vec4 uKickRing;              // ring radius / brightness for the last two kicks
 uniform mat4 uLogoInv;               // world to logo space
+// its own exit and entrance, through the mirror: the seam where the chrome cuts the floor, the ripples' radius,
+// their brightness. All 0 while it simply plays (and every use of it sits behind a test of its own amount).
+uniform vec4 uSink;
 
 float sq(float x) { return x * x; }
 // atan(y, x) that is defined at the origin
@@ -265,6 +286,14 @@ vec3 floorEmit(vec3 p, float px) {
   float w = 0.1 + px;
   c += mix(uR0, uR1, 0.3) * exp(-sq((r - uKickRing.x) / w)) * uKickRing.y * 0.5;
   c += uR1 * exp(-sq((r - uKickRing.z) / (w * 1.6))) * uKickRing.w * 0.35;
+  // its own move: three thin ripples run out across the mirror from where the chrome goes through it; each
+  // comes out from under the logo (faded in from radius 0, never born at full size) and thins out as it goes
+  if (uSink.z > 0.0) {
+    for (int i = 0; i < 3; i++) {
+      float rr = uSink.y - float(i) * 1.8;
+      c += mix(uR0, uR1, 0.5) * exp(-sq((r - rr) / w)) * smoothstep(0.0, 2.0, rr) * exp(-rr * 0.06) * (0.5 - float(i) * 0.14) * uSink.z;
+    }
+  }
   // pools of light under the shafts
   for (int i = 0; i < NS; i++) {
     vec3 v = p - uSpotA[i].xyz;
@@ -432,6 +461,13 @@ void main() {
   vec2 fw = fwidth(p.xz);
   float px = max(fw.x, fw.y);
   vec3 em = floorEmit(p, px);
+  if (uSink.x > 0.0) {
+    // its own move: where the chrome goes through the mirror, a hot seam round its cut and a glow on the floor
+    // (the floor's point in the logo's own space, against the letters' outline and their depth)
+    vec3 o = (uLogoInv * vec4(p, 1.0)).xyz;
+    float d = max(max(logoDist(o.xy), abs(o.z) - LOGO_HD), 0.0);
+    em += mix(uR0, vec3(1.0), 0.5) * (exp(-d * d / 0.0025) * 1.3 + exp(-d * 2.8) * 0.3) * uSink.x;
+  }
   float a = 1.0 - refl;
   vec3 src = base * a + em;
   float fg = fogAmt(dist);
@@ -465,7 +501,8 @@ varying vec3 vW, vN, vO, vON, vTx, vTy;
 float sdfObj(vec2 o) { return logoDist(o); }
 
 void main() {
-  if (uMirror > 0.5 && vW.y > FLOOR_Y) discard;
+  // each copy only on its own side of the mirror (the real logo goes under it only in its own move)
+  if (uMirror > 0.5 ? vW.y > FLOOR_Y : vW.y < FLOOR_Y) discard;
   vec3 N = normalize(vN);
   vec3 V = normalize(cameraPosition - vW);
   float capness = smoothstep(0.6, 0.95, abs(vON.z));
@@ -546,6 +583,8 @@ void main() {
   // rim light on the beat
   float rim = pow(1.0 - ndv, 3.0);
   col += mix(uR0, uR1, 0.5) * rim * (0.1 + uRim) * 0.6;
+  // its own move: the metal is hot where it cuts the mirror (on both copies, so they meet at a seam of light)
+  if (uSink.x > 0.0) emit += mix(uR0, vec3(1.0), 0.5) * exp(-sq((vW.y - FLOOR_Y) / 0.07)) * 1.4 * uSink.x;
   col += emit;
   if (uMirror > 0.5) {
     // the floor is not a perfect mirror: the image fades with depth
@@ -686,13 +725,17 @@ void main() {
   float facing = abs(dot(normalize(vN), v));
   // seen end-on, a cone would read as a blob of fog: it fades instead
   float body = facing * facing * facing * smoothstep(0.15, 0.55, 1.0 - abs(dot(v, normalize(vAxis))));
+  // how far down the beam, on the cone itself: MSAA shades a silhouette sample at the pixel centre with the
+  // varyings extrapolated past the cone's long triangles, and an unclamped vAlong below 0 made exp(-vAlong * 40)
+  // overflow the half-float target (a NaN the bloom spread over the whole frame)
+  float al = clamp(vAlong, 0.0, 1.0);
   // rays inside the beam, and slow rolling haze
-  float rays = vnoiseP(vec2(vU * SHAFT_CELLS, vAlong * 1.2 - uTime * 0.06), SHAFT_CELLS);
+  float rays = vnoiseP(vec2(vU * SHAFT_CELLS, al * 1.2 - uTime * 0.06), SHAFT_CELLS);
   rays = rays * rays * 1.6 + 0.25;
   float haze = 0.45 + 0.55 * vnoise(vec2(vW.x * 0.5 + vW.z * 0.3 + uTime * 0.1, vW.y * 0.7 - uTime * 0.2));
-  float along = smoothstep(0.0, 0.06, vAlong) * (0.12 + 0.88 * (1.0 - vAlong) * (1.0 - vAlong));
+  float along = smoothstep(0.0, 0.06, al) * (0.12 + 0.88 * (1.0 - al) * (1.0 - al));
   // a hot lens where the beam leaves the lamp
-  float lamp = exp(-vAlong * 40.0) * 3.0;
+  float lamp = exp(-al * 40.0) * 3.0;
   gl_FragColor = vec4(uCol * (body * rays * haze * along + lamp * body) * uBright, 1.0);
 }`;
 
@@ -749,6 +792,9 @@ void main() {
   // which corners: by the music's beat count, so the set changes on the kick, never beside it
   g += step(0.84, fract(aSeed * 7.13 + uBeatIdx * 0.618)) * uKick * uInt * 0.8;
   g += uDrop * (0.4 + 0.6 * aSeed);
+  // a corner going under the mirror in its own move goes out as it reaches the floor (glints draw over
+  // everything); at rest every corner is far above the floor, where this is exactly 1
+  g *= smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y);
   vB = g;
   vC = mix(vec3(1.0), uR0, 0.3);
   vec4 mv = viewMatrix * w;
@@ -772,11 +818,15 @@ void main() {
 const SPARK_VS = /* glsl */ `
 attribute vec4 aRand;
 uniform float uSparkAge;
+uniform float uSparkLift;   // its own move: how far the logo is from its place (0 while it simply plays)
 varying vec3 vC;
 varying float vA;
 void main() {
   float age = uSparkAge - aRand.w * 0.12;
-  vec3 p0 = vec3((aRand.x - 0.5) * 9.6, 0.9, (aRand.y - 0.5) * 0.9);
+  // thrown off the logo where it is: in its own drop entrance the logo is still coming up out of the mirror, so
+  // they burst from the surface while it is under and follow it up (never from under the floor: the bounce below
+  // needs a start above it); at rest the lift is 0 and this is the logo's own place
+  vec3 p0 = vec3((aRand.x - 0.5) * 9.6, max(0.9 + uSparkLift, FLOOR_Y + 0.05), (aRand.y - 0.5) * 0.9);
   vec3 v = vec3((aRand.x - 0.5) * 6.0 + (aRand.z - 0.5) * 3.0, 1.5 + aRand.y * 5.0, (aRand.z - 0.5) * 5.0 + 1.8);
   float g = -9.8;
   float tt = max(age, 0.0);
@@ -840,6 +890,17 @@ export class Hero extends Base {
   kind: Kind = 'both';
   bloom = 0.85;
   camera = persp(38);
+  /**
+   * Its own exit and entrance (transitions-interface.md): it leaves through the mirror (the chrome sinks into the
+   * black floor to meet its reflection, a seam of light where it cuts the surface, ripples running out) at a
+   * breakdown and at a phrase, ending on the bare stage for the fade; it comes in by rising out of the mirror,
+   * slowly at a breakdown, in a few beats at a return or a phrase, and on a drop it bursts up through the surface
+   * inside the beat (the page's flash is the light then: it draws none of its own).
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+  };
 
   private logoRig = new THREE.Group();
   private logo: THREE.Mesh;
@@ -869,6 +930,8 @@ export class Hero extends Base {
     uSpotB: { value: [] as THREE.Vector4[] },
     uKickRing: { value: new THREE.Vector4() },
     uLogoInv: { value: new THREE.Matrix4() },
+    uSink: { value: new THREE.Vector4() },
+    uSparkLift: { value: 0 },
     uBeatIdx: { value: 0 },
     uRim: { value: 0 },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
@@ -1149,6 +1212,26 @@ export class Hero extends Base {
     const gateShapeT = GATE_SHAPES[((v % 4) + 4) % 4];
     S.uGateShape.value = smooth(S.uGateShape.value, gateShapeT, 1 - Math.exp(-dt * 1.2));
 
+    // ---- its own exit and entrance: through the mirror ----
+    // How far under: its exit, or its entrance played backwards. 0 while no own move plays, so every term of the
+    // move below adds exactly 0 at exit 0 and at arrive 1. Everything is a pure function of this value (and of
+    // the moment, which changes only at rest): a change that runs back undoes it, and no state is kept.
+    const under = !fr.own ? 0 : fr.exit > 0 ? fr.exit : 1 - fr.arrive;
+    const dEase = under * under * (3 - 2 * under);            // slow out of its place, slow into the floor
+    // on a drop it bursts up through the surface: fast out of the floor, a tenth of the way over its place, then
+    // home (a back-out ease of arrive, written in `under` so that it is exactly 0 at arrive 1)
+    const sk = fr.moment === 'drop' ? under * under * ((SINK.BACK + 1) * under - SINK.BACK) : dEase;
+    // the seam where it cuts the mirror: lit from its approach until the last of it is under
+    const seam = ease(under / 0.3) * (1 - ease((under - 0.8) / 0.2));
+    // the ripples run out over the move, going in as coming out (their radius by the move's own clock, 1 at
+    // rest either way), seen from the first touch to the end
+    const run = !fr.own ? 1 : fr.exit > 0 ? fr.exit : fr.arrive;
+    const rip = ease((under - 0.2) / 0.2) * (1 - ease((under - 0.75) / 0.25));
+    S.uSink.value.set(seam, SINK.RING_R0 + SINK.RING_R1 * run, rip, 0);
+    // the drop's sparks are thrown from where the logo is (exactly 0 at rest: written 0 - x, one zero whatever sign
+    // of zero the moment's ease gives)
+    S.uSparkLift.value = 0 - SINK.DEPTH * sk;
+
     // ---- camera: glides to the phrase's shot, drifts, opens up in a breakdown ----
     const sh = SHOTS[((v % 4) + 4) % 4];
     const kcam = 1 - Math.exp(-dt * 0.9);
@@ -1158,16 +1241,18 @@ export class Hero extends Base {
     this.camLook = smooth(this.camLook, sh.look, kcam);
     this.drift += dt * (0.25 + 0.75 * inten);
     const yaw = this.camYaw + Math.sin(this.drift * 0.21) * 0.09;
-    const h = this.camH + Math.sin(this.drift * 0.17 + 1.0) * 0.35;
+    // (in its own move the camera comes down a little and looks down after the logo)
+    const h = this.camH + Math.sin(this.drift * 0.17 + 1.0) * 0.35 - SINK.CAM * dEase;
     const dist = this.camDist - kick * 0.35;
     this.camera.position.set(Math.sin(yaw) * dist, h, Math.cos(yaw) * dist);
-    this.camera.lookAt(0, this.camLook, 0);
+    this.camera.lookAt(0, this.camLook - SINK.LOOK * dEase, 0);
 
     // ---- the logo: hovers, sways, faces the camera; a shove on the kick ----
+    // (in its own move it goes down through the mirror, turning a little as it goes)
     const L = this.logoRig;
-    L.position.set(0, Math.sin(this.drift * 0.5) * 0.12, kick * 0.28);
+    L.position.set(0, Math.sin(this.drift * 0.5) * 0.12 - SINK.DEPTH * sk, kick * 0.28);
     // (the nod on the kick slides every reflection down the letters and back)
-    L.rotation.set(Math.sin(this.drift * 0.31) * 0.05 - kick * 0.035, yaw * 0.45 + Math.sin(this.drift * 0.23) * 0.12, Math.sin(this.drift * 0.19) * 0.02);
+    L.rotation.set(Math.sin(this.drift * 0.31) * 0.05 - kick * 0.035, yaw * 0.45 + Math.sin(this.drift * 0.23) * 0.12 + SINK.TURN * dEase, Math.sin(this.drift * 0.19) * 0.02);
     L.scale.setScalar(1 + kick * 0.012);
     L.updateMatrixWorld();
     this.mirrorLogo.position.copy(L.position);

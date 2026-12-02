@@ -9,7 +9,7 @@
 // to a new framing on every phrase (with parallax). The battery is the room: the sun sets in a breakdown.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
@@ -28,8 +28,13 @@ uniform vec3 uLogoP;    // x, y, half width
 uniform float uRoute;   // colour routing, 0..1
 uniform vec4 uShoot;    // shooting star: start x, y, angle, progress 0..1
 uniform vec2 uBt;       // x: phase in the beat (0 on the beat), y: beat count (wrapped)
+// Its own exit and entrance, the day (see day() below). At rest (0, 0, 1.3, 0.1) and (-0.6, 0, 0, 0): every term
+// they enter is then exactly the usual one (a factor of 1.0, an addition of 0.0)
+uniform vec4 uDusk;     // x: the sun sunk under the horizon, y: the night, z: the floor's light front (below the horizon), w: its soft edge
+uniform vec4 uDuskB;    // x: the night's shadow line on Fuji, y: the sun's first (last) light, z: the sun's slats closing, w: the shadow's depth
 
 const float HZ = -0.2;  // the original's horizon
+const float SUN_DEEP = -1.3; // where its own night takes the sun: its halo under the horizon too
 
 // smoothstep with its edges reversed (hi, lo) is undefined in GLSL and gives NaN on some GPUs: fall() is
 // the same curve written the defined way. The original's own reversed calls go through it too.
@@ -167,13 +172,14 @@ vec4 logoCol(vec2 w, out float shade) {
   col += mix(cA, vec3(1.0), 0.6) * gl * 0.9 * (0.4 + 0.6 * uInt);
   // neon outside the letters
   float neon = exp(-max(d, 0.0) * 70.0) * (1.0 - cov);
-  vec3 ncol = cB * neon * (0.5 + 0.6 * uBeat + 0.8 * uDrop);
+  vec3 ncol = cB * neon * (0.5 + 0.6 * uBeat + 0.8 * uDrop + 0.4 * uDusk.y); // the light of the night
   return vec4(col * cov + ncol, cov);
 }
 
 // Everything above the horizon, w in the original's uv space. full = false for the floor's reflection.
 vec3 sky(vec2 w, float mic, bool full) {
-  float bat = uBat;
+  // the battery as the sky has it: its own night (uDusk.y) takes it further down
+  float bat = uBat * (1.0 - uDusk.y);
   // the original's sky: pink at the horizon to deep blue up high (darker as the sun goes down)
   float gy = w.y - 0.59;
   vec3 horiz = mix(cC * 2.0, cA, 0.3) * (0.12 + 0.14 * bat);
@@ -213,10 +219,12 @@ vec3 sky(vec2 w, float mic, bool full) {
 
   // the sun (the original's), its centre sinks with the battery
   vec2 sc = vec2(uSunP.x, mix(uSunP.w, uSunP.y, bat));
+  sc.y = mix(sc.y, SUN_DEEP, uDusk.x); // its own nightfall takes it under the horizon; its sunrise brings it up
   vec2 sunUV = (w - sc) / uSunP.z;
   float r = length(sunUV);
   float disc = fall(0.3, 0.29, r);
-  float cut = clamp(3.0 * sin((sunUV.y + uStripe) * 100.0) + clamp(sunUV.y * 14.0 + 1.0, -6.0, 6.0), 0.0, 1.0);
+  // the original's slats (and, as it sets, they climb the sun and close: uDuskB.z)
+  float cut = clamp(3.0 * sin((sunUV.y + uStripe) * 100.0) + clamp(sunUV.y * 14.0 + 1.0 - 9.0 * uDuskB.z, -6.0, 6.0), 0.0, 1.0);
   // the original's whole-sky pulse on the kick, gentler and held near the sun
   float lift = max(mic - 0.4, 0.0) * 0.3 * fall(1.1, 0.3, length(w - sc));
   vec3 scol = mix(mix(cC, cB, 0.35), cA, clamp(sunUV.y * 2.2 + 0.55, 0.0, 1.0));
@@ -253,13 +261,18 @@ vec3 sky(vec2 w, float mic, bool full) {
   // faint contour lines on the dark foot
   fbody += cF * 0.05 * fall(0.35, 0.0, abs(fract(fq.y * 22.0) - 0.5) * 2.0 - 0.6) * fall(0.1, -0.4, fq.y);
   fbody += scol * 0.08 * fall(0.6, 0.0, length(w - sc)) * bat;
-  col = mix(col, fbody, inF);
+  // its own night: the shadow climbs the mountain from its foot (uDuskB.x), the summit keeping the light last,
+  // and the slope above the shadow glows with the sun's last (first) light
+  float fup = smoothstep(uDuskB.x - uDusk.w, uDuskB.x + uDusk.w, fq.y);
+  float fk = 1.0 - 0.85 * uDuskB.w * (1.0 - fup);
+  vec3 alpen = mix(cA, cC, 0.35) * 0.45 * uDuskB.y * fup * exp(-max(fq.y - uDuskB.x, 0.0) * 4.0);
+  col = mix(col, fbody * fk + alpen, inF);
   // snow: brightest at the summit, streaks running down from the wavy line
   float streak = smoothstep(0.55, 1.0, ridge) * smoothstep(-0.12, 0.0, waveVal);
   vec3 snow = mix(cA, vec3(0.5), 0.5) * (0.9 + 0.5 * smoothstep(0.3, 0.5, fq.y));
-  col = mix(col, snow, max(wave_width, streak * 0.6) * inF);
+  col = mix(col, snow * fk + alpen, max(wave_width, streak * 0.6) * inF);
   // the outline glows near the summit and fades into the haze at the foot
-  col += mix(cA, cF, 0.5) * (1.0 - smoothstep(0.0, 0.012, abs(fujiVal))) * (2.0 + 1.0 * uBeat) * smoothstep(-0.42, 0.2, fq.y) * (1.0 - 0.85 * logoZone(w));
+  col += mix(cA, cF, 0.5) * (1.0 - smoothstep(0.0, 0.012, abs(fujiVal))) * (2.0 + 1.0 * uBeat) * smoothstep(-0.42, 0.2, fq.y) * (1.0 - 0.85 * logoZone(w)) * fk;
 
   if (full) {
     // clouds (the original's two pills, drifting), above the logo
@@ -331,25 +344,32 @@ void main() {
     vec3 lc = mix(cB, cA, 0.15 + 0.4 * uRoute) * 1.4;
     float near = exp(-g.y * 0.03);
     vec3 lit = mix(lc, cA * 1.4, wave * 0.7) * (1.0 + 1.4 * wave + 0.35 * uKick * uInt);
-    col = mix(col, lit * (0.15 + 0.85 * near), gridVal.x * mix(0.5, 1.0, near));
-    col += lit * gridVal.y * (0.03 + 0.12 * near);
+    // its own night: the floor's light goes out from the camera to the horizon, and comes back on from the
+    // horizon to the camera (the front uDusk.z, as a distance below the horizon), a bright crest at its front
+    float dh = HZ - w.y;
+    float sunL = 1.0 - 0.92 * smoothstep(uDusk.z - uDusk.w, uDusk.z + uDusk.w, dh);
+    float cr = (dh - uDusk.z) / (0.6 * uDusk.w);
+    float crest = uDuskB.y * exp(-cr * cr);
+    col = mix(col, lit * (0.15 + 0.85 * near), gridVal.x * mix(0.5, 1.0, near) * sunL);
+    col += lit * gridVal.y * (0.03 + 0.12 * near) * sunL;
+    col += mix(lc, cA, 0.5) * 1.5 * crest * (gridVal.x + 0.4 * gridVal.y) * (0.3 + 0.7 * near);
     // finer lines between the big ones, near the camera only
     vec2 gm = abs(fract((vec2(g.x, g.y + tr) - uJolt) * 4.0) - 0.5);
     vec2 msz = vec2(g.y, g.y * g.y * 0.2) * 0.025;
     vec2 ml = fall(msz, vec2(0.0), 0.5 - gm);
-    col += lc * clamp(ml.x + ml.y, 0.0, 1.0) * 0.18 * near * near;
+    col += lc * clamp(ml.x + ml.y, 0.0, 1.0) * 0.18 * near * near * sunL;
     // glints at the crossings, a new set on each beat
     vec2 gq = vec2(g.x, g.y + tr) - uJolt + 0.5;
     float gh = hash21(floor(gq) + uBt.y * 13.1);
     vec2 gf = fract(gq) - 0.5;
-    col += mix(cA, vec3(1.0), 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 300.0 / (1.0 + g.y * 0.15)) * 2.0 * uBeat * near;
+    col += mix(cA, vec3(1.0), 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 300.0 / (1.0 + g.y * 0.15)) * 2.0 * uBeat * near * sunL;
   } else {
     col = sky(w, mic, true);
   }
   // the original's horizon fog, and a hot line where the floor meets the sky
   vec3 haze = mix(cA, cB, 0.3);
-  col += haze * fog * fog * fog * (0.2 + 0.1 * uBeat);
-  col += mix(cA, vec3(1.0), 0.3) * exp(-abs(w.y - HZ) * 160.0) * (0.45 + 0.4 * uBeat + 1.2 * uPhr + uDrop);
+  col += haze * fog * fog * fog * (0.2 + 0.1 * uBeat) * (1.0 - 0.6 * uDusk.y);
+  col += mix(cA, vec3(1.0), 0.3) * exp(-abs(w.y - HZ) * 160.0) * ((0.45 + 0.4 * uBeat + 1.2 * uPhr + uDrop) * (1.0 - 0.5 * uDusk.y) + 0.9 * uDuskB.y);
   // the original's battery fade
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(l) * 0.6, col, 0.82 + 0.18 * uBat);
@@ -363,6 +383,63 @@ function smooth(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+// ---------------------------------------------------------------- its own exit and entrance: the day
+/** The floor's light front at rest: past the nearest floor any look shows (that ends about 1.1 below the horizon,
+ *  1.17 on a 32:9 screen), so the whole floor is lit. */
+const FRONT_FAR = 1.2;
+/** The night's shadow line on Fuji, in the mountain's own units: under its foot (no look shows Fuji's slope below
+ *  -0.4) and over its summit (0.5). */
+const FUJI_FOOT = -0.6;
+const FUJI_TOP = 0.75;
+function ramp(x: number, a: number, b: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Its own move (transitions-interface.md): the day. Leaving at a breakdown, nightfall: the sun sinks into the
+ * horizon, its slats climbing it and closing, the horizon flaring as it goes; the floor's light goes out from the
+ * camera to the horizon; the shadow climbs Fuji, the summit glowing last; the night comes out (the stars, the milky
+ * way, the moon), the logo's neon the light that is left. Coming in, the sunrise: the same backwards (the sky first,
+ * then the summit, the light down the floor from the horizon, the sun last); on a drop all of it inside the beat,
+ * from the kick, the sun bursting up and its light hurled down the floor at the camera.
+ * `n` is how far into the night: its exit, or its entrance played backwards; 0 while no own move plays, and then
+ * every value is its rest. Every value is a pure function of the frame's change fields (nothing kept, nothing
+ * counted), so a change that runs back undoes it frame for frame.
+ */
+function day(f: Frame, dusk: THREE.Vector4, duskB: THREE.Vector4): void {
+  const raw = f.own ? (f.exit > 0 ? f.exit : 1 - f.arrive) : 0;
+  const n = raw > 0 ? Math.min(1, raw) : 0; // NaN: 0
+  if (!(n > 0)) {
+    dusk.set(0, 0, FRONT_FAR + 0.1, 0.1);
+    duskB.set(FUJI_FOOT, 0, 0, 0);
+    return;
+  }
+  // the soft edge of the light's fronts: a share of the move, wider for a shorter one, so that no stretch of the
+  // floor or the mountain lights up or goes dark in one frame at any tempo
+  const mb = f.moveBeats > 0 && f.moveBeats < 64 ? f.moveBeats : 1;
+  const edge = Math.min(0.3, Math.max(0.07, 0.25 / Math.sqrt(mb)));
+  // the floor's front from past the camera (all lit, its soft edge too) to the horizon (all out)
+  const front = (k: number): number => FRONT_FAR + edge - (FRONT_FAR + 2 * edge) * k;
+  if (f.moment === 'drop') {
+    // the sunrise inside the beat, from the kick: q is 1 on the kick and 0 at the end of the beat. The sun
+    // bursts up (fast first); its light runs down the floor and down the mountain at an even pace
+    const q = n;
+    const q2 = q * q;
+    dusk.set(q2 * q2, q2, front(q), edge);
+    duskB.set(FUJI_FOOT + (FUJI_TOP - FUJI_FOOT) * q, 1.1 * q2, q2, q);
+  } else {
+    // nightfall (and the dawn, the same backwards). Leaving at a breakdown the battery sets the sun as it always
+    // does there (in about two seconds): the slats close on it as it goes (by 0.35), and the move takes it and its
+    // halo deep under the horizon (by 0.7; eased in, so that coming in at a dawn the sun is up over the logo for
+    // the last 40% of the move). The floor's light runs back to the horizon (out by 0.75), the shadow climbs Fuji
+    // (over the summit by 0.85), the night is full at 1; the last light flares as it goes
+    const sun = ramp(n, 0.1, 0.7);
+    dusk.set(sun * sun, ramp(n, 0.25, 1), front(ramp(n, 0.05, 0.75)), edge);
+    duskB.set(FUJI_FOOT + (FUJI_TOP - FUJI_FOOT) * ramp(n, 0.15, 0.85), 0.55 * Math.sin(Math.PI * ramp(n, 0.05, 0.85)), ramp(n, 0, 0.35), ramp(n, 0.05, 0.4));
+  }
+}
+
 /** One framing per phrase: the camera (pan, horizon lift, zoom, roll sway), where Fuji stands, the colour routing. */
 interface Look { cam: [number, number, number, number]; fuji: [number, number, number]; sun: number; route: number }
 const LOOKS: Look[] = [
@@ -373,6 +450,16 @@ const LOOKS: Look[] = [
 ];
 
 export class CyberFuji extends ShaderScene {
+  /**
+   * Its own day (see day()): it leaves at a breakdown into the night (8 beats, then a fade); it comes in with the
+   * sunrise, inside the beat on a drop (after the cut), as a dawn at a return (3 beats) or a phrase (6). Leaving
+   * when the kick is back, or at a phrase, it drives on into its sun: the shared zoom through the middle. Coming
+   * in at a breakdown it rises slowly behind the rest show: the shared drift.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: 'zoom-through', phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, break: 'drift', return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+  };
   private u: Record<string, THREE.IUniform>;
   private bat = 1;
   private stripe = 0;
@@ -393,6 +480,8 @@ export class CyberFuji extends ShaderScene {
   private shoot = new THREE.Vector4(0, 0, 0, 2);
   private shoots = 0;
   private bt = new THREE.Vector2();
+  private dusk = new THREE.Vector4(0, 0, FRONT_FAR + 0.1, 0.1);
+  private duskB = new THREE.Vector4(FUJI_FOOT, 0, 0, 0);
   private look = -1;
 
   constructor() {
@@ -413,6 +502,8 @@ export class CyberFuji extends ShaderScene {
     this.u.uRoute = { value: 0 };
     this.u.uShoot = { value: this.shoot };
     this.u.uBt = { value: this.bt };
+    this.u.uDusk = { value: this.dusk };
+    this.u.uDuskB = { value: this.duskB };
   }
 
   enter(): void {
@@ -487,5 +578,6 @@ export class CyberFuji extends ShaderScene {
     // the grid is nearer than Fuji: when Fuji moves to a new place, the floor slides further (parallax)
     this.u.uStrafe.value = 1.5 * Math.sin(t * 0.06) - 6 * this.fuji.x;
     this.u.uRoute.value = this.route;
+    day(f, this.dusk, this.duskB);
   }
 }

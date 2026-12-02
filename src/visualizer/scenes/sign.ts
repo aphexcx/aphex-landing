@@ -6,8 +6,10 @@
 // at the bar and into one dot, flies through the inside of the sign (rows of glowing orbs, the word as a pattern
 // of lit orbs), and comes back out to the totem with APHEX in another of its ways and another colour.
 //
-// The sign is the real one: 7 rows by 120 columns of full-colour LEDs (seven strips at 60 a metre, two panels of
-// 60 columns), and its glyphs are the firmware's own: FontStd5x7 (the thin font; after the 5x7 GLCD font of
+// The sign is the real one, double sided: on each side a panel of 7 rows by 60 columns of full-colour LEDs (seven
+// strips at 60 a metre, 10 mm wide with 10 mm between them, so the rows are 20 mm apart), the two panels back to
+// back showing the same text, each readable from its own side. Its glyphs are the firmware's own: FontStd5x7 (the
+// thin font; after the 5x7 GLCD font of
 // sunge.awardspace.com/glcd-sd/node4.html) and FontChonk (the fat block letters; an arcade font from
 // jared.geek.nz/2014/jan/custom-fonts-for-microcontrollers), byte for byte from Fonts.h in
 // github.com/aphexcx/arduino-led-marquee (his own), and the invaders are ENEMY1, ENEMY2 and EXPLOSION from its
@@ -17,20 +19,34 @@
 // showAsInputStyle, showAsFlashyStyle, showIconInvaders, showAsCountdownStyle, showstarfield), moved onto the
 // music's clock.
 //
-// How it is drawn. The sign's 840 dots are computed on the CPU each frame into a 120x7 float texture; a
+// How it is drawn. The 420 dots of a side are computed on the CPU each frame into a 60x7 float texture (both
+// faces show it, the back one with its columns running the other way); a
 // second small texture holds each column's light, blurred along the bar (tight and wide), which is what the
 // fur, the frame, the pole and the haze round the sign are lit by: so each stretch of fur takes the colour of
-// the dots next to it. The fur is about 37,000 strands (camera-facing ribbons of six segments, in clumps,
-// drooping, curling and swinging with the totem), alpha-to-coverage on the page's multisampled target. The
+// the dots next to it. The fur is made of locks, as the real sign's long curly faux fur is: about 6,500 soft cards
+// of fibres, each crimped along its length and fraying into fibres at its tip, over about 5,200 short wide locks (the
+// undercoat), alpha-to-coverage on the page's multisampled target, and about 14,000 sub-pixel stray fibres round
+// them drawn adding light (the pile's fuzzy edge). The pile is lit as a glowing volume: the nearest dots' light, the
+// light the pile carries on through itself, the outside's light dimmed with depth in it. It moves as physics would:
+// the totem's sway and bob are known functions of the page's clock and the beat, so each lock's answer to them (two
+// damped springs, the tips later than the roots) is computed in closed form from the last 1.6 s of that motion,
+// with nothing kept from frame to frame; and no lock goes through the bar, the faces of dots or the pole. The
 // festival (a stage with the logo on its screen, beams, laser sheets, haze, a crowd's edge) is one shader on a
 // dome round the camera, raycast against the real camera position. The inside of the sign is one more
 // fullscreen shader, drawn over the totem through the dot the camera dives into and gone again through the
 // glowing orb it comes out of.
+//
+// Its own exit and entrance (the page's change of show: transitions-interface.md). It leaves INTO a dot: from
+// wherever the camera is, it rushes at the middle dot of the bar (the H's crossbar of the slammed word), which
+// lights up in the sign's colour; the word grows past the frame, the dot's lens fills it, and its light settles
+// into a calm field of the dot's colour, which the page then fades to the next show. It comes in OUT of one: the
+// same move backwards, from that field back out through the dot to the totem in the crowd. One value drives it
+// (how far into the dot), so a change that is called off runs it back exactly.
 
 import * as THREE from 'three';
 import { AudioFrame } from '../audio';
 import { LETTERS } from '../logo';
-import { Colors, Frame, GLSL_COMMON, Kind, U } from '../scene';
+import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Base } from './kit';
 
 /** What the sign says, in this order, one per phrase. Afik adds lines here when he wants more. */
@@ -95,7 +111,7 @@ export function textWidth(text: string, font: Font): number {
   return text.length ? text.length * (font.w + 1) - 1 : 0;
 }
 
-export const COLS = 120;
+export const COLS = 60;            // a side's panel (the sign is double sided: Afik, 2026-11-30)
 export const ROWS = 7;
 
 /** Is the dot at (column, row of the glyph's 7) lit? Row 0 is the top row: bit 7. */
@@ -106,7 +122,8 @@ export function glyphDot(font: Font, code: number, i: number, row: number): bool
 /** The logo (logo.ts's polygons) as a dot pattern 7 rows tall: coverage 0..1 per dot, columns x rows. */
 export function logoDots(): { w: number; cov: Float32Array } {
   const rowH = 240 / ROWS;                  // the letters span y 30..270 of the 1200x300 artwork
-  const w = Math.ceil(1200 / rowH);
+  const colW = rowH * PITCH / ROW_PITCH;    // a column is narrower than a row is tall: the logo keeps its shape
+  const w = Math.ceil(1200 / colW);
   const cov = new Float32Array(w * ROWS);
   const N = 5;
   for (let c = 0; c < w; c++) {
@@ -114,7 +131,7 @@ export function logoDots(): { w: number; cov: Float32Array } {
       let hit = 0;
       for (let sy = 0; sy < N; sy++) {
         for (let sx = 0; sx < N; sx++) {
-          const x = (c + (sx + 0.5) / N) * rowH;
+          const x = (c + (sx + 0.5) / N) * colW;
           const y = 30 + (r + (sy + 0.5) / N) * rowH;
           if (inLogo(x, y)) hit++;
         }
@@ -204,22 +221,36 @@ export class SignPixels {
 // y up the bar, z out of the dots towards the viewer; the origin at the centre of the dots)
 // ---------------------------------------------------------------------------------------------------------
 
-const PITCH = 1 / 60;               // between dots (60 a metre, rows as close)
-const WIN_X = 1.0;                  // the dots span x -1..1
-const WIN_Y = ROWS * PITCH / 2;     // and y -0.058..0.058
-const BAR_X = 1.03;                 // the bar's body
-const BAR_Y = 0.078;
+const PITCH = 1 / 60;               // between dots along a strip (60 a metre)
+// between the rows: each strip is 10 mm wide and there are 10 mm between strips (Afik, 2026-11-29: "10mm of
+// space between the rows"), as his photos show it
+export const ROW_PITCH = 0.02;
+const RY = ROW_PITCH / PITCH;       // a row's height in dots along the strip (1.2)
+const WIN_X = COLS * PITCH / 2;     // the dots span x -0.5..0.5
+const WIN_Y = ROWS * ROW_PITCH / 2; // and y -0.07..0.07
+const BAR_X = WIN_X + 0.03;         // the bar's body
+const BAR_Y = WIN_Y + 0.02;
 const BAR_BACK = -0.05;
-const POLE_Z = -0.078;              // the pole runs down behind the bar
-const POLE_R = 0.028;
+const POLE_Z = BAR_BACK / 2;         // the pole runs into the bar between its two faces
+const POLE_R = 0.026;
 const FUR_POLE_LOW = -0.62;         // the pole's fur ends here; the bare pipe goes on down
 const POLE_TOP = 0.17;              // the pole stands a little above the bar: the tuft
+const PIPE_LEN = 3.6;               // below the fur the bare pipe runs on down, through the hand
+const PIPE_TOP = FUR_POLE_LOW + 0.05;
+const CABLE_R = 0.031;              // the cable wound round the pipe: its helix's radius, its tube's, where it starts
+const CABLE_TUBE = 0.0042;
+const CABLE_TOP = FUR_POLE_LOW + 0.02;
 const GRIP_Y = -1.7;                // where the hand holds it: the totem swings about this point
 const CORE_R = 0.26;                // a lit dot's lens, in dots
+const FUR_GAP = 0.003;              // the fur keeps this far off the bar and the pole
+const FACE_CLEAR = 0.03;            // and no fur in the 30 mm in front of a window of dots
+const FUR_PILE = 0.09;              // the pile's depth: the outside's light is dimmed through it
+const FUR_GLOW = 18;                // how fast the dots' light carried on through the pile fades (a metre)
+export const FUR_SAG = 3.0;         // a lock's tilt towards the apparent gravity: a tangent per g per metre of length
 
 /** The face's dot (column, row) at the bar's own coordinates (its centre). */
 export function dotPosition(col: number, row: number, out: THREE.Vector3): THREE.Vector3 {
-  return out.set(((col + 0.5) / COLS) * 2 * WIN_X - WIN_X, (ROWS / 2 - 0.5 - row) * PITCH, 0.0006);
+  return out.set(((col + 0.5) / COLS) * 2 * WIN_X - WIN_X, (ROWS / 2 - 0.5 - row) * ROW_PITCH, 0.0006);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -237,11 +268,17 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 const LIGHT_PAD = 14;
 const LIGHT_W = COLS + 2 * LIGHT_PAD;
 
+/** The bar's measures, every one from the grid (a side's columns and rows and their pitches). */
+export const GEOM = {
+  PITCH, ROW_PITCH, WIN_X, WIN_Y, BAR_X, BAR_Y, BAR_BACK, POLE_Z, POLE_R, POLE_TOP, FUR_POLE_LOW, FUR_GAP, FACE_CLEAR, LIGHT_PAD, LIGHT_W,
+  PIPE_BOTTOM: PIPE_TOP - PIPE_LEN, CABLE_TOP, CABLE_OUT: CABLE_R + CABLE_TUBE,
+} as const;
+
 const LIGHT_GLSL = /* glsl */ `
 uniform sampler2D uLight;
 // the sign's light at bar x (metres), wide 0 = the light of the nearest few dots, 1 = of a long stretch
 vec3 barLight(float x, float wide) {
-  float u = clamp((x + 1.0) * 60.0 + ${LIGHT_PAD}.0 - 0.5, 0.0, ${LIGHT_W - 2}.0);
+  float u = clamp((x + ${WIN_X.toFixed(4)}) * ${(1 / PITCH).toFixed(4)} + ${LIGHT_PAD}.0 - 0.5, 0.0, ${LIGHT_W - 2}.0);
   float i0 = floor(u);
   float fu = u - i0;
   ivec2 t0 = ivec2(int(i0), 0), t1 = ivec2(int(i0) + 1, 0);
@@ -266,9 +303,10 @@ ${SDOWN}
 void main() {
   vec2 g = vec2(vUv.x * ${COLS}.0, (1.0 - vUv.y) * ${ROWS}.0);   // in dots: column, row (row 0 at the top)
   vec2 cell = clamp(floor(g), vec2(0.0), vec2(${COLS - 1}.0, ${ROWS - 1}.0));
-  vec2 f = g - cell - 0.5;
+  // from the dot's centre, in dots along the strip (a row is ${RY.toFixed(2)} of them tall): the dots stay round
+  vec2 f = (g - cell - 0.5) * vec2(1.0, ${RY.toFixed(4)});
   vec3 c = texelFetch(uLed, ivec2(cell), 0).rgb;
-  vec2 fw = fwidth(g);
+  vec2 fw = fwidth(g) * vec2(1.0, ${RY.toFixed(4)});
   float px = max(max(fw.x, fw.y), 1e-5);         // dots a pixel
   float r = length(f);
   float coreR = ${CORE_R.toFixed(3)};
@@ -280,13 +318,13 @@ void main() {
   float lens = sqrt(max(0.0, 1.0 - sq(r / coreR)));   // a dome: hotter in the middle
   vec3 hot = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.35 * smoothstep(0.3, 1.0, max(c.r, max(c.g, c.b))) * sdown(2.0, 14.0, corePx));
   vec3 lit = hot * gain * core * (0.3 + 0.7 * lens * lens) + c * mix(1.1, 0.35, smoothstep(2.0, 30.0, corePx)) * exp(-r * r * 12.0);
-  // unlit: the LED's small white package, the dark strip, a darker gap between strips
+  // unlit: the LED's small white package, the dark strip (10 mm wide), the darker 10 mm between strips
   float pk = sdown(0.15, 0.17 + aa, max(abs(f.x), abs(f.y)));
-  float strip = sdown(0.44, 0.47 + aa, abs(f.y));
+  float strip = sdown(0.28, 0.31 + aa, abs(f.y));
   vec3 base = uAmbF * (0.25 + 0.55 * strip) + (vec3(0.09, 0.09, 0.1) + uAmbF * 3.0) * pk * (1.0 - core) + c * 0.05 * pk;
   vec3 near = base + lit;
-  // far: what a dot averages to over its cell
-  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.65 + 1.1 * 3.14159 / 12.0) + 0.012;
+  // far: what a dot averages to over its cell (a row tall)
+  vec3 far = uAmbF * 0.45 + c * (gain * 3.14159 * coreR * coreR * 0.65 + 1.1 * 3.14159 / 12.0) / ${RY.toFixed(4)} + 0.012;
   vec3 col = mix(near, far, smoothstep(0.32, 0.75, px));
   gl_FragColor = vec4(col, 1.0);
 }
@@ -305,113 +343,230 @@ varying vec3 vL;
 varying vec3 vN;
 ${LIGHT_GLSL}
 void main() {
-  float front = max(vN.z, 0.0);
-  vec3 spill = barLight(vL.x, 0.3) * front * 0.12 * uLedGain;
+  // the light of the face on each side (the back's columns run the other way)
+  vec3 spill = (barLight(vL.x, 0.3) * max(vN.z, 0.0) + barLight(-vL.x, 0.3) * max(-vN.z, 0.0)) * 0.12 * uLedGain;
   gl_FragColor = vec4(uAmbF * 0.3 + vec3(0.012) + spill * 2.0, 1.0);
 }
 `;
 
 // ---- the fur ----
-const FUR_VS = /* glsl */ `
-attribute vec3 aRoot;     // the strand's root
-attribute vec3 aClump;    // its clump's root
-attribute vec3 aDir;      // the clump's direction of growth (unit)
-attribute vec4 aP;        // length, seed, curl, width at the root
-uniform vec3 uGrav;       // down, in the bar's frame, times how much fur droops
-uniform vec3 uSwing;      // the tips' lag as the totem moves, in the bar's frame
+// Locks of white fur, as on the real sign: each lock a soft card of fibres that waves along its length (a crimped
+// lock), thinning and fraying into separate fibres at its tip; short wide locks under them fill the pile, and fine
+// stray fibres round them (drawn adding light) give the pile its fuzzy edge. Each point of a lock answers the
+// totem's motion as a damped spring would (the apparent gravity in the bar's frame: gravity, the bar's acceleration
+// and turn, the air's drag), its tip later than its root, and is kept out of the bar, the faces of dots and the pole.
+// The springs' answers are computed on the CPU each frame from the totem's motion over the last second and a half (a
+// known function of the page's clock and the beat): a pure function of the frame, no state.
+const FUR_GLSL = /* glsl */ `
+attribute vec3 aRoot;     // the lock's root (the bar's frame)
+attribute vec3 aDir;      // its direction of growth at rest (unit)
+attribute vec4 aP;        // length, seed, crimp (a share of the length), width at the root
+attribute vec4 aQ;        // crimp waves along it, its springs (0: the bar's fur, 1: the long locks), stiffness, kind
+uniform vec3 uB1[2];      // the apparent gravity (in g, the bar's frame) as each spring answers it at the root half
+uniform vec3 uB2[2];      // ... and at the tip half (later)
+uniform vec3 uW1[2];      // the bar's turn (angular acceleration, in g a metre) as each spring answers it
+uniform vec3 uW2[2];
+uniform float uSag;       // how far a lock tilts towards the apparent gravity: a tangent per g per metre of length
 uniform vec3 uCamL;       // the camera, in the bar's frame
 uniform vec3 uStageL;     // towards the stage's light, in the bar's frame
 uniform vec3 uFillL;      // towards the fill light from below, in the bar's frame
 uniform vec3 uStageCol, uFillCol, uAmbF, uTint;
 uniform float uLedGain;   // the dots' light on the fur: flares with the kick, breathes with the bass
 uniform float uPx;        // pixels a metre at a metre's distance
-uniform float uKeep;      // the share of strands drawn: fewer as the camera comes close (each one is then huge)
+uniform float uKeep;      // the share of locks drawn: fewer as the camera comes close (each one is then huge)
+${SDOWN}
+${LIGHT_GLSL}
+
+// a point of fur is kept out of the bar, out of the ${(FACE_CLEAR * 1000).toFixed(0)} mm in front of each window of dots
+// (held at the window's frame) and out of the pole, the pipe below it and the cable wound round that
+vec3 keepOut(vec3 P) {
+  vec3 c = vec3(0.0, 0.0, ${(BAR_BACK / 2).toFixed(4)});
+  vec3 h = vec3(${(BAR_X + FUR_GAP).toFixed(4)}, ${(BAR_Y + FUR_GAP).toFixed(4)}, ${(-BAR_BACK / 2 + FUR_GAP).toFixed(4)});
+  vec3 q = P - c;
+  vec3 pen = h - abs(q);
+  if (pen.x > 0.0 && pen.y > 0.0 && pen.z > 0.0) {
+    if (pen.x < pen.y && pen.x < pen.z) q.x = q.x < 0.0 ? -h.x : h.x;
+    else if (pen.y < pen.z) q.y = q.y < 0.0 ? -h.y : h.y;
+    else q.z = q.z < 0.0 ? -h.z : h.z;
+    P = q + c;
+  }
+  bool inWin = abs(P.x) < ${WIN_X.toFixed(4)} && abs(P.y) < ${WIN_Y.toFixed(4)};
+  if (inWin && ((P.z > 0.0 && P.z < ${FACE_CLEAR.toFixed(4)}) || (P.z < ${BAR_BACK.toFixed(4)} && P.z > ${(BAR_BACK - FACE_CLEAR).toFixed(4)}))) {
+    P.y = P.y < 0.0 ? -${WIN_Y.toFixed(4)} : ${WIN_Y.toFixed(4)};
+  }
+  // the pole, and below the fur the bare pipe it runs on as, to its end far below anything the fur reaches; from the
+  // cable's top down the fur keeps out of the cable's whole round (wound round the pipe)
+  vec2 rp = P.xz - vec2(0.0, ${POLE_Z.toFixed(4)});
+  float rl = length(rp);
+  float rk = P.y < ${CABLE_TOP.toFixed(4)} ? ${(CABLE_R + CABLE_TUBE + FUR_GAP).toFixed(4)} : ${(POLE_R + FUR_GAP).toFixed(4)};
+  if ((P.y < -${BAR_Y.toFixed(4)} || P.y > ${BAR_Y.toFixed(4)}) && P.y < ${POLE_TOP.toFixed(4)} && rl < rk) {
+    P.xz = vec2(0.0, ${POLE_Z.toFixed(4)}) + rp / max(rl, 1e-5) * rk;
+  }
+  return P;
+}
+
+// a lock's point at s (0 root .. 1 tip), in the bar's frame
+vec3 lockAt(float s, vec3 t1, vec3 t2, vec3 lean) {
+  float L = aP.x, ph = aP.y * 6.2831853;
+  int c = aQ.y > 0.5 ? 1 : 0;
+  // the apparent gravity this lock feels as its springs answer it: the root half sooner, the tip half later
+  vec3 G = mix(uB1[c] - cross(uW1[c], aRoot), uB2[c] - cross(uW2[c], aRoot), s);
+  float along = dot(G, aDir);
+  // it tilts towards the apparent gravity across it, and splays (bends on along its lean) when pushed down onto its
+  // root; longer and softer locks more
+  vec3 tilt = (G - aDir * along + lean * max(-along, 0.0) * 0.5) * (uSag * L * aQ.z);
+  // a slow stir of the air
+  tilt += (t1 * sin(uTime * 0.7 + ph) + t2 * cos(uTime * 0.53 + ph * 1.3)) * 0.05;
+  vec3 dir = normalize(aDir + tilt * s);
+  // the crimp: a lock waves along its length, more towards its tip
+  float cw = aQ.x * 6.2831853 * s + ph * 3.0;
+  vec3 cr = (t1 * sin(cw) + t2 * (0.6 * cos(cw * 1.13 + ph))) * (aP.z * L * pow(s, 0.7));
+  return keepOut(aRoot + dir * (L * s) + cr);
+}
+
+float sdPile(vec3 P) {
+  vec3 q = abs(P - vec3(0.0, 0.0, ${(BAR_BACK / 2).toFixed(4)})) - vec3(${BAR_X.toFixed(4)}, ${BAR_Y.toFixed(4)}, ${(-BAR_BACK / 2).toFixed(4)});
+  float box = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+  float pole = length(P.xz - vec2(0.0, ${POLE_Z.toFixed(4)})) - ${POLE_R.toFixed(4)};
+  pole = max(pole, max(${(FUR_POLE_LOW - 0.02).toFixed(4)} - P.y, P.y - ${POLE_TOP.toFixed(4)}));
+  return min(box, pole);
+}
+
+// the light a point of fur sends towards the camera: the dots' light, scattered on through the pile; the stage and the
+// fill from outside, dimmer deep in the pile, glowing through its fringe when it is between the camera and the light
+vec3 furLight(vec3 P, vec3 T, float s) {
+  // the face of dots on the strand's side, the front (z 0) or the back (z ${BAR_BACK}, its columns running the other
+  // way); a strand over the bar's edge between them takes both
+  float wb = sdown(${(BAR_BACK / 2 - 0.012).toFixed(4)}, ${(BAR_BACK / 2 + 0.012).toFixed(4)}, P.z);
+  vec2 q = vec2(clamp(P.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(P.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
+  float out1 = mix(P.z, ${BAR_BACK.toFixed(3)} - P.z, wb);    // out of that face
+  vec3 dv = vec3(P.x - q.x, P.y - q.y, P.z - wb * ${BAR_BACK.toFixed(3)});
+  float dl = length(dv);
+  vec3 ldir = -dv / max(dl, 1e-4);
+  float hairL = sqrt(max(0.0, 1.0 - sq(dot(T, ldir))));
+  float behind = clamp(1.0 + out1 / 0.08, 0.1, 1.0);         // behind a face its light comes only through the fur
+  float fall = 1.0 / (1.0 + dl * dl * 380.0);                  // the nearest dots' own light
+  float glow = exp(-dl * ${FUR_GLOW.toFixed(1)});             // and the light the pile carries on, deep and soft
+  float wide = smoothstep(0.0, 0.14, dl);
+  vec3 face = wb > 0.999 ? barLight(-P.x, wide) : wb < 0.001 ? barLight(P.x, wide) : mix(barLight(P.x, wide), barLight(-P.x, wide), wb);
+  vec3 led = face * (fall * (0.4 + 0.6 * hairL) + 0.14 * glow) * behind * uLedGain;
+
+  // how deep in the pile (0 at its outside, 1 at the bar or the pole), and the pile's outward direction
+  float dp = sdPile(P);
+  float depth = 1.0 - clamp(dp / ${FUR_PILE.toFixed(3)}, 0.0, 1.0);
+  vec2 e = vec2(0.004, 0.0);
+  vec3 nP = vec3(sdPile(P + e.xyy) - sdPile(P - e.xyy), sdPile(P + e.yxy) - sdPile(P - e.yxy), sdPile(P + e.yyx) - sdPile(P - e.yyx));
+  nP = nP / max(length(nP), 1e-5);
+  vec3 V = uCamL - P;
+  V = V / max(length(V), 1e-4);
+  float shade = exp(-2.2 * depth);                             // the outside's light, dimmed on its way into the pile
+  float through = max(dot(-V, uStageL), 0.0);                  // looking through the fringe towards the stage
+  float hairS = sqrt(max(0.0, 1.0 - sq(dot(T, uStageL))));
+  // a soft sheen along the fibres (synthetic fur shines a little where the stage's light glances off it)
+  vec3 H = uStageL + V;
+  H = H / max(length(H), 1e-4);
+  float sheen = pow(max(1.0 - sq(dot(T, H)), 0.0), 12.0) * 0.35;
+  vec3 stage = uStageCol * (shade * ((0.24 + 0.56 * max(dot(nP, uStageL) * 0.6 + 0.4, 0.0)) * (0.6 + 0.4 * hairS) + sheen)
+    + through * through * (1.0 - depth) * 0.55);
+  float hairF = sqrt(max(0.0, 1.0 - sq(dot(T, uFillL))));
+  vec3 fill = uFillCol * shade * (0.28 + 0.52 * max(dot(nP, uFillL) * 0.6 + 0.4, 0.0)) * (0.55 + 0.45 * hairF);
+  // each lock a little lighter or darker than the next, and dimmer down among the others towards its root (the
+  // locks shade each other: the pile shows its locks)
+  // (the short locks of the undercoat lie deepest: darker)
+  float alb = (0.55 + 0.45 * fract(aP.y * 7.13)) * (aQ.w > 0.5 && aQ.w < 1.5 ? 0.7 : 1.0);
+  float occ = mix(0.3, 1.0, smoothstep(0.0, 0.8, s));
+  return min(uTint * alb * occ * (led + stage + fill + uAmbF * mix(0.75, 0.3, depth)), vec3(6.0));
+}
+
 // centroid: a ribbon seen end-on is a sliver of a pixel, and a varying extrapolated to the pixel's centre from it
 // runs far past its range (one such strand bloomed into a white disc)
 centroid varying vec3 vCol;
 centroid varying float vA;
 centroid varying float vSide;
 centroid varying float vS;
-${SDOWN}
-${LIGHT_GLSL}
+centroid varying float vSeed;
+centroid varying float vWpx;
+`;
 
-void strand(float s, out vec3 P, out vec3 T) {
-  float L = aP.x, ph = aP.y * 6.2831853, cu = aP.z;
-  vec3 d = aDir;
-  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-  vec3 t2 = cross(d, t1);
-  vec3 bend = uGrav * (L * 9.0) + uSwing;
-  float w = s * 4.2 + ph + uTime * 0.55;
-  float v = s * 3.3 + ph * 1.7 - uTime * 0.4;
-  vec3 curl = (t1 * sin(w) + t2 * cos(v)) * cu;
-  vec3 dcurl = (t1 * cos(w) * 4.2 - t2 * sin(v) * 3.3) * cu;
-  vec3 g = d * s + bend * s * s + curl * s;
-  vec3 dg = d + bend * (2.0 * s) + curl + dcurl * s;
-  float k = 1.0 - 0.82 * smoothstep(0.1, 1.0, s);       // strands close into their clump towards the tip
-  float fr = 0.0035 * s;
-  vec3 frz = (t1 * sin(s * 17.0 + ph * 3.0) + t2 * cos(s * 13.0 + ph * 5.0)) * fr;
-  P = aClump + (aRoot - aClump) * k + g * L + frz;
-  T = dg;
-}
-
+const FUR_VS = /* glsl */ `
+${FUR_GLSL}
 void main() {
   float s = position.x;
   float side = position.y;
-  vec3 P, T;
-  strand(s, P, T);
-  T = T / max(length(T), 1e-4);
-
-  // ---- light (in the bar's frame) ----
-  vec2 q = vec2(clamp(P.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(P.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
-  vec3 dv = vec3(P.x - q.x, P.y - q.y, P.z);
-  float dl = length(dv);
-  vec3 ldir = -dv / max(dl, 1e-4);
-  float hairL = sqrt(max(0.0, 1.0 - sq(dot(T, ldir))));
-  float behind = clamp(1.0 + P.z / 0.08, 0.1, 1.0);          // behind the face the light comes only through the fur
-  float fall = 1.0 / (1.0 + dl * dl * 380.0);
-  vec3 led = barLight(P.x, smoothstep(0.0, 0.14, dl)) * fall * behind * (0.4 + 0.6 * hairL) * uLedGain;
-
-  vec3 V = uCamL - P;
-  V = V / max(length(V), 1e-4);
-  float through = max(dot(-V, uStageL), 0.0);                // looking through the fur towards the stage
-  float hairS = sqrt(max(0.0, 1.0 - sq(dot(T, uStageL))));
-  vec3 stage = uStageCol * hairS * (0.18 + 0.55 * through * through * s) * (0.55 + 0.45 * max(dot(aDir, uStageL), 0.0));
-  float hairF = sqrt(max(0.0, 1.0 - sq(dot(T, uFillL))));
-  vec3 fill = uFillCol * (0.4 + 0.6 * max(dot(aDir, uFillL), 0.0)) * (0.45 + 0.55 * hairF);
-
-  float ao = mix(0.22, 1.0, smoothstep(0.0, 0.65, s));
-  float alb = 0.72 + 0.28 * fract(aP.y * 7.13);
-  vCol = min(uTint * alb * ao * (led + stage + fill + uAmbF), vec3(6.0));
+  vec3 d = aDir;
+  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 t2 = cross(d, t1);
+  float la = aP.y * 23.0;
+  vec3 lean = t1 * cos(la) + t2 * sin(la);
+  vec3 P = lockAt(s, t1, t2, lean);
+  float e = s < 0.96 ? 0.04 : -0.04;
+  vec3 T = (lockAt(s + e, t1, t2, lean) - P) * sign(e);
+  T = T / max(length(T), 1e-5);
+  vCol = furLight(P, T, s);
 
   // ---- a ribbon facing the camera, never thinner than a pixel (a thinner one is drawn fainter) ----
   vec4 mv = modelViewMatrix * vec4(P, 1.0);
   vec3 Tv = mat3(modelViewMatrix) * T;
   vec3 sd = cross(Tv, mv.xyz);
   sd = sd / max(length(sd), 1e-6);
-  // a strand left out (close up), or one right at the lens, has no width and so draws nothing
+  // a lock left out (close up), or one right at the lens, has no width and so draws nothing
   float keep = step(fract(aP.y * 13.71 + 0.37), uKeep) * smoothstep(0.03, 0.09, length(mv.xyz));
-  float wid = aP.w * (1.0 - 0.86 * s) * keep;
+#ifdef FUZZ
+  float taper = 1.0 - 0.5 * s;
+#else
+  float taper = aQ.w > 0.5 ? 1.0 - 0.45 * s : 1.0 - 0.6 * s * s;
+#endif
+  float wid = aP.w * taper * keep;
   float ppm = uPx / max(-mv.z, 1e-3);                         // pixels a metre at this depth
   float wpx = wid * ppm;
   float wpxC = keep > 0.0 ? max(wpx, 1.1) : 0.0;
   vA = keep > 0.0 ? wpx / wpxC : 0.0;
+  vWpx = wpxC;
   mv.xyz += sd * (side * 0.5 * wpxC / ppm);
   vSide = side;
   vS = s;
+  vSeed = aP.y;
   gl_Position = projectionMatrix * mv;
 }
 `;
 
+// a lock: a soft card, fullest along its middle, its tip opening into fibres that end at different lengths (only
+// where the lock is wide enough on screen to show them; else what they average to)
 const FUR_FS = /* glsl */ `
+centroid varying vec3 vCol;
+centroid varying float vA;
+centroid varying float vSide;
+centroid varying float vS;
+centroid varying float vSeed;
+centroid varying float vWpx;
+void main() {
+  float u = clamp(vSide, -1.0, 1.0);
+  float s = clamp(vS, 0.0, 1.0);
+  float body = 1.0 - u * u;
+  float x = (u * 0.5 + 0.5) * 5.0;
+  float fi = floor(min(x, 4.999));
+  float h = fract(sin(fi * 12.9898 + vSeed * 78.233) * 43758.5453);
+  float fibre = (1.0 - smoothstep(0.18, 0.46, abs(fract(x) - 0.5))) * step(s, 0.68 + 0.32 * h);
+  float ends = clamp((1.0 - s) / 0.32, 0.0, 1.0);
+  float tip = mix(0.62 * ends, fibre, smoothstep(3.0, 9.0, vWpx));
+  float a = clamp(vA, 0.0, 1.0) * mix(body, tip * (0.55 + 0.45 * body), smoothstep(0.42, 0.9, s));
+  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * (0.55 + 0.45 * body), a);
+}
+`;
+
+// a stray fibre, adding its light (as much as it covers of the pixel)
+const FUZZ_FS = /* glsl */ `
+uniform float uFuzz;
 centroid varying vec3 vCol;
 centroid varying float vA;
 centroid varying float vSide;
 centroid varying float vS;
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); }
 void main() {
-  float a = clamp(vA, 0.0, 1.0) * sdown(0.78, 1.0, vS);
-  float sd = clamp(vSide, -1.0, 1.0);
-  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * (1.0 - 0.4 * sd * sd), a);
+  float u = clamp(vSide, -1.0, 1.0);
+  float s = clamp(vS, 0.0, 1.0);
+  float a = clamp(vA, 0.0, 1.0) * (1.0 - u * u) * sdown(0.55, 1.0, s) * smoothstep(0.0, 0.2, s);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 6.0) * uFuzz, a);
 }
 `;
 
@@ -619,7 +774,7 @@ void main() {
   vec3 pb = uBarA + bd * (sx * bl);
   float db = length(cross(rd, pb - ro));
   float aroundBar = exp(-sq(db / 0.32)) * 0.45 + exp(-sq(db / 0.9)) * 0.1;
-  col += barLight(sx * 2.0 - 1.0, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
+  col += barLight((sx * 2.0 - 1.0) * ${WIN_X.toFixed(4)}, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -713,7 +868,7 @@ void main() {
   vFade = smoothstep(0.0, 0.1, f.x) * smoothstep(0.0, 0.1, 1.0 - f.x) * smoothstep(0.0, 0.1, f.y) * smoothstep(0.0, 0.1, 1.0 - f.y) * smoothstep(0.0, 0.1, f.z) * smoothstep(0.0, 0.1, 1.0 - f.z);
   vec3 wp = uBoxO + f * uBoxS;
   vec3 lp = (uToBar * vec4(wp, 1.0)).xyz;
-  vec2 q = vec2(clamp(lp.x, -1.0, 1.0), clamp(lp.y, -0.06, 0.06));
+  vec2 q = vec2(clamp(lp.x, -${WIN_X.toFixed(3)}, ${WIN_X.toFixed(3)}), clamp(lp.y, -${WIN_Y.toFixed(4)}, ${WIN_Y.toFixed(4)}));
   float d = length(vec3(lp.xy - q, lp.z));
   vCol = barLight(lp.x, 0.6) * (1.2 / (1.0 + d * d * 6.0)) + 0.01;
   vec4 mv = viewMatrix * vec4(wp, 1.0);
@@ -735,9 +890,9 @@ void main() {
 `;
 
 // ---- the inside of the sign (the dive), drawn over everything ----
-// Its own space: dots one unit apart, the camera flying down -z. Every bar a "gate" (the sign's whole face as
-// a wall of glass orbs, lit as the sign is lit) passes the camera, which flies through between the dots of the
-// H; rows of bulbs line the floor and the ceiling. At the end a big glowing orb: inside it, the festival again.
+// Its own space: dots one unit apart along a row, the rows RY apart (as on the sign), the camera flying down
+// -z. Every bar a "gate" (the sign's whole face as a wall of glass orbs, lit as the sign is lit) passes the
+// camera, which flies through between the dots of the H; rows of bulbs line the floor and the ceiling. At the end a big glowing orb: inside it, the festival again.
 const TUN_VS = /* glsl */ `
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
@@ -751,7 +906,17 @@ uniform vec4 uExit;        // the orb it leaves by: z, radius, on, the glow of t
 uniform vec3 uSignCol;     // the colour of the dot the camera dives into
 uniform vec3 uSignCol2;    // and a second colour of the palette, for every other row of bulbs
 uniform vec3 uSignHot;     // the dot's own colour (not held down in luminance): the disc the dive opens
+uniform float uOpen;       // how far the dot may have opened by the dive's own clock (a move's camera never runs it ahead)
+uniform vec4 uField;       // my own exit and entrance: the dot's light (held down), how much of the frame it covers
+uniform vec3 uFieldHot;    // and its heart, the dot's own colour
 ${SDOWN}
+
+// inside the dot: a calm field of its colour, brighter towards the middle (the camera looks into its lens)
+vec3 field() {
+  vec2 q = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  float r2 = dot(q, q);
+  return uField.rgb * (0.5 + 0.3 * exp(-r2 * 2.5)) + uFieldHot * 0.22 * exp(-r2 * 6.0);
+}
 
 // one orb of radius rad at c: its emission seen along the ray (lit = its colour)
 vec3 orb(vec3 ro, vec3 rd, vec3 c, float rad, vec3 lit, float pxw) {
@@ -774,6 +939,8 @@ vec3 orb(vec3 ro, vec3 rd, vec3 c, float rad, vec3 lit, float pxw) {
 }
 
 void main() {
+  // no inside of the sign is drawn (only my own move's light): the field alone, over the totem
+  if (uTC.w <= 0.0) { gl_FragColor = vec4(field(), 1.0) * uField.w; return; }
   vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
   vec3 rd = uTR * vec3(ndc.x * uTC.x * uRes.x / uRes.y, ndc.y * uTC.x, -1.0);
   rd = rd / max(length(rd), 1e-4);
@@ -790,7 +957,7 @@ void main() {
   // ---- the exit orb ----
   float exitT = 1e9;
   if (uExit.x < 0.0) {
-    vec3 ce = vec3(0.0, -0.5, uExit.x);
+    vec3 ce = vec3(0.0, ${(-0.5 * RY).toFixed(4)}, uExit.x);
     vec3 oc = ce - ro;
     float tca = dot(oc, rd);
     float d2 = dot(oc, oc) - tca * tca;
@@ -819,18 +986,18 @@ void main() {
     if (t <= 0.0 || t > exitT) continue;
     vec3 h = ro + rd * t;
     float fog = exp(-t * 0.012);
-    float c0 = floor(h.x + 59.5), r0 = floor(3.0 - h.y);
+    float c0 = floor(h.x + ${((COLS - 1) / 2).toFixed(1)}), r0 = floor(3.0 - h.y / ${RY.toFixed(4)});
     for (int j = 0; j < 4; j++) {
       float c = c0 + float(j / 2), r = r0 + float(j - (j / 2) * 2);
       if (c < 0.0 || c > ${COLS - 1}.0 || r < 0.0 || r > ${ROWS - 1}.0) continue;
       vec3 lit = texelFetch(uLed, ivec2(int(c), int(r)), 0).rgb;
       lit *= min(1.0, 0.42 / max(luma(lit), 1e-3));     // a white orb no brighter than a coloured one: no wash of white
-      col += orb(ro, rd, vec3(c - 59.5, 3.0 - r, gz), 0.32, lit, pxw) * fog;
+      col += orb(ro, rd, vec3(c - ${((COLS - 1) / 2).toFixed(1)}, (3.0 - r) * ${RY.toFixed(4)}, gz), 0.32, lit, pxw) * fog;
     }
   }
 
   // ---- rows of bulbs on the floor and the ceiling, a chase running down them on the beat ----
-  float ys = rd.y < 0.0 ? -4.5 : 4.0;
+  float ys = rd.y < 0.0 ? ${(-3 * RY - 1.5).toFixed(3)} : ${(3 * RY + 1.0).toFixed(3)};
   float tp = (ys - ro.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
   if (tp > 0.0 && tp < exitT) {
     vec3 h = ro + rd * tp;
@@ -858,13 +1025,16 @@ void main() {
     // lit as the face lights a dot: a dome, hotter in the middle, and its halo
     float lensP = sqrt(max(0.0, 1.0 - sq(dpx / R)));
     hot = hot * (0.3 + 0.7 * lensP * lensP) + uSignHot * mix(1.1, 0.35, smoothstep(2.0, 30.0, R)) * exp(-sq(dpx / R * ${CORE_R.toFixed(3)}) * 12.0);
-    float open = smoothstep(14.0, 260.0, R);
+    float open = min(smoothstep(14.0, 260.0, R), uOpen);
     vec3 inner = uSignCol * 1.2 * sdown(0.0, min(R * 0.3, 90.0), R - dpx) * (1.0 - smoothstep(300.0, 1400.0, R));
     col = mix(hot, col + inner, open);
     add = add * m + uSignCol * exp(-sq((dpx - R) / (R * 0.07 + 3.0))) * (1.0 - m) * 0.8 * open;
     alpha *= m;
   }
-  gl_FragColor = vec4(col * alpha + add, alpha) * uTC.w;
+  vec4 o = vec4(col * alpha + add, alpha) * uTC.w;
+  // my own move's light over the inside too (a change that came in the middle of a dive)
+  if (uField.w > 0.0) o = mix(o, vec4(field(), 1.0), uField.w);
+  gl_FragColor = o;
 }
 `;
 
@@ -883,85 +1053,246 @@ function rng(seed: number): () => number {
   };
 }
 
-interface FurData { root: number[]; clump: number[]; dir: number[]; p: number[] }
+interface FurData { root: number[]; dir: number[]; p: number[]; q: number[] }
+/** A kind of lock: its width at the root (m), crimp (a share of its length), crimp waves, length (times the place's). */
+interface LockKind { kind: number; width: [number, number]; crimp: [number, number]; waves: [number, number]; len: [number, number]; spread: number }
+const LOCK: LockKind = { kind: 0, width: [0.0075, 0.012], crimp: [0.05, 0.1], waves: [2.2, 3.6], len: [0.8, 1.05], spread: 0.75 };
+const UNDER: LockKind = { kind: 1, width: [0.009, 0.014], crimp: [0.08, 0.15], waves: [2.5, 4.0], len: [0.35, 0.55], spread: 0.9 };
+const STRAY: LockKind = { kind: 2, width: [0.0005, 0.0009], crimp: [0.07, 0.16], waves: [2.5, 4.0], len: [0.75, 1.3], spread: 1.1 };
+// segments a ribbon: the locks', the stray fibres'
+const LOCK_SEG = 16;
+const STRAY_SEG = 12;
 
-/** Clumps of strands rooted by `where` (a root and a normal), growing along normal + lean. */
-function addFur(fd: FurData, R: () => number, clumps: number, where: (p: THREE.Vector3, n: THREE.Vector3) => void,
-  lean: (p: THREE.Vector3, out: THREE.Vector3) => void, len: [number, number], per: [number, number]): void {
-  const p = new THREE.Vector3(), n = new THREE.Vector3(), d = new THREE.Vector3(), b = new THREE.Vector3();
-  const t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), up = new THREE.Vector3();
-  for (let i = 0; i < clumps; i++) {
-    where(p, n);
+/** n locks of a kind rooted by `where` (a root and a normal), growing along normal + lean; spring class cls. */
+function addLocks(fd: FurData, R: () => number, n: number, k: LockKind, cls: number, where: (p: THREE.Vector3, nrm: THREE.Vector3) => void,
+  lean: (p: THREE.Vector3, out: THREE.Vector3) => void, len: [number, number]): void {
+  const p = new THREE.Vector3(), nrm = new THREE.Vector3(), d = new THREE.Vector3(), b = new THREE.Vector3();
+  const U = function (r: [number, number]): number { return r[0] + (r[1] - r[0]) * R(); };
+  for (let i = 0; i < n; i++) {
+    where(p, nrm);
     lean(p, b);
-    d.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(0.7).add(n).add(b).normalize();
-    let L = len[0] + (len[1] - len[0]) * Math.pow(R(), 0.8);
-    if (R() < 0.07) L *= 1.45;   // a few long wisps
-    const curl = 0.08 + R() * 0.22;
-    const k = per[0] + Math.floor(R() * (per[1] - per[0] + 1));
-    const rad = 0.005 + R() * 0.008;
-    up.set(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0);
-    t1.crossVectors(n, up).normalize();
-    t2.crossVectors(n, t1);
-    for (let j = 0; j < k; j++) {
-      const a = R() * Math.PI * 2, rr = rad * Math.sqrt(R());
-      const ox = Math.cos(a) * rr, oy = Math.sin(a) * rr;
-      fd.root.push(p.x + t1.x * ox + t2.x * oy, p.y + t1.y * ox + t2.y * oy, p.z + t1.z * ox + t2.z * oy);
-      fd.clump.push(p.x, p.y, p.z);
-      fd.dir.push(d.x, d.y, d.z);
-      fd.p.push(L * (0.75 + 0.3 * R()), R(), curl * (0.7 + 0.6 * R()), 0.0034 + R() * 0.0022);
-    }
+    d.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(k.spread).add(nrm).add(b).normalize();
+    let L = (len[0] + (len[1] - len[0]) * Math.pow(R(), 0.8)) * U(k.len);
+    if (k.kind === 0 && R() < 0.06) L *= 1.35;   // a few long locks
+    fd.root.push(p.x, p.y, p.z);
+    fd.dir.push(d.x, d.y, d.z);
+    fd.p.push(L, R(), U(k.crimp), U(k.width));
+    fd.q.push(U(k.waves), cls, 0.75 + 0.5 * R(), k.kind);
   }
 }
 
-function buildFur(): THREE.InstancedBufferGeometry {
-  const R = rng(20261121);
-  const fd: FurData = { root: [], clump: [], dir: [], p: [] };
+/** The fur as three sets of the same places: the locks, the short locks under them, the stray fibres. */
+function furData(k: LockKind, scale: number): FurData {
+  const R = rng(20261121 + k.kind * 7919);
+  const fd: FurData = { root: [], dir: [], p: [], q: [] };
   const U01 = function (a: number, b: number): number { return a + (b - a) * R(); };
-  const none = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0); };
-  const fwd = function (_p: THREE.Vector3, o: THREE.Vector3): void { o.set(0, 0, 0.3); };
-  const L: [number, number] = [0.09, 0.22];
-  // top and bottom of the bar
-  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), BAR_Y, U01(BAR_BACK, 0)); n.set(0, 1, 0); }, fwd, L, [7, 10]);
-  addFur(fd, R, 820, function (p, n) { p.set(U01(-BAR_X, BAR_X), -BAR_Y, U01(BAR_BACK, 0)); n.set(0, -1, 0); }, fwd, L, [7, 10]);
-  // the front, above and below the dots: it frames them
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, 0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
-  addFur(fd, R, 620, function (p, n) { p.set(U01(-BAR_X, BAR_X), -U01(WIN_Y + 0.003, BAR_Y), 0.002); n.set(0, -0.6, 0.8); }, none, [0.06, 0.15], [6, 9]);
-  // the back
-  addFur(fd, R, 700, function (p, n) { p.set(U01(-BAR_X, BAR_X), U01(-BAR_Y, BAR_Y), BAR_BACK); n.set(0, p.y * 6, -1).normalize(); }, none, L, [6, 9]);
-  // the ends: round tufts
-  for (let e = -1; e <= 1; e += 2) {
-    addFur(fd, R, 110, function (p, n) { p.set(e * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); n.set(e, p.y * 5, 0.2).normalize(); }, none, L, [7, 10]);
+  const n = function (x: number): number { return Math.round(x * scale); };
+  // the fur round the bar, as long against it as in his photos (about a tenth of a side's length); shorter on the
+  // frame round the dots
+  const L: [number, number] = [0.055, 0.13];
+  const LF: [number, number] = [0.036, 0.09];
+  // the bar's coat: every face of it outside the dots (the top, the bottom, the two ends, and on each side the frame
+  // round the dots, started 11 mm out from them so that none of it grows out of the window of dots), as thick on each
+  // as on the top (the frame thicker, as on the real sign). Every root leans out over each edge of the bar it is near
+  // (as faux fur lies where it is wrapped round a bar), the more the nearer: right at an edge half way round it. So
+  // where two faces meet the fur fans round the edge, where three meet it stands out in every direction of the
+  // corner, and the frame's fur (all of it near an edge of the bar) is combed away from the dots.
+  const MARGIN_FUR = 0.011;
+  const FRAME_X = WIN_X + MARGIN_FUR, FRAME_Y = WIN_Y + MARGIN_FUR;
+  const COAT = 1000 / (2 * BAR_X * -BAR_BACK);                       // locks a square metre of the coat
+  const FRAME = 560 / (2 * BAR_X * (BAR_Y - FRAME_Y));                // ... and of the frame round the dots
+  // an edge's pull on a root (a tangent of lean) by its distance from it: 1 at the edge, COMB from COMB_NEAR in, none
+  // past COMB_FAR. A root leans by the near edge's pull less the opposite one's, so where the two are as near (the
+  // middle of the bar's depth) it stands straight, and the pile never parts there in a bald line
+  const COMB = 0.55, COMB_NEAR = 0.025, COMB_FAR = 0.06;
+  const half = [BAR_X, BAR_Y, -BAR_BACK / 2], mid = [0, 0, BAR_BACK / 2];
+  const ss = THREE.MathUtils.smoothstep;
+  const pull = function (e: number): number { return COMB * (1 - ss(e, COMB_NEAR, COMB_FAR)) + (1 - COMB) * (1 - ss(e, 0, COMB_NEAR)); };
+  const comb = function (axis: number) {
+    return function (p: THREE.Vector3, o: THREE.Vector3): void {
+      o.set(0, 0, 0);
+      for (let a = 0; a < 3; a++) {
+        if (a === axis) continue;
+        const r = p.getComponent(a) - mid[a];
+        o.setComponent(a, Math.sign(r) * (pull(half[a] - Math.abs(r)) - pull(half[a] + Math.abs(r))));
+      }
+    };
+  };
+  // the cover is gathered where it is sewn shut round the bar's ends, so it is thicker there (his photos: the ends
+  // are round puffs): GATHER times the coat at an end, easing to the coat's own GATHER_W in. A root's place along the
+  // bar is drawn by that density (by rejection, a fixed sequence from the seed); a stretch has its mean of it.
+  const GATHER = 1.5, GATHER_W = 0.06;
+  const gather = function (x: number): number { return 1 + (GATHER - 1) * (1 - ss(BAR_X - Math.abs(x), 0, GATHER_W)); };
+  const along = function (lo: number, hi: number): number {
+    for (;;) { const x = U01(lo, hi); if (R() * GATHER <= gather(x)) return x; }
+  };
+  const gathered = function (lo: number, hi: number): number {
+    let m = 0;
+    for (let i = 0; i < 256; i++) m += gather(lo + (hi - lo) * (i + 0.5) / 256) / 256;
+    return m * (hi - lo);
+  };
+  for (const sy of [1, -1]) {
+    addLocks(fd, R, n(COAT * gathered(-BAR_X, BAR_X) * -BAR_BACK), k, 0, function (p, q) { p.set(along(-BAR_X, BAR_X), sy * BAR_Y, U01(BAR_BACK, 0)); q.set(0, sy, 0); }, comb(1), L);
   }
-  // the pole's fur, hanging down from under the bar
-  addFur(fd, R, 720, function (p, n) {
+  for (const sx of [1, -1]) {
+    addLocks(fd, R, n(COAT * GATHER * 2 * BAR_Y * -BAR_BACK), k, 0, function (p, q) { p.set(sx * BAR_X, U01(-BAR_Y, BAR_Y), U01(BAR_BACK, 0)); q.set(sx, 0, 0); }, comb(0), L);
+  }
+  for (const [z, sz] of [[0.002, 1], [BAR_BACK - 0.002, -1]]) {
+    for (const sy of [1, -1]) {
+      addLocks(fd, R, n(FRAME * gathered(-BAR_X, BAR_X) * (BAR_Y - FRAME_Y)), k, 0, function (p, q) { p.set(along(-BAR_X, BAR_X), sy * U01(FRAME_Y, BAR_Y), z); q.set(0, 0, sz); }, comb(2), LF);
+    }
+    for (const sx of [1, -1]) {
+      addLocks(fd, R, n(FRAME * gathered(FRAME_X, BAR_X) * 2 * FRAME_Y), k, 0, function (p, q) { p.set(sx * along(FRAME_X, BAR_X), U01(-FRAME_Y, FRAME_Y), z); q.set(0, 0, sz); }, comb(2), LF);
+    }
+  }
+  // the pole's fur, hanging down from under the bar (the pole runs on up between the two faces: no fur there)
+  addLocks(fd, R, n(1500), k, 1, function (p, q) {
     const a = R() * Math.PI * 2;
-    const y = U01(FUR_POLE_LOW, -0.02);
-    n.set(Math.cos(a), 0, Math.sin(a));
-    p.set(n.x * POLE_R, y, POLE_Z + n.z * POLE_R);
-  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2], [6, 9]);
+    const y = U01(FUR_POLE_LOW, -BAR_Y);
+    q.set(Math.cos(a), 0, Math.sin(a));
+    p.set(q.x * POLE_R, y, POLE_Z + q.z * POLE_R);
+  }, function (p, o) { o.set(0, -0.9 - 0.4 * Math.max(0, -p.y - 0.4), 0); }, [0.1, 0.2]);
   // the tuft on top
-  addFur(fd, R, 170, function (p, n) {
+  addLocks(fd, R, n(380), k, 1, function (p, q) {
     const a = R() * Math.PI * 2;
-    n.set(Math.cos(a), 0, Math.sin(a));
-    p.set(n.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + n.z * POLE_R * 0.9);
-  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.14, 0.27], [8, 11]);
+    q.set(Math.cos(a), 0, Math.sin(a));
+    p.set(q.x * POLE_R * 0.9, U01(BAR_Y, POLE_TOP), POLE_Z + q.z * POLE_R * 0.9);
+  }, function (_p, o) { o.set(0, 1.8, 0); }, [0.1, 0.2]);
+  return fd;
+}
 
-  // the template ribbon: SEG segments, s 0..1 along, side -1 / +1
-  const SEG = 6;
+/** One instanced ribbon a lock: SEG segments, s 0..1 along, side -1 / +1. */
+function furGeometry(fds: FurData[], seg: number): THREE.InstancedBufferGeometry {
   const pos: number[] = [];
   const idx: number[] = [];
-  for (let i = 0; i <= SEG; i++) { const s = i / SEG; pos.push(s, -1, 0, s, 1, 0); }
-  for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  for (let i = 0; i <= seg; i++) { const s = i / seg; pos.push(s, -1, 0, s, 1, 0); }
+  for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const cat = function (key: keyof FurData): Float32Array {
+    const out: number[] = [];
+    for (const fd of fds) for (const x of fd[key]) out.push(x);
+    return new Float32Array(out);
+  };
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  g.setAttribute('aRoot', new THREE.InstancedBufferAttribute(new Float32Array(fd.root), 3));
-  g.setAttribute('aClump', new THREE.InstancedBufferAttribute(new Float32Array(fd.clump), 3));
-  g.setAttribute('aDir', new THREE.InstancedBufferAttribute(new Float32Array(fd.dir), 3));
-  g.setAttribute('aP', new THREE.InstancedBufferAttribute(new Float32Array(fd.p), 4));
-  g.instanceCount = fd.p.length / 4;
+  g.setAttribute('aRoot', new THREE.InstancedBufferAttribute(cat('root'), 3));
+  g.setAttribute('aDir', new THREE.InstancedBufferAttribute(cat('dir'), 3));
+  g.setAttribute('aP', new THREE.InstancedBufferAttribute(cat('p'), 4));
+  g.setAttribute('aQ', new THREE.InstancedBufferAttribute(cat('q'), 4));
+  g.instanceCount = g.getAttribute('aP').count;
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -0.2, 0), 2.0);
   return g;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The fur's motion: two damped springs (the bar's fur; the long locks of the pole and the tuft), each answering the
+// apparent gravity in the bar's frame. The answer is the response of the spring to the bar's motion over the last
+// RESP_N steps (its impulse response, a known kernel, against the motion's samples): a pure function of the frame.
+// A second stage (the first's answer driving the same spring again) is the tips' half: later than the roots'.
+// ---------------------------------------------------------------------------------------------------------
+
+export const FUR_SPRINGS = [{ hz: 5.0, zeta: 0.45 }, { hz: 2.6, zeta: 0.35 }];
+export const RESP_DT = 1 / 120;          // the motion's samples, seconds apart
+export const RESP_N = 192;               // 1.6 s of them: past that every spring's answer to a jolt is under 1% of it
+const GRAV = 9.81;
+const DRAG = 10;                        // the air's drag on the fur: m/s² for each m/s of the bar's speed (a fluffy lock falls at about 1 m/s)
+
+/** The share of the motion i steps ago in each spring's answer now: stage 1 (the roots' half) and 2 (the tips'). */
+export function springKernels(hz: number, zeta: number): [Float64Array, Float64Array] {
+  const w = 2 * Math.PI * hz, wd = w * Math.sqrt(1 - zeta * zeta);
+  const k1 = new Float64Array(RESP_N), k2 = new Float64Array(RESP_N);
+  let s1 = 0, s2 = 0;
+  for (let i = 0; i < RESP_N; i++) { const t = i * RESP_DT; k1[i] = Math.exp(-zeta * w * t) * Math.sin(wd * t); s1 += k1[i]; }
+  for (let i = 0; i < RESP_N; i++) k1[i] /= s1;
+  for (let i = 0; i < RESP_N; i++) { let a = 0; for (let j = 0; j <= i; j++) a += k1[j] * k1[i - j]; k2[i] = a; s2 += a; }
+  for (let i = 0; i < RESP_N; i++) k2[i] /= s2;
+  return [k1, k2];
+}
+const KERNELS = FUR_SPRINGS.map(function (sp) { return springKernels(sp.hz, sp.zeta); });
+
+/** The totem in the hand at the page's time t and the music's beat: sways slowly, rocks two beats a swing and bobs on
+ *  the beat as hard as the music goes (a pure function: the fur's springs read its past from it). */
+export function totemPose(t: number, beat: number, calm: number, inten: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3): void {
+  const peak = 1 - calm;
+  const phase = beat - Math.floor(beat);
+  const sway = 0.065 + 0.05 * calm;
+  const roll = sway * (Math.sin(t * 0.83) * 0.65 + Math.sin(t * 2.03 + 1.3) * 0.35)
+    + 0.045 * peak * inten * Math.cos(Math.PI * beat);                       // rocks side to side, two beats a swing
+  const yaw = BASE_YAW + 0.09 * Math.sin(t * 0.37 + 0.4) + 0.04 * Math.sin(t * 1.1);
+  const pitch = BASE_PITCH + 0.035 * Math.sin(t * 0.61 + 2.0) + 0.03 * peak * inten * bobShape(phase);
+  const bob = 0.045 * peak * Math.min(1, inten) * bobShape(phase);
+  e.set(pitch, yaw, roll, 'YXZ');
+  q.setFromEuler(e);
+  p.set(0, GRIP_Y, POLE_Z).applyQuaternion(q);
+  p.set(PIVOT.x - p.x, PIVOT.y - p.y + bob, PIVOT.z - p.z);
+}
+
+/** What the totem's motion was at the samples of the last RESP_N steps; out: the springs' answers (see FUR_GLSL). */
+export class FurMotion {
+  readonly b1 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly b2 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly w1 = [new THREE.Vector3(), new THREE.Vector3()];
+  readonly w2 = [new THREE.Vector3(), new THREE.Vector3()];
+  private hp = new Float64Array((RESP_N + 2) * 3);
+  private hq = new Float64Array((RESP_N + 2) * 4);
+  private e = new THREE.Euler();
+  private q = new THREE.Quaternion();
+  private qc = new THREE.Quaternion();
+  private p = new THREE.Vector3();
+  private v = new THREE.Vector3();
+  private acc = new Float64Array(24);
+
+  /** pose(t, beat, out q, out p): the totem's pose; sampled at now and every RESP_DT back (beats at the tempo). */
+  answer(t: number, beat: number, bpm: number, pose: (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3) => void): void {
+    const N = RESP_N, D = RESP_DT, hp = this.hp, hq = this.hq, acc = this.acc;
+    const bps = bpm / 60;
+    for (let i = 0; i < N + 2; i++) {
+      const back = (i - 1) * D;
+      pose(t - back, beat - back * bps, this.e, this.q, this.p);
+      hp[i * 3] = this.p.x; hp[i * 3 + 1] = this.p.y; hp[i * 3 + 2] = this.p.z;
+      hq[i * 4] = this.q.x; hq[i * 4 + 1] = this.q.y; hq[i * 4 + 2] = this.q.z; hq[i * 4 + 3] = this.q.w;
+    }
+    acc.fill(0);
+    let wlx = 0, wly = 0, wlz = 0;
+    for (let i = 0; i <= N; i++) {
+      // the turn over the half step after moment i (i + 1 is earlier): the body's angular velocity
+      const a = (i + 1) * 4, b = i * 4;
+      // dq = conj(q[i+1]) * q[i]
+      const ax = -hq[a], ay = -hq[a + 1], az = -hq[a + 2], aw = hq[a + 3];
+      const bx = hq[b], by = hq[b + 1], bz = hq[b + 2], bw = hq[b + 3];
+      let dx = aw * bx + ax * bw + ay * bz - az * by;
+      let dy = aw * by - ax * bz + ay * bw + az * bx;
+      let dz = aw * bz + ax * by - ay * bx + az * bw;
+      const dw = aw * bw - ax * bx - ay * by - az * bz;
+      if (dw < 0) { dx = -dx; dy = -dy; dz = -dz; }
+      const wex = 2 * dx / D, wey = 2 * dy / D, wez = 2 * dz / D;
+      if (i >= 1) {
+        // moment i (i - 1 steps back): the bar's acceleration and speed (central differences), the apparent gravity
+        // in its own frame, in g; and its angular acceleration (later half step less earlier), in g a metre
+        const j = i * 3, jn = (i - 1) * 3, jp = (i + 1) * 3;
+        const accX = (hp[jn] + hp[jp] - 2 * hp[j]) / (D * D), accY = (hp[jn + 1] + hp[jp + 1] - 2 * hp[j + 1]) / (D * D), accZ = (hp[jn + 2] + hp[jp + 2] - 2 * hp[j + 2]) / (D * D);
+        const velX = (hp[jn] - hp[jp]) / (2 * D), velY = (hp[jn + 1] - hp[jp + 1]) / (2 * D), velZ = (hp[jn + 2] - hp[jp + 2]) / (2 * D);
+        this.qc.set(-hq[b], -hq[b + 1], -hq[b + 2], hq[b + 3]);
+        this.v.set(-accX - DRAG * velX, -GRAV - accY - DRAG * velY, -accZ - DRAG * velZ).applyQuaternion(this.qc).multiplyScalar(1 / GRAV);
+        const alx = (wlx - wex) / D / GRAV, aly = (wly - wey) / D / GRAV, alz = (wlz - wez) / D / GRAV;
+        for (let c = 0; c < 2; c++) {
+          const k1 = KERNELS[c][0][i - 1], k2 = KERNELS[c][1][i - 1], o = c * 12;
+          acc[o] += k1 * this.v.x; acc[o + 1] += k1 * this.v.y; acc[o + 2] += k1 * this.v.z;
+          acc[o + 3] += k2 * this.v.x; acc[o + 4] += k2 * this.v.y; acc[o + 5] += k2 * this.v.z;
+          acc[o + 6] += k1 * alx; acc[o + 7] += k1 * aly; acc[o + 8] += k1 * alz;
+          acc[o + 9] += k2 * alx; acc[o + 10] += k2 * aly; acc[o + 11] += k2 * alz;
+        }
+      }
+      wlx = wex; wly = wey; wlz = wez;
+    }
+    for (let c = 0; c < 2; c++) {
+      const o = c * 12;
+      this.b1[c].set(acc[o], acc[o + 1], acc[o + 2]);
+      this.b2[c].set(acc[o + 3], acc[o + 4], acc[o + 5]);
+      this.w1[c].set(acc[o + 6], acc[o + 7], acc[o + 8]);
+      this.w2[c].set(acc[o + 9], acc[o + 10], acc[o + 11]);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -977,10 +1308,12 @@ export const WAY_NAMES = ['slam', 'scroll', 'one by one', 'colour cycle', 'typin
 const PEAK_WAYS = [WAY.SLAM, WAY.SCROLL, WAY.CYCLE, WAY.ONE_BY_ONE, WAY.LOGO, WAY.TYPE, WAY.FLASHY];
 const BREAK_WAYS = [WAY.SCROLL_SLOW, WAY.BREATHE, WAY.CYCLE_SLOW, WAY.TYPE_SLOW];
 
+
 /** The figures the sign plays without a word, in a phrase's last bar. */
 export const FIG = { NONE: 0, INVADERS: 1, CRABS: 2, COUNTDOWN: 3, STARS: 4 } as const;
 export const FIG_NAMES = ['none', 'invaders', 'invaders (crabs)', 'countdown', 'starfield'];
 const FIG_FROM = 12;   // the figure's bar: the phrase's last
+export const COUNT_X = Math.floor((COLS - 8) / 2);   // the countdown's number, between the two counters (x 1 and COLS - 24)
 
 function loopPhrase(variant: number): number { return ((Math.floor(variant) % 4) + 4) % 4; }
 
@@ -1021,11 +1354,12 @@ interface Pose { eye: [number, number, number]; look: [number, number, number]; 
 // eye and look in the bar's own frame at rest (x along the bar, y up its face, z out of the dots; metres from the
 // centre of the dots); reveal: metres the look drops while a figure plays and the word is off the bar, to bring
 // the stage's logo into the picture
+// (nearer than for a 2 m sign: a side is 1 m long, and fills as much of the picture as in his photos)
 export const POSES: Pose[] = [
-  { eye: [0.25, -0.8, 1.3], look: [0.0, -0.5, 0.0], fov: 72, roll: -8, reveal: 0.35 },   // close, from below (the photos)
-  { eye: [0.9, -0.5, 3.0], look: [0.2, -0.75, -0.3], fov: 58, roll: 3, reveal: 0.0 },    // further back (the video)
-  { eye: [-0.85, -0.55, 2.0], look: [-0.45, -0.65, -0.9], fov: 68, roll: 4, reveal: 0.3 }, // from the left
-  { eye: [0.12, -0.95, 0.95], look: [0.0, -0.45, -0.1], fov: 72, roll: -5, reveal: 0.6 }, // right under it
+  { eye: [0.18, -0.58, 0.94], look: [0.0, -0.36, 0.0], fov: 72, roll: -8, reveal: 0.25 },     // close, from below (the photos)
+  { eye: [0.65, -0.36, 2.16], look: [0.14, -0.54, -0.22], fov: 58, roll: 3, reveal: 0.0 },    // further back (the video)
+  { eye: [-0.61, -0.4, 1.44], look: [-0.32, -0.47, -0.65], fov: 68, roll: 4, reveal: 0.22 },  // from the left
+  { eye: [0.09, -0.68, 0.68], look: [0.0, -0.32, -0.07], fov: 72, roll: -5, reveal: 0.43 },   // right under it
 ];
 const PIVOT = new THREE.Vector3(0, 2.05, 0);   // the hand that holds it (world)
 const BASE_PITCH = 0.45;                       // the face is tipped down towards the crowd, as he holds it
@@ -1053,10 +1387,30 @@ export function divesOn(variant: number): boolean {
   return ((Math.floor(variant) % DIVE_EVERY) + DIVE_EVERY) % DIVE_EVERY === DIVE_EVERY - 1;
 }
 
+// the dot a dive (the show's own, and its own exit and entrance) goes into: the H's crossbar of the slammed word,
+// in the bar's middle
+export const DOT_COL = 29;
+export const DOT_ROW = 3;
+
 // tunnel: dots a beat, where it starts, its gates and its exit orb
 const TUN_SPEED = 8;
 const EXIT_Z = -TUN_SPEED * 15;
 const EXIT_R = 6;
+
+/**
+ * My own exit and entrance, as a share `m` (0..1) of the way into the dot: where its parts happen.
+ * NEAR: metres from the face at m = 1 (the dot's lens then fills the frame from every pose: test);
+ * TURN: the camera has turned square to the face by here; THIN: the fur is thinned by here (close up each strand
+ * is huge); LIT: the dot is lit in the sign's colour by here; FIELD: the dot's light covers the frame over this span.
+ */
+export const INTO = { NEAR: 0.0012, TURN: 0.6, THIN: 0.2, LIT: 0.3, FIELD: [0.8, 0.98] } as const;
+
+/** How far into the dot from an own move's fields: my exit, or my entrance played backwards; 0 when none plays. */
+export function intoDot(f: Pick<Frame, 'own' | 'exit' | 'arrive'>): number {
+  if (!f.own) return 0;
+  const ex = fin(f.exit), x = clamp(ex > 0 ? ex : 1 - fin(f.arrive, 1), 0, 1);
+  return x * x * (3 - 2 * x);
+}
 
 function clamp(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
 function smooth(a: number, b: number, x: number): number { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
@@ -1071,6 +1425,13 @@ export class Sign extends Base {
   kind: Kind = 'both';
   bloom = 1.0;
   camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 420);
+  // It leaves into a dot and comes out of one (the dive's two ends) at every moment it can: slowly at a breakdown,
+  // in three beats at a return or a phrase, in the drop's one beat after the cut. The page fades between its
+  // dot's calm field and the other show.
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+  };
 
   readonly pixels = new SignPixels();
   private ledTex: THREE.DataTexture;
@@ -1087,6 +1448,7 @@ export class Sign extends Base {
   private dome: THREE.Mesh;
   private tunnel: THREE.Mesh;
   private furMat: THREE.ShaderMaterial;
+  private fuzzMat: THREE.ShaderMaterial;
   private faceMat: THREE.ShaderMaterial;
   private bodyMat: THREE.ShaderMaterial;
   private pipeMat: THREE.ShaderMaterial;
@@ -1097,6 +1459,9 @@ export class Sign extends Base {
   private dustMat: THREE.ShaderMaterial;
   private tunMat: THREE.ShaderMaterial;
 
+  // the fur's springs, answering the totem's motion (see FurMotion)
+  private furMotion = new FurMotion();
+
   // uniforms of our own
   private u = {
     uLed: { value: null as THREE.Texture | null },
@@ -1104,8 +1469,12 @@ export class Sign extends Base {
     uDotGain: { value: 1 },
     uAmbF: { value: new THREE.Color() },
     uLedGain: { value: 1 },
-    uGrav: { value: new THREE.Vector3() },
-    uSwing: { value: new THREE.Vector3() },
+    uB1: { value: this.furMotion.b1 },
+    uB2: { value: this.furMotion.b2 },
+    uW1: { value: this.furMotion.w1 },
+    uW2: { value: this.furMotion.w2 },
+    uSag: { value: FUR_SAG },
+    uFuzz: { value: 0.25 },
     uCamL: { value: new THREE.Vector3() },
     uStageL: { value: new THREE.Vector3() },
     uFillL: { value: new THREE.Vector3() },
@@ -1147,6 +1516,9 @@ export class Sign extends Base {
     uSignCol: { value: new THREE.Color() },
     uSignCol2: { value: new THREE.Color() },
     uSignHot: { value: new THREE.Color() },
+    uOpen: { value: 0 },
+    uField: { value: new THREE.Vector4() },
+    uFieldHot: { value: new THREE.Color() },
   };
   private dustU = { uDrift: { value: new THREE.Vector3() } };
 
@@ -1168,11 +1540,6 @@ export class Sign extends Base {
   private transStart = -1e9;
   private entered = false;
   private enterBeat = 0;
-  private swing = new THREE.Vector3();
-  private swingV = new THREE.Vector3();
-  private lastBar = new THREE.Vector3();
-  private haveBar = false;
-  private barVel = new THREE.Vector3();
   private lookS = new THREE.Vector3();
   private haveLook = false;
   // the dive's latched start, in the bar's frame
@@ -1180,9 +1547,15 @@ export class Sign extends Base {
   private diveLat = new THREE.Vector3();
   private diveQ0 = new THREE.Quaternion();
   private diveFov0 = 60;
-  private targetCol = 59;
-  private targetRow = 3;
+  private targetCol = DOT_COL;
+  private targetRow = DOT_ROW;
   private diveHue = 0;
+  // the usual camera (before my own move takes it into the dot): what a dive starts from
+  private usualPos = new THREE.Vector3();
+  private usualQ = new THREE.Quaternion();
+  private usualFov = 60;
+  private intoCol = new THREE.Color();      // the colour of the dot my own move goes into (this frame's)
+  private signHot = new THREE.Color();      // the dive's dot colour, gliding with the palette (uSignHot unless a move)
 
   // temporaries
   private tq = new THREE.Quaternion();
@@ -1245,32 +1618,42 @@ export class Sign extends Base {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(2 * WIN_X, 2 * WIN_Y), this.faceMat);
     face.position.z = 0.0006;
     this.totem.add(face);
+    // the other side: the same panel turned round, so its text reads left to right from behind
+    const back = new THREE.Mesh(face.geometry, this.faceMat);
+    back.rotation.y = Math.PI;
+    back.position.z = BAR_BACK - 0.0006;
+    this.totem.add(back);
     this.bodyMat = mat(BODY_VS, BODY_FS);
     const body = new THREE.Mesh(new THREE.BoxGeometry(2 * BAR_X, 2 * BAR_Y, -BAR_BACK), this.bodyMat);
     body.position.z = BAR_BACK / 2;
     this.totem.add(body);
     this.furMat = mat(FUR_VS, FUR_FS, { alphaToCoverage: true, side: THREE.DoubleSide });
-    const fur = new THREE.Mesh(buildFur(), this.furMat);
+    const fur = new THREE.Mesh(furGeometry([furData(LOCK, 1), furData(UNDER, 0.8)], LOCK_SEG), this.furMat);
     fur.frustumCulled = false;
     this.totem.add(fur);
+    // the stray fibres, after the locks, adding the light they cover
+    this.fuzzMat = mat(FUR_VS, FUZZ_FS, { defines: { FUZZ: '' }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const fuzz = new THREE.Mesh(furGeometry([furData(STRAY, 2.2)], STRAY_SEG), this.fuzzMat);
+    fuzz.frustumCulled = false;
+    fuzz.renderOrder = 2;
+    this.totem.add(fuzz);
     const poleCore = new THREE.Mesh(new THREE.CylinderGeometry(POLE_R * 0.9, POLE_R * 0.9, POLE_TOP - FUR_POLE_LOW, 10, 1, true), this.bodyMat);
     poleCore.position.set(0, (POLE_TOP + FUR_POLE_LOW) / 2, POLE_Z);
     this.totem.add(poleCore);
     this.pipeMat = mat(PIPE_VS, PIPE_FS, {});
     this.pipeMat.uniforms = Object.assign({}, this.pipeMat.uniforms, { uAlbedo: { value: 1 } });
-    const pipeLen = 3.6;
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, pipeLen, 24, 1, true), this.pipeMat);
-    pipe.position.set(0, FUR_POLE_LOW + 0.05 - pipeLen / 2, POLE_Z);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(POLE_R, POLE_R, PIPE_LEN, 24, 1, true), this.pipeMat);
+    pipe.position.set(0, PIPE_TOP - PIPE_LEN / 2, POLE_Z);
     this.totem.add(pipe);
     this.cableMat = mat(PIPE_VS, PIPE_FS, {});
     this.cableMat.uniforms = Object.assign({}, this.cableMat.uniforms, { uAlbedo: { value: 0.35 } });
     const helix: THREE.Vector3[] = [];
     for (let i = 0; i <= 160; i++) {
-      const y = FUR_POLE_LOW + 0.02 - i * 0.02;
+      const y = CABLE_TOP - i * 0.02;
       const a = i * 0.02 / 0.42 * Math.PI * 2;
-      helix.push(new THREE.Vector3(Math.cos(a) * 0.031, y, POLE_Z + Math.sin(a) * 0.031));
+      helix.push(new THREE.Vector3(Math.cos(a) * CABLE_R, y, POLE_Z + Math.sin(a) * CABLE_R));
     }
-    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, 0.0042, 6, false), this.cableMat);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 320, CABLE_TUBE, 6, false), this.cableMat);
     this.totem.add(cable);
     this.world.add(this.totem);
 
@@ -1343,14 +1726,10 @@ export class Sign extends Base {
     this.tunnelOn(false);
     this.world.visible = true;
     this.haveLook = false;
-    this.swing.set(0, 0, 0);
-    this.swingV.set(0, 0, 0);
-    this.barVel.set(0, 0, 0);
     this.calm = 0;
     this.flare = 0;
     this.lastPhraseVar = -1;
     this.logoBoost = 0;
-    this.haveBar = false;
     this.figWin = 0;
   }
 
@@ -1383,6 +1762,8 @@ export class Sign extends Base {
     const relInt = Math.floor(fin(a.beatIndex));
     const pb = (((relInt % 16) + 16) % 16) + phase;   // beat in the phrase, on the music's clock
     this.phraseNo = Math.floor(relInt / 16);
+    // my own exit or entrance: how far into the dot (0 while none plays: then nothing below differs)
+    const m = intoDot(f);
 
     if (!this.entered) {
       this.entered = true;
@@ -1431,45 +1812,30 @@ export class Sign extends Base {
     // coming out of the dive the next way is drawn whole (at its phrase's beat 6): typing must not be deleting
     const pbDraw = this.diving && b >= 12 ? 6 + phase : pb;
     this.drawSign(way, fig, a, WORDS[((wayVariant % WORDS.length) + WORDS.length) % WORDS.length], pbDraw, beatPos, phase, kick, inten, bass);
+    // the colour my own move dives into: the phrase's own colour, crossfaded from the last phrase's over the first
+    // beat of each (a function of the frame alone; no breakdown flag or dive step moves it)
+    this.ledColor(signHue(variant - 1), this.tc);
+    this.ledColor(signHue(variant), this.intoCol).lerp(this.tc, 1 - smooth(0, 1, pb));
+    if (m > 0) {
+      // the dot it goes into lights up in the sign's colour as the camera comes for it, whatever the way showed
+      // there, and settles to the field's brightness as its lens fills the frame
+      const k = smooth(0, INTO.LIT, m), g = 1 - 0.45 * smooth(0.5, INTO.FIELD[0], m);   // (as the portal's disc, below)
+      const d = this.pixels.data, o = (DOT_ROW * COLS + DOT_COL) * 4, c = this.intoCol;
+      d[o] += (c.r * g - d[o]) * k; d[o + 1] += (c.g * g - d[o + 1]) * k; d[o + 2] += (c.b * g - d[o + 2]) * k;
+    }
     this.ledTex.needsUpdate = true;
     this.computeLight();
 
-    // ---- the totem in the hand ----
-    const sway = 0.065 + 0.05 * calm;
-    const tSlow = time;
-    const roll = sway * (Math.sin(tSlow * 0.83) * 0.65 + Math.sin(tSlow * 2.03 + 1.3) * 0.35)
-      + 0.045 * peak * inten * Math.cos(Math.PI * beatPos);                       // rocks side to side, two beats a swing
-    const yaw = BASE_YAW + 0.09 * Math.sin(tSlow * 0.37 + 0.4) + 0.04 * Math.sin(tSlow * 1.1);
-    const pitch = BASE_PITCH + 0.035 * Math.sin(tSlow * 0.61 + 2.0) + 0.03 * peak * inten * bobShape(phase);
-    const bob = 0.045 * peak * Math.min(1, inten) * bobShape(phase);
-    this.te.set(pitch, yaw, roll, 'YXZ');
-    this.totem.quaternion.setFromEuler(this.te);
-    this.tv.set(0, GRIP_Y, POLE_Z).applyQuaternion(this.totem.quaternion);
-    this.totem.position.copy(PIVOT).sub(this.tv);
-    this.totem.position.y += bob;
+    // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
+    this.poseCalm = calm;
+    this.poseInten = inten;
+    this.totemAt(time, beatPos, this.te, this.totem.quaternion, this.totem.position);
     this.totem.updateMatrixWorld(true);
-
-    // the fur's lag: a damped spring on the bar's motion
-    this.tv.setFromMatrixPosition(this.totem.matrixWorld);
-    if (dt > 0 && this.haveBar) {
-      this.tv2.copy(this.tv).sub(this.lastBar).divideScalar(dt);
-      if (this.tv2.length() > 5) this.tv2.setLength(5);
-      this.barVel.lerp(this.tv2, 1 - Math.exp(-dt * 12));
-    }
-    this.lastBar.copy(this.tv);
-    this.haveBar = true;
     this.invQ.copy(this.totem.quaternion).invert();
-    this.tv2.copy(this.barVel).multiplyScalar(-0.9).applyQuaternion(this.invQ);
-    const k = 60, damp = 2 * Math.sqrt(k) * 0.55;
-    const h = Math.min(dt, 1 / 30);
-    this.swingV.addScaledVector(this.tv3.copy(this.tv2).sub(this.swing).multiplyScalar(k).addScaledVector(this.swingV, -damp), h);
-    this.swing.addScaledVector(this.swingV, h);
-    if (this.swing.length() > 0.45) this.swing.setLength(0.45);
-    this.u.uSwing.value.copy(this.swing);
-    this.u.uGrav.value.set(0, -1, 0).applyQuaternion(this.invQ).multiplyScalar(0.35);
+    this.furMotion.answer(time, beatPos, bpm, this.totemAt);
 
     // ---- the camera ----
-    this.placeCamera(f, b, beatPos, phase, inten, calm, time);
+    this.placeCamera(b, beatPos, phase, inten, calm, time, m);
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, clamp(fin(a.dropFlash), 0, 1));
@@ -1492,11 +1858,26 @@ export class Sign extends Base {
     this.dome.position.copy(this.camera.position);
     // rushing at the bar (the dive) a strand covers hundreds of pixels: draw a third of them from its first beat
     this.u.uKeep.value = this.diving && b < 12 ? 1 - 0.7 * smooth(0.05, 0.9, b) : 1;
+    if (m > 0) this.u.uKeep.value = Math.min(this.u.uKeep.value, 1 - 0.7 * smooth(0.02, INTO.THIN, m));
     this.dome.updateMatrixWorld(true);
 
-    // ---- the inside of the sign ----
-    this.updateTunnel(b, beatPos);
+    // ---- the inside of the sign, and my own move's light ----
+    this.u.uField.value.set(0, 0, 0, smooth(INTO.FIELD[0], INTO.FIELD[1], m));
+    capLum(this.tc.copy(this.intoCol), 0.3);
+    this.u.uField.value.x = this.tc.r; this.u.uField.value.y = this.tc.g; this.u.uField.value.z = this.tc.b;
+    this.u.uFieldHot.value.copy(this.intoCol);
+    this.updateTunnel(b, beatPos, this.u.uField.value.w);
+    // the dive's dot, its portal's disc: as the face shows that dot, under my own move too (no step where it opens)
+    this.u.uSignHot.value.copy(this.signHot);
+    if (m > 0) this.u.uSignHot.value.lerp(this.tc.copy(this.intoCol).multiplyScalar(1 - 0.45 * smooth(0.5, INTO.FIELD[0], m)), smooth(0, INTO.LIT, m));
   }
+
+  private poseCalm = 0;
+  private poseInten = 0;
+  /** The totem's pose at a moment (the page's time, the music's beat) at this frame's levels. */
+  totemAt = (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3): void => {
+    totemPose(t, beat, this.poseCalm, this.poseInten, e, q, p);
+  };
 
   // ---------------------------------------------------------------------------------------------------
   private startDive(beat: number, variant: number): void {
@@ -1505,21 +1886,22 @@ export class Sign extends Base {
     this.diveB = 0;
     this.diveVariant = variant;
     // the dot it dives into: the H's crossbar of the word, nearest the bar's middle
-    this.targetCol = 59;
-    this.targetRow = 3;
-    // where the camera is now, in the bar's frame
+    this.targetCol = DOT_COL;
+    this.targetRow = DOT_ROW;
+    // where the camera is now, in the bar's frame (the usual camera: not where an own move of mine has taken it)
     this.tm.copy(this.totem.matrixWorld).invert();
-    const e = this.tv.copy(this.camera.position).applyMatrix4(this.tm);
+    const e = this.tv.copy(this.usualPos).applyMatrix4(this.tm);
     const d = dotPosition(this.targetCol, this.targetRow, this.tv2);
     this.diveAlong = Math.max(0.3, e.z - d.z);
     this.diveLat.set(e.x - d.x, e.y - d.y, 0);
-    this.diveQ0.copy(this.camera.quaternion);
-    this.diveFov0 = this.camera.fov;
+    this.diveQ0.copy(this.usualQ);
+    this.diveFov0 = this.usualFov;
     this.diveHue = signHue(variant);
     // its colours from its first frame, whatever the frame rate (they glide after it, with the palette)
     this.u.uSignCol.value.copy(capLum(this.ledColor(this.diveHue, this.tc), 0.5));
     this.u.uSignCol2.value.copy(capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5));
-    this.ledColor(this.diveHue, this.u.uSignHot.value);
+    this.ledColor(this.diveHue, this.signHot);
+    this.u.uSignHot.value.copy(this.signHot);
     // it comes out to the next phrase's look
     this.setPose(this.from, poseFor(variant + 1));
     this.setPose(this.to, poseFor(variant + 1));
@@ -1568,7 +1950,7 @@ export class Sign extends Base {
     cam.fov = fov;
   }
 
-  private placeCamera(f: Frame, b: number, beatPos: number, phase: number, inten: number, calm: number, time: number): void {
+  private placeCamera(b: number, beatPos: number, phase: number, inten: number, calm: number, time: number, m: number): void {
     const cam = this.camera;
     const barC = this.tmpBar.setFromMatrixPosition(this.totem.matrixWorld);
     // the pose the rig is in (eased over four beats from the phrase's start)
@@ -1620,9 +2002,37 @@ export class Sign extends Base {
       this.aim(pos, tgt, roll * e, 50 + (P.fov - 50) * e);
       this.distToDot = 10;
     } else this.distToDot = 10;
-    cam.near = clamp(this.distToDot * 0.2, 0.0004, 0.05);
+    this.usualPos.copy(cam.position);
+    this.usualQ.copy(cam.quaternion);
+    this.usualFov = cam.fov;
+    cam.near = clamp((m > 0 ? Math.min(this.distToDot, this.rushIn(m)) : this.distToDot) * 0.2, 0.0004, 0.05);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
+  }
+
+  /**
+   * My own move: from wherever the usual camera is (a crowd view, or a dive of the show's own), the camera rushes
+   * into the dot, `m` of the way (0..1). The distance to it shrinks geometrically (the dot grows on screen at an
+   * even rate), the camera comes onto the dot's axis a little faster and turns square to the face. A pure function
+   * of m and the usual camera: at m = 0 nothing moves. Returns the distance to the face.
+   */
+  private rushIn(m: number): number {
+    const cam = this.camera;
+    this.tm.copy(this.totem.matrixWorld).invert();
+    const e = this.tmpEye.copy(cam.position).applyMatrix4(this.tm);
+    const d = dotPosition(DOT_COL, DOT_ROW, this.tmpDot);
+    const along0 = e.z - d.z;
+    let along = along0;
+    if (along0 > INTO.NEAR) {
+      along = along0 * Math.pow(INTO.NEAR / along0, m);
+      const lat = Math.pow(along / along0, 1.37);
+      e.set(d.x + (e.x - d.x) * lat, d.y + (e.y - d.y) * lat, d.z + along).applyMatrix4(this.totem.matrixWorld);
+      cam.position.copy(e);
+    }
+    const w = smooth(0, INTO.TURN, m);
+    cam.quaternion.slerp(this.totem.quaternion, w);
+    cam.fov += (58 - cam.fov) * w;
+    return Math.max(along, 0);
   }
   private distToDot = 10;
   private tmpEye = new THREE.Vector3();
@@ -1633,9 +2043,17 @@ export class Sign extends Base {
   private invQ = new THREE.Quaternion();
 
   // ---------------------------------------------------------------------------------------------------
-  private updateTunnel(b: number, beatPos: number): void {
+  private updateTunnel(b: number, beatPos: number, field: number): void {
     const u = this.u;
-    if (!this.diving || b < 1.0) { this.tunnelOn(false); this.world.visible = true; return; }
+    if (!this.diving || b < 1.0) {
+      // no inside of the sign; my own move's light over the totem while it shows, and the totem not drawn at all
+      // once that light covers the frame. The dive's portal is off (and holds nothing of a camera a move moved)
+      u.uPortal.value.set(0, 0, 1e5, 0);
+      this.tunnelOn(field > 0);
+      if (field > 0) u.uTC.value.w = 0;
+      this.world.visible = field < 1;
+      return;
+    }
     this.tunnelOn(true);
     const cam = this.camera;
     // the dot's disc on the screen
@@ -1656,9 +2074,9 @@ export class Sign extends Base {
     const inside = tz < ez + EXIT_R;              // through the orb's near side: the festival from here on
     const exitOpen = b > 12.0;
     u.uExit.value.set(ez, EXIT_R, smooth(12.0, 12.5, b), u.uDotGain.value);
-    this.world.visible = !(cover && !exitOpen) || inside;
-    if (inside) this.tunnelOn(false);
-    u.uTP.value.set(0.06 * Math.sin(b * 0.9), -0.5 + 0.08 * Math.sin(b * 1.3 + 1.0), tz);
+    this.world.visible = (!(cover && !exitOpen) || inside) && field < 1;
+    if (inside && !(field > 0)) this.tunnelOn(false);
+    u.uTP.value.set(0.06 * Math.sin(b * 0.9), (-0.5 + 0.08 * Math.sin(b * 1.3 + 1.0)) * RY, tz);
     // its axes: a slow roll
     const rl = 0.12 * Math.sin(b * 0.55) * smooth(3, 6, b);
     const cr = Math.cos(rl), sr = Math.sin(rl);
@@ -1672,7 +2090,10 @@ export class Sign extends Base {
     capLum(this.ledColor(this.diveHue + 0.4, this.tc2), 0.5);
     u.uSignCol2.value.lerp(this.tc2, 1 - Math.exp(-this.dtC * 5));
     this.ledColor(this.diveHue, this.tc3);
-    u.uSignHot.value.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    this.signHot.lerp(this.tc3, 1 - Math.exp(-this.dtC * 5));
+    // (uSignHot is set from signHot by update() right after this)
+    // the dot opens into the inside on the dive's own clock (b 1 to 2.3, as a crowd view's camera sees it open)
+    u.uOpen.value = smooth(1.0, 2.3, b);
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1727,13 +2148,15 @@ export class Sign extends Base {
       const data = fig === FIG.INVADERS ? ENEMY1 : ENEMY2;
       const step = Math.floor(t);
       const dir = ((this.phraseNo % 2) + 2) % 2 ? 1 : -1;     // the phrase's own count (a drop moves the origin)
-      const x0 = 6 + dir * (step * 2 - 3);
+      // a rank of as many as the panel holds with room to march three columns either way, centred
+      const n = Math.floor((COLS - ICON_W - 6) / 16) + 1;
+      const x0 = Math.floor((COLS - ((n - 1) * 16 + ICON_W)) / 2) + dir * (step * 2 - 3);
       const shift = Math.min(0, -7 + Math.floor(t * 28));        // drops in a row at a time in the first sixteenth
       this.ledColor(this.hue + 0.45, this.paintCol);
       this.flashW = kf * 0.5;
       this.bright = 1;
       const shot = t >= 3.5;
-      for (let i = 0; i < 7; i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
+      for (let i = 0; i < n; i++) px.icon(shot ? EXPLOSION : data, step & 1, x0 + i * 16, shift, this.paintFig);
     } else if (fig === FIG.COUNTDOWN) {
       if (t < 3.75) {
         // a number on each beat, flashing and fading (the flashy style), the beats left counting down in red each side
@@ -1741,14 +2164,14 @@ export class Sign extends Base {
         this.ledColor(this.hue, this.paintCol);
         this.flashW = Math.exp(-phase * 5);
         this.bright = 0.2 + 0.8 * Math.pow(1 - phase, 2);
-        px.char(48 + n, FONT_CHONK, 56, 0, this.paintFig);
+        px.char(48 + n, FONT_CHONK, COUNT_X, 0, this.paintFig);
         const left = Math.max(0, 16 - pb);
         const d1 = Math.floor(left), d2 = Math.floor(left * 10) % 10, d3 = Math.floor(left * 100) % 10;
         this.ledColor(this.hue + 0.66, this.paintCol);
         this.flashW = 0;
         this.bright = 0.85;
         for (let p = 0; p < 2; p++) {
-          const x = p === 0 ? 14 : 83;
+          const x = p === 0 ? 1 : COLS - 24;
           px.char(48 + d1, FONT_STD, x, 0, this.paintFig);
           px.char(46, FONT_STD, x + 6, 0, this.paintFig);
           px.char(48 + d2, FONT_STD, x + 12, 0, this.paintFig);
@@ -1815,13 +2238,13 @@ export class Sign extends Base {
         break;
       }
       case WAY.ONE_BY_ONE: {
-        // a letter lands on each beat, on both panels; blank for the last half beat of eight
+        // a letter lands on each beat (the firmware's 'both panels' are the two sides); blank for the last half beat of eight
         const cyc = ((pb % 8) + 8) % 8;
         if (cyc < 7.5) {
           const n = Math.min(word.length, Math.floor(cyc) + 1);
           for (let i = 0; i < n; i++) this.charFlash[i & 15] = Math.exp(-(cyc - i) * 5);
           this.flashW = kf * 0.3;
-          for (let p = 0; p < 2; p++) px.text(word, std, p * 60 + Math.floor((60 - wS) / 2), n, this.paintChar);
+          px.text(word, std, Math.floor((COLS - wS) / 2), n, this.paintChar);
         }
         break;
       }
@@ -1857,10 +2280,10 @@ export class Sign extends Base {
         break;
       }
       case WAY.FLASHY: {
-        // the word on both panels, flashing white on every beat and fading
+        // the word, flashing white on every beat and fading
         this.bright = 0.12 + 0.88 * Math.pow(1 - phase, 2.2);
         this.flashW = 0.55;
-        for (let p = 0; p < 2; p++) px.text(word, std, p * 60 + Math.floor((60 - wS) / 2), 99, this.paintGrad);
+        px.text(word, std, Math.floor((COLS - wS) / 2), 99, this.paintGrad);
         break;
       }
       case WAY.LOGO: {

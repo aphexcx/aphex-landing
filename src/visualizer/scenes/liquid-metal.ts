@@ -5,11 +5,12 @@
 // bar the letters thump and a logo-shaped swell runs out through the metal; the kick, bar, bands,
 // breakdowns and drops drive the splashes, the lights and the flow in place of the microphone; the
 // oil-film colours come from the live palette; the camera glides, one look a phrase, between the
-// original's straight-down view and tilted looks over the pool.
+// original's straight-down view and tilted looks over the pool. Its own exit and entrance: the metal drains
+// away into the letters' feet, and pours back out from under them across the pool's bare floor.
 
 import * as THREE from 'three';
 import { LETTERS } from '../logo';
-import { Frame } from '../scene';
+import { Frame, Moves } from '../scene';
 import { ShadertoyScene } from './shadertoy-kit';
 
 // logo.ts's polygons as GLSL for the Image pass: every corner in one array, one distance call per polygon.
@@ -67,6 +68,9 @@ uniform vec4 lmSplash;   // the last two kick splashes: xy where (pool units) ..
 uniform vec4 lmSplashB;  // ... and zw of lmSplash = seconds since each, strength; lmSplashB = the one before
 uniform float lmCalm;    // 0 while the kick is in, 1 in a breakdown (eased): the studio dims, the letters stay lit
 uniform float lmFlow;    // how far the metal has streamed toward the viewer, as drawn (set by the scene: never back)
+uniform vec3 lmFront;    // its own exit and entrance: x = how far out from the letters the metal reaches, y = the
+                         // width of its edge (both shares of what the camera sees; x >= 2: all of it, no move of
+                         // mine), z = the farthest the camera sees, in pool units
 
 #define SIM_H 600.       // the ripple grid's height in texels, whatever the screen's size
 #define SIM_EXT 1.       // it covers pool y -1 .. 1 (x by the screen's aspect)
@@ -82,6 +86,19 @@ float logoD(vec2 q){ return aphexLogoDist(q/LOGO_S)*LOGO_S; }
 vec3 beadLaunch(vec2 at, float amp, float fi){
     float a = h21(at*91.7 + fi)*6.2832, v = .1 + .2*h21(at.yx*53.1 + fi*1.7);
     return vec3(cos(a)*v, sin(a)*v, (.45 + .35*h21(vec2(fi, at.x*17.3)))*amp);
+}
+
+// ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
+#define POUR_CAP .42    // the metal wells up from under the letters' midline, pool x -CAP .. CAP
+#define POUR_LOBE .22   // how far the swell's folds push the metal's front out (pool units): it flows in lobes
+#define SWELL_MAX .93   // the swell's highest (.6 + .25 + .08): pourWet(q, SWELL_MAX) is the metal SURELY at q
+// how far out a spot lies from where the metal wells up, as the vector from the nearest point of the midline
+// (a smooth field, so the front stays round; the logo's own field is stepped past its box)
+vec2 pourOut(vec2 q){ return vec2(max(abs(q.x) - POUR_CAP, 0.)*sign(q.x), q.y); }
+// how much metal lies at q, the swell there h0: 1 where the front has passed it. A spot past what the camera sees
+// counts as at its edge, so it is metal with the rest (the walls' grazing reflections reach out there).
+float pourWet(vec2 q, float h0){
+    return smoothstep(0., 1., (lmFront.x - min((length(pourOut(q)) + POUR_LOBE*h0)/lmFront.z, 1.))/lmFront.y);
 }
 `;
 
@@ -104,18 +121,22 @@ void mainImage(out vec4 o, in vec2 fc){
     float tpu = S.y/(2.*SIM_EXT);   // texels per pool unit
     float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
     vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
+    // its own exit and entrance: every push lands only where the metal surely is (none on the bare floor, so no
+    // ripple waits there for the metal to come); 1 while no move of mine plays
+    float sure = 1.;
+    if(lmFront.x < 2.) sure = pourWet(q, SWELL_MAX);
 
     // (the original's 'drip now and then' is out: as written it pushed for 5 s, not 0.05, a pit 20 times a kick's
     // depth; even put right it lands off the beat. The phrase's drip and the breakdown's drips do its job on the beat.)
     // extra splashes on the kicks: the strength comes from the page's kick, frame by frame (the scene sets it)
     if(lmSplashNow > 0.){
         vec2 d = (q - lmSplash.xy)*tpu; // where the page threw it, so the beads fly from the same spot
-        h -= lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
+        h -= sure*lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
     }
     // breakdown drips: one clean ring at a time
     if(lmDrip > 0.){
         vec2 d = (q - lmDripAt)*tpu;
-        h -= lmDrip*exp(-dot(d, d)/(br*br*1.2));
+        h -= sure*lmDrip*exp(-dot(d, d)/(br*br*1.2));
     }
     // the beads land: a small ring where each one falls back in
     for(int s = 0; s < 2; s++){
@@ -126,7 +147,7 @@ void mainImage(out vec4 o, in vec2 fc){
             float tl = L.z/BEAD_G;
             if(sp.z >= tl && sp.z - min(iTimeDelta, .1) < tl){ // the frame hook ages splashes by at most .1 s a frame
                 vec2 d = (q - sp.xy - L.xy*tl)*tpu;
-                h -= .35*exp(-dot(d, d)/(br*br*.35));
+                h -= sure*.35*exp(-dot(d, d)/(br*br*.35));
             }
         }
     }
@@ -134,7 +155,7 @@ void mainImage(out vec4 o, in vec2 fc){
     float ld = logoD(q);
     if(lmThump > 0.){
         float x = ld*tpu/9. - 1.;
-        h -= lmThump*exp(-x*x);
+        h -= sure*lmThump*exp(-x*x);
     }
     // the logo is solid: the metal pours around it
     h *= smoothstep(0., 1.5/tpu, ld);
@@ -191,6 +212,12 @@ vec3 film(float th){
     vec3 rb = .6 + .4*cos(6.2832*(th + vec3(0, .33, .67)));
     return mix(pc, rb, lmRainbow);
 }
+
+// ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
+// (the front's field, pourOut and pourWet, is in Common: Buffer A gates its pushes by it too)
+#define POUR_LIP .7     // how steeply the metal's rounded lip falls away at its front
+// the pool's bare floor where the metal is not: black glass, the studio faint in it
+vec3 bareFloor(vec3 rd){ return env(reflect(rd, vec3(0, 0, 1)), iTime)*.11; }
 
 // ---- the letters: chrome, standing LZ out of the metal, their edges rounded ----
 #define LZ .028
@@ -262,14 +289,16 @@ float hitLogo(vec3 ro, vec3 rd, float tEnd, float px, out float tc, out float co
 }
 
 // the pool's height field's slope at q: the slow swell, the ripples, the meniscus at the letters
-vec2 poolSlope(vec2 q, float e, float t, vec2 S, vec2 R, out float h0){
+// (gs: the swell's own slope there, for the pour's front)
+vec2 poolSlope(vec2 q, float e, float t, vec2 S, vec2 R, out float h0, out vec2 gs){
     vec2 sp = (q + vec2(0., flow()*.03))*2.2/SWELL;
     float ld = logoD(q);
     float calm = .35 + .65*smoothstep(0., .05, ld);
     h0 = swell(sp, t);
     float hx = swell(sp + vec2(e*2.2/SWELL*2., 0), t);
     float hy = swell(sp + vec2(0, e*2.2/SWELL*2.), t);
-    vec2 g = vec2(hx - h0, hy - h0)/(e*2.)*.12*calm;
+    gs = vec2(hx - h0, hy - h0)/(e*2.);
+    vec2 g = gs*.12*calm;
     // ripples, from the grid in the corner of Buffer A
     float tpu = S.y/(2.*SIM_EXT);
     vec2 su = (q*tpu + .5*S)/R, tx = 1./R;
@@ -326,6 +355,8 @@ vec3 chrome(vec3 pos, vec3 rd, vec3 n, float t, bool deep){
         g = vec2(swell(sp + vec2(e*2.2, 0), t) - h0, swell(sp + vec2(0, e*2.2), t) - h0)/e*.12;
         vec3 rn = normalize(vec3(-g, 1));
         c = metal(r, g, h0, env(reflect(r, rn), iTime));
+        // while the metal is away the walls mirror the bare floor where it has gone
+        if(lmFront.x < 2.) c = mix(bareFloor(r), c, pourWet(qq, h0));
     } else c = env(r, iTime);
     float fr = pow(clamp(1. - dot(n, -rd), 0., 1.), 5.); // clamped: 1 - dot can dip under 0
     float face = smoothstep(.6, .95, n.z);
@@ -352,13 +383,19 @@ vec3 chrome(vec3 pos, vec3 rd, vec3 n, float t, bool deep){
 // metal beads thrown up by a kick's splash: ten little chrome spheres on ballistic arcs
 void beads(vec3 ro, vec3 rd, vec4 sp, float amp, inout float tBest, inout vec3 col){
     float age = sp.z;
+    // (its own exit and entrance: amp is the splash's strength as decided on its kick's frame, 0 for a kick on the
+    // bare floor, so such a splash never throws a bead however the metal comes after)
     if(age > .55 || amp <= 0.) return;
     for(int i = 0; i < 10; i++){
         float fi = float(i);
         vec3 L = beadLaunch(sp.xy, amp, fi);
         vec3 c = vec3(sp.xy + L.xy*age, L.z*age - BEAD_G*age*age);
         if(c.z < 0.) continue;
-        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)));
+        // each bead is drawn as the metal surely under it now: it shrinks away over the bare floor (a drain passing
+        // under it, or flying out past the metal's edge); 1 while no move of mine plays
+        float vb = lmFront.x < 2. ? pourWet(c.xy, SWELL_MAX) : 1.;
+        if(vb <= 0.) continue;
+        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)))*vb;
         vec3 oc = ro - c;
         float b = dot(oc, rd), cc = dot(oc, oc) - rad*rad, hh = b*b - cc;
         if(hh > 0.){
@@ -396,11 +433,22 @@ void mainImage(out vec4 O, in vec2 fc){
     vec2 q = ro.xy + rd.xy*tP;
     float e = tP*.6/R.y;     // a pixel, in pool units, where this ray meets the pool
     float h0;
-    vec2 g = poolSlope(q, max(e, .0008), t, S, R, h0);
+    vec2 gs;
+    vec2 g = poolSlope(q, max(e, .0008), t, S, R, h0, gs);
+    float ld = logoD(q);
+    // its own exit and entrance: the metal reaches only so far out from the letters, its front a rounded lip that
+    // falls away outward (so the studio's lights roll along it); skipped while no move of mine plays
+    float wet = 1.;
+    if(lmFront.x < 2.){
+        wet = pourWet(q, h0);
+        vec2 po = pourOut(q);
+        vec2 gf = po/max(length(po), 1e-4) + POUR_LOBE*gs;
+        // (let go along the midline, where its lean away from the letters turns over in the gaps between them)
+        g -= gf/max(length(gf), 1e-4)*POUR_LIP*4.*wet*(1. - wet)*smoothstep(0., .03, length(po));
+    }
     vec3 n = normalize(vec3(-g, 1));
     vec3 r = reflect(rd, n);
     vec3 c = env(r, iTime);
-    float ld = logoD(q);
     // the letters, mirrored in the metal near them
     if(ld < .25 && r.z > 0.){
         float tc, cov;
@@ -416,6 +464,8 @@ void mainImage(out vec4 O, in vec2 fc){
     bass = aphexBass*aphexInt*AUDIO_AMT;
 #endif
     col *= 1. + bass*.4;
+    // where the metal is not, the pool's bare floor
+    if(lmFront.x < 2.) col = mix(bareFloor(rd), col, wet);
     // breakdowns: the studio's lights go down over the pool
     col *= 1. - .5*lmCalm;
     // the letters hide the studio from the metal beside them, and cast a soft shadow down the pool
@@ -478,6 +528,75 @@ const LOOKS: number[][] = [
 const BREAK_LOOK = [0.12, 0.0, 1.95, 0.0]; // breakdowns: wide, from nearly straight above
 const BAR_TURN = 0.35; // radians the lights turn on each bar
 
+// ---- Its own exit and entrance (transitions-interface.md) ----
+// The metal drains away into the letters' feet, and pours back out from under them: the letters stand on the pool's
+// bare floor (black glass under the studio, their light still leaking out beneath them) while it is away. The
+// drain is gentle at a breakdown and at a phrase; the pour is slow at a breakdown, quicker at a return and a phrase,
+// and on a drop it floods out from under the letters with the drop's shockwave, inside the kick's beat.
+const MOVES: Moves = {
+  exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+  arrive: {
+    drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' },
+    return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' },
+  },
+};
+/** The front's place while no move of mine plays: past everything (the shader skips the pour at 2 and over). */
+export const POUR_FULL = 9;
+const POUR_LOBE = 0.22; // as the GLSL's: the swell's folds (0 to 0.93) push the front out by up to this, pool units
+const POUR_RISE = 0.14; // how much farther off the pool the camera is once the metal has all gone
+/** The width of the front's edge, a share of what the camera sees: wider for a shorter move, so no spot of the
+ *  pool goes from bare to metal (or back) within a few frames, even at 174 BPM. */
+export function pourEdge(beats: number): number { return Math.min(0.5, 0.03 + 0.42 / Math.max(0.5, beats)); }
+/**
+ * How far out from the letters the metal reaches, and its edge's width: [front, edge], as shares of what the camera
+ * sees (front 0: no metal left; 1 + edge: all of it). A pure function of the frame's exit and arrive, so a change
+ * that runs back pours the metal back; [POUR_FULL, 0] while no own move of mine plays, and at exit 0 and arrive 1.
+ * The drain sets off gently and the last of the metal slips in under the letters; the pour wells up at once and
+ * slows as it reaches the far pool.
+ */
+export function pourFront(f: Pick<Frame, 'exit' | 'arrive' | 'own' | 'moveBeats'>): [number, number] {
+  if (!f.own) return [POUR_FULL, 0];
+  const edge = pourEdge(f.moveBeats);
+  if (f.exit > 0) {
+    const x = Math.min(1, f.exit);
+    return [(1 + edge) * (1 - x * x * (3 - 2 * x)), edge];
+  }
+  if (f.arrive < 1) return [(1 + edge) * (1 - Math.pow(1 - Math.max(0, f.arrive), 1.5)), edge];
+  return [POUR_FULL, 0];
+}
+const POUR_CAP = 0.42; // as the GLSL's: the metal wells up from under the letters' midline, pool x -CAP .. CAP
+const SWELL_MAX = 0.93; // as the GLSL's: the swell's highest
+const THUMP_REACH = 0.24; // the letters' thump ring's farthest from their midline (its peak .03 out of the outline, +1 width)
+/** The metal SURELY at pool spot (x, y) for the front `fr` (lmFront): the shader's pourWet at the swell's highest. */
+function pourSureAt(fr: THREE.Vector3, x: number, y: number): number {
+  if (fr.x >= 2) return 1;
+  const d = Math.sqrt(Math.pow(Math.max(Math.abs(x) - POUR_CAP, 0), 2) + y * y);
+  const k = Math.min(1, Math.max(0, (fr.x - Math.min((d + POUR_LOBE * SWELL_MAX) / fr.z, 1)) / fr.y));
+  return k * k * (3 - 2 * k);
+}
+/**
+ * The farthest out from where the metal wells up (the distance to the letters' midline, the shader's pourOut, pool
+ * units) that the camera lmCam sees on a screen of this aspect. The distance to a segment is convex, so its most
+ * over the pool the screen sees is at one of the four corners' rays (as the shader casts them). A ray that grazes
+ * the pool counts as reaching 4 out (the haze hides the rest).
+ */
+export function seenReach(cam: THREE.Vector4, aspect: number): number {
+  const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y);
+  const ox = sy * cam.z * sp, oy = -cy * cam.z * sp + cam.w, oz = cam.z * cp;
+  let most = 0;
+  for (let i = 0; i < 4; i++) {
+    const px = (i & 1 ? 0.5 : -0.5) * aspect * 0.6, py = (i & 2 ? 0.5 : -0.5) * 0.6;
+    // rt * px + up * py + fw before the yaw (rt = x, up = (0, cp, sp), fw = (0, sp, -cp)), then the yaw on xy
+    const dx = px, dy = cp * py + sp, dz = sp * py - cp;
+    const rx = cy * dx - sy * dy, ry = sy * dx + cy * dy;
+    let qx: number, qy: number;
+    if (dz < -1e-3) { qx = ox + rx * oz / -dz; qy = oy + ry * oz / -dz; } else { qx = 4; qy = 4; }
+    const bx = Math.max(Math.abs(qx) - POUR_CAP, 0);
+    most = Math.max(most, Math.min(4, Math.sqrt(bx * bx + qy * qy)));
+  }
+  return most;
+}
+
 /** A spot in the pool off the letters (their box, with a margin), anywhere else within x and y (pool units). */
 function offLetters(out: { x: number; y: number }, xr: number, yr: number): void {
   for (let i = 0; i < 16; i++) {
@@ -488,7 +607,7 @@ function offLetters(out: { x: number; y: number }, xr: number, yr: number): void
   out.y = (Math.random() * 2 - 1) * yr;
 }
 
-export function liquidMetal(): ShadertoyScene {
+export function liquidMetal(): ShadertoyScene & { moves: Moves } {
   const u = {
     lmSplashNow: { value: 0 },
     lmThump: { value: 0 },
@@ -504,11 +623,14 @@ export function liquidMetal(): ShadertoyScene {
     lmSplashB: { value: new THREE.Vector4(0, 0, 9, 0) },
     lmCalm: { value: 0 },
     lmFlow: { value: 0 },
+    lmFront: { value: new THREE.Vector3(POUR_FULL, 0, 1) },
   };
   let spinTarget = 0;
   let lastT = Infinity;
   let rise = 0;
   let surge = 0;
+  let splashMetal = 1; // the metal surely at the last splash's spot on its kick's frame (decided then, kept)
+  let thumpDue = NaN;  // the music's beat of a drop whose thump is owed (NaN: none)
   // The metal's stream, as drawn: the travel (slows right down in breakdowns) plus a shove on each beat. The
   // shove follows the MUSIC's beat phase (never the scene's own count) and its size is latched when the beat
   // starts. What is drawn moves by the frame's step of the two, and a step back (the shove's ease-out outrunning a
@@ -540,7 +662,7 @@ export function liquidMetal(): ShadertoyScene {
     u.lmFlow.value = drawn;
   }
   const cam = [0, 0, 1 / 0.6, 0];
-  return new ShadertoyScene({
+  const scene = new ShadertoyScene({
     name: 'Liquid Metal',
     kind: 'both',
     bloom: 0.8,
@@ -550,7 +672,7 @@ export function liquidMetal(): ShadertoyScene {
       { id: 'image', glsl: IMAGE, time: 'travel', channels: { 0: { source: 'A', filter: 'linear' } } },
     ],
     uniforms: u,
-    onFrame: function (f: Frame) {
+    onFrame: function (f: Frame, kit: ShadertoyScene) {
       const a = f.audio;
       if (!a) return;
       const dt = Math.max(0, Math.min(0.1, f.dt));
@@ -567,27 +689,43 @@ export function liquidMetal(): ShadertoyScene {
       const k = entered ? 1 : 1 - Math.exp(-dt * (0.25 + 0.55 * Math.min(1, a.intensity)));
       for (let i = 0; i < 4; i++) cam[i] += (look[i] - cam[i]) * k;
       const t = f.t;
+      // its own exit and entrance: the camera rises off the pool as the metal drains and comes down as it pours
+      // back (exactly 1 while no move of mine plays)
+      const pf = pourFront(f);
+      const lift = 1 + POUR_RISE * (pf[0] >= POUR_FULL ? 0 : 1 - pf[0] / (1 + pf[1]));
       u.lmCam.value.set(
         Math.max(0, cam[0] + 0.05 * Math.sin(t * 0.11)),
         cam[1] + 0.06 * Math.sin(t * 0.07),
-        cam[2] * (1 + 0.04 * Math.sin(t * 0.09)),
+        cam[2] * (1 + 0.04 * Math.sin(t * 0.09)) * lift,
         cam[3],
       );
-      // the kick: a splash somewhere off the letters throws up beads (the last two are tracked)
+      // its own exit and entrance: how far out the metal reaches, as a share of what the camera sees now (set before
+      // anything below decides by it)
+      const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
+      // the kick: a splash somewhere off the letters throws up beads (the last two are tracked). Its strength is
+      // decided on the kick's frame by the metal surely at its spot then, and kept: a splash that struck the bare floor
+      // never throws a bead or pushes a ring, however the metal comes after (1 while no move of mine plays)
       const sa = u.lmSplash.value, sb = u.lmSplashB.value;
-      if (entered) { sa.z = 9; sb.z = 9; }
+      if (entered) { sa.z = 9; sb.z = 9; splashMetal = pourSureAt(front, sa.x, sa.y); }
       sa.z += dt; sb.z += dt;
       if (a.onKick) {
         sb.copy(sa);
         offLetters(sa, 0.8, 0.55);
         sa.z = 0;
-        sa.w = Math.min(1, 0.3 + a.intensity);
+        splashMetal = pourSureAt(front, sa.x, sa.y);
+        sa.w = Math.min(1, 0.3 + a.intensity) * splashMetal;
       }
       // the original's kick splash, its strength from the page's kick envelope (in place of the mic's 30-150 Hz band)
       const kx = Math.min(1, Math.max(0, (a.kick - 0.55) / 0.45));
-      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx);
-      // the letters thump once a bar and jump on every kick; the drop: a big thump
-      u.lmThump.value = a.onDrop ? 1.2 : a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
+      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx) * splashMetal;
+      // the letters thump once a bar and jump on every kick; the drop: a big thump. The drop's is owed on the drop's
+      // frame and lands inside the drop's beat on the first frame the metal surely covers its ring (on the drop's
+      // frame itself while no move of mine plays; on an own drop entrance a few frames into the flood)
+      if (entered) thumpDue = NaN;
+      if (a.onDrop) thumpDue = a.beatPos;
+      let thump = a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
+      if (a.beatPos - thumpDue < 1 && pourSureAt(front, 0, THUMP_REACH) >= 0.9) { thump = 1.2; thumpDue = NaN; }
+      u.lmThump.value = thump;
       // the letters jump on each kick; at the drop they surge up out of the metal and settle back over seconds
       if (entered) { rise = 0; surge = 0; }
       if (a.onKick) rise = Math.max(rise, 0.006 * Math.min(1, a.intensity + 0.2));
@@ -616,4 +754,5 @@ export function liquidMetal(): ShadertoyScene {
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
     },
   });
+  return Object.assign(scene, { moves: MOVES });
 }

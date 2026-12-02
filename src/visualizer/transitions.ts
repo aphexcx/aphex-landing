@@ -16,27 +16,29 @@ export type Energy = 'hard' | 'slow' | 'medium';
 /**
  * The shared set, in the mixer's order (the index is the shader's style). `beats`: its own length. `flash`: how
  * much of the page's own drop flash (main.ts's final pass) it keeps when it brings in a drop: a hand-over that
- * is its own bang takes less, so that a drop is one flash, not two on top of each other.
+ * is its own bang takes less, so that a drop is one flash, not two on top of each other. `back`: the director may run
+ * it back (its picture goes back to the leaving one as p falls to 0, with no step and no flash on the way); a cut and a
+ * drop's bangs cannot: they draw none of the leaving picture once p is over 0, or flash again.
  */
-export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number; flash: number }> = [
-  { name: 'cut', energy: 'plain', beats: 0, flash: 1 },
-  { name: 'fade', energy: 'plain', beats: 1, flash: 1 },
-  { name: 'add', energy: 'plain', beats: 1, flash: 1 },
-  { name: 'flash-cut', energy: 'hard', beats: 1, flash: 1 },
-  { name: 'white-out', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'zoom-punch', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'shockwave', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'glitch-burst', energy: 'hard', beats: 1, flash: 0 },
-  { name: 'luma-melt', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'defocus', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'sink', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'drift', energy: 'slow', beats: 16, flash: 1 },
-  { name: 'push', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'logo-iris', energy: 'medium', beats: 8, flash: 1 },
-  { name: 'radial-wipe', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'zoom-through', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'glitch-slices', energy: 'medium', beats: 4, flash: 1 },
-  { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1 },
+export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain'; beats: number; flash: number; back: boolean }> = [
+  { name: 'cut', energy: 'plain', beats: 0, flash: 1, back: false },
+  { name: 'fade', energy: 'plain', beats: 1, flash: 1, back: true },
+  { name: 'add', energy: 'plain', beats: 1, flash: 1, back: true },
+  { name: 'flash-cut', energy: 'hard', beats: 1, flash: 1, back: false },
+  { name: 'white-out', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'zoom-punch', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'shockwave', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'glitch-burst', energy: 'hard', beats: 1, flash: 0, back: false },
+  { name: 'luma-melt', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'defocus', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'sink', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'drift', energy: 'slow', beats: 16, flash: 1, back: true },
+  { name: 'push', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'logo-iris', energy: 'medium', beats: 8, flash: 1, back: true },
+  { name: 'radial-wipe', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'zoom-through', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'glitch-slices', energy: 'medium', beats: 4, flash: 1, back: true },
+  { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1, back: true },
 ];
 
 /** Each moment's energy and the length of its whole change, in beats (phrase: whole bars, 4 or 8). */
@@ -160,7 +162,7 @@ const MIX_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(posi
 
 export const MIX_FS = /* glsl */ `
 uniform sampler2D tFrom, tTo, uSdf;
-uniform float uP, uStyle, uSeed, uBeats, uAspect;
+uniform float uP, uStyle, uSeed, uBeats, uAspect, uPhase;
 uniform vec3 uColA, uColB;
 varying vec2 vUv;
 #define PI 3.14159265
@@ -297,7 +299,9 @@ vec3 drift(vec2 uv, float p) {          // the last picture recedes slowly as th
 // ---- medium (a return, a phrase, a key) ----
 vec3 push(vec2 uv, float p) {           // the next show pushes the last one out, a step on every beat
   float n = max(1.0, floor(uBeats + 0.5));
-  float q = (floor(p * n) + ease(fract(p * n))) / n;
+  // the steps rest on the music's beats: uPhase is where in its beat the MIX began (0 and 1 still exactly the ends)
+  float y = p * n + uPhase;
+  float q = (floor(y) + ease(fract(y)) - ease(uPhase)) / n;
   float k = floor(uSeed * 4.0);
   vec2 dir = k < 1.0 ? vec2(1.0, 0.0) : k < 2.0 ? vec2(-1.0, 0.0) : k < 3.0 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
   vec2 qa = uv - dir * q;                        // the last picture moves along dir by q
@@ -391,7 +395,7 @@ export class Mixer {
   constructor(from: THREE.Texture, to: THREE.Texture) {
     this.u = {
       tFrom: { value: from }, tTo: { value: to }, uSdf: U.uSdf, uColA: U.uColA, uColB: U.uColB,
-      uP: { value: 1 }, uStyle: { value: 0 }, uSeed: { value: 0 }, uBeats: { value: 1 }, uAspect: { value: 16 / 9 },
+      uP: { value: 1 }, uStyle: { value: 0 }, uSeed: { value: 0 }, uBeats: { value: 1 }, uAspect: { value: 16 / 9 }, uPhase: { value: 0 },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.u, vertexShader: MIX_VS, fragmentShader: MIX_FS, depthTest: false, depthWrite: false,
@@ -401,13 +405,29 @@ export class Mixer {
     this.scene.add(quad);
   }
 
-  /** What to draw: a style of the set, its progress (1: only `to`), seed and length in beats; the frame's size. */
-  set(style: number, p: number, seed: number, beats: number, w: number, h: number): void {
+  /**
+   * What to draw: a style of the set, its progress (1: only `to`), seed and length in beats; the frame's size; where
+   * in its beat the MIX began (a hand-over that steps on the beat steps on the music's).
+   */
+  set(style: number, p: number, seed: number, beats: number, w: number, h: number, phase = 0): void {
     const u = this.u;
+    u.uPhase.value = phase >= 0 && phase < 1 ? phase : 0;
     u.uStyle.value = style;
     u.uP.value = p === p ? p : 1;
     u.uSeed.value = seed;
     u.uBeats.value = beats;
     u.uAspect.value = w / Math.max(1, h);
   }
+}
+
+/**
+ * How much of the page's drop flash a show's own drop entrance keeps: the entrance is the bang and must be seen in
+ * every palette (under the full flash a pale palette is white for its whole beat). The bloom and the aberration of
+ * the drop stay whole.
+ */
+export const OWN_DROP_FLASH = 0.2;
+
+/** main.ts's final pass adds the palette's first colour times this over the frame on a drop (`share`: the director's). */
+export function flashLevel(dropFlash: number, share: number): number {
+  return dropFlash * dropFlash * 1.5 * share;
 }

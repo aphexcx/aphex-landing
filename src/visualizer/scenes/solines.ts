@@ -14,9 +14,19 @@
 // intensity (once a frame, into uReact), so every 'react' in the original
 // still moves with the music.
 // The stock 'RGBA Noise Small' texture it reads is generated below.
+//
+// Its own exit and entrance (moves, below; transitions-interface.md): a sunset
+// and a sunrise over its sea. Leaving at a breakdown or a phrase, the light goes
+// out of the sea, line by line from under the camera out to the horizon, and
+// then the sun sinks into the water behind the glass logo, leaving a calm dusk
+// with the logo's rim and the last line of light on the horizon. Coming in, the
+// same backwards: the sun rises out of the sea behind the letters and the light
+// rolls in over the water from the horizon to us, a bright crest at its front.
+// On a drop it is all inside the beat: the sun leaps up on the kick and the
+// crest races in, flinging the waves up as it passes.
 
 import * as THREE from 'three';
-import { Frame, ShaderScene } from '../scene';
+import { Frame, Moves, ShaderScene } from '../scene';
 import { P } from './kit';
 
 const FRAG = /* glsl */ `
@@ -25,13 +35,19 @@ uniform sampler2D uNoise;   // the original's iChannel0: 64x64 RGBA noise
 uniform float uPhrase;      // 0..1 through the 16-beat phrase
 uniform vec4 uLook;         // x horizon height, y lines overhead (0..1), z camera roll, w eclipse (0..1)
 uniform vec4 uLook2;        // x colour routing (0..1), y logo height above the horizon, z logo scale
+// Its own move (all 0 while it simply plays; see moveUniforms()):
+uniform vec4 uMove;         // x the light's front, y its half width (where a line lies: 0 the horizon, 1 the frame's edge),
+                            // z the crest's light at the front, w how far the crest flings the waves up
+uniform vec4 uMove2;        // x how far the sun has sunk, y the sunset (0..1), z the light gone from the sea (0..1),
+                            // w 1 while a move is drawn
 
 const float DZ = 0.8;       // world distance between two bundles of lines (1024 / DZ whole: no seam when travel wraps)
 const float SPEED = 0.25;   // world distance per beat of travel
 const float CAMH = 0.23;    // a bundle at depth 1 lies this far below the horizon
 
 float gHy;                  // horizon (screen y)
-vec2 gS;                    // the sun, behind the logo's centre
+vec2 gS;                    // the logo's centre (the sun's place)
+vec2 gSun;                  // the sun: behind the logo, or sunk under the horizon in its own move
 float gLs;                  // logo scale: screen units per logo unit
 float gCam;                 // how far the camera has travelled over the sea
 float gClear;               // 1, or less right round the letters: the lines make room for the logo
@@ -50,14 +66,14 @@ vec4 noiseAt(vec2 uv) { return textureLod(uNoise, uv, 0.0); }
 // ---- the original's lines: five of them, verbatim maths ----
 // q: the original's uv with 0.25 added to y (so the bundle sits at q.y = 0); sx: screen x for its brightness ramp.
 // .x: the original's c (the five lines summed and clamped, its soft ribbon); .y: each line on its own, a crisp strand.
-vec2 bundle(vec2 q, float sx, float n) {
+vec2 bundle(vec2 q, float sx, float n, float amp) {
   vec2 o = fract(n * vec2(0.6180339, 0.4142136));  // each bundle its own draw from the noise (bundle 0: the original's)
   float c = 0.0, strands = 0.0;
   for (int i = 0; i < 5; i++) {
     float i01 = float(i) / 5.0;
     float rnd = noiseAt(vec2(i01) + o).x;
     float react = uReact[i];
-    float s = sin(clamp(q.y + sin(q.x * 4.0 * rnd + rnd * 7.0 + uTime * 0.75) * (0.01 + 0.15 * react), -1.5, 1.5));
+    float s = sin(clamp(q.y + sin(q.x * 4.0 * rnd + rnd * 7.0 + uTime * 0.75) * (0.01 + 0.15 * react) * amp, -1.5, 1.5));
     float c1 = (sx + 1.1 + react) * 0.004 * abs(1.0 / max(abs(s), 1e-5));
     c = clamp(c + c1, 0.0, 1.0);
     strands += min(c1 * c1, 1.0);
@@ -84,13 +100,21 @@ vec3 lineField(vec2 p, float side, float camH, float refl) {
     if (zr < 0.08 || w <= 0.0) continue;
     float yc = gHy - side * camH / zr;
     vec2 q = vec2(p.x * zr, (p.y - yc) * zr * side);
-    vec2 b = bundle(q, p.x, mod(n, 1280.0) + (side < 0.0 ? 2000.5 : 0.0));
+    // its own move: the light's front over the sea, by where this bundle lies on the screen (0 the horizon,
+    // 1 the frame's edge): nearer than the front it is dark; a crest of light at the front flings the waves up
+    float lit = 1.0, crest = 0.0;
+    if (uMove2.w > 0.0) {
+      float s = camH / (zr * max(side > 0.0 ? gHy + 0.5 : 0.5 - gHy, 0.05));
+      lit = 1.0 - smoothstep(uMove.x - uMove.y, uMove.x + uMove.y, s);
+      crest = exp(-sq((s - uMove.x) / (2.0 * uMove.y)));
+    }
+    vec2 b = bundle(q, p.x, mod(n, 1280.0) + (side < 0.0 ? 2000.5 : 0.0), 1.0 + uMove.w * crest);
     float fog = exp(-zr * 0.17);
     float near = smoothstep(0.08, 0.9, zr);
     float lift = 1.0 + 1.6 * exp(-abs(zr - waveF) * 1.2) * waveA + 1.6 * exp(-abs(zr - dropF) * 1.5) * uDrop;
     vec3 lc = mix(cLine, cLine2, 0.5 + 0.5 * sin(q.x * 0.6 - uTime * 0.45 + n * 1.7));   // colour travels along the wave
     lc = mix(cOut * 0.6, lc, fog);                                                       // and fades into the haze
-    acc += lc * (b.y + b.x * b.x * 0.08) * w * fog * near * lift;   // crisp strands in a faint ribbon of their own glow
+    acc += lc * (b.y + b.x * b.x * 0.08) * w * fog * near * lift * lit * (1.0 + uMove.z * crest);   // crisp strands in a faint ribbon of their own glow
   }
   return acc * 0.65 * mix(0.75, 1.0, smoothstep(0.2, 0.8, uInt)) * (1.0 + 0.55 * uKick * uInt) * (1.0 + refl * 0.8);
 }
@@ -115,10 +139,10 @@ float fbm(vec2 uv) {
   return s / 0.9375;
 }
 vec3 skyGrad(vec2 p) {
-  float r = length(p - gS);
+  float r = length(p - gSun);
   vec3 bg = mix(cIn, cOut, clamp(r, 0.0, 1.0));                 // the original: mix(centre, edge, r)
   bg *= 0.32 / (1.0 + r * r * 8.0);                              // dusk: the edges fall away
-  vec2 e = (p - gS) / (gLs * vec2(0.95, 0.30));
+  vec2 e = (p - gSun) / (gLs * vec2(0.95, 0.30));
   float sunAmt = mix(0.35, 1.0, uLook.w);                        // full behind dark glass, dimmed behind lit glass
   bg += (lumCap(mix(cLine2, cSun, 0.35), 0.6) * exp(-dot(e, e) * 1.8) * 0.5 + cSun * exp(-r * 10.0) * 0.25) * sunAmt;   // the sun, as wide as the logo behind it
   return bg;
@@ -129,7 +153,7 @@ vec3 sky(vec2 p) {
   float cz = 0.16 / (dy + 0.035);
   vec2 cuv = vec2(p.x * cz * 0.45, (cz + gCam) * 0.25);
   float cl = smoothstep(0.5, 0.78, fbm(cuv)) * smoothstep(0.0, 0.08, dy);
-  float r = length((p - gS) * vec2(0.6, 1.0));
+  float r = length((p - gSun) * vec2(0.6, 1.0));
   vec3 lit = mix(cOut * 0.05, mix(cIn, cSun, 0.4) * 0.5, exp(-r * 3.5));       // silver linings near the sun, dark far from it
   bg = mix(bg, lit, cl * 0.75);
   bg += cIn * 0.3 * exp(-abs(dy) * 70.0) * (0.5 + 0.5 * exp(-abs(p.x) * 2.0));   // horizon haze
@@ -146,7 +170,7 @@ vec3 sea(vec2 p, out float refl) {
   vec3 col = skyGrad(m) * 0.32;
   vec2 lm = (m - gS) / gLs;
   float letters = logoAt(lm, 2.0);
-  float column = exp(-abs(m.x - gS.x) * 5.0) * exp(-abs(dy) * 2.2);
+  float column = exp(-abs(m.x - gS.x) * 5.0) * exp(-abs(dy) * 2.2) * (1.0 - uMove2.y);   // the sun's path (gone when it has set)
   float sunR = column * (1.0 - letters * uLook.w) + letters * (1.0 - uLook.w) * 0.8;
   refl = sunR * 1.4;
   col += cSun * sunR * 0.18;
@@ -211,16 +235,17 @@ vec3 world(vec2 p) {
   if (overhead > 0.01) col += lineField(p, -1.0, 0.34, 0.0) * overhead * 0.5 * gClear;
   float cover = 0.0;
   vec3 b = bubbles(p, cover);
-  return col * (1.0 - cover * 0.35) + b;
+  return col * (1.0 - cover * 0.35) + b * (1.0 - 0.6 * uMove2.z);
 }
 
 // ---- light from the sun, blocked by the letters, streaming out through the gaps ----
 float sunLight(vec2 q) {
-  vec2 e = (q - gS) / (gLs * vec2(0.95, 0.30));
-  return exp(-dot(e, e) * 1.6) * (1.0 - logoAt((q - gS) / gLs, 3.0));
+  vec2 e = (q - gSun) / (gLs * vec2(0.95, 0.30));
+  float hid = (1.0 - smoothstep(gHy - 0.02, gHy + 0.02, q.y)) * uMove2.y;   // a sun that has set is behind the sea
+  return exp(-dot(e, e) * 1.6) * (1.0 - logoAt((q - gS) / gLs, 3.0)) * (1.0 - hid);
 }
 float rays(vec2 p) {
-  vec2 st = (gS - p) * (0.85 / 24.0);
+  vec2 st = (gSun - p) * (0.85 / 24.0);
   vec2 q = p + st * hash21(p * 1931.0 + fract(uTime * 7.0));
   float sum = 0.0, w = 1.0;
   for (int i = 0; i < 24; i++) { sum += sunLight(q) * w; w *= 0.94; q += st; }
@@ -249,6 +274,7 @@ void main() {
   p = rot(uLook.z) * p;
   gHy = uLook.x;
   gS = vec2(0.0, gHy + uLook2.y);
+  gSun = gS - vec2(0.0, uMove2.x);
   gLs = uLook2.z * (1.0 + 0.025 * uKick * uInt);
   gCam = journey() * SPEED;
 
@@ -266,11 +292,12 @@ void main() {
   float sd = sdLogo(lp);
   float px = 1.2 / (uRes.y * gLs);
   float ecl = uLook.w;
+  float corona = uLook.w * (1.0 - 0.6 * uMove2.y);                 // the sun's light round dark glass, less once it has set
   gClear = mix(0.3, 1.0, smoothstep(0.0, 0.2, sd));
   vec3 col;
   if (sd > 0.06) {
     col = world(p);
-    col += cSun * (exp(-sd * 22.0) * (0.12 + 0.15 * uBeat) + exp(-sd * 40.0) * (0.5 + 0.25 * uBeat) * uLook.w);   // halo; a corona round dark glass
+    col += cSun * (exp(-sd * 22.0) * (0.12 + 0.15 * uBeat) + exp(-sd * 40.0) * (0.5 + 0.25 * uBeat) * corona);   // halo; a corona round dark glass
   } else {
     // glass: a rounded bevel from the distance field, refracting the world behind it
     float e = 0.004;
@@ -300,7 +327,7 @@ void main() {
     face += cLine2 * smoothstep(0.44, 0.5, fl) * t * (0.3 + 0.6 * uBeat * ecl + 0.5 * ecl);   // a thin thread where fl nears 0.5
     vec3 outside = vec3(0.0);
     if (inside < 1.0) outside = world(p);
-    outside += cSun * (exp(-max(sd, 0.0) * 22.0) * (0.12 + 0.15 * uBeat) + exp(-max(sd, 0.0) * 40.0) * (0.5 + 0.25 * uBeat) * ecl);
+    outside += cSun * (exp(-max(sd, 0.0) * 22.0) * (0.12 + 0.15 * uBeat) + exp(-max(sd, 0.0) * 40.0) * (0.5 + 0.25 * uBeat) * corona);
     col = mix(outside, face, inside);
     col += cSun * exp(-abs(sd) / px * 0.7) * (0.9 + 0.8 * uBeat) * smoothstep(-0.02, 0.0, sd);   // the edge itself
   }
@@ -312,7 +339,7 @@ void main() {
   float dh = hash21(did);
   float dust = (1.0 - smoothstep(0.0, 0.09, length(fract(dg) - 0.5 - (vec2(hash21(did + 1.3), hash21(did + 9.1)) - 0.5) * 0.7))) * step(0.82, dh);
   col += cSun * dust * ry * 6.0;
-  col += bokeh(p);
+  col += bokeh(p) * (1.0 - uMove2.z);
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }
 `;
@@ -369,11 +396,80 @@ function noiseTexture(): THREE.DataTexture {
   return tex;
 }
 
+function finite(x: number, fallback: number): number {
+  return typeof x === 'number' && isFinite(x) ? x : fallback;
+}
+function clamp01(x: number): number {
+  return x <= 0 ? 0 : x >= 1 ? 1 : x;
+}
+function smooth(x: number): number {
+  return x * x * (3 - 2 * x);
+}
+
+/** How far under the horizon the sun sinks at the end of its sunset (screen units below the horizon). */
+export const SUN_UNDER = 0.16;
+/** Where the light's front starts and ends a move, less its half width (1 = the frame's lower edge). */
+export const FRONT_HOME = 1.25;
+
+/**
+ * Its own move as the shader's two uniforms, a pure function of the frame's change fields (and the look's logo
+ * height `lift`, which the move does not touch): so a change that runs back undoes itself, and while no own move
+ * plays every value is exactly 0 (the usual picture).
+ * `m`: how far the sun has gone down: its own exit, or its own entrance played backwards.
+ */
+export function moveUniforms(f: Frame, lift: number, move: THREE.Vector4, move2: THREE.Vector4): void {
+  const m = !f.own ? 0 : clamp01(f.exit > 0 ? finite(f.exit, 0) : 1 - finite(f.arrive, 1));
+  if (!(m > 0)) {
+    move.set(0, 0, 0, 0);
+    move2.set(0, 0, 0, 0);
+    return;
+  }
+  const drop = f.moment === 'drop' && !(f.exit > 0);
+  const entrance = !(f.exit > 0);
+  // The light leaves the sea first and then the sun sets (and, backwards, the sun rises and then the light rolls
+  // in). On a drop it is all in the beat: the sun is up in its first half and the crest crosses the sea after it.
+  const eL = drop ? clamp01(m / 0.9) : smooth(clamp01(m / 0.8));
+  const eS = drop ? smooth(clamp01((m - 0.55) / 0.45)) : smooth(clamp01((m - 0.3) / 0.7));
+  // The front's half width is a share of the move, so a short one (a drop at 174 BPM: 20 frames) lights each line
+  // over several frames, not one.
+  const beats = Math.max(1, finite(f.moveBeats, 1));
+  const w = Math.min(0.55, Math.max(0.2, 1.4 / beats));
+  // Where the front is: well past the frame's edge at home (every line lit, in the corners of a rolled camera too:
+  // a line there lies at up to 1.1), past the horizon when the light is gone. Its height on the screen closes on the
+  // horizon a little faster at first, as a sea in perspective asks.
+  const front = (FRONT_HOME + 2 * w) * Math.pow(1 - eL, 1.6) - w;
+  // the crest: none at home (it has faded before the front leaves the frame's edge), none once the sea is dark
+  const sb = Math.sin(Math.PI * eL);
+  const bell = sb * sb;
+  const crest = (drop ? 2.0 : entrance ? 1.4 : 0.8) * bell;
+  const fling = (drop ? 2.5 : 0.6) * bell;
+  const sink = eS * (Math.max(0, finite(lift, 0)) + SUN_UNDER);
+  move.set(front, w, crest, fling);
+  move2.set(sink, eS, eL, 1);
+}
+
 export class Solines extends ShaderScene {
+  /**
+   * Its own exit and entrance (transitions-interface.md): the sunset and the sunrise over its sea. It leaves at a
+   * breakdown slowly (the light goes out of the sea, then the sun sets: a calm dusk for the fade) and at a phrase
+   * in three beats; it comes in at a breakdown slowly, at a return or a phrase in three beats, and on a drop
+   * inside the beat. A return away from it takes the page's pick.
+   */
+  moves: Moves = {
+    exit: { break: { own: 8, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: {
+      drop: { own: 1, under: 'cut' },
+      break: { own: 8, under: 'fade' },
+      return: { own: 3, under: 'fade' },
+      phrase: { own: 3, under: 'fade' },
+    },
+  };
   private uPhrase = { value: 0 };
   private uReact = { value: new Float32Array(REACT_AT.length) };
   private uLook = { value: new THREE.Vector4() };
   private uLook2 = { value: new THREE.Vector4() };
+  private uMove = { value: new THREE.Vector4() };
+  private uMove2 = { value: new THREE.Vector4() };
   private cur: Look = Object.assign({}, LOOKS[0]);
   private snap = true;
 
@@ -385,6 +481,8 @@ export class Solines extends ShaderScene {
     u.uReact = this.uReact;
     u.uLook = this.uLook;
     u.uLook2 = this.uLook2;
+    u.uMove = this.uMove;
+    u.uMove2 = this.uMove2;
     this.apply();
   }
 
@@ -410,6 +508,7 @@ export class Solines extends ShaderScene {
     // a slow sway on top of the look's roll
     const sway = Math.sin((f.t || 0) * 0.11) * 0.012;
     this.apply(sway);
+    moveUniforms(f, c.lift, this.uMove.value, this.uMove2.value);
     if (a) {
       const bi = ((a.beatIndex % 16) + 16) % 16;
       this.uPhrase.value = (bi + (a.beatPhase || 0)) / 16;
