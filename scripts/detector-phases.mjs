@@ -8,8 +8,8 @@
 // decide differently with where they fall. PAD8=k (test/harness/run.ts) starts the stream with k/8 of a hop of
 // zeros; each phase runs the whole table (test/detector.test.ts, SHARD-ed over --shards processes). At the end
 // scripts/phase-files.mjs judges every phase, collects every problem of the run, and only then writes: a phase's
-// table dist/phase/<label>-p<k>.json only when that phase had no problem, the limit table only when the run had
-// none. Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and every problem: the sweep is
+// table dist/phase/<label>-p<k>.json only when that phase had no problem, the limit table only from a green run (no
+// problem, no invariant A row: the one value that gives the exit code). Per phase it prints the rows that pass, pass under a marked limit, and FAIL, and every problem: the sweep is
 // red when it did not run or could not compare (scripts/phase-judge.mjs). With --base <label> it prints INVARIANT A
 // per phase, over every row both ways: the base is the base detector's run of THIS table's rows (e.g. main's
 // src/visualizer/audio.ts in a checkout of this test/), its dist/phase/<base>-p<k>.json copied in; a row on one
