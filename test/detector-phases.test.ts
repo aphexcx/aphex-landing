@@ -478,3 +478,13 @@ for (const c of TRADE_CASES) {
     if (c.more) c.more();
   });
 }
+// PR 104's gate, minor 3: a listed row that a broken shard left out of one phase is not compared there either, so it
+// gets no spare verdict (a verdict needs the row compared at all 8 phases); worse at another phase, it is no problem.
+test('the trade list: a listed row missing from one phase of the run (a broken shard) gets no spare verdict', function () {
+  const head: { [k: string]: TR[] } = {}, base: { [k: string]: TR[] } = {};
+  for (const k of EVERY) { head[k] = k === 2 ? quiet() : quiet().concat([tr(PAD, [])]); base[k] = quiet().concat([tr(PAD, [])]); }
+  assert.deepEqual(spareTrades(head, base), [], 'no spare acceptance from a row compared at 7 phases');
+  // The same row present at all 8 and worse at none: a spare acceptance, as ever
+  head[2] = quiet().concat([tr(PAD, [])]);
+  assert.match(spareTrades(head, base).join('\n'), /sidechained pad @100 \(LIM_LANE_TRADE\) is worse than the base at no phase/);
+});
