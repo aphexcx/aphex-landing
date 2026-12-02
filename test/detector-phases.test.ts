@@ -384,6 +384,12 @@ const TRADE_CASES: TradeCase[] = [
     head: function (k) { return quiet().concat([tr(PAD, k === 3 ? ['drop'] : k === 6 ? ['drop', 'rest'] : [])]); },
     base: function (k) { return quiet().concat([tr(PAD, k === 3 || k === 6 ? ['drop'] : [])]); },
     cells: [{ row: PAD, limit: 'LIM_HOP_PHASE', phases: at([3], ['drop']) }, { row: PAD, limit: TRADE, phases: at([6], ['drop', 'rest']) }], accepted: [6], invA: 0, problems: null },
+  // f (found by the first real write run: the 4 Hz two-tone row, whose own limit excuses every check): worse is any
+  // check it fails that the base passes, inside its own limit too; its cells hold only checks beyond its own limit
+  { name: 'f. a listed row whose own limit excuses every check, ok on the base and failing here: worse, an accepted trade, no cell',
+    head: function (k) { return quiet().concat([Object.assign(fr(TONES, k >= 1 ? ['rest', 'drop'] : []), { own: ['*'], excused: k >= 1, trade: TRADE })]); },
+    base: function () { return quiet().concat([Object.assign(fr(TONES, []), { own: ['*'], trade: TRADE })]); },
+    cells: [], accepted: [1, 2, 3, 4, 5, 6, 7], invA: 0, problems: null },
 ];
 /** The rows as a sweep with `cells` applied records them at phase k (a check a cell excuses there: excused). */
 function withCells(rows: TR[], k: number, cells: Cells): TR[] {
