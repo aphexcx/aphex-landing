@@ -120,7 +120,12 @@ export function limitTableFrom(byPhase, prev, base) {
       let kinds = r.kinds.filter(function (x) { return r.own.indexOf('*') < 0 && r.own.indexOf(x) < 0; });
       if (B) {
         const b = B.get(r.name);
-        const reg = kinds.filter(function (x) { return !b || b.kinds.indexOf(x) < 0; });
+        if (!b || threw(b)) {
+          // No verdict on the base side: nothing to compare, so no cell (judgePhase names the row as well)
+          if (kinds.length) problems.push('phase ' + k + ': ' + r.name + (!b ? ' has no row in the base' : ': its row in the base threw') + ' (no comparison): no cell from it');
+          continue;
+        }
+        const reg = kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
         for (const x of reg) problems.push('phase ' + k + ': ' + r.name + ' fails ' + x + ', which the base passes: a regression, not a limit');
         kinds = kinds.filter(function (x) { return reg.indexOf(x) < 0; });
       }
