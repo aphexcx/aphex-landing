@@ -2,6 +2,8 @@
 // show must decide on it. Times are in seconds; a beat grid starts at 0.5 s.
 
 import { SR, setRate, Track } from './synth';
+import { hopPhase } from './phase';
+import limitTable from './limit-table.json';
 
 export interface Expect {
   /** The tempo read at the end of the row, within 1 BPM. */
@@ -59,6 +61,8 @@ export interface Row {
   limit?: string;
   /** The kinds of check the limit excuses (default: every check). Any other check failing fails the row. */
   limitKinds?: string[];
+  /** A limit of the limit table at this run's hop phase (applyLimitTable): the checks main fails here, and only those. */
+  phaseLimit?: { limit: string; kinds: string[] };
   track: Track;
   expect: Expect;
   /** Drops the row's built signal once it has been judged (sweep rows are built when first run). */
@@ -86,6 +90,16 @@ const LIM_COMPRESSED = 'a limited master where the kick lifts a held bass by 6 d
 const LIM_HITS = 'two lone hits within two bars of each other prove each other as a return, as a broken beat\'s kicks do: the first flashes and the drop stands (main the same, and main spends the drop on any one lone hit)';
 const LIM_TALK = 'a voice near the microphone passes main\'s kick test now and then: the show flashes drops on syllables (main the same)';
 const LIM_SWELL = 'after a breakdown on two equal tones beating at 4 Hz and nothing else, the drop comes a beat late (main the same)';
+const LIM_BEATING_SUBS = 'a breakdown carried by two sub tones beating at 2.5 Hz and nothing else (with or without a pad): at some phases of the hop the kick beats count the beating as kicks and the show leaves its breakdown for about 5 s, with no flash and no change of show, its energy back at the drums\' level meanwhile, then rests again; the drop comes on time (the detector before the kick beats rests through it)';
+// The table at the 8 hop phases (scripts/detector-phases.mjs): where the engine's hops fall against the music
+const LIM_HOP_PHASE = 'where the engine\'s 512-sample hops fall against the music (a new place at every page start; the table tests 8) decides at some phases what the kick test hears near its threshold (main the same at those phases): bass notes at the threshold (a build\'s offbeat notes after a long breakdown has let the room level fall) flash the drop 0.2 to 1.3 s before the downbeat, or on it (about one start in four), and after an early drop the beat runs half a beat off the kicks for a bar or two; a drop whose first kicks the kick test misses comes 1 to 4 beats late; a late sub\'s kicks go unheard, so the show rests in the groove or calls its return off; a rolling, sidechained or kickless bass is heard as kicks, so the show does not rest or flashes a false drop; an offbeat bass note at 120 BPM fires the kick effects; the beat sits 30 to 45 ms off the kick at 170 BPM';
+// M1 (the gate's round 5, PR 77): a breakdown carried by percussion, left as main has it (PR 77 round 2)
+const LIM_PERCUSSION = 'a breakdown with no kick and no bass carried by percussion (snares or claps on 2 and 4 with hats, quarter or eighth snares, a sixteenth roll, the groove\'s kicks through a DJ\'s bass kill), with or without a pad: the kick test hears its hits as kicks (their body jumps in the bass band), so the show rests late or not at all and the return gets no drop (main the same). In ten real tracks the class occurs in six; the live page rests in five of them, late in one 8-bar break and only in the last seconds of one breakdown carried by hats and a rolling bass. Telling a kick from a snare at its onset fixes every row here but also stops hearing kicks that play on with their bass filtered out (the kick-only guard rows), which the show is to hold through as it does';
+/**
+ * The limits of the limit table (test/harness/limit-table.json): each excuses only the checks main fails on a row, at
+ * the hop phases where it fails them (applyLimitTable); test/detector.test.ts fails a row whose excuse is spare.
+ */
+export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION };
 const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
 const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
 const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
@@ -96,7 +110,6 @@ const LIM_QUIET_RETURN = 'a return 3.5 dB or more quieter than the room\'s loud 
 const BREAKDOWN_KINDS = ['peak', 'B', 'falsedrop', 'drop', 'rest'];
 /** The quieter return's kinds: a breakdown's, and a flash taken back when the kicks after it fall short of a drop's bass. */
 const QUIET_RETURN_KINDS = BREAKDOWN_KINDS.concat(['lone']);
-const KNOWN_M1 = 'KNOWN FAULT since PR 9 (the gate\'s round 5 M1), a regression against 79af6c0, its fix the next PR: a breakdown with no kick and no bass carried by snares over a pad is heard as steady kicks at a low level (a turn of the master), so the show never rests in it and the return gets no drop';
 // The kick beats (the kick test, step 2b): what stays as main
 const LIM_LATE_DROP = 'a late-bass return whose bass passes the drop test 130 ms after its click (150 BPM, hats on the offbeats): the drop re-anchors the beat clock a third of a beat off the kick, the third steady kick beat comes a beat after the two bars of proof, and the return is called off (main the same: it calls off every late-bass return); the show rests on until the kick beats leave the breakdown (main rests on through the drums)';
 const LIM_BASS_NOTES = 'a breakdown whose bass notes rise in 40 ms or less passes main\'s kick test: the show rests late or not at all, and the drop comes late or not at all (main the same; the kick test\'s fault, which the kick beats leave as it is)';
@@ -738,7 +751,6 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
   // After a called-off hit, a return within DOUBT_SEC waits for its second kick
   const doubt = !m1 && back < hit + callOff(bpm) + DOUBT_SEC;
   return {
-    limit: m1 ? KNOWN_M1 : undefined, limitKinds: m1 ? BREAKDOWN_KINDS : undefined,
     name: 'gate r5 ' + (m1 ? 'M1' : 'M2') + ': ' + (m1 ? bars + '-bar breakdown with no kick and no bass, ' + kind + (kind === 'snares 2 and 4' ? ' and hats' : '') + ' over a pad' : '16-bar ' + (subbed ? 'held-sub' : 'pad') + ' breakdown, a lone ' + kind.replace(' over a held sub', '')) + ', then the return @' + bpm,
     track: tr,
     expect: {
@@ -748,6 +760,244 @@ function gateR5(kind: 'snares 2 and 4' | 'quarter snares' | 'impact, then a quie
       drops: [back], lone: m1 ? undefined : [hit], dropLate: doubt ? PROVED_LATE : undefined,
     },
   };
+}
+
+export type Percussion = 'snares on 2 and 4' | 'quarter snares' | 'claps on 2 and 4' | 'hats alone' | 'bass-killed kicks';
+export const PERCUSSION: Percussion[] = ['snares on 2 and 4', 'quarter snares', 'claps on 2 and 4', 'hats alone', 'bass-killed kicks'];
+
+/**
+ * M1's class (the gate's round 5, follow-up): after 16 bars of groove (kick, hats, offbeat bass, pad), a
+ * breakdown of `bars` with no kick and no bass carried by percussion over the pad (snares or claps on 2
+ * and 4 with hats, quarter-note snares, hats alone, or the groove's kicks through a DJ's bass kill with
+ * its hats), then the groove again. The show should rest in it, as the detector live until PR 9
+ * (79af6c0) did, and drop on the return: a marked limit (LIM_PERCUSSION) where it does not.
+ */
+function percussionBreakdown(kind: Percussion, bars: number, bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs, b1 = 16;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 16;
+  const tr = new Track(secs, 45);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  tr.pad(stop, back, 0.05);
+  for (let b = 0; b < bars * 4; b++) {
+    const t = stop + b * bs, two4 = b % 2 === 1;
+    if (kind === 'snares on 2 and 4' && two4) tr.snare(t, 0.3);
+    if (kind === 'claps on 2 and 4' && two4) tr.clap(t, 0.3);
+    if (kind === 'quarter snares') tr.snare(t, 0.3);
+    if (kind === 'bass-killed kicks') tr.killedKick(t, 0.6);
+    if (kind !== 'quarter snares') for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true });
+  tr.returns.push(back);
+  return {
+    name: 'M1: a ' + bars + '-bar breakdown with no kick and no bass, carried by ' + kind + ' over a pad, then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+export type GateM1 = '1a house break, no pad' | '1b snares and hats, no pad' | '1c claps and hats, no pad' | '1d bass kill after a loud open hat' | '1e quarter snares, no pad @120' | '1f snares after a lead' |
+  '2a cut, the room uncut' | '2b cut, a lead comes in' | '2c cut, an open hat comes in' | '2d cut, the pad swells' | '3 eighth-note snares';
+export const GATE_M1: GateM1[] = ['1a house break, no pad', '1b snares and hats, no pad', '1c claps and hats, no pad', '1d bass kill after a loud open hat', '1e quarter snares, no pad @120', '1f snares after a lead',
+  '2a cut, the room uncut', '2b cut, a lead comes in', '2c cut, an open hat comes in', '2d cut, the pad swells', '3 eighth-note snares'];
+
+/**
+ * PR 77's gate (round 1), its cases as the report gives them. 1 and 3: after 16 bars of groove, a
+ * 12-bar breakdown with no kick and no bass carried by percussion, then the groove again: the show should
+ * rest in it and drop on the return (LIM_PERCUSSION where it does not). 2: steady four on the floor at
+ * 140 BPM, the master cut 9 dB at 24.4 s, then something that does not follow the cut: the show plays
+ * peak scenes throughout (a guard).
+ */
+function gateM1(kind: GateM1): Row {
+  const name = 'gate PR77 M' + kind.charAt(0) + ': ' + kind.slice(kind.indexOf(' ') + 1).replace(/ @\d+$/, '');
+  if (kind.charAt(0) === '2') {
+    const bpm = 140, secs = 70;
+    const tr = new Track(secs, 47);
+    groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true, pad: kind !== '2d cut, the pad swells' });
+    tr.gainAt(24.4, -9);
+    const up = Math.pow(10, 9 / 20);
+    if (kind === '2a cut, the room uncut') { tr.crowd(T0, 24.4, 0.04); tr.crowd(24.4, secs - 0.5, 0.04 * up); }
+    if (kind === '2b cut, a lead comes in') tr.lead(28, secs - 0.5, bpm, 0.2);
+    if (kind === '2c cut, an open hat comes in') for (let t = beat(bpm, Math.ceil((28 - T0) * bpm / 60)); t < secs - 0.6; t += 60 / bpm) tr.hat(t + 30 / bpm, 0.8, 0.15, 1000);
+    if (kind === '2d cut, the pad swells') { tr.pad(T0, 28, 0.04); tr.pad(28, secs - 0.5, 0.12); }
+    return { name: name + ' @' + bpm, track: tr, expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] } };
+  }
+  const bpm = kind === '1e quarter snares, no pad @120' ? 120 : 128, bs = 60 / bpm, bar = 4 * bs, b1 = 16, bars = 12;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 16;
+  const tr = new Track(secs, 49);
+  const house = kind === '1a house break, no pad';
+  groove(tr, bpm, 0, b1 * 4, { bass: true, pad: !house, loudHat: kind === '1d bass kill after a loud open hat' });
+  if (house) for (let b = 0; b < b1 * 4; b++) if (b % 2 === 1) tr.snare(beat(bpm, b), 0.3);
+  if (kind === '1f snares after a lead') tr.lead(T0, stop, bpm, 0.25);
+  for (let b = 0; b < bars * 4; b++) {
+    const t = stop + b * bs, two4 = b % 2 === 1;
+    if ((house || kind === '1b snares and hats, no pad' || kind === '1f snares after a lead') && two4) tr.snare(t, 0.3);
+    if (kind === '1c claps and hats, no pad' && two4) tr.clap(t, 0.3);
+    if (kind === '1d bass kill after a loud open hat') tr.killedKick(t, 0.6);
+    if (kind === '1e quarter snares, no pad @120') tr.snare(t, 0.3);
+    if (kind === '3 eighth-note snares') { tr.snare(t, 0.3); tr.snare(t + bs / 2, 0.3); }
+    if (kind !== '1e quarter snares, no pad @120' && kind !== '3 eighth-note snares') for (let s = 1; s < 4; s++) tr.hat(t + s * bs / 4, 0.05);
+  }
+  if (kind === '1f snares after a lead' || kind === '3 eighth-note snares') tr.pad(stop, back, 0.05);
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true, pad: !house });
+  tr.returns.push(back);
+  return {
+    name: name + ' @' + bpm, track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+export type M1Carrier = 'snares 2 and 4, hats' | 'claps 2 and 4, hats' | 'quarter snares' | 'bass kill, hats' | 'snares 2 and 4, hats, after a lead';
+export const M1_CARRIERS: M1Carrier[] = ['snares 2 and 4, hats', 'claps 2 and 4, hats', 'quarter snares', 'bass kill, hats', 'snares 2 and 4, hats, after a lead'];
+export type M1Entering = 'nothing' | 'the room uncut' | 'a lead' | 'an open hat' | 'the pad swells';
+export const M1_ENTERING: M1Entering[] = ['nothing', 'the room uncut', 'a lead', 'an open hat', 'the pad swells'];
+export type M1Fast = 'eighth snares' | 'eighth claps' | 'a sixteenth snare roll';
+export const M1_FAST: M1Fast[] = ['eighth snares', 'eighth claps', 'a sixteenth snare roll'];
+
+/**
+ * M1, class 1: A PERCUSSION BREAKDOWN SHOULD REST, WHATEVER ELSE PLAYS. After 16 bars of groove (kick, hats,
+ * offbeat bass; the groove's pad unless `pad` is 0), a 12-bar breakdown with no kick and no bass, carried by
+ * percussion (snares or claps on 2 and 4 with sixteenth hats, quarter snares, the groove's kicks through a
+ * DJ's bass kill with hats, or snares after a groove with a lead), with a pad of `pad` (0: none), then the
+ * groove again. The show should rest in it and drop on the return: LIM_PERCUSSION where it does not.
+ */
+function m1Class1(kind: M1Carrier, pad: number, bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs, b1 = 16, bars = 12;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 16;
+  const tr = new Track(secs, 53);
+  groove(tr, bpm, 0, b1 * 4, { bass: true, pad: pad > 0, loudHat: kind === 'bass kill, hats' });
+  if (kind === 'snares 2 and 4, hats, after a lead') tr.lead(T0, stop, bpm, 0.25);
+  for (let b = 0; b < bars * 4; b++) {
+    const t = stop + b * bs, two4 = b % 2 === 1;
+    if ((kind === 'snares 2 and 4, hats' || kind === 'snares 2 and 4, hats, after a lead') && two4) tr.snare(t, 0.3);
+    if (kind === 'claps 2 and 4, hats' && two4) tr.clap(t, 0.3);
+    if (kind === 'quarter snares') tr.snare(t, 0.3);
+    if (kind === 'bass kill, hats') tr.killedKick(t, 0.6);
+    if (kind !== 'quarter snares') for (let h = 1; h < 4; h++) tr.hat(t + h * bs / 4, 0.05);
+  }
+  if (pad > 0) tr.pad(stop, back, pad);
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true, pad: pad > 0 });
+  tr.returns.push(back);
+  return {
+    name: 'M1 class 1: a 12-bar breakdown with no kick and no bass, ' + kind + ', ' + (pad > 0 ? 'pad ' + pad : 'no pad') + ', then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+/**
+ * M1, class 2 (a guard): A MASTER TURNED DOWN IN A STEADY GROOVE NEVER RESTS, WHATEVER ENTERS AFTER THE
+ * CUT. Four on the floor with the offbeat bass and the pad; the master cut `dB` at 24.4 s; from 28 s
+ * something that did not follow the cut (the room at its old level, a lead, an open hat, the pad swelling
+ * three times, or nothing). Peak scenes throughout, no drop. PR 77's first fix broke this class.
+ */
+function m1Class2(what: M1Entering, dB: number, bpm: number): Row {
+  const secs = 70;
+  const tr = new Track(secs, 59);
+  groove(tr, bpm, 0, Math.floor((secs - T0) * bpm / 60), { bass: true, pad: what !== 'the pad swells' });
+  tr.gainAt(24.4, -dB);
+  const up = Math.pow(10, dB / 20);
+  if (what === 'the room uncut') { tr.crowd(T0, 24.4, 0.04); tr.crowd(24.4, secs - 0.5, 0.04 * up); }
+  if (what === 'a lead') tr.lead(28, secs - 0.5, bpm, 0.2);
+  if (what === 'an open hat') for (let t = beat(bpm, Math.ceil((28 - T0) * bpm / 60)); t < secs - 0.6; t += 60 / bpm) tr.hat(t + 30 / bpm, 0.8, 0.15, 1000);
+  if (what === 'the pad swells') { tr.pad(T0, 28, 0.04); tr.pad(28, secs - 0.5, 0.12); }
+  return {
+    name: 'M1 class 2: four on the floor, the master cut ' + dB + ' dB at 24.4 s, then ' + what + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/**
+ * M1, class 3: A BREAKDOWN SHOULD BEGIN WHILE HITS COME FASTER THAN A QUARTER SECOND. After 16 bars of
+ * groove, 12 bars with no kick and no bass of eighth snares, eighth claps or a sixteenth snare roll straight
+ * out of the groove (a pad of `pad`, 0: none), then the groove again: the show should rest in it and drop on
+ * the return (LIM_PERCUSSION where it does not: the kick test hears the hits as kicks).
+ */
+function m1Class3(what: M1Fast, pad: number, bpm: number): Row {
+  const bs = 60 / bpm, bar = 4 * bs, b1 = 16, bars = 12;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 16;
+  const tr = new Track(secs, 61);
+  groove(tr, bpm, 0, b1 * 4, { bass: true, pad: pad > 0 });
+  const per = what === 'a sixteenth snare roll' ? 4 : 2;
+  for (let b = 0; b < bars * 4; b++) for (let s = 0; s < per; s++) {
+    const t = stop + b * bs + s * bs / per;
+    if (what === 'eighth claps') tr.clap(t, 0.3); else tr.snare(t, per === 4 ? 0.2 : 0.3);
+  }
+  if (pad > 0) tr.pad(stop, back, pad);
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true, pad: pad > 0 });
+  tr.returns.push(back);
+  return {
+    name: 'M1 class 3: 12 bars with no kick and no bass of ' + what + ' straight out of the groove, ' + (pad > 0 ? 'pad ' + pad : 'no pad') + ', then the return @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, stop - bs + 1.5], [back + 0.5, secs]], rest: [[stop + 6, back - 0.05]], drops: [back], drums: [[back, secs - 0.6]] },
+  };
+}
+
+export type M1Layer = 'claps on 2 and 4 on the kicks' | 'snares on 2 and 4 on the kicks' | 'a crash on every downbeat' | 'claps on 2 and 4 on the kicks, the master cut 9 dB';
+export const M1_LAYERS: M1Layer[] = ['claps on 2 and 4 on the kicks', 'snares on 2 and 4 on the kicks', 'a crash on every downbeat', 'claps on 2 and 4 on the kicks, the master cut 9 dB'];
+
+/**
+ * M1, what the kick test must still hear (a guard for any test that tells a kick from a snare): a groove
+ * whose kicks share their onset with a clap, a snare or a crash, also after a master cut. Peak scenes
+ * throughout, no drop.
+ */
+function m1Layered(what: M1Layer, bpm: number): Row {
+  const secs = 50;
+  const tr = new Track(secs, 67);
+  const n = Math.floor((secs - T0) * bpm / 60);
+  groove(tr, bpm, 0, n, { bass: true });
+  for (let b = 0; b < n; b++) {
+    const t = beat(bpm, b);
+    if (b % 2 === 1 && what.indexOf('claps') === 0) tr.clap(t, 0.3);
+    if (b % 2 === 1 && what.indexOf('snares') === 0) tr.snare(t, 0.35);
+    if (b % 4 === 0 && what === 'a crash on every downbeat') tr.hat(t, 0.6, 0.6, 3000);
+  }
+  if (what.indexOf('cut') >= 0) tr.gainAt(24.4, -9);
+  return {
+    name: 'M1 must hear: four on the floor, ' + what + ' @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/**
+ * A guard (the DJ's call: 'a kick with no bass under it: keep as is'): after 16 bars of groove, the kick plays on
+ * with its bass filtered out (`stages` high-passes at `hz`, gentler than a DJ's bass kill) and the bass line gone,
+ * for `bars` bars, with the sixteenth hats or without them, the pad on; then the groove again. The show holds
+ * its peak scenes throughout and flashes no drop. A test that tells a kick from a snare at the onset can stop
+ * hearing these kicks (in real tracks a filtered kick looks like a snare in all three of the engine's bands):
+ * this row is what such a change must keep.
+ */
+function keptKick(bars: number, bpm: number, hats: boolean, hz: number, stages = 1): Row {
+  const bs = 60 / bpm, bar = 4 * bs, b1 = 16;
+  const stop = T0 + b1 * bar, back = stop + bars * bar, secs = back + 8 * bar;
+  const tr = new Track(secs, 71);
+  groove(tr, bpm, 0, b1 * 4, { bass: true });
+  for (let b = 0; b < bars * 4; b++) {
+    const t = stop + b * bs;
+    tr.cutKick(t, 0.6, hz, stages);
+    if (hats) for (let h = 1; h < 4; h++) tr.hat(t + h * bs / 4, 0.05);
+  }
+  tr.pad(stop, back, 0.04);
+  groove(tr, bpm, (b1 + bars) * 4, Math.floor((secs - T0) / bs), { bass: true });
+  return {
+    name: 'kick-only guard: after the groove ' + bars + ' bars of the kick with its bass filtered out (high-pass ' + hz + ' Hz' + (stages > 1 ? ' twice' : '') + '), ' + (hats ? 'hats on' : 'no hats') + ', then the groove @' + bpm,
+    track: tr,
+    expect: { bpm: bpm, peak: [[6, secs]], drops: [], drums: [[T0, secs - 0.6]] },
+  };
+}
+
+/** M1's three classes, what the kick test must still hear and the kick-only guard, each class a table of its own. */
+export function m1Rows(): Row[] {
+  const out: Row[] = [];
+  for (const k of M1_CARRIERS) for (const pad of [0, 0.03, 0.05]) for (const bpm of [120, 128, 140]) out.push(m1Class1(k, pad, bpm));
+  for (const w of M1_ENTERING) for (const dB of [6, 9, 12]) for (const bpm of [128, 140]) out.push(m1Class2(w, dB, bpm));
+  for (const w of M1_FAST) for (const pad of [0, 0.05]) for (const bpm of [128, 140]) out.push(m1Class3(w, pad, bpm));
+  for (const w of M1_LAYERS) for (const bpm of [128, 140]) out.push(m1Layered(w, bpm));
+  // The cut: one high-pass at 150 or 300 Hz, two at 250 Hz (two at 300 Hz is a DJ's bass kill: M1's class, where the show rests)
+  const cuts: [number, number][] = [[150, 1], [300, 1], [250, 2]];
+  for (const bars of [8, 32]) for (const bpm of [128, 140]) for (const hats of [true, false]) for (const c of cuts) out.push(keptKick(bars, bpm, hats, c[0], c[1]));
+  return out;
 }
 
 /**
@@ -1392,6 +1642,29 @@ export function sweeps(): Row[] {
   return out;
 }
 
+/**
+ * The limit table (limit-table.json, written by `node scripts/detector-phases.mjs --write-limits` from a sweep of
+ * main's detector): for each row and hop phase where main fails a check its own limit does not excuse, the limit of
+ * the table that names it and those checks. Applied to the rows for this run's phase only, so a row that main gets
+ * right at a phase is held to it there. A table row that names no row of the table's rows is an error. The sweep's
+ * writer (--write-limits) runs its shards with NO_LIMIT_TABLE=1: they load without the old table (which may name a
+ * row renamed or removed since), and their failures beyond each row's own limit are the new table's cells.
+ */
+export interface LimitTable { cells: { row: string; limit: string; phases: { [k: string]: string[] } }[] }
+export function applyLimitTable(all: Row[], phase: number, t: LimitTable, env: { [k: string]: string | undefined }): void {
+  if (env.NO_LIMIT_TABLE === '1') return;
+  const byName = new Map(all.map(function (r) { return [r.name, r]; }));
+  for (const c of t.cells) {
+    const r = byName.get(c.row);
+    if (!r) throw new Error('limit table: no row named ' + c.row + ' (regenerate it: scripts/detector-phases.mjs --write-limits)');
+    const text = TABLE_LIMITS[c.limit];
+    if (!text) throw new Error('limit table: no limit named ' + c.limit);
+    const kinds = c.phases[String(phase)];
+    const at = Object.keys(c.phases).sort().join(', ');
+    if (kinds) r.phaseLimit = { limit: c.limit + ': ' + text + ' (this row: at hop phases ' + at + ' of 8)', kinds: kinds };
+  }
+}
+
 export function rows(): Row[] {
   const out: Row[] = [];
   // A loud room: a held sub under the kick. The louder hat is an open hat
@@ -1464,5 +1737,10 @@ export function rows(): Row[] {
   for (const r of lateBassRows()) out.push(r);
   for (const r of round2Rows()) out.push(r);
   for (const r of round3Rows()) out.push(r);
-  return out.concat(sweeps());
+  for (const k of PERCUSSION) for (const bars of [8, 12]) for (const bpm of [120, 128, 140]) out.push(percussionBreakdown(k, bars, bpm));
+  for (const k of GATE_M1) out.push(gateM1(k));
+  for (const r of m1Rows()) out.push(r);
+  const all = out.concat(sweeps());
+  applyLimitTable(all, hopPhase(), limitTable as LimitTable, process.env);
+  return all;
 }
