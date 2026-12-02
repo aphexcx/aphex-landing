@@ -46,24 +46,26 @@ export function tradeAt(r, b) {
 
 /**
  * A listed row worse than the base at no phase of a whole sweep (all 8, every base phase there): a spare acceptance,
- * a problem (as a spare excuse is). Anything less than the whole sweep compared: no verdict here.
+ * a problem (as a spare excuse is). Anything less than the whole sweep compared: no verdict here, also for a row
+ * compared at fewer than all 8 phases (its row or its base row missing or thrown at one: PR 104's gate, minor 3).
  */
 export function spareTrades(byPhase, base) {
   const ks = Object.keys(byPhase).sort();
   if (base === undefined || ks.join(',') !== '0,1,2,3,4,5,6,7' || !ks.every(function (k) { return base && Array.isArray(base[k]); })) return [];
-  const listed = new Map(), worse = new Set(), unjudged = new Set();
+  const listed = new Map(), worse = new Set(), compared = new Map();
   for (const k of ks) {
     const B = new Map(base[k].map(function (b) { return [b.name, b]; }));
     for (const r of byPhase[k]) {
       if (!r.trade) continue;
       listed.set(r.name, r.trade);
       const b = B.get(r.name);
-      if (!b || threw(b) || threw(r)) unjudged.add(r.name); // no comparison at this phase: no verdict on the row
-      else if (tradeAt(r, b)) worse.add(r.name);
+      if (!b || threw(b) || threw(r)) continue; // no comparison at this phase
+      compared.set(r.name, (compared.get(r.name) || 0) + 1);
+      if (tradeAt(r, b)) worse.add(r.name);
     }
   }
   const out = [];
-  for (const [n, lim] of listed) if (!worse.has(n) && !unjudged.has(n)) out.push(n + ' (' + lim + ') is worse than the base at no phase: a spare acceptance (take it off the trade list)');
+  for (const [n, lim] of listed) if (!worse.has(n) && compared.get(n) === ks.length) out.push(n + ' (' + lim + ') is worse than the base at no phase: a spare acceptance (take it off the trade list)');
   return out;
 }
 
