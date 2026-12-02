@@ -1,18 +1,23 @@
 // The sweep's last step, the one place that decides what it writes (scripts/detector-phases.mjs runs the shards, then
 // calls settle; test/detector-phases.test.ts calls it on made-up shard outputs in a temp folder). First it reads and
 // judges everything and collects every problem of the run; only then does it write, and nothing from a problem:
-//   - <label>-p<k>.json only for a phase with no problem (an earlier file there is left as it was, and named);
-//   - the limit table (--write-limits) only when the whole run had no problem; otherwise the file is as it was.
+//   - <label>-p<k>.json only for a phase with no problem (an earlier file there is left as it was, and named): the
+//     phase table records that label's own run, its red rows (FAIL, invariant A) included; the comparison is not in it;
+//   - the limit table (--write-limits) only from a GREEN run: one value, `green`, gives the exit code and decides this
+//     write; a red run (a problem, an invariant A row, anything that makes `bad`) leaves the file as it was.
 // A comparison that was asked for and cannot be made (--base and no base table, a row on one side only, a base row
 // that threw; the limit table unreadable, or changed on disk while the shards ran) is a problem, never a skip.
 //
 //   settle({ dir, tableFile, tableText, label, base, phases, writeLimits, checkLimits, stamp, shards: { [k]: shard[] } })
 //     dir: dist/phase (the phase tables, <label>-p<k>.json, and the base's);  tableFile: the limit table;
 //     tableText: that file as the sweep read it before its shards ran;  shards[k]: what each shard of phase k left
-//   -> { lines, problems, written, bad }   (lines to print; every problem; the files written; bad > 0: exit 1)
+//   -> { lines, problems, written, bad, green }   (lines to print; every problem; the files written; green = bad 0)
 // Under --write-limits the shards ran without the old table, so their FAILs are the new table's cells, not a red: the
 // run is red on a problem or an invariant A row. Otherwise every FAIL is red, and under --check-limits a table that
-// differs from the one this sweep would write.
+// differs from the one this sweep would write. invA.checks (a check the base passes on a row that is not ok on the
+// base, or that this run's row fails inside its own limit) are printed, not counted: invariant A is over rows, a
+// check inside a row's own limit is excused by that limit by design (the limit table never takes one), and a check
+// beyond it is counted already, as a FAIL or (--write-limits --base) as a regression problem.
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatTable, judgePhase, limitTableFrom, says } from './phase-judge.mjs';
@@ -21,7 +26,7 @@ function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
 
 export function settle(o) {
   const lines = [], problems = [], writes = [], written = [];
-  let bad = 0;
+  let bad = 0, invARows = 0;
   const byPhase = {}, baseByPhase = o.base ? {} : undefined;
   // 1. Read and judge every phase (nothing is written here)
   for (const k of o.phases) {
@@ -42,6 +47,7 @@ export function settle(o) {
       for (const r of v.invA.rows) lines.push('    - ' + r.name + ': ' + says(r));
       for (const c2 of v.invA.checks) lines.push('    check ' + c2);
     }
+    invARows += v.invA ? v.invA.rows.length : 0;
     bad += (o.writeLimits ? 0 : v.fails.length) + (v.invA ? v.invA.rows.length : 0);
     const f = path.join(o.dir, o.label + '-p' + k + '.json');
     if (!v.problems.length) writes.push({ file: f, text: JSON.stringify(v.rows, null, 1) });
@@ -67,11 +73,13 @@ export function settle(o) {
   }
   for (const pr of problems) if (pr.slice(0, 12) === 'limit table:') lines.push('  PROBLEM ' + pr);
   bad += problems.length;
-  // 3. Write: a phase table only from a phase with no problem, the limit table only from a run with none
+  // 3. One verdict for the run: it gives the exit code (bad) and decides the limit table's write, nothing beside it
+  const green = bad === 0;
+  // 4. Write: a phase table only from a phase with no problem, the limit table only from a green run
   for (const w of writes) { fs.writeFileSync(w.file, w.text); written.push(w.file); }
   if (table !== null) {
-    if (problems.length) lines.push('limit table NOT written: ' + problems.length + ' problem(s) in this run; ' + o.tableFile + ' is as it was');
+    if (!green) lines.push('limit table NOT written: the run is red (' + problems.length + ' problem(s), ' + invARows + ' invariant A row(s)); ' + o.tableFile + ' is as it was');
     else { fs.writeFileSync(o.tableFile, table); written.push(o.tableFile); lines.push('limit table written: ' + count + ' rows (' + o.tableFile + ')'); }
   }
-  return { lines: lines, problems: problems, written: written, bad: bad };
+  return { lines: lines, problems: problems, written: written, bad: bad, green: green };
 }

@@ -50,7 +50,14 @@ const stamp = o.label + '-' + Date.now().toString(36) + '-' + process.pid;
 const bundle = path.join(out, 'detector-' + stamp + '.test.js');
 const esb = spawnSync(path.join(root, 'node_modules', '.bin', 'esbuild'),
   ['test/detector.test.ts', '--bundle', '--platform=node', '--outfile=' + bundle, '--log-level=warning'], { cwd: root, stdio: 'inherit' });
-if (esb.status !== 0) process.exit(esb.status || 1);
+// This run's bundle goes with the run, however it ends (an error, or Ctrl-C / a kill: they end through exit too)
+process.on('exit', function () { fs.rmSync(bundle, { force: true }); });
+process.on('SIGINT', function () { process.exit(130); });
+process.on('SIGTERM', function () { process.exit(143); });
+if (esb.status !== 0) {
+  console.log('detector-phases: esbuild ' + (esb.error ? 'could not be started: ' + esb.error.message : 'exited ' + (esb.status === null ? 'on signal ' + esb.signal : esb.status)));
+  process.exit(esb.status || 1);
+}
 
 function shardFile(k, i, ext) { return path.join(root, 'dist', 'test', 'detector-' + o.label + '-p' + k + '-' + i + 'of' + o.shards + ext); }
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } }
@@ -73,7 +80,6 @@ for (const k of o.phases) {
   console.log('phase ' + k + '/8 ran: ok ' + v.counts.ok + ', limit ' + v.counts.limit + ', FAIL ' + v.counts.FAIL + ', problems ' + v.problems.length +
     ' (the shards exited ' + codes.join(', ') + '; ' + Math.round((Date.now() - s0) / 1000) + ' s)');
 }
-fs.rmSync(bundle, { force: true });
 const r = settle({ dir: out, tableFile: tableFile, tableText: tableText, label: o.label, base: o.base, phases: o.phases,
   writeLimits: o.writeLimits, checkLimits: o.checkLimits, stamp: stamp, shards: shards });
 for (const line of r.lines) console.log(line);
