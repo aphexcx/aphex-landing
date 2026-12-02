@@ -1227,7 +1227,8 @@ test('Sign: no point of the fur goes through the bar, the faces of dots or the p
 //   the dots; the dots' own column is left out, they stay clear), two (an edge: a long one, or one of an end's four),
 //   three (a corner). An edge is three sectors round it and a corner four (its diagonal and towards each of its three
 //   faces): the fuzz must stand out in every direction of it, as real fur does where faces meet, so each counts as its
-//   worst sector. Mirror twins (the four long edges, the eight corners, ...) are averaged: one 50 mm edge's sector
+//   worst sector. The middle third of the bar's depth over the top, the bottom and the ends is a region of its own: a
+//   pile combed both ways parts there in a bald line. Mirror twins (the four long edges, the eight corners, ...) are averaged: one 50 mm edge's sector
 //   holds a few locks only.
 // - the outline from the crowd's side (the bar seen face on): how much fur covers a band 20 to 70 mm out of the bar's
 //   outline, round each corner (three sectors, the four corners averaged) and beyond each end, against along the bar.
@@ -1246,8 +1247,10 @@ test('Sign: every edge, end and corner of the bar is as fuzzy as its faces, its 
     if (!out.length || d < D1 || d > D2) return null;
     const side = [0, 1, 2].map(function (i) { return sgn(P[i] - C[i]); });
     if (out.length === 1) {
-      if (out[0] === 0) return 'end face ' + side[0];
-      if (out[0] === 1) return side[1] === '+' ? 'top' : 'bottom';
+      // the top, the bottom and the ends are 50 mm deep: their middle third is where a pile combed both ways would part
+      const middle = Math.abs(P[2] - C[2]) < H[2] / 3 ? ' middle' : '';
+      if (out[0] === 0) return 'end face' + middle + ' ' + side[0];
+      if (out[0] === 1) return (side[1] === '+' ? 'top' : 'bottom') + middle;
       if (Math.abs(P[0]) < G.WIN_X && Math.abs(P[1]) < G.WIN_Y) return null;
       return (Math.abs(P[0]) < G.WIN_X ? 'frame above/below ' : 'frame beside ' + side[0]) + side[2];
     }
@@ -1293,6 +1296,7 @@ test('Sign: every edge, end and corner of the bar is as fuzzy as its faces, its 
   for (const k of Object.keys(vol)) (cls[twins(k)] = cls[twins(k)] || []).push((fur[k] || 0) / vol[k]);
   const mean = function (a: number[]): number { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; };
   const face = (mean(cls['top']) + mean(cls['bottom'])) / 2;
+  const middle = Math.min(mean(cls['top middle']), mean(cls['bottom middle']), mean(cls['end face middle']));
   const worst = function (prefix: string): [number, string, number] {
     let w = Infinity, at = '', twinsN = 0;
     for (const c of Object.keys(cls)) if (c.startsWith(prefix) && mean(cls[c]) < w) { w = mean(cls[c]); at = c; twinsN = cls[c].length; }
@@ -1303,7 +1307,8 @@ test('Sign: every edge, end and corner of the bar is as fuzzy as its faces, its 
   ];
   const above = mean(cls['frame above/below']), beside = worst('frame beside');
   rows.push(['the pile: the frame beside the dots, as above and below them', cls['frame above/below'].length === 2 && beside[2] === 4 && beside[0] >= 0.7 * above, (beside[0] / above).toFixed(2) + ' of above and below']);
-  for (const [name, prefix, parts, twinsN] of [['the long edges', 'long edge', 3, 4], ['the ends', 'end face', 1, 2], ['the ends\' edges along the bar\'s depth', 'end edge xy', 3, 4], ['the ends\' edges along its height', 'end edge xz', 3, 4], ['the corners', 'corner', 4, 8]] as Array<[string, string, number, number]>) {
+  rows.push(['the pile: no parting along the middle of the bar\'s depth (the top, the bottom, the ends)', middle >= 0.7 * face, (middle / face).toFixed(2) + ' of the faces at worst']);
+  for (const [name, prefix, parts, twinsN] of [['the long edges', 'long edge', 3, 4], ['the ends', 'end face', 2, 2], ['the ends\' edges along the bar\'s depth', 'end edge xy', 3, 4], ['the ends\' edges along its height', 'end edge xz', 3, 4], ['the corners', 'corner', 4, 8]] as Array<[string, string, number, number]>) {
     const w = worst(prefix);
     const nParts = Object.keys(cls).filter(function (c) { return c.startsWith(prefix); }).length;
     rows.push(['the pile: ' + name + ', every part as fuzzy as the faces', nParts === parts && w[2] === twinsN && w[0] >= 0.7 * face, (w[0] / face).toFixed(2) + ' of the faces at worst (' + w[1] + ', ' + nParts + ' parts of ' + w[2] + ' twins)']);

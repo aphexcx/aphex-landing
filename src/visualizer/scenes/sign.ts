@@ -1101,18 +1101,20 @@ function furData(k: LockKind, scale: number): FurData {
   const FRAME_X = WIN_X + MARGIN_FUR, FRAME_Y = WIN_Y + MARGIN_FUR;
   const COAT = 1000 / (2 * BAR_X * -BAR_BACK);                       // locks a square metre of the coat
   const FRAME = 560 / (2 * BAR_X * (BAR_Y - FRAME_Y));                // ... and of the frame round the dots
-  // the lean towards an edge (a tangent) by the distance from it: 1 at the edge, COMB from COMB_NEAR in (the top's
-  // and the bottom's half towards each long edge), none past COMB_FAR
+  // an edge's pull on a root (a tangent of lean) by its distance from it: 1 at the edge, COMB from COMB_NEAR in, none
+  // past COMB_FAR. A root leans by the near edge's pull less the opposite one's, so where the two are as near (the
+  // middle of the bar's depth) it stands straight, and the pile never parts there in a bald line
   const COMB = 0.55, COMB_NEAR = 0.025, COMB_FAR = 0.06;
   const half = [BAR_X, BAR_Y, -BAR_BACK / 2], mid = [0, 0, BAR_BACK / 2];
   const ss = THREE.MathUtils.smoothstep;
+  const pull = function (e: number): number { return COMB * (1 - ss(e, COMB_NEAR, COMB_FAR)) + (1 - COMB) * (1 - ss(e, 0, COMB_NEAR)); };
   const comb = function (axis: number) {
     return function (p: THREE.Vector3, o: THREE.Vector3): void {
       o.set(0, 0, 0);
       for (let a = 0; a < 3; a++) {
         if (a === axis) continue;
-        const r = p.getComponent(a) - mid[a], e = half[a] - Math.abs(r);
-        o.setComponent(a, Math.sign(r) * (COMB * (1 - ss(e, COMB_NEAR, COMB_FAR)) + (1 - COMB) * (1 - ss(e, 0, COMB_NEAR))));
+        const r = p.getComponent(a) - mid[a];
+        o.setComponent(a, Math.sign(r) * (pull(half[a] - Math.abs(r)) - pull(half[a] + Math.abs(r))));
       }
     };
   };
