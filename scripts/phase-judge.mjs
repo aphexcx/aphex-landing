@@ -100,3 +100,29 @@ export function limitTableFrom(byPhase, prev, base) {
 export function formatTable(how, cells) {
   return '{\n "_how": ' + JSON.stringify(how) + ',\n "cells": [\n' + cells.map(function (c) { return '  ' + JSON.stringify(c); }).join(',\n') + '\n ]\n}\n';
 }
+
+/** A row's cell in the markdown table: ok, LIMIT (the limit) and its failures, or FAIL and its failures. */
+export function verdictCell(r) {
+  return r.failures.length ? (r.excused ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok';
+}
+
+/**
+ * The sweep's options from its arguments and environment (scripts/detector-phases.mjs), each refusal a problem that
+ * names the option.  parseOptions(argv, env) -> { o: { label, shards, phases, base, writeLimits, checkLimits }, problems }
+ */
+export function parseOptions(argv, env) {
+  const problems = [];
+  function opt(name, def) { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : def; }
+  const o = {
+    label: opt('label', 'head'), shards: Number(opt('shards', '4')), phases: opt('phases', '0,1,2,3,4,5,6,7').split(',').map(Number),
+    base: opt('base', ''), writeLimits: argv.indexOf('--write-limits') >= 0, checkLimits: argv.indexOf('--check-limits') >= 0,
+  };
+  if (!(Number.isInteger(o.shards) && o.shards >= 1)) problems.push('--shards must be a whole number from 1, not ' + opt('shards'));
+  for (const k of o.phases) if (!(Number.isInteger(k) && k >= 0 && k <= 7)) problems.push('a phase must be a whole number from 0 to 7, not ' + k);
+  return { o: o, problems: problems };
+}
+
+/** The environment of shard i of n at phase k (the sweep's own variables over the caller's). */
+export function shardEnv(env, k, i, o, stamp) {
+  return Object.assign({}, env, { PAD8: String(k), QUIET: '1', SHARD: i + '/' + o.shards, TABLE_LABEL: o.label + '-p' + k, TABLE_STAMP: stamp });
+}

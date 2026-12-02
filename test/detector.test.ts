@@ -12,6 +12,9 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
+// A plain ES module beside the sweep script (no types)
+// @ts-ignore
+import { verdictCell } from '../scripts/phase-judge.mjs';
 
 /** What a wrong return may cost: two called off inside this long is a storm. */
 const STORM_SEC = 20;
@@ -241,7 +244,7 @@ after(function () {
     '|---|---|---|---|---|---|---|---|---|---|\n';
   const body = results.map(function (r) {
     return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.scenes,
-      r.failures.length ? (r.excused ? 'LIMIT (' + r.limit + '): ' : 'FAIL: ') + r.failures.join('; ') : 'ok'].join(' | ') + ' |';
+      verdictCell(r)].join(' | ') + ' |';
   }).join('\n');
   const label = tableLabel;
   fs.mkdirSync('dist/test', { recursive: true });

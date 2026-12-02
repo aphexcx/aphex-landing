@@ -1648,8 +1648,8 @@ export function sweeps(): Row[] {
  * the table that names it and those checks. Applied to the rows for this run's phase only, so a row that main gets
  * right at a phase is held to it there. A table row that names no row of the table's rows is an error.
  */
-export function applyLimitTable(all: Row[], phase: number): void {
-  const t = limitTable as { cells: { row: string; limit: string; phases: { [k: string]: string[] } }[] };
+export interface LimitTable { cells: { row: string; limit: string; phases: { [k: string]: string[] } }[] }
+export function applyLimitTable(all: Row[], phase: number, t: LimitTable = limitTable as LimitTable, env: { [k: string]: string | undefined } = process.env): void {
   const byName = new Map(all.map(function (r) { return [r.name, r]; }));
   for (const c of t.cells) {
     const r = byName.get(c.row);
