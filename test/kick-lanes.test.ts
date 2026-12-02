@@ -13,13 +13,15 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { AudioEngine, KB_GAP0, KB_HOLD, KB_LANE_ROOM, KB_LANES } from '../src/visualizer/audio';
+import { AudioEngine, KB_GAP0, KB_HOLD, KB_LANE_ROOM, KB_LANES, KICK_WAIT } from '../src/visualizer/audio';
 import { run } from './harness/run';
 import { kickLaneRows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 
 const BPM = 150;
 const HOP = 512 / 48000;
+/** The harness's frame (60 fps). */
+const FRAME_DT = 1 / 60;
 
 interface Engine {
   bpm: number; frameDt: number; bassRef: number; beatPos: number; beatKick: number; lastKick: number; beatKickTimes: number[];
@@ -174,14 +176,14 @@ test('a kick beat on any lane fires no kick effects and no flash: both stay on t
   assert.ok(row, 'the offbeat return row');
   const was = SR;
   setRate(48000);
-  const testKick: number[] = [], beatKick: number[] = [], flashes: { t: number; kickAgo: number }[] = [];
+  const testKick: number[] = [], clicks: number[] = [], beatKick: number[] = [], flashes: { t: number; kickAgo: number }[] = [];
   let lk = -1e9, bk = -1e9;
   let r: ReturnType<typeof run>;
   try {
     r = run(row.track, {
       probe: function (t, eng, _d, f) {
         const e = eng as unknown as Engine;
-        if (e.lastKick !== lk) { lk = e.lastKick; testKick.push(t); }
+        if (e.lastKick !== lk) { lk = e.lastKick; testKick.push(t); clicks.push(e.lastKick); }
         if (e.beatKick !== bk) { bk = e.beatKick; beatKick.push(t); }
         if (f.onDrop) flashes.push({ t: t, kickAgo: t - e.lastKick });
       },
@@ -190,8 +192,11 @@ test('a kick beat on any lane fires no kick effects and no flash: both stay on t
   // The lanes heard the groove (kick beats counted all through it), the kick test hardly a kick
   assert.ok(beatKick.length > 60, 'kick beats counted: ' + beatKick.length);
   assert.ok(testKick.length < 5, 'the kick test\'s kicks: ' + testKick.length);
-  // Every frame that fires the kick effects is a frame where the kick test heard a kick
-  assert.deepEqual(r.kicks, testKick, 'the kick effects fire on the kick test\'s kicks only');
+  // Every frame that fires the kick effects is the frame of a kick the kick test heard, the frame its click (lastKick)
+  // falls in: the effects fire on the click, and the kick test may hear the kick's bass up to KICK_WAIT after it (PR 77)
+  assert.equal(r.kicks.length, clicks.length, 'the kick effects fire on the kick test\'s kicks only (frames ' + r.kicks.join(', ') + '; clicks ' + clicks.join(', ') + ')');
+  r.kicks.forEach(function (t, i) { assert.ok(t >= clicks[i] && t - clicks[i] < FRAME_DT + HOP, 'the kick effects at ' + t.toFixed(3) + ' s, the kick test\'s kick\'s click at ' + clicks[i].toFixed(3) + ' s'); });
+  testKick.forEach(function (t, i) { assert.ok(t - clicks[i] < KICK_WAIT + FRAME_DT + HOP, 'the kick test hears the kick of ' + clicks[i].toFixed(3) + ' s at ' + t.toFixed(3) + ' s, within KICK_WAIT of its click'); });
   // The drop's flash comes on the kick test's kick (heard within the quarter second), at the return
   assert.equal(flashes.length, 1, 'one flash');
   assert.ok(flashes[0].kickAgo < 0.25, 'on the kick test\'s kick (' + flashes[0].kickAgo.toFixed(3) + ' s before)');
