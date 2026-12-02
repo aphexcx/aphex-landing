@@ -346,3 +346,88 @@ test('nothing written from a run with a problem: (round 4) every red --write-lim
   }
   assert.ok(red.length >= 7, 'red --write-limits runs in the table: ' + red.length + '\n' + red.join('\n'));
 });
+
+// PR 102 (the groove unheard): THE TRADE LIST. A detector change that makes some rows worse on purpose names them in
+// test/harness/rows.ts (TRADES: a limit of the table -> the rows it trades); each row the shards record carries its
+// trade's limit (`trade`). Under --base, from that one list:
+//   a. a listed row worse than the base at a phase (a check beyond its own limit the base passes there): its checks
+//      there become a cell of the trade's limit at that phase; it is an accepted trade, not an invariant A row and not
+//      a regression problem, in the write run and in a plain --base run alike;
+//   b. a row not on the list that gets worse: a regression, as ever (an invariant A row, a problem, red, nothing written);
+//   c. a listed row worse at no phase: a problem (a spare acceptance, as a spare excuse is);
+//   d. worse at 3 of 8 phases: cells at those 3 only;
+//   e. a listed row that also fails a check the base fails too: where it is not worse (phase 3) that check is a cell
+//      of the row's usual limit, as for any row (main the same); where it is worse (phase 6) the row's one excuse at
+//      that phase is the trade's, and the check main fails too goes with it (a row has one excuse per phase).
+interface TR extends FR { trade?: string }
+const TRADE = 'LIM_LANE_TRADE';
+const tr = function (name: string, kinds: string[]): TR { return Object.assign(fr(name, kinds), { trade: TRADE }); };
+const quiet = function (): TR[] { return [fr('steady @120', [])]; };
+type Cells = { row: string; limit: string; phases: { [k: string]: string[] } }[];
+interface TradeCase { name: string; head: (k: number) => TR[]; base: (k: number) => TR[]; cells: Cells; accepted: number[]; invA: number; problems: RegExp | null }
+const at = function (ks: number[], kinds: string[]): { [k: string]: string[] } { const o: { [k: string]: string[] } = {}; for (const k of ks) o[k] = kinds; return o; };
+const PAD = 'what must still rest: a sidechained pad @100', TONES = 'a breakdown on two tones beating at 2 Hz @128', GUARD = 'kick-only guard: cut';
+const TRADE_CASES: TradeCase[] = [
+  { name: 'a. a listed row worse at every phase: the trade\'s cells, an accepted trade, no invariant A row',
+    head: function () { return quiet().concat([tr(PAD, ['drop', 'rest'])]); }, base: function () { return quiet().concat([tr(PAD, [])]); },
+    cells: [{ row: PAD, limit: TRADE, phases: atAll(['drop', 'rest']) }], accepted: EVERY, invA: 0, problems: null },
+  { name: 'b. a row not on the list worse: a regression, as ever',
+    head: function (k) { return quiet().concat([fr(GUARD, k === 4 ? ['peak'] : [])]); }, base: function () { return quiet().concat([fr(GUARD, [])]); },
+    cells: [], accepted: [], invA: 1, problems: /phase 4: kick-only guard: cut fails peak, which the base passes/ },
+  { name: 'c. a listed row worse at no phase: a spare acceptance',
+    head: function () { return quiet().concat([tr(TONES, [])]); }, base: function () { return quiet().concat([tr(TONES, [])]); },
+    cells: [], accepted: [], invA: 0, problems: /two tones beating at 2 Hz @128 \(LIM_LANE_TRADE\) is worse than the base at no phase/ },
+  { name: 'd. a listed row worse at 3 of 8 phases: cells at those 3 only',
+    head: function (k) { return quiet().concat([tr(PAD, [2, 5, 7].indexOf(k) >= 0 ? ['rest'] : [])]); }, base: function () { return quiet().concat([tr(PAD, [])]); },
+    cells: [{ row: PAD, limit: TRADE, phases: at([2, 5, 7], ['rest']) }], accepted: [2, 5, 7], invA: 0, problems: null },
+  { name: 'e. a listed row that also fails a check the base fails too: its usual limit where it is not worse, the trade\'s where it is',
+    head: function (k) { return quiet().concat([tr(PAD, k === 3 ? ['drop'] : k === 6 ? ['drop', 'rest'] : [])]); },
+    base: function (k) { return quiet().concat([tr(PAD, k === 3 || k === 6 ? ['drop'] : [])]); },
+    cells: [{ row: PAD, limit: 'LIM_HOP_PHASE', phases: at([3], ['drop']) }, { row: PAD, limit: TRADE, phases: at([6], ['drop', 'rest']) }], accepted: [6], invA: 0, problems: null },
+];
+/** The rows as a sweep with `cells` applied records them at phase k (a check a cell excuses there: excused). */
+function withCells(rows: TR[], k: number, cells: Cells): TR[] {
+  return rows.map(function (r) {
+    const c = cells.filter(function (x) { return x.row === r.name && x.phases[k]; })[0];
+    return c ? Object.assign({}, r, { excused: true, table: c.phases[k], limit: c.limit }) : r;
+  });
+}
+for (const c of TRADE_CASES) {
+  test('the trade list: ' + c.name, function () {
+    const head: { [k: string]: TR[] } = {}, base: { [k: string]: TR[] } = {};
+    for (const k of EVERY) { head[k] = c.head(k); base[k] = c.base(k); }
+    // The writer's cells and problems (all 8 phases, with the base)
+    const t = limitTableFrom(head, PREV, base);
+    assert.deepEqual(t.table.cells, c.cells, 'the cells');
+    if (c.problems) assert.match(t.problems.join('\n'), c.problems); else assert.deepEqual(t.problems, [], 'no problem');
+    // Each phase's verdict, as the write run's shards record the rows (no table) and as a plain --base run does (the table)
+    for (const plain of [false, true]) {
+      const acc: number[] = [];
+      let inv = 0;
+      for (const k of EVERY) {
+        const rows = plain ? withCells(head[k], k, c.cells) : head[k];
+        const v = judgePhase({ stamp: STAMP, shards: [{ code: 0, results: rows, meta: { stamp: STAMP, expected: rows.length, total: rows.length } }], base: base[k] });
+        inv += v.invA.rows.length;
+        if ((v.invA.trades || []).length) acc.push(k);
+      }
+      const run = plain ? 'a plain --base run' : 'the write run';
+      assert.deepEqual(acc, c.accepted, run + ': the phases with an accepted trade');
+      assert.equal(inv, c.invA, run + ': invariant A rows');
+    }
+    // The whole run in a temp folder: a write run with the base writes the trade's cells when, and only when, it is green
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase-trade-'));
+    try {
+      const out = path.join(dir, 'phase'), tableFile = path.join(dir, 'limit-table.json'), tableText = formatTable(HOW, []);
+      fs.mkdirSync(out);
+      fs.writeFileSync(tableFile, tableText);
+      for (const k of EVERY) fs.writeFileSync(path.join(out, 'main-p' + k + '.json'), JSON.stringify(base[k]));
+      const shards: { [k: string]: FShard[] } = {};
+      for (const k of EVERY) shards[k] = shardsOf(head[k]);
+      const r = settle({ dir: out, tableFile: tableFile, tableText: tableText, label: 'head', base: 'main', phases: EVERY, writeLimits: true, checkLimits: false, stamp: STAMP3, shards: shards });
+      const green = !c.problems && c.invA === 0;
+      assert.equal(r.green, green, 'the write run: ' + r.lines.join('\n'));
+      assert.deepEqual(JSON.parse(fs.readFileSync(tableFile, 'utf8')).cells, green ? c.cells : [], 'the limit table on disk');
+      if (c.accepted.length) assert.match(r.lines.join('\n'), new RegExp('ACCEPTED TRADE \\(' + TRADE + '\\) at phase ' + c.accepted[0] + ': ' + c.head(0)[1].name));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+}
