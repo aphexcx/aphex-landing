@@ -103,42 +103,36 @@ const LIM_PERCUSSION = 'a breakdown with no kick and no bass carried by percussi
  */
 // The groove unheard (PR 102): the kick beats read on the clock's beat and its offbeat, a little more loosely
 const LIM_LANE_TRADE = 'a breakdown with no kick carried by a pumping (sidechained) pad or bass with hats on the beats, by two sub tones beating at 1.5 to 4 Hz, or by a rolling bass in sixteenths at full level with hats on the eighths: at some phases of the hop the kick beats (read on the clock\'s beat and its offbeat, the place within 40 ms, a peak far over the room standing from -1 dB) count its swells as kicks, so that breakdown plays under the full show instead of the calm one, and its return comes without a flash (main rests in it). The trade: on real tracks whose beat clock sits on the offbeat, or whose kick stands under a dB over a full-level rolling bass, the show stays up through the groove instead of resting in its calm shows for minutes';
-export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION, LIM_LANE_TRADE: LIM_LANE_TRADE };
+// PR 77 round 2 (c2, Afik 12-01 23:45 '77: c2'): the kick test's kick needs a kick's bass at its onset
+const LIM_KICK_ONLY = 'a stretch where the kick plays on with its bass filtered out (a high-pass at 300 Hz, or two at 250 Hz; at 150 Hz it is still a kick), with or without hats: the kick test hears no kick\'s bass under its click, as under a snare, so the show goes calm through it as through a breakdown and flashes the drop when the full groove comes back (main holds its peak scenes through it). The trade (PR 77, c2): a breakdown carried by snares, claps, hats or a DJ\'s bass kill now rests and its return drops, where main rests late or not at all; on ten real tracks the kick-only stretches cost about 80 s of calm a play on one, 15 to 31 s on another, up to 13 s on two more (and 28 s at one hop phase of eight on a fifth)';
+export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION, LIM_LANE_TRADE: LIM_LANE_TRADE, LIM_KICK_ONLY: LIM_KICK_ONLY };
 /**
  * THE TRADES: rows a detector change makes worse on purpose, each list under the limit of the table that says what the
  * audience sees. The list is the statement of the trade (its length is in the PR's first lines). Under --base the sweep
  * (scripts/phase-judge.mjs) takes a listed row where it is worse than the base as a cell of that limit at that phase,
  * an accepted trade; a row not on a list that gets worse is a regression, as ever; a listed row worse at no phase is a
- * problem (a spare acceptance). A name that is no row of the table is an error (applyTrades).
+ * problem (a spare acceptance). A name that is no row of the table is an error (applyTrades). The lists are this PR's
+ * trade only: once a trade is merged its list comes off (its rows keep their cells under its limit, main's now like any
+ * other; left on, each is a spare acceptance against a base that has it). PR 102's LIM_LANE_TRADE list came off here.
  */
 export const TRADES: { [limit: string]: string[] } = {
-  LIM_LANE_TRADE: [
-    "a breakdown on two tones (60 and 61.5 Hz) beating at 1.5 Hz, then the return @128",
-    "a breakdown on two tones (60 and 62 Hz) beating at 2 Hz and a pad, then the return @128",
-    "a breakdown on two tones (60 and 62 Hz) beating at 2 Hz, then the return @128",
-    "a breakdown on two tones (60 and 62.5 Hz) beating at 2.5 Hz and a pad, then the return @128",
-    "a breakdown on two tones (60 and 62.5 Hz) beating at 2.5 Hz, then the return @128",
-    "a breakdown on two tones (60 and 63 Hz) beating at 3 Hz and a pad, then the return @128",
-    "a breakdown on two tones (60 and 63 Hz) beating at 3 Hz, then the return @128",
-    "a breakdown on two tones (60 and 64 Hz) beating at 4 Hz and a pad, then the return @128",
-    "a breakdown on two tones (60 and 64 Hz) beating at 4 Hz, then the return @128",
-    "what must still rest: a breakdown on a rolling bass in sixteenths, hats on the eighths, then the return @128",
-    "what must still rest: a breakdown on a sidechained bass (no kick; back over 150 ms), hats on the beats, then the return @100",
-    "what must still rest: a breakdown on a sidechained bass (no kick; back over 150 ms), hats on the beats, then the return @140",
-    "what must still rest: a breakdown on a sidechained bass (no kick; back over 300 ms), hats on the beats, then the return @90",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @100",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @128",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @140",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @150",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 150 ms), hats on the beats, then the return @90",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @100",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @140",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 300 ms), hats on the beats, then the return @90",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @100",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @128",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @140",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @150",
-    "what must still rest: a breakdown on a sidechained pad (no kick; back over 80 ms), hats on the beats, then the return @90",
+  LIM_KICK_ONLY: [
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @128",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @140",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @128",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @140",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @128",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @140",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @128",
+    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @140",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @128",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @140",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @128",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @140",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @128",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @140",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @128",
+    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @140",
   ],
 };
 const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
@@ -1007,7 +1001,8 @@ function m1Layered(what: M1Layer, bpm: number): Row {
  * for `bars` bars, with the sixteenth hats or without them, the pad on; then the groove again. The show holds
  * its peak scenes throughout and flashes no drop. A test that tells a kick from a snare at the onset can stop
  * hearing these kicks (in real tracks a filtered kick looks like a snare in all three of the engine's bands):
- * this row is what such a change must keep.
+ * this row is what such a change must keep. PR 77's c2 (Afik's newer word, 12-01 23:45: '77: c2') keeps the cut
+ * at 150 Hz and trades the deeper ones: at 300 Hz, or twice at 250 Hz, the show goes calm (TRADES, LIM_KICK_ONLY).
  */
 function keptKick(bars: number, bpm: number, hats: boolean, hz: number, stages = 1): Row {
   const bs = 60 / bpm, bar = 4 * bs, b1 = 16;
