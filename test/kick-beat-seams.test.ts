@@ -105,7 +105,7 @@ const SEAMS: Seam[] = [
       // The frame after the gap keeps the last second of hops (from 19.95 s): no reading begun before is judged
       const stale = after.filter(function (j) { return j.from < 19.9 || j.peak < 19.9; });
       assert.deepEqual(stale, [], 'no beat judged after the gap was read from hops before the ones it kept');
-      assert.ok(after[0].run <= 1, 'the run starts over after the gap (first beat after it: run ' + after[0].run + ')');
+      for (const j of after.slice(0, 2)) assert.ok(j.run <= 1, 'the run starts over after the gap (lane ' + j.lane + ', its first beat after it: run ' + j.run + ')');
     },
   },
   {
@@ -124,7 +124,7 @@ const SEAMS: Seam[] = [
       assert.ok(after.length > 10, 'beats are read after the stall');
       const stale = after.filter(function (j) { return j.from < 21.85 || j.peak < 21.85; });
       assert.deepEqual(stale, [], 'no beat judged after the stall was read from hops before its end');
-      assert.ok(after[0].run <= 1, 'the run starts over after the stall (first beat after it: run ' + after[0].run + ')');
+      for (const j of after.slice(0, 2)) assert.ok(j.run <= 1, 'the run starts over after the stall (lane ' + j.lane + ', its first beat after it: run ' + j.run + ')');
     },
   },
   {
@@ -139,7 +139,7 @@ const SEAMS: Seam[] = [
       feedSpan(feed, 4.3, 5.45);
       const after = log.slice(was);
       assert.deepEqual(after.filter(function (j) { return j.peak < at; }), [], 'no beat judged after the new input holds a peak from before it');
-      assert.ok(after[0].run <= 1, 'the run starts over (first beat after it: run ' + after[0].run + ')');
+      for (const j of after.slice(0, 2)) assert.ok(j.run <= 1, 'the run starts over (lane ' + j.lane + ', its first beat after it: run ' + j.run + ')');
       const five = after.filter(function (j) { return j.lane === 0 && j.beat === 5; });
       assert.equal(five.length === 1 && five[0].run, 1, 'the next whole beat is read and starts a new run');
     },

@@ -46,7 +46,7 @@ for (const c of CASES) {
 // The limit table's writer (scripts/phase-judge.mjs limitTableFrom): only the checks a row fails beyond its own limit,
 // only at the phases where it fails them, never a check the base passes (a regression is not a limit)
 // @ts-ignore
-import { limitTableFrom } from '../scripts/phase-judge.mjs';
+import { limitFor, limitTableFrom, spareTrades } from '../scripts/phase-judge.mjs';
 interface W extends R { own: string[] }
 const w = function (name: string, kinds: string[], own: string[] = []): W { return { name: name, failures: kinds.map(function (k) { return k + ' failed'; }), kinds: kinds, excused: false, own: own }; };
 function sweep(perPhase: (k: number) => W[]): { [k: string]: W[] } { const o: { [k: string]: W[] } = {}; for (let k = 0; k < 8; k++) o[k] = perPhase(k); return o; }
@@ -359,14 +359,27 @@ test('nothing written from a run with a problem: (round 4) every red --write-lim
 //   e. a listed row that also fails a check the base fails too: where it is not worse (phase 3) that check is a cell
 //      of the row's usual limit, as for any row (main the same); where it is worse (phase 6) the row's one excuse at
 //      that phase is the trade's, and the check main fails too goes with it (a row has one excuse per phase).
+//   g. (PR 102's gate, minor 3) a base row that threw at a phase: no comparison there (no accepted trade, no cell), and
+//      a row with such a phase gets no spare verdict (not every base phase is there for it);
+//   h. a trade merged before (the list is a PR's own: once merged, its rows come off it and live on as cells of its
+//      limit): off the list, they keep their limit's name under --base and are no problem; and a new cell of a row of
+//      the merged trade's class with no name before (the 4 Hz two-tone row once its own limit excuses only its late
+//      drop: PR 102's gate, minor 4) gets that limit's name from limitFor, by the row's name.
 interface TR extends FR { trade?: string }
 const TRADE = 'LIM_LANE_TRADE';
 const tr = function (name: string, kinds: string[]): TR { return Object.assign(fr(name, kinds), { trade: TRADE }); };
 const quiet = function (): TR[] { return [fr('steady @120', [])]; };
 type Cells = { row: string; limit: string; phases: { [k: string]: string[] } }[];
-interface TradeCase { name: string; head: (k: number) => TR[]; base: (k: number) => TR[]; cells: Cells; accepted: number[]; invA: number; problems: RegExp | null }
+interface TradeCase {
+  name: string; head: (k: number) => TR[]; base: (k: number) => TR[]; cells: Cells; accepted: number[]; invA: number; problems: RegExp | null;
+  prev?: Cells;         // the limit table before the run (none: an empty one)
+  red?: boolean;        // the write run is red for a problem judgePhase names (beside limitTableFrom's)
+  more?: () => void;    // a further check of the case
+}
 const at = function (ks: number[], kinds: string[]): { [k: string]: string[] } { const o: { [k: string]: string[] } = {}; for (const k of ks) o[k] = kinds; return o; };
 const PAD = 'what must still rest: a sidechained pad @100', TONES = 'a breakdown on two tones beating at 2 Hz @128', GUARD = 'kick-only guard: cut';
+const TONES4 = 'a breakdown on two tones (60 and 64 Hz) beating at 4 Hz, then the return @128';
+const threwRow = function (name: string): TR { return Object.assign(fr(name, ['threw']), { trade: TRADE }); };
 const TRADE_CASES: TradeCase[] = [
   { name: 'a. a listed row worse at every phase: the trade\'s cells, an accepted trade, no invariant A row',
     head: function () { return quiet().concat([tr(PAD, ['drop', 'rest'])]); }, base: function () { return quiet().concat([tr(PAD, [])]); },
@@ -390,6 +403,24 @@ const TRADE_CASES: TradeCase[] = [
     head: function (k) { return quiet().concat([Object.assign(fr(TONES, k >= 1 ? ['rest', 'drop'] : []), { own: ['*'], excused: k >= 1, trade: TRADE })]); },
     base: function () { return quiet().concat([Object.assign(fr(TONES, []), { own: ['*'], trade: TRADE })]); },
     cells: [], accepted: [1, 2, 3, 4, 5, 6, 7], invA: 0, problems: null },
+  { name: 'g. a base row that threw at a phase: no comparison there, and no spare verdict for that row',
+    head: function () { return quiet().concat([tr(PAD, ['rest'])]); },
+    base: function (k) { return quiet().concat([k === 2 ? threwRow(PAD) : tr(PAD, [])]); },
+    cells: [{ row: PAD, limit: TRADE, phases: at([0, 1, 3, 4, 5, 6, 7], ['rest']) }], accepted: [0, 1, 3, 4, 5, 6, 7], invA: 0,
+    problems: /phase 2: what must still rest: a sidechained pad @100: its row in the base threw \(no comparison\): no cell from it/, red: true,
+    more: function () {
+      // The same row passing at every phase, its base row thrown at phase 2: compared at 7 phases only, so no verdict
+      const head: { [k: string]: TR[] } = {}, base: { [k: string]: TR[] } = {};
+      for (const k of EVERY) { head[k] = [tr(PAD, [])]; base[k] = [k === 2 ? threwRow(PAD) : tr(PAD, [])]; }
+      assert.deepEqual(spareTrades(head, base), [], 'no spare acceptance from a sweep compared at 7 phases');
+    } },
+  { name: 'h. a trade merged before: its rows, off the list, keep their limit\'s name under --base and are no problem',
+    head: function () { return quiet().concat([fr(PAD, ['rest']), fr(TONES4, ['drop', 'rest'], ['drop'])]); },
+    base: function () { return quiet().concat([fr(PAD, ['rest']), fr(TONES4, ['drop', 'rest'], ['drop'])]); },
+    prev: [{ row: PAD, limit: TRADE, phases: atAll(['rest']) }],
+    cells: [{ row: TONES4, limit: TRADE, phases: atAll(['rest']) }, { row: PAD, limit: TRADE, phases: atAll(['rest']) }],
+    accepted: [], invA: 0, problems: null,
+    more: function () { assert.equal(limitFor(TONES4), TRADE, 'the 4 Hz two-tone row\'s new cell is named by its class'); } },
 ];
 /** The rows as a sweep with `cells` applied records them at phase k (a check a cell excuses there: excused). */
 function withCells(rows: TR[], k: number, cells: Cells): TR[] {
@@ -403,7 +434,8 @@ for (const c of TRADE_CASES) {
     const head: { [k: string]: TR[] } = {}, base: { [k: string]: TR[] } = {};
     for (const k of EVERY) { head[k] = c.head(k); base[k] = c.base(k); }
     // The writer's cells and problems (all 8 phases, with the base)
-    const t = limitTableFrom(head, PREV, base);
+    const prev = c.prev ? { _how: PREV._how, cells: c.prev } : PREV;
+    const t = limitTableFrom(head, prev, base);
     assert.deepEqual(t.table.cells, c.cells, 'the cells');
     if (c.problems) assert.match(t.problems.join('\n'), c.problems); else assert.deepEqual(t.problems, [], 'no problem');
     // Each phase's verdict, as the write run's shards record the rows (no table) and as a plain --base run does (the table)
@@ -423,17 +455,18 @@ for (const c of TRADE_CASES) {
     // The whole run in a temp folder: a write run with the base writes the trade's cells when, and only when, it is green
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase-trade-'));
     try {
-      const out = path.join(dir, 'phase'), tableFile = path.join(dir, 'limit-table.json'), tableText = formatTable(HOW, []);
+      const out = path.join(dir, 'phase'), tableFile = path.join(dir, 'limit-table.json'), tableText = formatTable(HOW, c.prev || []);
       fs.mkdirSync(out);
       fs.writeFileSync(tableFile, tableText);
       for (const k of EVERY) fs.writeFileSync(path.join(out, 'main-p' + k + '.json'), JSON.stringify(base[k]));
       const shards: { [k: string]: FShard[] } = {};
       for (const k of EVERY) shards[k] = shardsOf(head[k]);
       const r = settle({ dir: out, tableFile: tableFile, tableText: tableText, label: 'head', base: 'main', phases: EVERY, writeLimits: true, checkLimits: false, stamp: STAMP3, shards: shards });
-      const green = !c.problems && c.invA === 0;
+      const green = !c.red && !c.problems && c.invA === 0;
       assert.equal(r.green, green, 'the write run: ' + r.lines.join('\n'));
-      assert.deepEqual(JSON.parse(fs.readFileSync(tableFile, 'utf8')).cells, green ? c.cells : [], 'the limit table on disk');
+      assert.deepEqual(JSON.parse(fs.readFileSync(tableFile, 'utf8')).cells, green ? c.cells : c.prev || [], 'the limit table on disk');
       if (c.accepted.length) assert.match(r.lines.join('\n'), new RegExp('ACCEPTED TRADE \\(' + TRADE + '\\) at phase ' + c.accepted[0] + ': ' + c.head(0)[1].name));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    if (c.more) c.more();
   });
 }
