@@ -52,6 +52,13 @@ const SPAN_W = [1, 0.8, 0.5, 0.6, 0.5];
 // this many beats (two bars: four on the floor, half time and broken beats
 // alike); a first kick with none after it was a lone hit and is called off.
 const PROOF_BEATS = 8;
+// A kick's bass (PR 77's class 1, a breakdown carried by snares or claps): at its onset it stands out of the
+// room's bass level at least KICK_OVER_MIDS as far as its mids stand out of theirs, or it reaches KICK_BASS
+// of the room's bass level within KICK_WAIT s of its click. Bass and mids each against their own room level:
+// a turn of the master moves neither the share nor, for minutes, the room level
+export const KICK_OVER_MIDS = 0.4;
+export const KICK_BASS = 0.4;
+export const KICK_WAIT = 0.15;
 // After a return that was called off, every return for this long waits for
 // its proof inside the breakdown (no flash, no cut until a second kick): a
 // wrong return costs the audience one flash, never a storm.
@@ -241,6 +248,9 @@ export class AudioEngine {
   private bfMean = 0;
   private bfVar = 0;
   private bfPrev = 0;
+  private ebPrev = 0;        // the previous hop's bass and mid energy (the onset's own hop, judged one hop later)
+  private emPrev = 0;
+  private kickWait = -1;     // a jump in the bass band waiting up to KICK_WAIT for a kick's bass (-1: none)
   private lastKick = -1e9;
   private kickTimes: number[] = [];
   // Kick beats (the state's reading on the beat clock, in lanes)
@@ -650,6 +660,7 @@ export class AudioEngine {
     if (!hearing) {
       this.inBreakdown = false;
       this.waitKick = -1;
+      this.kickWait = -1;
       this.kbOver();
     }
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
@@ -773,6 +784,13 @@ export class AudioEngine {
     this.backLastDrop = -1e9;
   }
 
+  /** The kick test hears a kick at t (its click's hop): the one place lastKick and kickTimes take one. */
+  private hearKick(t: number): void {
+    this.kickWait = -1;
+    this.lastKick = t;
+    this.kickTimes.push(t);
+  }
+
   /** One ~10ms hop of band energies (mean square per band). */
   private block(t: number, now: number, eB: number, eM: number, eH: number): void {
     const dt = this.hop;
@@ -798,17 +816,31 @@ export class AudioEngine {
     const thresh = this.odfMean + 1.5 * Math.sqrt(this.odfVar) + 2.0;
     // Peak picking on the previous hop
     const p = this.odfPrev;
+    // A jump waiting for a kick's bass: heard (at its own time, the click's) once the bass reaches KICK_BASS
+    // of the room's level, or nothing once KICK_WAIT has passed (a kick whose sub peaks after its click)
+    if (this.kickWait >= 0) {
+      if (t < this.kickWait || t - this.kickWait > KICK_WAIT) this.kickWait = -1;
+      else if (eB >= KICK_BASS * this.bassRef) this.hearKick(this.kickWait);
+    }
     if (this.signal && p > thresh && p >= odf && p > this.odfPrev2 && t - this.lastOnset > 0.1) {
-      // A kick is an onset that is also a clear jump in the bass band
-      const kick = Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0;
-      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6), kick);
-      if (kick) {
-        this.lastKick = t;
-        this.kickTimes.push(t);
+      // A kick is an onset that is also a clear jump in the bass band (the kick effects fire on that), whose
+      // bass is a kick's: at its onset (that hop or the next) it stands out of the room's bass level at least
+      // KICK_OVER_MIDS as far as its mids stand out of theirs, or it reaches KICK_BASS of the room's bass
+      // level, then or within KICK_WAIT. A snare's or a clap's body and a DJ's bass-killed kick jump in the
+      // bass band too, but their bass stays the breakdown's under the mids of a hit (PR 77's class 1)
+      const jump = Math.max(this.bfPrev, fB) > this.bfMean + 1.5 * Math.sqrt(this.bfVar) + 4.0;
+      this.onOnset(t - dt, now, (p - this.odfMean) / (Math.sqrt(this.odfVar) + 1e-6), jump);
+      if (jump) {
+        const rB = Math.max(this.ebPrev, eB) / this.bassRef;
+        const rM = Math.max(this.emPrev, eM) / this.midRef;
+        if (rB >= KICK_BASS || rB >= KICK_OVER_MIDS * rM) this.hearKick(t);
+        else this.kickWait = t;
       }
     }
     this.readBeat(t, now, eB, dB, fM + fH);
     this.bfPrev = fB;
+    this.ebPrev = eB;
+    this.emPrev = eM;
     this.odfPrev2 = this.odfPrev;
     this.odfPrev = odf;
 

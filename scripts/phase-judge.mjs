@@ -46,24 +46,26 @@ export function tradeAt(r, b) {
 
 /**
  * A listed row worse than the base at no phase of a whole sweep (all 8, every base phase there): a spare acceptance,
- * a problem (as a spare excuse is). Anything less than the whole sweep compared: no verdict here.
+ * a problem (as a spare excuse is). Anything less than the whole sweep compared: no verdict here, also for a row
+ * compared at fewer than all 8 phases (its row or its base row missing or thrown at one: PR 104's gate, minor 3).
  */
 export function spareTrades(byPhase, base) {
   const ks = Object.keys(byPhase).sort();
   if (base === undefined || ks.join(',') !== '0,1,2,3,4,5,6,7' || !ks.every(function (k) { return base && Array.isArray(base[k]); })) return [];
-  const listed = new Map(), worse = new Set(), unjudged = new Set();
+  const listed = new Map(), worse = new Set(), compared = new Map();
   for (const k of ks) {
     const B = new Map(base[k].map(function (b) { return [b.name, b]; }));
     for (const r of byPhase[k]) {
       if (!r.trade) continue;
       listed.set(r.name, r.trade);
       const b = B.get(r.name);
-      if (!b || threw(b) || threw(r)) unjudged.add(r.name); // no comparison at this phase: no verdict on the row
-      else if (tradeAt(r, b)) worse.add(r.name);
+      if (!b || threw(b) || threw(r)) continue; // no comparison at this phase
+      compared.set(r.name, (compared.get(r.name) || 0) + 1);
+      if (tradeAt(r, b)) worse.add(r.name);
     }
   }
   const out = [];
-  for (const [n, lim] of listed) if (!worse.has(n) && !unjudged.has(n)) out.push(n + ' (' + lim + ') is worse than the base at no phase: a spare acceptance (take it off the trade list)');
+  for (const [n, lim] of listed) if (!worse.has(n) && compared.get(n) === ks.length) out.push(n + ' (' + lim + ') is worse than the base at no phase: a spare acceptance (take it off the trade list)');
   return out;
 }
 
@@ -130,11 +132,10 @@ export function judgePhase(o) {
 }
 
 /**
- * The limit a new cell of the table gets: M1's class, the two-tone beating at 2.5 Hz, the other two-tone rows (their
- * swells counted as kicks: the lanes' trade, PR 102), or the hop phase's.
+ * The limit a new cell of the table gets: the two-tone beating at 2.5 Hz, the other two-tone rows (their swells
+ * counted as kicks: the lanes' trade, PR 102), or the hop phase's (M1's class has no limit since PR 77's c2).
  */
 export function limitFor(name) {
-  if (/^(M1: |M1 class [13]: |gate PR77 M[13]: |gate r5 M1: )/.test(name)) return 'LIM_PERCUSSION';
   if (/beating at 2\.5 Hz/.test(name)) return 'LIM_BEATING_SUBS';
   if (/^a breakdown on two tones \(.*\) beating at /.test(name)) return 'LIM_LANE_TRADE';
   return 'LIM_HOP_PHASE';

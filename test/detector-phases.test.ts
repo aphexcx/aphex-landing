@@ -66,7 +66,7 @@ test('limit table: with a base, a check the base passes is a regression and is n
   const head = sweep(function (k) { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', k === 4 ? ['peak'] : [])]; });
   const base = sweep(function () { return [w('M1 class 1: snares', ['rest']), w('kick-only guard: cut', [])]; });
   const t = limitTableFrom(head, PREV, base);
-  assert.deepEqual(t.table.cells.map(function (c: { row: string; limit: string }) { return c.row + ' ' + c.limit; }), ['M1 class 1: snares LIM_PERCUSSION']);
+  assert.deepEqual(t.table.cells.map(function (c: { row: string; limit: string }) { return c.row + ' ' + c.limit; }), ['M1 class 1: snares LIM_HOP_PHASE']);
   assert.match(t.problems.join('\n'), /phase 4: kick-only guard: cut fails peak, which the base passes/);
 });
 
@@ -364,9 +364,11 @@ test('nothing written from a run with a problem: (round 4) every red --write-lim
 //   h. a trade merged before (the list is a PR's own: once merged, its rows come off it and live on as cells of its
 //      limit): off the list, they keep their limit's name under --base and are no problem; and a new cell of a row of
 //      the merged trade's class with no name before (the 4 Hz two-tone row once its own limit excuses only its late
-//      drop: PR 102's gate, minor 4) gets that limit's name from limitFor, by the row's name.
+//      drop: PR 102's gate, minor 4) gets that limit's name from limitFor, by the row's name;
+//   i. (PR 77) a new list beside a merged trade's cells: the new list's rows take its own limit where they are
+//      worse than the base, and the merged trade's rows keep theirs.
 interface TR extends FR { trade?: string }
-const TRADE = 'LIM_LANE_TRADE';
+const TRADE = 'LIM_LANE_TRADE', KICK_TRADE = 'LIM_KICK_ONLY';
 const tr = function (name: string, kinds: string[]): TR { return Object.assign(fr(name, kinds), { trade: TRADE }); };
 const quiet = function (): TR[] { return [fr('steady @120', [])]; };
 type Cells = { row: string; limit: string; phases: { [k: string]: string[] } }[];
@@ -421,6 +423,11 @@ const TRADE_CASES: TradeCase[] = [
     cells: [{ row: TONES4, limit: TRADE, phases: atAll(['rest']) }, { row: PAD, limit: TRADE, phases: atAll(['rest']) }],
     accepted: [], invA: 0, problems: null,
     more: function () { assert.equal(limitFor(TONES4), TRADE, 'the 4 Hz two-tone row\'s new cell is named by its class'); } },
+  { name: 'i. a new list beside a merged trade\'s cells: its rows take their own limit, the merged trade\'s rows keep theirs',
+    prev: [{ row: PAD, limit: TRADE, phases: atAll(['rest']) }],
+    head: function () { return quiet().concat([fr(PAD, ['rest']), Object.assign(fr(GUARD, ['falsedrop', 'peak']), { trade: KICK_TRADE })]); },
+    base: function () { return quiet().concat([fr(PAD, ['rest']), Object.assign(fr(GUARD, []), { trade: KICK_TRADE })]); },
+    cells: [{ row: GUARD, limit: KICK_TRADE, phases: atAll(['falsedrop', 'peak']) }, { row: PAD, limit: TRADE, phases: atAll(['rest']) }], accepted: EVERY, invA: 0, problems: null },
 ];
 /** The rows as a sweep with `cells` applied records them at phase k (a check a cell excuses there: excused). */
 function withCells(rows: TR[], k: number, cells: Cells): TR[] {
@@ -465,8 +472,19 @@ for (const c of TRADE_CASES) {
       const green = !c.red && !c.problems && c.invA === 0;
       assert.equal(r.green, green, 'the write run: ' + r.lines.join('\n'));
       assert.deepEqual(JSON.parse(fs.readFileSync(tableFile, 'utf8')).cells, green ? c.cells : c.prev || [], 'the limit table on disk');
-      if (c.accepted.length) assert.match(r.lines.join('\n'), new RegExp('ACCEPTED TRADE \\(' + TRADE + '\\) at phase ' + c.accepted[0] + ': ' + c.head(0)[1].name));
+      const traded = c.head(0).filter(function (x) { return x.trade; })[0];
+      if (c.accepted.length) assert.match(r.lines.join('\n'), new RegExp('ACCEPTED TRADE \\(' + traded.trade + '\\) at phase ' + c.accepted[0] + ': ' + traded.name));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     if (c.more) c.more();
   });
 }
+// PR 104's gate, minor 3: a listed row that a broken shard left out of one phase is not compared there either, so it
+// gets no spare verdict (a verdict needs the row compared at all 8 phases); worse at another phase, it is no problem.
+test('the trade list: a listed row missing from one phase of the run (a broken shard) gets no spare verdict', function () {
+  const head: { [k: string]: TR[] } = {}, base: { [k: string]: TR[] } = {};
+  for (const k of EVERY) { head[k] = k === 2 ? quiet() : quiet().concat([tr(PAD, [])]); base[k] = quiet().concat([tr(PAD, [])]); }
+  assert.deepEqual(spareTrades(head, base), [], 'no spare acceptance from a row compared at 7 phases');
+  // The same row present at all 8 and worse at none: a spare acceptance, as ever
+  head[2] = quiet().concat([tr(PAD, [])]);
+  assert.match(spareTrades(head, base).join('\n'), /sidechained pad @100 \(LIM_LANE_TRADE\) is worse than the base at no phase/);
+});

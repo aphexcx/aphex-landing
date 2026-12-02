@@ -17,7 +17,7 @@
 // invariant A row; exit 2 when an option is refused (each by name; nothing runs).
 //
 // THE LIMIT TABLE (test/harness/limit-table.json): the checks main fails on each row at each phase that the row's own
-// limit does not excuse, each under LIM_HOP_PHASE, LIM_BEATING_SUBS or LIM_PERCUSSION (test/harness/rows.ts applies
+// limit does not excuse, each under a limit of TABLE_LIMITS (test/harness/rows.ts applies
 // them for the run's phase only; test/detector.test.ts fails a row whose table excuse is spare, so every sweep proves
 // the table at the phases it runs). --check-limits (all 8 phases) also fails when the table differs from the one
 // this sweep would write. When main's detector changes, rewrite it from a sweep of that detector:
