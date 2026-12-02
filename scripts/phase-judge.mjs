@@ -12,7 +12,7 @@
 // table has, a row recorded twice, a row that threw (no verdict), a shard that exited non-zero with no FAIL recorded,
 // --base asked for and absent, a row of the base missing here or here missing from the base, a row of the base that
 // threw. Each is a problem that names its shard or row; scripts/phase-files.mjs writes nothing from a phase with one.
-// A row on the trade list (its result's `trade`) worse than the base is an accepted trade (tradedKinds), not an
+// A row on the trade list (its result's `trade`) worse than the base is an accepted trade (tradeAt), not an
 // invariant A row; limitTableFrom writes its checks there as that trade's cells; spareTrades names a listed row worse
 // at no phase.
 
@@ -33,14 +33,15 @@ const beyondOwn = function (r) { const own = r.own || []; return r.kinds.filter(
 
 /**
  * A row on the trade list (test/harness/rows.ts TRADES; its result's `trade`: the limit that names the trade) at one
- * phase against the base's row there: when it fails a check beyond its own limit that the base passes, it is worse on
- * purpose, and every check it fails there beyond its own limit is the trade's (a row has one excuse per phase); else
- * none. A row not on the list, or no base row: none.
+ * phase against the base's row there: when it fails a check there that the base passes (inside its own limit too: a
+ * row whose own limit excuses every check is still worse), it is worse on purpose: null when not, else `worse` (those
+ * checks) and `cell` (every check it fails there beyond its own limit: the trade's cell, a row having one excuse per
+ * phase; none when its own limit excuses them all). A row not on the list, or no base row: null.
  */
-export function tradedKinds(r, b) {
-  if (!r.trade || !b) return [];
-  const kinds = beyondOwn(r);
-  return kinds.some(function (x) { return b.kinds.indexOf(x) < 0; }) ? kinds.slice().sort() : [];
+export function tradeAt(r, b) {
+  if (!r.trade || !b) return null;
+  const worse = r.kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
+  return worse.length ? { worse: worse.slice().sort(), cell: beyondOwn(r).slice().sort() } : null;
 }
 
 /**
@@ -56,7 +57,7 @@ export function spareTrades(byPhase, base) {
     for (const r of byPhase[k]) {
       if (!r.trade) continue;
       listed.set(r.name, r.trade);
-      if (tradedKinds(r, B.get(r.name)).length) worse.add(r.name);
+      if (tradeAt(r, B.get(r.name))) worse.add(r.name);
     }
   }
   const out = [];
@@ -116,8 +117,8 @@ export function judgePhase(o) {
       const b = B.get(r.name);
       if (!b) { problems.push('a row here is missing from the base: ' + r.name + ' (the base must be its detector\'s run of this table\'s rows)'); continue; }
       // A row on the trade list worse than the base here: an accepted trade, not an invariant A row (its cells excuse it)
-      const t = threw(r) ? [] : tradedKinds(r, b);
-      if (t.length) { invA.trades.push({ row: r, limit: r.trade, kinds: t }); continue; }
+      const t = threw(r) ? null : tradeAt(r, b);
+      if (t) { invA.trades.push({ row: r, limit: r.trade, kinds: t.worse }); continue; }
       if (status(b) === 'ok' && status(r) !== 'ok') invA.rows.push(r);
       for (const k of r.kinds) if (b.kinds.indexOf(k) < 0) invA.checks.push(r.name + ' [' + k + ']');
     }
@@ -137,7 +138,7 @@ export function limitFor(name) {
  * that its own limit does not excuse (each result's `own`). A row keeps its limit's name from the previous table (at
  * each phase); a new one is named by limitFor and listed in `notes`. With a base sweep (base[k]: rows), a check the
  * base passes at that phase is never written (it would excuse a regression) and is a problem instead, unless the row
- * is on the trade list: then that phase's checks are a cell of the trade's limit (tradedKinds), so one row can hold
+ * is on the trade list: then that phase's checks are a cell of the trade's limit (tradeAt), so one row can hold
  * the trade's cell at some phases and its usual limit's at others; a listed row worse at no phase is a problem
  * (spareTrades). A base phase that is not there is a problem, and no cell comes from that phase. The previous table
  * must be readable (its limits' names and its note).
@@ -177,8 +178,8 @@ export function limitTableFrom(byPhase, prev, base) {
           if (kinds.length) problems.push('phase ' + k + ': ' + r.name + (!b ? ' has no row in the base' : ': its row in the base threw') + ' (no comparison): no cell from it');
           continue;
         }
-        const t = tradedKinds(r, b);
-        if (t.length) { lim = r.trade; kinds = t; }
+        const t = tradeAt(r, b);
+        if (t) { lim = r.trade; kinds = t.cell; }
         else {
           const reg = kinds.filter(function (x) { return b.kinds.indexOf(x) < 0; });
           for (const x of reg) problems.push('phase ' + k + ': ' + r.name + ' fails ' + x + ', which the base passes: a regression, not a limit');
