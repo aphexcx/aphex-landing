@@ -9,10 +9,12 @@
 // dist/phase/<label>-p<k>.json. It prints, per phase, the rows that pass, pass under a marked limit, and FAIL.
 // With --base <label> (tables written the same way, e.g. by this script on main's checkout copied into
 // dist/phase), it prints INVARIANT A per phase: the rows right on the base and not right here at that phase,
-// and the checks they newly fail. Exit 1 on any unexcused FAIL or any invariant A row.
+// and the checks they newly fail. Exit 1 on any unexcused FAIL or any invariant A row. The verdict on each
+// phase is scripts/phase-judge.mjs's.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { judgePhase } from './phase-judge.mjs';
 
 const args = process.argv.slice(2);
 function opt(name, def) { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; }
@@ -35,39 +37,32 @@ function runShard(k, i) {
     p.on('close', resolve);
   });
 }
-const st = function (r) { return r.failures.length === 0 ? 'ok' : r.excused ? 'limit' : 'FAIL'; };
 let bad = 0;
 const t0 = Date.now();
 for (const k of phases) {
   const s0 = Date.now();
-  await Promise.all(Array.from({ length: shards }, function (_, i) { return runShard(k, i); }));
-  let all = [];
-  for (let i = 0; i < shards; i++) {
+  const codes = await Promise.all(Array.from({ length: shards }, function (_, i) { return runShard(k, i); }));
+  const sh = codes.map(function (code, i) {
     const f = path.join(root, 'dist', 'test', 'detector-' + label + '-p' + k + '-' + i + 'of' + shards + '.json');
-    all = all.concat(JSON.parse(fs.readFileSync(f, 'utf8')));
-  }
-  fs.writeFileSync(path.join(out, label + '-p' + k + '.json'), JSON.stringify(all, null, 1));
-  const c = { ok: 0, limit: 0, FAIL: 0 };
-  for (const r of all) c[st(r)]++;
-  console.log('phase ' + k + '/8: ' + all.length + ' rows, ok ' + c.ok + ', limit ' + c.limit + ', FAIL ' + c.FAIL + ' (' + Math.round((Date.now() - s0) / 1000) + ' s)');
-  for (const r of all) if (st(r) === 'FAIL') console.log('  FAIL ' + r.name + ': ' + r.failures.join('; '));
-  bad += c.FAIL;
+    return { code: code, results: JSON.parse(fs.readFileSync(f, 'utf8')), meta: null };
+  });
+  let baseRows;
   if (base) {
     const bf = path.join(out, base + '-p' + k + '.json');
-    if (!fs.existsSync(bf)) { console.log('  (no base table ' + bf + ')'); continue; }
-    const B = new Map(JSON.parse(fs.readFileSync(bf, 'utf8')).map(function (r) { return [r.name, r]; }));
-    const a = [], checks = [];
-    for (const r of all) {
-      const b = B.get(r.name);
-      if (!b) continue;
-      if (st(b) === 'ok' && st(r) !== 'ok') a.push(r);
-      for (const kind of r.kinds) if (b.kinds.indexOf(kind) < 0) checks.push(r.name + ' [' + kind + ']');
-    }
-    console.log('  INVARIANT A vs ' + base + ' at phase ' + k + '/8: rows ' + a.length + ', checks ' + checks.length);
-    for (const r of a) console.log('    - [' + st(r) + '] ' + r.name + ': ' + r.failures.join('; '));
-    for (const c2 of checks) console.log('    check ' + c2);
-    bad += a.length;
+    baseRows = fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null;
+    if (!baseRows) console.log('  (no base table ' + bf + ')');
   }
+  const v = judgePhase({ shards: sh, base: baseRows });
+  fs.writeFileSync(path.join(out, label + '-p' + k + '.json'), JSON.stringify(v.rows, null, 1));
+  console.log('phase ' + k + '/8: ' + v.rows.length + ' rows, ok ' + v.counts.ok + ', limit ' + v.counts.limit + ', FAIL ' + v.counts.FAIL + ' (' + Math.round((Date.now() - s0) / 1000) + ' s)');
+  for (const r of v.fails) console.log('  FAIL ' + r.name + ': ' + r.failures.join('; '));
+  for (const pr of v.problems) console.log('  PROBLEM ' + pr);
+  if (v.invA) {
+    console.log('  INVARIANT A vs ' + base + ' at phase ' + k + '/8: rows ' + v.invA.rows.length + ', checks ' + v.invA.checks.length);
+    for (const r of v.invA.rows) console.log('    - ' + r.name + ': ' + r.failures.join('; '));
+    for (const c2 of v.invA.checks) console.log('    check ' + c2);
+  }
+  bad += v.bad;
 }
 console.log('detector-phases: ' + phases.length + ' phases in ' + Math.round((Date.now() - t0) / 60000) + ' min');
 process.exit(bad ? 1 : 0);

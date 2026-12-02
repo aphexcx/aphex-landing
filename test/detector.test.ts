@@ -10,7 +10,7 @@
 import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows, TABLE_LIMIT_TEXTS } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 
 /** What a wrong return may cost: two called off inside this long is a storm. */
@@ -40,6 +40,8 @@ interface Result {
   failures: string[];
   /** Every failure is one the row's marked limit names. */
   excused?: boolean;
+  /** The checks a limit of the table excuses here that the row passes (a spare excuse: the row fails for it). */
+  spare?: string[];
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
@@ -183,6 +185,16 @@ function judge(row: Row, r: Run): Result {
 
 const results: Result[] = [];
 
+/**
+ * The checks a limit of the table excuses on this row at this run's hop phase ('*': every check), or null. A limit
+ * excuses only the cells main fails, at the phases where it fails them: each one must fail here, or it is spare.
+ */
+function tableExcuse(row: Row): string[] | null {
+  const lim = row.limit;
+  if (!lim || !TABLE_LIMIT_TEXTS.some(function (t) { return lim.indexOf(t) >= 0; })) return null;
+  return row.limitKinds || ['*'];
+}
+
 // SHARD=i/n runs every n-th row from the i-th (for parallel runs); ROWS=<regexp> runs the rows it matches
 const shard = (process.env.SHARD || '0/1').split('/').map(Number);
 const only = process.env.ROWS ? new RegExp(process.env.ROWS) : null;
@@ -201,6 +213,10 @@ for (const row of chosen) {
     results.push(res);
     if (row.done) row.done();
     if (!res.excused) assert.deepEqual(res.failures, [], row.name + ': ' + res.failures.join('; '));
+    const te = tableExcuse(row);
+    const spare = !te ? [] : te.filter(function (k) { return k === '*' ? res.kinds.length === 0 : res.kinds.indexOf(k) < 0; });
+    res.spare = spare;
+    assert.deepEqual(spare, [], row.name + ': a spare excuse, its limit excuses checks it passes at this hop phase: ' + spare.join(', '));
   });
 }
 
