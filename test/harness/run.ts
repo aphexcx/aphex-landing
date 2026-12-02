@@ -26,6 +26,8 @@ export interface SceneChange { t: number; kind: string; how: 'cut' | 'glide' | '
 export interface Run {
   seconds: number;
   fps: number;
+  /** The hop phase's pad (s) before the signal in the stream (PAD8); every recorded time is signal time. */
+  off?: number;
   filters: string[];
   times: Float64Array;
   beatPos: Float64Array;
@@ -93,6 +95,20 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   const proc = ctx.processors[ctx.processors.length - 1];
   if (!proc || !proc.onaudioprocess) throw new Error('harness: the engine set up no audio callback');
   const size = proc.bufferSize;
+  // The hop phase (PAD8=k, 0 to 7: scripts/detector-phases.mjs): the stream the engine hears starts with k/8
+  // of its hop of zeros, so the hops fall elsewhere against the signal, as they do from one page start to the
+  // next. The page's timing stays as at 0 on the stream's own clock (frames at (i+1)/fps, the first frame
+  // before the first buffer); every time recorded is given back on the signal's own time. Unset: 0, the
+  // numbers as they always were
+  const pad = Math.round(Number(process.env.PAD8 || 0) * (size / 2) / 8);
+  const off = pad / sr;
+  const feed: Source = pad ? { length: src.length + pad, render: function (out: Float32Array, s0: number): void {
+    if (s0 >= pad) { src.render(out, s0 - pad); return; }
+    out.fill(0, 0, pad - s0);
+    const tmp = new Float32Array(out.length - (pad - s0));
+    src.render(tmp, 0);
+    out.set(tmp, pad - s0);
+  } } : src;
   const graph = new Graph(input, sr, size);
 
   const scenes = [fakeScene('p1', 'peak'), fakeScene('p2', 'peak'), fakeScene('p3', 'peak'),
@@ -100,9 +116,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   const director = new Director(scenes, 0, 1); // seeded: the same hand-overs on every run
 
   const seconds = src.length / sr;
-  const nFrames = Math.floor(seconds * fps);
+  const nFrames = Math.floor(feed.length / sr * fps);
   const r: Run = {
-    seconds: seconds, fps: fps, filters: graph.filters,
+    seconds: seconds, fps: fps, off: off, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
     locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames),
     drops: [], kicks: [], heard: [], breakdownEvents: [], falseReturns: [], faults: [], scenes: [],
@@ -125,9 +141,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   const seen = new Set([cur]);
   for (let i = 0; i < nFrames; i++) {
     const t = (i + 1) / fps;
-    while (delivered + size <= src.length && (delivered + size) / sr <= t) {
+    while (delivered + size <= feed.length && (delivered + size) / sr <= t) {
       setNow((delivered + size) / sr);
-      src.render(x, delivered);
+      feed.render(x, delivered);
       graph.process(x);
       if (opts.keepHops) {
         const hop = size / 2; // the engine's hop: half its callback buffer, at every rate
@@ -139,15 +155,15 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
           }
         }
       }
-      const at = delivered / sr;
+      const at = delivered / sr - off;
       const stalled = (opts.stalls || []).some(function (w) { return at >= w[0] && at < w[1]; });
       if (!stalled) (proc.onaudioprocess as (e: unknown) => void)(event);
       delivered += size;
     }
     setNow(t);
-    if ((opts.renderStalls || []).some(function (w) { return t >= w[0] && t < w[1]; })) {
+    if ((opts.renderStalls || []).some(function (w) { return t - off >= w[0] && t - off < w[1]; })) {
       if (i > 0) {
-        r.times[i] = t; r.beatPos[i] = r.beatPos[i - 1]; r.bpm[i] = r.bpm[i - 1]; r.locked[i] = r.locked[i - 1];
+        r.times[i] = t - off; r.beatPos[i] = r.beatPos[i - 1]; r.bpm[i] = r.bpm[i - 1]; r.locked[i] = r.locked[i - 1];
         r.breakdown[i] = r.breakdown[i - 1]; r.peakScene[i] = r.peakScene[i - 1];
       }
       skipped = true;
@@ -157,18 +173,18 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     drawn = t;
     skipped = false;
     director.update(f);
-    r.times[i] = t;
+    r.times[i] = t - off;
     r.beatPos[i] = f.beatPos;
     r.bpm[i] = f.bpm;
     r.locked[i] = f.locked ? 1 : 0;
     r.breakdown[i] = f.breakdown ? 1 : 0;
-    if (f.onDrop) r.drops.push(t);
-    if (f.onKick) r.kicks.push(t);
+    if (f.onDrop) r.drops.push(t - off);
+    if (f.onKick) r.kicks.push(t - off);
     const fr = f as AudioFrame & { onFalseReturn?: boolean };
-    if (f.onBreakdown) r.breakdownEvents.push(t);
-    if (fr.onFalseReturn) r.falseReturns.push(t);
-    if ((f.onBreakdown && !f.breakdown) || (f.onDrop ? 1 : 0) + (f.onBreakdown ? 1 : 0) + (fr.onFalseReturn ? 1 : 0) > 1) r.faults.push(t);
-    if (eng.lastKick !== lastKick) { lastKick = eng.lastKick; r.heard.push(lastKick); }
+    if (f.onBreakdown) r.breakdownEvents.push(t - off);
+    if (fr.onFalseReturn) r.falseReturns.push(t - off);
+    if ((f.onBreakdown && !f.breakdown) || (f.onDrop ? 1 : 0) + (f.onBreakdown ? 1 : 0) + (fr.onFalseReturn ? 1 : 0) > 1) r.faults.push(t - off);
+    if (eng.lastKick !== lastKick) { lastKick = eng.lastKick; r.heard.push(lastKick - off); }
     r.peakScene[i] = director.cur.scene.kind === 'peak' ? 1 : 0;
     if (director.cur !== cur) {
       const from = cur.scene.name;
@@ -176,9 +192,9 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
       const moment = director.change ? director.change.plan.moment : null;
       const how = seen.has(cur) ? 'back' : moment === 'drop' ? 'cut' : moment === 'break' ? 'melt' : 'glide';
       seen.add(cur);
-      r.scenes.push({ t: t, kind: cur.scene.kind, how: how, name: cur.scene.name, from: from });
+      r.scenes.push({ t: t - off, kind: cur.scene.kind, how: how, name: cur.scene.name, from: from });
     }
-    if (opts.probe) opts.probe(t, engine, director, f);
+    if (opts.probe) opts.probe(t - off, engine, director, f);
   }
   if (opts.keepHops) r.hops = new Float32Array(hopList);
   return r;
@@ -200,7 +216,7 @@ export function intervals(r: Run): [number, number][] {
 
 /** The beat clock's position at time t, interpolated between frames. */
 function beatAt(r: Run, t: number): { pos: number; bpm: number; locked: boolean; i: number } | null {
-  const i = Math.floor(t * r.fps) - 1; // the last frame at or before t
+  const i = Math.floor((t + (r.off || 0)) * r.fps) - 1; // the last frame at or before t
   if (i < 0 || i + 1 >= r.times.length) return null;
   const t0 = r.times[i], t1 = r.times[i + 1];
   const k = (t - t0) / (t1 - t0);
@@ -233,7 +249,7 @@ export function median(xs: number[]): number {
 }
 
 export function bpmAt(r: Run, t: number): number {
-  const i = Math.min(r.times.length - 1, Math.max(0, Math.floor(t * r.fps) - 1));
+  const i = Math.min(r.times.length - 1, Math.max(0, Math.floor((t + (r.off || 0)) * r.fps) - 1));
   return r.bpm[i];
 }
 
