@@ -108,12 +108,12 @@ const LIM_KICK_ONLY = 'a stretch where the kick plays on with its bass filtered 
 export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP_PHASE, LIM_BEATING_SUBS: LIM_BEATING_SUBS, LIM_PERCUSSION: LIM_PERCUSSION, LIM_LANE_TRADE: LIM_LANE_TRADE, LIM_KICK_ONLY: LIM_KICK_ONLY };
 /**
  * THE TRADES: rows a detector change makes worse on purpose, each list under the limit of the table that says what the
- * audience sees. The list is the statement of the trade (its length is in the PR's first lines). Under --base the sweep
- * (scripts/phase-judge.mjs) takes a listed row where it is worse than the base as a cell of that limit at that phase,
- * an accepted trade; a row not on a list that gets worse is a regression, as ever; a listed row worse at no phase is a
- * problem (a spare acceptance). A name that is no row of the table is an error (applyTrades). The lists are this PR's
- * trade only: once a trade is merged its list comes off (its rows keep their cells under its limit, main's now like any
- * other; left on, each is a spare acceptance against a base that has it). PR 102's LIM_LANE_TRADE list came off here.
+ * audience sees. Under --base the sweep (scripts/phase-judge.mjs) takes a listed row where it is worse than the base as
+ * a cell of that limit at that phase, an accepted trade; a row not on a list that gets worse is a regression, as ever;
+ * a listed row worse at no phase is a problem (a spare acceptance). A name that is no row of the table is an error.
+ * The list is a PR's own: only the rows THAT PR makes worse against main (its length is in the PR's first lines).
+ * Once merged, its rows live on as cells of their limit in limit-table.json, and the next PR empties the list.
+ * PR 77 (c2): LIM_KICK_ONLY, the kick-only stretches (the 16 kick-only guard rows cut at 300 Hz or twice at 250 Hz).
  */
 export const TRADES: { [limit: string]: string[] } = {
   LIM_KICK_ONLY: [
@@ -1870,7 +1870,7 @@ export function rows(): Row[] {
   for (const hz of [1.5, 2, 2.5, 3, 4]) {
     for (const pad of [false, true]) {
       const r = beating(hz, pad, 'beat');
-      if (hz === 4 && !pad) r.limit = LIM_SWELL;
+      if (hz === 4 && !pad) { r.limit = LIM_SWELL; r.limitKinds = ['drop']; }
       out.push(r);
     }
   }

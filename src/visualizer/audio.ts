@@ -89,7 +89,8 @@ export const KB_LANES = [0, 0.5];
 // A lane off the clock's beat reads its peak against this much of the room's loud bass level: a rolling or offbeat
 // bass with no kick peaks at 1.1 to 1.4 of it, a groove's kick read on the offbeat at 2 or more
 export const KB_LANE_ROOM = 1.6;
-// Beats after a kick beat its run proved: a single kick beat (on any lane) counts for this long
+// Beats after a kick beat its run proved: a single kick beat (on any lane) counts for this long, within the groove
+// that run was in (a breakdown's start and a lane's skipped beat end it, as a seam does)
 export const KB_HOLD = 8;
 const HEAR_SEC = 1;  // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
@@ -675,6 +676,7 @@ export class AudioEngine {
     this.lowSince = lowNext(this.lowSince, time, hearing, this.backKick >= 0, this.inBreakdown, signal, kickless, ratio < 0.22, kicking);
     if (this.lowSince >= 0 && !fresh && time - this.lowSince > 3 && warm) {
       this.inBreakdown = true;
+      this.kbProvenAt = -1e9;
       this.breakSince = this.lowSince;
       f.onBreakdown = true;
     }
@@ -771,6 +773,7 @@ export class AudioEngine {
   private endReturn(how: 'proven' | 'called off' | 'lost', time: number, f: AudioFrame): void {
     if (how === 'called off') {
       this.inBreakdown = true;
+      this.kbProvenAt = -1e9;
       this.breakSince = this.backBreakSince;
       this.lastWrong = time;
       f.onFalseReturn = true;
@@ -866,7 +869,7 @@ export class AudioEngine {
       if (n !== L.beat) {
         if (n < L.beat) continue;
         if (n === L.beat + 1) { if (!L.done) this.judgeBeat(L, t); }
-        else this.laneOver(L);
+        else { this.laneOver(L); this.kbProvenAt = -1e9; }
         L.beat = n;
         L.min = Infinity;
         L.max = -Infinity;
