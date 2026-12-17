@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aphex press kit</title>
+  <meta name="description" content="APHEX logos to download: white and black on a transparent background (SVG and PNG), and white on black (PNG).">
+  <meta property="og:title" content="Aphex press kit">
+  <meta property="og:description" content="APHEX logos to download: white and black on a transparent background (SVG and PNG), and white on black (PNG).">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23000'/><path d='M16 4 L4 28 L10 28 L16 16 L22 28 L28 28 Z' fill='%23fff'/></svg>">
+  <style>
+    *, *::before, *::after {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html {
+      background: #0a0a0a;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      color: rgba(255, 255, 255, 0.4);
+      letter-spacing: 0.15em;
+    }
+
+    a {
+      color: rgba(255, 255, 255, 0.4);
+      text-decoration: none;
+      transition: color 0.3s ease, border-color 0.3s ease;
+    }
+
+    a:hover {
+      color: rgba(255, 255, 255, 0.8);
+    }
+
+    a:focus-visible {
+      outline: 1px solid rgba(255, 255, 255, 0.8);
+      outline-offset: 4px;
+    }
+
+    header, main, footer {
+      width: 100%;
+      max-width: 1280px;
+      margin: 0 auto;
+      padding-left: clamp(16px, 4vw, 48px);
+      padding-right: clamp(16px, 4vw, 48px);
+    }
+
+    header {
+      padding-top: clamp(10px, 5vh - 14px, 42px);
+    }
+
+    .back {
+      display: inline-block;
+      padding: 14px 0;
+      font-size: clamp(12px, 1.5vw, 14px);
+      text-transform: lowercase;
+    }
+
+    h1 {
+      margin-top: clamp(26px, 9vh - 14px, 82px);
+      font-size: clamp(14px, 1.8vw, 18px);
+      font-weight: 400;
+      letter-spacing: 0.3em;
+      color: rgba(255, 255, 255, 0.8);
+      text-transform: lowercase;
+    }
+
+    main {
+      flex: 1;
+      padding-top: clamp(24px, 4vh, 40px);
+      padding-bottom: clamp(56px, 10vh, 112px);
+    }
+
+    .tiles {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: clamp(32px, 3vw, 40px) clamp(16px, 2vw, 24px);
+    }
+
+    /* The ground a logo is shown on: the colour it is for */
+    .ground {
+      aspect-ratio: 2 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .ground img {
+      display: block;
+      width: 76%;
+      height: auto;
+    }
+
+    .ground.dark {
+      background: #161616;
+    }
+
+    .ground.light {
+      background: #e6e6e6;
+    }
+
+    /* The white-on-black file carries its own ground: shown whole, edge
+       included, on the dark tile */
+    .ground img.framed {
+      outline: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .tile h2 {
+      margin-top: 16px;
+      font-size: clamp(12px, 1.5vw, 14px);
+      font-weight: 400;
+      color: rgba(255, 255, 255, 0.8);
+      text-transform: lowercase;
+    }
+
+    .tile p {
+      margin-top: 6px;
+      font-size: 12px;
+      text-transform: lowercase;
+    }
+
+    .files {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .download {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6em;
+      min-height: 44px;
+      padding: 0 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 2px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .download:hover {
+      border-color: rgba(255, 255, 255, 0.4);
+    }
+
+    .all {
+      margin-top: clamp(40px, 6vh, 64px);
+    }
+
+    .all .download {
+      color: rgba(255, 255, 255, 0.8);
+      border-color: rgba(255, 255, 255, 0.4);
+    }
+
+    .all .download:hover {
+      color: #fff;
+      border-color: rgba(255, 255, 255, 0.8);
+    }
+
+    footer {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.5em;
+      padding-bottom: clamp(40px, 8vh, 80px);
+    }
+
+    footer a.email {
+      font-size: clamp(12px, 1.5vw, 16px);
+      letter-spacing: 0.2em;
+      text-transform: lowercase;
+    }
+
+    footer a.instagram {
+      display: inline-flex;
+      transition: color 0.3s ease, transform 0.3s ease;
+    }
+
+    footer a.instagram:hover {
+      transform: scale(1.1);
+    }
+
+    footer a.instagram svg {
+      width: clamp(22px, 2.4vw, 28px);
+      height: clamp(22px, 2.4vw, 28px);
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="back" href="../"><span aria-hidden="true">←</span> aphex</a>
+    <h1>press kit</h1>
+  </header>
+
+  <main>
+    <ul class="tiles" aria-label="logos">
+      <li class="tile">
+        <div class="ground dark">
+          <img src="aphex-logo-white.svg" alt="The APHEX logo in white">
+        </div>
+        <h2 id="logo-white">white logo</h2>
+        <p>transparent background</p>
+        <ul class="files">
+          <li><a class="download" href="aphex-logo-white.svg" download="aphex-logo-white.svg" aria-describedby="logo-white"><span aria-hidden="true">↓</span> SVG · vector</a></li>
+          <li><a class="download" href="aphex-logo-white.png" download="aphex-logo-white.png" aria-describedby="logo-white"><span aria-hidden="true">↓</span> PNG · 4800 × 1200</a></li>
+        </ul>
+      </li>
+      <li class="tile">
+        <div class="ground light">
+          <img src="aphex-logo-black.svg" alt="The APHEX logo in black">
+        </div>
+        <h2 id="logo-black">black logo</h2>
+        <p>transparent background</p>
+        <ul class="files">
+          <li><a class="download" href="aphex-logo-black.svg" download="aphex-logo-black.svg" aria-describedby="logo-black"><span aria-hidden="true">↓</span> SVG · vector</a></li>
+          <li><a class="download" href="aphex-logo-black.png" download="aphex-logo-black.png" aria-describedby="logo-black"><span aria-hidden="true">↓</span> PNG · 4800 × 1200</a></li>
+        </ul>
+      </li>
+      <li class="tile">
+        <div class="ground dark">
+          <img class="framed" src="../aphex-logo-black.png" alt="The APHEX logo in white on a black background">
+        </div>
+        <h2 id="logo-on-black">white logo on black</h2>
+        <p>black background</p>
+        <ul class="files">
+          <li><a class="download" href="../aphex-logo-black.png" download="aphex-logo-white-on-black.png" aria-describedby="logo-on-black"><span aria-hidden="true">↓</span> PNG · 4800 × 1200</a></li>
+        </ul>
+      </li>
+    </ul>
+
+    <p class="all">
+      <a class="download" href="aphex-logos.zip" download="aphex-logos.zip"><span aria-hidden="true">↓</span> all five files · ZIP</a>
+    </p>
+  </main>
+
+  <footer>
+    <a class="email" href="mailto:hello@aphex.cx">hello@aphex.cx</a>
+    <a class="instagram" href="https://instagram.com/aphexcx" target="_blank" rel="noopener noreferrer" aria-label="Instagram (@aphexcx)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+        <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+      </svg>
+    </a>
+  </footer>
+</body>
+</html>
