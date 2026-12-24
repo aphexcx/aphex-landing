@@ -794,8 +794,9 @@ const REST = {
   // the metal: the swell, the storm, the spikes and how far out they stand, their lean, the kick in them, 1 = on
   // crests only, how far apart they stand
   swell: 0.06, sea: 0, spikes: 0, reach: 2.6, lean: 0, dance: 0, crests: 0, grid: 0.05,
-  // the light the metal sees: the slope's share, lamps, horizon, oil, clouds, light bars; bloom
-  steep: 2, lamps: 1, glow: 1, oil: 0, clouds: 0, bars: 0, bloom: 0.8, haze: 1, dust: 1,
+  // the light the metal sees: the slope's share, lamps, horizon, oil, clouds, light bars; bloom; the page's
+  // colour split (it tears small bright points on black, so the still chapters and the spikes take less)
+  steep: 2, lamps: 1, glow: 1, oil: 0, clouds: 0, bars: 0, bloom: 0.8, split: 1, haze: 1, dust: 1,
   // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave
   size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0,
   // the great drop: its radius and how high it hangs
@@ -850,7 +851,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
   switch (s.chapter) {
     case 'intro':
       put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.07, glow: 0.05, bars: 0.85, steep: 1.6,
-        deep: -0.2, lit: 0, bloom: 0.6, dust: 0.5, dof: 0.012, focus: 1.15 });
+        deep: -0.2, lit: 0, bloom: 0.6, split: 0.2, dust: 0.5, dof: 0.012, focus: 1.15 });
       break;
     case 'groove':
       put(at(GROOVE, variant));
@@ -859,7 +860,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       break;
     case 'breakdown':
       put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, stand: UP, size: again ? BIG : 0.24,
-        deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.45, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
+        deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.45, wet: again ? 0.5 : 0, bloom: 0.7, split: 0.3, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, Math.floor(b / 32)));
       // each look drifts on, slowly in and round, for as long as it stands
       o.yaw += 0.16 * (b / 32 - Math.floor(b / 32) - 0.5); o.dist *= 1.08 - 0.16 * (b / 32 - Math.floor(b / 32));
@@ -874,7 +875,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       put({ pitch: 1.34 - 0.2 * smooth(0, 0.8, p), yaw: DROP_AT.yaw! - 1.5 * Math.pow(1 - p, 1.6), dist: 1.2 + 0.3 * smooth(0, 1, p), lz: 0.17 - 0.04 * smooth(0.6, 1, p),
         swell: 0.03 * (1 - p), steep: 1, spikes: 0.012 + (again ? 0.125 : 0.105) * Math.pow(p, 1.15) * (1 + 0.22 * Math.exp(-bar * 5)), reach: 0.5 + 2.6 * smooth(0, 0.55, p),
         lean: 0.15 + 0.75 * p, dance: 0.5, lamps: 0.7, glow: 0.2, oil: 0.25 * (1 - p), bars: 0.5 + 0.5 * p,
-        stand: UP, size: BIG, deep: -0.2, lit: 0, giant: 0.018 + 0.115 * Math.pow(p, 0.9), high: HANG, bloom: 0.75, focus: 1.3 });
+        stand: UP, size: BIG, deep: -0.2, lit: 0, giant: 0.018 + 0.115 * Math.pow(p, 0.9), high: HANG, bloom: 0.75, split: 0.3, focus: 1.3 });
       if (s.toDrop !== null && s.toDrop < FALL) {
         const x = 1 - Math.max(0, s.toDrop) / FALL; // it falls, and the lights hold their breath
         put({ high: 0.02 + (HANG - 0.02) * (1 - x * x), lamps: 0.7 - 0.5 * x, glow: 0.2 - 0.15 * x, bars: 1 - 0.7 * x });
@@ -887,13 +888,13 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       put({ pitch: 1.14 + 0.16 * smooth(1, 16, b), yaw: -0.12 + 0.12 * smooth(0, 16, b), dist: 1.5 - 0.38 * smooth(2, 16, b), lz: 0.13 - 0.03 * smooth(4, 16, b),
         swell: 0.02, steep: 1.2, sea: SEA * smooth(5, 16, b), spikes: 0.04 * smooth(9, 16, b), crests: 1, grid: 0.036, lean: 0.3, dance: 1,
         lamps: 0.75, glow: 0.12, clouds: 0.35 + 0.65 * smooth(4, 16, b), bars: 1,
-        stand: UP, size: BIG, deep: -0.2 + (0.2 + BIG * TALL + CLEAR) * rise + 0.03 * Math.sin(Math.PI * clamp01(b / 6)), wet: 1 - 0.65 * smooth(6, 16, b), lit: 1, bloom: 0.75, focus: 1.3 });
+        stand: UP, size: BIG, deep: -0.2 + (0.2 + BIG * TALL + CLEAR) * rise + 0.03 * Math.sin(Math.PI * clamp01(b / 6)), wet: 1 - 0.65 * smooth(6, 16, b), lit: 1, bloom: 0.75, split: 0.6, focus: 1.3 });
       break;
     }
     case 'peak':
       put(at(PEAK, variant));
       put({ swell: 0.02, steep: 1.2, sea: again ? SEA * 1.2 : SEA, spikes: 0.04, crests: 1, grid: 0.036, lean: 0.3, dance: 1, lamps: 0.8, glow: 0.14, clouds: 1, bars: 1,
-        stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, bloom: 0.75, focus: 1.1 });
+        stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, bloom: 0.75, split: 0.4, focus: 1.1 });
       shot += variant;
       break;
     case 'outro': {
@@ -901,7 +902,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       put({ pitch: 0.72, yaw: 0.08, dist: 1.36, ly: 0, sea: SEA * (1 - smooth(0, 12, b)), swell: 0.008, steep: 1.6, lamps: 0.22, glow: 0.05, clouds: 0.5 * (1 - down), bars: 0.5,
         crests: 1, grid: 0.036,
         stand: UP * (1 - smooth(4, 16, b)), size: BIG, deep: (BIG * TALL + CLEAR) * (1 - down) - 0.2 * down, melt: smooth(0, 10, b), wet: 0.6, lit: 1 - down,
-        outline: smooth(8, 18, b), bloom: 0.75, dust: 0.6 });
+        outline: smooth(8, 18, b), bloom: 0.75, split: 0.2, dust: 0.6 });
       break;
     }
   }
@@ -1286,6 +1287,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmTune.value.set(o.steep, o.dust, o.haze, 0.5 * kick);
       u.lmPost.value.set(o.dof, o.focus);
       kit.bloom = o.bloom;
+      kit.split = o.split;
       // colour routing: some phrases mix in the original's rainbow film, and the second time round
       // (a palette with little colour of its own gets some always: oil on chrome)
       const hue = function (c: THREE.Color): number { const m = Math.max(c.r, c.g, c.b, 1e-4); return (m - Math.min(c.r, c.g, c.b)) / m; };
