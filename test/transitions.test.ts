@@ -2,10 +2,11 @@
 // director plays them on the music's clock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { CLEAR_BEATS, Director } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { at, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
+import { at, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, pickHandOver, plan, splitLevel } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -410,5 +411,40 @@ test('the next show is the one shown longest ago, whatever brought the others in
     order.push(d.cur.scene);
     drive(d, 128, b, b + 40, function () { return false; }, []);
     b += 40;
+  }
+});
+
+// ---- The page's colour split, and how much of it a show takes ----
+test('a show that says nothing about the colour split has the page\'s to the bit; with 0 only the lens\'s fringe is left', function () {
+  for (const beat of [0, 0.3, 1]) for (const intensity of [0, 0.18, 0.77, 1.1]) for (const drop of [0, 0.4, 1]) for (const plain of [0, 0.006]) {
+    assert.equal(splitLevel(beat, intensity, drop, plain, 1), 0.004 + 0.02 * beat * intensity + 0.05 * drop + plain); // as it was before Scene.split
+    assert.equal(splitLevel(beat, intensity, drop, plain, 0), 0.004);
+    const half = splitLevel(beat, intensity, drop, plain, 0.5), all = splitLevel(beat, intensity, drop, plain, 1);
+    assert.ok(Math.abs(half - 0.004 - (all - 0.004) / 2) < 1e-12);
+  }
+  assert.ok(/uAberr\.value = splitLevel\(h\.beat, h\.intensity, a\.dropFlash, page\.split, director\.split\);/.test(readFileSync('src/visualizer/main.ts', 'utf8')), 'the page draws with it, on the beat: a roll of kicks does not shake it');
+});
+
+test('the colour split through a hand-over: each show has its say by its share of the picture, and what it sets in a frame counts in that frame', function () {
+  for (const [a, b] of [[undefined, undefined], [undefined, 0], [0, undefined], [0.2, 0.8]] as Array<[number | undefined, number | undefined]>) {
+    const s = [show('a', 'both', { exit: { phrase: own(4, 'fade') } }), show('b', 'both')];
+    if (a !== undefined) s[0].split = a;
+    if (b !== undefined) s[1].split = b;
+    const from = a === undefined ? 1 : a, to = b === undefined ? 1 : b;
+    const d = new Director(s, 0, 1);
+    handing(d, s[0], s[1]);
+    let last = NaN, out = false, mixed = false;
+    drive(d, 128, 12.01, 32, function () { return false; }, [], function () {
+      const now = d.split;
+      if (d.prev && d.mix === 0) { out = true; assert.equal(now, from, 'the leaving show alone'); }
+      if (d.prev && d.mix > 0 && d.mix < 1) { mixed = true; assert.ok(Math.abs(now - (from + (to - from) * d.mix)) < 1e-12); }
+      if (from === to) assert.equal(now, from);
+      assert.ok(!(Math.abs(now - last) > 0.05), 'no step: ' + last + ' -> ' + now);
+      last = now;
+    });
+    assert.ok(out && mixed);
+    assert.equal(d.split, to);
+    s[1].split = 0.35;
+    assert.equal(d.split, 0.35, 'as it was last set');
   }
 });
