@@ -71,6 +71,13 @@ export const MAX_SCENE_SEC = 300;
 export const KICK_BACK_BEATS = 8;
 /** A breakdown shorter than this (8 bars) was a dip. When the kick comes back after a longer one, or after a build, that is the drop. */
 export const DIP_BEATS = 32;
+/** The detector's word is a beat or two off at either end of a breakdown. */
+const DIP_SLACK = 2;
+/**
+ * How long after the music's breakdown began the detector says so, in beats (audio.ts: no kick for 1.6 s or 3.5 beats,
+ * the first of them the beat after the last kick, then 3 s more). A breakdown's length counts from where it began.
+ */
+export function noticedLate(bpm: number): number { return Math.max(3.5, 1.6 * bpm / 60) - 1 + 3 * bpm / 60; }
 /** From the microphone nobody knows how long a groove or a breakdown lasts: p comes this far (63%) after so many beats. */
 const GROOVE_TYPICAL = 64;
 const BREAK_TYPICAL = 40;
@@ -78,7 +85,7 @@ const BREAK_TYPICAL = 40;
 const PHRASE_SLACK = 1;
 
 /** What the clock reads of the sound. `build` is 0 outside a build and rises towards 1 through one. */
-type Heard = Pick<AudioFrame, 'time' | 'beatPos' | 'hasSignal' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop' | 'onFalseReturn'> & { build?: number };
+type Heard = Pick<AudioFrame, 'time' | 'bpm' | 'beatPos' | 'hasSignal' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop' | 'onFalseReturn'> & { build?: number };
 
 /** What a deck's map says of this moment (story/map.ts, storyAt). */
 export type Told = Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'>;
@@ -99,8 +106,10 @@ export class StoryClock {
   private before: Mark | null = null;
   private calm: Mark | null = null;
   private drops = 0;
-  /** The breakdown the last drop came out of, to go back to when its kick was a lone hit. */
+  /** The chapter the last drop came into, whichever it was: to go back to when its kick was a lone hit. */
   private undo: Mark | null = null;
+  /** The beat the music's breakdown began: before its chapter, which begins when the detector notices. */
+  private calmFrom = 0;
   /** A breakdown was heard on the last frame. */
   private wasCalm = false;
   /** It has been seen: the first update() begins the story. */
@@ -192,6 +201,7 @@ export class StoryClock {
     this.kickAt = NaN;
     this.drops = s.drops;
     this.since = this.calmSince = a.time;
+    this.calmFrom = this.m.at; // the map knows where it began
   }
 
   /** One frame of a show that is leaving: its last chapter runs on, whatever the music does now (`beats` of it). */
@@ -241,11 +251,11 @@ export class StoryClock {
   private listen(a: Heard): void {
     const beat = this.beat;
     if (a.onDrop) { this.drop(); return; } // always, from any chapter
-    if (a.onFalseReturn && this.m.chapter === 'drop' && this.undo) { // a lone hit was taken for it: it never was
-      this.drops--;
+    if (a.onFalseReturn && this.m.chapter === 'drop' && this.undo) { // a lone hit was taken for it: it never was one,
+      this.drops--;                                                  // and the breakdown never ended
       this.m = this.undo;
       this.undo = null;
-      return;
+      this.wasCalm = true;
     }
     // The chapters with a length of their own end on their own beat, not on the frame that finds it out
     // (unless the decks were in a chapter longer than the microphone gives it: then now)
@@ -259,9 +269,8 @@ export class StoryClock {
     } else if (m.chapter === 'groove' || m.chapter === 'peak' || m.chapter === 'drop') {
       if (a.breakdown) {
         this.before = m.chapter === 'drop' ? null : m;
-        this.calmSince = a.time;
         this.kickAt = NaN;
-        this.begin('breakdown', beat);
+        this.calmDown(a);
         if (building) this.rise(a);
       } else if (a.onPhrase && (m.chapter === 'peak' ? beat - Math.max(m.at, this.alone) >= PEAK_BEATS - PHRASE_SLACK : m.chapter === 'groove' && a.time - this.since >= MAX_SCENE_SEC)) {
         this.begin('outro', beat);
@@ -270,8 +279,7 @@ export class StoryClock {
       this.float(a, building);
     } else if (a.breakdown && !this.wasCalm) { // the track was not over: its next breakdown, and the story goes on
       this.over = false;
-      this.calmSince = a.time;
-      this.begin('breakdown', beat);
+      this.calmDown(a);
     } else if (a.onPhrase && beat - Math.max(m.at, this.alone) >= OUTRO_BEATS - PHRASE_SLACK) {
       this.over = true;
     }
@@ -292,7 +300,7 @@ export class StoryClock {
     // counts): after a build, or a breakdown of 8 bars, that is the drop. After a dip, the groove goes on once the kick
     // has stayed two bars
     if (!(this.kickAt <= beat)) this.kickAt = beat;
-    if (this.m.chapter === 'build' || this.kickAt - this.m.at >= DIP_BEATS) { this.drop(); return; }
+    if (this.m.chapter === 'build' || this.kickAt - this.calmFrom >= DIP_BEATS - DIP_SLACK) { this.drop(); return; }
     if (beat - this.kickAt < KICK_BACK_BEATS || !a.onBar) return;
     if (this.before) this.m = this.before;
     else this.begin(this.drops > 0 ? 'peak' : 'groove', beat);
@@ -301,12 +309,18 @@ export class StoryClock {
   }
 
   private drop(): void {
-    this.undo = this.m.chapter === 'breakdown' ? this.m : this.m.chapter === 'build' ? this.calm : null;
+    this.undo = this.m.chapter === 'build' && this.calm ? this.calm : this.m;
     this.drops++;
     this.over = false;
     this.before = this.calm = null;
     this.kickAt = NaN;
     this.begin('drop', this.beat);
+  }
+
+  private calmDown(a: Heard): void {
+    this.calmSince = a.time;
+    this.calmFrom = this.beat - noticedLate(a.bpm);
+    this.begin('breakdown', this.beat);
   }
 
   private rise(a: Heard): void {
