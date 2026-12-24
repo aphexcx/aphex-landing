@@ -320,6 +320,11 @@ void main() {
 const SEA_FS = /* glsl */ `
 centroid varying vec3 vW;
 uniform float uWay;     // how far the camera has come over the water (mod the lap)
+vec4 soft(vec2 uv) {
+  vec2 p = uv * 64.0 + 0.5, i = floor(p), f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return textureGrad(uNoise, (i + f - 0.5) / 64.0, dFdx(uv), dFdy(uv));
+}
 void main() {
   vec2 p = vec2(vW.x, vW.z);
   vec3 toEye = vec3(uEye.x - vW.x, uEye.y - vW.y, vW.z);
@@ -331,11 +336,13 @@ void main() {
   // ripples: three sizes of noise drifting over each other, finer near us
   vec2 w = vec2(p.x, p.y + uWay);
   float t = uTime;
-  vec2 r1 = texture2D(uNoise, w * vec2(0.0125, 0.03125) + vec2(t * 0.004, -t * 0.007)).xy - 0.5;
-  vec2 r2 = texture2D(uNoise, w * vec2(0.040, 0.0875) + vec2(-t * 0.009, -t * 0.012)).zw - 0.5;
-  vec2 r3 = texture2D(uNoise, w * vec2(0.130, 0.25) + vec2(t * 0.02, -t * 0.03)).xz - 0.5;
+  vec2 r1 = soft(w * vec2(0.0125, 0.03125) + vec2(t * 0.004, -t * 0.007)).xy - 0.5;
+  vec2 r2 = soft(w * vec2(0.040, 0.0875) + vec2(-t * 0.009, -t * 0.012)).zw - 0.5;
+  vec2 r3 = soft(w * vec2(0.130, 0.25) + vec2(t * 0.02, -t * 0.03)).xz - 0.5;
+  vec2 r4 = soft(w * vec2(0.41, 0.72) + vec2(-t * 0.05, -t * 0.07)).yw - 0.5;                 // and the finest, right before us
+  float close = 1.0 / (1.0 + dist * dist * 0.012);
   float calm = 0.35 + 0.65 * clamp(uSwa.x + uSwa.y + uSwa.w + uGiant.x * 0.1, 0.0, 1.0);
-  vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.06)) * calm / (1.0 + dist * 0.012);
+  vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.06) + r4 * 0.20 * close) * calm / (1.0 + dist * 0.012);
   vec3 N = normalize(vec3(-g.x - rip.x * 0.8, 1.0, g.y + rip.y));
   vec3 R = reflect(-V, N);
   R.y = abs(R.y) + 0.002;
@@ -345,14 +352,14 @@ void main() {
   q.y += uMove2.x;
   vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9;
   // the sun on the water: its shape blurred by the ripples, the glass logo dark or bright in it
-  float blur = 0.035 + 0.05 * length(rip) + 0.02 * uSun.w * uSun.z;
+  float blur = 0.045 + 0.06 * length(rip) + 0.05 * close + 0.02 * uSun.w * uSun.z;
   float shape = sunSoft(q * vec2(1.0, 0.62), blur);
   if (uGlass.z > 0.003) {
     float lg = logoAt(glassP(q), 3.0) * uGlass.z;
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
   }
   float above = 1.0 - uMove2.y;
-  float glit = 0.35 + 1.5 * smoothstep(0.52, 0.85, r2.x + r3.y + 0.5);
+  float glit = 0.30 + 1.6 * smoothstep(0.42, 0.98, r2.x + r3.y + r4.x * close + 0.5);
   col += mix(uMidC, uHot, smoothstep(0.6, 1.5, glit)) * shape * glit * (0.05 + 0.80 * F) * 1.05 * uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + mix(uSun.y, uSun.w * 0.25, uSun.z));
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
@@ -915,7 +922,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       speed: 0.8 + 2.4 * p * p, a: (0.35 + 1.75 * swell) * big, b: 0.10 + 0.40 * swell, c: 0.15, eye: 1.6,
       pitch: 0.02 + 0.03 * climb, roll: 0.03 * Math.sin(pos * TAU / 16) * p, fov: lerp(60, 66, climb),
       sunY: lerp(0.02, 0.20, smooth(p * 1.4)), sunR: 0.20, word: at.drops > 0 ? 1 : 0, wordW: 0.42, hot: 0.95 + 0.5 * climb, corona: 0.8 + 0.8 * climb, rays: 0.7 + 1.5 * climb,
-      glass: at.drops > 0 ? 0 : 1, glassY: 0.22, glassW: 0.28,
+      glass: at.drops > 0 ? 0 : 1 - smooth((p - 0.42) / 0.26), glassY: 0.22, glassW: 0.28,   // (gone once the wave stands before it: its ends would peep out)
       dusk: 0.75 + 0.45 * climb, stars: 0.5 * (1 - climb), clouds: 0.5 + 0.4 * climb, haze: 0.5, wave: 1 + 0.15 * swell - 0.45 * climb, line: 1 + 0.15 * climb, route: again % 2 ? 1 : 0,
       giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45),
       rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
@@ -1315,7 +1322,7 @@ export class Solines implements Scene {
     const sunY = lerp(c.sunY, lip - top * 1.15 - 0.03, under);
     u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
-    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass) * (1 - smooth((under - 0.75) / 0.25)), c.dark);   // (gone once the wave stands before it: its ends would peep out)
+    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
