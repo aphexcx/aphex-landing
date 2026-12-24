@@ -101,7 +101,7 @@ void main() {
   col.g = texture2D(tIn, uv).g;
   col.b = texture2D(tIn, uv - off).b;
   if (uRush > 0.0) {                                       // RUSH_FS: light over the picture, which stays sharp
-    vec2 e = 1.0 / vec2(textureSize(tRush, 0));            // (the mean of its neighbours takes its dither out)
+    vec2 e = 0.5 / vec2(textureSize(tRush, 0));            // (a tent over its neighbours takes its dither out)
     col += 0.25 * (texture2D(tRush, uv + e).rgb + texture2D(tRush, uv - e).rgb + texture2D(tRush, uv + vec2(e.x, -e.y)).rgb + texture2D(tRush, uv + vec2(-e.x, e.y)).rgb);
   }
   col *= uExposure;
@@ -632,7 +632,7 @@ function setUp(restored: () => void): Stage {
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = splitLevel(h.kick, h.intensity, a.dropFlash, page.split, director.split);
+    fu.uAberr.value = splitLevel(h.beat, h.intensity, a.dropFlash, page.split, director.split);
     fu.uAspect.value = W / Math.max(1, H);
     fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
     fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
