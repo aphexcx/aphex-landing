@@ -299,6 +299,21 @@ test('no strobing: the lightning strikes at most once a bar and only dies away a
   for (let b = 0; b < 16; b += 0.02) { const f = bangOf(story('drop', { beatsIn: b }), 0.4).flash; assert.ok(f <= flash && f >= 0); flash = f; }
   assert.ok(flash < 1e-3);
 });
+test('no strobing in a roll: kicks that come eight times a beat move nothing but what the beat clock moves', function () {
+  for (const c of ['build', 'groove', 'peak'] as Chapter[]) {
+    const at = function (kick: number): Record<string, number[]> {
+      const s = pinned();
+      for (let i = 0; i < 3; i++) s.update(frame(140, 40.3 + i / 26, 1 / 60, story(c, { p: 0.9 }), { audio: clock(140, 40.3 + i / 26, 1 / 60, { kick }) }));
+      return numbers(s);
+    };
+    assert.deepEqual(at(1), at(0), c);
+  }
+  const s = pinned();
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m) for (const src of [m.vertexShader, m.fragmentShader]) assert.ok((src.match(/\buKick\b/g) || []).length <= 1, 'a shader lights up on the raw kick (its one mention is the shared declaration)');
+  });
+});
 test('the floor only ever runs towards us, and its gates come with it across the wrap', function () {
   const s = pinned();
   let last = -1, wraps = 0;

@@ -450,7 +450,7 @@ vec3 sky(vec3 rd) {
       float cut = smoothstep(gap - spx, gap + spx, sl);
       cut = mix(1.0, cut, step(0.001, gap));
       vec3 sc = mix(uWarm * 1.5, white(uPale, 0.1) * 1.5, smoothstep(-0.9, 0.8, q.y));
-      float pump = 1.0 + 0.16 * uKick * uInt;
+      float pump = 1.0 + 0.16 * uBeat;
       col += sc * (disc * cut * 0.8 * pump + (1.0 - disc) * (0.07 * exp(-(r - 1.0) * 3.0) + 0.035 * exp(-(r - 1.0) * 0.9))) * uSunS.w;
     }
   }
@@ -465,7 +465,7 @@ vec3 sky(vec3 rd) {
     float core = exp(-length(vec2(az * 0.9, rd.y - 0.32)) * 2.1);
     float seam = fall(0.55, 0.05, thick) * thick * 4.0; // light comes through where it is thin
     vec3 lit = (uWarm * 0.6 + uPale * 0.12) * sun * dayK * (0.25 + seam)
-      + hot(0.03 + 0.62 * core * (0.10 + seam) * (1.0 + 0.35 * uKick * uInt)) * fire * 0.6
+      + hot(0.03 + 0.62 * core * (0.10 + seam) * (1.0 + 0.35 * uBeat)) * fire * 0.6
       + white(uPale, 0.4) * uHeat.y * core * (0.15 + seam) * 0.7
       + uCool * 0.03;
     lit += white(uCool, 0.55) * uHeat.z * exp(-abs(az - uHeat.w) * 3.0) * (0.3 + seam) * 0.9;
@@ -585,7 +585,7 @@ void main() {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
     float tip = exp(-abs(h - uCrack.x + (g1 - 0.5) * 7.0) * 0.45);
     float web = smoothstep(0.38, 0.62, vein + (g3 - 0.5) * 0.16) + 0.8 * smoothstep(0.25, 0.9, r.x);
-    float beatK = 0.55 + 0.75 * uKick;
+    float beatK = 0.55 + 0.75 * uBeat;
     col += hot(web * (0.35 + 0.65 * tip) * up * beatK) * uCrack.y * 1.5;
     col += uWarm * 0.10 * up * uCrack.y * smoothstep(0.1, 0.5, vein) * beatK;
   }
@@ -682,10 +682,10 @@ void main() {
   float shiver = 0.0;
   if (uWater.y > 0.003) {
     // standing waves, as on a plate that is made to sound
-    float k = 1.1, w = cos(TAU * uClock * 2.0);
+    float k = 1.1;
     vec2 a = vec2(p.x, p.y * 0.9);
-    shiver = (sin(a.x * k) * sin(a.y * k) + sin((a.x + a.y) * k * 0.72) * 0.7 + sin((a.x - a.y) * k * 0.72 + 1.0) * 0.7) * w;
-    n += vec2(cos(a.x * k + a.y * 0.7), cos(a.y * k - a.x * 0.6)) * shiver * 0.32 * uWater.y * near;
+    shiver = (sin(a.x * k) * sin(a.y * k) + sin((a.x + a.y) * k * 0.72) * 0.7 + sin((a.x - a.y) * k * 0.72 + 1.0) * 0.7);
+    n += vec2(cos(a.x * k + a.y * 0.7), cos(a.y * k - a.x * 0.6)) * shiver * cos(TAU * uClock * 2.0) * 0.32 * uWater.y * near;
   }
   // ---- the mirror ----
   vec2 ruv = vR.xy / vR.w;
@@ -707,7 +707,7 @@ void main() {
   vec2 g = vec2(p.x + uGrid.z, p.y - uGrid.y) / CELL;
   vec2 fw = fwidth(g) + 1e-5;
   float wave = exp(-abs(p.y - uWave.x) * 0.17) * uWave.y;
-  float kf = uKick * uInt;
+  float kf = uBeat;
   vec3 lc = mix(uMidc, uPale, 0.18) * 1.35;
   float lines = hatch(g, fw, 1.7), fine = hatch(g * 4.0, fw * 4.0, 1.3) * near * near;
   float haloed = exp(-min(abs(fract(g.x - 0.5) - 0.5), abs(fract(g.y - 0.5) - 0.5)) * 9.0) * near;
@@ -730,7 +730,7 @@ void main() {
     col += hot(body * pul * cr * (0.45 + 0.55 * exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.03))) * uGrid.w;
   }
   // the crests of the trembling catch the light, more and more
-  col += (uWarm * 0.9 + uPale * 0.35) * smoothstep(0.9, 2.0, abs(shiver)) * uWater.y * uWater.y * 0.5 * near;
+  col += (uWarm * 0.9 + uPale * 0.35) * smoothstep(0.9, 2.0, abs(shiver)) * uWater.y * uWater.y * (0.16 + 0.34 * uBeat) * near;
   col += mix(uCool, uPale, 0.4) * ring * (0.10 + 0.5 * uWater.w) * exp(-rr * 0.02);
   // ---- the shock ring of the drop ----
   float sr = (length(p - vec2(0.0, CZ)) - uWay.y) / 2.2;
@@ -745,7 +745,7 @@ void main() {
     col = mix(col, mix(uWarm, white(uPale, 0.6), 0.55) * (0.32 + 0.35 * uMoon.w), fall(pw, -pw, pd) * step(1.0 - 0.38 * uRingAt.w, ph) * near);
   }
   // the horizon, where the floor meets the sky
-  col += mix(uPale, uMidc, 0.3) * exp(-abs(-V.y) * 170.0) * (0.10 + 0.22 * uBeat * uInt) * uGrid.x;
+  col += mix(uPale, uMidc, 0.3) * exp(-abs(-V.y) * 170.0) * (0.10 + 0.22 * uBeat) * uGrid.x;
   col *= 1.0 - 0.6 * uNight.x;
   col = aerial(col, cameraPosition, V, dist);
   gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -782,7 +782,7 @@ void main() {
   side += (uMidc * 0.5 + uPale * 0.25) * pow(1.0 - max(dot(n, -V), 0.0), 2.0);
   side += (uWarm * 1.6 + uPale * 0.3) * (uHeat.x * 0.7 + uSky.z * 0.5) * max(-n.y, 0.0);
   vec3 col = mix(side, front, face);
-  col += white(uPale, 0.4) * (1.0 - face) * (0.35 + 1.0 * uKick * uInt) * max(n.y * 0.7 + 0.3, 0.0);
+  col += white(uPale, 0.4) * (1.0 - face) * (0.35 + 1.0 * uBeat) * max(n.y * 0.7 + 0.3, 0.0);
   // a glint sweeps across it on every bar
   float gx = (vL.x + vL.y * 1.2 - mix(-7.5, 7.5, uBar)) * 2.3;
   col += white(uPale, 0.6) * exp(-gx * gx) * 0.7 * (0.3 + 0.7 * uInt);
@@ -791,7 +791,7 @@ void main() {
   float heat = clamp(uBody.x * 1.6 - (1.0 - uBody.x) * (0.25 + 1.1 * (grain - 0.2) + 0.25 * ly), 0.0, 1.6);
   col = mix(col, hot(heat * 1.05), clamp(heat * 1.4, 0.0, 1.0) * 0.92);
   // lit from the crater under it
-  col += (uWarm * 1.1 + uPale * 0.15) * fall(0.6, -1.0, ly) * (uHeat.x * 0.13 + 0.12 * uHeat.x * uKick * uInt) * (0.5 + 0.5 * face);
+  col += (uWarm * 1.1 + uPale * 0.15) * fall(0.6, -1.0, ly) * (uHeat.x * 0.13 + 0.12 * uHeat.x * uBeat) * (0.5 + 0.5 * face);
   // the fire moving in its polished faces
   float lick = vol(vec3(vL.x * 0.09, vL.y * 0.16 - uClock * 0.125, 0.3)) * 0.6 + vol(vec3(vL.x * 0.23, vL.y * 0.31 - uClock * 0.25, 0.6)) * 0.4;
   col = mix(col, col * (0.35 + 0.9 * lick) + hot(0.55 * smoothstep(0.48, 0.72, lick) * fall(1.1, -1.0, ly)), clamp(uSky.z, 0.0, 1.0) * 0.8 * face);
@@ -920,7 +920,7 @@ void main() {
       float y2, dl = dens(p + normalize(vec3(-p.x * 0.5, -6.0, 5.0)) * 2.3, y2); // towards the fire below, on our side
       float sh = exp(-dl * 1.9);
       float o = 1.0 - exp(-d * dt * 0.62 * uAsh.w);
-      float fire = exp(-y * 0.085) * (1.0 + 0.7 * uKick * uInt);
+      float fire = exp(-y * 0.085) * (1.0 + 0.7 * uBeat);
       vec3 l = hot((0.10 + 1.0 * fire) * (0.18 + sh) * 0.85) * (0.35 + uHeat.x);
       l += (uDeep * 0.35 + uCool * 0.05) * (0.3 + 0.7 * sh);
       l += white(uPale, 0.4) * uHeat.y * exp(-length(p.xz) * 0.16) * 1.3;
@@ -1769,7 +1769,10 @@ export class CyberFuji extends Base {
     const a = f.audio, s = f.story, w = this.w, l = this.at;
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1), t = f.t || 0;
     const bpm = a.bpm > 0 ? a.bpm : 126, spb = 60 / bpm, beats = dt / spb;
-    const lvl = clamp01(a.intensity), ph = clamp01(a.beatPhase), pos = a.beatPos, kick = clamp01(a.kick);
+    const lvl = clamp01(a.intensity), ph = clamp01(a.beatPhase), pos = a.beatPos;
+    // Every pulse is the beat clock's, never the raw kick's: a roll's kicks come four and eight times a beat, and light on
+    // each of them would be a strobe
+    const pump = clamp01(a.beat) * lvl;
     const drop = s.chapter === 'drop', more = stakes(s), after = s.drops > 0 ? 1 : 0;
 
     // ---- from the look it is in to the chapter's: at once as it enters and on a drop, else in a glide ----
@@ -1783,13 +1786,13 @@ export class CyberFuji extends Base {
     for (let i = 0; i < 8; i++) this.cam[i] += (want[i] - this.cam[i]) * pace;
     this.fresh = false;
     const c = this.cam;
-    const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.05 * l.fire * kick * lvl;
+    const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.05 * l.fire * pump;
     const qx = quake * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71 + 1)) * 0.5, qy = quake * (Math.sin(t * 53 + 2) + 0.6 * Math.sin(t * 83)) * 0.5;
     this.camera.position.set(c[0], Math.max(0.7, c[1]), c[2]);
     this.lookAt.set(c[3] + qx * 2.2, c[4] + qy * 2.2, c[5]);
     this.camera.up.set(Math.sin(0.010 * Math.sin(t * 0.17) + qx * 0.012), 1, 0);
     this.camera.lookAt(this.lookAt);
-    const fov = c[6] - 0.5 * l.fire * kick * lvl;
+    const fov = c[6] - 0.5 * l.fire * pump;
     if (Math.abs(fov - this.camera.fov) > 1e-4) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.camera.updateMatrixWorld();
 
@@ -1822,7 +1825,7 @@ export class CyberFuji extends Base {
     const bar = Math.floor(pos / 4), into = pos - bar * 4;
     const strike = l.ash > 0.5 && l.fire > 0.6 && hash2(bar, 7) < 0.3 + 0.3 * more ? Math.exp(-into * 4.5) * comesOn(into) : 0, side = hash2(bar, 8) < 0.5 ? -1 : 1;
     this.boltU.value.set(strike, hash2(bar, 9), 14 + 12 * hash2(bar, 10), side);
-    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * kick * lvl), bang.pillar, strike * 0.6, side * 0.16);
+    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * pump), bang.pillar, strike * 0.6, side * 0.16);
     (w.uWay.value as THREE.Vector4).set(bang.flash, bang.ring, bang.ringLight, t * 0.0012);
     this.sunS.value.set(0.112, this.slats, 0.35 * (1 - l.day), l.sun > -0.19 ? clamp01(l.day * 1.6) : 0);
 
@@ -1839,7 +1842,7 @@ export class CyberFuji extends Base {
     // the floor
     const scroll = mod(journey(f) * PACE, 2 * GATE_GAP);
     const ringK = comesOn(ph) * (1 - ph) * (1 - ph) * Math.max(lvl, 0.3) * mix(1, 0.25, clamp01(l.grid * 1.6)) * (s.chapter === 'breakdown' ? 0.2 : 1);
-    this.floorU.uGrid.value.set(l.grid * dim, scroll, 0.10 * kick * lvl * l.grid, l.gridFire);
+    this.floorU.uGrid.value.set(l.grid * dim, scroll, 0.10 * pump * l.grid, l.gridFire);
     this.floorU.uWater.value.set(l.ripple, l.tremble, l.ice, mix(1, 0.35, clamp01(l.grid * 2)));
     this.floorU.uWave.value.set(SHORE_Z + Math.pow(ph, 0.8) * (4 - SHORE_Z), run, 1 + ph * 46, ringK);
 
@@ -1847,8 +1850,8 @@ export class CyberFuji extends Base {
     const place = logoPlace(l.logoAt, l.logoW, drop ? bang.land : 1);
     const ax = (c[3] - c[0]) / (c[5] - c[2]), x = mix(c[0] + ax * (place.z - c[2]), 0, l.logoAt);
     const bob = 0.12 * Math.sin(t * 0.5) * (1 + 4 * l.logoAt);
-    this.logo.position.set(x + qx * 0.1, place.y + bob + 0.012 * place.w * kick * lvl * l.logoAt, place.z);
-    this.logo.scale.setScalar(place.w / LOGO_WIDTH * (1 + 0.012 * kick * lvl));
+    this.logo.position.set(x + qx * 0.1, place.y + bob + 0.012 * place.w * pump * l.logoAt, place.z);
+    this.logo.scale.setScalar(place.w / LOGO_WIDTH * (1 + 0.012 * pump));
     this.logo.rotation.set(0, Math.atan2(c[0] - x, c[2] - place.z) * 0.85 + 0.05 * Math.sin(t * 0.21) * l.logoAt, 0);
     this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(pos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
     this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * dim, mix(0.8, 0.3, l.logoAt));
@@ -1863,7 +1866,7 @@ export class CyberFuji extends Base {
     }
 
     // the eruption
-    this.beams[0].beam.value.set(bang.pillar * (1 + 0.10 * kick * lvl), bang.width, bang.ring * 0.8, bang.ringLight);
+    this.beams[0].beam.value.set(bang.pillar * (1 + 0.10 * pump), bang.width, bang.ring * 0.8, bang.ringLight);
     this.beams[1].beam.value.set(bang.pillar * 0.55 * more, bang.width * 0.5, 0, 0);
     this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), after ? 1 : 0.6);
     this.throwU.value.set(mod(pos, 64), spb, 0.8 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
