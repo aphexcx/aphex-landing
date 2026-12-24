@@ -260,7 +260,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = 1.62 + 0.22 * Math.sin(k * b / 48); o.camH = 0.4 * Math.sin(k * b / 64 + 0.4);
       o.lampA = 0; o.lampR = 0; o.lampH = 0.08 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = 0.2; o.sway = 2.2;
       o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
-      o.skin = 0.12; o.lamp = 1.5; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 1; o.deep = 0.85 - 0.2 * more; o.cords = 1; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.9; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3; o.pace = 1;
+      o.skin = 0.12; o.lamp = 1.5; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 1 + 0.2 * more; o.deep = 0.85 - 0.2 * more; o.cords = 1 + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.9; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3 + 0.12 * more; o.pace = 1 + 0.4 * more;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
@@ -279,7 +279,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = lerp(1.3, 1.45, later); o.camH = 0.06 * Math.sin(k * b / 16); o.lampA = 0; o.lampR = 0; o.roll = 0.1 * Math.sin(k * b / 32); o.focal = 1.55;
       o.size = lerp(0.9, 0.78, later); o.sway = 0.4; o.hot = 1;
       o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.wave = 0; o.beatIn = 0;
-      o.skin = 0.22; o.lamp = 1.1; o.fall = 1.7; o.vein = 0.3; o.out = 1.8; o.carry = 0.16; o.slow = 0.25; o.bloom = 0.8; o.split = 0.6; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.5; o.pace = 2.5;
+      o.skin = 0.22; o.lamp = 1.1; o.fall = 1.7; o.vein = 0.3; o.out = 1.8; o.carry = 0.16; o.slow = 0.25; o.bloom = 0.8; o.split = 0.6; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.35 + 0.15 * more; o.pace = 2.5;
       o.route = more & 1; o.mid = 0.6; o.spread = 0.16;
       break;
     }
@@ -288,7 +288,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       Object.assign(o, PEAK[mod(phrase, PEAK.length)]);
       o.route = mod(o.route + more + 1, 2);
       o.tube = 0.86; o.soft = 0.4; o.swell = 0.13; o.wave = 0.13;
-      o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = 0.2 + 0.05 * more; o.out = 1.7; o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = 0.75; o.pace = 2.8;
+      o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = 0.2 + 0.05 * more; o.out = 1.7; o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = 0.6 + 0.12 * more; o.pace = 2.5 + 0.35 * more;
       break;
     case 'outro': { // the colour drains back into the lamp; it glows and fades like slow breath
       const q = ease(p), breath = 0.5 - 0.5 * Math.cos(k * b / 8);
@@ -369,22 +369,6 @@ float vessels(vec3 q) {
   float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
   return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
-// The strings of the heart: from the two poles of the room out to its walls, one in every fourteenth of the ring, up and
-// down by turns, each with its own sag. The distance to the nearest
-const float STRINGS = 14.0;
-float strings(vec3 q) {
-  float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
-  float thick = uMore.x * smoothstep(0.15, 0.8, length(q - uCamPos - vec3(0.0, 0.0, 0.2)));   // (none at the eye)
-  for (int i = 0; i < 2; i++) {
-    float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
-    float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
-    vec2 di = vec2(cos(an), sin(an));
-    float al = dot(q.xz, di), x = clamp(al / 2.8, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
-    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.8;
-    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * thick);
-  }
-  return best * 0.8;
-}
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
 // How far the walls are: above 0 in the open
 float map(vec3 p) {
@@ -399,7 +383,6 @@ float map(vec3 p) {
   d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
   if (uMore.y > 0.01 && d < 0.6) d = smax(d, vessels(q), 0.34);
-  if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
   // the tissue parts round the lamp, and round the eye's way to it (which widens to the logo's width)
   vec3 bar = uLogoRot[0] * uLogoScale * 0.8;
   float room = uLogoScale * 0.42 - segment(p, uLogoPos - bar, uLogoPos + bar);
@@ -623,6 +606,63 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
   return acc;
 }
 
+// The strings of the heart: from the two poles of the room out to its walls, one in every fourteenth of the ring, up
+// and down by turns, each with its own sag: a parabola that stands in a plane through the axis. Where a ray comes
+// nearest to it is worked out (from where it crosses that plane, twice along the string's tangent), so that a string
+// has a smooth edge and a round body however thin it is. Colour in rgb, what is left of the picture behind in a.
+const float STRINGS = 14.0, REACH = 2.8;
+vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, float power) {
+  vec4 acc = vec4(0.0, 0.0, 0.0, 1.0);
+  float front = 1e3, pixK = 2.0 / (uRes.y * uFocal);
+  vec3 lampQ = uLogoPos + vec3(0.0, 0.0, 0.2);
+  for (float k = 0.0; k < STRINGS; k++) {
+    float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
+    vec2 di = vec2(cos(an), sin(an));
+    float den = rd.z * di.x - rd.x * di.y;
+    float t = (ro.x * di.y - ro.z * di.x) / (abs(den) < 1e-4 ? 1e-4 : den);
+    float sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k), end = 0.35 + 0.5 * h, x = 0.0;
+    vec3 S, T;
+    for (int j = 0; j < 3; j++) {
+      vec3 P = ro + rd * t;
+      x = clamp(dot(P.xz, di) / REACH, 0.0, 1.0);
+      float y = 2.0 * x - 1.0;
+      S = vec3(di.x * x * REACH, up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), di.y * x * REACH);
+      T = normalize(vec3(di.x, up * (end - 1.45 + 4.0 * sag * y) / REACH, di.y));
+      float b = dot(rd, T);
+      t = dot(S - ro, rd - T * b) / max(1.0 - b * b, 1e-3);
+    }
+    if (t < 0.1 || t > tmax) continue;
+    vec3 o = ro + rd * t - S;
+    o -= T * dot(o, T);
+    float dist = length(o), y = 2.0 * x - 1.0;
+    float r = (0.013 + 0.006 * h + 0.05 * y * y * y * y) * uMore.x * smoothstep(0.1, 0.9, t), px = t * pixK;
+    float cov = (1.0 - smoothstep(max(r - px, 0.0), r + px, dist)) * min(1.0, r / px) * smoothstep(0.0, 0.03, x);
+    if (cov < 0.004) continue;
+    vec3 Q = S + vec3(0.0, 0.0, -0.2);                         // in the world
+    vec3 e = rd - T * dot(rd, T);
+    float side = clamp(dist / max(r, 1e-5), 0.0, 1.0);
+    vec3 n = o / max(dist, 1e-6) * side - e / max(length(e), 1e-4) * sqrt(1.0 - side * side);
+    vec3 l = lampQ - S;
+    float ld = length(l);
+    l /= max(ld, 1e-4);
+    float fall = 1.0 / (1.0 + ld * ld * uLight.z), edge = side * side * side;
+    // its fibres, twisted along it
+    float fibre = 0.75 + 0.25 * sin(x * 210.0 + 9.0 * asin(clamp(dot(o, vec3(-di.y, 0.0, di.x)) / max(r, 1e-5), -1.0, 1.0)) + k);
+    float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 16.0);
+    vec3 c = body * (0.05 + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
+    c += light * (0.35 * edge * fall * power + uAwake.z * (0.12 * edge + 0.85 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
+    c += lampC * pow(max(dot(reflect(rd, n), l), 0.0), 30.0) * fall * power * 1.2;
+    // (never over the letters, as the cells)
+    vec3 ml = rd * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
+    vec2 on = (el + ml * (ml.z < -1e-4 ? min(-el.z / ml.z, 40.0) : 40.0)).xy / uLogoScale;
+    cov *= smoothstep(0.0, 0.25, length(max(abs(on) - vec2(1.0, 0.22), 0.0)));
+    if (uMove > 0.0) c *= reach(Q).x;
+    if (t < front) { acc.rgb = c * cov + acc.rgb * (1.0 - cov); front = t; } else acc.rgb += acc.a * c * cov;
+    acc.a *= 1.0 - cov;
+  }
+  return acc;
+}
+
 void main() {
   vec2 u = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;   // the original's u
 
@@ -671,9 +711,6 @@ void main() {
     vec3 er = vec3(q.x, 0.0, q.z) / max(rho, 1e-3);
     vec3 ev = cross(er, eu) * (rho - 1.0) - er * q.y;
     ev /= max(length(ev), 1e-4);
-    // a string of the heart, or the skin
-    float cord = uMore.x > 0.01 ? 1.0 - smoothstep(0.004, 0.03, strings(q)) : 0.0;
-    h *= 1.0 - cord; g2 *= 1.0 - cord;
     vec3 nb = n - (eu * h.x + ev * h.y) * 4.5 - (eu * g2.x + ev * g2.y) * 0.22;
     nb /= max(length(nb), 1e-4);
 
@@ -720,7 +757,7 @@ void main() {
 
     // the veins: a dark thread at rest, and the light in them: white hot only where it runs, in the middle
     float aa = max(foot * 0.6, 0.0012) / 0.08 + 0.1 * sunk;
-    float skinOnly = (1.0 - cord) * (1.0 - down_) * smoothstep(0.06, 0.4, rho);
+    float skinOnly = (1.0 - down_) * smoothstep(0.06, 0.4, rho);
     float c1 = smoothstep(0.5 - aa, 0.5 + aa, v1.r) * skinOnly, core = smoothstep(0.52, 0.72, v1.r) * skinOnly;
     float c2 = smoothstep(0.5 - aa * 2.0, 0.5 + aa * 2.0, v2.r) * (1.0 - smoothstep(0.6, 2.4, lod)) * (1.0 - 0.7 * sunk) * skinOnly;
     float g1 = v1.r * v1.r * 1.5 * skinOnly;          // the glow round a vein, under the skin
@@ -738,9 +775,6 @@ void main() {
     lights += mix(deepC, veinC, 0.3) * g1 * (run1 * 0.6 + slow * 0.55 + uVein.x * 0.25);
     // the slow light itself, under all of it
     lights += flesh * slow * (0.25 + 0.75 * ao) * 0.55;
-    // the strings: dark in the middle, light on their edges, and beads of light that run out along them
-    float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 14.0);
-    lights += cord * (veinC * (0.05 + 0.7 * edge + uAwake.z * 0.9 * bead + 1.1 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0)) + lampC * edge * fall * lampPow * 0.6);
     // the side vessels glow from far inside, and answer the kick
     lights += mix(PM[2], veinC, 0.35) * down_ * (0.25 + 1.2 * uVein.y * kicked(ld * 0.6 + 0.4, 3.0) + 0.9 * uVein.z * raced(ld, 3.0) + 0.4 * slow) * (0.4 + 0.6 * uLight.x);
     // the lights of the drop: all of it at once
@@ -827,7 +861,11 @@ void main() {
     }
   }
 
-  // what floats in front of whatever the eye ray meets
+  // the strings of the heart, and what floats, in front of whatever the eye ray meets
+  if (uMore.x > 0.01) {
+    vec4 st = strings(r + vec3(0.0, 0.0, 0.2), d, min(t, 9.0), lampC, veinC * gain, mix(PM[0], veinC, 0.4) * gain, lampPow);
+    col = col * st.a + st.rgb;
+  }
   if (uSmall.y > 0.0) {
     vec4 cl = cells(r, d, min(t, 6.0), lampC, mix(veinC, PM[0], 0.5) * gain, lampPow);
     col = col * cl.a + cl.rgb;
@@ -1060,7 +1098,7 @@ export class Shaderlamp extends ShaderScene {
     this.uWave.value.set(L.wave * swell, 3.2 * (1 - gone), 3.2 * L.wave * swell * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
     const held = s.chapter === 'build' && s.toDrop !== null ? 1 - 0.9 * step(1, 0.2, s.toDrop) : 1;
-    this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held), L.fall, L.haze);
+    this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held) * (1 + 0.2 * s.vocal), L.fall, L.haze);
     this.race = mod(this.race + dt * bps * (0.4 + 3.2 * up * up), 1);
     this.uVein.value.set(L.vein * held, L.out * (0.25 + 0.75 * inten), L.race * held, this.race);
     const bang = s.chapter === 'drop' ? Math.exp(-Math.max(0, s.beatsIn) * 3) : 0;
