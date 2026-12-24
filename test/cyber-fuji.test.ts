@@ -338,12 +338,49 @@ test('a show that comes back in the last third of a breakdown is out on the lake
   assert.ok(fresh.camera.position.z < AMONG, 'among the lanterns: ' + fresh.camera.position.z);
   assert.deepEqual(back.camera.matrixWorld.toArray(), fresh.camera.matrixWorld.toArray());
 });
-test('no lantern is cut away in front of the lens: they make way for us, and those beside us fade', function () {
-  let vs = '';
-  pinned().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms && m.uniforms.uLamp) vs = m.vertexShader; });
+test('the way over the lake is one way: no stall and no surge where the view changes in the middle of it, or where the build begins', function () {
+  for (const of of [64, 96, 128, 240]) for (let look = 0; look < 4; look++) {
+    const s = pinned(look), z: THREE.Vector3[] = [];
+    const over = function (beat: number): Partial<Frame> { return { variant: Math.floor(beat / 16) }; };
+    const keep = function (): void { z.push(s.camera.position.clone()); };
+    const beat = play(s, 138, 64, of * 60 / 138, function (n) { return calm(n, of); }, keep, over);
+    play(s, 138, beat + 0.038, 8 * 60 / 138, function (n) { return story('build', { beatsIn: n, p: n / 32, toDrop: 32 - n, source: 'decks', from: 'breakdown' }); }, keep, over);
+    // the change of its speed over a fifth of a second, from the eighth beat on
+    let worst = 0, at = 0;
+    for (let i = Math.round(8 * 60 / 138 * 60); i + 24 < z.length; i++) {
+      const v0 = z[i + 12].clone().sub(z[i]).multiplyScalar(5), v1 = z[i + 24].clone().sub(z[i + 12]).multiplyScalar(5), acc = v1.sub(v0).length() * 5;
+      if (acc > worst) { worst = acc; at = (i + 12) / 60 * 138 / 60; }
+    }
+    assert.ok(worst < 0.9, of + ' beats, view ' + look + ': ' + worst.toFixed(2) + ' units a second, a second, at beat ' + at.toFixed(1));
+  }
+});
+test('a DJ loops the build: the camera goes back as slowly as over the lake, it does not rush', function () {
+  for (const before of [0, 240]) for (const loop of [8, 32]) {
+    const s = pinned();
+    let beat = 64, last: THREE.Vector3 | null = null;
+    if (before) beat = play(s, 138, beat, before * 60 / 138, function (n) { return calm(n, before); });
+    play(s, 138, beat + 0.04, 100 * 60 / 138, function (n) { const b = n < 31 ? n : 31 - loop + (n - 31) % loop; return story('build', { beatsIn: b, p: b / 32, toDrop: 32 - b, source: 'decks', from: 'breakdown' }); }, function (b) {
+      if (last && b - beat > 12) assert.ok(last.distanceTo(s.camera.position) * 60 < 5, 'a loop of ' + loop + ' after ' + before + ', beat ' + (b - beat).toFixed(1) + ': ' + last.distanceTo(s.camera.position) * 60 + ' units a second');
+      last = s.camera.position.clone();
+    });
+  }
+});
+/** The lanterns' mesh. */
+function lanterns(): THREE.Mesh {
+  let mesh: THREE.Mesh | null = null;
+  pinned().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms && m.uniforms.uLamp) mesh = o as THREE.Mesh; });
+  assert.ok(mesh, 'the lanterns are there');
+  return mesh!;
+}
+test('the lanterns: dark before the lens would cut them, drawn from the far shore to us, and upside down in the water', function () {
+  const vs = (lanterns().material as THREE.ShaderMaterial).vertexShader;
   const cut = /-v\.z > ([\d.]+)/.exec(vs), fade = /smoothstep\(([\d.]+), ([\d.]+), -v\.z\)/.exec(vs);
   assert.ok(cut && fade, 'the cut and the fade are there');
   assert.ok(Number(fade![1]) >= Number(cut![1]) && Number(fade![2]) > Number(fade![1]) + 1, 'dark before it is cut: ' + fade![0] + ', cut at ' + cut![1]);
+  const seed = lanterns().geometry.getAttribute('aSeed');
+  for (let i = 1; i < seed.count; i++) assert.ok(seed.getY(i) <= seed.getY(i - 1), 'lantern ' + i + ' lies before the one drawn ahead of it');
+  // the mirror's camera hangs head down under the water: what faces the camera must be turned with it
+  assert.match(vs, /sign\(viewMatrix\[1\]\[1\]\)/);
 });
 
 test('at the drop the logo stands over the summit and is wider than the mountain that is seen', function () {
