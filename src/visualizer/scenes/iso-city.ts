@@ -39,6 +39,7 @@ export interface Building {
   x: number; z: number;     // its middle, in the tile
   h: number;                // its height by day
   r: number;                // half its width
+  top: number;              // how far its chimneys and masts stand over its roof
   climb: number;            // how much of a build it climbs (0..1)
   order: number;            // 0..1: its own place among its neighbours when things happen one by one
   street: number;           // the street it stands on (the outro's order)
@@ -110,7 +111,7 @@ export function planCity(): Plan {
     // the street it stands on: the nearest one (0..11 along z, 12..23 along x)
     const lx = Math.round(x / PITCH), lz = Math.round(z / PITCH);
     const street = Math.abs(x - lx * PITCH) <= Math.abs(z - lz * PITCH) ? lx % BLOCKS : BLOCKS + lz % BLOCKS;
-    buildings.push({ x, z, h, r: 0, climb, order: rnd(), street, turn: 0,
+    buildings.push({ x, z, h, r: 0, top: 0, climb, order: rnd(), street, turn: 0,
       beat: (Math.floor(x / PITCH) + Math.floor(z / PITCH)) % 2 as 0 | 1, bounce: 0.5 + rnd() * 0.5, y: h, v: 0, neon: 0, lead: 1, party: 0, lit: 0 });
   }
   /** One part: middle, half sizes, from f0 * height + a0 up to f1 * height + a1; `open`: a roof to dance on. */
@@ -120,6 +121,7 @@ export function planCity(): Plan {
     to.y.push(f0, a0, f1, a1);
     to.sty.push(kind, o.seed === undefined ? seed : o.seed, o.taper === undefined ? 1 : o.taper, (o.open ? 1 : 0) + (to === tubes ? 2 : 0));
     if (o.open) roofs.push({ b: id, x, z, hx, hz, f: f1, a: a1 });
+    if (f1 >= 0.7) buildings[id].top = Math.max(buildings[id].top, a1);
     buildings[id].r = Math.max(buildings[id].r, Math.min(1.2, Math.max(Math.abs(x) + hx, Math.abs(z) + hz)));
   }
   const box = part.bind(null, boxes), tube = part.bind(null, tubes);
@@ -802,7 +804,7 @@ void main() {
     glow += water * (c * smoothstep(0.52, 0.9, waves) * smoothstep(0.3, 0.9, fract(house * 7.0)) * (0.05 + 0.5 * night + 0.7 * uMood.z) + uSkyCol * smoothstep(0.55, 0.8, waves) * 0.5) * up;
     glow += uHb * water * ring * 0.25;
   }
-  glow += mix(vec3(1.0, 0.62, 0.3), uHb, 0.62) * lamp * (1.0 - water) * (0.015 + 0.13 * night) * (1.0 - inBlock) * (1.0 - uSquareB.w) * up;
+  glow += mix(uHb, uHa, 0.35) * lamp * (1.0 - water) * (0.015 + 0.13 * night) * (1.0 - inBlock) * (1.0 - uSquareB.w) * up;
   // the square under the logo: slabs in his pattern, a lit rim, and the dial the build fills
   if (uSquare.w > 0.001) {
     vec2 d = w - uSquare.xy; d = vec2(dot(d, uSquareB.xy), dot(d, vec2(-uSquareB.y, uSquareB.x)));
@@ -1096,12 +1098,12 @@ void main() {
   vec3 foot = vec3(at.x, st.x, at.y);
   float s = iMast.z, a = s * TAU + uClock * TAU / 16.0 * (s < 0.5 ? 1.0 : -1.0), lean = 0.28 + 0.2 * sin(uClock * TAU / 32.0 + s * 30.0);
   bool big = iMast.w > 0.5;
-  if (big) { // from a corner of the square, out and up, swinging over two bars
+  if (big) { // from the far corners and the two ends of the square, out and up, swinging over two bars: never across the letters
     vec2 c = iMast.xy * (vec2(uSquare.z, uSquareD) + 0.55);
     at = uSquare.xy + uSquareB.xy * c.x + vec2(-uSquareB.y, uSquareB.x) * c.y;
     foot = vec3(at.x, 0.05, at.y);
-    vec2 o = uSquareB.xy * iMast.x + vec2(-uSquareB.y, uSquareB.x) * iMast.y * 0.5;
-    a = atan(o.y, o.x) + 0.5 * sin(uClock * TAU / 8.0 + s * TAU); lean = 0.42 + 0.16 * sin(uClock * TAU / 16.0 + s * 9.0);
+    vec2 o = uSquareB.xy * iMast.x - vec2(-uSquareB.y, uSquareB.x) * 0.35;
+    a = atan(o.y, o.x) + 0.4 * sin(uClock * TAU / 8.0 + s * TAU); lean = 0.42 + 0.16 * sin(uClock * TAU / 16.0 + s * 9.0);
   }
   vec3 d = normalize(vec3(cos(a) * lean, 1.0, sin(a) * lean));
   float len = big ? 17.0 : 12.0;
@@ -1475,7 +1477,7 @@ export class IsoCity implements Scene {
     const tex = function (b: number): number[] { const q = plan.buildings[b]; return [q.x, q.z, (b % STATE_W + 0.5) / STATE_W, (Math.floor(b / STATE_W) + 0.5) / STATE_H]; };
     const stand = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0);
     const bl: number[] = [], bm: number[] = [];
-    [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(function (c, i) { bl.push(0, 0, 0, 0); bm.push(c[0], c[1], i / 4 + 0.06, 1); });
+    [[1, 0.2], [-1, 0.2], [1, -1], [-1, -1]].forEach(function (c, i) { bl.push(0, 0, 0, 0); bm.push(c[0], c[1], i / 4 + 0.06, 1); });
     plan.masts.slice(0, 40).forEach(function (m) { bl.push.apply(bl, tex(m[0])); bm.push(m[1], m[2], rnd(), 0); });
     add(instanced(stand, { iLot: [bl, 4], iMast: [bm, 4] }, bm.length / 4), material(BEAM_VS, BEAM_FS, Object.assign({ side: THREE.DoubleSide }, light)), 12);
     const sl: number[] = [], sp: number[] = [];
@@ -1785,7 +1787,7 @@ export class IsoCity implements Scene {
         else {
           const l = ox * this.R.x + oz * this.R.z, front = ox * vx + oz * vz;
           const n = Math.max(near(l), near(l - b.r), near(l + b.r));
-          if (n > -99 && front > n) cap = Math.max(0.3, (front - b.r - n + 0.5) * tan);
+          if (n > -99 && front > n) cap = Math.max(0.12, Math.max(0.3, (front - b.r - n + 0.5) * tan) - b.top);
         }
         if (cap < h) h = lerp(h, cap, land);
       }

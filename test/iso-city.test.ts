@@ -279,8 +279,8 @@ test('Iso City, build: the towers climb on every bar, and never stand between th
       if (Math.round(at * 25) % 25 !== 0) return;
       for (let i = 0; i < B.length; i++) {
         const w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
-        const dx = w(B[i].x - ship.x), dz = w(B[i].z - ship.z), h = s.state[i * 4];
-        if (h < 0.05) continue;
+        const dx = w(B[i].x - ship.x), dz = w(B[i].z - ship.z), roof = s.state[i * 4], h = roof + 0.7 * B[i].top * Math.min(1, roof * 2.5); // (and its chimneys, but for the thin tips)
+        if (roof < 0.05) continue;
         const front = (dx * F.x + dz * F.z) / Math.hypot(F.x, F.z);
         if (front < 0) continue;
         // its roof covers the ground this far behind it; is a letter there?
