@@ -357,6 +357,29 @@ test('story: the march begins above all that stands (lmBake.w): the pool, the sp
   } });
 });
 
+test('story: the camera never goes under the metal, and nothing that stands or falls is gone in one frame, from any chapter to any', function () {
+  ALL.forEach(function (from) {
+    ALL.forEach(function (to) {
+      if (to === from) return;
+      const label = from + ' to ' + to;
+      let was: Snap | null = null;
+      play([[from, 9.4], [to, 20]], { variant: 3, each: function (u, f) {
+        const z = u.lmCam[2] * Math.cos(u.lmCam[0]) + u.lmCamB[1];
+        const crest = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.05 + u.lmSea[2] * (1.25 + u.lmSpike[2]) + 0.012;
+        assert.ok(z > crest + 0.03, label + ': the camera at ' + z.toFixed(3) + ', the metal up to ' + crest.toFixed(3) + ' at beat ' + f.beats.toFixed(1));
+        const last = was;
+        if (last && !(f.story.entered && to === 'drop')) {
+          assert.ok(last.lmCrown[1] - u.lmCrown[1] < 0.05, label + ': the crown falls from ' + last.lmCrown[1] + ' to ' + u.lmCrown[1] + ' in a frame');
+          for (let i = 0; i < 2; i++) { // a drop in the air (its age under 0) keeps falling or fades; it never blinks out
+            if (last.lmFall[i * 4 + 2] < 0 && last.lmFall[i * 4 + 3] > 0.004) assert.ok(u.lmFall[i * 4 + 3] > 0, label + ': a falling drop is gone in a frame');
+          }
+        }
+        was = u;
+      } });
+    });
+  });
+});
+
 test('story: it declares that it tells its own, and draws its own drop', function () {
   assert.deepEqual(liquidMetal().story, { drop: 'own' });
   assert.ok(ownCount('C', /lmBolt/g) > 0);

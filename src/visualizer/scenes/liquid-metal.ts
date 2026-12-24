@@ -417,7 +417,7 @@ float crown(vec3 p){
     float low = H*(1. - .84*front*front);
     float top = low*(.70 + .10*sin(th*5. + 1.3) + .07*sin(th*11. + .4)), tip = low*(.80 + .52*rnd);
     float z = max(p.z, 0.), rc = R + lmCrown.z*z*z/max(H, .05);
-    r += .0045*sin(th*46. + z*13.)*smoothstep(0., .1, z); // the wall runs in folds
+    r += .0032*sin(th*27. + z*9.)*smoothstep(0., .1, z); // the wall runs in folds
     float thick = lmCrown.w*(1. - .55*min(z/top, 1.));
     vec2 w = vec2(abs(r - rc) - thick, p.z - top);
     float wall = min(max(w.x, w.y), 0.) + length(max(w, 0.)) - .003;
@@ -577,7 +577,8 @@ vec3 mirrored(vec3 pos, vec3 r, float th){
     if(r.z < .03){ dim = .55; r.z = .03 + abs(r.z)*.5; r = normalize(r); }
     vec3 c = env(r);
     // metal that stands in the way: dark, with a little of what it mirrors itself
-    if(lmSea.z > .004 || lmSea.y > .004 || lmCrown.y > .004){
+    // (not among the spikes: their valleys are dark by their own depth)
+    if(lmSea.y > .004 || lmCrown.y > .004){
         float t = .010, occ = 1.;
         for(int i = 0; i < 14; i++){
             vec3 p = pos + r*t;
