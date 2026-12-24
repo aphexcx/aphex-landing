@@ -1077,7 +1077,8 @@ export function lookOf(s: Told, n: Now): Look {
     L.shafts = 0.10; L.glints = 1.2; L.motes = 0.8; L.room = 0.85; L.far = 0.045; L.bloom = 0.5; L.veil = 0.15; L.split = 0.6; L.hold = 0.5;
   } else if (s.chapter === 'peak') {
     L.az = [0, 0.3927, -0.3927, 0][v]; L.el = [0.02, -0.12, 0.66, -0.36][v]; L.dist = [10.6, 9.4, 12.0, 8][v]; L.aimY = [1.5, 2.3, 0.2, 3.0][v];
-    L.logo = [0.46, 0.42, 0.52, 0.37][v]; L.logoY = [1.5, 2.2, 0.9, 2.8][v]; L.cut = 0.85; L.hot = 0.9; L.hold = 0.85; L.split = 0.4;
+    L.logo = [0.46, 0.42, 0.52, 0.37][v]; L.logoY = [1.5, 2.2, -0.3, 2.8][v]; L.cut = 0.85;   // (from above it stands in the dark middle of the star, clear of its edges)
+    L.hot = 0.9; L.hold = 0.85; L.split = 0.4;
     L.gift = 4.4; L.giftY = FLOOR + 0.03; L.open = 1; L.seam = 5; L.etch = 6; L.dark = 0.8;
     L.edge = 0.16; L.glow = 0.9; L.far = 0.05; L.floor = 1; L.stars = 0.6; L.nebula = 0.8; L.beams = 1.1; L.fan = 0.5; L.rays = 8 + 4 * more;
     L.shafts = 0.12; L.glints = 1.3; L.motes = 0.7; L.room = 0.7; L.scatter = 1; L.unfold = ease((p - 0.15) / 0.8); L.veil = 0.12; L.bloom = 0.5;
