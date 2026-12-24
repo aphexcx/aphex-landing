@@ -160,6 +160,12 @@ float letPool(vec2 q){
     float far = length(max(b, 0.));
     return far > .12 ? far : mix(letSolid(sdLogoExact(sag(l.xy)/S)*S, l.z), far, smoothstep(.07, .12, far)); // far off, their box will do
 }
+// how far a spot of the water is from the outline the letters leave on it (past their box, from the box)
+float outline(vec2 q){
+    q /= lmOut.x;
+    float far = length(max(abs(q) - vec2(1., .2), 0.));
+    return (far > .16 ? far : mix(sdLogoExact(q), far, smoothstep(.10, .16, far)))*lmOut.x;
+}
 // distance to the letters for the march, a point in their own frame (the field is near enough to find them by)
 float sdLet(vec3 l){ return letSolid(aphexLogoDist(sag(l.xy)/lmLetA.x)*lmLetA.x, l.z); }
 
@@ -269,7 +275,7 @@ float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
     // the meniscus: the metal climbs the letters' sides
     h += .012*exp(-max(ld, 0.)/.012);
     // the outline the letters leave on the water
-    if(lmOut.y > 0.){ float o = aphexLogoDist(q/lmOut.x)*lmOut.x; h += .002*lmOut.y*exp(-o*o/.00008); }
+    if(lmOut.y > 0.){ float o = outline(q); h += .002*lmOut.y*exp(-o*o/.00008); }
     // its own exit and entrance: the metal ends in a rounded lip; past it the pool's bare floor
     if(lmFront.x < 2.) h = mix(-.03, h, pow(pourWet(q, h0), .45));
     return h;
@@ -751,9 +757,7 @@ void mainImage(out vec4 O, in vec2 fc){
         col += disp(aphexColB)*exp(-max(ld, 0.)/(.1*S))*.05*(.5 + aphexBeat)*lmLetB.w*wet;
         // the letters' outline, all that is left of them: light on the water, bent by its ripples
         if(lmOut.y > 0.){
-            vec2 oq = (q + n.xy*.05)/lmOut.x;
-            float o = abs(aphexLogoDist(oq)*lmOut.x);
-            if(o < .03) o = abs(sdLogoExact(oq)*lmOut.x);
+            float o = abs(outline(q + n.xy*.05));
             col += lmOut.y*wet*(mix(disp(aphexColA), vec3(1), .2)*exp(-o*o/.000009)*(1.5 + 2.2*aphexBeat) + disp(aphexColB)*exp(-o/.02)*(.22 + .5*aphexBeat));
         }
         float fog = (1. - exp(-max(tP - 1.7, 0.)*.5))*lmTune.z;
