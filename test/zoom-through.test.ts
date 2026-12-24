@@ -31,7 +31,7 @@ class FakeCanvas {
 (globalThis as unknown as { document: unknown }).document = { createElement: function () { return new FakeCanvas(); } };
 
 import { AT_REST, Frame, Moment, Scene, ShaderScene, U } from '../src/visualizer/scene';
-import { giantAt, giantHalf, Glide, infiniteZoom, LIT, OUT_FLARE, OUT_FROM, OUT_TO, poseOf, scaleAt } from '../src/visualizer/scenes/zoom-through';
+import { giantAt, giantHalf, Glide, infiniteZoom, LIT, OUT_FLARE, OUT_FROM, OUT_TO, Pose, poseOf, scaleAt } from '../src/visualizer/scenes/zoom-through';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
@@ -295,7 +295,7 @@ test('Zoom Through: any chapter can follow any other at any moment, with no jump
   const most: Array<[string, number, number]> = [
     ['uCamM', -1, 0.06], ['uFoc', 0, 0.01], ['uLight', 0, 0.2], ['uLight', 2, 0.05], ['uLight', 3, 0.05], ['uCore', 0, 0.03], ['uCore', 1, 0.05],
     ['uHall', 0, 0.08], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
-    ['uFall', 1, 0.05], ['uFall', 2, 0.05], ['uGiant', 2, 0.02],
+    ['uBody', 0, 0.05], ['uBody', 1, 0.05], ['uBody', 2, 0.05], ['uFall', 1, 0.05], ['uFall', 2, 0.05], ['uGiant', 2, 0.02],
   ];
   for (const from of CHAPTERS) {
     for (const to of CHAPTERS) {
@@ -761,4 +761,28 @@ test('Zoom Through: the bar\'s flood of light comes on the bar line, and a DJ\'s
   for (let i = 0; i < 24; i++) { pl.c.beatPos = home - 0.25; pl.play('groove', 0.5, 64, see, 27.75); }
   assert.ok(at.length >= 3, at.length + ' floods in the roll');
   for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] > 0.9, 'two floods ' + (at[i] - at[i - 1]).toFixed(2) + ' beats apart');
+});
+
+test('Zoom Through: a long chapter goes somewhere: early, in the middle and late it stands at another place, however long it is', function () {
+  // what can be seen of it: the letters' fill, the hall's fire, the star, the ladder's winding, how lit the nest is
+  const seen: Array<keyof Pose> = ['solid', 'fire', 'far', 'spiral', 'front'];
+  for (const len of [32, 144, 600]) {
+    for (const ch of ['intro', 'groove', 'breakdown', 'peak', 'outro'] as Chapter[]) {
+      const at = [0.1, 0.5, 0.9].map((p) => poseOf(told(ch, p * len, len, 1)));
+      for (const [i, j] of [[0, 1], [1, 2]]) {
+        const moved = seen.reduce((sum, k) => sum + Math.abs(at[i][k] - at[j][k]), 0);
+        assert.ok(moved > 0.35 || (ch === 'outro' && i === 1), ch + ' of ' + len + ' beats: from ' + [0.1, 0.5, 0.9][i] + ' to ' + [0.1, 0.5, 0.9][j] + ' it moves only ' + moved.toFixed(2));
+      }
+    }
+  }
+});
+
+test('Zoom Through: on a very fine screen the haze takes fewer samples, never none', function () {
+  const size = U.uRes.value.clone();
+  for (const [h, lo, hi] of [[720, 1, 1], [1080, 1, 1], [1400, 1, 1], [2160, 0.6, 0.7], [4320, 0.6, 0.6]]) {
+    U.uRes.value.set(h * 16 / 9, h);
+    const w = snap(new Player().play('groove', 1, 16).s).uBody[3];
+    assert.ok(w >= lo - 1e-9 && w <= hi + 1e-9, h + ' lines: ' + w);
+  }
+  U.uRes.value.copy(size);
 });

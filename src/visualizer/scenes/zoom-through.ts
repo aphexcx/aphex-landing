@@ -12,7 +12,7 @@
 //
 // It is one world, and the story (Frame.story) moves us through it:
 //   intro      a point of light far below; it becomes a tiny logo, and the nest lights up from the core out to us
-//   groove     the fall: one logo a bar, on the bar, a push on every beat
+//   groove     the fall: one logo a bar, on the bar, a push on every beat; as it goes on the letters fill with light
 //   breakdown  the fall stops and we turn over: above us stands the ladder, every logo we fell through, hung from the
 //              star we came from, the letters' own light falling down through them; late in a long one it winds itself up
 //              into a spiral
@@ -23,7 +23,7 @@
 //   peak       it stays, and the hall of mirrors is lit all the way down: the logo above, below and beside us for ever,
 //              a wave of light running out through it on every kick. Every phrase the hall is built another way (rows,
 //              wheels turning round us, a floor and a ceiling), and on every second one we fall through the giant logo
-//              and the one in its gap takes its place
+//              and the one in its gap takes its place. By the end of it the whole hall burns
 //   outro      the hall goes dark, the fall runs backwards: the logos shrink away, a step on every beat, into the point
 // Every chapter is a state (poseOf) that can be held for ever; from any one to any other the picture eases over (Glide).
 //
@@ -89,12 +89,16 @@ export interface Pose {
   beam: number;   // how long its beams are
   hall: number;   // how much of the hall of mirrors is lit
   bloom: number;
+  solid: number;  // the nest's and the ladder's letters: 0 outlines, 1 filled with light
+  fire: number;   // the hall's: 0 outlines, 1 all of them burning
+  far: number;    // the star the ladder hangs from
+  look: number;   // how much further up the ladder we look (radians)
   door: number;   // light flooding in on the bar, as we come through a gap
   gate: number;   // the rings the build races through
   spiral: number; // how far the ladder has wound itself up
   split: number;  // how much of the page's colour split: little where the picture is points of light on black
 }
-const FIELDS: Array<keyof Pose> = ['turn', 'rate', 'hold', 'front', 'core', 'glow', 'haze', 'stars', 'ladder', 'wide', 'open', 'beam', 'hall', 'bloom', 'door', 'gate', 'spiral', 'split'];
+const FIELDS: Array<keyof Pose> = ['turn', 'rate', 'hold', 'front', 'core', 'glow', 'haze', 'stars', 'ladder', 'wide', 'open', 'beam', 'hall', 'bloom', 'solid', 'fire', 'far', 'look', 'door', 'gate', 'spiral', 'split'];
 /** The front when the whole nest is lit: nearer than the passing logo, so the shader's toldAt() is exactly 1 on every layer. */
 export const LIT = -1.2;
 
@@ -107,9 +111,14 @@ export function poseOf(s: Readonly<Story>): Pose {
   const p = clamp01(s.p), inn = s.beatsIn > 0 ? s.beatsIn : 0;
   // the stakes: 0 before the first drop, then 1, then 2 (a drop and its peak count as the round they end)
   const again = Math.min(2, Math.max(0, (s.drops || 0) - (s.chapter === 'drop' || s.chapter === 'peak' ? 1 : 0)));
-  const o: Pose = { turn: 0, rate: 1 / BEATS_A_LOGO, hold: 0, front: LIT, core: 0, glow: 1, haze: 1, stars: 0.25, ladder: 0, wide: 0, open: 0, beam: 0, hall: 0, bloom: 1, door: 0, gate: 0, spiral: 0, split: 0.5 };
+  const o: Pose = { turn: 0, rate: 1 / BEATS_A_LOGO, hold: 0, front: LIT, core: 0, glow: 1, haze: 1, stars: 0.25, ladder: 0, wide: 0, open: 0, beam: 0, hall: 0, bloom: 1, solid: 0.3, fire: 0, far: 1, look: 0, door: 0, gate: 0, spiral: 0, split: 0.5 };
   if (s.chapter === 'groove') {
+    // as it goes on the logos fill with light, the haze thickens, the stars go, and the light ahead begins to have a size
     o.door = 1;
+    o.solid = mix(0.25, 1.3, p);
+    o.haze = mix(0.8, 1.25, p);
+    o.stars = mix(0.45, 0.1, p);
+    o.core = 0.012 * p;
   } else if (s.chapter === 'intro') {
     // a point for the first moments, then a tiny logo, then logo after logo out towards us
     o.front = mix(3.7, LIT, Math.pow(smooth((p - 0.06) / 0.94), 0.85));
@@ -117,7 +126,8 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.haze = 0.4 + 0.6 * p;
     o.split = 0.15 + 0.35 * p;
     o.glow = 1.7 - 0.7 * p;
-    o.stars = 1 - 0.75 * smooth((p - 0.5) / 0.5);
+    o.stars = 1 - 0.55 * smooth((p - 0.5) / 0.5);
+    o.solid = 0.25;
   } else if (s.chapter === 'breakdown') {
     o.turn = 1;
     o.rate = 0.01;
@@ -125,7 +135,11 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.bloom = 0.8;
     o.wide = again > 0 ? 0.55 + 0.25 * again : 0;
     o.split = 0.15;
-    o.spiral = smooth((p - 0.4) / 0.6);
+    // as it goes on we sink: the star goes further off, we look straighter up, the letters fill, and late it winds itself up
+    o.spiral = smooth((p - 0.35) / 0.65);
+    o.far = mix(1.5, 0.35, p);
+    o.look = mix(-0.06, 0.12, p);
+    o.solid = mix(0.2, 1.2, p);
     o.stars = 0.9;
     o.haze = 0.8;
   } else if (s.chapter === 'build') {
@@ -134,6 +148,7 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.glow = 1 + 0.6 * p;
     o.haze = 1 + 0.5 * p;
     o.gate = smooth(4 * p);
+    o.solid = mix(0.6, 0.15, p);
     o.split = 0.35;
     o.bloom = 1 - 0.35 * p;
     o.stars = 0.25 * (1 - p);
@@ -161,6 +176,7 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.haze = 0.4;
     o.stars = 0;
     o.hall = mix(0.51, 0.86 + 0.07 * again, smooth(inn / 8));
+    o.fire = p; // as it goes on the whole hall takes fire
     o.bloom = 0.85;
     o.split = 0.4;
   } else if (s.chapter === 'outro') {
@@ -169,6 +185,7 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.glow = 1.3;
     o.haze = mix(0.9, 0.7, p);
     o.split = mix(0.5, 0.15, p);
+    o.solid = mix(0.7, 0.3, p);
     o.stars = 0.25 + 0.65 * p;
   }
   return o;
@@ -233,6 +250,7 @@ uniform vec4 uLight;     // the story's own front: x: nest lit only deeper than 
 uniform vec4 uCore;      // the light ahead: x: its radius (screen heights), y: its strength, z: the hit's burst, w: beats since the hit (99: none)
 uniform vec4 uHall;      // the hall of mirrors: x: how much of it is lit (0..1), y: its flow, z: the kick's wave (rings), w: colour turn
 uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: length of the beams, z: hall scale, w: a kick 0..1
+uniform vec4 uBody;      // x: how far the letters are filled with light, y: the hall's, z: the ladder's star, w: the share of the haze's samples taken (fewer on a very fine screen)
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
 uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: how much of the hit is still let through (its own exit takes it)
@@ -455,7 +473,7 @@ vec4 slab(vec3 ro, vec3 rd, float sg, float zf, float zb, vec2 off, float wide, 
     float seam = boxLine(ins - 0.024, 0.0014, fp);
     float cross1 = boxLine(fract(q.x * 7.0 + lid * 0.37) - 0.5, 0.0035 * 7.0, fp * 7.0) * step(0.03, ins);
     cF *= 1.0 - 0.8 * max(seam, cross1);
-    cF += max(faceOf(mod(lid, 4.0), q, ins, fp, lid, trimC, coreC, pulse), -cF * 0.8) * near;
+    cF += max(faceOf(mod(lid, 4.0), q, ins, fp, lid, trimC, coreC, pulse) * (0.7 + 0.6 * uBody.x), -cF * 0.8) * near;
     // a light strip inside the seam: dashes that pick up the hats, lit by the pulse
     float led = step(0.45, fract(q.x * 40.0 + lid)) * (0.35 + 0.65 * uHigh);
     cF += trimC * glowLine(ins - 0.024, 0.0007, fp) * (0.2 + 1.6 * pulse) * led;
@@ -466,7 +484,7 @@ vec4 slab(vec3 ro, vec3 rd, float sg, float zf, float zb, vec2 off, float wide, 
     float trimL = glowLine(ins - max(0.007, tl + 0.0008), tl, fp);
     cF += trimC * trimL * (0.9 + 0.4 * uBeat + 2.4 * pulse + 0.6 * uRoute.w + 1.3 * chase) * near;
     // a faint glow in the letter's own colour, so the letters read as solid shapes, not outlines
-    cF += trimC * 0.055 * (1.0 + 1.6 * pulse) * smoothstep(0.0, 0.02, ins) * (0.7 + 0.6 * sheen);
+    cF += trimC * (0.015 + 0.15 * uBody.x) * (1.0 + 1.6 * pulse) * near * smoothstep(0.0, 0.02, ins) * (0.7 + 0.6 * sheen);
     // bevel: the very edge catches the core light
     cF += coreC * glowLine(ins - 0.0008, 0.0008, fp) * (0.6 + 2.0 * pulse) * E * 0.4;
     // the giant logo: its letters are windows, and the light stands in them (hot at the rim's inside, a grain of rays in it)
@@ -700,8 +718,8 @@ void main() {
         float w = max(0.0045, 1.2 * fp);
         float line = max(glowLine(-d - w, w, fp), 0.8 * inner);
         cover = max(cover, inner);
-        vec3 c = even(neon(route(uHall.w + 0.30 * ring)));
-        acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.42 + 1.9 * wave) + cover * (0.05 + 0.42 * wave));
+        vec3 c = mix(even(neon(route(uHall.w + 0.30 * ring))), even(mix(uColA, neon(uColB), 0.25)), 0.6 * uBody.y);
+        acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.42 + 1.9 * wave) + cover * (0.05 + 0.42 * wave + 0.40 * uBody.y));
         Th *= 1.0 - 0.94 * cover * lit * edge;
       }
     } else {
@@ -729,8 +747,8 @@ void main() {
         float fog = exp(-0.26 * max(dp, 0.0)) * smoothstep(0.02, 0.3, ro.z - X.z) * (1.0 - smoothstep(7.0, 9.0, dp));
         // the floor itself: a dark mirror with the giant logo's light along its middle
         float sheen = exp(-sq(x * 0.8)) * exp(-0.5 * abs(dp)) * 0.05;
-        vec3 c = even(neon(route(uHall.w + 0.30 * ring)));
-        acc += c * (dp < 0.0 ? 1.0 : T) * lit * fog * (line * (0.42 + 1.9 * wave) + cover * (0.10 + 0.55 * wave) + sheen);
+        vec3 c = mix(even(neon(route(uHall.w + 0.30 * ring))), even(mix(uColA, neon(uColB), 0.25)), 0.6 * uBody.y);
+        acc += c * (dp < 0.0 ? 1.0 : T) * lit * fog * (line * (0.42 + 1.9 * wave) + cover * (0.10 + 0.55 * wave + 0.45 * uBody.y) + sheen);
       }
     }
     // the mirrors' edges: thin rails of light running away from us, and the seams across them
@@ -797,8 +815,10 @@ void main() {
     if (uLight.w > 0.0) {
       float tS = min(tEnd, down ? ro.z / -rd.z : 6.0);
       vec3 acc = vec3(0.0);
+      float n = floor(float(NH) * uBody.w), smoky = 1.0;
       for (int i = 0; i < NH; i++) {
-        float t = tS * (float(i) + jit) / float(NH);
+        if (float(i) >= n) break;
+        float t = tS * (float(i) + jit) / n;
         vec3 X = ro + rd * t;
         float r2 = dot(X, X);
         vec2 qc = OL + A * X.xy / max(X.z, 1e-4);
@@ -815,14 +835,16 @@ void main() {
           lit *= 1.0 + uFx.z * (2.5 * sp * sp * sp - 0.6);
         }
         float L = log(max(sqrt(r2), 1e-5) / (sgPass * A)) / -LNS;
-        lit *= 0.35 + 1.5 * smoothstep(0.25, 0.8, smoke(bq, 2.0 * (L + uZoom)));
+        if (mod(float(i), 2.0) < 0.5) smoky = 0.35 + 1.5 * smoothstep(0.25, 0.8, smoke(bq, 2.0 * (L + uZoom))); // (it is soft: every second sample asks)
+        if (lit < 0.003) continue;
+        lit *= smoky;
         // the pulse rings out through the deep haze and fades before it reaches the camera,
         // so a beat lifts the light around the logos and never flips the whole frame
         // its own move: the light in the haze is drawn back into the core with the nest's (the flare at its front
         // rings out deep in the haze only, like the pulse)
         acc += vec3(lit / (r2 + 0.05)) * ((1.0 + 2.5 * pulseAt(L) * smoothstep(0.6, 2.0, L)) * litAt(L, 0.04) * toldAt(L) + 1.5 * flareAt(L) * smoothstep(0.6, 2.0, L));
       }
-      acc *= tS / float(NH);
+      acc *= tS / n;
       col += hazeCol * acc * (0.034 + 0.018 * uBass) * (1.0 + 0.7 * uCalm) * uLight.w * (1.0 + 1.5 * uFall.x) * faceDown;
     }
   }
@@ -833,15 +855,16 @@ void main() {
     // so the beams are the letters drawn along that line: no noise, the same at every size of screen
     vec2 qe = (ro.xy + rd.xy * ((sg0 * A - ro.z) / rd.z)) / sg0;
     float len = length(qe);
-    float acc = 0.0;
+    float acc = 0.0, n = floor(float(NP) * uBody.w);
     for (int i = 0; i < NP; i++) {
-      float s = (float(i) + jit) / float(NP);            // 0 at the logo's plane, 1 at the end of the beam
+      if (float(i) >= n) break;
+      float s = (float(i) + jit) / n;            // 0 at the logo's plane, 1 at the end of the beam
       float k = 1.0 / (1.0 + uGiant.y * s * (1.0 + s));
       vec2 q = OL + qe * k;
-      float soft = 0.004 + 0.03 * s + 0.35 * len * uGiant.y * k * k / float(NP);
+      float soft = 0.004 + 0.03 * s + 0.35 * len * uGiant.y * k * k / n;
       acc += (1.0 - smoothstep(-soft, soft, sdLogo(q))) * sq(1.0 - s);
     }
-    acc *= 3.0 / float(NP);
+    acc *= 3.0 / n;
     vec2 way = dirOf(qe);
     float ray = 0.45 + 0.9 * vnoise(way * 9.0 + vec2(0.12 * uTime, 3.0)) * vnoise(way * 24.0 - vec2(5.0, 0.2 * uTime));
     // (as we fall through it, or up to it, its beams leave with it: none at either end of a layer)
@@ -878,7 +901,7 @@ void main() {
     if (sv.z > 0.05) {
       vec2 dp = p - sv.xy * uFoc / sv.z;
       float rl = length(dp);
-      float on = uLad.x * (0.75 + 0.25 * sin(uTime * 0.7)) * litAt(3.2, 0.25);
+      float on = uLad.x * uBody.z * (0.75 + 0.25 * sin(uTime * 0.7)) * litAt(3.2, 0.25);
       col += coreCol * on * (1.6 * farLight(dp, uTime * 0.03) + 0.9 * exp(-sq(rl / 0.012)) + 0.05 * exp(-rl * 9.0) + 0.02 / (0.06 + rl * rl * 30.0));
     }
   }
@@ -1119,6 +1142,7 @@ class ZoomThrough extends ShaderScene {
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
     uLad: { value: new THREE.Vector4() },
     uRing: { value: 0 },
+    uBody: { value: new THREE.Vector4(0.3, 0, 1, 1) },
     uForm: { value: 0 },
     uSpin: { value: 0 },
     uFall: { value: new THREE.Vector4(0, 0, 0, 1) },
@@ -1273,7 +1297,7 @@ class ZoomThrough extends ShaderScene {
     const cy = 0.006 * Math.sin(this.swayY) * still;
     const r = this.rollAmp * Math.sin(this.roll) * (1 - 0.8 * Math.max(o.hold, o.turn)) - 0.6 * cx + 0.05 * o.turn * Math.sin(this.roll);
     this.u.uRo.value.set(cx, cy, 1);
-    const pitch = (TURN + this.lean + 0.05 * Math.sin(this.swayY)) * o.turn - Math.atan(CORE_Y * giantHalf(screen) / this.foc) * o.hold;
+    const pitch = (TURN + o.look + this.lean + 0.05 * Math.sin(this.swayY)) * o.turn - Math.atan(CORE_Y * giantHalf(screen) / this.foc) * o.hold;
     const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(r), sr = Math.sin(r);
     this.fwd.set(-cx * 0.7 + (this.aside + 0.08 * Math.sin(this.sway)) * o.turn, sp - cy * cp, -cp - cy * sp).normalize();
     this.up.set(0, cp, sp);
@@ -1310,6 +1334,7 @@ class ZoomThrough extends ShaderScene {
 
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
+    this.u.uBody.value.set(o.solid, o.fire, o.far, Math.min(1, Math.max(0.6, 1400 / Math.max(1, U.uRes.value.y))));
     this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
     this.u.uRing.value = inn < 4 ? hit : inn % 4;
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
