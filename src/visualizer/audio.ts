@@ -673,13 +673,11 @@ export class AudioEngine {
       this.kbOver();
       this.ear.clear();
     }
-    let calledOff = false;
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
     // and it was a lone hit; nothing heard, no verdict
     if (this.backKick >= 0) {
       const verdict = returnVerdict(hearing, heard !== this.backKick, fullBassHeard, time - this.backKick > proofSec);
       if (verdict) this.endReturn(verdict, time, f);
-      calledOff = verdict === 'called off';
     }
     // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
     if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
@@ -762,7 +760,7 @@ export class AudioEngine {
 
     f.breakdown = this.inBreakdown;
     // A build rises from a breakdown the music went down into, never from the opening's wait for the first kick
-    this.ear.frame(dt * this.bpm / 60, this.inBreakdown && this.breakSince > 0, calledOff);
+    this.ear.frame(dt * this.bpm / 60, this.inBreakdown && this.breakSince > 0);
     f.build = this.ear.value;
     f.onBuild = this.ear.started;
     this.dropEnv *= Math.exp(-dt / 0.7);

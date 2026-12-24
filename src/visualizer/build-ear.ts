@@ -27,9 +27,11 @@ const HIT_GAP = 0.05;        // s: and this long after the hit before it
 // where HITS_BASE were playing 4 s ago already: a rhythm gets faster, one that starts from nothing does not
 const HITS = 2, HITS_MORE = 1.5, HITS_BASE = 1;
 const BASS_IN = 0.5;         // the bass over this share of the room's loud bass level: no breakdown's bass
-// The groove is back when for 2 slots the bass is near its loud level and kicks stand out of it (dB)
-const BACK_PEAK = 1, BACK_KICK = 6, BACK_LEVEL = -4, BACK_SLOTS = 2;
-const BACK_OVER = 8;         // or, quieter than it was: this far (dB) over the bass under the build, once its highs fell away
+// The groove is back, whatever the detector says: the bass is near its loud level with kicks standing out of it (dB) for
+// a second; or for 1.5 s it is at that level, its kicks flattened by a limiter or under a rolling bass, or, quieter
+// than it was, far over the bass that lay under the build once the build's highs fell away
+const BACK_LEVEL = -4, BACK_PEAK = 1, BACK_KICK = 6, BACK_SLOTS = 2;
+const LOUD_LEVEL = -3, LOUD_OVER = 8, LOUD_SLOTS = 3;
 // Given up: the floor this far (dB) under its highest for 5 s (the bar or two of nothing before a drop is shorter),
 // or 12 s without a new high (a plateau is the breakdown's own music)
 const FALLEN = 8, FALLEN_SLOTS = 10, NEW_HIGH = 0.3, PLATEAU_SLOTS = 24;
@@ -98,12 +100,12 @@ export class BuildEar {
   private rising = false;
   private level = -100;             // the floor against the room's loud level of the highs (dB)
   private back = 0;                 // slots in a row with the groove back
+  private loud = 0;                 // slots in a row with the bass at its loud level
   // The build that goes on
   private top = 0;                  // the highest floor (dB)
   private unders: number[] = [];    // the bass of the last slots before its highs fell away (dB): the first is 2 s old
   private fallen = 0;
   private plateau = 0;
-  private kept = 0;                 // its value when a return took it out of the breakdown: a lone hit's gives it back
 
   /** One hop of the detector's: its length (s), the band energies, and how far the mids and highs jumped (dB). */
   hop(dt: number, eB: number, eH: number, jumpM: number, jumpH: number, room: Room): void {
@@ -146,10 +148,11 @@ export class BuildEar {
     for (const b of this.bass) mean += Math.pow(10, b / 10) / n;
     const bass = this.bass.sort(byValue), peak = bass[n - 3];
     const level = dB(mean), falling = this.value > 0 && tops[Math.floor(n * FLOOR_AT)] < this.top - FALLEN;
-    const loud = level > bassRef + BACK_LEVEL && peak > bassRef + BACK_PEAK;
-    this.back = (loud || (falling && level > this.unders[0] + BACK_OVER)) && peak - bass[n >> 2] > BACK_KICK ? this.back + 1 : 0;
+    const kicks = peak > bassRef + BACK_PEAK && peak - bass[n >> 2] > BACK_KICK;
+    this.back = kicks && level > bassRef + BACK_LEVEL ? this.back + 1 : 0;
+    this.loud = level > bassRef + LOUD_LEVEL || (falling && level > this.unders[0] + LOUD_OVER) ? this.loud + 1 : 0;
 
-    this.rising = (climb || roll) && this.back < BACK_SLOTS && room.bass < BASS_IN * room.bassRef;
+    this.rising = (climb || roll) && !this.over() && room.bass < BASS_IN * room.bassRef;
     if (this.value > 0) {
       this.fallen = falling ? this.fallen + 1 : 0;
       if (!falling) push(this.unders, level, FLOOR_SLOTS);
@@ -162,27 +165,25 @@ export class BuildEar {
     this.hits = 0;
   }
 
+  /** The groove is back, whatever the detector says of its breakdown. */
+  private over(): boolean { return this.back >= BACK_SLOTS || this.loud >= LOUD_SLOTS; }
+
   /**
    * Once a frame, after the detector's verdict: `beats` since the last frame, whether the show is in a breakdown a
-   * build can rise from, and whether it is back in it because a return was called off (the build goes on where it was).
+   * build can rise from. A build that a return cut short starts again only on what is heard after it: a return the
+   * detector calls off can be the drop itself, its kicks unheard.
    */
-  frame(beats: number, breakdown: boolean, calledOff: boolean): void {
+  frame(beats: number, breakdown: boolean): void {
     const slots = this.slots;
     this.slots = 0;
     this.started = false;
-    if (!breakdown) {
-      if (this.value > 0) this.kept = this.value;
-      this.value = 0;
-      return;
-    }
-    const kept = calledOff ? this.kept : 0;
-    this.kept = 0;
+    if (!breakdown) { this.value = 0; return; }
     if (this.value > 0) {
-      if (this.back >= BACK_SLOTS || this.fallen >= FALLEN_SLOTS || this.plateau >= PLATEAU_SLOTS) { this.value = 0; return; }
+      if (this.over() || this.fallen >= FALLEN_SLOTS || this.plateau >= PLATEAU_SLOTS) { this.value = 0; return; }
       const near = Math.max(0, Math.min(1, (this.top - this.floors[this.floors.length - 1] + this.level - LEVEL_LOW) / (LEVEL_HIGH - LEVEL_LOW)));
       this.value = 1 - (1 - this.value) * Math.pow(2, -beats / (HALF_LOW + (HALF_HIGH - HALF_LOW) * near));
-    } else if (kept > 0 || (slots > 0 && this.rising)) {
-      this.value = Math.max(START, kept);
+    } else if (slots > 0 && this.rising) {
+      this.value = START;
       this.started = true;
       this.top = this.floors.length ? this.floors[this.floors.length - 1] : -100;
       this.unders = [];
@@ -194,7 +195,6 @@ export class BuildEar {
   clear(): void {
     this.value = 0;
     this.started = false;
-    this.kept = 0;
     this.bass = []; this.highs = []; this.last4 = []; this.recent = [];
     this.floors = []; this.counts = []; this.dense = [];
     this.hits = 0;
@@ -203,7 +203,7 @@ export class BuildEar {
     this.slots = 0;
     this.rising = false;
     this.level = -100;
-    this.back = 0;
+    this.back = this.loud = 0;
   }
 }
 

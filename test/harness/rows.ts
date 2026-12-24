@@ -91,8 +91,8 @@ export const PROVED_LATE = 1.3;
 /** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
 export const REST_FROM = 14;
 
-/** A build is over this long after its drop, and none is heard in the drums from here on: a bar at 128 BPM. */
-export const BUILD_OVER = 1.9;
+/** A build is over this long after its drop, and none is heard in the drums from here on: a bar and a beat at 140 BPM. */
+export const BUILD_OVER = 2.1;
 
 const T0 = 0.5;
 
@@ -1928,6 +1928,28 @@ function buildQuieter(dB: number, bpm: number): Row {
   };
 }
 
+/**
+ * A riser of 8 bars into a groove whose kicks the engine does not hear: a limited master, each kick lifting the held
+ * bass by `dB` (LIM_COMPRESSED). The show rests on through those drums, or drops and is called back into its breakdown;
+ * the build is over in them all the same, though hats and a lead play on.
+ */
+function buildLimited(dB: number, bpm: number): Row {
+  const on = 12, calm = 8, up = 8, end = on + calm + up, z = end + 16;
+  const tr = new Track(beat(bpm, z * 4), 409);
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  tr.pad(beat(bpm, on * 4), beat(bpm, end * 4), 0.05);
+  tr.riser(beat(bpm, (on + calm) * 4), beat(bpm, end * 4), 0.25);
+  const ks: number[] = [];
+  for (let b = end * 4; b < z * 4; b++) ks.push(beat(bpm, b));
+  tr.squashed(beat(bpm, end * 4), beat(bpm, z * 4), ks, dB);
+  groove(tr, bpm, end * 4, z * 4, { kick: 0 });
+  tr.lead(beat(bpm, end * 4), beat(bpm, z * 4), bpm, 0.1);
+  return {
+    name: 'build: a riser of 8 bars, then a groove on a limited master (its kick lifts the bass ' + dB + ' dB) @' + bpm, track: tr, limit: LIM_COMPRESSED,
+    expect: { builds: [{ from: beat(bpm, (on + calm) * 4), by: beat(bpm, (on + calm + up * 0.75) * 4), until: beat(bpm, end * 4) }] },
+  };
+}
+
 export function buildRows(): Row[] {
   const out: Row[] = [];
   for (const bpm of [128, 140]) {
@@ -1937,6 +1959,7 @@ export function buildRows(): Row[] {
     out.push(falseSummit(bpm));
     for (const k of ['a pad alone', 'steady hats', 'a lead that comes in at once', 'a voice over a pad', 'snares on 2 and 4 and hats'] as const) out.push(noBuild(k, bpm));
     for (const dB of [6, 9]) out.push(buildQuieter(dB, bpm));
+    for (const dB of [2, 4]) out.push(buildLimited(dB, bpm));
   }
   out.push(buildUp('a riser and a snare roll', 8, 138, true));
   out.push(buildUp('a riser and a snare roll', 8, 150));
