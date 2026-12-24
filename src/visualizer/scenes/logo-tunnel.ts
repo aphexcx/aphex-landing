@@ -251,7 +251,7 @@ void main() {
 }
 `;
 const WHALE_FRAG = /* glsl */ `
-uniform vec4 uLife;     // how much it is there, its song (0..1), its own number, how close to the open light
+uniform vec4 uLife;     // how much it is there, its song (0..1), its own number, how bright its light is
 varying vec3 vN, vW;
 varying vec4 vPart;
 // Lines at whole numbers of x, w wide (in x), as bright as they are thin once they are thinner than a pixel.
@@ -296,8 +296,8 @@ void main() {
     float rays = rule(a * 6.0, 0.05) * 0.6 + rule(fin * 9.0, 0.03) * 0.35;
     lines = edge * 0.8 + rays;
   }
-  col += ink * lines * (0.22 + 1.5 * pulse);
-  col += mix(ink, uCSun, 0.35) * rim * (0.5 + 0.9 * pulse);
+  col += ink * lines * (0.22 + 1.5 * pulse) * uLife.w;
+  col += mix(ink, uCSun, 0.35) * rim * (0.5 + 0.9 * pulse) * uLife.w;
   float seen = exp(-far * 0.021) * uLife.x;
   gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
@@ -644,6 +644,11 @@ vec3 emissive(Hit h, float zRel) {
     // gate front: lit inner and outer lips, and the logo emblem on its top beam
     float lips = aline(abs(ap - (R - HG)), 0.009) * (1.0 + wv * 2.0 + kk) + aline(abs(ap - (R - 0.05)), 0.005) * 0.4;
     e += uCLine * lips;
+    // a collar on the beam: its marks click round on the beat
+    float ca = atan2s(h.q.y, h.q.x) / TAU + 0.5;
+    float mark = step(0.5, fract(ca * 40.0 + uRingRot * 0.5)) * aline(abs(ap - (R - HG + 0.1)), 0.02);
+    float tick = step(0.82, fract(ca * 120.0 - uRingRot)) * aline(abs(ap - (R - HG + 0.17)), 0.018);
+    e += (uCRib * mark * 0.7 + uCLogo * tick * 0.5) * (0.35 + wv * 1.8 + kk);
     if (fn.y > 0.9 && h.n.z < 0.0) {
       // upright in the world, centred on the beam
       float sc = R * tn * 0.78;
@@ -670,7 +675,8 @@ vec3 emissive(Hit h, float zRel) {
     // a few panels per segment are level meters (3 panels across the face, 2 along the segment)
     float iz = step(0.5, pz);                                 // 2 along the segment
     float ph = segHash(seg * 7.0 + iu * 2.0 + iz, floor(fn.x * 5.0 + fn.y * 11.0) + 3.0);
-    if (ph > 0.88) {
+    float kind = segHash(floor(seg / 28.0), 5.0);
+    if (ph > (kind < 0.28 ? 0.6 : 0.88)) {
       // a level meter behind smoked glass: bars that dance with the bass, mids and highs
       float pwid = iu == 1.0 ? hw : hw * 0.5;
       vec2 pc = vec2((u - (iu - 1.0) * hw * 0.75) / pwid, fract(pz * 2.0) - 0.5);
@@ -691,7 +697,12 @@ vec3 emissive(Hit h, float zRel) {
     float tu = hw * (segHash(floor(fn.x * 5.0 + fn.y * 11.0), 77.0) - 0.5) * 1.5;
     float run = fract((zA + uTrail) / 32.0) * 32.0;
     float trail = ss(0.0, 0.15, run) * (exp(-run * 1.2) * 2.0 + ss(8.0, 0.5, run) * 0.4);
-    e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt);
+    e += mix(uCLine, uCLogo, 0.5) * aline(abs(u - tu), 0.012) * trail * (0.15 + 1.4 * uInt * uInt) * (kind > 0.7 ? 1.6 : 1.0);
+    if (kind > 0.7) {
+      // a gallery: tubes of light down the middle of the faces, dash by dash, each lighting up as a ring passes
+      float tube = aline(abs(abs(u) - hw * 0.25), 0.016) * ss(0.06, 0.12, pz) * ss(0.94, 0.88, pz);
+      e += mix(uCRib, uCLogo, 0.35) * tube * (0.35 + wv * 2.2 + kk);
+    }
     // status lights: a pair of tiny LEDs at the foot of each panel, blinking on the beat
     vec2 led = vec2(abs(u) - hw * 0.82, zz - (SEGL - 0.12));
     float ledOn = step(0.5, segHash(seg + floor(uBeatPos), floor(fn.x * 7.0 + fn.y * 3.0) + 9.0));
@@ -849,8 +860,7 @@ void main() {
     float sp = pow(max(rr.z, 0.0), 90.0);
     col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y;
     if (gls > 0.0) {
-      vec3 g = e * step(0.5, h.m) + re * (0.10 + 0.8 * fres) + uCSun * sp * 0.2 * uLight.y;
-      g += emissive(h, zRel) * 0.6;                                   // the beams' light in the pane
+      vec3 g = e * 0.6 + re * (0.10 + 0.8 * fres) + uCSun * sp * 0.2 * uLight.y;   // the beams' light in the pane, and what it mirrors
       g += uCRay * day * 0.05 * ss(0.78, 0.95, web(vec2(u * 1.3 + seg, zA) * 0.7, 0.0) + 0.25 * fres);
       float al = 0.07 + 0.55 * fres;
       if (uGlass.y > 0.002) {
@@ -871,7 +881,7 @@ void main() {
   vec3 far = uCSun * (pow(toward, 200.0) * 0.5 + pow(toward, 30.0) * 0.06) * (0.85 + 0.3 * uBass + 0.3 * calm) * uLight.y;
   if (there > 0.5) {
     float fog = 1.0 - exp(-h.t * 0.03);
-    float clear = max(uGlass.x, uGlass.w * 0.0);                      // glass: the frames far away melt into the sea
+    float clear = uGlass.x;                    // glass: the frames far away melt into the sea
     col = mix(col, uCHaze * 0.012 * (1.0 - clear) + far, fog);
     alpha = mix(alpha, 1.0 - clear, fog);
   } else {
@@ -914,7 +924,8 @@ void main() {
       float rr = mix(dot(q, fn), length(q), open);
       float d = abs(rr - uHoop.y);
       float first = step(mod(floor(uBar * 4.0 + 0.01) + float(i), 4.0), 0.5);
-      float fade = exp(-zp * 0.02) * ss(8.0, 6.0, k + 1.0) * ss(0.35, 2.0, zp) * powerAt(zp);
+      float fade = exp(-zp * 0.02) * ss(8.0, 6.0, k + 1.0) * ss(0.35, 2.0, zp) * powerAt(zp)
+                 * (uLamps.y > 0.0 ? ss(uLamps.y * 0.8, uLamps.y * 1.3, zp) : 1.0);   // in the intro as far as the lamps are on
       float w = 0.02 + 0.02 * first + 0.05 * uHoop.w;
       float line = aline(d, w) * (1.0 - 0.55 * uHoop.w);
       float halo = exp(-d * (9.0 - 5.0 * uHoop.w)) * 0.12 + exp(-d * 2.2) * 0.02;
@@ -1101,10 +1112,12 @@ export interface Look {
   ring: number; soft: number; ringR: number;
   /** The light behind the logo: size and strength; the mouth of the tunnel ahead; the portal's ring; the dust. */
   sunSize: number; sun: number; mouth: number; portal: number; dust: number;
-  /** The camera: field of view, how the way bends, sway, shake, how far it looks up and about from the logo. */
-  fov: number; bend: number; sway: number; shake: number; gaze: number;
+  /** The camera: field of view, how the way bends, sway, shake; how far to the right and up it looks past the logo. */
+  fov: number; bend: number; sway: number; shake: number; lookX: number; lookY: number;
   /** The whales: the ones that swim by in the sea, the ones that fly with us, how far those are ahead (0 beside us, 1 far). */
   pod: number; escort: number; ahead: number;
+  /** How bright the living things are against the water (1 as they are), and how many more of them have come. */
+  alive: number; more: number;
   /** The logo rolls on the bar (1), turns slowly on the clock (1). */
   roll: number; turn: number;
   bloom: number;
@@ -1113,17 +1126,17 @@ export interface Look {
 const GROOVE: Look = {
   pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.1, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
   sea: 0.7, air: 0, rush: 0, dusk: 0, motes: 0.6, streak: 0.02, moteIn: 3.4, wake: 0.55, fish: 0.6, ring: 1, soft: 0, ringR: 2.62,
-  sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, gaze: 0,
-  pod: 0.8, escort: 0, ahead: 0, roll: 0, turn: 0, bloom: 0.85,
+  sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, lookX: 0, lookY: 0,
+  pod: 0.8, escort: 0, ahead: 0, alive: 1, more: 0, roll: 0, turn: 0, bloom: 0.85,
 };
 function look(over: Partial<Look>, base: Look = GROOVE): Look { return Object.assign({}, base, over); }
 
 const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks: 0, sea: 0, motes: 0, wake: 0, fish: 0, ring: 0.75, sunSize: 0.45, sun: 0.55,
   portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, pod: 0 });
 const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.4, fish: 1, ring: 0.12, soft: 1,
-  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, gaze: 1, pod: 1, bloom: 0.8 });
+  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.3, glass: 1, windows: 0, lamps: 0.35, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.35, soft: 0.3,
-  sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, gaze: 0.3, pod: 0.8 });
+  sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 4.1, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
   streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.9, sun: 1.7, mouth: 1, portal: 1.1, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0 });
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.8, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
@@ -1131,6 +1144,9 @@ const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.8, open: 
 const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3 }, PEAK);
 const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.6, air: 0.22, dusk: 0.6, motes: 0.8, streak: 0.04, wake: 0.7, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 0.8, ahead: 1, roll: 0, turn: 1, bloom: 0.75 }, PEAK);
+
+/** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
+const VIEWS = [[0.1, 0.2], [-0.26, 0.02], [0.16, 0.26], [0.24, -0.12], [-0.12, 0.24], [-0.2, -0.1]];
 
 const KEYS = Object.keys(GROOVE) as Array<keyof Look>;
 
@@ -1152,7 +1168,16 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       const on = mix(at(inn - fb - 1), at(inn - fb), smooth01(fb * 3));
       return look({ banks: on, dist: 15 - 2 * p, sun: 0.55 + 0.35 * p }, INTRO);
     }
-    case 'breakdown': return BREAKDOWN;
+    case 'breakdown': {
+      // The eye goes from place to place, a phrase each; we sink: the water darkens and what lives in it glows
+      const l = look({}, BREAKDOWN);
+      const at = inn / 32, i = Math.floor(at), go = smooth01((at - i) * 4);
+      const a = VIEWS[(i + VIEWS.length - 1) % VIEWS.length], b = VIEWS[i % VIEWS.length];
+      l.lookX = mix(i ? a[0] : 0, b[0], go); l.lookY = mix(i ? a[1] : 0, b[1], go);
+      const deep = smooth01(inn / 48) * (1 - 0.6 * smooth01((p - 0.7) / 0.3));
+      l.sea = mix(1, 0.55, deep); l.alive = mix(1, 1.6, deep); l.lamps = mix(0.3, 0.2, deep);
+      return l;
+    }
     case 'build': {
       // The rise follows its progress, the logo comes nearer with every bar (on the bar's first beat)
       const bar = function (beats: number): number { return clamp01(inn > 0 ? p * Math.max(0, beats) / inn : p); };
@@ -1178,7 +1203,12 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       l.air = 0.35 + 0.65 * smooth01(inn / 6);
       return l;
     }
-    case 'peak': return PEAK;
+    case 'peak': {
+      // It grows: every 64 beats another step, up to the third
+      const l = look({}, PEAK), g = smooth01((inn - 60) / 8) + smooth01((inn - 124) / 8);
+      l.more = g; l.streak += 0.15 * g; l.air += 0.12 * g; l.ringR += 0.25 * g; l.ring += 0.1 * g;
+      return l;
+    }
     case 'outro': return OUTRO;
     default: return GROOVE;
   }
@@ -1193,13 +1223,13 @@ interface Lane { x: number; y: number; z: number; size: number; pace: number; fr
 const POD: Lane[] = [
   { x: 1.2, y: 8.2, z: -4, size: 15, pace: 1.0, from: 0 },     // the great one, right over the glass
   { x: 5.4, y: 6.0, z: -9, size: 5.2, pace: 1.04, from: 0 },   // her calf beside her
-  { x: -13, y: -0.5, z: 34, size: 13, pace: 0.9, from: 0 },
-  { x: 12, y: -6.5, z: 66, size: 12, pace: 0.95, from: 0 },
-  { x: -24, y: 11, z: 58, size: 16, pace: 0.8, from: 0 },
+  { x: -11, y: -0.5, z: 12, size: 13, pace: 0.9, from: 0 },
+  { x: 11, y: -5.5, z: 40, size: 12, pace: 0.95, from: 0 },
+  { x: -20, y: 9, z: 62, size: 16, pace: 0.8, from: 0 },
   { x: 16, y: 7, z: 24, size: 12, pace: 0.85, from: 1 },
   { x: -7, y: -8.5, z: 14, size: 11, pace: 0.92, from: 1 },
 ];
-const POD_ROUND = 112, POD_BACK = 22; // they swim from POD_BACK behind us and round again after so many units
+const POD_ROUND = 96, POD_BACK = 18; // they swim from POD_BACK behind us and round again after so many units
 /** The ones that fly with us after the drop: their places round the logo. */
 const ESCORT: Lane[] = [
   { x: -9.5, y: -2.6, z: 13, size: 13, pace: 1, from: 0 },
@@ -1394,13 +1424,13 @@ export class LogoTunnel implements Scene {
   story = { drop: 'own' as const };
   /**
    * Its own exit and entrance (transitions-interface.md), the power: leaving, the lights go out from the camera down
-   * to the far end, the logo left hanging in its light; coming back at a return they come back on from the far end
-   * toward the camera, and on a drop they slam on in the beat, the camera hurled forward and the logo flying in out
-   * of its light. At a phrase it flies on through: the zoom.
+   * to the far end, the logo left hanging in its light; coming in, the logo flies in out of its light and what lamps
+   * its chapter has come on from the far end toward the camera (on a drop in one beat, the camera hurled forward).
+   * Between two tracks the page plays the long ones, declared for `break`.
    */
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
-    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
   };
   private mat: THREE.ShaderMaterial;
   private u = {
@@ -1705,10 +1735,9 @@ export class LogoTunnel implements Scene {
     const lx = bend.x * lz * lz, ly = bend.y * lz * lz + Math.sin(t * 0.5) * 0.08;
     u.uLogoPos.value.set(lx, ly, lz);
 
-    // look toward the logo, with a slow drift; in the breakdown the eye wanders up and about
-    const gaze = L.gaze;
-    const yaw = Math.atan2(lx - cx, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.17) * 0.04 + gaze * 0.16 * Math.sin(t * 0.11 + 0.6);
-    const pitch = Math.atan2(cy - ly, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.13) * 0.03 - gaze * (0.17 + 0.1 * Math.sin(t * 0.083));
+    // look toward the logo, with a slow drift; in the breakdown past it, at what swims by
+    const yaw = Math.atan2(lx - cx, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.17) * 0.04 + L.lookX;
+    const pitch = Math.atan2(cy - ly, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.13) * 0.03 - L.lookY;
     const bank = -bend.x * 42;
     const roll = this.roll * inside + Math.sin(t * 0.21) * 0.18 * (1 - this.spin) * mix(1, 0.5, open) + bank;
     this.euler.set(pitch, yaw, roll);
@@ -1790,10 +1819,10 @@ export class LogoTunnel implements Scene {
 
   /** The whales: where each is, how it beats its tail, how much of it is there. */
   private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, inBar: number, bend: THREE.Vector2): void {
-    const drops = num(s.drops, 0), song = clamp01(num(s.vocal, 0));
+    const drops = num(s.drops, 0) + L.more, song = clamp01(num(s.vocal, 0));
     // a new breakdown calls the pod from behind us: the great one comes over the glass in its first bars
     if (L.pod <= 0.01) this.swimBy = 0;
-    this.swimBy += dBeat * (1.15 - 5 * L.rush);
+    this.swimBy += dBeat * (0.62 - 5 * L.rush);
     this.fishBy = (this.fishBy + dBeat * 2 * Math.max(0.35, L.pace)) % 74;
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.2, clamp01(L.escort - L.ahead * 0.7 + L.rush))) % (Math.PI * 4);
     const surge = L.escort * Math.exp(-inBar * 1.4);
@@ -1807,21 +1836,21 @@ export class LogoTunnel implements Scene {
         z = r - POD_BACK;
         x += Math.sin(z * 0.045 + i * 1.7) * 2.2; y += Math.sin(z * 0.06 + i * 2.6) * 1.4;
         yaw = Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -Math.cos(z * 0.06 + i * 2.6) * 0.084;
-        there = L.pod * (drops >= l.from ? 1 : 0) * clamp01((r - 0.5) / 4) * clamp01((POD_ROUND - r) / 14);
+        there = L.pod * clamp01(drops - l.from + 1) * clamp01((r - 0.5) / 4) * clamp01((POD_ROUND - r) / 14);
       } else {
         const c = L.escort, far = L.ahead;
         const late = 1 - smooth01(c * 1.25 - (i - POD.length) * 0.05);
         z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * (16 + 5 * (i % 3));
         x = x * (1 - 0.25 * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y += Math.sin(t * 0.27 + i * 1.3) * 1.3;
         yaw = Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
-        there = Math.min(1, c * 3) * (drops >= l.from ? 1 : 0);
+        there = Math.min(1, c * 3) * clamp01(drops - l.from + 1);
       }
       x += bend.x * z * z; y += bend.y * z * z;
       this.euler.set(pitch, yaw, -yaw * 2.4 + Math.sin(t * 0.17 + i) * 0.12);
       w.pose.makeRotationFromEuler(this.euler);
       w.pose.scale(this.v.setScalar(l.size));
       w.pose.setPosition(x, y, z);
-      w.glow.set(there, song, i, mine ? 0 : 1);
+      w.glow.set(there, song, i, L.alive);
       w.swim.value = this.stroke * (l.size < 8 ? 2 : 1) + i * 1.9;
       w.turn.value = -yaw * 1.6;
       w.mesh.visible = there > 0.003;
@@ -1831,7 +1860,7 @@ export class LogoTunnel implements Scene {
     [u.uSchoolA.value, u.uSchoolB.value].forEach((c, i) => {
       const z = 62 - ((this.fishBy + i * 37) % 74);
       const x = (i ? -8.6 : 8.2) + Math.sin(t * 0.13 + i * 2) * 1.6;
-      c.set(x + bend.x * z * z, (i ? -2.4 : 2.8) + Math.sin(t * 0.17 + i) * 1.2 + bend.y * z * z, z, L.fish * clamp01((62 - z) / 14));
+      c.set(x + bend.x * z * z, (i ? -2.4 : 2.8) + Math.sin(t * 0.17 + i) * 1.2 + bend.y * z * z, z, L.fish * L.alive * clamp01((62 - z) / 14));
     });
   }
 

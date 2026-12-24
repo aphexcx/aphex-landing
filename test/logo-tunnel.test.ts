@@ -125,7 +125,7 @@ function at(bpm: number, beat: number, dt: number, change: Partial<Frame>): Fram
 test('Logo Tunnel declares its own power moves where the contract allows them, and the zoom at a phrase', function () {
   const m = tunnel().moves!;
   assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
-  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
+  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
 });
 
 // Every way a frame says 'no own move of mine now': the uniforms are exactly those of the show simply playing.
@@ -373,10 +373,10 @@ function whalesOf(s: LogoTunnel): number {
   return (s as unknown as { whales: Array<{ mesh: { visible: boolean } }> }).whales.filter(function (w) { return w.mesh.visible; }).length;
 }
 test('Logo Tunnel: whales swim by in the breakdown and fly with us after the drop, and there are more the second time', function () {
-  const count = function (c: Chapter, drops: number): number {
+  const count = function (c: Chapter, drops: number, beats = 48): number {
     const s = pinned();
     let most = 0;
-    for (let beat = 0; beat < 64; beat += 0.25) { s.update(at(138, beat, 0.25 * 60 / 138, { story: told(c, beat, 64, { drops }) })); most = Math.max(most, whalesOf(s)); }
+    for (let beat = 0; beat < beats; beat += 0.25) { s.update(at(138, beat, 0.25 * 60 / 138, { story: told(c, beat, beats, { drops }) })); most = Math.max(most, whalesOf(s)); }
     return most;
   };
   assert.equal(count('intro', 0), 0);
@@ -384,6 +384,7 @@ test('Logo Tunnel: whales swim by in the breakdown and fly with us after the dro
   assert.ok(count('breakdown', 1) > count('breakdown', 0));
   assert.ok(count('peak', 1) >= 3);
   assert.ok(count('peak', 2) > count('peak', 1));
+  assert.ok(count('peak', 1, 100) > count('peak', 1), 'a long groove after the drop grows');
 });
 
 test('Logo Tunnel leaves from any chapter: its own exit called off leaves the show where it would have been', function () {
