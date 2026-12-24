@@ -1,7 +1,8 @@
 // Aphex live visualizer — /live/
 // Open it on the screen behind the decks (the mic starts as it opens),
-// click once for fullscreen, and it runs on its own: beat/BPM/drop
-// detection from the microphone drives a rotation of logo scenes.
+// click once for fullscreen, and it runs on its own: beat/BPM/breakdown/drop
+// detection from the microphone takes each scene through one story per track
+// (story.ts), and from scene to scene (director.ts).
 // From that first click or key on it is in performance mode: nothing but
 // the picture is drawn, and only keys with Shift held do anything.
 //
@@ -11,10 +12,11 @@
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine, AudioFrame } from './audio';
-import { Director } from './director';
+import { Director, nameKey } from './director';
 import { flashLevel, Mixer } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
+import { storyText } from './story';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -65,7 +67,7 @@ const GRAIN_FPS = 30;
 
 const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn;
-uniform float uFilm, uAberr, uFlash, uGrain, uExposure;
+uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom;
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -87,10 +89,11 @@ void main() {
   vec2 c = vUv - 0.5;
   float d = dot(c, c);
   vec2 off = c * uAberr * (0.4 + d * 2.0);
+  vec2 uv = 0.5 + c / uZoom;                               // the plain story's camera: 1 is the whole picture
   vec3 col;
-  col.r = texture2D(tIn, vUv + off).r;
-  col.g = texture2D(tIn, vUv).g;
-  col.b = texture2D(tIn, vUv - off).b;
+  col.r = texture2D(tIn, uv + off).r;
+  col.g = texture2D(tIn, uv).g;
+  col.b = texture2D(tIn, uv - off).b;
   col *= uExposure;
   col += uFlashCol * uFlash;
   col = aces(col);
@@ -301,6 +304,7 @@ interface Stage {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -316,7 +320,7 @@ interface Stage {
       scene: cur ? cur.name : null, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
       breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors + (stage ? stage.faults() : 0), frames: frames, beatPos: a.beatPos,
       mode: mode, hud: hudOn, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
-      wake: wake.state,
+      wake: wake.state, story: d ? d.cur.clock.story : null, change: d && d.change ? d.change.plan.moment : null,
     }, stage ? stage.info() : {});
     if (a.onDrop) {
       const w = window as unknown as { __drops?: number };
@@ -382,7 +386,7 @@ function setUp(restored: () => void): Stage {
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -421,7 +425,7 @@ function setUp(restored: () => void): Stage {
   });
   const director = new Director(scenes, 0);
   const lockName = params.get('scene');
-  const byName = function (n: string): Scene { return scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === n.toLowerCase(); })[0]; };
+  const byName = function (n: string): Scene { return scenes.filter(function (x) { return nameKey(x.name) === nameKey(n); })[0]; };
   const look = params.get('look');
   if (look) {
     // A rehearsal of one change (a preview): between the shows of ?scene=<a>,<b>
@@ -573,21 +577,23 @@ function setUp(restored: () => void): Stage {
   /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
   function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
     const v = director.view;
-    mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H, v.phase); // where in its beat the MIX began: push steps on the music's beats
+    mixer.set(v.style, prev || v.over ? v.p : 1, v.seed, v.beats, W, H, v.phase, v.over); // v.phase: where in its beat the MIX began (push steps on the music's beats)
+    const page = director.page; // the plain story over the picture (as it is, for a show with its own)
     renderer.setRenderTarget(rtMix);
     renderer.render(mixScene, quadCam);
 
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-    bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
+    bloom.strength = sceneBloom * page.glow * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
     bloom.render(renderer, rtMix, rtMix, dt, false);
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
+    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash + page.split;
+    fu.uZoom.value = page.zoom;
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
     fu.uFlashCol.value.copy(cur.frame.colors.a);
-    fu.uExposure.value = 0.75 + 0.2 * a.intensity;
+    fu.uExposure.value = (0.75 + 0.2 * a.intensity) * page.light;
     renderer.setRenderTarget(null);
     renderer.render(finalScene, quadCam);
   }

@@ -1,10 +1,10 @@
-// The page's drop flash and a show's own drop entrance: the entrance must be seen in every palette, the palest
-// included; a drop with no own entrance keeps its flash as it was.
+// The page's drop flash and a show's own bang on the drop: the bang must be seen in every palette, the palest
+// included; a drop on which the page plays the flash cut keeps the flash whole.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Director } from '../src/visualizer/director';
-import { Kind, Moves, PALETTES, Scene } from '../src/visualizer/scene';
+import { Kind, Moves, OwnStory, PALETTES, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { flashLevel, OWN_DROP_FLASH } from '../src/visualizer/transitions';
 
@@ -18,8 +18,10 @@ const palest = PALETTES.map(function (p) { const c = new THREE.Color(p.a); retur
   .sort(function (x, y) { return y.lum - x.lum; })[0];
 
 /** The share of the drop's first beat in which the flash alone holds the frame over half white (palest palette). */
-function whiteShare(arriving: Moves | undefined): { share: number; flash: number } {
-  const d = new Director([show('r', 'break'), show('p', 'peak', arriving)], 0, 1);
+function whiteShare(drop: OwnStory['drop']): { share: number; flash: number } {
+  const p = show('p', 'peak');
+  p.story = { drop };
+  const d = new Director([p], 0, 1);
   const bpm = 128;
   let t = 0, b = 0;
   for (; b < 150; b += bpm / 3600) { t += 1 / 60; d.update(frame(t, bpm, b > 100, b, 0, false)); }
@@ -40,13 +42,13 @@ function frame(time: number, bpm: number, bd: boolean, beatPos: number, dropFlas
     confidence: 1, breakdown: bd, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop, onBreakdown: false } as AudioFrame;
 }
 
-test('a show\'s own drop entrance is seen: the flash holds the palest palette over half white for under a tenth of its beat', function () {
-  const r = whiteShare({ arrive: { drop: { own: 1, under: 'cut' } } });
-  assert.ok(r.share < 0.1, palest.name + ': over half white for ' + (100 * r.share).toFixed(0) + '% of the entrance\'s beat (flash share ' + r.flash + ')');
+test('a show\'s own bang on the drop is seen: the flash holds the palest palette over half white for under a tenth of its beat', function () {
+  const r = whiteShare('own');
+  assert.ok(r.share < 0.1, palest.name + ': over half white for ' + (100 * r.share).toFixed(0) + '% of the bang\'s beat (flash share ' + r.flash + ')');
 });
 
-test('a drop with no own entrance keeps the page\'s flash as it was (the flash cut: all of it)', function () {
-  const r = whiteShare({ arrive: { drop: 'flash-cut' } });
+test('a drop with the flash cut over the show keeps the page\'s flash whole', function () {
+  const r = whiteShare('flash-cut');
   assert.equal(r.flash, 1);
   assert.ok(r.share > 0.5, 'the bang: over half white for ' + (100 * r.share).toFixed(0) + '% of the beat');
 });

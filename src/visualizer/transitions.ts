@@ -41,12 +41,12 @@ export const HAND_OVERS: ReadonlyArray<{ name: HandOver; energy: Energy | 'plain
   { name: 'rgb-split', energy: 'medium', beats: 4, flash: 1, back: true },
 ];
 
-/** Each moment's energy and the length of its whole change, in beats (phrase: whole bars, 4 or 8). */
+/** Each moment's energy and the length of its whole change, in beats (phrase: whole bars). */
 export const MOMENTS: Readonly<Record<Moment, { energy: Energy; lo: number; hi: number; bars: boolean }>> = {
   drop: { energy: 'hard', lo: 1, hi: 1, bars: false },
   break: { energy: 'slow', lo: 8, hi: 32, bars: false },
   return: { energy: 'medium', lo: 2, hi: 4, bars: false },
-  phrase: { energy: 'medium', lo: 4, hi: 8, bars: true },
+  phrase: { energy: 'medium', lo: 8, hi: 32, bars: true },
   manual: { energy: 'medium', lo: 1, hi: 1, bars: false },
 };
 
@@ -68,6 +68,9 @@ export interface Plan {
   /** The leaving show plays its own exit; the arriving show its own entrance. */
   outOwn: boolean;
   inOwn: boolean;
+  /** The moment whose move each side plays (what the show reads as Frame.moment): see `fullest`. */
+  outMoment: Moment;
+  inMoment: Moment;
   /** 0..1: the hand-over's own randomness (a push's direction, where the slices tear). */
   seed: number;
 }
@@ -95,6 +98,17 @@ function side(s: Scene | null, which: 'exit' | 'arrive', m: Moment): HandOver | 
   return isOwn(v) ? v : null;
 }
 
+/**
+ * Between two tracks (the phrase moment) a show plays its fullest own exit and entrance: the one it declared for the
+ * phrase, or for a breakdown where that is longer (its great slow exit, 8 to 12 beats, was made for that moment).
+ */
+function fullest(s: Scene | null, which: 'exit' | 'arrive', m: Moment): { word: HandOver | Own | null; moment: Moment } {
+  const word = side(s, which, m);
+  if (m !== 'phrase') return { word, moment: m };
+  const slow = side(s, which, 'break');
+  return isOwn(slow) && !(isOwn(word) && word.own >= slow.own) ? { word: slow, moment: 'break' } : { word, moment: m };
+}
+
 /** The set's pick for an energy: never `last` again (when there is another), from `rnd` (0..1). */
 export function pickHandOver(energy: Energy, rnd: () => number, last: HandOver | null): HandOver {
   const pool = HAND_OVERS.filter(function (h) { return h.energy === energy && h.name !== last; });
@@ -110,8 +124,9 @@ export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => n
   const M = MOMENTS[moment];
   // `force` (a rehearsal of one hand-over, ?look=): that hand-over alone, without the shows' own parts.
   // `noExit`: the leaving show is in the middle of a move that it runs out: no new exit of its own
-  const ex = force || noExit ? null : side(from, 'exit', moment);
-  const ar = force ? (styleOf(force) >= 0 ? force : null) : side(to, 'arrive', moment);
+  const exit = force || noExit ? { word: null, moment } : fullest(from, 'exit', moment);
+  const entrance = force ? { word: styleOf(force) >= 0 ? force : null, moment } : fullest(to, 'arrive', moment);
+  const ex = exit.word, ar = entrance.word;
   const outOwn = isOwn(ex), inOwn = isOwn(ar);
   let style: HandOver;
   if (typeof ar === 'string') style = ar;
@@ -129,14 +144,14 @@ export function plan(moment: Moment, from: Scene | null, to: Scene, rnd: () => n
   let total = out + mix + into;
   if (total > M.hi) { const k = M.hi / total; out *= k; mix *= k; into *= k; total = M.hi; }
   let beats = Math.max(total, M.lo);
-  if (M.bars) beats = beats <= 4 ? 4 : 8;
+  if (M.bars) beats = Math.min(M.hi, Math.ceil(beats / 4 - 1e-9) * 4);
   if (beats > total) {
     // A cut has no length: the own parts stretch to the moment's least length; with none, the MIX takes it
     // (the cut falls halfway through it)
     if (style !== 'cut' || out + into <= 0) mix += beats - total;
     else { const k = beats / (out + into); out *= k; into *= k; }
   }
-  return { moment, style, out, mix, into, beats: out + mix + into, outOwn, inOwn, seed: rnd() };
+  return { moment, style, out, mix, into, beats: out + mix + into, outOwn, inOwn, outMoment: exit.moment, inMoment: entrance.moment, seed: rnd() };
 }
 
 /** Where a change stands `pos` beats in (pos is clamped to the change). */
@@ -392,7 +407,7 @@ export class Mixer {
   readonly material: THREE.ShaderMaterial;
   private u: { [k: string]: THREE.IUniform };
 
-  constructor(from: THREE.Texture, to: THREE.Texture) {
+  constructor(private from: THREE.Texture, private to: THREE.Texture) {
     this.u = {
       tFrom: { value: from }, tTo: { value: to }, uSdf: U.uSdf, uColA: U.uColA, uColB: U.uColB,
       uP: { value: 1 }, uStyle: { value: 0 }, uSeed: { value: 0 }, uBeats: { value: 1 }, uAspect: { value: 16 / 9 }, uPhase: { value: 0 },
@@ -407,10 +422,12 @@ export class Mixer {
 
   /**
    * What to draw: a style of the set, its progress (1: only `to`), seed and length in beats; the frame's size; where
-   * in its beat the MIX began (a hand-over that steps on the beat steps on the music's).
+   * in its beat the MIX began (a hand-over that steps on the beat steps on the music's). `over`: no show leaves, the
+   * hand-over plays over the arriving show's own picture (a drop's effect: the show bursts out of itself).
    */
-  set(style: number, p: number, seed: number, beats: number, w: number, h: number, phase = 0): void {
+  set(style: number, p: number, seed: number, beats: number, w: number, h: number, phase = 0, over = false): void {
     const u = this.u;
+    u.tFrom.value = over ? this.to : this.from;
     u.uPhase.value = phase >= 0 && phase < 1 ? phase : 0;
     u.uStyle.value = style;
     u.uP.value = p === p ? p : 1;

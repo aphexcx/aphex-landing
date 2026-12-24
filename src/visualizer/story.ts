@@ -13,6 +13,8 @@
 // A show must be able to enter any chapter from any other, at any moment: a deck can jump, a breakdown can come
 // twice, a track can have none.
 
+import { AudioFrame } from './audio';
+
 export type Chapter = 'intro' | 'groove' | 'breakdown' | 'build' | 'drop' | 'peak' | 'outro';
 
 /** The chapters in their order: a chapter's index here is what the uniform uChapter carries. */
@@ -44,3 +46,252 @@ export const STORY_AT_REST: Readonly<Story> = Object.freeze({
   chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, drops: 0, vocal: 0,
   source: 'microphone', entered: false, from: null,
 } as Story);
+
+/** The story in a line, for the stats overlay. */
+export function storyText(s: Readonly<Story>): string {
+  return s.chapter.toUpperCase() + ' ' + Math.round(s.p * 100) + '% · beat ' + (Math.floor(s.beatsIn) + 1) +
+    (s.beatsLeft === null ? '' : ' of ' + Math.round(s.beatsIn + s.beatsLeft)) +
+    (s.toDrop === null ? '' : ' · drop in ' + Math.ceil(s.toDrop)) + ' · drops ' + s.drops +
+    (s.vocal > 0 ? ' · vocal ' + s.vocal.toFixed(1) : '') + ' · ' + s.source;
+}
+
+// ---- The clock: which chapter a show is in, from what the microphone hears --------------------------------------
+
+/** The scene's first beats are its intro (4 bars). */
+export const INTRO_BEATS = 16;
+/** The drop chapter, from the drop's first beat (4 bars). */
+export const DROP_BEATS = 16;
+/** From the microphone: the groove after a drop plays this long (32 bars), then the outro. */
+export const PEAK_BEATS = 128;
+/** From the microphone: the outro before the scene hands over (4 bars). */
+export const OUTRO_BEATS = 16;
+/** With no breakdown, a scene winds down after this long; so does one breakdown that never ends. */
+export const MAX_SCENE_SEC = 300;
+/** A breakdown ends without a drop once the kick has been back this long (2 bars), on a bar line. */
+export const KICK_BACK_BEATS = 8;
+/** A breakdown called off sooner than this (8 bars) was a dip: the chapter before it goes on where it was. */
+export const DIP_BEATS = 32;
+/** From the microphone nobody knows how long a groove or a breakdown lasts: p comes this far (63%) after so many beats. */
+const GROOVE_TYPICAL = 64;
+const BREAK_TYPICAL = 40;
+/** Phrase lines come every 16 beats; one this little early still ends a chapter of whole phrases (a frame's worth, and the clock's own corrections). */
+const PHRASE_SLACK = 1;
+
+/** What the clock reads of the sound. `build` is 0 outside a build and rises towards 1 through one. */
+type Heard = Pick<AudioFrame, 'time' | 'beatPos' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop'> & { build?: number };
+
+/** What a deck's map says of this moment (story/map.ts, storyAt). */
+export type Told = Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'>;
+
+/** A chapter under way: the beat it began, and how far it says it is. */
+interface Mark { chapter: Chapter; at: number; p: number }
+
+function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
+
+/** One scene's story, from the first frame it is seen. The director keeps one for each show and feeds it every frame. */
+export class StoryClock {
+  /** The story now: a new object every frame, so a scene may keep the last one. */
+  story: Story = Object.assign({}, STORY_AT_REST, { chapter: 'intro' as Chapter });
+  /** The scene's story is told (its outro has played to a phrase line): time for the next scene. */
+  over = false;
+  private m: Mark = { chapter: 'intro', at: 0, p: 0 };
+  /** The groove or the peak a breakdown came out of, and the breakdown a build came out of: to go on with. */
+  private before: Mark | null = null;
+  private calm: Mark | null = null;
+  private drops = 0;
+  /** It has been seen: the first update() begins the story. */
+  begun = false;
+  /** The time the scene's five minutes, and those of a breakdown, count from. */
+  private since = 0;
+  private calmSince = 0;
+  /** The beat the kick came back in a breakdown (NaN: it has not). */
+  private kickAt = NaN;
+  /** From this beat on the microphone tells the story: its own rules count from here when the decks fell silent. */
+  private alone = -Infinity;
+  /** The decks took over in the middle of a chapter: from the p shown then to 1, as the map goes from its p to 1; and the beats the story was ahead. */
+  private join: { p: number; mapP: number; ahead: number; told: Told } | null = null;
+  /** The decks took over while the map is still in the track's intro and the scene is past its own: it grooves on. */
+  private past = false;
+  /** The last beat heard: the story's beats never run backwards when the beat clock is corrected. */
+  private beat = 0;
+
+  /** One frame of the show on screen: from the decks what their map says (`told`), else from the microphone. */
+  update(a: Heard, told: Told | null = null): Story {
+    if (told) return this.follow(a, told);
+    if (this.begun && this.story.source === 'decks') this.goOn(a);
+    const last = this.story;
+    const first = !this.begun;
+    if (first) {
+      this.begun = true;
+      this.beat = a.beatPos;
+      this.since = a.time;
+      this.m = { chapter: 'intro', at: a.beatPos, p: 0 };
+    }
+    this.beat = a.onDrop ? a.beatPos : Math.max(this.beat, a.beatPos); // a drop puts the beat clock on its downbeat
+    this.listen(a);
+    const m = this.m;
+    const inside = Math.max(0, this.beat - m.at);
+    m.p = Math.max(m.p, this.reach(m.chapter, inside, a.build || 0));
+    const len = m.chapter === 'intro' ? INTRO_BEATS : m.chapter === 'drop' ? DROP_BEATS : m.chapter === 'outro' ? OUTRO_BEATS : 0;
+    const entered = first || m.chapter !== last.chapter;
+    this.story = {
+      chapter: m.chapter, p: m.p, beatsIn: inside, beatsLeft: len ? Math.max(0, len - inside) : null, toDrop: null,
+      drops: this.drops, vocal: 0, source: 'microphone', entered, from: first ? null : entered ? last.chapter : last.from,
+    };
+    return this.story;
+  }
+
+  /** The decks tell the story: where the map says, but a scene that was under way is not thrown back as they take over. */
+  private follow(a: Heard, told: Told): Story {
+    const last = this.story;
+    const first = !this.begun;
+    this.beat = a.beatPos;
+    if (first) this.begun = true;
+    else if (last.source === 'microphone') {
+      this.past = told.chapter === 'intro' && last.chapter !== 'intro';
+      this.join = { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told };
+      if (!this.past && told.chapter !== last.chapter) this.join = null;
+    }
+    this.over = false;
+    let s: Told = told;
+    if (this.past && told.chapter === 'intro') {
+      const inside = last.chapter === 'groove' ? last.beatsIn + Math.max(0, told.beatsIn - this.join!.told.beatsIn) : 0;
+      this.join!.told = told;
+      s = Object.assign({}, told, { chapter: 'groove', beatsLeft: null, beatsIn: inside, p: Math.max(last.chapter === 'groove' ? last.p : 0, this.reach('groove', inside, 0)) });
+    } else {
+      if (this.past) { // the map's own groove: the one shown goes on into it
+        this.past = false;
+        this.join = told.chapter === last.chapter ? { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told } : null;
+      }
+      const j = this.join;
+      // it holds while the deck simply plays on; another chapter, or a jump back, and the map alone speaks
+      if (j && (told.chapter !== j.told.chapter || told.p < j.told.p || told.beatsIn < j.told.beatsIn)) this.join = null;
+      else if (j) {
+        j.told = told;
+        s = Object.assign({}, told, { p: clamp01(j.p + (1 - j.p) * (j.mapP < 1 ? (told.p - j.mapP) / (1 - j.mapP) : 1)), beatsIn: told.beatsIn + j.ahead });
+      }
+    }
+    const entered = first || s.chapter !== last.chapter;
+    this.story = Object.assign({ source: 'decks' as const, entered, from: first ? null : entered ? last.chapter : last.from }, s);
+    return this.story;
+  }
+
+  /** The decks fell silent: the microphone goes on in the chapter they were in. */
+  private goOn(a: Heard): void {
+    const s = this.story;
+    this.beat = this.alone = a.beatPos;
+    this.m = { chapter: s.chapter, at: a.beatPos - s.beatsIn, p: s.p };
+    this.before = this.calm = this.join = null;
+    this.past = false;
+    this.kickAt = NaN;
+    this.drops = s.drops;
+    this.since = this.calmSince = a.time;
+  }
+
+  /** One frame of a show that is leaving: its last chapter runs on, whatever the music does now (`beats` of it). */
+  coast(beats: number): Story {
+    const s = this.story;
+    this.story = Object.assign({}, s, {
+      entered: false,
+      beatsIn: s.beatsIn + beats,
+      p: s.beatsLeft ? clamp01(s.p + (1 - s.p) * Math.min(1, beats / s.beatsLeft)) : s.p,
+      beatsLeft: s.beatsLeft === null ? null : Math.max(0, s.beatsLeft - beats),
+    });
+    return this.story;
+  }
+
+  /** The story from its beginning, for a scene that stays although its story is told (it is locked, or the only one). */
+  again(a: Heard): void {
+    this.over = false;
+    this.drops = 0;
+    this.before = this.calm = null;
+    this.kickAt = NaN;
+    this.since = a.time;
+    this.begin('intro', a.beatPos);
+  }
+
+  /** A key brought the scene back while it was leaving: it gets its time anew, and an outro is taken back. */
+  stay(a: Heard): void {
+    this.over = false;
+    this.since = a.time;
+    if (this.m.chapter === 'outro') this.begin(this.drops > 0 ? 'peak' : 'groove', a.beatPos);
+  }
+
+  private begin(chapter: Chapter, at: number): void {
+    this.m = { chapter, at, p: 0 };
+  }
+
+  /** How far through a chapter `inside` beats are: exact where the clock decides the length, else an estimate. */
+  private reach(c: Chapter, inside: number, build: number): number {
+    if (c === 'intro') return clamp01(inside / INTRO_BEATS);
+    if (c === 'drop') return clamp01(inside / DROP_BEATS);
+    if (c === 'peak') return clamp01(inside / PEAK_BEATS);
+    if (c === 'outro') return clamp01(inside / OUTRO_BEATS);
+    if (c === 'build') return clamp01(build);
+    return 1 - Math.exp(-inside / (c === 'breakdown' ? BREAK_TYPICAL : GROOVE_TYPICAL));
+  }
+
+  /** The rules: from the chapter under way and what is heard now to the chapter of this frame. */
+  private listen(a: Heard): void {
+    const beat = this.beat;
+    if (a.onDrop) { // always, from any chapter
+      this.drops++;
+      this.over = false;
+      this.before = this.calm = null;
+      this.begin('drop', beat);
+      return;
+    }
+    // The chapters with a length of their own end on their own beat, not on the frame that finds it out
+    // (unless the decks were in a chapter longer than the microphone gives it: then now)
+    const end = this.m.at + (this.m.chapter === 'intro' ? INTRO_BEATS : this.m.chapter === 'drop' ? DROP_BEATS : Infinity);
+    if (beat >= end) this.begin(this.m.chapter === 'intro' ? 'groove' : 'peak', Math.max(end, this.alone));
+
+    const m = this.m;
+    const building = a.breakdown && (a.build || 0) > 0;
+    if (m.chapter === 'intro') {
+      if (building) this.rise(a); // a breakdown waits for the intro to end; a build does not wait: a drop is near
+    } else if (m.chapter === 'groove' || m.chapter === 'peak' || m.chapter === 'drop') {
+      if (a.breakdown) {
+        this.before = m.chapter === 'drop' ? null : m;
+        this.calmSince = a.time;
+        this.kickAt = NaN;
+        this.begin('breakdown', beat);
+        if (building) this.rise(a);
+      } else if (a.onPhrase && (m.chapter === 'peak' ? beat - Math.max(m.at, this.alone) >= PEAK_BEATS - PHRASE_SLACK : m.chapter === 'groove' && a.time - this.since >= MAX_SCENE_SEC)) {
+        this.begin('outro', beat);
+      }
+    } else if (m.chapter === 'breakdown' || m.chapter === 'build') {
+      this.float(a, building);
+    } else if (a.onPhrase && beat - Math.max(m.at, this.alone) >= OUTRO_BEATS - PHRASE_SLACK) {
+      this.over = true;
+    }
+  }
+
+  /** In a breakdown or a build, with no drop on this frame. */
+  private float(a: Heard, building: boolean): void {
+    const beat = this.beat;
+    if (building) { this.kickAt = NaN; if (this.m.chapter === 'breakdown') this.rise(a); return; }
+    if (a.breakdown) {
+      this.kickAt = NaN;
+      // the build was none: the breakdown goes on where it was
+      if (this.m.chapter === 'build') { if (this.calm) this.m = this.calm; else this.begin('breakdown', beat); this.calm = null; }
+      if (a.onPhrase && a.time - this.calmSince >= MAX_SCENE_SEC) this.begin('outro', beat);
+      return;
+    }
+    // The kick is back and it was no drop: once it has stayed two bars, the groove goes on
+    if (!(this.kickAt <= beat)) this.kickAt = beat;
+    if (beat - this.kickAt < KICK_BACK_BEATS || !a.onBar) return;
+    const from = this.calm || this.m;
+    const dip = this.before && this.kickAt - from.at < DIP_BEATS;
+    if (dip) this.m = this.before!;
+    else this.begin(this.drops > 0 ? 'peak' : 'groove', beat);
+    this.before = this.calm = null;
+    this.kickAt = NaN;
+  }
+
+  private rise(a: Heard): void {
+    if (this.m.chapter === 'breakdown') this.calm = this.m;
+    else this.calmSince = a.time;
+    this.begin('build', this.beat);
+  }
+}

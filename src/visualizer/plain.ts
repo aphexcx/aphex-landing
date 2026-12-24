@@ -1,0 +1,109 @@
+// The plain story: what the page does with a show that has no story of its own yet (scene.ts: Scene.story). The show
+// itself is not touched. It hears the sound turned up and down by the chapter, travels faster or slower, and the
+// page's own passes (main.ts) move the camera, the bloom and the light over its picture:
+//
+//   intro      comes up out of a softer light
+//   groove     the show, a little held back: the peak must have somewhere to go
+//   breakdown  floats: the picture breathes slowly, the light blooms
+//   build      closes in: the pace rises, the picture creeps closer and shakes on the beat, then twice, then four
+//              times a beat; when the drop's beat is known, the light draws in just before it
+//   drop       lets go: one of the shared drop effects (director.ts), and every beat punches
+//   peak       pumps harder than the groove, and harder after each drop
+//   outro      calms down, and can stay so for minutes
+//
+// The light never pulses with the build's faster and faster beats: that would be a strobe over the whole screen.
+
+import { AudioFrame } from './audio';
+import { Story } from './story';
+
+export interface PlainLook {
+  /** How much of each beat and kick the show hears (never over 1: shows count on it). */
+  pump: number;
+  /** The least the show hears of the music's intensity: a build wakes it up while the kick is still away. */
+  energy: number;
+  /** How fast it travels, against its usual pace. */
+  pace: number;
+  /** The page's passes: how close the picture is (1: whole), the extra colour split, the bloom, the light. */
+  zoom: number;
+  split: number;
+  glow: number;
+  light: number;
+}
+
+/** What the page does over a show that tells its own story: nothing. */
+export const AS_IT_IS: Readonly<PlainLook> = Object.freeze({ pump: 1, energy: 0, pace: 1, zoom: 1, split: 0, glow: 1, light: 1 });
+
+function smooth(x: number): number { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+
+/** Where a chapter stands `p` through it, before the beat is added. */
+export function chapterLook(s: Story): PlainLook {
+  const stakes = Math.min(1, Math.max(0, s.drops - 1) * 0.5); // the second drop is bigger than the first, the third the most
+  const e = s.p * s.p;
+  switch (s.chapter) {
+    case 'intro': return { pump: 0.6 + 0.2 * s.p, energy: 0, pace: 0.9 + 0.1 * s.p, zoom: 1, split: 0, glow: 1, light: 0.8 + 0.2 * smooth(s.p) };
+    case 'groove': return { pump: 0.8, energy: 0, pace: 1, zoom: 1, split: 0, glow: 1, light: 1 };
+    case 'breakdown': return { pump: 0.6, energy: 0, pace: 1, zoom: 1 + 0.02 * (1 - Math.cos(s.beatsIn * Math.PI / 16)), split: 0, glow: 1.35, light: 1 };
+    case 'build': {
+      const hush = s.toDrop !== null && s.toDrop < 1 ? smooth(1 - s.toDrop) : 0; // the breath before the drop
+      return { pump: 0.6 + 0.4 * s.p, energy: 0.2 + 0.6 * e, pace: 1 + 4 * e, zoom: 1 + 0.1 * e, split: 0.012 * e, glow: 1.35 - 0.2 * s.p, light: (1 + 0.15 * e) * (1 - 0.65 * hush) };
+    }
+    case 'drop': return { pump: 1, energy: 0, pace: 1.3 + 0.9 * Math.exp(-s.beatsIn / 3), zoom: 1, split: 0, glow: 1.3 + 0.15 * stakes, light: 1.1 };
+    case 'peak': return { pump: 1, energy: 0, pace: 1.15 + 0.1 * stakes, zoom: 1, split: 0, glow: 1.15 + 0.15 * stakes, light: 1.06 };
+    case 'outro': {
+      const k = 1 - Math.exp(-s.beatsIn / 16);
+      return { pump: 0.85 - 0.25 * k, energy: 0, pace: 1 - 0.45 * k, zoom: 1, split: 0, glow: 1 + 0.2 * k, light: 1 - 0.12 * k };
+    }
+  }
+}
+
+/** The picture's punch towards the viewer on the music's beat, as a share of its size. */
+export function punch(s: Story, a: AudioFrame): number {
+  const stakes = Math.min(1, Math.max(0, s.drops - 1) * 0.5);
+  const hit = function (perBeat: number): number { const x = a.beatPos * perBeat; return Math.exp(-5 * (x - Math.floor(x))); };
+  if (s.chapter === 'build') return (0.004 + 0.012 * s.p) * hit(s.p < 0.5 ? 1 : s.p < 0.75 ? 2 : 4);
+  if (s.chapter === 'drop') return (0.035 + 0.01 * stakes) * hit(1) * Math.min(1, a.intensity);
+  if (s.chapter === 'peak') return (0.016 + 0.008 * stakes) * hit(1) * Math.min(1, a.intensity);
+  return 0;
+}
+
+/** However fast the chapter asks it to go, a show travels at most this much a beat (its usual pace with the kick in is 1). */
+const TOP_PACE = 2.2;
+const KEYS = Object.keys(AS_IT_IS) as Array<keyof PlainLook>;
+/** The look goes from one chapter to the next over about this many beats; a drop takes it at once. */
+const GLIDE_BEATS = 1.5;
+
+/** One show's plain story: eased from chapter to chapter, whatever chapter follows whatever. */
+export class PlainStory {
+  private at: PlainLook | null = null;
+  /** What the show hears: the page's sound, with the chapter's hand on the levels. */
+  readonly heard = {} as AudioFrame;
+  /** This frame's look, the punch of the beat in it. */
+  look: PlainLook = Object.assign({}, AS_IT_IS);
+  /** How far it has travelled beyond the page's own pace, in beats. */
+  travel = 0;
+
+  /** `beats` of music since the last frame, of which `travelled` were travelled at the page's own pace. */
+  update(s: Story, a: AudioFrame, beats: number, travelled: number): void {
+    const to = chapterLook(s);
+    if (!this.at || (s.entered && s.chapter === 'drop')) this.at = to;
+    else {
+      const k = 1 - Math.exp(-Math.max(0, beats) / GLIDE_BEATS);
+      for (const key of KEYS) this.at[key] += (to[key] - this.at[key]) * k;
+    }
+    const l = this.at;
+    this.look = Object.assign({}, l, { zoom: l.zoom * (1 + punch(s, a)) });
+const want = travelled * l.pace;
+    this.travel += (l.pace > 1 ? Math.max(travelled, Math.min(want, TOP_PACE * beats)) : want) - travelled;
+    const h = Object.assign(this.heard, a);
+    h.beat = a.beat * l.pump;
+    h.kick = a.kick * l.pump;
+    h.intensity = Math.max(a.intensity, l.energy);
+  }
+}
+
+/** The page's look between two shows, `t` of the way (0: only `a`, 1: only `b`). */
+export function blendLook(a: Readonly<PlainLook>, b: Readonly<PlainLook>, t: number): PlainLook {
+  const r: PlainLook = Object.assign({}, a);
+  for (const key of KEYS) r[key] += (b[key] - a[key]) * t;
+  return r;
+}

@@ -2,10 +2,10 @@
 // director plays them on the music's clock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLEAR_BEATS, Director, MIN_SHOW_BEATS } from '../src/visualizer/director';
+import { CLEAR_BEATS, Director } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { at, HAND_OVERS, HandOver, MOMENTS, pickHandOver, plan } from '../src/visualizer/transitions';
+import { at, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -153,23 +153,59 @@ function drive(d: Director, bpm: number, from: number, to: number, bdAt: (b: num
 }
 
 for (const bpm of [120, 128, 140, 150, 160, 175]) {
-  test('drop at ' + bpm + ' BPM: the change starts on the drop\'s frame and the new show is whole within one beat', function () {
-    for (let trial = 0; trial < 8; trial++) {
+  test('drop at ' + bpm + ' BPM: the show stays, and a shared drop effect plays over it from the drop\'s own frame, done within one beat', function () {
+    const styles = new Set<number>();
+    for (let trial = 0; trial < 12; trial++) {
       const s = [show('p1', 'peak'), show('p2', 'peak'), show('p3', 'peak'), show('r1', 'break')];
       const d = new Director(s, 0, trial);
       const drop = 200.37;
-      let startedAt = -1, wholeAt = -1, before: Scene | null = null;
+      let startedAt = -1, wholeAt = -1, before: Scene | null = null, last = 0;
       drive(d, bpm, 0, 220, function (b) { return b > 140 && b < drop; }, [drop], function (b) {
-        if (b < drop) { before = d.cur.scene; return; }
-        if (startedAt < 0) { assert.notEqual(d.cur.scene, before, 'a new show on the drop\'s own frame'); startedAt = b; }
-        if (wholeAt < 0 && !d.change) wholeAt = b;
+        assert.equal(d.change, null, 'no change of show at beat ' + b.toFixed(2));
+        const v = d.view;
+        if (b < drop) { before = d.cur.scene; assert.ok(!v.over && v.p === 1, 'nothing over the show before the drop'); return; }
+        assert.equal(d.cur.scene, before, 'the same show');
+        if (startedAt < 0) {
+          startedAt = b;
+          assert.ok(v.over && v.p > 0, 'the effect is seen on the drop\'s frame');
+          assert.equal(HAND_OVERS[v.style].energy, 'hard');
+          assert.equal(d.flash, HAND_OVERS[v.style].flash, 'the page\'s flash keeps the effect\'s share');
+          styles.add(v.style);
+        } else if (wholeAt < 0) assert.ok(!v.over || v.p > last, 'it runs on');
+        last = v.p;
+        if (wholeAt < 0 && !v.over) wholeAt = b;
       });
-      // the page hears of the drop on the first frame after its kick: from that frame on, within one beat
       assert.ok(startedAt >= 0 && startedAt - drop < 1 / 60 * bpm / 60 + 1e-9, 'started on the drop at ' + startedAt);
       assert.ok(wholeAt > 0 && wholeAt - startedAt <= 1 + 1e-9, 'whole ' + (wholeAt - startedAt).toFixed(3) + ' beats after the drop\'s frame');
     }
+    assert.ok(styles.size >= 3, 'different effects over the nights: ' + styles.size);
   });
 }
+
+test('what plays over a show on its drop is the show\'s word: one effect by name, the page\'s pick, or its own bang', function () {
+  for (const word of [undefined, 'any', 'own', 'shockwave', 'white-out'] as const) {
+    const a = show('a', 'peak');
+    if (word) a.story = { drop: word };
+    const d = new Director([a], 0, 3);
+    let over = false, style = '', flash = NaN;
+    drive(d, 128, 0, 110, function (b) { return b > 64 && b < 100; }, [100], function (b) {
+      if (b >= 100 && !(flash === flash)) { over = d.view.over; style = HAND_OVERS[d.view.style].name; flash = d.flash; }
+    });
+    if (word === 'own') { assert.equal(over, false, 'nothing over it'); assert.equal(flash, OWN_DROP_FLASH); }
+    else { assert.equal(over, true, String(word)); if (word && word !== 'any') assert.equal(style, word); }
+  }
+});
+
+test('a key while a drop\'s effect plays: the change of show has the mixer', function () {
+  const s = [show('a', 'peak'), show('b', 'peak')];
+  const d = new Director(s, 0, 3);
+  let t = 0;
+  t = drive(d, 128, 0, 100.3, function (b) { return b > 64 && b < 100; }, [100]);
+  assert.equal(d.view.over, true);
+  d.jump(1, frame(t, 128, false, 100.3));
+  assert.equal(d.view.over, false);
+  assert.ok(d.change);
+});
 
 test('a lock and a key are never held back by the minimum (I7)', function () {
   const s = [show('p1', 'peak'), show('p2', 'peak'), show('p3', 'peak'), show('r1', 'break')];
@@ -193,18 +229,24 @@ test('a lock and a key are never held back by the minimum (I7)', function () {
   assert.ok(d.change && d.change.plan.moment === 'manual' && d.change.plan.beats === 1, 'in one beat');
 });
 
+/** `leave` on screen and settled, then a hand-over to `come` from a bar line (beat 12). */
+function handing(d: Director, leave: Scene, come: Scene): number {
+  d.lock(leave, true);
+  const t = drive(d, 128, 0, 12.01, function () { return false; }, []);
+  d.lock(null, false);
+  assert.equal(d.handOver(come.name, frame(t, 128, false, 12.01)), true);
+  return t;
+}
+
 test('a scene breaks in the middle of a change: the healthy one takes the screen at once (I8)', function () {
   for (const which of ['coming', 'going'] as const) {
     const s = [show('p1', 'peak', { exit: { break: own(8, 'fade') } }), show('r1', 'break', { arrive: { break: own(8, 'fade') } }), show('r2', 'break')];
     const d = new Director(s, 0, 3);
-    d.lock(s[0], true);
-    drive(d, 128, 0, 10, function () { return false; }, []);
-    d.lock(null, false);
-    // a breakdown once p1 has had its 16 bars: the change to a rest show begins
-    drive(d, 128, 10, MIN_SHOW_BEATS + 20, function (b) { return b > MIN_SHOW_BEATS + 12; }, []);
+    handing(d, s[0], s[1]);
+    drive(d, 128, 12.01, 16, function () { return false; }, []);
     assert.ok(d.change && d.prev, 'a change is under way');
     const going = d.prev!.scene, coming = d.cur.scene;
-    d.markBroken(which === 'coming' ? coming : going, frame(40, 128, true, MIN_SHOW_BEATS + 20));
+    d.markBroken(which === 'coming' ? coming : going, frame(40, 128, true, 20));
     assert.equal(d.change, null, 'no change is left half done');
     assert.notEqual(d.cur.scene, which === 'coming' ? coming : going, 'the broken one is gone');
     assert.equal(d.cur.scene, which === 'coming' ? going : coming, 'the healthy one of the two has the screen');
@@ -212,43 +254,36 @@ test('a scene breaks in the middle of a change: the healthy one takes the screen
   }
 });
 
-test('an own exit called off runs back to 0 without a pop, and the show plays on (I3)', function () {
+test('a hand-over called off (the DJ pulls the new track out): the own exit runs back to 0 without a pop, and the show plays on (I3)', function () {
   const s = [show('p1', 'peak', { exit: { break: own(8, 'fade') } }), show('r1', 'break'), show('r2', 'break')];
   const d = new Director(s, 0, 5);
-  d.lock(s[0], true);
-  drive(d, 128, 0, 10, function () { return false; }, []);
-  d.lock(null, false);
-  const start = MIN_SHOW_BEATS + 12;
+  handing(d, s[0], s[1]);
   let peak = 0, lastExit = 0, worst = 0, calledOff = -1;
-  drive(d, 128, 10, start + 40, function (b) {
-    // the breakdown goes on until p1's exit is at 0.6, then the kick is back
-    if (calledOff < 0 && b > start && d.prev && d.prev.scene === s[0] && d.prev.frame.exit >= 0.6) calledOff = b;
-    return b > start && calledOff < 0;
-  }, [], function () {
+  drive(d, 128, 12.01, 52, function () { return false; }, [], function (b) {
     const f = d.prev && d.prev.scene === s[0] ? d.prev.frame : d.cur.scene === s[0] ? d.cur.frame : null;
     if (!f) return;
     worst = Math.max(worst, Math.abs(f.exit - lastExit));
     lastExit = f.exit;
     peak = Math.max(peak, f.exit);
+    if (calledOff < 0 && f.exit >= 0.6) { calledOff = b; assert.equal(d.handOver('P1', frame(b * 60 / 128, 128, false, b)), true); }
   });
   assert.ok(calledOff > 0 && peak >= 0.6 && peak < 0.7, 'the exit reached ' + peak.toFixed(2));
   assert.equal(d.cur.scene, s[0], 'p1 is the show again');
+  assert.equal(d.change, null);
   assert.equal(d.cur.frame.exit, 0, 'its exit is back at 0');
   assert.ok(worst < 0.05, 'no frame jumps the exit: worst step ' + worst.toFixed(3));
 });
 
-test('the frames of two own shows meeting: who plays which part, and over how many beats', function () {
-  const s = [show('p1', 'peak', { exit: { break: own(8, 'cut') } }), show('r1', 'break', { arrive: { break: own(12, 'fade') } })];
+test('the frames of two own shows meeting: who plays which part, which of its moves, and over how many beats', function () {
+  const s = [show('p1', 'peak', { exit: { phrase: own(3, 'cut'), break: own(8, 'cut') } }), show('r1', 'break', { arrive: { break: own(12, 'fade'), phrase: own(12, 'fade') } })];
   const d = new Director(s, 0, 2);
-  d.lock(s[0], true);
-  drive(d, 128, 0, 10, function () { return false; }, []);
-  d.lock(null, false);
-  const start = MIN_SHOW_BEATS + 12;
+  handing(d, s[0], s[1]);
   let sawOut = false, sawIn = false;
-  drive(d, 128, 10, start + 40, function (b) { return b > start; }, [], function () {
+  drive(d, 128, 12.01, 60, function () { return false; }, [], function () {
     if (!d.change || !d.prev) return;
     const o = d.prev.frame, i = d.cur.frame;
-    assert.equal(o.moment, 'break'); assert.equal(i.moment, 'break');
+    // the longer of its two exits (the breakdown's); of two as long, the phrase's
+    assert.equal(o.moment, 'break'); assert.equal(i.moment, 'phrase');
     assert.equal(o.own, true); assert.equal(i.own, true);
     assert.equal(o.moveBeats, 8); assert.equal(i.moveBeats, 12);
     if (o.exit > 0 && o.exit < 1) { sawOut = true; assert.equal(i.arrive, 0, 'the entrance waits for the exit'); assert.equal(d.mix, 0); }
@@ -259,38 +294,37 @@ test('the frames of two own shows meeting: who plays which part, and over how ma
   assert.deepEqual([d.cur.frame.exit, d.cur.frame.arrive, d.cur.frame.moment, d.cur.frame.own, d.cur.frame.moveBeats], [0, 1, null, false, 0]);
 });
 
-test('a phrase change starts on a bar line and ends on one (I6)', function () {
+test('the microphone\'s hand-over starts on a bar line and ends on one (I6)', function () {
   const s = [show('p1', 'peak'), show('p2', 'peak'), show('p3', 'peak'), show('r1', 'break')];
   for (let trial = 0; trial < 6; trial++) {
     const d = new Director(s, 0, trial);
     let began = -1, ended = -1, was = false;
-    drive(d, 124, 0, 124 / 60 * 260, function () { return false; }, [], function (b) {
+    drive(d, 124, 0, 300, function (b) { return b > 64 && b < 96; }, [96], function (b) {
       const ph = !!d.change && d.change.plan.moment === 'phrase';
       if (ph && !was && began < 0) began = b;
       if (!ph && was && began > 0 && ended < 0) ended = b;
       was = ph;
     });
     const fr = 124 / 60 / 60; // one frame's beats
-    assert.ok(began > 0 && ended > 0, 'a phrase change happened');
+    assert.ok(began > 0 && ended > 0, 'a hand-over happened');
     assert.ok(began - Math.floor(began / 4) * 4 < fr + 1e-9, 'began on a bar line: ' + began);
     assert.ok(ended - Math.floor(ended / 4) * 4 < fr + 1e-9, 'ended on a bar line: ' + ended);
   }
 });
 
 test('a change that begins between beats: the mixer gets where in its beat the MIX began (push steps on the music\'s beats)', function () {
-  // a breakdown right after a peak show came in: straight back to the rest show, from wherever in the beat it begins
   const s = [show('r1', 'break'), show('p1', 'peak'), show('p2', 'peak')];
-  for (const late of [0, 1 / 3, 0.7]) {
+  for (const late of [0, 1 / 3, 0.7]) for (const by of ['a key', 'the decks'] as const) {
     const d = new Director(s, 0, 3);
-    const flip = 30 + late; // the return to the peak show is done by beat 24: within BACK_BEATS of it
+    const flip = 30 + late;
+    const t = drive(d, 128, 0, flip, function () { return false; }, []);
+    const a = frame(t, 128, false, flip);
+    if (by === 'a key') d.jump(1, a); else d.handOver(null, a);
     let seen = -1;
-    drive(d, 128, 0, flip + 4, function (b) { return b < 8 || b >= flip; }, [], function (b) {
-      if (seen < 0 && b >= flip && d.change && d.change.plan.moment === 'return') seen = d.view.phase;
-    });
-    assert.ok(seen >= 0, 'a return began');
+    drive(d, 128, flip, flip + 0.2, function () { return false; }, [], function () { seen = d.view.phase; });
     const fr = 128 / 60 / 60;
     const off = Math.abs(seen - late), wrap = Math.min(off, 1 - off);
-    assert.ok(wrap <= fr + 1e-9, 'began ' + late.toFixed(3) + ' into its beat: the MIX\'s phase ' + seen.toFixed(3));
+    assert.ok(wrap <= fr + 1e-9, by + ' began ' + late.toFixed(3) + ' into its beat: the MIX\'s phase ' + seen.toFixed(3));
   }
 });
 

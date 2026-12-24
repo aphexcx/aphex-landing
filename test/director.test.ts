@@ -2,7 +2,8 @@
 import test from 'node:test';
 import * as THREE from 'three';
 import assert from 'node:assert/strict';
-import { Director, MAX_SCENE_SEC } from '../src/visualizer/director';
+import { Director } from '../src/visualizer/director';
+import { MAX_SCENE_SEC } from '../src/visualizer/story';
 import { Kind, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 
@@ -38,18 +39,18 @@ interface Row {
 
 const ROWS: Row[] = [
   {
-    name: 'the opening calm scene throws on enter',
+    name: 'the scene the page opens with throws on enter',
     specs: [{ name: 'calm', kind: 'break', throws: true }, { name: 'peak', kind: 'peak' }],
     act: function () { /* constructor only */ },
     end: ['peak'],
   },
   {
-    name: 'the only break scene throws on enter: a breakdown falls to any healthy scene',
+    name: 'a scene that throws on enter is passed over, breakdowns or not',
     specs: [{ name: 'p1', kind: 'peak' }, { name: 'p2', kind: 'peak' }, { name: 'brk', kind: 'break', throws: true }],
     act: function (d, s, tick) { for (let i = 0; i < 200; i++) tick(i % 40 < 20); },
   },
   {
-    name: 'no healthy scene of the wanted kind is left: any healthy scene, never a broken one',
+    name: 'half of the scenes throw on enter: any healthy scene, never a broken one',
     specs: [{ name: 'p1', kind: 'peak' }, { name: 'b1', kind: 'break', throws: true }, { name: 'b2', kind: 'break', throws: true }, { name: 'both', kind: 'both' }],
     act: function (d, s, tick) { for (let i = 0; i < 400; i++) tick(i % 30 < 15); },
   },
@@ -230,6 +231,12 @@ const PROGS: ProgRow[] = [
 ];
 for (const row of PROGS) {
   test('shaders that do not compile: ' + row.name, function () {
+    const random = Math.random;
+    Math.random = function () { return 0; }; // the shows come in the order of the row
+    try { programs(row); } finally { Math.random = random; }
+  });
+}
+function programs(row: ProgRow): void {
     const s = glScenes(row.specs);
     const d = new Director(s, 0);
     if (row.setup) row.setup(d, s);
@@ -254,5 +261,4 @@ for (const row of PROGS) {
     if (want.length === s.length) assert.equal(d.alive, false);
     else assert.equal(d.alive, true);
     if (row.lock === 'gone') assert.equal(d.locked, null);
-  });
 }
