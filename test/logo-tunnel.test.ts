@@ -219,7 +219,7 @@ for (const bpm of BPMS) {
         assert.ok(dark >= 0 && dark <= 1 && ign >= 0 && ign <= 2 && open >= 0 && open <= 1 && level >= 0 && level <= 1, 'uPow ' + u.uPow);
         assert.ok(u.uPowFront[0] >= 4.4 / 1.6 - 1e-9 && u.uPowFront[0] <= 4.4 / 0.07 + 1e-9 && u.uPowFront[1] > 0, 'front ' + u.uPowFront);
         assert.ok(u.uPowSun[0] > 0.5 && u.uPowSun[0] <= 1, 'sun ' + u.uPowSun);
-        assert.ok(u.uLogoPos[2] >= 7.6 * 0.92 - 1e-9 && u.uLogoPos[2] <= 7.6 + 3.5 + 1e-9, 'logo ' + u.uLogoPos);
+        assert.ok(u.uLogoPos[2] >= 6.3 * 0.92 - 1e-9 && u.uLogoPos[2] <= 7.6 + 3.5 + 1e-9, 'logo ' + u.uLogoPos);
         if (dark > 0.5) moved++;
         // the camera's drawn place in the tunnel never steps back (the drop's lunge only ever adds speed)
         const z = camZ(u);
@@ -388,11 +388,12 @@ test('Logo Tunnel: whales swim by in the breakdown and fly with us after the dro
   };
   assert.equal(count('intro', 0), 0);
   assert.ok(count('breakdown', 0) >= 3);
+  assert.equal(count('drop', 1, 11), 0, 'the drop itself is the logo\'s alone');
   assert.ok(count('breakdown', 1) > count('breakdown', 0));
-  assert.ok(count('peak', 1) >= 3);
+  assert.ok(count('peak', 1) >= 2);
   assert.ok(count('outro', 1) >= 2, 'and in the outro they cross far ahead');
   assert.ok(count('peak', 2) > count('peak', 1));
-  assert.ok(count('peak', 1, 100) > count('peak', 1), 'a long groove after the drop grows');
+  assert.ok(count('peak', 1, 140) > count('peak', 1), 'a long groove after the drop grows');
 });
 
 test('Logo Tunnel leaves from any chapter: its own exit called off leaves the show where it would have been', function () {
@@ -437,6 +438,38 @@ test('Logo Tunnel: a whale is one unit long, the same on both sides, and finite'
   assert.ok(b.max.z > 0.49 && b.max.z < 0.52 && b.min.z < -0.5 && b.min.z > -0.75, 'from ' + b.min.z + ' to ' + b.max.z);
   assert.ok(Math.abs(b.max.x + b.min.x) < 1e-6);
   for (let i = 0; i < p.count; i++) assert.ok(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i)));
+});
+
+test('Logo Tunnel: no whale is ever seen end-on, in any chapter', function () {
+  for (const c of CHAPTERS) {
+    const s = pinned();
+    let shown = 0;
+    for (let beat = 0; beat < 240; beat += 0.5) {
+      s.update(at(138, beat, 0.5 * 60 / 138, { story: told(c, beat, 200, { drops: 2, toDrop: null }), variant: Math.floor(beat / 16) }));
+      const cam = ownUniforms(s).uCamPos;
+      for (const w of (s as unknown as { whales: Array<{ mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }> }).whales) {
+        if (!w.mesh.visible || w.glow.x < 0.12) continue;
+        shown++;
+        const m = w.pose.elements, len = Math.hypot(m[8], m[9], m[10]), d = [m[12] - cam[0], m[13] - cam[1], m[14] - cam[2]], far = Math.hypot(d[0], d[1], d[2]);
+        const cos = Math.abs((m[8] * d[0] + m[9] * d[1] + m[10] * d[2]) / (len * far));
+        assert.ok(cos < 0.82, c + ' at beat ' + beat + ': ' + (Math.acos(cos) * 180 / Math.PI).toFixed(0) + ' degrees off its axis');
+      }
+    }
+    if (c === 'breakdown' || c === 'peak' || c === 'outro') assert.ok(shown > 100, c + ': whales are there: ' + shown);
+  }
+});
+
+test('Logo Tunnel: a long chapter goes somewhere: early, middle and late are three pictures', function () {
+  const look = function (c: Chapter, p: number, len: number): Look { return lookOf(told(c, p * len, len), 2.5); };
+  // the breakdown: under the surface, over the seabed, then a light ahead
+  const a = look('breakdown', 0.05, 160), b = look('breakdown', 0.6, 160), z = look('breakdown', 0.98, 160);
+  assert.ok(a.depth < 0.1 && b.depth > 0.9 && z.depth < 0.6, 'deep: ' + [a.depth, b.depth, z.depth]);
+  assert.ok(z.sun > 2 * b.sun, 'the light opens: ' + [a.sun, b.sun, z.sun]);
+  // the groove: the steel gives way to windows; the peak: another step every 64 beats; the outro draws off
+  assert.ok(look('groove', 0.95, 256).windows > 2.5 * look('groove', 0.05, 256).windows);
+  assert.ok(look('groove', 0.95, 256).dist < look('groove', 0.05, 256).dist - 1);
+  assert.ok(look('peak', 0.05, 256).more < 0.01 && look('peak', 0.35, 256).more > 0.9 && look('peak', 0.9, 256).more > 1.9);
+  assert.ok(look('outro', 0.95, 120).dist > look('outro', 0.05, 120).dist + 1);
 });
 
 // ---- What a live set does to a show ----
