@@ -165,7 +165,7 @@ export const LOOK_KEYS = [
   'air',    // equations writing themselves in the air
   'inside', // inside the glass
   'again',  // the second time round: the forest burns in the night's colours, and the letters stand in it
-  'deep',   // how many of the wires in there burn at once: more, the longer it goes on
+  'deep',   // how far we have come in there: past the ten great numbers from the 9 to the 0, and more and more wires burn
   'rows',   // how far out the field of tubes stands and burns (world units from the five)
   'wave',   // how hard the patterns roll over it
   'hush',   // the breath before the drop: the field goes dark and only the five burn
@@ -332,8 +332,8 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       o.glow = 1.1;
       o.rows = HORIZON;
       o.wave = 1.5;
-      o.fold = s.drops > 1 ? 1 : 0;
-      o.swap = o.fold;
+      o.fold = s.drops > 1 ? 1 : 0.42 * clamp01(s.p); // as long as it goes on the ground curls up at its sides
+      o.swap = s.drops > 1 ? 1 : 0;
       o.fly = 4.2;
       o.warm = 0;
       aim(o, shotOf(WORLD_SHOTS, shot));
@@ -506,7 +506,7 @@ export class NixieDriver {
     uNxPat: { value: new THREE.Vector4() },         // the pattern, the one before, how far between, how hard
     uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
     uNxWarm: { value: 1 },
-    uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, how many wires burn inside, race
+    uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, how deep inside we are, race
     uNxIn: { value: new THREE.Vector4() },          // inside: how far gone by, slow beats, the second time (1), a voice
     uNxFlash: { value: 0 },
     uNxClick: { value: 0 },                         // the switch: 0 up, 1 thrown
@@ -1407,21 +1407,32 @@ vec3 inFog(vec3 d) {
 float inDim(float dist) { return exp(-dist * 0.036); }
 // one burns, then another: each has its turn, slowly
 float inLit(float seed) { float x = fract(uNxIn.y / 32.0 + seed * 7.13); float on = 0.24 + 0.34 * uNxAir.z; return smoothstep(0.0, 0.10, x) * (1.0 - smoothstep(on, on + 0.28, x)); }
+// Where a number hangs. The forest comes round and round; down its middle hangs the tube's own stack, ten numbers as
+// tall as houses, 9 the nearest, and the breakdown's own way through it (uNxAir.z) carries us past them to the 0.
+float inZ(vec4 at, vec4 how) {
+  if (how.z > 1.5) return -((10.0 - how.w) * 0.1 - uNxAir.z) * 170.0 - 8.0;
+  return mod(at.z * DEEP + inGone(), DEEP) - DEEP + 3.0;
+}
+float inThere(float z, vec4 how) { // how much of it is there
+  float h = smoothstep(1.5, -3.0, z);
+  if (how.z > 1.5) return h * smoothstep(-95.0, -55.0, z);
+  return h * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z) * mix(1.0, uNxIn.z, step(0.5, how.z)); // the letters come the second time
+}
+float inBurn(float z, vec4 how) { return how.z > 1.5 ? 0.25 + 0.85 * smoothstep(-75.0, -14.0, z) : inLit(how.y) * (0.8 + 0.5 * uNxIn.w); }
 vec4 inClip(vec3 p) { vec4 c = uNxInCam * vec4(p, 1.0); c.z = c.z * 0.4 - 0.6 * c.w; return c; } // before all that stands on the bench
 `;
 const WIRE_VS = INSIDE + /* glsl */ `
 attribute vec4 aAt;  // x, y, how far along (0..1), size
-attribute vec4 aHow; // how it is turned, seed, which breakdown it comes in, -
+attribute vec4 aHow; // how it is turned, seed, its kind (0 the forest's, 1 a letter, 2 one of the great stack), its shape
 varying vec3 vN, vP;
 flatout vec3 vS; // how bright it burns, seed, how much of it is there
 void main() {
-  float z = mod(aAt.z * DEEP + inGone(), DEEP) - DEEP + 3.0, a = aHow.x + 0.16 * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
+  float z = inZ(aAt, aHow), a = aHow.x + (aHow.z > 1.5 ? 0.05 : 0.16) * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
   vec3 p = position * aAt.w, n = normal;
   p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z); n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
   p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
   vP = p; vN = n;
-  float here = mix(1.0, uNxIn.z, step(0.5, aHow.z)); // the letters come the second time
-  vS = vec3(inLit(aHow.y) * (0.8 + 0.5 * uNxIn.w), aHow.y, here * smoothstep(1.5, -3.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z));
+  vS = vec3(inBurn(z, aHow), aHow.y, inThere(z, aHow));
   gl_Position = inClip(p);
   if (vS.z <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -1445,13 +1456,12 @@ attribute vec4 aHow;
 varying vec2 vQ;
 flatout vec4 vS; // how bright, seed, which shape, haze
 void main() {
-  float z = mod(aAt.z * DEEP + inGone(), DEEP) - DEEP + 3.0, a = aHow.x + 0.16 * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
+  float z = inZ(aAt, aHow), a = aHow.x + (aHow.z > 1.5 ? 0.05 : 0.16) * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
   vQ = position.xy * vec2(1.9, 2.4);
   vec3 p = vec3(vQ * aAt.w, 0.0);
   p.xz = vec2(c * p.x, -s * p.x);
   p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
-  float here = mix(1.0, uNxIn.z, step(0.5, aHow.z)) * smoothstep(1.5, -3.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z);
-  vS = vec4(inLit(aHow.y) * here * uNxRoom * uNxSet.w * (0.8 + 0.5 * uNxIn.w), aHow.y, aHow.w, inDim(length(p - uNxInEye)));
+  vS = vec4(inBurn(z, aHow) * inThere(z, aHow) * uNxRoom * uNxSet.w, aHow.y, aHow.w, inDim(length(p - uNxInEye)));
   gl_Position = inClip(p);
   if (vS.x <= 0.003) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -2038,13 +2048,14 @@ class NixieScene extends ShadertoyScene {
     add(20, new THREE.PlaneGeometry(2, 2), SCREEN_VS, DEEP_FS, Object.assign({}, COVERS, { depthTest: false, depthWrite: false }), inside);
     const r = dice(20), glowAt: number[] = [], glowHow: number[] = [];
     for (let n = 0; n < 15; n++) {
-      const letter = n >= 10, c = letter ? 3 : 11, at = new Float32Array(c * 4), how = new Float32Array(c * 4);
-      for (let i = 0; i < c; i++) {
+      const letter = n >= 10, wild = letter ? 3 : 11, c = letter ? wild : wild + 1, at = new Float32Array(c * 4), how = new Float32Array(c * 4);
+      for (let i = 0; i < wild; i++) {
         const side = letter ? (n + i) % 2 ? 1 : -1 : r() < 0.5 ? -1 : 1, off = r(), size = letter ? 4.4 + 1.2 * r() : 2.1 + 3.2 * r() * r();
         const x = side * (letter ? 7.2 + 3 * off : 3.6 + size * 0.45 + 15 * off * off), y = letter ? 1.5 + 2 * r() : (r() - 0.42) * 9;
-        at.set([x, y, letter ? ((n - 10) / 5 + i) / c : (i + r()) / c, size], i * 4);
+        at.set([x, y, letter ? ((n - 10) / 5 + i) / wild : (i + r()) / wild, size], i * 4);
         how.set([-side * (0.15 + 0.55 * r()), r(), letter ? 1 : 0, n], i * 4);
       }
+      if (!letter) { at.set([0, 0.9, 0, 5.2], wild * 4); how.set([0, 0.13 + n * 0.07, 2, n], wild * 4); }
       for (let i = 0; i < c * 4; i++) { glowAt.push(at[i]); glowHow.push(how[i]); }
       add(21, many(wireGeometry(letter ? LETTER_WIRES[n - 10] : DIGITS[n], letter ? 0.03 : 0.042, 9), { aAt: [at, 4], aHow: [how, 4] }), WIRE_VS, WIRE_FS, Object.assign({}, COVERS, { depthWrite: true }), inside);
     }

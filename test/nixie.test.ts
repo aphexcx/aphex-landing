@@ -312,6 +312,14 @@ test('from one chapter to the next the numbers roll, and a tube waits for its tu
   }
 });
 
+test('a long chapter ends in another place than it began: the breakdown, the groove, the peak', function () {
+  const at = function (c: Chapter, p: number, drops: number): Look { return lookOf(story(c, { beatsIn: 12 + 130 * p, p, beatsLeft: 142 - 142 * p, drops }), 0, emptyLook()); };
+  for (const [c, k, drops] of [['breakdown', 'deep', 0], ['breakdown', 'deep', 1], ['groove', 'work', 0], ['peak', 'fold', 1]] as Array<[Chapter, 'deep' | 'work' | 'fold', number]>) {
+    let was = -1;
+    for (const p of [0, 0.25, 0.5, 0.75, 1]) { const x = at(c, p, drops)[k]; assert.ok(x > was + 0.08, c + ': ' + k + ' stands still at ' + p); was = x; }
+  }
+});
+
 test('a chapter of two beats or of ten minutes, a build that never says how long it is: the picture stands', function () {
   for (const chapter of CHAPTERS) for (const [len, left] of [[2, 1], [1200, 400], [1200, null]] as Array<[number, number | null]>) {
     const s = story(chapter, { beatsIn: left === null ? len : len - left, beatsLeft: left, p: left === null ? 1 : 1 - left / len, drops: 1 });
