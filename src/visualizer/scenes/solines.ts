@@ -186,7 +186,7 @@ float clearOf(vec2 frag, float air) {
   q.y += uMove2.x;
   float dim = 0.0;
   if (uSun.z > 0.0) {
-    vec2 a = abs(q / uSun.w), soft = vec2(0.17, 0.12) * (1.0 - uRide.z);       // (over the ride its edge is close; among the lights it is soft)
+    vec2 a = abs(q / uSun.w), soft = vec2(0.30, 0.35) * (1.0 - uRide.z);       // (over the ride its edge is close; among the lights it is soft)
     dim += 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08 + soft.x, a.x)) * (1.0 - smoothstep(0.20, 0.30 + soft.y, a.y));
   }
   if (uGlass.z > 0.0) {
@@ -230,6 +230,7 @@ vec3 sunFace(vec2 q, float sd) {
   c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * mix(0.35, 0.18, gWord);
   c += uHot * thread * mix(0.17, 0.34, gWord);
   c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.7 * (1.0 - 0.6 * gWord));   // spots
+  c = mix(c, uHot, 0.75 * gWord * smoothstep(1.25, 1.6, uSun2.x));            // white-hot at the height of a breakdown
   float depth = mix(uSun.y * 0.5, uSun.w * 0.034, gWord);
   float edge = clamp(1.0 + sd / depth, 0.0, 1.0);                       // 1 at the edge, 0 deep inside
   c *= mix(1.0 - 0.45 * edge * edge, 1.0, gWord);                      // a ball darkens to its limb
@@ -954,14 +955,14 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   if (chapter === 'breakdown') {
     // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
     // end we have tipped up into their crown, and the logo has risen into the middle of it
-    const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.35) / 0.6);
-    const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.53, smooth((p - 0.45) / 0.45));
+    const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.18) / 0.74);
+    const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.60, smooth((p - 0.40) / 0.50));
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.5 + 1.6 * up + 0.3 * Math.sin(pos * TAU / 32),
       pitch: lerp(0.035, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(52, 68, way) + 8 * up,
       // the first time the sun has gone under; after a drop the logo that was the sun glows on the horizon like an ember
-      sunY: after ? high : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: lerp(0.42, 0.50, up), hot: after ? lerp(0.55, 1.6, up) : 0.55, corona: after ? lerp(0.35, 0.6, up) : 0.4, rays: after ? lerp(0.25, 0.5, up) : 0.15,
-      glass: after ? 0 : 1, glassY: high, glassW: lerp(0.34, 0.46, up), dark: lerp(0.33, 0.02, up),
+      sunY: after ? high : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: lerp(0.42, 0.70, up), hot: after ? lerp(0.55, 1.6, up) : 0.55, corona: after ? lerp(0.35, 0.6, up) : 0.4, rays: after ? lerp(0.25, 0.5, up) : 0.15,
+      glass: after ? 0 : 1, glassY: high, glassW: lerp(0.34, 0.58, up), dark: lerp(0.33, 0.02, up),
       dusk: lerp(0.42, after ? 0.18 : 0.26, p), stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 - 0.6 * way : 0.6 * way,
       lift: 1, veil: 0.50 + 0.38 * way + 0.45 * far + 0.08 * again, tall: 1.1 + 0.7 * far + 1.35 * up + 0.35 * again, reach: lerp(96, -8, clamp01(p / 0.58)),
       arch: 0, spark: 0.30, bubble: 0.75, rise: 1,
