@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Frame, Moves, U } from '../scene';
+import { Frame, Moves, OwnStory, U } from '../scene';
 import { STORY_AT_REST, Story } from '../story';
 import { LETTERS, LETTER_CENTERS, LOGO_WIDTH } from '../logo';
 import { ShadertoyScene } from './shadertoy-kit';
@@ -1898,7 +1898,7 @@ const SHINES = { transparent: true, blending: THREE.CustomBlending, blendEquatio
 class NixieScene extends ShadertoyScene {
   moves = MOVES;
   /** It tells its own story, and its drop is its own bang. */
-  story = { drop: 'own' as const };
+  story: OwnStory = { drop: 'own' };
   private back = { value: null as THREE.Texture | null };
   private sheet = { value: null as THREE.Texture | null };
   private shown: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
