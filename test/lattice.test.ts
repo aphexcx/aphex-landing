@@ -152,9 +152,10 @@ test('Lattice moves: its own exit at a breakdown, its own entrances at a drop, a
   assert.ok(drop.inOwn && drop.style === 'cut' && drop.beats <= 1, 'a drop: the cut on the kick, its own entrance inside the beat');
   for (const m of ['return', 'phrase'] as Moment[]) {
     const p = plan(m, OTHER, s, rnd, null);
-    assert.ok(p.inOwn && p.style === 'fade' && p.beats === 4, m + ': a fade and its own entrance, one bar in all');
+    assert.ok(p.inOwn && p.style === 'fade' && p.into === 3 && p.beats === (m === 'return' ? 4 : 8), m + ': a fade and its own entrance, in whole bars');
   }
-  assert.equal(plan('phrase', s, OTHER, rnd, null).style, 'zoom-through', 'moving on in steady music: into the tunnel and out');
+  const on = plan('phrase', s, OTHER, rnd, null);
+  assert.ok(on.outOwn && on.out === out.out && on.outMoment === 'break', 'between two tracks: the same great exit');
 });
 
 test('Lattice moves: an own move changes the picture, and only while the page plays it as its own', function () {
