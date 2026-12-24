@@ -112,15 +112,15 @@ test('Solines moves: the sunset at a breakdown and a phrase, the sunrise at a dr
   const brk = plan('break', s, OTHER, rnd, null);
   assert.ok(brk.outOwn && brk.out >= 8 && brk.style === 'fade', 'a breakdown: its own sunset, then a fade (it ends calm)');
   const phr = plan('phrase', s, OTHER, rnd, null);
-  assert.ok(phr.outOwn && phr.style === 'fade' && phr.beats === 4, 'a phrase: its own sunset and a fade, one bar in all');
+  assert.ok(phr.outOwn && phr.style === 'fade' && phr.out === brk.out && phr.beats === 12, 'between two tracks: its slow sunset and a fade, in whole bars');
   const drop = plan('drop', OTHER, s, rnd, null);
   assert.ok(drop.inOwn && drop.style === 'cut' && drop.beats <= 1, 'a drop: the cut on the kick, its sunrise inside the beat');
   const into = plan('break', OTHER, s, rnd, null);
   assert.ok(into.inOwn && into.style === 'fade' && into.beats >= 9, 'a breakdown: a fade and its slow sunrise');
-  for (const m of ['return', 'phrase'] as Moment[]) {
-    const p = plan(m, OTHER, s, rnd, null);
-    assert.ok(p.inOwn && p.style === 'fade' && p.beats === 4, m + ': a fade and its own sunrise, one bar in all');
-  }
+  const back = plan('return', OTHER, s, rnd, null);
+  assert.ok(back.inOwn && back.style === 'fade' && back.beats === 4, 'a return: a fade and its own sunrise, one bar in all');
+  const on = plan('phrase', OTHER, s, rnd, null);
+  assert.ok(on.inOwn && on.style === 'fade' && on.into === into.into && on.inMoment === 'break', 'between two tracks: its slow sunrise');
   assert.ok(!plan('return', s, OTHER, rnd, null).outOwn, 'leaving at a return: the page\'s pick');
 });
 
