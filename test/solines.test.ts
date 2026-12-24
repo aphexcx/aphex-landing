@@ -491,6 +491,23 @@ test('Solines: each chapter shows its own picture', function () {
   assert.ok(at('build', 1, 20, 1).giant > at('build', 1).giant && at('breakdown', 1, 20, 1).tall > at('breakdown', 1).tall, 'the second time is bigger');
 });
 
+test('Solines: a long chapter goes somewhere: early, middle and late are three pictures', function () {
+  for (const drops of [0, 1]) {
+    const at = (p: number) => chapterLook('breakdown', { p, since: 999, pos: 5, drops, view: 0 });
+    const [a, b, c] = [at(0.06), at(0.5), at(0.95)];
+    assert.ok(a.reach > 60 && b.reach < 40 && c.reach < 0, 'the lights: far off, coming, over us');
+    assert.ok(c.pitch - a.pitch > 0.3 && c.pitch > b.pitch + 0.15, 'we tip up into them');
+    assert.ok(c.tall > 2 * a.tall && c.veil > a.veil, 'they grow');
+    const logo = (l: typeof a) => drops ? l.sunY : l.glassY;
+    assert.ok(logo(c) > logo(a) + 0.08 && Math.abs(Math.atan(logo(c)) - c.pitch) < 0.9 * c.fov * Math.PI / 360, 'the logo rises, and stays in the frame');
+  }
+  const g = (p: number) => chapterLook('groove', { p, since: 999, pos: 5, drops: 0, view: 0 });
+  assert.ok(g(1).sunY > g(0).sunY + 0.08 && g(1).a > 1.5 * g(0).a, 'the groove: the sun climbs, the waves rise');
+  // and it never runs back, whatever the music's position does with it
+  let last = chapterLook('breakdown', { p: 0, since: 999, pos: 0, drops: 0, view: 0 });
+  for (let p = 0.02; p <= 1; p += 0.02) { const n = chapterLook('breakdown', { p, since: 999, pos: 0, drops: 0, view: 0 }); assert.ok(n.reach <= last.reach && n.pitch >= last.pitch && n.tall >= last.tall); last = n; }
+});
+
 test('Solines: the build only rises: the giant wave grows and comes nearer with every step of p', function () {
   let last = chapterLook('build', { p: 0, since: 999, pos: 0, drops: 0, view: 0 });
   for (let p = 0.02; p <= 1.0001; p += 0.02) {
