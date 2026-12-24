@@ -560,6 +560,18 @@ function at1(s: Solines, i: number, story: Partial<Story>, sound: Partial<Frame[
   return f;
 }
 
+test('Solines: the drop\'s bang is its own, one hit, gone inside a beat and a half, and never without a drop', function () {
+  assert.equal(new Solines().story.drop, 'own', 'the page adds no flash');
+  const s = fresh();
+  const light: number[] = [];
+  play(s, [['build', 8], ['drop', 8], ['peak', 8]], function (f, beat) { if (beat >= 8) light.push(s.u.uLens.value.z); else assert.ok(s.u.uLens.value.z < 1e-3, 'before it'); });
+  assert.ok(light[0] > 2, 'on the first frame: ' + light[0]);
+  for (let i = 1; i < light.length; i++) assert.ok(light[i] <= light[i - 1] + 1e-9, 'it only fades: one hit');
+  assert.ok(light[Math.round(1.5 * 3600 / BPM)] < 0.01, 'gone after a beat and a half');
+  const g = fresh();
+  play(g, [['breakdown', 4], ['peak', 6]], () => assert.ok(g.u.uLens.value.z < 1e-3 && g.u.uSpark.value.w === 0, 'a peak with no drop behind it has no bang'));
+});
+
 test('Solines: a drop that comes again starts at the top; a loop inside the drop rides on; a clock set back in the peak brings no second hill', function () {
   const s = fresh();
   play(s, [['groove', 2], ['drop', 12]], () => { /* */ });

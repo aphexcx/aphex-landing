@@ -27,7 +27,7 @@
 
 import * as THREE from 'three';
 import { Chapter, Story } from '../story';
-import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 
 const TAU = Math.PI * 2;
 /** Distance between two bundles of lines (world units; the camera floats one to two above the water). */
@@ -778,7 +778,7 @@ void main() {
 /** In front of it all: the sun's rays streaming past the letters and over the crest, dust in their light, the drop's ring. */
 const AIR_FS = /* glsl */ `
 varying vec2 vUv;
-uniform vec2 uLens;      // the drop's ring: how far, how bright
+uniform vec3 uLens;      // the drop's bang: how far its ring has run, how bright it is, the burst of the word itself
 float sunLight(vec2 v) {
   vec3 dir = uCam * vec3(v, -1.0);
   vec3 dn = normalize(dir);
@@ -812,12 +812,14 @@ void main() {
     float dust = (1.0 - smoothstep(0.0, 0.09, length(fract(dg) - 0.5 - (vec2(hash21(did + 1.3), hash21(did + 9.1)) - 0.5) * 0.7))) * step(0.84, dh);
     col += uHot * dust * ry * 2.4 * uSun2.z;
   }
-  // the drop: a ring of light opens from the sun
+  // the drop: the word bursts, once, and a ring of light opens from it (the corners stay dark)
   if (uLens.y > 0.003) {
     vec2 c = sv.z < -0.15 ? sv.xy / -sv.z : vec2(0.0);
     float r = length((v - c) * vec2(0.8, 1.0));
     float ring = exp(-sq((r - uLens.x) * 7.0)) + 0.35 * exp(-sq((r - uLens.x * 0.72) * 12.0));
     col += mix(uMidC, uLn2, 0.4) * ring * uLens.y;
+    vec2 far = (v - c) * vec2(0.62, 1.25);
+    col += (uHot * exp(-dot(far, far) * 7.0) + uMidC * exp(-dot(far, far) * 1.9) * 0.55) * uLens.z;
   }
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
@@ -1120,8 +1122,8 @@ export class Solines implements Scene {
   name = 'Solines';
   kind: Kind = 'both';
   bloom = 0.45;
-  /** It tells its own story, and draws the drop's bang itself. */
-  story = { drop: 'own' as const };
+  /** It tells its own story, and draws the drop's whole bang itself (the page adds no flash). */
+  story: OwnStory = { drop: 'own' };
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 4000);
   /**
@@ -1154,7 +1156,7 @@ export class Solines implements Scene {
     uCam: { value: new THREE.Matrix3() },
     uIn: { value: new THREE.Color() }, uOut: { value: new THREE.Color() }, uLn: { value: new THREE.Color() }, uLn2: { value: new THREE.Color() },
     uHot: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
-    uCrest: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector2() },
+    uCrest: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
   private mirror: THREE.Mesh;
   private veils: THREE.Mesh;
@@ -1367,12 +1369,12 @@ export class Solines implements Scene {
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
     u.uBub.value.set(c.bubble, smooth(c.rise), this.rise, 0);
-    const hit = since < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? since : 3;
-    u.uLens.value.set(0.15 + 1.5 * hit, 0.9 * Math.exp(-hit * 1.9) * (1 - hit / 3));
+    const hit = fell < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? fell : 3;
+    u.uLens.value.set(0.15 + 1.5 * hit, 1.3 * Math.exp(-hit * 1.7) * (1 - hit / 3), 2.6 * Math.exp(-hit * 5.5));
 
     moveUniforms(f, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
     this.paint(f, c.route);
-    this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the drop's flash must not flood the letters
+    this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the bang must not flood the letters
     const r = u.uReact.value;
     for (let i = 0; i < REACT_AT.length; i++) r[i] = spectrum(REACT_AT[i], a.bass, a.mid, a.high, a.kick, a.intensity);
 
