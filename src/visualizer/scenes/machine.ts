@@ -186,8 +186,8 @@ export function stateOf(s: Readonly<Story>): State {
     const w = smooth01(p);
     Object.assign(v, {
       speed: 0.8 - 0.67 * w, big: 1 - 0.4 * w, grid: 1 - w, dead: 0.2 + 0.5 * w, panel: 0.7 - 0.3 * w, lamp: 0.4 - 0.2 * w, windows: 0.4 - 0.2 * w,
-      heat: 0.6 - 0.32 * w, core: 0.55 - 0.08 * w, wave: 0.5 - 0.3 * w, open: 1, over: 0.25 * (1 - smooth01(p * 2)), metal: 0.95 - 0.35 * w, steam: 0.9,
-      jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w), arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.24,
+      heat: 0.6 - 0.34 * w, core: 0.52 - 0.16 * w, wave: 0.5 - 0.3 * w, open: 1, over: 0.25 * (1 - smooth01(p * 2)), metal: 0.92 - 0.4 * w, steam: 0.8 - 0.15 * w,
+      jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w), arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.24 - 0.08 * w,
       face: 0.5 - 0.16 * w,
     });
   }
@@ -700,14 +700,14 @@ vec2 paint(vec2 fc, vec3 an, float side) {
   if (clear <= 0.0) return vec2(0.0);
   float kind = fract(vH.y * 17.3 + side * 0.37);
   if (an.z > 0.5 && kind < 0.55) {             // on the end that faces along the shaft: its number, big
-    vec2 q = (fc - vec2(-0.62, 0.5)) / vec2(0.3, 0.5);
+    vec2 q = (vec2(fc.x * side, fc.y) - vec2(-0.62, 0.5)) / vec2(0.3, 0.5);
     float num = floor(mod(vRing, 100.0));
     float d = max(digit(floor(num / 10.0), q), digit(mod(num, 10.0), q - vec2(1.35, 0.0)));
     d = max(d, step(abs(q.x - 1.17), 1.35) * step(abs(q.y + 0.32), 0.05));
     return vec2(d * clear, 0.55);
   }
   if (an.x > 0.5 && kind < 0.4) {              // on a flank: the logo, stencilled
-    vec2 q = vec2(fc.x * side, fc.y - 1.15) / 0.68;
+    vec2 q = vec2(-fc.x * side, fc.y - 1.15) / 0.68;   // (seen from outside, z runs to the left on the +x flank)
     return vec2(step(0.5, logoLod(q)) * clear, 0.5);
   }
   if (an.z > 0.5 && kind > 0.8 || an.x > 0.5 && kind > 0.86) {   // hazard stripes along the inner edge
