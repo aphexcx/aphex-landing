@@ -626,6 +626,42 @@ test('Solines: in the intro a line once lit stays lit as we travel, and none com
   assert.ok(on > 1000 && worst < 0.2, 'the largest step in a frame is ' + worst.toFixed(2));
 });
 
+test('Solines: whatever came before and however long the intro is, a line of light is always seen on its water', function () {
+  const litAt = shaderFn('litAt', ['order', 'count'], {}) as (order: number, count: number) => number;
+  for (const from of CHAPTERS) for (const beats of from === 'peak' || from === 'intro' ? [8, 16, 64, 256] : [8, 32]) {
+    if (from === 'intro' && beats !== 64 && beats !== 256) continue;
+    const s = fresh();
+    let darkest = 1, where = 0, frame = 0;
+    play(s, from === 'intro' ? [['intro', beats]] : [[from, 6.4], ['intro', beats]], function (f) {
+      if (f.story.chapter !== 'intro' || frame++ % 12) return;
+      const e = s.u.uEye.value, line = s.u.uLine.value;
+      const order = shaderFn('orderOf', ['n', 'k', 'rnd'], { uEye: e, uFirst: s.u.uFirst.value }) as (n: number, k: number, rnd: number) => number;
+      let best = 0;
+      for (let n = 1; n < 24; n++) {
+        const d = n * 3.2 - e.z, x = Math.min(1, Math.max(0, (d - 0.8) / 2.6)), near = x * x * (3 - 2 * x);   // as the shader shows it: not under us, not lost in the haze
+        for (const k of [0, 1, 2, 3, 4]) best = Math.max(best, litAt(order(n, k, 0.9), line.z) * near * Math.exp(-d * 0.021));
+      }
+      best *= Math.min(1, line.x);
+      if (best < darkest) { darkest = best; where = f.story.beatsIn; }
+    });
+    assert.ok(darkest > 0.3, from + ' into an intro of ' + beats + ' beats: at beat ' + where.toFixed(1) + ' the brightest line is ' + darkest.toFixed(2));
+  }
+});
+
+test('Solines: a scene that comes in again counts its intro\'s first line anew, and a cue from the drop to the intro inside its entrance does not dim it', function () {
+  const s = fresh();
+  play(s, [['groove', 9], ['intro', 9], ['groove', 2]], () => { /* */ });
+  const f = fresh();
+  at1(s, 90000, { chapter: 'groove' }); at1(f, 90000, { chapter: 'groove' });
+  assert.equal(s.u.uFirst.value, f.u.uFirst.value);
+  const c = fresh();
+  for (let i = 0; i < 200; i++) {
+    const beat = i * BPM / 3600, drop = beat < 2;
+    at1(c, i, { chapter: drop ? 'drop' : 'intro', p: 0, beatsIn: drop ? beat : beat - 2, drops: 1 }, { onDrop: i === 0 }, { own: true, moment: 'phrase', moveBeats: 8, arrive: Math.min(1, beat / 8) });
+    assert.equal(mv2(c).z, 0, 'beat ' + beat.toFixed(2) + ': the light gone from the sea');
+  }
+});
+
 test('Solines: the drop\'s first frame is the drop, whole, also when the engine sets its beat clock back on it', function () {
   const s = fresh();
   const n = Math.round(20 * 3600 / BPM);

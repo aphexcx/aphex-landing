@@ -531,7 +531,7 @@ const seaLines = (mirror: boolean): string => STRAND + /* glsl */ `
 // when a line comes on in the intro: the first one, those beside it, then all (each keeps its turn as we travel past it)
 float orderOf(float n, float k, float rnd) {
   float away = abs(n - uEye.z / DZ - uFirst);
-  return min(away * 6.0 + k * 1.2 + rnd * 3.0 * smoothstep(0.1, 0.9, away + k), 340.0);
+  return min(away * 6.0 + k * 1.2 + rnd * 3.0 * smoothstep(0.1, 0.9, away + k), 340.0) - 1.0;   // (the first is wholly on from the first frame)
 }
 // how far on it is when so many are (the later its turn, the more come on at once: the longer it takes)
 float litAt(float order, float count) { return smoothstep(order, order * 1.4 + 1.5, count); }
@@ -937,7 +937,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   if (chapter === 'intro') {
     const more = smooth((p - 0.12) / 0.88);
     return Object.assign(L, {
-      speed: 0.02 + 0.45 * more * more, a: 0.26 * more * more, b: 0, c: 0.05 * more,
+      speed: 0.45 * more * more, a: 0.26 * more * more, b: 0, c: 0.05 * more,
       eye: 1.25, pitch: 0.055, fov: lerp(46, 54, more),
       sunY: lerp(-0.52, -0.31, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.17,
       dusk: lerp(0.10, 0.62, more), stars: lerp(1, 0.6, p), clouds: 0.5 * more, haze: lerp(0.10, 0.5, more),
@@ -1293,7 +1293,7 @@ export class Solines implements Scene {
     if (begins) {
       this.opened = !first && (this.chapter === 'intro' || this.chapter === 'drop');
       this.began = first;
-      if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
+      if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; this.line = 3; }
       this.high = this.deep = 0;
       this.from = Object.assign({}, this.cur);
       this.shift = first || s.chapter === 'drop' ? 1 : 0;                  // the drop is there on its first frame, whole
@@ -1331,7 +1331,10 @@ export class Solines implements Scene {
     this.way = mod(this.way, IDS);
     const way = mod(this.way + shove * c.speed * 0.55, IDS);
     const n0 = Math.floor(way), z0 = (way - n0) * DZ;
-    if (begins && s.chapter === 'intro') this.line = n0 + 3;               // its first line: the third bundle ahead as it begins
+    if (begins && s.chapter === 'intro') {
+      // its first line: the third bundle ahead of where we come to rest (coming in fast, the sea brakes as the chapter arrives)
+      this.line = Math.round(way + 3 + (first ? 0 : 0.5 * ARRIVE.intro * this.from.speed));
+    }
     u.uFirst.value = mod(this.line - way + IDS / 2, IDS) - IDS / 2;
     const ride = mod(pos + shove * 0.45, 64);
     const since = Math.min(999, fell + shove * 0.45);
@@ -1343,7 +1346,7 @@ export class Solines implements Scene {
     // coming in at the story's beginning, or on a drop, it needs no sunrise: the intro is the entrance, its line lit from
     // the first frame; and the drop is, its word there on the hit
     const itself = s.chapter === 'intro' || s.chapter === 'drop';
-    const opening = itself ? (this.began ? 1 : smooth(this.shift)) : this.opened ? 1 - smooth(this.shift) : 0;
+    const opening = itself ? (this.began || this.opened ? 1 : smooth(this.shift)) : this.opened ? 1 - smooth(this.shift) : 0;
     const change = f.exit > 0 || opening <= 0 ? f : Object.assign({}, f, { arrive: 1 - (1 - finite(f.arrive, 1)) * (1 - opening) });
     moveUniforms(change, 0, u.uMove.value, u.uMove2.value);
     const set = u.uMove2.value.y, giant = c.giant * (1 - set);             // its own move: a giant wave lies down as the sun sets
