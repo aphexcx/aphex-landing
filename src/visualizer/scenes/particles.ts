@@ -29,7 +29,7 @@
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { logoGeometry, logoSdfTexture } from '../logo';
-import { Chapter, STORY_AT_REST } from '../story';
+import { Chapter } from '../story';
 import { Base, persp } from './kit';
 
 const N_LOGO = 150000;
@@ -373,7 +373,7 @@ void main() {
   float T = s.f.z * s.f.w;
   ca = mix(ca, mix(uFireB, uFireA, T), 0.85 * T);
   c = mix(ca, c, home);
-  lift = mix(2.6, lift, home);
+  lift = mix(2.6 * (1.0 - 0.62 * s.f.y), lift, home);          // (the intro's dust is dim: a few of it shine)
   // its own move: a spark flares and goes out on the wind; out of the drop's point its light grows with it
   float mv = fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()));
   // the intro's logo is faint: its light comes up with the sparks that have found it
@@ -515,7 +515,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     float tip = vb * vb * (0.35 + 0.65 * vb);
     p += vec2(sin(p.y * 1.7 - t * 4.0 + seed * 9.0), 0.5 + 0.6 * sin(p.x * 1.3 + t * 3.3 + seed * 5.0)) * tip * 0.42 * (0.35 + 0.65 * air);
     z += sin(t * 2.6 + seed * 20.0) * tip * 0.5;
-    heat = mix(1.0, 0.34, vb) * (w == 0.0 ? 1.8 : 1.0) * (0.75 + 0.5 * seed);
+    heat = mix(0.9, 0.46, vb) * (w == 0.0 ? 1.8 : 1.0) * (0.75 + 0.5 * seed) * (row < 0.5 ? 1.0 : 0.55);
     heat *= smoothstep(0.0, 0.04, flow) * (1.0 - smoothstep(0.86, 1.0, flow));
   }
   heat *= mix(0.22, 1.0, smoothstep(0.02, 0.40, u));        // at the shoulder all the feathers' roots meet: each gives less
@@ -541,6 +541,15 @@ vec4 debrisOf(St s) {
   p.y -= 0.16 * fall * fall * (0.4 + aB.w);
   p.y = max(p.y, FLOOR_Y + 0.02 + 0.3 * aA.w * aA.w);
   return vec4(p, (0.35 + 2.4 * exp(-t * 1.1)) * (0.7 + 0.3 * sin(s.a.x * (3.0 + 5.0 * aB.x) + aB.y * 40.0)));
+}
+
+// The outro's loose ash, coming down like snow, swaying, some of it still aglow.
+vec4 snowOf(St s) {
+  float k = fract(aA.y - s.a.x * (0.028 + 0.030 * aB.x));
+  vec3 p = vec3((aA.x - 0.5) * 52.0, FLOOR_Y + k * 17.0, 13.0 - aA.z * 36.0);
+  p.xz += vec2(sin(s.a.x * 0.5 + aB.y * 40.0 + k * 9.0), cos(s.a.x * 0.42 + aB.x * 40.0 + k * 7.0)) * (0.4 + 0.5 * aB.z);
+  float glow = step(0.86, aB.y);
+  return vec4(p, smoothstep(0.0, 0.04, k) * (1.0 - smoothstep(0.85, 1.0, k)) * (0.7 + 2.0 * glow * (0.5 + 0.5 * sin(s.a.x * 1.7 + aA.x * 90.0))));
 }
 
 float own() { return fract(aB.w * 5.37 + aA.w * 3.11); }   // the spark's random for its own move
@@ -573,6 +582,7 @@ vec4 swarmPos(St s, out vec4 look) {                          // look: wing shar
       P = vec4(toCloud(p, q.xyz, g, aB.yzx, s.a.x), mix(P.w, q.w, g));
     }
     if (s.f.z > 0.0) P = mix(P, stormOf(vec4(aA.xyz, aB.y), aB.x, s), caughtOf(s, aB.z));
+    if (s.h.w > 0.0) P = mix(P, snowOf(s), smoothstep(aB.z * 0.6, aB.z * 0.6 + 0.4, s.h.w));
     if (s.g.w > 0.0) P = mix(P, debrisOf(s), smoothstep(aB.w * 0.6, aB.w * 0.6 + 0.4, s.g.w));
   }
   if (wing > 0.0) {
@@ -592,7 +602,7 @@ void main() {
   St s = now(), s0 = ago();
   vec4 look, look0;
   vec4 q1 = swarmPos(s, look);
-  float free = 1.0 - max(max(s.f.x, s.g.w), look.x);          // simply circling the logo
+  float free = 1.0 - max(max(max(s.f.x, s.g.w), look.x), s.h.w);   // simply circling the logo
   float comet = step(0.986, aB.w) * step(0.99, free);
   if (comet > 0.5) { s0 = s; s0.a.y -= 0.5; s0.c.z -= 0.3; }
   vec4 q0 = swarmPos(s0, look0);
@@ -601,7 +611,8 @@ void main() {
   // colour by depth: sparks in front of the logo run hot, those behind it cool
   float dz = clamp(q1.z / 9.0 + 0.5, 0.0, 1.0);
   vec3 c = mix(uSwB, uSwA, dz * 0.7 + aB.x * 0.3);
-  c = mix(c, uHot, step(0.93, aB.x) * 0.85);
+  c = mix(c, uHot, step(0.93, aB.x) * 0.85 * (1.0 - s.h.w));
+  c = mix(c, mix(uFireC, uFireB, smoothstep(0.7, 2.0, q1.w)), s.h.w);
   // the storm heats up as it tightens; the drop's debris is hot and cools; the wings burn from white at the quill
   // to the deep colour at the tips
   float T = s.f.z * s.f.w;
@@ -611,7 +622,7 @@ void main() {
   vec3 cw = mix(mix(uFireC, uFireB, smoothstep(0.05, 0.45, hot)), uFireA, smoothstep(0.55, 1.2, q1.w) * 0.8);
   c = mix(c, cw, look.x);
   float mv = fadeOf(awayOf(s.e.x, aC.x, own())) * min(1.0, burstOf(s.e.y, own()));   // its own move's light
-  float b = 0.085 * (1.0 + 2.0 * s.f.x * (1.0 - look.x)) * clamp(q1.w, 0.0, 3.0) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
+  float b = 0.085 * (1.0 + 2.0 * s.f.x * (1.0 - look.x)) * (1.0 - 0.72 * s.f.x * s.f.y) * clamp(q1.w, 0.0, 3.0) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
   b *= mix(1.0, 2.7, look.x) * mix(1.0, 0.7, s.g.y * look.x);   // folded, the wings are embers too
   float g = glintOf(aB.y, s.a.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
@@ -801,7 +812,7 @@ void main() {
   if (c.w < 0.6 || b < 1e-5) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vCol = vec3(0.0); vP = vec2(0.0); vSoft = 0.0; return; }
   gl_Position = vec4(c.xy + position.xy * px * c.w * vec2(uRes.y / uRes.x, 1.0), c.zw);
   vP = position.xy;
-  vSoft = aB.z;
+  vSoft = aB.w >= 0.8 ? 1.0 : aB.z;                            // the brightest are glows, not discs
   vec3 col = aB.w < 0.45 ? uFireB : aB.w < 0.8 ? uSwA : uFireA;
   vCol = mix(col, uFireC, 0.25 * aB.y) * b;
 }`;
@@ -1422,7 +1433,7 @@ export class Particles extends Base {
 
   update(f: Frame): void {
     const a = f.audio;
-    const st = f.story || STORY_AT_REST;
+    const st = f.story;
     const ch = st.chapter;
     const dt = Math.max(0, Math.min(f.dt || 0, 0.1));
     const inten = Math.max(0, Math.min(1.2, a.intensity || 0));
