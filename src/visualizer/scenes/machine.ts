@@ -185,7 +185,7 @@ export function stateOf(s: Readonly<Story>): State {
     Object.assign(v, {
       speed: 0.8 - 0.67 * w, big: 1 - 0.4 * w, grid: 1 - w, dead: 0.2 + 0.5 * w, panel: 0.7 - 0.3 * w, lamp: 0.4 - 0.2 * w, windows: 0.4 - 0.2 * w,
       heat: 0.6 - 0.32 * w, core: 0.55 - 0.08 * w, wave: 0.5 - 0.3 * w, open: 1, over: 0.25 * (1 - smooth01(p * 2)), metal: 0.95 - 0.35 * w, steam: 0.9,
-      jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w), arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.3,
+      jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w), arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.24,
       face: 0.5 - 0.16 * w,
     });
   }
@@ -256,6 +256,9 @@ const M = {
   uLoose: { value: new THREE.Vector2(0, 99) },               // loose parts afloat; beats since the drop's burst
   uLogoK: { value: new THREE.Vector4(0.5, 1, 0, 1) },        // face light, edge light, heat, scale
   uHulkM: { value: new THREE.Matrix4() },                    // the block adrift in a long breakdown
+  uHulkInv: { value: new THREE.Matrix4() },
+  uHulkOn: { value: 0 },
+  uShade: { value: 1 },                                      // what it leaves of the lens flare as it covers the core
   uGimM: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] },
   uGimR: { value: new THREE.Vector3(1.9, 2.22, 2.54) },
   uGimA: { value: new THREE.Vector3() },
@@ -731,7 +734,7 @@ void main() {
     col += 0.25 * envRefl(vW, reflect(-V, N), 0.05);      // glass over the light
     // a dead panel under a lamp: the figure behind the glass, unlit
     col += shadeMetal(vW, N, V, vec3(0.015 + 0.05 * p), 0.3, 0.0) + lampC * vLamp.w * 0.05 * (0.2 + p) / (0.12 + dl2);
-    col += ember(hot * (0.3 + 0.5 * vH.z)) * 0.5;
+    col += ember(hot * (0.15 + 0.7 * vH.z * vH.z)) * 0.5;
   } else if (vPart > 2.5) {
     col = lampC * vLamp.w * 3.2;
   } else if (vPart > 1.5) {
@@ -769,7 +772,7 @@ void main() {
     col += lampC * vLamp.w * nl * (alb * 6.0 + 0.03) * (1.0 - groove * 0.6) / (0.06 + dl2 * 1.4);
     // hot metal: hottest on the side of the shaft, darker in the seams, uneven
     float crust = vnoise(vLoc * 2.6 + vH.xyz * 40.0) * 0.65 + vnoise(vLoc * 7.0 + vH.zxy * 40.0) * 0.35;
-    float field = hot * (0.25 + 1.0 * vH.z * vH.z) * (0.35 + 0.75 * (1.0 - smoothstep(-0.3, 1.9, vLoc.y))) * (0.45 + 1.15 * smoothstep(0.3, 0.7, crust));
+    float field = hot * (0.1 + 1.2 * vH.z * vH.z * vH.z) * (0.35 + 0.75 * (1.0 - smoothstep(-0.3, 1.9, vLoc.y))) * (0.45 + 1.15 * smoothstep(0.3, 0.7, crust));
     col += ember(field * 1.25 + 0.25 * hot * groove);
     // tiny LEDs on the block's flanks, and in the dark small lit windows
     if (an.x > 0.5 || an.z > 0.5) {
@@ -829,7 +832,7 @@ void main() {
     float pl = (0.02 + 0.5 * n1 * n1 * n1 + 0.95 * vein * n1) * (1.0 - 0.75 * rib) * (0.75 + 0.7 * uWave.y * (dz > 0.0 ? exp(-dz * 0.12) : exp(dz * 0.8)) + 1.5 * shockAt(vW.z));
     col += (mix(normCol(uEmber), normCol(uP1), n1) * pl + hueOf(uP1) * vein * vein * n1 * 0.3) * uOver * mv;
   }
-  col += ember(uMetal * (0.25 + 0.35 * rib + 0.4 * hh)) * 0.35;
+  col += ember(uMetal * (0.15 + 0.35 * rib + 0.5 * hh * hh)) * 0.25;
   float dzc = vW.z - uCoreP.z;
   col += normCol(uCore) * uCoreI * 0.6 / (1.0 + dzc * dzc * 0.02) * (0.15 + rib * 0.4) * (1.0 - 0.7 * uOver);
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
@@ -1217,6 +1220,8 @@ void main() {
 }`;
 const HAZE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec3 vDir;
+uniform mat4 uHulkInv;
+uniform float uHulkOn;
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vDir);
@@ -1238,6 +1243,16 @@ void main() {
   float tEnd = 48.0;
   if (a > 1e-5) tEnd = min(tEnd, (-b + sqrt(max(b * b - a * c, 0.0))) / a);
   if (rd.z < -1e-3) tEnd = min(tEnd, (uCoreP.z - 22.0 - ro.z) / rd.z);
+  // the block adrift: the ray ends on it (a box in its own frame)
+  float solid = 0.0;
+  if (uHulkOn > 0.5) {
+    vec3 bo = (uHulkInv * vec4(ro, 1.0)).xyz + vec3(0.0, 0.16, 0.0), bd = (uHulkInv * vec4(rd, 0.0)).xyz;
+    vec3 inv = 1.0 / (bd + vec3(1e-6) * (step(0.0, bd) * 2.0 - 1.0));
+    vec3 t0 = (-vec3(0.93, 1.5, 0.87) - bo) * inv, t1 = (vec3(0.93, 1.5, 0.87) - bo) * inv;
+    vec3 a0 = min(t0, t1), a1 = max(t0, t1);
+    float tn = max(a0.x, max(a0.y, a0.z)), tf = min(a1.x, min(a1.y, a1.z));
+    if (tf > max(tn, 0.0) && tn > 0.0) { solid = 1.0; tEnd = min(tEnd, tn); }
+  }
   const int STEPS = 18;
   float dt = tEnd / float(STEPS);
   vec3 coreC = normCol(uCore);
@@ -1278,7 +1293,7 @@ void main() {
   // the rays live around the logo: they fade with distance from it, so the edges of the frame stay dark
   vec2 qe = max(abs(q) - vec2(5.0, 1.0), 0.0);
   shaft *= (1.0 - onLogo * 0.92) * (1.0 - 0.68 * inBox) * (1.0 - 0.7 * plate) * step(0.0, tL) / float(RAYS) / (1.0 + dot(qe, qe) * 0.06);
-  vec3 sc = mix(coreC, normCol(uEdge), 0.2) * shaft * uCoreI * (2.4 + 1.6 * uPulse) * mix(1.0, 0.8, uCalm) * uAir.w;
+  vec3 sc = mix(coreC, normCol(uEdge), 0.2) * shaft * uCoreI * (2.4 + 1.6 * uPulse) * mix(1.0, 0.8, uCalm) * uAir.w * (1.0 - solid);
   gl_FragColor = vec4(glow + sc, 1.0);
 }`;
 
@@ -1294,12 +1309,13 @@ void main() {
 }`;
 const GLOW_FS = GLSL_MACHINE + /* glsl */ `
 varying vec2 vQ;
+uniform float uShade;
 void main() {
   float x = abs(vQ.x), y = abs(vQ.y);
   // a lens flare: drawn over everything, absent across the logo, full from the logo's ends outwards
   float v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.0 * uDropE) * uPow.w * smoothstep(0.15, 0.95, uCoreI);
   v *= smoothstep(0.19, 0.28, x);
-  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v, 1.0);
+  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v * uShade, 1.0);
 }`;
 
 // Dust drifting through the haze
@@ -1993,6 +2009,8 @@ export class Machine implements Scene {
     // ---- the block adrift: across the line from us to the core, near enough to cover it, turning slowly ----
     const hq = hulkAt(st);
     this.hulk.visible = hq !== null;
+    M.uHulkOn.value = hq !== null ? 1 : 0;
+    M.uShade.value = hq !== null ? smooth01((Math.abs(hq) - 0.1) / 0.45) : 1;
     if (hq !== null) {
       const away = this.v0.set(0, 0, cz).sub(cam.position).normalize().multiplyScalar(4.3).add(cam.position);
       // slowest in the middle; it comes out of the wall on one side and goes into it on the other, both out of the frame
@@ -2000,6 +2018,7 @@ export class Machine implements Scene {
       away.add(this.v1.set(-Math.sin(this.orbit), Math.cos(this.orbit), 0.12).multiplyScalar(x));
       this.q0.setFromEuler(this.eu.set(0.5 + 0.9 * hq, 0.35 - 0.7 * hq, 0.25 + 0.5 * hq));
       M.uHulkM.value.compose(away, this.q0, this.one);
+      M.uHulkInv.value.copy(M.uHulkM.value).invert();
     }
 
     // ---- the torch, sweeping slowly along the wall we drift past ----
