@@ -1,11 +1,13 @@
-// The Solines scene: update() keeps every uniform finite whatever the frame holds, and its own exit and entrance
-// (moves: the sunset and the sunrise over its sea; transitions-interface.md) can run backwards, begin and end
-// without a pop, and stay finite and bounded at any tempo.
+// The Solines scene: update() keeps every uniform finite whatever the frame holds; its story (Frame.story) can enter any
+// chapter from any other, holds each for as long as the music does, keeps the music's time and jumps only on the drop;
+// and its own exit and entrance (moves: the sunset and the sunrise over its sea; transitions-interface.md) can run
+// backwards, begin and end without a pop, and stay finite and bounded at any tempo.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FRONT_HOME, Solines, SUN_UNDER, moveUniforms } from '../src/visualizer/scenes/solines';
+import { chapterLook, FRONT_HOME, moveUniforms, rideAt, seaHeight, Solines, SUN_UNDER } from '../src/visualizer/scenes/solines';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
 function colors() {
@@ -22,30 +24,30 @@ function audio(over: Record<string, unknown> = {}): Frame['audio'] {
   }, over) as Frame['audio'];
 }
 
-/** Every number of every uniform, in a stable order: two scenes in the same state give the same list. */
-function snap(m: THREE.ShaderMaterial): number[] {
-  const out: number[] = [];
-  for (const k of Object.keys(m.uniforms).sort()) {
-    const v = m.uniforms[k].value as unknown;
-    if (typeof v === 'number') out.push(v);
-    else if (v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4) out.push(...v.toArray());
-    else if (v instanceof THREE.Color) out.push(v.r, v.g, v.b);
-    else if (v instanceof Float32Array) out.push(...Array.from(v));
-  }
-  return out;
+type Uniforms = { [k: string]: { value: unknown } };
+/** The scene's own uniforms by name (every material has the same set). */
+function own(s: Solines): Uniforms { return s.u as unknown as Uniforms; }
+
+function numbers(v: unknown): number[] {
+  return typeof v === 'number' ? [v]
+    : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 || v instanceof THREE.Matrix3 || v instanceof THREE.Matrix4 ? v.toArray()
+    : v instanceof THREE.Color ? [v.r, v.g, v.b]
+    : v instanceof Float32Array ? Array.from(v)
+    : [];
 }
 
-function badUniforms(m: THREE.ShaderMaterial): string[] {
-  const bad: string[] = [];
-  for (const k of Object.keys(m.uniforms)) {
-    const v = m.uniforms[k].value as unknown;
-    const nums: number[] = typeof v === 'number' ? [v]
-      : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
-      : v instanceof THREE.Color ? [v.r, v.g, v.b]
-      : v instanceof Float32Array ? Array.from(v)
-      : [];
-    if (nums.some((n) => !Number.isFinite(n))) bad.push(k);
-  }
+/** Every number of every uniform and of the camera, in a stable order: two scenes in the same state give the same list. */
+function snap(s: Solines): number[] {
+  const u = own(s);
+  const out: number[] = [];
+  for (const k of Object.keys(u).sort()) out.push(...numbers(u[k].value));
+  return out.concat(s.camera.matrixWorld.toArray(), s.camera.projectionMatrix.toArray());
+}
+
+function badUniforms(s: Solines): string[] {
+  const u = own(s);
+  const bad = Object.keys(u).filter((k) => numbers(u[k].value).some((n) => !Number.isFinite(n)));
+  if (s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray()).some((n) => !Number.isFinite(n))) bad.push('camera');
   return bad;
 }
 
@@ -74,11 +76,11 @@ function tick(bpm: number, i: number, change: Partial<Frame> = {}, dt = 1 / 60):
     onKick: beatPhase < bpm / 3600, onBeat: beatPhase < bpm / 3600,
   });
   return Object.assign({ audio: a, t: time - 30, beats: beatPos - 37.3, travel: (beatPos - 37.3) * 0.9, dt, colors: COLS,
-    variant: Math.floor((beatPos - 37.3) / 16) }, AT_REST, change) as Frame;
+    variant: Math.floor((beatPos - 37.3) / 16), story: STORY_AT_REST }, AT_REST, change) as Frame;
 }
 
-function mv(s: Solines): THREE.Vector4 { return s.material.uniforms.uMove.value as THREE.Vector4; }
-function mv2(s: Solines): THREE.Vector4 { return s.material.uniforms.uMove2.value as THREE.Vector4; }
+function mv(s: Solines): THREE.Vector4 { return s.u.uMove.value as THREE.Vector4; }
+function mv2(s: Solines): THREE.Vector4 { return s.u.uMove2.value as THREE.Vector4; }
 
 // ---- plain robustness ----
 
@@ -96,7 +98,7 @@ for (const [name, over] of ROWS) {
     const s = fresh();
     for (let i = 0; i < 5; i++) {
       s.update(Object.assign(tick(128, i), over));
-      assert.deepEqual(badUniforms(s.material), [], 'frame ' + i);
+      assert.deepEqual(badUniforms(s), [], 'frame ' + i);
     }
   });
 }
@@ -132,7 +134,7 @@ test('Solines moves: an own move changes the picture, and only while the page pl
     set.update(tick(128, i, { exit: 0.5, own: false, moment: 'break', moveBeats: 16 }));
   }
   assert.ok(mv2(own).w === 1 && mv(own).x < 0.9 && mv2(own).z > 0.3, 'its own exit half done: the light is half gone from the sea');
-  assert.deepEqual(snap(set.material), snap(rest.material), 'a shared hand-over running over it: its usual picture');
+  assert.deepEqual(snap(set), snap(rest), 'a shared hand-over running over it: its usual picture');
   assert.deepEqual(mv(rest).toArray().concat(mv2(rest).toArray()), [0, 0, 0, 0, 0, 0, 0, 0], 'at rest the move\'s uniforms are all 0');
 });
 
@@ -145,8 +147,8 @@ test('Solines moves: at exit 0 and arrive 1 every uniform is exactly its usual o
       rest.update(tick(128, i));
       if (m !== 'drop') out.update(tick(128, i, { exit: 0, arrive: 1, own: true, moment: m, moveBeats: 8 }));
       into.update(tick(128, i, { exit: 0, arrive: 1, own: true, moment: m, moveBeats: 3 }));
-      if (m !== 'drop') assert.deepEqual(snap(out.material), snap(rest.material), m + ': exit 0, frame ' + i);
-      assert.deepEqual(snap(into.material), snap(rest.material), m + ': arrive 1, frame ' + i);
+      if (m !== 'drop') assert.deepEqual(snap(out), snap(rest), m + ': exit 0, frame ' + i);
+      assert.deepEqual(snap(into), snap(rest), m + ': arrive 1, frame ' + i);
     }
   }
 });
@@ -179,15 +181,15 @@ for (const [name, change, side, peak, beats] of CALLED_OFF) {
     for (let i = 0; i < up + down + 120; i++) {
       moved.update(tick(bpm, i, fields(i)));
       never.update(tick(bpm, i));
-      seen.push(snap(moved.material));
-      if (i >= up + down) assert.deepEqual(snap(moved.material), snap(never.material), 'back at rest, frame ' + (i - up - down));
+      seen.push(snap(moved));
+      if (i >= up + down) assert.deepEqual(snap(moved), snap(never), 'back at rest, frame ' + (i - up - down));
     }
     // the same frame and the same value, reached without the way up and back: the same picture
     for (let k = 1; k < up + down; k += 5) {
       const direct = fresh();
       for (let i = 0; i < k; i++) direct.update(tick(bpm, i));
       direct.update(tick(bpm, k, fields(k)));
-      assert.deepEqual(snap(direct.material), seen[k], 'frame ' + k + ' (value ' + v(k).toFixed(3) + ')');
+      assert.deepEqual(snap(direct), seen[k], 'frame ' + k + ' (value ' + v(k).toFixed(3) + ')');
     }
     // and on the way back the move's values are the ones it had at the same value on the way out
     for (let i = 1; i < up; i++) {
@@ -225,9 +227,10 @@ for (const bpm of [120, 128, 140, 174]) {
         clock += dt * 60;
         const x = Math.min(1, clock / frames);
         s.update(tick(bpm, clock, Object.assign({}, change, side === 'exit' ? { exit: x, arrive: 1 } : { exit: 0, arrive: x }), dt));
-        assert.deepEqual(badUniforms(s.material), [], 'frame ' + i);
+        assert.deepEqual(badUniforms(s), [], 'frame ' + i);
         const a = mv(s), b = mv2(s);
-        const lift = (s.material.uniforms.uLook2.value as THREE.Vector4).y;
+        const sun = s.u.uSun.value;
+        const lift = Math.max(0, sun.x + sun.y); // the top of the ball (the groove's sun)
         if (b.w === 0) {
           assert.deepEqual(a.toArray().concat(b.toArray()), [0, 0, 0, 0, 0, 0, 0, 0], 'home: no move');
           continue;
@@ -293,14 +296,193 @@ test('Solines moves: the sunset ends dark and the sunrise begins dark (the sea u
   }
 });
 
-test('Solines shader: every smoothstep with literal edges has them in order (reversed edges are undefined in GLSL)', function () {
-  const src = new Solines().material.fragmentShader;
+test('Solines shaders: every smoothstep with literal edges has them in order (reversed edges are undefined in GLSL)', function () {
   const re = /smoothstep\(\s*(-?\d*\.?\d+)\s*,\s*(-?\d*\.?\d+)\s*,/g;
-  let m: RegExpExecArray | null;
   let n = 0;
-  while ((m = re.exec(src))) {
-    n++;
-    assert.ok(parseFloat(m[1]) < parseFloat(m[2]), 'smoothstep(' + m[1] + ', ' + m[2] + ', ...)');
+  for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
+    let r: RegExpExecArray | null;
+    while ((r = re.exec(src))) {
+      n++;
+      assert.ok(parseFloat(r[1]) < parseFloat(r[2]), 'smoothstep(' + r[1] + ', ' + r[2] + ', ...)');
+    }
   }
-  assert.ok(n > 10, 'found the smoothsteps');
+  assert.ok(n > 30, 'found the smoothsteps: ' + n);
+});
+
+// ---- The camera rides what the shaders draw: the sea's height and the ride's way are written twice, and agree ----
+
+/** A GLSL function's text from the scene's shaders, run as JavaScript (floats, vec2 and the built-ins they use). */
+function shaderFn(name: string, args: string[], env: Record<string, unknown>): (...a: unknown[]) => unknown {
+  const src = new Solines().materials()[1].vertexShader;
+  const at = src.search(new RegExp('(float|vec2) ' + name + '\\('));
+  assert.ok(at >= 0, name + ' is in the shader');
+  let i = src.indexOf('{', at), depth = 0;
+  const from = i;
+  do { depth += src[i] === '{' ? 1 : src[i] === '}' ? -1 : 0; i++; } while (depth > 0);
+  const body = src.slice(from, i).replace(/\/\/[^\n]*/g, '').replace(/\bfloat (\w+) =/g, 'let $1 =');
+  const math = 'const sin = Math.sin, cos = Math.cos, exp = Math.exp, TAU = 6.28318531, sq = (x) => x * x, vec2 = (x, y) => ({ x, y }),' +
+    'clamp = (x, a, b) => Math.min(b, Math.max(a, x)), smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };';
+  return new Function(...Object.keys(env), math + 'return function (' + args.join(',') + ') ' + body + ';')(...Object.values(env)) as (...a: unknown[]) => unknown;
+}
+
+test('Solines: the ride the camera takes is the ride the shaders draw', function () {
+  const hillAt = shaderFn('hillAt', ['since'], {});
+  const ride = shaderFn('rideAt', ['s', 'since'], { hillAt }), bank = shaderFn('bankAt', ['s'], {});
+  for (let s = 0; s < 64; s += 1.7) for (const since of [0, 0.5, 3, 8, 999]) {
+    const a = rideAt(s, since), b = ride(s, since) as { x: number; y: number };
+    assert.ok(Math.abs(a.x - b.x) < 1e-5 && Math.abs(a.y - b.y) < 1e-5 && Math.abs(a.bank - (bank(s) as number)) < 1e-5, 's ' + s + ', since ' + since);
+    assert.ok(a.y > 2.5, 'over the water: ' + a.y);
+  }
+});
+
+test('Solines: the sea the camera floats on is the sea the shaders draw', function () {
+  const uSwp = new THREE.Vector4(1.1, 2.3, 0.4, 5.1), uSwa = new THREE.Vector4(1.4, 0.4, 0.2, 0.5), uGiant = new THREE.Vector4(20, 13, 34, 30);
+  const env = { uSwp, uSwa, uGiant };
+  const crest = shaderFn('crest', ['a'], {}), giantAt = shaderFn('giantAt', ['p'], env);
+  const sea = shaderFn('seaAt', ['p'], Object.assign({ crest, giantAt }, env));
+  for (let x = -40; x <= 40; x += 9) for (let d = -4; d < 200; d += 5.3) {
+    assert.ok(Math.abs(seaHeight(x, d, uSwp, uSwa, uGiant) - (sea({ x, y: d }) as number)) < 1e-4, 'x ' + x + ', d ' + d);
+  }
+});
+
+// ---- Its story ----
+
+const BPM = 140;
+/** What the microphone hears in each chapter. */
+function heard(c: Chapter, p: number): Partial<Frame['audio']> {
+  return c === 'breakdown' ? { intensity: 0.12, kick: 0, bass: 0.1 } : c === 'build' ? { intensity: 0.2 + 0.6 * p, kick: 0.4 } : { intensity: 1 };
+}
+
+/** Plays chapters one after another ([chapter, beats, p at its end]) and calls `each` after every frame. */
+function play(s: Solines, chapters: Array<[Chapter, number, number?]>, each: (f: Frame, beat: number) => void, over: Partial<Story> = {}): void {
+  let i = 0, drops = 0, from: Chapter | null = null;
+  for (const [chapter, beats, end] of chapters) {
+    if (chapter === 'drop') drops++;
+    const frames = Math.max(1, Math.round(beats * 3600 / BPM));
+    for (let k = 0; k < frames; k++, i++) {
+      const inn = k * BPM / 3600, p = (end === undefined ? 1 : end) * k / frames;
+      const story: Story = Object.assign({}, STORY_AT_REST, { chapter, p, beatsIn: inn, drops, entered: k === 0, from }, over);
+      const f = tick(BPM, i, { story });
+      Object.assign(f.audio, heard(chapter, p));
+      s.update(f);
+      each(f, i * BPM / 3600);
+    }
+    from = chapter;
+  }
+}
+
+/** The numbers whose jump would be seen as one: the camera, the sun, the glass, the lines, the giant wave. */
+function seen(s: Solines): number[] {
+  const u = s.u, m = s.camera;
+  return [m.position.y / 10, m.rotation.x, m.rotation.y, m.rotation.z, m.fov / 60, ...u.uSun.value.toArray(), ...u.uSun2.value.toArray(), u.uGlass.value.x, u.uGlass.value.y, u.uGlass.value.z,
+    u.uAir.value.x, u.uAir.value.y, u.uRide.value.z, u.uRide.value.w, u.uGiant.value.x / 20, u.uAiry.value.x, u.uAiry.value.y];
+}
+
+test('Solines: any chapter can follow any other: nothing on screen jumps, but on the drop', function () {
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (a === b) continue;
+    const s = fresh();
+    let last: number[] | null = null, worst = 0;
+    play(s, [[a, 6], [b, 14]], function (f, beat) {
+      assert.deepEqual(badUniforms(s), [], a + ' to ' + b + ' at beat ' + beat.toFixed(2));
+      const now = seen(s);
+      if (last && beat > 0.1) now.forEach(function (x, i) { worst = Math.max(worst, Math.abs(x - last![i])); });
+      last = now;
+    });
+    if (a !== 'drop' && b !== 'drop') assert.ok(worst < 0.09, a + ' to ' + b + ': the largest step in a frame is ' + worst.toFixed(3));
+  }
+});
+
+test('Solines: a chapter that ends at once, one with no length and a story with holes in it leave every number finite', function () {
+  const NAN = Number.NaN;
+  for (const c of CHAPTERS) {
+    const s = fresh();
+    play(s, [['groove', 1], [c, 0.02], ['peak', 0.02], [c, 1]], () => assert.deepEqual(badUniforms(s), [], c));
+    const h = fresh();
+    play(h, [[c, 1]], () => assert.deepEqual(badUniforms(h), [], c + ' with NaN'), { p: NAN, beatsIn: NAN, drops: NAN });
+  }
+});
+
+test('Solines: every chapter is a state that holds: after four minutes in it the picture still moves, and is where it was meant to be', function () {
+  for (const c of CHAPTERS) {
+    const s = fresh();
+    let from: number[] = [], to: number[] = [];
+    const beats = 4 * BPM;
+    play(s, [[c, beats]], function (f, beat) {
+      if (beat < beats - 8) return;
+      if (!from.length) from = snap(s);
+      to = snap(s);
+    });
+    assert.ok(from.some((x, i) => Math.abs(x - to[i]) > 1e-3), c + ' still moves');
+    assert.deepEqual(badUniforms(s), [], c);
+    assert.ok(s.camera.position.y > 0.6 && s.camera.position.y < 45, c + ': the camera over the water: ' + s.camera.position.y);
+  }
+});
+
+test('Solines: each chapter shows its own picture', function () {
+  const at = (c: Chapter, p: number, inn = 20, drops = c === 'drop' || c === 'peak' ? 1 : 0) => chapterLook(c, { p, inn, pos: 5, drops, view: 0 });
+  assert.ok(Math.pow(2, at('intro', 0).count) <= 1.01 && at('intro', 1).count >= 10, 'the intro: from one line to all of them');
+  assert.ok(at('intro', 1).sunY + at('intro', 1).sunR < 0 && at('groove', 0).sunY > 0, 'the sun rises with the groove');
+  assert.ok(at('breakdown', 0.5).lift === 1 && at('breakdown', 0.5).a === 0 && at('breakdown', 0.5).speed < 0.3, 'the breakdown: the lines in the air over a still sea, floating');
+  assert.ok(at('build', 0).giant === 0 && at('build', 1).giant > 15 && at('build', 1).crest < at('build', 0.6).crest, 'the build: a giant wave, nearer and nearer');
+  assert.ok(at('build', 0.4).a > at('build', 0).a * 2, 'and each wave taller than the last before it');
+  assert.ok(at('drop', 0, 0).word === 1 && at('drop', 0, 0).wordW > 0.95 && at('drop', 0, 0).glass === 0 && at('peak', 0.5).word === 1, 'the drop: the sun is the logo, wide, and stays so');
+  assert.ok(at('groove', 0.5).word === 0 && at('groove', 0.5).glass === 1 && at('groove', 0.5).glassW < 0.35, 'before it a small glass logo');
+  assert.ok(at('outro', 0.5).ride === 0 && at('outro', 0.5).word === 0 && at('outro', 0.5).d > 0.3 && at('outro', 1).dusk > 0.3, 'the outro: off the ride, slow waves to the sun, never dark');
+  assert.ok(at('build', 1, 20, 1).giant > at('build', 1).giant && at('breakdown', 1, 20, 1).tall > at('breakdown', 1).tall, 'the second time is bigger');
+});
+
+test('Solines: the build only rises: the giant wave grows and comes nearer with every step of p', function () {
+  let last = chapterLook('build', { p: 0, inn: 0, pos: 0, drops: 0, view: 0 });
+  for (let p = 0.02; p <= 1.0001; p += 0.02) {
+    const now = chapterLook('build', { p, inn: p * 64, pos: 0, drops: 0, view: 0 });
+    assert.ok(now.giant >= last.giant && now.crest <= last.crest && now.speed >= last.speed, 'at p ' + p.toFixed(2));
+    last = now;
+  }
+});
+
+test('Solines: on the drop the sun is the logo inside half a beat, whatever came before', function () {
+  for (const a of CHAPTERS) {
+    if (a === 'drop') continue;
+    const s = fresh();
+    play(s, [[a, 4], ['drop', 0.5]], () => { /* */ });
+    assert.ok(s.u.uSun.value.z > 0.99 && s.u.uSun.value.w > 0.9 && s.u.uGlass.value.z < 0.01 && s.u.uRide.value.z > 0.99, 'from ' + a);
+  }
+});
+
+test('Solines: waves and ride keep the music\'s time: a crest under us on every bar, an arch over us on every bar', function () {
+  const s = fresh();
+  let bars = 0;
+  play(s, [['groove', 40], ['drop', 16], ['peak', 24]], function (f, beat) {
+    if (beat < 4) return;
+    const pos = f.audio.beatIndex + f.audio.beatPhase;
+    const wrap = (x: number, n: number): number => { const m = ((x % n) + n) % n; return Math.min(m, n - m); };
+    assert.ok(wrap(s.u.uSwp.value.x / (2 * Math.PI) * 4 - pos, 4) < 1e-6, 'the swell is on the bar');
+    // the ride runs ahead by the kick's push, never by more than half a beat, and stands on the beat as the beat comes
+    assert.ok(wrap(s.u.uRide.value.x - pos, 4) < 0.5, 'the ride is with the bar');
+    if (f.audio.beatPhase < 1e-9 || f.audio.onBeat && f.audio.beatPhase < 0.02) { bars++; assert.ok(wrap(s.u.uRide.value.x - pos, 4) < 0.03, 'and on the beat'); }
+  });
+  assert.ok(bars > 20, 'heard beats: ' + bars);
+});
+
+test('Solines: a new count of the bars is followed softly, and a jump of the beat clock is no travel', function () {
+  const s = fresh();
+  let i = 0;
+  const run = (n: number, shift: number, index: number): number => {
+    let worst = 0, last = s.u.uSwp.value.x, way = s.u.uWay.value;
+    for (let k = 0; k < n; k++, i++) {
+      const f = tick(BPM, i);
+      f.audio.beatPos += shift; f.audio.beatIndex += index;
+      s.update(f);
+      const turn = Math.abs(Math.atan2(Math.sin(s.u.uSwp.value.x - last), Math.cos(s.u.uSwp.value.x - last)));
+      if (k > 0 || shift === 0) worst = Math.max(worst, i > 1 ? turn : 0);
+      if (i > 1) assert.ok(Math.abs(s.u.uWay.value - way) < 8, 'the way over the water steps ' + (s.u.uWay.value - way));
+      last = s.u.uSwp.value.x; way = s.u.uWay.value;
+    }
+    return worst;
+  };
+  run(120, 0, 0);
+  assert.ok(run(240, 0, 2) < 0.2, 'half a bar off: the swell glides there');
+  run(10, 500, 502);
+  assert.deepEqual(badUniforms(s), []);
 });
