@@ -19,16 +19,16 @@ function colors() {
   return { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
 }
 /** The music's clock at `beat` (bpm) as the page's audio frame has it, its events on the frame they happen. */
-function clock(bpm: number, beat: number, prev: number, dt: number, breakdown: boolean): Frame['audio'] {
-  const bi = Math.floor(beat), ph = beat - bi;
-  const crossed = Math.floor(prev) !== bi;
+function clock(bpm: number, beat: number, prev: number, dt: number, breakdown: boolean, origin = 0): Frame['audio'] {
+  const whole = Math.floor(beat), ph = beat - whole, bi = whole - origin;   // beatIndex counts from the last phrase reset
+  const crossed = Math.floor(prev) !== whole;
   const int = breakdown ? 0.2 : 0.9;
   return {
     time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4,
     barPhase: ((((bi % 4) + 4) % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: breakdown ? 0 : 0.8 * Math.exp(-ph * 8),
     bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: int, dropFlash: 0,
     micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: breakdown,
-    onBeat: crossed, onKick: crossed && !breakdown, onBar: crossed && bi % 4 === 0, onPhrase: false, onDrop: false, onBreakdown: false,
+    onBeat: crossed, onKick: crossed && !breakdown, onBar: crossed && bi % 4 === 0, onPhrase: crossed && bi % 16 === 0, onDrop: false, onBreakdown: false,
   } as unknown as Frame['audio'];
 }
 /** A frame of the show `beat` beats into its groove at `bpm`, with the change fields given (none: at rest). */
@@ -468,15 +468,14 @@ test('Neon Echo, the lightning: none in the calm chapters, nearer and more often
 });
 
 /** Plays `script` ([chapter, beats, drops]...) through the show at `bpm` and `fps`; `each` sees every frame. */
-function play(bpm: number, fps: number, script: Array<[Chapter, number, number]>, each: (s: WireEcho, f: Frame, fresh: boolean) => void, start = 0): WireEcho {
-  const s = scene();
+function play(bpm: number, fps: number, script: Array<[Chapter, number, number]>, each: (s: WireEcho, f: Frame, fresh: boolean) => void, start = 0, origin = 0, s = scene()): WireEcho {
   let beat = start, prev = start - 0.01, from: Chapter | null = null;
   for (const [c, len, drops] of script) {
     const frames = Math.max(1, Math.round(len * 60 / bpm * fps));
     for (let i = 0; i < frames; i++) {
       const inn = i / fps * bpm / 60;
       const story: Story = { chapter: c, p: Math.min(1, inn / len), beatsIn: inn, beatsLeft: Math.max(0, len - inn), toDrop: c === 'build' ? len - inn : null, drops, vocal: 0, source: 'decks', entered: i === 0, from };
-      const f = Object.assign(at(bpm, beat, prev, 1 / fps, {}, c === 'breakdown' || c === 'build'), { story });
+      const f = Object.assign(at(bpm, beat, prev, 1 / fps, {}, c === 'breakdown' || c === 'build'), { story, audio: clock(bpm, beat, prev, 1 / fps, c === 'breakdown' || c === 'build', origin) });
       s.update(f);
       each(s, f, i === 0);
       prev = beat;
@@ -585,4 +584,128 @@ test('Neon Echo, the lightning keeps the music\'s beat: at most one bolt a beat,
       if (i) assert.ok(b > Math.round(seen[i - 1]), 'never twice in a beat');
     }
   }
+});
+
+// ---- Round 2: what the gate found, as classes ----
+
+/** The text of every shader the show draws with. */
+function shaders(s: WireEcho): string {
+  let all = '';
+  s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material; if (m instanceof THREE.ShaderMaterial) all += m.vertexShader + m.fragmentShader; });
+  return all;
+}
+// Every number of the scene that runs on and on, as the shaders get it, and after how much of it the picture is the same
+// again (null: never, so it may never be wrapped). What a frame adds to it, whole turns taken off, must be a frame's worth.
+type Uniforms = { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: number } }; uRainT: { value: number }; uFall: { value: THREE.Vector4 }; uSpark: { value: number } };
+const SCROLLS: Array<[string, (u: Uniforms) => number, number | null, number]> = [
+  ['the belts', function (u) { return u.w.uPath.value.y; }, 960, 1.6],
+  ['the ground', function (u) { return u.w.uPath.value.z; }, null, 1.6],
+  ['the rain\'s own time (rings, splashes, sheets)', function (u) { return u.uRainT.value; }, null, 0.05],
+  ['how far the rain has fallen', function (u) { return u.uFall.value.x; }, 960, 0.5],
+  ['the path', function (u) { return u.w.uPh.value.x; }, Math.PI * 2, 0.05],
+  ['the newest copy\'s age', function (u) { return u.pose.uAge1.value; }, 2.56, 0.1],
+  ['the spark', function (u) { return u.uSpark.value; }, 1, 0.1],
+];
+function scrolls(s: WireEcho, say: string, last: { at: number[] | null }): void {
+  const now = SCROLLS.map(function (x) { return x[1](s as unknown as Uniforms); });
+  if (last.at) SCROLLS.forEach(function ([what, , turn, most], i) {
+    let d = now[i] - last.at![i];
+    if (turn !== null) d -= turn * Math.round(d / turn);
+    assert.ok(Math.abs(d) <= most, say + ': ' + what + ' jumps by ' + d.toFixed(2) + ' in a frame (from ' + last.at![i].toFixed(2) + ' to ' + now[i].toFixed(2) + ')');
+  });
+  last.at = now;
+}
+test('Neon Echo, every scroll runs on without a jump, forwards and backwards, from a fresh start and when it comes back', function () {
+  const s = scene(), T: Array<[Chapter, number, number]> = [['intro', 16, 0], ['groove', 32, 0], ['breakdown', 32, 0], ['build', 16, 0], ['drop', 16, 1], ['peak', 64, 1],
+    ['breakdown', 32, 1], ['build', 16, 1], ['drop', 16, 2], ['peak', 16, 2], ['groove', 64, 2]];
+  for (const again of ['first shown', 'come back']) {
+    const last: { at: number[] | null } = { at: null };
+    play(138, 60, T, function (x, f) { scrolls(x, again + ', ' + f.story.chapter + ' beat ' + f.story.beatsIn.toFixed(1), last); }, 0, 0, s);
+    s.enter();
+  }
+});
+test('Neon Echo, every scroll through its wrap, both ways: a show that has gone on for very long', function () {
+  const s = scene(), road = s as unknown as { road: number; uRainT: { value: number }; uFall: { value: THREE.Vector4 } };
+  play(138, 60, [['peak', 2, 1]], function () { /* under way */ }, 0, 0, s);
+  for (const [c, at] of [['peak', 4], ['peak', 964], ['peak', -956], ['groove', -4], ['groove', 956], ['groove', 30716], ['peak', 30724]] as Array<[Chapter, number]>) {
+    road.road = at; road.uRainT.value = 4095.5; road.uFall.value.x = 955;
+    const last: { at: number[] | null } = { at: null };
+    let first = true;
+    // the show goes on where it is (no new entry): straight frames of the chapter
+    for (let i = 0; i < 240; i++) {
+      const beat = 100 + i * 138 / 3600, story = tale(c, 0.5, 1);
+      s.update(Object.assign(at0(beat), { story }));
+      if (!first) scrolls(s, c + ' from ' + at, last);
+      first = false;
+    }
+  }
+  function at0(beat: number): Frame { return at(138, beat, beat - 138 / 3600, 1 / 60, {}); }
+});
+test('Neon Echo, the belts\' scroll is read only where it comes out even, the ground\'s own everywhere else', function () {
+  const uses = shaders(scene()).split('\n').filter(function (l) { return /uPath\.y/.test(l) && !/^uniform/.test(l); });
+  assert.ok(uses.length > 0);
+  const even = [/mod\(NEAR - \(anchor - uPath\.y\), LEN\)/, /mod\(floor\(\(NEAR - \(anchor - uPath\.y\)\) \/ LEN\), 4\.0\)/, /mod\(ahead - \(aRand\.z \* BOX\.z \* 4\.0 - uPath\.y\), BOX\.z\)/, /mod\(p\.z - uPath\.y, 48\.0\)/];
+  for (const l of uses) assert.ok(even.some(function (e) { return e.test(l); }), 'the belts\' scroll in: ' + l.trim());
+});
+
+// The page's bars and phrases count on AudioFrame.beatIndex, which a drop sets anew; beatPos never starts again.
+test('Neon Echo, everything with a place in a bar or a phrase keeps the page\'s bars and phrases, wherever they begin', function () {
+  for (let origin = 0; origin < 16; origin++) {
+    const say = 'phrases from beat ' + origin + ': ';
+    let relit = 0, before = 1, signs = 0;
+    play(138, 60, [['drop', 16, 1], ['peak', 40, 1]], function (s, f, fresh) {
+      const m = s as unknown as { bolts: Array<{ age: number; on: string }>; w: { uStreet: { value: THREE.Vector4 }; uClock: { value: THREE.Vector3 } } };
+      const a = f.audio, lit = m.w.uStreet.value.y, sky = m.bolts.some(function (b) { return b.age === 0 && b.on === 'sign'; });
+      const off = m.w.uClock.value.x / 4 - a.barPhase;   // whole bars apart, or not on the bar
+      assert.ok(Math.abs(off - Math.round(off)) < 1e-6, say + 'the lights\' waves are on the bar at ' + a.beatPos.toFixed(2));
+      if (f.story.chapter === 'peak') {
+        // the street is dark just before a phrase and lit on its first frame, by a strike on the sign; at no other time
+        if (a.onPhrase && f.story.beatsIn > 1) { assert.ok(before < 0.35 && lit > 0.95 && sky, say + 'relit on the phrase line (' + before.toFixed(2) + ' to ' + lit.toFixed(2) + ')'); relit++; }
+        else assert.ok(lit > before - 0.12 && !(sky && !a.onPhrase), say + 'peak beat ' + f.story.beatsIn.toFixed(2) + ': the street goes from ' + before.toFixed(2) + ' to ' + lit.toFixed(2));
+      } else if (sky && !fresh) { assert.ok(a.onBar, say + 'a strike on the sign off the bar at ' + a.beatPos.toFixed(2)); signs++; }
+      before = lit;
+    }, 32 + origin, origin);
+    assert.ok(relit === 2 && signs === 3, say + relit + ' phrase lines, ' + signs + ' strikes in the drop');
+  }
+});
+test('Neon Echo, a peak that begins late in a phrase (a deck jumps): the street does not go dark in one frame', function () {
+  for (let k = 0; k < 16; k += 0.5) {
+    let last = NaN;
+    play(138, 60, [['groove', k + 0.01, 1], ['peak', 6, 1]], function (s, f) {
+      const lit = (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y;
+      if (last === last && !f.audio.onPhrase) assert.ok(Math.abs(lit - last) < 0.12, 'from beat ' + k + ' of a phrase: ' + last.toFixed(2) + ' to ' + lit.toFixed(2));
+      last = lit;
+    });
+  }
+});
+
+test('Neon Echo, a drop out of a phrase\'s dark end: the whole street is lit on its first frame', function () {
+  let seen = 0;
+  play(138, 60, [['peak', 15.7, 1], ['drop', 1, 2]], function (s, f, fresh) {
+    const lit = (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y;
+    if (f.story.chapter === 'drop' && fresh) { assert.equal(lit, 1); seen++; }
+  });
+  assert.equal(seen, 1);
+});
+
+// One letter's board shows that letter alone. Its place in the logo cannot say that it is one: H's is 0, the whole word's too.
+test('Neon Echo, a board with one letter shows no part of its neighbours, for each of the five', function () {
+  const s = scene(), text = shaders(s);
+  const seen: { [k: string]: number } = {};
+  s.scene.traverse(function (o) {
+    const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, f = g && g.getAttribute('aFace');
+    if (!f) return;
+    for (let i = 0; i < f.count; i++) {
+      const half = f.getX(i), middle = f.getZ(i), unit = f.getW(i);
+      if (unit === 0) continue;                                            // a bare board
+      const letter = LETTER_CENTERS.findIndex(function (c) { return Math.abs(c / 5 - middle) < 1e-6; });
+      if (half < unit * 0.5) { assert.ok(letter >= 0, 'a narrow board is one letter\'s'); seen['APHEX'[letter]] = (seen['APHEX'[letter]] || 0) + 1; }
+      else assert.ok(half > unit && middle === 0, 'a wide board has the whole word');
+    }
+  });
+  assert.deepEqual(Object.keys(seen).sort(), ['A', 'E', 'H', 'P', 'X']);
+  // the shader tells them apart as this test does, and keeps to the letter in all it draws of the glass, lit or not
+  assert.ok(/vHalf\.x < 0\.5 \* vLogo\.y \? step\(abs\(p\.x - vLogo\.x\), 0\.215\) : 1\.0/.test(text), 'the shader\'s test for one letter');
+  assert.ok(!/vLogo\.x\s*[!=]=/.test(text), 'a place is no flag');
+  for (const l of text.split('\n').filter(function (x) { return /col \+=.*\bglass\b.*uLight\.w|col \+= lit \* .*glass/.test(x) && !/shop/.test(x); })) assert.ok(/\bin_\b/.test(l), 'glass past its letter: ' + l.trim());
 });

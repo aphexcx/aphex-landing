@@ -50,14 +50,17 @@ const POLE_GAP = 24, BOLLARD_GAP = 3;
 const DUST_DEPTH = 48;
 /** The box of rain round the camera: width, height, depth. */
 const RAIN = [44, 24, 60];
-/** The belts' scroll wraps at WORLD, how far the rain has fallen at FALL (each drop's speed is a whole number of tenths). */
+/** The belts' scroll wraps at WORLD, how far the rain has fallen at FALL (each drop's speed is a whole number of tenths).
+ *  Only what comes round with them may read them. The ground's own scroll and the rain's own time feed noise, which never
+ *  comes round: they are never wrapped, run both ways through 0, and begin at 0 each time the show comes in. */
 const WORLD = 960, FALL = 960;
-/** The ground's own scroll wraps here, so far on that no show gets there: its noise does not come round. */
-const GROUND = WORLD * 32;
+/** The lights' clock wraps after this many beats. */
+const CLOCK = 48;
 /** What must come out even, or something jumps in one frame as a number wraps: [the wrap, what it is a multiple of]. */
 export const WRAPS: Array<[string, number, number]> = [
   ['the street', WORLD, LEN], ['the four laps', WORLD, 4 * LEN], ['the dust', WORLD, DUST_DEPTH], ['the rain\'s depth', WORLD, RAIN[2]], ['the rain\'s fall', FALL, RAIN[1] * 10],
-  ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the road\'s marks', GROUND, 120], ['the ground and the street', GROUND, WORLD], ['the copies', 4096, GAP], ['the path', 4096, 64],
+  ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the copies', 4096, GAP], ['the path', 4096, 64],
+  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16],
 ];
 /** Where on the palette the sign sits, per colour routing (A = 0, B = 1/3, C = 2/3). */
 const HEAD_HUES = [0.30, 0.22, 0.40];
@@ -178,9 +181,10 @@ export function tubeLight(k: number, caught: number, t: number, kick: number): n
   return on * (0.35 + 0.65 * x) + (1 - on) * 0.06;
 }
 
-/** The peak's phrases of 16 beats: how much of the street is lit. Its signs go out one after another over the last two
- *  beats, and the strike on the next phrase line (strikeFor) lights them all again. */
-export function hushFor(beatPos: number): number { return 1 - 0.8 * ease((mod(beatPos, 16) - 13.6) / 2.2); }
+/** The peak's phrases of 16 beats: how much of the street is lit at `at`, the page's place in its bars and phrases
+ *  (AudioFrame.beatIndex + beatPhase). Its signs go out one after another over the last two beats, and the strike on the
+ *  next phrase line (strikeFor) lights them all again. */
+export function hushFor(at: number): number { return 1 - 0.8 * ease((mod(at, 16) - 13.6) / 2.2); }
 
 /** Lightning: how near (0 on the horizon, 1 at the sign), how bright, and where: inside the clouds, a bolt from the sky,
  *  one on the sign, an arc along the street. */
@@ -410,7 +414,7 @@ uniform vec4 uStrike;      // lightning: where its light is, how bright
 uniform vec4 uHit;         // the signs the lightning is on: id and light, and the one before
 uniform vec4 uPat;         // how the street's lights run: weights of all together, a wave, left and right, letters
 uniform float uHue, uHeadScale, uSignLit, uNeon;   // the sign: its place on the palette, its size, how much of it is lit; the colour in the rain
-uniform vec3 uClock;       // the music's beat mod 16, its bar 0..1, the power of all lights
+uniform vec3 uClock;       // the beat's place in the page's bars and phrases (mod ${CLOCK}), its bar 0..1, the power of all lights
 uniform vec3 uSpill;       // its own moves: the front of the light in reach (x), its soft width (y), the crest's gain (z); (2, 1, 0) at rest
 // The sign's light in its own moves: x the tubes' fill, y the white-hot point, z the glass, its pool and what it lights,
 // w the sky. (1, 0, 1, 1) while no move of its own plays.
@@ -726,7 +730,7 @@ void main() {
   // A rail seen end-on (looking down the trail) has all its segments on the same pixels: each one
   // gives light in proportion to its length on screen, so the pile-up is one point, not a blob.
   float len = length(vB - vA);
-  float endOn = mix(1.0, clamp(len / (vHw * uHalo), 0.0, 1.0) * (1.0 - uTrail.z), uRail);
+  float endOn = mix(1.0, clamp(len / (vHw * uHalo), 0.0, 1.0) * (1.0 - uTrail.z) * step(uBurst, 0.0), uRail);   // nor has the burst of a drop
   float gone = 1.0 - smoke * (0.45 + 0.55 * smoothstep(1.5, 6.5, ageB));   // a line that has turned to smoke is no line any more
   vGain = vec2(fa.x * fogA * railA, fb.x * fogB * railB) * thin * endOn * on * gone;
   if (!seen || vGain.x + vGain.y < 0.002) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
@@ -917,7 +921,7 @@ void main() {
   vec3 V = vW - cameraPosition;
   float dist = length(V);
   vec3 dir = V / max(dist, 1e-4);
-  vec2 g = vec2(vW.x, vW.z + uPath.z), gf = vec2(g.x, mod(g.y, 240.0));   // gf: for what is finer than a float so far out can hold
+  vec2 g = vec2(vW.x, vW.z + uPath.z), gf = vec2(g.x, mod(g.y, 240.0));   // gf: for what is too fine for a float far out (its seam lies in the ground and goes with it)
   float water = uWeather.z, street = uStreet.x;
   float lane = vW.x - roadX(vW.z);
   float close = exp(-dist * 0.045);
@@ -1177,11 +1181,11 @@ void main() {
   if (vLogo.y > 0.0) {
     vec2 p = vP / vLogo.y + vec2(vLogo.x, 0.0);
     vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
-    float in_ = step(0.0, uv.y) * step(uv.y, 1.0) * (vLogo.x != 0.0 ? step(abs(p.x - vLogo.x), 0.215) : 1.0);   // one letter, not its neighbours
+    float in_ = step(0.0, uv.y) * step(uv.y, 1.0) * (vHalf.x < 0.5 * vLogo.y ? step(abs(p.x - vLogo.x), 0.215) : 1.0);   // a narrow board has one letter: not its neighbours
     float d = (texture2D(uSdf, clamp(uv, 0.001, 0.999)).r - 0.5) * 0.25;
     float px = fwidth(p.x) + 1e-4;
     float glass = 1.0 - smoothstep(-px, px, d);
-    col += uColB * 0.018 * glass * uLight.w * mix(0.3, 1.0, uClock.z);   // glass with no light in it
+    col += uColB * 0.018 * glass * in_ * uLight.w * mix(0.3, 1.0, uClock.z);   // glass with no light in it
     col += lit * in_ * (glass * (0.22 + 0.5 * exp(min(d, 0.0) * 55.0)) + 0.16 * exp(-max(d, 0.0) * 32.0));
   }
   vec3 dir = vDir / max(length(vDir), 1e-4);
@@ -1736,6 +1740,7 @@ export class WireEcho extends Base {
   private lastS = 0;
   private lastBeat = 0;
   private lastCaught = ALL_TUBES;
+  private hush = 1;                    // how much of the street a phrase's end leaves lit
   private chain: Mark | null = null;   // where the lightning is on the street
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -1923,6 +1928,7 @@ export class WireEcho extends Base {
     this.eAcc = 0;
     this.barEnv = 0;
     this.uRip.value.fill(0);
+    this.road = this.uRainT.value = 0;
     this.uSparkAt.value.forEach(function (v) { v.w = 99; });
     this.bolts.length = 0;
     this.chain = null;
@@ -1958,7 +1964,9 @@ export class WireEcho extends Base {
     for (const k of LOOKS) if (k !== 'tubes') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const step = TUBE_RATE * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
-    const bi = Math.floor(a.beatPos), newBeat = !first && bi !== this.lastBeat;
+    // A beat begins as beatPos passes a whole one. Where that beat stands in its bar and its phrase is beatIndex, which
+    // the page sets anew on a drop (beatPos never starts again)
+    const bi = Math.floor(a.beatPos), newBeat = !first && bi !== this.lastBeat, place = a.beatIndex + a.beatPhase;
     this.lastBeat = bi;
 
     // ---- Beat energy: sampled at a fixed rate; the shaders read it back with a delay by distance
@@ -2063,7 +2071,7 @@ export class WireEcho extends Base {
     const ds = first || Math.abs(s - this.lastS) > 4 ? 0 : s - this.lastS;
     this.lastS = s;
     const roll = ds * SPEED * L.flow;
-    this.road = mod(this.road + roll, GROUND);
+    this.road += roll;
     this.w.uPath.value.y = mod(this.road, WORLD);
     this.w.uPath.value.z = this.road;
     const rip = this.uRip.value;
@@ -2080,18 +2088,21 @@ export class WireEcho extends Base {
 
     // ---- The weather
     this.w.uWeather.value.set(L.rain, L.storm, L.water, L.mist);
-    this.w.uStreet.value.set(L.rise, L.lit * (story.chapter === 'peak' ? hushFor(a.beatPos) : 1), L.far, L.poles);
+    // (a strike on the sign lights the street at once, see lightning(); by itself it goes no faster than a phrase's end does)
+    const hush = story.chapter === 'peak' ? hushFor(place) : 1, most = 3 * dt;
+    this.hush = cut ? hush : this.hush + Math.max(-most, Math.min(most, hush - this.hush));
+    this.w.uStreet.value.set(L.rise, L.lit * this.hush, L.far, L.poles);
     this.w.uNeon.value = L.neon;
-    this.w.uClock.value.set(mod(a.beatPos, 16), a.barPhase, L.power);
+    this.w.uClock.value.set(mod(place, CLOCK), a.barPhase, L.power);
     this.uChop.value = L.chop;
     this.uDeep.value = L.deep;
-    this.uRainT.value = mod(this.uRainT.value + dt * L.fall, 4096);
+    this.uRainT.value += dt * L.fall;
     const vy = -13 * L.fall;
     this.uFall.value.set(mod(this.uFall.value.x - vy * dt, FALL), -vy * L.wind, vy, -L.flow * SPEED * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * int));
     this.uSize.value = 90 * (U.uRes.value.y / 1080);
 
     // ---- Lightning, on the music's beat
-    this.lightning(story, a, dt, bi, newBeat, cut, hx, hy, scale, roll);
+    this.lightning(story, a, dt, a.beatIndex, newBeat, cut, hx, hy, scale, roll);
 
     // ---- Sparks: where a tube catches
     for (const v of this.uSparkAt.value) { v.w = Math.min(99, v.w + dt); v.z += -roll * (v.w < 90 ? 1 : 0); }
@@ -2133,6 +2144,7 @@ export class WireEcho extends Base {
         const z = lerp(-150, -12, st.near), wide = lerp(70, 13, st.near), x = (r(1) < 0.5 ? -1 : 1) * wide * (0.35 + 0.65 * r(2));
         b.to.set(x, FLOOR_Y, z); b.from.set(x + (r(3) - 0.5) * 30, lerp(62, 44, st.near), z - 6); b.width = lerp(0.34, 0.14, st.near);
       } else if (st.on === 'sign') {
+        if (story.chapter === 'peak') { this.hush = 1; this.w.uStreet.value.y = this.look.lit; }   // it lights the street again
         b.from.set(hx + (r(1) - 0.5) * 16, hy + 46, -16); b.to.set(hx + (r(2) - 0.5) * 7 * scale, hy + scale, 0); b.width = 0.15 + 0.1 * st.gain;
         this.sparks(b.to.x, b.to.y, 0.4, 7, this.w.uHue.value, 1, 1.5);
       } else {
