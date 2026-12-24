@@ -1579,9 +1579,9 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, o: Rig): Rig
     return s.chapter === 'build' ? mixRig(o, UNDER, ease(p), o) : o;
   }
   if (s.chapter === 'drop') return mixRig(HIT, RIGS.peak[0], ease((s.beatsIn - 1.5) / 13), o);
-  if (s.chapter === 'peak') return mixRig(RIGS.peak[v], RIGS.peak[v], 0, o);
+  if (s.chapter === 'peak') return Object.assign(o, RIGS.peak[v]);
   if (s.chapter === 'outro') return mixRig(s.drops > 0 ? RIGS.peak[0] : RIGS.groove[0], STILL, ease(p / 0.85), o);
-  return mixRig(RIGS.groove[v], RIGS.groove[v], 0, o);
+  return Object.assign(o, RIGS.groove[v]);
 }
 
 /** A bolt under way. from / to: in the world; mark: the sign it lands on. */
@@ -1598,10 +1598,10 @@ export class WireEcho extends Base {
   /** It tells its own story; the strike on the drop is its own bang. */
   story = { drop: 'own' as const };
   /**
-   * Its own exit and entrance (Frame.exit, Frame.arrive). It comes in by STRIKING: out of the dark night
-   * its tubes light one by one, then the light spills down its copies, the roadside and the ground to the horizon.
-   * It leaves by GATHERING: the dark closes in from the horizon and
-   * the light runs up the trail into the sign, bright on black (light on black: an 'add' hands it over well).
+   * Its own exit and entrance (Frame.exit, Frame.arrive), from and into any chapter. It comes in by STRIKING: out of
+   * the dark night its tubes light one by one (in an intro only those that have caught), then the light spills down its
+   * copies, the roadside or the street and the ground to the horizon. It leaves by GATHERING: the dark closes in from
+   * the horizon and the light runs into the sign, bright on black (light on black: an 'add' hands it over well).
    */
   moves: Moves = {
     arrive: { break: { own: 12, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
@@ -2091,7 +2091,7 @@ export class WireEcho extends Base {
     let n = 0;
     for (const b of B) {
       const env = Math.exp(-b.age * 6.5) * b.gain, l = env * (b.on === 'street' ? 0.22 : 1);
-      if (b.on === 'sign') b.to.set(hx + (b.to.x - hx), hy + scale, 0);
+      if (b.on === 'sign') b.to.y = hy + scale;
       if (b.on === 'street' && b.mark) {
         b.to.set(b.mark.x, FLOOR_Y + b.mark.y, this.beltZ(b.mark.anchor) + 0.3);
         if (b.fromMark) b.from.set(b.fromMark.x, FLOOR_Y + b.fromMark.y, this.beltZ(b.fromMark.anchor) + 0.3); else b.from.set(hx + 4.5 * scale * b.mark.side, hy, 0.3);
