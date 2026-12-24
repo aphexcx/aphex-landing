@@ -1030,7 +1030,9 @@ export class DancingCubes implements Scene {
    * built, laid or thrown stays so, and goes on when the music passes that place again. Further back it is a jump.
    */
   private hear(s: Story, first: boolean): Story {
-    const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = h.beatsIn - b, p = clamp01(s.p), n = lengthOf(s, 16);
+    // the microphone does not know when a build ends, and its p has often come only two thirds of the way when the drop falls: the wall must stand by then
+    const ear = s.chapter === 'build' && s.source === 'microphone' ? 1.55 : 1;
+    const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = h.beatsIn - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
     const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
     const was = h.beatsIn, wasP = h.p;
     Object.assign(h, s);
