@@ -11,7 +11,7 @@ class ReporterTest {
         var at = 100.0
         fun pos(ms: Double, playing: Boolean = true, onAir: Boolean? = false, master: Boolean = false) {
             at += 0.025
-            reporter.frame(Pos(1, ms, 138.0, playing, onAir, master, at))
+            reporter.frame(Pos(1, "a", ms, 138.0, playing, onAir, master, at))
         }
         pos(0.0, playing = false)
         pos(0.0)
@@ -20,7 +20,7 @@ class ReporterTest {
         pos(1050.0, onAir = true, master = true)
         pos(183_042.5, onAir = true, master = true)
         pos(183_067.5, playing = false, onAir = true, master = true)
-        reporter.frame(TrackFrame(1, null))
+        reporter.frame(TrackFrame(1, "b", null))
         pos(0.0, playing = false, onAir = null)
         assertEquals(
             listOf(

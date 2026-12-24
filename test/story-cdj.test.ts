@@ -95,13 +95,12 @@ test('the bridge joins the network again: the data comes part by part, and neith
   a.link = false;
   r.run(5);
   const said = trace(r);
-  r.send({ t: 'track', deck: 1, analysis: null }); // off the network: every deck is empty
   r.send({ t: 'devices', decks: [], mixer: false });
   r.run(1);
   r.send({ t: 'devices', decks: [{ n: 1, name: 'CDJ-3000' }], mixer: true });
   a.link = true;
   r.run(0.4);
-  r.send({ t: 'track', deck: 1, analysis: null });
+  r.send({ t: 'track', deck: 1, analysis: null }); // found again: what it holds, and no data yet
   r.run(3);
   for (const more of [{ wave: null, phrases: null, vocal: null }, { wave: null, vocal: null }, { vocal: null }, {}]) { r.send({ t: 'track', deck: 1, analysis: named('A', more) }); r.run(0.4); }
   assert.deepEqual(said, ['Horizon breakdown']);

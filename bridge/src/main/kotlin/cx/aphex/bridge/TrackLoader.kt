@@ -15,49 +15,57 @@ interface TrackData<R> {
 data class LoadedTrack<R>(val ref: R, val title: String, val artist: String, val durationSec: Int, val bpm: Double)
 
 /**
- * Turns "this track is on that deck" into `track` frames: null at once, so the old track is gone, then the analysis as soon
- * as its beat grid is here, and again with each part that follows. A part that does not come is asked for again a few
- * times; a player analysing a track itself needs up to a minute for the grid.
+ * Turns what is known of the decks into `track` frames. Two sources, in any order: the deck's own status names the track it
+ * holds, several times a second (`holds`); and beat-link finds that track's title in its player's database, a moment or half
+ * a minute later (`deck`). A frame without data goes out when the name changes, and only then; the analysis as soon as its
+ * beat grid is here, and again with each part that follows. A part that does not come is asked for again a few times; a
+ * player analysing a track itself needs up to a minute for the grid.
  */
 class TrackLoader<R>(
     private val data: TrackData<R>,
     private val hub: Hub,
     private val pauseMs: Long = 3000,
+    private val name: (R) -> String = { it.toString() },
     private val say: (String) -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger("tracks")
+    private val held = HashMap<Int, R?>()
     private val onDeck = HashMap<Int, LoadedTrack<R>>()
     private val workers = Executors.newCachedThreadPool { Thread(it, "track data").apply { isDaemon = true } }
 
+    /** What the deck itself says it holds; null: nothing, or a track without a name. */
     @Synchronized
-    fun deck(number: Int, track: LoadedTrack<R>?) {
-        if (onDeck[number] == track) return
-        if (track == null) onDeck.remove(number) else onDeck[number] = track
-        hub.send(TrackFrame(number, null))
-        if (track == null) { say("Deck $number is empty"); return }
-        workers.execute { gather(number, track) }
+    fun holds(number: Int, ref: R?) {
+        if (number in held && held[number] == ref) return
+        if (ref == null && held[number] != null) say("Deck $number is empty")
+        held[number] = ref
+        onDeck.remove(number) // the old track must not run on under the new one's position
+        hub.send(TrackFrame(number, ref?.let(name), null))
     }
 
     /**
-     * What the deck itself says it holds, several times a second. beat-link does not always say when a track is gone: not
-     * when its stick is pulled, nor when the next one comes from a player whose database it cannot reach. The old track
-     * must not run on under the new one's position.
+     * The track beat-link has found for a deck. That it has none (any more) is no news of the deck, whose own status says
+     * what it holds: beat-link also forgets a track that plays on.
      */
     @Synchronized
-    fun holds(number: Int, ref: R?) {
-        if (onDeck[number]?.let { it.ref != ref } == true) deck(number, null)
+    fun deck(number: Int, track: LoadedTrack<R>?) {
+        if (onDeck[number] == track) return
+        if (track == null) { onDeck.remove(number); return }
+        holds(number, track.ref)
+        onDeck[number] = track
+        workers.execute { gather(number, track) }
     }
 
-    /** Every deck is empty as far as we know: we are off the network. */
+    /** We are off the network and know nothing of any deck. That is no news of them either: they may play on. */
     @Synchronized
-    fun clear() = onDeck.keys.toList().forEach { deck(it, null) }
+    fun clear() { held.clear(); onDeck.clear() }
 
     @Synchronized
     private fun stillThere(number: Int, track: LoadedTrack<R>) = onDeck[number] === track
 
     @Synchronized
     private fun sendIfStillThere(number: Int, track: LoadedTrack<R>, analysis: TrackAnalysis) {
-        if (onDeck[number] === track) hub.send(TrackFrame(number, analysis))
+        if (onDeck[number] === track) hub.send(TrackFrame(number, name(track.ref), analysis))
     }
 
     private fun gather(number: Int, track: LoadedTrack<R>) {

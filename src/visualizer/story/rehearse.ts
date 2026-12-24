@@ -84,7 +84,7 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
   window.addEventListener('keydown', wake);
 
   const run = function (analysis: TrackAnalysis, player: Tape): void {
-    decks.receive({ t: 'track', deck: 1, analysis });
+    decks.receive({ t: 'track', deck: 1, ref: 'rehearsed', analysis });
     const chapters = function (): { chapter: Chapter; fromBeat: number; toBeat: number }[] { return decks.chapters(1); };
     const from = params.get('from');
     if (from) {
@@ -95,7 +95,7 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
     setInterval(function () {
       // Not before the scenes are ready and the browser lets it sound: nobody misses the beginning
       if (!begun && w.__viz && w.__viz.ready && ctx.state === 'running') { begun = true; player.play(); }
-      decks.receive({ t: 'pos', deck: 1, ms: player.ms(), bpm: analysis.bpm, playing: player.playing(), onAir: true, master: true, at: performance.now() / 1000 });
+      decks.receive({ t: 'pos', deck: 1, ref: 'rehearsed', ms: player.ms(), bpm: analysis.bpm, playing: player.playing(), onAir: true, master: true, at: performance.now() / 1000 });
     }, 25);
     window.addEventListener('keydown', function (e) {
       if (e.key !== '[' && e.key !== ']') return;

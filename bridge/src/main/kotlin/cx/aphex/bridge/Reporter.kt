@@ -6,7 +6,7 @@ class Reporter(private val say: (String) -> Unit) {
 
     fun frame(frame: Frame) {
         when (frame) {
-            is TrackFrame -> if (frame.analysis == null) last.remove(frame.deck)
+            is TrackFrame -> if (last[frame.deck]?.ref != frame.ref) last.remove(frame.deck)
             is Pos -> {
                 val before = last.put(frame.deck, frame)
                 val changes = listOfNotNull(
