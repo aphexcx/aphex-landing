@@ -225,6 +225,8 @@ export class Decks {
   private corrections: Correction[] = [];
   private wrong: string[] = [];
   private checked = false;
+  /** A fault inside a frame has been said. */
+  private fault = false;
   private loads = 0;
   /** The page's clock less the helper's, at its smallest: the least time a message was on its way. */
   private offset = NaN;
@@ -289,8 +291,8 @@ export class Decks {
       const d = this.deck(m.deck);
       let a = m.analysis;
       // The same track again is more of its data; the first data after a load is that load's. The bridge says null at every
-      // load; of a deck that plays a track nobody knows it says so too when it finds the decks again
-      if (d.analysis ? !a || a.id !== d.analysis.id : !a && !d.playing) this.loaded(d);
+      // load; of a track nobody knows it says so too when it finds the decks again: of one that played and is not heard yet
+      if (d.analysis ? !a || a.id !== d.analysis.id : !a && !(d.playing && d.quiet >= QUIET_SEC)) this.loaded(d);
       if (a) {
         // It comes part by part, also for a track that played before the bridge started again: what was here stays
         const k = d.kept && d.kept.id === a.id ? d.kept : null;
@@ -426,7 +428,10 @@ export class Decks {
     for (const d of this.decks) {
       this.run(d, now, a.dt);
       if (plays.indexOf(d) >= 0 && (!mixer || d.onAir === true)) {
-        if (d.since !== d.since) d.since = now - this.heardAt < FOUND_SEC ? this.heardAt : now;
+        if (d.since !== d.since) { // it comes on: where it was when it was last on is nothing to it now
+          d.since = now - this.heardAt < FOUND_SEC ? this.heardAt : now;
+          d.told = d.from = NaN;
+        }
         d.onAt = now;
       } else if (now - d.onAt > RELEASE_SEC || d.quiet >= QUIET_SEC) d.since = NaN; // off, or not there any more
       if (d.playing && d.since === d.since) this.tell(d);
@@ -508,10 +513,14 @@ export class Decks {
    * passes, and the track's own clock written into the frame. Null: nobody does, the microphone tells the story.
    */
   step(a: AudioFrame, show: Show): Lead | null {
+    const ear = Object.assign({}, a);
     try { return this.frame(a, show); } catch (e) {
-      // Nothing of the decks may stop the picture: the decks' data is given up, the microphone goes on
-      this.decks.forEach((d) => { if (d.track) this.cannot(d, e); });
+      // Nothing of the decks may stop the picture: their data is given up, and the microphone goes on from this very frame
+      if (!this.fault) console.error('a fault in the decks, the microphone tells the story: ' + String(e));
+      this.fault = true;
+      this.decks.forEach(function (d) { d.track = null; d.said = true; });
       this.lead = null;
+      this.byEar(Object.assign(a, ear));
       return null;
     }
   }

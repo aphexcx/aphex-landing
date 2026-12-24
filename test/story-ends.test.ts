@@ -76,6 +76,20 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     b.set(1, { playing: true }); b.run(1);
     assert.deepEqual(tos(b), [null, 'sign']);
   } },
+  { name: 'a known track is loaded over an unknown one that plays: a new track, its own scene', known: false, run: function (b) {
+    b.scene = 'picked'; b.show.keyed = true; // a key's scene was the old track's
+    b.decks.receive({ t: 'track', deck: 1, analysis: null }); // the bridge's word comes before the deck's own that it stopped
+    b.set(1, { playing: false }); b.run(0.5);
+    b.data(1, track('B')); b.run(6);
+    b.set(1, { playing: true }); b.run(1);
+    assert.deepEqual(tos(b), [null, 'sign']);
+  } },
+  { name: 'the bridge finds the decks again and says null of an unknown track that plays: no new track', known: false, run: function (b) {
+    b.alive = false; b.run(3);
+    b.decks.receive({ t: 'track', deck: 1, analysis: null });
+    b.alive = true; b.run(14);
+    assert.deepEqual(tos(b), [null]);
+  } },
   // ---- It leaves the air, and comes back
   { name: 'off the air with nobody else on it: the microphone; back again: the same scene', run: function (b) {
     b.set(1, { onAir: false }); b.run(2.1);
@@ -105,6 +119,33 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     b.set(1, { onAir: true }); b.beats(60);
     assert.deepEqual(tos(b), ['horizon', 'sign'], 'in the outro');
   } },
+  // ---- A deck that comes back tells where it is now, not where it was when it left
+  ...(['groove', 'peak', 'breakdown', 'outro'] as Chapter[]).map(function (where) {
+    return { name: 'deck 2 is pulled just before its drop and comes back in its ' + where + ': no drop', from: DROP + 18, run: function (b: Booth): void {
+      b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 7) }); b.beats(3);
+      b.set(2, { onAir: false }); b.run(2.2); // two seconds on it is off for good: in the first beat of its drop
+      b.set(2, { ms: at(start(where) + 5) }); b.run(0.5);
+      b.set(2, { onAir: true });
+      b.beats(5, function () { assert.ok(!b.a.onDrop && b.a.dropFlash < 0.5, 'a false drop'); });
+      assert.deepEqual(tos(b), ['horizon']);
+    } };
+  }),
+  ...([['breakdown', 'peak'], ['drop', 'groove'], ['build', 'outro'], ['outro', 'groove'], ['groove', 'breakdown']] as [Chapter, Chapter][]).map(function (x) {
+    return { name: 'the leading deck leaves in its ' + x[0] + ' and comes back in its ' + x[1] + ': that, from the first frame', from: start(x[0]) - 4, run: function (b: Booth): void {
+      b.set(1, { onAir: false }); b.run(2.2); // two seconds on it is off for good: in the first beat of that chapter
+      byEar(b, 1, 'off the air');
+      b.load(2, track('B'), { playing: true, onAir: false, ms: at(15) });
+      b.set(1, { ms: at(start(x[1]) + 5) }); b.run(0.2);
+      b.set(1, { onAir: true }); b.set(2, { onAir: true });
+      b.beats(3, function () {
+        if (b.calls.length > 1) return; // rightly: from the outro, at deck 2's line
+        assert.equal(b.chapter(), x[1]);
+        assert.deepEqual([b.a.breakdown, b.a.onDrop], [x[1] === 'breakdown', false]);
+        assert.ok(b.a.dropFlash < 0.01);
+      });
+      if (x[1] !== 'outro') assert.deepEqual(tos(b), ['horizon'], 'deck 2 stood at its line');
+    } };
+  }),
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {
     b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) }); b.beats(6);
@@ -180,21 +221,38 @@ test('data that cannot be used: the microphone, never a throw in a frame, and on
   }
 });
 
-test('a fault nobody thought of, inside the frame: the microphone goes on, one word in the console', function (t) {
+/** Makes a field of an object throw from the page's second `when` on. */
+function breaks(o: TrackAnalysis, field: 'beats' | 'wave' | 'id', when: number, now: () => number): TrackAnalysis {
+  const v = o[field];
+  return Object.defineProperty(o, field, { get: function () { if (now() > when) throw new Error('gone'); return v; } });
+}
+for (const [where, what] of [
+  ['beats', 'the leading track\'s grid'],
+  ['wave', 'its waveform, when the frame is half written, in its breakdown'],
+  ['id', 'the name of a track that cannot be followed, and no other is there'],
+] as ['beats' | 'wave' | 'id', string][]) test('a fault nobody thought of, in ' + what + ': the microphone goes on in the same beat, one word in the console', function (t) {
   const said: string[] = [];
   t.mock.method(console, 'error', function (x: unknown) { said.push(String(x)); });
-  let now = 0;
-  const d = new Decks(function () { return now; }), show = { cur: { scene: { name: 'x' } }, scenes: [], keyed: false, handOver: function () { /* */ } };
+  let now = 0, beat = NaN, lead = 0;
+  const clock = function (): number { return now; }, d = new Decks(clock);
+  const show = { cur: { scene: { name: 'x' } }, scenes: [], keyed: false, handOver: function () { /* */ } };
   d.setLocal({}, []);
-  const a = track('A');
-  d.receive({ t: 'track', deck: 1, analysis: a });
-  let lead = 0;
-  for (let i = 0; i < 300; i++) {
+  d.receive({ t: 'track', deck: 1, analysis: where === 'id' ? track('A') : breaks(track('A'), where, 6, clock) });
+  for (let i = 0; i < 540; i++) {
     now += 1 / 60;
-    d.receive({ t: 'pos', deck: 1, ms: 5000 + now * 1000, bpm: 138, playing: true, onAir: true, master: true, at: now });
-    if (i === 100) Object.defineProperty(a, 'beats', { get: function () { throw new Error('gone'); } });
-    if (d.step(heard(now, 1 / 60, now * 2), show)) lead++;
+    const second = where === 'id' && now > 4; // deck 1 is empty then, deck 2 plays a track without a grid
+    if (where === 'id' && i === 240) {
+      d.receive({ t: 'track', deck: 1, analysis: null });
+      d.receive({ t: 'track', deck: 2, analysis: breaks(Object.assign(track('B'), { beats: [] }), 'id', 6, clock) });
+      said.length = 0; // that it has none
+    }
+    d.receive({ t: 'pos', deck: second ? 2 : 1, ms: at(start('breakdown')) - 2000 + now * 1000, bpm: 138, playing: true, onAir: true, master: true, at: now });
+    const f = heard(now, 1 / 60, now * 2);
+    if (d.step(f, show)) lead++;
+    if (now > 6) assert.deepEqual([f.bpm, f.breakdown], [120, false], 'the microphone\'s, at ' + now);
+    assert.ok(!(f.beatPos < beat) && !(f.beatPos - beat > 0.1), 'at ' + now + ' s the beat stepped ' + (f.beatPos - beat));
+    beat = f.beatPos;
   }
-  assert.ok(lead > 90 && lead <= 101, 'led ' + lead + ' frames');
+  assert.ok(lead > 230 && lead <= 361, 'led ' + lead + ' frames');
   assert.equal(said.length, 1, said.join(' / '));
 });
