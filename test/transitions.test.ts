@@ -416,13 +416,13 @@ test('the next show is the one shown longest ago, whatever brought the others in
 
 // ---- The page's colour split, and how much of it a show takes ----
 test('a show that says nothing about the colour split has the page\'s to the bit; with 0 only the lens\'s fringe is left', function () {
-  for (const kick of [0, 0.3, 1]) for (const intensity of [0, 0.18, 0.77, 1.1]) for (const drop of [0, 0.4, 1]) for (const plain of [0, 0.006]) {
-    assert.equal(splitLevel(kick, intensity, drop, plain, 1), 0.004 + 0.02 * kick * intensity + 0.05 * drop + plain); // as it was before Scene.split
-    assert.equal(splitLevel(kick, intensity, drop, plain, 0), 0.004);
-    const half = splitLevel(kick, intensity, drop, plain, 0.5), all = splitLevel(kick, intensity, drop, plain, 1);
+  for (const beat of [0, 0.3, 1]) for (const intensity of [0, 0.18, 0.77, 1.1]) for (const drop of [0, 0.4, 1]) for (const plain of [0, 0.006]) {
+    assert.equal(splitLevel(beat, intensity, drop, plain, 1), 0.004 + 0.02 * beat * intensity + 0.05 * drop + plain); // as it was before Scene.split
+    assert.equal(splitLevel(beat, intensity, drop, plain, 0), 0.004);
+    const half = splitLevel(beat, intensity, drop, plain, 0.5), all = splitLevel(beat, intensity, drop, plain, 1);
     assert.ok(Math.abs(half - 0.004 - (all - 0.004) / 2) < 1e-12);
   }
-  assert.ok(/uAberr\.value = splitLevel\(h\.kick, h\.intensity, a\.dropFlash, page\.split, director\.split\);/.test(readFileSync('src/visualizer/main.ts', 'utf8')), 'the page draws with it');
+  assert.ok(/uAberr\.value = splitLevel\(h\.beat, h\.intensity, a\.dropFlash, page\.split, director\.split\);/.test(readFileSync('src/visualizer/main.ts', 'utf8')), 'the page draws with it, on the beat: a roll of kicks does not shake it');
 });
 
 test('the colour split through a hand-over: each show has its say by its share of the picture, and what it sets in a frame counts in that frame', function () {

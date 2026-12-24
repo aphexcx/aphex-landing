@@ -71,6 +71,12 @@ const ROWS: Row[] = [
   { name: 'a drop in the outro: it is a drop, and the scene stays', script: [[64, 'bd'], [96, 'drop'], [241, 'bd'], [250, 'drop']], beats: 262, chapters: 'intro groove breakdown drop peak outro breakdown drop', drops: 2 },
   { name: 'no breakdown for five minutes: the outro on a phrase line, then the hand-over', script: [], beats: long + 40, chapters: 'intro groove outro', at: [0, 16, 640], over: 656 },
   { name: 'a breakdown that never ends hands over too', script: [[64, 'bd']], beats: 64 + long + 40, chapters: 'intro groove breakdown outro' },
+  // A breakdown's length counts from where the music's began, whatever chapter the story was in when it was noticed
+  { name: 'a build out of the intro that was none, the kick back after 4 bars; later a dip of 6 bars: no drop in either', start: 40,
+    script: [[41, 'bd'], [44, 'build'], [47, 'nobuild'], [49, 'kick'], [100, 'bd'], [115, 'kick']], beats: 140, chapters: 'intro build breakdown groove breakdown groove', drops: 0 },
+  { name: '8 bars of breakdown, noticed while the intro still plays, no event: the drop', start: 40, script: [[42, 'bd'], [66, 'kick']], beats: 70, chapters: 'intro breakdown drop', at: [40, 56, 66], drops: 1 },
+  { name: 'a scene that comes in inside a breakdown, the kick back at once: a dip as far as it knows, no drop', start: 40, script: [[40, 'bd'], [58, 'kick']], beats: 80, chapters: 'intro breakdown groove', drops: 0 },
+  { name: 'the kick comes and goes in one breakdown: its length counts from its first beat', script: [[64, 'bd'], [70, 'kick'], [75, 'bd'], [92, 'kick']], beats: 100, chapters: 'intro groove breakdown drop', drops: 1 },
   { name: 'the scene comes in between two beats', script: [[64, 'bd'], [96, 'drop']], start: 3.4, beats: 130, chapters: 'intro groove breakdown drop peak', at: [3.4, 19.4, 64, 96, 112] },
 ];
 for (const row of ROWS) for (const bpm of [row.bpm || 128]) {
