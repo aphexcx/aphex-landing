@@ -33,4 +33,8 @@ class ReporterTest {
             said,
         )
     }
+
+    @Test
+    fun nameWithControlCharactersIsHarmless() =
+        assertEquals("A?[2Jb?c?d é", printable("A\u001b[2Jb\u009bc\nd é"))
 }

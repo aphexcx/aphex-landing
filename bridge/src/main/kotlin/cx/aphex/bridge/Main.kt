@@ -65,10 +65,13 @@ private fun library(args: List<String>) {
     println("${result.written} tracks written to $out")
     println("  with a three-band waveform: ${with { it.wave }}, with phrases: ${with { it.phrases }}, with vocal positions: ${with { it.vocal }}")
     println("  left out: ${result.noBeatGrid} without a beat grid, ${result.sameId} second copies of a track, ${result.failed.size} unreadable")
-    result.failed.forEach { println("  unreadable: $it") }
+    result.failed.forEach { println("  unreadable: ${printable(it)}") }
 }
 
-private fun say(what: String) = println("${LocalTime.now().truncatedTo(ChronoUnit.SECONDS)}  $what")
+/** Names come off a stick or the network: a control character in one must not reach the terminal. */
+fun printable(text: String) = text.replace(Regex("\\p{Cc}"), "?")
+
+private fun say(what: String) = println("${LocalTime.now().truncatedTo(ChronoUnit.SECONDS)}  ${printable(what)}")
 
 private fun folder(words: Words, name: String, mustHold: String? = null): Path? {
     val folder = path(words[name] ?: return null)

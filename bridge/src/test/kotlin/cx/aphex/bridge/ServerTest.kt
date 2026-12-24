@@ -1,5 +1,6 @@
 package cx.aphex.bridge
 
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -106,6 +107,37 @@ class ServerTest {
         assertEquals(403, (refused.cause as WebSocketHandshakeException).response.statusCode())
         assertEquals(403, get(port, "/local/pairing.json", "Origin", "https://elsewhere.example").statusCode())
         assertEquals(200, get(port, "/local/pairing.json", "Origin", "http://localhost:8080").statusCode())
+    }
+
+    /** The answer to a request written by hand: Java's own client sends no empty Origin and no Host but the true one. */
+    private fun status(port: Int, path: String, host: String, origin: String?): Int = Socket("127.0.0.1", port).use { socket ->
+        val lines = listOfNotNull(
+            "GET $path HTTP/1.1", "Host: $host", origin?.let { "Origin: $it" }, "Upgrade: websocket", "Connection: Upgrade",
+            "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+        )
+        socket.soTimeout = 5000
+        socket.getOutputStream().write(lines.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray())
+        socket.getInputStream().bufferedReader().readLine().split(' ')[1].toInt()
+    }
+
+    @Test
+    fun `only this Mac's own names get in, letter for letter`() {
+        val port = serve(Server(hub, port = 0))
+        val welcome = listOf(null, "http://127.0.0.1:$port", "http://localhost:$port", "http://localhost:8080", "http://localhost")
+        val strangers = listOf(
+            "null", "", "file://", "data:", "localhost", "//localhost", "http://127.0.0.1.elsewhere.example",
+            "http://localhost.elsewhere.example", "http://localhost@elsewhere.example", "http://localhost:80@elsewhere.example",
+            "http://elsewhere.example/localhost", "http://elsewhere.example#@localhost", "http://elsewhere.example\\@localhost",
+        )
+        val otherHosts = listOf("elsewhere.example:$port", "localhost.elsewhere.example", "localhost@elsewhere.example", "elsewhere.example#@localhost", "")
+        val wrong = buildList {
+            for ((path, ok) in listOf("/deck" to 101, "/local/pairing.json" to 200)) {
+                welcome.forEach { val got = status(port, path, "127.0.0.1:$port", it); if (got != ok) add("$path from '$it': $got") }
+                strangers.forEach { val got = status(port, path, "127.0.0.1:$port", it); if (got != 403) add("$path from '$it': $got") }
+                otherHosts.forEach { val got = status(port, path, it, null); if (got != 403) add("$path asked as '$it': $got") }
+            }
+        }
+        assertEquals(emptyList(), wrong)
     }
 
     @Test

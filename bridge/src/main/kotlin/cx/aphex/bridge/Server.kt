@@ -3,7 +3,6 @@ package cx.aphex.bridge
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
@@ -31,6 +30,10 @@ import kotlinx.coroutines.runBlocking
 
 const val PORT = 17352
 
+private const val THIS_MAC = "(127\\.0\\.0\\.1|localhost)(:\\d{1,5})?"
+private val OWN_HOST = Regex(THIS_MAC)
+private val OWN_ORIGIN = Regex("http://$THIS_MAC")
+
 /** The page, the socket and the local files, for this Mac only. */
 class Server(
     private val hub: Hub,
@@ -51,11 +54,12 @@ class Server(
         install(AutoHeadResponse)
 
         // Any site open in a browser can reach a port on this Mac. Only a page that was itself loaded from this Mac may read
-        // this one, and only under this Mac's own name.
+        // this one, and only under this Mac's own name. The names are matched as they are written: a URL parser finds
+        // "localhost" in things that are not it, such as the `null` a sandboxed frame of any site sends.
         intercept(ApplicationCallPipeline.Plugins) {
             val origin = call.request.header(HttpHeaders.Origin)
             val host = call.request.header(HttpHeaders.Host)
-            if (!isThisMac("http://$host") || (origin != null && !isThisMac(origin))) {
+            if (host == null || !OWN_HOST.matches(host) || (origin != null && !OWN_ORIGIN.matches(origin))) {
                 call.respondText("only for pages of this Mac", status = HttpStatusCode.Forbidden)
                 finish()
                 return@intercept
@@ -90,9 +94,6 @@ class Server(
         val file = local.resolve(name)
         respondText(if (file.exists()) file.readText() else whenMissing, ContentType.Application.Json)
     }
-
-    private fun isThisMac(url: String) =
-        runCatching { Url(url).host in setOf("127.0.0.1", "localhost") }.getOrDefault(false)
 
     /** The port it listens on, once it does. */
     fun start(): Int {
