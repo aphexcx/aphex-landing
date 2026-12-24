@@ -49,12 +49,13 @@ const T = await import('data:text/javascript;base64,' + Buffer.from(bundle.outpu
 if (room && !T.ROOMS[room]) stop('no room named ' + room + '\n' + USAGE);
 
 const RATE = 48000, tmp = mkdtempSync(join(tmpdir(), 'mic-check-'));
-let wav;
+let wav = null, fault = '';
 try {
-  try { execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@' + RATE, file, join(tmp, 'a.wav')], { stdio: ['ignore', 'ignore', 'pipe'] }); }
-  catch (e) { stop('macOS cannot read ' + file + ' as sound: ' + String(e.stderr || e.message).trim()); }
+  execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@' + RATE, file, join(tmp, 'a.wav')], { stdio: ['ignore', 'ignore', 'pipe'] });
   wav = T.readWav(join(tmp, 'a.wav'));
-} finally { rmSync(tmp, { recursive: true, force: true }); }
+} catch (e) { fault = String(e.stderr || e.message).trim(); }
+rmSync(tmp, { recursive: true, force: true });
+if (!wav) stop('macOS cannot read ' + file + ' as sound: ' + fault);
 
 const start = Math.round(from * RATE), size = Math.min(wav.length - start, Math.round(Math.min(length, 1e6) * RATE));
 if (size < 60 * RATE) stop('that is under a minute of sound: record 3 to 5 minutes');
@@ -85,12 +86,12 @@ const v = T.verdict(T.sections(bass, HOP / RATE), {
 const mmss = function (t) { const s = Math.round(t); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 console.log(basename(file) + ', ' + mmss(size / RATE) + (from ? ' from ' + mmss(from) : '') + (room ? ', ' + T.ROOMS[room].what + ' (a made-up room)' : ''));
 if (!room && peak < 0.01) console.log('It is very quiet (its loudest is ' + (20 * Math.log10(peak + 1e-9)).toFixed(0) + ' dB): is it the right microphone?');
-if (!room && clipped > size / 10000) console.log('It is overdriven: ' + (100 * clipped / size).toFixed(2) + ' % of it hits the ceiling. Move the laptop, or turn its input down (System Settings, Sound, Input).');
-console.log('Groove: ' + mmss(v.groove) + '. The show would have rested through ' + mmss(v.rested) + ' of it' + (v.groove ? ' (' + Math.round(100 * v.rested / v.groove) + ' %)' : '') + ', with ' + (v.falseDrops || 'no') + ' false drop' + (v.falseDrops === 1 ? '' : 's') + '.');
+if (!room && clipped > size / 10000) console.log('It is overdriven: ' + (100 * clipped / size).toFixed(2) + ' % of it is at the ceiling. Turn the input down if you can (System Settings, Sound, Input); the answer below holds for the recording as it is.');
+console.log('Groove: ' + mmss(v.groove) + '. The show would have rested through ' + mmss(v.rested) + ' of it' + (v.groove ? ' (' + Math.round(100 * v.rested / v.groove) + ' %)' : '') + ', and flashed ' + (v.falseDrops || 'no') + ' false drop' + (v.falseDrops === 1 ? '' : 's') + '.');
 for (const b of v.breaks) {
   console.log('Breakdown ' + mmss(from + b.from) + ' to ' + mmss(from + b.drop) + ': ' + (b.restedAfter === null ? 'not found' : 'found after ' + b.restedAfter.toFixed(0) + ' s') +
     '. Its drop: ' + (b.flash ? 'found, with the flash' : b.backAfter === null ? 'NOT found, the show rests on' : b.restedAfter === null ? 'no flash' : 'the show comes back without the flash') + '.');
 }
-console.log(v.answer === 'yes' ? '\nTHE MICROPHONE CAN BE TRUSTED HERE.' : v.answer === 'no' ? '\nTHE MICROPHONE CANNOT BE TRUSTED HERE: ' + v.why + '. Move the laptop nearer to a speaker, or take a line from the mixer.' :
+console.log(v.answer === 'yes' ? '\nTHE MICROPHONE CAN BE TRUSTED HERE.' : v.answer === 'no' ? '\nTHE MICROPHONE CANNOT BE TRUSTED HERE: ' + v.why + '.\nA single track can fool this check (on a clean signal 1 in 7 does): record one more. If that says the same, move the laptop nearer to a speaker, or take a line from the mixer.' :
   '\nTHIS RECORDING CANNOT TELL: ' + v.why + '. Record another passage: a minute of groove, a breakdown, its drop, a minute of groove.');
 process.exit(v.answer === 'yes' ? 0 : 1);

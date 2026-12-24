@@ -17,15 +17,17 @@ function around(x: ArrayLike<number>, step: number, secs: number): Float64Array 
 }
 
 /**
- * The recording's grooves (8 s and more with the bass within 3 dB of its loud level, a bar's hole filled) and its
- * breakdowns (between two of them, 8 s and more with the bass 5 dB under it), from the bass energy per `step` seconds.
+ * The recording's grooves (8 s and more with the bass near its loud level, a bar's hole filled) and its breakdowns
+ * (between two of them, 8 s and more with the bass well under it), from the bass energy per `step` seconds.
  */
+const NEAR = 3; // dB under the loud level
+
 export function sections(bass: ArrayLike<number>, step: number): Sections {
   const level = Array.from(around(bass, step, 2), function (e) { return 10 * Math.log10(e + 1e-12); });
   const loud = level.slice().sort(function (a, b) { return a - b; })[Math.floor(level.length * 0.9)];
   const runs: [number, number][] = [];
   for (let i = 0; i < level.length; i++) {
-    if (level[i] <= loud - 3) continue;
+    if (level[i] <= loud - NEAR) continue;
     const t = i * step, last = runs[runs.length - 1];
     if (last && t - last[1] < 2.5) last[1] = t; else runs.push([t, t]);
   }
@@ -34,7 +36,7 @@ export function sections(bass: ArrayLike<number>, step: number): Sections {
   for (let i = 1; i < grooves.length; i++) {
     const from = grooves[i - 1][1], drop = grooves[i][0];
     const inside = level.slice(Math.round(from / step), Math.round(drop / step)).sort(function (a, b) { return a - b; });
-    if (drop - from >= 8 && inside[inside.length >> 1] < loud - 5) breaks.push({ from: from, drop: drop });
+    if (drop - from >= 8 && inside[inside.length >> 1] < loud - NEAR - 2) breaks.push({ from: from, drop: drop });
   }
   return { grooves: grooves, breaks: breaks };
 }
@@ -45,7 +47,7 @@ export interface BreakSeen extends Break { restedAfter: number | null; backAfter
 export interface Verdict {
   groove: number;      // s of groove
   rested: number;      // s of it the show would have rested in
-  falseDrops: number;  // drops flashed inside it
+  falseDrops: number;  // drops flashed inside it, or in a breakdown before its end
   breaks: BreakSeen[];
   answer: 'yes' | 'no' | 'cannot tell';
   why: string;
@@ -68,6 +70,7 @@ export function verdict(s: Sections, did: Did): Verdict {
     rested += over(did.rests, a, b);
     falseDrops += did.drops.filter(function (d) { return d > Math.max(a, g[0] + 4) && d < b; }).length;
   }
+  for (const b of s.breaks) falseDrops += did.drops.filter(function (d) { return d > b.from + 1 && d < b.drop - 2; }).length;
   const breaks = s.breaks.map(function (b): BreakSeen {
     const rest = did.rests.filter(function (r) { return r[0] < b.drop - 1 && r[1] > b.from + 1; });
     // Found: at rest for most of it once the 4 s have passed that the show waits
@@ -82,11 +85,11 @@ export function verdict(s: Sections, did: Did): Verdict {
   let answer: Verdict['answer'] = 'yes', why = '';
   if (groove < 45 || !breaks.length) {
     answer = 'cannot tell';
-    why = groove < 45 ? 'it has only ' + Math.round(groove) + ' s of groove' : 'it has no breakdown with a groove before and after it';
+    why = groove < 45 ? 'it has only ' + Math.round(groove) + ' s of groove at its full bass' : 'no breakdown stands out of it, with a groove before and after. If you did record one, a hum or boom of the place hides it, and the microphone cannot be trusted there';
   } else if (rested > MOST_RESTED * groove) { answer = 'no'; why = 'the show rests through ' + Math.round(100 * rested / groove) + ' % of the groove'; }
-  else if (falseDrops > 1) { answer = 'no'; why = falseDrops + ' false drops flash in the groove'; }
+  else if (falseDrops > 2) { answer = 'no'; why = 'the show flashes ' + falseDrops + ' false drops'; }
   else if (stuck) { answer = 'no'; why = 'the show stays at rest after ' + stuck + ' of ' + breaks.length + ' drops'; }
   // On a clean signal the show misses a breakdown now and then too: that says more of the track than of the microphone
-  else if (!found) { answer = 'cannot tell'; why = 'the show rests in no breakdown of it, which can be the track'; }
+  else if (!found) { answer = 'cannot tell'; why = 'the show rests in none of its breakdowns, which can be the track'; }
   return { groove: groove, rested: rested, falseDrops: falseDrops, breaks: breaks, answer: answer, why: why };
 }

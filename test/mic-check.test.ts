@@ -38,11 +38,12 @@ const ANSWERS: Answer[] = [
   { name: 'back without the flash', did: { rests: [[74, 101]], drops: [] }, answer: 'yes' },
   { name: 'a short rest in the groove and one false drop', did: { rests: [[30, 38], [74, 100.1]], drops: [38, 100.1] }, answer: 'yes' },
   { name: 'rests through a quarter of the groove', did: { rests: [[25, 55], [74, 100.1]], drops: [100.1] }, answer: 'no', why: /24 % of the groove/ },
-  { name: 'false drops in the groove', did: { rests: [[74, 100.1]], drops: [30, 55, 100.1] }, answer: 'no', why: /2 false drops/ },
+  { name: 'false drops in the groove', did: { rests: [[74, 100.1]], drops: [30, 40, 55, 100.1] }, answer: 'no', why: /3 false drops/ },
+  { name: 'false drops in the breakdown', did: { rests: [[74, 100.1]], drops: [78, 84, 90, 100.1] }, answer: 'no', why: /3 false drops/ },
   { name: 'never comes back', did: { rests: [[74, Infinity]], drops: [] }, answer: 'no', why: /groove|stays at rest/ },
   { name: 'comes back nine seconds after the drop', did: { rests: [[74, 109]], drops: [] }, answer: 'no', why: /stays at rest after 1 of 1/ },
-  { name: 'never rests', did: { rests: [], drops: [] }, answer: 'cannot tell', why: /no breakdown/ },
-  { name: 'a recording without a breakdown', music: { grooves: [[0, 170]], breaks: [] }, did: { rests: [], drops: [] }, answer: 'cannot tell', why: /has no breakdown/ },
+  { name: 'never rests', did: { rests: [], drops: [] }, answer: 'cannot tell', why: /none of its breakdowns/ },
+  { name: 'a recording without a breakdown', music: { grooves: [[0, 170]], breaks: [] }, did: { rests: [], drops: [] }, answer: 'cannot tell', why: /no breakdown stands out.*hum/ },
   { name: 'a recording with little groove', music: { grooves: [[0, 20], [60, 80]], breaks: [{ from: 20, drop: 60 }] }, did: { rests: [[24, 60]], drops: [60] }, answer: 'cannot tell', why: /of groove/ },
 ];
 for (const c of ANSWERS) test('mic-check answers "' + c.answer + '": ' + c.name, function () {
@@ -80,6 +81,8 @@ test('the command on a made-up recording says the microphone can be trusted, and
     assert.match(run(file, '--for', '0:30').out, /under a minute/);
     assert.match(run(path.join(dir, 'none.m4a')).out, /no such file/);
     fs.writeFileSync(path.join(dir, 'text.m4a'), 'not a sound');
+    const before = fs.readdirSync(os.tmpdir()).filter(function (f) { return /^mic-check-(?!test)/.test(f); }).length;
     assert.match(run(path.join(dir, 'text.m4a')).out, /cannot read/);
+    assert.equal(fs.readdirSync(os.tmpdir()).filter(function (f) { return /^mic-check-(?!test)/.test(f); }).length, before, 'it leaves nothing behind');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

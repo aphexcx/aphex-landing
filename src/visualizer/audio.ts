@@ -705,7 +705,7 @@ export class AudioEngine {
     // follows within two bars, and soon after a return that was called off it waits inside the breakdown
     // for that second kick, by either reading. On a counted kick beat alone (the kick test heard no kick
     // back: a kick whose bass comes late) the breakdown is left at once, proven already by its run of
-    // KB_RUN steady kicks, without a flash (a flash marks a kick the kick test heard) and with the phrase
+    // KB_RUN steady kicks (or KB_ROOM beats of a room's pulse), without a flash (a flash marks a kick the kick test heard) and with the phrase
     // left as the clock has it, as a breakdown left without a flash always is
     const proven = this.waitKick >= 0 && heard !== this.waitKick && fullBassHeard;
     if (this.inBreakdown && fullBassHeard) {
@@ -924,7 +924,8 @@ export class AudioEngine {
   /**
    * A beat read on a lane (at hop time t): its run of kick beats, and a kick beat the state hears from KB_RUN
    * in a row, or alone within KB_HOLD beats of the last kick beat counted by its run (a flat bass top or a
-   * fill breaks a run that the groove goes on through).
+   * fill breaks a run that the groove goes on through); in a reverberant room, where no kick stands out, every
+   * beat from KB_ROOM in a row of the bass's pulse (room.ts).
    */
   private judgeBeat(L: KbLane, t: number): void {
     L.done = true;

@@ -3,6 +3,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { AudioEngine } from '../src/visualizer/audio';
 import { RoomPulse } from '../src/visualizer/room';
 import { convolve, inRoom, ROOMS } from './harness/room';
 import { rng } from './harness/synth';
@@ -10,43 +11,72 @@ import { rng } from './harness/synth';
 const HOP = 512 / 48000, LOUD = -20;
 function e(dB: number): number { return Math.pow(10, dB / 10); }
 
-/** Highs that are hit twice a second and fall `fall` dB in the tenth of a second after; a bass that swells `swell` dB (amplitude) with a beat. */
-interface Sound { secs: number; fall: number; swell: number; bpm?: number; high?: number }
+/**
+ * Highs that are hit twice a second and fall so many dB in the tenth of a second after; a bass at a level (1: loud) that
+ * swells so many dB (its amplitude) with a beat.
+ */
+interface Sound { secs: number; fall: number; swell: number; bpm?: number; level?: number }
 function hear(ear: RoomPulse, sounds: Sound[]): RoomPulse {
   let t = 0;
   for (const s of sounds) for (const end = t + s.secs; t < end; t += HOP) {
-    const since = t % 0.5;
-    ear.hop(HOP, e(LOUD + s.swell * Math.cos(2 * Math.PI * (s.bpm || 128) / 60 * t)), e((s.high === undefined ? LOUD : s.high) - s.fall * Math.min(1, since / 0.1)), e(LOUD));
+    const level = s.level === undefined ? 1 : s.level;
+    ear.hop(HOP, level * e(LOUD + s.swell * Math.cos(2 * Math.PI * (s.bpm || 128) / 60 * t)), e(LOUD - s.fall * Math.min(1, (t % 0.5) / 0.1)), level);
   }
   return ear;
 }
-const ROOM: Sound = { secs: 120, fall: 3, swell: 3 }, DRY: Sound = { secs: 120, fall: 15, swell: 3 };
+const ROOM: Sound = { secs: 80, fall: 3, swell: 3 }, DRY: Sound = { secs: 80, fall: 15, swell: 3 };
+const PADS: Sound = { secs: 240, fall: 0, swell: 0, level: 0.1 };
 
-interface Case { name: string; sounds: Sound[]; level?: number; room: boolean; kick: boolean }
+interface Case { name: string; sounds: Sound[]; room: boolean; kick: boolean }
 const CASES: Case[] = [
   { name: 'a groove in a room', sounds: [ROOM], room: true, kick: true },
   { name: 'the same dry', sounds: [DRY], room: false, kick: false },
-  { name: 'a room heard for a minute only: nothing is said yet', sounds: [{ secs: 60, fall: 3, swell: 3 }], room: false, kick: false },
-  { name: 'a dry set, then four minutes without a hat', sounds: [{ secs: 300, fall: 15, swell: 3 }, { secs: 240, fall: 0, swell: 0 }], room: false, kick: false },
+  { name: 'falls of 5 dB are still a room\'s', sounds: [{ secs: 80, fall: 5, swell: 3 }], room: true, kick: true },
+  { name: 'falls of 8 dB are not', sounds: [{ secs: 80, fall: 8, swell: 3 }], room: false, kick: false },
+  { name: 'half a minute of groove in a room: nothing is said yet', sounds: [{ secs: 40, fall: 3, swell: 3 }], room: false, kick: false },
+  // What tells nothing of the place is not counted, neither for a room nor against one
+  { name: 'four minutes of pads, or of a quiet room before the show', sounds: [PADS], room: false, kick: false },
+  { name: 'a dry set, then four minutes of pads', sounds: [DRY, PADS], room: false, kick: false },
+  { name: 'half an hour of talk beside the laptop (falls, no beat), then a groove in a room', sounds: [{ secs: 1800, fall: 20, swell: 0 }, ROOM], room: true, kick: true },
+  // The last three minutes of groove count: a new place is known after them
+  { name: 'ten minutes dry, then two in a room', sounds: [{ secs: 600, fall: 15, swell: 3 }, { secs: 120, fall: 3, swell: 3 }], room: false, kick: false },
+  { name: 'ten minutes dry, then three and a half in a room', sounds: [{ secs: 600, fall: 15, swell: 3 }, { secs: 210, fall: 3, swell: 3 }], room: true, kick: true },
+  { name: 'ten minutes in a room, then forty seconds dry', sounds: [{ secs: 600, fall: 3, swell: 3 }, { secs: 40, fall: 15, swell: 3 }], room: false, kick: false },
+  // What is no kick in a room
   { name: 'a held bass in a room', sounds: [ROOM, { secs: 30, fall: 3, swell: 0 }], room: true, kick: false },
-  { name: 'a breakdown\'s low bass that swells with the beat, in a room', sounds: [ROOM], level: 0.4, room: true, kick: false },
+  { name: 'a breakdown\'s low bass that swells with the beat, in a room', sounds: [ROOM, { secs: 30, fall: 3, swell: 3, level: 0.5 }], room: true, kick: false },
   { name: 'a slow swell of the bass (once a bar), in a room', sounds: [ROOM, { secs: 30, fall: 3, swell: 3, bpm: 32 }], room: true, kick: false },
-  { name: 'a groove at 90 BPM in a room', sounds: [{ secs: 120, fall: 3, swell: 3, bpm: 90 }], room: true, kick: true },
-  { name: 'a groove at 150 BPM in a room', sounds: [{ secs: 120, fall: 3, swell: 3, bpm: 150 }], room: true, kick: true },
-  { name: 'a room, then ten minutes of near silence', sounds: [DRY, { secs: 600, fall: 0, swell: 0, high: LOUD - 30 }], room: false, kick: false },
+  { name: 'a groove at 90 BPM in a room', sounds: [{ secs: 80, fall: 3, swell: 3, bpm: 90 }], room: true, kick: true },
+  { name: 'a groove at 150 BPM in a room', sounds: [{ secs: 80, fall: 3, swell: 3, bpm: 150 }], room: true, kick: true },
 ];
 for (const c of CASES) test('room: ' + c.name, function () {
   const ear = hear(new RoomPulse(), c.sounds);
   assert.equal(ear.reverberant, c.room);
-  assert.equal(ear.kick(c.level === undefined ? 1 : c.level), c.kick);
+  assert.equal(ear.kick, c.kick);
+});
+
+test('room: a bass that comes in at once, however loud, is no beat', function () {
+  for (const rise of [10, 20, 40]) {
+    const ear = hear(new RoomPulse(), [ROOM, { secs: 20, fall: 3, swell: 0, level: e(-rise) }]);
+    for (let i = 0; i < 800; i++) { ear.hop(HOP, e(LOUD), e(LOUD), 1); assert.ok(!ear.kick, rise + ' dB, after ' + (i * HOP).toFixed(1) + ' s'); }
+  }
 });
 
 test('room: after the sound broke off the room is known, the swell is read anew', function () {
   const ear = hear(new RoomPulse(), [ROOM]);
   ear.broke();
-  assert.ok(ear.reverberant && !ear.kick(1));
-  hear(ear, [{ secs: 8, fall: 3, swell: 3 }]);
-  assert.ok(ear.kick(1));
+  assert.ok(ear.reverberant && !ear.kick);
+  ear.hop(HOP, e(LOUD - 30), e(LOUD), 1);
+  for (let i = 0; i < 400; i++) { ear.hop(HOP, e(LOUD - 30), e(LOUD), 1); assert.ok(!ear.kick, 'a level bass after it, ' + (i * HOP).toFixed(1) + ' s'); }
+  assert.ok(hear(ear, [{ secs: 8, fall: 3, swell: 3 }]).kick);
+});
+
+test('room: when the engine\'s sound breaks off, the pulse is read anew and the room stays known', function () {
+  const engine = new AudioEngine() as unknown as { pulse: RoomPulse; soundBroke(): void };
+  hear(engine.pulse, [ROOM]);
+  assert.ok(engine.pulse.kick);
+  engine.soundBroke();
+  assert.ok(engine.pulse.reverberant && !engine.pulse.swells);
 });
 
 test('the harness\'s room: the fast convolution is the sum itself', function () {
