@@ -1008,6 +1008,8 @@ vec3 course(float q) {
   float t = q * q * (0.35 + 0.65 * q), s = 1.0 - t;                 // slow near us, where it is large
   return a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
 }
+// what torn, falling water mirrors: the planet as one soft light, and the deep sky (many sheets lie over each other here)
+vec3 glimpse(vec3 rd, vec3 toBall, vec3 dark, vec3 light) { return mix(dark, light, smoothstep(0.55, 1.0, dot(rd, toBall))); }
 float headAt(float b) { return 1.12 * (1.0 - pow(clamp(1.0 - b / 3.4, 0.0, 1.0), 2.2)); }
 float tailAt(float b) { float x = clamp((b - 4.5) / 7.0, 0.0, 1.0); return x * x; }
 float wideAt(float q) { return mix(5.6, uFlood.z, pow(max(q, 0.0), 4.0)) * (1.0 - 0.22 * exp(-(q - 0.35) * (q - 0.35) * 14.0)); }
@@ -1083,13 +1085,14 @@ void main() {
   float a = n3(vec3(q * 34.0 - b * 3.2, vS.y * 2.2, vS.z)), c = n3(vec3(q * 90.0 - b * 8.0, vS.y * 6.0, vS.z + 5.0));
   float torn = a * 0.65 + c * 0.35;
   float body = smoothstep(0.34, 0.70, torn + 0.30 * (1.0 - vS.y * vS.y) - 0.10);
+  if (body < 0.01) discard;
   float ends = fall(headAt(b) - 0.10, headAt(b), q + 0.10 * (torn - 0.5)) * smoothstep(tailAt(b) - 0.02, tailAt(b) + 0.08, q + 0.08 * (torn - 0.5)) * fall(0.97, 1.02, q);
   float alpha = body * ends * uFlood.y * 0.75;
-  if (alpha < 0.004) discard;
+  if (alpha < 0.012) discard;
   vec3 V = normalize(vPos), n = normalize(vN + 0.9 * (vec3(a, c, n3(vec3(q * 60.0, vS.y * 4.0, b))) - 0.5));
   if (dot(n, V) > 0.0) n = -n;
   float fres = 0.35 + 0.65 * pow(1.0 - sat(dot(-V, n)), 2.0);
-  vec3 col = mirrorSky(vPos, reflect(V, n)) * silver() * fres * 1.4;
+  vec3 col = glimpse(reflect(V, n), normalize(uPlanet.xyz), deep() * 0.05, mix(uColB, uColA, 0.3) * 0.55 * uBall.x) * fres * 1.4;
   float bright = smoothstep(0.54, 0.84, torn);
   col += silver() * 1.05 * bright * bright + mix(deep(), uColB, 0.6) * 0.09;
   col += silver() * exp(-abs(q - headAt(b)) * 30.0) * 0.8;
@@ -1125,17 +1128,20 @@ varying float vClear;
 void main() {
   float b = uFlood.x, age = vS.w;
   float rise = vS.y - b * 9.0;
-  float a = n3(vec3(vS.x * ${w(0.42)}, rise * 0.13, 1.0)), c = n3(vec3(vS.x * ${w(1.7)}, rise * 0.42, 5.0)), e = n3(vec3(vS.x * ${w(5)}, rise * 1.1, 9.0));
+  float show = smoothstep(0.0, 0.12, age) * uFlood.y * 0.8 * smoothstep(3.0, 11.0, length(vPos)) * (0.10 + 0.90 * vClear);
+  if (show < 0.01 || age > 5.7) discard;                 // before anything that costs
+  float a = n3(vec3(vS.x * ${w(0.42)}, rise * 0.13, 1.0)), c = n3(vec3(vS.x * ${w(1.7)}, rise * 0.42, 5.0));
+  if (a * 0.5 + c * 0.32 + 0.18 + 0.34 * (1.0 - vS.z) - 0.04 < 0.37) discard; // no water here, whatever the finest noise says
+  float e = n3(vec3(vS.x * ${w(5)}, rise * 1.1, 9.0));
   float torn = a * 0.5 + c * 0.32 + e * 0.18;
-  float body = smoothstep(0.36, 0.72, torn + 0.34 * (1.0 - vS.z) - 0.06);
+  float body = smoothstep(0.36, 0.72, torn + 0.34 * (1.0 - vS.z) - 0.04);
   float crest = smoothstep(0.56, 0.86, torn);
-  float alpha = body * (0.55 + 0.45 * crest) * smoothstep(0.0, 0.12, age) * fall(0.70, 1.0, vS.z + 0.30 * (torn - 0.5)) * fall(2.4, 5.0, age + 1.2 * (torn - 0.5));
-  alpha *= uFlood.y * 0.8 * smoothstep(3.0, 11.0, length(vPos)) * (0.10 + 0.90 * vClear);
-  if (alpha < 0.004) discard;
+  float alpha = show * body * (0.55 + 0.45 * crest) * fall(0.70, 1.0, vS.z + 0.30 * (torn - 0.5)) * fall(2.4, 5.0, age + 1.2 * (torn - 0.5));
+  if (alpha < 0.012) discard;
   vec3 V = normalize(vPos), n = normalize(vN + 0.9 * (vec3(a, c, e) - 0.5));
   if (dot(n, V) > 0.0) n = -n;
   float fres = 0.30 + 0.70 * pow(1.0 - sat(dot(-V, n)), 2.0);
-  vec3 col = mirrorSky(vPos, reflect(V, n)) * silver() * fres * 1.3;
+  vec3 col = glimpse(reflect(V, n), normalize(uPlanet.xyz), deep() * 0.05, mix(uColB, uColA, 0.3) * 0.55 * uBall.x) * fres * 1.3;
   col += silver() * 1.15 * crest * crest + mix(deep(), uColB, 0.6) * 0.10 * (1.0 - crest);
   col += silver() * smoothstep(0.55, 0.95, vS.z) * 0.22 * (0.3 + crest); // the top catches the light
   gl_FragColor = vec4(col * alpha * (1.0 - uHit.w), alpha);
@@ -1288,10 +1294,10 @@ export class ChillwavePlanet implements Scene {
     this.halo = add(new THREE.PlaneGeometry(1.6 * LOGO_WIDTH, 0.8 * LOGO_WIDTH), material('varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       FALL + 'float sat(float x) { return clamp(x, 0.0, 1.0); } vec2 sat2(vec2 x) { return clamp(x, 0.0, 1.0); }' + SIGN + HALO_FS, glow), 11);
     const water: THREE.ShaderMaterialParameters = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
-    const banks = many(strip(200, 24), 6, 77), bank = banks.getAttribute('seed') as THREE.InstancedBufferAttribute;
-    for (let i = 0; i < 6; i++) bank.setX(i, i % 2); // three on each bank
+    const banks = many(strip(200, 24), 4, 77), bank = banks.getAttribute('seed') as THREE.InstancedBufferAttribute;
+    for (let i = 0; i < 4; i++) bank.setX(i, i % 2); // two on each bank
     this.walls = add(banks, material(NOISE + LAND + LIT + COLUMN + WALL_VS, NOISE + SKY + COLUMN + WALL_FS, water), 9);
-    this.sheets = add(many(strip(220, 14), 9, 21), material(NOISE + LIT + COLUMN + SHEET_VS, NOISE + SKY + COLUMN + SHEET_FS, water), 10);
+    this.sheets = add(many(strip(220, 14), 7, 21), material(NOISE + LIT + COLUMN + SHEET_VS, NOISE + SKY + COLUMN + SHEET_FS, water), 10);
     this.spray = add(many(quad, 26000, 33), material(NOISE + LAND + LIT + STREAK + COLUMN + SPRAY_VS, STREAK_FS, glow), 12);
     add(many(quad, 12000, 55), material(LIT + STREAK + DUST_VS, STREAK_FS, glow), 13);
     this.baker = new THREE.Scene();
