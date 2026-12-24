@@ -1522,6 +1522,7 @@ export class LogoTunnel implements Scene {
   private heard = 0;        // the story's beatsIn on the last frame
   private inn = 0;          // how far into the chapter the show is, and its p: a loop of the DJ's does not take them back
   private p = 0;
+  private loops = false;    // he has looped in this chapter
   private sinceDrop = 0;    // beats since the drop came: the bang plays once
   private fresh = true;     // the next frame is the first of a visit
   private lastT = 0;
@@ -1619,7 +1620,9 @@ export class LogoTunnel implements Scene {
     // A loop (the last beats again and again) holds the show where it is: nothing runs back because the music did.
     // Another chapter, or a jump of more than four bars, is a new place in the story.
     const looped = !other && !this.fresh && inn < this.inn && this.inn - inn <= 16;
-    if (!looped) { this.inn = inn; this.p = p; }
+    if (other || this.fresh || gap < -16 || gap > 0.75) this.loops = false;
+    if (looped) this.loops = true;
+    else { this.inn = inn; this.p = p; }
     if (this.fresh) this.age = 1;
     else if (other || Math.abs(gap) > 0.75 && !looped) {
       Object.assign(this.before, now);
@@ -1629,10 +1632,11 @@ export class LogoTunnel implements Scene {
     if (s.chapter === 'drop') this.sinceDrop = other || this.fresh ? inn : this.sinceDrop + dBeat;
     this.chapter = s.chapter;
     this.age = Math.min(1, this.age + dBeat / this.beats);
-    const target = lookOf(looped ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
+    // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
+    const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
-    if (s.chapter === 'build' && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
+    if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
     return now;
   }
 
