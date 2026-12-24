@@ -492,6 +492,29 @@ test('Solines: the giant wave swallows the sun and the glass, and neither comes 
   }
 });
 
+test('Solines moves: coming in at the story\'s beginning, its line of light is lit from the first frame, and the groove after it never goes dark', function () {
+  const s = fresh();
+  let last: number[] | null = null, worst = 0;
+  // as the page brings a show in after another: held at 0 through the hand-over, then its own entrance, over a short intro
+  play(s, [['intro', 8], ['groove', 8]], function (f, beat) { /* the story alone, to compare with */ void f; void beat; });
+  const held = fresh();
+  for (let i = 0; i < 16 * 3600 / BPM; i++) {
+    const beat = i * BPM / 3600, intro = beat < 8;
+    at1(held, i, { chapter: intro ? 'intro' : 'groove', p: intro ? beat / 8 : (beat - 8) / 64, beatsIn: intro ? beat : beat - 8 }, {},
+      { own: true, moment: 'phrase', moveBeats: 8, arrive: Math.max(0, Math.min(1, (beat - 4) / 8)) });
+    const a = mv(held), b = mv2(held);
+    if (intro) assert.deepEqual(a.toArray().concat(b.toArray()), [0, 0, 0, 0, 0, 0, 0, 0], 'the intro is not darkened, beat ' + beat.toFixed(2));
+    assert.ok(b.z < 0.35 && b.x < 0.2, 'beat ' + beat.toFixed(2) + ': the light gone ' + b.z.toFixed(2) + ', the sun sunk ' + b.x.toFixed(2));
+    const now = [b.x, b.y, b.z];
+    if (last) now.forEach(function (x, k) { worst = Math.max(worst, Math.abs(x - last![k])); });
+    last = now;
+  }
+  assert.ok(worst < 0.03, 'nothing jumps: ' + worst.toFixed(3));
+  const groove = fresh();
+  at1(groove, 0, { chapter: 'groove' }, {}, { own: true, moment: 'phrase', moveBeats: 8, arrive: 0 });
+  assert.equal(mv2(groove).y, 1, 'into the middle of a track it still comes with its sunrise');
+});
+
 test('Solines moves: leaving from the climb, the wave lies down as the sun sets and the glass is left over a level sea', function () {
   const s = fresh();
   play(s, [['build', 40, 0.8]], () => { /* */ });

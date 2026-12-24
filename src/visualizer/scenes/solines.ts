@@ -848,6 +848,8 @@ interface Look {
   giant: number; crest: number; spray: number; tip: number;
   /** The rails up the giant wave: their light, how much of the way to its crest they are laid. */
   rail: number; laid: number;
+  /** How much of the page's colour split on the kick. */
+  split: number;
   /** The ride, its arches, sparks in the air, bubbles and how far they have risen. */
   ride: number; arch: number; spark: number; bubble: number; rise: number;
 }
@@ -867,7 +869,7 @@ const GROOVE: Look = {
   dusk: 1, stars: 0.15, clouds: 0.9, halo: 0, haze: 0.5,
   line: 1, wave: 1, count: 10, route: 0, crests: 0,
   lift: 0, veil: 0, tall: 1,
-  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0,
+  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0, split: 0.4,
   ride: 0, arch: 0, spark: 0.25, bubble: 1, rise: 0,
 };
 
@@ -909,7 +911,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       eye: 1.25, pitch: 0.055, fov: lerp(46, 54, more),
       sunY: lerp(-0.52, -0.31, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.17,
       dusk: lerp(0.10, 0.62, more), stars: lerp(1, 0.6, p), clouds: 0.5 * more, haze: lerp(0.10, 0.5, more),
-      line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
+      split: 0.25, line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
       arch: 0, spark: 0.12 + 0.15 * more, bubble: 0.8 * smooth((p - 0.5) / 0.5),
     } as Partial<Look>);
   }
@@ -950,7 +952,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       speed: RIDE / DZ, a: 0.75, b: 0.2, c: 0.3, eye: 1.6, pitch: 0, roll: 0, yaw: 0, fov: 66 + 14 * fall + 1.5 * breath,
       sunY: 0.27, word: 1, wordW: lerp(0.95, 1.16, fall) + 0.02 * breath * (1 - fall) + 0.03 * again, hot: 1.0 + 0.2 * fall, corona: 0.9 + 0.5 * fall + 0.15 * again, rays: 0.55 + 0.6 * fall,
       glass: 0, dusk: 0.55, stars: 0.6, clouds: 0.5, haze: 0.40, wave: 1, line: 0.62, route: mod(Math.round(at.view) + again, 2),
-      ride: 1, arch: chapter === 'drop' ? smooth((at.since - 2) / 4) : 1, spark: 0.9, bubble: 0,
+      split: lerp(0.5, 1, fall), ride: 1, arch: chapter === 'drop' ? smooth((at.since - 2) / 4) : 1, spark: 0.9, bubble: 0,
     } as Partial<Look>, chapter === 'peak' ? FLIGHTS[mod(Math.round(at.view), FLIGHTS.length)] : {});
   }
   // the outro: held for as long as the track winds down
@@ -958,7 +960,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     speed: 0.4, a: 0, b: 0, c: 0.05, d: 0.95, eye: 4.8 + 0.4 * Math.sin(pos * TAU / 32), pitch: 0.03, roll: 0.02 * Math.sin(pos * TAU / 32), yaw: 0.05 * Math.sin(pos * TAU / 64), fov: 58,
     sunY: lerp(-0.08, -0.17, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.60, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
     glassY: 0.19, glassW: 0.44, glass: 1, dark: 1,
-    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.22, crests: 1, line: 1.1, route: at.drops > 0 ? 1 : 0,
+    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.22, crests: 1, line: 1.1, split: 0.25, route: at.drops > 0 ? 1 : 0,
     arch: 0, spark: 0.3, bubble: 0.7,
   } as Partial<Look>);
 }
@@ -1120,6 +1122,8 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
 
 export class Solines implements Scene {
   name = 'Solines';
+  /** How much of the page's colour split it takes, by chapter (update). */
+  split = 0.4;
   kind: Kind = 'both';
   bloom = 0.45;
   /** It tells its own story, and draws the drop's whole bang itself (the page adds no flash). */
@@ -1170,6 +1174,8 @@ export class Solines implements Scene {
   private shift = 1;
   private shiftBeats = 1;
   private chapter: Chapter | null = null;
+  /** The chapter before this one was the intro. */
+  private opened = false;
   /** How far through it the picture is, and the furthest the music has been in it: p, and beats. */
   private p = 0;
   private high = 0;
@@ -1251,6 +1257,7 @@ export class Solines implements Scene {
 
     // ---- the chapter's numbers ----
     if (begins) {
+      this.opened = !first && this.chapter === 'intro';
       if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
       this.high = this.deep = 0;
       this.from = Object.assign({}, this.cur);
@@ -1296,7 +1303,10 @@ export class Solines implements Scene {
     const live = 0.55 + 0.45 * int;
     u.uSwp.value.set(mod(pos, 4) / 4 * TAU, mod(pos, 2) / 2 * TAU, mod(pos, 8) / 8 * TAU, mod(pos, 8) / 8 * TAU);
     u.uSwa.value.set(c.a * live, c.b * live, c.c, c.d);
-    moveUniforms(f, 0, u.uMove.value, u.uMove2.value);
+    // coming in at the story's beginning it needs no sunrise: the intro is the entrance, its line lit from the first frame
+    const opening = s.chapter === 'intro' ? 1 : this.opened ? 1 - smooth(this.shift) : 0;
+    const change = f.exit > 0 || opening <= 0 ? f : Object.assign({}, f, { arrive: 1 - (1 - finite(f.arrive, 1)) * (1 - opening) });
+    moveUniforms(change, 0, u.uMove.value, u.uMove2.value);
     const set = u.uMove2.value.y, giant = c.giant * (1 - set);             // its own move: a giant wave lies down as the sun sets
     u.uGiant.value.set(giant, c.crest, 34, 30);
     const seaAt = (x: number, d: number): number => seaHeight(x, d, u.uSwp.value, u.uSwa.value, u.uGiant.value);
@@ -1372,8 +1382,9 @@ export class Solines implements Scene {
     const hit = fell < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? fell : 3;
     u.uLens.value.set(0.15 + 1.5 * hit, 1.3 * Math.exp(-hit * 1.7) * (1 - hit / 3), 2.6 * Math.exp(-hit * 5.5));
 
-    moveUniforms(f, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
+    moveUniforms(change, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
     this.paint(f, c.route);
+    this.split = clamp01(c.split);
     this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the bang must not flood the letters
     const r = u.uReact.value;
     for (let i = 0; i < REACT_AT.length; i++) r[i] = spectrum(REACT_AT[i], a.bass, a.mid, a.high, a.kick, a.intensity);
