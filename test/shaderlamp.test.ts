@@ -425,6 +425,8 @@ float map(vec3 p) {
   if (uBody.y > 0.001) d -= folds(q) * uBody.w * uBody.y;
   float dl = (length(p - uLogoPos) - uSwell.y) * 3.0;
   d += uSwell.x * exp(-dl * dl);
+  float dw = (length(p - uCamPos) - uWave.y) * 2.6;
+  d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
   if (uMore.y > 0.01) d = smax(d, vessels(q), 0.34);
   if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
@@ -439,7 +441,7 @@ float map(vec3 p) {
 }`;
 type P3 = [number, number, number];
 function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
-  const u = s.material.uniforms, flow = u.uFlow.value as number, B = u.uBody.value, S = u.uSwell.value, L = u.uLogoPos.value, C = u.uCamPos.value;
+  const u = s.material.uniforms, flow = u.uFlow.value as number, B = u.uBody.value, S = u.uSwell.value, W = u.uWave.value, L = u.uLogoPos.value, C = u.uCamPos.value;
   const R = (u.uLogoRot.value as THREE.Matrix3).elements, size = u.uLogoScale.value as number, b = size * 0.8;
   const g = function (x: number): number { const a = x + flow, t = Math.abs(a - Math.floor(a) - 0.5); return t + Math.sin(t); };
   const distort = function (x: number, y: number, z: number): number { return (g(x) + g(y) + g(z)) * 0.666; };
@@ -487,7 +489,8 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     }
     if (B.y > 0.001) d -= folds(x, y, qz) * B.w * B.y;
     const dl = (Math.hypot(x - L.x, y - L.y, z - L.z) - S.y) * 3;
-    d += S.x * Math.exp(-dl * dl) - Math.hypot(Math.sqrt(wx * wx + wz * wz + 0.01) - 1, wy);
+    const dw = (Math.hypot(x - C.x, y - C.y, z - C.z) - W.y) * 2.6;
+    d += S.x * Math.exp(-dl * dl) - W.x * Math.exp(-dw * dw) - Math.hypot(Math.sqrt(wx * wx + wz * wz + 0.01) - 1, wy);
     if (M.y > 0.01) d = smax(d, vessels(x, y, qz), 0.34);
     if (M.x > 0.01) d = -smax(-d, -strings(x, y, qz), 0.1);
     const px = x - C.x, py = y - C.y, pz = z - C.z, h = Math.min(1, Math.max(0, (px * vx + py * vy + pz * vz) / vv));
@@ -584,6 +587,20 @@ test('Shaderlamp: the logo is small through the story, giant at the drop; the ou
     if (b < 16) assert.ok(poseOf(story('drop', b, 16), phrase, o).size >= 0.75, 'drop ' + o.size);
     poseOf(story('outro', b, 64), phrase, o);
     assert.ok(o.lamp >= 0.55 && o.awake >= 0.6 && o.size >= 0.15, 'outro at beat ' + b);
+  }
+});
+
+test('Shaderlamp: the great swallow starts on the phrase line, also after a drop that is not on the old one', function () {
+  for (const [ch, every] of [['groove', 16], ['peak', 16], ['build', 4]] as Array<[Chapter, number]>) {
+    const s = lamp();
+    for (let i = 0; i < 400; i++) { // the music's phrase starts at its beat 37 (a drop there): beatIndex counts from it, beatPos does not
+      const beat = 37.001 + i / 26, st = story(ch, 20, 32), f = told(136, beat, beat, 1 / 60, st);
+      f.audio.beatIndex = Math.floor(beat) - 37;
+      s.update(f);
+      const x = (beat - 37) % every, w = s.material.uniforms.uWave.value;
+      if (x < 0.05 || x > 4) assert.ok(w.x < 0.01, ch + ' at ' + x.toFixed(2) + ' beats of ' + every + ': ' + w.x);
+      if (x > 1.8 && x < 2.2) assert.ok(w.x > 0.03 && w.y > 1.2 && w.y < 2, ch + ': half way in the middle');
+    }
   }
 });
 

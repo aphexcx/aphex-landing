@@ -174,6 +174,7 @@ interface Pose {
   fold: number;   // how deep the soft ones are
   clear: number;  // the tissue keeps this far from the line between the eye and the lamp
   swell: number;  // the swelling that runs down the tube from the lamp on each beat
+  wave: number;   // the great swallow on every phrase line (in a build, on every bar)
   beatIn: number; // how far the walls pull in on a heartbeat
   // the light
   skin: number;   // his own light on the tunnel
@@ -200,7 +201,7 @@ interface Pose {
 type Key = keyof Pose;
 const REST: Pose = {
   camR: 1.15, camH: 0, lampA: 0.75, lampR: 0.95, lampH: 0, roll: 0, focal: 1, size: 0.3, sway: 1,
-  tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, beatIn: 0,
+  tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, wave: 0.12, beatIn: 0,
   skin: 0.8, lamp: 1.1, fall: 6, vein: 0.16, out: 0.75, race: 0, slow: 0.15, awake: 2.2, drain: 0.4, haze: 0.4, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
   route: 0, hot: 0, pace: 1, mid: -0.1, spread: 0.32,
 };
@@ -245,7 +246,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       const q = ease(p);
       Object.assign(o, down(1.46, lerp(0.56, 0.64, q), lerp(2.1, 1.1, q))); o.camH = lerp(0.12, 0, q);
       o.size = lerp(0.085, 0.2, q); o.sway = 0.5;
-      o.swell = 0.05; o.beatIn = 0.03;
+      o.swell = 0.05; o.wave = 0.05; o.beatIn = 0.03;
       o.skin = lerp(0.03, 0.3, q); o.lamp = lerp(0.55, 0.9, q); o.vein = lerp(0.0, 0.1, q); o.out = lerp(0.3, 0.6, q); o.sides = 0.8;
       o.slow = 0.05; o.awake = lerp(0.55, 1.5, q); o.drain = 0.6; o.haze = lerp(0.8, 0.5, q); o.dust = 0.5; o.cells = 0.1; o.pace = lerp(0.5, 0.9, q); o.mid = lerp(0.41, -0.21, q); o.spread = lerp(0.14, 0.25, q);
       break;
@@ -256,7 +257,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
     case 'breakdown': // the tube has opened into one great soft room; the lamp floats in the middle of it
       o.camR = 1.62 + 0.22 * Math.sin(k * b / 48); o.camH = 0.4 * Math.sin(k * b / 64 + 0.4);
       o.lampA = 0; o.lampR = 0; o.lampH = 0.08 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = 0.2; o.sway = 2.2;
-      o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.beatIn = 0.05;
+      o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
       o.skin = 0.12; o.lamp = 1.5; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 1; o.deep = 0.85 - 0.2 * more; o.cords = 1; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.5; o.dust = 0.7; o.cells = 0.3; o.pace = 1;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
@@ -265,7 +266,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       const far = down(1.32, 0.72, 0.85);
       o.camR = lerp(1.6, far.camR, go); o.camH = lerp(0.25, 0, go); o.lampA = far.lampA * go; o.lampR = far.lampR * go; o.focal = lerp(0.82, 0.95, q);
       o.size = lerp(0.2, 0.26, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
-      o.tube = lerp(1.5, 0.5, q); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.beatIn = lerp(0.06, 0.13, q); o.clear = lerp(0.12, 0.16, q);
+      o.tube = lerp(1.5, 0.5, q); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, q); o.clear = lerp(0.12, 0.16, q);
       o.skin = lerp(0.12, 0.35, q); o.lamp = lerp(1.5, 2.0, late); o.fall = lerp(0.8, 7, q); o.vein = lerp(0.05, 0.14, q); o.out = 0; o.race = lerp(0.3, 1.5, q);
       o.deep = lerp(0.85, 0, ease(p * 1.6)); o.cords = 1 - ease((p - 0.25) * 2.2); o.sides = q; o.slow = 1 - q; o.awake = 9;
       o.haze = lerp(0.5, 0.7, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.25, 0.9, p)); o.spread = 0.14;
@@ -275,7 +276,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       const later = step(8, 16, b);
       o.camR = lerp(1.3, 1.45, later); o.camH = 0.06 * Math.sin(k * b / 16); o.lampA = 0; o.lampR = 0; o.roll = 0.1 * Math.sin(k * b / 32); o.focal = 1.55;
       o.size = lerp(0.9, 0.78, later); o.sway = 0.4; o.hot = 1;
-      o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.beatIn = 0;
+      o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.wave = 0; o.beatIn = 0;
       o.skin = 0.6; o.lamp = 1.3; o.fall = 1.0; o.vein = 0.5; o.out = 1.5; o.slow = 0.5; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.5; o.pace = 2.5;
       o.route = more & 1; o.mid = 0.6; o.spread = 0.16;
       break;
@@ -284,13 +285,13 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.focal = 0.76; o.size = 0.4; o.sway = 0.7; o.hot = 1;
       Object.assign(o, PEAK[mod(phrase, PEAK.length)]);
       o.route = mod(o.route + more + 1, 2);
-      o.tube = 0.86; o.soft = 0.4; o.swell = 0.13;
+      o.tube = 0.86; o.soft = 0.4; o.swell = 0.13; o.wave = 0.13;
       o.skin = 0.5; o.lamp = 1.0; o.fall = 5; o.vein = 0.3 + 0.05 * more; o.out = 1.5; o.slow = 0.3; o.awake = 9; o.drain = 0; o.haze = 0.35; o.dust = 1.3; o.cells = 0.75; o.pace = 2.8;
       break;
     case 'outro': { // the colour drains back into the lamp; it glows and fades like slow breath
       const q = ease(p), breath = 0.5 - 0.5 * Math.cos(k * b / 8);
       Object.assign(o, down(1.42, 0.62, lerp(1.0, 1.4, q))); o.camH = 0.05 * Math.sin(k * b / 32); o.size = lerp(0.24, 0.18, q);
-      o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04;
+      o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04; o.wave = 0.04;
       o.skin = lerp(0.3, 0.12, q); o.lamp = 0.6 + 0.5 * breath; o.vein = 0.05; o.out = lerp(0.5, 0.3, q); o.slow = 0.15; o.awake = lerp(1.3, 0.62, q) + 0.25 * breath; o.drain = lerp(0.6, 1, q);
       o.haze = 0.55 + 0.25 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, -0.05, q); o.spread = lerp(0.3, 0.21, q);
       break;
@@ -314,6 +315,7 @@ uniform mat3 uLogoRot;    // logo to world: right, up, out of its face
 uniform float uLogoScale; // world units per logo unit (the logo spans x -1..1)
 uniform vec4 uBody;       // the tube's radius, how soft, his folds' depth, the soft folds' depth
 uniform vec3 uSwell;      // a swelling that runs down the tube: how high, how far from the lamp; and the clear way
+uniform vec3 uWave;       // a great swallow that runs through the body: how far the walls close, how far from the eye it is, its light
 uniform vec4 uLight;      // his light, the lamp's power, its fall-off, the haze
 uniform vec4 uVein;       // the veins: at rest, a kick's light, the racing light, the racing light's place 0..1
 uniform vec4 uAwake;      // how far the body is awake, how much colour is gone beyond, the slow light, the lights of the drop
@@ -390,6 +392,8 @@ float map(vec3 p) {
   if (uBody.y > 0.001) d -= folds(q) * uBody.w * uBody.y;
   float dl = (length(p - uLogoPos) - uSwell.y) * 3.0;
   d += uSwell.x * exp(-dl * dl);
+  float dw = (length(p - uCamPos) - uWave.y) * 2.6;
+  d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
   if (uMore.y > 0.01) d = smax(d, vessels(q), 0.34);
   if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
@@ -718,6 +722,8 @@ void main() {
     float run1 = uVein.y * kicked(s, 5.0) + uVein.z * raced(s, 4.0);
     float run2 = uVein.y * kicked(s2, 4.0) + uVein.z * raced(s2, 3.0);
     float slow = uAwake.z * slowed(q);
+    float wv = (t - uWave.y) * 3.4, swallow = uWave.z * exp(-wv * wv);
+    run1 += swallow; run2 += swallow;
     float round_ = 0.35 + 0.65 * ndv;                 // a tube: darker towards its sides
     col *= 1.0 - 0.6 * c1 * (1.0 - clamp(run1, 0.0, 1.0));   // at rest a vein is darker than the flesh round it
     vec3 lights = veinC * c1 * (0.3 + 0.7 * v1.b) * round_ * (uVein.x * 0.75 + run1 * 0.9 + slow * 0.3);
@@ -860,6 +866,7 @@ export class Shaderlamp extends ShaderScene {
   private uLogoScale = { value: 0.37 };
   private uBody = { value: new THREE.Vector4(0.7, 0, 0.1, 0) };
   private uSwell = { value: new THREE.Vector3(0, 0, 0.1) };
+  private uWave = { value: new THREE.Vector3(0, 0, 0) };
   private uLight = { value: new THREE.Vector4(1, 1, 9, 0) };
   private uVein = { value: new THREE.Vector4(0, 0, 0, 0) };
   private uAwake = { value: new THREE.Vector4(9, 0, 0, 0) };
@@ -916,7 +923,7 @@ export class Shaderlamp extends ShaderScene {
       uVeins: { value: veinTexture() },
       uCamPos: this.uCamPos, uCamRot: this.uCamRot, uFocal: this.uFocal, uFlow: this.uFlow, uDrift: this.uDrift,
       uLogoPos: this.uLogoPos, uLogoRot: this.uLogoRot, uLogoScale: this.uLogoScale,
-      uBody: this.uBody, uSwell: this.uSwell, uLight: this.uLight, uVein: this.uVein, uAwake: this.uAwake, uSmall: this.uSmall, uMore: this.uMore,
+      uBody: this.uBody, uSwell: this.uSwell, uWave: this.uWave, uLight: this.uLight, uVein: this.uVein, uAwake: this.uAwake, uSmall: this.uSmall, uMore: this.uMore,
       uHot: this.uHot, uKickE: this.uKickE, uSweep: this.uSweep,
       uMove: this.uMove, uReach: this.uReach, uEdge: this.uEdge, uShare: this.uShare, uEmber: this.uEmber,
     });
@@ -1042,6 +1049,9 @@ export class Shaderlamp extends ShaderScene {
     // ---- the body ----
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
+    // the great swallow: four beats from the deep to the eye, from the phrase line on (in a build, from every bar line)
+    const inPhrase = mod(fin(a.beatIndex, 0), 16) + phase, gone = clamp01((s.chapter === 'build' ? inBar : inPhrase) / 4), swell = Math.sin(Math.PI * gone);
+    this.uWave.value.set(L.wave * swell, 3.2 * (1 - gone), 7 * L.wave * swell * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
     const held = s.chapter === 'build' && s.toDrop !== null ? 1 - 0.9 * step(1, 0.2, s.toDrop) : 1;
     this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held), L.fall, L.haze);
