@@ -1,14 +1,15 @@
 // Interrupted changes (PR 54's gate, round 2, M1 and M2, on 8e7f27a): a field of the contract, and the mix, never jump
 // while their show is on screen, whatever arrives and in whatever order. The gate's own rows, then one table: the state
-// when the first event lands x a chain of one, two and three events (keys, locks, a drop, the music changing its mind,
-// a lock let go) x the gap between them.
+// when the first event lands x a chain of one, two and three events (keys, locks, a drop, the decks calling the
+// hand-over off, a lock let go) x the gap between them. A drop changes the chapter of the story, never the show.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Director, MIN_SHOW_BEATS, Slot } from '../src/visualizer/director';
+import { Director, Slot } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
+import { PEAK_BEATS } from '../src/visualizer/story';
 import { HAND_OVERS, HandOver, plan } from '../src/visualizer/transitions';
 
 interface Spy extends Scene { updates: number }
@@ -78,15 +79,10 @@ function fork(s: Sim, seed: number): Sim {
 class Sim {
   t = 0; b = 0; prevB = -1e-9; bd = false; bpm = 128;
   last: AudioFrame;
-  /** The beat the last change that brought in a new show for the kick began (8e7f27a's drop clock: 0 before any). */
-  peakAt = 0;
   /** The show that was on screen before the one on screen now. */
   gone: Scene | null = null;
-  private known = new Set<Slot>();
-  private change: unknown = null;
   private onScreen: Scene;
   constructor(public d: Director) {
-    this.known.add(d.cur);
     this.onScreen = d.cur.scene;
     this.last = frame(0, this.bpm, false, 0, 1 / 60);
   }
@@ -100,13 +96,9 @@ class Sim {
     this.observe();
     return a;
   }
-  /** After an update or a key: the drop clock 8e7f27a kept, and which show was on screen before. */
+  /** After an update or a key: which show was on screen before. */
   observe(): void {
-    const d = this.d, c = d.change;
-    if (c && c !== this.change && !this.known.has(d.cur) && d.cur.role === 'peak') this.peakAt = this.last.beatPos;
-    this.change = c;
-    this.known.add(d.cur);
-    if (d.prev) this.known.add(d.prev);
+    const d = this.d;
     const on = shown(d).scene;
     if (on !== this.onScreen) { this.gone = this.onScreen; this.onScreen = on; }
   }
@@ -168,9 +160,14 @@ const atRest = function (v: Drawn): boolean { return v.exit === 0 && v.arrive ==
 class Watch {
   last: Map<Scene, Drawn>;
   fault: string | null = null;
+  private change: Director['change'] = null;
   constructor(public d: Director) { this.last = drawnNow(d); }
-  frame(dropFrame: boolean, when: string): void {
+  frame(when: string): void {
     const now = drawnNow(this.d);
+    // a cut a show declared under its own moves falls where it was planned, on the way on: the picture may cut there
+    const ch = this.d.change || this.change; // (it may end on the cut's own frame)
+    const cuts = !!ch && ch.plan.style === 'cut' && ch.dir > 0;
+    this.change = this.d.change;
     const bad = (why: string): void => { if (!this.fault) this.fault = when + ': ' + why; };
     for (const [s, v] of now) {
       for (const k of ['exit', 'arrive', 'share'] as const) if (!(v[k] >= 0 && v[k] <= 1)) bad(s.name + ' ' + k + ' ' + v[k]);
@@ -178,16 +175,15 @@ class Watch {
       if (p) {
         if (Math.abs(v.exit - p.exit) > STEP) bad(s.name + ' exit ' + p.exit.toFixed(3) + ' -> ' + v.exit.toFixed(3));
         if (Math.abs(v.arrive - p.arrive) > STEP) bad(s.name + ' arrive ' + p.arrive.toFixed(3) + ' -> ' + v.arrive.toFixed(3));
-        // a drop cuts on its kick (the contract's rule 2): the picture may cut on the drop's own frame, nothing else
-        if (!dropFrame && Math.abs(v.share - p.share) > STEP) bad(s.name + ' share ' + p.share.toFixed(3) + ' -> ' + v.share.toFixed(3));
+        if (!cuts && Math.abs(v.share - p.share) > STEP) bad(s.name + ' share ' + p.share.toFixed(3) + ' -> ' + v.share.toFixed(3));
         if (!atRest(p) && !atRest(v)) {
           if (v.own !== p.own) bad(s.name + ' own ' + p.own + ' -> ' + v.own + ' (not at rest)');
           if (v.moment !== p.moment) bad(s.name + ' moment ' + p.moment + ' -> ' + v.moment + ' (not at rest)');
           if (v.moveBeats !== p.moveBeats) bad(s.name + ' moveBeats ' + p.moveBeats + ' -> ' + v.moveBeats + ' (not at rest)');
         }
-      } else if (!dropFrame && v.share > STEP) bad(s.name + ' appears at share ' + v.share.toFixed(3));
+      } else if (!cuts && v.share > STEP) bad(s.name + ' appears at share ' + v.share.toFixed(3));
     }
-    for (const [s, p] of this.last) if (!now.has(s) && !dropFrame && p.share > STEP) bad(s.name + ' vanishes from share ' + p.share.toFixed(3));
+    for (const [s, p] of this.last) if (!now.has(s) && !cuts && p.share > STEP) bad(s.name + ' vanishes from share ' + p.share.toFixed(3));
     // a hand-over that cannot run back is never run back once its picture has left the leaving show
     const c = this.d.change;
     if (c && this.d.prev && !backOf(c.plan.style) && pictureShare(this.d) > 0 && c.dir < 0) bad(c.plan.style + ' runs back at p ' + this.d.mix.toFixed(3));
@@ -195,24 +191,23 @@ class Watch {
   }
 }
 
-type Ev = 'next' | 'prev' | 'lock-shown' | 'lock-other' | 'lock-third' | 'drop' | 'calloff' | 'release';
-const EVENTS: Ev[] = ['next', 'prev', 'lock-shown', 'lock-other', 'lock-third', 'drop', 'calloff', 'release'];
+type Ev = 'next' | 'prev' | 'lock-shown' | 'lock-other' | 'lock-third' | 'drop' | 'decks-back' | 'release';
+const EVENTS: Ev[] = ['next', 'prev', 'lock-shown', 'lock-other', 'lock-third', 'drop', 'decks-back', 'release'];
 const GAPS = [0, 0.25, 0.5, 2];
 
-/** The casts: own moves (an own exit at a breakdown, an own entrance at one) and plain shows. */
+/** The casts: own moves (an own exit, an own entrance) and plain shows. */
 function ownCast(): Spy[] {
   return [show('A', 'peak', { exit: { break: own(8, 'fade') } }), show('G', 'break', { arrive: { break: own(12, 'fade') } }), show('K', 'peak'), show('Q', 'peak')];
 }
 function plainCast(): Spy[] { return [show('P', 'peak'), show('R', 'break'), show('K', 'peak'), show('Q', 'peak')]; }
 
-/** `first` comes in by a lock with the kick on (a peak show), plays its 16 bars, then the breakdown begins. */
-function toBreakdown(s: Sim, first: Scene): void {
-  s.bd = false;
-  s.d.lock(first, false);
-  s.until(function () { return s.d.cur.scene === first && !s.d.change; }, 8, COARSE);
+/** `first` comes in by a lock and settles, then the decks hand over to `to`. */
+function handing(s: Sim, first: string, to: string): void {
+  s.d.lock(byName(s.d, first), false);
+  s.until(function () { return s.d.cur.scene.name === first && !s.d.change; }, 8, COARSE);
   s.d.lock(null, false);
-  s.beats(MIN_SHOW_BEATS + 2, COARSE);
-  s.bd = true;
+  s.beats(8, COARSE);
+  s.d.handOver(to, s.last);
 }
 const byName = function (d: Director, n: string): Scene { return d.scenes.filter(function (x) { return x.name === n; })[0]; };
 const exitOf = function (d: Director, n: string): number { return d.prev && d.prev.scene.name === n ? d.prev.frame.exit : d.cur.scene.name === n ? d.cur.frame.exit : -1; };
@@ -228,43 +223,43 @@ const SETUPS: Setup[] = [
     return ok && !s.d.change;
   } },
   { name: 'OUT (an own exit at 0.5)', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     return s.until(function () { return !!s.d.change && s.d.mix === 0 && exitOf(s.d, 'A') >= 0.5; }, 24);
   } },
   { name: 'MIX at 0.3 (no own move)', cast: plainCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'P'));
+    handing(s, 'P', 'R');
     return s.until(function () { return !!s.d.change && s.d.mix >= 0.3; }, 32);
   } },
   { name: 'MIX at 0.7 (no own move)', cast: plainCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'P'));
+    handing(s, 'P', 'R');
     return s.until(function () { return !!s.d.change && s.d.mix >= 0.7; }, 32);
   } },
   { name: 'MIX at 0.3 (an own exit done, an own entrance to come)', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     return s.until(function () { return !!s.d.change && s.d.mix >= 0.3; }, 32);
   } },
   { name: 'MIX at 0.7 (an own exit done, an own entrance to come)', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     return s.until(function () { return !!s.d.change && s.d.mix >= 0.7; }, 32);
   } },
   { name: 'IN (an own entrance at 0.5)', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     return s.until(function () { return !!s.d.change && s.d.mix === 1 && arriveOf(s.d, 'G') >= 0.5; }, 32);
   } },
   { name: 'MIX at 0.3 of a key, an own exit carried out', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     if (!s.until(function () { return !!s.d.change && s.d.mix === 0 && exitOf(s.d, 'A') >= 0.5; }, 24)) return false;
     s.key(byName(s.d, 'K'));
     return s.until(function () { return !!s.d.change && s.d.cur.scene.name === 'K' && s.d.mix >= 0.3; }, 4);
   } },
   { name: 'MIX at 0.7 of a key, an own entrance carried back', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     if (!s.until(function () { return !!s.d.change && s.d.mix === 1 && arriveOf(s.d, 'G') >= 0.5; }, 32)) return false;
     s.key(byName(s.d, 'K'));
     return s.until(function () { return !!s.d.change && s.d.cur.scene.name === 'K' && s.d.mix >= 0.7; }, 4);
   } },
   { name: 'a carried exit running back (a key back to its show)', cast: ownCast, reach: function (s) {
-    toBreakdown(s, byName(s.d, 'A'));
+    handing(s, 'A', 'G');
     if (!s.until(function () { return !!s.d.change && s.d.mix === 0 && exitOf(s.d, 'A') >= 0.5; }, 24)) return false;
     s.key(byName(s.d, 'K'));
     if (!s.until(function () { return !!s.d.change && s.d.cur.scene.name === 'K' && s.d.mix >= 0.3; }, 4)) return false;
@@ -287,7 +282,7 @@ function g7Row(start: Sim | null, chain: Ev[], gap: number, seed: number): strin
     const d = s.d;
     const w = new Watch(d);
     let n = 0;
-    const tick = function (drop: boolean): void { s.step(drop ? { onDrop: true } : undefined); w.frame(drop, 'frame ' + (++n)); };
+    const tick = function (drop: boolean): void { s.step(drop ? { onDrop: true } : undefined); w.frame('frame ' + (++n)); };
     for (let i = 0; i < chain.length; i++) {
       if (i > 0 && gap > 0) { const end = s.b + gap; while (s.b < end - 1e-9) tick(false); }
       const e = chain[i];
@@ -301,7 +296,7 @@ function g7Row(start: Sim | null, chain: Ev[], gap: number, seed: number): strin
       else if (e === 'lock-other') d.lock(other || third, false);
       else if (e === 'lock-third') d.lock(third, false);
       else if (e === 'release') d.lock(null, false);
-      else if (e === 'calloff') s.bd = !s.bd;
+      else if (e === 'decks-back') d.handOver((other || third).name, s.last);
       else if (e === 'drop') { s.bd = false; tick(true); }
       // a key acts at once; check its frame's fields too (what the page would draw next comes from them)
       if (w.fault) return w.fault;
@@ -357,8 +352,8 @@ for (const setup of SETUPS) {
 
 // ======================================================================================================================
 // PR 83's gate, round 1: the real shows' plans, and who owns the change. The table above met only own moves under a
-// fade; thirteen of the real shows come in on a drop by their own entrance under a CUT (mix 0), and a change the
-// MUSIC began keeps the music's word unless a key takes it over.
+// fade; the real shows make many shapes of a hand-over, and a hand-over the DECKS (or the end of the story) began keeps
+// their word unless a key takes it over.
 // ======================================================================================================================
 
 /** The real shows' moves, read from their source (each `moves: Moves = {...}` literal under src/visualizer/scenes). */
@@ -379,52 +374,44 @@ function realMoves(): Array<{ name: string; moves: Moves }> {
   return out;
 }
 
-/** Every distinct plan the real shows make for a moment the music begins: one leaving and one arriving show each. */
-interface Shape { moment: Moment; key: string; leave: Moves | undefined; arrive: Moves | undefined }
+/** Every distinct plan the real shows make for a hand-over between two tracks: one leaving and one arriving show each. */
+interface Shape { key: string; leave: Moves | undefined; arrive: Moves | undefined }
 function realShapes(): Shape[] {
   const real = realMoves();
   const sides: Array<Moves | undefined> = [undefined as Moves | undefined].concat(real.map(function (r) { return r.moves; }));
+  // and what a story to come may declare: a cut under its own moves, a long exit
+  sides.push({ exit: { phrase: own(16, 'cut') }, arrive: { phrase: own(4, 'cut') } }, { exit: { phrase: own(12, 'add') }, arrive: { phrase: own(16, 'add') } });
   const out: Shape[] = [];
   const keys = new Set<string>();
-  for (const moment of ['drop', 'break', 'return', 'phrase'] as Moment[]) for (const L of sides) for (const A of sides) {
-    const pl = plan(moment, show('L', 'peak', L), show('A', 'peak', A), function () { return 0.3; }, null);
+  for (const L of sides) for (const A of sides) {
+    const pl = plan('phrase', show('L', 'peak', L), show('A', 'peak', A), function () { return 0.3; }, null);
     const kind = pl.style === 'cut' || pl.style === 'fade' || pl.style === 'add' ? pl.style : 'named';
-    const key = moment + ' out ' + (pl.outOwn ? pl.out.toFixed(2) : '-') + ' mix ' + kind + ' ' + pl.mix.toFixed(2) + ' in ' + (pl.inOwn ? pl.into.toFixed(2) : '-');
+    const key = 'out ' + (pl.outOwn ? pl.out.toFixed(2) : '-') + ' mix ' + kind + ' ' + pl.mix.toFixed(2) + ' in ' + (pl.inOwn ? pl.into.toFixed(2) : '-');
     if (keys.has(key)) continue;
     keys.add(key);
-    out.push({ moment, key, leave: L, arrive: A });
+    out.push({ key, leave: L, arrive: A });
   }
   return out;
 }
 
-/** Steers the music's picks of the next show for a setup (re-installed on every fork: it holds the director). */
-function steer(d: Director, want: { [k: string]: Scene | undefined }): void {
-  const proto = Director.prototype as unknown as { pick: (k: string) => Scene };
-  (d as unknown as { pick: (k: string) => Scene }).pick = function (k: string): Scene { return want[k] || proto.pick.call(d, k); };
-}
-
-type Owner = 'music' | 'key' | 'lock';
-type Hit = 'key back' | 'key on' | 'two quick keys' | 'lock back' | 'lock on' | 'lock third' | 'drop'
-  | 'lock on, the music turns, let go' | 'lock on, then Shift+Right' | 'lock on, let go, then a drop';
-const HITS: Hit[] = ['key back', 'key on', 'two quick keys', 'lock back', 'lock on', 'lock third', 'drop'];
+type Owner = 'decks' | 'key' | 'lock';
+type Hit = 'key back' | 'key on' | 'two quick keys' | 'lock back' | 'lock on' | 'lock third' | 'drop' | 'decks back'
+  | 'lock on, the decks call it off, let go' | 'lock on, then Shift+Right' | 'lock on, let go, then a drop';
+const HITS: Hit[] = ['key back', 'key on', 'two quick keys', 'lock back', 'lock on', 'lock third', 'drop', 'decks back'];
 /** Round 3 (the gate's major 2): a lock on the arriving show takes the change over, whatever follows it. */
-const LOCK_HITS: Hit[] = ['lock on, the music turns, let go', 'lock on, then Shift+Right', 'lock on, let go, then a drop'];
+const LOCK_HITS: Hit[] = ['lock on, the decks call it off, let go', 'lock on, then Shift+Right', 'lock on, let go, then a drop'];
 type When = 'OUT' | 'MIX' | 'after the cut' | 'IN';
 interface OwnSetup {
   name: string; owner: Owner; when: When; base: boolean; cast: Spy[];
-  build: (s: Sim, want: { [k: string]: Scene | undefined }) => boolean;
+  build: (s: Sim) => boolean;
 }
-/** BACK_BEATS: a return brings in a new show only when the show that left is older than this. */
-const BACK = 16;
-
-/** The cast of a setup: X leaves, Y comes in, T1 and T2 are other shows (T2 comes in on its own drop entrance under a cut). */
+/** The cast of a setup: X leaves, Y comes in, T1 and T2 are other shows. */
 function castOf(leave: Moves | undefined, arrive: Moves | undefined): Spy[] {
-  return [show('X', 'both', leave), show('Y', 'both', arrive), show('T1', 'both'), show('T2', 'both', { arrive: { drop: own(1, 'cut') } })];
+  return [show('X', 'both', leave), show('Y', 'both', arrive), show('T1', 'both'), show('T2', 'both')];
 }
 const sceneNamed = function (d: Director, n: string): Scene { return d.scenes.filter(function (x) { return x.name === n; })[0]; };
-/** `n` takes the screen by a lock, the music as `bd` says (its role: what the music wants), and is let go at rest. */
-function onScreen(s: Sim, n: string, bd: boolean): boolean {
-  s.bd = bd;
+/** `n` takes the screen by a lock and is let go at rest. */
+function onScreen(s: Sim, n: string): boolean {
   s.d.lock(sceneNamed(s.d, n), false);
   const ok = s.until(function () { return s.d.cur.scene.name === n && !s.d.change; }, 8, COARSE);
   s.d.lock(null, false);
@@ -449,65 +436,46 @@ function whensOf(pl: { out: number; mix: number; into: number; outOwn: boolean; 
 }
 
 /**
- * The setups: every real shape the music begins, at each of its moments; a key's and a lock's change; and changes
- * begun in the middle of an own move (base over 0): a drop into a show with its own entrance under a cut, and a key.
+ * The setups: every real shape of a hand-over, at each of its parts; a key's and a lock's change; and changes begun in
+ * the middle of an own move (base over 0).
  */
 function ownSetups(): OwnSetup[] {
   const out: OwnSetup[] = [];
   for (const sh of realShapes()) {
-    const pl = plan(sh.moment, show('L', 'peak', sh.leave), show('A', 'peak', sh.arrive), function () { return 0.3; }, null);
+    const pl = plan('phrase', show('L', 'peak', sh.leave), show('A', 'peak', sh.arrive), function () { return 0.3; }, null);
     for (const when of whensOf(pl)) {
-      out.push({ name: 'the music: ' + sh.key + ', at ' + when, owner: 'music', when, base: false, cast: castOf(sh.leave, sh.arrive), build: function (s, want) {
-        const d = s.d;
-        if (sh.moment === 'drop') { if (!onScreen(s, 'X', true)) return false; want.peak = sceneNamed(d, 'Y'); s.bd = false; s.step({ onDrop: true }); }
-        else if (sh.moment === 'break') { if (!onScreen(s, 'X', false)) return false; s.beats(MIN_SHOW_BEATS + 2, COARSE); want.break = sceneNamed(d, 'Y'); s.bd = true; }
-        else if (sh.moment === 'return') { if (!onScreen(s, 'X', true)) return false; s.beats(BACK + 2, COARSE); want.peak = sceneNamed(d, 'Y'); s.bd = false; }
-        else { if (!onScreen(s, 'X', false)) return false; const t0 = d.cur.startTime; while (s.t < t0 + 195) s.step(undefined, COARSE); want.peak = sceneNamed(d, 'Y'); }
-        if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y'; }, 40)) return false;
-        return d.change!.plan.moment === sh.moment && armAt(s, when);
+      out.push({ name: 'the decks: ' + sh.key + ', at ' + when, owner: 'decks', when, base: false, cast: castOf(sh.leave, sh.arrive), build: function (s) {
+        if (!onScreen(s, 'X')) return false;
+        s.beats(8, COARSE);
+        return s.d.handOver('Y', s.last) && armAt(s, when);
       } });
     }
   }
   for (const owner of ['key', 'lock'] as Owner[]) {
     out.push({ name: 'a ' + owner + ': manual, at MIX', owner, when: 'MIX', base: false, cast: castOf(undefined, undefined), build: function (s) {
-      if (!onScreen(s, 'X', false)) return false;
+      if (!onScreen(s, 'X')) return false;
       if (owner === 'key') s.key(sceneNamed(s.d, 'Y')); else s.d.lock(sceneNamed(s.d, 'Y'), false);
       return armAt(s, 'MIX');
     } });
   }
-  // base over 0: X comes in on its own 12-beat entrance at a breakdown; half way in, a drop cuts to Y (its own entrance
-  // under a cut), or a key takes Y in: either carries X's entrance back
-  for (const by of ['drop', 'key'] as const) {
+  // base over 0: X comes in on its own 12-beat entrance; half way in, the decks hand over to Y (its own entrance under a
+  // cut), or a key takes Y in: either carries X's entrance back
+  for (const by of ['decks', 'key'] as const) for (const when of (by === 'decks' ? ['MIX', 'IN'] : ['MIX']) as When[]) {
     out.push({
-      name: 'base over 0: a ' + by + ' half way into an own 12-beat entrance, then ' + (by === 'drop' ? 'after the cut' : 'at MIX'),
-      owner: by === 'drop' ? 'music' : 'key', when: by === 'drop' ? 'after the cut' : 'MIX', base: true,
-      cast: castOf({ arrive: { break: own(12, 'fade') } }, { arrive: { drop: own(1, 'cut') } }),
-      build: function (s, want) {
+      name: 'base over 0: the ' + by + ' half way into an own 12-beat entrance, then at ' + when, owner: by, when, base: true,
+      cast: castOf({ arrive: { break: own(12, 'fade') } }, { arrive: { phrase: own(8, 'cut') } }),
+      build: function (s) {
         const d = s.d;
-        if (!onScreen(s, 'T1', false)) return false;
-        s.beats(MIN_SHOW_BEATS + 2, COARSE);
-        want.break = sceneNamed(d, 'X');
-        s.bd = true;
+        if (!onScreen(s, 'T1')) return false;
+        s.beats(8, COARSE);
+        d.handOver('X', s.last);
         if (!s.until(function () { return !!d.change && d.mix === 1 && d.cur.scene.name === 'X' && d.cur.frame.arrive >= 0.5; }, 40)) return false;
-        want.peak = sceneNamed(d, 'Y');
-        if (by === 'drop') { s.bd = false; s.step({ onDrop: true }); } else s.key(sceneNamed(d, 'Y'));
+        if (by === 'decks') { d.handOver('Y', s.last); s.observe(); } else s.key(sceneNamed(d, 'Y'));
         if (!d.change || d.change.base <= 0 || d.cur.scene.name !== 'Y') return false;
-        return by === 'drop' ? s.until(function () { return d.cur.frame.arrive >= 0.3; }, 2) : armAt(s, 'MIX');
+        return armAt(s, by === 'decks' && when === 'MIX' && d.change.plan.mix <= 0 ? 'IN' : when);
       },
     });
   }
-  // Round 3: a young peak show (X, in by a drop) and a breakdown at once: the music goes straight back to the rest show
-  // (Y). A drop now does not cut (X is under DROP_CUT_BEATS old) and turns the music's change back: unless a lock took it
-  out.push({ name: 'the music: a breakdown just after a drop, back to the rest show, at MIX', owner: 'music', when: 'MIX', base: false, cast: castOf(undefined, undefined), build: function (s, want) {
-    const d = s.d;
-    if (!onScreen(s, 'Y', true)) return false;
-    want.peak = sceneNamed(d, 'X');
-    s.bd = false; s.step({ onDrop: true });
-    if (!s.until(function () { return !d.change && d.cur.scene.name === 'X'; }, 4)) return false;
-    s.bd = true;
-    if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y'; }, 4)) return false;
-    return d.change!.plan.moment === 'return' && !!d.change!.serves && armAt(s, 'MIX');
-  } });
   return out;
 }
 
@@ -517,31 +485,28 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
   return withRandom(seed, function () {
     const s = fork(start, seed);
     const d = s.d;
-    const want: { [k: string]: Scene | undefined } = { peak: sceneNamed(d, 'T2') };
-    steer(d, want);
     const w = new Watch(d);
     let n = 0;
-    const tick = function (drop: boolean): void { s.step(drop ? { onDrop: true } : undefined); w.frame(drop, 'frame ' + (++n)); };
+    const tick = function (drop: boolean): void { s.step(drop ? { onDrop: true } : undefined); w.frame('frame ' + (++n)); };
     const c = d.change!;
     const prevName = d.prev!.scene.name, curName = d.cur.scene.name;
     const list = d.scenes.map(function (x) { return x.name; });
     // where a key counts from: the show on screen, or a key's or a lock's own change's target
-    const from = setup.owner !== 'music' ? (c.dir > 0 ? curName : prevName) : shown(d).scene.name;
+    const from = setup.owner !== 'decks' ? (c.dir > 0 ? curName : prevName) : shown(d).scene.name;
     let expect: string | null = null; // the show a key went to: the screen settles on it and stays there
-    let stays = true;                 // ...while the music does not change its mind
-    let notBack = false;              // the music never takes the lock's change back to the leaving show
+    let notBack = false;              // nothing takes the lock's change back to the leaving show
     const lockOn = function (): string | null {
       d.lock(sceneNamed(d, curName), false);
       tick(false);
       return w.fault;
     };
-    if (hit === 'lock on, the music turns, let go') {
+    if (hit === 'lock on, the decks call it off, let go') {
       if (lockOn()) return w.fault;
-      s.bd = !s.bd;
+      if (d.handOver(prevName, s.last)) return 'the decks took a locked show';
       const end = s.b + 0.25;
       while (s.b < end - 1e-9) { tick(false); if (w.fault) return w.fault; }
       d.lock(null, false);
-      expect = curName; stays = false;
+      expect = curName;
     } else if (hit === 'lock on, then Shift+Right') {
       if (lockOn()) return w.fault;
       s.key(1);
@@ -564,7 +529,12 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
     } else if (hit === 'lock back') d.lock(sceneNamed(d, prevName), false);
     else if (hit === 'lock on') d.lock(sceneNamed(d, curName), false);
     else if (hit === 'lock third') d.lock(sceneNamed(d, 'T1'), false);
-    else { s.bd = false; tick(true); }
+    else if (hit === 'decks back') {
+      const went = d.handOver(prevName, s.last);
+      if (went === (setup.owner === 'lock')) return went ? 'the decks took a locked show' : 'the decks were refused';
+      expect = went ? prevName : curName;
+    }
+    else { tick(true); if (setup.owner === 'decks') expect = curName; } // a drop turns nothing
     if (w.fault) return w.fault;
     const end = s.b + 96;
     do { tick(false); if (w.fault) return w.fault; } while ((d.change || (d.locked && d.cur.scene !== d.locked)) && s.b < end);
@@ -572,14 +542,13 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
     if (d.locked && d.cur.scene !== d.locked) return 'settled on ' + d.cur.scene.name + ', the lock is on ' + d.locked.name;
     if (notBack && d.cur.scene.name === prevName) return 'the drop took the lock\'s change back to ' + prevName;
     if (expect !== null) {
-      if (d.cur.scene.name !== expect) return 'the key went to ' + expect + ', the screen settled on ' + d.cur.scene.name;
-      if (!stays) return null;
-      // a key's change is never undone by the music: the show stays while the music does not change its mind
+      if (d.cur.scene.name !== expect) return hit + ' went to ' + expect + ', the screen settled on ' + d.cur.scene.name;
+      // and the show stays
       const stay = s.b + 16;
       while (s.b < stay) {
         tick(false);
         if (w.fault) return w.fault;
-        if (d.change || d.cur.scene.name !== expect) return 'the music took the key back: ' + (d.change ? 'a change to ' + d.cur.scene.name : d.cur.scene.name);
+        if (d.change || d.cur.scene.name !== expect) return 'the show did not stay: ' + (d.change ? 'a change to ' + d.cur.scene.name : d.cur.scene.name);
       }
     }
     return null;
@@ -589,29 +558,27 @@ function ownRow(start: Sim | null, setup: OwnSetup, hit: Hit, seed: number): str
 function ownStart(setup: OwnSetup): Sim | null {
   return withRandom(9, function () {
     const s = new Sim(new Director(setup.cast.map(function (x) { return show(x.name, x.kind, x.moves); }), 0, 9));
-    const want: { [k: string]: Scene | undefined } = {};
-    steer(s.d, want);
-    return setup.build(s, want) ? s : null;
+    return setup.build(s) ? s : null;
   });
 }
 const OWN_SETUPS = ownSetups();
 const pickSetup = function (re: RegExp, when?: When): OwnSetup { return OWN_SETUPS.filter(function (x) { return re.test(x.name) && (!when || x.when === when); })[0]; };
 
 // ---- The gate's rows (red on 575154c) ----
-test('PR 83 gate 1: a drop cuts into an own entrance, carrying another (base over 0); a key back to the show it cut from: no freeze, no cut on a frame that is no drop', function () {
-  const setup = pickSetup(/^base over 0: a drop/);
+test('PR 83 gate 1: a hand-over carrying another show\'s entrance (base over 0); a key back to the show it left: no freeze, no cut', function () {
+  const setup = pickSetup(/^base over 0: the decks/);
   assert.equal(ownRow(ownStart(setup), setup, 'key back', 21), null);
 });
-test('PR 83 gate 1: a drop cuts into an own entrance (base 0); a lock back to the show it cut from: no cut on a frame that is no drop', function () {
-  const setup = pickSetup(/^the music: drop out - mix cut/);
+test('PR 83 gate 1: a cut into an own entrance (base 0); a lock back to the show it cut from: no cut on the way back', function () {
+  const setup = pickSetup(/^the decks: out .* mix cut/, 'after the cut');
   assert.equal(ownRow(ownStart(setup), setup, 'lock back', 24), null);
 });
-test('PR 83 gate 2: a key back during a breakdown\'s change is not taken back by the music a frame later', function () {
-  const setup = pickSetup(/^the music: break/, 'MIX');
+test('PR 83 gate 2: a key back during a hand-over is not taken back a frame later', function () {
+  const setup = pickSetup(/^the decks/, 'MIX');
   assert.equal(ownRow(ownStart(setup), setup, 'key back', 22), null);
 });
-test('PR 83 gate 2: two quick keys during a breakdown\'s change step two', function () {
-  const setup = pickSetup(/^the music: break/, 'MIX');
+test('PR 83 gate 2: two quick keys during a hand-over step two', function () {
+  const setup = pickSetup(/^the decks/, 'MIX');
   assert.equal(ownRow(ownStart(setup), setup, 'two quick keys', 23), null);
 });
 
@@ -644,54 +611,38 @@ test('owners table: every plan shape the real shows make x who began the change 
   assert.deepEqual(faults.slice(0, 12), [], faults.length + ' of ' + rows + ' rows fail');
 });
 
-// ---- PR 83's gate, round 2, major 2 (red on d2dc469): a lock on the arriving show takes the music's change over ----
-test('PR 83 gate r2 major 2: a lock on the show a breakdown brings in; the music turns and the lock is let go: the locked show stays', function () {
-  const setup = pickSetup(/^the music: break/, 'MIX');
-  assert.equal(ownRow(ownStart(setup), setup, 'lock on, the music turns, let go', 61), null);
+// ---- PR 83's gate, round 2, major 2 (red on d2dc469): a lock on the arriving show takes the change over ----
+test('PR 83 gate r2 major 2: a lock on the show the decks bring in; the decks call it off and the lock is let go: the locked show stays', function () {
+  const setup = pickSetup(/^the decks/, 'MIX');
+  assert.equal(ownRow(ownStart(setup), setup, 'lock on, the decks call it off, let go', 61), null);
 });
-test('PR 83 gate r2 major 2: a lock on the show a breakdown brings in (p under 0.5), then Shift+Right: a step from the locked show', function () {
-  const setup = pickSetup(/^the music: break/, 'MIX');
+test('PR 83 gate r2 major 2: a lock on the show the decks bring in (p under 0.5), then Shift+Right: a step from the locked show', function () {
+  const setup = pickSetup(/^the decks/, 'MIX');
   assert.equal(ownRow(ownStart(setup), setup, 'lock on, then Shift+Right', 62), null);
 });
-test('PR 83 gate r2 major 2: a lock on the rest show the music goes back to from a young peak show, let go, then a drop: the music does not take the lock\'s change back', function () {
-  const setup = pickSetup(/^the music: a breakdown just after a drop/);
+test('PR 83 gate r2 major 2: a lock on the show the decks bring in, let go, then a drop: the drop does not take the change back', function () {
+  const setup = pickSetup(/^the decks/, 'MIX');
   assert.equal(ownRow(ownStart(setup), setup, 'lock on, let go, then a drop', 63), null);
 });
 
-// ---- PR 83's gate, round 3, minor 1: a key or a lock that takes over a return to the show that left makes its 16 bars new ----
-test('PR 83 gate r3 minor 1: a key or a lock takes over the return to the peak show that left; then a breakdown: the show holds its 16 bars', function () {
-  const faults: string[] = [];
+// ---- PR 83's gate, round 3, minor 1: a key or a lock that brings back a show that was leaving gives it its time anew ----
+test('PR 83 gate r3 minor 1: a key or a lock back to a show whose story was told: it plays on, and is not taken away on the next phrase line', function () {
   for (const by of ['key', 'lock'] as const) {
-    const r = withRandom(35, function (): string | null {
-      const s = new Sim(new Director(castOf(undefined, undefined), 0, 35));
-      const want: { [k: string]: Scene | undefined } = {};
-      steer(s.d, want);
+    withRandom(35, function () {
+      const s = new Sim(new Director(castOf({ exit: { break: own(8, 'fade') } }, undefined), 0, 35));
       const d = s.d;
-      if (!onScreen(s, 'X', false)) return 'not built';
-      s.beats(MIN_SHOW_BEATS + 2, COARSE);
-      want.break = sceneNamed(d, 'Y');
-      s.bd = true;                                   // the breakdown takes X to the rest show Y
-      if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y'; }, 8)) return 'not built';
-      if (!s.until(function () { return !d.change; }, 40)) return 'not built';
-      s.bd = false;                                  // the kick is back at once: the music goes back to X (the same slot)
-      if (!s.until(function () { return !!d.change && d.cur.scene.name === 'X'; }, 16)) return 'not built';
-      if (d.change!.plan.moment !== 'return') return 'not built: ' + d.change!.plan.moment;
+      assert.ok(onScreen(s, 'X'));
+      s.step({ onDrop: true });
+      assert.ok(s.until(function () { return !!d.change; }, 200), 'its story is told');
+      s.beats(4);
+      assert.ok(d.prev && d.prev.scene.name === 'X' && d.prev.frame.exit > 0, 'it is leaving');
       if (by === 'key') s.key(sceneNamed(d, 'X')); else d.lock(sceneNamed(d, 'X'), false);
-      if (!s.until(function () { return !d.change; }, 16)) return 'the return did not end';
+      assert.ok(s.until(function () { return !d.change; }, 16) && d.cur.scene.name === 'X', by + ': it is back');
       d.lock(null, false);
-      const came = s.b;
-      // a breakdown later than BACK beats (sooner, the music goes straight back to the rest show, the rule for a drop
-      // it takes back) and well inside the 16 bars
-      s.beats(BACK + 4);
-      if (d.change || d.cur.scene.name !== 'X') return 'X did not stay with the kick';
-      s.bd = true;
-      if (!s.until(function () { return !!d.change; }, MIN_SHOW_BEATS)) return 'no breakdown change';
-      const held = s.b - came;
-      return held >= MIN_SHOW_BEATS - 0.05 ? null : by + ': the breakdown took X ' + held.toFixed(2) + ' beats after the ' + by + '\'s return ended';
+      const end = s.b + PEAK_BEATS - 16;
+      while (s.b < end) { s.step(); assert.equal(d.change, null, by + ': taken away again at beat ' + s.b.toFixed(1)); }
     });
-    if (r) faults.push(r);
   }
-  assert.deepEqual(faults, []);
 });
 
 // ======================================================================================================================
@@ -706,41 +657,24 @@ const STYLE_PS = [0.1, 0.3, 0.5, 0.8];
 
 /**
  * X on screen, then a change to Y by `style` alone, at p (a rehearsal's change, ?look=<style>; the rehearsal is then let
- * go so that locks and the rules act). A cut has no p between 0 and 1 on the page (its MIX is 0 beats: a drop into an
- * own entrance under it): it is the drop into T2's own entrance, at that entrance's own p.
+ * go so that locks and the rules act). A cut has no p between 0 and 1 (its MIX is 0 beats: it goes under an own entrance):
+ * it is the hand-over to Y's own entrance under a cut, at that entrance's own p.
  */
 function styleStart(style: HandOver, p: number): Sim | null {
   return withRandom(41, function () {
-    const s = new Sim(new Director(castOf(undefined, undefined), 0, 41));
-    const want: { [k: string]: Scene | undefined } = {};
-    steer(s.d, want);
+    const cut = style === 'cut' ? { arrive: { phrase: own(8, 'cut') } } : undefined;
+    const s = new Sim(new Director(castOf(undefined, cut), 0, 41));
     const d = s.d;
     if (style === 'cut') {
-      if (!onScreen(s, 'X', true)) return null;
-      want.peak = sceneNamed(d, 'T2');
-      s.bd = false; s.step({ onDrop: true });
+      if (!onScreen(s, 'X')) return null;
+      d.handOver('Y', s.last);
       if (!d.change || d.change.plan.style !== 'cut') return null;
-      return s.until(function () { return !!d.change && d.cur.frame.arrive >= p; }, 2) ? s : null;
+      return s.until(function () { return !!d.change && d.cur.frame.arrive >= p; }, 12) ? s : null;
     }
     d.rehearse(style, [sceneNamed(d, 'X'), sceneNamed(d, 'Y')]);
     if (!s.until(function () { return !!d.change && d.cur.scene.name === 'Y' && d.mix >= p; }, 48)) return null;
     (d as unknown as { look: unknown }).look = null;
     return d.change!.plan.style === style ? s : null;
-  });
-}
-/** A drop into Y (no own entrance) that picks flash-cut, at p: the reviewer's frame. */
-function flashCutStart(p: number): Sim | null {
-  return withRandom(43, function () {
-    const s = new Sim(new Director(castOf(undefined, undefined), 0, 43));
-    const want: { [k: string]: Scene | undefined } = {};
-    steer(s.d, want);
-    const d = s.d;
-    if (!onScreen(s, 'X', true)) return null;
-    want.peak = sceneNamed(d, 'Y');
-    (d as unknown as { rnd: () => number }).rnd = function () { return 0.1; }; // the set's pick for a drop: flash-cut
-    s.bd = false; s.step({ onDrop: true });
-    if (!d.change || d.change.plan.style !== 'flash-cut') return null;
-    return s.until(function () { return d.mix >= p; }, 2) ? s : null;
   });
 }
 /** One row: null when every claim holds (the Watch's, a show that can run back is run back, the screen settles where the key or the lock went and stays). */
@@ -749,10 +683,9 @@ function styleRow(start: Sim | null, hit: StyleHit, seed: number): string | null
   return withRandom(seed, function () {
     const s = fork(start, seed);
     const d = s.d;
-    steer(d, {});
     const w = new Watch(d);
     let n = 0;
-    const tick = function (): void { s.step(); w.frame(false, 'frame ' + (++n)); };
+    const tick = function (): void { s.step(); w.frame('frame ' + (++n)); };
     const c0 = d.change!;
     const prevName = d.prev!.scene.name;
     const list = d.scenes.map(function (x) { return x.name; });
@@ -761,7 +694,7 @@ function styleRow(start: Sim | null, hit: StyleHit, seed: number): string | null
     else if (hit === 'key on') { const from = shown(d).scene.name; s.key(1); expect = list[(list.indexOf(from) + 1) % list.length]; }
     else if (hit === 'lock back') { d.lock(sceneNamed(d, prevName), false); expect = prevName; }
     else { d.lock(sceneNamed(d, 'T1'), false); expect = 'T1'; }
-    w.frame(false, 'the ' + hit);
+    w.frame('the ' + hit);
     tick();
     if (w.fault) return w.fault;
     if ((hit === 'key back' || hit === 'lock back') && backOf(c0.plan.style) && !(d.change === c0 && c0.dir < 0)) return 'a ' + c0.plan.style + ' MIX, which can run back, was not run back';
@@ -773,17 +706,17 @@ function styleRow(start: Sim | null, hit: StyleHit, seed: number): string | null
     while (s.b < stay) {
       tick();
       if (w.fault) return w.fault;
-      if (d.change || d.cur.scene.name !== expect) return 'the music took the ' + hit + ' back: ' + d.cur.scene.name;
+      if (d.change || d.cur.scene.name !== expect) return 'the ' + hit + ' did not stay: ' + d.cur.scene.name;
     }
     return null;
   });
 }
 
-test('PR 83 gate r2 major 1: a drop into a show with no own entrance picks flash-cut; Shift+Right at p 0.3: no cut back to the show it left', function () {
-  assert.equal(styleRow(flashCutStart(0.3), 'key on', 51), null);
+test('PR 83 gate r2 major 1: a rehearsed flash-cut; Shift+Right at p 0.3: no cut back to the show it left', function () {
+  assert.equal(styleRow(styleStart('flash-cut', 0.3), 'key on', 51), null);
 });
-test('PR 83 gate r2 major 1: a drop into a show with no own entrance picks flash-cut; a lock back at p 0.8: no cut back on a frame that is no drop', function () {
-  assert.equal(styleRow(flashCutStart(0.8), 'lock back', 52), null);
+test('PR 83 gate r2 major 1: a rehearsed flash-cut; a lock back at p 0.8: no cut back', function () {
+  assert.equal(styleRow(styleStart('flash-cut', 0.8), 'lock back', 52), null);
 });
 test('the set says which hand-overs can run back (the director reads it): the cut and the drop\'s five bangs cannot', function () {
   for (const h of HAND_OVERS) assert.equal((h as { back?: boolean }).back, backOf(h.name), h.name);
@@ -808,13 +741,10 @@ test('one-way table: every hand-over of the set x a key back, a key on, a lock b
 test('PR 83 gate r2 minor 1: a push carrying an own entrance, run back into it and turned on again: its MIX steps on the music\'s beats', function () {
   const r = withRandom(33, function (): string | null {
     const s = new Sim(new Director(castOf({ arrive: { break: own(12, 'fade') } }, undefined), 0, 33));
-    const want: { [k: string]: Scene | undefined } = {};
-    steer(s.d, want);
     const d = s.d;
-    if (!onScreen(s, 'T1', false)) return 'not built';
-    s.beats(MIN_SHOW_BEATS + 2, COARSE);
-    want.break = sceneNamed(d, 'X');
-    s.bd = true;
+    if (!onScreen(s, 'T1')) return 'not built';
+    s.beats(8, COARSE);
+    d.handOver('X', s.last);
     if (!s.until(function () { return !!d.change && d.mix === 1 && d.cur.scene.name === 'X' && d.cur.frame.arrive >= 0.5; }, 40)) return 'not built';
     const dd = d as unknown as { rnd: () => number; lastStyle: { medium: unknown } };
     dd.rnd = function () { return 0; }; dd.lastStyle.medium = null; // the key's hand-over: push
@@ -842,9 +772,8 @@ test('PR 83 gate r2 minor 1: a push carrying an own entrance, run back into it a
 test('PR 83 gate r2 minor 2: a key during a MIX to T1 (waiting for the MIX to clear), and T1 breaks: no other show comes in for it', function () {
   const r = withRandom(34, function (): string | null {
     const s = new Sim(new Director(castOf(undefined, undefined), 0, 34));
-    steer(s.d, {});
     const d = s.d;
-    if (!onScreen(s, 'X', false)) return 'not built';
+    if (!onScreen(s, 'X')) return 'not built';
     s.key(sceneNamed(d, 'Y'));
     if (!s.until(function () { return d.mix >= 0.6; }, 2)) return 'not built';
     s.key(sceneNamed(d, 'T1'));                    // waits for the MIX to reach its end
@@ -860,9 +789,8 @@ test('PR 83 gate r2 minor 2: a key during a MIX to T1 (waiting for the MIX to cl
 test('PR 83 gate minor 3: a lock on the arriving show while a key\'s change waits for the MIX to clear: the waiting change never begins', function () {
   const r = withRandom(31, function (): string | null {
     const s = new Sim(new Director(castOf(undefined, undefined), 0, 31));
-    steer(s.d, {});
     const d = s.d;
-    if (!onScreen(s, 'X', false)) return 'not built';
+    if (!onScreen(s, 'X')) return 'not built';
     s.key(sceneNamed(d, 'Y'));
     if (!s.until(function () { return d.mix >= 0.6; }, 2)) return 'not built';
     s.key(sceneNamed(d, 'T1'));                    // waits for the MIX to reach its end
@@ -875,16 +803,13 @@ test('PR 83 gate minor 3: a lock on the arriving show while a key\'s change wait
 });
 test('PR 83 gate minor 4: a lock back while a long MIX clears for a key: the own exit runs back at the undo pace, not the clearing one', function () {
   const r = withRandom(32, function (): string | null {
-    const s = new Sim(new Director(castOf({ exit: { break: own(8, 'fade') } }, { arrive: { break: 'drift' } }), 0, 32));
-    const want: { [k: string]: Scene | undefined } = {};
-    steer(s.d, want);
+    const s = new Sim(new Director(castOf({ exit: { break: own(8, 'fade') } }, undefined), 0, 32));
     const d = s.d;
-    if (!onScreen(s, 'X', false)) return 'not built';
-    s.beats(MIN_SHOW_BEATS + 2, COARSE);
-    want.break = sceneNamed(d, 'Y');
-    s.bd = true;
+    if (!onScreen(s, 'X')) return 'not built';
+    s.beats(8, COARSE);
+    d.handOver('Y', s.last);
     if (!s.until(function () { return !!d.change && d.mix >= 0.3; }, 40)) return 'not built';
-    s.key(sceneNamed(d, 'T1'));                    // the 16-beat MIX clears back fast
+    s.key(sceneNamed(d, 'T1'));                    // the MIX clears back fast
     s.step();
     d.lock(sceneNamed(d, 'X'), false);             // then the lock back to the leaving show
     let outAt = -1;
