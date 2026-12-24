@@ -20,7 +20,8 @@ export function heard(time: number, dt: number, beatPos: number): AudioFrame {
   };
 }
 
-export interface Play { ref: string; analysis: TrackAnalysis | null; ms: number; pitch: number; playing: boolean; onAir: boolean | null; master: boolean }
+/** `from`: when its first position goes out (0: at once). */
+export interface Play { ref: string; analysis: TrackAnalysis | null; ms: number; pitch: number; playing: boolean; onAir: boolean | null; master: boolean; from: number }
 
 /** A booth, a page and their two clocks. */
 export class Booth {
@@ -61,7 +62,7 @@ export class Booth {
   data(n: number, analysis: TrackAnalysis): void { this.on[n].analysis = analysis; this.tells(n, analysis); }
   /** The deck holds another track from now on; nobody has said so yet but its positions. */
   puts(n: number, analysis: TrackAnalysis | null, more: Partial<Play> = {}): void {
-    this.on[n] = Object.assign({ ref: 'track ' + ++this.refs, analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false }, more);
+    this.on[n] = Object.assign({ ref: 'track ' + ++this.refs, analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false, from: 0 }, more);
   }
   /** The bridge's word on what the deck holds: its name, and its data or none yet. */
   tells(n: number, analysis: TrackAnalysis | null): void { if (this.alive) this.decks.receive({ t: 'track', deck: n, ref: this.on[n].ref, analysis }); }
@@ -77,6 +78,7 @@ export class Booth {
     if (!this.alive) return;
     for (const k of Object.keys(this.on)) {
       const d = this.on[Number(k)];
+      if (this.t < d.from) continue;
       this.decks.receive({ t: 'pos', deck: Number(k), ref: d.ref, ms: d.ms, bpm: TRACK.bpm * d.pitch, playing: d.playing, onAir: d.onAir, master: d.master, at: this.t + this.helper });
     }
   }
