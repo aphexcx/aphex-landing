@@ -8,8 +8,8 @@
 //              ash among big soft lights, and rise out of it, until it is a sea below us
 //   build      the ash turns: a slow whirl, then a storm, tighter and brighter, falling into one burning point
 //   drop       the point bursts, and the logo stands there again, many times bigger, on fire
-//   peak       a phoenix: two great wings of sparks open from the logo and beat once a bar; it grows, the fire rises and
-//              a flock of firebirds comes
+//   peak       a phoenix: two great wings of sparks open from the logo and beat once a bar; it grows, the fire rises,
+//              a second pair of wings splits off the first and a flock of firebirds comes
 //   outro      the wings fold and crumble into falling ash, the fire burns down to embers that still hold the shape of
 //              the letters
 //
@@ -26,7 +26,8 @@
 //
 // Its own exit and entrance (Frame.exit, Frame.arrive): from any chapter a slow wind takes every spark off, the far end
 // of the logo first, each flaring as it lets go and going out as it drifts away, until only the floor, the dust and the
-// sky are left; as it comes in, the same wind brings them back. On a drop everything bursts out of one point of light.
+// sky are left; as it comes in, the same wind brings them back (but for the intro, whose story gathers them itself). On a
+// drop everything bursts out of one point of light.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
@@ -77,7 +78,7 @@ St ago() { return St(uP[0], uP[1], uP[2], uP[3], uP[4], uP[5], uP[6], uP[7], uP[
 uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
 uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
-uniform float uStakes;         // the second drop's phoenix has a second pair of wings
+uniform float uStakes;         // how far a second pair of wings has split off the first: late in a long peak, at once after a second drop
 uniform float uFill;           // how much of the swarm has come (the groove fills up)
 uniform float uHush;           // the breath before a drop that is known to come: everything draws in
 uniform vec3 uLogoA, uLogoB, uSwA, uSwB, uHot;
@@ -1761,7 +1762,8 @@ export class Particles extends Base {
     this.u.uGlintP.value = 0.0003 + 0.0016 * Math.min(1.5, a.high || 0) * (0.3 + 0.7 * drive);
     this.u.uMaxStreak.value = 30 + 25 * drive + 70 * Math.max(pt, 0.6 * T);
     this.u.uKickG.value = (a.kick || 0) * hit;
-    if (first || s8.wings <= 0) this.u.uStakes.value = st.drops > 1 ? 1 : 0;   // (never while the wings are seen)
+    const four = st.drops > 1 ? 1 : ease((s8.rage - 0.3) / 0.45);
+    this.u.uStakes.value = first || hitDrop ? four : glide(this.u.uStakes.value, four, db / 12, db / 12);
 
     // Colours: the logo's face is always the palette's brightest; each phrase routes the rest anew. The fire's are the
     // palette's own, from its brightest to its deepest

@@ -351,7 +351,7 @@ test('Particles: coming in on its intro the story gathers the logo, not the wind
 test('Particles: nothing it lights or moves the camera by steps in one frame, but for a beat and the drop', function () {
   // the levels a step would be seen in, and how far each may go in a sixtieth of a second
   const LEVELS: Array<[string, number, number]> = [['card.uGlow', 0, 0.02], ['card.uFlame', 0, 0.05], ['bodyU.uBody', 0, 0.05], ['bodyU.uBody', 2, 0.05], ['orbU.uOrb', 0, 0.04], ['sky.uAir', 0, 0.04],
-    ['sky.uAir', 1, 0.05], ['sky.uAir', 2, 0.04], ['sky.uShaft', 0, 0.03], ['u.uAperture', 0, 0.002], ['u.uFill', 0, 0.02], ['u.uRise', 0, 0.02], ['u.uRage', 0, 0.02], ['birdU.uFlock', 0, 0.02]];
+    ['sky.uAir', 1, 0.05], ['sky.uAir', 2, 0.04], ['sky.uShaft', 0, 0.03], ['u.uAperture', 0, 0.002], ['u.uFill', 0, 0.02], ['u.uRise', 0, 0.02], ['u.uRage', 0, 0.02], ['u.uStakes', 0, 0.02], ['birdU.uFlock', 0, 0.02]];
   const levels = function (s: Show): number[] {
     const d = drawn(s);
     d['birdU.uFlock'] = [(s.p as unknown as { birdU: { uFlock: { value: number } } }).birdU.uFlock.value];
