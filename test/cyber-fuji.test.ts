@@ -243,6 +243,23 @@ test('the logo is in the picture in every look of every chapter: small before th
     }
   }
 });
+test('the torii in the lake and the moon keep clear of the logo, in every look, while a chapter holds', function () {
+  for (const c of ['intro', 'breakdown', 'outro'] as Chapter[]) for (let variant = 0; variant < 4; variant++) {
+    const s = pinned();
+    for (let sec = 0; sec <= 240; sec += 0.5) {
+      const n = sec * 140 / 60;
+      s.update(frame(140, 64 + n, sec ? 0.1 : 0, story(c, { beatsIn: n, p: Math.min(1, sec / 240) }), { variant }));
+      const [l, r] = onScreen(s), m = uniform(s, 'uMoon');
+      const moon = new THREE.Vector3(Math.sin(m[0]) * Math.cos(m[1]), Math.sin(m[1]), -Math.cos(m[0]) * Math.cos(m[1])).multiplyScalar(300).add(s.camera.position).project(s.camera);
+      if (c !== 'intro' && m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + variant + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
+      let left = 9;
+      const t = (s as unknown as { torii: THREE.Mesh }).torii, p = t.geometry.getAttribute('position');
+      t.updateMatrixWorld(true);
+      for (let i = 0; i < p.count; i += 7) left = Math.min(left, new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(t.matrixWorld).project(s.camera).x);
+      assert.ok(left > r - 0.02 && left < 0.95, c + ' look ' + variant + ' at ' + sec + ' s: the torii from ' + left.toFixed(2) + ', the logo to ' + r.toFixed(2));
+    }
+  }
+});
 test('at the drop the logo stands over the summit and is wider than the mountain that is seen', function () {
   const s = pinned();
   play(s, 140, 64, 5, function (n, i) { return story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }); });
@@ -324,10 +341,10 @@ test('the floor only ever runs towards us, and its gates come with it across the
   let last = -1, wraps = 0;
   play(s, 140, 8, 60, function (n) { return story('groove', { beatsIn: 60 + n }); }, function () {
     const v = uniform(s, 'uGrid')[1];
-    if (last >= 0) { let d = v - last; if (d < -80) { d += 160; wraps++; } assert.ok(d >= -1e-6 && d < 2, 'it moved ' + d); }
+    if (last >= 0) { let d = v - last; if (d < -160) { d += 320; wraps++; } assert.ok(d >= -1e-6 && d < 2, 'it moved ' + d); }
     last = v;
   });
-  assert.ok(wraps > 2);
+  assert.ok(wraps > 1);
 });
 
 // ---------------------------------------------------------------- the mountain
