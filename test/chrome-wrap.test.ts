@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Hero, BALL_CELLS, GATE_SP, NB, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS, SPIN_WRAPS } from '../src/visualizer/scenes/chrome';
+import { Hero, BALL_CELLS, GATE_SP, NB, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS, SPIN_WRAPS, WORLD } from '../src/visualizer/scenes/chrome';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { STORY_AT_REST } from '../src/visualizer/story';
 
@@ -55,6 +55,45 @@ for (const [what, before, after] of ROWS) {
     assert.ok(Math.abs(before - after) < 1e-6, what + ': ' + before + ' before the wrap, ' + after + ' after it');
   });
 }
+
+// ---- the scene's own shader functions, turned into functions of this test (they are written on plain floats for it)
+type Fn = (...a: number[]) => number;
+const shader = (function () {
+  const consts = [...WORLD.matchAll(/^const float (\w+) = ([^;]+);/gm)].map((m) => 'const ' + m[1] + ' = ' + m[2] + ';');
+  const names = ['beadSize', 'beadY', 'giantSize', 'giantY', 'hallGrow', 'dustEdge', 'sparkFade', 'waveLine', 'moonSize', 'gateFade'];
+  const body = names.map((n) => {
+    const m = new RegExp('^float ' + n + '\\(([^)]*)\\) \\{ (.*) \\}$', 'm').exec(WORLD);
+    assert.ok(m, 'the shader has ' + n);
+    return 'function ' + n + '(' + m![1].replace(/float /g, '') + ') { ' + m![2].replace(/float (\w+) =/g, 'const $1 =') + ' }';
+  });
+  return new Function('mix', 'smoothstep', 'pow', 'exp', 'abs', 'min', 'max', consts.join('\n') + '\n' + body.join('\n') + '\nreturn { ' + names.join(', ') + ' };')(
+    (a: number, b: number, t: number) => a + (b - a) * t, smoothstep, Math.pow, Math.exp, Math.abs, Math.min, Math.max) as { [name: string]: Fn };
+})();
+
+test('what comes round on a clock that wraps is not to be seen on either side of the wrap', () => {
+  const A = 1e-4, B = 1 - 1e-4;     // just after it, and just before it
+  const seen: string[] = [];
+  const hidden = (what: string, size: number, top = 1) => { if (size > 0.004 && top > 0) seen.push(what + ' (size ' + size.toFixed(2) + (top === 1 ? '' : ', its top ' + top.toFixed(2) + ' over the surface') + ')'); };
+  for (const [side, ph] of [['before', B], ['after', A]] as Array<[string, number]>) {
+    // (in the breakdown and through a build, close under the surface and deep below it; a bead near the surface is about half as high as it is wide)
+    for (const logo of [1.9, 6.5]) for (const pull of [0, 0.3, 1]) for (const z of [0.2, 0.7, 1]) {
+      const r = shader.beadSize(ph, z);
+      hidden('a bead ' + side + ' its wrap, drawn in by ' + pull, r, shader.beadY(ph, Math.max(8.5, logo + 6), logo, pull) + r * 0.7);
+    }
+    for (const from of [8.5, 12.5]) hidden('a giant bead ' + side + ' its wrap', shader.giantSize(ph), shader.giantY(ph, from) + shader.giantSize(ph) * 0.7);
+    hidden('a falling spark ' + side + ' its wrap', shader.sparkFade(ph * 2.2, 2.2));
+    hidden('dust ' + side + ' its wrap', shader.dustEdge(ph === A ? -0.5 + A : 0.5 - A));
+    // the wave runs from the ring to the camera: at its wrap no part of the hall that is lit has it
+    let most = 0;
+    for (let q = -74; q <= 22; q++) most = Math.max(most, shader.waveLine(q, ph) * shader.gateFade(q));
+    hidden('the wave of light ' + side + ' the beat', most);
+  }
+  // the hall's own round is 96 long: far down it comes out of the haze from nothing, and at its near end it is behind the camera (z 22)
+  hidden('a fin or a truss at the far end', shader.hallGrow(-74 + 1e-3));
+  hidden('a small ball at the far end', shader.moonSize(-74 + 1e-3));
+  hidden('a gate at the far end', shader.gateFade(-74 + 1e-3)); hidden('a gate at the near end', shader.gateFade(22 - 1e-3));
+  assert.deepEqual(seen, []);
+});
 
 test('the counts per turn are whole numbers', () => {
   for (const n of [RING_DASHES, RING_TICKS, SHAFT_CELLS, NG]) assert.equal(n, Math.round(n));

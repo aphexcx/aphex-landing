@@ -21,7 +21,7 @@ interface Inside {
   shown: Pose; want: Pose; held: Pose; seed: number; logoRig: THREE.Group; prog: Int8Array; amt: Float32Array; turnLen: number; breath: number;
   S: {
     uBeamA: { value: THREE.Vector4[] }; uBeamL: { value: THREE.Vector3[] }; uRip: { value: THREE.Vector4[] }; uDoor: { value: Float32Array };
-    uLens: { value: THREE.Vector3 }; uSide: { value: number }; uRay: V4; uSparkAge: { value: number }; uGateTravel: { value: number };
+    uLens: { value: THREE.Vector3 }; uThrough: { value: number }; uSide: { value: number }; uRay: V4; uSparkAge: { value: number }; uGateTravel: { value: number };
   };
 }
 const inside = function (h: Hero): Inside { return h as unknown as Inside; };
@@ -202,6 +202,33 @@ test('the picture is turned over only with the camera right at the surface and l
   assert.equal(turns, 20, 'each way through the floor crosses it once');
 });
 
+test('through the floor: the lip of chrome sweeps over the horizon without a jump, and the logo is one whole on both sides of the frame that turns over', function () {
+  (['groove', 'peak', 'intro', 'outro'] as Chapter[]).forEach(function (high) {
+    [['breakdown', 0], ['build', 0], ['breakdown', 17]].forEach(function (to) {
+      [false, true].forEach(function (up) {
+        const h = make(), p = new Player(h), I = inside(h), low = to[0] as Chapter, what = up ? low + ' to ' + high : high + ' to ' + low;
+        p.play(up ? low : high, 9.4, undefined, 32);
+        const lip: number[] = [], through: number[] = [];
+        let turn = -1, side = I.S.uSide.value;
+        for (let k = 0; k < 220; k++) {
+          h.update(p.frame(up ? high : low, (to[1] as number) + k * 138 / 3600, 0.3));
+          lip.push(I.S.uLens.value.x); through.push(I.S.uThrough ? I.S.uThrough.value : 0);
+          if (I.S.uSide.value !== side) { turn = k; side = I.S.uSide.value; }
+        }
+        assert.ok(turn > 2, what + ': it goes through');
+        const step = function (k: number): number { return Math.abs(lip[k] - lip[k - 1]); };
+        const beside = Math.max(step(turn - 2), step(turn - 1), step(turn + 1), step(turn + 2));
+        assert.ok(step(turn) <= beside * 1.5 + 1e-3, what + ': the lip moves ' + step(turn).toFixed(3) + ' on the frame that turns over, ' + beside.toFixed(3) + ' beside it');
+        assert.ok(Math.min(Math.abs(lip[turn]), Math.abs(lip[turn - 1])) < 0.13, what + ': it is on the horizon there: ' + lip[turn].toFixed(3));
+        // (half of the logo is on our side of the surface; the other half is seen through it, in place of the first one's mirror image)
+        assert.ok(through[turn] > 0.96 && through[turn - 1] > 0.96, what + ': the logo is whole on both frames: ' + through[turn - 1].toFixed(2) + ', ' + through[turn].toFixed(2));
+        for (let k = 1; k < through.length; k++) assert.ok(Math.abs(through[k] - through[k - 1]) < 0.25, what + ': its other half fades in');
+        assert.equal(through[through.length - 1], 0, what + ': and the surface is a mirror again');
+      });
+    });
+  });
+});
+
 test('the logo is upright, reads from left to right and is whole on the screen in every chapter: small in the story, as wide as the screen on the drop', function () {
   const widths: { [c: string]: [number, number] } = { intro: [0.24, 0.38], groove: [0.24, 0.38], breakdown: [0.26, 0.42], drop: [0.8, 0.98], peak: [0.6, 0.82], outro: [0.3, 0.46] };
   CHAPTERS.forEach(function (c) {
@@ -288,6 +315,16 @@ test('the breath: for the two beats before a drop that is known one laser is lef
   });
   const m = make(), q = new Player(m);
   q.play('build', 64, function () { assert.ok(inside(m).breath < 1e-9, 'none by the microphone'); });
+});
+
+test('eight loops of the last two beats, a step out, then the drop: the breath still comes before it', function () {
+  [8, 40].forEach(function (loops) {
+    const h = make(), p = new Player(h), I = inside(h);
+    p.play('build', 62, undefined, 64, function (inn) { return { toDrop: 64 - inn }; });
+    for (let k = 0; k < loops * 52; k++) { const inn = 62 + (k % 52) / 26; h.update(p.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn })); }
+    for (let k = 0; k < 104; k++) { const inn = 60 + k / 26; h.update(p.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn })); }
+    assert.ok(I.breath > 0.9, loops + ' loops: the breath before the drop is ' + I.breath.toFixed(2));
+  });
 });
 
 test('the beads keep their way in the build: none is thrown round as they are drawn in, or as a build is called off', function () {

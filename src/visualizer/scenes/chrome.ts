@@ -227,7 +227,7 @@ export function left(x: number, drop: boolean): number { return x >= 1 ? 0 : dro
 // The world, as functions of a ray: sky, ring, studio lights, floor, gates, walls, lasers. Shared by the sky dome,
 // the floor and the chrome's reflections. It is always the hall over the floor: under the floor the picture is the
 // same one, turned over.
-const WORLD = /* glsl */ `
+export const WORLD = /* glsl */ `
 #define NB ${NB}
 #define NG ${NG}
 #define NS ${NS}
@@ -292,13 +292,32 @@ float fbm(vec2 p) {
 vec3 hazeCol() { return (uR2 * 0.55 + uR0 * 0.45) * 0.03 * uLv.w; }
 float fogAmt(float dist) { return 1.0 - exp(-dist * uAir.x); }
 
+// ---- What comes round on a clock that wraps: its size, its light and its place, as plain functions, so that a test can
+// ---- ask them on both sides of the wrap (test/chrome-wrap.test.ts turns this text into its own functions).
+// a floating bead, ph of its way up: its size (z: its own number) and its height over the surface (pull: into the build's orbit)
+float beadSize(float ph, float z) { return mix(0.06, 0.62, pow(z, 3.5)) * smoothstep(0.0, 0.06, ph); }
+float beadY(float ph, float from, float logo, float pull) { return mix(from * (1.0 - ph) + 0.05, logo + (from * (1.0 - ph) + 0.05 - from * 0.5) * 0.45, pull * 0.6); }
+// the two giants
+float giantSize(float ph) { return 1.15 * smoothstep(0.0, 0.05, ph); }
+float giantY(float ph, float from) { return (from + 1.0) * (1.0 - ph) - 0.4; }
+// how tall the fins and the trusses stand at this z
+float hallGrow(float z) { return 1.0; }
+// dust near a side of its box (u: -0.5..0.5 across it)
+float dustEdge(float u) { return 1.0; }
+// a falling spark, t seconds into its life
+float sparkFade(float t, float life) { return 1.0 - smoothstep(1.5, life, t); }
+// the wave of light, at phase f of the beat
+float waveLine(float z, float f) { return exp(-pow(abs(z - mix(-64.0, 26.0, f)) / 7.0, 2.0)); }
+// a small ball under the ceiling
+float moonSize(float z) { return 1.35 * smoothstep(GATE_FAR + 4.0, GATE_FAR + 30.0, z); }
+
 float gateZ(float k) { return GATE_FAR + mod(k * GATE_SP + uGateTravel, GATE_SP * float(NG)); }
 // Gates come out of the haze far away and are gone before they reach the camera
 float gateFade(float z) { return smoothstep(GATE_FAR, GATE_FAR + 26.0, z) * (1.0 - smoothstep(GATE_NEAR - 8.0, GATE_NEAR - 1.0, z)); }
 // Brightness of a gate: flares as it passes the logo, punches on the kick
 float gateGlow(float z) { return (0.22 + 1.0 * exp(-z * z * 0.05) + uGateFlash) * uLv.x; }
 // On every beat a wave of light runs down the hall from the ring to the camera (0..1 at this z)
-float wave(float z) { float d = (z - mix(-64.0, 26.0, uPhase)) / 7.0; return exp(-d * d) * uAir.y; }
+float wave(float z) { return waveLine(z, uPhase) * uAir.y; }
 
 // Distance to the gate's outline, in its own plane (q.y = height above the floor).
 float gateDist(vec2 q) {
@@ -1368,7 +1387,7 @@ void main() {
     tt = fract(u) * life;
     // each fountain gushes on its own beat of the bar and thins out until the next
     float gush = fract(uBar - col * 0.25);
-    amount = uShower * (1.0 - smoothstep(1.5, life, tt)) * (0.35 + 0.65 * exp(-gush * 2.5)) * step(aRand.y, 0.35 + 0.65 * uShower);
+    amount = uShower * sparkFade(tt, life) * (0.35 + 0.65 * exp(-gush * 2.5)) * step(aRand.y, 0.35 + 0.65 * uShower);
   }
   vec3 p = fly(p0, v, tt), q = fly(p0, v, max(tt - 0.045, 0.0));
   vec3 e = p - q; float el = length(e);
@@ -1408,18 +1427,17 @@ void main() {
   if (aKind < 0.5) {
     float ph = fract(aRand.w + uBeads.y * (0.55 + 0.9 * aRand.z));
     float from = max(8.5, uLogoH + 6.0);                    // (they come from the depth under the logo, however deep it is)
-    float R = 2.2 + 9.0 * sqrt(aRand.x), y = from * (1.0 - ph) + 0.05;
+    float R = 2.2 + 9.0 * sqrt(aRand.x), y = beadY(ph, from, uLogoH, uBeads.w);
     R = mix(R, 1.7 + 3.4 * aRand.x, uBeads.w * 0.85);
-    y = mix(y, uLogoH + (y - from * 0.5) * 0.45, uBeads.w * 0.6);
     float an = aRand.y * TAU + uBeads.z * (0.4 + 3.2 / (2.2 + 9.0 * sqrt(aRand.x)));   // (its pace is its own: it does not change with R)
     c = vec3(cos(an) * R * 1.25, FLOOR_Y + y, sin(an) * R * 0.95);
-    r = mix(0.06, 0.62, pow(aRand.z, 3.5)) * smoothstep(0.0, 0.06, ph) * smoothstep(aRand.w, aRand.w + 0.15, uBeads.x);
+    r = beadSize(ph, aRand.z) * smoothstep(aRand.w, aRand.w + 0.15, uBeads.x);
     if (gl_InstanceID < 2) {
       // two giants, one on each side of the logo in turn: the whole hall is in them
       ph = fract(uBeads.y * ${f(HERO_RATE)} + float(gl_InstanceID) * 0.5);
-      y = (from + 1.0) * (1.0 - ph) - 0.4;
+      y = giantY(ph, from);
       c = vec3((float(gl_InstanceID) - 0.5) * 10.4 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
-      r = 1.15 * smoothstep(0.0, 0.05, ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
+      r = giantSize(ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
     }
     // a wobble as it rises, flatter as it meets the surface
     float wob = 0.13 * sin(uTime * (3.0 + aRand.x * 3.0) + aRand.y * 40.0);
@@ -1481,7 +1499,7 @@ void main() {
   float moon = step(0.5, aBall), i = aBall - 1.0;
   // the small ones hang in two rows, a pair to every gate, and roll by with the hall; they come down out of the trusses
   float side = mod(i, 2.0) < 0.5 ? -1.0 : 1.0, z = GATE_FAR + mod(floor(i * 0.5) * GATE_SP + 6.0 + uGateTravel, GATE_SP * float(NG));
-  vec4 ball = moon < 0.5 ? uBallC : vec4(side * (mod(i, 4.0) < 1.5 ? 9.4 : 5.9), FLOOR_Y + mix(HALL_H + 2.5, mod(i, 4.0) < 1.5 ? 8.9 : 11.0, uMoons), z, 1.35 * smoothstep(GATE_FAR + 4.0, GATE_FAR + 30.0, z));
+  vec4 ball = moon < 0.5 ? uBallC : vec4(side * (mod(i, 4.0) < 1.5 ? 9.4 : 5.9), FLOOR_Y + mix(HALL_H + 2.5, mod(i, 4.0) < 1.5 ? 8.9 : 11.0, uMoons), z, moonSize(z));
   float m = moon < 0.5 ? clamp(uBall.y * 1.8 - aRand.x * 0.8, 0.0, 1.0) : step(0.002, uMoons);
   float k = m * m * (3.0 - 2.0 * m), off = 1.0 - k;
   vec3 n = aDir;
