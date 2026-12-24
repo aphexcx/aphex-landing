@@ -217,6 +217,11 @@ const GAPS: Gap[] = [
   { name: 'nothing arrives for 3 s', back: 3, breaks: function (cut) { return { dead: function (t) { return t > cut && t <= cut + 3; } }; } },
   // The last second of what queued up is heard when the page draws again: the sound is back a second before that
   { name: 'the page draws nothing for 6.5 s and throws hops away', back: 5.5, breaks: function (cut) { return { still: function (t) { return t > cut && t < cut + 6.5; } }; } },
+  // The main thread stalls: neither a frame nor a sound callback runs, so no frame ever sees that nothing arrived
+  { name: 'the page and its sound stand still together for 1.5 s', back: 1.5, breaks: function (cut) {
+    const gone = function (t: number): boolean { return t > cut && t <= cut + 1.5; };
+    return { dead: gone, still: gone };
+  } },
   { name: 'another input takes over', back: 0, breaks: function (cut) {
     let done = false;
     return { at: function (t, engine, ctx) {

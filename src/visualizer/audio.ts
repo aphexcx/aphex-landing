@@ -589,7 +589,10 @@ export class AudioEngine {
       const cand = time - this.produced * this.hop;
       // A gap (no frame drawn for a while: a hidden tab, a long hitch; hops thrown away above) is a seam:
       // the beat reading starts over on the clock the hops now get
-      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) { this.clockOffset = cand; this.kbOver(); }
+      // and where the sample clock jumped, sound is missing that no frame saw missing (the main thread stalled)
+      const jumped = !(Math.abs(cand - this.clockOffset) < 0.5);
+      if (jumped) this.soundBroke();
+      if (jumped || time - this.drainedAt > 0.25) { this.clockOffset = cand; this.kbOver(); }
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
       this.drainedAt = time;
     }
