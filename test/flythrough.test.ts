@@ -126,7 +126,7 @@ test('Flythrough: every pattern that scrolls repeats exactly where the run wraps
   // the lengths each shader divides the running distance by
   const rows: Array<[string, string, RegExp]> = [
     ['streets, lamps, traffic and puddles', FLOOR_FS, /\bzw \/ ([0-9.]+)/g], ['the road', ROAD_FS, /\bvS(?: \+ [^;]*?\))?\)? \/ ([0-9.]+)/g],
-    ['tunnels', SHELL_FS, /\b(?:vP\.z|arrow) \/ ([0-9.]+)/g], ['clouds', CLOUD_FS, /\bq(?:\.x|\.z)? \/ ([0-9.]+)/g], ['clouds, their glow', CLOUD_FS, /\(p\.z - uRun\) \/ ([0-9.]+)/g],
+    ['tunnels', SHELL_FS, /\b(?:vP\.z|arrow) \/ ([0-9.]+)/g], ['clouds', CLOUD_FS, /\bq(?:\.x|\.z)? \/ ([0-9.]+)/g], ['clouds, their glow', CLOUD_FS, /\(p\.z - uRun\) \/ ([0-9.]+)/g], ['clouds tearing past', CLOUD_FS, /\bz \/ ([0-9.]+)/g],
   ];
   for (const [name, src, re] of rows) {
     const found = Array.from(src.matchAll(re)).map(function (m) { return Number(m[1]); });

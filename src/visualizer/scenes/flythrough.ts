@@ -57,7 +57,6 @@ const DUST = 1300;
 const SPARKS = 700;
 const MOTES = 420;
 const BURSTS = 6, BURST_N = 150;
-const SHREDS = 17;
 const RIVALS = 5, RIV_N = 40;
 const BEAMS = 9;
 
@@ -565,6 +564,39 @@ void main() {
 // Drawn over the city while the camera is above it or in it, and behind the towers while it is under it.
 export const CLOUD_FS = WORLD_FS + /* glsl */ `
 varying vec3 vDir;
+uniform float uShred;    // how much the clouds tear past: while we go up or down through them
+uniform vec2 uGoing;     // how steeply we climb or dive (a slope), and how fast we go (0..1)
+// Shreds of cloud tearing past: noise drawn out along our way, on three tunnels one inside the other round it, only where
+// the deck is. rgb is their light, a how much of what is behind them comes through.
+vec4 shreds(vec3 rd, vec3 ro) {
+  vec3 way = nrm(vec3(0.0, uGoing.x, -1.0));
+  vec3 up = vec3(0.0, -way.z, way.y);
+  float along = dot(rd, way);
+  if (along < 0.06) return vec4(0.0, 0.0, 0.0, 1.0);
+  vec2 q = vec2(rd.x, dot(rd, up)) / along;
+  float r = max(length(q), 1e-3);
+  q /= r;
+  vec4 o = vec4(0.0, 0.0, 0.0, 1.0);
+  for (int i = 0; i < 3; i++) {
+    float R = i == 0 ? 30.0 : i == 1 ? 74.0 : 150.0;
+    float d = R / r;                                            // how far along our way this ray meets the tunnel
+    vec3 p = ro + way * d + vec3(q.x, 0.0, 0.0) * R + up * q.y * R;
+    float h = (p.y - uCloud.x) / (uCloud.y - uCloud.x);
+    float there = smoothstep(-0.08, 0.1, h) * (1.0 - smoothstep(0.8, 1.05, h)) * smoothstep(14.0, 70.0, d) * (1.0 - smoothstep(260.0, 620.0, d));
+    if (there < 0.004) continue;
+    vec3 c = vec3(q * R, 0.0);
+    float z = way.z * d - uRun;                                 // (it scrolls with the road)
+    float stretch = mix(0.5, 1.0, uGoing.y);
+    float n = texture(uN3, vec3(c.xy / mix(95.0, 60.0, uGoing.y) + float(i) * 0.37, z / 272.0)).r;
+    float m = texture(uN3, vec3(c.xy / 21.0 + float(i) * 0.61, z * (3.0 / 272.0))).r;
+    float a = smoothstep(0.42, 0.78, n * 0.9 + 0.5 * (m - 0.35)) * there * 0.72 * uShred * stretch;
+    float lit = clamp(0.1 + 0.55 * h + 0.35 * q.y + 1.3 * (m - 0.42), 0.0, 1.3);
+    vec3 col = mix(uColC, uColB, 0.35) * (0.008 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.24 + mix(uColA, uColB, 0.35) * (1.0 - clamp(h, 0.0, 1.0)) * 0.16 * uCity;
+    o.rgb += o.a * a * col;
+    o.a *= 1.0 - a;
+  }
+  return o;
+}
 float dens(vec3 p, float fine) {
   float h = (p.y - uCloud.x) / (uCloud.y - uCloud.x);
   if (h <= 0.0 || h >= 1.0) return 0.0;
@@ -585,7 +617,9 @@ void main() {
   float ry = abs(rd.y) < 1e-4 ? (rd.y < 0.0 ? -1e-4 : 1e-4) : rd.y;
   float ta = (uCloud.x - ro.y) / ry, tb = (uCloud.y - ro.y) / ry;
   float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
-  if (t1 <= t0 || t0 > 7000.0) discard;
+  bool deck = t1 > t0 && t0 < 7000.0;
+  vec4 torn = uShred > 0.004 ? shreds(rd, ro) : vec4(0.0, 0.0, 0.0, 1.0);
+  if (!deck && torn.a > 0.999) discard;
   t1 = min(t1, t0 + mix(340.0, 1100.0, smoothstep(300.0, 1800.0, t0)));
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0), vec2(0.06711056, 0.00583715))));
   float inside = 1.0 - smoothstep(0.0, 70.0, t0);
@@ -596,7 +630,7 @@ void main() {
   float fwd = max(dot(rd, toL), 0.0);
   float steps = floor(mix(26.0, 11.0, inside) + 0.5);     // (inside, the air is thin and the shreds carry the picture)
   for (int i = 0; i < 26; i++) {
-    if (float(i) >= steps) break;
+    if (!deck || float(i) >= steps) break;
     float f = (float(i) + j) / steps;
     float t = t0 + (t1 - t0) * mix(f, f * f, 0.55 + 0.45 * inside);
     float dt = max(t - last, 0.5);
@@ -622,8 +656,10 @@ void main() {
     T *= 1.0 - a;
     if (T < 0.02) break;
   }
-  float al = (1.0 - T) * uCloud.z;
-  gl_FragColor = vec4(safe(acc * uCloud.z * (1.0 - 0.85 * uLights.w)), al * (1.0 - uLights.w * 0.5));
+  // the shreds before the deck
+  vec3 col = torn.rgb * (1.0 - 0.8 * uLights.w) + torn.a * acc * uCloud.z * (1.0 - 0.85 * uLights.w);
+  float al = 1.0 - torn.a * (1.0 - (1.0 - T) * uCloud.z * (1.0 - uLights.w * 0.5));
+  gl_FragColor = vec4(safe(col), al);
 }`;
 
 // ---------------------------------------------------------------------------
@@ -1525,43 +1561,6 @@ varying vec3 vCol;
 varying float vX;
 void main() { gl_FragColor = vec4(safe(vCol * (1.0 - vX * vX)), 1.0); }`;
 
-// Shreds of cloud that tear past while we go through the deck
-const SHRED_VS = WORLD + /* glsl */ `
-uniform float uShred;
-uniform vec2 uGoing;      // how steeply we climb or dive (a slope), and how fast we go (0..1)
-attribute vec4 aS;
-varying vec2 vQ;
-varying vec4 vInfo;
-void main() {
-  float span = 544.0;
-  float z = 20.0 - mod(aS.z * span - uRun, span);
-  vec3 c = vec3((aS.x - 0.5) * 360.0, mix(uCloud.x - 12.0, uCloud.y + 6.0, aS.y), z);
-  float size = 46.0 + 70.0 * fract(aS.w * 7.0);
-  vec4 mv = viewMatrix * vec4(c, 1.0);
-  vec3 to = mat3(viewMatrix) * vec3(0.0, uGoing.x, -1.0);       // where we are going, as the camera sees it
-  vec2 rad = mv.xy / max(-mv.z, 1.0) - to.xy / max(-to.z, 1e-2);
-  rad /= max(length(rad), 1e-4);
-  mv.xy += rad * position.x * size * mix(1.0, 2.0, uGoing.y) + vec2(-rad.y, rad.x) * position.y * size * mix(0.75, 0.46, uGoing.y);
-  vQ = position.xy;
-  float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-66.0, -18.0, z));
-  gl_Position = uShred * fade < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;   // (one that is not seen costs nothing)
-  vInfo = vec4(aS.w * 13.0, fade * uShred * (1.0 - 0.8 * uLights.w), clamp((c.y - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0), 0.0);
-}`;
-const SHRED_FS = WORLD_FS + /* glsl */ `
-varying vec2 vQ;
-varying vec4 vInfo;
-void main() {
-  float r2 = dot(vQ, vQ);
-  if (r2 > 1.0) discard;
-  float n = texture(uN3, vec3(vQ * 0.42 + vInfo.x, vInfo.x)).r;
-  float m = texture(uN3, vec3(vQ * 1.5 - vInfo.x, vInfo.x * 1.7)).r;
-  float a = smoothstep(0.34, 0.8, n + 0.5 * (m - 0.5) + 0.3 * (1.0 - r2) - 0.2) * smoothstep(0.0, 0.8, 1.0 - r2) * 0.8 * vInfo.y;
-  float lit = clamp(0.1 + 0.5 * vInfo.z + 0.75 * vQ.y + 1.5 * (m - 0.45), 0.0, 1.4);
-  vec3 c = mix(uColC, uColB, 0.35) * (0.008 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.26
-    + mix(uColA, uColB, 0.35) * (1.0 - vInfo.z) * 0.16 * uCity;
-  gl_FragColor = vec4(safe(c * a), a);
-}`;
-
 // Searchlights: long cones of light sweeping from the roofs with the bars
 const BEAM_VS = WORLD + /* glsl */ `
 uniform float uBeams;
@@ -1751,7 +1750,6 @@ export class Flythrough extends Base {
   private roofs: THREE.Mesh;
   private motes: THREE.Points;
   private works: THREE.Mesh;
-  private shreds: THREE.Mesh;
   private beams: THREE.Mesh;
   private flash: THREE.Mesh;
 
@@ -1855,7 +1853,7 @@ export class Flythrough extends Base {
       uniforms: shared(this.bgU), vertexShader: BG_VS, fragmentShader: BG_FS, depthTest: false, depthWrite: false,
     })), -100);
     this.clouds = add(new THREE.Mesh(full, new THREE.ShaderMaterial({
-      uniforms: shared(this.bgU), vertexShader: BG_VS, fragmentShader: CLOUD_FS, depthTest: false, depthWrite: false, transparent: true,
+      uniforms: shared(this.bgU, this.shredU), vertexShader: BG_VS, fragmentShader: CLOUD_FS, depthTest: false, depthWrite: false, transparent: true,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     })), 1);
@@ -2062,14 +2060,6 @@ export class Flythrough extends Base {
     }, BURSTS * BURST_N), new THREE.ShaderMaterial(Object.assign({
       uniforms: shared(this.worksU), vertexShader: WORKS_VS, fragmentShader: WORKS_FS, side: THREE.DoubleSide,
     }, glow))), -90);
-    this.shreds = add(new THREE.Mesh(quad([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], function (a, i) {
-      for (let k = 0; k < 4; k++) a[i * 4 + k] = k === 2 ? (i + Math.random()) / SHREDS : Math.random();
-    }, SHREDS), new THREE.ShaderMaterial({
-      uniforms: shared(this.shredU), vertexShader: SHRED_VS, fragmentShader: SHRED_FS, depthTest: false, depthWrite: false, transparent: true,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-    })), 6);
-
     // Searchlights
     const bg = new THREE.InstancedBufferGeometry();
     bg.setIndex([0, 1, 2, 0, 2, 3]);
@@ -2520,7 +2510,6 @@ export class Flythrough extends Base {
     this.bgU.uAurora.value = S.aurora * (1 - gather);
     const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
     this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 47, outside));   // (none while we float over it)
-    this.shreds.visible = this.shredU.uShred.value > 0.004;
     this.clouds.visible = u.uCloud.value.z > 0.004;
     this.clouds.renderOrder = cy < CLOUD_LO ? -80 : 1;   // under it, the towers stand before it
     const mirrored = low > 0.002;
