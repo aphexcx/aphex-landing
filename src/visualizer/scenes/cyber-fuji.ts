@@ -1468,12 +1468,13 @@ export function logoPlace(at: number, w: number, land: number): { y: number; z: 
 /**
  * Leaving, from any chapter, the night takes the place: the floor's light goes out from the camera to the far shore,
  * the shadow climbs Fuji from its foot, the sky and its fire die down to nothing, and the logo's neon is the last light.
- * Coming in, the same backwards (on a drop inside one beat). `n` is how far into the night; every value is a pure
- * function of the frame's change fields, so a change that runs back undoes it frame for frame.
+ * Coming in, the same backwards, but only from half way: the hand-over gives a show that comes in some beats before its
+ * own entrance begins, and its story runs already; they must not be black. `n` is how far into the night; every value is
+ * a pure function of the frame's change fields, so a change that runs back undoes it frame for frame.
  */
 const DAY: [number, number, number, number] = [0, -100, -100, 1];
 export function nightOf(f: Pick<Frame, 'own' | 'exit' | 'arrive'>): [number, number, number, number] {
-  const raw = f.own ? (f.exit > 0 ? f.exit : 1 - f.arrive) : 0, n = clamp01(raw);
+  const raw = f.own ? (f.exit > 0 ? f.exit : 0.5 * (1 - f.arrive)) : 0, n = clamp01(raw);
   if (!(n > 0)) return DAY;
   return [ramp(n, 0.12, 0.92), mix(-12, 170, ramp(n, 0, 0.7)), mix(-5, SUMMIT + 6, ramp(n, 0.1, 0.85)), 1 - ramp(n, 0.72, 1)];
 }

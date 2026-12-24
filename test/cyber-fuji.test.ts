@@ -583,7 +583,7 @@ test('its exit and entrance from every chapter run back cleanly: afterwards it i
       const over = m.side === 'exit' ? change(m, v) : i <= 40 ? change(m, 1 - v) : {};
       still.update(frame(140, beat, 1 / 60, st));
       moved.update(frame(140, beat, 1 / 60, st, over));
-      if (i === 20) differed = uniform(moved, 'uNight')[0] > 0.1 || uniform(moved, 'uNight')[2] > 0;
+      if (i === 20) differed = uniform(moved, 'uNight')[0] > 0.04 && uniform(moved, 'uNight')[2] > -5;
       if (i >= 40) assert.deepEqual(numbers(moved), numbers(still), m.name + ' from ' + c + ', frame ' + i);
     }
     assert.ok(differed, m.name + ' from ' + c + ': the move showed');
@@ -593,6 +593,8 @@ test('the night: a pure function of the change; the logo is the last light; no p
   assert.deepEqual(nightOf({ own: true, exit: 0, arrive: 1 }), [0, -100, -100, 1]);
   const full = nightOf({ own: true, exit: 1, arrive: 1 });
   assert.ok(full[0] === 1 && full[1] > 120 && full[2] > SUMMIT + 3 && full[3] === 0, 'all of it: ' + full);
+  const first = nightOf({ own: true, exit: 0, arrive: 0 });
+  assert.ok(first[0] < 0.6 && first[2] < SUMMIT - 8 && first[3] === 1, 'it comes in out of the half dark, its summit and its logo lit: ' + first);
   const late = nightOf({ own: true, exit: 0.7, arrive: 1 });
   assert.ok(late[0] > 0.6 && late[1] > 100 && late[3] === 1, 'the logo still shines when the rest has gone: ' + late);
   for (const v of [NaN, -2, 3]) for (const x of nightOf({ own: true, exit: v, arrive: v })) assert.ok(Number.isFinite(x));
