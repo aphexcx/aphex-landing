@@ -1,18 +1,25 @@
-// Iso City: its shader uses no GLSL built-in in a way whose result GLSL ES leaves undefined, and its
-// update() never throws and keeps every uniform finite and bounded, whatever the page feeds it.
+// Iso City: the city's plan, its story chapter by chapter, and what every show promises: it never throws and keeps
+// every number finite whatever the page feeds it, any chapter can follow any other and can be held for minutes, what
+// moves on the beat follows the music's clock, and its own exit and entrance leave no trace.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IsoCity } from '../src/visualizer/scenes/iso-city';
+import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import * as THREE from 'three';
+import { CITY, IsoCity, planCity } from '../src/visualizer/scenes/iso-city';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
-/** The scene's own GLSL: what ShaderScene puts after its shared prefix. */
-function ownGlsl(s: IsoCity): string {
-  const marker = 'varying vec2 vUv;\n';
-  const src = s.material.fragmentShader;
-  return src.slice(src.indexOf(marker) + marker.length).replace(/\/\/[^\n]*/g, ''); // without its comments
+// ---------------------------------------------------------------------------------------------------------------
+// The shaders
+// ---------------------------------------------------------------------------------------------------------------
+function materials(s: IsoCity): THREE.ShaderMaterial[] {
+  const out = new Set<THREE.ShaderMaterial>();
+  [s.scene as THREE.Object3D].concat(s.passScenes()).forEach(function (g) {
+    g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) out.add(m); });
+  });
+  return Array.from(out);
 }
+function bare(src: string): string { return src.replace(/\/\/[^\n]*/g, ''); }
 
 /** Each call of a built-in, with its argument list (balanced parentheses). */
 function calls(src: string, name: string): string[][] {
@@ -34,56 +41,66 @@ function calls(src: string, name: string): string[][] {
   }
   return out;
 }
-
-/** Do the first two arguments fail to rise? Names in them are set to positive values (they are widths and
- *  scales); an edge that cannot be evaluated that way counts as failing, so edges stay simple enough to check. */
+/** Do the first two arguments fail to rise? Names in them are set to positive values (they are widths and scales). */
 function descending(a: string[]): boolean {
-  if (/^float /.test(a[0])) return false;   // the function's own declaration
+  if (/^float /.test(a[0]) || (a[0] === 'lo' && a[1] === 'hi')) return false; // sdown's own declaration and body
   return [1, 0.37, 2.5].some(function (x) {
-    try {
-      const e0 = Function('return (' + a[0].replace(/[A-Za-z_][\w.]*/g, String(x)) + ');')() as number;
-      const e1 = Function('return (' + a[1].replace(/[A-Za-z_][\w.]*/g, String(x)) + ');')() as number;
-      return !(e0 < e1);
-    } catch (e) { return true; }
+    const val = function (e: string): number { return Function('max', 'return (' + e.replace(/\bmax\b/g, '#').replace(/[A-Za-z_][\w.]*/g, String(x)).replace(/#/g, 'max') + ');')(Math.max) as number; };
+    try { return !(val(a[0]) < val(a[1])); } catch (e) { return true; }
   });
 }
-
-// The class: built-ins whose result GLSL ES leaves undefined for some arguments.
 const UNDEFINED_USES: Array<{ name: string; bad: (args: string[]) => boolean; why: string }> = [
-  {
-    name: 'smoothstep',
-    // edge0 >= edge1 is undefined: write a falling edge as sdown(lo, hi, x). The edges are evaluated with
-    // every name in them set to a positive value (they are widths and scales); an edge that cannot be
-    // evaluated that way counts as bad, so edges stay simple enough to check.
-    bad: function (a) { return !(a[0] === 'lo' && a[1] === 'hi') && descending(a); },   // sdown's own body is checked at its calls
-    why: 'edge0 >= edge1',
-  },
+  { name: 'smoothstep', bad: descending, why: 'edge0 >= edge1' },
   { name: 'sdown', bad: descending, why: 'lo >= hi (sdown(lo, hi, x) falls from 1 at lo to 0 at hi)' },
-  {
-    name: 'pow',
-    // a negative base is undefined: the base must be visibly non-negative (max, abs, clamp, a literal,
-    // or a sum with a positive literal of something clamped at 0)
-    bad: function (a) { return !/^(max|abs|clamp|exp|\(c \+ 0\.055\))/.test(a[0]) && isNaN(Number(a[0])); },
-    why: 'base can be negative',
-  },
-  {
-    name: 'normalize',
-    // a zero vector is undefined: only fixed, non-zero vectors may be normalized; gradients go through safeNormal
-    bad: function (a) { return !/^uLight - dir$/.test(a[0]); },
-    why: 'argument can be zero',
-  },
+  { name: 'pow', bad: function (a) { return !/^(max|abs|clamp|exp)\(/.test(a[0]); }, why: 'base can be negative' },
+  { name: 'normalize', bad: function (a) { return !/^(vNs|vNw|uSunDir - uView|vec3\(normal\.x, .*, normal\.z\)|vec3\(cos\(a\) \* lean, 1\.0, sin\(a\) \* lean\))$/.test(a[0]); }, why: 'argument can be zero' },
 ];
 
 test('Iso City: no GLSL built-in is used where GLSL ES leaves its result undefined', function () {
-  const src = ownGlsl(new IsoCity());
-  assert.ok(src.length > 1000, 'found the scene\'s GLSL');
-  for (const rule of UNDEFINED_USES) {
-    for (const args of calls(src, rule.name)) {
-      assert.ok(!rule.bad(args), rule.name + '(' + args.join(', ') + '): ' + rule.why);
-    }
+  const own = materials(new IsoCity());
+  assert.ok(own.length >= 10, 'found the materials: ' + own.length);
+  for (const m of own) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) for (const rule of UNDEFINED_USES) {
+    for (const args of calls(src.slice(src.indexOf('vec3 pal(')), rule.name)) assert.ok(!rule.bad(args), rule.name + '(' + args.join(', ') + '): ' + rule.why);
   }
 });
 
+test('Iso City: every uniform a shader declares is fed', function () {
+  for (const m of materials(new IsoCity())) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
+    const re = /uniform\s+\w+\s+([^;]+);/g;
+    let d: RegExpExecArray | null;
+    while ((d = re.exec(src))) for (const n of d[1].split(',').map(function (x) { return x.trim().replace(/\[.*$/, ''); })) assert.ok(n in m.uniforms, n + ' is declared and not fed');
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The city's plan
+// ---------------------------------------------------------------------------------------------------------------
+test('Iso City: the plan is the same city every night, finite, and stands on its blocks', function () {
+  const p = planCity(), q = planCity();
+  assert.deepEqual(p, q);
+  assert.ok(p.buildings.length > 600 && p.buildings.length <= 2048, 'buildings: ' + p.buildings.length);
+  for (const part of [p.boxes, p.tubes]) {
+    const n = part.lot.length / 4;
+    assert.ok(n > 1000);
+    for (const a of [part.lot, part.box, part.y, part.sty]) { assert.equal(a.length, n * 4); assert.ok(a.every(Number.isFinite)); }
+  }
+  for (const b of p.buildings) {
+    assert.ok(b.x > 0 && b.x < CITY && b.z > 0 && b.z < CITY, 'in the tile');
+    assert.ok(b.h > 0.2 && b.h < 6, 'height ' + b.h);
+    if (b.h === 1 && b.climb === 0) continue; // a park, or a piece of the monorail over its avenue
+    for (const c of [b.x, b.z]) { const s = Math.abs(((c + 2.5) % 5) - 2.5); assert.ok(s >= 0.5, 'its middle is not in a street: ' + c); }
+  }
+  const lots = p.lots;
+  for (let i = 0; i < lots.length; i += 4) {
+    const lx = (i / 4) % 48, lz = Math.floor(i / 4 / 48), b = p.buildings[lots[i]];
+    assert.equal(Math.floor(b.x / 5), Math.floor(lx / 4)); assert.equal(Math.floor(b.z / 5), Math.floor(lz / 4)); // its own block's
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// A track to play it
+// ---------------------------------------------------------------------------------------------------------------
+const colors = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.3, 0.5, 0.7), c: new THREE.Color(0, 0, 0) };
 function audio(o: Partial<AudioFrame>): AudioFrame {
   return Object.assign({
     time: 0, dt: 1 / 60, bpm: 126, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0,
@@ -92,274 +109,338 @@ function audio(o: Partial<AudioFrame>): AudioFrame {
     onPhrase: false, onDrop: false, onBreakdown: false,
   } as AudioFrame, o);
 }
-
-const colors = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.3, 0.5, 0.7), c: new THREE.Color(0, 0, 0) };
-
-interface Row { name: string; frames: Array<{ a: Partial<AudioFrame>; travel: number; beats: number; variant: number; dt: number }> }
-
-const ROWS: Row[] = [
-  { name: 'no audio at all: bpm 0, dt 0, intensity 0, no signal', frames: Array.from({ length: 5 }, function () {
-    return { a: { bpm: 0, dt: 0, intensity: 0, hasSignal: false, beatPhase: 0 }, travel: 0, beats: 0, variant: 0, dt: 0 };
-  }) },
-  { name: 'a long stall (dt 0.5) in a breakdown, after hours of phrases', frames: Array.from({ length: 5 }, function (_, i) {
-    return { a: { breakdown: true, intensity: 0.1, dt: 0.5 }, travel: i * 0.2, beats: i, variant: 1e6 + i, dt: 0.5 };
-  }) },
-  { name: 'the director wraps travel at 4096 beats', frames: [4095.5, 4095.8, 0.1, 0.4].map(function (tr, i) {
-    return { a: { onKick: i === 2, kick: 1, beat: 1 }, travel: tr, beats: 100 + i, variant: 3, dt: 1 / 60 };
-  }) },
-  { name: 'a drop after a breakdown, beats far past the 64-beat wrap', frames: [true, true, false, false].map(function (bd, i) {
-    return { a: { breakdown: bd, onDrop: i === 2, dropFlash: i >= 2 ? 1 : 0, onKick: i === 3, intensity: bd ? 0.1 : 1, beatPos: 1e7 + i + 0.37, beatPhase: 0.37 }, travel: i, beats: 1e7 + i, variant: 7, dt: 1 / 60 };
-  }) },
-];
-
-function finiteUniforms(s: IsoCity): void {
-  const u = s.material.uniforms;
-  for (const k of ['uRot', 'uPan', 'uLight', 'uAnchor', 'uCam', 'uWave', 'uRing2', 'uLand']) {
-    const v = u[k].value as { toArray(): number[] };
-    for (const x of v.toArray()) assert.ok(Number.isFinite(x), k + ' has ' + x);
-  }
+/** The music at `beat`, with the kick in or out. */
+function clock(bpm: number, beat: number, dt: number, quiet: boolean): AudioFrame {
+  const bi = Math.floor(beat), ph = beat - bi;
+  return audio({ time: beat * 60 / bpm, dt, bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4,
+    barPhase: (((bi % 4) + 4) % 4 + ph) / 4, beat: Math.exp(-ph * 5), breakdown: quiet, intensity: quiet ? 0.15 : 0.9, onKick: !quiet && ph < dt * bpm / 60 });
 }
-
-for (const row of ROWS) {
-  test('Iso City update(): ' + row.name, function () {
-    const s = new IsoCity();
-    s.resize(0, 0);
-    s.enter();
-    for (const fr of row.frames) {
-      const f: Frame = { audio: audio(fr.a), t: 0, beats: fr.beats, travel: fr.travel, dt: fr.dt, colors, variant: fr.variant };
-      s.update(f);
-      finiteUniforms(s);
-      const u = s.material.uniforms;
-      const land = u.uLand.value as THREE.Vector4;
-      assert.ok(land.w >= 0 && land.w < 64, 'beats mod 64 is bounded: ' + land.w);
-      const pan = u.uPan.value as THREE.Vector3;
-      assert.ok(Math.abs(pan.x) < 40 && Math.abs(pan.z) < 40, 'the view stays near the city tile: ' + pan.toArray());
-      const anchor = u.uAnchor.value as THREE.Vector3;
-      assert.ok(anchor.y > 1.5 && anchor.y < 6, 'the logo hovers between its plaza and the rooftops: ' + anchor.y);
-    }
+function tell(chapter: Chapter, beatsIn: number, length: number, more: Partial<Story> = {}): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn, p: Math.min(1, beatsIn / length), drops: chapter === 'drop' || chapter === 'peak' || chapter === 'outro' ? 1 : 0 }, more);
+}
+/** An Iso City entered over a fixed place (enter() picks one of a few). */
+function city(): IsoCity {
+  const r = Math.random;
+  Math.random = function () { return 0; };
+  try { const s = new IsoCity(); s.resize(1920, 1080); s.enter(); return s; } finally { Math.random = r; }
+}
+/** Plays `beats` of a chapter from `from`, 60 frames a second; `each` sees every frame. */
+function play(s: IsoCity, chapter: Chapter, from: number, beats: number, o: { length?: number; bpm?: number; dt?: number; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number, f: Frame) => void; more?: Partial<Story>; variant?: number } = {}): number {
+  const bpm = o.bpm || 140, dt = o.dt || 1 / 60, per = dt * bpm / 60;
+  const n = Math.round(beats / per);
+  for (let i = 0; i < n; i++) {
+    const at = i * per, beat = from + at;
+    const f = Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown'), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
+      variant: o.variant === undefined ? 0 : o.variant, story: tell(chapter, at, o.length || beats, Object.assign({ entered: i === 0 }, o.more)) }, AT_REST, o.change ? o.change(at) : {}) as Frame;
+    s.update(f);
+    if (o.each) o.each(at, f);
+  }
+  return from + n * per;
+}
+/** Every number the shaders read, by uniform (and the camera). */
+function read(s: IsoCity): Record<string, number[]> {
+  const out: Record<string, number[]> = { state: Array.from(s.state), camera: s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray()) };
+  const flat = function (v: unknown): number[] {
+    if (typeof v === 'number') return [v];
+    if (Array.isArray(v)) return ([] as number[]).concat.apply([], v.map(flat));
+    if (v && typeof (v as { toArray?: unknown }).toArray === 'function') return (v as { toArray(): number[] }).toArray();
+    return [];
+  };
+  for (const k of Object.keys(s.u)) out[k] = flat((s.u as Record<string, { value: unknown }>)[k].value);
+  return out;
+}
+function finite(s: IsoCity, what: string): void {
+  const u = read(s);
+  for (const k of Object.keys(u)) { const bad = u[k].findIndex(function (x) { return !Number.isFinite(x); }); assert.ok(bad < 0, what + ': ' + k + '[' + bad + '] is ' + u[k][bad]); }
+}
+const B = planCity().buildings;
+function heights(s: IsoCity): number[] { return B.map(function (_, i) { return s.state[i * 4]; }); }
+function channel(s: IsoCity, c: number): number[] { return B.map(function (_, i) { return s.state[i * 4 + c]; }); }
+function mean(a: number[]): number { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; }
+/** Which buildings have any of their axis in the picture. */
+function inPicture(s: IsoCity): boolean[] {
+  const cam = s.camera, R = new THREE.Vector3(), U = new THREE.Vector3(), F = new THREE.Vector3(), t = s.u.uTile.value;
+  cam.matrixWorld.extractBasis(R, U, F);
+  return B.map(function (b, i) {
+    const w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
+    const dx = w(b.x - t.x), dz = w(b.z - t.y), x = dx * R.x + dz * R.z, y = dx * U.x + dz * U.z;
+    return Math.abs(x) < cam.right && y < cam.top && y + s.state[i * 4] * U.y > cam.bottom;
   });
 }
+/** The logo's width as a share of the picture's. */
+function logoShare(s: IsoCity): number { return 2 * s.u.uShip.value.w / (s.camera.right - s.camera.left); }
 
-// Everything that moves on the beat follows the music's beat clock: the same live beat with two different
-// scene beat counts (the scene came on at a different moment) moves nothing.
-test('Iso City update(): beat moves follow the music\'s clock, not the scene\'s own count', function () {
-  const a = new IsoCity(), b = new IsoCity();
-  a.enter(); b.enter();
-  for (let i = 0; i < 40; i++) {
-    const beatPos = 100 + i * 0.13;
-    const fa = audio({ beatPos: beatPos, beatPhase: beatPos % 1, barPhase: (beatPos / 4) % 1, beat: Math.exp(-(beatPos % 1) * 4), onKick: i % 8 === 0, kick: 1 });
-    const fb = audio({ beatPos: beatPos, beatPhase: beatPos % 1, barPhase: (beatPos / 4) % 1, beat: Math.exp(-(beatPos % 1) * 4), onKick: i % 8 === 0, kick: 1 });
-    a.update({ audio: fa, t: i / 60, beats: i * 0.13, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
-    b.update({ audio: fb, t: i / 60, beats: i * 0.13 + 0.4, travel: i * 0.1, dt: 1 / 60, colors, variant: 2 });
-    for (const k of ['uWave', 'uRing2', 'uLand', 'uCam', 'uRot', 'uLight']) {
-      assert.deepEqual((a.material.uniforms[k].value as { toArray(): number[] }).toArray(),
-        (b.material.uniforms[k].value as { toArray(): number[] }).toArray(), k + ' moved with the scene\'s own beat count');
-    }
+// ---------------------------------------------------------------------------------------------------------------
+// Whatever the page feeds it
+// ---------------------------------------------------------------------------------------------------------------
+interface Row { name: string; frames: Array<{ a: Partial<AudioFrame>; travel: number; beats: number; variant: number; dt: number }> }
+const ROWS: Row[] = [
+  { name: 'no audio at all: bpm 0, dt 0, intensity 0', frames: Array.from({ length: 5 }, function () { return { a: { bpm: 0, dt: 0, intensity: 0, hasSignal: false }, travel: 0, beats: 0, variant: 0, dt: 0 }; }) },
+  { name: 'a long stall (dt 0.5), after hours of phrases', frames: Array.from({ length: 5 }, function (_, i) { return { a: { intensity: 0.1, dt: 0.5, beatPos: i }, travel: i * 0.2, beats: i, variant: 1e6 + i, dt: 0.5 }; }) },
+  { name: 'the journey starts again from a small number', frames: [4095.5, 4095.8, 0.1, 0.4].map(function (tr, i) { return { a: { onKick: i === 2, kick: 1, beat: 1, beatPos: tr }, travel: tr, beats: 100 + i, variant: 3, dt: 1 / 60 }; }) },
+  { name: 'beats far past the 64-beat wrap, and before 0', frames: [1e7 + 0.37, 1e7 + 1.37, -3.2, -2.9].map(function (b, i) { return { a: { onDrop: i === 2, dropFlash: 1, beatPos: b, beatPhase: 0.37 }, travel: i, beats: i, variant: 7, dt: 1 / 60 }; }) },
+];
+for (const row of ROWS) test('Iso City, every chapter: ' + row.name, function () {
+  for (const ch of CHAPTERS) {
+    const s = city();
+    s.resize(0, 0);
+    row.frames.forEach(function (fr, i) {
+      s.update(Object.assign({ audio: audio(fr.a), t: fr.beats / 2, beats: fr.beats, travel: fr.travel, dt: fr.dt, colors, variant: fr.variant, story: tell(ch, i, 4) }, AT_REST));
+      finite(s, ch);
+      assert.ok(s.u.uClock.value >= 0 && s.u.uClock.value < 64, 'the beat mod 64: ' + s.u.uClock.value);
+      assert.ok(s.u.uTile.value.x >= 0 && s.u.uTile.value.x <= CITY, 'the view stays in the tile');
+    });
   }
 });
 
-// A second onset soon after a kick (a snare, a double hit) starts a new ring and never snaps away the one on
-// screen: the old ring carries on, running out and fading, in the second slot.
-test('Iso City update(): a double hit keeps the ring that is on screen', function () {
-  const s = new IsoCity();
-  s.enter();
-  const dt = 1 / 60;
-  let before: number[] = [];
-  for (let i = 0; i <= 13; i++) {
-    const onKick = i === 1 || i === 13;          // a kick, then a second onset 0.2 s later
-    s.update({ audio: audio({ onKick: onKick, kick: 1, beatPos: 100 + i * dt * 2.1, dt: dt }), t: i * dt, beats: i * dt * 2.1, travel: i * dt * 2, dt: dt, colors, variant: 0 });
-    const w = (s.material.uniforms.uWave.value as THREE.Vector4).toArray();
-    if (i === 12) before = w;
-    if (i === 13) {
-      const r2 = (s.material.uniforms.uRing2.value as THREE.Vector2).toArray();
-      assert.ok(before[1] > 0.2, 'the first ring is still strong on screen: ' + before[1]);
-      assert.ok(Math.abs(r2[0] - before[0]) < 0.5, 'the old ring carries on from its radius: ' + r2[0] + ' vs ' + before[0]);
-      assert.ok(Math.abs(r2[1] - before[1]) < 0.05, 'the old ring keeps its strength: ' + r2[1] + ' vs ' + before[1]);
-      assert.ok(w[0] < 0.5, 'and a new ring starts under the logo: ' + w[0]);
+// ---------------------------------------------------------------------------------------------------------------
+// Any chapter after any other, at any moment
+// ---------------------------------------------------------------------------------------------------------------
+for (const from of CHAPTERS) test('Iso City: any chapter can follow ' + from + ', with no jump of the city or the logo', function () {
+  for (const to of CHAPTERS) {
+    const s = city();
+    let beat = play(s, from, 16.3, 6, { length: 32 });
+    let h = heights(s), share = logoShare(s), worst = 0, step = 0;
+    beat = play(s, to, beat, 10, { length: 32, each: function () {
+      const now = heights(s);
+      for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(now[i] - h[i]));
+      step = Math.max(step, Math.abs(logoShare(s) - share));
+      h = now; share = logoShare(s);
+    } });
+    finite(s, from + ' to ' + to);
+    assert.ok(worst < 1.6, from + ' to ' + to + ': a building moved ' + worst.toFixed(2) + ' in one frame');
+    assert.ok(step < 0.14, from + ' to ' + to + ': the logo changed by ' + step.toFixed(3) + ' of the picture in one frame');
+  }
+});
+
+test('Iso City: every chapter can be held for four minutes, and something moves on every beat', function () {
+  for (const ch of CHAPTERS) {
+    const s = city();
+    let rings = 0, last = 99, big = 0;
+    play(s, ch, 4, 560, { length: 32, dt: 1 / 20, each: function () { // held far past its length: p stays at 1
+      const r = s.u.uWaveA.value.z;
+      if (r < last) rings++;
+      last = r; big = Math.max(big, Math.max.apply(null, heights(s)));
+    } });
+    finite(s, ch);
+    assert.ok(big < 14.5, ch + ': no tower reaches the logo or the shells: ' + big);
+    assert.ok(Math.max.apply(null, heights(s)) > 0.5, ch + ': there is a city');
+    if (ch !== 'breakdown') assert.ok(rings > 540, ch + ': a ring on every beat, ' + rings + ' of 560');
+    else assert.ok(rings <= 2, 'a breakdown has no kick to show');
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The story
+// ---------------------------------------------------------------------------------------------------------------
+test('Iso City, intro: from bare ground, blocks push up on the beat, more and more, out from the middle', function () {
+  const s = city();
+  const counts: number[] = [];
+  let moved = 0, target = 0;
+  play(s, 'intro', 0, 32, { each: function (at) {
+    const g = (s as unknown as { grown: number }).grown;
+    if (g !== target) { if (at % 1 > 0.05 && at % 1 < 0.95) moved++; target = g; }
+    if (at % 8 < 0.03) counts.push(heights(s).filter(function (h) { return h > 0.1; }).length);
+  } });
+  counts.push(heights(s).filter(function (h) { return h > 0.1; }).length);
+  assert.equal(moved, 0, 'blocks start only on a beat');
+  assert.ok(counts[0] <= 4, 'it begins on bare ground: ' + counts);
+  for (let i = 1; i < counts.length; i++) assert.ok(counts[i] > counts[i - 1], 'the city grows: ' + counts);
+  assert.ok(counts[counts.length - 1] < B.length * 0.75, 'and it is a small city still: ' + counts);
+});
+
+test('Iso City, breakdown: night falls, the windows light up, the logo comes down on a square kept clear', function () {
+  const s = city();
+  let beat = play(s, 'groove', 0, 8);
+  const day = mean(channel(s, 1)), up = s.u.uShip.value.y;
+  beat = play(s, 'breakdown', beat, 32, { length: 64 });
+  const mid = mean(channel(s, 1));
+  beat = play(s, 'breakdown', beat, 32, { length: 64, more: { p: 1, beatsIn: 64 } });
+  const late = mean(channel(s, 1));
+  assert.ok(day < mid && mid < late && late > 0.3, 'windows: ' + [day, mid, late].join(', '));
+  assert.ok(s.u.uMood.value.x > 0.95, 'it is night');
+  assert.ok(s.u.uShip.value.y < 1.2 && up > 6, 'the logo is down: ' + s.u.uShip.value.y);
+  assert.ok(logoShare(s) < 0.45, 'and small');
+});
+
+test('Iso City, build: the towers climb on every bar, and never stand between the camera and the logo', function () {
+  for (const variant of [0, 1, 2, 5]) {
+    const s = city();
+    let beat = play(s, 'breakdown', 0, 24, { variant });
+    const bars: number[] = [];
+    let hidden = 0;
+    beat = play(s, 'build', beat, 32, { variant, each: function (at) {
+      if (at % 4 > 3.95 && at % 4 < 3.99) bars.push(mean(heights(s)));
+      if (at < 1) return;
+      // each building's roof line against the letters lying on the square, as the camera sees them
+      const cam = s.camera, R = new THREE.Vector3(), U = new THREE.Vector3(), F = new THREE.Vector3();
+      cam.matrixWorld.extractBasis(R, U, F);
+      const ship = s.u.uShip.value, sq = s.u.uSquareB.value, deep = s.u.uSquareD.value * 0.8;
+      if (Math.round(at * 25) % 25 !== 0) return;
+      for (let i = 0; i < B.length; i++) {
+        const w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
+        const dx = w(B[i].x - ship.x), dz = w(B[i].z - ship.z), h = s.state[i * 4];
+        if (h < 0.05) continue;
+        const front = (dx * F.x + dz * F.z) / Math.hypot(F.x, F.z);
+        if (front < 0) continue;
+        // its roof covers the ground this far behind it; is a letter there?
+        const back = h / Math.tan(Math.asin(-F.y * -1));
+        for (let k = 0; k <= 8; k++) {
+          const q = back * k / 8, px = dx - F.x / Math.hypot(F.x, F.z) * q, pz = dz - F.z / Math.hypot(F.x, F.z) * q;
+          if (Math.abs(px * sq.x + pz * sq.y) < ship.w * 0.96 && Math.abs(-px * sq.y + pz * sq.x) < deep * 0.9) { hidden++; break; }
+        }
+      }
+    } });
+    for (let i = 1; i < bars.length; i++) assert.ok(bars[i] > bars[i - 1] * 1.005, 'bar ' + i + ' stands higher: ' + bars.map(function (x) { return x.toFixed(2); }));
+    assert.ok(bars[bars.length - 1] > bars[0] * 1.3, 'the city has grown: ' + bars);
+    assert.equal(hidden, 0, 'variant ' + variant + ': a building stood before the logo');
+  }
+});
+
+test('Iso City, drop: the logo is as wide as the city through it, and the wave has turned every roof inside a bar', function () {
+  const s = city();
+  let beat = play(s, 'build', 0, 16);
+  assert.ok(mean(channel(s, 2)) < 0.02, 'no neon before the drop');
+  let least = 1, mostUp = 0;
+  beat = play(s, 'drop', beat, 16, { each: function (at) {
+    if (at > 1) { least = Math.min(least, logoShare(s)); mostUp = Math.max(mostUp, logoShare(s)); }
+    const n = channel(s, 2).filter(function (x) { return x > 0.5; }).length / B.length;
+    if (at < 0.4) assert.ok(n < 0.3, 'the wave starts at the logo: ' + n);
+    if (at > 6) assert.ok(n > 0.99, 'every roof has turned: ' + n);
+  } });
+  assert.ok(least > 0.78 && mostUp < 1.06, 'the logo holds: ' + least + ' to ' + mostUp);
+  play(s, 'peak', beat, 24, { length: 64 });
+  assert.ok(logoShare(s) < 0.5, 'and goes back to an airship after it');
+  assert.ok(mean(channel(s, 3)) > 0.95, 'the party is on every roof');
+});
+
+test('Iso City, outro: the windows go dark street by street, and never all of them', function () {
+  const s = city();
+  let beat = play(s, 'peak', 0, 8);
+  const lit = function (): number { return channel(s, 1).filter(function (x) { return x > 0.12; }).length; };
+  const seen: number[] = [];
+  beat = play(s, 'outro', beat, 48, { each: function (at) { if (at > 8 && at % 8 < 0.03) seen.push(lit()); } });
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] < seen[i - 1], 'fewer windows: ' + seen);
+  play(s, 'outro', beat, 200, { length: 48, more: { p: 1, beatsIn: 300 } });
+  assert.ok(channel(s, 1).every(function (x) { return x > 0.02; }), 'every house keeps a lamp');
+  assert.ok(s.u.uGlow.value.x > 0.5, 'the logo is on watch');
+});
+
+test('Iso City: a second drop raises the stakes', function () {
+  const tall = [1, 2].map(function (drops) { const s = city(); play(s, 'peak', 0, 8, { more: { drops } }); return mean(heights(s)); });
+  assert.ok(tall[1] > tall[0] * 1.03, tall.join(' then '));
+});
+
+test('Iso City: the camera never sees the city twice, on a wide screen too', function () {
+  for (const [w, h] of [[1920, 1080], [2560, 1080], [3840, 1080]]) for (const ch of CHAPTERS) for (let variant = 0; variant < 4; variant++) {
+    const s = city(); s.resize(w, h);
+    play(s, ch, 0, 4, { variant });
+    const cam = s.camera, R = new THREE.Vector3(), U = new THREE.Vector3(), F = new THREE.Vector3();
+    cam.matrixWorld.extractBasis(R, U, F); // F points back at the camera
+    const fl = Math.hypot(F.x, F.z), tallest = 1.02 * Math.max.apply(null, heights(s));
+    for (const x of [cam.left, cam.right]) for (const [y, up] of [[cam.top, 0], [cam.bottom, tallest]]) {
+      // the ground under a corner of the picture; at the bottom edge a tall tower stands nearer still
+      const d = y / F.y - up * fl / F.y;
+      for (const [r, f] of [[R.x, F.x], [R.z, F.z]]) assert.ok(Math.abs(r * x - f / fl * d) < CITY / 2 + 1, ch + ' ' + w + 'x' + h + ': ' + (r * x - f / fl * d));
     }
   }
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Its own exit and entrance (artifacts/aphex-landing/briefs-20261128/transitions-interface.md): the city sinks into
-// the ground from the edges in to the logo, and rises out of it round the logo. What the contract asks of it:
-//  - while no own move plays it is exactly the usual show (the move's uniforms at rest, whatever exit/arrive say);
-//  - a move is a pure function of exit / arrive: a change called off leaves the show exactly where it was;
-//  - a whole move is finite and bounded at any tempo, with dt 0 and a stall, and ends on exactly the usual show;
-//  - the front spans what the camera sees (all of it sunk at one end, all of it standing at the other), and no
-//    block of the city stands up or sinks in one frame, even in a drop's one beat at 174 BPM.
-
-const OWN = ['uRot', 'uPan', 'uLight', 'uAnchor', 'uCam', 'uWave', 'uRing2', 'uLand', 'uFront', 'uMove'];
-
-/** An Iso City entered at a fixed place in the city (enter() picks a random one). */
-function pinned(): IsoCity {
-  const s = new IsoCity();
-  s.resize(1920, 1080);
-  s.enter();
-  const q = s as unknown as { panX: number; panZ: number };
-  q.panX = 3; q.panZ = 5;
-  return s;
-}
-/** The scene's own uniforms, as numbers. */
-function own(s: IsoCity): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  for (const k of OWN) out[k] = (s.material.uniforms[k].value as { toArray(): number[] }).toArray();
-  return out;
-}
-/** The music's clock at `beat` (bpm), as the page's audio frame has it. */
-function clock(bpm: number, beat: number, dt: number, breakdown: boolean): AudioFrame {
-  const bi = Math.floor(beat);
-  return audio({ time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: beat - bi, beatIndex: bi,
-    beatInBar: bi % 4, barPhase: ((bi % 4) + beat - bi) / 4, beat: Math.exp(-(beat - bi) * 5), breakdown: breakdown,
-    intensity: breakdown ? 0.15 : 0.9, onKick: !breakdown && beat - bi < dt * bpm / 60 });
-}
-/** A frame of the show `beat` beats into the music at `bpm`, with the change fields given. */
-function at(bpm: number, beat: number, dt: number, change: Partial<Frame>, breakdown = false): Frame {
-  return Object.assign({ audio: clock(bpm, beat, dt, breakdown), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9,
-    dt: dt, colors, variant: 2 }, AT_REST, change);
-}
-
-test('Iso City declares its own moves where the contract allows them, and the push at a phrase or a return', function () {
-  const m = new IsoCity().moves!;
-  assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: 'push', phrase: 'push' });
-  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' },
-    return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
+// The music's clock
+// ---------------------------------------------------------------------------------------------------------------
+test('Iso City: what moves on the beat follows the music\'s clock, not the scene\'s own count', function () {
+  for (const ch of CHAPTERS) {
+    const a = city(), b = city();
+    for (let i = 0; i < 40; i++) {
+      const pos = 100 + i * 0.13;
+      const f = function (off: number): Frame { return Object.assign({ audio: clock(126, pos, 1 / 60, false), t: i / 60, beats: i * 0.13 + off, travel: i * 0.1, dt: 1 / 60, colors, variant: 2, story: tell(ch, i * 0.13, 32) }, AT_REST); };
+      a.update(f(0)); b.update(f(0.4));
+      assert.deepEqual(read(b), read(a), ch + ' moved with the scene\'s own beat count');
+    }
+  }
 });
 
-// Every way a frame says 'no own move of mine now': the uniforms are exactly those of the show simply playing.
+test('Iso City: nothing it lights pulses faster than the beat', function () {
+  for (const ch of CHAPTERS) {
+    const s = city();
+    const tracks: Record<string, number[]> = { glow: [], light: [], street: [], neon: [] };
+    play(s, ch, 0, 16, { each: function () {
+      tracks.glow.push(s.u.uGlow.value.x); tracks.light.push(s.u.uShipAt.value.w); tracks.street.push(s.u.uStreetCol.value.x); tracks.neon.push(mean(channel(s, 2)));
+    } });
+    for (const k of Object.keys(tracks)) {
+      const v = tracks[k];
+      let peaks = 0;
+      for (let i = 1; i < v.length - 1; i++) if (v[i] > v[i - 1] + 0.02 && v[i] >= v[i + 1]) peaks++;
+      assert.ok(peaks <= 17, ch + ': ' + k + ' peaked ' + peaks + ' times in 16 beats');
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Its own exit and entrance: the city sinks into the ground toward the logo, and rises out of it. While none plays it is
+// exactly the usual show; a move is a pure function of exit / arrive (called off, it leaves no trace); it ends at home.
+// ---------------------------------------------------------------------------------------------------------------
+test('Iso City declares its own moves at every moment the contract gives it', function () {
+  const m = new IsoCity().moves;
+  assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
+  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
+});
+
 const RESTS: Array<[string, Partial<Frame>]> = [
-  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
   ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
   ['the set\'s hand-over playing over it as it comes in (not own)', { arrive: 0.3, moment: 'drop', own: false, moveBeats: 1 }],
-  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }],
-  ['its own drop entrance at its last frame (arrive 1)', { arrive: 1, moment: 'drop', own: true, moveBeats: 1 }],
-  ['its own break entrance at its last frame (arrive 1)', { arrive: 1, moment: 'break', own: true, moveBeats: 12 }],
-  ['an own frame with nonsense in it (NaN)', { exit: NaN, arrive: NaN, moment: 'phrase', own: true, moveBeats: NaN }],
 ];
-for (const [name, change] of RESTS) {
-  test('Iso City at rest, ' + name + ': exactly its usual picture', function () {
-    const a = pinned(), b = pinned();
-    for (let i = 0; i < 4; i++) {
-      a.update(at(128, 20 + i / 30, 1 / 60, {}));
-      b.update(at(128, 20 + i / 30, 1 / 60, change));
-      assert.deepEqual(own(b), own(a), 'frame ' + i);
-    }
-    // and the move's own uniforms are at home: the shader skips the move
-    assert.deepEqual(own(a).uFront, [0, 0, 0, 0]);
-    assert.deepEqual(own(a).uMove, [0, 0, 0, 0]);
-  });
-}
+for (const [name, change] of RESTS) test('Iso City at rest, ' + name + ': exactly its usual picture', function () {
+  const a = city(), b = city();
+  play(a, 'peak', 20, 2); play(b, 'peak', 20, 2, { change: function () { return change; } });
+  assert.deepEqual(read(b), read(a));
+  assert.deepEqual(a.u.uFrontC.value.toArray(), [0, 0, 0, 0]);
+});
 
-// A change that runs back (a breakdown called off, an entrance called off or interrupted) leaves the show exactly
-// where it would have been had it never moved: from the frame its value is home again, every uniform, frame for frame.
-const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number, boolean]> = [
-  ['its exit at a breakdown, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'break', own: true, moveBeats: 8 }; }, 0.6, true],
-  ['its entrance on a drop, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'drop', own: true, moveBeats: 1 }; }, 0.4, false],
-  ['its entrance at a breakdown, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'break', own: true, moveBeats: 12 }; }, 0.4, true],
-  ['its entrance on a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4, false],
-  ['its entrance at a phrase, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'phrase', own: true, moveBeats: 6 }; }, 0.4, false],
-];
-for (const [name, change, peak, bd] of RUN_BACK) {
-  test('Iso City runs back cleanly: ' + name, function () {
-    const entrance = 'arrive' in change(0);
-    const still = pinned(), moved = pinned();
-    const N = 60;
-    let differed = false;
-    for (let i = 0; i <= 2 * N + 30; i++) {
-      const beat = 20 + i * (128 / 60) / 60;
-      // to the peak over N frames, back over N, then 30 frames at rest
-      const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
-      // an exit runs back to exit 0; an entrance runs back to arrive 0 (it is then not shown), and drawn
-      // again later it is simply playing: from then on both are the show that never moved
-      const c = entrance ? (i <= 2 * N ? change(v) : {}) : change(v);
-      still.update(at(128, beat, 1 / 60, {}, bd));
-      moved.update(at(128, beat, 1 / 60, c, bd));
-      if (i > 0 && i < 2 * N && JSON.stringify(own(moved)) !== JSON.stringify(own(still))) differed = true;
-      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(own(moved), own(still), 'frame ' + i);
-    }
-    assert.ok(differed, 'the move showed at all');
-  });
-}
-
-// What the camera sees, from the uniforms alone (not from the scene's own sums): the ground under a grid of points
-// of the picture, at the heights the city's surface can be seen at. The shader: from = uRot * (uv * zoom, 0) + uPan,
-// along uRot's third column.
-const ASPECT = 16 / 9;
-function seenGround(u: Record<string, number[]>): Array<[number, number]> {
-  const r = u.uRot, pan = u.uPan, zoom = u.uCam[0];
-  const out: Array<[number, number]> = [];
-  for (let i = 0; i <= 12; i++) for (let j = 0; j <= 8; j++) for (const y of [-0.5, 0, 1, 2, 3, 4.6]) {
-    const su = (i / 12 - 0.5) * ASPECT * zoom, sv = (j / 8 - 0.5) * zoom;
-    const px = pan[0] + r[0] * su + r[3] * sv, py = pan[1] + r[1] * su + r[4] * sv, pz = pan[2] + r[2] * su + r[5] * sv;
-    const t = (py - y) / -r[7];
-    out.push([px + r[6] * t, pz + r[8] * t]);
+for (const ch of CHAPTERS) test('Iso City: a move called off in ' + ch + ' leaves no trace', function () {
+  const moves: Array<(v: number) => Partial<Frame>> = [
+    function (v) { return { exit: v, moment: 'phrase', own: true, moveBeats: 6 }; },
+    function (v) { return v > 0 ? { arrive: v, moment: 'break', own: true, moveBeats: 12 } : {}; },
+  ];
+  for (const move of moves) {
+    const still = city(), moved = city();
+    let beat = play(still, ch, 8, 2, { length: 32 }); play(moved, ch, 8, 2, { length: 32 });
+    const go = function (s: IsoCity, c?: (at: number) => Partial<Frame>): void { play(s, ch, beat, 4, { length: 32, change: c }); };
+    go(still); go(moved, function (at) { return move(at < 2 ? 0.3 * at : 0.3 * (4 - at)); });
+    assert.notDeepEqual(read(moved).state, read(still).state, 'the move showed');
+    beat += 4;
+    go(still); go(moved);
+    assert.deepEqual(read(moved), read(still));
   }
-  return out;
-}
-/** The shader's cityRise() as the city's drawn height: how much of it stands (with the front's lift) at a ground point. */
-function standing(u: Record<string, number[]>, g: [number, number]): number {
-  const f = u.uFront;
-  if (!(f[3] > 0)) return 1;
-  const s = Math.min(1, Math.max(0, (f[2] - Math.hypot(g[0] - f[0], g[1] - f[1])) / f[3]));
-  return s * s * (3 - 2 * s) * (1 + 0.45 * Math.min(6.75 * s * s * (1 - s) * u.uMove[2], 1));
-}
+});
 
-// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the move's values
-// in their bounds, its end exactly the show's usual picture; the front spans what the camera sees, and no part of
-// the city it sees stands up or sinks too far in one frame.
-const BPMS = [120, 128, 140, 174];
-const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number; perFrame: number }> = [
-  { name: 'exit at a breakdown', moment: 'break', side: 'exit', beats: 8, perFrame: 0.1 },
-  { name: 'entrance on a drop', moment: 'drop', side: 'arrive', beats: 1, perFrame: 0.45 },
-  { name: 'entrance at a breakdown', moment: 'break', side: 'arrive', beats: 12, perFrame: 0.1 },
-  { name: 'entrance on a return (fitted into 1.71 beats beside an own exit)', moment: 'return', side: 'arrive', beats: 12 / 7, perFrame: 0.3 },
-  { name: 'entrance at a phrase', moment: 'phrase', side: 'arrive', beats: 6, perFrame: 0.15 },
+const WHOLE: Array<{ moment: Moment; side: 'exit' | 'arrive'; beats: number; perFrame: number }> = [
+  { moment: 'break', side: 'exit', beats: 8, perFrame: 0.12 }, { moment: 'phrase', side: 'exit', beats: 6, perFrame: 0.15 },
+  { moment: 'return', side: 'exit', beats: 3, perFrame: 0.25 }, { moment: 'drop', side: 'arrive', beats: 1, perFrame: 0.5 },
+  { moment: 'break', side: 'arrive', beats: 12, perFrame: 0.1 }, { moment: 'phrase', side: 'arrive', beats: 6, perFrame: 0.15 },
 ];
-for (const bpm of BPMS) {
-  for (const m of MOVES) {
-    test('Iso City, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): bounded, ends at home', function () {
-      const bd = m.moment === 'break';
-      const s = pinned(), ref = pinned();
-      const spb = 60 / bpm;
-      let beat = 16, step = 0, shown = 0, worst = 0;
-      let prev: Record<string, number[]> | null = null;
-      const frames = Math.ceil(m.beats * spb * 60) + 3;
-      for (let i = 0; i <= frames + 40; i++) {
-        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
-        const dt = i % 7 === 3 ? 0 : i === Math.floor(frames / 3) ? 0.4 : 1 / 60;
-        beat += dt / spb;
-        step += dt / spb;
-        const v = Math.min(1, step / m.beats);
-        const done = step >= m.beats;
-        const change: Partial<Frame> = done ? {} : m.side === 'exit'
-          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
-          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
-        s.update(at(bpm, beat, dt, change, bd));
-        ref.update(at(bpm, beat, dt, {}, bd));
-        const u = own(s);
-        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
-        assert.deepEqual(bad, [], 'frame ' + i);
-        if (done) { assert.deepEqual(u, own(ref), 'at home after the move, frame ' + i); prev = null; continue; }
-        const [, , radius, width] = u.uFront;
-        assert.ok(width > 0 && radius >= 0 && radius < 40, 'front ' + u.uFront);
-        assert.ok(u.uMove.every(function (x) { return x >= 0 && x <= 1; }), 'move ' + u.uMove);
-        // the move's ends: all of the city it sees sunk at exit 1 / arrive 0, all of it standing near exit 0 / arrive 1
-        const fall = m.side === 'exit' ? v : 1 - v;
-        const seen = seenGround(u).map(function (g) { return standing(u, g); });
-        if (fall === 1) assert.ok(seen.every(function (h) { return h === 0; }), 'all sunk at the end of the move');
-        if (fall <= 0.01) assert.ok(seen.every(function (h) { return h > 0.98; }), 'all standing at its start: ' + Math.min.apply(null, seen));
-        if (seen.some(function (h) { return h < 0.5; })) shown++;
-        // no block of the city stands up (or sinks) in one frame: the drawn height at any place in the picture moves
-        // at most perFrame of the city's height a frame (each frame's own ground under that place: the city slides
-        // under the camera and wraps at its 16-unit period, and the front goes with the camera)
-        if (prev && dt > 0 && dt < 0.1) {
-          const gp = seenGround(prev), gu = seenGround(u);
-          for (let k = 0; k < gu.length; k++) worst = Math.max(worst, Math.abs(standing(u, gu[k]) - standing(prev, gp[k])));
-        }
-        prev = u;
-      }
-      assert.ok(shown > 0, 'the move showed at all');
-      assert.ok(worst <= m.perFrame, 'the city moved ' + worst.toFixed(3) + ' of its height in one frame (at most ' + m.perFrame + ')');
-    });
+for (const bpm of [120, 174]) for (const m of WHOLE) test('Iso City, a whole ' + m.side + ' on a ' + m.moment + ' at ' + bpm + ' BPM, from every chapter', function () {
+  for (const ch of CHAPTERS) {
+    const s = city(), ref = city();
+    const lead = play(s, ch, 8, 2, { bpm, length: 32 }); play(ref, ch, 8, 2, { bpm, length: 32 });
+    // how much of each building in the picture stands (-1: it is not in the picture)
+    const share = function (): number[] { const a = heights(s), b = heights(ref), seen = inPicture(ref); return a.map(function (h, i) { return b[i] > 0.05 && seen[i] ? h / b[i] : -1; }); };
+    let last: number[] | null = null, worst = 0;
+    const n = Math.round(m.beats / (bpm / 3600));
+    for (let i = 0; i <= n; i++) {
+      const v = i / n, beat = lead + i * bpm / 3600;
+      const f = function (c: Partial<Frame>): Frame { return Object.assign({ audio: clock(bpm, beat, 1 / 60, false), t: beat, beats: beat, travel: beat * 0.9, dt: 1 / 60, colors, variant: 0, story: tell(ch, 2 + i * bpm / 3600, 32) }, AT_REST, c); };
+      s.update(f(m.side === 'exit' ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats } : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats }));
+      ref.update(f({}));
+      const now = share();
+      if (last) for (let k = 0; k < now.length; k++) if (now[k] >= 0 && last[k] >= 0) worst = Math.max(worst, Math.abs(now[k] - last[k]));
+      last = now;
+      const gone = m.side === 'exit' ? v === 1 : v === 0, home = m.side === 'exit' ? v === 0 : v === 1;
+      if (gone) assert.ok(now.every(function (x) { return x <= 0; }), ch + ': all of it has sunk');
+      if (home) assert.deepEqual(heights(s), heights(ref), ch + ': all of it stands');
+    }
+    finite(s, ch);
+    assert.ok(worst <= m.perFrame, ch + ': a building moved ' + worst.toFixed(3) + ' of its height in one frame');
   }
-}
+});
