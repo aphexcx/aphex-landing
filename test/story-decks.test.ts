@@ -250,12 +250,12 @@ test('focus 5: the helper dies: the microphone within two seconds, the same scen
     assert.equal(b.a.bpm, 120, 'the microphone\'s tempo');
     b.scene = 'other'; // the microphone's story, or a key, has moved on
     b.alive = true;
-    if (how === 'restarted') { b.helper = 3; b.decks.receive({ t: 'track', deck: 1, ref: b.on[1].ref, analysis: null }); b.run(1); b.decks.receive({ t: 'track', deck: 1, ref: 'x1', analysis: track('A') }); }
+    if (how === 'restarted') { b.helper = 3; b.decks.receive({ t: 'track', deck: 1, ref: b.on[1].ref, analysis: null }); b.run(1); b.decks.receive({ t: 'track', deck: 1, ref: b.on[1].ref, analysis: track('A') }); }
     b.say();
     b.run(0.1);
     assert.equal(b.lead && b.lead.analysis.title, 'A', how);
     assert.ok(Math.abs(b.lead!.positionMs - b.on[1].ms) < 20);
-    b.beats(40);
+    b.beats(40, function () { assert.ok(b.lead, 'it leads on: ' + how); });
     assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon'], 'the same track: no new scene');
   }
 });

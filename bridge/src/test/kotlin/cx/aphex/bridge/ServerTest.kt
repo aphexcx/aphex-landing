@@ -101,6 +101,24 @@ class ServerTest {
     }
 
     @Test
+    fun `a page that comes while the decks are found again gets the data and the position we have`() {
+        val port = serve(Server(hub, port = 0))
+        fun told(vararg frames: Frame) { Client(port).run { assertEquals(frames.toList(), next(frames.size)); silent(100); leave() } }
+        hub.send(TrackFrame(1, "a", analysis)); hub.send(pos)
+        hub.send(TrackFrame(1, "a", null)) // the same track: that its data is asked for again is no news
+        told(TrackFrame(1, "a", analysis), pos)
+        val more = analysis.copy(phrases = Phrases("high", 8, emptyList()))
+        hub.send(TrackFrame(1, "a", more))
+        told(TrackFrame(1, "a", more), pos)
+        hub.send(TrackFrame(1, "b", null)) // another one: nothing of the old one stays
+        told(TrackFrame(1, "b", null))
+        hub.send(TrackFrame(1, null, null)); hub.send(TrackFrame(1, null, null))
+        told(TrackFrame(1, null, null))
+        hub.send(pos); hub.send(TrackFrame(1, "a", null)) // its position was here before its name
+        told(TrackFrame(1, "a", null), pos)
+    }
+
+    @Test
     fun `a page of another site gets nothing`() {
         val port = serve(Server(hub, port = 0))
         val refused = assertFailsWith<CompletionException> { Client(port, origin = "https://elsewhere.example") }

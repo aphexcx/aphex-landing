@@ -161,3 +161,27 @@ test('the network drops out just before the lead was to pass: it still passes, w
     assert.equal(r.director.cur.scene.name, 'Sign', 'deck ' + (2 - second) + ' first');
   }
 });
+
+test('a stopped track is loaded over the one that plays, in the bridge\'s own order and timing: it never has the screen until it is started', function () {
+  const drop = ms(first('drop'));
+  for (const answer of [0.005, 0.06, 0.15, 0.5]) for (let k = 0; k < 29; k++) for (const two of [false, true]) {
+    const { r, decks: [a, b] } = two ? rig(0, 4) : rig(0), what = (two ? 'two decks' : 'one deck') + ', data after ' + answer + ' s, status packets ' + k * 7 + ' ms on';
+    a.statusPhase = k * 0.007; // from every phase of its packets against the bridge's tick
+    a.ms = drop - 9250;
+    if (two) b.playing = b.onAir = false;
+    r.run(4);
+    if (two) b.playing = b.onAir = true;
+    r.run(5); // run on, the old track is at its drop in a moment
+    assert.equal(r.lead!.analysis.title, 'A', what);
+    a.load(named('C'), answer, 0, false);
+    r.each = function () {
+      if (a.told !== 'C') return; // the bridge cannot know yet
+      assert.ok(r.lead ? two && r.lead.analysis.title === 'B' : true, what + ': ' + (r.lead && r.lead.analysis.title) + ' leads');
+      assert.ok(!r.a.onDrop && !r.a.breakdown, what);
+    };
+    r.run(2);
+    assert.equal(r.lead ? r.lead.analysis.title : 'the microphone', two ? 'B' : 'the microphone', what);
+    r.each = null;
+    if (!two) { a.playing = true; r.run(1); assert.equal(r.lead!.analysis.title, 'C', what); }
+  }
+});

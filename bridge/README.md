@@ -83,7 +83,8 @@ The socket sends one JSON object per message. A page that connects late first ge
 - `track` comes when the name changes, with `analysis` null; again when the track's beat grid is here, which can be a
   moment or half a minute later; and again with each part that arrives.
 - `pos`: 40 times a second while a deck plays, 5 times a second while it stands. A deck that has been silent for a second
-  has no `pos`, so a pulled cable does not play on.
+  has no `pos`, so a pulled cable does not play on. After a load the first one can come a fifth of a second after the new
+  name, and after the data too: until then nobody knows where that track is, or whether it plays.
 - `at` is the bridge's own clock in seconds. `onAir` is null until a mixer reports its channels.
 
 A recording is the same objects, one per line, with `at` in front.
