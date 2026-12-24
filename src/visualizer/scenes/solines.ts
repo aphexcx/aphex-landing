@@ -505,7 +505,7 @@ void main() {
   float tall = (6.0 + 10.0 * hash21(vec2(id, 2.2))) * uAir.z * gUp;
   p.y += aRib.y * tall;
   p.z += aRib.y * tall * 0.16;
-  vC = vec4(p.x, aRib.y, gUp * smoothstep(0.5, 9.0, d) * exp(-d * 0.012) * (1.0 - smoothstep(${f1((CURTAINS * 2 - 6) * DZ)}, ${f1((CURTAINS * 2 - 1) * DZ)}, d)) * (1.0 - 0.72 * mir), id);
+  vC = vec4(p.x, aRib.y, gUp * smoothstep(0.5, 9.0, d) * exp(-d * 0.012) * (1.0 - smoothstep(${f1((CURTAINS * 2 - 6) * DZ)}, ${f1((CURTAINS * 2 - 1) * DZ)}, d)) * (1.0 - 0.72 * mir) * min(moveLight(d), 1.6) * (1.0 - uMove2.z), id);
   if (mir > 0.5) p.y = -p.y;
   vP = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, p.y, -p.z, 1.0);
@@ -1203,7 +1203,7 @@ export class Solines implements Scene {
   update(f: Frame): void {
     const a = f.audio, s = f.story, u = this.u;
     const int = clamp01(finite(a.intensity, 0.6)), kick = clamp01(finite(a.kick, 0)), phase = clamp01(finite(a.beatPhase, 0));
-    const first = this.snap;
+    const first = this.snap, begins = first || s.chapter !== this.chapter;
     // ---- the music's position: its beats, counted from its phrases ----
     const beat = finite(a.beatPos, finite(this.beat, 0));
     const step = first || !isFinite(this.beat) ? 0 : beat - this.beat;
@@ -1211,24 +1211,24 @@ export class Solines implements Scene {
     this.beat = beat;
     const origin = mod(finite(a.beatIndex, 0) + phase - beat, 64);        // the phrase's own count, less the beat clock
     let off = mod(origin - this.phrase + 32, 64) - 32;
-    if (first || s.entered && s.chapter === 'drop') { this.phrase = origin; off = 0; }
+    if (first || begins && s.chapter === 'drop') { this.phrase = origin; off = 0; }
     this.phrase = mod(this.phrase + off * (1 - Math.exp(-beats * 0.8)), 64);
     const pos = mod(beat + this.phrase, 64);
 
     // ---- the chapter's numbers ----
-    const begins = first || s.chapter !== this.chapter;
     if (begins) {
-      if (first) { this.dropAt = -Infinity; this.voice = 0; }
+      if (first) this.voice = 0;
       this.from = Object.assign({}, this.cur);
       this.shift = first ? 1 : 0;
       this.shiftBeats = ARRIVE[s.chapter];
       this.p = clamp01(finite(s.p, 0));
       this.chapter = s.chapter;
-      if (s.chapter === 'drop') this.dropAt = beat - Math.max(0, finite(s.beatsIn, 0));
     }
     this.p += (clamp01(finite(s.p, 0)) - this.p) * (1 - Math.exp(-beats * 1.5));   // an estimate may step: the picture does not
     this.shift = Math.min(1, this.shift + beats / this.shiftBeats);
     const inn = Math.max(0, finite(s.beatsIn, 0));
+    if (s.chapter === 'drop') this.dropAt = beat - inn;                    // (each frame: a deck may jump back to it)
+    else if (first || beat < this.dropAt) this.dropAt = -Infinity;        // the clock was set back: that drop is no longer behind us
     const to = chapterLook(s.chapter, { p: this.p, inn, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value });
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
     const c = this.cur, aim = this.aim, e = s.chapter === 'drop' ? this.shift : smooth(this.shift);
@@ -1296,7 +1296,7 @@ export class Solines implements Scene {
     const near = s.chapter === 'build' && s.toDrop !== null ? finite(s.toDrop, 9) : 9;
     const hush = near < 1 ? 1 - 0.7 * smooth(1 - near) : 1;
     this.voice += (clamp01(finite(s.vocal, 0)) - this.voice) * (1 - Math.exp(-beats * 0.9));   // a voice: the northern lights swell with it
-    u.uLine.value.set(c.line * lerp(0.8, 1, int) * hush, c.wave, Math.pow(2, c.count) - 0.5 + (c.count > 9.4 ? 500 : 0), s.chapter === 'intro' ? 0.34 * kick * int * Math.exp(-phase * 2) : 0);
+    u.uLine.value.set(c.line * lerp(0.8, 1, int) * hush, c.wave, Math.pow(2, c.count) - 0.5, s.chapter === 'intro' ? 0.34 * kick * int * Math.exp(-phase * 2) : 0);
     // rings of light over the sea: in on a phrase from the horizon; out to the sun on every kick of the outro; out under us at the drop
     const ph = mod(pos, 16) / 16;
     const front = lerp(130, 1.2, Math.pow(clamp01(ph / 0.16), 0.5)), frontL = 1.4 * smooth(ph / 0.03) * (1 - smooth((ph - 0.11) / 0.07));

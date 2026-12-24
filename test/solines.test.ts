@@ -506,6 +506,23 @@ test('Solines: waves and ride keep the music\'s time: a crest under us on every 
   assert.ok(bars > 20, 'heard beats: ' + bars);
 });
 
+test('Solines: the ride stands where the music does after a jump: a drop played again starts at the top, a peak jumped back in stays down', function () {
+  const s = fresh();
+  play(s, [['groove', 2], ['drop', 12]], () => { /* */ });
+  assert.ok(s.u.uRide.value.y > 11, 'twelve beats after the drop');
+  // the deck jumps back to the drop's first beat: the chapter stays, its beats begin anew
+  const again = tick(BPM, 4000, { story: Object.assign({}, STORY_AT_REST, { chapter: 'drop' as Chapter, p: 0, beatsIn: 0, drops: 1 }) });
+  s.update(again);
+  assert.ok(s.u.uRide.value.y < 1, 'at the top again: ' + s.u.uRide.value.y);
+  // the beat clock itself is set back in the peak
+  const p = fresh();
+  play(p, [['drop', 16], ['peak', 8]], () => { /* */ });
+  const back = tick(BPM, 60, { story: Object.assign({}, STORY_AT_REST, { chapter: 'peak' as Chapter, p: 0.1, beatsIn: 8, drops: 1 }) });
+  back.audio.beatPos -= 300;
+  p.update(back);
+  assert.ok(p.u.uRide.value.y > 8, 'no second hill in the peak: ' + p.u.uRide.value.y);
+});
+
 test('Solines: a new count of the bars is followed softly, and a jump of the beat clock is no travel', function () {
   const s = fresh();
   let i = 0;
