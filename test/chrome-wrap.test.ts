@@ -118,6 +118,27 @@ test('no material takes a per-vertex angle (it would be interpolated across the 
   });
 });
 
+test('nothing lies to the depth buffer: no material moves its own depth, and none that is blended writes it', () => {
+  // (what moves its depth is before or behind all that keeps its own; what is half clear and writes its depth cuts a hole)
+  hero.scene.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (!m || !m.vertexShader) return;
+    const what = 'the mesh of order ' + o.renderOrder;
+    assert.ok(!/gl_Position\s*\.\s*[zw]+\s*[-+*\/]?=(?!=)/.test(m.vertexShader) && !/gl_FragDepth/.test(m.fragmentShader), what + ' rewrites its depth');
+    assert.ok(!(m.transparent && m.depthWrite), what + ' is blended and writes depth');
+  });
+});
+
+test('the logo\'s half past the surface is in the picture the floor mirrors and in no other, solid like the rest of the hall', () => {
+  const halves: THREE.Mesh[] = [];
+  hero.scene.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms; if (u && u.uPast) halves.push(o as THREE.Mesh); });
+  assert.deepEqual(halves.map((o) => (o.material as THREE.ShaderMaterial).uniforms.uPast.value), [0, 1]);
+  const [near, far] = halves, under = (hero as unknown as { under: THREE.Camera }).under;
+  assert.ok(hero.camera.layers.test(near.layers) && under.layers.test(near.layers), 'the near half is in both pictures');
+  assert.ok(!hero.camera.layers.test(far.layers) && under.layers.test(far.layers), 'the far half is in the mirror only');
+  for (const o of halves) { const m = o.material as THREE.ShaderMaterial; assert.ok(m.depthWrite && m.depthTest && !m.transparent && m.side === THREE.DoubleSide, 'solid, and seen from both sides'); }
+});
+
 test('no triangle of a light shaft spans its seam', () => {
   let shafts = 0;
   hero.scene.traverse((o) => {
