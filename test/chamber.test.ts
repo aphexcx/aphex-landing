@@ -292,7 +292,7 @@ const ALL = function (c: Chamber): { [k: string]: number[] } {
   const u = inside(c).u, out: { [k: string]: number[] } = { logo: numbers(inside(c).logo.matrix), fov: [c.camera.fov] };
   Object.keys(u).forEach(function (k) { out[k] = numbers(u[k].value); });
   // some hold a light and a place in one: the light alone, and the turn alone
-  out.uShockLight = [out.uShock[1]]; out.uWinLight = [out.uWin[0], out.uWin[2]]; out.uRoseTurn = [out.uRoseAt[2], out.uRoseAt[3]]; out.uColLight = [out.uCol[0]];
+  out.uShockLight = [out.uShock[1]]; out.uWinLight = [out.uWin[0], out.uWin[2]]; out.uRoseTurn = [out.uRoseAt[2], out.uRoseAt[3]]; out.uColLight = [out.uCol[0]]; out.split = [c.split]; out.bloom = [c.bloom];
   return out;
 };
 
@@ -344,7 +344,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
   // the shaft beats with the kick, and the wave of light begins on the bar)
   const TABLE: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
     ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
-    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
+    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uSpot', 1, 0.12], ['split', 1, 0.05], ['bloom', 1, 0.05], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
   const worst: { [k: string]: [number, string] } = {}; // of each value: its longest step, and where
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to || to === 'drop') continue;
@@ -356,7 +356,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
       const now = ALL(p.scene), s = inside(p.scene);
       for (const [k, range, most] of TABLE) {
         // a world that was not drawn the frame before may stand wherever it likes
-        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uShock|uWin|uRose|uHScroll|uCol/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
+        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uShock|uWin|uRose|uHScroll|uCol|uSpot/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
         if (!(ofHall && !hall) && !(ofCor && !corridor)) {
           const d = Math.max.apply(null, now[k].map(function (x, i) { const d = Math.abs(x - was[k][i]); return (k === 'uHScroll' ? Math.min(d, 1200 - d) : d) / range; }));
           if (!worst[k] || d > worst[k][0]) worst[k] = [d, from + ' to ' + to];
@@ -366,6 +366,25 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
     } });
   }
   assert.deepEqual(TABLE.filter(function (r) { return worst[r[0]][0] > r[2]; }).map(function (r) { return r[0] + ' jumps by ' + worst[r[0]][0].toFixed(3) + ' of its range, ' + worst[r[0]][1]; }), []);
+});
+
+test('Chamber: nothing it shows is switched by the first or the last frame of its own exit and entrance', function () {
+  // (the sparks and the motes beat with the kick)
+  const TABLE: Array<[string, number]> = [['uFlood', 0.12], ['uBlack', 0.05], ['uSparkAmt', 0.6], ['uMoteAmt', 0.5], ['uDustAmt', 0.12], ['uInHall', 0.12], ['uLogoS', 0.3], ['fov', 4], ['split', 0.05], ['bloom', 0.05]];
+  for (const c of CHAPTERS) for (const side of ['exit', 'arrive'] as Array<'exit' | 'arrive'>) {
+    const p = new Player();
+    p.play(c, side === 'exit' ? 9 : 0.2, { length: 64, each: function () { if (side === 'arrive') p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 0 } as Partial<Frame>; } });
+    let was = ALL(p.scene);
+    const from = side === 'exit' ? 9 : 0.2;
+    // before it, through it, and after it: a called-off exit and a finished entrance end with the move gone from the frame
+    p.play(c, 12, { into: from, length: 64, each: function (into) {
+      const now = ALL(p.scene);
+      for (const [k, most] of TABLE) now[k].forEach(function (x, i) { assert.ok(Math.abs(x - was[k][i]) <= most, c + ', ' + side + ' at ' + (into - from).toFixed(2) + ': ' + k + ' goes from ' + was[k][i].toFixed(3) + ' to ' + x.toFixed(3)); });
+      was = now;
+      const b = into - from - 1, x = side === 'exit' ? Math.max(0, 0.9 - Math.abs(b - 4) / 4) : Math.min(1, Math.max(0, b / 6));
+      p.move = b < 0 && side === 'exit' || b > 8.5 ? {} : { own: true, moment: 'phrase', moveBeats: side === 'exit' ? 8 : 6, [side]: x } as Partial<Frame>;
+    } });
+  }
 });
 
 test('Chamber: a loop on the deck takes the beat count back: what moves with the beat goes on, on the beat', function () {

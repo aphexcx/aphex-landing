@@ -1622,6 +1622,8 @@ interface Now {
   fresh: boolean; bang: boolean;
   /** How far it has fallen into the light of its own exit or entrance, and how much of what glows is seen. */
   fk: number; seen: number;
+  /** How much of the hall is on screen (0 the corridor alone, 1 the hall alone). */
+  share: number;
 }
 
 export class Chamber implements Scene {
@@ -1731,6 +1733,8 @@ export class Chamber implements Scene {
   private kickE = 0;
   private route = 0;
   private force = 0;
+  private gather = 0;      // how far a build has come to its point
+  private kindOf = 0;      // the kind of the windows' pattern
   private push = 0;        // how much of each beat's shove the hall takes
   private rose = 0;        // the rose's turn
   private night = 1;       // it came in through the dark of its intro (1) or through its light (0)
@@ -1857,7 +1861,7 @@ export class Chamber implements Scene {
     this.kickE = this.spin = this.beamRot = this.sparkZ = this.hpos = this.blast = this.crack = 0;
     this.hush = this.night = 1;
     this.straight = this.since = 99;
-    this.push = this.rose = 0;
+    this.push = this.rose = this.gather = 0;
     this.turning = [false, false, false, false];
     u.uFall.value = u.uRise.value = u.uGrit.value = 0;
     u.uBeamSpread.value = 0.09;
@@ -1934,7 +1938,7 @@ export class Chamber implements Scene {
     u.uSweep.value = -2.2 + bar * 4.4;
 
     const n: Now = { c, p, into, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, fresh, bang, fk,
-      seen: (1 - u.uFlood.value) * u.uBlack.value };
+      seen: (1 - u.uFlood.value) * u.uBlack.value, share: hallShare };
     this.colours(f, n);
     this.moveCorridor(n);
     this.moveHall(n);
@@ -2017,7 +2021,7 @@ export class Chamber implements Scene {
     u.uTurn.value.set(turn(0), turn(1), turn(2), turn(3));
     u.uFree.value.set(this.free[0], this.free[1], this.free[2], this.free[3]);
     const rods = 0.7 + 1.36 * (this.free[0] + this.free[1] + this.free[2] + this.free[3]);
-    u.uDoor.value.set(doorZ, this.open, intro ? 0.05 * n.pulse : 0, rods);
+    u.uDoor.value.set(doorZ, this.open, 0.05 * n.pulse * (1 - smooth(this.open / DOOR_OPEN)), rods);
     // before the door it is dark: the neon there comes on as we go
     const wide = intro || this.doorAt === this.doorAt ? smooth(this.open / DOOR_OPEN) : 1, live = intro ? 0.02 + 0.10 * wide : 1;
     this.live = n.fresh ? live : this.live + (live - this.live) * ease(intro ? 1.5 : 0.9, de);
@@ -2078,7 +2082,8 @@ export class Chamber implements Scene {
     } else this.front = n.fresh || n.bang || this.front < -300 ? -1000 : this.front - 70 * de; // a build called off: the light runs on up the hall
     this.lastStep = n.beat;
     u.uWin.value.set(L.glass * hush, this.front, L.dark * hush, L.pattern);
-    u.uWinBeat.value.set(Math.exp(-n.phase * 3.2), mod(n.beat, 64), c === 'peak' ? mod(Math.floor(n.variant), 3) : 0, n.phase);
+    if (c === 'peak' || n.fresh) this.kindOf = c === 'peak' ? mod(Math.floor(n.variant), 3) : 0; // (it keeps its kind while it fades)
+    u.uWinBeat.value.set(Math.exp(-n.phase * 3.2), mod(n.beat, 64), this.kindOf, n.phase);
     u.uSides.value.set(L.left * hush, L.right * hush);
     u.uSun.value.set(1.35 + 0.35 * Math.sin(t * 0.043), -0.35 + 0.35 * Math.sin(t * 0.031 + 0.5), 3);
     u.uAir.value = L.air;
@@ -2088,9 +2093,11 @@ export class Chamber implements Scene {
     // Something passes through a breakdown every 16 beats: a slow swell of light from the rose, window by window, and over us
     const wave = mod(n.run, 16) / 16;
     u.uSwell.value.set(86 - 150 * wave, L.swell * smooth(wave * 8) * smooth((0.75 - wave) * 6), L.gone);
-    u.uSpot.value = L.to * L.beams * this.hush * p * p * (0.35 + 0.35 * n.pulse) * (c === 'build' ? 1 : 0);
+    const gathered = c === 'build' ? p * p : 0; // the beams have met: the hot spot, and the roof that shakes
+    this.gather = n.fresh ? gathered : n.bang ? 0 : this.gather + (gathered - this.gather) * ease(3, de);
+    u.uSpot.value = L.to * L.beams * this.hush * this.gather * (0.35 + 0.35 * n.pulse);
     u.uRoseAt.value.set(mix(ROSE_Z, -L.d - 9, fk), L.rose * mix(1, hush, 0.8) * (1 + 2 * fk), Math.cos(this.rose), Math.sin(this.rose));
-    this.beamLight = L.beams * hush * (c === 'build' ? 0.6 + 0.5 * n.pulse : 0.45 + 0.75 * n.pulse);
+    this.beamLight = L.beams * hush * mix(0.45 + 0.75 * n.pulse, 0.6 + 0.5 * n.pulse, clamp(L.to, 0, 1));
     u.uSteps.value = Math.round(clamp(24 * Math.sqrt(Math.max(L.left, L.right)), 12, 24));
     u.uTile.value.set(mod(n.beat, 64), Math.exp(-n.phase * 3));
     u.uDance.value = L.dance;
@@ -2126,7 +2133,7 @@ export class Chamber implements Scene {
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
     u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 3200);
     // The page's colour split tears thin lights apart: a little of it, all of it only as the drop hits
-    this.split = mix(c === 'outro' ? 0.12 : 0.3, 1, Math.exp(-hit * 1.6));
+    this.split = mix(mix(0.3, 0.12, clamp(L.candle, 0, 1) * n.share), 1, Math.exp(-hit * 1.6));
     u.uMoteAmt.value = n.seen * (0.75 + 0.5 * n.pulse);
   }
 
@@ -2148,7 +2155,7 @@ export class Chamber implements Scene {
     u.uCorRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.corQ));
     this.corGroup.matrix.compose(u.uCorPos.value, this.corQ, one.set(1, 1, 1)).invert();
 
-    const shake = c === 'build' ? p * p : c === 'drop' ? 1.2 * Math.exp(-n.into * 0.9) : 0;
+    const shake = this.gather + 1.2 * Math.exp(-n.since * 0.9);
     u.uHallPos.value.set(0.9 * Math.sin(t * 0.13) + 0.10 * shake * Math.sin(t * 41), Math.max(1.2, L.y + 0.12 * shake * Math.sin(t * 47 + 1)), 0);
     this.hallQ.setFromEuler(this.euler.set(L.pitch + 0.010 * shake * Math.sin(t * 37 + 2), L.yaw, L.roll + 0.012 * shake * Math.sin(t * 31), 'YXZ'));
     u.uHallRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.hallQ));
