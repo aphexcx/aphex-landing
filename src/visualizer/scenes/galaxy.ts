@@ -663,9 +663,7 @@ void main() {
   // a star right at the lens fades: it would be a disc
   vCol = col * e * e * tw * (0.55 + 0.9 * m) * uLift * on * smoothstep(0.6, 3.0, dist);
 #ifdef FAR
-  // the page splits the colours toward the edges on a kick: a point would fall into three
-  vec2 at = gl_Position.xy / max(gl_Position.w, 1e-3);
-  vCol *= shadeAt(p, 0.8) * (1.0 - 0.75 * min(uKick * uInt, 1.0) * smoothstep(0.15, 0.9, dot(at, at)));
+  vCol *= shadeAt(p, 0.8);
 #else
   vCol *= shadeAt(p - cameraPosition, 0.85);
 #endif
@@ -1268,8 +1266,6 @@ void main() {
   float fade = smoothstep(0.5 * BOX, 0.32 * BOX, dist) * smoothstep(60.0, 300.0, dist);
   vec3 c = aRand.x < 0.45 ? mix(uDeepA, uDeepB, aRand.x / 0.45) : mix(uDeepB, uDeepC, (aRand.x - 0.45) / 0.55);
   vCol = c * (0.3 + 1.0 * aRand.w * aRand.w) * min(1.0, px * px / (3.2 * uPx * uPx)) * fade * uDeep * (1.0 + 3.0 * w);
-  vec2 at = gl_Position.xy / max(gl_Position.w, 1e-3);
-  vCol *= 1.0 - 0.75 * min(uKick * uInt, 1.0) * smoothstep(0.15, 0.9, dot(at, at)) * smoothstep(14.0, 5.0, px / uPx);
   vShape = vec4(aRand.y * 6.283, 0.28 + 0.72 * fract(aRand.y * 7.13), aKind, px / uPx);
   vOwn = fract(aRand.yx * vec2(37.7, 53.3));
   if (fade * uDeep < 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1545,6 +1541,7 @@ export class Galaxy implements Scene {
   name = 'Galaxy';
   kind: Kind = 'break';
   bloom = 0.6;
+  split = 1;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20000);
   /** It tells its own story, and draws the drop's bang itself. */
@@ -2264,6 +2261,8 @@ export class Galaxy implements Scene {
     u.uPx.value = resY / 1080;
     u.uProj.value = resY / (2 * tanH);
     u.uPixAng.value = 2 * tanH / resY;
+    // small stars on black would fall into red, green and blue at the edges on every kick; on the hit the split is part of it
+    this.split = 1 - 0.8 * lv.deep - 0.6 * lv.cloud * (1 - lv.deep) - 0.5 * lv.moon * (1 - lv.deep);
     this.bloom = 0.6 + 0.12 * lv.cloud + 0.1 * lv.moon - 0.3 * lv.blaze * (1 - bang);
 
     // only what is in the picture is drawn
