@@ -1378,7 +1378,7 @@ void main() {
       // two giants, one on each side of the logo in turn: the whole hall is in them
       ph = fract(uBeads.y * ${f(HERO_RATE)} + float(gl_InstanceID) * 0.5);
       y = 9.5 * (1.0 - ph) - 0.4;
-      c = vec3((float(gl_InstanceID) - 0.5) * 8.6 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
+      c = vec3((float(gl_InstanceID) - 0.5) * 10.4 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
       r = 1.15 * smoothstep(0.0, 0.05, ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
     }
     // a wobble as it rises, flatter as it meets the surface
@@ -1505,7 +1505,7 @@ void main() {
     }
   }
   // the flash comes off the logo and falls away to the edges, so the picture round it stays dark
-  c += mix(uR0, vec3(1.0), 0.35) * uLens.z * exp(-dot(vP * vec2(0.9, 2.2), vP * vec2(0.9, 2.2)) * 1.5);
+  c += mix(uR0, vec3(1.0), 0.35) * uLens.z * (exp(-dot(vP * vec2(0.8, 2.4), vP * vec2(0.8, 2.4)) * 2.6) + 0.35 * exp(-abs(vP.y) * 14.0) * exp(-vP.x * vP.x));
   if (a + uLens.z < 0.002) discard;
   gl_FragColor = vec4(c, a);
 }`;
@@ -1994,7 +1994,7 @@ export class Hero extends Base {
       this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     }
     S.uSide.value = up ? 1 : -1;
-    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -S.uSide.value * camH * 3.2)), 1, inDrop ? 0.8 * Math.exp(-s.beatsIn * 5) : 0);
+    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -S.uSide.value * camH * 3.2)), 1, inDrop ? 2.4 * Math.exp(-s.beatsIn * 7) : 0);
 
     // ---- the logo: hovers, sways, faces the camera; a shove on the kick; it spins in the build ----
     if (s.chapter === 'build') {
@@ -2187,7 +2187,7 @@ export class Hero extends Base {
     const float_ = bd.y + db * (0.012 + 0.03 * P.vortex);
     if (P.beads > 0.9 && P.vortex < 0.05) for (let i = 0; i < 2; i++) { // a giant melts into the surface
       const was = bd.y * HERO_RATE + i * 0.5 + 0.06, now_ = float_ * HERO_RATE + i * 0.5 + 0.06;
-      if (Math.floor(now_) > Math.floor(was)) this.ring((i - 0.5) * 8.6, 4.2, 1.6);
+      if (Math.floor(now_) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
     bd.set(P.beads, float_, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 
