@@ -29,6 +29,8 @@ const TAU = Math.PI * 2;
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; } // (a NaN is 0)
 function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
 function sq(x: number): number { return x * x; }
+/** A push that comes with a beat and is gone before the next: up within three frames, `ph` through the beat. */
+function pulse(ph: number): number { return Math.exp(-ph * 5) * (1 - Math.exp(-ph * 20)) * 1.7; }
 function num(x: number | null | undefined, or: number): number { return typeof x === 'number' && isFinite(x) ? x : or; }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1015,7 +1017,7 @@ export class DancingCubes implements Scene {
     this.fresh = false;
     this.clock += step;
     // the beat, on the music's clock: a push that is there on the beat and gone before the next
-    const hit = Math.exp(-ph * 5) * (1 - Math.exp(-ph * 20)) * 1.7; // (up within three frames)
+    const hit = pulse(ph);
     const look = (((num(f.variant, 0) + this.seed) % 4) + 4) % 4;
 
     // ---- What changed: the chapter, a jump within it, or the look (only the camera minds that one) ----
@@ -1172,7 +1174,7 @@ export class DancingCubes implements Scene {
     const bass = Math.min(1.2, num(a && a.bass, 0)), mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const lvl = [bass, mid, high], dance = 0.3 + 0.7 * int, t = num(f.t, 0);
     const bar = Math.floor(pos / 4), barX = pos / 4 - bar, phrase = Math.max(-9, Math.floor(pos / 16) % 4096), phr = pos / 16 - Math.floor(pos / 16);
-    const D = this.dance, whole = fill >= 1;
+    const D = this.dance, whole = fill >= 1, off = pulse((ph + 0.5) % 1); // the hats: half a beat after the kick
     // whole layers turn, half a turn a bar, one this way, the next that way; rows slide by a cell; every cube turns
     const turns = this.bars.go(bar, barX * 2, whole && this.look === 1) * Math.PI;
     const quarter = this.quarters.go(Math.floor(pos), ph * 1.7, whole && this.look === 3) * Math.PI / 2;
@@ -1202,7 +1204,7 @@ export class DancingCubes implements Scene {
       // how big it is: its band, the kick, and the shells that go out of the logo on the bar and on the phrase
       let q = (dl - barRing) / 1.6; q = 1 - q * q * 0.39; const shell = q > 0 ? q * q * barAmp : 0;
       q = (dl - phrRing) / 2.4; q = 1 - q * q * 0.39; const big = q > 0 ? q * q * phrAmp : 0;
-      let e = 0.06 + 0.44 * lvl[fam] * r * r * dance + (fam === 0 ? 0.3 * hit * (0.4 + 0.6 * r) * dance : 0) + (0.24 * shell + 0.3 * big) * dance
+      let e = 0.06 + 0.44 * lvl[fam] * r * r * dance + (fam === 0 ? 0.3 * hit * (0.4 + 0.6 * r) : fam === 2 ? 0.2 * off * (0.4 + 0.6 * r) : 0) * dance + (0.24 * shell + 0.3 * big) * dance
         + 0.07 * Math.sin(t * 0.8 + r * TAU) * (1.1 - dance);
       // the clearing the logo flies in: a tunnel from the eye to it, a room around it
       const qx = Math.abs(dx * X.x + dy * X.y + dz * X.z), qy = Math.abs(dx * Y.x + dy * Y.y + dz * Y.z), qz = dx * Z.x + dy * Z.y + dz * Z.z;
@@ -1213,8 +1215,8 @@ export class DancingCubes implements Scene {
       let half = Math.min(0.1 + e * 0.6, 0.45) * cl - 0.11 * (1 - cl);
       half *= this.grown[i];
       const lead = lerp(((i * 7 + (phrase + 9) * 13) % 10) < 3 ? 1 : 0.22, ((i * 7 + (phrase + 10) * 13) % 10) < 3 ? 1 : 0.22, taken); // some of them lead, others each phrase
-      let glow = (0.35 * lvl[fam] + (fam === 0 ? 0.8 * hit : 0)) * int * lead + 1.1 * shell + 0.8 * big;
-      // the hats' cubes hop off the beat, the kick's jump outwards on it
+      let glow = (0.35 * lvl[fam] + (fam === 0 ? 0.8 * hit : fam === 2 ? 0.6 * off : 0)) * int * lead + 1.1 * shell + 0.8 * big;
+      // the kick's cubes are pushed outwards on it
       if (fam === 0) { const j = 0.07 * hit * int; x += x * j / (1 + Math.abs(x)); y += y * j / (1 + Math.abs(y)); }
       if (fill < 1) {
         const k = clamp01((fill * 1.08 - p.rank[i]) / 0.08), d = 1 - k;

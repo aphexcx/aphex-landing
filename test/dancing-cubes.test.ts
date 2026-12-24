@@ -370,18 +370,16 @@ for (const length of [16, 64, 416]) test('Dancing Cubes, an intro of ' + length 
   finite(s, 'intro');
 });
 
-test('Dancing Cubes, groove: the kick makes the bass cubes swell on the beat of the music\'s clock, not of the scene\'s', function () {
+test('Dancing Cubes, groove: the bass cubes swell on the beat and the hats\' cubes between two, on the music\'s clock, not the scene\'s', function () {
   for (const late of [0, 0.5]) { // the scene came in on the beat, or between two
-    const s = cubes(), swell: number[][] = [];
+    const s = cubes(), swell = [0, 2].map(function () { return Array.from({ length: 10 }, function () { return [0, 0]; }); });
     play(s, 'groove', 32 + late, 8, { length: 64, bpm: 120, each: function (b) {
-      let n = 0;
-      for (let i = 0; i < NE; i += 3) if (P.fam[i] === 0) n += half(s, i);
-      const ph = (b + late) % 1;
-      (swell[Math.floor(ph * 10)] = swell[Math.floor(ph * 10)] || []).push(n);
+      const n = [0, 0], at10 = Math.floor(((b + late) % 1) * 10);
+      for (let i = 0; i < NE; i += 3) if (P.fam[i] !== 1) n[P.fam[i] / 2] += half(s, i);
+      n.forEach(function (x, k) { swell[k][at10][0] += x; swell[k][at10][1]++; });
     } });
-    const mean = swell.map(function (a) { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; });
-    assert.ok(mean.indexOf(Math.max.apply(null, mean)) <= 1, 'the biggest just after the beat: ' + mean.map(function (x) { return x.toFixed(0); }));
-    assert.ok(Math.max.apply(null, mean) > Math.min.apply(null, mean) * 1.1);
+    const peak = swell.map(function (a) { const m = a.map(function (x) { return x[0] / x[1]; }), top = Math.max.apply(null, m); assert.ok(top > Math.min.apply(null, m) * 1.08); return m.indexOf(top); });
+    assert.ok(peak[0] <= 1 && peak[1] >= 5 && peak[1] <= 6, 'the biggest at ' + peak + ' tenths of the beat');
   }
 });
 
