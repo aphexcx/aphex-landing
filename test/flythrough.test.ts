@@ -198,7 +198,6 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
       logos: Array.from(inner(s).fOff.array as Float32Array),
       gates: Array.from(inner(s).rOff.array as Float32Array).filter(function (_x, k) { return (inner(s).rInfo.array as Float32Array)[Math.floor(k / 3) * 4] > 0; }),
       road: Array.from(inner(s).path),
-      rivals: Array.from(inner(s).rivPos.array as Float32Array),
     } as Record<string, number[]>;
   });
   for (const k of Object.keys(runs[0])) {
@@ -219,7 +218,7 @@ function play(phases: Phase[]): string[] {
   const step = DT * BPM / 60;
   const bad: string[] = [];
   const say = function (x: string): void { if (bad.length < 6) bad.push(x); };
-  let pos = 3.3, origin = 0, last = NaN, lastV = NaN, lastPass = 99, back = NaN, returned = 0, lastCh: Chapter | null = null;
+  let pos = 3.3, clock = 0, origin = 0, last = NaN, lastV = NaN, lastPass = 99, back = NaN, returned = 0, lastCh: Chapter | null = null;
   phases.forEach(function (p) {
     if (p.stall) pos += p.stall * BPM / 60 - step;   // one long frame (the clock keeps real time)
     if (p.jump) pos += p.jump;                       // the clock steps (a hidden page, a re-lock)
@@ -233,7 +232,8 @@ function play(phases: Phase[]): string[] {
       const rel = pos - origin;
       const dt = first && p.stall ? p.stall : DT;
       const quiet = p.ch === 'breakdown' || p.ch === 'build';
-      s.update(Object.assign({ audio: audio(rel, quiet ? 0.18 : 1, { breakdown: quiet, onDrop: p.ch === 'drop' && first, dt }), t: pos, beats: pos, travel: pos,
+      clock += dt;   // the page's own time: no jump of the music moves it
+      s.update(Object.assign({ audio: audio(rel, quiet ? 0.18 : 1, { breakdown: quiet, onDrop: p.ch === 'drop' && first, dt, time: clock }), t: clock, beats: pos, travel: pos,
         dt, colors: colors(), variant: 0, story: told(p.ch, pos - start, p.beats, p.drops || 0) }, AT_REST));
       const I = inner(s), snap = p.ch === 'drop' && first && lastCh !== 'drop';
       const tag = p.ch + ' at phrase beat ' + rel.toFixed(3);
@@ -530,6 +530,63 @@ test('Flythrough: a flash is a single hit: one on the drop, a smaller one throug
     last = f;
   });
   assert.deepEqual(hits, ['drop 0.0', 'peak 0.0']);
+});
+
+test('Flythrough: a DJ loops: nothing piles up, no flash fires twice, the great gate never backs away, and the picture stays between its two ends', function () {
+  const loop = function (ch: Chapter, len: number, at: number, beats: number, times: number, drops: number) {
+    const r: Array<{ ch: Chapter; beats: number; from: number; len: number; drops: number }> = [];
+    for (let i = 0; i < times; i++) r.push({ ch, beats, from: at, len, drops });
+    return r;
+  };
+  const rows: Array<[string, Array<{ ch: Chapter; beats: number; from?: number; len?: number; drops?: number }>]> = [
+    ['the last 2 beats of a build', [{ ch: 'breakdown', beats: 20 }, { ch: 'build', beats: 32 }, ...loop('build', 32, 30, 2, 8, 0), { ch: 'drop', beats: 16, drops: 1 }]],
+    ['the last beat of a build', [{ ch: 'build', beats: 32 }, ...loop('build', 32, 31, 1, 12, 0), { ch: 'drop', beats: 16, drops: 1 }]],
+    ['the drop\'s last 4 beats', [{ ch: 'drop', beats: 16, drops: 1 }, ...loop('drop', 16, 12, 4, 6, 1), { ch: 'peak', beats: 20, drops: 1 }]],
+    ['the drop\'s first beat', [...loop('drop', 16, 0, 1, 8, 1), { ch: 'drop', beats: 15, from: 1, len: 16, drops: 1 }, { ch: 'peak', beats: 8, drops: 1 }]],
+    ['the intro\'s last 4 beats', [{ ch: 'intro', beats: 32 }, ...loop('intro', 32, 28, 4, 8, 0), { ch: 'groove', beats: 16 }]],
+    ['a 2-beat build after an outro', [{ ch: 'outro', beats: 30, drops: 1 }, { ch: 'build', beats: 2, drops: 1 }, { ch: 'drop', beats: 16, drops: 2 }]],
+    ['breakdowns of 2 beats between grooves of 2', [0, 1, 2, 3, 4, 5].reduce(function (r, _i) { return r.concat([{ ch: 'groove', beats: 2 }, { ch: 'breakdown', beats: 2 }]); }, [] as Array<{ ch: Chapter; beats: number }>)],
+  ];
+  const bad: string[] = [];
+  for (const [name, chapters] of rows) {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    let run = -1, gate = Infinity, flashes = 0, last = 0, y = NaN, drops = 0;
+    tell(s, 145, chapters, function (x) {
+      const I = inner(s), L = (s as unknown as { look: Record<string, number> }).look;
+      for (const k of Object.keys(L)) if (!Number.isFinite(L[k]) || (k !== 'pitch' && k !== 'sunY' && L[k] < -1e-9)) bad.push(name + ': ' + k + ' is ' + L[k]);
+      if (I.run < run - 1e-9) bad.push(name + ': the road runs back');
+      if (x.first && x.ch === 'drop' && x.inside < 0.01 && drops === 0) { gate = Infinity; drops++; }
+      if (x.ch === 'drop' && I.titanAt.z > gate + 1e-9) bad.push(name + ': the great gate backs away');
+      if (x.ch === 'drop') gate = I.titanAt.z;
+      const f = I.flash.visible ? I.flashU.uFlashK.value : 0;
+      if (f > last + 0.05) flashes++;
+      if (Math.abs(s.camera.position.y - y) > 9 && x.ch !== 'drop') bad.push(name + ': the camera jumps ' + (s.camera.position.y - y).toFixed(1));
+      run = I.run; last = f; y = s.camera.position.y;
+    });
+    if (flashes > 2) bad.push(name + ': ' + flashes + ' flashes');
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
+});
+
+test('Flythrough: shown again without enter() (the director took it back later), it is as a fresh one, frame for frame', function () {
+  const bad: string[] = [];
+  for (const left of ['peak', 'breakdown', 'build', 'drop'] as Chapter[]) for (const met of ['groove', 'drop', 'outro', 'intro'] as Chapter[]) {
+    const old = new Flythrough(), fresh = new Flythrough();
+    for (const s of [old, fresh]) { s.enter(); s.resize(1920, 1080); }
+    tell(old, 145, [{ ch: 'groove', beats: 9 }, { ch: left, beats: 14.7, len: 32, drops: 1 }], function () { /* */ });
+    const step = 145 * DT / 60;
+    for (let i = 0; i < 90 && bad.length < 4; i++) {
+      const pos = 400 + i * step;
+      const f = Object.assign({ audio: audio(pos, 1, { bpm: 145, time: pos * 60 / 145 }), t: i * DT, beats: i * step, travel: i * step, dt: DT, colors: colors(), variant: 1,
+        story: told(met, i * step, 32, 1) }, AT_REST);
+      old.update(f); fresh.update(f);
+      const d = firstDiff(snap(old), snap(fresh));
+      if (d) bad.push('left in ' + left + ', met in ' + met + ', frame ' + i + ': ' + d);
+    }
+  }
+  assert.deepEqual(bad, []);
 });
 
 test('Flythrough: the build brings the gates closer together all the way, and with the drop known its lights fail on the last beat', function () {

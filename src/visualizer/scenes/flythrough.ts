@@ -190,7 +190,7 @@ export function stateOf(s: Readonly<Story>): Look {
     }
     case 'drop': {
       const go = smooth(12.6, 16, b);
-      return Object.assign(o, { stride: mix(40, 58, go), camH: 4.4, curve: 0.25, fov: mix(74, 88, go), pitch: mix(0.15, 0.03, go), city: 1.25, open: 1 - go, gap: 0.5,
+      return Object.assign(o, { stride: mix(40, 58, go), camH: 4.4, curve: 0.25, fov: mix(74, 88, go), pitch: mix(0.15, 0.03, go), city: 1.25, open: 1, gap: 0.5,
         road: 1.2, gates: 0.5, sparse: 1, destOn: 0, core: 1.1, streak: mix(0.7, 1.6, go), beams: 1, works: again ? 1 : 0, shake: 0.3,
         blast: 0.6 + 1.1 * Math.exp(-b * 0.9) });
     }
@@ -200,7 +200,7 @@ export function stateOf(s: Readonly<Story>): Look {
         blast: 0.1 });
     case 'outro':
       return Object.assign(o, { stride: 36, camH: 4.6, curve: 0.3, fov: 64, pitch: 0.05, city: 0.4, open: 1, gap: 0.3, road: 0.55, gates: 0.75,
-        sparse: 1, dest: 0.15, motes: 0.22, core: 0.5, dawn: 0.6 + 0.4 * late, sunY: mix(0.04, 0.24, late), streak: 0.12, rivals: 0.6, beams: 0 });
+        sparse: 1, dest: 0.19, motes: 0.22, core: 0.5, dawn: 0.6 + 0.4 * late, sunY: mix(0.04, 0.24, late), streak: 0.12, rivals: 0.6, beams: 0 });
     default: // the groove; after a drop (a track can fall back into one) the race stays up on the roofs
       if (s.drops > 0) return Object.assign(stateOf(Object.assign({}, s, { chapter: 'peak' as Chapter })), { burn: 0.25, works: 0, streak: 1 });
       return Object.assign(o, { shots: 1, tunnel: 1, signs: 1, destFire: 0.35 });
@@ -299,7 +299,7 @@ float veil(vec3 p) {
   float a = cameraPosition.y, b = p.y;
   float lo = min(a, b), hi = max(a, b);
   float len = length(p - cameraPosition) * max(min(hi, uCloud.y) - max(lo, uCloud.x), 0.0) / max(hi - lo, 1e-2);
-  return exp(-len * 0.02 * uCloud.z);
+  return exp(-len * 0.011 * uCloud.z);
 }
 // The far air along a direction: dark, the city's glow along the horizon, warming toward the core
 vec3 haze(vec3 rd) {
@@ -315,7 +315,9 @@ vec3 palCol(float t) {
 }
 // The heat of a flame, 0..1, in the live palette: deep at its edge, white where it is hottest
 vec3 fireCol(float f) {
-  return mix(uColC, uColB, 0.4) * smoothstep(0.02, 0.3, f) * 0.35 + uColB * smoothstep(0.2, 0.7, f) * 0.72
+  float hi = max(uColA.r, max(uColA.g, uColA.b)), lo = min(uColA.r, min(uColA.g, uColA.b));
+  vec3 body = mix(uColB, uColA, smoothstep(0.6, 0.9, 1.0 - lo / max(hi, 1e-3)));
+  return mix(uColC, body, 0.45) * smoothstep(0.02, 0.3, f) * 0.4 + body * smoothstep(0.2, 0.7, f) * 0.72
     + mix(uColA, vec3(1.0), 0.3) * smoothstep(0.62, 1.05, f) * 0.9;
 }
 `;
@@ -412,7 +414,9 @@ vec3 sky(vec3 rd) {
     float disc = (1.0 - smoothstep(uSun.y - 0.003, uSun.y + 0.003, r)) * step(0.0, -rd.z);
     float lim = sqrt(max(1.0 - r * r / (uSun.y * uSun.y), 0.0));
     float hy = clamp(q.y / uSun.y * 0.5 + 0.5, 0.0, 1.0);
+    // (a pale palette's sun is capped: it is the end of the night, not its brightest hour)
     vec3 sun = mix(uColB * 0.9, mix(uColA, vec3(1.0), 0.12), smoothstep(0.25, 0.9, hy)) * (0.62 + 0.5 * lim);
+    sun *= min(1.0, 0.5 / max(dot(sun, vec3(0.3, 0.59, 0.11)), 1e-3));
     float band = fbm(vec2(ax * 3.0 + uTime * 0.006, rd.y * 34.0 + 5.0));
     float cl = smoothstep(0.5, 0.72, band) * smoothstep(0.0, 0.03, rd.y) * smoothstep(0.42, 0.12, rd.y);
     float cl2 = smoothstep(0.5, 0.72, fbm(vec2(ax * 3.0 + uTime * 0.006, (rd.y + 0.006) * 34.0 + 5.0)));
@@ -554,6 +558,7 @@ void main() {
   t1 = min(t1, t0 + mix(340.0, 1100.0, smoothstep(300.0, 1800.0, t0)));
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float inside = step(t0, 0.5);
+  float thin = mix(1.0, 0.34, inside);
   float T = 1.0, last = t0;
   vec3 acc = vec3(0.0);
   vec3 toL = nrm(uLight - ro);
@@ -579,7 +584,8 @@ void main() {
     vec3 c = mix(uColC, uColB, 0.35) * (0.022 + 0.2 * lit * h) + mix(uColB, uColA, 0.45) * lit * lit * h * 0.17 + glow;
     c += mix(uColA, uColB, 0.5) * lit * pow(fwd, 6.0) * 0.16 * (0.4 + uCore);
     c = mix(c, haze(vec3(rd.x, 0.0, rd.z)) * 1.1, smoothstep(700.0, 5000.0, t));
-    float a = 1.0 - exp(-d * dt * 0.06);
+    c *= 1.0 + 1.1 * inside * lit;
+    float a = 1.0 - exp(-d * dt * 0.06 * thin);
     acc += T * a * c;
     T *= 1.0 - a;
     if (T < 0.02) break;
@@ -622,7 +628,8 @@ void main() {
   float fz = fwidth(zw), fx = fwidth(xr);
   float lit = uCity * on * (1.0 - uOpen * smoothstep(420.0, 120.0, abs(xr)));
   float g = exp(-ax * 0.33) + exp(-az * 0.33) * (1.0 - smoothstep(20.0, 60.0, fz));
-  col += mix(uColB, uColC, 0.45) * g * (0.05 + 0.2 * high) * lit;
+  float wide = exp(-ax * 0.07) + exp(-az * 0.07) * (1.0 - smoothstep(20.0, 60.0, fz));
+  col += (mix(uColB, uColC, 0.45) * g * (0.05 + 0.3 * high) + mix(uColC, uColA, 0.35) * wide * 0.12 * high) * lit;
   col += mix(uColB, uColC, 0.5) * (line(ax - 3.6, 0.05) + line(az - 3.6, 0.05)) * (0.1 + 0.25 * high) * lit;
   // lamps every 16 units, and traffic: points of light, heads one way, tails the other
   float la = abs(fract(zw / 16.0) - 0.5) * 16.0;
@@ -631,7 +638,7 @@ void main() {
   float lane = sign(fract((abs(xr) - 26.0) / 64.0 + 0.5) - 0.5);
   float ave = floor((abs(xr) - 26.0) / 64.0 + 0.5) + step(0.0, xr) * 17.0;
   float cz = zw / 34.0 + lane * uTime * (0.35 + 0.25 * hash11(ave * 3.1 + lane));
-  float car = step(0.45, hash21(vec2(floor(cz), ave * 2.0 + lane)));
+  float car = step(0.45, hash21(vec2(mod(floor(cz), 32.0), ave * 2.0 + lane)));
   vec2 cp = vec2(ax - 1.5, (fract(cz) - 0.5) * 34.0);
   col += (lane > 0.0 ? mix(uColA, vec3(1.0), 0.3) : mix(uColB, uColC, 0.5) * 1.6) * car * exp(-cp.x * cp.x * 1.2 - cp.y * cp.y * 0.12) * (0.5 + 1.3 * high) * lit * (1.0 - smoothstep(6.0, 18.0, fz));
   // The kick's wave, and the shock ring from a landing or a logo passed
@@ -684,7 +691,7 @@ void main() {
   float on = lightsOn(ahead) * uRoad;
   float edge = RW - abs(vU);
   float fs = fwidth(vS);
-  float near = 1.0 - smoothstep(0.25, 1.2, fs);
+  float near = 1.0 - smoothstep(0.08, 0.5, fs);
   float wave = exp(-abs(ahead - uWave.x) * 0.035) * uWave.y;
   vec3 col;
   float a;
@@ -694,10 +701,10 @@ void main() {
     a = 1.0;
   } else {
     // wet asphalt: grain near by, puddles, tar seams
-    float grain = hash21(floor(vec2(vU * 7.0, vS * 4.0)));
+    float grain = hash21(floor(vec2(vU * 15.0, mod(vS, 272.0) * 8.0)));
     float puddle = texture(uN3, vec3(vU / 34.0, 0.2, vS / 68.0)).r;
     col = (uColC * 0.016 + uColB * 0.008) * (0.7 + 0.7 * grain * near);
-    col += mix(uColA, uColB, 0.6) * step(0.985, grain) * near * 0.05 * (0.4 + uBeat);
+    col += mix(uColA, uColB, 0.6) * step(0.988, grain) * near * 0.07 * (0.4 + uBeat);
     // the lines: two along each edge, dashes between the lanes, a stud of light at every 8.5 units
     float ed = line(edge - 0.6, 0.17) + line(edge - 1.25, 0.05) * 0.5;
     float dsh = smoothstep(0.42, 0.46, fract(vS / 17.0)) * (1.0 - smoothstep(0.96, 1.0, fract(vS / 17.0)));
@@ -728,7 +735,7 @@ void main() {
       col += mix(uColA, vec3(1.0), 0.4) * (ch * 0.5 + box * 0.42) * uLine * (0.6 + 0.7 * uBeat);
     }
     // the broken end glows
-    col += mix(uColA, uColB, 0.3) * exp(past * 0.35) * uRamp * 1.6;
+    col += mix(uColA, uColB, 0.3) * exp(past * 0.5) * uRamp * 1.1;
     vec3 rl = uLight - vW;
     col += mix(uColB, uColA, 0.5) * 60000.0 / (dot(rl, rl) + 90000.0) * 0.05 * uCore * uLow;
     col += titanLight(vW, vec3(0.0, 1.0, 0.0)) * 0.13;
@@ -983,7 +990,8 @@ void main() {
       f += exp(-d * d * (0.85 - 0.1 * float(i))) * (1.0 - float(i) * 0.15) * 0.42;
     }
     f = smoothstep(0.12, 1.15, f * (0.3 + 1.35 * n2));
-    col += fireCol(f) * vInfo.x * 1.1 * (1.0 - smoothstep(PY + 9.0, PY + 14.5, vP.y));
+    f *= mix(0.42, 1.0, smoothstep(PY - 9.0, PY - 2.0, vP.y));
+    col += fireCol(f) * vInfo.x * 1.25 * (1.0 - smoothstep(PY + 9.0, PY + 14.5, vP.y));
   }
   if (vInfo.y > 0.004) {
     // the paper: brighter toward the flame at its foot, ribbed across
@@ -992,8 +1000,8 @@ void main() {
     float in1 = (1.0 - smoothstep(-0.7, 0.0, max(max(q.x, q.y), cut)));
     vec2 fl = (vP - vec2(0.0, 3.5)) / vec2(17.0, 11.0);
     float lampl = exp(-dot(fl, fl)) * (0.85 + 0.15 * sin(uTime * 2.3 + fract(vInfo.z) * 40.0));
-    float rib = 0.82 + 0.18 * smoothstep(0.1, 0.3, abs(fract(vP.y / 2.9) - 0.5));
-    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 0.75 + mix(uColA, uColB, 0.4) * lampl * 0.3 + palCol(vInfo.w) * 0.05) * in1 * rib * vInfo.y;
+    float rib = 0.86 + 0.14 * smoothstep(0.05, 0.2, abs(fract((vP.x + 0.012 * vP.x * (vP.y - PY * 0.5)) / 8.0) - 0.5));
+    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 1.05 + mix(uColA, uColB, 0.4) * lampl * 0.36 + palCol(vInfo.w) * 0.05) * in1 * rib * vInfo.y;
   }
   col *= exp(-dist * 0.0022) * (1.0 - smoothstep(${(P_FAR * 0.6).toFixed(1)}, ${P_FAR.toFixed(1)}, dist)) * (1.0 - uMirror * 0.45) * vV;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -1017,7 +1025,7 @@ void main() {
   float span = ${SPAN.toFixed(1)};
   float z = 64.0 - mod(aT.y * span - uRun, span);   // toward the camera, as the gates
   float up = smoothstep(-1010.0, -800.0, z);        // they rise out of the haze far ahead
-  up *= mix(1.0, 0.03 + 0.4 * smoothstep(200.0, 460.0, abs(aT.x)), uOpen);   // and lie low beside the open road
+  up *= mix(1.0, 0.42 * smoothstep(230.0, 520.0, abs(aT.x)), uOpen);   // and sink away beside the open road
   float base = aU.w * up;
   vSize = vec3(aT.z, aU.x * up, aT.w);
   vL = position * vSize;
@@ -1112,7 +1120,17 @@ void main() {
     float climb = exp(-abs(y / max(vSize.y, 1.0) - uBar) * 9.0);
     col += trim * line(u, 0.2) * inner * (0.3 + 2.4 * climb * uInt) * L;
   }
-  if (top > 0.5) {
+  if (vKind > 4.5) {
+    // A roof the road lands on: a bright crown, lines of light down its corners, a floodlit deck with a row of lamps
+    float cr = smoothstep(vSize.y - 7.0, vSize.y - 0.5, y) * (1.0 - top);
+    col += trim * cr * (0.35 + 0.65 * smoothstep(0.15, 0.3, abs(fract(u / 2.4) - 0.5))) * (0.6 + 0.7 * uBeat) * L;
+    col += trim * line(hw - abs(u) - 1.0, 0.25) * (1.0 - top) * 0.9 * L;
+    vec2 e = vSize.xz * 0.5 - abs(vL.xz);
+    vec2 g = vec2(e.x - 2.2, (fract(vL.z / 6.0) - 0.5) * 6.0);
+    col += top * L * (mix(uColB, uColC, 0.5) * 0.05 * (0.6 + 0.6 * uBeat) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
+      + mix(uColA, vec3(1.0), 0.3) * exp(-dot(g, g) * 1.6) * (0.9 + 0.9 * uBeat)
+      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 13.0) * step(4.0, e.x) * 0.09);
+  } else if (top > 0.5) {
     // Roofs from above: machinery, a rim of light
     vec2 q = vec2(vL.x, vL.z);
     vec2 e = vSize.xz * 0.5 - abs(q);
@@ -1177,7 +1195,7 @@ void main() {
   float sweep = exp(-abs(fract(vL.x * 0.08 + vL.y * 0.15 - uBar + 0.5) - 0.5) * 40.0);
   col += mix(uColB, uColA, 0.5) * sweep * cap * (0.2 + 0.7 * uBeat) * uOn;
   // The faces glow in the palette so it reads as a solid logo from afar
-  col += mix(mix(uColC, uColB, 0.45 + 0.4 * clamp(vL.y + 0.5, 0.0, 1.0)), uColA, uFace * 0.32) * cap * uFace * (0.5 + 0.3 * uBeat) * uOn;
+  col += mix(mix(uColC, uColB, 0.45 + 0.4 * clamp(vL.y + 0.5, 0.0, 1.0)), uColA, uFace * 0.32) * cap * uFace * (0.62 + 0.3 * uBeat) * (0.75 + 0.5 * smoothstep(-1.0, 1.0, vL.y)) * uOn;
   // Machined grooves along the bars
   col *= mix(1.0, 0.5, cap * smoothstep(0.36, 0.5, abs(fract(vL.y * 55.0) - 0.5)) * (1.0 - smoothstep(0.3, 0.9, fwidth(vL.y * 55.0))));
   // A neon inlay just inside each letter's edge
@@ -1211,7 +1229,7 @@ void main() {
   float d = max(logoSd(q), 0.0);
   vec2 bx = max(abs(q) - vec2(5.0, 1.0), 0.0);
   float edge = 1.0 - smoothstep(0.55, 1.25, length(bx * vec2(1.0, 0.8)));
-  vec3 col = mix(uColA, uColB, 0.45) * (exp(-d * 9.0) * 0.55 + exp(-d * 2.6) * 0.16) * edge * (0.7 + 0.6 * uBeat);
+  vec3 col = mix(uColA, uColB, 0.45) * (exp(-d * 9.0) * 0.42 + exp(-d * 2.6) * 0.11) * edge * (0.7 + 0.6 * uBeat);
   if (uBurnT > 0.004) {
     float n1 = texture(uN3, vec3(q.x * 0.34, q.y * 0.34 - uTime * 0.42, uTime * 0.05)).r;
     float n2 = texture(uN3, vec3(q.x * 0.8 + 0.3, q.y * 0.62 - uTime * 0.8, 0.4)).r;
@@ -1222,7 +1240,7 @@ void main() {
       f += exp(-dd * dd * 160.0) * (1.0 - float(i) * 0.15) * 0.42;
     }
     f = smoothstep(0.12, 1.15, f * (0.3 + 1.35 * n2));
-    col += fireCol(f) * uBurnT * 1.25;
+    col += fireCol(f) * uBurnT * 0.62;
   }
   gl_FragColor = vec4(safe(col * uOn * (1.0 - 0.45 * uMirror)), 1.0);
 }`;
@@ -1315,10 +1333,14 @@ void main() {
     // the craft from behind: two bars of light over a wide low glow, its engine beating
     vec2 p = vec2(fract(vR.w) * 4.0 - 2.0, vR.y);
     float tail = exp(-pow(abs(p.y + 0.12 * abs(p.x)) * 9.0, 2.0)) * smoothstep(0.2, 0.32, abs(p.x)) * (1.0 - smoothstep(0.8, 0.94, abs(p.x)));
+    vec2 h = vec2(abs(p.x), p.y);
+    float k = h.y < 0.0 ? 0.92 - 0.12 * -h.y * 2.0 : mix(0.92, 0.44, smoothstep(0.0, 0.62, h.y));
+    float body = max(line(h.x - k, 0.02) * step(-0.52, h.y) * step(h.y, 0.62), max(line(h.y - 0.62, 0.02) * step(h.x, 0.44), line(h.y + 0.52, 0.02) * step(h.x, 0.8)));
     vec2 e = p * vec2(1.5, 2.6) + vec2(0.0, 0.35);
     float eng = exp(-dot(e, e) * 3.0);
     col = mix(c, vec3(1.0), 0.45) * tail * 1.15 + c * eng * (0.22 + (0.3 + 0.75 * uIdle) * uBeat);
-    col *= 1.0 - smoothstep(0.8, 1.0, length(p));
+    col += c * body * (0.3 + 0.35 * uBeat);
+    col *= 1.0 - smoothstep(1.0, 1.2, length(p));
   } else {
     float along = 1.0 - vR.x;
     float e = exp(-abs(vR.y - 0.08) * 16.0) + 0.16 * (1.0 - vR.y) + 0.35 * exp(-abs(vR.y - 0.96) * 30.0);
@@ -1438,17 +1460,17 @@ void main() {
   vec4 sh = uShell[i];
   float t = sh.w;
   float rnd = fract(aS.x * 43.7 + aS.y * 17.3 + aS.z * 91.1);
-  float reach = 62.0 + 26.0 * fract(aS.w * 0.618) ;
+  float reach = 74.0 + 34.0 * fract(aS.w * 0.618);
   float shellR = fract(aS.w * 0.37) < 0.4 ? 1.0 : 0.55 + 0.45 * rnd;
   vec3 p = sh.xyz + aS.xyz * reach * shellR * (1.0 - exp(-2.1 * max(t, 0.0)));
   p.y -= 7.0 * t * t;
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_Position = t < 0.0 || t > 2.8 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
-  float life = exp(-t * 1.15) * (1.0 - smoothstep(1.9, 2.8, t));
+  float life = exp(-t * 0.95) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.3, t);   // (all in one place at first: no white disc)
   float tw = mix(1.0, step(0.45, fract(rnd * 7.0 + uTime * 7.0)), smoothstep(0.9, 1.6, t) * 0.8);
-  gl_PointSize = clamp(uSize * (30.0 + 22.0 * rnd) / max(1.0, -mv.z), 2.0, uSize * 0.35);
+  gl_PointSize = clamp(uSize * (46.0 + 34.0 * rnd) / max(1.0, -mv.z), 2.0, uSize * 0.3);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
-  vCol = mix(vec3(1.0), mix(c, uColA, 0.25), smoothstep(0.0, 0.35, t)) * life * tw * 2.6 * uWorks * lightsOn(-p.z);
+  vCol = mix(vec3(1.0), mix(c, uColA, 0.25), smoothstep(0.0, 0.35, t)) * life * tw * 3.4 * uWorks * lightsOn(-p.z);
 }`;
 
 // Searchlights: long cones of light sweeping from the roofs with the bars
@@ -1545,6 +1567,8 @@ export class Flythrough extends Base {
   name = 'Flythrough';
   kind: Kind = 'peak';
   bloom = 0.85;
+  /** A city of small lit windows: the page's colour split would tear each into three. */
+  split = 0.25;
   camera = persp(74);
   /** It tells its own story, and draws its drop's whole bang itself. */
   story = { drop: 'own' as const };
@@ -1657,16 +1681,20 @@ export class Flythrough extends Base {
   private lastW = 0;
   private burst = { run: 0, x: 0, y: 0, z: 0, t: 99, gain: 1 };
 
-  // ---- The story: the picture shown = the chapter's own + what is left of the way from the last one ----
+  // ---- The story: the picture shown is on its way from the one it had (`was`) to the chapter's own ----
   look: Look = Object.assign({}, LOOK);
-  private off: Look = Object.assign({}, LOOK);
+  private was: Look = Object.assign({}, LOOK);
   private gone = 99;         // beats since the last change
   private over = 1;          // beats the change takes
   private chapter: Chapter | null = null;
   private lastIn = 0;
+  private lastP = 0;
+  private lastT = 0;         // the scene's and the page's clock last frame: a visit that did not begin with enter()
+  private lastAt = 0;
+  private flow = 0;          // beats played, for motion that runs free: it never goes back when the music does
   private wild = 0;          // the second time round (eased)
-  private ramp = { k: 0, d: 0, end: 0, top: 0 };   // the road's lifted end: how far up, from where, to where, and the height it aims for
-  private titanAt = { z: 0, w: 0, k: 0 };          // the great gate: its place, its width, how much of it stands
+  private ramp = { k: 0, up: false, age: 0, d: 0, end: 0, top: 0 };   // the road's lifted end: how far up, rising, since when, from where, to where, and the height it aims for
+  private titanAt = { z: 0, w: 0, k: 0, cut: false, gone: false };   // the great gate: how far off, its width, how much of it stands; the drop was cut short; we are through
   private barrel = 0;        // how far round the camera is in a roll (0..1)
   private lineAt = 0;        // where the start line is, on the run
   private through = 99;      // beats since we went through the great gate
@@ -1800,7 +1828,8 @@ export class Flythrough extends Base {
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
 
-    // The city: 17 rows of blocks, 9 columns each side, some blocks with a second, slimmer tower on top
+    // The city: 17 rows of blocks, 9 columns each side, some blocks with a second, slimmer tower on top. None
+    // reaches the clouds: they are drawn over the city or behind it, whole, as the camera passes their underside
     const box = new THREE.BoxGeometry(1, 1, 1);
     box.translate(0, 0.5, 0);
     const boxes = function (a: THREE.InstancedBufferAttribute, b: THREE.InstancedBufferAttribute, n: number): THREE.InstancedBufferGeometry {
@@ -1821,12 +1850,12 @@ export class Flythrough extends Base {
       const x = side * (58 + BLOCK * col + (h(1) - 0.5) * 8 + (col === 0 ? 4 : 0));
       const wd = 24 + h(2) * 20, dp = 24 + h(3) * 22;
       const near = col === 0 ? 0.62 : 1;      // lower beside the road, so the sky stays open over it
-      const ht = (26 + Math.pow(h(4), 2.2) * 165) * near;
+      const ht = (26 + Math.pow(h(4), 2.2) * 160) * near;
       const z = (r + 0.5 + (h(5) - 0.5) * 0.12) / rows;
       const kind = h(6) < 0.13 ? 1 : h(6) < 0.3 ? 2 : h(6) < 0.45 ? 3 : 0;
       const seed = h(7);
       ta.push(x, z, wd, dp); tb.push(ht, seed, kind, 0);
-      if (h(8) < 0.42) { ta.push(x, z, wd * 0.6, dp * 0.6); tb.push(ht * (0.25 + 0.35 * h(9)), seed * 0.7 + 0.1, h(9) < 0.6 ? 2 : 0, ht); }
+      if (h(8) < 0.42) { ta.push(x, z, wd * 0.6, dp * 0.6); tb.push(Math.min(ht * (0.25 + 0.35 * h(9)), CLOUD_LO - 9 - ht), seed * 0.7 + 0.1, h(9) < 0.6 ? 2 : 0, ht); }
     }
     for (let i = 0; i < 3; i++) { ta.push(0, [3, 8, 14][i] / rows, 760, 13); tb.push(4.5, 0.2 + 0.3 * i, 4, 31 + 6 * i); }   // bridges across, over the gates
     twice(boxes(new THREE.InstancedBufferAttribute(new Float32Array(ta), 4), new THREE.InstancedBufferAttribute(new Float32Array(tb), 4), ta.length / 4),
@@ -1949,14 +1978,16 @@ export class Flythrough extends Base {
     this.started = false;
     this.chapter = null;
     this.shoveBeat = NaN;
-    this.burst.t = 99;
+    Object.assign(this.burst, { run: 0, x: 0, y: 0, z: 0, t: 99, gain: 1 });
     this.passBeats = this.landBeats = this.through = this.hit = 99;
     this.speed = 0;
     this.run = 0;
+    this.flow = 0;
     this.gone = 99;
     this.ramp.k = 0;
+    this.ramp.up = false;
     this.barrel = 0;
-    this.titanAt.k = 0;
+    Object.assign(this.titanAt, { z: 1e4, w: 0, k: 0, cut: false, gone: false });
     this.slotK.fill(-1e9);
     this.resetIgn();   // nothing an earlier entrance left (one cut short as the show left the screen) reaches this one
   }
@@ -2014,10 +2045,15 @@ export class Flythrough extends Base {
     c.sway += ((vt === 1 ? 0.07 : vt === 2 ? 0.05 : 0.025) - c.sway) * k;
   }
 
-  /** The road's height at travel d: the ground, or from roof to roof, and at a breakdown its end lifted like a ramp. */
+  /** The road's height at travel d: the ground, or from roof to roof. */
+  private roofed(d: number): number {
+    const L = this.look;
+    return L.alt + (L.leap > 0.001 ? L.leap * leapY(d, this.wild) : 0);
+  }
+  /** The same, and at a breakdown its end lifted like a ramp. */
   private roadY(d: number): number {
-    const L = this.look, r = this.ramp;
-    let y = L.alt + (L.leap > 0.001 ? L.leap * leapY(d, this.wild) : 0);
+    const r = this.ramp;
+    let y = this.roofed(d);
     if (r.k > 0.001 && d > r.d) y += r.k * (r.top - y) * smooth(0, INTO.breakdown, d - r.d);
     return Math.max(y, 0);
   }
@@ -2100,19 +2136,26 @@ export class Flythrough extends Base {
     if (!f.own || !(f.arrive < 1)) this.resetIgn();
 
     // ---- The story: the chapter's picture, and what is left of the way there from the last one ----
+    // (the show was off the screen, or its clock begins anew: whatever an earlier visit left, it starts like a fresh one)
+    if (this.started && (num(f.t, 0) < this.lastT - 0.5 || Math.abs(at - this.lastAt) > (f.dt || 0) + 1)) this.enter();
+    this.lastT = num(f.t, 0);
+    this.lastAt = at;
+    this.flow += step;
     const first = !this.started;
     const ch = st.chapter;
     const inside = Math.max(0, num(st.beatsIn, 0));
     const T = stateOf(st), S = this.look;
-    const leapt = Math.abs(inside - this.lastIn - step) > 1.5;   // a jump inside the chapter is a change too
+    const lineTo = 22 + 30 * (1 - smooth(0, 1, num(st.p, 0)));    // we roll up to it all through the intro
+    // a jump inside the chapter (a loop, a cue) is a change too
+    const leapt = Math.abs(inside - this.lastIn - step) > 0.2 || Math.abs(num(st.p, 0) - this.lastP) > 0.08 + step * 0.6;
     const changed = ch !== this.chapter;
     if (first) {
       Object.assign(S, T);
       this.gone = 99; this.over = 1;
       this.wild = st.drops >= 2 || (st.drops >= 1 && (ch === 'breakdown' || ch === 'build')) ? 1 : 0;
-      if (ch === 'intro') this.lineAt = 30 + 34 * (1 - clamp(num(st.p, 0), 0, 1));
+      this.lineAt = lineTo;
     } else if (changed || leapt) {
-      for (const k of KEYS) this.off[k] = S[k] - T[k];
+      Object.assign(this.was, S);
       this.gone = 0;
       this.over = changed ? INTO[ch] : 4;
       if (changed && this.chapter === 'intro') this.lineAt += this.run;   // the line stays where it is on the road
@@ -2120,14 +2163,15 @@ export class Flythrough extends Base {
       this.gone += step;
     }
     if (!first) {
-      const left = 1 - smooth(0, this.over, this.gone);
-      for (const k of KEYS) S[k] = T[k] + this.off[k] * left;
+      const way = smooth(0, this.over, this.gone);
+      for (const k of KEYS) S[k] = mix(this.was[k], T[k], way);   // always between the two, whatever T does meanwhile
     }
     const wildTo = st.drops >= 2 || (st.drops >= 1 && (ch === 'breakdown' || ch === 'build')) ? 1 : 0;
     if (S.leap < 0.01) this.wild = wildTo;           // (the roofs keep their places while we ride them)
     const from = this.chapter;
     this.chapter = ch;
     this.lastIn = inside;
+    this.lastP = num(st.p, 0);
 
     // ---- Travel: gate k passes on beat k of the phrase, the logos on its beats 0 and 8 ----
     // LOCKED (on the road): the travel IS the music's clock, the phrase's running beat (or half of it, in the outro) plus a
@@ -2221,17 +2265,20 @@ export class Flythrough extends Base {
     this.passBeats = Math.min(99, this.passBeats + step);
     this.landBeats = Math.min(99, this.landBeats + step);
     this.through = Math.min(99, this.through + step);
-    this.hit = ch === 'drop' ? inside : Math.min(99, this.hit + step);
+    this.hit = ch === 'drop' && (changed || first) ? inside : Math.min(99, this.hit + step);
     this.burst.t = Math.min(99, this.burst.t + dt);
 
     // ---- The road's lifted end: at a breakdown it rises ahead of us like a ramp and stops ----
     const ramp = this.ramp;
     if (ch === 'breakdown') {
-      if (changed && from !== null && from !== 'intro' && S.fly < 0.35 && this.free > 0.4) {
-        ramp.d = vis; ramp.end = vis + 2.3; ramp.top = T.floatY - S.camH; ramp.k = 1e-3;
+      if (changed) {
+        ramp.up = from !== null && from !== 'intro' && S.fly < 0.35 && this.free > 0.4 && ramp.k < 0.01;   // (one still coming down comes down first)
+        if (ramp.up) { ramp.d = vis; ramp.end = vis + 2.3; ramp.top = T.floatY - S.camH; ramp.k = 1e-3; ramp.age = 0; }
       }
-      if (ramp.k > 0) ramp.k = Math.min(1, ramp.k + step / 0.7);
-    } else if (ramp.k > 0) {
+    } else ramp.up = false;
+    ramp.age += step;
+    if (ramp.up) ramp.k = Math.min(1, ramp.k + step / 0.7);
+    else if (ramp.k > 0) {
       // called back: it comes down again, and the road runs on
       ramp.k = Math.max(0, ramp.k - step / 2);
       ramp.end += step * 30;
@@ -2241,15 +2288,18 @@ export class Flythrough extends Base {
     const titan = this.titanAt;
     const TF = Math.tan(37 * Math.PI / 180), asp = this.camera.aspect;
     if (ch === 'drop') {
-      titan.k = 1;
+      if (changed || first) { titan.k = 1; titan.z = Infinity; titan.cut = titan.gone = false; }
       const x = clamp((inside - 12.8) / 3.2, 0, 1);
-      titan.z = TITAN_D * (1.05 - 0.05 * smooth(0, 12.8, inside)) * (1 - Math.pow(x, 2.1)) - 46 * Math.pow(x, 2.1);
+      // (a DJ may loop these beats: it never backs away from us)
+      titan.z = Math.min(titan.z, TITAN_D * (1.05 - 0.05 * smooth(0, 12.8, inside)) * (1 - Math.pow(x, 2.1)) + 4 * x);
       // as wide as the screen, unless the screen is so wide that it would stand taller than the picture
-      titan.w = Math.min(2 * TITAN_D * TF * asp, 3.6 * TITAN_D * TF) * (1 + 0.12 * Math.exp(-inside * 7));
+      titan.w = Math.min(2 * TITAN_D * TF * asp, 3.6 * TITAN_D * TF) * (1 + 0.12 * Math.exp(-this.hit * 7));
     } else if (titan.k > 0) {
-      if (from === 'drop' && titan.z < 60) this.through = 0;
+      if (from === 'drop') titan.cut = titan.z > 60;
       titan.z -= moved + 40 * step;
-      titan.k = titan.z < -40 ? 0 : Math.max(0, titan.k - step / 1.5);
+      if (titan.cut) titan.k = Math.max(0, titan.k - step / 1.5);
+      else if (titan.z < 4 && !titan.gone) { titan.gone = true; this.through = 0; }
+      if (titan.z < -40) titan.k = 0;
     }
 
     // ---- Camera ----
@@ -2279,7 +2329,7 @@ export class Flythrough extends Base {
     else if (this.barrel > 0) { this.barrel += step / 1.5; if (this.barrel >= 1 || this.barrel < 0.02) this.barrel = 0; }
     const barrel = this.barrel;
     const roll = -accel * 0.05 * (1 - S.fly) + c.sway * S.shots * Math.sin(at * 0.37 + 1.0) + S.fly * 0.035 * drift2
-      + (S.dense > 0.01 ? 0.05 * clamp(S.dense, 0, 1) * (1 - S.fly) * Math.sin(live * Math.PI / 8) : 0) - barrel * Math.PI * 2;
+      + (S.dense > 0.01 ? 0.05 * clamp(S.dense, 0, 1) * (1 - S.fly) * Math.sin(this.flow * Math.PI / 8) : 0) - barrel * Math.PI * 2;
     cam.rotation.set(
       mix(onP, 0.03 * drift2, S.fly) + S.pitch + S.shots * c.pitch * (1 - S.fly) + 0.01 * landK + shook * 0.006 * Math.sin(fb * 53),
       mix(onY + S.shots * c.x * 0.006, 0.34 * S.yaw * Math.sin(at * 0.05), S.fly), roll);
@@ -2370,6 +2420,7 @@ export class Flythrough extends Base {
       const r = kr - vis;
       let w = whole ? (mod(kr, 4) === 0 ? 1 : 1 - S.sparse) : half ? clamp(S.dense, 0, 1) * 0.62 : clamp(S.dense - 1, 0, 1) * 0.4;
       w *= S.gates;
+      if (S.dawn > 0) w *= 1 - S.dawn * smooth(170, 330, -z);      // (at dawn the far ones do not stand round the logo)
       if (w < 0.004) continue;
       const h1 = hash(kr * 0.71 + 3.0), h2 = hash(kr * 1.93 + 0.7), h3 = hash(kr * 3.17 + 5.1);
       const lift = smooth(0, 1, clamp(S.lift * 1.5 - h1 * 0.5, 0, 1));   // one after another they let go of the road
@@ -2408,8 +2459,8 @@ export class Flythrough extends Base {
       }
       n++;
     }
-    for (let i = n; i < NP; i++) ri[i * 4] = 0;
-    for (let i = nf; i < NF; i++) fi[i * 4] = fi[i * 4 + 1] = 0;
+    ro.fill(0, n * 3); ri.fill(0, n * 4); rr.fill(0, n * 4);   // the rest are not drawn
+    fo.fill(0, nf * 3); fi.fill(0, nf * 4); fr.fill(0, nf * 4);
     for (const b of [this.rOff, this.rInfo, this.rRot, this.flOff, this.flInfo, this.flRot]) b.needsUpdate = true;
 
     // ---- The small solid logos: over every 8th gate, and loose among the lanterns ----
@@ -2458,7 +2509,7 @@ export class Flythrough extends Base {
     (tu.uSizeG.value as THREE.Vector2).set(size, size * 0.34);
     tu.uSink.value = size * 2.2 * (1 - tLit) + (1 - titan.k) * size * 2.2;
     tu.uOn.value = tOn * titan.k;
-    tu.uFace.value = 0.95 + 0.8 * Math.exp(-this.hit * 1.1);
+    tu.uFace.value = (1.25 + 0.7 * Math.exp(-this.hit * 1.1)) * (1 - 0.3 * this.wild);
     tu.uCharge.value = 0.6 + 0.7 * pulse;
     tu.uFlashG.value = 0.9 * Math.exp(-this.hit * 0.8) + 0.25 * pulse;
     (this.fireU.uOff.value as THREE.Vector3).set(tx, size * 1.0, -titan.z - size * 0.25);
@@ -2468,8 +2519,11 @@ export class Flythrough extends Base {
     u.uTitan.value.set(tx, 0, -titan.z, S.blast * (stands ? tOn * titan.k * (1 + 0.35 * pulse) : 0.25 * Math.exp(-this.through)));
 
     // ---- The start line ----
+    if (ch === 'intro' && !first) {
+      if (changed) this.lineAt = lineTo + 170;                             // back at the start: it comes up out of the dark
+      this.lineAt += (lineTo - this.lineAt) * (1 - Math.exp(-step / 1.2));
+    }
     const lineZ = -(ch === 'intro' ? this.lineAt : this.lineAt - this.run);
-    if (ch === 'intro') this.lineAt = 22 + 30 * (1 - smooth(0, 1, clamp(num(st.p, 0), 0, 1))) + this.lineGlide(step, changed);
     const lineOn = S.line > 0.004 && lineZ < 12 && lineZ > -500;
     const lOn = lightsOn(Lt, Lw, -lineZ);
     this.lineM.forEach(function (m, i) { m.visible = lineOn && (i === 0 || mirrored); });
@@ -2478,7 +2532,7 @@ export class Flythrough extends Base {
     this.lineU.uLamps.value = ch === 'intro' ? Math.floor(clamp(num(st.p, 0), 0, 0.999) * 6) : 0;   // out as we go
     const ru = this.roadU;
     ru.uLineZ.value = lineZ; ru.uLine.value = lineOn ? S.line * lOn : 0;
-    ru.uRoad.value = Math.max(S.road, ch === 'breakdown' ? ramp.k * (1 - smooth(3, 9, inside)) : 0);
+    ru.uRoad.value = Math.max(S.road, ramp.up ? ramp.k * (1 - smooth(3, 9, ramp.age)) : 0);
     ru.uRoadEnd.value = ramp.k > 0 ? Math.max(zOf(ramp.end), -9e4) : -1e5;
     ru.uRamp.value = ramp.k;
     ru.uStreakR.value = clamp(S.streak, 0, 1.5) * (0.4 + 0.6 * kin) * (1 - S.fly);
@@ -2499,10 +2553,10 @@ export class Flythrough extends Base {
         const dp = z0 - z1;
         ta[i * 4] = xOf(kr + 0.3) - this.pathXAt((z0 + z1) / 2);
         ta[i * 4 + 1] = mod(64 - (z0 + z1) / 2 + run, SPAN) / SPAN;
-        ta[i * 4 + 2] = 46 + 16 * hash(kr * 0.9 + 2); ta[i * 4 + 3] = dp;
+        ta[i * 4 + 2] = 70 + 34 * hash(kr * 0.9 + 2); ta[i * 4 + 3] = dp;
         // (it stands under the road: what the shader takes off its height far ahead does not matter there)
-        tb[i * 4] = Math.max(this.roadY(kr + 0.3) - 0.9, 0.5);
-        tb[i * 4 + 1] = hash(kr * 0.53 + 0.31); tb[i * 4 + 2] = hash(kr * 0.71) < 0.5 ? 2 : 3; tb[i * 4 + 3] = 0;
+        tb[i * 4] = Math.max(this.roofed(kr + 0.3) - 0.9, 0.5);
+        tb[i * 4 + 1] = hash(kr * 0.53 + 0.31); tb[i * 4 + 2] = 5; tb[i * 4 + 3] = 0;
         if ((z0 + z1) / 2 < -1000 || (z0 + z1) / 2 > 60) tb[i * 4] = 0.01;
       }
       this.roofT.needsUpdate = this.roofU.needsUpdate = true;
@@ -2514,7 +2568,7 @@ export class Flythrough extends Base {
       this.lastGate = gi;
       if (this.mode !== 'free') {
         this.passBeats = 0;
-        if (S.leap < 0.3 && S.fly < 0.2 && S.signs > 0.5) this.strike(xOf(gi * GATE), this.roadY(gi * GATE) + 1, zOf(gi * GATE), 0.35 + 0.4 * kin);
+        if (S.leap < 0.3 && S.fly < 0.2 && S.signs > 0.5) this.strike(xOf(gi * GATE), this.roadY(gi * GATE) + 1, zOf(gi * GATE), 0.2 + 0.22 * kin);
       }
     }
     const li = Math.floor(this.dist / 4);
@@ -2532,13 +2586,13 @@ export class Flythrough extends Base {
     this.sparkU.uSparkY.value = B.y - 1;
     this.sparkU.uSparkV.value = 60 + this.speed * 0.75;
     // The shock ring runs out over the ground from the drop, for a few beats
-    const ring = ch === 'drop' && inside < 5 ? Math.exp(-inside * 0.6) * smooth(5, 3.6, inside) : 0;
-    this.floorU.uRing.value.set(tx, -titan.z, 6 + 150 * inside, ring * 1.4);
+    const ring = this.hit < 5 && titan.k > 0 ? Math.exp(-this.hit * 0.6) * smooth(5, 3.6, this.hit) : 0;
+    this.floorU.uRing.value.set(tx, -Math.min(titan.z, 1e4), 6 + 150 * Math.min(this.hit, 9), ring * 1.4);
 
     // ---- The rivals ----
     this.rivU.uRiv.value = S.rivals * (1 - 0.8 * gather);
     this.rivU.uIdle.value = 1 - S.go;
-    this.placeRivals(live, vis, w0, SP, at, S);
+    this.placeRivals(this.flow, SP, at, S);
 
     // ---- Lines of speed, dust, lanterns, fireworks, searchlights ----
     this.streakU.uCamXY.value.set(cam.position.x, cy);
@@ -2564,20 +2618,12 @@ export class Flythrough extends Base {
     }
 
     // ---- The flash: a single hit on the drop, a smaller one as we go through the gate ----
-    const fl = (this.hit < 4 && ch === 'drop' ? 1.6 * Math.exp(-this.hit * 6.5) : 0) + (this.through < 3 ? 0.6 * Math.exp(-this.through * 5.5) : 0);
+    const fl = (this.hit < 4 && ch === 'drop' ? 1.7 * Math.exp(-this.hit * 9) : 0) + (this.through < 3 ? 0.6 * Math.exp(-this.through * 7) : 0);
     this.flash.visible = fl > 0.004;
     this.flashU.uFlashK.value = fl;
 
     // ---- The ground ----
     this.floor.position.set(0, 0, -740);
-  }
-
-  private lineOff = 0;
-  /** The start line comes back up the road when a track jumps back to its intro: what is left of that way. */
-  private lineGlide(step: number, changed: boolean): number {
-    if (changed) this.lineOff = this.chapter === null || this.gone > 50 ? 0 : 160;
-    this.lineOff *= Math.exp(-step / 1.6);
-    return this.lineOff;
   }
 
   /** The road's middle at z, as the shaders read it. */
@@ -2596,8 +2642,8 @@ export class Flythrough extends Base {
     B.run = this.run; B.x = x; B.y = y; B.z = z; B.t = 0; B.gain = gain;
   }
 
-  /** The rivals' places and their ribbons: functions of the music's beat, so they are the same however we came here. */
-  private placeRivals(live: number, vis: number, w0: number, SP: number, at: number, S: Look): void {
+  /** The rivals' places and their ribbons, on the beats played (`flow`): a loop does not throw them back. */
+  private placeRivals(flow: number, SP: number, at: number, S: Look): void {
     const pos = this.rivPos.array as Float32Array;
     const reach = mix(6, 110, S.go);
     for (let i = 0; i < RIVALS; i++) {
@@ -2605,12 +2651,12 @@ export class Flythrough extends Base {
       const lane = [-7.5, 7, -2.2, 9.5, -10][i];
       const grid = [-6.2, 6.2, -6.2, 6.2, -6.2][i], gridZ = [14, 29, 44, 59, 74][i];
       const latAt = (b: number): number => clamp(lane + 5.5 * Math.sin(b * 0.23 + i * 2.1) + 2 * Math.sin(b * 0.61 + i), -11, 11);
-      const ahead = mix(gridZ, 95 + 34 * i + 46 * Math.sin(live * 0.09 + i * 1.7), S.go);
+      const ahead = mix(gridZ, 62 + 36 * i + 34 * Math.sin(flow * 0.09 + i * 1.7), S.go);
       for (let k = 0; k <= RIV_N; k++) {
         const s = k < RIV_N ? k / (RIV_N - 1) : 0;      // the last one is the craft itself
         const back = s * reach;
         const z = -ahead + back;
-        const b = live - back / Math.max(SP, 10);       // where it was when it passed here
+        const b = flow - back / Math.max(SP, 10);       // where it was when it passed here
         let x = this.pathXAt(z) + mix(grid, latAt(b), S.go);
         let y = this.pathYAt(z) + 0.25;
         if (S.fly > 0.001) {
@@ -2633,8 +2679,8 @@ export class Flythrough extends Base {
       pos[o + 3] = x; pos[o + 4] = y + h; pos[o + 5] = z;
       return;
     }
-    const o = at + RIV_N * 6, w = 2.3;
-    const cs = [-w, -0.9, w, -0.9, w, 1.7, -w, 1.7];
-    for (let q = 0; q < 4; q++) { pos[o + q * 3] = x + cs[q * 2]; pos[o + q * 3 + 1] = Math.max(y + 0.6 + cs[q * 2 + 1], 0.02); pos[o + q * 3 + 2] = z + 0.2; }
+    const o = at + RIV_N * 6, w = 2.6;
+    const cs = [-w, -1.1, w, -1.1, w, 1.5, -w, 1.5];
+    for (let q = 0; q < 4; q++) { pos[o + q * 3] = x + cs[q * 2]; pos[o + q * 3 + 1] = y + 0.9 + cs[q * 2 + 1]; pos[o + q * 3 + 2] = z + 0.2; }
   }
 }
