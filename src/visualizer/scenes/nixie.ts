@@ -892,7 +892,7 @@ void main() {
   // on the first bar of a phrase the whole field stands on the word
   if (mod(uNxBeat.x, 16.0) < 4.0 && uNxAir.w <= 0.02) n = 10.0 + mod(id.x + 2.0, 5.0);
   vFace = vec4(n, n, 1.0, 0.0);
-  vA = vec4(l.y, 1.0, 0.0, 1.0 - smoothstep(26.0, 40.0, dist));
+  vA = vec4(l.y, 1.0, 0.0, uMir < 0.0 ? 0.0 : 1.0 - smoothstep(22.0, 34.0, dist)); // in the floor its number is enough
   vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
   vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * 0.0042));
   // and where the ground has folded up, those before a letter are only just there
@@ -1731,15 +1731,17 @@ vec3 wordAt(vec3 ro, vec3 rd) {
     c = mix(c, mix(gas, lamp(aphexColC), 0.35) * (0.40 - 0.045 * float(k)) * p, inkOf(u) * 0.85);
   }
   // flames climb off every edge: how far above the ink are we, and does the fire reach there
-  float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
-  float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
-  for (int k = 0; k <= 26; k++) {
-    float fk = float(k) / 26.0;
-    high = min(high, fk + 2.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
+  if (abs(q.x) < 1.12 && q.y > -0.32 && q.y < 0.62) { // no fire reaches further
+    float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
+    float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
+    for (int k = 0; k <= 26; k++) {
+      float fk = float(k) / 26.0;
+      high = min(high, fk + 2.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
+    }
+    float tongue = fbm(vec2(q.x * 24.0 + 9.0 * lean, q.y * 5.0 - t * 3.6)) * 1.05 + 0.75 * sq(vn(vec2(q.x * 9.0 + t * 0.7, t * 1.9))) + 0.02;
+    float fl = smoothstep(0.0, 0.36, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
+    c += (mix(gas, NEON, 0.85) * fl * 0.62 + mix(hi, NEON, 0.75) * sq(fl) * 0.42 + hot * sq(sq(fl)) * 0.16) * round1;
   }
-  float tongue = fbm(vec2(q.x * 24.0 + 9.0 * lean, q.y * 5.0 - t * 3.6)) * 1.05 + 0.75 * sq(vn(vec2(q.x * 9.0 + t * 0.7, t * 1.9))) + 0.02;
-  float fl = smoothstep(0.0, 0.36, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
-  c += (mix(gas, NEON, 0.85) * fl * 0.62 + mix(hi, NEON, 0.75) * sq(fl) * 0.42 + hot * sq(sq(fl)) * 0.16) * round1;
   c += aphexLogo(q).y * gas * 0.16 * round1 * (1.0 - in1);
   // the face: a plate under a mesh, white-hot along its edge
   float e = abs(d + 0.007), scale = 78.0;
