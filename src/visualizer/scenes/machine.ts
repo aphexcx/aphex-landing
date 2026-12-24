@@ -1703,6 +1703,7 @@ export class Machine implements Scene {
   private calm = 0; private lvB = 0; private lvM = 0; private lvH = 0;
   private surge = 99; private voice = 0; private hush = 0; private lens = 0; private flare = 0;
   private sinceHit = 99; private held = 0; private ringO = 0;   // beats since the drop's hit; the gimbals' openness then and now
+  private barShocks = false; private lastBar = 0;               // the small shock on every bar, once the drop's is over
   private calmFor = 0; private drift = 2;                       // beats in this breakdown; the block adrift, -1..1 on its way, 2: none
   private tmp = new THREE.Color();
   private tmp2 = new THREE.Color();
@@ -1941,8 +1942,12 @@ export class Machine implements Scene {
     M.uLoose.value.set(s.afloat, b);
     // the shock: a drop's runs once up the walls; in the overload a small one leaves the core on every bar
     const bar4 = a.barPhase * 4;
-    if (b < 8) M.uShock.value.set(b * 8, Math.exp(-b * 0.35) * smooth01(b * 6) * (1 - smooth01((b - 6) / 2)) * beatL);
-    else M.uShock.value.set(bar4 * 8, (b - bar4 > 7.8 ? 0.32 : 0) * s.over * inten * Math.exp(-bar4 * 0.7) * smooth01(bar4 * 6) * beatL);
+    // (a bar's own begin with the first bar line from 8 beats after the hit; by then the drop's has died away)
+    if (snap || b < 7) this.barShocks = snap && b >= 8;
+    else if (a.barPhase < this.lastBar - 0.4 && b >= 7.8) this.barShocks = true;
+    this.lastBar = a.barPhase;
+    if (!this.barShocks) M.uShock.value.set(b * 8, Math.exp(-b * 0.35) * smooth01(b * 6) * (1 - smooth01((b - 6) / 2)) * beatL);
+    else M.uShock.value.set(bar4 * 8, 0.32 * s.over * inten * Math.exp(-bar4 * 0.7) * smooth01(bar4 * 6) * beatL);
 
     // ---- the beat wave, the bar's sweep, the phrase ----
     const bar = a.beatInBar === 0 ? 1 : 0;

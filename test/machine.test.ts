@@ -808,3 +808,20 @@ test('the plate behind the small logo opens and shuts, it does not switch what i
   assert.deepEqual(Object.keys(writes), ['true'], 'solid whenever it is there');
   assert.ok(last > 0.5, 'shut again behind the small logo');
 });
+
+test('the drop\'s shock hands over to the bar\'s on a bar line, wherever in a bar the drop began', function () {
+  // a drop on the bar line, a little after it (a late map, a beat clock pulled forward), and in the middle of a bar
+  [0, 0.05, 0.1, 0.2, 0.5, 1.3, 2.5, 3.9].forEach(function (late) {
+    const m = make(), clk = new Clock(138);
+    clk.beatPos = 8 + late;
+    let last = NaN, most = 0, bars = 0;
+    drive(stretch('drop', 16, 0, 16, 138, 'build', 1).concat(stretch('peak', 64, 0, 8, 138, 'drop', 1)), 138, function (mm, k) {
+      const v = u(mm, 'uShock').y as number, b = k * DT * 138 / 60;
+      if (b > 7 && b < 12) most = Math.max(most, Math.abs(v - last));
+      if (b > 12 && v > 0.1 && last <= 0.1) bars++;
+      last = v;
+    }, m, clk);
+    assert.ok(most < 0.13, 'a drop ' + late + ' beats into its bar: the shock steps by ' + most.toFixed(3) + ' in one frame');
+    assert.ok(bars >= 2, 'and every bar after it has its own: ' + bars);
+  });
+});
