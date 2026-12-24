@@ -66,9 +66,9 @@ function rng(seed: number): () => number {
 /** A silent audio frame, for an update() that arrives before any audio. */
 const SILENT: AudioFrame = {
   time: 0, dt: 0, bpm: 0, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0, beat: 0, kick: 0,
-  bass: 0, mid: 0, high: 0, level: 0, intensity: 0, dropFlash: 0, micState: 'off', hasSignal: false, locked: false,
-  confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false,
-  onBreakdown: false,
+  bass: 0, mid: 0, high: 0, level: 0, intensity: 0, dropFlash: 0, build: 0, micState: 'off', hasSignal: false,
+  locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false,
+  onBreakdown: false, onBuild: false,
 };
 
 const SQ = 'float sq(float x) { return x * x; }\n';
