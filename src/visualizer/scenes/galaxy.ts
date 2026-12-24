@@ -8,19 +8,20 @@
 //   peak       one giant new galaxy: its long tails of stars whip round, new stars pop on the beat
 //   outro      we pull away until it is one light among thousands; every kick still sends a wave out from it
 //
-// The collision is computed, not drawn: collide() flies tens of thousands of stars through the real pull of two
-// passing hearts once, as the page opens, and keeps their paths in a texture. Where the encounter stands is then
-// one number (`enc`), so any chapter can follow any other: the numbers of the picture glide to where the new
-// chapter wants them. After a drop the galaxy stays changed: a second breakdown floats under the merged giant,
-// over a moon the collision has cracked open.
+// The collision is computed, not drawn: collide() flies tens of thousands of stars, and two sheets of dust, through the
+// real pull of two passing hearts once, as the page opens, and keeps their paths in a texture. Where the encounter
+// stands is then one number (`encA` for our stars, `encB` for the other galaxy's), so any chapter can follow any other:
+// the numbers of the picture (Levels) glide to where the new chapter wants them. After a drop the galaxy stays changed:
+// a second breakdown floats under the merged giant, over a moon the collision has cracked open, and a second build
+// brings a new galaxy for it.
 //
 // Layers, back to front (one THREE.Scene, by renderOrder): sky, logo (depth), far stars and the deep field, stars,
-// gas, the disc as a volume, the second galaxy, the dust cloud, the moon (writes depth), its rocks, motes, the
-// burst, the core's light (the show's own exit).
+// gas, the tails (the sheets), the disc, the second galaxy, the ring of the hit, the first cloud, the bright stars,
+// meteors, the moon (writes depth), its rocks, motes, the burst, the letters' rays, the core's light (its own exit).
 //
-// Music: the kick waves, the ignitions, the pops and the burst run on the music's beat clock (beatPos); the hearts
-// breathe with the pads; hats twinkle; a voice lights the dust. Its own exit is the fall into the core's light, from
-// any chapter.
+// Music: the kick's waves, the ignitions, the pops and the burst run on the music's beat (what has a place in a bar goes
+// by beatIndex, which a drop sets anew); the hearts breathe with the pads; hats twinkle; a voice lights the dust. How
+// far a chapter is it counts itself from where the chapter began, so that a deck's loop never throws the picture back.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
