@@ -956,7 +956,7 @@ export function poseOf(s: Story, variant: number, fallen = 0): { pose: Pose; sho
       break;
     case 'breakdown':
       // the longer it lasts the lighter it gets: a dawn grows along the horizon, the metal breathes higher, we come nearer
-      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.5 * p, dawn: p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24,
+      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.4 * p, dawn: 0.75 * p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24,
         deep: (again ? 0.33 : 0.24) * TALL + 0.006, lit: 0.9, shade: 0.5, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, Math.floor(b / 32)));
       // each look drifts on, slowly in and round, for as long as it stands
