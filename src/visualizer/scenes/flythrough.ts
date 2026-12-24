@@ -428,20 +428,21 @@ vec3 sky(vec3 rd) {
     vec2 q = vec2(ax, rd.y - uSun.x);
     float r = length(q);
     float e = max(rd.y, 0.0);
-    col += (mix(uColB, uColC, 0.35) * exp(-e * 4.5) * 0.24 + mix(uColA, uColB, 0.35) * exp(-e * 15.0) * 0.3 + uColC * exp(-e * 2.0) * 0.12) * uDawn * (0.3 + 0.7 * exp(-ax * ax * 1.6));
+    float dim = min(1.0, 0.16 / max(dot(uColB, vec3(0.3, 0.59, 0.11)), 1e-3));      // (a pale palette's sky is held down, so the sun stands out of it)
+    col += dim * (mix(uColB, uColC, 0.35) * exp(-e * 4.5) * 0.24 + mix(uColA, uColB, 0.35) * exp(-e * 15.0) * 0.3 + uColC * exp(-e * 2.0) * 0.12) * uDawn * (0.3 + 0.7 * exp(-ax * ax * 1.6));
     float disc = (1.0 - smoothstep(uSun.y - 0.003, uSun.y + 0.003, r)) * step(0.0, -rd.z);
     float lim = sqrt(max(1.0 - r * r / (uSun.y * uSun.y), 0.0));
     float hy = clamp(q.y / uSun.y * 0.5 + 0.5, 0.0, 1.0);
     // (a pale palette's sun is capped: it is the end of the night, not its brightest hour)
     float hi = max(uColA.r, max(uColA.g, uColA.b)), sat = smoothstep(0.6, 0.9, 1.0 - min(uColA.r, min(uColA.g, uColA.b)) / max(hi, 1e-3));
-    vec3 sun = mix(mix(uColA, vec3(1.0), 0.5) * 1.1, mix(mix(uColA, uColB, 0.6), uColA, sat) * 0.8, smoothstep(0.12, 0.8, hy)) * (0.8 + 0.3 * lim);
+    vec3 sun = mix(mix(uColA, vec3(1.0), 0.5) * 1.1, mix(mix(uColA, uColB, 0.35) * 0.95, uColA * 0.8, sat), smoothstep(0.12, 0.8, hy)) * (0.8 + 0.3 * lim);
     sun *= min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     float band = fbm(vec2(ax * 3.0 + uTime * 0.006, rd.y * 34.0 + 5.0));
     float cl = smoothstep(0.5, 0.72, band) * smoothstep(0.0, 0.03, rd.y) * smoothstep(0.42, 0.12, rd.y);
     float cl2 = smoothstep(0.5, 0.72, fbm(vec2(ax * 3.0 + uTime * 0.006, (rd.y + 0.006) * 34.0 + 5.0)));
     col = mix(col, sun * (0.92 + 0.12 * uBeat), disc * uSun.z * smoothstep(-0.01, 0.11, rd.y + 0.02 * band));      // its foot dissolves in the light on the horizon
     float hz = exp(-e * 11.0) * exp(-ax * ax * 2.6);
-    col += (mix(uColA, vec3(1.0), 0.2) * hz * 0.3 + mix(uColA, uColB, 0.5) * exp(-e * 4.0) * exp(-ax * ax * 0.9) * 0.13) * uDawn * min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
+    col += (mix(uColA, vec3(1.0), 0.2) * hz * 0.3 + mix(uColA, uColB, 0.5) * exp(-e * 4.0) * exp(-ax * ax * 0.9) * 0.13 * dim) * uDawn * min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     col += mix(uColA, uColB, 0.5) * exp(-max(r - uSun.y, 0.0) * 6.5) * (1.0 - disc) * 0.34 * uSun.z * (1.0 + 0.5 * uBeat);
     col = mix(col, uColC * 0.05 + col * 0.22, cl * 0.85 * uDawn);
     col += mix(uColA, uColB, 0.4) * max(cl2 - cl, 0.0) * 0.55 * uDawn * exp(-r * 1.6);
@@ -771,7 +772,7 @@ void main() {
     col += titanLight(vW, vec3(0.0, 1.0, 0.0)) * 0.13;
     float fres = 0.05 + 0.95 * pow(max(1.0 - abs(V.y), 0.0), 5.0);
     a = mix(0.94, 0.16 + 0.3 * smoothstep(0.38, 0.66, puddle), fres);
-    col += gateLight(vW.z) * (0.045 + 0.5 * ed + 0.25 * exp(-max(edge, 0.0) * 0.25)) * on * (0.8 + 0.4 * uBeat);
+    col += gateLight(vW.z) * (0.03 + 0.5 * ed + 0.25 * exp(-max(edge, 0.0) * 0.25)) * on * (0.8 + 0.4 * uBeat);
     a = mix(1.0, a, uLow);
     // in the air it is glass: only its lines and the ribs under it, over the city
     col += ec * line(fract(vS / 17.0) * 17.0 - 8.5, 0.16) * vAir * 0.35 * on;
@@ -1164,7 +1165,7 @@ void main() {
     vec2 g = vec2(e.x - 2.2, (fract(vL.z / 6.0) - 0.5) * 6.0);
     col += top * L * (mix(uColB, uColC, 0.6) * (0.012 + 0.03 * line(abs(fract(vL.x / 6.5) - 0.5) * 6.5, 0.05) + 0.03 * line(abs(fract(vL.z / 6.0) - 0.5) * 6.0, 0.05)) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
       + mix(uColA, vec3(1.0), 0.3) * exp(-dot(g, g) * 1.6) * (0.9 + 0.9 * uBeat)
-      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11 + gateLight(vW.z) * 0.05);
+      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11 + gateLight(vW.z) * 0.032);
   } else if (top > 0.5) {
     // Roofs from above: machinery, a rim of light
     vec2 q = vec2(vL.x, vL.z);
