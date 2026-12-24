@@ -90,6 +90,7 @@ uniform vec4 uLev[${FOLDS}];  // each fold: its turn, how far it moves, and roun
 uniform vec4 uPose;       // the swarm's own turn
 uniform float uOpen, uRing, uSize, uSpin, uFlow, uBurst, uGrow, uBud, uScatter, uWaveAt, uWave;
 uniform float uBlooms, uBays;  // the second breakdown and the second drop raise the stakes: another flower, a greater palace
+uniform vec3 uTravelled;        // how far the breakdown, the groove and the peak have come (Look.wake, deep, unfold)
 uniform vec4 uPat;         // the waves of the palace's walls
 uniform vec4 uFig;         // which of its four figures is lit
 uniform vec3 uEye, uRight, uUp, uFwd;
@@ -128,7 +129,7 @@ Place dust(uint id) {
 }
 
 /** The fold: one crystal at the middle; every fold that opens makes two of each. The first thousand are the swarm,
- *  the next its echo, larger, far behind and turning the other way. */
+ *  the next three its echoes, each larger and farther behind it and turning the other way: they join one by one. */
 Place fold(uint all) {
   Place c;
   uint id = all & 1023u, copy = all >> 10u;
@@ -168,11 +169,12 @@ Place fold(uint all) {
   float back = 0.0;
   c.s = 1.0;
   if (copy > 0u) {
-    float w = opened(5) * (copy == 1u ? 1.0 : 0.0), t = -2.0 * uSpin, cs = cos(t), sn = sin(t);
+    float n = float(copy), w = copy < 4u ? opened(5) * smoothstep(0.30 * n - 0.28, 0.30 * n - 0.06, uTravelled.y + 0.001) : 0.0;
+    float t = (copy == 2u ? 2.0 : -2.0) * uSpin * n, cs = cos(t), sn = sin(t);
     p = vec3(cs * p.x - sn * p.y, sn * p.x + cs * p.y, p.z);
     q = qmul(vec4(0.0, 0.0, sin(t * 0.5), cos(t * 0.5)), q);
-    p *= 1.0 + 1.9 * w; back = 15.0 * w;
-    s *= 2.3 * w; c.s = 0.30;
+    p *= 1.0 + (0.4 + 1.6 * n) * w; back = 15.0 * n * w;
+    s *= (0.6 + 1.6 * n) * w; c.s = 0.12 + 0.15 * n;
   }
   c.p = qrot(uPose, p) + uFwd * back;
   c.q = qmul(uPose, q);
@@ -211,9 +213,9 @@ Place flower(uint id) {
   float run = fract(uFlow * 0.045 + fr * 0.37 + float(k) * 0.125);
   float g = (v - run * 1.4 + 0.2) / 0.12;
   float brim = max(smoothstep(0.80, 0.97, abs(u)), smoothstep(0.90, 0.99, v));
-  // the petals wake one after another: a few are lit, the rest rest
+  // the petals wake one after another: a few are lit, the rest rest; more and more towards the end
   float wake = 0.5 + 0.5 * sin(uFlow * 0.15 + TAU * fract(float(k) * 0.375 + fr * 1.31));
-  wake *= wake * wake;
+  wake = mix(wake * wake * wake, 1.0, 0.55 * uTravelled.x);
   c.l = 0.5 * exp(-g * g) * (1.0 - v * 0.5) * wake + brim * (0.05 + 0.20 * wake);
   c.h = fract(0.10 + fr * 0.45 + v * 0.40 + 0.37 * more);
   c.s = (0.20 + 1.05 * wake) * mix(0.45, 1.0, smoothstep(0.0, 0.55, v)) * mix(0.75, 1.0, abs(u)) + brim * 0.25;
@@ -264,6 +266,15 @@ Place palace(uint id) {
   else { up = 1.5708 + (s - WALL) / 19.0 * 1.45; r = RAD * sin(up); y = WALL - RISE * cos(up); }
   vec3 R = vec3(sin(th), 0.0, cos(th)), S = vec3(cos(th), 0.0, -sin(th)), Y = vec3(0.0, 1.0, 0.0);
   vec3 N = s < WALL ? -R : normalize(-R * sin(up) + Y * cos(up));  // into the hall
+  // the dome unfolds, till the palace stands open to the stars like a crown
+  if (s > WALL && uTravelled.z > 0.0) {
+    float t = (s - WALL) / 16.0, o = uTravelled.z;
+    o = o * o * (3.0 - 2.0 * o);
+    r = mix(r, RAD + 1.5 * t + 7.0 * t * t, o);
+    y = mix(y, WALL + 9.5 * t - 2.0 * t * t, o);
+    N = mix(N, -R * (0.85 - 0.45 * t) + Y * (0.35 + 0.55 * t), o);
+    N /= max(length(N), 1e-3);
+  }
   vec3 T = normalize(cross(S, N));
   float arch = WALL * 0.97 * sqrt(max(1.0 - pow(ax / 0.70, 2.4), 0.0));
   float inside = s < WALL ? smoothstep(-0.3, 0.3, arch - y) : 0.0;
@@ -367,7 +378,7 @@ void main() {
   if (z > 0.05 && z < uGate.z + 0.6) {
     float k = uGate.z / z;
     vec2 h = vec2(dot(d, uRight), dot(d, uUp)) * k - uGateAt;
-    float e = length(max(abs(h) - uGate.xy, 0.0));
+    float e = (length(h / max(uGate.xy * vec2(1.25, 1.9), vec2(1e-3))) - 1.0) * uGate.y * 1.9;   // (an oval round them: a square hole would show)
     c.a *= smoothstep(big * k * 0.45, big * k * 0.8 + 0.25, e);
   }
   // behind them it is darker, so that they can be read on the busiest wall
@@ -960,6 +971,7 @@ export interface Look {
   logo: number; logoY: number; cut: number; hot: number; swing: number;
   gift: number; giftY: number; open: number; etch: number; seam: number; blade: number; sheets: number; dark: number; charge: number;
   folds: number; ring: number; size: number; grow: number; bud: number; scatter: number;
+  wake: number; deep: number; unfold: number; // how far the breakdown, the groove and the peak have come: the end of a long chapter is a place its beginning was not
   glass: number; rainbow: number; edge: number; glow: number; far: number; veil: number;
   room: number; heart: number; floor: number; stars: number; nebula: number;
   beams: number; fan: number; rays: number; shafts: number; glints: number; motes: number; pull: number;
@@ -970,7 +982,7 @@ const REST: Look = {
   az: 0, el: 0.12, dist: 16, aimY: 0, roll: 0, leanX: 0, leanY: 0,
   logo: 0.36, logoY: 0, cut: 0, hot: 1.2, swing: 1,
   gift: 0, giftY: -0.9, open: 0, etch: 0, seam: 0, blade: 2, sheets: 0.5, dark: 1, charge: 0,
-  folds: FULL, ring: 2.5, size: 2.0, grow: 1, bud: 0, scatter: 0,
+  folds: FULL, ring: 2.5, size: 2.0, grow: 1, bud: 0, scatter: 0, wake: 0, deep: 0, unfold: 0,
   glass: 0, rainbow: 0, edge: 0.35, glow: 1, far: 0.035, veil: 0.4,
   room: 0.8, heart: 0.8, floor: 0, stars: 1, nebula: 1,
   beams: 0, fan: 0.35, rays: 8, shafts: 0.3, glints: 0.6, motes: 0.5, pull: 0,
@@ -1023,23 +1035,24 @@ export function lookOf(s: Told, n: Now): Look {
   const L = Object.assign({}, REST), p = clamp01(s.p), b = Math.max(0, s.beatsIn), v = mod(n.variant, 4);
   const more = Math.min(2, Math.max(0, s.drops - (s.chapter === 'breakdown' || s.chapter === 'build' ? 0 : 1)));
   if (s.chapter === 'intro') {
-    const g = ease(b / 48);
+    const g = ease(p);
     L.el = 0.15 - 0.06 * g; L.dist = 16 - 5.2 * g; L.aimY = -0.95;
-    L.logo = 0.13; L.logoY = -1.14; L.hot = 0.5 + 1.0 * ease(b / 40); L.swing = 0; L.folds = 0;
-    L.gift = 1.15; L.giftY = -1.66; L.seam = 4.8 * Math.max(clamp01(b / 26), clamp01(p * 1.15)); L.etch = 6 * Math.max(ease((b - 14) / 60), ease((p - 0.3) / 0.7)); L.blade = 3.2; L.sheets = 0.42; L.dark = 1 - 0.4 * p;
+    L.logo = 0.13; L.logoY = -1.14; L.hot = 0.5 + 1.0 * g; L.swing = 0; L.folds = 0;
+    L.gift = 1.15; L.giftY = -1.66; L.seam = Math.max(clamp01(b / 8), 4.8 * clamp01(p * 1.5)); L.etch = 6 * ease((p - 0.2) / 0.75); L.blade = 3.2; L.sheets = 0.42; L.dark = 1 - 0.4 * p;
     L.bob = 0.05; L.split = 0; L.room = 0.7; L.heart = 0.4; L.floor = 1; L.stars = 0.8; L.nebula = 0.45; L.shafts = 0.10; L.motes = 0.5; L.far = 0.01; L.bloom = 0.65 - 0.2 * ease(L.etch / 6);
   } else if (s.chapter === 'groove') {
     // another fold every second beat, until the swarm is whole
     const step = n.at / 2, k = Math.floor(step);
     L.folds = Math.min(FULL, k + snap((step - k) * 2.2));
-    L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))); L.roll = [0, 0.10, -0.08, 0][v];
+    L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))) * lerp(1.05, 0.90, p); L.deep = p; L.roll = [0, 0.10, -0.08, 0][v];
     L.leanX = [0, 0.12, -0.12, 0.20][v]; L.leanY = [0, -0.12, 0.16, 0.05][v];
     L.open = 1; L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [3.0, 3.2, 3.1, 3.3][v], ease(L.folds / 6));
     L.edge = 0.38; L.glow = 0.7; L.shafts = 0.26; L.glints = 0.8;
   } else if (s.chapter === 'breakdown') {
     L.wave = 0; L.open = 1; L.glass = 1; L.rainbow = 1.1 + 0.4 * more; L.grow = 1 + 0.12 * more;
-    L.bud = 1 - ease((b + 6) / 62);   // it opens for fifteen bars
-    L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.70, 0.50, 0.98, 0.58][v]; L.dist = [18.5, 16, 19.5, 14.5][v]; L.aimY = [0.4, 1.0, 0.0, 0.9][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
+    // it opens, more and more of its petals wake, and the camera comes nearer, all the way through
+    L.bud = 1 - ease(p * 1.2); L.wake = p;
+    L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.70, 0.50, 0.98, 0.58][v]; L.dist = [18.5, 16, 19.5, 14.5][v] * lerp(1.12, 0.84, p); L.aimY = [0.4, 1.0, 0.0, 0.9][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
     L.logo = 0.36; L.logoY = 0.65; L.edge = 0.10; L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
   } else if (s.chapter === 'build') {
     // the folds close one after another; from p 0.8 on it is one pyramid
@@ -1065,7 +1078,7 @@ export function lookOf(s: Told, n: Now): Look {
     L.logo = [0.46, 0.42, 0.52, 0.37][v]; L.logoY = [1.5, 2.2, 0.9, 2.8][v]; L.cut = 0.85; L.hot = 0.9; L.hold = 0.85; L.split = 0.4;
     L.gift = 4.4; L.giftY = FLOOR + 0.03; L.open = 1; L.seam = 5; L.etch = 6; L.dark = 0.8;
     L.edge = 0.16; L.glow = 0.9; L.far = 0.05; L.floor = 1; L.stars = 0.6; L.nebula = 0.8; L.beams = 1.1; L.fan = 0.5; L.rays = 8 + 4 * more;
-    L.shafts = 0.12; L.glints = 1.3; L.motes = 0.7; L.room = 0.7; L.scatter = 1; L.veil = 0.12; L.bloom = 0.5;
+    L.shafts = 0.12; L.glints = 1.3; L.motes = 0.7; L.room = 0.7; L.scatter = 1; L.unfold = ease((p - 0.15) / 0.8); L.veil = 0.12; L.bloom = 0.5;
   } else {
     const g = ease(b / 64);
     L.az = [0, 0.5, -0.4, 0.9][v]; L.el = [0.08, 0.16, 0.05, 0.12][v]; L.dist = [15, 13.5, 14.5, 13][v];
@@ -1186,7 +1199,7 @@ export class FractalPyramid implements Scene {
       tPos: { value: this.placeRt.textures[0] }, tRot: { value: this.placeRt.textures[1] }, tAxes: { value: this.placeRt.textures[2] },
       tBehind: { value: this.behindRt.texture }, tMirror: { value: this.mirrorRt.texture }, uSdf: U.uSdf,
       uForm: vec(4), uPass: vec(3), uAway: num(0), uLev: { value: Array.from({ length: FOLDS }, function () { return new THREE.Vector4(); }) }, uPose: { value: new THREE.Quaternion() },
-      uOpen: num(FULL), uRing: num(2.5), uSize: num(2), uSpin: num(0), uFlow: num(0), uBurst: num(0), uBlooms: num(0), uBays: num(8), uGrow: num(1), uBud: num(0), uScatter: num(0), uWaveAt: num(0), uWave: num(0), uPat: vec(4), uFig: vec(4),
+      uOpen: num(FULL), uRing: num(2.5), uSize: num(2), uSpin: num(0), uFlow: num(0), uBurst: num(0), uBlooms: num(0), uBays: num(8), uGrow: num(1), uBud: num(0), uTravelled: vec(3), uScatter: num(0), uWaveAt: num(0), uWave: num(0), uPat: vec(4), uFig: vec(4),
       uEye: vec(3), uRight: vec(3), uUp: vec(3), uFwd: vec(3), uGate: vec(4), uGateAt: vec(2), uClock: num(0),
       uRoom: { value: new THREE.Matrix3() }, uKA: { value: new THREE.Color() }, uKB: { value: new THREE.Color() }, uKC: { value: new THREE.Color() }, uRoomLight: num(1), uHeartAt: vec(3), uHeart: num(1),
       uGlass: num(0), uRainbow: num(0), uEdge: num(0), uGlow: num(1), uPulse: num(0), uFar: num(0.03), uVeil: num(0.5), uView: vec(2), uAspect: num(16 / 9), uPx: num(1080),
@@ -1435,7 +1448,7 @@ export class FractalPyramid implements Scene {
     u.uPass.value.set(gone(1), gone(2), gone(3));
     u.uAway.value = ease(x / 0.72);
     u.uOpen.value = Math.max(0, L.folds); u.uRing.value = L.ring; u.uSize.value = Math.max(0, L.size); u.uSpin.value = this.spin; u.uFlow.value = flow;
-    u.uBurst.value = this.burst; u.uGrow.value = L.grow; u.uBud.value = clamp01(L.bud);
+    u.uBurst.value = this.burst; u.uGrow.value = L.grow; u.uBud.value = clamp01(L.bud); u.uTravelled.value.set(clamp01(L.wake), clamp01(L.deep), clamp01(L.unfold));
     // the swarm faces the camera, leaning a little, and turns: faster and faster in a build
     this.e1.set(L.leanX + 0.13 * Math.sin(flow * 0.043), L.leanY + 0.16 * Math.sin(flow * 0.029), this.poseTurn);
     u.uPose.value.copy(cam.quaternion).multiply(this.q1.setFromEuler(this.e1));

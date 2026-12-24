@@ -510,3 +510,12 @@ test('Fractal Pyramid, outro: the palace has folded up before the shortest outro
   play(s, 'outro', at, 15.5, { length: 16 });
   assert.deepEqual(s.chain.map(function (c) { return c.form; }), [FORM.FEW]);
 });
+
+test('Fractal Pyramid, a long chapter travels: its beginning, its middle and its end are different places', function () {
+  const at = function (chapter: Chapter, p: number): Look { return lookOf({ chapter, p, beatsIn: 40 + p * 160, toDrop: null, drops: 1 }, { at: 40 + p * 160, variant: 1 }); };
+  const way: Array<[Chapter, keyof Look, number]> = [['intro', 'etch', 1.5], ['intro', 'dist', 1.5], ['breakdown', 'bud', 0.35], ['breakdown', 'wake', 0.35], ['breakdown', 'dist', 1.5], ['groove', 'deep', 0.35], ['peak', 'unfold', 0.35]];
+  for (const [chapter, k, step] of way) {
+    const a = at(chapter, 0.05)[k], b = at(chapter, 0.5)[k], c = at(chapter, 0.95)[k];
+    assert.ok(Math.abs(b - a) >= step && Math.abs(c - b) >= step * 0.4 && Math.sign(b - a) === Math.sign(c - b), chapter + ' ' + k + ': ' + [a, b, c]);
+  }
+});
