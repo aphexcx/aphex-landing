@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Director } from '../src/visualizer/director';
 import { Scene } from '../src/visualizer/scene';
+import { HAND_OVERS, styleOf } from '../src/visualizer/transitions';
 import { Chapter, Story } from '../src/visualizer/story';
 import { buildMap } from '../src/visualizer/story/map';
 import { at, Booth, TRACK, track } from './booth';
@@ -174,4 +175,20 @@ test('a page opened in the middle of a set: the track\'s scene is there from the
   assert.deepEqual([b.seen[0].scene, b.seen[0].story.source, b.seen[0].story.chapter], ['Nixie', 'decks', 'breakdown']);
   assert.ok(b.seen.every(function (x) { return x.scene === 'Nixie'; }));
   assert.equal(b.director.prev, null, 'with no change to look at');
+});
+
+test('on a mix on the drop the page flashes once: only the share the hand-over leaves it, none under a show\'s own drop', function () {
+  for (const own of [false, true]) for (let seed = 1; seed <= 12; seed++) {
+    const b = new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
+    b.director = new Director(b.scenes, 0, seed);
+    b.show = b.director;
+    if (own) b.scenes[1].story = { drop: 'own' };
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('drop') + 6) });
+    b.beats(20);
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(first('drop') - 12) });
+    let style = '', flash = NaN;
+    b.beats(13, function () { const c = b.director.change; if (b.a.onDrop && c) { style = c.plan.style; flash = b.director.flash; } });
+    assert.ok(HAND_OVERS[styleOf(style as never)].energy === 'hard', 'a hard hand-over: ' + style);
+    assert.equal(flash, own ? 0 : HAND_OVERS[styleOf(style as never)].flash, style + (own ? ', its own drop' : ''));
+  }
 });

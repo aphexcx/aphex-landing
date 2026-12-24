@@ -500,7 +500,9 @@ export class Director {
     // frame's own beats move it
     if (a.onDrop && this.dBeat === 0) this.dBeat = nominal;
     this.lastBeat = a.beatPos;
-    if (a.onDrop) this.flash = 1; // a drop flashes in full unless its effect, or the show, brings its own bang
+    // A drop flashes in full unless its effect, or the show, brings its own bang; one that brings the show in (handOver,
+    // just before this) has its share already
+    if (a.onDrop && !(this.change && this.change.plan.moment === 'drop')) this.flash = 1;
     const travelled = nominal * paceOf(a.intensity); // the journey
     this.travel += travelled;
     if (a.onPhrase) this.variant++;
