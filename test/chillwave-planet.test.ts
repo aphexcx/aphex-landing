@@ -645,6 +645,17 @@ for (const [name, change] of WAYS) for (const ch of CHAPTERS) test('Chillwave Pl
   else assert.ok(dark > 0.4 && dark < 0.65, 'half a night: ' + dark);
 });
 
+test('Chillwave Planet: the end of its exit is dark, not black: stars, and a light on the horizon or of the ring', function () {
+  for (const ch of CHAPTERS) for (const v of VARIANTS) {
+    const s = again();
+    play(s, ch, 0, 1, { length: 32, variant: v, change: function () { return { exit: 1, own: true, moment: 'phrase', moveBeats: 4 }; } });
+    const air = s.uniforms.uAir.value as THREE.Vector4, ring = s.uniforms.uRing.value as THREE.Vector4, ball = s.uniforms.uBall.value as THREE.Vector4;
+    assert.ok(air.y > 1, ch + ': the stars are at their brightest');
+    assert.ok(air.x > 0.25 || ring.z > 0.25, ch + ' view ' + v + ': an ember is left: ' + air.x + ', ' + ring.z);
+    assert.ok(ball.x < 0.15, ch + ': and the planet has gone out');
+  }
+});
+
 test('Chillwave Planet: no second logo in a hand-over: it comes once the last show is gone, and goes before the next one comes', function () {
   const sign = function (s: Show): THREE.Object3D { return s.scene.children.filter(function (o) { return (o as THREE.Mesh).geometry instanceof THREE.ExtrudeGeometry; })[0]; };
   const seen = function (ch: Chapter, change: Partial<Frame>): number {

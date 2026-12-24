@@ -117,7 +117,7 @@ const GROOVES: Partial<Look>[] = [
 interface Surf { p: number[]; n: number[]; height: number; look: Partial<Look> }
 const SURFS: Surf[] = [
   { p: [-470, -50, -310], n: [0.2, 0.96, 0.16], height: 11, look: {} },                                                    // low along the ring, the planet beside us
-  { p: [-330, -40, -760], n: [-0.18, 0.93, 0.34], height: 90, look: { pitch: 0.02, fov: 58, lx: 0.36, ly: 0.36, lw: 0.29 } }, // higher: the ring sweeps out round the planet
+  { p: [-330, -40, -760], n: [-0.18, 0.93, 0.34], height: 90, look: { pitch: 0.02, fov: 58, lx: 0.62, ly: 0.42, lw: 0.28 } }, // higher: the ring sweeps out round the planet
   { p: [440, 30, -290], n: [0.24, 0.95, 0.1], height: 6, look: { way: -1, fov: 66, roll: -0.05, sx: -0.6, sy: 0.6, sz: -0.12, lx: -0.6, ly: 0.36 } }, // the other way round, down in the spray
   { p: [-30, -190, -1010], n: [0.10, 0.96, 0.10], height: 70, look: { pitch: 0.03, fov: 62, ringOut: 2.85, sx: 0.86, sy: 0.42, sz: 0.12, heat: 0.7, lx: 0, ly: 0.72, lw: 0.28 } }, // the whole planet before us, half in the light, its ring all round it
   { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.8, ly: 0.5, lw: 0.25 } }, // far out: the ring's whole sweep
@@ -771,7 +771,7 @@ void main() {
   float fog = 1.0 - exp(-max(dist - 30.0, 0.0) / 420.0);
   vec3 level = normalize(vec3(V.x, -sin(uHit.z), V.z));
   col = mix(col, duskAt(level) * 0.7, fog * sat(0.30 + uAir.x * 0.5) * exp(-uRoll.z / 130.0));
-  gl_FragColor = vec4((col + bangAt(V) * 0.6) * (1.0 - uHit.w), 1.0);
+  gl_FragColor = vec4((col + bangAt(V) * 0.6) * (1.0 - 0.88 * uHit.w), 1.0);
 }`;
 
 const SKY_VS = /* glsl */ `
@@ -788,7 +788,7 @@ void main() {
   vec3 rd = normalize(vRay);
   vec2 off = max(abs(vAt - uSignBox.xy) - uSignBox.zw * vec2(0.9, 0.7), 0.0) / vec2(0.20, 0.34);
   float back = 1.0 - uSignShade * exp(-dot(off, off) * 2.2);
-  gl_FragColor = vec4((heavens(vec3(0.0), rd, 2) * back + bangAt(rd)) * (1.0 - uHit.w * (1.0 - 0.6 * uAir.y)), 1.0);
+  gl_FragColor = vec4((heavens(vec3(0.0), rd, 2) * back + bangAt(rd)) * (1.0 - 0.2 * uHit.w), 1.0);
 }`;
 
 // ---- The logo ----
@@ -1450,16 +1450,17 @@ export class ChillwavePlanet implements Scene {
     P.set(L.px, L.py - sinkBy * (1 - L.surf), L.pz, PLANET_R);
     this.axes('', new V3(L.nx, L.ny, L.nz));
     this.axes('B', new V3(L.nx - 0.62, L.ny * 0.8, L.nz + 0.30));
-    u.uRing.value.set(L.ringIn, L.ringOut, L.ring * day, L.sweep * 1.2);
-    u.uRingB.value.set(L.ringOut + 0.12, L.ringOut + 0.42, L.ring2 * day, L.sweep2 * 1.2);
+    // (night leaves embers: the page may hold the end of an exit for a bar, and it is never a black screen)
+    u.uRing.value.set(L.ringIn, L.ringOut, L.ring * (1 - 0.7 * night), L.sweep * 1.2);
+    u.uRingB.value.set(L.ringOut + 0.12, L.ringOut + 0.42, L.ring2 * (1 - 0.7 * night), L.sweep2 * 1.2);
     (u.uSun.value as THREE.Vector3).set(L.sx, L.sy, L.sz).normalize();
     // the little moon: once round in about 90 seconds, across its face on our side
     const mo = f.t * 0.07 + 2.2, mr = PLANET_R * 1.16, E1 = u.uE1.value as THREE.Vector3, E2 = u.uE2.value as THREE.Vector3, PN = u.uPole.value as THREE.Vector3;
     const mx = Math.cos(mo) * mr, mz = Math.sin(mo) * mr, my = mr * (0.32 + 0.05 * Math.sin(mo + 0.6)); // always above the ring and us
     u.uMoonlet.value.set(E1.x * mx + E2.x * mz + PN.x * my, E1.y * mx + E2.y * mz + PN.y * my, E1.z * mx + E2.z * mz + PN.z * my, 17);
     const dip = Math.acos(MOON_R / (MOON_R + Math.max(h, 0.1)));
-    u.uAir.value.set(L.haze * (1 - night), L.stars * (1 + 0.6 * night), L.nebula * day, L.bars * day);
-    u.uBall.value.set(L.planet * day, L.heat * day * (1 + 0.7 * s.vocal), this.spin, (this.turned + push * L.speed * 0.45 * round) * 2 * Math.PI * RING_TURNS / RING_RUN);
+    u.uAir.value.set(mix(L.haze, 0.3 * (1 - L.surf), night), mix(L.stars, 1.25, night), L.nebula * (1 - 0.6 * night), L.bars * day);
+    u.uBall.value.set(L.planet * (1 - 0.92 * night), L.heat * day * (1 + 0.7 * s.vocal), this.spin, (this.turned + push * L.speed * 0.45 * round) * 2 * Math.PI * RING_TURNS / RING_RUN);
     u.uHit.value.set((0.25 + 0.75 * pulse) * Math.min(1, L.pulse), pulse * L.pulse, dip, night * 0.97);
     u.uStarAt.value.set(this.star, this.starSeed);
     u.uPx.value = 2 * tan / Math.max(1, U.uRes.value.y);
