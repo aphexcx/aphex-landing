@@ -759,8 +759,7 @@ export class AudioEngine {
     f.beat = Math.exp(-f.beatPhase * 5.0);
 
     f.breakdown = this.inBreakdown;
-    // A build rises from a breakdown the music went down into, never from the opening's wait for the first kick
-    this.ear.frame(dt * this.bpm / 60, this.inBreakdown && this.breakSince > 0);
+    this.ear.frame(dt * this.bpm / 60, this.inBreakdown);
     f.build = this.ear.value;
     f.onBuild = this.ear.started;
     this.dropEnv *= Math.exp(-dt / 0.7);

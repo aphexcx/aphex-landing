@@ -1956,6 +1956,7 @@ export function buildRows(): Row[] {
     for (const k of ['a riser', 'a snare roll', 'a riser and a snare roll', 'a riser over kicks without their bass',
       'kicks without their bass, faster and faster', 'a riser, then a bar of nothing'] as const) out.push(buildUp(k, 8, bpm));
     out.push(buildUp('a riser and a snare roll', 16, bpm));
+    out.push(buildUp('kicks without their bass, faster and faster', 16, bpm));
     out.push(falseSummit(bpm));
     for (const k of ['a pad alone', 'steady hats', 'a lead that comes in at once', 'a voice over a pad', 'snares on 2 and 4 and hats'] as const) out.push(noBuild(k, bpm));
     for (const dB of [6, 9]) out.push(buildQuieter(dB, bpm));
@@ -1963,6 +1964,7 @@ export function buildRows(): Row[] {
   }
   out.push(buildUp('a riser and a snare roll', 8, 138, true));
   out.push(buildUp('a riser and a snare roll', 8, 150));
+  for (const rate of [44100, 96000]) out.push(atRate(rate, function () { return buildUp('a riser and a snare roll', 8, 138); }));
   return out;
 }
 

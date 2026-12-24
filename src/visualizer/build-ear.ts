@@ -33,7 +33,7 @@ const BASS_IN = 0.5;         // the bass over this share of the room's loud bass
 const BACK_LEVEL = -4, BACK_PEAK = 1, BACK_KICK = 6, BACK_SLOTS = 2;
 const LOUD_LEVEL = -3, LOUD_OVER = 8, LOUD_SLOTS = 3;
 // Given up: the floor this far (dB) under its highest for 5 s (the bar or two of nothing before a drop is shorter),
-// or 12 s without a new high (a plateau is the breakdown's own music)
+// or 12 s without a new high or hits faster still (a plateau is the breakdown's own music)
 const FALLEN = 8, FALLEN_SLOTS = 10, NEW_HIGH = 0.3, PLATEAU_SLOTS = 24;
 // How it rises: from START, a half of what is left to 1 in every HALF beats, fewer the nearer the highs are to the
 // room's loud level. Real builds last 2 to 56 beats (half of them 6 to 29) and nothing says how long this one is
@@ -98,12 +98,12 @@ export class BuildEar {
   // What the last slot said
   private slots = 0;                // slots since the last frame
   private rising = false;
-  private level = -100;             // the floor against the room's loud level of the highs (dB)
+  private unders: number[] = [];    // the bass of the last slots, in a build those before its highs fell away (dB)
   private back = 0;                 // slots in a row with the groove back
   private loud = 0;                 // slots in a row with the bass at its loud level
   // The build that goes on
-  private top = 0;                  // the highest floor (dB)
-  private unders: number[] = [];    // the bass of the last slots before its highs fell away (dB): the first is 2 s old
+  private top = 0;                  // its highest floor (dB), outside a build the last one
+  private height = 0;               // that against the room's loud level of the highs (dB)
   private fallen = 0;
   private plateau = 0;
 
@@ -129,7 +129,6 @@ export class BuildEar {
     const heard = ([] as number[]).concat(...this.recent).sort(byValue);
     const floor = heard[Math.floor(heard.length * FLOOR_AT)];
     push(this.floors, floor, HISTORY);
-    this.level = floor - highRef;
 
     push(this.counts, this.hits, 4);
     let sum = 0;
@@ -142,7 +141,7 @@ export class BuildEar {
     const roll = k >= 8 && dense[k - 8] >= HITS_BASE && now >= HITS && now >= HITS_MORE * most && tops[Math.floor(n * 0.9)] >= highRef + CLIMB_LEVEL;
 
     const floors = this.floors;
-    const climb = this.level >= CLIMB_LEVEL && CLIMBS.some(function (c) { return climbs(floors, c[0], c[1]); });
+    const climb = floor >= highRef + CLIMB_LEVEL && CLIMBS.some(function (c) { return climbs(floors, c[0], c[1]); });
 
     let mean = 0;
     for (const b of this.bass) mean += Math.pow(10, b / 10) / n;
@@ -155,10 +154,11 @@ export class BuildEar {
     this.rising = (climb || roll) && !this.over() && room.bass < BASS_IN * room.bassRef;
     if (this.value > 0) {
       this.fallen = falling ? this.fallen + 1 : 0;
-      if (!falling) push(this.unders, level, FLOOR_SLOTS);
-      this.plateau = floor > this.top + NEW_HIGH ? 0 : this.plateau + 1;
+      this.plateau = roll || floor > this.top + NEW_HIGH ? 0 : this.plateau + 1;
       this.top = Math.max(this.top, floor);
-    }
+    } else this.top = floor;
+    if (!falling) push(this.unders, level, FLOOR_SLOTS);
+    this.height = this.top - highRef;
     this.slots++;
     this.bass = [];
     this.highs = [];
@@ -180,13 +180,11 @@ export class BuildEar {
     if (!breakdown) { this.value = 0; return; }
     if (this.value > 0) {
       if (this.over() || this.fallen >= FALLEN_SLOTS || this.plateau >= PLATEAU_SLOTS) { this.value = 0; return; }
-      const near = Math.max(0, Math.min(1, (this.top - this.floors[this.floors.length - 1] + this.level - LEVEL_LOW) / (LEVEL_HIGH - LEVEL_LOW)));
+      const near = Math.max(0, Math.min(1, (this.height - LEVEL_LOW) / (LEVEL_HIGH - LEVEL_LOW)));
       this.value = 1 - (1 - this.value) * Math.pow(2, -beats / (HALF_LOW + (HALF_HIGH - HALF_LOW) * near));
     } else if (slots > 0 && this.rising) {
       this.value = START;
       this.started = true;
-      this.top = this.floors.length ? this.floors[this.floors.length - 1] : -100;
-      this.unders = [];
       this.fallen = this.plateau = 0;
     }
   }
@@ -202,7 +200,7 @@ export class BuildEar {
     this.hitsHigh = new Hits();
     this.slots = 0;
     this.rising = false;
-    this.level = -100;
+    this.unders = [];
     this.back = this.loud = 0;
   }
 }

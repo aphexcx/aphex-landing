@@ -1,6 +1,6 @@
 // ?demo — a tiny silent drum machine feeding the analyser, so the visuals
 // can be previewed without music. Nothing is sent to the speakers.
-// Arrangement loops: 16 bars groove, 8 bars breakdown (no kick), drop.
+// Arrangement loops: 16 bars groove, 8 bars breakdown (no kick), its last six a build, drop.
 
 export class DemoSource {
   ctx: AudioContext;
@@ -55,7 +55,11 @@ export class DemoSource {
         else this.hat(this.next, 0.08);
       } else {
         if (s % 16 === 0) this.pad(this.next, sixteenth * 16);
-        if (bar >= 22) this.hat(this.next, 0.05 + 0.25 * ((s % 32) / 32)); // riser
+        if (bar >= 18) { // the build: a hiss that swells, and hats that go from quarters to eighths to sixteenths
+          const k = ((bar - 18) * 16 + s % 16) / 96;
+          if (k === 0) this.hiss(this.next, sixteenth * 96);
+          if (s % (bar < 20 ? 4 : bar < 22 ? 2 : 1) === 0) this.hat(this.next, 0.1 + 0.3 * k);
+        }
       }
       this.next += sixteenth;
       this.step++;
@@ -86,6 +90,19 @@ export class DemoSource {
     hp.type = 'highpass'; hp.frequency.value = 7000;
     n.connect(hp); hp.connect(this.env(t, level, 0.06));
     n.start(t, Math.random() * 0.5); n.stop(t + 0.08);
+  }
+
+  private hiss(t: number, dur: number): void {
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noise;
+    n.loop = true;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 3000;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.002, t);
+    g.gain.exponentialRampToValueAtTime(0.1, t + dur);
+    n.connect(hp); hp.connect(g); g.connect(this.output);
+    n.start(t); n.stop(t + dur);
   }
 
   private bass(t: number, dur: number): void {
