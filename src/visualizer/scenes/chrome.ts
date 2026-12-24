@@ -397,9 +397,11 @@ vec3 studio(vec3 d, float rough) {
 // withRing: the chrome's reflections add the backdrop here; on screen it is drawn on its own planes.
 vec3 skyEnv(vec3 ro, vec3 rd, float rough, float withRing) {
   float h = rd.y;
-  vec3 c = hazeCol() * (exp(-max(h, 0.0) * 7.0) * 1.0 + 0.12);
-  // the horizon line
-  c += mix(uR2, uR0, 0.4) * 0.22 * exp(-abs(h) * (140.0 / (1.0 + rough * 12.0))) * uLv.x;
+  // the hall is open only at its far end: there the haze glows down to the horizon and a line of light lies on it;
+  // to the sides the walls stand before it
+  float end = exp(-sq(rd.x / max(-rd.z, 0.05)) * 26.0) * step(rd.z, 0.0);
+  vec3 c = hazeCol() * (exp(-max(h, 0.0) * 7.0) * (0.15 + 0.85 * end) + 0.12);
+  c += mix(uR2, uR0, 0.4) * 0.22 * exp(-abs(h) * (140.0 / (1.0 + rough * 12.0))) * uLv.x * (0.03 + 0.97 * end);
   // drifting clouds of haze, lit in the palette
   vec2 sp = vec2(atan2s(rd.x, -rd.z) * 1.6, h * 4.0);
   float n = fbm(sp * 1.4 + vec2(uTime * 0.012, 0.0));
