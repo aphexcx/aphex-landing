@@ -1,11 +1,13 @@
 // Black Hole's camera and beat state stays finite and well formed whatever the page hands it:
-// no audio, a bpm of 0, a dt of 0, a long stall, a fresh entry, a drop, any variant.
+// no audio, a bpm of 0, a dt of 0, a long stall, a fresh entry, a drop, any variant, any chapter of its story from
+// any other. Its story: the star explodes once, on a beat, at the beginning; the outro holds for minutes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FALL, Hole, MOVES, blackHole, fallOf } from '../src/visualizer/scenes/black-hole';
+import { FALL, Hole, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
+import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
 
 function audio(o: Partial<AudioFrame>): AudioFrame {
   return Object.assign({
@@ -20,14 +22,14 @@ function frame(t: number, a: AudioFrame, extra: Partial<Frame> = {}): Frame {
   return Object.assign({
     audio: a, t, beats: t * 2, travel: t * 2, dt: a.dt,
     colors: { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.5, 0.6, 0.8), c: new THREE.Color(0.1, 0.1, 0.2) },
-    variant: 0,
+    variant: 0, story: STORY_AT_REST,
   }, extra) as Frame;
 }
 
 function finite(u: Hole['u']): string[] {
   const bad: string[] = [];
   for (const k of Object.keys(u) as Array<keyof Hole['u']>) {
-    const v = u[k].value as number | THREE.Vector3 | THREE.Vector4;
+    const v = u[k].value as number | THREE.Vector2 | THREE.Vector3 | THREE.Vector4;
     const xs = typeof v === 'number' ? [v] : v.toArray();
     if (xs.some(function (x) { return !Number.isFinite(x); })) bad.push(k);
   }
@@ -110,7 +112,7 @@ function moveFrame(a: AudioFrame, k: number, mv: Move | null): Frame {
 function snap(h: Hole): number[] {
   const out: number[] = [];
   (Object.keys(h.u) as Array<keyof Hole['u']>).sort().forEach(function (k) {
-    const v = h.u[k].value as number | THREE.Vector3 | THREE.Vector4;
+    const v = h.u[k].value as number | THREE.Vector2 | THREE.Vector3 | THREE.Vector4;
     if (typeof v === 'number') out.push(v);
     else out.push.apply(out, v.toArray());
   });
@@ -132,8 +134,8 @@ function run(bpm: number, n: number, at: (k: number) => { dt: number; bd: boolea
 
 test('black hole declares its own moves: a fall into the hole at a breakdown, out of it at a drop, a breakdown or a return', function () {
   assert.deepEqual(MOVES, {
-    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 7, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
   });
   assert.equal(blackHole().moves, MOVES, 'the scene the page builds carries them');
 });
@@ -313,4 +315,147 @@ test('black hole: everything it draws and the history it blends with follow its 
     fresh.update(Object.assign({}, f));
     assert.equal(fresh.u.uLit.value, lit, row.name + ': the same from the frame alone');
   });
+});
+
+// ---- Its story (src/visualizer/story.ts): the chapters, from any to any ----
+
+/** A chapter's frame of the story `beatsIn` beats into `len`, from the decks or from the microphone (nothing known ahead). */
+function tell(chapter: Chapter, beatsIn: number, len: number, o: Partial<Story> = {}): Story {
+  const decks = o.source !== 'microphone';
+  return Object.assign({
+    chapter, p: len > 0 ? Math.min(1, beatsIn / len) : 1, beatsIn, beatsLeft: decks ? Math.max(0, len - beatsIn) : null,
+    toDrop: decks && (chapter === 'breakdown' || chapter === 'build') ? Math.max(0, len - beatsIn) : null,
+    drops: chapter === 'drop' || chapter === 'peak' || chapter === 'outro' ? 1 : 0, vocal: 0, source: 'decks', entered: false, from: null,
+  }, o) as Story;
+}
+
+/** Plays a list of chapters ([name, beats in it, beats it is said to have, beats into it to begin at]) through a Hole. */
+interface Part { ch: Chapter; beats: number; len?: number; from?: number }
+function play(parts: Part[], bpm: number, source: 'decks' | 'microphone', each: (h: Hole, f: Frame, s: Story, k: number) => void): Hole {
+  const h = make0();
+  const clk = new Clock(bpm);
+  let k = 0, last: Chapter | null = null, t = 0;
+  parts.forEach(function (part) {
+    const per = bpm / 60 / 60, len = part.len === undefined ? part.beats : part.len;
+    for (let b = 0; b <= part.beats; b += per) {
+      const a = clk.step(1 / 60, part.ch === 'breakdown' || part.ch === 'build');
+      const s = tell(part.ch, (part.from || 0) + b, len, { source, entered: last !== part.ch, from: last });
+      const f = Object.assign(frame(t, a, { beats: k * per, travel: k * per, variant: Math.floor(k * per / 16) }), AT_REST, { story: s }) as Frame;
+      h.update(f);
+      each(h, f, s, k);
+      last = part.ch; k++; t += 1 / 60;
+    }
+  });
+  return h;
+}
+function make0(): Hole {
+  const r = Math.random;
+  Math.random = function () { return 0.37; };
+  try { return new Hole(); } finally { Math.random = r; }
+}
+/** What must hold of the picture in every frame of every chapter. */
+function sound(h: Hole, tag: string): void {
+  const u = h.u;
+  const bad = finite(u);
+  if (bad.length) assert.fail(tag + 'not finite: ' + bad.join(', '));
+  const R = u.uCamR.value, U = u.uCamU.value, F = u.uCamF.value, d = u.uCamPos.value.length();
+  assert.ok(Math.abs(R.length() - 1) < 1e-6 && Math.abs(U.length() - 1) < 1e-6 && Math.abs(F.length() - 1) < 1e-6 &&
+    Math.abs(R.dot(U)) < 1e-6 && Math.abs(R.dot(F)) < 1e-6 && Math.abs(U.dot(F)) < 1e-6, tag + 'camera basis is square');
+  assert.ok(d > 3 && d < 160, tag + 'the camera outside the hole and in reach of it: ' + d);
+  assert.ok(u.uTanH.value > 0.2 && u.uTanH.value < 1.2, tag + 'field of view stays sane: ' + u.uTanH.value);
+  assert.ok(u.uMass.value >= 0 && u.uMass.value <= 1 && u.uLit.value === 1 && u.uKeep.value >= 0 && u.uKeep.value < 0.95, tag + 'mass, light, history bounded');
+  assert.ok(u.uOuter.value >= 20 && u.uReach.value > 0 && u.uReach.value < 28, tag + 'the disk: ' + u.uReach.value);
+  assert.ok(u.uBright.value > 0.05 && u.uBright.value < 1.6 && u.uDust.value.z >= 0 && u.uJet.value >= 0, tag + 'light bounded');
+}
+
+test('black hole: every chapter from every other, at any point of it, is sound on its first frame and after', function () {
+  for (const source of ['decks', 'microphone'] as const) for (const a of CHAPTERS) for (const b of CHAPTERS) for (const at of [0, 0.5, 0.98]) {
+    const len = b === 'drop' ? 16 : 32;
+    play([{ ch: a, beats: 3, len: 32 }, { ch: b, beats: 3, len, from: at * len }], 138, source, function (h, _f, s) {
+      sound(h, source + ' ' + a + ' to ' + b + ' at ' + at + ' (' + s.chapter + ' ' + s.beatsIn.toFixed(2) + '): ');
+    });
+  }
+});
+
+test('black hole: chapters far longer or shorter than any it expects are sound, and none ends black', function () {
+  const rows: Array<{ name: string; parts: Part[] }> = [
+    { name: 'a breakdown of four minutes', parts: [{ ch: 'groove', beats: 4 }, { ch: 'breakdown', beats: 550 }] },
+    { name: 'a build of two beats', parts: [{ ch: 'breakdown', beats: 8 }, { ch: 'build', beats: 2 }, { ch: 'drop', beats: 4, len: 16 }] },
+    { name: 'a chapter of no length', parts: [{ ch: 'build', beats: 1, len: 0 }, { ch: 'intro', beats: 1, len: 0 }, { ch: 'outro', beats: 1, len: 0 }] },
+    { name: 'an intro of one beat, then the groove', parts: [{ ch: 'intro', beats: 1 }, { ch: 'groove', beats: 8 }] },
+    { name: 'an outro held for five minutes', parts: [{ ch: 'peak', beats: 8 }, { ch: 'outro', beats: 700, len: 64 }] },
+  ];
+  for (const row of rows) {
+    const h = play(row.parts, 138, 'decks', function (x, _f, s) { sound(x, row.name + ' (' + s.chapter + ' ' + s.beatsIn.toFixed(1) + '): '); });
+    if (row.name.indexOf('build') < 0) assert.ok(h.u.uDim.value === 1, row.name + ': its light is on at the end');
+  }
+  // the outro held: the camera comes near, and stays out of the hole
+  const h = play([{ ch: 'outro', beats: 600, len: 64 }], 138, 'decks', function () { /* */ });
+  const d = h.u.uCamPos.value.length();
+  assert.ok(d > 11 && d < 16, 'the outro holds the camera near the hole, not in it: ' + d);
+  assert.ok(h.u.uReach.value > 8 && h.u.uDust.value.z > 0.5, 'and there is still a disk, and dust falling in');
+});
+
+test('black hole: the beat its star explodes on: half way through what is left of the intro, on a bar, eight bars in at most', function () {
+  const rows: Array<[number, number, number]> = [
+    // from, to, the beat
+    [0, 16, 8], [0, 32, 16], [0, 64, 32], [0, 128, 32], [32, 64, 48], [40, 64, 52], [3, 16, 8], [60, 64, 62], [14, 16, 15], [0, 2, 1],
+  ];
+  rows.forEach(function (r) { assert.equal(novaBeat(r[0], r[1]), r[2], r[0] + ' to ' + r[1]); });
+});
+
+test('black hole: its star explodes once, at the beginning of its story, whatever the music does', function () {
+  const rows: Array<{ name: string; parts: Part[]; source?: 'microphone'; at: number | null }> = [
+    { name: 'an intro of 32 beats', parts: [{ ch: 'intro', beats: 32 }, { ch: 'groove', beats: 16 }], at: 16 },
+    { name: 'from the microphone', parts: [{ ch: 'intro', beats: 16 }, { ch: 'groove', beats: 16 }], source: 'microphone', at: 8 },
+    { name: 'it comes in half way through the intro', parts: [{ ch: 'intro', beats: 32, len: 64, from: 32 }, { ch: 'groove', beats: 8 }], at: 16 },
+    { name: 'the music jumps on before it: at once', parts: [{ ch: 'intro', beats: 4, len: 32 }, { ch: 'breakdown', beats: 8, len: 32 }], at: 4 },
+    { name: 'the DJ goes back to the start: not again', parts: [{ ch: 'intro', beats: 32 }, { ch: 'groove', beats: 8 }, { ch: 'intro', beats: 32 }, { ch: 'groove', beats: 4 }], at: 16 },
+    { name: 'it comes in after the intro: the hole is there', parts: [{ ch: 'groove', beats: 16 }, { ch: 'intro', beats: 32 }], at: null },
+  ];
+  for (const row of rows) {
+    const blasts: number[] = [];
+    let star = 0, before = -1;
+    play(row.parts, 120, row.source || 'decks', function (h, _f, _s, k) {
+      const R = h.u.uStar.value.x;
+      if (R > 0) star++;
+      if (before > 0 && R === 0) blasts.push(k * 2 / 60);
+      before = R;
+      assert.ok(R > 0 || h.u.uMass.value === 1, row.name + ': no star, no hole');
+    });
+    if (row.at === null) { assert.equal(star, 0, row.name); continue; }
+    assert.equal(blasts.length, 1, row.name + ': once');
+    assert.ok(Math.abs(blasts[0] - row.at) < 0.1, row.name + ': at beat ' + blasts[0]);
+  }
+});
+
+test('black hole: the picture moves without a jolt through a whole track, save on the drop\'s first beats', function () {
+  const parts: Part[] = [{ ch: 'intro', beats: 32 }, { ch: 'groove', beats: 64 }, { ch: 'breakdown', beats: 64 }, { ch: 'build', beats: 32 },
+    { ch: 'drop', beats: 16 }, { ch: 'peak', beats: 96 }, { ch: 'outro', beats: 64 }];
+  let pos: THREE.Vector3 | null = null, F = new THREE.Vector3(), worst = { turn: 0, near: 0, at: '' };
+  play(parts, 138, 'decks', function (h, _f, s) {
+    const p = h.u.uCamPos.value, f = h.u.uCamF.value;
+    if (pos && !(s.chapter === 'drop' && s.beatsIn < 2) && !(s.chapter === 'build' && s.beatsLeft! < 3)) {
+      const turn = f.angleTo(F), near = Math.abs(Math.log(p.length() / pos.length()));
+      if (turn > worst.turn) { worst.turn = turn; worst.at = s.chapter + ' ' + s.beatsIn.toFixed(1); }
+      worst.near = Math.max(worst.near, near);
+    }
+    pos = p.clone(); F = f.clone();
+  });
+  console.log('black hole: the largest turn of the view in a frame ' + worst.turn.toFixed(4) + ' rad (' + worst.at + '), the largest step nearer ' + worst.near.toFixed(4) + ' (log)');
+  assert.ok(worst.turn < 0.06, 'the view turns ' + worst.turn.toFixed(4) + ' rad in one frame at ' + worst.at);
+  assert.ok(worst.near < 0.06, 'the camera comes ' + worst.near.toFixed(4) + ' (log) nearer in one frame');
+});
+
+test('black hole: APHEX is small through the story and stands across the picture at the drop', function () {
+  const big: { [ch: string]: number } = {}, small: { [ch: string]: number } = {};
+  play([{ ch: 'intro', beats: 32 }, { ch: 'groove', beats: 32 }, { ch: 'breakdown', beats: 32 }, { ch: 'build', beats: 32 }, { ch: 'drop', beats: 15.9, len: 16 },
+    { ch: 'peak', beats: 32 }, { ch: 'outro', beats: 32 }], 138, 'decks', function (h, _f, s) {
+    const u = h.u;
+    if (u.uBig.value.w > 0.5) big[s.chapter] = Math.max(big[s.chapter] || 0, u.uBig.value.z);
+    if (u.uSignGlow.value > 0.3) small[s.chapter] = Math.max(small[s.chapter] || 0, u.uCrown.value.z);
+  });
+  assert.deepEqual(Object.keys(big), ['drop'], 'the wordmark stands only at the drop');
+  assert.ok(big.drop > 0.65, 'and takes most of the picture\'s width: ' + big.drop);
+  for (const ch of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) assert.ok(small[ch] > 0.3 && small[ch] < 0.8, ch + ': the inscription is there, and small: ' + small[ch]);
 });
