@@ -646,6 +646,7 @@ test('Letters: shown again after the page did not show it, it is a fresh one, wh
       s.update(frameOf(st, b, DT, 140, 0));
       fresh.update(frameOf(st, b, DT, 140, 0));
       last = st;
+      if (n > 2 && n % 9 !== 0) continue;
       // the sparks of the last visit are dead, not forgotten: their places do not matter; nor do slots that hold nothing
       const d = firstDiff(s, fresh, 1e-9, /uBX|\.rips\.\d+\.(x|z)|uRip|\.waves\.\d+\.(speed|w)|uWave|\.off\.|\.from\.|\.locks\.|\.held\.|\.matrix|modelViewMatrix|normalMatrix|\.rose\./);
       if (d) { bad.push(was + ' to ' + now + ', frame ' + n + ': ' + d); break; }

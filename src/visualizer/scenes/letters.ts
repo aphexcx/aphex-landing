@@ -1388,6 +1388,8 @@ export class Bars {
   /** How far round the breakdown's float the camera is (radians; 0 is EYE, where the bars are the word). */
   orbit = 0;
   private way = 0;            // the same, before it is made quicker here and slower there
+  /** In a breakdown, how nearly the bars line up into the word as the camera sees them, 0..1; elsewhere 0. */
+  aligned = 0;
   /** In a build, how much of each letter is in its place; elsewhere 1 (0 while the bars are apart). */
   placed = [1, 1, 1, 1, 1];
   private aim: Pose[] = [];
@@ -1482,6 +1484,7 @@ export class Bars {
       }
     }
     this.left = false;
+    this.aligned = s.chapter === 'breakdown' ? this.straight() * smooth(4, 12, s.beatsIn) : 0;
     for (let l = 0; l < 5; l++) {
       this.placed[l] = s.chapter !== 'build' ? (s.chapter === 'intro' || s.chapter === 'breakdown' ? 0 : 1)
         : l === X_LETTER ? 0 : slam(s.beatsIn - this.locks[l] || 0);
@@ -1629,12 +1632,13 @@ export class Bars {
     const k = Math.exp(Math.log(p.far) * open);
     out.p.copy(p.home).sub(EYE).multiplyScalar(k).add(EYE);
     out.s = k;
-    const straight = Math.pow(0.5 + 0.5 * Math.cos(this.orbit), 10);
-    const w = open * (1 - straight) * Math.min(1, 0.2 + 1.6 / k);   // the giants turn less
+    const w = open * (1 - this.straight()) * Math.min(1, 0.2 + 1.6 / k);   // the giants turn less
     this.e.set(0.2 * w * Math.sin(m.t * 0.17 + p.phase), 0.62 * w * Math.sin(m.t * 0.13 + p.phase * 1.7), 0.1 * w * Math.sin(m.t * 0.11 + p.phase * 2.3));
     out.q.setFromEuler(this.e);
     out.p.y += w * 0.16 * k * Math.sin(m.t * 0.4 + p.phase);
   }
+
+  private straight(): number { return Math.pow(0.5 + 0.5 * Math.cos(this.orbit), 10); }
 
   /** Where a bar of the ring is, `i` of 14 round it: high overhead, and higher in front of us than behind. */
   private ring(i: number, turned: number, out: Pose): void {
@@ -1984,6 +1988,8 @@ export class Letters extends Base {
   private falling = false;           // the own entrance is into the intro: the bars fall on to the floor
   private thud = [false, false, false];
   private amp = 0;
+  private voice = 0;                 // a voice that sounds, softened: the windows and the A at the end answer it
+  private near = 0;                  // how nearly the breakdown's bars are the word again, softened
   private stage: Stage = Object.assign({}, STAGES.groove);
   private want: Stage = Object.assign({}, STAGES.groove);
   private dist = 0;                  // the world's way, wrapped at DIST_WRAP
@@ -2290,6 +2296,8 @@ export class Letters extends Base {
     bars.step(s, m, db, f.variant);
     this.happen(s, t, beats, mv);
     this.placeBars(m, t, mv);
+    this.voice += (clamp01(s.vocal) - this.voice) * (fresh ? 1 : 1 - Math.exp(-dt * 4));
+    this.near += (bars.aligned - this.near) * (fresh ? 1 : 1 - Math.exp(-dt * 2));
 
     // ---- Colours ----
     this.colours(f, s, fresh, dt);
@@ -2465,7 +2473,7 @@ export class Letters extends Base {
     L.uOpen.value = open;
     L.uKey.value = st.key * (1 + 0.25 * beat + 0.35 * bang * Math.exp(-sinceDrop * 2)) * (0.12 + 0.88 * mv.chrome);
     L.uStrip.value = st.strip * mv.gates;
-    L.uDoor.value = st.door * (1 + 0.18 * kick + 0.8 * bang * Math.exp(-sinceDrop * 1.2)) * mv.gates;
+    L.uDoor.value = st.door * (1 + 0.45 * this.voice + 0.18 * kick + 0.8 * bang * Math.exp(-sinceDrop * 1.2)) * mv.gates;
     L.uHallD.value = this.hallD;
     L.uHallUp.value = this.up;
     L.uSlide.value = mod(beats * 0.35, 17);
@@ -2481,8 +2489,8 @@ export class Letters extends Base {
     glowNorm(B.uWinCol.value.copy(f.colors.a).lerp(C[1], 0.45), 0.55);
     glowNorm(B.uGridCol.value.copy(C[5]), 0.25);
     B.uGridL.value = st.grid * mv.floor;
-    B.uGlow.value = st.edge * (1 + 0.7 * beat) * (0.12 + 0.88 * mv.chrome);
-    B.uWin.value = st.win * (0.2 + 0.8 * mv.chrome);
+    B.uGlow.value = st.edge * (1 + 0.7 * beat + 1.1 * this.near) * (0.12 + 0.88 * mv.chrome);
+    B.uWin.value = st.win * (1 + 0.8 * this.voice) * (0.2 + 0.8 * mv.chrome);
     B.uHeat.value = st.heat;
     B.uChill.value = s.chapter === 'outro' ? amp * (1 - smooth(0.55, 0.7, m.phase)) : 0;
     if (a.onBar) this.sweepAt = beats;
