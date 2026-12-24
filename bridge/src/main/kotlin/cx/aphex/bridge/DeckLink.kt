@@ -63,7 +63,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             })
         })
         virtualPlayer.addUpdateListener(DeviceUpdateListener { update ->
-            if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update))
+            if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
         })
         BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
 
@@ -169,9 +169,6 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
 
     private var tick = 0
 
-    /** The track each deck's status names, and the moment of the first status in which we saw that. */
-    private val named = HashMap<Int, Pair<DataReference?, Long>>()
-
     private fun sendPositions() {
         try {
             tick++
@@ -181,11 +178,11 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             for ((deck, position) in time.latestPositions) {
                 val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
                 val track = trackOn(status)
-                val since = named[deck]?.takeIf { it.first == track } ?: Pair(track, status.timestamp).also { named[deck] = it }
+                val named = loader.since(deck, track) ?: continue // its status is here, but not at the loader yet
                 // A deck that stands still says so five times a second.
                 if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
                 val last = time.getLatestUpdateFor(deck) ?: continue
-                pos(deck, track, since.second, position, last.timestamp, tempo(status), onAir, master, System.nanoTime())
+                pos(deck, track, named, position, last.timestamp, tempo(status), onAir, master, System.nanoTime())
                     ?.let(hub::send)
             }
         } catch (e: Exception) {

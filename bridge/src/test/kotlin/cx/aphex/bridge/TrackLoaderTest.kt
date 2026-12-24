@@ -152,6 +152,65 @@ class TrackLoaderTest {
         assertEquals(listOf(0, 1, 2, 7, 12), sent.indices.filter { sent[it] == null }, "without data: at each load only")
     }
 
+    /** Decks whose beat grids come only when `answer` is let go. */
+    private fun waiting(answer: CountDownLatch) = object : Deck() {
+        override fun beats(track: String): List<GridBeat> { answer.await(5, TimeUnit.SECONDS); return grid }
+    }
+
+    @Test
+    fun `a late answer about the track before does not stop the data of the one the deck holds, and is there when he goes back`() {
+        val answer = CountDownLatch(1)
+        val loader = TrackLoader(waiting(answer), hub, pauseMs = 1)
+        loader.holds(1, "a")
+        loader.load(track("b")) // from another player's stick: found at once, its data on the way
+        loader.deck(1, track("a")) // one thread of beat-link's overtook the other: it does not tell of b again, nor of a
+        answer.countDown()
+        until { frames.size == 6 }
+        loader.holds(1, "a")
+        until { frames.size == 11 }
+        assertEquals(listOf("a", "b") + List(4) { "b" } + List(5) { "a" }, frames.map { it.ref })
+        assertEquals(listOf(0, 1, 6), sent.indices.filter { sent[it] == null }, "without data: at each load only")
+    }
+
+    @Test
+    fun `a track taken out before beat-link found it has its data when it is loaded again, and another stick's its own`() {
+        val loader = TrackLoader(Deck(), hub, pauseMs = 1)
+        loader.holds(1, "a"); loader.holds(1, null)
+        loader.deck(1, track("a")) // told once, now
+        Thread.sleep(20)
+        assertEquals(2, frames.size)
+        loader.holds(1, "a")
+        until { frames.size == 7 }
+        loader.deck(1, track("a").copy(title = "Other")) // the stick was another one: beat-link looks again, and says so
+        until { frames.size == 11 }
+        assertEquals("Other", sent.last()!!.title)
+    }
+
+    @Test
+    fun `away and back while its data is on the way, a track is told once`() {
+        val answer = CountDownLatch(1)
+        val loader = TrackLoader(waiting(answer), hub, pauseMs = 1)
+        loader.load(track("a")); loader.holds(1, "b"); loader.holds(1, "a")
+        answer.countDown()
+        until { frames.size == 7 }
+        Thread.sleep(50)
+        assertEquals(listOf("a", "b", "a") + List(4) { "a" }, frames.map { it.ref })
+    }
+
+    @Test
+    fun `since when a deck holds its track is from the first status that said so, and is forgotten with the network`() {
+        val loader = TrackLoader(Deck(), hub)
+        assertNull(loader.since(1, "a"))
+        loader.holds(1, "a", 100); loader.holds(1, "a", 300); loader.holds(2, null, 200)
+        assertEquals(listOf(100L, null, 200L), listOf(loader.since(1, "a"), loader.since(1, "b"), loader.since(2, null)))
+        loader.holds(1, "b", 400)
+        assertEquals(listOf(null, 400L), listOf(loader.since(1, "a"), loader.since(1, "b")))
+        loader.clear() // the cable is out
+        assertNull(loader.since(1, "b"))
+        loader.holds(1, "b", 900)
+        assertEquals(900, loader.since(1, "b"))
+    }
+
     @Test
     fun `another stick's track with the same number is another track`() {
         val loader = TrackLoader(Deck(), hub, pauseMs = 1)
