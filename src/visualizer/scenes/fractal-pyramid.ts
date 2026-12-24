@@ -179,7 +179,7 @@ Place fold(uint all) {
   float w = (r - uWaveAt * 11.0) / 1.3;
   c.l = 0.55 * uWave * exp(-w * w);
   c.h = fract(0.18 + r * 0.10 + 0.05 * float((id >> 5) & 3u));
-  c.late = clamp(r / 9.0, 0.0, 1.0) * 0.6 + 0.4 * rnd(id, 1u);
+  c.late = (clamp(r / 9.0, 0.0, 1.0) * 0.6 + 0.4 * rnd(id, 1u)) * opened(3);   // (the first few come at once)
   return c;
 }
 
@@ -957,7 +957,7 @@ const SHOTS: Record<Chapter, number> = { intro: 0, groove: 6, breakdown: 14, bui
 const ORBIT: Record<Chapter, number> = { intro: 0, groove: 0.006, breakdown: 0.012, build: 0.006, drop: 0.004, peak: 0.008, outro: 0.010 };
 /** The formation of a chapter, and how many beats the crystals take to it. */
 const TAKES: Record<Chapter, [number, number]> = {
-  intro: [FORM.DUST, 5], groove: [FORM.FOLD, 3], breakdown: [FORM.FLOWER, 14], build: [FORM.FOLD, 6], drop: [FORM.BURST, 0], peak: [FORM.PALACE, 8], outro: [FORM.FEW, 30],
+  intro: [FORM.DUST, 5], groove: [FORM.FOLD, 2.5], breakdown: [FORM.FLOWER, 14], build: [FORM.FOLD, 6], drop: [FORM.BURST, 0], peak: [FORM.PALACE, 8], outro: [FORM.FEW, 30],
 };
 /** The gift's sides hit the floor this many beats into the drop. */
 const FALL = 1.0;
@@ -1003,16 +1003,16 @@ export function lookOf(s: Told, n: Now): Look {
     L.folds = Math.min(FULL, k + snap((step - k) * 2.2));
     L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))); L.roll = [0, 0.10, -0.08, 0][v];
     L.leanX = [0, 0.20, -0.16, 0.42][v]; L.leanY = [0, -0.16, 0.24, 0.06][v];
-    L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [2.7, 2.2, 3.1, 2.5][v], ease(L.folds / 6));
+    L.open = 1; L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [2.7, 2.2, 3.1, 2.5][v], ease(L.folds / 6));
     L.edge = 0.38; L.glow = 0.7; L.shafts = 0.26; L.glints = 0.8;
   } else if (s.chapter === 'breakdown') {
-    L.wave = 0; L.glass = 1; L.rainbow = 1.1 + 0.4 * more; L.grow = 1 + 0.12 * more;
+    L.wave = 0; L.open = 1; L.glass = 1; L.rainbow = 1.1 + 0.4 * more; L.grow = 1 + 0.12 * more;
     L.bud = 1 - ease((b + 6) / 62);   // it opens for fifteen bars
     L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.66, 0.32, 0.92, 0.20][v]; L.dist = [15, 11.5, 16, 9.8][v]; L.aimY = [0.3, 0.9, -0.2, 1.1][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
     L.logo = 0.28; L.logoY = 0.65; L.edge = 0.10; L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
   } else if (s.chapter === 'build') {
     // the folds close one after another; from p 0.8 on it is one pyramid
-    const one = ease((p - 0.68) / 0.12), near = ease(p);
+    const one = ease((p - 0.60) / 0.18), near = ease(p);
     L.shake = 0.035 * p * p * p;
     L.folds = FULL * (1 - clamp01((Math.pow(p, 0.9) - 0.06) / 0.72));
     L.el = 0.12 - 0.05 * p; L.dist = lerp(16, 8.8, near); L.aimY = lerp(0, -0.35, one); L.ring = lerp(2.8, 2.4, p); L.size = lerp(2.4, 2.0, p) * (1 - one);
@@ -1049,8 +1049,9 @@ export function lookOf(s: Told, n: Now): Look {
 export function between(was: Look, to: Look, m: number): Look {
   const o = Object.assign({}, to);
   (Object.keys(to) as Array<keyof Look>).forEach(function (k) { o[k] = lerp(was[k], to[k], m); });
-  // the gift is gone soon after it opened into the swarm
-  if (to.gift === 0) o.gift = lerp(was.gift, 0, Math.min(1, m * 2.5));
+  // the gift falls open and is gone while the first crystals leave it
+  if (to.gift === 0) { o.gift = lerp(was.gift, 0, Math.min(1, m * 2.2)); o.open = lerp(was.open, to.open, Math.min(1, m * 4)); }
+  if (to.floor === 0) o.floor = lerp(was.floor, 0, Math.min(1, m * 2));
   // round by the shorter way
   o.az = to.az + Math.atan2(Math.sin(was.az - to.az), Math.cos(was.az - to.az)) * (1 - m);
   return o;
