@@ -35,7 +35,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { logoGeometry } from '../logo';
 
@@ -1672,7 +1672,7 @@ export class Machine implements Scene {
     arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
   };
   /** It tells the story itself and draws the drop's bang: the page keeps its hands off its picture. */
-  story = { drop: 'own' as const };
+  story: OwnStory = { drop: 'own' };
   private logo: THREE.Mesh;
   private plate: THREE.Mesh; private plateMat: THREE.ShaderMaterial;
   private ring: THREE.Mesh;
