@@ -1794,7 +1794,8 @@ export class Flythrough extends Base {
   private barrel = 0;        // how far round the camera is in a roll (0..1)
   private lineAt = 0;        // where the start line is, on the run
   private lineK = 1;         // how much of it is there: it fades in when it is set down anew
-  private lamps = 0;         // how many of its lamps are lit
+  private lamps = 0;         // how many of its lamps are lit, and how many are to be
+  private lampsTo = 0;
   private through = 99;      // beats since we went through the great gate
   private hit = 99;          // beats since the drop
   // The ignition's direction: shaped on the music's beats while arrive advances; once it falls (a called-off or
@@ -2667,8 +2668,10 @@ export class Flythrough extends Base {
     this.lineM.forEach(function (m, i) { m.visible = lineOn && (i === 0 || mirrored); });
     (this.lineU.uOff.value as THREE.Vector3).set(0, 0, lineZ);
     this.lineU.uOn.value = clamp(S.line * 1.5, 0, 1) * clamp(lOn, 0, 1);
-    const lampsTo = ch === 'intro' ? Math.floor(clamp(num(st.p, 0), 0, 0.999) * 6) : 0;   // one after another through the intro, and out as we go
-    this.lamps = first ? lampsTo : this.lamps + clamp(lampsTo - this.lamps, -step * 14, step * 7);
+    // one after another through the intro, each on a beat of the music, and out as we go
+    if (ch !== 'intro') this.lampsTo = 0;
+    else if (first || changed || beatOver) this.lampsTo = Math.floor(clamp(num(st.p, 0), 0, 0.999) * 6);
+    this.lamps = first ? this.lampsTo : this.lamps + clamp(this.lampsTo - this.lamps, -step * 14, step * 7);
     this.lineU.uLamps.value = this.lamps;
     const ru = this.roadU;
     ru.uLineZ.value = lineZ; ru.uLine.value = lineOn ? S.line * lOn : 0;

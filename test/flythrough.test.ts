@@ -608,6 +608,22 @@ test('Flythrough: nothing that shows switches in one frame, at any change of cha
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 14), [], bad.length + ' in all');
 });
 
+test('Flythrough: the lamps over the start line come on one by one, each on a beat, whatever the intro\'s length', function () {
+  for (const len of [16, 32, 44, 61]) {
+    const s = new Flythrough();
+    s.enter();
+    const at: number[] = [];
+    let last = 0;
+    tell(s, 145, [{ ch: 'intro', beats: len }], function (x) {
+      const n = (s as unknown as { lampsTo: number }).lampsTo;
+      if (n !== last) { assert.equal(n, last + 1, 'one at a time in an intro of ' + len); at.push(x.pos); }
+      last = n;
+    });
+    assert.equal(at.length, 5, len + ' beats: ' + at.length + ' lamps');
+    assert.deepEqual(at.filter(function (p) { return gmod(p + 1e-9, 1) > 145 * DT / 60 + 1e-6; }), [], 'off the beat in an intro of ' + len);
+  }
+});
+
 test('Flythrough: fireworks once in the air burn out, whatever the music does', function () {
   const s = new Flythrough();
   s.enter();
