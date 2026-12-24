@@ -31,11 +31,21 @@ class TrackLoader<R>(
 
     @Synchronized
     fun deck(number: Int, track: LoadedTrack<R>?) {
-        if (onDeck[number]?.ref == track?.ref) return
+        if (onDeck[number] == track) return
         if (track == null) onDeck.remove(number) else onDeck[number] = track
         hub.send(TrackFrame(number, null))
         if (track == null) { say("Deck $number is empty"); return }
         workers.execute { gather(number, track) }
+    }
+
+    /**
+     * What the deck itself says it holds, several times a second. beat-link does not always say when a track is gone: not
+     * when its stick is pulled, nor when the next one comes from a player whose database it cannot reach. The old track
+     * must not run on under the new one's position.
+     */
+    @Synchronized
+    fun holds(number: Int, ref: R?) {
+        if (onDeck[number]?.let { it.ref != ref } == true) deck(number, null)
     }
 
     /** Every deck is empty as far as we know: we are off the network. */

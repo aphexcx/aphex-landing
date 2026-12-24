@@ -42,7 +42,6 @@ class Server(
     private val local: Path = localData,
     port: Int = PORT,
     private val onConnect: () -> Unit = {},
-    private val onDisconnect: () -> Unit = {},
 ) {
     private val engine = embeddedServer(Netty, configure = {
         connector { host = "127.0.0.1"; this.port = port }
@@ -78,7 +77,6 @@ class Server(
                     for (text in frames) send(Text(text))
                 } finally {
                     hub.disconnect(frames)
-                    onDisconnect()
                 }
             }
             get("/local/pairing.json") { call.respondLocal("pairing.json", "{}") }

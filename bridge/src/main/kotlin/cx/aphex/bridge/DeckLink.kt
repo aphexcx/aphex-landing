@@ -7,10 +7,12 @@ import kotlin.concurrent.thread
 import kotlin.io.path.exists
 import kotlin.io.path.readBytes
 import org.deepsymmetry.beatlink.BeatFinder
+import org.deepsymmetry.beatlink.CdjStatus
 import org.deepsymmetry.beatlink.DeviceAnnouncement
 import org.deepsymmetry.beatlink.DeviceAnnouncementListener
 import org.deepsymmetry.beatlink.DeviceFinder
 import org.deepsymmetry.beatlink.DeviceUpdate
+import org.deepsymmetry.beatlink.DeviceUpdateListener
 import org.deepsymmetry.beatlink.LifecycleListener
 import org.deepsymmetry.beatlink.LifecycleParticipant
 import org.deepsymmetry.beatlink.OnAirListener
@@ -23,6 +25,7 @@ import org.deepsymmetry.beatlink.data.MetadataFinder
 import org.deepsymmetry.beatlink.data.TimeFinder
 import org.deepsymmetry.beatlink.data.TrackMetadataListener
 import org.deepsymmetry.beatlink.data.TrackPositionUpdate
+import org.deepsymmetry.beatlink.dbserver.ConnectionManager
 import org.slf4j.LoggerFactory
 
 /**
@@ -59,6 +62,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
                 LoadedTrack(it.trackReference, it.title.orEmpty(), it.artist?.label.orEmpty(), it.duration, it.tempo / 100.0)
             })
         })
+        virtualPlayer.addUpdateListener(DeviceUpdateListener { update ->
+            if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update))
+        })
         BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
 
         hub.send(Hello(1, player))
@@ -90,6 +96,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             }
             joinedAs = virtualPlayer.deviceNumber.toInt()
             lastTrouble = ""
+            rounds = 0
             say("Joined the decks' network as player $joinedAs")
             hub.send(Hello(1, joinedAs))
             sendDevices()
@@ -100,6 +107,23 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         BeatGridFinder.getInstance().start()
         AnalysisTagFinder.getInstance().start()
         TimeFinder.getInstance().start()
+        if (rounds++ % 5 == 1) askAgain()
+    }
+
+    private var rounds = 0 // since we joined, one every two seconds
+
+    /**
+     * beat-link asks a player where its database is when it first hears it, for six seconds, and then never again. A player
+     * that takes longer to start would have no tracks for the whole night, and neither would one that answers so fast that
+     * beat-link, itself just starting, drops the answer (`ConnectionManager.start` in 8.0.0). beat-link's own question, put again to those that
+     * have not answered: telling it that the player was found does just that, and leaves the other players alone.
+     */
+    private fun askAgain() {
+        val databases = ConnectionManager.getInstance()
+        val asks = devices.deviceAnnouncementListeners.first { it.javaClass.name.startsWith(ConnectionManager::class.java.name) }
+        devices.currentDevices
+            .filter { isDeck(it) && databases.getPlayerDBServerPort(it.deviceNumber) !in 1 until NOT_READY }
+            .forEach { log.info("asking player {} for its database again", it.deviceNumber); asks.deviceFound(it) }
     }
 
     private var lastTrouble = ""
@@ -126,6 +150,8 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         sendDevices()
     }
 
+    private fun isDeck(device: DeviceAnnouncement) = device.deviceNumber in 1..6 && !isMixer(device)
+
     private fun isMixer(device: DeviceAnnouncement) = device.deviceNumber == 33 || device.deviceName.startsWith("DJM")
 
     private var lastDevices: Devices? = null
@@ -134,7 +160,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     private fun sendDevices() {
         val here = if (devices.isRunning) devices.currentDevices else emptySet()
         val now = Devices(
-            here.filter { it.deviceNumber in 1..6 && !isMixer(it) }.map { Deck(it.deviceNumber, it.deviceName) }.sortedBy { it.n },
+            here.filter(::isDeck).map { Deck(it.deviceNumber, it.deviceName) }.sortedBy { it.n },
             mixer = here.any(::isMixer),
         )
         if (now != lastDevices) hub.send(now)
@@ -152,7 +178,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             for ((deck, position) in time.latestPositions) {
                 // A deck that stands still says so five times a second.
                 if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
-                pos(deck, position, time.getLatestUpdateFor(deck), onAir, master, System.nanoTime())?.let(hub::send)
+                val last = time.getLatestUpdateFor(deck) ?: continue
+                pos(deck, position, last.timestamp, tempo(virtualPlayer.getLatestStatusFor(deck)), onAir, master, System.nanoTime())
+                    ?.let(hub::send)
             }
         } catch (e: Exception) {
             log.warn("positions", e)
@@ -165,16 +193,29 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         /** A player sends something at least every 200 ms. After this long without a word it is gone, wherever it was heading. */
         const val SILENCE_NANOS = 1_000_000_000L
 
-        fun pos(deck: Int, position: TrackPositionUpdate, last: DeviceUpdate?, onAir: Set<Int>?, master: Int?, now: Long): Pos? {
-            if (last == null || now - last.timestamp > SILENCE_NANOS) return null
-            val tempo = if (last.bpm == NO_BPM) 0.0 else last.effectiveTempo
-            return Pos(
-                deck, millisAt(position, now), Math.round(tempo * 100) / 100.0, position.playing,
-                onAir?.contains(deck), master == deck, Clock.seconds(now),
-            )
+        /** `heard` is when the deck last sent anything, on the same clock as `now`. */
+        fun pos(deck: Int, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long): Pos? {
+            if (now - heard > SILENCE_NANOS) return null
+            return Pos(deck, millisAt(position, now), bpm, position.playing, onAir?.contains(deck), master == deck, Clock.seconds(now))
         }
 
+        /** From the status packets: they carry the tempo in hundredths, the CDJ-3000's position packets only in tenths. */
+        fun tempo(status: DeviceUpdate?): Double =
+            if (status == null || status.bpm == NO_BPM) 0.0 else Math.round(status.effectiveTempo * 100) / 100.0
+
         private const val NO_BPM = 0xffff
+
+        /** What a player that is still starting gives as its database's port. */
+        private const val NOT_READY = 0xffff
+
+        /** The track a player says it has loaded, named as beat-link's own finder names it; null when it has none. */
+        fun trackOn(status: CdjStatus): DataReference? {
+            val none = status.trackType in setOf(CdjStatus.TrackType.UNKNOWN, CdjStatus.TrackType.NO_TRACK) ||
+                status.trackSourceSlot in setOf(CdjStatus.TrackSourceSlot.UNKNOWN, CdjStatus.TrackSourceSlot.NO_TRACK) ||
+                status.rekordboxId == 0
+            return if (none) null
+            else DataReference(status.trackSourcePlayer, status.trackSourceSlot, status.rekordboxId, status.trackType)
+        }
 
         /** Where the deck is now, from where it last was: beat-link's own sum, without rounding to whole milliseconds. */
         fun millisAt(position: TrackPositionUpdate, now: Long): Double {

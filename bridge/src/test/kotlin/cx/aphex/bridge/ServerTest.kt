@@ -184,7 +184,8 @@ class ServerTest {
             (0 until 20).map { RecordedFrame(900.2 + it / 50.0, Pos(2, 1000.0 + it * 20, 140.0, true, true, true, 900.2 + it / 50.0)) }
         file.writeLines(told.map { it.line() })
         val replay = Replay(file, hub)
-        val port = serve(Server(hub, port = 0, onConnect = replay::pageCame, onDisconnect = replay::pageLeft))
+        val port = serve(Server(hub, port = 0, onConnect = replay::pageCame))
+        Client(port).next(3) // a tab forgotten in the background
         repeat(2) {
             val before = Clock.seconds()
             val page = Client(port)
@@ -202,7 +203,15 @@ class ServerTest {
     @Test
     fun `a line that is no frame is named`() {
         val file = dir.resolve("broken.jsonl")
-        file.writeLines(listOf(RecordedFrame(1.0, Hello(1, 5)).line(), """{"at":2.0,"t":"pos","deck":1}"""))
+        file.writeLines(listOf(RecordedFrame(1.0, Hello(1, 5)).line(), """{"at":2.0,"t":"pos","deck":1}""", RecordedFrame(3.0, Hello(1, 5)).line()))
         assertTrue("line 2" in assertFailsWith<java.io.IOException> { Replay(file, hub) }.message!!)
+    }
+
+    @Test
+    fun `a recording that was cut off in its last line still plays`() {
+        val file = dir.resolve("cut.jsonl")
+        val whole = listOf(RecordedFrame(1.0, Hello(1, 5)), RecordedFrame(3.5, TrackFrame(1, analysis))).map { it.line() }
+        file.writeText(whole.joinToString("\n") + "\n" + whole[1].take(80))
+        assertEquals(2.5, Replay(file, hub).seconds)
     }
 }

@@ -22,15 +22,17 @@ build/install/bridge/bin/bridge        # says what it can do
 ./show.sh                 # everything below in one command; ./show.sh --player 6 for another number
 ```
 
-`show.sh` runs the bridge with the page and a recording and keeps the Mac awake. It builds what is not built yet; after a
-`git pull`, run `npm run build` in the repo and `./gradlew installDist` here first. It needs no internet once built. The
-long form:
+`show.sh` builds the page and the bridge from what is checked out, runs the bridge with the page and a recording, and keeps
+the Mac awake. The first run on a Mac needs the internet, later ones do not. The long form:
 
 ```sh
 build/install/bridge/bin/bridge run --player 5 --page .. --record ~/.aphex-live/recordings/set.jsonl
 ```
 
 Then open <http://127.0.0.1:17352/live/> in Chrome. Close rekordbox on this Mac first: it holds the same network ports.
+
+**Allow the microphone at this address, before the show.** To Chrome it is another site than aphex.cx, so it asks again. With
+the decks connected the show looks right without it, and then has nothing to go on when the cable comes out.
 
 | Option | What it does |
 | --- | --- |
@@ -52,7 +54,7 @@ under the same number.
 build/install/bridge/bin/bridge replay ~/.aphex-live/recordings/set.jsonl --page ..
 ```
 
-It starts when a page connects, and from the top when the page is reloaded.
+It starts from the top each time a page connects, so a reload is a rerun.
 
 ## What it serves
 
@@ -91,6 +93,7 @@ ones, and keep the recording: it becomes the test input from then on.
 A stick exported from this Mac's rekordbox after phrase analysis. No player on number 5.
 
 - [ ] `./show.sh` says `Found` for each player and the mixer, then `Joined the decks' network as player 5`.
+- [ ] Chrome has the microphone at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.
       Write down any part that is missing. `vocals` is the open question: nobody is known to have read them over the link.
@@ -105,7 +108,8 @@ A stick exported from this Mac's rekordbox after phrase analysis. No player on n
 - [ ] Load a track on deck 2 from the stick in deck 1.
 - [ ] Pull the Mac's cable while a deck plays: the page goes on by the microphone within two seconds. Put it back: the bridge
       joins again as player 5 and the page returns to the decks.
-- [ ] Switch the mixer off and on again while a deck plays.
+- [ ] Switch the mixer off and on again while a deck plays. Then a player that is not playing: its next track is named again.
+- [ ] Pull a stick whose track is loaded: the terminal says the deck is empty once the player drops the track.
 - [ ] Run for the whole hour. Afterwards look through `~/.aphex-live/bridge.log` for `ERROR`.
 
 If the terminal never says `Found`: another DJ Link program is open, macOS is refusing the terminal in System Settings,

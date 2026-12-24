@@ -81,4 +81,29 @@ class TrackLoaderTest {
         loader.deck(1, track("a"))
         until { sent.size == 11 }
     }
+
+    @Test
+    fun `a track goes when the deck itself says it holds another or none, whatever beat-link says`() {
+        val loader = TrackLoader(Deck(), hub, pauseMs = 1)
+        loader.holds(1, "a") // told before its data is here
+        loader.deck(1, track("a"))
+        until { sent.size == 5 }
+        loader.holds(1, "a"); loader.holds(2, null)
+        assertEquals(5, sent.size)
+        loader.holds(1, "b") // a track whose data nobody can get
+        assertEquals(6, sent.size)
+        assertNull(sent.last())
+        loader.holds(1, "b")
+        assertEquals(6, sent.size)
+    }
+
+    @Test
+    fun `another stick's track with the same number is another track`() {
+        val loader = TrackLoader(Deck(), hub, pauseMs = 1)
+        loader.deck(1, track("a"))
+        until { sent.size == 5 }
+        loader.holds(1, null) // the stick is out
+        loader.deck(1, track("a").copy(title = "Other"))
+        until { sent.lastOrNull()?.vocal != null && sent.last()!!.title == "Other" }
+    }
 }

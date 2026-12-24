@@ -3,11 +3,13 @@ package cx.aphex.bridge
 import java.io.File
 import java.net.DatagramPacket
 import java.net.InetAddress
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import org.deepsymmetry.beatlink.PrecisePosition
+import org.deepsymmetry.beatlink.CdjStatus
+import org.deepsymmetry.beatlink.data.DataReference
 import org.deepsymmetry.beatlink.data.TrackPositionUpdate
 
 class DeckLinkTest {
@@ -16,15 +18,14 @@ class DeckLinkTest {
     private fun position(playing: Boolean = true, pitch: Double = 1.02, reverse: Boolean = false, at: Long = 0) =
         TrackPositionUpdate(at, 60_000, 141, true, playing, pitch, reverse, null, true, false)
 
-    /** A CDJ-3000's position packet, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/beats.html describes it. */
-    private fun packet(deck: Int, ms: Int, pitchPercent: Double, bpm: Double): PrecisePosition {
-        val b = ByteArray(0x3c)
-        intArrayOf(0x51, 0x73, 0x70, 0x74, 0x31, 0x57, 0x6d, 0x4a, 0x4f, 0x4c, 0x0b).forEachIndexed { i, v -> b[i] = v.toByte() }
-        "CDJ-3000".toByteArray().copyInto(b, 0x0b)
-        fun int(at: Int, v: Int) = (0..3).forEach { b[at + it] = (v shr (24 - 8 * it)).toByte() }
-        b[0x21] = deck.toByte()
-        int(0x24, 300); int(0x28, ms); int(0x2c, (pitchPercent * 100).toInt()); int(0x38, (bpm * 10).toInt())
-        return PrecisePosition(DatagramPacket(b, b.size, InetAddress.getLoopbackAddress(), 50001))
+    /** A player's status packet, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/vcdj.html describes it. */
+    private fun status(slot: Int = 3, type: Int = 1, track: Int = 42, bpm: Int = 14000, pitch: Double = 1.0): CdjStatus {
+        val b = ByteBuffer.allocate(0x200)
+        b.put(byteArrayOf(0x51, 0x73, 0x70, 0x74, 0x31, 0x57, 0x6d, 0x4a, 0x4f, 0x4c, 0x0a)).put("CDJ-3000".toByteArray())
+        b.put(0x21, 2).put(0x24, 2) // from player 2
+        b.put(0x28, 1).put(0x29, slot.toByte()).put(0x2a, type.toByte()).putInt(0x2c, track) // a track on player 1's stick
+        b.putInt(0x8c, (0x100000 * pitch).toInt()).putShort(0x92, bpm.toShort())
+        return CdjStatus(DatagramPacket(b.array(), b.capacity(), InetAddress.getLoopbackAddress(), 50002))
     }
 
     @Test
@@ -37,10 +38,10 @@ class DeckLinkTest {
 
     @Test
     fun `a position says what is heard, who is master, and whether the mixer lets it through`() {
-        val last = packet(2, 60_000, pitchPercent = 2.0, bpm = 142.8)
-        val now = last.timestamp + 20_000_000
+        val heard = 5 * second
+        val now = heard + 20_000_000
         fun pos(onAir: Set<Int>?, master: Int?) =
-            assertNotNull(DeckLink.pos(2, position(at = last.timestamp), last, onAir, master, now))
+            assertNotNull(DeckLink.pos(2, position(at = heard), heard, 142.8, onAir, master, now))
         assertEquals(142.8, pos(null, null).bpm)
         assertEquals(60_020.4, pos(null, null).ms, 1e-6)
         assertEquals(Clock.seconds(now), pos(null, null).at)
@@ -50,10 +51,24 @@ class DeckLinkTest {
 
     @Test
     fun `a deck that has gone quiet has no position, so a pulled cable does not play on`() {
-        val last = packet(1, 60_000, 0.0, 140.0)
-        assertNotNull(DeckLink.pos(1, position(at = last.timestamp), last, null, null, last.timestamp + DeckLink.SILENCE_NANOS))
-        assertNull(DeckLink.pos(1, position(at = last.timestamp), last, null, null, last.timestamp + DeckLink.SILENCE_NANOS + 1))
-        assertNull(DeckLink.pos(1, position(), null, null, null, 0))
+        val heard = 5 * second
+        assertNotNull(DeckLink.pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS))
+        assertNull(DeckLink.pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS + 1))
+    }
+
+    @Test
+    fun `the tempo is the player's own to a hundredth, pitch included, and 0 when it has none`() {
+        assertEquals(138.02, DeckLink.tempo(status(bpm = 13802)))
+        assertEquals(140.76, DeckLink.tempo(status(bpm = 13800, pitch = 1.02)))
+        assertEquals(0.0, DeckLink.tempo(status(bpm = 0xffff)))
+        assertEquals(0.0, DeckLink.tempo(null))
+    }
+
+    @Test
+    fun `a player's status says which track it holds, or that it holds none`() {
+        assertEquals(DataReference(1, CdjStatus.TrackSourceSlot.USB_SLOT, 42, CdjStatus.TrackType.REKORDBOX), DeckLink.trackOn(status()))
+        assertNull(DeckLink.trackOn(status(slot = 0, type = 0, track = 0)))
+        assertNull(DeckLink.trackOn(status(track = 0)))
     }
 }
 

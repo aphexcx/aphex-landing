@@ -4,6 +4,7 @@ import java.net.BindException
 import java.nio.file.Path
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Executors
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
@@ -71,7 +72,13 @@ private fun library(args: List<String>) {
 /** Names come off a stick or the network: a control character in one must not reach the terminal. */
 fun printable(text: String) = text.replace(Regex("\\p{Cc}"), "?")
 
-private fun say(what: String) = println("${LocalTime.now().truncatedTo(ChronoUnit.SECONDS)}  ${printable(what)}")
+private val printer = Executors.newSingleThreadExecutor { Thread(it, "terminal").apply { isDaemon = true } }
+
+/** Printed on a thread of its own: a terminal that is held (Ctrl-S) must not hold up the decks' data. */
+private fun say(what: String) {
+    val line = "${LocalTime.now().truncatedTo(ChronoUnit.SECONDS)}  ${printable(what)}"
+    printer.execute { println(line) }
+}
 
 private fun folder(words: Words, name: String, mustHold: String? = null): Path? {
     val folder = path(words[name] ?: return null)
@@ -81,9 +88,9 @@ private fun folder(words: Words, name: String, mustHold: String? = null): Path? 
 }
 
 /** Serves until it is stopped with Ctrl-C. */
-private fun serve(words: Words, hub: Hub, onConnect: () -> Unit = {}, onDisconnect: () -> Unit = {}) {
+private fun serve(words: Words, hub: Hub, onConnect: () -> Unit = {}) {
     val page = folder(words, "--page", mustHold = "dist/visualizer.js")
-    val server = Server(hub, page, folder(words, "--media"), onConnect = onConnect, onDisconnect = onDisconnect)
+    val server = Server(hub, page, folder(words, "--media"), onConnect = onConnect)
     try {
         server.start()
     } catch (e: BindException) {
@@ -111,7 +118,7 @@ private fun replay(args: List<String>) {
     if (!file.exists()) throw Trouble("there is no recording $file")
     val hub = Hub()
     val replay = Replay(file, hub)
-    serve(words, hub, replay::pageCame, replay::pageLeft)
+    serve(words, hub, replay::pageCame)
     say("%.0f seconds of decks, from the top for each page that connects".format(replay.seconds))
     Thread.currentThread().join()
 }

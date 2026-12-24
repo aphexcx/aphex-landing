@@ -53,33 +53,31 @@ class Recorder(wanted: Path) {
 }
 
 /**
- * Plays a recording as if the decks were there, at its own pace. It starts when a page connects, and from the top again
- * when the next page connects after the last one left: a reload of the page is a rerun.
+ * Plays a recording as if the decks were there, at its own pace, from the top whenever a page connects: a reload of the page
+ * is a rerun.
  */
 class Replay(file: Path, private val hub: Hub) {
     private val frames = file.bufferedReader().useLines { lines ->
-        lines.withIndex().filter { it.value.isNotBlank() }.map { (i, line) ->
+        var broken: String? = null
+        lines.withIndex().filter { it.value.isNotBlank() }.mapNotNull { (i, line) ->
+            broken?.let { throw IOException(it) }
             runCatching { RecordedFrame.of(line) }
-                .getOrElse { throw IOException("line ${i + 1} of $file is not a frame: ${it.message}") }
-        }.toList()
+                .onFailure { broken = "line ${i + 1} of $file is not a frame: ${it.message}" }
+                .getOrNull()
+        }.toList() // The last line may be half a line: the bridge was stopped, or the disk was full, while it wrote.
     }
     val seconds = if (frames.isEmpty()) 0.0 else frames.last().at - frames.first().at
 
-    private var pages = 0
     private var run: Thread? = null
 
     @Synchronized
     fun pageCame() {
-        if (pages++ > 0) return
         run?.let { it.interrupt(); it.join() }
         hub.forget()
         run = thread(isDaemon = true, name = "replay") {
             try { play() } catch (_: InterruptedException) { }
         }
     }
-
-    @Synchronized
-    fun pageLeft() { pages-- }
 
     private fun play() {
         val begin = Clock.seconds()
