@@ -364,7 +364,6 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   return wc * (lvl * pw * uGrid.w + flare * (1.0 + lit)) * toLogo;
 }
 // Light from the shaft's own panels, seen along ray P + tR (cheap analytic reflection)
-const float RC = 5.9;
 vec3 panelSeen(vec3 H, float blur) {
   float u = uZb * SLEN + uZm - H.z;
   float n = floor(u / SP + 0.5);
@@ -386,7 +385,7 @@ vec3 envRefl(vec3 P, vec3 R, float rough) {
   float dc = length(Lc);
   float cs = max(dot(R, Lc / max(dc, 1e-4)), 0.0);
   c += normCol(uCore) * uCoreI * pow(cs, mix(300.0, 18.0, rough)) * mix(3.0, 0.8, rough) * 6.0 / (6.0 + dc * dc * 0.15);
-  float a = dot(R.xy, R.xy);
+  float a = dot(R.xy, R.xy), RC = 5.9 + 1.45 * uOver;   // the panels' radius: the overload throws them back
   if (a > 1e-4) {
     float b = dot(P.xy, R.xy), cc = dot(P.xy, P.xy) - RC * RC;
     float disc = b * b - a * cc;
@@ -711,7 +710,7 @@ vec2 paint(vec2 fc, vec3 an, float side) {
     return vec2(step(0.5, logoLod(q)) * clear, 0.5);
   }
   if (an.z > 0.5 && kind > 0.8 || an.x > 0.5 && kind > 0.86) {   // hazard stripes along the inner edge
-    float w = fwidth(fc.x + fc.y) * 4.0;
+    float w = fwidth(fc.x + fc.y) * 4.0 + 1e-3;
     float st = smoothstep(0.5 - w, 0.5 + w, abs(fract((fc.x + fc.y) * 4.0) - 0.5) * 2.0);
     return vec2(step(0.06, fc.y) * step(fc.y, 0.3) * st * clear, 0.5);
   }
@@ -785,7 +784,7 @@ void main() {
       col += normCol(s > 0.91 ? uP3 : uP2) * led * (0.6 + 1.4 * uLevel.z) * fine * vPow.x;
       vec2 wg = vec2(fc.x * 15.0, vLoc.y * 9.0);
       vec2 wi = floor(wg), wf = abs(fract(wg) - 0.5);
-      vec2 ww = fwidth(wg);
+      vec2 ww = fwidth(wg) + 1e-3;
       float ws = hash21(wi + vec2(mod(vRing, 47.0) * 3.0, vH.w * 90.0));
       float win = (1.0 - smoothstep(0.24, 0.24 + ww.x, wf.x)) * (1.0 - smoothstep(0.3, 0.3 + ww.y, wf.y)) * clamp(1.7 - max(ww.x, ww.y) * 1.6, 0.0, 1.0);
       float floorOn = step(0.62, hash21(vec2(wi.y, vH.z * 71.0)));
@@ -1147,7 +1146,7 @@ void main() {
     float dirn = vTag.x == 1.0 ? -1.0 : 1.0;
     float run = fract(vTag.z / TAU * 3.0 - uBeatM * 0.5 * dirn);
     // cells of light, brightest where the chase is
-    float ce = abs(fract(vTag.z / TAU * 180.0) - 0.5), cw = fwidth(vTag.z / TAU * 180.0);
+    float ce = abs(fract(vTag.z / TAU * 180.0) - 0.5), cw = fwidth(vTag.z / TAU * 180.0) + 1e-3;   // (0 on the end of a run, where the angle is one)
     float cell = mix(1.0 - smoothstep(0.3 - cw, 0.3 + cw, ce), 0.6, clamp(cw * 2.0 - 0.4, 0.0, 1.0));
     col = normCol(mix(uP1, uP2, 0.35 * run)) * cell * (0.16 + 1.5 * run * run * run * (0.5 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.9 * uGrid.z);
   } else {
@@ -1374,7 +1373,7 @@ void main() {
   float sa = (spot + hash11(spot * 3.7 + mod(uBeatN - back, 509.0) * 1.31)) * TAU / 11.0 + (h2 - 0.5) * 0.07;
   float zz = mix(-13.0, -4.0, hash11(spot * 9.1 + mod(uBeatN - back, 509.0) * 2.17)) + (h3 - 0.5) * 0.7;
   vec2 er = vec2(cos(sa), sin(sa)), et = vec2(-er.y, er.x) * (mod(spot, 2.0) < 0.5 ? 1.0 : -1.0);
-  float R = 5.35 + 0.9 * uOver;
+  float R = 5.35 + 1.2 * uOver;
   float v = 2.5 + 8.0 * h4 * h4;
   vec3 vel = vec3(et * v - er * (0.6 + 2.6 * h3), (h2 - 0.35) * 5.0);
   vec3 born = vec3(er * R, zz);
@@ -1433,7 +1432,8 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vHot = 0.0; vW = vec3(0.0); vN = vec3(0.0, 0.0, 1.0); vLoc = position;
   if (abs(aGrp - floor(aRand.w * 3.999)) > 0.5) return;
-  vec3 ax = normalize(aRand.xyz - 0.5 + vec3(0.01, 0.02, 0.03));
+  vec3 ax = aRand.xyz - 0.5 + vec3(0.01, 0.02, 0.03);
+  ax = dot(ax, ax) > 1e-6 ? normalize(ax) : vec3(0.0, 1.0, 0.0);
   vec3 p;
   float size, a;
   float ang = aRand.x * TAU;
@@ -1490,7 +1490,7 @@ float jag(float t, float s) {
   return a;
 }
 vec3 path(float id, float t, float bn) {
-  float s = hash11(id * 7.31 + mod(bn, 499.0) * 3.17), s2 = hash11(id * 3.77 + mod(bn, 499.0) * 1.93);
+  float s = hash11(id * 7.31 + mod(bn, 509.0) * 3.17), s2 = hash11(id * 3.77 + mod(bn, 509.0) * 1.93);
   float arm = floor(s * ARMS);
   float ang = (arm + 0.5) * TAU / ARMS + uRingRot;
   vec2 er = vec2(cos(ang), sin(ang));
@@ -1508,7 +1508,10 @@ vec3 path(float id, float t, float bn) {
     B = vec3(L.xy, uCoreP.z + 6.2 + L.z);
   }
   vec3 d = B - A;
-  vec3 u = normalize(cross(d, vec3(0.13, 0.21, 0.97))), v = normalize(cross(d, u));
+  vec3 u = cross(d, vec3(0.13, 0.21, 0.97));
+  u *= inversesqrt(max(dot(u, u), 1e-6));
+  vec3 v = cross(d, u);
+  v *= inversesqrt(max(dot(v, v), 1e-6));
   float amp = length(d) * 0.2 * sin(PI * t);
   return A + d * t + (u * jag(t, s + 0.01) + v * jag(t, s2 + 0.53)) * amp;
 }
@@ -1557,23 +1560,23 @@ void main() {
     // a jet: six puffs a vent, one after another
     float id = floor(aRand.x * 9.0), puff = fract(aRand.x * 9.0);
     float cyc = uBeatM / 4.0 + hash11(id + 2.0) + 0.0;
-    float n = floor(cyc);
+    float n = mod(floor(cyc), 256.0);   // (uBeatM wraps at 1024)
     age = fract(cyc) * 1.6 - puff * 0.35;
     if (age <= 0.0 || age >= 1.0) return;
     float ang = hash11(id * 3.1 + n * 1.7) * TAU, zz = mix(-13.0, -2.8, hash11(id * 1.9 + n * 2.3));
     vec2 er = vec2(cos(ang), sin(ang));
     float s = 1.0 - exp(-age * 3.0);
-    p = vec3(er * (5.5 + 0.9 * uOver - 4.2 * s) + vec2(-er.y, er.x) * (aRand.y - 0.5) * 1.6 * s, zz + (aRand.z - 0.5) * 1.8 * s + age * 1.5);
+    p = vec3(er * (5.5 + 1.2 * uOver - 4.2 * s) + vec2(-er.y, er.x) * (aRand.y - 0.5) * 1.6 * s, zz + (aRand.z - 0.5) * 1.8 * s + age * 1.5);
     size = 0.25 + 1.9 * s;
     lvl = uAir.y * (1.0 - age) * smoothstep(0.0, 0.08, age) * 0.55;
     spin = aRand.z * TAU + age;
   } else {
     float ang = aRand.x * TAU + uTime * 0.015, rr = 1.2 + 3.8 * sqrt(aRand.y);
-    float zz = -mod(aRand.z * 26.0 - uZm - uTime * 0.12, 26.0);
+    float zz = -mod(aRand.z * 32.0 - uZm - uTime * 0.12, 32.0);   // (uZm wraps at SLEN, two of these)
     p = vec3(cos(ang) * rr, sin(ang) * rr + 0.4 * sin(uTime * 0.1 + aRand.x * 20.0), zz);
     size = 2.3 + 2.4 * fract(aRand.x * 17.0);
     age = 0.5;
-    lvl = uAir.x * 0.36 * smoothstep(-26.0, -20.0, zz) * (1.0 - smoothstep(-3.2, -1.2, zz));
+    lvl = uAir.x * 0.36 * smoothstep(-32.0, -24.0, zz) * (1.0 - smoothstep(-3.2, -1.2, zz));
     spin = aRand.y * TAU + uTime * 0.05 * (aRand.x - 0.5);
   }
   vec4 mv = viewMatrix * vec4(p, 1.0);
@@ -1603,15 +1606,9 @@ void main() {
 }`;
 
 // ---------------------------------------------------------------------------
-/**
- * A long breakdown has an event: after 28 beats, and every 80 after that, a block that came loose crosses the shaft right
- * in front of us and covers the core. -1..1 through its crossing; null: nowhere to be seen.
- */
-export function hulkAt(s: Readonly<Story>): number | null {
-  if (s.chapter !== 'breakdown' || s.beatsIn < 28) return null;
-  const q = ((s.beatsIn - 28) % 80) / 44 * 2 - 1;
-  return q <= 1 ? q : null;
-}
+/** A long breakdown has an event: this many beats into it, and again and again after that, a block that came loose
+ *  crosses the shaft right in front of us and covers the core. */
+export const ADRIFT = { FIRST: 28, EVERY: 80, BEATS: 44 };
 
 /** Where the camera stands and looks. It glides from one to the next, never cuts. */
 interface Look {
@@ -1693,7 +1690,9 @@ export class Machine implements Scene {
   private turnA = 0; private turnB = 0;
   private gimbal = 0;
   private calm = 0; private lvB = 0; private lvM = 0; private lvH = 0;
-  private surge = 99; private voice = 0;
+  private surge = 99; private voice = 0; private hush = 0;
+  private sinceHit = 99; private held = 0; private ringO = 0;   // beats since the drop's hit; the gimbals' openness then and now
+  private calmFor = 0; private drift = 2;                       // beats in this breakdown; the block adrift, -1..1 on its way, 2: none
   private tmp = new THREE.Color();
   private tmp2 = new THREE.Color();
   private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private eu = new THREE.Euler();
@@ -1786,7 +1785,7 @@ export class Machine implements Scene {
     M.uTwistDir.value = Math.random() < 0.5 ? -1 : 1;
     this.snap = true; // everything takes its place on the first update
     this.surge = 99;
-    this.flow = 0;    // its noise has no period: it starts over where nobody sees it
+    this.flow = 0;
     this.spin = Math.random() * Math.PI * 2;
     this.orbit = Math.random() * Math.PI * 2;
   }
@@ -1808,7 +1807,7 @@ export class Machine implements Scene {
     const bps = Math.max(0, a.bpm) / 60;
     const fb = a.beatPhase;
     const db = dt * bps;              // the beats of this frame
-    const snap = this.snap;
+    const snap = this.snap || (st.entered && st.from === null);   // a scene shown again, with or without enter()
     this.snap = false;
     const ease = (rate: number): number => (snap ? 1 : 1 - Math.exp(-dt * rate));
 
@@ -1817,7 +1816,10 @@ export class Machine implements Scene {
     const k = ease(PACE[ch]);
     (Object.keys(s) as Array<keyof State>).forEach((n) => { s[n] += (T[n] - s[n]) * k; });
     // the grid and the lamps step on the beat (their progress is held between two) and run at a pace of their own
-    if (snap || st.entered || Math.floor(a.beatPos) !== Math.floor(this.lastBeat)) this.stepP = clamp01(st.p);
+    // (a loop on the decks throws the progress back a little again and again: what has come on stays on)
+    const far = clamp01(st.p);
+    if (snap || st.entered) this.stepP = far;
+    else if (Math.floor(a.beatPos) !== Math.floor(this.lastBeat)) this.stepP = far > this.stepP - 0.6 ? Math.max(this.stepP, far) : far;
     const run = (now: number, to: number, step: number): number => (snap ? to : now < to ? Math.min(to, now + step) : Math.max(to, now - step));
     const gridBefore = this.grid;
     this.grid = run(this.grid, ch === 'build' ? 0.04 + 0.96 * this.stepP : T.grid, db / GRID_BEATS[ch]);
@@ -1825,13 +1827,24 @@ export class Machine implements Scene {
     const moving = snap || db <= 0 ? 0 : clamp01(Math.abs(this.grid - gridBefore) / db * 8);
 
     // ---- the drop's own curves, from its first beat ----
-    const b = ch === 'drop' ? Math.max(0, st.beatsIn) : 99;
+    // They run on a count of their own from the hit: a loop, or a drop taken back, leaves them to run out; and a loop
+    // shorter than a beat over the drop's first beat is one hit, not a strobe
+    this.sinceHit = Math.min(999, this.sinceHit + db);
+    if (snap) this.sinceHit = ch === 'drop' ? Math.max(0, st.beatsIn) : 99;
+    else if (st.entered && ch === 'drop' && this.sinceHit > 0.95) {
+      this.sinceHit = st.beatsIn < 0.5 ? Math.max(0, st.beatsIn) : 0;
+      this.held = this.ringO;
+    }
+    const b = this.sinceHit;
     const hit = Math.exp(-b * 1.1);
     const over = b < 16 ? Math.sin(b * 2.4) * Math.exp(-b * 0.75) : 0;   // it shoots past its place and settles
 
     // the held breath: with the drop known, the last beat before it goes dark but for the core's rim. A
     // pure function of the beats to the drop; never on a guess
-    const hush = ch === 'build' && st.toDrop !== null ? smooth01((1 - st.toDrop) / 0.45) : 0;
+    // (it comes at once and lets go slowly, so a loop inside it stays dark; the drop itself ends it)
+    const breath = ch === 'build' && st.toDrop !== null ? smooth01((1 - st.toDrop) / 0.45) : 0;
+    this.hush = snap || ch === 'drop' || breath > this.hush ? breath : this.hush + (breath - this.hush) * ease(1.5);
+    const hush = this.hush;
     this.voice += ((st.vocal > 0 ? Math.min(1, st.vocal) : 0) - this.voice) * ease(4);
 
     // ---- the look for this phrase, glided ----
@@ -1876,7 +1889,7 @@ export class Machine implements Scene {
     const notch = (x: number): number => { const n = Math.floor(x), q = clamp01((x - n) * 2.4); return n + q + Math.sin(q * Math.PI) * 0.12 * (1 - q); };
     const step = (off: number): number => {
       const d = notch((a.beatPos + off) / 2) - notch((this.lastBeat + off) / 2);
-      return snap || !(d > -1 && d < 1) ? 0 : d;   // a jump of the music's clock turns nothing
+      return snap || !(d > 0 && d < 1) ? 0 : d;   // a jump of the music's clock turns nothing, and nothing turns back
     };
     const cw = db * s.counter * live;
     this.turnA = mod(this.turnA + step(0) * s.gear * (Math.PI * 2 / PER) + cw, Math.PI * 2);
@@ -1886,9 +1899,9 @@ export class Machine implements Scene {
     // every beat pattern runs on the music's beat clock, never on the scene's own count
     M.uBeatM.value = mod(a.beatPos, 1024);
     M.uChase.value = mod(a.beatPos * 0.5, 1024);
-    M.uBeatN.value = mod(Math.floor(a.beatPos), 4096);
+    M.uBeatN.value = mod(Math.floor(a.beatPos), 509 * 8);   // the sparks' and arcs' dice repeat every 509 beats
     this.flow = mod(this.flow + dt * (0.35 + 2.6 * s.heat * s.heat), 4096);
-    M.uFlow.value = this.flow;
+    M.uFlow.value = 2048 - Math.abs(this.flow - 2048);   // its noise has no period: after a quarter of an hour it turns round, it never jumps
 
     // ---- its own move: the machine powers down (its exit) or up (its entrance; on a drop it slams on) ----
     // exactly the usual picture while no own move plays and at exit 0 and arrive 1; a pure function of the value
@@ -1985,7 +1998,8 @@ export class Machine implements Scene {
     // a drop throws them out past us and out of sight (its first 0.7 beats); then they close in round the giant logo
     const back = smooth01(s.stand * 2), rise = smooth01(s.stand * 2 - 1);
     const thrown = clamp01(b / 0.7);
-    const g = this.gimbal, o = b < 0.7 ? 0 : b < 16 ? 1 : Math.min(1, smooth01(s.open));
+    if (snap) this.held = 0;
+    const g = this.gimbal, o = this.ringO = b < 0.7 ? this.held : Math.min(1, smooth01(s.open));
     const out = b < 0.7 ? 13 * thrown * thrown : b < 16 ? 9 * Math.exp(-(b - 0.7) * 1.5) : 0;
     const R = M.uGimR.value, A = M.uGimA.value, mm = M.uGimM.value;
     for (let i = 0; i < 3; i++) {
@@ -2009,14 +2023,21 @@ export class Machine implements Scene {
     }
 
     // ---- the block adrift: across the line from us to the core, near enough to cover it, turning slowly ----
-    const hq = hulkAt(st);
-    this.hulk.visible = hq !== null;
-    M.uHulkOn.value = hq !== null ? 1 : 0;
-    M.uShade.value = hq !== null ? smooth01((Math.abs(hq) - 0.1) / 0.45) : 1;
-    if (hq !== null) {
+    // on a count of its own (a loop does not throw it back), and whatever comes next it leaves the frame before it goes
+    const was = this.calmFor;
+    this.calmFor = snap || ch !== 'breakdown' ? 0 : was + db;
+    const due = (x: number): number => Math.floor((x - ADRIFT.FIRST) / ADRIFT.EVERY);
+    if (snap) this.drift = 2;
+    else if (this.drift > 1) { if (this.calmFor >= ADRIFT.FIRST && due(this.calmFor) > due(was)) this.drift = -1; }
+    else this.drift += db * 2 / ADRIFT.BEATS * (ch === 'breakdown' ? 1 : ch === 'build' ? 3 : 24);
+    const hq = this.drift;
+    this.hulk.visible = hq <= 1;
+    M.uHulkOn.value = hq <= 1 ? 1 : 0;
+    M.uShade.value = hq <= 1 ? smooth01((Math.abs(hq) - 0.1) / 0.45) : 1;
+    if (hq <= 1) {
       const away = this.v0.set(0, 0, cz).sub(cam.position).normalize().multiplyScalar(4.3).add(cam.position);
-      // slowest in the middle; it comes out of the wall on one side and goes into it on the other, both out of the frame
-      const x = 7 * (0.45 * hq + 0.55 * hq * hq * hq);
+      // slowest in the middle; it comes out of the wall on one side and goes into it on the other
+      const x = 11 * (0.3 * hq + 0.7 * hq * hq * hq);
       away.add(this.v1.set(-Math.sin(this.orbit), Math.cos(this.orbit), 0.12).multiplyScalar(x));
       this.q0.setFromEuler(this.eu.set(0.5 + 0.9 * hq, 0.35 - 0.7 * hq, 0.25 + 0.5 * hq));
       M.uHulkM.value.compose(away, this.q0, this.one);
