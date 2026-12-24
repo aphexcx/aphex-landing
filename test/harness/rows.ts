@@ -2045,6 +2045,7 @@ export function buildRows(): Row[] {
 
 // ---- In a reverberant room (src/visualizer/room.ts): far from the speakers its tail fills the bass between the kicks ----
 
+const LIM_ROOM_FIRST = 'in a big, hard hall a set that opens on a groove whose bass hardly swells with the beat does not tell the show that it is in a room: it rests until a groove that swells more has played (the detector before rested through it anywhere in the set)';
 const LIM_ROOM_LUCK = 'in a big, hard hall it is luck, at some phases of the hop, which of the first kicks after a breakdown stands out: the drop\'s flash can come 1.5 s late or be called off two bars after it, and a lone impact can prove itself as the drop (the detector before does the same at the same phases)';
 const LIM_ROOM_PUMP = 'in a reverberant room a breakdown on a held bass at full level that a sidechain ducks on every beat sounds as a groove does there: the show leaves its breakdown for a while, and the return comes without a flash (the detector before did the same)';
 
@@ -2062,12 +2063,13 @@ function fullGroove(tr: Track, bpm: number, kind: RoomGroove, b0: number, b1: nu
   }
 }
 
-/** The room is known after 90 s of hats: from 100 s on the show stays up through the groove. */
-function roomGroove(kind: RoomGroove, bpm: number, room: string, seed: number): Row {
-  const secs = 130, tr = new Track(secs, 501);
-  fullGroove(tr, bpm, kind, 0, Math.floor((secs - 1) * bpm / 60));
+/** The room is known after 90 s of hats: from 100 s on the show stays up through the groove. `after`: this groove came first, and told of the room. */
+function roomGroove(kind: RoomGroove, bpm: number, room: string, seed: number, after?: RoomGroove): Row {
+  const secs = after ? 180 : 130, from = after ? Math.ceil(100 * bpm / 240) * 4 : 0, tr = new Track(secs, 501);
+  if (after) fullGroove(tr, bpm, after, 0, from);
+  fullGroove(tr, bpm, kind, from, Math.floor((secs - 1) * bpm / 60));
   tr.pad(T0, secs - 0.5, 0.04);
-  return { name: 'room: a groove, ' + kind + ', ' + room + ' ' + seed + ' @' + bpm, track: tr, room: { name: room, seed: seed }, expect: { peak: [[100, secs]], drums: [[100, secs - 1.5]] } };
+  return { name: 'room: a groove, ' + kind + (after ? ', after ' + after : '') + ', ' + room + ' ' + seed + ' @' + bpm, track: tr, room: { name: room, seed: seed }, expect: { peak: [[100, secs]], drums: [[100, secs - 1.5]] } };
 }
 
 /** The room known, a breakdown of 16 bars and its return: the show rests in it from 10 s in and the drop comes with the drums. */
@@ -2095,8 +2097,10 @@ export function roomRows(): Row[] {
   const out: Row[] = [
     roomGroove('a long offbeat bass under a late kick', 138, 'far', 1), roomGroove('a long offbeat bass under a late kick', 138, 'boomy', 1),
     roomGroove('a long offbeat bass under a late kick', 145, 'boomy', 1), roomGroove('a long offbeat bass under a soft kick', 138, 'boomy', 2),
-    roomGroove('a loud rolling bass under a soft kick', 138, 'boomy', 1), roomGroove('a rolling bass under a late kick', 138, 'boomy', 2),
+    roomGroove('a loud rolling bass under a soft kick', 138, 'boomy', 1), roomGroove('a rolling bass under a late kick', 138, 'boomy', 2, 'a long offbeat bass under a soft kick'),
+    roomGroove('a rolling bass under a late kick', 138, 'boomy', 2),
   ];
+  Object.assign(out[out.length - 1], { limit: LIM_ROOM_FIRST, limitKinds: ['peak', 'B'] });
   for (const room of ['far', 'boomy']) for (const on of ['a pad', 'a pad, a lone impact in it', 'a pad, a held bass that comes in after 4 bars', 'a held bass at full level', 'a held bass ducked on every beat'] as const) out.push(roomBreak(on, 138, room, 1));
   for (const row of out) {
     if (row.name.indexOf('a held bass ducked') > 0 && row.room!.name === 'boomy') Object.assign(row, { limit: LIM_ROOM_PUMP, limitKinds: BREAKDOWN_KINDS });
