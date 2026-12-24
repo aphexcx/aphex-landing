@@ -1017,6 +1017,7 @@ uniform sampler2D uSdf;
 uniform vec4 uGlow;  // the rim's, the slit's, the sheen's place, how much of the letters is lit
 uniform vec3 uView;
 uniform float uPale; // how much a pale palette's light is held back, so that the letters never burn out
+uniform float uCap;  // the most light the letters may have
 varying vec3 vP, vNw, vW;
 ` + SHARED + LIGHT + /* glsl */ `
 void main() {
@@ -1041,7 +1042,10 @@ void main() {
     + uHb * slit * uGlow.y + uHa * win * 0.7 + uHa * smoothstep(0.82, 1.0, side) * 0.3;
   vec3 hv = normalize(uSunDir - uView);
   vec3 glint = uHa * pow(max(dot(n, hv), 0.0), 40.0) * 0.5;
-  gl_FragColor = vec4(min((mix(wall, roof, top) + glint) * uPale, vec3(6.0)), 1.0);
+  vec3 col = (mix(wall, roof, top) + glint) * uPale;
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col *= min(1.0, uCap / max(lum, 1e-3));
+  gl_FragColor = vec4(col, 1.0);
 }`;
 /** The light that falls from its underside: the letters again and again, each lower and fainter. */
 const FALL_VS = SHARED + /* glsl */ `
@@ -1202,7 +1206,6 @@ void main() {
 // ---------------------------------------------------------------------------------------------------------------
 const SHADOW = 2048;
 const BASE_AZ = 0.6;
-const BLOOM = 0.6;
 // The camera's place runs over many copies of the tile before it wraps: the mist and the clouds do not repeat with it
 export const RANGE = CITY * 16;
 
@@ -1272,7 +1275,7 @@ interface Look {
 export class IsoCity implements Scene {
   name = 'Iso City';
   kind: Kind = 'both';
-  bloom = BLOOM;
+  bloom = 0.6;
   split = 1;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 120);
@@ -1333,6 +1336,7 @@ export class IsoCity implements Scene {
     uGlow: { value: new THREE.Vector4() },
     uView: { value: new THREE.Vector3() },
     uPale: { value: 1 },
+    uCap: { value: 6 },
     uFall: { value: 1 },
     uFallAmt: { value: 0 },
     uSee: { value: new THREE.Vector3() },
@@ -1851,9 +1855,10 @@ export class IsoCity implements Scene {
     const A = full(f.colors.a, u.uHa.value), B = full(f.colors.b, u.uHb.value), C = full(f.colors.c, u.uHc.value);
     const pale = Math.min(1, 0.76 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
     u.uPale.value = lerp(1, pale, clamp01((this.shipX - 0.42) / 0.3)); // held back only when it fills the picture
-    // and the bloom of so much white would lie over the whole city as a veil
-    const white = clamp01((0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z - 0.4) / 0.45);
-    this.bloom = BLOOM * (1 - 0.55 * white * clamp01((this.shipX - 0.35) / 0.35));
+    // letters as wide as the picture stay under the light where the page's bloom begins (0.75, main.ts): over it all of
+    // them bloom at once on each beat, a grey veil over the city. The drop's first beat blazes
+    const s = f.story, big = clamp01((this.shipX - 0.45) / 0.25) * (s.chapter === 'drop' ? ease(s.beatsIn - 1) : 1);
+    u.uCap.value = 0.74 * Math.pow(8, 1 - big);
     const tint = function (out: THREE.Vector3, r: number, g: number, b: number, h: THREE.Vector3, k: number, amt: number): THREE.Vector3 {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
     };
