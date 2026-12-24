@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, hushOf, Look, lookOf, mountain, nightOf, SUMMIT, surgeOf } from '../src/visualizer/scenes/cyber-fuji';
+import { bangOf, blur, CENTRE_Z, CyberFuji, erode, FOOT, gather, HUGE, hushOf, Look, lookOf, mountain, N, nightOf, sample, SUMMIT, surgeOf, vnoise } from '../src/visualizer/scenes/cyber-fuji';
 import { LOGO_WIDTH } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -495,6 +495,79 @@ test('the floor only ever runs towards us, and its gates come with it across the
 });
 
 // ---------------------------------------------------------------- the mountain
+test('every helper that bakes the mountain is right on the simplest input: a constant, and a single cell', function () {
+  const flat = function (v: number): Float32Array { return new Float32Array(N * N).fill(v); }, one = function (k: number, v: number, base = 0): Float32Array { const a = flat(base); a[k] = v; return a; };
+  const sum = function (a: Float32Array): number { let s = 0; for (const v of a) s += v; return s; }, mid = 256 * N + 256;
+  for (const r of [1, 4, 9]) {
+    for (const v of blur(flat(10), r)) assert.ok(Math.abs(v - 10) < 1e-3, 'blur of a constant 10, r ' + r + ': ' + v);
+    const b = blur(one(mid, 1), r);
+    assert.ok(Math.abs(sum(b) - 1) < 1e-4, 'blur of one cell sums to it, r ' + r + ': ' + sum(b));
+    assert.ok(Math.abs(b[mid - 1] - b[mid + 1]) < 1e-7 && Math.abs(b[mid - N] - b[mid + N]) < 1e-7 && b[mid - 2 * r - 1] < 1e-9, 'and lies evenly round it');
+  }
+  // rain on a plain does nothing; on one high cell it only takes from it, and never makes rock
+  const plain = flat(5);
+  erode(plain, 2000);
+  for (const v of plain) assert.equal(v, 5);
+  const peak = one(mid + 40, 9, 5), before = sum(peak);
+  erode(peak, 20000);
+  assert.ok(peak.every(Number.isFinite) && peak[mid + 40] <= 9 && sum(peak) <= before + 0.5, 'one high cell: ' + peak[mid + 40] + ', in all ' + (sum(peak) - before));
+  // water: none runs on a plain; one low cell gets its eight neighbours' and its own; down a slope a row gives all it has
+  for (const v of gather(flat(5))) assert.equal(v, 1);
+  const well = gather(one(mid, 4, 5));
+  assert.equal(well[mid], 9);
+  const slope = flat(0);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) slope[y * N + x] = 20 - x * 0.03;
+  assert.equal(gather(slope)[256 * N + 300], 300, 'every cell above it in its row (the border gives none), and its own');
+  // a look between the cells
+  assert.equal(sample(flat(3), N, 12.3, -7.7), 3);
+  const at = function (i: number): number { return ((i + 0.5) / N - 0.5) * 100; };
+  assert.ok(Math.abs(sample(one(mid, 1), N, at(256), at(256)) - 1) < 1e-6 && Math.abs(sample(one(mid, 1), N, at(256.5), at(256)) - 0.5) < 1e-6);
+  // the noise: inside 0..1, one with itself across a cell's edge; the cloud of it tiles
+  for (let i = 0; i < 400; i++) { const x = i * 0.37 - 60, y = i * 0.21 - 30, v = vnoise(x, y); assert.ok(v >= 0 && v <= 1 && Math.abs(vnoise(Math.ceil(x) - 1e-7, y) - vnoise(Math.ceil(x) + 1e-7, y)) < 1e-5); }
+  const vol = mountain().vol.image as unknown as { data: Uint8Array; width: number }, V = vol.width;
+  for (const ch of [0, 1]) {
+    let seam = 0, near = 0;
+    for (let y = 0; y < V; y++) for (let z = 0; z < V; z++) { const c = function (x: number): number { return vol.data[((z * V + y) * V + x) * 4 + ch]; }; seam += Math.abs(c(V - 1) - c(0)); near += Math.abs(c(20) - c(21)); }
+    assert.ok(seam < near * 1.6, 'channel ' + ch + ': the seam ' + seam + ', beside it ' + near);
+  }
+});
+test('the hollows of the mountain are a map of its gullies: high in them, low on the ribs, dead nowhere', function () {
+  const d = mountain().surf.image.data as unknown as Uint8Array;
+  let dead = 0, all = 0, total = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const r = Math.hypot(x - 256, y - 256) * 100 / N;
+    if (r < 4 || r > 42) continue;
+    const v = d[(y * N + x) * 4 + 2];
+    all++; total += v; if (v === 0 || v === 255) dead++;
+  }
+  assert.ok(dead / all < 0.08, (100 * dead / all).toFixed(1) + ' % of it is at an end of its range');
+  assert.ok(Math.abs(total / all / 255 - 0.5) < 0.08, 'its middle is the even slope: ' + total / all / 255);
+});
+test('no falloff is written for one side of its origin only: past the line it is measured from it would grow', function () {
+  pinned().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (!m) return;
+    for (const src of [m.vertexShader, m.fragmentShader]) {
+      // exp(-(a - b) ...) is over 1 where a < b: it wants max(a - b, 0.0), abs() or a length
+      const bad = src.slice(src.indexOf('#define CZ') + 1).match(/exp\(-\([^()]* - [^()]*\)[^;]{0,40}/g);
+      assert.equal(bad, null, String(bad));
+    }
+  });
+});
+test('a spark is drawn along the way it goes: down, and up in a build', function () {
+  const s = pinned();
+  let was = -1, up = 0, down = 0;
+  const look = function (): void {
+    const fell = uniform(s, 'uField'), spark = (s as unknown as { fields: Array<{ field: { value: THREE.Vector4 }; kind: { value: THREE.Vector4 } }> }).fields[2];
+    assert.ok(fell.length === 4);
+    let d = spark.field.value.y - was;
+    if (was >= 0) { if (d > 112) d -= 224; if (d < -112) d += 224; if (Math.abs(d) > 2e-3) { assert.equal(Math.sign(d), Math.sign(spark.kind.value.w), d + ' and ' + spark.kind.value.w); if (d < 0) up++; else down++; } }
+    was = spark.field.value.y;
+  };
+  play(s, 140, 16, 12, function (n) { return story('build', { p: Math.min(1, n / 28), beatsIn: n }); }, look);
+  play(s, 140, 44.1, 5, function (n) { return story('drop', { p: n / 16, beatsIn: n }); }, look);
+  assert.ok(up > 100 && down > 100, up + ' up, ' + down + ' down');
+});
 test('the mountain: the summit at its height, long slopes to the shore, no pit round the rim', function () {
   const h = mountain().height, n = Math.sqrt(h.length), at = function (x: number, z: number): number { return h[Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)]; };
   let last = SUMMIT + 1;

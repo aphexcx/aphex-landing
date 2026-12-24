@@ -39,7 +39,7 @@ const GATE_GAP = 160;   // between two torii of the road: 32 beats
 const VENT: [number, number] = [12.5, 11];
 
 // ---------------------------------------------------------------- the mountain, baked once on the CPU
-const N = 512;          // texels of the height map
+export const N = 512;   // texels of the height map
 const NL = 1024;        // texels of the river map
 
 function hash2(x: number, y: number): number {
@@ -47,7 +47,7 @@ function hash2(x: number, y: number): number {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-function vnoise(x: number, y: number): number {
+export function vnoise(x: number, y: number): number {
   const ix = Math.floor(x), iy = Math.floor(y);
   let fx = x - ix, fy = y - iy;
   fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
@@ -86,7 +86,7 @@ function rawHeight(x: number, z: number): number {
 }
 
 /** Rain: drops run down the slope, take rock where they are fast and leave it where they slow. */
-function erode(h: Float32Array, drops: number): void {
+export function erode(h: Float32Array, drops: number): void {
   const R = rng(77);
   const brush: Array<[number, number, number]> = [];
   let sum = 0;
@@ -128,32 +128,49 @@ function erode(h: Float32Array, drops: number): void {
   }
 }
 
-function sample(h: Float32Array, n: number, x: number, z: number): number {
+export function sample(h: Float32Array, n: number, x: number, z: number): number {
   const u = Math.min(n - 1.001, Math.max(0, (x / SPAN + 0.5) * n - 0.5)), v = Math.min(n - 1.001, Math.max(0, (z / SPAN + 0.5) * n - 0.5));
   const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = j * n + i;
   return (h[k] * (1 - a) + h[k + 1] * a) * (1 - b) + (h[k + n] * (1 - a) + h[k + n + 1] * a) * b;
 }
-function blur(src: Float32Array, r: number): Float32Array {
+/** Two passes of a box of 2r + 1 cells, over what of it lies on the map: a constant stays what it is, up to the border. */
+export function blur(src: Float32Array, r: number): Float32Array {
+  // one line of the map, `step` cells apart, from `at` on
+  const line = function (a: Float32Array, out: Float32Array, at: number, step: number): void {
+    let s = 0;
+    for (let x = 0; x < Math.min(r, N); x++) s += a[at + x * step];
+    for (let x = 0; x < N; x++) {
+      if (x + r < N) s += a[at + (x + r) * step];
+      if (x - r - 1 >= 0) s -= a[at + (x - r - 1) * step];
+      out[at + x * step] = s / (Math.min(N - 1, x + r) - Math.max(0, x - r) + 1);
+    }
+  };
   let a = src;
   for (let pass = 0; pass < 2; pass++) {
-    const tmp = new Float32Array(N * N), out = new Float32Array(N * N), w = 2 * r + 1;
-    for (let y = 0; y < N; y++) {
-      let s = 0;
-      for (let x = -r; x < N; x++) {
-        s += a[y * N + Math.min(N - 1, x + r)] - (x - r - 1 >= 0 ? a[y * N + x - r - 1] : x > -r ? a[y * N] : 0);
-        if (x >= 0) tmp[y * N + x] = s / Math.min(w, x + r + 1);
-      }
-    }
-    for (let x = 0; x < N; x++) {
-      let s = 0;
-      for (let y = -r; y < N; y++) {
-        s += tmp[Math.min(N - 1, y + r) * N + x] - (y - r - 1 >= 0 ? tmp[(y - r - 1) * N + x] : y > -r ? tmp[x] : 0);
-        if (y >= 0) out[y * N + x] = s / Math.min(w, y + r + 1);
-      }
-    }
+    const tmp = new Float32Array(N * N), out = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) line(a, tmp, y * N, 1);
+    for (let x = 0; x < N; x++) line(tmp, out, x, N);
     a = out;
   }
   return a;
+}
+/** Where the water gathers: every cell hands its own cell of rain, and all it was given, to its lowest neighbour, from the top down. */
+export function gather(h: Float32Array): Float32Array {
+  const order = new Uint32Array(N * N), BK = 8192, count = new Uint32Array(BK + 1);
+  const bucket = function (v: number): number { return Math.min(BK - 1, Math.max(0, Math.floor((SUMMIT + 2 - v) / (SUMMIT + 6) * BK))); };
+  for (let k = 0; k < N * N; k++) count[bucket(h[k]) + 1]++;
+  for (let b = 0; b < BK; b++) count[b + 1] += count[b];
+  for (let k = 0; k < N * N; k++) order[count[bucket(h[k])]++] = k;
+  const acc = new Float32Array(N * N).fill(1);
+  const around = [-1, 1, -N, N, -N - 1, -N + 1, N - 1, N + 1];
+  for (let o = 0; o < N * N; o++) {
+    const k = order[o], x = k % N, y = (k / N) | 0;
+    if (x < 1 || y < 1 || x > N - 2 || y > N - 2) continue;
+    let best = -1, drop = 0;
+    for (let n = 0; n < 8; n++) { const d = (h[k] - h[k + around[n]]) * (n < 4 ? 1 : 0.7071); if (d > drop) { drop = d; best = k + around[n]; } }
+    if (best >= 0) acc[best] += acc[k];
+  }
+  return acc;
 }
 
 export interface Mountain {
@@ -177,22 +194,7 @@ export function mountain(): Mountain {
     if (keep > 0) h[k] += (dry[k] - h[k]) * keep * (1.6 - 0.6 * keep) * 0.94;
   }
 
-  // ---- where the water gathers: every texel hands its water to its lowest neighbour, from the top down ----
-  const order = new Uint32Array(N * N), BK = 8192, count = new Uint32Array(BK + 1);
-  const bucket = function (v: number): number { return Math.min(BK - 1, Math.max(0, Math.floor((SUMMIT + 2 - v) / (SUMMIT + 6) * BK))); };
-  for (let k = 0; k < N * N; k++) count[bucket(h[k]) + 1]++;
-  for (let b = 0; b < BK; b++) count[b + 1] += count[b];
-  for (let k = 0; k < N * N; k++) order[count[bucket(h[k])]++] = k;
-  const acc = new Float32Array(N * N).fill(1);
-  const around = [-1, 1, -N, N, -N - 1, -N + 1, N - 1, N + 1];
-  for (let o = 0; o < N * N; o++) {
-    const k = order[o], x = k % N, y = (k / N) | 0;
-    if (x < 1 || y < 1 || x > N - 2 || y > N - 2) continue;
-    let best = -1, drop = 0;
-    for (let n = 0; n < 8; n++) { const d = (h[k] - h[k + around[n]]) * (n < 4 ? 1 : 0.7071); if (d > drop) { drop = d; best = k + around[n]; } }
-    if (best >= 0) acc[best] += acc[k];
-  }
-
+  const acc = gather(h);
   const soft = blur(h, 4), veins = acc.map(function (v) { return Math.min(1, Math.max(0, (Math.log(v) - 1.6) / 4)); });
   const surf = new Uint8Array(N * N * 4), cell = SPAN / N;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -460,7 +462,7 @@ vec3 sky(vec3 rd) {
       cut = mix(1.0, cut, step(0.001, gap));
       vec3 sc = mix(uWarm * 1.5, white(uPale, 0.1) * 1.5, smoothstep(-0.9, 0.8, q.y));
       float pump = 1.0 + 0.16 * uBeat;
-      col += sc * (disc * cut * 0.8 * pump + (1.0 - disc) * (0.07 * exp(-(r - 1.0) * 3.0) + 0.035 * exp(-(r - 1.0) * 0.9))) * uSunS.w;
+      col += sc * (disc * cut * 0.8 * pump + (1.0 - disc) * (0.07 * exp(-max(r - 1.0, 0.0) * 3.0) + 0.035 * exp(-max(r - 1.0, 0.0) * 0.9))) * uSunS.w;
     }
   }
   // ---- the land burns to both sides ----
@@ -666,6 +668,7 @@ void main() {
 }`;
 const FLOOR_FS = WORLD + /* glsl */ `
 #define CELL ${CELL.toFixed(2)}
+#define FOOT ${FOOT.toFixed(1)}
 uniform sampler2D tDiffuse;
 uniform vec4 uGrid;      // x the grid's light, y its scroll (floor units), z the kick's sideways jolt, w rivers of light in it
 uniform vec4 uWater;     // x ripples, y the trembling, z ice, w rings of the kick
@@ -739,11 +742,13 @@ void main() {
   float gh = hash21(gi + uRingAt.z * 13.1);
   vec2 gf = fract(g + 0.5) - 0.5;
   col += white(uPale, 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 260.0) * 2.4 * uBeat * near * lit;
+  // How far out from Fuji's foot, on every side of it: the floor lies all round the mountain and on to the horizon
+  float out1 = max(length(p - vec2(0.0, CZ)) - FOOT, 0.0);
   // ---- the lake takes fire: a black crust that comes towards us with the floor, light in its cracks ----
   if (uMolten > 0.003) {
     vec2 mp = vec2(p.x, p.y - uGrid.y); // the scroll wraps at ${(2 * GATE_GAP).toFixed(0)}, where these come round
     float warp = vol(vec3(mp * 0.05, 0.8)) * 0.12, cr = bil(vec3(mp * 0.05 + warp, 0.3)) * 0.6 + bil(vec3(mp * 0.15 - warp, 0.7)) * 0.4;
-    float vein = fall(0.53, 0.37, cr), from = exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
+    float vein = fall(0.53, 0.37, cr), from = exp(-out1 * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
     col = mix(col, col * 0.30 + uWarm * 0.012, on * 0.8);
     col += hot(vein * vein * (0.42 + 0.26 * wave + 0.16 * uBeat)) * on * 0.8;
   }
@@ -754,7 +759,7 @@ void main() {
     float wide = max(hw, fw.x), body = exp(-abs(fract(g.x + 0.5) - 0.5) / wide) * hw / wide * step(0.52, hh);
     float pul = 0.22 + 1.5 * pow(along, 5.0) + 0.6 * wave;
     float cr = 0.6 + 0.6 * vol(vec3(p.x * 0.4, p.y * 0.12 - uClock * 0.125, 0.2));
-    col += hot(body * pul * cr * (0.45 + 0.55 * exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.03))) * uGrid.w;
+    col += hot(body * pul * cr * (0.45 * exp(-out1 * 0.006) + 0.55 * exp(-out1 * 0.03))) * uGrid.w;
   }
   // the crests of the trembling catch the light, more and more
   col += (uWarm * 0.9 + uPale * 0.35) * smoothstep(0.9, 2.0, abs(shiver)) * uWater.y * uWater.y * (0.16 + 0.34 * uBeat) * near;
@@ -983,7 +988,7 @@ void main() {
 const FALL_VS = PLACE + /* glsl */ `
 attribute vec4 aSeed;
 uniform vec4 uField;     // x how many (share), y how far they have fallen, z how far the wind took them, w size
-uniform vec4 uKindF;     // x 0 petals, 1 flakes, 2 sparks; y how much light; z ash (0) or snow (1); w lift (streak)
+uniform vec4 uKindF;     // x 0 petals, 1 flakes, 2 sparks; y how much light; z ash (0) or snow (1); w a spark's way: 1 down, -1 up
 uniform vec3 uBoxC;
 varying vec2 vQ;
 varying vec4 vC;         // rgb free, a its strength
@@ -1238,7 +1243,8 @@ varying vec2 vU;
 varying float vPart;
 void main() {
   vU = uv; vPart = aPart;
-  vN = normalize(mat3(modelMatrix) * normal);
+  mat3 m = mat3(modelMatrix); // the gates are not scaled evenly: a normal goes the other way
+  vN = normalize(m * (normal / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]))));
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
@@ -1491,8 +1497,8 @@ const OVER = {
 } as const;
 
 /** Fuji as a net round its summit: close-meshed at the top, where the picture is sharpest. */
-function fujiGeometry(): THREE.BufferGeometry {
-  const NT = 640, NR = 190, m = mountain();
+function fujiGeometry(NT: number, NR: number): THREE.BufferGeometry {
+  const m = mountain();
   const pos = new Float32Array((NT + 1) * (NR + 1) * 3), idx = new Uint32Array(NT * NR * 6);
   for (let j = 0, k = 0; j <= NR; j++) for (let i = 0; i <= NT; i++, k += 3) {
     const r = (FOOT + 2) * Math.pow(j / NR, 1.45), a = i / NT * Math.PI * 2, x = Math.sin(a) * r, z = Math.cos(a) * r;
@@ -1732,14 +1738,22 @@ export class CyberFuji extends Base {
     add(new THREE.PlaneGeometry(2, 2), -10, SKY_VS, SKY_FS, { uSunS: this.sunS, uShoot: this.shootU }, { depthTest: false, depthWrite: false });
 
     // ---- Fuji and its outline ----
-    const geo = fujiGeometry();
+    const geo = fujiGeometry(640, 190), far = fujiGeometry(320, 110);
     this.fujiU = {
       tSurf: { value: m.surf }, tLava: { value: m.lava }, uShake: { value: new THREE.Vector2() }, uHull: { value: 0 },
       uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 },
     };
-    add(geo, 0, FUJI_VS, FUJI_FS, this.fujiU).position.z = CENTRE_Z;
+    const fuji = add(geo, 0, FUJI_VS, FUJI_FS, this.fujiU, {}, 1);
+    fuji.position.z = CENTRE_Z;
     const hull: Uni = { tSurf: this.fujiU.tSurf, uShake: this.fujiU.uShake, uHull: this.hullU, uEdge: this.edgeU };
-    add(geo, -1, FUJI_VS, HULL_FS, hull, { side: THREE.BackSide }).position.z = CENTRE_Z;
+    const line = add(geo, -1, FUJI_VS, HULL_FS, hull, { side: THREE.BackSide }, 1);
+    line.position.z = CENTRE_Z;
+    // the mirror's own, a third of the triangles: it is half the size and ripples (layer 2, which only the mirror sees)
+    for (const m of [fuji, line]) {
+      const copy = new THREE.Mesh(far, m.material);
+      copy.renderOrder = m.renderOrder; copy.frustumCulled = false; copy.position.z = CENTRE_Z; copy.layers.set(2);
+      this.scene.add(copy);
+    }
 
     // ---- the floor: a mirror (it draws the place once more, at half size) ----
     this.floor = new Reflector(new THREE.PlaneGeometry(6000, 3000), {
@@ -1749,6 +1763,7 @@ export class CyberFuji extends Base {
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.position.set(0, 0, -1460); // from behind the camera to the horizon, also for a view from above
     this.floor.frustumCulled = false;
+    this.floor.camera.layers.enable(2);
     Object.assign((this.floor.material as THREE.ShaderMaterial).uniforms, U, this.w, this.floorU);
     this.scene.add(this.floor);
 
@@ -1962,7 +1977,8 @@ export class CyberFuji extends Base {
     this.slats = (this.slats + dt * 0.10) % 1;
     this.flow = (this.flow + dt * (0.05 + 0.13 * l.lava)) % 1;
     this.ashRise = (this.ashRise + dt * (0.028 + 0.05 * l.fire + 0.12 * bang.flash)) % 1;
-    this.fell = mod(this.fell + dt * (0.95 - 4.2 * l.rise * clamp01(l.tremble * 1.5) + 1.6 * l.fire), 224);
+    const sink = 0.95 - 4.2 * l.rise * clamp01(l.tremble * 1.5) + 1.6 * l.fire; // below 0 in a build: all that is in the air rises
+    this.fell = mod(this.fell + dt * sink, 224);
     this.wind = (this.wind + dt * (0.8 + 1.6 * l.fire)) % 448;
     const shoot = this.shootU.value;
     if (a.onPhrase && l.stars > 0.4) {
@@ -2042,6 +2058,7 @@ export class CyberFuji extends Base {
     flake.field.value.set(l.flakes, this.fell, this.wind, 0.085);
     flake.kind.value.z = l.snowing;
     spark.field.value.set(l.sparks, mod(this.fell * 2, 224), this.wind, 0.06);
+    spark.kind.value.w = Math.max(-1, Math.min(1, sink));
     this.lampU.value.set(l.lamps, l.rise, t * 0.28, dim);
 
     // the cranes cross in 48 beats of every 64, one time from the left, the next from the right, and are lost in the distance
