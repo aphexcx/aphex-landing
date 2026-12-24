@@ -68,6 +68,8 @@ export interface Rehearsal {
   ms(): number;
   playing(): boolean;
   seek(ms: number): void;
+  /** Holds the music where it is, and lets it go on. */
+  hold(on: boolean): Promise<void>;
 }
 
 function start(params: URLSearchParams, audio: AudioEngine): Decks {
@@ -101,7 +103,8 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
       const to = e.key === ']' ? c.filter(function (x) { return x > at + 50; })[0] : c.filter(function (x) { return x < at - 1500; }).pop();
       if (to !== undefined) player.seek(to);
     });
-    w.__rehearsal = { analysis, chapters, ms: function () { return player.ms(); }, playing: function () { return player.playing(); }, seek: function (ms) { player.seek(ms); } };
+    w.__rehearsal = { analysis, chapters, ms: function () { return player.ms(); }, playing: function () { return player.playing(); }, seek: function (ms) { player.seek(ms); },
+      hold: function (on) { return on ? ctx.suspend() : ctx.resume(); } };
   };
 
   const file = params.get('rehearse');
