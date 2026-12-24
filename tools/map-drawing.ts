@@ -4,8 +4,8 @@
 // How to read one: the coloured blocks are the chapters; a white column is a drop. A boundary's line is solid where
 // the map is sure, dashed amber where it is half sure, dotted red with a question mark where it guesses.
 
-import { Correction, MapChapter, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
-import { Chapter, CHAPTERS } from '../src/visualizer/story';
+import { Correction, MapChapter, readCorrection, sameTrack, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
+import { Chapter } from '../src/visualizer/story';
 
 export interface Track { a: TrackAnalysis; m: TrackMap; nr: number }
 
@@ -194,24 +194,22 @@ function ruler(a: TrackAnalysis, m: TrackMap, x: (ms: number) => number, bars: n
   return s.join('');
 }
 
-/** The whole map as a correction: to change one bar of it by hand and keep the rest. */
+/** The whole map as a correction, to change one bar of it by hand and keep the rest. A drop's peak is not in it: the map makes that. */
 export function correctionOf(a: TrackAnalysis, m: TrackMap): Correction {
-  return { id: a.id, starts: m.chapters.map(function (c, i) { return { chapter: c.chapter, bar: i ? barOf(a, c.fromBeat) : 1 }; }) };
+  const starts: Correction['starts'] = [];
+  m.chapters.forEach(function (c, i) {
+    if (c.chapter !== 'peak' || !i || m.chapters[i - 1].chapter !== 'drop') starts.push({ chapter: c.chapter, bar: i ? barOf(a, c.fromBeat) : 1 });
+  });
+  return { id: a.id, starts };
 }
 
-/** What in a corrections file typed by hand the map would pass over, in words. */
-export function unusable(list: unknown): string[] {
+/** What in a corrections file keeps the map from using it, in words. `tracks`: those whose bars it can be held against. */
+export function unusable(list: unknown, tracks: TrackAnalysis[] = []): string[] {
   if (!Array.isArray(list)) return ['the file is not a list'];
   const out: string[] = [];
-  list.forEach(function (c: Partial<Correction> | null, i) {
-    const name = c && c.id ? c.id : 'entry ' + (i + 1);
-    if (!c || !c.id) out.push(name + ': no id');
-    if (!c || !c.id) return;
-    if (!Array.isArray(c.starts)) { out.push(name + ': no starts'); return; }
-    c.starts.forEach(function (s) {
-      if (CHAPTERS.indexOf(s.chapter) < 0) out.push(`${name}: there is no chapter "${s.chapter}"`);
-      else if (!(s.bar >= 1)) out.push(`${name}: ${s.chapter} at bar ${s.bar}`);
-    });
+  list.forEach(function (typed: unknown, i) {
+    const id = readCorrection(typed).id, a = tracks.filter(function (t) { return sameTrack(t.id, id); })[0];
+    readCorrection(typed, a && barOf(a, a.beats.length)).slips.forEach(function (slip) { out.push(`${id || 'entry ' + (i + 1)}: ${slip}`); });
   });
   return out;
 }

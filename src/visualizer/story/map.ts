@@ -53,7 +53,7 @@ export interface MapChapter {
 
 export interface TrackMap { id: string; chapters: MapChapter[]; source: 'computed' | 'corrected' }
 
-/** Chapters he set by hand. Bar 1 is the first downbeat. */
+/** Chapters he set by hand. Bar 1 is the first downbeat. No peak after a drop: the map makes it, 16 beats after the drop. */
 export interface Correction { id: string; starts: { chapter: Chapter; bar: number }[] }
 
 const DROP_BEATS = 16;      // the drop, then the peak (story.ts)
@@ -402,7 +402,7 @@ function fromWave(s: Bars, labels: Labels): Start[] {
   else {
     const open = openingEnd(s, first, usual, labels);
     since = open.bar >= 0 ? open.bar : first.from ? landing(s, first, labels) : 0;
-    let c = sure(open.step, since, labels);
+    let c = sure(open.bar >= 0 ? open.step : stepUp(since), since, labels);
     if (since < 4) { // the groove is there from the first bar: rekordbox's Intro, or half of what there is
       const intro = labels.kind.findIndex(function (k) { return k !== 'Intro'; }), room = Math.floor((first.to - first.from) / 2);
       since = intro >= 4 && intro <= Math.min(32, room) ? intro : Math.min(room, 8);
@@ -492,15 +492,40 @@ export function sameTrack(a: string, b: string): boolean {
   return a === b || (i > 0 && a.slice(0, i) === b.slice(0, j) && Math.abs(Number(a.slice(i + 1)) - Number(b.slice(j + 1))) <= 2);
 }
 
+/**
+ * A correction as somebody typed it: its starts in order, and in words every slip in it. One with a slip is not used,
+ * for half a correction could lose a drop. Whatever stands in the file, this never throws.
+ * `bars`: how many the track has, where that is known.
+ */
+export function readCorrection(typed: unknown, bars = Infinity): Correction & { slips: string[] } {
+  const c = (typed || {}) as { id?: unknown; starts?: unknown }, slips: string[] = [], starts: Correction['starts'] = [];
+  const id = typeof c.id === 'string' ? c.id : '';
+  if (!id) slips.push('no id');
+  else if (!Array.isArray(c.starts) || !c.starts.length) slips.push('no starts');
+  else c.starts.forEach(function (t: unknown, i) {
+    const s = (t || {}) as { chapter?: unknown; bar?: unknown }, chapter = s.chapter as Chapter;
+    if (CHAPTERS.indexOf(chapter) < 0) slips.push(`start ${i + 1}: there is no chapter ${JSON.stringify(s.chapter)}`);
+    else if (typeof s.bar !== 'number' || !(s.bar >= 1 && s.bar <= bars)) slips.push(`${chapter} at bar ${JSON.stringify(s.bar)}: the track has no such bar`);
+    // the peak after a drop is made from the drop: one that stands here is what was left behind when the drop was moved
+    else if (chapter !== 'peak' || !starts.length || starts[starts.length - 1].chapter !== 'drop') starts.push({ chapter, bar: Math.round(s.bar) });
+  });
+  starts.sort(function (x, y) { return x.bar - y.bar; });
+  starts.forEach(function (s, i) {
+    const next = starts[i + 1];
+    if (s.chapter !== 'drop' || !next) return;
+    if (next.bar === s.bar) slips.push(`the drop at bar ${s.bar} is lost: the ${next.chapter} begins in the same bar`);
+    else if (next.bar < s.bar + DROP_BEATS / 4) slips.push(`the drop at bar ${s.bar} is cut: the ${next.chapter} begins at bar ${next.bar}`);
+    else if (next.chapter === 'build') slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar}`);
+  });
+  return { id, starts, slips };
+}
+
 export function buildMap(a: TrackAnalysis, corrections: Correction[] = []): TrackMap {
-  const g = gridOf(a), n = g.starts.length;
-  for (let i = corrections.length - 1; i >= 0; i--) { // the last word on a track wins
-    const c = corrections[i]; // typed by hand: what makes no sense is passed over
-    if (!c || !c.id || !c.starts || !sameTrack(c.id, a.id)) continue;
-    const starts = c.starts.filter(function (s) { return CHAPTERS.indexOf(s.chapter) >= 0 && s.bar >= 1 && s.bar <= n; })
-      .map(function (s) { return { chapter: s.chapter, bar: Math.round(s.bar) - 1, confidence: 1 }; })
-      .sort(function (x, y) { return x.bar - y.bar; });
-    if (!starts.length) continue;
+  const g = gridOf(a), n = g.starts.length, typed: unknown[] = Array.isArray(corrections) ? corrections : [];
+  for (let i = typed.length - 1; i >= 0; i--) { // the last word on a track wins
+    const c = readCorrection(typed[i], n);
+    if (c.slips.length || !sameTrack(c.id, a.id)) continue;
+    const starts = c.starts.map(function (s) { return { chapter: s.chapter, bar: s.bar - 1, confidence: 1 }; });
     if (starts[0].bar > 0) starts.unshift({ chapter: 'intro', bar: 0, confidence: 1 });
     return { id: a.id, chapters: chaptersOf(starts, g), source: 'corrected' };
   }
