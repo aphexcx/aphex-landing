@@ -392,8 +392,8 @@ test('black hole: chapters far longer or shorter than any it expects are sound, 
   // the outro held: the camera comes near, and stays out of the hole
   const h = play([{ ch: 'outro', beats: 600, len: 64 }], 138, 'decks', function () { /* */ });
   const d = h.u.uCamPos.value.length();
-  assert.ok(d > 11 && d < 16, 'the outro holds the camera near the hole, not in it: ' + d);
-  assert.ok(h.u.uReach.value > 8 && h.u.uDust.value.z > 0.5, 'and there is still a disk, and dust falling in');
+  assert.ok(d > 6 && d < 9, 'the outro holds the camera near the hole, not in it: ' + d);
+  assert.ok(h.u.uReach.value > 4 && h.u.uDust.value.z > 0.5 && h.u.uBright.value > 0.25, 'and there is still a ring of fire, and dust falling in');
 });
 
 test('black hole: the beat its star explodes on: half way through what is left of the intro, on a bar, eight bars in at most', function () {
@@ -477,4 +477,102 @@ test('black hole: it comes in at the beginning of its story as light on a star, 
       lit = h.u.uLit.value; last = { d, F };
     }
   }
+});
+
+// ---- The classes a fresh critic found (2026-12-24) ----
+
+/** Frame by frame through any run of the story: `at(k)` gives the story of frame k; a Hole that was shown before goes on in `h`. */
+function steps(n: number, bpm: number, at: (k: number) => Story, each: (h: Hole, k: number) => void, h = make0(), hz = 60): Hole {
+  const clk = new Clock(bpm);
+  for (let k = 0; k < n; k++) {
+    const a = clk.step(1 / hz, false);
+    h.update(Object.assign(frame(k / hz, a, { dt: 1 / hz, story: at(k) }), AT_REST) as Frame);
+    each(h, k);
+  }
+  return h;
+}
+
+test('black hole: a loop never strobes the picture: at most one flash in two seconds, and the dark before a drop lifts slowly', function () {
+  for (const bpm of [120, 130, 174]) for (const loop of [0.25, 0.5, 1, 2, 4]) {
+    const per = bpm / 3600, name = bpm + ' BPM, a loop of ' + loop + ' beats ';
+    let flashes = 0, before = 0, last = -1e9, dim = 1;
+    steps(1200, bpm, function (k) { return tell('drop', (k * per) % loop, 16, { entered: k === 0 }); }, function (h, k) {
+      const b = h.u.uBang.value;
+      if (b > before + 0.5) { flashes++; assert.ok(k - last >= 118, name + 'on the drop: a flash ' + (k - last) + ' frames after the last'); last = k; }
+      before = b;
+    });
+    assert.ok(flashes >= 1, name + 'on the drop: it bursts');
+    steps(1200, bpm, function (k) { return tell('build', 32 - loop + (k * per) % loop, 32); }, function (h) {
+      const d = h.u.uDim.value;
+      assert.ok(d - dim < 0.03, name + 'at the end of the build: the light jumps from ' + dim + ' to ' + d);
+      dim = d;
+    });
+  }
+});
+
+test('black hole: nothing big goes in one frame when the music calls its chapter off', function () {
+  const read = function (h: Hole): { [k: string]: number } {
+    const u = h.u;
+    return { rope: u.uStream.value.z, guest: u.uGuest.value.w, twin: u.uTwin.value.w, chirp: u.uChirp.value.x, wordmark: u.uBig.value.w,
+      dust: u.uDust.value.z, jets: u.uJet.value, rocks: u.uRocks.value.y };
+  };
+  const per = 138 / 3600;
+  for (const from of ['build', 'drop'] as Chapter[]) for (const drops of [0, 1]) for (const p of [0.1, 0.4, 0.7, 0.95]) for (const to of CHAPTERS) {
+    if (to === from || to === 'drop') continue; // into the drop everything goes under its flash
+    const len = from === 'drop' ? 16 : 32;
+    let last: { [k: string]: number } | null = null;
+    steps(240, 138, function (k) {
+      return k < 120 ? tell(from, p * len + (k - 120) * per, len, { drops }) : tell(to, (k - 120) * per, 32, { drops });
+    }, function (h, k) {
+      const now = read(h);
+      if (last && k >= 120) for (const n of Object.keys(now)) {
+        assert.ok(last[n] - now[n] <= 0.25 * last[n] + 0.12, from + ' at ' + p + ' (drops ' + drops + ') to ' + to + ', frame ' + (k - 120) + ': ' + n +
+          ' goes from ' + last[n].toFixed(3) + ' to ' + now[n].toFixed(3));
+      }
+      last = now;
+    });
+  }
+});
+
+test('black hole: coming into the middle of a drop throws nothing: no jump of the camera, no wordmark all at once, no flash', function () {
+  let d0 = 0, w0 = 0;
+  steps(200, 138, function (k) { return k < 60 ? tell('peak', 40 + k * 0.038, 64) : tell('drop', 8 + (k - 60) * 0.038, 16); }, function (h, k) {
+    const d = h.u.uCamPos.value.length(), w = h.u.uBig.value.w;
+    if (k > 0) assert.ok(Math.abs(Math.log(d / d0)) < 0.05 && w - w0 < 0.1, 'frame ' + k + ': the camera from ' + d0 + ' to ' + d + ', the wordmark from ' + w0 + ' to ' + w);
+    assert.ok(h.u.uBang.value < 0.01, 'frame ' + k + ': a flash');
+    d0 = d; w0 = w;
+  });
+});
+
+test('black hole: a new visit that begins with the star shows nothing of the last one', function () {
+  const h = make0();
+  steps(600, 138, function (k) { return tell('outro', k * 0.038, 64); }, function () { /* */ }, h);
+  steps(700, 138, function (k) { return tell('intro', k * 0.038, 32); }, function (x, k) {
+    assert.ok(x.u.uRocks.value.y < 0.01, 'frame ' + k + ': rocks ' + x.u.uRocks.value.y);
+    if (x.u.uStar.value.x > 0) assert.equal(x.u.uDust.value.z, 0, 'frame ' + k + ': no dust while there is only the star');
+  }, h);
+});
+
+test('black hole: the second hole keeps well off the camera on its way in, wherever the camera stands', function () {
+  let worst = Infinity;
+  const per = 138 / 3600;
+  for (const len of [16, 32, 64]) for (let a = 0; a < 12; a++) {
+    const before = a * 8;
+    steps(Math.floor((before + len) / per), 138, function (k) {
+      const b = k * per;
+      return b < before ? tell('breakdown', b, 200, { drops: 1 }) : tell('build', b - before, len, { drops: 1 });
+    }, function (h) {
+      const t = h.u.uTwin.value, c = h.u.uCamPos.value;
+      if (t.w > 0.02) worst = Math.min(worst, Math.hypot(t.x - c.x, t.y - c.y, t.z - c.z) / t.w);
+    });
+  }
+  assert.ok(worst > 4.5, 'its shadow never fills the picture: at its nearest ' + worst.toFixed(2) + ' of its own radii off');
+});
+
+test('black hole: its trails are as long at any frame rate', function () {
+  const left = [60, 120, 30].map(function (hz) {
+    const h = steps(hz * 6, 138, function (k) { return tell('breakdown', k * 138 / 60 / hz, 64); }, function () { /* */ }, make0(), hz);
+    return Math.pow(h.u.uKeep.value, hz / 10);
+  });
+  assert.ok(Math.abs(left[1] - left[0]) < 0.01 && Math.abs(left[2] - left[0]) < 0.01, 'what is left of a picture after a tenth of a second at 60, 120 and 30 a second: ' + left.join(', '));
 });
