@@ -212,9 +212,9 @@ test('Cyber Fuji: the engine takes its moves as declared', function () {
   assert.equal(pick('break', fuji, plain), 'fade 8 1 0 1 0');          // nightfall, then a fade
   assert.equal(pick('drop', plain, fuji), 'cut 0 0 1 0 1');            // the cut, then the sunrise in the beat
   assert.equal(pick('return', plain, fuji), 'fade 0 1 3 0 1');         // a fade into the night, then the dawn
-  assert.equal(pick('phrase', plain, fuji), 'fade 0 2 6 0 1');         // the same over 8 beats, bar to bar
+  assert.equal(pick('phrase', plain, fuji), 'fade 0 2 6 0 1');         // between two tracks the same over 8 beats, bar to bar
   assert.equal(pick('return', fuji, plain), 'zoom-through 0 4 0 0 0'); // on into the sun
-  assert.equal(pick('phrase', fuji, plain), 'zoom-through 0 4 0 0 0');
+  assert.equal(pick('phrase', fuji, plain), 'fade 8 4 0 1 0');         // between two tracks its fullest exit: nightfall
   assert.equal(pick('break', plain, fuji), 'drift 0 16 0 0 0');        // it comes up behind a rest
 });
 
