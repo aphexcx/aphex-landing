@@ -446,6 +446,7 @@ test('Solines: each chapter shows its own picture', function () {
   assert.ok(at('breakdown', 0.5).lift === 1 && at('breakdown', 0.5).a === 0 && at('breakdown', 0.5).speed < 0.3, 'the breakdown: the lines in the air over a still sea, floating');
   assert.ok(at('build', 0).giant === 0 && at('build', 1).giant > 15 && at('build', 1).crest < at('build', 0.6).crest, 'the build: a giant wave, nearer and nearer');
   assert.ok(at('build', 0.4).a > at('build', 0).a * 2, 'and each wave taller than the last before it');
+  assert.ok(at('build', 0.3).rail === 0 && at('build', 0.9).rail === 1 && at('build', 0.9).laid === 1, 'with the rails laid up to its crest');
   assert.ok(at('drop', 0, 0).word === 1 && at('drop', 0, 0).wordW > 0.95 && at('drop', 0, 0).glass === 0 && at('peak', 0.5).word === 1, 'the drop: the sun is the logo, wide, and stays so');
   assert.ok(at('groove', 0.5).word === 0 && at('groove', 0.5).glass === 1 && at('groove', 0.5).glassW < 0.35, 'before it a small glass logo');
   assert.ok(at('outro', 0.5).ride === 0 && at('outro', 0.5).word === 0 && at('outro', 0.5).d > 0.3 && at('outro', 1).dusk > 0.3, 'the outro: off the ride, slow waves to the sun, never dark');
@@ -468,6 +469,26 @@ test('Solines: on the drop the sun is the logo inside half a beat, whatever came
     play(s, [[a, 4], ['drop', 0.5]], () => { /* */ });
     assert.ok(s.u.uSun.value.z > 0.99 && s.u.uSun.value.w > 0.9 && s.u.uGlass.value.z < 0.01 && s.u.uRide.value.z > 0.99, 'from ' + a);
   }
+});
+
+test('Solines: the light draws in for the last beat before a drop the decks know of, and only then', function () {
+  const light = (toDrop: number | null, chapter: Chapter = 'build'): number => {
+    const s = fresh();
+    play(s, [[chapter, 4, 0.9]], () => { /* */ }, { toDrop });
+    return s.u.uLine.value.x;
+  };
+  assert.ok(light(0.05) < 0.4 * light(3), 'just before it');
+  assert.equal(light(1.5), light(null), 'not two beats before, and not when nobody knows');
+  assert.equal(light(0.05, 'groove'), light(null, 'groove'), 'in a build only');
+});
+
+test('Solines: a voice makes the northern lights swell, softly', function () {
+  const quiet = fresh(), sung = fresh();
+  let step = 0, last = 0;
+  play(quiet, [['breakdown', 12]], () => { /* */ });
+  play(sung, [['breakdown', 12]], function () { if (last) step = Math.max(step, sung.u.uAir.value.y - last); last = sung.u.uAir.value.y; }, { vocal: 1 });
+  assert.ok(sung.u.uAir.value.y > quiet.u.uAir.value.y * 1.3 && sung.u.uAir.value.z > quiet.u.uAir.value.z * 1.15);
+  assert.ok(step > 0 && step < 0.05, 'no flash as it begins');
 });
 
 test('Solines: waves and ride keep the music\'s time: a crest under us on every bar, an arch over us on every bar', function () {
