@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
+import { STORY_AT_REST } from './story';
 import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, Plan, plan, styleOf } from './transitions';
 
 /** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
@@ -227,7 +228,7 @@ export class Director {
     return {
       scene, startTime: time, startBeat: beat, role, arrived: NaN, cameIn: beat, keyedAt: -Infinity, unseen: false,
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
-      frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant }, AT_REST),
+      frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant, story: STORY_AT_REST }, AT_REST),
     };
   }
 
