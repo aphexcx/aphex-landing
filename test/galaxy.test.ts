@@ -33,7 +33,14 @@ function audio(pos: number, c: Chapter, over: Partial<AudioFrame> = {}): AudioFr
 function colors() { return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) }; }
 
 let pos = 0, from: Chapter | null = null;
-function enter(at = 100): void { s.enter(); pos = at; from = null; }
+/** It comes in on a side of the galaxy picked by chance: here by `seed`, so that a run can be had again. */
+function enter(at = 100, seed = 1): void {
+  const chance = Math.random;
+  let n = seed * 0.6180339887;
+  Math.random = function () { n += 0.7548776662; return n - Math.floor(n); };
+  try { s.enter(); } finally { Math.random = chance; }
+  pos = at; from = null;
+}
 /** Plays `beats` of a chapter `len` beats long, from `start` beats into it. */
 function play(c: Chapter, beats: number, o: { len?: number; start?: number; drops?: number; frame?: Partial<Frame>; story?: Partial<Story>; audio?: Partial<AudioFrame>; each?: () => void } = {}): void {
   const len = o.len || 64, n = Math.max(1, Math.round(beats / STEP));
@@ -73,12 +80,31 @@ function logoWidth(): number {
 
 test('Galaxy: any chapter follows any other, early or late in it, and nothing breaks on the way', function () {
   const bad: string[] = [];
-  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const start of [0, 40]) {
-    enter();
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const start of [0, 40]) for (const seed of [1, 2, 3, 4]) {
+    enter(100 + seed * 0.37, seed);
     play(a, 6, { start, drops: a === 'peak' ? 1 : 0, each: function () { wrong().forEach(function (w) { bad.push(a + ': ' + w); }); } });
     play(b, 24, { start, drops: 1, each: function () { wrong().forEach(function (w) { bad.push(a + ' > ' + b + ' (from beat ' + start + '): ' + w); }); } });
   }
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
+});
+
+test('Galaxy: the camera never jumps from one chapter to the next; only the drop may throw it', function () {
+  const bad: string[] = [], p0 = new THREE.Vector3(), q0 = new THREE.Quaternion();
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const seed of [1, 2, 3]) {
+    if (b === 'drop' || a === b) continue;
+    enter(100, seed);
+    play(a, 40, { len: 64, drops: a === 'peak' || a === 'drop' ? 1 : 0 });
+    const cam = s.camera;
+    p0.copy(cam.position); q0.copy(cam.quaternion);
+    let far = 0, round = 0;
+    play(b, 24, { len: 64, drops: a === 'drop' || a === 'peak' ? 1 : 0, each: function () {
+      far = Math.max(far, cam.position.distanceTo(p0) / Math.max(cam.position.length(), p0.length()));
+      round = Math.max(round, 2 * Math.acos(Math.min(1, Math.abs(q0.dot(cam.quaternion)))) * 180 / Math.PI);
+      p0.copy(cam.position); q0.copy(cam.quaternion);
+    } });
+    if (far > 0.05 || round > 3.2) bad.push(a + ' > ' + b + ' (start ' + seed + '): a frame moves it ' + (far * 100).toFixed(1) + '% of its distance and turns it ' + round.toFixed(1) + ' degrees');
+  }
+  assert.deepEqual(bad, []);
 });
 
 test('Galaxy: odd frames (no known lengths, a build of two beats, a breakdown of four minutes, silence) break nothing', function () {

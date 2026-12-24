@@ -1946,7 +1946,7 @@ export class Galaxy implements Scene {
     const D1 = cp.length();
     // the kick nudges us in; the build shakes; the hit kicks us back
     cp.multiplyScalar(1 - (hit || c === 'peak' ? 0.03 : 0.02) * a.kick * intensity * (lv.moon > 0.5 ? 0 : 1));
-    const shake = 0.05 * Math.pow(lv.rise, 3) + (hit ? 1.5 * Math.exp(-beatsIn * 0.9) : 0);
+    const shake = 0.05 * Math.pow(lv.rise, 3) + (hit ? 1.5 * Math.exp(-beatsIn * 0.9) * (1 - Math.min(1, 4 * lv.moon)) : 0); // (never into the ground)
     if (shake > 1e-4) {
       const tt = f.t * 9;
       cp.x += shake * (Math.sin(tt * 1.3) + 0.6 * Math.sin(tt * 2.9 + 1)); cp.y += shake * (Math.sin(tt * 1.7 + 2) + 0.6 * Math.sin(tt * 3.1)); cp.z += shake * Math.sin(tt * 1.5 + 4);
