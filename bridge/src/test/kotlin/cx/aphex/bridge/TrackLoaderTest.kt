@@ -79,12 +79,17 @@ class TrackLoaderTest {
     @Test
     fun `the same track told twice is one load, and nothing is said of a deck when the network is gone`() {
         val loader = TrackLoader(Deck(), hub, pauseMs = 1)
-        loader.load(track("a")); loader.load(track("a").copy(title = "Title a"))
+        loader.load(track("a"))
         until { sent.size == 5 }
+        loader.load(track("a").copy(title = "Title a"))
+        Thread.sleep(20)
+        assertEquals(5, sent.size)
         loader.clear()
         Thread.sleep(20)
         assertEquals(5, sent.size)
-        loader.holds(1, "a") // found again
+        loader.holds(1, "a") // found again; what beat-link told before the network was gone may be old
+        Thread.sleep(20)
+        assertEquals(6, sent.size)
         loader.deck(1, track("a"))
         until { sent.size == 10 }
         assertEquals(setOf<String?>("a"), frames.map { it.ref }.toSet(), "it is the same track all along")
@@ -217,7 +222,10 @@ class TrackLoaderTest {
         loader.load(track("a"))
         until { sent.size == 5 }
         loader.holds(1, null) // the stick is out
-        loader.load(track("a").copy(title = "Other"))
+        loader.holds(1, "a") // the next one is in
+        Thread.sleep(20)
+        assertEquals(7, sent.size, "nobody knows yet what this one is")
+        loader.deck(1, track("a").copy(title = "Other"))
         until { sent.lastOrNull()?.vocal != null && sent.last()!!.title == "Other" }
         assertEquals(listOf("Title a", "Other"), sent.filterNotNull().map { it.title }.distinct())
         assertEquals(11, sent.size, "the first one's data is not told again under the same name")
