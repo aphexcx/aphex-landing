@@ -1176,7 +1176,7 @@ export class Solines implements Scene {
   private shift = 1;
   private shiftBeats = 1;
   private chapter: Chapter | null = null;
-  /** The chapter before this one was the intro; this one is the first since the scene came in. */
+  /** The chapter before this one was an entrance of its own (the intro, the drop); this one is the first since the scene came in. */
   private opened = false;
   private began = true;
   /** How far through it the picture is, and the furthest the music has been in it: p, and beats. */
@@ -1260,7 +1260,7 @@ export class Solines implements Scene {
 
     // ---- the chapter's numbers ----
     if (begins) {
-      this.opened = !first && this.chapter === 'intro';
+      this.opened = !first && (this.chapter === 'intro' || this.chapter === 'drop');
       this.began = first;
       if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
       this.high = this.deep = 0;
@@ -1307,8 +1307,10 @@ export class Solines implements Scene {
     const live = 0.55 + 0.45 * int;
     u.uSwp.value.set(mod(pos, 4) / 4 * TAU, mod(pos, 2) / 2 * TAU, mod(pos, 8) / 8 * TAU, mod(pos, 8) / 8 * TAU);
     u.uSwa.value.set(c.a * live, c.b * live, c.c, c.d);
-    // coming in at the story's beginning it needs no sunrise: the intro is the entrance, its line lit from the first frame
-    const opening = s.chapter === 'intro' ? (this.began ? 1 : smooth(this.shift)) : this.opened ? 1 - smooth(this.shift) : 0;
+    // coming in at the story's beginning, or on a drop, it needs no sunrise: the intro is the entrance, its line lit from
+    // the first frame; and the drop is, its word there on the hit
+    const itself = s.chapter === 'intro' || s.chapter === 'drop';
+    const opening = itself ? (this.began ? 1 : smooth(this.shift)) : this.opened ? 1 - smooth(this.shift) : 0;
     const change = f.exit > 0 || opening <= 0 ? f : Object.assign({}, f, { arrive: 1 - (1 - finite(f.arrive, 1)) * (1 - opening) });
     moveUniforms(change, 0, u.uMove.value, u.uMove2.value);
     const set = u.uMove2.value.y, giant = c.giant * (1 - set);             // its own move: a giant wave lies down as the sun sets

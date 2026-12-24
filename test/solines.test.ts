@@ -538,6 +538,21 @@ test('Solines moves: coming in at the story\'s beginning, its line of light is l
   assert.equal(mv2(groove).y, 1, 'into the middle of a track it still comes with its sunrise');
 });
 
+test('Solines moves: coming in on its own drop, the word is there on the hit and the sea is lit: the drop is the entrance', function () {
+  const s = fresh();
+  for (let i = 0; i < 40; i++) {
+    const beat = i * BPM / 3600;
+    at1(s, i, { chapter: 'drop', p: beat / 16, beatsIn: beat, drops: 1, entered: i === 0 }, { onDrop: i === 0 },
+      Object.assign({ own: true, moment: 'drop' as Moment, moveBeats: 1 }, { arrive: Math.min(1, beat) }));
+    assert.deepEqual(mv(s).toArray().concat(mv2(s).toArray()), [0, 0, 0, 0, 0, 0, 0, 0], 'beat ' + beat.toFixed(2) + ': nothing sunk, nothing dark');
+    assert.ok(s.u.uSun.value.z === 1 && s.u.uSun.value.w > 0.9, 'the word, wide');
+  }
+  // the show before it plays its groove: this one still comes in with its sunrise
+  const g = fresh();
+  at1(g, 0, { chapter: 'peak', p: 0.3, beatsIn: 30, drops: 1 }, {}, { own: true, moment: 'phrase', moveBeats: 8, arrive: 0 });
+  assert.equal(mv2(g).y, 1);
+});
+
 test('Solines moves: leaving from the climb, the wave lies down as the sun sets and the glass is left over a level sea', function () {
   const s = fresh();
   play(s, [['build', 40, 0.8]], () => { /* */ });
