@@ -260,7 +260,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = 1.62 + 0.22 * Math.sin(k * b / 48); o.camH = 0.4 * Math.sin(k * b / 64 + 0.4);
       o.lampA = 0; o.lampR = 0; o.lampH = 0.08 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = 0.2; o.sway = 2.2;
       o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
-      o.skin = 0.12; o.lamp = 1.9; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 0.72 + 0.2 * more; o.deep = 0.85 - 0.2 * more; o.cords = 1 + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 1.2; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3 + 0.12 * more; o.pace = 1 + 0.4 * more;
+      o.skin = 0.12; o.lamp = 1.9; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 0.62 + 0.2 * more; o.deep = 0.85 - 0.2 * more; o.cords = 1 + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 1.2; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3 + 0.12 * more; o.pace = 1 + 0.4 * more;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
@@ -270,7 +270,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.size = lerp(0.2, 0.26, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
       o.tube = lerp(1.5, 0.42, close); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, late); o.clear = lerp(0.12, 0.16, q);
       o.skin = lerp(0.12, 0.2, q); o.lamp = lerp(1.9, 2.3, late); o.fall = lerp(0.8, 8, q); o.vein = lerp(0.05 + 0.08 * more, 0.02, q); o.out = 0; o.race = lerp(0.25, 1.7, late);
-      o.deep = lerp(0.85 - 0.2 * more, 0, ease(p * 1.6)); o.cords = (1 + 0.25 * more) * (1 - ease((p - 0.25) * 2.2)); o.sides = q; o.slow = (0.72 + 0.2 * more) * (1 - q); o.awake = 9;
+      o.deep = lerp(0.85 - 0.2 * more, 0, ease(p * 1.6)); o.cords = (1 + 0.25 * more) * (1 - ease((p - 0.25) * 2.2)); o.sides = q; o.slow = (0.62 + 0.2 * more) * (1 - q); o.awake = 9;
       o.haze = lerp(1.2, 0.6, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.35, 0.95, p)); o.spread = 0.14;
       break;
     }
@@ -627,7 +627,7 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
 // and down by turns, each with its own sag: a parabola that stands in a plane through the axis. Where a ray comes
 // nearest to it is worked out (from where it crosses that plane, twice along the string's tangent), so that a string
 // has a smooth edge and a round body however thin it is. Colour in rgb, what is left of the picture behind in a.
-const float STRINGS = 9.0, REACH = 2.8;
+const float STRINGS = 9.0, REACH = 3.2;
 vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, float power) {
   vec4 acc = vec4(0.0, 0.0, 0.0, 1.0);
   float front = 1e3, pixK = 2.0 / (uRes.y * uFocal);
@@ -670,7 +670,7 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     float fibre = 0.75 + 0.25 * sin(x * 210.0 + 9.0 * asin(clamp(dot(o, vec3(-di.y, 0.0, di.x)) / max(r, 1e-5), -1.0, 1.0)) + k);
     float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 16.0);
     vec3 c = body * (0.09 + 0.16 * root * (1.0 + uAwake.z) + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
-    c += light * (0.35 * edge * fall * power + uAwake.z * (0.12 * edge + 0.85 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
+    c += light * (0.35 * edge * fall * power + uAwake.z * (0.1 * edge + 0.4 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
     c += lampC * pow(max(dot(reflect(rd, n), l), 0.0), 30.0) * fall * power * 1.2;
     // (never across the letters: only what stands in front of them makes way)
     vec3 ml = rd * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
@@ -842,7 +842,7 @@ void main() {
     vec2 g = logoAt(xy, ll);
     float box = length(max(abs(xy) - vec2(0.95, 0.16), 0.0));
     // a shade round the letters so they read from the back of the room
-    col *= 1.0 - 0.62 * smoothstep(0.0, 0.6, g.y) - 0.34 * exp(-box * 4.0);
+    col *= 1.0 - 0.62 * smoothstep(0.0, 0.6, g.y) - mix(0.34, 0.42, smoothstep(0.4, 1.0, uLogoScale)) * exp(-box * 4.0) * (1.0 - smoothstep(0.0, 0.6, g.y));
     // the lamp's glow and its shafts in the haze
     float rays = 0.0, w = 1.0, ws = 0.0;
     for (int i = 0; i < 16; i++) {
@@ -883,7 +883,7 @@ void main() {
       float sw = (q.x - uSweep * 1.4) * 2.4;
       float sweep = exp(-sw * sw);
       // the face is the lamp: lit glass, brighter at the top
-      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.5 + 0.3 * min(uLight.y, 2.2) + mix(0.45, 0.16, smoothstep(0.25, 0.8, uLogoScale)) * kick) * mix(1.0, 0.86, smoothstep(0.4, 1.0, uLogoScale)) * uEmber;
+      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.64 + 0.3 * min(uLight.y, 2.2) + mix(0.45, 0.16, smoothstep(0.25, 0.8, uLogoScale)) * kick) * uEmber;
       em *= 0.75 + 0.55 * (1.0 - smoothstep(-0.04, -0.02, d2));    // light gathers in the core of each stroke
       vec3 glass = em + refl * (0.2 + 0.6 * fres) + vec3(1.0) * sweep * 0.25 * uEmber;
       // the bevels and sides are chrome
