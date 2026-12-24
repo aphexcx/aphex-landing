@@ -1392,16 +1392,17 @@ export class Hole {
     const fall = fallOf(f);
     // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
     // kick) and settles over the beat. When the story begins at its beginning there is no hole to come out of (and
-    // none to fall into while there is only the star): the light alone comes, in three beats, and goes in three
+    // none to fall into while there is only the star): the light alone goes, in three beats. Coming in there is no
+    // darkness of its own at all: the page's hand-over brings the star, and its story is short
     // (a move that began under the star stays so to its end, also past the explosion). What the next move is, is settled
     // where no change of it can be seen: at rest, and in the dark
-    if (fresh || fall <= 0 || fall >= 0.97) this.bare = star;
+    if (fresh || fall <= 0 || fall >= 1) this.bare = star;
     const lightOnly = this.bare;
     const fk = lightOnly ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
     // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
     // frame (and comes back on over the first 30 % of the way out: on a drop over about six frames, even at 174 BPM).
     // From this frame's fields alone, so a show brought back unseen with no enter() starts black, as its move says.
-    const lx = fall <= 0 ? 0 : lightOnly ? clamp01(1 - (1 - fall) * Math.max(1, f.moveBeats) / 3) : Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
+    const lx = fall <= 0 || (lightOnly && f.exit === 0) ? 0 : lightOnly ? clamp01(1 - (1 - fall) * Math.max(1, f.moveBeats) / 3) : Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
     u.uLit.value = 1 - lx * lx * (3 - 2 * lx);
 
     // ---- the star, its collapse, the supernova ----
@@ -1416,7 +1417,8 @@ export class Hole {
     } else {
       u.uStar.value.set(0, 1, 0);
       u.uMass.value = 1;
-      this.dark = bursts ? 1 : Math.min(1 - 0.985 * Math.pow(ease(breath), 3), this.dark + dt / 0.8);
+      const dark = 1 - 0.985 * Math.pow(ease(breath), 3); // (it falls no faster than on the way to a drop: a loop round the drop's first beat would pump it)
+      this.dark = bursts ? 1 : Math.min(this.dark + dt / 0.8, Math.max(this.dark - 3 * dt, dark));
       u.uDim.value = this.dark;
     }
     const young = g >= 0 && g < 40;
@@ -1430,7 +1432,7 @@ export class Hole {
     if (d < 16) sparks.set(d, 2.0 * (1 - ease((d - 8) / 8)), 0.85);
     else if (sparks.z > 0) sparks.set(was + db, sparks.y * gone < 0.01 ? 0 : sparks.y * gone, sparks.y * gone < 0.01 ? 0 : sparks.z);
     else sparks.set(young ? g : 0, young ? 1.6 * (1 - ease((g - 8) / 8)) : 0, 0);
-    u.uBurstWas.value = sparks.x > was && sparks.x - was < 0.5 ? was : sparks.x; // (a jump of the deck is no flight)
+    u.uBurstWas.value = !fresh && sparks.x > was && sparks.x - was < 0.5 ? was : sparks.x; // (a jump of the deck is no flight)
     // APHEX across the picture: it lands on the first kick, stands through three bars, and the hole takes it
     if (d < 16) {
       const land = Math.exp(-this.burst / 0.35), k = Math.max(ease((d - 11.5) / 4), fk); // (and when the show leaves under it)
