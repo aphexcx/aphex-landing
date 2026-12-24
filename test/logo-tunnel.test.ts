@@ -543,3 +543,30 @@ test('Logo Tunnel, fault: brought back without enter(), it shows what a fresh on
     }
   }
 });
+
+test('Logo Tunnel, fault: a jump out of the drop cuts nothing off in one frame, nor does the first or last frame of its own moves', function () {
+  // the brightness of what is in the air, the camera, the logo: no step from frame to frame bigger than a glide makes
+  const bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const seen = function (s: LogoTunnel): Record<string, number> {
+    const u = ownUniforms(s);
+    return { flash: u.uFlash[0], shards: u.uBurst[1], fov: u.uTanHalf[0], sun: u.uLight[1] * u.uPowSun[0], sea: u.uSea[0], air: u.uAir[0], wake: u.uWake[0], fish: u.uSchoolA[3], motes: u.uMotes[0], ring: u.uHoop[2], bloom: s.bloom, split: s.split,
+      power: u.uPow[3] * (1 - u.uPow[0]), camX: u.uCamPos[0], camY: u.uCamPos[1], logo: u.uLogoSize[0] / u.uLogoPos[2] };
+  };
+  for (const c of CHAPTERS) for (const side of ['exit', 'arrive']) {
+    const s = pinned();
+    let last: Record<string, number> | null = null;
+    for (let beat = 0; beat < 44; beat += per) {
+      const story = beat < 16.3 ? told('build', beat, 16.3) : beat < 17.1 ? told('drop', beat - 16.3, 16) : told(c, beat - 17.1 + (c === 'drop' ? 0.8 : 0), 48);
+      const v = beat < 30 ? 0 : (beat - 30) / 8;
+      if (side === 'exit' && v >= 1) break;       // it has left: nobody sees it any more
+      const own = v > 0 && v < 1 ? { [side]: v, moment: 'break' as Moment, own: true, moveBeats: 8 } : {};
+      s.update(at(bpm, beat, dt, Object.assign({ story }, own) as Partial<Frame>));
+      const now = seen(s);
+      // the drop itself may hit at once, and so may the first frame of an entrance (nothing was there before it)
+      if (last && !(beat >= 16.3 && beat < 16.3 + 0.5) && !(side === 'arrive' && v > 0 && v * 8 < 2 * per)) for (const k of Object.keys(now)) {
+        assert.ok(Math.abs(now[k] - last[k]) < 0.17, c + ', ' + side + ': ' + k + ' steps from ' + last[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' at beat ' + beat.toFixed(2));
+      }
+      last = now;
+    }
+  }
+});

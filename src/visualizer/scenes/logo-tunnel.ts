@@ -125,7 +125,7 @@ vec3 sea(vec3 rd, float jit) {
             + textureLod(uNoise, q * (13.0 / 256.0) - vec2(uTime * 0.006, 0.0), 0.0).g * 0.38;
     acc += ss(0.50, 0.74, d) * exp(-t * 0.026) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
   }
-  col += uCRay * acc * 0.2 * calm;
+  col += uCRay * acc * 0.2 * calm * (1.0 + 0.8 * uVocal);     // (a voice opens the light)
   return col;
 }
 
@@ -276,7 +276,7 @@ void main() {
   rim = rim * rim * rim;
   float top = clamp(n.y * 0.6 + 0.4, 0.0, 1.0);
   // its hide: dark, the light from above moving over its back
-  vec3 col = uCSea * 0.5 + uCRay * top * (0.10 + 0.45 * web(vW.xz + vec2(0.0, uDist), 0.0));
+  vec3 col = uCSea * 0.45 + uCRay * top * (0.05 + 0.26 * web(vW.xz + vec2(0.0, uDist), 0.0));
   // the light it carries: lines from nose to tail, pleats along the throat, a pulse that runs down the body
   float run = fract(s * 0.8 - uTime * 0.16 - uLife.z * 0.37);
   float pulse = exp(-run * 5.0) + 0.6 * uLife.y * exp(-abs(fract(s - uBar) - 0.5) * 9.0);
@@ -300,8 +300,8 @@ void main() {
     float rays = rule(a * 6.0, 0.05) * 0.6 + rule(fin * 9.0, 0.03) * 0.35;
     lines = edge * 0.8 + rays;
   }
-  col += ink * lines * (0.75 + 2.6 * pulse) * uLife.w;
-  col += mix(ink, uCSun, 0.35) * (rim * (1.3 + 1.6 * pulse) + 0.10 + 0.22 * pulse) * uLife.w;
+  col += ink * lines * (0.8 + 3.0 * pulse) * uLife.w;
+  col += mix(ink, uCSun, 0.35) * (rim * (1.5 + 1.8 * pulse) + 0.015 + 0.10 * pulse) * uLife.w;
   float seen = exp(-far * 0.013) * uLife.x;
   gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
@@ -370,7 +370,7 @@ void main() {
   float x = v * 3.5;
   float th = ss(0.05 + f * 3.5, 0.0, abs(fract(x) - 0.5)) * 0.05 / (0.05 + f * 3.5);
   float body = 0.05;
-  float fade = (1.0 - age) * ss(0.25, 1.6, vNear) * powerAt(max(vNear, 0.0));
+  float fade = (1.0 - age) * ss(0.25, 1.6, vNear) * powerAt(max(vNear, 0.0)) * ss(0.0, 0.16, age);
   vec3 c = mix(uCLogo, vWake.z > 0.0 ? uCRib : uCLine, 0.25 + 0.75 * age);
   gl_FragColor = vec4(c * (edge + th * 0.6 + body) * fade * fade * uWake, 1.0);
 }
@@ -863,7 +863,7 @@ void main() {
     col += re * gloss * (0.2 + 0.8 * fres);
     // glints from the light at the end of the tunnel on edges that face it
     float sp = pow(max(rr.z, 0.0), 90.0);
-    col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y;
+    col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y * (uLamps.y > 0.0 ? 0.3 + 0.7 * ss(uLamps.y * 0.8, uLamps.y * 1.3, zRel) : 1.0);
     if (gls > 0.0) {
       vec3 g = e * 0.6 + re * (0.10 + 0.8 * fres) + uCSun * sp * 0.2 * uLight.y;   // the beams' light in the pane, and what it mirrors
       g += uCRay * day * 0.12 * fres;
@@ -928,7 +928,7 @@ void main() {
       float open = 1.0 - wallAt(zp);
       float rr = mix(dot(q, fn), length(q), open);
       float d = abs(rr - uHoop.y);
-      float first = step(mod(floor(uBar * 4.0 + 0.01) + float(i), 4.0), 0.5);
+      float first = step(mod(floor(uBar * 4.0 - uWave + 0.5) + float(i), 4.0), 0.5);
       float fade = exp(-zp * 0.02) * ss(8.0, 6.0, k + 1.0) * ss(0.35, 2.0, zp) * powerAt(zp)
                  * (uLamps.y > 0.0 ? ss(uLamps.y * 0.8, uLamps.y * 1.3, zp) : 1.0);   // in the intro as far as the lamps are on
       float w = (0.02 + 0.02 * first) * (1.0 + 0.9 * open) + 0.05 * uHoop.w;
@@ -939,7 +939,7 @@ void main() {
       float more = open * (1.0 - uHoop.w) * (aline(abs(rr - uHoop.y - 0.28), 0.008) * 0.7
                  + aline(abs(rr - uHoop.y + 0.2), 0.03) * step(0.4, fract(an * 48.0 + uRingRot * 0.5)) * (0.25 + 0.5 * first)
                  + aline(abs(rr - uHoop.y - 0.5), 0.05) * step(0.86, fract(an * 96.0)) * 0.5);
-      col += mix(mix(uCLine, uCRib, mod(float(i) + floor(uBeatPos), 2.0)), uCSun, 0.25 + 0.6 * first) * (line * 1.5 + halo + more) * (0.75 + 0.7 * first) * fade * uHoop.z;
+      col += mix(mix(uCLine, uCRib, mod(float(i) + floor(uBeatPos - uWave + 0.5), 2.0)), uCSun, 0.25 + 0.6 * first) * (line * 1.5 + halo + more) * (0.75 + 0.7 * first) * fade * uHoop.z;
     }
   }
 
@@ -1157,16 +1157,16 @@ function look(over: Partial<Look>, base: Look = GROOVE): Look { return Object.as
 
 const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks: 0, sea: 0, motes: 0, wake: 0, fish: 0, ring: 0.75, sunSize: 0.45, sun: 0.55,
   portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, pod: 0, split: 0.3 });
-const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.4, fish: 1, ring: 0.12, soft: 1,
+const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.3, fish: 1, ring: 0.12, soft: 1,
   sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8, split: 0.25 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.3, glass: 1, windows: 0, lamps: 0.35, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.35, soft: 0.3,
   sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
-const BUILD_END = look({ pace: 8, shove: 0.35, dist: 4.1, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
+const BUILD_END = look({ pace: 8, shove: 0.35, dist: 3.5, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
   streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.9, sun: 1.7, mouth: 1, portal: 1.1, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0 });
-const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.8, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
-  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, pod: 0, escort: 1, roll: 1, ground: 0.45, bloom: 0.8, split: 0.6 });
-const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, split: 1 }, PEAK);
-const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.6, air: 0.22, dusk: 0.6, motes: 0.8, streak: 0.04, wake: 0.7, ring: 0.7, soft: 1, ringR: 4.2,
+const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
+  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, pod: 0, escort: 1, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
+const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, split: 0.7 }, PEAK);
+const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.42, air: 0.1, dusk: 0.12, motes: 1, streak: 0.04, wake: 0.3, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 0.8, ahead: 1, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
@@ -1199,7 +1199,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       const a = VIEWS[(i + VIEWS.length - 1) % VIEWS.length], b = VIEWS[i % VIEWS.length];
       l.lookX = mix(i ? a[0] : 0, b[0], go); l.lookY = mix(i ? a[1] : 0, b[1], go);
       const deep = smooth01(inn / 48) * (1 - 0.6 * smooth01((p - 0.7) / 0.3));
-      l.sea = mix(1, 0.55, deep); l.alive = mix(1, 1.6, deep); l.lamps = mix(0.3, 0.2, deep);
+      l.sea = mix(1, 0.72, deep); l.alive = mix(1, 1.6, deep); l.lamps = mix(0.3, 0.2, deep);
       return l;
     }
     case 'build': {
@@ -1214,7 +1214,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       // With the drop's beat known: the last beat before it holds its breath
       const left = s.toDrop;
       if (left !== null && left !== undefined && left < 1.25) {
-        const hush = smooth01((1.25 - left) / 0.3);
+        const hush = smooth01((1.25 - left) / 0.5);
         l.lamps *= 1 - 0.8 * hush; l.ring *= 1 - 0.9 * hush; l.sea *= 1 - 0.7 * hush; l.rush *= 1 - 0.5 * hush;
       }
       return l;
@@ -1523,7 +1523,7 @@ export class LogoTunnel implements Scene {
   private inn = 0;          // how far into the chapter the show is, and its p: a loop of the DJ's does not take them back
   private p = 0;
   private loops = false;    // he has looped in this chapter
-  private sinceDrop = 0;    // beats since the drop came: the bang plays once
+  private sinceDrop = 1e3;  // beats since the last drop came: its bang plays once, and to its end whatever comes next
   private fresh = true;     // the next frame is the first of a visit
   private lastT = 0;
   private lastBar = 0;
@@ -1629,7 +1629,8 @@ export class LogoTunnel implements Scene {
       this.age = 0;
       this.beats = GLIDE[s.chapter] || 4;
     }
-    if (s.chapter === 'drop') this.sinceDrop = other || this.fresh ? inn : this.sinceDrop + dBeat;
+    if (this.fresh) this.sinceDrop = 1e3;
+    this.sinceDrop = s.chapter === 'drop' && (other || this.fresh) ? inn : Math.min(1e3, this.sinceDrop + dBeat);
     this.chapter = s.chapter;
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
@@ -1675,7 +1676,8 @@ export class LogoTunnel implements Scene {
     // --- the story ---
     const L = this.tell(s, inBar, dBeat);
     this.fresh = false;
-    const bang = s.chapter === 'drop' ? Math.exp(-this.sinceDrop * 60 / bpm / 0.13) : 0;
+    const since = this.sinceDrop * 60 / bpm;
+    const bang = since < 1.5 ? Math.exp(-since / 0.13) : 0;
     this.bloom = L.bloom * (1 - 0.7 * bang);
     this.split = L.split;
 
@@ -1858,18 +1860,18 @@ export class LogoTunnel implements Scene {
     u.uLight.value.set(L.sunSize, L.sun, L.mouth * inside, L.portal);
     u.uFlash.value.set(bang * 1.5, L.face, L.dust);
     u.uGround.value = L.ground;
-    u.uSea.value = L.sea * inside;
+    u.uSea.value = L.sea;
     u.uAir.value = L.air;
     u.uRush.value = L.rush * inside;
     u.uDusk.value = L.dusk * open;
     u.uMotes.value = L.motes;
     u.uStreak.value = L.streak;
     u.uMoteIn.value = L.moteIn;
-    const since = this.sinceDrop * 60 / bpm;
-    u.uBurst.value.set(since, s.chapter === 'drop' ? Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5) : 0);
+    u.uBurst.value.set(Math.min(since, 5), Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5));
 
     this.swim(s, L, dBeat, bpm, t, inBar, bend);
-    u.uWake.value = L.wake * (1 - 0.5 * down);
+    // (while it turns about, the wake would wind into a drum: it is gone for that bar)
+    u.uWake.value = L.wake * (1 - 0.5 * down) * (this.figure === 3 ? 1 - smooth01(inBar * 2) * smooth01((4 - inBar) * 2) : 1);
     this.wake.update(this.m4b, u.uLogoPos.value, size, bend, step * SEG);
   }
 
@@ -1890,19 +1892,20 @@ export class LogoTunnel implements Scene {
         let r = (l.z + POD_BACK + this.swimBy * l.pace * 2) % POD_ROUND;
         if (r < 0) r += POD_ROUND;
         z = r - POD_BACK;
-        x += Math.sin(z * 0.045 + i * 1.7) * 2.2; y += Math.sin(z * 0.06 + i * 2.6) * 1.4;
-        yaw = Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -Math.cos(z * 0.06 + i * 2.6) * 0.084;
+        const out = Math.max(0, z) * 0.034;                 // the farther ahead, the farther out
+        x = x * (1 + out) + Math.sin(z * 0.045 + i * 1.7) * 2.2; y = y * (1 + out * 0.7) + Math.sin(z * 0.06 + i * 2.6) * 1.4;
+        yaw = l.x * 0.034 + Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -l.y * 0.02 - Math.cos(z * 0.06 + i * 2.6) * 0.084;
         there = L.pod * clamp01(drops - l.from + 1) * clamp01((r - 0.5) / 4) * clamp01((POD_ROUND - r) / 14);
       } else {
         const c = L.escort, far = L.ahead;
         const late = 1 - smooth01(c * 1.25 - (i - POD.length) * 0.05);
-        z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * (16 + 5 * (i % 3));
-        x = x * (1 - 0.25 * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y += Math.sin(t * 0.27 + i * 1.3) * 1.3;
-        yaw = Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
+        z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * (9 + 5 * (i % 3));
+        x = x * (1 + 0.9 * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y = y * (1 + 0.3 * far) + Math.sin(t * 0.27 + i * 1.3) * 1.3;
+        yaw = Math.sign(l.x) * (0.16 + 0.34 * far) + Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
         there = Math.min(1, c * 3) * clamp01(drops - l.from + 1);
       }
       x += bend.x * z * z; y += bend.y * z * z;
-      this.euler.set(pitch, yaw, -yaw * 2.4 + Math.sin(t * 0.17 + i) * 0.12);
+      this.euler.set(pitch, yaw, -yaw * 1.3 + Math.sin(t * 0.17 + i) * 0.12);
       w.pose.makeRotationFromEuler(this.euler);
       w.pose.scale(this.v.setScalar(l.size));
       w.pose.setPosition(x, y, z);
@@ -1916,7 +1919,7 @@ export class LogoTunnel implements Scene {
     [u.uSchoolA.value, u.uSchoolB.value].forEach((c, i) => {
       const z = 62 - ((this.fishBy + i * 37) % 74);
       const x = (i ? -8.6 : 8.2) + Math.sin(t * 0.13 + i * 2) * 1.6;
-      c.set(x + bend.x * z * z, (i ? -2.4 : 2.8) + Math.sin(t * 0.17 + i) * 1.2 + bend.y * z * z, z, L.fish * L.alive * clamp01((62 - z) / 14));
+      c.set(x + bend.x * z * z, (i ? -2.4 : 2.8) + Math.sin(t * 0.17 + i) * 1.2 + bend.y * z * z, z, L.fish * L.alive * clamp01((62 - z) / 14) * clamp01((z + 11) / 3));
     });
   }
 
