@@ -462,6 +462,28 @@ test('Solines: the build only rises: the giant wave grows and comes nearer with 
   }
 });
 
+test('Solines: the giant wave swallows the sun and the glass, and neither comes out from behind it before the drop', function () {
+  for (const drops of [0, 1]) {
+    const s = fresh();
+    let hid = 0;
+    play(s, [['build', 64]], function (f, beat) {
+      const u = s.u, y = s.camera.position.y, d = u.uGiant.value.y;
+      if (beat < 40) return;                                             // from 62% on
+      const crest = (seaHeight(0, d, u.uSwp.value, new THREE.Vector4(), u.uGiant.value) - y) / d; // the crest as the camera sees it
+      const half = drops ? u.uSun.value.w * 0.2 : u.uSun.value.y;         // the letters' own half height, or the ball's
+      assert.ok(u.uSun.value.x + half < crest + 0.05, 'beat ' + beat.toFixed(1) + ': the sun\'s top ' + (u.uSun.value.x + half).toFixed(3) + ' over the crest ' + crest.toFixed(3));
+      assert.ok(u.uGlass.value.z < 0.01 || u.uGlass.value.x + u.uGlass.value.y * 0.2 < crest + 0.05, 'beat ' + beat.toFixed(1) + ': the glass');
+      hid++;
+    }, { drops });
+    assert.ok(hid > 500, 'looked at ' + hid + ' frames');
+  }
+});
+
+test('Solines moves: the glass logo stays in the dusk as the sun sets behind it', function () {
+  const src = new Solines().materials()[0].fragmentShader;
+  assert.ok(/q\.y \+= sink;/.test(src) && /uGlass\.x - uSun\.x \+ uMove2\.x/.test(src), 'what counts from the sunk sun counts its way down back in');
+});
+
 test('Solines: on the drop the sun is the logo inside half a beat, whatever came before', function () {
   for (const a of CHAPTERS) {
     if (a === 'drop') continue;

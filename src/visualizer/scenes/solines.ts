@@ -161,7 +161,7 @@ float sunSoft(vec2 q, float blur) {
   float word = logoAt(q / uSun.w, clamp(log2(max(blur / uSun.w * 1024.0, 1.0)), 0.0, 7.0));
   return mix(ball, word, uSun.z);
 }
-vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x - uMove2.x)) / max(uGlass.y, 1e-3); }
+vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x + uMove2.x)) / max(uGlass.y, 1e-3); }
 
 // The dusk: the original's gradient around the sun, a band of haze on the horizon, no detail (the water mirrors it)
 vec3 duskAt(vec3 dir, vec2 q) {
@@ -359,18 +359,18 @@ void main() {
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
   float thin = gi / max(uGiant.x, 1e-3);
   float lace = 0.55 + 0.9 * texture2D(uNoise, w * vec2(0.05, 0.0125) + vec2(0.0, t * 0.01)).x;
-  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * (0.7 + 0.7 * uBuild) * uSun2.x;
+  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * (0.7 + 0.7 * uBuild) * uSun2.x * (1.0 - uMove2.y);
   float streak = texture2D(uNoise, w * vec2(0.22, 0.0125)).y * 0.6 + texture2D(uNoise, w * vec2(0.61, 0.025) + 0.3).z * 0.4;
-  col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * (0.5 + 0.8 * uKick * uInt);
+  col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * (0.5 + 0.8 * uKick * uInt) * (1.0 - uMove2.z);
   float sw = smoothstep(0.3, 1.2, h0 - gi) * back;
-  col += uMidC * sw * sw * 0.10 * uSun2.w * lace;
+  col += uMidC * sw * sw * 0.10 * uSun2.w * lace * (1.0 - uMove2.y);
   // pools of light under the nearest lines
   float qz = fract((p.y + uEye.z) / DZ + 0.5) - 0.5;
   float lit = smoothstep(120.0, 500.0, uLine.z);
   float pool = exp(-sq(qz * DZ / 0.8)) * exp(-p.y * 0.045) * smoothstep(0.5, 3.0, p.y) * (1.0 - uAir.x) * uLine.x * lit * moveLight(p.y);
   col += mix(uLn, uLn2, 0.5 + 0.5 * sin(p.x * 0.14 - uTime * 0.45)) * pool * (0.05 + 0.10 * sweepAt(p.y));
   // hairlines between the bundles: the water's own fine lines, bent by the ripples, in drifting patches
-  float hq = (p.y + uEye.z) / DZ * 6.0 + (r1.x * 5.0 + r2.y * 1.6) * (1.0 - 0.7 * uAir.x) + sin(p.x * 0.31 + uTime * 0.2) * 0.5;
+  float hq = (p.y + uEye.z) / DZ * 6.0 + (r1.x * 1.5 + r2.y * 0.45) * (1.0 - 0.5 * uAir.x) + sin(p.x * 0.31 + uTime * 0.2) * 0.5;
   float hw = fwidth(hq);
   float hair = (1.0 - smoothstep(0.0, 1.4 * hw + 0.02, abs(fract(hq) - 0.5))) * (1.0 - smoothstep(0.25, 0.7, hw));
   float some = smoothstep(0.42, 0.72, texture2D(uNoise, w * vec2(0.0125, 0.0125) + vec2(t * 0.002, 0.0)).z);
@@ -781,7 +781,7 @@ void main() {
     col += uHot * dust * ry * 2.4 * uSun2.z;
   }
   // out-of-focus orbs right in front of the lens
-  if (uLens.x > 0.003) {
+  if (uLens.x * (1.0 - uMove2.z) > 0.003) {
     vec2 p = v / uView.x * 0.5;
     for (int i = 0; i < 7; i++) {
       float i01 = float(i) / 7.0;
@@ -790,7 +790,7 @@ void main() {
       vec2 c = vec2((r.z * 2.0 - 1.0) * 0.95 + 0.05 * sin(uTime * 0.13 + float(i)), mod(r.y * 1.5 + uTime * 0.018 * (0.5 + r.w), 1.5) - 0.75);
       float d = length(p - c);
       float disc = 1.0 - smoothstep(R * 0.82, R, d);
-      col += mix(uLn, uHot, r.w) * disc * (0.030 + 0.045 * smoothstep(R * 0.7, R * 0.98, d)) * (0.7 + 0.5 * uBeat) * uLens.x;
+      col += mix(uLn, uHot, r.w) * disc * (0.030 + 0.045 * smoothstep(R * 0.7, R * 0.98, d)) * (0.7 + 0.5 * uBeat) * uLens.x * (1.0 - uMove2.z);
     }
   }
   // the drop: a ring of light opens from the sun
@@ -1048,6 +1048,7 @@ export function moveUniforms(f: Frame, lift: number, move: THREE.Vector4, move2:
   move2.set(sink, eS, eL, 1);
 }
 
+const STILL = new THREE.Vector4();
 const WHITE = new THREE.Color(1, 1, 1);
 /** The same hue at no more than luminance m: bright palettes (cyan, acid, white) would flood the bloom otherwise. */
 function cap(c: THREE.Color, m: number): THREE.Color {
@@ -1306,12 +1307,15 @@ export class Solines implements Scene {
     u.uAir.value.set(c.lift, c.veil * (1 + 0.45 * this.voice), c.tall * (1 + 0.25 * this.voice), still);
     u.uRide.value.set(ride, since, c.ride, c.arch);
     u.uRail.value.set(c.rail * hush, c.laid * (c.crest + 3), smooth(c.ride), 0);
-    // behind a giant wave the sun keeps close under the crest: nobody sees it, and its light crowds over the lip
+    // the giant wave swallows the sun: as it rises, sun and glass keep close behind its crest, where nobody sees them, and
+    // the light crowds over the lip (the crest over still water: they do not bob with the swell)
     const top = lerp(c.sunR, c.wordW * 0.26, clamp01(c.word));
-    const sunY = lerp(c.sunY, Math.max(c.sunY, Math.tan(Math.asin(over)) - top * 1.15), smooth((over - 0.12) / 0.2));
+    const lip = c.giant > 0.5 ? (c.giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
+    const under = smooth((lip - 0.05) / 0.13);
+    const sunY = lerp(c.sunY, lip - top * 1.15 - 0.03, under);
     u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
-    u.uGlass.value.set(c.glassY + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
+    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
