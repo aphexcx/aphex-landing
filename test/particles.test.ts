@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import * as fs from 'node:fs';
 import { Particles } from '../src/visualizer/scenes/particles';
 
 type Rnd = () => number;
@@ -348,6 +349,36 @@ test('Particles: coming in on its intro the story gathers the logo, not the wind
   }
 });
 
+test('Particles: what streams towards the lens ends behind it, in every chapter: nothing goes out in the middle of the picture', function () {
+  let farthest = 0;
+  for (const ch of CHAPTERS) {
+    const s = show(0), c = new Clock(140);
+    play(s, c, ch, 256, 256, null, function () { farthest = Math.max(farthest, s.p.camera.position.z); }, 0, 1 / 30);
+  }
+  const src = fs.readFileSync('src/visualizer/scenes/particles.ts', 'utf8');
+  // (the dust, the floor and the vortex: 'z = <near end> - mod(', or 'zz = ...')
+  const ends = Array.from(src.matchAll(/float zz? = ([\w.${}()]+) - mod\(/g)).map(function (m) { return m[1]; });
+  assert.equal(ends.length, 3, 'the streams: ' + ends);
+  const near = /const NEAR_Z = (\d+);/.exec(src);
+  for (const e of ends) {
+    const z = e === 'NEAR_Z' ? Number(near && near[1]) : Number(e);
+    assert.ok(z > farthest + 1, 'a stream ends at z ' + z + ', the lens goes as far back as ' + farthest.toFixed(1));
+  }
+});
+
+test('Particles: the ash remembers the letters by the music\'s phrases, not by the chapter\'s own count', function () {
+  // two breakdowns that begin at different places of the phrase remember on the same beats of the music
+  const on = function (begin: number): string {
+    const s = show(0), c = new Clock(140), beats: number[] = [];
+    c.beatPos = begin + 0.01;
+    let was = 0;
+    play(s, c, 'breakdown', 200 - begin % 16, 240, null, function () { const m = at(s).memory; if (m > 0 && was === 0) beats.push(Math.round(c.beatPos)); was = m; });
+    assert.ok(beats.length > 0, 'it remembers at all');
+    return beats.filter(function (b) { return b > 128; }).join();
+  };
+  assert.equal(on(64), on(71));
+});
+
 test('Particles: nothing it lights or moves the camera by steps in one frame, but for a beat and the drop', function () {
   // the levels a step would be seen in, and how far each may go in a sixtieth of a second
   const LEVELS: Array<[string, number, number]> = [['card.uGlow', 0, 0.02], ['card.uFlame', 0, 0.05], ['bodyU.uBody', 0, 0.05], ['bodyU.uBody', 2, 0.05], ['orbU.uOrb', 0, 0.04], ['sky.uAir', 0, 0.04],
@@ -360,23 +391,25 @@ test('Particles: nothing it lights or moves the camera by steps in one frame, bu
   for (const from of CHAPTERS) {
     for (const to of CHAPTERS) {
       if (to === 'drop' || to === from) continue;
+      for (const cut of [1.5, 5, 8.5, 12]) {
       const s = show(0), c = new Clock(128);
       let was: number[] | null = null, beat = -1;
       for (let i = 0; i < 60 * 14; i++) {
-        const b = i * 128 / 3600, ch = b < 12 ? from : to, inside = b < 12 ? b : b - 12;
+        const b = i * 128 / 3600, ch = b < cut ? from : to, inside = b < cut ? b : b - cut;
         const a = c.step(1 / 60, KICKLESS.indexOf(ch) >= 0);
         a.beat = a.kick = 0; a.bass = 0.5; a.intensity = 0.8; a.onKick = false;      // a flat sound: what steps now steps by itself
         const exit = Math.max(0, Math.min(1, (b - 20) / 8));
-        update(s, frame(a, { story: { chapter: ch, p: Math.min(1, inside / 16), beatsIn: inside, beatsLeft: null, toDrop: null, drops: 1, vocal: 0, source: 'decks', entered: i === 0 || (b >= 12 && b - 128 / 3600 < 12), from: null },
+        update(s, frame(a, { story: { chapter: ch, p: Math.min(1, inside / 16), beatsIn: inside, beatsLeft: null, toDrop: null, drops: 1, vocal: 0, source: 'decks', entered: i === 0 || (b >= cut && b - 128 / 3600 < cut), from: null },
           exit, moment: exit > 0 ? 'break' : null, own: exit > 0, moveBeats: exit > 0 ? 8 : 0 }));
         const now = levels(s);
         if (was && a.beatIndex === beat && !(from === 'drop' && b < 6)) {
           now.forEach(function (v, k) {
             const most = k < LEVELS.length ? LEVELS[k][2] : 0.16;
-            assert.ok(Math.abs(v - was![k]) < most, from + ' to ' + to + ', beat ' + b.toFixed(2) + ': ' + (k < LEVELS.length ? LEVELS[k][0] + '[' + LEVELS[k][1] + ']' : 'the camera (' + (k - LEVELS.length) + ')') + ' steps from ' + was![k] + ' to ' + v);
+            assert.ok(Math.abs(v - was![k]) < most, from + ' to ' + to + ' at beat ' + cut + ', beat ' + b.toFixed(2) + ': ' + (k < LEVELS.length ? LEVELS[k][0] + '[' + LEVELS[k][1] + ']' : 'the camera (' + (k - LEVELS.length) + ')') + ' steps from ' + was![k] + ' to ' + v);
           });
         }
         was = now; beat = a.beatIndex;
+      }
       }
     }
   }

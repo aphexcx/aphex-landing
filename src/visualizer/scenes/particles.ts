@@ -43,6 +43,7 @@ const N_EMBER = 36000;
 const N_BLAST = 6000;
 const N_ORB = 110;          // the breakdown's big soft lights
 const N_BIRD = 8400;        // the peak's flock: 28 birds of 300 sparks
+const NEAR_Z = 30;          // where what streams towards the lens ends: behind the lens, wherever a chapter puts it
 const FLOOR_NX = 150;
 const FLOOR_NZ = 120;
 const LOGO_DEPTH = 0.5;
@@ -60,6 +61,7 @@ const STATE = NVEC * 4;
 // particle as a screen-space capsule from its earlier position to its current one, sized by perspective and focus.
 const HEAD = GLSL_COMMON + /* glsl */ `
 #define FLOOR_Y ${FLOOR_Y.toFixed(2)}
+#define NEAR_Z ${NEAR_Z.toFixed(1)}
 struct St {
   vec4 a;  // time, travel, the kick's spring, the last kick's shock radius
   vec4 b;  // that shock's amp, the swarm's morph, the swarm's pulse, the logo's hop
@@ -164,7 +166,7 @@ vec4 cloudOf(vec4 q, St s) {
   p += 0.75 * sin(p.yzx * 1.03 + vec3(4.1, 2.2, 0.7) + t * vec3(0.21, 0.26, 0.19));
   p += 0.3 * sin(p.zxy * 2.3 + vec3(1.1, 5.2, 3.7) - t * vec3(0.33, 0.29, 0.37));
   // risen out of it, it is a sea of ash below, and a great swell rolls across it
-  float swell = exp(-sq((p.x + 0.35 * p.z + 55.0 - mod(t * 2.6, 110.0)) * 0.17));
+  float swell = exp(-sq((p.x + 0.35 * p.z + 65.0 - mod(t * 2.6, 130.0)) * 0.17));
   p.y = mix(p.y, p.y * 0.30 - 2.9 + 3.4 * swell, s.i.y);
   // a kick, where there is one (the intro), runs out through it as a front of light
   float front = 1.0 + 3.0 * shock(length(p), s, 0.35, 1.5);
@@ -467,10 +469,10 @@ vec4 shape(float s, St st) {
     return vec4(q, 0.25 + 1.9 * (1.0 - tail) * (1.0 - tail));
   }
   // vortex: a spiral tunnel pouring out from behind the logo and past the camera
-  float zz = 14.0 - mod(r.x * 80.0 - tr * 2.5, 80.0);
+  float zz = NEAR_Z - mod(r.x * 80.0 - tr * 2.5, 80.0);
   float rad = 6.2 + 1.1 * sin(zz * 0.13 + t * 0.4) + (r.z - 0.5) * 1.4;
   float th = r.y * TAU + zz * 0.11 + spin * 0.6;
-  return vec4(cos(th) * rad, sin(th) * rad * 0.8, zz, smoothstep(-66.0, -50.0, zz));
+  return vec4(cos(th) * rad, sin(th) * rad * 0.8, zz, 1.4 * smoothstep(-50.0, -34.0, zz));
 }
 
 // ---- The phoenix's wings ----
@@ -666,9 +668,13 @@ void main() {
   vec4 look, look0;
   vec4 q1 = swarmPos(s, look);
   float free = 1.0 - max(max(max(s.f.x, s.g.w), look.x), s.h.w);   // simply circling the logo
-  float comet = step(0.986, aB.w) * step(0.99, free);
-  if (comet > 0.5) { s0 = s; s0.a.y -= 0.5; s0.c.z -= 0.3; }
   vec4 q0 = swarmPos(s0, look0);
+  float comet = step(0.986, aB.w) * smoothstep(0.55, 1.0, free);   // its tail draws in as it leaves the swarm
+  if (comet > 0.0) {
+    s0 = s; s0.a.y -= 0.5; s0.c.z -= 0.3;
+    vec4 far = swarmPos(s0, look0);
+    q0.xyz = mix(q0.xyz, dot(far.xyz - q1.xyz, far.xyz - q1.xyz) < 36.0 ? far.xyz : q1.xyz, comet);
+  }
   float big = step(0.97, aB.z);
   float size = (0.011 + 0.014 * aB.y) * (1.0 + 2.0 * big + 0.8 * comet) * mix(1.0, 1.4, look.x);
   // colour by depth: sparks in front of the logo run hot, those behind it cool
@@ -758,7 +764,7 @@ void main() {
 // Dust and motes in a box round the camera's path, streaming past with the journey. aA: where; aB: random.
 const DUST_VS = HEAD + /* glsl */ `
 vec3 dustPos(St s) {
-  float z = 20.0 - mod(aA.z * 64.0 - s.a.y * 2.0, 64.0);
+  float z = NEAR_Z - mod(aA.z * 64.0 - s.a.y * 2.0, 64.0);
   return vec3((aA.x - 0.5) * 64.0 + sin(s.a.x * 0.3 + aB.x * 20.0) * 0.5,
               -6.0 + aA.y * 22.0 + cos(s.a.x * 0.25 + aB.y * 20.0) * 0.4, z);
 }
@@ -769,7 +775,7 @@ void main() {
   float mote = step(0.955, aB.z);
   float size = (0.012 + 0.016 * aB.y) * (1.0 + 4.0 * mote);
   // (out of the burst it comes back behind the front)
-  float fade = smoothstep(-44.0, -30.0, p1.z) * revealOf(length(p1), s.e.y);
+  float fade = smoothstep(-34.0, -22.0, p1.z) * revealOf(length(p1), s.e.y);
   vec3 c = mix(uSwB, uSwA, aB.x) * (0.07 + 0.22 * mote) * fade * (0.8 + 0.3 * uBeat * uInt);
   float g = glintOf(aB.w, s.a.x, uGlintP * 3.0) * fade;
   emit(p1, p0, size, c + uHot * g * 0.3, g, 0.0, uMaxStreak * 1.5, 1.5, 1.0);
@@ -779,7 +785,7 @@ void main() {
 // from under the logo on every kick. aA.xy: grid place (0..1).
 const FLOOR_VS = HEAD + /* glsl */ `
 vec3 floorPos(St s, out float ring) {
-  float z = 16.0 - mod(aA.y * 64.0 - s.a.y * 2.0, 64.0);
+  float z = NEAR_Z - mod(aA.y * 64.0 - s.a.y * 2.0, 64.0);
   vec3 p = vec3((aA.x - 0.5) * 96.0, FLOOR_Y, z);
   float r = length(p.xz);
   p.y += 0.2 * (0.35 + uBass) * sin(r * 0.7 - s.a.x * 2.4) * exp(-r * 0.035);
@@ -793,7 +799,7 @@ void main() {
   vec3 p1 = floorPos(s, ring);
   vec3 p0 = floorPos(ago(), ring0);
   float dist = length(p1 - cameraPosition);
-  float fog = exp(-dist * 0.035) * smoothstep(-48.0, -36.0, p1.z);
+  float fog = exp(-dist * 0.035) * smoothstep(-34.0, -22.0, p1.z);
   vec3 c = mix(uSwB, uLogoA, min(1.0, ring)) * (0.12 + 2.2 * ring) * fog * (0.85 + 0.3 * uBeat * uInt)
           * (0.3 + 0.7 * clamp(uInt, 0.0, 1.0));
   // the storm's pull bends it in towards the middle; the fire lights it from under the logo; in the cloud it is gone
@@ -1609,9 +1615,9 @@ export class Particles extends Base {
       this.gather = glide(this.gather, ch === 'intro' ? 1 : 0, db / 3, db / 3);
       // the debris hangs in the air through the drop; then the wings and the swarm take it up
       this.debris = ch === 'drop' ? this.debris : glide(this.debris, 0, 0, db / 8);
-      // In a long breakdown the ash remembers the letters, now and then
-      const m48 = (st.beatsIn - 36) % 48;
-      this.memory = glide(this.memory, ch === 'breakdown' && st.beatsIn > 36 && m48 < 14 ? 1 : 0, db / 7, db / 7);
+      // In a long breakdown the ash remembers the letters: in every third phrase of the music, once the wind has them all
+      const third = Math.floor(a.beatIndex / 16) % 3 === 0;
+      this.memory = glide(this.memory, ch === 'breakdown' && st.beatsIn > 24 && third ? 1 : 0, db / 7, db / 7);
       // The wings beat on the bar. When the bar jumps (a loop, a cue) they catch up with it within three beats, never backwards
       const off = bar - this.flap - db / 4;
       this.flap += db / 4 + Math.max(-0.17 * db, Math.min(0.17 * db, off - Math.round(off)));
