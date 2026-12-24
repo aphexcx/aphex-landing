@@ -1251,7 +1251,7 @@ const POD: Lane[] = [
   { x: 5.4, y: 6.0, z: -9, size: 5.2, pace: 1.04, from: 0 },   // her calf beside her
   { x: -11, y: -0.5, z: 12, size: 13, pace: 0.9, from: 0 },
   { x: 11, y: -5.5, z: 40, size: 12, pace: 0.95, from: 0 },
-  { x: -20, y: 9, z: 62, size: 16, pace: 0.8, from: 0 },
+  { x: -7.5, y: 7.2, z: 54, size: 15, pace: 1, from: 0 },      // comes over us in the middle of a long breakdown
   { x: 16, y: 7, z: 24, size: 12, pace: 0.85, from: 1 },
   { x: -7, y: -8.5, z: 14, size: 11, pace: 0.92, from: 1 },
 ];
