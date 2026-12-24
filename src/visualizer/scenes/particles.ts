@@ -188,9 +188,9 @@ vec4 stormOf(vec4 q, float r2, St s) {
     float r3 = rad * (0.82 + 0.20 * i) * (1.0 + 0.10 * sin(a * 3.0 + s.a.x * 1.3 + i));
     float wave = 0.20 * r3 * sin(a + i * 2.1 + s.a.x * 0.6);
     p = vec3(cos(a) * r3, wave + (q.z - 0.5) * (0.10 + 0.05 * R * out1), sin(a) * r3);
-    float lean = (i - 1.0) * (0.62 - 0.25 * T);
+    float lean = (i - 1.0) * (0.36 - 0.16 * T);
     p.yz = rot(lean * cos(s.a.x * 0.17 + i)) * p.yz;
-    p.xy = rot(lean * sin(s.a.x * 0.13 + i * 1.7) + (i - 1.0) * 0.28) * p.xy;
+    p.xy = rot(lean * sin(s.a.x * 0.13 + i * 1.7) + (i - 1.0) * 0.16) * p.xy;
     heat = 1.0 + 1.3 * k * k;
   } else {
     float id = floor(q.y * 58.0);
@@ -200,7 +200,7 @@ vec4 stormOf(vec4 q, float r2, St s) {
     p = vec3(cos(a) * rr, z * 0.85, sin(a) * rr) * far + (vec3(q.z, q.w, fract(q.z * 31.0)) - 0.5) * (0.06 + 0.085 * far);
     heat = 0.9 + 2.0 * k * k;
   }
-  p.yz = rot(-0.55 - 0.10 * sin(s.a.x * 0.31) - 0.2 * T) * p.yz;
+  p.yz = rot(-0.62 - 0.10 * sin(s.a.x * 0.31) - 0.32 * T) * p.yz;
   p.xy = rot(0.16 * sin(s.a.x * 0.23)) * p.xy;
   // it beats with the music, harder as it tightens; and draws one last breath in before the drop
   p *= (1.0 + 0.16 * T * exp(-uPhase * 5.0)) * (1.0 - 0.75 * uHush);
@@ -564,6 +564,7 @@ float own() { return fract(aB.w * 5.37 + aA.w * 3.11); }   // the spark's random
 float wingShare(St s, float r) { return step(aB.w, 0.82) * smoothstep(r * 0.4, r * 0.4 + 0.6, min(1.0, s.g.x * 1.6)); }
 vec4 swarmPos(St s, out vec4 look) {                          // look: wing share, along the arm, row, heat
   look = vec4(0.0);
+  s.f.x = min(1.0, s.f.x * (1.0 + 1.9 * s.f.y));             // in the intro the logo gathers first, the swarm after it
   float size = mix(1.0, 1.75, clamp((s.e.z - 1.0) / ${(BIG - 1).toFixed(2)}, 0.0, 1.0));   // round the big logo its shapes are bigger
   float wing = s.g.x > 0.0 ? wingShare(s, fract(aB.z * 3.3)) : 0.0;
   vec4 P = vec4(0.0);
@@ -764,17 +765,18 @@ vec4 birdPos(St s) {
   vec4 h = vec4(hash11(wedge * 3.1 + 1.0), hash11(wedge * 5.7 + 2.0), hash11(wedge * 9.3 + 3.0), hash11(id * 1.7 + 4.0));
   float way = h.z < 0.35 ? -1.0 : 1.0;
   float rank = floor((j + 1.0) * 0.5), flank = mod(j, 2.0) < 0.5 ? 1.0 : -1.0;
-  float a = way * (s.a.x * (0.30 + 0.12 * h.x) - rank * 0.10 - 0.02 * h.w) + (wedge + 0.4 * h.y) * 0.785;
+  float a = way * (s.a.x * (0.30 + 0.12 * h.x) - rank * 0.17 - 0.03 * h.w) + (wedge + 0.4 * h.y) * 0.785;
   vec3 c = pathOf(h, a);
   vec3 fwd = unit(pathOf(h, a + 0.03 * way) - c);
   vec3 right = unit(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(right, fwd);
-  c += right * flank * rank * 1.25;
+  vec3 place = right * flank * rank * 1.5 + vec3(0.0, (h.w - 0.5) * 1.7 - rank * 0.25, 0.0);
+  c += place;
   vec3 p;
   float light;
   if (aA.y > 0.66) {                                  // the fire it trails
     float k = aA.z;
-    p = pathOf(h, a - way * (0.03 + k * 0.42)) + right * flank * rank * 1.25;
+    p = pathOf(h, a - way * (0.03 + k * 0.42)) + place;
     p += vec3(sin(s.a.x * 1.3 + k * 3.0 + h.w * 30.0), cos(s.a.x * 1.1 + k * 3.5), 0.0) * k * 0.2 + (aB.xyz - 0.5) * (0.10 + k * 1.1);
     light = 0.36 * (1.0 - k) * (1.0 - k);
   } else {
@@ -903,9 +905,9 @@ void main() {
   }
   // the storm's heart: a point of light with rays, beating
   if (uAir.z > 0.0) {
-    float T = uAir.z;
+    float T = uAir.z, there = smoothstep(0.0, 0.18, T);
     float pulse = 0.75 + 0.5 * exp(-uPhase * 4.0);
-    float core = exp(-l * l * mix(18.0, 260.0, T)) * (0.25 + 3.2 * T * T) + exp(-l * mix(5.0, 7.5, T)) * 0.42 * T;
+    float core = exp(-l * l * mix(18.0, 260.0, T)) * (0.25 * there + 3.2 * T * T) + exp(-l * mix(5.0, 7.5, T)) * 0.42 * T;
     float spike = exp(-abs(q.y) * 90.0) * exp(-abs(q.x) * mix(6.0, 2.2, T)) * T * T * 0.9;
     float fan = pow(vn(vec3(dq * 5.0, uClock * 0.5)), 4.0) * exp(-l * 2.4) * T * 1.1;
     col *= 1.0 - 0.7 * uHush;
@@ -1674,7 +1676,7 @@ export class Particles extends Base {
     const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash);
     const gust = (a.kick || 0) * hit;
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * Math.max(s8.fire, s8.coal));
-    this.card.uFlame.value.set(s8.fire * lg, gust, s8.coal);
+    this.card.uFlame.value.set(s8.fire * lg * lg * lg, gust, s8.coal);
     this.cardMesh.scale.setScalar(s8.big);
     this.cardMesh.position.set(0, this.hop, 0.19 * (0.75 + 0.25 * s8.big));   // just behind the body
     this.cardMesh.visible = lg > 0;
