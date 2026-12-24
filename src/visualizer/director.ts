@@ -159,6 +159,8 @@ export class Director {
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
   private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
   locked: Scene | null = null;
+  /** The show on screen was picked with a key, or a lock, since the last hand-over. */
+  keyed = false;
   /** The show is on: false while the page makes its scenes ready for the first time (main.ts). The first story begins with it. */
   open = true;
   /** When a lock from the keys lets go (a lock from the URL never does). */
@@ -315,6 +317,7 @@ export class Director {
       if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
       return true;
     }
+    this.keyed = false;
     return this.begin(drop ? 'drop' : 'phrase', named || this.pick(), a);
   }
 
@@ -359,6 +362,7 @@ export class Director {
    * nothing happens when that comes to the show on screen. True when a show is on its way.
    */
   private begin(moment: Moment, scene: Scene, a: AudioFrame, force?: HandOver): boolean {
+    if (moment === 'manual') this.keyed = true;
     const c = this.change;
     if (c && this.prev) {
       // A change to a show of the change under way turns it, never snaps it: on to the arriving show, or back to

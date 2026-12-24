@@ -20,7 +20,7 @@ test('the made-up track tells a whole story', function () {
 
 test('with no deck the frame is the microphone\'s, untouched', function () {
   const d = new Decks(function () { return 0; });
-  const show = { cur: { scene: { name: 'x' } }, scenes: [], handOver: function () { assert.fail('no deck hands over'); } };
+  const show = { cur: { scene: { name: 'x' } }, scenes: [], keyed: false, handOver: function () { assert.fail('no deck hands over'); } };
   for (let i = 0; i < 200; i++) {
     const a = heard(i / 60, 1 / 60, i / 30), was = Object.assign({}, a);
     assert.equal(d.step(a, show), null);
@@ -302,15 +302,14 @@ test('without a mixer a newer deck takes over after 128 beats, once the old trac
   assert.equal(c.calls.length, 1, 'nor before 128 beats of the new one');
 });
 
-test('a track taken off the air with nobody else on it keeps the lead; the end of the music gives it back', function () {
+test('a track taken off the air with nobody else on it gives the lead back to the microphone', function () {
   const b = new Booth();
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(64) });
   b.run(3);
   b.set(1, { onAir: false });
-  b.run(20);
-  assert.notEqual(b.lead, null);
-  b.set(1, { playing: false });
-  b.run(2.5);
+  b.run(1.9);
+  assert.notEqual(b.lead, null, 'a cut on the fader is none');
+  b.run(0.3);
   assert.equal(b.lead, null);
   b.set(1, { playing: true, onAir: true });
   b.run(1);
@@ -402,7 +401,7 @@ test('after a cue off the beat the page is on the deck\'s beats again within hal
 });
 
 test('a mistake in Afik\'s two files is left out and said, and costs nothing else', function () {
-  const show = { cur: { scene: { name: 'Horizon' } }, scenes: [{ name: 'Horizon' }, { name: 'Black Hole' }], handOver: function () { /* */ } };
+  const show = { cur: { scene: { name: 'Horizon' } }, scenes: [{ name: 'Horizon' }, { name: 'Black Hole' }], keyed: false, handOver: function () { /* */ } };
   const good = { id: 'A|nobody|167', starts: [{ chapter: 'intro', bar: 1 }, { chapter: 'drop', bar: 9 }] };
   const rows: [unknown, unknown, RegExp | null][] = [
     [{ x: 'horizon', y: 'Black Hole', z: 'blackhole' }, [good], null],
@@ -465,7 +464,7 @@ test('a socket that closes is opened again, and the pairing is read before the f
   try {
     const decks = connectDecks('ws://127.0.0.1:1/deck');
     const calls: (string | null)[] = [];
-    const show = { cur: { scene: { name: 'x' } }, scenes: [{ name: 'Horizon' }], handOver: function (n: string | null) { calls.push(n); } };
+    const show = { cur: { scene: { name: 'x' } }, scenes: [{ name: 'Horizon' }], keyed: false, handOver: function (n: string | null) { calls.push(n); } };
     sockets[0].onopen();
     sockets[0].onmessage({ data: '{"t":"track","deck":1,"analysis":' + JSON.stringify(Object.assign({}, track('A'), { wave: null, vocal: null })) + '}' });
     sockets[0].onmessage({ data: '{"t":"pos","deck":1,"ms":500,"bpm":138,"playing":true,"onAir":true,"master":true,"at":1}' });

@@ -39,7 +39,8 @@ export class Booth {
   ear: Partial<AudioFrame> = {};
   frames: { t: number; lead: Lead | null; a: AudioFrame }[] = [];
   private said = -1;
-  show: Show & { booth?: Booth } = {
+  show: Show & { booth?: Booth; keyed: boolean } = {
+    keyed: false,
     booth: this as Booth,
     scenes: ['first', 'horizon', 'sign', 'blackhole'].map(function (name) { return { name }; }),
     get cur() { return { scene: { name: this.booth!.scene } }; },

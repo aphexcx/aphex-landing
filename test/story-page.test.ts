@@ -192,3 +192,18 @@ test('on a mix on the drop the page flashes once: only the share the hand-over l
     assert.equal(flash, own ? 0 : HAND_OVERS[styleOf(style as never)].flash, style + (own ? ', its own drop' : ''));
   }
 });
+
+test('a scene picked with a key stays when the track\'s data comes after it; the next track has its own again', function () {
+  const b = new Page({ 'A|nobody|167': 'nixie', 'B|nobody|167': 'sign' });
+  b.load(1, null, { playing: true, onAir: true, ms: at(first('outro') - 90) });
+  b.run(20);
+  b.director.jump(b.scenes[3], b.a); // Shift and an arrow
+  b.run(1);
+  assert.equal(b.on1, 'Lattice');
+  b.data(1, track('A'));
+  b.beats(40);
+  assert.deepEqual([b.on1, b.story.source], ['Lattice', 'decks']);
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) });
+  b.beats(60);
+  assert.equal(b.on1, 'Sign');
+});
