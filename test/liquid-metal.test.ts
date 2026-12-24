@@ -161,17 +161,71 @@ test('beat: every push into the ripples is bounded in every chapter, and the lis
 });
 
 test('beat: a groove\'s splashes land off the letters, over and under the H too; and so do the storm\'s', function () {
-  const rows: Array<[Chapter, number, number]> = [['groove', 0.3, 0.1], ['peak', 0.5, 0.05]];
-  rows.forEach(function ([c, bx, by]) {
+  (['groove', 'peak'] as Chapter[]).forEach(function (c) {
     let spots = 0, over = 0;
     play([[c, 700]], { each: function (u, f) {
       if (!f.audio.onKick) return;
-      const x = u.lmFall[8], y = u.lmFall[9]; // the newest kick's splash
+      const x = u.lmFall[8], y = u.lmFall[9], bx = 1.05 * u.lmLetA[0], by = 0.2 * u.lmLetA[0]; // the newest kick's splash; the letters
       spots++;
       assert.ok(Math.abs(x) >= bx || Math.abs(y) >= by, c + ': a splash on the letters at ' + x + ', ' + y);
       if (Math.abs(x) < 0.12) over++;
     } });
     assert.ok(spots > 600 && over > spots * 0.02, c + ': ' + spots + ' spots, ' + over + ' over and under the H');
+  });
+});
+
+/** Where a spot of the scene is on a 16:9 screen, 0..1 from the left and from the bottom, by the shader's camera. */
+function onScreen(u: Snap, x: number, y: number, z: number): [number, number] {
+  const [pitch, yaw, dist, ly] = u.lmCam, [lx, lz, roll] = u.lmCamB;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const turn = function (v: number[]): number[] { return [cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]]; };
+  const fw = turn([0, sp, -cp]), up = turn([0, cp, sp]), rt = turn([1, 0, 0]), ro = turn([0, -dist * sp, dist * cp]);
+  const d = [x - ro[0] - lx, y - ro[1] - ly, z - ro[2] - lz];
+  const dot = function (a: number[]): number { return a[0] * d[0] + a[1] * d[1] + a[2] * d[2]; };
+  const px = dot(rt) / dot(fw) / 0.6, py = dot(up) / dot(fw) / 0.6, cr = Math.cos(roll), sr = Math.sin(roll);
+  return [(cr * px + sr * py) / (16 / 9) + 0.5, -sr * px + cr * py + 0.5];
+}
+/** The logo's box on the screen: [left, right, bottom, top]. */
+function logoBox(u: Snap): number[] {
+  const [S, stand, deep] = u.lmLetA, xs: number[] = [], ys: number[] = [];
+  [-1, 1].forEach(function (lx) { [-0.2, 0.2].forEach(function (ly) {
+    const p = onScreen(u, lx * S, ly * S * Math.cos(stand), deep + ly * S * Math.sin(stand));
+    xs.push(p[0]); ys.push(p[1]);
+  }); });
+  return [Math.min.apply(null, xs), Math.max.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, ys)];
+}
+test('story: the logo is whole on the screen wherever it stands, small until the drop and big after it, its feet out of the metal', function () {
+  const rows: Array<[string, Part[], number, number, number]> = [ // parts, from which beat, the narrowest and the widest it may be
+    ['groove', [['groove', 128]], 8, 0.36, 0.56], ['first breakdown', [['breakdown', 160]], 0, 0.3, 0.56],
+    ['second breakdown', [['drop', 16], ['breakdown', 200]], 32, 0.36, 0.62], ['the drop', [['drop', 16]], 4, 0.6, 0.96], ['the peak', [['drop', 16], ['peak', 128]], 28, 0.7, 0.96],
+  ];
+  rows.forEach(function ([name, parts, from, least, most]) {
+    play(parts, { each: function (u, f, i) {
+      if (f.beats < from || i % 6) return;
+      const [l, r, b, t] = logoBox(u), at = name + ' at beat ' + f.beats.toFixed(1) + ': ';
+      assert.ok(l > 0.005 && r < 0.995 && b > 0.02 && t < 0.98, at + 'cut off, ' + [l, r, b, t].map(function (v) { return v.toFixed(2); }));
+      assert.ok(r - l >= least && r - l <= most, at + ((r - l) * 100).toFixed(0) + '% of the width');
+      if (u.lmLetA[1] > 1.5) assert.ok(u.lmLetA[2] - 0.2 * u.lmLetA[0] > 0, at + 'its feet are under the metal');
+    } });
+  });
+});
+
+test('story: the drops of a breakdown fall beside the letters, not on them and not before them, in every look', function () {
+  [[['breakdown', 160]], [['drop', 16], ['breakdown', 160]]].forEach(function (parts) {
+    let seen = 0;
+    play(parts as Part[], { each: function (u, f, i) {
+      if (f.story.chapter !== 'breakdown' || f.story.beatsIn % 32 < 14 || i % 5) return; // (once the camera stands in its look)
+      const [l, r, b, t] = logoBox(u), S = u.lmLetA[0];
+      for (let k = 0; k < 2; k++) {
+        const [x, y, age, size] = u.lmFall.slice(k * 4, k * 4 + 4);
+        if (size < 0.004 || age < -0.5 || age > 2.6) continue;
+        seen++;
+        if (u.lmLetA[1] < 0.2) assert.ok(Math.abs(x) > S + 0.02 || Math.abs(y) > 0.2 * S + 0.05, 'a drop on the logo at ' + x + ', ' + y);
+        const column = size * 4.6 * Math.sin(Math.PI * Math.min(1, Math.max(0, (age - 0.35) / 2.5))), top = onScreen(u, x, y, Math.max(column, 0.01));
+        assert.ok(!(top[0] > l && top[0] < r && top[1] > b + 0.35 * (t - b) && top[1] < t + 0.02), 'a column before the logo at beat ' + f.story.beatsIn.toFixed(1) + ' (drop ' + k + '): ' + top.map(function (v) { return v.toFixed(2); }) + ', the logo ' + [l, r, b, t].map(function (v) { return v.toFixed(2); }));
+      }
+    } });
+    assert.ok(seen > 100, 'drops seen: ' + seen);
   });
 });
 
@@ -275,7 +329,7 @@ test('story: between two chapters every value stays between where it was and whe
   });
 });
 
-test('story: a DJ loops the last two beats of the build eight times, then lets it drop: nothing piles up, and the drop is the drop', function () {
+test('story: a DJ loops and rolls the end of the build, then lets it drop: nothing flickers, jumps or piles up, and the drop is the drop', function () {
   const parts: Part[] = [['build', 32]];
   const s = liquidMetal();
   play(parts, { scene: s });
@@ -290,13 +344,20 @@ test('story: a DJ loops the last two beats of the build eight times, then lets i
     t += 1 / 60; pos += BPM / 3600;
     return snapshot(s);
   };
-  for (let loop = 0; loop < 8; loop++) for (let b = 30; b < 32; b += BPM / 3600) {
-    const u = frameAt(b, 'build', false), now = shownOf(u);
-    assert.deepEqual(finite(u), []);
-    assert.ok(u.lmSea[2] < 0.2 && u.lmGiant[3] > 0.08 && u.lmGiant[3] < 0.16 && u.lmGiant[2] > 0 && u.lmGiant[2] < 0.5, 'loop ' + loop + ': the spikes ' + u.lmSea[2] + ', the great drop ' + u.lmGiant);
-    now.forEach(function (v, i) { assert.ok(Math.abs(v - prev[i]) < 0.06, 'loop ' + loop + ': value ' + i + ' jumps from ' + prev[i] + ' to ' + v); });
-    prev = now;
-  }
+  // two beats eight times, then a beat, a half and a quarter, again and again: no light flickers, the great drop, once on
+  // its way, does not climb back, and nothing jumps
+  let low = Infinity;
+  [2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25].forEach(function (len, loop) {
+    for (let b = 32 - len; b < 32; b += BPM / 3600) {
+      const u = frameAt(b, 'build', false), now = shownOf(u), was = prev;
+      assert.deepEqual(finite(u), []);
+      assert.ok(u.lmSea[2] < 0.2 && u.lmGiant[3] > 0.08 && u.lmGiant[3] < 0.16 && u.lmGiant[2] > 0, 'loop ' + loop + ': the spikes ' + u.lmSea[2] + ', the great drop ' + u.lmGiant);
+      low = Math.min(low, u.lmGiant[2]);
+      assert.ok(loop === 0 || u.lmGiant[2] < low + 0.1, 'loop ' + loop + ': the great drop climbed back to ' + u.lmGiant[2] + ' from ' + low);
+      now.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < 0.03, 'loop ' + loop + ' of ' + len + ' beats: value ' + i + ' jumps from ' + was[i] + ' to ' + v); });
+      prev = now;
+    }
+  });
   const hit = frameAt(0, 'drop', true);
   assert.equal(hit.lmGiant[3], 0);
   assert.ok(hit.lmBolt[3] > 3);
@@ -349,15 +410,14 @@ test('story: the build is one rise, and the great drop is down on the drop\'s fi
 
 test('story: a drop changes the scene for good, and the second breakdown, build and storm are bigger than the first', function () {
   const at = function (c: Chapter, drops: number): Pose { return poseOf(Object.assign({}, STORY_AT_REST, { chapter: c, drops, beatsIn: 20, p: 0.5 }), 0).pose; };
-  assert.ok(at('groove', 0).size < 0.35 && at('peak', 1).size >= 0.5, 'small letters, then giant ones');
-  assert.ok(at('peak', 1).stand > 1.5 && at('groove', 0).stand === 0, 'lying in the pool, then standing over it');
+  assert.ok(at('groove', 0).size < 0.3 && at('breakdown', 1).size < 0.35 && at('build', 1).lit === 0 && at('peak', 1).size >= 0.5, 'small letters through the story, giant ones from the drop');
   assert.ok(at('breakdown', 1).size > at('breakdown', 0).size && at('build', 1).spikes > at('build', 0).spikes && at('peak', 2).sea > at('peak', 1).sea);
 });
 
 test('story: the march begins above all that stands (lmBake.w): the pool, the spikes, the crown, the columns', function () {
   play([['groove', 24], ['breakdown', 40], ['build', 32], ['drop', 16], ['peak', 32], ['outro', 24]], { each: function (u, f) {
     const top = u.lmBake[3];
-    const pool = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.55 + u.lmSea[2] * (1.25 + u.lmSpike[2]) + u.lmRing[1] + 0.012;
+    const pool = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.55 + u.lmSea[2] * (1.25 + u.lmSpike[2] + 1.25 * (1 - u.lmSpike[3])) + u.lmWave[1] + u.lmRing[1] + 0.012;
     assert.ok(top >= pool, 'the pool stands at ' + pool + ', the march begins at ' + top + ' (beat ' + f.beats.toFixed(1) + ')');
     assert.ok(u.lmCrown[1] === 0 || top >= u.lmCrown[1] * 1.34 + 0.02, 'the crown at beat ' + f.beats.toFixed(1));
     for (let i = 0; i < 4; i++) if (u.lmFall[i * 4 + 2] > 0.35 && u.lmFall[i * 4 + 2] < 2.85) assert.ok(top >= u.lmFall[i * 4 + 3] * 5.3, 'a column');
@@ -372,7 +432,9 @@ test('story: the camera never goes under the metal, and nothing that stands or f
       let was: Snap | null = null;
       play([[from, 9.4], [to, 20]], { variant: 3, each: function (u, f) {
         const z = u.lmCam[2] * Math.cos(u.lmCam[0]) + u.lmCamB[1];
-        const crest = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.05 + u.lmSea[2] * (1.25 + u.lmSpike[2]) + 0.012;
+        // (the great wave of a phrase as high as it is where the camera is; the build's mound is in the middle, far from it)
+        const camY = u.lmCam[3] - Math.cos(u.lmCam[1]) * Math.sin(u.lmCam[0]) * u.lmCam[2], off = (camY - u.lmWave[0]) / u.lmWave[2];
+        const crest = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.05 + u.lmWave[1] * Math.exp(-off * off / 1.7) + u.lmSea[2] * (1.25 + u.lmSpike[2]) + 0.012;
         assert.ok(z > crest + 0.03, label + ': the camera at ' + z.toFixed(3) + ', the metal up to ' + crest.toFixed(3) + ' at beat ' + f.beats.toFixed(1));
         const last = was;
         if (last && !(f.story.entered && to === 'drop')) {
