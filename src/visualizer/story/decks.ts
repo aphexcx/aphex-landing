@@ -142,6 +142,12 @@ interface Deck {
   onAt: number;
 }
 
+/** All that is known of a deck when only its track's name is: at first, and again after every load. */
+function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
+  return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
+    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, since: NaN, onAt: -Infinity };
+}
+
 // ---- The socket's frames ----
 
 /** One text frame of the socket; null when it is none the page knows. */
@@ -296,7 +302,7 @@ export class Decks {
     // ('devices' needs no rule: a deck that left the network is not heard any more, and every pos says if a mixer reports)
     if (m.t === 'track') {
       const d = this.deck(m.deck);
-      if (m.ref !== d.ref) { this.loaded(d); d.ref = m.ref; }
+      if (m.ref !== d.ref) this.loaded(d, m.ref);
       if (m.analysis && !d.failed) this.read(d, m.analysis); // without data it says nothing: what is here stays
     } else if (m.t === 'pos' && isFinite(m.ms)) {
       const d = this.deck(m.deck);
@@ -315,24 +321,20 @@ export class Decks {
   private deck(n: number): Deck {
     let d = this.decks.filter(function (x) { return x.n === n; })[0];
     if (!d) {
-      d = { n, ref: undefined, load: 0, id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false,
-        onAir: null, master: false, got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, since: NaN, onAt: -Infinity };
-      this.loaded(d);
+      d = Object.assign({ n, ref: undefined, load: ++this.loads }, unheard());
       this.decks.push(d);
       this.decks.sort(function (x, y) { return x.n - y.n; });
     }
     return d;
   }
 
-  /** Another track on the deck: nothing that was about the one before stays, and if that one led, nobody does. */
-  private loaded(d: Deck): void {
+  /**
+   * Another track on the deck: nothing that was about the one before stays, and if that one led, nobody does. Whether the
+   * new one plays, on the air or not, and where, its own first position says: that can be a fifth of a second away.
+   */
+  private loaded(d: Deck, ref: string | null): void {
     if (this.lead && this.lead.deck === d) this.lead = null;
-    d.load = ++this.loads;
-    d.id = d.data = d.track = null;
-    d.paired = d.said = d.failed = false;
-    d.pos = d.told = d.from = NaN;
-    d.since = NaN;
-    d.onAt = -Infinity;
+    Object.assign(d, unheard(), { ref, load: ++this.loads });
   }
 
   /** Takes the deck's data, part by part, and works out what can be followed. What cannot be used is said once, and never thrown. */
