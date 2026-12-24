@@ -668,6 +668,7 @@ void main() {
       bool hole = false;
       if (t.x > 1.0) { t.x -= 1.0; path = path * 3.0 + 1.0; } else if (t.y > 1.0) { t.y -= 1.0; path = path * 3.0 + 2.0; } else if (t.z > 1.0) { t.z -= 1.0; path = path * 3.0; } else { hole = true; t = 1.0 - t; }
       e = t / (w * scale);
+      on *= 1.0 - smoothstep(0.10, 0.28, max(w.x, max(w.y, w.z)) * scale);   // (of a few pixels only it would be noise)
       float ln = 1.0 - smoothstep(0.5, 1.8, min(e.x, min(e.y, e.z)));
       float thin = 1.0 / (1.0 + 0.55 * float(i));
       glow += mix(uKB, uKA, thin * 0.6) * ln * on * thin * 0.95 * (1.0 - 0.5 * uGift.z);
@@ -726,7 +727,7 @@ void main() {
   float s2 = s * 3.7 + uTime * 0.2, fine = mix(hash11(floor(s2)), hash11(floor(s2) + 1.0), smoothstep(0.0, 1.0, fract(s2)));
   streak = mix(0.12 + 1.1 * streak * streak * (0.4 + 0.6 * fine), 0.45, smoothstep(0.72, 1.0, vT.x));   // (over the tip the four sheets meet as one)
   float f = 1.0 - clamp(vT.y, 0.0, 1.0);
-  float ends = smoothstep(0.0, 0.15, vT.x) * (1.0 - 0.88 * smoothstep(0.45, 1.0, vT.x));   // (it thins out towards the tip)
+  float ends = smoothstep(0.0, 0.15, vT.x) * (1.0 - smoothstep(0.40, 1.0, vT.x));   // (it thins out to nothing towards the tip)
   vec3 col = mix(uKB, uKA, f * f) * (0.35 * f * f + 0.65 * exp(-vT.y * 6.0)) * f * streak * ends * on * uBladeLight * (0.5 + 0.8 * uPulse);
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -756,7 +757,7 @@ float sdf(vec2 q) {
   return (texture2D(uSdf, vec2(c.x * 0.5 + 0.5, c.y * 2.0 + 0.5)).r - 0.5) * 0.25 + length(q - c);
 }
 vec2 slope(vec2 q) {
-  vec2 e = vec2(0.004, 0.0);
+  vec2 e = vec2(0.010, 0.0);   // (wide enough that the map's 256 steps do not show on the slanting strokes)
   vec2 g = vec2(sdf(q + e.xy) - sdf(q - e.xy), sdf(q + e.yx) - sdf(q - e.yx));
   return g / max(length(g), 1e-4);
 }
