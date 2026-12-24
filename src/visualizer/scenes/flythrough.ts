@@ -57,7 +57,7 @@ const DUST = 1300;
 const SPARKS = 700;
 const MOTES = 420;
 const BURSTS = 6, BURST_N = 150;
-const SHREDS = 30;
+const SHREDS = 26;
 const RIVALS = 5, RIV_N = 40;
 const BEAMS = 9;
 
@@ -564,9 +564,10 @@ void main() {
   vec3 acc = vec3(0.0);
   vec3 toL = nrm(uLight - ro);
   float fwd = max(dot(rd, toL), 0.0);
-  const int N = 26;
-  for (int i = 0; i < N; i++) {
-    float f = (float(i) + j) / float(N);
+  float steps = floor(mix(26.0, 13.0, inside) + 0.5);     // (inside, the air is thin and the shreds carry the picture)
+  for (int i = 0; i < 26; i++) {
+    if (float(i) >= steps) break;
+    float f = (float(i) + j) / steps;
     float t = t0 + (t1 - t0) * mix(f, f * f, 0.55 + 0.45 * inside);
     float dt = max(t - last, 0.5);
     last = t;
@@ -576,7 +577,7 @@ void main() {
     if (d <= 0.001) continue;
     float h = clamp((p.y - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0);
     // the night's light comes over their shoulders from the road's end; the folds between them stay dark
-    float up = dens(p + vec3(5.0, 13.0, -12.0), 0.0) + dens(p + vec3(12.0, 30.0, -30.0), 0.0) * 1.4;
+    float up = dens(p + vec3(5.0, 13.0, -12.0), 0.0) + (inside > 0.99 ? 0.3 : dens(p + vec3(12.0, 30.0, -30.0), 0.0) * 1.4);
     float lit = exp(-up * 2.1);
     // the city under it: districts brighter and darker, the avenue under the road brightest
     float dist = texture(uN3, vec3(p.x / 272.0, 0.37, (p.z - uRun) / 272.0)).r;
@@ -1499,9 +1500,9 @@ void main() {
   float size = 46.0 + 70.0 * fract(aS.w * 7.0);
   vec4 mv = viewMatrix * vec4(c, 1.0);
   mv.xy += position.xy * size * vec2(1.7, 1.0);
-  gl_Position = uShred < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
   vQ = position.xy;
-  float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-26.0, 4.0, z));
+  float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-66.0, -18.0, z));
+  gl_Position = uShred * fade < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;   // (one that is not seen costs nothing)
   vInfo = vec4(aS.w * 13.0, fade * uShred * (1.0 - 0.8 * uLights.w), clamp((c.y - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0), 0.0);
 }`;
 const SHRED_FS = WORLD_FS + /* glsl */ `
