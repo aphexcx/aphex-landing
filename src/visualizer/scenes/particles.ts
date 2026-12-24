@@ -1,15 +1,17 @@
 // Particles: the Aphex logo as a living cloud of sparks, and its story: ashes to fire.
 //
 //   intro      drifting dust; a few sparks find each other, then more, until a faint logo gathers
-//   groove     the logo is alive: small, made of sparks, hopping on every kick, a swarm circling it that takes a new
+//   groove     the logo is alive: small, made of sparks, hopping on every kick, a swarm circling it that fills up and takes a new
 //              shape every phrase (a halo, a planetary ring, a double helix, echoes of the logo, a vortex, a knotted
 //              ribbon, crossing orbits)
 //   breakdown  a slow wind takes it apart from one end, its letters burning away like paper; we float in the cloud of
-//              ash among big soft lights
+//              ash among big soft lights, and rise out of it, until it is a sea below us
 //   build      the ash turns: a slow whirl, then a storm, tighter and brighter, falling into one burning point
 //   drop       the point bursts, and the logo stands there again, many times bigger, on fire
-//   peak       a phoenix: two great wings of sparks open from the logo and beat once a bar
-//   outro      the wings fold, the fire burns down to embers that still hold the shape of the letters
+//   peak       a phoenix: two great wings of sparks open from the logo and beat once a bar; it grows, the fire rises and
+//              a flock of firebirds comes
+//   outro      the wings fold and crumble into falling ash, the fire burns down to embers that still hold the shape of
+//              the letters
 //
 // The same sparks play every part. Where each of them is is a pure function of a few numbers (the state, St below),
 // each of which glides to what the chapter asks for: so any chapter can follow any other from wherever the sparks are,
@@ -66,7 +68,7 @@ struct St {
   vec4 f;  // gone to ash, in what order (0 the wind's, 1 one here, one there); in the storm; how tight it is
   vec4 g;  // the wings: how open, how folded, the wing beat (bars); debris of the drop still in the air
   vec4 h;  // how far the wind has blown the ash, the whirl's angle, how far it has fallen in, the embers' glow
-  vec4 i;  // how much of the letters the ash remembers, -, -, -
+  vec4 i;  // how much of the letters the ash remembers, how far we have risen out of it, the phoenix's growth, the outro's cooling
 };
 uniform vec4 uS[${NVEC}];
 uniform vec4 uP[${NVEC}];        // the same a moment ago
@@ -76,6 +78,7 @@ uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
 uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
 uniform float uStakes;         // the second drop's phoenix has a second pair of wings
+uniform float uFill;           // how much of the swarm has come (the groove fills up)
 uniform float uHush;           // the breath before a drop that is known to come: everything draws in
 uniform vec3 uLogoA, uLogoB, uSwA, uSwB, uHot;
 uniform vec3 uFireA, uFireB, uFireC;   // the fire: its hottest, its body, its dying edge
@@ -159,6 +162,7 @@ vec4 cloudOf(vec4 q, St s) {
   p += 1.5 * sin(p.zxy * 0.47 + vec3(2.3, 0.4, 5.2) - t * vec3(0.15, 0.11, 0.17));
   p += 0.75 * sin(p.yzx * 1.03 + vec3(4.1, 2.2, 0.7) + t * vec3(0.21, 0.26, 0.19));
   p += 0.3 * sin(p.zxy * 2.3 + vec3(1.1, 5.2, 3.7) - t * vec3(0.33, 0.29, 0.37));
+  p.y = mix(p.y, p.y * 0.30 - 2.9, s.i.y);                      // risen out of it, it is a sea of ash below
   // a kick, where there is one (the intro), runs out through it as a front of light
   float front = 1.0 + 3.0 * shock(length(p), s, 0.35, 1.5);
   // thick and thin places, so the cloud has banks and gaps
@@ -370,6 +374,7 @@ void main() {
     float seed = fract(aB.y * 9.7 + aC.w * 4.3);
     float breath = 0.5 + 0.5 * sin(s.a.x * (0.6 + 0.7 * seed) + seed * 40.0 + aA.x * 0.8);
     float glow = (0.16 + 0.95 * breath * breath * step(0.35, seed)) * (0.7 + 0.9 * uKickG) + 0.5 * wall;
+    glow *= 1.0 - 0.35 * s.i.w;
     c = mix(c, mix(uFireC, uFireB, clamp(glow * 0.8, 0.0, 1.0)), coal * 0.9);
     lift = mix(lift, glow * 0.85, coal);
   }
@@ -532,6 +537,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
   float grown = smoothstep(u * 0.45, u * 0.45 + 0.55, open);
   p = mix(vec2(1.6, 0.0), p, grown);
   heat *= grown;
+  p = vec2(1.6, 0.0) + (p - vec2(1.6, 0.0)) * (0.86 + 0.30 * s.i.z);
   return vec4(p.x * side, p.y, z, v);
 }
 
@@ -561,12 +567,13 @@ vec4 snowOf(St s) {
 float own() { return fract(aB.w * 5.37 + aA.w * 3.11); }   // the spark's random for its own move
 // How much of it is a wing: the last fifth of the swarm never is, it goes on circling the logo; the feathers by the
 // body gather first
-float wingShare(St s, float r) { return step(aB.w, 0.82) * smoothstep(r * 0.4, r * 0.4 + 0.6, min(1.0, s.g.x * 1.6)); }
+float wingShare(St s, float r, float r2) { return step(aB.w, 0.82) * smoothstep(r * 0.4, r * 0.4 + 0.6, min(1.0, s.g.x * 1.6))
+                                        * (1.0 - smoothstep(0.08 + r2 * 1.05, 0.38 + r2 * 1.05, s.i.w)); }
 vec4 swarmPos(St s, out vec4 look) {                          // look: wing share, along the arm, row, heat
   look = vec4(0.0);
   s.f.x = min(1.0, s.f.x * (1.0 + 1.9 * s.f.y));             // in the intro the logo gathers first, the swarm after it
   float size = mix(1.0, 1.75, clamp((s.e.z - 1.0) / ${(BIG - 1).toFixed(2)}, 0.0, 1.0));   // round the big logo its shapes are bigger
-  float wing = s.g.x > 0.0 ? wingShare(s, fract(aB.z * 3.3)) : 0.0;
+  float wing = s.g.x > 0.0 ? wingShare(s, fract(aB.z * 3.3), fract(aB.z * 7.1)) : 0.0;
   vec4 P = vec4(0.0);
   if (wing < 1.0) {
     P = shape(s.c.x, s);
@@ -626,12 +633,13 @@ void main() {
   c = mix(c, mix(uFireB, uFireA, T), 0.85 * T);
   c = mix(c, mix(uFireB, uFireA, exp(-s.c.w * 0.8)), s.g.w * 0.9);
   float hot = clamp(q1.w, 0.0, 1.0);
-  vec3 cw = mix(mix(uFireC, uFireB, smoothstep(0.05, 0.45, hot)), uFireA, smoothstep(0.55, 1.2, q1.w) * 0.8);
+  vec3 cw = mix(mix(uFireC, uFireB, smoothstep(0.05, 0.45, hot)), uFireA, smoothstep(0.75, 1.7, q1.w) * 0.75);
   c = mix(c, cw, look.x);
   float mv = fadeOf(awayOf(s.e.x, aC.x, own())) * min(1.0, burstOf(s.e.y, own()));   // its own move's light
+  mv *= mix(1.0, smoothstep(-0.10, 0.0, uFill * 1.1 - 0.1 - fract(aB.x * 29.3)), free);   // the groove's swarm fills up
   float b = 0.085 * (1.0 + 2.0 * s.f.x * (1.0 - look.x)) * (1.0 - 0.72 * s.f.x * s.f.y) * clamp(q1.w, 0.0, 3.0) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
   b *= crowdOf(s, fract(aB.x * 13.7));
-  b *= mix(1.0, 2.7, look.x) * mix(1.0, 0.7, s.g.y * look.x);   // folded, the wings are embers too
+  b *= mix(1.0, 2.7, look.x) * mix(1.0, 0.7 - 0.25 * s.i.w, s.g.y * look.x);   // folded, the wings are embers too
   float g = glintOf(aB.y, s.a.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv) * step(1e-6, b);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
 }`;
@@ -645,7 +653,7 @@ vec3 emberPos(St s, out float age) {
   age = fract(s.a.x / life + aB.y);
   float t = age * life;
   float fire = s.e.w, big = s.e.z;
-  vec3 p = (aA.xyz + aC.xyz * 0.03) * big + vec3(0.0, s.b.w, 0.0);
+  vec3 p = (aA.xyz + aC.xyz * 0.03) * vec3(big, big, 0.75 + 0.25 * big) + vec3(0.0, s.b.w, 0.0);
   vec3 v = aC.xyz * 0.3 + vec3(0.0, 0.5, -0.3) * (0.5 + 0.9 * aB.z);
   v += vec3(0.0, 1.0 + 2.6 * aB.z * aB.z, 0.5 * (aB.w - 0.4)) * fire;
   p += v * t;
@@ -664,7 +672,7 @@ void main() {
   vec3 p0 = emberPos(ago(), age0);
   if (age0 > age) p0 = p1;                      // reborn: no streak back from where it died
   float fire = s.e.w, coal = s.h.w;
-  float share = mix(0.4, 1.0, fire) * (1.0 - 0.65 * coal);    // how many of them there are
+  float share = mix(0.4, 0.55 + 0.45 * s.i.z, fire) * (1.0 - 0.65 * coal);    // how many of them there are
   float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.45, 1.0, age)) * step(aC.w, share)
              * fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()))
              * (1.0 - smoothstep(0.0, 0.3, ashOf(s, aA.x, own())));
@@ -801,6 +809,7 @@ void main() {
 const ORB_VS = GLSL_COMMON + /* glsl */ `
 uniform vec4 uOrb;        // how much of them there is, the wind, the clock, the voice
 uniform vec3 uFireA, uFireB, uFireC, uSwA;
+uniform float uRise;
 attribute vec4 aA, aB, aC;
 varying vec3 vCol;
 varying vec2 vP;
@@ -809,6 +818,7 @@ void main() {
   float t = uOrb.z;
   float k = fract(aA.x + uOrb.y * (0.25 + 0.3 * aB.x) / 52.0);
   vec3 p = vec3(k * 52.0 - 26.0, (aA.y - 0.45) * 18.0 + 0.9 * sin(t * (0.21 + 0.2 * aB.y) + aB.z * 30.0), aA.z * 34.0 - 28.0);
+  p.y += uRise * (2.0 + 4.0 * aB.y);                             // they rise with us, over the sea of ash
   p.x += 0.8 * sin(t * 0.17 + aB.y * 20.0);
   vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0);
   float big = aB.x * aB.x;
@@ -863,7 +873,7 @@ uniform vec3 uSkyA, uSkyB, uFireA, uFireB, uFireC;
 uniform float uShaft, uClock;
 uniform vec4 uAir;       // mist of the breakdown, smoke of the fire, the storm's heart, the burst
 uniform float uBurstR;   // how far the burst's front has run out, in frame heights
-uniform float uHush;
+uniform float uHush, uRise, uRage;
 varying vec2 vNdc;
 float sq1(float x) { return x * x; }
 float sq2(vec3 v) { return dot(v, v); }
@@ -894,14 +904,17 @@ void main() {
     float m = vn(mp + 1.4 * vn(mp * 1.3 + 4.0)) * 0.6 + vn(mp * 2.7 + 9.0) * 0.4;
     float up = exp(-sq2(dir - normalize(vec3(-0.35, 0.55, -0.75))) * 1.6);
     col += (mix(uFireC, uFireB, m) * m * m * 0.045 + uFireB * up * 0.022 * m * m + uFireA * up * up * up * 0.006) * uAir.x;
+    // risen out of it: a great soft light over the far edge of the sea
+    float far = sq2(dir - normalize(vec3(0.0, 0.05, -1.0)));
+    col += (uFireB * (0.050 * exp(-far * 5.0) + 0.09 * exp(-far * 32.0)) + uFireA * 0.10 * exp(-far * 160.0)) * uRise * uAir.x * (0.75 + 0.5 * m);
   }
   // smoke over the fire, lit from below
   if (uAir.y > 0.0) {
     vec2 sp = vec2(q.x * 1.6, q.y * 1.1 - uClock * 0.16);
     float w = vn2(sp * 1.3 + 3.0);
     float sm = vn2(sp * 1.9 + vec2(w * 1.6, -uClock * 0.1)) * 0.6 + vn2(sp * 4.3 + vec2(-w * 2.0, -uClock * 0.21)) * 0.4;
-    float light = exp(-sq1(q.x * 0.75) - sq1((q.y - 0.12) * 1.25));
-    col += mix(uFireC, uFireB, sm * light) * sm * sm * light * uAir.y * (0.13 + 0.07 * uBeat);
+    float light = exp(-sq1(q.x * mix(0.85, 0.5, uRage)) - sq1((q.y - 0.12) * mix(1.4, 0.7, uRage)));   // it climbs as the phoenix grows
+    col += mix(uFireC, uFireB, sm * light) * sm * sm * light * uAir.y * (0.11 + 0.07 * uBeat + 0.10 * uRage);
   }
   // the storm's heart: a point of light with rays, beating
   if (uAir.z > 0.0) {
@@ -918,7 +931,7 @@ void main() {
   if (uAir.w > 0.0) {
     float fan = pow(vn(vec3(q / max(l, 1e-4) * 6.0, 3.0)), 2.0);
     float front = exp(-sq1((l - uBurstR - 0.05 * fan) * 26.0)) * exp(-uBurstR * 1.5) * (0.2 + 1.4 * fan);
-    col += uFireA * uAir.w * (1.5 * exp(-l * 2.6) + 1.3 * fan * exp(-l * 1.1)) + uFireB * front * 1.5;
+    col += uFireA * uAir.w * (2.2 * exp(-l * 2.4) + 1.7 * fan * exp(-l * 0.9)) + uFireB * front * 1.5;
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -929,7 +942,7 @@ const CARD_VS = 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = p
 const CARD_FS = GLSL_COMMON + NOISE + /* glsl */ `
 uniform vec3 uGlowCol, uFireA, uFireB, uFireC;
 uniform float uGlow, uClock;
-uniform vec3 uFlame;      // how much fire, the kick's gust, the coal's glow
+uniform vec3 uFlame;      // how much fire, the kick's gust, how high it has grown
 varying vec2 vP;
 // one blurred tap of the logo's glow (or, sharp, of the logo itself), fading out just past the texture's edges (the A
 // and the X touch them, and the clamped edge column would otherwise smear sideways to the card's ends)
@@ -961,7 +974,7 @@ void main() {
     float t = uClock;
     vec2 w1 = vec2(vn2(p * vec2(0.9, 0.7) + vec2(3.1, -t * 1.5)), vn2(p * vec2(0.9, 0.7) + vec2(11.7, -t * 1.7))) - 0.5;
     vec2 w2 = vec2(vn2(p * vec2(2.6, 1.9) + vec2(5.3, -t * 3.4)), vn2(p * vec2(2.6, 1.9) + vec2(17.1, -t * 3.0))) - 0.5;
-    float tall = 3.4 * (0.8 + 0.35 * uFlame.y);
+    float tall = 3.4 * (0.72 + 0.45 * uFlame.z + 0.35 * uFlame.y);
     float acc = 0.0;
     for (int i = 0; i < 14; i++) {
       float k = (float(i) + 0.5) / 14.0;
@@ -997,7 +1010,7 @@ void main() {
   float o = clamp(mix(0.3 * grain + 0.7 * (0.5 - vP.x * 0.1), grain, uBody.y), 0.0, 1.0) * 0.7;
   float left = o + 0.08 - uBody.x * 1.12;                 // how long this place still has
   if (left < 0.0) discard;
-  float edge = uBody.x > 0.0 ? exp(-left * 42.0) : 0.0;
+  float edge = exp(-left * 42.0) * smoothstep(0.0, 0.08, uBody.x);
   // cracks: thin lines where two noises meet
   float c1 = abs(vn2(vP * 2.4 + 0.6 * vn2(vP * 5.0 + 2.0)) - 0.5);
   float c2 = abs(vn2(vP * 6.1 + 3.0) - 0.5);
@@ -1147,13 +1160,28 @@ interface Want {
   coal: number;    // burnt down to embers
   wings: number;   // the wings open
   fold: number;    // and folded
+  // The way through a chapter that can last for minutes, so that its end is a place its beginning was not
+  fill: number;    // how much of the swarm has come (the groove)
+  rise: number;    // how far we have risen out of the ash (the breakdown)
+  rage: number;    // how far the phoenix has grown (the peak)
+  cool: number;    // how far it has cooled and crumbled (the outro)
 }
-const WANTS = ['ash', 'storm', 'tight', 'big', 'fire', 'coal', 'wings', 'fold'] as const;
-const AT_HOME: Readonly<Want> = { ash: 0, storm: 0, tight: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0 };
+const WANTS = ['ash', 'storm', 'tight', 'big', 'fire', 'coal', 'wings', 'fold', 'fill', 'rise', 'rage', 'cool'] as const;
+const AT_HOME: Readonly<Want> = { ash: 0, storm: 0, tight: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0, fill: 1, rise: 0, rage: 0, cool: 0 };
 /** How many beats each takes for its whole way (a change of 1), going up and going down. */
 const PACE: Readonly<Record<keyof Want, readonly [number, number]>> = {
   ash: [14, 5], storm: [10, 4], tight: [5, 5], big: [5, 7], fire: [3, 14], coal: [24, 4], wings: [9, 9], fold: [18, 5],
+  fill: [8, 8], rise: [18, 10], rage: [16, 14], cool: [20, 6],
 };
+/** A deck that jumps back this many beats or less plays a loop: the story holds where it is, it does not run backwards. */
+const LOOP_BEATS = 16.5;
+/** The drop's burst out of its point, in beats. */
+const BURST_BEATS = 1.25;
+/** How much of the page's colour split it takes: small bright sparks would fall into red, green and blue on every kick. */
+const SPLIT = 0.35;
+
+/** `x` on its way to `to`, at most `up` further or `down` back. */
+function glide(x: number, to: number, up: number, down: number): number { return x + Math.max(-down, Math.min(up, to - x)); }
 
 /** The logo as a cloud of sparks, burnt to ash and born again as a phoenix, in time with the music. */
 export class Particles extends Base {
@@ -1163,6 +1191,7 @@ export class Particles extends Base {
   camera = persp(50);
   /** It tells its own story (Frame.story), and draws its drop's bang itself. */
   story = { drop: 'own' as const };
+  split = SPLIT;
   /**
    * Its own exit and entrance (transitions-interface.md): everything comes apart into its sparks on a slow wind as it
    * leaves, and the wind brings them back as it comes in; on a drop it bursts out of one point of light, inside the
@@ -1178,7 +1207,7 @@ export class Particles extends Base {
     uP: { value: Array.from({ length: NVEC }, () => new THREE.Vector4()) },
     uPrevVP: { value: new THREE.Matrix4() },
     uFocus: { value: 12 }, uAperture: { value: 0.02 }, uGlintP: { value: 0.002 },
-    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 }, uStakes: { value: 0 }, uHush: { value: 0 },
+    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 }, uStakes: { value: 0 }, uHush: { value: 0 }, uFill: { value: 1 }, uRise: { value: 0 }, uRage: { value: 0 },
     uLogoA: { value: new THREE.Color(1, 1, 1) }, uLogoB: { value: new THREE.Color(0.5, 0.5, 0.5) },
     uSwA: { value: new THREE.Color(0.5, 0.5, 0.5) }, uSwB: { value: new THREE.Color(0.2, 0.2, 0.2) },
     uHot: { value: new THREE.Color(1, 1, 1) },
@@ -1218,9 +1247,16 @@ export class Particles extends Base {
   private debris = 0;
   private flock = 0;
   private memory = 0;
-  private sinceDrop = 99;                   // seconds since the drop's burst
+  private sinceDrop = 99;                   // seconds since the drop's burst,
+  private outOf = 99;                       // and beats
   private blown = 0; private whirl = 0; private fallen = 0;
-  private fresh = true;                     // the first frame since it came in: nothing glides, it is simply there
+  private flap = 0;                         // the wing beat, in bars
+  private way = 0;                          // how far through its chapter the story has come (a loop does not take it back)
+  private lastIn = 0;
+  private fresh = true;                     // the first frame it is seen: nothing glides, it is simply there
+  private lastT = 0;
+  private coming = false;                   // its own entrance is under way,
+  private bySelf = 0;                       // and this much of it is the intro's own gathering
   private camT = 0;
   private cam = new Float32Array(NCAM);
   private camV = new Float32Array(NCAM);
@@ -1359,9 +1395,11 @@ export class Particles extends Base {
     this.sweepT = 99;
     this.is = Object.assign({}, AT_HOME);
     this.gather = this.debris = this.flock = this.memory = 0;
-    this.sinceDrop = 99;
+    this.sinceDrop = this.outOf = 99;
     this.blown = Math.random() * 50; this.whirl = 0; this.fallen = 0;
+    this.flap = this.way = this.lastIn = this.lastT = 0;
     this.fresh = true;
+    this.coming = false; this.bySelf = 0;
     this.camT = Math.random() * 100;
     this.snapCam = true;
     this.filled = 0;
@@ -1382,30 +1420,30 @@ export class Particles extends Base {
     return this.order.pop()!;
   }
 
-  /** What a chapter asks for, p through it and `beats` into it. */
+  /** What a chapter asks for, p through it (the drop: `beats` since its burst). */
   private want(ch: Chapter, p: number, beats: number): Want {
     const w: Want = Object.assign({}, AT_HOME);
     switch (ch) {
       case 'intro':                                   // a few sparks have found each other at once; a few never do
-        w.ash = 0.96 - 0.72 * ease(p * 1.05);
+        w.ash = 0.96 - 0.72 * ease(p * 1.05); w.fill = 0.3;
         break;
       case 'groove':                                  // towards its end the first few sparks slip off on the wind
-        w.ash = 0.07 * ease((p - 0.7) / 0.3);
+        w.ash = 0.07 * ease((p - 0.7) / 0.3); w.fill = 0.3 + 0.7 * p;
         break;
       case 'breakdown':
-        w.ash = 1;
+        w.ash = 1; w.rise = ease(p);
         break;
       case 'build':
-        w.ash = 1; w.storm = 1; w.tight = p * p * (1.6 - 0.6 * p);
+        w.ash = 1; w.storm = 1; w.tight = p * p * (1.6 - 0.6 * p); w.rise = 1;
         break;
       case 'drop':                                    // its last half: the wings begin to open
         w.big = BIG; w.fire = 1; w.wings = 0.42 * ease((beats - 7) / 8);
         break;
       case 'peak':
-        w.big = BIG; w.fire = 1; w.wings = 1;
+        w.big = BIG; w.fire = 1; w.wings = 1; w.rage = p;
         break;
       case 'outro':
-        w.big = BIG; w.coal = 1; w.wings = 1; w.fold = 1; w.fire = 0.12;
+        w.big = BIG; w.coal = 1; w.wings = 1; w.fold = 1; w.fire = 0.12; w.cool = 0.92 * p;
         break;
     }
     return w;
@@ -1413,33 +1451,37 @@ export class Particles extends Base {
 
   /** The chapter's camera: [distance, yaw, height, sideways, look height, field of view, roll]. */
   private camTarget(ch: Chapter, v: number, T: number, tight: number, beats: number, out: Float32Array): void {
+    const is = this.is;
     const set = function (d: number, yaw: number, h: number, x: number, look: number, fov: number, roll: number): void {
       out[0] = d; out[1] = yaw; out[2] = h; out[3] = x; out[4] = look; out[5] = fov; out[6] = roll;
     };
     if (ch === 'intro') {
       set(15.5 + 1.5 * Math.sin(T * 0.07), 0.35 * Math.sin(T * 0.09), 0.4 + 0.7 * Math.sin(T * 0.11), 0, 0, 48, 0.03 * Math.sin(T * 0.1));
-    } else if (ch === 'breakdown') {      // afloat in the middle of the cloud, rising and sinking
-      set(10.5 + 1.8 * Math.sin(T * 0.13), 0.55 * Math.sin(T * 0.075), 0.6 + 2.0 * Math.sin(T * 0.1), 2.2 * Math.sin(T * 0.06), 0.4 + 0.8 * Math.sin(T * 0.083), 56, 0.08 * Math.sin(T * 0.09));
+    } else if (ch === 'breakdown') {      // afloat deep in the cloud; then up, slowly, out of it, over the sea of ash
+      const up = is.rise;
+      set(10.5 + 3 * up + 1.8 * Math.sin(T * 0.13), 0.5 * Math.sin(T * 0.075) * (1 - 0.5 * up), -0.8 + 6.0 * up + 1.3 * Math.sin(T * 0.1), 2.2 * Math.sin(T * 0.06) * (1 - 0.6 * up),
+        0.1 + 2.0 * up + 0.7 * Math.sin(T * 0.083), 56 + 3 * up, 0.08 * Math.sin(T * 0.09));
     } else if (ch === 'build') {          // from above and far off, down and in as the storm tightens
       set(23 - 10.5 * tight, 0.25 * Math.sin(T * 0.12), 7.5 * (1 - tight), 0, 0, 52 - 7 * tight, 0.12 * Math.sin(T * 0.17) * (1 - 0.6 * tight));
     } else if (ch === 'drop') {           // at its feet: as wide as the picture; then slowly back to make room for the wings
       const k = ease((beats - 6) / 10);
       set(15.6 + 6.5 * k, 0.05 * Math.sin(T * 0.2), -1.5 + 0.8 * k, 0, 0.45 + 1.9 * k, 50, 0);
-    } else if (ch === 'peak') {
-      if (v === 0) set(24.5, 0.16 * Math.sin(T * 0.12), 0.8 + 0.8 * Math.sin(T * 0.1), 0, 3.1, 50, 0.02 * Math.sin(T * 0.11));
-      else if (v === 1) set(20.5, 0.22 * Math.sin(T * 0.1 + 1), -2.3 + 0.25 * Math.sin(T * 0.2), 0, 3.6, 58, 0.02 * Math.sin(T * 0.13));
-      else if (v === 2) set(23, 0.62 + 0.1 * Math.sin(T * 0.12), 2.4 + 0.7 * Math.sin(T * 0.14), 0, 2.7, 52, -0.05);
-      else set(17, -0.1 + 0.16 * Math.sin(T * 0.11), 0.2, 2.2 * Math.sin(T * 0.13), 1.3, 54, 0.03 * Math.sin(T * 0.13));
-    } else if (ch === 'outro') {          // still, and a little farther with every breath
-      set(21.5 + 1.5 * Math.sin(T * 0.06), 0.2 * Math.sin(T * 0.07), 0.3 + 0.9 * Math.sin(T * 0.08), 0, 1.5, 48, 0.02 * Math.sin(T * 0.07));
-    } else if (v === 0) {                 // the groove, small in its swarm: in front, drifting
-      set(18.5, 0.3 * Math.sin(T * 0.13), 0.9 + 1.1 * Math.sin(T * 0.09), 0, 0, 50, 0.04 * Math.sin(T * 0.11));
+    } else if (ch === 'peak') {           // farther off as it grows
+      const off = 5 * is.rage - 1.5;
+      if (v === 0) set(24.5 + off, 0.16 * Math.sin(T * 0.12), 0.8 + 0.8 * Math.sin(T * 0.1), 0, 3.1, 50, 0.02 * Math.sin(T * 0.11));
+      else if (v === 1) set(20.5 + off, 0.22 * Math.sin(T * 0.1 + 1), -2.3 + 0.25 * Math.sin(T * 0.2), 0, 3.6, 58, 0.02 * Math.sin(T * 0.13));
+      else if (v === 2) set(23 + off, 0.62 + 0.1 * Math.sin(T * 0.12), 2.4 + 0.7 * Math.sin(T * 0.14), 0, 2.7, 52, -0.05);
+      else set(17 + off, -0.1 + 0.16 * Math.sin(T * 0.11), 0.2, 2.2 * Math.sin(T * 0.13), 1.3, 54, 0.03 * Math.sin(T * 0.13));
+    } else if (ch === 'outro') {          // still, and slowly away
+      set(19.5 + 6.5 * is.cool + 1.2 * Math.sin(T * 0.06), 0.2 * Math.sin(T * 0.07), 0.3 + 1.6 * is.cool + 0.7 * Math.sin(T * 0.08), 0, 1.4 - 0.9 * is.cool, 48, 0.02 * Math.sin(T * 0.07));
+    } else if (v === 0) {                 // the groove, small in its swarm, nearer as that fills up: in front, drifting
+      set(21.5 - 4.5 * is.fill, 0.3 * Math.sin(T * 0.13), 0.9 + 1.1 * Math.sin(T * 0.09), 0, 0, 50, 0.04 * Math.sin(T * 0.11));
     } else if (v === 1) {                 // low over the floor, looking up at the logo and its reflection
-      set(16.5, 0.36 * Math.sin(T * 0.1 + 1), -2.2 + 0.3 * Math.sin(T * 0.2), 0, 0.9, 54, 0.03 * Math.sin(T * 0.13));
+      set(19.5 - 4.5 * is.fill, 0.36 * Math.sin(T * 0.1 + 1), -2.2 + 0.3 * Math.sin(T * 0.2), 0, 0.9, 54, 0.03 * Math.sin(T * 0.13));
     } else if (v === 2) {                 // closer, gliding sideways past the letters
-      set(13.5, 0.14 * Math.sin(T * 0.12), 0.3 + 0.6 * Math.sin(T * 0.15), 4.2 * Math.sin(T * 0.16), 0, 56, -0.06 * Math.sin(T * 0.16));
+      set(16 - 3.5 * is.fill, 0.14 * Math.sin(T * 0.12), 0.3 + 0.6 * Math.sin(T * 0.15), 4.2 * Math.sin(T * 0.16), 0, 56, -0.06 * Math.sin(T * 0.16));
     } else {                              // high, looking down over the floor
-      set(18.5, 0.42 * Math.sin(T * 0.08 + 2), 7 + 1.0 * Math.sin(T * 0.11), 0, -0.9, 48, 0);
+      set(21.5 - 4.5 * is.fill, 0.42 * Math.sin(T * 0.08 + 2), 7 + 1.0 * Math.sin(T * 0.11), 0, -0.9, 48, 0);
     }
   }
 
@@ -1452,9 +1494,10 @@ export class Particles extends Base {
     const i1 = Math.min(1, inten);
     const bps = (a.bpm > 0 ? a.bpm : 124) / 60;
     this.clock += dt;
-    // Beats since the last frame, on the music's clock (a clock that jumps, or runs back a little on a drop, counts as time)
+    // Beats since the last frame, on the music's clock; where that jumps or runs back (a cue, a drop), the frame's own time
+    const nominal = Math.max(0, Math.min(f.dt || 0, 0.5)) * bps;
     let db = isFinite(this.lastBeat) ? a.beatPos - this.lastBeat : 0;
-    if (!(db >= 0 && db < 4)) db = dt * bps;
+    if (!(db >= 0 && db <= 2 * nominal)) db = nominal;
     this.lastBeat = a.beatPos;
 
     // Travel: follow the director's (it wraps at 4096); ours wraps at TRAVEL_WRAP, where every pattern repeats
@@ -1471,42 +1514,55 @@ export class Particles extends Base {
     const fb = a.beatPhase || 0;
 
     // ---- The story ----
+    // Seen for the first time, or again after a while unseen (a change of show that was called off): it is simply there
+    if (f.t < this.lastT || f.t - this.lastT > dt + 0.5) this.fresh = true;
+    this.lastT = f.t;
+    const first = this.fresh;
+    this.fresh = false;
+    // How far through the chapter: a loop does not take it back, a longer jump does
+    const p = clamp01(st.p), back = this.lastIn - st.beatsIn;
+    this.lastIn = st.beatsIn;
+    this.way = first || st.entered || back > LOOP_BEATS ? p : Math.max(this.way, p);
     // The drop's own first beat, however the show got there: everything bursts out of one point, and what the burst
     // brings is there at once. A jump into the middle of a drop (a cue) only glides quickly.
-    const p = clamp01(st.p);
-    const first = this.fresh;
-    this.u.uHush.value = ch === 'build' && st.toDrop !== null && st.toDrop < 2 ? ease(1 - st.toDrop / 2) : 0;
-    const hitDrop = ch === 'drop' && (st.entered || this.fresh) && st.beatsIn < 2;
-    const w = this.want(ch, p, st.beatsIn);
+    const hitDrop = ch === 'drop' && (st.entered || first) && st.beatsIn < 2;
+    this.sinceDrop = hitDrop ? st.beatsIn / bps : first ? 99 : Math.min(99, this.sinceDrop + dt);
+    this.outOf = hitDrop ? st.beatsIn : first ? 99 : Math.min(99, this.outOf + db);
+    const w = this.want(ch, this.way, this.outOf);
     const s8 = this.is;
-    if (this.fresh || hitDrop) {
+    // The breath before a drop that is known to come; a loop of the last beats lets it out again
+    const hush = ch === 'build' && st.toDrop !== null && st.toDrop < 2 ? ease(1 - st.toDrop / 2) : 0;
+    this.u.uHush.value = hitDrop ? 0 : first ? hush : glide(this.u.uHush.value, hush, db / 1.2, db / 0.8);
+    const bar = a.barPhase || 0;
+    if (first || hitDrop) {
       Object.assign(s8, w);
       this.gather = ch === 'intro' ? 1 : 0;
       this.debris = hitDrop ? 1 : 0;
-      this.sinceDrop = hitDrop ? st.beatsIn / bps : 99;
-      if (hitDrop) { this.snapCam = true; this.filled = 0; this.shockR = 0; this.shockA = 1; this.blastR = 0; this.blastA = 1; this.blastAt = f.beats; }
-      this.fresh = false;
+      this.memory = 0;
+      this.flap = bar;
+      this.snapCam = true;
+      this.filled = 0;
+      if (hitDrop) { this.shockR = 0; this.shockA = 1; this.blastR = 0; this.blastA = 1; this.blastAt = f.beats; }
     } else {
       // After a second breakdown began, the letters stay big until the wind has taken them: only then they are small again
       if (w.big < s8.big && ch !== 'groove' && ch !== 'intro' && s8.ash < 0.97) w.big = s8.big;
       for (const k of WANTS) {
-        const d = w[k] - s8[k];
-        const most = db / PACE[k][d > 0 ? 0 : 1] * (k === 'big' ? BIG - 1 : 1);
-        s8[k] += Math.max(-most, Math.min(most, d));
+        const way = k === 'big' ? BIG - 1 : 1;
+        s8[k] = glide(s8[k], w[k], db / PACE[k][0] * way, db / PACE[k][1] * way);
       }
-      this.gather += Math.max(-db / 3, Math.min(db / 3, (ch === 'intro' ? 1 : 0) - this.gather));
-      this.sinceDrop = Math.min(99, this.sinceDrop + dt);
+      this.gather = glide(this.gather, ch === 'intro' ? 1 : 0, db / 3, db / 3);
       // the debris hangs in the air through the drop; then the wings and the swarm take it up
-      const dw = ch === 'drop' && this.sinceDrop < 40 ? this.debris : 0;
-      this.debris += Math.max(-db / 8, Math.min(0, dw - this.debris));
+      this.debris = ch === 'drop' ? this.debris : glide(this.debris, 0, 0, db / 8);
+      // In a long breakdown the ash remembers the letters, now and then
+      const m48 = (st.beatsIn - 36) % 48;
+      this.memory = glide(this.memory, ch === 'breakdown' && st.beatsIn > 36 && m48 < 14 ? 1 : 0, db / 7, db / 7);
+      // The wings beat on the bar. When the bar jumps (a loop, a cue) they catch up with it within three beats, never backwards
+      const off = bar - this.flap - db / 4;
+      this.flap += db / 4 + Math.max(-0.17 * db, Math.min(0.17 * db, off - Math.round(off)));
+      this.flap -= Math.floor(this.flap);
     }
-    // The flock: from the third phrase of a peak, sooner and all of it at once after a second drop
-    const birds = ch === 'peak' ? clamp01((st.beatsIn - (st.drops > 1 ? 4 : 28)) / 24) * (st.drops > 1 ? 1 : 0.75) : 0;
-    this.flock += Math.max(-db / 10, Math.min(db / 6, birds - this.flock));
-    // In a long breakdown the ash remembers the letters: for eight beats in every forty-eight, from the ninth bar on
-    const m48 = (st.beatsIn - 36) % 48;
-    const recall = ch === 'breakdown' && st.beatsIn > 36 && m48 < 14 ? 1 : 0;
-    this.memory += Math.max(-db / 7, Math.min(db / 7, recall - this.memory));
+    this.u.uFill.value = s8.fill; this.u.uRise.value = ease(s8.rise); this.u.uRage.value = s8.rage;
+    this.split = SPLIT + (1 - SPLIT) * Math.exp(-this.sinceDrop * 1.4);     // on a drop it is part of the hit
     const tight = s8.tight, storm = ease(s8.storm), T = storm * tight;
     // How hard everything goes: the music's own level, and at least what the chapter means (a build is quiet at first)
     const drive = Math.max(i1, 0.75 * T);
@@ -1514,7 +1570,7 @@ export class Particles extends Base {
     // Kick: the logo's sparks leap and spring back, the small logo hops, a shock front runs out, the swarm breathes.
     // Scaled by how hard the room is going, so a stray onset in a breakdown (a pad, a riser) leaves the rest calm.
     const hit = (i1 < 0.25 ? 0 : i1 > 0.7 ? 1 : ((i1 - 0.25) / 0.45) * ((i1 - 0.25) / 0.45) * (3 - 2 * (i1 - 0.25) / 0.45))
-      * (ch === 'breakdown' ? 0 : 1);
+      * (1 - s8.ash * (1 - this.gather) * (1 - s8.storm));
     if (a.onKick && hit > 0) {
       const small = s8.big < 1.5 ? 1 : 0.35;
       this.burstV += 3.6 * hit * (1 - 0.6 * s8.coal);
@@ -1556,7 +1612,7 @@ export class Particles extends Base {
     // never wrapped: each spark turns at its own multiple of it, so no period is seamless (8 hours is ~13k rad)
     this.spin += dt * bps * (0.05 + 0.16 * i1);
     // The wind through the cloud; the whirl, slow at first, and how fast the ash falls into it
-    this.blown = (this.blown + dt * (0.9 + 2.2 * s8.ash * storm)) % 56000;
+    this.blown += dt * (0.9 + 2.2 * s8.ash * storm);
     this.whirl += db * (0.10 + 0.34 * storm + 1.05 * T * T);
     this.fallen += db * storm * (0.02 + 0.085 * tight);
 
@@ -1570,13 +1626,16 @@ export class Particles extends Base {
     // or, on a drop, how far its burst still is in the point (`point`). Pure functions of exit / arrive, 0 while no
     // own move plays, so the picture is then exactly the usual one and a change called off runs back cleanly; the
     // streaks follow the move both ways, as it is in the state they are drawn from.
-    const down = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    // Coming in on its intro it needs no wind: the story gathers the logo itself, and the page fades it in.
+    const comes = f.own && !(f.exit > 0) && f.arrive < 1;
+    if (comes && !this.coming) this.bySelf = f.moment === 'drop' ? 0 : this.gather;
+    this.coming = comes;
+    const down = !f.own ? 0 : f.exit > 0 ? f.exit : (1 - f.arrive) * (comes ? 1 - this.bySelf : 1);
     const point = f.moment === 'drop' ? down : 0;
     const apart = f.moment === 'drop' ? 0 : down;
     const ae = apart * apart * (3 - 2 * apart);
     // The story's own burst, over the drop's first beat and a quarter
-    const own = this.debris > 0 && ch === 'drop' ? Math.max(0, 1 - st.beatsIn / 1.25) : 0;
-    const pt = Math.max(point, own);
+    const pt = Math.max(point, 1 - Math.min(1, this.outOf / BURST_BEATS));
 
     // State now
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * drive;
@@ -1587,14 +1646,14 @@ export class Particles extends Base {
     s[12] = this.shock2R; s[13] = this.shock2A; s[14] = this.blastR; s[15] = this.blastA;
     s[16] = apart; s[17] = pt; s[18] = s8.big; s[19] = s8.fire;
     s[20] = s8.ash; s[21] = this.gather; s[22] = s8.storm; s[23] = tight;
-    s[24] = s8.wings; s[25] = ease(s8.fold); s[26] = a.barPhase || 0; s[27] = this.debris;
+    s[24] = s8.wings; s[25] = ease(s8.fold); s[26] = this.flap; s[27] = this.debris;
     s[28] = this.blown; s[29] = this.whirl; s[30] = this.fallen; s[31] = s8.coal;
-    s[32] = this.memory; s[33] = s[34] = s[35] = 0;
+    s[32] = this.memory; s[33] = ease(s8.rise); s[34] = s8.rage; s[35] = s8.cool;
 
     // Camera: the chapter's path, in the groove and the peak a new one each phrase; it glides there over a few seconds
     this.camT += dt * (0.3 + 0.7 * drive);
     const cv = ((f.variant % 4) + 4) % 4;
-    this.camTarget(ch, cv, this.camT, ease(tight), st.beatsIn, this.camTgt);
+    this.camTarget(ch, cv, this.camT, ease(tight), this.outOf, this.camTgt);
     if (this.snapCam) { this.cam.set(this.camTgt); this.camV.fill(0); this.snapCam = false; }
     const wc = 1.3;
     for (let i = 0; i < NCAM; i++) {
@@ -1676,7 +1735,7 @@ export class Particles extends Base {
     const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash);
     const gust = (a.kick || 0) * hit;
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * Math.max(s8.fire, s8.coal));
-    this.card.uFlame.value.set(s8.fire * lg * lg * lg, gust, s8.coal);
+    this.card.uFlame.value.set(s8.fire * lg * lg * lg, gust, s8.rage);
     this.cardMesh.scale.setScalar(s8.big);
     this.cardMesh.position.set(0, this.hop, 0.19 * (0.75 + 0.25 * s8.big));   // just behind the body
     this.cardMesh.visible = lg > 0;
@@ -1684,7 +1743,7 @@ export class Particles extends Base {
     this.bodyMesh.position.set(0, this.hop, 0.21 * (0.75 + 0.25 * s8.big));
     // (it burns away with whatever takes the logo: the ash, its own move, or the burst it has not come out of yet)
     const gone = Math.max(s8.ash, Math.min(1, ae * 1.6), pt > 0.25 ? 1 : pt * 4);
-    this.bodyU.uBody.value.set(gone, this.gather, Math.max(0.8 * s8.fire, s8.coal) * (0.75 + 0.7 * gust), s8.fire);
+    this.bodyU.uBody.value.set(gone, this.gather, Math.max(0.8 * s8.fire, s8.coal * (1 - 0.4 * s8.cool)) * (0.75 + 0.7 * gust), s8.fire);
     this.bodyMesh.visible = gone < 1;
 
     // The soft lights of the breakdown
@@ -1692,6 +1751,9 @@ export class Particles extends Base {
     this.orbU.uOrb.value.set(orbs, this.blown, this.clock, clamp01(st.vocal));
     this.orbMesh.visible = orbs > 0;
 
+    // The flock comes as the phoenix grows, sooner after a second drop
+    const birds = ch === 'peak' ? clamp01((s8.rage - (st.drops > 1 ? 0 : 0.12)) / (st.drops > 1 ? 0.35 : 0.6)) : 0;
+    this.flock = first ? birds : glide(this.flock, birds, db / 6, db / 10);
     this.birdU.uFlock.value = this.flock;
     this.birdMesh.visible = this.flock > 0;
 
@@ -1704,7 +1766,7 @@ export class Particles extends Base {
     this.sky.uShaft.value = ((0.2 + 0.15 * i1) + 0.3 * (a.beat || 0) * i1 + 0.6 * kickOut) * (1 - ae) * (1 - 0.85 * s8.ash) * (1 - 0.7 * s8.coal);
     this.sky.uClock.value = this.clock;
     this.sky.uAir.value.set(inCloud * (1 - 0.6 * this.gather) * (1 - ae), (s8.fire + 0.35 * s8.coal) * (1 - ae) * (1 - pt), T * (1 - ae),
-      this.sinceDrop < 3 ? Math.exp(-this.sinceDrop * 9) : 0);
+      this.sinceDrop < 3 ? Math.exp(-this.sinceDrop * 7.5) : 0);
     this.sky.uBurstR.value = Math.min(9, 0.1 + this.sinceDrop * 3.2);
   }
 }
