@@ -1531,7 +1531,8 @@ export class LogoTunnel implements Scene {
   // the walls: which end of them is in sight while they are neither all there nor all gone
   private ending = true;
   // the way
-  private dist = 0;         // segments flown (a double)
+  private dist = 0;         // segments flown (a double), and where this visit began
+  private start = 0;
   private lastBeat = NaN;
   private lastPush = 0;
   private swimBy = 0;       // how far the pod has swum past us
@@ -1602,8 +1603,7 @@ export class LogoTunnel implements Scene {
     this.lastVariant = -1;
     this.spin360 = 1;
     this.fresh = true;
-    this.wake.clear();
-    this.dist = Math.floor(Math.random() * 40) * GATE;
+    this.start = Math.floor(Math.random() * 40) * GATE;
     // each visit picks its shaft: mostly the octagon, sometimes a hexagon or a decagon (floor face flat in all)
     this.u.uN.value = SIDES[Math.floor(Math.random() * SIDES.length)];
   }
@@ -1630,8 +1630,9 @@ export class LogoTunnel implements Scene {
     this.chapter = s.chapter;
     this.age = Math.min(1, this.age + dBeat / this.beats);
     const target = lookOf(looped ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
-    const x = smooth01(this.age);
-    for (const k of KEYS) now[k] = mix(this.before[k], target[k], x);
+    const x = smooth01(this.age), near = now.dist;
+    for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
+    if (s.chapter === 'build' && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
     return now;
   }
 
@@ -1656,7 +1657,7 @@ export class LogoTunnel implements Scene {
     // Another visit (its clock ran back, or stood still for more than a second): as if it had never been shown
     if (t < this.lastT - 1e-3 || t > this.lastT + 1.2) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = 0; this.wake.clear(); }
+    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = this.fishBy = this.stroke = 0; this.dist = this.start; this.wake.clear(); }
     const fresh = this.fresh;
     // beats gone by since the last frame; where the clock itself jumped (a cue, a correction) what the tempo says
     let dBeat = clock - this.lastBeat;

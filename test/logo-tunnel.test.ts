@@ -240,17 +240,23 @@ function told(chapter: Chapter, beatsIn: number, len: number, over: Partial<Stor
     toDrop: chapter === 'build' ? Math.max(0, len - beatsIn) : null, drops: ['drop', 'peak', 'outro'].indexOf(chapter) >= 0 ? 1 : 0 }, over);
 }
 const LOOK = Object.keys(lookOf(STORY_AT_REST, 0)) as Array<keyof Look>;
+let LOW = {} as Look, HIGH = {} as Look;
 /** How far each number of the look goes over all chapters: what a step is measured against. */
 const REACH = (function () {
   const lo = {} as Look, hi = {} as Look;
-  for (const c of CHAPTERS) for (let b = 0; b <= 64; b += 0.5) {
-    const l = lookOf(told(c, b, 64), b % 4);
+  for (const c of CHAPTERS) for (let b = 0; b <= 160; b += 0.25) for (const len of [64, 160]) {
+    const l = lookOf(told(c, b, len), b % 4);
     for (const k of LOOK) { lo[k] = Math.min(l[k], lo[k] === undefined ? l[k] : lo[k]); hi[k] = Math.max(l[k], hi[k] === undefined ? l[k] : hi[k]); }
   }
   const out = {} as Look;
   for (const k of LOOK) out[k] = hi[k] - lo[k];
+  LOW = lo; HIGH = hi;
   return out;
 })();
+/** Every number of the look lies between the least and the most any chapter asks for: a change never goes past its two ends. */
+function inRange(l: Look, when: string): void {
+  for (const k of LOOK) assert.ok(l[k] >= LOW[k] - 1e-6 && l[k] <= HIGH[k] + 1e-6, k + ' is ' + l[k] + ', out of ' + LOW[k] + ' to ' + HIGH[k] + ': ' + when);
+}
 function lookNow(s: LogoTunnel): Look { return Object.assign({}, (s as unknown as { look: Look }).look); }
 
 for (const a of CHAPTERS) {
@@ -267,6 +273,7 @@ for (const a of CHAPTERS) {
         const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
         assert.deepEqual(bad, [], 'beat ' + beat);
         const now = lookNow(s);
+        inRange(now, 'beat ' + beat.toFixed(2));
         // on a drop everything lands within half a beat; else no number goes more than a twelfth of its reach in a frame
         if (last && !(b === 'drop' && after && beat < cut + 0.6)) for (const k of LOOK) {
           const step = Math.abs(now[k] - last[k]) / (REACH[k] || 1);
@@ -429,4 +436,110 @@ test('Logo Tunnel: a whale is one unit long, the same on both sides, and finite'
   assert.ok(b.max.z > 0.49 && b.max.z < 0.52 && b.min.z < -0.5 && b.min.z > -0.75, 'from ' + b.min.z + ' to ' + b.max.z);
   assert.ok(Math.abs(b.max.x + b.min.x) < 1e-6);
   for (let i = 0; i < p.count; i++) assert.ok(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i)));
+});
+
+// ---- What a live set does to a show ----
+
+/** The music's clock where the bars were set anew: beat `beat` of beatPos is beat `count` of the phrase count (a.beatIndex). */
+function shifted(bpm: number, beat: number, count: number, dt: number): Frame['audio'] {
+  const bi = Math.floor(count);
+  return Object.assign(clock(bpm, beat, dt), { beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: (((bi % 4) + 4) % 4 + count - bi) / 4 });
+}
+/** How far the logo is rolled over on its long axis: 1 its face is upright, -1 it is upside down (its up against the camera's). */
+function upright(s: LogoTunnel): number {
+  const u = ownUniforms(s), l = u.uLogoRot, c = u.uCamRot;
+  return l[3] * c[3] + l[4] * c[4] + l[5] * c[5];
+}
+
+test('Logo Tunnel, fault: after a drop off the old grid the logo rolls on the new bars, over by their second beat', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60, dropAt = 37.4;  // its downbeat is on no old bar line
+  let rolled = 0;
+  for (let beat = 0; beat < dropAt + 64; beat += per) {
+    const inn = beat - dropAt;
+    const story = inn < 0 ? told('build', beat, dropAt) : inn < 16 ? told('drop', inn, 16) : told('peak', inn - 16, 128);
+    const f = at(bpm, beat, dt, { story });
+    f.audio = inn < 0 ? clock(bpm, beat, dt) : shifted(bpm, beat, inn, dt);
+    f.audio.beatPhase = inn < 0 ? beat - Math.floor(beat) : inn - Math.floor(inn);
+    s.update(f);
+    if (inn < 20) continue;
+    if (upright(s) < 0) { rolled++; assert.ok(inn % 4 < 1.7, 'upside down at beat ' + (inn % 4).toFixed(2) + ' of a bar'); }
+  }
+  assert.ok(rolled > 20, 'it rolls: ' + rolled);
+});
+
+test('Logo Tunnel, fault: every pattern along the way repeats where the counters of the way wrap', function () {
+  // seg wraps at 4096 segments, uDist at 4096 units: what reads them must come round in a whole number of its own periods
+  let src = '';
+  tunnel().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) src += m.vertexShader + m.fragmentShader; });
+  let seen = 0;
+  const whole = function (x: number, what: string): void { seen++; assert.ok(Math.abs(x - Math.round(x)) < 1e-6, what + ': ' + x + ' periods'); };
+  for (const m of src.match(/mod\(seg, [\d.]+\)/g) || []) whole(4096 / parseFloat(m.slice(9)), m);
+  for (const m of src.match(/floor\(seg \/ [\d.]+\)/g) || []) whole(4096 / parseFloat(m.slice(12)), m);
+  for (const m of src.match(/\buDist\) \* \([\d.]+ \/ 256\.0\)/g) || []) whole(4096 * parseFloat(m.split('(')[1]) / 256, m);
+  const units = src.match(/uDist \/ [\d.]+/g) || [];
+  for (const m of units) whole(4096 / parseFloat(m.slice(8)), m);
+  assert.ok(seen >= 8, 'patterns seen: ' + seen);
+  // and the counters themselves step by whole wraps, a move that runs the way back in it too
+  const s = pinned();
+  let last: Record<string, number[]> | null = null;
+  for (let i = 0; i < 9000; i++) {
+    const beat = i * 0.25;
+    s.update(at(138, beat, 0.25 * 60 / 138, { story: told('groove', beat, 256), arrive: i % 40 < 4 ? 0.25 * (i % 40) : 1, moment: 'drop', own: true }));
+    const u = ownUniforms(s);
+    if (last) {
+      const flown = (u.uZOff[0] + u.uSegBase[0] * 2) - (last.uZOff[0] + last.uSegBase[0] * 2);
+      const same = u.uDist[0] - last.uDist[0];
+      const off = (flown - same) / 4096;
+      assert.ok(Math.abs(off - Math.round(off)) < 1e-6, 'the two counters part at step ' + i + ': ' + flown + ', ' + same);
+    }
+    last = u;
+  }
+});
+
+test('Logo Tunnel, fault: a DJ loops the last two beats of the build, then the drop\'s first beat: nothing runs back, one flash', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  let beat = 0, near = Infinity, crack = 0, edge = Infinity, flashes = 0, flash = 0;
+  const play = function (story: Story): void {
+    s.update(at(bpm, beat, dt, { story }));
+    beat += per;
+    const u = ownUniforms(s), l = lookNow(s);
+    if (story.chapter === 'build') {
+      assert.ok(l.dist <= near + 1e-6, 'the logo falls back at beat ' + beat);
+      assert.ok(l.crack >= crack - 1e-6, 'the glass heals at beat ' + beat);
+      assert.ok(u.uWalls[1] <= edge + 1e-6, 'the tunnel\'s end moves away at beat ' + beat);
+      near = l.dist; crack = l.crack; edge = u.uWalls[1];
+    }
+    if (u.uFlash[0] > flash + 1e-9) flashes++;
+    flash = u.uFlash[0];
+  };
+  for (let b = 6; b < 32; b += per) play(told('build', b, 32));
+  for (let i = 0; i < 8; i++) for (let b = 30; b < 32; b += per) play(told('build', b, 32));
+  assert.ok(lookNow(s).lamps > 0.8, 'and it does not go dark while he loops');
+  for (let i = 0; i < 8; i++) for (let b = 0; b < 1; b += per) play(told('drop', b, 16));
+  assert.equal(flashes, 1);
+});
+
+test('Logo Tunnel, fault: a build of two beats after an outro, and chapters that follow each other in a hurry, stay in range', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const order: Array<[Chapter, number]> = [['outro', 9], ['build', 2], ['drop', 3], ['breakdown', 1.5], ['groove', 2], ['build', 2], ['intro', 1], ['peak', 2.2], ['build', 0.6], ['drop', 0.4], ['outro', 3], ['breakdown', 2]];
+  let beat = 0;
+  for (let round = 0; round < 3; round++) for (const [c, len] of order) for (let b = 0; b < len; b += per, beat += per) {
+    s.update(at(bpm, beat, dt, { story: told(c, b, len) }));
+    inRange(lookNow(s), c + ' at beat ' + b.toFixed(2));
+    const u = ownUniforms(s);
+    assert.deepEqual(Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); }), []);
+  }
+});
+
+test('Logo Tunnel, fault: brought back without enter(), it shows what a fresh one shows', function () {
+  for (const c of CHAPTERS) {
+    const back = pinned(), fresh = pinned();
+    for (let beat = 0; beat < 90; beat += 0.1) back.update(at(138, beat, 0.1 * 60 / 138, { story: told(beat < 40 ? 'peak' : 'breakdown', beat, 90), variant: Math.floor(beat / 16) }));
+    for (let i = 0; i < 30; i++) {
+      const f = function (): Frame { return Object.assign(at(138, 200.6 + i / 26, 1 / 60, { story: told(c, 3 + i / 26, 32), variant: 6 }), { t: i / 60 }); };
+      back.update(f()); fresh.update(f());
+      assert.deepEqual(ownUniforms(back), ownUniforms(fresh), c + ' frame ' + i);
+      assert.equal(whalesOf(back), whalesOf(fresh));
+    }
+  }
 });
