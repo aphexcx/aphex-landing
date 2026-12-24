@@ -58,7 +58,7 @@ class Hub {
     /** A replay from the top: nothing of the last run is left, for the next page or for one that is still here. */
     @Synchronized
     fun forget() {
-        tracks.values.filter { it.analysis != null }.forEach { send(TrackFrame(it.deck, null)) }
+        tracks.values.filter { it.ref != null }.forEach { send(TrackFrame(it.deck, null, null)) }
         hello = null
         devices = null
         tracks.clear()
