@@ -111,11 +111,16 @@ float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.)/k; retu
 vec3 toLet(vec3 p){ float c = cos(lmLetA.y), s = sin(lmLetA.y); p.z -= lmLetA.z; return vec3(p.x, p.y*c + p.z*s, p.z*c - p.y*s); }
 vec3 fromLet(vec3 v){ float c = cos(lmLetA.y), s = sin(lmLetA.y); return vec3(v.x, v.y*c - v.z*s, v.y*s + v.z*c); }
 // melting: each column of the letters sags by its own length
-vec2 sag(vec2 q){ return lmLetA.w > 0. ? q + vec2(0, lmLetA.w*lmLetA.x*(.03 + .22*noise(vec2(q.x/lmLetA.x*13., 4.)))) : q; }
+vec2 sag(vec2 q){
+    if(lmLetA.w <= 0.) return q;
+    // slow round bellies, each stroke's lower edge a little ahead of its upper one
+    float x = q.x/lmLetA.x, y = q.y/lmLetA.x;
+    return q + vec2(.012*lmLetA.w*lmLetA.x*sin(y*21. + x*5.), lmLetA.w*lmLetA.x*(.05 + .035*sin(x*11. + 1.) + .03*sin(x*6.3 + y*7. + 2.) + .015*sin(x*23.)));
+}
 float letSolid(float ld, float z){
     float S = lmLetA.x, rb = .034*S, mid = .5*(lmLetB.x + lmLetB.y), hz = .5*(lmLetB.y - lmLetB.x);
     // faces pillowed a little, so they catch the studio's lights across their width
-    vec2 w = vec2(ld + rb - lmLetA.w*.02*S, abs(z - mid) - hz - .012*S*smoothstep(0., -.06*S, ld) + rb);
+    vec2 w = vec2(ld + rb - lmLetA.w*.012*S, abs(z - mid) - hz - .012*S*smoothstep(0., -.06*S, ld) + rb);
     return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - rb;
 }
 // distance to the letters, a point in their own frame (the logo's field finds them; its steps are 8 bits)
@@ -830,13 +835,13 @@ const BREAK: Shot[] = [
 const PEAK: Shot[] = [
   { pitch: 1.3, yaw: 0, dist: 1.12, lz: 0.1 },
   { pitch: 1.42, yaw: 0.34, dist: 1.1, lx: 0.03, lz: 0.12 },
-  { pitch: 1.1, yaw: -0.24, dist: 1.26, lz: 0.08 },
-  { pitch: 1.45, yaw: -0.34, dist: 1.16, lz: 0.13 },
+  { pitch: 0.92, yaw: -0.2, dist: 1.34, lz: 0.05 },
+  { pitch: 1.4, yaw: -0.58, dist: 1.08, lx: 0.02, lz: 0.14 },
 ];
 const DROP_AT: Shot = { pitch: 1.14, yaw: -0.12, dist: 1.5, lx: 0, ly: 0, lz: 0.13 }; // where the great drop falls: the build ends here and the drop begins here
 const HANG = 0.44;  // how high the great drop hangs
-const SEA = 0.07;   // the storm's height
-const CLEAR = 0.06; // how far over the still metal the giant letters' feet stand
+const SEA = 0.082;  // the storm's height
+const CLEAR = 0.068; // how far over the still metal the giant letters' feet stand
 const FALL = 1.5;  // beats it falls, when the drop's beat is known
 
 function at(list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; }
@@ -850,7 +855,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
   const put = function (x: Shot): void { Object.assign(o, x); };
   switch (s.chapter) {
     case 'intro':
-      put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.07, glow: 0.05, bars: 0.85, steep: 1.6,
+      put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.07, glow: 0.05, bars: 0.7, haze: 0.25, steep: 1.6,
         deep: -0.2, lit: 0, bloom: 0.6, split: 0.2, dust: 0.5, dof: 0.012, focus: 1.15 });
       break;
     case 'groove':
