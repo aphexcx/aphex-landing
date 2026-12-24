@@ -47,7 +47,7 @@ function storyOf(tr: Track, beat: number, mic: boolean): Story {
   while (i < tr.length - 1 && beat >= from + tr[i][1]) { if (tr[i][0] === 'drop') drops++; from += tr[i][1]; i++; }
   if (tr[i][0] === 'drop') drops++;
   const len = tr[i][1], b = beat - from;
-  return { chapter: tr[i][0], p: Math.min(1, b / len), beatsIn: b, beatsLeft: mic ? null : Math.max(0, len - b), toDrop: null, drops, vocal: 0,
+  return { chapter: tr[i][0], p: Math.min(1, b / len), beatsIn: b, beatsLeft: mic ? null : Math.max(0, len - b), toDrop: !mic && tr[i][0] === 'build' ? len - b : null, drops, vocal: 0,
     source: mic ? 'microphone' : 'decks', entered: false, from: i ? tr[i - 1][0] : null };
 }
 /** Plays a track through a driver at 60 frames a second. */
@@ -233,6 +233,12 @@ test('in a build more tubes light up every bar, and never fewer', function () {
     assert.equal(was, 1);
   }
   assert.equal(climb({ p: 0.4, beatsIn: 9, beatsLeft: null }), 0.4, 'a build of unknown length: as far as it says itself');
+});
+
+test('the breath before the drop comes only where the drop\'s beat is known', function () {
+  const hush = function (toDrop: number | null): number { return lookOf(story('build', { beatsIn: 30, p: 0.97, toDrop }), 0, emptyLook()).hush; };
+  assert.equal(hush(null), 0); assert.equal(hush(2), 0); assert.equal(hush(0.2), 1);
+  assert.equal(lookOf(story('drop', { beatsIn: 0, drops: 1 }), 0, emptyLook()).hush, 0);
 });
 
 test('the lab is gone after the drop, in the outro there are stars for the board, and more the second time round', function () {

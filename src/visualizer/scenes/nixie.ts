@@ -163,6 +163,7 @@ export const LOOK_KEYS = [
   'inside', // inside the glass
   'rows',   // how far out the field of tubes stands and burns (world units from the five)
   'wave',   // how hard the patterns roll over it
+  'hush',   // the breath before the drop: the field goes dark and only the five burn
   'fold',   // how far the world folds up at its sides
   'world',  // the other world's sky and floor
   'word',   // the letters in the sky: burning
@@ -234,7 +235,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>): number {
 export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
   const b = Math.max(0, s.beatsIn), again = s.drops > 0, shot = shotNo(s, variant);
   o.lab = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0;
-  o.rows = 0; o.wave = 0; o.fold = 0; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
+  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
   switch (s.chapter) {
     case 'intro': {
       // the switch clicks on beat 4; the tubes strike from there (tubeStrike); the room comes up with them
@@ -280,6 +281,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       o.air = again ? 0 : 1 - ramp(p, 0, 0.3);
       o.rows = 2 + 150 * up * (0.35 + 0.65 * up);
       o.wave = 0.25 + 0.5 * p;
+      if (s.toDrop !== null) o.hush = 1 - ramp(s.toDrop, 0.35, 1.5); // only where the drop's beat is known
       if (again) { // the second time the ground begins to fold up round them
         o.fold = 0.35 * up;
         o.warm = 0;
@@ -463,7 +465,7 @@ export class NixieDriver {
     uNxBeat: { value: new THREE.Vector4() },        // the music's beat (whole, wrapped), its part, the bar's beat, its pulse
     uNxSet: { value: new THREE.Vector4(1, 1, 0, 0) },   // the room's light, the five shown, the other world, inside
     uNxFar: { value: new THREE.Vector4(1, 0, 0, 0.95) },// the board, the stars, the letters' fire, their width
-    uNxField: { value: new THREE.Vector4() },       // whole rows flown, the part of one, how far out it burns, nearest z
+    uNxField: { value: new THREE.Vector4() },       // whole rows flown, the part of one, how far out it burns, its light
     uNxFold: { value: 0 },                          // how far the other world folds up at its sides
     uNxPat: { value: new THREE.Vector4() },         // the pattern, the one before, how far between, how hard
     uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
@@ -524,6 +526,7 @@ export class NixieDriver {
       this.told.beatsIn = this.far;
       this.told.p = Math.max(this.toldP, live.p);
       if (live.beatsLeft !== null) this.told.beatsLeft = Math.max(0, live.beatsLeft - back);
+      if (live.toDrop !== null) this.told.toDrop = Math.max(0, live.toDrop - back);
     }
     this.far = this.told.beatsIn;
     this.toldP = this.told.p;
@@ -594,7 +597,7 @@ export class NixieDriver {
     u.uNxPat.value.set(this.pattern, this.patternWas, over >= 0 && over < 1 ? smooth(over) : 1, L.wave);
 
     const rowsGone = Math.floor(this.scroll / FZ);
-    u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, L.world > 0.5 || L.fly > 0.5 ? 60 : -2.5);
+    u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, 1 - 0.94 * L.hush);
     u.uNxFold.value = L.fold;
     u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
     u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
@@ -773,7 +776,7 @@ vec2 cellLight(vec2 id, vec2 w) {
   float p = mix(pattern(uNxPat.y, id, w), pattern(uNxPat.x, id, w), uNxPat.z) * uNxPat.w;
   float ring = uNxRing.y * exp(-sq((m - uNxRing.x) / 8.0)) * 1.8;
   float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * step(uNxField.z, 200.0); // the newest burn brightest
-  return vec2(up, up * (0.13 + p + ring + edge) * uNxRoom);
+  return vec2(up, up * (0.13 + p + ring + edge) * uNxRoom * uNxField.w);
 }
 `;
 
