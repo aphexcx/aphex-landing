@@ -270,7 +270,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.size = lerp(0.2, 0.26, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
       o.tube = lerp(1.5, 0.5, q); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, q); o.clear = lerp(0.12, 0.16, q);
       o.skin = lerp(0.12, 0.35, q); o.lamp = lerp(1.5, 2.0, late); o.fall = lerp(0.8, 7, q); o.vein = lerp(0.05, 0.14, q); o.out = 0; o.race = lerp(0.3, 1.5, q);
-      o.deep = lerp(0.85, 0, ease(p * 1.6)); o.cords = 1 - ease((p - 0.25) * 2.2); o.sides = q; o.slow = 1 - q; o.awake = 9;
+      o.deep = lerp(0.85 - 0.2 * more, 0, ease(p * 1.6)); o.cords = (1 + 0.25 * more) * (1 - ease((p - 0.25) * 2.2)); o.sides = q; o.slow = (1 + 0.2 * more) * (1 - q); o.awake = 9;
       o.haze = lerp(0.9, 0.6, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.25, 0.9, p)); o.spread = 0.14;
       break;
     }
