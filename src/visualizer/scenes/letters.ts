@@ -1899,7 +1899,7 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
   } else {
     // slowly away from it, from its side, so that the A of light stands beside the word and not behind a letter of it
     const z = mix(12, 18.5, 1 - Math.exp(-s.beatsIn / 72));
-    setShot(out, 0.56 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, -0.6, mix(0.6, 1.3, 1 - Math.exp(-s.beatsIn / 72)), 0, 42, 0);
+    setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, 0.7, mix(0.6, 1.3, 1 - Math.exp(-s.beatsIn / 72)), 0, 42, 0);
   }
   if (wide > 1) { out.x *= wide; out.z = out.lz + (out.z - out.lz) * wide; }
   return out;
