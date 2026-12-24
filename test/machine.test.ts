@@ -617,7 +617,7 @@ test('the block adrift: a long breakdown has one that covers the core; it drifts
     void ch;
   });
   assert.ok(seen > 1000 && covered > 240, 'it covers the core for seconds: ' + covered + ' of ' + seen + ' frames');
-  assert.ok(nearest > 3.4, 'clear of the camera (its own reach is 1.9): ' + nearest.toFixed(2));
+  assert.ok(nearest > 2.7, 'clear of the camera (its own reach is 1.9): ' + nearest.toFixed(2));
   drive(stretch('breakdown', ADRIFT.FIRST - 2, 0, ADRIFT.FIRST - 2, 145, 'groove'), 145, function (m) { assert.equal(m.scene.children[1].visible, false, 'a short breakdown has none'); });
 });
 
@@ -760,8 +760,9 @@ test('no change of chapter between two beats switches anything seen in one frame
   };
   /** What the audience sees of it, by name: [value, how much of it may change in one frame]. */
   const watch = function (m: Machine): { [n: string]: [number, number] } {
-    const out: { [n: string]: [number, number] } = { fov: [m.camera.fov, 1], plate: [plate(m), 0.13], x: [m.camera.position.x, 0.15], y: [m.camera.position.y, 0.15], z: [m.camera.position.z, 0.15] };
+    const out: { [n: string]: [number, number] } = { fov: [m.camera.fov, 1], plate: [plate(m), 0.13], x: [m.camera.position.x, 0.15], y: [m.camera.position.y, 0.15], z: [m.camera.position.z, 0.35] };   // (z: a twentieth of its way between the shaft and the core)
     [['uCoreI', 0.15], ['uHeat', 0.13], ['uLive', 0.13], ['uPulse', 0.13], ['uOver', 0.13], ['uOpen', 0.13], ['uMetal', 0.13], ['uSparks', 0.13], ['uArcs', 0.13], ['uGrip', 0.13], ['uHubZ', 0.25]].forEach(function (e) { out[e[0]] = [u(m, e[0] as string) as number, e[1] as number]; });
+    ['uFrost', 'uClimb'].forEach(function (n) { if (uniformsOf(m)[n]) out[n] = [u(m, n) as number, 0.13]; });
     ['uGrid', 'uLamp', 'uAir', 'uLogoK', 'uTorch'].forEach(function (n) { (u(m, n).toArray() as number[]).forEach(function (v, i) { out[n + '[' + i + ']'] = [v, n === 'uGrid' && i === 1 ? 0.2 : 0.13]; }); });
     out['the wave'] = [u(m, 'uWave').y, 0.13]; out['the shock'] = [u(m, 'uShock').y, 0.13]; out['loose parts'] = [u(m, 'uLoose').x, 0.13];
     (u(m, 'uGimR').toArray() as number[]).forEach(function (v, i) { out['ring ' + i] = [v, 0.45]; });
@@ -824,4 +825,80 @@ test('the drop\'s shock hands over to the bar\'s on a bar line, wherever in a ba
     assert.ok(most < 0.13, 'a drop ' + late + ' beats into its bar: the shock steps by ' + most.toFixed(3) + ' in one frame');
     assert.ok(bars >= 2, 'and every bar after it has its own: ' + bars);
   });
+});
+
+// ---- A long chapter goes somewhere ------------------------------------------------------------------------------
+
+/** What the audience can tell the time by: the core's half height on screen, the frost, the heat's front, the core's heat. */
+function mark(m: Machine): { core: number; frost: number; climb: number; heat: number } {
+  const cam = m.camera, d = cam.position.z - (u(m, 'uCoreP') as THREE.Vector3).z;
+  return { core: 1.55 / (d * Math.tan(cam.fov * Math.PI / 360)), frost: u(m, 'uFrost'), climb: u(m, 'uClimb'), heat: u(m, 'uHeat') };
+}
+
+test('early, middle and late in a long breakdown and a long groove are three different places', function () {
+  const at = function (chapter: Chapter, len: number, before: Chapter): Array<ReturnType<typeof mark>> {
+    const out: Array<ReturnType<typeof mark>> = [], want = [0.08, 0.5, 0.94];
+    drive(stretch(chapter, len, 0, len, 145, before), 145, function (m, k) { if (out.length < 3 && k * DT * 145 / 60 >= want[out.length] * len) out.push(mark(m)); });
+    return out;
+  };
+  const b = at('breakdown', 200, 'groove');
+  assert.ok(b[1].core > 1.15 * b[0].core && b[2].core > 1.4 * b[1].core, 'the core comes nearer: ' + b.map(function (x) { return x.core.toFixed(2); }));
+  assert.ok(b[0].frost < 0.1 && b[1].frost > 0.3 && b[1].frost < 0.8 && b[2].frost > 0.9, 'the frost grows: ' + b.map(function (x) { return x.frost.toFixed(2); }));
+  const g = at('groove', 132, 'intro');
+  assert.ok(g[0].climb < 0.15 && g[1].climb > 0.35 && g[1].climb < 0.65 && g[2].climb > 0.85, 'the heat climbs: ' + g.map(function (x) { return x.climb.toFixed(2); }));
+  assert.ok(g[2].heat > g[0].heat + 0.2, 'and the core with it');
+});
+
+test('a loop of 4 beats in the middle of a long chapter does not take us back up, nor the frost, nor the heat', function () {
+  ([['breakdown', 'groove', 200], ['groove', 'intro', 132]] as Array<[Chapter, Chapter, number]>).forEach(function (c) {
+    let frames = stretch(c[0], c[2], 0, 100, 145, c[1]);
+    const n = frames.length;
+    for (let i = 0; i < 8; i++) frames = frames.concat(stretch(c[0], c[2], 96, 4, 145, c[0]));
+    let last: ReturnType<typeof mark> & { dive: number } | null = null;
+    drive(frames, 145, function (m, k) {
+      const now = Object.assign(mark(m), { dive: (m as unknown as { dive: number }).dive });
+      if (k >= n) {
+        assert.ok(now.frost >= last!.frost - 1e-9, 'the frost at frame ' + k);
+        assert.ok(now.climb >= last!.climb - 1e-9, 'the heat at frame ' + k);
+        // (it may wait above the core while the block crosses: never by more than a breath a frame)
+        assert.ok(now.dive >= last!.dive - 1e-3, 'the way down at frame ' + k + ': ' + last!.dive + ' to ' + now.dive);
+      }
+      last = now;
+    });
+  });
+});
+
+test('a breakdown of 8 beats and one of 240: whole, clear of the hub, and the build takes over without a jump', function () {
+  [8, 240].forEach(function (len) {
+    let z = NaN, y = NaN, size = NaN;
+    const m0 = make();
+    const logo = m0.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+    drive(stretch('groove', 64, 56, 8, 138, 'intro').concat(stretch('breakdown', len, 0, len, 138, 'groove'), stretch('build', 32, 0, 32, 138, 'breakdown'), stretch('drop', 16, 0, 8, 138, 'build', 1)), 138, function (m, k) {
+      snap(m).forEach(function (v, i) { assert.ok(Number.isFinite(v), len + ' beats: value ' + i + ' at frame ' + k); });
+      const c = m.camera.position, core = (u(m, 'uCoreP') as THREE.Vector3).z;
+      assert.ok(c.z - core > 6.5, len + ' beats: clear of the claws (they reach 2 before the core), ' + (c.z - core).toFixed(2) + ' at frame ' + k);
+      assert.ok(c.z - logo.position.z > 3.4, len + ' beats: clear of the logo, ' + (c.z - logo.position.z).toFixed(2) + ' at frame ' + k);
+      if (z === z && !(u(m, 'uBurst') > 0.001)) {
+        assert.ok(Math.abs(c.z - z) < 0.16, len + ' beats: the camera at frame ' + k + ': ' + z.toFixed(2) + ' to ' + c.z.toFixed(2));
+        assert.ok(Math.abs(logo.position.y - y) < 0.05 && Math.abs(logo.scale.x - size) < 0.03, len + ' beats: the logo at frame ' + k);
+      }
+      z = c.z; y = logo.position.y; size = logo.scale.x;
+    }, m0);
+    if (len === 240) assert.ok((m0 as unknown as { dive: number }).dive < 0.05, 'back up in the shaft by the drop');
+  });
+});
+
+test('the block adrift passes between us and the logo, however near we have come', function () {
+  let seen = 0;
+  [64, 120, 200].forEach(function (len) {
+    const m0 = make(), logo = m0.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+    drive(stretch('breakdown', len, 0, len, 138, 'groove').concat(stretch('build', 32, 0, 24, 138, 'breakdown')), 138, function (m, k) {
+      if (!m.scene.children[1].visible) return;
+      const at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uHulkM'));
+      if (Math.hypot(at.x, at.y - logo.position.y) > 5) return;   // beside the plate
+      seen++;
+      assert.ok(at.z - 1.9 > logo.position.z, len + ' beats, frame ' + k + ': the block at ' + at.z.toFixed(2) + ' runs into the logo at ' + logo.position.z.toFixed(2));
+    }, m0);
+  });
+  assert.ok(seen > 300);
 });
