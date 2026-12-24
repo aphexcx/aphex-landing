@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, STORY_AT_REST, Story } from '../src/visualizer/story';
-import { Machine, POWER, State, stateOf } from '../src/visualizer/scenes/machine';
+import { hulkAt, Machine, POWER, State, stateOf } from '../src/visualizer/scenes/machine';
 
 function uniformsOf(m: Machine): { [name: string]: THREE.IUniform } {
   return ((m.scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
@@ -473,4 +473,50 @@ test('the drop hits at full strength at once, though the sound\'s intensity is s
     if (a.beatPhase < 0.1 && s.beatsIn > 0.5) assert.ok(u(m, 'uWave').y > 0.6, 'the wave of light at ' + s.beatsIn.toFixed(2) + ': ' + u(m, 'uWave').y);
   }, 0.37, 0.15);
   assert.ok(seen > 100);
+});
+
+test('no ring crosses the logo as it comes out of the core, and the thrown rings are out of sight when they turn back', function () {
+  tell([{ chapter: 'build', beats: 16 }, { chapter: 'drop', beats: 6 }], 138, function (m, _a, s) {
+    if (s.chapter !== 'drop') return;
+    const R = u(m, 'uGimR') as THREE.Vector3;
+    if (Math.abs(s.beatsIn - 0.7) < 0.03) assert.ok(Math.min(R.x, R.y, R.z) > 13, 'behind the wall (8.6) as they turn: ' + R.toArray());
+    if (s.beatsIn > 5) assert.ok(Math.max(R.x, R.y, R.z) < 7, 'round the logo again: ' + R.toArray());
+  });
+});
+
+test('a long breakdown has its event: a block crosses in front of the core, never touches the camera, and only there', function () {
+  let covered = 0, nearest = 99, last: THREE.Vector3 | null = null;
+  tell([{ chapter: 'breakdown', beats: 180, p: 0.6 }], 145, function (m, _a, s) {
+    const hulk = m.scene.children[1];
+    assert.equal(hulk.visible, hulkAt(s) !== null);
+    if (!hulk.visible) { last = null; return; }
+    const at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uHulkM')), eye = m.camera.position;
+    nearest = Math.min(nearest, at.distanceTo(eye));
+    if (at.clone().sub(eye).normalize().dot((u(m, 'uCoreP') as THREE.Vector3).clone().sub(eye).normalize()) > 0.985) covered++;
+    if (last) assert.ok(at.distanceTo(last) < 0.25, 'it drifts, it does not jump: ' + at.distanceTo(last));
+    last = at;
+  });
+  assert.ok(covered > 240, 'it covers the core for seconds: ' + covered + ' frames');
+  assert.ok(nearest > 3.4, 'clear of the camera (its own reach is 1.9): ' + nearest.toFixed(2));
+  CHAPTERS.forEach(function (chapter) { if (chapter !== 'breakdown') assert.equal(hulkAt(Object.assign({}, STORY_AT_REST, { chapter, beatsIn: 50 })), null); });
+  assert.equal(hulkAt(Object.assign({}, STORY_AT_REST, { chapter: 'breakdown', beatsIn: 20 })), null, 'a short breakdown has none');
+});
+
+test('no hoop passes in front of the giant logo\'s letters, in any look and any stretch', function () {
+  let over = 0, points = 0;
+  const worst: { [k: string]: number } = {};
+  tell([{ chapter: 'drop', beats: 16 }, { chapter: 'peak', beats: 280 }, { chapter: 'outro', beats: 64 }], 138, function (m, _a, s, k) {
+    if (k % 6 !== 0 || (s.chapter === 'drop' && s.beatsIn < 0.7)) return;
+    const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+    const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv);
+    for (let g = 0; g < 3; g++) for (let i = 0; i < 48; i++) {
+      const a = i / 48 * Math.PI * 2, R = (u(m, 'uGimR') as THREE.Vector3).getComponent(g);
+      const p = new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0).applyMatrix4(u(m, 'uGimM')[g]).applyMatrix4(inv);
+      points++;
+      if (p.z <= 0.3 || p.z >= eye.z - 0.1) continue;   // behind the letters, or behind us
+      const t = eye.z / (eye.z - p.z), x = eye.x + (p.x - eye.x) * t, y = eye.y + (p.y - eye.y) * t;   // where it stands on the logo's plane
+      if (Math.abs(x) < 5 && Math.abs(y) < 1) { over++; const w = s.chapter + ' ' + Math.floor(s.beatsIn / 16) * 16; worst[w] = (worst[w] || 0) + 1; }
+    }
+  });
+  assert.ok(over / points < 0.002, 'over the letters: ' + (100 * over / points).toFixed(2) + '% ' + JSON.stringify(worst));
 });
