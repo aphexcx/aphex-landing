@@ -279,7 +279,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = lerp(1.3, 1.45, later); o.camH = 0.06 * Math.sin(k * b / 16); o.lampA = 0; o.lampR = 0; o.roll = 0.1 * Math.sin(k * b / 32); o.focal = 1.55;
       o.size = lerp(0.9, 0.78, later); o.sway = 0.4; o.hot = 1;
       o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.wave = 0; o.beatIn = 0;
-      o.skin = 0.22; o.lamp = 1.1; o.fall = 1.7; o.vein = 0.3; o.out = 1.8; o.carry = 0.16; o.slow = 0.25; o.bloom = 0.8; o.split = 0.6; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.35 + 0.15 * more; o.pace = 2.5;
+      o.skin = 0.22; o.lamp = 1.1; o.fall = 1.7; o.vein = 0.3; o.out = 1.8; o.carry = 0.16; o.slow = 0.25; o.bloom = 0.8; o.split = 0.6; o.deep = 0; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.35 + 0.15 * more; o.pace = 2.5;
       o.route = more & 1; o.mid = 0.6; o.spread = 0.16;
       break;
     }
@@ -674,7 +674,7 @@ void main() {
   mat3 PM = palM();
   vec3 lampC = lift(mix(uColA, uColB, 0.3), 0.5);
   float vivid = 1.0 - min(uColA.r, min(uColA.g, uColA.b)) / max(max(uColA.r, max(uColA.g, uColA.b)), 1e-3);
-  vec3 veinC = lift(mix(uColB, uColA, 0.1 + mix(0.32, 0.75, smoothstep(0.2, 0.8, vivid)) * uHot), 0.5), deepC = lift(mix(uColC, uColB, 0.2), 0.35);
+  vec3 veinC = lift(mix(uColB, uColA, 0.1 + mix(0.24, 0.75, smoothstep(0.2, 0.8, vivid)) * uHot), 0.5), deepC = lift(mix(uColC, uColB, 0.2), 0.35);
   // a pale palette (mono) gets a darker tunnel, so the white logo still stands out
   float sat = 1.0 - min(uColB.r, min(uColB.g, uColB.b)) / max(max(uColB.r, max(uColB.g, uColB.b)), 1e-3);
   float gain = mix(0.5, 1.0, smoothstep(0.45, 0.8, sat));
@@ -1043,6 +1043,7 @@ export class Shaderlamp extends ShaderScene {
     const now = fin(a.time, 0);
     if (Math.abs(now - this.heardAt) > 1) this.fresh();
     this.heardAt = now;
+    const comes = s.chapter !== this.chapter;
     const L = this.settle(s, f.variant | 0, dt, bps);
 
     // ---- its own exit and entrance: the lamp goes out, the lamp strikes ----
@@ -1096,7 +1097,8 @@ export class Shaderlamp extends ShaderScene {
     const risen = s.chapter === 'build' ? clamp01(s.p) : 0;
     this.rise = risen + (this.rise - risen) * easeOut;
     this.held = Math.max(this.held * easeOut, s.chapter === 'build' && s.toDrop !== null ? step(1, 0.2, s.toDrop) : 0);
-    if (s.chapter === 'drop') { this.held = 0; this.bang = Math.exp(-Math.max(0, s.beatsIn) * 3); } else this.bang *= easeOut;
+    // (the drop hits once, as it comes: a DJ who loops its first beats does not flash the room each time round)
+    if (s.chapter === 'drop') { this.held = 0; this.bang = Math.min(comes ? 1 : this.bang, Math.exp(-Math.max(0, s.beatsIn) * 3)); } else this.bang *= easeOut;
     const up = this.rise;
     const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.5, 0.75, up) * heartbeat(phase));
     // a light swings across the logo and back every two bars, on the music's bars; when a drop re-sets

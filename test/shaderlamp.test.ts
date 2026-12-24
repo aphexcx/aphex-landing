@@ -644,6 +644,28 @@ test('Shaderlamp: a jump out of any chapter, between two beats, steps no light, 
   }
 });
 
+test('Shaderlamp: a DJ\'s loop: the drop hits once, the body stays awake, and the end of a build looped comes to no harm', function () {
+  const bpm = 136, per = bpm / 3600, s = lamp();
+  let beat = 60, hits = 0, was = 1, dark = Infinity;
+  const play = function (ch: Chapter, from: number, to: number, len: number): void {
+    for (let b = from; b < to; b += per, beat += per) {
+      s.update(told(bpm, beat, beat, 1 / 60, story(ch, b, len), { variant: 1 }));
+      const u = s.material.uniforms, bang = u.uAwake.value.w as number;
+      if (bang > was + 0.2) hits++;
+      was = bang;
+      assert.deepEqual(finiteUniforms(s.material), []);
+      if (ch === 'drop') dark = Math.min(dark, u.uAwake.value.x);
+      if (ch === 'build') assert.ok(u.uBody.value.x > 0.3 && u.uBody.value.x < 1.8 && s.material.uniforms.uVein.value.z < 1.6, 'the build keeps its bounds');
+    }
+  };
+  for (let i = 0; i < 8; i++) play('build', 30, 32, 32);
+  was = s.material.uniforms.uAwake.value.w;
+  for (let i = 0; i < 8; i++) play('drop', 0, 2, 16);
+  play('drop', 2, 16, 16);
+  assert.equal(hits, 1, 'the drop\'s light came ' + hits + ' times');
+  assert.ok(dark > 5, 'the body stays awake through it: ' + dark.toFixed(2));
+});
+
 test('Shaderlamp: brought back without enter(), it shows what a fresh one shows', function () {
   for (const ch of CHAPTERS) {
     const old = lamp(), young = lamp();
