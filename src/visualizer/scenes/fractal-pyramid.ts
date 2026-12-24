@@ -991,6 +991,8 @@ const TAKES: Record<Chapter, [number, number]> = {
 const FALL = 1.0;
 /** The palace begins to stand up this many beats into the drop, and takes this many. */
 const RAISE = 5, RAISE_TAKES = 10.5;
+/** After a jump into the middle of a chapter the picture is there within so many beats. */
+const CUED = 2;
 /** A way back of up to this many beats inside one chapter is a loop. */
 const LOOP = 17;
 /** The folds' turns (degrees) and how far each moves: four families of patterns, one a phrase. */
@@ -1077,6 +1079,8 @@ export function lookOf(s: Told, n: Now): Look {
 export function between(was: Look, to: Look, m: number): Look {
   const o = Object.assign({}, to);
   (Object.keys(to) as Array<keyof Look>).forEach(function (k) { o[k] = lerp(was[k], to[k], m); });
+  // nobody sees an unseen gift open or shut
+  if (was.gift < 0.02) o.open = to.open;
   // the gift falls open and is gone while the first crystals leave it
   if (to.gift === 0) { o.gift = lerp(was.gift, 0, Math.min(1, m * 2.2)); o.open = lerp(was.open, to.open, Math.min(1, m * 4)); }
   if (to.floor === 0) o.floor = lerp(was.floor, 0, Math.min(1, m * 2));
@@ -1303,10 +1307,12 @@ export class FractalPyramid implements Scene {
     // ---- the look: the story's, reached from the one that was shown ----
     const target = lookOf(s, now), first = this.shown === null;
     const phrase = !s.isNew && this.variant !== now.variant && SHOTS[s.chapter] > 0;
+    // into the middle of a chapter: the DJ has jumped there, and the picture lands with the music
+    const cued = s.isNew && s.beatsIn > 2;
     if (!first && (s.isNew || s.jumped || phrase)) {
       this.was = Object.assign({}, this.shown!);
       this.gone = 0;
-      this.goes = s.isNew ? GLIDE[s.chapter] : s.jumped ? 2 : SHOTS[s.chapter];
+      this.goes = s.isNew ? Math.min(GLIDE[s.chapter], cued ? CUED : Infinity) : s.jumped ? CUED : SHOTS[s.chapter];
     }
     this.gone = Math.min(1, this.gone + db / this.goes);
     const L = this.was && this.gone < 1 ? between(this.was, target, ease(this.gone)) : target;
@@ -1316,7 +1322,7 @@ export class FractalPyramid implements Scene {
     // ---- the crystals' way through the formations ----
     if (first || s.isNew) {
       const t = TAKES[s.chapter];
-      this.to(t[0], first || s.chapter === 'drop' ? 0 : t[1], s.drops);
+      this.to(t[0], first || s.chapter === 'drop' ? 0 : Math.min(t[1], cued ? CUED : Infinity), s.drops);
       if (s.chapter === 'drop') { this.turn = 0; this.orbit = 0; this.burst = s.beatsIn; }
     }
     if (s.chapter === 'drop' && s.beatsIn >= RAISE) this.to(FORM.PALACE, RAISE_TAKES, s.drops);
@@ -1351,7 +1357,8 @@ export class FractalPyramid implements Scene {
   /** The crystals go to another formation, in so many beats (0: they are there). */
   private to(form: number, beats: number, drops: number): void {
     let c = this.chain;
-    if (beats > 0 && c.length && c[c.length - 1].form === form) return;
+    const last = c[c.length - 1];
+    if (beats > 0 && last && last.form === form) { last.beats = Math.min(last.beats, beats); return; } // on their way there already
     if (!(beats > 0)) c = this.chain = [];
     // which flower and which palace it is, is settled while none of it is to be seen
     if (!c.some(function (x) { return x.form === form; })) {

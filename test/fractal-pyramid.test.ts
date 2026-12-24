@@ -315,6 +315,7 @@ test('Fractal Pyramid: into any chapter but the drop nothing switches: no light,
       const now = even(s, b, beat, at, at === 0);
       for (const k of watched) for (let i = 0; i < now[k].length; i++) {
         if (k === 'uGift' && i === 3) continue; // its turn: a full circle is no step
+        if (k === 'uGift' && i === 2 && last.uGift[0] < 0.02) continue; // how far open it is while there is none to see
         if ((k === 'uOpen' || k === 'uRing') && b === 'groove') continue; // the folds snap open on the beat, by design, and the ring draws in with them
         const step = Math.abs(now[k][i] - last[k][i]);
         assert.ok(step < (k === 'uEye' ? 0.5 : k === 'uEtch' || k === 'uSeam' || k === 'uOpen' ? 0.6 : 0.16), a + ' > ' + b + ': ' + k + '[' + i + '] stepped by ' + step + ' at beat ' + at.toFixed(2));
@@ -488,4 +489,17 @@ test('Fractal Pyramid: beat jumps back that add up to more than a loop are a jum
   assert.equal(s.look.folds, FULL);
   for (let i = 0; i < 120; i++) s.update(frame('groove', 4 + i * per, 4 + i * per, { length: 80 }, false));    // and all the way
   assert.ok(s.look.folds < 6, 'it still shows ' + s.look.folds + ' folds');
+});
+
+test('Fractal Pyramid, cued into the middle of a chapter: from any other it stands there three beats later', function () {
+  const home: Record<Chapter, number> = { intro: FORM.DUST, groove: FORM.FOLD, breakdown: FORM.FLOWER, build: FORM.FOLD, drop: FORM.PALACE, peak: FORM.PALACE, outro: FORM.FEW };
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (a === b || b === 'drop') continue;
+    const s = fresh(), at = play(s, a, 0, 9, { length: 20 }), per = 140 / 3600;
+    let beatsIn = 17;
+    for (let i = 0; i * per < 3; i++) { beatsIn = 17 + i * per; s.update(frame(b, at + i * per, beatsIn, { length: 64 }, i === 0)); }
+    assert.deepEqual(s.chain.map(function (c) { return c.form; }), [home[b]], a + ' > ' + b);
+    const to = lookOf(Object.assign({}, TELL, { chapter: b, beatsIn, p: beatsIn / 64, drops: b === 'peak' || b === 'outro' ? 1 : 0 }), { at: beatsIn, variant: 0 });
+    for (const k of ['dist', 'logo', 'gift', 'open', 'glass', 'floor'] as Array<keyof Look>) assert.ok(Math.abs(s.look[k] - to[k]) < 0.02, a + ' > ' + b + ': ' + k + ' ' + s.look[k] + ' of ' + to[k]);
+  }
 });
