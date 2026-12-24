@@ -836,7 +836,7 @@ const PEAK: Shot[] = [
   { pitch: 1.3, yaw: 0, dist: 1.12, lz: 0.1 },
   { pitch: 1.42, yaw: 0.34, dist: 1.1, lx: 0.03, lz: 0.12 },
   { pitch: 0.92, yaw: -0.2, dist: 1.34, lz: 0.05 },
-  { pitch: 1.4, yaw: -0.58, dist: 1.08, lx: 0.02, lz: 0.14 },
+  { pitch: 1.4, yaw: -0.58, dist: 1.08, lx: -0.07, lz: 0.14 },
 ];
 const DROP_AT: Shot = { pitch: 1.14, yaw: -0.12, dist: 1.5, lx: 0, ly: 0, lz: 0.13 }; // where the great drop falls: the build ends here and the drop begins here
 const HANG = 0.44;  // how high the great drop hangs
