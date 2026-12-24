@@ -415,6 +415,7 @@ test('a mistake in Afik\'s two files is left out and said, and costs nothing els
     [{}, [null, good], /entry 1 /],
     [{}, [{ id: 'x', starts: [{ chapter: 'dorp', bar: 4 }] }, good], /entry 1 /],
     [{}, [{ id: 'x', starts: [{ chapter: 'drop' }] }, good], /entry 1 /],
+    [{}, [{ id: good.id, starts: [{ chapter: 'intro', bar: 1 }, { chapter: 'dorp', bar: 9 }] }], /entry 1 /],
   ];
   for (const [pairing, corrections, says] of rows) {
     let t = 0;
@@ -424,7 +425,7 @@ test('a mistake in Afik\'s two files is left out and said, and costs nothing els
     d.receive({ t: 'pos', deck: 1, ms: 1000, bpm: TRACK.bpm, playing: true, onAir: true, master: true, at: 0 });
     t = 0.01;
     const lead = d.step(heard(t, 1 / 60, 0), show);
-    assert.equal(lead && lead.map.source, Array.isArray(corrections) && corrections.length ? 'corrected' : 'computed');
+    assert.equal(lead && lead.map.source, Array.isArray(corrections) && corrections.indexOf(good) >= 0 ? 'corrected' : 'computed');
     if (says) assert.match(d.trouble(), says); else assert.equal(d.trouble(), '');
   }
 });
