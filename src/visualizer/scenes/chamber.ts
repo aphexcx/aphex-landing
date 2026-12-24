@@ -873,15 +873,14 @@ void main() {
     float lv = winLevel(id, sx);
     float shine = 0.8 + 0.5 * smoothstep(-0.2, 0.9, dot(rd, normalize(vec3(sx, uSun.x, uSun.y)))); // brighter towards the sun
     float tw = 1.0 + 0.35 * sin(uClock * (0.6 + 2.0 * g.a) + g.a * 60.0) * (1.0 - 0.6 * uWin.w);     // each pane breathes on its own
-    { // the word, a letter in the heart of each window's great flower; it reads from the left on either side
+    { // the word: in two round pictures of every window, at the height we float past, a letter; it reads from the left on either side
       float k = mod(sx * id, 5.0);
-      vec2 e = vec2((uv.x - 0.5) * 7.8 * sx, uv.y * 34.0 - 28.0);
-      float r = length(e), dark = 1.0 - smoothstep(0.80 - fp, 0.80 + fp, r);
+      vec2 e = vec2(((uv.x - 0.5) * 7.8 - 0.98 * sign(uv.x - 0.5)) * sx, uv.y * 34.0 - 11.875);
+      float r = length(e), dark = 1.0 - smoothstep(0.60 - fp, 0.60 + fp, r);
       if (dark > 0.0) {
-        float w = clamp(log2(fp * 0.32 * 1024.0), 0.0, 6.0);
-        float l = abs(e.x) < 0.66 ? logoLod(vec2((k - 2.0) * 0.41166 + e.x * 0.32, e.y * 0.32), w).x : 0.0;
-        float rim = smoothstep(0.68, 0.72, r) * dark;
-        g.rgb = mix(g.rgb, vec3(1.25 * l, 0.10 * (1.0 - l) * step(r, 0.66), 0.55 * rim), dark);
+        float w = clamp(log2(fp * 0.46 * 1024.0), 0.0, 6.0);
+        float l = abs(e.x) < 0.44 ? logoLod(vec2((k - 2.0) * 0.41166 + e.x * 0.46, e.y * 0.46), w).x : 0.0;
+        g.rgb = mix(g.rgb, vec3(1.35 * l, 0.16 * (1.0 - l), 0.0), dark);
       }
     }
     if (uWinBeat.z > 1.5) { // columns of light: each window filled to its own height, falling back until the next beat
