@@ -148,12 +148,8 @@ vec2 sunQ(vec3 dir) {
   float c = dot(dir, f);
   return c > 0.06 ? vec2(dir.x, dot(dir, up)) / c : vec2(12.0);
 }
-float sunDist(vec2 q) {
-  float ball = length(q) - uSun.y;
-  if (uSun.z <= 0.0) return ball;
-  float word = sdLogo(q / uSun.w) * uSun.w;
-  return mix(ball, word, uSun.z);
-}
+float gWord = 0.0;           // which sun is being drawn: 0 the ball, 1 the word (while one gives way to the other, both)
+float sunDist(vec2 q) { return gWord > 0.5 ? sdLogo(q / uSun.w) * uSun.w : length(q) - uSun.y; }
 // the logo's light as a soft shape: it fades out beyond the picture's own box
 float logoGlow(vec2 lp, float lod) {
   vec2 b = vec2(0.985, 0.235), c = clamp(lp, -b, b);
@@ -205,7 +201,7 @@ vec3 sunFace(vec2 q, float sd) {
   // plasma: noise folded into threads, dragged by slower noise; on the ball it bulges
   float rr = clamp(length(q) / uSun.y, 0.0, 1.0);
   vec2 ball = q / uSun.y * (0.62 + 0.38 * rr * rr) * 1.5;
-  vec2 uv = mix(ball, q / uSun.w * 7.0, uSun.z);
+  vec2 uv = mix(ball, q / uSun.w * 7.0, gWord);
   float t = uTime * 0.012;
   vec2 w = vec2(fbm(uv * 0.030 + vec2(t, 0.0)), fbm(uv * 0.030 + vec2(0.37, 0.11 - t))) - 0.5;
   float n = fbm(uv * 0.055 + w * 0.16 + vec2(0.0, t * 0.6));
@@ -215,15 +211,15 @@ vec3 sunFace(vec2 q, float sd) {
   vec3 c = mix(mix(uDeep, uMidC, 0.45) * 0.75, uMidC * 0.95, cell);
   float big = fbm(uv * 0.016 + vec2(-t, t * 0.7));                       // slow, wide shoals of heat
   c *= 0.62 + 0.75 * smoothstep(0.3, 0.7, big);
-  c += mix(uMidC, uHot, 0.35) * smoothstep(0.45, 0.75, big) * 0.22 * (1.0 - uSun.z);
-  c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * mix(0.35, 0.18, uSun.z);
-  c += uHot * thread * mix(0.17, 0.34, uSun.z);
-  c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.7 * (1.0 - 0.6 * uSun.z));   // spots
-  float depth = mix(uSun.y * 0.5, uSun.w * 0.034, uSun.z);
+  c += mix(uMidC, uHot, 0.35) * smoothstep(0.45, 0.75, big) * 0.22 * (1.0 - gWord);
+  c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * mix(0.35, 0.18, gWord);
+  c += uHot * thread * mix(0.17, 0.34, gWord);
+  c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.7 * (1.0 - 0.6 * gWord));   // spots
+  float depth = mix(uSun.y * 0.5, uSun.w * 0.034, gWord);
   float edge = clamp(1.0 + sd / depth, 0.0, 1.0);                       // 1 at the edge, 0 deep inside
-  c *= mix(1.0 - 0.45 * edge * edge, 1.0, uSun.z);                      // a ball darkens to its limb
-  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * mix(0.55, 0.42, uSun.z);   // and its edge burns
-  return c * uSun2.x * (1.0 + 0.18 * uBeat) * mix(1.0, 1.12, uSun.z);
+  c *= mix(1.0 - 0.45 * edge * edge, 1.0, gWord);                      // a ball darkens to its limb
+  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * mix(0.55, 0.42, gWord);   // and its edge burns
+  return c * uSun2.x * (1.0 + 0.18 * uBeat) * mix(1.0, 1.12, gWord);
 }
 // How much a place lies between the letters of the burning word: x for the flames (they leave it by its top and its ends),
 // y, with no edge anywhere, for the glow, which only swells outside
@@ -231,13 +227,13 @@ vec2 between(vec2 q) {
   vec2 p = q / uSun.w;
   float ends = 1.0 - smoothstep(0.96, 1.05, abs(p.x)), top = (1.0 - smoothstep(0.185, 0.235, p.y)) * (1.0 - smoothstep(0.20, 0.27, -p.y));
   vec2 e = vec2(p.x * 0.82, p.y * 2.3);
-  return uSun.z * vec2(ends * top, exp(-dot(e * e, e * e) * 1.6));
+  return gWord * vec2(ends * top, exp(-dot(e * e, e * e) * 1.6));
 }
 vec3 corona(vec2 q, float sd) {
   float s = max(sd, 0.0);
-  float size = mix(uSun.y, uSun.w * 0.25, uSun.z);
+  float size = mix(uSun.y, uSun.w * 0.25, gWord);
   float a = atan(q.y, q.x + 1e-5);
-  vec2 flow = mix(vec2(a * 0.55, length(q) * 1.2 / max(size, 0.02) * 0.12), q / uSun.w * vec2(1.1, 0.7), uSun.z);
+  vec2 flow = mix(vec2(a * 0.55, length(q) * 1.2 / max(size, 0.02) * 0.12), q / uSun.w * vec2(1.1, 0.7), gWord);
   float t = uTime * 0.020;
   float n = fbm(flow * 0.5 - vec2(0.0, t) + vec2(0.0, -s * 0.6));
   float streams = pow(clamp(fbm(vec2(flow.x * 1.3, s * 0.5 - t * 1.4)) * 1.35, 0.0, 1.0), 3.0);
@@ -245,8 +241,8 @@ vec3 corona(vec2 q, float sd) {
   float tongue = smoothstep(0.0, 1.0, 1.0 - s / max(h, 1e-3)) * smoothstep(0.35, 0.65, n);
   vec2 btw = between(q);
   vec3 c = mix(uMidC * 0.8, uHot, tongue * tongue) * tongue * tongue * 0.75 * (1.0 - 0.93 * btw.x);
-  c += mix(uLn2, uHot, 0.25) * exp(-s / size * mix(2.6, 3.4, uSun.z)) * (0.06 + 0.9 * streams) * mix(0.42, 0.34, uSun.z) * (1.0 - 0.72 * btw.y);
-  c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * mix(0.45, 0.34, uSun.z) * (1.0 - 0.45 * btw.x);
+  c += mix(uLn2, uHot, 0.25) * exp(-s / size * mix(2.6, 3.4, gWord)) * (0.06 + 0.9 * streams) * mix(0.42, 0.34, gWord) * (1.0 - 0.72 * btw.y);
+  c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * mix(0.45, 0.34, gWord) * (1.0 - 0.45 * btw.x);
   return c * uSun2.y * uSun2.x;
 }
 vec3 skyAt(vec3 dir, vec2 q, float detail) {
@@ -284,6 +280,15 @@ vec3 skyAt(vec3 dir, vec2 q, float detail) {
   }
   return c;
 }
+/** One of the two suns over the sky behind it. */
+vec3 sunOver(vec3 sky, vec2 q, float word, float px) {
+  gWord = word;
+  float sd = sunDist(q);
+  if (sd > 1.5) return sky;
+  vec3 c = sky * (1.0 - 0.50 * between(q).y) + corona(q, sd);
+  float in01 = 1.0 - smoothstep(-px, px, sd);
+  return in01 > 0.0 ? mix(c, sunFace(q, sd), in01 * smoothstep(0.0, 0.08, uSun2.x)) : c;
+}
 void main() {
   vec2 v = (vUv * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
   vec3 dir = normalize(uCam * vec3(v, -1.0));
@@ -293,12 +298,12 @@ void main() {
   q.y += sink;                                                                 // its own move: the sun goes down
   float px = 2.0 * uView.x / uRes.y;
   vec3 col = skyAt(dir, q, 1.0);
-  float sd = q.x > 11.0 ? 9.0 : sunDist(q);
-  if (sd < 1.5) {
-    float in01 = 1.0 - smoothstep(-px, px, sd);
-    col = col * (1.0 - 0.50 * between(q).y) + corona(q, sd);
-    if (in01 > 0.0) col = mix(col, sunFace(q, sd), in01 * smoothstep(0.0, 0.08, uSun2.x));
+  if (q.x < 11.0) {
+    vec3 bare = col;
+    if (uSun.z < 1.0) col = sunOver(bare, q, 0.0, px);
+    if (uSun.z > 0.0) col = mix(col, sunOver(bare, q, 1.0, px), smoothstep(0.0, 1.0, uSun.z));
   }
+  gWord = step(0.5, uSun.z);                                                   // what the glass bends
   // the glass logo: a rounded bevel from the distance field, the sky and the sun bent in it
   if (uGlass.z > 0.003 && abs(q.x) < uGlass.y * 1.4) {
     vec2 lp = glassP(q);
@@ -381,7 +386,7 @@ void main() {
   vec3 R = reflect(-V, N);
   R.y = abs(R.y) + 0.002;
   R = normalize(R);
-  float F = 0.03 + 0.80 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+  float F = 0.03 + 0.80 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
   vec2 q = sunQ(R);
   q.y += uMove2.x;
   vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9;
@@ -612,7 +617,7 @@ vec3 at(float u) {
   vec2 r = rideAt(s, since + s - s0);
   float b = bankAt(s);
   float l = (k - 3.0) / 3.0;                                                 // the two rails, five solines weaving between them
-  if (abs(l) < 0.99) l = l * 0.85 + 0.32 * sin(s * TAU / (4.0 + k) + k * 2.1 + uTime * 0.5);
+  if (abs(l) < 0.99) l = l * 0.85 + 0.32 * sin(s * TAU / 64.0 * (16.0 - 2.0 * k) + k * 2.1 + uTime * 0.5);
   float wide = 1.25, up = -1.0;
   if (rib > 0.5) {
     float side = rib < 1.5 ? -1.0 : 1.0;
@@ -637,7 +642,7 @@ void look(float u, vec3 p) {
   }
   float rib = floor(aIdx / ${f1(RIBBON_LINES)}), k = mod(aIdx, ${f1(RIBBON_LINES)});
   float rail = step(0.99, abs(k - 3.0) / 3.0);
-  vec3 c = mix(uLn, uLn2, 0.5 + 0.5 * sin((ds + uRide.x) * 0.9 + k * 0.8 + rib * 2.0));
+  vec3 c = mix(uLn, uLn2, 0.5 + 0.5 * sin((ds + uRide.x) * TAU / 64.0 * 9.0 + k * 0.8 + rib * 2.0));
   c = mix(c, uHot, rail * 0.55);
   light *= rib > 0.5 ? 0.55 * smoothstep(0.0, 2.0, ds) * uRail.z * smoothstep(5.0, 10.0, since) : 1.0;
   vCol = c * light * (0.55 + 0.75 * rail + 1.8 * run);
@@ -694,11 +699,12 @@ vec3 at(float u) {
   float t = uTime;
   gL = 0.0; gW = 0.8 + 0.8 * h.x;
   if (i < 620.0) {                                                           // the air: a box of it, fixed to the water
-    float d = mod(h.z * 96.0 - uWay, 96.0);
+    float d = mod(h.z * 100.0 - uWay, 100.0);
     float x = uEye.x + (h.x - 0.5) * 70.0 + sin(t * 0.3 + h.y * 30.0) * 0.8;
-    float y = mod(h.y * 34.0 + t * (0.12 + 0.3 * h.x), 34.0) + max(uEye.y - 14.0, 0.0);
+    float up = fract(h.y + t * (0.12 + 0.3 * h.x) / 34.0);
+    float y = up * 34.0 + max(uEye.y - 14.0, 0.0);
     float tw = 0.45 + 0.55 * sin(t * (0.8 + 2.0 * h.y) + h.x * 40.0);
-    gL = uSpark.x * tw * smoothstep(0.5, 6.0, d) * (1.0 - smoothstep(60.0, 94.0, d)) * (0.4 + 1.2 * h.x * h.x);
+    gL = uSpark.x * tw * smoothstep(0.5, 6.0, d) * (1.0 - smoothstep(60.0, 94.0, d)) * smoothstep(0.0, 0.05, up) * (1.0 - smoothstep(0.9, 1.0, up)) * (0.4 + 1.2 * h.x * h.x);
     return vec3(x, y, d + (0.05 + uSpark.y) * (a - 0.5));
   }
   if (i < 1120.0) {                                                          // spray: torn off the crest, blown back over us
@@ -735,12 +741,12 @@ centroid varying vec4 vB;   // light, px size, own number, how near the sun's si
 void main() {
   float i = aIdx;
   vec4 h = vec4(hash11(i * 1.13 + 2.0), hash11(i * 2.71 + 7.0), hash11(i * 0.77 + 13.0), hash11(i * 3.19 + 21.0));
-  float d = 3.0 + mod(h.x * 64.0 - uWay * 0.999, 64.0);
+  float d = 3.0 + mod(h.x * 64.0 - uWay, 64.0);
   float side = h.y < 0.5 ? -1.0 : 1.0;
   float x = uEye.x + side * (1.6 + 17.0 * h.z * (0.35 + d * 0.022)) + 0.5 * sin(uTime * 0.21 + h.w * 20.0);
   float react = uReact[5 + int(mod(i, 20.0))];
   float r = 0.17 + 0.26 * h.w * h.w + 0.18 * react * h.z * uLine.y;
-  float lap = fract(uBub.z * (0.7 + 0.6 * h.z) + h.w);
+  float lap = fract(uBub.z * (0.7 + 0.1 * floor(h.z * 6.99)) + h.w);
   float y = seaAt(vec2(x, d)) + r * 1.9 + 0.10 * sin(uTime * 0.9 + h.x * 30.0);
   y = mix(y, 0.4 + lap * 15.0, uBub.y);
   float L = uBub.x * smoothstep(3.0, 6.0, d) * (1.0 - smoothstep(48.0, 66.0, d)) * mix(1.0, smoothstep(0.0, 0.08, lap) * (1.0 - smoothstep(0.7, 1.0, lap)), uBub.y);
@@ -881,8 +887,8 @@ const FLIGHTS: Partial<Look>[] = [
 
 /** What a chapter's numbers are made from. */
 interface At {
-  /** How far through the chapter, beats into it, the music's position, drops so far, the phrase's view. */
-  p: number; inn: number; pos: number; drops: number; view: number;
+  /** How far through the chapter, beats since the last drop, the music's position, drops so far, the phrase's view. */
+  p: number; since: number; pos: number; drops: number; view: number;
 }
 
 /**
@@ -912,7 +918,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     const drift = Math.sin(pos * TAU / 64), after = at.drops > 0;
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.7 + 0.35 * Math.sin(pos * TAU / 32),
-      pitch: 0.21 + 0.035 * Math.sin(pos * TAU / 48), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 40), fov: 68,
+      pitch: 0.21 + 0.035 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: 68,
       // the first time the sun has gone under; after a drop the logo that was the sun glows on the horizon like an ember
       sunY: after ? 0.115 : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: 0.42, hot: after ? 0.55 : 0.55, corona: after ? 0.35 : 0.4, rays: after ? 0.25 : 0.15,
       glass: after ? 0 : 1, glassY: 0.115, glassW: 0.34, dark: 0.25,
@@ -936,13 +942,13 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     } as Partial<Look>);
   }
   if (chapter === 'drop' || chapter === 'peak') {
-    const fall = chapter === 'drop' ? Math.exp(-at.inn * 0.28) : 0;
+    const fall = chapter === 'drop' ? Math.exp(-at.since * 0.28) : 0;
     const breath = Math.sin(pos * TAU / 32);
     return Object.assign(L, {
       speed: RIDE / DZ, a: 0.75, b: 0.2, c: 0.3, eye: 1.6, pitch: 0, roll: 0, yaw: 0, fov: 66 + 14 * fall + 1.5 * breath,
       sunY: 0.27, word: 1, wordW: lerp(0.95, 1.16, fall) + 0.02 * breath * (1 - fall) + 0.03 * again, hot: 1.0 + 0.2 * fall, corona: 0.9 + 0.5 * fall + 0.15 * again, rays: 0.55 + 0.6 * fall,
       glass: 0, dusk: 0.55, stars: 0.6, clouds: 0.5, haze: 0.40, wave: 1, line: 0.62, route: mod(Math.round(at.view) + again, 2),
-      ride: 1, arch: chapter === 'drop' ? smooth((at.inn - 2) / 4) : 1, spark: 0.9, bubble: 0,
+      ride: 1, arch: chapter === 'drop' ? smooth((at.since - 2) / 4) : 1, spark: 0.9, bubble: 0,
     } as Partial<Look>, chapter === 'peak' ? FLIGHTS[mod(Math.round(at.view), FLIGHTS.length)] : {});
   }
   // the outro: held for as long as the track winds down
@@ -1162,17 +1168,22 @@ export class Solines implements Scene {
   private shift = 1;
   private shiftBeats = 1;
   private chapter: Chapter | null = null;
+  /** How far through it the picture is, and the furthest the music has been in it: p, and beats. */
   private p = 0;
+  private high = 0;
+  private deep = 0;
   private snap = true;
   /** How far we have come over the water, in bundles of lines. */
   private way = 0;
-  /** The last beat position seen, and what takes the beat clock to the music's phrases (it follows a new count softly). */
+  /** The last beat position seen, when, and the music's position in its bars (0..64). */
   private beat = NaN;
-  private phrase = 0;
+  private seenAt = NaN;
+  private pos = 0;
   /** The music's position the last drop came at. */
   private dropAt = -Infinity;
   private rise = 0;
   private voice = 0;
+  private hush = 1;
 
   constructor() {
     const u = Object.assign({}, U, this.u);
@@ -1217,39 +1228,52 @@ export class Solines implements Scene {
   update(f: Frame): void {
     const a = f.audio, s = f.story, u = this.u;
     const int = clamp01(finite(a.intensity, 0.6)), kick = clamp01(finite(a.kick, 0)), phase = clamp01(finite(a.beatPhase, 0));
-    const first = this.snap, begins = first || s.chapter !== this.chapter;
-    // ---- the music's position: its beats, counted from its phrases ----
+    // entered, or come back to after an absence: nothing is left of what was on screen then
+    const now = finite(a.time, 0);
+    const first = this.snap || !(Math.abs(now - this.seenAt) < 1), begins = first || s.chapter !== this.chapter;
+    this.seenAt = now;
+    // ---- the music's position: its beats, counted from its bars ----
     const beat = finite(a.beatPos, finite(this.beat, 0));
     const step = first || !isFinite(this.beat) ? 0 : beat - this.beat;
     const beats = step > 0 ? Math.min(step, 2) : 0;                       // a jump of the clock is not travel
     this.beat = beat;
-    const origin = mod(finite(a.beatIndex, 0) + phase - beat, 64);        // the phrase's own count, less the beat clock
-    let off = mod(origin - this.phrase + 32, 64) - 32;
-    if (first || begins && s.chapter === 'drop') { this.phrase = origin; off = 0; }
-    this.phrase = mod(this.phrase + off * (1 - Math.exp(-beats * 0.8)), 64);
-    const pos = mod(beat + this.phrase, 64);
+    const count = finite(a.beatIndex, 0) + phase;                         // the engine's: from the phrase, set anew on a drop
+    if (first || s.chapter === 'drop' && (begins || a.onDrop)) this.pos = mod(count, 64);
+    else {
+      // it runs with the beat; a new count of the bar (a loop, a correction) is met by going a little faster or slower,
+      // so nothing on screen ever stops or runs back
+      const off = mod(count - this.pos - beats + 2, 4) - 2;
+      this.pos = mod(this.pos + beats + Math.max(-0.5 * beats, Math.min(0.5 * beats, off * (1 - Math.exp(-beats * 0.8)))), 64);
+    }
+    const pos = this.pos;
 
     // ---- the chapter's numbers ----
     if (begins) {
-      if (first) this.voice = 0;
+      if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
+      this.high = this.deep = 0;
       this.from = Object.assign({}, this.cur);
       this.shift = first ? 1 : 0;
       this.shiftBeats = ARRIVE[s.chapter];
       this.p = clamp01(finite(s.p, 0));
       this.chapter = s.chapter;
     }
-    this.p += (clamp01(finite(s.p, 0)) - this.p) * (1 - Math.exp(-beats * 1.5));   // an estimate may step: the picture does not
+    // how far through it: a loop of a few beats does not take the picture back, a jump far back does
+    const inn = Math.max(0, finite(s.beatsIn, 0)), p = clamp01(finite(s.p, 0));
+    if (inn < this.deep - 8.5) { this.high = p; this.deep = inn; }
+    this.high = Math.max(this.high, p); this.deep = Math.max(this.deep, inn);
+    this.p += (this.high - this.p) * (1 - Math.exp(-beats * 1.5));        // an estimate may step: the picture does not
     this.shift = Math.min(1, this.shift + beats / this.shiftBeats);
-    const inn = Math.max(0, finite(s.beatsIn, 0));
-    if (s.chapter === 'drop') this.dropAt = beat - inn;                    // (each frame: a deck may jump back to it)
+    if (s.chapter === 'drop' && (begins || a.onDrop)) this.dropAt = beat - (a.onDrop ? 0 : inn);   // (a loop inside the drop rides on)
     else if (first || beat < this.dropAt) this.dropAt = -Infinity;        // the clock was set back: that drop is no longer behind us
-    const to = chapterLook(s.chapter, { p: this.p, inn, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value });
+    const fell = isFinite(this.dropAt) ? Math.min(999, beat - this.dropAt) : 999;
+    const to = chapterLook(s.chapter, { p: this.p, since: fell, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value });
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
     const c = this.cur, aim = this.aim, e = s.chapter === 'drop' ? this.shift : smooth(this.shift);
     const soft = 1 - Math.exp(-Math.max(0, finite(f.dt, 0)) * 1.1);
     for (const k of Object.keys(to) as (keyof Look)[]) {
-      aim[k] += (to[k] - aim[k]) * (begins || s.chapter === 'drop' || k === 'crest' || k === 'giant' ? 1 : soft);
-      c[k] = lerp(this.from[k], aim[k], e);
+      const at = begins || s.chapter === 'drop' || k === 'crest' || k === 'giant';
+      aim[k] = at ? to[k] : aim[k] + (to[k] - aim[k]) * soft;
+      c[k] = e < 1 ? lerp(this.from[k], aim[k], e) : aim[k];
     }
     this.snap = false;
 
@@ -1264,7 +1288,7 @@ export class Solines implements Scene {
     const way = mod(this.way + shove * c.speed * 0.55, IDS);
     const n0 = Math.floor(way), z0 = (way - n0) * DZ;
     const ride = mod(pos + shove * 0.45, 64);
-    const since = isFinite(this.dropAt) ? Math.min(999, beat - this.dropAt + shove * 0.45) : 999;
+    const since = Math.min(999, fell + shove * 0.45);
 
     // ---- the sea ----
     const live = 0.55 + 0.45 * int;
@@ -1279,7 +1303,9 @@ export class Solines implements Scene {
     const cam = this.camera;
     const h0 = seaAt(0, 0), h1 = seaAt(0, 3.5);
     const slope = Math.atan((h1 - h0) / 3.5);
-    let x = 0, y = Math.max(h0, seaAt(0, 1.2) - 0.4) * 0.92 + c.eye;
+    // over the water under us and just ahead, whichever is higher (one passes into the other without a kink)
+    const ahead = seaAt(0, 1.2) - 0.4;
+    let x = 0, y = 0.46 * (h0 + ahead + Math.sqrt((h0 - ahead) * (h0 - ahead) + 0.08)) + c.eye;
     let pitch = c.pitch + slope * lerp(0.35, 0.62, clamp01(giant / 10)), yaw = c.yaw, roll = c.roll;
     // as the giant wave rises the camera keeps its crest near the top of the frame; at the very end it tips over
     const lip = giant > 0.5 ? (giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
@@ -1315,11 +1341,13 @@ export class Solines implements Scene {
     // ---- light: the lines, the rings that run over them, the sun ----
     // the last beat before a drop the decks know of: the light draws in, all but the sun's behind the crest
     const near = s.chapter === 'build' && s.toDrop !== null ? finite(s.toDrop, 9) : 9;
-    const hush = near < 1 ? 1 - 0.7 * smooth(1 - near) : 1;
+    const quiet = near < 1 ? 1 - 0.7 * smooth(1 - near) : 1;
+    this.hush = s.chapter === 'drop' ? 1 : Math.min(quiet, this.hush + beats * 0.8);   // (a looped last beat does not flicker)
+    const hush = this.hush;
     this.voice += (clamp01(finite(s.vocal, 0)) - this.voice) * (1 - Math.exp(-beats * 0.9));   // a voice: the northern lights swell with it
     u.uLine.value.set(c.line * lerp(0.8, 1, int) * hush, c.wave, Math.pow(2, c.count) - 0.5, s.chapter === 'intro' ? 0.34 * kick * int * Math.exp(-phase * 2) : 0);
     // rings of light over the sea: in on a phrase from the horizon; out to the sun on every kick of the outro; out under us at the drop
-    const ph = mod(pos, 16) / 16;
+    const ph = mod(count, 16) / 16;
     const front = lerp(130, 1.2, Math.pow(clamp01(ph / 0.16), 0.5)), frontL = 1.4 * smooth(ph / 0.03) * (1 - smooth((ph - 0.11) / 0.07));
     if (s.chapter === 'outro') u.uSweep.value.set(1.6 * Math.exp(4.3 * phase), 2.2 * Math.pow(1 - phase, 0.8) * int * smooth(phase * 12), front, frontL * 0.3);
     else u.uSweep.value.set(2 + 30 * since, since < 12 ? 3 * Math.exp(-since * 0.5) : 0, front, frontL * (1 - c.lift));

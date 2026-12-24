@@ -324,8 +324,8 @@ test('Solines shaders: what thin geometry hands its pixels is read inside it (a 
 
 test('Solines shaders: no pow() of a bare difference (a rounding takes it under zero: not a number on Metal)', function () {
   for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
-    const bad = src.match(/pow\(\s*(?:1\.0 - (?!max|clamp|uPhase)[^,]*|sin\([^,]*|cos\([^,]*),/g) || [];
-    assert.deepEqual(bad.filter((b) => !b.includes('max(dot(N, V), 0.0)') && !b.startsWith('pow(1.0 - fb')), []);
+    const bad = src.match(/pow\(\s*(?:1\.0 - (?!clamp|uPhase)[^,]*|sin\([^,]*|cos\([^,]*),/g) || [];
+    assert.deepEqual(bad.filter((b) => !b.startsWith('pow(1.0 - fb')), []);
   }
 });
 
@@ -413,6 +413,19 @@ test('Solines: any chapter can follow any other: nothing on screen jumps, but on
   }
 });
 
+test('Solines: lights, sizes and shares stay in their own range through every change of chapter', function () {
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    const s = fresh();
+    play(s, [[a, 5], [b, 2], [a, 2], [b, 6]], function () {
+      const u = s.u;
+      for (const v of [u.uLine.value, u.uSun2.value, u.uAiry.value, u.uSpark.value, u.uSwa.value]) assert.ok(v.toArray().every((x) => x >= 0), a + ' to ' + b + ': a light under zero ' + v.toArray());
+      assert.ok(u.uSun.value.y > 0.2 && u.uSun.value.w > 0.3 && u.uGlass.value.y > 0.2, 'sizes');
+      for (const x of [u.uSun.value.z, u.uGlass.value.z, u.uGlass.value.w, u.uAir.value.x, u.uAir.value.w, u.uRide.value.z, u.uRail.value.z, u.uCrest.value]) assert.ok(x >= 0 && x <= 1, a + ' to ' + b + ': a share of ' + x);
+      assert.ok(u.uGiant.value.y > 5, 'the crest ahead of us');
+    });
+  }
+});
+
 test('Solines: a chapter that ends at once, one with no length and a story with holes in it leave every number finite', function () {
   const NAN = Number.NaN;
   for (const c of CHAPTERS) {
@@ -440,7 +453,7 @@ test('Solines: every chapter is a state that holds: after four minutes in it the
 });
 
 test('Solines: each chapter shows its own picture', function () {
-  const at = (c: Chapter, p: number, inn = 20, drops = c === 'drop' || c === 'peak' ? 1 : 0) => chapterLook(c, { p, inn, pos: 5, drops, view: 0 });
+  const at = (c: Chapter, p: number, since = 20, drops = c === 'drop' || c === 'peak' ? 1 : 0) => chapterLook(c, { p, since, pos: 5, drops, view: 0 });
   assert.ok(Math.pow(2, at('intro', 0).count) <= 1.01 && at('intro', 1).count >= 10, 'the intro: from one line to all of them');
   assert.ok(at('intro', 1).sunY + at('intro', 1).sunR < 0 && at('groove', 0).sunY > 0, 'the sun rises with the groove');
   assert.ok(at('breakdown', 0.5).lift === 1 && at('breakdown', 0.5).a === 0 && at('breakdown', 0.5).speed < 0.3, 'the breakdown: the lines in the air over a still sea, floating');
@@ -454,9 +467,9 @@ test('Solines: each chapter shows its own picture', function () {
 });
 
 test('Solines: the build only rises: the giant wave grows and comes nearer with every step of p', function () {
-  let last = chapterLook('build', { p: 0, inn: 0, pos: 0, drops: 0, view: 0 });
+  let last = chapterLook('build', { p: 0, since: 999, pos: 0, drops: 0, view: 0 });
   for (let p = 0.02; p <= 1.0001; p += 0.02) {
-    const now = chapterLook('build', { p, inn: p * 64, pos: 0, drops: 0, view: 0 });
+    const now = chapterLook('build', { p, since: 999, pos: 0, drops: 0, view: 0 });
     assert.ok(now.giant >= last.giant && now.crest <= last.crest && now.speed >= last.speed, 'at p ' + p.toFixed(2));
     last = now;
   }
@@ -539,21 +552,140 @@ test('Solines: waves and ride keep the music\'s time: a crest under us on every 
   assert.ok(bars > 20, 'heard beats: ' + bars);
 });
 
-test('Solines: the ride stands where the music does after a jump: a drop played again starts at the top, a peak jumped back in stays down', function () {
+/** One frame of a story given whole, at frame i of the clock. */
+function at1(s: Solines, i: number, story: Partial<Story>, sound: Partial<Frame['audio']> = {}, change: Partial<Frame> = {}): Frame {
+  const f = tick(BPM, i, Object.assign({ story: Object.assign({}, STORY_AT_REST, story) }, change));
+  Object.assign(f.audio, heard(story.chapter || 'groove', story.p || 0), sound);
+  s.update(f);
+  return f;
+}
+
+test('Solines: a drop that comes again starts at the top; a loop inside the drop rides on; a clock set back in the peak brings no second hill', function () {
   const s = fresh();
   play(s, [['groove', 2], ['drop', 12]], () => { /* */ });
   assert.ok(s.u.uRide.value.y > 11, 'twelve beats after the drop');
-  // the deck jumps back to the drop's first beat: the chapter stays, its beats begin anew
-  const again = tick(BPM, 4000, { story: Object.assign({}, STORY_AT_REST, { chapter: 'drop' as Chapter, p: 0, beatsIn: 0, drops: 1 }) });
-  s.update(again);
-  assert.ok(s.u.uRide.value.y < 1, 'at the top again: ' + s.u.uRide.value.y);
-  // the beat clock itself is set back in the peak
+  const next = Math.round(14 * 3600 / BPM);
+  at1(s, next, { chapter: 'drop', p: 0.5, beatsIn: 8, drops: 1 });
+  assert.ok(s.u.uRide.value.y > 11, 'a loop of four beats: no way back up the hill');
+  at1(s, next + 1, { chapter: 'drop', p: 0, beatsIn: 0, drops: 2 }, { onDrop: true });
+  assert.ok(s.u.uRide.value.y < 1, 'a drop: at the top again: ' + s.u.uRide.value.y);
   const p = fresh();
   play(p, [['drop', 16], ['peak', 8]], () => { /* */ });
-  const back = tick(BPM, 60, { story: Object.assign({}, STORY_AT_REST, { chapter: 'peak' as Chapter, p: 0.1, beatsIn: 8, drops: 1 }) });
-  back.audio.beatPos -= 300;
-  p.update(back);
+  const f = tick(BPM, Math.round(24 * 3600 / BPM), { story: Object.assign({}, STORY_AT_REST, { chapter: 'peak' as Chapter, p: 0.1, beatsIn: 8, drops: 1 }) });
+  f.audio.beatPos -= 300;
+  p.update(f);
   assert.ok(p.u.uRide.value.y > 8, 'no second hill in the peak: ' + p.u.uRide.value.y);
+});
+
+test('Solines: the DJ loops the last beats of the build: the wave does not sink back, nothing jumps, and nothing piles up', function () {
+  for (const [len, loop] of [[32, 1], [32, 2], [32, 4], [8, 2]]) {
+    const s = fresh();
+    let i = 0, crest = 1e9, giant = 0, last: number[] | null = null, way = -1, worst = 0;
+    const step = (inn: number): void => {
+      at1(s, i++, { chapter: 'build', p: Math.min(1, inn / len), beatsIn: inn, beatsLeft: len - inn, toDrop: len - inn });
+      const u = s.u, now = seen(s);
+      if (i > 60) {
+        assert.ok(u.uGiant.value.y <= crest + 1e-6 && u.uGiant.value.x >= giant - 1e-6, len + ' beats, loop of ' + loop + ': the wave sank back at ' + inn.toFixed(2));
+        now.forEach(function (x, k) { worst = Math.max(worst, Math.abs(x - last![k])); });
+        const d = (((u.uWay.value - way) % 3200) + 3200) % 3200;
+        assert.ok(d < 40, 'the water runs on, never back: ' + d);
+      }
+      crest = u.uGiant.value.y; giant = u.uGiant.value.x; last = now; way = u.uWay.value;
+      assert.deepEqual(badUniforms(s), []);
+    };
+    const per = BPM / 3600;
+    for (let b = 0; b < len; b += per) step(b);
+    for (let r = 0; r < 8; r++) for (let b = len - loop; b < len; b += per) step(b);
+    assert.ok(worst < 0.12, len + ' beats, loop of ' + loop + ': the largest step in a frame is ' + worst.toFixed(3));
+    assert.ok(s.u.uGiant.value.x > 20 && s.camera.position.y < 45, 'still at the top of the climb');
+  }
+});
+
+test('Solines: a deck that jumps far back in the build goes back down', function () {
+  const s = fresh();
+  play(s, [['build', 60, 0.95]], () => { /* */ });
+  assert.ok(s.u.uGiant.value.x > 18);
+  for (let i = 0; i < 400; i++) at1(s, Math.round(60 * 3600 / BPM) + i, { chapter: 'build', p: 0.1, beatsIn: 6 });
+  assert.ok(s.u.uGiant.value.x < 1, 'at 10% there is no giant wave: ' + s.u.uGiant.value.x);
+});
+
+test('Solines: looped beats make the count of the bars run back: waves and ride still only run forward', function () {
+  const s = fresh();
+  play(s, [['drop', 16], ['peak', 4]], () => { /* */ });
+  let ride = s.u.uRide.value.x, i = Math.round(20 * 3600 / BPM), slowest = 1e9, fastest = -1e9;
+  at1(s, i++, { chapter: 'peak', p: 0.1, beatsIn: 4, drops: 1 });
+  ride = s.u.uRide.value.x;
+  for (let k = 0; k < 3000; k++, i++) {
+    const back = 3 * Math.floor(k / 77);                                 // every two beats the count jumps three back
+    const f = tick(BPM, i, { story: Object.assign({}, STORY_AT_REST, { chapter: 'peak' as Chapter, p: 0.2, beatsIn: 20, drops: 1 }) });
+    f.audio.beatIndex -= back;
+    s.update(f);
+    const d = ((s.u.uRide.value.x - ride + 32) % 64 + 64) % 64 - 32;
+    slowest = Math.min(slowest, d); fastest = Math.max(fastest, d);
+    ride = s.u.uRide.value.x;
+  }
+  assert.ok(slowest > 0, 'the ride never runs back: ' + slowest);
+  assert.ok(fastest < 0.2, 'and never leaps: ' + fastest);
+});
+
+test('Solines: the phrase and the bar are counted from the drop, wherever in the old phrase it came', function () {
+  const s = fresh();
+  play(s, [['groove', 7]], () => { /* */ });
+  for (let k = 0; k < 90; k++) {
+    const f = tick(BPM, 300 + k, { story: Object.assign({}, STORY_AT_REST, { chapter: 'drop' as Chapter, p: k / 411, beatsIn: k * BPM / 3600, drops: 1 }) });
+    const first = Math.floor(tick(BPM, 300).audio.beatPos);              // the engine sets its count to the drop's beat
+    f.audio.beatIndex = Math.floor(f.audio.beatPos) - first;
+    f.audio.onDrop = k === 0;
+    s.update(f);
+    const count = f.audio.beatIndex + f.audio.beatPhase, off = ((s.u.uRide.value.x - count) % 16 + 24) % 16 - 8;
+    assert.ok(Math.abs(off) < 0.5, 'the ride at ' + count.toFixed(2) + ' beats of the new phrase: off by ' + off.toFixed(2));
+  }
+});
+
+test('Solines: a scene the director comes back to without entering it shows what a fresh one shows', function () {
+  for (const was of CHAPTERS) for (const c of CHAPTERS) {
+    const back = fresh(), first = fresh();
+    play(back, [[was, 6], ['peak', 3]], () => { /* */ });
+    const story = { chapter: c, p: 0.4, beatsIn: 9, drops: 1, entered: false };
+    at1(back, 9000, story); at1(first, 9000, story);
+    assert.deepEqual(snap(back), snap(first), was + ', away, then ' + c);
+    at1(back, 9001, story); at1(first, 9001, story);
+    assert.deepEqual(snap(back), snap(first), 'and its next frame');
+  }
+});
+
+test('Solines: no clock that wraps is seen to: every chapter over three laps of its own clock, frame by frame', function () {
+  for (const c of CHAPTERS) {
+    const s = fresh();
+    let one: number[] | null = null, two: number[] | null = null, worst = 0, where = 0, which = 0;
+    for (let i = 0; i < 200 * 3600 / BPM; i++) { // (one view held, without the kick and its push: those changes are meant)
+      const beat = i * BPM / 3600;
+      at1(s, i, { chapter: c, p: 0.5, beatsIn: beat, drops: 1 }, { kick: 0, beat: 0, intensity: 0 }, { variant: 1 });
+      const now = seen(s);
+      if (one && two && beat > 14) now.forEach(function (x, k) { const d = Math.abs(x - 2 * one![k] + two![k]); if (d > worst) { worst = d; where = beat; which = k; } });
+      two = one; one = now;
+    }
+    assert.ok(worst < 0.006, c + ': a jolt of ' + worst.toFixed(4) + ' in number ' + which + ' at beat ' + where.toFixed(2));
+  }
+});
+
+test('Solines: the numbers of every chapter repeat on their 64 beats', function () {
+  for (const c of CHAPTERS) for (let pos = 0; pos < 64; pos += 3.3) for (const p of [0, 0.5, 1]) {
+    const a = chapterLook(c, { p, since: 20, pos, drops: 1, view: 1 }), b = chapterLook(c, { p, since: 20, pos: pos + 64, drops: 1, view: 1 });
+    for (const k of Object.keys(a) as Array<keyof typeof a>) assert.ok(Math.abs(a[k] - b[k]) < 1e-9, c + ': ' + k + ' at ' + pos);
+  }
+});
+
+test('Solines shaders: what runs on a wrapped clock repeats on it (the ride\'s 64 beats, the 1000 bundles of the water)', function () {
+  let beats = 0, laps = 0;
+  for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
+    const text = src.replace(/\/\/[^\n]*/g, '');
+    for (const r of text.matchAll(/\bs \* TAU \/ ([^;,)]+)/g)) { beats++; assert.ok(/^\d+\.0/.test(r[1]) && 64 % parseFloat(r[1]) === 0, 'a period of ' + r[1] + ' beats'); }
+    assert.ok(!/uRide\.x\)? \* (?!2\.0|0\.5|TAU|RIDE)/.test(text), 'the ride\'s beat times a bare number');
+    for (const r of text.matchAll(/\bw \* vec2\(([\d.]+), ([\d.]+)\)/g)) { laps++; const n = parseFloat(r[2]) * 3200; assert.ok(Math.abs(n - Math.round(n)) < 1e-6, 'noise at ' + r[2] + ' a unit: ' + n + ' laps'); }
+    for (const r of text.matchAll(/mod\([^;]*?- uWay([^,]*), ([\d.]+)\)/g)) { laps++; assert.ok(r[1].trim() === '' && 3200 % parseFloat(r[2]) === 0, 'a box of ' + r[2] + r[1]); }
+  }
+  assert.ok(beats > 5 && laps > 8, 'found them: ' + beats + ', ' + laps);
 });
 
 test('Solines: a new count of the bars is followed softly, and a jump of the beat clock is no travel', function () {
