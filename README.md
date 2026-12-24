@@ -3,7 +3,7 @@
 The Aphex site. Three pages:
 
 - `/` is the landing page: a single `index.html` plus a Three.js particle scene in `src/particles.ts`. Add `?show` or `#show` to the URL for kiosk mode (logo and Instagram QR) at live shows.
-- `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. The microphone starts by itself as the page opens; click once for fullscreen (in a browser that holds sound back until a click, that click also starts the listening). From then on it runs by itself: it follows the kick, the tempo, breakdowns and drops from the microphone and moves through a set of logo scenes.
+- `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. The microphone starts by itself as the page opens; click once for fullscreen (in a browser that holds sound back until a click, that click also starts the listening). From then on it runs by itself: it follows the kick, the tempo, breakdowns, builds and drops from the microphone and moves through a set of logo scenes.
 - `/press/` is the press kit: the logos to download, white and black on a transparent background (SVG and PNG, made from `aphex-logo.svg`, in `press/`), white on black (`aphex-logo-black.png`), and all of them as one zip. `/logos/` opens it (`logos/index.html` sends the browser on).
 
 ### When the show changes, and how
@@ -35,7 +35,7 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 
 | URL option | Does |
 | --- | --- |
-| `?demo` | Feeds a silent built-in drum loop (a groove, a breakdown, a drop) in place of the microphone, for a preview without music |
+| `?demo` | Feeds a silent built-in drum loop (a groove, a breakdown, its build, a drop) in place of the microphone, for a preview without music |
 | `?scene=<name>` | Locks one scene for good (its name in lower case, without spaces), for a preview |
 | `?look=<what>&scene=<a>,<b>` | Plays one kind of change again and again between scenes a and b (on a phrase line, 8 beats after the last one ends), in place of the automatic changes, for a preview: `<what>` is a moment (`drop`, `break`, `return`, `phrase`, `manual`: the scenes' own exits and entrances play), a hand-over of the set by name (it alone), or `calloff` (a breakdown's change called off at 60%) |
 | `?hud` | Keeps the stats overlay shown, for a preview |
