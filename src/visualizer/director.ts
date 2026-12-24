@@ -137,6 +137,7 @@ export class Director {
   private dBeat = 0;
   private travel = 0; // scene-independent journey distance, in beats (a double: exact for days)
   private now = 0;    // the time of the last update
+  private frames = 0; // the updates so far: Frame.frame
   /** The shows that have had a turn, the one longest ago first. */
   private recent: Scene[] = [];
   /** The shared effect the last drop plays over the show, while it plays. */
@@ -495,6 +496,7 @@ export class Director {
   /** One frame of the show. `lead` is the deck that leads: its track tells the story; null: the microphone does. */
   update(a: AudioFrame, lead: Lead | null = null): void {
     this.now = a.time;
+    this.frames++;
     if (!this.cur.scene) return; // no scene could be built at all: the page shows its still logo
     if (!this.open) { // nobody sees a show yet: a scene locked from the URL is there from the start, and no story begins
       const s = this.locked;
@@ -624,6 +626,7 @@ export class Director {
     f.beats = a.beatPos - s.startBeat;
     f.travel = this.travel - s.travelBase;
     f.dt = a.dt;
+    f.frame = this.frames;
     f.variant = this.variant;
     f.story = s.clock.story;
     const c = this.change;

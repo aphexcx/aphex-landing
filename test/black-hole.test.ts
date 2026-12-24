@@ -704,7 +704,7 @@ test('black hole: a move that began under the star is light alone to its end, an
   for (const p of pasts) for (const at of [0.05, 0.1, 0.25, 0.5, 0.9]) {
     const old = make0(), fresh = make0(), clk = new Clock(138);
     let k = 0;
-    const give = function (h: Hole, a: AudioFrame, s: Story, mv: Partial<Frame>): void { h.update(Object.assign(frame(k / 60, a, { story: s }), AT_REST, mv) as Frame); };
+    const give = function (h: Hole, a: AudioFrame, s: Story, mv: Partial<Frame>): void { h.update(Object.assign(frame(k / 60, a, { frame: k, story: s }), AT_REST, mv) as Frame); };
     for (; k * per < p.until; k++) {
       const b = k * per, x = p.leave ? Math.max(0, 1 - (p.until - b) / 4) : 0;
       give(old, clk.step(1 / 60, false), b < 16 ? tell('intro', b, 16) : tell('groove', b - 16, 64), x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: 4 }
@@ -821,5 +821,53 @@ test('black hole: what is lit stays lit: a star that explodes, or music that mov
       pos += row.off !== undefined && b >= row.off ? -2 * per : per; // called off, it runs back at twice the pace
     }
     if (row.name !== 'called off before it') assert.ok(blast > 0, row.name + ': it exploded on the way');
+  }
+});
+
+// ---- After pull request 123 (bead al-cai) ----
+
+test('black hole: a page that stands still in a change is no scene that was unseen: nothing of it jumps', function () {
+  // as main.ts gives it: after a stall the time has run on in full, the frame's own dt is half a second at most, and the
+  // frame number is the next one. The star explodes at beat 8; the entrance runs from beat 4 to 16
+  const per = 138 / 3600;
+  for (const side of ['arrive', 'exit'] as const) for (const at of [2, 5, 8.5, 9, 11, 14]) for (const stall of [0.6, 0.8, 3, 60]) {
+    const h = make0(), clk = new Clock(138), leave = 6, beats = 8;
+    let t = 0, b = 0, last: { d: number; lit: number; F: THREE.Vector3 } | null = null, stood = false;
+    for (let n = 1; b < 16; n++) {
+      const now = !stood && b >= at, dt = now ? Math.min(stall, 0.5) : 1 / 60;
+      if (now) { stood = true; t += stall; b += dt * 138 / 60; } else { t += 1 / 60; b += per; }
+      const mv: Partial<Frame> = side === 'arrive' ? (b < 16 ? { moment: 'break', own: true, arrive: Math.max(0, Math.min(1, (b - 4) / 12)), moveBeats: 12 } : {})
+        : b > leave && b < leave + beats ? { moment: 'break', own: true, exit: (b - leave) / beats, moveBeats: beats } : {};
+      if (side === 'exit' && b >= leave + beats) break;
+      h.update(Object.assign(frame(t, clk.step(dt, false), { frame: n, story: b < 16 ? tell('intro', b, 16) : tell('groove', b - 16, 64) }), AT_REST, mv) as Frame);
+      const d = h.u.uCamPos.value.length(), lit = h.u.uLit.value, F = h.u.uCamF.value.clone();
+      const tag = side + ', stood still for ' + stall + ' s at beat ' + at + ', beat ' + b.toFixed(2) + ': ';
+      if (side === 'arrive') assert.equal(lit, 1, tag + 'its light');
+      else if (last) assert.ok(lit <= last.lit + 1e-9, tag + 'its light comes back on, from ' + last.lit.toFixed(2) + ' to ' + lit.toFixed(2));
+      // (over a stall the camera glides half a second on)
+      if (last && h.u.uBang.value < 1 && lit > 0) assert.ok(Math.abs(Math.log(d / last.d)) < (now ? 0.5 : 0.08) && F.angleTo(last.F) < (now ? 0.3 : 0.05), tag + 'the camera from ' + last.d.toFixed(1) + ' to ' + d.toFixed(1));
+      last = { d, lit, F };
+    }
+  }
+});
+
+test('black hole: a scene come back to is as a fresh one, however short it was gone and however slow the frame it is back on', function () {
+  const rows: Array<{ name: string; seen: number; gone: number; dt: number; again?: boolean }> = [
+    { name: 'one frame unseen, back on a frame twice as long', seen: 30, gone: 1, dt: 2 / 60 },
+    { name: 'three unseen, back on one of a tenth of a second', seen: 30, gone: 3, dt: 0.1 },
+    { name: 'ten seconds unseen, back on a stall', seen: 30, gone: 600, dt: 0.5 },
+    { name: 'a visit of one frame, then a new one', seen: 1, gone: 1, dt: 1 / 60, again: true },
+    { name: 'a visit of one frame, and a new one much later', seen: 1, gone: 600, dt: 1 / 60, again: true },
+  ];
+  for (const row of rows) {
+    const old = make0(), fresh = make0(), clk = new Clock(138), move = { moment: 'break' as Moment, own: true, moveBeats: 12 };
+    let n = 1;
+    // its entrance under the star, called off
+    for (; n <= row.seen; n++) old.update(Object.assign(frame((n - 1) / 60, clk.step(1 / 60, false), { frame: n, story: tell('intro', 2 + n * 0.03, 16) }), AT_REST, move, { arrive: 0.01 * Math.max(0, 1 - n / row.seen) }) as Frame);
+    n += row.gone;
+    const t = row.again ? 0 : (n - 1) / 60 + row.dt, a = clk.step(row.dt, false);
+    for (const h of [old, fresh]) h.update(Object.assign(frame(t, a, { frame: n, story: tell('groove', 40, 64) }), AT_REST, move, { arrive: 0 }) as Frame);
+    assert.equal(old.u.uLit.value, fresh.u.uLit.value, row.name + ': the light of a fresh one');
+    assert.ok(Math.abs(Math.log(old.u.uCamPos.value.length() / fresh.u.uCamPos.value.length())) < 0.35, row.name + ': as deep in the hole');
   }
 });

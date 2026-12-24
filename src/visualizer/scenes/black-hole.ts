@@ -1222,6 +1222,7 @@ export class Hole {
     uOldF: { value: new THREE.Vector3() }, uOldTanH: { value: 0.38 },
   };
   private lastT = Infinity;
+  private lastFrame = -Infinity;
   private last: Chapter | null = null; // the chapter of the frame before
   private az = 1.66;
   private cam = { elev: new Glide(0.14), roll: new Glide(0.42), dist: new Glide(Math.log(22)), fov: new Glide(42), aim: new Glide(0.8), aimX: new Glide(-0.6) };
@@ -1328,10 +1329,11 @@ export class Hole {
     const db = dt * Math.max(0, a.bpm || 0) / 60; // this frame in beats
     const int = clamp01(a.intensity);
     this.keepOld();
-    const fresh = f.t < this.lastT; // a fresh entry
-    // Unseen until now: its first frame, or frames went by without it (its clock ran on further than this frame's step).
-    // Where its move stands does not say so: an entrance under the star is lit at its very beginning
-    const unseen = fresh || f.t - this.lastT > 1.5 * f.dt + 0.001;
+    // Unseen until now: its first frame, or frames of the page went by without it. Where its move stands does not say
+    // so (an entrance under the star is lit at its very beginning), and time does not (the page may have stood still)
+    const n = f.frame ?? this.lastFrame + 1, unseen = n - this.lastFrame > 1;
+    this.lastFrame = n;
+    const fresh = f.t < this.lastT || (unseen && f.t === this.lastT); // a fresh entry (also after a visit of one frame)
     this.lastT = f.t;
     const turned = fresh || s.chapter !== this.last; // a new chapter, by whatever way the music came to it
     // A drop bursts as it begins. A loop on its first beats does not burst again within two seconds: it would strobe
@@ -1399,7 +1401,7 @@ export class Hole {
     // darkness of its own at all: the page's hand-over brings the star, and its story is short
     // (a move that began under the star stays so to its end, also past the explosion). What the next move is, is settled
     // where no change of it can be seen: at rest, and when the scene was unseen
-    if (unseen || fall <= 0) this.bare = star;
+    if (fresh || unseen || fall <= 0) this.bare = star;
     const lightOnly = this.bare;
     const fk = lightOnly ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
     // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
