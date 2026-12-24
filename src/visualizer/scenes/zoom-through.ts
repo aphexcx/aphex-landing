@@ -245,12 +245,12 @@ const vec2 OL = vec2(0.0, 0.096); // the core, in logo units (the middle of the 
 #define NH 24
 #define NP 28
 #define NC 18
-#define NR 10
+#define NR 11
 #define NK 6
 const float LS = 0.92;            // a rung's scale
 const float LD = 1.25;            // rung to rung
 const float LB = 1.5;             // how far beside us the ladder stands
-const float LT = 0.42;            // how far a rung leans towards us (radians)
+const float LT = 0.42;            // how far a rung leans towards us (radians); the ones beside and below us turn to face us
 const float LW = 2.7;             // ladder to ladder
 const vec2 HC = vec2(2.7, 1.0);   // a cell of the hall, in logo units
 const float HD = 1.55;            // plane to plane of the hall, in logo units
@@ -580,12 +580,13 @@ void main() {
   if (uLad.x > 0.0) {
     // ---- the ladder: every logo we fell through, standing one above the other over us ----
     float cl = fract(uLad.y), cb = floor(uLad.y);
-    float ct = cos(LT), st = sin(LT);
-    vec3 ay = vec3(0.0, -ct, st), an = vec3(0.0, -st, -ct);
-    vec3 rdl = vec3(rd.x, dot(rd, ay), dot(rd, an));
-    if (rdl.z < -1e-3) {
+    {
       for (int k = 0; k < NR; k++) {
-        float h = (float(k) + cl) * LD - 0.9;            // the lowest ones are beside us, just gone by
+        float h = (float(k) + cl) * LD - 2.4;            // the lowest ones are beside us and below, just gone by
+        float lt = LT + 0.75 * max(0.0, 0.4 - h), ct = cos(lt), st = sin(lt);
+        vec3 ay = vec3(0.0, -ct, st), an = vec3(0.0, -st, -ct);
+        vec3 rdl = vec3(rd.x, dot(rd, ay), dot(rd, an));
+        if (rdl.z > -1e-3) continue;
         vec2 hg = hang(h);
         vec3 o = ro - vec3(hg.x, LB, 1.0 + h);
         vec3 rol = vec3(o.x, dot(o, ay), dot(o, an));
@@ -595,9 +596,9 @@ void main() {
         vec3 rdk = vec3(hr * rdl.xy, rdl.z);
         float id = mod(float(k) - cb, 8.0);
         float Lh = 0.9 * log2(1.0 + max(h, 0.0));
-        float glint = exp(-sq((float(k) + cl - uLad.w) * 0.9));
+        float glint = exp(-sq((h / LD - uLad.w) * 0.9));
         float far1 = exp(-max(h, 0.0) * 0.055);
-        float in1 = smoothstep(-0.7, -0.1, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
+        float in1 = smoothstep(-2.3, -1.5, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
         float tw, m;
         vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
                       0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
@@ -843,7 +844,7 @@ void main() {
     // (as we fall through it, or up to it, its beams leave with it: none at either end of a layer)
     ray *= smoothstep(0.0, 0.15, fz) * (1.0 - smoothstep(0.75, 0.95, fz)) * ignite;
     vec3 bc = even(mix(uColA, neon(uColB), clamp(0.25 + 0.5 * len, 0.0, 0.85)));
-    col += bc * acc * ray * uGiant.x * (0.85 + 0.65 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.22 * len);
+    col += bc * acc * ray * uGiant.x * (0.90 + 0.42 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.22 * len);
   }
 
   // ---- the ladder's light: the letters' own columns, falling down to us from the star ----
@@ -1098,7 +1099,7 @@ class ZoomThrough extends ShaderScene {
     uSweep: { value: 0 },
     uCalm: { value: 0 },
     uOut: { value: new THREE.Vector4(OUT_FROM, OUT_SOFT, 0, 0) },
-    uLight: { value: new THREE.Vector4(LIT, 0.55, 0, 1) },
+    uLight: { value: new THREE.Vector4(LIT, 0.4, 0, 1) },
     uCore: { value: new THREE.Vector4(0, 1, 0, 99) },
     uHall: { value: new THREE.Vector4() },
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
@@ -1283,7 +1284,7 @@ class ZoomThrough extends ShaderScene {
     this.u.uCalm.value = this.calm;
 
     // ---- the story's own light ----
-    this.u.uLight.value.set(o.front, 0.55, o.stars, o.haze);
+    this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
     this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
     this.flow = (this.flow + db * 0.25) % 2; // (its wheels turn two ways, one and one: it repeats every two planes)
@@ -1297,7 +1298,7 @@ class ZoomThrough extends ShaderScene {
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
-    this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 11 - 13.5 * (beat / 32 - Math.floor(beat / 32)) : -9);
+    this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 9.5 - 14 * (beat / 32 - Math.floor(beat / 32)) : -9);
     this.u.uTick.value = ((Math.floor(beat * 2) % 1024) + 1024) % 1024;
     this.fresh = false;
   }

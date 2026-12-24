@@ -491,7 +491,7 @@ test('Zoom Through: the numbers the shader and the scene share are the same ones
   const ol = num(/const vec2 OL = vec2\(0\.0, ([\d.]+)\);/), nest = scaleAt(1) / scaleAt(0);
   assert.ok(ol - (0.2 + ol) / nest > 0.044 && ol + (0.2 - ol) / nest < 0.116, 'the logo in the gap touches it');
   assert.ok(Math.abs(scaleAt(1) - 1 / (num(/const float A = ([\d.]+);/) - num(/const float TH = ([\d.]+);/))) < 1e-12);
-  assert.ok(LIT + 0.55 < 0 && OUT_FROM + 0.7 < 0, 'at rest both fronts are nearer than every logo drawn');
+  assert.ok(LIT + 0.4 < 0 && OUT_FROM + 0.7 < 0, 'at rest both fronts are nearer than every logo drawn');
   for (const w of [16 / 9, 4 / 3, 2.4, 4]) {
     const half = giantHalf(w), sg = scaleAt(giantAt(w, 1.05));
     assert.ok(Math.abs(1.05 * sg / (1 - sg) - half) < 1e-9 && half <= 0.46 * w + 1e-9 && half * 0.42 < 0.9, 'the giant logo fits a screen of ' + w);
