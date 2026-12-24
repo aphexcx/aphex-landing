@@ -304,6 +304,12 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
 /** How fast each chapter's pose is taken up, per beat (a spring's rate: it is there after about 5 of these). */
 const SETTLE: Record<Chapter, number> = { intro: 1, groove: 1.1, breakdown: 0.6, build: 1.2, drop: 6, peak: 0.9, outro: 0.5 };
 
+/** The side vessels: the cosine and sine of the way each leaves the tube, and its width. */
+const VESSEL_TABLE = [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+  const th = 0.9 * Math.sin(i * 1.9 + 0.6) + 0.5;
+  return 'vec3(' + [Math.cos(th), Math.sin(th), 0.17 + 0.05 * Math.sin(i * 2.7)].map(function (x) { return x.toFixed(5); }).join(', ') + ')';
+}).join(', ');
+
 const FRAG = /* glsl */ `
 uniform sampler2D uSdf;
 uniform sampler2D uVeins; // growVeins(): the distance to the nearest vein, the way out along it, its strength, grain
@@ -338,8 +344,9 @@ uniform float uEmber;     // the lamp's own glow (1 while it simply plays)
 #define far 14.
 
 vec3 tri(in vec3 x) { return abs(x - floor(x) - .5); } // Triangle function.
-float distort(vec3 p) {
-  return dot(tri(p + uFlow) + sin(tri(p + uFlow)), vec3(.666));
+float distort(vec3 p) {     // his tri + sin(tri); an angle under .5, so three terms of the sine are all of it
+  vec3 t = tri(p + uFlow), s = t * t;
+  return dot(t * (2. - s * (1. / 6. - s / 120.)), vec3(.666));
 }
 // ---------------- end of lherm's code (his torus and trap are in map() and trapAt()) ----------------
 
@@ -359,15 +366,16 @@ float folds(vec3 q) {
   float h = dot(sin(b), cos(b.yzx));
   return g * 0.45 + (1.0 - sqrt(h * h + 0.03)) * 0.4;
 }
-// The vessels that leave the tube: one in every seventh of the ring, each its own way out. Above 0 inside one
+// The vessels that leave the tube: one in every seventh of the ring, each its own way out (its direction from the
+// tube's middle, its width). Above 0 inside one
 const float VESSELS = 7.0;
+const vec3 VESSEL[7] = vec3[7](${VESSEL_TABLE});
 float vessels(vec3 q) {
-  float rho = length(q.xz), a = atan(q.z, q.x + 1e-6) / TAU * VESSELS, id = floor(a);
-  float th = 0.9 * sin(id * 1.9 + 0.6) + 0.5, z = rho * sin((a - id - 0.5) / VESSELS * TAU);
-  vec2 x = vec2(rho - 1.0, q.y), u = vec2(cos(th), sin(th));
-  float out_ = dot(x, u), off = x.y * u.x - x.x * u.y;
-  float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
-  return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
+  float rho = length(q.xz), a = atan(q.z, q.x + 1e-6) * (VESSELS / TAU), id = floor(a), x = (a - id - 0.5) * (TAU / VESSELS);
+  vec3 v = VESSEL[int(mod(id, VESSELS))];
+  vec2 p = vec2(rho - 1.0, q.y);
+  float out_ = dot(p, v.xy), off = p.y * v.x - p.x * v.y, z = rho * x * (1.0 - x * x / 6.0);
+  return min(min(v.z * uMore.y - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
 // How far the walls are: above 0 in the open
@@ -407,7 +415,7 @@ float trace(vec3 r, vec3 d, float start, int steps) {
   for (int i = 0; i < steps; i++) {
     m = map(r + d * t);
     if (m < eps * (0.2 + 0.4 * t) || t > far) break;
-    t += m * 0.86;
+    t += m * 0.93;
   }
   return t;
 }
@@ -508,7 +516,7 @@ vec3 hash33(vec3 p) {
 // Dust in the lamp's light: one mote in some of the cells of a world grid, found by
 // walking the cells the ray crosses, so each mote stays put as the camera flies through.
 vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
-  const float CS = 0.11;
+  const float CS = 0.17;
   vec3 acc = vec3(0.0);
   vec3 p = ro / CS;
   vec3 cell = floor(p);
@@ -516,10 +524,10 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-4));
   vec3 tm = (cell + max(st, 0.0) - p) * st * inv;   // cell units
   float pixK = 2.0 / (uRes.y * uFocal);
-  for (int i = 0; i < 26; i++) {
+  for (int i = 0; i < 18; i++) {
     vec3 h = hash33(cell);
-    if (h.x < 0.36) {
-      vec3 m = (cell + 0.3 + 0.4 * hash33(cell + 17.3)) * CS;
+    if (h.x < 0.62) {
+      vec3 m = (cell + 0.2 + 0.6 * fract(h.yzx * 57.31 + h.zxy * 13.7)) * CS;
       m += 0.012 * sin(TAU * (h.yzx + uFlow));            // a slow drift, periodic with the flow
       vec3 w = m - ro;
       float al = dot(w, rd);
@@ -687,7 +695,7 @@ void main() {
 
   // ---- the body ----
   vec3 col = vec3(0.0);
-  float t = trace(r, d, 0.02, 96);
+  float t = trace(r, d, min(uSwell.z, 0.1), 80);
   if (t < far) {
     vec3 p = r + d * t;
     float foot = t * 2.0 / (uRes.y * uFocal);
@@ -735,7 +743,12 @@ void main() {
     float diff = max(0., dot(hl, nb));
     float spec = pow(max(0., dot(reflect(-hl, nb), back)), 8.);
     float ref = 0.75;
-    if (uBody.y < 0.98) ref = mix(trace(r, reflect(d, n), eps * 5., 56), 0.75, uBody.y);
+    if (uBody.y < 0.98) {
+      vec3 rq = r + vec3(0.0, 0.0, 0.2), rw = reflect(d, n);
+      float rt = 0.025;
+      for (int i = 0; i < 9; i++) { vec3 w = rq + rw * rt; rt += uBody.x + 0.07 - length(vec2(length(w.xz) - 1.0, w.y)); }
+      ref = mix(clamp(rt, 0.0, 4.0), 0.75, uBody.y);
+    }
     vec3 his = objcol * (((diff * .8 + .2) + .1 * spec) + atten * .1) * ref;
     his = PM * pow(clamp(his, 0.0, 1.0), vec3(2.0)) * 0.4 * gain;
     // the flesh: two deep colours that meet along his trap's lines, never pale
@@ -876,7 +889,7 @@ void main() {
     vec4 cl = cells(r, d, min(t, 6.0), lampC, mix(veinC, PM[0], 0.5) * gain, lampPow);
     col = col * cl.a + cl.rgb;
   }
-  col += dust(r, d, min(t, 2.5), lampC, lampPow) * uSmall.x;
+  col += dust(r, d, min(t, 1.9), lampC, lampPow) * uSmall.x;
 
   col *= 1.0 + 0.15 * kick;
   gl_FragColor = vec4(max(col, 0.0), 1.0);

@@ -372,7 +372,8 @@ function told(bpm: number, beat: number, travel: number, dt: number, st: Story, 
 const WALLS = `
 vec3 tri(in vec3 x) { return abs(x - floor(x) - .5); }
 float distort(vec3 p) {
-return dot(tri(p + uFlow) + sin(tri(p + uFlow)), vec3(.666));
+vec3 t = tri(p + uFlow), s = t * t;
+return dot(t * (2. - s * (1. / 6. - s / 120.)), vec3(.666));
 }
 float smax(float a, float b, float k) {
   float h = max(k - abs(a - b), 0.0) / k;
@@ -390,15 +391,16 @@ float folds(vec3 q) {
   float h = dot(sin(b), cos(b.yzx));
   return g * 0.45 + (1.0 - sqrt(h * h + 0.03)) * 0.4;
 }
-// The vessels that leave the tube: one in every seventh of the ring, each its own way out. Above 0 inside one
+// The vessels that leave the tube: one in every seventh of the ring, each its own way out (its direction from the
+// tube's middle, its width). Above 0 inside one
 const float VESSELS = 7.0;
+const vec3 VESSEL[7] = vec3[7](@TABLE@);
 float vessels(vec3 q) {
-  float rho = length(q.xz), a = atan(q.z, q.x + 1e-6) / TAU * VESSELS, id = floor(a);
-  float th = 0.9 * sin(id * 1.9 + 0.6) + 0.5, z = rho * sin((a - id - 0.5) / VESSELS * TAU);
-  vec2 x = vec2(rho - 1.0, q.y), u = vec2(cos(th), sin(th));
-  float out_ = dot(x, u), off = x.y * u.x - x.x * u.y;
-  float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
-  return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
+  float rho = length(q.xz), a = atan(q.z, q.x + 1e-6) * (VESSELS / TAU), id = floor(a), x = (a - id - 0.5) * (TAU / VESSELS);
+  vec3 v = VESSEL[int(mod(id, VESSELS))];
+  vec2 p = vec2(rho - 1.0, q.y);
+  float out_ = dot(p, v.xy), off = p.y * v.x - p.x * v.y, z = rho * x * (1.0 - x * x / 6.0);
+  return min(min(v.z * uMore.y - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
 // How far the walls are: above 0 in the open
@@ -445,9 +447,9 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
   const smax = function (a: number, c: number, k: number): number { const h = Math.max(k - Math.abs(a - c), 0) / k; return Math.max(a, c) + h * h * k * 0.25; };
   const vessels = function (x: number, y: number, z: number): number {
     const rho = Math.hypot(x, z), a = Math.atan2(z, x + 1e-6) / TAU * 7, id = Math.floor(a);
-    const th = 0.9 * Math.sin(id * 1.9 + 0.6) + 0.5, q = rho * Math.sin((a - id - 0.5) / 7 * TAU);
+    const n = ((id % 7) + 7) % 7, th = 0.9 * Math.sin(n * 1.9 + 0.6) + 0.5, q = rho * Math.sin((a - id - 0.5) / 7 * TAU);
     const out = (rho - 1) * Math.cos(th) + y * Math.sin(th), off = y * Math.cos(th) - (rho - 1) * Math.sin(th);
-    return Math.min((0.17 + 0.05 * Math.sin(id * 2.7)) * M.y - Math.hypot(q, off), out, B.x + 1.3 - out);
+    return Math.min((0.17 + 0.05 * Math.sin(n * 2.7)) * M.y - Math.hypot(q, off), out, B.x + 1.3 - out);
   };
   const vx = L.x - C.x, vy = L.y - C.y, vz = L.z - C.z, vv = Math.max(vx * vx + vy * vy + vz * vz, 1e-8);
   const e0: P3 = [L.x - R[0] * b, L.y - R[1] * b, L.z - R[2] * b], e1: P3 = [L.x + R[0] * b, L.y + R[1] * b, L.z + R[2] * b];
@@ -679,6 +681,18 @@ test('Shaderlamp: brought back without enter(), it shows what a fresh one shows'
 });
 
 // Whatever is wrapped is periodic where the picture reads it: across each wrap the walls are the same walls.
+test('Shaderlamp: the walls have no seam where the ring closes', function () {
+  for (const ch of ['groove', 'peak', 'breakdown'] as Chapter[]) {
+    const s = lamp();
+    s.update(told(136, 40.3, 40.3, 1 / 60, story(ch, 20, 32)));
+    const map = walls(s);
+    for (let r = 0.4; r < 2.6; r += 0.05) for (let y = -1.2; y <= 1.2; y += 0.1) {
+      const a = map(-r, y, 1e-5 - 0.2), b = map(-r, y, -1e-5 - 0.2);
+      assert.ok(Math.abs(a - b) < 1e-3, ch + ' at ' + r.toFixed(2) + ', ' + y.toFixed(1) + ': ' + a.toFixed(3) + ' beside ' + b.toFixed(3));
+    }
+  }
+});
+
 test('Shaderlamp: nothing jumps where a clock is wrapped: the walls (the flow), what floats and glows (the slow drift)', function () {
   // the slow drift is only ever read as whole turns: every use of it is a whole number of rounds
   const uses = new Shaderlamp().material.fragmentShader.replace(/uniform float uDrift;[^\n]*/, '').match(/[^\n]{0,24}uDrift[^\n]{0,24}/g) || [];
@@ -721,5 +735,9 @@ test('Shaderlamp: the walls worked out here are the shader\'s', function () {
   const src = new Shaderlamp().material.fragmentShader;
   const line = function (t: string): string { return t.replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim(); };
   const cut = function (a: string, b: string): string { const i = src.indexOf(a), j = src.indexOf(b, i); assert.ok(i >= 0 && j > i, a); return src.slice(i, j); };
-  assert.equal(line(cut('vec3 tri(', '// ---------------- end of lherm') + cut('float smax(', 'float trapAt(')), line(WALLS));
+  const table = [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+    const th = 0.9 * Math.sin(i * 1.9 + 0.6) + 0.5;
+    return 'vec3(' + [Math.cos(th), Math.sin(th), 0.17 + 0.05 * Math.sin(i * 2.7)].map(function (x) { return x.toFixed(5); }).join(', ') + ')';
+  }).join(', ');
+  assert.equal(line(cut('vec3 tri(', '// ---------------- end of lherm') + cut('float smax(', 'float trapAt(')), line(WALLS.replace('@TABLE@', table)));
 });
