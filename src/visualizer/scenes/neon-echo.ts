@@ -146,7 +146,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
     const out = ease(p / 0.78), q = c01((p - 0.04) / 0.6);
     if (again) {
       // the street goes dark from its far end, and what is dark sinks
-      o.trail = 0; o.far = 215 * Math.pow(1 - q, 2.2) - 50 * q; o.lit = 1; o.rise = 1 - ease((p - 0.6) / 0.25);
+      o.trail = 0; o.far = 215 * Math.pow(1 - q, 2.2) - 50 * q; o.lit = 1; o.rise = 1 - ease((p - 0.5) / 0.22);
       const down = ease((p - 0.08) / 0.7);
       o.lift = lerp(5, 0.35, down); o.size = lerp(2.1, 1, down); o.amp = 0.25 * down; o.flow = lerp(-6, 0.12, ease(p / 0.3));
     } else {
@@ -159,7 +159,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
   rain: 1.2, fall: 1.2, wind: 1.2, water: 1.6, chop: 1.2, deep: 1.2, storm: 1.6, mist: 1.6, trail: 1.0, far: 0.35, smoke: 1.4, stack: 0.3,
-  rise: 0.9, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, tubes: 0,
+  rise: 0.7, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, tubes: 0,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 /** Tubes that catch (or go out) in a second when a chapter does not wait for them. */
@@ -1211,7 +1211,7 @@ void main() {
   bool seen = caps(corner, projectionMatrix * viewMatrix * vec4(a, 1.0), projectionMatrix * viewMatrix * vec4(b, 1.0), kind > 1.5 ? 0.035 : kind > 0.5 ? 0.17 : 0.075, kind > 1.5 ? 4.0 : 5.0, thin);
   float lap = lapOf(aSign.x), hit = kind < 1.5 && abs(uHit.x - aSign.y) < 0.5 ? uHit.y : 0.0;
   // glass with nothing in it still shows, a little
-  float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0, lap) + (aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 0.0 : 0.035 * uLight.w * spillAt(max(uHead.z - z0, 0.0))) : 1.0;
+  float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0, lap) + (aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 0.0 : 0.035 * uStreet.x * uStreet.x * uLight.w * spillAt(max(uHead.z - z0, 0.0))) : 1.0;
   vCol = mix(neon(aU.z + (kind < 1.5 ? 0.21 * lap : 0.0)), vec3(1.0), 0.8 * hit) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0050) * smoothstep(1.0, 5.0, dist);
   vU = aU.xy; vKind = kind; vZa = a.z; vZb = b.z;
   if (!seen || up < 0.002 || light < 0.002 || min(a.y, b.y) < FLOOR_Y) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);

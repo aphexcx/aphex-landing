@@ -419,6 +419,7 @@ test('Neon Echo tells its story: what each chapter is', function () {
   for (const d of [0, 1]) {
     const l = at('outro', 1, d);
     assert.ok(l.rain === 0 && l.water === 1 && l.size === 1 && l.rise === 0 && l.power === 1 && l.tubes > TUBE_ORDER.length, 'the outro ends on one lit sign over still water');
+    assert.equal(at('outro', 0.75, d).rise, 0, 'the street is gone well before the end: the last bars have one sign');
     assert.ok(l.far < 0 && l.deep === 0, 'and nothing else is lit, not on the bottom either');
     let last = Infinity;
     for (let i = 0; i <= 50; i++) { const f = at('outro', i / 50, d).far; assert.ok(f <= last + 1e-9, 'the dark comes from the far end, and never goes back'); last = f; }
