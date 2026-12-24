@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readAiff } from '../src/visualizer/story/sound';
-import { before } from '../src/visualizer/story/rehearse';
+import { before, openDecks } from '../src/visualizer/story/rehearse';
+import { AudioEngine } from '../src/visualizer/audio';
 import { madeUp } from '../src/visualizer/story/made-up';
 import { buildMap } from '../src/visualizer/story/map';
 
@@ -49,4 +50,36 @@ test('a rehearsal starts eight beats before the chapter asked for, or at the beg
   assert.equal(before(c, a.beats, 'drop', 1), a.beats[drop[1].fromBeat - 8].ms);
   assert.equal(before(c, a.beats, 'intro'), a.beats[0].ms);
   assert.equal(before(c, a.beats, 'finale'), null);
+});
+
+test('the public page asks for no deck and no file, whatever its address says; the bridge\'s own page asks for its decks', async function () {
+  const g = globalThis as unknown as Record<string, unknown>, kept = Object.assign({}, { location: g.location, window: g.window, document: g.document, AudioContext: g.AudioContext, WebSocket: g.WebSocket, fetch: g.fetch });
+  const asked: string[] = [], said: string[] = [], error = console.error;
+  console.error = function (x: unknown) { said.push(String(x)); };
+  Object.assign(g, {
+    window: { addEventListener: function () { /* */ } },
+    document: { createElement: function () { return { style: {} }; }, body: { appendChild: function () { /* */ } } },
+    AudioContext: function () { return { state: 'suspended', createGain: function () { return { connect: function () { /* */ } }; } }; },
+    WebSocket: function (url: string) { asked.push(url); },
+    fetch: function (url: string) { asked.push(url); return Promise.reject(new Error('none')); },
+  });
+  const open = async function (href: string): Promise<{ sounds: boolean; asked: string[] }> {
+    asked.length = said.length = 0;
+    g.location = new URL(href);
+    const r = openDecks(new URL(href).searchParams, { useSource: function () { /* */ } } as unknown as AudioEngine);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    return { sounds: r.sounds, asked: asked.slice() };
+  };
+  try {
+    for (const q of ['', '?demo', '?scene=sign', '?rehearse=/some.json&audio=/some.mp3', '?rehearse=https://elsewhere.example/a.json', '?rehearse=//elsewhere.example/a.json']) {
+      assert.deepEqual((await open('https://aphex.cx/live/' + q)).asked, [], q);
+    }
+    assert.match(said[0], /only by a page of this Mac/);
+    assert.deepEqual((await open('http://127.0.0.1:17352/live/?rehearse=https://elsewhere.example/a.json')).asked.filter(function (x) { return /elsewhere/.test(x); }), []);
+    assert.deepEqual((await open('http://127.0.0.1:17352/live/')).asked, ['ws://127.0.0.1:17352/deck']);
+    assert.deepEqual((await open('http://127.0.0.1:17352/live/?demo')).asked, []);
+    const r = await open('http://127.0.0.1:17352/live/?rehearse=/media/a.json');
+    assert.equal(r.sounds, true, 'no microphone is asked for');
+    assert.ok(r.asked.indexOf('http://127.0.0.1:17352/media/a.json') >= 0);
+  } finally { Object.assign(g, kept); console.error = error; }
 });

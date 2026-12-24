@@ -40,6 +40,7 @@ export class Booth {
   private said = -1;
   show: Show & { booth?: Booth } = {
     booth: this as Booth,
+    scenes: ['first', 'horizon', 'sign', 'blackhole'].map(function (name) { return { name }; }),
     get cur() { return { scene: { name: this.booth!.scene } }; },
     handOver(to: string | null, a: AudioFrame) {
       const b = this.booth!, before = b.scene;
@@ -48,7 +49,7 @@ export class Booth {
     },
   };
 
-  constructor(pairing: { [id: string]: string } = {}) { this.decks.setLocal(pairing, []); this.decks.opened(); }
+  constructor(pairing: { [id: string]: string } = {}) { this.decks.setLocal(pairing, []); }
 
   load(n: number, analysis: TrackAnalysis | null, more: Partial<Play> = {}): void {
     this.on[n] = Object.assign({ analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false }, more);

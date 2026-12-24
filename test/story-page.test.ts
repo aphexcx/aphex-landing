@@ -45,15 +45,15 @@ test('one track is one scene and one story: every chapter of the map once, in or
   assert.deepEqual(b.entered(from), MAP.chapters.map(function (c) { return c.chapter; }));
 });
 
-test('focus 1: after a jump the scene is in the right chapter on the next frame, entered once; no intro plays again', function () {
+test('focus 1: after a jump the scene is in the right chapter at once, entered once; no intro plays again', function () {
   const b = new Page();
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 8) });
   b.run(12);
   for (const to of ['drop', 'breakdown', 'peak', 'build', 'groove', 'outro', 'groove'] as Chapter[]) {
     const n = b.seen.length;
     b.cue(1, first(to) + 1);
-    b.frame();
-    assert.equal(b.story.chapter, to);
+    b.run(0.12);
+    assert.equal(b.story.chapter, to, 'at once: a tenth of a second');
     b.run(1);
     assert.deepEqual(b.entered(n), [to]);
   }
@@ -62,7 +62,7 @@ test('focus 1: after a jump the scene is in the right chapter on the next frame,
 
 test('focus 2: the map comes late: from the microphone to the decks with no step back', function () {
   // each row: where the track is when its data comes, after how long
-  for (const [beat, late] of [[4, 20], [first('groove') + 10, 25], [first('breakdown') - 30, 8]]) {
+  for (const [beat, late] of [[4, 20], [first('groove') + 10, 25], [first('breakdown') - 60, 14]]) {
     const b = new Page();
     b.load(1, null, { playing: true, onAir: true, ms: at(beat) });
     b.run(late);
@@ -128,7 +128,6 @@ test('focus 5: the cable is pulled in a breakdown: the story goes on by ear in i
   assert.deepEqual([b.story.chapter, b.story.source], ['breakdown', 'microphone']);
   b.run(3);
   b.alive = true;
-  b.decks.opened();
   b.run(1);
   assert.equal(b.story.source, 'decks');
   assert.ok(b.seen.slice(n).every(function (x) { return x.scene === 'Nixie'; }));

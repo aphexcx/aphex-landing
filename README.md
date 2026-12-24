@@ -42,7 +42,11 @@ When the page is opened from the deck bridge on the same Mac (`bridge/`: `http:/
 | a mixer is on the network | the deck that last came on the air and plays. A second one takes the lead at its own next four-bar line, and the show changes with it. Pulled out again, the old show comes back |
 | no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the old track is in its last chapter |
 
-There is at most one hand-over in four bars, a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. When the bridge falls silent the microphone goes on with the story within two seconds; when it is back, the decks do. A track whose data is not there yet plays by the microphone until it is.
+There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. When the bridge or the decks fall silent the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet plays by the microphone until it is.
+
+The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop.
+
+Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
 
 ### Live visualizer keys and options
 
@@ -63,7 +67,7 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 | --- | --- |
 | `?demo` | Feeds a silent built-in drum loop in place of the microphone, for a preview without music. The loop is one whole track of 64 bars (two minutes): 16 bars of groove, 8 of breakdown that build up, the drop and 40 bars after it, so a scene tells its whole story in it |
 | `?rehearse` | Plays a made-up track of 96 bars (under three minutes, with sound) as if a deck played it, with its map: every chapter of a story, with two breakdowns and two drops, round and round. `[` and `]` step back and on by a chapter |
-| `?rehearse=<analysis>&audio=<sound>` | The same with a real track: its analysis as the bridge's `library` writes it, and its sound (anything Chrome plays, and AIFF), both by their path on the page's own server. Without `audio` it runs in silence |
+| `?rehearse=<analysis>&audio=<sound>` | The same with a real track: its analysis as the bridge's `library` writes it, and its sound (anything Chrome plays, and AIFF), both by their path on the page's own server, and only on a page served by this Mac. Without `audio` it runs in silence |
 | `&from=<chapter>` | Starts a rehearsal eight beats before that chapter first begins |
 | `?scene=<name>` | Locks one scene for good (its name in lower case, without spaces), for a preview |
 | `?look=<what>&scene=<a>,<b>` | Plays one kind of change again and again between scenes a and b (on a phrase line, 8 beats after the last one ends), in place of the automatic changes, for a preview: `<what>` is a moment (`phrase`, `manual`, or `drop`, `break`, `return`, for which the scenes still have moves though the page itself no longer changes the show there: the scenes' own exits and entrances play), a hand-over of the set by name (it alone), or `calloff` (a breakdown's change called off at 60%) |

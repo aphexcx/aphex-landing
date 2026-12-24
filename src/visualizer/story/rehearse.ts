@@ -51,7 +51,7 @@ class Tape {
 /** A file of the page's own server; anything else is refused. */
 function own(url: string): string {
   const u = new URL(url, location.href);
-  if (u.origin !== location.origin) throw new Error(url + ' is not on the page\'s own server');
+  if (u.origin !== location.origin || !bridgeUrl(location)) throw new Error('a file is played only by a page of this Mac, from its own server: ' + url);
   return u.href;
 }
 

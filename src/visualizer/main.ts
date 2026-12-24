@@ -304,7 +304,7 @@ interface Stage {
   }
 
   function report(a: AudioFrame, now: number, dt: number, shown: Shown): void {
-    const note = micText(a.micState);
+    const note = [decks.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
     const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked) : '';

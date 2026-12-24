@@ -2,11 +2,15 @@
 // say, a director that only writes down what it is told, and a microphone that hears nothing in particular.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beatAt, bridgeUrl, connectDecks, decode, Decks } from '../src/visualizer/story/decks';
+import { beatAt, bridgeUrl, connectDecks, decode, Decks, SURE_MS } from '../src/visualizer/story/decks';
 import { buildMap, storyAt } from '../src/visualizer/story/map';
 import { at, Booth, heard, TRACK, track } from './booth';
 
 const MAP = buildMap(TRACK);
+/** The deck has just played into another chapter: the story stands at its edge until that is sure. */
+function held(b: Booth): boolean {
+  return MAP.chapters.some(function (c) { const e = at(c.fromBeat); return b.on[1].ms >= e - 6 && b.on[1].ms < e + SURE_MS + 25 && b.lead!.positionMs <= e; });
+}
 function first(chapter: string): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; }
 
 test('the made-up track tells a whole story', function () {
@@ -16,7 +20,7 @@ test('the made-up track tells a whole story', function () {
 
 test('with no deck the frame is the microphone\'s, untouched', function () {
   const d = new Decks(function () { return 0; });
-  const show = { cur: { scene: { name: 'x' } }, handOver: function () { assert.fail('no deck hands over'); } };
+  const show = { cur: { scene: { name: 'x' } }, scenes: [], handOver: function () { assert.fail('no deck hands over'); } };
   for (let i = 0; i < 200; i++) {
     const a = heard(i / 60, 1 / 60, i / 30), was = Object.assign({}, a);
     assert.equal(d.step(a, show), null);
@@ -35,7 +39,7 @@ test('the lead\'s position is the deck\'s to a few milliseconds, whatever the me
   b.run(2);
   b.run(20, function () {
     if (b.frames.length % 3 === 0) { late.forEach(function (f) { f(); }); late = []; }
-    assert.ok(Math.abs(b.lead!.positionMs - b.on[1].ms) < 6, b.lead!.positionMs + ' for ' + b.on[1].ms);
+    assert.ok(Math.abs(b.lead!.positionMs - b.on[1].ms) < 6 || held(b), b.lead!.positionMs + ' for ' + b.on[1].ms);
   });
 });
 
@@ -45,7 +49,7 @@ test('the frame\'s beat clock is the track\'s: its beats, bars, phrases and temp
   b.run(2);
   let beats = 0, bars = 0, phrases = 0;
   b.beats(64, function () {
-    const at0 = beatAt(TRACK.beats, b.lead!.positionMs), k = Math.floor(at0 + 1e-6);
+    const at0 = beatAt(TRACK.beats, b.on[1].ms), k = Math.floor(at0 + 1e-6);
     assert.ok(Math.abs(b.a.bpm - TRACK.bpm * 0.98) < 1e-9);
     const off = Math.abs(b.a.beatPhase - (at0 - Math.floor(at0)));
     assert.ok(Math.min(off, 1 - off) < 0.02, 'in phase: ' + b.a.beatPhase + ' for ' + at0);
@@ -64,13 +68,13 @@ test('breakdown, drop and intensity are the map\'s; the drop is on its own first
   let broke = 0, dropped = 0, atDrop = NaN;
   b.beats(first('drop') - first('breakdown') + 20, function () {
     if (b.a.onBreakdown) broke++;
-    if (b.a.onDrop) { dropped++; atDrop = beatAt(TRACK.beats, b.lead!.positionMs); }
+    if (b.a.onDrop) { dropped++; assert.equal(b.a.dropFlash, 1); atDrop = beatAt(TRACK.beats, b.lead!.positionMs); }
     const c = b.chapter();
     assert.equal(b.a.breakdown, c === 'breakdown' || c === 'build', c);
     if (c === 'build') assert.ok(b.a.intensity < 0.3);
   });
   assert.deepEqual([broke, dropped], [1, 1]);
-  assert.ok(atDrop - first('drop') >= 0 && atDrop - first('drop') < 0.05, String(atDrop));
+  assert.ok(atDrop - first('drop') >= 0 && atDrop - first('drop') < 0.25, String(atDrop)); // sure of it within a tenth of a second
   assert.ok(b.a.intensity > 0.9 && b.a.dropFlash < 0.2);
 });
 
@@ -92,12 +96,12 @@ test('with no microphone the levels and the kicks are the waveform\'s; with one 
 
 // ---- The plan's review focus ------------------------------------------------------------------------------------
 
-test('focus 1: a cue, a loop and a needle search land in the right chapter on the next frame; the page\'s beats never run back', function () {
+test('focus 1: a cue, a loop and a needle search land in the right chapter at once; the page\'s beats never run back', function () {
   const b = new Booth();
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(4) });
   b.run(1);
   const jumps: [string, number][] = [];
-  for (const c of MAP.chapters) { jumps.push([c.chapter, c.fromBeat + 0], [c.chapter, c.toBeat - 1]); }
+  for (const c of MAP.chapters) { jumps.push([c.chapter, c.fromBeat], [c.chapter, c.toBeat - 2]); }
   jumps.reverse().push(['intro', 0], ['drop', first('drop') + 3]);
   let beat = b.a.beatPos;
   const steady = function (): void {
@@ -107,26 +111,28 @@ test('focus 1: a cue, a loop and a needle search land in the right chapter on th
   };
   for (const [chapter, to] of jumps) {
     b.cue(1, to);
-    b.frame(); steady();
+    b.run(0.12, steady);
     assert.equal(b.chapter(), chapter, 'a jump to beat ' + to);
-    b.run(0.3, steady);
+    b.run(0.2, steady);
   }
   // a two-beat loop, round and round over a chapter's edge: the chapter is where the deck is, the beats go on
   const edge = first('breakdown');
   b.cue(1, edge - 1);
-  for (let i = 0; i < 12; i++) { b.run(2 * 60 / TRACK.bpm, function () { steady(); }); b.cue(1, edge - 1); b.frame(); steady(); assert.equal(b.chapter(), 'groove'); }
+  for (let i = 0; i < 12; i++) { b.run(2 * 60 / TRACK.bpm, function () { steady(); }); b.cue(1, edge - 1); b.run(0.12, steady); assert.equal(b.chapter(), 'groove'); }
   assert.deepEqual(b.calls.length, 1, 'the scene stays the track\'s');
 });
 
 test('focus 2: a track without data plays by the microphone; its map takes over when it comes, its own scene at a four-bar line', function () {
   const b = new Booth({ 'A|nobody|167': 'blackhole' });
   b.load(1, null, { playing: true, onAir: true, ms: at(32) });
-  b.run(5);
+  b.run(9);
   assert.equal(b.lead, null);
+  assert.equal(b.calls.length, 0, 'its data is waited for');
+  b.run(2);
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), [null], 'a new track, a new scene');
   b.beats(20);
   b.data(1, track('A'));
-  b.frame();
+  b.run(0.1);
   assert.equal(b.chapter(), storyAt(MAP, TRACK, b.on[1].ms).chapter);
   b.beats(17);
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), [null, 'blackhole']);
@@ -191,28 +197,31 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
 });
 
 test('focus 3: whatever the faders do, at most one hand-over per four bars, and none without need', function () {
-  let seed = 7;
-  const rnd = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const b = new Booth();
-  b.load(1, track('A'), { playing: true, onAir: true });
-  b.load(2, track('B'), { playing: true, onAir: false, ms: 7000 });
-  b.load(3, track('C'), { playing: false, onAir: false });
-  for (let i = 0; i < 400; i++) {
-    const n = 1 + Math.floor(rnd() * 3), what = rnd();
-    b.set(n, what < 0.6 ? { onAir: rnd() < 0.5 } : what < 0.8 ? { playing: rnd() < 0.7 } : { ms: rnd() * 150000 });
-    b.run(rnd() * 1.5);
+  let back = 0, all = 0;
+  for (let n = 1; n <= 40; n++) {
+    let seed = n * 7919;
+    const rnd = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const b = new Booth();
+    b.load(1, track('A'), { playing: true, onAir: true });
+    b.load(2, track('B'), { playing: true, onAir: false, ms: 7000 });
+    b.load(3, track('C'), { playing: false, onAir: false });
+    let beat = b.a.beatPos;
+    for (let i = 0; i < 200; i++) {
+      const what = rnd();
+      b.set(1 + Math.floor(rnd() * 3), what < 0.6 ? { onAir: rnd() < 0.5 } : what < 0.8 ? { playing: rnd() < 0.7 } : { ms: rnd() * 150000 });
+      b.run(rnd() * 1.5, function () { assert.ok(b.a.beatPos >= beat && b.a.beatPos - beat < 0.15, 'seed ' + n + ': the beat stepped ' + (b.a.beatPos - beat)); beat = b.a.beatPos; });
+    }
+    // one sooner than four bars is one taken back: to the scene before, and never twice running
+    all += b.calls.length;
+    for (let i = 1; i < b.calls.length; i++) {
+      const gap = b.calls[i].beat - b.calls[i - 1].beat;
+      if (gap >= 15.4) continue;
+      back++;
+      assert.equal(b.calls[i].scene, b.calls[i - 1].before, 'seed ' + n + ': hand-over ' + i + ' after ' + gap + ' beats');
+      assert.ok(i < 2 || b.calls[i - 1].beat - b.calls[i - 2].beat >= 15.4, 'seed ' + n + ': two in a row');
+    }
   }
-  // one sooner than four bars is one taken back: to the scene before, and never twice running
-  let back = 0;
-  for (let i = 1; i < b.calls.length; i++) {
-    const gap = b.calls[i].beat - b.calls[i - 1].beat;
-    if (gap >= 15.4) continue;
-    back++;
-    assert.equal(b.calls[i].scene, b.calls[i - 1].before, 'hand-over ' + i + ' after ' + gap + ' beats');
-    assert.ok(i < 2 || b.calls[i - 1].beat - b.calls[i - 2].beat >= 15.4, 'two in a row');
-  }
-  assert.ok(back > 0);
-  assert.ok(b.calls.length > 5);
+  assert.ok(back > 5 && all > 200, back + ' of ' + all);
   // a cut on the lead's fader (half a second, again and again) is nothing
   const c = new Booth();
   c.load(1, track('A'), { playing: true, onAir: true });
@@ -241,10 +250,9 @@ test('focus 5: the helper dies: the microphone within two seconds, the same scen
     assert.equal(b.a.bpm, 120, 'the microphone\'s tempo');
     b.scene = 'other'; // the microphone's story, or a key, has moved on
     b.alive = true;
-    b.decks.opened();
     if (how === 'restarted') { b.helper = 3; b.decks.receive({ t: 'track', deck: 1, analysis: null }); b.run(1); b.decks.receive({ t: 'track', deck: 1, analysis: track('A') }); }
     b.say();
-    b.frame();
+    b.run(0.1);
     assert.equal(b.lead && b.lead.analysis.title, 'A', how);
     assert.ok(Math.abs(b.lead!.positionMs - b.on[1].ms) < 20);
     b.beats(40);
@@ -311,7 +319,7 @@ test('a track taken off the air with nobody else on it keeps the lead; the end o
   // also one nobody has data for
   const c = new Booth();
   c.load(1, null, { playing: true, onAir: true });
-  c.run(3);
+  c.run(12);
   c.set(1, { playing: false });
   c.run(3);
   c.set(1, { playing: true });
@@ -381,6 +389,46 @@ test('a pairing holds for the track by the deck\'s data too, whose length may be
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon']);
 });
 
+test('after a cue off the beat the page is on the deck\'s beats again within half a second', function () {
+  const b = new Booth();
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(60) });
+  b.run(3);
+  for (const off of [0.2, 0.5, 0.8]) {
+    b.set(1, { ms: at(Math.round(100 + 200 * off)) + (off + b.a.beatPhase) * 60000 / TRACK.bpm });
+    b.run(0.5);
+    const d = Math.abs(b.a.beatPhase - beatAt(TRACK.beats, b.on[1].ms) % 1);
+    assert.ok(Math.min(d, 1 - d) < 0.03, off + ': ' + d);
+  }
+});
+
+test('a mistake in Afik\'s two files is left out and said, and costs nothing else', function () {
+  const show = { cur: { scene: { name: 'Horizon' } }, scenes: [{ name: 'Horizon' }, { name: 'Black Hole' }], handOver: function () { /* */ } };
+  const good = { id: 'A|nobody|167', starts: [{ chapter: 'intro', bar: 1 }, { chapter: 'drop', bar: 9 }] };
+  const rows: [unknown, unknown, RegExp | null][] = [
+    [{ x: 'horizon', y: 'Black Hole', z: 'blackhole' }, [good], null],
+    [{}, [], null],
+    [undefined, [good], /pairing.json cannot be read/],
+    [[], [good], /pairing.json cannot be read/],
+    [{ x: 'horizn' }, [good], /no scene of the show: horizn/],
+    [{}, undefined, /corrections.json cannot be read/],
+    [{}, [good, { starts: good.starts }], /entry 2 /],
+    [{}, [null, good], /entry 1 /],
+    [{}, [{ id: 'x', starts: [{ chapter: 'dorp', bar: 4 }] }, good], /entry 1 /],
+    [{}, [{ id: 'x', starts: [{ chapter: 'drop' }] }, good], /entry 1 /],
+  ];
+  for (const [pairing, corrections, says] of rows) {
+    let t = 0;
+    const d = new Decks(function () { return t; });
+    d.setLocal(pairing, corrections);
+    d.receive({ t: 'track', deck: 1, analysis: track('A') });
+    d.receive({ t: 'pos', deck: 1, ms: 1000, bpm: TRACK.bpm, playing: true, onAir: true, master: true, at: 0 });
+    t = 0.01;
+    const lead = d.step(heard(t, 1 / 60, 0), show);
+    assert.equal(lead && lead.map.source, Array.isArray(corrections) && corrections.length ? 'corrected' : 'computed');
+    if (says) assert.match(d.trouble(), says); else assert.equal(d.trouble(), '');
+  }
+});
+
 // ---- The socket ---------------------------------------------------------------------------------------------------
 
 test('a frame of the socket is read, its bytes from base64; anything else is nothing', function () {
@@ -408,7 +456,7 @@ test('a socket that closes is opened again, and the pairing is read before the f
   let answer: () => void = function () { /* */ };
   g.fetch = function (url: string) {
     return new Promise(function (resolve) {
-      const say = function (): void { resolve({ ok: url.indexOf('pairing') > 0, json: function () { return Promise.resolve({ 'A|nobody|167': 'horizon' }); } }); };
+      const say = function (): void { resolve({ ok: url.indexOf('pairing') > 0, text: function () { return Promise.resolve('{ "A|nobody|167": "horizon" }'); } }); };
       const before = answer; answer = function () { before(); say(); };
     });
   };
@@ -416,7 +464,7 @@ test('a socket that closes is opened again, and the pairing is read before the f
   try {
     const decks = connectDecks('ws://127.0.0.1:1/deck');
     const calls: (string | null)[] = [];
-    const show = { cur: { scene: { name: 'x' } }, handOver: function (n: string | null) { calls.push(n); } };
+    const show = { cur: { scene: { name: 'x' } }, scenes: [{ name: 'Horizon' }], handOver: function (n: string | null) { calls.push(n); } };
     sockets[0].onopen();
     sockets[0].onmessage({ data: '{"t":"track","deck":1,"analysis":' + JSON.stringify(Object.assign({}, track('A'), { wave: null, vocal: null })) + '}' });
     sockets[0].onmessage({ data: '{"t":"pos","deck":1,"ms":500,"bpm":138,"playing":true,"onAir":true,"master":true,"at":1}' });
