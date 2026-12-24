@@ -31,7 +31,8 @@ class FakeCanvas {
 (globalThis as unknown as { document: unknown }).document = { createElement: function () { return new FakeCanvas(); } };
 
 import { AT_REST, Frame, Moment, Scene, ShaderScene, U } from '../src/visualizer/scene';
-import { infiniteZoom, OUT_FLARE, OUT_FROM, OUT_TO } from '../src/visualizer/scenes/zoom-through';
+import { giantAt, giantHalf, Glide, infiniteZoom, LIT, OUT_FLARE, OUT_FROM, OUT_TO, poseOf, scaleAt } from '../src/visualizer/scenes/zoom-through';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
 U.uLogo.value = { image: { width: 64, height: 16 } } as unknown as THREE.Texture;
@@ -78,7 +79,7 @@ function step(c: Clock, dt: number, bpm: number, inten: number): Audio {
     onBeat: false, onKick: false });
 }
 function frame(a: Audio, c: Clock, variant: number, move: Partial<Frame>): Frame {
-  return Object.assign({ audio: a, t: c.t, beats: c.beatPos, travel: c.travel, dt: a.dt, colors: colors(), variant }, AT_REST, move);
+  return Object.assign({ audio: a, t: c.t, beats: c.beatPos, travel: c.travel, dt: a.dt, colors: colors(), variant, story: STORY_AT_REST }, AT_REST, move);
 }
 
 test('Zoom Through declares its own moves: the light drawn into the core at a breakdown and a return, poured out on a drop, a return and a phrase', function () {
@@ -236,5 +237,328 @@ test('Zoom Through: a bad change value (NaN, out of range) draws as no move or a
     const u = snap(s);
     assert.deepEqual(allFinite(u), [], name);
     assert.equal(u.uOut[3], g, name);
+  }
+});
+
+// ---- The story: into the light ----
+
+const FPS = 60;
+/** One frame of `chapter`, `inn` beats into it (`len` beats long; null: nobody knows, as from the microphone). */
+function told(chapter: Chapter, inn: number, len: number | null, drops: number): Story {
+  return Object.assign({}, STORY_AT_REST, {
+    chapter, beatsIn: inn, p: len ? Math.min(1, inn / len) : 1 - Math.exp(-inn / 40), beatsLeft: len ? Math.max(0, len - inn) : null, drops,
+    source: len ? 'decks' : 'microphone',
+  }) as Story;
+}
+const LOUD: Record<Chapter, number> = { intro: 0.7, groove: 1, breakdown: 0.12, build: 0.5, drop: 1, peak: 1, outro: 0.7 };
+
+/** Plays chapters one after the other through a scene, a frame at a time. */
+class Player {
+  s = infiniteZoom();
+  c: Clock = { t: 10, beatPos: 64, travel: 30 };
+  drops = 0;
+  /** The beat the music's phrases count from (the detector puts it on a drop's downbeat). */
+  origin = 0;
+  constructor(public bpm = 138) { this.s.enter(); }
+  /** `beats` of a chapter that is `len` long, from `from` beats into it; `each` sees every frame. */
+  play(chapter: Chapter, beats: number, len: number | null, each?: (u: Record<string, number[]>, inn: number) => void, from = 0): this {
+    if (chapter === 'drop') this.drops++;
+    const n = Math.round(beats * 60 / this.bpm * FPS);
+    for (let i = 0; i < n; i++) {
+      const a = step(this.c, 1 / FPS, this.bpm, LOUD[chapter]);
+      if (chapter === 'breakdown') a.kick = 0;
+      a.beatIndex -= this.origin;
+      a.beatInBar = ((a.beatIndex % 4) + 4) % 4;
+      a.barPhase = (a.beatInBar + a.beatPhase) / 4;
+      const inn = from + i * this.bpm / 60 / FPS;
+      this.s.update(frame(a, this.c, Math.floor(this.c.beatPos / 16), { story: told(chapter, inn, len, this.drops) }));
+      if (each) each(snap(this.s), inn);
+    }
+    return this;
+  }
+}
+/** How far apart two zooms are: the uniform wraps at 1024 logos. */
+function zoomStep(a: number, b: number): number { const d = b - a; return d - 1024 * Math.round(d / 1024); }
+/** Half the width on screen (in screen heights) of the first logo ahead of us that is not yet past `max`. */
+function halfWidth(u: Record<string, number[]>, layer: number): number {
+  const z = u.uZoom[0], sg = scaleAt(z - Math.floor(z)) * Math.pow(4, -layer);
+  return sg < 1 ? u.uFoc[0] * sg / (1 - sg) : Infinity;
+}
+
+test('Zoom Through draws its own story and its own drop', function () {
+  assert.deepEqual((infiniteZoom() as unknown as { story: unknown }).story, { drop: 'own' });
+});
+
+test('Zoom Through: any chapter can follow any other at any moment, with no jump in the picture; only the drop cuts, under its burst', function () {
+  // The most each number may move in one frame at 138 BPM and 60 frames a second (its own glide, its beat and its flow)
+  const most: Array<[string, number, number]> = [
+    ['uCamM', -1, 0.06], ['uFoc', 0, 0.01], ['uLight', 0, 0.2], ['uLight', 2, 0.05], ['uLight', 3, 0.05], ['uCore', 0, 0.03], ['uCore', 1, 0.05],
+    ['uHall', 0, 0.02], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
+  ];
+  for (const from of CHAPTERS) {
+    for (const to of CHAPTERS) {
+      if (to === 'drop') continue;
+      for (const cut of [3.3, 21]) { // out of a chapter that has hardly begun (its own glide still runs), and of a settled one
+        const pl = new Player();
+        pl.play('groove', 5, 64).play(from, cut, 64);
+        let last = snap(pl.s);
+        pl.play(to, 20, 64, function (u, inn) {
+          for (const [name, i, lim] of most) {
+            const d = i < 0 ? Math.max(...u[name].map((x, j) => Math.abs(x - last[name][j]))) : Math.abs(u[name][i] - last[name][i]);
+            assert.ok(d <= lim, from + ' (' + cut + ' beats) to ' + to + ', ' + inn.toFixed(2) + ' beats in: ' + name + '[' + i + '] moves ' + d.toFixed(4) + ' in a frame');
+          }
+          const dz = Math.abs(zoomStep(last.uZoom[0], u.uZoom[0]));
+          assert.ok(dz <= 0.2, from + ' (' + cut + ') to ' + to + ', ' + inn.toFixed(2) + ' beats in: the fall jumps ' + dz.toFixed(3) + ' logos');
+          last = u;
+        });
+      }
+    }
+  }
+});
+
+test('Zoom Through: the drop lands from every chapter: the giant logo stands across the screen on its first frame, and stays through the peak', function () {
+  U.uRes.value.set(1920, 1080);
+  for (const from of CHAPTERS) {
+    const pl = new Player();
+    pl.play('groove', 5, 64).play(from, 9.7, 64);
+    let first = true;
+    pl.play('drop', 16, 16, function (u, inn) {
+      const w = 2 * halfWidth(u, 0) / (16 / 9);
+      if (first) {
+        assert.ok(u.uCore[2] > 1.2, 'the burst is at its height on the first frame');
+        assert.equal(u.uGiant[0], 1, 'the letters are open');
+      }
+      assert.ok(w > 0.85 && w < 1.2, 'from ' + from + ', ' + inn.toFixed(2) + ' beats in: the logo is ' + w.toFixed(2) + ' of the screen wide');
+      first = false;
+    });
+    // in the peak it stays, but for the two beats of a fall through it
+    let away = 0, n = 0;
+    pl.play('peak', 96, 96, function (u) {
+      const w = 2 * halfWidth(u, 0) / (16 / 9);
+      n++;
+      if (!(w > 0.8 && w < 1.2)) away++;
+    });
+    assert.ok(away / n < 0.07, 'the giant logo is away ' + (100 * away / n).toFixed(1) + '% of the peak');
+  }
+});
+
+test('Zoom Through: on every second phrase of a peak we fall through the giant logo, never otherwise', function () {
+  const pl = new Player();
+  pl.play('drop', 16, 16);
+  const at: number[] = [];
+  let last = Math.floor(snap(pl.s).uZoom[0]);
+  pl.play('peak', 128, 128, function (u, inn) { const z = Math.floor(u.uZoom[0]); if (z !== last) { at.push(inn); last = z; } });
+  assert.equal(at.length, 4, 'falls at beats ' + at.map((x) => x.toFixed(1)));
+  for (let i = 1; i < at.length; i++) assert.ok(Math.abs(at[i] - at[i - 1] - 32) < 0.2, 'every 32 beats');
+});
+
+test('Zoom Through: the burst is one hit: it only dies away, and a jump into the middle of a drop has none', function () {
+  const pl = new Player();
+  pl.play('build', 32, 32);
+  let last = Infinity;
+  pl.play('drop', 16, 16, function (u) { assert.ok(u.uCore[2] <= last); last = u.uCore[2]; });
+  assert.ok(last < 1e-6);
+  const late = new Player();
+  late.play('groove', 8, 64).play('drop', 4, 16, function (u) { assert.ok(u.uCore[2] < 1e-6, 'no burst nine beats into a drop'); }, 9);
+  for (const ch of CHAPTERS) {
+    if (ch === 'drop') continue;
+    new Player().play(ch, 6, 64, function (u) { assert.ok(u.uCore[2] < 1e-9 && u.uCore[3] === 99, 'no burst in the ' + ch); });
+  }
+});
+
+test('Zoom Through: in the groove one logo passes on every bar line, and the fall never runs backwards', function () {
+  for (const bpm of [120, 128, 140, 174]) {
+    const pl = new Player(bpm);
+    let last = NaN;
+    pl.play('intro', 32, 32).play('groove', 80, 80, function (u, inn) {
+      const z = u.uZoom[0];
+      if (last === last) assert.ok(zoomStep(last, z) >= -1e-9, 'at ' + bpm + ' BPM, ' + inn.toFixed(2) + ' beats in, the fall runs back by ' + -zoomStep(last, z));
+      last = z;
+      const bar = pl.c.beatPos / 4, off = bar - Math.round(bar);
+      // (once the way in has run out) a whole layer on the bar line: within a frame's fall of it
+      if (inn > 9 && Math.abs(off) < 0.5 * bpm / 60 / FPS / 4) assert.ok(Math.abs(z - Math.round(z)) < 0.03, 'at ' + bpm + ' BPM a bar line finds the fall at ' + z.toFixed(3));
+    });
+  }
+});
+
+test('Zoom Through: a jump of the beat clock (a cue, a correction) in the groove moves nothing on screen at once', function () {
+  for (const jump of [-37.3, -0.8, 0.7, 2.2, 250.5]) {
+    const pl = new Player();
+    pl.play('groove', 24, 128);
+    let last = snap(pl.s).uZoom[0];
+    pl.c.beatPos += jump;
+    pl.play('groove', 24, 128, function (u, inn) {
+      const d = zoomStep(last, u.uZoom[0]);
+      assert.ok(d > -0.04 && d < 0.12, 'a jump of ' + jump + ' beats, ' + inn.toFixed(2) + ' beats later: the fall moves ' + d.toFixed(3));
+      last = u.uZoom[0];
+    }, 24);
+  }
+});
+
+test('Zoom Through: in the build each logo comes faster than the last and the light only grows', function () {
+  const pl = new Player();
+  pl.play('groove', 16, 64).play('breakdown', 32, 32);
+  const passes: number[] = [];
+  let last = NaN, light = 0, fell = 0;
+  pl.play('build', 64, 64, function (u, inn) {
+    const z = u.uZoom[0];
+    if (last === last) {
+      assert.ok(zoomStep(last, z) >= -1e-9, 'it never falls back');
+      fell += zoomStep(last, z);
+      if (Math.floor(z) !== Math.floor(last)) passes.push(inn);
+    }
+    last = z;
+    if (inn > 8) { const r = u.uLight[2]; assert.ok(r <= 0.25 + 1e-9, 'the stars go'); }
+    const p = poseOf(told('build', inn, 64, 0));
+    assert.ok(p.core >= light, 'the light grows'); light = p.core;
+  });
+  assert.ok(passes.length > 25 && fell > 25, passes.length + ' logos');
+  const gaps = passes.slice(1).map((x, i) => x - passes[i]);
+  const mean = (g: number[]) => g.reduce((a, b) => a + b, 0) / g.length;
+  assert.ok(mean(gaps.slice(0, 5)) > 2.5 * mean(gaps.slice(-5)), 'the first gaps against the last: ' + mean(gaps.slice(0, 5)).toFixed(2) + ', ' + mean(gaps.slice(-5)).toFixed(2));
+  assert.ok(Math.min(...gaps) > 0.4, 'no two logos within half a beat: ' + Math.min(...gaps).toFixed(2));
+});
+
+test('Zoom Through: in the outro the logos shrink away, small and for as long as it is held', function () {
+  U.uRes.value.set(1920, 1080);
+  const pl = new Player();
+  pl.play('drop', 16, 16).play('peak', 32, 32);
+  let last = NaN, back = 0;
+  pl.play('outro', 64, 64, function (u) { if (last === last) { back += zoomStep(last, u.uZoom[0]); } last = u.uZoom[0]; });
+  assert.ok(back < -4, 'it falls back ' + back.toFixed(1) + ' logos');
+  pl.play('outro', 600, 64, function (u) {
+    assert.deepEqual(allFinite(u), []);
+    // the biggest logo that is lit (the front at 1.35, half lit there) is small on the screen
+    assert.ok(u.uLight[0] > 1.3, 'only the logos far ahead are lit');
+  }, 64);
+  assert.ok(halfWidth({ uZoom: [0.65], uFoc: [1.05] }, 1) < 0.25);
+});
+
+test('Zoom Through: every chapter can be held for four minutes, with and without a known length: finite, bounded, and moving on every beat', function () {
+  for (const len of [32, null]) {
+    for (const ch of CHAPTERS) {
+      const pl = new Player();
+      pl.play('groove', 4, 64);
+      let prev = snap(pl.s), still = 0, worst = 0;
+      pl.play(ch, 560, len, function (u, inn) {
+        assert.deepEqual(allFinite(u), [], ch + ' at ' + inn);
+        const moves = Object.keys(u).some((k) => ['uTime', 'uBeats', 'uTravel', 'uPhase'].indexOf(k) < 0 && u[k].some((x, i) => Math.abs(x - prev[k][i]) > 1e-5));
+        still = moves ? 0 : still + 1;
+        worst = Math.max(worst, still);
+        prev = u;
+        assert.ok(u.uCore[0] < 0.45 && u.uHall[0] <= 1.0001 && u.uGiant[0] <= 1.0001 && u.uLad[0] <= 1.0001);
+      });
+      assert.ok(worst < 4, ch + ' stands still for ' + worst + ' frames');
+    }
+  }
+});
+
+test('Zoom Through: a chapter with bad numbers (no length, NaN, a build of no beats) still draws', function () {
+  for (const ch of CHAPTERS) {
+    for (const bad of [{ p: NaN }, { p: -1 }, { p: 7 }, { beatsIn: NaN }, { beatsIn: -3 }, { drops: NaN }]) {
+      const p = poseOf(Object.assign({}, told(ch, 3, 16, 1), bad));
+      for (const k of Object.keys(p)) assert.ok(Number.isFinite((p as unknown as Record<string, number>)[k]), ch + ' ' + JSON.stringify(bad) + ': ' + k);
+    }
+  }
+});
+
+test('Zoom Through: a second and a third time round the story is bigger', function () {
+  const at = (ch: Chapter, drops: number) => poseOf(told(ch, 12, 16, drops));
+  assert.equal(at('breakdown', 0).wide, 0, 'one ladder before the first drop');
+  assert.ok(at('breakdown', 1).wide > 0.5 && at('breakdown', 2).wide > at('breakdown', 1).wide);
+  assert.ok(at('build', 1).core > at('build', 0).core && at('build', 2).core > at('build', 1).core);
+  assert.ok(at('peak', 2).hall > at('peak', 1).hall);
+});
+
+test('Zoom Through: its own exit takes the light from every chapter', function () {
+  for (const ch of CHAPTERS) {
+    const pl = new Player();
+    pl.play('groove', 4, 64).play(ch, 14, 64);
+    const u0 = snap(pl.s);
+    pl.s.update(frame(step(pl.c, 1 / FPS, 138, 0.8), pl.c, 0, { exit: 1, own: true, moment: 'break', moveBeats: 12, story: told(ch, 14, 64, 1) }));
+    const u = snap(pl.s);
+    assert.ok(Math.abs(u.uOut[0] - OUT_TO) < 1e-9, 'in the ' + ch + ' the front is past everything');
+    assert.ok(Math.abs(zoomStep(u0.uZoom[0], u.uZoom[0])) < 0.1, 'and the picture is where it was');
+  }
+});
+
+test('Zoom Through: the numbers the shader and the scene share are the same ones', function () {
+  const src = infiniteZoom().material.fragmentShader;
+  const num = (re: RegExp) => { const m = re.exec(src); assert.ok(m, String(re)); return parseFloat(m![1]); };
+  assert.equal(num(/const float S = ([\d.]+);/), 4);
+  assert.ok(Math.abs(scaleAt(1) - 1 / (num(/const float A = ([\d.]+);/) - num(/const float TH = ([\d.]+);/))) < 1e-12);
+  assert.ok(LIT + 0.55 < 0 && OUT_FROM + 0.7 < 0, 'at rest both fronts are nearer than every logo drawn');
+  for (const w of [16 / 9, 4 / 3, 2.4, 4]) {
+    const half = giantHalf(w), sg = scaleAt(giantAt(w, 1.05));
+    assert.ok(Math.abs(1.05 * sg / (1 - sg) - half) < 1e-9 && half <= 0.46 * w + 1e-9 && half * 0.42 < 0.9, 'the giant logo fits a screen of ' + w);
+  }
+});
+
+test('Zoom Through: bars count from the drop: after one on an odd beat of the clock the logos still pass on the bar line', function () {
+  const pl = new Player();
+  pl.play('groove', 27, 64);
+  pl.origin = Math.round(pl.c.beatPos);
+  pl.play('drop', 16, 16).play('peak', 16, 64);
+  let seen = 0;
+  pl.play('groove', 40, 64, function (u, inn) {
+    const bar = (pl.c.beatPos - pl.origin) / 4;
+    if (inn > 9 && Math.abs(bar - Math.round(bar)) < 0.004) { seen++; assert.ok(Math.abs(u.uZoom[0] - Math.round(u.uZoom[0])) < 0.03, 'on a bar line the fall is at ' + u.uZoom[0].toFixed(3)); }
+  });
+  assert.ok(seen >= 5, seen + ' bar lines');
+});
+
+test('Zoom Through: a DJ loops the last two beats of the build: the fall goes on, the light stays in its range, the drop still lands', function () {
+  const pl = new Player();
+  pl.play('breakdown', 32, 32).play('build', 32, 32);
+  const lo = poseOf(told('build', 29, 32, 0)).core, hi = poseOf(told('build', 32, 32, 0)).core;
+  let last = snap(pl.s).uZoom[0];
+  for (let i = 0; i < 8; i++) {
+    pl.play('build', 2, 32, function (u) {
+      const d = zoomStep(last, u.uZoom[0]);
+      assert.ok(d >= -1e-9 && d < 0.1, 'loop ' + i + ': the fall moves ' + d.toFixed(3));
+      last = u.uZoom[0];
+      assert.ok(u.uCore[0] > lo * 0.99 && u.uCore[0] < hi * 1.11, 'loop ' + i + ': the light is ' + u.uCore[0].toFixed(3));
+    }, 30);
+  }
+  pl.play('drop', 1, 16, function (u, inn) { if (inn === 0) assert.ok(u.uCore[2] > 1.2 && u.uGiant[0] === 1); });
+});
+
+test('Zoom Through: no strobe: a loop of the drop\'s first beat, or of half of it, gives a burst every eight beats at the most', function () {
+  for (const loop of [0.5, 1, 2]) {
+    const pl = new Player();
+    pl.play('build', 16, 16);
+    let last = 0;
+    const hits: number[] = [];
+    let beat = 0;
+    for (let i = 0; i < 32 / loop; i++) {
+      pl.play('drop', loop, 16, function (u, inn) { if (u.uCore[2] > last + 0.1) hits.push(beat + inn); last = u.uCore[2]; });
+      beat += loop;
+    }
+    assert.ok(hits.length >= 1 && hits.length <= 5, hits.length + ' bursts in 32 beats of a ' + loop + ' beat loop');
+    for (let i = 1; i < hits.length; i++) assert.ok(hits[i] - hits[i - 1] > 7.5, 'two bursts ' + (hits[i] - hits[i - 1]).toFixed(2) + ' beats apart');
+  }
+});
+
+test('Zoom Through: on the way from one chapter to another nothing leaves the range between the two', function () {
+  for (const from of CHAPTERS) {
+    for (const to of CHAPTERS) {
+      for (const len of [2, 64]) { // a chapter of two beats runs through the whole of its own course meanwhile
+        const g = new Glide();
+        const a = told(from, 7, 64, 1);
+        g.step(a, 0, false, true);
+        const start = Object.assign({}, g.shown) as unknown as Record<string, number>;
+        const lo = Object.assign({}, start), hi = Object.assign({}, start);
+        for (let i = 0; i < 400; i++) {
+          const b = told(to, i / 25, len, 1);
+          const t = poseOf(b) as unknown as Record<string, number>;
+          const o = g.step(b, 1 / 25, i === 0 && to !== from, false) as unknown as Record<string, number>;
+          for (const k of Object.keys(t)) {
+            lo[k] = Math.min(lo[k], t[k]); hi[k] = Math.max(hi[k], t[k]);
+            assert.ok(o[k] >= lo[k] - 1e-9 && o[k] <= hi[k] + 1e-9, from + ' to ' + to + ' of ' + len + ' beats: ' + k + ' is ' + o[k] + ', outside ' + lo[k] + '..' + hi[k]);
+          }
+        }
+        assert.deepEqual(g.shown, poseOf(told(to, 399 / 25, len, 1)), from + ' to ' + to + ': in the end it is the chapter\'s own pose');
+      }
+    }
   }
 });
