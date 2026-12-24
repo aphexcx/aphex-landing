@@ -807,13 +807,14 @@ void main() {
   float along = mod(seed.y * ${g(STONE_FIELD)} - (uStone.w > 0.5 ? uRingRun : uRoll.y), ${g(STONE_FIELD)}) - 12.0;
   float size = (0.05 + 0.13 * a + 1.15 * pow(b, 9.0)) * uStone.z * fall(${g(STONE_FIELD - 60)}, ${g(STONE_FIELD - 12)}, along);
   vec3 at;
-  float spin = 0.0;
+  float spin = 0.0, turned = 0.0; // how loose it is, how far it has turned
   if (uStone.w > 0.5) {
     float side = (seed.x * 2.0 - 1.0);
     side = sign(side) * (2.5 + 58.0 * side * side);
     float hop = 0.5 + 0.5 * sin(uSkyTime * (0.4 + a) + 40.0 * c);
     at = uFX * side + uFY * (0.35 + (1.0 + 4.0 * b) * hop * c - uStone.y) - uFZ * along;
     spin = 1.0;
+    turned = uSkyTime;
   } else {
     float side = (seed.x * 2.0 - 1.0);
     vec2 p = vec2(riverX(uRoll.y + along) + sign(side) * (4.6 + 70.0 * side * side), uRoll.y + along);
@@ -827,12 +828,13 @@ void main() {
     up += gone * (30.0 + 190.0 * a);
     size *= 1.0 - smoothstep(9.0, 13.0, hit);
     float h = landLod(p, 0.4).x;
-    at = vec3(p.x - uRoll.x + sign(side) * gone * 40.0 * c, h * (1.0 - 0.0) + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 60.0 * (b - 0.3));
+    at = vec3(p.x - uRoll.x + sign(side) * gone * 40.0 * c, h + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 60.0 * (b - 0.3));
     spin = min(go + gone, 1.0);
+    turned = up * 0.45; // it turns as it rises: one on the ground lies still, however long the show has played
   }
   vec3 q = position * (0.52 + 0.62 * n3(position * 1.5 + seed.xyz * 50.0) + 0.24 * n3(position * 4.1 + seed.xyz * 90.0)) * vec3(1.0, 0.58 + 0.42 * c, 0.84);
   vec3 ax = normalize(seed.xyz - 0.5 + 1e-3);
-  float an = 30.0 * a + spin * uSkyTime * (0.25 + 0.9 * c), co = cos(an), si = sin(an);
+  float an = 30.0 * a + turned * (0.25 + 0.9 * c), co = cos(an), si = sin(an);
   q = q * co + cross(ax, q) * si + ax * dot(ax, q) * (1.0 - co);
   // none may ever fill the picture, or stand before the logo
   size *= smoothstep(1.2, 5.0, length(at)) * clear(at);
@@ -914,7 +916,8 @@ void main() {
   vec3 col = mix(uColA, uColB, b);
   float drift = uFlow.z * tw(0.7 + 0.6 * c);
   if (kind < 1.4) {
-    if (uDust.x < 0.01 || a > uDust.x * 1.1) { none(); return; }
+    float here = clamp((uDust.x * 1.15 - a) * 8.0, 0.0, 1.0); // more dust: more grains, each fading in
+    if (here <= 0.0) { none(); return; }
     p = seed.xyz * box;
     p.y += 1.7 * sin(uSkyTime * (0.16 + 0.22 * a) + 40.0 * b);
     p.x += 1.4 * sin(uSkyTime * (0.13 + 0.17 * c) + 90.0 * a);
@@ -922,14 +925,15 @@ void main() {
     vel *= 0.7 + 0.6 * c;
     float big = pow(c, 5.0);
     size = 0.03 + 0.05 * a + 0.46 * big;
-    light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.1, 0.20, smoothstep(0.0, 0.3, big)) * min(1.0, uDust.x * 1.6) * (1.0 + 0.9 * uHit.y + uVocal);
+    light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.1, 0.20, smoothstep(0.0, 0.3, big)) * here * (1.0 + 0.9 * uHit.y + uVocal);
   } else if (kind < 2.6) {
-    if (uDust.y < 0.01 || a > uDust.y) { none(); return; }
+    float here = clamp((uDust.y * 1.15 - a) * 8.0, 0.0, 1.0);
+    if (here <= 0.0) { none(); return; }
     float k = tw(0.5 + 1.2 * b);
     p = seed.xyz * box + vec3(0.0, uFlow.x * k, drift);
     vel += vec3(0.0, 30.0 * k * uDust.y * (0.3 + uBuild), 0.0);
     size = 0.028 + 0.05 * c * c;
-    light = 1.5 * (0.35 + 0.65 * uBuild);
+    light = 1.5 * (0.35 + 0.65 * uBuild) * here;
   } else {
     if (uDust.z < 0.01) { none(); return; }
     p = seed.xyz * box + vec3(0.0, -uFlow.y * tw(0.8 + 0.4 * b), drift);
