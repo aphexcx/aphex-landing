@@ -897,7 +897,7 @@ uniform vec3 uGrip0, uGrip1; // the carrier's hands on the pole, in the field
 vec4 gR, gQ;              // who they are
 vec3 gBase;               // where they stand
 vec2 gFwd;                // which way they face (x, z)
-float gH, gJump, gShown, gPhone, gCarry, gDist, gBob;
+float gH, gJump, gShown, gHold, gPhone, gCarry, gDist, gBob;
 vec3 unit(vec3 v) { return v / max(length(v), 1e-4); }
 float bobAt(float ph) { float p = 1.0 - (1.0 - ph) * (1.0 - ph); float s = sin(3.14159265 * p); return s * s; }
 
@@ -930,7 +930,8 @@ void person() {
   gBob = bobAt(fract(uPhase + gQ.x * 0.13));
   float ring = ringAt(length(p));
   gJump = uDance.x * (0.3 + 0.7 * gQ.x) * gBob * (1.0 - 0.7 * aOff.z) + ring * 0.12;
-  gPhone = step(gQ.w, uGlow.x * 0.8) * (1.0 - aOff.z);
+  gHold = smoothstep(gQ.w, gQ.w + 0.06, uGlow.x * 0.86) * (1.0 - aOff.z);     // a phone goes up, its lamp with it
+  gPhone = step(0.001, gHold);
   gBase = vec3(p.x, 0.0, p.y);
 }
 
@@ -944,7 +945,7 @@ void arm(float side) {
   // right before us nobody's arm stands across the sign
   vec2 ln = -uCamF.xz / max(length(uCamF.xz), 1e-3), pc = gBase.xz - uCamF.xz;
   gUp *= max(smoothstep(0.5, 1.1, abs(pc.x * ln.y - pc.y * ln.x)), smoothstep(5.0, 8.0, gDist));
-  if (side > 0.0) gUp = max(gUp, gPhone);
+  if (side > 0.0) gUp = max(gUp, gHold);
   gS = vec3(side * 0.185, 1.4 * gH, 0.0);
   float sway = sin(6.2831853 * (uGlow.w * 0.125) + gBase.x * 0.13 + gR.x * 1.2);
   vec3 up = gS + vec3(side * (0.02 + 0.13 * gR.y), 0.46 + 0.1 * gR.x, -0.16 - 0.08 * gR.w);
@@ -969,6 +970,7 @@ void arm(float side) {
   gE = gS + d * L * 0.5 + b * sqrt(max(M * M * 0.25 - L * L * 0.25, 0.0));
 }
 vec3 toField(vec3 P) {
+  if (aOff.z > 0.5) P *= 1.0 - smoothstep(0.1, 0.45, uGlow.z);              // the carrier: small under it as it grows
   vec2 rt = vec2(-gFwd.y, gFwd.x);
   vec2 xz = rt * P.x - gFwd * P.z;
   return gBase + vec3(xz.x, P.y + gJump, xz.y);
@@ -1231,7 +1233,7 @@ void main() {
   if (band) vCol = bandLight(gBase.xz, gR) * (0.35 + 0.65 * gUp) * (2.4 + 11.0 * smoothstep(8.0, 45.0, z));
   else {
     float tw = 0.75 + 0.25 * sin(uTime * (0.6 + gR.x) + gR.z * 40.0);
-    vCol = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.9, 0.74), step(0.7, gR.w)) * tw * (1.5 + 2.2 * gR.x) * (1.0 + 2.2 * uGlow.z * smoothstep(12.0, 45.0, z)) * smoothstep(gQ.w, gQ.w + 0.06, uGlow.x * 0.86);
+    vCol = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.9, 0.74), step(0.7, gR.w)) * tw * (1.5 + 2.2 * gR.x) * (1.0 + 2.2 * uGlow.z * smoothstep(12.0, 45.0, z)) * gHold;
   }
   float close = 1.0 - smoothstep(2.0, 9.0, z);               // one close by must not outshine the sign
   halo *= 1.0 - 0.5 * close;
@@ -2390,6 +2392,19 @@ export class Sign extends Base {
   private mood: Mood = Object.assign({}, MOODS.groove);
   private want: Mood = Object.assign({}, MOODS.groove);
   private flare = 0;
+  private wall = 0;           // how much the drop's wall of light, the countdown, a build's rise and the lasers are on
+  private counted = 0;
+  private rise = 0;
+  private laser = 0;
+  private snap = true;        // this frame everything is where it belongs at once; and the beats as this show counts them
+  private count = 0;
+  private ringAt = 0;         // the ring of light: the beat it ran out on, its strength
+  private ringK = 0;
+  private band = 0;           // the wristbands' pattern, the one before it, and the beat it began to turn into this one
+  private bandWas = 0;
+  private bandAt = -1e9;
+  private beamX = new Float64Array(N_BEAMS);   // where each beam points (across, towards us)
+  private beamT = new Float64Array(N_BEAMS);
   private hue = 0;
   private chapter: Chapter = 'groove';
   private phrase = -1;        // the chapter's phrase, as the music has it, and as the camera does (it goes on through a loop)
@@ -2733,8 +2748,16 @@ export class Sign extends Base {
     else for (const key of MOOD_KEYS) this.mood[key] += (this.want[key] - this.mood[key]) * (key === 'calm' && chapter !== 'drop' ? 1 - Math.exp(-dt * 1.1) : g);
     const calm = this.mood.calm;
     const peak = 1 - calm;
-    this.dark = chapter === 'build' && toDrop !== null ? smooth(0.62, 0.38, toDrop) : 0;   // the last half beat before the drop
-    this.hit = chapter === 'drop' ? Math.exp(-beatsIn * 0.75) : 0;
+    // what belongs to one chapter leaves with it at a glide, whenever that is; only a drop is there (and clears) at once
+    const snap = this.snap = first || (turned && chapter === 'drop');
+    const to = function (now: number, want: number, rate: number): number { return snap ? want : now + (want - now) * (1 - Math.exp(-dt * rate)); };
+    this.count = count;
+    // the last half beat before the drop; the drop's bang; its wall of light; the countdown's numbers; a build's rise
+    this.dark = Math.max(chapter === 'build' && toDrop !== null ? smooth(0.62, 0.38, toDrop) : 0, snap ? 0 : this.dark * Math.exp(-dt * 14));
+    this.hit = chapter === 'drop' ? Math.exp(-beatsIn * 0.75) : to(this.hit, 0, 6);
+    this.wall = to(this.wall, chapter === 'drop' ? 1 - 0.6 * smooth(10, 16, beatsIn) : 0, chapter === 'drop' ? 30 : 3);
+    this.counted = to(this.counted, chapter === 'build' && toDrop !== null ? 1 - smooth(COUNT_FROM * COUNT_BEATS - 1, COUNT_FROM * COUNT_BEATS, toDrop) : 0, 10);
+    this.rise = to(this.rise, chapter === 'build' ? p : 0, 5);
 
     // ---- the sign grows over the field at the first drop, and comes back to the hand for the outro ----
     const isGrown = chapter === 'drop' || chapter === 'peak' || (drops > 0 && chapter !== 'intro' && chapter !== 'outro');
@@ -2829,10 +2852,9 @@ export class Sign extends Base {
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, this.hit);
     const glow = 1 - 0.92 * this.dark;
     // the wall is seven times the light of a word: the fur, the haze and the page's bloom take it down to be read
-    const wall = chapter === 'drop' ? 1 - 0.6 * smooth(10, 16, beatsIn) : 0;
     // (and the countdown's numbers, for the same reason)
-    const counted = chapter === 'build' && toDrop !== null ? 1 - smooth(COUNT_FROM * COUNT_BEATS - 1, COUNT_FROM * COUNT_BEATS, toDrop) : 0;
-    this.bloom = mix(1, 0.16 + 0.4 * Math.exp(-beatsIn * 5), wall) * (1 - 0.6 * counted);
+    const wall = this.wall, counted = this.counted;
+    this.bloom = mix(1, 0.16 + (chapter === 'drop' ? 0.4 * Math.exp(-beatsIn * 5) : 0), wall) * (1 - 0.6 * counted);
     this.split = 0.3 + 0.6 * this.hit;       // thousands of small lights: the page's split takes them apart; on the drop it is part of the hit
     this.u.uLedGain.value = ((4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * mix(1, 0.17, wall) * (1 - 0.35 * counted) * (0.75 + 0.25 * peak) + calm * (5.2 + 1.4 * Math.sin(time * 0.9))) * glow;
     this.u.uDotGain.value = (1.0 + 0.25 * this.flare * peak) * mix(1, 0.6, wall) * (1 - 0.45 * counted);
@@ -3647,19 +3669,25 @@ export class Sign extends Base {
     u.uStageW.value.set(mix(STAGE_X / 70, 0, big), 0.18, -1).normalize();
     // while a figure plays and the word is off the bar, the stage's logo carries the name
     this.logoBoost += ((this.figureOn ? 1 : 0) - this.logoBoost) * (1 - Math.exp(-dt * 6));
-    u.uStage.value.set((1.0 + 0.35 * Math.exp(-phase * 5) * peak * inten) * mix(M.logo, s.chapter === 'groove' ? 1.3 : M.logo, this.logoBoost), (beatPos / 8) % 1, (beatPos / 4) % 1, fin(f.travel));
-    u.uMisc.value.set(2 * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, U.uRes.value.y), (0.55 + 0.6 * this.flare * peak + 0.35 * calm) * (1 - this.dark) * (s.chapter === 'drop' ? 0.12 : 1), lights, calm);
+    u.uStage.value.set((1.0 + 0.35 * Math.exp(-phase * 5) * peak * inten) * mix(M.logo, Math.min(1.3, M.logo * 4.3), this.logoBoost), (beatPos / 8) % 1, (beatPos / 4) % 1, fin(f.travel));
+    u.uMisc.value.set(2 * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, U.uRes.value.y), (0.55 + 0.6 * this.flare * peak + 0.35 * calm) * (1 - this.dark) * mix(1, 0.12, this.wall), lights, calm);
 
     // ---- the crowd ----
     u.uDance.value.set(M.jump * (0.45 + 0.55 * live), M.hands, M.pump * (0.45 + 0.55 * live), M.sway);
     u.uGlow.value.set(M.phones, M.bands * (1 - 0.9 * this.dark), big, ((beatPos % 64) + 64) % 64);
     // the drop's ring: out from the sign at a run, once; and again, fainter, on every second phrase after it
-    const ringB = s.chapter === 'drop' ? at.beat : s.chapter === 'peak' ? at.beat % 32 : 1e3;
-    u.uShock.value.set(4 + ringB * 7.5, (s.chapter === 'drop' ? 1.3 : 0.6) * Math.exp(-ringB * 0.16) * smooth(0, 0.3, ringB), patternIn(s.chapter, at.phrase), patternIn(s.chapter, at.phrase + 1));
-    // the bands' pattern holds for a phrase and turns into the next over its last two beats
-    u.uTurn.value = smooth(14, 16, at.pb);
+    // (it runs on when the chapter ends under it; a new one starts where the last has long faded)
+    if (this.snap) { this.ringK = 0; this.ringAt = -1e9; }
+    if (s.chapter === 'drop') { this.ringK = 1.3; this.ringAt = this.count - at.beat; }
+    else if (s.chapter === 'peak' && at.beat % 32 < 1 && this.count - this.ringAt > 24) { this.ringK = 0.6; this.ringAt = this.count; }
+    const ringB = Math.max(0, this.count - this.ringAt);
+    // the bands' pattern of the phrase; one turns into the next over two beats
+    const band = patternIn(s.chapter, at.phrase);
+    if (this.snap) { this.band = this.bandWas = band; this.bandAt = -1e9; } else if (band !== this.band && this.count - this.bandAt >= 2) { this.bandWas = this.band; this.band = band; this.bandAt = this.count; }
+    u.uShock.value.set(4 + ringB * 7.5, this.ringK * Math.exp(-ringB * 0.16) * smooth(0, 0.8, ringB), this.bandWas, this.band);
+    u.uTurn.value = smooth(0, 2, this.count - this.bandAt);
     u.uBalls.value = M.balls;
-    const build = s.chapter === 'build' ? p : 0;
+    const build = this.rise, swing1 = 3 * dt;       // the beams' heads turn this far in a frame at most
     u.uSignL.value.set((M.sign * (0.85 + 0.35 * this.flare * peak) + 4.5 * this.hit) * (1 - 0.92 * this.dark), mix(0.42, 0.7, big), 0.4 + 0.3 * M.stage + 0.5 * M.phones, mix(0.013, 0.011, big));
     u.uHops.value = ((beatPos / 4) % 4096 + 4096) % 4096;
     u.uStars.value = M.stars * 1.3 * (1 - 0.6 * big * M.stage);
@@ -3686,12 +3714,16 @@ export class Sign extends Base {
       const swing = prog % 2 ? Math.sin(Math.PI * 2 * pb / 8 + i * 0.6) * 0.22 : row * 0.16 * open;
       ax = mix(ax, w * (1.1 + 0.5 * open) + swing, big);
       tilt = mix(tilt, 0.12 + 0.1 * row, big);
+      ax = this.beamX[i] = this.snap ? ax : this.beamX[i] + clamp(ax - this.beamX[i], -swing1, swing1);
+      tilt = this.beamT[i] = this.snap ? tilt : this.beamT[i] + clamp(tilt - this.beamT[i], -swing1, swing1);
       u.uBeamD.value[i].set(Math.sin(ax), Math.cos(ax), 0).multiplyScalar(Math.cos(tilt)).add(this.tv.set(0, 0, Math.sin(tilt))).normalize();
       const g = (top ? 0.55 : 0.4) * M.beams * (0.8 + 0.5 * kick * peak) * (1 - 0.95 * this.dark) * (1 + 1.2 * this.hit) * (i % 3 === 1 ? 1 + M.few : 1 - M.few);
       lumCap(this.tc.copy(i % 3 === 2 ? C.a : C.b), 0.6, u.uBeamC.value[i]).multiplyScalar(g);
     }
     // lasers: two fans over the crowd, scanning up and down over the phrase; only while the kick plays
-    const lg = (prog === 1 || prog === 3 ? 1 : 0) * (s.chapter === 'groove' || s.chapter === 'peak' ? 1 : 0) * peak * peak * (0.75 + 0.25 * Math.cos(Math.PI * 2 * beatPos)) * Math.min(1, inten + 0.2);
+    const lasers = (prog === 1 || prog === 3) && (s.chapter === 'groove' || s.chapter === 'peak') ? 1 : 0;
+    this.laser = this.snap ? lasers : this.laser + (lasers - this.laser) * (1 - Math.exp(-dt * 6));
+    const lg = (this.laser > 0.002 ? this.laser : 0) * peak * peak * (0.75 + 0.25 * Math.cos(Math.PI * 2 * beatPos)) * Math.min(1, inten + 0.2);
     u.uLaserCol.value.multiplyScalar(lg);
     for (let k = 0; k < 2; k++) {
       u.uLaserO.value[k].set(STAGE_X + (k === 0 ? -14 : 18), 19.5, -62).lerp(this.tv2.set(k === 0 ? -20 : 20, 9, -6), big);

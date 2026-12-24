@@ -647,6 +647,44 @@ test('Sign: seen again after a while with no enter(), it is the show that was ne
   assert.deepEqual(bad, []);
 });
 
+test('Sign: nothing seen switches in one frame where a chapter ends in the middle of a beat, from any chapter (a drop two beats old, a build in its countdown or its held breath, a figure\'s bar) to any but a drop: the light, the haze, the lasers, the beams and where they point, the ring, the bands\' patterns', function () {
+  const bad: string[] = [];
+  const levels = function (s: Sign): Array<[string, number, number]> {   // what, how much of it, how much of it there can be
+    const u = guts(s).u as unknown as Record<string, { value: THREE.Vector4 & THREE.Color & number & THREE.Color[] & THREE.Vector3[] }>;
+    const L = function (c: THREE.Color): number { return c.r * 0.21 + c.g * 0.72 + c.b * 0.07; };
+    const out: Array<[string, number, number]> = [
+      ['the fur\'s light', u.uLedGain.value, 8], ['the dots\' gain', u.uDotGain.value, 1.2], ['the bloom', s.bloom, 1], ['the haze round the sign', u.uMisc.value.y, 1],
+      ['the stage', u.uMisc.value.z, 1], ['the sign\'s light', u.uSignL.value.x, 3], ['the lasers', L(u.uLaserCol.value), 0.7], ['the stage\'s logo', u.uStage.value.x, 1.3],
+      ['the ring', u.uShock.value.y, 0.6], ['the stage\'s light', L(u.uStageCol.value), 0.4], ['the haze', L(u.uHazeCol.value), 0.14], ['the phones', u.uGlow.value.x, 0.85],
+      ['the bands', u.uGlow.value.y, 1.5], ['the hands', u.uDance.value.y, 1], ['the split', s.split, 1], ['the stars', u.uStars.value, 1.3], ['the confetti', u.uConf.value.x, 1],
+    ];
+    for (let p = 0; p < 4; p++) { const t = u.uTurn.value; out.push(['pattern ' + p, (u.uShock.value.z === p ? 1 - t : 0) + (u.uShock.value.w === p ? t : 0), 1]); }
+    for (let i = 0; i < 10; i++) { out.push(['beam ' + i, L(u.uBeamC.value[i]), 0.6]); out.push(['beam ' + i + ' across', u.uBeamD.value[i].x, 0.6]); out.push(['beam ' + i + ' towards us', u.uBeamD.value[i].z, 0.6]); }
+    return out;
+  };
+  const starts: Array<[Chapter, number, number | null]> = [['intro', 9.5, null], ['groove', 13.5, null], ['groove', 24.5, null], ['breakdown', 20.5, null], ['build', 10.5, 9.5], ['build', 10.5, 1.45], ['drop', 0.5, null], ['drop', 13.5, null], ['peak', 13.5, null], ['peak', 45.5, null], ['outro', 6.5, null]];
+  let runs = 0;
+  for (const [from, at, toDrop] of starts) for (const to of CHAPTERS) {
+    if (to === 'drop' || to === from) continue;
+    runs++;
+    const s = new Sign(), N = 60;      // it stays in its chapter for a second, and half a beat into a beat the next one begins
+    s.enter();
+    let last: Chapter | null = null, was: Array<[string, number, number]> | null = null;
+    for (let k = -N; k < 40; k++) {
+      const b = k * 0.035, st = k < 0 ? told(from, at + 2.1 + b, last, 64, toDrop === null ? null : toDrop - 2.1 - b > 0 ? toDrop - 1 - b : null, from === 'drop' || from === 'peak' ? 1 : 0) : told(to, b, last, 64, null, from === 'drop' || from === 'peak' ? 1 : 0);
+      last = st.chapter;
+      const f = storyFrame(300.5 + b, 300.5 + b, 20 + k / 60, 5 + (k + N) / 60, 1 / 60, st);
+      f.audio.kick = 0; f.audio.intensity = 0.8;      // (the engine's own levels glide: only the show's are looked at)
+      updateShared(f); s.update(f);
+      const now = levels(s), onBeat = Math.floor(300.5 + b) !== Math.floor(300.5 + b - 0.035);
+      if (was && k >= 0 && !onBeat) now.forEach(function (x, i) { if (Math.abs(x[1] - was![i][1]) > 0.14 * x[2]) bad.push(from + ' ' + at + ' to ' + to + ': ' + x[0] + ' ' + was![i][1].toFixed(2) + ' -> ' + x[1].toFixed(2) + ' in frame ' + k); });
+      was = now;
+    }
+  }
+  assert.ok(runs > 50);
+  assert.deepEqual(bad.slice(0, 14), [], bad.length + ' steps in ' + runs + ' changes');
+});
+
 test('Sign: chapters of two beats, one after the other, and a two-beat build after an outro: finite, the levels between those of the chapters, the camera above the ground', function () {
   const s = new Sign();
   s.enter();
