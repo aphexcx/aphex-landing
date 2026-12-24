@@ -9,6 +9,7 @@ import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
 import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
 import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
+import { STORY_AT_REST } from '../src/visualizer/story';
 import { blackHole } from '../src/visualizer/scenes/black-hole';
 import { nixie } from '../src/visualizer/scenes/nixie';
 import { AudioFrame } from '../src/visualizer/audio';
@@ -392,9 +393,9 @@ for (const row of ENTRY_ROWS) {
     const colors = { a: new THREE.Color(1, 0, 0), b: new THREE.Color(0, 1, 0), c: new THREE.Color(0, 0, 1) };
     // the live frame while the page warms up (variant 0, mid-groove), and the show's first real frame much later
     // (another phrase's look, the director's clock at 0)
-    const live: Frame = Object.assign({ audio: audioFrame(), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0 }, AT_REST);
+    const live: Frame = Object.assign({ audio: audioFrame(), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0, story: STORY_AT_REST }, AT_REST);
     const first: Frame = Object.assign({ audio: Object.assign(audioFrame(), { onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false }),
-      t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3 }, AT_REST);
+      t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3, story: STORY_AT_REST }, AT_REST);
     const fresh = row.make();
     withRandom(42, function () { kitStep(fresh)(first); });
     const warmed = row.make();
