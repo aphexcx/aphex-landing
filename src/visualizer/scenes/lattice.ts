@@ -1445,7 +1445,7 @@ export class Lattice implements Scene {
                 // they come at us in a great spiral, and past us on every side
                 const u = a3 * 2.2 + tau * 0.42, f = u - Math.floor(u), an = a1 * TAU + f * 2.4 + 0.5 * fsin(tau * 0.8), rr = 8 + 15 * a2 + 5 * fsin(f * 9 + g * 2.1 + t * 0.6);
                 x += share * fcos(an) * rr * 1.35 * br2; y += share * fsin(an) * rr * 0.8 * br2; z += share * (-95 + f * 128);
-                ends2 = Math.min(ends2, 1 - share * (1 - ss(0, 0.08, f) * (1 - ss(0.95, 1, f))));
+                ends2 = Math.min(ends2, 1 - Math.min(1, share * 20) * (1 - ss(0, 0.08, f) * (1 - ss(0.95, 1, f))));
               }
             }
             // the turn runs through it: each flips once as the flock takes its new heading
