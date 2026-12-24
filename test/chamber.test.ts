@@ -356,6 +356,119 @@ test('Chamber: its patterns count from the drop\'s downbeat, not from the beat c
   for (const k of Object.keys(a)) a[k].forEach(function (x, i) { assert.ok(Math.abs(x - b[k][i]) < 1e-6, k + ': ' + x + ' and ' + b[k][i]); });
 });
 
+interface Worlds { corGroup: THREE.Group; hallGroup: THREE.Group; corSide: { value: number }; hallSide: { value: number }; pass: number; here: boolean }
+const worlds = function (c: Chamber): Worlds { return c as unknown as Worlds; };
+const material = function (o: THREE.Object3D): THREE.ShaderMaterial { return (o as THREE.Mesh).material as THREE.ShaderMaterial; };
+
+test('Chamber: while two worlds are on screen, everything either of them draws asks the gate which side it is on', function () {
+  const p = new Player(), w = worlds(p.scene);
+  for (const [group, side, what] of [[w.corGroup, w.corSide, 'the corridor'], [w.hallGroup, w.hallSide, 'the hall']] as Array<[THREE.Group, { value: number }, string]>) {
+    assert.ok(group.children.length >= 2, what + ' has its things');
+    for (const o of group.children) {
+      const m = material(o), end = m.fragmentShader.slice(m.fragmentShader.lastIndexOf('void main()'));
+      assert.ok(m.uniforms.uSide === side, what + ': ' + o.type + ' ' + o.id + ' knows which side it is on');
+      assert.ok(/float seen = ofWorld\(q\);\s*drawn\(\);\s*if \(seen <= 0\.0\) discard;/.test(end) && /\bseen\b[^;]*;\s*\}$/.test(end.trim()), what + ': ' + o.type + ' ' + o.id + ' is drawn on its side alone, and comes as far as the gate has cleared');
+    }
+  }
+  // The world seen through the gate comes from nothing: on the first frame its light still covers all of it, at the end none
+  for (const [from, to, outer] of [['groove', 'breakdown', 'cor'], ['groove', 'peak', 'cor'], ['breakdown', 'groove', 'hall'], ['peak', 'intro', 'hall']] as Array<[Chapter, Chapter, string]>) {
+    p.enter();
+    p.play(from, 12, { length: 32 });
+    let first = true, last = 1, cleared = 0;
+    p.play(to, 10, { length: 64, each: function () {
+      if (w.pass > 0) {
+        const veil = v4(p.scene, 'uGate').y;
+        assert.equal(w.corSide.value, outer === 'cor' ? 1 : 2);
+        assert.equal(w.hallSide.value, outer === 'cor' ? 2 : 1);
+        if (first) assert.ok(veil > 0.98, from + ' to ' + to + ': nothing of the other world on the first frame (' + veil.toFixed(3) + ')');
+        assert.ok(last - veil < 0.08 && veil <= last + 1e-9, 'it clears evenly');
+        first = false; last = veil; cleared = veil;
+      } else if (!first) assert.ok(w.corSide.value === 0 && w.hallSide.value === 0, 'and then there is one world');
+    } });
+    assert.ok(!first && cleared < 0.001, from + ' to ' + to + ': clear at the end');
+  }
+});
+
+test('Chamber: a passage ends with the gate past every corner of the picture, on a screen of any width', function () {
+  // gateHit() of the shader, for the ray through a corner
+  const inGate = function (p: Player, x: number, y: number): boolean {
+    const r = new THREE.Vector3(x, y, 1).applyMatrix4(p.scene.camera.projectionMatrixInverse), R = inside(p.scene).u.uGateR.value as THREE.Matrix3;
+    const o = (inside(p.scene).u.uGateC.value as THREE.Vector3).clone().negate().applyMatrix3(R), d = r.applyMatrix3(R), k = -o.z / d.z;
+    let a = Math.abs(o.x + d.x * k), b = Math.abs(o.y + d.y * k);
+    if (b > a) { const h = a; a = b; b = h; }
+    const e = a * -0.38268343 + b * 0.92387953;
+    if (e > 0) a += 2 * e * 0.38268343;
+    return k > 0 && a < 4.85;
+  };
+  for (const [w, h] of [[1920, 1080], [2560, 1080], [3840, 1080]]) for (const [from, to] of [['groove', 'breakdown'], ['breakdown', 'groove'], ['peak', 'groove'], ['groove', 'outro']] as Array<[Chapter, Chapter]>) for (const start of [3, 40, 77]) {
+    const p = new Player();
+    p.scene.resize(w, h);
+    p.time = start;
+    p.play(from, 12, { length: 32 });
+    let looked = 0;
+    p.play(to, 9, { length: 64, each: function () {
+      if (worlds(p.scene).pass < 0.97) return;
+      looked++;
+      for (const x of [-1, 1]) for (const y of [-1, 1]) assert.ok(inGate(p, x, y), w + 'x' + h + ', ' + from + ' to ' + to + ' at ' + worlds(p.scene).pass.toFixed(3) + ': corner ' + x + ',' + y + ' still shows the world we left');
+    } });
+    assert.ok(looked > 0);
+  }
+});
+
+test('Chamber: the gate\'s light runs on one clock through a passage, whichever world draws it', function () {
+  const text: string[] = [];
+  new Chamber().scene.traverse(function (o) { const m = material(o); if (m) text.push(m.fragmentShader); });
+  const calls = Array.from(text.join('\n').matchAll(/(?<!vec3 )gateLight\(([^)]*)\)/g)).map(function (m) { return m[1]; });
+  assert.ok(calls.length > 4 && calls.every(function (a) { return /, uGate\.z$/.test(a); }), 'every use of it: ' + Array.from(new Set(calls)).join(' | '));
+  const p = new Player();
+  p.play('groove', 12, { length: null });
+  let last = v4(p.scene, 'uGate').z;
+  p.play('breakdown', 9, { length: 32, each: function () {
+    const z = v4(p.scene, 'uGate').z, step = ((z - last) % 1 + 1) % 1;
+    assert.ok(step < 0.2, 'no jump (' + step.toFixed(2) + ')');
+    last = z;
+  } });
+});
+
+test('Chamber: what is decided for a whole thing is decided by its middle, never corner by corner', function () {
+  let seen = 0;
+  new Chamber().scene.traverse(function (o) {
+    const m = material(o), g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined;
+    if (!m || !g || !g.isInstancedBufferGeometry) return;
+    seen++;
+    const main = m.vertexShader.slice(m.vertexShader.lastIndexOf('void main()'));
+    // where the instance's own shape comes in: its corner on a quad, or its vertex on a solid
+    const shape = Math.min.apply(null, [main.search(/aCorner/), main.search(/q \* size/)].filter(function (i) { return i >= 0; }));
+    assert.ok(shape < Infinity);
+    assert.ok(!/\bsize\s*[*+]?=/.test(main.slice(shape)), 'its size is settled before its shape comes in:' + main.slice(shape, shape + 300));
+    const thrown = /gl_Position = ([^?;]*)\?/.exec(main);
+    assert.ok(thrown, 'it can be thrown away whole');
+    assert.ok(/^[\s()]*(size < [0-9.e-]+|h\.w < 0\.2 \|\| t\.w < 0\.2)( \|\| mv\.z > -5\.0)?[\s()]*$/.test(thrown![1]), 'by what all its corners share: ' + thrown![1]);
+  });
+  assert.ok(seen >= 5, 'sparks, stones, people, candles and their reflections: ' + seen);
+});
+
+test('Chamber: no shader divides by a length that can be nothing', function () {
+  new Chamber().scene.traverse(function (o) {
+    const m = material(o);
+    // (pc is a fixed point in the corridor's wall, seven from its middle)
+    if (m) for (const text of [m.vertexShader, m.fragmentShader].map(function (x) { return x.replace('/ length(pc)', ''); })) assert.ok(!/\/ *(dot|length)\(/.test(text), 'a bare division by dot() or length(): ' + (/.*\/ *(dot|length)\(.*/.exec(text) || [''])[0]);
+  });
+});
+
+test('Chamber: it is on its way from its second frame on, entered or brought back', function () {
+  const bays = function (p: Player): number { return (p.scene as unknown as { pos: number }).pos; }; // (the way itself, without the beat's shove)
+  const p = new Player(150, 0.2);
+  for (const how of ['entered', 'brought back']) {
+    if (how === 'brought back') { p.time += 30; p.last = null; } else p.enter();
+    p.scene.update(p.frame('groove', 0, null));
+    const first = bays(p);
+    p.beat += 0.04; p.time += DT;
+    p.scene.update(p.frame('groove', 0.04, null));
+    assert.ok(bays(p) - first > 0.03, how + ': the second frame has come on by ' + (bays(p) - first).toFixed(3) + ' of a beat\'s 0.04');
+  }
+});
+
 test('Chamber: a DJ loops the end of a build, the drop, the door: nothing goes back, nothing piles up, one bang is one bang', function () {
   for (const [length, loop] of [[32, 2], [32, 4], [8, 4], [2, 2], [16, 1]]) {
     const p = new Player();
