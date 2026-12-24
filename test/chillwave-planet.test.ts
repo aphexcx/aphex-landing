@@ -98,6 +98,29 @@ test('Chillwave Planet: no smoothstep has its edges the wrong way round (GLSL le
   assert.ok(seen > 50, 'found them: ' + seen);
 });
 
+/** The first argument of each call of `name` in a source (balanced parentheses). */
+function firstArguments(src: string, name: string): string[] {
+  const out: string[] = [], re = new RegExp('\\b' + name + '\\(', 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    let depth = 1, i = m.index + m[0].length, from = i;
+    for (; depth > 0 && !(depth === 1 && src[i] === ','); i++) { if (src[i] === '(') depth++; else if (src[i] === ')') depth--; }
+    out.push(src.slice(from, i));
+  }
+  return out;
+}
+test('Chillwave Planet: no power has a base that rounding can push under zero, no root an argument that can be', function () {
+  // 1 - dot(a, b) of two unit vectors is under zero by a rounding when they are the same: a NaN, and through the page's
+  // bloom one pixel of it blanked the whole picture
+  let powers = 0, roots = 0;
+  for (const m of materials(show())) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
+    const own = src.slice(src.indexOf('vec3 pal('));  // from the page's shared code on
+    for (const a of firstArguments(own, 'pow')) { powers++; assert.ok(/^(sat|max|clamp|1\.0 - (sat|clamp))\(/.test(a), 'pow(' + a + ')'); }
+    for (const a of firstArguments(own, 'sqrt')) { roots++; assert.ok(/^(max\(|1\.0 \+ d \* d|1\.0 \+ slant|face)/.test(a), 'sqrt(' + a + ')'); }
+  }
+  assert.ok(powers > 20 && roots > 5, powers + ' powers, ' + roots + ' roots');
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // What repeats, repeats without a seam
 // ---------------------------------------------------------------------------------------------------------------
@@ -237,6 +260,47 @@ test('Chillwave Planet: the page comes back to it without entering it: it shows 
   }
 });
 
+test('Chillwave Planet: nothing that is seen switches in one frame, but at a drop', function () {
+  // every measure of light, amount and place that the shaders read, followed over every change of chapter and of view
+  const SEEN: Array<[string, number, number]> = []; // uniform, component, the most it may move in a frame
+  const add = function (k: string, n: number[], most: number[]): void { n.forEach(function (j, i) { SEEN.push([k, j, most[i]]); }); };
+  add('uAir', [0, 1, 2, 3], [0.06, 0.06, 0.06, 0.06]); add('uRing', [0, 1, 2, 3], [0.06, 0.06, 0.06, 0.06]); add('uRingB', [2, 3], [0.06, 0.06]);
+  add('uBall', [0, 1], [0.06, 0.08]); add('uRoll', [3], [0.06]); add('uWater', [0, 1], [0.08, 0.06]); add('uGridK', [0, 3], [0.06, 0.06]);
+  add('uStone', [2], [0.13]); add('uFlood', [1], [0.09]); add('uJet', [1], [0.08]); add('uDust', [0, 1, 2], [0.14, 0.14, 0.14]); add('uBang', [3], [1e-3]);
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (to === 'drop') continue; // it may hit at once
+    const s = again(), a = from === to ? 0 : 1;
+    const beat = play(s, from, 0.3, 5, { length: 32, variant: a });
+    let was = read(s), fov = s.camera.fov;
+    play(s, to, beat, 26, { length: 40, variant: function (b) { return b - beat > 13 ? 4 : a; }, each: function (at) {
+      const u = read(s);
+      for (const [k, j, most] of SEEN) assert.ok(Math.abs(u[k][j] - was[k][j]) <= most, from + ' to ' + to + ' at ' + at.toFixed(2) + ': ' + k + '[' + j + '] went from ' + was[k][j] + ' to ' + u[k][j]);
+      assert.ok(Math.abs(s.camera.fov - fov) < 2.6, from + ' to ' + to + ' at ' + at.toFixed(2) + ': the view opened from ' + fov + ' to ' + s.camera.fov);
+      // the stones and the dust change over from the ground to the ring only while none is to be seen
+      if (u.uStone[3] !== was.uStone[3]) assert.ok(u.uStone[2] < 0.05 && was.uStone[2] < 0.05 && u.uDust[0] < 0.05, 'the change-over is seen: ' + u.uStone[2] + ', ' + u.uDust[0]);
+      if (u.uFlow[3] !== was.uFlow[3]) assert.ok(u.uDust[0] < 0.05 && was.uDust[0] < 0.05, 'the dust jumps');
+      was = u; fov = s.camera.fov;
+    } });
+  }
+});
+
+test('Chillwave Planet, a second drop: the river goes to the second ring from the first frame on, and a ring never unwinds as it comes', function () {
+  const s = show();
+  let beat = play(s, 'peak', 0, 8, { more: { drops: 1 } });
+  beat = play(s, 'breakdown', beat, 32, { more: { drops: 1 } });
+  beat = play(s, 'build', beat, 32, { more: { drops: 1 } });
+  let sweep = 0;
+  play(s, 'drop', beat, 16, { more: { drops: 2 }, each: function (at) {
+    const E = s.uniforms.uEntry.value as THREE.Vector3, P = s.uniforms.uPlanet.value as THREE.Vector4, N = s.uniforms.uPoleB.value as THREE.Vector3;
+    const off = (E.x - P.x) * N.x + (E.y - P.y) * N.y + (E.z - P.z) * N.z;
+    near(off, 0, 1e-6, 'where the river meets the ring lies in the second ring\'s plane, at ' + at);
+    const w = (s.uniforms.uRingB.value as THREE.Vector4).w;
+    assert.ok(w >= sweep - 1e-9, 'it only winds on, at ' + at + ': ' + sweep + ' to ' + w); sweep = w;
+    assert.ok((s.uniforms.uRing.value as THREE.Vector4).w === 1, 'and the first ring is whole');
+  } });
+  near(sweep, 1, 1e-6, 'whole');
+});
+
 test('Chillwave Planet: every chapter can be held for four minutes', function () {
   for (const ch of CHAPTERS) {
     const s = again();
@@ -339,7 +403,7 @@ test('Chillwave Planet, drop: the logo is as wide as the planet at the hit and h
       const P = s.uniforms.uPlanet.value as THREE.Vector4, d = Math.hypot(P.x, P.y, P.z), wide = Math.tan(Math.asin(P.w / d)) / (tan * ASPECT);
       assert.ok(L.lw / wide > 0.85 && L.lw / wide < 1.5, 'logo ' + L.lw + ', planet ' + wide);
     }
-    assert.ok(L.sweep >= sweep - 1e-9 || at < 1, 'the ring only grows'); if (at > 1) sweep = L.sweep;
+    assert.ok(L.sweep >= sweep - 1e-9, 'the ring only grows'); sweep = L.sweep;
   } });
   assert.ok(least > 0.72, 'it holds: ' + least);
   near(sweep, 1, 1e-6, 'the ring is whole');

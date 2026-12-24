@@ -87,7 +87,7 @@ function poleFor(p: number[], n: number[], height: number): number[] {
 const REST: Look = {
   lh: Math.log(2.6), yaw: 0, pitch: 0.09, roll: 0, fov: 56,
   px: 0, py: 205, pz: -1000, nx: 0.24, ny: 0.86, nz: 0.45, sx: -0.3, sy: 0.88, sz: 0.36,
-  ring: 0, ringIn: 1.38, ringOut: 2.15, sweep: 1, ring2: 0, sweep2: 1,
+  ring: 0, ringIn: 1.38, ringOut: 2.15, sweep: 0, ring2: 0, sweep2: 0,
   haze: 0.9, stars: 0.5, nebula: 0.45, bars: 1, planet: 1, heat: 0.25,
   river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, jets: 1, lift: 0, quake: 0, speed: 5, surf: 0,
   lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06, wake: 0.6,
@@ -117,8 +117,8 @@ const SURFS: Surf[] = [
   { p: [-470, -50, -310], n: [0.2, 0.96, 0.16], height: 11, look: {} },                                                    // low along the ring, the planet beside us
   { p: [-330, -40, -760], n: [-0.18, 0.93, 0.34], height: 90, look: { pitch: 0.02, fov: 58, lx: 0.36, ly: 0.36, lw: 0.29 } }, // higher: the ring sweeps out round the planet
   { p: [-430, 40, -260], n: [-0.24, 0.95, 0.1], height: 6, look: { fov: 68, roll: 0.05, lx: 0.52, ly: 0.36 } },              // down in the spray
-  { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.62, ly: 0.46, lw: 0.25 } }, // far out: the whole ring
-  { p: [-30, -30, -800], n: [0.10, 0.96, 0.10], height: 74, look: { pitch: 0.03, fov: 62, sx: 0.18, sy: 0.34, sz: -1, heat: 0.95, lx: 0, ly: 0.62, lw: 0.28 } }, // the planet before the sun, the ring lit from behind
+  { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.80, ly: 0.50, lw: 0.25 } }, // far out: the whole ring
+  { p: [-30, -30, -800], n: [0.10, 0.96, 0.10], height: 74, look: { pitch: 0.03, fov: 62, sx: 0.86, sy: 0.42, sz: 0.12, heat: 0.7, lx: 0, ly: 0.66, lw: 0.28 } }, // the whole planet before us, half in the light, its ring all round it
 ];
 
 /** How far a ring has wound round the planet, `b` beats into the drop that made it. */
@@ -134,6 +134,7 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
   // What the drops have left: the ring stays for the rest of the track. A second one makes a second ring.
   const had = s.drops > 0, twice = s.drops > 1;
   if (had) L.ring = Math.max(L.ring, 0.9);
+  if (L.ring > 0) L.sweep = 1; // a ring that is not there yet has not begun to wind either
   if (s.chapter === 'intro') {
     const k = 1 - (1 - p) * (1 - p);
     L.lh = mix(Math.log(560), Math.log(17), k);
@@ -180,12 +181,12 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
   } else if (s.chapter === 'peak') {
     const c = SURFS[view(SURFS.length)], n = poleFor(c.p, c.n, c.height);
     Object.assign(L, c.look, { px: c.p[0], py: c.p[1], pz: c.p[2], nx: n[0], ny: n[1], nz: n[2] });
-    if (twice) { L.ring2 = 1; L.heat = 0.9; L.nebula = 1.25; }
+    if (twice) { L.ring2 = L.sweep2 = 1; L.heat = 0.9; L.nebula = 1.25; }
   } else {
     // The arc sinks a little as the track winds down, and stays
     L.py = -470 - 60 * p;
     L.ringOut = 2.3 - 0.1 * p;
-    if (twice) L.ring2 = 0.8;
+    if (twice) { L.ring2 = 0.8; L.sweep2 = 1; }
   }
   return L;
 }
@@ -361,10 +362,10 @@ vec3 ballAt(vec3 n, vec3 rd, int q) {
   col = mix(col, uColB * 0.95, smoothstep(0.38, 0.8, k.x));
   col = mix(col, mix(uColA, uColB, 0.25), smoothstep(0.74, 1.08, k.x) * 0.8);
   col *= 1.0 - 0.72 * k.y * k.y;                      // the dark cracks between the belts
-  float face = max(dot(-rd, n), 0.0), rim = pow(1.0 - face, 3.2);
+  float face = max(dot(-rd, n), 0.0), rim = pow(1.0 - sat(face), 3.2);
   col *= day * uBall.x * (0.28 + 0.50 * sqrt(face));
   col += (uColC * 0.028 + uColB * 0.006) * (1.0 - day);                                    // the night side is not nothing
-  col += mix(uColB, uColA, 0.45) * (pow(k.y, 6.0) + 0.10 * k.y) * uBall.y * (0.35 + 0.9 * uHit.y) * (1.0 - 0.55 * day); // the glow in the veins
+  col += mix(uColB, uColA, 0.45) * (pow(sat(k.y), 6.0) + 0.10 * k.y) * uBall.y * (0.35 + 0.9 * uHit.y) * (1.0 - 0.55 * day); // the glow in the veins
   col += mix(uColB, uColA, 0.35) * rim * (0.05 + 0.9 * day) * uBall.x;                     // its air
   return col;
 }
@@ -372,7 +373,7 @@ vec3 ballAt(vec3 n, vec3 rd, int q) {
 vec3 mirrorSky(vec3 ro, vec3 rd) {
   vec3 oc = ro - uPlanet.xyz;
   float b = dot(oc, rd), d = sqrt(max(dot(oc, oc) - b * b, 0.0));
-  vec3 col = mix(deep(), uColB, 0.3) * (0.015 + 0.16 * uAir.z * pow(n3(rd * 3.1 + 5.0), 2.0) * (0.4 + 0.6 * sat(0.5 + 0.5 * dot(rd, uSun))));
+  vec3 col = mix(deep(), uColB, 0.3) * (0.015 + 0.16 * uAir.z * pow(sat(n3(rd * 3.1 + 5.0)), 2.0) * (0.4 + 0.6 * sat(0.5 + 0.5 * dot(rd, uSun))));
   if (b < 0.0) {
     float k = fall(uPlanet.w * 0.99, uPlanet.w * 1.01, d);
     if (k > 0.0) { float t = -b - sqrt(max(uPlanet.w * uPlanet.w - d * d, 0.0)); col = mix(col, ballAt(normalize(oc + rd * t), rd, 0), k); }
@@ -415,7 +416,7 @@ vec4 ringAt(vec3 ro, vec3 rd, vec3 pole, vec3 e1, vec3 e2, vec4 ring, float seed
   float shadow = s < 0.0 ? smoothstep(0.93, 1.06, length(p - uSun * s)) : 1.0;
   float glint = pow(sat(0.5 + 0.5 * dot(normalize(rd + vec3(1e-5)), uSun)), 4.0);
   // light runs round it on the beat
-  float wave = pow(0.5 + 0.5 * cos((a * 9.0 + 0.6 * r) * TAU - uPhase * TAU), 10.0) * uHit.x;
+  float wave = pow(sat(0.5 + 0.5 * cos((a * 9.0 + 0.6 * r) * TAU - uPhase * TAU)), 10.0) * uHit.x;
   vec3 tint = mix(silver(), mix(uColB, uColA, 0.35), 0.55 * n3(vec3(r * 9.0, seed + 9.0, 1.0)) + 0.2);
   vec3 col = tint * (0.16 + 0.42 * body * body + 0.6 * glint) * (0.10 + 0.90 * shadow);
   col += silver() * wave * (0.3 + 0.7 * body) * 0.55;
@@ -430,14 +431,17 @@ vec4 ringAt(vec3 ro, vec3 rd, vec3 pole, vec3 e1, vec3 e2, vec4 ring, float seed
       vec2 g1 = vec2(n3(z1 + vec3(e, 0.0, 0.0)) - n3(z1 - vec3(e, 0.0, 0.0)), n3(z1 + vec3(0.0, e, 0.0)) - n3(z1 - vec3(0.0, e, 0.0)));
       vec2 g2 = vec2(n3(z2 + vec3(e, 0.0, 0.0)) - n3(z2 - vec3(e, 0.0, 0.0)), n3(z2 + vec3(0.0, e, 0.0)) - n3(z2 - vec3(0.0, e, 0.0)));
       vec2 g3 = vec2(n3(z3 + vec3(e, 0.0, 0.0)) - n3(z3 - vec3(e, 0.0, 0.0)), n3(z3 + vec3(0.0, e, 0.0)) - n3(z3 - vec3(0.0, e, 0.0)));
-      vec2 sl = (g1 * 0.34 * k1 + g2 * 0.42 * k2 + g3 * 0.34 * k3) * 0.8;
+      float k4 = 1.0 - smoothstep(0.06, 0.3, fp);
+      vec3 z4 = vec3(w * 3.7, uSkyTime * 1.6);
+      vec2 g4 = vec2(n3(z4 + vec3(e, 0.0, 0.0)) - n3(z4 - vec3(e, 0.0, 0.0)), n3(z4 + vec3(0.0, e, 0.0)) - n3(z4 - vec3(0.0, e, 0.0)));
+      vec2 sl = (g1 * 0.30 * k1 + g2 * 0.44 * k2 + g3 * 0.46 * k3 + g4 * 0.34 * k4) * 0.85;
       sl = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * sl;
       float side = down < 0.0 ? 1.0 : -1.0;
       vec3 n = normalize(pole * side - e1 * sl.x - e2 * sl.y);
       vec3 rf = reflect(rd, n);
       rf += pole * side * max(0.0, 0.02 - dot(rf, pole * side));
       float fres = 0.30 + 0.70 * pow(1.0 - sat(dot(-rd, n)), 3.0);
-      vec3 wet = mirrorSky(ro + rd * t, normalize(rf)) * silver() * fres * (0.55 + 0.85 * body);
+      vec3 wet = mirrorSky(ro + rd * t, normalize(rf)) * silver() * fres * (0.30 + 0.95 * body);
       float spark = pow(sat(dot(normalize(rf), uSun)), 60.0);
       wet += silver() * spark * 1.6 * shadow;
       // foam where the swells break, drawn out along the way
@@ -445,10 +449,10 @@ vec4 ringAt(vec3 ro, vec3 rd, vec3 pole, vec3 e1, vec3 e2, vec4 ring, float seed
       float across1 = r * uPlanet.w;
       float foam = n3(vec3(across1 * 0.45 + 2.0 * g1.x, way * 0.8)) * 0.55 + n3(vec3(across1 * 1.7, way * 1.9 + 9.0)) * 0.45 * k2 + 0.225 * (1.0 - k2);
       foam = smoothstep(0.58, 0.90, foam) * (0.45 + 0.75 * n3(vec3(w * 1.7, 7.0)) * k3);
-      wet += tint * (0.035 * body + 0.80 * foam) * (0.25 + 0.75 * shadow);
+      wet += tint * (0.035 * body + 0.55 * foam) * (0.25 + 0.75 * shadow);
       vec3 bead = h33(vec3(floor(w * 2.2), 5.0));            // it glitters
-      wet += silver() * step(0.965, bead.x) * fall(0.05, 0.34, length(fract(w * 2.2) - 0.35 - 0.3 * bead.yz)) * pow(0.5 + 0.5 * sin(uSkyTime * 5.0 + bead.y * 60.0), 6.0) * k3 * 1.6 * shadow;
-      wet += silver() * wave * (0.10 + 0.9 * foam);
+      wet += silver() * step(0.965, bead.x) * fall(0.05, 0.34, length(fract(w * 2.2) - 0.35 - 0.3 * bead.yz)) * pow(sat(0.5 + 0.5 * sin(uSkyTime * 5.0 + bead.y * 60.0)), 6.0) * k3 * 1.6 * shadow;
+      wet += silver() * wave * (0.10 + 0.7 * foam);
       col = mix(col, wet, nearby);
       solid = mix(solid, d * wound * (0.72 + 0.28 * body) * gap, nearby);
     }
@@ -460,13 +464,13 @@ vec3 starField(vec3 d, float n, float share, float gain) {
   vec3 p = d * n, i = floor(p), h = h33(i + 7.0);
   if (h.x > share) return vec3(0.0);
   vec3 c = normalize(i + 0.3 + 0.4 * h33(i + 31.0)) * n;
-  float size = n * uPx, mag = pow(h.y, 5.0);
+  float size = n * uPx, mag = pow(sat(h.y), 5.0);
   float r = size * (0.62 + 0.9 * mag), e = length(p - c) / r;
   float tw = 0.75 + 0.25 * sin(uSkyTime * (1.5 + 5.0 * h.z) + h.y * 60.0) * (1.0 + 1.6 * uHigh);
   return mix(mix(vec3(1.0), uColB, 0.45), uColA, h.z) * exp(-e * e) * (0.10 + 1.9 * mag) * tw * gain;
 }
 // The drop's one flash
-vec3 bangAt(vec3 rd) { return uBang.w < 0.002 ? vec3(0.0) : silver() * uBang.w * (0.22 + 1.5 * exp(-acos(clamp(dot(rd, uBang.xyz), -1.0, 1.0)) * 3.2)); }
+vec3 bangAt(vec3 rd) { return uBang.w < 0.002 ? vec3(0.0) : silver() * uBang.w * (0.10 + 1.5 * exp(-acos(clamp(dot(rd, uBang.xyz), -1.0, 1.0)) * 3.2)); }
 // The dusk along the horizon: over the eye's level by e radians, toward the planet the strongest
 vec3 duskAt(vec3 rd) {
   float e = max(asin(clamp(rd.y, -1.0, 1.0)) + uHit.z, 0.0);
@@ -494,7 +498,7 @@ vec3 heavens(vec3 ro, vec3 rd, int q) {
       vec3 z = rd * 2.6;
       float w = fbm(z + 3.0, 4), c1 = fbm(z * 1.6 + 2.6 * (w - 0.5) + 9.0, 6), c2 = fbm(z * 3.1 + 3.4 * (w - 0.5) + 27.0, 5);
       float cloud = smoothstep(0.36, 0.78, c1) * (0.35 + 0.65 * band), lane = smoothstep(0.44, 0.62, c2);
-      vec3 neb = (mix(deep(), uColB, smoothstep(0.40, 0.75, c2)) * cloud * 0.32 + uColA * pow(cloud, 3.0) * 0.12) * (1.0 - 0.75 * lane * band);
+      vec3 neb = (mix(deep(), uColB, smoothstep(0.40, 0.75, c2)) * cloud * 0.32 + uColA * pow(sat(cloud), 3.0) * 0.12) * (1.0 - 0.75 * lane * band);
       neb += mix(deep(), uColB, 0.4) * band * 0.03;
       col += neb * uAir.z;
       if (uStarAt.x < 1.0) {
@@ -531,8 +535,9 @@ vec3 heavens(vec3 ro, vec3 rd, int q) {
     if (km > 0.0 && tm < tp) {
       vec3 mn = normalize(om + rd * tm);
       float spots = fbm(mn * 5.0 + 3.0, 4);
-      col = mix(col, mix(silver(), uColB, 0.45) * (0.02 + 0.55 * smoothstep(-0.05, 0.5, dot(mn, uSun)) * (0.45 + 0.9 * spots)) * uBall.x, km);
-      if (ball > 0.0) { ball *= 1.0 - km; }
+      float mday = smoothstep(-0.05, 0.5, dot(mn, uSun));
+      if (ball > 0.0) { col = mix(col, ballAt(normalize(oc + rd * tp), rd, q), ball); ball = 0.0; } // the planet behind it
+      col = mix(col, col * 0.35 + mix(silver(), uColB, 0.45) * 0.50 * mday * (0.45 + 0.9 * spots) * uBall.x, km * max(mday, 0.75));
     }
   }
   float t1, t2;
@@ -641,7 +646,7 @@ void main() {
   // a glitter of glass beads in the dust
   vec2 gc = vMap * 7.0, gi = floor(gc);
   vec3 gh = h33(vec3(mod(gi, ${g(TILE * 7)}), 3.0));
-  float gl = step(0.93, gh.x) * fall(0.0, 0.30, length(fract(gc) - 0.3 - 0.4 * gh.yz)) * pow(0.5 + 0.5 * sin(dot(V, vec3(170.0, 90.0, 130.0)) + gh.y * 50.0), 12.0);
+  float gl = step(0.93, gh.x) * fall(0.0, 0.30, length(fract(gc) - 0.3 - 0.4 * gh.yz)) * pow(sat(0.5 + 0.5 * sin(dot(V, vec3(170.0, 90.0, 130.0)) + gh.y * 50.0)), 12.0);
   col += lightCol * gl * exp(-dist / 16.0) * 1.6 * shade * uGridK.w * bank;
   // the beat: rings of light that run out from under us, one a beat (the music's own clock)
   float ring = 0.0, high = 1.0 + uRoll.z / 14.0, out1 = sqrt(max(dist * dist - uRoll.z * uRoll.z, 0.0)) / high;
@@ -805,7 +810,7 @@ varying float vHot;
 void main() {
   float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9), c = fract(seed.w * 1931.7);
   float along = mod(seed.y * ${g(STONE_FIELD)} - (uStone.w > 0.5 ? uRingRun : uRoll.y), ${g(STONE_FIELD)}) - 12.0;
-  float size = (0.05 + 0.13 * a + 1.15 * pow(b, 9.0)) * uStone.z * fall(${g(STONE_FIELD - 60)}, ${g(STONE_FIELD - 12)}, along);
+  float size = (0.05 + 0.13 * a + 1.15 * pow(sat(b), 9.0)) * uStone.z * fall(${g(STONE_FIELD - 60)}, ${g(STONE_FIELD - 12)}, along);
   vec3 at;
   float spin = 0.0, turned = 0.0; // how loose it is, how far it has turned
   if (uStone.w > 0.5) {
@@ -826,7 +831,6 @@ void main() {
     float hit = max(uStone.y, 0.0);
     float gone = 1.0 - exp(-hit * (0.25 + 0.5 * c));
     up += gone * (30.0 + 190.0 * a);
-    size *= 1.0 - smoothstep(9.0, 13.0, hit);
     float h = landLod(p, 0.4).x;
     at = vec3(p.x - uRoll.x + sign(side) * gone * 40.0 * c, h + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 60.0 * (b - 0.3));
     spin = min(go + gone, 1.0);
@@ -858,7 +862,7 @@ void main() {
   float k = uStone.w > 0.5 ? 1.0 : uGridK.w;
   vec3 light = mix(uColB, uColA, 0.55);
   vec3 col = mix(mix(uColC, uColB, 0.4), vec3(0.35), 0.3) * (0.10 + 0.34 * a * b) * (0.10 + (0.25 + 0.35 * max(n.y, 0.0) + 4.0 * max(dot(n, L), 0.0)) * k);
-  col += light * pow(1.0 - max(dot(-V, n), 0.0), 2.5) * (0.12 + 0.75 * max(dot(V, L), 0.0)) * k;
+  col += light * pow(1.0 - clamp(dot(-V, n), 0.0, 1.0), 2.5) * (0.12 + 0.75 * max(dot(V, L), 0.0)) * k;
   float crack = 1.0 - min(1.0, abs(n3(vRock * 1.7 + 3.0) - 0.5) * 9.0);
   col += mix(uColB, uColA, 0.4) * crack * crack * crack * crack * smoothstep(0.35, 0.7, a) * vHot * (0.15 + 0.7 * uHit.y) * (uStone.w > 0.5 ? 0.25 : 0.8);
   gl_FragColor = vec4(col * (1.0 - uHit.w), 1.0);
@@ -923,7 +927,7 @@ void main() {
     p.x += 1.4 * sin(uSkyTime * (0.13 + 0.17 * c) + 90.0 * a);
     p.z += drift;
     vel *= 0.7 + 0.6 * c;
-    float big = pow(c, 5.0);
+    float big = pow(max(c, 0.0), 5.0);
     size = 0.03 + 0.05 * a + 0.46 * big;
     light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.1, 0.20, smoothstep(0.0, 0.3, big)) * here * (1.0 + 0.9 * uHit.y + uVocal);
   } else if (kind < 2.6) {
@@ -961,9 +965,9 @@ vec3 course(float q) {
   float t = q * q * (0.35 + 0.65 * q), s = 1.0 - t;                 // slow near us, where it is large
   return a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
 }
-float headAt(float b) { return 1.12 * (1.0 - pow(1.0 - clamp(b / 3.4, 0.0, 1.0), 2.2)); }
+float headAt(float b) { return 1.12 * (1.0 - pow(clamp(1.0 - b / 3.4, 0.0, 1.0), 2.2)); }
 float tailAt(float b) { float x = clamp((b - 7.0) / 7.0, 0.0, 1.0); return x * x; }
-float wideAt(float q) { return mix(3.2, uFlood.z, pow(q, 5.0)) * (1.0 - 0.35 * exp(-(q - 0.35) * (q - 0.35) * 14.0)); }
+float wideAt(float q) { return mix(3.2, uFlood.z, pow(max(q, 0.0), 5.0)) * (1.0 - 0.35 * exp(-(q - 0.35) * (q - 0.35) * 14.0)); }
 `;
 const SPRAY_VS = /* glsl */ `
 uniform vec4 uRoll;
@@ -979,11 +983,11 @@ void main() {
     float age = mod(uJet.x - mod(n, 4.0), 4.0) - 0.35 * k * k;
     float v = (2.6 + 4.2 * c) * (0.6 + 0.4 * uJet.y), high = v * age - 1.9 * age * age;
     if (age < 0.0 || high < 0.0) { none(); return; }
-    float side = seed.x < 0.5 ? -1.0 : 1.0, th = seed.z * TAU, out1 = (0.10 + 0.55 * a * a) * age;
+    float side = seed.x < 0.5 ? -1.0 : 1.0, th = seed.z * TAU, out1 = 0.22 * a + (0.12 + 0.50 * a * a) * age;
     vec3 at = vec3(riverX(z) + side * (riverW(z) + 0.7) - uRoll.x, 0.35 - uRoll.z - along * along * ${g(0.5 / MOON_R)}, -along);
     float was = max(age - 0.05, 0.0);
     vec3 now = at + vec3(cos(th) * out1, high, sin(th) * out1), old = at + vec3(cos(th) * out1, v * was - 1.9 * was * was, sin(th) * out1);
-    streak(now, old, 0.03 + 0.045 * a * a, col * 0.95 * min(uJet.y, 1.0) * exp(-age * 0.55) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(2.0, 9.0, along) * (0.2 + 0.8 * clear(now)));
+    streak(now, old, 0.03 + 0.045 * a * a, col * 0.95 * min(uJet.y, 1.0) * exp(-age * 0.45) * smoothstep(0.02, 0.40, age) * (0.30 + 0.70 * smoothstep(0.0, 1.6, high)) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(5.0, 16.0, along) * (0.2 + 0.8 * clear(now)));
     return;
   }
   if (seed.w < 0.42) {
@@ -1004,7 +1008,7 @@ void main() {
   float dq = 0.010, wide = wideAt(q);
   vec3 now = course(q), old = course(max(q - dq, 0.0)), dir = normalize(now - old + vec3(0.0, 1e-4, 0.0));
   vec3 x = normalize(cross(dir, vec3(0.2, 0.1, 1.0))), y = cross(dir, x);
-  float an = seed.y * TAU + q * 9.0 - b * 1.4, r = wide * (0.35 + 1.15 * pow(seed.z, 1.6));
+  float an = seed.y * TAU + q * 9.0 - b * 1.4, r = wide * (0.35 + 1.15 * pow(max(seed.z, 0.0), 1.6));
   vec3 off = (x * cos(an) + y * sin(an)) * r;
   float dist = length(now);
   streak(now + off, old + off * 0.995, (0.03 + 0.05 * a) * (1.0 + dist * 0.016), col * 0.55 * uFlood.y);
@@ -1043,7 +1047,7 @@ void main() {
   if (dot(n, V) > 0.0) n = -n;
   float fres = 0.35 + 0.65 * pow(1.0 - sat(dot(-V, n)), 2.0);
   vec3 col = mirrorSky(vPos, reflect(V, n)) * silver() * fres * 1.4;
-  col += silver() * (0.05 + 0.75 * pow(torn, 4.0)) + mix(uColC, uColB, 0.5) * 0.06;
+  col += silver() * (0.05 + 0.75 * pow(sat(torn), 4.0)) + mix(uColC, uColB, 0.5) * 0.06;
   col += silver() * exp(-abs(q - headAt(b)) * 30.0) * 0.8;
   gl_FragColor = vec4(col * alpha * (1.0 - uHit.w), alpha);
 }`;
@@ -1271,7 +1275,7 @@ export class ChillwavePlanet implements Scene {
       } else this.gone += beats;
       const w = left(this.gone / this.over);
       KEYS.forEach((k) => { L[k] = to[k] + (this.held[k] - to[k]) * w; });
-      if (f.variant !== this.lastVariant) { this.star = 0; this.starSeed = (this.starSeed + 1.618) % 97; } else this.star = Math.min(9, this.star + beats / 7);
+      if (f.variant !== this.lastVariant && this.star >= 1) { this.star = 0; this.starSeed = (this.starSeed + 1.618) % 97; } else this.star = Math.min(9, this.star + beats / 7);
     }
     this.lastVariant = f.variant;
     this.hit = s.chapter === 'drop' ? Math.max(0, now.beatsIn) : Math.min(99, this.hit + beats);
@@ -1353,21 +1357,21 @@ export class ChillwavePlanet implements Scene {
     // the hit throws every stone up and away; they are back on the ground (or on the ring) a while after
     const thrown = this.hit < 13;
     this.back = thrown ? 0 : Math.min(1, this.back + beats / 6);
-    u.uStone.value.set(L.lift, onRing ? over2 : thrown ? this.hit : -1, (thrown ? 1 : smooth(0, 1, this.back)) * (onRing ? smooth(160, 40, over2) : smooth(700, 90, h)) * swap, onRing ? 1 : 0);
+    u.uStone.value.set(L.lift, onRing ? over2 : thrown ? this.hit : -1, (thrown ? 1 - smooth(9, 13, this.hit) : smooth(0, 1, this.back)) * (onRing ? smooth(160, 40, over2) : smooth(700, 90, h)) * swap, onRing ? 1 : 0);
     this.stones.visible = u.uStone.value.z > 0.001;
     u.uRingRun.value = ringRun;
     const bps = a.bpm / 60;
     u.uShutter.value = 1 / 50;
     u.uNightDim.value = 1 - 0.6 * night;
     u.uDust.value.set(L.dust * swap, L.sand * swap, L.rain * swap, L.speed * bps * (onRing ? 3 : 1));
-    u.uFlow.value.set(this.rise, this.fall, this.drift * (onRing ? 4 : 1), onRing && over2 < 60 ? 1 : 0);
+    u.uFlow.value.set(this.rise, this.fall, this.drift * (onRing ? 4 : 1), onRing ? 1 : 0);
     // the river in the air
     const flood = this.hit < 15 ? smooth(15, 12.5, this.hit) * (s.chapter === 'drop' ? 1 : smooth(3, 0, this.gone)) : 0;
     const jets = L.jets * (1 - L.surf) * Math.min(1, a.intensity * 1.3) * smooth(60, 25, h) * day;
     u.uJet.value.set(a.barPhase * 4, jets);
     this.sheets.visible = flood > 0.001;
     this.spray.visible = flood > 0.001 || jets > 0.01;
-    const ax = L.ring2 > 0.5 ? 'B' : '', e1 = u['uE1' + ax].value as THREE.Vector3, e2 = u['uE2' + ax].value as THREE.Vector3, ringB = ax ? u.uRingB.value : u.uRing.value;
+    const ax = s.drops > 1 ? 'B' : '', e1 = u['uE1' + ax].value as THREE.Vector3, e2 = u['uE2' + ax].value as THREE.Vector3, ringB = ax ? u.uRingB.value : u.uRing.value;
     const mid = (ringB.x + ringB.y) / 2 * PLANET_R;
     (u.uEntry.value as THREE.Vector3).set(P.x + e1.x * mid, P.y + e1.y * mid, P.z + e1.z * mid);
     (u.uAlong.value as THREE.Vector3).copy(e2);
@@ -1375,7 +1379,7 @@ export class ChillwavePlanet implements Scene {
     u.uFlood.value.set(this.hit, flood * day, (ringB.y - ringB.x) * 0.42 * PLANET_R, 0);
 
     const foot = u.uFoot.value as THREE.Vector3, far = foot.length();
-    u.uBang.value.set(foot.x / far, foot.y / far, foot.z / far, 1.5 * Math.exp(-this.hit * 2.4) * day);
+    u.uBang.value.set(foot.x / far, foot.y / far, foot.z / far, 1.5 * Math.exp(-this.hit * 2.8) * day);
 
     // ---- The logo: placed on the screen, turned a little in space ----
     const D = 40, half = L.lw * tan * this.aspect * D;
