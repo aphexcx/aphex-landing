@@ -1666,6 +1666,7 @@ export class CyberFuji extends Base {
   private sinceStrike = 99;  // beats since the last lightning
   private bang = bangOf(STORY_AT_REST, 0.45);
   private surge = 0;
+  private more = 0;
   private hush = 0;
 
   private w: Uni = {  // shared by every material of the place
@@ -1900,7 +1901,7 @@ export class CyberFuji extends Base {
     // Every pulse is the beat clock's, never the raw kick's: a roll's kicks come four and eight times a beat, and light on
     // each of them would be a strobe
     const pump = clamp01(a.beat) * lvl;
-    const drop = s.chapter === 'drop', more = stakes(s), after = s.drops > 0 ? 1 : 0;
+    const drop = s.chapter === 'drop';
 
     // ---- a story that begins, or a show that comes back after it was away: it is there at once, as a new one would be ----
     const away = a.time - this.lastTime;
@@ -1929,10 +1930,12 @@ export class CyberFuji extends Base {
       const slow = k === 'rise' && to[k] < at[k] ? 10 : SLOW[k] || GLIDE; // lanterns come down as slowly as paper does
       at[k] = fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / slow));
     }
+    // how big it has become: a drop says it at once, a drop taken back lets it go slowly
+    const more = this.more = drop || fresh ? stakes(s) : this.more + (stakes(s) - this.more) * (1 - Math.exp(-beats / 3));
     // the bang is the drop's; whatever is left of it when the story goes elsewhere dies away, and never in one frame
     const bang = this.bang, now = bangOf(told, spb), fade = 1 - Math.exp(-beats / 1.2);
     for (const k of BANG_KEYS) bang[k] = drop || fresh ? now[k] : k === 'ring' ? bang[k] : bang[k] + (now[k] - bang[k]) * fade;
-    const surge = this.surge = fresh ? 0 : Math.max(surgeOf(s, count), this.surge * Math.exp(-beats / 1.2));
+    const surge = this.surge = fresh ? 0 : Math.max(Math.min(surgeOf(s, count), this.surge + beats / 0.15), this.surge * Math.exp(-beats / 1.2));
     const hush = hushOf(s);
     this.hush = drop || fresh ? hush : this.hush + (hush - this.hush) * (1 - Math.exp(-beats / (hush > this.hush ? 0.12 : 1.5)));
     const dim = 1 - 0.85 * this.hush;
@@ -1958,7 +1961,7 @@ export class CyberFuji extends Base {
     this.slats = (this.slats + dt * 0.10) % 1;
     this.flow = (this.flow + dt * (0.05 + 0.13 * l.lava)) % 1;
     this.ashRise = (this.ashRise + dt * (0.028 + 0.05 * l.fire + 0.12 * bang.flash)) % 1;
-    this.fell = mod(this.fell + dt * (0.95 - 4.2 * (s.chapter === 'build' ? l.rise : 0) + 1.6 * l.fire), 224);
+    this.fell = mod(this.fell + dt * (0.95 - 4.2 * l.rise * clamp01(l.tremble * 1.5) + 1.6 * l.fire), 224);
     this.wind = (this.wind + dt * (0.8 + 1.6 * l.fire)) % 448;
     const shoot = this.shootU.value;
     if (a.onPhrase && l.stars > 0.4) {
@@ -2028,7 +2031,7 @@ export class CyberFuji extends Base {
     this.beams[1].beam.value.set((Math.max(0, bang.pillar - 0.1) + 0.6 * surge) * 0.55 * more, bang.width * 0.5, 0, 0);
     this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), ramp(l.ash, 0.2, 0.8));
     this.throwU.value.set(mod(count, 64), spb, 0.85 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
-    this.throwB.value.set(drop ? this.sinceHit : 1e3, 0.28 * more, this.ventY, 0);
+    this.throwB.value.set(this.sinceHit, 0.28 * more, this.ventY, 0);
 
     // in the air
     const cp = this.camera.position;

@@ -355,6 +355,7 @@ test('a drop called off, a jump out of the hit, a build that ends in its breath:
   const cases: Array<[string, (n: number) => Story, Chapter]> = [
     ['out of the drop, a beat in', function (n) { return story('drop', { beatsIn: n * 0.5, p: 0.05 }); }, 'breakdown'],
     ['out of the drop, a beat in, to the outro', function (n) { return story('drop', { beatsIn: n * 0.5, p: 0.05 }); }, 'outro'],
+    ['out of a second drop that never was', function (n) { return story('drop', { beatsIn: n * 1.5, p: 0.1, drops: 2 }); }, 'breakdown'],
     ['out of a surge', function (n) { return story('peak', { beatsIn: 30 + n }); }, 'breakdown'],
     ['out of the breath', function (n) { return story('build', { p: 0.99, beatsIn: 31, toDrop: 0.2 * (2 - n) + 0.1, source: 'decks' }); }, 'breakdown'],
   ];
@@ -362,12 +363,14 @@ test('a drop called off, a jump out of the hit, a build that ends in its breath:
     // without the beat's own pulse: that is meant to come on at once
     const quiet = function (b: number): Partial<Frame> { return { audio: clock(174, b, 1 / 60, { beat: 0, kick: 0 }) }; };
     const s = pinned(), beat = play(s, 174, 62, 2 * 60 / 174, function (n) { return at(n); }, undefined, quiet);
-    let last: number[] | null = null, y = 0;
-    const lights = function (): number[] { return [uniform(s, 'uWay')[0], uniform(s, 'uHeat')[1], uniform(s, 'uHeat')[0], uniform(s, 'uBody')[2], uniform(s, 'uBeam')[0], uniform(s, 'uGrid')[0], uniform(s, 'uSky')[1]]; };
+    let last: number[] | null = null, y = 0, air = uniform(s, 'uThrowB')[0];
+    const lights = function (): number[] { return [uniform(s, 'uWay')[0], uniform(s, 'uHeat')[1], uniform(s, 'uHeat')[0], uniform(s, 'uBody')[2], uniform(s, 'uBeam')[0], uniform(s, 'uGrid')[0], uniform(s, 'uSky')[1], uniform(s, 'uCrack')[2], uniform(s, 'uThrow')[3], uniform(s, 'uMolten')[0], s.camera.fov / 20]; };
     last = lights(); y = s.logo.position.y;
     play(s, 174, beat + 0.048, 1.5, function (n) { return story(to, { beatsIn: n, p: n / 32, drops: 1, from: 'drop' }); }, function (_b, i) {
       const now = lights();
       now.forEach(function (v, k) { assert.ok(Math.abs(v - last![k]) < 0.14, name + ', frame ' + i + ': light ' + k + ' from ' + last![k] + ' to ' + v); });
+      assert.ok(uniform(s, 'uThrowB')[0] >= air - 1e-9 && uniform(s, 'uThrowB')[0] < air + 0.2, name + ': no stone is in the air that was not thrown');
+      air = uniform(s, 'uThrowB')[0];
       assert.ok(Math.abs(s.logo.position.y - y) < 2.5, name + ', frame ' + i + ': the logo from ' + y + ' to ' + s.logo.position.y);
       last = now; y = s.logo.position.y;
     }, quiet);
