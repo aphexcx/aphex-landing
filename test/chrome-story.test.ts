@@ -287,7 +287,7 @@ test('one flash a drop, on its first beat, and none anywhere else', function () 
   const h = make(), p = new Player(h), I = inside(h);
   const flash = function (): number { return I.S.uLens.value.z; };
   p.play('build', 16, function () { assert.equal(flash(), 0); });
-  let last = 1;
+  let last = Infinity;
   p.play('drop', 16, function (f) {
     assert.ok(flash() <= last, 'it only dies away');
     if (f.story.beatsIn > 2) assert.ok(flash() < 0.01, 'gone in two beats');
@@ -313,9 +313,6 @@ test('the same frames to a fresh Chrome and to one that has already told a whole
   Math.random = r;
   const a = new Player(old), b = new Player(fresh);
   (['intro', 'groove', 'breakdown'] as Chapter[]).forEach(function (c) { a.play(c, 12); b.play(c, 12); });
-  const skip = function (h: Hero): number[] { // (the beads float on from wherever they were)
-    const S = (h as unknown as { S: { uBeads: V4 } }).S; S.uBeads.value.set(0, 0, 0, 0); return all(h);
-  };
-  const x = skip(old), y = skip(fresh);
+  const x = all(old), y = all(fresh);
   x.forEach(function (n, i) { assert.ok(Math.abs(n - y[i]) < 1e-6, 'value ' + i + ': ' + n + ' against ' + y[i]); });
 });

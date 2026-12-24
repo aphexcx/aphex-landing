@@ -235,7 +235,7 @@ uniform vec2 uPx;                    // the size in pixels of the picture being 
 uniform vec3 uR0, uR1, uR2;          // routed palette: ring, lasers, gates/floor
 uniform vec4 uLv;                    // how much light: hall (gates, floor lines, fins), ring, studio, haze
 uniform vec2 uAir;                   // how thick the air is; the wave of light that runs down the hall on the beat
-uniform float uGateTravel, uGateShape, uRingShape, uRingShapeB, uRingMorph, uRingSpin, uCalm, uRingPulse, uGateFlash;
+uniform float uGateTravel, uGateShape, uRingShape, uRingShapeB, uRingMorph, uRingSpin, uRingPulse, uGateFlash;
 uniform vec2 uSweep, uSweepAmt;      // light sweeps behind the camera: bar sweep, slow sweep
 uniform vec4 uBeamA[NB];             // origin.xyz, brightness
 uniform vec4 uBeamB[NB];             // direction.xyz, colour (0..1: lasers to ring colour)
@@ -1582,7 +1582,6 @@ export class Hero extends Base {
     uRingSpin: { value: 0 },
     uRingPulse: { value: 0 },
     uGateFlash: { value: 0 },
-    uCalm: { value: 0 },
     uSweep: { value: new THREE.Vector2() },
     uSweepAmt: { value: new THREE.Vector2() },
     uBeamA: { value: [] as THREE.Vector4[] },
@@ -1843,6 +1842,7 @@ export class Hero extends Base {
     this.opening.fill(0);
     this.S.uDoor.value.fill(0);
     this.S.uRip.value.forEach(function (r) { r.set(0, 0, RIPPLE_LIFE, 0); });
+    this.S.uBeads.value.set(0, 0, 0, 0);
     this.ripNext = 0; this.drip = 0; this.dice = 1;
     this.prog.fill(0);
   }
@@ -2058,7 +2058,6 @@ export class Hero extends Base {
     this.spinA = (this.spinA + ds * 0.5) % SPIN_WRAPS.laser;
     this.spinB = (this.spinB + ds * 1.3) % SPIN_WRAPS.laser;
     S.uRingSpin.value = this.ringSpin;
-    S.uCalm.value = calm;
     S.uBeatIdx.value = ((a.beatIndex % 192) + 192) % 192;
     S.uRim.value = kick * 0.6 + bang * 0.6;
 
