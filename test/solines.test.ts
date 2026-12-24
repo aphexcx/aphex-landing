@@ -331,16 +331,18 @@ test('Solines shaders: no pow() of a bare difference (a rounding takes it under 
 
 // ---- The camera rides what the shaders draw: the sea's height and the ride's way are written twice, and agree ----
 
+const SHADERS = new Solines().materials().reduce((o: string[], m) => o.concat(m.vertexShader, m.fragmentShader), []);
 /** A GLSL function's text from the scene's shaders, run as JavaScript (floats, vec2 and the built-ins they use). */
 function shaderFn(name: string, args: string[], env: Record<string, unknown>): (...a: unknown[]) => unknown {
-  const src = new Solines().materials()[1].vertexShader;
-  const at = src.search(new RegExp('(float|vec2) ' + name + '\\('));
+  const re = new RegExp('(float|vec2) ' + name + '\\(');
+  const src = SHADERS.filter((x) => re.test(x))[0] || '';
+  const at = src.search(re);
   assert.ok(at >= 0, name + ' is in the shader');
   let i = src.indexOf('{', at), depth = 0;
   const from = i;
   do { depth += src[i] === '{' ? 1 : src[i] === '}' ? -1 : 0; i++; } while (depth > 0);
   const body = src.slice(from, i).replace(/\/\/[^\n]*/g, '').replace(/\bfloat (\w+) =/g, 'let $1 =');
-  const math = 'const sin = Math.sin, cos = Math.cos, exp = Math.exp, TAU = 6.28318531, sq = (x) => x * x, vec2 = (x, y) => ({ x, y }),' +
+  const math = 'const sin = Math.sin, cos = Math.cos, exp = Math.exp, abs = Math.abs, min = Math.min, max = Math.max, DZ = 3.2, TAU = 6.28318531, sq = (x) => x * x, vec2 = (x, y) => ({ x, y }),' +
     'clamp = (x, a, b) => Math.min(b, Math.max(a, x)), smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };';
   return new Function(...Object.keys(env), math + 'return function (' + args.join(',') + ') ' + body + ';')(...Object.values(env)) as (...a: unknown[]) => unknown;
 }
@@ -567,6 +569,73 @@ test('Solines moves: leaving from the climb, the wave lies down as the sun sets 
 test('Solines moves: the glass logo stays in the dusk as the sun sets behind it', function () {
   const src = new Solines().materials()[0].fragmentShader;
   assert.ok(/q\.y \+= sink;/.test(src) && /uGlass\.x - uSun\.x \+ uMove2\.x/.test(src), 'what counts from the sunk sun counts its way down back in');
+});
+
+test('Solines: what dims lines before the logo asks whether the logo is seen: never on the water, never where the giant wave stands before it', function () {
+  const s = fresh();
+  const seen1 = (): (t: number, e: number) => number => shaderFn('skySeen', ['t', 'e'], { uGiant: s.u.uGiant.value, uEye: s.u.uEye.value }) as (t: number, e: number) => number;
+  let looked = 0;
+  play(s, [['drop', 4], ['peak', 4], ['build', 64]], function (f) {
+    if (f.story.chapter !== 'build' || f.story.p < 0.62 || f.audio.beatPhase > 0.04) return;
+    const sky = seen1(), sun = s.u.uSun.value;
+    for (let x = -0.9; x <= 0.91; x += 0.3) for (const y of [-0.18, 0, 0.18]) { looked++; const v = sky(x * sun.w, sun.x + y * sun.w); assert.ok(v < 0.05, 'p ' + f.story.p.toFixed(2) + ': the word\'s box at ' + x.toFixed(1) + ', ' + y + ' is called sky: ' + v.toFixed(2)); }
+    assert.ok(sky(0, 1.6) > 0.99, 'high over the crest is sky');
+  }, { drops: 1 });
+  assert.ok(looked > 200, 'looked at ' + looked);
+  play(s, [['drop', 6]], () => { /* */ });
+  assert.ok(seen1()(0.5, s.u.uSun.value.x) > 0.99, 'at the drop the word stands in the open sky');
+  // and every line says how much it is in the air: those on the water never stand before the sky
+  const lines = new Solines().materials().filter((m) => /void look\(float u, vec3 p\)/.test(m.vertexShader));
+  assert.equal(lines.length, 5, 'the lines, their mirror, the track, the arches, the sparks');
+  for (const m of lines) { assert.ok(/gAir = /.test(m.vertexShader), 'says how much it is in the air'); assert.ok(/clearOf\(gl_FragCoord\.xy, vAir\)/.test(m.fragmentShader)); }
+  for (const m of new Solines().materials()) assert.ok(!/clearOf\(gl_FragCoord\.xy\)/.test(m.fragmentShader), 'no mask without the question');
+});
+
+test('Solines shaders: no shader reads the story\'s own uniforms: they snap on a change of chapter, the scene\'s numbers glide', function () {
+  for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
+    const own = src.slice(src.indexOf('precision highp float;'));
+    assert.deepEqual(own.match(/\bu(Chapter|ChapterP|Build|ToDrop|Drops|Vocal)\b/g) || [], []);
+  }
+});
+
+test('Solines shaders: no share of the scene\'s state is cut at a threshold: what cross-fades does so everywhere', function () {
+  for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
+    const own = src.slice(src.indexOf('precision highp float;')).replace(/\/\/[^\n]*/g, '');
+    assert.deepEqual(own.match(/(?<!smooth)step\([\d.]+, u(?:Sun|Glass|Air|Rail|Line|Crest)\b[^)]*\)/g) || [], []);
+  }
+});
+
+test('Solines: in the intro a line once lit stays lit as we travel, and none comes on in one frame', function () {
+  const s = fresh();
+  const lit = new Map<string, number>();
+  let worst = 0, on = 0;
+  const litAt = shaderFn('litAt', ['order', 'count'], {}) as (order: number, count: number) => number;
+  play(s, [['intro', 16], ['groove', 1], ['outro', 1], ['intro', 64]], function (f, beat) {
+    if (f.story.entered) lit.clear();
+    if (f.story.chapter !== 'intro' || f.story.beatsIn < 5) return;       // (into a second intro the lines go out first)
+    const e = s.u.uEye.value, count = s.u.uLine.value.z;
+    const order = shaderFn('orderOf', ['n', 'k', 'rnd'], { uEye: e, uFirst: s.u.uFirst.value }) as (n: number, k: number, rnd: number) => number;
+    for (let n = 1; n < 40; n++) for (const k of [0, 2, 4]) {
+      const v = litAt(order(n, k, 0.5), count), id = (e.w + n) + ':' + k, was = lit.get(id);
+      if (was !== undefined) { worst = Math.max(worst, Math.abs(v - was)); assert.ok(v > was - 1e-6, 'bundle ' + id + ' goes out again at beat ' + beat.toFixed(2)); }
+      lit.set(id, v);
+      if (v > 0.99) on++;
+    }
+  });
+  assert.ok(s.u.uEye.value.w >= 5, 'we travelled: ' + s.u.uEye.value.w);
+  assert.ok(on > 1000 && worst < 0.2, 'the largest step in a frame is ' + worst.toFixed(2));
+});
+
+test('Solines: the drop\'s first frame is the drop, whole, also when the engine sets its beat clock back on it', function () {
+  const s = fresh();
+  const n = Math.round(20 * 3600 / BPM);
+  for (let i = 0; i < n; i++) at1(s, i, { chapter: 'build', p: 0.9 * i / n, beatsIn: i * BPM / 3600 });
+  const f = tick(BPM, n, { story: Object.assign({}, STORY_AT_REST, { chapter: 'drop' as Chapter, p: 0, beatsIn: 0, drops: 1, entered: true, from: 'build' as Chapter }) });
+  f.audio.beatPos = Math.floor(f.audio.beatPos - 0.3); f.audio.beatPhase = 0; f.audio.beatIndex = 0; f.audio.onDrop = true;
+  s.update(f);
+  const u = s.u;
+  assert.ok(u.uLens.value.z > 2.5, 'the bang');
+  assert.ok(u.uSun.value.z === 1 && u.uSun.value.w > 0.9 && u.uGiant.value.x === 0 && u.uRide.value.z === 1 && u.uGlass.value.z === 0, 'and the word, the ride, no wave: word ' + u.uSun.value.z + ', wave ' + u.uGiant.value.x.toFixed(1));
 });
 
 test('Solines: on the drop the sun is the logo inside half a beat, whatever came before', function () {

@@ -73,7 +73,9 @@ uniform vec4 uSun2;         // its light, its corona, its rays, the dusk it ligh
 uniform vec4 uGlass;        // the glass logo: height over the horizon, half width, how much of it, dark 1 .. white-hot 0
 uniform vec4 uAiry;         // stars, clouds, halo, haze
 uniform float uCrest;       // 1: only the crests of the swells are lit
-uniform vec4 uView;         // tan of half the view's height, its aspect, half the width a line spans per unit of distance, the crest's elevation
+uniform vec4 uRail;         // the rails on the water: their light, how far they reach; how much the track is the ride's own (0..1); the light through the giant wave's crest
+uniform float uFirst;       // the intro's first line of light: how far ahead it lies, in bundles
+uniform vec4 uView;         // tan of half the view's height, its aspect, half the width a line spans per unit of distance
 uniform vec4 uMove;         // its own move: the light's front (0 the horizon, 1 the frame's edge), half its width, the crest's light, its fling
 uniform vec4 uMove2;        // how far the sun has sunk, the sunset, the light gone from the sea, 1 while a move is drawn
 uniform mat3 uCam;          // the camera's right, up and back
@@ -164,21 +166,32 @@ float sunSoft(vec2 q, float blur) {
 }
 vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x + uMove2.x)) / max(uGlass.y, 1e-3); }
 
-// What passes before the logo dims: the letters are read through the ride, the waves and the curtains.
-float clearOf(vec2 frag) {
+// Is the sky seen there, or does the sea or the giant wave stand before it? t: sideways, e: upwards (tangents, level).
+float skySeen(float t, float e) {
+  float ground = 0.0;
+  if (uGiant.x > 0.0) ground = max(0.0, (uGiant.x * exp(-sq((uEye.x + t * uGiant.y) / uGiant.w)) - uEye.y) / max(uGiant.y, 1.0));
+  return smoothstep(ground - 0.015, ground + 0.03, e);
+}
+float skySeenAt(vec3 dir) { return dir.z < -0.05 ? skySeen(dir.x / -dir.z, dir.y / -dir.z) : 1.0; }
+
+// What passes through the air before the logo dims, so the letters are read through the ride, the arches and the curtains.
+// air: how much of it is in the air (0: it lies on the water, which hides the logo itself).
+float clearOf(vec2 frag, float air) {
+  if (air <= 0.0) return 1.0;
   vec2 v = (frag / uRes * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
-  vec2 q = sunQ(normalize(uCam * vec3(v, -1.0)));
+  vec3 dir = normalize(uCam * vec3(v, -1.0));
+  vec2 q = sunQ(dir);
   q.y += uMove2.x;
-  float keep = 1.0;
+  float dim = 0.0;
   if (uSun.z > 0.0) {
     vec2 a = abs(q / uSun.w);
-    keep -= 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08, a.x)) * (1.0 - smoothstep(0.20, 0.30, a.y));
+    dim += 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08, a.x)) * (1.0 - smoothstep(0.20, 0.30, a.y));
   }
   if (uGlass.z > 0.0) {
     vec2 b = abs(glassP(q));
-    keep -= 0.80 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
+    dim += 0.80 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
   }
-  return clamp(keep, 0.0, 1.0);
+  return 1.0 - clamp(dim, 0.0, 1.0) * clamp(air, 0.0, 1.0) * skySeenAt(dir);
 }
 
 // The dusk: the original's gradient around the sun, a band of haze on the horizon, no detail (the water mirrors it)
@@ -289,6 +302,12 @@ vec3 sunOver(vec3 sky, vec2 q, float word, float px) {
   float in01 = 1.0 - smoothstep(-px, px, sd);
   return in01 > 0.0 ? mix(c, sunFace(q, sd), in01 * smoothstep(0.0, 0.08, uSun2.x)) : c;
 }
+/** One of the two suns as the glass bends it. */
+vec3 sunBent(vec3 sky, vec2 q, float word, float px) {
+  gWord = word;
+  float sd = sunDist(q);
+  return mix(sky + corona(q, sd) * 0.6, sunFace(q, sd), 1.0 - smoothstep(-px, px, sd));
+}
 void main() {
   vec2 v = (vUv * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
   vec3 dir = normalize(uCam * vec3(v, -1.0));
@@ -303,7 +322,6 @@ void main() {
     if (uSun.z < 1.0) col = sunOver(bare, q, 0.0, px);
     if (uSun.z > 0.0) col = mix(col, sunOver(bare, q, 1.0, px), smoothstep(0.0, 1.0, uSun.z));
   }
-  gWord = step(0.5, uSun.z);                                                   // what the glass bends
   // the glass logo: a rounded bevel from the distance field, the sky and the sun bent in it
   if (uGlass.z > 0.003 && abs(q.x) < uGlass.y * 1.4) {
     vec2 lp = glassP(q);
@@ -321,8 +339,9 @@ void main() {
       vec3 n = normalize(vec3(gr * slope * 0.6, 1.0));
       vec2 bq = q - n.xy * 0.16 * uGlass.y;
       vec3 behind = skyAt(normalize(dir - uCam * vec3(n.xy * 0.10 * uGlass.y, 0.0)), bq, 0.0);
-      float bs = sunDist(bq);
-      behind = mix(behind + corona(bq, bs) * 0.6, sunFace(bq, bs), 1.0 - smoothstep(-px, px, bs));
+      if (uSun.z <= 0.0) behind = sunBent(behind, bq, 0.0, px);
+      else if (uSun.z >= 1.0) behind = sunBent(behind, bq, 1.0, px);
+      else behind = mix(sunBent(behind, bq, 0.0, px), sunBent(behind, bq, 1.0, px), smoothstep(0.0, 1.0, uSun.z));
       float ecl = uGlass.w;
       vec3 face = behind * mix(0.30, 0.035, ecl) + mix(uMidC, uHot, 0.35 + 0.35 * t) * (1.0 - ecl) * 1.5 * uSun2.w;
       vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
@@ -406,7 +425,7 @@ void main() {
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
   float thin = gi / max(uGiant.x, 1e-3);
   float lace = 0.55 + 0.9 * texture2D(uNoise, w * vec2(0.05, 0.0125) + vec2(0.0, t * 0.01)).x;
-  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * (0.7 + 0.7 * uBuild) * uSun2.x * (1.0 - uMove2.y);
+  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * uRail.w * uSun2.x * (1.0 - uMove2.y);
   float streak = texture2D(uNoise, w * vec2(0.22, 0.0125)).y * 0.6 + texture2D(uNoise, w * vec2(0.61, 0.025) + 0.3).z * 0.4;
   col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * (0.5 + 0.8 * uKick * uInt) * (1.0 - uMove2.z);
   float sw = smoothstep(0.3, 1.2, h0 - gi) * back;
@@ -442,7 +461,8 @@ attribute float aIdx;    // which line
 centroid varying vec3 vCol;
 centroid varying float vSide;
 centroid varying float vWide;   // half the ribbon over half the core
-float gWide = 1.0;
+centroid varying float vAir;    // how much it is in the air (0: on the water)
+float gWide = 1.0, gAir = 0.0;
 ${body}
 void main() {
   float u = aRib.x;
@@ -452,7 +472,7 @@ void main() {
   look(u, p);
   mat4 vp = projectionMatrix * viewMatrix;
   vec4 a = vp * vec4(p.x, p.y, -p.z, 1.0), b = vp * vec4(p2.x, p2.y, -p2.z, 1.0);
-  vSide = aRib.y; vWide = 7.0;
+  vSide = aRib.y; vWide = 7.0; vAir = gAir;
   if (a.w < 0.15 || b.w < 0.15 || dot(vCol, vec3(1.0)) < 1e-4) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
   vec2 dir = (b.xy / b.w - a.xy / a.w) * uRes;
   dir = dir / max(length(dir), 1e-4);
@@ -465,13 +485,14 @@ const LINE_FS = SKY + /* glsl */ `
 centroid varying vec3 vCol;
 centroid varying float vSide;
 centroid varying float vWide;
+centroid varying float vAir;
 void main() {
   // (seen end on, a ribbon is thinner than a pixel, and MSAA would read its varyings far outside it: hence centroid, and the clamps)
   float side = min(abs(vSide), 1.0);
   float r = side * vWide;
   float edge = 1.0 - side;
   float a = exp(-r * r * 0.9) + 0.16 * edge * edge / (1.0 + r * 0.6);
-  gl_FragColor = vec4(clamp(vCol, 0.0, 12.0) * a * clearOf(gl_FragCoord.xy), 1.0);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 12.0) * a * clearOf(gl_FragCoord.xy, vAir), 1.0);
 }`;
 
 /** One of the sea's lines: the original's wave, riding the swells; in a breakdown it lifts off and hangs in the sky. */
@@ -507,6 +528,13 @@ vec3 strand(float n, float k, float u) {
 }
 `;
 const seaLines = (mirror: boolean): string => STRAND + /* glsl */ `
+// when a line comes on in the intro: the first one, those beside it, then all (each keeps its turn as we travel past it)
+float orderOf(float n, float k, float rnd) {
+  float away = abs(n - uEye.z / DZ - uFirst);
+  return min(away * 6.0 + k * 1.2 + rnd * 3.0 * smoothstep(0.1, 0.9, away + k), 340.0);
+}
+// how far on it is when so many are (the later its turn, the more come on at once: the longer it takes)
+float litAt(float order, float count) { return smoothstep(order, order * 1.4 + 1.5, count); }
 vec3 at(float u) {
   vec3 p = strand(floor(aIdx / ${f1(LINES)}), mod(aIdx, ${f1(LINES)}), u);
   ${mirror ? 'p.y = -p.y;' : ''}
@@ -516,12 +544,13 @@ void look(float u, vec3 p) {
   float n = floor(aIdx / ${f1(LINES)}), k = mod(aIdx, ${f1(LINES)});
   float d = n * DZ - uEye.z;
   float id = mod(uEye.w + n + 4.0 * ${f1(IDS)}, ${f1(IDS)});
+  gAir = gUp;
   float fog = exp(-d * mix(0.021, 0.019, gUp));
   float near = smoothstep(0.8, 3.4, d);
   float far = 1.0 - smoothstep(${f1((BUNDLES - 8) * DZ)}, ${f1((BUNDLES - 1) * DZ)}, d);
   // the intro: one line, then the ones beside it, then all of them
-  float order = abs(n - 3.0) * 6.0 + k * 1.2 + gRnd.x * 3.0 * step(0.5, abs(n - 3.0) + k);
-  float lit = smoothstep(order, order + 1.5, uLine.z);
+  float order = orderOf(n, k, gRnd.x);
+  float lit = litAt(order, uLine.z);
   float cr = clamp((p.y - 0.5) * 0.5, 0.0, 1.0);
   float L = fog * near * far * lit * moveLight(d) * (1.0 + sweepAt(d) + 0.35 * cr) * (0.80 + 0.55 * uKick * uInt);
   float rise = 0.5 + 0.5 * seaAt(vec2(p.x, d)) / max(uSwa.x + uSwa.y + uSwa.z + uSwa.w, 0.05);
@@ -587,7 +616,7 @@ void main() {
   vec3 c = mix(uLn2 * 1.1, uLn, smoothstep(0.03, 0.4, v));
   c = mix(c, uOut * 0.9, smoothstep(0.35, 0.95, v));
   float L = ray * fall * clamp(vC.z, 0.0, 1.0) * dim;
-  gl_FragColor = vec4(c * L * clearOf(gl_FragCoord.xy), 1.0);
+  gl_FragColor = vec4(c * L * clearOf(gl_FragCoord.xy, 1.0), 1.0);
 }`;
 
 /**
@@ -595,7 +624,6 @@ void main() {
  * build the track alone is there, lying on the water: it draws itself up the face of the giant wave, over the crest.
  */
 const TRACK = /* glsl */ `
-uniform vec4 uRail;      // the rails on the water: their light, how far they reach; how much the track is the ride's own (0..1)
 vec3 laid(vec3 p, float l) {
   float x = l * (1.0 + 0.012 * p.z);
   vec3 w = vec3(x, seaAt(vec2(x, p.z)) + 0.20 + 0.004 * p.z, p.z);
@@ -630,6 +658,7 @@ vec3 at(float u) {
 }
 void look(float u, vec3 p) {
   float ds = p.z / RIDE, since = uRide.y;
+  gAir = uRail.z;                                                             // laid on the wave, or the ride's own
   float light = max(uRide.z, uRail.x * (1.0 - smoothstep(uRail.y * 0.8, uRail.y + 0.5, p.z))) * exp(-max(ds, 0.0) * 0.085) * smoothstep(-0.6, 0.6, ds) * (1.0 - uMove2.z);
   light *= 1.0 + 3.0 * (1.0 - uRail.z) * exp(-sq((p.z - uRail.y) * 0.4));                       // the end that is being laid burns
   float run = exp(-sq((ds - uPhase * 11.0) * 0.55)) * (1.0 - uPhase) * uInt;                   // a pulse of light runs ahead on every kick
@@ -673,6 +702,7 @@ vec3 at(float u) {
 }
 void look(float u, vec3 p) {
   float t = uTime;
+  gAir = 1.0;
   float ds = p.z / RIDE;
   float far = exp(-max(ds, 0.0) * 0.04) * (1.0 - smoothstep(8.5, 10.5, ds));
   float grow = 1.0 - smoothstep(4.5, 9.5, ds);                               // the second one ahead still climbs out of the sea
@@ -725,6 +755,7 @@ vec3 at(float u) {
   return vec3(uEye.x + dir.x * r, uEye.y + dir.y * r - 0.12 * b * b, 3.0 + dir.z * r);
 }
 void look(float u, vec3 p) {
+  gAir = 1.0;
   float h = hash11(aIdx * 3.31 + 2.0);
   vCol = mix(uLn2, uHot, 0.35 + 0.65 * h) * gL * (0.55 + 0.45 * u) * (1.0 - uMove2.z);
   gWide = gW * (1.0 + 3.0 / max(p.z, 2.0));
@@ -785,8 +816,7 @@ float sunLight(vec2 v) {
   vec2 q = sunQ(dn);
   q.y += uMove2.x;
   float L = sunSoft(q, 0.05 + 0.02 * uSun.w * uSun.z);
-  float ground = max(uView.w, 0.0) * exp(-sq(v.x * 0.55));                    // the crest of a giant wave hides it
-  L *= smoothstep(ground - 0.015, ground + 0.03, dn.y);
+  L *= skySeenAt(dn);                                                          // the sea hides it, and the crest of a giant wave
   if (uGlass.z > 0.003) L *= 1.0 - logoAt(glassP(q), 3.0) * uGlass.z * uGlass.w;
   return L;
 }
@@ -804,7 +834,7 @@ void main() {
     for (int i = 0; i < 22; i++) { sum += sunLight(q) * w; w *= 0.945; q += st; }
     float ry = sum / 22.0;
     float lump = 0.6 + 0.8 * fbm(vec2(atan(v.y - c.y, v.x - c.x + 1e-5) * 0.55, uTime * 0.006));   // some beams are stronger
-    float over = (1.0 - 0.9 * sunLight(v)) * (1.0 - 0.75 * uSun.z * exp(-dot(sunQ(uCam * vec3(v, -1.0)) / uSun.w * vec2(0.8, 2.0), sunQ(uCam * vec3(v, -1.0)) / uSun.w * vec2(0.8, 2.0)) * 1.2));                                    // they stream from it, not over it
+    float over = (1.0 - 0.9 * sunLight(v)) * (1.0 - 0.75 * uSun.z * skySeenAt(uCam * vec3(v, -1.0)) * exp(-dot(sunQ(uCam * vec3(v, -1.0)) / uSun.w * vec2(0.8, 2.0), sunQ(uCam * vec3(v, -1.0)) / uSun.w * vec2(0.8, 2.0)) * 1.2));                                    // they stream from it, not over it
     col += mix(uLn2, uHot, 0.30) * ry * ry * lump * over * uSun2.z * 0.62 * (1.0 + 0.4 * uBeat);
     vec2 dg = v * 62.0 + vec2(uTime * 0.6, uTime * 0.35);
     vec2 did = floor(dg);
@@ -848,8 +878,8 @@ interface Look {
   giant: number; crest: number; spray: number; tip: number;
   /** The rails up the giant wave: their light, how much of the way to its crest they are laid. */
   rail: number; laid: number;
-  /** How much of the page's colour split on the kick; the kick's jolt of the camera, the intro's trembling line, the outro's rings. */
-  split: number; jolt: number; tremble: number; rings: number;
+  /** How much of the page's colour split on the kick; the light through the giant wave's crest; the kick's jolt of the camera, the intro's trembling line, the outro's rings. */
+  split: number; lip: number; jolt: number; tremble: number; rings: number;
   /** The ride, its arches, sparks in the air, bubbles and how far they have risen. */
   ride: number; arch: number; spark: number; bubble: number; rise: number;
 }
@@ -869,7 +899,7 @@ const GROOVE: Look = {
   dusk: 1, stars: 0.15, clouds: 0.9, halo: 0, haze: 0.5,
   line: 1, wave: 1, count: 10, route: 0, crests: 0,
   lift: 0, veil: 0, tall: 1,
-  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0, split: 0.4, jolt: 0.004, tremble: 0, rings: 0,
+  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0, split: 0.4, lip: 0.7, jolt: 0.004, tremble: 0, rings: 0,
   ride: 0, arch: 0, spark: 0.25, bubble: 1, rise: 0,
 };
 
@@ -941,7 +971,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       glass: at.drops > 0 ? 0 : 1 - smooth((p - 0.42) / 0.26), glassY: 0.21, glassW: 0.28,   // (gone once the wave stands before it: its ends would peep out)
       dusk: 0.75 + 0.45 * climb, stars: 0.5 * (1 - climb), clouds: 0.5 + 0.4 * climb, haze: 0.5, wave: 1 + 0.15 * swell - 0.45 * climb, line: 1 + 0.15 * climb, route: again % 2 ? 1 : 0,
       giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45), tip: smooth((p - 0.965) / 0.035),
-      jolt: 0.004 + 0.006 * p * p, rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
+      jolt: 0.004 + 0.006 * p * p, lip: 0.7 + 0.7 * p, rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
       arch: 0, spark: 0.3 + 0.6 * p, bubble: 1 - climb,
     } as Partial<Look>);
   }
@@ -967,8 +997,8 @@ export function chapterLook(chapter: Chapter, at: At): Look {
 
 /** What falls with the drop's hit (a function of the beats since): it follows at once. */
 const FALLS: Array<keyof Look> = ['fov', 'wordW', 'hot', 'corona', 'rays', 'arch', 'split'];
-/** Beats a chapter takes to arrive from another one: the drop at once, a breakdown slowly. */
-const ARRIVE: Record<Chapter, number> = { intro: 4, groove: 6, breakdown: 10, build: 6, drop: 0.1, peak: 3, outro: 10 };
+/** Beats a chapter takes to arrive from another one: a breakdown slowly; the drop is there at once. */
+const ARRIVE: Record<Exclude<Chapter, 'drop'>, number> = { intro: 4, groove: 6, breakdown: 10, build: 6, peak: 3, outro: 10 };
 
 /** Height of a wave's crest (the shader's own, for the camera that rides it). */
 function crestOf(a: number): number { const c = 0.5 + 0.5 * Math.cos(a); return c * c * 1.3 + c * 0.7 - 1; }
@@ -1162,7 +1192,7 @@ export class Solines implements Scene {
     uCam: { value: new THREE.Matrix3() },
     uIn: { value: new THREE.Color() }, uOut: { value: new THREE.Color() }, uLn: { value: new THREE.Color() }, uLn2: { value: new THREE.Color() },
     uHot: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
-    uCrest: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
+    uCrest: { value: 0 }, uFirst: { value: 3 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
   private mirror: THREE.Mesh;
   private veils: THREE.Mesh;
@@ -1184,8 +1214,9 @@ export class Solines implements Scene {
   private high = 0;
   private deep = 0;
   private snap = true;
-  /** How far we have come over the water, in bundles of lines. */
+  /** How far we have come over the water, in bundles of lines; and the one with the intro's first line. */
   private way = 0;
+  private line = 3;
   /** The last beat position seen, when, and the music's position in its bars (0..64). */
   private beat = NaN;
   private seenAt = NaN;
@@ -1265,8 +1296,8 @@ export class Solines implements Scene {
       if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
       this.high = this.deep = 0;
       this.from = Object.assign({}, this.cur);
-      this.shift = first ? 1 : 0;
-      this.shiftBeats = ARRIVE[s.chapter];
+      this.shift = first || s.chapter === 'drop' ? 1 : 0;                  // the drop is there on its first frame, whole
+      if (s.chapter !== 'drop') this.shiftBeats = ARRIVE[s.chapter];
       this.p = clamp01(finite(s.p, 0));
       this.chapter = s.chapter;
     }
@@ -1281,7 +1312,7 @@ export class Solines implements Scene {
     const fell = isFinite(this.dropAt) ? Math.min(999, beat - this.dropAt) : 999;
     const to = chapterLook(s.chapter, { p: this.p, since: fell, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value });
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
-    const c = this.cur, aim = this.aim, e = s.chapter === 'drop' ? this.shift : smooth(this.shift);
+    const c = this.cur, aim = this.aim, e = smooth(this.shift);
     const soft = 1 - Math.exp(-Math.max(0, finite(f.dt, 0)) * 1.1);
     for (const k of Object.keys(to) as (keyof Look)[]) {
       const at = begins || k === 'crest' || k === 'giant' || s.chapter === 'drop' && FALLS.indexOf(k) >= 0;
@@ -1300,6 +1331,8 @@ export class Solines implements Scene {
     this.way = mod(this.way, IDS);
     const way = mod(this.way + shove * c.speed * 0.55, IDS);
     const n0 = Math.floor(way), z0 = (way - n0) * DZ;
+    if (begins && s.chapter === 'intro') this.line = n0 + 3;               // its first line: the third bundle ahead as it begins
+    u.uFirst.value = mod(this.line - way + IDS / 2, IDS) - IDS / 2;
     const ride = mod(pos + shove * 0.45, 64);
     const since = Math.min(999, fell + shove * 0.45);
 
@@ -1350,10 +1383,7 @@ export class Solines implements Scene {
     u.uEye.value.set(x, y, z0, n0);
     u.uWay.value = mod(way * DZ, LAP);
     const th = Math.tan(cam.fov * Math.PI / 360);
-    // how high the giant wave's crest stands before the sun, for the rays
-    const cy = seaAt(0, c.crest) - y;
-    const over = giant > 0.5 && c.crest > 1 ? Math.max(0, cy / Math.hypot(cy, c.crest)) : 0;
-    u.uView.value.set(th, cam.aspect, th * cam.aspect * (1.18 + Math.abs(roll) * 0.5) + Math.abs(yaw) * 1.3, over);
+    u.uView.value.set(th, cam.aspect, th * cam.aspect * (1.18 + Math.abs(roll) * 0.5) + Math.abs(yaw) * 1.3, 0);
 
     // ---- light: the lines, the rings that run over them, the sun ----
     // the last beat before a drop the decks know of: the light draws in, all but the sun's behind the crest
@@ -1373,7 +1403,7 @@ export class Solines implements Scene {
     const still = clamp01(1 - 5 * (c.a + c.b + c.d + c.giant));         // only still water mirrors the lines
     u.uAir.value.set(c.lift, c.veil * (1 + 0.45 * this.voice), c.tall * (1 + 0.25 * this.voice), still);
     u.uRide.value.set(ride, since, c.ride, c.arch);
-    u.uRail.value.set(c.rail * hush, c.laid * (c.crest + 3), smooth(c.ride), 0);
+    u.uRail.value.set(c.rail * hush, c.laid * (c.crest + 3), smooth(c.ride), c.lip);
     // the giant wave swallows the sun: as it rises, sun and glass keep close behind its crest, where nobody sees them, and
     // the light crowds over the lip (the crest over still water: they do not bob with the swell)
     const top = lerp(c.sunR, c.wordW * 0.26, clamp01(c.word));
