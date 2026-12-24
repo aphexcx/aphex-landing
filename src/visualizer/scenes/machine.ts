@@ -1380,7 +1380,7 @@ void main() {
   float life = clamp(1.0 - age / (0.7 + 1.3 * h2), 0.0, 1.0);
   float on = step(aRand.z, uSparks) * clamp(uLive * 1.4, 0.0, 1.0) * uPow.w;
   // a few of them are the hot spot itself, where the metal grinds
-  bool spotGlow = aRand.y < 0.04;
+  bool spotGlow = aRand.y < 0.012;
   if (spotGlow) { vel = vec3(0.0); life = clamp(1.0 - age * 1.6, 0.0, 1.0); }
   vec3 p0 = at(age, born, vel), p1 = at(max(age - 0.035 - 0.05 * h3, 0.0), born, vel);
   vec4 c0 = projectionMatrix * viewMatrix * vec4(p0, 1.0), c1 = projectionMatrix * viewMatrix * vec4(p1, 1.0);
@@ -1398,7 +1398,7 @@ void main() {
   // white hot, then the colour, then an ember
   float hot = life * life;
   vCol = (mix(normCol(uEmber), hueOf(uP1), smoothstep(0.0, 0.35, life)) * 1.2 + vec3(1.2) * smoothstep(0.55, 1.0, life)) * hot * (0.35 + 0.65 * position.x) * smoothstep(0.0, 0.1, age) * (0.7 + 0.3 * uOver);
-  if (spotGlow) vCol = hueOf(uP1) * 0.5 * life * life * on;
+  if (spotGlow) vCol = normCol(uP1) * 0.45 * life * life * on;
 }`;
 const SPARK_FS = /* glsl */ `
 varying vec3 vCol;
