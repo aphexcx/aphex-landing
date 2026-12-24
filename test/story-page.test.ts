@@ -100,12 +100,28 @@ test('focus 3: a blend is one change of scene, called off it is the old one agai
   assert.ok(b.seen.every(function (x) { return x.story.entered === false || x.story.from !== x.story.chapter; }));
 });
 
+test('he mixes on the drop: the new track\'s scene is on the screen within a beat of it, in its drop', function () {
+  const b = new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('drop') + 6) });
+  b.beats(20);
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(first('drop') - 24) });
+  b.beats(23.5);
+  assert.deepEqual([b.on1, b.story.chapter, b.director.change], ['Horizon', 'peak', null]);
+  const n = b.seen.length;
+  let drops = 0;
+  b.beats(1.8, function () { if (b.a.onDrop) drops++; });
+  assert.deepEqual([b.on1, b.story.chapter, b.story.drops > 0, b.director.prev, drops], ['Sign', 'drop', true, null, 1]);
+  assert.deepEqual(b.entered(n), ['drop']);
+  b.beats(20);
+  assert.equal(b.story.chapter, 'peak');
+});
+
 test('focus 4: a build of two bars, a breakdown of minutes, a track with none of it', function () {
   const rows: [Chapter, number][][] = [
     [['intro', 1], ['breakdown', 5], ['build', 30], ['drop', 31]],
     [['intro', 1], ['breakdown', 2]],
     [['groove', 1]],
-    [['intro', 1], ['build', 2], ['drop', 3], ['build', 4], ['drop', 5], ['outro', 6]],
+    [['intro', 1], ['build', 2], ['drop', 4], ['breakdown', 8], ['build', 9], ['drop', 10], ['outro', 14]],
   ];
   for (const r of rows) {
     const b = new Page();

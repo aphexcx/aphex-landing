@@ -39,8 +39,8 @@ When the page is opened from the deck bridge on the same Mac (`bridge/`: `http:/
 
 | | Which deck leads |
 | --- | --- |
-| a mixer is on the network | the deck that last came on the air and plays. A second one takes the lead at its own next four-bar line, and the show changes with it. Pulled out again, the old show comes back |
-| no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the old track is in its last chapter |
+| a mixer is on the network | the deck whose story is on the screen, until that story is told. A second deck on the air takes the lead at its own next four-bar line once the leading track is in its outro, or the leading deck is off the air or stopped; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
+| no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the leading track is in its outro |
 
 There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. When the bridge or the decks fall silent the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet plays by the microphone until it is.
 

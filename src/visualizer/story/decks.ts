@@ -22,8 +22,8 @@
 
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
-import { Chapter, CHAPTERS, Story } from '../story';
-import { buildMap, Correction, readAnalysis, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
+import { Chapter, Story } from '../story';
+import { buildMap, Correction, readAnalysis, readCorrection, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
 
 /** The track the story follows, and where in it the music is. */
 export interface Lead {
@@ -253,11 +253,10 @@ export class Decks {
     if (!pairing || typeof pairing !== 'object' || Array.isArray(pairing)) this.wrong.push('pairing.json cannot be read: no track has its scene');
     else for (const id of Object.keys(pairing)) this.pairing[id] = String((pairing as { [id: string]: unknown })[id]);
     if (!Array.isArray(corrections)) this.wrong.push('corrections.json cannot be read: no correction holds');
-    this.corrections = (Array.isArray(corrections) ? corrections : []).filter((c: Correction | null, i: number) => {
-      const ok = !!c && typeof c.id === 'string' && Array.isArray(c.starts) && c.starts.length > 0 &&
-        c.starts.every(function (x) { return !!x && CHAPTERS.indexOf(x.chapter) >= 0 && x.bar >= 1; });
-      if (!ok) this.wrong.push('corrections.json: entry ' + (i + 1) + ' is left out (it needs an id, and starts of { chapter, bar })');
-      return ok;
+    this.corrections = Array.isArray(corrections) ? corrections : [];
+    this.corrections.forEach((c, i) => { // buildMap leaves one with a slip out
+      const slips = readCorrection(c).slips;
+      if (slips.length) this.wrong.push('corrections.json: entry ' + (i + 1) + ' is left out (' + slips.join(', ') + ')');
     });
     this.decks.forEach((d) => { this.read(d); });
   }

@@ -144,3 +144,21 @@ test('a stopped deck that is searched through tells no story', function () {
   for (let i = 0; i < 14; i++) { r.run(0.1); a.ms = ms(first('drop') - 2 + i / 4); } // jogged over the drop
   assert.deepEqual([r.drops.length, said], [0, ['Horizon peak']]);
 });
+
+test('the network drops out just before the lead was to pass: it still passes, whichever deck is heard first', function () {
+  for (const second of [0, 1]) {
+    const { r, decks } = rig(first('outro') + 1, 2);
+    decks[1].playing = decks[1].onAir = false;
+    r.run(9);
+    decks[1].playing = decks[1].onAir = true;
+    r.run(1);
+    assert.equal(r.director.cur.scene.name, 'Horizon', 'deck 2 is not at its line yet');
+    decks[0].link = decks[1].link = false;
+    r.run(3);
+    decks[1 - second].link = true;
+    r.run(0.1);
+    decks[second].link = true;
+    r.run(14);
+    assert.equal(r.director.cur.scene.name, 'Sign', 'deck ' + (2 - second) + ' first');
+  }
+});
