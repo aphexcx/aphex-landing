@@ -14,7 +14,7 @@
 //              torch, past dead blocks with a few small windows lit; loose parts hang in the air; the core breathes
 //   build      the grid comes back ring by ring out of the core, a step on every beat; everything turns faster,
 //              sparks and steam, arcs from the claws into the core, and the core goes from an ember to white. When
-//              the drop is known, the last beat before it is a held breath: dark, the core drawn in to a point
+//              the drop is known, the last beat before it is a held breath: dark but for the core's rim
 //   drop       the core blows the claws open and the logo comes out of it at us, as wide as the shaft; a shock runs
 //              up the walls and throws the blocks back
 //   peak       overload: the blocks stay thrown back from a wall of running plasma, neighbouring rings spin against
@@ -178,8 +178,8 @@ export function stateOf(s: Readonly<Story>): State {
     const w = smooth01(p);
     Object.assign(v, {
       speed: 0.85 - 0.72 * w, big: 1 - 0.42 * w, grid: 1, dead: 0.25 + 0.68 * w, panel: 0.75 - 0.35 * w, lamp: 0.55, windows: 0.5, heat: 0.62 - 0.4 * w,
-      core: 0.55 - 0.12 * w, wave: 0.5 - 0.28 * w, open: 1, over: 0.32 * (1 - w), metal: 1 - 0.45 * w, steam: 0.85, jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w),
-      arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.36, face: 0.5 - 0.1 * w,
+      core: 0.5 - 0.1 * w, wave: 0.5 - 0.28 * w, open: 1, over: 0.32 * (1 - w), metal: 0.92 - 0.38 * w, steam: 0.85, jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w),
+      arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.28, face: 0.52 - 0.08 * w,
     });
   }
   return v;
@@ -239,7 +239,7 @@ const M = {
   uHeat: { value: 0.5 },
   uFlow: { value: 0 },                                       // the core's own clock: faster as it heats
   uOpen: { value: 0 },
-  uGrip: { value: 0 },                                       // the held breath before a drop: the core drawn to a point
+  uGrip: { value: 0 },                                       // the held breath before a drop: dark but for the core's rim
   uHubZ: { value: 0 },
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
   uSparks: { value: 0 },
@@ -881,7 +881,7 @@ void main() {
   col += hueOf(uP1) * rim * (0.5 + 0.7 * uArrive + 0.4 * uPulse) * uLogoK.y;
   col += normCol(uEdge) * bolt * 0.35 * uLogoK.x;
   if (in0 < 0.5) discard;
-  float a = mix(0.94, 1.0, max(rim, bolt)) * clamp(1.0 - uOpen * 1.6, 0.0, 1.0);
+  float a = mix(0.98, 1.0, max(rim, bolt)) * clamp(1.0 - uOpen * 1.6, 0.0, 1.0);
   gl_FragColor = vec4(col, a);
 }`;
 
@@ -916,7 +916,7 @@ void main() {
   V /= dist;
   vec3 col;
   // the hub is the last to lose the grid and the first to have it back
-  float gr = gridAt(uCoreP.z + 0.5, PJ * vSeg / 40.0, 0.75 + 0.25 * fract(vSeg * 0.618));
+  float gr = gridAt(uCoreP.z + 0.5, PJ * vSeg / 40.0, 0.75 + 0.25 * fract(vSeg * 0.618)) * (1.0 - 0.9 * uGrip);
   if (vPart > 0.5) {
     float segs = 40.0;
     float ch = fract((vSeg - uBeatM * 5.0) / segs);
@@ -1013,7 +1013,7 @@ void main() {
   float dist = length(V);
   V /= dist;
   vec3 col;
-  float gr = gridAt(uCoreP.z + 0.5, PJ * (0.3 + 0.7 * fract(vArm * 0.618)), 0.7 + 0.3 * fract(vArm * 0.38)) * powerAt(vW.z, PJ * 0.5);
+  float gr = gridAt(uCoreP.z + 0.5, PJ * (0.3 + 0.7 * fract(vArm * 0.618)), 0.7 + 0.3 * fract(vArm * 0.38)) * powerAt(vW.z, PJ * 0.5) * (1.0 - 0.85 * uGrip);
   if (vPart > 1.5) {
     col = mix(normCol(uP3), hueOf(uCore), 0.3) * (0.25 + (0.8 + 1.6 * uPulse) * gr + 2.5 * uArcs * uPulse);
   } else if (vPart > 0.5) {
@@ -1105,7 +1105,7 @@ void main() {
   V /= dist;
   vec3 col;
   if (vTag.y > 0.5) {
-    float gr = gridAt(uCoreP.z + 0.5, PJ * 0.3 * vTag.x, 0.8) * powerAt(uCoreP.z, PJ * 0.4);
+    float gr = gridAt(uCoreP.z + 0.5, PJ * 0.3 * vTag.x, 0.8) * powerAt(uCoreP.z, PJ * 0.4) * (1.0 - 0.85 * uGrip);
     float run = fract(vTag.z / TAU * 3.0 - uBeatM * 0.5 * (vTag.x == 1.0 ? -1.0 : 1.0));
     col = normCol(mix(uP1, uP3, run)) * (0.25 + 1.5 * run * run * (0.45 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.35 * uOpen) * (1.0 - 0.8 * uGrid.z);
   } else {
@@ -1133,12 +1133,12 @@ const CORE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec2 vQ;
 void main() {
   float r = length(vQ);
-  float R = 1.55 * (1.0 + 0.04 * uPulse) * (1.0 - 0.15 * uOpen) * (1.0 - 0.62 * uGrip);
+  float R = 1.55 * (1.0 + 0.04 * uPulse) * (1.0 - 0.15 * uOpen) * (1.0 - 0.33 * uGrip);
   float h1 = smoothstep(0.15, 0.85, uHeat), white = smoothstep(0.7, 1.15, uHeat);
   vec3 deep = mix(normCol(uEmber), normCol(uCore), smoothstep(0.1, 0.5, uHeat));
   vec3 mid = mix(hueOf(uCore), hueOf(uEdge), 0.25 + 0.5 * white);
   vec3 col = vec3(0.0);
-  float lvl = 0.3 + 0.75 * uCoreI;
+  float lvl = (0.3 + 0.75 * uCoreI) * (1.0 + 1.3 * uGrip);
   if (r < R) {
     vec3 n = vec3(vQ, sqrt(max(R * R - r * r, 0.0))) / R;
     float mu = n.z;
@@ -1745,7 +1745,7 @@ export class Machine implements Scene {
     const hit = Math.exp(-b * 1.1);
     const over = b < 16 ? Math.sin(b * 2.4) * Math.exp(-b * 0.75) : 0;   // it shoots past its place and settles
 
-    // the held breath: with the drop known, the last beat before it goes dark and the core draws in to a point. A
+    // the held breath: with the drop known, the last beat before it goes dark but for the core's rim. A
     // pure function of the beats to the drop; never on a guess
     const hush = ch === 'build' && st.toDrop !== null ? smooth01((1 - st.toDrop) / 0.45) : 0;
     this.voice += ((st.vocal > 0 ? Math.min(1, st.vocal) : 0) - this.voice) * ease(4);
@@ -1821,7 +1821,7 @@ export class Machine implements Scene {
     M.uHeat.value = s.heat;
     M.uOpen.value = Math.max(0, s.open + 0.12 * over);
     M.uHubZ.value = s.hub;
-    M.uAir.value.set(s.steam * beatL, s.jets * beatL, s.haze * (1 - 0.75 * hush), (1 - 0.6 * s.big) * (1 - 0.6 * hush));
+    M.uAir.value.set(s.steam * beatL * (1 - 0.8 * hush), s.jets * beatL * (1 - 0.8 * hush), s.haze * (1 - 0.75 * hush), (1 - 0.6 * s.big) * (1 - 0.6 * hush));
     M.uSparks.value = s.sparks;
     M.uArcs.value = s.arcs;
     M.uLoose.value.set(s.afloat, b);
