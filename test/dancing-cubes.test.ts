@@ -304,6 +304,30 @@ for (const ch of CHAPTERS) test('Dancing Cubes: ' + ch + ' can be held for four 
   assert.equal(dark, 0, ch + ': it went dark');
 });
 
+/** The share of the logo's rectangle that nearer cubes hide, on a raster of 60 x 15. */
+function hidden(s: DancingCubes): number {
+  const v = s.camera.matrixWorldInverse.elements, A = s.cubes, c = new THREE.Vector3().copy(s.u.uLogoPos.value).applyMatrix4(s.camera.matrixWorldInverse);
+  const hw = s.pose.lw / 2 / -c.z, hh = hw / 5, left = c.x / -c.z - hw, low = c.y / -c.z - hh, g = new Uint8Array(900);
+  for (let i = 0; i < NE; i++) {
+    const o = i * STRIDE, X = A[o], Y = A[o + 1], Z = A[o + 2], h = A[o + 3], z = -(v[2] * X + v[6] * Y + v[10] * Z + v[14]);
+    if (h < 0.004 || z < 0.05 || z > -c.z) continue;
+    const x = (v[0] * X + v[4] * Y + v[8] * Z + v[12]) / z - left, y = (v[1] * X + v[5] * Y + v[9] * Z + v[13]) / z - low, r = h * 1.15 / z;
+    const x1 = Math.min(59, Math.floor((x + r) / hw * 30)), y1 = Math.min(14, Math.floor((y + r) / hh * 7.5));
+    for (let b = Math.max(0, Math.floor((y - r) / hh * 7.5)); b <= y1; b++) for (let a = Math.max(0, Math.floor((x - r) / hw * 30)); a <= x1; a++) g[b * 60 + a] = 1;
+  }
+  return g.reduce(function (n, x) { return n + x; }, 0) / 900;
+}
+test('Dancing Cubes: nothing stands before the letters for long, whatever flies or rolls by (only the wall hides them)', function () {
+  const rows: Array<[Chapter, Chapter, number]> = [['groove', 'breakdown', 0], ['groove', 'groove', 0], ['breakdown', 'breakdown', 0], ['breakdown', 'groove', 0]];
+  for (const v of [0, 1, 2, 3]) rows.push(['drop', 'peak', v], ['peak', 'peak', v], ['peak', 'outro', v], ['peak', 'breakdown', v]);
+  for (const [from, to, v] of rows) {
+    const s = cubes();
+    let beat = play(s, from, 46, 3, { length: 32, at: 12, variant: v }), sum = 0;
+    for (let b = 0; b < 12; b++) { beat = play(s, to, beat, 1, { length: 64, at: from === to ? 15 + b : b, variant: v }); const h = hidden(s); sum += h / 12; assert.ok(h < 0.3, from + ' to ' + to + ', look ' + v + ', beat ' + (b + 1) + ': ' + (h * 100).toFixed(0) + '% of the letters hidden'); }
+    assert.ok(sum < 0.12, from + ' to ' + to + ', look ' + v + ': ' + (sum * 100).toFixed(0) + '% hidden over three bars');
+  }
+});
+
 test('Dancing Cubes: what flies past begins again far ahead, and nobody sees it jump', function () {
   for (const ch of ['groove', 'peak', 'outro'] as Chapter[]) {
     const s = cubes(), first = s.plan.k.length, w = steps(s, ch, ch, 24);
