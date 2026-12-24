@@ -55,7 +55,7 @@ test('Fractal Pyramid: no GLSL built-in is fed what it leaves undefined (one bad
     }
     // a base that cannot be negative, by its own form
     for (const a of calls(src, 'pow')) { seen++; assert.ok(/^(max\(|v$|1\.0 - v$|rnd\(|ax \/ 0\.70$)/.test(a[0]), 'pow(' + a.join(', ') + ')'); }
-    for (const a of calls(src, 'sqrt')) { seen++; assert.ok(/^(max\(|rnd\(|t \+ 1\.0$|e$|k$|\(r2 \+ .*\/ max\()/.test(a[0]), 'sqrt(' + a[0] + ')'); }
+    for (const a of calls(src, 'sqrt')) { seen++; assert.ok(/^(max\(|rnd\(|t \+ 1\.0$|e$|k$|r2$|\(r2 \+ .*\/ max\()/.test(a[0]), 'sqrt(' + a[0] + ')'); }
     // a vector that cannot be nought: only these, each with a part that never is
     for (const a of calls(src, 'normalize')) {
       seen++;
@@ -370,8 +370,13 @@ test('Fractal Pyramid leaves from any chapter: everything goes into the gift, th
       a.update(frame(chapter, beat, 12 + i * per, { change: function () { return moving(side, x, 'break'); } }, false));
       b.update(frame(chapter, beat, 12 + i * per, {}, false));
       finite(a, chapter + ' ' + side + ' ' + x);
-      if (i > 0 && i <= N) { assert.ok(a.look.dim >= out - 1e-9 || chapter === 'build', 'lighter again at ' + x); out = a.look.dim; }
-      if (i === N) assert.ok(a.look.dim > 0.999 && a.u.uAway.value === 1 && a.look.room < 1e-9 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': shut and dark at the end');
+      if (side === 'exit' && i > 0 && i <= N) { assert.ok(a.look.dim >= out - 1e-9 || chapter === 'build', 'lighter again at ' + x); out = a.look.dim; }
+      if (i === N) {
+        assert.ok(a.u.uAway.value === 1 && a.look.seam < 1e-9 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': the gift is shut at the end');
+        // gone, it is dark; about to come in, the gift stands there under the stars
+        if (side === 'exit') assert.ok(a.look.dim > 0.999 && a.look.room < 1e-9, chapter + ': dark at the end');
+        else assert.ok(a.look.dim < 0.9 && a.look.room > 0.5 && a.look.stars > 0.5, chapter + ': there at the start');
+      }
     }
     assert.deepEqual(read(a), read(b), chapter + ' ' + side + ': called off');
   }
@@ -389,18 +394,15 @@ test('Fractal Pyramid at rest: a move of the page\'s, or its own at its end, is 
   }
 });
 
-test('Fractal Pyramid, leaving is a pure function that goes evenly: no value steps by more than a tenth of its way in a frame', function () {
+test('Fractal Pyramid, leaving is a pure function that goes evenly: no value takes more than a twentieth of its way in one frame', function () {
   for (const chapter of CHAPTERS) {
-    const L = lookOf(Object.assign({}, TELL, { chapter, beatsIn: 20, p: 0.6 }), { at: 20, variant: 1 }), end = leaving(L, 1);
+    const L = lookOf(Object.assign({}, TELL, { chapter, beatsIn: 20, p: 0.6 }), { at: 20, variant: 1 });
     assert.equal(leaving(L, 0), L);
-    let last = L;
-    for (let i = 1; i <= 160; i++) {
-      const o = leaving(L, i / 160);
-      for (const k of Object.keys(o) as Array<keyof Look>) {
-        const way = Math.max(Math.abs(end[k] - L[k]), 1);
-        assert.ok(Math.abs(o[k] - last[k]) <= 0.1 * Math.max(way, Math.abs(L[k])), chapter + ' ' + k + ' at ' + i);
-      }
-      last = o;
+    const way = [L];
+    for (let i = 1; i <= 160; i++) way.push(leaving(L, i / 160));
+    for (const k of Object.keys(L) as Array<keyof Look>) {
+      const v = way.map(function (o) { return o[k]; }), range = Math.max.apply(null, v) - Math.min.apply(null, v);
+      for (let i = 1; i < v.length; i++) assert.ok(Math.abs(v[i] - v[i - 1]) <= 0.05 * range + 1e-9, chapter + ' ' + k + ' at ' + i);
     }
   }
 });
