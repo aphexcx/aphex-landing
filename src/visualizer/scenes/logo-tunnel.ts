@@ -1754,7 +1754,7 @@ export class LogoTunnel implements Scene {
       const cued = inn > 1.5;
       this.beats = Math.min(GLIDE[s.chapter] || 4, cued ? 2 : 99);
       if (now.pod <= 0.01) this.swimBy = cued && s.chapter === 'breakdown' ? inn : 0;
-      if (now.escort <= 0.01) this.leaping = cued && s.chapter === 'peak' ? inn + 4 : 0;
+      if (now.escort <= 0.01) this.leaping = cued && s.chapter === 'peak' ? inn + 16 : 0;   // (counted from the drop)
     }
     if (this.fresh) this.sinceDrop = 1e3;
     this.sinceDrop = s.chapter === 'drop' && (other || this.fresh) ? inn : Math.min(1e3, this.sinceDrop + dBeat);
