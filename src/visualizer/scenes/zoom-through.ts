@@ -115,8 +115,9 @@ export function poseOf(s: Readonly<Story>): Pose {
   } else if (s.chapter === 'build') {
     o.rate = mix(1 / BEATS_A_LOGO, 1.15 + 0.15 * again, p * p);
     o.core = 0.012 + (0.24 + 0.03 * again) * Math.pow(p, 2.2);
-    o.glow = 1 + 0.9 * p;
-    o.haze = 1 + 0.8 * p;
+    o.glow = 1 + 0.6 * p;
+    o.haze = 1 + 0.5 * p;
+    o.bloom = 1 - 0.35 * p;
     o.stars = 0.25 * (1 - p);
   } else if (s.chapter === 'drop') {
     const u = smooth(inn / 12);
@@ -143,9 +144,9 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.bloom = 0.9;
   } else if (s.chapter === 'outro') {
     o.rate = -mix(0.16, 0.09, p);
-    o.front = mix(LIT, 1.35, smooth(p * 1.6));
-    o.glow = 1.15;
-    o.haze = mix(0.8, 0.45, p);
+    o.front = mix(LIT, 0.95, smooth(p * 1.6));
+    o.glow = 1.3;
+    o.haze = mix(0.9, 0.7, p);
     o.stars = 0.25 + 0.65 * p;
   }
   return o;
@@ -210,6 +211,7 @@ uniform vec4 uLight;     // the story's own front: x: nest lit only deeper than 
 uniform vec4 uCore;      // the light ahead: x: its radius (screen heights), y: its strength, z: the hit's burst, w: beats since the hit (99: none)
 uniform vec4 uHall;      // the hall of mirrors: x: how much of it is lit (0..1), y: its flow, z: the kick's wave (rings), w: colour turn
 uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: length of the beams, z: hall scale, w: a kick 0..1
+uniform float uTwist;    // how the hall turns with its depth (radians for each logo width)
 uniform float uTick;     // half beats of the music's clock (whole)
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
@@ -223,14 +225,14 @@ const vec2 OL = vec2(0.0, 0.086); // the core, in logo units (the upper gap)
 #define NP 28
 #define NC 18
 #define NR 9
-#define NK 8
+#define NK 6
 const float LS = 0.92;            // a rung's scale
 const float LD = 1.25;            // rung to rung
 const float LB = 1.5;             // how far beside us the ladder stands
 const float LT = 0.42;            // how far a rung leans towards us (radians)
 const float LW = 2.7;             // ladder to ladder
-const vec2 HC = vec2(2.3, 0.66);  // a cell of the hall, in logo units
-const float HD = 0.95;            // plane to plane of the hall, in logo units
+const vec2 HC = vec2(2.7, 1.0);   // a cell of the hall, in logo units
+const float HD = 1.55;            // plane to plane of the hall, in logo units
 
 // Signed distance to the logo, in logo units (exact inside the logo's box, a safe bound outside it)
 float sdLogo(vec2 q) {
@@ -241,7 +243,7 @@ float sdLogo(vec2 q) {
   return o > 0.0 ? max(o, d - o) : d;
 }
 vec2 sdGrad(vec2 q) {
-  vec2 e = vec2(1.5 / 1024.0, 0.0);
+  vec2 e = vec2(4.0 / 1024.0, 0.0);
   vec2 g = vec2(sdLogo(q + e.xy) - sdLogo(q - e.xy), sdLogo(q + e.yx) - sdLogo(q - e.yx));
   return g / max(length(g), 1e-6);
 }
@@ -428,17 +430,19 @@ vec4 slab(vec3 ro, vec3 rd, float sg, float zf, float zb, vec2 off, float wide, 
     // (never thinner than about three pixels, so a logo far down the nest still reads from the back of the room)
     float tl = max(0.0026, 1.5 * fp);
     float trimL = glowLine(ins - max(0.007, tl + 0.0008), tl, fp);
-    cF += trimC * trimL * (0.9 + 0.4 * uBeat + 2.4 * pulse + 1.0 * uRoute.w + 1.3 * chase) * near;
+    cF += trimC * trimL * (0.9 + 0.4 * uBeat + 2.4 * pulse + 0.6 * uRoute.w + 1.3 * chase) * near;
     // a faint glow in the letter's own colour, so the letters read as solid shapes, not outlines
     cF += trimC * 0.03 * (1.0 + 1.5 * pulse) * smoothstep(0.0, 0.02, ins);
     // bevel: the very edge catches the core light
     cF += coreC * glowLine(ins - 0.0008, 0.0008, fp) * (0.6 + 2.0 * pulse) * E * 0.4;
     // the giant logo: its letters are windows, and the light stands in them (hot at the rim's inside, a grain of rays in it)
     if (open > 0.0) {
-      float ray = vnoise(dirOf(q - OL) * 6.0 + vec2(0.0, 0.10 * uTime)) * 0.35 + 0.8;
-      vec3 lightC = mix(uColA, neon(uColB), 0.10 + 0.35 * smoothstep(0.1, 1.0, abs(q.x)));
+      vec2 way = dirOf(q - OL);
+      float from = length(q - OL);
+      float ray = 0.55 * vnoise(way * 9.0 + vec2(0.0, 0.10 * uTime)) + 0.45 * vnoise(way * 26.0 - vec2(0.13 * uTime, 4.0));
+      vec3 lightC = mix(uColA, neon(uColB), 0.08 + 0.55 * smoothstep(0.15, 1.0, from));
       float lip = smoothstep(0.004, 0.012, ins);
-      vec3 win = even(lightC) * (0.78 + 0.35 * uGiant.w) * ray * lip + trimC * trimL * 1.2;
+      vec3 win = (even(lightC) * (0.50 + 0.62 * ray) + vec3(0.42) * exp(-3.2 * from)) * (0.86 + 0.35 * uGiant.w) * lip + trimC * trimL * 1.2;
       cF = mix(cF, win, open);
     }
     // its own move: the logo's light goes out (or comes on) as the front goes past, its trim flaring
@@ -477,7 +481,7 @@ vec3 mote(vec2 qd, float fpw, float seed, float stretch) {
   vec2 cell = floor(qd / cs);
   vec2 hh = hash22(cell + mod(seed, 16.0) * 17.31);
   if (hh.y > 0.55) return vec3(0.0);                 // about half the cells hold a mote
-  vec2 pos = (cell + 0.25 + 0.5 * hh) * cs;
+  vec2 pos = (cell + 0.12 + 0.76 * hash22(cell * 1.7 + mod(seed, 16.0) * 5.3 + 91.0)) * cs;
   vec2 dv = qd - pos;
   vec2 rdir = normalize(pos + 1e-5);
   float rad = cs * 0.025 * (0.4 + hh.x);
@@ -501,7 +505,7 @@ float starAt(vec3 d, float n) {
   vec2 q = (fract(g) - 0.2 - 0.6 * hash22(c + f * 31.3 + 5.0)) / n;
   float r = (0.75 + 1.5 * sq(h.y) * sq(h.y)) / (uRes.y * uFoc) * uRes.y / 1080.0;
   r = max(r, 0.75 / (uRes.y * uFoc));
-  return exp(-dot(q, q) / (r * r)) * (0.25 + 0.75 * h.y) * (0.7 + 0.3 * sin(uTime * (0.6 + 2.0 * h.y) + h.x * 90.0));
+  return exp(-dot(q, q) / (r * r)) * (0.10 + 0.90 * h.y * h.y * h.y) * (0.7 + 0.3 * sin(uTime * (0.6 + 2.0 * h.y) + h.x * 90.0));
 }
 
 // A light seen as a point far away: a hot heart, a flat streak and thin spikes. dp: from it, on screen
@@ -510,6 +514,12 @@ float farLight(vec2 dp, float turn) {
   float ra = (rl > 1e-6 ? atan(dp.y, dp.x) : 0.0) + turn;
   float spikes = pow(abs(cos(ra * 3.0)), 60.0) + 0.5 * pow(abs(cos(ra * 3.0 + 0.5236)), 90.0);
   return exp(-abs(dp.y) * 300.0) * exp(-abs(dp.x) * 3.5) * 0.17 + spikes * exp(-rl * 12.0) * 0.06;
+}
+
+// How the ladder hangs at a height: x: to the side, y: how far it has turned (radians)
+vec2 hang(float h) {
+  float k = min(1.0, 0.25 * h);
+  return vec2(0.30 * sin(0.23 * uTime + 0.45 * h), 0.13 * sin(0.17 * uTime - 0.38 * h + 1.0)) * k;
 }
 
 void main() {
@@ -554,6 +564,23 @@ void main() {
       T *= 1.0 - c.a;
       if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
       if (T < 0.01) break;
+      float gate = smoothstep(0.18, 0.45, m0) * (1.0 - smoothstep(3.0, 9.0, m0)) * uLight.w * (1.0 - uGiant.x);
+      float tg = (sg * A - ro.z) / rd.z;
+      if (gate > 0.0 && tg > 0.0) {
+        vec2 q = (ro.xy + rd.xy * tg) / sg;
+        float r = length(q);
+        if (r > 1.25 && r < 1.75) {
+          float fp = pix * tg / (uFoc * sg);
+          float lid = mod(base + float(j), 8.0);
+          float a = atan(q.y, q.x) / TAU, dirn = mod(lid, 2.0) < 0.5 ? 1.0 : -1.0;
+          float arc = smoothstep(0.30, 0.34, abs(fract(a * 3.0 + dirn * uTime * 0.05) - 0.5));
+          float tick = step(0.62, fract(a * 96.0 + dirn * uTime * 0.4));
+          float l = glowLine(r - 1.36, 0.0045, fp) * (0.35 + 0.65 * arc) + 0.5 * glowLine(r - 1.42, 0.0016, fp)
+                  + 0.9 * boxLine(r - 1.49, 0.018, fp) * tick * 0.5 + glowLine(r - 1.60, 0.0030, fp) * (1.0 - arc);
+          vec3 gc = even(mix(neon(route(uRoute.x + lid * 0.375 + 0.8)), neon(uColC), 0.3));
+          col += T * gc * l * gate * (0.16 + 0.85 * pulseAt(Lj) + 0.35 * uRoute.w) * told * litAt(Lj, 0.0);
+        }
+      }
     }
   } else if (upLight > 0.0) {
     // ---- the ladder: every logo we fell through, standing one above the other over us ----
@@ -564,18 +591,23 @@ void main() {
     if (rdl.z < -1e-3) {
       for (int k = 0; k < NR; k++) {
         float h = (float(k) + cl) * LD + 0.35;
-        vec3 o = ro - vec3(0.0, LB, 1.0 + h);
+        vec2 hg = hang(h);
+        vec3 o = ro - vec3(hg.x, LB, 1.0 + h);
         vec3 rol = vec3(o.x, dot(o, ay), dot(o, an));
         if (rol.z <= 0.0) continue;
+        mat2 hr = rot(hg.y);
+        rol.xy = hr * rol.xy;
+        vec3 rdk = vec3(hr * rdl.xy, rdl.z);
         float id = mod(float(k) - cb, 8.0);
         float Lh = 0.9 * log2(1.0 + h);
         float glint = exp(-sq((float(k) + cl - uLad.w) * 0.9));
         float far1 = exp(-h * 0.055);
         float in1 = smoothstep(0.0, 0.5, float(k) + cl) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
         float tw, m;
-        vec4 c = slab(rol, rdl, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
+        vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
                       0.12 + 0.75 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
         c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
+        c.rgb *= 1.25;
         col += T * c.a * c.rgb;
         T *= 1.0 - c.a;
         if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
@@ -589,29 +621,31 @@ void main() {
     float hs = uGiant.z;                                // the giant logo's own scale: the hall is built on it
     float hallOn = litAt(1.0, 0.0);
     vec3 acc = vec3(0.0);
+    float Th = 1.0;
     for (int k = 0; k < NK; k++) {
       float dp = (float(k) - 0.75 - uHall.y) * HD;       // how far behind the giant logo (below 0: it has come past it)
       float z = hs * (A - dp);
       if (z > ro.z - 0.04) continue;
       float t = (z - ro.z) / rd.z;
-      vec2 q = (ro.xy + rd.xy * t) / hs + OL;
+      vec2 q = rot(uTwist * dp) * ((ro.xy + rd.xy * t) / hs) + OL;
       vec2 cell = floor(q / HC + 0.5);
       if (dot(cell, cell) < 0.5) continue;               // the giant logo's own place stays free
       vec2 ql = q - cell * HC;
       float fp = pix * t / (uFoc * hs);
-      float ring = max(abs(cell.x) * 1.4, abs(cell.y)) + 0.45 * max(dp, 0.0);
+      float d = sdLogo(ql);
+      float cover = clamp(0.5 - d / fp, 0.0, 1.0);
+      if (cover <= 0.0) continue;
+      float ring = max(abs(cell.x) * 1.4, abs(cell.y)) + 0.6 * max(dp, 0.0);
       float lit = smoothstep(0.0, 1.0, uHall.x * 9.0 - ring);
       if (lit <= 0.0) continue;
-      float fog = exp(-0.34 * (abs(cell.x) + abs(cell.y))) * exp(-0.20 * max(dp, 0.0));
-      float edge = smoothstep(0.04, 0.22, ro.z - z) * smoothstep(-1.0, -0.5, float(k) - uHall.y) * (1.0 - smoothstep(float(NK) - 2.4, float(NK) - 1.2, float(k) - uHall.y));
-      float wave = exp(-sq((ring - uHall.z) * 1.1));
-      float d = sdLogo(ql);
-      float w = max(0.0034, 1.2 * fp);
+      float edge = smoothstep(0.04, 0.22, ro.z - z) * smoothstep(-1.0, -0.5, float(k) - uHall.y) * (1.0 - smoothstep(float(NK) - 2.2, float(NK) - 1.1, float(k) - uHall.y));
+      float fog = exp(-0.20 * (abs(cell.x) + abs(cell.y))) * exp(-0.24 * max(dp, 0.0));
+      float wave = exp(-sq((ring - uHall.z) * 1.0));
+      float w = max(0.0045, 1.2 * fp);
       float line = glowLine(-d - w, w, fp);
-      float fill = clamp(0.5 - d / fp, 0.0, 1.0);
-      vec3 c = even(neon(route(uHall.w + 0.5 * ring + mod(cell.x + cell.y, 2.0) * 0.9)));
-      float front = dp < 0.0 ? 1.0 : T;
-      acc += c * front * lit * fog * edge * (line * (0.55 + 1.7 * wave) + fill * (0.03 + 0.22 * wave));
+      vec3 c = even(neon(route(uHall.w + 0.32 * ring)));
+      acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.55 + 1.5 * wave) + cover * (0.035 + 0.30 * wave));
+      Th *= 1.0 - 0.94 * cover * lit * edge;
     }
     // the mirrors' edges: thin rails of light running away from us, and the seams across them
     for (int i = 0; i < 6; i++) {
@@ -623,15 +657,15 @@ void main() {
       if (t <= 0.0) continue;
       vec3 X = ro + rd * t;
       float dp = A - X.z / hs;
-      if (dp > 6.5 || X.z > ro.z) continue;
+      if (dp > 7.5 || X.z > ro.z) continue;
       float u = (lying ? X.x : X.y) / hs + (lying ? OL.x : OL.y);
       float cw = lying ? HC.x : HC.y;
       float fpU = pix * t / (uFoc * hs) / max(abs(lying ? rd.y : rd.x), 0.12);
       float au = abs(fract(u / cw) - 0.5) * cw;           // 0 on a cell's border
       float cellU = floor(u / cw + 0.5);
-      float ring = (lying ? max(abs(n) + 0.5, abs(cellU) * 1.4) : max(1.4, abs(cellU))) + 0.45 * max(dp, 0.0);
+      float ring = (lying ? max(abs(n) + 0.5, abs(cellU) * 1.4) : max(1.4, abs(cellU))) + 0.6 * max(dp, 0.0);
       float lit = smoothstep(0.0, 1.0, uHall.x * 9.0 - ring);
-      float wave = exp(-sq((ring - uHall.z) * 1.1));
+      float wave = exp(-sq((ring - uHall.z) * 1.0));
       float rail = glowLine(au, max(0.0022, 0.8 * fpU), fpU);
       float vz = (dp + uHall.y * HD) / HD + 0.25;
       float av = abs(fract(vz) - 0.5) * HD;
@@ -639,7 +673,7 @@ void main() {
       float seam = glowLine(av, max(0.0022, 0.8 * fpV), fpV) * (1.0 - smoothstep(0.15, 0.5, fpV));
       float fog = exp(-0.30 * max(dp, 0.0)) * exp(-0.5 * abs(cellU)) * (abs(n) > 1.0 ? 0.45 : 1.0) * smoothstep(0.02, 0.3, ro.z - X.z);
       float front = dp < 0.0 ? 1.0 : T;
-      acc += even(neon(route(uHall.w + 1.0 + 0.3 * ring))) * front * lit * fog * (rail + 0.8 * seam) * (0.16 + 0.8 * wave);
+      acc += even(neon(route(uHall.w + 0.8 + 0.2 * ring))) * front * Th * lit * fog * (rail + 0.8 * seam) * (0.14 + 0.7 * wave) * max(0.0, 1.0 - 12.0 * abs(uTwist));
     }
     col += acc * hallOn;
   }
@@ -741,14 +775,16 @@ void main() {
           float t = mix(ta, tb, (float(i) + jit) / float(NC));
           vec3 X = ro + rd * t;
           float c = clamp(floor(X.x / LW + 0.5), -1.0, 1.0);
-          vec2 q = vec2(X.x - c * LW, LB - X.y) / LS;
           float z = X.z - 1.0;
+          vec2 hg = hang(z);
+          vec2 q = rot(hg.y) * vec2(X.x - hg.x, LB - X.y);
+          q = vec2(q.x - c * LW, q.y) / LS;
           float d = sdLogo(q);
           float beam = 1.0 - smoothstep(-0.012, 0.010 + 0.004 * z, d);
           float flow = 0.55 + 0.45 * sin(z * 1.7 + uTime * 0.5 + 3.0 * hash11(floor(q.x * 9.0)));
           acc += beam * flow * exp(-0.16 * z) * (c == 0.0 ? 1.0 : uLad.z * 0.7) * litAt(0.9 * log2(1.0 + max(z, 0.0)), 0.0);
         }
-        col += mix(hazeCol, coreCol, 0.55) * acc * (tb - ta) / float(NC) * 0.22 * uLad.x;
+        col += mix(hazeCol, coreCol, 0.55) * acc * (tb - ta) / float(NC) * 0.75 * uLad.x;
       }
     }
     // the star it hangs from: the light we came from, far above
@@ -783,8 +819,9 @@ void main() {
     vec2 dp = p - cv.xy * uFoc / cv.z;
     float rl = length(dp);
     float fl = (0.5 + 1.5 * uFx.x + 0.3 * uBass) * coreOn;
-    col += coreCol * fl * farLight(dp, uFx.w / 3.0);
-    col += coreCol * exp(-sq(rl / 0.0035)) * 0.8 * coreOn;
+    col += coreCol * fl * farLight(dp, uFx.w / 3.0) * (1.0 - 0.6 * smoothstep(0.02, 0.09, uCore.x));
+    float sunUp = smoothstep(0.02, 0.09, uCore.x);
+    col += coreCol * exp(-sq(rl / 0.0035)) * 0.8 * coreOn * (1.0 - sunUp) * T;
     float R = uCore.x;
     if (R > 0.0005) {
       // long rays off its rim, always changing
@@ -792,10 +829,14 @@ void main() {
       float r1 = vnoise(way * 4.0 + vec2(0.25 * uTime, 40.0)), r2 = vnoise(way * 11.0 - vec2(80.0, 0.4 * uTime));
       float rays = sq(r1) * 1.3 + r1 * r2 * 0.9;
       float out1 = max(rl - R, 0.0);
-      float disc = 1.0 - smoothstep(0.82 * R, 1.02 * R, rl);
-      float corona = exp(-out1 / (0.22 * R + 1e-4)) * 0.55 + exp(-out1 / (0.9 * R + 1e-4)) * 0.55 * rays;
-      vec3 sun = mix(neon(uColB), uColA, 0.35 + 0.65 * disc);
-      col += (even(sun) * disc * 0.95 * T + even(mix(uColB, uColA, 0.3)) * corona * (0.55 + 0.45 * T)) * uCore.y * (0.9 + 0.25 * uFx.x);
+      float disc = 1.0 - smoothstep(0.90 * R, 1.01 * R, rl);
+      float corona = exp(-out1 / (0.16 * R + 1e-4)) * 0.50 + exp(-out1 / (0.85 * R + 1e-4)) * 0.75 * rays;
+      // its face is not flat: grains that boil, darker towards the rim
+      float grain = vnoise(dp / R * 7.0 + vec2(0.3 * uTime, 0.0)) * 0.5 + vnoise(dp / R * 17.0 - vec2(0.0, 0.5 * uTime)) * 0.5;
+      float face1 = (0.62 + 0.5 * grain) * (1.0 - 0.35 * sq(min(rl / R, 1.0)));
+      vec3 sun = mix(neon(uColB), uColA, 0.55 + 0.45 * grain);
+      col += T * (even(sun) * disc * face1 + even(mix(neon(uColB), uColA, 0.25)) * corona * (1.0 - disc)) * (0.75 + 0.25 * uCore.y) * (0.92 + 0.22 * uFx.x);
+      col += even(neon(uColB)) * exp(-rl / (1.3 * R + 1e-4)) * 0.10 * uCore.y;   // and a little of it in the haze before the logos
     }
   }
 
@@ -966,6 +1007,7 @@ class ZoomThrough extends ShaderScene {
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
     uLad: { value: new THREE.Vector4() },
     uTick: { value: 0 },
+    uTwist: { value: 0 },
   };
   private fwd = new THREE.Vector3();
   private right = new THREE.Vector3();
@@ -1002,6 +1044,7 @@ class ZoomThrough extends ShaderScene {
   private standFrom = NaN;
   private standAge = 0;
   private phrases = 0;
+  private twist = 0;
   private climb = 0;
   private flow = 0;
   /** Beats since the last burst (99: none that is still seen). */
@@ -1067,6 +1110,7 @@ class ZoomThrough extends ShaderScene {
     this.rollAmp += (tRollAmp - this.rollAmp) * k;
     this.foc += (tFoc - this.foc) * k;
     this.trim += (v - this.trim) * k;
+    this.twist += ((v === 1 ? 0.13 : v === 3 ? -0.13 : 0) - this.twist) * k; // some phrases the hall is a screw
     this.warm += ((v === 0 || v === 2 ? 1 : 0) - this.warm) * k;
     this.haze += ((v === 1 ? 2.2 : v === 3 ? 0.5 : 1.0) - this.haze) * k;
     // A breakdown is a rest: slow wide beams turn in the haze while the kick is out
@@ -1135,6 +1179,7 @@ class ZoomThrough extends ShaderScene {
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
     this.flow = (this.flow + db * 0.25) % 1;
     this.u.uHall.value.set(o.hall, (this.flow + 0.25 * PUSH * inten * shove(phase)) % 1, bpm > 0 ? 9.5 * Math.pow(phase, 0.8) - 1.2 : -9, this.trim * 0.5);
+    this.u.uTwist.value = this.twist;
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, one way every eight beats
     this.climb = (this.climb + db * 0.045) % 1024;

@@ -428,10 +428,10 @@ test('Zoom Through: in the outro the logos shrink away, small and for as long as
   assert.ok(back < -4, 'it falls back ' + back.toFixed(1) + ' logos');
   pl.play('outro', 600, 64, function (u) {
     assert.deepEqual(allFinite(u), []);
-    // the biggest logo that is lit (the front at 1.35, half lit there) is small on the screen
-    assert.ok(u.uLight[0] > 1.3, 'only the logos far ahead are lit');
+    // the biggest logo that is lit (the front at 0.95, half lit there) is small on the screen
+    assert.ok(u.uLight[0] > 0.9, 'only the logos far ahead are lit');
   }, 64);
-  assert.ok(halfWidth({ uZoom: [0.65], uFoc: [1.05] }, 1) < 0.25);
+  assert.ok(2 * halfWidth({ uZoom: [0.05], uFoc: [1.05] }, 0) / (16 / 9) < 0.55, 'a logo there is about half the screen wide');
 });
 
 test('Zoom Through: every chapter can be held for four minutes, with and without a known length: finite, bounded, and moving on every beat', function () {
