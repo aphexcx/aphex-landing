@@ -84,13 +84,6 @@ float sdBox2(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) +
 // Undefined maths gives NaN on some GPUs (and the bloom spreads one NaN pixel into a blot), so every
 // normalize, inversesqrt, pow, atan and division here is guarded at its source.
 vec3 safeNorm(vec3 v) { return v * inversesqrt(max(dot(v, v), 1e-12)); }
-// Its own exit and entrance: the light ahead grows from the middle of the picture and reaches the corners last
-float flooded() {
-  vec2 q = (gl_FragCoord.xy / uRes * 2.0 - 1.0) * vec2(uRes.x / uRes.y, 1.0);
-  float r = min(length(q) / length(vec2(uRes.x / uRes.y, 1.0)), 1.0);
-  return smoothstep(0.0, 1.0, uFlood * 1.9 - r * 0.9);
-}
-vec3 floodCol() { return mix(uPortalCol, vec3(1.0), 0.2 + 0.4 * (1.0 - uFlood)) * (0.72 + 0.5 * (1.0 - uFlood)); }
 float lum1(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float sq(float x) { return x * x; }
 float angle(vec2 p) { return atan(p.y, abs(p.x) + abs(p.y) < 1e-6 ? 1e-6 : p.x); }
@@ -109,6 +102,17 @@ vec3 logoAlong(vec3 p, vec3 r, vec3 c, mat3 m, float lod) {
   if (t < 0.02) return vec3(0.0, 0.0, 1e4);
   return vec3(logoLod((o.xy + d.xy * t) / uLogoS, lod), t);
 }
+`;
+
+// ---- For fragments only ----
+const FLOOD = /* glsl */ `
+// Its own exit and entrance: the light ahead grows from the middle of the picture and reaches the corners last
+float flooded() {
+  vec2 q = (gl_FragCoord.xy / uRes * 2.0 - 1.0) * vec2(uRes.x / uRes.y, 1.0);
+  float r = min(length(q) / length(vec2(uRes.x / uRes.y, 1.0)), 1.0);
+  return smoothstep(0.0, 1.0, uFlood * 1.9 - r * 0.9);
+}
+vec3 floodCol() { return mix(uPortalCol, vec3(1.0), 0.2 + 0.4 * (1.0 - uFlood)) * (0.72 + 0.5 * (1.0 - uFlood)); }
 `;
 
 // ---- The gate: the eight-sided opening between the two worlds ----
@@ -1700,7 +1704,7 @@ export class Chamber implements Scene {
     const all = Object.assign({}, U, this.u);
     const world = (fragment: string, side: { value: number }): THREE.Mesh => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-        uniforms: Object.assign({}, all, { uSide: side }), vertexShader: QUAD_VS, fragmentShader: GLSL_COMMON + SHARED + GATE + fragment,
+        uniforms: Object.assign({}, all, { uSide: side }), vertexShader: QUAD_VS, fragmentShader: GLSL_COMMON + SHARED + FLOOD + GATE + fragment,
         depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth,
       }));
       m.frustumCulled = false;
@@ -1713,7 +1717,7 @@ export class Chamber implements Scene {
     this.scene.add(this.corGroup, this.hallGroup);
 
     this.logo = new THREE.Mesh(logoGeometry({ depth: 0.72, bevel: 0.055 }), new THREE.ShaderMaterial({
-      uniforms: all, vertexShader: LOGO_VS, fragmentShader: GLSL_COMMON + SHARED + 'uniform vec3 uFrameCol;\n' + CORRIDOR_LIB + HALL_LIB + LOGO_FS,
+      uniforms: all, vertexShader: LOGO_VS, fragmentShader: GLSL_COMMON + SHARED + FLOOD + 'uniform vec3 uFrameCol;\n' + CORRIDOR_LIB + HALL_LIB + LOGO_FS,
     }));
     this.logo.frustumCulled = false;
     this.logo.matrixAutoUpdate = false;
@@ -1749,26 +1753,26 @@ export class Chamber implements Scene {
     sg.setAttribute('aSeed', new THREE.InstancedBufferAttribute(random(STONES * 4), 4));
     sg.setAttribute('aSpin', new THREE.InstancedBufferAttribute(random(STONES * 4), 4));
     sg.instanceCount = STONES;
-    this.stones = new THREE.Mesh(sg, new THREE.ShaderMaterial({ uniforms: all, vertexShader: H + STONE_VS, fragmentShader: H + STONE_FS }));
+    this.stones = new THREE.Mesh(sg, new THREE.ShaderMaterial({ uniforms: all, vertexShader: H + STONE_VS, fragmentShader: H + FLOOD + STONE_FS }));
     put(this.hallGroup, this.stones);
 
     // The rings
     const rg = new THREE.TorusGeometry(1, 0.008, 6, 8);
     this.ringGlow = new THREE.InstancedBufferAttribute(new Float32Array(RINGS * 4), 4);
     rg.setAttribute('aGlow', this.ringGlow);
-    this.rings = new THREE.InstancedMesh(rg, light(RING_VS, GLSL_COMMON + SHARED + RING_FS), RINGS);
+    this.rings = new THREE.InstancedMesh(rg, light(RING_VS, GLSL_COMMON + SHARED + FLOOD + RING_FS), RINGS);
     put(this.hallGroup, this.rings);
 
     // The crowd: cut out by their own shape, so they stand in the depth like the rest
     this.crowd = new THREE.Mesh(quads([-1, -1, 1, -1, 1, 1, -1, 1], CROWD), new THREE.ShaderMaterial({
-      uniforms: all, vertexShader: H + CROWD_VS, fragmentShader: GLSL_COMMON + SHARED + CROWD_FS, side: THREE.DoubleSide, alphaToCoverage: true,
+      uniforms: all, vertexShader: H + CROWD_VS, fragmentShader: GLSL_COMMON + SHARED + FLOOD + CROWD_FS, side: THREE.DoubleSide, alphaToCoverage: true,
     }));
     put(this.hallGroup, this.crowd);
 
     // The candles, and their reflections: those are drawn only where the floor hides them
     const cg = quads([-1, -1, 1, -1, 1, 1, -1, 1], CANDLES);
     for (const mirror of [1, -1]) {
-      const m = new THREE.Mesh(cg, light(H + CANDLE_VS, GLSL_COMMON + SHARED + CANDLE_FS, {
+      const m = new THREE.Mesh(cg, light(H + CANDLE_VS, GLSL_COMMON + SHARED + FLOOD + CANDLE_FS, {
         side: THREE.DoubleSide, depthFunc: mirror > 0 ? THREE.LessEqualDepth : THREE.GreaterDepth,
         uniforms: Object.assign({}, all, { uMirror: { value: mirror } }),
       }));
