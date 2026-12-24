@@ -897,7 +897,7 @@ void main() {
           float flow = 0.55 + 0.45 * sin(z * 1.7 + uTime * 0.5 + 3.0 * hash11(floor(q.x * 9.0)));
           acc += beam * flow * exp(-0.16 * z) * (c == 0.0 ? 1.0 : uLad.z * 0.7) * litAt(0.9 * log2(1.0 + max(z, 0.0)), 0.0);
         }
-        col += mix(hazeCol, coreCol, 0.55) * acc * (tb - ta) / float(NC) * 0.75 * uLad.x;
+        col += mix(hazeCol, coreCol, 0.55) * acc * (tb - ta) / float(NC) * 0.75 * upLight; // (it fades out towards the level we are on: no edge there)
       }
     }
     // the star it hangs from: the light we came from, far above

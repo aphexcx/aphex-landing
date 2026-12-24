@@ -798,3 +798,11 @@ test('Zoom Through: the turn is never dark: the ladder is lit before we look up 
     }
   }
 });
+
+test('Zoom Through: the ladder\'s columns of light fade out towards the level we are on, they do not end in an edge', function () {
+  const src = infiniteZoom().material.fragmentShader;
+  const weight = /float upLight = uLad\.x \* smoothstep\(0\.0, 0\.5, rd\.z\);/, from = src.indexOf('float hw = 0.25 * LS;'), to = src.indexOf('// the star it hangs from');
+  assert.ok(weight.test(src) && from > 0 && to > from);
+  const columns = src.slice(from, to);
+  assert.ok(/col \+=[^;]*\* upLight;/.test(columns), 'the columns are drawn by the weight that is nothing on the level');
+});
