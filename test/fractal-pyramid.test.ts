@@ -378,8 +378,13 @@ test('Fractal Pyramid: over the wrap of its beat count nothing steps', function 
   s.update(frame('outro', 960.01, 10.01, { length: 400 }, false));
   const b = s.u.uClock.value;
   assert.ok(a > 959.9 && b < 0.1);
-  // what the shaders make of it repeats every 12 beats (whose turn it is), and is drawn by lot anew each beat or half beat
-  assert.equal(960 % 12, 0);
+  // what the shaders make of it repeats every 12 beats (whose turn it is in the outro), every 4 (the rings that climb the
+  // palace) and every 64 (the star behind the logo); the rest is drawn by lot anew each beat or half beat
+  const src = materials(s).map(function (m) { return m.fragmentShader; }).join();
+  for (const [use, every] of [['mod(fg * 5.0 - floor(uClock), 12.0)', 12], ['fract(v * 2.5 - 0.25 * step1)', 4], ['(float(n) + 0.5 * step1) / 32.0 * TAU', 64]] as Array<[string, number]>) {
+    assert.ok(src.indexOf(use) >= 0, 'the shader still has ' + use);
+    assert.equal(960 % every, 0, use);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------
