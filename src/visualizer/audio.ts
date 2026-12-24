@@ -5,6 +5,7 @@
 // What it says about its input comes from samples actually arriving.
 
 import { BuildEar } from './build-ear';
+import { RoomPulse } from './room';
 
 export interface AudioFrame {
   time: number;
@@ -263,6 +264,7 @@ export class AudioEngine {
   private beatKick = -1e9;    // the last kick beat counted (its bass peak's time)
   private beatHeardAt = -1e9; // when the state heard it (its beat judged)
   private beatKickTimes: number[] = [];
+  private pulse = new RoomPulse(); // the kick in a reverberant room, where none stands out
 
   // Tempo
   private bpm = DEFAULT_BPM;
@@ -469,6 +471,7 @@ export class AudioEngine {
     this.signal = false;
     this.state = 'live';
     this.kbOver();
+    this.pulse = new RoomPulse();
     this.ear = new BuildEar(); // what was heard before is no part of a climb
   }
 
@@ -849,6 +852,7 @@ export class AudioEngine {
         else this.kickWait = t;
       }
     }
+    this.pulse.hop(dt, eB, eH, this.highRef);
     this.readBeat(t, now, eB, dB, fM + fH);
     this.room.bassRef = this.bassRef;
     this.room.midRef = this.midRef;
@@ -922,7 +926,8 @@ export class AudioEngine {
     L.gap = -Infinity;
     L.lastPlace = L.place;
     const proven = L.run >= KB_RUN;
-    if (!proven && !(L.run >= 1 && L.maxT - this.kbProvenAt <= KB_HOLD * 60 / this.bpm)) return;
+    const inRoom = L.shift === 0 && this.pulse.kick(this.bassMid / this.bassRef);
+    if (!proven && !inRoom && !(L.run >= 1 && L.maxT - this.kbProvenAt <= KB_HOLD * 60 / this.bpm)) return;
     // A kick the kick test heard, or a kick beat another lane counted, this close is that kick, not a second one
     const same = sameKickSec(this.bpm);
     if (this.lastKick > L.maxT - same || this.beatKick > L.maxT - same) return;
