@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { CITY, IsoCity, planCity, RANGE } from '../src/visualizer/scenes/iso-city';
+import { CITY, dropWave, IsoCity, planCity, RANGE } from '../src/visualizer/scenes/iso-city';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -419,6 +419,180 @@ test('Iso City: the camera never sees the city twice, on a wide screen too', fun
       for (const [r, f] of [[R.x, F.x], [R.z, F.z]]) assert.ok(Math.abs(r * x - f / fl * d) < CITY / 2 + 1, ch + ' ' + w + 'x' + h + ': ' + (r * x - f / fl * d));
     }
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// What only grows never steps back; what is in the air goes with the move; bars count from the drop; a DJ loops
+// ---------------------------------------------------------------------------------------------------------------
+type Inside = { climb: number; grown: number; dark: number };
+function inside(s: IsoCity): Inside { return s as unknown as Inside; }
+
+test('Iso City: nothing that only grows steps back at a beat line: the wave, the towers, the blocks, the dark streets', function () {
+  let last = -Infinity;
+  for (let b = 0; b <= 16; b += 0.002) { const w = dropWave(b); assert.ok(w >= last, 'the wave at beat ' + b.toFixed(3) + ': ' + w + ' after ' + last); last = w; }
+  const s = city(), lit = function (): number { return B.filter(function (_, i) { return s.state[i * 4 + 1] > 0.07; }).length; };
+  let beat = play(s, 'build', 0, 8), most = 0;
+  beat = play(s, 'drop', beat, 14, { length: 16, each: function (at) { const n = lit(); if (at > 1) assert.ok(n >= most - 3, 'windows lit by the wave at beat ' + at.toFixed(2) + ': ' + n + ' after ' + most); most = at > 1 ? Math.max(most, n) : 0; } });
+  for (const [ch, key] of [['build', 'climb'], ['intro', 'grown'], ['outro', 'dark']] as Array<[Chapter, keyof Inside]>) {
+    const t = city(); let was = -Infinity;
+    play(t, ch, 0.3, 32, { dt: 1 / 120, each: function (at) { const v = inside(t)[key]; assert.ok(v >= was, ch + ' at beat ' + at.toFixed(2) + ': ' + v + ' after ' + was); was = v; } });
+    assert.ok(was > 0, ch + ' grew');
+  }
+});
+
+test('Iso City: a DJ loops the last two beats of a chapter eight times, and nothing runs backwards', function () {
+  for (const [ch, key] of [['build', 'climb'], ['intro', 'grown'], ['outro', 'dark']] as Array<[Chapter, keyof Inside]>) {
+    const s = city();
+    let beat = play(s, ch, 0, 32, { length: 32 }), was = inside(s)[key];
+    for (let loop = 0; loop < 8; loop++) beat = play(s, ch, beat, 2, { change: function (at) { return { story: tell(ch, 30 + at, 32) }; }, each: function () {
+      const v = inside(s)[key];
+      assert.ok(v >= was, ch + ', loop ' + loop + ': ' + v + ' after ' + was);
+      was = v;
+    } });
+  }
+  // the loop lies over the line between the intro and the groove: the city that stands stays
+  const s = city();
+  let beat = play(s, 'groove', play(s, 'intro', 0, 32), 8, { length: 32 });
+  const stood = heights(s).filter(function (h) { return h > 0.1; }).length;
+  for (let loop = 0; loop < 4; loop++) {
+    beat = play(s, 'intro', beat, 1, { change: function (at) { return { story: tell('intro', 31 + at, 32, { entered: at === 0 }) }; } });
+    beat = play(s, 'groove', beat, 1, { length: 32 });
+    assert.ok(heights(s).filter(function (h) { return h > 0.1; }).length > stood * 0.97, 'loop ' + loop + ': the city fell');
+  }
+});
+
+/** The strength of all that is in the air: the shells and the light they throw on the city. */
+function fire(s: IsoCity): number {
+  const c = s.u.uShellCol.value;
+  let sum = 0;
+  s.u.uShell.value.forEach(function (sh, i) { if (c[i].w > 0 && sh.w > -1.001 && sh.w < 4) sum += Math.max(c[i].x, c[i].y, c[i].z) * Math.exp(-Math.max(sh.w, 0)); });
+  s.u.uFire.value.forEach(function (l) { sum += l.w; });
+  return sum;
+}
+test('Iso City: a move cuts nothing that is in the air: the fireworks go with the city, and come with it', function () {
+  for (const [ch, side, moment, beats] of [['peak', 'exit', 'phrase', 6], ['peak', 'exit', 'break', 8], ['peak', 'arrive', 'phrase', 6], ['peak', 'arrive', 'return', 3], ['drop', 'exit', 'phrase', 6]] as Array<[Chapter, 'exit' | 'arrive', Moment, number]>) {
+    const s = city(), ref = city(), per = 140 / 3600, lead = ch === 'drop' ? 8 : 24;
+    play(s, ch, 0, lead, { length: 64 }); play(ref, ch, 0, lead, { length: 64 });
+    assert.ok(fire(ref) > 0.5, 'there are fireworks');
+    const n = Math.round(beats / per);
+    let last = side === 'exit' ? 1 : 0, worst = 0;
+    for (let i = 0; i <= n + 1; i++) {
+      const v = Math.min(1, i / n), beat = lead + i * per, over = i > n;
+      const f = function (c: Partial<Frame>): Frame { return Object.assign({ audio: clock(140, beat, 1 / 60, false), t: beat, beats: beat, travel: beat * 0.9, dt: 1 / 60, colors, variant: 0, story: tell(ch, beat, 64) }, AT_REST, c); };
+      s.update(f(over && side === 'arrive' ? {} : side === 'exit' ? { exit: v, moment, own: true, moveBeats: beats } : { arrive: v, moment, own: true, moveBeats: beats }));
+      ref.update(f({}));
+      const share = fire(s) / fire(ref);
+      worst = Math.max(worst, Math.abs(share - last)); last = share;
+    }
+    assert.ok(worst < 0.05, ch + ', ' + side + ' on a ' + moment + ': the fireworks changed by ' + worst.toFixed(2) + ' of their light in one frame');
+  }
+});
+
+test('Iso City: a chapter that takes over between two beats switches no light in one frame (a drop may: it hits)', function () {
+  const lights = function (s: IsoCity): Record<string, number> { const g = s.u.uGlow.value, u = s.u; return { face: g.w, rim: g.x, slit: g.y, scrim: u.uShipAt.value.z, pool: u.uShipAt.value.w, street: u.uStreetCol.value.x, heat: u.uMood.value.w, plan: u.uSquareB.value.w, windows: mean(channel(s, 1)) }; };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) for (const lead of [3.6, 16.37]) {
+    if (to === from || to === 'drop') continue;
+    const same = function (at: number): Partial<Frame> { return { audio: clock(140, at, 1 / 60, false) }; }; // the sound itself does not change
+    const s = city(), beat = play(s, from, 0, lead, { length: 32, change: same }), was = lights(s);
+    play(s, to, beat, 0.04, { length: 32, change: function (at) { return same(beat + at); } });
+    const now = lights(s);
+    for (const k of Object.keys(now)) assert.ok(Math.abs(now[k] - was[k]) < 0.17, from + ' to ' + to + ' after ' + lead + ' beats: ' + k + ' went from ' + was[k].toFixed(2) + ' to ' + now[k].toFixed(2) + ' in one frame');
+  }
+});
+
+test('Iso City: a show seen again after a while has no shell in the middle of its burst', function () {
+  const s = city();
+  play(s, 'peak', 0, 20, { length: 64 });
+  let first = true;
+  play(s, 'peak', 63.4, 0.5, { length: 64, each: function () {
+    if (!first) return;
+    first = false;
+    s.u.uShell.value.forEach(function (sh, i) { assert.ok(s.u.uShellCol.value[i].w === 0 || sh.w < -0.5, 'shell ' + i + ' appears ' + sh.w.toFixed(2) + ' beats into its burst'); });
+  } });
+});
+
+test('Iso City: bars and phrases count from the drop\'s downbeat, wherever it fell on the running beat', function () {
+  // a live drop on beat 101: the engine begins its bars and phrases anew there (audio.ts, phraseOrigin)
+  const from = 101, s = city();
+  const led = function (): string { return s.plan.buildings.map(function (b) { return b.lead > 0.6 ? 1 : 0; }).join(''); };
+  const steps: number[] = [], turns: number[] = [], bursts: number[] = [];
+  const go = function (ch: Chapter, at: number, beats: number): void {
+    let climb = inside(s).climb, was = '', live = 99;
+    play(s, ch, from + at, beats, { change: function (x) { const b = from + at + x, a = clock(140, b, 1 / 60, false); return { audio: Object.assign(a, { beatIndex: Math.floor(b) - from, beatInBar: ((Math.floor(b) - from) % 4 + 4) % 4 }) }; }, each: function (x) {
+      const q = at + x;
+      if (ch === 'build' && x > 0.1 && inside(s).climb !== climb && x / beats < 0.7) steps.push(q);
+      climb = inside(s).climb;
+      const age = s.u.uShell.value[0].w;
+      if (ch === 'peak' && x > 9 && live < 0 && age >= 0) bursts.push(q);
+      live = age;
+      if (ch === 'peak' && x > 4) { const now = led(); if (was && now !== was && (!turns.length || q - turns[turns.length - 1] > 4)) turns.push(q); was = now; }
+    } });
+  };
+  go('drop', 0, 16); go('peak', 16, 64); go('build', 80, 32);
+  const off = function (list: number[], bar: number): number { return Math.max.apply(null, list.map(function (q) { return Math.abs(q / bar - Math.round(q / bar)) * bar; })); };
+  assert.ok(steps.length >= 4 && off(steps, 4) < 0.1, 'the towers step on the bar lines: ' + steps.map(function (q) { return q.toFixed(2); }));
+  assert.ok(bursts.length >= 4 && off(bursts, 8) < 0.1, 'the first shell bursts on a downbeat: ' + bursts.map(function (q) { return q.toFixed(2); }));
+  assert.ok(turns.length >= 2 && turns.every(function (q) { return q % 16 < 1.5; }), 'the roofs that lead change with the phrase: ' + turns.map(function (q) { return q.toFixed(2); }));
+});
+
+test('Iso City: no part of the city is turned inside out: every turn in the shaders keeps its handedness, and turns the normal with it', function () {
+  const src = materials(new IsoCity()).map(function (m) { return bare(m.vertexShader); }).join('\n');
+  // the wheel's parts: x along the rim, y away from the hub, z across, as the shader has them
+  const m = /w = vec3\((c \* \(iBox\.y \+ r\.y\)[^,]*), (q \* \(iBox\.y \+ r\.y\)[^,]*), 0\.0\); n = vec3\(([^,]*), ([^,]*), normal\.z\)/.exec(src);
+  assert.ok(m, 'found the wheel\'s turn');
+  const run = function (e: string, v: Record<string, number>): number { return Function.apply(null, Object.keys(v).concat('return ' + e.replace(/iBox\.y/g, 'R').replace(/r\.x/g, 'rx').replace(/r\.y/g, 'ry').replace(/normal\.x/g, 'nx').replace(/normal\.y/g, 'ny') + ';')).apply(null, Object.keys(v).map(function (k) { return v[k]; })) as number; };
+  for (let k = 0; k < 24; k++) {
+    const c = Math.cos(k / 24 * 6.2831853), q = Math.sin(k / 24 * 6.2831853);
+    const at = function (rx: number, ry: number): number[] { const v = { c, q, R: 1.45, rx, ry, nx: 0, ny: 0 }; return [run(m![1], v), run(m![2], v)]; };
+    const o = at(0, 0), x = at(1, 0), y = at(0, 1), det = (x[0] - o[0]) * (y[1] - o[1]) - (x[1] - o[1]) * (y[0] - o[0]);
+    assert.ok(det > 0.99, 'a part at ' + k + '/24 of the wheel is a mirror image: ' + det.toFixed(2));
+    for (const [nx, ny, e] of [[1, 0, x], [0, 1, y]] as Array<[number, number, number[]]>) {
+      const v = { c, q, R: 1.45, rx: 0, ry: 0, nx, ny }, n = [run(m![3], v), run(m![4], v)];
+      assert.ok(n[0] * (e[0] - o[0]) + n[1] * (e[1] - o[1]) > 0.99, 'its normal points out of it');
+    }
+  }
+  // the quarter turns: v.xz = vec2(+-v.z, +-v.x) keeps its handedness only with one minus sign; the normal takes the same
+  let turns = 0;
+  const re = /(\w+)\.xz = vec2\((-?)\1\.z, (-?)\1\.x\);/g;
+  let t: RegExpExecArray | null;
+  while ((t = re.exec(src))) { turns++; assert.ok((t[2] === '-') !== (t[3] === '-'), 'a mirror: ' + t[0]); }
+  assert.ok(turns >= 4, 'found the quarter turns: ' + turns);
+});
+
+test('Iso City: a slow frame moves the logo and the camera no further than its own time', function () {
+  const go = function (dt: number, n: number): number[] { const s = city(); play(s, 'breakdown', 0, 4); for (let i = 1; i <= n; i++) { const beat = 4 + i * dt * 140 / 60; s.update(Object.assign({ audio: clock(140, beat, dt, false), t: beat, beats: beat, travel: 0, dt, colors, variant: 2, story: tell('groove', i * dt, 64, { entered: i === 1 }) }, AT_REST)); } const q = s as unknown as { shipX: number; az: number }; return [q.shipX, q.az]; };
+  const from = go(0, 0);
+  for (const dt of [0.055, 0.12]) {
+    const one = go(dt, 1), many = go(dt / 16, 16);
+    for (let k = 0; k < 2; k++) {
+      const way = Math.abs(many[k] - from[k]);
+      assert.ok(way > 1e-3 && Math.abs(one[k] - many[k]) < 0.5 * way, 'a frame of ' + dt + ' s went from ' + from[k] + ' to ' + one[k] + ', its time goes to ' + many[k]);
+    }
+  }
+});
+
+test('Iso City: the dancers on a round roof stand on it, and not in what is built on it', function () {
+  const s = new IsoCity();
+  let man: number[] = [], n = 0, off = 0, k = 0;
+  s.scene.traverse(function (o) { const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined; if (g && g.attributes.iMan && g.attributes.iWho) man = Array.from(g.attributes.iMan.array as ArrayLike<number>); });
+  for (const r of s.plan.roofs) {
+    const many = r.many || Math.min(26, Math.floor(r.hx * r.hz * 36));
+    for (let i = 0; i < many; i++, k++) {
+      if (!r.round) continue;
+      const d = Math.hypot(man[k * 4] - r.x, man[k * 4 + 1] - r.z);
+      n++; if (d > r.hx || d < r.hx * 0.417) off++;
+    }
+  }
+  assert.equal(k * 4, man.length);
+  assert.ok(n > 100, 'round roofs have dancers: ' + n);
+  assert.equal(off, 0, off + ' of ' + n + ' stand in the air or in a wall');
+});
+
+test('Iso City, intro: no train runs before its track stands', function () {
+  const s = city();
+  const beat = play(s, 'intro', 0, 32, { each: function (at) { assert.equal(s.u.uRun.value.z, 0, 'a train at beat ' + at.toFixed(1)); } });
+  play(s, 'groove', beat, 16, { length: 64 });
+  assert.ok(s.u.uRun.value.z > 0.95, 'and then they run');
 });
 
 // ---------------------------------------------------------------------------------------------------------------
