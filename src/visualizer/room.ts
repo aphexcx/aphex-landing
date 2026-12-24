@@ -13,7 +13,7 @@ const FALLS_SEC = 300;     // over the last five minutes: a room does not change
 const FALLS_FIRST = 20;    // s of highs before it says anything
 const HEARD_DB = 20;       // counted only while the highs are this near their loud level: silence has no falls either
 const PULSE_SEC = 4;       // the bass's swell with the beat is read over about this long
-const PULSE_DB = 1.5;      // and is this deep (the amplitude of its once-a-beat part)
+const PULSE_DB = 1;        // and is this deep (the amplitude of its once-a-beat part)
 const LEVEL = 0.7;         // the bass at this share of the room's loud level: the groove's, not a breakdown's
 /** The beats it may swell with (Hz: 85 to 170 BPM). The beat clock's own can be wrong for minutes after a breakdown in a room. */
 const TEMPOS: readonly number[] = Array.from({ length: 24 }, function (_, i) { return (85 + i * 85 / 23) / 60; });
