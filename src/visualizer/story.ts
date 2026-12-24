@@ -108,7 +108,7 @@ export class StoryClock {
   private drops = 0;
   /** The chapter the last drop came into, whichever it was: to go back to when its kick was a lone hit. */
   private undo: Mark | null = null;
-  /** The beat the music's breakdown began: before its chapter, which begins when the detector notices. */
+  /** The beat the music's breakdown began, whatever chapter the story was in when the detector noticed it (listen). */
   private calmFrom = 0;
   /** A breakdown was heard on the last frame. */
   private wasCalm = false;
@@ -257,6 +257,8 @@ export class StoryClock {
       this.undo = null;
       this.wasCalm = true;
     }
+    // A breakdown is noticed: its length counts from here, in any chapter. One that is under way keeps its beginning
+    if (a.breakdown && !this.wasCalm && this.m.chapter !== 'breakdown' && this.m.chapter !== 'build') this.calmFrom = beat - noticedLate(a.bpm);
     // The chapters with a length of their own end on their own beat, not on the frame that finds it out
     // (unless the decks were in a chapter longer than the microphone gives it: then now)
     const end = this.m.at + (this.m.chapter === 'intro' ? INTRO_BEATS : this.m.chapter === 'drop' ? DROP_BEATS : Infinity);
@@ -319,7 +321,6 @@ export class StoryClock {
 
   private calmDown(a: Heard): void {
     this.calmSince = a.time;
-    this.calmFrom = this.beat - noticedLate(a.bpm);
     this.begin('breakdown', this.beat);
   }
 
