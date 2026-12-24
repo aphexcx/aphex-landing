@@ -1049,7 +1049,7 @@ export class Lattice implements Scene {
       }
       case 'peak':
         w[K.R] = 27 + 2 * Math.sin(b * 0.05); w[K.PHI] = 0.22 * Math.sin(b * 0.043); w[K.EL] = 0.07 * Math.sin(b * 0.031); w[K.ROLL] = 0.10 * Math.sin(b * 0.037);
-        w[K.FOC] = 1.05; w[K.HW] = this.wide(0.42 + 0.12 * p, 27, 1.05); w[K.WAY] = p; w[K.SUNH] = -0.18 + 0.26 * p; w[K.SPACE] = 1; w[K.FOG] = 0.011; w[K.HAZE] = 0.5; w[K.LK] = 1; w[K.CLEAR] = 7; w[K.NEAR] = 1; w[K.RAILS] = 0; w[K.CORE] = 1.05;
+        w[K.FOC] = 1.05; w[K.HW] = this.wide(0.42 + 0.12 * p, 27, 1.05); w[K.WAY] = p; w[K.SUN] = -0.66; w[K.SUNH] = -0.18 + 0.26 * p; w[K.SPACE] = 1; w[K.FOG] = 0.011; w[K.HAZE] = 0.5; w[K.LK] = 1; w[K.CLEAR] = 7; w[K.NEAR] = 1; w[K.RAILS] = 0; w[K.CORE] = 1.05;
         break;
       case 'outro':
         w[K.R] = 36; w[K.PHI] = 0.10 * Math.sin(b * 0.02); w[K.EL] = 0.03 + 0.02 * Math.sin(b * 0.03); w[K.OY] = 0.4; w[K.FOC] = 1.05;
