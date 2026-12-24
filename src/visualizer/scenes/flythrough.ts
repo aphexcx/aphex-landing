@@ -57,7 +57,7 @@ const DUST = 1300;
 const SPARKS = 700;
 const MOTES = 420;
 const BURSTS = 6, BURST_N = 150;
-const SHREDS = 26;
+const SHREDS = 22;
 const RIVALS = 5, RIV_N = 40;
 const BEAMS = 9;
 
@@ -564,7 +564,7 @@ void main() {
   vec3 acc = vec3(0.0);
   vec3 toL = nrm(uLight - ro);
   float fwd = max(dot(rd, toL), 0.0);
-  float steps = floor(mix(26.0, 13.0, inside) + 0.5);     // (inside, the air is thin and the shreds carry the picture)
+  float steps = floor(mix(26.0, 11.0, inside) + 0.5);     // (inside, the air is thin and the shreds carry the picture)
   for (int i = 0; i < 26; i++) {
     if (float(i) >= steps) break;
     float f = (float(i) + j) / steps;
@@ -577,7 +577,8 @@ void main() {
     if (d <= 0.001) continue;
     float h = clamp((p.y - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0);
     // the night's light comes over their shoulders from the road's end; the folds between them stay dark
-    float up = dens(p + vec3(5.0, 13.0, -12.0), 0.0) + (inside > 0.99 ? 0.3 : dens(p + vec3(12.0, 30.0, -30.0), 0.0) * 1.4);
+    float up = 0.2 + 0.8 * d;      // (in the thin air inside, its own thickness will do)
+    if (inside < 0.999) up = mix(dens(p + vec3(5.0, 13.0, -12.0), 0.0) + dens(p + vec3(12.0, 30.0, -30.0), 0.0) * 1.4, up, smoothstep(0.85, 0.999, inside));
     float lit = exp(-up * 2.1);
     // the city under it: districts brighter and darker, the avenue under the road brightest
     float dist = texture(uN3, vec3(p.x / 272.0, 0.37, (p.z - uRun) / 272.0)).r;
@@ -1477,7 +1478,7 @@ void main() {
   q.xy += vec2(-d.y, d.x) * position.x * max(0.6, -q.z * 0.0024);
   gl_Position = projectionMatrix * q;
   vX = position.x;
-  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.22, t);   // (all in one place at first: no white disc)
+  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * min(reach * (1.0 - exp(-2.3 * t)) / 46.0, 1.0);   // (all in one place at first: their light grows as they part)
   float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
   vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
@@ -2505,7 +2506,7 @@ export class Flythrough extends Base {
       const ryk = this.roadY(kr);
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const down = whole && mod(kr, 4) === 0;
-      const near = mix(0.5 + 0.5 * smooth(0.1, 1.2, r), smooth(4, 40, -z), lift);
+      const near = mix(0.5 + 0.5 * smooth(0.1, 1.2, r), smooth(46, 120, -z), lift);   // (a lantern goes out before it hangs in our face)
       const lit = lightsOn(Lt, Lw, -z);
       const burnK = S.burn * (!whole ? 0 : mod(kr, 2) === 0 ? 1 : 1 - smooth(0.1, 0.9, S.leap)) * (1 - lift);
       // floating: scattered above the clouds, each at its own slant, turning slowly
@@ -2528,7 +2529,7 @@ export class Flythrough extends Base {
       const shape = mod(Math.floor(kr / 16), 3);          // another kind of gate on every 16 beats of road
       ri[n * 4 + 2] = shape + 0.98 * h1;
       ri[n * 4 + 3] = lift;
-      const fireK = burnK * w * lit * (0.35 + 0.65 * smooth(0.05, 0.8, r)), glowK = lift * w * lit * smooth(6, 60, -z);
+      const fireK = burnK * w * lit * (0.35 + 0.65 * smooth(0.05, 0.8, r)), glowK = lift * w * lit * smooth(46, 120, -z);
       if (nf < NF && fireK + glowK > 0.004) {
         for (let q = 0; q < 3; q++) fo[nf * 3 + q] = ro[n * 3 + q];
         for (let q = 0; q < 4; q++) fr[nf * 4 + q] = rr[n * 4 + q];
