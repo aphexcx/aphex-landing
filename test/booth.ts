@@ -14,9 +14,9 @@ export function heard(time: number, dt: number, beatPos: number): AudioFrame {
   const k = Math.floor(beatPos);
   return {
     time, dt, bpm: 120, beatPos, beatPhase: beatPos - k, beatIndex: k, beatInBar: k % 4, barPhase: (beatPos % 4) / 4,
-    beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 0.65, dropFlash: 0, micState: 'off',
+    beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 0.65, dropFlash: 0, build: 0, micState: 'off',
     hasSignal: false, locked: false, confidence: 0, breakdown: false,
-    onBeat: Math.floor(beatPos - dt * 2) < k, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
+    onBeat: Math.floor(beatPos - dt * 2) < k, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false, onBuild: false, onFalseReturn: false,
   };
 }
 

@@ -107,9 +107,11 @@ export class DemoSource {
     const hp = this.ctx.createBiquadFilter();
     hp.type = 'highpass'; hp.frequency.value = 3000;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.02, t);
-    g.gain.exponentialRampToValueAtTime(0.1, t + dur / 3);
-    g.gain.exponentialRampToValueAtTime(0.3, t + dur);
+    // No louder than the hats by its end: the engine would take it for the room's loud level, and the highs after it for nothing
+    g.gain.setValueAtTime(0.005, t);
+    g.gain.exponentialRampToValueAtTime(0.018, t + dur / 3);
+    g.gain.exponentialRampToValueAtTime(0.032, t + dur - 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     n.connect(hp); hp.connect(g); g.connect(this.output);
     n.start(t); n.stop(t + dur);
   }
