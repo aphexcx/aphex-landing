@@ -300,8 +300,9 @@ void main() {
     float rays = rule(a * 6.0, 0.05) * 0.6 + rule(fin * 9.0, 0.03) * 0.35;
     lines = edge * 0.8 + rays;
   }
-  col += ink * lines * (0.8 + 3.0 * pulse) * uLife.w;
-  col += mix(ink, uCSun, 0.35) * (rim * (1.5 + 1.8 * pulse) + 0.015 + 0.10 * pulse) * uLife.w;
+  float fine = 1.0 - 0.72 * ss(0.12, 0.6, fwidth(a * 14.0 + s * 9.0));
+  col += ink * lines * (0.8 + 3.0 * pulse) * uLife.w * fine;
+  col += mix(ink, uCSun, 0.35) * (rim * (1.5 + 1.8 * pulse) * (0.45 + 0.55 * fine) + 0.015 + 0.10 * pulse) * uLife.w;
   float seen = exp(-far * 0.013) * uLife.x;
   gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
@@ -1136,8 +1137,9 @@ export interface Look {
   sunSize: number; sun: number; mouth: number; portal: number; dust: number;
   /** The camera: field of view, how the way bends, sway, shake; how far to the right and up it looks past the logo. */
   fov: number; bend: number; sway: number; shake: number; lookX: number; lookY: number;
-  /** The whales: the ones that swim by in the sea, the ones that fly with us, how far those are ahead (0 beside us, 1 far). */
-  pod: number; escort: number; ahead: number;
+  /** The whales: the pod that overtakes us in the sea, the ones that fly with us, how far those have left us behind, and
+   *  the great shapes that cross far ahead, seen from the side. */
+  pod: number; escort: number; ahead: number; cross: number;
   /** How bright the living things are against the water (1 as they are), and how many more of them have come. */
   alive: number; more: number;
   /** The logo rolls on the bar (1), turns slowly on the clock (1). */
@@ -1151,23 +1153,23 @@ const GROOVE: Look = {
   pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.45, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
   sea: 0.7, air: 0, rush: 0, dusk: 0, motes: 0.6, streak: 0.02, moteIn: 3.4, wake: 0.55, fish: 0.6, ring: 1, soft: 0, ringR: 2.62,
   sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, lookX: 0, lookY: 0,
-  pod: 0.8, escort: 0, ahead: 0, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
+  pod: 0, escort: 0, ahead: 0, cross: 1, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
 };
 function look(over: Partial<Look>, base: Look = GROOVE): Look { return Object.assign({}, base, over); }
 
 const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks: 0, sea: 0, motes: 0, wake: 0, fish: 0, ring: 0.75, sunSize: 0.45, sun: 0.55,
-  portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, pod: 0, split: 0.3 });
+  portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, cross: 0, split: 0.3 });
 const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.3, fish: 1, ring: 0.12, soft: 1,
   sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8, split: 0.25 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.3, glass: 1, windows: 0, lamps: 0.35, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.35, soft: 0.3,
   sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 3.5, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
-  streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.9, sun: 1.7, mouth: 1, portal: 1.1, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0 });
+  streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.9, sun: 1.7, mouth: 1, portal: 1.1, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0, cross: 0 });
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
-  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, pod: 0, escort: 1, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
+  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, escort: 1, cross: 0, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
 const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, split: 0.7 }, PEAK);
 const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.42, air: 0.1, dusk: 0.12, motes: 1, streak: 0.04, wake: 0.3, ring: 0.7, soft: 1, ringR: 4.2,
-  sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 0.8, ahead: 1, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
+  sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 1, ahead: 1, cross: 1, alive: 0.8, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
 const VIEWS = [[0.1, 0.2], [-0.26, 0.02], [0.16, 0.26], [0.24, -0.12], [-0.12, 0.24], [-0.2, -0.1]];
@@ -1254,16 +1256,23 @@ const POD: Lane[] = [
   { x: -7, y: -8.5, z: 14, size: 11, pace: 0.92, from: 1 },
 ];
 const POD_ROUND = 96, POD_BACK = 18; // they swim from POD_BACK behind us and round again after so many units
-/** The ones that fly with us after the drop: their places round the logo. */
+/** The ones that fly with us after the drop: their places round the logo, wide enough that we see their sides. */
 const ESCORT: Lane[] = [
-  { x: -9.5, y: -2.6, z: 13, size: 13, pace: 1, from: 0 },
-  { x: 10.5, y: 1.6, z: 17, size: 13, pace: 0.86, from: 0 },
-  { x: 7.0, y: -4.6, z: 10, size: 5, pace: 1.3, from: 0 },
-  { x: -15, y: 8.5, z: 27, size: 15, pace: 0.8, from: 0 },
-  { x: 17, y: -9, z: 30, size: 15, pace: 0.9, from: 0 },
-  { x: 2, y: 11, z: 24, size: 13, pace: 0.95, from: 2 },
-  { x: -4, y: -10.5, z: 20, size: 13, pace: 1.1, from: 2 },
+  { x: -9.5, y: -2.6, z: 12, size: 13, pace: 1, from: 0 },
+  { x: 11, y: 2.2, z: 14, size: 13, pace: 0.86, from: 0 },
+  { x: 7.4, y: -4.8, z: 10, size: 5, pace: 1.3, from: 0 },
+  { x: -23, y: 9.5, z: 24, size: 17, pace: 0.8, from: 0 },
+  { x: 24, y: -9, z: 25, size: 17, pace: 0.9, from: 0 },
+  { x: 5, y: 10.5, z: 16, size: 13, pace: 0.95, from: 2 },
+  { x: -7, y: -10.5, z: 16, size: 13, pace: 1.1, from: 2 },
 ];
+/** The ones that cross far ahead, side-on: x is which way (its sign), z how far off, pace what share of a crossing they start with. */
+const CROSS: Lane[] = [
+  { x: 1, y: 8.4, z: 31, size: 19, pace: 0.3, from: 0 },
+  { x: -1, y: -8, z: 25, size: 13, pace: 0.72, from: 0 },
+  { x: 1, y: -14, z: 46, size: 22, pace: 0.05, from: 0 },
+];
+const CROSS_HALF = 46;    // half the width of their way
 
 /** Soft noise that repeats: r and g two sums of octaves, b white. Made once, by arithmetic only. */
 let noiseTex: THREE.DataTexture | null = null;
@@ -1539,6 +1548,7 @@ export class LogoTunnel implements Scene {
   private swimBy = 0;       // how far the pod has swum past us
   private stroke = 0;       // the whales' tail beats
   private fishBy = 0;       // how far we have drifted past the schools
+  private crossed = 0;      // crossings made by the ones far ahead
   // smoothed state
   private roll = 0;
   private rollDir = 1;
@@ -1573,7 +1583,7 @@ export class LogoTunnel implements Scene {
     add(quad, new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VERT, fragmentShader: HEAD + OUTSIDE_FRAG, depthTest: false, depthWrite: false }), 0);
     // The whales: solid, so near ones hide far ones; each has a pose and a glow of its own
     const body = whaleGeometry();
-    for (let i = 0; i < POD.length + ESCORT.length; i++) {
+    for (let i = 0; i < POD.length + ESCORT.length + CROSS.length; i++) {
       const pose = new THREE.Matrix4(), glow = new THREE.Vector4(0, 0, i, 0), swim = { value: 0 }, turn = { value: 0 };
       const mesh = add(body, new THREE.ShaderMaterial({
         uniforms: Object.assign({ uPose: { value: pose }, uLife: { value: glow }, uSwim: swim, uTurn: turn }, uniforms),
@@ -1662,7 +1672,7 @@ export class LogoTunnel implements Scene {
     // Another visit (its clock ran back, or stood still for more than a second): as if it had never been shown
     if (t < this.lastT - 1e-3 || t > this.lastT + 1.2) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = this.fishBy = this.stroke = 0; this.dist = this.start; this.wake.clear(); }
+    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = this.fishBy = this.stroke = this.crossed = 0; this.dist = this.start; this.wake.clear(); }
     const fresh = this.fresh;
     // beats gone by since the last frame; where the clock itself jumped (a cue, a correction) what the tempo says
     let dBeat = clock - this.lastBeat;
@@ -1881,28 +1891,35 @@ export class LogoTunnel implements Scene {
     // a new breakdown calls the pod from behind us: the great one comes over the glass in its first bars
     if (L.pod <= 0.01) this.swimBy = 0;
     this.swimBy += dBeat * (0.62 - 5 * L.rush);
+    this.crossed = (this.crossed + dBeat / 110) % 1;
     this.fishBy = (this.fishBy + dBeat * 2 * Math.max(0.35, L.pace)) % 74;
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.2, clamp01(L.escort - L.ahead * 0.7 + L.rush))) % (Math.PI * 4);
     const surge = L.escort * Math.exp(-inBar * 1.4);
     for (let i = 0; i < this.whales.length; i++) {
-      const w = this.whales[i], mine = i < POD.length;
-      const l = mine ? POD[i] : ESCORT[i - POD.length];
+      const w = this.whales[i], mine = i < POD.length, far1 = i - POD.length - ESCORT.length;
+      const l = mine ? POD[i] : far1 >= 0 ? CROSS[far1] : ESCORT[i - POD.length];
       let x = l.x, y = l.y, z: number, there: number, yaw = 0, pitch = 0;
       if (mine) {
         let r = (l.z + POD_BACK + this.swimBy * l.pace * 2) % POD_ROUND;
         if (r < 0) r += POD_ROUND;
         z = r - POD_BACK;
-        const out = Math.max(0, z) * 0.034;                 // the farther ahead, the farther out
-        x = x * (1 + out) + Math.sin(z * 0.045 + i * 1.7) * 2.2; y = y * (1 + out * 0.7) + Math.sin(z * 0.06 + i * 2.6) * 1.4;
-        yaw = l.x * 0.034 + Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -l.y * 0.02 - Math.cos(z * 0.06 + i * 2.6) * 0.084;
+        // as they swim on ahead their way curves out to the side: we see them turn, and from the side again
+        const on = Math.max(0, z), to = l.x < 0 || i === 1 ? -1 : 1;
+        x += to * 0.013 * on * on + Math.sin(z * 0.045 + i * 1.7) * 2.2; y = y * (1 + on * 0.016) + Math.sin(z * 0.06 + i * 2.6) * 1.4;
+        yaw = to * Math.atan(0.026 * on) + Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -Math.cos(z * 0.06 + i * 2.6) * 0.084;
         there = L.pod * clamp01(drops - l.from + 1) * clamp01((r - 0.5) / 4) * clamp01((POD_ROUND - r) / 14);
+      } else if (far1 >= 0) {
+        const q = (l.pace + this.crossed) % 1, to = l.x;
+        z = l.z; x = to * CROSS_HALF * (2 * q - 1); y += Math.sin(q * 9 + i) * 1.6;
+        yaw = to * (1.42 + 0.12 * Math.sin(q * 7 + i)); pitch = -Math.cos(q * 9 + i) * 0.1;
+        there = L.cross * clamp01(q * 9) * clamp01((1 - q) * 9);
       } else {
         const c = L.escort, far = L.ahead;
         const late = 1 - smooth01(c * 1.25 - (i - POD.length) * 0.05);
-        z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * (9 + 5 * (i % 3));
-        x = x * (1 + 0.9 * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y = y * (1 + 0.3 * far) + Math.sin(t * 0.27 + i * 1.3) * 1.3;
-        yaw = Math.sign(l.x) * (0.16 + 0.34 * far) + Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
-        there = Math.min(1, c * 3) * clamp01(drops - l.from + 1);
+        z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * far * 46;
+        x = x * (1 + 1.6 * far * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y = y * (1 + 0.3 * far) + Math.sin(t * 0.27 + i * 1.3) * 1.3;
+        yaw = Math.sign(l.x) * 0.9 * far + Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
+        there = Math.min(1, c * 3) * clamp01(drops - l.from + 1) * (1 - smooth01(far * 1.6 - 0.6));   // in the outro they swim off
       }
       x += bend.x * z * z; y += bend.y * z * z;
       this.euler.set(pitch, yaw, -yaw * 1.3 + Math.sin(t * 0.17 + i) * 0.12);

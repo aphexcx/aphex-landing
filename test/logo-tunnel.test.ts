@@ -390,6 +390,7 @@ test('Logo Tunnel: whales swim by in the breakdown and fly with us after the dro
   assert.ok(count('breakdown', 0) >= 3);
   assert.ok(count('breakdown', 1) > count('breakdown', 0));
   assert.ok(count('peak', 1) >= 3);
+  assert.ok(count('outro', 1) >= 2, 'and in the outro they cross far ahead');
   assert.ok(count('peak', 2) > count('peak', 1));
   assert.ok(count('peak', 1, 100) > count('peak', 1), 'a long groove after the drop grows');
 });
