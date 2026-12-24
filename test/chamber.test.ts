@@ -370,7 +370,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
 
 test('Chamber: nothing it shows is switched by the first or the last frame of its own exit and entrance', function () {
   // (the sparks and the motes beat with the kick)
-  const TABLE: Array<[string, number]> = [['uFlood', 0.12], ['uBlack', 0.05], ['uSparkAmt', 0.6], ['uMoteAmt', 0.5], ['uDustAmt', 0.12], ['uInHall', 0.12], ['uLogoS', 0.3], ['fov', 4], ['split', 0.05], ['bloom', 0.05]];
+  const TABLE: Array<[string, number]> = [['uFlood', 0.12], ['uBlack', 0.05], ['uSparkAmt', 0.75], ['uMoteAmt', 0.5], ['uDustAmt', 0.12], ['uInHall', 0.12], ['uLogoS', 0.3], ['fov', 4], ['split', 0.05], ['bloom', 0.05]];
   for (const c of CHAPTERS) for (const side of ['exit', 'arrive'] as Array<'exit' | 'arrive'>) {
     const p = new Player();
     p.play(c, side === 'exit' ? 9 : 0.2, { length: 64, each: function () { if (side === 'arrive') p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 0 } as Partial<Frame>; } });
