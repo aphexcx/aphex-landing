@@ -100,7 +100,10 @@ void main() {
   col.r = texture2D(tIn, uv + off).r;
   col.g = texture2D(tIn, uv).g;
   col.b = texture2D(tIn, uv - off).b;
-  if (uRush > 0.0) col += texture2D(tRush, uv).rgb;        // RUSH_FS: light over the picture, which stays sharp
+  if (uRush > 0.0) {                                       // RUSH_FS: light over the picture, which stays sharp
+    vec2 e = 1.0 / vec2(textureSize(tRush, 0));            // (the mean of its neighbours takes its dither out)
+    col += 0.25 * (texture2D(tRush, uv + e).rgb + texture2D(tRush, uv - e).rgb + texture2D(tRush, uv + vec2(e.x, -e.y)).rgb + texture2D(tRush, uv + vec2(-e.x, e.y)).rgb);
+  }
   col *= uExposure;
   col += uFlashCol * uFlash;
   col = aces(col);
