@@ -295,6 +295,20 @@ test('a loop or a cue inside a chapter glides too: no value jumps', function () 
   KEYS.forEach(function (key) { assert.ok(Math.abs(I.shown[key] - was[key]) < 1e-9, key + ' jumps from ' + was[key] + ' to ' + I.shown[key]); });
 });
 
+test('a cue into the middle of any chapter stands in its picture within three beats and a bit, from under the floor as well', function () {
+  CHAPTERS.forEach(function (a) {
+    CHAPTERS.forEach(function (b) {
+      if (a === b) return;
+      const h = make(), p = new Player(h), I = inside(h);
+      p.play(a, 9.4, undefined, 32);
+      let worst = 0;
+      for (let k = 0; k < 90; k++) { const y = height(h), side = I.S.uSide.value; h.update(p.frame(b, 17 + k * 138 / 3600, 0.5)); if (I.S.uSide.value === side) worst = Math.max(worst, Math.abs(height(h) - y)); }
+      KEYS.forEach(function (key) { assert.equal(I.shown[key], I.want[key], a + ' to the middle of ' + b + ': ' + key); });
+      assert.ok(b === 'drop' || worst < 0.35, a + ' to the middle of ' + b + ': the camera moves ' + worst.toFixed(2) + ' in a frame');
+    });
+  });
+});
+
 test('every chapter holds for four minutes: finite, and something moves on every kick', function () {
   CHAPTERS.forEach(function (c) {
     const h = make(), p = new Player(h, 138), I = inside(h);

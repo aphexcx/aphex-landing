@@ -209,8 +209,8 @@ export function sinkDepth(p: Readonly<Pose>): number {
 
 /** The beats a chapter takes to come in; the drop comes up through the floor inside its first beat. */
 const GLIDE: { [c in Chapter]: number } = { intro: 4, groove: 5, breakdown: 8, build: 4, drop: 0.7, peak: 4, outro: 8 };
-/** The beats from one shot to the next inside a chapter. */
-const CUT_BEATS = 5;
+/** The beats from one shot to the next inside a chapter, and those a cue into the middle of one takes. */
+const CUT_BEATS = 5, CUE_BEATS = 3;
 /** How much of the picture before is left x of the way through a glide: quick off the mark on a drop, gentle elsewhere. */
 export function left(x: number, drop: boolean): number { return x >= 1 ? 0 : drop ? Math.pow(1 - x, 3) : 1 - ease(x); }
 
@@ -493,7 +493,7 @@ vec3 tileLight(vec3 p, vec3 rd, float h) {
   for (int i = 0; i < 3; i++) {
     float d = max(dot(rd, normalize(uLampP[i] - p)), 0.0);
     float d2 = d * d, d8 = d2 * d2 * d2 * d2;
-    c += mix(i == 2 ? uR1 : uR0, vec3(1.0), 0.35) * ((i == 2 ? 0.25 : 0.85) * d8 * d2 + pow(d, 260.0) * 2.4);
+    c += mix(i == 2 ? uR1 : uR0, vec3(1.0), 0.35) * ((i == 2 ? 0.14 : 0.85) * d8 * d2 + pow(d, 260.0) * (i == 2 ? 0.5 : 2.4));
   }
   float up = rd.y * 0.5 + 0.5;
   c += mix(uR2, uR0, up) * (0.05 + 0.16 * up * up) * (0.4 + 0.6 * uBeat);
@@ -1973,7 +1973,8 @@ export class Hero extends Base {
       Object.assign(this.held, P);
       this.glideAt = 0;
       this.glideHard = dropped;
-      this.glideLen = s.chapter !== this.chapter || jumped ? GLIDE[s.chapter] : CUT_BEATS;
+      // (a cue into the middle of a chapter lands sooner than the music walking into its beginning)
+      this.glideLen = s.chapter !== this.chapter || jumped ? Math.min(GLIDE[s.chapter], s.beatsIn > 1.5 ? CUE_BEATS : 99) : CUT_BEATS;
     }
     const first = !this.was;
     this.was = key; this.chapter = s.chapter;
