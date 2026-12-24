@@ -309,6 +309,26 @@ test('Solines shaders: every smoothstep with literal edges has them in order (re
   assert.ok(n > 30, 'found the smoothsteps: ' + n);
 });
 
+test('Solines shaders: what thin geometry hands its pixels is read inside it (a ribbon seen end on gave MSAA a number that is none, and the bloom made it a black frame)', function () {
+  let n = 0;
+  for (const m of new Solines().materials()) {
+    if (m.vertexShader.includes('varying vec2 vUv')) continue; // a quad over the whole frame has no edges in it
+    for (const src of [m.vertexShader, m.fragmentShader]) {
+      const all = src.match(/^.*\bvarying\b.*;/gm) || [];
+      assert.ok(all.length > 0, 'found the varyings');
+      for (const line of all) { n++; assert.ok(/^\s*centroid varying /.test(line), line.trim()); }
+    }
+  }
+  assert.ok(n >= 30, 'found the varyings: ' + n);
+});
+
+test('Solines shaders: no pow() of a bare difference (a rounding takes it under zero: not a number on Metal)', function () {
+  for (const m of new Solines().materials()) for (const src of [m.vertexShader, m.fragmentShader]) {
+    const bad = src.match(/pow\(\s*(?:1\.0 - (?!max|clamp|uPhase)[^,]*|sin\([^,]*|cos\([^,]*),/g) || [];
+    assert.deepEqual(bad.filter((b) => !b.includes('max(dot(N, V), 0.0)') && !b.startsWith('pow(1.0 - fb')), []);
+  }
+});
+
 // ---- The camera rides what the shaders draw: the sea's height and the ride's way are written twice, and agree ----
 
 /** A GLSL function's text from the scene's shaders, run as JavaScript (floats, vec2 and the built-ins they use). */

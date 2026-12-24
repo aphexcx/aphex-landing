@@ -188,7 +188,7 @@ vec3 sunFace(vec2 q, float sd) {
   vec2 w = vec2(fbm(uv * 0.030 + vec2(t, 0.0)), fbm(uv * 0.030 + vec2(0.37, 0.11 - t))) - 0.5;
   float n = fbm(uv * 0.055 + w * 0.16 + vec2(0.0, t * 0.6));
   float m = fbm(uv * 0.15 + w * 0.30 - vec2(t, 0.0));
-  float thread = pow(1.0 - abs(2.0 * m - 1.0), 9.0);
+  float thread = pow(max(1.0 - abs(2.0 * m - 1.0), 0.0), 9.0);
   float cell = smoothstep(0.30, 0.70, n);
   vec3 c = mix(mix(uDeep, uMidC, 0.45) * 0.75, uMidC * 0.95, cell);
   float big = fbm(uv * 0.016 + vec2(-t, t * 0.7));                       // slow, wide shoals of heat
@@ -309,7 +309,7 @@ void main() {
 /** The water: a dark mirror of the sky with the sun broken up on it, light through the tall waves, pools under the lines. */
 const SEA_VS = /* glsl */ `
 attribute vec2 aGrid;   // x -1..1, y the row's distance ahead
-varying vec3 vW;        // x, height, distance
+centroid varying vec3 vW;   // x, height, distance
 void main() {
   float d = aGrid.y;
   float x = uEye.x + aGrid.x * (9.0 + max(d, 0.0) * uView.z);
@@ -318,7 +318,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(x, h, -d, 1.0);
 }`;
 const SEA_FS = /* glsl */ `
-varying vec3 vW;
+centroid varying vec3 vW;
 uniform float uWay;     // how far the camera has come over the water (mod the lap)
 void main() {
   vec2 p = vec2(vW.x, vW.z);
@@ -359,16 +359,22 @@ void main() {
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
   float thin = gi / max(uGiant.x, 1e-3);
   float lace = 0.55 + 0.9 * texture2D(uNoise, w * vec2(0.05, 0.0125) + vec2(0.0, t * 0.01)).x;
-  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * 0.85 * uSun2.x;
+  col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * (0.7 + 0.7 * uBuild) * uSun2.x;
   float streak = texture2D(uNoise, w * vec2(0.22, 0.0125)).y * 0.6 + texture2D(uNoise, w * vec2(0.61, 0.025) + 0.3).z * 0.4;
   col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * (0.5 + 0.8 * uKick * uInt);
   float sw = smoothstep(0.3, 1.2, h0 - gi) * back;
   col += uMidC * sw * sw * 0.10 * uSun2.w * lace;
   // pools of light under the nearest lines
   float qz = fract((p.y + uEye.z) / DZ + 0.5) - 0.5;
-  float lit = uLine.z > 400.0 ? 1.0 : 0.0;
+  float lit = smoothstep(120.0, 500.0, uLine.z);
   float pool = exp(-sq(qz * DZ / 0.8)) * exp(-p.y * 0.045) * smoothstep(0.5, 3.0, p.y) * (1.0 - uAir.x) * uLine.x * lit * moveLight(p.y);
   col += mix(uLn, uLn2, 0.5 + 0.5 * sin(p.x * 0.14 - uTime * 0.45)) * pool * (0.05 + 0.10 * sweepAt(p.y));
+  // hairlines between the bundles: the water's own fine lines, bent by the ripples, in drifting patches
+  float hq = (p.y + uEye.z) / DZ * 6.0 + (r1.x * 5.0 + r2.y * 1.6) * (1.0 - 0.7 * uAir.x) + sin(p.x * 0.31 + uTime * 0.2) * 0.5;
+  float hw = fwidth(hq);
+  float hair = (1.0 - smoothstep(0.0, 1.4 * hw + 0.02, abs(fract(hq) - 0.5))) * (1.0 - smoothstep(0.25, 0.7, hw));
+  float some = smoothstep(0.42, 0.72, texture2D(uNoise, w * vec2(0.0125, 0.0125) + vec2(t * 0.002, 0.0)).z);
+  col += mix(uLn, uLn2, 0.4) * hair * (0.02 + 0.16 * some + 0.10 * shape) * lit * uLine.x * moveLight(p.y) * (1.0 + sweepAt(p.y)) * (0.7 + 0.5 * uKick * uInt);
   // far water goes into the haze
   float fog = 1.0 - exp(-dist * 0.0035);
   vec3 hz = duskAt(vec3(-V.x, 0.012, -V.z), sunQ(normalize(vec3(-V.x, 0.012, -V.z))) + vec2(0.0, uMove2.x));
@@ -386,9 +392,9 @@ function lineVS(body: string): string {
   return /* glsl */ `
 attribute vec2 aRib;     // x -1..1 along the line, y -1 or 1: its two sides
 attribute float aIdx;    // which line
-varying vec3 vCol;
-varying float vSide;
-varying float vWide;     // half the ribbon over half the core
+centroid varying vec3 vCol;
+centroid varying float vSide;
+centroid varying float vWide;   // half the ribbon over half the core
 float gWide = 1.0;
 ${body}
 void main() {
@@ -409,14 +415,16 @@ void main() {
 }`;
 }
 const LINE_FS = /* glsl */ `
-varying vec3 vCol;
-varying float vSide;
-varying float vWide;
+centroid varying vec3 vCol;
+centroid varying float vSide;
+centroid varying float vWide;
 void main() {
-  float r = abs(vSide) * vWide;
-  float edge = 1.0 - abs(vSide);
+  // (seen end on, a ribbon is thinner than a pixel, and MSAA would read its varyings far outside it: hence centroid, and the clamps)
+  float side = min(abs(vSide), 1.0);
+  float r = side * vWide;
+  float edge = 1.0 - side;
   float a = exp(-r * r * 0.9) + 0.16 * edge * edge / (1.0 + r * 0.6);
-  gl_FragColor = vec4(vCol * a, 1.0);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 12.0) * a, 1.0);
 }`;
 
 /** One of the sea's lines: the original's wave, riding the swells; in a breakdown it lifts off and hangs in the sky. */
@@ -485,8 +493,8 @@ void look(float u, vec3 p) {
 const CURTAIN_VS = STRAND + /* glsl */ `
 attribute vec2 aRib;     // x -1..1 along, y 0 the hem .. 1 the top
 attribute float aIdx;
-varying vec4 vC;         // x along the line, y up the curtain, z light, w its own number
-varying vec3 vP;
+centroid varying vec4 vC;   // x along the line, y up the curtain, z light, w its own number
+centroid varying vec3 vP;
 void main() {
   float mir = step(${f1(CURTAINS)}, aIdx);
   float j = aIdx - mir * ${f1(CURTAINS)};
@@ -503,29 +511,30 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, p.y, -p.z, 1.0);
 }`;
 const CURTAIN_FS = /* glsl */ `
-varying vec4 vC;
-varying vec3 vP;
+centroid varying vec4 vC;
+centroid varying vec3 vP;
 void main() {
-  float x = vC.x, v = vC.y;
+  float x = vC.x, v = clamp(vC.y, 0.0, 1.0);
   float t = uTime;
-  float dim = uAir.y;
+  float dim = uAir.y, sharp = 1.0;
   if (vP.y < 0.0) {                                                         // on the water: bent by the ripples where we see it
     float k = uEye.y / max(uEye.y - vP.y, 1e-3);
     vec2 w = vec2(mix(uEye.x, vP.x, k), vP.z * k);
-    float r = sin(w.y * 5.0 + sin(w.x * 1.1 + t * 0.4) * 1.5 - t * 1.1) + 0.6 * sin(w.y * 11.0 - w.x * 1.7 + t * 1.6);
-    x += r * (0.22 + 0.012 * vP.z);
+    float r = sin(w.y * 2.3 + sin(w.x * 0.45 + t * 0.3) * 1.2 - t * 0.8) + 0.5 * sin(w.y * 4.7 - w.x * 0.6 + t * 1.1);
+    sharp = 0.25;
+    x += r * (0.16 + 0.010 * vP.z);
     v = clamp(v + r * 0.015, 0.0, 1.0);
     dim *= (0.85 + 0.16 * r) * uAir.w * smoothstep(-0.2, 0.5, 1.0 - k * 1.6 + 0.6);
   }
   float slow = texture2D(uNoise, vec2(x * 0.0021 + vC.w * 0.173, t * 0.0011 + vC.w * 0.37)).x;
   float mid = texture2D(uNoise, vec2(x * 0.0075 - t * 0.0016, vC.w * 0.29 + t * 0.0013)).y;
   float fine = texture2D(uNoise, vec2(x * 0.034 + t * 0.0021, vC.w * 0.53)).z;
-  float ray = smoothstep(0.28, 0.78, slow) * (0.35 + 1.1 * smoothstep(0.35, 0.8, mid)) * (0.55 + 0.75 * smoothstep(0.3, 0.8, fine));
+  float ray = smoothstep(0.28, 0.78, slow) * (0.35 + 1.1 * smoothstep(0.35, 0.8, mid)) * mix(1.0, 0.55 + 0.75 * smoothstep(0.3, 0.8, fine), sharp);
   float reach = 1.4 + 2.6 * (1.0 - mid);                                    // some rays stand taller
   float fall = smoothstep(0.0, 0.035, v) * exp(-v * reach) * (1.0 - smoothstep(0.7, 1.0, v)) + 0.5 * exp(-sq(v * 22.0));
   vec3 c = mix(uLn2 * 1.1, uLn, smoothstep(0.03, 0.4, v));
   c = mix(c, uOut * 0.9, smoothstep(0.35, 0.95, v));
-  float L = ray * fall * vC.z * dim;
+  float L = ray * fall * clamp(vC.z, 0.0, 1.0) * dim;
   gl_FragColor = vec4(c * L, 1.0);
 }`;
 
@@ -612,7 +621,7 @@ vec3 at(float u) {
   float top = c.y + 5.5 + 4.0 * hash11(gSlot + 7.7) + (h.y - 0.5) * 4.6 * body;
   float lean = (hash11(gSlot + 4.2) - 0.5) * 9.0;
   float wob = 0.35 * sin(th * 5.0 + h.z * 20.0 + uTime * 0.9) * body;
-  return vec3(c.x + cos(th) * rx + lean * sin(th) * 0.5 + wob, -0.6 + pow(sin(th) + 1e-4, 0.72) * (top + 0.6) + wob * 0.6,
+  return vec3(c.x + cos(th) * rx + lean * sin(th) * 0.5 + wob, -0.6 + pow(max(sin(th), 0.0) + 1e-4, 0.72) * (top + 0.6) + wob * 0.6,
               (s - uRide.x) * RIDE + (h.z - 0.5) * 5.0 * body + lean * cos(th) * 0.4);
 }
 void look(float u, vec3 p) {
@@ -686,8 +695,8 @@ attribute vec2 aRib;
 attribute float aIdx;
 uniform float uWay;
 uniform vec4 uBub;       // their light, how far they have risen (0..1), the rising's own clock
-varying vec2 vQ;
-varying vec4 vB;         // light, px size, own number, how near the sun's side
+centroid varying vec2 vQ;
+centroid varying vec4 vB;   // light, px size, own number, how near the sun's side
 void main() {
   float i = aIdx;
   vec4 h = vec4(hash11(i * 1.13 + 2.0), hash11(i * 2.71 + 7.0), hash11(i * 0.77 + 13.0), hash11(i * 3.19 + 21.0));
@@ -708,14 +717,14 @@ void main() {
   gl_Position = L < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * c;
 }`;
 const BUBBLE_FS = /* glsl */ `
-varying vec2 vQ;
-varying vec4 vB;
+centroid varying vec2 vQ;
+centroid varying vec4 vB;
 void main() {
   float r = length(vQ);
   float aa = 1.2 / max(vB.y, 1.0);
   float disc = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
   float z = sqrt(max(1.0 - r * r, 0.0));
-  float rim = pow(1.0 - z, 2.2) * disc;
+  float rim = pow(max(1.0 - z, 0.0), 2.2) * disc;
   float film = 0.5 + 0.5 * sin(r * 9.0 + vQ.y * 5.0 + vB.z * 30.0 + uTime * 0.6);
   vec3 c = mix(uLn, uLn2, film) * rim * 0.95 + uHot * rim * rim * 0.8;
   float hl = exp(-dot(vQ - vec2(-0.38, 0.42), vQ - vec2(-0.38, 0.42)) * 38.0);
@@ -868,7 +877,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       eye: 1.25, pitch: 0.055, fov: lerp(46, 54, more),
       sunY: lerp(-0.42, -0.215, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.13,
       dusk: lerp(0.10, 0.62, more), stars: lerp(1, 0.6, p), clouds: 0.5 * more, haze: lerp(0.10, 0.5, more),
-      line: lerp(1.5, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
+      line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
       arch: 0, spark: 0.12 + 0.15 * more, bubble: 0.8 * smooth((p - 0.5) / 0.5), orbs: 0.4 * more,
     } as Partial<Look>);
   }
@@ -914,9 +923,9 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   // the outro: held for as long as the track winds down
   return Object.assign(L, {
     speed: 0.45, a: 0.05, b: 0, c: 0.08, d: 0.42, eye: 2.3 + 0.4 * Math.sin(pos * TAU / 32), pitch: 0.075, roll: 0.02 * Math.sin(pos * TAU / 32), yaw: 0.05 * Math.sin(pos * TAU / 64), fov: 58,
-    sunY: lerp(0.02, -0.05, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.36, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
-    glassY: 0.165, glassW: 0.36, glass: 1, dark: 1,
-    dusk: lerp(0.95, 0.70, p), stars: lerp(0.35, 0.7, p), clouds: 1, halo: 0, haze: 0.65, wave: 0.6, line: 0.85, route: at.drops > 0 ? 1 : 0,
+    sunY: lerp(0.0, -0.08, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.47, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
+    glassY: 0.175, glassW: 0.40, glass: 1, dark: 1,
+    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.6, line: 0.85, route: at.drops > 0 ? 1 : 0,
     arch: 0.5, spark: 0.3, bubble: 0.7, orbs: 0.7,
   } as Partial<Look>);
 }
