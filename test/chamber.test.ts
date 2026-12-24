@@ -66,7 +66,7 @@ class Player {
 function numbers(v: unknown): number[] {
   return typeof v === 'number' ? [v]
     : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
-    : v instanceof THREE.Color ? [v.r, v.g, v.b]
+    : v instanceof THREE.Color ? [v.r, v.g, v.b] : Array.isArray(v) ? v.reduce(function (all: number[], x) { return all.concat(numbers(x)); }, [])
     : v instanceof THREE.Matrix3 || v instanceof THREE.Matrix4 ? Array.from(v.elements) : [];
 }
 function broken(c: Chamber): string[] {
@@ -138,7 +138,7 @@ test('ride: never backwards, never faster than 1.6 times its rate, and on the cl
   assert.equal(ride(3, 0, 1, 4.7, 4), 3, 'no beat, no way');
 });
 
-test('Chamber: the door is shut as the story begins, unlocks from the outside in, and is open at its end, however long the intro', function () {
+test('Chamber: the door is shut as the story begins, unlocks from the middle out, and is open at its end, however long the intro', function () {
   for (const length of [4, 16, 34, 128]) {
     const p = new Player();
     let open = 0, first = [9, 9, 9, 9];
@@ -150,7 +150,7 @@ test('Chamber: the door is shut as the story begins, unlocks from the outside in
       first = first.map(function (at, i) { return at === 9 && free[i] > 0.5 ? into / length : at; });
     } });
     if (length >= 16) {
-      assert.ok(first[3] < first[2] && first[2] < first[1] && first[1] < first[0], length + ' beats: ring by ring ' + first.map(function (x) { return x.toFixed(2); }).join(' '));
+      assert.ok(first[0] < first[1] && first[1] < first[2] && first[2] < first[3], length + ' beats: ring by ring ' + first.map(function (x) { return x.toFixed(2); }).join(' '));
       assert.ok(open > 4.5, length + ' beats: open at the end (' + open.toFixed(2) + ')');
     }
     p.play('groove', 8, { length: null });

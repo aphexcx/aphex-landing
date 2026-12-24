@@ -32,7 +32,7 @@ const PERIOD = S * CELLS; // so the scroll can wrap without a seam
 // pipe pulses, dust, the gate's rings: 48 per PERIOD), so the wrap from PERIOD back to 0 never shows.
 const PANEL_ROWS = PERIOD / 2.25;          // wall panel rows per PERIOD (panels are 2.25 long): 64
 const DUST_LEN = PERIOD / 2;               // the dust's depth: 72
-const GATE_Z = -46;       // the gate's distance ahead of the camera
+const GATE_Z = -31;       // the gate's distance ahead of the camera
 const DOOR_Z = -10.1;     // the door's, while it is shut
 const DOOR_OPEN = 5.75;   // the door's aperture when it has gone into the walls
 const SPARKS = 1400;
@@ -51,6 +51,7 @@ const MOTES = 3200;
 const STONES = 520;
 const CANDLES = 760;
 const RINGS = 8;
+const BEAMS = 14;
 const CROWD = 900;
 
 const CORRIDOR_GEO = /* glsl */ `
@@ -155,7 +156,7 @@ void main() {
 // ---- The corridor seen along a reflected ray (no march): the neon rings on its inner surface, the gate's light ----
 const CORRIDOR_LIB = CORRIDOR_GEO + /* glsl */ `
 uniform float uScroll, uWave, uChase, uLive;
-uniform vec4 uDoor;  // the door: its z (above 5: there is none), its aperture, how it shudders, the light behind it
+uniform vec4 uDoor;  // the door: its z (above 5: there is none), its aperture, how it shudders, how far its rods are drawn back
 uniform vec3 uTubeCol, uLampCol;
 // How bright the neon of a bay is: a wave runs away from the camera on every beat. Before the door it is dark (uLive)
 float bayGlow(float worldZ, float id) {
@@ -230,6 +231,12 @@ float winLevel(float k, float side) {
   float l = mix(uWin.z, uWin.x * cloud, lit) + lit * (1.0 - smoothstep(0.6, 3.0, x)) * 0.9 * uWin.x * step(uWin.y, 200.0);
   return l * mix(1.0, 0.45 + beat, uWin.w);
 }
+// How strongly the sun stands behind a window: strong shafts with dark between them, and they wander
+float sunLevel(float k, float side) {
+  float h = hash11(mod(k, ${HALL_CELLS}.0) * 5.3 + side * 7.0 + 31.0);
+  float s = 0.5 + 0.5 * sin(k * 2.0943951 + side * 1.1 + h * 1.4 + uClock * 0.11);
+  return mix(0.10 + 1.5 * smoothstep(0.45, 0.95, s), 1.0, uWin.w);
+}
 // The light that falls on p through the windows of one side (-1 left, 1 right). lod: how blurred the panes are
 vec3 winLight(vec3 p, float side, float lod) {
   float k = WX - side * p.x;
@@ -245,7 +252,7 @@ vec3 winLight(vec3 p, float side, float lod) {
     float z2 = mod(p.z + uSun.y * kp - uHScroll + 0.5 * BAY, BAY) - 0.5 * BAY;
     sh = smoothstep(0.60 - 0.004 * exp2(lod), 0.72 + 0.008 * exp2(lod), abs(z2));
   }
-  return glassCol(textureLod(uGlass, uv, lod).rgb) * (m * sh * winLevel(id, side));
+  return glassCol(textureLod(uGlass, uv, lod).rgb) * (m * sh * winLevel(id, side) * sunLevel(id, side));
 }
 vec3 roseSeen(vec2 q, float lod) {
   vec2 d = q - vec2(0.0, 24.0);
@@ -281,10 +288,11 @@ vec3 sky(vec3 rd) {
 vec3 hallSeen(vec3 p, vec3 r, float lod) {
   float sx = r.x >= 0.0 ? 1.0 : -1.0, ax = max(abs(r.x), 1e-3);
   float tw = max(WX - sx * p.x, 0.0) / ax;
-  float tz = r.z < -1e-3 ? (uRoseAt.x - p.z) / r.z : 1e4;
-  float tf = r.y < -1e-3 ? p.y / -r.y : 1e4;
-  float ty = r.y > 1e-3 ? (36.0 - p.y) / r.y : 1e4;
-  float t = min(min(tw, tz), min(tf, ty));
+  float tz = r.z < -1e-3 ? max(uRoseAt.x - p.z, -200.0) / r.z : 1e4;
+  float tf = r.y < -1e-3 ? max(p.y, 0.0) / -r.y : 1e4;
+  float ty = r.y > 1e-3 ? max(36.0 - p.y, 0.0) / r.y : 1e4;
+  tz = max(tz, 0.0);
+  float t = min(min(tw, tz), min(tf, ty)); // never negative: the haze is an exp of it
   vec3 h = p + r * t, c;
   if (t == tw) {
     float zc = h.z - uHScroll, id = floor(zc / BAY);
@@ -324,7 +332,7 @@ float gTube, gFrame, gChase;
 /** The door: four eight-sided iron rings, each a step nearer than the one inside it; they slide out behind each other. */
 float door(vec3 p) {
   float z = p.z - uDoor.x;
-  float far = abs(z - 0.45) - 0.95;
+  float far = abs(z - 0.55) - 1.05;
   if (far > 0.6) return far;
   float d = 1e3;
   for (int i = 0; i < 4; i++) {
@@ -339,6 +347,18 @@ float door(vec3 p) {
     e = min(e, length(max(rb, 0.0)) + min(max(rb.x, max(rb.y, rb.z)), 0.0) - 0.02);
     float bolt = length(vec3(f.y - 0.32 * (0.5 + fi * 0.35), f.x - in0 - 0.85, zi - 0.16)) - 0.12; // two bolts a side
     d = min(d, min(e, bolt));
+  }
+  // the rods over its corners, each in two sleeves on the wall side, and the hub they meet in
+  vec2 f = fold8(p.xy);
+  float perp = dot(f, vec2(-0.38268343, 0.92387953)), along = dot(f, vec2(0.92387953, 0.38268343));
+  float zr = z - 1.18 - uDoor.z;
+  float rod = max(length(vec2(perp, zr)) - 0.15, uDoor.w - along);
+  float sleeve = max(length(vec2(perp, zr)) - 0.27, abs(abs(along - 5.0) - 0.42) - 0.13);
+  d = min(d, min(rod, sleeve));
+  float hr = 0.62 * (1.0 - smoothstep(0.0, 0.7, uDoor.y)); // it is unscrewed as the middle ring lets go
+  if (hr > 0.01) {
+    float hz = z - 0.32, r = length(p.xy);
+    d = min(d, min(max(r - hr, abs(hz) - 0.14), length(vec2(r - hr, hz - 0.14)) - 0.075));
   }
   return d;
 }
@@ -535,7 +555,7 @@ void main() {
         float dl = length(Ld);
         float open = uDoor.y / ${DOOR_OPEN.toFixed(2)};
         float up = pos.z - uDoor.x;
-        vec3 e = uPortalCol * (0.55 + 0.7 * uPulse) * uDoor.w;
+        vec3 e = uPortalCol * (0.55 + 0.7 * uPulse);
         lit += e * (0.25 + 2.2 * max(uFree.x, max(uFree.y, max(uFree.z, uFree.w)))) * (max(dot(n, Ld / max(dl, 1e-3)), 0.0) * 0.8 + 0.2) * exp(-dl * 1.5) * exp(-up * 0.35) * 3.4;
         lit += e * 0.10 * (0.4 + 0.6 * max(dot(n, vec3(0.0, 0.8, 0.6)), 0.0)); // and a little of it hangs in the air on our side
         lit += e * open * 3.0 * max(dot(n, vec3(-safeNorm(vec3(pos.xy, 0.0)).xy, -0.4)), 0.0) / (1.0 + up * 0.35);
@@ -609,7 +629,7 @@ void main() {
       col = alb * lit * ao + spc * 0.10 * ao * (0.6 + 0.4 * brush);
       vec3 rr = reflect(rd, n);
       col += uHazeCol * 0.05 * fresnel(rd, n, 3.0) * ao;
-      for (int i = 0; i < 4; i++) {
+      if (pos.z < uDoor.x + 0.95) for (int i = 0; i < 4; i++) {
         float r0 = max(1.36 * float(i), uDoor.y);
         float a = uTurn[i];
         vec2 fr = fold8(vec2(cos(a) * pos.x - sin(a) * pos.y, sin(a) * pos.x + cos(a) * pos.y));
@@ -674,7 +694,7 @@ void main() {
       float a = angle(dq);
       float rays = 0.65 + 0.35 * sin(a * 9.0 + uTime * 0.31) * sin(a * 17.0 - uTime * 0.23);
       float pour = uDoor.y > 0.02 ? exp(-max(u - uDoor.y, 0.0) * 0.55) * smoothstep(0.0, 1.5, uDoor.y) : 0.0;
-      col += uPortalCol * uDoor.w * (0.5 + 0.7 * uPulse) * (pour * rays * 0.30 + s * 0.10);
+      col += uPortalCol * (0.5 + 0.7 * uPulse) * (pour * rays * 0.26 + s * 0.10);
     }
   }
   // the logo's own glow in the haze, and a thin shadow just around the letters
@@ -694,8 +714,9 @@ void main() {
 const HALL_FS = /* glsl */ `
 uniform vec2 uDepthAB;
 uniform float uSide, uPix, uAir, uCrack, uDance;
-uniform vec4 uBeams;     // the narrow beams: their light, how far they swing to one point, their sweep (two phases)
-uniform vec3 uBeamTo;    // that point
+uniform vec4 uBeamO[14], uBeamD[14]; // the narrow beams: where each begins and its light; where it goes and how far
+uniform vec3 uBeamC[14];
+uniform float uBeamOn, uSteps;       // whether there are any; how finely the light in the air is gone through
 uniform vec2 uTile;      // the dance floor: which tiles, the beat's decay
 varying vec3 vRay;
 
@@ -704,9 +725,10 @@ vec2 hall(vec3 p) {
   float x = abs(p.x), zc = p.z - uHScroll;
   float zl = mod(zc + 0.5 * BAY, BAY) - 0.5 * BAY, zb = 0.5 * BAY - abs(zl);
   float up = HS - p.y, yu = max(-up, 0.0);
-  float d1 = 15.78 - length(vec2(x + 7.28, yu));   // the nave's pointed vault from below (across)
-  float d2 = 22.1 - length(vec2(zb + 17.1, yu));   // and each bay's (along)
+  float d2 = 22.1 - length(vec2(zb + 17.1, yu));   // each bay's pointed vault from below (along)
   vec2 r = vec2(p.y, 0.0);
+  if (up > 1.5) { if (up - 0.4 < r.x) r = vec2(up - 0.4, 2.0); } else {
+  float d1 = 15.78 - length(vec2(x + 7.28, yu));   // and the nave's (across)
   float dv = max(max(d1, d2), up);
   if (dv < r.x) r = vec2(dv, 2.0);
   // Ribs: across the nave over each pair of pillars, the diagonals where the two vaults meet, and round each window
@@ -714,6 +736,7 @@ vec2 hall(vec3 p) {
   rib = min(rib, length(vec2(d2, x - WX)) - 0.34);
   rib = max(rib, up - 0.4) * 0.75;
   if (rib < r.x) r = vec2(rib, 3.0);
+  }
   // Pillars: a round core with eight shafts, on a plinth, ringed three times, opening into a capital
   vec2 q = vec2(x - PX, zl);
   float far = length(q) - 1.6;
@@ -849,7 +872,7 @@ void main() {
     float zone = smoothstep(-6.0, 8.0, pos.y) * (1.0 - 0.45 * smoothstep(26.0, 40.0, pos.y));
     float kL = winLevel(floor(zc / BAY), sx);
     vec3 glow = glassCol(vec3(0.30, 0.34, 0.30)) * (0.45 * uWin.z + 0.55 * kL);
-    lit += glow * zone * (0.40 + 1.5 * max(dot(n, vec3(sx * 0.94, 0.1, -0.33)), 0.0) + 0.35 * max(-n.x * sx, 0.0) + 0.5 * max(-n.y, 0.0)) * uAir;
+    lit += glow * zone * (0.14 + 1.5 * max(dot(n, vec3(sx * 0.94, 0.1, -0.33)), 0.0) + 0.16 * max(-n.x * sx, 0.0) + 0.45 * max(-n.y, 0.0)) * uAir;
     vec3 lc = vec3(uColAt.x - pos.x, 0.0, uColAt.z - pos.z);
     float dc2 = dot(lc, lc);
     lit += uColCol * uCol.x * step(uCol.y, pos.y + 2.0) * (max(dot(n, lc * inversesqrt(dc2 + 1e-3)), 0.0) + 0.15) * 26.0 / (20.0 + dc2);
@@ -915,7 +938,7 @@ void main() {
         alb *= 1.0 - 0.6 * smoothstep(0.02, -0.06, ar) + 0.5 * smoothstep(0.07, 0.0, abs(ar));
       }
       col = alb * lit * ao;
-      col += hallSeen(pos, rr, 5.0) * (0.015 + 0.20 * fre) * ao * (m < 1.5 ? 1.0 : 0.4);
+      if (fre > 0.06 && m < 1.5) col += hallSeen(pos, rr, 5.0) * 0.22 * (fre - 0.06) * ao; // the shafts shine at their edges
       col += shockC * 0.10;
     }
   } else if (tRose < 1e3 && t >= tRose - 0.01) {
@@ -926,17 +949,17 @@ void main() {
   // ---- What hangs in the air ----
   float tEnd = hit ? t : tMax;
   float fog = isSky ? 1.0 : exp(-t * 0.0125);
-  vec3 air = uHazeCol * 0.02 + glassCol(vec3(0.3)) * 0.05 * (0.5 * uWin.x * smoothstep(0.0, 40.0, uWin.y) + uWin.z);
+  vec3 air = uHazeCol * 0.012 + glassCol(vec3(0.3)) * 0.028 * (0.5 * uWin.x * smoothstep(0.0, 40.0, uWin.y) + uWin.z);
   col = col * fog + air * (1.0 - fog) * uAir;
   // The light of the windows in the haze: panes drawn out into the hall
   if (uAir > 0.0) {
     float T = min(tEnd, 62.0);
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec3 sum = vec3(0.0);
-    const int N = 34;
     float a0 = 0.0;
-    for (int i = 0; i < N; i++) {
-      float a1 = pow((float(i) + 1.0) / float(N), 1.35) * T;
+    for (int i = 0; i < 34; i++) {
+      if (float(i) >= uSteps) break;
+      float a1 = pow((float(i) + 1.0) / uSteps, 1.35) * T;
       float dt = a1 - a0;
       vec3 p = ro + rd * (a0 + dt * jit);
       a0 = a1;
@@ -944,28 +967,14 @@ void main() {
       float lod = clamp(5.0 + log2(max(dt, 0.1) * 0.8), 4.2, 7.0);
       float dens = 0.62 + 0.38 * sin(p.x * 0.45 + uClock * 0.35 + 1.3 * sin(p.y * 0.23 - uClock * 0.22)) * sin((p.z - uHScroll) * ${(Math.PI / 10).toFixed(7)} + p.y * 0.17);
       vec3 li = vec3(0.0);
-      if (uSides.y > 0.0) li += winLight(p, 1.0, lod) * uSides.y;
-      if (uSides.x > 0.0) li += winLight(p, -1.0, lod) * uSides.x;
+      if (uSides.y > 0.02) li += winLight(p, 1.0, lod) * uSides.y;
+      if (uSides.x > 0.02) li += winLight(p, -1.0, lod) * uSides.x;
       sum += li * dens * dt * exp(-(a0) * 0.018);
     }
     col += sum * 0.075 * uAir;
   }
   // The narrow beams, one from the head of each window
-  if (uBeams.x > 0.001) {
-    float k0 = floor(-uHScroll / BAY);
-    for (int i = 0; i < 14; i++) {
-      float side = mod(float(i), 2.0) * 2.0 - 1.0;
-      float k = k0 - floor(float(i) * 0.5);
-      vec3 o = vec3(side * (WX - 0.3), 24.0, (k + 0.5) * BAY + uHScroll);
-      float ph = uBeams.z + mod(k, 4.0) * 0.25 + (side > 0.0 ? 0.0 : 0.125);
-      vec3 sweep = normalize(vec3(-side * (0.75 + 0.45 * sin(ph * TAU)), -0.55 + 0.75 * sin(uBeams.w * TAU + float(i) * 0.7), 0.55 * cos(ph * TAU) + 0.15));
-      vec3 to = safeNorm(uBeamTo - o);
-      vec3 d = safeNorm(mix(sweep, to, uBeams.y));
-      float len = mix(46.0, length(uBeamTo - o), step(0.5, uBeams.y));
-      vec3 bc = mod(k + step(0.0, side), 3.0) < 0.5 ? uGA : mod(k + step(0.0, side), 3.0) < 1.5 ? uGB : uGC;
-      col += bc * beamGlow(ro, rd, o, d, tEnd, len) * uBeams.x * winLevel(k, side) * 0.5;
-    }
-  }
+  if (uBeamOn > 0.0) for (int i = 0; i < 14; i++) col += uBeamC[i] * beamGlow(ro, rd, uBeamO[i].xyz, uBeamD[i].xyz, tEnd, uBeamD[i].w) * uBeamO[i].w;
   // The shaft of light from the open roof
   if (uCol.x > 0.001) {
     vec2 o = ro.xz - uColAt.xz, d = rd.xz;
@@ -1024,7 +1033,7 @@ void main() {
   vec3 grad = mix(uHazeCol * 0.04, mix(vec3(1.0), uLogoTint, 0.5) * 1.15, up);
   float hy = (rl.y - 0.12) * 9.0;
   grad += uLogoTint * 1.1 * exp(-hy * hy);
-  vec3 chrome = (refl * 0.8 + grad * 0.8) * mix(vec3(0.9), uLogoTint, 0.25) * (0.85 + 0.5 * fres);
+  vec3 chrome = mix(refl * 0.8 + grad * 0.8, refl * 1.5 + grad * 0.42, uInHall) * mix(vec3(0.9), uLogoTint, 0.25) * (0.85 + 0.5 * fres);
   float front = smoothstep(0.6, 0.9, nl.z);
   float gx = (vL.x * 0.8 + vL.y * 1.5 - uSweep) * 3.2;
   float glint = exp(-gx * gx) * front;
@@ -1133,7 +1142,7 @@ void main() {
   vec3 l = winLight(p, 1.0, 4.5) * uSides.y + winLight(p, -1.0, 4.5) * uSides.x;
   vec2 o = p.xz - uColAt.xz;
   l += uColCol * uCol.x * exp(-dot(o, o) / (uCol.z * uCol.z * 2.0)) * step(uCol.y, p.y) * 1.2;
-  vCol = (l * 1.6 + uGA * (0.03 + 0.25 * uGrit)) * tw * uMoteAmt * smoothstep(0.8, 3.0, -mv.z) * (1.0 - smoothstep(35.0, 58.0, -mv.z));
+  vCol = (l * 2.6 + uGA * (0.03 + 0.25 * uGrit)) * tw * uMoteAmt * smoothstep(0.8, 3.0, -mv.z) * (1.0 - smoothstep(35.0, 58.0, -mv.z));
 }`;
 
 // The roof's stones: they lie in the vault, and when it goes they are thrown up and out and then hang over the hall,
@@ -1307,7 +1316,7 @@ void main() {
   // lit from above and behind: an edge of light on heads, shoulders and hands
   float above = body(vC + vec2(0.0, 0.05));
   float rim = smoothstep(-0.02, 0.03, above) * smoothstep(0.5, 1.5, vC.y);
-  vec3 col = vRim * (0.02 + 0.9 * rim) + uHazeCol * 0.006;
+  vec3 col = vRim * (0.015 + 0.5 * rim) + uHazeCol * 0.006;
   col = mix(uHazeCol * 0.02, col, exp(-vFar * 0.016));
   vec2 hand = vec2(0.20, 1.34) + mix(vec2(0.06, -0.30), vec2(0.13 + 0.05 * vWho.x, 0.24), vWho.w) + mix(vec2(-0.03, -0.27), vec2(-0.04 + 0.10 * vWho.z, 0.32), vWho.w);
   vec2 q = (vC - hand - vec2(0.0, 0.10)) * vec2(1.4, 1.0);
@@ -1481,7 +1490,7 @@ const HALL: HallLook = {
   y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
   d: 8.7, el: 0.03, az: 0, s: 7.2,
   glass: 0.8, dark: 0.8, left: 0.15, right: 0.15, air: 0.8, rose: 0.9,
-  beams: 1, to: 0, col: 0.42, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.55, bloom: 0.4, crowd: 1,
+  beams: 1, to: 0, col: 0.42, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.8, bloom: 0.4, crowd: 1,
 };
 /** The peak's four places to stand, one a phrase. */
 const STANDS: Array<Partial<HallLook>> = [
@@ -1498,15 +1507,15 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
   if (c === 'build') return Object.assign({}, HALL, {
     y: 7, pitch: 0.25, fov: 62 - 9 * e, speed: 1.2 + 3 * p * p, d: 28 - 5 * e, el: 0.46, s: 4.3 + 1.2 * e,
     glass: 1.15, dark: 0.04, left: 0.45 * (1 - 0.6 * p), right: 0.45 * (1 - 0.6 * p), rose: 0.25 + 0.8 * p,
-    beams: 0.5 + 0.9 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.6 + 0.3 * p, bloom: 0.55, crowd: 0,
+    beams: 0.5 + 0.9 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.9 + 0.3 * p, bloom: 0.55, crowd: 0,
   });
-  if (c === 'drop') return Object.assign({}, HALL, { col: 0.8, beams: 1.1, fov: 64, light: 0.6, bloom: 0.45 });
+  if (c === 'drop') return Object.assign({}, HALL, { col: 0.8, beams: 1.1, fov: 64, light: 0.9, bloom: 0.45 });
   if (c === 'peak') return Object.assign({}, HALL, STANDS[v]);
   if (c === 'outro') return Object.assign({}, HALL, {
     y: 9 + 1.8 * Math.sin(t * 0.11), pitch: 0.07, yaw: 0.12 * Math.sin(t * 0.05), speed: 0.9,
     d: 15, el: 0.09, az: 0.05 * Math.sin(t * 0.05), s: 7.2,
     glass: 0.30, dark: 0.30, left: 0.12, right: 0.30, air: 0.85, rose: 0.45,
-    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.5, bloom: 0.6, crowd: 0.8,
+    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.75, bloom: 0.6, crowd: 0.8,
   });
   // the breakdown, and what a passage out of the hall leaves behind
   return Object.assign({}, HALL, {
@@ -1514,7 +1523,7 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
     yaw: 0.20 * Math.sin(t * 0.063 + 0.6), roll: 0.04 * Math.sin(t * 0.08), speed: 1.5,
     d: 26, el: 0.14 - 0.10 * e, az: 0.05 * Math.sin(t * 0.063 + 0.6), s: 4.2,
     glass: 1, dark: 0.95, left: 0.30, right: 1, air: 1, rose: 0.9,
-    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 0.7, bloom: 0.6, crowd: 0,
+    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 1, bloom: 0.6, crowd: 0,
   });
 }
 const LOOK_KEYS = Object.keys(HALL) as Array<keyof HallLook>;
@@ -1537,6 +1546,9 @@ function random(n: number): Float32Array {
   for (let i = 0; i < n; i++) r[i] = Math.random();
   return r;
 }
+
+function four(n: number): THREE.Vector4[] { return Array.from({ length: n }, function () { return new THREE.Vector4(); }); }
+function three(n: number): THREE.Color[] { return Array.from({ length: n }, function () { return new THREE.Color(); }); }
 
 /** This frame's music and moment, as both worlds read it (every number checked). */
 interface Now {
@@ -1579,7 +1591,7 @@ export class Chamber implements Scene {
     uGateC: { value: new THREE.Vector3(0, 0, GATE_Z) }, uGateR: { value: new THREE.Matrix3() }, uGate: { value: new THREE.Vector4(0, 1, 0, 0) },
     // the corridor
     uScroll: { value: 0 }, uWave: { value: 0 }, uChase: { value: 0 }, uLive: { value: 1 },
-    uDoor: { value: new THREE.Vector4(50, DOOR_OPEN, 0, 1) }, uTurn: { value: new THREE.Vector4() }, uFree: { value: new THREE.Vector4() },
+    uDoor: { value: new THREE.Vector4(50, DOOR_OPEN, 0, 6) }, uTurn: { value: new THREE.Vector4() }, uFree: { value: new THREE.Vector4() },
     uBeamRot: { value: 0 }, uBeamAmt: { value: 0 }, uBeamSpread: { value: 0.09 }, uGateZ: { value: GATE_Z }, uGateGlow: { value: 1 },
     uHaze: { value: 1 }, uFloorGloss: { value: 0.6 }, uFlare: { value: 0.3 }, uLampStep: { value: 0 }, uFR: { value: new THREE.Vector2(1, 0) },
     // the hall
@@ -1590,7 +1602,8 @@ export class Chamber implements Scene {
     uWin: { value: new THREE.Vector4(1, 1000, 1, 0) }, uWinBeat: { value: new THREE.Vector4() },
     uHScroll: { value: 0 }, uClock: { value: 0 }, uRoseAt: { value: new THREE.Vector4(ROSE_Z, 1, 1, 0) },
     uCol: { value: new THREE.Vector4(0, 0, 4, 0) }, uColAt: { value: new THREE.Vector3() }, uShock: { value: new THREE.Vector2() }, uOpen: { value: 0 },
-    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBeams: { value: new THREE.Vector4() }, uBeamTo: { value: new THREE.Vector3() }, uTile: { value: new THREE.Vector2() },
+    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 34 },
+    uBeamO: { value: four(BEAMS) }, uBeamD: { value: four(BEAMS) }, uBeamC: { value: three(BEAMS) }, uTile: { value: new THREE.Vector2() },
     // the logo, and what is in the air
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
     uSparkZ: { value: 0 }, uStreak: { value: 0.3 }, uSparkAmt: { value: 1 }, uDustAmt: { value: 1 }, uAspect: { value: 16 / 9 }, uSize: { value: 26 }, uHigh2: { value: 0 },
@@ -1659,6 +1672,8 @@ export class Chamber implements Scene {
   private v1 = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private v3 = new THREE.Vector3();
+  private v4 = new THREE.Vector3();
+  private beamLight = 0;
 
   constructor() {
     this.u.uGlass.value = glassTexture();
@@ -1859,7 +1874,7 @@ export class Chamber implements Scene {
     const gone = n.fresh ? 0 : clamp(scroll - this.lastScroll, 0, 20);
     this.lastScroll = scroll;
 
-    // ---- The door: it unlocks ring by ring from the outside in, then its rings slide out behind each other ----
+    // ---- The door: it unlocks ring by ring from the middle out as its rods draw back, then the rings slide out behind each other ----
     const doorZ = this.doorAt === this.doorAt ? DOOR_Z + S * (come - this.doorAt) : 50;
     if (doorZ > 4) this.doorAt = NaN;
     let to = DOOR_OPEN;
@@ -1869,7 +1884,7 @@ export class Chamber implements Scene {
     }
     this.open = n.fresh ? to : this.open + (to - this.open) * ease(this.open < to ? 2.2 : 3.2, de);
     for (let i = 0; i < 4; i++) {
-      const free = !intro || p > 0.10 + 0.14 * (3 - i) ? 1 : 0;
+      const free = !intro || p > 0.10 + 0.14 * i ? 1 : 0;
       this.free[i] = n.fresh ? free : this.free[i] + (free - this.free[i]) * ease(2.5, de);
     }
     // A ring that is free turns a notch every second beat, in turn with its neighbours, each the other way round
@@ -1879,7 +1894,8 @@ export class Chamber implements Scene {
     };
     u.uTurn.value.set(turn(0), turn(1), turn(2), turn(3));
     u.uFree.value.set(this.free[0], this.free[1], this.free[2], this.free[3]);
-    u.uDoor.value.set(doorZ, this.open, intro ? 0.05 * n.pulse : 0, 1);
+    const rods = 0.7 + 1.36 * (this.free[0] + this.free[1] + this.free[2] + this.free[3]);
+    u.uDoor.value.set(doorZ, this.open, intro ? 0.05 * n.pulse : 0, rods);
     // before the door it is dark: the neon there comes on as we go
     const wide = smooth(this.open / DOOR_OPEN), live = intro ? 0.02 + 0.10 * wide : 1;
     this.live = n.fresh ? live : this.live + (live - this.live) * ease(intro ? 1.5 : 0.9, de);
@@ -1942,7 +1958,8 @@ export class Chamber implements Scene {
     const two = Math.floor(n.bp / 2); // the rose turns a petal every second beat
     const roseTurn = (mod(two, 32) + smooth((n.bp / 2 - two) * 3)) * (Math.PI / 16) * L.pattern + t * 0.01;
     u.uRoseAt.value.set(mix(ROSE_Z, -L.d - 9, fk), L.rose * mix(1, hush, 0.8) * (1 + 2 * fk), Math.cos(roseTurn), Math.sin(roseTurn));
-    u.uBeams.value.set(L.beams * hush * (c === 'build' ? 0.6 + 0.5 * n.pulse : 0.45 + 0.75 * n.pulse), clamp(L.to, 0, 1), mod(n.bp, 8) / 8, mod(n.bp, 16) / 16);
+    this.beamLight = L.beams * hush * (c === 'build' ? 0.6 + 0.5 * n.pulse : 0.45 + 0.75 * n.pulse);
+    u.uSteps.value = Math.round(clamp(34 * Math.sqrt(Math.max(L.left, L.right)), 12, 34));
     u.uTile.value.set(mod(n.beat, 64), Math.exp(-n.phase * 3));
     u.uDance.value = L.dance;
 
@@ -2047,7 +2064,24 @@ export class Chamber implements Scene {
     u.uLogoLight.value = mix(0.85, L.light, hallShare);
     this.bloom = mix(0.6, L.bloom, hallShare);
     u.uColAt.value.copy(u.uLogoHall.value);
-    u.uBeamTo.value.copy(u.uLogoHall.value);
+    this.placeBeams(n);
+  }
+  /** The narrow beams, one from the head of each window near us: they swing to the logo, or sweep the hall on the music's clock. */
+  private placeBeams(n: Now): void {
+    const u = this.u, L = this.look, to = clamp(L.to, 0, 1), scroll = u.uHScroll.value, first = Math.floor(-scroll / BAY);
+    u.uBeamOn.value = this.beamLight > 0.004 ? 1 : 0;
+    const a8 = mod(n.bp, 8) / 8, a16 = mod(n.bp, 16) / 16 * Math.PI * 2;
+    for (let i = 0; i < BEAMS; i++) {
+      const side = i % 2 ? 1 : -1, k = first - Math.floor(i / 2), z = (k + 0.5) * BAY + scroll, turn = (a8 + mod(k, 4) * 0.25 + (side > 0 ? 0 : 0.125)) * Math.PI * 2;
+      const from = this.v2.set(side * (WALL_X - 0.3), 24, z), at = this.v3.copy(u.uLogoHall.value).sub(from), far = at.length();
+      const way = this.v4.set(-side * (0.75 + 0.45 * Math.sin(turn)), -0.55 + 0.75 * Math.sin(a16 + i * 0.7), 0.55 * Math.cos(turn) + 0.15).normalize().lerp(at.normalize(), to).normalize();
+      // in the build a window has to be lit first; in the peak every second one flares, in turn
+      const lit = smooth((this.front + z - side * 2.5) / 5), flare = mix(1, 0.5 + 0.9 * (mod(k + (side > 0 ? 1 : 0) + n.beat, 2) < 0.5 ? n.pulse : 0), L.pattern);
+      u.uBeamO.value[i].set(from.x, from.y, from.z, this.beamLight * lit * flare);
+      u.uBeamD.value[i].set(way.x, way.y, way.z, mix(46, far, to > 0.5 ? 1 : 0));
+      const col = mod(k + (side > 0 ? 1 : 0), 3);
+      u.uBeamC.value[i].copy(col < 0.5 ? u.uGA.value : col < 1.5 ? u.uGB.value : u.uGC.value);
+    }
   }
   /** A camera's turn undone (its transpose). */
   private back(m: THREE.Matrix3): THREE.Matrix3 { return this.m3.copy(m).transpose(); }
@@ -2062,10 +2096,10 @@ export class Chamber implements Scene {
       const dir = i % 2 ? 1 : -1;
       // over the nave: one in each bay
       const z = -mod(i * BAY - u.uHScroll.value + BAY / 2, RINGS * BAY) + BAY;
-      this.v2.set(0, 21.5 + 0.5 * Math.sin(t * 0.3 + i), z);
+      this.v2.set(0, 16.5 + 0.5 * Math.sin(t * 0.3 + i), z);
       this.qa.setFromEuler(this.euler.set(Math.PI / 2 + 0.03 * Math.sin(t * 0.5 + i * 2), 0.03 * Math.cos(t * 0.43 + i), t * 0.05 * dir, 'XYZ'));
       // round the logo: each tilted its own way, the tilt going round once a phrase, a notch on every beat
-      const tilt = 0.25 + 0.17 * i, R = (5.8 + i * 1.15) * burst * (1 + 0.04 * n.pulse);
+      const R = (5.8 + i * 1.05) * burst * (1 + 0.04 * n.pulse), tilt = Math.min(0.3 + 0.12 * i, 0.9 * Math.asin(Math.min(1, (4.2 + 0.6 * i) / Math.max(1, R))));
       this.qb.setFromEuler(this.euler.set(tilt * Math.sin(phrase + i * 0.9), tilt * Math.cos(phrase + i * 0.9), dir * notch * Math.PI / 4 / (i % 3 + 1), 'XYZ'));
       this.v3.copy(at).addScaledVector(fwd, 5 + 0.6 * i);
       this.v2.lerp(this.v3, r);
