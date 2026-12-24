@@ -82,8 +82,8 @@ float powerAt(float z) {
 float web(vec2 q, float lod) {
   float a = textureLod(uNoise, q * (9.0 / 256.0) + vec2(uTime * 0.011, 0.0), lod).r;
   float b = textureLod(uNoise, q * (9.0 / 256.0) + vec2(0.31, uTime * 0.013), lod).g;
-  float w = 1.0 - min(abs(a - b) * 5.0, 1.0);
-  return w * w * w;
+  float w = 1.0 - min(abs(a - b) * 4.0, 1.0);
+  return w * w;
 }
 `;
 
@@ -110,7 +110,7 @@ vec3 sea(vec3 rd, float jit) {
   if (rd.y > 0.03) {                                  // the surface, far overhead
     float k = 34.0 / rd.y;
     vec2 q = rd.xz * k + vec2(0.0, uDist);
-    col += uCRay * (web(q * 0.5, 1.0) * 0.55 + 0.05) * exp(-k * 0.022) * calm;
+    col += uCRay * (web(q * 2.0, min(1.0 + k * 0.03, 5.0)) * 0.42 + 0.05) * exp(-k * 0.022) * ss(0.03, 0.4, rd.y) * calm;
   }
   float s = max(dot(rd, SUNWARD), 0.0);
   float s4 = s * s * s * s;
@@ -123,9 +123,9 @@ vec3 sea(vec3 rd, float jit) {
     vec2 q = p.xz - SUNWARD.xz / SUNWARD.y * p.y + vec2(0.0, uDist);
     float d = textureLod(uNoise, q * (4.0 / 256.0) + vec2(uTime * 0.004, 0.0), 0.0).r * 0.62
             + textureLod(uNoise, q * (13.0 / 256.0) - vec2(uTime * 0.006, 0.0), 0.0).g * 0.38;
-    acc += ss(0.52, 0.78, d) * exp(-t * 0.03) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
+    acc += ss(0.50, 0.74, d) * exp(-t * 0.026) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
   }
-  col += uCRay * acc * 0.16 * calm;
+  col += uCRay * acc * 0.2 * calm;
   return col;
 }
 
@@ -141,7 +141,8 @@ vec3 air(vec3 rd) {
     vec2 q = vec2(a * (2.0 + fj) + 0.37 * fj, (z + uDist) * (2.0 / 256.0));
     vec2 n = textureLod(uNoise, q, 0.0).rg;
     float m = textureLod(uNoise, q * vec2(3.0, 4.0) + 0.3, 0.0).g;
-    float d = n.r * 0.62 + m * 0.38;
+    float f = textureLod(uNoise, q * vec2(9.0, 10.0) + 0.7, 0.0).r;
+    float d = n.r * 0.56 + m * 0.30 + f * 0.14;
     float ahead = textureLod(uNoise, q + vec2(0.0, 0.03), 0.0).r;
     float body = ss(0.44, 0.76, d);
     float lit = clamp(0.35 + (n.r - ahead) * 3.5, 0.0, 1.0);      // the side that faces the light
@@ -178,6 +179,7 @@ const MOTES = 1500;
 const MOTE_VERT = /* glsl */ `
 attribute vec4 aSeed;
 uniform float uMotes, uStreak, uMoteIn;
+uniform vec2 uBend;
 varying vec2 vQ;
 varying vec3 vC;
 ${TO_CLIP}
@@ -188,7 +190,9 @@ void main() {
   vec3 w = vec3(cos(a) * R, sin(a) * R, z);
   w.xy += vec2(sin(uTime * 0.31 + aSeed.w * 40.0), cos(uTime * 0.23 + aSeed.w * 70.0)) * 0.35 * (1.0 - min(uStreak, 1.0));
   float len = uStreak * (2.0 + 9.0 * aSeed.w);
-  vec4 c0 = toClip(w), c1 = toClip(w + vec3(0.0, 0.0, len));
+  vec3 e = w + vec3(0.0, 0.0, len);
+  w.xy += uBend * w.z * w.z; e.xy += uBend * e.z * e.z;
+  vec4 c0 = toClip(w), c1 = toClip(e);
   c0.w = max(c0.w, 0.3); c1.w = max(c1.w, 0.3);
   vec2 s0 = c0.xy / c0.w * uRes, s1 = c1.xy / c1.w * uRes;   // half pixels
   vec2 d = s1 - s0;
@@ -272,7 +276,7 @@ void main() {
   rim = rim * rim * rim;
   float top = clamp(n.y * 0.6 + 0.4, 0.0, 1.0);
   // its hide: dark, the light from above moving over its back
-  vec3 col = uCSea * 0.35 + uCRay * top * (0.05 + 0.3 * web(vW.xz + vec2(0.0, uDist), 0.0));
+  vec3 col = uCSea * 0.5 + uCRay * top * (0.10 + 0.45 * web(vW.xz + vec2(0.0, uDist), 0.0));
   // the light it carries: lines from nose to tail, pleats along the throat, a pulse that runs down the body
   float run = fract(s * 0.8 - uTime * 0.16 - uLife.z * 0.37);
   float pulse = exp(-run * 5.0) + 0.6 * uLife.y * exp(-abs(fract(s - uBar) - 0.5) * 9.0);
@@ -296,9 +300,9 @@ void main() {
     float rays = rule(a * 6.0, 0.05) * 0.6 + rule(fin * 9.0, 0.03) * 0.35;
     lines = edge * 0.8 + rays;
   }
-  col += ink * lines * (0.22 + 1.5 * pulse) * uLife.w;
-  col += mix(ink, uCSun, 0.35) * rim * (0.5 + 0.9 * pulse) * uLife.w;
-  float seen = exp(-far * 0.021) * uLife.x;
+  col += ink * lines * (0.75 + 2.6 * pulse) * uLife.w;
+  col += mix(ink, uCSun, 0.35) * (rim * (1.3 + 1.6 * pulse) + 0.10 + 0.22 * pulse) * uLife.w;
+  float seen = exp(-far * 0.013) * uLife.x;
   gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
 `;
@@ -429,6 +433,7 @@ uniform vec4 uGlass;
 uniform vec3 uLamps;
 uniform vec4 uHoop;     // the rings of light: units a beat, radius, how bright, how soft
 uniform vec4 uLight;    // the light behind the logo: its size, its strength, the mouth ahead of us, the portal's ring
+uniform float uGround;  // how quiet it is behind the letters
 uniform vec3 uFlash;    // the drop's one flash (x), how solid the logo's face is lit (y), the dust (z)
 varying vec2 vUv;
 
@@ -588,24 +593,24 @@ float waveAt(float z) {
 float glassAt(float seg, vec2 fn, float iu) {
   float h = segHash(seg * 5.0 + iu, floor(fn.x * 5.0 + fn.y * 11.0) + 31.0);
   float g = ss(h * 0.7, h * 0.7 + 0.3, uGlass.x);
-  float win = uGlass.w * step(mod(seg, 56.0), 11.5) * step(h, 0.62) * step(-0.3, fn.y);
+  float win = uGlass.w * step(mod(seg, 64.0), 13.5) * step(h, 0.62) * step(-0.3, fn.y);
   return max(g, win);
 }
 
 // The glass gives way: from a point on a pane, cracks run out and rings join them (q: the place on the pane).
 float cracks(vec2 q, vec2 id) {
   float h = hash12(id);
-  float grow = uGlass.y * 1.5 - h;
+  float grow = uGlass.y * 1.25 - h * 1.2;
   if (grow <= 0.0) return 0.0;
   vec2 d = q - (vec2(hash12(id + 3.1), hash12(id + 7.7)) - 0.5) * vec2(1.3, 0.9);
   float r = length(d);
-  float a = atan2s(d.y, d.x) / TAU * 9.0;
+  float a = atan2s(d.y, d.x) / TAU * 7.0;
   float i = floor(a), f = fract(a);
   float k = hash12(vec2(i, h * 91.0));
-  float reach = grow * 2.6 * (0.55 + 0.45 * k);
-  float l = aline(abs(f - 0.25 - 0.5 * k + 0.05 * sin(r * 9.0 + k * 20.0)) * TAU / 9.0 * r, 0.004) * step(r, reach);
-  float rr = r * (1.0 + 0.3 * abs(f - 0.5)) * 3.4;
-  l += aline(abs(fract(rr) - 0.5) / 3.4, 0.003) * step(hash12(vec2(i, floor(rr) + h * 37.0)), 0.5) * step(r, reach * 0.7);
+  float reach = grow * 4.5 * (0.35 + 0.65 * k);
+  float l = aline(abs(f - 0.2 - 0.6 * k + 0.16 * (abs(fract(r * 1.7 + k * 9.0) - 0.5) - 0.25) / max(r, 0.3)) * TAU / 7.0 * r, 0.0035) * step(r, reach);
+  float rr = r * (1.0 - 0.35 * abs(f - 0.5) + 0.25 * k) * 2.1;
+  l += aline(abs(fract(rr) - 0.5) / 2.1, 0.0025) * step(hash12(vec2(i, floor(rr) + h * 37.0)), 0.34) * step(r, reach * 0.8);
   return l;
 }
 
@@ -628,7 +633,7 @@ vec3 emissive(Hit h, float zRel) {
     // rib inner face: a strip light, broken at the polygon corners
     float strip = aline(abs(zz - WT * 0.5), 0.018);
     float gap = ss(0.02, 0.1, hw - abs(u));
-    float on = 0.55 + 0.45 * sin(seg * 1.7 + uTime * 0.8);
+    float on = 0.55 + 0.45 * sin(seg * TAU * 1109.0 / 4096.0 + uTime * 0.8);
     e += uCRib * strip * gap * (0.9 * on + wv * 2.4 + kk * 2.2);
   } else if (h.m == 2.0) {
     // rib end: a lit lip on its inner edge
@@ -658,7 +663,7 @@ vec3 emissive(Hit h, float zRel) {
       float fill = ss(pxl, -pxl, d);
       float gl = exp(-max(d, 0.0) * 40.0) * 0.18;
       float bar = exp(-uBar * 9.0) * uInt;               // flares on the downbeat of every bar
-      e += uCLogo * (fill + gl) * (0.45 + 1.6 * wv + 1.0 * bar + 0.3 * uMid);
+      e += uCLogo * (fill + gl) * (0.45 + 1.6 * wv + 1.0 * bar + 0.3 * uMid) * (1.0 - 0.65 * uGlass.x);
     }
   } else {
     // wall: corner light lines, glowing seams, status lights and the odd engraved logo plate
@@ -675,7 +680,7 @@ vec3 emissive(Hit h, float zRel) {
     // a few panels per segment are level meters (3 panels across the face, 2 along the segment)
     float iz = step(0.5, pz);                                 // 2 along the segment
     float ph = segHash(seg * 7.0 + iu * 2.0 + iz, floor(fn.x * 5.0 + fn.y * 11.0) + 3.0);
-    float kind = segHash(floor(seg / 28.0), 5.0);
+    float kind = segHash(floor(seg / 32.0), 5.0);
     if (ph > (kind < 0.28 ? 0.6 : 0.88)) {
       // a level meter behind smoked glass: bars that dance with the bass, mids and highs
       float pwid = iu == 1.0 ? hw : hw * 0.5;
@@ -819,10 +824,10 @@ void main() {
     if (h.m == 0.0) {
       float pz = (zz - WT) / (SEGL - WT);
       gls = glassAt(seg, fn, iu);
-      // the panes sit in frames: the beams at the corners, the ribs, thin bars between
-      float bar = min(hw - abs(u) - 0.07, abs(abs(u) - hw * 0.5) - 0.012);
-      bar = min(bar, abs(pz - 0.5) * (SEGL - WT) - 0.012);
-      gls *= ss(0.0, max(gPx, 0.012), bar);
+      // the panes sit in frames: the beams at the corners and the ribs; as the last plates go, the bars between go too
+      float bar = min(abs(abs(u) - hw * 0.5) - 0.012, abs(pz - 0.5) * (SEGL - WT) - 0.012);
+      bar = max(bar, (uGlass.x - 0.7) * 0.2);
+      gls *= ss(0.0, max(gPx, 0.012), min(hw - abs(u) - 0.06, bar));
       // panel bevels: tilt the normal near the panel borders so they catch the light
       float bz = ss(0.05, 0.0, pz) - ss(0.95, 1.0, pz) + 0.6 * (ss(0.47, 0.5, pz) - ss(0.5, 0.53, pz));
       float bu = (ss(hw * 0.95, hw, abs(u)) - 0.6 * ss(0.03, 0.0, abs(abs(u) - hw * 0.5))) * sign(u);
@@ -841,11 +846,11 @@ void main() {
     float lit = lampsAt(zRel);
     float pool = exp(-zz * 2.2) + exp(-(SEGL - zz) * 3.0);
     float ndl = 0.3 + 0.7 * clamp(dot(n, -rd), 0.0, 1.0);
-    float grain = 0.75 + 0.25 * hash12(floor(vec2(u * 40.0, zA * 6.0)));  // brushed plates
+    float grain = 0.75 + 0.25 * hash12(vec2(floor(u * 40.0), floor(zz * 6.0) + mod(seg, 512.0) * 12.0));  // brushed plates
     vec3 base = (vec3(0.006, 0.0065, 0.008) * grain + uCRib * pool * 0.022 * (1.0 + wv * 1.5 + kk) * lit) * ndl;
     // the light from above that comes in through the glass moves over the frames
     float day = uGlass.z * powerAt(zRel);
-    if (day > 0.003) base += uCRay * (0.02 + 0.16 * web(vec2(h.p.x, zA) * 1.4, 0.0)) * day * (0.35 + 0.65 * clamp(n.y, 0.0, 1.0)) * grain;
+    if (day > 0.003) base += uCRay * (0.02 + 0.16 * web(vec2(h.p.x, uDist + h.p.z) * 1.5, 0.0)) * day * (0.35 + 0.65 * clamp(n.y, 0.0, 1.0)) * grain;
     col = base + e;
     // glossy reflection of the tunnel's lights
     vec3 rr = reflect(rd, n);
@@ -861,7 +866,7 @@ void main() {
     col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y;
     if (gls > 0.0) {
       vec3 g = e * 0.6 + re * (0.10 + 0.8 * fres) + uCSun * sp * 0.2 * uLight.y;   // the beams' light in the pane, and what it mirrors
-      g += uCRay * day * 0.05 * ss(0.78, 0.95, web(vec2(u * 1.3 + seg, zA) * 0.7, 0.0) + 0.25 * fres);
+      g += uCRay * day * 0.12 * fres;
       float al = 0.07 + 0.55 * fres;
       if (uGlass.y > 0.002) {
         gPx = h.t * pxAng;
@@ -926,7 +931,7 @@ void main() {
       float first = step(mod(floor(uBar * 4.0 + 0.01) + float(i), 4.0), 0.5);
       float fade = exp(-zp * 0.02) * ss(8.0, 6.0, k + 1.0) * ss(0.35, 2.0, zp) * powerAt(zp)
                  * (uLamps.y > 0.0 ? ss(uLamps.y * 0.8, uLamps.y * 1.3, zp) : 1.0);   // in the intro as far as the lamps are on
-      float w = 0.02 + 0.02 * first + 0.05 * uHoop.w;
+      float w = (0.02 + 0.02 * first) * (1.0 + 0.9 * open) + 0.05 * uHoop.w;
       float line = aline(d, w) * (1.0 - 0.55 * uHoop.w);
       float halo = exp(-d * (9.0 - 5.0 * uHoop.w)) * 0.12 + exp(-d * 2.2) * 0.02;
       // in the open the rings are works of their own: a second thin one, dashes, ticks
@@ -943,8 +948,15 @@ void main() {
   float pump = 1.0 + 0.2 * uBass + 0.3 * uGlow;
   col += uCSun * (exp(-rs * 45.0) * 2.0 + exp(-rs * 11.0) * 0.16 + exp(-rs * 3.0) * 0.025) * pump * uPowSun * uLight.y;
   // the drop: one flash, and the logo stands dark before it
-  col += (uCSun * 0.6 + 0.4) * uFlash.x * (1.2 + 2.0 * exp(-length(p - uSunScr) * 2.0));
+  col += (uCSun * 0.6 + 0.4) * uFlash.x * (0.9 + 1.2 * exp(-length(p - uSunScr) * 2.0));
   alpha = max(alpha, min(1.0, uFlash.x));
+
+  // the letters keep a quiet ground behind them: in their box, and softly round it, all that shines is held back
+  vec2 lb = p - uLogoScr;
+  lb = vec2(dot(uLogoInv.xy, lb), dot(uLogoInv.zw, lb));
+  float ground = ss(0.42, 0.0, length(max(abs(lb) - vec2(0.98, 0.2), 0.0))) * uGround * (1.0 - min(1.0, uFlash.x * 1.5));
+  col *= 1.0 - ground;
+  alpha = max(alpha, ground * 0.8);
 
   // --- dust drifting in the light ---
   if (uFlash.z > 0.003) {
@@ -989,7 +1001,16 @@ void main() {
     // a dim solid fill, so the letters read as shapes from the back of the room, not as outlines
     lc += uCLogo * face * (0.1 + 0.05 * uMid + uFlash.y * (0.8 + 0.2 * sheen));
     // the light from above, through the water
-    lc += uCRay * uGlass.z * web(vec2(pw.x, pw.z + uZOff) * 1.1 + nw.xy, 0.0) * (0.1 + 0.25 * clamp(nw.y + 0.3 * face, 0.0, 1.0));
+    lc += uCRay * uGlass.z * web(vec2(pw.x, pw.z + uDist) + nw.xy * 0.4, 0.0) * (0.1 + 0.25 * clamp(nw.y + 0.3 * face, 0.0, 1.0));
+    // close by there is more to see: a contour inside every stroke, its spine with a pulse that runs along the word
+    // on every beat, fine plating; far away they are finer than a pixel and fade
+    gPx = tl * pxAng / uLogoSize;
+    float inner = sdLogo(qh.xy);                          // 0 at the edge, -0.04 in the middle of a stroke
+    float closeBy = ss(0.0045, 0.0015, gPx) * face;
+    float cell = hash12(floor(vec2(qh.x * 26.0 + floor(qh.y * 25.0) * 0.5, qh.y * 25.0)));
+    float beatRun = exp(-abs(fract(qh.x * 0.5 + 0.5 - uWave * 1.2 + 0.1) - 0.1) * 14.0) * (0.3 + 0.7 * uInt);
+    lc *= 1.0 - closeBy * (0.10 + 0.16 * cell);
+    lc += uCLogo * closeBy * (aline(abs(inner + 0.012), 0.0014) * 0.5 + aline(abs(inner + 0.034), 0.0022) * (0.15 + 1.2 * beatRun));
     // a light that sweeps across the face on every bar, and a lift on every beat
     float sw = (qh.x - uSweep) * 2.5;
     lc += uCLogo * face * (exp(-sw * sw) * (0.5 + 0.9 * uInt) + uGlow * 0.12);
@@ -1002,7 +1023,7 @@ void main() {
     // an iridescent sheen that travels across the face
     float ir = qh.x * 1.7 + fres * 5.0 + uTime * 0.35;
     lc += mix(mix(uColA, uColB, 0.5 + 0.5 * sin(ir)), uColC, 0.5 + 0.5 * sin(ir * 0.7 + 2.0)) * face * 0.045;
-    col = lc * (1.0 - 0.85 * min(1.0, uFlash.x * 1.3));
+    col = lc * (1.0 - 0.96 * min(1.0, uFlash.x * 1.6));
     alpha = 1.0;
   } else if (dmin < 0.03) {
     // just missed: soft neon spill and an antialiased edge
@@ -1021,7 +1042,7 @@ void main() {
       acc += w * (1.0 - logoMaskScr(s));
       acc0 += w;
     }
-    float front = tl < h.t ? 0.25 : 1.0;                 // the logo is nearer than the haze: little light in front of it
+    float front = tl < h.t ? 0.2 : 1.0 - 0.8 * ground;   // the logo is nearer than the haze: little light in front of it
     col += uCSun * (acc / 24.0) * (0.22 + 0.12 * uBass + 0.1 * calm ) * front * uLight.y;
     // volumetric beams fanning out from the light through the haze, cut by the letters
     float vis = acc / max(acc0, 1e-4);
@@ -1036,7 +1057,7 @@ void main() {
     // an anamorphic streak through the light, leaking between the letters
     vec2 d = p - uSunScr;
     float streak = exp(-abs(d.y) * 140.0) * exp(-abs(d.x) * 1.8) * (1.0 - logoMaskScr(p));
-    col += mix(uCSun, uCLogo, 0.5) * streak * (0.3 + 0.4 * uGlow) * uLight.y;
+    col += mix(uCSun, uCLogo, 0.5) * streak * (0.3 + 0.4 * uGlow) * uLight.y * (1.0 - 0.7 * ground);
   }
 
   // The bloom smears any single wild pixel over the whole frame: every NaN source above is guarded
@@ -1085,8 +1106,9 @@ function num(x: number | null | undefined, or: number): number { return typeof x
 /** How far ahead of a steady pace the shove of a beat has us, `fb` through the beat. */
 function shoveAt(fb: number): number { return 1 - Math.pow(1 - fb, 3) - fb; }
 
-function damp(cur: number, target: number, rate: number, dt: number): number {
-  return cur + (target - cur) * (1 - Math.exp(-rate * dt));
+/** A step from cur to target; at once at an endless rate. */
+function toward(cur: number, target: number, rate: number, dt: number): number {
+  return rate === Infinity ? target : cur + (target - cur) * (1 - Math.exp(-rate * dt));
 }
 
 // ---- The story, chapter by chapter ----------------------------------------------------------------------------------
@@ -1120,30 +1142,32 @@ export interface Look {
   alive: number; more: number;
   /** The logo rolls on the bar (1), turns slowly on the clock (1). */
   roll: number; turn: number;
-  bloom: number;
+  /** How quiet it is behind the letters. */
+  ground: number;
+  bloom: number; split: number;
 }
 
 const GROOVE: Look = {
-  pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.1, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
+  pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.45, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
   sea: 0.7, air: 0, rush: 0, dusk: 0, motes: 0.6, streak: 0.02, moteIn: 3.4, wake: 0.55, fish: 0.6, ring: 1, soft: 0, ringR: 2.62,
   sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, lookX: 0, lookY: 0,
-  pod: 0.8, escort: 0, ahead: 0, alive: 1, more: 0, roll: 0, turn: 0, bloom: 0.85,
+  pod: 0.8, escort: 0, ahead: 0, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
 };
 function look(over: Partial<Look>, base: Look = GROOVE): Look { return Object.assign({}, base, over); }
 
 const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks: 0, sea: 0, motes: 0, wake: 0, fish: 0, ring: 0.75, sunSize: 0.45, sun: 0.55,
-  portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, pod: 0 });
+  portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, pod: 0, split: 0.3 });
 const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.4, fish: 1, ring: 0.12, soft: 1,
-  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8 });
+  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8, split: 0.25 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.3, glass: 1, windows: 0, lamps: 0.35, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.35, soft: 0.3,
   sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 4.1, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
   streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.9, sun: 1.7, mouth: 1, portal: 1.1, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0 });
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.8, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
-  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, pod: 0, escort: 1, roll: 1, bloom: 0.8 });
-const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3 }, PEAK);
+  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, pod: 0, escort: 1, roll: 1, ground: 0.45, bloom: 0.8, split: 0.6 });
+const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, split: 1 }, PEAK);
 const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.6, air: 0.22, dusk: 0.6, motes: 0.8, streak: 0.04, wake: 0.7, ring: 0.7, soft: 1, ringR: 4.2,
-  sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 0.8, ahead: 1, roll: 0, turn: 1, bloom: 0.75 }, PEAK);
+  sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 0.8, ahead: 1, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
 const VIEWS = [[0.1, 0.2], [-0.26, 0.02], [0.16, 0.26], [0.24, -0.12], [-0.12, 0.24], [-0.2, -0.1]];
@@ -1215,7 +1239,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
 }
 
 /** How many beats a chapter takes to come over what was on screen. */
-const GLIDE: { [k in Chapter]: number } = { intro: 6, groove: 6, breakdown: 10, build: 4, drop: 0.4, peak: 4, outro: 12 };
+const GLIDE: { [k in Chapter]: number } = { intro: 6, groove: 6, breakdown: 10, build: 4, drop: 0.25, peak: 4, outro: 12 };
 
 /** One whale's way: where it swims across us, how big it is, where on the round it starts (z), how it differs. */
 interface Lane { x: number; y: number; z: number; size: number; pace: number; from: number }
@@ -1418,6 +1442,7 @@ export class LogoTunnel implements Scene {
   name = 'Logo Tunnel';
   kind: Kind = 'peak';
   bloom = 0.85;
+  split = 0.7;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** It tells its own story, and draws the drop's whole bang itself. */
@@ -1473,6 +1498,7 @@ export class LogoTunnel implements Scene {
     uHoop: { value: new THREE.Vector4(HOOP, 2.6, 1, 0) },
     uLight: { value: new THREE.Vector4(1, 1, 0, 1) },
     uFlash: { value: new THREE.Vector3() },
+    uGround: { value: 0 },
     uSea: { value: 0 },
     uAir: { value: 0 },
     uRush: { value: 0 },
@@ -1487,14 +1513,21 @@ export class LogoTunnel implements Scene {
   };
   private whales: Whale[] = [];
   private wake: Wake;
-  // the look on screen: the story's own, and what is left of what was there before it
+  // the look on screen: on its way from the one that was there when the chapter changed to the story's own
   private look: Look = Object.assign({}, GROOVE);
-  private rest: Look = blend(GROOVE, GROOVE, 0);
-  private restAge = 1;      // 0..1 of its glide
-  private restBeats = 1;
+  private before: Look = Object.assign({}, GROOVE);
+  private age = 1;          // 0..1 of that way
+  private beats = 1;        // and how many beats it takes
   private chapter: Chapter | null = null;
-  private beatsIn = 0;
+  private heard = 0;        // the story's beatsIn on the last frame
+  private inn = 0;          // how far into the chapter the show is, and its p: a loop of the DJ's does not take them back
+  private p = 0;
+  private sinceDrop = 0;    // beats since the drop came: the bang plays once
   private fresh = true;     // the next frame is the first of a visit
+  private lastT = 0;
+  private lastBar = 0;
+  private figure = 0;       // what the logo does in this bar: 0 nothing, 1 a roll over, 2 a bank, 3 a turn about
+  private side = 1;
   // the walls: which end of them is in sight while they are neither all there nor all gone
   private ending = true;
   // the way
@@ -1577,25 +1610,28 @@ export class LogoTunnel implements Scene {
 
   resize(_w: number, _h: number): void { /* uRes is shared */ }
 
-  /** The look of this frame: the story's, and the rest of what was on screen when the chapter changed, running out. */
+  /** The look of this frame: the story's, or on its way there from what was on screen when the chapter changed. */
   private tell(s: Readonly<Story>, inBar: number, dBeat: number): Look {
-    const target = lookOf(s, inBar), now = this.look;
-    const inn = num(s.beatsIn, 0);
-    // another chapter, or a jump inside this one (a deck's cue): glide from what is on screen
-    const jumped = s.chapter !== this.chapter || Math.abs(inn - this.beatsIn - dBeat) > 0.75;
-    if (this.fresh) {
-      for (const k of KEYS) this.rest[k] = 0;
-      this.restAge = 1;
-    } else if (jumped) {
-      for (const k of KEYS) this.rest[k] = now[k] - target[k];
-      this.restAge = 0;
-      this.restBeats = GLIDE[s.chapter] || 4;
+    const now = this.look, inn = Math.max(0, num(s.beatsIn, 0)), p = clamp01(s.p);
+    const other = s.chapter !== this.chapter;
+    const gap = inn - this.heard - dBeat;
+    this.heard = inn;
+    // A loop (the last beats again and again) holds the show where it is: nothing runs back because the music did.
+    // Another chapter, or a jump of more than four bars, is a new place in the story.
+    const looped = !other && !this.fresh && inn < this.inn && this.inn - inn <= 16;
+    if (!looped) { this.inn = inn; this.p = p; }
+    if (this.fresh) this.age = 1;
+    else if (other || Math.abs(gap) > 0.75 && !looped) {
+      Object.assign(this.before, now);
+      this.age = 0;
+      this.beats = GLIDE[s.chapter] || 4;
     }
+    if (s.chapter === 'drop') this.sinceDrop = other || this.fresh ? inn : this.sinceDrop + dBeat;
     this.chapter = s.chapter;
-    this.beatsIn = inn;
-    this.restAge = Math.min(1, this.restAge + dBeat / this.restBeats);
-    const left = 1 - smooth01(this.restAge);
-    for (const k of KEYS) now[k] = target[k] + this.rest[k] * left;
+    this.age = Math.min(1, this.age + dBeat / this.beats);
+    const target = lookOf(looped ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
+    const x = smooth01(this.age);
+    for (const k of KEYS) now[k] = mix(this.before[k], target[k], x);
     return now;
   }
 
@@ -1610,11 +1646,18 @@ export class LogoTunnel implements Scene {
     // --- the music's clock ---
     // Everything that keeps time with the beat reads the MUSIC's beat clock (the audio's beatPos and beatPhase), never
     // the scene's own count (f.beats starts wherever the scene came on, mid-beat).
+    // What has a place in a bar or a phrase counts on beatIndex, which a drop sets to its downbeat; beatPos runs on.
     const fb = a.beatPhase || 0;
     const bp = clamp01(a.barPhase || 0);
     const inBar = bp * 4;
     const bpm = Math.max(60, Math.min(200, (a as { bpm?: number }).bpm || 120));
     const clock = num((a as { beatPos?: number }).beatPos, 0);
+    const count = num((a as { beatIndex?: number }).beatIndex, Math.floor(clock)) + fb;
+    // Another visit (its clock ran back, or stood still for more than a second): as if it had never been shown
+    if (t < this.lastT - 1e-3 || t > this.lastT + 1.2) this.fresh = true;
+    this.lastT = t;
+    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = 0; this.wake.clear(); }
+    const fresh = this.fresh;
     // beats gone by since the last frame; where the clock itself jumped (a cue, a correction) what the tempo says
     let dBeat = clock - this.lastBeat;
     const runs = dBeat >= 0 && dBeat < 1;
@@ -1627,7 +1670,9 @@ export class LogoTunnel implements Scene {
     // --- the story ---
     const L = this.tell(s, inBar, dBeat);
     this.fresh = false;
-    this.bloom = L.bloom;
+    const bang = s.chapter === 'drop' ? Math.exp(-this.sinceDrop * 60 / bpm / 0.13) : 0;
+    this.bloom = L.bloom * (1 - 0.7 * bang);
+    this.split = L.split;
 
     // --- its own exit and entrance: the power ---
     // `down`: how far its power is gone (its exit, or its entrance played backwards). 0 while no own move plays,
@@ -1658,7 +1703,7 @@ export class LogoTunnel implements Scene {
     let step = Math.max(0, L.pace) * Math.max(0, dBeat + kickIn * dPush);
     const P = Math.round(L.pace);
     if (P >= 1 && Math.abs(L.pace - P) < 0.01) {
-      const due = P * (clock + kickIn * push);
+      const due = P * (count + kickIn * push);
       let off = this.dist + step - due;
       off -= GATE * Math.round(off / GATE);
       step -= Math.max(-0.4 * step, Math.min(0.4 * step, off * (1 - Math.exp(-dt * 0.8))));
@@ -1690,13 +1735,14 @@ export class LogoTunnel implements Scene {
     const v = f.variant || 0;
     const mode = ((v % 4) + 4) % 4;
     const route = ((Math.floor(v / 2) % 3) + 3) % 3;
-    this.low = damp(this.low, mode === 1 ? 1 : 0, 0.8, dt);
-    this.spin = damp(this.spin, mode === 2 ? 1 : 0, 0.8, dt);
-    this.orbit = damp(this.orbit, mode === 3 ? 1 : 0, 0.8, dt);
+    const rate = fresh ? Infinity : 0.8;
+    this.low = toward(this.low, mode === 1 ? 1 : 0, rate, dt);
+    this.spin = toward(this.spin, mode === 2 ? 1 : 0, rate, dt);
+    this.orbit = toward(this.orbit, mode === 3 ? 1 : 0, rate, dt);
     // colour routing: which palette colour lights the ribs, the corner lines, the logo and the sun
     const R = ROUTES[route];
     for (let i = 0; i < 4; i++) this.routeT[i].set(R[i * 3], R[i * 3 + 1], R[i * 3 + 2]);
-    const k = 1 - Math.exp(-dt * 1.2);
+    const k = fresh ? 1 : 1 - Math.exp(-dt * 1.2);
     for (let i = 0; i < 4; i++) this.route[i].lerp(this.routeT[i], k);
     const C = f.colors || NO_COLORS;
     // each role's brightness is capped, so a white palette lights the tunnel no harder than a coloured one
@@ -1713,9 +1759,10 @@ export class LogoTunnel implements Scene {
     const calm = 0.35 + 0.65 * Math.min(1, int);
     const inside = 1 - open;
     const D = Math.max(1, L.dist);
-    this.roll += dt * (0.05 + this.spin * 0.45 * calm) * this.rollDir * Math.min(1, L.pace);
-    if (this.roll > Math.PI * 2) this.roll -= Math.PI * 2;
-    if (this.roll < -Math.PI * 2) this.roll += Math.PI * 2;
+    // the camera rolls slowly in the tunnel; with no walls round it, it comes upright by the short way
+    this.roll += dt * (0.05 + this.spin * 0.45 * calm) * this.rollDir * Math.min(1, L.pace) * inside;
+    this.roll -= Math.PI * 2 * Math.round(this.roll / (Math.PI * 2));
+    this.roll *= Math.exp(-dt * 1.4 * open);
     const orbA = t * 0.35 * this.rollDir;
     const sway = L.sway, wide = mix(1, 0.8, open);
     const sh = 0.05 * L.shake;
@@ -1725,9 +1772,10 @@ export class LogoTunnel implements Scene {
 
     // --- the logo: on the way ahead, upright on screen, nudged toward us on the beat ---
     // and at every phrase change it turns once about its upright axis (over a beat and a half)
-    if (this.lastVariant >= 0 && v !== this.lastVariant) this.spin360 = 0;
+    // (slowly in the breakdown; not from the drop on, where it has figures of its own)
+    if (this.lastVariant >= 0 && v !== this.lastVariant && open < 0.5) this.spin360 = 0;
     this.lastVariant = v;
-    this.spin360 = Math.min(1, this.spin360 + dt * (bpm / 60) / 1.5);
+    this.spin360 = s.chapter === 'drop' ? 1 : Math.min(1, this.spin360 + dBeat / mix(1.5, 8, clamp01(L.glass - L.rush * 2)));
     const sp = this.spin360;
     const turn = sp * sp * (3 - 2 * sp) * Math.PI * 2 * this.rollDir;
     const beat = (a.beat || 0) * int;
@@ -1739,20 +1787,23 @@ export class LogoTunnel implements Scene {
     const yaw = Math.atan2(lx - cx, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.17) * 0.04 + L.lookX;
     const pitch = Math.atan2(cy - ly, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.13) * 0.03 - L.lookY;
     const bank = -bend.x * 42;
-    const roll = this.roll * inside + Math.sin(t * 0.21) * 0.18 * (1 - this.spin) * mix(1, 0.5, open) + bank;
+    const roll = this.roll + Math.sin(t * 0.21) * 0.18 * (1 - this.spin) * mix(1, 0.5, open) + bank;
     this.euler.set(pitch, yaw, roll);
     this.m4.makeRotationFromEuler(this.euler);
     u.uCamRot.value.setFromMatrix4(this.m4);
     u.uTanHalf.value = L.fov * (1 + 0.03 * (a.kick || 0) * int);
 
-    // after the drop it rolls with the music: over on its long axis on one bar, a bank to the side on the next
-    const bars = Math.round((clock - inBar) / 4);
-    const odd = ((bars % 2) + 2) % 2;
-    const over = L.roll * (odd ? 0 : smooth01(inBar / 1.6)) * Math.PI * 2;
-    const tilt = L.roll * (odd ? Math.sin(Math.min(1, inBar / 4) * Math.PI) : 0) * 0.3 * ((((bars % 4) + 4) % 4) === 1 ? 1 : -1);
-    // in the outro it turns on the clock: once round in eight bars, resting on its face
-    const slow = ((clock / 32) % 1 + 1) % 1 * Math.PI * 2;
-    const about = L.turn * (slow - 0.85 * Math.sin(slow * 2) * 0.5);
+    // After the drop it rolls with the music: over on its long axis on one bar, a bank to the side on the next. In the
+    // outro it swings slowly, and turns once about in every eighth bar. What a bar has begun it brings to its end.
+    if (inBar < this.lastBar || fresh) {
+      const bar = Math.round((count - inBar) / 4), four = ((bar % 4) + 4) % 4;
+      this.figure = fresh ? 0 : L.roll > 0.5 ? (four % 2 ? 2 : 1) : L.turn > 0.5 && ((bar % 8) + 8) % 8 === 7 ? 3 : 0;
+      this.side = four === 1 ? 1 : -1;
+    }
+    this.lastBar = inBar;
+    const over = this.figure === 1 ? smooth01(inBar / 1.6) * Math.PI * 2 : 0;
+    const tilt = this.figure === 2 ? Math.sin(inBar / 4 * Math.PI) * 0.3 * this.side : 0;
+    const about = (this.figure === 3 ? smooth01(inBar / 4) * Math.PI * 2 : 0) + L.turn * 0.55 * Math.sin(count / 32 * Math.PI * 2);
     this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2, roll + Math.sin(t * 0.25) * 0.04 + tilt);
     this.m4b.makeRotationFromEuler(this.euler);
     // the turns are about the logo's own axes (after its roll), so it spins upright on screen whatever the camera's roll
@@ -1800,8 +1851,8 @@ export class LogoTunnel implements Scene {
     u.uLamps.value.set(L.lamps, L.banks > 0.9995 ? 0 : lit, L.banks > 0.9995 ? 1e-3 : 0.4 + lit * 0.12);
     u.uHoop.value.set(HOOP, L.ringR, L.ring, clamp01(L.soft));
     u.uLight.value.set(L.sunSize, L.sun, L.mouth * inside, L.portal);
-    const bang = s.chapter === 'drop' ? Math.exp(-Math.max(0, num(s.beatsIn, 0)) * 60 / bpm / 0.22) : 0;
-    u.uFlash.value.set(bang * 1.4, L.face, L.dust);
+    u.uFlash.value.set(bang * 1.5, L.face, L.dust);
+    u.uGround.value = L.ground;
     u.uSea.value = L.sea * inside;
     u.uAir.value = L.air;
     u.uRush.value = L.rush * inside;
@@ -1809,7 +1860,7 @@ export class LogoTunnel implements Scene {
     u.uMotes.value = L.motes;
     u.uStreak.value = L.streak;
     u.uMoteIn.value = L.moteIn;
-    const since = Math.max(0, num(s.beatsIn, 0)) * 60 / bpm;
+    const since = this.sinceDrop * 60 / bpm;
     u.uBurst.value.set(since, s.chapter === 'drop' ? Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5) : 0);
 
     this.swim(s, L, dBeat, bpm, t, inBar, bend);
