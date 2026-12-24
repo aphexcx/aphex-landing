@@ -340,9 +340,9 @@ test('Dancing Cubes: the last beats of a build looped eight times take no brick 
   for (const loop of [1, 2, 4, 8, 16]) {
     const s = cubes();
     let beat = play(s, 'build', 0, 8, { length: 32, at: 24 });
-    const bricks = function (): number { let n = 0; for (let i = 0; i < NE; i++) if (P.turn[i] >= 0 && Math.hypot(at(s, i).x - P.bx[i], at(s, i).y - P.by[i]) < 0.3) n++; return n; };
+    const A = s.cubes, bricks = function (): number { let n = 0; for (let i = 0; i < NE; i++) if (P.turn[i] >= 0 && Math.abs(A[i * STRIDE] - P.bx[i]) < 0.3 && Math.abs(A[i * STRIDE + 1] - P.by[i]) < 0.3) n++; return n; };
     assert.equal(bricks(), ROWS * COLS);
-    for (let k = 0; k < (loop > 4 ? 2 : 8); k++) beat = play(s, 'build', beat, loop, { length: 32, at: 32 - loop, each: function () { assert.equal(bricks(), ROWS * COLS, 'a loop of ' + loop); } });
+    for (let k = 0; k < (loop > 4 ? 2 : 8); k++) beat = play(s, 'build', beat, loop, { length: 32, at: 32 - loop, dt: 1 / 30, each: function () { assert.equal(bricks(), ROWS * COLS, 'a loop of ' + loop); } });
     finite(s, 'looped');
   }
   // a build of two beats after an outro: the wall still stands at its end
