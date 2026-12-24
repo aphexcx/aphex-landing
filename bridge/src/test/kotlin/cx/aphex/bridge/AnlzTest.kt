@@ -14,7 +14,7 @@ class AnlzTest {
     }
 
     @Test
-    fun `the three bands come out of the file's mid, high, low order, also above 127`() {
+    fun `the three bands come out of the file in the order low, mid, high, also above 127`() {
         val file = MadeUp.file(MadeUp.wave(listOf(Triple(200, 20, 3), Triple(0, 21, 255))))
         val wave = Anlz.wave(Anlz.sections(file)["PWV7"])!!
         assertEquals(Bytes(byteArrayOf(200.toByte(), 0)), wave.low)
