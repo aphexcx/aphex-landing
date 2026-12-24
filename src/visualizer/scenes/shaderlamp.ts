@@ -1088,10 +1088,11 @@ export class Shaderlamp extends ShaderScene {
     this.uKickE.value = this.kickE;
     // the heart: once a bar at rest; in a build it doubles, and doubles again (each new beat fades in between the old ones)
     const inPhrase = mod(fin(a.beatIndex, 0), 16) + phase, inBar = inPhrase % 4;
-    // how far up a build is; what a build leaves behind when it is cut short, and the drop's light when the music jumps
-    // out of it, run out within a beat or two
+    // how far up a build is, the breath held before a drop, the drop's light: when the music jumps in or out of them, they
+    // come and go within a beat or two
     const easeOut = Math.exp(-dt * bps * 2.5);
-    this.rise = s.chapter === 'build' ? Math.max(clamp01(s.p), this.rise * easeOut) : this.rise * easeOut;
+    const risen = s.chapter === 'build' ? clamp01(s.p) : 0;
+    this.rise = risen + (this.rise - risen) * easeOut;
     this.held = Math.max(this.held * easeOut, s.chapter === 'build' && s.toDrop !== null ? step(1, 0.2, s.toDrop) : 0);
     if (s.chapter === 'drop') { this.held = 0; this.bang = Math.exp(-Math.max(0, s.beatsIn) * 3); } else this.bang *= easeOut;
     const up = this.rise;
