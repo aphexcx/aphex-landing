@@ -15,7 +15,8 @@
 //   peak       the whole field jumps under the grown sign, lights on every wrist running in waves. The camera flies out
 //              over the hands and back in, rushes into one dot and through the inside of the sign (rows of glowing orbs,
 //              the word as a wall of lit orbs), comes out over the crowd, goes down among the hands, and up over it all
-//   outro      the sign is back in the hand, carried slowly through the crowd: THANK YOU, then the year
+//   outro      the sign is back in the hand, carried slowly through the crowd: THANK YOU, then the year (both within
+//              its first four bars: from the microphone it is no longer)
 //
 // A second breakdown and drop have the grown sign from the start, more lights, and a bigger sign after it. Every chapter
 // is a state: what the camera, the crowd and the sign do in it is a function of the beat in it, for as long as it is
@@ -645,7 +646,8 @@ const FIELD_GLSL = /* glsl */ `
 uniform vec4 uFld;        // the field in the world: its origin, and its metres to a metre of the totem
 uniform vec3 uCamF;       // the camera, in the field
 uniform vec4 uGlow;       // phone lights (the share of people), wristbands (gain), the sign grown (0..1), beats modulo 64
-uniform vec4 uShock;      // the drop's ring of light: its radius (m), its strength; the wristbands' pattern (0..4), stakes
+uniform vec4 uShock;      // the drop's ring of light: its radius (m), its strength; the wristbands' pattern: this one (0..3), the next
+uniform float uTurn;      // how far this pattern has turned into the next
 uniform vec3 uBandA, uBandB;
 vec3 toWorld(vec3 f) { return uFld.xyz + f / uFld.w; }
 vec4 hash42(vec2 p) {
@@ -657,16 +659,14 @@ float ringAt(float d) { float x = (d - uShock.x) / 5.0; return exp(-x * x) * uSh
 // what the wristbands show at a place of the field: patterns running on the music's beat, each a smooth wave (never on
 // and off faster than the beat)
 vec3 bandLight(vec2 p, vec4 r) {
-  float d = length(p), b = uGlow.w, pt = uShock.z;
-  float a = atan(p.x, p.y) / 6.2831853;
-  float w0 = pow(0.5 + 0.5 * cos(6.2831853 * (d * 0.045 - b * 0.5)), 5.0);                    // rings running out from the sign
-  float w1 = pow(0.5 + 0.5 * cos(6.2831853 * (p.x * 0.035 + p.y * 0.012 - b * 0.25)), 4.0);   // bands crossing the field
-  float w2 = pow(0.5 + 0.5 * cos(6.2831853 * (a * 3.0 + d * 0.02 - b * 0.25)), 4.0);          // a spiral turning
-  float w3 = pow(0.5 + 0.5 * cos(6.2831853 * (b * 0.125 + r.z)), 6.0);                        // glitter, each in its own time
-  float n = floor(pt), k = fract(pt);
-  float u = n < 0.5 ? w0 : n < 1.5 ? w1 : n < 2.5 ? w2 : w3;
-  float v = n < 0.5 ? w1 : n < 1.5 ? w2 : n < 2.5 ? w3 : w0;
-  float w = mix(u, v, k);
+  float d = length(p), b = uGlow.w;
+  float a = atan(p.x, p.y + 1e-4) / 6.2831853;
+  // 0 rings running out from the sign, 1 bands crossing the field, 2 a spiral turning, 3 glitter, each in its own time
+  vec4 x = vec4(d * 0.045 - b * 0.5, p.x * 0.035 + p.y * 0.012 - b * 0.25, a * 3.0 + d * 0.02 - b * 0.25, b * 0.125 + r.z);
+  x = 0.5 + 0.5 * cos(6.2831853 * x);
+  x *= x; x *= x;
+  vec4 now = vec4(equal(ivec4(int(uShock.z + 0.5)), ivec4(0, 1, 2, 3))), then = vec4(equal(ivec4(int(uShock.w + 0.5)), ivec4(0, 1, 2, 3)));
+  float w = dot(x, mix(now, then, uTurn));
   float side = 0.5 + 0.5 * sin(d * 0.09 - b * 0.19634954 + a * 6.2831853);
   return mix(uBandA, uBandB, side) * (0.06 + w) * uGlow.y;
 }
@@ -896,6 +896,7 @@ vec4 gR, gQ;              // who they are
 vec3 gBase;               // where they stand
 vec2 gFwd;                // which way they face (x, z)
 float gH, gJump, gShown, gPhone, gCarry, gDist, gBob;
+vec3 unit(vec3 v) { return v / max(length(v), 1e-4); }
 float bobAt(float ph) { float p = 1.0 - (1.0 - ph) * (1.0 - ph); float s = sin(3.14159265 * p); return s * s; }
 
 void person() {
@@ -918,7 +919,8 @@ void person() {
   gShown = inSet * step(${(STAGE_Z + 7).toFixed(1)} - 400.0 * uGlow.z, p.y) * step(0.62, max(gDist, aOff.z));
   gH = 0.92 + 0.15 * gR.z;
   // they face the stage; the sign, once it is the stage
-  vec2 f = normalize(mix(normalize(vec2(${STAGE_X.toFixed(1)}, ${STAGE_Z.toFixed(1)}) - p), -p / max(length(p), 0.5), uGlow.z) + vec2(1e-4, 0.0));
+  vec2 f = mix(unit(vec3(${STAGE_X.toFixed(1)} - p.x, ${STAGE_Z.toFixed(1)} - p.y, 0.0)).xy, -p / max(length(p), 0.5), uGlow.z);
+  f = f / max(length(f), 1e-3);
   float a = (gR.w - 0.5) * 0.7;
   gFwd = vec2(f.x * cos(a) - f.y * sin(a), f.x * sin(a) + f.y * cos(a));
   gBob = bobAt(fract(uPhase + gQ.x * 0.13));
@@ -956,7 +958,7 @@ void arm(float side) {
   L = min(L, M * 0.985);
   gW = gS + d * L;
   vec3 b = vec3(side * 0.9, -0.35, 0.25);
-  b = normalize(b - d * dot(b, d));
+  b = unit(b - d * dot(b, d));
   gE = gS + d * L * 0.5 + b * sqrt(max(M * M * 0.25 - L * L * 0.25, 0.0));
 }
 vec3 toField(vec3 P) {
@@ -1026,9 +1028,9 @@ void main() {
   } else if (part <= ${PART.ARM_R}) {
     arm(part == ${PART.ARM_L} ? -1.0 : 1.0);
     float t = position.z;
-    vec3 d1 = normalize(gE - gS), d2 = normalize(gW - gE);
-    vec3 d = normalize(mix(d1, d2, smoothstep(0.7, 1.3, t)));
-    vec3 n1 = normalize(cross(d, vec3(0.31, 0.12, 0.94))), n2 = cross(d, n1);
+    vec3 d1 = unit(gE - gS), d2 = unit(gW - gE);
+    vec3 d = unit(mix(d1, d2, smoothstep(0.7, 1.3, t)));
+    vec3 n1 = unit(cross(d, vec3(0.31, 0.12, 0.94))), n2 = cross(d, n1);
     P = (t < 1.0 ? mix(gS, gE, t) : mix(gE, gW, t - 1.0)) + n1 * position.x + n2 * position.y;
     N = n1 * normal.x + n2 * normal.y;
     float sleeve = gQ.z < 0.55 ? 0.5 : gQ.z < 0.8 ? 0.12 : 1.86;
@@ -1038,7 +1040,7 @@ void main() {
   } else if (part <= ${PART.SCREEN}) {
     float side = part == ${PART.HAND_L} ? -1.0 : 1.0;
     arm(side);
-    vec3 Y = normalize(gW - gE), X = normalize(cross(Y, vec3(0.0, 0.05, 1.0))), Z = cross(X, Y);
+    vec3 Y = unit(gW - gE), X = unit(cross(Y, vec3(0.0, 0.05, 1.0))), Z = cross(X, Y);
     vec3 q = position;
     if (part <= ${PART.HAND_R}) {
       q.x *= side;
@@ -1074,6 +1076,9 @@ void main() {
   vN = vec3(rt.x * N.x - gFwd.x * N.z, N.y, rt.y * N.x - gFwd.y * N.z);
   vF = F;
   vW = toWorld(F);
+  // far off, faces and hands are what is seen of them
+  float away = smoothstep(9.0, 26.0, gDist);
+  c *= vL.w > 0.5 && vL.w < 1.5 ? 1.0 + 0.9 * away : 1.0 - 0.45 * away;
   vC = vec4(c, e);
   if (e > 0.5) vE = e < 1.5 ? uBandA * 0.7 : e < 2.5 ? bandLight(gBase.xz, gR) * 1.6 : vec3(0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
@@ -1107,13 +1112,14 @@ void main() {
     } else if (vL.w > 2.5) {
       // a beach ball: six panels, every other one white, and its caps
       float cap = step(0.44, abs(vQ.y - 0.5));
-      alb = mix(mix(alb * 1.5, vec3(0.8), step(0.5, fract(vQ.x * 3.0))), vec3(0.8), cap);
+      alb = mix(mix(alb * 1.8 + 0.04, vec3(0.95), step(0.5, fract(vQ.x * 3.0))), vec3(0.95), cap);
+      nearBy = 0.0;
     } else if (vL.w > 1.5) {
       // hair: strands down from the crown, each a little lighter or darker, a sheen across them
       float a = vQ.x * 6.2831853, w = 0.5 * sin(vQ.y * 7.0 + a * 2.0) + 0.3 * sin(vQ.y * 13.0 - a * 3.0);
       float fine = hash11(floor(vQ.x * 260.0 + w * 9.0)), lock0 = 0.5 + 0.5 * sin(a * 11.0 + w * 5.0) * sin(a * 7.0 - w * 3.0);
-      alb *= 0.55 + 0.5 * fine + 0.35 * lock0;
-      N = normalize(N + vec3(fine - 0.5, 0.3 * (lock0 - 0.5), lock0 - 0.5) * 0.45 * nearBy);
+      alb *= 0.6 + 0.55 * fine + 0.14 * lock0;
+      N = normalize(N + vec3(fine - 0.5, 0.3 * (lock0 - 0.5), 0.5 * (lock0 - 0.5)) * 0.45 * nearBy);
     }
   }
   float fres = 1.0 - clamp(dot(N, V), 0.0, 1.0);
@@ -1141,7 +1147,8 @@ void main() {
     vec2 q = vQ - vec2(0.5, 0.58);
     float word = sdown(0.028, 0.045, abs(q.y)) * sdown(0.3, 0.34, abs(q.x)) * (0.5 + 0.5 * step(0.4, fract(q.x * 8.0)));
     col = uFogCol * 0.4 + vec3(0.9, 0.95, 1.0) * word * 1.1 + vec3(0.04, 0.05, 0.07);
-  } else if (vC.w > 0.5) col += vE;
+  } else if (vC.w > 1.5) col += vE;
+  else if (vC.w > 0.5) col += vE * (0.1 + 1.5 * fres * fres);       // a headband's ears: a glowing edge
   // the haze between them and us
   float fog = 1.0 - exp(-length(vF - uCamF) * uSignL.w);
   col = mix(col, uFogCol * 0.42, fog);
@@ -1154,6 +1161,7 @@ void main() {
 const BALL_VS = /* glsl */ `
 ${FIELD_GLSL}
 uniform float uHops;      // hops since the music's beat 0 (one every four beats), modulo 4096
+uniform float uBalls;     // how many are out (0..1)
 attribute vec4 aSeed;
 varying vec3 vN, vF, vW;
 varying vec4 vC;
@@ -1164,7 +1172,7 @@ vec2 spot(float n) { vec4 h = hash42(vec2(aSeed.x * 311.0, mod(n, 4096.0) * 1.37
 void main() {
   float t = uHops + floor(aSeed.y * 4.0) * 0.25, n = floor(t), u = t - n;
   vec2 p = mix(spot(n), spot(n + 1.0), u);
-  float R = 0.2 + 0.2 * aSeed.z;
+  float R = (0.2 + 0.18 * aSeed.z) * smoothstep(aSeed.x * 0.8, aSeed.x * 0.8 + 0.2, uBalls);
   float h = 2.15 + R + (1.6 + 2.2 * aSeed.w) * 4.0 * u * (1.0 - u);
   float a = t * 5.0 + aSeed.x * 40.0, ca = cos(a), sa = sin(a);
   vec3 q = position;
@@ -1191,9 +1199,10 @@ void main() {
   bool band = gPhone < 0.5;
   if (band && (uGlow.y < 0.004 || gR.y < 0.35)) return;
   arm(1.0);
-  vec3 F = toField(gW + normalize(gW - gE) * (band ? -0.02 : 0.2));
+  vec3 F = toField(gW + unit(gW - gE) * (band ? -0.02 : 0.2));
   vec4 mv = viewMatrix * vec4(toWorld(F), 1.0);
-  float z = max(-mv.z, 1e-4) * uFld.w;                       // metres of the field away
+  float z = -mv.z * uFld.w;                                  // metres of the field away
+  if (z < 0.5) return;                                       // behind us or on the lens: no lamp (its quad would fill the frame)
   float ppm = uPx / z;
   float core = band ? 0.035 : 0.03;
   float R = max(core * ppm, band ? 1.0 : 0.75), halo = band ? 3.2 : 5.5;
@@ -1246,7 +1255,7 @@ void main() {
   vSeed = aSeed.w + aSeed.x;
   // near the lens: fade (a bubble on it would fill the frame)
   vFade *= smoothstep(0.35, 0.9, -mv.z);
-  gl_Position = projectionMatrix * mv;
+  gl_Position = vFade < 0.003 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;   // one that shows nothing covers nothing
 }
 `;
 const BUBBLE_FS = /* glsl */ `
@@ -1360,7 +1369,9 @@ void main() {
   float a = uTime * (3.0 + 5.0 * r.w) + r.x * 50.0, ya = r.z * 6.2831853 + uTime * 0.6;
   vec3 ax = vec3(cos(ya), 0.35 * sin(a * 0.31), sin(ya));
   ax = normalize(ax);
-  vec3 up = normalize(cross(ax, vec3(0.0, 1.0, 0.0))), bk = cross(ax, up);
+  vec3 up = cross(ax, vec3(0.0, 1.0, 0.0));
+  up = up / max(length(up), 1e-4);
+  vec3 bk = cross(ax, up);
   vec3 w = up * cos(a) + bk * sin(a);
   vN = cross(ax, w);
   // never thinner than a pixel: fainter
@@ -1421,7 +1432,7 @@ void main() {
   vec4 mv = viewMatrix * vec4(toWorld(F), 1.0);
   mv.xy += vP * R / uFld.w;
   vAl *= smoothstep(4.0, 11.0, -mv.z * uFld.w) * smoothstep(0.3, 0.8, uGlow.z);
-  gl_Position = projectionMatrix * mv;
+  if (vAl > 0.003) gl_Position = projectionMatrix * mv;      // one that shows nothing covers nothing
 }
 `;
 const JET_FS = /* glsl */ `
@@ -1852,25 +1863,25 @@ export function mouldPerson(level: number): Mould {
   const f = level === 0;
   m.turned(P.BODY, f
     ? [[0.45, 0.17, 0.12], [0.85, 0.175, 0.125], [1.04, 0.15, 0.105], [1.24, 0.185, 0.125], [1.36, 0.205, 0.115], [1.425, 0.184, 0.097], [1.46, 0.118, 0.077], [1.487, 0.066, 0.06], [1.51, 0.056, 0.056], [1.6, 0.053, 0.055]]
-    : [[0.6, 0.17, 0.12], [1.04, 0.15, 0.105], [1.32, 0.205, 0.12], [1.43, 0.17, 0.09], [1.48, 0.06, 0.058], [1.6, 0.052, 0.054]], f ? 18 : 9);
-  m.egg(P.HEAD, [0, 1.68, 0], [0.078, 0.118, 0.097], f ? 18 : 9, f ? 12 : 6);
+    : [[0.6, 0.17, 0.12], [1.04, 0.15, 0.105], [1.32, 0.205, 0.12], [1.43, 0.17, 0.09], [1.48, 0.06, 0.058], [1.6, 0.052, 0.054]], f ? 18 : 8);
+  m.egg(P.HEAD, [0, 1.68, 0], [0.078, 0.118, 0.097], f ? 18 : 8, f ? 12 : 5);
   if (f) {
     for (const s of [-1, 1]) m.egg(P.HEAD, [s * 0.08, 1.672, 0.006], [0.012, 0.032, 0.02], 7, 5);
     m.egg(P.HEAD, [0, 1.662, -0.1], [0.013, 0.022, 0.02], 6, 5);
     m.egg(P.HEAD, [0, 1.585, -0.052], [0.04, 0.03, 0.04], 8, 5);
   }
-  const h = f ? 16 : 8, v = f ? 8 : 4;
+  const h = f ? 16 : 7, v = f ? 8 : 3;
   m.egg(P.HAIR, [0, 1.698, 0.01], [0.084, 0.106, 0.103], h, v, 0, 0.5, 0.062);
   m.egg(P.LONG, [0, 1.6, 0.052], [0.092, 0.19, 0.06], h, v);
   m.egg(P.BUN, [0, 1.808, 0.052], [0.037, 0.035, 0.037], f ? 12 : 6, f ? 9 : 4);
   m.egg(P.CAP, [0, 1.7, 0.004], [0.089, 0.108, 0.106], h, v, 0, 0.5);
-  m.egg(P.CAP, [0, 1.705, -0.105], [0.075, 0.009, 0.085], h, 4);
+  m.egg(P.CAP, [0, 1.705, -0.105], [0.075, 0.009, 0.085], h, f ? 4 : 2);
   m.turned(P.BUCKET, [[1.685, 0.142, 0.148], [1.7, 0.138, 0.144], [1.735, 0.1, 0.108], [1.8, 0.088, 0.094], [1.81, 0.05, 0.055], [1.812, 0.001, 0.001]], h);
   m.egg(P.CURLS, [0, 1.735, 0.018], [0.142, 0.134, 0.138], h, v, 0, 0.74);
   for (const s of [-1, 1]) m.turned(P.EARS, [[1.77, 0.034, 0.012], [1.8, 0.026, 0.01], [1.87, 0.002, 0.002]], f ? 8 : 5, s * 0.056, 0.0);
-  m.arm(P.ARM_L, f ? 10 : 5, f ? 14 : 6); m.arm(P.ARM_R, f ? 10 : 5, f ? 14 : 6);
+  m.arm(P.ARM_L, f ? 10 : 5, f ? 14 : 4); m.arm(P.ARM_R, f ? 10 : 5, f ? 14 : 4);
   for (const part of [P.HAND_L, P.HAND_R]) {
-    m.egg(part, [0, 0.05, 0], [0.041, 0.056, 0.017], f ? 10 : 6, f ? 8 : 4);
+    m.egg(part, [0, 0.05, 0], [0.041, 0.056, 0.017], f ? 10 : 5, f ? 8 : 3);
     if (f) {
       m.finger(part, [-0.03, 0.085, 0], [-0.046, 0.155, -0.006], 0.0085, 6);
       m.finger(part, [-0.011, 0.093, 0], [-0.016, 0.178, -0.006], 0.009, 6);
@@ -1878,9 +1889,9 @@ export function mouldPerson(level: number): Mould {
       m.finger(part, [0.028, 0.085, 0], [0.042, 0.148, -0.006], 0.008, 6);
       m.finger(part, [-0.034, 0.035, -0.004], [-0.082, 0.088, -0.014], 0.0095, 6);
     } else {
-      m.finger(part, [-0.024, 0.085, 0], [-0.034, 0.16, -0.004], 0.014, 4);
-      m.finger(part, [0.016, 0.085, 0], [0.024, 0.165, -0.004], 0.016, 4);
-      m.finger(part, [-0.032, 0.035, 0], [-0.075, 0.088, -0.01], 0.012, 4);
+      m.finger(part, [-0.024, 0.085, 0], [-0.034, 0.16, -0.004], 0.014, 3);
+      m.finger(part, [0.016, 0.085, 0], [0.024, 0.165, -0.004], 0.016, 3);
+      m.finger(part, [-0.032, 0.035, 0], [-0.075, 0.088, -0.01], 0.012, 3);
     }
   }
   m.box(P.PHONE, [0, 0.105, -0.008], [0.039, 0.08, 0.005]);
@@ -2025,7 +2036,7 @@ export const WAY_NAMES = ['slam', 'scroll', 'one by one', 'colour cycle', 'typin
 const GROOVE_WAYS = [WAY.SLAM, WAY.WAVES, WAY.SCROLL, WAY.ONE_BY_ONE, WAY.LOGO, WAY.CYCLE, WAY.TYPE, WAY.FLASHY];
 const PEAK_WAYS = [WAY.WAVES, WAY.LOGO, WAY.CYCLE, WAY.SLAM, WAY.FLASHY, WAY.SCROLL];
 const BREAK_WAYS = [WAY.BREATHE, WAY.SCROLL_SLOW, WAY.CYCLE_SLOW, WAY.TYPE_SLOW];
-const OUTRO_WAYS = [WAY.THANKS, WAY.YEAR, WAY.CYCLE_SLOW];
+const OUTRO_WAYS = [WAY.THANKS, WAY.CYCLE_SLOW, WAY.YEAR];   // (and the year in the first phrase's second half)
 
 /** What it says to the crowd as the track winds down, before the year. */
 export const THANKS = 'THANK YOU';
@@ -2069,14 +2080,14 @@ export function divesIn(chapter: Chapter, phrase: number): boolean {
   return chapter === 'groove' && phrase % 8 === 7;
 }
 
-/** The way the sign says it in a phrase of a chapter. (In a build with the drop's beat known, COUNT takes over.) */
-export function wayFor(chapter: Chapter, phrase: number): number {
+/** The way the sign says it at a beat of a phrase of a chapter. (In a build with the drop's beat known, COUNT takes over.) */
+export function wayFor(chapter: Chapter, phrase: number, pb = 0): number {
   switch (chapter) {
     case 'intro': return WAY.BOOT;
     case 'breakdown': return BREAK_WAYS[phrase % BREAK_WAYS.length];
     case 'build': return WAY.RISE;
     case 'drop': return WAY.WALL;
-    case 'outro': return OUTRO_WAYS[phrase % OUTRO_WAYS.length];
+    case 'outro': return phrase === 0 && pb >= 8 ? WAY.YEAR : OUTRO_WAYS[phrase % OUTRO_WAYS.length];
     case 'peak': return divesIn(chapter, phrase) ? WAY.SLAM : PEAK_WAYS[(phrase - Math.floor((phrase + 2) / 4)) % PEAK_WAYS.length];
     default: return divesIn(chapter, phrase) ? WAY.SLAM : GROOVE_WAYS[phrase % GROOVE_WAYS.length];
   }
@@ -2087,6 +2098,11 @@ export function figureFor(chapter: Chapter, phrase: number): number {
   if (chapter === 'breakdown') return phrase % 2 ? FIG.STARS : FIG.HEARTS;
   if (divesIn(chapter, phrase)) return FIG.NONE;
   return chapter === 'groove' ? GROOVE_FIGS[phrase % 4] : chapter === 'peak' ? PEAK_FIGS[phrase % 4] : FIG.NONE;
+}
+
+/** The wristbands' pattern in a phrase (bandLight): the wide waves for the shots from above, glitter down in the hands. */
+function patternIn(chapter: Chapter, phrase: number): number {
+  return chapter === 'peak' ? [1, 0, 3, Math.floor(phrase / 4) % 2 ? 2 : 0][phrase % 4] : chapter === 'drop' ? 0 : phrase % 2 ? 2 : 3;
 }
 
 /** The sign's colour in a phrase: a point on the palette's loop, kept off its palest colour (A). */
@@ -2133,15 +2149,16 @@ interface Mood {
   stars: number;
   bubbles: number;
   paper: number;    // confetti in the air
+  balls: number;    // the beach balls
 }
 const MOODS: { [c in Chapter]: Mood } = {
-  intro:     { calm: 0.5, jump: 0.025, hands: 0.04, pump: 0.03, sway: 0.2, phones: 0.05, bands: 0, stage: 0.12, beams: 0.06, sign: 1.7, stars: 0.8, bubbles: 0.08, paper: 0 },
-  groove:    { calm: 0, jump: 0.08, hands: 0.2, pump: 0.06, sway: 0, phones: 0.03, bands: 0, stage: 1, beams: 1, sign: 1.1, stars: 0.12, bubbles: 0.2, paper: 0 },
-  breakdown: { calm: 1, jump: 0, hands: 0.16, pump: 0, sway: 1, phones: 0.6, bands: 0, stage: 0.13, beams: 0.07, sign: 1.4, stars: 1, bubbles: 1, paper: 0 },
-  build:     { calm: 0.35, jump: 0.03, hands: 0.2, pump: 0.05, sway: 0.4, phones: 0.35, bands: 0, stage: 0.35, beams: 0.3, sign: 1.4, stars: 0.4, bubbles: 0.35, paper: 0 },
-  drop:      { calm: 0, jump: 0.22, hands: 1, pump: 0.13, sway: 0, phones: 0.02, bands: 1.5, stage: 1, beams: 1.2, sign: 3.4, stars: 0, bubbles: 0, paper: 1 },
-  peak:      { calm: 0, jump: 0.22, hands: 0.72, pump: 0.13, sway: 0, phones: 0.02, bands: 1.1, stage: 1, beams: 1.1, sign: 1.9, stars: 0, bubbles: 0.06, paper: 0.7 },
-  outro:     { calm: 0.7, jump: 0.02, hands: 0.1, pump: 0.03, sway: 0.7, phones: 0.25, bands: 0, stage: 0.42, beams: 0.28, sign: 1.2, stars: 0.8, bubbles: 0.45, paper: 0 },
+  intro:     { calm: 0.5, jump: 0.025, hands: 0.04, pump: 0.03, sway: 0.2, phones: 0.05, bands: 0, stage: 0.12, beams: 0.06, sign: 1.7, stars: 0.8, bubbles: 0.08, paper: 0, balls: 0 },
+  groove:    { calm: 0, jump: 0.08, hands: 0.2, pump: 0.06, sway: 0, phones: 0.03, bands: 0, stage: 1, beams: 1, sign: 1.1, stars: 0.12, bubbles: 0.2, paper: 0, balls: 1 },
+  breakdown: { calm: 1, jump: 0, hands: 0.16, pump: 0, sway: 1, phones: 0.6, bands: 0, stage: 0.13, beams: 0.07, sign: 1.4, stars: 1, bubbles: 1, paper: 0, balls: 0 },
+  build:     { calm: 0.35, jump: 0.03, hands: 0.2, pump: 0.05, sway: 0.4, phones: 0.35, bands: 0, stage: 0.35, beams: 0.3, sign: 1.4, stars: 0.4, bubbles: 0.35, paper: 0, balls: 0 },
+  drop:      { calm: 0, jump: 0.22, hands: 1, pump: 0.13, sway: 0, phones: 0.02, bands: 1.5, stage: 1, beams: 1.2, sign: 3.4, stars: 0, bubbles: 0, paper: 1, balls: 0 },
+  peak:      { calm: 0, jump: 0.22, hands: 0.72, pump: 0.13, sway: 0, phones: 0.02, bands: 1.1, stage: 1, beams: 1.1, sign: 1.9, stars: 0, bubbles: 0.06, paper: 0.7, balls: 1 },
+  outro:     { calm: 0.7, jump: 0.02, hands: 0.1, pump: 0.03, sway: 0.7, phones: 0.25, bands: 0, stage: 0.42, beams: 0.28, sign: 1.2, stars: 0.8, bubbles: 0.45, paper: 0, balls: 0 },
 };
 const MOOD_KEYS = Object.keys(MOODS.groove) as Array<keyof Mood>;
 
@@ -2314,6 +2331,8 @@ export class Sign extends Base {
     uGrip0: { value: new THREE.Vector3() },
     uGrip1: { value: new THREE.Vector3() },
     uConf: { value: new THREE.Vector4(0, 0, 1e3, 1) },
+    uTurn: { value: 0 },
+    uBalls: { value: 0 },
     uHops: { value: 0 },
     uStars: { value: 0 },
     uMany: { value: 0 },
@@ -2490,8 +2509,8 @@ export class Sign extends Base {
       this.addCrowd(m, mouldPerson(level).geometry(places(n, level === 0)), near, far, ahead);
     };
     people(0, 9, 0, 5.2, 2.2);
-    people(1, 25, 5.2, 17, 7);
-    people(2, 80, 17, FAR_CROWD, 42);
+    people(1, 24, 5.2, 16.5, 6.5);
+    people(2, 80, 16.5, FAR_CROWD, 42);
     const lampQuad = new Mould();
     lampQuad.sheet(0, -0.5, 0.5, -0.5, 0.5, 0, 1, 1);
     const lamps = this.addCrowd(mat(LAMP_VS, LAMP_FS, { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), lampQuad.geometry(places(80, false)), 0, FAR_CROWD, 42);
@@ -2695,11 +2714,11 @@ export class Sign extends Base {
     const out = this.diving && b >= 12;
     const saysPhrase = out && chapter === this.diveChapter ? this.divePhrase + 1 : at.phrase;
     const count = chapter === 'build' ? countAt(toDrop) : 0;
-    const way = this.diving && b < 12 ? WAY.DIVE : count > 0 ? WAY.COUNT : wayFor(chapter, saysPhrase);
+    const way = this.diving && b < 12 ? WAY.DIVE : count > 0 ? WAY.COUNT : wayFor(chapter, saysPhrase, at.pb);
     const fig = this.diving ? FIG.NONE : figureFor(chapter, at.phrase);
     this.hue = this.diving && b < 12 ? this.diveHue : signHue(variant);
     // coming out of the dive the next way is drawn whole (at its phrase's beat 6): typing must not be deleting
-    const pbDraw = out ? 6 + phase : at.pb;
+    const pbDraw = out ? 6 + phase : way === WAY.YEAR && at.phrase === 0 ? at.pb - 8 : at.pb;
     this.drawSign(way, fig, s, WORDS[((at.phrase % WORDS.length) + WORDS.length) % WORDS.length], pbDraw, at.beat, beatPos, phase, kick, inten, bass, a, count, toDrop);
     // the colour my own move dives into: the phrase's own colour, crossfaded from the last phrase's over the first
     // beat of each (a function of the frame alone; no chapter or dive step moves it)
@@ -3319,13 +3338,13 @@ export class Sign extends Base {
     }
   }
 
-  /** The year, its last digit still the old one's, until the wheel turns on the phrase's second bar. */
+  /** The year, its last digit still the old one's for three beats; then the wheel turns. */
   private drawYear(pb: number, phase: number): void {
     const now = String(this.year), old = String(this.year - 1);
     const x0 = Math.floor((COLS - textWidth(now, FONT_CHONK)) / 2);
-    const roll = smooth(4, 5.2, pb) * 8;
+    const roll = smooth(3, 4.2, pb) * 8;
     this.gradBase = this.hue; this.gradStep = 0.006;
-    const landed = pb > 5.2 ? Math.exp(-(pb - 5.2) * 1.6) : 0;
+    const landed = pb > 4.2 ? Math.exp(-(pb - 4.2) * 1.6) : 0;
     this.flashW = 0.2 + 0.8 * landed;
     this.bright = 0.74 + 0.16 * Math.exp(-phase * 4);
     for (let i = 0; i < now.length; i++) {
@@ -3560,9 +3579,10 @@ export class Sign extends Base {
     u.uGlow.value.set(M.phones, M.bands * (1 - 0.9 * this.dark), big, ((beatPos % 64) + 64) % 64);
     // the drop's ring: out from the sign at a run, once; and again, fainter, on every second phrase after it
     const ringB = s.chapter === 'drop' ? at.beat : s.chapter === 'peak' ? at.beat % 32 : 1e3;
-    u.uShock.value.set(4 + ringB * 7.5, (s.chapter === 'drop' ? 1.3 : 0.6) * Math.exp(-ringB * 0.16) * smooth(0, 0.3, ringB), (((s.chapter === 'peak' ? at.beat : beatPos) / 16) % 4 + 4) % 4, Math.min(drops, 3));
+    u.uShock.value.set(4 + ringB * 7.5, (s.chapter === 'drop' ? 1.3 : 0.6) * Math.exp(-ringB * 0.16) * smooth(0, 0.3, ringB), patternIn(s.chapter, at.phrase), patternIn(s.chapter, at.phrase + 1));
     // the bands' pattern holds for a phrase and turns into the next over its last two beats
-    const pt = u.uShock.value.z; u.uShock.value.z = Math.floor(pt) + smooth(0.875, 1, pt - Math.floor(pt));
+    u.uTurn.value = smooth(14, 16, at.pb);
+    u.uBalls.value = M.balls;
     const build = s.chapter === 'build' ? clamp(fin(s.p), 0, 1) : 0;
     u.uSignL.value.set((M.sign * (0.85 + 0.35 * this.flare * peak) + 4.5 * this.hit) * (1 - 0.92 * this.dark), mix(0.42, 0.7, big), 0.4 + 0.3 * M.stage + 0.5 * M.phones, mix(0.013, 0.011, big));
     u.uHops.value = ((beatPos / 4) % 4096 + 4096) % 4096;

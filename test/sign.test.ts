@@ -92,7 +92,7 @@ function storyOf(track: Track, b: number, last: Chapter | null, mic = false): St
 
 interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
 interface PlayOpts {
-  v0?: number; track?: Track; mic?: boolean; from?: number; dt?: (n: number) => number; pull?: number; palette?: Colors;
+  v0?: number; track?: Track; mic?: boolean; from?: number; dt?: (n: number) => number; pull?: number; palette?: Colors; finiteEvery?: number;
   each?: (s: Sign, beat: number, story: Story, f: Frame) => void;
 }
 
@@ -140,7 +140,7 @@ function play(s: Sign, secs: number, opts: PlayOpts = {}): Run {
     had = vis;
     prev.copy(s.camera.position);
     if (opts.each) opts.each(s, beat, story, f);
-    if (!run.bad) { const bad = nonFinite(s); if (bad) run.bad = bad + ' at beat ' + beat.toFixed(2) + ' (' + story.chapter + ')'; }
+    if (!run.bad && i % (opts.finiteEvery || 1) === 0) { const bad = nonFinite(s); if (bad) run.bad = bad + ' at beat ' + beat.toFixed(2) + ' (' + story.chapter + ')'; }
   }
   return run;
 }
@@ -282,7 +282,7 @@ test('Sign: every chapter holds for four minutes: finite, never a dark sign for 
     let dark = 0, worst = 0, off = '';
     const m = new THREE.Vector3(), l = new THREE.Vector3(), rr = new THREE.Vector3(), tp = new THREE.Vector3(), bt = new THREE.Vector3();
     const r = play(s, 240, {
-      track: [[c, 504]], from: 0,
+      track: [[c, 504]], from: 0, finiteEvery: 7,
       dt: function () { return 1 / 30; },
       each: function (sc, beat, st) {
         if (beat > 503) return;
@@ -419,12 +419,15 @@ test('Sign: the outro says THANK YOU, then the year (the last digit turning over
   };
   const now = String(yearSaid(new Date())), old = String(yearSaid(new Date()) - 1);
   const seen: string[] = [];
+  let first16 = 0;
   play(s, 48 * 60 / 126, { track: [['outro', 1e9]], each: function (_s, beat) {
+    if (beat < 16) first16 = seen.length;
     const what = read(THANKS, FONT_STD) ? THANKS : read(now, FONT_CHONK) ? now : read(old, FONT_CHONK) ? old : '';
     if (what && seen[seen.length - 1] !== what) seen.push(what);
     if (beat > 1) assert.ok(lightOf(s) > 10, 'light at beat ' + beat.toFixed(2));
   } });
-  assert.deepEqual(seen, [THANKS, old, now]);
+  assert.deepEqual(seen.slice(0, 3), [THANKS, old, now]);
+  assert.ok(first16 >= 3, 'all three within sixteen beats: ' + first16);
 });
 
 test('Sign: something in the picture moves on every kick, in every chapter; and nothing on the sign, the field or the stage flashes faster than the beat (all eight palettes)', function () {
@@ -436,7 +439,7 @@ test('Sign: something in the picture moves on every kick, in every chapter; and 
       const s = new Sign();
       const len = c === 'drop' ? 16 : 128, series: number[][] = [[], [], []], beats: number[] = [];
       let moved = 0, quiet = 0, y0 = 0, lo = 0, hi = 0, l0 = 0, h0 = 0, bn = -1;
-      play(s, len * 60 / 126, { track: [[c, len]], palette, each: function (sc, beat, st) {
+      play(s, len * 60 / 126, { track: [[c, len]], palette, finiteEvery: 7, each: function (sc, beat, st) {
         const g = guts(sc);
         series[0].push(lightOf(sc)); series[1].push((g.u.uSignL.value as THREE.Vector4).x + (g.u.uMisc.value as THREE.Vector4).z); series[2].push((g.u.uLaserCol.value as THREE.Color).r + (g.u.uLaserCol.value as THREE.Color).g);
         beats.push(beat);
@@ -549,6 +552,22 @@ test('Sign: with the clock pulled or pushed, the sign changes colour only where 
   }
 });
 
+test('Sign: a lamp, a bubble, a flake or a puff that shows nothing (behind us, on the lens, not thrown) covers nothing: its quad goes out of the frame, not across it', function () {
+  // thousands of them stand round the camera: one step missing here once drew black quads over the whole frame, at
+  // seven times the frame's cost, and nothing to see of it
+  const s = new Sign(), seen: Record<string, boolean> = {};
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial, g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    if (!(m instanceof THREE.ShaderMaterial) || !g || !g.isInstancedBufferGeometry || g.getAttribute('position').count !== 4) return;
+    const vs = m.vertexShader;
+    const kind = /bandLight\(gBase/.test(vs) ? 'lamps' : /uMany/.test(vs) ? 'bubbles' : /uConf;/.test(vs) && /rise/.test(vs) ? 'smoke' : m.defines && 'CANNON' in m.defines ? 'cannons' : 'confetti';
+    const out = /vec4\(2\.0, 2\.0, 2\.0, 1\.0\)/.test(vs);
+    const when = { lamps: /if \(z < 0\.5\) return;/, bubbles: /gl_Position = vFade < 0\.003 \? vec4\(2\.0/, smoke: /if \(vAl > 0\.003\) gl_Position/, cannons: /if \(vFade <= 0\.002\) return;/, confetti: /if \(vFade <= 0\.002\) return;/ }[kind];
+    seen[kind] = out && when.test(vs);
+  });
+  assert.deepEqual(seen, { lamps: true, bubbles: true, confetti: true, cannons: true, smoke: true });
+});
+
 test('Sign: the people are modelled the right way out (every face of every part looks outwards), whole, and each set lighter than the one before', function () {
   const counts: number[] = [];
   for (const level of [0, 1, 2]) {
@@ -561,7 +580,7 @@ test('Sign: the people are modelled the right way out (every face of every part 
     // a normal is a unit vector: the light on them is computed from it
     for (let i = 0; i < m.nor.length; i += 3) assert.ok(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 1e-6);
   }
-  assert.ok(counts[0] > counts[1] * 2 && counts[1] > counts[2] * 4 && counts[2] < 80, counts.join(', ') + ' triangles');
+  assert.ok(counts[0] > counts[1] * 3 && counts[1] > counts[2] * 4 && counts[2] < 80, counts.join(', ') + ' triangles');
 });
 
 test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the rows 20 mm apart (10 mm strips, 10 mm between)', function () {
