@@ -991,12 +991,12 @@ export class DancingCubes implements Scene {
   }
 
   /**
-   * The story as this show tells it: when a chapter's place goes back by a few beats (a loop on the decks), what was
+   * The story as this show tells it: when a chapter's place goes back by up to four bars (a loop on the decks), what was
    * built, laid or thrown stays so, and goes on when the music passes that place again. Further back it is a jump.
    */
   private hear(s: Story, first: boolean): Story {
     const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = h.beatsIn - b, p = clamp01(s.p), n = lengthOf(s, 16);
-    const held = !first && s.chapter === h.chapter && back > 0 && back <= 8.5;
+    const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
     const was = h.beatsIn, wasP = h.p;
     Object.assign(h, s);
     h.beatsIn = held ? was : b; h.p = held ? Math.max(p, wasP) : p;
