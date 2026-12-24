@@ -1,293 +1,416 @@
-// Chillwave Planet: the class "a wrapped phase or a restarting effect must not make the picture jump".
-// One row per phase that the scene's onFrame wraps (each reader of it must repeat a whole number of times
-// over the wrap), and one row per effect that restarts on the beat clock (it must be invisible as it restarts).
-// The numbers come from the scene file, the same ones its GLSL is built from.
+// Chillwave Planet: its story chapter by chapter, and what every show promises: any chapter can follow any other and can
+// be held for minutes, it keeps every number finite whatever the page feeds it, what repeats repeats without a seam,
+// what moves on the beat follows the music's clock, and its own exit and entrance leave no trace.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { AudioFrame } from '../src/visualizer/audio';
 import * as C from '../src/visualizer/scenes/chillwave-planet';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
-import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
+import { warmFrame } from '../src/visualizer/warmup';
 
-const TAU = Math.PI * 2;
-function whole(x: number): boolean { return Math.abs(x - Math.round(x)) < 1e-6; }
-function smoothstep(a: number, b: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
+type Show = C.ChillwavePlanet;
+const colors = { a: new THREE.Color(1, 0.9, 0.75), b: new THREE.Color(1, 0.35, 0), c: new THREE.Color(0.6, 0, 0.05) };
+const ASPECT = 16 / 9;
 
-// A wrap of `wrap` moves the reader's input by wrap * scale; the reader repeats every `period`.
-// The planet's noise texture repeats every 1.0, at every fbm octave (each octave reads FBM_LAC times finer).
-const WRAPS: Array<{ name: string; wrap: number; scale: number; period: number }> = [];
-for (let k = 0; k < 4; k++) {
-  const oct = Math.pow(C.FBM_LAC, k);
-  WRAPS.push({ name: 'planet spin -> surface noise, octave ' + k, wrap: C.SPIN_WRAP, scale: C.PLANET_LON * oct, period: 1 });
-  WRAPS.push({ name: 'planet spin -> warp noise, octave ' + k, wrap: C.SPIN_WRAP, scale: C.PLANET_LON * C.WARP_SCALE * oct, period: 1 });
-}
-C.RAY_FREQS.forEach(function (f) {
-  WRAPS.push({ name: 'ray turn -> fan of ' + f, wrap: C.TURN_WRAP, scale: f, period: TAU });
-});
-WRAPS.push({ name: 'scan lines on the logo', wrap: C.SCAN_WRAP, scale: 1 / C.SCAN_WRAP, period: 1 });
-
-for (const r of WRAPS) {
-  test('wrap is seamless: ' + r.name, function () {
-    const turns = r.wrap * r.scale / r.period;
-    assert.ok(whole(turns), r.name + ': the wrap moves the reader by ' + turns.toFixed(6) + ' periods, not a whole number');
-  });
-}
-
-// How visible each restarting effect is at the instant it restarts (0 = not at all).
-// The sheen is the line x + SHEEN_SLOPE * y = sweep over the logo (x -1..1, y -0.2..0.2), falling off as
-// exp(-distance * SHEEN_SHARP); the shooting star fades in over STAR_FADE_IN of its flight and out as (1 - flight).
-const reach = 1 + C.SHEEN_SLOPE * 0.2;
-function sheenAt(sweep: number): number {
-  const dist = Math.max(0, Math.abs(sweep) - reach);
-  return Math.exp(-dist * C.SHEEN_SHARP);
-}
-function starAt(flight: number): number {
-  const fadeIn = C.STAR_FADE_IN > 0 ? smoothstep(0, C.STAR_FADE_IN, flight) : 1;
-  return fadeIn * (1 - flight);
-}
-const RESTARTS: Array<{ name: string; visible: number }> = [
-  { name: 'logo sheen as a bar starts', visible: sheenAt(C.SHEEN_FROM) },
-  { name: 'shooting star as a phrase starts', visible: starAt(0) },
-  { name: 'shooting star as its flight ends', visible: starAt(1) },
-];
-
-for (const r of RESTARTS) {
-  test('restart is invisible: ' + r.name, function () {
-    assert.ok(r.visible < 0.01, r.name + ': ' + r.visible.toFixed(4) + ' of full brightness on the restart frame');
-  });
-}
-
-// The same class in space: a pattern read across the sky's azimuth cut (behind the camera, seen in the logo's
-// mirror face) must repeat across it; a per-cell or per-box glow must be gone before its cell or box ends.
-const SEAMS: Array<{ name: string; wrap: number; scale: number; period: number }> = [
-  { name: 'sky azimuth cut -> stars', wrap: C.ENV_CUT, scale: C.STAR_SCALE, period: 1 },
-  { name: 'sky azimuth cut -> twinkle', wrap: C.ENV_CUT, scale: C.TWINKLE_SCALE, period: 1 },
-];
-for (const r of SEAMS) {
-  test('seam is invisible: ' + r.name, function () {
-    const turns = r.wrap * r.scale / r.period;
-    assert.ok(whole(turns), r.name + ': the cut moves the reader by ' + turns.toFixed(6) + ' periods, not a whole number');
-  });
-}
-// A fade of width w (0 = a hard cut) leaves this much of the glow at the border itself.
-function atBorder(w: number): number { return w > 0 ? smoothstep(0, w, 0) : 1; }
-const EDGES: Array<{ name: string; visible: number }> = [
-  { name: 'a firefly at its cell border', visible: atBorder(C.MOTE_EDGE) },
-  { name: 'a firefly at the top or bottom of its layer', visible: atBorder(C.MOTE_FADE_H) },
-  { name: 'the logo halo where the logo texture ends', visible: atBorder(C.HALO_EDGE) },
-];
-for (const r of EDGES) {
-  test('edge is invisible: ' + r.name, function () {
-    assert.ok(r.visible < 0.01, r.name + ': ' + r.visible.toFixed(4) + ' of the glow is cut off there');
-  });
-}
-
-// ---- Its own exit and entrance (transitions-interface.md): night falls on the plain, the planet rises ----
-// Everything the move draws is the scene's two night uniforms (uNight, uNightHz), each a pure function of the
-// frame's exit / arrive. The tests play the scene's own onFrame (the kit's update also needs a GPU) on a music clock
-// with kicks, bars and phrases, so all of its state (camera glide, kick wave, light, palette) runs as on the page.
-
-type Change = Partial<Frame>;
-function sceneOf(): ShadertoyScene { return C.chillwavePlanet(); }
-function play(s: ShadertoyScene, f: Frame): void {
-  (s as unknown as { desc: { onFrame(f: Frame, s: ShadertoyScene): void } }).desc.onFrame(f, s);
-}
-function numbers(v: unknown): number[] {
-  if (typeof v === 'number') return [v];
-  if (v && typeof (v as { toArray?: unknown }).toArray === 'function') return (v as { toArray(): number[] }).toArray();
-  throw new Error('a uniform that is not a number or vector: ' + String(v));
-}
-/** Every uniform the scene owns, as numbers. */
-function uniforms(s: ShadertoyScene): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  for (const k of Object.keys(s.uniforms)) out[k] = numbers(s.uniforms[k].value);
-  return out;
-}
-const NIGHT_KEYS = ['uNight', 'uNightHz'];
-function night(u: Record<string, number[]>): { uNight: number[]; uNightHz: number[] } { return { uNight: u.uNight, uNightHz: u.uNightHz }; }
-function others(u: Record<string, number[]>): Record<string, number[]> {
-  const o: Record<string, number[]> = {};
-  for (const k of Object.keys(u)) if (NIGHT_KEYS.indexOf(k) < 0) o[k] = u[k];
-  return o;
-}
-// the night uniforms while the show simply plays, and at full night (an entrance's start, an exit's end)
-const HOME = { uNight: [0, 0, -C.GRID_EDGE, 0], uNightHz: [0] };
-const FULL_NIGHT = { uNight: [C.NIGHT_SINK, 1, C.GRID_FAR + C.GRID_EDGE, 1], uNightHz: [1] };
-
-function audio(over: Record<string, unknown>): Frame['audio'] {
+function audio(over: Partial<AudioFrame>): AudioFrame {
   return Object.assign({
     time: 0, dt: 1 / 60, bpm: 128, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0,
     beat: 0, kick: 0, bass: 0.6, mid: 0.5, high: 0.4, level: 0.5, intensity: 0.9, dropFlash: 0, micState: 'live',
     hasSignal: true, locked: true, confidence: 1, breakdown: false, onBeat: false, onKick: false, onBar: false,
     onPhrase: false, onDrop: false, onBreakdown: false,
-  }, over) as Frame['audio'];
+  } as AudioFrame, over);
 }
-/** The music's clock at `beat` (bpm), with a kick on every beat, bars and phrases, as the page's audio frame has it. */
-function clock(bpm: number, beat: number, dt: number): Frame['audio'] {
-  const bps = bpm / 60, bi = Math.floor(beat), ph = beat - bi;
-  const crossed = dt > 0 && Math.floor(beat - dt * bps) !== bi;
-  return audio({ time: beat / bps, dt: dt, bpm: bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4,
-    barPhase: ((bi % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 8),
-    onBeat: crossed, onKick: crossed, onBar: crossed && bi % 4 === 0, onPhrase: crossed && bi % 16 === 0 });
+/** The music's clock at `beat`. */
+function clock(bpm: number, beat: number, dt: number): AudioFrame {
+  const bi = Math.floor(beat), ph = beat - bi, bar = ((bi % 4) + 4) % 4;
+  return audio({ time: beat * 60 / bpm, dt, bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bar, barPhase: (bar + ph) / 4, beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 8) });
 }
-/** A frame of the show `beat` beats into a groove at `bpm`, with the change fields given (a new phrase each 16). */
-function at(bpm: number, beat: number, dt: number, change: Change): Frame {
-  return Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat, dt: dt,
-    colors: { a: new THREE.Color(1, 0.9, 0.75), b: new THREE.Color(1, 0.35, 0), c: new THREE.Color(0.6, 0, 0.05) },
-    variant: Math.floor(beat / 16) }, AT_REST, change) as Frame;
+function tell(chapter: Chapter, beatsIn: number, length: number, more: Partial<Story> = {}): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn, p: length > 0 ? Math.min(1, beatsIn / length) : 0,
+    drops: chapter === 'drop' || chapter === 'peak' || chapter === 'outro' ? 1 : 0 }, more);
 }
+function show(): Show { const s = C.chillwavePlanet(); s.resize(1920, 1080); s.enter(); return s; }
+interface Playing { length?: number; bpm?: number; dt?: number; variant?: number | ((beat: number) => number); more?: Partial<Story>; change?: (at: number) => Partial<Frame>; each?: (at: number, f: Frame) => void }
+/** Plays `beats` of a chapter from the music's beat `from`; `each` sees every frame. Returns the beat it ends on. */
+function play(s: Show, chapter: Chapter, from: number, beats: number, o: Playing = {}): number {
+  const bpm = o.bpm || 138, dt = o.dt || 1 / 60, step = dt * bpm / 60, n = Math.round(beats / step);
+  for (let i = 0; i < n; i++) {
+    const at = i * step, beat = from + at;
+    const f = Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat, dt, colors,
+      variant: typeof o.variant === 'function' ? o.variant(beat) : o.variant || 0, story: tell(chapter, at, o.length === undefined ? beats : o.length, Object.assign({ entered: i === 0 }, o.more)) },
+      AT_REST, o.change ? o.change(at) : {}) as Frame;
+    s.update(f);
+    if (o.each) o.each(at, f);
+  }
+  return from + n * step;
+}
+/** Every number the shaders read, by uniform, and the camera. */
+function read(s: Show): Record<string, number[]> {
+  const out: Record<string, number[]> = { camera: s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray()) };
+  for (const k of Object.keys(s.uniforms)) {
+    const v = s.uniforms[k].value as unknown;
+    if (typeof v === 'number') out[k] = [v];
+    else if (v && typeof (v as { toArray?: unknown }).toArray === 'function' && !(v as { isTexture?: boolean }).isTexture) out[k] = (v as { toArray(): number[] }).toArray();
+  }
+  return out;
+}
+function finite(s: Show, what: string): void {
+  const u = read(s);
+  for (const k of Object.keys(u)) assert.ok(u[k].every(Number.isFinite), what + ': ' + k + ' is ' + u[k]);
+}
+function near(a: number, b: number, eps: number, what: string): void { assert.ok(Math.abs(a - b) <= eps, what + ': ' + a + ' and ' + b); }
 
-test('Chillwave Planet declares its own night: the planet rises at a breakdown, on a return and at a phrase; night falls when the kick is back or the phrase moves on', function () {
-  const s: Scene = sceneOf();
+// ---------------------------------------------------------------------------------------------------------------
+// The shaders
+// ---------------------------------------------------------------------------------------------------------------
+function materials(s: Show): THREE.ShaderMaterial[] {
+  const out = new Set<THREE.ShaderMaterial>();
+  [s.scene as THREE.Object3D].concat(s.passScenes()).forEach(function (g) {
+    g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) out.add(m); });
+  });
+  return Array.from(out);
+}
+function bare(src: string): string { return src.replace(/\/\/[^\n]*/g, ''); }
+
+test('Chillwave Planet: every uniform a shader declares is fed', function () {
+  const all = materials(show());
+  assert.ok(all.length >= 9, 'found the materials: ' + all.length);
+  for (const m of all) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
+    const re = /uniform\s+(?:highp\s+)?\w+\s+([^;]+);/g;
+    let d: RegExpExecArray | null;
+    while ((d = re.exec(src))) for (const n of d[1].split(',').map(function (x) { return x.trim(); })) assert.ok(n in m.uniforms, n + ' is declared and not fed');
+  }
+});
+
+test('Chillwave Planet: no smoothstep has its edges the wrong way round (GLSL leaves that undefined)', function () {
+  let seen = 0;
+  for (const m of materials(show())) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
+    const re = /\b(smoothstep|fall)\((-?[\d.]+), (-?[\d.]+),/g;
+    let d: RegExpExecArray | null;
+    while ((d = re.exec(src))) { seen++; assert.ok(parseFloat(d[2]) < parseFloat(d[3]), d[0]); }
+  }
+  assert.ok(seen > 50, 'found them: ' + seen);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// What repeats, repeats without a seam
+// ---------------------------------------------------------------------------------------------------------------
+const TAU = Math.PI * 2;
+/** `wrap` of the way, read at `scale` by something that repeats every `period`. */
+const WRAPS: Array<{ name: string; wrap: number; scale: number; period: number }> = [
+  { name: 'the way over the moon -> the baked ground', wrap: C.ROLL_WRAP, scale: 1 / C.TILE, period: 1 },
+  { name: 'the way over the moon -> the ground nine times larger', wrap: C.ROLL_WRAP, scale: 1 / (C.TILE * C.TILE_BIG), period: 1 },
+  { name: 'the way over the moon -> the grid', wrap: C.ROLL_WRAP, scale: 1 / C.GRID, period: 1 },
+  { name: 'the way over the moon -> the stones', wrap: C.ROLL_WRAP, scale: 1 / C.STONE_FIELD, period: 1 },
+  { name: 'the way along the ring -> the stones', wrap: C.RING_RUN, scale: 1 / C.STONE_FIELD, period: 1 },
+  { name: 'the way along the ring -> its turn', wrap: C.RING_RUN, scale: TAU * C.RING_TURNS / C.RING_RUN, period: TAU },
+  // the slowest and the finest step of a mote's own speed (twentieths)
+  { name: 'the dust\'s ways -> its box, up', wrap: 100 * C.BOX_Y, scale: 1 / 20, period: C.BOX_Y },
+  { name: 'the dust\'s ways -> its box, along', wrap: 100 * C.BOX_Z, scale: 1 / 20, period: C.BOX_Z },
+];
+C.RIVER_TURNS.forEach(function (n) { WRAPS.push({ name: 'the way over the moon -> the river, ' + n + ' turns', wrap: C.ROLL_WRAP, scale: TAU / C.ROLL_WRAP * n, period: TAU }); });
+[0.04, 0.1, 0.16, 0.21, 0.34, 0.5, 0.8, 0.9, 2, 2.9, 3.7].forEach(function (f) { WRAPS.push({ name: 'the way over the moon -> noise at ' + f, wrap: C.ROLL_WRAP, scale: C.per(f), period: 64 }); });
+for (const r of WRAPS) test('wrap is seamless: ' + r.name, function () {
+  const turns = r.wrap * r.scale / r.period;
+  near(turns, Math.round(turns), 1e-6, 'whole repeats');
+  assert.ok(Math.round(turns) >= 1);
+});
+
+test('Chillwave Planet: every noise the moon\'s ground reads along the way repeats with it', function () {
+  const moon = materials(show()).filter(function (m) { return /varying vec2 vMap/.test(m.fragmentShader); });
+  assert.equal(moon.length, 1);
+  const src = bare(moon[0].fragmentShader);
+  let seen = 0;
+  const re = /(?:vMap \* |q\.y \* |q \* vec2\([\d.]+, )([\d.]+)/g;
+  let d: RegExpExecArray | null;
+  while ((d = re.exec(src))) {
+    const f = parseFloat(d[1]);
+    if (f === 7) continue; // the glass beads: whole cells, which wrap by themselves
+    const turns = f * C.ROLL_WRAP / 64;
+    assert.ok(Math.abs(turns - Math.round(turns)) < 1e-4, d[0] + ' repeats ' + turns + ' times'); seen++;
+  }
+  assert.ok(seen >= 10, 'found them: ' + seen);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any chapter after any other
+// ---------------------------------------------------------------------------------------------------------------
+const VARIANTS = [0, 1, 2, 3];
+/** How far a number may move in one frame of 60 a second, away from the drop's own bang. */
+const RANGE: Partial<Record<keyof C.Look, number>> = { lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3 };
+for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + from + ', without a jump, a camera in the ground or one in the planet', function () {
+  for (const to of CHAPTERS) for (const variant of VARIANTS) {
+    const s = show();
+    let beat = play(s, from, 0.3, 5, { length: 32, variant });
+    let was = Object.assign({}, s.look);
+    beat = play(s, to, beat, 24, { length: 32, variant, each: function (at) {
+      const L = s.look, name = from + ' to ' + to + ' (view ' + variant + ') at ' + at.toFixed(2);
+      (Object.keys(L) as Array<keyof C.Look>).forEach(function (k) {
+        const most = (to === 'drop' ? 0.18 : 0.05) * (RANGE[k] || 1);
+        assert.ok(Math.abs(L[k] - was[k]) <= most, name + ': ' + k + ' went from ' + was[k] + ' to ' + L[k]);
+      });
+      assert.ok(height(s) >= 1.4, name + ': the camera is at ' + height(s));
+      const P = s.uniforms.uPlanet.value as THREE.Vector4, far = Math.hypot(P.x, P.y, P.z);
+      assert.ok(far > C.PLANET_R * 1.12, name + ': the planet is ' + far + ' away');
+      was = Object.assign({}, L);
+    } });
+    finite(s, from + ' to ' + to);
+  }
+});
+
+test('Chillwave Planet: every chapter can be held for four minutes', function () {
+  for (const ch of CHAPTERS) {
+    const s = show();
+    play(s, ch, 4, 560, { length: 32, dt: 1 / 20, variant: function (b) { return Math.floor(b / 16); } });
+    finite(s, ch);
+  }
+});
+
+const FRAMES: Array<{ name: string; frames: Array<{ a: Partial<AudioFrame>; variant: number; dt: number; t: number; story?: Partial<Story> }> }> = [
+  { name: 'no audio at all: bpm 0, dt 0', frames: [0, 0, 0].map(function (t) { return { a: { bpm: 0, dt: 0, intensity: 0, hasSignal: false }, variant: 0, dt: 0, t }; }) },
+  { name: 'stalls of half a second, after hours of phrases', frames: [1, 2, 3].map(function (i) { return { a: { dt: 0.5 }, variant: 1e6 + i, dt: 0.5, t: i / 2 }; }) },
+  { name: 'a phrase number below zero', frames: [-3, -2].map(function (v, i) { return { a: {}, variant: v, dt: 1 / 60, t: i }; }) },
+  { name: 'beats before the chapter began, and a drop that is late', frames: [-2, -1].map(function (b, i) { return { a: {}, variant: 0, dt: 1 / 60, t: i, story: { beatsIn: b, p: 0, toDrop: b } }; }) },
+];
+for (const row of FRAMES) test('Chillwave Planet, every chapter: ' + row.name, function () {
+  for (const ch of CHAPTERS) {
+    const s = show();
+    for (const fr of row.frames) {
+      s.update(Object.assign({ audio: audio(fr.a), t: fr.t, beats: 0, travel: 0, dt: fr.dt, colors, variant: fr.variant, story: tell(ch, 1, 0, fr.story) }, AT_REST) as Frame);
+      finite(s, ch);
+    }
+  }
+});
+
+test('Chillwave Planet: a new phrase inside a chapter without its own views changes nothing at once', function () {
+  for (const ch of ['intro', 'breakdown', 'build', 'drop', 'outro'] as Chapter[]) for (const p of [0.1, 0.5, 0.9]) {
+    assert.deepEqual(C.lookOf(tell(ch, p * 32, 32), 1), C.lookOf(tell(ch, p * 32, 32), 2), ch);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The story
+// ---------------------------------------------------------------------------------------------------------------
+const deg = 180 / Math.PI;
+/** The highest point of the planet over the moon's edge, in degrees (negative: hidden behind it). */
+function planetOver(s: Show): number {
+  const P = s.uniforms.uPlanet.value as THREE.Vector4, d = Math.hypot(P.x, P.y, P.z);
+  return (Math.asin(P.y / d) + Math.asin(P.w / d) + (s.uniforms.uHit.value as THREE.Vector4).z) * deg;
+}
+function height(s: Show): number { return (s.uniforms.uRoll.value as THREE.Vector4).z; }
+
+test('Chillwave Planet, intro: we sink toward the moon, its river begins to shine, and the planet is not there yet', function () {
+  const s = show();
+  let last = Infinity, shine = 0;
+  const first: number[] = [];
+  play(s, 'intro', 0, 32, { each: function () {
+    if (!first.length) first.push(height(s));
+    assert.ok(height(s) <= last + 1e-6, 'never up'); last = height(s);
+    const w = (s.uniforms.uWater.value as THREE.Vector4).x;
+    assert.ok(w >= shine - 1e-9); shine = w;
+    assert.ok(planetOver(s) < 0.5, 'the planet is behind the moon\'s edge: ' + planetOver(s));
+  } });
+  assert.ok(first[0] > 400 && last < 25, 'from ' + first[0] + ' down to ' + last);
+  assert.ok(shine > 0.95);
+});
+
+test('Chillwave Planet, groove: the planet rises after an intro, and every view has it over the plain', function () {
+  const s = show();
+  let beat = play(s, 'intro', 0, 32);
+  beat = play(s, 'groove', beat, 24);
+  assert.ok(planetOver(s) > 20, 'risen: ' + planetOver(s));
+  assert.ok(height(s) < 4, 'and we skim low');
+  for (const v of VARIANTS) { const q = show(); play(q, 'groove', 0, 4, { variant: v }); assert.ok(planetOver(q) > 20 && height(q) < 12, 'view ' + v); }
+});
+
+test('Chillwave Planet, breakdown: high over the plain, rising and sinking slowly', function () {
+  const s = show();
+  let beat = play(s, 'groove', 0, 4), up = 0, down = 0, low = Infinity, high = 0, last = 0;
+  beat = play(s, 'breakdown', beat, 16);
+  play(s, 'breakdown', beat, 96, { length: 128, more: { entered: false }, each: function () {
+    const h = height(s);
+    if (last) { if (h > last) up++; else down++; assert.ok(Math.abs(h / last - 1) < 0.01, 'gently'); }
+    last = h; low = Math.min(low, h); high = Math.max(high, h);
+  } });
+  assert.ok(low > 25 && high / low > 1.3, low + ' to ' + high);
+  assert.ok(up > 300 && down > 300, 'both ways');
+});
+
+test('Chillwave Planet, build: the planet comes nearer all the way, the stones let go, the river shakes; the last beat holds its breath', function () {
+  let far = Infinity, lift = 0, quake = 0;
+  for (let i = 0; i <= 40; i++) {
+    const L = C.lookOf(tell('build', i * 0.8, 32), 0), d = Math.hypot(L.px, L.py, L.pz);
+    assert.ok(d <= far && L.lift >= lift && L.quake >= quake); far = d; lift = L.lift; quake = L.quake;
+  }
+  assert.ok(far < 760 && lift === 1 && quake === 1);
+  const open = C.lookOf(tell('build', 31.8, 32), 0), hush = C.lookOf(tell('build', 31.8, 32, { toDrop: 0.2 }), 0);
+  assert.ok(hush.planet < open.planet * 0.6 && hush.grid < open.grid * 0.5, 'dark before the hit');
+  // a build whose end is not known never goes dark: it may wait at its end for as long as it likes
+  assert.deepEqual(C.lookOf(tell('build', 90, 32, { toDrop: null }), 0), C.lookOf(tell('build', 32, 32, { toDrop: null }), 0));
+});
+
+test('Chillwave Planet, drop: the logo is as wide as the planet at the hit and holds; the river leaves its bed and winds round the planet', function () {
+  const s = show();
+  const beat = play(s, 'build', 0, 32);
+  let least = 9, sweep = 0;
+  play(s, 'drop', beat, 16, { each: function (at) {
+    const L = s.look, tan = Math.tan(s.camera.fov / 2 / deg);
+    if (at > 1) least = Math.min(least, L.lw);
+    if (at > 1 && at < 1.2) { // the logo's width against the planet's, both as shares of the picture
+      const P = s.uniforms.uPlanet.value as THREE.Vector4, d = Math.hypot(P.x, P.y, P.z), wide = Math.tan(Math.asin(P.w / d)) / (tan * ASPECT);
+      assert.ok(L.lw / wide > 0.85 && L.lw / wide < 1.5, 'logo ' + L.lw + ', planet ' + wide);
+    }
+    assert.ok(L.sweep >= sweep - 1e-9 || at < 1, 'the ring only grows'); if (at > 1) sweep = L.sweep;
+  } });
+  assert.ok(least > 0.72, 'it holds: ' + least);
+  near(sweep, 1, 1e-6, 'the ring is whole');
+  assert.ok((s.uniforms.uRoll.value as THREE.Vector4).w < 0.01, 'the bed is dry');
+  assert.ok(height(s) > 20, 'and we have floated up');
+});
+
+test('Chillwave Planet, peak: on the ring, close over it, with the planet beside us', function () {
+  for (const v of VARIANTS) {
+    const s = show();
+    let beat = play(s, 'drop', 0, 16, { variant: v });
+    beat = play(s, 'peak', beat, 12, { variant: v });
+    const P = s.uniforms.uPlanet.value as THREE.Vector4, N = s.uniforms.uPole.value as THREE.Vector3, ring = s.uniforms.uRing.value as THREE.Vector4;
+    const over = -(P.x * N.x + P.y * N.y + P.z * N.z), r = Math.sqrt(P.x * P.x + P.y * P.y + P.z * P.z - over * over) / C.PLANET_R;
+    assert.ok(over > 3 && over < 220, 'view ' + v + ': ' + over + ' over the ring');
+    assert.ok(r > ring.x && r < ring.y, 'view ' + v + ': over the ring itself: ' + r);
+  }
+});
+
+test('Chillwave Planet, outro: only the ring stands over the horizon, for as long as it lasts', function () {
+  for (const p of [0, 0.5, 1]) {
+    const L = C.lookOf(tell('outro', p * 64, 64), 0), P = new THREE.Vector3(L.px, L.py, L.pz), d = P.length();
+    assert.ok((Math.asin(P.y / d) + Math.asin(C.PLANET_R / d)) * deg < -1, 'the planet is down');
+    const n = new THREE.Vector3(L.nx, L.ny, L.nz).normalize(), up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize();
+    const top = P.clone().addScaledVector(up, L.ringOut * C.PLANET_R).normalize();
+    assert.ok(Math.asin(top.y) * deg > 12, 'the arc stands: ' + Math.asin(top.y) * deg);
+    assert.ok(L.ring > 0.9 && L.stars > 0.5 && L.lit > 0.3, 'and it is not a black screen');
+  }
+});
+
+test('Chillwave Planet: what a drop made stays, and a second one makes more', function () {
+  assert.equal(C.lookOf(tell('groove', 4, 32, { drops: 0 }), 0).ring, 0, 'no ring before the first drop');
+  for (const ch of CHAPTERS) if (ch !== 'intro') assert.ok(C.lookOf(tell(ch, 4, 32, { drops: 1 }), 0).ring > 0.8, ch);
+  const calm = C.lookOf(tell('breakdown', 20, 64, { drops: 1 }), 0), first = C.lookOf(tell('breakdown', 20, 64, { drops: 0 }), 0);
+  assert.ok(calm.rain > 0 && calm.river === 1 && calm.lh > first.lh, 'the second breakdown: silver rain, a river again, higher up');
+  const one = C.lookOf(tell('peak', 20, 64, { drops: 1 }), 0), two = C.lookOf(tell('peak', 20, 64, { drops: 2 }), 0);
+  assert.ok(one.ring2 === 0 && two.ring2 === 1, 'two rings after the second drop');
+  const again = C.lookOf(tell('drop', 1, 16, { drops: 2 }), 0);
+  assert.ok(again.sweep === 1 && again.sweep2 === 0, 'and the first is whole while the second winds round');
+});
+
+test('Chillwave Planet: the logo is small through the story and always whole in the picture', function () {
+  const s = show();
+  let beat = 0;
+  for (const ch of CHAPTERS) for (const v of VARIANTS) {
+    beat = play(s, ch, beat, 16, { length: 64, variant: v, more: { drops: v > 1 ? 2 : 1 }, each: function (at) {
+      const L = s.look;
+      assert.ok(Math.abs(L.lx) / ASPECT + L.lw < 0.97, ch + ' ' + v + ': across ' + L.lx + ' as wide as ' + L.lw);
+      assert.ok(Math.abs(L.ly) + L.lw * ASPECT * 0.25 < 0.95, ch + ' ' + v + ': up ' + L.ly);
+      if (at > 14 && ch !== 'drop') assert.ok(L.lw < 0.4, ch + ': small, ' + L.lw);
+    } });
+  }
+});
+
+test('Chillwave Planet: what pulses, pulses on the music\'s clock, whenever the show came in', function () {
+  const of = function (t0: number, phase: number): number[] {
+    const s = show();
+    for (let i = 0; i < 30; i++) {
+      const beat = 40 + phase + (i - 29) / 30;
+      s.update(Object.assign({ audio: clock(120, beat, 1 / 60), t: t0 + i / 60, beats: t0 * 2 + i / 30, travel: 0, dt: 1 / 60, colors, variant: 0, story: tell('groove', 9, 64) }, AT_REST) as Frame);
+    }
+    const h = s.uniforms.uHit.value as THREE.Vector4, k = s.uniforms.uGridK.value as THREE.Vector4;
+    return [h.x, h.y, k.y];
+  };
+  for (const ph of [0.02, 0.3, 0.8]) assert.deepEqual(of(0, ph).map(function (x) { return x.toFixed(9); }), of(77.31, ph).map(function (x) { return x.toFixed(9); }));
+  const hit = of(0, 0.02), rest = of(0, 0.8);
+  assert.ok(hit[1] > rest[1] * 4 && hit[2] > rest[2] * 4, 'hard on the beat, gone before the next');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The page's side: its own exit and entrance, the warm-up, the baked ground
+// ---------------------------------------------------------------------------------------------------------------
+test('Chillwave Planet declares its story and its own night, and the engine plays them', function () {
+  const s: Scene & { story?: unknown } = C.chillwavePlanet();
+  assert.deepEqual(s.story, { drop: 'own' });
   assert.deepEqual(s.moves, {
     arrive: { break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
     exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
   });
-  // and the engine plays them: the rise at a breakdown whole (a peak show's 8-beat exit and a fade before it fit
-  // in 32), the night under the next show's light when the kick is back
-  const peak: Scene = Object.assign(sceneOf(), { moves: { exit: { break: { own: 8, under: 'fade' } } } });
+  const peak: Scene = Object.assign(C.chillwavePlanet(), { moves: { exit: { break: { own: 8, under: 'fade' as const } } } });
   const rise = plan('break', peak, s, function () { return 0.3; }, null);
   assert.ok(rise.inOwn && rise.into === 16 && rise.out === 8 && rise.style === 'fade', JSON.stringify(rise));
-  const fall = plan('return', s, sceneOf(), function () { return 0.3; }, null);
-  assert.ok(fall.outOwn && fall.style === 'fade', JSON.stringify(fall)); // the arriving show's word wins (its own 'fade')
-  const fallToPeak = plan('return', s, peak, function () { return 0.3; }, null);
-  assert.ok(fallToPeak.outOwn && fallToPeak.out === 3 && fallToPeak.style === 'add', JSON.stringify(fallToPeak));
+  const fall = plan('return', s, peak, function () { return 0.3; }, null);
+  assert.ok(fall.outOwn && fall.out === 3 && fall.style === 'add', JSON.stringify(fall));
 });
 
-// Every way a frame says 'no own move of mine now': every uniform is exactly that of the show simply playing.
-const RESTS: Array<[string, Change]> = [
-  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Change],
-  ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'drop', own: false, moveBeats: 1 }],
-  ['the set\'s hand-over playing over it as it comes in (not own)', { arrive: 0.3, moment: 'manual', own: false, moveBeats: 1 }],
-  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'return', own: true, moveBeats: 3 }],
-  ['its own breakdown entrance at its last frame (arrive 1)', { arrive: 1, moment: 'break', own: true, moveBeats: 16 }],
-  ['its own return entrance at its last frame (arrive 1)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }],
-  ['its own phrase entrance at its last frame (arrive 1)', { arrive: 1, moment: 'phrase', own: true, moveBeats: 4 }],
-  ['a broken frame (exit and arrive NaN, own)', { exit: NaN, arrive: NaN, moment: 'return', own: true, moveBeats: 3 }],
+const RESTS: Array<[string, Partial<Frame>]> = [
+  ['a frame without the change fields', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
+  ['the set\'s hand-over over it as it leaves', { exit: 0.5, moment: 'drop', own: false, moveBeats: 1 }],
+  ['the set\'s hand-over over it as it comes in', { arrive: 0.3, moment: 'manual', own: false, moveBeats: 1 }],
+  ['its own exit at its first frame', { exit: 0, moment: 'return', own: true, moveBeats: 3 }],
+  ['its own entrance at its last frame', { arrive: 1, moment: 'break', own: true, moveBeats: 16 }],
+  ['a broken frame', { exit: NaN, arrive: NaN, moment: 'return', own: true, moveBeats: 3 }],
 ];
-for (const [name, change] of RESTS) {
-  test('Chillwave Planet at rest, ' + name + ': exactly its usual uniforms', function () {
-    const a = sceneOf(), b = sceneOf();
-    for (let i = 0; i < 6; i++) {
-      play(a, at(128, 20 + i / 30, 1 / 60, {}));
-      play(b, at(128, 20 + i / 30, 1 / 60, change));
-      assert.deepEqual(uniforms(b), uniforms(a), 'frame ' + i);
-    }
-    assert.deepEqual(night(uniforms(a)), HOME);
-  });
-}
-
-test('Chillwave Planet at the start of its own entrance and the end of its own exit: full night', function () {
-  const rows: Change[] = [
-    { arrive: 0, moment: 'break', own: true, moveBeats: 16 },
-    { arrive: 0, moment: 'return', own: true, moveBeats: 3 },
-    { exit: 1, moment: 'return', own: true, moveBeats: 3 },
-    { exit: 1, moment: 'phrase', own: true, moveBeats: 4 },
-  ];
-  for (const c of rows) {
-    const s = sceneOf();
-    play(s, at(128, 20, 1 / 60, c));
-    assert.deepEqual(night(uniforms(s)), FULL_NIGHT, JSON.stringify(c));
-  }
+for (const [name, change] of RESTS) test('Chillwave Planet at rest, ' + name + ': exactly as it plays', function () {
+  const a = show(), b = show();
+  play(a, 'groove', 20, 2); play(b, 'groove', 20, 2, { change: function () { return change; } });
+  assert.deepEqual(read(b), read(a));
 });
 
-// A change that runs back (a breakdown called off, a return called off) leaves the show exactly where it would
-// have been had it never moved. The move keeps no state: every other uniform is the twin's on every frame, the
-// night uniforms on the way back are those of the same value on the way out, and once home all are the twin's.
-const RUN_BACK: Array<[string, (v: number) => Change, number]> = [
-  ['its exit when the kick is back, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.6],
-  ['its exit at a phrase, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'phrase', own: true, moveBeats: 4 }; }, 0.6],
-  ['its entrance at a breakdown, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'break', own: true, moveBeats: 16 }; }, 0.4],
-  ['its entrance on a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4],
-  ['its entrance at a phrase, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'phrase', own: true, moveBeats: 4 }; }, 0.4],
+const WAYS: Array<[string, (v: number) => Partial<Frame>]> = [
+  ['its exit', function (v) { return { exit: v, moment: 'phrase' as Moment, own: true, moveBeats: 4 }; }],
+  ['its entrance', function (v) { return { arrive: 1 - v, moment: 'break' as Moment, own: true, moveBeats: 16 }; }],
 ];
-for (const [name, change, peak] of RUN_BACK) {
-  test('Chillwave Planet runs back cleanly: ' + name, function () {
-    const entrance = 'arrive' in change(0);
-    const still = sceneOf(), moved = sceneOf();
-    const N = 60;
-    const out: string[] = [];
-    let differed = false;
-    for (let i = 0; i <= 2 * N + 30; i++) {
-      const beat = 20 + i * (128 / 60) / 60;
-      // to the peak over N frames, back over N, then 30 frames at rest (an entrance run back is not shown; drawn
-      // again later it simply plays)
-      const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
-      const c = entrance && i > 2 * N ? {} : change(v);
-      play(still, at(128, beat, 1 / 60, {}));
-      play(moved, at(128, beat, 1 / 60, c));
-      const um = uniforms(moved), us = uniforms(still);
-      assert.deepEqual(others(um), others(us), 'frame ' + i + ': the move touched the show\'s own state');
-      const n = JSON.stringify(night(um));
-      if (i <= N) out[i] = n;
-      else if (i <= 2 * N) assert.equal(n, out[2 * N - i], 'frame ' + i + ': not the way it came');
-      if (i > 0 && i < 2 * N && n !== JSON.stringify(night(us))) differed = true;
-      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(um, us, 'frame ' + i);
+for (const [name, change] of WAYS) for (const ch of CHAPTERS) test('Chillwave Planet, ' + ch + ': ' + name + ' darkens it, and called off it leaves no trace', function () {
+  const still = show(), moved = show();
+  const seen: Array<Record<string, number[]>> = [];
+  play(still, ch, 0, 12, { length: 64, each: function () { seen.push(read(still)); } });
+  const n = seen.length;
+  let i = 0, dark = 0, last: Record<string, number[]> | null = null;
+  play(moved, ch, 0, 12, { length: 64, change: function (at) { return change(at < 5 ? at / 5 : at < 10 ? (10 - at) / 5 : 0); }, each: function (at) {
+    const u = read(moved);
+    dark = Math.max(dark, u.uHit[3]);
+    if (last) for (const k of ['uAir', 'uBall', 'uSign', 'uHit']) for (let j = 0; j < 4; j++) {
+      if (k === 'uBall' && j > 1 || k === 'uSign' && j === 2 || k === 'uHit' && j < 3) continue; // turns, the sheen, the beat
+      assert.ok(Math.abs(u[k][j] - last[k][j]) < 0.35, ch + ': ' + k + '[' + j + '] jumped at ' + at);
     }
-    assert.ok(differed, 'the move showed at all');
-  });
-}
+    last = u;
+    if (at === 0 || at >= 10.05) assert.deepEqual(u, seen[i], ch + ' at ' + at);
+    i++;
+  } });
+  assert.equal(i, n);
+  assert.ok(dark > 0.9, 'night fell: ' + dark);
+});
 
-// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the night's
-// values in their bounds, the planet moving one way only, no value stepping more than a quarter of its range in a
-// frame (the soft grid front in its own width), and the move's end exactly the show's usual uniforms.
-const BPMS = [120, 128, 140, 174];
-const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
-  { name: 'entrance at a breakdown', moment: 'break', side: 'arrive', beats: 16 },
-  { name: 'entrance on a return', moment: 'return', side: 'arrive', beats: 3 },
-  { name: 'entrance at a phrase', moment: 'phrase', side: 'arrive', beats: 4 },
-  { name: 'exit when the kick is back', moment: 'return', side: 'exit', beats: 3 },
-  // beside an arriving show's own 3-beat entrance and a 1-beat add, the return's 4 beats squeeze it to 12/7
-  { name: 'exit when the kick is back, squeezed', moment: 'return', side: 'exit', beats: 12 / 7 },
-  { name: 'exit at a phrase', moment: 'phrase', side: 'exit', beats: 4 },
-];
-for (const bpm of BPMS) {
-  for (const m of MOVES) {
-    test('Chillwave Planet, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, no pop, ends at home', function () {
-      const s = sceneOf(), ref = sceneOf();
-      const spb = 60 / bpm;
-      const frames = Math.ceil(m.beats * spb * 60) + 3;
-      const stall = Math.floor(frames / 3);
-      let beat = 16, step = 0, worst = 0, worstAt = '';
-      let last: number[] | null = null;
-      for (let i = 0; i <= frames + 40; i++) {
-        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
-        const dt = i % 7 === 3 ? 0 : i === stall ? 0.4 : 1 / 60;
-        beat += dt / spb;
-        step += dt / spb;
-        const v = Math.min(1, step / m.beats);
-        const done = step >= m.beats;
-        const change: Change = done ? {} : m.side === 'exit'
-          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
-          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
-        play(s, at(bpm, beat, dt, change));
-        play(ref, at(bpm, beat, dt, {}));
-        const u = uniforms(s);
-        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (x) { return !Number.isFinite(x); }); });
-        assert.deepEqual(bad, [], 'frame ' + i);
-        const [sink, sky, front, eq] = u.uNight;
-        const hz = u.uNightHz[0];
-        assert.ok(sink >= 0 && sink <= C.NIGHT_SINK && sky >= 0 && sky <= 1 && eq >= 0 && eq <= 1 && hz >= 0 && hz <= 1, 'uNight ' + u.uNight + ' ' + hz);
-        assert.ok(front >= -C.GRID_EDGE && front <= C.GRID_FAR + C.GRID_EDGE, 'front ' + front);
-        // shares of each value's range (the front in its soft edge's width: how much a point of the grid changes)
-        const now = [sink / C.NIGHT_SINK, sky, front / C.GRID_EDGE, eq, hz];
-        if (last && i !== stall && !(m.side === 'exit' && done)) {
-          for (let j = 0; j < now.length; j++) {
-            const d = now[j] - last[j];
-            if (Math.abs(d) > worst) { worst = Math.abs(d); worstAt = 'value ' + j + ' at frame ' + i; }
-            // the planet only rises in an entrance and only sets in an exit (its drawn place never steps back)
-            if (j === 0) assert.ok(m.side === 'exit' ? d >= 0 : d <= 0, 'the planet went the wrong way at frame ' + i);
-          }
-        }
-        last = now;
-        if (done) assert.deepEqual(u, uniforms(ref), 'at home after the move, frame ' + i);
-      }
-      assert.ok(worst <= 0.25, 'a value stepped ' + worst.toFixed(3) + ' of its range in one frame (' + worstAt + ')');
-      assert.ok(worst > 0, 'the move showed at all');
-    });
-  }
-}
+test('Chillwave Planet: the page\'s warm-up leaves it unentered: its first real frame is a fresh show\'s', function () {
+  const live = Object.assign({ audio: clock(138, 8, 1 / 60), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0, story: STORY_AT_REST }, AT_REST) as Frame;
+  const first = Object.assign({ audio: clock(138, 40, 1 / 60), t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3, story: tell('intro', 0, 32, { entered: true }) }, AT_REST) as Frame;
+  const fresh = C.chillwavePlanet(); fresh.resize(1920, 1080); fresh.enter(); fresh.update(first);
+  const warmed = C.chillwavePlanet(); warmed.resize(1920, 1080); warmed.enter(); warmed.update(warmFrame(live)); warmed.update(warmFrame(live)); warmed.enter(); warmed.update(first);
+  assert.deepEqual(read(warmed), read(fresh));
+});
+
+test('Chillwave Planet: the ground is baked once, and again when the GPU gives its context back', function () {
+  let renders = 0, back: (() => void) | null = null;
+  const page = { name: 'the page\'s target' } as unknown as THREE.WebGLRenderTarget;
+  let target: unknown = page;
+  const r = {
+    getRenderTarget: function () { return target; }, setRenderTarget: function (t: unknown) { target = t; }, render: function () { assert.notEqual(target, page); renders++; },
+    domElement: { addEventListener: function (type: string, fn: () => void) { assert.equal(type, 'webglcontextrestored'); assert.equal(back, null, 'one listener'); back = fn; } },
+  } as unknown as THREE.WebGLRenderer;
+  const s = new C.ChillwavePlanet(function () { return r; });
+  s.resize(1920, 1080); s.enter();
+  play(s, 'groove', 0, 1);
+  assert.equal(renders, 1); assert.equal(target, page, 'the page\'s target is put back');
+  back!();
+  play(s, 'groove', 1, 1);
+  assert.equal(renders, 2);
+  assert.ok(s.passScenes().length === 1, 'and its pass is checked with the rest');
+});
