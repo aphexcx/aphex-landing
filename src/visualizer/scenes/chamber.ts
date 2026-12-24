@@ -115,7 +115,7 @@ float behindLogo(vec3 p, vec3 r, vec3 c, mat3 m, float t) {
   float tl = -o.z / d.z;
   if (tl < 0.02 || tl > t) return 1.0;
   vec2 q = max(abs((o.xy + d.xy * tl) / uLogoS) - vec2(0.98, 0.20), 0.0);
-  return 1.0 - 0.72 * exp(-dot(q, q) * 16.0);
+  return 1.0 - 0.55 * exp(-dot(q, q) * 9.0);
 }
 // Its own exit and entrance: the light ahead grows from the middle of the picture and reaches the corners last
 float flooded() {
@@ -1212,14 +1212,19 @@ void main() {
   c.y += 34.0 * f * (1.0 - f) * (0.5 + aSpin.z) + 0.9 * f * sin(uClock * (0.15 + 0.2 * aSpin.x) + aSeed.x * 30.0);
   float by = step(0.86, aSpin.z); // one in seven comes past us
   float pass = by * smoothstep(0.02, 0.45, f) * (1.0 - smoothstep(0.55, 0.95, f));
-  c = mix(c, vec3(sign(x0) * (3.0 + 3.0 * aSpin.x), uHallPos.y + 1.0 + 4.0 * aSpin.y, -16.0 + 22.0 * smoothstep(0.1, 0.8, f)), pass);
-  float size = (0.34 + 2.0 * pow(aSeed.w, 4.0) + 0.6 * aSpin.w * aSpin.w + 0.5 * by) * smoothstep(0.0, 0.03, uFly) * (1.0 - smoothstep(60.0, 71.0, -z));
+  c = mix(c, vec3(sign(x0) * (4.5 + 3.0 * aSpin.x), uHallPos.y + 2.5 + 4.0 * aSpin.y, -18.0 + 24.0 * smoothstep(0.1, 0.8, f)), pass);
+  float size = (0.34 + 2.0 * pow(aSeed.w, 4.0) + 0.6 * aSpin.w * aSpin.w) * mix(1.0, 0.6, by) * smoothstep(0.0, 0.03, uFly) * (1.0 - smoothstep(60.0, 71.0, -z));
+  // the cone from the camera to the logo, as wide as its letters there, stays clear
+  vec3 way = uLogoHall - uHallPos;
+  float al = clamp(dot(c - uHallPos, way) / max(dot(way, way), 1e-3), 0.0, 1.0);
+  vec3 off = c - uHallPos - way * al;
+  size *= smoothstep(0.9, 1.35, length(vec3(off.x / (1.5 + 1.15 * uLogoS * al), off.y / (1.2 + 0.45 * uLogoS * al), off.z / 6.0)));
   vec3 q = position * (0.62 + 0.76 * vec3(hash11(dot(position, vec3(3.1, 7.7, 5.3)) + aSeed.x * 91.0), hash11(dot(position, vec3(8.3, 2.9, 6.1)) + aSeed.y * 73.0), hash11(dot(position, vec3(4.7, 9.1, 1.9)) + aSeed.z * 57.0)));
   vec3 ax = safeNorm(aSpin.xyz - 0.5 + 1e-3);
   float th = uClock * (0.1 + 0.35 * aSpin.w) + f * 14.0 * (aSpin.x - 0.3), co = cos(th), si = sin(th);
   q = q * co + cross(ax, q) * si + ax * dot(ax, q) * (1.0 - co);
   vec4 mv = modelViewMatrix * vec4(c + q * size, 1.0);
-  size *= smoothstep(2.0, 5.0, -mv.z);
+  size *= smoothstep(2.5, 8.0, -mv.z);
   mv = modelViewMatrix * vec4(c + q * size, 1.0);
   vP = mv.xyz;
   vW = c + q * size;
@@ -1240,7 +1245,7 @@ void main() {
   lit += glassCol(vec3(0.3)) * (uWin.x * 0.35 * max(-n.y, 0.0) + 0.04);
   lit += mix(uSkyCol, uGB, 0.3) * 0.22 * max(n.y, 0.0);
   vec3 col = vec3(0.09 + 0.06 * vTone) * lit * 1.4;
-  col += uGA * uHot * (0.25 + 0.75 * fresnel(safeNorm(vP), nV, 2.0)) * 1.2;
+  col += uGA * uHot * (0.05 + 0.95 * fresnel(safeNorm(vP), nV, 3.0)) * 1.1; // still glowing along its edges
   col = mix(uHazeCol * 0.02, col, exp(min(vP.z, 0.0) * 0.012));
   gl_FragColor = vec4(mix(col, floodCol(), flooded()) * uBlack, 1.0);
 }`;
