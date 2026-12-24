@@ -44,9 +44,8 @@ export interface Run {
   /** Frames that said onBreakdown, and frames that said onFalseReturn (a return called off). */
   breakdownEvents: number[];
   falseReturns: number[];
-  /** AudioFrame.build per frame, and the frames that said onBuild. */
+  /** AudioFrame.build per frame. */
   build: Float32Array;
-  buildEvents: number[];
   /** Frames whose build contradicts itself: outside 0 to 1, outside a breakdown, falling while it goes on, or onBuild anywhere but at its start. */
   buildFaults: number[];
   /** Frames that contradict themselves: onBreakdown with breakdown false, or two of onDrop, onBreakdown, onFalseReturn. */
@@ -128,7 +127,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   const r: Run = {
     seconds: seconds, fps: fps, off: off, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
-    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames), build: new Float32Array(nFrames), buildEvents: [], buildFaults: [],
+    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames), build: new Float32Array(nFrames), buildFaults: [],
     drops: [], kicks: [], heard: [], breakdownEvents: [], falseReturns: [], faults: [], scenes: [],
   };
   // The engine's own record of its last kick (a private field, read here only to count what it heard)
@@ -187,10 +186,10 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     r.bpm[i] = f.bpm;
     r.locked[i] = f.locked ? 1 : 0;
     r.breakdown[i] = f.breakdown ? 1 : 0;
-    r.build[i] = f.build;
-    if (f.onBuild) r.buildEvents.push(t - off);
-    if (!(f.build >= 0 && f.build <= 1) || (f.build > 0 && !f.breakdown) || (f.build > 0 && f.build < was) || f.onBuild !== (f.build > 0 && was === 0)) r.buildFaults.push(t - off);
-    was = f.build;
+    r.build[i] = f.build || 0;
+    // A detector from before the build (the sweep's base) says nothing of one: no fault
+    if (f.build !== undefined && (!(f.build >= 0 && f.build <= 1) || (f.build > 0 && !f.breakdown) || (f.build > 0 && f.build < was) || f.onBuild !== (f.build > 0 && was === 0))) r.buildFaults.push(t - off);
+    was = f.build || 0;
     if (f.onDrop) r.drops.push(t - off);
     if (f.onKick) r.kicks.push(t - off);
     const fr = f as AudioFrame & { onFalseReturn?: boolean };

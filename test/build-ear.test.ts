@@ -1,50 +1,70 @@
-// The build ear alone (src/visualizer/build-ear.ts): what is a climb and what is a step, and what one build does from
-// its start to its end, on made-up band energies. Whole signals through the whole engine are the detector's table
-// (test/harness/rows.ts, buildRows); every row there is also held to "no build in the drums".
+// The build ear (src/visualizer/build-ear.ts): what is a climb and what is a step, what is a groove's bass, what one
+// build does from its start to its end, and that the engine starts a new ear when its input is lost or replaced. Whole
+// signals through the whole engine are the detector's table (test/harness/rows.ts, buildRows); every row there is also
+// held to "no build in the drums".
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { BuildEar, climbs } from '../src/visualizer/build-ear';
+import { AudioEngine } from '../src/visualizer/audio';
+import { BuildEar, climbs, grooving } from '../src/visualizer/build-ear';
+import { FakeContext, FakeNode } from './harness/fake-audio';
 
 /** `n` floors (dB) from a rule. */
 function floors(n: number, f: (i: number) => number): number[] { return Array.from({ length: n }, function (_, i) { return -40 + f(i); }); }
 
-interface Climb { name: string; y: number[]; n: number; rise: number; is: boolean }
+interface Climb { name: string; y: number[]; n: number; is: boolean }
 const CLIMBS: Climb[] = [
-  { name: 'a steady climb', y: floors(16, function (i) { return i * 0.4; }), n: 16, rise: 3.5, is: true },
-  { name: 'a steady climb after something else', y: floors(40, function (i) { return i < 24 ? 5 * Math.sin(i) : (i - 24) * 0.4; }), n: 16, rise: 3.5, is: true },
-  { name: 'a climb with a bar\'s ripple on it', y: floors(24, function (i) { return i * 0.35 + (i % 4 < 2 ? 0.6 : -0.6); }), n: 24, rise: 3.5, is: true },
-  { name: 'a climb too small', y: floors(16, function (i) { return i * 0.2; }), n: 16, rise: 3.5, is: false },
-  { name: 'a fall', y: floors(16, function (i) { return -i * 0.4; }), n: 16, rise: 3.5, is: false },
-  { name: 'a level', y: floors(16, function () { return 0; }), n: 16, rise: 3.5, is: false },
-  { name: 'something that comes in at once, smeared over the floor\'s 2 s', y: floors(16, function (i) { return 8 * Math.max(0, Math.min(1, (i - 5) / 4)); }), n: 16, rise: 3.5, is: false },
-  { name: 'the same over a longer stretch', y: floors(32, function (i) { return 8 * Math.max(0, Math.min(1, (i - 13) / 4)); }), n: 32, rise: 3.5, is: false },
-  { name: 'a voice: the floor jumps up and down', y: floors(16, function (i) { return i * 0.3 + (i % 3 === 0 ? 6 : 0); }), n: 16, rise: 3.5, is: false },
-  { name: 'fewer floors than it looks at', y: floors(15, function (i) { return i * 0.4; }), n: 16, rise: 3.5, is: false },
+  { name: 'a steady climb', y: floors(16, function (i) { return i * 0.4; }), n: 16, is: true },
+  { name: 'a steady climb after something else', y: floors(40, function (i) { return i < 24 ? 5 * Math.sin(i) : (i - 24) * 0.4; }), n: 16, is: true },
+  { name: 'a climb with a bar\'s ripple on it', y: floors(24, function (i) { return i * 0.35 + (i % 4 < 2 ? 0.6 : -0.6); }), n: 24, is: true },
+  { name: 'a climb too small', y: floors(16, function (i) { return i * 0.15; }), n: 16, is: false },
+  { name: 'a fall', y: floors(16, function (i) { return -i * 0.4; }), n: 16, is: false },
+  { name: 'a level', y: floors(16, function () { return 0; }), n: 16, is: false },
+  { name: 'something that comes in at once, smeared over the floor\'s 2 s', y: floors(16, function (i) { return 8 * Math.max(0, Math.min(1, (i - 5) / 4)); }), n: 16, is: false },
+  { name: 'the same over a longer stretch', y: floors(32, function (i) { return 8 * Math.max(0, Math.min(1, (i - 13) / 4)); }), n: 32, is: false },
+  { name: 'a voice: the floor jumps up and down', y: floors(16, function (i) { return i * 0.3 + (i % 3 === 0 ? 6 : 0); }), n: 16, is: false },
+  { name: 'fewer floors than it looks at', y: floors(15, function (i) { return i * 0.4; }), n: 16, is: false },
 ];
-for (const c of CLIMBS) test('climbs: ' + c.name + (c.is ? ' is one' : ' is none'), function () { assert.equal(climbs(c.y, c.n, c.rise), c.is); });
+for (const c of CLIMBS) test('climbs: ' + c.name + (c.is ? ' is one' : ' is none'), function () { assert.equal(climbs(c.y, c.n), c.is); });
+
+interface Bass { name: string; bass: number; mid: number; lowest: number; is: boolean }
+const BASSES: Bass[] = [
+  { name: 'a groove at the room\'s loud level', bass: 0, mid: 0, lowest: -20, is: true },
+  { name: 'the same under a bright lead', bass: -2, mid: 4, lowest: -2, is: true },
+  { name: 'a groove turned down 6 dB', bass: -6, mid: -6, lowest: -6, is: true },
+  { name: 'a quieter track\'s groove, 9 dB down', bass: -9, mid: -8, lowest: -25, is: true },
+  { name: 'a limited master\'s groove, less bass for its mids', bass: -7, mid: -2, lowest: -22, is: true },
+  { name: 'a breakdown on a pad', bass: -22, mid: -2, lowest: -23, is: false },
+  { name: 'a breakdown over a held bass', bass: -6, mid: -1, lowest: -8, is: false },
+  { name: 'its bass a little up again', bass: -12, mid: -1, lowest: -24, is: false },
+  { name: 'a quiet breakdown, everything down', bass: -20, mid: -22, lowest: -24, is: false },
+];
+for (const c of BASSES) test('a groove\'s bass: ' + c.name + (c.is ? ' is one' : ' is none'), function () { assert.equal(grooving(c.bass, c.mid, c.lowest), c.is); });
 
 /** dB to mean square. */
 function e(dB: number): number { return Math.pow(10, dB / 10); }
 
 const HOP = 512 / 48000;
-const LOUD = -20; // the room's loud level of the bass and of the highs here (dB)
-const ROOM = { bass: e(-40), bassRef: e(LOUD), highRef: e(LOUD) };
+const LOUD = -20; // the room's loud level of every band here (dB)
+const ROOM = { bassRef: e(LOUD), midRef: e(LOUD), highRef: e(LOUD) };
 
 interface Heard { t: number; value: number; started: boolean }
-interface Part { secs: number; high: (k: number) => number; bass?: (t: number) => number; breakdown?: boolean }
+/** Levels in dB (`k`: 0 to 1 through the part, `t`: s from the start), hits a second in the highs, and whether the show is in a breakdown. */
+interface Part { secs: number; high: (k: number) => number; bass?: (t: number) => number; mid?: number; hits?: (t: number) => number; breakdown?: boolean }
 
-/** Plays parts (levels in dB; k: 0 to 1 through the part) to an ear, a frame every 16 ms at 128 BPM. */
-function play(ear: BuildEar, parts: Part[]): Heard[] {
+/** Plays parts to an ear, a frame every 16.7 ms at 128 BPM. */
+function play(parts: Part[], ear = new BuildEar()): Heard[] {
   const out: Heard[] = [];
-  let hops = 0, frames = 0, from = 0;
+  let hops = 0, frames = 0, from = 0, beat = 0;
   for (const p of parts) {
     const to = from + p.secs;
     while ((frames + 1) / 60 <= to) {
       const t = (frames + 1) / 60;
       while ((hops + 1) * HOP <= t) {
-        const at = (hops + 1) * HOP, bass = p.bass ? p.bass(at) : -45;
-        ear.hop(HOP, e(bass), e(p.high(Math.max(0, (at - from) / p.secs))), 0, 0, Object.assign({}, ROOM, { bass: e(bass) }));
+        const at = (hops + 1) * HOP, was = beat;
+        beat += (p.hits ? p.hits(at) : 0) * HOP;
+        ear.hop(HOP, e(p.bass ? p.bass(at) : -45), e(p.mid === undefined ? -22 : p.mid), e(p.high(Math.max(0, (at - from) / p.secs))), 0,
+          Math.floor(beat) > Math.floor(was) ? 20 : 0, ROOM);
         hops++;
       }
       ear.frame(128 / 3600, p.breakdown !== false);
@@ -69,46 +89,127 @@ const rise: Part = { secs: 14, high: function (k) { return -45 + 27 * k; } };
 const kick = function (dB: number) { return function (t: number): number { return dB + 8 - 40 * ((t / (60 / 128)) % 1); }; };
 
 test('one build: it starts once, says so on that frame alone, only rises, and stays under 1', function () {
-  const h = play(new BuildEar(), [calm, rise]);
+  const h = play([calm, rise]);
   const s = spans(h);
   assert.equal(s.length, 1);
-  assert.ok(s[0][0] > 12 && s[0][0] < 24, 'started at ' + s[0][0].toFixed(1));
+  assert.ok(s[0][0] > 12 && s[0][0] < 24.5, 'started at ' + s[0][0].toFixed(1));
   assert.deepEqual(h.filter(function (x) { return x.started; }).map(function (x) { return x.t; }), [s[0][0]]);
   for (let i = 1; i < h.length; i++) if (h[i].t > s[0][0]) assert.ok(h[i].value > h[i - 1].value && h[i].value < 1, 'at ' + h[i].t.toFixed(2));
 });
 
 interface End { name: string; then: Part[]; over: [number, number] }
+const nothing = function (secs: number): Part { return { secs: secs, mid: -90, high: function () { return -90; }, bass: function () { return -90; } }; };
 // The climb ends at 26 s
 const ENDS: End[] = [
   { name: 'the breakdown ends: with it', then: [{ secs: 2, high: function () { return -20; }, breakdown: false }], over: [26, 26.05] },
-  { name: 'a bar and a half of nothing: it holds', then: [{ secs: 2.8, high: function () { return -90; }, bass: function () { return -90; } }], over: [Infinity, Infinity] },
-  { name: 'nothing for longer: given up', then: [{ secs: 10, high: function () { return -90; }, bass: function () { return -90; } }], over: [30.5, 32.5] },
-  { name: 'the highs stay up without a new high: given up', then: [{ secs: 20, high: function () { return -18; } }], over: [37, 41] },
-  { name: 'the kick and its bass are back, the detector still resting', then: [{ secs: 6, high: function () { return -18; }, bass: kick(-20) }], over: [26.5, 28.1] },
-  { name: 'the same without a kick that stands out', then: [{ secs: 6, high: function () { return -18; }, bass: function () { return -20; } }], over: [27, 28.1] },
-  { name: 'the groove is back far quieter', then: [{ secs: 6, high: function () { return -45; }, bass: kick(-32) }], over: [27, 28.1] },
+  { name: 'a bar and a half of nothing: it holds', then: [nothing(2.8)], over: [Infinity, Infinity] },
+  { name: 'nothing for longer: given up', then: [nothing(10)], over: [30.5, 32.5] },
+  { name: 'the highs stay up and creep on by half a dB: given up, and not taken up again', then: [{ secs: 40, high: function (k) { return -18 + 0.5 * k; } }], over: [36, 40] },
+  { name: 'a slow climb goes on for 32 bars more: it goes on with it', then: [{ secs: 60, high: function (k) { return -18 + 8 * k; } }], over: [Infinity, Infinity] },
+  { name: 'the kick and its bass are back, the detector still resting', then: [{ secs: 6, high: function () { return -18; }, bass: kick(-20) }], over: [27, 28.1] },
+  { name: 'the groove is back 8 dB quieter, its hats opening', then: [{ secs: 12, mid: -28, high: function (k) { return -26 + 10 * k; }, bass: kick(-28) }], over: [27, 29.2] },
 ];
 for (const c of ENDS) {
   test('a build\'s end: ' + c.name, function () {
-    const h = play(new BuildEar(), [calm, rise].concat(c.then));
-    const s = spans(h);
+    const s = spans(play([calm, rise].concat(c.then)));
     assert.equal(s.length, 1, 'builds ' + JSON.stringify(s));
     assert.ok(s[0][1] >= c.over[0] && s[0][1] <= c.over[1], 'over at ' + s[0][1]);
   });
 }
 
-test('it says nothing outside a breakdown, and nothing while the bass is at the room\'s loud level', function () {
-  const none = function (p: Partial<Part>): void { assert.deepEqual(spans(play(new BuildEar(), [Object.assign({}, calm, p), Object.assign({}, rise, p)])), []); };
-  none({ breakdown: false });
-  none({ bass: function () { return -20; } });
-  none({ bass: kick(-20) });
+/** A build is heard by this many seconds after its rise began. */
+const HEARD: { name: string; parts: Part[]; by: number }[] = [
+  { name: 'a short, steep rise', parts: [{ secs: 20, high: function () { return -24; } }, { secs: 10, high: function (k) { return -24 + 8 * k; } }], by: 5.5 },
+  { name: 'a long, slow one', parts: [{ secs: 20, high: function () { return -24; } }, { secs: 40, high: function (k) { return -24 + 8 * k; } }], by: 14 },
+  { name: 'a slow one with a thump in it', parts: [{ secs: 20, high: function () { return -24; } },
+    { secs: 24, high: function (k) { return -24 + 5 * k; }, bass: function (t) { return t > 29 && t < 29.5 ? -18 : -45; } }], by: 14 },
+  { name: 'one over a held bass, in a second breakdown', parts: [calm, { secs: 6, high: function () { return -30; }, bass: kick(-20), breakdown: false },
+    { secs: 2, high: function () { return -45; }, bass: function () { return -27; } }, Object.assign({}, rise, { bass: function () { return -27; } })], by: 13 },
+];
+for (const c of HEARD) test('heard: ' + c.name, function () {
+  const from = c.parts.slice(0, -1).reduce(function (n, p) { return n + p.secs; }, 0);
+  const s = spans(play(c.parts));
+  assert.ok(s.length === 1 && s[0][0] > from && s[0][0] < from + c.by, JSON.stringify(s) + ', the rise from ' + from);
 });
 
-test('after clear() what was heard before is no part of a climb', function () {
-  const ear = new BuildEar();
-  play(ear, [calm, rise]);
-  assert.ok(ear.value > 0);
-  ear.clear();
-  assert.equal(ear.value, 0);
-  assert.deepEqual(spans(play(ear, [{ secs: 5, high: function (k) { return -28 + 8 * k; } }])), []);
+interface None { name: string; parts: Part[] }
+const with_ = function (p: Partial<Part>): Part[] { return [Object.assign({}, calm, p), Object.assign({}, rise, p)]; };
+const NONE: None[] = [
+  { name: 'outside a breakdown', parts: with_({ breakdown: false }) },
+  { name: 'over a held bass at the loud level', parts: with_({ bass: function () { return -20; } }) },
+  { name: 'over a groove turned down 8 dB', parts: with_({ mid: -28, bass: kick(-28) }) },
+  { name: 'of highs far under the room\'s', parts: [calm, { secs: 14, high: function (k) { return -60 + 30 * k; } }] },
+  { name: 'of a rise that ended with the groove', parts: [{ secs: 14, high: function (k) { return -30 + 10 * k; }, bass: kick(-20) }, { secs: 14, high: function () { return -20; } }] },
+];
+for (const c of NONE) test('no build ' + c.name, function () { assert.deepEqual(spans(play(c.parts)), []); });
+
+interface Roll { name: string; hits: (t: number) => number; high: number; is: boolean }
+// The highs' level never moves; the hits change at 14 s
+const ROLLS: Roll[] = [
+  { name: 'eighths into sixteenths', hits: function (t) { return t < 14 ? 4.27 : 8.53; }, high: -22, is: true },
+  { name: 'steady sixteenths', hits: function () { return 8.53; }, high: -22, is: false },
+  { name: 'sixteenths out of nothing', hits: function (t) { return t < 14 ? 0 : 8.53; }, high: -22, is: false },
+  { name: 'a few slow hits into a few more', hits: function (t) { return t < 14 ? 2.1 : 3.5; }, high: -22, is: false },
+  { name: 'eighths into sixteenths far under the room\'s highs', hits: function (t) { return t < 14 ? 4.27 : 8.53; }, high: -40, is: false },
+];
+for (const c of ROLLS) test('hits: ' + c.name + (c.is ? ' are a build' : ' are none'), function () {
+  assert.equal(spans(play([{ secs: 20, high: function () { return c.high; }, hits: c.hits }])).length > 0, c.is);
+});
+
+/** The engine itself on band energies: its callback gets buffers of the level asked for. Returns what it says from `from` on. */
+function drive(until: number, energies: (t: number) => [number, number, number], at?: (t: number, engine: AudioEngine, ctx: FakeContext) => void, dead?: (t: number) => boolean): Heard[] {
+  let now = 0;
+  const real = Object.getOwnPropertyDescriptor(performance, 'now');
+  Object.defineProperty(performance, 'now', { value: function () { return now * 1000; }, configurable: true, writable: true });
+  try {
+    const engine = new AudioEngine();
+    const ctx = new FakeContext(48000);
+    engine.useSource(ctx as unknown as AudioContext, new FakeNode('source') as unknown as AudioNode);
+    const ch = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
+    const ev = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return ch[c]; } } };
+    const out: Heard[] = [];
+    let fed = 0;
+    for (let k = 1; k / 60 <= until; k++) {
+      const t = k / 60;
+      while ((fed + 1) * 1024 / 48000 <= t) {
+        now = (fed + 1) * 1024 / 48000;
+        for (let h = 0; h < 2; h++) energies((fed * 1024 + h * 512) / 48000).forEach(function (x, c) { ch[c].fill(Math.sqrt(x), h * 512, h * 512 + 512); });
+        if (!dead || !dead(now)) ctx.processors[ctx.processors.length - 1].onaudioprocess!(ev);
+        fed++;
+      }
+      now = t;
+      if (at) at(t, engine, ctx);
+      const f = engine.update(t, 1 / 60);
+      out.push({ t: t, value: f.build, started: f.onBuild });
+    }
+    return out;
+  } finally { if (real) Object.defineProperty(performance, 'now', real); else delete (performance as { now?: unknown }).now; }
+}
+/** 20 s of a groove, 8 s of calm, then highs that climb for 20 s. */
+const song = function (t: number): [number, number, number] {
+  if (t < 20) return [e(kick(-20)(t)), e(-26), e(-26)];
+  return [e(-50), e(-28), e(t < 28 ? -48 : -48 + 24 * (t - 28) / 20)];
+};
+test('the engine hears that song\'s build', function () {
+  const s = spans(drive(47, song));
+  assert.equal(s.length, 1);
+  assert.ok(s[0][0] > 28 && s[0][0] < 45, 'started at ' + s[0][0]);
+});
+const SEAMS: { name: string; run: (cut: number) => Heard[] }[] = [
+  { name: 'its input stops for 3 s', run: function (cut) { return drive(47, song, undefined, function (t) { return t > cut && t < cut + 3; }); } },
+  { name: 'another input takes over', run: function (cut) {
+    let done = false;
+    return drive(47, song, function (t, engine, ctx) {
+      if (done || t < cut) return;
+      done = true;
+      engine.useSource(ctx as unknown as AudioContext, new FakeNode('source') as unknown as AudioNode);
+    });
+  } },
+];
+for (const c of SEAMS) test('a build ends when ' + c.name + ', and nothing heard before it counts towards the next', function () {
+  const start = spans(drive(47, song))[0][0], cut = start + 1.5;
+  const s = spans(c.run(cut));
+  assert.ok(s[0][0] === start && s[0][1] < cut + 1.2, 'the first ' + JSON.stringify(s));
+  // A new climb needs 6 s of its own
+  for (const x of s.slice(1)) assert.ok(x[0] > cut + 6, 'again at ' + x[0].toFixed(1) + ' after the cut at ' + cut.toFixed(1));
 });

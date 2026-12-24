@@ -1950,6 +1950,75 @@ function buildLimited(dB: number, bpm: number): Row {
   };
 }
 
+/** 16th hats from beat `from` to `to`, open or closed, their level from `a` to `z` in even steps of dB. */
+function hatsOpening(tr: Track, bpm: number, from: number, to: number, a: number, z: number, decay = 0.08): void {
+  const n = (to - from) * 4;
+  for (let i = 0; i < n; i++) tr.hat(beat(bpm, from + i / 4), a * Math.pow(z / a, i / n), decay, 5000);
+}
+
+type Opening = 'comes back 6 dB quieter' | 'comes back 8 dB quieter' | 'comes back 6 dB quieter and bright' | 'is a limited master\'s' | 'is a limited master\'s, turned down 5 dB';
+
+/**
+ * A rise in the highs over drums the engine rests through: a groove, then (after a breakdown on a pad, with a riser for
+ * the bright one) a groove that `how`, its hats opening over 16 bars. Nothing in it is a build.
+ */
+function openingGroove(how: Opening, bpm: number): Row {
+  const on = 12, gap = 8, len = 24, from = on + gap, z = from + len;
+  const tr = new Track(beat(bpm, z * 4), 411);
+  const limited = how.indexOf('is a') === 0, bright = how.indexOf('bright') > 0, down = how === 'is a limited master\'s, turned down 5 dB';
+  const ks = function (a: number, b: number): number[] { const out: number[] = []; for (let i = a; i < b; i++) out.push(beat(bpm, i)); return out; };
+  if (down) { // one limited groove throughout, turned down where the others have their breakdown
+    tr.squashed(beat(bpm, 0), beat(bpm, z * 4), ks(0, z * 4), 3);
+    groove(tr, bpm, 0, z * 4, { kick: 0, hats: false });
+    hatsOpening(tr, bpm, 0, from * 4, 0.05, 0.05);
+    tr.gainAt(beat(bpm, on * 4), -5);
+  } else {
+    groove(tr, bpm, 0, on * 4, { bass: true });
+    tr.pad(beat(bpm, on * 4), beat(bpm, from * 4), 0.05);
+    if (bright) tr.riser(beat(bpm, on * 4), beat(bpm, from * 4), 0.25);
+    if (limited) { tr.squashed(beat(bpm, from * 4), beat(bpm, z * 4), ks(from * 4, z * 4), 3); groove(tr, bpm, from * 4, z * 4, { kick: 0, hats: false }); }
+    else { groove(tr, bpm, from * 4, z * 4, { bass: true, hats: false }); tr.gainAt(beat(bpm, from * 4) - 0.02, how.indexOf('8 dB') > 0 ? -8 : -6); }
+  }
+  if (bright) hatsOpening(tr, bpm, from * 4, z * 4, 0.3, 0.3);
+  else { hatsOpening(tr, bpm, from * 4, (from + 4) * 4, 0.05, 0.05); hatsOpening(tr, bpm, (from + 4) * 4, (from + 20) * 4, 0.05, 0.25); hatsOpening(tr, bpm, (from + 20) * 4, z * 4, 0.25, 0.25); }
+  return {
+    name: 'build: none in drums the show rests through, their hats opening: a groove that ' + how + ' @' + bpm, track: tr,
+    limit: limited ? LIM_COMPRESSED : LIM_QUIET_RETURN, limitKinds: QUIET_RETURN_KINDS.concat(['phase', 'tempo']),
+    expect: bright ? { builds: [{ from: beat(bpm, on * 4), by: beat(bpm, from * 4), until: beat(bpm, from * 4) }] } : { builds: [] },
+  };
+}
+
+/** The groove's own hats rise over its last 8 bars; the kick and bass stop and the hats go on level: that rise led into the breakdown, not up from it. */
+function riseBefore(bpm: number): Row {
+  const on = 16, bars = 16, end = on + bars;
+  const tr = new Track(beat(bpm, 4 * (end + 12)), 413);
+  groove(tr, bpm, 0, on * 4, { bass: true, hats: false });
+  hatsOpening(tr, bpm, 0, (on - 8) * 4, 0.08, 0.08);
+  hatsOpening(tr, bpm, (on - 8) * 4, on * 4, 0.08, 0.16);
+  hatsOpening(tr, bpm, on * 4, end * 4, 0.16, 0.16);
+  tr.pad(beat(bpm, on * 4), beat(bpm, end * 4), 0.05);
+  groove(tr, bpm, end * 4, (end + 12) * 4, { bass: true });
+  tr.returns.push(beat(bpm, end * 4));
+  return { name: 'build: none on hats that rose before the breakdown and stay level in it @' + bpm, track: tr, expect: { builds: [] } };
+}
+
+/** Hats that open over 8 bars of a breakdown, then play on level for 16: one build, given up, and none on the level hats. */
+function levelAfter(bpm: number): Row {
+  const on = 12, calm = 8, up = 8, after = 16, end = on + calm + up + after, a = on + calm;
+  const tr = new Track(beat(bpm, 4 * (end + 12)), 415);
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  tr.pad(beat(bpm, on * 4), beat(bpm, end * 4), 0.05);
+  hatsOpening(tr, bpm, on * 4, a * 4, 0.05, 0.05);
+  hatsOpening(tr, bpm, a * 4, (a + up) * 4, 0.05, 0.25);
+  hatsOpening(tr, bpm, (a + up) * 4, end * 4, 0.25, 0.25);
+  groove(tr, bpm, end * 4, (end + 12) * 4, { bass: true });
+  tr.returns.push(beat(bpm, end * 4));
+  return {
+    name: 'build: hats that open over 8 bars of a breakdown, then play on level for 16 bars: one build, given up @' + bpm, track: tr,
+    expect: { builds: [{ from: beat(bpm, a * 4), by: beat(bpm, (a + up) * 4), until: beat(bpm, (a + up) * 4), over: 20 }] },
+  };
+}
+
 export function buildRows(): Row[] {
   const out: Row[] = [];
   for (const bpm of [128, 140]) {
@@ -1961,6 +2030,10 @@ export function buildRows(): Row[] {
     for (const k of ['a pad alone', 'steady hats', 'a lead that comes in at once', 'a voice over a pad', 'snares on 2 and 4 and hats'] as const) out.push(noBuild(k, bpm));
     for (const dB of [6, 9]) out.push(buildQuieter(dB, bpm));
     for (const dB of [2, 4]) out.push(buildLimited(dB, bpm));
+    for (const how of ['comes back 6 dB quieter', 'comes back 8 dB quieter', 'comes back 6 dB quieter and bright', 'is a limited master\'s', 'is a limited master\'s, turned down 5 dB'] as const) out.push(openingGroove(how, bpm));
+    out.push(riseBefore(bpm));
+    out.push(levelAfter(bpm));
+    for (const bars of [16, 32]) out.push(buildUp('a riser', bars, bpm));
   }
   out.push(buildUp('a riser and a snare roll', 8, 138, true));
   out.push(buildUp('a riser and a snare roll', 8, 150));

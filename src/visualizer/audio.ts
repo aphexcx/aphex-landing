@@ -307,7 +307,7 @@ export class AudioEngine {
 
   // The build: it reads what the detector measures and decides, and nothing here reads it back
   private ear = new BuildEar();
-  private room = { bass: 0, bassRef: 1e-6, highRef: 1e-6 };
+  private room = { bassRef: 0, midRef: 0, highRef: 0 };
 
   state: AudioFrame['micState'] = 'off';
 
@@ -469,7 +469,7 @@ export class AudioEngine {
     this.signal = false;
     this.state = 'live';
     this.kbOver();
-    this.ear.clear();
+    this.ear = new BuildEar(); // what was heard before is no part of a climb
   }
 
   /** Take an input's graph down, and its stream unless the input or spare still uses it. Never the context. */
@@ -671,7 +671,6 @@ export class AudioEngine {
       this.waitKick = -1;
       this.kickWait = -1;
       this.kbOver();
-      this.ear.clear();
     }
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
     // and it was a lone hit; nothing heard, no verdict
@@ -851,10 +850,10 @@ export class AudioEngine {
       }
     }
     this.readBeat(t, now, eB, dB, fM + fH);
-    this.room.bass = this.bassMid;
     this.room.bassRef = this.bassRef;
+    this.room.midRef = this.midRef;
     this.room.highRef = this.highRef;
-    this.ear.hop(dt, eB, eH, fM, fH, this.room);
+    this.ear.hop(dt, eB, eM, eH, fM, fH, this.room);
     this.bfPrev = fB;
     this.ebPrev = eB;
     this.emPrev = eM;
