@@ -142,10 +142,15 @@ const FX = 3.2, FZ = 3.8;
 const COLS = 91, ROWS = 96;
 const FIRST = 31.6; // rows stand at FIRST - k * FZ: one of them just behind the five
 const HORIZON = 330; // as far out as it burns
+/** Where the board hangs behind the bench, and where the letters burn behind the field. */
+const WALL = -14, SKY = -150;
+/** The beat and the rows flown are counted round this: a whole number of turns for every pattern (2, 9, 12, 16, 32, 64). */
+const ROUND = 4608;
 
 /**
- * The numbers one frame of the picture is made of. A chapter asks for them (lookOf); on a change the difference to what
- * was on screen runs out over a few beats (Meter), so any chapter follows any other with no jump, and only a drop cuts.
+ * The numbers one frame of the picture is made of. A chapter asks for them (lookOf); on a change the picture goes
+ * from what was on screen to what is asked for over a few beats, never past either, so any chapter follows any other with
+ * no jump, and only a drop cuts.
  */
 export const LOOK_KEYS = [
   'lab',    // the room's light on the box, the instruments and the bench
@@ -187,16 +192,16 @@ const LAB_SHOTS: Shot[] = [
 ];
 /** Over the field, one per phrase: high enough to see the patterns, low enough for the letters to stand over us. */
 const WORLD_SHOTS: Shot[] = [
-  [0, 12.5, 27, 0, 23.5, -150, 46, 0],
-  [1.6, 5.9, 26, -3, 31, -150, 50, 0.035],
-  [-30, 21, 22, 6, 17, -150, 44, -0.05],
-  [26, 9.4, 26, -7, 26, -150, 47, 0.045],
+  [0, 12.5, 27, 0, 23.5, SKY, 46, 0],
+  [1.6, 5.9, 26, -3, 31, SKY, 50, 0.035],
+  [-30, 21, 22, 6, 17, SKY, 44, -0.05],
+  [26, 9.4, 26, -7, 26, SKY, 47, 0.045],
 ];
 const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
 const GLASS: Shot = [0, 2.95, 2.3, 0, 2.9, -4, 62, 0];          // against the middle tube's glass, going in
 const RISE: Shot = [0, 12.2, 31, 0, 4.6, -16, 38, 0];           // over the five, the rows behind them in sight
 const LOW: Shot = [0, 3.7, 19.5, 0, 3.5, -2, 35, 0];            // before the five, as the race begins
-const SKY: Shot = [0, 4.8, 24.5, 0, 25, -150, 48, 0];           // under the letters, on the drop
+const UNDER: Shot = [0, 4.8, 24.5, 0, 25, SKY, 48, 0];           // under the letters, on the drop
 const NIGHT: Shot = [0, 2.6, 26, 0, 6.2, 0, 34, 0];             // the bench under the stars
 
 function aim(o: Look, a: Shot): void {
@@ -295,7 +300,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       o.fold = s.drops > 1 ? 0.35 + 0.65 * ramp(b, 0, 14) : 0;
       o.fly = 5.2;
       o.warm = 1 - ramp(b, 0.5, 6);
-      aim(o, SKY);
+      aim(o, UNDER);
       toward(o, WORLD_SHOTS[0], ramp(b, 7, 16) * 0.55);
       break;
     case 'peak':
@@ -324,6 +329,8 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
 /** Over how many beats the picture runs from what was on screen to the new chapter's. A drop cuts. */
 export const GLIDE: { [K in Story['chapter']]: number } = { intro: 6, groove: 6, breakdown: 5, build: 4, drop: 0, peak: 6, outro: 9 };
 const SHOT_GLIDE = 8;
+/** A way back of no more than this many beats inside a chapter is a deck's loop: the picture holds. */
+const LOOP = 8.5;
 
 // ---- What the five tubes show ----
 
@@ -415,12 +422,15 @@ const FLASH_REST = 2;
 export class NixieDriver {
   bloom = 0.15;
   readonly look = emptyLook();   // what is on screen
-  private want = emptyLook();
-  private off = emptyLook();
-  private left = 1;              // how much of `off` is left, as a phase 0..1 of its glide
+  private want = emptyLook();    // what the story asks for
+  private was = emptyLook();     // what was on screen as the chapter (for the camera: the shot) changed
+  private way = 1;               // how far from there to here (0..1), and over how many beats
   private span = 1;
-  private camLeft = 1;           // the camera's own glide on a new phrase
-  private camOff = emptyLook();
+  private pan = 1;               // the camera's own way: a new shot begins it anew
+  private panSpan = 1;
+  private far = 0;               // the furthest beat of this chapter shown yet: a deck's loop holds the picture there
+  private toldP = 0;
+  private told: Story = Object.assign({}, STORY_AT_REST);
   private chapter: Story['chapter'] | '' = '';
   private shot = 0;
   private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
@@ -484,64 +494,71 @@ export class NixieDriver {
     this.scroll = this.drift = this.haze = 0;
     this.chapter = '';
     this.shot = 0;
-    this.left = this.camLeft = 1;
+    this.way = this.pan = 1;
+    this.far = this.toldP = 0;
     this.flashAt = -1e9;
     this.pattern = this.patternWas = 0;
     this.patternAt = -1e9;
   }
 
   update(f: Frame): void {
-    const a = f.audio, s = f.story || STORY_AT_REST, u = this.uniforms, L = this.look;
+    const a = f.audio, live = f.story || STORY_AT_REST, u = this.uniforms, L = this.look;
     const t = f.t || 0;
-    if (t < this.lastT) this.enter(); // Frame.t restarts when the director brings the scene back
+    if (t < this.lastT || t === 0) this.enter(); // Frame.t restarts when the director brings the scene back
     this.lastT = t;
     const dt = Math.max(0, Math.min(0.1, f.dt || 0));
-    const beat = a && isFinite(a.beatPos) ? a.beatPos : 0;
+    // The bars and phrases are counted on beatIndex, which the page sets to the drop's own downbeat; beatPos runs free
+    const run = a && isFinite(a.beatPos) ? a.beatPos : 0, ph = a && isFinite(a.beatPhase) ? clamp01(a.beatPhase) : 0;
+    const k = a && isFinite(a.beatIndex) ? Math.floor(a.beatIndex) : 0, beat = k + Math.min(ph, 0.999999);
     const bpm = a && a.bpm > 0 ? a.bpm : 120, db = dt * bpm / 60;
     const kick = a ? a.kick : 0, bass = a ? a.bass : 0, intensity = a ? a.intensity : 0.6;
-    const k = Math.floor(beat), ph = beat - k;
     const variant = Math.floor(f.variant || 0);
 
     // ---- what the story asks for, and the way there from what is on screen ----
+    // A loop of a few beats (a deck's) holds the picture where it is until the music comes by there again; a longer way
+    // back is a jump, and the picture goes there as to a new chapter.
+    const back = this.far - live.beatsIn, same = this.chapter === live.chapter, jump = same && back > LOOP;
+    Object.assign(this.told, live);
+    if (same && !jump && back > 0) {
+      this.told.beatsIn = this.far;
+      this.told.p = Math.max(this.toldP, live.p);
+      if (live.beatsLeft !== null) this.told.beatsLeft = Math.max(0, live.beatsLeft - back);
+    }
+    this.far = this.told.beatsIn;
+    this.toldP = this.told.p;
+    const s: Readonly<Story> = this.told;
     lookOf(s, variant, this.want);
-    const shot = shotNo(s, variant);
-    if (this.chapter !== s.chapter) {
-      const first = this.chapter === '';
-      this.span = first ? 0 : GLIDE[s.chapter];
-      this.left = this.span > 0 ? 0 : 1;
-      for (let i = 0; i < LOOK_KEYS.length; i++) this.off[LOOK_KEYS[i]] = this.span > 0 ? L[LOOK_KEYS[i]] - this.want[LOOK_KEYS[i]] : 0;
-      this.camLeft = 1;
+    const shot = shotNo(s, variant), turn = !same || jump;
+    if (turn || shot !== this.shot) {
+      const first = this.chapter === '', keys = turn ? LOOK_KEYS : CAMERA_KEYS;
+      for (let i = 0; i < keys.length; i++) this.was[keys[i]] = L[keys[i]];
+      if (turn) { this.span = first ? 0 : GLIDE[s.chapter]; this.way = this.span > 0 ? 0 : 1; }
+      this.panSpan = turn ? this.span : SHOT_GLIDE;
+      this.pan = this.panSpan > 0 ? 0 : 1;
       this.chapter = s.chapter;
       this.shot = shot;
-    } else if (shot !== this.shot) {
-      this.shot = shot;
-      // a new shot: the camera alone glides to it from where it is (what is left of a chapter's glide goes with it)
-      for (let i = 0; i < CAMERA_KEYS.length; i++) {
-        this.camOff[CAMERA_KEYS[i]] = L[CAMERA_KEYS[i]] - this.want[CAMERA_KEYS[i]];
-        this.off[CAMERA_KEYS[i]] = 0;
-      }
-      this.camLeft = 0;
     }
-    if (this.left < 1) this.left = Math.min(1, this.left + db / this.span);
-    if (this.camLeft < 1) this.camLeft = Math.min(1, this.camLeft + db / SHOT_GLIDE);
-    const still = 1 - smooth(this.left), pan = 1 - smooth(this.camLeft);
-    for (let i = 0; i < LOOK_KEYS.length; i++) { const n = LOOK_KEYS[i]; L[n] = this.want[n] + this.off[n] * still; }
-    if (pan > 0) for (let i = 0; i < CAMERA_KEYS.length; i++) { const n = CAMERA_KEYS[i]; L[n] += this.camOff[n] * pan; }
-    for (let i = 0; i < 15; i++) { const n = LOOK_KEYS[i]; if (L[n] < 0) L[n] = 0; }
+    if (this.way < 1) this.way = Math.min(1, this.way + db / this.span);
+    if (this.pan < 1) this.pan = Math.min(1, this.pan + db / this.panSpan);
+    const way = smooth(this.way), pan = smooth(this.pan);
+    for (let i = 0; i < LOOK_KEYS.length; i++) {
+      const n = LOOK_KEYS[i], x = i < LOOK_KEYS.length - CAMERA_KEYS.length ? way : pan;
+      L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
+    }
 
     // ---- the beat ----
     const pulse = kick * intensity;
     const target = Math.min(1, 0.12 + 0.85 * pulse + 0.2 * bass * intensity);
     this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 24 : 4)));
     u.uNxLvl.value = this.lvl * L.glow;
-    u.uNxBeat.value.set(mod(k, 4096), ph, mod(k, 4), pulse);
+    u.uNxBeat.value.set(mod(k, ROUND), ph, mod(k, 4), pulse);
     let step = 0;
-    if (this.lastBeat === this.lastBeat) { step = beat - this.lastBeat; if (!(step > 0 && step < 4)) step = 0; } // a jump moves nothing
+    if (this.lastBeat === this.lastBeat) { step = run - this.lastBeat; if (!(step > 0 && step < 4)) step = 0; } // a jump moves nothing
     // each beat pushes: it runs ahead on the kick and eases into the next
     const surge = function (x: number): number { const p = x - Math.floor(x); return x + 0.55 * (1 - Math.pow(1 - p, 3) - p); };
-    const go = step > 0 ? surge(beat) - surge(beat - step) : 0;
-    this.lastBeat = beat;
-    this.scroll = mod(this.scroll + go * L.fly, FZ * 4096);
+    const go = step > 0 ? surge(run) - surge(run - step) : 0;
+    this.lastBeat = run;
+    this.scroll = mod(this.scroll + go * L.fly, FZ * ROUND);
     let tr = 0;
     if (this.lastTravel === this.lastTravel) { tr = (f.travel || 0) - this.lastTravel; if (tr < -1000) tr += 4096; if (!(tr > 0 && tr < 8)) tr = 0; }
     this.lastTravel = f.travel || 0;
@@ -562,14 +579,14 @@ export class NixieDriver {
     u.uNxClick.value = s.chapter === 'intro' ? ramp(s.beatsIn, 3.86, 4) : 1;
 
     // ---- the drop's flash: one hit, and never two within two seconds ----
-    if (s.chapter === 'drop' && s.beatsIn < 1 && t - this.flashAt >= FLASH_REST) this.flashAt = t;
+    if (s.chapter === 'drop' && live.beatsIn < 1 && t - this.flashAt >= FLASH_REST) this.flashAt = t;
     u.uNxFlash.value = s.chapter === 'drop' ? Math.exp(-Math.max(0, t - this.flashAt) * bpm / 60 * 1.9) : 0;
     u.uNxRing.value.set(s.chapter === 'drop' ? s.beatsIn * 26 : 0, s.chapter === 'drop' ? Math.exp(-s.beatsIn * 0.35) : 0);
 
     // ---- the pattern on the field: a new one each phrase, laid over the old one in a beat ----
     const pat = mod(variant, 6);
-    if (pat !== this.pattern) { this.patternWas = this.pattern; this.pattern = pat; this.patternAt = beat; }
-    const over = beat - this.patternAt;
+    if (pat !== this.pattern) { this.patternWas = this.pattern; this.pattern = pat; this.patternAt = run; }
+    const over = run - this.patternAt;
     u.uNxPat.value.set(this.pattern, this.patternWas, over >= 0 && over < 1 ? smooth(over) : 1, L.wave);
 
     const rowsGone = Math.floor(this.scroll / FZ);
@@ -578,8 +595,8 @@ export class NixieDriver {
     u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
     u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
     u.uNxWarm.value = L.warm;
-    u.uNxAir.value.set(L.air, mod(beat, 4096), 0, L.race);
-    u.uNxIn.value.set(this.drift, mod(beat, 4096), Math.max(0, s.drops), clamp01(s.vocal || 0));
+    u.uNxAir.value.set(L.air, mod(run, ROUND), 0, L.race);
+    u.uNxIn.value.set(this.drift, mod(run, ROUND), Math.max(0, s.drops), clamp01(s.vocal || 0));
     u.uNxTime.value = this.haze;
     u.uNxHero.value.set(HX, HY * clamp01(L.lab * 6), s.chapter === 'drop' ? s.beatsIn * 7 : 0);
     // bright letters and a bright field need less of the page's bloom than a dark bench
@@ -663,6 +680,7 @@ uniform vec2 uNxRing;
 uniform vec3 uNxHero, uNxCamP, uNxCamX, uNxCamY, uNxCamZ, uNxInX, uNxInY, uNxInZ, uNxInEye;
 uniform mat4 uNxInCam;
 const vec3 NEON = vec3(1.0, 0.31, 0.045); // the gas as it burns on a lab bench
+const float WALL = ${WALL.toFixed(1)}, SKY = ${SKY.toFixed(1)}, ROUND = ${ROUND.toFixed(1)};
 float sq(float x) { return x * x; }
 vec3 nrm(vec3 v) { return v / max(length(v), 1e-6); }
 float h11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -736,7 +754,7 @@ float pattern(float k, vec2 id, vec2 w) {
     float f = fract((a / 6.2831853) * 3.0 + d * 0.011 - go * 0.375);
     return exp(-sq((f - 0.5) * 4.6)) * 1.1;
   }
-  float r = h21(id + b * 3.0 + 0.5); // rain: some of them, others on each beat
+  float r = h21(vec2(id.x, mod(id.y, ROUND)) + mod(b, 128.0) * 3.0 + 0.5); // rain: some of them, others on each beat
   return step(0.8, r) * (0.25 + 1.15 * exp(-ph * 2.4)) + 0.12;
 }
 // x: how far this tube is up (0 under the floor), y: how bright it burns
@@ -773,7 +791,7 @@ void main() {
   vec3 at, cam = cameraPosition;
   cam.y *= uMir; // the camera under the floor sees the tube itself
 #ifdef FIELD_TUBES
-  vec2 w = vec2(aCell.x * FX, FIRST - aCell.y * FZ + uNxField.y), id = vec2(aCell.x, aCell.y + uNxField.x);
+  vec2 w = vec2(aCell.x * FX, FIRST - aCell.y * FZ + uNxField.y), id = vec2(aCell.x, mod(aCell.y + uNxField.x, ROUND));
   vec2 l = cellLight(id, w);
   // the second time round the world folds up at its sides
   float g = w.x < 0.0 ? -1.0 : 1.0, a = max(abs(w.x) - FOLD_AT, 0.0), curl = uNxFold / FOLD_R, th = a * curl;
@@ -858,7 +876,7 @@ void main() {
   vec3 ro = vCam, dir = vL - vCam;
   float len = max(length(dir), 1e-4);
   vec3 rd = dir / len;
-  float px = uNxPx * len; // one pixel, here
+  float px = max(uNxPx * len, 1e-5); // one pixel, here
   float A = max(dot(rd.xz, rd.xz), 1e-5), tm = -dot(ro.xz, rd.xz) / A, inv = inversesqrt(max(A, 1e-5));
   float rho = length(ro.xz + rd.xz * tm);
   // the glass: a cylinder, and a dome on it
@@ -1017,7 +1035,7 @@ void main() {
   vec3 R = reflect(V, nrm(vec3(bump.x, 1.0, bump.y)));
   float F = 0.05 + 0.95 * pow(max(1.0 + V.y, 0.0), 5.0);
   vec3 mir = vec3(0.0);
-  float zf = mix(-150.0, -14.0, step(0.02, uNxFar.x));
+  float zf = mix(SKY, WALL, step(0.02, uNxFar.x));
   for (int j = 0; j < 5; j++) { vec3 q = R; q.y *= 1.0 + (float(j) - 2.0) * 0.07; mir += farIn(q, zf); }
   vec3 c = mir * 0.2 * (0.25 + 0.75 * F) * mix(0.55, 1.0, world);
   // the five light the bench
@@ -1040,7 +1058,7 @@ void main() {
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
       vec2 k = vec2(ci + float(i), ri + float(j)), at = vec2(k.x * FX, FIRST - k.y * FZ + uNxField.y), d = w - at;
       if (abs(k.x) > 60.0) continue;
-      s += cellLight(k + vec2(0.0, uNxField.x), at).y * mix(exp(-dot(d, d) * 0.42), 0.17, far);
+      s += cellLight(vec2(k.x, mod(k.y + uNxField.x, ROUND)), at).y * mix(exp(-dot(d, d) * 0.42), 0.17, far);
     }
     float haze = exp(-len * 0.0042);
     c += gasOf(0.5) * s * 0.30 * haze;
@@ -1049,7 +1067,7 @@ void main() {
     float m = length(vec2(w.x * 0.62, w.y)), up = smoothstep(0.0, 9.0, uNxField.z * uNxRoom - m) * (w.y > -2.5 ? smoothstep(0.35, 0.65, world) : 1.0);
     c += lamp(mix(uColA, uColB, 0.4)) * on * min(1.0, 0.05 / thin) * up * (0.05 + 0.9 * exp(-run * 7.0) * uNxPat.w) * haze * uNxRoom;
   }
-  float end = 1.0 - smoothstep(500.0, 900.0, len), there = 1.0 - uNxFar.x * step(w.y, -14.0); // behind the board there is none
+  float end = 1.0 - smoothstep(500.0, 900.0, len), there = 1.0 - uNxFar.x * step(w.y, WALL); // behind the board there is none
   gl_FragColor = vec4(max(c, 0.0) * end, 1.0) * there;
 }`;
 
@@ -1169,7 +1187,7 @@ flatout vec4 vLife; // written so far, gone so far, how bright, seed
 void main() {
   vUv = uv;
   const float SPAN = 32.0;
-  float b = uNxAir.y / SPAN + aOne * 0.137, gen = floor(b), x = fract(b) * SPAN;
+  float b = uNxAir.y / SPAN + aOne * 0.137, gen = mod(floor(b), ROUND / SPAN), x = fract(b) * SPAN;
   float s1 = h21(vec2(gen, aOne * 7.0 + 1.0)), s2 = h21(vec2(gen + 3.0, aOne * 5.0)), s3 = h21(vec2(gen + 9.0, aOne * 3.0)), row = floor(h21(vec2(gen + 5.0, aOne)) * 4.0);
   float v = row < 0.5 ? 0.850 : row < 1.5 ? 0.720 : row < 2.5 ? 0.265 : 0.104, wide = 0.42;
   vLine = vec4(s1 * (1.0 - wide), v, wide, 0.062);
@@ -1217,7 +1235,7 @@ varying vec2 vQ;
 varying vec4 vC;
 void main() {
   float world = step(0.5, uNxSet.z), t = uNxTime;
-  vec3 lo = mix(vec3(-15.0, 0.1, -9.0), vec3(-105.0, 0.0, -150.0), world), hi = mix(vec3(15.0, 11.0, 19.0), vec3(105.0, 78.0, 20.0), world);
+  vec3 lo = mix(vec3(-15.0, 0.1, -9.0), vec3(-105.0, 0.0, SKY), world), hi = mix(vec3(15.0, 11.0, 19.0), vec3(105.0, 78.0, 20.0), world);
   vec3 v = mix(vec3(0.010, 0.006, 0.004), vec3(0.004, 0.024 + 0.03 * aSeed.w, 0.012), world);
   vec3 f = fract(aSeed.xyz + v * t * (0.5 + aSeed.w) + 0.01 * sin(t * (0.6 + aSeed.w) + aSeed.zxy * 40.0));
   vec3 p = mix(lo, hi, f);
@@ -1472,7 +1490,6 @@ void mainImage(out vec4 o, in vec2 fc) {
 /** The Image pass (exported for the test that keeps it free of undefined maths). */
 export const IMAGE = /* glsl */ `
 // iChannel0 = the sheet of equations (pass D)
-const float WALL = -14.0, SKY = -150.0; // where the board hangs, where the letters burn
 vec3 toPage(vec3 x) { // light to display values: the kit turns them back into the same light
   x = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
   return mix(x * 12.92, 1.055 * pow(max(x, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, x));
@@ -1491,7 +1508,7 @@ vec3 boardAt(vec3 ro, vec3 rd) {
   for (int i = 0; i < 5; i++) { vec2 d = q - vec2((float(i) - 2.0) * uNxHero.x, uNxHero.y + 2.4); warm += uNxPow[i] * (0.55 + 0.6 * uNxLvl) / (1.0 + dot(d, d) * 0.045); }
   vec3 light = NEON * warm * 0.24;
   float lampAt = 0.0;
-  for (int i = 0; i < 3; i++) { vec2 d = q - vec2((float(i) - 1.0) * 12.5, 14.2); lampAt += exp(-sq(d.x / (2.2 - d.y * 0.75)) * 1.1) * exp(d.y * 0.16) * step(d.y, 0.0); }
+  for (int i = 0; i < 3; i++) { vec2 d = q - vec2((float(i) - 1.0) * 12.5, 14.2); lampAt += exp(-sq(d.x / max(2.2 - d.y * 0.75, 0.1)) * 1.1) * exp(d.y * 0.16) * step(d.y, 0.0); }
   light += mix(vec3(1.0), lamp(aphexColB), 0.75) * (0.035 + 0.20 * lampAt);
   float dusty = fbm(q * vec2(0.45, 0.22) + 3.0) * 0.7 + 0.3 * fbm(q * vec2(3.0, 0.8));
   vec3 slate = mix(vec3(0.050, 0.062, 0.062), lamp(aphexColC) * 0.09 + 0.02, 0.45) * (0.7 + 0.9 * dusty);

@@ -117,6 +117,101 @@ test('any chapter follows any other at any moment: nothing jumps, and only a dro
   }
 });
 
+test('between two chapters every number stays between what was shown and what is asked for', function () {
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to) continue;
+    const d = new NixieDriver(), a = audio(), f = frame(a), want = emptyLook();
+    let was: Look | null = null;
+    for (let n = 0; n < 60 * 8; n++) {
+      const beat = 1 + n / 60 * 2.1, first = n < 60;
+      f.story = first ? story(from, { beatsIn: 30 + beat, p: 0.5, drops: 1 }) : story(to, { beatsIn: beat - 1 - 2.1, p: Math.min(1, (beat - 3.1) / 32), beatsLeft: 34, drops: 1, from });
+      a.beatPos = beat; a.beatPhase = beat % 1; a.beatIndex = Math.floor(beat);
+      f.t = 1 + n / 60; f.travel = beat;
+      d.update(f);
+      if (first) { was = Object.assign({}, d.look); continue; }
+      lookOf(f.story, 0, want);
+      for (const k of LOOK_KEYS) {
+        const lo = Math.min(was![k], want[k]) - 1e-9, hi = Math.max(was![k], want[k]) + 1e-9;
+        assert.ok(d.look[k] >= lo && d.look[k] <= hi, from + ' to ' + to + ': ' + k + ' is ' + d.look[k] + ', not between ' + lo + ' and ' + hi);
+      }
+    }
+  }
+});
+
+test('a deck loops the last beats of a build: the picture holds, nothing runs backwards, nothing piles up', function () {
+  for (const loop of [1, 2, 4]) {
+    const d = new NixieDriver(), a = audio(), f = frame(a);
+    let was: Look | null = null, n = 0;
+    const at = function (b: number, look: boolean): void {
+      f.story = story('build', { beatsIn: b, p: b / 32, beatsLeft: 32 - b, from: 'groove' });
+      n++; f.t = n / 60; f.travel = a.beatPos = b + 64; a.beatPhase = b % 1; a.beatIndex = 64 + Math.floor(b);
+      d.update(f);
+      const now = Object.assign({}, d.look);
+      if (look && was) {
+        assert.ok(now.rows >= was.rows - 1e-9 && now.race >= was.race - 1e-9 && now.glow >= was.glow - 1e-9, 'a loop of ' + loop + ': it runs back at beat ' + b.toFixed(2));
+        assert.ok(Math.abs(now.py - was.py) < 0.3 && Math.abs(now.pz - was.pz) < 0.6, 'a loop of ' + loop + ': the camera leaps at beat ' + b.toFixed(2));
+      }
+      was = now;
+    };
+    for (let b = 0; b < 32; b += 0.035) at(b, b > 6);
+    for (let k = 0; k < 8; k++) for (let b = 32 - loop; b < 32; b += 0.035) at(b, true);
+    const want = lookOf(f.story, 0, emptyLook());
+    for (const k of LOOK_KEYS) assert.ok(Math.abs(d.look[k] - want[k]) < 0.05 * (1 + Math.abs(want[k])), k + ' after the loops');
+  }
+});
+
+test('a long way back inside a chapter is a jump: the picture goes there', function () {
+  const d = new NixieDriver();
+  play(d, [['build', 30]], function () { /* */ }, { mic: false });
+  const f = frame(audio());
+  for (let n = 0; n < 200; n++) { f.t = 60 + n / 60; f.audio.beatPos = f.travel = 100 + n / 30; f.audio.beatIndex = Math.floor(f.audio.beatPos); f.story = story('build', { beatsIn: 2 + n / 30, p: (2 + n / 30) / 64, beatsLeft: 62 - n / 30 }); d.update(f); }
+  assert.ok(Math.abs(d.look.rows - lookOf(f.story, 0, emptyLook()).rows) < 1e-9);
+});
+
+test('bars and phrases are the music\'s: a drop that moves the count moves them with it', function () {
+  // the page sets beatIndex to the drop's downbeat; beatPos runs on
+  const d = new NixieDriver(), a = audio(), f = frame(a);
+  for (let n = 0; n < 400; n++) {
+    const pos = 37.3 + n / 28, i = Math.floor(pos) - 37;
+    a.beatPos = pos; a.beatPhase = pos % 1; a.beatIndex = i; f.t = 1 + n / 60; f.travel = pos; f.story = story('groove', { beatsIn: 20 + n / 28 });
+    d.update(f);
+    assert.equal(d.uniforms.uNxBeat.value.x, i);
+    assert.equal(d.uniforms.uNxBeat.value.z, i % 4);
+    for (const k of FIVE) assert.equal(d.uniforms.uNxFace.value[k].x, face(f.story, i + a.beatPhase, d.look.race, k).now);
+  }
+});
+
+test('nothing pops where a count comes round: the beat, the rows flown, the way through the forest', function () {
+  const src = shaders().map(function (x) { return x[1]; }).join('\n'), ROUND = 4608;
+  assert.ok(src.indexOf('ROUND = ' + ROUND + '.0') >= 0, 'the shaders know the count');
+  // every whole number of beats or rows a pattern turns in goes into it
+  for (const n of [2, 4, 8, 9, 12, 16, 32, 64, 128]) assert.equal(ROUND % n, 0, n + ' does not go into ' + ROUND);
+  assert.equal(ROUND * 0.375 % 1, 0, 'the arms of the spiral');
+  assert.equal(4096 * 1.5 % 64, 0, 'the forest comes round'); assert.equal(4096 * 1.5 * 1.25 % 64, 0, 'and its smoke');
+  // the flight over the seam: the rows run on
+  const d = new NixieDriver(), a = audio(), f = frame(a);
+  (d as unknown as { scroll: number }).scroll = 0;
+  let was = -1, seam = 0;
+  for (let n = 0; n < 600; n++) {
+    a.beatPos = n / 26; a.beatPhase = a.beatPos % 1; a.beatIndex = Math.floor(a.beatPos); f.t = 1 + n / 60; f.travel = a.beatPos; f.story = story('peak', { beatsIn: 30 + a.beatPos, drops: 1 });
+    if (n === 100) (d as unknown as { scroll: number }).scroll = 3.8 * ROUND - 3;
+    d.update(f);
+    const v = d.uniforms.uNxField.value, at = v.x * 3.8 + v.y;
+    assert.ok(v.y >= 0 && v.y < 3.8 + 1e-6 && v.x >= 0 && v.x < ROUND);
+    if (n > 101) { const step = (at - was + 3.8 * ROUND) % (3.8 * ROUND); assert.ok(step >= 0 && step < 1, 'the field leaps by ' + step); if (at < was) seam++; }
+    was = at;
+  }
+  assert.equal(seam, 1, 'the seam was crossed');
+});
+
+test('a returning scene shows what a fresh one shows, also when the director does not say so', function () {
+  const d = new NixieDriver(), fresh = new NixieDriver(), twin: string[] = [];
+  play(fresh, [['peak', 10]], function () { twin.push(snap(fresh)); });
+  play(d, [['intro', 3]], function () { /* */ });
+  let n = 0;
+  play(d, [['peak', 10]], function () { assert.equal(snap(d), twin[n], 'frame ' + n); n++; });
+});
+
 test('a chapter of two beats or of ten minutes, a build that never says how long it is: the picture stands', function () {
   for (const chapter of CHAPTERS) for (const [len, left] of [[2, 1], [1200, 400], [1200, null]] as Array<[number, number | null]>) {
     const s = story(chapter, { beatsIn: left === null ? len : len - left, beatsLeft: left, p: left === null ? 1 : 1 - left / len, drops: 1 });
