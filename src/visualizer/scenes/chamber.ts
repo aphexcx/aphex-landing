@@ -246,6 +246,7 @@ uniform vec3 uColAt, uColCol;
 uniform vec2 uShock;                  // the wave of light from the shaft's foot: its radius, its light
 uniform float uOpen;                  // the roof: 0 whole, 1 gone
 uniform vec3 uSkyCol;
+uniform float uLift;                  // how far the ruins have risen out of the sky
 
 vec3 glassCol(vec3 w) { return uGA * w.r + uGB * w.g + uGC * w.b; }
 float winLevel(float k, float side) {
@@ -310,7 +311,7 @@ vec3 sky(vec3 rd) {
   float a = q.x * 1.3 + 0.7 * sin(q.y * 1.1 + uClock * 0.21) + 0.35 * sin(q.y * 2.7 - uClock * 0.33);
   float fold = pow(max(0.0, 0.5 + 0.5 * sin(a * 2.2)), 6.0);
   float fine = 0.7 + 0.3 * sin(q.y * 9.0 + a * 6.0 + uClock);
-  c += mix(uGB, uGC, 0.5 + 0.5 * sin(a * 0.7 + 1.0)) * fold * fine * 0.075 * smoothstep(0.1, 0.6, up);
+  c += mix(uGB, uGC, 0.5 + 0.5 * sin(a * 0.7 + 1.0)) * fold * fine * (0.06 + 0.14 * uLift) * smoothstep(0.1, 0.6, up);
   return c;
 }
 // The hall along a ray without a march: the windows behind the pillars, the rose, the floor, the vault or the sky
@@ -1211,6 +1212,7 @@ void main() {
   float f = clamp(uFly * (0.8 + 0.4 * aSeed.w), 0.0, 1.0);
   vec3 c = mix(p0, p1, f);
   c.y += 34.0 * f * (1.0 - f) * (0.5 + aSpin.z) + 0.9 * f * sin(uClock * (0.15 + 0.2 * aSpin.x) + aSeed.x * 30.0);
+  c.y += f * uLift * (16.0 + 30.0 * aSeed.w); // they rise away over a peak
   float by = step(0.86, aSpin.z); // one in seven comes past us
   float pass = by * smoothstep(0.02, 0.45, f) * (1.0 - smoothstep(0.55, 0.95, f));
   c = mix(c, vec3(sign(x0) * (4.5 + 3.0 * aSpin.x), uHallPos.y + 2.5 + 4.0 * aSpin.y, -18.0 + 24.0 * smoothstep(0.1, 0.8, f)), pass);
@@ -1547,6 +1549,8 @@ export interface HallLook {
   bloom: number; crowd: number;
   /** How far the logo is turned aside, the light of a breakdown's swell, how many windows have gone out. */
   turn: number; swell: number; gone: number;
+  /** How far the stones of the roof have risen away, and how many of the rings are lit. */
+  lift: number; count: number;
 }
 const HALL: HallLook = {
   y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
@@ -1554,6 +1558,7 @@ const HALL: HallLook = {
   glass: 0.5, dark: 0.5, left: 0.12, right: 0.12, air: 0.6, rose: 0.9,
   beams: 1, to: 0, col: 0.3, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.72, bloom: 0.3, crowd: 1,
   turn: 0, swell: 0, gone: 0,
+  lift: 0, count: 2,
 };
 /** The peak's four places to stand, one a phrase: before the logo, down in the crowd, beside it, high over the floor; then the same from the other side. */
 const STANDS: Array<Partial<HallLook>> = [
@@ -1572,17 +1577,19 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number, into
     glass: 1.15, dark: 0.04, left: 0.45 * (1 - 0.6 * p), right: 0.45 * (1 - 0.6 * p), rose: 0.5 + 0.4 * p,
     beams: 0.35 + 1.1 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.9 + 0.3 * p, bloom: 0.55, crowd: 0,
   });
-  if (c === 'drop') return Object.assign({}, HALL, { col: 0.5, beams: 1.1, fov: 64, light: 0.78, bloom: 0.36 });
+  if (c === 'drop') return Object.assign({}, HALL, { col: 0.5, beams: 1.1, fov: 64, light: 0.78, bloom: 0.36, crowd: 0.45 });
   if (c === 'peak') {
     const l = Object.assign({}, HALL, STANDS[v]), side = mod(Math.floor(variant / 4), 2) ? -1 : 1;
     l.yaw *= side; l.az *= side; l.roll *= side; l.turn *= side;
+    // it fills up on its way: people, light and rings; and the ruins rise until the hall stands open to the stars
+    l.crowd = 0.45 + 0.55 * e; l.glass += 0.2 * e; l.col += 0.16 * e; l.count = 2 + 2 * p; l.lift = p;
     return l;
   }
   if (c === 'outro') return Object.assign({}, HALL, {
     y: 9 + 1.8 * Math.sin(t * 0.11), pitch: 0.07, yaw: 0.12 * Math.sin(t * 0.05), speed: 0.9,
     d: 15, el: 0.09, az: 0.05 * Math.sin(t * 0.05), s: 7.2,
     glass: 0.26, dark: 0.26, left: 0.12, right: 0.30, air: 0.85, rose: 0.32, gone: 0.9 * (1 - Math.exp(-into / 56)), // the windows go out one by one
-    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.75, bloom: 0.6, crowd: 0.8,
+    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.75, bloom: 0.6, crowd: 0.8, lift: 1,
   });
   // the breakdown, and what a passage out of the hall leaves behind
   return Object.assign({}, HALL, {
@@ -1679,7 +1686,7 @@ export class Chamber implements Scene {
     // the logo, and what is in the air
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
     uSparkZ: { value: 0 }, uStreak: { value: 0.3 }, uSparkAmt: { value: 1 }, uDustAmt: { value: 1 }, uAspect: { value: 16 / 9 }, uSize: { value: 26 }, uHigh2: { value: 0 },
-    uFall: { value: 0 }, uMoteAmt: { value: 1 }, uGrit: { value: 0 }, uFly: { value: 0 }, uHot: { value: 0 },
+    uFall: { value: 0 }, uMoteAmt: { value: 1 }, uGrit: { value: 0 }, uFly: { value: 0 }, uLift: { value: 0 }, uHot: { value: 0 },
     uCandle: { value: 0 }, uCrowd: { value: 0 }, uHop: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
   };
   // Each world's own share of the gate: the one that lies around it (1), the one seen through it (2), or no gate (0)
@@ -2116,6 +2123,7 @@ export class Chamber implements Scene {
     else this.blast = Math.max(0, this.blast - de * (c === 'build' ? (this.blast > 4 ? 3 : 0.8) : this.blast > 6 ? 1.5 : 0.2));
     u.uFly.value = 1 - Math.exp(-this.blast / 2.4);
     u.uHot.value = Math.exp(-n.since * 0.8);
+    u.uLift.value = L.lift;
     u.uOpen.value = clamp(this.blast / 1.2, 0, 1);
     this.stones.visible = this.blast > 0;
     const crack = c === 'build' ? 0.15 * smooth(p * 6) + 0.85 * p * p : 0;
@@ -2176,7 +2184,7 @@ export class Chamber implements Scene {
 
     // ---- The gate: far ahead in the corridor; a passage brings it up to us, straight ahead at its end, so that nothing
     // of the world we leave is left at an edge ----
-    const far = -GATE_Z * (1 - 0.25 * this.near), near = 1.1, gs = g * g * (2 - g);
+    const far = -GATE_Z * (1 - 0.45 * this.near), near = 1.1, gs = g * g * (2 - g);
     const gz = g > 0 ? -far * Math.pow(near / far, gs) : mix(-far, -13, fk);
     const rot = this.here ? u.uHallRot.value : u.uCorRot.value, at = this.here ? u.uHallPos.value : u.uCorPos.value;
     u.uGateZ.value = gz;
@@ -2194,7 +2202,7 @@ export class Chamber implements Scene {
     this.hallGroup.visible = hallShare > 0;
 
     // ---- The logo: where each world has it (in view space), and between the two in a passage ----
-    const cd = mix(19.5 - 3 * this.near, 9.5, fk) - pulse * 0.6;
+    const cd = mix(19.5 - 5.5 * this.near, 9.5, fk) - pulse * 0.6;
     this.v1.set(0, 0, -cd).sub(u.uCorPos.value).applyMatrix3(this.back(u.uCorRot.value));
     this.qa.setFromEuler(this.euler.set(Math.sin(t * 0.33) * 0.12 - 0.04, Math.sin(t * 0.27) * 0.28, Math.sin(t * 0.09) * 0.25 + this.roll * 0.8, 'XYZ'))
       .premultiply(this.qc.copy(this.corQ).invert());
@@ -2263,7 +2271,7 @@ export class Chamber implements Scene {
       this.m4.compose(this.v2.copy(at).addScaledVector(fwd, away), this.qa, this.v3.set(R, R, R));
       this.rings.setMatrixAt(i, this.m4);
       const col = i % 3 === 0 ? u.uGA.value : i % 3 === 1 ? u.uGB.value : u.uGC.value;
-      this.ringGlow.setXYZW(i, col.r, col.g, col.b, (0.25 + 0.5 * n.pulse) * light);
+      this.ringGlow.setXYZW(i, col.r, col.g, col.b, (0.25 + 0.5 * n.pulse) * light * clamp(L.count - i, 0, 1));
     }
     this.rings.instanceMatrix.needsUpdate = true;
     this.ringGlow.needsUpdate = true;

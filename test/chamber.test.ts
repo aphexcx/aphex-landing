@@ -190,6 +190,25 @@ test('Chamber: from every place the peak shows it, the logo hangs clear of the p
   assert.ok(count > 1000 && widest < 7.72, 'the pillars begin at 7.73; the logo comes to ' + widest.toFixed(2));
 });
 
+test('Chamber: a long chapter is on its way somewhere: its end is a place its beginning was not', function () {
+  // what of each chapter goes with its progress, and how far at least from a twentieth of it to its middle, and on to nineteen twentieths
+  const WAYS: Array<[Chapter, string, (c: Chamber) => number, number]> = [
+    ['groove', 'the gate comes nearer', function (c) { return n1(c, 'uGateZ'); }, 4],
+    ['breakdown', 'the camera climbs', function (c) { return (inside(c).u.uHallPos.value as THREE.Vector3).y; }, 6],
+    ['build', 'the light comes down the hall', function (c) { return -v4(c, 'uWin').y; }, 20],
+    ['peak', 'the crowd fills the floor', function (c) { return n1(c, 'uCrowd'); }, 0.2],
+    ['peak', 'the ruins rise away', function (c) { return n1(c, 'uLift'); }, 0.35],
+    ['outro', 'the windows go out', function (c) { return (inside(c).u.uSwell.value as THREE.Vector3).z; }, 0.12],
+  ];
+  for (const [c, what, of, least] of WAYS) for (const length of [64, 180, 400]) {
+    const p = new Player(145), at: number[] = [];
+    if (c !== 'groove') p.play('drop', 16);
+    let next = 0;
+    p.play(c, length, { each: function (into) { if (next < 3 && into >= [0.05, 0.5, 0.95][next] * length) { at.push(of(p.scene)); next++; } } });
+    assert.ok(at[1] - at[0] >= least && at[2] - at[1] >= (c === 'outro' ? 0.02 : least), c + ' of ' + length + ' beats: ' + what + ' (' + at.map(function (x) { return x.toFixed(2); }).join(', ') + ')');
+  }
+});
+
 test('Chamber: the bang is one hit: brightest on the drop\'s first beat, only ever falling, and gone while the drop goes on', function () {
   const p = new Player();
   p.play('build', 12);
@@ -362,7 +381,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
   // the shaft beats with the kick, and the wave of light begins on the bar)
   const TABLE: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
     ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
-    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uSpot', 1, 0.12], ['split', 1, 0.05], ['bloom', 1, 0.05], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
+    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uSpot', 1, 0.12], ['split', 1, 0.05], ['bloom', 1, 0.05], ['uFly', 1, 0.05], ['uLift', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
   const worst: { [k: string]: [number, string] } = {}; // of each value: its longest step, and where
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to || to === 'drop') continue;
@@ -374,7 +393,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
       const now = ALL(p.scene), s = inside(p.scene);
       for (const [k, range, most] of TABLE) {
         // a world that was not drawn the frame before may stand wherever it likes
-        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uShock|uWin|uRose|uHScroll|uCol|uSpot/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
+        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uLift|uShock|uWin|uRose|uHScroll|uCol|uSpot/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
         if (!(ofHall && !hall) && !(ofCor && !corridor)) {
           const d = Math.max.apply(null, now[k].map(function (x, i) { const d = Math.abs(x - was[k][i]); return (k === 'uHScroll' ? Math.min(d, 1200 - d) : d) / range; }));
           if (!worst[k] || d > worst[k][0]) worst[k] = [d, from + ' to ' + to];
