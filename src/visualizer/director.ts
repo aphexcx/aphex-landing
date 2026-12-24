@@ -1,31 +1,22 @@
-// The "VJ": decides which scene plays, when to switch, and the colors.
-// Scenes come in two kinds. Peak scenes are the hype journeys that play
-// while the kick is in; break scenes are restful ones for breakdowns.
-// When a breakdown is detected the current scene melts into a break scene,
-// and the drop cuts to a fresh peak scene. So a scene lasts from one drop
-// to the next breakdown, and at least 16 bars: the detector's false alarms
-// (a filter dip, a lone hit, a quiet bar) never make a parade of shows. A
-// change the music takes back runs backwards, or goes back to the show it
-// replaced. If nothing changes for a long time it moves on by itself.
+// The "VJ": which show plays, when it hands over to the next one, and the colors.
 //
-// How each change looks is transitions.ts's (the moment, the shows' own moves, the shared set).
+// One show tells one track's story, in chapters that follow the music (story.ts): a breakdown and a drop change the
+// chapter, never the show. A show hands over
+//   - from the decks, when the lead passes to another track (handOver);
+//   - from the microphone, when its story is told: 32 bars of the peak after a drop and the outro, or five minutes
+//     with no breakdown (StoryClock.over);
+//   - by a key or a lock, always and at once.
+// A show that has no story of its own gets the page's plain one (plain.ts).
+//
+// How a change looks is transitions.ts's (the moment, the shows' own moves, the shared set).
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
+import { AS_IT_IS, blendLook, paceOf, PlainLook, PlainStory } from './plain';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
-import { STORY_AT_REST } from './story';
-import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, Plan, plan, styleOf } from './transitions';
+import { MAX_SCENE_SEC, StoryClock } from './story';
+import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
 
-/** With no drop at all, move on after this long; a scene locked from the keys is let go after it too. */
-export const MAX_SCENE_SEC = 200;
-/** Once a show has fully come in, no change to a different show starts before this many beats (16 bars)... */
-export const MIN_SHOW_BEATS = 64;
-/** ...except a real drop at this many beats or more into it (4 bars), which cuts to a new peak show on its kick. */
-export const DROP_CUT_BEATS = 16;
-/** A rest show gives way once the kick has been back this long (2 bars), from the next bar line. */
-export const KICK_BACK_BEATS = 8;
-/** A show that left at most this many beats before the music changed its mind is gone back to (4 bars). */
-export const BACK_BEATS = 16;
 /** A change that runs backwards is undone within this many beats. */
 export const UNDO_BEATS = 4;
 /** A key or a lock during a MIX first takes that MIX to its nearer end within this many beats (no picture jumps). */
@@ -38,9 +29,6 @@ export const CLEAR_BEATS = 0.5;
  */
 const TRAVEL_BLOCK = 4096;
 
-/** What a show was brought in for: the kick (peak) or a breakdown (break). */
-type Role = 'peak' | 'break';
-
 export interface Slot {
   scene: Scene;
   startTime: number;
@@ -48,14 +36,11 @@ export interface Slot {
   /** The journey distance this scene's travel counts from. */
   travelBase: number;
   frame: Frame;
-  role: Role;
-  /** The beat it had fully come in (NaN while it comes in). */
-  arrived: number;
-  /** The beat the change that brought it in began (a show gone back to keeps its own): a real drop cuts a peak show only from DROP_CUT_BEATS on. */
-  cameIn: number;
-  /** When a key or a lock last took it over in a change under way: its longest time on screen counts from then. */
-  keyedAt: number;
-  /** Not seen yet (the leaving show's own exit plays first): its clocks start on the frame it is first seen. */
+  /** Its story, from the first frame it is seen. */
+  clock: StoryClock;
+  /** What the page makes of that story while the show has none of its own. */
+  plain: PlainStory;
+  /** Not seen yet (the leaving show's own exit plays first, or its share is still 0): its clocks start on the frame it is first seen. */
   unseen: boolean;
 }
 
@@ -66,8 +51,6 @@ interface Change {
   pos: number;
   dir: 1 | -1;
   speed: number;
-  /** What the music must want for it to go on: when that is gone a break or a return runs backwards. */
-  serves: Role | null;
   /**
    * The leaving show was in the middle of a move when this change began (a drop, a key): it runs that move out
    * from where it was over this change's MIX, keeping its own, moment and beats, so no field jumps on screen.
@@ -81,7 +64,7 @@ interface Change {
   base: number;
   /** The music's beat at the change's pos 0 (its MIX begins at origin + base + plan.out). */
   origin: number;
-  /** A key's or a lock's (it began it, or took it over): the music does not turn it, and a key counts on from its target. */
+  /** A key's or a lock's (it began it, or took it over): a key counts on from its target. */
   manual: boolean;
 }
 
@@ -95,6 +78,8 @@ export interface MixView {
   beats: number;
   /** Where in its beat the MIX began (0..1): a hand-over that steps on the beat steps on the music's. */
   phase: number;
+  /** No show leaves: the hand-over plays over the show's own picture (a drop's effect). */
+  over: boolean;
 }
 
 /**
@@ -124,6 +109,9 @@ function makeColors(): Colors {
   return { a: new THREE.Color(), b: new THREE.Color(), c: new THREE.Color() };
 }
 
+/** A show's name as the URL and the pairing of tracks write it: lower case, no spaces. */
+export function nameKey(name: string): string { return name.toLowerCase().replace(/\s/g, ''); }
+
 /** A small seeded random source (mulberry32), so a test can reproduce the choice of hand-overs. */
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -141,18 +129,16 @@ export class Director {
   prev: Slot | null = null;
   /** The change under way (prev to cur), if any. */
   change: Change | null = null;
-  private want: Role = 'break';
-  /** The beat the music last changed its mind (breakdown or kick). */
-  private wantSince = 0;
-  /** The show the last change replaced, kept to go back to, and the beat it left. */
-  private left: { slot: Slot; at: number } | null = null;
   /** A key's or a lock's change waiting for the MIX under way to reach its nearer end (the change's pos `at`). */
-  private next: { moment: Moment; scene: Scene; role: Role; at: number } | null = null;
+  private next: { moment: Moment; scene: Scene; at: number } | null = null;
   private lastBeat = NaN;
   private dBeat = 0;
   private travel = 0; // scene-independent journey distance, in beats (a double: exact for days)
   private now = 0;    // the time of the last update
-  private recent: number[] = [];
+  /** The shows that have had a turn, the one longest ago first. */
+  private recent: Scene[] = [];
+  /** The shared effect the last drop plays over the show, while it plays. */
+  private bang: { style: number; seed: number; beats: number; p: number } | null = null;
   private broken = new Set<Scene>();
   private pal = 0;
   private colors = makeColors();
@@ -161,27 +147,31 @@ export class Director {
   private rnd: () => number;
   private lastStyle: { [e in Energy]: HandOver | null } = { hard: null, slow: null, medium: null };
   private at: At = { exit: 0, arrive: 1, p: 1 };
-  private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0, phase: 0 };
-  /** How much of the page's drop flash the last drop keeps: its hand-over's share, or OWN_DROP_FLASH under an own entrance; 1 when it changed no show. */
+  private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0, phase: 0, over: false };
+  /** What the page's own passes do over the picture this frame (plain.ts). */
+  page: PlainLook = Object.assign({}, AS_IT_IS);
+  /** What those passes hear: the levels as the shows on screen hear them, each by its share of the picture. */
+  readonly heard = { beat: 0, kick: 0, intensity: 0 };
+  /** How much of the page's drop flash the last drop keeps: its effect's share, or none when the show draws its own bang. */
   flash = 1;
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
   private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
   locked: Scene | null = null;
+  /** The show is on: false while the page makes its scenes ready for the first time (main.ts). The first story begins with it. */
+  open = true;
   /** When a lock from the keys lets go (a lock from the URL never does). */
   private lockEnds = Infinity;
-  auto = true;
 
   constructor(public scenes: Scene[], time: number, seed = Math.floor(Math.random() * 4294967296)) {
     this.now = time;
     this.rnd = seeded(seed);
     this.pal = Math.floor(Math.random() * PALETTES.length);
     this.setPalette(this.pal, true);
-    // A calm scene first; one that fails to enter is passed over like anywhere else
-    let first = this.pick('break');
-    while (first && !this.enter(first)) first = this.pick('break');
-    this.cur = this.slot(first || scenes[0], time, 0, 'break');
-    this.cur.arrived = 0;
-    this.recent.push(scenes.indexOf(this.cur.scene));
+    // One that fails to enter is passed over like anywhere else
+    let first = this.pick();
+    while (first && !this.enter(first)) first = this.pick();
+    this.cur = this.slot(first || scenes[0], time, 0);
+    this.shownNow(this.cur.scene);
   }
 
   /** There is a scene to draw: false when every scene has failed (the page then shows its still logo). */
@@ -194,7 +184,12 @@ export class Director {
   get view(): MixView {
     const v = this.mixView;
     const c = this.change;
-    if (!c || !this.prev) { v.style = 0; v.p = 1; v.seed = 0; v.beats = 0; v.phase = 0; return v; }
+    v.over = false;
+    if (!c || !this.prev) {
+      const b = this.bang;
+      v.style = b ? b.style : 0; v.p = b ? b.p : 1; v.seed = b ? b.seed : 0; v.beats = b ? b.beats : 0; v.phase = 0; v.over = !!b;
+      return v;
+    }
     v.style = styleOf(c.plan.style);
     v.p = this.at.p;
     v.seed = c.plan.seed;
@@ -224,11 +219,12 @@ export class Director {
     }
   }
 
-  private slot(scene: Scene, time: number, beat: number, role: Role): Slot {
+  private slot(scene: Scene, time: number, beat: number): Slot {
+    const clock = new StoryClock();
     return {
-      scene, startTime: time, startBeat: beat, role, arrived: NaN, cameIn: beat, keyedAt: -Infinity, unseen: false,
+      scene, startTime: time, startBeat: beat, unseen: true, clock, plain: new PlainStory(),
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
-      frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant, story: STORY_AT_REST }, AT_REST),
+      frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant, story: clock.story }, AT_REST),
     };
   }
 
@@ -245,17 +241,17 @@ export class Director {
     else this.setPalette(this.pal + 1 + Math.floor(Math.random() * (PALETTES.length - 1)), false);
   }
 
-  /** A healthy scene of the kind, else any healthy one; the current scene only when no other is healthy. */
-  private pick(kind: Role): Scene {
+  private shownNow(s: Scene): void { this.recent = this.recent.filter(function (x) { return x !== s; }); this.recent.push(s); }
+
+  /** The healthy scene shown longest ago (any of those not shown yet, first); the current one only when no other is healthy. */
+  private pick(): Scene {
     const cur = this.cur ? this.cur.scene : null; // none yet while constructing
     const prev = this.prev ? this.prev.scene : null;
     const healthy = this.scenes.filter((s) => !this.broken.has(s) && s !== cur && s !== prev);
-    const ok = healthy.filter((s) => s.kind === kind || s.kind === 'both');
-    // Don't repeat a scene until most of the others of its kind have had a turn
-    const avoid = this.recent.slice(-Math.max(1, ok.length - 2));
-    let pool = ok.filter((s) => avoid.indexOf(this.scenes.indexOf(s)) < 0);
-    if (!pool.length) pool = ok.length ? ok : healthy;
-    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : cur as Scene;
+    if (!healthy.length) return cur as Scene;
+    const fresh = healthy.filter((s) => this.recent.indexOf(s) < 0);
+    if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
+    return this.recent.filter(function (s) { return healthy.indexOf(s) >= 0; })[0];
   }
 
   /**
@@ -294,18 +290,29 @@ export class Director {
       // The first show of the pair takes the screen at once: a called-off rehearsal plays its exit every time
       L.ended = a.beatPos;
       const first = L.pair[0];
-      if (first && first !== this.cur.scene && this.enter(first)) this.settle(this.slot(first, a.time, a.beatPos, first.kind === 'break' ? 'break' : 'peak'), a);
+      if (first && first !== this.cur.scene && this.enter(first)) { this.settle(this.slot(first, a.time, a.beatPos)); this.shownNow(first); }
     }
     if (!a.onPhrase || a.beatPos - L.ended < 8) return;
     const cur = this.cur.scene;
     let to = L.pair.filter((s) => s !== cur && !this.broken.has(s))[0];
-    if (!to) to = this.pick(cur.kind === 'break' ? 'peak' : 'break');
-    const role: Role = to.kind === 'break' ? 'break' : 'peak';
-    this.begin(L.moment, to, role, a, false, L.force);
+    if (!to) to = this.pick();
+    this.begin(L.moment, to, a, L.force);
   }
 
   /**
-   * Manual control (keyboard): never held back by the minimum. A step counts from the show on screen; while a key's
+   * The lead has passed to another track (the decks): its show comes in, the old one plays its exit. The show is the
+   * one named (as the URL writes it, spaces and capitals do not matter), or with null, or a name no healthy show has,
+   * the one shown longest ago. The name of the show that is leaving calls the change off: it runs back. A lock from
+   * the keys and a rehearsal win over the decks. False when no other show could come in.
+   */
+  handOver(sceneName: string | null, a: AudioFrame): boolean {
+    if (this.locked || this.look) return false;
+    const named = sceneName === null ? undefined : this.scenes.filter((s) => nameKey(s.name) === nameKey(sceneName) && !this.broken.has(s))[0];
+    return this.begin('phrase', named || this.pick(), a);
+  }
+
+  /**
+   * Manual control (keyboard): always wins. A step counts from the show on screen; while a key's
    * or a lock's own change is under way, from the show it goes to (two quick keys step two).
    */
   jump(dir: number | Scene, a: AudioFrame): void {
@@ -316,7 +323,7 @@ export class Director {
     const s = typeof dir === 'number'
       ? this.scenes[(this.scenes.indexOf(from) + dir + this.scenes.length) % this.scenes.length]
       : dir;
-    this.begin('manual', s, this.want, a);
+    this.begin('manual', s, a);
   }
 
   /** The slot most on screen now: where a new change starts from. */
@@ -326,8 +333,8 @@ export class Director {
 
   /**
    * The leaving show is gone from the picture for good: a hand-over that cannot run back (HAND_OVERS' `back`: a cut,
-   * a drop's bang) has begun. Such a change is never run back: a key or a lock clears it forward, the music lets it
-   * play out, and the show on screen is the arriving one.
+   * a drop's bang) has begun. Such a change is never run back: a key or a lock clears it forward, and the show on
+   * screen is the arriving one.
    */
   private cutOver(): boolean {
     const c = this.change;
@@ -341,17 +348,17 @@ export class Director {
   }
 
   /**
-   * Begin a change to `scene` (a new instance of its slot), or back to the show that left (`back`). A scene
-   * that fails to enter gives way to a healthy pick; nothing happens when that comes to the show on screen.
+   * Begin a change to `scene` (a new instance of its slot). A scene that fails to enter gives way to a healthy pick;
+   * nothing happens when that comes to the show on screen. True when a show is on its way.
    */
-  private begin(moment: Moment, scene: Scene, role: Role, a: AudioFrame, back = false, force?: HandOver): void {
+  private begin(moment: Moment, scene: Scene, a: AudioFrame, force?: HandOver): boolean {
     const c = this.change;
-    if (c && this.prev && !back) {
+    if (c && this.prev) {
       // A change to a show of the change under way turns it, never snaps it: on to the arriving show, or back to
-      // the leaving one (as a change the music takes back, within UNDO_BEATS). A hand-over that cannot run back is
+      // the leaving one (within UNDO_BEATS). A hand-over that cannot run back is
       // not, once begun (cutOver: a cut, a drop's bang): the leaving show is gone from the picture (it would come back
-      // in one frame), so a new change brings it. A key's or a lock's turn takes the change over: the music no longer
-      // turns it, and its show is the key's.
+      // in one frame), so a new change brings it. A key's or a lock's turn takes the change over: its show is the
+      // key's, with its time anew.
       const turn = scene === this.cur.scene ? 1 : scene === this.prev.scene && !this.cutOver() ? -1 : 0;
       if (turn) {
         const waited = !!this.next;
@@ -359,27 +366,22 @@ export class Director {
         if (turn > 0) this.forward(c, a);
         else { c.speed = Math.max(c.dir < 0 && !waited ? c.speed : 1, c.pos / UNDO_BEATS); c.dir = -1; }
         if (moment === 'manual') {
-          // the show is the key's, as a key's own change makes it: its role, its coming in, its 16 bars and its time
-          const t = turn > 0 ? this.cur : this.prev;
-          c.serves = null; c.manual = true;
-          t.role = role; t.cameIn = a.beatPos; t.keyedAt = a.time;
-          t.arrived = NaN; // it comes in anew when the change ends (also a show gone back to: its 16 bars are the key's)
+          c.manual = true;
+          (turn > 0 ? this.cur : this.prev).clock.stay(a);
         }
-        return;
+        return true;
       }
-      if (moment !== 'drop') {
-        if (this.next && this.next.scene === scene) return; // already on its way there
-        // A key or a lock during a MIX: the MIX first reaches its nearer end, so no picture jumps (one that cannot
-        // run back, its end), then it begins
-        if (this.at.p > 0 && this.at.p < 1) {
-          const lo = c.base + c.plan.out, hi = lo + c.plan.mix, on = this.at.p >= 0.5 || this.cutOver();
-          c.dir = on ? 1 : -1;
-          c.speed = Math.max(1, (on ? hi - c.pos : c.pos - lo) / CLEAR_BEATS);
-          this.next = { moment, scene, role, at: on ? hi : lo };
-          return;
-        }
+      if (this.next && this.next.scene === scene) return true; // already on its way there
+      // A change during a MIX: the MIX first reaches its nearer end, so no picture jumps (one that cannot run back,
+      // its end), then it begins
+      if (this.at.p > 0 && this.at.p < 1) {
+        const lo = c.base + c.plan.out, hi = lo + c.plan.mix, on = this.at.p >= 0.5 || this.cutOver();
+        c.dir = on ? 1 : -1;
+        c.speed = Math.max(1, (on ? hi - c.pos : c.pos - lo) / CLEAR_BEATS);
+        this.next = { moment, scene, at: on ? hi : lo };
+        return true;
       }
-    } else if (!c && scene === this.cur.scene) return; // on screen already
+    } else if (!c && scene === this.cur.scene) return false; // on screen already
     this.next = null;
     const from = this.shown();
     // A show in the middle of a move (its frame not at rest) runs it out in the new change: no new exit for it. The
@@ -389,76 +391,65 @@ export class Director {
     const leaving = !(f0.arrive < 1);
     const carry = mid ? { own: f0.own, moment: f0.moment, moveBeats: f0.moveBeats, exit: f0.exit, arrive: f0.arrive, leaving } : null;
     const base = carry ? (leaving ? f0.exit : 1 - f0.arrive) * f0.moveBeats : 0;
-    let to: Slot;
-    if (back && this.left) {
-      to = this.left.slot;
-      this.left = null;
-    } else {
-      // Never a broken scene, by any path: one that fails to enter gives way to a healthy pick (at most once
-      // per scene: with none left the show on screen simply stays)
-      let ok = false;
-      for (let i = 0; i <= this.scenes.length && scene && scene !== from.scene; i++) {
-        if (this.enter(scene)) { ok = true; break; }
-        scene = this.pick(role);
-      }
-      if (!ok) return; // nothing can come in: the show on screen stays (a change under way goes on)
-      to = this.slot(scene, a.time, a.beatPos, role);
-      this.recent.push(this.scenes.indexOf(scene));
-      while (this.recent.length > this.scenes.length) this.recent.shift();
-      this.nextPalette();
+    // Never a broken scene, by any path: one that fails to enter gives way to a healthy pick (at most once
+    // per scene: with none left the show on screen simply stays)
+    let ok = false;
+    for (let i = 0; i <= this.scenes.length && scene && scene !== from.scene; i++) {
+      if (this.enter(scene)) { ok = true; break; }
+      scene = this.pick();
     }
+    if (!ok) return false; // nothing can come in: the show on screen stays (a change under way goes on)
+    const to = this.slot(scene, a.time, a.beatPos);
+    this.shownNow(scene);
+    this.nextPalette();
     const energy = MOMENTS[moment].energy;
     const pl = plan(moment, from.scene, to.scene, this.rnd, this.lastStyle[energy], force, mid);
     if (pl.style !== 'cut' && pl.style !== 'fade' && pl.style !== 'add') this.lastStyle[energy] = pl.style;
     this.prev = from;
     this.cur = to;
-    if (!back) to.arrived = NaN; // a show gone back to keeps its 16 bars from when it first came in
-    to.role = role;
-    // A phrase change runs from the bar line it starts on (this frame's advance brings it to the beat clock)
-    const pos = (MOMENTS[moment].bars ? a.beatPos - Math.floor(a.beatPos) - this.dBeat : 0) + base;
-    this.change = { plan: pl, pos, dir: 1, speed: 1, serves: moment === 'break' || moment === 'return' ? role : null, carry, base, origin: a.beatPos - pos, manual: moment === 'manual' };
+    this.bang = null;
+    // A phrase change that begins on a bar line runs from that line (this frame's advance brings it to the beat clock)
+    const late = a.beatPos - Math.floor(a.beatPos);
+    const pos = (MOMENTS[moment].bars && late <= 2 * this.dBeat ? late - this.dBeat : 0) + base;
+    this.change = { plan: pl, pos, dir: 1, speed: 1, carry, base, origin: a.beatPos - pos, manual: moment === 'manual' };
     // Where it stands from now on: a second change in this same frame starts from the show this one shows
     at(pl, pos - base, this.at);
-    // A drop's hand-over or an own entrance brings its own bang (and must be seen): the page's flash keeps its share
+    // A rehearsed drop's hand-over or own entrance brings its own bang (and must be seen): the page's flash keeps its share
     if (moment === 'drop') this.flash = pl.inOwn ? OWN_DROP_FLASH : HAND_OVERS[styleOf(pl.style)].flash;
-    // A new show that will not be seen until the leaving one's own exit is over starts its clocks then
-    if (!back) to.unseen = pl.out > 0;
+    return true;
   }
 
   /** `s` takes the whole screen at once, with no change. */
-  private settle(s: Slot, a: AudioFrame): void {
+  private settle(s: Slot): void {
     this.cur = s;
     this.prev = null;
     this.change = null;
     Object.assign(s.frame, AT_REST);
-    if (!(s.arrived === s.arrived)) s.arrived = a.beatPos;
   }
 
-  /** A healthy show of the role takes the screen at once (the one on it broke). */
+  /** A healthy show takes the screen at once (the one on it broke). */
   private replace(a: AudioFrame): void {
-    let s = this.pick(this.cur.role);
+    let s = this.pick();
     let ok = false;
     for (let i = 0; i <= this.scenes.length && s && s !== this.cur.scene; i++) {
       if (this.enter(s)) { ok = true; break; }
-      s = this.pick(this.cur.role);
+      s = this.pick();
     }
     if (!ok) { this.prev = null; this.change = null; return; }
-    const slot = this.slot(s, a.time, a.beatPos, this.cur.role);
-    this.recent.push(this.scenes.indexOf(s));
-    while (this.recent.length > this.scenes.length) this.recent.shift();
+    const slot = this.slot(s, a.time, a.beatPos);
+    this.shownNow(s);
     this.nextPalette();
-    this.settle(slot, a);
+    this.settle(slot);
   }
 
   markBroken(s: Scene, a: AudioFrame): void {
     this.broken.add(s);
     if (this.locked === s) this.locked = null;
-    if (this.left && this.left.slot.scene === s) this.left = null;
     if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
-    if (this.prev && this.prev.scene === s) this.settle(this.cur, a);
+    if (this.prev && this.prev.scene === s) this.settle(this.cur);
     if (this.cur.scene === s) {
       // The show that was leaving takes the screen back at once; with none, a healthy pick does
-      if (this.prev && !this.broken.has(this.prev.scene)) this.settle(this.prev, a);
+      if (this.prev && !this.broken.has(this.prev.scene)) this.settle(this.prev);
       else this.replace(a);
     }
   }
@@ -485,6 +476,13 @@ export class Director {
 
   update(a: AudioFrame): void {
     this.now = a.time;
+    if (!this.cur.scene) return; // no scene could be built at all: the page shows its still logo
+    if (!this.open) { // nobody sees a show yet: a scene locked from the URL is there from the start, and no story begins
+      const s = this.locked;
+      if (s && s !== this.cur.scene && this.enter(s)) { this.settle(this.slot(s, a.time, a.beatPos)); this.shownNow(s); }
+      this.fill(this.cur, a, 'in');
+      return;
+    }
     // The music's clock, as it moved this frame. A jump of it (a drop's snap to its downbeat) moves no change
     // further than twice the frame's own beats.
     const db = a.beatPos - this.lastBeat;
@@ -494,22 +492,25 @@ export class Director {
     // frame's own beats move it
     if (a.onDrop && this.dBeat === 0) this.dBeat = nominal;
     this.lastBeat = a.beatPos;
-    if (a.onDrop) this.flash = 1; // a drop flashes in full unless its hand-over brings its own (also when locked)
-    // Journey distance: full speed with the kick, a slow drift in breakdowns
-    this.travel += a.dt * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * a.intensity);
+    if (a.onDrop) this.flash = 1; // a drop flashes in full unless its effect, or the show, brings its own bang
+    const travelled = nominal * paceOf(a.intensity); // the journey
+    this.travel += travelled;
     if (a.onPhrase) this.variant++;
-    const want: Role = a.breakdown ? 'break' : 'peak';
-    if (want !== this.want) { this.want = want; this.wantSince = a.beatPos; }
+    // The show on screen hears its story go on; one that is leaving runs its last chapter out
+    const told = this.cur;
+    if (!told.unseen) told.clock.update(a);
+    if (this.prev) this.prev.clock.coast(this.dBeat);
     if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
     if (this.locked && a.time >= this.lockEnds) this.lock(null, false); // a key lock has had its time
     if (this.look) {
       this.rehearsal(a);
     } else if (this.locked) {
       // a lock on the arriving show of a change it does not own yet takes it over (begin() turns it on, as a key's)
-      if (this.cur.scene !== this.locked || (this.change && (this.change.dir < 0 || !this.change.manual)) || this.next) this.begin('manual', this.locked, this.want, a);
-    } else if (this.auto) {
-      this.direct(a);
+      if (this.cur.scene !== this.locked || (this.change && (this.change.dir < 0 || !this.change.manual)) || this.next) this.begin('manual', this.locked, a);
     }
+    // The story is told (from the microphone: nothing else says when the track ends): the next show, or, for a show
+    // that stays (locked, rehearsed, the only one), its story again from the start
+    if (told.clock.over && told === this.cur && !this.change && !this.handOver(null, a)) told.clock.again(a);
     this.advance(a);
     // A show seen for the first time (the leaving one's own exit is over) starts its clocks on this frame
     if (this.cur.unseen && (!this.prev || this.mix > 0)) {
@@ -517,6 +518,8 @@ export class Director {
       this.cur.startTime = a.time;
       this.cur.startBeat = a.beatPos;
     }
+    if (!this.cur.unseen && !this.cur.clock.begun) this.cur.clock.update(a); // its first frame
+    this.drop(nominal);
     // Palette glide (~1 beat)
     const k = 1 - Math.exp(-a.dt * 3);
     this.colors.a.lerp(this.target.a, k);
@@ -525,52 +528,34 @@ export class Director {
 
     this.fill(this.cur, a, 'in');
     if (this.prev) this.fill(this.prev, a, 'out');
+    for (const s of [this.cur, this.prev]) if (s) s.plain.update(s.clock.story, a, nominal, travelled);
+    for (const s of [this.cur, this.prev]) if (s && !s.scene.story) { s.frame.audio = s.plain.heard; s.frame.travel += s.plain.travel; }
+    this.page = this.prev ? blendLook(this.lookOf(this.prev), this.lookOf(this.cur), this.mix) : this.lookOf(this.cur);
+    const to = this.cur.frame.audio, from = this.prev ? this.prev.frame.audio : to;
+    for (const k of ['beat', 'kick', 'intensity'] as const) this.heard[k] = from[k] + (to[k] - from[k]) * this.mix;
   }
 
-  /** The rules of when the show changes (bead al-toh's I1 to I6), one frame's worth. */
-  private direct(a: AudioFrame): void {
-    const c = this.change;
-    const beat = a.beatPos;
-    // A real drop: a new peak show on its kick. The show on screen decides: a rest show (however it came in) is
-    // always ended by it, and so is one that a change the music cannot take back (a key's, a lock's) is bringing
-    // in; a peak show only from DROP_CUT_BEATS after its own coming in
-    if (a.onDrop) {
-      const on = this.shown();
-      const to = this.next ? this.next.role : c && this.prev && !c.serves ? (c.dir > 0 ? this.cur : this.prev).role : on.role;
-      if (on.role === 'break' || to === 'break' || beat - on.cameIn >= DROP_CUT_BEATS) {
-        this.begin('drop', this.pick('peak'), 'peak', a);
-        return;
+  private lookOf(s: Slot): Readonly<PlainLook> { return s.scene.story ? AS_IT_IS : s.plain.look; }
+
+  /** The drop: the show stays, and bursts. A change of show under way has the mixer: then the flash is the bang. */
+  private drop(beats: number): void {
+    const s = this.cur.clock.story;
+    if (s.entered && s.chapter === 'drop' && s.beatsIn < 1) { // (a deck can be cued into the middle of one)
+      const own = this.cur.scene.story;
+      const word = own ? own.drop : 'any';
+      this.bang = null;
+      if (word === 'own') this.flash = 0; // the whole bang is the show's: a veil over it would only grey its blacks
+      else if (!this.change) {
+        const name = word === 'any' ? pickHandOver('hard', this.rnd, this.lastStyle.hard) : word;
+        const style = styleOf(name);
+        this.lastStyle.hard = name;
+        this.flash = HAND_OVERS[style].flash * OVER_DROP_FLASH;
+        this.bang = { style, seed: this.rnd(), beats: HAND_OVERS[style].beats, p: 0 };
       }
-      this.nextPalette(); // the show stays, the palette changes; a change the music has taken back turns on this frame
+      if (!this.change) this.nextPalette(); // the same show in new colours
     }
-    if (this.next) return; // a key's or a lock's change is waiting for the MIX under way to clear
-    // A breakdown's change or a return the music has taken back runs backwards (one that cannot run back plays out),
-    // and on again if it comes back
-    if (c && c.serves) {
-      if (this.want !== c.serves && c.dir > 0 && !this.cutOver()) { c.dir = -1; c.speed = Math.max(1, c.pos / UNDO_BEATS); }
-      else if (this.want === c.serves && c.dir < 0) this.forward(c, a);
-      return;
-    }
-    if (c) return; // a drop's, a phrase's or a key's change plays out
-    const cur = this.cur;
-    if (this.want === cur.role) {
-      // Nothing has changed for a long time (long mix, ambient, no mic)
-      if (a.onPhrase && a.time - Math.max(cur.startTime, cur.keyedAt) > MAX_SCENE_SEC) this.begin('phrase', this.pick(cur.role), cur.role, a);
-      return;
-    }
-    // The music wants the other kind of show. Going back is to the show that left just before the music
-    // changed its mind: the same instance, carrying on where it would have been.
-    const l = this.left;
-    const back = !!l && l.slot.role === this.want && this.wantSince - l.at <= BACK_BEATS && !this.broken.has(l.slot.scene);
-    if (this.want === 'peak') {
-      // The kick back on a rest show: once it has been steady two bars, from a bar line
-      if (beat - this.wantSince >= KICK_BACK_BEATS && a.onBar) this.begin('return', back ? l!.slot.scene : this.pick('peak'), 'peak', a, back);
-      return;
-    }
-    // A breakdown right after the show on screen came in (a drop it takes back): straight back to the rest show
-    if (back && cur.arrived >= l!.at) { this.begin('return', l!.slot.scene, 'break', a, true); return; }
-    // Otherwise the show stays its 16 bars (its own breakdown look), then the slow change
-    if (beat - cur.arrived >= MIN_SHOW_BEATS) this.begin('break', back ? l!.slot.scene : this.pick('break'), 'break', a, back);
+    // It is seen on the drop's own frame
+    if (this.bang) { this.bang.p = (s.beatsIn + beats) / this.bang.beats; if (this.bang.p >= 1 || s.chapter !== 'drop') this.bang = null; }
   }
 
   /**
@@ -586,16 +571,10 @@ export class Director {
       c.pos = travel(c, this.dBeat);
       if (n && (c.dir > 0 ? c.pos >= n.at : c.pos <= n.at)) { c.pos = n.at; cleared = true; }
       if (c.dir > 0 && c.pos >= c.base + c.plan.beats) {
-        // Done: the leaving show is kept, to go back to
-        this.left = { slot: this.prev, at: this.lastBeat };
-        if (!(this.cur.arrived === this.cur.arrived)) this.cur.arrived = this.lastBeat;
         this.prev = null;
         this.change = null;
       } else if (c.dir < 0 && c.pos <= 0) {
-        // Run all the way back: the show that was coming in is the one kept
-        this.left = { slot: this.cur, at: this.lastBeat };
-        this.cur = this.prev;
-        if (!(this.cur.arrived === this.cur.arrived)) this.cur.arrived = this.lastBeat;
+        this.cur = this.prev; // run all the way back
         this.prev = null;
         this.change = null;
       }
@@ -612,7 +591,7 @@ export class Director {
         this.fill(this.cur, a, 'in');
         if (this.prev) this.fill(this.prev, a, 'out');
       }
-      this.begin(n.moment, n.scene, n.role, a);
+      this.begin(n.moment, n.scene, a);
     } else if (!this.change && this.look && c) this.look.ended = this.lastBeat;
   }
 
@@ -624,10 +603,11 @@ export class Director {
     f.travel = this.travel - s.travelBase;
     f.dt = a.dt;
     f.variant = this.variant;
+    f.story = s.clock.story;
     const c = this.change;
     if (!c) { Object.assign(f, AT_REST); return; }
     const pl = c.plan;
-    f.moment = pl.moment;
+    f.moment = side === 'in' ? pl.inMoment : pl.outMoment;
     if (side === 'in') {
       f.exit = 0; f.arrive = this.at.arrive; f.own = pl.inOwn; f.moveBeats = pl.inOwn ? pl.into : pl.mix;
     } else if (c.carry) {

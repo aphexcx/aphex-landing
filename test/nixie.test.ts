@@ -459,8 +459,9 @@ test('the equations fade in once decoded, on every visit (no pop in its own entr
 // it always did; leaving on a drop (its move carried out), it goes on where a tube is lit.
 
 /**
- * The page's own Director: a rest show on screen through a breakdown, then a drop on a phrase line (beat 48), on
- * which Nixie arrives with its own drop entrance, and 3.5 beats more. Every frame Nixie is drawn, `look` gets the frame
+ * The page's own Director in a rehearsal of a drop (?look=drop: the page's own rules keep the show through a drop): a
+ * rest show on screen, then on a phrase line (beat 16) a drop, on which Nixie arrives with its own drop entrance, and
+ * 3.5 beats more. Every frame Nixie is drawn, `look` gets the frame
  * the Director filled, the driver, and a twin driver fed the same frames with the drop not heard.
  */
 function dropInto(bpm: number, look: (f: Frame, d: NixieDriver, twin: NixieDriver) => void): void {
@@ -484,14 +485,15 @@ function dropInto(bpm: number, look: (f: Frame, d: NixieDriver, twin: NixieDrive
   let dir: Director;
   try { dir = new Director([rest, nx], 0, 1); } finally { Math.random = random; }
   assert.equal(dir.cur.scene, rest, 'the rest show opens the set');
+  dir.rehearse('drop', [rest, nx]);
   const a = audio();
   a.bpm = bpm;
   const spb = 60 / bpm;
   let t = 0, last = -1, dropped = false;
-  while (t < 51.5 * spb) {
+  while (t < 19.5 * spb) {
     t += 1 / 60;
     const bp = t / spb, bi = Math.floor(bp);
-    const drop = !dropped && bi >= 48;
+    const drop = !dropped && bi >= 16;
     if (drop) dropped = true;
     a.time = t; a.dt = 1 / 60; a.beatPos = bp; a.beatIndex = bi; a.beatPhase = bp - bi; a.beatInBar = bi % 4;
     a.barPhase = (bi % 4 + a.beatPhase) / 4;
