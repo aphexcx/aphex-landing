@@ -337,15 +337,15 @@ export function collide(noise: Uint8Array): Encounter {
   return { data, tex, path, normalB: new THREE.Vector3(ey[0], ey[1], ey[2]), axisB: new THREE.Vector3(ex[0], ex[1], ex[2]) };
 }
 
-/** Catmull-Rom through keys of `n` numbers a key: the stars' and the second heart's way through the encounter. */
-function along(out: THREE.Vector3, data: Float32Array, stride: number, step: number, at: number, e: number): THREE.Vector3 {
+/** Where the second heart is at key `e` of the encounter (Catmull-Rom through its path, as the shaders do it for the stars). */
+function heartAt(out: THREE.Vector3, path: Float32Array, e: number): THREE.Vector3 {
   const c = Math.max(0, Math.min(ENC_END, e)), k = Math.min(ENC_END - 1, Math.floor(c)), f = c - k;
-  const q = [Math.max(0, k - 1), k, k + 1, Math.min(ENC_END, k + 2)].map(function (j) { return j * stride + at * step; });
-  const p = function (o: number): number {
-    const a = data[q[0] + o], b = data[q[1] + o], g = data[q[2] + o], d = data[q[3] + o];
-    return b + 0.5 * f * (g - a + f * (2 * a - 5 * b + 4 * g - d + f * (3 * (b - g) + d - a)));
-  };
-  return out.set(p(0), p(1), p(2));
+  const k0 = Math.max(0, k - 1) * 3, k1 = k * 3, k2 = k1 + 3, k3 = Math.min(ENC_END, k + 2) * 3;
+  for (let o = 0; o < 3; o++) {
+    const a = path[k0 + o], b = path[k1 + o], g = path[k2 + o], d = path[k3 + o];
+    out.setComponent(o, b + 0.5 * f * (g - a + f * (2 * a - 5 * b + 4 * g - d + f * (3 * (b - g) + d - a))));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -788,7 +788,7 @@ void main() {
   r = length(g);
   float lr = log(r + 0.5), s = atan(g.y, g.x) + 2.7 * lr;
   vec4 n1 = texture2D(uNoise, g * 0.021 + vec2(0.2, 0.7));
-  vec4 n2 = texture2D(uNoise, g.yx * 0.075 + vec2(0.6, 0.1));
+  vec4 n2 = texture2D(uNoise, g.yx * 0.064 + vec2(0.6, 0.1)), n3 = texture2D(uNoise, g * 0.21 + n2.rg * 0.05);
   float ph = 2.0 * s + (n1.r - 0.5) * 3.4;
   float cp = 0.5 + 0.5 * cos(ph);
   float arm = cp * cp * cp;
@@ -796,7 +796,7 @@ void main() {
   float env = smoothstep(2.5, 8.0, r) * exp(-r / 14.0) * smoothstep(40.0, 26.0, r);
   float dust = exp(-(lane * (0.5 + 4.0 * n2.g * n1.g) + 1.6 * n1.g * n2.g * n2.g) * 1.7);
   float torn = mix(1.0, smoothstep(0.35, 0.7, n1.b + 0.35 * n2.b), clamp(uOthTear, 0.0, 1.0));
-  vec3 col = mix(uOthCore, uOthArm, smoothstep(4.0, 15.0, r)) * env * (0.16 + 0.2 * cp + arm * (0.3 + 5.0 * n1.b * n2.b * n2.b)) * dust * torn;
+  vec3 col = mix(uOthCore, uOthArm, smoothstep(4.0, 15.0, r)) * env * (0.16 + 0.2 * cp + arm * (0.35 + 2.7 * smoothstep(0.25, 0.95, n1.b * 0.5 + n2.b * 0.4 + n3.b * 0.25))) * (0.7 + 0.6 * n3.a) * dust * torn;
   col += uOthKnot * env * arm * pow(n2.a, 4.0) * n1.b * 9.0 * torn;
   col += uOthCore * (exp(-r * r / 5.0) * 1.7 + exp(-r * r / 34.0) * 0.55 + exp(-r / 7.0) * 0.16) * uBreath * mix(0.7, 1.0, dust);
   gl_FragColor = vec4(col * uOthI, 1.0);
@@ -1821,7 +1821,7 @@ export class Galaxy implements Scene {
     this.q0.setFromRotationMatrix(m.lookAt(at, this.moonPose.look, this.moonPose.up));
     this.q1.setFromRotationMatrix(m.lookAt(now, pose.look, pose.up));
     const turn = this.q1.multiply(this.q0.invert());
-    [u.uMoonU.value, u.uMoonE.value, u.uMoonN.value].forEach(function (v) { v.applyQuaternion(turn); });
+    u.uMoonU.value.applyQuaternion(turn); u.uMoonE.value.applyQuaternion(turn); u.uMoonN.value.applyQuaternion(turn);
     u.uMoonC.value.sub(at).applyQuaternion(turn).add(now).addScaledVector(u.uMoonU.value, -13 * Math.pow(1 - there, 1.6));
   }
 
@@ -1891,7 +1891,7 @@ export class Galaxy implements Scene {
     // ---- the second galaxy ----
     const eB = this.encB, q = eB < 0 ? eB / ENC_FAR : 0;
     u.uBFar.value.set(B_FROM[0], B_FROM[1], B_FROM[2]).multiplyScalar(q * (0.45 + 0.55 * q));
-    const B = along(this.bAt, this.enc.path, 3, 1, 0, eB).add(u.uBFar.value);
+    const B = heartAt(this.bAt, this.enc.path, eB).add(u.uBFar.value);
     u.uTide.value.set(B.x, B.z, -0.42 * smooth(0, 9, eB) * (1 - smooth(ENC_HIT, ENC_HIT + 6, eB)) * this.bVis, 0);
     const cr = Math.cos(this.rotA), sr = Math.sin(this.rotA);
     const turn = (v: THREE.Vector3): THREE.Vector3 => v.set(cr * v.x - sr * v.z, v.y, sr * v.x + cr * v.z);
@@ -1968,9 +1968,7 @@ export class Galaxy implements Scene {
     this.logo.rotation.set(-pitch, yaw, 0.03 * Math.sin(f.t * 0.13) * (1 - lv.blaze), 'YXZ');
     if (lv.moon > 0.01 || lv.blaze > 0.01) {
       // over the moon, and at the hit, it stands upright in the frame
-      this.logo.updateMatrixWorld();
-      const m0 = this.logo.quaternion.clone(), m1 = cam.quaternion;
-      this.logo.quaternion.copy(m0.slerp(m1, Math.max(0.75 * smooth(0, 1, lv.moon) * w, lv.blaze)));
+      this.logo.quaternion.slerp(cam.quaternion, Math.max(0.75 * smooth(0, 1, lv.moon) * w, lv.blaze));
     }
     // edge to edge: 0.94 of the frame, breathing out on the hit
     const wide = 0.92 * 2 * D1 * tanH * cam.aspect / (2 * LOGO_HW) * (hit ? 1 + 0.09 * Math.exp(-beatsIn * 2.2) * smooth(0, 0.12, beatsIn) : 1);
