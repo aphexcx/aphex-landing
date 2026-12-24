@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMap, Correction, readAnalysis, storyAt, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
-import { unusable } from '../tools/map-drawing';
+import { correctionOf, unusable } from '../tools/map-drawing';
 import { madeUp, Options, phrasesOf, Section } from './made-up-tracks';
 
 /** 'intro 1, groove 17': each chapter and the bar it starts in (bar 1: the first downbeat; a pickup belongs to it). */
@@ -314,6 +314,46 @@ test('a correction replaces the computed chapters', function () {
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(1))).source, 'corrected');
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(-1))).source, 'corrected');
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(9))).source, 'computed');
+});
+
+test('the shapes a track can have are taken as a correction, a drop or a build left behind is refused', function () {
+  const a = madeUp([['full', 140]]);
+  const list = function (words: string): Correction['starts'] { // 'build 25, drop 33'
+    return words.split(', ').map(function (w) { const [chapter, bar] = w.split(' '); return { chapter: chapter as Correction['starts'][0]['chapter'], bar: Number(bar) }; });
+  };
+  const right: [string, string, string][] = [
+    ['a second build and drop straight after the peak', 'intro 1, build 25, drop 33, build 65, drop 73, outro 120', 'intro 1, build 25, drop 33, peak 37, build 65, drop 73, peak 77, outro 120'],
+    ['the same, the peaks written', 'intro 1, build 25, drop 33, peak 37, build 65, drop 73, peak 77, outro 120', 'intro 1, build 25, drop 33, peak 37, build 65, drop 73, peak 77, outro 120'],
+    ['the same, typed out of order', 'build 65, drop 73, intro 1, build 25, drop 33, outro 120', 'intro 1, build 25, drop 33, peak 37, build 65, drop 73, peak 77, outro 120'],
+    ['a breakdown between', 'intro 1, build 25, drop 33, breakdown 57, build 65, drop 73', 'intro 1, build 25, drop 33, peak 37, breakdown 57, build 65, drop 73, peak 77'],
+    ['three drops in a row', 'groove 1, build 17, drop 25, build 41, drop 49, build 65, drop 73', 'groove 1, build 17, drop 25, peak 29, build 41, drop 49, peak 53, build 65, drop 73, peak 77'],
+    ['a second build as soon as the drop is over', 'build 25, drop 33, build 37, drop 45', 'intro 1, build 25, drop 33, build 37, drop 45, peak 49'],
+    ['a second drop with no build', 'build 25, drop 33, drop 73', 'intro 1, build 25, drop 33, peak 37, drop 73, peak 77'],
+  ];
+  const wrong: [string, string, RegExp][] = [
+    ['a drop moved before its own build', 'breakdown 49, build 73, drop 69, outro 120', /build at bar 73.*after the drop at bar 69/],
+    ['the same, another build and drop later', 'build 25, drop 21, build 65, drop 73', /build at bar 25.*after the drop at bar 21/],
+    ['the same, a breakdown between', 'build 25, drop 21, breakdown 57, build 65, drop 73', /build at bar 25.*after the drop at bar 21/],
+    ['a build left behind when its drop was taken out', 'build 25, drop 33, build 65, outro 120', /build at bar 65.*after the drop at bar 33/],
+    ['a build left behind at the end', 'build 25, drop 33, build 65', /build at bar 65.*after the drop at bar 33/],
+  ];
+  const bad: string[] = [];
+  for (const [name, typed, want] of right) {
+    const file = [{ id: a.id, starts: list(typed) }], said = unusable(file, [a]), got = chapters(buildMap(a, file), a);
+    if (said.length) bad.push(`${name}: refused: ${said.join('; ')}`);
+    if (got !== want) bad.push(`${name}: ${got}`);
+  }
+  for (const [name, typed, want] of wrong) {
+    const file = [{ id: a.id, starts: list(typed) }], said = unusable(file, [a]);
+    if (said.length !== 1 || !want.test(said[0])) bad.push(`${name}: ${said.join('; ') || 'nothing said'}`);
+    if (buildMap(a, file).source !== 'computed') bad.push(name + ': the map used it');
+  }
+  // no map the tool draws may be refused when it comes back as a correction
+  for (const c of CASES) {
+    const t = madeUp(c.track, Object.assign({ phrases: phrasesOf(c.track) }, c.o)), m = buildMap(t), file = [correctionOf(t, m)];
+    if (unusable(file, [t]).length || chapters(buildMap(t, file), t) !== chapters(m, t)) bad.push(`${c.name}: its own map comes back as ${chapters(buildMap(t, file), t)}`);
+  }
+  assert.equal(bad.length, 0, '\n' + bad.join('\n'));
 });
 
 test('a slip in the corrections file never throws: the show plays the computed map, and the check names the slip', function () {
