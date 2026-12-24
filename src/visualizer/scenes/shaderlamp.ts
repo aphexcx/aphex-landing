@@ -634,10 +634,11 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     }
     if (t < 0.1 || t > tmax) continue;
     vec3 o = ro + rd * t - S;
-    o -= T * dot(o, T);
+    float past = dot(o, T);                                    // over 0 only where the string has ended already
+    o -= T * past;
     float dist = length(o), y = 2.0 * x - 1.0;
     float r = (0.013 + 0.006 * h + 0.05 * y * y * y * y) * uMore.x * smoothstep(0.1, 0.9, t), px = t * pixK;
-    float cov = (1.0 - smoothstep(max(r - px, 0.0), r + px, dist)) * min(1.0, r / px) * smoothstep(0.0, 0.03, x);
+    float cov = (1.0 - smoothstep(max(r - px, 0.0), r + px, dist)) * min(1.0, r / px) * smoothstep(0.0, 0.03, x) * (1.0 - smoothstep(0.03, 0.08, abs(past)));
     cov *= smoothstep(0.0, 0.16, tmax - t);                    // it grows out of what it meets
     if (cov < 0.004) continue;
     vec3 Q = S + vec3(0.0, 0.0, -0.2);                         // in the world
@@ -791,7 +792,8 @@ void main() {
     // its own exit and entrance: beyond the lamp's reach the tunnel is dark, a rim of its light at the edge
     if (uMove > 0.0) {
       vec2 rc = reach(p);
-      col = col * rc.x + lift(mix(uColB, uColA, 0.25), 0.5) * rc.y * uEdge.z * (0.35 + 0.65 * diff) * gain;
+      float vv = smoothstep(0.42, 0.56, v1.r) + 0.5 * v2.r * v2.r;
+      col = col * rc.x + mix(veinC, lampC, 0.3) * rc.y * uEdge.z * (0.08 + 0.12 * diff + 1.1 * vv) * (0.35 + 0.65 * min(uLight.x * 2.0 + uVein.y * 0.4, 1.0)) * gain;
     }
   }
   col = max(col, 0.0);
