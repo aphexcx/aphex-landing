@@ -2,7 +2,8 @@
 //
 //   intro      drifting dust; a few sparks find each other, then more, until a faint logo gathers
 //   groove     the logo is alive: small, made of sparks, hopping on every kick, a swarm circling it that takes a new
-//              shape every phrase (a halo, a planetary ring, a double helix, echoes of the logo, a vortex)
+//              shape every phrase (a halo, a planetary ring, a double helix, echoes of the logo, a vortex, a knotted
+//              ribbon, crossing orbits)
 //   breakdown  a slow wind takes it apart from one end, its letters burning away like paper; we float in the cloud of
 //              ash among big soft lights
 //   build      the ash turns: a slow whirl, then a storm, tighter and brighter, falling into one burning point
@@ -47,7 +48,7 @@ const BIG = 2.4;            // how many times bigger the logo stands after the d
 const LAG = 0.05;           // seconds: a streak reaches back this far
 const HIST = 24;            // snapshots kept for the streaks
 const TRAVEL_WRAP = 1024;   // every travel-driven pattern repeats within this many beats
-const SHAPES = 5;           // halo, ring, helix, echo, vortex
+const SHAPES = 7;           // halo, ring, helix, echo, vortex, knot, orbits
 const NVEC = 9;             // the state the streaks are drawn from: St, nine vec4
 const STATE = NVEC * 4;
 
@@ -75,6 +76,7 @@ uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
 uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
 uniform float uStakes;         // the second drop's phoenix has a second pair of wings
+uniform float uHush;           // the breath before a drop that is known to come: everything draws in
 uniform vec3 uLogoA, uLogoB, uSwA, uSwB, uHot;
 uniform vec3 uFireA, uFireB, uFireC;   // the fire: its hottest, its body, its dying edge
 attribute vec4 aA, aB, aC;
@@ -157,17 +159,20 @@ vec4 cloudOf(vec4 q, St s) {
   p += 1.5 * sin(p.zxy * 0.47 + vec3(2.3, 0.4, 5.2) - t * vec3(0.15, 0.11, 0.17));
   p += 0.75 * sin(p.yzx * 1.03 + vec3(4.1, 2.2, 0.7) + t * vec3(0.21, 0.26, 0.19));
   p += 0.3 * sin(p.zxy * 2.3 + vec3(1.1, 5.2, 3.7) - t * vec3(0.33, 0.29, 0.37));
+  // a kick, where there is one (the intro), runs out through it as a front of light
+  float front = 1.0 + 3.0 * shock(length(p), s, 0.35, 1.5);
   // thick and thin places, so the cloud has banks and gaps
   float bank = 0.5 + 0.5 * sin(p.x * 0.33 + 1.3 * sin(p.y * 0.4 + t * 0.07)) * sin(p.y * 0.52 + p.z * 0.21 + t * 0.09);
-  return vec4(p, smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.92, 1.0, k)) * (0.2 + 1.5 * bank * bank) * thick);
+  return vec4(p, smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.92, 1.0, k)) * (0.2 + 1.5 * bank * bank) * thick * front);
 }
 // The way there: first off on the wind, then spread into the cloud.
 vec3 toCloud(vec3 p, vec3 cloud, float g, vec3 q, float t) {
   float k = smoothstep(0.2, 1.0, g);
   return mix(p + windOf(g * 0.75, q, t), cloud, k * k);
 }
-// The storm: arms of ash wound round one point, falling into it as they turn, inside a shell of sparks on orbits of
-// their own; from as wide as the picture down to one burning point as it tightens. w: its light.
+// The storm: three thin whirls of ash inside each other, each leaning its own way, falling into one point as they
+// turn, and streams of ash pulled in from all round; from wider than the picture down to one burning point as it
+// tightens. w: its light.
 vec4 stormOf(vec4 q, float r2, St s) {
   float T = s.f.w;
   float R = mix(15.0, 0.5, T * (2.0 - T));
@@ -175,22 +180,32 @@ vec4 stormOf(vec4 q, float r2, St s) {
   float out1 = 1.0 - k;
   float rad = R * sqrt(out1) * (0.35 + 0.65 * out1) + 0.05;
   vec3 p;
-  if (r2 < 0.72) {
-    float arm = floor(q.y * 4.0) * 0.25;
-    float a = (arm + (fract(q.y * 4.0) - 0.5) * 0.13 * (0.5 + 0.8 * out1)) * TAU - 2.4 * log(out1 + 0.05) + s.h.y;
-    float th = (q.z - 0.5) * (0.35 + 0.65 * abs(q.z - 0.5)) * (1.4 + 3.4 * out1 * (1.0 - T)) * R * 0.16;
-    p = vec3(cos(a) * rad, th + 0.05 * R * sin(a * 2.0 + s.a.x), sin(a) * rad);
+  float heat;
+  if (r2 < 0.66) {
+    float i = floor(r2 * 4.5454);
+    float n = 7.0 + 2.0 * i, arm = floor(q.y * n) / n;
+    float a = (arm + (fract(q.y * n) - 0.5) * (0.018 + 0.030 * out1)) * TAU - 3.1 * log(out1 + 0.06) + s.h.y * (1.0 + 0.18 * i) + i * 0.8;
+    float r3 = rad * (0.82 + 0.20 * i) * (1.0 + 0.10 * sin(a * 3.0 + s.a.x * 1.3 + i));
+    float wave = 0.20 * r3 * sin(a + i * 2.1 + s.a.x * 0.6);
+    p = vec3(cos(a) * r3, wave + (q.z - 0.5) * (0.10 + 0.05 * R * out1), sin(a) * r3);
+    float lean = (i - 1.0) * (0.62 - 0.25 * T);
+    p.yz = rot(lean * cos(s.a.x * 0.17 + i)) * p.yz;
+    p.xy = rot(lean * sin(s.a.x * 0.13 + i * 1.7) + (i - 1.0) * 0.28) * p.xy;
+    heat = 1.0 + 1.3 * k * k;
   } else {
-    float z = 1.0 - 2.0 * q.z, rr = sqrt(max(0.0, 1.0 - z * z));
-    float a = q.y * TAU + s.h.y * (0.5 + 0.5 * q.w);
-    vec3 u = vec3(cos(a) * rr, sin(a) * rr, z);
-    u.xy = rot(q.w * 6.0) * u.xy;
-    p = u * (0.45 * R + 0.55 * rad) * 0.8;
+    float id = floor(q.y * 58.0);
+    float z = 1.0 - 2.0 * hash11(id * 1.7 + 2.0), rr = sqrt(max(0.0, 1.0 - z * z));
+    float a = hash11(id * 3.3 + 5.0) * TAU + s.h.y * (0.30 + 0.25 * hash11(id * 5.1)) + 2.8 * k * k;
+    float far = R * 2.3 * out1 * (0.35 + 0.65 * out1) + 0.05;
+    p = vec3(cos(a) * rr, z * 0.85, sin(a) * rr) * far + (vec3(q.z, q.w, fract(q.z * 31.0)) - 0.5) * (0.06 + 0.085 * far);
+    heat = 0.9 + 2.0 * k * k;
   }
-  p.yz = rot(-0.62 - 0.10 * sin(s.a.x * 0.31) - 0.25 * T) * p.yz;
+  p.yz = rot(-0.55 - 0.10 * sin(s.a.x * 0.31) - 0.2 * T) * p.yz;
   p.xy = rot(0.16 * sin(s.a.x * 0.23)) * p.xy;
+  // it beats with the music, harder as it tightens; and draws one last breath in before the drop
+  p *= (1.0 + 0.16 * T * exp(-uPhase * 5.0)) * (1.0 - 0.75 * uHush);
   // what falls in glows; and the tighter it is the more light falls on the same place: each spark gives less of it
-  float heat = (1.0 + 1.3 * k * k) * smoothstep(0.0, 0.1, k) * (1.0 - smoothstep(0.93, 1.0, k));
+  heat *= smoothstep(0.0, 0.1, k) * (1.0 - smoothstep(0.93, 1.0, k));
   return vec4(p, heat * mix(1.5, 0.08, sqrt(T)));
 }
 // How far into the storm a spark is: each is caught at its own moment.
@@ -277,7 +292,7 @@ vec4 logoPos(St s) {                                          // w: its light th
   float dd = length(p.xy);
   float wave = shock(dd, s, 1.5, 1.0);
   p += vec3(p.xy / max(dd, 0.3) * 0.06, 0.18) * wave;
-  p = p * vec3(big, big, 0.6 + 0.4 * big) + vec3(0.0, s.b.w, 0.0);
+  p = p * vec3(big, big, 0.75 + 0.25 * big) + vec3(0.0, s.b.w, 0.0);
   float light = 1.0;
   if (s.f.x > 0.0) {                                          // gone to ash
     float g = ashOf(s, aA.x, own());
@@ -286,12 +301,12 @@ vec4 logoPos(St s) {                                          // w: its light th
       p = toCloud(p, q.xyz, g, aB.zwy, t);
       light = mix(1.0 + 1.6 * sin(min(1.0, g * 2.0) * PI), q.w * 0.55, smoothstep(0.1, 0.8, g));
       // a few of the walls' sparks find their way back to the letters for a moment, and lose it again
-      float back = s.i.x * step(1.5, aA.w) * step(aB.z, 0.30);
+      float back = s.i.x * step(1.5, aA.w) * step(aB.z, 0.62);
       if (back > 0.0) {
         float m = smoothstep(aB.w * 0.6, aB.w * 0.6 + 0.4, back);
-        vec3 seatAt = aA.xyz * 1.5 + 0.16 * vec3(sin(t * 0.9 + aB.y * 40.0), cos(t * 0.8 + aB.x * 40.0), sin(t * 0.7 + aB.w * 40.0));
+        vec3 seatAt = aA.xyz * 1.12 + 0.07 * vec3(sin(t * 0.9 + aB.y * 40.0), cos(t * 0.8 + aB.x * 40.0), sin(t * 0.7 + aB.w * 40.0));
         p = mix(p, seatAt, m) + vec3(0.0, sin(m * PI) * 0.8, 0.0);
-        light = mix(light, 0.9, m);
+        light = mix(light, 0.75, m);
       }
     }
   }
@@ -410,6 +425,24 @@ vec4 shape(float s, St st) {
     vec3 q = vec3(aC.xy * sc2, -0.5 - k * 9.0) + (aB.xyz - 0.5) * 0.04 * sc2;
     return vec4(q, sin(k * PI) * 1.2);
   }
+  if (s > 4.5 && s < 5.5) {
+    // knot: one ribbon tied round the logo, sliding along itself
+    float a = r.x * TAU, b = a * 3.0 + spin * 1.2;
+    float R = 7.6 + 2.1 * cos(b);
+    float edge = r.y * 2.0 - 1.0;
+    vec3 q = vec3(cos(a * 2.0 + spin * 0.5) * R * 1.15, sin(b) * 3.0 + edge * 0.55 * cos(a + spin), sin(a * 2.0 + spin * 0.5) * (R + edge * 0.7));
+    return vec4(q + (aB.xyz - 0.5) * 0.09, 0.55 + 0.9 * edge * edge * edge * edge);
+  }
+  if (s > 5.5) {
+    // orbits: rings at angles of their own, on each of them two comets chasing each other
+    float i = floor(r.x * 7.0), tail = r.y;
+    float th = floor(r.z * 2.0) * PI + (mod(i, 2.0) < 0.5 ? 1.0 : -1.0) * (spin * (1.5 + 0.17 * i) - tail * 2.7) + i * 0.9;
+    float rad = 6.4 + 0.62 * i + (r.w - 0.5) * 0.34 * (0.25 + tail);
+    vec3 q = vec3(cos(th) * rad, (aB.y - 0.5) * 0.30 * (0.25 + tail), sin(th) * rad);
+    q.yz = rot(0.5 + i * 0.449) * q.yz;
+    q.xz = rot(i * 0.7) * q.xz;
+    return vec4(q, 0.25 + 1.9 * (1.0 - tail) * (1.0 - tail));
+  }
   // vortex: a spiral tunnel pouring out from behind the logo and past the camera
   float zz = 14.0 - mod(r.x * 80.0 - tr * 2.5, 80.0);
   float rad = 6.2 + 1.1 * sin(zz * 0.13 + t * 0.4) + (r.z - 0.5) * 1.4;
@@ -442,8 +475,9 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
   float a3 = mix(0.70 + 0.46 * b3, -0.92 + 0.04 * b3, fold);
   a1 += pair * air * 0.34; a2 += pair * air * (0.62 - 0.10 * b2); a3 += pair * air * (0.50 - 0.16 * b3);
   float l1 = 4.6, l2 = mix(5.0, 7.2, fold), l3 = mix(4.4, 4.8, fold);
-  vec2 arm = vec2(2.2, 0.3) + along(a1) * l1 * clamp(u * 3.0, 0.0, 1.0) + along(a2) * l2 * clamp(u * 3.0 - 1.0, 0.0, 1.0)
-           + along(a3) * l3 * clamp(u * 3.0 - 2.0, 0.0, 1.0);
+  vec2 j0 = vec2(2.2, 0.0), j1 = j0 + along(a1) * l1 * 1.25, j2 = j1 + along(a2) * l2, j3 = j2 + along(a3) * l3 * 1.15;
+  float iu = 1.0 - u;                                        // one curve from the shoulder to the hand
+  vec2 arm = j0 * (iu * iu * iu) + j1 * (3.0 * iu * iu * u) + j2 * (3.0 * iu * u * u) + j3 * (u * u * u);
   float z = -1.4 - 1.2 * u - 1.6 * pair;
   vec2 p;
   float v;
@@ -484,6 +518,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     heat = mix(1.0, 0.34, vb) * (w == 0.0 ? 1.8 : 1.0) * (0.75 + 0.5 * seed);
     heat *= smoothstep(0.0, 0.04, flow) * (1.0 - smoothstep(0.86, 1.0, flow));
   }
+  heat *= mix(0.22, 1.0, smoothstep(0.02, 0.40, u));        // at the shoulder all the feathers' roots meet: each gives less
   // the whole wing swings to the front as it comes down
   float reach = (p.x - 2.2) * 0.075;
   z += reach * reach * mix(3.0 - 4.5 * b2, 3.0, fold);
@@ -577,7 +612,7 @@ void main() {
   c = mix(c, cw, look.x);
   float mv = fadeOf(awayOf(s.e.x, aC.x, own())) * min(1.0, burstOf(s.e.y, own()));   // its own move's light
   float b = 0.085 * (1.0 + 2.0 * s.f.x * (1.0 - look.x)) * clamp(q1.w, 0.0, 3.0) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
-  b *= mix(1.0, 4.2, look.x) * mix(1.0, 0.45, s.g.y * look.x);   // folded, the wings are embers too
+  b *= mix(1.0, 2.7, look.x) * mix(1.0, 0.7, s.g.y * look.x);   // folded, the wings are embers too
   float g = glintOf(aB.y, s.a.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
 }`;
@@ -616,6 +651,8 @@ void main() {
              * (1.0 - smoothstep(0.0, 0.3, ashOf(s, aA.x, own())));
   vec3 c = mix(uHot, mix(uLogoB, uSwB, 0.5), smoothstep(0.0, 0.5, age));
   c = mix(c, mix(mix(uFireA, uFireB, smoothstep(0.0, 0.25, age)), uFireC, smoothstep(0.35, 0.9, age)), max(fire, coal));
+  float plume = 0.5 + 0.5 * sin(p1.x * 0.9 + 1.4 * sin(p1.y * 0.55 - s.a.x * 1.7) + s.a.x * 0.3) * sin(p1.y * 0.7 - s.a.x * 2.3 + p1.x * 0.31);
+  fade *= mix(1.0, 0.12 + 1.5 * plume * plume, fire * smoothstep(0.05, 0.25, age));
   float b = 0.28 * fade * (0.7 + 0.5 * uBeat * uInt + 0.4 * uHigh) * (1.0 + 0.5 * fire);
   emit(p1, p0, 0.016 * (1.0 - 0.6 * age) * (0.6 + 0.8 * aB.w) * (1.0 + 0.9 * fire), c * b, 0.0, 0.0, uMaxStreak, 1.0, 1.0);
 }`;
@@ -625,7 +662,8 @@ const BLAST_VS = HEAD + /* glsl */ `
 // an ellipse just outside the logo's outline, growing from there
 vec3 blastPos(float R, St s) {
   float a = aA.x * TAU;
-  float k = R * (0.92 + 0.16 * aB.x);
+  float wide = clamp((s.e.z - 1.0) / 1.4, 0.0, 1.0);
+  float k = R * mix(0.92 + 0.16 * aB.x, 0.35 + 1.3 * aB.x, wide);
   return vec3(cos(a) * (5.9 * s.e.z + k), sin(a) * (1.75 * s.e.z + k * 0.7), (aB.y - 0.5) * 0.3 * (1.0 + R * 0.1) - 0.3)
          * burstOf(s.e.y, aB.z);                 // its own move: out of the drop's point with the rest
 }
@@ -638,7 +676,7 @@ void main() {
   if (R0 > R1) p0 = p1;                         // a new kick restarts the ring: no streak back across the screen
   // (as the logo comes apart its ring goes out with it)
   float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8 * (1.0 - s.e.x) * (1.0 - s.f.x) * min(1.0, burstOf(s.e.y, aB.z));
-  vec3 c = mix(uHot, uLogoB, aB.z * 0.7);
+  vec3 c = mix(mix(uHot, uLogoB, aB.z * 0.7), uFireB, s.e.w * 0.7);
   emit(p1, p0, 0.016 + 0.01 * aB.w, c * b, 0.0, 0.0, uMaxStreak * 1.4, 0.6, 1.0);
 }`;
 
@@ -688,7 +726,7 @@ void main() {
   float lit = exp(-sq(p1.x * 0.085) - sq(p1.z * 0.14));
   c += mix(uFireC, uFireB, lit) * lit * fog * (s.e.w * (0.9 + 0.7 * uKickG) + s.h.w * (0.35 + 0.6 * uKickG));
   c += mix(uFireB, uFireA, lit) * exp(-r * 0.22) * fog * s.f.z * s.f.w * 1.2;
-  c *= 1.0 - 0.92 * s.f.x * (1.0 - s.f.z * s.f.w);
+  c *= 1.0 - 0.92 * s.f.x * (1.0 - s.f.y) * (1.0 - s.f.z * s.f.w);
   // its own move: out of the burst it comes back behind the front, a ring of light running out on it
   float pt = s.e.y;
   c = c * revealOf(r, pt) + uLogoA * fog * pt * 0.9 * exp(-sq((r - 80.0 * (1.0 - pt * pt * pt)) * 0.3));
@@ -719,8 +757,8 @@ vec4 birdPos(St s) {
   if (aA.y > 0.66) {                                  // the fire it trails
     float k = aA.z;
     p = pathOf(h, a - way * (0.03 + k * 0.42)) + right * flank * rank * 1.25;
-    p += vec3(sin(s.a.x * 3.0 + k * 9.0 + h.w * 30.0), cos(s.a.x * 2.6 + k * 11.0), 0.0) * k * 0.28 + (aB.xyz - 0.5) * (0.10 + k * 0.6);
-    light = 0.55 * (1.0 - k) * (1.0 - k);
+    p += vec3(sin(s.a.x * 1.3 + k * 3.0 + h.w * 30.0), cos(s.a.x * 1.1 + k * 3.5), 0.0) * k * 0.2 + (aB.xyz - 0.5) * (0.10 + k * 1.1);
+    light = 0.36 * (1.0 - k) * (1.0 - k);
   } else {
     float w = aA.y / 0.33 - 1.0, aw = abs(w), chord = aA.z;
     float flap = sin(TAU * (s.g.z * 2.0 - rank * 0.07 + h.w * 0.2));
@@ -805,6 +843,7 @@ uniform vec3 uSkyA, uSkyB, uFireA, uFireB, uFireC;
 uniform float uShaft, uClock;
 uniform vec4 uAir;       // mist of the breakdown, smoke of the fire, the storm's heart, the burst
 uniform float uBurstR;   // how far the burst's front has run out, in frame heights
+uniform float uHush;
 varying vec2 vNdc;
 void main() {
   vec4 v = uInvProj * vec4(vNdc, 1.0, 1.0);
@@ -849,7 +888,9 @@ void main() {
     float core = exp(-l * l * mix(18.0, 260.0, T)) * (0.25 + 3.2 * T * T) + exp(-l * mix(5.0, 7.5, T)) * 0.42 * T;
     float spike = exp(-abs(q.y) * 90.0) * exp(-abs(q.x) * mix(6.0, 2.2, T)) * T * T * 0.9;
     float fan = pow(vn(vec3(dq * 5.0, uClock * 0.5)), 4.0) * exp(-l * 2.4) * T * 1.1;
-    col += (mix(uFireB, uFireA, min(1.0, core * 1.3)) * core + uFireA * spike + uFireB * fan) * pulse;
+    col *= 1.0 - 0.7 * uHush;
+    core *= 1.0 - 0.8 * uHush * smoothstep(0.0, 0.10, l);
+    col += (mix(uFireB, uFireA, min(1.0, core * 1.3)) * core + uFireA * spike * (1.0 - 0.6 * uHush) + uFireB * fan * (1.0 - uHush)) * mix(pulse, 1.0, uHush);
   }
   // the burst: one great light, and its front running out over the sky
   if (uAir.w > 0.0) {
@@ -908,7 +949,7 @@ void main() {
     }
     acc *= 0.19;
     float n = vn2(p * vec2(2.2, 1.0) + w1 * 1.6 - vec2(0.0, t * 2.7)) * 0.6 + vn2(p * vec2(5.3, 2.3) + w2 * 1.2 - vec2(0.0, t * 4.6)) * 0.4;
-    float f = max(0.0, acc * (0.45 + 1.25 * n) - 0.10 * (1.0 - n));
+    float f = max(0.0, acc * (0.15 + 1.75 * n * n) - 0.17 * (1.0 - n));
     vec3 fc = mix(uFireC, uFireB, smoothstep(0.03, 0.30, f));
     fc = mix(fc, uFireA, smoothstep(0.38, 0.8, f) * 0.75);
     col += fc * f * uFlame.x * (0.95 + 0.35 * uFlame.y);
@@ -1114,7 +1155,7 @@ export class Particles extends Base {
     uP: { value: Array.from({ length: NVEC }, () => new THREE.Vector4()) },
     uPrevVP: { value: new THREE.Matrix4() },
     uFocus: { value: 12 }, uAperture: { value: 0.02 }, uGlintP: { value: 0.002 },
-    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 }, uStakes: { value: 0 },
+    uSweep: { value: -99 }, uSweepAmp: { value: 0 }, uMaxStreak: { value: 70 }, uKickG: { value: 0 }, uStakes: { value: 0 }, uHush: { value: 0 },
     uLogoA: { value: new THREE.Color(1, 1, 1) }, uLogoB: { value: new THREE.Color(0.5, 0.5, 0.5) },
     uSwA: { value: new THREE.Color(0.5, 0.5, 0.5) }, uSwB: { value: new THREE.Color(0.2, 0.2, 0.2) },
     uHot: { value: new THREE.Color(1, 1, 1) },
@@ -1325,7 +1366,8 @@ export class Particles extends Base {
       case 'intro':                                   // a few sparks have found each other at once; a few never do
         w.ash = 0.96 - 0.72 * ease(p * 1.05);
         break;
-      case 'groove':
+      case 'groove':                                  // towards its end the first few sparks slip off on the wind
+        w.ash = 0.07 * ease((p - 0.7) / 0.3);
         break;
       case 'breakdown':
         w.ash = 1;
@@ -1410,6 +1452,7 @@ export class Particles extends Base {
     // brings is there at once. A jump into the middle of a drop (a cue) only glides quickly.
     const p = clamp01(st.p);
     const first = this.fresh;
+    this.u.uHush.value = ch === 'build' && st.toDrop !== null && st.toDrop < 2 ? ease(1 - st.toDrop / 2) : 0;
     const hitDrop = ch === 'drop' && (st.entered || this.fresh) && st.beatsIn < 2;
     const w = this.want(ch, p, st.beatsIn);
     const s8 = this.is;
@@ -1613,10 +1656,10 @@ export class Particles extends Base {
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * Math.max(s8.fire, s8.coal));
     this.card.uFlame.value.set(s8.fire * lg, gust, s8.coal);
     this.cardMesh.scale.setScalar(s8.big);
-    this.cardMesh.position.set(0, this.hop, -0.6 * s8.big);
+    this.cardMesh.position.set(0, this.hop, 0.19 * (0.75 + 0.25 * s8.big));   // just behind the body
     this.cardMesh.visible = lg > 0;
     this.bodyMesh.scale.setScalar(s8.big);
-    this.bodyMesh.position.set(0, this.hop, 0.21 * (0.6 + 0.4 * s8.big));
+    this.bodyMesh.position.set(0, this.hop, 0.21 * (0.75 + 0.25 * s8.big));
     // (it burns away with whatever takes the logo: the ash, its own move, or the burst it has not come out of yet)
     const gone = Math.max(s8.ash, Math.min(1, ae * 1.6), pt > 0.25 ? 1 : pt * 4);
     this.bodyU.uBody.value.set(gone, this.gather, Math.max(0.8 * s8.fire, s8.coal) * (0.75 + 0.7 * gust), s8.fire);

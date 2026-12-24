@@ -136,7 +136,7 @@ function sound(s: Show, what: string): void {
 /** Where each chapter comes to rest (two decimals). */
 const RESTS_AT: Record<Chapter, Partial<ReturnType<typeof at>>> = {
   intro: { ash: 0.24, big: 1, fire: 0, wings: 0 },
-  groove: { ash: 0, storm: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0 },
+  groove: { ash: 0.07, storm: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0 },
   breakdown: { ash: 1, storm: 0, fire: 0, coal: 0, wings: 0 },
   build: { ash: 1, storm: 1, tight: 1, fire: 0, wings: 0 },
   drop: { ash: 0, storm: 0, point: 0, big: 2.4, fire: 1, wings: 0.42 },
@@ -153,13 +153,23 @@ test('Particles tells its own story and draws its own bang on the drop', functio
 });
 
 for (const from of CHAPTERS) {
-  test('Particles, from the middle of the ' + from + ' into every other chapter: sound on every frame, and it gets there', function () {
+  test('Particles, from the middle of the ' + from + ' into every other chapter: sound on every frame, no jump, and it gets there', function () {
     for (const to of CHAPTERS) {
       if (to === from) continue;
       for (const mid of [3, 11]) {
         const s = show(0), c = new Clock(140);
         play(s, c, from, mid, 32, null, function () { sound(s, from); });
-        play(s, c, to, 40, 32, from, function (st) { sound(s, from + ' ' + mid + ' beats, ' + to + ' ' + st.beatsIn.toFixed(2)); });
+        let was = at(s);
+        play(s, c, to, 40, 32, from, function (st) {
+          const what = from + ' ' + mid + ' beats, ' + to + ' ' + st.beatsIn.toFixed(2);
+          sound(s, what);
+          const is = at(s);
+          // it glides: nothing the sparks follow jumps, but for the drop's own first frame
+          if (!(to === 'drop' && st.entered)) {
+            for (const k of ['big', 'fire', 'ash', 'storm', 'tight', 'wings', 'fold', 'coal'] as const) assert.ok(Math.abs(is[k] - was[k]) < 0.03, what + ': ' + k + ' jumps from ' + was[k] + ' to ' + is[k]);
+          }
+          was = is;
+        });
         restsAt(s, to, from + ' ' + mid + ' beats, then ' + to);
       }
     }
@@ -186,7 +196,7 @@ test('Particles: a chapter of no length, and one of two beats, divide by nothing
       const s = show(0), c = new Clock(174);
       play(s, c, 'groove', 4, 32, null, function () { /* */ });
       play(s, c, ch, 2, len, 'groove', function () { sound(s, ch + ' of ' + len); });
-      play(s, c, 'groove', 26, 32, ch, function () { sound(s, 'after ' + ch); });
+      play(s, c, 'groove', 34, 32, ch, function () { sound(s, 'after ' + ch); });
       restsAt(s, 'groove', 'after ' + ch + ' of ' + len);
     }
   }
