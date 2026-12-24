@@ -55,8 +55,8 @@ const over = function (spans: [number, number][], a: number, b: number): number 
   return spans.reduce(function (n, s) { return n + Math.max(0, Math.min(b, s[1]) - Math.max(a, s[0])); }, 0);
 };
 
-/** The show learns the room from its first 20 to 30 s: the groove counts from here. */
-const LEARNS = 30;
+/** The show finds the beat again where the recording begins: the groove counts from here (s). */
+const LEARNS = 10;
 export const MOST_RESTED = 0.1;
 
 export function verdict(s: Sections, did: Did): Verdict {
@@ -82,7 +82,7 @@ export function verdict(s: Sections, did: Did): Verdict {
   let answer: Verdict['answer'] = 'yes', why = '';
   if (groove < 45 || !breaks.length) {
     answer = 'cannot tell';
-    why = groove < 45 ? 'it has only ' + Math.round(groove) + ' s of groove after its first half minute' : 'it has no breakdown with a groove before and after it';
+    why = groove < 45 ? 'it has only ' + Math.round(groove) + ' s of groove' : 'it has no breakdown with a groove before and after it';
   } else if (rested > MOST_RESTED * groove) { answer = 'no'; why = 'the show rests through ' + Math.round(100 * rested / groove) + ' % of the groove'; }
   else if (falseDrops > 1) { answer = 'no'; why = falseDrops + ' false drops flash in the groove'; }
   else if (stuck) { answer = 'no'; why = 'the show stays at rest after ' + stuck + ' of ' + breaks.length + ' drops'; }

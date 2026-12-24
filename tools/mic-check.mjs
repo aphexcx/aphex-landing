@@ -7,7 +7,7 @@
 //   1. QuickTime Player, File, New Audio Recording. The arrow beside the red button: the microphone the show will use
 //      (for the laptop's own: MacBook Pro Microphone), quality High.
 //   2. Play one track from about a minute before its breakdown until a minute after its drop, and record all of it:
-//      3 to 5 minutes. Do not touch the volume while it records.
+//      3 to 5 minutes. Leave the volume alone while it records.
 //   3. File, Save. Give that file to this command.
 // Any sound file macOS can read will do (m4a, aif, wav, mp3): afconvert, which every Mac has, opens it.
 //
@@ -64,10 +64,23 @@ let clipped = 0, peak = 0;
 const chunk = new Float32Array(4096);
 for (let at = 0; at < size; at += chunk.length) { src.render(chunk, at); for (const v of chunk) { const a = Math.abs(v); if (a > peak) peak = a; if (a > 0.999) clipped++; } }
 
-const r = T.run(src, { sampleRate: RATE, keepHops: true });
-const bass = new Float32Array(r.hops.length / 3);
-for (let i = 0; i < bass.length; i++) bass[i] = r.hops[3 * i];
-const v = T.verdict(T.sections(bass, 512 / RATE), { rests: T.intervals(r), drops: r.drops });
+// Heard twice, and judged the second time: on the night the page has listened for hours and knows the room
+const HOP = 512, once = Math.floor(size / HOP) * HOP, half = once / RATE;
+const twice = { length: 2 * once, render: function (out, at) {
+  for (let i = 0; i < out.length;) {
+    const from = (at + i) % once, n = Math.min(out.length - i, once - from);
+    if (at + i >= 2 * once) { out.fill(0, i); break; }
+    src.render(out.subarray(i, i + n), from);
+    i += n;
+  }
+} };
+const r = T.run(twice, { sampleRate: RATE, keepHops: true });
+const bass = [];
+for (let i = once / HOP; 3 * i < r.hops.length; i++) bass.push(r.hops[3 * i]);
+const v = T.verdict(T.sections(bass, HOP / RATE), {
+  rests: T.intervals(r).map(function (x) { return [x[0] - half, x[1] - half]; }).filter(function (x) { return x[1] > 0; }),
+  drops: r.drops.map(function (t) { return t - half; }).filter(function (t) { return t > 0; }),
+});
 
 const mmss = function (t) { const s = Math.round(t); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 console.log(basename(file) + ', ' + mmss(size / RATE) + (from ? ' from ' + mmss(from) : '') + (room ? ', ' + T.ROOMS[room].what + ' (a made-up room)' : ''));
