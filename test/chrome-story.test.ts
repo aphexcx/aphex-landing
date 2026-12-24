@@ -402,6 +402,18 @@ test('the shutters slam open on the music\'s bar line, also when the drop starts
   });
 });
 
+test('after a second drop two gates go by in a bar, and they open on its first and its third beat', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  p.play('build', 16); p.play('drop', 16); p.play('peak', 16); p.play('breakdown', 16); p.play('build', 16); p.play('drop', 16); p.play('peak', 8);
+  let was = Array.from(I.S.uDoor.value), on = 0, off = 0;
+  p.play('peak', 64, function (f) {
+    const now = Array.from(I.S.uDoor.value);
+    for (let i = 0; i < NG; i++) if (now[i] > 0 && was[i] === 0) { if (f.audio.beatInBar % 2 === 0 && f.audio.beatPhase < 0.1) on++; else off++; }
+    was = now;
+  }, 72);
+  assert.ok(on >= 26 && off <= 2, on + ' gates open on the beat, ' + off + ' beside it, in 16 bars');
+});
+
 test('one flash a drop, on its first beat, and none anywhere else', function () {
   const h = make(), p = new Player(h), I = inside(h);
   const flash = function (): number { return I.S.uLens.value.z; };
