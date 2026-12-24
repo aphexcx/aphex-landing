@@ -11,15 +11,17 @@
 //   groove     it runs: a wave of light down the shaft on every beat, the rings click round a notch, the logo small
 //              on its plate before the core, the core turning in its gimbals between the claws
 //   breakdown  the power is cut, from both ends into the core. We drift along the wall of the stopped shaft with a
-//              torch, past dead blocks with a few small windows lit; loose parts hang in the air; the core breathes
+//              torch, past dead blocks with a few small windows lit; loose parts hang in the air; the core breathes, and
+//              the small lamps with it. In a long one a whole block comes adrift and crosses in front of the core
 //   build      the grid comes back ring by ring out of the core, a step on every beat; everything turns faster,
 //              sparks and steam, arcs from the claws into the core, and the core goes from an ember to white. When
 //              the drop is known, the last beat before it is a held breath: dark but for the core's rim
 //   drop       the core blows the claws open and the logo comes out of it at us, as wide as the shaft; a shock runs
-//              up the walls and throws the blocks back
+//              up the walls and throws the blocks back; the gimbals fly out past us
 //   peak       overload: the blocks stay thrown back from a wall of running plasma, neighbouring rings spin against
-//              each other, the gimbals go round the giant logo, white-hot sparks and arcs on the kick
-//   outro      it winds down: the panels fail one by one, the metal glows and cools, steam hangs in the shaft
+//              each other, the gimbals go round the giant logo, white-hot sparks and arcs on the kick. Every 64 beats
+//              it goes a step further: hotter, faster, the gimbals and the camera another way
+//   outro      it winds down: the panels go out ring by ring, the metal glows and cools, steam hangs in the shaft
 // The core swells with a voice, when one is known (Story.vocal).
 // A second breakdown and a second drop are the same chapters with more of everything (Story.drops).
 //
@@ -1669,8 +1671,8 @@ export class Machine implements Scene {
    * bursts out of the core and the modules punch home).
    */
   moves: Moves = {
-    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 11, under: 'fade' } },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 8, under: 'fade' } },
+    exit: { break: { own: 11, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
   };
   /** It tells the story itself and draws the drop's bang: the page keeps its hands off its picture. */
   story = { drop: 'own' as const };
