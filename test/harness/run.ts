@@ -44,6 +44,11 @@ export interface Run {
   /** Frames that said onBreakdown, and frames that said onFalseReturn (a return called off). */
   breakdownEvents: number[];
   falseReturns: number[];
+  /** AudioFrame.build per frame, and the frames that said onBuild. */
+  build: Float32Array;
+  buildEvents: number[];
+  /** Frames whose build contradicts itself: outside 0 to 1, outside a breakdown, falling while it goes on, or onBuild anywhere but at its start. */
+  buildFaults: number[];
   /** Frames that contradict themselves: onBreakdown with breakdown false, or two of onDrop, onBreakdown, onFalseReturn. */
   faults: number[];
   scenes: SceneChange[];
@@ -123,7 +128,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   const r: Run = {
     seconds: seconds, fps: fps, off: off, filters: graph.filters,
     times: new Float64Array(nFrames), beatPos: new Float64Array(nFrames), bpm: new Float32Array(nFrames),
-    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames),
+    locked: new Uint8Array(nFrames), breakdown: new Uint8Array(nFrames), peakScene: new Uint8Array(nFrames), build: new Float32Array(nFrames), buildEvents: [], buildFaults: [],
     drops: [], kicks: [], heard: [], breakdownEvents: [], falseReturns: [], faults: [], scenes: [],
   };
   // The engine's own record of its last kick (a private field, read here only to count what it heard)
@@ -140,6 +145,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
   let delivered = 0; // samples handed to the callback
   let drawn = 0;     // when the last frame was drawn
   let skipped = false;
+  let was = 0; // the last drawn frame's build
   let cur = director.cur;
   const seen = new Set([cur]);
   for (let i = 0; i < nFrames; i++) {
@@ -167,7 +173,7 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     if ((opts.renderStalls || []).some(function (w) { return t - off >= w[0] && t - off < w[1]; })) {
       if (i > 0) {
         r.times[i] = t - off; r.beatPos[i] = r.beatPos[i - 1]; r.bpm[i] = r.bpm[i - 1]; r.locked[i] = r.locked[i - 1];
-        r.breakdown[i] = r.breakdown[i - 1]; r.peakScene[i] = r.peakScene[i - 1];
+        r.breakdown[i] = r.breakdown[i - 1]; r.peakScene[i] = r.peakScene[i - 1]; r.build[i] = r.build[i - 1];
       }
       skipped = true;
       continue;
@@ -181,6 +187,10 @@ function drive(src: Source, sr: number, fps: number, opts: RunOpts, setNow: (t: 
     r.bpm[i] = f.bpm;
     r.locked[i] = f.locked ? 1 : 0;
     r.breakdown[i] = f.breakdown ? 1 : 0;
+    r.build[i] = f.build;
+    if (f.onBuild) r.buildEvents.push(t - off);
+    if (!(f.build >= 0 && f.build <= 1) || (f.build > 0 && !f.breakdown) || (f.build > 0 && f.build < was) || f.onBuild !== (f.build > 0 && was === 0)) r.buildFaults.push(t - off);
+    was = f.build;
     if (f.onDrop) r.drops.push(t - off);
     if (f.onKick) r.kicks.push(t - off);
     const fr = f as AudioFrame & { onFalseReturn?: boolean };
@@ -214,6 +224,20 @@ export function intervals(r: Run): [number, number][] {
     if (!b && open >= 0) { out.push([open, r.times[i]]); open = -1; }
   }
   if (open >= 0) out.push([open, Infinity]);
+  return out;
+}
+
+/** The builds of a run: when each began and ended (Infinity: still on at the end), and how high it rose. */
+export function buildsOf(r: Run): { from: number; to: number; top: number }[] {
+  const out: { from: number; to: number; top: number }[] = [];
+  let on = false;
+  for (let i = 0; i < r.times.length; i++) {
+    const b = r.build[i];
+    if (b > 0 && !on) out.push({ from: r.times[i], to: Infinity, top: b });
+    else if (b > 0) out[out.length - 1].top = b;
+    else if (on) out[out.length - 1].to = r.times[i];
+    on = b > 0;
+  }
   return out;
 }
 

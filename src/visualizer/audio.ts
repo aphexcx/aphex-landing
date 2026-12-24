@@ -4,6 +4,8 @@
 // it reconnects the mic if it drops and free-runs when there is no input.
 // What it says about its input comes from samples actually arriving.
 
+import { BuildEar } from './build-ear';
+
 export interface AudioFrame {
   time: number;
   dt: number;
@@ -23,6 +25,7 @@ export interface AudioFrame {
   level: number;
   intensity: number;   // how hard visuals should pump; low in breakdowns
   dropFlash: number;   // 1 at a drop, decays over ~2s
+  build: number;       // 0 outside a build (the way up from a breakdown to its drop); through one it only rises, towards 1
   // State
   micState: 'off' | 'pending' | 'live' | 'denied' | 'error';
   hasSignal: boolean;
@@ -36,6 +39,7 @@ export interface AudioFrame {
   onPhrase: boolean;   // every 16 beats
   onDrop: boolean;
   onBreakdown: boolean;
+  onBuild: boolean;    // a build starts (build leaves 0)
   // The kick that ended a breakdown was a lone hit: back in the breakdown. The engine always sets it;
   // a frame built elsewhere (a scene's or a test's) may leave it out: absent means no call-off
   onFalseReturn?: boolean;
@@ -301,14 +305,18 @@ export class AudioEngine {
   private dropEnv = 0;
   private startTime = -1;
 
+  // The build: it reads what the detector measures and decides, and nothing here reads it back
+  private ear = new BuildEar();
+  private room = { bass: 0, bassRef: 1e-6, highRef: 1e-6 };
+
   state: AudioFrame['micState'] = 'off';
 
   readonly frame: AudioFrame = {
     time: 0, dt: 0, bpm: DEFAULT_BPM, beatPos: 0, beatPhase: 0, beatIndex: 0,
     beatInBar: 0, barPhase: 0, beat: 0, kick: 0, bass: 0, mid: 0, high: 0,
-    level: 0, intensity: 0.6, dropFlash: 0, micState: 'off', hasSignal: false,
+    level: 0, intensity: 0.6, dropFlash: 0, build: 0, micState: 'off', hasSignal: false,
     locked: false, confidence: 0, breakdown: false, onBeat: false, onKick: false, onBar: false,
-    onPhrase: false, onDrop: false, onBreakdown: false, onFalseReturn: false,
+    onPhrase: false, onDrop: false, onBreakdown: false, onBuild: false, onFalseReturn: false,
   };
 
   /**
@@ -461,6 +469,7 @@ export class AudioEngine {
     this.signal = false;
     this.state = 'live';
     this.kbOver();
+    this.ear.clear();
   }
 
   /** Take an input's graph down, and its stream unless the input or spare still uses it. Never the context. */
@@ -662,12 +671,15 @@ export class AudioEngine {
       this.waitKick = -1;
       this.kickWait = -1;
       this.kbOver();
+      this.ear.clear();
     }
+    let calledOff = false;
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
     // and it was a lone hit; nothing heard, no verdict
     if (this.backKick >= 0) {
       const verdict = returnVerdict(hearing, heard !== this.backKick, fullBassHeard, time - this.backKick > proofSec);
       if (verdict) this.endReturn(verdict, time, f);
+      calledOff = verdict === 'called off';
     }
     // In doubt a first kick waits two bars for its second inside the breakdown, then is forgotten
     if (this.waitKick >= 0 && time - this.waitKick > proofSec) this.waitKick = -1;
@@ -749,6 +761,10 @@ export class AudioEngine {
     f.beat = Math.exp(-f.beatPhase * 5.0);
 
     f.breakdown = this.inBreakdown;
+    // A build rises from a breakdown the music went down into, never from the opening's wait for the first kick
+    this.ear.frame(dt * this.bpm / 60, this.inBreakdown && this.breakSince > 0, calledOff);
+    f.build = this.ear.value;
+    f.onBuild = this.ear.started;
     this.dropEnv *= Math.exp(-dt / 0.7);
     f.dropFlash = this.dropEnv;
 
@@ -838,6 +854,10 @@ export class AudioEngine {
       }
     }
     this.readBeat(t, now, eB, dB, fM + fH);
+    this.room.bass = this.bassMid;
+    this.room.bassRef = this.bassRef;
+    this.room.highRef = this.highRef;
+    this.ear.hop(dt, eB, eH, fM, fH, this.room);
     this.bfPrev = fB;
     this.ebPrev = eB;
     this.emPrev = eM;

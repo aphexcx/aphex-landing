@@ -47,6 +47,13 @@ export interface Expect {
    * window's way out when its proof comes).
    */
   oneReturn?: number;
+  /**
+   * The builds the show must hear (AudioFrame.build): each begins from `from` on and `by` at the latest, goes on
+   * without a break until `until` (the drop, or where the rise falls away), and is over BUILD_OVER s after it (or `over` s: a rise that falls away takes
+   * longer to give up, since the highs may stop for a bar or two just before a drop). No other build may begin. Unset: the row says nothing of builds inside its breakdowns (no row has one in its drums: every
+   * row is held to that, test/detector.test.ts).
+   */
+  builds?: { from: number; by: number; until: number; over?: number }[];
   /** The phase check's bound (ms; default PHASE_MS). */
   phaseMs?: number;
 }
@@ -84,6 +91,9 @@ export const PROVED_LATE = 1.3;
 /** A room silent from the start rests from here: no breakdown until hops arrive and 10 s have passed, then 3 s low. */
 export const REST_FROM = 14;
 
+/** A build is over this long after its drop, and none is heard in the drums from here on: a bar at 128 BPM. */
+export const BUILD_OVER = 1.9;
+
 const T0 = 0.5;
 
 // ---- The marked limits: what the audience sees where main and plan A both get it wrong ----
@@ -111,28 +121,9 @@ export const TABLE_LIMITS: { [name: string]: string } = { LIM_HOP_PHASE: LIM_HOP
  * a listed row worse at no phase is a problem (a spare acceptance). A name that is no row of the table is an error.
  * The list is a PR's own: only the rows THAT PR makes worse against main (its length is in the PR's first lines).
  * Once merged, its rows live on as cells of their limit in limit-table.json, and the next PR empties the list.
- * PR 77 (c2): LIM_KICK_ONLY, the kick-only stretches (the 16 kick-only guard rows cut at 300 Hz or twice at 250 Hz).
+ * Empty now: PR 77's (LIM_KICK_ONLY, 16 rows) is merged; hearing a build changes no decision the table had.
  */
-export const TRADES: { [limit: string]: string[] } = {
-  LIM_KICK_ONLY: [
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @128",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @140",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @128",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @140",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @128",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @140",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @128",
-    "kick-only guard: after the groove 32 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @140",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @128",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), hats on, then the groove @140",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @128",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 250 Hz twice), no hats, then the groove @140",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @128",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), hats on, then the groove @140",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @128",
-    "kick-only guard: after the groove 8 bars of the kick with its bass filtered out (high-pass 300 Hz), no hats, then the groove @140",
-  ],
-};
+export const TRADES: { [limit: string]: string[] } = {};
 const LIM_SNARE = 'a snare\'s body (190 Hz) passes main\'s kick test when nothing else sits in the bass band: the kick effects fire on the snare as well as the kick (main fires them on every onset)';
 const LIM_BREAK = 'on a breakbeat (kicks on 1, 1.75 and 3.5) the beat lands 40 to 200 ms off the downbeat kick, pulled by the off-beat kicks and the snares, and the tempo can read 5/4 (main the same)';
 const LIM_HALF = 'half time (the kick on 1 and 3): the beat lands 30 to 65 ms off the kick under a lead or a limiter, and without the mic model (main the same)';
@@ -1831,6 +1822,127 @@ export function applyTrades(all: Row[], trades: { [limit: string]: string[] }): 
   }
 }
 
+// ---- The build (AudioFrame.build, onBuild): the way up inside a breakdown, and what is none ----
+
+type Build = 'a riser' | 'a snare roll' | 'a riser and a snare roll' | 'a riser over kicks without their bass' |
+  'kicks without their bass, faster and faster' | 'a riser, then a bar of nothing';
+
+/** Hits from bar `from` to `to` of a build on the grid: quarters in its first half, eighths, then sixteenths in its last quarter. */
+function roll(bpm: number, from: number, to: number, hit: (t: number, k: number) => void): void {
+  for (let b = from * 4; b < to * 4; b++) {
+    const k = (b - from * 4) / ((to - from) * 4);
+    const per = k < 0.5 ? 1 : k < 0.75 ? 2 : 4;
+    for (let s = 0; s < per; s++) hit(beat(bpm, b + s / per), k);
+  }
+}
+
+/** One build over bars [from, to) of a breakdown. */
+function layBuild(tr: Track, bpm: number, kind: Build, from: number, to: number): void {
+  const end = kind === 'a riser, then a bar of nothing' ? to - 1 : to;
+  if (kind.indexOf('a riser') === 0) tr.riser(beat(bpm, from * 4), beat(bpm, end * 4), 0.25);
+  if (kind.indexOf('snare roll') >= 0) roll(bpm, from, end, function (t, k) { tr.snare(t, 0.15 + 0.2 * k); });
+  if (kind === 'kicks without their bass, faster and faster') roll(bpm, from, end, function (t) { tr.killedKick(t, 0.6); });
+  if (kind === 'a riser over kicks without their bass') for (let b = from * 4; b < end * 4; b++) tr.killedKick(beat(bpm, b), 0.6);
+}
+
+/**
+ * A groove (kick, hats, offbeat bass, pad), a breakdown on a pad alone, a build of `bars` bars to the drop, and the
+ * groove again; `twice`: the breakdown, build and drop a second time. The show hears each build by its last quarter
+ * and it is over at the drop.
+ */
+function buildUp(kind: Build, bars: number, bpm: number, twice = false): Row {
+  const calm = 8, on = 12;
+  const tr = new Track(beat(bpm, 4 * (on + (twice ? 2 : 1) * (calm + bars + on))), 401);
+  const drops: number[] = [], builds: NonNullable<Expect['builds']> = [], rest: [number, number][] = [], peak: [number, number][] = [];
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  let bar = on;
+  for (let i = 0; i < (twice ? 2 : 1); i++) {
+    const from = bar + calm, to = from + bars;
+    tr.pad(beat(bpm, bar * 4), beat(bpm, (kind === 'a riser, then a bar of nothing' ? to - 1 : to) * 4), 0.05);
+    layBuild(tr, bpm, kind, from, to);
+    groove(tr, bpm, to * 4, (to + on) * 4, { bass: true });
+    const back = beat(bpm, to * 4);
+    drops.push(back);
+    tr.returns.push(back);
+    rest.push([beat(bpm, bar * 4) + 6, back - 0.05]);
+    peak.push([i ? drops[i - 1] + 0.5 : 6, beat(bpm, bar * 4 - 1) + 1.5]);
+    builds.push({ from: beat(bpm, from * 4), by: beat(bpm, (from + bars * 0.75) * 4), until: back });
+    bar = to + on;
+  }
+  peak.push([drops[drops.length - 1] + 0.5, tr.seconds]);
+  return {
+    name: 'build: ' + kind + ', ' + bars + ' bars' + (twice ? ', twice in the track' : '') + ' @' + bpm, track: tr,
+    expect: { peak: peak, rest: rest, drops: drops, builds: builds },
+  };
+}
+
+/** A riser of 8 bars that falls away into 16 more bars of pad: the build is given up, and none is heard at the return. */
+function falseSummit(bpm: number): Row {
+  const on = 12, calm = 8, up = 8, after = 16, end = on + calm + up + after;
+  const tr = new Track(beat(bpm, 4 * (end + on)), 403);
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  tr.pad(beat(bpm, on * 4), beat(bpm, end * 4), 0.05);
+  tr.riser(beat(bpm, (on + calm) * 4), beat(bpm, (on + calm + up) * 4), 0.25);
+  groove(tr, bpm, end * 4, (end + on) * 4, { bass: true });
+  const back = beat(bpm, end * 4), top = beat(bpm, (on + calm + up) * 4);
+  tr.returns.push(back);
+  return {
+    name: 'build: a riser of 8 bars that falls away into 16 bars of pad: the build is given up @' + bpm, track: tr,
+    expect: { drops: [back], builds: [{ from: beat(bpm, (on + calm) * 4), by: beat(bpm, (on + calm + up * 0.75) * 4), until: top, over: 7 }] },
+  };
+}
+
+type NoBuild = 'a pad alone' | 'steady hats' | 'a lead that comes in at once' | 'a voice over a pad' | 'snares on 2 and 4 and hats';
+
+/** A breakdown of 24 bars with no rise in it, whatever else plays: no build is heard in it. */
+function noBuild(kind: NoBuild, bpm: number): Row {
+  const on = 12, bars = 24, end = on + bars;
+  const tr = new Track(beat(bpm, 4 * (end + on)), 405);
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  const a = beat(bpm, on * 4), z = beat(bpm, end * 4);
+  tr.pad(a, z, 0.05);
+  if (kind === 'steady hats') for (let b = on * 4; b < end * 4; b++) for (let s = 0; s < 4; s++) tr.hat(beat(bpm, b + s / 4), 0.05);
+  if (kind === 'a lead that comes in at once') tr.lead(beat(bpm, (on + 12) * 4), z, bpm, 0.2);
+  if (kind === 'a voice over a pad') tr.talk(a + 4, z - 1, 0.05);
+  if (kind === 'snares on 2 and 4 and hats') for (let b = on * 4; b < end * 4; b++) { if (b % 2) tr.snare(beat(bpm, b), 0.25); for (let s = 0; s < 2; s++) tr.hat(beat(bpm, b + s / 2), 0.05); }
+  groove(tr, bpm, end * 4, (end + on) * 4, { bass: true });
+  tr.returns.push(z);
+  return { name: 'build: none in a breakdown of 24 bars on ' + kind + ' @' + bpm, track: tr, expect: { builds: [] } };
+}
+
+/**
+ * What a build must not outlast: a riser of 8 bars, then the groove comes back `dB` quieter than it was. The engine may
+ * rest on into those drums (LIM_QUIET_RETURN); the build is over in them all the same (every row's check).
+ */
+function buildQuieter(dB: number, bpm: number): Row {
+  const on = 12, calm = 8, up = 8, end = on + calm + up;
+  const tr = new Track(beat(bpm, 4 * (end + 16)), 407);
+  groove(tr, bpm, 0, on * 4, { bass: true });
+  tr.pad(beat(bpm, on * 4), beat(bpm, end * 4), 0.05);
+  tr.riser(beat(bpm, (on + calm) * 4), beat(bpm, end * 4), 0.25);
+  tr.gainAt(beat(bpm, end * 4) - 0.02, -dB);
+  groove(tr, bpm, end * 4, (end + 16) * 4, { bass: true });
+  return {
+    name: 'build: a riser of 8 bars, then the groove comes back ' + dB + ' dB quieter @' + bpm, track: tr, limit: LIM_QUIET_RETURN, limitKinds: QUIET_RETURN_KINDS,
+    expect: { builds: [{ from: beat(bpm, (on + calm) * 4), by: beat(bpm, (on + calm + up * 0.75) * 4), until: beat(bpm, end * 4) }] },
+  };
+}
+
+export function buildRows(): Row[] {
+  const out: Row[] = [];
+  for (const bpm of [128, 140]) {
+    for (const k of ['a riser', 'a snare roll', 'a riser and a snare roll', 'a riser over kicks without their bass',
+      'kicks without their bass, faster and faster', 'a riser, then a bar of nothing'] as const) out.push(buildUp(k, 8, bpm));
+    out.push(buildUp('a riser and a snare roll', 16, bpm));
+    out.push(falseSummit(bpm));
+    for (const k of ['a pad alone', 'steady hats', 'a lead that comes in at once', 'a voice over a pad', 'snares on 2 and 4 and hats'] as const) out.push(noBuild(k, bpm));
+    for (const dB of [6, 9]) out.push(buildQuieter(dB, bpm));
+  }
+  out.push(buildUp('a riser and a snare roll', 8, 138, true));
+  out.push(buildUp('a riser and a snare roll', 8, 150));
+  return out;
+}
+
 export function rows(): Row[] {
   const out: Row[] = [];
   // A loud room: a held sub under the kick. The louder hat is an open hat
@@ -1907,6 +2019,7 @@ export function rows(): Row[] {
   for (const k of GATE_M1) out.push(gateM1(k));
   for (const r of m1Rows()) out.push(r);
   for (const r of kickLaneRows()) out.push(r);
+  for (const r of buildRows()) out.push(r);
   const all = out.concat(sweeps());
   applyTrades(all, TRADES);
   applyLimitTable(all, hopPhase(), limitTable as LimitTable, process.env);
