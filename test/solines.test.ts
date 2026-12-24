@@ -497,15 +497,17 @@ test('Solines: a long chapter goes somewhere: early, middle and late are three p
     const [a, b, c] = [at(0.06), at(0.5), at(0.95)];
     assert.ok(a.reach > 60 && b.reach < 40 && c.reach < 0, 'the lights: far off, coming, over us');
     assert.ok(c.pitch - a.pitch > 0.3 && c.pitch > b.pitch + 0.15, 'we tip up into them');
-    assert.ok(c.tall > 2 * a.tall && c.veil > a.veil, 'they grow');
-    const logo = (l: typeof a) => drops ? l.sunY : l.glassY;
-    assert.ok(logo(c) > logo(a) + 0.08 && Math.abs(Math.atan(logo(c)) - c.pitch) < 0.9 * c.fov * Math.PI / 360, 'the logo rises, and stays in the frame');
+    assert.ok(c.tall > b.tall + 0.4 && c.tall > a.tall + 0.4, 'at the end they stand as rays');
+    const logo = (l: typeof a) => drops ? l.sunY : l.glassY, off = (l: typeof a) => Math.abs(Math.atan(logo(l)) - l.pitch) / (l.fov * Math.PI / 360);
+    assert.ok(logo(a) < 0.13 && logo(c) > 0.5 && off(c) < 0.25, 'the logo rises from the horizon into the middle of their crown');
+    assert.ok(drops ? c.hot > 2 * a.hot : c.dark < 0.1 && a.dark > 0.25, 'and takes light as it rises');
+    for (let p = 0; p <= 1; p += 0.02) assert.ok(off(at(p)) < 0.62, 'on its way it stays well inside the frame: ' + p.toFixed(2) + ' ' + off(at(p)).toFixed(2));
   }
   const g = (p: number) => chapterLook('groove', { p, since: 999, pos: 5, drops: 0, view: 0 });
   assert.ok(g(1).sunY > g(0).sunY + 0.08 && g(1).a > 1.5 * g(0).a, 'the groove: the sun climbs, the waves rise');
   // and it never runs back, whatever the music's position does with it
   let last = chapterLook('breakdown', { p: 0, since: 999, pos: 0, drops: 0, view: 0 });
-  for (let p = 0.02; p <= 1; p += 0.02) { const n = chapterLook('breakdown', { p, since: 999, pos: 0, drops: 0, view: 0 }); assert.ok(n.reach <= last.reach && n.pitch >= last.pitch && n.tall >= last.tall); last = n; }
+  for (let p = 0.02; p <= 1; p += 0.02) { const n = chapterLook('breakdown', { p, since: 999, pos: 0, drops: 0, view: 0 }); assert.ok(n.reach <= last.reach && n.pitch >= last.pitch && n.glassY >= last.glassY && n.dark <= last.dark); last = n; }
 });
 
 test('Solines: the build only rises: the giant wave grows and comes nearer with every step of p', function () {
@@ -583,9 +585,13 @@ test('Solines moves: leaving from the climb, the wave lies down as the sun sets 
   assert.ok(s.u.uGiant.value.x > 12 && s.u.uGlass.value.z < 0.01, 'called off: the wave stands again');
 });
 
-test('Solines moves: the glass logo stays in the dusk as the sun sets behind it', function () {
-  const src = new Solines().materials()[0].fragmentShader;
-  assert.ok(/q\.y \+= sink;/.test(src) && /uGlass\.x - uSun\.x \+ uMove2\.x/.test(src), 'what counts from the sunk sun counts its way down back in');
+test('Solines: the glass logo faces us at its own height, wherever the sun stands: it stays in the dusk as the sun sets, and is not squashed high over a sun that is gone', function () {
+  for (const m of new Solines().materials()) {
+    const src = m.fragmentShader, own = /vec2 glassP\(vec3 dir\) \{([^}]*)\}/.exec(src);
+    if (!own) { assert.ok(!/glassP/.test(src)); continue; }
+    assert.ok(/facing\(dir, uGlass\.x\)/.test(own[1]) && !/uSun|uMove/.test(own[1]), own[1]);
+    assert.ok(!/glassP\((q|bq)\)/.test(src), 'and is asked by the direction, not by a place on the sun\'s plane');
+  }
 });
 
 test('Solines: what dims lines before the logo asks whether the logo is seen: never on the water, never where the giant wave stands before it', function () {

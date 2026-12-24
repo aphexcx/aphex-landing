@@ -144,13 +144,14 @@ float logoAt(vec2 lp, float lod) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
   return textureLod(uLogo, uv, lod).r;
 }
-// Where a direction points on the plane the sun stands on (tangents; the sun's centre is 0, 0). Far off behind us.
-vec2 sunQ(vec3 dir) {
-  vec3 f = normalize(vec3(0.0, uSun.x, -1.0));
+// Where a direction points on the plane that faces us at height y over the horizon (tangents; its middle is 0, 0). Far off behind us.
+vec2 facing(vec3 dir, float y) {
+  vec3 f = normalize(vec3(0.0, y, -1.0));
   vec3 up = vec3(0.0, -f.z, f.y);
   float c = dot(dir, f);
   return c > 0.06 ? vec2(dir.x, dot(dir, up)) / c : vec2(12.0);
 }
+vec2 sunQ(vec3 dir) { return facing(dir, uSun.x); }
 float gWord = 0.0;           // which sun is being drawn: 0 the ball, 1 the word (while one gives way to the other, both)
 float sunDist(vec2 q) { return gWord > 0.5 ? sdLogo(q / uSun.w) * uSun.w : length(q) - uSun.y; }
 // the logo's light as a soft shape: it fades out beyond the picture's own box
@@ -165,7 +166,7 @@ float sunSoft(vec2 q, float blur) {
   float word = logoGlow(q / uSun.w, clamp(log2(max(blur / uSun.w * 1024.0, 1.0)), 0.0, 7.0));
   return mix(ball, word, uSun.z);
 }
-vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x + uMove2.x)) / max(uGlass.y, 1e-3); }
+vec2 glassP(vec3 dir) { return facing(dir, uGlass.x) / max(uGlass.y, 1e-3); }   // the logo faces us wherever the sun is
 
 // Is the sky seen there, or does the sea or the giant wave stand before it? t: sideways, e: upwards (tangents, level).
 float skySeen(float t, float e) {
@@ -185,11 +186,11 @@ float clearOf(vec2 frag, float air) {
   q.y += uMove2.x;
   float dim = 0.0;
   if (uSun.z > 0.0) {
-    vec2 a = abs(q / uSun.w);
-    dim += 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08, a.x)) * (1.0 - smoothstep(0.20, 0.30, a.y));
+    vec2 a = abs(q / uSun.w), soft = vec2(0.17, 0.12) * (1.0 - uRide.z);       // (over the ride its edge is close; among the lights it is soft)
+    dim += 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08 + soft.x, a.x)) * (1.0 - smoothstep(0.20, 0.30 + soft.y, a.y));
   }
   if (uGlass.z > 0.0) {
-    vec2 b = abs(glassP(q));
+    vec2 b = abs(glassP(dir));
     dim += 0.80 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
   }
   return 1.0 - clamp(dim, 0.0, 1.0) * clamp(air, 0.0, 1.0) * skySeenAt(dir);
@@ -324,8 +325,8 @@ void main() {
     if (uSun.z > 0.0) col = mix(col, sunOver(bare, q, 1.0, px), smoothstep(0.0, 1.0, uSun.z));
   }
   // the glass logo: a rounded bevel from the distance field, the sky and the sun bent in it
-  if (uGlass.z > 0.003 && abs(q.x) < uGlass.y * 1.4) {
-    vec2 lp = glassP(q);
+  vec2 lp = glassP(dir);
+  if (uGlass.z > 0.003 && abs(lp.x) < 1.4) {
     float g = sdLogo(lp);
     float gp = px / uGlass.y;
     float a = uGlass.z;
@@ -344,7 +345,7 @@ void main() {
       else if (uSun.z >= 1.0) behind = sunBent(behind, bq, 1.0, px);
       else behind = mix(sunBent(behind, bq, 0.0, px), sunBent(behind, bq, 1.0, px), smoothstep(0.0, 1.0, uSun.z));
       float ecl = uGlass.w;
-      vec3 face = behind * mix(0.30, 0.035, ecl) + mix(uMidC, uHot, 0.35 + 0.35 * t) * (1.0 - ecl) * 1.5 * uSun2.w;
+      vec3 face = behind * mix(0.30, 0.035, ecl) + mix(uMidC, uHot, 0.35 + 0.35 * t) * sq(1.0 - ecl) * 0.95;
       vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
       float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
       float rim = pow(max(1.0 - n.z, 0.0), 1.1) * (0.30 + 0.70 * smoothstep(-0.2, 0.9, dot(n.xy, vec2(-0.45, 0.89)) / max(length(n.xy), 1e-3)));
@@ -414,7 +415,7 @@ void main() {
   float blur = 0.045 + 0.06 * length(rip) + 0.05 * close + 0.02 * uSun.w * uSun.z;
   float shape = sunSoft(q * vec2(1.0, mix(0.62, 0.30, uSun.z)), blur + 0.05 * uSun.z) * (1.0 + 1.3 * uSun.z);
   if (uGlass.z > 0.003) {
-    float lg = logoAt(glassP(q), 3.0) * uGlass.z;
+    float lg = logoAt(glassP(R), 3.0) * uGlass.z;
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
   }
   float above = 1.0 - uMove2.y;
@@ -819,7 +820,7 @@ float sunLight(vec2 v) {
   q.y += uMove2.x;
   float L = sunSoft(q, 0.05 + 0.02 * uSun.w * uSun.z);
   L *= skySeenAt(dn);                                                          // the sea hides it, and the crest of a giant wave
-  if (uGlass.z > 0.003) L *= 1.0 - logoAt(glassP(q), 3.0) * uGlass.z * uGlass.w;
+  if (uGlass.z > 0.003) L *= 1.0 - logoAt(glassP(dn), 3.0) * uGlass.z * uGlass.w;
   return L;
 }
 void main() {
@@ -951,17 +952,18 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p) });
   }
   if (chapter === 'breakdown') {
-    // its way hangs on p, so a long one arrives somewhere: low under one far curtain; the lights come over us; and at the
-    // end we have tipped up into their crown, the logo risen into it
-    const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.35) / 0.65);
+    // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
+    // end we have tipped up into their crown, and the logo has risen into the middle of it
+    const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.35) / 0.6);
+    const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.53, smooth((p - 0.45) / 0.45));
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.5 + 1.6 * up + 0.3 * Math.sin(pos * TAU / 32),
-      pitch: lerp(0.10, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(60, 68, way) + 8 * up,
+      pitch: lerp(0.035, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(52, 68, way) + 8 * up,
       // the first time the sun has gone under; after a drop the logo that was the sun glows on the horizon like an ember
-      sunY: after ? lerp(0.115, 0.24, up) : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: 0.42, hot: after ? 0.55 : 0.55, corona: after ? 0.35 : 0.4, rays: after ? 0.25 : 0.15,
-      glass: after ? 0 : 1, glassY: lerp(0.115, 0.25, up), glassW: 0.34, dark: 0.25,
-      dusk: lerp(0.42, 0.26, p), stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 - 0.6 * way : 0.6 * way,
-      lift: 1, veil: 0.50 + 0.45 * way + 0.2 * again, tall: lerp(0.8, 1.15, way) + 1.3 * up + 0.35 * again, reach: lerp(92, -8, smooth(p / 0.62)),
+      sunY: after ? high : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: lerp(0.42, 0.50, up), hot: after ? lerp(0.55, 1.6, up) : 0.55, corona: after ? lerp(0.35, 0.6, up) : 0.4, rays: after ? lerp(0.25, 0.5, up) : 0.15,
+      glass: after ? 0 : 1, glassY: high, glassW: lerp(0.34, 0.46, up), dark: lerp(0.33, 0.02, up),
+      dusk: lerp(0.42, after ? 0.18 : 0.26, p), stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 - 0.6 * way : 0.6 * way,
+      lift: 1, veil: 0.50 + 0.38 * way + 0.45 * far + 0.08 * again, tall: 1.1 + 0.7 * far + 1.35 * up + 0.35 * again, reach: lerp(96, -8, clamp01(p / 0.58)),
       arch: 0, spark: 0.30, bubble: 0.75, rise: 1,
     } as Partial<Look>);
   }
