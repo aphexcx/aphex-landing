@@ -12,7 +12,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Look, TUBE_ORDER, WRAPS, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
-import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { Director } from '../src/visualizer/director';
+import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 function colors() {
@@ -779,4 +780,92 @@ test('Neon Echo, no edge of the shaders can be as wide as nothing', function () 
   const widths = text.match(/=\s*fwidth\([^;]*;/g) || [];
   assert.ok(widths.length >= 3);
   for (const w of widths) assert.ok(/\+ (1e-4|0\.01)/.test(w), 'a width with no floor: ' + w);
+});
+
+// ---- Coming in: what the entrance may hide, and how it goes on when the chapter changes under it ----
+
+/** A show that is only there to be left. */
+function another(): Scene {
+  return { name: 'Another', kind: 'peak', scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), bloom: 1, story: { drop: 'any' },
+    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+}
+test('Neon Echo comes in after another show, on the microphone\'s intro of 16 beats: its tubes are seen to catch one by one', function () {
+  const me = scene(), first = another(), d = new Director([first, me], 0);
+  d.open = true;
+  const seen: Array<[number, number, number]> = [];   // the intro's beat, how much of the first tube's light is seen, how many tubes are on
+  const step = 138 / 3600;
+  let on = false, count = 0;
+  for (let beat = 0, prev = -step; beat < 90; prev = beat, beat += step) {
+    const a = clock(138, beat, prev, 1 / 60, false);
+    d.update(a);
+    if (beat < 30 && d.cur.scene !== first && !d.change) d.handOver('Another', a);
+    if (!on && beat >= 48 && !d.change) { assert.ok(d.cur.scene === first && d.handOver('Neon Echo', a)); on = true; }
+    d.drawSeen(a, function () { /* drawn */ });
+    if (!on || d.cur.scene !== me || d.cur.unseen || d.cur.frame.story.chapter !== 'intro') continue;
+    const m = me as unknown as { uTubeOn: { value: Float32Array } }, x = moveUniforms(me).light.x;
+    // a tube is seen where the entrance lets its own light through, all round it
+    const light = TUBE_ORDER.map(function (k) { return m.uTubeOn.value[k] * Math.min(fillAt(x, 0, 1), fillAt(x, 0.99, 1)); });
+    const now = light.filter(function (l) { return l === 1; }).length;
+    assert.ok(now <= count + 1, 'at beat ' + d.cur.frame.story.beatsIn.toFixed(1) + ' of the intro ' + (now - count) + ' tubes come on in one frame');
+    count = Math.max(count, now);
+    seen.push([d.cur.frame.story.beatsIn, light[0], now]);
+  }
+  assert.ok(seen.length > 100 && seen[0][0] < 0.2, 'it was drawn from the start of its intro');
+  const caught = seen.filter(function (x) { return x[1] === 1; })[0];
+  assert.ok(caught && caught[0] < 2, 'the first tube is on by beat 2 of the intro, not at ' + (caught ? caught[0].toFixed(1) : 'no time'));
+  assert.ok(seen.filter(function (x) { return x[0] < 4; }).some(function (x) { return x[2] >= 2; }), 'and a second one within its first bar');
+});
+/** Plays an own entrance of 12 beats from `from`, in chapter `one`, which gives way to `two` at arrive `at0`. */
+function comeIn(one: Story, two: Story, at0: number, each: (s: WireEcho, v: number, light: THREE.Vector4, spill: THREE.Vector3) => void): WireEcho {
+  const s = scene(), N = Math.round(12 * 60 / 138 * 60);
+  for (let i = 0; i <= N; i++) {
+    const v = i / N, b = 32 + i * 138 / 3600;
+    s.update(Object.assign(at(138, b, b - 138 / 3600, 1 / 60, v < 1 ? { arrive: v, moment: 'break', own: true, moveBeats: 12 } : {}), { story: v < at0 ? one : two }));
+    const u = moveUniforms(s);
+    each(s, v, u.light, u.spill);
+  }
+  return s;
+}
+test('Neon Echo, the chapter changes while its entrance is under way: nothing that was lit goes dark, nothing dark lights up in one frame', function () {
+  const D = [0, 2, 8, 20, 60, 200], CH: Chapter[] = ['intro', 'groove', 'breakdown', 'build', 'peak', 'outro'];
+  for (const one of CH.concat('drop')) for (const two of CH) for (const v0 of [0.05, 0.15, 0.27, 0.4, 0.6, 0.9]) {
+    let last: number[] | null = null;
+    comeIn(tale(one, 0.4), tale(two, 0.4), v0, function (_s, v, light, spill) {
+      const now = [light.x, light.z, light.w].concat(D.map(function (d) { return spillAt(spill, d); }));
+      if (last) now.forEach(function (n, i) {
+        assert.ok(Math.abs(n - last![i]) < 0.2, one + ' to ' + two + ' at arrive ' + v0 + ', at ' + v.toFixed(2) + ': ' + ['the tubes\' fill', 'the glass', 'the sky'].concat(D.map(function (d) { return 'the light at ' + d; }))[i] + ' goes from ' + last![i].toFixed(2) + ' to ' + n.toFixed(2));
+      });
+      last = now;
+    });
+  }
+});
+test('Neon Echo, a drop while its entrance is under way lights everything at once, and it stays lit', function () {
+  for (const one of ['groove', 'build', 'breakdown'] as Chapter[]) {
+    let struck = false;
+    comeIn(tale(one, 0.4), tale('drop', 0), 0.3, function (_s, v, light, spill) { if (v >= 0.3) { struck = true; assert.deepEqual([spill.toArray(), light.toArray()], [[2, 1, 0], [1, 0, 1, 1]]); } });
+    assert.ok(struck);
+  }
+});
+
+// ---- What the fix round's read found ----
+
+test('Neon Echo, a DJ holds the last beat of a build for 16 beats: the next build still has its dark beat', function () {
+  const s = scene(), least = function (from: number): number {
+    let low = 1;
+    dj(s, 16, function (r) { return tale('build', r / 16, 1, 16); }, function (_f, r) { if (r > 15) low = Math.min(low, parts(s).power); }, from);
+    return low;
+  };
+  assert.ok(least(100) < 0.15, 'the first build has it');
+  dj(s, 16, function (r) { return tale('build', (15 + r % 1) / 16, 1, 16); }, function () { /* held */ }, 116);
+  dj(s, 16, function (r) { return tale('drop', r / 16); }, function () { /* the drop */ }, 132);
+  assert.ok(least(148) < 0.15, 'and so has the next');
+});
+test('Neon Echo, the page stands still for more than a second while it is on: the show goes on where it was', function () {
+  const s = scene(), m = s as unknown as { road: number; look: Look; uRainT: { value: number } };
+  dj(s, 8, function (r) { return tale('peak', 0.1 + r / 128, 1, 128); }, function () { /* on */ });
+  const road = m.road, rain = m.uRainT.value, cam = s.camera.position.clone();
+  // one frame for the whole stall: its own time has gone on, its dt is clamped by the page (main.ts)
+  s.update(Object.assign(at(138, 112, 108, 0.5, {}), { story: tale('peak', 0.2, 1, 128) }));
+  assert.ok(m.road !== 0 && Math.abs(m.road - road) < 40 && m.uRainT.value > rain, 'the street and the rain go on');
+  assert.ok(s.camera.position.distanceTo(cam) < 1.5, 'the camera does not jump');
 });
