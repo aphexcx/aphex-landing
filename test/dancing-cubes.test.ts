@@ -451,10 +451,10 @@ test('move: Dancing Cubes declares its own moves where the contract allows them,
   const r = () => 0.3;
   const row = (pl: ReturnType<typeof plan>) => [pl.style, pl.out, pl.mix, pl.into, pl.beats, pl.outOwn, pl.inOwn];
   assert.deepEqual(row(plan('break', sc, other, r, null)), ['fade', 8, 1, 0, 9, true, false]);
-  assert.deepEqual(row(plan('phrase', sc, other, r, null)), ['zoom-through', 0, 4, 0, 4, false, false]);
+  assert.deepEqual(row(plan('phrase', sc, other, r, null)), ['fade', 8, 4, 0, 12, true, false]); // its fullest exit
   assert.deepEqual(row(plan('drop', other, sc, r, null)), ['cut', 0, 0, 1, 1, false, true]);
   assert.deepEqual(row(plan('return', other, sc, r, null)), ['fade', 0, 1, 3, 4, false, true]);
-  assert.deepEqual(row(plan('phrase', other, sc, r, null)), ['fade', 0, 1, 3, 4, false, true]);
+  assert.deepEqual(row(plan('phrase', other, sc, r, null)), ['fade', 0, 5, 3, 8, false, true]);
 });
 
 // Every way a frame says 'no own move of mine now': every number is exactly the show's usual one.

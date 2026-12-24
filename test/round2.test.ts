@@ -1,10 +1,10 @@
 // PR 54 round 2 (the gate's G1 to G9): rows that were red on 988821217767e6411214c74f97fcf6c78122d2de.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Director, MIN_SHOW_BEATS, Slot } from '../src/visualizer/director';
+import { Director, Slot } from '../src/visualizer/director';
 import { Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { HAND_OVERS, HandOver, MOMENTS, plan } from '../src/visualizer/transitions';
+import { HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, plan } from '../src/visualizer/transitions';
 
 interface Spy extends Scene { updates: number; enters: number; throwOnEnter?: number }
 function show(name: string, kind: Kind, moves?: Moves, throwOnEnter?: number): Spy {
@@ -41,6 +41,12 @@ class Clock {
   }
   run(beats: number, bd: (b: number) => boolean, each?: () => void): void { const end = this.b + beats; while (this.b < end) { this.step(bd(this.b)); if (each) each(); } }
 }
+/** `A` on screen and settled, then the decks hand over to `to` from a bar line. */
+function handing(d: Director, c: Clock, A: Scene, to: Scene): void {
+  d.lock(A, true); c.run(4, function () { return false; }); d.lock(null, false);
+  c.run(8, function () { return false; });
+  assert.equal(d.handOver(to.name, c.step(false)), true);
+}
 /** Which shows are seen this frame: the arriving one once the MIX begins, the leaving one until it ends. */
 function seenNow(d: Director): { cur: boolean; prev: boolean } { return { cur: !d.prev || d.mix > 0, prev: !!d.prev && d.mix < 1 }; }
 
@@ -50,8 +56,7 @@ test('G1: the arriving show is not updated or drawn during the leaving show\'s o
   const R = show('R', 'break', { arrive: { break: own(8, 'cut') } });
   const d = new Director([A, R], 0, 1);
   const c = new Clock(d);
-  d.lock(A, true); c.run(4, function () { return false; }); d.lock(null, false);
-  c.run(MIN_SHOW_BEATS + 4, function () { return false; });
+  handing(d, c, A, R);
   let out = 0, inn = 0, mix = 0;
   const drawn = new Map<Scene, number>();
   c.run(30, function () { return true; }, function () {
@@ -72,10 +77,9 @@ test('G1: a show seen for the first time starts its clocks there (t and beats 0)
   const R = show('R', 'break');
   const d = new Director([A, R], 0, 1);
   const c = new Clock(d);
-  d.lock(A, true); c.run(4, function () { return false; }); d.lock(null, false);
-  c.run(MIN_SHOW_BEATS + 4, function () { return false; });
   let first: Frame | null = null;
-  const entered = R.enters; // R opened the page; this visit enters it once more, before it is seen
+  const entered = R.enters; // R may have opened the page; this visit enters it once more, before it is seen
+  handing(d, c, A, R);
   let enteredWhenSeen = -1;
   c.run(30, function () { return true; }, function () {
     if (!first && d.cur.scene === R && (d.mix > 0 || !d.change)) enteredWhenSeen = R.enters;
@@ -92,8 +96,7 @@ test('G1: the leaving show breaks during OUT: the frame says the arriving show w
   const R = show('R', 'break');
   const d = new Director([A, R, show('P', 'peak')], 0, 1);
   const c = new Clock(d);
-  d.lock(A, true); c.run(4, function () { return false; }); d.lock(null, false);
-  c.run(MIN_SHOW_BEATS + 4, function () { return false; });
+  handing(d, c, A, R);
   c.run(3, function () { return true; });
   assert.ok(d.change && d.mix === 0, 'in OUT');
   const drew = d.drawSeen(frame(c.t, 128, true, c.b), function (s: Slot) { if (s.scene === A) throw new Error('A breaks'); });
@@ -128,15 +131,17 @@ test('G2: plan() over every moment, hand-over and own length gives finite length
 
 // ---- G3: a drop is seen on its own frame, also when the beat clock snaps back to its downbeat ----
 for (const phase of [0.1, 0.2, 0.35]) {
-  test('G3: a drop heard ' + phase + ' of a beat late: the new show is on screen on the drop\'s frame', function () {
+  test('G3: a drop heard ' + phase + ' of a beat late: its effect is over the show on the drop\'s frame, and the drop chapter begins there', function () {
     const d = new Director([show('r', 'break'), show('p1', 'peak'), show('p2', 'peak')], 0, 2);
     let t = 0;
     for (let b = 0.01; b < 200 + phase; b += 128 / 3600) { t += 1 / 60; d.update(frame(t, 128, b > 100, b)); }
     const before = d.cur.scene;
     t += 1 / 60;
     d.update(frame(t, 128, false, 200, { onDrop: true, dropFlash: 1 })); // the detector rounds the clock down to the downbeat
-    assert.notEqual(d.cur.scene, before, 'a new show');
-    assert.ok(d.mix > 0, 'and it is seen on this frame: mix ' + d.mix);
+    assert.equal(d.cur.scene, before, 'the same show');
+    assert.ok(d.view.over && d.view.p > 0, 'the effect is seen on this frame');
+    const st = d.cur.frame.story;
+    assert.deepEqual([st.chapter, st.entered, st.beatsIn, st.drops], ['drop', true, 0, 1]);
   });
 }
 
@@ -156,43 +161,25 @@ test('G4: every other scene broken and the current one refusing to enter again: 
 });
 
 // ---- G5: a locked show gets the drop's flash ----
-test('G5: after a drop whose hand-over took the whole flash, a drop on a locked show flashes again', function () {
-  const r = show('r', 'break'), p = show('p', 'peak', { arrive: { drop: 'white-out' } });
+test('G5: after a drop whose effect took the whole flash, a drop on a locked show has a bang again', function () {
+  const r = show('r', 'break'), p = show('p', 'peak');
+  p.story = { drop: 'white-out' }; r.story = { drop: 'flash-cut' };
   const d = new Director([r, p], 0, 4);
   const c = new Clock(d);
-  c.run(24, function () { return true; });
+  d.lock(p, true); c.run(24, function () { return true; });
   c.step(false, { onDrop: true });
   assert.equal(d.flash, 0, 'the white-out is its own flash');
   c.run(8, function () { return false; });
   d.lock(r, true);
   c.run(30, function () { return true; });
   c.step(false, { onDrop: true });
-  assert.equal(d.flash, 1, 'the locked show gets the page\'s flash');
+  assert.equal(d.flash, OVER_DROP_FLASH, 'the locked show gets the page\'s flash');
 });
-
-// ---- G6: a rest show never outlives its drop (the whole class: test/drop-rule.test.ts) ----
-for (const way of ['a phrase change in a long breakdown', 'a key in a breakdown'] as const) {
-  test('G6: ' + way + ', then a real drop 8 beats later: a new peak show on the drop', function () {
-    const d = new Director([show('r1', 'break'), show('r2', 'break'), show('p1', 'peak'), show('p2', 'peak')], 0, 5);
-    const c = new Clock(d, 120);
-    if (way === 'a phrase change in a long breakdown') {
-      const at = d.cur;
-      while (d.cur === at || d.change) c.step(true);      // the change after the longest a show plays
-    } else {
-      c.run(40, function () { return true; });
-      d.jump(d.scenes.filter(function (s) { return s.kind === 'break' && s !== d.cur.scene; })[0], frame(c.t, 120, true, c.b));
-      while (d.change) c.step(true);
-    }
-    c.run(8, function () { return true; });
-    c.step(false, { onDrop: true });
-    assert.ok(d.change && d.change.plan.moment === 'drop' && d.cur.scene.kind === 'peak', 'a drop change to a peak show');
-  });
-}
 
 // ---- G7: a field of the contract never jumps while its show is on screen ----
 const MOVES: Array<{ name: string; who: 'leaving' | 'arriving' }> = [
-  { name: 'an own exit (8 beats, at a breakdown)', who: 'leaving' },
-  { name: 'an own entrance (12 beats, at a breakdown)', who: 'arriving' },
+  { name: 'an own exit (8 beats)', who: 'leaving' },
+  { name: 'an own entrance (12 beats)', who: 'arriving' },
 ];
 for (const mv of MOVES) for (const at of [0.25, 0.5, 0.9]) for (const by of ['a drop', 'a key', 'the change called off'] as const) {
   test('G7: ' + mv.name + ' interrupted at ' + at + ' by ' + by + ': no field it reads jumps while it is drawn', function () {
@@ -201,11 +188,10 @@ for (const mv of MOVES) for (const at of [0.25, 0.5, 0.9]) for (const by of ['a 
     const P = show('P', 'peak'), K = show('K', 'peak');
     const d = new Director([A, G, P, K], 0, 6);
     const c = new Clock(d);
-    d.lock(A, true); c.run(4, function () { return false; }); d.lock(null, false);
-    c.run(MIN_SHOW_BEATS + 4, function () { return false; });
+    handing(d, c, A, G);
     const watched = mv.who === 'leaving' ? A : G;
     let last: { exit: number; arrive: number; own: boolean; moment: string | null } | null = null;
-    let interrupted = false, kick = false, worst = 0, drawnAfter = 0;
+    let interrupted = false, worst = 0, drawnAfter = 0;
     const watch = function (): void {
       const s = seenNow(d);
       const slot = d.cur.scene === watched && s.cur ? d.cur : d.prev && d.prev.scene === watched && s.prev ? d.prev : null;
@@ -222,13 +208,13 @@ for (const mv of MOVES) for (const at of [0.25, 0.5, 0.9]) for (const by of ['a 
     };
     for (let i = 0; i < 60 * 40; i++) {
       const v = mv.who === 'leaving' ? (d.prev && d.prev.scene === A ? d.prev.frame.exit : 0) : (d.cur.scene === G && d.change ? d.cur.frame.arrive : 0);
-      if (!interrupted && d.change && d.change.plan.moment === 'break' && v >= at && v < 1) {
+      if (!interrupted && d.change && d.change.plan.moment === 'phrase' && v >= at && v < 1) {
         interrupted = true;
         if (by === 'a drop') { c.step(false, { onDrop: true }); watch(); continue; }
         if (by === 'a key') { d.jump(K, frame(c.t, 128, true, c.b)); }
-        if (by === 'the change called off') kick = true;
+        if (by === 'the change called off') d.handOver('A', frame(c.t, 128, false, c.b));
       }
-      c.step(!kick);
+      c.step(false);
       watch();
     }
     assert.ok(interrupted, 'the move was interrupted');

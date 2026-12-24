@@ -1,6 +1,7 @@
 // ?demo — a tiny silent drum machine feeding the analyser, so the visuals
 // can be previewed without music. Nothing is sent to the speakers.
-// Arrangement loops: 16 bars groove, 8 bars breakdown (no kick), drop.
+// The arrangement is one short track, so that a scene tells its whole story in it: 16 bars of groove, 8 bars of
+// breakdown (no kick; the last 4 build up), the drop and 40 bars of groove after it. Then the next track.
 
 export class DemoSource {
   ctx: AudioContext;
@@ -9,6 +10,11 @@ export class DemoSource {
   private next = 0;
   private step = 0; // 16th notes
   private readonly bpm = 126;
+  /** The bar the kick stops, the bar the build begins, the drop's bar, and the bars of the whole loop. */
+  static readonly BREAK = 16;
+  static readonly BUILD = 20;
+  static readonly DROP = 24;
+  static readonly BARS = 64;
 
   constructor() {
     const w = window as Window & { webkitAudioContext?: typeof AudioContext };
@@ -46,16 +52,20 @@ export class DemoSource {
     }
     while (this.next < ctx.currentTime + 0.2) {
       const s = this.step;
-      const bar = Math.floor(s / 16) % 24;
+      const bar = Math.floor(s / 16) % DemoSource.BARS;
       const inBeat = s % 4;
-      const groove = bar < 16;
+      const groove = bar < DemoSource.BREAK || bar >= DemoSource.DROP;
       if (groove) {
         if (inBeat === 0) this.kick(this.next);
         if (inBeat === 2) { this.hat(this.next, 0.35); this.bass(this.next, sixteenth * 1.8); }
         else this.hat(this.next, 0.08);
       } else {
         if (s % 16 === 0) this.pad(this.next, sixteenth * 16);
-        if (bar >= 22) this.hat(this.next, 0.05 + 0.25 * ((s % 32) / 32)); // riser
+        if (bar >= DemoSource.BUILD) { // hats and a snare roll that rise and come closer together
+          const up = (bar - DemoSource.BUILD + (s % 16) / 16) / (DemoSource.DROP - DemoSource.BUILD);
+          this.hat(this.next, 0.05 + 0.3 * up);
+          if (s % (up < 0.5 ? 4 : up < 0.75 ? 2 : 1) === 0) this.snare(this.next, 0.08 + 0.3 * up);
+        }
       }
       this.next += sixteenth;
       this.step++;
@@ -86,6 +96,15 @@ export class DemoSource {
     hp.type = 'highpass'; hp.frequency.value = 7000;
     n.connect(hp); hp.connect(this.env(t, level, 0.06));
     n.start(t, Math.random() * 0.5); n.stop(t + 0.08);
+  }
+
+  private snare(t: number, level: number): void {
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noise;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1800;
+    n.connect(bp); bp.connect(this.env(t, level, 0.1));
+    n.start(t, Math.random() * 0.5); n.stop(t + 0.12);
   }
 
   private bass(t: number, dur: number): void {
