@@ -1166,6 +1166,9 @@ class ZoomThrough extends ShaderScene {
   private lean = 0;
   private climb = 0;
   private flow = 0;
+  /** Beats since the last bar line let the light in, and where in the bar the last frame was. */
+  private flood = 0;
+  private lastBar = 0;
   /** The music's beat the chapter began on (a whole one). */
   private first = 0;
   /** Which phrase since the drop: 0 the drop itself. It only rises: a loop over a phrase line does not turn it back and forth. */
@@ -1316,7 +1319,12 @@ class ZoomThrough extends ShaderScene {
     this.u.uForm.value = this.form;
     this.u.uSpin.value = turned * Math.PI / 12 % (Math.PI / 3);
     this.u.uHall.value.set(o.hall * this.built, (this.flow + 0.25 * PUSH * inten * shove(phase)) % 2, bpm > 0 ? 9.5 * Math.pow(phase, 0.8) - 1.2 : -9, this.trim * 0.5);
-    this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-6 * a.barPhase) : 0, o.gate, o.spiral, f.exit > 0 ? 1 - ge : 1);
+    // light floods in on the bar line (a roll over that line gives it once a beat at the most)
+    const bar = a ? a.barPhase : 0;
+    this.flood = this.fresh ? 4 * bar : this.flood + db;
+    if (bar < this.lastBar && this.flood >= 0.95) this.flood = 4 * bar;
+    this.lastBar = bar;
+    this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-1.5 * this.flood) : 0, o.gate, o.spiral, f.exit > 0 ? 1 - ge : 1);
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;

@@ -743,3 +743,22 @@ test('Zoom Through: every uniform the scene feeds is read by its shader', functi
   assert.ok(own.length > 12);
   assert.deepEqual(own.filter((k) => !new RegExp('\\b' + k + '\\b').test(body)), []);
 });
+
+test('Zoom Through: the bar\'s flood of light comes on the bar line, and a DJ\'s roll over that line never makes it faster than the beat', function () {
+  const pl = new Player();
+  pl.play('groove', 12, 64);
+  let last = snap(pl.s).uFall[0], t = 0;
+  const at: number[] = [];
+  const see = function (u: Record<string, number[]>): void { t += 138 / 60 / FPS; if (u.uFall[0] > last + 0.1) at.push(t); last = u.uFall[0]; };
+  pl.play('groove', 12.1, 64, function (u) {
+    see(u);
+    if (at.length && at[at.length - 1] === t) assert.ok(Math.abs(pl.c.beatPos / 4 - Math.round(pl.c.beatPos / 4)) < 0.02, 'a flood off the bar line, at beat ' + pl.c.beatPos.toFixed(2));
+  }, 12);
+  assert.ok(at.length >= 3, at.length + ' floods in three bars');
+  // now a roll: the last quarter beat of a bar and the first quarter of the next, again and again
+  const home = Math.round(pl.c.beatPos / 4) * 4 + 4;
+  at.length = 0;
+  for (let i = 0; i < 24; i++) { pl.c.beatPos = home - 0.25; pl.play('groove', 0.5, 64, see, 27.75); }
+  assert.ok(at.length >= 3, at.length + ' floods in the roll');
+  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] > 0.9, 'two floods ' + (at[i] - at[i - 1]).toFixed(2) + ' beats apart');
+});
