@@ -1365,6 +1365,8 @@ export function lockBeats(beats: number): number[] {
   return LOCK_AT.map(function (f, k) { return Math.max(0, Math.min(Math.round(beats * f / q) * q, beats - q * (4 - k))); });
 }
 const LOCK_AT = [0.2, 0.42, 0.62, 0.82];
+/** The same when nobody knows how long it is (the microphone): by how far it has risen to the ear, which the drop often finds at two thirds. */
+export const HEARD_AT = [0.1, 0.25, 0.4, 0.55];
 /** When the drop is known to come, the X's strokes are on their way to it for this long, and land with it. */
 const X_BEATS = 1.5;
 
@@ -1523,7 +1525,7 @@ export class Bars {
   private settle(s: Readonly<Story>): void {
     if (s.chapter === 'build') {
       const due = s.beatsLeft === null ? null : lockBeats(s.beatsIn + s.beatsLeft);
-      for (let k = 0; k < 4; k++) this.locks[k] = (due ? s.beatsIn >= due[k] && s.beatsIn > 0.5 : s.p >= LOCK_AT[k]) ? -99 : NaN;
+      for (let k = 0; k < 4; k++) this.locks[k] = (due ? s.beatsIn >= due[k] && s.beatsIn > 0.5 : s.p >= HEARD_AT[k]) ? -99 : NaN;
       for (let l = 0; l < 5; l++) this.held[l] = l < 4 && this.locks[l] === this.locks[l] ? this.spin : NaN;
     }
     if (s.chapter === 'intro') {
@@ -1547,7 +1549,7 @@ export class Bars {
         for (let k = 0; k < 4; k++) {
           // each leaves the ring on a beat and is home on the next one; never two at once
           if (this.locks[k] === this.locks[k] || (k > 0 && !(s.beatsIn - this.locks[k - 1] >= 0.9))) continue;
-          if (due ? s.beatsIn + 1.05 >= due[k] : s.p >= LOCK_AT[k]) { this.locks[k] = s.beatsIn - m.phase; this.held[k] = this.spin; }
+          if (due ? s.beatsIn + 1.05 >= due[k] : s.p >= HEARD_AT[k]) { this.locks[k] = s.beatsIn - m.phase; this.held[k] = this.spin; }
         }
       }
       if (s.toDrop !== null && s.toDrop < X_BEATS && this.held[X_LETTER] !== this.held[X_LETTER]) this.held[X_LETTER] = this.spin;

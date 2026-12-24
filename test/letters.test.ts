@@ -219,6 +219,21 @@ test('Letters: the build locks A, P, H, E in turn, on the beat, with room left f
   }
 });
 
+test('Letters: a build the microphone hears, which the drop ends at two thirds of its rise: A, P, H and E have locked by then', () => {
+  for (const L of [12, 16, 32]) {
+    const bars = new Bars(SHAPES);
+    let last: Story | null = null, locked = '';
+    for (let b = 0; b < 8 + L; b += 1 / 48) {
+      const s = storyAt([['breakdown', 8], ['build', L], ['drop', 16]], b, last, true);
+      if (s.chapter === 'build') s.p = 0.67 * s.beatsIn / L;
+      bars.step(s, music(b), last ? 1 / 48 : 0, 0);
+      for (const h of bars.hits) if (h.what === 'lock') locked += 'APHEX'[h.letter];
+      last = s;
+    }
+    assert.equal(locked, 'APHE', L + ' beats');
+  }
+});
+
 test('Letters: the X lands with the drop: a sixth of a beat into it the word is whole, whatever came before', () => {
   for (const from of CHAPTERS) for (const mic of [false, true]) {
     if (from === 'drop') continue;
