@@ -283,7 +283,7 @@ test('Letters: a DJ loops the last beats of a build: the bars go round again, no
 
 test('Letters: in the groove exactly the letters that were thrown land on the next beat, across phrases too', () => {
   const bars = new Bars(SHAPES);
-  let last: Story | null = null, up = -1;
+  let last: Story | null = null, up = -1, beats = 0;
   const at = (b: number): number => {
     const n = Math.floor(b), m = clone(bars.shown);
     return n >= 0 ? [0, 1, 2, 3, 4].reduce((bits, l) => bits | (SHAPES.some((p, i) => p.letter === l && m[i].p.y > p.home.y + 0.5) ? 1 << l : 0), 0) : 0;
@@ -292,11 +292,11 @@ test('Letters: in the groove exactly the letters that were thrown land on the ne
     const s = storyAt([['groove', 128]], b, last);
     bars.step(s, music(b), last ? 1 / 24 : 0, Math.floor(b / 16));
     const landed = bars.hits.filter((h) => h.what === 'land').reduce((bits, h) => bits | (1 << h.letter), 0);
-    if (landed) assert.equal(landed, up, 'beat ' + b.toFixed(1));
+    if (landed) { assert.equal(landed, up, 'beat ' + b.toFixed(1)); beats++; }
     if (b % 1 > 0.45 && b % 1 < 0.49) up = at(b);
     last = s;
   }
-  assert.ok(up > 0);
+  assert.ok(beats >= 98, 'something lands on every beat: ' + beats);
 });
 
 test('Letters: the build whirls faster and faster; when it is known to come the X is on its way to the drop; the outro shivers on the kick', () => {
@@ -316,7 +316,7 @@ test('Letters: the build whirls faster and faster; when it is known to come the 
   assert.ok(near < 3.2, 'the X is nearly there: ' + near.toFixed(1));
   for (const n of [12, 13]) {
     let most = 0;
-    for (let x = 0; x < 1; x += 1 / 40) { bars.enter(); bars.step(storyAt([['outro', 32]], n + x, null), music(n + x), 0, 0); SHAPES.forEach((p, i) => { most = Math.max(most, bars.shown[i].p.distanceTo(p.home)); }); }
+    for (let x = 0; x < 1; x += 1 / 40) { bars.enter(); bars.step(storyAt([['outro', 32]], n + x, null), music(n + x), 0, 0); SHAPES.forEach((p, i) => { most = Math.max(most, Math.abs(bars.shown[i].p.z - p.home.z)); }); }
     assert.ok(most > 0.05 && most < 0.3, 'the kick of beat ' + n + ' shakes the bars by ' + most.toFixed(3));
   }
 });
