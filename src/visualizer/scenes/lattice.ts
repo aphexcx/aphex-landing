@@ -1,224 +1,174 @@
-// Lattice: flying down a tunnel bored through an endless crystal of solid
-// Aphex logos, toward a giant glowing logo that leads the way. The logos in
-// the walls are polished black slabs with a neon inlay round their letters;
-// rails run the length of the tunnel carrying pulses of light toward us;
-// coloured fog fills the bore. On every bar a sheet of light leaves the big
-// logo and sweeps down the tunnel through the grid, lighting each layer as
-// it passes; on every kick the walls shove outward and the highlights on
-// every logo swing round. Each phrase the lattice reshapes itself (round
-// bore, avenue, canyon, drift) and the camera and colours glide to the new
-// look.
+// Lattice: the station. A crystal built from twelve thousand solid Aphex logos, with a tunnel bored through it and one
+// big logo glowing at its heart.
 //
-// Cost: one raymarch of up to 120 steps (one SDF texture read each), a 4-tap
-// normal and one ambient-occlusion tap, and a handful of analytic plane hits
-// for the big logo, its echoes, the light sheet, reflections and dust. The
-// bore has an analytic distance bound, so rays down the tunnel take long
-// strides.
+// The story (story.ts): a few dark logos hang in space over a planet, and more click into place on every beat until
+// they are walls around us (intro); we fly down the tunnel, light running along its rails to the logo on every beat
+// (groove); we slip out between the logos and the whole crystal hangs in the dawn, turning, its thousand lamps blinking
+// (breakdown); the orbit gets lower and faster, all the lights run to the mouth, and we dive in (build); every logo
+// lights up at once around one as wide as the screen, and the layers begin to turn like gears (drop); the walls let go:
+// the logos fly round us like a flock of birds that turns on the bar (peak); the flock settles into calm, wide rows,
+// the big logo glowing between them (outro).
 //
-// Its own exit and entrance (moves, below; transitions-interface.md): the
-// crystal has a front. Leaving at a breakdown, the lattice falls away layer by
-// layer from us toward the big logo, each logo burning down to nothing as the
-// front passes, until the big logo hangs alone in its haze. Coming in, the
-// crystal builds out of that haze toward us (the exit played backwards); on a
-// drop it slams into being within the beat while the camera is hurled down the
-// forming tunnel and its walls close in on the next kick.
+// How it is made: the logos are the same ones from the first bar to the last. Each has a place in every formation (the
+// crystal, the flock, the rows), worked out on the CPU every frame as a pure function of the music's clock and the
+// story, and flies from one to the next. They are real solids (the logo's own polygons, extruded), drawn in two
+// instanced calls: near ones with their edges cut, the rest plain. The camera always looks at the big logo, which
+// stands at the origin of the world: the crystal streams past both of them while we fly.
+//
+// Any chapter can follow any other: what a chapter wants of the camera and the light is a pure function of the story
+// (aim), and on a change what is shown keeps its place and speed and falls into it (the offsets in settle()).
 
 import * as THREE from 'three';
-import { Frame, Moves, ShaderScene } from '../scene';
+import { LETTERS } from '../logo';
+import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Chapter, Story, STORY_AT_REST } from '../story';
 
-/** Lattice scale: world units per lattice unit. */
+// ---------------------------------------------------------------------------------------------------------------
+// The crystal's measures (world units). A logo is 2 * LS wide.
+// ---------------------------------------------------------------------------------------------------------------
 const LS = 1.4;
-const CELL_Z = 3.0 * LS;
-/** The world repeats every 64 layers, so the camera's z can wrap without a seam. */
-const PERIOD_Z = CELL_Z * 64;
-/** Units per beat of journey. 4096 beats (the director's travel wrap) x 0.75 layers is 48 periods. */
-const SPEED = CELL_Z * 0.75;
+const CX = 4.2, CY = 2.1, CZ = 4.2;      // one cell
+const NX = 19, NY = 29, NL = 22;         // logos across, up, and layers deep
+export const COUNT = NX * NY * NL;
+const PER = NL * CZ;                     // while we fly the layers come round again after this much
+const ZH = PER / 2;
+/** How it is cut, seen from outside: x + y + z against these planes (in |x|, |y|, |z|). The tunnel's mouths are in the two z faces. */
+const R2 = Math.SQRT1_2, R3 = 1 / Math.sqrt(3);
+const FACETS: Array<[number, number, number, number]> = [
+  [1, 0, 0, 36], [0, 1, 0, 27.5], [0, 0, 1, 45], [R2, R2, 0, 36.5], [0, R2, R2, 41], [R2, 0, R2, 46], [R3, R3, R3, 46],
+];
+const TH = 0.13;                         // half a logo's thickness, in its own units (its half width is 1)
 
-// Its own move: the crystal's front, how far ahead of the camera nothing of the lattice is left (world units).
-/** Past the far plane (75) and the farthest slab's reach toward us: the front here has taken everything. */
-const FRONT_FAR = 90;
-/** How much sooner than its layer one logo may go (by its cell's hash): the layers fray instead of going as walls. */
-const FRONT_JIT = 4;
-/** Over this far beyond the front a logo grows back to its size (a rail too: its taper stays under the bound's budget). */
+// Its own exit and entrance: the crystal's front (see moves)
 const FRONT_BAND = 12;
-/**
- * Where the front is while the show simply plays, and where every move starts and ends: behind us by more than its
- * band, a logo's lateness and a slab's reach (EXT.z * LS = 1.61), so nothing in front of the camera has gone.
- */
-const FRONT_REST = -(FRONT_BAND + FRONT_JIT + 2);
-/** How sharply the front's path bends from slow (near) to fast (far). */
+const FRONT_JIT = 4;
+const FRONT_REST = -(FRONT_BAND + FRONT_JIT + 2); // behind us: nothing in front of the camera has gone
 const FRONT_K = 2.5;
-/** On a drop the front sets out from deep in the fog behind the big logo (about 60 ahead), not from beyond the far
- * plane: no dead time in its one beat. */
 const DROP_FROM = 0.72;
-/** On a drop the camera starts this far back down the tunnel and is hurled to its place within the beat... */
 const HURL = 30;
-/** ...and the bore's walls start this much further out and close in on the next kick. */
-const SLAM = 3;
 
-const FRAG = /* glsl */ `
+// ---------------------------------------------------------------------------------------------------------------
+// The logo as a solid
+// ---------------------------------------------------------------------------------------------------------------
+/** The logo's polygons extruded, half width 1, half thickness TH; bevel > 0 cuts every edge by that much. */
+export function slab(bevel: number): { position: number[]; normal: number[]; index: number[] } {
+  const position: number[] = [], normal: number[] = [], index: number[] = [];
+  const at = function (x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
+    position.push(x, y, z); normal.push(nx, ny, nz);
+    return position.length / 3 - 1;
+  };
+  LETTERS.forEach(function (polys) {
+    polys.forEach(function (poly) {
+      let pts = poly.map(function (p) { return new THREE.Vector2((p[0] - 600) / 600, -(p[1] - 150) / 600); });
+      if (THREE.ShapeUtils.area(pts) < 0) pts = pts.reverse(); // counter-clockwise, seen from the front
+      const n = pts.length;
+      const out: THREE.Vector2[] = []; // each edge's outward normal (edge i runs from point i to i + 1)
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n], l = Math.hypot(b.x - a.x, b.y - a.y);
+        out.push(new THREE.Vector2((b.y - a.y) / l, -(b.x - a.x) / l));
+      }
+      const inner = pts.map(function (p, i) { // the face, drawn in by the bevel (mitred)
+        const u = out[(i + n - 1) % n], v = out[i], k = bevel / Math.max(0.35, 1 + u.x * v.x + u.y * v.y);
+        return new THREE.Vector2(p.x - (u.x + v.x) * k, p.y - (u.y + v.y) * k);
+      });
+      const tris = THREE.ShapeUtils.triangulateShape(inner, []);
+      for (const side of [1, -1]) {
+        const first = position.length / 3;
+        inner.forEach(function (p) { at(p.x, p.y, TH * side, 0, 0, side); });
+        tris.forEach(function (t) {
+          if (side > 0) index.push(first + t[0], first + t[1], first + t[2]);
+          else index.push(first + t[0], first + t[2], first + t[1]);
+        });
+      }
+      const quad = function (a: THREE.Vector2, b: THREE.Vector2, za: number, c: THREE.Vector2, d: THREE.Vector2, zc: number, nx: number, ny: number, nz: number): void {
+        const i = at(a.x, a.y, za, nx, ny, nz); // a, b along the edge at za; c, d the same edge at zc, farther back
+        at(b.x, b.y, za, nx, ny, nz); at(c.x, c.y, zc, nx, ny, nz); at(d.x, d.y, zc, nx, ny, nz);
+        index.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+      };
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, e = out[i];
+        quad(pts[i], pts[j], TH - bevel, pts[i], pts[j], bevel - TH, e.x, e.y, 0);
+        if (bevel > 0) {
+          quad(inner[i], inner[j], TH, pts[i], pts[j], TH - bevel, e.x * R2, e.y * R2, R2);
+          quad(pts[i], pts[j], bevel - TH, inner[i], inner[j], -TH, e.x * R2, e.y * R2, -R2);
+        }
+      }
+    });
+  });
+  return { position, normal, index };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shaders
+// ---------------------------------------------------------------------------------------------------------------
+const GLSL_WORLD = /* glsl */ `
 uniform sampler2D uSdf;
-uniform vec3 uCamPos;
-uniform mat3 uCamM;   // columns: right, up, back
+uniform vec3 uCam;
+uniform mat3 uCamM;    // columns: right, up, back
 uniform float uFocal;
-uniform vec4 uBore;   // half width, half height, corner radius, softness of the wall (world units)
-uniform vec4 uHero;   // distance ahead, half width, centre y, echo spacing
-uniform vec4 uMat;    // lightbox faces, gloss, fog density, light sheet strength
-uniform vec3 uRimCol, uHeroCol, uFogCol, uFaceCol;
-uniform float uYaw;   // every logo turned this far round its vertical axis
-uniform float uEnvRot;// the studio lights' turn: swings round on every kick
-uniform float uB64;   // the music's beat count wrapped to 64 (every beat pattern here repeats within it)
-uniform vec3 uGone;   // its own exit and entrance, the crystal's front: x, nothing of the lattice is left nearer
-                      // than this ahead of us; y, over this far beyond it the logos grow back to their size;
-                      // z, how much sooner one logo may go than its layer. While it simply plays x is behind us.
-
-const float LS = ${LS.toFixed(2)};
-const float PZ = ${PERIOD_Z.toFixed(4)};   // the world's period along z
-const vec3 CELL = vec3(3.0, 1.5, 3.0);     // lattice units
-const vec3 HALF = CELL * 0.5;
-const vec3 EXT = vec3(1.01, 0.25, 1.15);   // farthest a cell's logo reaches from its centre (turned: hypot(1, TH) in x)
-const float EXTL = 1.56;                   // length(EXT), rounded up
-const float TH = 0.13;                     // half thickness of a lattice logo
-const float BEV = 0.025;                   // bevel radius
-const vec2 RAIL = vec2(3.0, 3.0) * LS;     // rails run along the tunnel, between the rows (world)
-const float RAIL_Y0 = 0.75 * LS;
-const float RAIL_R = 0.035;
-float gCone;                               // pixel footprint per unit of distance
-
+uniform vec4 uBore;    // half width, half height, corner radius, softness of the wall
+uniform vec4 uChamb;   // how far the chamber round the big logo widens the bore (x, y), its half length, the mouths' flare
+uniform vec4 uAir;     // fog density, how much open space shows (0 in the tunnel), haze, how hard the beat drives
+uniform vec4 uHero;    // the big logo: half width, light, its flare on the beat, how much the light sheet shows
+uniform vec3 uRimCol, uHeroCol, uFogCol, uFaceCol, uSun;
+uniform float uEnvRot; // the studio lights' turn: swings round on every kick
+uniform vec4 uGone;    // its own exit and entrance: the front (ahead of us), its band, a logo's lateness, 0..1 gone
+const float ZH = ${ZH.toFixed(2)};
+const vec3 CELL = vec3(${CX.toFixed(2)}, ${CY.toFixed(2)}, ${CZ.toFixed(2)});
 float sq(float x) { return x * x; }
-
-// 2D distance to the logo outline, logo space (x -1..1, y -0.25..0.25).
-// Outside the texture's box this stays a lower bound: q is p's projection on
-// the (convex) box and the logo lies inside it, so |p-g|^2 >= |p-q|^2 + |q-g|^2.
-float sdLogo2(vec2 p) {
+// Distance to the logo's outline, logo space (x -1..1, y -0.25..0.25), negative inside; it carries on past the texture's box
+float sdLogo(vec2 p) {
   vec2 b = vec2(1.0, 0.25);
   vec2 q = clamp(p, -b, b);
   float s = (texture2D(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5)).r - 0.5) * 0.25;
   float o = length(p - q);
   return o > 0.0 ? sqrt(o * o + sq(max(s, 0.0))) : s;
 }
-
-// The bore: a rounded box round the z axis (world units); the kick shoves its
-// walls out, and round the big logo it swells into a chamber, so the logo
-// hangs in clear air with the tunnel going on behind it into the fog.
-const float CH_A = 3.4;      // how far the chamber widens the bore
-const float CH_W = 8.0;      // its half length
-const float BORE_L = 1.2;    // >= sqrt(1 + (1.5 CH_A / CH_W)^2): how fast the bore's distance can change along z
+// Distance to the wall of the bore: negative in the tunnel. The CPU's boreAt() is the same function.
 float sdBore(vec3 p) {
-  float flare = CH_A * (1.0 - smoothstep(0.0, CH_W, abs(p.z - (uCamPos.z - uHero.x - 2.0))));
-  vec2 h = uBore.xy + 0.45 * uKick * uInt + flare;
-  float r = min(uBore.z + flare, min(h.x, h.y));
+  float z = abs(p.z);
+  float fl = 1.0 - smoothstep(0.0, uChamb.z, z);
+  float mo = uChamb.w * smoothstep(ZH * 0.55, ZH, z);
+  vec2 h = uBore.xy + uChamb.xy * fl + mo;
+  float r = min(uBore.z + min(uChamb.x, uChamb.y) * fl + mo, min(h.x, h.y));
   vec2 d = abs(p.xy) - h + r;
   return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
 }
-
-// How much of the crystal stands dz ahead of the camera (along the tunnel): 0 nearer than the front, 1 from a
-// band beyond it. Exactly 1 everywhere we look while the show simply plays (the front is behind us).
+// How much stands so far ahead of us (Lattice's own exit and entrance): 1 everywhere while it simply plays
 float stands(float dz) { return smoothstep(uGone.x, uGone.x + uGone.y, dz); }
-
-float layerShift(float layer) {
-  return mod(layer, 2.0) * HALF.x + sin(mod(layer, 64.0) * 1.7 + uTime * 0.21) * 0.45;
+// The light in the air: deep colour in the walls, the big logo's own light down the middle
+vec3 haze(vec3 rd) {
+  float lobe = max(dot(rd, -normalize(uCam)), 0.0);
+  return uFogCol * (0.02 + 0.02 * uBass) * (0.35 + 0.65 * lobe * lobe)
+       + uHeroCol * (pow(lobe, 40.0) * 0.05 + pow(lobe, 400.0) * 0.1) * (0.6 + 0.6 * uHero.z) * uHero.y;
 }
-
-float cellHash(vec3 id) { return hash21(id.xy * vec2(1.0, 1.31) + mod(id.z, 64.0) * 7.17); }
-
-// Some logos spin once round their vertical axis, in a sweep every two bars.
-float flipAngle(vec2 c, float h) {
-  if (h > 0.4 || dot(c, c) < 1.0) return 0.0;   // (cells near the axis are in the bore anyway; no atan(0, 0))
-  float ang = atan(c.y, c.x) / TAU + 0.5;
-  float ph = mod(uB64 - 3.5 - ang * 3.0 - h * 1.5, 8.0);   // wrapped after the delay: a turn never snaps
-  return TAU * smoothstep(0.0, 1.6, ph);
+vec3 inAir(vec3 col, vec3 rd, float dist) {
+  float T = exp(-uAir.x * dist);
+  return col * T + haze(rd) * (1.0 - T) * uAir.z;
 }
+`;
 
-float sdSlab(vec3 q) {
-  float d2 = sdLogo2(q.xy);
-  vec2 w = vec2(d2 + BEV, abs(q.z) - TH + BEV);
-  return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - BEV;
-}
+const SLAB_VS = /* glsl */ `
+attribute vec4 iPos;  // place, half width
+attribute vec4 iRot;  // turn
+attribute vec4 iLit;  // the letters' neon, the faces' light, its colour (0 the walls', 1 the big logo's), how lit it is by the room
+attribute vec4 iExt;  // a number of its own (0..1), burning at the front of its own exit
+varying vec3 vQ, vN, vW;
+varying vec4 vL;
+varying vec4 vE;
+vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() {
+  vec3 w = iPos.xyz + turn(iRot, position) * iPos.w;
+  vQ = position; vN = turn(iRot, normal); vW = w; vL = iLit;
+  vE = vec4(iPos.w, iExt.x, iExt.y, abs(normal.z));
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
 
-vec2 railCentre(vec2 p) {
-  return vec2(floor(p.x / RAIL.x + 0.5) * RAIL.x, floor((p.y - RAIL_Y0) / RAIL.y + 0.5) * RAIL.y + RAIL_Y0);
-}
-
-// pw in world units. Returns a lower bound on the distance to anything (for
-// stepping). id/ql: the cell and the point in its logo's own space; sc: the
-// cell's scale; ds: the distance to a surface that really exists here (for the
-// hit test, normals and occlusion); mat: 1 when that surface is a rail; wb: how
-// deep in the wall the point is (sdBore).
-float map(vec3 pw, out vec3 id, out vec3 ql, out float sc, out float mat, out float ds, out float wb) {
-  vec3 p = pw / LS;
-  float layer = floor(p.z / CELL.z + 0.5);
-  float sh = layerShift(layer);
-  vec3 pp = vec3(p.x + sh, p.y, p.z);
-  id = floor(pp / CELL + 0.5);
-  vec3 q = pp - CELL * id;
-  vec2 cw = vec2(CELL.x * id.x - sh, CELL.y * id.y) * LS;
-  float h = cellHash(id);
-  float zc = id.z * CELL.z * LS;
-  // grown out of the bore wall, and standing where the crystal's front has not taken it (a logo there stands
-  // only if its centre is beyond the front: the bound at the end of map() counts on that)
-  sc = h < 0.08 ? 0.0 : smoothstep(0.0, uBore.w, sdBore(vec3(cw, zc))) * stands(uCamPos.z - zc - h * uGone.z);
-  ql = q;
-  float dOwn = 1e3;
-  if (sc > 0.002) {
-    ql = q / sc;
-    ql.xz = rot(flipAngle(cw, h) + uYaw) * ql.xz;
-    dOwn = sdSlab(ql) * sc;
-  }
-  dOwn *= LS;
-  // nothing in a neighbouring cell is nearer than its box
-  vec3 g = (2.0 * HALF - EXT) - abs(q);
-  float d = min(dOwn, min(g.x, min(g.y, g.z)) * LS);
-  // rails: thin tubes along z, fattened with distance (capped) so they never break up into dots
-  vec2 rc = railCentre(pw.xy);
-  vec2 rq = pw.xy - rc;
-  float lr = length(rq);
-  float vb = sdBore(vec3(rc, pw.z));
-  // the rail is there exactly where rk > 0: out of the bore, and where the crystal's front has not taken it
-  float rk = smoothstep(0.5, 1.6, vb) * stands(uCamPos.z - pw.z);
-  float rr = clamp(gCone * length(pw - uCamPos), RAIL_R, 0.12);
-  // every other rail is at least as far as the nearest adjacent centre on either axis
-  float dNext = min(length(vec2(RAIL.x - abs(rq.x), rq.y)), length(vec2(rq.x, RAIL.y - abs(rq.y)))) - rr;
-  // this rail: a tube whose radius rr * rk tapers through the chamber (slope < 0.11) and at the crystal's front
-  // (at most 0.12 * 1.5 / uGone.y = 0.015 over its band of 12): under 0.142 in all, hence / 1.01.
-  // Where it is absent: no nearer than its axis, and no nearer along z than where it starts
-  // (sdBore moves <= 0.64 per unit z). The hit test uses the same surface, so nothing stalls.
-  // (nor nearer than the crystal's front: a rail starts there; while the show simply plays this is below 0)
-  float dz = max(max(0.0, (0.5 - vb) / 0.64), uGone.x - (uCamPos.z - pw.z));
-  float dThis = rk > 0.0 ? (lr - rr * rk) / 1.01 : max(lr / 1.01, sqrt(lr * lr + dz * dz) - rr);
-  float railSurf = rk > 0.0 ? lr - rr * rk : 1e3;
-  ds = min(dOwn, railSurf);
-  mat = railSurf < dOwn ? 1.0 : 0.0;
-  d = min(d, min(dThis, dNext));
-  // deep in the bore, nothing at all is near: every logo and rail lies where
-  // sdBore >= -BORE_L * EXTL * LS, and sdBore changes at most BORE_L per unit
-  wb = sdBore(pw);
-  // and nothing stands nearer than the crystal's front: a logo's centre is beyond it and its slab reaches at
-  // most EXT.z toward us; a rail starts at it. (While the show simply plays this is far below d.)
-  float front = uGone.x - EXT.z * LS - (uCamPos.z - pw.z);
-  return max(d, max(-wb / BORE_L - EXTL * LS, front));
-}
-
-// distance to what really exists (normals, occlusion)
-float mapS(vec3 p) { vec3 a, b; float s, m, ds, wb; map(p, a, b, s, m, ds, wb); return ds; }
-
-vec3 calcNormal(vec3 p) {
-  vec2 e = vec2(0.003, -0.003);
-  return normalize(e.xyy * mapS(p + e.xyy) + e.yyx * mapS(p + e.yyx) + e.yxy * mapS(p + e.yxy) + e.xxx * mapS(p + e.xxx) + vec3(0.0, 0.0, 1e-7));
-}
-
-// The light sheet: a plane across the tunnel, drawn as a crisp ring at the
-// bore wall plus a laser grid through the lattice.
-float sheetPattern(vec2 xy, float zw) {
-  float rb = sdBore(vec3(xy, zw));
-  float ring = exp(-abs(rb + 0.12) * 14.0) + exp(-abs(rb) * 2.5) * 0.12;
-  float layer = floor(zw / (CELL.z * LS) + 0.5);
-  vec2 g = abs(fract(vec2((xy.x / LS + layerShift(layer)) / CELL.x, xy.y / (CELL.y * LS)) + 0.5) - 0.5);
-  float grid = max(exp(-g.x * 90.0), exp(-g.y * 50.0)) * smoothstep(0.0, 1.5, rb) * exp(-max(rb, 0.0) * 0.2);
-  return ring + grid * 0.6;
-}
-
-// Studio lights for the polished faces: two soft boxes that swing round on the kick.
+const SLAB_FS = /* glsl */ `
+varying vec3 vQ, vN, vW;
+varying vec4 vL;
+varying vec4 vE;
+// Studio lights for the polished faces: soft boxes that swing round on the kick
 vec3 studio(vec3 r) {
   vec2 rr = rot(uEnvRot) * r.xy;
   float a = exp(-sq((rr.x - 0.3) * 4.0)) * smoothstep(-0.3, 0.4, r.z);
@@ -226,423 +176,1197 @@ vec3 studio(vec3 r) {
   float c = exp(-sq((rr.x + rr.y + 0.8) * 7.0)) * 0.35;
   return uRimCol * (a + c) + mix(uRimCol, uHeroCol, 0.5) * b;
 }
+void main() {
+  vec3 to = vW - uCam;
+  float dist = max(length(to), 1e-3);
+  vec3 rd = to / dist;
+  vec3 n = normalize(vN);
+  float face = smoothstep(0.8, 0.95, vE.w);
+  float room = vL.w;                                   // 1 at the bore's own wall, dark in the depths
+  float px = max(length(fwidth(vQ.xy)), 1e-4);
+  // the neon inlay round the letters: anti-aliased, its energy kept as it thins
+  float s2 = sdLogo(vQ.xy);
+  float lw = 0.007, dd = abs(s2 + 0.022), aa = px * 0.6;
+  float inlay = exp(-dd * dd / (lw * lw + aa * aa)) * lw / sqrt(lw * lw + aa * aa) * face;
+  float scan = 0.72 + 0.28 * cos(vQ.y * TAU * 30.0) * (1.0 - smoothstep(0.004, 0.012, px));
+  // polished black: the studio lights, the big logo mirrored in the sides
+  float ndv = clamp(dot(n, -rd), 0.0, 1.0);
+  float fres = 0.16 + 0.84 * pow(1.0 - ndv, 5.0);
+  vec3 r = reflect(rd, n);
+  vec3 toHero = -vW;
+  float hd = max(length(toHero), 1e-3);
+  vec3 hl = toHero / hd;
+  vec3 refl = studio(r) * (0.03 + 0.97 * room) * (0.6 + 0.4 * uBeat) * (1.0 - 0.7 * uAir.y);
+  float thr = abs(r.z) > 0.05 ? -vW.z / r.z : -1.0;
+  if (thr > 0.0) {
+    vec2 lp = (vW.xy + r.xy * thr) / uHero.x;
+    float s = sdLogo(lp);
+    refl += uHeroCol * ((1.0 - smoothstep(-0.02, 0.02, s)) * 1.3 + 0.35 * exp(-max(s, 0.0) * 14.0)) * uHero.y;
+  }
+  vec3 col = uFaceCol * 0.004 + refl * fres * (0.25 + 0.65 * uAir.w);
+  // light of the big logo on whatever side faces it
+  col += uHeroCol * max(dot(n, hl), 0.0) * uHero.y * (0.7 + 0.5 * uHero.z) * 1.6 / (1.0 + hd * hd * 0.006) * (0.12 + 0.88 * room) * 0.3;
+  // in open space: the sun, and the planet's light from below
+  float day = uAir.y;
+  float sd = max(dot(n, uSun), 0.0), sp = pow(max(dot(r, uSun), 0.0), 40.0);
+  col += (mix(uColA, uHeroCol, 0.4) * (0.10 * sd + 1.5 * sp) + uRimCol * 0.05 * max(-n.y, 0.0)) * day * (0.25 + 0.75 * room);
+  // its own light
+  vec3 own = mix(uRimCol, uHeroCol, vL.z);
+  col += own * (inlay * vL.x * 2.6 + face * scan * vL.y * 0.55 + (1.0 - face) * vL.y * 0.10);
+  // at the front of its own exit or entrance: burning
+  col += mix(uRimCol, uHeroCol, 0.5) * vE.z * (0.5 * face * scan + 4.0 * inlay);
+  gl_FragColor = vec4(max(inAir(col, rd, dist), 0.0), 1.0);
+}`;
 
-// Big logo: x = crisp, y = halo, z = neon outline. The halo comes from the
-// distance field (it carries on smoothly past the texture's box, so no edge).
-vec3 heroAt(vec2 xy, float scale) {
-  vec2 lp = (xy - vec2(0.0, uHero.z)) / scale;
-  float cover = logo(lp).x;
-  float s = sdLogo2(lp);
-  float halo = exp(-max(s, 0.0) * 14.0) * (1.0 - cover);
-  float outline = exp(-abs(s * scale - 0.02) * 45.0);
-  return vec3(cover, halo, outline);
+/** Drawn over the whole frame, at the back. */
+const BACK_VS = 'void main() { gl_Position = vec4(position.xy, 0.99999, 1.0); }';
+
+const SKY_FS = /* glsl */ `
+uniform float uPlanet;  // the light on the planet's edge
+float n3(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  vec2 e = vec2(0.0, 1.0);
+  #define H(o) hash21((i + o).xy + (i + o).z * 17.17)
+  return mix(mix(mix(H(e.xxx), H(e.yxx), f.x), mix(H(e.xyx), H(e.yyx), f.x), f.y),
+             mix(mix(H(e.xxy), H(e.yxy), f.x), mix(H(e.xyy), H(e.yyy), f.x), f.y), f.z);
 }
-
+float fbm(vec3 p) { return n3(p) * 0.5 + n3(p * 2.1 + 3.1) * 0.27 + n3(p * 4.3 + 7.7) * 0.15 + n3(p * 9.1 + 1.3) * 0.08; }
+vec3 stars(vec3 rd, float k, float px) {
+  vec3 p = rd * k, id = floor(p), f = fract(p);
+  float h = hash21(id.xy + id.z * 31.7), h2 = hash21(id.yz + id.x * 11.3 + 5.0);
+  vec3 c = vec3(h2, fract(h * 57.3), fract(h2 * 91.7)) * 0.7 + 0.15;
+  float d = length(f - c) / k, w = px * (0.8 + 0.7 * step(0.97, h));
+  float b = step(0.72, h) * pow(fract(h * 13.7), 5.0) * (0.8 + 0.2 * sin(uTime * (1.0 + 3.0 * h2) + h * 40.0));
+  return mix(vec3(1.0), mix(uRimCol, uColA, h2), 0.45) * exp(-d * d / (w * w)) * b;
+}
 void main() {
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-  float inten = clamp(uInt, 0.0, 1.2);
-  float drive = 0.3 + 0.7 * smoothstep(0.15, 0.85, inten);   // how much the beat moves things
-  vec3 ro = uCamPos;
-  float focal = uFocal * (1.0 - 0.05 * uKick * inten);
-  vec3 rd = normalize(uCamM * vec3(p, -focal));
-  float fp = 1.0 / (uRes.y * focal);             // world size of a pixel at distance 1
-  gCone = fp * 0.8;
-
-  // Light sheet: leaves the big logo on the downbeat, reaches us on the next
-  float D = uHero.x;
-  float sheetDz = (D + 1.0) * (1.0 - uBar);
-  float sheetZ = ro.z - sheetDz;
-  float sheetI = uMat.w * smoothstep(0.4, 5.0, sheetDz) * drive * (0.8 + 0.5 * uMid + 1.5 * uDrop) * stands(sheetDz);
-
-  // ---- march ----
-  float t = 0.05, glow = 0.0, sglow = 0.0;
-  vec3 id = vec3(0.0), ql = vec3(0.0);
-  float sc = 1.0, mat = 0.0, ds = 1e3, wb = 0.0;
-  bool hit = false;
-  float tMax = 75.0;
-  for (int i = 0; i < 120; i++) {
-    vec3 pos = ro + rd * t;
-    float d = map(pos, id, ql, sc, mat, ds, wb);
-    float nearG = exp(-max(ds, 0.0) * 6.0);
-    glow += nearG;
-    sglow += nearG * exp(-abs(pos.z - sheetZ) * 0.8);
-    if (ds < 0.0008 + 0.6 * fp * t) { hit = true; break; }
-    // past this depth in a wall every surface has faded out (depthFade below): stop here, where the crystal
-    // stands (nearer than its front the walls are gone: look on through them)
-    if (wb > 8.0 && ro.z - pos.z > uGone.x) break;
-    t += d * 0.92;
-    if (t > tMax) break;
-  }
-  // a hit, the far plane, or as far as the steps (or the wall's depths) let us see
-  float tEnd = min(t, tMax);
-
-  // ---- fog: deep colour in the walls, the big logo's light down the middle ----
-  vec3 heroPos = vec3(0.0, uHero.z, ro.z - D);
-  vec3 heroDir = normalize(heroPos - ro);
-  float lobe = max(dot(rd, heroDir), 0.0);
-  vec3 fogC = uFogCol * (0.02 + 0.02 * uBass) * (0.35 + 0.65 * lobe * lobe)
-            + uHeroCol * (pow(lobe, 40.0) * 0.05 + pow(lobe, 400.0) * 0.1) * (0.8 + 0.2 * uBeat);
-  float sigma = uMat.z * (1.0 + 0.2 * uBass);
-
-  vec3 col = vec3(0.0);
-  if (hit) {
-    vec3 pos = ro + rd * t;
-    float behind = sheetZ - pos.z;           // > 0: the sheet has passed this point
-    float sheetLit = (behind > 0.0 ? exp(-behind * 0.5) : exp(behind * 3.0)) * sheetI;
-    float wdep = sdBore(pos);
-    float wallK = exp(-max(wdep, 0.0) * 0.45);           // the bore's own surface is lit, the depths fall dark
-    float depthFade = 1.0 - smoothstep(5.5, 8.0, wdep);  // and by the march's cut-off at 8 nothing is left
-    if (mat > 0.5) {
-      // a rail: dark metal carrying pulses of light toward us, two to a bar
-      vec2 rc = railCentre(pos.xy);
-      float hr = hash21(rc * 0.37);
-      vec2 rv = pos.xy - rc;
-      vec3 n = vec3(dot(rv, rv) > 1e-12 ? normalize(rv) : vec2(0.0, 1.0), 0.0);   // never normalize(0)
-      float thin = RAIL_R / max(RAIL_R, gCone * t);
-      float u = fract(pos.z / (PZ / 24.0) - uB64 * 0.5 + hr);
-      float pulse = pow(u, 16.0) * 3.5 + pow(u, 3.0) * 0.2;
-      float spec = pow(max(dot(reflect(rd, n), heroDir), 0.0), 10.0);
-      col = uFogCol * 0.03 + uHeroCol * spec * 0.3;
-      col += uRimCol * (pulse * drive * (0.7 + 0.6 * uKick * inten) + sheetLit * 1.6 + 0.08) * wallK;
-      col *= thin;
+  vec3 rd = normalize(uCamM * vec3(p, -uFocal));
+  float px = 1.0 / (uRes.y * uFocal);
+  vec3 col = haze(rd) * uAir.z * (1.0 - exp(-uAir.x * 110.0));
+  float space = uAir.y;
+  if (space > 0.001) {
+    vec3 sky = vec3(0.0);
+    // the planet far below: how near the ray passes by its middle, against its radius
+    const float PR = 2400.0;
+    vec3 pc = vec3(0.0, -2448.0, 0.0) - uCam;
+    float D = length(pc);
+    vec3 pd = pc / D;
+    float ca = dot(rd, pd);
+    float b = D * length(cross(rd, pd));       // closest approach
+    float over = ca > 0.0 ? b - PR : 1e3;      // height above the ground where it passes
+    float az = max(dot(normalize(rd.xz + vec2(1e-5)), normalize(uSun.xz)), 0.0);
+    float dawn = 0.10 + 0.9 * pow(az, 3.0);
+    float glare = max(dot(rd, uSun), 0.0);
+    if (over > 0.0) {
+      float neb = fbm(rd * 2.6 + vec3(0.0, uSeed * 0.37, 0.0));
+      float neb2 = fbm(rd * 5.0 - 4.0);
+      sky += (stars(rd, 38.0, px) + stars(rd, 90.0, px) * 0.6) * 1.6 * (1.0 - 0.6 * smoothstep(0.45, 0.7, neb));
+      sky += mix(uFogCol, uRimCol, smoothstep(0.4, 0.75, neb2)) * pow(smoothstep(0.38, 0.85, neb), 1.6) * (0.10 + 0.14 * neb2);
+      // the thin air on its edge, brightest where the sun comes up
+      sky += mix(uRimCol, uHeroCol, 0.35 * exp(-over / 9.0)) * (exp(-over / 5.0) * 0.55 + exp(-over / 34.0) * 0.10) * dawn * uPlanet;
+      sky += uHeroCol * (pow(glare, 2600.0) * 3.0 + pow(glare, 160.0) * 0.12 + pow(glare, 14.0) * 0.045) * uPlanet;
     } else {
-      vec3 n = calcNormal(pos);
-      float h = cellHash(id);
-      float fpl = fp * t / (max(sc, 0.05) * LS);   // pixel size in the logo's own units
-      float s2 = sdLogo2(ql.xy);
-      float face = smoothstep(TH - 0.03, TH - 0.005, abs(ql.z));
-      // neon inlay round the letters (anti-aliased, energy kept as it thins)
-      float lw = 0.006;
-      float dd = abs(s2 + 0.024);
-      float aa = max(fpl * 0.7, 1e-4);
-      float inlay = exp(-dd * dd / (lw * lw + aa * aa)) * lw / sqrt(lw * lw + aa * aa) * face;
-      // logos that flash on the beat, and the ones growing out of the bore wall
-      float blink = step(0.955, hash21(id.xy * 1.7 + mod(id.z, 64.0) * 3.1 + floor(uB64))) * uBeat;
-      float birth = sc * (1.0 - sc) * 4.0;
-      // burning away at the crystal's front (its own exit, or its entrance backwards): 0 while it simply plays
-      float st = stands(ro.z - id.z * CELL.z * LS - h * uGone.z);
-      float burn = st * (1.0 - st) * 4.0;
-      // fine scanlines on the faces, faded out before they alias
-      float scan = 0.7 + 0.3 * cos(ql.y * TAU * 30.0) * (1.0 - smoothstep(0.004, 0.012, fpl));
-      // polished black: studio lights, the big logo in the sides, the sheet in the faces
-      float ndv = clamp(dot(n, -rd), 0.0, 1.0);
-      float fres = 0.18 + 0.82 * pow(1.0 - ndv, 5.0);
-      vec3 r = reflect(rd, n);
-      vec3 refl = studio(r) * (0.2 + 0.8 * wallK) * (0.75 + 0.35 * uBeat);
-      float thr = abs(r.z) > 0.05 ? (heroPos.z - pos.z) / r.z : -1.0;
-      if (thr > 0.0) {                          // the reflected ray reaches the big logo's plane, from either side
-        vec3 H = heroAt(pos.xy + r.xy * thr, uHero.y);
-        refl += uHeroCol * (H.x * 1.4 + H.y * 0.4) + uHeroCol * pow(max(dot(r, normalize(heroPos - pos)), 0.0), 20.0) * 0.5;
+      // its night side: dark ground, lamps along the coasts
+      float t = D * ca - sqrt(max(-over * (PR + b), 0.0));
+      vec3 g = uCam + rd * t;
+      float lim = -over;                         // how far inside its edge
+      vec2 q = g.xz * 0.028 + vec2(uSeed * 0.1, uTravel * 0.004);
+      float land = n3(vec3(q * 0.35, 1.0)) * 0.65 + n3(vec3(q * 1.1, 4.0)) * 0.35;
+      float lamp = 0.0;
+      for (int k = 0; k < 2; k++) {
+        vec2 cq = q * (k == 0 ? 7.0 : 17.0) + float(k) * 3.7, ci = floor(cq);
+        float lh = hash21(ci), l2 = hash21(ci + 19.3);
+        vec2 cf = fract(cq) - 0.25 - 0.5 * vec2(lh, l2);
+        float fa = length(fwidth(cq));
+        lamp += mix(exp(-dot(cf, cf) * 60.0) * step(0.45, l2) * (0.3 + 1.2 * lh * lh), 0.03, smoothstep(0.25, 0.9, fa)) * (k == 0 ? 1.0 : 0.6);
       }
-      if (r.z > 0.05 && behind > 0.0) {
-        float ts = behind / r.z;
-        refl += uRimCol * sheetPattern(pos.xy + r.xy * ts, sheetZ) * sheetI * 0.7 * exp(-ts * 0.12);
-      }
-      col = uFaceCol * (0.006 + uMat.x * 0.22 * scan * face * wallK) + refl * fres * mix(0.4, 1.0, uMat.y);
-      // the big logo rims every side that faces it
-      col += uHeroCol * max(dot(n, normalize(heroPos - pos)), 0.0) * 0.2 * (1.0 - face) * wallK;
-      col += mix(uFaceCol, uRimCol, 0.6) * sheetLit * (0.1 + 0.5 * face) * scan * (0.3 + 0.7 * wallK);
-      float rimK = (0.6 + 1.0 * uKick * inten + 0.25 * uBeat + 1.2 * uDrop) * drive;
-      col += uRimCol * inlay * (2.8 * rimK * (0.1 + 0.9 * wallK) + 2.2 * sheetLit + 2.0 * birth);
-      col += uHeroCol * blink * face * 0.8 * scan;
-      col += mix(uRimCol, uHeroCol, 0.5) * burn * (0.5 * face * scan + 4.0 * inlay);
-      col *= 0.6 + 0.4 * smoothstep(0.0, 0.3, mapS(pos + n * 0.3));
+      float town = n3(vec3(q * 2.3, 9.0));
+      sky += mix(uHeroCol, uRimCol, 0.4) * lamp * smoothstep(0.50, 0.62, land) * smoothstep(0.35, 0.75, town) * 0.75 * (1.0 - exp(-lim / 8.0));
+      sky += uFogCol * (0.012 + 0.02 * land);
+      sky += mix(uRimCol, uHeroCol, 0.3) * (exp(-lim / 3.0) * 0.5 + exp(-lim / 26.0) * 0.14) * dawn * uPlanet;
     }
-    col *= depthFade;
+    col += sky * space;
   }
-
-  // ---- fog over what we hit ----
-  float T = exp(-sigma * tEnd);
-  col = col * T + fogC * (1.0 - T);
-
-  // ---- the big logo, with echoes behind it that only parallax reveals ----
-  float heroCov = 0.0;   // how much of this pixel the big logo covers (it hides what is behind it)
-  if (rd.z < -0.02) {
-    float th = D / -rd.z;
-    if (th < tEnd) {
-      float scale = uHero.y * (1.0 + 0.02 * uKick * inten);
-      vec3 H = heroAt(ro.xy + rd.xy * th, scale);
-      float Th = exp(-sigma * th * 0.5);
-      vec2 lp = (ro.xy + rd.xy * th - vec2(0.0, uHero.z)) / scale;
-      float shimmer = 0.85 + 0.15 * sin(lp.x * 9.0 - uTime * 1.7 + sin(lp.y * 20.0 + uTime));
-      float lines = 0.84 + 0.16 * cos(lp.y * 95.0 + uTime * 2.0);
-      float breath = (1.0 - drive) * 0.15 * sin(uTime * 0.9);
-      float emit = 0.7 + breath + 0.3 * uKick * inten + 0.15 * uBeat + 0.7 * uDrop + 0.35 * exp(-uBar * 14.0) * drive;
-      float hot = 1.0 - smoothstep(0.0, 0.7, length(lp * vec2(0.8, 3.2)));
-      vec3 core = (uHeroCol * (0.75 + 0.25 * shimmer) + vec3(0.8) * hot * 0.3) * emit * lines;
-      vec3 echo = vec3(0.0);
-      for (int k = 1; k <= 5; k++) {
-        float dk = D + float(k) * uHero.w * (1.0 + 0.7 * uKick * inten);
-        float tk = dk / -rd.z;
-        if (tk < tEnd) {
-          vec3 E = heroAt(ro.xy + rd.xy * tk, scale * dk / D);
-          echo += mix(uHeroCol, uRimCol, float(k) / 5.0) * (E.x * 0.12 + E.z * 0.9) * (1.0 - float(k) / 6.5);
-        }
-      }
-      heroCov = H.x;
-      col *= 1.0 - H.x * 0.95;
-      col += (core * H.x + mix(uRimCol, uHeroCol, 0.3) * H.z * (1.5 + 0.8 * uKick * inten + 0.4 * uBeat)) * Th;
-      col += echo * (1.0 - H.x) * Th * 0.5;
-      col += uHeroCol * H.y * (0.2 + 0.15 * uBass + 0.2 * uKick * inten) * Th;
-    }
-  }
-
-  // ---- light sheet in the air ----
-  if (rd.z < -0.02) {
-    float ts = sheetDz / -rd.z;
-    if (ts < tEnd) col += uRimCol * sheetPattern(ro.xy + rd.xy * ts, sheetZ) * sheetI * 0.5 * exp(-sigma * ts);
-  }
-  // ---- its own move: the crystal's front is a sheet of light of its own, carrying the crystal off toward the
-  // big logo (its exit) or building it on its way to us (its entrance). Behind us while it simply plays ----
-  float zF = uGone.x + 0.5 * uGone.y;
-  if (zF > 0.0 && rd.z < -0.02) {
-    float tf = zF / -rd.z;
-    if (tf < tEnd) col += mix(uRimCol, uHeroCol, 0.35) * sheetPattern(ro.xy + rd.xy * tf, ro.z - zF) * (0.8 + 0.8 * drive) * smoothstep(0.0, 6.0, zF)
-                        * exp(-sigma * tf) * (zF > D ? 1.0 - heroCov : 1.0);   // behind the big logo: hidden by it
-  }
-  // a faint haze round the logos, lit up where the sheet is
-  col += mix(uFogCol, uRimCol, 0.4) * glow * 0.0005 * drive;
-  col += uRimCol * sglow * 0.025 * sheetI;
-
-  // ---- light from the big logo: rays fanning through the chamber, and an anamorphic streak ----
-  vec3 hv = transpose(uCamM) * (heroPos - ro);
-  if (hv.z < -1.0) {
-    vec2 sp = hv.xy * focal / -hv.z;
-    vec2 dv = p - sp;
-    float rr = length(dv);
-    if (rr > 0.05) {                             // the rays start here: atan never sees (0, 0)
-      float ang = atan(dv.y, dv.x) / TAU * 56.0 + uTime * 0.25;
-      float a0 = floor(ang);
-      float ray = mix(hash11(mod(a0, 56.0)), hash11(mod(a0 + 1.0, 56.0)), smoothstep(0.0, 1.0, fract(ang)));
-      ray = pow(ray, 3.0) * smoothstep(0.05, 0.18, rr) * exp(-rr * 2.6);
-      float open = smoothstep(9.0, 22.0, tEnd);  // the rays only show where we look into the chamber
-      col += uHeroCol * ray * open * (0.07 + 0.06 * uBass + 0.08 * uKick * inten);
-    }
-    float streak = exp(-abs(p.y - sp.y) * 160.0) * exp(-abs(p.x - sp.x) * 1.4);
-    col += mix(uHeroCol, uRimCol, 0.4) * streak * (0.12 + 0.3 * uKick * inten + 0.4 * uDrop);
-  }
-
-  // ---- dust: specks on planes we fly through ----
-  float dustK = 0.5 + 0.9 * uHigh + 0.6 * uBeat;
-  float S = PZ / 160.0;
-  for (int k = 0; k < 6; k++) {
-    float zi = floor(ro.z / S) - float(k);
-    float zk = zi * S;
-    float tk = (ro.z - zk) / max(-rd.z, 1e-3);
-    if (rd.z < -0.02 && tk > 0.3 && tk < tEnd) {
-      float zh = mod(zi, 160.0);
-      vec2 xy = (ro.xy + rd.xy * tk) * 1.1 + vec2(zh * 17.3, zh * 3.7);
-      vec2 cid = floor(xy);
-      float hh = hash21(cid + zh * 0.61);
-      vec2 pt = cid + vec2(hh, fract(hh * 13.7)) * 0.8 + 0.1;
-      float r2 = dot(xy - pt, xy - pt);
-      float px = fp * tk * 1.1;
-      float sz = 0.0003 + px * px;
-      float spark = 0.0003 / sz * exp(-r2 / sz) * step(0.7, hh);
-      float tw = 0.5 + 0.5 * sin(hh * 40.0 + uTime * (2.0 + hh * 3.0));
-      float fadeFar = 1.0 - smoothstep(4.0, 6.0, (ro.z - zk) / S);   // the farthest plane fades in, never pops
-      col += mix(uRimCol, uHeroCol, fract(hh * 7.0)) * spark * tw * dustK * smoothstep(0.3, 1.5, tk) * fadeFar * exp(-sigma * tk);
-    }
-  }
-
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
 
-/** One look of the lattice; the scene glides between them on each phrase. */
+const HERO_VS = /* glsl */ `
+varying vec3 vQ, vN, vW;
+varying float vF;
+void main() {
+  vQ = position; vN = normal; vF = normal.z;
+  vec3 w = position * vec3(uHero.x, uHero.x, uHero.x * 0.55);
+  vW = w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+/** The big logo: glowing faces, dark polished sides. */
+const HERO_FS = /* glsl */ `
+varying vec3 vQ, vN, vW;
+varying float vF;
+void main() {
+  vec3 rd = normalize(vW - uCam);
+  float s = sdLogo(vQ.xy);
+  float px = max(length(fwidth(vQ.xy)), 1e-4);
+  float front = smoothstep(0.8, 0.95, abs(vF));
+  float shimmer = 0.85 + 0.15 * sin(vQ.x * 9.0 - uTime * 1.7 + sin(vQ.y * 20.0 + uTime));
+  float fine = 1.0 - smoothstep(0.003, 0.010, px);
+  float lines = 1.0 - 0.16 * (0.5 - 0.5 * cos(vQ.y * 190.0 + uTime * 2.0)) * fine;
+  float hot = 1.0 - smoothstep(0.0, 0.7, length(vQ.xy * vec2(0.8, 3.2)));
+  // across a stroke: a bright line at its edge, a dark gap, a tube of light down its middle
+  float edge = exp(-sq((s + 0.0055) / max(0.0028, px * 0.7)));
+  float tube = (1.0 - smoothstep(-0.026, -0.012, s + px * 0.5)) * fine + (1.0 - fine) * 0.75;
+  float cells = 0.86 + 0.14 * smoothstep(-0.4, 0.4, cos(vQ.x * 420.0)) * (1.0 - smoothstep(0.0012, 0.0035, px));
+  float sweep = exp(-sq(fract(vQ.x * 0.32 + vQ.y * 0.3 - uBeats * 0.125) - 0.5) * 90.0);
+  vec3 core = (uHeroCol * (0.62 + 0.3 * shimmer) + vec3(1.0) * (0.10 + 0.32 * hot)) * lines * cells;
+  vec3 col = front * (core * tube * (0.75 + 0.55 * uHero.z + 0.35 * sweep) + mix(uRimCol, uHeroCol, 0.5) * edge * (1.0 + 0.9 * uHero.z) + uHeroCol * 0.05);
+  vec3 r = reflect(rd, normalize(vN));
+  col += (1.0 - front) * (uHeroCol * 0.035 + uRimCol * (0.05 + 0.55 * exp(-sq((r.y - 0.35) * 5.0)) + 0.25 * exp(-sq((r.x + 0.5) * 6.0))));
+  col *= uHero.y;
+  float d = length(vW - uCam);
+  gl_FragColor = vec4(inAir(col, rd, d * 0.5), 1.0);
+}`;
+
+/** The big logo's halo and its echoes: planes behind it. position.z = -1 .. 0 is how far back, in echoes. */
+const HALO_VS = /* glsl */ `
+attribute float iK;   // 0 the halo, 1..5 an echo behind it
+varying vec2 vP;
+varying float vK;
+varying vec3 vW;
+uniform float uEcho;
+void main() {
+  vK = iK;
+  float back = iK * uHero.x * uEcho;
+  float sc = uHero.x * (1.0 + iK * uEcho * 0.25);
+  vP = position.xy * vec2(1.9, 1.15);
+  vec3 w = vec3(vP * sc, -0.09 * uHero.x - back);
+  vW = w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+const HALO_FS = /* glsl */ `
+varying vec2 vP;
+varying float vK;
+varying vec3 vW;
+void main() {
+  float s = sdLogo(vP);
+  float edge = (1.0 - smoothstep(1.35, 1.9, abs(vP.x))) * (1.0 - smoothstep(0.7, 1.15, abs(vP.y)));
+  float px = max(length(fwidth(vP)), 1e-4);
+  vec3 col;
+  if (vK < 0.5) col = uHeroCol * (exp(-max(s, 0.0) * 14.0) * 0.30 + exp(-max(s, 0.0) * 4.0) * 0.07) * (0.7 + 0.8 * uHero.z);
+  else {
+    float w = max(0.006, px * 0.8);
+    col = mix(uHeroCol, uRimCol, vK / 5.0) * exp(-abs(s - 0.004) / w) * 0.006 / w * (1.0 - vK / 6.5) * 0.55 * (0.5 + 0.8 * uHero.z);
+  }
+  gl_FragColor = vec4(col * edge * uHero.y * exp(-uAir.x * length(vW - uCam) * 0.6), 1.0);
+}`;
+
+/**
+ * The lines: ribbons turned to the camera. The rails run along the tunnel between the logos, light running along them
+ * to the big logo; the girders are the edges of the cut crystal, seen from outside, with the light running to its mouth.
+ */
+const RAIL_VS = /* glsl */ `
+attribute vec4 iA;     // from, a number of its own
+attribute vec4 iB;     // to, 0 a rail, 1 a girder
+varying vec4 vA;       // side, how far the light has to go (0..1), how much of it is there, how far it is thinned
+varying vec3 vW;
+varying vec2 vH;
+uniform float uRails, uGird;
+void main() {
+  vec3 c = mix(iA.xyz, iB.xyz, position.z * 0.5 + 0.5);
+  vec3 along = normalize(iB.xyz - iA.xyz);
+  vec3 to = c - uCam;
+  float d = length(to);
+  vec3 side = cross(along, to);
+  side /= max(length(side), 1e-3);
+  float px = d / (uRes.y * uFocal);
+  float w = max(0.035, px * 0.9);
+  float dep = sdBore(c);
+  float rail = smoothstep(0.5, 1.6, dep) * mix(exp(-max(dep, 0.0) * 0.28), 0.55, uAir.y) * uRails;
+  float there = mix(rail, uGird, iB.w) * stands(dot(to, -uCamM[2])) * smoothstep(0.6, 3.0, d);
+  float way = 0.35 * max(abs(c.x) / 36.0, abs(c.y) / 27.5) + 0.65 * (ZH - c.z) / (2.0 * ZH);
+  vA = vec4(position.x, mix(abs(c.z) / ZH, way, iB.w), there, 0.035 / w);   // at 0 on the beat: at the big logo, or in the mouth
+  vH = vec2(iA.w, iB.w);
+  vec3 v = c + side * position.x * w * 2.2;
+  vW = v;
+  gl_Position = projectionMatrix * viewMatrix * vec4(v, 1.0);
+}`;
+const RAIL_FS = /* glsl */ `
+varying vec4 vA;
+varying vec3 vW;
+varying vec2 vH;
+uniform vec2 uPulse;   // how bright the running light is, how many run at once
+void main() {
+  if (vA.z < 0.002) discard;
+  float u = fract(vA.y * uPulse.y + uPhase);
+  float pulse = pow(1.0 - u, 14.0) * 3.0 + pow(1.0 - u, 3.0) * 0.18;
+  float core = exp(-vA.x * vA.x * 5.0);
+  float d = length(vW - uCam);
+  vec3 col = uRimCol * mix(0.05, 0.22, vH.y) + mix(uRimCol, uHeroCol, 0.25 + 0.5 * exp(-vA.y * 5.0)) * pulse * uPulse.x * (0.6 + 0.4 * vH.x);
+  gl_FragColor = vec4(col * core * vA.z * vA.w * exp(-uAir.x * d), 1.0);
+}`;
+
+/** The station's lamps, on its corners: they blink one after the other. */
+const LAMP_VS = /* glsl */ `
+attribute float iN;
+uniform float uGird;
+varying vec4 vC;
+void main() {
+  vec4 mv = viewMatrix * vec4(position, 1.0);
+  float d = max(-mv.z, 0.01);
+  float ph = fract(uTime * 0.28 - iN);
+  float on = exp(-ph * 7.0) + 0.10;
+  vC = vec4(mix(uHeroCol, uRimCol, step(0.5, fract(iN * 7.0))), on * uGird * stands(d));
+  gl_PointSize = clamp(1.7 * uFocal * uRes.y / d, 4.0, 0.12 * uRes.y);
+  gl_Position = projectionMatrix * mv;
+}`;
+const LAMP_FS = /* glsl */ `
+varying vec4 vC;
+void main() {
+  vec2 q = gl_PointCoord - 0.5;
+  float r = length(q) * 2.0;
+  float star = exp(-r * r * 60.0) * 3.5 + exp(-r * 7.0) * 0.5 + exp(-abs(q.y) * 90.0) * exp(-abs(q.x) * 9.0) * 0.5;
+  gl_FragColor = vec4(vC.rgb * vC.a * star * (1.0 - smoothstep(0.6, 1.0, r)), 1.0);
+}`;
+
+/** The light sheet: a ring at the bore's wall and a grid through the logos, from the big logo to us on every bar. */
+const SHEET_VS = /* glsl */ `
+uniform vec2 uSheet;   // where, how bright
+varying vec3 vW;
+void main() {
+  vW = vec3(position.xy * 40.0, uSheet.x);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+const SHEET_FS = /* glsl */ `
+uniform vec2 uSheet;
+varying vec3 vW;
+void main() {
+  float rb = sdBore(vW);
+  if (rb < -3.0) discard;
+  float px = max(fwidth(rb), 1e-3);
+  float w = max(0.07, px * 0.9);
+  float ring = exp(-abs(rb + 0.12) / w) * 0.07 / w + exp(-abs(rb) * 2.5) * 0.10;
+  vec2 g = abs(fract(vW.xy / CELL.xy + 0.5) - 0.5);
+  float grid = max(exp(-g.x * 90.0), exp(-g.y * 50.0)) * smoothstep(0.0, 1.5, rb) * exp(-max(rb, 0.0) * 0.25);
+  float d = length(vW - uCam);
+  gl_FragColor = vec4(uRimCol * (ring + grid * 0.5) * uSheet.y * smoothstep(1.0, 6.0, d) * exp(-uAir.x * d), 1.0);
+}`;
+
+/** Light round the big logo, over the whole frame at its depth: rays, an anamorphic streak, the crystal's inner glow. */
+const GLOW_VS = /* glsl */ `
+varying vec2 vP;
+varying vec3 vS;
+void main() {
+  vec3 hv = transpose(uCamM) * -uCam;
+  float z = min(hv.z, -0.5);
+  vS = vec3(hv.xy * uFocal / -z, step(hv.z, -1.0));
+  vP = position.xy * 0.5 * vec2(uRes.x / uRes.y, 1.0);
+  vec4 c = projectionMatrix * vec4(0.0, 0.0, z + 0.3 * uHero.x, 1.0);
+  gl_Position = vec4(position.xy, clamp(c.z / c.w, -1.0, 0.99999), 1.0);
+}`;
+const GLOW_FS = /* glsl */ `
+varying vec2 vP;
+varying vec3 vS;
+uniform vec4 uGlow;    // rays, streak, the glow of the crystal's heart (and how wide)
+void main() {
+  vec2 dv = vP - vS.xy;
+  float rr = length(dv);
+  float ray = 0.0;
+  if (rr > 0.02) {                             // atan never sees (0, 0)
+    float ang = atan(dv.y, dv.x) / TAU * 56.0 + uTime * 0.25;
+    float a0 = floor(ang);
+    ray = mix(hash11(mod(a0, 56.0)), hash11(mod(a0 + 1.0, 56.0)), smoothstep(0.0, 1.0, fract(ang)));
+    ray = pow(ray, 3.0) * smoothstep(0.05, 0.18, rr) * exp(-rr * 2.6);
+  }
+  float streak = exp(-abs(dv.y) * 160.0) * exp(-abs(dv.x) * 1.4);
+  vec3 col = uHeroCol * ray * uGlow.x + mix(uHeroCol, uRimCol, 0.4) * streak * uGlow.y;
+  gl_FragColor = vec4(col * vS.z, 1.0);
+}`;
+const HEART_FS = /* glsl */ `
+varying vec2 vP;
+varying vec3 vS;
+uniform vec4 uGlow;
+void main() {
+  float rr = length((vP - vS.xy) * vec2(0.8, 1.0)) / max(uGlow.w, 1e-3);
+  gl_FragColor = vec4(mix(uRimCol, uHeroCol, 0.6) * (exp(-rr * rr * 2.0) * 0.6 + exp(-rr * 2.2) * 0.4) * uGlow.z * vS.z, 1.0);
+}`;
+
+/** Dust in the air round us. */
+const DUST_VS = /* glsl */ `
+uniform vec3 uDust;    // how far it has streamed by, how bright, its size
+varying vec4 vC;
+void main() {
+  vec3 box = vec3(44.0, 26.0, 60.0);
+  vec3 p = position * box;
+  p.z += uDust.x;
+  p.xy += vec2(sin(uTime * 0.2 + position.z * 40.0), cos(uTime * 0.17 + position.x * 40.0)) * 0.6;
+  p = uCam + mod(p - uCam + box * 0.5, box) - box * 0.5;   // always a box of it round the camera
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  float d = max(-mv.z, 0.01);
+  float px = uFocal * uRes.y / d;              // pixels to a unit
+  float h = fract(position.x * 91.7 + position.y * 13.3);
+  float size = (0.018 + 0.03 * h * h) * uDust.z * px;
+  gl_PointSize = clamp(size * 2.5, 2.0, 0.03 * uRes.y);
+  float thin = min(1.0, size * 1.25) * min(1.0, 0.012 * uRes.y / max(size, 1.0));
+  float tw = 0.5 + 0.5 * sin(h * 40.0 + uTime * (2.0 + h * 3.0));
+  vC = vec4(mix(uRimCol, uHeroCol, fract(h * 7.0)), tw * thin * smoothstep(0.8, 3.0, d) * (1.0 - smoothstep(22.0, 30.0, d)) * uDust.y * exp(-uAir.x * d));
+  gl_Position = projectionMatrix * mv;
+}`;
+const DUST_FS = /* glsl */ `
+varying vec4 vC;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  gl_FragColor = vec4(vC.rgb * vC.a * exp(-dot(d, d) * 18.0) * step(dot(d, d), 0.25), 1.0);
+}`;
+
+const FLASH_FS = /* glsl */ `
+uniform float uBang;
+void main() { gl_FragColor = vec4(mix(uHeroCol, vec3(1.0), 0.45) * uBang, 1.0); }`;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The looks of the tunnel: the scene glides between them on each phrase
+// ---------------------------------------------------------------------------------------------------------------
 interface Look {
-  bore: [number, number, number, number]; // half w, half h, corner radius, wall softness (world units)
+  bore: [number, number, number, number]; // half w, half h, corner radius, wall softness
   cam: [number, number, number, number];  // x, y, drift x, drift y
   roll: [number, number];                 // base, swing (radians)
   focal: number;
-  mat: [number, number, number, number];  // lightbox, gloss, fog density, sheet
-  hero: [number, number, number, number]; // distance, half width, centre y, echo spacing
+  fog: number;
+  yaw: number;                            // every logo turned this far round its vertical axis
   // colour routing: weights of palette a, b, c
   rim: [number, number, number];
   heroC: [number, number, number];
-  fog: [number, number, number];
+  fogC: [number, number, number];
   face: [number, number, number];
-  yaw: number;
 }
-
 const LOOKS: Look[] = [
   { // round bore, neon in b, the big logo in a
-    bore: [3.8, 3.8, 3.8, 2.6], cam: [0, 0, 0.7, 0.5], roll: [0, 0.22], focal: 1.15,
-    mat: [0.0, 0.7, 0.042, 1.0], hero: [13, 3.7, 0, 0.9],
-    rim: [0, 1, 0], heroC: [1, 0, 0], fog: [0, 0.25, 0.75], face: [0, 0.3, 0.7], yaw: 0.0,
+    bore: [3.8, 3.8, 3.8, 2.6], cam: [0, 0, 0.7, 0.5], roll: [0, 0.22], focal: 1.15, fog: 0.036, yaw: 0,
+    rim: [0, 1, 0], heroC: [1, 0, 0], fogC: [0, 0.25, 0.75], face: [0, 0.3, 0.7],
   },
   { // avenue: a wide low slot, the logo ahead like a rising sun
-    bore: [10, 2.4, 1.2, 3.0], cam: [0, -0.5, 2.2, 0.25], roll: [0, 0.08], focal: 1.05,
-    mat: [0.2, 0.9, 0.036, 1.1], hero: [14, 4.2, 0.4, 1.1],
-    rim: [1, 0, 0], heroC: [0.3, 0.7, 0], fog: [0, 0.6, 0.4], face: [0, 0.5, 0.5], yaw: 0.25,
+    bore: [10, 2.4, 1.2, 3.0], cam: [0, -0.5, 2.2, 0.25], roll: [0, 0.08], focal: 1.05, fog: 0.032, yaw: 0.25,
+    rim: [1, 0, 0], heroC: [0.3, 0.7, 0], fogC: [0, 0.6, 0.4], face: [0, 0.5, 0.5],
   },
-  { // canyon: tall walls left and right, lit faces turned toward us
-    bore: [3.9, 10, 1.2, 2.4], cam: [0.5, 0.4, 0.7, 1.8], roll: [0.06, 0.12], focal: 1.2,
-    mat: [0.6, 0.5, 0.045, 0.9], hero: [12, 3.4, 0.2, 0.8],
-    rim: [0.6, 0.4, 0], heroC: [0.15, 0.85, 0], fog: [0, 0.2, 0.8], face: [0, 0.2, 0.8], yaw: 0.55,
+  { // canyon: tall walls left and right, the logos turned toward us
+    bore: [3.9, 10, 1.2, 2.4], cam: [0.5, 0.4, 0.7, 1.8], roll: [0.06, 0.12], focal: 1.2, fog: 0.038, yaw: 0.55,
+    rim: [0.6, 0.4, 0], heroC: [0.15, 0.85, 0], fogC: [0, 0.2, 0.8], face: [0, 0.2, 0.8],
   },
   { // drift: a tighter bore, the camera off the axis and rolling
-    bore: [3.4, 3.4, 3.4, 3.0], cam: [0.7, 0.4, 0.8, 0.6], roll: [-0.06, 0.22], focal: 1.0,
-    mat: [0.1, 0.8, 0.05, 1.2], hero: [11, 2.9, 0, 1.0],
-    rim: [0.3, 0.7, 0], heroC: [1, 0, 0], fog: [0.1, 0.1, 0.8], face: [0.2, 0.2, 0.6], yaw: -0.35,
+    bore: [3.4, 3.4, 3.4, 3.0], cam: [0.7, 0.4, 0.8, 0.6], roll: [-0.06, 0.22], focal: 1.0, fog: 0.042, yaw: -0.35,
+    rim: [0.3, 0.7, 0], heroC: [1, 0, 0], fogC: [0.1, 0.1, 0.8], face: [0.2, 0.2, 0.6],
   },
 ];
-
 function lookVec(l: Look): number[] {
-  return [
-    ...l.bore, ...l.cam, ...l.roll, l.focal, ...l.mat, ...l.hero,
-    ...l.rim, ...l.heroC, ...l.fog, ...l.face, l.yaw,
-  ];
+  return [...l.bore, ...l.cam, ...l.roll, l.focal, l.fog, l.yaw, ...l.rim, ...l.heroC, ...l.fogC, ...l.face];
 }
 const LOOK_VECS = LOOKS.map(lookVec);
-const NP = LOOK_VECS[0].length;
+const NLOOK = LOOK_VECS[0].length;
+const LOOK = { BORE: 0, CAM: 4, ROLL: 8, FOCAL: 10, FOG: 11, YAW: 12, RIM: 13, HERO: 16, FOGC: 19, FACE: 22 };
 
-/** out = the palette's three live colours, mixed by the weights at c[i..i+2]. */
-function route(out: THREE.Color, f: Frame, c: Float32Array, i: number): void {
-  const a = f.colors.a, b = f.colors.b, d = f.colors.c;
-  out.setRGB(
-    a.r * c[i] + b.r * c[i + 1] + d.r * c[i + 2],
-    a.g * c[i] + b.g * c[i + 1] + d.g * c[i + 2],
-    a.b * c[i] + b.b * c[i + 1] + d.b * c[i + 2],
-  );
+// ---------------------------------------------------------------------------------------------------------------
+// What a chapter wants: one number each, a pure function of the story (aim)
+// ---------------------------------------------------------------------------------------------------------------
+const enum K {
+  R, PHI, EL, OX, OY, LX, LY, ROLL, FOC,  // the camera: how far from the big logo, round it, above it, off that line, where it looks, roll, focal length
+  HW, CORE,                               // the big logo: half width, light
+  OUT, SPACE, FOG, HAZE,                  // how much the crystal is seen from outside, open space, fog
+  BW, BH, BR, BS, CHX, CHY, CHL, MOUTH,   // the bore, the chamber, the mouths
+  YAW, STREAM, GEAR, BELT, CLEAR,         // the logos' turn, the flight (layers a beat), the layers' gears, the belt's turn, how far from the camera they keep
+  LI, LG, LB, LD, LX_, LK, LO,            // each chapter's own light
+  RAILS, SHEET, DUST, HEART, DRIVE,
+  N,
 }
 
-function finite(x: number, fallback: number): number {
-  return typeof x === 'number' && isFinite(x) ? x : fallback;
+/** The arrangements of the logos: the crystal while it is being built, the crystal, the flock, the rows. */
+const enum Form { Site, Crystal, Flock, Rows }
+const FORM: Record<Chapter, Form> = {
+  intro: Form.Site, groove: Form.Crystal, breakdown: Form.Crystal, build: Form.Crystal, drop: Form.Crystal,
+  peak: Form.Flock, outro: Form.Rows,
+};
+/** Beats a chapter takes to have the picture where it wants it (from whichever chapter came before). */
+const SETTLE: Record<Chapter, number> = { intro: 6, groove: 8, breakdown: 18, build: 6, drop: 0, peak: 10, outro: 16 };
+/** Beats the logos take to fly to a new formation: each its own flight, and how much later the last ones leave. */
+const FLY = 5, LATE = 4;
+
+// ---- small numbers -----------------------------------------------------------------------------------------------
+const TAU = Math.PI * 2;
+function finite(x: number, fallback: number): number { return typeof x === 'number' && isFinite(x) ? x : fallback; }
+function clamp01(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x; }
+function ss(a: number, b: number, x: number): number { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); }
+function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
+function mod(a: number, n: number): number { return ((a % n) + n) % n; }
+/** A sine from a table: twelve thousand logos ask for a dozen each, every frame. */
+const SIN_N = 16384;
+const SIN = new Float32Array(SIN_N);
+for (let i = 0; i < SIN_N; i++) SIN[i] = Math.sin(i / SIN_N * TAU);
+function fsin(x: number): number { return SIN[Math.floor(x * (SIN_N / TAU)) & (SIN_N - 1)]; }
+function fcos(x: number): number { return SIN[Math.floor(x * (SIN_N / TAU) + SIN_N / 4) & (SIN_N - 1)]; }
+/** A small seeded random source (mulberry32): the crystal is the same crystal every night. */
+function seeded(seed: number): () => number {
+  let s = seed >>> 0;
+  return function (): number {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const DICE_N = 8192;
+const DICE = new Float32Array(DICE_N);
+{ const r = seeded(99); for (let i = 0; i < DICE_N; i++) DICE[i] = r(); }
+
+/** The turn of a logo that looks along each facet of the crystal: 7 kinds of facet, 8 sign combinations. */
+const FACET_Q = new Float32Array(7 * 8 * 4);
+for (let j = 0; j < 7; j++) for (let s = 0; s < 8; s++) {
+  const n = [FACETS[j][0] * (s & 1 ? -1 : 1), FACETS[j][1] * (s & 2 ? -1 : 1), FACETS[j][2] * (s & 4 ? -1 : 1)];
+  const flat = Math.hypot(n[0], n[2]) < 1e-6;
+  const yaw = flat ? 0 : Math.atan2(n[0], n[2]), pitch = -Math.asin(Math.max(-1, Math.min(1, n[1])));
+  const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sp = Math.sin(pitch / 2), cp = Math.cos(pitch / 2);
+  FACET_Q.set([cy * sp, sy * cp, -sy * sp, cy * cp], (j * 8 + s) * 4);
 }
 
-function clamp01(x: number): number {
-  return x <= 0 ? 0 : x >= 1 ? 1 : x;
+/** The edges and corners of the cut crystal, its facets pushed out by `grow`: a station's girders and its lamps. */
+export function girders(grow: number): { edges: Array<[THREE.Vector3, THREE.Vector3]>; corners: THREE.Vector3[] } {
+  const planes: THREE.Vector4[] = [];
+  for (const [a, b, c, d] of FACETS) for (let s = 0; s < 8; s++) {
+    if ((s & 1 && !a) || (s & 2 && !b) || (s & 4 && !c)) continue;
+    planes.push(new THREE.Vector4(s & 1 ? -a : a, s & 2 ? -b : b, s & 4 ? -c : c, d + grow));
+  }
+  const corners: THREE.Vector3[] = [], on: number[][] = [];
+  const m = new THREE.Matrix3(), n = planes.length;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (let k = j + 1; k < n; k++) {
+    const A = planes[i], B = planes[j], C = planes[k];
+    m.set(A.x, A.y, A.z, B.x, B.y, B.z, C.x, C.y, C.z);
+    if (Math.abs(m.determinant()) < 1e-6) continue;
+    const p = new THREE.Vector3(A.w, B.w, C.w).applyMatrix3(m.invert());
+    if (planes.some((q) => q.x * p.x + q.y * p.y + q.z * p.z > q.w + 1e-6)) continue;
+    if (corners.some((q) => q.distanceTo(p) < 1e-4)) continue;
+    corners.push(p);
+    const touch: number[] = [];
+    planes.forEach((q, x) => { if (Math.abs(q.x * p.x + q.y * p.y + q.z * p.z - q.w) < 1e-6) touch.push(x); });
+    on.push(touch);
+  }
+  const edges: Array<[THREE.Vector3, THREE.Vector3]> = [];
+  for (let i = 0; i < corners.length; i++) for (let j = i + 1; j < corners.length; j++) {
+    if (on[i].filter((x) => on[j].indexOf(x) >= 0).length >= 2) edges.push([corners[i], corners[j]]);
+  }
+  return { edges, corners };
 }
 
-class LatticeScene extends ShaderScene {
+/** One of the two instanced draws: the logos it holds this frame. */
+class Batch {
+  data = new Float32Array(COUNT * 16);
+  buf = new THREE.InstancedInterleavedBuffer(this.data, 16, 1);
+  geo = new THREE.InstancedBufferGeometry();
+  mesh: THREE.Mesh;
+  n = 0;
+  constructor(bevel: number, mat: THREE.Material) {
+    const g = slab(bevel);
+    this.geo.setAttribute('position', new THREE.Float32BufferAttribute(g.position, 3));
+    this.geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.normal, 3));
+    this.geo.setIndex(g.index);
+    this.buf.setUsage(THREE.DynamicDrawUsage);
+    ['iPos', 'iRot', 'iLit', 'iExt'].forEach((name, i) => this.geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buf, 4, i * 4)));
+    this.geo.instanceCount = 0;
+    this.mesh = new THREE.Mesh(this.geo, mat);
+    this.mesh.frustumCulled = false;
+  }
+  done(): void {
+    this.geo.instanceCount = this.n;
+    this.buf.clearUpdateRanges();
+    if (this.n) { this.buf.addUpdateRange(0, this.n * 16); this.buf.needsUpdate = true; }
+  }
+}
+
+/** The camera's place in the world, as this frame draws it. */
+interface Eye { x: number; y: number; z: number; r: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; tx: number; ty: number }
+
+export class Lattice implements Scene {
+  name = 'Lattice';
+  kind: Kind = 'peak';
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(47, 16 / 9, 0.3, 900);
+  bloom = 1.0;
+  /** It tells its own story, and draws the whole bang of its drop itself. */
+  story = { drop: 'own' as const };
   /**
-   * Its own exit and entrance (transitions-interface.md), all one move of its own world: the crystal's front.
-   * At a breakdown the lattice falls away from us toward the big logo until the logo hangs alone in its haze
-   * (calm, for the fade). Coming back with the kick or at a phrase it builds out of that haze toward us; on a
-   * drop it slams into being within the beat. Moving on in steady music: into the tunnel's middle and out.
+   * Its own exit and entrance (transitions-interface.md), all one move of its own world: a front goes out from us and
+   * the logos burn down as it passes them, near ones first, until the big logo hangs alone in its haze. Coming in, the
+   * same front builds them out of the haze toward us. It works from any chapter: it is a matter of how far ahead of us
+   * a logo is, whatever formation it is in.
    */
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
     arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
   };
-  private cur = new Float32Array(NP);
-  private look = -1;
+
+  // ---- the logos: fixed numbers of each ----
+  private h1 = new Float32Array(COUNT);
+  private h2 = new Float32Array(COUNT);
+  private h3 = new Float32Array(COUNT);
+  private h4 = new Float32Array(COUNT);
+  private blob = new Float32Array(COUNT * 3);   // its place in its flock (a ball of radius 1)
+  private lag = new Float32Array(COUNT);        // how many bars it flies behind the flock's head
+  private seat = new Float32Array(COUNT * 3);   // its seat in the rows: x, above or below, how far back
+  // ---- the logos: as shown ----
+  pos = new Float32Array(COUNT * 3);
+  rot = new Float32Array(COUNT * 4);
+  size = new Float32Array(COUNT);
+  lit = new Float32Array(COUNT * 4);
+  private was = new Float32Array(COUNT * 3);    // where it was a frame ago
+  // ---- a change of formation: where each was when it began, and how fast it flew (a beat) ----
+  private from = new Float32Array(COUNT * 3);
+  private fromV = new Float32Array(COUNT * 3);
+  private fromQ = new Float32Array(COUNT * 4);
+  private fromS = new Float32Array(COUNT);
+  private form: Form = Form.Crystal;
+  private flown = 1e9;                          // beats since the change
+
+  // ---- the state of the picture ----
+  private want = new Float64Array(K.N);
+  readonly now = new Float64Array(K.N);         // as shown (without its own exit or entrance)
+  private off = new Float64Array(K.N);          // on a change: how far what was shown was from what is wanted, and how fast it moved
+  private offV = new Float64Array(K.N);
+  private vel = new Float64Array(K.N);
+  private pull = 1;                             // how fast the offset runs out (per beat)
+  private since = 1e9;                          // beats since the change
+  private turnFrom = -2.5 * Math.PI;            // a build's way round the crystal: from here, to the line of the mouth
+  private turnTo = 0;
+  private look = new Float64Array(NLOOK);
   private seedLook = 0;
+  private fresh = true;                         // nothing has been drawn since enter()
+  private chapter: Chapter = 'groove';
+  private lastBeats = 0;
+  private scroll = 0;                           // the flight down the tunnel, in layers
   private envRot = 0;
   private envTarget = 0;
-  private uCamPos = { value: new THREE.Vector3() };
-  private uCamM = { value: new THREE.Matrix3() };
-  private uFocal = { value: 1.1 };
-  private uBore = { value: new THREE.Vector4() };
-  private uHero = { value: new THREE.Vector4() };
-  private uMat = { value: new THREE.Vector4() };
-  private uRimCol = { value: new THREE.Color() };
-  private uHeroCol = { value: new THREE.Color() };
-  private uFogCol = { value: new THREE.Color() };
-  private uFaceCol = { value: new THREE.Color() };
-  private uYaw = { value: 0 };
-  private uEnvRot = { value: 0 };
-  private uB64 = { value: 0 };
-  private uGone = { value: new THREE.Vector3(FRONT_REST, FRONT_BAND, FRONT_JIT) }; // sound before the first update()
-  private fw = new THREE.Vector3();
-  private rt = new THREE.Vector3();
-  private up = new THREE.Vector3();
-  private tmp = new THREE.Vector3();
+  private aspect = 16 / 9;
+
+  // ---- what is drawn ----
+  private u: Record<string, THREE.IUniform>;
+  private near: Batch;
+  private far: Batch;
+  private hero: THREE.Mesh;
+  private halo: THREE.Mesh;
+  private rails: THREE.Mesh;
+  private lamps: THREE.Points;
+  private sheet: THREE.Mesh;
+  private glow: THREE.Mesh;
+  private heart: THREE.Mesh;
+  private dust: THREE.Points;
+  private bang: THREE.Mesh;
+  private eye: Eye = { x: 0, y: 0, z: 30, r: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(0, 1, 0), f: new THREE.Vector3(0, 0, -1), tx: 1, ty: 1 };
+  private basis = new THREE.Matrix4();
+  // per layer, worked out once a frame
+  private lz = new Float32Array(NL);
+  private lid = new Int32Array(NL);
+  private way = new Float32Array(3 * 6 * 3);    // the flocks' way points round this bar
 
   constructor() {
-    super('Lattice', 'peak', 1.0, FRAG);
-    Object.assign(this.material.uniforms, {
-      uCamPos: this.uCamPos, uCamM: this.uCamM, uFocal: this.uFocal, uBore: this.uBore, uHero: this.uHero,
-      uMat: this.uMat, uRimCol: this.uRimCol, uHeroCol: this.uHeroCol, uFogCol: this.uFogCol, uFaceCol: this.uFaceCol,
-      uYaw: this.uYaw, uEnvRot: this.uEnvRot, uB64: this.uB64, uGone: this.uGone,
-    });
-    this.cur.set(LOOK_VECS[0]);
+    const V3 = THREE.Vector3, V4 = THREE.Vector4, C = THREE.Color;
+    this.u = Object.assign({
+      uCam: { value: new V3(0, 0, 30) }, uCamM: { value: new THREE.Matrix3() }, uFocal: { value: 1.15 },
+      uBore: { value: new V4(3.8, 3.8, 3.8, 2.6) }, uChamb: { value: new V4(3.4, 3.4, 8, 0) },
+      uAir: { value: new V4(0.036, 0, 1, 1) }, uHero: { value: new V4(3.7, 1, 0, 1) },
+      uRimCol: { value: new C(0.5, 0.5, 0.5) }, uHeroCol: { value: new C(1, 1, 1) }, uFogCol: { value: new C(0.1, 0.1, 0.1) }, uFaceCol: { value: new C(0.1, 0.1, 0.1) },
+      uSun: { value: new V3(-0.5, -0.16, -0.85).normalize() }, uEnvRot: { value: 0 },
+      uGone: { value: new V4(FRONT_REST, FRONT_BAND, FRONT_JIT, 0) },
+      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uRails: { value: 1 }, uGird: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
+      uSheet: { value: new THREE.Vector2(0, 0) }, uGlow: { value: new V4() }, uDust: { value: new V3() }, uBang: { value: 0 },
+    }, U) as Record<string, THREE.IUniform>;
+    this.plant();
+
+    const mat = (vs: string, fs: string, o: THREE.ShaderMaterialParameters = {}): THREE.ShaderMaterial => new THREE.ShaderMaterial(Object.assign({
+      uniforms: this.u, vertexShader: GLSL_COMMON + 'uniform float uSeed;\n' + GLSL_WORLD + vs, fragmentShader: GLSL_COMMON + 'uniform float uSeed;\n' + GLSL_WORLD + fs,
+    }, o));
+    const added = { blending: THREE.AdditiveBlending, transparent: true, depthWrite: false };
+    const over = Object.assign({ depthTest: false }, added);
+    const quad = new THREE.PlaneGeometry(2, 2);
+    const put = <T extends THREE.Object3D>(o: T, order: number): T => { o.frustumCulled = false; o.renderOrder = order; this.scene.add(o); return o; };
+
+    put(new THREE.Mesh(quad, mat(BACK_VS, SKY_FS, { depthWrite: false })), 0);
+    const solid = mat(SLAB_VS, SLAB_FS);
+    this.near = new Batch(0.022, solid);
+    this.far = new Batch(0, solid);
+    put(this.near.mesh, 1);
+    put(this.far.mesh, 2);
+
+    const hg = new THREE.BufferGeometry(), hs = slab(0.012);
+    hg.setAttribute('position', new THREE.Float32BufferAttribute(hs.position, 3));
+    hg.setAttribute('normal', new THREE.Float32BufferAttribute(hs.normal, 3));
+    hg.setIndex(hs.index);
+    this.hero = put(new THREE.Mesh(hg, mat(HERO_VS, HERO_FS)), 0.5);
+
+    const eg = new THREE.InstancedBufferGeometry();
+    eg.index = quad.index; eg.setAttribute('position', quad.getAttribute('position'));
+    eg.setAttribute('iK', new THREE.InstancedBufferAttribute(new Float32Array([0, 1, 2, 3, 4, 5]), 1));
+    eg.instanceCount = 6;
+    this.halo = put(new THREE.Mesh(eg, mat(HALO_VS, HALO_FS, added)), 3);
+
+    // rails between the logos: every other column, every other row; and the girders
+    const from: number[] = [], to: number[] = [];
+    const rnd = seeded(7), cut = girders(1.8);
+    for (let ix = -8; ix <= 8; ix++) for (let iy = -6; iy <= 6; iy++) {
+      const x = ix * CX, y = iy * CY * 2 + CY / 2;
+      if (Math.abs(x) + Math.abs(y) < 50 && Math.abs(y) < 27) { from.push(x, y, -ZH, rnd()); to.push(x, y, ZH, 0); }
+    }
+    for (const [p, q] of cut.edges) { from.push(p.x, p.y, p.z, rnd()); to.push(q.x, q.y, q.z, 1); }
+    const strip = new THREE.PlaneGeometry(2, 2, 1, 40); // x across, y along: laid along z
+    const rp: number[] = [], sp = strip.getAttribute('position');
+    for (let i = 0; i < sp.count; i++) rp.push(sp.getX(i), 0, sp.getY(i));
+    const rg = new THREE.InstancedBufferGeometry();
+    rg.index = strip.index; rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+    rg.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(from), 4));
+    rg.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(to), 4));
+    rg.instanceCount = from.length / 4;
+    this.rails = put(new THREE.Mesh(rg, mat(RAIL_VS, RAIL_FS, Object.assign({ side: THREE.DoubleSide }, added))), 4);
+
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(([] as number[]).concat(...cut.corners.map((p) => p.toArray())), 3));
+    lg.setAttribute('iN', new THREE.Float32BufferAttribute(cut.corners.map((p) => mod(Math.atan2(p.x, p.z) / TAU + (p.y > 0 ? 0.25 : 0), 1)), 1));
+    this.lamps = put(new THREE.Points(lg, mat(LAMP_VS, LAMP_FS, added)), 8);
+
+    this.sheet = put(new THREE.Mesh(quad, mat(SHEET_VS, SHEET_FS, Object.assign({ side: THREE.DoubleSide }, added))), 5);
+    this.glow = put(new THREE.Mesh(quad, mat(GLOW_VS, GLOW_FS, added)), 6);
+    this.heart = put(new THREE.Mesh(quad, mat(GLOW_VS, HEART_FS, over)), 7);
+
+    const dp: number[] = [];
+    for (let i = 0; i < 700; i++) dp.push(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5);
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3));
+    this.dust = put(new THREE.Points(dg, mat(DUST_VS, DUST_FS, added)), 8);
+
+    this.bang = put(new THREE.Mesh(quad, mat(BACK_VS, FLASH_FS, over)), 9);
+    this.look.set(LOOK_VECS[0]);
+  }
+
+  /** Every logo's own numbers: its dice, its place in the flock, its seat in the rows. */
+  private plant(): void {
+    const rnd = seeded(20270101);
+    const cols = 61;
+    for (let i = 0; i < COUNT; i++) {
+      this.h1[i] = rnd(); this.h2[i] = rnd(); this.h3[i] = rnd(); this.h4[i] = rnd();
+      // a ball, thin in the middle: a flock is a skin more than a lump
+      const a = rnd() * TAU, c = rnd() * 2 - 1, r = Math.pow(0.12 + 0.88 * rnd(), 0.45), s = Math.sqrt(1 - c * c);
+      this.blob[i * 3] = Math.cos(a) * s * r; this.blob[i * 3 + 1] = c * r; this.blob[i * 3 + 2] = Math.sin(a) * s * r;
+      this.lag[i] = clamp01(0.5 - 0.5 * this.blob[i * 3] + (rnd() - 0.5) * 0.25) * 1.3;
+      // rows: half of them under us, half over us, the seats filled from the nearest row back
+      const side = i & 1, j = i >> 1, row = Math.floor(j / cols), col = j % cols;
+      this.seat[i * 3] = (col - (cols - 1) / 2 + (row & 1 ? 0.5 : 0)) * 4.3;
+      this.seat[i * 3 + 1] = side ? 1 : -1;
+      this.seat[i * 3 + 2] = row;
+    }
   }
 
   enter(): void {
-    super.enter();
     this.seedLook = Math.floor(Math.random() * LOOKS.length);
-    this.look = -1; // snap to the first look on the next update
+    this.u.uSeed.value = Math.floor(Math.random() * 100);
+    this.fresh = true;
+  }
+
+  resize(w: number, h: number): void {
+    this.aspect = h > 0 && w > 0 ? w / h : 16 / 9;
+  }
+
+  /** How wide the big logo must be to fill `share` of the frame's width, seen from `r` at focal length `foc`. */
+  private wide(share: number, r: number, foc: number): number { return share * 0.5 * this.aspect * r / foc; }
+
+  /** What this chapter wants, all of it, as a pure function of the story and the clock. */
+  private aim(s: Readonly<Story>, t: number, w: Float64Array): void {
+    const c = this.look, b = Math.max(0, finite(s.beatsIn, 0)), p = clamp01(finite(s.p, 0));
+    const again = Math.min(2, Math.max(0, finite(s.drops, 0) - (s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro' ? 1 : 0))); // the second time round it is bigger
+    // the tunnel at rest: what a chapter does not say
+    const sx = c[4] + c[6] * Math.sin(t * 0.23) + 0.25 * Math.sin(t * 0.71), sy = c[5] + c[7] * Math.sin(t * 0.17 + 1.3) + 0.15 * Math.sin(t * 0.53);
+    w.fill(0);
+    w[K.R] = 30; w[K.FOC] = c[LOOK.FOCAL]; w[K.HW] = 3.7; w[K.CORE] = 1; w[K.HAZE] = 0.65;
+    w[K.BW] = c[0]; w[K.BH] = c[1]; w[K.BR] = c[2]; w[K.BS] = c[3];
+    w[K.CHX] = w[K.CHY] = 3.4; w[K.CHL] = 8; w[K.YAW] = c[LOOK.YAW]; w[K.CLEAR] = 2.5; w[K.DRIVE] = 1;
+    w[K.DUST] = 1; w[K.RAILS] = 1;
+    switch (s.chapter) {
+      case 'intro': {
+        const q = p * p * (3 - 2 * p);
+        w[K.R] = 66 - 36 * q; w[K.OX] = 2.2 * Math.sin(t * 0.13) * (1 - p) + sx * 0.5 * p; w[K.OY] = 1.6 + 1.2 * Math.sin(t * 0.11 + 1) * (1 - p) + sy * 0.5 * p;
+        w[K.LY] = -2.2 * (1 - q); w[K.ROLL] = 0.10 * Math.sin(t * 0.07); w[K.FOC] = 1.15;
+        w[K.SPACE] = 1 - 0.85 * ss(0.35, 1, p); w[K.FOG] = 0.004 + 0.026 * q; w[K.CORE] = 0.45 + 0.5 * p;
+        w[K.LI] = 1; w[K.RAILS] = p * p; w[K.DUST] = 0.6; w[K.DRIVE] = 0.6; w[K.YAW] = c[LOOK.YAW] * p;
+        break;
+      }
+      case 'groove':
+        w[K.OX] = sx; w[K.OY] = sy; w[K.LX] = sx * 0.45 + 0.6 * Math.sin(t * 0.13); w[K.LY] = sy * 0.45 + 0.35 * Math.sin(t * 0.19);
+        w[K.ROLL] = c[8] + c[9] * Math.sin(t * 0.11 + 0.4); w[K.FOG] = c[LOOK.FOG]; w[K.STREAM] = 1; w[K.LG] = 1; w[K.SHEET] = 1;
+        break;
+      case 'breakdown':
+        w[K.OUT] = 1; w[K.SPACE] = 1; w[K.MOUTH] = 7; w[K.FOG] = 0.0012; w[K.CLEAR] = 6;
+        w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.27 + 0.15 * Math.sin(b * 0.045 + 0.3); w[K.R] = 97 - 8 * Math.sin(b * 0.061) - 6 * again;
+        w[K.LX] = 5 * Math.sin(b * 0.031); w[K.LY] = -3 + 2 * Math.sin(b * 0.053); w[K.ROLL] = 0.07 * Math.sin(b * 0.027); w[K.FOC] = 1.12;
+        w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = b * 0.012; w[K.HEART] = 0.5; w[K.CORE] = 1; w[K.DUST] = 0.35; w[K.DRIVE] = 0.35;
+        break;
+      case 'build': {
+        // on round it from where the orbit is, once and a bit, faster and faster, down to the axis, and in at the mouth
+        const q = clamp01(p / 0.86), turnIn = Math.pow(q, 1.7), sweep = turnIn * turnIn * (3 - 2 * turnIn);
+        const dive = clamp01((p - 0.62) / 0.38);
+        w[K.CLEAR] = 6 - 3 * p; w[K.OUT] = 1 - ss(0.93, 1, p); w[K.SPACE] = 1 - 0.8 * ss(0.9, 1, p); w[K.MOUTH] = 7 + 2 * p; w[K.FOG] = 0.0012 + 0.006 * ss(0.85, 1, p);
+        w[K.PHI] = this.turnTo - (this.turnTo - this.turnFrom) * (1 - sweep); w[K.EL] = 0.34 * (1 - ss(0, 0.85, p));
+        w[K.R] = lerp(88, 74, p) - 46 * Math.pow(dive, 2.4); w[K.ROLL] = -0.35 * Math.sin(Math.PI * ss(0.15, 0.9, p)); w[K.FOC] = lerp(1.12, 0.86, p * p);
+        w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.8 + 3 * p * p; w[K.HEART] = 0.5 + 1.6 * p * p; w[K.CORE] = 1 + 1.4 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
+        break;
+      }
+      case 'drop': {
+        const r = 21 + 18 * Math.exp(-2.4 * b), foc = 1.12, hw = this.wide(0.86, 21, foc);
+        w[K.R] = r; w[K.FOC] = foc; w[K.HW] = hw; w[K.CORE] = 1.15; w[K.PHI] = 0.10 * Math.sin(b * 0.22); w[K.EL] = 0.05 * Math.sin(b * 0.17);
+        w[K.ROLL] = 0.05 * Math.sin(b * 0.3); w[K.SPACE] = 0.25; w[K.FOG] = 0.016; w[K.HAZE] = 0.7; w[K.CHX] = hw + 0.5; w[K.CHY] = hw * 0.25 + 1.2; w[K.CHL] = 24;
+        w[K.BW] = 3.6; w[K.BH] = 3; w[K.BR] = 3; w[K.STREAM] = 1; w[K.LX_] = 1; w[K.YAW] = 0;
+        // from the second bar on the layers turn like gears, a notch on every beat
+        const g = Math.max(0, b - 4), n = Math.floor(g), f = g - n;
+        w[K.GEAR] = 0.15 * (n + 1 - Math.pow(1 - f, 3)) * (g > 0 ? 1 : 0);
+        break;
+      }
+      case 'peak':
+        w[K.R] = 27 + 2 * Math.sin(b * 0.05); w[K.PHI] = 0.22 * Math.sin(b * 0.043); w[K.EL] = 0.07 * Math.sin(b * 0.031); w[K.ROLL] = 0.10 * Math.sin(b * 0.037);
+        w[K.FOC] = 1.05; w[K.HW] = this.wide(0.46, 27, 1.05); w[K.SPACE] = 0.9; w[K.FOG] = 0.011; w[K.HAZE] = 0.5; w[K.LK] = 1; w[K.CLEAR] = 7; w[K.RAILS] = 0; w[K.CORE] = 1.05;
+        break;
+      case 'outro':
+        w[K.R] = 36; w[K.PHI] = 0.10 * Math.sin(b * 0.02); w[K.EL] = 0.03 + 0.02 * Math.sin(b * 0.03); w[K.OY] = 0.4; w[K.FOC] = 1.05;
+        w[K.HW] = this.wide(0.30, 36, 1.05); w[K.SPACE] = 0.8; w[K.FOG] = 0.012; w[K.LO] = 1; w[K.RAILS] = 0; w[K.DUST] = 0.5; w[K.DRIVE] = 0.6; w[K.CORE] = 0.9;
+        break;
+    }
+  }
+
+  /** What is shown falls from where it was into what the chapter wants: at once on a drop, else over SETTLE beats. */
+  private settle(s: Readonly<Story>, db: number): void {
+    const w = this.want, v = this.now;
+    if (this.fresh || (s.chapter !== this.chapter && SETTLE[s.chapter] === 0)) { this.off.fill(0); this.offV.fill(0); this.vel.fill(0); this.since = 1e9; }
+    else if (s.chapter !== this.chapter) {
+      for (let i = 0; i < K.N; i++) { this.off[i] = v[i] - w[i]; this.offV[i] = this.vel[i]; }
+      // the shorter way round
+      this.off[K.PHI] -= TAU * Math.round(this.off[K.PHI] / TAU);
+      this.pull = 7 / SETTLE[s.chapter];
+      this.since = 0;
+    } else this.since += db;
+    const e = this.since > 1e8 ? 0 : Math.exp(-this.pull * this.since);
+    for (let i = 0; i < K.N; i++) {
+      const x = w[i] + (e > 1e-9 ? (this.off[i] + (this.offV[i] + this.pull * this.off[i]) * this.since) * e : 0);
+      if (db > 1e-4 && !this.fresh) { const d = x - v[i]; this.vel[i] = (i === K.PHI ? d - TAU * Math.round(d / TAU) : d) / db; }
+      v[i] = x;
+    }
+    // weights and sizes that a swing past their goal would make no sense of
+    for (const i of [K.OUT, K.SPACE, K.LI, K.LG, K.LB, K.LD, K.LX_, K.LK, K.LO]) v[i] = clamp01(v[i]);
+    for (const i of [K.FOG, K.RAILS, K.SHEET, K.DUST, K.HEART, K.STREAM, K.CORE, K.MOUTH]) v[i] = Math.max(0, v[i]);
+    v[K.R] = Math.max(8, v[K.R]); v[K.HW] = Math.max(0.5, v[K.HW]); v[K.FOC] = Math.max(0.5, v[K.FOC]); v[K.CLEAR] = Math.max(2.5, v[K.CLEAR]);
   }
 
   update(f: Frame): void {
     const a = f.audio;
     const dt = Math.max(0, Math.min(0.25, finite(f.dt, 0)));
-    const variant = Math.floor(finite(f.variant, 0));
-    const look = (((variant + this.seedLook) % LOOKS.length) + LOOKS.length) % LOOKS.length;
-    const target = LOOK_VECS[look];
-    if (this.look < 0) this.cur.set(target);
-    this.look = look;
-    // glide to the look over a couple of beats
-    const k = 1 - Math.exp(-dt * 1.6);
-    for (let i = 0; i < NP; i++) this.cur[i] += (target[i] - this.cur[i]) * k;
-    const c = this.cur;
+    const t = finite(f.t, 0);
+    const s = f.story || STORY_AT_REST;
+    const bpm = a ? Math.max(0, Math.min(400, finite(a.bpm, 126))) : 126;
+    const inten = a ? clamp01(finite(a.intensity, 0.6)) : 0.6;
+    const beats = a ? finite(a.beatPos, finite(f.beats, 0)) : finite(f.beats, 0);
+    const phase = a ? clamp01(finite(a.beatPhase, beats - Math.floor(beats))) : beats - Math.floor(beats);
+    const kick = a ? clamp01(finite(a.kick, 0)) * inten : 0;
+    const db = dt * bpm / 60;
 
-    // Its own move: how much of the crystal has fallen away (its own exit, or its own entrance played
-    // backwards). 0 while no own move plays, so the picture is exactly the usual one at exit 0 and arrive 1.
-    // Everything it moves is a pure function of it, so a change that runs backwards undoes itself.
+    // ---- the look of the tunnel: another one each phrase, over a couple of beats ----
+    const variant = Math.floor(finite(f.variant, 0));
+    const goal = LOOK_VECS[mod(variant + this.seedLook, LOOKS.length)];
+    const glide = this.fresh ? 1 : 1 - Math.exp(-dt * 1.6);
+    for (let i = 0; i < NLOOK; i++) this.look[i] += (goal[i] - this.look[i]) * glide;
+
+    if (s.chapter === 'build' && (this.fresh || this.chapter !== 'build')) {
+      this.turnFrom = this.fresh ? -2.5 * Math.PI : this.now[K.PHI];
+      this.turnTo = TAU * Math.ceil(this.turnFrom / TAU + 0.8);
+    }
+    this.aim(s, t, this.want);
+    const form = FORM[s.chapter] === undefined ? Form.Crystal : FORM[s.chapter];
+    if (this.fresh) { this.form = form; this.flown = 1e9; this.scroll = Math.round(finite(f.travel, 0)); this.lastBeats = beats; }
+    else if (form !== this.form) this.takeOff(form, s.chapter === 'drop' ? 1e9 : 0, db);
+    else this.flown += db;
+    this.settle(s, db);
+    this.chapter = s.chapter;
+    const v = this.now;
+
+    // ---- the flight: a layer a beat, and a layer goes by on the beat ----
+    const step = Math.max(0, Math.min(4 * db + 1e-6, beats - this.lastBeats));
+    this.lastBeats = beats;
+    let ahead = this.scroll - beats; ahead -= Math.round(ahead);   // out of step with the music by this much of a layer
+    const speed = v[K.STREAM] * (1 - ss(0.05, 0.3, v[K.OUT]));      // seen from outside it stands still
+    this.scroll += step * speed - ahead * Math.min(1, step * 0.12) * speed;
+    if (this.scroll > 64 * NL) this.scroll -= 64 * NL;             // the crystal is the same every 64 layers
+
+    // ---- its own exit or entrance: how much is gone (0 while none plays: then nothing below moves) ----
     const gone = !f.own ? 0 : clamp01(f.exit > 0 ? finite(f.exit, 0) : 1 - finite(f.arrive, 1));
     const slam = f.own === true && f.moment === 'drop';
-    // an exponential path: the walls near us (big on screen) go gently, the far tunnel (small, in the fog) quickly,
-    // so the mouth of the tunnel seems to draw away from us at an even pace. On a drop a straight one: the far
-    // tunnel forms first and the walls round us slam in at the end of the beat.
+    // far enough for the whole of any formation: the belt round the crystal, the last of the rows
+    const reach = Math.max(90, v[K.R] + 62 + 28 * v[K.OUT] + 26 * v[K.LK] + 150 * v[K.LO]);
     const ge = slam ? gone * DROP_FROM : (Math.exp(FRONT_K * gone) - 1) / (Math.exp(FRONT_K) - 1);
-    this.uGone.value.set(FRONT_REST + (FRONT_FAR - FRONT_REST) * ge, FRONT_BAND, FRONT_JIT);
-    // on a drop: hurled down the forming tunnel, its walls closing in, both landing on the next kick
+    const front = FRONT_REST + (reach - FRONT_REST) * ge;
     const hurl = slam ? gone * gone : 0;
 
-    // Journey: the shared journey() (live beat phase) in double precision, wrapped to the world's period
-    const inten = a ? Math.max(0, Math.min(1, finite(a.intensity, 0.6))) : 0.6;
-    // The music's own beat (not the scene's, which starts wherever between two beats the scene began):
-    // the shove lands on the kick, and every beat pattern in the shader steps with the music.
-    const sceneBeats = finite(f.beats, 0);
-    const beats = a ? finite(a.beatPos, sceneBeats) : sceneBeats;
-    const fb = a ? Math.max(0, Math.min(1, finite(a.beatPhase, beats - Math.floor(beats)))) : beats - Math.floor(beats);
-    const j = finite(f.travel, 0) + (1 - Math.pow(1 - fb, 3) - fb) * inten;
-    const z = -((((j * SPEED - HURL * hurl) % PERIOD_Z) + PERIOD_Z) % PERIOD_Z);
-    this.uB64.value = ((beats % 64) + 64) % 64; // small, so beat phases stay exact over hours
+    this.film(v, kick, HURL * hurl);
+    this.paint(f, v, { beats, phase, kick, inten, gone, front, t, dt, onKick: !!(a && a.onKick) }, s);
+    this.place(v, s, { beats, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
+    this.was.set(this.pos);
+    this.fresh = false;
+  }
 
-    const t = finite(f.t, 0);
-    const cx = c[4] + c[6] * Math.sin(t * 0.23) + 0.25 * Math.sin(t * 0.71);
-    const cy = c[5] + c[7] * Math.sin(t * 0.17 + 1.3) + 0.15 * Math.sin(t * 0.53);
-    this.uCamPos.value.set(cx, cy, z);
+  /** The logos leave for another formation: each remembers where it is and how it flies. */
+  private takeOff(form: Form, flown: number, db: number): void {
+    this.form = form;
+    this.flown = flown;
+    if (flown > 1e8) return;
+    this.from.set(this.pos); this.fromQ.set(this.rot); this.fromS.set(this.size);
+    const k = db > 1e-3 ? 1 / db : 0;
+    for (let i = 0; i < COUNT * 3; i++) {
+      const d = (this.pos[i] - this.was[i]) * k;
+      this.fromV[i] = d > 12 ? 12 : d < -12 ? -12 : d;
+    }
+  }
 
-    // Look at the big logo, with a slow wander; roll on top
-    const D = c[15];
-    this.fw.set(-cx * 0.55 + 0.6 * Math.sin(t * 0.13), c[17] - cy * 0.55 + 0.35 * Math.sin(t * 0.19), -D).normalize();
-    const roll = c[8] + c[9] * Math.sin(t * 0.11 + 0.4);
-    this.tmp.set(Math.sin(roll), Math.cos(roll), 0);
-    this.rt.crossVectors(this.fw, this.tmp).normalize();
-    this.up.crossVectors(this.rt, this.fw).normalize();
-    // columns: right, up, back (the camera looks down -back)
-    this.uCamM.value.set(
-      this.rt.x, this.up.x, -this.fw.x,
-      this.rt.y, this.up.y, -this.fw.y,
-      this.rt.z, this.up.z, -this.fw.z,
-    );
-    this.uFocal.value = c[10];
-    this.uBore.value.set(c[0] + SLAM * hurl, c[1] + SLAM * hurl, c[2] + SLAM * hurl, c[3]);
-    this.uMat.value.set(c[11], c[12], c[13], c[14]);
-    this.uHero.value.set(c[15], c[16], c[17], c[18]);
+  /** The camera, from its numbers. */
+  private film(v: Float64Array, kick: number, back: number): void {
+    const e = this.eye, r = v[K.R] + back, sp = Math.sin(v[K.PHI]), cp = Math.cos(v[K.PHI]), se = Math.sin(v[K.EL]), ce = Math.cos(v[K.EL]);
+    // out along its line from the big logo; right and up across that line
+    const rx = cp, rz = -sp, ux = -sp * se, uy = ce, uz = -cp * se;
+    e.x = sp * ce * r + rx * v[K.OX] + ux * v[K.OY];
+    e.y = se * r + uy * v[K.OY];
+    e.z = cp * ce * r + rz * v[K.OX] + uz * v[K.OY];
+    const tx = rx * v[K.LX] + ux * v[K.LY], ty = uy * v[K.LY], tz = rz * v[K.LX] + uz * v[K.LY];
+    e.f.set(tx - e.x, ty - e.y, tz - e.z).normalize();
+    const ro = v[K.ROLL], cr = Math.cos(ro), sr = Math.sin(ro);
+    e.u.set(ux * cr + rx * sr, uy * cr, uz * cr + rz * sr);
+    e.r.crossVectors(e.f, e.u).normalize();
+    e.u.crossVectors(e.r, e.f).normalize();
+    const foc = v[K.FOC] * (1 - 0.04 * kick);
+    e.ty = 0.5 / foc; e.tx = e.ty * this.aspect;
+    this.camera.position.set(e.x, e.y, e.z);
+    this.basis.makeBasis(e.r, e.u, e.f.clone().negate());
+    this.camera.quaternion.setFromRotationMatrix(this.basis);
+    this.camera.fov = 2 * Math.atan(e.ty) * 180 / Math.PI;
+    this.camera.aspect = this.aspect;
+    this.camera.updateProjectionMatrix();
+    this.u.uCam.value.set(e.x, e.y, e.z);
+    this.u.uCamM.value.set(e.r.x, e.u.x, -e.f.x, e.r.y, e.u.y, -e.f.y, e.r.z, e.u.z, -e.f.z);
+    this.u.uFocal.value = foc;
+  }
 
-    // The studio lights drift, and swing round on every kick
-    if (a && a.onKick) this.envTarget += 0.55 * Math.max(0.3, inten);
-    this.envTarget += dt * 0.08;
-    this.envRot += (this.envTarget - this.envRot) * (1 - Math.exp(-dt * 7));
+  /** Everything the shaders ask for: the air, the colours, the big logo's light. */
+  private paint(f: Frame, v: Float64Array, m: { beats: number; phase: number; kick: number; inten: number; gone: number; front: number; t: number; dt: number; onKick: boolean }, s: Readonly<Story>): void {
+    const u = this.u, c = this.look, left = 1 - m.gone;
+    const b = Math.max(0, finite(s.beatsIn, 0));
+    // the last beat before a drop that is known to come: the lights go out
+    const hush = s.toDrop !== null && s.toDrop !== undefined && s.chapter === 'build' ? ss(0, 1.2, finite(s.toDrop, 9)) : 1;
+    u.uBore.value.set(v[K.BW] + 0.45 * m.kick, v[K.BH] + 0.45 * m.kick, v[K.BR], Math.max(0.5, v[K.BS]));
+    u.uChamb.value.set(v[K.CHX], v[K.CHY], Math.max(1, v[K.CHL]), v[K.MOUTH]);
+    u.uAir.value.set(v[K.FOG], v[K.SPACE] * (1 - 0.6 * m.gone), v[K.HAZE], v[K.DRIVE]);
+    const flare = Math.exp(-m.phase * 4) * m.inten * (v[K.LB] > 0.5 ? 0.25 : 1);
+    const pop = s.chapter === 'drop' ? 1 + 0.14 * Math.exp(-b * 3) * Math.cos(b * 9) : 1; // it lands, and rings
+    u.uHero.value.set(v[K.HW] * pop * (1 + 0.02 * m.kick), v[K.CORE] * (0.25 + 0.75 * hush), flare, v[K.SHEET]);
+    u.uGone.value.set(m.front, FRONT_BAND, FRONT_JIT, m.gone);
+    u.uRails.value = v[K.RAILS] * left;
+    u.uPulse.value.set((0.35 + 0.9 * m.inten) * hush * (1 - 0.75 * v[K.LB]), 1 + (s.chapter === 'build' ? 1 : 0));
+    u.uGlow.value.set((0.10 + 0.10 * m.kick) * (1 - 0.8 * v[K.SPACE]) * hush, (0.10 + 0.32 * m.kick) * hush * (1 - 0.7 * v[K.OUT]), v[K.HEART] * hush * left * (0.20 + 0.08 * m.kick), 0.30);
+    u.uDust.value.set(this.scroll * CZ % 60, v[K.DUST] * (0.5 + 0.6 * m.kick), 1);
+    u.uEcho.value = 0.26 + 0.12 * m.kick;
+    u.uBang.value = s.chapter === 'drop' ? 1.3 * Math.exp(-b * 4.5) : 0;
+    this.bang.visible = u.uBang.value > 0.003;
+    this.heart.visible = u.uGlow.value.z > 0.002;
+    u.uGird.value = ss(0.5, 1, v[K.OUT]) * left * (0.15 + 0.85 * hush);
+    this.lamps.visible = u.uGird.value > 0.002;
+    this.rails.visible = u.uRails.value > 0.002 || this.lamps.visible;
+
+    // the studio lights drift, and swing round on every kick
+    if (m.onKick) this.envTarget += 0.55 * Math.max(0.3, m.inten);
+    this.envTarget += m.dt * 0.08;
+    this.envRot += (this.envTarget - this.envRot) * (1 - Math.exp(-m.dt * 7));
     if (this.envTarget > 100) { this.envTarget -= 32 * Math.PI; this.envRot -= 32 * Math.PI; }
-    this.uEnvRot.value = this.envRot;
+    u.uEnvRot.value = this.envRot;
+
+    // the light sheet: from the big logo to us, once a bar, and it is at us on the downbeat
+    const bar = f.audio ? clamp01(finite(f.audio.barPhase, 0)) : 0;
+    const zs = this.eye.z * bar;
+    u.uSheet.value.set(zs, v[K.SHEET] * (0.35 + 0.65 * m.inten) * ss(0, 0.06, bar) * left);
+    this.sheet.visible = u.uSheet.value.y > 0.003;
 
     if (f.colors) {
-      route(this.uRimCol.value, f, c, 19);
-      route(this.uHeroCol.value, f, c, 22);
-      route(this.uFogCol.value, f, c, 25);
-      route(this.uFaceCol.value, f, c, 28);
+      this.route(u.uRimCol.value, f, c, LOOK.RIM);
+      this.route(u.uHeroCol.value, f, c, LOOK.HERO);
+      this.route(u.uFogCol.value, f, c, LOOK.FOGC);
+      this.route(u.uFaceCol.value, f, c, LOOK.FACE);
+      const grand = clamp01(v[K.LX_] + 0.8 * v[K.LK] + 0.6 * v[K.LO]);
+      u.uHeroCol.value.lerp(f.colors.a, grand);
+      u.uRimCol.value.lerp(f.colors.b, grand);
+      this.bloom = 1 - 0.35 * v[K.LX_];
     }
-    this.uYaw.value = c[31];
+  }
+
+  /** The palette's three live colours, mixed by the weights at c[i..i+2]. */
+  private route(out: THREE.Color, f: Frame, c: Float64Array, i: number): void {
+    const a = f.colors.a, b = f.colors.b, d = f.colors.c;
+    out.setRGB(a.r * c[i] + b.r * c[i + 1] + d.r * c[i + 2], a.g * c[i] + b.g * c[i + 1] + d.g * c[i + 2], a.b * c[i] + b.b * c[i + 1] + d.b * c[i + 2]);
+  }
+
+  /** The flocks' way points: a new heading every bar. */
+  private wayPoint(flock: number, n: number, o: number): void {
+    const h = DICE[(mod(n, 4096) * 3 + flock * 1001) & (DICE_N - 1)], g = DICE[(mod(n, 4096) * 3 + 1 + flock * 1001) & (DICE_N - 1)];
+    const az = n * 1.9 + flock * 2.1 + h * 1.1, far = 15 + 13 * g;
+    this.way[o] = Math.sin(az) * far * 1.25;
+    this.way[o + 1] = Math.sin(n * 2.6 + flock * 1.7 + g) * 9;
+    this.way[o + 2] = Math.cos(az) * far - 10;
+  }
+
+  /** Every logo's place, turn, size and light, and the two draws' lists of them. */
+  private place(v: Float64Array, s: Readonly<Story>, m: { beats: number; phase: number; kick: number; front: number; t: number; shove: number; bar: number }): void {
+    const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS } = this;
+    const e = this.eye, ex = e.x, ey = e.y, ez = e.z, fx = e.f.x, fy = e.f.y, fz = e.f.z, rx = e.r.x, ry = e.r.y, rz = e.r.z, ux = e.u.x, uy = e.u.y, uz = e.u.z;
+    const b = Math.max(0, finite(s.beatsIn, 0)), t = m.t, phase = m.phase, kick = m.kick, beat = Math.floor(m.beats);
+    const out = v[K.OUT], drive = v[K.DRIVE], gear = v[K.GEAR], belt = v[K.BELT];
+    const wI = v[K.LI], wG = v[K.LG], wB = v[K.LB], wD = v[K.LD], wX = v[K.LX_], wK = v[K.LK], wO = v[K.LO];
+    const p = clamp01(finite(s.p, 0));
+    const flying = this.flown < FLY + LATE;
+    const site = this.form === Form.Site, crystal = site || this.form === Form.Crystal, flock = this.form === Form.Flock;
+    const HW = this.u.uHero.value.x, hero = HW * 1.06, heroY = HW * 0.27;
+    const hush = s.chapter === 'build' && s.toDrop !== null && s.toDrop !== undefined ? ss(0, 1.2, finite(s.toDrop, 9)) : 1;
+
+    // ---- the layers ----
+    const S = (this.scroll + m.shove) * CZ;
+    for (let k = 0; k < NL; k++) {
+      const turnN = Math.floor((k * CZ + S) / PER);
+      this.lz[k] = k * CZ + S - turnN * PER - ZH + CZ / 2;
+      this.lid[k] = mod(k - NL * turnN, 64);
+    }
+    const inside = 1 - out;
+    // the bore, as sdBore() in the shader
+    const bw = v[K.BW] + 0.45 * kick, bh = v[K.BH] + 0.45 * kick, br = v[K.BR], soft = Math.max(0.5, v[K.BS]);
+    const chx = v[K.CHX], chy = v[K.CHY], chl = Math.max(1, v[K.CHL]), mouth = v[K.MOUTH];
+    const yaw = v[K.YAW], cyaw = Math.cos(yaw / 2), syaw = Math.sin(yaw / 2);
+    // ---- the intro: how much is built, and how fast (a beat) ----
+    const len = b + (s.beatsLeft === null || s.beatsLeft === undefined ? NaN : finite(s.beatsLeft, NaN));
+    const rate = Math.max(1 / 2000, isFinite(len) && len > 1 ? 1 / len : b > 1 ? p / b : 1 / 16);
+    // ---- the flock ----
+    const tau = m.beats / 4, bar0 = Math.floor(tau), barF = tau - bar0;
+    if (flock) for (let g = 0; g < 3; g++) for (let n = 0; n < 6; n++) this.wayPoint(g, bar0 - 3 + n, (g * 6 + n) * 3);
+    const sheetZ = ez * m.bar, sheetK = v[K.SHEET];
+    const beltC = Math.cos(0.32), beltS = Math.sin(0.32);
+    const clear = v[K.CLEAR];
+    const NB = this.near, FB = this.far;
+    let nn = 0, nf = 0;
+
+    let i = 0;
+    for (let k = 0; k < NL; k++) {
+      const z0 = this.lz[k], id = this.lid[k], odd = k & 1;
+      const shift = (odd ? CX / 2 : 0) + fsin(id * 1.7 + t * 0.21) * 0.6 * inside;
+      const az0 = z0 < 0 ? -z0 : z0;
+      const fl = 1 - ss(0, chl, az0), mo = mouth * ss(ZH * 0.55, ZH, az0);
+      const hx = bw + chx * fl + mo, hy = bh + chy * fl + mo, hr = Math.min(br + Math.min(chx, chy) * fl + mo, hx, hy);
+      const ends = lerp(ss(0, 7, ZH - az0), 1, ss(0.3, 0.6, out));      // while they stream past, the layers grow in and out at the two ends
+      const ga = gear * (odd ? 1 : -1), gc = Math.cos(ga), gs = Math.sin(ga);
+      const runS = az0 / ZH, run = Math.exp(-Math.max(0, runS - (1 - phase)) * 9) * (runS >= 1 - phase ? 1 : 0); // the light on the rails goes by
+      const behind = sheetZ - z0, sheet = sheetK * (behind > 0 ? Math.exp(-behind * 0.45) : Math.exp(behind * 3));
+      for (let iy = 0; iy < NY; iy++) {
+        const y0 = (iy - (NY - 1) / 2) * CY;
+        for (let ix = 0; ix < NX; ix++, i++) {
+          const a1 = h1[i], a2 = h2[i], a3 = h3[i], a4 = h4[i];
+          let x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1, sc = 1;
+          let L = 0, F = 0, tint = a2 < 0.2 ? 0.6 : 0, dim = 1;
+          if (crystal) {
+            const x0 = (ix - (NX - 1) / 2) * CX + shift;
+            x = x0 * gc - y0 * gs; y = x0 * gs + y0 * gc; z = z0;
+            // ---- the wall it stands in ----
+            const dx = (x < 0 ? -x : x) - hx + hr, dy = (y < 0 ? -y : y) - hy + hr;
+            const mx = dx > 0 ? dx : 0, my = dy > 0 ? dy : 0, mxy = dx > dy ? dx : dy;
+            const d = Math.sqrt(mx * mx + my * my) + (mxy < 0 ? mxy : 0) - hr;
+            sc = d <= 0 ? 0 : d >= soft ? 1 : d / soft; sc = sc * sc * (3 - 2 * sc) * ends;
+            if (a1 < 0.06 * inside) sc = 0;                  // a wall has gaps
+            const wall = Math.exp(-(d > 0 ? d : 0) * 0.5);
+            dim = wall;
+            // ---- its turn ----
+            qy = syaw; qw = cyaw;
+            if (inside > 0.02 && a1 < 0.4) {                 // some spin once round their vertical axis, in a sweep every two bars
+              const ang = Math.atan2(y0, x0 + 1e-3) / TAU + 0.5;
+              const ph = mod(m.beats - 3.5 - ang * 3 - a1 * 1.5, 8);
+              if (ph < 1.6) { const h = Math.PI * ss(0, 1.6, ph), c = Math.cos(h), n = Math.sin(h); qw = c * cyaw - n * syaw; qy = n * cyaw + c * syaw; }
+            }
+            let hull = 0, path = 0;
+            if (out > 0.3) {
+              // ---- seen from outside: cut like a gem, every logo looks out of its facet; the corners are a belt round it ----
+              const gx = (ix - (NX - 1) / 2) * CX + (odd ? CX / 2 : 0), px = gx < 0 ? -gx : gx, py = y0 < 0 ? -y0 : y0, pz = az0;
+              let best = 1e9, j = 0;
+              for (let n = 0; n < 7; n++) { const P = FACETS[n], h = P[3] - P[0] * px - P[1] * py - P[2] * pz; if (h < best) { best = h; j = n; } }
+              const o = clamp01((out - 0.3) / 0.7 * 1.6 - a2 * 0.6), oo = o * o * (3 - 2 * o);
+              const q = (j * 8 + (gx < 0 ? 1 : 0) + (y0 < 0 ? 2 : 0) + (z0 < 0 ? 4 : 0)) * 4;
+              let bx = FACET_Q[q], by = FACET_Q[q + 1], bz = FACET_Q[q + 2], bq = FACET_Q[q + 3];
+              if (best < 0) { // outside the cut: a belt of them round the crystal
+                const w = a1 * TAU + belt * (1.4 - 0.6 * a2), rr = lerp(61 + 24 * Math.sqrt(a2), 20, wD * p * p), bh2 = (a3 - 0.5) * 3 * (0.4 + a4);
+                const cx = Math.cos(w) * rr, cz = Math.sin(w) * rr;
+                x = lerp(x, cx * beltC - bh2 * beltS, oo); y = lerp(y, cx * beltS + bh2 * beltC, oo); z = lerp(z, cz, oo);
+                sc = lerp(sc, (0.35 + 0.35 * a4) * ends, oo) * (1 - ss(0.75, 0.92, wD * p));
+                const tu = t * (0.2 + 0.6 * a3) + a4 * TAU; bx = Math.sin(tu) * 0.25; by = Math.sin(w * 0.5 + 0.8); bz = 0; bq = Math.cos(w * 0.5 + 0.8);
+                hull = 0; dim = lerp(dim, 1, oo); path = 1;
+              } else {
+                hull = best;
+                // a shell, hollow round the lining of the tunnel, so the light of its heart shows through
+                sc *= lerp(1, best < 2.6 ? 1.38 : Math.max(1 - ss(4.5, 6.5, best), 1 - ss(2.5, 4.5, d)), oo);
+                dim = lerp(dim, Math.exp(-best * 0.13), oo);
+                path = clamp01(0.35 * Math.max(px / 36, py / 27.5) + 0.65 * (ZH - z) / PER);   // the way over its faces to the mouth: 0 there, 1 at the far end
+              }
+              const dot = qx * bx + qy * by + qz * bz + qw * bq < 0 ? -1 : 1;
+              qx += (bx * dot - qx) * oo; qy += (by * dot - qy) * oo; qz += (bz * dot - qz) * oo; qw += (bq * dot - qw) * oo;
+              const ql = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw); qx *= ql; qy *= ql; qz *= ql; qw *= ql;
+            }
+            // ---- the intro: it flies in and clicks home on a beat, layer by layer from the big logo out ----
+            let click = 0;
+            if (site) {
+              const gx = (ix - (NX - 1) / 2) * CX;
+              const turnOf = 0.03 + 0.93 * (0.62 * az0 / ZH + 0.20 * Math.min(1, Math.sqrt(gx * gx + y0 * y0) / 45) + 0.18 * a3);
+              const wait = Math.ceil(m.beats + (turnOf - p) / rate - 1e-4) - m.beats;  // beats until it clicks home, on a beat
+              if (wait > 0) {
+                const u = clamp01(1 - wait / 3.5), c = u * u * u, free = a4 < 0.006;       // a few hang there from the start
+                const w = a1 * TAU, rr = (free ? 9 + 22 * a2 : 26 + 20 * a2) * (1 - c);
+                if (free) {
+                  x = lerp(Math.cos(w) * (7 + 22 * a2) + Math.sin(t * 0.1 + w) * 0.8, x, c); y = lerp(Math.sin(w) * (3 + 11 * a2) + Math.sin(t * 0.13 + a3 * 9) * 0.6, y, c); z = lerp((a3 * 2 - 0.9) * 30, z, c);
+                } else { x += Math.cos(w) * rr; y += Math.sin(w) * rr * 0.6; z += (a3 - 0.3) * 30 * (1 - c); }
+                const tu = (1 - c) * (a2 * 4 - 2 + (free ? t * 0.25 * (a3 - 0.5) : 0)), tv = (1 - c) * (a3 * 3 - 1.5);
+                const s1 = Math.sin(tu), c1 = Math.cos(tu), s2 = Math.sin(tv), c2 = Math.cos(tv);
+                qx = c1 * s2; qy = s1 * c2 + qy * c; qz = -s1 * s2; qw = c1 * c2;
+                const ql = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw); qx *= ql; qy *= ql; qz *= ql; qw *= ql;
+                sc = free ? Math.max(sc, 1 - c) * (0.8 + 0.5 * a1 * (1 - c)) : sc * ss(0, 0.5, u);
+                dim = lerp(1, dim, c);
+              } else click = Math.exp(wait * 1.1) * (wait > -8 ? 1 : 0);
+            }
+            // ---- its light, chapter by chapter ----
+            if (wI > 0.003) { L += wI * ((0.22 + 0.25 * kick) * wall + 1.7 * click * (0.15 + 0.85 * wall)); F += wI * click * 0.7 * wall; }
+            if (wG > 0.003) {
+              const blink = DICE[(i * 7 + beat * 131) & (DICE_N - 1)] > 0.965 ? Math.exp(-phase * 3) : 0;
+              L += wG * ((0.34 + 1.5 * kick * drive) * (0.04 + 0.96 * wall) + (run * 1.5 + sheet * 1.5) * (0.25 + 0.75 * wall));
+              F += wG * (blink * 1.1 + sheet * 0.30 * wall + run * 0.12 * wall);
+              if (blink > 0) tint = 1;
+            }
+            if (wB > 0.003 || wD > 0.003) {
+              const deep = dim;
+              if (wB > 0.003) {
+                const sn = fsin(t * (0.7 + 1.5 * a3) + a4 * 40), lamp = sn > 0 && a1 < 0.7 ? sn * sn * sn * sn * sn * sn : 0;
+                const w = 0.5 + 0.5 * fsin(x * 0.055 + y * 0.09 - z * 0.05 + t * 0.55), ww = w * w * w * w;
+                L += wB * deep * (0.10 + 1.3 * lamp + 0.9 * ww + 0.6 * s.vocal * a2); F += wB * deep * (0.75 * lamp + 0.16 * ww);
+                if (a2 < 0.35) tint = 1;
+              }
+              if (wD > 0.003) {
+                // every light runs over the crystal to the mouth we will dive into; behind it the crystal goes dark
+                const ph = mod(path * (1.5 + p) + phase, 1), band = Math.pow(1 - ph, 5);
+                const left = 1 - ss(1.25 - 1.2 * p, 1.6 - 1.2 * p, path + 0.25 * a3);
+                L += wD * deep * hush * (0.14 * left + band * (0.9 + 2.6 * p) * Math.max(left, 0.1) + Math.exp(-path * 7) * 1.8 * p);
+                F += wD * deep * hush * (band * (0.35 + 0.9 * p) * left + Math.exp(-path * 7) * 0.9 * p);
+                tint = Math.max(tint, Math.exp(-path * 3));
+              }
+            }
+            if (wX > 0.003) {
+              // all of them at once; then a wave out from the big logo on every beat
+              const rr = Math.sqrt(x * x + y * y + z * z) / 60, w = Math.exp(-Math.abs(rr - phase * 1.15) * 9) * (1 - phase * 0.6);
+              const hot = Math.exp(-b * 1.2);
+              L += wX * (0.7 + 0.8 * hot + 1.5 * w); F += wX * (0.10 + 0.22 * a3 + 0.45 * hot + 0.7 * w); dim = lerp(dim, Math.max(dim, 0.25), wX);
+              tint = a2 < 0.33 || ((id + beat) & 3) === 0 ? 1 : tint;
+            }
+          } else if (flock) {
+            // ---- a flock of birds: it flies from way point to way point, a new heading on every bar, each bird a little behind ----
+            const g = i % 3, j3 = i * 3, bx = blob[j3], by = blob[j3 + 1], bz = blob[j3 + 2];
+            const at = 3 + barF - lag[i], n = Math.floor(at), q = at - n, o = (g * 6 + n) * 3, W = this.way;
+            // straight flight with rounded corners
+            const rd2 = 0.3;
+            let wa = 1 - q, wb = q, wp = 0, wn = 0;
+            if (q < rd2) { const u = rd2 - q, c = u * u / (4 * rd2); wp = c; wa -= 2 * c; wb += c; }
+            else if (q > 1 - rd2) { const u = q - 1 + rd2, c = u * u / (4 * rd2); wn = c; wb -= 2 * c; wa += c; }
+            const op = o - 3, on = o + 6;
+            const br2 = 1 + 0.10 * kick;
+            x = W[o] * wa + W[o + 3] * wb + W[op] * wp + W[on] * wn; y = W[o + 1] * wa + W[o + 4] * wb + W[op + 1] * wp + W[on + 1] * wn; z = W[o + 2] * wa + W[o + 5] * wb + W[op + 2] * wp + W[on + 2] * wn;
+            x += (bx * 17 + 6.2 * fsin(by * 3.1 + t * 0.9 + g) + 2.8 * fsin(bz * 5.3 - t * 1.3)) * br2;
+            y += (by * 8.5 + 4.6 * fsin(bz * 2.7 + t * 0.8 + 2 * g) + 1.7 * fsin(bx * 6.1 + t * 1.1)) * br2;
+            z += (bz * 15 + 6.0 * fsin(bx * 2.9 - t * 0.7) + 2.2 * fsin(by * 4.7 + t * 1.2)) * br2;
+            // the turn runs through it: each flips once as the flock takes its new heading
+            const fp = barF * 4 - (0.4 + lag[i]) * 1.2, flip = a1 < 0.6 && fp > 0 && fp < 1.4 ? ss(0, 1.4, fp) * Math.PI : 0;
+            const ya = (0.45 * fsin(tau * 1.57 + bx * 1.5 + g) + flip * 2) * 0.5, ro = (0.35 * fsin(tau * 3.14 + bx * 2 + g) + 0.12 * fsin(t * 5 + a4 * 40)) * 0.5;
+            const s1 = fsin(ya), c1 = fcos(ya), s2 = fsin(ro), c2 = fcos(ro);
+            qx = s1 * s2; qy = s1 * c2; qz = c1 * s2; qw = c1 * c2;
+            sc = 0.30 + 0.34 * a3 * a3;
+            const wave = Math.exp(-Math.abs(fp - 0.7) * 2.2), lead = Math.floor(a2 * 3) === mod(Math.floor(m.beats / 16), 3) ? 1 : 0;
+            L = wK * (0.22 + 0.9 * wave + (0.2 + 1.4 * lead) * kick); F = wK * (0.03 + 0.20 * lead + 0.55 * wave + 0.45 * lead * kick); dim = 0.45;
+            tint = lead ? 1 : a4 < 0.25 ? 0.6 : 0;
+          } else {
+            // ---- calm, wide rows, under us and over us ----
+            const j3 = i * 3, side = seat[j3 + 1], back = seat[j3 + 2];
+            x = seat[j3]; z = 34 - back * 3.1 + mod(t * 0.35, 3.1);
+            y = side * (5.2 + 0.0019 * x * x + 0.55 * fsin(x * 0.045 + t * 0.35) + 0.45 * fsin(z * 0.06 - t * 0.28 + side));
+            const ya = 0.10 * fsin(x * 0.03 + t * 0.2 + back * 0.15); qy = fsin(ya); qw = fcos(ya);
+            qx = -side * 0.12 * qw; qz = side * 0.12 * qy;
+            sc = ss(0, 8, z + 175) * 1.1 * (1 - ss(20, 32, z)); dim = 0.7;
+            const far = Math.sqrt(x * x * 0.35 + z * z), w = Math.exp(-Math.abs(far * 0.022 - phase * 1.25) * 6) * (1 - phase * 0.5);
+            L = wO * (0.16 + 1.1 * w * drive); F = wO * (0.05 + 0.4 * w * drive); tint = Math.exp(-far * 0.03);
+          }
+
+          let there = 1;
+          if (flying) {
+            // ---- on its way from the formation before: it flies on a little, then turns to its new place ----
+            const u = clamp01((this.flown - a4 * LATE) / FLY), c = u * u * (3 - 2 * u), g = (1 - Math.exp(-this.flown * 0.9)) / 0.9, j3 = i * 3, j4 = i * 4;
+            there = c;
+            x = lerp(from[j3] + fromV[j3] * g, x, c); y = lerp(from[j3 + 1] + fromV[j3 + 1] * g, y, c); z = lerp(from[j3 + 2] + fromV[j3 + 2] * g, z, c);
+            const bx = fromQ[j4], by = fromQ[j4 + 1], bz = fromQ[j4 + 2], bq = fromQ[j4 + 3], dot = qx * bx + qy * by + qz * bz + qw * bq < 0 ? -1 : 1;
+            qx = lerp(bx * dot, qx, c); qy = lerp(by * dot, qy, c); qz = lerp(bz * dot, qz, c); qw = lerp(bq * dot, qw, c);
+            const ql = 1 / Math.sqrt(Math.max(1e-9, qx * qx + qy * qy + qz * qz + qw * qw)); qx *= ql; qy *= ql; qz *= ql; qw *= ql;
+            sc = lerp(fromS[i], sc, c) * (crystal ? lerp(1, ends, ss(0, 1.5, this.flown)) : 1); // (a layer that comes round again meanwhile is out of sight)
+          }
+
+          // ---- nothing flies into the camera: they make way ----
+          let vx = x - ex, vy = y - ey, vz = z - ez;
+          const d2 = vx * vx + vy * vy + vz * vz;
+          if (d2 < clear * clear) {
+            const d = Math.sqrt(d2) + 1e-3, k2 = (clear * 0.5 + 0.5 * d) / d;
+            x = ex + vx * k2; y = ey + vy * k2; z = ez + vz * k2; vx *= k2; vy *= k2; vz *= k2;
+          }
+          const depth = vx * fx + vy * fy + vz * fz;
+          let sx = vx * rx + vy * ry + vz * rz, sy = vx * ux + vy * uy + vz * uz;
+          // ---- the big logo stays readable: birds in front of it part, whatever is behind it is dark ----
+          const D = v[K.R], sizeAt = depth / D;
+          if (depth > 6) {
+            if (flock && depth < D + 8) {
+              // they part round it: straight through its middle becomes round its edge
+              const qx2 = sx / (hero * 1.2 * sizeAt), qy2 = sy / (heroY * 1.6 * sizeAt), r2 = qx2 * qx2 + qy2 * qy2;
+              if (r2 < 6.25) {
+                const w = there * ss(6, 10, depth) * (1 - ss(D, D + 8, depth)), r1 = Math.sqrt(r2);
+                const k2 = (Math.sqrt(Math.sqrt(r2 * r2 + 1)) / Math.max(0.05, r1) - 1) * w, mx = sx * k2, my = sy * k2;
+                x += rx * mx + ux * my; y += ry * mx + uy * my; z += rz * mx + uz * my; sx += mx; sy += my;
+                sc *= 1 - w * (1 - ss(0.05, 0.35, r1));
+              }
+            }
+            const ox = Math.abs(sx) / (hero * sizeAt);
+            if (ox < 1.35 && depth > D && inside > 0) {
+              const across = 1 - ss(0.95, 1.35, ox), oy = Math.abs(sy) / (heroY * sizeAt), k2 = 1 - 0.88 * inside * across * (1 - ss(0.95, 1.5, oy));
+              L *= k2; F *= k2; dim *= k2;
+            }
+          }
+
+          // ---- its own exit or entrance: the front ----
+          const st = ss(m.front, m.front + FRONT_BAND, depth - a4 * FRONT_JIT);
+          sc *= st;
+          const burn = st * (1 - st) * 4;
+
+          const j3 = i * 3, j4 = i * 4;
+          pos[j3] = x; pos[j3 + 1] = y; pos[j3 + 2] = z; rot[j4] = qx; rot[j4 + 1] = qy; rot[j4 + 2] = qz; rot[j4 + 3] = qw; size[i] = sc;
+          lit[j4] = L; lit[j4 + 1] = F; lit[j4 + 2] = tint; lit[j4 + 3] = dim;
+          // ---- into the draw, if the camera can see it ----
+          if (sc < 0.02 || depth < -2 || (sx < 0 ? -sx : sx) > depth * e.tx + 2.6 || (sy < 0 ? -sy : sy) > depth * e.ty + 2.6) continue;
+          const nearOne = depth < 17, B = nearOne ? NB.data : FB.data;
+          let o = (nearOne ? nn++ : nf++) * 16;
+          B[o++] = x; B[o++] = y; B[o++] = z; B[o++] = sc * LS; B[o++] = qx; B[o++] = qy; B[o++] = qz; B[o++] = qw;
+          B[o++] = L; B[o++] = F; B[o++] = tint; B[o++] = dim; B[o++] = a4; B[o++] = burn; B[o++] = 0; B[o] = 0;
+        }
+      }
+    }
+    NB.n = nn; FB.n = nf;
+    NB.done(); FB.done();
   }
 }
 
-/** Raymarched lattice of solid logos with a bore through it and a big logo ahead. */
-export function lattice(): ShaderScene {
-  return new LatticeScene();
+/** The station: a crystal of solid logos, a tunnel through it, and the big logo at its heart. */
+export function lattice(): Lattice {
+  return new Lattice();
 }

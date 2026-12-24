@@ -1,105 +1,21 @@
-// The Lattice scene: update() never throws and keeps every uniform finite,
-// whatever the frame holds; the journey's wrap never shows; the shader
-// asks GLSL for nothing it leaves undefined (smoothstep with its edges reversed);
-// and its own exit and entrance (moves) can run backwards, begin and end without
-// a pop, and stay finite and bounded at any tempo.
+// Lattice, the station: twelve thousand logos in three formations, one story.
+// What must hold whatever the music does: update() never throws and every number it hands the GPU is finite; any
+// chapter can follow any other without a jump, and ends in the same picture; a chapter can be held for minutes and
+// still moves on every kick; nothing flies into the camera and nothing covers the big logo; its own exit and entrance
+// run from any chapter, can run backwards, and leave no trace.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { lattice } from '../src/visualizer/scenes/lattice';
-import { AT_REST, Frame, Moment, Scene, ShaderScene } from '../src/visualizer/scene';
+import { COUNT, girders, Lattice, lattice, slab } from '../src/visualizer/scenes/lattice';
+import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
-function colors() {
-  return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
-}
-function audio(over: Record<string, unknown> = {}): Frame['audio'] {
-  return Object.assign({
-    time: 10, dt: 1 / 60, bpm: 126, beatPos: 20, beatPhase: 0, beatIndex: 20, beatInBar: 0, barPhase: 0,
-    beat: 1, kick: 1, bass: 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: 0.9, dropFlash: 0,
-    micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
-    onBeat: true, onKick: true, onBar: true, onPhrase: false, onDrop: false, onBreakdown: false,
-  }, over) as Frame['audio'];
-}
-function frame(over: Partial<Frame> = {}): Frame {
-  return Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors: colors(), variant: 0 }, over);
-}
-
-const NAN = Number.NaN;
-const ROWS: Array<[string, Partial<Frame>]> = [
-  ['a normal frame', {}],
-  ['no audio at all', { audio: undefined as unknown as Frame['audio'] }],
-  ['dt 0', { dt: 0 }],
-  ['bpm 0 and silence', { audio: audio({ bpm: 0, intensity: 0, kick: 0, beat: 0, onKick: false }) }],
-  ['NaN everywhere', { t: NAN, beats: NAN, travel: NAN, dt: NAN, variant: NAN, audio: audio({ intensity: NAN }) }],
-  ['a negative variant', { variant: -7 }],
-  ['a huge variant', { variant: 1e9 + 3 }],
-  ['no colours', { colors: undefined as unknown as Frame['colors'] }],
-  ['hours into a locked set', { t: 4e4, beats: 9e4, travel: 4095.99 }],
-];
-
-function finiteUniforms(m: THREE.ShaderMaterial): string[] {
-  const bad: string[] = [];
-  for (const k of Object.keys(m.uniforms)) {
-    const v = m.uniforms[k].value as unknown;
-    const nums: number[] = typeof v === 'number' ? [v]
-      : v instanceof THREE.Vector3 || v instanceof THREE.Vector4 || v instanceof THREE.Vector2 ? v.toArray()
-      : v instanceof THREE.Color ? [v.r, v.g, v.b]
-      : v instanceof THREE.Matrix3 ? Array.from(v.elements)
-      : [];
-    if (nums.some((n) => !Number.isFinite(n))) bad.push(k);
-  }
-  return bad;
-}
-
-for (const [name, over] of ROWS) {
-  test('Lattice update() with ' + name + ': no throw, every uniform finite', function () {
-    const s = lattice();
-    s.enter();
-    s.resize(1920, 1080);
-    for (let i = 0; i < 3; i++) s.update(frame(over));
-    assert.deepEqual(finiteUniforms(s.material), []);
-  });
-}
-
-test('Lattice: the director wrapping travel by 4096 beats does not move the camera', function () {
-  const s = lattice();
-  s.enter();
-  const z = (travel: number): number => {
-    s.update(frame({ travel, beats: 20 }));
-    return (s.material.uniforms.uCamPos.value as THREE.Vector3).z;
-  };
-  for (const x of [0, 0.3, 17.7, 100.25]) assert.ok(Math.abs(z(4096 + x) - z(x)) < 1e-6, 'at travel ' + x);
-});
-
-test('Lattice: the kick shove follows the live beat, wherever between two beats the scene began', function () {
-  const s = lattice();
-  s.enter();
-  const z = (sceneBeats: number): number => {
-    s.update(frame({ travel: 50, beats: sceneBeats, audio: audio({ beatPos: 120.25, beatPhase: 0.25, intensity: 1 }) }));
-    return (s.material.uniforms.uCamPos.value as THREE.Vector3).z;
-  };
-  assert.ok(Math.abs(z(7.0) - z(7.6)) < 1e-9, 'the scene\'s own beat count must not move the shove');
-});
-
-test('Lattice shader: every smoothstep with literal edges has them in order (reversed edges are undefined in GLSL)', function () {
-  const src = lattice().material.fragmentShader;
-  const re = /smoothstep\(\s*(-?\d*\.?\d+)\s*,\s*(-?\d*\.?\d+)\s*,/g;
-  let m: RegExpExecArray | null;
-  let n = 0;
-  while ((m = re.exec(src))) {
-    n++;
-    assert.ok(parseFloat(m[1]) < parseFloat(m[2]), 'smoothstep(' + m[1] + ', ' + m[2] + ', ...)');
-  }
-  assert.ok(n > 5, 'found the smoothsteps');
-});
-
-// ---- Its own exit and entrance (moves; artifacts/aphex-landing/briefs-20261128/transitions-interface.md) ----
-
-const COLS = colors();
+const BPM = 140;
+const COLS = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
 
 /** A scene entered with a fixed random draw, so two of them start alike (enter() picks the first look at random). */
-function fresh(): ShaderScene {
+function fresh(): Lattice {
   const r = Math.random;
   Math.random = () => 0.3;
   try {
@@ -112,178 +28,330 @@ function fresh(): ShaderScene {
   }
 }
 
-/** Every number of every uniform, in a stable order: two scenes in the same state give the same list. */
-function snap(m: THREE.ShaderMaterial): number[] {
-  const out: number[] = [];
-  for (const k of Object.keys(m.uniforms).sort()) {
-    const v = m.uniforms[k].value as unknown;
-    if (typeof v === 'number') out.push(v);
-    else if (v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4) out.push(...v.toArray());
-    else if (v instanceof THREE.Color) out.push(v.r, v.g, v.b);
-    else if (v instanceof THREE.Matrix3) out.push(...Array.from(v.elements));
+function audio(over: Record<string, unknown> = {}): Frame['audio'] {
+  return Object.assign({
+    time: 10, dt: 1 / 60, bpm: BPM, beatPos: 20, beatPhase: 0, beatIndex: 20, beatInBar: 0, barPhase: 0,
+    beat: 1, kick: 1, bass: 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: 0.9, dropFlash: 0,
+    micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
+    onBeat: true, onKick: true, onBar: true, onPhrase: false, onDrop: false, onBreakdown: false,
+  }, over) as Frame['audio'];
+}
+
+/** A made-up track: its chapters and their lengths in beats. The frame at beat `b` of it (the music starts at beat 100). */
+type Track = Array<[Chapter, number]>;
+function storyAt(track: Track, b: number, mic = false): Story {
+  let from = 0, i = 0, drops = 0;
+  while (i < track.length - 1 && b >= from + track[i][1]) { if (track[i][0] === 'drop') drops++; from += track[i][1]; i++; }
+  if (track[i][0] === 'drop') drops++;
+  const len = track[i][1], inside = b - from;
+  let toDrop: number | null = null, at = from + len;
+  for (let j = i + 1; j < track.length && toDrop === null; j++) { if (track[j][0] === 'drop') toDrop = at - b; at += track[j][1]; }
+  return { chapter: track[i][0], p: Math.min(1, inside / len), beatsIn: inside, beatsLeft: mic ? null : Math.max(0, len - inside), toDrop: mic ? null : toDrop,
+    drops, vocal: 0, source: mic ? 'microphone' : 'decks', entered: false, from: null };
+}
+function at(track: Track, b: number, change: Partial<Frame> = {}, dt = 1 / 60, bpm = BPM): Frame {
+  const beatPos = 100 + b, phase = beatPos - Math.floor(beatPos), t = b * 60 / bpm, story = storyAt(track, b);
+  const quiet = story.chapter === 'breakdown';
+  const a = audio({ time: 30 + t, dt, bpm, beatPos, beatPhase: phase, beatIndex: Math.floor(beatPos), beatInBar: Math.floor(beatPos) % 4, barPhase: (beatPos % 4) / 4,
+    beat: Math.exp(-phase * 5), kick: quiet ? 0 : Math.exp(-phase * 6), intensity: quiet ? 0.12 : 0.9, onKick: !quiet && phase < bpm / 3600, onBeat: phase < bpm / 3600 });
+  return Object.assign({ audio: a, t, beats: b, travel: b * 0.9, dt, colors: COLS, variant: Math.floor(b / 16), story }, AT_REST, change) as Frame;
+}
+const STEP = BPM / 3600;
+
+function batches(s: Lattice): Array<{ n: number; data: Float32Array }> {
+  const x = s as unknown as { near: { n: number; data: Float32Array }; far: { n: number; data: Float32Array } };
+  return [x.near, x.far];
+}
+function uniforms(s: Lattice): Record<string, THREE.IUniform> { return (s as unknown as { u: Record<string, THREE.IUniform> }).u; }
+
+/** Everything that reaches the GPU this frame and is not a finite number. */
+function broken(s: Lattice): string[] {
+  const bad: string[] = [];
+  for (const [k, v] of Object.entries(snapUniforms(s))) if (v.some((n) => !Number.isFinite(n))) bad.push(k);
+  for (const b of batches(s)) for (let i = 0; i < b.n * 16; i++) if (!Number.isFinite(b.data[i])) { bad.push('a logo, number ' + i % 16); break; }
+  if (!s.camera.projectionMatrix.elements.concat(s.camera.quaternion.toArray(), s.camera.position.toArray()).every(Number.isFinite)) bad.push('the camera');
+  return bad;
+}
+function snapUniforms(s: Lattice): Record<string, number[]> {
+  const out: Record<string, number[]> = {}, u = uniforms(s);
+  for (const k of Object.keys(u).sort()) {
+    const v = u[k].value as unknown;
+    if (typeof v === 'number') out[k] = [v];
+    else if (v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4) out[k] = v.toArray();
+    else if (v instanceof THREE.Color) out[k] = [v.r, v.g, v.b];
+    else if (v instanceof THREE.Matrix3) out[k] = Array.from(v.elements);
   }
   return out;
 }
-
-/** Frame i of a steady run at `bpm`, 60 frames a second, with the change fields given (AT_REST otherwise). */
-function tick(bpm: number, i: number, change: Partial<Frame> = {}, dt = 1 / 60): Frame {
-  const time = 30 + i / 60;
-  const beatPos = 37.3 + time * bpm / 60;
-  const beatPhase = beatPos - Math.floor(beatPos);
-  const a = audio({
-    time, dt, bpm, beatPos, beatPhase, beatIndex: Math.floor(beatPos), beat: Math.exp(-beatPhase * 5),
-    kick: Math.exp(-beatPhase * 6), onKick: beatPhase < bpm / 3600, onBeat: beatPhase < bpm / 3600,
-  });
-  return Object.assign({ audio: a, t: time - 30, beats: beatPos - 37.3, travel: (beatPos - 37.3) * 0.9, dt, colors: COLS, variant: 1 },
-    AT_REST, change) as Frame;
+/** The whole picture as numbers: every uniform, the camera, every drawn logo. */
+function snap(s: Lattice): number[] {
+  const out: number[] = ([] as number[]).concat(...Object.values(snapUniforms(s)), s.camera.position.toArray(), s.camera.quaternion.toArray());
+  for (const b of batches(s)) { out.push(b.n); for (let i = 0; i < b.n * 16; i += 37) out.push(b.data[i]); }
+  return out;
 }
 
-function gone(s: ShaderScene): THREE.Vector3 { return s.material.uniforms.uGone.value as THREE.Vector3; }
+const NAN = Number.NaN;
+const ODD: Array<[string, Partial<Frame>]> = [
+  ['a normal frame', {}],
+  ['no audio at all', { audio: undefined as unknown as Frame['audio'] }],
+  ['no story at all', { story: undefined as unknown as Story }],
+  ['dt 0', { dt: 0 }],
+  ['bpm 0 and silence', { audio: audio({ bpm: 0, intensity: 0, kick: 0, beat: 0, onKick: false }) }],
+  ['NaN everywhere', { t: NAN, beats: NAN, travel: NAN, dt: NAN, variant: NAN, audio: audio({ intensity: NAN, beatPos: NAN, beatPhase: NAN, barPhase: NAN, kick: NAN, bpm: NAN }) }],
+  ['a negative variant', { variant: -7 }],
+  ['a huge variant', { variant: 1e9 + 3 }],
+  ['no colours', { colors: undefined as unknown as Frame['colors'] }],
+  ['hours into a locked set', { t: 4e4, beats: 9e4, travel: 4095.99, audio: audio({ beatPos: 9.3e4 + 0.4, beatPhase: 0.4 }) }],
+];
+for (const [name, over] of ODD) {
+  test('Lattice with ' + name + ': no throw, every number finite, in every chapter', function () {
+    for (const chapter of CHAPTERS) for (const p of [0, 0.4, 1]) {
+      const s = fresh();
+      const story = Object.assign({}, STORY_AT_REST, { chapter, p, beatsIn: p * 32, beatsLeft: p === 1 ? 0 : null, toDrop: p === 0.4 ? 0 : null });
+      for (let i = 0; i < 2; i++) s.update(Object.assign(at([['groove', 64]], 3 + i * STEP), { story }, over));
+      assert.deepEqual(broken(s), [], chapter + ' at ' + p);
+    }
+  });
+}
 
-const OTHER: Scene = { name: 'Other', kind: 'break', scene: new THREE.Scene(), camera: new THREE.Camera(), bloom: 1,
-  enter() { /* */ }, update() { /* */ }, resize() { /* */ } };
+// ---- any chapter can follow any other ----------------------------------------------------------------------------
 
-test('Lattice moves: its own exit at a breakdown, its own entrances at a drop, a return and a phrase, as the page plans them', function () {
-  const s = lattice();
-  const rnd = () => 0.5;
+function eye(s: Lattice): THREE.Vector3 { return s.camera.position.clone(); }
+
+for (const to of CHAPTERS) {
+  test('Lattice: ' + to + ' can follow any chapter: no jump of the camera or the logos on the way, and the same picture in the end', function () {
+    const plain = fresh();
+    const LEN = 48;
+    for (let i = 0; i < 40 / STEP; i++) plain.update(at([['intro', 20.5], [to, LEN]], 20.5 + i * STEP));
+    for (const before of CHAPTERS) {
+      if (before === to) continue;
+      const s = fresh();
+      const track: Track = [[before, 20.5], [to, LEN]];
+      let last: { eye: THREE.Vector3; pos: Float32Array; size: Float32Array } | null = null;
+      for (let b = 14; b < 20.5 + 12; b += STEP) {
+        s.update(at(track, b));
+        const now = { eye: eye(s), pos: s.pos.slice(), size: s.size.slice() };
+        const cut = to === 'drop' && b >= 20.5 && b < 20.5 + 1; // the drop is a cut under its flash
+        if (last && !cut && b > 14.5) {
+          const d = now.eye.distanceTo(last.eye);
+          assert.ok(d < 3.2, before + ' to ' + to + ': the camera moves ' + d.toFixed(2) + ' in a frame at beat ' + b.toFixed(2));
+          // a logo that is seen before and after does not jump (when a layer comes round again it is grown out first)
+          let far = 0, which = -1;
+          for (let i = 0; i < COUNT; i += 5) {
+            if (now.size[i] < 0.25 || last.size[i] < 0.25) continue;
+            const m = Math.hypot(now.pos[i * 3] - last.pos[i * 3], now.pos[i * 3 + 1] - last.pos[i * 3 + 1], now.pos[i * 3 + 2] - last.pos[i * 3 + 2]);
+            if (m > far) { far = m; which = i; }
+          }
+          assert.ok(far < 8, before + ' to ' + to + ': logo ' + which + ' moves ' + far.toFixed(2) + ' in a frame at beat ' + b.toFixed(2));
+        }
+        last = now;
+      }
+      assert.deepEqual(broken(s), []);
+      for (let b = 20.5 + 12; b < 20.5 + 47.9; b += 0.1) s.update(at(track, b, {}, 0.1 * 60 / BPM));
+      const p = fresh();
+      for (let b = 20.5; b < 20.5 + 47.9; b += 0.1) p.update(at([[before, 20.5], [to, LEN]], b, {}, 0.1 * 60 / BPM));
+      assert.ok(eye(s).distanceTo(eye(p)) < 0.4, before + ' to ' + to + ': the camera ends where the chapter wants it');
+      for (const k of ['uAir', 'uHero', 'uBore', 'uChamb']) {
+        const x = uniforms(s)[k].value.toArray() as number[], y = uniforms(p)[k].value.toArray() as number[];
+        x.forEach((n, i) => assert.ok(Math.abs(n - y[i]) < 0.02 + 0.01 * Math.abs(y[i]), before + ' to ' + to + ': ' + k + '[' + i + '] ' + n + ' against ' + y[i]));
+      }
+    }
+  });
+}
+
+test('Lattice: from the microphone, where nobody knows how long a chapter lasts, every chapter still tells its story', function () {
+  for (const chapter of CHAPTERS) {
+    const s = fresh();
+    for (let i = 0; i < 300; i++) {
+      const b = i * STEP * 4, f = at([[chapter, 64]], b, {}, 4 / 60);
+      f.story = Object.assign({}, storyAt([[chapter, 64]], b, true), { p: 1 - Math.exp(-b / 30) });
+      s.update(f);
+    }
+    assert.deepEqual(broken(s), [], chapter);
+    assert.ok(batches(s)[0].n + batches(s)[1].n > 300, chapter + ': there are logos on screen');
+  }
+});
+
+for (const chapter of CHAPTERS) {
+  test('Lattice: ' + chapter + ' held for four minutes is alive to the end' + (chapter === 'breakdown' ? '' : ', and moves on every kick'), function () {
+    const s = fresh();
+    const beats = 4 * BPM, track: Track = [[chapter, beats]];
+    for (let b = 0; b < beats - 6; b += 0.4) s.update(at(track, b, {}, 0.4 * 60 / BPM));
+    const light: number[] = [], places: THREE.Vector3[] = [];
+    for (let b = beats - 6; b < beats - 1; b += STEP) {
+      s.update(at(track, b));
+      let sum = 0;
+      for (const g of batches(s)) for (let i = 0; i < g.n; i++) sum += g.data[i * 16 + 8] + g.data[i * 16 + 9] * 2;
+      light.push(sum + (uniforms(s).uHero.value as THREE.Vector4).z * 400);
+      places.push(eye(s));
+    }
+    assert.deepEqual(broken(s), []);
+    assert.ok(light[0] > 20, 'it is not dark: ' + light[0]);
+    assert.ok(places[0].distanceTo(places[places.length - 1]) > 0.01, 'the camera is not still');
+    if (chapter === 'breakdown') return;
+    const beat = Math.round(1 / STEP);
+    for (let k = 0; k + beat < light.length; k += beat) {
+      const one = light.slice(k, k + beat), hi = Math.max(...one), lo = Math.min(...one);
+      assert.ok(hi > lo * 1.12, 'beat ' + k / beat + ': its light swings from ' + lo.toFixed(0) + ' to ' + hi.toFixed(0));
+    }
+  });
+}
+
+test('Lattice: a whole track, with a second breakdown and drop: nothing in the camera, the big logo free of birds, every number finite', function () {
+  const track: Track = [['intro', 16], ['groove', 24], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 32], ['breakdown', 24], ['build', 16], ['drop', 16], ['peak', 24], ['outro', 24]];
+  const s = fresh();
+  const v = new THREE.Vector3();
+  let whole = 0;
+  for (const c of track) whole += c[1];
+  for (let b = 0, n = 0; b < whole; b += STEP * 2, n++) {
+    s.update(at(track, b, {}, 2 / 60));
+    if (n % 3) continue;
+    const story = storyAt(track, b), c = s.camera;
+    c.updateMatrixWorld(true);
+    const R = c.position.length(), H = (uniforms(s).uHero.value as THREE.Vector4).x;
+    let nearest = 1e9, covers = 0;
+    for (const g of batches(s)) for (let i = 0; i < g.n; i++) {
+      const o = i * 16;
+      v.set(g.data[o], g.data[o + 1], g.data[o + 2]);
+      const d = v.distanceTo(c.position);
+      nearest = Math.min(nearest, d);
+      if (story.chapter === 'peak' && story.beatsIn > 10 && d < R - 1) { // in front of the big logo: is it over its letters?
+        v.applyMatrix4(c.matrixWorldInverse);
+        const k = -R / v.z, half = g.data[o + 3] * 0.2 * k;
+        if (v.z < -1 && Math.abs(v.x * k) < H * 0.9 && Math.abs(v.y * k) + half < H * 0.2) covers++;
+      }
+    }
+    assert.ok(nearest > 1.2, story.chapter + ' beat ' + story.beatsIn.toFixed(1) + ': a logo ' + nearest.toFixed(2) + ' from the camera');
+    assert.ok(covers < 6, 'peak beat ' + story.beatsIn.toFixed(1) + ': ' + covers + ' birds over the big logo');
+    assert.deepEqual(broken(s), []);
+  }
+});
+
+test('Lattice: small through the story, as wide as the screen at the drop, whatever the screen', function () {
+  for (const [w, h] of [[1920, 1080], [3840, 1080], [1024, 768]]) {
+    const share = (track: Track, b: number): number => {
+      const s = fresh();
+      s.resize(w, h);
+      for (let x = Math.max(0, b - 1); x <= b; x += STEP) s.update(at(track, x));
+      const H = (uniforms(s).uHero.value as THREE.Vector4).x, c = s.camera;
+      return H / (c.position.length() * Math.tan(c.fov * Math.PI / 360) * c.aspect);
+    };
+    for (const chapter of ['intro', 'groove', 'breakdown'] as Chapter[]) assert.ok(share([[chapter, 32]], 16) < 0.26, chapter + ' at ' + w + 'x' + h);
+    const drop = share([['drop', 16]], 6);
+    assert.ok(drop > 0.78 && drop < 0.98, 'the drop at ' + w + 'x' + h + ': ' + drop.toFixed(2) + ' of the width');
+  }
+});
+
+test('Lattice: the flight passes a layer on every beat, and never runs backwards', function () {
+  const s = fresh();
+  const scroll = (): number => (s as unknown as { scroll: number }).scroll;
+  let last = -Infinity;
+  for (let b = 0.3; b < 40; b += STEP) {
+    s.update(at([['groove', 64]], b));
+    assert.ok(scroll() >= last - 1e-9 || last - scroll() > 1000, 'at beat ' + b);
+    last = scroll();
+  }
+  const off = scroll() - (100 + 40 - STEP);
+  assert.ok(Math.abs(off - Math.round(off)) < 0.08, 'in step with the music: off by ' + (off - Math.round(off)).toFixed(3) + ' of a layer');
+});
+
+// ---- its own exit and entrance --------------------------------------------------------------------------------------
+
+const OTHER: Scene = { name: 'Other', kind: 'break', scene: new THREE.Scene(), camera: new THREE.Camera(), bloom: 1, enter() { /* */ }, update() { /* */ }, resize() { /* */ } };
+
+test('Lattice moves: its own exit and entrances, as the page plans them', function () {
+  const s = lattice(), rnd = () => 0.5;
   const out = plan('break', s, OTHER, rnd, null);
-  assert.ok(out.outOwn && out.out >= 8 && out.style === 'fade', 'a breakdown: its own exit, then a fade (it ends calm)');
+  assert.ok(out.outOwn && out.out >= 8 && out.style === 'fade', 'its own exit, then a fade (it ends calm)');
   const drop = plan('drop', OTHER, s, rnd, null);
   assert.ok(drop.inOwn && drop.style === 'cut' && drop.beats <= 1, 'a drop: the cut on the kick, its own entrance inside the beat');
   for (const m of ['return', 'phrase'] as Moment[]) {
     const p = plan(m, OTHER, s, rnd, null);
     assert.ok(p.inOwn && p.style === 'fade' && p.beats === 4, m + ': a fade and its own entrance, one bar in all');
   }
-  assert.equal(plan('phrase', s, OTHER, rnd, null).style, 'zoom-through', 'moving on in steady music: into the tunnel and out');
 });
 
-test('Lattice moves: an own move changes the picture, and only while the page plays it as its own', function () {
-  const rest = fresh(), own = fresh(), set = fresh();
-  for (let i = 0; i < 3; i++) {
-    rest.update(tick(128, i));
-    own.update(tick(128, i, { exit: 0.5, own: true, moment: 'break', moveBeats: 8 }));
-    set.update(tick(128, i, { exit: 0.5, own: false, moment: 'break', moveBeats: 16 }));
-  }
-  assert.ok(gone(own).x > gone(rest).x + 10, 'its own exit half done: the front is well ahead of us');
-  assert.deepEqual(snap(set.material), snap(rest.material), 'the shared hand-over running over it: its usual picture');
-});
-
-const MOMENTS: Moment[] = ['drop', 'break', 'return', 'phrase'];
-
-test('Lattice moves: at exit 0 and arrive 1 every uniform is exactly its usual one, for every moment', function () {
-  for (const m of MOMENTS) {
-    const rest = fresh(), out = fresh(), into = fresh();
-    for (let i = 0; i < 90; i++) {
-      rest.update(tick(128, i));
-      if (m !== 'drop') out.update(tick(128, i, { exit: 0, arrive: 1, own: true, moment: m, moveBeats: 8 }));
-      into.update(tick(128, i, { exit: 0, arrive: 1, own: true, moment: m, moveBeats: 3 }));
-      if (m !== 'drop') assert.deepEqual(snap(out.material), snap(rest.material), m + ': exit 0, frame ' + i);
-      assert.deepEqual(snap(into.material), snap(rest.material), m + ': arrive 1, frame ' + i);
-    }
-  }
-});
-
-/** A change called off: the value (exit, or arrive) rises from 0 to `peak` over `up` frames and runs back over `down`. */
-function calledOff(peak: number, up: number, down: number): (i: number) => number {
-  return function (i) { return i < up ? peak * i / up : i < up + down ? peak * (1 - (i - up) / down) : 0; };
-}
-
-const CALLED_OFF: Array<[string, Partial<Frame>, 'exit' | 'arrive', number, number]> = [
-  // name, the change, the side, the peak, its beats
-  ['its exit at a breakdown, called off at 0.6', { own: true, moment: 'break', moveBeats: 8 }, 'exit', 0.6, 8],
-  ['its entrance at a return, called off at 0.4', { own: true, moment: 'return', moveBeats: 3 }, 'arrive', 0.4, 3],
-  ['its entrance at a phrase, called off at 0.4', { own: true, moment: 'phrase', moveBeats: 3 }, 'arrive', 0.4, 3],
-  ['its entrance at a drop, run back from 0.4', { own: true, moment: 'drop', moveBeats: 1 }, 'arrive', 0.4, 1],
-];
-
-for (const [name, change, side, peak, beats] of CALLED_OFF) {
-  test('Lattice moves: ' + name + ' ends as if it had never moved, and is a pure function of the value on the way', function () {
-    const bpm = 128;
-    const up = Math.round(peak * beats * 3600 / bpm), down = Math.round(4 * 3600 / bpm * peak);
-    const v = calledOff(peak, up, down);
-    const fields = (i: number): Partial<Frame> => i >= up + down ? {}
-      : Object.assign({}, change, side === 'exit' ? { exit: v(i), arrive: 1 } : { exit: 0, arrive: v(i) });
+for (const chapter of CHAPTERS) {
+  test('Lattice moves: out of ' + chapter + ' its own exit leaves the big logo alone, and one that is called off leaves no trace', function () {
+    const track: Track = [[chapter, 64]];
     const moved = fresh(), never = fresh();
-    const seen: number[][] = [];
-    for (let i = 0; i < up + down + 120; i++) {
-      moved.update(tick(bpm, i, fields(i)));
-      never.update(tick(bpm, i));
-      seen.push(snap(moved.material));
-      if (i >= up + down) assert.deepEqual(snap(moved.material), snap(never.material), 'back at rest, frame ' + (i - up - down));
+    const UP = 60, DOWN = 40;
+    const drawn = (s: Lattice): number => batches(s)[0].n + batches(s)[1].n;
+    for (let i = 0; i < UP + DOWN + 20; i++) {
+      const x = i < UP ? i / UP : i < UP + DOWN ? 1 - (i - UP) / DOWN : 0;
+      const b = 20 + i * STEP;
+      moved.update(at(track, b, i < UP + DOWN ? { exit: x, own: true, moment: 'phrase', moveBeats: 8 } : {}));
+      never.update(at(track, b));
+      assert.deepEqual(broken(moved), []);
+      if (i === 0 || i >= UP + DOWN) assert.deepEqual(snap(moved), snap(never), 'at rest, frame ' + i);
+      if (i === UP - 1) assert.ok(drawn(moved) < 0.02 * drawn(never) + 5, 'all but the big logo has gone: ' + drawn(moved) + ' of ' + drawn(never));
     }
-    // the same frame and the same value, reached without the way up and back: the same picture
-    for (let k = 1; k < up + down; k += 7) {
-      const direct = fresh();
-      for (let i = 0; i < k; i++) direct.update(tick(bpm, i));
-      direct.update(tick(bpm, k, fields(k)));
-      assert.deepEqual(snap(direct.material), seen[k], 'frame ' + k + ' (value ' + v(k).toFixed(3) + ')');
-    }
+    // the shared hand-overs run over its usual picture
+    const set = fresh(), rest = fresh();
+    set.update(at(track, 20, { exit: 0.5, own: false, moment: 'phrase', moveBeats: 8 }));
+    rest.update(at(track, 20));
+    assert.deepEqual(snap(set), snap(rest));
   });
 }
 
-const WHOLE: Array<[string, Partial<Frame>, 'exit' | 'arrive', number]> = [
-  ['its exit at a breakdown', { own: true, moment: 'break', moveBeats: 8 }, 'exit', 8],
-  ['its entrance at a drop', { own: true, moment: 'drop', moveBeats: 1 }, 'arrive', 1],
-  ['its entrance at a return', { own: true, moment: 'return', moveBeats: 3 }, 'arrive', 3],
-  ['its entrance at a phrase', { own: true, moment: 'phrase', moveBeats: 3 }, 'arrive', 3],
-];
-const PZ = 3.0 * 1.4 * 64;
-
-for (const bpm of [120, 128, 140, 174]) {
-  for (const [name, change, side, beats] of WHOLE) {
-    test('Lattice moves: ' + name + ' at ' + bpm + ' BPM, with frames of dt 0 and a stall, is finite and bounded', function () {
-      const s = fresh();
+for (const bpm of [120, 174]) {
+  for (const [moment, beats] of [['drop', 1], ['return', 3], ['phrase', 3]] as Array<[Moment, number]>) {
+    test('Lattice moves: its entrance at a ' + moment + ', ' + bpm + ' BPM, with frames of dt 0 and a stall, is finite and ends in its usual picture', function () {
+      const s = fresh(), rest = fresh();
       const frames = Math.ceil(beats * 3600 / bpm);
       let clock = 0;
-      for (let i = 0; i <= frames + 2; i++) {
-        // every 7th frame the clock stands still (dt 0); half-way the page stalls for 1.5 s
-        const stall = i === (frames >> 1);
-        const dt = i % 7 === 3 ? 0 : stall ? 1.5 : 1 / 60;
+      for (let i = 0; i <= frames + 8; i++) {
+        const dt = i === frames >> 1 ? 0.5 : i % 7 === 3 ? 0 : 1 / 60;
         clock += dt * 60;
-        const x = Math.min(1, clock / frames);
-        const f = tick(bpm, clock, Object.assign({}, change, side === 'exit' ? { exit: x, arrive: 1 } : { exit: 0, arrive: x }), dt);
-        s.update(f);
-        assert.deepEqual(finiteUniforms(s.material), [], 'frame ' + i);
-        const g = gone(s), bore = s.material.uniforms.uBore.value as THREE.Vector4, cam = s.material.uniforms.uCamPos.value as THREE.Vector3;
-        assert.ok(g.x >= -18 - 1e-9 && g.x <= 90 + 1e-9 && g.y > 0, 'the front within its path: ' + g.x);
-        assert.ok(bore.x > 0 && bore.y > 0 && bore.x <= 13 + 1e-6 && bore.y <= 13 + 1e-6, 'the bore within its looks and the slam: ' + bore.toArray());
-        assert.ok(cam.z <= 0 && cam.z >= -PZ, 'the camera inside the world\'s period: ' + cam.z);
+        const x = Math.min(1, clock / frames), b = clock * bpm / 3600;
+        s.update(at([['intro', 32]], b, { arrive: x, own: x < 1, moment: x < 1 ? moment : null, moveBeats: x < 1 ? beats : 0 }, dt, bpm));
+        rest.update(at([['intro', 32]], b, {}, dt, bpm));
+        assert.deepEqual(broken(s), [], 'frame ' + i);
       }
+      assert.deepEqual(snap(s), snap(rest));
     });
   }
 }
 
-test('Lattice moves: the front, the camera and the bore move without a step anywhere in a move, and land on their usual values', function () {
-  for (const [name, change, side] of WHOLE) {
-    const rest = fresh();
-    rest.update(tick(128, 0));
-    const restSnap = snap(rest.material);
-    let last: number[] | null = null;
-    const N = 600;
-    for (let k = 0; k <= N; k++) {
-      const x = k / N;
-      const s = fresh();
-      s.update(tick(128, 0, Object.assign({}, change, side === 'exit' ? { exit: x, arrive: 1 } : { exit: 0, arrive: x })));
-      const g = gone(s).x, cam = (s.material.uniforms.uCamPos.value as THREE.Vector3).z;
-      const bore = (s.material.uniforms.uBore.value as THREE.Vector4).x;
-      if (last) {
-        const dz = Math.abs(cam - last[1]) % PZ;
-        assert.ok(Math.abs(g - last[0]) < 0.6, name + ': the front steps ' + (g - last[0]) + ' at ' + x);
-        assert.ok(Math.min(dz, PZ - dz) < 0.2, name + ': the camera steps ' + (cam - last[1]) + ' at ' + x);
-        assert.ok(Math.abs(bore - last[2]) < 0.05, name + ': the bore steps at ' + x);
-      }
-      last = [g, cam, bore];
-      // its usual picture where the move begins (exit 0) or ends (arrive 1)
-      if ((side === 'exit' && k === 0) || (side === 'arrive' && k === N)) assert.deepEqual(snap(s.material), restSnap, name + ': its usual picture at the end');
+// ---- what it is made of ---------------------------------------------------------------------------------------------
+
+test('Lattice: the logo is a closed solid whose faces look outward', function () {
+  for (const bevel of [0, 0.012, 0.022]) {
+    const g = slab(bevel);
+    const v = (i: number): THREE.Vector3 => new THREE.Vector3().fromArray(g.position, i * 3);
+    let volume = 0;
+    for (let t = 0; t < g.index.length; t += 3) {
+      const [a, b, c] = [g.index[t], g.index[t + 1], g.index[t + 2]];
+      const n = v(b).sub(v(a)).cross(v(c).sub(v(a)));
+      assert.ok(n.dot(new THREE.Vector3().fromArray(g.normal, a * 3)) > 0, 'bevel ' + bevel + ', triangle ' + t / 3 + ' winds the wrong way');
+      volume += v(a).dot(v(b).cross(v(c))) / 6;
     }
+    assert.ok(volume > 0.02 && volume < 0.1, 'its volume: ' + volume); // an open solid has none to speak of
+    assert.ok(Math.max(...g.position) <= 1 + 1e-9 && Math.min(...g.position) >= -1 - 1e-9);
   }
 });
 
-test('Lattice moves: the front is behind us from the start, before any update() (no smoothstep with equal edges)', function () {
-  const s = lattice();
-  const before = gone(s).toArray();
-  s.enter();
-  s.update(tick(128, 0));
-  assert.ok(before[1] > 0, 'the band is not empty: ' + before);
-  assert.deepEqual(before, gone(s).toArray(), 'the same front as a show that simply plays');
+test('Lattice: the girders are the edges of one closed body (Euler: corners - edges + facets = 2)', function () {
+  const g = girders(1.8);
+  const facets = 3 * 2 + 3 * 4 + 8;
+  assert.equal(g.corners.length - g.edges.length + facets, 2, g.corners.length + ' corners, ' + g.edges.length + ' edges');
+  for (const p of g.corners) assert.ok(g.corners.some((q) => Math.abs(q.x + p.x) + Math.abs(q.y - p.y) + Math.abs(q.z - p.z) < 1e-6), 'the same left and right');
+});
+
+test('Lattice shaders: every smoothstep with literal edges has them in order (reversed edges are undefined in GLSL)', function () {
+  const seen = new Set<string>();
+  lattice().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m) { seen.add(m.vertexShader); seen.add(m.fragmentShader); }
+  });
+  let n = 0;
+  for (const src of seen) {
+    const re = /smoothstep\(\s*(-?\d*\.?\d+)\s*,\s*(-?\d*\.?\d+)\s*,/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src))) {
+      n++;
+      assert.ok(parseFloat(m[1]) < parseFloat(m[2]), 'smoothstep(' + m[1] + ', ' + m[2] + ', ...)');
+    }
+  }
+  assert.ok(n > 5, 'found the smoothsteps');
 });
