@@ -882,8 +882,9 @@ export class DancingCubes implements Scene {
   private keyAge = new Float32Array(KEYS * 2); private keyVel = new Float32Array(KEYS * 2); // each key's last two strokes
   private C = new THREE.Vector3(); private X = new THREE.Vector3(1, 0, 0); private Y = new THREE.Vector3(0, 1, 0); private Z = new THREE.Vector3(0, 0, 1);
   private F = new THREE.Vector3(0, 0, -1); private LQ = new THREE.Quaternion();
-  private q0 = new THREE.Quaternion(); private v0 = new THREE.Vector3(); private v1 = new THREE.Vector3(); private m4 = new THREE.Matrix4();
-  readonly beamAt = new Float32Array(BEAMS * 12); private beams = 0;
+  private q0 = new THREE.Quaternion(); private v0 = new THREE.Vector3(); private v1 = new THREE.Vector3();
+  /** The beams: from, to and colour, twelve floats each; the last is how bright. */
+  readonly beamAt = new Float32Array(BEAMS * 12);
 
   private buffer = new THREE.InstancedInterleavedBuffer(this.cubes, STRIDE);
   private beamBuffer = new THREE.InstancedInterleavedBuffer(this.beamAt, 12);
@@ -1158,8 +1159,8 @@ export class DancingCubes implements Scene {
   /** Every cube where the chapter wants it. */
   private form(T: Float32Array, f: Frame, s: Story, a: AudioFrame, hit: number, int: number, ph: number, pos: number, step: number): void {
     switch (s.chapter) {
-      case 'intro': this.lattice(T, f, s, a, hit, int, ph, pos, step, introFill(s)); break;
-      case 'groove': this.lattice(T, f, s, a, hit, int, ph, pos, step, 2); break;
+      case 'intro': this.lattice(T, f, a, hit, int, ph, pos, step, introFill(s)); break;
+      case 'groove': this.lattice(T, f, a, hit, int, ph, pos, step, 2); break;
       case 'breakdown': this.ice(T, f, s, 1); break;
       case 'build': this.ice(T, f, s, 1 - ease(clamp01(s.p) * 1.6)); this.wall(T, s, ph, hit); break;
       case 'drop': this.burst(T, Math.max(0, num(s.beatsIn, 0)), hit, pos / 4 - Math.floor(pos / 4)); break;
@@ -1169,7 +1170,7 @@ export class DancingCubes implements Scene {
   }
 
   /** The flight through the lattice; `fill`: how much of it has come (an intro), from 1 on all of it. */
-  private lattice(T: Float32Array, f: Frame, s: Story, a: AudioFrame, hit: number, int: number, ph: number, pos: number, step: number, fill: number): void {
+  private lattice(T: Float32Array, f: Frame, a: AudioFrame, hit: number, int: number, ph: number, pos: number, step: number, fill: number): void {
     const p = this.plan, S = this.drawn, C = this.C, X = this.X, Y = this.Y, Z = this.Z;
     const bass = Math.min(1.2, num(a && a.bass, 0)), mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const lvl = [bass, mid, high], dance = 0.3 + 0.7 * int, t = num(f.t, 0);
@@ -1498,7 +1499,6 @@ export class DancingCubes implements Scene {
       const x = (k * KEY + KEY / 2 - NX / 2) * SP;
       for (let j = 0; j < 3; j++) { const z = -3.5 - 4.5 * j, e = this.pressed(k, z); if (e > 0.02) put(x, SEA, z, 0.9, x, SEA + 1.4 + 1.8 * e, z, 0.9, 0.3 + 0.2 * j, 0.13 * e * P.keys); }
     }
-    this.beams = n;
     for (let i = n; i < BEAMS; i++) B[i * 12 + 11] = 0;
     this.beamBuffer.needsUpdate = true;
   }
