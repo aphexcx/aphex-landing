@@ -99,8 +99,9 @@ export class DemoSource {
     const hp = this.ctx.createBiquadFilter();
     hp.type = 'highpass'; hp.frequency.value = 3000;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.01, t);
-    g.gain.exponentialRampToValueAtTime(0.4, t + dur);
+    g.gain.setValueAtTime(0.02, t);
+    g.gain.exponentialRampToValueAtTime(0.1, t + dur / 3);
+    g.gain.exponentialRampToValueAtTime(0.3, t + dur);
     n.connect(hp); hp.connect(g); g.connect(this.output);
     n.start(t); n.stop(t + dur);
   }
