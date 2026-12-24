@@ -214,16 +214,19 @@ for (const row of ROWS_IN) test('Dancing Cubes, every chapter: ' + row.name, fun
  */
 /** All the light there is in the beams, and the letters' and the cubes' mean colour: what a reader of the uniforms would miss. */
 function beams(s: DancingCubes): number { let e = 0; for (let i = 11; i < s.beamAt.length; i += 12) e += s.beamAt[i]; return e; }
-function hue(s: DancingCubes, from: number, to: number): number { let h = 0; for (let i = from; i < to; i++) h += s.cubes[i * STRIDE + 8]; return h / (to - from); }
+function hues(s: DancingCubes): Float32Array { return new Float32Array(s.N).map(function (_, i) { return s.cubes[i * STRIDE + 8]; }); }
+/** How many cubes have changed colour at once (the families' colours go round every 3; the letters' do not). */
+function recoloured(a: Float32Array, b: Float32Array, by: number): number { let n = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if ((i < NE ? Math.abs(d - 3 * Math.round(d / 3)) : d) > by) n++; } return n; }
 /** Nothing seen switches in one frame: every number of the light and the camera a frame apart, between two beats. */
 function smooth(s: DancingCubes, step: () => void, what: string): void {
   const skip = ['cubes', 'uWave', 'uDust', 'uShadowMat', 'uMove'], // (uMove: a front's width means nothing at 0; what it does to a cube is tested below)
-    x = read(s), b = beams(s), h = [hue(s, 0, NE), hue(s, NE, s.N)];
+    x = read(s), b = beams(s), h = hues(s);
   step();
   const y = read(s);
   for (const k of Object.keys(x)) if (!skip.includes(k)) x[k].forEach(function (v, i) { assert.ok(Math.abs(y[k][i] - v) < (/Pos|camera/.test(k) ? 0.15 : 0.06) * Math.max(1, Math.abs(v)), what + ': ' + k + '[' + i + '] steps from ' + v.toFixed(3) + ' to ' + y[k][i].toFixed(3)); });
   assert.ok(Math.abs(beams(s) - b) < 0.25 * Math.max(0.5, b), /* (the kick's own fall is 0.18 a frame) */ what + ': the beams step from ' + b.toFixed(2) + ' to ' + beams(s).toFixed(2));
-  [hue(s, 0, NE), hue(s, NE, s.N)].forEach(function (v, i) { assert.ok(Math.abs(v - h[i]) < 0.06, what + ': the colours step from ' + h[i].toFixed(2) + ' to ' + v.toFixed(2)); });
+  const n = recoloured(h, hues(s), 0.12);
+  assert.ok(n < 20, what + ': ' + n + ' cubes change colour at once');
 }
 const FRAME = 1 / 60 * 140 / 60; // a frame at 140 BPM, in beats
 test('Dancing Cubes: no light and no colour switches in one frame, as chapters change between two beats and as a phrase begins', function () {
@@ -232,6 +235,12 @@ test('Dancing Cubes: no light and no colour switches in one frame, as chapters c
     const s = cubes();
     play(s, from, 16.3, 2, { length: 32, at: from === 'drop' ? 0 : 24, loud: true }); // (the sound's own level is the page's to smooth)
     smooth(s, function () { play(s, to, 18.3 + FRAME, FRAME, { length: 32, at: 5, more: { from }, loud: true }); }, from + ' to ' + to);
+  }
+  // the floor takes its colours as the waves go down, whatever they were; and the colours may wrap round inside a change
+  for (const [from, to, drops, start, variant] of [['peak', 'outro', 1, 8, 0], ['peak', 'outro', 2, 8, 0], ['peak', 'outro', 3, 8, 0], ['breakdown', 'groove', 0, 41, 2]] as Array<[Chapter, Chapter, number, number, number]>) {
+    const s = cubes(), beat = play(s, from, start, 3, { length: 64, variant, more: { drops } });
+    let was = hues(s);
+    play(s, to, beat, to === 'outro' ? 20 : 9, { length: 64, variant: to === 'outro' ? 0 : variant + 1, more: { drops }, each: function (b) { const now = hues(s), n = recoloured(was, now, 0.3); assert.ok(n < 120, from + ' to ' + to + ' after ' + drops + ' drops, beat ' + b.toFixed(1) + ': ' + n + ' cubes change colour at once'); /* (a few hop into a crest's colour) */ was = now; } });
   }
   for (const ch of ['groove', 'peak'] as Chapter[]) {
     const s = cubes();
@@ -320,11 +329,35 @@ function hidden(s: DancingCubes): number {
 test('Dancing Cubes: nothing stands before the letters for long, whatever flies or rolls by (only the wall hides them)', function () {
   const rows: Array<[Chapter, Chapter, number]> = [['groove', 'breakdown', 0], ['groove', 'groove', 0], ['breakdown', 'breakdown', 0], ['breakdown', 'groove', 0]];
   for (const v of [0, 1, 2, 3]) rows.push(['drop', 'peak', v], ['peak', 'peak', v], ['peak', 'outro', v], ['peak', 'breakdown', v]);
-  for (const [from, to, v] of rows) {
-    const s = cubes();
-    let beat = play(s, from, 46, 3, { length: 32, at: 12, variant: v }), sum = 0;
-    for (let b = 0; b < 12; b++) { beat = play(s, to, beat, 1, { length: 64, at: from === to ? 15 + b : b, variant: v }); const h = hidden(s); sum += h / 12; assert.ok(h < 0.3, from + ' to ' + to + ', look ' + v + ', beat ' + (b + 1) + ': ' + (h * 100).toFixed(0) + '% of the letters hidden'); }
+  for (const drops of [1, 2]) for (const [from, to, v] of rows) {
+    const s = cubes(), more = { drops };
+    let beat = play(s, from, 46, 3, { length: 32, at: 12, variant: v, more, dt: 1 / 30 }), sum = 0;
+    for (let b = 0; b < 12; b++) { beat = play(s, to, beat, 1, { length: 64, at: from === to ? 15 + b : b, variant: v, more, dt: 1 / 30 }); const h = hidden(s); sum += h / 12; assert.ok(h < 0.3, from + ' to ' + to + ', drops ' + drops + ', look ' + v + ', beat ' + (b + 1) + ': ' + (h * 100).toFixed(0) + '% of the letters hidden'); }
     assert.ok(sum < 0.12, from + ' to ' + to + ', look ' + v + ': ' + (sum * 100).toFixed(0) + '% hidden over three bars');
+  }
+});
+
+test('Dancing Cubes: the sky is drawn with the camera\'s own axes, in every chapter', function () {
+  for (const ch of CHAPTERS) {
+    const s = cubes(), sky = materials(s).filter(function (m) { return 'uCamR' in m.uniforms && m.uniforms.uFine.value === 1; })[0].uniforms;
+    play(s, ch, 40, 3, { length: 32, at: 12 });
+    const e = s.camera.matrixWorld.elements;
+    [[sky.uCamR.value, 0, 1], [sky.uCamU.value, 4, 1], [sky.uCamF.value, 8, -1]].forEach(function ([v, k, sg]) {
+      const d = Math.hypot(v.x - sg * e[k], v.y - sg * e[k + 1], v.z - sg * e[k + 2]);
+      assert.ok(d < 1e-6, ch + ': an axis of the sky is off by ' + d);
+    });
+  }
+});
+test('Dancing Cubes: the letters stay in their own halo when a chapter changes on the beat', function () {
+  for (const [from, to] of [['intro', 'groove'], ['groove', 'build'], ['drop', 'peak'], ['peak', 'outro']] as Array<[Chapter, Chapter]>) {
+    const s = cubes();
+    const beat = play(s, from, 16, 4 - 0.02, { length: 64, at: from === 'drop' ? 12 : 60 }); // the change falls on the beat, with the kick in it
+    play(s, to, beat, 3, { length: 64, each: function (b) {
+      let far = 0;
+      P.voxels.forEach(function (v, n) { far = Math.max(far, Math.abs(at(s, NE + n).sub(s.u.uLogoPos.value).dot(s.u.uLogoX.value))); });
+      const wide = far / (s.pose.lw / 2 * 37 / 37.5);
+      assert.ok(to === 'peak' ? wide > 0.9 && wide < 1.2 : Math.abs(wide - 1) < 0.1, from + ' to ' + to + ' at ' + b.toFixed(2) + ': the letters are ' + wide.toFixed(2) + ' of their halo');
+    } });
   }
 });
 
@@ -509,9 +542,29 @@ test('Dancing Cubes, outro: the waves settle into a level floor, and on every be
     now.forEach(function (k) { if (!was.has(k)) downs.push(b); });
     was = now;
   } });
-  const ys = Array.from({ length: NE }, function (_, i) { return i; }).filter(function (i) { return !P.giants.includes(i); }).map(function (i) { return at(s, i).y; });
+  const ys = Array.from({ length: NE }, function (_, i) { return i; }).filter(function (i) { return !P.giants.includes(i) && Math.abs(at(s, i).x) < 4.5; }) // (its sides fall away towards the end)
+   .map(function (i) { return at(s, i).y; });
   assert.ok(Math.max.apply(null, ys) < -2.55 && Math.min.apply(null, ys) > -3.1, 'a floor: ' + Math.min.apply(null, ys) + ' to ' + Math.max.apply(null, ys));
   for (let b = 25; b < 47; b++) assert.ok(downs.some(function (d) { return Math.abs(d - b) < 0.45; }), 'no key goes down about beat ' + b);
+});
+
+test('Dancing Cubes: at every drop the logo is as wide as the picture and no wider: no letter is cut', function () {
+  for (const drops of [1, 2, 3]) {
+    const s = cubes();
+    let most = 0;
+    play(s, 'drop', 0, 16, { more: { drops }, each: function (b) { if (b > 2) P.voxels.forEach(function (v, n) { if (Math.abs(v[0]) >= 36) most = Math.max(most, Math.abs(seen(s, NE + n).x)); }); } });
+    assert.ok(most > 0.8 && most < 1, 'after ' + drops + ': its ends stand at ' + most.toFixed(2));
+  }
+});
+
+test('Dancing Cubes, intro: the row that grows stays in the picture', function () {
+  for (const length of [16, 64]) {
+    const s = cubes(), t = introSteps(tell('intro', 0, length));
+    play(s, 'intro', 0, t.out, { length, each: function (b) {
+      if (b < t.row + 0.2) return;
+      P.voxels.forEach(function (v, n) { if (v[1] === 0 && v[2] === 2 && half(s, NE + n) > 0.012) { const q = seen(s, NE + n), x = Math.abs(q.x); assert.ok(x < 1.02 || Math.abs(q.y) > 1, 'length ' + length + ', beat ' + b.toFixed(1) + ': a cube of the row stands at ' + x.toFixed(2)); } });
+    } });
+  }
 });
 
 test('Dancing Cubes: the logo is small through the story and as wide as the picture at the drop', function () {
@@ -534,15 +587,31 @@ test('Dancing Cubes: it goes on from where it is when a deck jumps inside a chap
 
 test('Dancing Cubes: cued into the middle of a chapter, it is there within a bar', function () {
   const there: Partial<Record<Chapter, (s: DancingCubes) => boolean>> = {
-    groove: function (s) { return Math.abs(s.pose.lamp - 0.9) < 0.01 && s.cubes[10] === 0; },
+    groove: function (s) { return Math.abs(s.pose.lamp - 0.875) < 0.03 && s.cubes[10] === 0; },
     breakdown: function (s) { let n = 0; for (let i = 0; i < NE; i++) n += s.cubes[i * STRIDE + 10]; return n === NE && s.pose.water === 1; },
-    outro: function (s) { let high = 0; for (let i = 0; i < NE; i++) if (!P.giants.includes(i) && at(s, i).y > -2.5) high++; return high === 0; },
+    outro: function (s) { let high = 0; for (let i = 0; i < NE; i++) if (!P.giants.includes(i) && half(s, i) > 0.01 && at(s, i).y > -2.5) high++; return high === 0; },
   };
   for (const ch of Object.keys(there) as Chapter[]) for (const from of CHAPTERS) {
     if (from === ch) continue;
     const s = cubes(), beat = play(s, from, 0, 4, { length: 32, at: 14 });
     play(s, ch, beat, 4, { length: 64, at: 30 });
     assert.ok(there[ch]!(s), from + ' to the middle of ' + ch);
+  }
+});
+
+test('Dancing Cubes: a long chapter goes somewhere: its beginning, its middle and its end are three places', function () {
+  const light = ['sun', 'lamp', 'back', 'haze', 'air', 'horizon', 'lw'] as const;
+  for (const ch of ['groove', 'breakdown', 'peak', 'outro'] as Chapter[]) {
+    // the same beat, the same look, the same clocks: only how far through the chapter it is differs
+    const three = [0.05, 0.5, 0.95].map(function (p) { const s = cubes(); play(s, ch, 64, 8, { length: 200, at: 30, more: { p } }); return s; });
+    for (let k = 1; k < 3; k++) {
+      const a = three[k - 1], b = three[k];
+      let moved = 0;
+      for (let i = 0; i < NE; i++) { const v = seen(b, i); if (v.z > 0.5 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && at(a, i).distanceTo(at(b, i)) + 4 * Math.abs(half(a, i) - half(b, i)) > 0.25) moved++; }
+      const lit = light.filter(function (l) { return Math.abs(a.pose[l] - b.pose[l]) > 0.1 * Math.max(0.3, a.pose[l]); });
+      assert.ok(moved > 60, ch + ', part ' + k + ': ' + moved + ' of the cubes in the picture have changed place or size');
+      assert.ok(lit.length >= 2, ch + ', part ' + k + ': only ' + lit + ' changed in the light');
+    }
   }
 });
 
