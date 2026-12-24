@@ -174,7 +174,7 @@ test('Letters: seen from EYE the bars of the breakdown are the word, though they
   const bars = new Bars(SHAPES);
   let last: Story | null = null;
   // held at the beginning of the float: the camera is at EYE
-  for (let b = 0; b < 20; b += 1 / 24) { const s = storyAt([['breakdown', 64]], b, last); bars.step(s, music(b), last ? 1 / 24 : 0, 0); bars.orbit = 0; last = s; }
+  for (let b = 0; b < 20; b += 1 / 24) { const s = storyAt([['breakdown', 64]], b, last); bars.step(s, music(b), last ? 1 / 24 : 0, 0); bars.orbit = (bars as unknown as { way: number }).way = 0; last = s; }
   const from = shotFor(last!, 0, 3, 0, 16 / 9, shot());
   assert.ok(new THREE.Vector3(from.x, from.y, from.z).distanceTo(EYE) < 1e-6, 'the float begins at EYE');
   const sizes: number[] = [];

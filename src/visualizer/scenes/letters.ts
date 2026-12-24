@@ -1384,6 +1384,7 @@ export class Bars {
   whirl = 0;
   /** How far round the breakdown's float the camera is (radians; 0 is EYE, where the bars are the word). */
   orbit = 0;
+  private way = 0;            // the same, before it is made quicker here and slower there
   /** In a build, how much of each letter is in its place; elsewhere 1 (0 while the bars are apart). */
   placed = [1, 1, 1, 1, 1];
   private aim: Pose[] = [];
@@ -1417,7 +1418,7 @@ export class Bars {
   /** A new visit: the next step() takes the story as it is, with nothing to run over from. */
   enter(): void {
     this.fresh = true;
-    this.spin = this.whirl = this.orbit = 0;
+    this.spin = this.whirl = this.orbit = this.way = 0;
     this.run = this.runLen = 0;
     this.lastIndex = NaN;
     this.wholeTurn = false;
@@ -1490,7 +1491,7 @@ export class Bars {
 
   /** A chapter begins (also in its middle, after a jump). */
   private begin(s: Readonly<Story>, fresh: boolean): void {
-    if (s.chapter === 'breakdown') this.orbit = 0;
+    if (s.chapter === 'breakdown') this.orbit = this.way = 0;
     if (s.chapter === 'build' && fresh) this.spin = 0;
     this.settle(s);
   }
@@ -1526,13 +1527,15 @@ export class Bars {
       if (s.toDrop !== null && s.toDrop < X_BEATS && this.held[X_LETTER] !== this.held[X_LETTER]) this.held[X_LETTER] = this.spin;
     } else this.whirl = 0;
     if (s.chapter === 'breakdown') {
-      // once round in 96 beats, slow at first; when its length is known, so that it ends where the bars are the word
+      // once round in about 96 beats; when its length is known, in whole rounds, so that it ends where the bars are the
+      // word. Quicker near that point, where the bars are small, slower among the giants
       let pace = TAU / 96;
-      if (s.beatsLeft !== null && s.beatsIn + s.beatsLeft >= 72 && s.beatsLeft > 1) {
-        const left = Math.ceil((this.orbit + pace * s.beatsLeft * 0.6) / TAU) * TAU - this.orbit;
-        pace = Math.max(pace * 0.4, Math.min(pace * 1.6, left / s.beatsLeft));
+      if (s.beatsLeft !== null && s.beatsIn + s.beatsLeft >= 72 && s.beatsLeft > 0.5) {
+        const rounds = Math.max(1, Math.round((this.way + pace * s.beatsLeft) / TAU));
+        pace = Math.max(pace * 0.4, Math.min(pace * 1.8, (rounds * TAU - this.way) / s.beatsLeft));
       }
-      this.orbit += db * pace * smooth(2, 7, s.beatsIn) * (0.75 + 1.35 * Math.pow(0.5 + 0.5 * Math.cos(this.orbit), 3));
+      this.way += db * pace * smooth(2, 7, s.beatsIn);
+      this.orbit = this.way + 0.55 * Math.sin(this.way);
     }
   }
 
@@ -1870,8 +1873,10 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
     setShot(out, 1.3 * Math.sin(t * 0.3) * (1 - e), -0.5 + 0.2 * d2, mix(17, 13.4, e), 0, mix(1.7, 0.7, e), 0, mix(44, 52, e), 0.03 * Math.sin(t * 0.7) * s.p);
   } else if (s.chapter === 'drop') {
     // the word as wide as the screen, and it stays that wide while the lens opens and the hall runs past
-    const fov = 38 + 20 * smooth(3, 13, s.beatsIn);
-    setShot(out, 0.12 * d1, 0.05, wordAt(0.89, fov, aspect), 0, 0.05, 0, fov, 0);
+    // (on a screen wider than 16:9 the lens is as wide across as there, not wider: the camera stays as far off)
+    const lens = 38 + 20 * smooth(3, 13, s.beatsIn);
+    const fov = Math.atan(Math.tan(lens * Math.PI / 360) * Math.min(1, (16 / 9) / aspect)) * 360 / Math.PI;
+    setShot(out, 0.12 * d1, 0.05, wordAt(0.87, fov, aspect), 0, 0.05, 0, fov, 0);
     return out;
   } else if (s.chapter === 'peak') {
     if (v === 0) setShot(out, 2 * d1, -0.5 + 0.2 * d2, 14.2, 0, 1.25, 0, 44, 0.02 * d1);
