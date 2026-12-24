@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Look, TUBE_ORDER, WireEcho, dustAt, fillAt, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
+import { Look, TUBE_ORDER, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -476,9 +476,9 @@ const finite = function (s: WireEcho, say: string): void {
 };
 /** What the frame shows of the look, as the shaders get it. */
 function shown(s: WireEcho): { [k: string]: number } {
-  const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3 };
+  const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3; look: Look };
   const we = m.w.uWeather.value, st = m.w.uStreet.value, tr = m.pose.uTrail.value;
-  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: st.y, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w,
+  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w,
     size: (m.w.uHeadScale as unknown as { value: number }).value, headY: m.w.uHead.value.y / 8, camX: m.camPos.x / 20, camY: m.camPos.y / 20, camZ: m.camPos.z / 20, fov: m.camera.fov / 60 };
 }
 
@@ -512,6 +512,12 @@ test('Neon Echo, each chapter held for four minutes: finite, and something still
 
 test('Neon Echo, a build of two beats, a chapter of no length, a p of 1 held: nothing divides by nothing', function () {
   finite(play(174, 60, [['breakdown', 0.01, 0], ['build', 2, 0], ['drop', 16, 1], ['peak', 0.01, 1], ['outro', 0.01, 1]], function () { /* */ }), 'short chapters');
+});
+
+test('Neon Echo, the peak: the street goes dark at a phrase\'s end, and a strike on the sign lights it again', function () {
+  assert.ok(hushFor(0) === 1 && hushFor(13.5) === 1 && hushFor(15.95) < 0.25 && hushFor(16) === 1 && hushFor(-0.05) < 0.25);
+  assert.equal(strikeFor(tale('peak', 0.5), 32)!.on, 'sign');
+  assert.equal(strikeFor(tale('peak', 0.5), 33)!.on, 'street');
 });
 
 test('Neon Echo, the lightning keeps the music\'s beat: at most one bolt a beat, on the frame the beat begins', function () {

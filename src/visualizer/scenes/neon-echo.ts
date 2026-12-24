@@ -159,6 +159,10 @@ export function tubeLight(k: number, caught: number, t: number, kick: number): n
   return on * (0.35 + 0.65 * x) + (1 - on) * 0.06;
 }
 
+/** The peak's phrases of 16 beats: how much of the street is lit. Its signs go out one after another over the last two
+ *  beats, and the strike on the next phrase line (strikeFor) lights them all again. */
+export function hushFor(beatPos: number): number { return 1 - 0.8 * ease((mod(beatPos, 16) - 13.6) / 2.2); }
+
 /** A bolt of lightning: how near (0 on the horizon, 1 at the sign) and how bright; null: none on this beat. */
 export interface Strike { near: number; gain: number; on: 'sky' | 'sign' | 'street' }
 /**
@@ -637,6 +641,8 @@ vec3 place(vec2 lp, float x) {
   float roll = -atan(dv.x, SPEED) * 0.35 + 0.06 * sw;
   float sc = mix(uHeadScale, mix(1.0, uHeadScale, ks), clamp(full / GAP, 0.0, 1.0)) + age * 0.01 + 0.055 * x * ks;
   sc *= 1.0 + 1.6 * uBurst * step(0.5, x);
+  float k = uTrail.z * (1.0 - ks) * smoothstep(0.6, 9.0, full);   // how much of it is smoke
+  sc *= 1.0 + 0.085 * k * full;
   vec3 v = vec3(lp, uFront) * sc;
   float cs = cos(roll), sn = sin(roll);
   v.xy = vec2(cs * v.x - sn * v.y, sn * v.x + cs * v.y);
@@ -646,7 +652,6 @@ vec3 place(vec2 lp, float x) {
   v.xz = vec2(cs * v.x + sn * v.z, -sn * v.x + cs * v.z);
   vec3 w = vec3(xy, sr * SPEED - uBurst * x * 11.0) + uHeadOff + v;
   // Smoke: the older a copy, the more the air takes it. It rises, leans over and curls
-  float k = uTrail.z * (1.0 - ks) * smoothstep(0.6, 9.0, full);
   if (k > 0.0) {
     vec3 q = w * 0.30 + vec3(0.07 * uTime, -0.16 * uTime, x * 1.7);
     vec3 curl = vec3(sin(q.y * 1.7 + q.z) + 0.35 * sin(q.y * 3.1 - 1.3 * q.x + 2.0), 0.6 * sin(q.x * 1.9 - 0.7 * q.z) + 0.25 * sin(q.x * 3.2 + q.y * 2.0),
@@ -688,7 +693,7 @@ void main() {
   // gives light in proportion to its length on screen, so the pile-up is one point, not a blob.
   float len = length(vB - vA);
   float endOn = mix(1.0, clamp(len / (vHw * uHalo), 0.0, 1.0) * (1.0 - uTrail.z), uRail);
-  float gone = 1.0 - smoke * smoothstep(3.0, 16.0, ageB);   // a line that has turned to smoke is no line any more
+  float gone = 1.0 - smoke * (0.35 + 0.65 * smoothstep(2.0, 12.0, ageB));   // a line that has turned to smoke is no line any more
   vGain = vec2(fa.x * fogA * railA, fb.x * fogB * railB) * thin * endOn * on * gone;
   if (!seen || vGain.x + vGain.y < 0.002) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
   vHue = vec2(fa.y, fb.y);
@@ -750,8 +755,9 @@ void main() {
   vec4 fx = fxAt(aCopy);
   vec3 w = place(vP * 5.0, aCopy);
   vAge = age;
-  float fog = exp(-max(-w.z - 6.0, 0.0) * 0.03);
-  vCol = neon(fx.y + 0.05) * uTrail.x * uTrail.z * (1.0 - stackOf(aCopy)) * fog * smoothstep(1.0, 6.0, age) * exp(-age / 14.0) * clamp((float(NE - 1) * GAP - age) / 5.0, 0.0, 1.0)
+  float fog = exp(-max(-w.z - 6.0, 0.0) * 0.018);
+  vec3 gas = neon(fx.y + 0.05 + age * 0.006);
+  vCol = gas * (0.55 / max(dot(gas, vec3(0.3, 0.55, 0.15)), 0.35)) * uTrail.x * uTrail.z * (1.0 - stackOf(aCopy)) * fog * smoothstep(1.0, 6.0, age) * exp(-age / 17.0) * clamp((float(NE - 1) * GAP - age) / 6.0, 0.0, 1.0)
     * spillAt(age * SPEED) * uClock.z * (0.8 + fx.w);
   gl_Position = dot(vCol, vec3(1.0)) < 1e-3 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }
@@ -766,9 +772,12 @@ void main() {
   vec2 warp = vec2(fbm(q), fbm(q + 7.3)) - 0.47;
   vec2 p = vP + warp * (0.10 + 0.55 * a) + vec2(0.0, -0.10 * a);
   vec2 l = logo(p);
-  float wisps = 0.35 + 1.1 * smoothstep(0.3, 0.75, fbm(q * 2.1 + warp * 3.0));
+  float wisps = 0.12 + 1.35 * smoothstep(0.32, 0.78, fbm(q * 2.1 + warp * 3.0));
+  // the sign stands before it: there the smoke is thin
+  vec2 s = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;
+  float back = uMirror > 0.5 ? 0.7 : mix(0.40, 1.0, smoothstep(0.0, 0.14, length(max(s, 0.0))));
   float edge = (1.0 - smoothstep(0.75, 1.0, abs(vP.x) / 1.45)) * (1.0 - smoothstep(0.5, 1.0, abs(vP.y) / 0.85));
-  gl_FragColor = vec4(vCol * (0.30 * l.x * (1.0 - a) + 0.60 * l.y) * wisps * edge, 1.0);
+  gl_FragColor = vec4(vCol * (0.12 * l.x * (1.0 - a) + 0.20 * l.y) * wisps * edge * back, 1.0);
 }
 `;
 
@@ -1022,7 +1031,7 @@ void main() {
     col = uColC * 0.004 + flash * 0.30;
     // the street's light on it, stronger near the ground
     col += tint * (0.030 * exp(-vP.y * 0.10) + 0.012) * (side ? 1.0 : 0.6) * uStreet.y * reach * (0.7 + 0.7 * energyAt(d * 0.42));
-    col += pal(uHue) * 0.05 * uSignLit * uLight.z * uClock.z * exp(-sq((vW.y - uHead.y) * 0.10) - sq((vW.z - uHead.z) * 0.05)) * (side ? 1.0 : 0.3);
+    col += pal(uHue) * 0.05 * uSignLit * uLight.z * uClock.z * spillAt(d) * exp(-sq((vW.y - uHead.y) * 0.10) - sq((vW.z - uHead.z) * 0.05)) * (side ? 1.0 : 0.3);
     if (abs(vN.y) < 0.5) {
       vec2 cell = vec2(1.7 + 0.7 * fract(seed * 3.7), 2.3), c = (q + vec2(wide * 0.5, 0.0)) / cell;
       vec2 id = floor(c), f = fract(c), fw = fwidth(c);
@@ -1114,6 +1123,8 @@ void main() {
   vec3 flash = mix(uColB, vec3(1.0), 0.6) * uStrike.w * 0.05 * uLight.w;
   vec3 lit = vCol * keepBack(vDir.z + uEye.z);
   vec3 col = uColC * 0.003 + lit * 0.012 + flash;
+  vec3 at = vDir + uEye;
+  col += pal(uHue) * 0.045 * uSignLit * uLight.z * uClock.z * spillAt(abs(uHead.z - at.z)) * exp(-sq((at.y - uHead.y) * 0.10) - sq((at.z - uHead.z) * 0.05));
   vec2 e = vHalf - abs(vP);
   col += lit * 0.05 * exp(-max(min(e.x, e.y), 0.0) * 3.0);
   if (vLogo.y > 0.0) {
@@ -1148,7 +1159,7 @@ void main() {
     a.x += mix(xa, xb, -aA.z / POLE_GAP); b.x += mix(xa, xb, -aB.z / POLE_GAP);
   }
   float dist = length(0.5 * (a + b) - uEye);
-  bool seen = caps(corner, projectionMatrix * viewMatrix * vec4(a, 1.0), projectionMatrix * viewMatrix * vec4(b, 1.0), kind > 1.5 ? 0.035 : kind > 0.5 ? 0.11 : 0.075, kind > 1.5 ? 4.0 : 5.0, thin);
+  bool seen = caps(corner, projectionMatrix * viewMatrix * vec4(a, 1.0), projectionMatrix * viewMatrix * vec4(b, 1.0), kind > 1.5 ? 0.035 : kind > 0.5 ? 0.17 : 0.075, kind > 1.5 ? 4.0 : 5.0, thin);
   float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0) : 1.0;
   vCol = neon(aU.z) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0085) * smoothstep(1.0, 5.0, dist);
   vU = aU.xy; vKind = kind; vZa = a.z; vZb = b.z;
@@ -1178,7 +1189,11 @@ void main() {
     float on = 1.0;
     if (vKind > 0.5) {
       float b = u / 0.62;
-      on = (1.0 - smoothstep(0.16, 0.34, abs(fract(b) - 0.5))) * (0.35 + 1.4 * step(mod(floor(b) - floor(uClock.x * 2.0), 3.0), 0.5));
+      float r = length(vec2((fract(b) - 0.5) * 0.62, at.y / vHw * 0.085));
+      float run = 0.30 + 1.3 * step(mod(floor(b) - floor(uClock.x * 2.0), 3.0), 0.5);
+      core = (1.0 - smoothstep(0.060, 0.085, r)) * min(1.0, vHw * 0.7) + 0.25 * (1.0 - min(1.0, vHw * 0.7)) * core;
+      h = exp(-r * r * 40.0) * 0.8;
+      on = run;
     }
     c = (mix(vCol, vec3(max(vCol.r, max(vCol.g, vCol.b))), 0.35) * core * 1.25 + vCol * h * 0.42) * on * back;
   }
@@ -1557,9 +1572,10 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, o: Rig): Rig
   const p = c01(s.p), v = mod(variant, 4);
   if (s.chapter === 'intro') return mixRig(STILL, CLOSER, ease(p), o);
   if (s.chapter === 'breakdown' || s.chapter === 'build') {
-    // a slow drift round the sign, close to the water
-    const a = 0.62 * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 72 + 1);
-    o.x = 18.5 * Math.sin(a); o.z = 18.5 * Math.cos(a); o.y = -1.35 + 2.6 * up * up; o.lx = -1.2 * Math.sin(a); o.ly = 1.55 + 0.5 * up; o.lz = -2; o.fov = 41;
+    // a slow journey round the sign that takes minutes to come back: down by the water, then high over it, where the old
+    // signs on the bottom show; out into the night, then close
+    const a = (s.drops > 0 ? 0.34 : 0.62) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 17.5 - 4.5 * Math.sin(TAU * beats / 208 + 0.4);
+    o.x = far * Math.sin(a); o.z = far * Math.cos(a); o.y = -1.45 + 7.2 * high; o.lx = -1.2 * Math.sin(a); o.ly = 1.7 - 2.1 * high; o.lz = -2.5; o.fov = 41;
     return s.chapter === 'build' ? mixRig(o, UNDER, ease(p), o) : o;
   }
   if (s.chapter === 'drop') return mixRig(HIT, RIGS.peak[0], ease((s.beatsIn - 1.5) / 13), o);
@@ -1903,7 +1919,7 @@ export class WireEcho extends Base {
     this.w.uHue.value += (HEAD_HUES[route] - this.w.uHue.value) * glide;
     this.hueDir += ((mod(f.variant, 2) === 0 ? 1 : -0.6) - this.hueDir) * glide;
     this.pose.uHueDir.value = this.hueDir;
-    const run = story.chapter === 'peak' ? mod(f.variant, 4) : 0, pat = this.w.uPat.value;
+    const run = story.chapter === 'peak' ? mod(f.variant + Math.floor(f.variant / 4), 4) : 0, pat = this.w.uPat.value;
     pat.set(lerp(pat.x, run === 0 ? 1 : 0, glide), lerp(pat.y, run === 1 ? 1 : 0, glide), lerp(pat.z, run === 2 ? 1 : 0, glide), lerp(pat.w, run === 3 ? 1 : 0, glide));
 
     // ---- Where the sign is: on its path, or over the street, swaying
@@ -1998,7 +2014,7 @@ export class WireEcho extends Base {
 
     // ---- The weather
     this.w.uWeather.value.set(L.rain, L.storm, L.water, L.mist);
-    this.w.uStreet.value.set(L.rise, L.lit, L.far, L.poles);
+    this.w.uStreet.value.set(L.rise, L.lit * (story.chapter === 'peak' ? hushFor(a.beatPos) : 1), L.far, L.poles);
     this.w.uNeon.value = L.neon;
     this.w.uClock.value.set(mod(a.beatPos, 16), a.barPhase, L.power);
     this.uChop.value = L.chop;
