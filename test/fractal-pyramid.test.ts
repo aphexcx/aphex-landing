@@ -1,325 +1,406 @@
-// Fractal Pyramid's own exit and entrance (transitions-interface.md): the fold. Leaving, its eight folds come
-// undone and the swarm falls back into one crystal grown out of the heart; coming in, it folds itself out again.
-// The move is drawn by three of its uniforms (uFoldW, uGem, uHeart) as pure functions of exit / arrive: these
-// tests hold it to the contract's rules (exactly the usual picture at rest, a change that runs back undoes itself
-// frame for frame, a whole move finite and bounded at a set's tempos, nothing popping in one frame).
+// Fractal Pyramid, the gift: its story chapter by chapter, and what every show promises: every number finite whatever
+// the page feeds it, any chapter can follow any other and can be held for minutes or last two beats, a DJ's loop does
+// not run it backwards, what moves on the beat follows the music's clock, one flash a drop, a scene that comes back
+// shows what a fresh one shows, and its own exit and entrance leave no trace.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { fractalPyramid } from '../src/visualizer/scenes/fractal-pyramid';
-import { AT_REST, Frame, Moment, ShaderScene } from '../src/visualizer/scene';
+import { AudioFrame } from '../src/visualizer/audio';
+import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { between, COUNT, FORM, FractalPyramid, fractalPyramid, FULL, leaving, Look, lookOf } from '../src/visualizer/scenes/fractal-pyramid';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
-function colors() {
-  return { a: new THREE.Color(1, 0.31, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
+// ---------------------------------------------------------------------------------------------------------------
+// The shaders
+// ---------------------------------------------------------------------------------------------------------------
+function materials(s: FractalPyramid): THREE.ShaderMaterial[] {
+  const out = new Set<THREE.ShaderMaterial>();
+  [s.scene as THREE.Object3D].concat(s.passScenes()).forEach(function (g) {
+    g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) out.add(m); });
+  });
+  return Array.from(out);
 }
-function audio(over: Record<string, unknown> = {}): Frame['audio'] {
-  return Object.assign({
-    time: 10, dt: 1 / 60, bpm: 126, beatPos: 20.3, beatPhase: 0.3, beatIndex: 20, beatInBar: 0, barPhase: 0.075,
-    beat: 0.6, kick: 0.5, bass: 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: 0.9, dropFlash: 0,
-    micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
-    onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false,
-  }, over) as Frame['audio'];
-}
-/** The music's clock at `beat` (bpm), as the page's audio frame has it. */
-function clock(bpm: number, beat: number, dt: number): Frame['audio'] {
-  const bi = Math.floor(beat);
-  return audio({ time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: beat - bi, beatIndex: bi,
-    beatInBar: bi % 4, barPhase: ((bi % 4) + beat - bi) / 4, beat: Math.exp(-(beat - bi) * 5),
-    kick: Math.exp(-(beat - bi) * 8) });
-}
-/** A frame of the show `beat` beats into a groove at `bpm`, with the change fields given. */
-function at(bpm: number, beat: number, dt: number, change: Partial<Frame>, variant = 0): Frame {
-  return Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat, dt: dt,
-    colors: colors(), variant: variant }, AT_REST, change);
-}
-
-/** A scene with enter()'s random pick pinned, so two of them draw the same frames alike. */
-function pinned(): ShaderScene {
-  const s = fractalPyramid();
-  const r = Math.random;
-  Math.random = function () { return 0.4321; };
-  try { s.enter(); } finally { Math.random = r; }
-  return s;
-}
-// The scene's own uniforms (the shared ones, U, are the page's and are left out), as numbers
-const OWN = ['uRot', 'uSym', 'uCam', 'uPulse', 'uRoute', 'uTilt', 'uFoldW', 'uHeart', 'uGem'];
-function numbers(v: unknown): number[] {
-  return typeof v === 'number' ? [v]
-    : Array.isArray(v) ? v.slice()
-    : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
-    : [];
-}
-function own(s: ShaderScene): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  for (const k of OWN) {
-    const u = s.material.uniforms[k];
-    assert.ok(u, 'the material has ' + k);
-    out[k] = numbers(u.value);
+/** The scene's own part of a shader, without its comments. */
+function bare(src: string): string { return src.slice(src.indexOf('vec3 pal(float t)')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''); }
+/** Each call of a built-in, with its argument list (balanced parentheses). */
+function calls(src: string, name: string): string[][] {
+  const out: string[][] = [];
+  const re = new RegExp('\\b' + name + '\\s*\\(', 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    let depth = 1, i = m.index + m[0].length, cur = '';
+    const args: string[] = [];
+    for (; i < src.length && depth > 0; i++) {
+      const c = src[i];
+      if (c === '(') depth++;
+      if (c === ')') depth--;
+      if (depth === 1 && c === ',') { args.push(cur.trim()); cur = ''; continue; }
+      if (depth > 0) cur += c;
+    }
+    args.push(cur.trim());
+    out.push(args);
   }
   return out;
 }
-/** The move's own uniforms only (the rest is the show's usual motion). */
-function move(u: Record<string, number[]>): Record<string, number[]> {
-  return { uFoldW: u.uFoldW, uHeart: u.uHeart, uGem: u.uGem };
+
+test('Fractal Pyramid: no GLSL built-in is fed what it leaves undefined (one bad pixel and the bloom blanks the picture)', function () {
+  const own = materials(fractalPyramid());
+  assert.ok(own.length >= 14, 'found the materials: ' + own.length);
+  let seen = 0;
+  for (const m of own) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
+    for (const a of calls(src, 'smoothstep')) {
+      seen++;
+      const lo = Number(a[0]), hi = Number(a[1]);
+      if (Number.isFinite(lo) && Number.isFinite(hi)) assert.ok(lo < hi, 'smoothstep(' + a.join(', ') + ')');
+    }
+    // a base that cannot be negative, by its own form
+    for (const a of calls(src, 'pow')) { seen++; assert.ok(/^(max\(|v$|1\.0 - v$|rnd\(|ax \/ 0\.70$)/.test(a[0]), 'pow(' + a.join(', ') + ')'); }
+    for (const a of calls(src, 'sqrt')) { seen++; assert.ok(/^(max\(|rnd\(|t \+ 1\.0$|e$|k$|\(r2 \+ .*\/ max\()/.test(a[0]), 'sqrt(' + a[0] + ')'); }
+    // a vector that cannot be nought: only these, each with a part that never is
+    for (const a of calls(src, 'normalize')) {
+      seen++;
+      assert.ok(/^(cross\(S, N\)|-R \* sin\(up\) \+ Y \* cos\(up\)|vec3\(rnd\(\w+, 4u\).*|vec3\(.*, 1\.0\)|N - V \* \(dot\(N, V\) \+ 0\.02\))$/.test(a[0]), 'normalize(' + a[0] + ')');
+    }
+    for (const a of calls(src, 'inversesqrt')) assert.fail('inversesqrt(' + a[0] + ')');
+  }
+  assert.ok(seen > 60, 'calls looked at: ' + seen);
+});
+
+test('Fractal Pyramid: every uniform a shader declares is fed', function () {
+  for (const m of materials(fractalPyramid())) for (const src of [m.vertexShader, m.fragmentShader]) {
+    const re = /uniform\s+(?:highp\s+)?\w+\s+([^;]+);/g;
+    let d: RegExpExecArray | null;
+    while ((d = re.exec(src.replace(/\/\/[^\n]*/g, '')))) for (const n of d[1].split(',').map(function (x) { return x.trim().replace(/\[.*$/, ''); })) assert.ok(n in m.uniforms, n + ' is declared and not fed');
+  }
+});
+
+test('Fractal Pyramid: its picture takes no clock of the scene\'s own for what happens on a beat', function () {
+  for (const m of materials(fractalPyramid())) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) assert.ok(!/\buBeats\b|\buTravel\b/.test(src), 'uBeats counts from the scene\'s entry');
+});
+
+test('Fractal Pyramid: a crystal is an octahedron with every face outward, and there are ' + COUNT + ' of them', function () {
+  const mesh = fractalPyramid().scene.children.filter(function (o) { return ((o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount === COUNT; })[0] as THREE.Mesh;
+  const p = mesh.geometry.getAttribute('position'), f = mesh.geometry.getAttribute('aFace');
+  assert.equal(p.count, 24);
+  const at = function (i: number) { return new THREE.Vector3().fromBufferAttribute(p, i); };
+  for (let i = 0; i < 24; i += 3) {
+    const n = at(i + 1).sub(at(i)).cross(at(i + 2).sub(at(i))), face = new THREE.Vector3().fromBufferAttribute(f, i);
+    assert.ok(n.dot(at(i).add(at(i + 1)).add(at(i + 2))) > 0, 'face ' + i / 3 + ' looks out');
+    assert.ok(n.normalize().distanceTo(face.normalize()) < 1e-9, 'and says so');
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// A track to play it
+// ---------------------------------------------------------------------------------------------------------------
+const colors = { a: new THREE.Color(1, 0.31, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
+/** The music `beat` beats after its phrase's first (beatIndex counts from there); `pos` is the free-running count. */
+function clock(bpm: number, beat: number, dt: number, quiet: boolean, pos = beat): AudioFrame {
+  const bi = Math.floor(beat), ph = beat - bi, bar = ((bi % 4) + 4) % 4;
+  return {
+    time: pos * 60 / bpm, dt, bpm, beatPos: pos, beatPhase: ph, beatIndex: bi, beatInBar: bar, barPhase: (bar + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: quiet ? 0 : Math.exp(-ph * 8), bass: 0.5, mid: 0.5, high: 0.5, level: 0.5, intensity: quiet ? 0.15 : 0.9, dropFlash: 0, micState: 'live',
+    hasSignal: true, locked: true, confidence: 1, breakdown: quiet, onBeat: false, onKick: false, onBar: false,
+    onPhrase: false, onDrop: false, onBreakdown: false,
+  } as unknown as AudioFrame;
 }
-function usual(u: Record<string, number[]>): Record<string, number[]> {
-  const o = Object.assign({}, u);
-  delete o.uFoldW; delete o.uHeart; delete o.uGem;
-  return o;
+function tell(chapter: Chapter, beatsIn: number, length: number, more: Partial<Story> = {}): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn, p: Math.min(1, beatsIn / length), drops: chapter === 'drop' || chapter === 'peak' || chapter === 'outro' ? 1 : 0, from: 'groove' }, more) as Story;
 }
-const HOME = { uFoldW: [1, 1, 1, 1, 1, 1, 1, 1], uHeart: [0], uGem: [0] };
+/** A scene entered with a fixed pick, so that two of them draw the same frames alike. */
+function fresh(): FractalPyramid {
+  const r = Math.random;
+  Math.random = function () { return 0.4321; };
+  try { const s = fractalPyramid(); s.resize(1920, 1080); s.enter(); return s; } finally { Math.random = r; }
+}
+interface Play { length?: number; bpm?: number; dt?: number; variant?: number; more?: Partial<Story>; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number, f: Frame) => void; pos?: number }
+function frame(chapter: Chapter, beat: number, beatsIn: number, o: Play, entered: boolean): Frame {
+  const bpm = o.bpm || 140, dt = o.dt === undefined ? 1 / 60 : o.dt;
+  return Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown', o.pos === undefined ? beat : beat + o.pos), t: 100 + beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
+    variant: o.variant || 0, story: tell(chapter, beatsIn, o.length || 32, Object.assign({ entered }, o.more)) }, AT_REST, o.change ? o.change(beatsIn) : {}) as Frame;
+}
+/** Plays `beats` of a chapter from `from`, 60 frames a second; `each` sees every frame. */
+function play(s: FractalPyramid, chapter: Chapter, from: number, beats: number, o: Play = {}): number {
+  const per = (o.dt === undefined ? 1 / 60 : o.dt) * (o.bpm || 140) / 60, n = Math.max(1, Math.round(beats / per));
+  for (let i = 0; i < n; i++) {
+    const f = frame(chapter, from + i * per, i * per, Object.assign({ length: beats }, o), i === 0);
+    s.update(f);
+    if (o.each) o.each(i * per, f);
+  }
+  return from + n * per;
+}
+function flat(v: unknown): number[] {
+  if (typeof v === 'number') return [v];
+  if (Array.isArray(v)) return ([] as number[]).concat.apply([], v.map(flat));
+  if (v && typeof (v as { toArray?: unknown }).toArray === 'function') return (v as { toArray(): number[] }).toArray();
+  return [];
+}
+/** Every number the shaders read, by uniform (and the camera). */
+function read(s: FractalPyramid): Record<string, number[]> {
+  const out: Record<string, number[]> = { camera: s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray()), logo: (s.scene.children[s.scene.children.length - 1] as THREE.Mesh).matrixWorld.toArray(), bloom: [s.bloom] };
+  for (const k of Object.keys(s.u)) if (!/^t[A-Z]|^uSdf$/.test(k)) out[k] = flat(s.u[k].value);
+  return out;
+}
+function finite(s: FractalPyramid, where: string): void {
+  const r = read(s);
+  for (const k of Object.keys(r)) assert.ok(r[k].length > 0 && r[k].every(Number.isFinite), k + ' at ' + where + ': ' + r[k]);
+}
+/** How wide the logo stands on the screen, as a share of its width. */
+function logoShare(s: FractalPyramid): number {
+  const cam = s.camera, d = cam.position.distanceTo(s.u.uHeartAt.value);
+  return 10 * s.look.logo / (2 * d * Math.tan(cam.fov * Math.PI / 360) * cam.aspect);
+}
+const NOW = { at: 0, variant: 0 };
+const TELL = { p: 0, beatsIn: 0, toDrop: null, drops: 0 };
+
+// ---------------------------------------------------------------------------------------------------------------
+// The story
+// ---------------------------------------------------------------------------------------------------------------
+test('Fractal Pyramid tells its own story and draws its own drop', function () { assert.deepEqual(fractalPyramid().story, { drop: 'own' }); });
+
+test('Fractal Pyramid, the look is a pure function of the story: finite and in its bounds for every chapter, length, phrase and drop', function () {
+  for (const chapter of CHAPTERS) for (const beatsIn of [0, 0.01, 0.7, 2, 15.9, 64, 600]) for (const p of [0, 0.3, 0.75, 1]) for (const variant of [0, 1, 2, 3, 7, -1]) for (const drops of [0, 1, 3]) for (const toDrop of [null, 0, 0.4, 30]) {
+    const s = { chapter, p, beatsIn, toDrop, drops }, n = { at: beatsIn, variant }, L = lookOf(s, n);
+    assert.deepEqual(lookOf(s, n), L);
+    for (const k of Object.keys(L) as Array<keyof Look>) assert.ok(Number.isFinite(L[k]), k + ' in ' + chapter);
+    assert.ok(L.folds >= 0 && L.folds <= FULL && L.logo >= 0 && L.gift >= 0 && L.dist > 5 && L.dist < 30 && L.dim >= 0 && L.dim < 0.95 && L.open <= 1 + 1e-9, chapter + ': ' + JSON.stringify(L));
+  }
+});
+
+test('Fractal Pyramid, groove: the one crystal is two, then four, then eight: a fold every second beat, until the swarm is whole', function () {
+  for (let k = 0; k < FULL; k++) assert.ok(Math.abs(lookOf(Object.assign({ chapter: 'groove' as Chapter }, TELL, { beatsIn: 2 * k + 1.9 }), { at: 2 * k + 1.9, variant: 0 }).folds - (k + 1)) < 1e-6, 'fold ' + k);
+  assert.equal(lookOf(Object.assign({ chapter: 'groove' as Chapter }, TELL, { beatsIn: 200 }), { at: 200, variant: 3 }).folds, FULL);
+});
+
+test('Fractal Pyramid, build: the folds close one after another until one pyramid is left, and it stays', function () {
+  let last = Infinity, gift = 0;
+  for (let p = 0; p <= 1.0001; p += 0.01) {
+    const L = lookOf(Object.assign({}, TELL, { chapter: 'build' as Chapter, p }), NOW);
+    assert.ok(L.folds <= last, 'a fold opened again at ' + p); last = L.folds;
+    assert.ok(L.gift >= gift, 'the gift shrank at ' + p); gift = L.gift;
+  }
+  assert.equal(last, 0);
+  assert.ok(gift > 1.5);
+});
+
+test('Fractal Pyramid, the logo: a small light through the story, as wide as the screen at the drop, and there in every chapter', function () {
+  const share: Record<string, number> = {};
+  for (const chapter of CHAPTERS) {
+    const s = fresh();
+    play(s, chapter, 0, 24, { length: chapter === 'drop' ? 24 : 32 });
+    share[chapter] = logoShare(s);
+  }
+  assert.ok(share.drop > 0.7 && share.drop < 0.95, 'at the drop ' + share.drop);
+  for (const c of ['intro', 'groove', 'breakdown', 'build', 'outro']) assert.ok(share[c] > 0.05 && share[c] < 0.3, c + ' ' + share[c]);
+  assert.ok(share.peak > share.groove && share.peak < 0.6, 'after it ' + share.peak);
+});
+
+test('Fractal Pyramid, drop: one flash on its first frame, gone within a beat and a half, and none in any other chapter', function () {
+  const s = fresh();
+  let at = 0, flash: number[] = [];
+  for (const chapter of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) at = play(s, chapter, at, 16, { each: function () { assert.equal(s.u.uFlash.value, 0, chapter); } });
+  play(s, 'drop', at, 16, { each: function (b) { flash.push(s.u.uFlash.value); if (b > 1.5) assert.ok(s.u.uFlash.value < 0.01, 'at beat ' + b); } });
+  assert.ok(flash[0] > 1.5);
+  for (let i = 1; i < flash.length; i++) assert.ok(flash[i] <= flash[i - 1], 'it flashed again');
+});
+
+test('Fractal Pyramid, the gift opens at the drop and lies flat, and the palace is standing when the drop ends', function () {
+  const s = fresh();
+  const at = play(s, 'build', 0, 32);
+  play(s, 'drop', at, 16, { each: function (b) { if (b > 4) assert.ok(s.look.open > 0.95, 'open at beat ' + b); } });
+  assert.equal(s.chain.length, 1);
+  assert.equal(s.chain[0].form, FORM.PALACE);
+});
+
+test('Fractal Pyramid, outro: it can be held for four minutes and never goes dark', function () {
+  const s = fresh();
+  play(s, 'outro', 0, 560, { dt: 1 / 20, length: 16, each: function (b) { if (b > 40) assert.ok(s.look.dim < 0.01 && s.look.room > 0.4 && s.look.logo > 0.2 && s.chain[0].form === FORM.FEW, 'at beat ' + b); } });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any chapter, any length, any order
+// ---------------------------------------------------------------------------------------------------------------
+test('Fractal Pyramid: any chapter can follow any other after two beats: finite, and every value of the look between its two ends', function () {
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    const s = fresh();
+    let at = play(s, a, 3, 6, { length: 40 }), was: Look | null = Object.assign({}, s.look);
+    for (const c of [b, a, b]) {
+      const from = was!;
+      at = play(s, c, at, 2, { length: 2, each: function (beatsIn, f) {
+        finite(s, a + ' > ' + c + ' at ' + beatsIn);
+        const to = lookOf(f.story, { at: Math.max(0, beatsIn), variant: 0 }), up = lookOf(f.story, { at: beatsIn + 0.5, variant: 0 });
+        for (const k of ['logo', 'gift', 'dist', 'room', 'floor', 'glass', 'beams', 'stars', 'seam', 'etch'] as Array<keyof Look>) {
+          const lo = Math.min(from[k], to[k], up[k]) - 1e-6, hi = Math.max(from[k], to[k], up[k]) + 1e-6;
+          assert.ok(s.look[k] >= lo && s.look[k] <= hi, k + ' left its range in ' + a + ' > ' + c + ' at ' + beatsIn + ': ' + from[k] + ' to ' + to[k] + ', shown ' + s.look[k]);
+        }
+      } });
+      was = Object.assign({}, s.look);
+    }
+  }
+});
+
+test('Fractal Pyramid, between two looks every value stays between them, and the camera goes round by the shorter way', function () {
+  const a = lookOf(Object.assign({ chapter: 'peak' as Chapter }, TELL), NOW), b = lookOf(Object.assign({ chapter: 'breakdown' as Chapter }, TELL), { at: 0, variant: 3 });
+  a.az = 3; b.az = -3;
+  for (let m = 0; m <= 1; m += 0.05) {
+    const o = between(a, b, m);
+    for (const k of Object.keys(o) as Array<keyof Look>) if (k !== 'az') assert.ok(o[k] >= Math.min(a[k], b[k]) - 1e-12 && o[k] <= Math.max(a[k], b[k]) + 1e-12, k);
+    assert.ok(Math.abs(o.az + 3) <= 2 * Math.PI - 6 + 1e-9, 'round the long way: ' + o.az);
+  }
+});
+
+test('Fractal Pyramid, a loop of the build\'s last two beats, eight times: nothing runs back, nothing piles up', function () {
+  const s = fresh(), per = 140 / 3600;
+  let at = play(s, 'build', 0, 32, { more: { toDrop: 20 } }), folds = s.look.folds, gift = s.look.gift, turn = s.u.uGift.value.w;
+  for (let k = 0; k < 8; k++) for (let i = 0; i * per < 2; i++) {
+    s.update(frame('build', 30 + i * per, 30 + i * per, { length: 32, more: { toDrop: 2 - i * per } }, false));
+    assert.ok(s.look.folds <= folds + 1e-9 && s.look.gift >= gift - 1e-9, 'round ' + k + ' went back');
+    folds = s.look.folds; gift = s.look.gift;
+    assert.ok(s.u.uGift.value.w >= turn - 0.05, 'the gift turned back'); turn = s.u.uGift.value.w;
+    if (k > 0) assert.ok(s.look.dim < 0.3, 'dark in a loop: ' + s.look.dim);
+    finite(s, 'round ' + k);
+  }
+  at = play(s, 'drop', 32, 4);
+  assert.ok(s.look.dim < 0.01 && s.look.logo > 1);
+});
+
+test('Fractal Pyramid, a loop of the drop\'s first four beats: the gift does not shut and it does not flash again', function () {
+  const s = fresh(), per = 140 / 3600;
+  play(s, 'drop', 0, 4, { length: 16 });
+  for (let k = 0; k < 6; k++) for (let i = 0; i * per < 4; i++) {
+    s.update(frame('drop', i * per, i * per, { length: 16 }, false));
+    assert.ok(s.look.open > 0.9 && s.u.uFlash.value < 0.01, 'round ' + k + ', beat ' + i * per);
+  }
+});
+
+test('Fractal Pyramid, a jump inside a chapter glides: the look steps by a small share in any one frame', function () {
+  const s = fresh();
+  play(s, 'intro', 0, 4, { length: 64 });
+  let last = Object.assign({}, s.look);
+  play(s, 'intro', 60, 8, { length: 64, more: { beatsIn: 60, p: 0.95, entered: false }, each: function () {
+    for (const k of ['etch', 'seam', 'dist', 'dark'] as Array<keyof Look>) assert.ok(Math.abs(s.look[k] - last[k]) < 0.35, k + ' jumped from ' + last[k] + ' to ' + s.look[k]);
+    last = Object.assign({}, s.look);
+  } });
+  assert.ok(s.look.etch > 2);
+});
+
+test('Fractal Pyramid: a chapter that lasts four minutes, or two beats, at 120 and 174 BPM, with stalls: every number finite', function () {
+  for (const chapter of CHAPTERS) for (const bpm of [120, 174]) {
+    const s = fresh();
+    const at = play(s, chapter, 0, 2, { bpm, length: 2 });
+    play(s, chapter, at, 4 * bpm, { bpm, dt: 1 / 8, length: 32 });
+    s.update(frame(chapter, at + 4 * bpm, 4 * bpm, { dt: 0 }, false));
+    finite(s, chapter + ' after four minutes at ' + bpm);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The music's clock
+// ---------------------------------------------------------------------------------------------------------------
+test('Fractal Pyramid counts its patterns from the phrase\'s own first beat: a drop off the sixteens changes nothing', function () {
+  const a = fresh(), b = fresh();
+  for (const chapter of ['drop', 'peak', 'groove', 'outro'] as Chapter[]) {
+    play(a, chapter, 0, 12);
+    play(b, chapter, 0, 12, { pos: 1237 });
+    assert.deepEqual(read(b), read(a), chapter);
+  }
+});
+
+test('Fractal Pyramid: in the groove and the peak another pattern stands on every beat, and in a breakdown they rest', function () {
+  const turns = function (chapter: Chapter): number {
+    const s = fresh();
+    play(s, chapter, 0, 40);
+    let moved = 0, last = '';
+    for (let b = 40; b < 56; b++) {
+      play(s, chapter, b, 0.95, { more: { beatsIn: b, entered: false } });
+      const now = s.u.uLev.value.slice(0, 2).map(function (v: THREE.Vector4) { return v.x.toFixed(2) + ' ' + v.y.toFixed(1); }).join() + (chapter === 'peak' ? s.u.uPat.value.toArray().map(Math.round).join() : '');
+      if (now !== last) moved++;
+      last = now;
+    }
+    return moved;
+  };
+  assert.ok(turns('groove') >= 14, 'groove ' + turns('groove'));
+  assert.ok(turns('peak') >= 14, 'peak ' + turns('peak'));
+});
+
+test('Fractal Pyramid: over the wrap of its beat count nothing steps', function () {
+  const s = fresh();
+  play(s, 'outro', 950, 9.99, { length: 400 });
+  const a = s.u.uClock.value;
+  s.update(frame('outro', 960.01, 10.01, { length: 400 }, false));
+  const b = s.u.uClock.value;
+  assert.ok(a > 959.9 && b < 0.1);
+  // what the shaders make of it repeats every 12 beats (whose turn it is), and is drawn by lot anew each beat or half beat
+  assert.equal(960 % 12, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// It comes back, it leaves, it comes in
+// ---------------------------------------------------------------------------------------------------------------
+test('Fractal Pyramid: come back without enter(), it shows what a fresh one shows', function () {
+  const old = fresh();
+  let at = 0;
+  for (const c of CHAPTERS) at = play(old, c, at, 9);
+  const born = fresh();
+  for (const c of ['intro', 'groove'] as Chapter[]) {
+    const more: Partial<Story> = c === 'intro' ? { from: null } : { from: 'intro' };
+    play(old, c, 0, 10, { more }); play(born, c, 0, 10, { more });
+    assert.deepEqual(read(old), read(born), c);
+  }
+});
 
 test('Fractal Pyramid declares its own fold where it has one, and the set\'s rgb-split at a phrase', function () {
-  const m = fractalPyramid().moves!;
+  const m = fractalPyramid().moves;
   assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'rgb-split' });
   assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'rgb-split' });
 });
 
-// Every way a frame says 'no own move of mine now': the uniforms are exactly those of the show simply playing.
-const RESTS: Array<[string, Partial<Frame>]> = [
-  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
-  ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
-  ['the set\'s hand-over playing over it as it comes in (not own)', { arrive: 0.3, moment: 'drop', own: false, moveBeats: 1 }],
-  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }],
-  ['its own return exit at its first frame (exit 0)', { exit: 0, moment: 'return', own: true, moveBeats: 3 }],
-  ['its own drop entrance at its last frame (arrive 1)', { arrive: 1, moment: 'drop', own: true, moveBeats: 1 }],
-  ['its own break entrance at its last frame (arrive 1)', { arrive: 1, moment: 'break', own: true, moveBeats: 12 }],
-  ['its own return entrance at its last frame (arrive 1)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }],
-];
-for (const [name, change] of RESTS) {
-  test('Fractal Pyramid at rest, ' + name + ': exactly its usual uniforms', function () {
-    for (const variant of [0, 1, 2, 3]) {
-      const a = pinned(), b = pinned();
-      for (let i = 0; i < 6; i++) {
-        a.update(at(128, 20 + i / 30, 1 / 60, {}, variant));
-        b.update(at(128, 20 + i / 30, 1 / 60, change, variant));
-        assert.deepEqual(own(b), own(a), 'look ' + variant + ', frame ' + i);
-      }
-      // and the move's own uniforms are at home: every fold whole, no crystal, no gathered light
-      assert.deepEqual(move(own(a)), HOME);
-    }
-  });
+/** The change fields of a move at `x` of it (0: at rest). */
+function moving(side: 'exit' | 'arrive', x: number, moment: Moment, own = true): Partial<Frame> {
+  return side === 'exit' ? { exit: x, moment, own, moveBeats: 8 } : { arrive: 1 - x, moment, own, moveBeats: 8 };
 }
-
-// A change that runs back (a breakdown called off, an entrance called off) leaves the show exactly where it would
-// have been had it never moved: from the frame its value is home again, every uniform, frame for frame. And while
-// it moves, the show's own motion (fold turns, orbit, logo tilt, glow) is untouched: only the move's uniforms differ.
-const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number]> = [
-  ['its exit at a breakdown, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'break', own: true, moveBeats: 8 }; }, 0.6],
-  ['its exit at a return, 0 to 0.6 and back', function (v) { return { exit: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.6],
-  ['its entrance at a breakdown, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'break', own: true, moveBeats: 12 }; }, 0.4],
-  ['its entrance on a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4],
-  ['its entrance on a drop, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'drop', own: true, moveBeats: 1 }; }, 0.4],
-];
-for (const [name, change, peak] of RUN_BACK) {
-  test('Fractal Pyramid runs back cleanly: ' + name, function () {
-    const entrance = 'arrive' in change(0);
-    const still = pinned(), moved = pinned();
-    const N = 60;
-    let differed = false;
-    for (let i = 0; i <= 2 * N + 30; i++) {
-      const beat = 20 + i * (128 / 60) / 60;
-      // to the peak over N frames, back over N, then 30 frames at rest
-      const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
-      // an exit runs back to exit 0; an entrance runs back to arrive 0 (it is then not shown), and drawn again
-      // later it is simply playing: from then on both are the show that never moved
-      const c = entrance ? (i <= 2 * N ? change(v) : {}) : change(v);
-      still.update(at(128, beat, 1 / 60, {}));
-      moved.update(at(128, beat, 1 / 60, c));
-      const um = own(moved), us = own(still);
-      assert.deepEqual(usual(um), usual(us), 'its own motion is untouched by the move, frame ' + i);
-      if (JSON.stringify(move(um)) !== JSON.stringify(move(us))) differed = true;
-      if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(um, us, 'frame ' + i);
+test('Fractal Pyramid leaves from any chapter: everything goes into the gift, the gift into the dark, and called off it leaves no trace', function () {
+  for (const chapter of CHAPTERS) for (const side of ['exit', 'arrive'] as const) {
+    const a = fresh(), b = fresh();
+    let at = play(a, chapter, 0, 12); play(b, chapter, 0, 12);
+    const N = 60, per = 140 / 3600;
+    let out = 0;
+    for (let i = 0; i <= 2 * N; i++) {
+      const x = i <= N ? i / N : 2 - i / N, beat = at + i * per;
+      a.update(frame(chapter, beat, 12 + i * per, { change: function () { return moving(side, x, 'break'); } }, false));
+      b.update(frame(chapter, beat, 12 + i * per, {}, false));
+      finite(a, chapter + ' ' + side + ' ' + x);
+      if (i > 0 && i <= N) { assert.ok(a.look.dim >= out - 1e-9 || chapter === 'build', 'lighter again at ' + x); out = a.look.dim; }
+      if (i === N) assert.ok(a.look.dim > 0.999 && a.u.uAway.value === 1 && a.look.room < 1e-9 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': shut and dark at the end');
     }
-    assert.ok(differed, 'the move showed at all');
-  });
-}
-
-// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the move's values
-// in their bounds and going one way only (the folds never fold back while it leaves, the crystal never shrinks),
-// the show's own motion untouched, and its end exactly the show's usual uniforms.
-const BPMS = [120, 128, 140, 174];
-const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
-  { name: 'exit at a breakdown', moment: 'break', side: 'exit', beats: 8 },
-  { name: 'exit at a return', moment: 'return', side: 'exit', beats: 3 },
-  { name: 'entrance on a drop', moment: 'drop', side: 'arrive', beats: 1 },
-  { name: 'entrance at a breakdown', moment: 'break', side: 'arrive', beats: 12 },
-  { name: 'entrance on a return', moment: 'return', side: 'arrive', beats: 3 },
-];
-// the crystal's full size: 0.055 per unit of camera distance, the farthest look at 50
-const GEM_MAX = 0.055 * 50;
-for (const bpm of BPMS) {
-  for (const m of MOVES) {
-    test('Fractal Pyramid, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, one way, ends at home', function () {
-      const s = pinned(), ref = pinned();
-      const spb = 60 / bpm;
-      let beat = 16, step = 0, gemMax = 0;
-      let last: Record<string, number[]> | null = null;
-      const frames = Math.ceil(m.beats * spb * 60) + 3;
-      for (let i = 0; i <= frames + 40; i++) {
-        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
-        const dt = i % 7 === 3 ? 0 : i === Math.floor(frames / 3) ? 0.4 : 1 / 60;
-        beat += dt / spb;
-        step += dt / spb;
-        const v = Math.min(1, step / m.beats);
-        const done = step >= m.beats;
-        const change: Partial<Frame> = done ? {} : m.side === 'exit'
-          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
-          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
-        s.update(at(bpm, beat, dt, change));
-        ref.update(at(bpm, beat, dt, {}));
-        const u = own(s);
-        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
-        assert.deepEqual(bad, [], 'frame ' + i);
-        assert.ok(u.uFoldW.length === 8 && u.uFoldW.every(function (w) { return w >= 0 && w <= 1; }), 'folds ' + u.uFoldW);
-        assert.ok(u.uGem[0] >= 0 && u.uGem[0] <= GEM_MAX + 1e-12, 'crystal ' + u.uGem);
-        assert.ok(u.uHeart[0] >= 0 && u.uHeart[0] <= 1, 'heart ' + u.uHeart);
-        assert.deepEqual(usual(u), usual(own(ref)), 'its own motion is untouched by the move, frame ' + i);
-        gemMax = Math.max(gemMax, u.uGem[0]);
-        if (last && !done) {
-          // leaving, the fold only comes undone and the crystal only grows; coming in, the other way
-          const sgn = m.side === 'exit' ? 1 : -1;
-          for (let k = 0; k < 8; k++) assert.ok(sgn * (u.uFoldW[k] - last.uFoldW[k]) <= 0, 'fold ' + k + ' went back at frame ' + i);
-          assert.ok(sgn * (u.uGem[0] - last.uGem[0]) >= 0, 'the crystal went back at frame ' + i);
-          assert.ok(sgn * (u.uHeart[0] - last.uHeart[0]) >= 0, 'the heart went back at frame ' + i);
-        }
-        last = u;
-        if (done) assert.deepEqual(u, own(ref), 'at home after the move, frame ' + i);
-      }
-      assert.ok(gemMax > 0.5 * GEM_MAX, 'the crystal showed at all: ' + gemMax);
-    });
+    assert.deepEqual(read(a), read(b), chapter + ' ' + side + ': called off');
   }
-}
-
-// Nothing of the move enters the picture at full strength in one frame: at 174 BPM (the fastest set; a one-beat
-// drop is about 21 frames) and 60 frames a second, the largest change in one frame of any fold (a share of its
-// offset) and of the crystal (a share of its full size). The slow and medium moves glide; a drop bursts open from
-// the kick (most of it in the first third of its beat) but over several frames, never in one.
-const LIMITS: Array<[string, Moment, 'exit' | 'arrive', number, number]> = [
-  ['exit at a breakdown', 'break', 'exit', 8, 0.1],
-  ['exit at a return', 'return', 'exit', 3, 0.15],
-  ['entrance at a breakdown', 'break', 'arrive', 12, 0.1],
-  ['entrance on a return', 'return', 'arrive', 3, 0.15],
-  ['entrance on a drop', 'drop', 'arrive', 1, 0.25],
-];
-for (const [name, moment, side, beats, limit] of LIMITS) {
-  test('Fractal Pyramid, ' + name + ' at 174 BPM: no fold and no crystal changes by more than ' + limit + ' in one frame', function () {
-    const s = pinned();
-    const frames = Math.round(beats * 60 / 174 * 60);
-    let worst = 0, where = '';
-    let last: Record<string, number[]> | null = null;
-    for (let i = 0; i <= frames; i++) {
-      const v = i / frames;
-      const change: Partial<Frame> = side === 'exit'
-        ? { exit: v, moment: moment, own: true, moveBeats: beats }
-        : { arrive: v, moment: moment, own: true, moveBeats: beats };
-      s.update(at(174, 30 + i * 174 / 3600, 1 / 60, change));
-      const u = own(s);
-      if (last) {
-        for (let k = 0; k < 8; k++) {
-          const d = Math.abs(u.uFoldW[k] - last.uFoldW[k]);
-          if (d > worst) { worst = d; where = 'fold ' + k + ' at frame ' + i; }
-        }
-        const g = Math.abs(u.uGem[0] - last.uGem[0]) / GEM_MAX;
-        if (g > worst) { worst = g; where = 'the crystal at frame ' + i; }
-      }
-      last = u;
-    }
-    assert.ok(worst <= limit, 'largest change in one frame ' + worst.toFixed(3) + ' (' + where + ')');
-  });
-}
-
-// The show must never throw and keeps every uniform finite, whatever the frame holds (a scene that throws is
-// dropped for the session): odd audio and odd change fields, mid-move.
-const NAN = Number.NaN;
-const ODD: Array<[string, Partial<Frame>]> = [
-  ['no audio at all, mid-exit', { audio: undefined as unknown as Frame['audio'], exit: 0.5, moment: 'break', own: true, moveBeats: 8 }],
-  ['bpm 0 and dt 0, mid-entrance', { audio: audio({ bpm: 0 }), dt: 0, arrive: 0.5, moment: 'drop', own: true, moveBeats: 1 }],
-  ['NaN exit and arrive', { exit: NAN, arrive: NAN, moment: 'break', own: true, moveBeats: 8 }],
-  ['NaN and zero move beats', { exit: 0.4, moment: 'return', own: true, moveBeats: NAN }],
-  ['zero move beats on a drop', { arrive: 0.2, moment: 'drop', own: true, moveBeats: 0 }],
-  ['exit and arrive out of range', { exit: 7, arrive: -3, moment: 'phrase', own: true, moveBeats: 4 }],
-];
-for (const [name, change] of ODD) {
-  test('Fractal Pyramid never throws and stays finite: ' + name, function () {
-    const s = pinned();
-    for (let i = 0; i < 5; i++) {
-      const f = Object.assign({ audio: audio(), t: 10 + i / 60, beats: 20 + i / 30, travel: 20, dt: 1 / 60, colors: colors(), variant: i }, AT_REST, change);
-      s.update(f);
-      const u = own(s);
-      for (const k of Object.keys(u)) assert.ok(u[k].every(Number.isFinite), k + ' ' + u[k]);
-    }
-  });
-}
-
-// ---- The crystal is seen only by the map's readers that come to it from outside (gate r1 major, round 2) ----
-// The class: a reader of the scene's map that starts INSIDE the crystal sits in its negative distance (its glow pinned
-// at the floor and its step at the minimum, every step), so it must read the fold alone; a reader that comes to the
-// crystal from outside, or stands on it, reads both. The table: each reader of the map in the shader, where it starts
-// at the end of an exit (the crystal whole) in every look, from the scene's own uniforms, and the map it must read.
-const FRAG_SRC = fractalPyramid().material.fragmentShader;
-function bodyOf(name: string): string {
-  const i = FRAG_SRC.indexOf('float ' + name + '(vec3 p) {');
-  assert.ok(i >= 0, name + ' is defined in the shader');
-  return FRAG_SRC.slice(i, FRAG_SRC.indexOf('\n}', i));
-}
-function lineOf(marker: string): string {
-  const ls = FRAG_SRC.split('\n').filter(function (l) { return l.indexOf(marker) >= 0; });
-  assert.equal(ls.length, 1, 'one line of the shader has ' + marker);
-  return ls[0];
-}
-const LW = 3.1, LT = 0.09;   // the shader's logo half width (world) and half thickness (logo units)
-type Start = 'camera' | 'crystal surface' | 'logo face';
-const READERS: Array<{ reader: string; marker: string; start: Start }> = [
-  { reader: 'the march (its hit and its glow)', marker: 'float mF = ', start: 'camera' },
-  { reader: 'the normal at a hit', marker: 'e.xyy) - ', start: 'crystal surface' },
-  { reader: 'the logo\'s mirror (the swarm seen in its black face)', marker: 'float m3 = ', start: 'logo face' },
-];
-test('Fractal Pyramid: a reader of the map that starts inside the crystal reads the fold alone, every other reads both', function () {
-  // where each kind of start lies against the whole crystal (L1 radius uGem), in every look
-  for (let look = 0; look < 4; look++) {
-    const s = pinned();
-    s.update(at(128, 30, 1 / 60, { exit: 1, moment: 'break', own: true, moveBeats: 8 }, look));
-    const u = own(s);
-    const R = u.uGem[0];
-    assert.ok(R > 1.5, 'the crystal is whole at exit 1: ' + R);
-    const [orbit, dist, height] = u.uCam;
-    const cam = Math.abs(Math.sin(orbit) * dist) + Math.abs(height) + Math.abs(Math.cos(orbit) * dist);
-    // the logo's front face at its centre lies LT * LW from the origin (the logo faces the camera from the heart)
-    const face = LT * LW * Math.sqrt(3);
-    const inside: Record<Start, boolean> = { 'camera': cam < R, 'crystal surface': false, 'logo face': face < R };
-    assert.equal(inside.camera, false, 'look ' + look + ': the camera is outside the crystal');
-    assert.equal(inside['logo face'], true, 'look ' + look + ': the logo\'s face is inside the crystal');
-    for (const r of READERS) {
-      const line = lineOf(r.marker);
-      const want = inside[r.start] ? 'mapFold(' : 'mapF(';
-      const not = inside[r.start] ? 'mapF(' : 'mapFold(';
-      assert.ok(line.indexOf(want) >= 0 && line.indexOf(not) < 0, 'look ' + look + ', ' + r.reader + ' (from the ' + r.start + ') reads ' + want + ': ' + line.trim());
-    }
-  }
-  // and the two maps are what they say: the fold alone has no crystal; the full map is the fold with the crystal
-  assert.ok(bodyOf('mapFold').indexOf('uGem') < 0, 'mapFold has no crystal');
-  const full = bodyOf('mapF');
-  assert.ok(full.indexOf('mapFold(p)') >= 0 && full.indexOf('uGem') >= 0, 'mapF is the fold with the crystal');
 });
 
-// ---- The folds come undone from the move's first frame (gate r2 minor 2, follow-up) ----
-// Fold 7 (the first to come undone) begins to move on the first frame of an own exit, so no beat of the move passes
-// with nothing drawn moving; and fold 0 (the last) still ends exactly where the folds' share of the move ends.
-const FIRST: Array<[string, Moment, number]> = [['a breakdown', 'break', 8], ['a return', 'return', 3]];
-for (const [name, moment, beats] of FIRST) {
-  for (const bpm of [120, 174]) {
-    test('Fractal Pyramid, its exit at ' + name + ' at ' + bpm + ' BPM: the first fold moves on the move\'s first frame, the last ends at the span\'s end', function () {
-      const s = pinned();
-      const frame = 1 / (beats * 60 / bpm * 60);   // one frame of the move, as a share of it
-      s.update(at(bpm, 30, 1 / 60, { exit: frame, moment: moment, own: true, moveBeats: beats }));
-      const w1 = own(s).uFoldW;
-      assert.ok(w1[7] < 1, 'fold 7 after one frame: ' + w1[7]);
-      assert.deepEqual(w1.slice(0, 7), [1, 1, 1, 1, 1, 1, 1], 'the other folds wait their turn');
-      s.update(at(bpm, 30, 1 / 60, { exit: 0.7, moment: moment, own: true, moveBeats: beats }));
-      assert.deepEqual(own(s).uFoldW, [0, 0, 0, 0, 0, 0, 0, 0], 'every fold undone at the span\'s end');
-      s.update(at(bpm, 30, 1 / 60, { exit: 0.69, moment: moment, own: true, moveBeats: beats }));
-      assert.ok(own(s).uFoldW[0] > 0, 'fold 0 still moving just before it: ' + own(s).uFoldW[0]);
-    });
+test('Fractal Pyramid at rest: a move of the page\'s, or its own at its end, is its usual picture', function () {
+  const rests: Array<[string, Partial<Frame>]> = [
+    ['the set\'s hand-over as it leaves', moving('exit', 0.5, 'phrase', false)], ['the set\'s hand-over as it comes in', moving('arrive', 0.7, 'drop', false)],
+    ['its own exit at its first frame', moving('exit', 0, 'break')], ['its own entrance at its last frame', moving('arrive', 0, 'break')],
+  ];
+  for (const [name, change] of rests) {
+    const a = fresh(), b = fresh();
+    play(a, 'groove', 0, 6); play(b, 'groove', 0, 6, { change: function () { return change; } });
+    assert.deepEqual(read(b), read(a), name);
   }
-}
+});
+
+test('Fractal Pyramid, leaving is a pure function that goes evenly: no value steps by more than a tenth of its way in a frame', function () {
+  for (const chapter of CHAPTERS) {
+    const L = lookOf(Object.assign({}, TELL, { chapter, beatsIn: 20, p: 0.6 }), { at: 20, variant: 1 }), end = leaving(L, 1);
+    assert.equal(leaving(L, 0), L);
+    let last = L;
+    for (let i = 1; i <= 160; i++) {
+      const o = leaving(L, i / 160);
+      for (const k of Object.keys(o) as Array<keyof Look>) {
+        const way = Math.max(Math.abs(end[k] - L[k]), 1);
+        assert.ok(Math.abs(o[k] - last[k]) <= 0.1 * Math.max(way, Math.abs(L[k])), chapter + ' ' + k + ' at ' + i);
+      }
+      last = o;
+    }
+  }
+});
