@@ -2,7 +2,10 @@
 // by name, at its place, with its bar and its minute; a boundary the map doubts says so.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMap, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { buildMap, Correction, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { barOf, clock, correctionOf, picture, scaleOf, sheet, unusable } from '../tools/map-drawing';
 import { madeUp, phrasesOf, Section } from './made-up-tracks';
 
@@ -77,6 +80,55 @@ test('a map as a correction to edit: written back as it is it gives the same cha
   c.starts[1].bar += 4;
   want[1] += 16;
   assert.deepEqual(starts(buildMap(a, [c])), want);
+});
+
+test('a drop moved alone stays a whole drop, whatever peak stands beside it in the file', function () {
+  const a = madeUp(TRACK, { pickup: 2 }), m = buildMap(a); // build 73, drop 81, peak 85
+  const written = correctionOf(a, m).starts, copy = written.filter(function (s) { return s.chapter !== 'peak'; });
+  const at = copy.findIndex(function (s) { return s.chapter === 'drop'; });
+  const withPeak = function (bar: number): Correction['starts'] { // an older file, or one typed by hand
+    return copy.slice(0, at + 1).concat([{ chapter: 'peak', bar }], copy.slice(at + 1));
+  };
+  const files: [string, Correction['starts']][] = [["the tool's own entry", written], ['with the peak it once wrote', withPeak(85)], ['with a peak typed far off', withPeak(99)]];
+  const wrong: string[] = [];
+  for (const [name, starts] of files) {
+    for (const by of [0, 2, 4, 8, 12, -2, -4, -8]) {
+      const moved = starts.map(function (s) { return s.chapter === 'drop' ? { chapter: s.chapter, bar: s.bar + by } : s; });
+      const file = [{ id: a.id, starts: moved }], c = buildMap(a, file).chapters, i = c.findIndex(function (k) { return k.chapter === 'drop'; });
+      const got = c.map(function (k) { return k.chapter + ' ' + barOf(a, k.fromBeat); }).join(', ');
+      const good = i > 0 && barOf(a, c[i].fromBeat) === 81 + by && c[i].toBeat - c[i].fromBeat === 16 && c[i + 1].chapter === 'peak'
+        && c.filter(function (k) { return k.chapter === 'peak'; }).length === 1;
+      if (!good) wrong.push(`${name}, moved by ${by}: ${got}`);
+      if (unusable(file).length) wrong.push(`${name}, moved by ${by}: named as a slip: ${unusable(file).join('; ')}`);
+    }
+  }
+  if (written.length !== copy.length) wrong.push('the tool writes a peak that the map makes from the drop by itself');
+  assert.equal(wrong.length, 0, '\n' + wrong.join('\n'));
+});
+
+test('the check names a correction that loses a drop, cuts it, or builds after it', function () {
+  const a = madeUp(TRACK), bars = a.beats.length / 4;
+  const base: Correction['starts'] = [{ chapter: 'intro', bar: 1 }, { chapter: 'groove', bar: 17 }, { chapter: 'breakdown', bar: 49 }];
+  const table: [string, Correction['starts'], RegExp][] = [
+    ['lost', [{ chapter: 'drop', bar: 81 }, { chapter: 'outro', bar: 81 }], /drop at bar 81.*lost/],
+    ['cut', [{ chapter: 'drop', bar: 81 }, { chapter: 'breakdown', bar: 83 }], /drop at bar 81.*cut/],
+    ['before its build', [{ chapter: 'build', bar: 73 }, { chapter: 'drop', bar: 69 }], /build at bar 73.*after the drop/],
+    ['past the end', [{ chapter: 'drop', bar: bars + 1 }], new RegExp('drop at bar ' + (bars + 1))],
+  ];
+  for (const [name, more, want] of table) {
+    const file = [{ id: a.id, starts: base.concat(more) }], said = unusable(file, [a]);
+    assert.ok(said.length === 1 && want.test(said[0]), `${name}: ${said.join('; ') || 'nothing said'}`);
+    assert.equal(buildMap(a, file).source, 'computed', name + ': the show does not play it');
+  }
+  assert.deepEqual(unusable([{ id: a.id, starts: base.concat([{ chapter: 'drop', bar: 81 }, { chapter: 'outro', bar: 85 }]) }], [a]), []);
+});
+
+test('the tool makes no folder it then refuses', function () {
+  const root = path.join(__dirname, '..', '..'), inside = path.join(root, 'dist', 'refused', 'maps');
+  const run = spawnSync('node', [path.join(root, 'tools', 'map-picture.mjs'), 'none.json', '--out', inside], { encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stderr);
+  assert.ok(/outside/.test(run.stderr), run.stderr);
+  assert.ok(!fs.existsSync(path.join(root, 'dist', 'refused')), 'the folder is there');
 });
 
 test('a slip in the corrections file is named', function () {

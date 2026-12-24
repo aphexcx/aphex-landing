@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMap, Correction, readAnalysis, storyAt, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
+import { unusable } from '../tools/map-drawing';
 import { madeUp, Options, phrasesOf, Section } from './made-up-tracks';
 
 /** 'intro 1, groove 17': each chapter and the bar it starts in (bar 1: the first downbeat; a pickup belongs to it). */
@@ -296,18 +297,10 @@ test('a correction replaces the computed chapters', function () {
   assert.equal(chapters(m, a), 'intro 1, groove 9, breakdown 50, build 60, drop 79, peak 83, outro 100', 'a drop is 16 beats, then the peak');
   assert.equal(m.source, 'corrected');
   assert.ok(m.chapters.every(function (c) { return c.confidence === 1; }));
-  // out of order, only from the middle on, twice the same, a bar the track does not have
-  m = buildMap(a, fix([
-    { chapter: 'drop', bar: 81 }, { chapter: 'breakdown', bar: 49 }, { chapter: 'breakdown', bar: 57 },
-    { chapter: 'outro', bar: 4000 }, { chapter: 'groove', bar: NaN },
-  ]));
+  // out of order, only from the middle on, twice the same
+  m = buildMap(a, fix([{ chapter: 'drop', bar: 81 }, { chapter: 'breakdown', bar: 49 }, { chapter: 'breakdown', bar: 57 }]));
   whole(m, a, 'a rough correction');
   assert.equal(chapters(m, a), 'intro 1, breakdown 49, drop 81, peak 85');
-  // typed by hand: a chapter there is no name for, an entry without an id or without starts
-  const slips = [{ starts: [{ chapter: 'drop', bar: 9 }] }, { id: a.id }, null] as unknown as Correction[];
-  m = buildMap(a, fix([{ chapter: 'groove', bar: 9 }, { chapter: 'Drop' as never, bar: 20 }, { chapter: 'brakedown' as never, bar: 30 }]).concat(slips));
-  assert.equal(chapters(m, a), 'intro 1, groove 9');
-  assert.equal(buildMap(a, slips).source, 'computed');
   // the last one for a track wins; another track's, and one that says nothing, change nothing
   m = buildMap(a, fix([{ chapter: 'groove', bar: 1 }]).concat(fix([{ chapter: 'peak', bar: 1 }])));
   assert.equal(chapters(m, a), 'peak 1');
@@ -321,6 +314,39 @@ test('a correction replaces the computed chapters', function () {
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(1))).source, 'corrected');
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(-1))).source, 'corrected');
   assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(9))).source, 'computed');
+});
+
+test('a slip in the corrections file never throws: the show plays the computed map, and the check names the slip', function () {
+  const a = madeUp(PLAIN), good = { chapter: 'groove', bar: 9 };
+  const entries: [string, unknown][] = [
+    ['null', null], ['a number', 5], ['a word', 'drop at 81'], ['a list', [good]], ['nothing in it', {}],
+    ['no id', { starts: [good] }], ['an id that is a number', { id: 5, starts: [good] }], ['an id that is a list', { id: [a.id], starts: [good] }],
+    ['no starts', { id: a.id }], ['starts null', { id: a.id, starts: null }], ['starts an object', { id: a.id, starts: { drop: 81 } }],
+    ['starts a word', { id: a.id, starts: 'drop' }], ['starts empty', { id: a.id, starts: [] }],
+    ['a null start', { id: a.id, starts: [good, null] }], ['a start that is a number', { id: a.id, starts: [good, 81] }],
+    ['a start without a bar', { id: a.id, starts: [good, { chapter: 'drop' }] }], ['a start without a chapter', { id: a.id, starts: [good, { bar: 81 }] }],
+    ['a chapter misspelt', { id: a.id, starts: [good, { chapter: 'brakedown', bar: 49 }] }], ['a chapter in capitals', { id: a.id, starts: [good, { chapter: 'Drop', bar: 81 }] }],
+    ['a chapter that is an object', { id: a.id, starts: [good, { chapter: {}, bar: 81 }] }],
+    ['a bar in quotes', { id: a.id, starts: [good, { chapter: 'drop', bar: '81' }] }], ['bar 0', { id: a.id, starts: [good, { chapter: 'drop', bar: 0 }] }],
+    ['a bar the track does not have', { id: a.id, starts: [good, { chapter: 'drop', bar: 811 }] }],
+  ];
+  const wrong: string[] = [];
+  const look = function (name: string, file: unknown): void {
+    try { if (buildMap(a, file as Correction[]).source !== 'computed') wrong.push(name + ': the map used it'); } catch (e) { wrong.push(name + ': buildMap threw ' + e); }
+    try { if (!unusable(file, [a]).length) wrong.push(name + ': nothing said'); } catch (e) { wrong.push(name + ': the check threw ' + e); }
+  };
+  for (const [name, entry] of entries) look(name, [entry]);
+  for (const file of [null, {}, 'x', 5]) look('the whole file is ' + JSON.stringify(file), file);
+  assert.equal(wrong.length, 0, '\n' + wrong.join('\n'));
+  // a good entry for the track still counts beside a bad one
+  const both = [{ id: a.id, starts: [good] }, { id: a.id, starts: [null] }, null] as unknown as Correction[];
+  assert.equal(chapters(buildMap(a, both), a), 'intro 1, groove 9');
+});
+
+test('a clean entry into the groove after a short quiet opening is sure', function () {
+  const m = buildMap(madeUp([['pads', 8], ['full', 40], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]]));
+  assert.equal(m.chapters[1].chapter, 'groove');
+  assert.ok(m.chapters[1].confidence >= 0.7, 'the groove: ' + m.chapters[1].confidence.toFixed(2));
 });
 
 test('a track from JSON: its bands and its voice are base64 there', function () {
