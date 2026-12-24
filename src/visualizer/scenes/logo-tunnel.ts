@@ -581,6 +581,10 @@ float ribs(vec3 ro, vec3 rd, vec2 c, float tw, float P, float W, out float m) {
 struct Hit { float t; float m; vec3 p; vec3 n; vec2 q; };
 // m: 0 wall, 1 rib inner, 2 rib end, 3 gate inner, 4 gate end
 Hit tunnel(vec3 ro, vec3 rd) {
+  if (uWalls.x > 9e4) {                                 // no walls anywhere (after the drop): nothing to trace
+    Hit none; none.t = 1e6; none.m = 0.0; none.p = ro + rd * 1e6; none.n = vec3(0.0, 0.0, -1.0); none.q = none.p.xy;
+    return none;
+  }
   float tw; vec2 nw, cT, cG;
   shaft(ro, rd, tw, nw, cT, cG);
   Hit h; h.t = tw; h.m = 0.0;
