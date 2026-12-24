@@ -1048,7 +1048,8 @@ export function lookOf(s: Told, n: Now): Look {
     L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))) * lerp(1.05, 0.90, p); L.deep = p; L.roll = [0, 0.10, -0.08, 0][v];
     L.leanX = [0, 0.12, -0.12, 0.20][v]; L.leanY = [0, -0.12, 0.16, 0.05][v];
     L.open = 1; L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [3.0, 3.2, 3.1, 3.3][v], ease(L.folds / 6));
-    L.edge = 0.38; L.glow = 0.7; L.shafts = 0.26; L.glints = 0.8;
+    // (lit softly: on the beat, in a pale palette, it must stay under the drop and the palace)
+    L.edge = 0.34; L.glow = 0.38; L.room = 0.55; L.heart = 0.5; L.bloom = 0.42; L.shafts = 0.16; L.glints = 0.8;
   } else if (s.chapter === 'breakdown') {
     L.wave = 0; L.open = 1; L.glass = 1; L.rainbow = 1.1 + 0.4 * more; L.grow = 1 + 0.12 * more;
     // it opens, more and more of its petals wake, and the camera comes nearer, all the way through
@@ -1064,7 +1065,7 @@ export function lookOf(s: Told, n: Now): Look {
     L.el = 0.12 - 0.05 * p; L.dist = lerp(16, 8.8, near); L.aimY = lerp(0, -0.35, one); L.ring = lerp(2.8, 2.4, p); L.size = lerp(2.4, 2.0, p) * (1 - one);
     L.logo = lerp(0.34, 0.20, ease(p * 1.4)); L.logoY = lerp(0, -0.72, one); L.hot = 1.2 + 1.2 * p; L.swing = 1 - p;
     L.gift = 2.0 * one; L.giftY = -1.45; L.seam = 5 * one; L.etch = 6 * one; L.blade = 2.5 + 3.5 * p; L.sheets = 0.35 + 0.30 * p; L.dark = 0.45;
-    L.edge = 0.38 + 0.6 * p; L.glow = 0.8 + 0.8 * p; L.room = 0.8 + 0.5 * p; L.heart = 0.8 + 1.6 * p; L.shafts = 0.26 + 0.10 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.bloom = 0.7 - 0.25 * one; L.charge = one * clamp01((p - 0.5) / 0.5);
+    L.edge = 0.34 + 0.6 * p; L.glow = 0.38 + 1.2 * p; L.room = 0.55 + 0.75 * p; L.heart = 0.5 + 1.9 * p; L.shafts = 0.16 + 0.20 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.bloom = 0.45; L.charge = one * clamp01((p - 0.5) / 0.5);
     // the last beat before a drop that is known: it holds its breath
     if (s.toDrop !== null && s.toDrop < 1) L.dim = 0.85 * ease((1 - s.toDrop) * 3);
   } else if (s.chapter === 'drop') {
