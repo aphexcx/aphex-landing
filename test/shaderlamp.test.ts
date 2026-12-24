@@ -390,6 +390,31 @@ float folds(vec3 q) {
   float h = dot(sin(b), cos(b.yzx));
   return g * 0.45 + (1.0 - sqrt(h * h + 0.03)) * 0.4;
 }
+// The vessels that leave the tube: one in every seventh of the ring, each its own way out. Above 0 inside one
+const float VESSELS = 7.0;
+float vessels(vec3 q) {
+  float rho = length(q.xz), a = atan(q.z, q.x + 1e-6) / TAU * VESSELS, id = floor(a);
+  float th = 0.9 * sin(id * 1.9 + 0.6) + 0.5, z = rho * sin((a - id - 0.5) / VESSELS * TAU);
+  vec2 x = vec2(rho - 1.0, q.y), u = vec2(cos(th), sin(th));
+  float out_ = dot(x, u), off = x.y * u.x - x.x * u.y;
+  float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
+  return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
+}
+// The strings of the heart: from the two poles of the room out to its walls, one in every tenth of the ring, up and
+// down by turns, each with its own sag. The distance to the nearest
+const float STRINGS = 10.0;
+float strings(vec3 q) {
+  float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
+  for (int i = 0; i < 2; i++) {
+    float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
+    float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
+    vec2 di = vec2(cos(an), sin(an));
+    float al = dot(q.xz, di), x = clamp(al / 2.25, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
+    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.25;
+    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.25, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
+  }
+  return best * 0.8;
+}
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
 // How far the walls are: above 0 in the open
 float map(vec3 p) {
@@ -401,6 +426,8 @@ float map(vec3 p) {
   float dl = (length(p - uLogoPos) - uSwell.y) * 3.0;
   d += uSwell.x * exp(-dl * dl);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
+  if (uMore.y > 0.01) d = smax(d, vessels(q), 0.34);
+  if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
   // the tissue parts round the lamp, and round the eye's way to it (which widens to the logo's width)
   vec3 bar = uLogoRot[0] * uLogoScale * 0.8;
   float room = uLogoScale * 0.42 - segment(p, uLogoPos - bar, uLogoPos + bar);
@@ -428,6 +455,26 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     const h = Math.sin(bx) * Math.cos(by) + Math.sin(by) * Math.cos(bz) + Math.sin(bz) * Math.cos(bx);
     return q * 0.45 + (1 - Math.sqrt(h * h + 0.03)) * 0.4;
   };
+  const M = u.uMore.value, drift = u.uDrift.value as number, TAU = 6.28318531;
+  const smax = function (a: number, c: number, k: number): number { const h = Math.max(k - Math.abs(a - c), 0) / k; return Math.max(a, c) + h * h * k * 0.25; };
+  const vessels = function (x: number, y: number, z: number): number {
+    const rho = Math.hypot(x, z), a = Math.atan2(z, x + 1e-6) / TAU * 7, id = Math.floor(a);
+    const th = 0.9 * Math.sin(id * 1.9 + 0.6) + 0.5, q = rho * Math.sin((a - id - 0.5) / 7 * TAU);
+    const out = (rho - 1) * Math.cos(th) + y * Math.sin(th), off = y * Math.cos(th) - (rho - 1) * Math.sin(th);
+    return Math.min((0.17 + 0.05 * Math.sin(id * 2.7)) * M.y - Math.hypot(q, off), out, B.x + 1.3 - out);
+  };
+  const strings = function (x: number, y: number, z: number): number {
+    const a = Math.atan2(z, x + 1e-6) / TAU * 10, id = Math.floor(a);
+    let best = 9;
+    for (let i = 0; i < 2; i++) {
+      const k = id + (i === 0 ? 0 : a - id < 0.5 ? -1 : 1), h = Math.sin(k * 2.399), up = k % 2 === 0 ? 1 : -1, an = (k + 0.5 + 0.28 * h) / 10 * TAU;
+      const cx = Math.cos(an), cz = Math.sin(an), al = x * cx + z * cz, t = Math.min(1, Math.max(0, al / 2.25)), e = 2 * t - 1;
+      const sag = 0.55 + 0.14 * h + 0.05 * Math.sin(TAU * drift * 8 + k), end = 0.35 + 0.5 * h;
+      const c = up * (1.45 + (end - 1.45) * t - sag * (1 - e * e)), slope = (end - 1.45 + 4 * sag * e) / 2.25;
+      best = Math.min(best, Math.hypot(z * cx - x * cz, al - t * 2.25, (y - c) / Math.sqrt(1 + slope * slope)) - (0.012 + 0.006 * h + 0.06 * e * e * e * e) * M.x);
+    }
+    return best * 0.8;
+  };
   const vx = L.x - C.x, vy = L.y - C.y, vz = L.z - C.z, vv = Math.max(vx * vx + vy * vy + vz * vz, 1e-8);
   const e0: P3 = [L.x - R[0] * b, L.y - R[1] * b, L.z - R[2] * b], e1: P3 = [L.x + R[0] * b, L.y + R[1] * b, L.z + R[2] * b];
   return function (x, y, z) {
@@ -441,10 +488,12 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     if (B.y > 0.001) d -= folds(x, y, qz) * B.w * B.y;
     const dl = (Math.hypot(x - L.x, y - L.y, z - L.z) - S.y) * 3;
     d += S.x * Math.exp(-dl * dl) - Math.hypot(Math.sqrt(wx * wx + wz * wz + 0.01) - 1, wy);
+    if (M.y > 0.01) d = smax(d, vessels(x, y, qz), 0.34);
+    if (M.x > 0.01) d = -smax(-d, -strings(x, y, qz), 0.1);
     const px = x - C.x, py = y - C.y, pz = z - C.z, h = Math.min(1, Math.max(0, (px * vx + py * vy + pz * vz) / vv));
     const rx = px - vx * h, ry = py - vy * h, rz = pz - vz * h, k = (rx * R[0] + ry * R[1] + rz * R[2]) * (1 - S.z / (S.z + size * h));
-    const o = Math.max(S.z - Math.hypot(rx - R[0] * k, ry - R[1] * k, rz - R[2] * k), size * 0.42 - segment(x, y, z, e0, e1)), m = Math.max(0.14 - Math.abs(d - o), 0) / 0.14;
-    return Math.max(d, o) + m * m * 0.14 * 0.25;
+    const o = Math.max(S.z - Math.hypot(rx - R[0] * k, ry - R[1] * k, rz - R[2] * k), size * 0.42 - segment(x, y, z, e0, e1));
+    return smax(d, o, 0.14);
   };
 }
 /** How far the eye is from a wall, and whether a wall stands between it and any part of the lamp. */
@@ -548,6 +597,62 @@ test('Shaderlamp: the breath is held in the last beat before a drop that is know
   assert.ok(open > 0.2, 'from the microphone, with no drop known, a build never goes dark');
   assert.ok(light(story('build', 24, 32, { toDrop: 8 })) > 0.2, 'eight beats before it the walls are lit');
   assert.ok(light(story('build', 31.9, 32, { toDrop: 0.1 })) < open * 0.2, 'the walls are dark just before it');
+});
+
+// A value on its way from one chapter to another stays between where it was and where it goes, however the music
+// jumps: a DJ who loops the end of a build, a build of two beats after an outro, every chapter after every other.
+test('Shaderlamp: on the way from one state to the next, no number leaves the range of its two ends', function () {
+  const bpm = 136, per = bpm / 60 / 60;
+  const ways: Array<[string, Array<[Chapter, number, number]>]> = [['the last two beats of a build, looped eight times', []], ['a build of two beats after an outro', [['outro', 40, 60], ['build', 0, 2], ['drop', 0, 16], ['peak', 0, 60]]]];
+  for (let i = 0; i < 8; i++) ways[0][1].push(['build', 30, 32]);
+  ways[0][1].push(['drop', 0, 16]);
+  for (const a of CHAPTERS) for (const b of CHAPTERS) ways.push([a + ' to ' + b, [[a, 4, 24], [b, 0, 12]]]);
+  for (const [name, legs] of ways) {
+    const s = lamp(), o = {} as ReturnType<typeof poseOf>, inner = s as unknown as { cur: Record<string, number> };
+    let beat = 7.31, was: Record<string, number> | null = null;
+    for (const [ch, from, to] of legs) {
+      const held = was ? Object.assign({}, was) : null;
+      for (let b = from; b < to; b += per) {
+        beat += per;
+        const st = story(ch, b, Math.max(to, 32), { entered: b === from });
+        s.update(told(bpm, beat, beat, 1 / 60, st, { variant: 1 }));
+        poseOf(st, 1, o);
+        for (const k of Object.keys(o) as Array<keyof typeof o>) {
+          const x = inner.cur[k], lo = Math.min(o[k], held ? held[k] : o[k]), hi = Math.max(o[k], held ? held[k] : o[k]);
+          assert.ok(x >= lo - 1e-9 && x <= hi + 1e-9, name + ', ' + ch + ' at beat ' + b.toFixed(1) + ': ' + k + ' is ' + x.toFixed(3) + ', outside ' + lo.toFixed(3) + ' to ' + hi.toFixed(3));
+        }
+      }
+      was = Object.assign({}, inner.cur);
+    }
+  }
+});
+
+test('Shaderlamp: brought back without enter(), it shows what a fresh one shows', function () {
+  for (const ch of CHAPTERS) {
+    const old = lamp(), young = lamp();
+    for (let i = 0; i < 200; i++) old.update(told(136, 100 + i / 27, 100 + i / 27, 1 / 60, story('peak', i / 27, 32)));
+    for (let i = 0; i < 20; i++) {
+      const f = told(136, 300 + i / 27, 300 + i / 27, 1 / 60, story(ch, 8 + i / 27, 32));
+      old.update(f); young.update(f);
+      assert.deepEqual(ownUniforms(old), ownUniforms(young), ch + ', frame ' + i);
+    }
+  }
+});
+
+// Whatever is wrapped is periodic where the picture reads it: across each wrap the walls are the same walls.
+test('Shaderlamp: no wall jumps where a clock is wrapped (the flow, the slow drift)', function () {
+  for (const ch of ['groove', 'breakdown'] as Chapter[]) for (const clockName of ['uFlow', 'uDrift']) {
+    const s = lamp();
+    s.update(told(136, 40.3, 40.3, 1 / 60, story(ch, 20, 32)));
+    const u = s.material.uniforms, at = function (x: number): number[] {
+      u[clockName].value = x;
+      const map = walls(s), out: number[] = [];
+      for (let i = 0; i < 200; i++) out.push(map(1.3 * Math.sin(i * 1.7), 0.5 * Math.sin(i * 2.3), 1.3 * Math.cos(i * 1.7) - 0.2));
+      return out;
+    };
+    const a = at(0.99999), b = at(0);
+    a.forEach(function (x, i) { assert.ok(Math.abs(x - b[i]) < 1e-3, ch + ', ' + clockName + ': a wall jumped by ' + (x - b[i])); });
+  }
 });
 
 test('Shaderlamp: the vein map repeats both ways round, covers the skin, and is the same every time', function () {
