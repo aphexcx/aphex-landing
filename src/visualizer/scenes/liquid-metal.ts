@@ -13,7 +13,7 @@
 //   outro      the sea lies down, the letters melt until only their outline shows on it; now and then one more drop
 //
 // Its own exit and entrance, in any chapter: the metal drains away to the middle of the pool, and pours back out
-// from there across the pool's bare floor.
+// from there across the pool's bare floor. Coming in at the start of a track, it spreads from the intro's first drop.
 //
 // The passes: A the ripples (a wave equation on a grid), B the metal's height baked for the ray march, C the picture
 // (the metal, the letters, everything in the air, traced), Image the lens (depth of field, edges, tone).
@@ -915,7 +915,7 @@ const GLIDE: { [c in Chapter]: number } = { intro: 6, groove: 6, breakdown: 14, 
 const MOVES: Moves = {
   exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
   arrive: {
-    drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' },
+    drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' },
     return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' },
   },
 };
@@ -1181,7 +1181,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         }
         const far = s.chapter === 'intro' ? 0 : 1;
         const px = o.lx + far * (rnd(n, 1 + i) - 0.5) * (s.chapter === 'outro' ? 0.9 : i ? 0.5 : 0.1), py = o.ly + far * (s.chapter === 'outro' ? (rnd(n, 5) < 0.5 ? -0.27 : 0.27) : i ? 0.16 : 0);
-        const size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.036 : 0.028) : 0.026) * (i ? 0.7 : 1) * pourSureAt(front, px, py);
+        // coming in after another show, the first drop of the intro falls on the bare floor, and the metal of its own
+        // entrance spreads from where it lands
+        const brings = s.chapter === 'intro' && n === 0 && age < 0 && f.own && f.exit === 0;
+        const size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.036 : 0.028) : 0.026) * (i ? 0.7 : 1) * (brings ? 1 : pourSureAt(front, px, py));
         slot.set(px, py, s.chapter === 'breakdown' ? age * 0.8 : age * 1.1, size);
         if (age >= 0 && lastAge[i] < 0) push(px, py, s.chapter === 'breakdown' ? 0.8 : 1.5, 2.6);
         if (age >= 2.6 && lastAge[i] < 2.6 && lastAge[i] >= 0) push(px, py, 0.5, 2); // the column falls back

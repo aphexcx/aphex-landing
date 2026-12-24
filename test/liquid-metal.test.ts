@@ -397,7 +397,7 @@ test('story: it declares that it tells its own, and draws its own drop', functio
 test('moves: the drain at a breakdown and a phrase, the pour at a breakdown, a return, a phrase and on a drop', function () {
   const m = liquidMetal().moves;
   assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } });
-  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
+  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
 });
 
 // Every way a frame says 'no own move of mine now': every uniform is exactly that of the show simply playing.
@@ -418,7 +418,7 @@ test('moves: at rest it draws exactly its usual picture, the pour skipped, in ev
 const MOVES: Array<{ name: string; side: 'exit' | 'arrive'; moment: Moment; beats: number }> = [
   { name: 'the drain at a breakdown', side: 'exit', moment: 'break', beats: 8 },
   { name: 'the drain at a phrase', side: 'exit', moment: 'phrase', beats: 4 },
-  { name: 'the pour at a breakdown', side: 'arrive', moment: 'break', beats: 12 },
+  { name: 'the pour at a breakdown', side: 'arrive', moment: 'break', beats: 8 },
   { name: 'the pour at a return', side: 'arrive', moment: 'return', beats: 3 },
   { name: 'the pour at a phrase', side: 'arrive', moment: 'phrase', beats: 6 },
   { name: 'the flood on a drop', side: 'arrive', moment: 'drop', beats: 1 },
@@ -480,6 +480,18 @@ test('moves\' ends: an exit leaves no metal and an entrance begins with none; at
       assert.deepEqual([u.lmBeads[0], u.lmCrown[1], u.lmRing[1], u.lmGiant[3], u.lmFall[3], u.lmFall[7], u.lmFall[11], u.lmFall[15]], [0, 0, 0, 0, 0, 0, 0, 0], c);
     } });
   });
+});
+
+test('moves: coming in after another show, the first drop falls while the floor is still bare, and the metal spreads from where it lands', function () {
+  // the page gives the hand-over four beats, then plays the entrance
+  const change = function (beat: number): Change { return beat >= 12 ? {} : { own: true, moment: 'phrase', moveBeats: 8, arrive: Math.max(0, beat - 4) / 8 }; };
+  let falling = 0, landed = -1;
+  play([['intro', 16]], { mic: true, change, each: function (u, f) {
+    if (f.beats < 4 && u.lmFall[3] > 0 && u.lmFall[2] < 0) falling++;
+    if (landed < 0 && u.lmFront[0] > 0) landed = f.beats;
+  } });
+  assert.ok(falling > 60, 'the drop is seen falling for ' + falling + ' frames before the entrance');
+  assert.ok(Math.abs(landed - 4) < 0.1, 'the metal comes as it lands: beat ' + landed);
 });
 
 test('moves: every part of the metal is behind the front, and the front\'s terms are skipped at rest', function () {
