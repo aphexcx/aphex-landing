@@ -225,7 +225,7 @@ export function lengthOf(s: Story, or: number): number {
 /** The intro's steps in beats: one cube until `row`, a row until `all`, the letters until `out`, then everywhere. */
 export function introSteps(s: Story): { row: number; all: number; out: number; end: number } {
   const n = lengthOf(s, 16);
-  return { row: Math.min(8, n * 0.22), all: Math.min(18, n * 0.44), out: Math.min(32, n * 0.64), end: n };
+  return { row: Math.min(8, n * 0.3), all: Math.min(18, n * 0.5), out: Math.min(32, n * 0.7), end: n };
 }
 /** How much of the lattice has come in an intro, 0..1. */
 export function introFill(s: Story): number {
@@ -250,12 +250,13 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       out.z = -(HOME - out.ld);
       out.lyaw *= q; out.ltilt = lerp(0.42, out.ltilt, ease(q * 1.4));
       out.lamp = lerp(0.12, 1, fill); out.back = lerp(0, 1, fill); out.haze = lerp(0.12, 1, fill); out.edge = lerp(0.2, 1, fill); out.lit = lerp(0.1, 1, ease((q - 0.25) * 1.8));
-      out.sun = lerp(1.3, 0.25, ease(q)); out.fogB = lerp(8, FAR + 1, ease(fill * 1.5)); out.bloom = lerp(0.6, 0.8, q);
+      out.sun = lerp(1.3, 0, ease(q)); out.fogB = lerp(8, FAR + 1, ease(fill * 1.5)); out.bloom = lerp(0.6, 0.8, q);
       out.studio = 1 - ease((b - t.all) / Math.max(1, t.out - t.all)); out.above = 1 - fill;
       out.air = lerp(0.12, 1, fill); out.halo = ease((b - t.all) / Math.max(1, t.out - t.all));
       break;
     }
     case 'groove':
+      out.lamp = 0.9; out.back = 0.8; out.sun = 0; // (no light from the sky: no shadow map to draw)
       out.roll = [0.32, 0.75, 0.2, 0.5][v] * w([64, 96, 64, 80][v], [0, 0.2, 0.5, 0.7][v]);
       out.yaw = 0.1 * w(48, 0.1); out.pitch = 0.07 * w(56, 0.4);
       out.x = 0.3 * w(40); out.y = 0.22 * w(36, 0.25);
@@ -283,7 +284,7 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       const hit = Math.exp(-b * 1.4);
       out.fov = 53 + 17 * hit; out.z = -0.5 + 1.3 * ease(b / 16); out.roll = 0.05 * w(32) * (1 - hit);
       out.ld = 8.6 - 1.2 * hit; out.lw = wide(0.88 + 0.05 * more); out.lyaw = 0.09 * w(16); out.ltilt = 0.05 * w(12, 0.3);
-      out.sun = 0.55; out.lamp = 0.7; out.back = 1.2; out.haze = 1.1; out.bloom = 0.55; out.lit = 0.95; out.stars = 1; out.horizon = 0.5 * ease((b - 4) / 10); out.fogA = 4; out.fogB = 34;
+      out.sun = 0.6; out.lamp = 0.55; out.back = 1; out.haze = 1; out.bloom = 0.62; out.stars = 1; out.horizon = 0.5 * ease((b - 4) / 10); out.fogA = 4; out.fogB = 34;
       break;
     }
     case 'peak':
@@ -441,7 +442,7 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
   vec3 bd = uLogoPos - uLogoZ * 0.6 - vW;
   float bl = max(length(bd), 1e-3), bs = bl * 2.5 / max(uWall.w, 0.5);
   bd /= bl;
-  col += uColB * (max(dot(N, bd), 0.0) * 0.4 + pow(max(dot(reflect(-bd, N), -V), 0.0), 16.0) * 1.4) / (1.0 + bs * bs * 0.08) * (0.6 + 0.8 * uKick) * uLight.z * ao;
+  col += uColB * (max(dot(N, bd), 0.0) * 0.2 + pow(max(dot(reflect(-bd, N), -V), 0.0), 16.0) * 1.4) / (1.0 + bs * bs * 0.08) * (0.6 + 0.8 * uKick) * uLight.z * ao;
   // mirrors: the cubes around it, and the logo itself, sharp
   vec3 R = reflect(V, N);
   float fr = 0.06 + 0.94 * pow(max(1.0 - max(dot(-V, N), 0.0), 0.0), 5.0);
@@ -460,7 +461,7 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
     vec2 g = textureLod(uLogo, uv, 2.0 + rough * 6.0).rg * inb.x * inb.y;
     mir += uColA * (g.r * 2.4 + g.g * 0.5) * uWall.z;
   }
-  col += mir * mix(fr, 1.0, 0.16) * mix(0.4, 1.0, ao) * (1.0 - 0.6 * pt.x);
+  col += mir * mix(fr, 1.0, 0.11) * mix(0.4, 1.0, ao) * (1.0 - 0.6 * pt.x);
   // the light behind the wall comes through its cracks: brightest where the letters stand behind it
   if (uWall.x > 0.001) {
     float k = dot(uLogoPos - cameraPosition, uLogoZ) / min(dot(V, uLogoZ), -1e-3);
@@ -469,7 +470,7 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
     float m = textureLod(uLogo, uv, 2.5).r * step(abs(lq.x), 1.0) * step(abs(lq.y), 0.25);
     float wide = exp(-dot(lq * vec2(0.8, 2.2), lq * vec2(0.8, 2.2)));
     float side = 1.0 - smoothstep(0.35, 0.95, abs(N.z));
-    float lk = side * exp(-(p.z + 1.0) * 0.8) + 0.18 * edge + 0.03 * m;
+    float lk = side * exp(-(p.z + 1.0) * 0.8) + 0.18 * edge;
     col += mix(uColB, mix(uColA, vec3(1.0), 0.3), m) * lk * (0.10 * wide + 3.4 * m) * uWall.x * (0.7 + 0.6 * uKick);
   }
   col += hue * (edge * (0.06 + glow) + pt.x * (0.03 + 0.7 * glow) + 0.05 * glow * (0.3 + 0.7 * pt.y)) * uLight.w * lit;
@@ -525,6 +526,7 @@ void main() {
   float px = dist * uPix / vR.y;                 // a pixel, in the cube's own units (its half size is 1)
   float edge = smoothstep(0.88 - px, 0.97, m2) / (1.0 + px * 5.0);
   float fog = foggy(dist);
+  if (fog > 0.985 && vR.z < 0.5) { gl_FragColor = vec4(air(V), 1.0); return; } // the haze hides it: nothing of it is worth its light
   vec3 col;
   if (vR.z > 0.5) {
     // ---- one of the logo's cubes: once it is lit it glows; its front is what the room reads ----
@@ -535,7 +537,7 @@ void main() {
     float front = smoothstep(0.5, 0.95, dot(N, uLogoZ));
     c = mix(c, vec3(1.0), 0.18 * front);
     float wv = exp(-sq((lq.x * 2.5 - uWave) * 1.6));
-    col = c * (0.20 + 0.42 * front - 0.16 * edge * front + 0.18 * uKick + 0.35 * wv) * (0.75 + vC.y);
+    col = c * (0.24 + 0.62 * front - 0.30 * edge * front + 0.20 * uKick + 0.40 * wv) * (0.82 + 0.30 * vR.x) * (0.85 + vC.y);
     vec3 R = reflect(V, N);
     float fr = 0.05 + 0.95 * pow(max(1.0 - max(dot(-V, N), 0.0), 0.0), 5.0);
     vec3 h = normalize(uSunDir - V * 1.0001);
@@ -670,7 +672,7 @@ void main() {
   float len = (0.035 + 0.025 * uKick + 0.02 * uDrop) * 1.5, acc = 0.0, w = 1.5;
   for (int i = 1; i <= 8; i++) {
     vec2 rp = vP * (1.0 - float(i) * len), uv = vec2(rp.x * 0.5 + 0.5, rp.y * 2.0 + 0.5);
-    if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) acc += textureLod(uLogo, uv, 2.0).g * w;
+    if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) acc += textureLod(uLogo, uv, 2.0 + 0.45 * float(i)).g * w;
     w *= 0.8;
   }
   col += mix(uColA, uColB, 0.35) * acc * smoothstep(0.0, 0.03, sd) * 0.055 * (0.6 + 0.35 * uKick + 0.25 * uBeat);
@@ -1318,7 +1320,7 @@ export class DancingCubes implements Scene {
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
         const key = Math.floor(p.gx[i] / KEY), age = this.keyAge[key] - Math.max(0, 2 - z0) * 0.022, v = this.keyVel[key];
-        if (age > 0 && v > 0) { const e = (1 - Math.exp(-age * 14)) * Math.exp(-age * 1.1) * v; h -= 0.3 * e; glow += 1.5 * e; }
+        if (age > 0 && v > 0) { const e = (1 - Math.exp(-age * 14)) * Math.exp(-age * 1.1) * v; h -= 0.3 * e; glow += 2.4 * e; }
         if (p.gx[i] % KEY === 0) h -= 0.05; // the gap between two keys
       }
       // it leans with the water (half the angle, the way a quaternion wants it)
@@ -1379,7 +1381,7 @@ export class DancingCubes implements Scene {
       if (gl === 2) lz += V * 0.35 * kick * (r > 0.6 ? 1 : 0.15);
       if (ch === 'intro') {
         // one cube; the row it stands in, outwards; then the other rows
-        const at = gx === 0 && gy === 0 ? (gl === 2 ? -0.1 : 0.3 * st.row) : gy === 0 ? lerp(st.row, st.all * 0.94, Math.abs(gx) / 37) : lerp(st.all, st.out, clamp01((Math.abs(gy) - 1) / 7 + 0.12 * r));
+        const at = gx === 0 && gy === 0 ? (gl === 2 ? -0.1 : st.row) : gy === 0 ? lerp(st.row, st.all * 0.94, Math.abs(gx) / 37) : lerp(st.all, st.out, clamp01((Math.abs(gy) - 1) / 7 + 0.12 * r));
         const x = b - Math.floor(at * 4) / 4, hero = gx === 0 && gy === 0;
         if (x <= 0) { half = 0; ly += (hero ? 7 : 26) * V; } // it waits over its place
         else {

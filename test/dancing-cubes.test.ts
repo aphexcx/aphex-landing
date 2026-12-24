@@ -325,7 +325,7 @@ for (const length of [16, 64, 416]) test('Dancing Cubes, an intro of ' + length 
   const marks = [t.row * 0.28, t.row * 0.95, t.all, t.out + 1, length - 0.5];
   for (const m of marks) { const q = cubes(); play(q, 'intro', 4, Math.min(m, 3), { length, at: Math.max(0, m - 3) }); log.push([shown(q, NE, q.N), shown(q)]); }
   assert.deepEqual(log[0], [1, 0], 'one cube: ' + log[0]);
-  assert.ok(log[1][0] <= 3 && log[1][1] === 0, 'still one place: ' + log[1]);
+  assert.deepEqual(log[1], [1, 0], 'still one: ' + log[1]);
   assert.ok(log[2][0] >= row * 0.9 && log[2][0] < total * 0.4, 'a row: ' + log[2]);
   assert.equal(log[3][0], total, 'the letters are whole');
   assert.ok(log[4][1] > NE * 0.55, 'they are everywhere: ' + log[4]);
