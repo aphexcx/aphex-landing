@@ -1381,8 +1381,8 @@ export class FractalPyramid implements Scene {
 
     // ---- the gift ----
     u.uGift.value.set(Math.max(L.gift, 0), L.giftY + L.bob * Math.sin(flow * 0.2), L.open, this.turn + shake * 1.2 * Math.sin(t * 61));
-    u.uEtch.value = L.etch; u.uSeam.value = L.seam; u.uGiftDark.value = clamp01(L.dark); u.uCharge.value = L.charge; u.uGiftShow.value = clamp01(L.gift * 4); u.uBlade.value = L.blade;
-    u.uBladeLight.value = clamp01(L.gift * 3) * (1 - clamp01(L.open * 6)) * clamp01(L.blade) * L.rays2;
+    u.uEtch.value = L.etch; u.uSeam.value = L.seam; u.uGiftDark.value = clamp01(L.dark); u.uCharge.value = L.charge; u.uGiftShow.value = clamp01(L.gift * 1.2); u.uBlade.value = L.blade;
+    u.uBladeLight.value = clamp01(L.gift * 1.2) * (1 - clamp01(L.open * 6)) * clamp01(L.blade) * L.rays2;
 
     // ---- the crystals ----
     const c = this.chain, form = function (k: number): number { return c[Math.min(k, c.length - 1)].form; }, gone = function (k: number): number { return k < c.length ? c[k].gone : 0; };
