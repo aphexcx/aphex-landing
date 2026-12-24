@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { CITY, IsoCity, planCity } from '../src/visualizer/scenes/iso-city';
+import { CITY, IsoCity, planCity, RANGE } from '../src/visualizer/scenes/iso-city';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -188,7 +188,7 @@ for (const row of ROWS) test('Iso City, every chapter: ' + row.name, function ()
       s.update(Object.assign({ audio: audio(fr.a), t: fr.beats / 2, beats: fr.beats, travel: fr.travel, dt: fr.dt, colors, variant: fr.variant, story: tell(ch, i, 4) }, AT_REST));
       finite(s, ch);
       assert.ok(s.u.uClock.value >= 0 && s.u.uClock.value < 64, 'the beat mod 64: ' + s.u.uClock.value);
-      assert.ok(s.u.uTile.value.x >= 0 && s.u.uTile.value.x <= CITY, 'the view stays in the tile');
+      assert.ok(s.u.uTile.value.x >= 0 && s.u.uTile.value.x <= RANGE, 'the view stays in its range');
     });
   }
 });
@@ -329,6 +329,52 @@ test('Iso City, outro: the windows go dark street by street, and never all of th
 test('Iso City: a second drop raises the stakes', function () {
   const tall = [1, 2].map(function (drops) { const s = city(); play(s, 'peak', 0, 8, { more: { drops } }); return mean(heights(s)); });
   assert.ok(tall[1] > tall[0] * 1.03, tall.join(' then '));
+});
+
+test('Iso City, build: on the last beat before a drop that is known the city goes dark, and not before; unknown, never', function () {
+  for (const known of [true, false]) {
+    const s = city();
+    let beat = play(s, 'breakdown', 0, 24), lit = 0, before = 1, last = 1;
+    beat = play(s, 'build', beat, 16, { each: function (at) {
+      if (at < 1) lit = 0;
+      const now = mean(channel(s, 1));
+      if (at > 14 && at < 14.98) before = Math.min(before, now);
+      if (at > 15.4) last = Math.min(last, now);
+      lit = Math.max(lit, now);
+    }, change: known ? function (at) { return { story: tell('build', at, 16, { toDrop: 16 - at }) }; } : undefined });
+    assert.ok(before > lit * 0.9, 'the lights are on up to it: ' + before + ' of ' + lit);
+    assert.ok(known ? last < lit * 0.12 : last > lit * 0.9, 'toDrop ' + (known ? 'known' : 'not known') + ': ' + last + ' of ' + lit);
+    assert.ok(s.u.uGlow.value.x > 0.5, 'the logo stays lit');
+  }
+});
+
+test('Iso City: in four minutes of groove or peak the camera travels to many sights, and never leaps', function () {
+  for (const ch of ['groove', 'peak'] as Chapter[]) {
+    const s = city(), q = planCity().sights, near = new Set<number>();
+    let last: THREE.Vector4 | null = null, worst = 0;
+    for (let phrase = 0; phrase < 35; phrase++) play(s, ch, phrase * 16, 16, { dt: 1 / 30, variant: phrase, length: 560, each: function () {
+      const t = s.u.uTile.value, w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
+      if (last) worst = Math.max(worst, Math.hypot(w(t.x - last.x), w(t.y - last.y)));
+      last = t.clone();
+      q.forEach(function (p, i) { if (Math.hypot(w(p[0] - t.x), w(p[1] - t.y)) < 3) near.add(i); });
+    } });
+    assert.ok(near.size >= 8, ch + ': it saw ' + near.size + ' of ' + q.length + ' sights');
+    assert.ok(worst < 0.35, ch + ': it moved ' + worst.toFixed(2) + ' units in one frame of a thirtieth');
+  }
+});
+
+test('Iso City: the square is a block of its own, clear of the rails, the canal and every landmark', function () {
+  const p = planCity();
+  assert.ok(p.squares.length > 30, 'there is always one near: ' + p.squares.length);
+  for (const [x, z] of p.squares) {
+    for (const [sx, sz] of p.sights.slice(5)) assert.ok(x !== sx || z !== sz, 'a landmark stands at ' + x + ', ' + z);
+    assert.ok(Math.abs(x - 40) > 3 && Math.abs(x - 25) > 3 && Math.abs(z - 45) > 3);
+  }
+});
+
+test('Iso City, a second breakdown: more lanterns go up than in the first', function () {
+  const up = [0, 1].map(function (drops) { const s = city(); play(s, 'breakdown', 0, 32, { more: { drops } }); return s.u.uLanterns.value; });
+  assert.ok(up[0] > 0.3 && up[1] > up[0] * 1.6, up.join(' then '));
 });
 
 test('Iso City: the camera never sees the city twice, on a wide screen too', function () {
