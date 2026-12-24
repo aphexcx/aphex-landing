@@ -1224,7 +1224,7 @@ const WANTS = ['ash', 'storm', 'tight', 'big', 'fire', 'coal', 'wings', 'fold', 
 const AT_HOME: Readonly<Want> = { ash: 0, storm: 0, tight: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0, fill: 1, rise: 0, rage: 0, cool: 0 };
 /** How many beats each takes for its whole way (a change of 1), going up and going down. */
 const PACE: Readonly<Record<keyof Want, readonly [number, number]>> = {
-  ash: [14, 5], storm: [10, 4], tight: [5, 5], big: [5, 7], fire: [3, 14], coal: [24, 4], wings: [9, 9], fold: [18, 5],
+  ash: [14, 5], storm: [10, 4], tight: [5, 5], big: [5, 7], fire: [3, 14], coal: [14, 4], wings: [9, 9], fold: [12, 5],
   fill: [8, 8], rise: [18, 10], rage: [16, 14], cool: [20, 6],
 };
 /** A deck that jumps back this many beats or less plays a loop: the story holds where it is, it does not run backwards. */
@@ -1596,6 +1596,7 @@ export class Particles extends Base {
       this.flap = bar;
       this.snapCam = true;
       this.filled = 0;
+      if (first) this.colInit = false;
       if (hitDrop) { this.shockR = 0; this.shockA = 1; this.blastR = 0; this.blastA = 1; this.blastAt = f.beats; }
     } else {
       // After a second breakdown began, the letters stay big until the wind has taken them: only then they are small again
