@@ -762,7 +762,7 @@ void main() {
     col += ember(hot * (0.15 + 0.7 * vH.z * vH.z)) * 0.5;
     // frost on the dead glass, from its frame inwards
     float rime = uFrost * 1.25 - 1.6 * min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)) - 0.35 * vnoise(vec3(vUv * 9.0, vH.x * 40.0));
-    col += mix(normCol(uEdge), vec3(0.36), 0.6) * 0.11 * smoothstep(0.0, 0.25, rime) * step(0.001, uFrost) * smoothstep(3.0, 8.0, length(vW - uCoreP));
+    col += mix(normCol(uEdge), vec3(0.36), 0.6) * 0.07 * smoothstep(0.0, 0.25, rime) * step(0.001, uFrost) * smoothstep(3.0, 8.0, length(vW - uCoreP));
   } else if (vPart > 2.5) {
     col = lampC * vLamp.w * 3.2;
   } else if (vPart > 1.5) {
@@ -796,12 +796,16 @@ void main() {
     if (uFrost > 0.001) {
       float grain = 0.6 * vnoise(vLoc * 2.2 + vH.xyz * 30.0) + 0.4 * vnoise(vLoc * 9.0 + vH.zxy * 30.0);
       ice = smoothstep(0.0, 0.2, uFrost * 1.3 - 0.85 * grain - 0.22 * (1.0 - groove) + 0.15 * worn) * smoothstep(3.0, 8.0, length(vW - uCoreP));
+#ifdef HULK
+      ice *= 0.2;   // it hangs dark between us and the core
+#endif
       alb = mix(alb, mix(normCol(uEdge), vec3(0.36), 0.6) * (0.2 + 0.16 * grain), ice * 0.85);
       rough = mix(rough, 0.85, ice);
     }
     col = shadeMetal(vW, N, V, alb, rough, 1.0 - groove * 0.7);
     // it scatters what little light there is, and its crystals catch the camera's lamp
-    col += mix(normCol(uEdge), vec3(0.36), 0.6) * ice * (0.07 + 0.09 * tone) * (1.0 - 0.5 * groove);
+    float facing = max(dot(N, V), 0.0);   // (it keeps the blocks' shape: bright where it faces us, dark on the flanks)
+    col += mix(normCol(uEdge), vec3(0.36), 0.6) * ice * (0.055 + 0.025 * tone) * (0.15 + 0.85 * facing * facing) * (1.0 - 0.6 * groove);
     if (ice > 0.0) col += vec3(0.8) * ice * near1 * step(0.985, hash31(floor(vLoc * 42.0) + vH.x * 91.0)) * uTorch.w * smoothstep(0.72, 0.96, dot(-V, uTorch.xyz)) / (1.0 + dist * dist * 0.06);
     // light spilling from the module's own panel onto its lips and fins
     float near = 1.0 - smoothstep(-0.05, 0.6, vLoc.y);
