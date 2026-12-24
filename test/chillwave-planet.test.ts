@@ -33,6 +33,9 @@ function tell(chapter: Chapter, beatsIn: number, length: number, more: Partial<S
     drops: chapter === 'drop' || chapter === 'peak' || chapter === 'outro' ? 1 : 0 }, more);
 }
 function show(): Show { const s = C.chillwavePlanet(); s.resize(1920, 1080); s.enter(); return s; }
+let kept: Show | null = null;
+/** One show entered again and again, for the long tables (that a new visit is a fresh show's is a test of its own, below). */
+function again(): Show { if (!kept) kept = show(); kept.enter(); return kept; }
 interface Playing { length?: number; bpm?: number; dt?: number; variant?: number | ((beat: number) => number); more?: Partial<Story>; change?: (at: number) => Partial<Frame>; each?: (at: number, f: Frame) => void }
 /** Plays `beats` of a chapter from the music's beat `from`; `each` sees every frame. Returns the beat it ends on. */
 function play(s: Show, chapter: Chapter, from: number, beats: number, o: Playing = {}): number {
@@ -105,6 +108,7 @@ const WRAPS: Array<{ name: string; wrap: number; scale: number; period: number }
   { name: 'the way over the moon -> the ground nine times larger', wrap: C.ROLL_WRAP, scale: 1 / (C.TILE * C.TILE_BIG), period: 1 },
   { name: 'the way over the moon -> the grid', wrap: C.ROLL_WRAP, scale: 1 / C.GRID, period: 1 },
   { name: 'the way over the moon -> the stones', wrap: C.ROLL_WRAP, scale: 1 / C.STONE_FIELD, period: 1 },
+  { name: 'the way over the moon -> the fountains, and which beat of the bar each fires on', wrap: C.ROLL_WRAP, scale: 1 / C.JET, period: 4 },
   { name: 'the way along the ring -> the stones', wrap: C.RING_RUN, scale: 1 / C.STONE_FIELD, period: 1 },
   { name: 'the way along the ring -> its turn', wrap: C.RING_RUN, scale: TAU * C.RING_TURNS / C.RING_RUN, period: TAU },
   // the slowest and the finest step of a mote's own speed (twentieths)
@@ -138,12 +142,12 @@ test('Chillwave Planet: every noise the moon\'s ground reads along the way repea
 // ---------------------------------------------------------------------------------------------------------------
 // Any chapter after any other
 // ---------------------------------------------------------------------------------------------------------------
-const VARIANTS = [0, 1, 2, 3];
+const VARIANTS = [0, 1, 2, 3, 4];
 /** How far a number may move in one frame of 60 a second, away from the drop's own bang. */
 const RANGE: Partial<Record<keyof C.Look, number>> = { lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3 };
 for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + from + ', without a jump, a camera in the ground or one in the planet', function () {
   for (const to of CHAPTERS) for (const variant of VARIANTS) {
-    const s = show();
+    const s = again();
     let beat = play(s, from, 0.3, 5, { length: 32, variant });
     let was = Object.assign({}, s.look);
     beat = play(s, to, beat, 24, { length: 32, variant, each: function (at) {
@@ -164,7 +168,7 @@ for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + 
 test('Chillwave Planet: a change stays between what was shown and where it goes, whatever the chapters are', function () {
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to) continue; // that is a loop (below)
-    const s = show();
+    const s = again();
     const beat = play(s, from, 0.3, 7, { length: 9 });
     const start = Object.assign({}, s.look);
     // where the new chapter's own targets go while the change is drawn out
@@ -235,7 +239,7 @@ test('Chillwave Planet: the page comes back to it without entering it: it shows 
 
 test('Chillwave Planet: every chapter can be held for four minutes', function () {
   for (const ch of CHAPTERS) {
-    const s = show();
+    const s = again();
     play(s, ch, 4, 560, { length: 32, dt: 1 / 20, variant: function (b) { return Math.floor(b / 16); } });
     finite(s, ch);
   }
@@ -290,12 +294,12 @@ test('Chillwave Planet, intro: we sink toward the moon, its river begins to shin
 });
 
 test('Chillwave Planet, groove: the planet rises after an intro, and every view has it over the plain', function () {
-  const s = show();
+  const s = again();
   let beat = play(s, 'intro', 0, 32);
   beat = play(s, 'groove', beat, 24);
   assert.ok(planetOver(s) > 20, 'risen: ' + planetOver(s));
   assert.ok(height(s) < 4, 'and we skim low');
-  for (const v of VARIANTS) { const q = show(); play(q, 'groove', 0, 4, { variant: v }); assert.ok(planetOver(q) > 20 && height(q) < 12, 'view ' + v); }
+  for (const v of VARIANTS) { const q = again(); play(q, 'groove', 0, 4, { variant: v }); assert.ok(planetOver(q) > 20 && height(q) < 12, 'view ' + v); }
 });
 
 test('Chillwave Planet, breakdown: high over the plain, rising and sinking slowly', function () {
@@ -345,7 +349,7 @@ test('Chillwave Planet, drop: the logo is as wide as the planet at the hit and h
 
 test('Chillwave Planet, peak: on the ring, close over it, with the planet beside us', function () {
   for (const v of VARIANTS) {
-    const s = show();
+    const s = again();
     let beat = play(s, 'drop', 0, 16, { variant: v });
     beat = play(s, 'peak', beat, 12, { variant: v });
     const P = s.uniforms.uPlanet.value as THREE.Vector4, N = s.uniforms.uPole.value as THREE.Vector3, ring = s.uniforms.uRing.value as THREE.Vector4;
@@ -378,7 +382,7 @@ test('Chillwave Planet: what a drop made stays, and a second one makes more', fu
 });
 
 test('Chillwave Planet: the logo is small through the story and always whole in the picture', function () {
-  const s = show();
+  const s = again();
   let beat = 0;
   for (const ch of CHAPTERS) for (const v of VARIANTS) {
     beat = play(s, ch, beat, 16, { length: 64, variant: v, more: { drops: v > 1 ? 2 : 1 }, each: function (at) {
@@ -403,6 +407,41 @@ test('Chillwave Planet: what pulses, pulses on the music\'s clock, whenever the 
   for (const ph of [0.02, 0.3, 0.8]) assert.deepEqual(of(0, ph).map(function (x) { return x.toFixed(9); }), of(77.31, ph).map(function (x) { return x.toFixed(9); }));
   const hit = of(0, 0.02), rest = of(0, 0.8);
   assert.ok(hit[1] > rest[1] * 4 && hit[2] > rest[2] * 4, 'hard on the beat, gone before the next');
+});
+
+test('Chillwave Planet: the fountains fire on the bar the page counts, also after a drop that began its bars anew', function () {
+  // the beat's place on the clock says beat 2 of a bar; the page's bar (counted from the drop) says beat 0
+  const s = show();
+  const a = Object.assign(clock(138, 46.1, 1 / 60), { beatInBar: 0, barPhase: 0.1 / 4 });
+  s.update(Object.assign({ audio: a, t: 0, beats: 0, travel: 0, dt: 1 / 60, colors, variant: 0, story: tell('groove', 30, 64) }, AT_REST) as Frame);
+  const jet = s.uniforms.uJet.value as THREE.Vector2;
+  near(jet.x, 0.1, 1e-9, 'a tenth of a beat into the bar'); assert.ok(jet.y > 0.5);
+  for (const ch of ['intro', 'breakdown', 'drop', 'peak', 'outro'] as Chapter[]) { const q = show(); play(q, ch, 0, 1, { length: 64 }); assert.equal((q.uniforms.uJet.value as THREE.Vector2).y, 0, ch + ' has none'); }
+});
+
+test('Chillwave Planet: the drop is one flash: it falls from its first frame and never comes back', function () {
+  const s = show();
+  const flash = function (): number { return (s.uniforms.uBang.value as THREE.Vector4).w; };
+  let beat = play(s, 'build', 0, 32, { each: function () { assert.ok(flash() < 1e-9, 'none before it'); } }), last = Infinity, first = 0;
+  beat = play(s, 'drop', beat, 16, { each: function (at) { if (at === 0) first = flash(); assert.ok(flash() <= last); last = flash(); } });
+  assert.ok(first > 1 && last < 1e-6, first + ' to ' + last);
+  play(s, 'peak', beat, 32, { each: function () { assert.ok(flash() < 1e-6); } });
+  const late = show();
+  play(late, 'groove', 0, 1);
+  late.update(Object.assign({ audio: clock(138, 9, 1 / 60), t: 0.45, beats: 1, travel: 1, dt: 1 / 60, colors, variant: 0, story: tell('drop', 7, 16) }, AT_REST) as Frame);
+  assert.ok((late.uniforms.uBang.value as THREE.Vector4).w < 0.001, 'a deck that jumps into the middle of a drop makes no flash');
+});
+
+test('Chillwave Planet: the little moon never touches the planet, the ring\'s plane apart, nor comes near the camera', function () {
+  for (const ch of ['groove', 'breakdown', 'build', 'drop', 'peak'] as Chapter[]) for (const v of VARIANTS) {
+    const s = again();
+    play(s, ch, 0, 230, { length: 64, dt: 1 / 10, variant: v, each: function (at) {
+      const m = s.uniforms.uMoonlet.value as THREE.Vector4, P = s.uniforms.uPlanet.value as THREE.Vector4;
+      const d = Math.hypot(m.x, m.y, m.z), me = Math.hypot(P.x + m.x, P.y + m.y, P.z + m.z);
+      assert.ok(d - m.w > C.PLANET_R * 1.1, ch + ': ' + d + ' from its middle');
+      assert.ok(me > m.w * 2.5, ch + ' view ' + v + ' at ' + at.toFixed(1) + ': ' + me + ' from us');
+    } });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------

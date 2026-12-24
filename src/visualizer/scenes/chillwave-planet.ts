@@ -35,6 +35,7 @@ export const TILE_BIG = 9;           // ...and is laid over itself this many tim
 export const ROLL_WRAP = TILE * TILE_BIG; // the way rolled over the moon wraps here: every reader repeats in it
 export const RIVER_TURNS = [6, 13, 23, 31, 53]; // the river's bends and widths: whole turns in ROLL_WRAP
 export const GRID = 6;               // units between two lines of light on the ground
+export const JET = 24;               // units between two pairs of fountains; pair n fires on beat n of the bar
 export const STONE_FIELD = 216;      // the stones repeat along the way after this many units
 export const BOX_Y = 46, BOX_Z = 96;   // the box of dust round the camera, up and along: its ways wrap at 100 of them
 export const RING_RUN = STONE_FIELD * 256, RING_TURNS = 16; // the way run along the ring wraps here, after this many turns of it
@@ -64,6 +65,7 @@ const KEYS = [
   'planet', 'heat',          // the planet's light, the glow in its veins
   'river', 'shine', 'grid', 'pulse', // how full the river is, how far its shine has come, the grid, how hard the beat hits the ground
   'dust', 'sand', 'rain',    // glowing dust in the air, sand streaming up, silver rain
+  'jets',                    // the fountains along the river
   'lift', 'quake',           // how far gravity has gone (stones), how hard the river shakes
   'speed', 'surf',           // units a beat; 0 over the moon, 1 on the ring
   'lx', 'ly', 'lw', 'lit', 'float', // the logo: where on the screen (half heights), how wide (share of the screen), its light, how freely it drifts
@@ -86,20 +88,20 @@ const REST: Look = {
   px: 0, py: 205, pz: -1000, nx: 0.24, ny: 0.86, nz: 0.45, sx: -0.3, sy: 0.88, sz: 0.36,
   ring: 0, ringIn: 1.38, ringOut: 2.15, sweep: 1, ring2: 0, sweep2: 1,
   haze: 0.9, stars: 0.5, nebula: 0.45, bars: 1, planet: 1, heat: 0.25,
-  river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, lift: 0, quake: 0, speed: 5, surf: 0,
+  river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, jets: 1, lift: 0, quake: 0, speed: 5, surf: 0,
   lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06,
 };
 const CHAPTER: Record<Chapter, Partial<Look>> = {
-  intro: { py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
+  intro: { jets: 0, py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
   groove: {},
-  breakdown: { lh: Math.log(52), pitch: -0.19, fov: 58, px: -70, py: 235, haze: 0.75, stars: 0.95, nebula: 0.9, bars: 0, heat: 0.35, grid: 0.22, pulse: 0.12, dust: 1,
-    lift: 0.13, speed: 1.1, lx: 0, ly: 0.04, lw: 0.24, lit: 0.4, float: 1, bob: 0.3 },
+  breakdown: { jets: 0, lh: Math.log(52), pitch: -0.19, fov: 58, px: -70, py: 235, haze: 0.75, stars: 0.95, nebula: 0.9, bars: 0, heat: 0.35, grid: 0.22, pulse: 0.12, dust: 1,
+    lift: 0.13, speed: 1.1, lx: 0, ly: 0.04, lw: 0.24, lit: 0.5, float: 1, bob: 0.3 },
   build: { stars: 0.7, nebula: 0.6, dust: 0.6, sand: 1, pulse: 0.8, bob: 0.03, lw: 0.24, lit: 0.6 },
-  drop: { lh: Math.log(5), pitch: 0.2, fov: 60, haze: 0.8, stars: 0.7, nebula: 0.7, bars: 0.3, planet: 1.1, heat: 0.8, grid: 1, pulse: 1.2, dust: 0.5, lift: 1, speed: 3, ring: 1,
+  drop: { jets: 0, lh: Math.log(5), pitch: 0.2, fov: 60, haze: 0.8, stars: 0.7, nebula: 0.7, bars: 0.3, planet: 1.1, heat: 0.8, grid: 1, pulse: 1.2, dust: 0.5, lift: 1, speed: 3, ring: 1,
     lw: 0.76, lit: 1, float: 0.12, bob: 0.02 },
-  peak: { lh: Math.log(1100), pitch: 0, fov: 62, px: -470, py: -50, pz: -310, sx: 0.55, sy: 0.62, sz: -0.2, ring: 1, ringIn: 1.2, ringOut: 2.35, haze: 0, stars: 0.9, nebula: 1, bars: 0,
+  peak: { jets: 0, lh: Math.log(1100), pitch: 0, fov: 62, px: -470, py: -50, pz: -310, sx: 0.55, sy: 0.62, sz: -0.2, ring: 1, ringIn: 1.2, ringOut: 2.35, haze: 0, stars: 0.9, nebula: 1, bars: 0,
     planet: 1.1, heat: 0.55, river: 0, grid: 0, dust: 0.3, speed: 14, surf: 1, lx: 0.42, ly: 0.3, lw: 0.27, lit: 0.85, float: 0.4, bob: 0 },
-  outro: { lh: Math.log(4.5), pitch: 0.13, fov: 58, py: -470, nx: 0.1, ny: 0.2, nz: 0.97, sx: -0.2, sy: 0.6, sz: 0.75, ring: 1, ringIn: 2.02, ringOut: 2.3, haze: 0.2, stars: 0.9, nebula: 0.55,
+  outro: { jets: 0, lh: Math.log(4.5), pitch: 0.13, fov: 58, py: -470, nx: 0.1, ny: 0.2, nz: 0.97, sx: -0.2, sy: 0.6, sz: 0.75, ring: 1, ringIn: 2.02, ringOut: 2.3, haze: 0.2, stars: 0.9, nebula: 0.55,
     bars: 0, planet: 0.3, heat: 0, river: 0, grid: 0.3, pulse: 0.55, dust: 0.3, speed: 2.4, ly: 0.0, lw: 0.22, lit: 0.45, float: 0.5, bob: 0.08 },
 };
 // The camera of a groove and of a peak changes with every phrase (Frame.variant)
@@ -113,8 +115,9 @@ interface Surf { p: number[]; n: number[]; height: number; look: Partial<Look> }
 const SURFS: Surf[] = [
   { p: [-470, -50, -310], n: [0.2, 0.96, 0.16], height: 11, look: {} },                                                    // low along the ring, the planet beside us
   { p: [-330, -40, -760], n: [-0.18, 0.93, 0.34], height: 90, look: { pitch: 0.02, fov: 58, lx: 0.36, ly: 0.36, lw: 0.29 } }, // higher: the ring sweeps out round the planet
-  { p: [-430, 40, -260], n: [-0.24, 0.95, 0.1], height: 6, look: { fov: 68, roll: 0.05, lx: 0.46, ly: 0.22 } },              // down in the spray
-  { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.4, ly: 0.42, lw: 0.26 } }, // far out: the whole ring
+  { p: [-430, 40, -260], n: [-0.24, 0.95, 0.1], height: 6, look: { fov: 68, roll: 0.05, lx: 0.52, ly: 0.36 } },              // down in the spray
+  { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.62, ly: 0.46, lw: 0.25 } }, // far out: the whole ring
+  { p: [-30, -30, -800], n: [0.10, 0.96, 0.10], height: 74, look: { pitch: 0.03, fov: 62, sx: 0.18, sy: 0.34, sz: -1, heat: 0.95, lx: 0, ly: 0.62, lw: 0.28 } }, // the planet before the sun, the ring lit from behind
 ];
 
 /** How far a ring has wound round the planet, `b` beats into the drop that made it. */
@@ -126,7 +129,7 @@ export function sweepAt(b: number): number { return smooth(2.2, 13.5, b); }
  */
 export function lookOf(s: Readonly<Story>, variant: number): Look {
   const L: Look = Object.assign({}, REST, CHAPTER[s.chapter]);
-  const p = clamp01(s.p), b = Math.max(0, s.beatsIn), v = ((Math.floor(variant) % 4) + 4) % 4;
+  const p = clamp01(s.p), b = Math.max(0, s.beatsIn), view = function (n: number): number { return ((Math.floor(variant) % n) + n) % n; };
   // What the drops have left: the ring stays for the rest of the track. A second one makes a second ring.
   const had = s.drops > 0, twice = s.drops > 1;
   if (had) L.ring = Math.max(L.ring, 0.9);
@@ -136,12 +139,12 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     L.pitch = mix(-0.86, -0.13, k);
     L.fov = mix(50, 56, k);
     L.py = mix(-1900, -640, k); // the planet stays behind the moon's edge
-    L.shine = smooth(0.02, 0.8, p);
+    L.shine = smooth(-0.1, 0.7, p);
     L.haze = 0.16 + 0.3 * p * p;
     L.grid = 0.02 + 0.3 * smooth(0.45, 1, p);
     L.ly = mix(0.52, 0.12, k);
   } else if (s.chapter === 'groove') {
-    Object.assign(L, GROOVES[v]);
+    Object.assign(L, GROOVES[view(GROOVES.length)]);
   } else if (s.chapter === 'breakdown') {
     if (had) { L.rain = 1; L.lw = 0.26; L.lh = Math.log(75); L.pitch = -0.22; L.nebula = 1; }
   } else if (s.chapter === 'build') {
@@ -156,6 +159,7 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     L.heat = mix(0.35, 1.1, k);
     L.lift = mix(0.13, 1, p);
     L.quake = mix(0.1, 1, p);
+    L.jets = smooth(0.1, 0.9, p) * 1.5;
     L.speed = mix(1.5, 7, p);
     L.grid = mix(0.3, 0.8, p);
     L.ly = mix(0.04, 0.02, p);
@@ -173,13 +177,14 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     L.ly = 0.12;
     if (twice) { L.ring = 1; L.ring2 = 1; L.sweep2 = sweepAt(b); } else L.sweep = sweepAt(b);
   } else if (s.chapter === 'peak') {
-    const c = SURFS[v], n = poleFor(c.p, c.n, c.height);
+    const c = SURFS[view(SURFS.length)], n = poleFor(c.p, c.n, c.height);
     Object.assign(L, c.look, { px: c.p[0], py: c.p[1], pz: c.p[2], nx: n[0], ny: n[1], nz: n[2] });
     if (twice) { L.ring2 = 1; L.heat = 0.9; L.nebula = 1.25; }
   } else {
     // The arc sinks a little as the track winds down, and stays
     L.py = -470 - 60 * p;
     L.ringOut = 2.3 - 0.1 * p;
+    if (twice) L.ring2 = 0.8;
   }
   return L;
 }
@@ -308,12 +313,15 @@ uniform vec4 uRing, uRingB;      // inner and outer edge (planet radii), how sol
 uniform vec3 uSun;
 uniform vec4 uAir;               // the dusk's light, the stars', the clouds', the light bars'
 uniform vec4 uBall;              // the planet's light, the glow in its veins, its spin, the ring's turn
+uniform vec4 uBang;              // toward where the river leaves the ground, the flash of the hit
 uniform vec4 uHit;               // the beat on the ring, the beat on the sky, how far below eye level the horizon is, night
+uniform vec4 uMoonlet;           // the little moon that goes round it: its middle from the planet's, its radius
 uniform vec2 uStarAt;            // a shooting star: its flight (0..1, over 1: none), its seed
 uniform float uPx;               // the angle of a pixel
 uniform float uSkyTime;
 
 vec3 silver() { return mix(uColA, vec3(1.0), 0.62); }
+vec3 deep() { return uColC * clamp(0.13 / (0.05 + dot(uColC, vec3(0.2126, 0.7152, 0.0722))), 0.36, 1.35); } // C, as light in every palette
 // The planet's skin at n (its own axes, y its pole): belts and storms, marbled. x: tone, y: the veins
 vec2 skin(vec3 n, int q) {
   vec3 p = vec3(n.x, n.y * 2.3, n.z) * 1.9 + 11.0;
@@ -345,6 +353,9 @@ vec3 ballAt(vec3 n, vec3 rd, int q) {
   vec2 k = skin(m, q);
   float sun = dot(n, uSun), day = smoothstep(-0.10, 0.62, sun);
   day *= 1.0 - 0.75 * ringShade(n);
+  vec3 toM = uMoonlet.xyz - n * uPlanet.w;            // the little moon's shadow
+  float ahead = dot(toM, uSun);
+  if (ahead > 0.0) day *= 1.0 - 0.9 * fall(uMoonlet.w * 0.7, uMoonlet.w * 1.25, length(toM - uSun * ahead));
   vec3 col = mix(uColC * 0.16, uColC * 0.8 + uColB * 0.10, smoothstep(0.05, 0.45, k.x));
   col = mix(col, uColB * 0.95, smoothstep(0.38, 0.8, k.x));
   col = mix(col, mix(uColA, uColB, 0.25), smoothstep(0.74, 1.08, k.x) * 0.8);
@@ -360,7 +371,7 @@ vec3 ballAt(vec3 n, vec3 rd, int q) {
 vec3 mirrorSky(vec3 ro, vec3 rd) {
   vec3 oc = ro - uPlanet.xyz;
   float b = dot(oc, rd), d = sqrt(max(dot(oc, oc) - b * b, 0.0));
-  vec3 col = mix(uColC, uColB, 0.3) * (0.03 + 0.10 * sat(0.5 + 0.5 * dot(rd, uSun)) * uAir.z);
+  vec3 col = mix(deep(), uColB, 0.3) * (0.015 + 0.16 * uAir.z * pow(n3(rd * 3.1 + 5.0), 2.0) * (0.4 + 0.6 * sat(0.5 + 0.5 * dot(rd, uSun))));
   if (b < 0.0) {
     float k = fall(uPlanet.w * 0.99, uPlanet.w * 1.01, d);
     if (k > 0.0) { float t = -b - sqrt(max(uPlanet.w * uPlanet.w - d * d, 0.0)); col = mix(col, ballAt(normalize(oc + rd * t), rd, 0), k); }
@@ -411,35 +422,37 @@ vec4 ringAt(vec3 ro, vec3 rd, vec3 pole, vec3 e1, vec3 e2, vec4 ring, float seed
     float nearby = exp(-t / 150.0);
     if (nearby > 0.004) {
       // close by it is what it always was: water. Long swells and ripples with the sky in them
-      float fp = px * uPlanet.w;
-      float k1 = 1.0 - smoothstep(4.0, 16.0, fp), k2 = 1.0 - smoothstep(0.8, 3.0, fp), k3 = 1.0 - smoothstep(0.2, 0.8, fp);
+      float fp = uPx * t * sqrt(1.0 + slant);
+      float k1 = 1.0 - smoothstep(5.0, 20.0, fp), k2 = 1.0 - smoothstep(1.0, 4.0, fp), k3 = 1.0 - smoothstep(0.25, 1.0, fp);
       vec3 z1 = vec3(w * 0.055, uSkyTime * 0.22), z2 = vec3(w * 0.26, uSkyTime * 0.5), z3 = vec3(w * 1.1, uSkyTime * 0.9);
       float e = 0.35;
       vec2 g1 = vec2(n3(z1 + vec3(e, 0.0, 0.0)) - n3(z1 - vec3(e, 0.0, 0.0)), n3(z1 + vec3(0.0, e, 0.0)) - n3(z1 - vec3(0.0, e, 0.0)));
       vec2 g2 = vec2(n3(z2 + vec3(e, 0.0, 0.0)) - n3(z2 - vec3(e, 0.0, 0.0)), n3(z2 + vec3(0.0, e, 0.0)) - n3(z2 - vec3(0.0, e, 0.0)));
       vec2 g3 = vec2(n3(z3 + vec3(e, 0.0, 0.0)) - n3(z3 - vec3(e, 0.0, 0.0)), n3(z3 + vec3(0.0, e, 0.0)) - n3(z3 - vec3(0.0, e, 0.0)));
-      vec2 sl = (g1 * 0.50 * k1 + g2 * 0.40 * k2 + g3 * 0.22 * k3) * 0.8;
+      vec2 sl = (g1 * 0.34 * k1 + g2 * 0.42 * k2 + g3 * 0.34 * k3) * 0.8;
       sl = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * sl;
       float side = down < 0.0 ? 1.0 : -1.0;
       vec3 n = normalize(pole * side - e1 * sl.x - e2 * sl.y);
       vec3 rf = reflect(rd, n);
       rf += pole * side * max(0.0, 0.02 - dot(rf, pole * side));
       float fres = 0.30 + 0.70 * pow(1.0 - sat(dot(-rd, n)), 3.0);
-      vec3 wet = mirrorSky(ro + rd * t, normalize(rf)) * silver() * fres * 1.25;
+      vec3 wet = mirrorSky(ro + rd * t, normalize(rf)) * silver() * fres * (0.55 + 0.85 * body);
       float spark = pow(sat(dot(normalize(rf), uSun)), 60.0);
       wet += silver() * spark * 1.6 * shadow;
       // foam where the swells break, drawn out along the way
       vec2 way = cs * 34.0;                            // along the ring: long; across it: short
       float across1 = r * uPlanet.w;
-      float foam = n3(vec3(across1 * 0.22 + 2.0 * g1.x, way)) * 0.6 + n3(vec3(across1 * 0.9, way * 2.7 + 9.0)) * 0.4 * k2 + 0.2 * (1.0 - k2);
-      foam = smoothstep(0.56, 0.90, foam) * (0.45 + 0.75 * n3(vec3(w * 1.7, 7.0)) * k3);
-      wet += tint * (0.10 * body * body + 0.85 * foam) * (0.3 + 0.7 * shadow);
+      float foam = n3(vec3(across1 * 0.45 + 2.0 * g1.x, way * 0.8)) * 0.55 + n3(vec3(across1 * 1.7, way * 1.9 + 9.0)) * 0.45 * k2 + 0.225 * (1.0 - k2);
+      foam = smoothstep(0.58, 0.90, foam) * (0.45 + 0.75 * n3(vec3(w * 1.7, 7.0)) * k3);
+      wet += tint * (0.035 * body + 0.80 * foam) * (0.25 + 0.75 * shadow);
+      vec3 bead = h33(vec3(floor(w * 2.2), 5.0));            // it glitters
+      wet += silver() * step(0.965, bead.x) * fall(0.05, 0.34, length(fract(w * 2.2) - 0.35 - 0.3 * bead.yz)) * pow(0.5 + 0.5 * sin(uSkyTime * 5.0 + bead.y * 60.0), 6.0) * k3 * 1.6 * shadow;
       wet += silver() * wave * (0.10 + 0.9 * foam);
       col = mix(col, wet, nearby);
       solid = mix(solid, d * wound * (0.72 + 0.28 * body) * gap, nearby);
     }
   }
-  col += silver() * head * 2.6 * d;
+  col += silver() * head * 1.5 * d;
   return vec4(col * ring.z, min(solid * ring.z + head * d * 0.6, 1.0));
 }
 vec3 starField(vec3 d, float n, float share, float gain) {
@@ -451,12 +464,14 @@ vec3 starField(vec3 d, float n, float share, float gain) {
   float tw = 0.75 + 0.25 * sin(uSkyTime * (1.5 + 5.0 * h.z) + h.y * 60.0) * (1.0 + 1.6 * uHigh);
   return mix(mix(vec3(1.0), uColB, 0.45), uColA, h.z) * exp(-e * e) * (0.10 + 1.9 * mag) * tw * gain;
 }
-/** The dusk along the horizon: over the eye's level by e radians, toward the planet the strongest */
+// The drop's one flash
+vec3 bangAt(vec3 rd) { return uBang.w < 0.002 ? vec3(0.0) : silver() * uBang.w * (0.22 + 1.5 * exp(-acos(clamp(dot(rd, uBang.xyz), -1.0, 1.0)) * 3.2)); }
+// The dusk along the horizon: over the eye's level by e radians, toward the planet the strongest
 vec3 duskAt(vec3 rd) {
   float e = max(asin(clamp(rd.y, -1.0, 1.0)) + uHit.z, 0.0);
   float to = 0.5 + 0.5 * dot(normalize(rd.xz + vec2(1e-5, 0.0)), normalize(uPlanet.xz + vec2(0.0, -1e-3)));
-  vec3 col = mix(uColB, uColC, 0.35) * exp(-e * 8.0) * 0.52 * (0.18 + 0.82 * to * to);
-  col += uColC * exp(-e * 2.6) * 0.34 * (0.35 + 0.65 * to);
+  vec3 col = mix(uColB, deep(), 0.40) * exp(-e * 8.5) * 0.46 * (0.18 + 0.82 * to * to);
+  col += deep() * exp(-e * 2.6) * 0.30 * (0.35 + 0.65 * to);
   col += mix(uColA, uColB, 0.35) * exp(-e * 46.0) * 0.62 * to * to * to * to;
   return col * uAir.x;
 }
@@ -478,8 +493,8 @@ vec3 heavens(vec3 ro, vec3 rd, int q) {
       vec3 z = rd * 2.6;
       float w = fbm(z + 3.0, 4), c1 = fbm(z * 1.6 + 2.6 * (w - 0.5) + 9.0, 6), c2 = fbm(z * 3.1 + 3.4 * (w - 0.5) + 27.0, 5);
       float cloud = smoothstep(0.36, 0.78, c1) * (0.35 + 0.65 * band), lane = smoothstep(0.44, 0.62, c2);
-      vec3 neb = (mix(uColC, uColB, smoothstep(0.40, 0.75, c2)) * cloud * 0.32 + uColA * pow(cloud, 3.0) * 0.12) * (1.0 - 0.75 * lane * band);
-      neb += mix(uColC, uColB, 0.4) * band * 0.03;
+      vec3 neb = (mix(deep(), uColB, smoothstep(0.40, 0.75, c2)) * cloud * 0.32 + uColA * pow(cloud, 3.0) * 0.12) * (1.0 - 0.75 * lane * band);
+      neb += mix(deep(), uColB, 0.4) * band * 0.03;
       col += neb * uAir.z;
       if (uStarAt.x < 1.0) {
         vec3 s0 = normalize(vec3(-0.75 + 0.9 * hash11(uStarAt.y), 0.42 + 0.25 * hash11(uStarAt.y + 3.0), -1.0)), dir = normalize(vec3(1.0, -0.42, 0.1));
@@ -505,6 +520,18 @@ vec3 heavens(vec3 ro, vec3 rd, int q) {
       float soft2 = max(uPx, 0.0011);
       float bar = (exp(-x * x / (soft2 * soft2 * 1.6)) + 0.10 * exp(-x / 0.006)) * fall(top * 0.55, top, e) * fall(0.5, 1.35, abs(az));
       col += mix(uColB, uColA, 0.3 + 0.5 * hash11(id)) * bar * 0.55 * uAir.w * (0.5 + 0.7 * uHit.y) * (1.0 - 0.6 * smoothstep(0.0, top, e));
+    }
+  }
+  if (q > 1) {
+    vec3 om = oc - uMoonlet.xyz;
+    float bm = dot(om, rd), dm = sqrt(max(dot(om, om) - bm * bm, 0.0)), sm = max(uPx * abs(bm), 0.05);
+    float km = bm < 0.0 ? fall(uMoonlet.w - sm, uMoonlet.w + sm, dm) : 0.0;
+    float tm = -bm - sqrt(max(uMoonlet.w * uMoonlet.w - dm * dm, 0.0));
+    if (km > 0.0 && tm < tp) {
+      vec3 mn = normalize(om + rd * tm);
+      float spots = fbm(mn * 5.0 + 3.0, 4);
+      col = mix(col, mix(silver(), uColB, 0.45) * (0.02 + 0.55 * smoothstep(-0.05, 0.5, dot(mn, uSun)) * (0.45 + 0.9 * spots)) * uBall.x, km);
+      if (ball > 0.0) { ball *= 1.0 - km; }
     }
   }
   float t1, t2;
@@ -603,11 +630,11 @@ void main() {
   }
   float tone = 0.5 + 0.5 * n3(vec3(vMap * ${w(0.21)}, 1.0));
   float sea = smoothstep(-0.35, 0.45, textureLod(uGround, vMap / ${g(ROLL_WRAP)} + vec2(0.62, 0.4), 5.0).x + 0.7 * (n3(vec3(vMap * ${w(0.04)}, 3.0)) - 0.5));
-  vec3 soil = mix(mix(uColC, uColB, 0.30), vec3(dot(mix(uColC, uColB, 0.5), vec3(0.4))), 0.40) * (0.12 + 0.13 * tone + 0.24 * G.w) * (0.45 + 0.75 * sea);
+  vec3 soil = mix(mix(deep(), uColB, 0.28), vec3(dot(mix(deep(), uColB, 0.4), vec3(0.4))), 0.45) * (0.10 + 0.12 * tone + 0.24 * G.w) * (0.38 + 0.72 * sea);
   vec3 lightCol = mix(uColB, uColA, 0.55);
   float lit = max(sun, 0.0); lit = lit * lit * 1.5 + 0.25 * lit;
-  vec3 col = soil * lightCol * lit * shade * 3.6 * uGridK.w;
-  col += soil * (uColC * 0.30 + uColB * 0.08) * (0.4 + 0.6 * n.y) * (0.25 + 0.75 * uGridK.w);
+  vec3 col = soil * lightCol * lit * shade * 3.0 * uGridK.w;
+  col += soil * (deep() * 0.34 + uColB * 0.10) * (0.4 + 0.6 * n.y) * (0.45 + 0.55 * uGridK.w);
   float graze = pow(1.0 - sat(dot(-V, n)), 4.0);
   col += lightCol * graze * shade * 0.10 * uGridK.w * smoothstep(-0.2, 0.8, dot(V, uKey)) * (0.3 + 0.7 * tone);
   // a glitter of glass beads in the dust
@@ -637,7 +664,7 @@ void main() {
   col += neon * soil * ring * 1.6 * exp(-dist / 120.0) * bank * (0.3 + 0.7 * max(dot(n, -V), 0.0)) * (0.3 + uGridK.x);
 
   // the river lights its banks
-  float from = smoothstep(0.0, 0.25, uWater.x * 1.35 - 1.1 + sat(dist / (90.0 + uRoll.z * 2.2)));  // its shine begins far away and comes to us
+  float from = smoothstep(0.0, 0.25, uWater.x * 1.3 - 1.02 + sat(dist / (90.0 + uRoll.z * 2.2)));  // its shine begins far away and comes to us
   col += silver() * from * uRoll.w * exp(-max(s, 0.0) / (2.2 + uRoll.z * 0.022)) * (0.022 + 0.10 * soil) * (0.6 + 0.4 * uGridK.w + 2.0 * ring);
 
   // the river
@@ -688,8 +715,8 @@ void main() {
   // the far ground lies in the dusk
   float fog = 1.0 - exp(-max(dist - 30.0, 0.0) / 420.0);
   vec3 level = normalize(vec3(V.x, -sin(uHit.z), V.z));
-  col = mix(col, duskAt(level) * 0.9, fog * sat(0.35 + uAir.x * 0.6) * exp(-uRoll.z / 260.0));
-  gl_FragColor = vec4(col * (1.0 - uHit.w), 1.0);
+  col = mix(col, duskAt(level) * 0.7, fog * sat(0.30 + uAir.x * 0.5) * exp(-uRoll.z / 130.0));
+  gl_FragColor = vec4((col + bangAt(V) * 0.6) * (1.0 - uHit.w), 1.0);
 }`;
 
 const SKY_VS = /* glsl */ `
@@ -698,7 +725,7 @@ varying vec3 vRay;
 void main() { vRay = uF + uR * position.x + uUp * position.y; gl_Position = vec4(position.xy, 0.999999, 1.0); }`;
 const SKY_FS = /* glsl */ `
 varying vec3 vRay;
-void main() { gl_FragColor = vec4(heavens(vec3(0.0), normalize(vRay), 2) * (1.0 - uHit.w * (1.0 - 0.6 * uAir.y)), 1.0); }`;
+void main() { vec3 rd = normalize(vRay); gl_FragColor = vec4((heavens(vec3(0.0), rd, 2) + bangAt(rd)) * (1.0 - uHit.w * (1.0 - 0.6 * uAir.y)), 1.0); }`;
 
 // ---- The logo ----
 
@@ -722,7 +749,7 @@ void main() {
     float d = signDist(p), px = fwidth(p.x) * 0.7;
     float h = sat(p.y * 2.4 + 0.5);
     float lines = 0.82 + 0.18 * smoothstep(0.2, 0.5, abs(fract(p.y * 46.0 + uSkyTime * 0.35) - 0.5)) * (1.0 - smoothstep(0.004, 0.012, px));
-    vec3 face = mix(mix(uColC, uColB, sat(h * 1.7)), mix(uColA, vec3(1.0), 0.25), sat(h * 1.7 - 0.6));
+    vec3 face = mix(mix(deep() * 1.6, uColB, sat(h * 1.8)), uColA, sat(h * 1.9 - 0.75));
     col += face * lines * uSign.y * (0.45 + 0.55 * h);
     col += signGlow(p, d, px);
     float sheen = exp(-abs(p.x + p.y * 2.5 - uSign.z) * 9.0);
@@ -742,7 +769,7 @@ void main() {
   float d = max(signDist(p), 0.0);
   vec2 e = sat2((0.5 - abs(vUv - 0.5)) * 5.0);
   float k = (0.20 * exp(-d * 20.0) + 0.07 * exp(-d * 5.5)) * e.x * e.y;
-  gl_FragColor = vec4(mix(uColB, uColA, 0.45) * k * (0.25 + 0.9 * uSign.x + 1.2 * uSign.w), 1.0);
+  gl_FragColor = vec4(mix(uColB, uColA, 0.45) * k * (0.25 + 0.65 * uSign.x + 0.9 * uSign.w), 1.0);
 }`;
 
 // ---- What flies: the stones, the dust, the river in the air ----
@@ -827,7 +854,7 @@ void main() {
   vec3 L = uStone.w > 0.5 ? uSun : uKey;
   float k = uStone.w > 0.5 ? 1.0 : uGridK.w;
   vec3 light = mix(uColB, uColA, 0.55);
-  vec3 col = mix(mix(uColC, uColB, 0.4), vec3(0.35), 0.3) * (0.10 + 0.34 * a * b) * (0.30 + 0.35 * max(n.y, 0.0) + 4.2 * max(dot(n, L), 0.0) * k);
+  vec3 col = mix(mix(uColC, uColB, 0.4), vec3(0.35), 0.3) * (0.10 + 0.34 * a * b) * (0.10 + (0.25 + 0.35 * max(n.y, 0.0) + 4.0 * max(dot(n, L), 0.0)) * k);
   col += light * pow(1.0 - max(dot(-V, n), 0.0), 2.5) * (0.12 + 0.75 * max(dot(V, L), 0.0)) * k;
   float crack = 1.0 - min(1.0, abs(n3(vRock * 1.7 + 3.0) - 0.5) * 9.0);
   col += mix(uColB, uColA, 0.4) * crack * crack * crack * crack * smoothstep(0.35, 0.7, a) * vHot * (0.15 + 0.7 * uHit.y) * (uStone.w > 0.5 ? 0.25 : 0.8);
@@ -892,9 +919,9 @@ void main() {
     p.x += 1.4 * sin(uSkyTime * (0.13 + 0.17 * c) + 90.0 * a);
     p.z += drift;
     vel *= 0.7 + 0.6 * c;
-    float big = pow(c, 9.0);
-    size = 0.045 + 0.06 * a + 0.42 * big;
-    light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.5, 0.16, smoothstep(0.0, 0.3, big)) * min(1.0, uDust.x * 1.6) * (1.0 + 0.9 * uHit.y + uVocal);
+    float big = pow(c, 5.0);
+    size = 0.03 + 0.05 * a + 0.46 * big;
+    light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.1, 0.20, smoothstep(0.0, 0.3, big)) * min(1.0, uDust.x * 1.6) * (1.0 + 0.9 * uHit.y + uVocal);
   } else if (kind < 2.6) {
     if (uDust.y < 0.01 || a > uDust.y) { none(); return; }
     float k = tw(0.5 + 1.2 * b);
@@ -935,11 +962,25 @@ float wideAt(float q) { return mix(3.2, uFlood.z, pow(q, 5.0)) * (1.0 - 0.35 * e
 `;
 const SPRAY_VS = /* glsl */ `
 uniform vec4 uRoll;
+uniform vec2 uJet; // beats into the bar (0..4), the fountains' strength
 void main() {
   float b = uFlood.x;
-  if (uFlood.y < 0.01) { none(); return; }
   float a = fract(seed.w * 57.3), c = fract(seed.w * 713.9), k = fract(seed.w * 1931.7);
   vec3 col = mix(silver(), mix(uColB, uColA, 0.4), a * 0.7);
+  if (uFlood.y < 0.01) {
+    if (seed.w > 0.55 || uJet.y < 0.01) { none(); return; }
+    // a pair stands at every JET units of the way; pair n leaps on beat n of the bar, and falls slowly, as things fall here
+    float n = floor(uRoll.y / ${g(JET)}) + 1.0 + floor(seed.y * 7.0), z = n * ${g(JET)}, along = z - uRoll.y;
+    float age = mod(uJet.x - mod(n, 4.0), 4.0) - 0.35 * k * k;
+    float v = (2.6 + 4.2 * c) * (0.6 + 0.4 * uJet.y), high = v * age - 1.9 * age * age;
+    if (age < 0.0 || high < 0.0) { none(); return; }
+    float side = seed.x < 0.5 ? -1.0 : 1.0, th = seed.z * TAU, out1 = (0.10 + 0.55 * a * a) * age;
+    vec3 at = vec3(riverX(z) + side * (riverW(z) + 0.7) - uRoll.x, 0.35 - uRoll.z - along * along * ${g(0.5 / MOON_R)}, -along);
+    float was = max(age - 0.05, 0.0);
+    vec3 now = at + vec3(cos(th) * out1, high, sin(th) * out1), old = at + vec3(cos(th) * out1, v * was - 1.9 * was * was, sin(th) * out1);
+    streak(now, old, 0.03 + 0.045 * a * a, col * 0.95 * min(uJet.y, 1.0) * exp(-age * 0.55) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(2.0, 9.0, along) * (0.2 + 0.8 * clear(now)));
+    return;
+  }
   if (seed.w < 0.42) {
     // the whole river leaves its bed
     float along = 1.0 + 150.0 * seed.y * seed.y, z = uRoll.y + along;
@@ -1120,12 +1161,12 @@ export class ChillwavePlanet implements Scene {
     const v3 = function (): THREE.IUniform { return { value: new V3() }; }, v4 = function (): THREE.IUniform { return { value: new THREE.Vector4() }; }, f1 = function (): THREE.IUniform { return { value: 0 }; };
     const u = this.uniforms = {
       uNoise: { value: noiseTexture() }, uGround: { value: this.ground.texture },
-      uPlanet: v4(), uPole: v3(), uE1: v3(), uE2: v3(), uPoleB: v3(), uE1B: v3(), uE2B: v3(), uRing: v4(), uRingB: v4(), uSun: v3(), uAir: v4(), uBall: v4(), uHit: v4(),
+      uPlanet: v4(), uPole: v3(), uE1: v3(), uE2: v3(), uPoleB: v3(), uE1B: v3(), uE2B: v3(), uRing: v4(), uRingB: v4(), uSun: v3(), uAir: v4(), uBall: v4(), uHit: v4(), uBang: v4(), uMoonlet: v4(),
       uStarAt: { value: new THREE.Vector2() }, uPx: f1(), uSkyTime: f1(),
       uSignAt: v3(), uSignX: v3(), uSignY: v3(), uSignZ: v3(), uSign: v4(),
       uRoll: v4(), uWater: v4(), uGridK: v4(), uKey: v3(), uR: v3(), uUp: v3(), uF: v3(),
       uSignBox: v4(), uStone: v4(), uFX: v3(), uFY: v3(), uFZ: v3(), uRingRun: f1(), uShutter: f1(), uNightDim: f1(), uDust: v4(), uFlow: v4(),
-      uFoot: v3(), uEntry: v3(), uAlong: v3(), uFlood: v4(),
+      uJet: { value: new THREE.Vector2() }, uFoot: v3(), uEntry: v3(), uAlong: v3(), uFlood: v4(),
     } as Record<string, THREE.IUniform>;
     const all = Object.assign({}, U, u);
     const material = function (vs: string, fs: string, more: THREE.ShaderMaterialParameters): THREE.ShaderMaterial {
@@ -1148,7 +1189,7 @@ export class ChillwavePlanet implements Scene {
     this.sheets = add(many(strip(220, 14), 7, 21), material(NOISE + LIT + COLUMN + SHEET_VS, NOISE + SKY + COLUMN + SHEET_FS,
       { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), 10);
     this.spray = add(many(quad, 26000, 33), material(NOISE + LAND + LIT + STREAK + COLUMN + SPRAY_VS, STREAK_FS, glow), 12);
-    this.dust = add(many(quad, 9000, 55), material(LIT + STREAK + DUST_VS, STREAK_FS, glow), 13);
+    this.dust = add(many(quad, 12000, 55), material(LIT + STREAK + DUST_VS, STREAK_FS, glow), 13);
     this.baker = new THREE.Scene();
     const bq = new THREE.Mesh(quad, new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BAKE_FS, depthTest: false, depthWrite: false }));
     bq.frustumCulled = false;
@@ -1273,6 +1314,10 @@ export class ChillwavePlanet implements Scene {
     u.uRing.value.set(L.ringIn, L.ringOut, L.ring * day, L.sweep);
     u.uRingB.value.set(L.ringOut + 0.12, L.ringOut + 0.42, L.ring2 * day, L.sweep2);
     (u.uSun.value as THREE.Vector3).set(L.sx, L.sy, L.sz).normalize();
+    // the little moon: once round in about 90 seconds, across its face on our side
+    const mo = f.t * 0.07 + 2.2, mr = PLANET_R * 1.16, E1 = u.uE1.value as THREE.Vector3, E2 = u.uE2.value as THREE.Vector3, PN = u.uPole.value as THREE.Vector3;
+    const mx = Math.cos(mo) * mr, mz = Math.sin(mo) * mr, my = mr * (0.32 + 0.05 * Math.sin(mo + 0.6)); // always above the ring and us
+    u.uMoonlet.value.set(E1.x * mx + E2.x * mz + PN.x * my, E1.y * mx + E2.y * mz + PN.y * my, E1.z * mx + E2.z * mz + PN.z * my, 17);
     const dip = Math.acos(MOON_R / (MOON_R + Math.max(h, 0.1)));
     u.uAir.value.set(L.haze * (1 - night), L.stars * (1 + 0.6 * night), L.nebula * day, L.bars * day);
     u.uBall.value.set(L.planet * day, L.heat * day * (1 + 0.7 * s.vocal), this.spin, ringRun * 2 * Math.PI * RING_TURNS / RING_RUN);
@@ -1289,7 +1334,7 @@ export class ChillwavePlanet implements Scene {
     lamp.y = Math.max(lamp.y, 0.10); lamp.normalize();
     u.uRoll.value.set(this.side, roll, h, clamp01(L.river));
     u.uWater.value.set(L.shine, L.quake, this.run, L.pulse * (0.12 + 0.88 * Math.min(1, a.intensity)));
-    u.uGridK.value.set(L.grid * day, L.pulse * pulse, this.hit, (0.05 + 0.95 * over * L.planet + 0.10 * L.ring) * day);
+    u.uGridK.value.set(L.grid * day, L.pulse * pulse, this.hit, (0.13 + 0.87 * over * L.planet + 0.08 * L.ring) * day);
     this.moon.visible = L.surf < 0.995 || h < 700;
 
     // ---- What flies ----
@@ -1313,13 +1358,19 @@ export class ChillwavePlanet implements Scene {
     u.uFlow.value.set(this.rise, this.fall, this.drift * (onRing ? 4 : 1), onRing && over2 < 60 ? 1 : 0);
     // the river in the air
     const flood = this.hit < 15 ? smooth(15, 12.5, this.hit) * (s.chapter === 'drop' ? 1 : smooth(3, 0, this.gone)) : 0;
-    this.sheets.visible = this.spray.visible = flood > 0.001;
+    const jets = L.jets * (1 - L.surf) * Math.min(1, a.intensity * 1.3) * smooth(60, 25, h) * day;
+    u.uJet.value.set(a.barPhase * 4, jets);
+    this.sheets.visible = flood > 0.001;
+    this.spray.visible = flood > 0.001 || jets > 0.01;
     const ax = L.ring2 > 0.5 ? 'B' : '', e1 = u['uE1' + ax].value as THREE.Vector3, e2 = u['uE2' + ax].value as THREE.Vector3, ringB = ax ? u.uRingB.value : u.uRing.value;
     const mid = (ringB.x + ringB.y) / 2 * PLANET_R;
     (u.uEntry.value as THREE.Vector3).set(P.x + e1.x * mid, P.y + e1.y * mid, P.z + e1.z * mid);
     (u.uAlong.value as THREE.Vector3).copy(e2);
     (u.uFoot.value as THREE.Vector3).set(riverX(roll + 62) - this.side, -h - 62 * 62 / (2 * MOON_R), -62);
     u.uFlood.value.set(this.hit, flood * day, (ringB.y - ringB.x) * 0.42 * PLANET_R, 0);
+
+    const foot = u.uFoot.value as THREE.Vector3, far = foot.length();
+    u.uBang.value.set(foot.x / far, foot.y / far, foot.z / far, 1.5 * Math.exp(-this.hit * 2.4) * day);
 
     // ---- The logo: placed on the screen, turned a little in space ----
     const D = 40, half = L.lw * tan * this.aspect * D;
@@ -1339,7 +1390,7 @@ export class ChillwavePlanet implements Scene {
     (u.uSignBox.value as THREE.Vector4).set(L.lx / this.aspect, L.ly, L.lw, L.lw * this.aspect * 0.25);
     this.sheen = mix(-2.2, 2.2, smooth(0, 0.5, a.barPhase));
     const bang = Math.exp(-this.hit * 0.9);
-    u.uSign.value.set(clamp01(L.lit * (0.75 + 0.45 * pulse) + 0.5 * bang), (0.05 + 0.42 * L.lit * L.lit + 0.25 * bang) * (1 - 0.5 * night), this.sheen, 0.4 * bang);
+    u.uSign.value.set(clamp01(L.lit * (0.70 + 0.40 * pulse) + 0.4 * bang) * (1 - 0.35 * smooth(0.4, 0.75, L.lw)), (0.05 + 0.50 * L.lit * L.lit + 0.2 * bang) * (1 - 0.5 * night), this.sheen, 0.22 * bang);
     this.halo.position.copy(at).addScaledVector(SZ, -0.6 * k);
     this.halo.quaternion.copy(m.quaternion); this.halo.scale.setScalar(k);
 
