@@ -1,4 +1,5 @@
-// Neon Echo's own exit and entrance (transitions-interface.md): the sign STRIKES as it comes in (its tubes light one by
+// Neon Echo: its story (one state per chapter, any after any other, each held as long as the music does), its lightning
+// (on the music's beat and never faster), and its own exit and entrance (Frame.exit, Frame.arrive): the sign STRIKES as it comes in (its tubes light one by
 // one, then the light spills out of it down the trail of echoes, along the bollards and across the wet floor, out to
 // the horizon) and GATHERS its light as it leaves (the dark closes in from the horizon while the light runs up the
 // trail into the sign, which holds it all, bright on black). Both are pure functions of exit / arrive:
@@ -9,30 +10,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WireEcho, dustAt, fillAt, spill2, spillAt, strikeAt } from '../src/visualizer/scenes/neon-echo';
+import { Look, TUBE_ORDER, WRAPS, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 function colors() {
   return { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
 }
 /** The music's clock at `beat` (bpm) as the page's audio frame has it, its events on the frame they happen. */
-function clock(bpm: number, beat: number, prev: number, dt: number, breakdown: boolean): Frame['audio'] {
-  const bi = Math.floor(beat), ph = beat - bi;
-  const crossed = Math.floor(prev) !== bi;
+function clock(bpm: number, beat: number, prev: number, dt: number, breakdown: boolean, origin = 0): Frame['audio'] {
+  const whole = Math.floor(beat), ph = beat - whole, bi = whole - origin;   // beatIndex counts from the last phrase reset
+  const crossed = Math.floor(prev) !== whole;
   const int = breakdown ? 0.2 : 0.9;
   return {
     time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4,
     barPhase: ((((bi % 4) + 4) % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: breakdown ? 0 : 0.8 * Math.exp(-ph * 8),
     bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: int, dropFlash: 0,
     micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: breakdown,
-    onBeat: crossed, onKick: crossed && !breakdown, onBar: crossed && bi % 4 === 0, onPhrase: false, onDrop: false, onBreakdown: false,
+    onBeat: crossed, onKick: crossed && !breakdown, onBar: crossed && bi % 4 === 0, onPhrase: crossed && bi % 16 === 0, onDrop: false, onBreakdown: false,
   } as unknown as Frame['audio'];
 }
 /** A frame of the show `beat` beats into its groove at `bpm`, with the change fields given (none: at rest). */
 function at(bpm: number, beat: number, prev: number, dt: number, change: Partial<Frame>, breakdown = false): Frame {
   return Object.assign({ audio: clock(bpm, beat, prev, dt, breakdown), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt: dt,
-    colors: colors(), variant: 5 }, AT_REST, change);
+    colors: colors(), variant: 5, story: STORY_AT_REST }, AT_REST, change);
 }
 
 function numbers(v: unknown): number[] {
@@ -40,10 +42,11 @@ function numbers(v: unknown): number[] {
     : v instanceof Float32Array ? Array.from(v)
     : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
     : v instanceof THREE.Color ? [v.r, v.g, v.b]
+    : Array.isArray(v) ? v.reduce(function (all: number[], x) { return all.concat(numbers(x)); }, [])
     : v instanceof THREE.Matrix3 || v instanceof THREE.Matrix4 ? Array.from(v.elements)
     : [];
 }
-/** Everything the show draws with: every uniform of every material, the bollards' instances, the body, the camera. */
+/** Everything the show draws with that a frame can change: every uniform of every material, the bolts, the body, the camera. */
 function snapshot(s: WireEcho): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   let i = 0;
@@ -51,10 +54,10 @@ function snapshot(s: WireEcho): Record<string, number[]> {
     const n = 'o' + (i++) + '.';
     const m = (o as THREE.Mesh).material;
     if (m instanceof THREE.ShaderMaterial) for (const k of Object.keys(m.uniforms)) out[n + k] = numbers(m.uniforms[k].value);
-    if (m instanceof THREE.MeshBasicMaterial) out[n + 'color'] = numbers(m.color);
-    if (o instanceof THREE.InstancedMesh) {
-      out[n + 'im'] = Array.from(o.instanceMatrix.array as Float32Array);
-      out[n + 'ic'] = o.instanceColor ? Array.from(o.instanceColor.array as Float32Array) : [];
+    const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined;
+    for (const k of ['aA', 'aB']) {
+      const at = g && g.getAttribute(k) as THREE.InstancedBufferAttribute | undefined;
+      if (at && at.usage === THREE.DynamicDrawUsage) out[n + k] = Array.from(at.array as Float32Array).slice(0, g!.instanceCount * 4);
     }
     out[n + 'matrix'] = Array.from(o.matrix.elements);
   });
@@ -77,7 +80,8 @@ function moveUniforms(s: WireEcho): { spill: THREE.Vector3; light: THREE.Vector4
 test('Neon Echo declares its strike where it comes in and its gather where it leaves', function () {
   const m = new WireEcho().moves!;
   assert.deepEqual(m.arrive, { break: { own: 12, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } });
-  assert.deepEqual(m.exit, { return: { own: 3, under: 'add' }, phrase: { own: 3, under: 'fade' } });
+  assert.deepEqual(m.exit, { return: { own: 3, under: 'add' }, phrase: { own: 6, under: 'fade' } });
+  assert.equal(new WireEcho().story.drop, 'own', 'the strike is its own bang');
 });
 
 // Every way a frame says 'no own move of mine now': everything it draws with is that of the show simply playing.
@@ -86,7 +90,7 @@ const RESTS: Array<[string, Partial<Frame>]> = [
   ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'drop', own: false, moveBeats: 1 }],
   ['the set\'s hand-over playing over it as it comes in (not own)', { arrive: 0.3, moment: 'break', own: false, moveBeats: 16 }],
   ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'return', own: true, moveBeats: 3 }],
-  ['its own phrase exit at its first frame (exit 0)', { exit: 0, moment: 'phrase', own: true, moveBeats: 3 }],
+  ['its own phrase exit at its first frame (exit 0)', { exit: 0, moment: 'phrase', own: true, moveBeats: 6 }],
   ['its own break entrance at its last frame (arrive 1)', { arrive: 1, moment: 'break', own: true, moveBeats: 12 }],
   ['its own return entrance at its last frame (arrive 1)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }],
 ];
@@ -110,7 +114,7 @@ for (const [name, change] of RESTS) {
 // been had it never moved: from the frame its value is home again, everything it draws with, frame for frame.
 const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number, boolean]> = [
   ['its gather at a return, exit 0 to 0.6 and back', function (v) { return { exit: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.6, false],
-  ['its gather at a phrase, exit 0 to 0.6 and back', function (v) { return { exit: v, moment: 'phrase', own: true, moveBeats: 3 }; }, 0.6, false],
+  ['its gather at a phrase, exit 0 to 0.6 and back', function (v) { return { exit: v, moment: 'phrase', own: true, moveBeats: 6 }; }, 0.6, false],
   ['its strike at a breakdown, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'break', own: true, moveBeats: 12 }; }, 0.4, true],
   ['its strike at a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4, false],
   ['its strike at a phrase, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'phrase', own: true, moveBeats: 6 }; }, 0.4, false],
@@ -158,7 +162,7 @@ for (const [name, change, peak, bd] of RUN_BACK) {
 const BPMS = [120, 128, 140, 174];
 const MOVES: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
   { name: 'gather at a return', moment: 'return', side: 'exit', beats: 3 },
-  { name: 'gather at a phrase', moment: 'phrase', side: 'exit', beats: 3 },
+  { name: 'gather at a phrase', moment: 'phrase', side: 'exit', beats: 6 },
   { name: 'strike at a breakdown', moment: 'break', side: 'arrive', beats: 12 },
   { name: 'strike at a phrase', moment: 'phrase', side: 'arrive', beats: 6 },
   { name: 'strike at a return', moment: 'return', side: 'arrive', beats: 3 },
@@ -242,7 +246,7 @@ const ODD: Array<[string, Partial<Frame>]> = [
   ['arrive NaN', { arrive: NaN, moment: 'break', own: true, moveBeats: 12 }],
   ['moveBeats 0', { arrive: 0.5, moment: 'return', own: true, moveBeats: 0 }],
   ['moveBeats NaN', { exit: 0.5, moment: 'return', own: true, moveBeats: NaN }],
-  ['exit past 1', { exit: 1.7, moment: 'phrase', own: true, moveBeats: 3 }],
+  ['exit past 1', { exit: 1.7, moment: 'phrase', own: true, moveBeats: 6 }],
   ['arrive below 0', { arrive: -0.4, moment: 'phrase', own: true, moveBeats: 6 }],
 ];
 for (const [name, c] of ODD) {
@@ -256,18 +260,14 @@ for (const [name, c] of ODD) {
 
 // ---- Every layer the show draws, at the move's value 0, mid and 1 (round 2, the gate's class: what must be gone, or
 // must follow the move, when the move says so). Each layer is read from the values the frame draws with: the head's
-// tubes and their white-hot point (fillAt / strikeAt, WIRE_FS's formulas), the trail and the floor's lights and band
-// (spill2, MOVE's), the bollards' colours as drawn, the glass with its pool and the dust it lights (uLight.z), the sky
+// tubes and their white-hot point (fillAt / strikeAt, WIRE_FS's formulas), the trail, the street, the roadside and the ground's lights and band
+// (spill2, WORLD_GLSL's), the glass with its pool and the dust it lights (uLight.z), the sky
 // (uLight.w). Exact at rest, gone when gone, and never ahead of what it belongs to: the trail and the glass light only
 // from the sign's tubes, and the light always spreads out from the sign (or closes in on it) in order.
 const PHASES = Array.from({ length: 100 }, function (_, i) { return i / 100; });
 const US = [0, 0.001, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1];
 const DS = [0, 0.5, 1, 1.2, 2, 3, 5, 8, 12, 20, 35, 60, 120, 300];
-interface Layers { tubesMin: number; tubesMax: number; hot: number; trail: number[]; crest: number; bollards: number; bollardsUsual: boolean; glass: number; sky: number; dustFar: number; dustUsual: number }
-function bollardColors(s: WireEcho): number[] {
-  const m = s as unknown as { pillars: THREE.InstancedMesh; pillarsMirror: THREE.InstancedMesh };
-  return Array.from(m.pillars.instanceColor!.array as Float32Array).concat(Array.from(m.pillarsMirror.instanceColor!.array as Float32Array));
-}
+interface Layers { tubesMin: number; tubesMax: number; hot: number; trail: number[]; crest: number; glass: number; sky: number; dustFar: number; dustUsual: number }
 function layers(s: WireEcho, ref: WireEcho): Layers {
   const { spill, light } = moveUniforms(s);
   let tubesMin = 1, tubesMax = 0, hot = 0;
@@ -278,8 +278,7 @@ function layers(s: WireEcho, ref: WireEcho): Layers {
   }
   const trail = DS.map(function (d) { return spill2(spill, d)[0]; });
   const crest = Math.max.apply(null, DS.map(function (d) { return spill2(spill, d)[1]; }));
-  const bc = bollardColors(s), br = bollardColors(ref);
-  return { tubesMin, tubesMax, hot, trail, crest, bollards: Math.max.apply(null, bc), bollardsUsual: JSON.stringify(bc) === JSON.stringify(br), glass: light.z, sky: light.w,
+  return { tubesMin, tubesMax, hot, trail, crest, glass: light.z, sky: light.w,
     dustFar: dustAt(light, 0), dustUsual: dustAt(moveUniforms(ref).light, 0) };
 }
 /** The phases of each letter's loops on the head, from the drawn geometry (the head's tubes, echo 0), A to X. */
@@ -303,16 +302,16 @@ type Check = (l: Layers, say: string) => void;
 const USUAL: Check = function (l, say) {
   assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the tubes full, no white-hot point');
   assert.ok(l.trail.every(function (x) { return x === 1; }) && l.crest === 0, say + ': the trail and floor fully lit, no band');
-  assert.ok(l.bollardsUsual && l.glass === 1 && l.sky === 1, say + ': the bollards, the glass and the sky as usual');
+  assert.ok(l.glass === 1 && l.sky === 1, say + ': the glass and the sky as usual');
 };
 const DARK_NIGHT: Check = function (l, say) {
   assert.ok(l.tubesMax === 0 && l.hot === 0, say + ': every tube dark (max ' + l.tubesMax + '), no white-hot point (' + l.hot + ')');
   assert.ok(l.trail.every(function (x) { return x === 0; }) && l.crest === 0, say + ': no trail, no floor light, no band');
-  assert.ok(l.bollards === 0 && l.glass === 0 && near(l.sky, 0.55), say + ': the bollards and the glass dark, the sky dim (' + l.sky + ')');
+  assert.ok(l.glass === 0 && near(l.sky, 0.55), say + ': the glass dark, the sky dim (' + l.sky + ')');
 };
 const BRIGHT_ON_BLACK: Check = function (l, say) {
   assert.ok(l.tubesMin === 1 && l.hot === 0, say + ': the tubes full');
-  assert.ok(l.trail.every(function (x) { return x === 0; }) && l.crest === 0 && l.bollards === 0, say + ': the world dark');
+  assert.ok(l.trail.every(function (x) { return x === 0; }) && l.crest === 0, say + ': the world dark');
   assert.ok(near(l.glass, 1.8) && near(l.sky, 0.3), say + ': the sign at its brightest (' + l.glass + '), the sky dim (' + l.sky + ')');
 };
 const MIDWAY: Check = function (l, say) {
@@ -329,7 +328,7 @@ const CLASS: Array<[string, Partial<Frame>, Check]> = [
   ['the gather not begun (exit 0)', { exit: 0, moment: 'return', own: true, moveBeats: 3 }, USUAL],
   ['the gather halfway (exit 0.5)', { exit: 0.5, moment: 'return', own: true, moveBeats: 3 }, MIDWAY],
   ['the gather done (exit 1, held through the hand-over after it)', { exit: 1, moment: 'return', own: true, moveBeats: 3 }, BRIGHT_ON_BLACK],
-  ['the gather at a phrase done (exit 1)', { exit: 1, moment: 'phrase', own: true, moveBeats: 3 }, BRIGHT_ON_BLACK],
+  ['the gather at a phrase done (exit 1)', { exit: 1, moment: 'phrase', own: true, moveBeats: 6 }, BRIGHT_ON_BLACK],
 ];
 for (const [name, c, check] of CLASS) {
   test('Neon Echo, every layer it draws: ' + name, function () {
@@ -380,3 +379,404 @@ for (const m of ORDER) {
     }
   });
 }
+
+// ---- Its story ----
+
+/** The story in a chapter, p of the way through its `len` beats. */
+function tale(chapter: Chapter, p: number, drops = chapter === 'drop' || chapter === 'peak' ? 1 : 0, len = 64): Story {
+  const n = chapter === 'drop' ? 16 : len;
+  return { chapter, p, beatsIn: p * n, beatsLeft: (1 - p) * n, toDrop: chapter === 'build' ? (1 - p) * n : null, drops, vocal: 0, source: 'decks', entered: p === 0, from: null };
+}
+const look = function (s: Story): Look { return lookFor(s, {} as Look); };
+const PS = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1];
+const WAYS: Array<[Chapter, number]> = [];   // every chapter, before and after a drop
+for (const c of CHAPTERS) for (const d of [0, 1, 2]) if (!((c === 'drop' || c === 'peak') && d === 0)) WAYS.push([c, d]);
+
+test('Neon Echo, every chapter anywhere in it: every number of its look is a sane one', function () {
+  for (const [c, d] of WAYS) for (const p of PS) {
+    const l = look(tale(c, p, d)), say = c + ' at ' + p + ' after ' + d + ' drops: ';
+    for (const k of Object.keys(l) as Array<keyof Look>) assert.ok(Number.isFinite(l[k]), say + k + ' ' + l[k]);
+    for (const k of ['rain', 'water', 'chop', 'deep', 'storm', 'mist', 'trail', 'smoke', 'stack', 'rise', 'lit', 'poles', 'neon', 'power'] as Array<keyof Look>) assert.ok(l[k] >= 0 && l[k] <= 1, say + k + ' ' + l[k]);
+    assert.ok(l.size >= 1 && l.size <= 2.1 && l.fall > 0, say + 'size ' + l.size + ', fall ' + l.fall);
+  }
+});
+
+test('Neon Echo tells its story: what each chapter is', function () {
+  const at = function (c: Chapter, p: number, d?: number): Look { return look(tale(c, p, d)); };
+  assert.ok(at('intro', 0).tubes < 1 && at('intro', 1).tubes >= TUBE_ORDER.length, 'the intro: from its first tube to its last');
+  assert.ok(at('intro', 0.5).trail === 0 && at('groove', 0.5).trail === 1, 'the copies come with the groove');
+  assert.ok(at('groove', 0.5).water === 0 && at('breakdown', 0).water === 1 && at('breakdown', 0.5).smoke === 1, 'the breakdown: deep water, the copies are smoke');
+  assert.ok(at('breakdown', 0.5).rain > at('groove', 0.5).rain && at('build', 1).rain > at('breakdown', 1).rain, 'it rains, then it pours');
+  assert.ok(at('build', 0).stack === 0 && at('build', 0.5).stack > 0.4 && at('build', 1).stack === 1, 'the build pulls the copies back with its progress');
+  for (const c of ['drop', 'peak'] as Chapter[]) for (const p of PS) {
+    const l = at(c, p);
+    assert.ok(l.rise === 1 && l.lit === 1 && l.size === 2.1 && l.neon === 1, c + ' at ' + p + ': the street stands and is lit, the sign is big');
+  }
+  assert.ok(at('peak', 0.5).flow < 0 && at('groove', 0.5).flow > 0, 'the sign glides towards us in the groove, we fly down the street in the peak');
+  // once there has been a drop the street stays: dark giants in the second breakdown, some lit again in the second build
+  assert.ok(at('breakdown', 0.5, 0).rise === 0 && at('breakdown', 0.5, 1).rise === 1 && at('breakdown', 0.5, 1).lit < 0.2, 'a second breakdown is among the dark signs');
+  assert.ok(at('build', 1, 1).lit > at('build', 0, 1).lit, 'a second build lights some of them');
+  for (const d of [0, 1]) {
+    const l = at('outro', 1, d);
+    assert.ok(l.rain === 0 && l.water === 1 && l.size === 1 && l.rise === 0 && l.power === 1 && l.tubes > TUBE_ORDER.length, 'the outro ends on one lit sign over still water');
+    assert.equal(at('outro', 0.75, d).rise, 0, 'the street is gone well before the end: the last bars have one sign');
+    assert.ok(l.far < 0 && l.deep === 0, 'and nothing else is lit, not on the bottom either');
+    let last = Infinity;
+    for (let i = 0; i <= 50; i++) { const f = at('outro', i / 50, d).far; assert.ok(f <= last + 1e-9, 'the dark comes from the far end, and never goes back'); last = f; }
+  }
+});
+
+test('Neon Echo, a long groove: its weather turns every 32 beats, comes round, and the sign and its trail stay', function () {
+  const turns = [0, 1, 2, 3].map(function (n) { return lookFor(tale('groove', 0.5), {} as Look, n); });
+  for (let i = 0; i < 4; i++) for (let j = 0; j < i; j++) assert.notDeepEqual(turns[i], turns[j], 'turns ' + j + ' and ' + i + ' differ');
+  assert.deepEqual(lookFor(tale('groove', 0.5), {} as Look, 7), turns[3]);
+  assert.deepEqual(lookFor(tale('groove', 0.5), {} as Look, -1), turns[3]);
+  for (const l of turns) assert.ok(l.trail === 1 && l.size === 1 && l.tubes > TUBE_ORDER.length && l.power === 1);
+  assert.deepEqual(lookFor(tale('peak', 0.5), {} as Look, 2), look(tale('peak', 0.5)), 'only the groove has weather of its own');
+});
+
+test('Neon Echo, the breakdown goes somewhere: the water climbs the poles, the smoke thins, and its lightning stays in the clouds', function () {
+  let poles = Infinity, trail = Infinity;
+  for (const p of PS) { const l = look(tale('breakdown', p, 0)); assert.ok(l.poles < poles && l.trail < trail && l.trail >= 0.5); poles = l.poles; trail = l.trail; }
+  for (const p of PS) for (let b = 0; b < 64; b++) { const st = strikeFor(tale('breakdown', p), b); assert.ok(!st || st.on === 'cloud'); }
+});
+
+test('Neon Echo, the power fails on the beat before a drop that is known, and only then', function () {
+  const b = tale('build', 0.98, 0, 32);
+  assert.ok(look(Object.assign({}, b, { toDrop: 0.6 })).power < 0.1);
+  assert.ok(look(Object.assign({}, b, { toDrop: 1.5 })).power > 0.6);
+  assert.ok(look(Object.assign({}, b, { toDrop: null })).power > 0.6, 'from the microphone nobody knows');
+});
+
+test('Neon Echo, the intro: the tubes catch one at a time, in their order, and stay on', function () {
+  assert.deepEqual(TUBE_ORDER.slice().sort(function (a, b) { return a - b; }), Array.from({ length: 14 }, function (_, i) { return i; }), 'every tube once');
+  for (let c = 0; c <= 15; c += 0.05) for (let i = 0; i < 14; i++) for (const t of [0, 0.31, 7.77, 100.2]) {
+    const l = tubeLight(TUBE_ORDER[i], c, t, 0);
+    assert.ok(l >= 0 && l <= 1);
+    if (c >= i + 1) assert.equal(l, 1, 'tube ' + i + ' of the order is on with ' + c + ' caught');
+    if (c <= i) assert.equal(l, 0, 'tube ' + i + ' of the order is dark with ' + c + ' caught');
+  }
+});
+
+test('Neon Echo, the lightning: none in the calm chapters, nearer and more often through the build, once a beat at the most', function () {
+  for (const c of ['intro', 'groove', 'outro'] as Chapter[]) for (const p of PS) for (let b = 0; b < 32; b++) assert.equal(strikeFor(tale(c, p, 1), b), null, c);
+  const many = function (p: number): number { let n = 0; for (let b = 0; b < 64; b++) if (strikeFor(tale('build', p), b)) n++; return n; };
+  assert.deepEqual([many(0), many(0.4), many(0.7), many(0.95)], [8, 16, 32, 64]);
+  let near = -1;
+  for (const p of PS) { const s = strikeFor(tale('build', p), 0)!; assert.ok(s.near >= near && s.near <= 1); near = s.near; }
+  for (let b = 0; b < 32; b++) assert.ok(strikeFor(tale('peak', 0.5), b), 'the street has it on every beat');
+});
+
+/** Plays `script` ([chapter, beats, drops]...) through the show at `bpm` and `fps`; `each` sees every frame. */
+function play(bpm: number, fps: number, script: Array<[Chapter, number, number]>, each: (s: WireEcho, f: Frame, fresh: boolean) => void, start = 0, origin = 0, s = scene()): WireEcho {
+  let beat = start, prev = start - 0.01, from: Chapter | null = null;
+  for (const [c, len, drops] of script) {
+    const frames = Math.max(1, Math.round(len * 60 / bpm * fps));
+    for (let i = 0; i < frames; i++) {
+      const inn = i / fps * bpm / 60;
+      const story: Story = { chapter: c, p: Math.min(1, inn / len), beatsIn: inn, beatsLeft: Math.max(0, len - inn), toDrop: c === 'build' ? len - inn : null, drops, vocal: 0, source: 'decks', entered: i === 0, from };
+      const f = Object.assign(at(bpm, beat, prev, 1 / fps, {}, c === 'breakdown' || c === 'build'), { story, audio: clock(bpm, beat, prev, 1 / fps, c === 'breakdown' || c === 'build', origin) });
+      s.update(f);
+      each(s, f, i === 0);
+      prev = beat;
+      beat += bpm / 60 / fps;
+    }
+    from = c;
+  }
+  return s;
+}
+const finite = function (s: WireEcho, say: string): void {
+  const snap = snapshot(s);
+  assert.deepEqual(Object.keys(snap).filter(function (k) { return snap[k].some(function (n) { return !Number.isFinite(n); }); }), [], say);
+};
+/** What the frame shows of the look, as the shaders get it. */
+function shown(s: WireEcho): { [k: string]: number } {
+  const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3; look: Look };
+  const we = m.w.uWeather.value, st = m.w.uStreet.value, tr = m.pose.uTrail.value;
+  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w,
+    size: (m.w.uHeadScale as unknown as { value: number }).value, headY: m.w.uHead.value.y / 8, camX: m.camPos.x / 20, camY: m.camPos.y / 20, camZ: m.camPos.z / 20, fov: m.camera.fov / 60 };
+}
+
+for (const [c, d] of WAYS) {
+  test('Neon Echo, any chapter into ' + c + ' (after ' + d + ' drops): finite, and nothing jumps but the drop', function () {
+    for (const [from, fd] of WAYS) {
+      if (fd > d || (from === c && fd === d)) continue;
+      let last: { [k: string]: number } | null = null, worst = 0, what = '';
+      play(140, 60, [[from, 3.3, fd], [c, 3, d]], function (s, f, fresh) {
+        const now = shown(s);
+        if (last && !(fresh && f.story.chapter === 'drop')) for (const k of Object.keys(now)) { const st = Math.abs(now[k] - last[k]); if (st > worst) { worst = st; what = k; } }
+        last = now;
+        if (fresh) finite(s, from + ' to ' + c);
+      });
+      assert.ok(worst < 0.13, from + ' to ' + c + ': the largest step in a frame is ' + worst.toFixed(3) + ' (' + what + ')');
+    }
+  });
+}
+
+test('Neon Echo, each chapter held for four minutes: finite, and something still moves', function () {
+  for (const [c, d] of WAYS) {
+    let first: number[] = [], n = 0;
+    const s = play(138, 12, [[c, 552, d]], function (sc) {
+      if (++n === 2400) first = numbers(sc.camera.matrixWorld);
+      if (n % 400 === 0) finite(sc, c + ' at frame ' + n);
+    });
+    const end = numbers(s.camera.matrixWorld);
+    assert.ok(end.some(function (x, i) { return Math.abs(x - first[i]) > 1e-3; }), c + ': the camera still drifts');
+  }
+});
+
+test('Neon Echo brought in on a drop: the lightning is its entrance, all of it lit from the first frame', function () {
+  const drop = Object.assign(tale('drop', 0), { drops: 1, entered: true });
+  for (const v of [0, 0.4, 1]) {
+    const s = scene();
+    s.update(Object.assign(at(138, 32, 31.98, 1 / 60, { arrive: v, moment: 'phrase', own: true, moveBeats: 12 }), { story: drop }));
+    const { spill, light } = moveUniforms(s);
+    assert.deepEqual([spill.toArray(), light.toArray()], [[2, 1, 0], [1, 0, 1, 1]], 'arrive ' + v);
+    assert.equal((s as unknown as { bolts: unknown[] }).bolts.length, 1, 'and it strikes');
+  }
+});
+
+test('Neon Echo: nothing jumps when a number of the world wraps', function () {
+  for (const [what, wrap, step] of WRAPS) assert.ok(Math.abs(wrap / step - Math.round(wrap / step)) < 1e-9, what + ': ' + wrap + ' is no multiple of ' + step);
+});
+
+test('Neon Echo, the camera\'s roll does not snap as a build is called off', function () {
+  let last: THREE.Quaternion | null = null, worst = 0;
+  play(140, 60, [['groove', 90, 0], ['build', 16, 0], ['groove', 8, 0]], function (s) {
+    if (last) worst = Math.max(worst, last.angleTo(s.camera.quaternion));
+    last = s.camera.quaternion.clone();
+  });
+  assert.ok(worst < 0.012, 'the largest turn in a frame: ' + worst.toFixed(4));
+});
+
+test('Neon Echo, the camera never runs into the world: clear of the poles on the open road, between the signs on the street, over the water', function () {
+  for (const [c, d] of WAYS) play(138, 12, [[c, 552, d]], function (s) {
+    const m = s as unknown as { look: Look }, cam = s.camera.position;
+    // the poles stand 19 from the road's middle, which winds up to 3.8 of its path; the street's blades hang 11 from its middle
+    if (m.look.poles > 0.05) assert.ok(Math.abs(cam.x) < 19 - 1.2 - 3.8 * m.look.amp - 0.5, c + ' after ' + d + ': a pole at ' + cam.x.toFixed(1));
+    if (m.look.rise > 0.05) assert.ok(Math.abs(cam.x) < 10.5, c + ' after ' + d + ': a sign at ' + cam.x.toFixed(1));
+    assert.ok(cam.y > -2.25 + 0.2, c + ' after ' + d + ': over the ground');
+  });
+});
+
+test('Neon Echo, a build of two beats, a chapter of no length, a p of 1 held: nothing divides by nothing', function () {
+  finite(play(174, 60, [['breakdown', 0.01, 0], ['build', 2, 0], ['drop', 16, 1], ['peak', 0.01, 1], ['outro', 0.01, 1]], function () { /* */ }), 'short chapters');
+});
+
+test('Neon Echo, the peak: the street goes dark at a phrase\'s end, and a strike on the sign lights it again', function () {
+  assert.ok(hushFor(0) === 1 && hushFor(13.5) === 1 && hushFor(15.95) < 0.25 && hushFor(16) === 1 && hushFor(-0.05) < 0.25);
+  assert.equal(strikeFor(tale('peak', 0.5), 32)!.on, 'sign');
+  assert.equal(strikeFor(tale('peak', 0.5), 33)!.on, 'street');
+});
+
+test('Neon Echo, the lightning keeps the music\'s beat: at most one bolt a beat, on the frame the beat begins', function () {
+  for (const bpm of [128, 174]) {
+    const seen: number[] = [];
+    play(bpm, 60, [['breakdown', 8, 0], ['build', 16, 0], ['drop', 16, 1], ['peak', 16, 1]], function (s, f) {
+      const b = (s as unknown as { bolts: Array<{ age: number }> }).bolts;
+      if (b.filter(function (x) { return x.age === 0; }).length) seen.push(f.audio.beatPos);
+      assert.ok(b.filter(function (x) { return x.age === 0; }).length <= 1, 'one at a time');
+    }, 0);
+    assert.ok(seen.length > 30, 'it struck: ' + seen.length);
+    for (let i = 0; i < seen.length; i++) {
+      const b = Math.round(seen[i]);   // the frame on which it begins is within one frame of it
+      assert.ok(Math.abs(seen[i] - b) < bpm / 60 / 60 + 1e-6, 'on the beat: ' + seen[i]);
+      if (i) assert.ok(b > Math.round(seen[i - 1]), 'never twice in a beat');
+    }
+  }
+});
+
+// ---- Round 2: what the gate found, as classes ----
+
+/** The text of every shader the show draws with. */
+function shaders(s: WireEcho): string {
+  let all = '';
+  s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material; if (m instanceof THREE.ShaderMaterial) all += m.vertexShader + m.fragmentShader; });
+  return all;
+}
+// Every number of the scene that runs on and on, as the shaders get it, and after how much of it the picture is the same
+// again (null: never, so it may never be wrapped). What a frame adds to it, whole turns taken off, must be a frame's worth.
+type Uniforms = { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: number } }; uRainT: { value: number }; uFall: { value: THREE.Vector4 }; uSpark: { value: number } };
+const SCROLLS: Array<[string, (u: Uniforms) => number, number | null, number]> = [
+  ['the belts', function (u) { return u.w.uPath.value.y; }, 960, 1.6],
+  ['the ground', function (u) { return u.w.uPath.value.z; }, null, 1.6],
+  ['the rain\'s own time (rings, splashes, sheets)', function (u) { return u.uRainT.value; }, null, 0.05],
+  ['how far the rain has fallen', function (u) { return u.uFall.value.x; }, 960, 0.5],
+  ['the path', function (u) { return u.w.uPh.value.x; }, Math.PI * 2, 0.05],
+  ['the newest copy\'s age', function (u) { return u.pose.uAge1.value; }, 2.56, 0.1],
+  ['the spark', function (u) { return u.uSpark.value; }, 1, 0.1],
+];
+function scrolls(s: WireEcho, say: string, last: { at: number[] | null }): void {
+  const now = SCROLLS.map(function (x) { return x[1](s as unknown as Uniforms); });
+  if (last.at) SCROLLS.forEach(function ([what, , turn, most], i) {
+    let d = now[i] - last.at![i];
+    if (turn !== null) d -= turn * Math.round(d / turn);
+    assert.ok(Math.abs(d) <= most, say + ': ' + what + ' jumps by ' + d.toFixed(2) + ' in a frame (from ' + last.at![i].toFixed(2) + ' to ' + now[i].toFixed(2) + ')');
+  });
+  last.at = now;
+}
+test('Neon Echo, every scroll runs on without a jump, forwards and backwards, from a fresh start and when it comes back', function () {
+  const s = scene(), T: Array<[Chapter, number, number]> = [['intro', 16, 0], ['groove', 32, 0], ['breakdown', 32, 0], ['build', 16, 0], ['drop', 16, 1], ['peak', 64, 1],
+    ['breakdown', 32, 1], ['build', 16, 1], ['drop', 16, 2], ['peak', 16, 2], ['groove', 64, 2]];
+  for (const again of ['first shown', 'come back']) {
+    const last: { at: number[] | null } = { at: null };
+    play(138, 60, T, function (x, f) { scrolls(x, again + ', ' + f.story.chapter + ' beat ' + f.story.beatsIn.toFixed(1), last); }, 0, 0, s);
+    s.enter();
+  }
+});
+test('Neon Echo, every scroll through its wrap, both ways: a show that has gone on for very long', function () {
+  const s = scene(), road = s as unknown as { road: number; uRainT: { value: number }; uFall: { value: THREE.Vector4 } };
+  play(138, 60, [['peak', 2, 1]], function () { /* under way */ }, 0, 0, s);
+  for (const [c, at] of [['peak', 4], ['peak', 964], ['peak', -956], ['groove', -4], ['groove', 956], ['groove', 30716], ['peak', 30724]] as Array<[Chapter, number]>) {
+    const last: { at: number[] | null } = { at: null };
+    // the show goes on where it is (no new entry): straight frames of the chapter
+    for (let i = 0; i < 240; i++) {
+      const beat = 100 + i * 138 / 3600, story = tale(c, 0.5, 1);
+      s.update(Object.assign(at0(beat), { story }));
+      if (i === 0) { road.road = at; road.uRainT.value = 4095.5; road.uFall.value.x = 955; }
+      else if (i > 1) scrolls(s, c + ' from ' + at, last);
+    }
+  }
+  function at0(beat: number): Frame { return at(138, beat, beat - 138 / 3600, 1 / 60, {}); }
+});
+test('Neon Echo, the belts\' scroll is read only where it comes out even, the ground\'s own everywhere else', function () {
+  const uses = shaders(scene()).split('\n').filter(function (l) { return /uPath\.y/.test(l) && !/^uniform/.test(l); });
+  assert.ok(uses.length > 0);
+  const even = [/mod\(NEAR - \(anchor - uPath\.y\), LEN\)/, /mod\(floor\(\(NEAR - \(anchor - uPath\.y\)\) \/ LEN\), 4\.0\)/, /mod\(ahead - \(aRand\.z \* BOX\.z \* 4\.0 - uPath\.y\), BOX\.z\)/, /mod\(p\.z - uPath\.y, 48\.0\)/];
+  for (const l of uses) assert.ok(even.some(function (e) { return e.test(l); }), 'the belts\' scroll in: ' + l.trim());
+});
+
+// The page's bars and phrases count on AudioFrame.beatIndex, which a drop sets anew; beatPos never starts again.
+test('Neon Echo, everything with a place in a bar or a phrase keeps the page\'s bars and phrases, wherever they begin', function () {
+  for (let origin = 0; origin < 16; origin++) {
+    const say = 'phrases from beat ' + origin + ': ';
+    let relit = 0, before = 1, signs = 0;
+    play(138, 60, [['drop', 16, 1], ['peak', 40, 1]], function (s, f, fresh) {
+      const m = s as unknown as { bolts: Array<{ age: number; on: string }>; w: { uStreet: { value: THREE.Vector4 }; uClock: { value: THREE.Vector3 } } };
+      const a = f.audio, lit = m.w.uStreet.value.y, sky = m.bolts.some(function (b) { return b.age === 0 && b.on === 'sign'; });
+      const off = m.w.uClock.value.x / 4 - a.barPhase;   // whole bars apart, or not on the bar
+      assert.ok(Math.abs(off - Math.round(off)) < 1e-6, say + 'the lights\' waves are on the bar at ' + a.beatPos.toFixed(2));
+      if (f.story.chapter === 'peak') {
+        // the street is dark just before a phrase and lit on its first frame, by a strike on the sign; at no other time
+        if (a.onPhrase && f.story.beatsIn > 1) { assert.ok(before < 0.35 && lit > 0.95 && sky, say + 'relit on the phrase line (' + before.toFixed(2) + ' to ' + lit.toFixed(2) + ')'); relit++; }
+        else assert.ok(lit > before - 0.12 && !(sky && !a.onPhrase), say + 'peak beat ' + f.story.beatsIn.toFixed(2) + ': the street goes from ' + before.toFixed(2) + ' to ' + lit.toFixed(2));
+      } else if (sky && !fresh) { assert.ok(a.onBar, say + 'a strike on the sign off the bar at ' + a.beatPos.toFixed(2)); signs++; }
+      before = lit;
+    }, 32 + origin, origin);
+    assert.ok(relit === 2 && signs === 3, say + relit + ' phrase lines, ' + signs + ' strikes in the drop');
+  }
+});
+test('Neon Echo, a peak that begins late in a phrase (a deck jumps): the street does not go dark in one frame', function () {
+  for (let k = 0; k < 16; k += 0.5) {
+    let last = NaN;
+    play(138, 60, [['groove', k + 0.01, 1], ['peak', 6, 1]], function (s, f) {
+      const lit = (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y;
+      if (last === last && !f.audio.onPhrase) assert.ok(Math.abs(lit - last) < 0.12, 'from beat ' + k + ' of a phrase: ' + last.toFixed(2) + ' to ' + lit.toFixed(2));
+      last = lit;
+    });
+  }
+});
+
+test('Neon Echo, a drop out of a phrase\'s dark end: the whole street is lit on its first frame', function () {
+  let seen = 0;
+  play(138, 60, [['peak', 15.7, 1], ['drop', 1, 2]], function (s, f, fresh) {
+    const lit = (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y;
+    if (f.story.chapter === 'drop' && fresh) { assert.equal(lit, 1); seen++; }
+  });
+  assert.equal(seen, 1);
+});
+
+// One letter's board shows that letter alone. Its place in the logo cannot say that it is one: H's is 0, the whole word's too.
+test('Neon Echo, a board with one letter shows no part of its neighbours, for each of the five', function () {
+  const s = scene(), text = shaders(s);
+  const seen: { [k: string]: number } = {};
+  s.scene.traverse(function (o) {
+    const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, f = g && g.getAttribute('aFace');
+    if (!f) return;
+    for (let i = 0; i < f.count; i++) {
+      const half = f.getX(i), middle = f.getZ(i), unit = f.getW(i);
+      if (unit === 0) continue;                                            // a bare board
+      const letter = LETTER_CENTERS.findIndex(function (c) { return Math.abs(c / 5 - middle) < 1e-6; });
+      if (half < unit * 0.5) { assert.ok(letter >= 0, 'a narrow board is one letter\'s'); seen['APHEX'[letter]] = (seen['APHEX'[letter]] || 0) + 1; }
+      else assert.ok(half > unit && middle === 0, 'a wide board has the whole word');
+    }
+  });
+  assert.deepEqual(Object.keys(seen).sort(), ['A', 'E', 'H', 'P', 'X']);
+  // the shader tells them apart as this test does, and keeps to the letter in all it draws of the glass, lit or not
+  assert.ok(/vHalf\.x < 0\.5 \* vLogo\.y \? step\(abs\(p\.x - vLogo\.x\), 0\.215\) : 1\.0/.test(text), 'the shader\'s test for one letter');
+  assert.ok(!/vLogo\.x\s*[!=]=/.test(text), 'a place is no flag');
+  for (const l of text.split('\n').filter(function (x) { return /col \+=.*\bglass\b.*uLight\.w|col \+= lit \* .*glass/.test(x) && !/shop/.test(x); })) assert.ok(/\bin_\b/.test(l), 'glass past its letter: ' + l.trim());
+});
+
+// ---- A DJ loops, and the director comes back to a show without entering it ----
+
+/** Plays frames of a story given beat by beat of real time: what the music does there may jump about. */
+function dj(s: WireEcho, beats: number, story: (real: number) => Story, each: (f: Frame, real: number) => void, from = 100): void {
+  const step = 138 / 3600;
+  for (let i = 0; i * step < beats; i++) {
+    const f = Object.assign(at(138, from + i * step, from + (i - 1) * step, 1 / 60, {}), { story: story(i * step) });
+    s.update(f);
+    each(f, i * step);
+  }
+}
+const parts = function (s: WireEcho): { look: Look; bang: number; power: number } {
+  const m = s as unknown as { look: Look; uBang: { value: number }; w: { uClock: { value: THREE.Vector3 } } };
+  return { look: m.look, bang: m.uBang.value, power: m.w.uClock.value.z };
+};
+test('Neon Echo, a DJ loops the first beat of the drop eight times: one flash of white, not eight', function () {
+  const s = scene();
+  dj(s, 4, function (r) { return tale('build', (12 + r) / 16, 0, 16); }, function () { /* the end of the build */ });
+  let flashes = 0, last = 0;
+  dj(s, 8, function (r) { return tale('drop', (r % 1) / 16); }, function () { const b = parts(s).bang; if (b > last + 0.2) flashes++; last = b; }, 104);
+  assert.equal(flashes, 1);
+});
+test('Neon Echo, a DJ loops the end of the build: it holds what it has built, and the dark before the drop does not stay', function () {
+  for (const loop of [1, 2, 4]) {
+    const s = scene(), toEnd = function (r: number): Story { return tale('build', (32 - loop + r % loop) / 32, 0, 32); };
+    dj(s, 32 - loop, function (r) { return tale('build', r / 32, 0, 32); }, function () { /* up to the loop */ });
+    let stack = 0, dark = 0, most = 0;
+    dj(s, 8 * loop, toEnd, function () {
+      const p = parts(s);
+      assert.ok(p.look.stack >= stack - 1e-9, 'loop of ' + loop + ': the stack comes apart, ' + stack.toFixed(3) + ' to ' + p.look.stack.toFixed(3));
+      stack = p.look.stack;
+      dark = p.power < 0.4 ? dark + 138 / 3600 : 0;
+      most = Math.max(most, dark);
+    }, 132 - loop);
+    assert.ok(most < 2, 'loop of ' + loop + ': dark for ' + most.toFixed(1) + ' beats on end');
+  }
+});
+test('Neon Echo, a DJ loops in the intro and the outro: no tube goes out again, no sign lights up again', function () {
+  const intro = scene();
+  let caught = 0;
+  dj(intro, 40, function (r) { return tale('intro', (r < 20 ? r : 16 + r % 4) / 32, 0, 32); }, function () { const t = parts(intro).look.tubes; assert.ok(t >= caught - 1e-9, 'a tube went out: ' + caught.toFixed(2) + ' to ' + t.toFixed(2)); caught = t; });
+  const outro = scene();
+  let far = Infinity;
+  dj(outro, 40, function (r) { return tale('outro', (r < 20 ? r : 16 + r % 4) / 64, 1, 64); }, function () { const x = parts(outro).look.far; assert.ok(x <= far + 1e-9, 'signs lit up again: ' + far.toFixed(1) + ' to ' + x.toFixed(1)); far = x; });
+});
+test('Neon Echo, a DJ goes back to the start of the chapter: the story goes back with him', function () {
+  const s = scene();
+  dj(s, 30, function (r) { return tale('intro', r / 32, 0, 32); }, function () { /* nearly told */ });
+  dj(s, 4, function (r) { return tale('intro', r / 32, 0, 32); }, function () { /* from the top */ }, 130);
+  assert.ok(parts(s).look.tubes < 3, 'the sign catches anew: ' + parts(s).look.tubes);
+});
+for (const [c, d] of WAYS) test('Neon Echo, come back to without an entry, in ' + c + ' after ' + d + ' drops: what a fresh one shows', function () {
+  const back = scene(), fresh = scene();
+  play(138, 60, [['intro', 8, 0], ['groove', 12, 0], ['breakdown', 8, 0], ['build', 8, 0], ['drop', 6, 1], ['peak', 18, 1]], function () { /* it was on */ }, 0, 0, back);
+  // the change is called off after a while: its own time has gone on, nobody drew it
+  const f = Object.assign(at(138, 100.4, 100.36, 1 / 60, {}), { story: tale(c, 0.4, d) });
+  back.update(f); fresh.update(f);
+  assert.deepEqual(snapshot(back), snapshot(fresh));
+  for (let i = 1; i < 40; i++) {
+    const g = Object.assign(at(138, 100.4 + i * 138 / 3600, 100.4 + (i - 1) * 138 / 3600, 1 / 60, {}), { story: tale(c, 0.4, d) });
+    back.update(g); fresh.update(g);
+  }
+  assert.deepEqual(snapshot(back), snapshot(fresh), 'and goes on as it does');
+});
+
+// smoothstep with two equal edges, and a width that comes from fwidth can be 0, is a NaN on this GPU, and the bloom spreads it
+test('Neon Echo, no edge of the shaders can be as wide as nothing', function () {
+  const text = shaders(scene());
+  const widths = text.match(/=\s*fwidth\([^;]*;/g) || [];
+  assert.ok(widths.length >= 3);
+  for (const w of widths) assert.ok(/\+ (1e-4|0\.01)/.test(w), 'a width with no floor: ' + w);
+});
