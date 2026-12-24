@@ -953,10 +953,10 @@ void main() {
     p.y /= uFlat;
     vec4 a, z;
     float den = grainAt(p, a) * smoothstep(3.0, 20.0, t); // no wall of dust right before the eyes
-    float dt = den > 0.002 ? 0.85 + 0.012 * t : 1.9; // short steps in the dust, long ones between
+    float dt = (den > 0.002 ? 0.85 + 0.012 * t : 1.9) * (1.9 - 0.9 * min(uCloud * 1.6, 1.0)); // short steps in the dust, long ones between
     if (den > 0.002) {
       // the lit side of a billow: thinner dust a little way up means light from outside reaches it
-      float up = grainAt(p + vec3(1.6, 2.6, 0.8), z);
+      float up = den > 0.05 ? grainAt(p + vec3(1.6, 2.6, 0.8), z) : 0.0;
       float face = clamp(den - up, 0.0, 1.0);
       vec3 L = uCloudCold * (0.16 + 2.4 * face) + uCloudEdge * pow(clamp(1.0 - den, 0.0, 1.0), 2.0) * 0.5;
       L += uCloudWarm * uCloudGlow * (0.10 + 2.3 * face + 1.2 * a.g * a.g) * exp(-dot(p, p) * 0.0011);
@@ -970,12 +970,12 @@ void main() {
         if (q > most) { L += lead; most = q; who = k; lead = uLampCol[k] * q; } else L += uLampCol[k] * q;
       }
       // the star that lights this place most: the billows on the way to it throw their shadows here
-      if (who >= 0) {
+      if (who >= 0 && most > 0.012) {
         vec3 v = uLamp[who].xyz - p;
         float l = max(length(v), 1e-3), st = min(l * 0.5, 2.6);
         float inWay = grainAt(p + v / l * st, z) + grainAt(p + v / l * min(l * 0.8, 6.0), z);
         L += lead * exp(-inWay * 1.35);
-      }
+      } else L += lead;
       float dust = den * uCloud;
       // dark lanes: threads of thick dust that stand black against the light behind them
       float lane = smoothstep(0.42, 0.78, a.g) * smoothstep(0.30, 0.55, a.b + 0.25 * a.a);
@@ -2044,7 +2044,7 @@ export class Galaxy implements Scene {
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
     LEVELS.forEach((k) => {
-      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? 3.2 : 1.6) : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
+      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? (k === 'cloud' ? 1.9 : 2.8) : 1.6) : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
     if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
@@ -2210,7 +2210,7 @@ export class Galaxy implements Scene {
       u.uLit.value = u.uLitFrom.value = this.lit; u.uLitAge.value = 100;
     }
     u.uKickNow.value = a.kick * int1;
-    u.uCloud.value = lv.cloud; u.uCloudGlow.value = lv.glow * (0.75 + 0.35 * a.kick * int1 + 0.3 * voice);
+    u.uCloud.value = Math.max(0, (lv.cloud - 0.03) / 0.97); // the last wisps are not worth a march of their own u.uCloudGlow.value = lv.glow * (0.75 + 0.35 * a.kick * int1 + 0.3 * voice);
     u.uForm.value = lv.form > 0.998 ? 1 : lv.form;
     u.uBorn.value = lv.born > 1.05 ? 1.1 : lv.born;
     u.uSwirl.value = lv.form * 2.6; u.uFlat.value = mix(1, 0.24, smooth(0, 1, lv.form));
@@ -2220,7 +2220,7 @@ export class Galaxy implements Scene {
       const L = this.lampAt[i], v = this.cloudAt(this.tmp, L.p, L.r, u.uForm.value);
       turn(v);
       const age = u.uLitAge.value;
-      const on = lv.cloud < 0.004 ? 0 : i < u.uLitFrom.value ? 1 : i < u.uLit.value ? smooth(0, 0.12, age) * (1 + 2.6 * Math.exp(-age * 1.1)) : 0;
+      const on = u.uCloud.value <= 0 ? 0 : i < u.uLitFrom.value ? 1 : i < u.uLit.value ? smooth(0, 0.12, age) * (1 + 2.6 * Math.exp(-age * 1.1)) : 0;
       // on a beat in the intro; when the cloud goes they come up softly
       this.lampOn[i] = first ? on : mix(this.lampOn[i], on, 1 - Math.exp(-dB / (c === 'intro' ? 0.03 : 2)));
       u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 0.9, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
@@ -2265,13 +2265,13 @@ export class Galaxy implements Scene {
     u.uPx.value = resY / 1080;
     u.uProj.value = resY / (2 * tanH);
     u.uPixAng.value = 2 * tanH / resY;
-    // small stars on black would fall into red, green and blue at the edges on every kick; a little of the split is part of the hit
-    this.split = mix(mix(0.65, 0.4, Math.max(lv.cloud, lv.moon, lv.blaze)), 0.2, lv.deep);
+    // small stars on black would fall into red, green and blue at the edges on every kick; there are such stars in every chapter
+    this.split = mix(0.35, 0.2, Math.max(lv.deep, lv.cloud, lv.moon));
     this.bloom = 0.6 + 0.12 * lv.cloud + 0.1 * lv.moon - 0.3 * lv.blaze * (1 - bang);
 
     // only what is in the picture is drawn
     const P = this.parts;
-    P.cloud.visible = lv.cloud > 0.004;
+    P.cloud.visible = u.uCloud.value > 0;
     P.disc.visible = u.uDisc.value > 0.004;
     P.other.visible = u.uOthI.value > 0.003;
     P.moon.visible = lv.moon > 0.003;
