@@ -56,7 +56,8 @@ const STREAKS = 340;
 const DUST = 1300;
 const SPARKS = 700;
 const MOTES = 420;
-const BURSTS = 6, BURST_N = 260;
+const BURSTS = 6, BURST_N = 150;
+const SHREDS = 30;
 const RIVALS = 5, RIV_N = 40;
 const BEAMS = 9;
 
@@ -416,7 +417,7 @@ vec3 sky(vec3 rd) {
     float hy = clamp(q.y / uSun.y * 0.5 + 0.5, 0.0, 1.0);
     // (a pale palette's sun is capped: it is the end of the night, not its brightest hour)
     vec3 sun = mix(uColB * 0.9, mix(uColA, vec3(1.0), 0.12), smoothstep(0.25, 0.9, hy)) * (0.62 + 0.5 * lim);
-    sun *= min(1.0, 0.5 / max(dot(sun, vec3(0.3, 0.59, 0.11)), 1e-3));
+    sun *= min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     float band = fbm(vec2(ax * 3.0 + uTime * 0.006, rd.y * 34.0 + 5.0));
     float cl = smoothstep(0.5, 0.72, band) * smoothstep(0.0, 0.03, rd.y) * smoothstep(0.42, 0.12, rd.y);
     float cl2 = smoothstep(0.5, 0.72, fbm(vec2(ax * 3.0 + uTime * 0.006, (rd.y + 0.006) * 34.0 + 5.0)));
@@ -443,11 +444,11 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col, float k) {
   vec2 e = 1.0 - abs(vec2(p.x, p.y * 4.0));
   L.y *= smoothstep(0.0, 0.3, min(e.x, e.y));    // its glow fades out before the edges of the logo's box
   float halo = L.y * (1.0 - L.x);
-  vec3 dark = col * 0.05 + uColC * 0.02;
-  vec3 lit = mix(uColA, uColB, 0.22) * (0.62 + 0.3 * uBeat);
-  vec3 face = mix(lit, dark, max(uDawn * 0.92, uLights.w));   // neon at night; black against the sun, and in its own move's eclipse
+  vec3 dark = uColC * 0.02;
+  vec3 lit = mix(uColA, vec3(1.0), 0.2) * (0.85 + 0.35 * uBeat);
+  vec3 face = mix(lit, dark, max(smoothstep(0.05, 0.6, uDawn), uLights.w));   // neon at night; black against the sun, and in its own move's eclipse
   col = mix(col, face, L.x * on);
-  col += mix(uColA, uColB, 0.35) * halo * (0.16 + 0.2 * uBeat + 0.7 * uLights.w) * on * (1.0 - 0.6 * uDawn);
+  col += mix(uColA, uColB, 0.35) * halo * (0.1 + 0.16 * uBeat + 0.7 * uLights.w) * on * (1.0 - 0.85 * uDawn);
   if (uDest.z > 0.004) {
     // it burns: the letters' light carried up, torn by noise
     float f = 0.0;
@@ -457,7 +458,7 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col, float k) {
       float h = (float(i) + 0.4) * 0.05 * (0.35 + 1.3 * n2);
       f += logo(p - vec2((n1 - 0.5) * (0.03 + h * 0.8), h)).x * (1.0 - float(i) * 0.15) * 0.4;
     }
-    f = smoothstep(0.1, 1.1, f * (0.3 + 1.35 * n2)) * (1.0 - 0.55 * L.x);
+    f = smoothstep(0.1, 1.1, f * (0.3 + 1.35 * n2)) * (1.0 - 0.9 * L.x) * mix(0.3, 1.0, smoothstep(-0.12, 0.2, p.y));
     col += fireCol(f * 0.95) * uDest.z * on * (0.75 + 0.6 * uBeat);
   }
   return col;
@@ -1001,7 +1002,7 @@ void main() {
     vec2 fl = (vP - vec2(0.0, 3.5)) / vec2(17.0, 11.0);
     float lampl = exp(-dot(fl, fl)) * (0.85 + 0.15 * sin(uTime * 2.3 + fract(vInfo.z) * 40.0));
     float rib = 0.86 + 0.14 * smoothstep(0.05, 0.2, abs(fract((vP.x + 0.012 * vP.x * (vP.y - PY * 0.5)) / 8.0) - 0.5));
-    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 1.05 + mix(uColA, uColB, 0.4) * lampl * 0.36 + palCol(vInfo.w) * 0.05) * in1 * rib * vInfo.y;
+    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 1.05 + mix(uColA, uColB, 0.4) * lampl * 0.36 + palCol(vInfo.w) * 0.05) * in1 * rib * vInfo.y * (1.0 + 0.7 * uVocal);   // (a voice lights them up)
   }
   col *= exp(-dist * 0.0022) * (1.0 - smoothstep(${(P_FAR * 0.6).toFixed(1)}, ${P_FAR.toFixed(1)}, dist)) * (1.0 - uMirror * 0.45) * vV;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -1039,7 +1040,7 @@ void main() {
   vec3 w = vec3(aT.x + aside + pathAt(z).x, base - sunk, z) + vL;
   if (uMirror > 0.5) { w.y = -w.y; vN.y = -vN.y; }
   vW = w;
-  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  gl_Position = up < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 
 const TOWER_FS = WORLD_FS + /* glsl */ `
@@ -1127,9 +1128,9 @@ void main() {
     col += trim * line(hw - abs(u) - 1.0, 0.25) * (1.0 - top) * 0.9 * L;
     vec2 e = vSize.xz * 0.5 - abs(vL.xz);
     vec2 g = vec2(e.x - 2.2, (fract(vL.z / 6.0) - 0.5) * 6.0);
-    col += top * L * (mix(uColB, uColC, 0.5) * 0.05 * (0.6 + 0.6 * uBeat) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
+    col += top * L * (mix(uColB, uColC, 0.6) * (0.012 + 0.03 * line(abs(fract(vL.x / 6.5) - 0.5) * 6.5, 0.05) + 0.03 * line(abs(fract(vL.z / 6.0) - 0.5) * 6.0, 0.05)) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
       + mix(uColA, vec3(1.0), 0.3) * exp(-dot(g, g) * 1.6) * (0.9 + 0.9 * uBeat)
-      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 13.0) * step(4.0, e.x) * 0.09);
+      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11);
   } else if (top > 0.5) {
     // Roofs from above: machinery, a rim of light
     vec2 q = vec2(vL.x, vL.z);
@@ -1395,7 +1396,7 @@ void main() {
   vCol = mix(uColB, uColA, aS.w) * tw * fade * (0.3 + 0.5 * uHigh + 0.4 * uTitan.w) * uDustGain * lightsOn(-p.z);
 }`;
 
-// Sparks where the road is struck: under a logo as we pass, and at every landing. They shoot ahead faster than we go, slow,
+// Sparks where the road is struck: at the drop, and at every landing on a roof. They shoot ahead faster than we go, slow,
 // fall toward the road, and we fly through them over the next beats.
 export const SPARK_VS = /* glsl */ `
 uniform float uBurstT, uSize, uSparkY, uBurstGain, uSparkV;
@@ -1449,28 +1450,73 @@ void main() {
   gl_FragColor = vec4(safe(vCol * (body * (0.55 + 1.0 * smoothstep(-0.25, 0.28, d.y)) + exp(-r * 20.0) * 0.22)), 1.0);
 }`;
 
-// Fireworks over the city: each shell a sphere of sparks that slows, falls and goes out
+// Fireworks over the city: each shell a sphere of sparks that slows, falls and goes out, every spark a streak from where
+// it was a moment ago to where it is
 const WORKS_VS = WORLD + /* glsl */ `
 uniform vec4 uShell[${BURSTS}];    // its place, and its age in seconds (< 0: not there)
-uniform float uSize, uWorks;
+uniform float uWorks;
 attribute vec4 aS;    // a direction, and its shell
 varying vec3 vCol;
+varying float vX;
+vec3 spark(vec4 sh, vec3 dir, float reach, float t) {
+  return sh.xyz + dir * reach * (1.0 - exp(-2.3 * t)) - vec3(0.0, 9.0 * t * t, 0.0);
+}
 void main() {
   int i = int(aS.w + 0.5);
   vec4 sh = uShell[i];
   float t = sh.w;
+  if (t < 0.0 || t > 2.8) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vX = 0.0; return; }
   float rnd = fract(aS.x * 43.7 + aS.y * 17.3 + aS.z * 91.1);
-  float reach = 74.0 + 34.0 * fract(aS.w * 0.618);
-  float shellR = fract(aS.w * 0.37) < 0.4 ? 1.0 : 0.55 + 0.45 * rnd;
-  vec3 p = sh.xyz + aS.xyz * reach * shellR * (1.0 - exp(-2.1 * max(t, 0.0)));
-  p.y -= 7.0 * t * t;
-  vec4 mv = viewMatrix * vec4(p, 1.0);
-  gl_Position = t < 0.0 || t > 2.8 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
-  float life = exp(-t * 0.95) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.3, t);   // (all in one place at first: no white disc)
-  float tw = mix(1.0, step(0.45, fract(rnd * 7.0 + uTime * 7.0)), smoothstep(0.9, 1.6, t) * 0.8);
-  gl_PointSize = clamp(uSize * (46.0 + 34.0 * rnd) / max(1.0, -mv.z), 2.0, uSize * 0.3);
+  float reach = (105.0 + 50.0 * fract(aS.w * 0.618)) * (fract(aS.w * 0.37) < 0.4 ? 0.94 + 0.06 * rnd : 0.5 + 0.5 * rnd);
+  vec4 a = viewMatrix * vec4(spark(sh, aS.xyz, reach, max(t - 0.07 - 0.1 * t, 0.0)), 1.0);
+  vec4 b = viewMatrix * vec4(spark(sh, aS.xyz, reach, t), 1.0);
+  vec2 d = b.xy / max(-b.z, 1.0) - a.xy / max(-a.z, 1.0);
+  d /= max(length(d), 1e-6);
+  vec4 q = mix(a, b, position.y);
+  q.xy += vec2(-d.y, d.x) * position.x * max(0.45, -q.z * 0.0017);
+  gl_Position = projectionMatrix * q;
+  vX = position.x;
+  float life = exp(-t * 0.95) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.22, t);   // (all in one place at first: no white disc)
+  float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
-  vCol = mix(vec3(1.0), mix(c, uColA, 0.25), smoothstep(0.0, 0.35, t)) * life * tw * 3.4 * uWorks * lightsOn(-p.z);
+  vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.12 + 0.88 * position.y * position.y) * 2.3 * uWorks * lightsOn(-sh.z);
+}`;
+const WORKS_FS = SAFE + /* glsl */ `
+varying vec3 vCol;
+varying float vX;
+void main() { gl_FragColor = vec4(safe(vCol * (1.0 - vX * vX)), 1.0); }`;
+
+// Shreds of cloud that tear past while we go through the deck
+const SHRED_VS = WORLD + /* glsl */ `
+uniform float uShred;
+attribute vec4 aS;
+varying vec2 vQ;
+varying vec4 vInfo;
+void main() {
+  float span = 544.0;
+  float z = 20.0 - mod(aS.z * span - uRun, span);
+  vec3 c = vec3((aS.x - 0.5) * 360.0, mix(uCloud.x - 12.0, uCloud.y + 6.0, aS.y), z);
+  float size = 46.0 + 70.0 * fract(aS.w * 7.0);
+  vec4 mv = viewMatrix * vec4(c, 1.0);
+  mv.xy += position.xy * size * vec2(1.7, 1.0);
+  gl_Position = uShred < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
+  vQ = position.xy;
+  float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-26.0, 4.0, z));
+  vInfo = vec4(aS.w * 13.0, fade * uShred * (1.0 - 0.8 * uLights.w), clamp((c.y - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0), 0.0);
+}`;
+const SHRED_FS = WORLD_FS + /* glsl */ `
+varying vec2 vQ;
+varying vec4 vInfo;
+void main() {
+  float r2 = dot(vQ, vQ);
+  if (r2 > 1.0) discard;
+  float n = texture(uN3, vec3(vQ * 0.42 + vInfo.x, vInfo.x)).r;
+  float m = texture(uN3, vec3(vQ * 1.5 - vInfo.x, vInfo.x * 1.7)).r;
+  float a = smoothstep(0.3, 0.75, n + 0.45 * (m - 0.5) + 0.32 * (1.0 - r2) - 0.22) * (1.0 - r2) * 0.75 * vInfo.y;
+  float lit = clamp(0.35 + 0.65 * vInfo.z + 0.5 * vQ.y + 0.6 * (m - 0.45), 0.0, 1.4);
+  vec3 c = mix(uColC, uColB, 0.35) * (0.05 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.16
+    + mix(uColA, uColB, 0.35) * (1.0 - vInfo.z) * 0.16 * uCity;
+  gl_FragColor = vec4(safe(c * a), a);
 }`;
 
 // Searchlights: long cones of light sweeping from the roofs with the bars
@@ -1624,6 +1670,7 @@ export class Flythrough extends Base {
   private moteU = { uMotes: { value: 0 }, uMoteY: { value: 400 } };
   private worksU = { uShell: { value: [] as THREE.Vector4[] }, uWorks: { value: 0 } };
   private beamU = { uBeams: { value: 0 } };
+  private shredU = { uShred: { value: 0 } };
   private rivU = { uRiv: { value: 0 }, uIdle: { value: 0 } };
   private titanU: Uni;
   private fireU: Uni;
@@ -1654,7 +1701,8 @@ export class Flythrough extends Base {
   private lineM: THREE.Mesh[] = [];
   private roofs: THREE.Mesh;
   private motes: THREE.Points;
-  private works: THREE.Points;
+  private works: THREE.Mesh;
+  private shreds: THREE.Mesh;
   private beams: THREE.Mesh;
   private flash: THREE.Mesh;
 
@@ -1946,10 +1994,29 @@ export class Flythrough extends Base {
     cloud(DUST, DUST_VS, DOT_FS, this.dustU, 8);
     this.sparks = cloud(SPARKS, SPARK_VS, DOT_FS, this.sparkU, 9);
     this.motes = cloud(MOTES, MOTE_VS, MOTE_FS, this.moteU, 2);
-    this.works = cloud(BURSTS * BURST_N, WORKS_VS, DOT_FS, this.worksU, -90, function (a, i) {
+    const quad = function (at: number[], fill: (a: Float32Array, i: number) => void, n: number): THREE.InstancedBufferGeometry {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+      const a = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) fill(a, i);
+      g.setAttribute('aS', new THREE.InstancedBufferAttribute(a, 4));
+      g.instanceCount = n;
+      return g;
+    };
+    this.works = add(new THREE.Mesh(quad([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], function (a, i) {
       const z = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2, r = Math.sqrt(1 - z * z);
       a[i * 4] = r * Math.cos(t); a[i * 4 + 1] = z; a[i * 4 + 2] = r * Math.sin(t); a[i * 4 + 3] = Math.floor(i / BURST_N);
-    });
+    }, BURSTS * BURST_N), new THREE.ShaderMaterial(Object.assign({
+      uniforms: shared(this.worksU), vertexShader: WORKS_VS, fragmentShader: WORKS_FS, side: THREE.DoubleSide,
+    }, glow))), -90);
+    this.shreds = add(new THREE.Mesh(quad([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], function (a, i) {
+      for (let k = 0; k < 4; k++) a[i * 4 + k] = k === 2 ? (i + Math.random()) / SHREDS : Math.random();
+    }, SHREDS), new THREE.ShaderMaterial({
+      uniforms: shared(this.shredU), vertexShader: SHRED_VS, fragmentShader: SHRED_FS, depthTest: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    })), 6);
 
     // Searchlights
     const bg = new THREE.InstancedBufferGeometry();
@@ -2381,6 +2448,9 @@ export class Flythrough extends Base {
     destS.set(S.dest, S.destOn, S.destFire, 0);
     this.bgU.uSun.value.set(S.sunY, 0.44, S.dawn);
     this.bgU.uAurora.value = S.aurora * (1 - gather);
+    const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
+    this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 42, outside));
+    this.shreds.visible = this.shredU.uShred.value > 0.004;
     this.clouds.visible = u.uCloud.value.z > 0.004;
     this.clouds.renderOrder = cy < CLOUD_LO ? -80 : 1;   // under it, the towers stand before it
     const mirrored = low > 0.002;
@@ -2566,10 +2636,7 @@ export class Flythrough extends Base {
     const gi = Math.floor(this.dist / GATE);
     if (gi > this.lastGate) {
       this.lastGate = gi;
-      if (this.mode !== 'free') {
-        this.passBeats = 0;
-        if (S.leap < 0.3 && S.fly < 0.2 && S.signs > 0.5) this.strike(xOf(gi * GATE), this.roadY(gi * GATE) + 1, zOf(gi * GATE), 0.2 + 0.22 * kin);
-      }
+      if (this.mode !== 'free') this.passBeats = 0;
     }
     const li = Math.floor(this.dist / 4);
     if (li > this.lastLand) {
@@ -2614,7 +2681,7 @@ export class Flythrough extends Base {
       const cyc = Math.floor((live - beat) / 8), age = (live - beat) - cyc * 8;
       const hx = hash(cyc * 3.3 + i * 17.1), hy = hash(cyc * 5.9 + i * 7.7), hz = hash(cyc * 1.7 + i * 3.9);
       const sd = (i + cyc) % 2 ? 1 : -1;
-      this.worksU.uShell.value[i].set(sd * (50 + 230 * hx), cy + 62 + 110 * hy, -330 - 190 * hz, i < shells && bpm > 0 ? age * 60 / bpm : -1);
+      this.worksU.uShell.value[i].set(sd * (50 + 230 * hx), cy + 80 + 110 * hy, -350 - 190 * hz, i < shells && bpm > 0 ? age * 60 / bpm : -1);
     }
 
     // ---- The flash: a single hit on the drop, a smaller one as we go through the gate ----
