@@ -330,3 +330,32 @@ test('Galaxy: it comes in through the dark as its story begins, out of the light
   assert.equal(come('intro'), 0);
   assert.ok(come('groove') > 0.99);
 });
+
+test('Galaxy: nothing it draws switches in one frame at the first or the last frame of its own exit and entrance, also when the chapter changes in the middle', function () {
+  const measures = ['uFlood', 'uLogoOn', 'uVeil', 'uBurst', 'uRays', 'uDeep', 'uBeacon', 'uCloud', 'uMeteors', 'uNebI', 'uDisc', 'uRiver'];
+  const read = function (): number[] { return measures.map(function (k) { return g.u[k].value as number; }).concat([s.camera.fov / 30, Math.log(s.camera.position.length()) * 1.5]); };
+  const bad: string[] = [];
+  const follow = function (name: string, run: (each: () => void) => void): void {
+    let was: number[] | null = null;
+    run(function () {
+      const now = read();
+      if (was) now.forEach(function (v, i) { if (Math.abs(v - was![i]) > 0.12) bad.push(name + ': ' + (measures[i] || (i === measures.length ? 'the lens' : 'the way to the heart')) + ' ' + was![i].toFixed(2) + ' > ' + v.toFixed(2)); });
+      was = now;
+    });
+  };
+  const N = 110, quiet = { kick: 0, beat: 0 }; // 8 beats
+  for (const c of CHAPTERS) for (const next of CHAPTERS) {
+    if (c === 'drop' || next === 'drop') continue; // a drop may hit at once
+    const drops = c === 'peak' || c === 'outro' ? 1 : 0;
+    follow('exit, ' + c + ' > ' + next, function (each) {
+      enter(); play(c, 30, { len: 64, drops, audio: quiet }); play(c, STEP, { len: 64, start: 30, drops, audio: quiet, each });
+      for (let i = 0; i <= N; i++) play(i < N / 2 ? c : next, STEP, { len: 64, start: i < N / 2 ? 30 + i * STEP : (i - N / 2) * STEP, drops, audio: quiet, each, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: i / N } });
+    });
+    follow('entrance, ' + c + ' > ' + next, function (each) {
+      enter();
+      for (let i = 0; i <= N; i++) play(i < N / 2 ? c : next, STEP, { len: 64, start: i < N / 2 ? i * STEP : (i - N / 2) * STEP, drops, audio: quiet, each, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: 0, arrive: i / N } });
+      play(next, 2, { len: 64, start: N / 2 * STEP, drops, audio: quiet, each });
+    });
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
+});
