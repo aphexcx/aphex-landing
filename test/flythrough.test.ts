@@ -709,6 +709,20 @@ test('Flythrough: the second time round is bigger: higher over more lanterns, th
   }
 });
 
+test('Flythrough: a chapter that can last for minutes goes somewhere with the story: its end is not its beginning', function () {
+  const far: Record<string, string[]> = {
+    groove: ['dest', 'destFire', 'streak'], breakdown: ['holes', 'motes', 'dest', 'destOn', 'city'], peak: ['alt', 'works', 'dawn'], outro: ['sunY', 'dawn'],
+  };
+  for (const ch of Object.keys(far) as Chapter[]) {
+    const at = function (p: number): Record<string, number> { return stateOf(told(ch, p * 160, 160, DROPS[ch])) as unknown as Record<string, number>; };
+    const a = at(0.05), b = at(0.5), c = at(0.95);
+    for (const k of far[ch]) {
+      assert.ok(c[k] > a[k] + 0.04, ch + ': ' + k + ' goes from ' + a[k].toFixed(2) + ' to ' + c[k].toFixed(2));
+      assert.ok(b[k] >= a[k] - 1e-9 && c[k] >= b[k] - 1e-9, ch + ': ' + k + ' turns back');
+    }
+  }
+});
+
 test('Flythrough: it says that it tells its own story and draws its own drop', function () {
   assert.deepEqual(new Flythrough().story, { drop: 'own' });
 });

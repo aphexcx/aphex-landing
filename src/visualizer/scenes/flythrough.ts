@@ -140,6 +140,7 @@ interface Look {
   destFire: number;
   core: number;    // the light at the end of the road
   cloud: number;
+  holes: number;   // how far the clouds have broken up
   dawn: number;
   sunY: number;    // the sun's height, as a slope
   streak: number;  // lines of speed
@@ -155,13 +156,18 @@ interface Look {
 const LOOK: Look = {
   stride: 36, camH: 5.5, fly: 0, floatY: 400, alt: 0, leap: 0, curve: 1, fov: 76, pitch: 0, yaw: 0, shots: 0, shake: 0,
   city: 1, open: 0, gap: 0.13, road: 1, gates: 1, sparse: 0, dense: 0, lift: 0, burn: 0, signs: 0, tunnel: 0,
-  dest: 0.15, destOn: 1, destFire: 0, core: 1, cloud: 0, dawn: 0, sunY: -0.3, streak: 1, rivals: 1, go: 1, line: 0,
+  dest: 0.15, destOn: 1, destFire: 0, core: 1, cloud: 0, holes: 0.33, dawn: 0, sunY: -0.5, streak: 1, rivals: 1, go: 1, line: 0,
   beams: 0.35, works: 0, motes: 0, aurora: 0, blast: 0,
 };
 const KEYS = Object.keys(LOOK) as Array<keyof Look>;
 const ROAD_AT = 0.6;    // how far through the build the dive is over and we are back on the road
 
-/** What the picture is at this moment of the story. A pure function: nothing of what came before is in it. */
+/**
+ * What the picture is at this moment of the story. A pure function: nothing of what came before is in it. A chapter that can
+ * last for minutes goes somewhere with p, so its end is a place its beginning was not: in the groove we gain on the far
+ * gate; in the breakdown the clouds break up, the sky fills with lanterns and that gate comes back into sight; at the peak
+ * the road climbs and the night begins to end.
+ */
 export function stateOf(s: Readonly<Story>): Look {
   const o = Object.assign({}, LOOK);
   const p = clamp(num(s.p, 0), 0, 1), b = Math.max(0, num(s.beatsIn, 0));
@@ -172,22 +178,23 @@ export function stateOf(s: Readonly<Story>): Look {
       return Object.assign(o, { stride: 36, camH: 2.7, curve: 0, fov: 60, shake: 1, city: 0.3, road: 0.32, gates: 0, dest: 0.15,
         destFire: 1, core: 0.3, streak: 0, go: 0, line: 1, beams: 0 });
     case 'breakdown':
-      return Object.assign(o, { stride: 30, fly: 1, gap: 0, floatY: again ? 442 : 402, curve: 0.5, fov: 60, pitch: -0.2, yaw: 1, city: 0.9,
-        road: 0, lift: 1, signs: 1, dense: 1, destOn: 0, core: 0.3, cloud: 1, streak: 0, rivals: 0.7, beams: 0.2,
-        motes: (again ? 0.65 : 0.3) + (again ? 0.35 : 0.4) * late, aurora: (again ? 0.75 : 0.12) + 0.25 * late });
+      return Object.assign(o, { stride: 30, fly: 1, gap: 0, floatY: (again ? 442 : 412) - 26 * p, curve: 0.5, fov: 60, pitch: mix(-0.23, -0.17, p), yaw: 1,
+        city: mix(0.8, 1.25, p), road: 0, lift: 1, signs: 1, dense: 1, dest: mix(0.05, 0.17, p), destOn: smooth(0.2, 0.45, p), destFire: 1, core: 0.3, cloud: 1,
+        holes: mix(0.27, 0.46, p), streak: 0, rivals: 0.7, beams: 0.2, motes: again ? mix(0.4, 1, p) : mix(0.08, 0.75, p),
+        aurora: again ? mix(0.45, 1, p) : 0.25 * p });
     case 'build': {
       const fly = 1 - smooth(0, ROAD_AT, p);
       const near = smooth(ROAD_AT - 0.05, 1, p);
       const cut = s.toDrop !== null && isFinite(s.toDrop) ? smooth(1, 0.7, s.toDrop) : 0; // the last beat: the lights fail
       const on = 1 - 0.94 * cut;
       return Object.assign(o, { stride: mix(mix(30, 44, smooth(0.1, ROAD_AT, p)), 21, near), camH: mix(5.5, 3.4, near), fly,
-        floatY: again ? 442 : 402, curve: mix(0.5, 0.35, p), fov: mix(mix(60, 76, smooth(0.05, 0.5, p)), 102, near * near),
+        floatY: again ? 416 : 386, holes: 0.42, curve: mix(0.5, 0.35, p), fov: mix(mix(60, 76, smooth(0.05, 0.5, p)), 102, near * near),
         pitch: -0.2 * fly - 0.46 * smooth(0.04, 0.3, p) * smooth(ROAD_AT, 0.36, p), yaw: 1 - smooth(0, 0.25, p),
         shake: 0.55 * near, city: (0.9 + 0.2 * near) * on, road: smooth(0.12, 0.4, p) * on, gates: on, lift: 1 - smooth(0.06, 0.42, p),
         dense: Math.max(1 - smooth(0, 0.3, p), 2 * smooth(ROAD_AT - 0.06, 0.94, p)), burn: again ? smooth(0.5, 0.9, p) : 0,
-        gap: 0.27 * smooth(ROAD_AT - 0.2, 1, p), dest: mix(0.12, 0.36, near * near), destOn: smooth(0.3, 0.6, p), destFire: near, core: mix(0.3, 0.9, smooth(0.35, 1, p)) * mix(1, 0.3, cut),
+        gap: 0.27 * smooth(ROAD_AT - 0.2, 1, p), dest: mix(mix(0.17, 0.12, smooth(0, 0.3, p)), 0.36, near * near), destOn: Math.max(1 - smooth(0, 0.14, p), smooth(0.3, 0.6, p)), destFire: Math.max(1 - smooth(0, 0.14, p), near), core: mix(0.3, 0.9, smooth(0.35, 1, p)) * mix(1, 0.3, cut),
         cloud: 1 - smooth(ROAD_AT - 0.06, ROAD_AT + 0.16, p), streak: mix(0.3, 1.7, p) * on, rivals: on, beams: 0.3 * on,
-        signs: 1 - smooth(0.06, 0.4, p), motes: 0.5 * (1 - smooth(0, 0.35, p)), aurora: (again ? 0.9 : 0.2) * fly });
+        signs: 1 - smooth(0.06, 0.4, p), motes: (again ? 1 : 0.75) * (1 - smooth(0, 0.35, p)), aurora: (again ? 0.9 : 0.2) * fly });
     }
     case 'drop': {
       const go = smooth(12.6, 16, b);
@@ -196,15 +203,15 @@ export function stateOf(s: Readonly<Story>): Look {
         blast: 0.6 + 1.1 * Math.exp(-b * 0.9) });
     }
     case 'peak':
-      return Object.assign(o, { stride: 58, camH: 7, alt: again ? 176 : 150, gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.7,
-        road: 1.25, burn: 1, signs: 1, dest: 0.12, core: 0.7, streak: 1.25, beams: 1, works: again ? 1 : 0.45, aurora: again ? 0.8 : 0,
-        blast: 0.1 });
+      return Object.assign(o, { stride: 58, camH: 7, alt: again ? mix(170, 186, p) : mix(146, 172, p), gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.7,
+        road: 1.25, burn: 1, signs: 1, dest: 0.12, core: 0.7, streak: 1.25, beams: 1, works: again ? 1 : mix(0.4, 0.8, p), aurora: again ? 0.8 : 0.3 * p,
+        dawn: 0.32 * smooth(0.55, 1, p), blast: 0.1 });
     case 'outro':
       return Object.assign(o, { stride: 36, camH: 4.6, curve: 0.3, fov: 64, pitch: 0.05, city: 0.4, open: 1, gap: 0.3, road: 0.55, gates: 0.75,
         sparse: 1, dest: 0.19, motes: 0.09, core: 0.5, dawn: 0.6 + 0.4 * late, sunY: mix(0.04, 0.24, late), streak: 0.12, rivals: 0.6, beams: 0 });
     default: // the groove; after a drop (a track can fall back into one) the race stays up on the roofs
-      if (s.drops > 0) return Object.assign(stateOf(Object.assign({}, s, { chapter: 'peak' as Chapter })), { burn: 0.25, works: 0, streak: 1 });
-      return Object.assign(o, { shots: 1, tunnel: 1, signs: 1, destFire: 0.35, core: 0.5 });
+      if (s.drops > 0) return Object.assign(stateOf(Object.assign({}, s, { chapter: 'peak' as Chapter })), { burn: 0.25, works: 0, streak: 1, dawn: 0 });
+      return Object.assign(o, { shots: 1, tunnel: 1, signs: 1, dest: mix(0.13, 0.21, p), gap: mix(0.11, 0.18, p), destFire: mix(0.2, 0.7, p), core: 0.5, streak: mix(0.85, 1.2, p), fov: mix(74, 80, p) });
   }
 }
 /** How many beats the picture takes to become a chapter's. The drop is there at once. */
@@ -426,7 +433,8 @@ vec3 sky(vec3 rd) {
     float lim = sqrt(max(1.0 - r * r / (uSun.y * uSun.y), 0.0));
     float hy = clamp(q.y / uSun.y * 0.5 + 0.5, 0.0, 1.0);
     // (a pale palette's sun is capped: it is the end of the night, not its brightest hour)
-    vec3 sun = mix(mix(uColA, vec3(1.0), 0.35), mix(uColA, uColB, 0.3), smoothstep(0.1, 1.0, hy)) * (0.75 + 0.35 * lim);
+    float hi = max(uColA.r, max(uColA.g, uColA.b)), sat = smoothstep(0.6, 0.9, 1.0 - min(uColA.r, min(uColA.g, uColA.b)) / max(hi, 1e-3));
+    vec3 sun = mix(mix(uColA, vec3(1.0), 0.5) * 1.1, mix(mix(uColA, uColB, 0.6), uColA, sat) * 0.8, smoothstep(0.12, 0.8, hy)) * (0.8 + 0.3 * lim);
     sun *= min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     float band = fbm(vec2(ax * 3.0 + uTime * 0.006, rd.y * 34.0 + 5.0));
     float cl = smoothstep(0.5, 0.72, band) * smoothstep(0.0, 0.03, rd.y) * smoothstep(0.42, 0.12, rd.y);
@@ -763,7 +771,7 @@ void main() {
     col += titanLight(vW, vec3(0.0, 1.0, 0.0)) * 0.13;
     float fres = 0.05 + 0.95 * pow(max(1.0 - abs(V.y), 0.0), 5.0);
     a = mix(0.94, 0.16 + 0.3 * smoothstep(0.38, 0.66, puddle), fres);
-    col += gateLight(vW.z) * (0.07 + 0.5 * ed + 0.25 * exp(-max(edge, 0.0) * 0.25)) * on * (0.8 + 0.4 * uBeat);
+    col += gateLight(vW.z) * (0.045 + 0.5 * ed + 0.25 * exp(-max(edge, 0.0) * 0.25)) * on * (0.8 + 0.4 * uBeat);
     a = mix(1.0, a, uLow);
     // in the air it is glass: only its lines and the ribs under it, over the city
     col += ec * line(fract(vS / 17.0) * 17.0 - 8.5, 0.16) * vAir * 0.35 * on;
@@ -1156,7 +1164,7 @@ void main() {
     vec2 g = vec2(e.x - 2.2, (fract(vL.z / 6.0) - 0.5) * 6.0);
     col += top * L * (mix(uColB, uColC, 0.6) * (0.012 + 0.03 * line(abs(fract(vL.x / 6.5) - 0.5) * 6.5, 0.05) + 0.03 * line(abs(fract(vL.z / 6.0) - 0.5) * 6.0, 0.05)) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
       + mix(uColA, vec3(1.0), 0.3) * exp(-dot(g, g) * 1.6) * (0.9 + 0.9 * uBeat)
-      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11 + gateLight(vW.z) * 0.1);
+      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11 + gateLight(vW.z) * 0.05);
   } else if (top > 0.5) {
     // Roofs from above: machinery, a rim of light
     vec2 q = vec2(vL.x, vL.z);
@@ -1503,10 +1511,10 @@ void main() {
   q.xy += vec2(-d.y, d.x) * position.x * max(0.8, -q.z * 0.0029);
   gl_Position = projectionMatrix * q;
   vX = position.x;
-  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * min(reach * (1.0 - exp(-2.3 * t)) / 60.0, 1.0);   // (all in one place at first: their light grows as they part)
+  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * pow(min(reach * (1.0 - exp(-2.3 * t)) / 85.0, 1.0), 2.0);   // (all in one place at first: their light grows as they part)
   float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
-  vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
+  vCol = mix(mix(c, vec3(1.0), 0.3), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
 }`;
 const WORKS_FS = SAFE + /* glsl */ `
 varying vec3 vCol;
@@ -2487,7 +2495,7 @@ export class Flythrough extends Base {
     u.uOpen.value = S.open;
     u.uGap.value = S.gap;
     u.uFog.value = mix(0.0024, 0.0011, S.fly);
-    u.uCloud.value.set(CLOUD_LO, CLOUD_HI, clamp(S.cloud * smooth(60, 170, cy), 0, 1), 0.345 + 0.03 * drift2);
+    u.uCloud.value.set(CLOUD_LO, CLOUD_HI, clamp(S.cloud * smooth(60, 170, cy), 0, 1), S.holes + 0.02 * drift2);
     u.uWave.value.set(20 + fb * fb * 60 + fb * 420, Math.pow(1 - fb, 1.6) * kin * (1 - S.fly));
     const destS = this.bgU.uDest.value;
     destS.set(S.dest, S.destOn, S.destFire, 0);
@@ -2497,7 +2505,7 @@ export class Flythrough extends Base {
     this.bgU.uSun.value.set(S.sunY, 0.44, S.dawn);
     this.bgU.uAurora.value = S.aurora * (1 - gather);
     const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
-    this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 42, outside));
+    this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 75, outside));
     this.shreds.visible = this.shredU.uShred.value > 0.004;
     this.clouds.visible = u.uCloud.value.z > 0.004;
     this.clouds.renderOrder = cy < CLOUD_LO ? -80 : 1;   // under it, the towers stand before it
@@ -2538,7 +2546,7 @@ export class Flythrough extends Base {
       const r = kr - vis;
       let w = whole ? (mod(kr, 4) === 0 ? 1 : 1 - S.sparse) : half ? clamp(S.dense, 0, 1) * 0.62 : clamp(S.dense - 1, 0, 1) * 0.4;
       w *= S.gates;
-      if (S.dawn > 0) w *= 1 - S.dawn * smooth(170, 330, -z);      // (at dawn the far ones do not stand round the logo)
+      if (S.dawn > 0) w *= 1 - smooth(0.32, 0.7, S.dawn) * smooth(170, 330, -z);      // (at dawn the far ones do not stand round the logo)
       if (w < 0.004) continue;
       const h1 = hash(kr * 0.71 + 3.0), h2 = hash(kr * 1.93 + 0.7), h3 = hash(kr * 3.17 + 5.1);
       const lift = smooth(0, 1, clamp(S.lift * 1.5 - h1 * 0.5, 0, 1));   // one after another they let go of the road
