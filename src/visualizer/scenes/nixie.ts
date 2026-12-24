@@ -204,8 +204,8 @@ const LAB_SHOTS: Shot[] = [
 const WORLD_SHOTS: Shot[] = [
   [0, 13.5, 27, 0, 23.5, SKY, 46, 0],
   [1.6, 8.2, 26, -3, 28, SKY, 50, 0.035],
-  [-30, 16, 22, 6, 20, SKY, 44, -0.05],
-  [26, 11.4, 26, -7, 25, SKY, 47, 0.045],
+  [-30, 16, 22, -6, 20, SKY, 44, -0.05],
+  [26, 11.4, 26, 6, 25, SKY, 47, 0.045],
 ];
 const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
 const GLASS: Shot = [0, 2.95, 2.3, 0, 2.9, -4, 62, 0];          // against the middle tube's glass, going in

@@ -377,6 +377,20 @@ test('the logo is small on the bench and as wide as the screen at the drop', fun
   play(d, [['groove', 8], ['drop', 16]], function (f) { if (f.story.chapter === 'drop') assert.ok(d.uniforms.uNxFar.value.w >= 0.9); });
 });
 
+test('the word in the sky is whole in every shot over the field, with room at its edges', function () {
+  for (const drops of [1, 2]) for (const aspect of [16 / 9, 16 / 10]) {
+    const d = new NixieDriver();
+    d.aspect = aspect;
+    play(d, [['drop', 16], ['peak', 80]], function (f, beat) {
+      const u = d.uniforms, c = d.camera, half = u.uNxFar.value.w * (c.position.z + 150) * u.uNxCamX.value.length() * 1.012, mid = 13 + half * 0.3;
+      for (const [x, y] of [[-1, 0.2], [1, 0.2], [-1, -0.2], [1, -0.2]]) {
+        const p = new THREE.Vector3(x * half, mid + y * half, -150).project(c), at = f.story.chapter + ' at beat ' + beat.toFixed(1) + ': a corner of the word at ';
+        assert.ok(Math.abs(p.x) <= (beat < 24 ? 0.985 : 0.93) && Math.abs(p.y) < 0.86, at + p.x.toFixed(3) + ', ' + p.y.toFixed(3));
+      }
+    }, { shape: function (f) { f.story.drops = drops; return f; } });
+  }
+});
+
 function face(s: Story, beat: number, race: number, i: number): Face { return faceOf(s, beat, race, i, { now: 0, was: 0, mix: 0, blur: 0, hit: 0 }, beat * 8); }
 const FIVE = [0, 1, 2, 3, 4];
 test('in the groove the tubes find the logo a letter at a time, and in every eighth bar the word stands', function () {
