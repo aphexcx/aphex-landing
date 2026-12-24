@@ -899,6 +899,63 @@ test('Sign: a DJ loops four beats of the intro six times: the dots hold where th
   assert.ok(lit[33] > lit[27] + 0.25, 'six beats later: ' + lit[33].toFixed(3));
 });
 
+/** Where a breakdown stands: how far out the phone lights are (m), how high the camera is over the field's ground (m of the totem). */
+function wayOf(s: Sign): [number, number] {
+  const u = guts(s).u, F = u.uFld.value as THREE.Vector4;
+  return [(u.uSpread.value as THREE.Vector4).z, s.camera.position.y - F.y];
+}
+/** A breakdown of `len` beats (null: the microphone's, its length unknown) after a groove or a peak; `at` gives the story's beat for a beat played. */
+function float(grown: boolean, len: number | null, beats: number, at: (b: number) => number, each: (s: Sign, b: number) => void, then: Chapter | null = null): void {
+  const s = new Sign(), DB = 2.1 / 60, before = 8;
+  s.enter();
+  let last: Chapter | null = null, k = 0;
+  for (let b = -before; b < beats + (then ? 6 : 0); b += DB, k++) {
+    const c: Chapter = b < 0 ? (grown ? 'peak' : 'groove') : b < beats ? 'breakdown' : then!;
+    const st = c === 'breakdown' ? told(c, at(b), last, len, null, grown ? 1 : 0) : told(c, b < 0 ? 32 + b + before : b - beats, last, 32, c === 'build' ? 32 - b + beats : null, grown ? 1 : 0);
+    last = c;
+    const f = storyFrame(400 + b, 400 + b, 5 + k / 60, k / 60, 1 / 60, st);
+    updateShared(f); s.update(f); each(s, b);
+  }
+}
+
+test('Sign: a long breakdown is on its way from its beginning to its end: the phone lights go from a few round us out over the whole field, and the camera goes up over them; a DJ\'s loop holds or goes on, it never takes them back', function () {
+  for (const grown of [false, true]) for (const len of [64, 160, 240]) for (const loop of [false, true]) {
+    const what = (grown ? 'grown' : 'in the hand') + ', ' + len + ' beats' + (loop ? ', the four beats at the middle eight times' : '');
+    const mid = len / 2, seen: Array<[number, number]> = [], beats = loop ? len + 28 : len;
+    let was = 0, back = 0, at = 0;
+    float(grown, len, beats, function (b) { return !loop || b < mid ? b : b < mid + 32 ? mid + ((b - mid) % 4) : b - 28; }, function (s, b) {
+      if (b < 0) return;
+      const [out, y] = wayOf(s);
+      if (b > 6) { back = Math.max(back, was / out); }     // (its first beats bring the lights in from where the chapter before had them)
+      was = out;
+      for (const share of [0.1, 0.5, 0.97]) if (b >= beats * share && at < beats * share) seen.push([out, y]);
+      at = b;
+    });
+    assert.equal(seen.length, 3, what);
+    assert.ok(seen[1][0] > seen[0][0] * 1.8 && seen[2][0] > seen[1][0] * 1.8, what + ': the lights reach ' + seen.map(function (x) { return x[0].toFixed(0); }).join(', ') + ' m');
+    assert.ok(seen[1][1] > seen[0][1] && seen[2][1] > seen[1][1], what + ': the camera is ' + seen.map(function (x) { return x[1].toFixed(2); }).join(', ') + ' up');
+    assert.ok(back < 1.001, what + ': the lights go back by ' + back.toFixed(3));
+  }
+});
+
+test('Sign: from a breakdown of 8, 16 or 160 beats, or one of the microphone\'s, into the build, or cut short into any chapter: the lights leave from where they are, and (into any but a drop) the camera too', function () {
+  const bad: string[] = [];
+  for (const grown of [false, true]) for (const [len, beats] of [[8, 8], [16, 16], [160, 160], [160, 50], [null, 40]] as Array<[number | null, number]>) for (const to of ['build', 'groove', 'outro', 'intro', 'peak', 'drop'] as Chapter[]) {
+    if (to !== 'build' && beats === 160) continue;
+    const watch = new CameraWatch(), what = (grown ? 'grown, ' : 'in the hand, ') + len + ' beats, after ' + beats + ' ' + to;
+    let was = 0, worst = 1;
+    float(grown, len, beats, function (b) { return b; }, function (s, b) {
+      if (b > beats - 2) watch.frame(s, b - beats);
+      const out = wayOf(s)[0];
+      if (was && b > 0) worst = Math.max(worst, out / was, was / out);
+      was = out;
+    }, to);
+    if (to !== 'drop' && watch.found()) bad.push(what + ': ' + watch.found());
+    if (worst > 1.25) bad.push(what + ': the lights\' edge goes ' + worst.toFixed(2) + ' times as far in one frame');
+  }
+  assert.deepEqual(bad, []);
+});
+
 test('Sign: chapters of two beats, one after the other, and a two-beat build after an outro: finite, the levels between those of the chapters, the camera above the ground', function () {
   const s = new Sign();
   s.enter();
