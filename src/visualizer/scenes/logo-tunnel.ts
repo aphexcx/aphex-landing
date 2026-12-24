@@ -1334,11 +1334,11 @@ interface Lane { x: number; y: number; z: number; head: number; size: number; st
 const ROUND = 112, TAKE = 48, REACH = 74;   // beats, beats, units
 /** The pod of the deep. `from`: the drop count from which it swims with them. */
 const POD: Lane[] = [
-  { x: 1, y: 8.6, z: 13, head: 74, size: 17, start: 0, from: 0 },      // the great one, right over the glass
-  { x: -5, y: 6.4, z: 11.5, head: 74, size: 5.6, start: 2, from: 0 },  // her calf below her
-  { x: 0, y: -7.4, z: 17, head: -80, size: 14, start: 18, from: 0 },
-  { x: 3, y: 3.6, z: 23, head: 112, size: 16, start: 38, from: 0 },    // comes toward us, and behind the logo
-  { x: -2, y: 8.8, z: 14, head: -104, size: 17, start: 64, from: 0 },
+  { x: 1, y: 8.6, z: 13, head: 74, size: 17, start: -14, from: 0 },      // the great one, right over the glass
+  { x: -5, y: 6.4, z: 11.5, head: 74, size: 5.6, start: -12, from: 0 },  // her calf below her
+  { x: 0, y: -7.4, z: 17, head: -80, size: 14, start: 10, from: 0 },
+  { x: 3, y: 3.6, z: 23, head: 112, size: 16, start: 34, from: 0 },    // comes toward us, and behind the logo
+  { x: -2, y: 8.8, z: 14, head: -104, size: 17, start: 60, from: 0 },
   { x: 2, y: -8.4, z: 15, head: 100, size: 13, start: 6, from: 1 },
   { x: -3, y: 8, z: 21, head: -72, size: 15, start: 46, from: 1 },
 ];
@@ -1354,7 +1354,7 @@ const ESCORT: Leap[] = [
   { dir: -1, z: 24, height: 13.5, size: 19, start: 32, from: 0 },
   { dir: 1, z: 15, height: 8.2, size: 6, start: 3, from: 0 },
   { dir: 1, z: 19, height: -10.5, size: 14, start: 8, from: 2 },
-  { dir: -1, z: 18, height: 10.2, size: 15, start: 24, from: 2 },
+  { dir: -1, z: 18, height: 10.2, size: 15, start: 24, from: 0 },
   { dir: 1, z: 27, height: 15, size: 20, start: 40, from: 2 },
 ];
 /** The ones that cross far ahead, side-on: which way, height, how far off, how big, what share of a crossing they start with. */
@@ -2009,7 +2009,7 @@ export class LogoTunnel implements Scene {
       let x: number, y: number, z: number, size: number, there: number, yaw: number, pitch: number;
       let bow = 0;        // how hard it turns: its body bows and leans into the turn
       if (i < POD.length) {
-        const l = POD[i], on = this.swimBy - l.start, q = on < 0 ? -1 : (on % ROUND) / TAKE;
+        const l = POD[i], on = this.swimBy - l.start, q = on < 0 ? -1 : (on % ROUND) / TAKE;   // (a start before 0: on its way as the breakdown begins)
         const h = l.head * Math.PI / 180, go = (q - 0.5) * REACH;
         x = l.x + Math.sin(h) * go; z = l.z + Math.cos(h) * go - this.behind; y = l.y + Math.sin(q * 6 + i) * 1.1;
         yaw = h + 0.16 * Math.sin(q * 5 + i); pitch = -Math.cos(q * 6 + i) * 0.09; bow = 0.12 * Math.cos(q * 5 + i);
