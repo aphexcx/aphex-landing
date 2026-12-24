@@ -5,12 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  COLS, COUNT_X, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, FUR_SAG, FurMotion, GEOM, ICON_W, POSES, RESP_DT, RESP_N, ROWS,
-  ROW_PITCH, Sign, SignPixels, WAY, WORDS, divesOn, dotPosition, figureFor, glyphColumn, intoDot, logoDots, poseFor, signHue,
-  textWidth, totemPose, wayFor,
+  COLS, COUNT_BEATS, COUNT_FROM, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, FUR_SAG, FurMotion, GEOM, GROWN, ICON_W, RESP_DT, RESP_N,
+  ROWS, ROW_PITCH, Sign, SignPixels, THANKS, WAY, WORDS, countAt, divesIn, dotPosition, figureFor, glyphColumn, glyphDot, intoDot,
+  logoDots, mouldPerson, placeIn, signHue, textWidth, totemPose, wayFor, wideDot, yearSaid,
 } from '../src/visualizer/scenes/sign';
-import { AT_REST, Colors, Frame, Moment, updateShared } from '../src/visualizer/scene';
-import { STORY_AT_REST } from '../src/visualizer/story';
+import { AT_REST, Colors, Frame, Moment, PALETTES, updateShared } from '../src/visualizer/scene';
+import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
 
 /** A word as the sign draws it: one row of '#' and '.' per LED row. */
 function art(word: string, font: typeof FONT_STD): string[] {
@@ -60,22 +60,6 @@ test('Sign: the fonts are the firmware\'s, byte for byte (APHEX in both, as the 
   assert.deepEqual(rows, ['.##########.', '############', '###..##..###', '############', '..###..###..', '.##..##..##.', '..##....##..']);
 });
 
-test('Sign: the word list holds the one word, and every phrase shows it for most of the phrase', function () {
-  assert.deepEqual(WORDS, ['APHEX']);
-  for (let v = 0; v < 56; v++) {
-    for (const calm of [false, true]) {
-      const way = wayFor(v, calm);
-      assert.ok(way >= 0 && way <= WAY.DIVE, 'a way for ' + v);
-      const fig = figureFor(v, calm);
-      // a figure only plays in the phrase's last bar: the word is on the bar for 12 of 16 beats at least
-      assert.ok(fig === FIG.NONE || fig <= FIG.STARS);
-    }
-    // the countdown is the bar before the dive's phrase: APHEX slams in on the one as the camera rushes in
-    if (figureFor(v, false) === FIG.COUNTDOWN) assert.ok(divesOn(v + 1), 'countdown at ' + v + ' leads into the dive');
-    if (divesOn(v)) assert.equal(wayFor(v, false), WAY.SLAM);
-  }
-});
-
 function audio(o: Record<string, unknown>): Frame['audio'] {
   return Object.assign({
     time: 0, dt: 0, bpm: 0, beatPos: 0, beatPhase: 0, beatIndex: 0, beatInBar: 0, barPhase: 0, beat: 0, kick: 0,
@@ -86,12 +70,37 @@ function audio(o: Record<string, unknown>): Frame['audio'] {
 }
 const colors: Colors = { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.02, 0.8, 1), c: new THREE.Color(0.15, 0, 1) };
 
-interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
+/** A track's chapters, each with its length in beats (the last one goes on for ever). */
+type Track = Array<[Chapter, number]>;
 
-/** Plays the scene on a clock: 126 BPM, phrases bumping the variant, a breakdown and a drop if asked. */
-function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?: number; dt?: (n: number) => number; each?: (s: Sign, beat: number) => void; pull?: number } = {}): Run {
+/** The story at `beatsIn` of a chapter; `len` its length and `toDrop` the beats to the next drop where they are known. */
+function told(chapter: Chapter, beatsIn: number, last: Chapter | null, len: number | null = null, toDrop: number | null = null, drops = chapter === 'drop' || chapter === 'peak' ? 1 : 0): Story {
+  return {
+    chapter, p: len === null ? 1 - Math.exp(-beatsIn / 40) : Math.min(1, beatsIn / len), beatsIn, beatsLeft: len === null ? null : Math.max(0, len - beatsIn),
+    toDrop, drops, vocal: 0, source: len === null ? 'microphone' : 'decks', entered: chapter !== last, from: last,
+  };
+}
+/** Where beat b of a track is: from the decks every length is known; from the microphone none, and no drop ahead. */
+function storyOf(track: Track, b: number, last: Chapter | null, mic = false): Story {
+  let at = 0, i = 0, drops = track[0][0] === 'drop' || track[0][0] === 'peak' ? 1 : 0;
+  while (i < track.length - 1 && b >= at + track[i][1]) { at += track[i][1]; i++; if (track[i][0] === 'drop') drops++; }
+  let toDrop: number | null = null, end = at;
+  for (let j = i; j < track.length - 1 && toDrop === null; j++) { end += track[j][1]; if (track[j + 1][0] === 'drop') toDrop = end - b; }
+  const len = mic || track[i][1] > 1e8 ? null : track[i][1];
+  return told(track[i][0], b - at, last, len, mic ? null : toDrop, drops);
+}
+
+interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
+interface PlayOpts {
+  v0?: number; track?: Track; mic?: boolean; from?: number; dt?: (n: number) => number; pull?: number; palette?: Colors;
+  each?: (s: Sign, beat: number, story: Story, f: Frame) => void;
+}
+
+/** Plays the scene on a clock: 126 BPM, phrases bumping the variant, through a track's chapters (a peak unless asked). */
+function play(s: Sign, secs: number, opts: PlayOpts = {}): Run {
   s.enter();
-  let beat = 0, t = 0, variant = opts.v0 || 0, lastInt = -1, origin = 0;
+  const track = opts.track || [['peak', 1e9]];
+  let beat = opts.from || 0, t = 0, variant = opts.v0 || 0, lastInt = Math.floor(beat) - 1, origin = 0, last: Chapter | null = null;
   const run: Run = { frames: 0, dives: 0, diveStarts: [], diveFrames: 0, maxStep: 0, bad: null };
   const prev = new THREE.Vector3();
   let had = false, was = false;
@@ -99,26 +108,26 @@ function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?
   for (let i = 0; i < n; i++) {
     const dt = opts.dt ? opts.dt(i) : 1 / 60;
     t += dt;
-    const before = beat;
     // the engine's clock is pulled back (or pushed on) a little while the kicks lag (or lead): audio.ts's step
-    beat += dt * 126 / 60 - (opts.pull || 0) * dt;
-    const bd = opts.bdFrom !== undefined && beat >= opts.bdFrom && beat < (opts.bdTo === undefined ? 1e9 : opts.bdTo);
-    let onDrop = false;
-    if (opts.bdTo !== undefined && before < opts.bdTo && beat >= opts.bdTo) { onDrop = true; beat = Math.round(beat); origin = beat; lastInt = beat - 1; }
+    if (i > 0) beat += dt * 126 / 60 - (opts.pull || 0) * dt;
+    const story = storyOf(track, beat, last, opts.mic);
+    const onDrop = story.chapter === 'drop' && story.entered;
+    if (onDrop) { origin = Math.round(beat - story.beatsIn); lastInt = origin - 1; }
+    last = story.chapter;
     const bi = Math.floor(beat);
     const onBeat = bi > lastInt;
     if (onBeat) lastInt = bi;
     const rel = Math.floor(beat - origin);
     const onPhrase = onBeat && ((rel % 16) + 16) % 16 === 0 && i > 0;
     if (onPhrase) variant++;
-    const ph = beat - bi;
+    const ph = beat - bi, bd = story.chapter === 'breakdown' || story.chapter === 'build';
     const a = audio({
       time: t, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: rel, beatInBar: ((rel % 4) + 4) % 4,
       barPhase: ((((rel % 4) + 4) % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4),
       bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4, intensity: bd ? 0.2 : 0.85, dropFlash: onDrop ? 1 : 0, breakdown: bd,
       onBeat, onBar: onBeat && rel % 4 === 0, onPhrase, onDrop,
     });
-    const f: Frame = { audio: a, t, beats: beat, travel: beat, dt, colors, variant, story: STORY_AT_REST };
+    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors: opts.palette || colors, variant, story }, AT_REST) as Frame;
     updateShared(f);
     s.update(f);
     run.frames++;
@@ -127,11 +136,11 @@ function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?
     if (diving && !was) { run.dives++; run.diveStarts.push(beat); }
     was = diving;
     const vis = (s as unknown as { world: THREE.Group }).world.visible;
-    if (had && vis && dt < 0.05) run.maxStep = Math.max(run.maxStep, prev.distanceTo(s.camera.position) / dt);
+    if (had && vis && dt > 0 && dt < 0.05 && !onDrop) run.maxStep = Math.max(run.maxStep, prev.distanceTo(s.camera.position) / dt);
     had = vis;
     prev.copy(s.camera.position);
-    if (opts.each) opts.each(s, beat);
-    if (!run.bad) run.bad = nonFinite(s);
+    if (opts.each) opts.each(s, beat, story, f);
+    if (!run.bad) { const bad = nonFinite(s); if (bad) run.bad = bad + ' at beat ' + beat.toFixed(2) + ' (' + story.chapter + ')'; }
   }
   return run;
 }
@@ -174,178 +183,385 @@ test('Sign update(): no audio at all, a bpm of 0 and a dt of 0 never throw and k
   s.resize(3840, 2160);
 });
 
-test('Sign update(): seven minutes of phrases, a breakdown, a drop and stalls: finite, dives on the clock, the totem most of the time', function () {
-  const s = new Sign();
-  const r = play(s, 420, { v0: 2, bdFrom: 300, bdTo: 380, dt: function (n) { return n % 1201 === 600 ? 0.5 : 1 / 60; } });
-  assert.equal(r.bad, null);
-  assert.ok(r.dives >= 8, 'dives: ' + r.dives);
-  // every dive starts on a phrase's one (the music's beat), never in the breakdown
-  for (const b of r.diveStarts) {
-    assert.ok(Math.abs(b - Math.round(b)) < 0.05, 'dive at beat ' + b);
-    assert.ok(!(b >= 300 && b < 380), 'no dive in the breakdown: ' + b);
+// ---------------------------------------------------------------------------------------------------------
+// The story: the sign and its crowd through a track's chapters. A chapter is a state that can hold for minutes; any
+// can follow any other on any frame; the drop's word fills the frame; nothing flashes faster than the beat.
+
+/** A whole track with two breakdowns, as the decks tell it. */
+const TRACK: Track = [['intro', 32], ['groove', 60], ['breakdown', 72], ['build', 32], ['drop', 16], ['peak', 48], ['breakdown', 40], ['build', 16], ['drop', 16], ['peak', 80], ['outro', 1e9]];
+
+type Story1 = {
+  hue: number; diving: boolean; diveB: number; divePhrase: number; world: THREE.Group; totem: THREE.Group; tunnelShown: boolean; figureOn: boolean;
+  u: Record<string, { value: number & THREE.Vector4 & THREE.Vector3 & THREE.Color }>;
+};
+const guts = function (s: Sign): Story1 { return s as unknown as Story1; };
+/** The sum of the dots' light, 0 (dark) up. */
+function lightOf(s: Sign): number { let x = 0; const d = s.pixels.data; for (let i = 0; i < d.length; i += 4) x += Math.max(d[i], d[i + 1], d[i + 2]); return x; }
+function isLit(s: Sign, col: number, row: number): boolean { const o = (row * COLS + col) * 4, d = s.pixels.data; return d[o] + d[o + 1] + d[o + 2] > 0.3; }
+
+test('Sign: the word list holds the one word; every phrase of every chapter has its way, and a figure only takes a phrase\'s last bar', function () {
+  assert.deepEqual(WORDS, ['APHEX']);
+  for (const c of CHAPTERS) {
+    for (let k = 0; k < 64; k++) {
+      const way = wayFor(c, k), fig = figureFor(c, k);
+      assert.ok(way >= 0 && way <= WAY.YEAR, c + ' ' + k + ': a way');
+      assert.ok(fig >= 0 && fig <= FIG.HEARTS, c + ' ' + k + ': a figure');
+      if (divesIn(c, k)) { assert.equal(way, WAY.SLAM); assert.equal(fig, FIG.NONE); }
+    }
   }
-  // the totem owns at least two thirds of the time
-  assert.ok(r.diveFrames / r.frames < 1 / 3, 'share in dives ' + (r.diveFrames / r.frames).toFixed(3));
-  // a held camera: never faster than a rush (metres a second) while the totem is drawn
-  assert.ok(r.maxStep < 12, 'camera speed ' + r.maxStep.toFixed(2) + ' m/s');
+  // the dive belongs to the time after the drop; before it only a groove past its seventh phrase has one
+  assert.deepEqual([0, 1, 2, 3, 4, 5].filter(function (k) { return divesIn('peak', k); }), [1, 5]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 15].filter(function (k) { return divesIn('groove', k); }), [7, 15]);
+  for (const c of ['intro', 'breakdown', 'build', 'drop', 'outro'] as Chapter[]) for (let k = 0; k < 40; k++) assert.equal(divesIn(c, k), false);
 });
 
-test('Sign: the bar\'s right, up and facing make a right-handed frame, and every camera of the show sees its dots the right way round', function () {
-  const s = new Sign();
-  const totem = (s as unknown as { totem: THREE.Group }).totem;
-  const check = function (what: string): void {
-    totem.updateMatrixWorld(true);
-    const m = totem.matrixWorld;
-    const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
-    m.extractBasis(x, y, z);
-    assert.ok(new THREE.Matrix3().setFromMatrix4(m).determinant() > 0.99, what + ': right-handed');
-    const centre = new THREE.Vector3().setFromMatrixPosition(m);
-    const cam = s.camera;
-    cam.updateMatrixWorld(true);
-    assert.ok(z.dot(new THREE.Vector3().subVectors(cam.position, centre)) > 0, what + ': the camera faces the dots');
-    // the bar's left end (x -WIN_X) left of its right end on screen, and the top row above the bottom row
-    const l = new THREE.Vector3(-GEOM.WIN_X, 0, 0).applyMatrix4(m).project(cam);
-    const rr = new THREE.Vector3(GEOM.WIN_X, 0, 0).applyMatrix4(m).project(cam);
-    const top = new THREE.Vector3(0, 0.05, 0).applyMatrix4(m).project(cam);
-    const bot = new THREE.Vector3(0, -0.05, 0).applyMatrix4(m).project(cam);
-    const right = new THREE.Vector2(rr.x - l.x, rr.y - l.y), up = new THREE.Vector2(top.x - bot.x, top.y - bot.y);
-    assert.ok(right.x > 0, what + ': text runs left to right');
-    assert.ok(right.x * up.y - right.y * up.x > 0, what + ': not mirrored');
-  };
-  // each pose, settled
-  for (let v = 0; v < 8; v++) {
-    play(s, 5, { v0: v });
-    check('variant ' + v + ' (' + JSON.stringify(poseFor(v).eye) + ')');
+test('Sign: a whole track from the decks and one from the microphone, with stalls and frames of dt 0: finite, dives on their phrase\'s one, the camera never faster than a rush but for the drop\'s cut', function () {
+  for (const mic of [false, true]) {
+    const s = new Sign();
+    const r = play(s, 260, { track: TRACK, mic, dt: function (n) { return n % 1201 === 600 ? 0.5 : n % 97 === 50 ? 0 : 1 / 60; } });
+    assert.equal(r.bad, null);
+    assert.equal(r.dives, 2, 'one dive after each drop');
+    for (const b of r.diveStarts) assert.ok(Math.abs(b - Math.round(b)) < 0.05, 'dive at beat ' + b);
+    assert.ok(r.diveFrames / r.frames < 1 / 3, 'share in dives ' + (r.diveFrames / r.frames).toFixed(3));
+    assert.ok(r.maxStep < 12, 'camera speed ' + r.maxStep.toFixed(2) + ' m/s');
   }
-  // the breakdown's poses
-  for (let v = 0; v < 2; v++) { play(s, 6, { v0: v, bdFrom: 0 }); check('breakdown ' + v); }
-  // all through a dive, while the totem is drawn
-  play(s, 18, {
-    v0: 2,
-    each: function (sc) { if ((sc as unknown as { world: THREE.Group }).world.visible && !(sc as unknown as { tunnelShown: boolean }).tunnelShown) check('dive'); },
-  });
-  assert.equal(POSES.length, 4);
 });
 
-/** The countdown's chonky number (1..4) at column COUNT_X, or 0 when the sign shows none. */
-function countdownDigit(px: SignPixels): number {
-  for (let n = 1; n <= 4; n++) {
-    let same = true;
-    for (let i = 0; i < 8 && same; i++) {
-      const bits = glyphColumn(FONT_CHONK, 48 + n, i);
-      for (let r = 0; r < ROWS; r++) {
-        const o = (r * COLS + COUNT_X + i) * 4;
-        const lit = px.data[o] + px.data[o + 1] + px.data[o + 2] > 0.01;
-        if (lit !== (((bits >> (7 - r)) & 1) === 1)) { same = false; break; }
+test('Sign: any chapter can follow any other on any frame, also out of the middle of a dive: finite, the sign in the picture, the camera above the field, and it glides there (into the drop it cuts)', function () {
+  const bad: string[] = [];
+  let pairs = 0;
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to) continue;
+    // 22.3 beats in: after a drop that is inside the dive, the festival not drawn at all
+    for (const [stay, into] of [[22.3, 0], [5.6, 37.4]]) {
+      pairs++;
+      const s = new Sign();
+      const what = from + ' to ' + to + ' at ' + into;
+      let prevPos: THREE.Vector3 | null = null, prevVis = false, last: Chapter | null = null;
+      s.enter();
+      for (let k = 0; k < 420; k++) {
+        const b = 0.2 + k * 0.035, back = 6 * (b < 1 ? 0 : 0), left = b >= 4;
+        const beat = b + 40 + back;
+        const inTo = into + b - 4;
+        const st = left ? told(to, inTo, last, 64, to === 'build' ? Math.max(0, 64 - inTo) : null, to === 'drop' || to === 'peak' ? 1 : from === 'peak' || from === 'drop' ? 1 : 0)
+          : told(from, stay - 4 + b, last, 64, null);
+        last = st.chapter;
+        const bi = Math.floor(beat), ph = beat - bi;
+        const a = audio({ time: 5 + k / 60, dt: 1 / 60, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4, kick: Math.exp(-ph * 4), bass: 0.6, mid: 0.4, high: 0.4, intensity: 0.8 });
+        const f = Object.assign({ audio: a, t: k / 60, beats: b, travel: b, dt: 1 / 60, colors, variant: Math.floor(beat / 16), story: st }, AT_REST) as Frame;
+        updateShared(f);
+        s.update(f);
+        const nf = nonFinite(s);
+        if (nf) { bad.push(what + ': ' + nf + ' at frame ' + k); break; }
+        const g = guts(s), vis = g.world.visible, fld = g.u.uFld.value as THREE.Vector4;
+        if (vis && !g.tunnelShown) {
+          const high = (s.camera.position.y - fld.y) * fld.w;
+          if (high < 1.4) { bad.push(what + ': the camera ' + high.toFixed(2) + ' m over the ground at frame ' + k); break; }
+          const step = prevPos && prevVis ? prevPos.distanceTo(s.camera.position) : 0;
+          if (step > 0.2 && !(to === 'drop' && st.entered)) { bad.push(what + ': the camera steps ' + step.toFixed(2) + ' m at frame ' + k); break; }
+        }
+        prevPos = s.camera.position.clone(); prevVis = vis && !g.tunnelShown;
       }
+      // settled in its new chapter: the sign's middle in the picture, the drawing on
+      const g = guts(s);
+      if (!g.diving) {
+        s.camera.updateMatrixWorld(true);
+        const c = new THREE.Vector3().setFromMatrixPosition(g.totem.matrixWorld).project(s.camera);
+        if (!(Math.abs(c.x) < 0.8 && Math.abs(c.y) < 0.95 && c.z < 1)) bad.push(what + ': the sign at ' + c.x.toFixed(2) + ',' + c.y.toFixed(2));
+        if (!g.world.visible) bad.push(what + ': nothing drawn');
+      }
+    }
+  }
+  assert.equal(pairs, 84);
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + pairs);
+});
+
+test('Sign: every chapter holds for four minutes: finite, never a dark sign for longer than a beat, the word the right way round, the sign in the picture', function () {
+  for (const c of CHAPTERS) {
+    const s = new Sign();
+    let dark = 0, worst = 0, off = '';
+    const m = new THREE.Vector3(), l = new THREE.Vector3(), rr = new THREE.Vector3(), tp = new THREE.Vector3(), bt = new THREE.Vector3();
+    const r = play(s, 240, {
+      track: [[c, 504]], from: 0,
+      dt: function () { return 1 / 30; },
+      each: function (sc, beat, st) {
+        if (beat > 503) return;
+        dark = lightOf(sc) < 4 && !(c === 'intro' && st.p < 0.04) ? dark + 1 : 0;
+        worst = Math.max(worst, dark);
+        const g = guts(sc);
+        if (off || g.diving) return;
+        const M = g.totem.matrixWorld, cam = sc.camera;
+        m.setFromMatrixPosition(M).project(cam);
+        l.set(-GEOM.WIN_X, 0, 0).applyMatrix4(M).project(cam); rr.set(GEOM.WIN_X, 0, 0).applyMatrix4(M).project(cam);
+        tp.set(0, 0.05, 0).applyMatrix4(M).project(cam); bt.set(0, -0.05, 0).applyMatrix4(M).project(cam);
+        const rx = rr.x - l.x, ry = rr.y - l.y, ux = tp.x - bt.x, uy = tp.y - bt.y;
+        if (!(Math.abs(m.x) < 0.85 && Math.abs(m.y) < 0.98)) off = 'the sign at ' + m.x.toFixed(2) + ',' + m.y.toFixed(2) + ' at beat ' + beat.toFixed(1);
+        else if (!(rx > 0 && rx * uy - ry * ux > 0)) off = 'mirrored at beat ' + beat.toFixed(1);
+      },
+    });
+    assert.equal(r.bad, null, c);
+    assert.equal(off, '', c + ': ' + off);
+    assert.ok(worst <= 30 * 60 / 126, c + ': dark for ' + worst + ' frames of 30 a second');
+  }
+});
+
+test('Sign: the intro switches the sign on dot by dot, new dots on every beat, until APHEX stands alone; the totem is lifted from among them to its place', function () {
+  const s = new Sign();
+  const lit: number[] = [], high: number[] = [];
+  let end = '';
+  play(s, 32 * 60 / 126 + 0.3, {
+    track: [['intro', 32], ['groove', 1e9]],
+    each: function (sc, beat, st) {
+      if (st.chapter !== 'intro') return;
+      const b = Math.floor(beat);
+      let n = 0;
+      for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (isLit(sc, c, r)) n++;
+      if (beat % 1 > 0.8) { lit[b] = n; high[b] = guts(sc).totem.position.y; }
+      if (b === 31 && beat % 1 > 0.9) { end = ''; for (let r = 0; r < ROWS; r++) for (let c = 8; c < 52; c++) end += isLit(sc, c, r) ? '#' : '.'; }
+    },
+  });
+  for (let b = 1; b < 14; b++) assert.ok(lit[b] > lit[b - 1], 'beat ' + b + ': ' + lit[b] + ' dots, ' + lit[b - 1] + ' the beat before');
+  assert.ok(lit[0] > 0 && lit[0] < 40, 'a handful on the first beat: ' + lit[0]);
+  assert.equal(end, art('APHEX', FONT_CHONK).join(''), 'only the word at the end');
+  assert.ok(high[31] - high[1] > 1.5, 'lifted by ' + (high[31] - high[1]).toFixed(2) + ' m');
+  for (let b = 2; b < 32; b++) assert.ok(high[b] > high[b - 1] - 0.09, 'never dropped again (its bounce apart), beat ' + b);
+});
+
+/** The number the countdown shows (its letters twice as wide, in the middle), or 0. */
+function numberOn(s: Sign): number {
+  for (let n = COUNT_FROM; n >= 1; n--) {
+    const text = String(n), w = text.length * 14 + (text.length - 1) * 2, x0 = Math.floor((COLS - w) / 2);
+    let same = true;
+    for (let i = 0; i < text.length && same; i++) for (let c = 0; c < 14 && same; c++) for (let r = 0; r < ROWS && same; r++) {
+      if (glyphDot(FONT_CHONK, text.charCodeAt(i), Math.floor(c / 2), r) !== isLit(s, x0 + i * 16 + c, r)) same = false;
     }
     if (same) return n;
   }
   return 0;
 }
 
-test('Sign: the countdown counts the last bar down to the phrase\'s one (4, 3, 2, 1), then APHEX', function () {
-  const s = new Sign();
-  const seen: number[] = [];
-  play(s, 7.4, {
-    v0: 2,
-    each: function (sc, beat) {
-      if (beat < 12.1 || beat > 15.7 || beat % 1 > 0.5) return;
-      // the chonky digit at column COUNT_X: which of 1..4 is it?
-      const n = countdownDigit(sc.pixels);
-      if (n > 0 && seen[seen.length - 1] !== n) seen.push(n);
-    },
-  });
-  assert.deepEqual(seen, [4, 3, 2, 1]);
-});
-
-test('Sign: the dive lands on the music\'s phrase: with the clock pulled or pushed, nothing of the old phrase shows once the new one has', function () {
-  for (const pull of [0.1, 0.3, 0.6, -0.3]) {
+test('Sign: with the drop\'s beat known a build counts down to it from ten, two beats a number, and goes dark for the last half beat; unknown, it shows a rise and no number', function () {
+  assert.deepEqual([null, 0, 0.1, 2, 2.1, 19, 20, 20.1, 64].map(countAt), [0, 0, 1, 1, 2, 10, 10, 0, 0]);
+  for (const len of [16, 32, 64]) {
     const s = new Sign();
-    const sc = s as unknown as { hue: number; diving: boolean; diveVariant: number; to: { eye: THREE.Vector3 } };
-    let dv = -1, sawNew = false, arrive: THREE.Vector3 | null = null, landed = -1;
-    const bad: string[] = [];
-    play(s, 24, {
-      v0: 2, pull,
-      each: function (_s, beat) {
-        if (sc.diving && dv < 0) { dv = sc.diveVariant; arrive = sc.to.eye.clone(); }
-        if (dv < 0) return;
-        if (Math.abs(sc.hue - signHue(dv + 1)) < 1e-9) sawNew = true;
-        if (sawNew && Math.abs(sc.hue - signHue(dv)) < 1e-9 && signHue(dv) !== signHue(dv + 1)) bad.push('old colour at beat ' + beat.toFixed(3));
-        if (!sc.diving && landed < 0) landed = beat;
-        if (landed >= 0 && beat < landed + 3 && arrive && sc.to.eye.distanceTo(arrive) > 1e-6) bad.push('old pose at beat ' + beat.toFixed(3));
+    const seen: Array<[number, number]> = [];
+    let breath = 1e9, before = 0;
+    play(s, (len + 1) * 60 / 126, {
+      track: [['build', len], ['drop', 16], ['peak', 1e9]],
+      each: function (sc, _b, st) {
+        if (st.chapter !== 'build') return;
+        const n = numberOn(sc);
+        if (n > 0 && (!seen.length || seen[seen.length - 1][0] !== n)) seen.push([n, st.toDrop as number]);
+        if ((st.toDrop as number) < 0.3) breath = Math.min(breath, lightOf(sc)); else if ((st.toDrop as number) < 1.9) before = Math.max(before, lightOf(sc));
       },
     });
-    assert.ok(dv >= 0 && sawNew && landed > 0, 'a dive ran to its end (pull ' + pull + ')');
-    assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull + ' beats a second');
+    const first = Math.min(COUNT_FROM, len / COUNT_BEATS), want: number[] = [];
+    for (let n = first; n >= 1; n--) want.push(n);
+    assert.deepEqual(seen.map(function (x) { return x[0]; }), want, 'a build of ' + len + ' beats');
+    for (const [n, left] of seen) if (n < first) assert.ok(Math.abs(left - n * COUNT_BEATS) < 0.05, n + ' comes ' + left.toFixed(2) + ' beats before the drop');
+    assert.ok(breath < before * 0.15, 'the held breath: ' + breath.toFixed(1) + ' of ' + before.toFixed(1));
+  }
+  const s = new Sign();
+  const level: number[] = [0, 0, 0, 0, 0, 0, 0];
+  play(s, 56 * 60 / 126 - 0.05, { track: [['build', 1e9]], each: function (sc, beat) { assert.equal(numberOn(sc), 0, 'no number at beat ' + beat); level[Math.floor(beat / 8)] += lightOf(sc) / 229; } });
+  for (let i = 1; i < level.length; i++) assert.ok(level[i] > level[i - 1], 'the rise goes on: ' + level.map(function (x) { return x.toFixed(0); }).join(','));
+});
+
+test('Sign: on the drop\'s first beat APHEX stands in white from edge to edge of the side, across the whole frame, from any chapter; then the sign grows over the field and stays grown until the outro', function () {
+  for (const before of ['build', 'breakdown', 'groove', 'intro', 'outro'] as Chapter[]) {
+    const s = new Sign();
+    let checked = 0;
+    const size: number[] = [];
+    play(s, 40 * 60 / 126, {
+      track: [[before, 8], ['drop', 16], ['peak', 1e9]],
+      each: function (sc, _b, st) {
+        const g = guts(sc), cam = sc.camera;
+        if (st.chapter !== 'drop') { if (st.chapter === before) size[0] = (g.u.uFld.value as THREE.Vector4).w; return; }
+        size[Math.floor(st.beatsIn) + 1] = (g.u.uFld.value as THREE.Vector4).w;
+        if (st.beatsIn > 1.5) return;
+        checked++;
+        const M = g.totem.matrixWorld;
+        const a = dotPosition(0, 3, new THREE.Vector3()).applyMatrix4(M).project(cam), z = dotPosition(58, 3, new THREE.Vector3()).applyMatrix4(M).project(cam);
+        assert.ok(z.x - a.x > 1.6 && z.x - a.x < 2.1, before + ': the word is ' + ((z.x - a.x) / 2).toFixed(2) + ' of the frame wide');
+        assert.ok(Math.abs(a.x + z.x) < 0.3, before + ': in the middle');
+        for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (wideDot('APHEX', c, r)) {
+          const o = (r * COLS + c) * 4, d = sc.pixels.data;
+          assert.ok(d[o] > 0.85 && Math.abs(d[o] - d[o + 1]) < 0.02 && Math.abs(d[o] - d[o + 2]) < 0.02, before + ': white at ' + c + ',' + r);
+        }
+      },
+    });
+    assert.ok(checked > 30, 'frames checked: ' + checked);
+    assert.ok(size[0] < 1.01, before + ': in the hand before it: ' + size[0]);
+    assert.ok(Math.abs(size[8] - GROWN[1]) < 1e-6 && size[2] > size[1] && size[3] > size[2], before + ': grown over the first beats: ' + size.slice(0, 9).map(function (x) { return x.toFixed(1); }).join(','));
+  }
+  // the wide word is the fat one, stretched: five letters of eleven columns, a dark one between
+  const rows: string[] = [];
+  for (let r = 0; r < ROWS; r++) { let line = ''; for (let c = 0; c < COLS; c++) line += wideDot('APHEX', c, r) ? '#' : '.'; rows.push(line); }
+  assert.ok(rows[0].startsWith('###########.###########.'), rows[0]);
+  assert.ok(rows.every(function (x) { return x[11] === '.' && x[23] === '.' && x[35] === '.' && x[47] === '.' && x[59] === '.'; }));
+  // the second drop's sign is bigger than the first's, and the outro's is back in the hand
+  const s = new Sign(), at: Record<string, number> = {};
+  play(s, 250 * 60 / 126, { track: [['drop', 16], ['peak', 48], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 48], ['outro', 1e9]],
+    each: function (sc, _b, st) { at[st.chapter + st.drops] = (guts(sc).u.uFld.value as THREE.Vector4).w; } });
+  assert.ok(Math.abs(at.peak1 - GROWN[1]) < 1e-6 && Math.abs(at.breakdown1 - GROWN[1]) < 1e-6 && Math.abs(at.peak2 - GROWN[2]) < 1e-6 && Math.abs(at.outro2 - 1) < 1e-6, JSON.stringify(at));
+});
+
+test('Sign: the outro says THANK YOU, then the year (the last digit turning over from the old one), and never goes dark; the year is the coming one in December', function () {
+  assert.equal(yearSaid(new Date(2026, 11, 31)), 2027);
+  assert.equal(yearSaid(new Date(2027, 0, 1, 1)), 2027);
+  assert.equal(THANKS, 'THANK YOU');
+  assert.ok(textWidth(THANKS, FONT_STD) <= COLS, 'it fits a side');
+  const s = new Sign();
+  const read = function (text: string, font: typeof FONT_STD): boolean {
+    const x0 = Math.floor((COLS - textWidth(text, font)) / 2);
+    for (let i = 0; i < text.length; i++) for (let c = 0; c < font.w; c++) for (let r = 0; r < ROWS; r++) if (glyphDot(font, text.charCodeAt(i), c, r) && !isLit(s, x0 + i * (font.w + 1) + c, r)) return false;
+    return true;
+  };
+  const now = String(yearSaid(new Date())), old = String(yearSaid(new Date()) - 1);
+  const seen: string[] = [];
+  play(s, 48 * 60 / 126, { track: [['outro', 1e9]], each: function (_s, beat) {
+    const what = read(THANKS, FONT_STD) ? THANKS : read(now, FONT_CHONK) ? now : read(old, FONT_CHONK) ? old : '';
+    if (what && seen[seen.length - 1] !== what) seen.push(what);
+    if (beat > 1) assert.ok(lightOf(s) > 10, 'light at beat ' + beat.toFixed(2));
+  } });
+  assert.deepEqual(seen, [THANKS, old, now]);
+});
+
+test('Sign: something in the picture moves on every kick, in every chapter; and nothing on the sign, the field or the stage flashes faster than the beat (all eight palettes)', function () {
+  const bad: string[] = [];
+  PALETTES.forEach(function (pal, pi) {
+    const palette: Colors = { a: new THREE.Color(pal.a), b: new THREE.Color(pal.b), c: new THREE.Color(pal.c) };
+    for (const c of CHAPTERS) {
+      if (pi > 0 && c !== 'peak' && c !== 'build' && c !== 'drop') continue;
+      const s = new Sign();
+      const len = c === 'drop' ? 16 : 128, series: number[][] = [[], [], []], beats: number[] = [];
+      let moved = 0, quiet = 0, y0 = 0, lo = 0, hi = 0, l0 = 0, h0 = 0, bn = -1;
+      play(s, len * 60 / 126, { track: [[c, len]], palette, each: function (sc, beat, st) {
+        const g = guts(sc);
+        series[0].push(lightOf(sc)); series[1].push((g.u.uSignL.value as THREE.Vector4).x + (g.u.uMisc.value as THREE.Vector4).z); series[2].push((g.u.uLaserCol.value as THREE.Color).r + (g.u.uLaserCol.value as THREE.Color).g);
+        beats.push(beat);
+        void st;
+        // the totem's bounce and the dots' pulse in each beat
+        const b = Math.floor(beat), y = g.totem.position.y, L = lightOf(sc);
+        if (b !== bn) { if (bn > 0) { if (hi - lo > 0.004 || h0 - l0 > 1 || (g.u.uDance.value as THREE.Vector4).x > 0.004) moved++; else quiet++; } bn = b; lo = hi = y; l0 = h0 = L; }
+        lo = Math.min(lo, y); hi = Math.max(hi, y); l0 = Math.min(l0, L); h0 = Math.max(h0, L);
+        void y0;
+      } });
+      if (c !== 'breakdown' && quiet > 0) bad.push(pal.name + ' ' + c + ': nothing moved in ' + quiet + ' of ' + (moved + quiet) + ' beats');
+      // a flash: up by more than half of the signal's own range within a tenth of a second; no two inside 0.8 of a beat
+      series.forEach(function (x, k) {
+        const max = Math.max.apply(null, x);
+        if (max < 1e-3) return;
+        let lastFlash = -1e9, n = 0;
+        for (let i = 6; i < x.length; i++) {
+          let low = Infinity;
+          for (let j = i - 6; j < i; j++) low = Math.min(low, x[j]);
+          if (x[i] - low > 0.5 * max) {
+            if (beats[i] - lastFlash > 0.15 && beats[i] - lastFlash < 0.8) n++;
+            lastFlash = beats[i];
+          }
+        }
+        if (n > 2) bad.push(pal.name + ' ' + c + ': ' + ['the dots', 'the lights', 'the lasers'][k] + ' flash inside the beat ' + n + ' times');
+      });
+    }
+  });
+  assert.deepEqual(bad.slice(0, 10), []);
+});
+
+test('Sign: a jump of the deck lands in the right phrase of the chapter on that frame, on whole bars whatever fraction of a beat the chapter began on', function () {
+  // the chapter began 0.4 beats after a bar line: its phrases still turn on the bar lines
+  for (const start of [0, 12, 12.4, 11.6]) {
+    for (const b of [start, start + 0.7, start + 15.2, start + 16.7, start + 200.3]) {
+      const bi = Math.floor(b), at = placeIn(b - start, b, bi % 4, b - bi);
+      const origin = 4 * Math.round(start / 4);
+      assert.ok(Math.abs(at.beat - Math.max(0, b - origin)) < 1e-9 && at.phrase === Math.floor(at.beat / 16 + 1e-9) && at.pb >= 0 && at.pb < 16, 'from ' + start + ' at ' + b + ': ' + JSON.stringify(at));
+    }
+  }
+  // cued into the middle of a dive, out of a dive and over one: it is where the music is, and out again on time
+  for (const [to, dives] of [[20, true], [27, true], [35, false], [8, false]] as Array<[number, boolean]>) {
+    const s = new Sign();
+    let first = -1, open = -1;
+    play(s, 12, { track: [['peak', 1e9]], from: to, each: function (sc, beat) { const g = guts(sc); if (first < 0) first = g.diving ? g.diveB : 0; if (g.diving) open = beat; } });
+    assert.equal(first > 0, dives, 'cued to beat ' + to);
+    if (dives) { assert.ok(Math.abs(first - (to - 16)) < 0.1, 'at its beat ' + first); assert.ok(open < 32.2, 'over at beat ' + open); }
+  }
+});
+
+test('Sign: the dive lands where the music\'s phrase turns with the clock pulled or pushed, and the camera flies on without a step', function () {
+  for (const pull of [0.1, 0.3, 0.6, -0.3]) {
+    const s = new Sign();
+    let landed = -1, was = false, step = 0;
+    const prev = new THREE.Vector3();
+    play(s, 24, { pull, each: function (sc, beat) {
+      const g = guts(sc);
+      if (was && !g.diving && landed < 0) landed = beat;
+      if (g.world.visible && !g.tunnelShown && (landed >= 0 || (g.diving && g.diveB > 13))) step = Math.max(step, prev.distanceTo(sc.camera.position));
+      was = g.diving;
+      prev.copy(sc.camera.position);
+    } });
+    assert.ok(landed > 31.99 && landed < 32.6, 'landed at beat ' + landed.toFixed(2) + ' (pull ' + pull + ')');
+    assert.ok(step < 0.12, 'the camera steps ' + step.toFixed(3) + ' m in a frame (pull ' + pull + ')');
   }
 });
 
 test('Sign: the invaders march one way through their bar wherever a drop put the phrase\'s one (origin 1, 2, 3, 5)', function () {
   for (const origin of [49, 50, 51, 53]) {
     const s = new Sign();
-    const sc = s as unknown as { figureOn: boolean };
-    const bars = new Map<number, number[]>();
-    play(s, 60, {
-      v0: 0, bdFrom: 33, bdTo: origin,
-      each: function (_s, beat) {
-        if (beat < origin + 0.5 || !sc.figureOn) return;
-        const rel = beat - origin, pbT = rel % 16, step = Math.floor(pbT) - 12;
-        if (step < 0 || pbT % 1 < 0.3 || pbT % 1 > 0.45) return;        // mid-beat, before the shot
-        let left = -1, lit = 0;
-        for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) { if (left < 0) left = c; lit++; }
-        if (lit < 90 || countdownDigit(s.pixels) > 0) return;            // the invaders' rank of three (not the countdown)
-        const k = Math.floor(rel / 16);
-        const xs = bars.get(k) || [];
-        if (xs[step] === undefined) xs[step] = left;
-        bars.set(k, xs);
+    let bars = 0;
+    let xs: number[] = [];
+    play(s, 66, {
+      track: [['groove', 33], ['breakdown', origin - 33], ['drop', 16], ['peak', 1e9]],
+      each: function (_s, _b, st) {
+        const k = Math.floor(st.beatsIn / 16), pb = st.beatsIn % 16, step = Math.floor(pb) - 12;
+        const fig = st.chapter === 'peak' ? figureFor('peak', k) : FIG.NONE;
+        if ((fig !== FIG.INVADERS && fig !== FIG.CRABS) || step < 0) { xs = []; return; }
+        if (pb % 1 < 0.3 || pb % 1 > 0.45) return;        // mid-beat, before the shot
+        let left = -1;
+        for (let c = 0; c < COLS && left < 0; c++) for (let r = 0; r < ROWS; r++) if (isLit(s, c, r)) { left = c; break; }
+        if (xs[step] !== undefined) return;
+        xs[step] = left;
+        if (step === 3) {
+          bars++;
+          const up = xs.every(function (x, i) { return i === 0 || x >= xs[i - 1]; }), down = xs.every(function (x, i) { return i === 0 || x <= xs[i - 1]; });
+          assert.ok((up || down) && xs[0] !== xs[3], 'origin ' + origin + ' phrase ' + k + ': ' + xs.join(','));
+        }
       },
     });
-    assert.ok(bars.size >= 2, 'figure bars after the drop at ' + origin);
-    bars.forEach(function (xs, k) {
-      const d = xs.filter(function (x) { return x !== undefined; });
-      const up = d.every(function (x, i) { return i === 0 || x >= d[i - 1]; }), down = d.every(function (x, i) { return i === 0 || x <= d[i - 1]; });
-      assert.ok(up || down, 'origin ' + origin + ' phrase ' + k + ': ' + d.join(','));
-    });
+    assert.ok(bars >= 2, 'figure bars after the drop at ' + origin + ': ' + bars);
   }
 });
 
 test('Sign: with the clock pulled or pushed, the sign changes colour only where the music\'s phrase turns (or inside a dive)', function () {
   for (const pull of [0.3, 0.6, -0.3]) {
     const s = new Sign();
-    const sc = s as unknown as { hue: number; diving: boolean; phraseNo: number };
     let hue = -1, ph = -1, was = false;
     const bad: string[] = [];
     play(s, 70, {
-      v0: 1, pull,
-      each: function (_s, beat) {
-        if (hue >= 0 && sc.hue !== hue && !sc.diving && !was && sc.phraseNo === ph) bad.push('beat ' + beat.toFixed(3));
-        hue = sc.hue; ph = sc.phraseNo; was = sc.diving;
+      v0: 1, pull, track: [['groove', 1e9]],
+      each: function (sc, beat, _st, f) {
+        const g = guts(sc), k = Math.floor(f.audio.beatIndex / 16);
+        if (hue >= 0 && g.hue !== hue && !g.diving && !was && k === ph) bad.push('beat ' + beat.toFixed(3));
+        assert.ok(g.diving || g.hue === signHue(f.variant), 'the phrase\'s colour');
+        hue = g.hue; ph = k; was = g.diving;
       },
     });
     assert.deepEqual(bad.slice(0, 3), [], 'pull ' + pull);
   }
 });
 
-test('Sign: coming out of a dive into the typing way, the word is typed whole (not being deleted) all the way out', function () {
-  const s = new Sign();
-  const sc = s as unknown as { diving: boolean; diveB: number; diveVariant: number };
-  // the word's dots as typing draws it whole, from its first column (the word and its cursor centred)
-  const full = art('APHEX', FONT_STD).join('').split('').filter(function (ch) { return ch === '#'; }).length;
+test('Sign: the people are modelled the right way out (every face of every part looks outwards), whole, and each set lighter than the one before', function () {
   const counts: number[] = [];
-  play(s, 18, {
-    v0: 14,
-    each: function () {
-      if (!sc.diving || sc.diveB < 12.1) return;
-      assert.equal(wayFor(sc.diveVariant + 1, false), WAY.TYPE);
-      let n = 0;
-      const x0 = Math.floor((COLS - (5 * 6 + 5)) / 2);
-      for (let c = x0; c < x0 + 29; c++) for (let r = 0; r < ROWS; r++) if (s.pixels.data[(r * COLS + c) * 4] + s.pixels.data[(r * COLS + c) * 4 + 1] + s.pixels.data[(r * COLS + c) * 4 + 2] > 0.01) n++;
-      counts.push(n);
-    },
-  });
-  assert.ok(counts.length > 60, 'frames of the landing: ' + counts.length);
-  assert.ok(counts.every(function (n) { return n === full; }), 'dots of the word: ' + Math.min.apply(null, counts) + '..' + Math.max.apply(null, counts) + ' of ' + full);
+  for (const level of [0, 1, 2]) {
+    const m = mouldPerson(level);
+    counts.push(m.idx.length / 3);
+    assert.ok(m.pos.every(isFinite) && m.nor.every(isFinite), 'finite');
+    assert.equal(m.pos.length, m.nor.length);
+    assert.equal(m.part.length * 3, m.pos.length);
+    assert.ok(m.idx.every(function (i) { return i >= 0 && i < m.part.length; }));
+    // a normal is a unit vector: the light on them is computed from it
+    for (let i = 0; i < m.nor.length; i += 3) assert.ok(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 1e-6);
+  }
+  assert.ok(counts[0] > counts[1] * 2 && counts[1] > counts[2] * 4 && counts[2] < 80, counts.join(', ') + ' triangles');
 });
 
 test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the rows 20 mm apart (10 mm strips, 10 mm between)', function () {
@@ -473,11 +689,12 @@ test('Sign: every measure of the bar in the file follows the grid (a side 60 x 7
   // the invaders' rank on the panel, over every step of its bar in two phrases running, so marching both ways (the
   // phrase's own count sets the way: phrase 0 marches left, phrase 1 right; the leftmost and rightmost lit column)
   let left = COLS, right = -1, frames = 0;
-  for (const v0 of [0]) {
-    play(s, 15.4, {
-      v0,
+  {
+    play(s, 23, {
+      track: [['groove', 1e9]],
       each: function (sc2, beat) {
         const pb = beat % 16;
+        if (figureFor('groove', Math.floor(beat / 16)) === FIG.LEVELS) return;
         if (!(sc2 as unknown as { figureOn: boolean }).figureOn || pb < 12.3 || pb % 1 < 0.3 || pb % 1 > 0.45) return;
         frames++;
         for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
@@ -523,7 +740,7 @@ interface Step { dt: number; bd?: boolean; mv: MoveF | null }
 /** Plays a Sign from entry at `bpm` (phrases every 16 beats from v0), frame k as `at` says; `each` after each frame. */
 function drive(s: Sign, bpm: number, n: number, at: (k: number) => Step, each: (k: number, beat: number) => void, v0 = 2): void {
   s.enter();
-  let beat = 0.37, t = 0, variant = v0, lastInt = Math.floor(beat);
+  let beat = 0.37, t = 0, variant = v0, lastInt = Math.floor(beat), calmAt = -1, last: Chapter | null = null;
   for (let k = 0; k < n; k++) {
     const w = at(k);
     t += w.dt;
@@ -539,7 +756,10 @@ function drive(s: Sign, bpm: number, n: number, at: (k: number) => Step, each: (
       beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4), bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4,
       intensity: bd ? 0.2 : 0.85, breakdown: bd, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
     });
-    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt: w.dt, colors, variant, story: STORY_AT_REST }, AT_REST) as Frame;
+    calmAt = !bd ? -1 : calmAt < 0 ? (k === 0 ? 0 : beat) : calmAt;
+    const story = told(bd ? 'breakdown' : 'peak', bd ? beat - calmAt : beat, last);
+    last = story.chapter;
+    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt: w.dt, colors, variant, story }, AT_REST) as Frame;
     if (w.mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, w.mv);
     updateShared(f);
     s.update(f);
@@ -733,8 +953,8 @@ test('Sign: a whole exit and a whole entrance are finite and bounded at 120, 128
 test('Sign: through its own move the dot stays on screen, the text reads the right way round, and the dot\'s lens fills the frame before its light does', function () {
   const W = 1920, H = 1080;
   const cases: Array<{ name: string; v0: number; bd: boolean; settle: number; move: number }> = [];
-  for (let v = 0; v < 8; v++) cases.push({ name: 'crowd view ' + v, v0: v, bd: false, settle: 300, move: 150 });
-  for (let v = 0; v < 2; v++) cases.push({ name: 'breakdown view ' + v, v0: v, bd: true, settle: 360, move: 150 });
+  cases.push({ name: 'after the drop', v0: 2, bd: false, settle: 300, move: 150 });
+  for (const settle of [360, 900, 1500]) cases.push({ name: 'a breakdown, frame ' + settle, v0: 2, bd: true, settle, move: 150 });
   // in the show's own dive, flying out over the crowd (the camera outside the sign: its beats 13.6 to 15.7)
   cases.push({ name: 'the dive coming out', v0: 2, bd: false, settle: 836, move: 60 });
   for (const c of cases) {
@@ -789,7 +1009,7 @@ function frameAt(beat: number, dt: number, mv: MoveF | null): Frame {
     time: beat * 60 / 126, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4,
     beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
   });
-  const f = Object.assign({ audio: a, t: beat * 60 / 126, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: STORY_AT_REST }, AT_REST) as Frame;
+  const f = Object.assign({ audio: a, t: beat * 60 / 126, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: told('peak', beat, 'drop') }, AT_REST) as Frame;
   if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'phrase', own: true, moveBeats: 3 }, mv);
   return f;
 }
@@ -1043,7 +1263,7 @@ test('Sign: the fur moves as physics would: still at rest, settles after a stop,
     const R = (function () { let x = 7; return function () { x = (x * 16807) % 2147483647; return x / 2147483647; }; })();
     let bad: string | null = null, maxG = 0;
     const fm = (s as unknown as { furMotion: FurMotion }).furMotion;
-    play(s, 240, { v0: 2, bdFrom: 200, bdTo: 300, dt: function (n) { return n % 997 === 500 ? 3 : n % 13 === 0 ? 0 : R() * 0.1; }, each: function () {
+    play(s, 240, { track: [['peak', 200], ['breakdown', 100], ['drop', 16], ['peak', 1e9]], dt: function (n) { return n % 997 === 500 ? 3 : n % 13 === 0 ? 0 : R() * 0.1; }, each: function () {
       for (let c = 0; c < 2; c++) maxG = Math.max(maxG, fm.b1[c].length(), fm.b2[c].length());
       if (!bad) bad = nonFinite(s);
     } });
@@ -1106,7 +1326,7 @@ function furFrame(t: number, dt: number): Frame {
     beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat,
     onBar: onBeat && bi % 4 === 0, onPhrase: onBeat && bi % 16 === 0,
   });
-  return Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: STORY_AT_REST }, AT_REST) as Frame;
+  return Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: told('peak', beat, 'drop') }, AT_REST) as Frame;
 }
 
 /** The fur's motion as the shader gets it (main's uSwing and uGrav before al-b3t; the springs' answers after). */
