@@ -259,9 +259,10 @@ test('Letters: in the peak the bars change places, and the word is whole on the 
 });
 
 test('Letters: a DJ loops the last beats of a build: the bars go round again, nothing piles up, and the X still lands with the drop', () => {
-  for (const [L, loop] of [[32, 1], [32, 2], [32, 4], [16, 2], [2, 2]]) {
-    const bars = new Bars(SHAPES), db = 140 / 60 / FPS / 8;
-    let last: Story | null = null, was: Pose[] | null = null, b = 0, rounds = 0, worst = 0, locks = 0, spin = -1;
+  for (const [L, loop] of [[32, 0.25], [32, 0.5], [32, 1], [32, 2], [32, 4], [16, 2], [2, 2]]) {
+    // (forty frames where the page has one, and from the build's last bars on: a motion's step shrinks with them, a jump's does not)
+    const bars = new Bars(SHAPES), db = 140 / 60 / FPS / 40;
+    let last: Story | null = null, was: Pose[] | null = null, b = Math.max(6, L - 2), rounds = 0, worst = 0, locks = 0, spin = -1;
     const end = 8 + L;
     for (let n = 0; b < end + 1; n++) {
       const s = storyAt([['outro', 8], ['build', L], ['drop', 16]], b, last);
@@ -269,14 +270,98 @@ test('Letters: a DJ loops the last beats of a build: the bars go round again, no
       assert.ok(bars.spin >= spin, 'the ring never turns back'); spin = bars.spin;
       if (s.chapter === 'build') locks += bars.hits.filter((h) => h.what === 'lock').length;
       if (was && s.chapter === 'build') worst = Math.max(worst, farthest(was, bars.shown).step);
-      bars.shown.forEach((p, i) => assert.ok(p.p.length() < 24 && p.s > 0.9 && p.s < 1.3, L + '/' + loop + ': bar ' + i + ' is lost at beat ' + b.toFixed(2)));
+      bars.shown.forEach((p, i) => assert.ok(p.p.length() < 24 && p.s > 0.9 && p.s < 2.1, L + '/' + loop + ': bar ' + i + ' is lost at beat ' + b.toFixed(2)));
       was = clone(bars.shown); last = s;
       b += db;
       if (b >= end - 0.01 && rounds < 8) { b -= loop; rounds++; }
     }
-    assert.ok(worst < 0.7, L + ' beats, a loop of ' + loop + ': a bar jumped ' + worst.toFixed(2));
+    assert.ok(worst < 0.15, L + ' beats, a loop of ' + loop + ': a bar jumped ' + worst.toFixed(2));
     assert.ok(locks <= 4 + 8, L + ' beats, a loop of ' + loop + ': ' + locks + ' locks');
     SHAPES.forEach((p, i) => assert.ok(bars.shown[i].p.distanceTo(p.home) < 0.5, 'bar ' + i + ' is home after the drop'));
+  }
+});
+
+test('Letters: in the groove exactly the letters that were thrown land on the next beat, across phrases too', () => {
+  const bars = new Bars(SHAPES);
+  let last: Story | null = null, up = -1;
+  const at = (b: number): number => {
+    const n = Math.floor(b), m = clone(bars.shown);
+    return n >= 0 ? [0, 1, 2, 3, 4].reduce((bits, l) => bits | (SHAPES.some((p, i) => p.letter === l && m[i].p.y > p.home.y + 0.5) ? 1 << l : 0), 0) : 0;
+  };
+  for (let b = 0; b < 100; b += 1 / 24) {
+    const s = storyAt([['groove', 128]], b, last);
+    bars.step(s, music(b), last ? 1 / 24 : 0, Math.floor(b / 16));
+    const landed = bars.hits.filter((h) => h.what === 'land').reduce((bits, h) => bits | (1 << h.letter), 0);
+    if (landed) assert.equal(landed, up, 'beat ' + b.toFixed(1));
+    if (b % 1 > 0.45 && b % 1 < 0.49) up = at(b);
+    last = s;
+  }
+  assert.ok(up > 0);
+});
+
+test('Letters: the build whirls faster and faster; when it is known to come the X is on its way to the drop; the outro shivers on the kick', () => {
+  const bars = new Bars(SHAPES);
+  let last: Story | null = null;
+  const spin: number[] = [];
+  let near = 99;
+  for (let b = 0; b < 40; b += 1 / 48) {
+    const s = storyAt([['build', 32], ['outro', 32]], b, last);
+    if (s.chapter === 'build') s.toDrop = 32 - b;
+    bars.step(s, music(b), last ? 1 / 48 : 0, 0);
+    if (Math.abs(b - Math.round(b)) < 0.005 && b < 32.5) spin[Math.round(b)] = bars.spin;
+    if (s.toDrop !== null && s.toDrop < 0.16) near = Math.min(near, bars.shown[12].p.distanceTo(SHAPES[12].home));
+    last = s;
+  }
+  assert.ok(spin[31] - spin[29] > 4 * (spin[3] - spin[1]) && spin[3] > spin[1], 'a turn of ' + (spin[3] - spin[1]).toFixed(2) + ' at first, of ' + (spin[31] - spin[29]).toFixed(2) + ' at the end');
+  assert.ok(near < 3.2, 'the X is nearly there: ' + near.toFixed(1));
+  for (const n of [12, 13]) {
+    let most = 0;
+    for (let x = 0; x < 1; x += 1 / 40) { bars.enter(); bars.step(storyAt([['outro', 32]], n + x, null), music(n + x), 0, 0); SHAPES.forEach((p, i) => { most = Math.max(most, bars.shown[i].p.distanceTo(p.home)); }); }
+    assert.ok(most > 0.05 && most < 0.3, 'the kick of beat ' + n + ' shakes the bars by ' + most.toFixed(3));
+  }
+});
+
+test('Letters: in the peak the letters come home with a lock each, A P H E on the last four beats, and the X on the one', () => {
+  const bars = new Bars(SHAPES);
+  let last: Story | null = null;
+  const seen: string[] = [];
+  for (let b = 0; b < 33; b += 1 / 24) {
+    const s = storyAt([['peak', 64]], b, last);
+    bars.step(s, music(b), last ? 1 / 24 : 0, Math.floor(b / 16));
+    for (const h of bars.hits) if (h.what !== 'beat') seen.push((h.what === 'drop' ? '*' : 'APHEX'[h.letter]) + Math.round(b));
+    last = s;
+  }
+  assert.deepEqual(seen, ['A12', 'P13', 'H14', 'E15', '*16', 'A28', 'P29', 'H30', 'E31', '*32']);
+});
+
+test('Letters: a drop is a drop also when the deck is cued back to its first beat, and none when it is cued into its middle', () => {
+  const bars = new Bars(SHAPES);
+  let last: Story | null = null, b = 0;
+  const hits: number[] = [];
+  for (let n = 0; n < 2400; n++) {
+    b += 1 / 48;
+    if (n === 700) b = 8;            // back to the drop's first beat, from its seventh
+    if (n === 1100) b = 13;          // and on into its middle
+    const s = storyAt([['build', 8], ['drop', 60]], b, last);
+    bars.step(s, music(b), last ? 1 / 48 : 0, 0);
+    if (bars.hits.some((h) => h.what === 'drop')) hits.push(n);
+    last = s;
+  }
+  assert.deepEqual(hits.map((n) => (n < 600 ? 'the drop' : n === 700 ? 'cued back' : n)), ['the drop', 'cued back']);
+});
+
+test('Letters: the decks take over from the microphone inside an intro, or fall silent: no bar jumps', () => {
+  const db = 140 / 60 / FPS / 16;
+  for (const first of [true, false]) for (const at of [6.2, 9.4, 13.3]) {
+    const bars = new Bars(SHAPES);
+    let last: Story | null = null, was: Pose[] | null = null, worst = 0;
+    for (let b = 0; b < 15.5; b += db) {
+      const s = storyAt([['intro', (b < at) === first ? 16 : 48]], b, last, false);
+      bars.step(s, music(b), last ? db : 0, 0);
+      if (was) worst = Math.max(worst, farthest(was, bars.shown).step);
+      was = clone(bars.shown); last = s;
+    }
+    assert.ok(worst < 0.28, 'at beat ' + at + ': moved ' + worst.toFixed(2));
   }
 });
 
@@ -467,6 +552,67 @@ test('Letters: a cue back before the first drop, or a drop that was none: the ha
     if (st.chapter === 'groove' && st.beatsIn > 16 && b > 20) assert.ok(up === 1 && inside(s).hallD === 0, 'it stands at beat ' + b.toFixed(1));
   }
   assert.equal(up, 1, 'and after the peak that was no drop of ours');
+});
+
+test('Letters: a long chapter goes somewhere: its beginning, its middle and its end are not one picture', () => {
+  type U1 = Record<string, THREE.IUniform>;
+  const look = (chapter: Chapter, drops: number, ps: number[], len = 220): Array<Record<string, number>> => {
+    const s = new Letters();
+    s.resize(1920, 1080);
+    s.enter();
+    const out: Array<Record<string, number>> = [];
+    let last: Story | null = null, k = 0;
+    for (let b = 0; k < ps.length; b += 0.1) {
+      const st = storyAt([[chapter, len]], b, last);
+      st.drops = drops;
+      s.update(frameOf(st, b, 0.1 * 60 / 140, 140, 0));
+      last = st;
+      const o = s as unknown as { lightU: U1; barU: U1; mistU: U1[] };
+      if (b >= ps[k] * len) { out.push({ far: s.camera.position.z - (o.lightU.uDoorZ.value as number), door: o.lightU.uDoor.value as number, filled: o.barU.uFilled.value as number, glow: o.barU.uGlow.value as number, heat: o.barU.uHeat.value as number, mist: o.mistU[2].uTop.value as number, z: s.camera.position.z }); k++; }
+    }
+    return out;
+  };
+  const three = [0.06, 0.5, 0.97];
+  const g = look('groove', 0, three);
+  assert.ok(g[0].far - g[2].far > 18 && g[1].far < g[0].far - 6, 'the groove comes nearer to the A: ' + g.map((x) => x.far.toFixed(0)));
+  for (const drops of [0, 1]) {
+    const b = look('breakdown', drops, three);
+    assert.ok(b[0].filled < 0.2 && b[1].filled > 0.4 && b[2].filled > 0.9, 'the breakdown\'s windows light up: ' + b.map((x) => x.filled.toFixed(2)));
+    assert.ok(b[2].door > 1.6 * b[0].door && b[2].mist > 1.8 * b[0].mist, 'its A grows bright, its mist rises');
+    const zs = look('breakdown', drops, [0.02, 0.1, 0.2, 0.3, 0.4, 0.5]).map((x) => x.z);
+    assert.ok(Math.max(...zs) - Math.min(...zs) > 45, 'its camera floats in among the bars: ' + zs.map((z) => z.toFixed(0)));
+  }
+  const p = look('peak', 1, three);
+  assert.ok(p[0].far - p[2].far > 75, 'the peak goes to the next A: ' + p.map((x) => x.far.toFixed(0)));
+  const o = look('outro', 1, three);
+  assert.ok(o[2].far - o[0].far > 60 && o[0].glow > 1.5 * o[2].glow && o[2].heat > 0.9 && o[0].heat < 0.6, 'the outro leaves it and cools: ' + JSON.stringify(o));
+});
+
+test('Letters: every drop flies through the A of light: the hall\'s, and the one outside; gates stand in the peak, slabs in the drop', () => {
+  const s = new Letters();
+  s.resize(1920, 1080);
+  s.enter();
+  let last: Story | null = null;
+  const tr: Track = [['build', 16], ['drop', 16], ['peak', 96], ['build', 16], ['drop', 16], ['peak', 32]];
+  const o = s as unknown as { lightU: Record<string, THREE.IUniform>; gateU: Array<Record<string, THREE.IUniform>> };
+  const through: number[] = [];
+  let was = -999, wave = 0, gate = 1, gap = 0;
+  for (let n = 0; n < 190 / (140 / 60) * FPS; n++) {
+    const b = n * DT * 140 / 60, st = storyAt(tr, b, last);
+    s.update(frameOf(st, b, n ? DT : 0, 140, 0));
+    last = st;
+    const z = o.lightU.uDoorZ.value as number;
+    if (was < s.camera.position.z && z >= s.camera.position.z) through.push(b);
+    was = z;
+    if (st.chapter === 'drop' && st.beatsIn > 0.2 && st.beatsIn < 0.5) wave = Math.max(wave, ...(inside(s).slabU.uWave.value as THREE.Vector4[]).map((w) => w.y));
+    if (st.chapter === 'peak' && st.beatsIn > 8) gate = Math.min(gate, Math.max(...o.gateU.map((u) => u.uAmt.value as number)));
+    if (st.chapter === 'build' && st.p > 0.93 && st.toDrop! > 0.3) gap = Math.max(gap, (inside(s).ghostU.uMissing.value as number[])[4]);
+  }
+  assert.equal(through.length, 2, 'through it at beats ' + through.map((b) => b.toFixed(1)));
+  assert.ok(through[0] > 26 && through[0] < 36 && through[1] > 154 && through[1] < 164, 'about as the drop ends: ' + through.map((b) => b.toFixed(1)));
+  assert.ok(wave > 1.5, 'the floor heaves: ' + wave);
+  assert.ok(gate > 0.4, 'the gates are lit: ' + gate);
+  assert.ok(gap > 0.5, 'the X\'s empty place shines: ' + gap);
 });
 
 test('Letters: it declares a story with a bang of its own', () => {
@@ -720,9 +866,8 @@ function vnoiseT(x: number, y: number, per: number): number {
 }
 
 test('Letters: every pattern the wrapped way feeds repeats across the wrap', () => {
-  for (const [what, period] of [['the floor', FLOOR_WRAP], ['the gates', 160], ['the dust', 64], ['the trails', 96 / 3], ['the slabs', 2]] as Array<[string, number]>) {
-    if (what === 'the trails') assert.equal(DIST_WRAP % 64 === 0 && (DIST_WRAP * 3) % 96 === 0, true, what);
-    else assert.equal(DIST_WRAP % period, 0, what);
+  for (const [what, period] of [['the floor', FLOOR_WRAP], ['the gates', 160], ['the dust', 64], ['the trails', 96], ['the slabs', 2]] as Array<[string, number]>) {
+    assert.equal(DIST_WRAP % period, 0, what);
   }
   for (const cell of FLOOR_GRID) assert.equal(FLOOR_WRAP % cell, 0, 'a grid of ' + cell);
   for (const n of FLOOR_NOISE) {
