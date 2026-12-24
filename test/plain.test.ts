@@ -135,7 +135,7 @@ test('at a hand-over out of a drop the page\'s own passes hear both shows, by th
     const now = d.heard.intensity;
     if (b > 98) { seen++; assert.ok(Math.abs(now - was) < 0.03, 'intensity ' + was.toFixed(3) + ' -> ' + now.toFixed(3) + ' at beat ' + b.toFixed(2)); }
     was = now;
-    if (d.mix === 0 && d.prev) assert.deepEqual(d.heard, { beat: d.prev.frame.audio.beat, kick: d.prev.frame.audio.kick, intensity: d.prev.frame.audio.intensity }, 'the leaving show is the whole picture');
+    if (d.mix === 0 && d.prev) assert.deepEqual(d.heard, { beat: d.prev.frame.audio.beat, intensity: d.prev.frame.audio.intensity }, 'the leaving show is the whole picture');
     if (!d.change) assert.equal(d.heard.beat, d.cur.frame.audio.beat);
   }, 0.4);
   assert.ok(handed && seen > 100);

@@ -115,7 +115,7 @@ export interface Scene {
   bloom: number;
   /**
    * How much of the page's colour split it takes: 1 (left out) is all of it, 0 only the lens's own fringe, which is
-   * always there. It is a factor on all that swells: the kick's, the drop's and the plain story's. For a scene of small
+   * always there. It is a factor on all that swells: the beat's, the drop's and the plain story's. For a scene of small
    * bright points on black, which the split tears into a red, a green and a blue one near the edges. Read after
    * update(), so the scene may set it every frame.
    */
