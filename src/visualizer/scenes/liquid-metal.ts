@@ -848,9 +848,12 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       break;
     case 'breakdown':
       put(at(BREAK, Math.floor(b / 32)));
+      // each look drifts on, slowly in and round, for as long as it stands
+      o.yaw += 0.16 * (b / 32 - Math.floor(b / 32) - 0.5); o.dist *= 1.08 - 0.16 * (b / 32 - Math.floor(b / 32));
+      o.focus = o.dist;
       put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.05, oil: 0.75, bars: 0.35, calm: 0.1, stand: UP, size: again ? BIG : 0.24,
         deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.7, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
-      if (again) { o.dist *= 1.6; o.ly -= 0.1; o.lz += 0.02; o.focus *= 1.6; } // giant letters want more room
+      if (again) { o.dist *= 1.6; o.ly -= 0.1; o.lz += 0.02; o.focus = o.dist; } // giant letters want more room
       shot += Math.floor(b / 32);
       break;
     case 'build': {
@@ -1127,14 +1130,24 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, u.lmCamB.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
 
       // ---- the drop: the great drop hits on its first beat, and the crown and the great wave run from there ----
+      // In the storm it strikes again, smaller, on every second phrase line from the drop (the engine counts its beats
+      // from there).
       const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1;
-      if (inDrop) {
-        const up1 = 1 - Math.exp(-b * 2.4), fall = 1 - smooth(5, 12.5, b);
-        u.lmCrown.value.set(0.2 + 0.46 * (1 - Math.exp(-b * 1.1)) + 0.012 * b, 0.36 * big * up1 * fall * met, 0.22 + 0.03 * b, 0.02 * (0.4 + 0.6 * fall));
-        u.lmRing.value.set(0.3 + 0.5 * b, 0.085 * big * Math.exp(-b * 0.4) * met, 0.09 + 0.03 * b, 0.05 * Math.exp(-b * 0.7) * met);
-      } else { u.lmCrown.value.set(0.66, 0, 0.3, 0.01); u.lmRing.value.set(9, 0, 0.1, 0); }
-      const flash = inDrop ? 3.6 * Math.exp(-b * 3) : 0;
-      if (inDrop && turned) push(0, 0, 0.5 * met, 90);
+      const count = a.beatIndex + a.beatPhase, y32 = count - 32 * Math.floor(count / 32);
+      const echo = s.chapter === 'peak' && y32 < 14 && b > y32 ? y32 : -1;
+      const hit = inDrop ? b : echo; // beats since it struck; -1: not now
+      const crown = u.lmCrown.value, ring = u.lmRing.value;
+      if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
+      if (hit >= 0) {
+        const k = (inDrop ? 1 : 0.5) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
+        crown.set(0.2 + 0.46 * (1 - Math.exp(-hit * 1.1)) + 0.012 * hit, 0.36 * k * (1 - Math.exp(-hit * 2.4)) * (1 - stay), 0.22 + 0.03 * hit, 0.02 * (1 - 0.6 * stay));
+        ring.set(0.3 + 0.5 * hit, 0.085 * k * Math.exp(-hit * 0.4), 0.09 + 0.03 * hit, 0.05 * k * Math.exp(-hit * 0.7));
+      } else { // the chapter was left with the crown still up: it falls where it stands
+        const sink = Math.exp(-dt * 6);
+        crown.y = crown.y * sink * met < 0.002 ? 0 : crown.y * sink; ring.y = ring.y * sink * met < 0.002 ? 0 : ring.y * sink; ring.w *= sink; ring.x += 0.5 * db;
+      }
+      const flash = hit >= 0 ? (inDrop ? 3.6 : 1) * Math.exp(-hit * 3) : 0;
+      if (hit >= 0 && ((inDrop && turned) || (!inDrop && a.onBar && hit < 1))) push(0, 0, 0.5 * met, 90);
 
       // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
       // bars since the chapter's first bar line; the drop's unit of age is a beat
@@ -1145,8 +1158,12 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         // the intro and the breakdown: every two bars (a second one between them in the breakdown); the outro: every four
         const every = s.chapter === 'outro' ? 4 : 2, off = s.chapter === 'outro' ? 3 : i === 0 ? 1 : 2;
         const n = Math.floor((x - off + 1) / every), hit = off + n * every, age = (x - hit) * 4;
-        const on = quiet && (i === 0 || (s.chapter === 'breakdown' && b > 24)) && n >= 0;
-        if (!on) { slot.set(0, 0, 9, 0); lastAge[i] = 9; continue; }
+        const on = quiet && n >= 0 && (i === 0 || (s.chapter === 'breakdown' && hit > 6));
+        if (!on) { // one that was left in the air is gone within a moment
+          if (entered) slot.set(0, 0, 9, 0);
+          slot.z = Math.min(9, slot.z + db); slot.w = slot.w < 0.002 ? 0 : slot.w * Math.exp(-dt * 9) * met;
+          lastAge[i] = 9; continue;
+        }
         const far = s.chapter === 'intro' ? 0 : 1;
         const px = o.lx + far * (rnd(n, 1 + i) - 0.5) * (s.chapter === 'outro' ? 0.9 : i ? 0.5 : 0.1), py = o.ly + far * (s.chapter === 'outro' ? (rnd(n, 5) < 0.5 ? -0.27 : 0.27) : i ? 0.16 : 0);
         const size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.036 : 0.028) : 0.026) * (i ? 0.7 : 1) * pourSureAt(front, px, py);
@@ -1167,7 +1184,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         n.age = 0; n.seed = ++kicks;
         if (splashy) {
           offLetters(n, kicks, 0.8, 0.5, o.size * 1.12, o.size * (0.36 - 0.12 * clamp01(o.stand / UP)));
-          n.size = s.chapter === 'peak' ? 0.034 : 0.024;
+          n.size = (s.chapter === 'peak' ? 0.034 : 0.024) * (a.onPhrase ? 1.6 : 1); // a phrase begins with a big one
         } else { n.x = o.lx; n.y = o.ly; n.size = 0; } // elsewhere the kick is one ring from the middle of the picture
         n.amp = Math.min(1, 0.3 + int) * pourSureAt(front, n.x, n.y);
       }
@@ -1195,11 +1212,11 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         if (z > 0) bead(bx, by, z, r);
         else if ((beadsWere[id] || 0) > 0) push(bx, by, 0.3 * pourSureAt(front, bx, by), 0.5);
       };
-      if (inDrop && met > 0) for (let i = 0; i < SPRAY; i++) {
+      if (hit >= 0 && met > 0) for (let i = 0; i < (inDrop ? SPRAY : SPRAY / 2); i++) {
         // off a finger of the crown, up and out, and slowly back
-        const go = 0.7 + 2.6 * rnd(i, 21), y = b - go;
+        const go = 0.7 + 2.6 * rnd(i, 21), y = hit - go;
         if (y < 0) continue;
-        const an = 6.2832 * (i + rnd(i, 22)) / SPRAY, r0 = 0.5 + 0.05 * go, z0 = 0.2 + 0.16 * rnd(i, 23) * big;
+        const an = 6.2832 * (i + rnd(i, 22)) / SPRAY, r0 = 0.5 + 0.05 * go, z0 = (0.2 + 0.16 * rnd(i, 23) * big) * (inDrop ? 1 : 0.5);
         const v = 0.02 + 0.05 * rnd(i, 24), z = z0 + (0.10 + 0.10 * rnd(i, 25)) * y - 0.026 * y * y;
         timed(i, Math.cos(an) * (r0 + v * y), Math.sin(an) * (r0 + v * y), z, 0.006 + 0.011 * rnd(i, 26));
       }
@@ -1219,7 +1236,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       rise *= Math.exp(-dt * 7);
       u.lmThump.value = a.onBar && splashy ? 0.35 * Math.min(1, int + 0.2) : 0;
       const st = clamp01(o.stand / UP);
-      u.lmLetA.value.set(o.size, o.stand, o.deep + rise * st, o.melt);
+      u.lmLetA.value.set(o.size, o.stand, o.deep + rise * st + o.sea * 0.1 * Math.sin(u.lmFlow.value * 0.45), o.melt); // they ride the sea a little
       u.lmLetB.value.set((1 - st) * -0.06 + st * -0.055 * o.size, 0.056 * o.size + (1 - st) * rise, o.wet, o.lit);
       u.lmOut.value.set(0.42, o.outline, o.bars, a.beatPhase);
 
