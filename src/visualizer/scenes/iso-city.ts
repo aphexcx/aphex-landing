@@ -1202,6 +1202,7 @@ void main() {
 // ---------------------------------------------------------------------------------------------------------------
 const SHADOW = 2048;
 const BASE_AZ = 0.6;
+const BLOOM = 0.6;
 // The camera's place runs over many copies of the tile before it wraps: the mist and the clouds do not repeat with it
 export const RANGE = CITY * 16;
 
@@ -1271,7 +1272,8 @@ interface Look {
 export class IsoCity implements Scene {
   name = 'Iso City';
   kind: Kind = 'both';
-  bloom = 0.6;
+  bloom = BLOOM;
+  split = 1;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 120);
   /**
@@ -1605,7 +1607,8 @@ export class IsoCity implements Scene {
     const D = ch === 'drop', lamp = this.lamp, soon = D ? 1e3 : 6;
     lamp.face = g(lamp.face, D ? 0.45 : ch === 'peak' ? 0.22 : 0.06, soon); lamp.hit = g(lamp.hit, D ? 0.4 : ch === 'peak' ? 0.2 * int : 0, soon);
     lamp.scrim = g(lamp.scrim, D ? 0.72 : down ? 0.4 : 0.6, soon); lamp.pool = g(lamp.pool, D ? 2 : 1, soon);
-    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); lamp.street = g(lamp.street, D ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1, soon);
+    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); this.split = g(this.split, D ? lerp(1, 0.3, ease((s.beatsIn - 1) / 2)) : lerp(1, 0.3, L.night), soon); // the page's colour split tears a night of small lit windows into colours: less of it, but for the drop's first beat
+    lamp.street = g(lamp.street, D ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1, soon);
 
     // ---- The camera: the city slides under it from sight to sight; a phrase turns it ----
     const j = journey(f);
@@ -1848,6 +1851,9 @@ export class IsoCity implements Scene {
     const A = full(f.colors.a, u.uHa.value), B = full(f.colors.b, u.uHb.value), C = full(f.colors.c, u.uHc.value);
     const pale = Math.min(1, 0.76 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
     u.uPale.value = lerp(1, pale, clamp01((this.shipX - 0.42) / 0.3)); // held back only when it fills the picture
+    // and the bloom of so much white would lie over the whole city as a veil
+    const white = clamp01((0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z - 0.4) / 0.45);
+    this.bloom = BLOOM * (1 - 0.55 * white * clamp01((this.shipX - 0.35) / 0.35));
     const tint = function (out: THREE.Vector3, r: number, g: number, b: number, h: THREE.Vector3, k: number, amt: number): THREE.Vector3 {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
     };

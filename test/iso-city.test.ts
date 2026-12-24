@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
-import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { AT_REST, Frame, Moment, PALETTES } from '../src/visualizer/scene';
 import { CITY, dropWave, IsoCity, planCity, RANGE } from '../src/visualizer/scenes/iso-city';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
@@ -331,6 +331,29 @@ test('Iso City: the logo is in the picture on every frame of its way down and up
     beat = play(s, 'build', beat, 16, { variant, each: inside });
     beat = play(s, 'drop', beat, 16, { variant, each: inside });
     play(s, 'peak', beat, 16, { variant: variant + 1, each: inside });
+  }
+});
+
+test('Iso City: a pale logo that fills the picture throws no veil over the city, and lit windows are not torn into colours; the drop\'s first beat hits in full', function () {
+  for (const q of PALETTES) {
+    const c = { a: new THREE.Color(q.a), b: new THREE.Color(q.b), c: new THREE.Color(q.c) }, pal = function (): Partial<Frame> { return { colors: c }; };
+    const s = city(), full = city().bloom, pale = 0.2126 * c.a.r + 0.7152 * c.a.g + 0.0722 * c.a.b > 0.8;
+    let last = [s.bloom, s.split];
+    const smooth = function (at: number, f: Frame): void { // only the drop's first beat, as the logo shoots up, may be fast
+      if (at > 0 && !(f.story.chapter === 'drop' && at < 1)) assert.ok(Math.abs(s.bloom - last[0]) < 0.05 && Math.abs(s.split - last[1]) < 0.12, q.name + ': bloom ' + last[0] + ' to ' + s.bloom + ', split ' + last[1] + ' to ' + s.split + ' in one frame');
+      last = [s.bloom, s.split];
+    };
+    let beat = play(s, 'groove', 0, 6, { change: pal, each: smooth });
+    assert.ok(s.bloom > 0.8 * full && s.split > 0.9, q.name + ': the day is as it was');
+    beat = play(s, 'build', beat, 16, { change: pal, each: smooth });
+    assert.ok(s.split < 0.5, q.name + ', the night of the build: split ' + s.split);
+    beat = play(s, 'drop', beat, 16, { change: pal, each: function (at, f) {
+      smooth(at, f);
+      if (at < 0.9) assert.ok(s.split > 0.999, q.name + ': the drop hits with all of the split: ' + s.split);
+      if (at > 3) { assert.ok(s.split < 0.5, q.name + ' at beat ' + at.toFixed(1) + ' of the drop: split ' + s.split); assert.ok(pale ? s.bloom < 0.6 * full : s.bloom > 0.55 * full, q.name + ': bloom ' + s.bloom); }
+    } });
+    play(s, 'peak', beat, 16, { change: pal, each: smooth });
+    assert.ok(s.split < 0.5 && s.bloom > 0.7 * full, q.name + ', the party: split ' + s.split + ', bloom ' + s.bloom);
   }
 });
 
