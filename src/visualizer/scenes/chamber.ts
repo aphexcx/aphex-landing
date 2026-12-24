@@ -53,6 +53,8 @@ const CANDLES = 760;
 const RINGS = 8;
 const BEAMS = 14;
 const CROWD = 900;
+/** A deck that goes back less than this inside a chapter loops; further back is a jump. */
+const LOOP_BEATS = 8.5;
 
 const CORRIDOR_GEO = /* glsl */ `
 #define R 7.2
@@ -938,11 +940,11 @@ void main() {
       float along = m < 3.5 && m > 2.5 ? pos.y * 0.8 + abs(pos.x) : pos.y;
       float row = floor(along / 1.15);
       float hx = m < 1.5 ? angle(vec2(x - PX, mod(zc + 5.0, BAY) - 5.0)) * 1.2 : zc;
-      vec2 bl = vec2(hx / 2.1 + 0.5 * mod(row, 2.0), along / 1.15);
+      vec2 bl = vec2(hx / 2.0 + 0.5 * mod(row, 2.0), along / 1.15);
       vec2 bf = abs(fract(bl) - 0.5);
       float px = t * uPix;
       float joint = smoothstep(0.5 - 0.03 - px, 0.5 - 0.005, max(bf.x + (m < 1.5 ? -1.0 : 0.0), bf.y)) / (1.0 + px * 25.0);
-      float tone = hash21(vec2(mod(floor(bl.x), 512.0), row) + m * 7.0);
+      float tone = hash21(vec2(mod(floor(bl.x), ${(HALL_PERIOD / 2).toFixed(1)}), row) + m * 7.0);
       vec3 alb = vec3(0.17 + 0.07 * tone) * (1.0 - 0.5 * joint);
       if (m > 3.5 && pos.y < 3.4) { // a blind arcade under the windows
         vec2 a = vec2(mod(zc, 1.25) - 0.625, pos.y - 1.9);
@@ -969,7 +971,7 @@ void main() {
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec3 sum = vec3(0.0);
     float a0 = 0.0;
-    for (int i = 0; i < 34; i++) {
+    for (int i = 0; i < 24; i++) {
       if (float(i) >= uSteps) break;
       float a1 = pow((float(i) + 1.0) / uSteps, 1.35) * T;
       float dt = a1 - a0;
@@ -1154,7 +1156,7 @@ attribute vec4 aRand;
 varying vec3 vCol;
 void main() {
   vec3 p = vec3((aRand.x * 2.0 - 1.0) * 11.5, 0.0, -mod(aRand.z * 60.0 - uHScroll, 60.0) + 4.0);
-  p.y = mod(aRand.y * 38.0 - uFall * (0.5 + aRand.w), 38.0);
+  p.y = mod(aRand.y * 38.0 - uFall * (0.5 + floor(aRand.w * 8.0) / 8.0), 38.0); // eighths: uFall comes round at 80 times 38
   p.xz += vec2(sin(uClock * 0.31 + aRand.x * 40.0), cos(uClock * 0.27 + aRand.y * 40.0)) * 0.7;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -1246,7 +1248,7 @@ varying vec4 vCol;
 void main() {
   float x = (aRand.x * 2.0 - 1.0) * 11.0;
   float z = -mod(aRand.y * 50.0 - uHScroll, 50.0) + 2.0;
-  float y = mod(aRand.z * 40.0 + uRise * (0.65 + 0.7 * aRand.w), 40.0);
+  float y = mod(aRand.z * 40.0 + uRise * (0.625 + floor(aRand.w * 6.0) / 8.0), 40.0);
   vec3 p = vec3(x + 0.7 * sin(uClock * 0.33 + aRand.w * 40.0), y * uMirror, z + 0.7 * cos(uClock * 0.27 + aRand.x * 40.0));
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   float alive = smoothstep(aRand.w * 0.8, aRand.w * 0.8 + 0.2, uCandle);
@@ -1577,7 +1579,9 @@ interface Now {
   c: Chapter; p: number; into: number; drops: number; toDrop: number | null;
   /** Beats since the last frame: on the music's clock, and a steady count for what eases. */
   db: number; de: number; dt: number; t: number;
-  inten: number; pulse: number; high: number; beat: number; bp: number; phase: number; bar: number; variant: number;
+  inten: number; pulse: number; high: number;
+  /** The music's beat since its last downbeat (a drop begins it anew), whole and with its phase. */
+  beat: number; bp: number; phase: number; bar: number; variant: number;
   fresh: boolean; bang: boolean;
   /** How far it has fallen into the light of its own exit or entrance, and how much of what glows is seen. */
   fk: number; seen: number;
@@ -1624,7 +1628,7 @@ export class Chamber implements Scene {
     uWin: { value: new THREE.Vector4(1, 1000, 1, 0) }, uWinBeat: { value: new THREE.Vector4() },
     uHScroll: { value: 0 }, uClock: { value: 0 }, uRoseAt: { value: new THREE.Vector4(ROSE_Z, 1, 1, 0) },
     uCol: { value: new THREE.Vector4(0, 0, 4, 0) }, uColAt: { value: new THREE.Vector3() }, uShock: { value: new THREE.Vector2() }, uOpen: { value: 0 },
-    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBang: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 34 },
+    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBang: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 24 },
     uBeamO: { value: four(BEAMS) }, uBeamD: { value: four(BEAMS) }, uBeamC: { value: three(BEAMS) }, uTile: { value: new THREE.Vector2() },
     // the logo, and what is in the air
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
@@ -1652,6 +1656,10 @@ export class Chamber implements Scene {
   private lastBeat = NaN;
   private lastStep = NaN;
   private lastChapter: Chapter | null = null;
+  private lastTime = -Infinity;
+  /** How far the chapter has come (a loop on the deck does not take it back), and the beats into it. */
+  private p = 0;
+  private into = 0;
   private lastDrops = 0;
   /** The world we stand in (true: the hall), and how far we are through a passage to the other. */
   private here = false;
@@ -1680,7 +1688,13 @@ export class Chamber implements Scene {
   private blast = 0;       // beats since the roof flew off; back to 0 as it finds together again
   private kickE = 0;
   private route = 0;
-  private swap = false;    // the hall in its second colours, after a drop
+  private swap = 0;        // the hall in its second colours, after a drop
+  private crack = 0;
+  private hush = 1;        // the breath before the drop
+  private dusk = 1;        // what is left of the light from before a build
+  private calm = 1;
+  private near = 0;        // how far the groove has brought the gate and the logo nearer
+  private turning = [false, false, false, false];
   private tmpA = new THREE.Color();
   private tmpB = new THREE.Color();
   private euler = new THREE.Euler();
@@ -1783,9 +1797,21 @@ export class Chamber implements Scene {
 
   enter(): void {
     this.fresh = true;
-    this.lastBeat = this.lastStep = NaN;
-    this.lastChapter = null;
     this.route = Math.floor(Math.random() * 4);
+  }
+
+  /** Everything that runs on from frame to frame, back where a scene just entered has it. */
+  private rest(): void {
+    const u = this.u;
+    this.fresh = true;
+    this.lastBeat = this.lastStep = this.landing = this.doorAt = NaN;
+    this.lastChapter = null;
+    this.p = this.into = this.pass = this.lastDrops = 0;
+    this.kickE = this.spin = this.beamRot = this.sparkZ = this.hpos = this.blast = this.crack = 0;
+    this.hush = 1;
+    this.turning = [false, false, false, false];
+    u.uFall.value = u.uRise.value = u.uGrit.value = 0;
+    u.uBeamSpread.value = 0.09;
   }
 
   resize(w: number, h: number): void {
@@ -1800,14 +1826,24 @@ export class Chamber implements Scene {
     const a = f.audio, s = f.story, u = this.u;
     const dt = clamp(num(f.dt, 0), 0, 0.1), t = num(f.t, 0);
     const inten = clamp(num(a.intensity, 0), 0, 1);
-    const phase = clamp(num(a.beatPhase, 0), 0, 1), bp = num(a.beatPos, 0), bar = clamp(num(a.barPhase, 0), 0, 1);
-    const p = clamp(num(s.p, 0), 0, 1), into = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
+    const phase = clamp(num(a.beatPhase, 0), 0, 1), beat = Math.floor(num(a.beatIndex, 0)), bp = beat + phase, raw = num(a.beatPos, 0), bar = clamp(num(a.barPhase, 0), 0, 1);
+    const pNow = clamp(num(s.p, 0), 0, 1), intoNow = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
     const variant = num(f.variant, 0), c = s.chapter;
-    let db = this.lastBeat === this.lastBeat ? bp - this.lastBeat : 0;
+    let db = this.lastBeat === this.lastBeat ? raw - this.lastBeat : 0;
     if (!(db >= 0 && db < 1)) db = 0; // a jump of the deck moves nothing
-    this.lastBeat = bp;
+    this.lastBeat = raw;
     const de = dt * clamp(num(a.bpm, 126), 60, 200) / 60;
+    // Not drawn a moment ago, or at the start of a new story: it begins as a scene just entered does
+    const time = num(a.time, 0);
+    if (this.fresh || !(time - this.lastTime < 0.6) || (s.entered && s.from === null)) this.rest();
+    this.lastTime = time;
     const fresh = this.fresh, bang = c === 'drop' && (this.lastChapter !== 'drop' || drops > this.lastDrops);
+    // A loop on the deck goes back a few beats again and again: the chapter stays as far as it had come, and one bang is
+    // one bang. A longer way back is a jump, and the story follows it
+    const back = fresh || bang || c !== this.lastChapter ? Infinity : this.into - intoNow, held = back < LOOP_BEATS;
+    this.into = held ? Math.max(this.into, intoNow) : intoNow;
+    this.p = held ? Math.max(this.p, pNow) : pNow;
+    const p = this.p, into = this.into;
 
     // ---- Which world, and the passage between them ----
     const want = inHall(c);
@@ -1827,8 +1863,8 @@ export class Chamber implements Scene {
     u.uFlood.value = fk * fk * fk;
     u.uBlack.value = night ? 1 - smooth(come) : 1;
 
-    // The beat: what steps or pulses with it follows the music's beat position, not the scene's own count
-    const pulse = clamp(num(a.beat, 0), 0, 1.5) * inten, beat = Math.floor(bp);
+    // The beat: what steps or pulses with it counts on the music's beats from the last downbeat (a.beatIndex: a drop is one)
+    const pulse = clamp(num(a.beat, 0), 0, 1.5) * inten;
     this.kickE = Math.max(this.kickE * Math.exp(-dt * 6), clamp(num(a.kick, 0), 0, 1.5) * inten);
     u.uPulse.value = pulse;
     u.uKickE.value = this.kickE;
@@ -1863,13 +1899,15 @@ export class Chamber implements Scene {
     u.uHazeCol.value.copy(this.tmpA).lerp(neon(this.tmpB, B, 1), r === 1 ? 0.6 : 0.25);
     neon(u.uPortalCol.value, r === 2 ? C : r === 3 ? B : A, 1).lerp(white.setRGB(1, 1, 1), 0.15);
     u.uLogoTint.value.copy(A).lerp(white.setRGB(1, 1, 1), 0.4);
-    // After a drop the light falls in through other colours than before it
-    if (n.fresh || n.c === 'breakdown') this.swap = n.drops % 2 === 1;
+    // After a drop the light falls in through other colours than before it (from its next breakdown on, over a few beats)
+    const other = n.drops % 2;
+    if (n.fresh) this.swap = other; else if (n.c === 'breakdown') this.swap += (other - this.swap) * ease(0.5, n.de);
     neon(u.uGA.value, A, 1);
-    const field = this.swap ? C : B;
-    neon(u.uGB.value, field, 0.4 + 0.6 * Math.sqrt(clamp(Math.max(field.r, field.g, field.b), 0, 1)));
-    const deep = this.swap ? B : C;
-    neon(u.uGC.value, deep, 0.9 * (0.25 + 0.75 * Math.sqrt(clamp(Math.max(deep.r, deep.g, deep.b), 0, 1))));
+    // (the palettes' darker colours keep some of their own darkness in the glass, so the panes stand apart in one hue)
+    const pane = (out: THREE.Color, c: THREE.Color, least: number, k: number): THREE.Color =>
+      neon(out, c, k * (least + (1 - least) * Math.sqrt(clamp(Math.max(c.r, c.g, c.b), 0, 1))));
+    pane(u.uGB.value, B, 0.4, 1).lerp(pane(this.tmpA, C, 0.4, 1), this.swap);
+    pane(u.uGC.value, C, 0.25, 0.9).lerp(pane(this.tmpA, B, 0.25, 0.9), this.swap);
     neon(u.uSkyCol.value, C, 1).lerp(neon(this.tmpA, B, 1), 0.3);
     neon(u.uColCol.value, A, 1).lerp(white.setRGB(1, 1, 1), 0.35);
     neon(u.uFlame.value, A, 1).lerp(white.setRGB(1.0, 0.58, 0.24), 0.45);
@@ -1915,28 +1953,30 @@ export class Chamber implements Scene {
     // A ring that is free turns a notch every second beat, in turn with its neighbours, each the other way round
     const turn = (i: number): number => {
       const x = (n.bp + i) / 2, k = Math.floor(x);
-      return (i % 2 ? 1 : -1) * (Math.PI / 4) * (mod(k, 8) + smooth((x - k) / 0.28)) * (this.free[i] > 0.5 ? 1 : 0);
+      if (x - k > 0.3) this.turning[i] = this.free[i] > 0.5; // it starts and stops at rest, on a notch
+      return this.turning[i] ? (i % 2 ? 1 : -1) * (Math.PI / 4) * (mod(k, 8) + smooth((x - k) / 0.28)) : 0;
     };
     u.uTurn.value.set(turn(0), turn(1), turn(2), turn(3));
     u.uFree.value.set(this.free[0], this.free[1], this.free[2], this.free[3]);
     const rods = 0.7 + 1.36 * (this.free[0] + this.free[1] + this.free[2] + this.free[3]);
     u.uDoor.value.set(doorZ, this.open, intro ? 0.05 * n.pulse : 0, rods);
     // before the door it is dark: the neon there comes on as we go
-    const wide = smooth(this.open / DOOR_OPEN), live = intro ? 0.02 + 0.10 * wide : 1;
+    const wide = intro || this.doorAt === this.doorAt ? smooth(this.open / DOOR_OPEN) : 1, live = intro ? 0.02 + 0.10 * wide : 1;
     this.live = n.fresh ? live : this.live + (live - this.live) * ease(intro ? 1.5 : 0.9, de);
     u.uLive.value = this.live;
 
     // Frames spin in some phrases (alternate bays each way), stand still in others
-    this.spinRate += ((v === 1 ? 0.35 : v === 3 ? -0.22 : 0) - this.spinRate) * ease(1.5, dt);
+    const rateTo = v === 1 ? 0.35 : v === 3 ? -0.22 : 0, twistTo = v === 2 ? Math.PI / 16 : 0;
+    this.spinRate = n.fresh ? rateTo : this.spinRate + (rateTo - this.spinRate) * ease(1.5, dt);
     this.spin = (this.spin + dt * (this.spinRate * (0.4 + 1.2 * n.pulse) + 1.6 * fk)) % (Math.PI / 4);
-    this.twist += ((v === 2 ? Math.PI / 16 : 0) - this.twist) * ease(1.2, dt);
+    this.twist = n.fresh ? twistTo : this.twist + (twistTo - this.twist) * ease(1.2, dt);
     u.uFR.value.set(Math.cos(this.spin + this.twist), Math.sin(this.spin + this.twist));
     u.uFloorGloss.value = v === 2 ? 1 : 0.6;
 
     // Beams out of the gate
     this.beamRot = (this.beamRot + dt * (0.08 + 0.25 * inten) * (v % 2 === 0 ? 1 : -1)) % (Math.PI * 2);
     u.uBeamRot.value = this.beamRot;
-    u.uBeamAmt.value = (0.25 + 0.75 * inten) * (0.4 + 1.2 * this.kickE) * (intro ? wide : 1);
+    u.uBeamAmt.value = (0.25 + 0.75 * inten) * (0.4 + 1.2 * this.kickE) * wide;
     u.uBeamSpread.value += ((v === 3 ? 0.14 : 0.09) - u.uBeamSpread.value) * ease(1, dt);
     u.uHaze.value = 0.9 + 0.3 * (1 - inten);
     u.uFlare.value = (0.12 + 0.3 * this.kickE) * (0.4 + 0.6 * inten);
@@ -1945,7 +1985,7 @@ export class Chamber implements Scene {
     this.sparkZ = (this.sparkZ + gone * 1.2 + dt * (0.6 + 1.2 * inten)) % 600;
     u.uSparkZ.value = this.sparkZ;
     u.uStreak.value = 0.25 + Math.min(3, gone / Math.max(dt, 1e-3) * 0.06) * inten + 1.2 * this.kickE;
-    const air = n.seen * (intro ? 0.10 + 0.9 * wide : 1);
+    const air = n.seen * (0.10 + 0.9 * wide);
     u.uSparkAmt.value = (0.25 + 0.75 * inten) * (0.8 + 0.8 * this.kickE) * air;
     u.uDustAmt.value = air;
     u.uHigh2.value = clamp(0.3 + n.high, 0, 1.5);
@@ -1968,12 +2008,14 @@ export class Chamber implements Scene {
 
     // ---- The windows. In the build they go dark, and light up one after another, on the beat ----
     const known = n.toDrop === null ? 99 : Math.max(0, num(n.toDrop, 99));
-    const hush = c === 'build' && known < 1 ? 1 - 0.88 * smooth(1 - known) : 1; // a breath before the drop
+    this.hush += ((c === 'build' && known < 1 ? 0.08 : 1) - this.hush) * (n.fresh || n.bang ? 1 : ease(3, de)); // a breath before the drop
+    const hush = this.hush;
+    this.dusk = n.fresh || n.bang ? (c === 'build' ? 0 : 1) : this.dusk + ((c === 'build' ? 0 : 1) - this.dusk) * ease(1.2, de);
     if (c === 'build') {
       if (this.lastChapter !== 'build') this.front = this.frontTo = n.fresh ? 92 * p - 2 : -6;
       if (n.beat !== this.lastStep) this.frontTo = 92 * p - 2;
       this.front += (this.frontTo - this.front) * ease(5, de);
-    } else this.front = 1000;
+    } else this.front = n.fresh || n.bang || this.front > 300 ? 1000 : this.front + 70 * de; // a build called off: the light runs on down the hall
     this.lastStep = n.beat;
     u.uWin.value.set(L.glass * hush, this.front, L.dark * hush, L.pattern);
     u.uWinBeat.value.set(Math.exp(-n.phase * 3.2), mod(n.beat, 64), c === 'peak' ? mod(Math.floor(n.variant), 3) : 0, n.phase);
@@ -1984,7 +2026,7 @@ export class Chamber implements Scene {
     const roseTurn = (mod(two, 32) + smooth((n.bp / 2 - two) * 3)) * (Math.PI / 16) * L.pattern + t * 0.01;
     u.uRoseAt.value.set(mix(ROSE_Z, -L.d - 9, fk), L.rose * mix(1, hush, 0.8) * (1 + 2 * fk), Math.cos(roseTurn), Math.sin(roseTurn));
     this.beamLight = L.beams * hush * (c === 'build' ? 0.6 + 0.5 * n.pulse : 0.45 + 0.75 * n.pulse);
-    u.uSteps.value = Math.round(clamp(34 * Math.sqrt(Math.max(L.left, L.right)), 12, 34));
+    u.uSteps.value = Math.round(clamp(24 * Math.sqrt(Math.max(L.left, L.right)), 12, 24));
     u.uTile.value.set(mod(n.beat, 64), Math.exp(-n.phase * 3));
     u.uDance.value = L.dance;
 
@@ -1998,9 +2040,11 @@ export class Chamber implements Scene {
     u.uHot.value = gone ? Math.exp(-this.blast * 0.8) : 0;
     u.uOpen.value = clamp(this.blast / 1.2, 0, 1);
     this.stones.visible = this.blast > 0;
-    u.uCrack.value = c === 'build' ? 0.15 * smooth(p * 6) + 0.85 * p * p : 0;
+    const crack = c === 'build' ? 0.15 * smooth(p * 6) + 0.85 * p * p : 0;
+    this.crack = n.fresh || n.bang ? crack : this.crack + (crack - this.crack) * ease(4, de);
+    u.uCrack.value = this.crack;
     u.uGrit.value += ((c === 'build' ? p : 0) - u.uGrit.value) * ease(1, de);
-    u.uFall.value = mod(u.uFall.value + de * (0.12 + 7 * u.uGrit.value * u.uGrit.value), 3800);
+    u.uFall.value = mod(u.uFall.value + de * (0.12 + 7 * u.uGrit.value * u.uGrit.value), 3040);
 
     // ---- The shaft of light, and the wave of light from its foot ----
     const hit = c === 'drop' ? n.into : 99;
@@ -2015,7 +2059,7 @@ export class Chamber implements Scene {
     u.uHop.value = L.dance * n.inten;
     this.crowd.visible = L.crowd > 0.01;
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
-    u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 4000);
+    u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 3200);
     u.uMoteAmt.value = n.seen * (0.75 + 0.5 * n.pulse);
   }
 
@@ -2026,7 +2070,10 @@ export class Chamber implements Scene {
     const camY = v === 2 && c === 'groove' ? -1.6 : 0, roll = c !== 'groove' ? 0 : v === 1 ? 0.25 : v === 3 ? -0.18 : 0;
     this.camY = n.fresh ? camY : this.camY + (camY - this.camY) * ease(0.8, n.dt);
     this.roll = n.fresh ? roll : this.roll + (roll - this.roll) * ease(0.6, n.dt);
-    const calm = c === 'intro' ? 0.25 : 1; // before the door we stand
+    const still = c === 'intro' ? 0.25 : 1; // before the door we stand
+    this.calm = n.fresh ? still : this.calm + (still - this.calm) * ease(0.8, n.de);
+    const calm = this.calm;
+    if (n.fresh) this.near = c === 'groove' ? p : 0; else if (g === 0) this.near += ((c === 'groove' ? p : 0) - this.near) * ease(0.4, n.de);
     const sway = Math.sin(t * 0.21) * 0.9 * calm;
     u.uCorPos.value.set(sway, this.camY + Math.cos(t * 0.17) * 0.5 * calm, 0);
     this.corQ.setFromEuler(this.euler.set(Math.sin(t * 0.13) * 0.04 * calm + 0.04 * clamp(-this.camY / 1.6, 0, 1), Math.sin(t * 0.11) * 0.06 * calm - sway * 0.03,
@@ -2049,7 +2096,7 @@ export class Chamber implements Scene {
 
     // ---- The gate: far ahead in the corridor; a passage brings it up to us, straight ahead at its end, so that nothing
     // of the world we leave is left at an edge ----
-    const far = -GATE_Z * (1 - 0.25 * (c === 'groove' ? p : 0)), near = 1.1, gs = g * g * (2 - g);
+    const far = -GATE_Z * (1 - 0.25 * this.near), near = 1.1, gs = g * g * (2 - g);
     const gz = g > 0 ? -far * Math.pow(near / far, gs) : mix(-far, -13, fk);
     const rot = this.here ? u.uHallRot.value : u.uCorRot.value, at = this.here ? u.uHallPos.value : u.uCorPos.value;
     u.uGateZ.value = gz;
@@ -2067,7 +2114,7 @@ export class Chamber implements Scene {
     this.hallGroup.visible = hallShare > 0;
 
     // ---- The logo: where each world has it (in view space), and between the two in a passage ----
-    const cd = mix(19.5 - 3 * (c === 'groove' ? p : 0), 9.5, fk) - pulse * 0.6;
+    const cd = mix(19.5 - 3 * this.near, 9.5, fk) - pulse * 0.6;
     this.v1.set(0, 0, -cd).sub(u.uCorPos.value).applyMatrix3(this.back(u.uCorRot.value));
     this.qa.setFromEuler(this.euler.set(Math.sin(t * 0.33) * 0.12 - 0.04, Math.sin(t * 0.27) * 0.28, Math.sin(t * 0.09) * 0.25 + this.roll * 0.8, 'XYZ'))
       .premultiply(this.qc.copy(this.corQ).invert());
@@ -2101,11 +2148,12 @@ export class Chamber implements Scene {
     for (let i = 0; i < BEAMS; i++) {
       const side = i % 2 ? 1 : -1, k = first - Math.floor(i / 2), z = (k + 0.5) * BAY + scroll, turn = (a8 + mod(k, 4) * 0.25 + (side > 0 ? 0 : 0.125)) * Math.PI * 2;
       const from = this.v2.set(side * (WALL_X - 0.3), 24, z), at = this.v3.copy(u.uLogoHall.value).sub(from), far = at.length();
-      const way = this.v4.set(-side * (0.75 + 0.45 * Math.sin(turn)), -0.55 + 0.75 * Math.sin(a16 + i * 0.7), 0.55 * Math.cos(turn) + 0.15).normalize().lerp(at.normalize(), to).normalize();
+      const way = this.v4.set(-side * (0.75 + 0.45 * Math.sin(turn)), -0.55 + 0.75 * Math.sin(a16 + mod(k, 8) * Math.PI / 4 + side * 0.35), 0.55 * Math.cos(turn) + 0.15).normalize().lerp(at.normalize(), to).normalize();
       // in the build a window has to be lit first; in the peak every second one flares, in turn
-      const lit = smooth((this.front + z - side * 2.5) / 5), flare = mix(1, 0.5 + 0.9 * (mod(k + (side > 0 ? 1 : 0) + n.beat, 2) < 0.5 ? n.pulse : 0), L.pattern);
-      u.uBeamO.value[i].set(from.x, from.y, from.z, this.beamLight * lit * flare);
-      u.uBeamD.value[i].set(way.x, way.y, way.z, mix(46, far, to > 0.5 ? 1 : 0));
+      const lit = mix(smooth((this.front + z - side * 2.5) / 5), 1, this.dusk), flare = mix(1, 0.5 + 0.9 * (mod(k + (side > 0 ? 1 : 0) + n.beat, 2) < 0.5 ? n.pulse : 0), L.pattern);
+      // a window passes out of the row behind us and comes into it far ahead: its beam fades with it
+      u.uBeamO.value[i].set(from.x, from.y, from.z, this.beamLight * lit * flare * smooth((5 - z) / 4) * smooth((z + 65) / 9));
+      u.uBeamD.value[i].set(way.x, way.y, way.z, mix(46, far, to));
       const col = mod(k + (side > 0 ? 1 : 0), 3);
       u.uBeamC.value[i].copy(col < 0.5 ? u.uGA.value : col < 1.5 ? u.uGB.value : u.uGC.value);
     }
@@ -2134,7 +2182,7 @@ export class Chamber implements Scene {
       this.m4.compose(this.v2, this.qa.slerp(this.qb, r), this.v3.set(size, size, size * mix(1.3, 1, r)));
       this.rings.setMatrixAt(i, this.m4);
       const col = i % 3 === 0 ? u.uGA.value : i % 3 === 1 ? u.uGB.value : u.uGC.value;
-      this.ringGlow.setXYZW(i, col.r, col.g, col.b, mix(0.55 * Math.min(1, L.glass + 0.2), 0.45 + 0.65 * n.pulse, r) * smooth((9 - z) / 6 + r * 9));
+      this.ringGlow.setXYZW(i, col.r, col.g, col.b, mix(0.55 * Math.min(1, L.glass + 0.2), 0.45 + 0.65 * n.pulse, r) * smooth((9 - z) / 6 + r * 9) * smooth((z + 70) / 12 + r * 9));
     }
     this.rings.instanceMatrix.needsUpdate = true;
     this.ringGlow.needsUpdate = true;

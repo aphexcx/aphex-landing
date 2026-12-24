@@ -31,6 +31,8 @@ class Player {
   last: Chapter | null = null;
   from: Chapter | null = null;
   move: Partial<Frame> = {};
+  /** How far the beat clock is ahead of the count of bars and phrases (the engine begins that count anew at a drop). */
+  origin = 0;
   constructor(public bpm = 140, beat0 = 0.37) { this.beat = beat0; this.scene.resize(1920, 1080); this.enter(); }
   enter(): void { this.scene.enter(); inside(this.scene).route = 0; this.time = 0; this.drops = 0; this.last = null; }
   frame(chapter: Chapter, into: number, length: number | null, dt = DT): Frame {
@@ -44,7 +46,7 @@ class Player {
     };
     this.last = chapter;
     const audio = {
-      time: this.time, dt, bpm: this.bpm, beatPos: this.beat, beatPhase: phase, beatIndex: index, beatInBar: ((index % 4) + 4) % 4, barPhase: ((((index % 4) + 4) % 4) + phase) / 4,
+      time: this.time, dt, bpm: this.bpm, beatPos: this.beat + this.origin, beatPhase: phase, beatIndex: index, beatInBar: ((index % 4) + 4) % 4, barPhase: ((((index % 4) + 4) % 4) + phase) / 4,
       beat: Math.exp(-phase * 5), kick: kick ? Math.exp(-phase * 8) : 0, bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: kick ? 0.9 : 0.12,
       dropFlash: chapter === 'drop' ? Math.exp(-into) : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: !kick,
       onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: chapter === 'drop' && entered, onBreakdown: false, onFalseReturn: false,
@@ -286,6 +288,94 @@ const ROWS: Array<[string, (f: Frame) => void]> = [
   ['a clock hours in', function (f) { f.t = 4e4; f.audio.beatPos += 1e6; }],
   ['a clock before zero', function (f) { f.audio.beatPos = -3.2; }],
 ];
+const ALL = function (c: Chamber): { [k: string]: number[] } {
+  const u = inside(c).u, out: { [k: string]: number[] } = { logo: numbers(inside(c).logo.matrix), fov: [c.camera.fov] };
+  Object.keys(u).forEach(function (k) { out[k] = numbers(u[k].value); });
+  return out;
+};
+
+test('Chamber: its patterns count from the drop\'s downbeat, not from the beat clock\'s own start', function () {
+  // the same music, its beat clock 5.25 beats further on, as after a drop that fell in the middle of a bar of it
+  const run = function (origin: number): unknown {
+    const p = new Player(140, 0);
+    p.origin = origin;
+    p.play('groove', 9, { length: null });
+    p.play('build', 7, { length: 16 });
+    p.play('drop', 16);
+    p.play('peak', 21, { length: 64 });
+    return ALL(p.scene);
+  };
+  const a = run(0) as { [k: string]: number[] }, b = run(5.25) as { [k: string]: number[] };
+  for (const k of Object.keys(a)) a[k].forEach(function (x, i) { assert.ok(Math.abs(x - b[k][i]) < 1e-6, k + ': ' + x + ' and ' + b[k][i]); });
+});
+
+test('Chamber: a DJ loops the end of a build, the drop, the door: nothing goes back, nothing piles up, one bang is one bang', function () {
+  for (const [length, loop] of [[32, 2], [32, 4], [8, 4], [2, 2], [16, 1]]) {
+    const p = new Player();
+    p.play('outro', 6, { length: 16 });
+    p.play('build', length);
+    let front = v4(p.scene, 'uWin').y, crack = n1(p.scene, 'uCrack');
+    for (let i = 0; i < 8; i++) p.play('build', loop, { into: length - loop, length, each: function () {
+      assert.ok(v4(p.scene, 'uWin').y >= front - 1e-6 && n1(p.scene, 'uCrack') >= crack - 1e-6, length + ' beats, the last ' + loop + ' again: the windows stay lit, the roof stays cracked');
+      front = v4(p.scene, 'uWin').y; crack = n1(p.scene, 'uCrack');
+    } });
+    assert.ok(front < 100 && crack <= 1);
+  }
+  const q = new Player();
+  q.play('build', 8);
+  q.play('drop', 4, { length: 16 });
+  for (let i = 0; i < 6; i++) q.play('drop', 4, { into: 0, length: 16, each: function () { assert.ok(n1(q.scene, 'uBang') < 0.01, 'no second bang in the loop'); assert.ok(n1(q.scene, 'uOpen') === 1, 'the roof stays off'); } });
+  const d = new Player();
+  d.play('intro', 28, { length: 32 });
+  let open = v4(d.scene, 'uDoor').y;
+  for (let i = 0; i < 4; i++) d.play('intro', 4, { into: 24, length: 32, each: function () { assert.ok(v4(d.scene, 'uDoor').y >= open - 1e-6, 'the door does not shut again'); open = v4(d.scene, 'uDoor').y; } });
+  // a real jump back is followed
+  const j = new Player();
+  j.play('build', 30, { length: 32 });
+  j.play('build', 6, { into: 2, length: 32 });
+  assert.ok(n1(j.scene, 'uCrack') < 0.3 && v4(j.scene, 'uWin').y < 30, 'back at the start of the build');
+});
+
+test('Chamber: what is on screen goes from where it is when the chapter changes: only the drop cuts', function () {
+  // the most a value may move in one frame, as a share of its whole range (a passage and a bar's look are quick, not a cut)
+  const TABLE: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
+    ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
+    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
+  const worst: { [k: string]: [number, string] } = {}; // of each value: its longest step, and where
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to || to === 'drop') continue;
+    const p = new Player();
+    p.play('drop', 16);
+    if (from !== 'drop') p.play(from, 27.4, { length: 32 });
+    let was = ALL(p.scene), hall = inside(p.scene).hall.visible, corridor = inside(p.scene).corridor.visible;
+    p.play(to, 20, { length: 64, into: 1, each: function () {
+      const now = ALL(p.scene), s = inside(p.scene);
+      for (const [k, range, most] of TABLE) {
+        // a world that was not drawn the frame before may stand wherever it likes
+        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
+        if (!(ofHall && !hall) && !(ofCor && !corridor)) {
+          const d = Math.max.apply(null, now[k].map(function (x, i) { return Math.abs(x - was[k][i]) / range; }));
+          if (!worst[k] || d > worst[k][0]) worst[k] = [d, from + ' to ' + to];
+        }
+      }
+      was = now; hall = s.hall.visible; corridor = s.corridor.visible;
+    } });
+  }
+  assert.deepEqual(TABLE.filter(function (r) { return worst[r[0]][0] > r[2]; }).map(function (r) { return r[0] + ' jumps by ' + worst[r[0]][0].toFixed(3) + ' of its range, ' + worst[r[0]][1]; }), []);
+});
+
+test('Chamber: a scene the director brings back without entering it shows what a fresh one shows', function () {
+  for (const before of ['peak', 'intro', 'build'] as Chapter[]) for (const c of CHAPTERS) {
+    const old = new Player(), fresh = new Player();
+    old.play(before, 11.3, { length: 32 });
+    // the same frames for both, a while later
+    [old, fresh].forEach(function (p) { p.beat = 200.1; p.time = 90; p.drops = 0; p.last = null; });
+    [old, fresh].forEach(function (p) { p.play(c, 3, { length: 32 }); });
+    const a = ALL(old.scene), b = ALL(fresh.scene);
+    assert.deepEqual(Object.keys(a).filter(function (k) { return a[k].some(function (x, i) { return Math.abs(x - b[k][i]) > 1e-6; }); }), [], before + ', then ' + c);
+  }
+});
+
 test('Chamber: whatever goes by with the hall or the corridor comes round without a seam: its length divides the period', function () {
   const c = new Chamber(), text: string[] = [];
   c.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) text.push(m.vertexShader, m.fragmentShader); });
@@ -295,6 +385,11 @@ test('Chamber: whatever goes by with the hall or the corridor comes round withou
     const lengths = Array.from(all.matchAll(new RegExp('mod\\([^;]*?\\b' + scroll + '\\b[^;,]*, ([0-9.]+|BAY)\\)', 'g'))).map(function (m) { return m[1] === 'BAY' ? 10 : Number(m[1]); });
     assert.ok(lengths.length >= least, scroll + ': found ' + lengths.join(' '));
     for (const l of lengths) assert.ok(Math.abs(period / l - Math.round(period / l)) < 1e-9, scroll + ': ' + l + ' into ' + period);
+  }
+  // what falls and what rises comes round at a whole number of its heights, at every pace a mote or a candle has
+  for (const [name, wrap, height] of [['uFall', 3040, 38], ['uRise', 3200, 40]] as Array<[string, number, number]>) {
+    assert.ok(new RegExp(name + ' \\* \\([0-9.]+ \\+ floor\\(aRand\\.w \\* [0-9.]+\\) / 8\\.0\\)').test(all), name + ' runs at eighths');
+    for (let e = 4; e < 14; e++) assert.equal(wrap * e / 8 % height, 0, name + ' at ' + e + ' eighths');
   }
   // and the scroll does come round there
   const p = new Player(150);
