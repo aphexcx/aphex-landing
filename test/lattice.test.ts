@@ -219,6 +219,30 @@ for (const chapter of CHAPTERS) {
   });
 }
 
+test('Lattice: a long chapter travels: its end is a place its beginning was not', function () {
+  // how big the big logo stands in the frame, how high the sun is, how much light the logos give
+  const look = (s: Lattice): number[] => {
+    const u = uniforms(s), c = s.camera;
+    let sum = 0;
+    for (const g of batches(s)) for (let i = 0; i < g.n; i++) sum += g.data[i * 16 + 8] + 2 * g.data[i * 16 + 9];
+    return [(u.uHero.value as THREE.Vector4).x / (c.position.length() * Math.tan(c.fov * Math.PI / 360)), (u.uSun.value as THREE.Vector3).y, sum];
+  };
+  const MOVES: Array<[Chapter, number, number]> = [['groove', 0, 1.3], ['breakdown', 0, 1.3], ['breakdown', 2, 1.5], ['peak', 0, 1.15], ['peak', 2, 1.15]];
+  for (const [chapter, what, much] of MOVES) {
+    const track: Track = [[chapter, 336]], at3 = [40, 168, 300].map(function (b) {
+      const s = fresh();
+      let v = 0;
+      for (let k = 0; k < 24; k++) { s.update(at(track, b + k * 0.25, {}, 0.25 * 60 / BPM)); v += look(s)[what] / 24; }   // (over six beats: the pulse and the sway go out of it)
+      return v;
+    });
+    assert.ok(at3[2] > at3[0] * much && at3[1] > at3[0], chapter + ', measure ' + what + ': ' + at3.map((x) => x.toFixed(3)).join(', '));
+  }
+  for (const chapter of ['breakdown', 'peak', 'outro'] as Chapter[]) {
+    const sun = [20, 316].map(function (b) { const s = fresh(); s.update(at([[chapter, 336]], b)); return look(s)[1]; });
+    assert.ok(Math.abs(sun[1] - sun[0]) > 0.12, chapter + ': the sun moves from ' + sun[0].toFixed(2) + ' to ' + sun[1].toFixed(2));
+  }
+});
+
 test('Lattice: a whole track, with a second breakdown and drop: nothing in the camera, the big logo free of birds, every number finite', function () {
   const track: Track = [['intro', 16], ['groove', 24], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 32], ['breakdown', 24], ['build', 16], ['drop', 16], ['peak', 24], ['outro', 24]];
   const s = fresh();
