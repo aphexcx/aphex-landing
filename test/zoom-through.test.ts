@@ -779,7 +779,7 @@ test('Zoom Through: a long chapter goes somewhere: early, in the middle and late
 
 test('Zoom Through: on a very fine screen the haze takes fewer samples, never none', function () {
   const size = U.uRes.value.clone();
-  for (const [h, lo, hi] of [[720, 1, 1], [1080, 1, 1], [1400, 1, 1], [2160, 0.6, 0.7], [4320, 0.6, 0.6]]) {
+  for (const [h, lo, hi] of [[720, 1, 1], [1080, 1, 1], [1440, 0.7, 0.8], [2160, 0.5, 0.5], [4320, 0.5, 0.5]]) {
     U.uRes.value.set(h * 16 / 9, h);
     const w = snap(new Player().play('groove', 1, 16).s).uBody[3];
     assert.ok(w >= lo - 1e-9 && w <= hi + 1e-9, h + ' lines: ' + w);

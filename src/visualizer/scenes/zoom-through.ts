@@ -1334,7 +1334,7 @@ class ZoomThrough extends ShaderScene {
 
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
-    this.u.uBody.value.set(o.solid, o.fire, o.far, Math.min(1, Math.max(0.6, 1400 / Math.max(1, U.uRes.value.y))));
+    this.u.uBody.value.set(o.solid, o.fire, o.far, Math.min(1, Math.max(0.5, 1080 / Math.max(1, U.uRes.value.y))));
     this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
     this.u.uRing.value = inn < 4 ? hit : inn % 4;
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
