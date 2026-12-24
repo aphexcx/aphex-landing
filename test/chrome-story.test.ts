@@ -377,16 +377,14 @@ test('a glide starts where it was and lands: the share of the picture before fal
   });
 });
 
-test('the same frames to a fresh Chrome and to one that has already told a whole story and is entered again: the same picture', function () {
+[true, false].forEach(function (again) { test('the same frames to a fresh Chrome and to one that has already told a whole story, ' + (again ? 'entered again' : 'not even entered again') + ': the same picture', function () {
   const old = make(), fresh = make();
   const p = new Player(old);
   CHAPTERS.forEach(function (c) { p.play(c, 20); });
-  const r = Math.random;
-  Math.random = function () { return 0.3; };
-  old.enter(); fresh.enter();
-  Math.random = r;
+  if (again) old.enter();
+  inside(old).seed = inside(fresh).seed;
   const a = new Player(old), b = new Player(fresh);
   (['intro', 'groove', 'breakdown'] as Chapter[]).forEach(function (c) { a.play(c, 12); b.play(c, 12); });
   const x = all(old), y = all(fresh);
   x.forEach(function (n, i) { assert.ok(Math.abs(n - y[i]) < 1e-6, 'value ' + i + ': ' + n + ' against ' + y[i]); });
-});
+}); });

@@ -964,7 +964,7 @@ void main() {
   float panel = smoothstep(0.47, 0.45, max(q.x, q.y));
   float slots = mix(1.0, smoothstep(0.25, 0.32, abs(fract(y / 0.35) - 0.5)), step(q.x, 0.30) * step(q.y, 0.36) * (1.0 - smoothstep(0.05, 0.2, px)));
   float h = hash21(vec2(mod(floor(u), 16.0), floor(v) + sign(vW.x) * 7.0));
-  vec3 c = uR2 * lit * 0.035 * panel * slots * (0.55 + 0.45 * h) * (1.0 - smoothstep(6.0, 14.0, y) * 0.8);
+  vec3 c = uR2 * lit * 0.035 * panel * slots * (0.55 + 0.45 * h) * (1.0 - smoothstep(6.0, 15.5, y));
   // behind the grille a lamp warms up with the wave
   c += mix(uR1, uR2, 0.5) * wave(vW.z) * exp(-dot(q, q) * 14.0) * slots * panel * 0.10 * uLv.x * step(0.45, h);
   gl_FragColor = vec4(c * exp(-dist * uAir.x) * smoothstep(GATE_FAR, GATE_FAR + 26.0, vW.z), 1.0);
@@ -1836,6 +1836,11 @@ export class Hero extends Base {
 
   enter(): void {
     this.seed = Math.floor(Math.random() * 4);
+    this.anew();
+  }
+
+  /** A story begins: nothing is left of the one before it, whether the page entered the scene again or not. */
+  private anew(): void {
     this.lastVariant = -1;
     this.dropAge = 99; this.splits = 1;
     this.seek = 0; this.lost = 1; this.found = 0;
@@ -1903,6 +1908,8 @@ export class Hero extends Base {
     const bps = Math.max(a.bpm, 60) / 60;
     const db = dt * bps;                                       // beats since the last frame
     const v = fr.variant + this.seed;
+
+    if (s.entered && s.from === null) this.anew();
 
     // ---- the story: the chapter's picture, and what is left of the one before it ----
     const P = this.shown, W = poseFor(s, v, this.want);
