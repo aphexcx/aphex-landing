@@ -111,7 +111,7 @@ void main() {
       float l = max(t.r, max(t.g, t.b));
       s += t * smoothstep(0.12, 0.9, l) * (1.0 - f) * (1.0 - f);
     }
-    col += s * (0.19 * smoothstep(0.0, 0.15, uRush) * smoothstep(0.0, 0.06, d)); // (the taps' weights make 2)
+    col += s * (0.12 * smoothstep(0.0, 0.15, uRush) * smoothstep(0.0, 0.06, d)); // (the taps' weights make 1.3)
   }
   col *= uExposure;
   col += uFlashCol * uFlash;

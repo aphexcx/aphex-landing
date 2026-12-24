@@ -51,8 +51,8 @@ export function chapterLook(s: Story): PlainLook {
     case 'intro': return Object.assign({}, CALM, { pump: 0.6 + 0.2 * s.p, pace: 0.9 + 0.1 * s.p, glow: 1, light: 0.8 + 0.2 * smooth(s.p) });
     case 'groove': return Object.assign({}, CALM, { pump: 0.8, pace: 1, glow: 1, light: 1 });
     case 'breakdown': return Object.assign({}, CALM, { pump: 0.5, pace: 0.9, zoom: 1.05 + 0.02 * (1 - Math.cos(s.beatsIn * Math.PI / 16)), roll: 0.022 * Math.sin(s.beatsIn * Math.PI / 32), close: 0.35, glow: 1.5, light: 0.9 });
-    case 'build': return { pump: 0.6 + 0.4 * s.p, energy: 0.2 + 0.65 * e, pace: 1 + 1.3 * e, zoom: 1.05 + 0.1 * e, roll: 0, split: 0.006 * e, rush: 0.04 + 0.26 * e, close: 0.35 + 0.65 * e, glow: 1.5 + 0.2 * e, light: 0.95 + 0.3 * e };
-    case 'drop': return Object.assign({}, CALM, { pump: 1, energy: 1, pace: 1.3 + 0.9 * Math.exp(-s.beatsIn / 3), zoom: 1 + (0.24 + 0.05 * stakes) * Math.exp(-s.beatsIn / 1.3), rush: 0.3 * Math.exp(-s.beatsIn / 1.5), glow: 1.3 + 0.15 * stakes, light: 1.1 + 0.25 * Math.exp(-s.beatsIn / 2) });
+    case 'build': return { pump: 0.6 + 0.4 * s.p, energy: 0.2 + 0.65 * e, pace: 1 + 1.3 * e, zoom: 1.05 + 0.1 * e, roll: 0, split: 0.006 * e, rush: 0.04 + 0.26 * e, close: 0.35 + 0.65 * e, glow: 1.4 + 0.05 * e, light: 0.9 + 0.1 * e };
+    case 'drop': return Object.assign({}, CALM, { pump: 1, energy: 1, pace: 1.3 + 0.9 * Math.exp(-s.beatsIn / 3), zoom: 1 + (0.24 + 0.05 * stakes) * Math.exp(-s.beatsIn / 1.3), rush: 0.3 * Math.exp(-s.beatsIn / 1.5), glow: 1.15 + 0.15 * stakes, light: 1.06 + 0.06 * Math.exp(-s.beatsIn / 2) });
     case 'peak': return Object.assign({}, CALM, { pump: 1, pace: 1.15 + 0.1 * stakes, glow: 1.15 + 0.15 * stakes, light: 1.06 });
     case 'outro': {
       const k = 1 - Math.exp(-s.beatsIn / 16);
