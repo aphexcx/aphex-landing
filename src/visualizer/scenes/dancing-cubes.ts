@@ -467,7 +467,7 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
     vec2 s1 = R.xz / max(R.y, 0.05), s2 = R.xy / max(R.z, 0.05);
     float over = (1.0 - smoothstep(0.75, 0.95, abs(s1.x))) * (1.0 - smoothstep(0.30, 0.42, abs(s1.y - 0.35))) * step(0.05, R.y);
     float side = (1.0 - smoothstep(0.10, 0.16, abs(s2.x + 0.95))) * (1.0 - smoothstep(0.7, 0.9, abs(s2.y))) * step(0.05, R.z);
-    mir += mix(uColA, vec3(1.0), 0.5) * (over * 3.2 + side * 2.0) * uStudio.x;
+    mir += mix(uColA, vec3(1.0), 0.5) * (over * 2.4 + side * 2.0) * uStudio.x * uPale;
   }
   float den = dot(R, uLogoZ), tp = dot(uLogoPos - vW, uLogoZ) / (abs(den) > 1e-3 ? den : 1e-3);
   if (tp > 0.0 && vR.z < 0.5) {
