@@ -114,13 +114,14 @@ vec4 qbasis(vec3 x, vec3 y, vec3 z) {
 }
 float opened(int k) { return smoothstep(0.12, 0.88, clamp(uOpen - float(k), 0.0, 1.0)); }
 
-/** Dust: a few glints far out in the dark. */
+/** Dust: a few glints far out in the dark. The swarm itself is still in the gift. */
 Place dust(uint id) {
   Place c;
+  if (id < 1024u) { c.p = vec3(0.0, -1.1, 0.0); c.q = uPose; c.a = vec3(0.0); c.l = 0.0; c.h = 0.5; c.s = 1.0; c.late = 0.0; return c; }
   float r = 5.0 + 34.0 * sqrt(rnd(id, 0u)), a = rnd(id, 1u) * TAU + uFlow * 0.02;
   c.p = vec3(sin(a) * r, ${FLOOR.toFixed(2)} + 0.2 + 16.0 * rnd(id, 2u) * rnd(id, 3u), cos(a) * r);
   c.q = qaxis(normalize(vec3(rnd(id, 4u), rnd(id, 5u), rnd(id, 6u)) - 0.499), uFlow * (0.3 + rnd(id, 7u)) + float(id));
-  c.a = vec3(0.022, 0.05, 0.022) * (0.5 + rnd(id, 8u)) * step(float(id), 700.0);
+  c.a = vec3(0.022, 0.05, 0.022) * (0.5 + rnd(id, 8u)) * step(float(id), 1724.0);
   c.l = 0.25; c.h = rnd(id, 9u); c.s = 1.0; c.late = rnd(id, 10u);
   return c;
 }
@@ -493,7 +494,9 @@ void main() {
     vec3 thru = b2 * 0.55 + (uKA * b1 + uKC * 1.6 * b3) * 0.45;
     float F = schlick(c, 0.07);
     float film = 1.6 * (1.0 - c) + vI.y * 1.7 + dot(vW, vec3(0.045, 0.07, 0.03)) + uTime * 0.035;
-    vec3 rain = spectrum(abs(fract(film) * 2.0 - 1.0));
+    // (the palette's own colours, and as on opal a little of every other)
+    vec3 opal = 0.5 + 0.5 * cos(TAU * (vec3(0.0, 0.33, 0.67) + film * 1.3));
+    vec3 rain = spectrum(abs(fract(film) * 2.0 - 1.0)) + opal * opal * 0.20;
     vec3 g = thru * mix(vec3(1.0), pure, 0.45) * 0.8 + lit(reflect(V, N), vW) * F * 1.2
            + rain * uRainbow * (0.06 + 0.75 * F + 0.10 * soft);
     col = mix(col, g, uGlass);
@@ -815,7 +818,7 @@ void main() {
   // the first is the one white beam that falls in from above; the others are what the logo makes of it
   bool in0 = position.z < 0.5;
   float a = in0 ? PI * 0.5 : position.z / ${BEAMS}.0 * TAU + uBeams.y * (mod(position.z, 2.0) < 0.5 ? 1.0 : -0.62) + 0.13;
-  float r = 0.4 + 30.0 * position.y, w = in0 ? 0.035 * position.x : mix(0.05, uBeams.z, smoothstep(0.0, 1.0, position.y)) * position.x;
+  float r = 0.4 + 30.0 * position.y, w = in0 ? 0.055 * position.x : mix(0.05, uBeams.z, smoothstep(0.0, 1.0, position.y)) * position.x;
   float b = a + w * (0.4 + 0.6 * position.y);
   vec3 p = uHeartAt + (uRight * cos(b) + uUp * sin(b)) * r + uFwd * (1.5 + 0.25 * r);
   vB = position;
@@ -824,7 +827,7 @@ void main() {
 const BEAM_FS = /* glsl */ `
 varying vec3 vB;
 uniform vec4 uBeams;
-uniform float uPulse;
+uniform float uPulse, uFloor;
 ${LIGHT}
 void main() {
   float u = vB.x * 0.5 + 0.5, r = vB.y;
@@ -835,6 +838,7 @@ void main() {
   bool in0 = vB.z < 0.5;
   vec3 split = mix(mix(uKA, vec3(1.0), 0.3) * 0.7, spectrum(u) * 1.6, in0 ? 0.0 : smoothstep(0.05, 0.26, r));
   float fall = smoothstep(0.0, 0.05, r) * (in0 ? 0.9 * exp(-r * 1.2) : exp(-r * 2.4));
+  if (in0) on = uFloor;   // (it falls into the hall, not into the open flower)
   gl_FragColor = vec4(split * edge * streak * fall * on * uBeams.x * (0.7 + 0.5 * uPulse), 1.0);
 }`;
 
@@ -1045,6 +1049,8 @@ export function lookOf(s: Told, n: Now): Look {
 export function between(was: Look, to: Look, m: number): Look {
   const o = Object.assign({}, to);
   (Object.keys(to) as Array<keyof Look>).forEach(function (k) { o[k] = lerp(was[k], to[k], m); });
+  // the gift is gone soon after it opened into the swarm
+  if (to.gift === 0) o.gift = lerp(was.gift, 0, Math.min(1, m * 2.5));
   // round by the shorter way
   o.az = to.az + Math.atan2(Math.sin(was.az - to.az), Math.cos(was.az - to.az)) * (1 - m);
   return o;
@@ -1055,6 +1061,8 @@ const GONE: Partial<Look> = {
   dist: 11, el: 0.10, aimY: -0.95, roll: 0, leanX: 0, leanY: 0, logo: 0.10, logoY: -1.12, hot: 1.0, cut: 0, gift: 1.25, giftY: -1.66, open: 0, etch: 6, seam: 5, blade: 2.8, rays2: 0.5, dark: 0.7,
   glass: 0, rainbow: 0, beams: 0, floor: 1, stars: 0.6, nebula: 0.3, room: 0.7, heart: 0.6, shafts: 0.3, glints: 0.2, motes: 0.3, pull: 0.5, scatter: 0, dim: 0, bloom: 0.65,
 };
+/** What lights the gift as it takes everything back; coming in, it is as dark as the story has it. */
+const LIT: Array<keyof Look> = ['seam', 'etch', 'hot', 'blade', 'rays2', 'dark', 'shafts', 'bloom'];
 /**
  * The scene's exit at `x` (0..1): everything goes back into the gift, and the gift into the dark. `coming`: its entrance,
  * the same way back, but it begins with the gift standing there unlit under the stars: the page fades it in, and
@@ -1063,11 +1071,10 @@ const GONE: Partial<Look> = {
 export function leaving(L: Look, x: number, coming = false): Look {
   if (!(x > 0)) return L;
   const o = Object.assign({}, L), m = ease(x / 0.72), out = 1 - ease((x - 0.72) / 0.28);
-  (Object.keys(GONE) as Array<keyof Look>).forEach(function (k) { o[k] = lerp(L[k], GONE[k]!, m); });
-  // at the end its own light goes out
-  o.seam *= out; o.etch *= out; o.hot *= out;
+  (Object.keys(GONE) as Array<keyof Look>).forEach(function (k) { if (!coming || LIT.indexOf(k) < 0) o[k] = lerp(L[k], GONE[k]!, m); });
   if (coming) return o;
-  o.room *= out; o.stars *= out; o.nebula *= out; o.shafts *= out;
+  // at the end its own light goes out
+  o.seam *= out; o.etch *= out; o.hot *= out; o.room *= out; o.stars *= out; o.nebula *= out; o.shafts *= out;
   o.dim = Math.max(o.dim, 1 - out);
   return o;
 }
@@ -1303,7 +1310,7 @@ export class FractalPyramid implements Scene {
     this.look = leaving(L, x, !(f.exit > 0));
     this.draw(f, s, this.look, beat, phase, x, inten);
     this.patterns(beat, now.variant, inten, 1 - Math.exp(-db * 7.5));
-    this.passes();
+    this.passes(first);
   }
 
   /** The crystals go to another formation, in so many beats (0: they are there). */
@@ -1407,8 +1414,11 @@ export class FractalPyramid implements Scene {
     u.uPat.value.set(P[0], P[1], P[2], P[3]);
   }
 
-  /** The passes of its own: where the crystals stand, what is behind the glass, what the floor sees. */
-  passes(): void {
+  /**
+   * The passes of its own: where the crystals stand, what is behind the glass, what the floor sees (only while there is
+   * a floor, and once as it enters: the page's warm-up draws that frame, so the GPU has every pipeline before the show).
+   */
+  passes(all: boolean): void {
     const r = pageRenderer;
     if (!r) return;
     const was = r.getRenderTarget(), auto = r.autoClear;
@@ -1419,7 +1429,7 @@ export class FractalPyramid implements Scene {
     this.u.uView.value.set(this.behindRt.width, this.behindRt.height);
     r.setRenderTarget(this.behindRt);
     r.render(this.behindScene, this.camera);
-    if (this.u.uFloor.value > 0.004) { r.setRenderTarget(this.mirrorRt); r.render(this.mirrorScene, this.camera); }
+    if (all || this.u.uFloor.value > 0.004) { r.setRenderTarget(this.mirrorRt); r.render(this.mirrorScene, this.camera); }
     this.u.uView.value.copy(U.uRes.value);
     r.autoClear = auto;
     r.setRenderTarget(was);

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { warmFrame } from '../src/visualizer/warmup';
 import { between, COUNT, FORM, FractalPyramid, fractalPyramid, FULL, leaving, Look, lookOf } from '../src/visualizer/scenes/fractal-pyramid';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
@@ -372,9 +373,9 @@ test('Fractal Pyramid leaves from any chapter: everything goes into the gift, th
       finite(a, chapter + ' ' + side + ' ' + x);
       if (side === 'exit' && i > 0 && i <= N) { assert.ok(a.look.dim >= out - 1e-9 || chapter === 'build', 'lighter again at ' + x); out = a.look.dim; }
       if (i === N) {
-        assert.ok(a.u.uAway.value === 1 && a.look.seam < 1e-9 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': the gift is shut at the end');
+        assert.ok(a.u.uAway.value === 1 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': the gift is shut at the end');
         // gone, it is dark; about to come in, the gift stands there under the stars
-        if (side === 'exit') assert.ok(a.look.dim > 0.999 && a.look.room < 1e-9, chapter + ': dark at the end');
+        if (side === 'exit') assert.ok(a.look.dim > 0.999 && a.look.room < 1e-9 && a.look.seam < 1e-9, chapter + ': dark at the end');
         else assert.ok(a.look.dim < 0.9 && a.look.room > 0.5 && a.look.stars > 0.5, chapter + ': there at the start');
       }
     }
@@ -405,4 +406,14 @@ test('Fractal Pyramid, leaving is a pure function that goes evenly: no value tak
       for (let i = 1; i < v.length; i++) assert.ok(Math.abs(v[i] - v[i - 1]) <= 0.05 * range + 1e-9, chapter + ' ' + k + ' at ' + i);
     }
   }
+});
+
+test('Fractal Pyramid: the page\'s warm-up draws every pass of its own, also the mirror that only some chapters need', function () {
+  const s = fresh(), asked: boolean[] = [];
+  s.passes = function (all: boolean) { asked.push(all); };
+  const live = frame('groove', 8, 8, {}, false);
+  s.update(warmFrame(live));
+  s.update(live);
+  assert.deepEqual(asked, [true, false]);
+  assert.equal(s.passScenes().length, 3);
 });
