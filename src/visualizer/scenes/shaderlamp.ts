@@ -521,10 +521,10 @@ vec3 hash33(vec3 p) {
   p += dot(p, p.yxz + 33.33);
   return fract((p.xxy + p.yxx) * p.zyx);
 }
-// Dust in the lamp's light: one mote in some of the cells of a world grid, found by
-// walking the cells the ray crosses, so each mote stays put as the camera flies through.
+// Dust in the lamp's light: two motes in every cell of a world grid, found by walking the cells the ray crosses, so
+// each mote stays put as the camera flies through.
 vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
-  const float CS = 0.17;
+  const float CS = 0.27;
   vec3 acc = vec3(0.0);
   vec3 p = ro / CS;
   vec3 cell = floor(p);
@@ -532,24 +532,24 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-4));
   vec3 tm = (cell + max(st, 0.0) - p) * st * inv;   // cell units
   float pixK = 2.0 / (uRes.y * uFocal);
-  for (int i = 0; i < 18; i++) {
+  for (int i = 0; i < 12; i++) {
     vec3 h = hash33(cell);
-    if (h.x < 0.62) {
-      vec3 m = (cell + 0.2 + 0.6 * fract(h.yzx * 57.31 + h.zxy * 13.7)) * CS;
-      m += 0.012 * sin(TAU * (h.yzx + uFlow));            // a slow drift, periodic with the flow
-      vec3 w = m - ro;
-      float al = dot(w, rd);
-      if (al > 0.03 && al < tmax) {
-        float dd = length(w - rd * al);
+    for (int k = 0; k < 2; k++) {
+      vec3 w = (cell + 0.06 + 0.88 * h) * CS + 0.012 * sin(TAU * (h.yzx + uFlow)) - ro;   // a slow drift, periodic with the flow
+      float al = dot(w, rd), dd2 = dot(w, w) - al * al, s = max(0.0042, al * pixK);
+      if (al > 0.03 && al < tmax && dd2 < s * s) {
+        vec3 m = ro + w;
+        float dd = sqrt(max(dd2, 0.0));
         float rad = 0.0014 * (0.5 + h.y) + 0.0022 * (1.0 - smoothstep(0.05, 0.3, al));   // near motes blur into discs
-        float s = max(rad, al * pixK);
-        float k = rad / s;
-        float disc = (1.0 - smoothstep(s * 0.6, s, dd)) * k * k * mix(1.0, 0.45, 1.0 - smoothstep(0.05, 0.2, al));
+        s = max(rad, al * pixK);
+        float f = rad / s;
+        float disc = (1.0 - smoothstep(s * 0.6, s, dd)) * f * f * mix(1.0, 0.45, 1.0 - smoothstep(0.05, 0.2, al));
         float lit = 0.12 + 1.6 / (1.0 + dot(m - uLogoPos, m - uLogoPos) * 10.0);
         if (uMove > 0.0) lit *= reach(m).x;                 // beyond the lamp's reach the dust is dark too
         float tw = 0.55 + 0.45 * sin(h.z * 60.0 + uTime * (2.0 + 6.0 * h.y));
         acc += mix(lampC, vec3(1.0), 0.4 * h.z) * disc * lit * tw * lampPow * (0.5 + 0.8 * uHigh);
       }
+      h = fract(h.zxy * 7.31 + 0.37);
     }
     float tn = min(tm.x, min(tm.y, tm.z));
     if (tn * CS > tmax) break;
@@ -571,8 +571,9 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
   vec3 tm = (cell + max(st, 0.0) - p) * st * inv;
   float pixK = 2.0 / (uRes.y * uFocal);
   for (int i = 0; i < 14; i++) {
-    vec3 h = hash33(cell + 3.7);
-    if (h.x < uSmall.y) {
+    float is = hash21(cell.xy + cell.z * vec2(17.31, 5.77));      // is there one here at all
+    if (is < uSmall.y) {
+      vec3 h = hash33(cell + 3.7);
       vec3 g = hash33(cell + 11.1);
       vec3 m = (cell + 0.25 + 0.5 * g) * CS + 0.05 * sin(TAU * (g.zxy + uDrift * 4.0));
       float R = 0.028 + 0.026 * h.y;
@@ -591,7 +592,7 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
         vec3 ml = (m - uCamPos) * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
         vec2 on = (el + ml * (ml.z < -1e-4 ? min(-el.z / ml.z, 40.0) : 40.0)).xy / uLogoScale;
         cov *= smoothstep(0.06, 0.3, length(max(abs(on) - vec2(1.0, 0.2), 0.0)));
-        cov *= smoothstep(0.0, 0.07, uSmall.y - h.x);           // more or fewer of them: each fades in and out
+        cov *= smoothstep(0.0, 0.07, uSmall.y - is);           // more or fewer of them: each fades in and out
         if (cov > 0.0) {
           float hit = (-B - sqrt(max(R * R - near * near, 0.0) * A)) / A;
           vec3 c = rd * hit - w;                              // from its middle to the hit
@@ -739,7 +740,7 @@ void main() {
     vec3 nb = n - (eu * h.x + ev * h.y) * 4.5 - (eu * g2.x + ev * g2.y) * 0.22;
     nb /= max(length(nb), 1e-4);
 
-    float ao = clamp(0.35 + map(p + n * 0.05) * 5.0, 0.0, 1.0) * clamp(0.25 + map(p + n * 0.22) * 3.4, 0.0, 1.0);
+    float ao = clamp(0.14 + map(p + n * 0.15) * 5.2, 0.0, 1.0);
     float ndv = clamp(dot(nb, -d), 0.0, 1.0);
     // how far down a side vessel
     float down_ = uMore.y > 0.01 ? smoothstep(0.12, 1.1, length(vec2(rho - 1.0, q.y)) - uBody.x) * smoothstep(-0.12, 0.02, vessels(q)) : 0.0;
