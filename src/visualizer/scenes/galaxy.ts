@@ -2123,7 +2123,7 @@ export class Galaxy implements Scene {
     const B = heartAt(this.bAt, this.enc.path, eB).add(u.uBFar.value);
     const near = this.bVis * smooth(-1.5, 6, eB) * (1 - smooth(ENC_HIT, ENC_HIT + 1.5, eB));
     u.uTide.value.set(B.x, B.z, 0.5 * near, B.y);
-    u.uBridge.value = this.bVis * smooth(0, 7.5, eB) * (1 - smooth(ENC_HIT - 0.5, ENC_HIT + 0.5, eB));
+    u.uBridge.value = smooth(0.1, 0.45, lv.rise) * this.bVis * smooth(0, 7.5, eB) * (1 - smooth(ENC_HIT - 0.5, ENC_HIT + 0.5, eB));
     const cr = Math.cos(this.rotA), sr = Math.sin(this.rotA);
     const turn = (v: THREE.Vector3): THREE.Vector3 => v.set(cr * v.x - sr * v.z, v.y, sr * v.x + cr * v.z);
     turn(B);

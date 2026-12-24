@@ -382,3 +382,25 @@ test('Galaxy: a layer of added light is laid over by its light alone: its alpha 
   }
   for (const k of ['disc', 'cloud']) assert.ok(!('BEHIND' in (((g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial).defines || {})), k + ' needs its alpha: what shines through it');
 });
+
+test('Galaxy: from any chapter into any other, on the beat or between two, nothing seen comes or goes in one frame but with a drop', function () {
+  // what the frame is made of, without the kick's own pulse (the kick is held still; the ring on each bar's first beat is a pulse too)
+  const names = ['uLogoOn', 'uVeil', 'uBurst', 'uRays', 'uDeep', 'uBeacon', 'uCloud', 'uCloudGlow', 'uMeteors', 'uNebI', 'uDisc', 'uDim', 'uRiver', 'uMerge', 'uBurn', 'uCrack', 'uPops', 'uGrow', 'uBVis', 'uBridge', 'uWaveI', 'uSpikes', 'uForm', 'uOthI', 'uBlaze', 'uTails', 'uShade'];
+  const read = function (): number[] {
+    return names.map(function (k) { return g.u[k].value as number; }).concat([s.bloom * 2, s.split, s.camera.fov / 30, logoWidth() * 2, g.lv.moon, (g.lv.moon > 0.5 ? 2 * g.lv.moon - 1 : 0) * (g.u.uSunA.value as THREE.Vector3).dot(g.u.uMoonU.value as THREE.Vector3)]); // (half way up it is still under the frame)
+  };
+  const more = ['bloom', 'split', 'the lens', 'the logo\'s width', 'the moon', 'the light over the moon'];
+  const bad: string[] = [];
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const half of [0, 0.5]) for (const start of [0, 30]) {
+    if (a === b || b === 'drop') continue;
+    const still = { kick: 0, beat: 0, intensity: 0.8 }, drops = a === 'drop' || a === 'peak' ? 1 : 0;
+    enter(100 + half, 2); play(a, 20, { len: 64, drops, audio: still });
+    let was = read();
+    play(b, 6, { len: 64, start, drops, audio: still, each: function () {
+      const now = read();
+      now.forEach(function (v, i) { if (Math.abs(v - was[i]) > 0.13) bad.push(a + ' > ' + b + (half ? ' between two beats' : '') + (start ? ' into its middle' : '') + ': ' + (names[i] || more[i - names.length]) + ' ' + was[i].toFixed(2) + ' > ' + v.toFixed(2)); });
+      was = now;
+    } });
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 20), []);
+});
