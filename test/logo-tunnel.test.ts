@@ -472,6 +472,24 @@ test('Logo Tunnel: a long chapter goes somewhere: early, middle and late are thr
   assert.ok(look('outro', 0.95, 120).dist > look('outro', 0.05, 120).dist + 1);
 });
 
+test('Logo Tunnel: where we see out, up is up: however the groove has rolled the camera, it comes upright, and gently', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  let last = 0, rolled = 0;
+  for (let beat = 0; beat < 160; beat += per) {
+    const story = beat < 100 ? told('groove', beat, 100) : beat < 144 ? told('breakdown', beat - 100, 44) : told('build', beat - 144, 16);
+    s.update(at(bpm, beat, dt, { story, variant: 2 }));                 // the look whose camera rolls the most
+    const m = ownUniforms(s).uCamRot, roll = Math.atan2(m[1], m[4]);
+    if (beat < 100) rolled = Math.max(rolled, Math.abs(roll));
+    else {
+      let step = Math.abs(roll - last); if (step > Math.PI) step = Math.abs(step - 2 * Math.PI);
+      assert.ok(step < 0.02, 'it swings by ' + step + ' in a frame at beat ' + beat);
+    }
+    if (beat > 118) assert.ok(Math.abs(roll) < 0.5, 'rolled by ' + roll.toFixed(2) + ' at beat ' + beat);
+    last = roll;
+  }
+  assert.ok(rolled > 2.5, 'the groove did roll it: ' + rolled);
+});
+
 // ---- What a live set does to a show ----
 
 /** The music's clock where the bars were set anew: beat `beat` of beatPos is beat `count` of the phrase count (a.beatIndex). */

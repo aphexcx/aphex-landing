@@ -111,11 +111,15 @@ vec3 seabed(vec3 rd) {
   vec2 q = vec2(0.0);
   for (int i = 0; i < 4; i++) {                       // (a few steps toward where the ray meets the hills)
     q = uCamPos.xz + rd.xz * k + vec2(0.0, uDist);
-    h = textureLod(uNoise, q * (2.0 / 256.0), 0.0).r * 9.0 + textureLod(uNoise, q * (9.0 / 256.0), 1.0).g * 1.6;
+    vec2 g = q * (2.0 / 256.0);                       // (four taps of a small copy: round hills, no fine noise in the lines)
+    h = (textureLod(uNoise, g + vec2(0.008, 0.004), 2.6).r + textureLod(uNoise, g + vec2(-0.004, 0.008), 2.6).r
+       + textureLod(uNoise, g + vec2(-0.008, -0.004), 2.6).r + textureLod(uNoise, g + vec2(0.004, -0.008), 2.6).r) * 2.9;
     k = mix(k, max(H + 3.5 - h, 1.0) / max(-rd.y, 1e-3), 0.75);
   }
-  float c = h * 1.3, f = max(fwidth(c), 1e-4);
-  float line = ss(0.05 + f, 0.0, abs(fract(c) - 0.5)) * 0.05 / (0.05 + f);
+  // its lines of height, as on a chart: thin ones, and every fourth a strong one
+  float c = h * 2.6, f = max(fwidth(c), 1e-4);
+  float strong = step(mod(floor(c), 4.0), 0.5);
+  float line = ss(0.05 + f, 0.0, abs(fract(c) - 0.5)) * 0.05 / (0.05 + f) * (0.45 + 0.9 * strong);
   vec2 g = q * 0.5, cell = mod(floor(g), 2048.0);
   float n = hash12(cell);
   float lamp = step(0.86, n) * exp(-dot(fract(g) - 0.5, fract(g) - 0.5) * 60.0) * (0.55 + 0.45 * sin(uTime * 0.8 + n * 90.0));
@@ -317,7 +321,7 @@ void main() {
     vec2 e = vec2((s - 0.232) * 11.0, (side - 0.262) * 6.0);
     float eye = ss(0.16, 0.09, length(e)), ring = ss(0.05, 0.0, abs(length(e) - 0.24));
     col = mix(col, vec3(0.0), max(mouth, eye) * 0.9 * (1.0 - small));
-    col += pale * ring * 0.5 * (1.0 - small);
+    col += pale * ring * 0.2 * (1.0 - small);
     // lights on its back, like stars, and one line of them down its side
     vec2 g = vec2(s * 30.0, side * 26.0), cell = floor(g), c = fract(g) - 0.5;
     float h = hash12(cell + uLife.z * 7.0);
@@ -1089,7 +1093,7 @@ void main() {
     // an iridescent sheen that travels across the face
     float ir = qh.x * 1.7 + fres * 5.0 + uTime * 0.35;
     lc += mix(mix(uColA, uColB, 0.5 + 0.5 * sin(ir)), uColC, 0.5 + 0.5 * sin(ir * 0.7 + 2.0)) * face * 0.045;
-    col = lc * (1.0 - 0.96 * min(1.0, uFlash.x * 1.6));
+    col = lc * (1.0 - 0.97 * min(1.0, uFlash.x * 4.0));
     alpha = 1.0;
   } else if (dmin < 0.03) {
     // just missed: soft neon spill and an antialiased edge
@@ -1235,7 +1239,7 @@ const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.35, ground: 0.75, g
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 2.95, size: 2.2, face: 0.7, ground: 0.85, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
   streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.6, sun: 1.25, mouth: 0.8, portal: 0.7, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0, cross: 0 });
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
-  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, escort: 1, cross: 0, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
+  ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, escort: 1, cross: 0, alive: 1.9, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
 const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, escort: 0, split: 0.3 }, PEAK);
 const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.3, air: 0.08, dusk: 0.08, depth: 0.15, motes: 1, streak: 0.04, wake: 0, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 1, ahead: 1, cross: 1, alive: 0.8, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
@@ -1297,7 +1301,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
     case 'drop': {
       const l = blend(DROP, PEAK, smooth01((inn - 3) / 12));
       // the logo slams in, overshoots and holds
-      l.dist -= 0.5 * Math.exp(-inn * 1.6) * Math.cos(inn * 2.4);
+      l.dist -= 0.2 * Math.exp(-inn * 1.6) * Math.cos(inn * 2.4);
       l.escort = smooth01((inn - 12) / 4);           // (its four bars are the logo's and the light's alone)
       l.air = 0.12 + 0.88 * smooth01((inn - 0.5) / 7);
       return l;
@@ -1789,7 +1793,7 @@ export class LogoTunnel implements Scene {
     const L = this.tell(s, inBar, dBeat);
     this.fresh = false;
     const since = this.sinceDrop * 60 / bpm;
-    const bang = since < 1.5 ? Math.exp(-since / 0.075) : 0;
+    const bang = since < 1.5 ? Math.exp(-since * since / 0.0125) : 0;   // full for a few frames, then gone
     this.bloom = L.bloom * (1 - 0.7 * bang);
     this.split = L.split;
 
@@ -1878,10 +1882,13 @@ export class LogoTunnel implements Scene {
     const calm = 0.35 + 0.65 * Math.min(1, int);
     const inside = 1 - open;
     const D = Math.max(1, L.dist);
-    // the camera rolls slowly in the tunnel; with no walls round it, it comes upright by the short way
-    this.roll += dt * (0.05 + this.spin * 0.45 * calm) * this.rollDir * Math.min(1, L.pace) * inside;
+    // the camera rolls slowly between walls of steel; where we see out it comes upright by the short way, gently (at
+    // the drop at once): the light falls from above and the seabed is below
+    const out = Math.max(open, clamp01(L.glass));
+    this.roll += dt * (0.05 + this.spin * 0.45 * calm) * this.rollDir * Math.min(1, L.pace) * (1 - out);
     this.roll -= Math.PI * 2 * Math.round(this.roll / (Math.PI * 2));
-    this.roll *= Math.exp(-dt * 1.4 * open);
+    const fast = mix(0.55, 9, clamp01(open * 2 - 1)) * dt;
+    this.roll -= Math.max(-fast, Math.min(fast, this.roll * (1 - Math.exp(-dt * 1.4 * out))));
     const orbA = t * 0.35 * this.rollDir;
     const sway = L.sway, wide = mix(1, 0.8, open);
     const sh = 0.05 * L.shake;
@@ -1923,7 +1930,8 @@ export class LogoTunnel implements Scene {
     const over = this.figure === 1 ? smooth01(inBar / 1.6) * Math.PI * 2 : 0;
     const tilt = this.figure === 2 ? Math.sin(inBar / 4 * Math.PI) * 0.3 * this.side : 0;
     const about = (this.figure === 3 ? smooth01(inBar / 4) * Math.PI * 2 : 0) + L.turn * 0.55 * Math.sin(count / 32 * Math.PI * 2);
-    this.euler.set(Math.sin(t * 0.37) * 0.1, Math.sin(t * 0.29) * 0.2, roll + Math.sin(t * 0.25) * 0.04 + tilt);
+    const square = 1 - 0.85 * Math.exp(-this.sinceDrop * 0.4);   // (at the drop it stands square to us)
+    this.euler.set(Math.sin(t * 0.37) * 0.1 * square, Math.sin(t * 0.29) * 0.2 * square, roll + Math.sin(t * 0.25) * 0.04 + tilt);
     this.m4b.makeRotationFromEuler(this.euler);
     // the turns are about the logo's own axes (after its roll), so it spins upright on screen whatever the camera's roll
     this.m4b.multiply(this.m4c.makeRotationY(turn + about));
