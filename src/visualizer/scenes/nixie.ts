@@ -243,7 +243,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>): number {
  */
 export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
   const b = Math.max(0, s.beatsIn), again = s.drops > 0, shot = shotNo(s, variant);
-  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.8; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
+  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
   o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
   switch (s.chapter) {
     case 'intro': {
@@ -1402,7 +1402,7 @@ vec3 inGas(float pick) { return mix(NEON, mix(lamp(uColB), lamp(uColA), step(0.5
 vec3 inFog(vec3 d) {
   vec3 low = inGas(0.2), deep = lamp(mix(uColC, uColB, 0.35));
   float up = d.y;
-  return low * 0.105 * exp(-sq(max(up + 0.40, 0.0) * 2.9)) + deep * (0.012 + 0.018 * smoothstep(-0.1, 0.8, up)) + low * 0.024 * exp(-dot(d.xy - vec2(0.0, 0.06), d.xy - vec2(0.0, 0.06)) * 9.0);
+  return low * 0.075 * exp(-sq(max(up + 0.40, 0.0) * 2.9)) + deep * (0.012 + 0.018 * smoothstep(-0.1, 0.8, up)) + low * 0.024 * exp(-dot(d.xy - vec2(0.0, 0.06), d.xy - vec2(0.0, 0.06)) * 9.0);
 }
 float inDim(float dist) { return exp(-dist * 0.036); }
 // one burns, then another: each has its turn, slowly
