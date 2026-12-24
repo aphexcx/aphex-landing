@@ -639,7 +639,8 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     float dist = length(o), y = 2.0 * x - 1.0;
     float r = (0.013 + 0.006 * h + 0.05 * y * y * y * y) * uMore.x * smoothstep(0.1, 0.9, t), px = t * pixK;
     float cov = (1.0 - smoothstep(max(r - px, 0.0), r + px, dist)) * min(1.0, r / px) * smoothstep(0.0, 0.03, x) * (1.0 - smoothstep(0.03, 0.08, abs(past)));
-    cov *= smoothstep(0.0, 0.16, tmax - t);                    // it grows out of what it meets
+    float root = 1.0 - smoothstep(0.0, 0.5, tmax - t);         // it grows out of what it meets
+    cov *= smoothstep(0.0, 0.3, tmax - t);
     if (cov < 0.004) continue;
     vec3 Q = S + vec3(0.0, 0.0, -0.2);                         // in the world
     vec3 e = rd - T * dot(rd, T);
@@ -652,7 +653,7 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     // its fibres, twisted along it
     float fibre = 0.75 + 0.25 * sin(x * 210.0 + 9.0 * asin(clamp(dot(o, vec3(-di.y, 0.0, di.x)) / max(r, 1e-5), -1.0, 1.0)) + k);
     float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 16.0);
-    vec3 c = body * (0.05 + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
+    vec3 c = body * (0.09 + 0.16 * root * (1.0 + uAwake.z) + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
     c += light * (0.35 * edge * fall * power + uAwake.z * (0.12 * edge + 0.85 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
     c += lampC * pow(max(dot(reflect(rd, n), l), 0.0), 30.0) * fall * power * 1.2;
     // (never over the letters, as the cells)
@@ -803,7 +804,7 @@ void main() {
   float lb = dot(L, d), lc = sqrt(max(dot(L, L) - lb * lb, 0.0) + 0.02 + 0.12 * uLogoScale * uLogoScale);
   float te = min(t, 8.0);
   float glow = (atan((te - lb) / lc) + atan(lb / lc)) / lc;
-  col += mix(lampC, veinC, 0.55) * glow * uLight.w * lampPow * 0.022 * gain;
+  col += mix(lampC, veinC, 0.55) * glow * uLight.w * lampPow * 0.022 * gain * (uMove > 0.0 ? mix(0.3, 1.0, clamp(uReach, 0.0, 1.0)) : 1.0);   // (it thins out as the lamp does)
 
   // ---- the logo ----
   vec3 lo = (r - uLogoPos) * uLogoRot / uLogoScale;
