@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMap, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
-import { barOf, clock, picture, scaleOf, sheet } from '../tools/map-drawing';
+import { barOf, clock, correctionOf, picture, scaleOf, sheet, unusable } from '../tools/map-drawing';
 import { madeUp, phrasesOf, Section } from './made-up-tracks';
 
 const TRACK: Section[] = [['drums', 16], ['full', 32], ['pads', 32], ['full', 48], ['drums', 16]];
@@ -48,8 +48,43 @@ test('a boundary the map doubts is marked, a sure one is not', function () {
     return (picture({ a, m, nr: 1 }).match(/class="doubt/g) || []).length;
   };
   assert.equal(doubts(0.95), 0);
-  assert.equal(doubts(0.6), m.chapters.length - 1, 'half sure: every boundary but the track\'s own beginning');
-  assert.equal(doubts(0.3), m.chapters.length - 1);
+  // the track's own beginning is no boundary, and a peak's is just the drop's and 16 beats
+  const lines = m.chapters.filter(function (c, i) { return i > 0 && c.chapter !== 'peak'; }).length;
+  assert.equal(doubts(0.6), lines, 'half sure: every boundary');
+  assert.equal(doubts(0.3), lines);
+});
+
+test('two drops close together: their flags, and the tags of what lies between them, do not touch', function () {
+  const a = madeUp([['drums', 120], ['full', 32], ['pads', 8], ['full', 12], ['pads', 8], ['full', 32], ['drums', 60]]), m = buildMap(a);
+  assert.equal(m.chapters.filter(function (c) { return c.chapter === 'drop'; }).length, 2, 'the track has two drops');
+  m.chapters.forEach(function (c) { c.confidence = 0.4; });
+  const boxes = (picture({ a, m, nr: 1 }).match(/data-box="[^"]+"/g) || []).map(function (g) { return g.slice(10, -1).split(' ').map(Number); });
+  assert.ok(boxes.length >= 8, 'flags and tags: ' + boxes.length);
+  boxes.forEach(function (p, i) {
+    boxes.slice(i + 1).forEach(function (q) {
+      assert.ok(p[2] <= q[0] || q[2] <= p[0] || p[3] <= q[1] || q[3] <= p[1], `${p} touches ${q}`);
+    });
+  });
+});
+
+test('a map as a correction to edit: written back as it is it gives the same chapters, one bar changed only that one', function () {
+  const a = madeUp(TRACK, { pickup: 2 }), m = buildMap(a), c = correctionOf(a, m);
+  const starts = function (x: TrackMap): number[] { return x.chapters.map(function (k) { return k.fromBeat; }); };
+  const again = buildMap(a, [c]), want = starts(m);
+  assert.equal(again.source, 'corrected');
+  assert.deepEqual(again.chapters.map(function (k) { return k.chapter; }), m.chapters.map(function (k) { return k.chapter; }));
+  assert.deepEqual(starts(again), want);
+  c.starts[1].bar += 4;
+  want[1] += 16;
+  assert.deepEqual(starts(buildMap(a, [c])), want);
+});
+
+test('a slip in the corrections file is named', function () {
+  assert.deepEqual(unusable([{ id: 'A|B|100', starts: [{ chapter: 'drop', bar: 9 }] }]), []);
+  const slips = unusable([{ starts: [] }, { id: 'A|B|100' }, { id: 'C|D|100', starts: [{ chapter: 'brakedown', bar: 9 }, { chapter: 'drop', bar: 0 }] }]);
+  assert.equal(slips.length, 4, slips.join('; '));
+  assert.ok(slips[2].includes('brakedown') && slips[2].includes('C|D'), slips[2]);
+  assert.equal(unusable({}).length, 1);
 });
 
 test('names with signs in them, a track without waveform, phrases or voice, a corrected map', function () {

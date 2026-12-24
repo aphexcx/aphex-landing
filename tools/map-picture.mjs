@@ -6,6 +6,9 @@
 // One picture per track (<nr>.png, in the order given) and one sheet of all of them (sheet.png), each with the SVG it
 // was made from. The analyses are the files the deck bridge's `library` writes. rsvg-convert makes the PNGs.
 //
+// And maps.json: every map as a correction. A correction replaces the whole map of its track, so to change one bar, copy
+// the track's entry from there into ~/.aphex-live/corrections.json and change the bar in it.
+//
 // THE REPO IS PUBLIC AND HIS MUSIC IS NOT: <folder> must lie outside the repo, and the tool refuses one that does not.
 
 import { execFileSync } from 'node:child_process';
@@ -37,7 +40,13 @@ const bundle = await build({
   stdin: { contents: "export * from './tools/map-drawing'; export * from './src/visualizer/story/map';", resolveDir: repo, loader: 'ts' },
   bundle: true, format: 'esm', write: false,
 });
-const { buildMap, readAnalysis, picture, sheet } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const { buildMap, correctionOf, readAnalysis, picture, sheet, unusable } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+
+const slips = unusable(corrections);
+if (slips.length) {
+  console.error('In the corrections file:\n  ' + slips.join('\n  '));
+  process.exit(1);
+}
 
 function write(name, svg) {
   const at = join(folder, name);
@@ -50,4 +59,8 @@ const tracks = files.map(function (file, i) {
 });
 for (const t of tracks) write(String(t.nr).padStart(2, '0'), picture(t));
 write('sheet', sheet(tracks));
-console.log(`${tracks.length} pictures and sheet.png in ${folder}`);
+writeFileSync(join(folder, 'maps.json'), '[\n' + tracks.map(function (t) {
+  const c = correctionOf(t.a, t.m);
+  return ` { "id": ${JSON.stringify(c.id)}, "starts": [\n` + c.starts.map(function (s) { return '   ' + JSON.stringify(s); }).join(',\n') + ' ] }';
+}).join(',\n') + '\n]\n');
+console.log(`${tracks.length} pictures, sheet.png and maps.json in ${folder}`);

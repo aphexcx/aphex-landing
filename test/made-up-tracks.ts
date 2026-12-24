@@ -7,6 +7,9 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
  * drums  the kick, no bass (how a mix version opens and ends)
  * full   the kick and the bass, with the hats and a lead
  * lean   the kick and the bass, and hardly anything over them
+ * most   a groove that lacks a little of its bass, and its lead
+ * half   a groove at about three quarters of its weight
+ * fade   a groove that sinks away
  * pads   no kick, no bass: chords and air
  * hum    no kick, but a bass note held as loud as the groove's
  * perc   no kick, no bass, but hats and claps going on over the pads
@@ -14,7 +17,7 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
  * roll   the kick is back without the bass, and the highs climb: the way up to a drop
  * hush   next to nothing
  */
-export type Sound = 'drums' | 'full' | 'lean' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'hush';
+export type Sound = 'drums' | 'full' | 'lean' | 'most' | 'half' | 'fade' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'hush';
 export type Section = [sound: Sound, bars: number];
 
 export interface Options {
@@ -64,6 +67,9 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
     if (s.sound === 'drums') { l = 75 * kick; m = 45 * click + 8; h = 30 * hat + 4; }
     else if (s.sound === 'full') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 10 + 50 * hat; }
     else if (s.sound === 'lean') { l = 38 + 55 * kick; m = 8 + 25 * click; h = 3 + 12 * hat; }
+    else if (s.sound === 'most') { l = 32 + 48 * kick; m = 12 + 40 * click; h = 6 + 30 * hat; }
+    else if (s.sound === 'fade') { const g = 1 - up; l = g * (38 + 55 * kick); m = g * (25 + 45 * click); h = g * (10 + 50 * hat); }
+    else if (s.sound === 'half') { l = 28 + 41 * kick; m = 25 + 40 * click + wob; h = 10 + 40 * hat; }
     else if (s.sound === 'pads') { l = 18 + wob; m = 42 + wob * 1.5; h = 6; }
     else if (s.sound === 'hum') { l = 64 + wob; m = 32 + wob; h = 4; }
     else if (s.sound === 'perc') { l = 16 + wob; m = 34 + 20 * (Math.floor(beat) % 2 ? click : 0) + wob; h = 8 + 50 * hat; }
@@ -97,7 +103,7 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
 
 /** What rekordbox would label these sections if it were perfect (its labels of the high mood, with their numbers). */
 export function phrasesOf(sections: Section[]): [string, number][] {
-  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', hush: 'Down' };
+  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', most: 'Up 1', half: 'Up 3', fade: 'Outro 2', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', hush: 'Down' };
   const out: [string, number][] = [];
   sections.forEach(([sound, bars], i) => {
     if (bars < 4 && out.length) out[out.length - 1][1] += bars; // a fill has no phrase of its own

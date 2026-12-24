@@ -90,6 +90,36 @@ const CASES: Case[] = [
   { name: 'a track that never winds down: its last 16 bars',
     track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 48]],
     want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a groove at half its weight for 8 bars is still the build',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['half', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the build begins where the kick is back, also when nothing rises',
+    track: [['drums', 16], ['full', 32], ['pads', 20], ['drums', 12], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 69, drop 81, peak 85, outro 113' },
+  { name: '7 bars without kick and bass are a dip, with two half-loud bars before them too',
+    track: [['drums', 16], ['full', 24], ['pads', 7], ['full', 33], ['half', 2], ['pads', 6], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, outro 121' },
+  { name: 'a second break after 8 bars of groove is a dip',
+    track: [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['full', 8], ['pads', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 65, drop 73, peak 77, outro 121' },
+  { name: 'a groove that comes in after a gap, over a bass that was there from the first bar',
+    track: [['most', 23], ['hush', 1], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 25, breakdown 57, build 81, drop 89, peak 93, outro 121' },
+  { name: 'the melody leaves, the kick and the bass go on: the outro is where the bass goes',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['lean', 16], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 129' },
+  { name: 'a fade: the outro begins where it begins',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 40], ['fade', 24]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 121' },
+  { name: 'a last groove that dips to half and comes back is not over',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 24], ['half', 8], ['full', 24]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 121' },
+  { name: 'a long ending: the outro begins where the last groove ends',
+    track: [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['full', 32], ['pads', 8], ['drums', 32]],
+    want: 'intro 1, groove 17, breakdown 49, build 65, drop 73, peak 77, outro 105' },
+  { name: 'silence after a track that never winds down: the last 16 bars that sound',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 48]], o: { tail: 8 },
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
   { name: 'the sound half a beat behind the grid', track: PLAIN, o: { soundLate: 0.5 }, want: PLAIN_MAP },
   { name: 'three beats before the first downbeat', track: PLAIN, o: { pickup: 3, firstMs: 900 }, want: PLAIN_MAP },
   { name: 'silence after the end', track: PLAIN, o: { tail: 6 }, want: PLAIN_MAP },
@@ -126,6 +156,20 @@ test('a phrase settles the bar the waveform leaves open: the bass is back, the k
   };
   assert.equal(drop([['Intro 1', 16], ['Chorus 1', 32], ['Down', 16], ['Up 3', 8], ['Chorus 1', 32], ['Outro 1', 16]]), 'drop 73');
   assert.equal(drop(null), 'drop 74');
+});
+
+test('rekordbox names the intro and the outro where the waveform shows no step', function () {
+  const track: Section[] = [['full', 48], ['pads', 24], ['rise', 8], ['full', 48]];
+  const a = madeUp(track, { phrases: [['Intro 1', 12], ['Chorus 1', 36], ['Down', 24], ['Up 3', 8], ['Chorus 1', 36], ['Outro 1', 12]] });
+  assert.equal(chapters(buildMap(a), a), 'intro 1, groove 13, breakdown 49, build 73, drop 81, peak 85, outro 117');
+  const none = madeUp(track);
+  assert.equal(chapters(buildMap(none), none), 'intro 1, groove 9, breakdown 49, build 73, drop 81, peak 85, outro 113');
+});
+
+test('a phrase settles the first bar of a breakdown: the bass sinks a bar before the kick stops', function () {
+  const track: Section[] = [['drums', 16], ['full', 28], ['half', 1], ['pads', 27], ['rise', 8], ['full', 32], ['drums', 16]];
+  const a = madeUp(track, { phrases: [['Intro 1', 16], ['Chorus 1', 28], ['Down', 28], ['Up 3', 8], ['Chorus 1', 32], ['Outro 1', 16]] });
+  assert.equal(chapters(buildMap(a), a).split(', ')[2], 'breakdown 45');
 });
 
 test('confidence: right phrases raise it, late ones lower it, and a map without a waveform hardly has any', function () {
@@ -259,6 +303,11 @@ test('a correction replaces the computed chapters', function () {
   ]));
   whole(m, a, 'a rough correction');
   assert.equal(chapters(m, a), 'intro 1, breakdown 49, drop 81, peak 85');
+  // typed by hand: a chapter there is no name for, an entry without an id or without starts
+  const slips = [{ starts: [{ chapter: 'drop', bar: 9 }] }, { id: a.id }, null] as unknown as Correction[];
+  m = buildMap(a, fix([{ chapter: 'groove', bar: 9 }, { chapter: 'Drop' as never, bar: 20 }, { chapter: 'brakedown' as never, bar: 30 }]).concat(slips));
+  assert.equal(chapters(m, a), 'intro 1, groove 9');
+  assert.equal(buildMap(a, slips).source, 'computed');
   // the last one for a track wins; another track's, and one that says nothing, change nothing
   m = buildMap(a, fix([{ chapter: 'groove', bar: 1 }]).concat(fix([{ chapter: 'peak', bar: 1 }])));
   assert.equal(chapters(m, a), 'peak 1');

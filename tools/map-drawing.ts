@@ -4,8 +4,8 @@
 // How to read one: the coloured blocks are the chapters; a white column is a drop. A boundary's line is solid where
 // the map is sure, dashed amber where it is half sure, dotted red with a question mark where it guesses.
 
-import { MapChapter, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
-import { Chapter } from '../src/visualizer/story';
+import { Correction, MapChapter, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
+import { Chapter, CHAPTERS } from '../src/visualizer/story';
 
 export interface Track { a: TrackAnalysis; m: TrackMap; nr: number }
 
@@ -82,6 +82,9 @@ function block(c: MapChapter, x0: number, x1: number, y: number, h: number, size
   if (fit >= 11) {
     s += text(x0 + w / 2 - 1, y + (wide ? h * 0.42 : h / 2 + fit * 0.36), Math.floor(fit), name, { fill: ink, bold: true, anchor: 'middle' });
     if (wide) under.forEach(function (u, i) { s += text(x0 + w / 2 - 1, y + h * 0.42 + small * 1.2 * (i + 1), Math.floor(small), u, { fill: ink, anchor: 'middle' }); });
+  } else if (h > 90 && w > 20) { // too narrow: the name stands upright
+    const up = Math.floor(Math.min(20, w - 8, (h - 8) / (name.length * 0.74))), cx = n1(x0 + w / 2 - 1 + up * 0.36), cy = n1(y + h / 2);
+    s += text(Number(cx), Number(cy), up, name, { fill: ink, bold: true, anchor: 'middle', more: ` transform="rotate(-90 ${cx} ${cy})"` });
   }
   return s;
 }
@@ -93,10 +96,22 @@ function edge(c: MapChapter, x: number, y0: number, y1: number, thick: number): 
   return `<path${sure ? '' : ` class="doubt ${half ? 'half' : 'guess'}"`} d="M${n1(x)} ${n1(y0)}V${n1(y1)}" stroke="${col}" stroke-width="${thick}"${dash} fill="none"/>`;
 }
 
+/** The first of some rows in which a box from x0 to x1 touches nothing. It is taken there. */
+function rowFor(rows: number[], x0: number, x1: number): number {
+  let r = 0;
+  while (r < rows.length && rows[r] > x0) r++;
+  rows[r] = x1 + 4;
+  return r;
+}
+/** Something with words on it that must touch nothing of its kind; its box is written down for the test. */
+function label(x0: number, y0: number, x1: number, y1: number, body: string): string {
+  return `<g data-box="${[x0, y0, x1, y1].map(n1).join(' ')}">${body}</g>`;
+}
+
 /** One track, large. */
 export function picture(t: Track): string {
   const { a, m } = t, x = scaleOf(a), end = lengthOf(a), s: string[] = [];
-  const flags = 148, top = 222, high = 110, waveTop = top + high + 16, half = 150, waveEnd = waveTop + 2 * half;
+  const flags = 184, top = 254, high = 110, tags = top + high + 8, waveTop = tags + 62, half = 150, waveEnd = waveTop + 2 * half;
   const phr = waveEnd + 18, voice = phr + 58, bars = voice + 52, mins = bars + 46;
   s.push(text(LEFT, 64, 46, `${t.nr}. ${a.title}`, { bold: true }));
   s.push(text(LEFT, 104, 26, `${a.artist}   ·   ${a.bpm.toFixed(1)} BPM   ·   ${clock(end)}${m.source === 'corrected' ? '   ·   corrected by hand' : ''}`, { fill: SOFT }));
@@ -105,24 +120,25 @@ export function picture(t: Track): string {
   });
 
   // the chapters, and their colour behind the waveform
+  const flagRows: number[] = [], tagRows: number[] = [];
   m.chapters.forEach(function (c, i) {
     const ms = msAt(a, c.fromBeat), x0 = x(ms), x1 = x(msAt(a, c.toBeat)), bar = 'bar ' + barOf(a, c.fromBeat);
     s.push(rect(x0, waveTop, x1 - x0, 2 * half, COLOR[c.chapter], ` fill-opacity="${c.chapter === 'drop' ? 0.28 : 0.16}"`));
     s.push(block(c, x0, x1, top, high, 34, [bar, clock(ms)]));
     if (c.chapter === 'drop') { // too narrow for its own name: a flag over it
-      const fx = x0 + 250 < W ? x0 + 6 : x0 - 246; // near the right edge the flag flies to the left
-      s.push(text(fx, flags + 14, 28, 'DROP', { bold: true }) + text(fx + 86, flags + 14, 22, bar) + text(fx + 86 + bar.length * 11.5, flags + 14, 22, clock(ms), { bold: true }));
+      const fx = x0 + 250 < W ? x0 + 6 : x0 - 246, y = flags - 34 * rowFor(flagRows, fx, fx + 236); // near the right edge it flies to the left
+      s.push(`<path d="M${n1(x0)} ${y - 10}V${top - 8}" stroke="${INK}" stroke-width="2"/>`);
+      s.push(label(fx, y - 10, fx + 236, y + 20, text(fx, y + 14, 28, 'DROP', { bold: true }) + text(fx + 86, y + 14, 22, bar) + text(fx + 86 + bar.length * 11.5, y + 14, 22, clock(ms), { bold: true })));
     } else if (x1 - x0 <= NARROW) { // no room in the block for where it begins
-      s.push(text(x0 + 3, top - 30, 17, bar.slice(4), { fill: SOFT }) + text(x0 + 3, top - 12, 17, clock(ms), { fill: SOFT }));
+      s.push(text(x0 + 2, top - 28, 15, bar.slice(4), { fill: SOFT }) + text(x0 + 2, top - 12, 15, clock(ms), { fill: SOFT }));
     }
   });
   s.push(wave(a, x, waveTop + half, half - 4));
-  let doubts = 0;
-  m.chapters.forEach(function (c, i) { // over the waveform: the lines, and what the map gives them
-    if (i === 0) return;
+  m.chapters.forEach(function (c, i) { // over the waveform: the lines, and how sure they are. A peak's is just the drop's and 16 beats
+    if (i === 0 || c.chapter === 'peak') return;
     const x0 = x(msAt(a, c.fromBeat));
-    s.push(edge(c, x0, c.chapter === 'drop' ? flags - 10 : top - 8, phr + 44, 4));
-    if (c.confidence < SURE && c.chapter !== 'peak') s.push(mark(x0, waveTop + 24 + doubts++ % 3 * 36, c, 17));
+    s.push(edge(c, x0, top - 8, phr + 44, 4));
+    if (c.confidence < SURE) s.push(mark(x0, tags, tagRows, c));
   });
 
   // rekordbox's phrases
@@ -143,28 +159,31 @@ export function picture(t: Track): string {
   }
   if (!a.vocal || !a.vocal.values.some(function (v) { return v >= 2; })) s.push(text(LEFT + 20, voice + 16, 20, a.vocal ? 'none' : 'not known', { fill: SOFT }));
 
-  s.push(ruler(a, x, bars, mins, end));
+  s.push(ruler(a, m, x, bars, mins, end));
   s.push(text(LEFT, mins + 62, 20, 'A solid line: the map is sure.', { fill: SOFT }));
   s.push(text(LEFT + 320, mins + 62, 20, 'Dashed amber: half sure.', { fill: '#ffc247' }) + text(LEFT + 590, mins + 62, 20, 'Dotted red with a ?: a guess.', { fill: '#ff5d5d' }));
   s.push(text(LEFT + 900, mins + 62, 20, 'Waveform: lows blue, mids orange, highs white.', { fill: SOFT }));
   return svgOf(mins + 84, s);
 }
 
-/** How sure a doubtful boundary is, in per cent. */
-function mark(x: number, y: number, c: MapChapter, r: number): string {
-  const half = c.confidence >= HALF, col = half ? '#ffc247' : '#ff5d5d', label = (half ? '' : '? ') + Math.round(c.confidence * 100) + '%';
-  return rect(x + 4, y - r, label.length * r * 0.82 + 12, r * 1.9, col, ' rx="4"') + text(x + 9, y + r * 0.42, Math.floor(r * 1.25), label, { fill: '#101114', bold: true });
+/** How sure a doubtful boundary is, in per cent, in the strip between the chapters and the waveform. */
+function mark(x: number, y: number, rows: number[], c: MapChapter): string {
+  const half = c.confidence >= HALF, col = half ? '#ffc247' : '#ff5d5d', words = (half ? '' : '? ') + Math.round(c.confidence * 100) + '%';
+  const x0 = x + 3, w = words.length * 11.5 + 10, y0 = y + 28 * rowFor(rows, x0, x0 + w);
+  return label(x0, y0, x0 + w, y0 + 25, rect(x0, y0, w, 25, col, ' rx="4"') + text(x0 + 5, y0 + 19, 19, words, { fill: '#101114', bold: true }));
 }
 
-/** Bars and minutes under the picture. */
-function ruler(a: TrackAnalysis, x: (ms: number) => number, bars: number, mins: number, end: number): string {
-  const s: string[] = [];
+/** Bars and minutes under the picture. The ticks stand where the track's own phrases of 8 bars begin. */
+function ruler(a: TrackAnalysis, m: TrackMap, x: (ms: number) => number, bars: number, mins: number, end: number): string {
+  const s: string[] = [], votes = [0, 0, 0, 0, 0, 0, 0, 0];
+  m.chapters.forEach(function (c, i) { if (i > 0 && c.chapter !== 'peak') votes[barOf(a, c.fromBeat) % 8]++; });
+  const most = Math.max.apply(null, votes), on = votes[1] === most ? 1 : votes.indexOf(most);
   let bar = 0;
   a.beats.forEach(function (b) {
     if (b.bar !== 1) return;
     bar++;
-    if (bar % 8 !== 1) return;
-    const big = bar % 16 === 1;
+    if (bar % 8 !== on) return;
+    const big = bar % 16 === on;
     s.push(`<path d="M${n1(x(b.ms))} ${bars - (big ? 28 : 22)}v${big ? 14 : 8}" stroke="${big ? SOFT : LINE}" stroke-width="2"/>`);
     if (big) s.push(text(x(b.ms), bars + 8, 22, String(bar), { anchor: 'middle' }));
   });
@@ -173,6 +192,28 @@ function ruler(a: TrackAnalysis, x: (ms: number) => number, bars: number, mins: 
     s.push(text(x(ms), mins + 8, whole ? 24 : 18, clock(ms), { anchor: ms ? 'middle' : 'start', fill: whole ? INK : SOFT, bold: whole }));
   }
   return s.join('');
+}
+
+/** The whole map as a correction: to change one bar of it by hand and keep the rest. */
+export function correctionOf(a: TrackAnalysis, m: TrackMap): Correction {
+  return { id: a.id, starts: m.chapters.map(function (c, i) { return { chapter: c.chapter, bar: i ? barOf(a, c.fromBeat) : 1 }; }) };
+}
+
+/** What in a corrections file typed by hand the map would pass over, in words. */
+export function unusable(list: unknown): string[] {
+  if (!Array.isArray(list)) return ['the file is not a list'];
+  const out: string[] = [];
+  list.forEach(function (c: Partial<Correction> | null, i) {
+    const name = c && c.id ? c.id : 'entry ' + (i + 1);
+    if (!c || !c.id) out.push(name + ': no id');
+    if (!c || !c.id) return;
+    if (!Array.isArray(c.starts)) { out.push(name + ': no starts'); return; }
+    c.starts.forEach(function (s) {
+      if (CHAPTERS.indexOf(s.chapter) < 0) out.push(`${name}: there is no chapter "${s.chapter}"`);
+      else if (!(s.bar >= 1)) out.push(`${name}: ${s.chapter} at bar ${s.bar}`);
+    });
+  });
+  return out;
 }
 
 /** All tracks on one scale of minutes. */
