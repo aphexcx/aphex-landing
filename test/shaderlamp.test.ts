@@ -628,8 +628,8 @@ test('Shaderlamp: a jump out of any chapter, between two beats, steps no light, 
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (to === 'drop' || to === from) continue;
     const s = lamp();
-    let beat = 33.4 - 300 * per, was: Array<[string, number, number]> | null = null, heard = INTENSITY[from];
-    for (let i = 0; i < 312; i++) { // the last frame of `from` is the 300th, 0.4 of the way through a beat, in a phrase's first bar
+    let beat = 37.75 - 300 * per, was: Array<[string, number, number]> | null = null, heard = INTENSITY[from];
+    for (let i = 0; i < 305; i++) { // the last frame of `from` is the 300th: late in a beat (the heart is still), in a phrase's second bar
       const [at, len] = deep[from], b = Math.max(0, at - (300 - i) * per), gone = (i - 300) * per;
       const st = i < 300 ? story(from, b, len, from === 'build' ? { toDrop: len - b } : {}) : story(to, 9 + gone, 32, { entered: i === 300, from: from });
       const f = told(bpm, beat, beat, 1 / 60, st, { variant: 2 });
