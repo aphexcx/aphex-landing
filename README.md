@@ -50,6 +50,8 @@ npm test        # bundles test/*.test.ts for node with esbuild and runs them wit
 npm run detect -- recording.wav   # what the detector decides on a recording
 ```
 
+The deck bridge, a separate program that reads the DJ decks for `/live/`, is in `bridge/` with its own README and its own build.
+
 ## Hosting
 
 The site is hosted on GitHub Pages. `.github/workflows/deploy.yml` builds and deploys on every push to `main`.
