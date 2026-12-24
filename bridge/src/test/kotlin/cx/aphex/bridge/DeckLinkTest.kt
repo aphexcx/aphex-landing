@@ -18,6 +18,9 @@ class DeckLinkTest {
     private fun position(playing: Boolean = true, pitch: Double = 1.02, reverse: Boolean = false, at: Long = 0) =
         TrackPositionUpdate(at, 60_000, 141, true, playing, pitch, reverse, null, true, false)
 
+    private fun pos(deck: Int, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long) =
+        DeckLink.pos(deck, null, 0, position, heard, bpm, onAir, master, now)
+
     /** A player's status packet, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/vcdj.html describes it. */
     private fun status(slot: Int = 3, type: Int = 1, track: Int = 42, bpm: Int = 14000, pitch: Double = 1.0): CdjStatus {
         val b = ByteBuffer.allocate(0x200)
@@ -41,7 +44,7 @@ class DeckLinkTest {
         val heard = 5 * second
         val now = heard + 20_000_000
         fun pos(onAir: Set<Int>?, master: Int?) =
-            assertNotNull(DeckLink.pos(2, position(at = heard), heard, 142.8, onAir, master, now))
+            assertNotNull(pos(2, position(at = heard), heard, 142.8, onAir, master, now))
         assertEquals(142.8, pos(null, null).bpm)
         assertEquals(60_020.4, pos(null, null).ms, 1e-6)
         assertEquals(Clock.seconds(now), pos(null, null).at)
@@ -52,8 +55,16 @@ class DeckLinkTest {
     @Test
     fun `a deck that has gone quiet has no position, so a pulled cable does not play on`() {
         val heard = 5 * second
-        assertNotNull(DeckLink.pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS))
-        assertNull(DeckLink.pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS + 1))
+        assertNotNull(pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS))
+        assertNull(pos(1, position(at = heard), heard, 140.0, null, null, heard + DeckLink.SILENCE_NANOS + 1))
+    }
+
+    @Test
+    fun `a position from before the deck named its track is the old track's, and is not sent under the new one's name`() {
+        val named = 5 * second
+        fun sent(at: Long) = DeckLink.pos(1, DeckLink.trackOn(status()), named, position(at = at), named, 140.0, setOf(1), null, named + second / 50)
+        assertNull(sent(named - 1))
+        assertEquals("1/USB_SLOT/42/REKORDBOX", assertNotNull(sent(named)).ref)
     }
 
     @Test
@@ -67,6 +78,8 @@ class DeckLinkTest {
     @Test
     fun `a player's status says which track it holds, or that it holds none`() {
         assertEquals(DataReference(1, CdjStatus.TrackSourceSlot.USB_SLOT, 42, CdjStatus.TrackType.REKORDBOX), DeckLink.trackOn(status()))
+        assertEquals("1/USB_SLOT/42/REKORDBOX", DeckLink.nameOf(DeckLink.trackOn(status())!!))
+        assertEquals("1/USB_SLOT/42/REKORDBOX", DeckLink.pos(2, DeckLink.trackOn(status()), 0, position(), 0, 140.0, null, null, 0)!!.ref)
         assertNull(DeckLink.trackOn(status(slot = 0, type = 0, track = 0)))
         assertNull(DeckLink.trackOn(status(track = 0)))
     }

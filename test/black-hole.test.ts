@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FALL, Hole, MOTION, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
-import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
+import { at as whereIn, plan } from '../src/visualizer/transitions';
 
 function audio(o: Partial<AudioFrame>): AudioFrame {
   return Object.assign({
@@ -679,23 +680,26 @@ test('black hole: a move that began under the star is light alone to its end, an
   ];
   for (const e of exits) {
     const h = make0(), clk = new Clock(138);
-    let last: { d: number; F: THREE.Vector3 } | null = null;
+    let last: { d: number; F: THREE.Vector3; lit: number } | null = null;
     for (let k = 0; k * per < e.leave + e.beats + 6; k++) {
       const b = k * per, a = clk.step(1 / 60, false);
       let x = Math.max(0, Math.min(1, (b - e.leave) / e.beats));
       if (e.back !== undefined && b > e.back) x = Math.max(0, (e.back - e.leave) / e.beats - (b - e.back) / 4);
       const story = b < e.intro && !(e.jump !== undefined && b >= e.jump) ? tell('intro', b, e.intro) : tell('groove', b - Math.min(e.intro, e.jump || e.intro), 64);
       h.update(Object.assign(frame(k / 60, a, { story }), AT_REST, x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: e.beats } : {}) as Frame);
-      const d = h.u.uCamPos.value.length(), F = h.u.uCamF.value.clone();
-      if (last && x < 0.97) assert.ok(Math.abs(Math.log(d / last.d)) < 0.08 && F.angleTo(last.F) < 0.05, e.name + ', beat ' + b.toFixed(2) + ', exit ' + x.toFixed(3) + ': the camera from ' + last.d.toFixed(1) + ' to ' + d.toFixed(1));
-      last = { d, F };
+      const d = h.u.uCamPos.value.length(), F = h.u.uCamF.value.clone(), lit = h.u.uLit.value;
+      if (last && x > 0 && b < (e.back || Infinity)) assert.ok(lit <= last.lit + 1e-9, e.name + ', exit ' + x.toFixed(3) + ': its light comes back on, from ' + last.lit.toFixed(3) + ' to ' + lit.toFixed(3));
+      if (last && lit > 0 && last.lit > 0) assert.ok(Math.abs(Math.log(d / last.d)) < 0.08 && F.angleTo(last.F) < 0.05, e.name + ', beat ' + b.toFixed(2) + ', exit ' + x.toFixed(3) + ': the camera from ' + last.d.toFixed(1) + ' to ' + d.toFixed(1));
+      last = { d, F, lit };
     }
   }
   // the same instance back later: it comes in as a fresh one does, out of the hole
-  const pasts: Array<{ name: string; until: number; leave: boolean }> = [
+  const pasts: Array<{ name: string; until: number; leave: boolean; off?: boolean; unseen?: number }> = [
     { name: 'it began with the star, and played on', until: 60, leave: false },
     { name: 'it began with the star, and left after it', until: 60, leave: true },
     { name: 'it left under the star', until: 6, leave: true },
+    { name: 'its entrance under the star was called off, lit', until: 6, leave: false, off: true },
+    { name: 'its entrance under the star was called off, lit, three frames ago', until: 6, leave: false, off: true, unseen: 3 },
   ];
   for (const p of pasts) for (const at of [0.05, 0.1, 0.25, 0.5, 0.9]) {
     const old = make0(), fresh = make0(), clk = new Clock(138);
@@ -703,9 +707,10 @@ test('black hole: a move that began under the star is light alone to its end, an
     const give = function (h: Hole, a: AudioFrame, s: Story, mv: Partial<Frame>): void { h.update(Object.assign(frame(k / 60, a, { story: s }), AT_REST, mv) as Frame); };
     for (; k * per < p.until; k++) {
       const b = k * per, x = p.leave ? Math.max(0, 1 - (p.until - b) / 4) : 0;
-      give(old, clk.step(1 / 60, false), b < 16 ? tell('intro', b, 16) : tell('groove', b - 16, 64), x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: 4 } : {});
+      give(old, clk.step(1 / 60, false), b < 16 ? tell('intro', b, 16) : tell('groove', b - 16, 64), x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: 4 }
+        : p.off ? { moment: 'break', own: true, arrive: Math.max(0, Math.min(b, p.until - 0.5 - b) / 12), moveBeats: 12 } : {});
     }
-    k += 600; // unseen for ten seconds
+    k += p.unseen || 600; // unseen: for ten seconds, if nothing else is said
     for (const arrive of [0, at]) {
       const a = clk.step(1 / 60, false), mv = { moment: 'break' as Moment, own: true, arrive, moveBeats: 12 };
       give(old, a, tell('groove', 40, 64), mv); give(fresh, a, tell('groove', 40, 64), mv);
@@ -727,4 +732,94 @@ test('black hole: a glide whose target turns brakes: the camera never comes much
     });
   }
   assert.ok(low > 4.2, 'the nearest: ' + low.toFixed(2) + ' (' + at + ')');
+});
+
+// ---- After pull request 111 (bead al-czo) ----
+
+test('black hole: the star its story begins with is seen when it comes in after another show, also in the microphone\'s short intro', function () {
+  // the page's own change between two tracks, from a show with no moves of its own and from one with a long exit; the
+  // scene is first drawn as the hand-over begins, and its story counts from there
+  const plain = { name: 'plain', kind: 'both', bloom: 1 } as unknown as Scene;
+  const long = { name: 'long', kind: 'both', bloom: 1, moves: { exit: { break: { own: 8, under: 'fade' } } } } as unknown as Scene;
+  const per = 138 / 3600;
+  for (const from of [plain, long]) for (const len of [16, 32, 64]) {
+    const pl = plan('phrase', from, blackHole(), function () { return 0.3; }, null), h = make0(), clk = new Clock(138);
+    let first = Infinity, full = Infinity, falls = Infinity, before = 0;
+    for (let k = 0; k * per < len; k++) {
+      const b = k * per, pos = pl.out + b, w = pos < pl.beats ? whereIn(pl, pos) : null;
+      const mv: Partial<Frame> = w ? { moment: pl.inMoment, own: pl.inOwn, arrive: w.arrive, moveBeats: pl.inOwn ? pl.into : pl.mix } : {};
+      h.update(Object.assign(frame(k / 60, clk.step(1 / 60, false), { story: tell('intro', b, len, { entered: k === 0, source: len === 16 ? 'microphone' : 'decks' }) }), AT_REST, mv) as Frame);
+      const seen = h.u.uLit.value * (w ? w.p : 1); // the scene's own light, through the page's hand-over
+      assert.ok(seen >= before - 1e-9, from.name + ', an intro of ' + len + ', beat ' + b.toFixed(2) + ': the light only comes, ' + before.toFixed(3) + ' to ' + seen.toFixed(3));
+      if (h.u.uStar.value.x === 0) break;
+      before = seen;
+      if (seen > 0.1) first = Math.min(first, b);
+      if (seen > 0.9) full = Math.min(full, b);
+      if (h.u.uMass.value > 0) falls = Math.min(falls, b);
+    }
+    const tag = 'after a ' + from.name + ' show, an intro of ' + len + ': ';
+    assert.ok(first < 1, tag + 'its first light at beat ' + first.toFixed(1));
+    assert.ok(full < 4, tag + 'its full light at beat ' + full.toFixed(1));
+    assert.ok(falls - full > 2, tag + 'the star stands in full light for ' + (falls - full).toFixed(1) + ' beats before it falls in');
+  }
+});
+
+test('black hole: a fresh show begins its sparks with no streak from a place they never were', function () {
+  for (const beatsIn of [0.05, 0.3, 0.45]) {
+    const h = make0();
+    h.update(Object.assign(frame(0, new Clock(138).step(1 / 60, false), { story: tell('drop', beatsIn, 16) }), AT_REST) as Frame);
+    assert.equal(h.u.uBurstWas.value, h.u.uBurst.value.x, 'first drawn ' + beatsIn + ' beats into a drop');
+  }
+});
+
+test('black hole: a loop that starts a hair before the drop does not pump the picture dark', function () {
+  const per = 138 / 3600;
+  for (const early of [0.03, 0.06, 0.12]) for (const loop of [0.5, 1, 2]) {
+    const name = 'a loop of ' + loop + ' beats from ' + early + ' before the drop: ';
+    let dim = 1, burst = false;
+    steps(900, 138, function (k) { const b = k * per < 4 ? k * per - 4 : ((k * per) % loop) - early; return b < 0 ? tell('build', 32 + b, 32) : tell('drop', b, 16); }, function (h, k) {
+      const d = h.u.uDim.value;
+      if (h.u.uBang.value > 2) burst = true;
+      if (burst && k > 180) assert.ok(d > 0.6, name + 'the light falls to ' + d.toFixed(2) + ' in frame ' + k);
+      assert.ok(dim - d < 0.08, name + 'the light falls from ' + dim.toFixed(2) + ' to ' + d.toFixed(2) + ' in one frame');
+      dim = d;
+    });
+  }
+});
+
+test('black hole: what is lit stays lit: a star that explodes, or music that moves on, while the page brings the scene in', function () {
+  // the page's own change between two tracks, from its hand-over on (the scene is first drawn as that begins). Through
+  // the hand-over the entrance stands at its very beginning, and under the star the scene is lit there
+  const show = { name: 'long', kind: 'both', bloom: 1, moves: { exit: { break: { own: 8, under: 'fade' } } } } as unknown as Scene;
+  const per = 138 / 3600;
+  const rows: Array<{ name: string; from: number; len: number; leave?: { at: number; to: Chapter }; off?: number }> = [
+    { name: 'an intro of 16 beats, first drawn at 12: it explodes in the middle of the hand-over', from: 12, len: 16 },
+    { name: 'first drawn at 10 of 16', from: 10, len: 16 },
+    { name: 'an intro of 8 beats', from: 0, len: 8 },
+    { name: 'the music goes to the groove at beat 2', from: 0, len: 16, leave: { at: 2, to: 'groove' } },
+    { name: 'to the build at beat 2', from: 0, len: 32, leave: { at: 2, to: 'build' } },
+    { name: 'to the drop at beat 2', from: 0, len: 16, leave: { at: 2, to: 'drop' } },
+    { name: 'to the breakdown at beat 3.5', from: 0, len: 64, leave: { at: 3.5, to: 'breakdown' } },
+    { name: 'called off after the explosion', from: 0, len: 16, off: 11 },
+    { name: 'called off after the explosion, in the hand-over', from: 12, len: 16, off: 3 },
+    { name: 'called off before it', from: 0, len: 32, off: 6 },
+  ];
+  for (const row of rows) {
+    const pl = plan('phrase', show, blackHole(), function () { return 0.3; }, null), h = make0(), clk = new Clock(138);
+    let pos = pl.out, last: { d: number; F: THREE.Vector3 } | null = null, blast = 0;
+    for (let k = 0; k * per < 24 && pos >= pl.out; k++) {
+      const b = k * per, w = pos < pl.beats ? whereIn(pl, pos) : null, left = row.leave && b >= row.leave.at, inside = row.from + b;
+      const story = left ? tell(row.leave!.to, b - row.leave!.at, 32, { drops: row.leave!.to === 'drop' ? 1 : 0 }) : inside < row.len ? tell('intro', inside, row.len) : tell('groove', inside - row.len, 64);
+      const mv: Partial<Frame> = w ? { moment: pl.inMoment, own: pl.inOwn, arrive: w.arrive, moveBeats: pl.into } : {};
+      h.update(Object.assign(frame(k / 60, clk.step(1 / 60, false), { story }), AT_REST, mv) as Frame);
+      const tag = row.name + ', beat ' + b.toFixed(2) + ' (arrive ' + (w ? w.arrive.toFixed(2) : 'done') + ', the page shows ' + (w ? w.p.toFixed(2) : '1') + ' of it): ';
+      const d = h.u.uCamPos.value.length(), F = h.u.uCamF.value.clone();
+      if (h.u.uStar.value.x === 0) blast++;
+      assert.equal(h.u.uLit.value, 1, tag + 'its light');
+      if (last && h.u.uBang.value < 1) assert.ok(Math.abs(Math.log(d / last.d)) < 0.08 && F.angleTo(last.F) < 0.05, tag + 'the camera from ' + last.d.toFixed(1) + ' to ' + d.toFixed(1));
+      last = { d, F };
+      pos += row.off !== undefined && b >= row.off ? -2 * per : per; // called off, it runs back at twice the pace
+    }
+    if (row.name !== 'called off before it') assert.ok(blast > 0, row.name + ': it exploded on the way');
+  }
 });

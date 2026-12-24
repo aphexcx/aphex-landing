@@ -23,8 +23,10 @@ class Hub {
             is Hello -> hello = frame
             is Devices -> devices = frame
             is TrackFrame -> {
-                tracks[frame.deck] = frame
-                if (frame.analysis == null) positions.remove(frame.deck)
+                // The same track without its data is no news: a page that comes now still gets the data we have
+                val had = tracks[frame.deck]
+                if (had == null || had.ref != frame.ref || frame.analysis != null) tracks[frame.deck] = frame
+                if (positions[frame.deck]?.ref != frame.ref) positions.remove(frame.deck)
             }
             is Pos -> positions[frame.deck] = frame
         }
@@ -58,7 +60,7 @@ class Hub {
     /** A replay from the top: nothing of the last run is left, for the next page or for one that is still here. */
     @Synchronized
     fun forget() {
-        tracks.values.filter { it.analysis != null }.forEach { send(TrackFrame(it.deck, null)) }
+        tracks.values.filter { it.ref != null }.forEach { send(TrackFrame(it.deck, null, null)) }
         hello = null
         devices = null
         tracks.clear()

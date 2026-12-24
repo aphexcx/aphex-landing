@@ -63,7 +63,7 @@ class ServerTest {
     @AfterTest fun stop() = servers.forEach { it.stop() }
 
     private val analysis = TrackAnalysis.of("Made Up", "Nobody", 300.0, 140.0, MadeUp.steadyBeats(8, 140.0), null, null, null)
-    private val pos = Pos(1, 183042.5, 138.02, true, null, false, 5123.456)
+    private val pos = Pos(1, "a", 183042.5, 138.02, true, null, false, 5123.456)
 
     private fun get(port: Int, path: String, vararg headers: String): HttpResponse<String> =
         HttpClient.newHttpClient().send(
@@ -75,17 +75,17 @@ class ServerTest {
     fun `the frames are the contract's, letter for letter`() {
         assertEquals("""{"t":"hello","v":1,"player":5}""", Hello(1, 5).text())
         assertEquals("""{"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}""", Devices(listOf(Deck(1, "CDJ-3000")), true).text())
-        assertEquals("""{"t":"track","deck":1,"analysis":null}""", TrackFrame(1, null).text())
-        assertEquals("""{"t":"pos","deck":1,"ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"at":5123.456}""", pos.text())
+        assertEquals("""{"t":"track","deck":1,"ref":null,"analysis":null}""", TrackFrame(1, null, null).text())
+        assertEquals("""{"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"at":5123.456}""", pos.text())
     }
 
     @Test
     fun `a page that comes late is told what stands, then what happens`() {
         val port = serve(Server(hub, port = 0))
-        hub.send(Hello(1, 5)); hub.send(Devices(emptyList(), false)); hub.send(TrackFrame(1, null)); hub.send(TrackFrame(1, analysis))
+        hub.send(Hello(1, 5)); hub.send(Devices(emptyList(), false)); hub.send(TrackFrame(1, null, null)); hub.send(TrackFrame(1, "a", analysis))
         hub.send(pos.copy(ms = 1.0)); hub.send(pos)
         val page = Client(port)
-        assertEquals(listOf(Hello(1, 5), Devices(emptyList(), false), TrackFrame(1, analysis), pos), page.next(4))
+        assertEquals(listOf(Hello(1, 5), Devices(emptyList(), false), TrackFrame(1, "a", analysis), pos), page.next(4))
         hub.send(pos.copy(ms = 2.0))
         assertEquals(pos.copy(ms = 2.0), page.next())
         page.leave()
@@ -94,10 +94,30 @@ class ServerTest {
     @Test
     fun `an unloaded deck has no old position for the next page`() {
         val port = serve(Server(hub, port = 0))
-        hub.send(TrackFrame(1, analysis)); hub.send(pos); hub.send(TrackFrame(1, null))
+        hub.send(TrackFrame(1, "a", analysis)); hub.send(pos); hub.send(TrackFrame(1, null, null))
         val page = Client(port)
-        assertEquals(TrackFrame(1, null), page.next())
+        assertEquals(TrackFrame(1, null, null), page.next())
         page.silent(200)
+    }
+
+    @Test
+    fun `a page that comes while the decks are found again gets the data and the position we have`() {
+        val port = serve(Server(hub, port = 0))
+        fun told(vararg frames: Frame) { Client(port).run { assertEquals(frames.toList(), next(frames.size)); silent(100); leave() } }
+        hub.send(TrackFrame(1, null, null)) // the first word of a deck, and it holds none: else its positions mean nothing to the page
+        told(TrackFrame(1, null, null))
+        hub.send(TrackFrame(1, "a", analysis)); hub.send(pos)
+        hub.send(TrackFrame(1, "a", null)) // the same track: that its data is asked for again is no news
+        told(TrackFrame(1, "a", analysis), pos)
+        val more = analysis.copy(phrases = Phrases("high", 8, emptyList()))
+        hub.send(TrackFrame(1, "a", more))
+        told(TrackFrame(1, "a", more), pos)
+        hub.send(TrackFrame(1, "b", null)) // another one: nothing of the old one stays
+        told(TrackFrame(1, "b", null))
+        hub.send(TrackFrame(1, null, null)); hub.send(TrackFrame(1, null, null))
+        told(TrackFrame(1, null, null))
+        hub.send(pos); hub.send(TrackFrame(1, "a", null)) // its position was here before its name
+        told(TrackFrame(1, "a", null), pos)
     }
 
     @Test
@@ -168,11 +188,11 @@ class ServerTest {
     fun `a recording is one frame per line with the moment in front, and an older one is kept`() {
         val file = dir.resolve("recordings/set.jsonl")
         val first = Recorder(file)
-        listOf(Hello(1, 5), TrackFrame(1, analysis), pos).forEach(first::write)
+        listOf(Hello(1, 5), TrackFrame(1, "a", analysis), pos).forEach(first::write)
         val lines = generateSequence { Thread.sleep(50); file.readLines() }.take(100).first { it.size == 3 }
         assertTrue(lines[0].matches(Regex("""\{"at":[\d.E-]+,"t":"hello","v":1,"player":5}""")), lines[0])
-        assertEquals("""{"at":5123.456,"t":"pos","deck":1,"ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false}""", lines[2])
-        assertEquals(listOf(Hello(1, 5), TrackFrame(1, analysis), pos), lines.map { RecordedFrame.of(it).frame })
+        assertEquals("""{"at":5123.456,"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false}""", lines[2])
+        assertEquals(listOf(Hello(1, 5), TrackFrame(1, "a", analysis), pos), lines.map { RecordedFrame.of(it).frame })
         assertEquals("set-2.jsonl", Recorder(file).file.fileName.toString())
         assertEquals(3, file.readLines().size)
     }
@@ -180,8 +200,8 @@ class ServerTest {
     @Test
     fun `a replay runs at its own pace on this clock, and a reload runs it from the top`() {
         val file = dir.resolve("made-up.jsonl")
-        val told = listOf(RecordedFrame(900.0, Hello(1, 5)), RecordedFrame(900.1, TrackFrame(2, analysis))) +
-            (0 until 20).map { RecordedFrame(900.2 + it / 50.0, Pos(2, 1000.0 + it * 20, 140.0, true, true, true, 900.2 + it / 50.0)) }
+        val told = listOf(RecordedFrame(900.0, Hello(1, 5)), RecordedFrame(900.1, TrackFrame(2, "a", analysis))) +
+            (0 until 20).map { RecordedFrame(900.2 + it / 50.0, Pos(2, "a", 1000.0 + it * 20, 140.0, true, true, true, 900.2 + it / 50.0)) }
         file.writeLines(told.map { it.line() })
         val replay = Replay(file, hub)
         val port = serve(Server(hub, port = 0, onConnect = replay::pageCame))
@@ -189,7 +209,7 @@ class ServerTest {
         repeat(2) {
             val before = Clock.seconds()
             val page = Client(port)
-            assertEquals(listOf(Hello(1, 5), TrackFrame(2, analysis)), page.next(2))
+            assertEquals(listOf(Hello(1, 5), TrackFrame(2, "a", analysis)), page.next(2))
             val run = page.next(20).map { it as Pos }
             assertEquals((0 until 20).map { i -> 1000.0 + i * 20 }, run.map { it.ms })
             assertTrue(run.first().at - before in 0.2..2.0, "the moments are on this clock")
@@ -210,7 +230,7 @@ class ServerTest {
     @Test
     fun `a recording that was cut off in its last line still plays`() {
         val file = dir.resolve("cut.jsonl")
-        val whole = listOf(RecordedFrame(1.0, Hello(1, 5)), RecordedFrame(3.5, TrackFrame(1, analysis))).map { it.line() }
+        val whole = listOf(RecordedFrame(1.0, Hello(1, 5)), RecordedFrame(3.5, TrackFrame(1, "a", analysis))).map { it.line() }
         file.writeText(whole.joinToString("\n") + "\n" + whole[1].take(80))
         assertEquals(2.5, Replay(file, hub).seconds)
     }
