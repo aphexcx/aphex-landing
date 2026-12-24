@@ -40,17 +40,16 @@ const PIECES = 144;
 const IDS = 1000;
 const LAP = DZ * IDS;
 /** The swells' wave numbers: a crest a bar, a crest every two beats, a cross sea, long waves away to the sun. */
-const KA = TAU / 26, KB = TAU / 11, KC = 0.17, KD = TAU / 34;
+const KA = TAU / 26, KB = TAU / 11, KC = 0.17, KD = TAU / 46;
 /** The ride: how far a beat of it goes, how high above the sea the drop's first hill stands. */
 const RIDE = 9;
 const HILL = 24;
 /** Curtains of the northern lights, arches of sun fire, sleepers of the track, sparks, bubbles. */
 const CURTAINS = 20;
-const ARCHES = 7, ARCH_LINES = 26;
-const LEAPS = 6, LEAP_LINES = 3;
+const ARCHES = 4, ARCH_LINES = 34;
 const RIBBONS = 3, RIBBON_LINES = 7, TIES = 48;
 const SPARKS = 1500;
-const BUBBLES = 44;
+const BUBBLES = 12;
 
 const f1 = (x: number): string => { const s = String(x); return /[.e]/.test(s) ? s : s + '.0'; };
 
@@ -73,6 +72,7 @@ uniform vec4 uSun;          // the sun: elevation (tangent), radius, 0 a ball ..
 uniform vec4 uSun2;         // its light, its corona, its rays, the dusk it lights
 uniform vec4 uGlass;        // the glass logo: height over the horizon, half width, how much of it, dark 1 .. white-hot 0
 uniform vec4 uAiry;         // stars, clouds, halo, haze
+uniform float uCrest;       // 1: only the crests of the swells are lit
 uniform vec4 uView;         // tan of half the view's height, its aspect, half the width a line spans per unit of distance, the crest's elevation
 uniform vec4 uMove;         // its own move: the light's front (0 the horizon, 1 the frame's edge), half its width, the crest's light, its fling
 uniform vec4 uMove2;        // how far the sun has sunk, the sunset, the light gone from the sea, 1 while a move is drawn
@@ -163,6 +163,23 @@ float sunSoft(vec2 q, float blur) {
 }
 vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x + uMove2.x)) / max(uGlass.y, 1e-3); }
 
+// What passes before the logo dims: the letters are read through the ride, the waves and the curtains.
+float clearOf(vec2 frag) {
+  vec2 v = (frag / uRes * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
+  vec2 q = sunQ(normalize(uCam * vec3(v, -1.0)));
+  q.y += uMove2.x;
+  float keep = 1.0;
+  if (uSun.z > 0.0) {
+    vec2 a = abs(q / uSun.w);
+    keep -= 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08, a.x)) * (1.0 - smoothstep(0.20, 0.30, a.y));
+  }
+  if (uGlass.z > 0.0) {
+    vec2 b = abs(glassP(q));
+    keep -= 0.80 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
+  }
+  return clamp(keep, 0.0, 1.0);
+}
+
 // The dusk: the original's gradient around the sun, a band of haze on the horizon, no detail (the water mirrors it)
 vec3 duskAt(vec3 dir, vec2 q) {
   float r = length(q * vec2(0.75, 1.15));
@@ -199,8 +216,13 @@ vec3 sunFace(vec2 q, float sd) {
   float depth = mix(uSun.y * 0.5, uSun.w * 0.034, uSun.z);
   float edge = clamp(1.0 + sd / depth, 0.0, 1.0);                       // 1 at the edge, 0 deep inside
   c *= mix(1.0 - 0.45 * edge * edge, 1.0, uSun.z);                      // a ball darkens to its limb
-  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * mix(0.55, 0.95, uSun.z);   // and its edge burns
-  return c * uSun2.x * (1.0 + 0.18 * uBeat);
+  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * mix(0.55, 0.42, uSun.z);   // and its edge burns
+  return c * uSun2.x * (1.0 + 0.18 * uBeat) * mix(1.0, 1.12, uSun.z);
+}
+// 1 between the letters of the burning word (the flames leave it by its top and its ends)
+float between(vec2 q) {
+  vec2 p = q / uSun.w;
+  return uSun.z * (1.0 - smoothstep(0.985, 1.04, abs(p.x))) * (1.0 - smoothstep(0.195, 0.235, p.y)) * (1.0 - smoothstep(0.20, 0.25, -p.y));
 }
 vec3 corona(vec2 q, float sd) {
   float s = max(sd, 0.0);
@@ -215,7 +237,7 @@ vec3 corona(vec2 q, float sd) {
   vec3 c = mix(uMidC * 0.8, uHot, tongue * tongue) * tongue * tongue * 0.75;
   c += mix(uLn2, uHot, 0.25) * exp(-s / size * mix(2.6, 3.4, uSun.z)) * (0.06 + 0.9 * streams) * mix(0.42, 0.26, uSun.z);
   c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * mix(0.45, 0.30, uSun.z);
-  return c * uSun2.y * uSun2.x;
+  return c * uSun2.y * uSun2.x * (1.0 - 0.90 * between(q));
 }
 vec3 skyAt(vec3 dir, vec2 q, float detail) {
   vec3 c = duskAt(dir, q);
@@ -264,7 +286,7 @@ void main() {
   float sd = q.x > 11.0 ? 9.0 : sunDist(q);
   if (sd < 1.5) {
     float in01 = 1.0 - smoothstep(-px, px, sd);
-    col += corona(q, sd);
+    col = col * (1.0 - 0.72 * between(q)) + corona(q, sd);
     if (in01 > 0.0) col = mix(col, sunFace(q, sd), in01 * smoothstep(0.0, 0.08, uSun2.x));
   }
   // the glass logo: a rounded bevel from the distance field, the sky and the sun bent in it
@@ -273,7 +295,7 @@ void main() {
     float g = sdLogo(lp);
     float gp = px / uGlass.y;
     float a = uGlass.z;
-    col += uHot * (exp(-max(g, 0.0) * 26.0) * (0.04 + 0.10 * uBeat) + exp(-max(g, 0.0) * 60.0) * 0.14) * a * smoothstep(0.02, 0.5, uSun2.w) * step(0.0, g);
+    col += uHot * (exp(-max(g, 0.0) * 26.0) * (0.02 + 0.06 * uBeat) + exp(-max(g, 0.0) * 60.0) * 0.07) * a * smoothstep(0.02, 0.5, uSun2.w) * step(0.0, g);
     float inside = 1.0 - smoothstep(-gp, gp, g);
     if (inside > 0.0) {
       float e = 0.004;
@@ -286,7 +308,7 @@ void main() {
       float bs = sunDist(bq);
       behind = mix(behind + corona(bq, bs) * 0.6, sunFace(bq, bs), 1.0 - smoothstep(-px, px, bs));
       float ecl = uGlass.w;
-      vec3 face = behind * mix(0.35, 0.10, ecl) + uHot * (1.0 - ecl) * (0.95 + 0.3 * t) * uSun2.w;
+      vec3 face = behind * mix(0.30, 0.035, ecl) + uHot * (1.0 - ecl) * (0.95 + 0.3 * t) * uSun2.w;
       vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
       float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
       float rim = pow(max(1.0 - n.z, 0.0), 1.1) * (0.30 + 0.70 * smoothstep(-0.2, 0.9, dot(n.xy, vec2(-0.45, 0.89)) / max(length(n.xy), 1e-3)));
@@ -297,10 +319,10 @@ void main() {
       float ang = length(n.xy) > 1e-4 ? atan(n.y, n.x) : 0.0;                    // atan(0, 0) is undefined (the flat face)
       face += pal(ang / TAU + uTime * 0.04) * rim * (0.4 + 0.5 * uBeat) * dawn;   // the bevel splits the light into the palette
       float fl = abs(fract(lp.y * 13.0 + 0.3 * sin(lp.x * 5.0 + uTime * 0.75)) - 0.5);
-      face += uLn2 * smoothstep(0.42, 0.5, fl) * t * (0.35 + 0.6 * uBeat) * ecl * dawn;   // solines inside the glass
+      face += uLn2 * smoothstep(0.42, 0.5, fl) * t * (0.16 + 0.30 * uBeat) * ecl * dawn;   // solines inside the glass
       col = mix(col, face, inside * a);
     }
-    col += uHot * exp(-abs(g) / gp * 0.7) * (0.30 + 0.40 * uBeat) * a * (0.10 + 0.90 * smoothstep(0.0, 0.6, uSun2.w));   // the edge itself
+    col += uHot * exp(-abs(g) / gp * 0.7) * (0.20 + 0.28 * uBeat) * a * (0.10 + 0.90 * smoothstep(0.0, 0.6, uSun2.w));   // the edge itself
   }
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }
@@ -353,7 +375,7 @@ void main() {
   vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9;
   // the sun on the water: its shape blurred by the ripples, the glass logo dark or bright in it
   float blur = 0.045 + 0.06 * length(rip) + 0.05 * close + 0.02 * uSun.w * uSun.z;
-  float shape = sunSoft(q * vec2(1.0, 0.62), blur);
+  float shape = sunSoft(q * vec2(1.0, mix(0.62, 0.30, uSun.z)), blur + 0.05 * uSun.z) * (1.0 + 1.3 * uSun.z);
   if (uGlass.z > 0.003) {
     float lg = logoAt(glassP(q), 3.0) * uGlass.z;
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
@@ -421,7 +443,7 @@ void main() {
   gl_Position = a;
 }`;
 }
-const LINE_FS = /* glsl */ `
+const LINE_FS = SKY + /* glsl */ `
 centroid varying vec3 vCol;
 centroid varying float vSide;
 centroid varying float vWide;
@@ -431,7 +453,7 @@ void main() {
   float r = side * vWide;
   float edge = 1.0 - side;
   float a = exp(-r * r * 0.9) + 0.16 * edge * edge / (1.0 + r * 0.6);
-  gl_FragColor = vec4(clamp(vCol, 0.0, 12.0) * a, 1.0);
+  gl_FragColor = vec4(clamp(vCol, 0.0, 12.0) * a * clearOf(gl_FragCoord.xy), 1.0);
 }`;
 
 /** One of the sea's lines: the original's wave, riding the swells; in a breakdown it lifts off and hangs in the sky. */
@@ -459,7 +481,7 @@ vec3 strand(float n, float k, float u) {
   if (gUp > 0.0) {
     float t = uTime * 0.09;
     float fold = 5.5 * sin(x * 0.055 + gRnd.x * 6.0 + t) + 2.6 * sin(x * 0.16 - t * 1.7 + gRnd.y * 6.0) + 1.0 * sin(x * 0.37 + t * 2.3);
-    vec3 q = vec3(x, 6.5 + 7.0 * hash21(vec2(id, 8.8)) + 0.075 * d + 0.9 * sin(x * 0.09 + t * 1.3 + gRnd.x * 5.0) + (k - 2.0) * 0.35, d + 6.0 + fold);
+    vec3 q = vec3(x, 6.5 + 7.0 * hash21(vec2(id, 8.8)) + 0.165 * d + 0.9 * sin(x * 0.09 + t * 1.3 + gRnd.x * 5.0) + (k - 2.0) * 0.35, d + 6.0 + fold);
     p = mix(p, q, gUp * gUp * (3.0 - 2.0 * gUp));
     p.y += 2.0 * sin(gUp * PI) * gRnd.y;
   }
@@ -484,6 +506,8 @@ void look(float u, vec3 p) {
   float lit = smoothstep(order, order + 1.5, uLine.z);
   float cr = clamp((p.y - 0.5) * 0.5, 0.0, 1.0);
   float L = fog * near * far * lit * moveLight(d) * (1.0 + sweepAt(d) + 0.35 * cr) * (0.80 + 0.55 * uKick * uInt);
+  float rise = 0.5 + 0.5 * seaAt(vec2(p.x, d)) / max(uSwa.x + uSwa.y + uSwa.z + uSwa.w, 0.05);
+  L *= mix(1.0, 0.10 + 2.0 * smoothstep(0.45, 0.95, rise), uCrest);
   float gather = clamp(uEye.y * DZ / max(d * d, 1.0) * 700.0 / 5.0, 0.18, 1.0);   // far lines fall together: share the light
   L *= mix(gather, k < 0.5 || abs(k - 2.0) < 0.5 ? 0.42 : 0.07, gUp);
   vec3 c = mix(uLn, uLn2, 0.5 + 0.5 * sin(p.x * 0.14 - uTime * 0.45 + id * 1.7));      // colour travels along the wave
@@ -509,15 +533,18 @@ void main() {
   vec3 p = strand(n, 2.0, aRib.x * 1.15);
   float d = n * DZ - uEye.z;
   float id = mod(uEye.w + n + 4.0 * ${f1(IDS)}, ${f1(IDS)});
+  vec3 p2 = strand(n, 2.0, aRib.x * 1.15 + 0.01);
+  vec2 along = p2.xz - p.xz, sight = p.xz - vec2(uEye.x, 0.0);
+  float flat1 = abs(along.x * sight.y - along.y * sight.x) / max(length(along) * length(sight), 1e-3);   // 0 where a fold is seen edge on
   float tall = (6.0 + 10.0 * hash21(vec2(id, 2.2))) * uAir.z * gUp;
   p.y += aRib.y * tall;
   p.z += aRib.y * tall * 0.16;
-  vC = vec4(p.x, aRib.y, gUp * smoothstep(0.5, 9.0, d) * exp(-d * 0.012) * (1.0 - smoothstep(${f1((CURTAINS * 2 - 6) * DZ)}, ${f1((CURTAINS * 2 - 1) * DZ)}, d)) * (1.0 - 0.72 * mir) * min(moveLight(d), 1.6) * (1.0 - uMove2.z), id);
+  vC = vec4(p.x, aRib.y, gUp * smoothstep(0.5, 9.0, d) * exp(-d * 0.012) * (1.0 - smoothstep(${f1((CURTAINS * 2 - 6) * DZ)}, ${f1((CURTAINS * 2 - 1) * DZ)}, d)) * mix(1.0, 0.16 * smoothstep(0.05, 0.45, flat1), mir) * min(moveLight(d), 1.6) * (1.0 - uMove2.z), id);
   if (mir > 0.5) p.y = -p.y;
   vP = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, p.y, -p.z, 1.0);
 }`;
-const CURTAIN_FS = /* glsl */ `
+const CURTAIN_FS = SKY + /* glsl */ `
 centroid varying vec4 vC;
 centroid varying vec3 vP;
 void main() {
@@ -542,7 +569,7 @@ void main() {
   vec3 c = mix(uLn2 * 1.1, uLn, smoothstep(0.03, 0.4, v));
   c = mix(c, uOut * 0.9, smoothstep(0.35, 0.95, v));
   float L = ray * fall * clamp(vC.z, 0.0, 1.0) * dim;
-  gl_FragColor = vec4(c * L, 1.0);
+  gl_FragColor = vec4(c * L * clearOf(gl_FragCoord.xy), 1.0);
 }`;
 
 /**
@@ -553,7 +580,7 @@ const TRACK = /* glsl */ `
 uniform vec4 uRail;      // the rails on the water: their light, how far they reach; how much the track is the ride's own (0..1)
 vec3 laid(vec3 p, float l) {
   float x = l * (1.0 + 0.012 * p.z);
-  vec3 w = vec3(x, seaAt(vec2(x, p.z)) + 0.10 + 0.004 * p.z, p.z);
+  vec3 w = vec3(x, seaAt(vec2(x, p.z)) + 0.20 + 0.004 * p.z, p.z);
   return mix(w, p, uRail.z);
 }
 vec3 at(float u) {
@@ -586,6 +613,7 @@ vec3 at(float u) {
 void look(float u, vec3 p) {
   float ds = p.z / RIDE;
   float light = max(uRide.z, uRail.x * (1.0 - smoothstep(uRail.y * 0.8, uRail.y + 0.5, p.z))) * exp(-max(ds, 0.0) * 0.085) * smoothstep(-0.6, 0.6, ds) * (1.0 - uMove2.z);
+  light *= 1.0 + 3.0 * (1.0 - uRail.z) * exp(-sq((p.z - uRail.y) * 0.4));                       // the end that is being laid burns
   float run = exp(-sq((ds - uPhase * 11.0) * 0.55)) * (1.0 - uPhase) * uInt;                   // a pulse of light runs ahead on every kick
   if (aIdx >= ${f1(RIBBONS * RIBBON_LINES)}) {
     float s = ceil(uRide.x * 2.0) * 0.5 + (aIdx - ${f1(RIBBONS * RIBBON_LINES)}) * 0.5;
@@ -603,27 +631,12 @@ void look(float u, vec3 p) {
   gWide = (0.9 + 0.7 * rail) * (1.0 + 2.6 / max(p.z, 1.5));
 }`;
 
-/** Arches of sun fire over the ride, one a bar: loops of plasma like the sun's own. And the small ones that leap in the groove. */
+/** Arches of sun fire over the ride, one a bar: loops of plasma like the sun's own. */
 const ARCH = /* glsl */ `
-float gT, gK, gLife, gSlot;
+float gT, gK, gSlot;
 vec3 at(float u) {
   float a = clamp(u * 0.5 + 0.5, 0.0, 1.0);
   gT = a;
-  if (aIdx >= ${f1(ARCHES * ARCH_LINES)}) {                                 // a leap: light jumps out of the water, a bar long
-    float i = aIdx - ${f1(ARCHES * ARCH_LINES)};
-    float j = floor(i / ${f1(LEAP_LINES)}); gK = mod(i, ${f1(LEAP_LINES)});
-    float bar = floor(uRide.x * 0.5) - j;                                    // one every two beats, each alive for a while
-    gSlot = mod(bar, 32.0);
-    gLife = (uRide.x * 0.5 - bar) / 1.6;
-    vec2 h = vec2(hash21(vec2(gSlot, 2.7 + uSeed)), hash21(vec2(gSlot, 8.1 + uSeed)));
-    float side = h.x < 0.5 ? -1.0 : 1.0;
-    float x = uEye.x + side * (5.0 + 17.0 * h.y);
-    float r = 1.8 + 2.6 * hash21(vec2(gSlot, 5.5));
-    float d = 16.0 + 26.0 * fract(h.x * 7.0) - gLife * 5.0;
-    float th = PI * a;
-    vec2 foot = vec2(x, d);
-    return vec3(x + side * cos(th) * r + (gK - 1.0) * 0.10, seaAt(foot) - 0.4 + sin(th) * r * 1.25 + (gK - 1.0) * 0.14 * sin(th), d + (gK - 1.0) * 0.2);
-  }
   float j = floor(aIdx / ${f1(ARCH_LINES)});
   gK = mod(aIdx, ${f1(ARCH_LINES)});
   float bar = ceil(uRide.x / 4.0 - 0.12) + j;
@@ -633,8 +646,8 @@ vec3 at(float u) {
   vec3 h = vec3(hash21(vec2(gK, gSlot + 1.3)), hash21(vec2(gK * 1.7, gSlot + 6.1)), hash21(vec2(gK * 2.3, gSlot + 3.9)));
   float th = PI * a;
   float body = 0.35 + 0.65 * sin(th);                                        // tight at its feet, loose at its top
-  float rx = 10.5 + 5.0 * hash11(gSlot + 0.5) + (h.x - 0.5) * 4.4 * body;
-  float top = c.y + 5.5 + 4.0 * hash11(gSlot + 7.7) + (h.y - 0.5) * 4.6 * body;
+  float rx = 15.0 + 4.0 * hash11(gSlot + 0.5) + (h.x - 0.5) * 4.4 * body;
+  float top = c.y + 9.0 + 3.0 * hash11(gSlot + 7.7) + (h.y - 0.5) * 4.6 * body;
   float lean = (hash11(gSlot + 4.2) - 0.5) * 9.0;
   float wob = 0.35 * sin(th * 5.0 + h.z * 20.0 + uTime * 0.9) * body;
   return vec3(c.x + cos(th) * rx + lean * sin(th) * 0.5 + wob, -0.6 + pow(max(sin(th), 0.0) + 1e-4, 0.72) * (top + 0.6) + wob * 0.6,
@@ -642,16 +655,9 @@ vec3 at(float u) {
 }
 void look(float u, vec3 p) {
   float t = uTime;
-  if (aIdx >= ${f1(ARCHES * ARCH_LINES)}) {
-    float x = gT - (gLife * 1.7 - 0.35);                                     // a short stretch of light runs along the loop
-    float L = exp(-x * x * 70.0) * step(gLife, 1.0) * uRide.w * step(uRide.z, 0.5) * exp(-p.z * 0.012);
-    vCol = mix(uLn, uHot, 0.5) * L * 1.3 * moveLight(p.z);
-    gWide = 1.3;
-    return;
-  }
   float ds = p.z / RIDE;
-  float far = exp(-max(ds, 0.0) * 0.055) * (1.0 - smoothstep(21.0, 26.0, ds));
-  float grow = 1.0 - smoothstep(16.0, 24.0, ds);                             // far off they still climb out of the sea
+  float far = exp(-max(ds, 0.0) * 0.04) * (1.0 - smoothstep(8.5, 10.5, ds));
+  float grow = 1.0 - smoothstep(4.5, 9.5, ds);                               // the second one ahead still climbs out of the sea
   float climb = 1.0 - smoothstep(grow * 0.62 - 0.1, grow * 0.62, 0.5 - abs(gT - 0.5));
   float h = hash21(vec2(gK, gSlot + 1.3));
   float flow = texture2D(uNoise, vec2(gT * 0.35 - t * 0.035 * (h > 0.5 ? 1.0 : -1.0), gK * 0.137 + gSlot * 0.31)).x;
@@ -720,9 +726,9 @@ void main() {
   float side = h.y < 0.5 ? -1.0 : 1.0;
   float x = uEye.x + side * (1.6 + 17.0 * h.z * (0.35 + d * 0.022)) + 0.5 * sin(uTime * 0.21 + h.w * 20.0);
   float react = uReact[5 + int(mod(i, 20.0))];
-  float r = 0.07 + 0.20 * h.w * h.w + 0.20 * react * h.z * uLine.y;
+  float r = 0.17 + 0.26 * h.w * h.w + 0.18 * react * h.z * uLine.y;
   float lap = fract(uBub.z * (0.7 + 0.6 * h.z) + h.w);
-  float y = seaAt(vec2(x, d)) + r * 0.8 + 0.10 * sin(uTime * 0.9 + h.x * 30.0);
+  float y = seaAt(vec2(x, d)) + r * 1.9 + 0.10 * sin(uTime * 0.9 + h.x * 30.0);
   y = mix(y, 0.4 + lap * 15.0, uBub.y);
   float L = uBub.x * smoothstep(3.0, 6.0, d) * (1.0 - smoothstep(48.0, 66.0, d)) * mix(1.0, smoothstep(0.0, 0.08, lap) * (1.0 - smoothstep(0.7, 1.0, lap)), uBub.y);
   vec4 c = viewMatrix * vec4(x, y, -d, 1.0);
@@ -750,10 +756,10 @@ void main() {
   gl_FragColor = vec4(c * vB.x * (0.8 + 0.4 * uBeat), 1.0);
 }`;
 
-/** In front of it all: the sun's rays streaming past the letters and over the crest, soft orbs near the lens, dust in the light. */
+/** In front of it all: the sun's rays streaming past the letters and over the crest, dust in their light, the drop's ring. */
 const AIR_FS = /* glsl */ `
 varying vec2 vUv;
-uniform vec4 uLens;      // the orbs' light, the drop's ring: how far, how bright
+uniform vec2 uLens;      // the drop's ring: how far, how bright
 float sunLight(vec2 v) {
   vec3 dir = uCam * vec3(v, -1.0);
   vec3 dn = normalize(dir);
@@ -779,7 +785,7 @@ void main() {
     for (int i = 0; i < 22; i++) { sum += sunLight(q) * w; w *= 0.945; q += st; }
     float ry = sum / 22.0;
     float lump = 0.6 + 0.8 * fbm(vec2(atan(v.y - c.y, v.x - c.x + 1e-5) * 0.55, uTime * 0.006));   // some beams are stronger
-    float over = 1.0 - 0.9 * sunLight(v);                                    // they stream from it, not over it
+    float over = (1.0 - 0.9 * sunLight(v)) * mix(0.25, 1.0, clearOf(gl_FragCoord.xy));                                    // they stream from it, not over it
     col += mix(uLn2, uHot, 0.30) * ry * ry * lump * over * uSun2.z * 0.62 * (1.0 + 0.4 * uBeat);
     vec2 dg = v * 62.0 + vec2(uTime * 0.6, uTime * 0.35);
     vec2 did = floor(dg);
@@ -787,25 +793,12 @@ void main() {
     float dust = (1.0 - smoothstep(0.0, 0.09, length(fract(dg) - 0.5 - (vec2(hash21(did + 1.3), hash21(did + 9.1)) - 0.5) * 0.7))) * step(0.84, dh);
     col += uHot * dust * ry * 2.4 * uSun2.z;
   }
-  // out-of-focus orbs right in front of the lens
-  if (uLens.x * (1.0 - uMove2.z) > 0.003) {
-    vec2 p = v / uView.x * 0.5;
-    for (int i = 0; i < 7; i++) {
-      float i01 = float(i) / 7.0;
-      vec4 r = noiseAt(vec2(i01) + vec2(0.13, 0.71));
-      float R = 0.06 + 0.09 * r.x;
-      vec2 c = vec2((r.z * 2.0 - 1.0) * 0.95 + 0.05 * sin(uTime * 0.13 + float(i)), mod(r.y * 1.5 + uTime * 0.018 * (0.5 + r.w), 1.5) - 0.75);
-      float d = length(p - c);
-      float disc = 1.0 - smoothstep(R * 0.82, R, d);
-      col += mix(uLn, uHot, r.w) * disc * (0.030 + 0.045 * smoothstep(R * 0.7, R * 0.98, d)) * (0.7 + 0.5 * uBeat) * uLens.x * (1.0 - uMove2.z);
-    }
-  }
   // the drop: a ring of light opens from the sun
-  if (uLens.z > 0.003) {
+  if (uLens.y > 0.003) {
     vec2 c = sv.z < -0.15 ? sv.xy / -sv.z : vec2(0.0);
     float r = length((v - c) * vec2(0.8, 1.0));
-    float ring = exp(-sq((r - uLens.y) * 7.0)) + 0.35 * exp(-sq((r - uLens.y * 0.72) * 12.0));
-    col += mix(uLn2, uHot, 0.6) * ring * uLens.z;
+    float ring = exp(-sq((r - uLens.x) * 7.0)) + 0.35 * exp(-sq((r - uLens.x * 0.72) * 12.0));
+    col += mix(uMidC, uLn2, 0.4) * ring * uLens.y;
   }
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
@@ -826,16 +819,16 @@ interface Look {
   glassY: number; glassW: number; glass: number; dark: number;
   /** The sky: the dusk's light, stars, clouds, the halo, the haze on the horizon. */
   dusk: number; stars: number; clouds: number; halo: number; haze: number;
-  /** The lines: light, their own waves, how many are lit (a power of 2), the other colour roles. */
-  line: number; wave: number; count: number; route: number;
+  /** The lines: light, their own waves, how many are lit (a power of 2), the other colour roles, only the swells' crests lit. */
+  line: number; wave: number; count: number; route: number; crests: number;
   /** The lines in the air: lifted, the curtains' light and height. */
   lift: number; veil: number; tall: number;
-  /** The giant wave: height, its crest's distance; the spray off it. */
-  giant: number; crest: number; spray: number;
+  /** The giant wave: height, its crest's distance; the spray off it; the camera tipping over at its top. */
+  giant: number; crest: number; spray: number; tip: number;
   /** The rails up the giant wave: their light, how much of the way to its crest they are laid. */
   rail: number; laid: number;
-  /** The ride, its arches (in the groove: the small leaps), sparks in the air, bubbles and how far they have risen, orbs at the lens. */
-  ride: number; arch: number; spark: number; bubble: number; rise: number; orbs: number;
+  /** The ride, its arches, sparks in the air, bubbles and how far they have risen. */
+  ride: number; arch: number; spark: number; bubble: number; rise: number;
 }
 
 const clamp01 = (x: number): number => (x > 0 ? (x < 1 ? x : 1) : 0);
@@ -848,13 +841,13 @@ const mod = (x: number, n: number): number => ((x % n) + n) % n;
 const GROOVE: Look = {
   speed: 1, a: 0.62, b: 0.12, c: 0.16, d: 0,
   eye: 1.5, pitch: 0.02, roll: 0, yaw: 0, fov: 56,
-  sunY: 0.13, sunR: 0.19, word: 0, wordW: 0.62, hot: 1, corona: 0.8, rays: 0.7,
-  glassY: 0.15, glassW: 0.30, glass: 1, dark: 1,
+  sunY: 0.19, sunR: 0.28, word: 0, wordW: 0.62, hot: 1, corona: 0.8, rays: 0.7,
+  glassY: 0.20, glassW: 0.28, glass: 1, dark: 1,
   dusk: 1, stars: 0.15, clouds: 0.9, halo: 0, haze: 0.5,
-  line: 1, wave: 1, count: 10, route: 0,
+  line: 1, wave: 1, count: 10, route: 0, crests: 0,
   lift: 0, veil: 0, tall: 1,
-  giant: 0, crest: 90, spray: 0, rail: 0, laid: 0,
-  ride: 0, arch: 1, spark: 0.25, bubble: 1, rise: 0, orbs: 0.6,
+  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0,
+  ride: 0, arch: 0, spark: 0.25, bubble: 1, rise: 0,
 };
 
 /** The groove's four views, one a phrase (Frame.variant): low into the sun, a high glide, a turn to the side with a halo, low and wide. */
@@ -862,7 +855,7 @@ const VIEWS: Partial<Look>[] = [
   { eye: 1.5, roll: 0, yaw: 0, route: 0, halo: 0, fov: 56 },
   { eye: 3.6, roll: 0.05, yaw: -0.10, route: 1, halo: 0, fov: 60, pitch: -0.05 },
   { eye: 1.9, roll: -0.05, yaw: 0.13, route: 0, halo: 1, fov: 64, pitch: 0.05 },
-  { eye: 1.1, roll: 0.02, yaw: 0.04, route: 1, halo: 0.4, fov: 50, pitch: 0.03 },
+  { eye: 1.4, roll: 0.02, yaw: 0.04, route: 1, halo: 0.4, fov: 50, pitch: 0.03 },
 ];
 
 /** The peak's flights, one a phrase: the open sky; through curtains of light; low over a high sea; the curtains again, wider. */
@@ -870,7 +863,7 @@ const FLIGHTS: Partial<Look>[] = [
   { },
   { lift: 0.55, veil: 0.75, tall: 1.2, stars: 0.9, dusk: 0.42 },
   { a: 1.5, b: 0.35, clouds: 0.9, dusk: 0.70, line: 1.15 },
-  { lift: 0.75, veil: 0.65, tall: 1.6, stars: 0.9, dusk: 0.38, fov: 78 },
+  { lift: 0.75, veil: 0.65, tall: 1.6, stars: 0.9, dusk: 0.38, fov: 70 },
 ];
 
 /** What a chapter's numbers are made from. */
@@ -893,14 +886,14 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     return Object.assign(L, {
       speed: 0.02 + 0.45 * more * more, a: 0.26 * more * more, b: 0, c: 0.05 * more,
       eye: 1.25, pitch: 0.055, fov: lerp(46, 54, more),
-      sunY: lerp(-0.42, -0.215, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.13,
+      sunY: lerp(-0.52, -0.31, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.17,
       dusk: lerp(0.10, 0.62, more), stars: lerp(1, 0.6, p), clouds: 0.5 * more, haze: lerp(0.10, 0.5, more),
       line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
-      arch: 0, spark: 0.12 + 0.15 * more, bubble: 0.8 * smooth((p - 0.5) / 0.5), orbs: 0.4 * more,
+      arch: 0, spark: 0.12 + 0.15 * more, bubble: 0.8 * smooth((p - 0.5) / 0.5),
     } as Partial<Look>);
   }
   if (chapter === 'groove') {
-    return Object.assign(L, v, { sunY: lerp(0.10, 0.17, p) });
+    return Object.assign(L, v, { sunY: lerp(0.15, 0.21, p), glassY: lerp(0.17, 0.22, p) });
   }
   if (chapter === 'breakdown') {
     const drift = Math.sin(pos * TAU / 64), after = at.drops > 0;
@@ -908,11 +901,11 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.7 + 0.35 * Math.sin(pos * TAU / 32),
       pitch: 0.21 + 0.035 * Math.sin(pos * TAU / 48), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 40), fov: 68,
       // the first time the sun has gone under; after a drop the logo that was the sun glows on the horizon like an ember
-      sunY: after ? 0.10 : lerp(-0.13, -0.17, p), word: after ? 1 : 0, wordW: 0.42, hot: after ? 0.42 : 0.55, corona: after ? 0.35 : 0.4, rays: after ? 0.25 : 0.15,
-      glass: after ? 0 : 0.9, glassY: 0.13, glassW: 0.24,
-      dusk: 0.42, stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 : 0,
-      lift: 1, veil: 0.75 + 0.25 * p + 0.2 * again, tall: 1 + 0.15 * p + 0.35 * again,
-      arch: 0, spark: 0.30, bubble: 0.75, rise: 1, orbs: 0.5,
+      sunY: after ? 0.115 : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: 0.42, hot: after ? 0.55 : 0.55, corona: after ? 0.35 : 0.4, rays: after ? 0.25 : 0.15,
+      glass: after ? 0 : 1, glassY: 0.115, glassW: 0.34, dark: 0.25,
+      dusk: 0.34, stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 : 0,
+      lift: 1, veil: 0.55 + 0.22 * p + 0.2 * again, tall: 1 + 0.15 * p + 0.35 * again,
+      arch: 0, spark: 0.30, bubble: 0.75, rise: 1,
     } as Partial<Look>);
   }
   if (chapter === 'build') {
@@ -921,31 +914,31 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     return Object.assign(L, {
       speed: 0.8 + 2.4 * p * p, a: (0.35 + 1.75 * swell) * big, b: 0.10 + 0.40 * swell, c: 0.15, eye: 1.6,
       pitch: 0.02 + 0.03 * climb, roll: 0.03 * Math.sin(pos * TAU / 16) * p, fov: lerp(60, 66, climb),
-      sunY: lerp(0.02, 0.20, smooth(p * 1.4)), sunR: 0.20, word: at.drops > 0 ? 1 : 0, wordW: 0.42, hot: 0.95 + 0.5 * climb, corona: 0.8 + 0.8 * climb, rays: 0.7 + 1.5 * climb,
-      glass: at.drops > 0 ? 0 : 1 - smooth((p - 0.42) / 0.26), glassY: 0.22, glassW: 0.28,   // (gone once the wave stands before it: its ends would peep out)
+      sunY: lerp(0.02, 0.20, smooth(p * 1.4)), sunR: 0.27, word: at.drops > 0 ? 1 : 0, wordW: 0.42, hot: 0.95 + 0.5 * climb, corona: 0.8 + 0.8 * climb, rays: 0.7 + 1.5 * climb,
+      glass: at.drops > 0 ? 0 : 1 - smooth((p - 0.42) / 0.26), glassY: 0.21, glassW: 0.28,   // (gone once the wave stands before it: its ends would peep out)
       dusk: 0.75 + 0.45 * climb, stars: 0.5 * (1 - climb), clouds: 0.5 + 0.4 * climb, haze: 0.5, wave: 1 + 0.15 * swell - 0.45 * climb, line: 1 + 0.15 * climb, route: again % 2 ? 1 : 0,
-      giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45),
+      giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45), tip: smooth((p - 0.965) / 0.035),
       rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
-      arch: 0.6, spark: 0.3 + 0.6 * p, bubble: 1 - climb, orbs: 1 - climb,
+      arch: 0, spark: 0.3 + 0.6 * p, bubble: 1 - climb,
     } as Partial<Look>);
   }
   if (chapter === 'drop' || chapter === 'peak') {
     const fall = chapter === 'drop' ? Math.exp(-at.inn * 0.28) : 0;
     const breath = Math.sin(pos * TAU / 32);
     return Object.assign(L, {
-      speed: RIDE / DZ, a: 0.75, b: 0.2, c: 0.3, eye: 1.6, pitch: 0, roll: 0, yaw: 0, fov: 70 + 16 * fall + 2 * breath,
-      sunY: 0.21 + 0.03 * again, word: 1, wordW: lerp(0.86, 1.02, fall) + 0.05 * breath * (1 - fall) + 0.04 * again, hot: 1.0 + 0.2 * fall, corona: 0.9 + 0.5 * fall + 0.15 * again, rays: 0.55 + 0.6 * fall,
+      speed: RIDE / DZ, a: 0.75, b: 0.2, c: 0.3, eye: 1.6, pitch: 0, roll: 0, yaw: 0, fov: 66 + 14 * fall + 1.5 * breath,
+      sunY: 0.27, word: 1, wordW: lerp(0.95, 1.16, fall) + 0.02 * breath * (1 - fall) + 0.03 * again, hot: 1.0 + 0.2 * fall, corona: 0.9 + 0.5 * fall + 0.15 * again, rays: 0.55 + 0.6 * fall,
       glass: 0, dusk: 0.55, stars: 0.6, clouds: 0.5, haze: 0.40, wave: 1, line: 0.62, route: mod(Math.round(at.view) + again, 2),
-      ride: 1, arch: chapter === 'drop' ? smooth((at.inn - 2) / 4) : 1, spark: 0.9, bubble: 0, orbs: 0.4,
+      ride: 1, arch: chapter === 'drop' ? smooth((at.inn - 2) / 4) : 1, spark: 0.9, bubble: 0,
     } as Partial<Look>, chapter === 'peak' ? FLIGHTS[mod(Math.round(at.view), FLIGHTS.length)] : {});
   }
   // the outro: held for as long as the track winds down
   return Object.assign(L, {
-    speed: 0.45, a: 0.05, b: 0, c: 0.08, d: 0.42, eye: 2.3 + 0.4 * Math.sin(pos * TAU / 32), pitch: 0.075, roll: 0.02 * Math.sin(pos * TAU / 32), yaw: 0.05 * Math.sin(pos * TAU / 64), fov: 58,
-    sunY: lerp(0.0, -0.08, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.47, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
-    glassY: 0.175, glassW: 0.40, glass: 1, dark: 1,
-    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.6, line: 0.85, route: at.drops > 0 ? 1 : 0,
-    arch: 0.5, spark: 0.3, bubble: 0.7, orbs: 0.7,
+    speed: 0.4, a: 0, b: 0, c: 0.05, d: 1.15, eye: 3.6 + 0.4 * Math.sin(pos * TAU / 32), pitch: 0.06, roll: 0.02 * Math.sin(pos * TAU / 32), yaw: 0.05 * Math.sin(pos * TAU / 64), fov: 58,
+    sunY: lerp(-0.08, -0.17, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.62, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
+    glassY: 0.19, glassW: 0.44, glass: 1, dark: 1,
+    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.22, crests: 1, line: 1.1, route: at.drops > 0 ? 1 : 0,
+    arch: 0, spark: 0.3, bubble: 0.7,
   } as Partial<Look>);
 }
 
@@ -1142,7 +1135,7 @@ export class Solines implements Scene {
     uCam: { value: new THREE.Matrix3() },
     uIn: { value: new THREE.Color() }, uOut: { value: new THREE.Color() }, uLn: { value: new THREE.Color() }, uLn2: { value: new THREE.Color() },
     uHot: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
-    uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector4() },
+    uCrest: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector2() },
   };
   private mirror: THREE.Mesh;
   private veils: THREE.Mesh;
@@ -1190,7 +1183,7 @@ export class Solines implements Scene {
     this.veils = add(ribbons(CURTAINS * 2, PIECES, 0), CURTAIN_VS, CURTAIN_FS, 2, { depthTest: false });
     add(ribbons(BUNDLES * LINES, PIECES, -1), lineVS(seaLines(false)), LINE_FS, 3);
     this.track = add(ribbons(RIBBONS * RIBBON_LINES + TIES, PIECES, -1), lineVS(TRACK), LINE_FS, 4);
-    this.arches = add(ribbons(ARCHES * ARCH_LINES + LEAPS * LEAP_LINES, 64, -1), lineVS(ARCH), LINE_FS, 5);
+    this.arches = add(ribbons(ARCHES * ARCH_LINES, 64, -1), lineVS(ARCH), LINE_FS, 5);
     this.bubbles = add(ribbons(BUBBLES, 1, -1), BUBBLE_VS, BUBBLE_FS, 6);
     add(ribbons(SPARKS, 1, -1), lineVS(SPARK), LINE_FS, 7);
     add(quad, QUAD_VS, SKY + AIR_FS, 8, { depthTest: false });
@@ -1273,14 +1266,19 @@ export class Solines implements Scene {
     const slope = Math.atan((h1 - h0) / 3.5);
     let x = 0, y = Math.max(h0, seaAt(0, 1.2) - 0.4) * 0.92 + c.eye;
     let pitch = c.pitch + slope * lerp(0.35, 0.62, clamp01(c.giant / 10)), yaw = c.yaw, roll = c.roll;
+    // as the giant wave rises the camera keeps its crest near the top of the frame; at the very end it tips over
+    const lip = c.giant > 0.5 ? (c.giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
+    const under = smooth((lip - 0.05) / 0.13);
+    const up = Math.atan(lip) - lerp(0.30, 0.74, smooth((lip - 0.1) / 0.4)) * c.fov * Math.PI / 360;
+    pitch = lerp(pitch, up + slope * 0.08 + c.tip * 0.30, under);
     if (c.ride > 0) {
       const r = rideAt(ride, since), r2 = rideAt(ride + 0.7, since + 0.7);
       const go = 0.7 * RIDE, k = smooth(c.ride);
       x = lerp(x, r.x, k);
       y = lerp(y, r.y + 0.35, k);
-      pitch = lerp(pitch, 0.07 + 0.42 * Math.atan((r2.y - r.y) / go), k);
-      yaw = lerp(yaw, -0.42 * Math.atan((r2.x - r.x) / go) * smooth(since / 4), k);
-      roll = lerp(roll, -0.62 * r.bank * smooth(since / 6), k);              // level as we go over the top
+      pitch = lerp(pitch, 0.115 + 0.28 * Math.atan((r2.y - r.y) / go), k);
+      yaw = lerp(yaw, -0.24 * Math.atan((r2.x - r.x) / go) * smooth(since / 4), k);
+      roll = lerp(roll, -0.28 * r.bank * smooth(since / 6), k);              // level as we go over the top
     }
     const jolt = (s.chapter === 'build' ? 0.010 * this.p * this.p : 0.004) * kick * int;
     pitch += jolt;
@@ -1317,21 +1315,21 @@ export class Solines implements Scene {
     // the giant wave swallows the sun: as it rises, sun and glass keep close behind its crest, where nobody sees them, and
     // the light crowds over the lip (the crest over still water: they do not bob with the swell)
     const top = lerp(c.sunR, c.wordW * 0.26, clamp01(c.word));
-    const lip = c.giant > 0.5 ? (c.giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
-    const under = smooth((lip - 0.05) / 0.13);
     const sunY = lerp(c.sunY, lip - top * 1.15 - 0.03, under);
     u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
     u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
+    u.uCrest.value = c.crests;
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
     u.uBub.value.set(c.bubble, smooth(c.rise), this.rise, 0);
     const hit = since < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? since : 3;
-    u.uLens.value.set(c.orbs, 0.15 + 1.5 * hit, 1.2 * Math.exp(-hit * 1.6) * (1 - hit / 3), 0);
+    u.uLens.value.set(0.15 + 1.5 * hit, 0.9 * Math.exp(-hit * 1.9) * (1 - hit / 3));
 
     moveUniforms(f, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
     this.paint(f, c.route);
+    this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the drop's flash must not flood the letters
     const r = u.uReact.value;
     for (let i = 0; i < REACT_AT.length; i++) r[i] = spectrum(REACT_AT[i], a.bass, a.mid, a.high, a.kick, a.intensity);
 
