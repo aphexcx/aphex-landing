@@ -2041,7 +2041,7 @@ export class Galaxy implements Scene {
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
     LEVELS.forEach((k) => {
-      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (c === 'groove' ? 3.2 : 1.6) : k === 'moon' ? (hit ? 0.25 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
+      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (c === 'groove' ? 3.2 : 1.6) : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
     if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
@@ -2261,8 +2261,8 @@ export class Galaxy implements Scene {
     u.uPx.value = resY / 1080;
     u.uProj.value = resY / (2 * tanH);
     u.uPixAng.value = 2 * tanH / resY;
-    // small stars on black would fall into red, green and blue at the edges on every kick; on the hit the split is part of it
-    this.split = 1 - 0.8 * lv.deep - 0.6 * lv.cloud * (1 - lv.deep) - 0.5 * lv.moon * (1 - lv.deep);
+    // small stars on black would fall into red, green and blue at the edges on every kick; a little of the split is part of the hit
+    this.split = mix(mix(0.65, 0.4, Math.max(lv.cloud, lv.moon, lv.blaze)), 0.2, lv.deep);
     this.bloom = 0.6 + 0.12 * lv.cloud + 0.1 * lv.moon - 0.3 * lv.blaze * (1 - bang);
 
     // only what is in the picture is drawn
