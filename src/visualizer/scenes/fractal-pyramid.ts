@@ -1340,6 +1340,7 @@ export class FractalPyramid implements Scene {
       if (s.chapter === 'drop') { this.turn = 0; this.orbit = 0; this.burst = s.beatsIn; }
     }
     if (s.chapter === 'drop' && s.beatsIn >= RAISE) this.to(FORM.PALACE, RAISE_TAKES, s.drops);
+    if (s.jumped) for (const c of this.chain) c.beats = Math.min(c.beats, CUED); // a jump inside the chapter lands as soon as one into it
     const chain = this.chain;
     for (let i = 1; i < chain.length; i++) chain[i].gone = Math.min(1, chain[i].gone + db / chain[i].beats);
     while (chain.length > 1 && chain[1].gone >= 1) chain.shift();

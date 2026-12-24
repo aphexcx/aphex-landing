@@ -519,3 +519,13 @@ test('Fractal Pyramid, a long chapter travels: its beginning, its middle and its
     assert.ok(Math.abs(b - a) >= step && Math.abs(c - b) >= step * 0.4 && Math.sign(b - a) === Math.sign(c - b), chapter + ' ' + k + ': ' + [a, b, c]);
   }
 });
+
+test('Fractal Pyramid, a jump ahead inside a chapter: crystals still on their way stand there three beats later', function () {
+  const home: Array<[Chapter, number, number]> = [['breakdown', FORM.FLOWER, 13], ['outro', FORM.FEW, 13], ['groove', FORM.FOLD, 13], ['peak', FORM.PALACE, 21], ['drop', FORM.PALACE, 9]];
+  for (const [chapter, form, to] of home) {
+    const s = fresh(), per = 140 / 3600, before: Chapter = chapter === 'drop' ? 'build' : 'intro', at = play(s, before, 0, 9);
+    play(s, chapter, at, 1.5, { length: 64 });
+    for (let i = 0; i * per < 3; i++) s.update(frame(chapter, at + to + i * per, to + i * per, { length: 64 }, false));
+    assert.deepEqual(s.chain.map(function (c) { return c.form; }), [form], chapter);
+  }
+});
