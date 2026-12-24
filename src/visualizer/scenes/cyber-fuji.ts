@@ -1278,7 +1278,7 @@ const KEYS: Array<keyof Look> = ['sun', 'day', 'stars', 'fire', 'clouds', 'mist'
   'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight'];
 /** How many beats a value takes to come most of the way to a new chapter's (left out: GLIDE). Slow things are slow. */
 const GLIDE = 2.5;
-const SLOW: { [k in keyof Look]?: number } = { branch: 5, sun: 5, mist: 5, mistTop: 6, white: 7, snowLine: 7, lava: 6, ice: 6, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 6, moonAt: 5, logoHeat: 4 };
+const SLOW: { [k in keyof Look]?: number } = { branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4 };
 
 const SMALL = 15.5;     // the logo's width on the far shore: a quarter of the screen
 export const HUGE = 88; // and over the summit
@@ -1340,16 +1340,19 @@ export function lookOf(s: Story): Look {
       break;
     }
     case 'outro': {
-      const c = ramp(b, 0, 40);
-      l.sun = -0.32; l.day = 0; l.stars = 0.35 + 0.5 * c; l.clouds = 0.42 * (1 - 0.6 * c); l.mist = 0.42; l.mistTop = 4.5; l.moon = ramp(b, 10, 40); l.moonAt = 0.30;
+      const c = Math.max(ramp(b, 0, 40), ramp(p, 0, 0.8)); // sixteen beats, from the microphone
+      l.sun = -0.32; l.day = 0; l.stars = 0.35 + 0.5 * c; l.clouds = 0.42 * (1 - 0.6 * c); l.mist = 0.42; l.mistTop = 4.5; l.moon = c; l.moonAt = 0.30;
       l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.3; l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
       l.snowLine = mix(12, -3, c); l.white = c; l.lava = 0.20 * after * (1 - c); l.lavaTo = after; l.crater = 0.10 * after; l.ash = 0.10 * after * (1 - 0.7 * c);
-      l.petals = 0; l.flakes = 1; l.snowing = ramp(b, 2, 24); l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
+      l.petals = 0; l.flakes = 1; l.snowing = c; l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
       break;
     }
   }
   return l;
 }
+
+/** The breath before the drop, 0..1 in the last beat of a build whose end is known: the place goes dark, but for the summit. */
+export function hushOf(s: Story): number { return s.chapter === 'build' && s.toDrop !== null ? ramp(1 - s.toDrop, 0, 0.6) : 0; }
 
 /** The bang and what is left of it, from the drop's own beats: nothing kept, so a jump into its middle is right. */
 export function bangOf(s: Story, spb: number): { flash: number; pillar: number; width: number; ring: number; ringLight: number; land: number; shake: number } {
@@ -1772,7 +1775,7 @@ export class CyberFuji extends Base {
     // ---- from the look it is in to the chapter's: at once as it enters and on a drop, else in a glide ----
     const to = lookOf(s) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
     for (const k of KEYS) at[k] = this.fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / (SLOW[k] || GLIDE)));
-    const bang = bangOf(s, spb);
+    const bang = bangOf(s, spb), dim = 1 - 0.82 * hushOf(s);
 
     // ---- the camera ----
     const want = this.shotOf(s, Math.floor(f.variant || 0), t, more);
@@ -1812,9 +1815,9 @@ export class CyberFuji extends Base {
     w.uClock.value = mod(pos, 64);
     (w.uSunD.value as THREE.Vector3).set(Math.sin(c[7]) * Math.cos(l.sun), Math.sin(l.sun), -Math.cos(c[7]) * Math.cos(l.sun));
     (w.uKeyD.value as THREE.Vector3).set(Math.max(-0.86, Math.min(0.86, c[7] * 5)), 0.42, 0.35).normalize();
-    (w.uSky.value as THREE.Vector4).set(l.day, l.stars, l.fire * (1 + 0.5 * bang.flash), l.clouds);
+    (w.uSky.value as THREE.Vector4).set(l.day, l.stars * dim, l.fire * (1 + 0.5 * bang.flash) * dim, l.clouds);
     (w.uMist.value as THREE.Vector4).set(l.mist, l.mistTop, this.drift, l.veil);
-    (w.uMoon.value as THREE.Vector4).set(0.36 + 0.03 * Math.sin(t * 0.01), l.moonAt, 0.042 - 0.010 * l.frost, l.moon);
+    (w.uMoon.value as THREE.Vector4).set(0.36 + 0.03 * Math.sin(t * 0.01), l.moonAt, 0.042 - 0.010 * l.frost, l.moon * dim);
     // lightning in the ash: one hit on the first beat of some bars
     const bar = Math.floor(pos / 4), into = pos - bar * 4;
     const strike = l.ash > 0.5 && l.fire > 0.6 && hash2(bar, 7) < 0.3 + 0.3 * more ? Math.exp(-into * 4.5) * comesOn(into) : 0, side = hash2(bar, 8) < 0.5 ? -1 : 1;
@@ -1831,12 +1834,12 @@ export class CyberFuji extends Base {
     (fu.uLava.value as THREE.Vector4).set(l.lavaTo, l.lava, ph * 1.2 - 0.06, lvl);
     const run = comesOn(ph) * (1 - ramp(ph, 0.75, 1)) * lvl;
     (fu.uPulse.value as THREE.Vector2).set(ph * (SUMMIT + 5) - 1, run);
-    this.edgeU.value.set(l.edge, clamp01(l.fire * 0.8 + 0.6 * l.snowGlow), 0, 0);
+    this.edgeU.value.set(l.edge * dim, clamp01(l.fire * 0.8 + 0.6 * l.snowGlow), 0, 0);
 
     // the floor
     const scroll = mod(journey(f) * PACE, 2 * GATE_GAP);
     const ringK = comesOn(ph) * (1 - ph) * (1 - ph) * Math.max(lvl, 0.3) * mix(1, 0.25, clamp01(l.grid * 1.6)) * (s.chapter === 'breakdown' ? 0.2 : 1);
-    this.floorU.uGrid.value.set(l.grid, scroll, 0.10 * kick * lvl * l.grid, l.gridFire);
+    this.floorU.uGrid.value.set(l.grid * dim, scroll, 0.10 * kick * lvl * l.grid, l.gridFire);
     this.floorU.uWater.value.set(l.ripple, l.tremble, l.ice, mix(1, 0.35, clamp01(l.grid * 2)));
     this.floorU.uWave.value.set(SHORE_Z + Math.pow(ph, 0.8) * (4 - SHORE_Z), run, 1 + ph * 46, ringK);
 
@@ -1848,8 +1851,8 @@ export class CyberFuji extends Base {
     this.logo.scale.setScalar(place.w / LOGO_WIDTH * (1 + 0.012 * kick * lvl));
     this.logo.rotation.set(0, Math.atan2(c[0] - x, c[2] - place.z) * 0.85 + 0.05 * Math.sin(t * 0.21) * l.logoAt, 0);
     this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(pos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
-    this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight, mix(0.8, 0.3, l.logoAt));
-    this.auraU.value.set(l.logoLight * (0.75 - 0.3 * l.logoAt + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
+    this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * dim, mix(0.8, 0.3, l.logoAt));
+    this.auraU.value.set(l.logoLight * dim * (0.75 - 0.3 * l.logoAt + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
 
     // the clouds: they drift, and bob on the bar
         for (const q of this.pills) {
@@ -1874,7 +1877,7 @@ export class CyberFuji extends Base {
     flake.field.value.set(l.flakes, this.fell, this.wind, 0.085);
     flake.kind.value.z = l.snowing;
     spark.field.value.set(l.sparks, mod(this.fell * 2, 224), this.wind, 0.055);
-    this.lampU.value.set(l.lamps, l.rise, t * 0.28, 1);
+    this.lampU.value.set(l.lamps, l.rise, t * 0.28, dim);
 
     // the cranes cross in 48 beats of every 64, one time from the left, the next from the right
     const trip = Math.floor(pos / 64), way = mod(pos, 64) / 48;

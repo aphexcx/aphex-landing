@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, Look, lookOf, mountain, nightOf, SUMMIT } from '../src/visualizer/scenes/cyber-fuji';
+import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, hushOf, Look, lookOf, mountain, nightOf, SUMMIT } from '../src/visualizer/scenes/cyber-fuji';
 import { LOGO_WIDTH } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -183,6 +183,20 @@ test('the story reads as it was told', function () {
   assert.ok(at('drop', { beatsIn: 0 }).lavaTo < 0.2 && at('drop', { beatsIn: 15 }).lavaTo >= 1 && at('peak').lavaTo >= 1 && at('peak').lava >= 1);
   const end = at('outro', { beatsIn: 60 });
   assert.ok(end.white === 1 && end.snowing === 1 && end.fire === 0 && end.throwN === 0 && end.moon === 1 && end.logoLight > 0.5);
+});
+
+test('an outro as short as the microphone\'s (sixteen beats) still ends in white', function () {
+  const s = pinned();
+  play(s, 140, 64, 2, function (n) { return story('peak', { beatsIn: 100 + n }); });
+  play(s, 140, 70, 16 * 60 / 140, function (n) { return story('outro', { beatsIn: n, p: n / 16, from: 'peak' }); });
+  assert.ok(s.at.white > 0.75 && s.at.snowLine < 1.5 && s.at.fire < 0.05, 'white ' + s.at.white + ', the snow down to ' + s.at.snowLine + ', fire ' + s.at.fire);
+});
+
+test('the breath before the drop: only in the last beat of a build whose end is known', function () {
+  assert.equal(hushOf(story('build', { toDrop: null, p: 1 })), 0);
+  assert.equal(hushOf(story('build', { toDrop: 1.2 })), 0);
+  assert.equal(hushOf(story('build', { toDrop: 0.1 })), 1);
+  for (const c of CHAPTERS) if (c !== 'build') assert.equal(hushOf(story(c, { toDrop: 0.1 })), 0, c);
 });
 
 test('after a drop the mountain is not what it was; a second drop is bigger', function () {
