@@ -146,10 +146,10 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.beam = mix(3.4, 2.2, u);
     o.glow = mix(1.9, 1.4, u);
     o.core = mix(0.05, 0.02, u);
-    o.haze = mix(0.8, 0.45, u);
+    o.haze = mix(0.8, 0.4, u);
     o.stars = 0;
     o.hall = 0.17 * (smooth(inn - 4) + smooth(inn - 8) + smooth(inn - 12));
-    o.bloom = mix(1.1, 0.95, u);
+    o.bloom = mix(1.1, 0.85, u);
     o.split = mix(1, 0.4, smooth(inn / 2));
   } else if (s.chapter === 'peak') {
     o.rate = 0;
@@ -158,10 +158,10 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.beam = 2.2;
     o.glow = 1.4;
     o.core = 0.02;
-    o.haze = 0.45;
+    o.haze = 0.4;
     o.stars = 0;
     o.hall = mix(0.51, 0.86 + 0.07 * again, smooth(inn / 8));
-    o.bloom = 0.95;
+    o.bloom = 0.85;
     o.split = 0.4;
   } else if (s.chapter === 'outro') {
     o.rate = -mix(0.16, 0.09, p);
@@ -844,7 +844,7 @@ void main() {
     // (as we fall through it, or up to it, its beams leave with it: none at either end of a layer)
     ray *= smoothstep(0.0, 0.15, fz) * (1.0 - smoothstep(0.75, 0.95, fz)) * ignite;
     vec3 bc = even(mix(uColA, neon(uColB), clamp(0.25 + 0.5 * len, 0.0, 0.85)));
-    col += bc * acc * ray * uGiant.x * (0.90 + 0.42 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.22 * len);
+    col += bc * acc * ray * uGiant.x * (0.80 + 0.36 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.22 * len);
   }
 
   // ---- the ladder's light: the letters' own columns, falling down to us from the star ----
