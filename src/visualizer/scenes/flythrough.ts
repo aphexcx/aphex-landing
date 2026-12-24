@@ -160,7 +160,9 @@ const LOOK: Look = {
   beams: 0.35, works: 0, motes: 0, aurora: 0, blast: 0,
 };
 const KEYS = Object.keys(LOOK) as Array<keyof Look>;
-const ROAD_AT = 0.6;    // how far through the build the dive is over and we are back on the road
+// How far through the build the dive is over and we are back on the road. (From the microphone nobody knows a build's end:
+// its p stands at about two thirds when the drop comes, and by then the gates must already be closing in.)
+const ROAD_AT = 0.5;
 
 /**
  * What the picture is at this moment of the story. A pure function: nothing of what came before is in it. A chapter that can
@@ -1515,7 +1517,7 @@ void main() {
   float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * pow(min(reach * (1.0 - exp(-2.3 * t)) / 85.0, 1.0), 2.0);   // (all in one place at first: their light grows as they part)
   float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
-  vCol = mix(mix(c, vec3(1.0), 0.3), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
+  vCol = mix(mix(c, vec3(1.0), 0.3), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 3.4 * uWorks * lightsOn(-sh.z);
 }`;
 const WORKS_FS = SAFE + /* glsl */ `
 varying vec3 vCol;
@@ -1525,6 +1527,7 @@ void main() { gl_FragColor = vec4(safe(vCol * (1.0 - vX * vX)), 1.0); }`;
 // Shreds of cloud that tear past while we go through the deck
 const SHRED_VS = WORLD + /* glsl */ `
 uniform float uShred;
+uniform vec2 uGoing;      // how steeply we climb or dive (a slope), and how fast we go (0..1)
 attribute vec4 aS;
 varying vec2 vQ;
 varying vec4 vInfo;
@@ -1534,10 +1537,10 @@ void main() {
   vec3 c = vec3((aS.x - 0.5) * 360.0, mix(uCloud.x - 12.0, uCloud.y + 6.0, aS.y), z);
   float size = 46.0 + 70.0 * fract(aS.w * 7.0);
   vec4 mv = viewMatrix * vec4(c, 1.0);
-  vec3 to = mat3(viewMatrix) * vec3(0.0, -0.55, -1.0);       // where we are going, as the camera sees it
+  vec3 to = mat3(viewMatrix) * vec3(0.0, uGoing.x, -1.0);       // where we are going, as the camera sees it
   vec2 rad = mv.xy / max(-mv.z, 1.0) - to.xy / max(-to.z, 1e-2);
   rad /= max(length(rad), 1e-4);
-  mv.xy += rad * position.x * size * 2.3 + vec2(-rad.y, rad.x) * position.y * size * 0.42;
+  mv.xy += rad * position.x * size * mix(1.0, 2.0, uGoing.y) + vec2(-rad.y, rad.x) * position.y * size * mix(0.75, 0.46, uGoing.y);
   vQ = position.xy;
   float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-66.0, -18.0, z));
   gl_Position = uShred * fade < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;   // (one that is not seen costs nothing)
@@ -1551,7 +1554,7 @@ void main() {
   if (r2 > 1.0) discard;
   float n = texture(uN3, vec3(vQ * 0.42 + vInfo.x, vInfo.x)).r;
   float m = texture(uN3, vec3(vQ * 1.5 - vInfo.x, vInfo.x * 1.7)).r;
-  float a = smoothstep(0.4, 0.66, n + 0.6 * (m - 0.5) + 0.3 * (1.0 - r2) - 0.24) * smoothstep(0.0, 0.5, 1.0 - r2) * 0.85 * vInfo.y;
+  float a = smoothstep(0.34, 0.8, n + 0.5 * (m - 0.5) + 0.3 * (1.0 - r2) - 0.2) * smoothstep(0.0, 0.8, 1.0 - r2) * 0.8 * vInfo.y;
   float lit = clamp(0.1 + 0.5 * vInfo.z + 0.75 * vQ.y + 1.5 * (m - 0.45), 0.0, 1.4);
   vec3 c = mix(uColC, uColB, 0.35) * (0.008 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.26
     + mix(uColA, uColB, 0.35) * (1.0 - vInfo.z) * 0.16 * uCity;
@@ -1714,7 +1717,8 @@ export class Flythrough extends Base {
   private moteU = { uMotes: { value: 0 }, uMoteY: { value: 400 } };
   private worksU = { uShell: { value: [] as THREE.Vector4[] }, uWorks: { value: 0 } };
   private beamU = { uBeams: { value: 0 } };
-  private shredU = { uShred: { value: 0 } };
+  private shredU = { uShred: { value: 0 }, uGoing: { value: new THREE.Vector2(0, 0) } };
+  private lastY = 0;         // the camera's height last frame, for the slope it climbs or dives at
   private rivU = { uRiv: { value: 0 }, uIdle: { value: 0 } };
   private titanU: Uni;
   private fireU: Uni;
@@ -2462,6 +2466,14 @@ export class Flythrough extends Base {
     this.bgU.uInvProj.value.copy(cam.projectionMatrixInverse);
     const cy = cam.position.y;
     const low = 1 - smooth(16, 46, cy);      // near the ground: what stands on it is mirrored in it
+    if (first) { this.lastY = cy; this.shredU.uGoing.value.set(0, 0); }
+    if (dt > 0) {
+      const g = this.shredU.uGoing.value, k = 1 - Math.exp(-dt * 6);
+      const up = (cy - this.lastY) / dt, on = Math.max(moved / dt, 8);
+      g.x += (clamp(up / on, -1.4, 1.4) - g.x) * k;
+      g.y += (smooth(20, 120, Math.hypot(up, on)) - g.y) * k;
+    }
+    this.lastY = cy;
     const run = this.u.uRun.value = mod(this.run, RUN_WRAP);
 
     // ---- The road's path ahead, for every shader: solved for the travel at each texel's distance ----
