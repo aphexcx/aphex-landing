@@ -196,6 +196,7 @@ class TrackLoaderTest {
         val answer = CountDownLatch(1)
         val loader = TrackLoader(waiting(answer), hub, pauseMs = 1)
         loader.load(track("a")); loader.holds(1, "b"); loader.holds(1, "a")
+        loader.deck(1, null) // that beat-link forgets it does not stop what is on its way
         answer.countDown()
         until { frames.size == 7 }
         Thread.sleep(50)
