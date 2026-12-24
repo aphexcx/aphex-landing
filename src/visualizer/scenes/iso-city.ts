@@ -1826,7 +1826,7 @@ export class IsoCity implements Scene {
       let lit = L.lit * (0.22 + 0.62 * b.order);
       if (ch === 'outro' && (b.street * 7 + 5) % 24 < dark) lit = 0.035 + 0.05 * b.order;
       // dark until the drop's wave comes by, then on at once
-      b.lit = ch === 'drop' ? (d >= wave ? lit * 0.06 : inDrop < 12 ? lit : b.lit + (lit - b.lit) * kL) : first ? lit : b.lit + (lit - b.lit) * kL;
+      b.lit = ch === 'drop' ? (d >= wave ? lit * 0.06 : inDrop < 12 || first ? lit : b.lit + (lit - b.lit) * kL) : first ? lit : b.lit + (lit - b.lit) * kL;
       const q = (d - wave) / 2.4, bump = inDrop >= 1 && inDrop < 12 ? Math.exp(-q * q) * Math.exp(-(inDrop - 1) * 0.07) : 0;
       let rise = 1;
       if (fr.w > 0) { const e = clamp01((fr.z - Math.hypot(wx - fr.x, wz - fr.y)) / fr.w); rise = e * e * (3 - 2 * e); }

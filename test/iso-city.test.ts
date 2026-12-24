@@ -334,6 +334,18 @@ test('Iso City: the logo is in the picture on every frame of its way down and up
   }
 });
 
+test('Iso City: a scene that comes in in the middle of a chapter has its windows lit on its first frame, late in a drop too', function () {
+  const start = function (ch: Chapter, at: number): number[] { // the windows on the first frame, and half a beat on
+    const s = city(), seen: number[] = [];
+    play(s, ch, 100, 0.5, { change: function (x) { return { story: tell(ch, at + x, 16) }; }, each: function () { seen.push(mean(channel(s, 1))); } });
+    return [seen[0], seen[seen.length - 1]];
+  };
+  for (const [ch, at] of [['drop', 9.2], ['drop', 11.6], ['drop', 12.1], ['drop', 13.7], ['drop', 15.4], ['peak', 3.2], ['groove', 5.1]] as Array<[Chapter, number]>) {
+    const [first, soon] = start(ch, at);
+    assert.ok(first > 0.03 && Math.abs(first - soon) < 0.1 * soon, ch + ' from beat ' + at + ': ' + first.toFixed(3) + ' on the first frame, ' + soon.toFixed(3) + ' half a beat on');
+  }
+});
+
 test('Iso City, outro: the windows go dark street by street, and never all of them', function () {
   const s = city();
   let beat = play(s, 'peak', 0, 8);
