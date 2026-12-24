@@ -1701,7 +1701,7 @@ export class Hero extends Base {
   private nil = new THREE.Vector3();
   private down = new THREE.Vector3(0, -1, 0);
   private white = new THREE.Color(1, 1, 1);
-  private steel = new THREE.Color(0.30, 0.52, 1.0);
+  private steel = new THREE.Color(0.14, 0.40, 1.0);
   private target = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
   private hue = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
   private deep = [new THREE.Color(), new THREE.Color()];
@@ -2013,7 +2013,7 @@ export class Hero extends Base {
     norm(cols[1], this.deep[0]); norm(cols[2], this.deep[1]);
     const lead = ease(0.5 + 2 * (coolness(this.deep[1]) - coolness(this.deep[0])));
     this.tmpC.copy(this.deep[0]).lerp(this.deep[1], lead); this.deep[1].lerp(this.deep[0], lead); this.deep[0].copy(this.tmpC);
-    const warm = ease((-0.05 - coolness(this.deep[0])) / 0.45) * 0.72; // (red, gold and inferno have nothing cool: down there they are steel)
+    const warm = ease((-0.05 - coolness(this.deep[0])) / 0.45) * 0.86; // (red, gold and inferno have nothing cool: down there they are steel)
     this.deep[0].lerp(this.steel, warm); this.deep[1].lerp(this.steel, warm * 0.8);
     for (let i = 0; i < 2; i++) this.low[i].lerp(this.deep[i], kc);
     for (let i = 0; i < 3; i++) this.hue[i].lerp(this.target[i], kc);
