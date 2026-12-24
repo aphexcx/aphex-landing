@@ -91,7 +91,7 @@ test('Zoom Through declares its own moves: the light drawn into the core at a br
   const back = plan('return', zt, plain, rnd, null);
   assert.ok(back.outOwn && back.style === 'fade', 'its exit at a return is its own');
   const ph = plan('phrase', zt, plain, rnd, null);
-  assert.ok(!ph.outOwn && ph.style === 'zoom-through', 'at a phrase it leaves through the set\'s zoom-through');
+  assert.ok(ph.outOwn && ph.out === ex.out && ph.outMoment === 'break', 'between two tracks it leaves by the same slow exit');
   const drop = plan('drop', plain, zt, rnd, null);
   assert.ok(drop.inOwn && drop.style === 'cut' && drop.beats <= 1, 'its drop entrance is its own, a cut, inside one beat: ' + JSON.stringify(drop));
   for (const m of ['return', 'phrase'] as Moment[]) {
