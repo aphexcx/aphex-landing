@@ -397,6 +397,26 @@ test('Chillwave Planet, groove: the planet rises after an intro, and every view 
   for (const v of VARIANTS) { const q = again(); play(q, 'groove', 0, 4, { variant: v }); assert.ok(planetOver(q) > 20 && height(q) < 12, 'view ' + v); }
 });
 
+test('Chillwave Planet: a long chapter is a way, not a picture: early, middle and late are places apart', function () {
+  // what the crowd sees of a chapter: where the planet stands and how large it is, how high the moon's edge, where its light is
+  const seen = function (ch: Chapter, p: number, variant: number): number[] {
+    const L = C.lookOf(tell(ch, p * 160, 160), variant), d = Math.hypot(L.px, L.py, L.pz), tan = Math.tan(L.fov / 2 / deg);
+    const el = Math.asin(L.py / d) - L.pitch, dip = Math.acos(C.MOON_R / (C.MOON_R + Math.exp(L.lh))), sun = new THREE.Vector3(L.sx, L.sy, L.sz).normalize();
+    const lit = -(sun.x * L.px + sun.y * L.py + sun.z * L.pz) / d; // how much of its day side we see
+    const out = [Math.tan(el) / tan, Math.tan(Math.asin(C.PLANET_R / d)) / tan, L.px / d / tan, lit, L.heat, L.speed / 18];
+    if (L.surf < 0.5) out.push(Math.tan(-dip - L.pitch) / tan);
+    return out;
+  };
+  const rows: Array<[Chapter, number]> = [['groove', 0.25], ['breakdown', 0.6], ['peak', 0.3]]; // the least one third of the way must change
+  for (const [ch, least] of rows) for (const v of VARIANTS) {
+    const at = [0.08, 0.5, 0.92].map(function (p) { return seen(ch, p, v); });
+    for (const [a, b] of [[0, 1], [1, 2]]) {
+      const way = at[a].reduce(function (sum, x, i) { return sum + Math.abs(x - at[b][i]); }, 0);
+      assert.ok(way > least, ch + ' view ' + v + ', ' + ['early', 'middle'][a] + ' to ' + ['middle', 'late'][a] + ': only ' + way.toFixed(3));
+    }
+  }
+});
+
 test('Chillwave Planet, breakdown: high over the plain, rising and sinking slowly', function () {
   const s = show();
   let beat = play(s, 'groove', 0, 4), up = 0, down = 0, low = Infinity, high = 0, last = 0;

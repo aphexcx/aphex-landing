@@ -98,7 +98,7 @@ const CHAPTER: Record<Chapter, Partial<Look>> = {
   intro: { wake: 0, jets: 0, py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
   groove: {},
   breakdown: { jets: 0, hang: 1, lh: Math.log(150), pitch: -0.125, fov: 58, px: -60, py: 95, pz: -1000, haze: 0.6, stars: 0.7, nebula: 0.9, bars: 0, heat: 0.35, grid: 0.22, pulse: 0.12, dust: 1,
-    lift: 0.13, speed: 1.6, lx: 0, ly: -0.12, lw: 0.24, lit: 0.55, float: 1, bob: 0.3 },
+    lift: 0.13, speed: 1.6, lx: 0, ly: -0.12, lw: 0.24, lit: 0.55, float: 1, bob: 0.2 },
   build: { hang: 1, stars: 0.7, nebula: 0.6, dust: 0.6, sand: 1, pulse: 0.8, bob: 0.03, lw: 0.24, lit: 0.6 },
   drop: { wake: 0, jets: 0, hang: 1, lh: Math.log(5), pitch: 0.2, fov: 60, haze: 0.42, stars: 0.8, nebula: 0.8, bars: 0, planet: 1.1, heat: 0.8, grid: 1, pulse: 1.2, dust: 0.5, lift: 1, speed: 3, ring: 1,
     lw: 0.76, lit: 1, float: 0.12, bob: 0.02 },
@@ -122,6 +122,12 @@ const SURFS: Surf[] = [
   { p: [-30, -190, -1010], n: [0.10, 0.96, 0.10], height: 70, look: { pitch: 0.03, fov: 62, ringOut: 2.85, sx: 0.86, sy: 0.42, sz: 0.12, heat: 0.7, lx: 0, ly: 0.72, lw: 0.28 } }, // the whole planet before us, half in the light, its ring all round it
   { p: [-620, -150, -560], n: [0.12, 0.9, 0.42], height: 210, look: { pitch: -0.03, fov: 54, lx: 0.8, ly: 0.5, lw: 0.25 } }, // far out: the ring's whole sweep
 ];
+
+/** Turns the sun by `t` radians round the zenith: from the right (x) toward us (z). */
+function sunBy(L: Look, t: number): void {
+  const c = Math.cos(t), k = Math.sin(t), x = L.sx, z = L.sz;
+  L.sx = x * c - z * k; L.sz = x * k + z * c;
+}
 
 /** How far a ring has wound round the planet, `b` beats into the drop that made it. */
 export function sweepAt(b: number): number { return smooth(2.7, 13.8, b); }
@@ -148,9 +154,23 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     L.grid = 0.02 + 0.3 * smooth(0.45, 1, p);
     L.ly = mix(0.52, 0.12, k);
   } else if (s.chapter === 'groove') {
+    // A groove can last for minutes: the planet goes on rising and nearing all through it, and its light comes round
     Object.assign(L, GROOVES[view(GROOVES.length)]);
+    const k = smooth(0, 1, p);
+    L.py -= 120 * (1 - k); L.pz -= 330 * (1 - k);
+    sunBy(L, 0.9 * (k - 0.5));
+    L.heat = mix(0.1, 0.5, k); L.jets = mix(0.6, 1.25, k); L.bars = mix(0.5, 1.1, k); L.nebula = mix(0.3, 0.75, k); L.speed *= mix(0.85, 1.25, k);
   } else if (s.chapter === 'breakdown') {
-    if (had) { L.rain = 1; L.lw = 0.26; L.lh = Math.log(240); L.pitch = -0.22; L.py = -10; L.nebula = 1; }
+    // Two minutes of it must not be one picture: we climb all the way, from low over the plain until the moon is a curved
+    // edge far below and the whole planet hangs before us, and its day passes over it
+    const k = smooth(0, 1, p) * 0.6 + p * 0.4;
+    L.lh = mix(Math.log(44), Math.log(310), k);
+    L.pitch = mix(-0.09, -0.12, k);
+    L.px = mix(-170, 60, k); L.py = mix(215, 5, k); L.pz = mix(-1130, -960, k);
+    L.sx = mix(-0.75, 0.85, k); L.sy = mix(0.5, 0.45, k); L.sz = mix(0.05, 0.35, k);
+    L.heat = mix(0.15, 0.7, k); L.nebula = mix(0.6, 1.3, k); L.stars = mix(0.45, 0.95, k); L.haze = mix(0.75, 0.45, k); L.dust = mix(0.7, 1.05, k);
+    L.ly = mix(-0.02, -0.36, k);
+    if (had) { L.rain = 1; L.lw = 0.26; L.lh += 0.35; L.pitch -= 0.05; L.py -= 40; }
   } else if (s.chapter === 'build') {
     // It comes nearer with the build's progress, and the last of it fastest
     const k = p * p * (0.45 + 0.55 * p);
@@ -186,7 +206,12 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
   } else if (s.chapter === 'peak') {
     const c = SURFS[view(SURFS.length)], n = poleFor(c.p, c.n, c.height);
     Object.assign(L, c.look, { px: c.p[0], py: c.p[1], pz: c.p[2], nx: n[0], ny: n[1], nz: n[2] });
-    if (twice) { L.ring2 = L.sweep2 = 1; L.heat = 0.9; L.nebula = 1.25; }
+    // The peak is the longest of all: the sun comes round from behind the planet into our faces' side, the ring spreads,
+    // everything runs faster
+    const k = smooth(0, 1, p);
+    sunBy(L, L.way * (1.15 * k - 0.5));
+    L.heat = mix(0.35, 0.85, k); L.nebula = mix(0.7, 1.35, k); L.speed = mix(11.5, 18, k); L.ringOut += 0.35 * k; L.dust = mix(0.2, 0.6, k); L.planet *= mix(0.9, 1.15, k);
+    if (twice) { L.ring2 = L.sweep2 = 1; L.nebula *= 1.2; }
   } else {
     // The arc sinks a little as the track winds down, and stays
     L.py = -470 - 60 * p;
