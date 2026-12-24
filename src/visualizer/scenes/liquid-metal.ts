@@ -68,6 +68,7 @@ uniform float lmSweep;   // a light sweeps across the letters once a bar: -1 .. 
 uniform float lmRainbow; // how much of the original's rainbow film is mixed into the palette's
 uniform float lmFlow;    // how far the metal has streamed, as drawn (set by the scene: never back)
 uniform float lmPulse;   // the beat in the light bars
+uniform float lmDawn;    // the breakdown's light along the horizon, that grows for as long as it lasts
 uniform float lmShade;   // how dark it is behind the standing letters, so they stand out
 uniform float lmThump;   // the letters thump: > 0 on the frame a bar starts (and at the drop)
 uniform vec4 lmCam;      // pitch from straight down, yaw, distance, look-at y
@@ -385,6 +386,11 @@ vec3 env(vec3 r){
         float u = s1.x*1.1 + .35*sin(s1.y*2.1 + iTime*.23), v = s1.y*.9 - .3*sin(s1.x*1.7 - iTime*.17);
         vec3 o = disp(aphexColB)*exp(-(u - .35)*(u - .35)*6.9) + disp(aphexColA)*.8*exp(-(v - .45)*(v - .45)*11.) + disp(aphexColC)*.9*exp(-(u + .5)*(u + .5)*4.9);
         c += lmLight.z*o;
+    }
+    // the breakdown's dawn: a band along the horizon before us, that rises as it grows
+    if(lmDawn > 0.){
+        float e = max(r.z, 0.), front = .55 + .45*r.y/max(length(r.xy), 1e-4);
+        c += lmDawn*front*(disp(aphexColA)*1.1*exp(-e/(.02 + .07*lmDawn)) + disp(aphexColB)*.8*exp(-e/(.05 + .30*lmDawn)));
     }
     // the storm's: low clouds lit from inside, and lightning
     if(lmLight.w > 0.){
@@ -863,10 +869,11 @@ const REST = {
   // the metal: the swell, the storm, the spikes and how far out they stand, their lean, the kick in them, 1 = on
   // crests only, how far apart they stand
   swell: 0.06, sea: 0, spikes: 0, reach: 2.6, lean: 0, dance: 0, crests: 0, grid: 0.05,
-  // the light the metal sees: the slope's share, lamps, horizon, oil, clouds, light bars and the beat in them, the dark
+  // the light the metal sees: the slope's share, lamps, horizon, oil, the dawn, clouds, light bars and the beat in
+  // them, the dark
   // behind the standing letters; bloom; the page's
   // colour split (it tears small bright points on black, so the still chapters and the spikes take less)
-  steep: 2, lamps: 1, glow: 1, oil: 0, clouds: 0, bars: 0, pulse: 1, shade: 0, bloom: 0.8, split: 0.3, haze: 1, dust: 1,
+  steep: 2, lamps: 1, glow: 1, oil: 0, dawn: 0, clouds: 0, bars: 0, pulse: 1, shade: 0, bloom: 0.8, split: 0.3, haze: 1, dust: 1,
   // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave
   size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0,
   // the great drop: its radius and how high it hangs
@@ -934,20 +941,22 @@ export function poseOf(s: Story, variant: number, fallen = 0): { pose: Pose; sho
   const put = function (x: Shot): void { Object.assign(o, x); };
   switch (s.chapter) {
     case 'intro':
-      put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.06, glow: 0.05, bars: 0.24, pulse: 0, haze: 0.25, steep: 1.6,
+      put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.06, glow: 0.05, bars: 0.2 + 0.14 * p, pulse: 0, haze: 0.25, steep: 1.6,
         deep: -0.2, lit: 0, bloom: 0.6, split: 0.2, dust: 0.5, dof: 0.012, focus: 1.15, wells: 0 });
       break;
     case 'groove':
-      put({ steep: 1.7, lamps: 0.75, glow: 0.5, bars: 0.4, stand: UP, deep: SMALL * TALL + 0.006, lit: 1, shade: 0.4 });
+      // the pool wakes further as the groove goes on: a higher swell, more light
+      put({ swell: 0.04 + 0.036 * p, steep: 1.7, lamps: 0.6 + 0.35 * p, glow: 0.38 + 0.24 * p, bars: 0.3 + 0.25 * p, stand: UP, deep: SMALL * TALL + 0.006, lit: 1, shade: 0.4 });
       put(at(GROOVE, variant));
       shot += variant;
       break;
     case 'breakdown':
-      put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, stand: UP, size: again ? 0.33 : 0.24,
+      // the longer it lasts the lighter it gets: a dawn grows along the horizon, the metal breathes higher, we come nearer
+      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.5 * p, dawn: p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24,
         deep: (again ? 0.33 : 0.24) * TALL + 0.006, lit: 0.9, shade: 0.5, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, Math.floor(b / 32)));
       // each look drifts on, slowly in and round, for as long as it stands
-      o.yaw += 0.16 * (b / 32 - Math.floor(b / 32) - 0.5); o.dist *= 1.08 - 0.16 * (b / 32 - Math.floor(b / 32));
+      o.yaw += 0.16 * (b / 32 - Math.floor(b / 32) - 0.5); o.dist *= (1.08 - 0.16 * (b / 32 - Math.floor(b / 32))) * (1.08 - 0.14 * p);
       o.focus = o.dist;
       if (again) { o.dist *= 1.3; o.focus = o.dist; } // bigger letters want more room
       shot += Math.floor(b / 32);
@@ -977,14 +986,17 @@ export function poseOf(s: Story, variant: number, fallen = 0): { pose: Pose; sho
     }
     case 'peak':
       put(at(PEAK, variant));
-      put({ swell: 0.02, steep: 1.2, sea: again ? SEA * 1.2 : SEA, spikes: 0.04, crests: 1, grid: 0.036, lean: 0.3, dance: 1, lamps: 0.95, glow: 0.2, clouds: 1, bars: 1,
+      // the storm rises for as long as it lasts, and closes in
+      o.dist *= 1.05 - 0.07 * p;
+      put({ swell: 0.02, steep: 1.2, sea: (again ? 1.12 : 1) * SEA * (0.9 + 0.22 * p), spikes: 0.04, crests: 1, grid: 0.036, lean: 0.3, dance: 1, lamps: 0.8 + 0.3 * p, glow: 0.14 + 0.12 * p, clouds: 0.75 + 0.55 * p, bars: 0.85 + 0.3 * p,
         stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, shade: 0.55, bloom: 0.8, split: 0.25, focus: 1.1 });
       shot += variant;
       break;
     case 'outro': {
       // from what stood before it: the giant letters in their storm, or, in a track with no drop, the small ones
       const down = smooth(0, 13, b), stood = s.drops > 0 ? BIG : SMALL, over = stood * TALL + (s.drops > 0 ? CLEAR : 0.006);
-      put({ pitch: 0.72, yaw: 0.08, dist: 1.36, ly: 0, sea: s.drops > 0 ? SEA * (1 - smooth(0, 10, b)) : 0, swell: 0.008, steep: 1.6, lamps: 0.3, glow: 0.1, oil: 0.16,
+      // (and we drift up and away from it for as long as it is held)
+      put({ pitch: 0.76 - 0.26 * p, yaw: 0.08, dist: 1.28 + 0.3 * p, ly: 0, sea: s.drops > 0 ? SEA * (1 - smooth(0, 10, b)) : 0, swell: 0.008, steep: 1.6, lamps: 0.3, glow: 0.1, oil: 0.16,
         clouds: s.drops > 0 ? 0.5 * (1 - down) : 0, bars: 0.45, pulse: 0.5, crests: s.drops > 0 ? 1 : 0, grid: 0.036,
         stand: UP * (1 - smooth(5, 15, b)), size: stood, deep: over * (1 - down) - 0.2 * down, melt: smooth(0, 10, b), wet: s.drops > 0 ? 0.6 : 0, lit: 1 - down,
         outline: smooth(5, 14, b), bloom: 0.75, split: 0.2, dust: 0.6 });
@@ -1099,7 +1111,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   const list = function (n: number): THREE.Vector4[] { const r: THREE.Vector4[] = []; for (let i = 0; i < n; i++) r.push(v4()); return r; };
   const u = {
     lmSpin: { value: 0 }, lmLift: { value: 0 }, lmSweep: { value: -2 }, lmRainbow: { value: 0 }, lmFlow: { value: 0 },
-    lmThump: { value: 0 }, lmPulse: { value: 0 }, lmShade: { value: 0 }, lmWave: { value: v4() },
+    lmThump: { value: 0 }, lmPulse: { value: 0 }, lmDawn: { value: 0 }, lmShade: { value: 0 }, lmWave: { value: v4() },
     lmCam: { value: v4() }, lmCamB: { value: new THREE.Vector3() }, lmSea: { value: v4() }, lmSpike: { value: v4() },
     lmLetA: { value: v4() }, lmLetB: { value: v4() }, lmCrown: { value: v4() }, lmRing: { value: v4() }, lmGiant: { value: v4() },
     lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: new THREE.Vector2() }, lmBake: { value: v4() },
@@ -1243,7 +1255,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const crown = u.lmCrown.value, ring = u.lmRing.value;
       if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
       if (hit >= 0) {
-        const k = (inDrop ? 1 : 0.5) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
+        const k = (inDrop ? 1 : 0.42 + 0.22 * clamp01(s.p)) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
         crown.set(0.2 + 0.46 * (1 - Math.exp(-hit * 1.1)) + 0.012 * hit, 0.36 * k * (1 - Math.exp(-hit * 2.4)) * (1 - stay), 0.22 + 0.03 * hit, 0.02 * (1 - 0.6 * stay));
         ring.set(0.3 + 0.5 * hit, 0.085 * k * Math.exp(-hit * 0.4), 0.09 + 0.03 * hit, 0.05 * k * Math.exp(-hit * 0.7));
       } else { // the chapter was left with the crown still up: it falls where it stands
@@ -1285,7 +1297,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         // coming in after another show, the first drop of the intro falls on the bare floor, and the metal of its own
         // entrance spreads from where it lands
         const brings = s.chapter === 'intro' && n === 0 && f.own && f.exit === 0 ? 1 - smooth(0, 1, age) : 0;
-        const size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.036 : 0.028) : 0.026) * (i ? 0.7 : 1) * Math.max(brings, pourSureAt(front, px, py));
+        const size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.034 : 0.027) * (0.75 + 0.6 * clamp01(s.p)) : 0.026) * (i ? 0.7 : 1) * Math.max(brings, pourSureAt(front, px, py));
         slot.set(px, py, s.chapter === 'breakdown' ? age * 0.8 : age * 1.1, size);
         if (age >= 0 && lastAge[i] < 0) push(px, py, s.chapter === 'breakdown' ? 0.8 : 1.5, 2.6);
         if (age >= 2.6 && lastAge[i] < 2.6 && lastAge[i] >= 0) push(px, py, 0.5, 2); // the column falls back
@@ -1302,7 +1314,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         splashes.unshift(n);
         n.age = 0; n.seed = ++kicks;
         offLetters(n, kicks, 0.8, 0.5, o.size * 1.12, o.size * (0.36 - 0.12 * clamp01(o.stand / UP)));
-        n.size = (s.chapter === 'peak' ? 0.034 : 0.024) * (a.onPhrase ? 1.6 : 1); // a phrase begins with a big one
+        n.size = (s.chapter === 'peak' ? 0.032 : 0.021) * (0.85 + 0.45 * clamp01(s.p)) * (a.onPhrase ? 1.5 : 1); // a phrase begins with a big one
         n.amp = Math.min(1, 0.3 + int) * pourSureAt(front, n.x, n.y);
       }
       // where the kick pushes the ripples: at its splash; elsewhere one soft ring from the middle of the picture
@@ -1389,10 +1401,11 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, a.barPhase * 1.6), 3));
       u.lmLift.value = 0.25 * a.beat * int * (0.35 + 0.65 * o.pulse);
       u.lmPulse.value = a.beat * int * o.pulse;
+      u.lmDawn.value = o.dawn;
       u.lmShade.value = o.shade * clamp01(o.lit) * Math.sin(o.stand);
-      // lightning: one hit on every second bar line of the storm
+      // lightning: one hit on every second bar line of the storm, on every one near its end
       boltAge += dt;
-      if (a.onBar && o.clouds > 0.6 && Math.floor(a.beatIndex / 4) % 2 === 0) { // the bars count from the drop
+      if (a.onBar && o.clouds > 0.6 && Math.floor(a.beatIndex / 4) % (s.chapter === 'peak' && s.p > 0.7 ? 1 : 2) === 0) { // the bars count from the drop
         boltAge = 0; boltSeed = (boltSeed + 7.31) % 97;
         boltAz = -cam.y + (rnd(boltSeed, 1) < 0.5 ? -1 : 1) * (0.12 + 0.3 * rnd(boltSeed, 2));
       }

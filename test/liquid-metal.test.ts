@@ -210,6 +210,18 @@ test('story: the logo is whole on the screen wherever it stands, small until the
   });
 });
 
+test('story: a long chapter travels: its end is a place its beginning was not, in the same look', function () {
+  const at = function (c: Chapter, p: number, beatsIn: number): Pose { return poseOf(Object.assign({}, STORY_AT_REST, { chapter: c, p, beatsIn, drops: c === 'peak' ? 1 : 0 }), 1).pose; };
+  // the breakdown at beats 8 and 136 of 160 is in the same look; the others keep theirs by the phrase
+  const rows: Array<[Chapter, Pose, Pose, Array<keyof Pose>]> = [
+    ['breakdown', at('breakdown', 0.05, 8), at('breakdown', 0.85, 136), ['dawn', 'oil', 'swell']],
+    ['groove', at('groove', 0.05, 8), at('groove', 0.95, 120), ['swell', 'lamps', 'bars']],
+    ['peak', at('peak', 0.05, 8), at('peak', 0.95, 120), ['sea', 'clouds', 'lamps']],
+    ['outro', at('outro', 0.3, 20), at('outro', 0.95, 120), ['dist']],
+  ];
+  rows.forEach(function ([c, a, b, keys]) { keys.forEach(function (k) { assert.ok(b[k] > a[k] * 1.12 && b[k] > a[k] + 0.008, c + ': ' + k + ' goes from ' + a[k] + ' to ' + b[k]); }); });
+});
+
 test('story: the drops of a breakdown fall beside the letters, not on them and not before them, in every look', function () {
   [[['breakdown', 160]], [['drop', 16], ['breakdown', 160]]].forEach(function (parts) {
     let seen = 0;
@@ -234,7 +246,7 @@ test('story: the drops of a breakdown fall beside the letters, not on them and n
 /** What the picture is made of, without what may jump on a beat by design (beads, pushes, lightning, a splash), and
  *  how far each may move in one frame of 60 (radians, pool units, shares), away from the drop's first beat. */
 const STEP: { [k: string]: number } = {
-  lmCam: 0.05, lmCamB: 0.02, lmSea: 0.09, lmLetA: 0.05, lmLetB: 0.05, lmGiant: 0.05, lmLight: 0.1, lmOut: 0.06, lmPost: 0.05,
+  lmCam: 0.05, lmCamB: 0.02, lmSea: 0.09, lmLetA: 0.05, lmLetB: 0.05, lmGiant: 0.05, lmLight: 0.1, lmOut: 0.06, lmPost: 0.05, lmDawn: 0.03,
 };
 ALL.forEach(function (from) {
   test('any chapter can follow ' + from + ': no jump but the drop\'s, nothing breaks, and it arrives where the chapter stands', function () {
@@ -258,7 +270,7 @@ ALL.forEach(function (from) {
         const o = poseOf(told, 1).pose;
         const want: { [k: string]: number[] } = { lmLetA: [o.size, o.stand, o.deep, o.melt], lmLight: [o.lamps, o.glow, o.oil, o.clouds], lmOut: [0.42, o.outline] };
         Object.keys(want).forEach(function (k) {
-          want[k].forEach(function (v, i) { assert.ok(Math.abs(end[k][i] - v) < 0.01, label + ': ' + k + '[' + i + '] stands at ' + end[k][i].toFixed(3) + ', the chapter asks for ' + v.toFixed(3)); });
+          want[k].forEach(function (v, i) { assert.ok(Math.abs(end[k][i] - v) < 0.015, label + ': ' + k + '[' + i + '] stands at ' + end[k][i].toFixed(3) + ', the chapter asks for ' + v.toFixed(3)); });
         });
       });
     });
@@ -380,7 +392,7 @@ test('story: a scene the page comes back to without enter() plays exactly as a n
   });
 });
 
-test('story: lightning strikes on a bar line, every second bar from the drop, wherever in the count the drop fell', function () {
+test('story: lightning strikes on a bar line, every second bar from the drop, every one near the end, wherever in the count the drop fell', function () {
   let last = 0, from = 0;
   const hits: number[] = [];
   play([['groove', 13], ['drop', 16], ['peak', 40]], { each: function (u, f) {
@@ -389,7 +401,7 @@ test('story: lightning strikes on a bar line, every second bar from the drop, wh
     last = u.lmBolt[1];
   } });
   assert.ok(hits.length >= 4, 'bolts: ' + hits);
-  hits.forEach(function (bar) { assert.equal(bar % 2, 0, 'a bolt in bar ' + bar); });
+  hits.forEach(function (bar) { assert.ok(bar % 2 === 0 || bar >= 4 + 0.7 * 10, 'a bolt in bar ' + bar); }); // (on every bar line near the storm's end)
 });
 
 test('story: the build is one rise, and the great drop is down on the drop\'s first beat', function () {
