@@ -936,7 +936,7 @@ function hashes(bpm: number, n: number, at: (k: number) => Step, v0 = 2): string
 test('Sign declares its own moves: into a dot when it leaves, out of one when it comes in', function () {
   assert.deepEqual(new Sign().moves, {
     exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 4, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
   });
   // how far into the dot: only an own move, the exit or the entrance backwards, eased, 0 and 1 exactly at the ends
   assert.equal(intoDot(AT_REST), 0);

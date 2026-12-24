@@ -2267,12 +2267,14 @@ export class Sign extends Base {
   camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 420);
   /** It tells its own story, and its drop brings its own bang (the wall of light). */
   story = { drop: 'own' as const };
-  // It leaves into a dot and comes out of one (the dive's two ends) at every moment it can: slowly at a breakdown,
-  // in three beats at a return or a phrase, in the drop's one beat after the cut. The page fades between its
-  // dot's calm field and the other show.
+  split = 0.3;
+  // It leaves into a dot and comes out of one (the dive's two ends) at every moment it can: into it over eight beats
+  // at a track's end, out of it in four (its intro has begun: from the microphone it is sixteen beats long, and the
+  // sign must be seen among the heads before it is lifted), in the drop's one beat after the cut. The page fades
+  // between its dot's calm field and the other show.
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 4, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
   };
 
   readonly pixels = new SignPixels();
@@ -2803,7 +2805,7 @@ export class Sign extends Base {
     this.computeLight();
 
     // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
-    this.lift = chapter === 'intro' ? 1 - smooth(0.22, 0.8, p) : 0;
+    this.lift = chapter === 'intro' ? 1 - smooth(0.4, 0.92, p) : 0;
     this.poseCalm = calm;
     this.poseInten = inten;
     this.poseUp = Math.max(big, 0.7 * calm);
@@ -2831,6 +2833,7 @@ export class Sign extends Base {
     // (and the countdown's numbers, for the same reason)
     const counted = chapter === 'build' && toDrop !== null ? 1 - smooth(COUNT_FROM * COUNT_BEATS - 1, COUNT_FROM * COUNT_BEATS, toDrop) : 0;
     this.bloom = mix(1, 0.16 + 0.4 * Math.exp(-beatsIn * 5), wall) * (1 - 0.6 * counted);
+    this.split = 0.3 + 0.6 * this.hit;       // thousands of small lights: the page's split takes them apart; on the drop it is part of the hit
     this.u.uLedGain.value = ((4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * mix(1, 0.17, wall) * (1 - 0.35 * counted) * (0.75 + 0.25 * peak) + calm * (5.2 + 1.4 * Math.sin(time * 0.9))) * glow;
     this.u.uDotGain.value = (1.0 + 0.25 * this.flare * peak) * mix(1, 0.6, wall) * (1 - 0.45 * counted);
     this.festival(s, at, cam, p, beatPos, phase, inten, kick, calm, time, f, big, drops, bpm);
