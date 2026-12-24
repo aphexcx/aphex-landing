@@ -595,7 +595,8 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
           float hgt = dot(c, ax);
           vec3 rim = c - ax * hgt;
           float rr = length(rim) / R;
-          vec3 n = normalize(ax * hgt * (1.0 + K) * (1.0 + K) + rim * mix(-1.6, 1.0, smoothstep(0.25, 0.8, rr)));
+          vec3 n = ax * hgt * (1.0 + K) * (1.0 + K) + rim * mix(-1.6, 1.0, smoothstep(0.25, 0.8, rr));
+          n /= max(length(n), 1e-6);
           vec3 l = uLogoPos - m;
           float ld = length(l);
           l /= max(ld, 1e-4);
