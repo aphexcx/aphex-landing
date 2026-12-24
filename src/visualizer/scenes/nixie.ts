@@ -675,7 +675,7 @@ export class NixieDriver {
     u.uNxSwap.value = L.swap;
     u.uNxWork.value = L.work;
     // bright letters and a bright field need less of the page's bloom than a dark bench
-    this.bloom = lerp(lerp(0.27, 0.12, L.world), 0.24, L.inside);
+    this.bloom = lerp(lerp(0.27, 0.12, L.world), 0.2, L.inside);
 
     this.power(f, t);
     this.place(t, pulse);
@@ -1418,7 +1418,8 @@ float inThere(float z, vec4 how) { // how much of it is there
   if (how.z > 1.5) return h * smoothstep(-95.0, -55.0, z);
   return h * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z) * mix(1.0, uNxIn.z, step(0.5, how.z)); // the letters come the second time
 }
-float inBurn(float z, vec4 how) { return how.z > 1.5 ? 0.25 + 0.85 * smoothstep(-75.0, -14.0, z) : inLit(how.y) * (0.8 + 0.5 * uNxIn.w); }
+// how bright it burns; a great one goes by softly
+float inBurn(float z, vec4 how) { return how.z > 1.5 ? (0.25 + 0.85 * smoothstep(-75.0, -18.0, z)) * mix(1.0, 0.30, smoothstep(-17.0, -4.0, z)) : inLit(how.y) * (0.8 + 0.5 * uNxIn.w); }
 vec4 inClip(vec3 p) { vec4 c = uNxInCam * vec4(p, 1.0); c.z = c.z * 0.4 - 0.6 * c.w; return c; } // before all that stands on the bench
 `;
 const WIRE_VS = INSIDE + /* glsl */ `
