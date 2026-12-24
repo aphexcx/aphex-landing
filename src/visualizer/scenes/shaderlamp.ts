@@ -187,6 +187,8 @@ interface Pose {
   awake: number;  // how far from the lamp the body is awake (dark and colourless beyond)
   drain: number;  // how much of the colour is gone beyond that
   haze: number;
+  carry: number;  // how fast a kick's light fades on its way
+  bloom: number; split: number; // how much of the page's bloom and colour split it takes
   dust: number;
   cells: number;  // the cells that float in the tube
   deep: number;   // how deep under the skin the veins lie: 0 on it, 1 far under
@@ -202,12 +204,12 @@ type Key = keyof Pose;
 const REST: Pose = {
   camR: 1.15, camH: 0, lampA: 0.75, lampR: 0.95, lampH: 0, roll: 0, focal: 1, size: 0.3, sway: 1,
   tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, wave: 0.12, beatIn: 0,
-  skin: 0.8, lamp: 1.1, fall: 6, vein: 0.16, out: 0.75, race: 0, slow: 0.15, awake: 2.2, drain: 0.4, haze: 0.4, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
+  skin: 0.5, lamp: 0.95, fall: 7, vein: 0.09, out: 0.6, race: 0, slow: 0.15, awake: 2.2, drain: 0.4, haze: 0.4, carry: 0.55, bloom: 0.9, split: 0.5, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
   route: 0, hot: 0, pace: 1, mid: -0.1, spread: 0.32,
 };
 const KEYS = Object.keys(REST) as Key[];
 /** The keys that are light: they settle faster than what moves. */
-const LIGHT: ReadonlySet<Key> = new Set<Key>(['skin', 'lamp', 'vein', 'out', 'race', 'slow', 'awake', 'drain', 'haze', 'dust']);
+const LIGHT: ReadonlySet<Key> = new Set<Key>(['skin', 'lamp', 'vein', 'out', 'race', 'slow', 'awake', 'drain', 'haze', 'carry', 'bloom', 'split', 'dust']);
 
 /**
  * The eye at radius camR looks down the tube along the line that passes the torus's axis at `past`, and the lamp hangs
@@ -258,7 +260,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = 1.62 + 0.22 * Math.sin(k * b / 48); o.camH = 0.4 * Math.sin(k * b / 64 + 0.4);
       o.lampA = 0; o.lampR = 0; o.lampH = 0.08 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = 0.2; o.sway = 2.2;
       o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
-      o.skin = 0.12; o.lamp = 1.5; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 1; o.deep = 0.85 - 0.2 * more; o.cords = 1; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.5; o.dust = 0.7; o.cells = 0.3; o.pace = 1;
+      o.skin = 0.12; o.lamp = 1.5; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 1; o.deep = 0.85 - 0.2 * more; o.cords = 1; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 0.9; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3; o.pace = 1;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
@@ -269,7 +271,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.tube = lerp(1.5, 0.5, q); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, q); o.clear = lerp(0.12, 0.16, q);
       o.skin = lerp(0.12, 0.35, q); o.lamp = lerp(1.5, 2.0, late); o.fall = lerp(0.8, 7, q); o.vein = lerp(0.05, 0.14, q); o.out = 0; o.race = lerp(0.3, 1.5, q);
       o.deep = lerp(0.85, 0, ease(p * 1.6)); o.cords = 1 - ease((p - 0.25) * 2.2); o.sides = q; o.slow = 1 - q; o.awake = 9;
-      o.haze = lerp(0.5, 0.7, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.25, 0.9, p)); o.spread = 0.14;
+      o.haze = lerp(0.9, 0.6, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.25, 0.9, p)); o.spread = 0.14;
       break;
     }
     case 'drop': { // the whole body lights up at once, and the lamp beats in the middle of it, giant
@@ -277,7 +279,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.camR = lerp(1.3, 1.45, later); o.camH = 0.06 * Math.sin(k * b / 16); o.lampA = 0; o.lampR = 0; o.roll = 0.1 * Math.sin(k * b / 32); o.focal = 1.55;
       o.size = lerp(0.9, 0.78, later); o.sway = 0.4; o.hot = 1;
       o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.wave = 0; o.beatIn = 0;
-      o.skin = 0.6; o.lamp = 1.3; o.fall = 1.0; o.vein = 0.5; o.out = 1.5; o.slow = 0.5; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.5; o.pace = 2.5;
+      o.skin = 0.22; o.lamp = 1.1; o.fall = 1.7; o.vein = 0.3; o.out = 1.8; o.carry = 0.16; o.slow = 0.25; o.bloom = 0.8; o.split = 0.6; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.5; o.pace = 2.5;
       o.route = more & 1; o.mid = 0.6; o.spread = 0.16;
       break;
     }
@@ -286,7 +288,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       Object.assign(o, PEAK[mod(phrase, PEAK.length)]);
       o.route = mod(o.route + more + 1, 2);
       o.tube = 0.86; o.soft = 0.4; o.swell = 0.13; o.wave = 0.13;
-      o.skin = 0.5; o.lamp = 1.0; o.fall = 5; o.vein = 0.3 + 0.05 * more; o.out = 1.5; o.slow = 0.3; o.awake = 9; o.drain = 0; o.haze = 0.35; o.dust = 1.3; o.cells = 0.75; o.pace = 2.8;
+      o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = 0.2 + 0.05 * more; o.out = 1.7; o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = 0.75; o.pace = 2.8;
       break;
     case 'outro': { // the colour drains back into the lamp; it glows and fades like slow breath
       const q = ease(p), breath = 0.5 - 0.5 * Math.cos(k * b / 8);
@@ -320,7 +322,7 @@ uniform vec4 uLight;      // his light, the lamp's power, its fall-off, the haze
 uniform vec4 uVein;       // the veins: at rest, a kick's light, the racing light, the racing light's place 0..1
 uniform vec4 uAwake;      // how far the body is awake, how much colour is gone beyond, the slow light, the lights of the drop
 uniform vec4 uSmall;      // dust, cells, route, how deep under the skin the veins lie
-uniform vec2 uMore;       // the strings of the heart, the vessels that leave the tube (0: none)
+uniform vec3 uMore;       // the strings of the heart, the vessels that leave the tube (0: none); how fast a kick's light fades on its way
 uniform float uHot;       // the veins' colour: 0 the palette's second, 1 its first
 uniform float uKickE;     // kick, smoothed
 uniform float uSweep;     // a light that swings across the logo and back every two bars
@@ -372,13 +374,14 @@ float vessels(vec3 q) {
 const float STRINGS = 14.0;
 float strings(vec3 q) {
   float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
+  float thick = uMore.x * smoothstep(0.15, 0.8, length(q - uCamPos - vec3(0.0, 0.0, 0.2)));   // (none at the eye)
   for (int i = 0; i < 2; i++) {
     float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
     float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
     vec2 di = vec2(cos(an), sin(an));
     float al = dot(q.xz, di), x = clamp(al / 2.8, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
     float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.8;
-    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
+    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * thick);
   }
   return best * 0.8;
 }
@@ -395,7 +398,7 @@ float map(vec3 p) {
   float dw = (length(p - uCamPos) - uWave.y) * 2.6;
   d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
-  if (uMore.y > 0.01) d = smax(d, vessels(q), 0.34);
+  if (uMore.y > 0.01 && d < 0.6) d = smax(d, vessels(q), 0.34);
   if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
   // the tissue parts round the lamp, and round the eye's way to it (which widens to the logo's width)
   vec3 bar = uLogoRot[0] * uLogoScale * 0.8;
@@ -499,7 +502,7 @@ vec2 reach(vec3 p) {
 const float STRIDE = 0.85;   // how far it runs in a beat
 float kicked(float s, float tail) {
   float x = fract(uPhase - s / STRIDE);
-  return (exp(-x * tail) + smoothstep(0.93, 1.0, x)) * exp(-s * 0.55) * smoothstep(0.0, 0.12, s);
+  return (exp(-x * tail) + smoothstep(0.93, 1.0, x)) * exp(-s * uMore.z) * smoothstep(0.0, 0.12, s);
 }
 // The racing light runs the other way, in towards the lamp, and gathers there
 float raced(float s, float tail) {
@@ -627,7 +630,8 @@ void main() {
   float kick = clamp(uKickE, 0.0, 1.0) * inten;
   mat3 PM = palM();
   vec3 lampC = lift(mix(uColA, uColB, 0.3), 0.5);
-  vec3 veinC = lift(mix(uColB, uColA, 0.1 + 0.75 * uHot), 0.5), deepC = lift(mix(uColC, uColB, 0.2), 0.35);
+  float vivid = 1.0 - min(uColA.r, min(uColA.g, uColA.b)) / max(max(uColA.r, max(uColA.g, uColA.b)), 1e-3);
+  vec3 veinC = lift(mix(uColB, uColA, 0.1 + mix(0.32, 0.75, smoothstep(0.2, 0.8, vivid)) * uHot), 0.5), deepC = lift(mix(uColC, uColB, 0.2), 0.35);
   // a pale palette (mono) gets a darker tunnel, so the white logo still stands out
   float sat = 1.0 - min(uColB.r, min(uColB.g, uColB.b)) / max(max(uColB.r, max(uColB.g, uColB.b)), 1e-3);
   float gain = mix(0.5, 1.0, smoothstep(0.45, 0.8, sat));
@@ -667,13 +671,14 @@ void main() {
     vec3 er = vec3(q.x, 0.0, q.z) / max(rho, 1e-3);
     vec3 ev = cross(er, eu) * (rho - 1.0) - er * q.y;
     ev /= max(length(ev), 1e-4);
+    // a string of the heart, or the skin
+    float cord = uMore.x > 0.01 ? 1.0 - smoothstep(0.004, 0.03, strings(q)) : 0.0;
+    h *= 1.0 - cord; g2 *= 1.0 - cord;
     vec3 nb = n - (eu * h.x + ev * h.y) * 4.5 - (eu * g2.x + ev * g2.y) * 0.22;
     nb /= max(length(nb), 1e-4);
 
     float ao = clamp(0.35 + map(p + n * 0.05) * 5.0, 0.0, 1.0) * clamp(0.25 + map(p + n * 0.22) * 3.4, 0.0, 1.0);
     float ndv = clamp(dot(nb, -d), 0.0, 1.0);
-    // a string of the heart, or the skin
-    float cord = uMore.x > 0.01 ? 1.0 - smoothstep(0.004, 0.03, strings(q)) : 0.0;
     // how far down a side vessel
     float down_ = uMore.y > 0.01 ? smoothstep(0.12, 1.1, length(vec2(rho - 1.0, q.y)) - uBody.x) * smoothstep(-0.12, 0.02, vessels(q)) : 0.0;
 
@@ -733,9 +738,9 @@ void main() {
     lights += mix(deepC, veinC, 0.3) * g1 * (run1 * 0.6 + slow * 0.55 + uVein.x * 0.25);
     // the slow light itself, under all of it
     lights += flesh * slow * (0.25 + 0.75 * ao) * 0.55;
-    // the strings carry it too: thin and bright
-    float s3 = ld + 0.3;
-    lights += cord * (veinC * (0.1 + 0.55 * uAwake.z * slowed(q * 1.7 + 3.0) + 0.9 * uVein.z * raced(s3, 3.0) + 0.9 * uVein.y * kicked(s3, 4.0)) + lampC * edge * fall * lampPow * 0.5);
+    // the strings: dark in the middle, light on their edges, and beads of light that run out along them
+    float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 14.0);
+    lights += cord * (veinC * (0.05 + 0.7 * edge + uAwake.z * 0.9 * bead + 1.1 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0)) + lampC * edge * fall * lampPow * 0.6);
     // the side vessels glow from far inside, and answer the kick
     lights += mix(PM[2], veinC, 0.35) * down_ * (0.25 + 1.2 * uVein.y * kicked(ld * 0.6 + 0.4, 3.0) + 0.9 * uVein.z * raced(ld, 3.0) + 0.4 * slow) * (0.4 + 0.6 * uLight.x);
     // the lights of the drop: all of it at once
@@ -811,7 +816,7 @@ void main() {
       float sw = (q.x - uSweep * 1.4) * 2.4;
       float sweep = exp(-sw * sw);
       // the face is the lamp: lit glass, brighter at the top
-      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.4 + 0.36 * min(uLight.y, 1.6) + mix(0.45, 0.2, smoothstep(0.25, 0.8, uLogoScale)) * kick) * uEmber;
+      vec3 em = mix(lampC, vec3(1.0), 0.5) * (0.62 + 0.38 * smoothstep(-0.22, 0.2, q.y)) * (0.5 + 0.32 * min(uLight.y, 1.6) + mix(0.45, 0.2, smoothstep(0.25, 0.8, uLogoScale)) * kick) * uEmber;
       em *= 0.75 + 0.55 * (1.0 - smoothstep(-0.04, -0.02, d2));    // light gathers in the core of each stroke
       vec3 glass = em + refl * (0.2 + 0.6 * fres) + vec3(1.0) * sweep * 0.25 * uEmber;
       // the bevels and sides are chrome
@@ -872,7 +877,7 @@ export class Shaderlamp extends ShaderScene {
   private uVein = { value: new THREE.Vector4(0, 0, 0, 0) };
   private uAwake = { value: new THREE.Vector4(9, 0, 0, 0) };
   private uSmall = { value: new THREE.Vector4(1, 0, 0, 0) };
-  private uMore = { value: new THREE.Vector2(0, 0) };
+  private uMore = { value: new THREE.Vector3(0, 0, 0.55) };
   private uHot = { value: 0 };
   private uKickE = { value: 0 };
   private uSweep = { value: 0 };
@@ -1052,16 +1057,18 @@ export class Shaderlamp extends ShaderScene {
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
     // the great swallow: four beats from the deep to the eye, from the phrase line on (in a build, from every bar line)
     const inPhrase = mod(fin(a.beatIndex, 0), 16) + phase, gone = clamp01((s.chapter === 'build' ? inBar : inPhrase) / 4), swell = Math.sin(Math.PI * gone);
-    this.uWave.value.set(L.wave * swell, 3.2 * (1 - gone), 7 * L.wave * swell * swell);
+    this.uWave.value.set(L.wave * swell, 3.2 * (1 - gone), 3.2 * L.wave * swell * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
     const held = s.chapter === 'build' && s.toDrop !== null ? 1 - 0.9 * step(1, 0.2, s.toDrop) : 1;
     this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held), L.fall, L.haze);
     this.race = mod(this.race + dt * bps * (0.4 + 3.2 * up * up), 1);
     this.uVein.value.set(L.vein * held, L.out * (0.25 + 0.75 * inten), L.race * held, this.race);
     const bang = s.chapter === 'drop' ? Math.exp(-Math.max(0, s.beatsIn) * 3) : 0;
-    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 1.3 * bang);
+    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.95 * bang);
     this.uSmall.value.set(L.dust, L.cells, clamp01(L.route), clamp01(L.deep));
-    this.uMore.value.set(L.cords, L.sides);
+    this.uMore.value.set(L.cords, L.sides, L.carry);
+    this.bloom = L.bloom;
+    this.split = L.split;
     this.uHot.value = clamp01(L.hot);
 
     // ---- the eye and the lamp ----

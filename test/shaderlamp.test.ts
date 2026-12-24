@@ -405,13 +405,14 @@ float vessels(vec3 q) {
 const float STRINGS = 14.0;
 float strings(vec3 q) {
   float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
+  float thick = uMore.x * smoothstep(0.15, 0.8, length(q - uCamPos - vec3(0.0, 0.0, 0.2)));   // (none at the eye)
   for (int i = 0; i < 2; i++) {
     float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
     float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
     vec2 di = vec2(cos(an), sin(an));
     float al = dot(q.xz, di), x = clamp(al / 2.8, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
     float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.8;
-    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
+    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * thick);
   }
   return best * 0.8;
 }
@@ -428,7 +429,7 @@ float map(vec3 p) {
   float dw = (length(p - uCamPos) - uWave.y) * 2.6;
   d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
-  if (uMore.y > 0.01) d = smax(d, vessels(q), 0.34);
+  if (uMore.y > 0.01 && d < 0.6) d = smax(d, vessels(q), 0.34);
   if (uMore.x > 0.01) d = -smax(-d, -strings(q), 0.1);
   // the tissue parts round the lamp, and round the eye's way to it (which widens to the logo's width)
   vec3 bar = uLogoRot[0] * uLogoScale * 0.8;
@@ -467,13 +468,14 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
   };
   const strings = function (x: number, y: number, z: number): number {
     const a = Math.atan2(z, x + 1e-6) / TAU * 14, id = Math.floor(a);
-    let best = 9;
+    let best = 9, near = Math.min(1, Math.max(0, (Math.hypot(x - C.x, y - C.y, z - 0.2 - C.z) - 0.15) / 0.65));
+    near = near * near * (3 - 2 * near) * M.x;
     for (let i = 0; i < 2; i++) {
       const k = id + (i === 0 ? 0 : a - id < 0.5 ? -1 : 1), h = Math.sin(k * 2.399), up = k % 2 === 0 ? 1 : -1, an = (k + 0.5 + 0.28 * h) / 14 * TAU;
       const cx = Math.cos(an), cz = Math.sin(an), al = x * cx + z * cz, t = Math.min(1, Math.max(0, al / 2.8)), e = 2 * t - 1;
       const sag = 0.55 + 0.14 * h + 0.05 * Math.sin(TAU * drift * 8 + k), end = 0.35 + 0.5 * h;
       const c = up * (1.45 + (end - 1.45) * t - sag * (1 - e * e)), slope = (end - 1.45 + 4 * sag * e) / 2.8;
-      best = Math.min(best, Math.hypot(z * cx - x * cz, al - t * 2.8, (y - c) / Math.sqrt(1 + slope * slope)) - (0.012 + 0.006 * h + 0.06 * e * e * e * e) * M.x);
+      best = Math.min(best, Math.hypot(z * cx - x * cz, al - t * 2.8, (y - c) / Math.sqrt(1 + slope * slope)) - (0.012 + 0.006 * h + 0.06 * e * e * e * e) * near);
     }
     return best * 0.8;
   };
@@ -491,7 +493,7 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     const dl = (Math.hypot(x - L.x, y - L.y, z - L.z) - S.y) * 3;
     const dw = (Math.hypot(x - C.x, y - C.y, z - C.z) - W.y) * 2.6;
     d += S.x * Math.exp(-dl * dl) - W.x * Math.exp(-dw * dw) - Math.hypot(Math.sqrt(wx * wx + wz * wz + 0.01) - 1, wy);
-    if (M.y > 0.01) d = smax(d, vessels(x, y, qz), 0.34);
+    if (M.y > 0.01 && d < 0.6) d = smax(d, vessels(x, y, qz), 0.34);
     if (M.x > 0.01) d = -smax(-d, -strings(x, y, qz), 0.1);
     const px = x - C.x, py = y - C.y, pz = z - C.z, h = Math.min(1, Math.max(0, (px * vx + py * vy + pz * vz) / vv));
     const rx = px - vx * h, ry = py - vy * h, rz = pz - vz * h, k = (rx * R[0] + ry * R[1] + rz * R[2]) * (1 - S.z / (S.z + size * h));
