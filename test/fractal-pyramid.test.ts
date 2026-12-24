@@ -503,3 +503,10 @@ test('Fractal Pyramid, cued into the middle of a chapter: from any other it stan
     for (const k of ['dist', 'logo', 'gift', 'open', 'glass', 'floor'] as Array<keyof Look>) assert.ok(Math.abs(s.look[k] - to[k]) < 0.02, a + ' > ' + b + ': ' + k + ' ' + s.look[k] + ' of ' + to[k]);
   }
 });
+
+test('Fractal Pyramid, outro: the palace has folded up before the shortest outro (the microphone\'s sixteen beats) is over', function () {
+  const s = fresh();
+  let at = play(s, 'peak', 0, 40);
+  play(s, 'outro', at, 15.5, { length: 16 });
+  assert.deepEqual(s.chain.map(function (c) { return c.form; }), [FORM.FEW]);
+});

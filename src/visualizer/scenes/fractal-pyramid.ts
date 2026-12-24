@@ -978,14 +978,14 @@ const REST: Look = {
 };
 
 /** How long the picture takes from one chapter's look to the next one's, in beats. */
-const GLIDE: Record<Chapter, number> = { intro: 6, groove: 5, breakdown: 14, build: 6, drop: 0.4, peak: 6, outro: 20 };
+const GLIDE: Record<Chapter, number> = { intro: 6, groove: 5, breakdown: 14, build: 6, drop: 0.4, peak: 6, outro: 12 };
 /** Each phrase has another shot in these chapters, reached in so many beats (0: one shot). */
 const SHOTS: Record<Chapter, number> = { intro: 0, groove: 6, breakdown: 14, build: 0, drop: 0, peak: 3, outro: 14 };
 /** The camera's slow way round, in radians a beat. */
 const ORBIT: Record<Chapter, number> = { intro: 0, groove: 0.006, breakdown: 0.012, build: 0.006, drop: 0.004, peak: 0.008, outro: 0.010 };
 /** The formation of a chapter, and how many beats the crystals take to it. */
 const TAKES: Record<Chapter, [number, number]> = {
-  intro: [FORM.DUST, 5], groove: [FORM.FOLD, 2.5], breakdown: [FORM.FLOWER, 14], build: [FORM.FOLD, 6], drop: [FORM.BURST, 0], peak: [FORM.PALACE, 8], outro: [FORM.FEW, 30],
+  intro: [FORM.DUST, 5], groove: [FORM.FOLD, 2.5], breakdown: [FORM.FLOWER, 14], build: [FORM.FOLD, 6], drop: [FORM.BURST, 0], peak: [FORM.PALACE, 8], outro: [FORM.FEW, 14],
 };
 /** The gift's sides hit the floor this many beats into the drop. */
 const FALL = 1.0;
