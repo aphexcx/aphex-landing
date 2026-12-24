@@ -13,12 +13,14 @@
 //   breakdown  the power is cut, from both ends into the core. We drift along the wall of the stopped shaft with a
 //              torch, past dead blocks with a few small windows lit; loose parts hang in the air; the core breathes
 //   build      the grid comes back ring by ring out of the core, a step on every beat; everything turns faster,
-//              sparks and steam, arcs from the claws into the core, and the core goes from an ember to white
+//              sparks and steam, arcs from the claws into the core, and the core goes from an ember to white. When
+//              the drop is known, the last beat before it is a held breath: dark, the core drawn in to a point
 //   drop       the core blows the claws open and the logo comes out of it at us, as wide as the shaft; a shock runs
 //              up the walls and throws the blocks back
 //   peak       overload: the blocks stay thrown back from a wall of running plasma, neighbouring rings spin against
 //              each other, the gimbals go round the giant logo, white-hot sparks and arcs on the kick
 //   outro      it winds down: the panels fail one by one, the metal glows and cools, steam hangs in the shaft
+// The core swells with a voice, when one is known (Story.vocal).
 // A second breakdown and a second drop are the same chapters with more of everything (Story.drops).
 //
 // Layers, back to front: the outer wall; the shaft (512 instanced modules whose ring, twist, look and light are
@@ -154,8 +156,8 @@ export function stateOf(s: Readonly<Story>): State {
     });
   } else if (s.chapter === 'breakdown') {
     Object.assign(v, {
-      speed: 0.16, hub: -5, grid: 0, panel: 0, lamp: 0.22, windows: 1, heat: 0.24 + 0.05 * again, core: 0.75, wave: 0, steam: 0.4, jets: 0,
-      sparks: 0, torch: 2.2, afloat: Math.min(1, 0.7 + 0.3 * again), gear: 0, gimbal: 0.05, haze: 1, face: 0.3, metal: 0.22 * again,
+      speed: 0.16, hub: -5, grid: 0, panel: 0, lamp: 0.22, windows: 1, heat: 0.3 + 0.05 * again, core: 0.9, wave: 0, steam: 0.4, jets: 0,
+      sparks: 0, torch: 2.2, afloat: Math.min(1, 0.7 + 0.3 * again), gear: 0, gimbal: 0.05, haze: 0.9, face: 0.42, metal: 0.22 * again,
     });
   } else if (s.chapter === 'build') {
     const q = p * p;
@@ -168,23 +170,23 @@ export function stateOf(s: Readonly<Story>): State {
   } else if (s.chapter === 'drop' || s.chapter === 'peak') {
     const hit = s.chapter === 'drop' ? 1 : 0;
     Object.assign(v, {
-      speed: 1.5 + 0.25 * again, big: 1 + 0.05 * again, panel: 0.8, lamp: 0.6, heat: 0.85 + 0.15 * hit, core: 0.6 + 0.2 * hit, wave: 1.15, open: 1, over: 1,
-      metal: 0.3 + 0.15 * again, steam: 0.15 + 0.15 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again), gear: 1,
-      counter: 0.16 + 0.08 * again, gimbal: 0.55, haze: 0.34, face: 0.6, shake: 0.12,
+      speed: 1.5 + 0.25 * again, big: 1 + 0.02 * again, panel: 0.8, lamp: 0.6, heat: 0.85 + 0.15 * hit, core: 0.6 + 0.2 * hit, wave: 1.15, open: 1, over: 1,
+      metal: 0.3 + 0.15 * again, steam: 0.12 + 0.2 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again), gear: 1,
+      counter: 0.16 + 0.08 * again, gimbal: 0.55, haze: 0.26, face: 0.62, shake: 0.12,
     });
   } else if (s.chapter === 'outro') {
     const w = smooth01(p);
     Object.assign(v, {
       speed: 0.85 - 0.72 * w, big: 1 - 0.42 * w, grid: 1, dead: 0.25 + 0.68 * w, panel: 0.75 - 0.35 * w, lamp: 0.55, windows: 0.5, heat: 0.62 - 0.4 * w,
-      core: 0.5 - 0.12 * w, wave: 0.5 - 0.28 * w, open: 1, over: 0.32 * (1 - w), metal: 1 - 0.45 * w, steam: 0.85, jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w),
-      arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.5, face: 0.5 - 0.1 * w,
+      core: 0.55 - 0.12 * w, wave: 0.5 - 0.28 * w, open: 1, over: 0.32 * (1 - w), metal: 1 - 0.45 * w, steam: 0.85, jets: 0.2 * (1 - w), sparks: 0.12 * (1 - w),
+      arcs: 0, gear: 0.6 - 0.5 * w, counter: 0.1 * (1 - w), gimbal: 0.3 - 0.24 * w, haze: 0.36, face: 0.5 - 0.1 * w,
     });
   }
   return v;
 }
 
-/** How deep the intro's lamps are on: even steps on the screen, where the far rings crowd together. */
-function lampDepth(p: number): number { return 0.015 + 0.985 * 0.12 * p / (1 - 0.88 * p); }
+/** How deep the intro's lamps are on: from the frame's edge inwards in even steps on the screen (even in 1 / depth). */
+function lampDepth(p: number): number { return Math.min(1, smooth01(p / 0.04) / (7.04 - 6.06 * p)); }
 
 /** How fast each chapter's values are reached (a second): the drop hits, a breakdown sinks. */
 const PACE: Readonly<Record<Chapter, number>> = { intro: 1.6, groove: 3, breakdown: 1.1, build: 3, drop: 11, peak: 2, outro: 1 };
@@ -237,6 +239,7 @@ const M = {
   uHeat: { value: 0.5 },
   uFlow: { value: 0 },                                       // the core's own clock: faster as it heats
   uOpen: { value: 0 },
+  uGrip: { value: 0 },                                       // the held breath before a drop: the core drawn to a point
   uHubZ: { value: 0 },
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
   uSparks: { value: 0 },
@@ -250,7 +253,7 @@ const M = {
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
 uniform float uBeatM, uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
-uniform float uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs;
+uniform float uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip;
 uniform vec4 uWave;
 uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze, uEmber, uLamp;
@@ -294,7 +297,7 @@ float logoLod(vec2 p) {
 vec3 hueOf(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.02); }
 vec3 normCol(vec3 c) { vec3 n = hueOf(c); return n * min(1.0, 0.36 / max(dot(n, vec3(0.2126, 0.7152, 0.0722)), 0.01)); }
 // hot metal: a deep glow that brightens to the panels' colour, never to white
-vec3 ember(float x) { float y = 1.0 - exp(-max(x, 0.0)); y *= y; return normCol(uEmber) * y * 0.5 + hueOf(uEmber) * y * y * 0.45; }
+vec3 ember(float x) { float y = 1.0 - exp(-max(x, 0.0)); y *= y; return normCol(uEmber) * y * 0.34 + hueOf(uEmber) * y * y * 0.42; }
 // How far a depth is from the core: 0 at it, 1 at both ends of what the camera sees of the shaft
 float awayAt(float z) { return min(z > uCoreP.z ? (z - uCoreP.z) / (PNEAR - uCoreP.z) : (uCoreP.z - z) / (uCoreP.z - PFAR), 1.0); }
 // Its own move (POWER in the code): how far the piece of the machine at z, whose turn in the spiral is jit, runs:
@@ -307,7 +310,7 @@ float gridAt(float z, float jit, float h) {
 // The small lamps: on down to a depth, flaring as they catch
 float lampAt(float z, float h) {
   float d = uLamp.x * 1.12 - clamp(-z / 44.0, 0.0, 1.0) - 0.02 * h * uLamp.x;
-  return clamp(d / 0.008, 0.0, 1.0) * uLamp.y * (1.0 + 2.2 * (1.0 - smoothstep(0.0, 0.03 + 0.2 * uLamp.x, d)) * step(uLamp.x, 0.995));
+  return clamp(d / 0.008, 0.0, 1.0) * uLamp.y * mix(1.0, 0.3, smoothstep(-6.0, -2.5, z)) * (1.0 + 1.6 * (1.0 - smoothstep(0.0, 0.03 + 0.2 * uLamp.x, d)) * step(uLamp.x, 0.995));
 }
 // The shock of a drop (and of each bar after it): a ring of force running away from the core
 float shockAt(float z) { float d = abs(z - uCoreP.z) - uShock.x; return uShock.y * exp(-d * d * (d > 0.0 ? 1.6 : 0.22)); }
@@ -790,14 +793,14 @@ void main() {
   col += mix(normCol(uP1), normCol(uP3), 0.35) * (uPow.y * mv * (1.0 - mv) * (0.25 + 0.75 * gr) + uGrid.y * gr * (1.0 - gr) * mv) * 4.0 * (0.2 + rib);
   // the overload: plasma running along the wall into the core, ribs dark in front of it
   if (uOver > 0.001) {
-    float a = atan(vW.y, vW.x) + uSpin * 0.5;
+    float a = atan(vW.y, vW.x) - uSpin;
     vec3 np = vec3(cos(a) * 7.0, sin(a) * 7.0, vW.z * 0.42 + uFlow * 2.4);
     float n1 = fbm3(np * 0.6), n2 = vnoise(np * 1.5 + n1 * 3.0);
     float vein = 1.0 - smoothstep(0.0, 0.11, abs(n2 - 0.5));
     float pl = (0.02 + 0.5 * n1 * n1 * n1 + 0.95 * vein * n1) * (1.0 - 0.75 * rib) * (0.75 + 0.7 * uWave.y * (dz > 0.0 ? exp(-dz * 0.12) : exp(dz * 0.8)) + 1.5 * shockAt(vW.z));
     col += (mix(normCol(uEmber), normCol(uP1), n1) * pl + hueOf(uP1) * vein * vein * n1 * 0.3) * uOver * mv;
   }
-  col += ember(uMetal * (0.35 + 0.35 * rib + 0.3 * hh)) * 0.6;
+  col += ember(uMetal * (0.25 + 0.35 * rib + 0.4 * hh)) * 0.35;
   float dzc = vW.z - uCoreP.z;
   col += normCol(uCore) * uCoreI * 0.6 / (1.0 + dzc * dzc * 0.02) * (0.15 + rib * 0.4) * (1.0 - 0.7 * uOver);
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
@@ -837,7 +840,7 @@ void main() {
   vec3 col = ec * (1.1 + 0.6 * uPulse + 1.6 * uArrive + 0.6 * uDropE) * run * uLogoK.y * (1.0 - 0.45 * uOpen);
   col += edge * glint * (2.2 - 1.3 * uOpen);
   col += 0.4 * envRefl(vW, R, 0.1);
-  col += ember(heat) * 1.3;
+  col += ember(heat * 1.8) * 1.3;
 #else
   // the shaft mirrored in the face, held under the bloom threshold (a pale palette's panels and the
   // beat wave would otherwise turn the face into a white blot)
@@ -847,14 +850,16 @@ void main() {
   // satin white face, lit from above and brushed: the brightest solid thing in the frame
   // fine brushed lines, faded out where they would get finer than a pixel (no shimmer at low quality)
   float bph = vLoc.y * 140.0 + sin(vLoc.x * 3.0) * 2.0;
-  float brush = 0.9 + 0.1 * sin(bph) * clamp(1.5 - fwidth(bph) * 0.5, 0.0, 1.0);
+  float brush = 0.9 + 0.1 * sin(bph) * clamp(1.35 - fwidth(bph) * 0.95, 0.0, 1.0);
   float grad = 0.8 + 0.2 * clamp(vLoc.y, -1.0, 1.0);
   // the beat flares the neon edges; the face itself only lifts a little (a white face on a white
   // palette blooms into a blot if it carries the whole beat)
   vec3 face = mix(edge, vec3(1.0), 0.65) * uLogoK.x * (0.84 + 0.16 * uPulse + 0.2 * uArrive) * grad * brush;
-  vec3 col = face + env * mix(0.32, 0.8, fres) + normCol(uP1) * front * 0.25;
+  float mir = R.y * 2.2 + 0.18 * sin(vLoc.x * 0.55 + uBeatM * TAU / 32.0) + 0.1 * vLoc.y;
+  face *= mix(0.62, 1.22, smoothstep(-0.34, 0.3, mir)) * (1.0 + 0.22 * exp(-mir * mir * 90.0));
+  vec3 col = face + env * mix(0.4, 0.8, fres) + normCol(uP1) * front * 0.25;
   col += vec3(1.0) * glint * (0.75 - 0.4 * uOpen) * brush;
-  col += ember(heat * 0.8) * brush;
+  col += ember(heat * 1.7) * brush;
 #endif
   gl_FragColor = vec4(fogIt(col, dist), 1.0);
 }`;
@@ -875,7 +880,8 @@ void main() {
   vec3 col = shadeMetal(vW, normalize(vN), V, vec3(0.03), 0.12, 0.6) * 0.5;
   col += hueOf(uP1) * rim * (0.5 + 0.7 * uArrive + 0.4 * uPulse) * uLogoK.y;
   col += normCol(uEdge) * bolt * 0.35 * uLogoK.x;
-  float a = in0 * mix(0.86, 1.0, max(rim, bolt)) * clamp(1.0 - uOpen * 1.6, 0.0, 1.0);
+  if (in0 < 0.5) discard;
+  float a = mix(0.94, 1.0, max(rim, bolt)) * clamp(1.0 - uOpen * 1.6, 0.0, 1.0);
   gl_FragColor = vec4(col, a);
 }`;
 
@@ -1101,7 +1107,7 @@ void main() {
   if (vTag.y > 0.5) {
     float gr = gridAt(uCoreP.z + 0.5, PJ * 0.3 * vTag.x, 0.8) * powerAt(uCoreP.z, PJ * 0.4);
     float run = fract(vTag.z / TAU * 3.0 - uBeatM * 0.5 * (vTag.x == 1.0 ? -1.0 : 1.0));
-    col = normCol(mix(uP1, uP3, run)) * (0.25 + 1.5 * run * run * (0.45 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.35 * uOpen);
+    col = normCol(mix(uP1, uP3, run)) * (0.25 + 1.5 * run * run * (0.45 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.35 * uOpen) * (1.0 - 0.8 * uGrid.z);
   } else {
     float seam = smoothstep(0.4, 0.5, abs(fract(vTag.z / TAU * 60.0) - 0.5));
     col = shadeMetal(vW, N, V, vec3(0.055) * (1.0 - 0.6 * seam), 0.22, 1.2);
@@ -1127,7 +1133,7 @@ const CORE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec2 vQ;
 void main() {
   float r = length(vQ);
-  float R = 1.55 * (1.0 + 0.04 * uPulse) * (1.0 - 0.15 * uOpen);
+  float R = 1.55 * (1.0 + 0.04 * uPulse) * (1.0 - 0.15 * uOpen) * (1.0 - 0.62 * uGrip);
   float h1 = smoothstep(0.15, 0.85, uHeat), white = smoothstep(0.7, 1.15, uHeat);
   vec3 deep = mix(normCol(uEmber), normCol(uCore), smoothstep(0.1, 0.5, uHeat));
   vec3 mid = mix(hueOf(uCore), hueOf(uEdge), 0.25 + 0.5 * white);
@@ -1376,6 +1382,7 @@ void main() {
     if (b > 7.0) return;
     vec3 dir = normalize(vec3(cos(ang) * (0.25 + 0.75 * aRand.y), sin(ang) * (0.25 + 0.75 * aRand.y), 0.75 + 1.3 * fract(aRand.z * 7.0)));
     p = vec3(0.0, 0.0, uCoreP.z) + dir * (2.0 + b * (5.0 + 7.0 * fract(aRand.y * 9.0)));
+    p.y += (p.y < 0.0 ? -1.7 : 1.7) * smoothstep(-10.5, -7.0, p.z);
     float r = length(p.xy);
     p.xy *= min(1.0, 5.6 / max(r, 1e-3));
     size = (0.2 + 0.5 * fract(aRand.x * 13.0)) * smoothstep(0.0, 0.15, b) * (1.0 - smoothstep(5.0, 7.0, b));
@@ -1458,7 +1465,7 @@ void main() {
   vec2 dir = (c1.xy / c1.w - c0.xy / c0.w) * asp * (t < 0.99 ? 1.0 : -1.0);
   float len = length(dir);
   dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
-  float wide = max(0.006, 0.1 / c0.w) * (0.5 + 0.5 * fade);
+  float wide = max(0.008, 0.17 / c0.w) * (0.45 + 0.55 * fade);
   vec2 s = c0.xy / c0.w * asp + vec2(-dir.y, dir.x) * position.y * wide;
   gl_Position = vec4(s / asp * c0.w, c0.zw);
   vAcross = position.y;
@@ -1505,7 +1512,7 @@ void main() {
     p = vec3(cos(ang) * rr, sin(ang) * rr + 0.4 * sin(uTime * 0.1 + aRand.x * 20.0), zz);
     size = 2.3 + 2.4 * fract(aRand.x * 17.0);
     age = 0.5;
-    lvl = uAir.x * 0.26 * smoothstep(-26.0, -20.0, zz) * (1.0 - smoothstep(-3.2, -1.2, zz));
+    lvl = uAir.x * 0.36 * smoothstep(-26.0, -20.0, zz) * (1.0 - smoothstep(-3.2, -1.2, zz));
     spin = aRand.y * TAU + uTime * 0.05 * (aRand.x - 0.5);
   }
   vec4 mv = viewMatrix * vec4(p, 1.0);
@@ -1560,17 +1567,17 @@ const LOOKS: Readonly<Record<Chapter, Look[]>> = {
     look(2.2, -0.05, 0.4, 0, 0.75, 64, 0.12, -0.008, 0), look(3.6, 0.05, 0, -0.6, 0.45, 57, -0.04, 0.008, 0),
   ],
   build: [look(0.7, 0.1, 0, -0.6, 0.25, 62, 0, 0.1, 0.2), look(1.3, 0.16, 0, -0.3, 0.25, 60, 0.1, -0.12, 0.3)],
-  drop: [look(0.15, 0.05, 0, 0.2, 0.25, 68, 0, 0.05, 0)],
+  drop: [look(0.15, 0.05, 0, 0, 0.25, 66, 0, 0.05, 0)],
   peak: [
-    look(0.3, 0.05, 0, 0, 0.25, 66, 0, 0.06, 0), look(1.3, 0.14, 0, 0.3, 0.32, 67, 0.13, -0.08, 0),
-    look(0.4, -0.06, -1.3, 0, 0.2, 67, -0.08, 0.1, 0), look(0.9, 0.1, 0.9, 0.3, 0.2, 69, 0.2, -0.05, 0),
+    look(0.3, 0.05, 0, 0, 0.25, 66, 0, 0.06, 0), look(1.3, 0.14, 0, 0, 0.32, 66, 0.13, -0.08, 0),
+    look(0.4, -0.06, -1.3, 0, 0.2, 67, -0.08, 0.1, 0), look(0.9, 0.1, 0.9, 0, 0.25, 66, 0.2, -0.05, 0),
   ],
   outro: [look(0.7, 0.04, 0, 0.8, 0.25, 64, 0, 0.02, 0), look(1.9, 0.05, -0.5, 0.9, 0.2, 62, -0.07, -0.02, 0)],
 };
 
 /** The gimbals' poses: round the core each turns about its own axis; round the giant logo they are wide hoops. */
 const HOOP = [
-  { r: 5.75, tilt: 1.27, roll: 0.1, cross: 0.36 }, { r: 6.15, tilt: 1.2, roll: -0.13, cross: -0.38 }, { r: 6.55, tilt: 1.33, roll: 0.02, cross: 0 },
+  { r: 5.75, tilt: 1.27, roll: 0.1, cross: 0.25 }, { r: 6.15, tilt: 1.2, roll: -0.13, cross: -0.27 }, { r: 6.55, tilt: 1.33, roll: 0.02, cross: 0 },
 ];
 
 export class Machine implements Scene {
@@ -1591,7 +1598,7 @@ export class Machine implements Scene {
     arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
   };
   private logo: THREE.Mesh;
-  private plate: THREE.Mesh;
+  private plate: THREE.Mesh; private plateMat: THREE.ShaderMaterial;
   private ring: THREE.Mesh;
   private core: THREE.Mesh;
   private streak: THREE.Mesh;
@@ -1606,7 +1613,7 @@ export class Machine implements Scene {
   private turnA = 0; private turnB = 0;
   private gimbal = 0; private cross = 0;
   private calm = 0; private lvB = 0; private lvM = 0; private lvH = 0;
-  private surge = 99;
+  private surge = 99; private voice = 0;
   private tmp = new THREE.Color();
   private tmp2 = new THREE.Color();
   private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion(); private eu = new THREE.Euler();
@@ -1647,7 +1654,8 @@ export class Machine implements Scene {
     this.logo = put(new THREE.Mesh(logoGeometry({ depth: 0.5, bevel: 0.09 }), [mat(LOGO_VS, LOGO_FS), mat(LOGO_VS, LOGO_FS, { defines: { EDGE: 1 } })]));
     const quad = new THREE.PlaneGeometry(2, 2);
     const add = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
-    this.plate = put(new THREE.Mesh(new THREE.PlaneGeometry(PLATE.W * 2, PLATE.H * 2), mat(LOGO_VS, PLATE_FS, { transparent: true, depthWrite: false })), 2);
+    this.plateMat = mat(LOGO_VS, PLATE_FS, { transparent: true });
+    this.plate = put(new THREE.Mesh(new THREE.PlaneGeometry(PLATE.W * 2, PLATE.H * 2), this.plateMat), 2);
 
     // the core, and the streak
     this.core = put(new THREE.Mesh(quad, mat(CORE_VS, CORE_FS, add)), 1);
@@ -1695,6 +1703,7 @@ export class Machine implements Scene {
     M.uTwistDir.value = Math.random() < 0.5 ? -1 : 1;
     this.snap = true; // everything takes its place on the first update
     this.surge = 99;
+    this.flow = 0;    // its noise has no period: it starts over where nobody sees it
     this.spin = Math.random() * Math.PI * 2;
     this.orbit = Math.random() * Math.PI * 2;
   }
@@ -1735,6 +1744,11 @@ export class Machine implements Scene {
     const b = ch === 'drop' ? Math.max(0, st.beatsIn) : 99;
     const hit = Math.exp(-b * 1.1);
     const over = b < 16 ? Math.sin(b * 2.4) * Math.exp(-b * 0.75) : 0;   // it shoots past its place and settles
+
+    // the held breath: with the drop known, the last beat before it goes dark and the core draws in to a point. A
+    // pure function of the beats to the drop; never on a guess
+    const hush = ch === 'build' && st.toDrop !== null ? smooth01((1 - st.toDrop) / 0.45) : 0;
+    this.voice += ((st.vocal > 0 ? Math.min(1, st.vocal) : 0) - this.voice) * ease(4);
 
     // ---- the look for this phrase, glided ----
     const v = Math.max(0, f.variant | 0);
@@ -1799,14 +1813,15 @@ export class Machine implements Scene {
     const beatL = M.uPow.value.w;   // the beat's light (wave, bevel flare, surge, sparks) goes with the power
 
     // ---- the story in the shaders ----
-    M.uGrid.value.set(POWER.OFF + (POWER.REST - POWER.OFF) * this.grid, 0.9 * moving, s.dead, s.panel);
-    M.uLamp.value.set(this.lamps, s.lamp, s.windows);
+    M.uGrid.value.set(POWER.OFF + (POWER.REST - POWER.OFF) * this.grid, 0.9 * moving, s.dead, s.panel * (1 - 0.9 * hush));
+    M.uLamp.value.set(this.lamps, s.lamp * (1 - 0.8 * hush), s.windows * (1 - 0.8 * hush));
+    M.uGrip.value = hush;
     M.uOver.value = s.over;
     M.uMetal.value = s.metal * (1 + 0.16 * pulse) * beatL;
     M.uHeat.value = s.heat;
     M.uOpen.value = Math.max(0, s.open + 0.12 * over);
     M.uHubZ.value = s.hub;
-    M.uAir.value.set(s.steam * beatL, s.jets * beatL, s.haze, 1 - 0.25 * s.big);
+    M.uAir.value.set(s.steam * beatL, s.jets * beatL, s.haze * (1 - 0.75 * hush), (1 - 0.6 * s.big) * (1 - 0.6 * hush));
     M.uSparks.value = s.sparks;
     M.uArcs.value = s.arcs;
     M.uLoose.value.set(s.afloat, b);
@@ -1817,7 +1832,7 @@ export class Machine implements Scene {
 
     // ---- the beat wave, the bar's sweep, the phrase ----
     const bar = a.beatInBar === 0 ? 1 : 0;
-    const waveAmp = inten * Math.pow(1 - fb, 1.3) * (0.75 + 0.5 * bar) * s.wave;
+    const waveAmp = inten * Math.pow(1 - fb, 1.3) * (0.75 + 0.5 * bar) * s.wave * (1 - hush);
     M.uWave.value.set(1.0 - 62 * Math.pow(fb, 0.8), waveAmp * beatL, bar * inten, fb);
     if (a.onPhrase) this.surge = 0;
     this.surge = Math.min(99, this.surge + db);
@@ -1834,7 +1849,7 @@ export class Machine implements Scene {
     M.uLevel.value.set(Math.min(1.5, this.lvB), Math.min(1.5, this.lvM), Math.min(1.5, this.lvH));
     // the core: it jumps on the beat; in a breakdown it breathes, two bars in, two bars out
     const breathe = 0.5 + 0.5 * Math.sin(a.beatPos * Math.PI / 4);
-    M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 1.6 * hit) * coreF;
+    M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 0.8 * hit) * (1 + 0.45 * this.voice * (1 - s.over)) * (1 - 0.6 * hush) * coreF;
     M.uHeat.value = s.heat * (1 - 0.25 * this.calm * (1 - breathe)) + 0.2 * hit;
 
     // ---- the logo: small on its plate before the core; at the drop it comes out of the core at us ----
@@ -1842,7 +1857,7 @@ export class Machine implements Scene {
     const big = Math.max(0, Math.min(1.12, s.big + 0.09 * over));
     const fly = b < 1.5 ? Math.sin(clamp01(b / 1.5) * Math.PI) : 0;   // from inside the core, not past it
     const lz = (LOGO_Z + s.hub) * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
-    const scale = SMALL + (1.02 - SMALL) * big;
+    const scale = SMALL + (0.95 - SMALL) * big;
 
     // ---- camera: always on the logo or the core, which stay level on screen ----
     const cam = this.camera;
@@ -1853,8 +1868,9 @@ export class Machine implements Scene {
     cam.position.set(ox, oy, P.z + 0.9 * over * (b < 16 ? 1 : 0));
     const roll = P.roll + Math.sin(t * 0.13) * 0.06;
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
-    cam.lookAt(ox * P.aim, oy * P.aim, LOGO_Z - 3 + s.hub);
-    cam.fov = P.fov + 2.5 * pulse * (0.4 + 0.6 * Math.min(1, s.wave)) + 24 * hit * smooth01(b * 8) - 6 * s.shake * (ch === 'build' ? 1 : 0);
+    const bigA = Math.min(1, big);
+    cam.lookAt(ox * P.aim * (1 - 0.6 * bigA), oy * P.aim * (1 - 0.6 * bigA), (LOGO_Z - 3 + s.hub) * (1 - bigA) + BIG_Z * bigA);
+    cam.fov = P.fov + 2.5 * pulse * (0.4 + 0.6 * Math.min(1, s.wave)) + 24 * hit * smooth01(b * 8) - 6 * s.shake * (ch === 'build' ? 1 : 0) - 5 * hush;
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
 
@@ -1866,7 +1882,8 @@ export class Machine implements Scene {
     this.plate.quaternion.copy(this.logo.quaternion);
     this.plate.scale.setScalar(scale);
     this.plate.visible = s.open < 0.62;
-    M.uLogoK.value.set(s.face, 0.22 + 0.78 * Math.min(1, s.wave * 0.7 + s.big * 0.6), 0.85 * s.metal * smooth01((s.metal - 0.35) / 0.4), scale);
+    this.plateMat.depthWrite = s.open < 0.05;   // solid until it goes
+    M.uLogoK.value.set(s.face * (1 - 0.5 * hush), 0.22 + 0.78 * Math.min(1, s.wave * 0.7 + s.big * 0.6), 0.85 * s.metal * smooth01((s.metal - 0.35) / 0.4), scale);
     M.uFlush.value.set(Math.min(-13, -13 + s.hub), -5.2 + s.hub * (1 - big) + (BIG_Z - LOGO_Z) * big);
 
     // ---- the hub ----

@@ -405,3 +405,58 @@ test('a chapter held for four minutes stays whole and keeps moving, and the came
     assert.ok(worst < 4.45, chapter + ': the camera keeps clear of the blocks (they reach in to 4.67): ' + worst.toFixed(2));
   });
 });
+
+test('the held breath before a drop comes only when the drop is known, in its last beat', function () {
+  const at = function (toDrop: number | null, chapter: Chapter): { grip: number; panel: number } {
+    const m = make(), clk = new Clock(138);
+    const s = Object.assign({}, STORY_AT_REST, { chapter, p: 0.95, beatsIn: 30, toDrop }) as Story;
+    m.update(Object.assign(frame(heard(clk.step(0, false), chapter, 0.95), 0, null), { story: s }));
+    return { grip: u(m, 'uGrip'), panel: u(m, 'uGrid').w };
+  };
+  const open = at(null, 'build');
+  assert.equal(open.grip, 0, 'no drop known: no breath');
+  assert.equal(at(1, 'build').grip, 0, 'a beat before: not yet');
+  assert.ok(at(0.2, 'build').grip > 0.99 && at(0.2, 'build').panel < 0.15 * open.panel, 'in the last half beat: dark');
+  assert.equal(at(0.2, 'breakdown').grip, 0, 'only a build holds its breath');
+});
+
+test('an angle that wraps shows nothing: the gimbals, the spin and the torch pass their wraps without a jump', function () {
+  const story = Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 0.5, beatsIn: 40, drops: 1 }) as Story;
+  const turns = Math.PI * 2;
+  [{ field: 'gimbal', wrap: turns * 100 }, { field: 'aim', wrap: turns * 100 }, { field: 'orbit', wrap: turns }, { field: 'spin', wrap: turns }, { field: 'turnA', wrap: turns }].forEach(function (c) {
+    const m = make(), clk = new Clock(138);
+    const go = function (k: number): number[] {
+      m.update(Object.assign(frame(clk.step(1 / 60, false), k, null), { story }));
+      const out: number[] = m.camera.position.toArray().concat(u(m, 'uTorch').toArray());
+      (u(m, 'uGimM') as THREE.Matrix4[]).forEach(function (e, i) {
+        // a point of each ring, its own turn included
+        const a = (u(m, 'uGimA') as THREE.Vector3).getComponent(i);
+        out.push.apply(out, new THREE.Vector3(Math.cos(a), Math.sin(a), 0).applyMatrix4(e).toArray());
+      });
+      const spin = u(m, 'uSpin') as number, turn = u(m, 'uTurn').x as number;
+      return out.concat([Math.cos(spin), Math.sin(spin), Math.cos(turn), Math.sin(turn)]);
+    };
+    for (let k = 0; k < 90; k++) go(k);
+    const it = m as unknown as { [f: string]: number };
+    it[c.field] = c.wrap - 1e-4;
+    let last = go(90), wrapped = false;
+    for (let k = 91; k < 110; k++) {
+      const v = go(k);
+      if (it[c.field] < c.wrap / 2) wrapped = true;
+      v.forEach(function (n, i) { assert.ok(Math.abs(n - last[i]) < 0.25, c.field + ': value ' + i + ' jumps from ' + last[i] + ' to ' + n); });
+      last = v;
+    }
+    if (c.field !== 'orbit' && c.field !== 'spin') assert.ok(wrapped, c.field + ' went over its wrap');
+  });
+  // in the shaders the shaft's spin is only ever an angle on its own: a share of it would jump as it wraps
+  m0().forEach(function (src) { assert.ok(!/u(Spin|Turn(\.[xy])?|RingRot)\s*[*\/]|[*\/]\s*u(Spin|Turn|RingRot)\b/.test(src), 'no share of a wrapped angle'); });
+});
+/** Every shader of the scene. */
+function m0(): string[] {
+  const out: string[] = [];
+  make().scene.traverse(function (o) {
+    const mats = (o as THREE.Mesh).material;
+    (Array.isArray(mats) ? mats : mats ? [mats] : []).forEach(function (x) { out.push((x as THREE.ShaderMaterial).vertexShader, (x as THREE.ShaderMaterial).fragmentShader); });
+  });
+  return out;
+}
