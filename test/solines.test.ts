@@ -426,6 +426,29 @@ test('Solines: lights, sizes and shares stay in their own range through every ch
   }
 });
 
+test('Solines: on its first frame a new chapter looks as if the old one had gone on: nothing switches by a chapter\'s name but the drop', function () {
+  // light, camera and sizes, all of them, the kick's share too, wherever in a beat the change comes
+  const all = (s: Solines): number[] => {
+    const u = s.u, m = s.camera;
+    return [m.position.x / 10, m.position.y / 10, m.rotation.x, m.rotation.y, m.rotation.z, m.fov / 60, s.bloom, s.split, u.uCrest.value,
+      ...[u.uSwa, u.uAir, u.uSun, u.uSun2, u.uGlass, u.uAiry, u.uRail, u.uBub, u.uMove, u.uMove2].reduce((o: number[], x) => o.concat(x.value.toArray()), []).map((x) => x > 50 ? x / 1000 : x > 5 ? x / 40 : x),
+      u.uLine.value.x, u.uLine.value.y, Math.log2(u.uLine.value.z + 0.5) / 10, u.uLine.value.w,
+      u.uSweep.value.y, u.uSweep.value.w, u.uRide.value.z, u.uRide.value.w, u.uSpark.value.x, u.uSpark.value.z, u.uSpark.value.w * Math.exp(-0.34 * u.uRide.value.y), u.uLens.value.y, u.uLens.value.z];
+  };
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const beats of [9.1, 9.35, 9.8]) for (const turn of [0, 1]) {
+    if (a === b && !turn || b === 'drop' && a !== b) continue;
+    const stay = fresh(), go = fresh();
+    const n = Math.round(beats * 3600 / BPM), drops = a === 'drop' || a === 'peak' ? 1 : 0;
+    const old = (i: number): Partial<Story> => ({ chapter: a, p: 0.6 * i / n, beatsIn: i * BPM / 3600, drops });
+    const loud = { intensity: 1, kick: 0.8 };
+    for (let i = 0; i < n; i++) { at1(stay, i, old(i), loud, { variant: 2 }); at1(go, i, old(i), loud, { variant: 2 }); }
+    at1(stay, n, old(n), loud, { variant: 2 });
+    at1(go, n, a === b ? old(n) : { chapter: b, p: 0, beatsIn: 0, drops, entered: true, from: a }, loud, { variant: 2 + turn });
+    const x = all(stay), y = all(go);
+    x.forEach((v, k) => assert.ok(Math.abs(v - y[k]) < 0.03, a + ' to ' + b + (turn ? ' as a phrase turns' : '') + ' after ' + beats + ' beats: number ' + k + ' goes from ' + v.toFixed(3) + ' to ' + y[k].toFixed(3) + ' in one frame'));
+  }
+});
+
 test('Solines: a chapter that ends at once, one with no length and a story with holes in it leave every number finite', function () {
   const NAN = Number.NaN;
   for (const c of CHAPTERS) {

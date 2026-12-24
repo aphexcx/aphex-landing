@@ -848,8 +848,8 @@ interface Look {
   giant: number; crest: number; spray: number; tip: number;
   /** The rails up the giant wave: their light, how much of the way to its crest they are laid. */
   rail: number; laid: number;
-  /** How much of the page's colour split on the kick. */
-  split: number;
+  /** How much of the page's colour split on the kick; the kick's jolt of the camera, the intro's trembling line, the outro's rings. */
+  split: number; jolt: number; tremble: number; rings: number;
   /** The ride, its arches, sparks in the air, bubbles and how far they have risen. */
   ride: number; arch: number; spark: number; bubble: number; rise: number;
 }
@@ -869,7 +869,7 @@ const GROOVE: Look = {
   dusk: 1, stars: 0.15, clouds: 0.9, halo: 0, haze: 0.5,
   line: 1, wave: 1, count: 10, route: 0, crests: 0,
   lift: 0, veil: 0, tall: 1,
-  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0, split: 0.4,
+  giant: 0, crest: 90, spray: 0, tip: 0, rail: 0, laid: 0, split: 0.4, jolt: 0.004, tremble: 0, rings: 0,
   ride: 0, arch: 0, spark: 0.25, bubble: 1, rise: 0,
 };
 
@@ -911,7 +911,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       eye: 1.25, pitch: 0.055, fov: lerp(46, 54, more),
       sunY: lerp(-0.52, -0.31, p), hot: 0.8, corona: 0.5, rays: 0.5 * more, glass: smooth((p - 0.3) / 0.6), glassY: 0.17,
       dusk: lerp(0.10, 0.62, more), stars: lerp(1, 0.6, p), clouds: 0.5 * more, haze: lerp(0.10, 0.5, more),
-      split: 0.25, line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
+      split: 0.25, tremble: 0.34, line: lerp(2.3, 1.05, more), wave: 0.05 + 0.75 * more * more, count: 10 * Math.pow(more, 0.9),
       arch: 0, spark: 0.12 + 0.15 * more, bubble: 0.8 * smooth((p - 0.5) / 0.5),
     } as Partial<Look>);
   }
@@ -941,7 +941,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
       glass: at.drops > 0 ? 0 : 1 - smooth((p - 0.42) / 0.26), glassY: 0.21, glassW: 0.28,   // (gone once the wave stands before it: its ends would peep out)
       dusk: 0.75 + 0.45 * climb, stars: 0.5 * (1 - climb), clouds: 0.5 + 0.4 * climb, haze: 0.5, wave: 1 + 0.15 * swell - 0.45 * climb, line: 1 + 0.15 * climb, route: again % 2 ? 1 : 0,
       giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45), tip: smooth((p - 0.965) / 0.035),
-      rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
+      jolt: 0.004 + 0.006 * p * p, rail: smooth((p - 0.34) / 0.16), laid: clamp01((p - 0.34) / 0.5),
       arch: 0, spark: 0.3 + 0.6 * p, bubble: 1 - climb,
     } as Partial<Look>);
   }
@@ -960,11 +960,13 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     speed: 0.4, a: 0, b: 0, c: 0.05, d: 0.95, eye: 4.8 + 0.4 * Math.sin(pos * TAU / 32), pitch: 0.03, roll: 0.02 * Math.sin(pos * TAU / 32), yaw: 0.05 * Math.sin(pos * TAU / 64), fov: 58,
     sunY: lerp(-0.08, -0.17, p) + 0.012 * Math.sin(pos * TAU / 32), sunR: 0.60, hot: 0.85 - 0.12 * p, corona: 0.75, rays: 0.8,
     glassY: 0.19, glassW: 0.44, glass: 1, dark: 1,
-    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.22, crests: 1, line: 1.1, split: 0.25, route: at.drops > 0 ? 1 : 0,
+    dusk: lerp(0.80, 0.55, p), stars: lerp(0.45, 0.9, p), clouds: 0.9, halo: 0, haze: 0.65, wave: 0.22, crests: 1, line: 1.1, split: 0.25, rings: 1, route: at.drops > 0 ? 1 : 0,
     arch: 0, spark: 0.3, bubble: 0.7,
   } as Partial<Look>);
 }
 
+/** What falls with the drop's hit (a function of the beats since): it follows at once. */
+const FALLS: Array<keyof Look> = ['fov', 'wordW', 'hot', 'corona', 'rays', 'arch', 'split'];
 /** Beats a chapter takes to arrive from another one: the drop at once, a breakdown slowly. */
 const ARRIVE: Record<Chapter, number> = { intro: 4, groove: 6, breakdown: 10, build: 6, drop: 0.1, peak: 3, outro: 10 };
 
@@ -1174,8 +1176,9 @@ export class Solines implements Scene {
   private shift = 1;
   private shiftBeats = 1;
   private chapter: Chapter | null = null;
-  /** The chapter before this one was the intro. */
+  /** The chapter before this one was the intro; this one is the first since the scene came in. */
   private opened = false;
+  private began = true;
   /** How far through it the picture is, and the furthest the music has been in it: p, and beats. */
   private p = 0;
   private high = 0;
@@ -1258,6 +1261,7 @@ export class Solines implements Scene {
     // ---- the chapter's numbers ----
     if (begins) {
       this.opened = !first && this.chapter === 'intro';
+      this.began = first;
       if (first) { this.voice = clamp01(finite(s.vocal, 0)); this.way = this.rise = 0; this.hush = 1; }
       this.high = this.deep = 0;
       this.from = Object.assign({}, this.cur);
@@ -1280,7 +1284,7 @@ export class Solines implements Scene {
     const c = this.cur, aim = this.aim, e = s.chapter === 'drop' ? this.shift : smooth(this.shift);
     const soft = 1 - Math.exp(-Math.max(0, finite(f.dt, 0)) * 1.1);
     for (const k of Object.keys(to) as (keyof Look)[]) {
-      const at = begins || s.chapter === 'drop' || k === 'crest' || k === 'giant';
+      const at = begins || k === 'crest' || k === 'giant' || s.chapter === 'drop' && FALLS.indexOf(k) >= 0;
       aim[k] = at ? to[k] : aim[k] + (to[k] - aim[k]) * soft;
       c[k] = e < 1 ? lerp(this.from[k], aim[k], e) : aim[k];
     }
@@ -1304,7 +1308,7 @@ export class Solines implements Scene {
     u.uSwp.value.set(mod(pos, 4) / 4 * TAU, mod(pos, 2) / 2 * TAU, mod(pos, 8) / 8 * TAU, mod(pos, 8) / 8 * TAU);
     u.uSwa.value.set(c.a * live, c.b * live, c.c, c.d);
     // coming in at the story's beginning it needs no sunrise: the intro is the entrance, its line lit from the first frame
-    const opening = s.chapter === 'intro' ? 1 : this.opened ? 1 - smooth(this.shift) : 0;
+    const opening = s.chapter === 'intro' ? (this.began ? 1 : smooth(this.shift)) : this.opened ? 1 - smooth(this.shift) : 0;
     const change = f.exit > 0 || opening <= 0 ? f : Object.assign({}, f, { arrive: 1 - (1 - finite(f.arrive, 1)) * (1 - opening) });
     moveUniforms(change, 0, u.uMove.value, u.uMove2.value);
     const set = u.uMove2.value.y, giant = c.giant * (1 - set);             // its own move: a giant wave lies down as the sun sets
@@ -1333,10 +1337,9 @@ export class Solines implements Scene {
       yaw = lerp(yaw, -0.24 * Math.atan((r2.x - r.x) / go) * smooth(since / 4), k);
       roll = lerp(roll, -0.28 * r.bank * smooth(since / 6), k);              // level as we go over the top
     }
-    const jolt = (s.chapter === 'build' ? 0.010 * this.p * this.p : 0.004) * kick * int;
-    pitch += jolt;
+    pitch += c.jolt * kick * int;
     roll += 0.010 * Math.sin(finite(f.t, 0) * 0.23);
-    cam.fov = c.fov - 1.6 * kick * int * (c.lift > 0.5 ? 0 : 1);
+    cam.fov = c.fov - 1.6 * kick * int * (1 - clamp01(c.lift));
     cam.position.set(x, y, 0);
     cam.rotation.set(pitch, yaw, roll, 'YXZ');
     cam.updateProjectionMatrix();
@@ -1357,12 +1360,14 @@ export class Solines implements Scene {
     this.hush = s.chapter === 'drop' ? 1 : Math.min(quiet, this.hush + beats * 0.8);   // (a looped last beat does not flicker)
     const hush = this.hush;
     this.voice += (clamp01(finite(s.vocal, 0)) - this.voice) * (1 - Math.exp(-beats * 0.9));   // a voice: the northern lights swell with it
-    u.uLine.value.set(c.line * lerp(0.8, 1, int) * hush, c.wave, Math.pow(2, c.count) - 0.5, s.chapter === 'intro' ? 0.34 * kick * int * Math.exp(-phase * 2) : 0);
+    u.uLine.value.set(c.line * lerp(0.8, 1, int) * hush, c.wave, Math.pow(2, c.count) - 0.5, c.tremble * kick * int * Math.exp(-phase * 2));
     // rings of light over the sea: in on a phrase from the horizon; out to the sun on every kick of the outro; out under us at the drop
     const ph = mod(count, 16) / 16;
     const front = lerp(130, 1.2, Math.pow(clamp01(ph / 0.16), 0.5)), frontL = 1.4 * smooth(ph / 0.03) * (1 - smooth((ph - 0.11) / 0.07));
-    if (s.chapter === 'outro') u.uSweep.value.set(1.6 * Math.exp(4.3 * phase), 2.2 * Math.pow(1 - phase, 0.8) * int * smooth(phase * 12), front, frontL * 0.3);
-    else u.uSweep.value.set(2 + 30 * since, since < 12 ? 3 * Math.exp(-since * 0.5) : 0, front, frontL * (1 - c.lift));
+    const hitRing = 3 * Math.exp(-since * 0.5) * (1 - smooth((since - 6) / 4)), kickRing = 2.2 * Math.pow(1 - phase, 0.8) * int * smooth(phase * 12) * c.rings * smooth((since - 10) / 4);
+    const wave = frontL * lerp(1, 0.3, c.rings) * (1 - clamp01(c.lift));
+    if (since < 10) u.uSweep.value.set(2 + 30 * since, hitRing, front, wave);
+    else u.uSweep.value.set(1.6 * Math.exp(4.3 * phase), kickRing, front, wave);
     const still = clamp01(1 - 5 * (c.a + c.b + c.d + c.giant));         // only still water mirrors the lines
     u.uAir.value.set(c.lift, c.veil * (1 + 0.45 * this.voice), c.tall * (1 + 0.25 * this.voice), still);
     u.uRide.value.set(ride, since, c.ride, c.arch);
@@ -1373,13 +1378,13 @@ export class Solines implements Scene {
     const sunY = lerp(c.sunY, lip - top * 1.15 - 0.03 - 0.10 * clamp01(c.word), under);
     u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
-    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(Math.max(c.glass, c.giant > 0.5 ? set : 0)), c.dark);
+    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(Math.max(c.glass, set * smooth(c.giant / 4))), c.dark);
     u.uCrest.value = c.crests;
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
     u.uBub.value.set(c.bubble, smooth(c.rise), this.rise, 0);
-    const hit = fell < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? fell : 3;
+    const hit = Math.min(3, fell);
     u.uLens.value.set(0.15 + 1.5 * hit, 1.3 * Math.exp(-hit * 1.7) * (1 - hit / 3), 2.6 * Math.exp(-hit * 5.5));
 
     moveUniforms(change, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
