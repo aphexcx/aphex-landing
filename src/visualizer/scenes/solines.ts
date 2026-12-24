@@ -313,7 +313,7 @@ void main() {
       float bs = sunDist(bq);
       behind = mix(behind + corona(bq, bs) * 0.6, sunFace(bq, bs), 1.0 - smoothstep(-px, px, bs));
       float ecl = uGlass.w;
-      vec3 face = behind * mix(0.30, 0.035, ecl) + uHot * (1.0 - ecl) * (0.95 + 0.3 * t) * uSun2.w;
+      vec3 face = behind * mix(0.30, 0.035, ecl) + mix(uMidC, uHot, 0.35 + 0.35 * t) * (1.0 - ecl) * 1.5 * uSun2.w;
       vec3 L = normalize(vec3(-0.45, 0.75, 0.55));
       float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
       float rim = pow(max(1.0 - n.z, 0.0), 1.1) * (0.30 + 0.70 * smoothstep(-0.2, 0.9, dot(n.xy, vec2(-0.45, 0.89)) / max(length(n.xy), 1e-3)));
@@ -367,9 +367,9 @@ void main() {
   vec2 r2 = soft(w * vec2(0.040, 0.0875) + vec2(-t * 0.009, -t * 0.012)).zw - 0.5;
   vec2 r3 = soft(w * vec2(0.130, 0.25) + vec2(t * 0.02, -t * 0.03)).xz - 0.5;
   vec2 r4 = soft(w * vec2(0.41, 0.72) + vec2(-t * 0.05, -t * 0.07)).yw - 0.5;                 // and the finest, right before us
-  float close = 1.0 / (1.0 + dist * dist * 0.012);
+  float close = 1.0 / (1.0 + dist * dist * 0.03);
   float calm = 0.35 + 0.65 * clamp(uSwa.x + uSwa.y + uSwa.w + uGiant.x * 0.1, 0.0, 1.0);
-  vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.06) + r4 * 0.20 * close) * calm / (1.0 + dist * 0.012);
+  vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.16) + r4 * 0.20 * close) * calm / (1.0 + dist * 0.012);
   vec3 N = normalize(vec3(-g.x - rip.x * 0.8, 1.0, g.y + rip.y));
   vec3 R = reflect(-V, N);
   R.y = abs(R.y) + 0.002;
@@ -386,7 +386,7 @@ void main() {
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
   }
   float above = 1.0 - uMove2.y;
-  float glit = 0.30 + 1.6 * smoothstep(0.42, 0.98, r2.x + r3.y + r4.x * close + 0.5);
+  float glit = 0.30 + 1.6 * smoothstep(0.42, 0.98, r2.x + r3.y / (1.0 + dist * 0.05) + r4.x * close + 0.5);
   col += mix(uMidC, uHot, smoothstep(0.6, 1.5, glit)) * shape * glit * (0.05 + 0.80 * F) * 1.05 * uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + mix(uSun.y, uSun.w * 0.25, uSun.z));
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
@@ -404,7 +404,7 @@ void main() {
   float pool = exp(-sq(qz * DZ / 0.8)) * exp(-p.y * 0.045) * smoothstep(0.5, 3.0, p.y) * (1.0 - uAir.x) * uLine.x * lit * moveLight(p.y);
   col += mix(uLn, uLn2, 0.5 + 0.5 * sin(p.x * 0.14 - uTime * 0.45)) * pool * (0.05 + 0.10 * sweepAt(p.y));
   // hairlines between the bundles: the water's own fine lines, bent by the ripples, in drifting patches
-  float hq = (p.y + uEye.z) / DZ * 6.0 + (r1.x * 1.5 + r2.y * 0.45) * (1.0 - 0.5 * uAir.x) + sin(p.x * 0.31 + uTime * 0.2) * 0.5;
+  float hq = (p.y + uEye.z) / DZ * 6.0 + 2.2 * (soft(w * vec2(0.00625, 0.00375) + vec2(t * 0.0008, 0.0)).x - 0.5) + sin(p.x * 0.31 + uTime * 0.2) * 0.5;
   float hw = fwidth(hq);
   float hair = (1.0 - smoothstep(0.0, 1.4 * hw + 0.02, abs(fract(hq) - 0.5))) * (1.0 - smoothstep(0.25, 0.7, hw));
   float some = smoothstep(0.42, 0.72, texture2D(uNoise, w * vec2(0.0125, 0.0125) + vec2(t * 0.002, 0.0)).z);
