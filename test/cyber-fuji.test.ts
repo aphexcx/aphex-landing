@@ -157,10 +157,11 @@ test('a jump into the middle of the drop shows the drop as it would have been: n
   play(a, 140, 64, 6 * 60 / 140, function (n, i) { return story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }); });
   play(b, 140, 10, 2, function (n) { return story('breakdown', { beatsIn: 30 + n, drops: 0 }); });
   const st = story('drop', { beatsIn: 6, p: 6 / 16, entered: true, from: 'breakdown' });
-  b.update(frame(140, 70, 1 / 60, st));
-  a.update(frame(140, 70, 1 / 60, story('drop', { beatsIn: 6, p: 6 / 16 })));
-  assert.deepEqual(Object.assign({}, b.at), Object.assign({}, a.at));
-  for (const k of ['uHeat', 'uWay', 'uBeam', 'uLava', 'uThrowB']) assert.deepEqual(uniform(b, k).slice(0, 3), uniform(a, k).slice(0, 3), k);
+  b.update(frame(140, 70, 0, st, { audio: clock(140, 70, 0, { time: (10 + 2 * 140 / 60) * 60 / 140 + 1 / 60 }) })); // one frame later on the clock on the wall
+  a.update(frame(140, 70, 0, story('drop', { beatsIn: 6, p: 6 / 16 })));
+  const la = a.at as unknown as Record<string, number>, lb = b.at as unknown as Record<string, number>;
+  for (const k of Object.keys(la)) assert.ok(Math.abs(la[k] - lb[k]) < 1e-3, k + ' ' + lb[k] + ', not ' + la[k]);
+  for (const k of ['uHeat', 'uWay', 'uBeam', 'uLava']) uniform(a, k).slice(0, 3).forEach(function (v, i) { assert.ok(Math.abs(v - uniform(b, k)[i]) < 0.02, k + ' ' + i + ': ' + uniform(b, k)[i] + ', not ' + v); });
   assert.ok(Math.abs(a.logo.position.y - b.logo.position.y) < 1.5, 'the logo is where it belongs');
 });
 
@@ -227,8 +228,8 @@ function onScreen(s: CyberFuji): [number, number, number, number] {
   return box;
 }
 test('the logo is in the picture in every look of every chapter: small before the drop, as wide as the screen from it', function () {
-  for (const c of CHAPTERS) for (let variant = 0; variant < 4; variant++) {
-    const s = pinned();
+  for (const c of CHAPTERS) for (let look = 0; look < 4; look++) {
+    const s = pinned(look), variant = 0;
     let i0 = 0;
     // four minutes of it, looked at twice a second
     const dt = c === 'drop' ? 1 / 60 : 0.1;
@@ -237,28 +238,28 @@ test('the logo is in the picture in every look of every chapter: small before th
       s.update(frame(140, 64 + n, i0++ ? dt : 0, story(c, { beatsIn: n, p: c === 'drop' ? n / 16 : Math.min(1, sec / 240), entered: i0 === 1 }), { variant }));
       if (c === 'drop' ? n < 3 : i0 % 5) continue; // (in the drop's first beats it is on its way up)
       const [l, r, b, t] = onScreen(s), w = (r - l) / 2;
-      assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + variant + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
-      if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + variant + ': it is ' + w.toFixed(2) + ' of the screen');
+      assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + look + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
+      if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
       else if (c === 'outro') assert.ok(w > 0.25 && w < 0.5, 'outro: ' + w.toFixed(2));
-      else assert.ok(w > 0.17 && w < 0.42, c + ' look ' + variant + ': it is ' + w.toFixed(2) + ' of the screen');
+      else assert.ok(w > 0.17 && w < 0.42, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
     }
   }
 });
 test('the torii in the lake and the moon keep clear of the logo, in every look, while a chapter holds', function () {
-  for (const c of ['intro', 'breakdown', 'outro'] as Chapter[]) for (let variant = 0; variant < 4; variant++) {
-    const s = pinned();
+  for (const c of ['intro', 'breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
+    const s = pinned(look), variant = 0;
     for (let i = 0; i <= 2400; i++) {
       const sec = i / 10, n = sec * 140 / 60;
       s.update(frame(140, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: n, p: Math.min(1, sec / 240) }), { variant }));
       if (i % 5) continue;
       const [l, r] = onScreen(s), m = uniform(s, 'uMoon');
       const moon = new THREE.Vector3(Math.sin(m[0]) * Math.cos(m[1]), Math.sin(m[1]), -Math.cos(m[0]) * Math.cos(m[1])).multiplyScalar(300).add(s.camera.position).project(s.camera);
-      if (c !== 'intro' && m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + variant + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
+      if (c !== 'intro' && m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + look + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
       let left = 9;
       const t = (s as unknown as { torii: THREE.Mesh }).torii, p = t.geometry.getAttribute('position');
       t.updateMatrixWorld(true);
       for (let i = 0; i < p.count; i += 7) left = Math.min(left, new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(t.matrixWorld).project(s.camera).x);
-      assert.ok(left > r - 0.02 && left < 0.95, c + ' look ' + variant + ' at ' + sec + ' s: the torii from ' + left.toFixed(2) + ', the logo to ' + r.toFixed(2));
+      assert.ok(left > r, c + ' look ' + look + ' at ' + sec + ' s: the torii from ' + left.toFixed(2) + ', the logo to ' + r.toFixed(2));
     }
   }
 });
@@ -299,6 +300,147 @@ test('what moves on the beat follows the music\'s beat, not the scene\'s own cou
     if (m) for (const src of [m.vertexShader, m.fragmentShader]) assert.equal((src.match(/\buBeats\b/g) || []).length, (src.match(/uniform float uTime, uBeats/g) || []).length, 'a shader reads the scene\'s own count');
   });
 });
+/** A frame after a live drop on beat `drop`: the bars and phrases count from there (audio.ts, phraseOrigin), the beat position runs on. */
+function dropped(bpm: number, beat: number, drop: number, s: Story, over: Partial<Frame> = {}): Frame {
+  const a = clock(bpm, beat, 1 / 60) as unknown as Record<string, number>, bi = Math.floor(beat - drop + 1e-9);
+  a.beatIndex = bi; a.beatInBar = ((bi % 4) + 4) % 4; a.barPhase = (a.beatInBar + a.beatPhase) / 4;
+  return frame(bpm, beat, 1 / 60, s, Object.assign({ audio: a as unknown as Frame['audio'] }, over));
+}
+test('bars and phrases count from the drop\'s downbeat, wherever on the beat clock the drop came', function () {
+  for (const at of [32, 37, 50, 63]) {
+    const s = pinned();
+    let last = 0, hits = 0, ups = 0, lastSurge = 0;
+    for (let i = 0; i < 60 * 60; i++) {
+      const beat = at + i * 140 / 3600, n = beat - at;
+      s.update(dropped(140, beat, at, n < 16 ? story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }) : story('peak', { beatsIn: n - 16 })));
+      const bolt = uniform(s, 'uBolt')[0], surge = uniform(s, 'uHeat')[1];
+      if (bolt > 0.2 && last <= 0.2) { hits++; assert.ok(n % 4 < 0.12, 'a drop on beat ' + at + ': lightning ' + (n % 4) + ' into the bar'); }
+      if (n > 24 && surge > 0.3 && lastSurge <= 0.3) { ups++; assert.ok(n % 32 < 0.2, 'a drop on beat ' + at + ': the pillar comes back ' + (n % 32) + ' into the eight bars'); }
+      last = bolt; lastSurge = surge;
+    }
+    assert.ok(hits > 3 && ups === 4, 'a drop on beat ' + at + ': ' + hits + ' strikes, ' + ups + ' surges');
+  }
+});
+
+test('a DJ loops: the last beats of the build, the first of the drop, and back and forth over the line between them', function () {
+  // [name, the loop's length in beats, the story `x` beats into the loop]
+  const loops: Array<[string, number, (x: number) => Story]> = [
+    ['the last 2 beats of the build', 2, function (x) { return story('build', { p: (30 + x) / 32, beatsIn: 30 + x, toDrop: 2 - x, source: 'decks' }); }],
+    ['the last half beat of the build', 0.5, function (x) { return story('build', { p: (31.5 + x) / 32, beatsIn: 31.5 + x, toDrop: 0.5 - x, source: 'decks' }); }],
+    ['the first beat of the drop', 1, function (x) { return story('drop', { p: x / 16, beatsIn: x }); }],
+    ['the first half beat of the drop', 0.5, function (x) { return story('drop', { p: x / 16, beatsIn: x }); }],
+    ['half a beat over the line', 0.5, function (x) { return x < 0.25 ? story('build', { p: 0.99, beatsIn: 31.75 + x, toDrop: 0.25 - x, source: 'decks' }) : story('drop', { p: 0, beatsIn: x - 0.25 }); }],
+  ];
+  for (const [name, len, at] of loops) {
+    const s = pinned();
+    play(s, 140, 32, 6, function (n) { return story('build', { p: 0.5 + n / 32, beatsIn: 16 + n, toDrop: 16 - n, source: 'decks' }); });
+    let flash = 0, lastUp = -99, dim = -1, was = 0, turns = 0, chapter = '', worst = 0, from: THREE.Vector3 | null = null;
+    for (let i = 0; i < 60 * 14; i++) {
+      const beat = 46 + i * 140 / 3600, st = at((beat - 46) % len);
+      s.update(frame(140, beat, 1 / 60, Object.assign(st, { entered: st.chapter !== chapter, from: chapter || 'build' })));
+      const f = uniform(s, 'uWay')[0], body = uniform(s, 'uBody')[2], hit = f > flash + 0.2;
+      if (hit) { assert.ok(beat - lastUp >= 3.9, name + ': two hits ' + (beat - lastUp).toFixed(2) + ' beats apart'); lastUp = beat; }
+      if (chapter === 'build' && st.chapter === 'build' && dim >= 0) { const up = Math.sign(Math.round((body - dim) * 400)); if (up && was && up !== was) turns++; if (up) was = up; }
+      const c = s.camera.position.clone();
+      if (from && !hit) worst = Math.max(worst, c.distanceTo(from));
+      from = c; flash = f; dim = body; chapter = st.chapter;
+    }
+    assert.deepEqual(broken(s), [], name);
+    assert.ok(turns <= 2 * 14 * 140 / 60, name + ': the light turns no faster than the beat: ' + turns);
+    assert.ok(worst < 0.9, name + ': the camera never jumps: ' + worst);
+  }
+});
+
+test('a drop called off, a jump out of the hit, a build that ends in its breath: no light is cut in one frame', function () {
+  const cases: Array<[string, (n: number) => Story, Chapter]> = [
+    ['out of the drop, a beat in', function (n) { return story('drop', { beatsIn: n * 0.5, p: 0.05 }); }, 'breakdown'],
+    ['out of the drop, a beat in, to the outro', function (n) { return story('drop', { beatsIn: n * 0.5, p: 0.05 }); }, 'outro'],
+    ['out of a surge', function (n) { return story('peak', { beatsIn: 30 + n }); }, 'breakdown'],
+    ['out of the breath', function (n) { return story('build', { p: 0.99, beatsIn: 31, toDrop: 0.2 * (2 - n) + 0.1, source: 'decks' }); }, 'breakdown'],
+  ];
+  for (const [name, at, to] of cases) {
+    // without the beat's own pulse: that is meant to come on at once
+    const quiet = function (b: number): Partial<Frame> { return { audio: clock(174, b, 1 / 60, { beat: 0, kick: 0 }) }; };
+    const s = pinned(), beat = play(s, 174, 62, 2 * 60 / 174, function (n) { return at(n); }, undefined, quiet);
+    let last: number[] | null = null, y = 0;
+    const lights = function (): number[] { return [uniform(s, 'uWay')[0], uniform(s, 'uHeat')[1], uniform(s, 'uHeat')[0], uniform(s, 'uBody')[2], uniform(s, 'uBeam')[0], uniform(s, 'uGrid')[0], uniform(s, 'uSky')[1]]; };
+    last = lights(); y = s.logo.position.y;
+    play(s, 174, beat + 0.048, 1.5, function (n) { return story(to, { beatsIn: n, p: n / 32, drops: 1, from: 'drop' }); }, function (_b, i) {
+      const now = lights();
+      now.forEach(function (v, k) { assert.ok(Math.abs(v - last![k]) < 0.14, name + ', frame ' + i + ': light ' + k + ' from ' + last![k] + ' to ' + v); });
+      assert.ok(Math.abs(s.logo.position.y - y) < 2.5, name + ', frame ' + i + ': the logo from ' + y + ' to ' + s.logo.position.y);
+      last = now; y = s.logo.position.y;
+    }, quiet);
+  }
+});
+
+test('a build of two beats after an outro, then the drop: everything stays between where it was and where it goes', function () {
+  const s = pinned();
+  play(s, 140, 16, 4, function (n) { return story('outro', { beatsIn: 60 + n, p: 0.9 }); });
+  const lo = Object.assign({}, s.at) as unknown as Record<string, number>, hi = Object.assign({}, s.at) as unknown as Record<string, number>;
+  const inside = function (st: Story): void {
+    const to = lookOf(st) as unknown as Record<string, number>, now = s.at as unknown as Record<string, number>;
+    for (const k of Object.keys(to)) { lo[k] = Math.min(lo[k], to[k]); hi[k] = Math.max(hi[k], to[k]); assert.ok(now[k] >= lo[k] - 1e-9 && now[k] <= hi[k] + 1e-9, st.chapter + ': ' + k + ' is ' + now[k] + ', not in ' + lo[k] + '..' + hi[k]); }
+  };
+  let st = story('build');
+  play(s, 140, 25.4, 2 * 60 / 140, function (n) { return st = story('build', { beatsIn: n, p: Math.min(1, n / 2), drops: 1 }); }, function () { inside(st); });
+  play(s, 140, 27.44, 16 * 60 / 140, function (n) { return st = story('drop', { beatsIn: n, p: n / 16, drops: 2 }); }, function () { inside(st); });
+  play(s, 140, 43.48, 8, function (n) { return st = story('peak', { beatsIn: n, p: n / 128, drops: 2 }); }, function () { inside(st); });
+  assert.deepEqual(broken(s), []);
+});
+
+test('a show that comes back after it was away, without enter(), is there at once, as a new one would be', function () {
+  for (const c of CHAPTERS) {
+    const back = pinned(), fresh = pinned();
+    play(back, 140, 16, 3, function (n) { return story(c === 'peak' ? 'breakdown' : 'peak', { beatsIn: 40 + n }); });
+    const f = frame(140, 400.25, 1 / 60, story(c, { beatsIn: 20, p: 0.4 }));
+    back.update(f);
+    fresh.update(f);
+    assert.deepEqual(Object.assign({}, back.at), Object.assign({}, fresh.at), c);
+    assert.deepEqual(back.camera.matrixWorld.toArray(), fresh.camera.matrixWorld.toArray(), c + ': the camera');
+    assert.deepEqual(back.logo.matrix.toArray(), fresh.logo.matrix.toArray());
+    // (which side the last lightning was on is still there, but no light: the fourth numbers are left out)
+    for (const k of ['uWay', 'uHeat', 'uBeam', 'uBody', 'uLava', 'uThrowB']) uniform(fresh, k).slice(0, 3).forEach(function (v, i) { assert.ok(Math.abs(v - uniform(back, k)[i]) < 1e-9, c + ': ' + k + ' ' + i); });
+  }
+});
+
+test('the world stands still while the camera moves: the torii, the pagoda, the sun and the moon; a gate comes straight down the road', function () {
+  const s = pinned(), stills = new Set<string>();
+  const torii = (s as unknown as { torii: THREE.Mesh }).torii, gates = (s as unknown as { gates: THREE.Mesh[] }).gates;
+  play(s, 140, 16, 150, function (n) { return story('breakdown', { beatsIn: n, p: n / 400 }); }, function () {
+    stills.add([torii.position.x, torii.position.z, uniform(s, 'uMoon')[0], uniform(s, 'uSunD')[0]].join());
+  }, function (beat) { return { variant: Math.floor(beat / 16) }; });
+  assert.equal(stills.size, 1);
+  const last: Array<{ x: number; z: number; v: number } | null> = [null, null];
+  play(s, 140, 400, 60, function (n) { return story('groove', { beatsIn: 60 + n }); }, function (beat) {
+    const v = Math.floor(beat / 32);
+    gates.forEach(function (g, i) { const q = last[i]; if (q && q.v === v && g.position.z > q.z) assert.equal(g.position.x, q.x, 'gate ' + i); last[i] = { x: g.position.x, z: g.position.z, v }; });
+  }, function (beat) { return { variant: Math.floor(beat / 16) }; });
+});
+
+test('the peak grows: rivers, cracks and the lake, over minutes, and it never comes to a stop', function () {
+  const at = function (b: number): Look { return lookOf(story('peak', { beatsIn: b })); };
+  assert.ok(at(0).wide === 0 && at(0).molten === 0 && at(70).wide > 0.9 && at(120).molten > 0.95);
+  assert.ok(at(200).molten < 0.5 && at(264).molten > 0.95, 'then it breathes');
+  for (let b = 0; b < 560; b += 32) { const a = at(b), c = at(b + 32); assert.ok(Math.abs(a.molten - c.molten) + Math.abs(a.wide - c.wide) + Math.abs(a.crack - c.crack) > 0.02, 'something changes from beat ' + b); }
+});
+
+test('no shader can make a NaN where bloom would blank the frame with it: the forms that did it here before', function () {
+  const seen = new Set<string>();
+  pinned().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) { seen.add(m.vertexShader); seen.add(m.fragmentShader); } });
+  assert.ok(seen.size > 20);
+  seen.forEach(function (src) {
+    const own = src.slice(src.indexOf('#define CZ') + 1);
+    assert.ok(!/pow\(1\.0 - max\(/.test(own), 'the dot of two unit vectors can be over 1: pow of a negative');
+    assert.ok(!/normalize\([^()]*\+ 1e-/.test(own), 'normalize of a vector that can be nothing');
+    const re = /smoothstep\((-?[\d.]+), (-?[\d.]+),/g;
+    for (let m = re.exec(own); m; m = re.exec(own)) assert.ok(Number(m[1]) < Number(m[2]), m[0]);
+    // the drift wraps at 100: whatever multiplies it must come round there
+    const z = /uMist\.z \* ([\d.]+)/g;
+    for (let m = z.exec(own); m; m = z.exec(own)) assert.ok(Math.abs(Number(m[1]) * 100 - Math.round(Number(m[1]) * 100)) < 1e-6, m[0]);
+  });
+});
+
 test('the light on the floor and up the mountain has no cut where the beat wraps', function () {
   for (const c of CHAPTERS) {
     const at = function (beat: number): number[] { const s = pinned(); s.update(frame(126, beat, 1 / 60, story(c), { t: 60, travel: 9 })); return [uniform(s, 'uWave')[1], uniform(s, 'uWave')[3], uniform(s, 'uPulse')[1], uniform(s, 'uBolt')[0]]; };

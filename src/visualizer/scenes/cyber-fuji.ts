@@ -193,7 +193,7 @@ export function mountain(): Mountain {
     if (best >= 0) acc[best] += acc[k];
   }
 
-  const soft = blur(h, 4);
+  const soft = blur(h, 4), veins = blur(acc.map(function (v) { return Math.min(1, Math.max(0, (Math.log(v) - 1.6) / 4)); }), 1);
   const surf = new Uint8Array(N * N * 4), cell = SPAN / N;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const k = y * N + x;
@@ -203,7 +203,7 @@ export function mountain(): Mountain {
     surf[k * 4] = Math.round((-gx * l * 0.5 + 0.5) * 255);
     surf[k * 4 + 1] = Math.round((-gz * l * 0.5 + 0.5) * 255);
     surf[k * 4 + 2] = Math.round(Math.min(1, Math.max(0, 0.5 + (soft[k] - h[k]) * 1.4)) * 255);
-    surf[k * 4 + 3] = Math.round(Math.min(1, Math.max(0, (Math.log(acc[k]) - 1.6) / 4)) * 255);
+    surf[k * 4 + 3] = Math.round(Math.min(1, veins[k] * 1.75) * 255);
   }
 
   // ---- the rivers: from the crater's rim (and the side vent) down the worn slope to the shore, branching ----
@@ -298,6 +298,8 @@ const PLACE = GLSL_COMMON + /* glsl */ `
 #define CZ ${CENTRE_Z.toFixed(1)}
 #define SUMMIT ${SUMMIT.toFixed(1)}
 #define SPAN ${SPAN.toFixed(1)}
+// a direction on the screen, also of something that has none
+vec2 dir2(vec2 v) { return v / max(length(v), 1e-4); }
 `;
 const WORLD = PLACE + /* glsl */ `
 uniform highp sampler3D uVol;
@@ -335,6 +337,10 @@ vec3 haze(vec3 rd) {
   c += uWarm * (uSky.z * (0.006 + 0.045 * fz * fz) + uHeat.x * 0.02 * fz);
   return c * (1.0 - 0.85 * uNight.x);
 }
+vec3 bareSky(vec3 rd) {
+  vec3 zen = uDeep * 0.035 + vec3(0.0006, 0.001, 0.003);
+  return mix(haze(rd), zen, 1.0 - exp(-max(rd.y, 0.0) * mix(9.0, 6.0, max(uSky.x, uSky.z))));
+}
 // Mist lying on the water: six sheets of it, one behind the other, that drift at their own pace. rgb its light, a what
 // it lets through
 vec3 mistLight(vec3 rd) {
@@ -365,7 +371,7 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
 float veilAt(vec3 P) {
   if (uMist.w < 0.004) return 0.0;
   float n = vol(vec3(P.x * 0.012 + uMist.z * 2.0, P.y * 0.045, 0.5)) * 0.68 + vol(vec3(P.x * 0.037 - uMist.z * 3.0, P.y * 0.09, 0.2)) * 0.32;
-  return uMist.w * smoothstep(0.36, 0.62, n + 0.16 - P.y * 0.007);
+  return uMist.w * smoothstep(0.40, 0.60, n + 0.20 * uMist.w - 0.02);
 }
 vec3 aerial(vec3 col, vec3 ro, vec3 rd, float dist) {
   col = mix(haze(rd), col, exp(-dist * (0.0022 + 0.002 * uSky.z)));
@@ -402,9 +408,7 @@ float ridge(float a, float s) {
 vec3 sky(vec3 rd) {
   float az = atan(rd.x, -rd.z), up = max(rd.y, 0.0);
   float dayK = uSky.x, fire = uSky.z;
-  vec3 hz = haze(rd);
-  vec3 zen = uDeep * 0.035 + vec3(0.0006, 0.001, 0.003);
-  vec3 col = mix(hz, zen, 1.0 - exp(-up * mix(9.0, 6.0, max(dayK, fire))));
+  vec3 hz = haze(rd), col = bareSky(rd);
   // ---- stars, the milky way, the moon ----
   if (uSky.y > 0.004) {
     vec2 w = vec2(az + uWay.w, rd.y);
@@ -455,6 +459,11 @@ vec3 sky(vec3 rd) {
       float pump = 1.0 + 0.16 * uBeat;
       col += sc * (disc * cut * 0.8 * pump + (1.0 - disc) * (0.07 * exp(-(r - 1.0) * 3.0) + 0.035 * exp(-(r - 1.0) * 0.9))) * uSunS.w;
     }
+  }
+  // ---- the land burns to both sides ----
+  if (fire > 0.004) {
+    float side = smoothstep(0.10, 0.45, abs(az)), tongue = vol(vec3(az * 1.9, up * 1.6 - uTime * 0.05, 0.3)) * 0.6 + vol(vec3(az * 5.3, up * 3.9 - uTime * 0.11, 0.7)) * 0.4;
+    col += hot(side * exp(-up * 13.0) * smoothstep(0.30, 0.75, tongue) * (0.62 + 0.25 * uBeat)) * fire * 0.7;
   }
   // ---- clouds high over the place: lit from under by the sun, or by the fire ----
   if (uSky.w > 0.004 && rd.y > 0.012) {
@@ -533,6 +542,7 @@ uniform sampler2D tSurf, tLava;
 uniform vec4 uSnow;      // x where its line stands (height), y its own light, z whiteness over all, w contour light
 uniform vec4 uCrack;     // x how high the cracks have climbed (height), y their light, z the vent, w flow (scrolls)
 uniform vec4 uLava;      // x how far down the rivers have run (0..1), y their heat, z the slug of the beat (0..1), w its light
+uniform float uWide;     // how far the rivers have left their beds
 uniform vec2 uPulse;     // the light that runs up the contours on the beat: its height, its strength
 varying vec3 vP;
 void main() {
@@ -557,7 +567,7 @@ void main() {
   vec3 alb = mix(rock, snowC * 0.95 * (0.82 + 0.18 * g3) * (1.1 - 0.35 * cav), snow);
 
   // ---- light: the sunrise raking it from the sun's side, the moon, the sky, and its own fire ----
-  float key = max(dot(nb, uKeyD), 0.0), rim = pow(1.0 - max(dot(nb, -V), 0.0), 3.0);
+  float key = max(dot(nb, uKeyD), 0.0), rim = pow(1.0 - clamp(dot(nb, -V), 0.0, 1.0), 3.0);
   vec3 md = normalize(vec3(sin(uMoon.x), 0.55, 0.45));
   float moon = max(dot(nb, md), 0.0);
   float ao = clamp(1.25 - 0.9 * cav, 0.25, 1.0);
@@ -594,7 +604,7 @@ void main() {
   // ---- the rivers ----
   if (uLava.y > 0.003) {
     float path = r.y, on = fall(uLava.x + 0.03, uLava.x - 0.03, path) * vent;
-    float bed = smoothstep(0.10, 0.75, r.x);
+    float bed = smoothstep(mix(0.10, 0.02, uWide), mix(0.75, 0.22, uWide), r.x);
     // a crust that breaks as it is carried down
     float cr = bil(vec3(vP.x * 0.16, path * 7.0 - uCrack.w, vP.z * 0.16)) * 0.65 + vol(vec3(vP.x * 0.33, path * 15.0 - uCrack.w * 2.0, vP.z * 0.33)) * 0.35;
     float open = fall(0.78, 0.38, cr);
@@ -616,13 +626,13 @@ void main() {
   float vh = hash21(vi + 3.0);
   float near = fall(2.6, 0.5, h) * smoothstep(-0.05, 0.25, h) * smoothstep(0.35, 0.62, vol(vec3(vi * 0.021, 0.7)));
   float lamp = step(0.72, vh) * fall(0.42, 0.10, length(fract(vc) - 0.5));
-  col += mix(uWarm, uPale, fract(vh * 37.0)) * lamp * near * (0.7 + 0.3 * sin(uTime * (0.4 + vh) + vh * 90.0)) * (1.3 - 0.7 * uSky.x) * (1.0 - 0.8 * min(uLava.y, 1.0)) * 1.4;
+  col += mix(uWarm, uPale, fract(vh * 37.0)) * lamp * near * (0.7 + 0.3 * sin(uTime * (0.4 + vh) + vh * 90.0)) * (1.3 - 0.7 * uSky.x) * (1.0 - 0.8 * min(uLava.y, 1.0)) * (1.0 - 0.8 * uSnow.z) * 1.4;
 
   // its own exit: the shadow climbs from the foot, the summit keeps the light last
   col *= 1.0 - 0.95 * fall(3.0, -3.0, h - uNight.z);
   col = aerial(col, cameraPosition, V, dist);
   // the veil the mountain hides behind before dawn
-  col = mix(col, haze(V) * 0.6 + mistLight(V) * 0.55, clamp(veilAt(vP), 0.0, 0.97));
+  col = mix(col, bareSky(V) + mistLight(V) * 0.10, clamp(veilAt(vP), 0.0, 1.0));
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
 const HULL_FS = WORLD + /* glsl */ `
@@ -636,7 +646,7 @@ void main() {
   c *= uEdge.x * (0.75 + 0.6 * uBeat) * smoothstep(-2.0, 13.0, h);
   c *= 1.0 - fall(3.0, -3.0, h - uNight.z);
   vec4 m = mistOn(cameraPosition, V, dist);
-  c = mix(c, haze(V) * 0.6 + mistLight(V) * 0.55, clamp(veilAt(vP), 0.0, 0.97)) * m.a + m.rgb;
+  c = mix(c, bareSky(V) + mistLight(V) * 0.10, clamp(veilAt(vP), 0.0, 1.0)) * m.a + m.rgb;
   gl_FragColor = vec4(max(c, 0.0), 1.0);
 }`;
 
@@ -657,6 +667,7 @@ uniform sampler2D tDiffuse;
 uniform vec4 uGrid;      // x the grid's light, y its scroll (floor units), z the kick's sideways jolt, w rivers of light in it
 uniform vec4 uWater;     // x ripples, y the trembling, z ice, w rings of the kick
 uniform vec4 uWave;      // x the light wave's place (z in the world), y its strength, z the ring's radius, w the kick's ring strength
+uniform float uMolten;   // how much of the lake burns
 uniform vec4 uRingAt;    // xy where the kick's ring starts, z beat count, w petals lying on the water
 varying vec4 vR;
 varying vec3 vW;
@@ -686,7 +697,8 @@ void main() {
     // standing waves, as on a plate that is made to sound
     float k = 1.1;
     vec2 a = vec2(p.x, p.y * 0.9);
-    shiver = (sin(a.x * k) * sin(a.y * k) + sin((a.x + a.y) * k * 0.72) * 0.7 + sin((a.x - a.y) * k * 0.72 + 1.0) * 0.7);
+    float go = TAU * uClock / 8.0; // they run outwards, one length in two bars
+    shiver = sin(a.x * k) * sin(a.y * k - go) + sin((a.x + a.y) * k * 0.72 - go) * 0.7 + sin((a.x - a.y) * k * 0.72 + go + 1.0) * 0.7;
     n += vec2(cos(a.x * k + a.y * 0.7), cos(a.y * k - a.x * 0.6)) * shiver * cos(TAU * uClock * 2.0) * 0.32 * uWater.y * near;
   }
   // ---- the mirror ----
@@ -719,9 +731,19 @@ void main() {
   col += gl * (fine * 0.10 + haloed * 0.07) * lit;
   col += gl * wave * 0.03 * lit;
   // glints at the crossings, a new set on each beat
-  float gh = hash21(floor(g + 0.5) + uRingAt.z * 13.1);
+  vec2 gi = floor(g + 0.5);
+  gi.y = mod(gi.y, ${(2 * GATE_GAP / CELL).toFixed(1)}); // the scroll's wrap is no new set
+  float gh = hash21(gi + uRingAt.z * 13.1);
   vec2 gf = fract(g + 0.5) - 0.5;
   col += white(uPale, 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 260.0) * 2.4 * uBeat * near * lit;
+  // ---- the lake takes fire: a black crust that comes towards us with the floor, light in its cracks ----
+  if (uMolten > 0.003) {
+    vec2 mp = vec2(p.x, p.y - uGrid.y); // the scroll wraps at ${(2 * GATE_GAP).toFixed(0)}, where these come round
+    float warp = vol(vec3(mp * 0.05, 0.8)) * 0.12, cr = bil(vec3(mp * 0.05 + warp, 0.3)) * 0.6 + bil(vec3(mp * 0.15 - warp, 0.7)) * 0.4;
+    float vein = fall(0.60, 0.40, cr), from = exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
+    col = mix(col, col * 0.30 + uWarm * 0.012, on * 0.8);
+    col += hot(vein * vein * (0.50 + 0.55 * wave + 0.22 * uBeat)) * on;
+  }
   // ---- the rivers of light, on down the grid from the shore ----
   if (uGrid.w > 0.003) {
     float id = floor(g.x + 0.5), hh = hash21(vec2(id, 4.0)), hw = 0.05 + 0.10 * hash21(vec2(id, 9.0));
@@ -781,7 +803,7 @@ void main() {
   // its bevels and sides mirror the place: haze, sun, dark water, and the fire when there is one
   float sunG = pow(max(dot(rf, uSunD), 0.0), 26.0);
   vec3 side = mix(uDeep * 0.12, haze(rf) * 2.2, smoothstep(-0.05, 0.25, rf.y)) + white(uPale, 0.4) * sunG * 2.0 * uSky.x;
-  side += (uMidc * 0.5 + uPale * 0.25) * pow(1.0 - max(dot(n, -V), 0.0), 2.0);
+  side += (uMidc * 0.5 + uPale * 0.25) * pow(1.0 - clamp(dot(n, -V), 0.0, 1.0), 2.0);
   side += (uWarm * 1.6 + uPale * 0.3) * (uHeat.x * 0.7 + uSky.z * 0.5) * max(-n.y, 0.0);
   vec3 col = mix(side, front, face);
   col += white(uPale, 0.4) * (1.0 - face) * (0.35 + 1.0 * uBeat) * max(n.y * 0.7 + 0.3, 0.0);
@@ -885,7 +907,7 @@ void main() {
 }`;
 const PLUME_VS = 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
 const PLUME_FS = WORLD + /* glsl */ `
-uniform vec4 uAsh;       // x how much of it stands, y its rise (integrated, tiles at 1), z its wind, w how thick
+uniform vec4 uAsh;       // x how high it stands, y its rise (integrated, tiles at 1), z its wind, w 0 a wisp of smoke, 1 an eruption's column
 uniform vec4 uBolt;      // x its light, y its seed, z where it starts (height), w its side
 varying vec3 vW;
 const vec3 C = vec3(0.0, SUMMIT - 0.6, CZ);
@@ -894,7 +916,7 @@ float dens(vec3 p, out float y) {
   if (y < 0.0) return 0.0;
   float lean = uAsh.z * y * y * 0.006;
   vec2 c = vec2(p.x - lean, p.z);
-  float R = 1.4 + 0.55 * y + 12.0 * smoothstep(5.0, 24.0, y);
+  float R = mix(0.7 + 0.16 * y, 1.4 + 0.55 * y + 12.0 * smoothstep(5.0, 24.0, y), uAsh.w);
   float r = length(c) / R;
   if (r > 1.5) return 0.0;
   vec3 q = vec3(c.x * 0.034, y * 0.026 - uAsh.y, c.y * 0.034);
@@ -921,9 +943,9 @@ void main() {
     if (d > 0.01) {
       float y2, dl = dens(p + normalize(vec3(-p.x * 0.5, -6.0, 5.0)) * 2.3, y2); // towards the fire below, on our side
       float sh = exp(-dl * 1.9);
-      float o = 1.0 - exp(-d * dt * 0.62 * uAsh.w);
+      float o = 1.0 - exp(-d * dt * 0.62 * mix(0.35, 1.0, uAsh.w));
       float fire = exp(-y * 0.085) * (1.0 + 0.7 * uBeat);
-      vec3 l = hot((0.03 + fire) * (0.05 + sh * sh) * 0.62) * (0.3 + 0.6 * uHeat.x);
+      vec3 l = hot((0.03 + fire) * (0.05 + sh * sh) * 0.62) * (0.3 + 0.6 * uHeat.x) * mix(0.35, 1.0, uAsh.w);
       l += (uDeep * 0.16 + uCool * 0.02) * (0.3 + 0.7 * sh);
       l += white(uPale, 0.4) * uHeat.y * exp(-length(p.xz) * 0.16) * 1.3;
       vec3 bp = p - vec3(uBolt.w * (4.0 + uBolt.z * 0.3), uBolt.z, 2.0);
@@ -995,7 +1017,7 @@ void main() {
   } else {
     // a spark is drawn along its way
     vec3 way = mat3(viewMatrix) * normalize(vec3(0.35 + 0.5 * own, -sp * uKindF.w, 0.15));
-    vec2 d = normalize(way.xy + 1e-4);
+    vec2 d = dir2(way.xy);
     v.xy += (d * q.y * (2.0 + 3.0 * own) + vec2(d.y, -d.x) * q.x * 0.55) * size;
   }
   vQ = position.xy;
@@ -1021,7 +1043,7 @@ void main() {
     vec3 c = mix(uWarm * 0.9, white(uPale, 0.55), 0.35 + 0.5 * y) * vein;
     c *= 0.16 + 0.30 * abs(vSide) + (0.45 * uMoon.w + 0.8 * uSky.x) * max(vSide, 0.0);
     c += hot(uSky.z * (0.5 + vC.x)) * 0.9; // the fire lights them; the last ones burn
-    gl_FragColor = vec4(c * k, in1 * vC.a * (1.0 - uNight.x));
+    gl_FragColor = vec4(c * k * in1, in1 * vC.a * (1.0 - uNight.x));
   } else if (uKindF.x < 1.5) {
     float r = dot(vQ, vQ);
     if (r > 1.0) discard;
@@ -1036,42 +1058,51 @@ void main() {
   }
 }`;
 
-// What the crater throws: four throws in the air at once, one on each beat; a stone's way is worked out from its age
+// What the crater throws: eight throws in the air at once, one on each beat; a stone's way is worked out from its age
 const BOMB_VS = PLACE + /* glsl */ `
-attribute vec4 aSeed;    // xyz random, w which of the four throws
-uniform vec4 uThrow;     // x beat position (wrapped at 64), y seconds a beat, z strength, w how many
-uniform vec4 uThrowB;    // x height of the throw, y spread, z side vent's share
+attribute vec4 aSeed;    // xyz random, w which of the eight throws
+uniform vec4 uThrow;     // x beats, as the bars count them (wrapped at 64), y seconds a beat, z heat, w how many
+uniform vec4 uThrowB;    // x beats since the mountain blew: nothing in the air is older; y the side vent's share, z its height
 varying vec2 vQ;
-varying float vHot;
+varying vec2 vHot;       // x heat, y 1: a black rock with a burning edge
 void main() {
-  float slot = aSeed.w, born = floor((uThrow.x - slot) / 4.0) * 4.0 + slot, age = uThrow.x - born;
+  float slot = aSeed.w, born = floor((uThrow.x - slot) / 8.0) * 8.0 + slot, age = uThrow.x - born;
   float bn = mod(born, 64.0);
   float seed = hash21(vec2(bn + 3.0, aSeed.x * 91.0)), s2 = hash21(vec2(aSeed.y * 77.0, bn + 9.0)), s3 = hash21(vec2(aSeed.z * 53.0, bn * 1.7 + 1.0));
   float t = max(age * uThrow.y - s3 * 0.12, 0.0);
-  bool side = aSeed.x > 1.0 - uThrowB.z;
-  float a = seed * TAU, out1 = pow(s2, 0.8) * uThrowB.y * (side ? 0.6 : 1.0);
-  vec3 v0 = vec3(sin(a) * out1, (0.45 + 0.55 * s3) * uThrowB.x * (side ? 0.55 : 1.0), cos(a) * out1);
-  vec3 c = side ? vec3(${VENT[0].toFixed(2)}, 11.6, CZ + ${VENT[1].toFixed(2)}) : vec3(0.0, SUMMIT, CZ);
+  bool side = aSeed.x > 1.0 - uThrowB.y;
+  // the first throw, and the one of every eighth bar, go higher
+  float big = max(step(abs(uThrowB.x - age), 0.6), step(mod(bn, 32.0), 0.5));
+  float a = seed * TAU, wide = pow(s2, 0.7) * (side ? 7.0 : 15.0);
+  vec3 v0 = vec3(sin(a) * wide, (0.42 + 0.58 * s3) * (side ? 17.0 : 27.0) * (1.0 + 0.28 * big), cos(a) * wide);
+  vec3 c = side ? vec3(${VENT[0].toFixed(2)}, uThrowB.z, CZ + ${VENT[1].toFixed(2)}) : vec3(0.0, SUMMIT, CZ);
   const float G = 19.0;
   vec3 p = c + v0 * t - vec3(0.0, 0.5 * G * t * t, 0.0), vel = v0 - vec3(0.0, G * t, 0.0);
   float r = length(p.xz - vec2(0.0, CZ)), ground = SUMMIT * max(exp(-max(r - 2.7, 0.0) / 27.0) * 1.25 - 0.25, 0.0);
-  float life = clamp(1.0 - t / 2.6, 0.0, 1.0);
-  float on = step(aSeed.y, uThrow.w) * step(ground, p.y + 0.4) * smoothstep(0.0, 0.05, t);
-  vHot = life * (0.6 + 0.8 * s3) * uThrow.z;
+  float life = clamp(1.0 - age / 7.6, 0.0, 1.0); // out before its throw comes round again, at any tempo
+  float on = step(aSeed.y, uThrow.w) * step(age, uThrowB.x + 0.05) * step(ground, p.y + 0.4) * smoothstep(0.0, 0.05, t);
+  float rock = step(0.86, aSeed.z);
+  vHot = vec2(sqrt(life) * (0.6 + 0.8 * s3) * uThrow.z, rock);
   vec4 v = viewMatrix * vec4(p, 1.0);
   vec3 dv = mat3(viewMatrix) * vel;
-  vec2 d = normalize(dv.xy + 1e-4);
-  float size = (0.10 + 0.16 * aSeed.z * aSeed.z) * (0.5 + 0.5 * life);
-  v.xy += d * position.y * (size + length(dv.xy) * 0.022) + vec2(d.y, -d.x) * position.x * size;
+  vec2 d = dir2(dv.xy);
+  float size = mix((0.12 + 0.20 * aSeed.z * aSeed.z) * (0.5 + 0.5 * life), 0.45 + 0.5 * s2, rock);
+  v.xy += d * position.y * (size + length(dv.xy) * 0.022 * (1.0 - rock)) + vec2(d.y, -d.x) * position.x * size;
   vQ = position.xy;
-  gl_Position = on * vHot > 0.01 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
+  gl_Position = on * vHot.x > 0.01 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const BOMB_FS = WORLD + /* glsl */ `
 varying vec2 vQ;
-varying float vHot;
+varying vec2 vHot;
 void main() {
+  float k = 1.0 - uNight.x;
+  if (vHot.y > 0.5) {
+    float r = length(vQ) + 0.22 * sin(atan(vQ.y, vQ.x) * 3.0 + vHot.x * 9.0), in1 = fall(0.85, 0.72, r), low = fall(0.3, -0.8, vQ.y);
+    gl_FragColor = vec4((uDeep * 0.02 + hot(0.75 * vHot.x * smoothstep(0.35, 0.8, r) * (0.35 + low))) * in1 * k, in1 * k);
+    return;
+  }
   float d = exp(-vQ.x * vQ.x * 5.0) * fall(1.0, 0.0, abs(vQ.y));
-  gl_FragColor = vec4(hot(vHot * d) * d * 1.3 * (1.0 - uNight.x), 0.0);
+  gl_FragColor = vec4(hot(vHot.x * d) * d * 1.3 * k, 0.0);
 }`;
 
 // Paper lanterns: they float out on the lake; in the build they let go of it and rise
@@ -1088,7 +1119,7 @@ void main() {
   float go = clamp((uLamp.y - 0.35 * s) / 0.65, 0.0, 1.0);
   p.y += 0.05 * sin(uTime * 1.1 + s * 50.0) * (1.0 - go) + go * go * (13.0 + 22.0 * own);
   p.xz += go * vec2(sin(s * 80.0 + uTime * 0.4), cos(s * 60.0)) * 2.2;
-  float lit = smoothstep(s * 0.97, s * 0.97 + 0.03, uLamp.x);
+  float lit = smoothstep(s * 0.97, s * 0.97 + 0.03, uLamp.x) * (1.0 - smoothstep(33.0, 41.0, abs(p.x)));
   vec4 v = viewMatrix * vec4(p, 1.0);
   float size = 0.46 * (0.8 + 0.4 * own);
   v.xy += position.xy * size * vec2(2.6, 2.6);
@@ -1162,10 +1193,16 @@ attribute vec4 aAt;      // where on the branch, w its size
 attribute vec4 aHow;     // turn, tilt, its own number, how open
 varying vec2 vQ;
 varying vec4 vH;
+varying float vLight;
 void main() {
   vec2 q = rot(aHow.x + 0.10 * sin(uTime * 0.8 + aHow.z * 40.0)) * position.xy;
+  // each leans its own way: seen a little from the side, one half nearer to the light
+  float phi = aHow.z * TAU * 3.0, lean = 0.25 + 0.95 * aHow.y;
+  vec2 e1 = vec2(cos(phi), sin(phi)), e2 = vec2(-e1.y, e1.x);
+  float u = dot(q, e1), v = dot(q, e2);
+  vLight = 0.45 + 0.55 * cos(lean) + 0.30 * v * sin(lean) * e2.y;
   vec3 p = aAt.xyz + vec3(0.025 * sin(uTime * 0.7 + aHow.z * 30.0), 0.02 * sin(uTime * 0.9 + aHow.z * 50.0), 0.0);
-  p += vec3(q.x, q.y * (0.55 + 0.45 * aHow.y), q.y * 0.3) * aAt.w;
+  p += vec3(e1 * u + e2 * v * cos(lean), v * sin(lean)) * aAt.w;
   vQ = position.xy;
   vH = aHow;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -1174,6 +1211,7 @@ const BLOSSOM_FS = WORLD + /* glsl */ `
 uniform float uBloomK;
 varying vec2 vQ;
 varying vec4 vH;
+varying float vLight;
 void main() {
   float r = length(vQ), a = atan(vQ.y, vQ.x) / TAU * 5.0;
   float u = abs(fract(a) - 0.5) * 2.0;               // 0 in the middle of a petal, 1 between two
@@ -1183,7 +1221,7 @@ void main() {
   if (in1 < 0.01) discard;
   vec3 pet = mix(uWarm * 0.75, white(uPale, 0.55) * 0.95, smoothstep(0.05, 0.75, r)) * (0.78 + 0.22 * (1.0 - u));
   pet = mix(pet, uWarm * 1.1, fall(0.17, 0.06, r));
-  vec3 c = pet * (0.20 + 0.36 * uMoon.w + 0.7 * uSky.x + 0.10 * vH.y);
+  vec3 c = pet * (0.16 + 0.44 * uMoon.w + 0.7 * uSky.x) * vLight;
   c += hot(uSky.z * 0.4) * 0.4;
   float k = in1 * uBloomK * (1.0 - uNight.x);
   gl_FragColor = vec4(max(c, 0.0) * k, k);
@@ -1262,6 +1300,8 @@ export interface Look {
   lava: number;     // their heat
   crater: number;
   gridFire: number; // the rivers on the grid
+  wide: number;     // how far the rivers have left their beds
+  molten: number;   // the lake itself
   ash: number;      // the column over the crater
   throwN: number;   // stones thrown on the kick
   sparks: number;
@@ -1280,11 +1320,11 @@ export interface Look {
   logoLight: number;
 }
 const KEYS: Array<keyof Look> = ['sun', 'day', 'stars', 'fire', 'clouds', 'mist', 'mistTop', 'fog', 'veil', 'moon', 'moonAt', 'grid', 'neon', 'edge',
-  'pills', 'gates', 'torii', 'ripple', 'tremble', 'ice', 'snowLine', 'snowGlow', 'white', 'crackTo', 'crack', 'lavaTo', 'lava', 'crater', 'gridFire',
+  'pills', 'gates', 'torii', 'ripple', 'tremble', 'ice', 'snowLine', 'snowGlow', 'white', 'crackTo', 'crack', 'lavaTo', 'lava', 'crater', 'gridFire', 'wide', 'molten',
   'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight'];
 /** How many beats a value takes to come most of the way to a new chapter's (left out: GLIDE). Slow things are slow. */
 const GLIDE = 2.5;
-const SLOW: { [k in keyof Look]?: number } = { branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4 };
+const SLOW: { [k in keyof Look]?: number } = { molten: 6, wide: 6, branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4 };
 
 const SMALL = 15.5;     // the logo's width on the far shore: a quarter of the screen
 export const HUGE = 88; // and over the summit
@@ -1301,7 +1341,7 @@ export function lookOf(s: Story): Look {
   const l: Look = {
     sun: mix(-0.06, 0.19, up), day: 1, stars: 0.1, fire: 0, clouds: 0.42, mist: 0.22, mistTop: 5, fog: 0.10, veil: 0, moon: 0, moonAt: 0.1,
     grid: 1, neon: 1, edge: 1, pills: 1, gates: 1, torii: 0, ripple: 0.5, tremble: 0, ice: 0, snowLine: 11.5, snowGlow: 0.1, white: 0,
-    crackTo: -8, crack: 0, lavaTo: 0, lava: 0, crater: 0.05 * after, gridFire: 0, ash: 0, throwN: 0, sparks: 0, petals: 0.05, flakes: 0, snowing: 0,
+    crackTo: -8, crack: 0, lavaTo: 0, lava: 0, crater: 0.05 * after, gridFire: 0, wide: 0, molten: 0, ash: 0, throwN: 0, sparks: 0, petals: 0.05, flakes: 0, snowing: 0,
     lamps: 0, rise: 0, cranes: 1, branch: 0, logoAt: 0, logoW: SMALL, logoHeat: 0, frost: 0, logoLight: 1,
   };
   switch (s.chapter) {
@@ -1309,7 +1349,7 @@ export function lookOf(s: Story): Look {
       // mist that opens on the mountain and closes again, every sixteen beats, and thins as the night ends
       const sway = 0.5 - 0.5 * Math.cos(b * Math.PI / 8), thin = Math.max(p * 0.7, ramp(b, 0, 96) * 0.7);
       l.sun = -0.2 + 0.06 * thin; l.day = 0.04 + 0.26 * thin; l.stars = 0.5 - 0.25 * thin; l.clouds = 0.2;
-      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.30; l.veil = (1 - 0.6 * thin) * (0.3 + 0.7 * sway);
+      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.20; l.veil = (1 - 0.6 * thin) * (0.3 + 0.7 * sway);
       l.grid = 0.05 + 0.13 * thin; l.neon = 0.10 + 0.25 * thin; l.edge = 0.2 + 0.35 * thin; l.pills = 0; l.gates = 0; l.torii = 1;
       l.ripple = 0.3; l.cranes = 0.6 * thin; l.crater = 0.10; l.logoLight = 0.35 + 0.35 * thin; l.petals = 0;
       break;
@@ -1320,17 +1360,17 @@ export function lookOf(s: Story): Look {
       l.moon = ramp(b, 4, 24); l.moonAt = mix(0.10, 0.36, clamp01(b / 220));
       l.grid = 0; l.neon = 0.10; l.edge = 0.42; l.pills = 0.22; l.gates = 0; l.torii = 1; l.ripple = 0.42;
       l.petals = 0.25 + 0.6 * ramp(b, 4, 48) + 0.15 * more; l.lamps = clamp01(Math.max(p, b / 160) * 1.15) * ramp(b, 6, 16);
-      l.branch = ramp(b, 10, 34); l.lava = 0.16 * after; l.lavaTo = after; l.crater = 0.06 + 0.16 * after; l.ash = 0.16 * after; l.logoLight = 0.62;
+      l.branch = ramp(b, 10, 34); l.lava = 0.16 * after; l.lavaTo = after; l.crater = 0.06 + 0.16 * after; l.ash = 0.34 * after; l.logoLight = 0.62;
       l.white = 0.12;
       break;
     }
     case 'build': {
       const e = p * p;
       l.sun = -0.32; l.day = 0; l.stars = 1 - 0.55 * p; l.fire = 0.30 * e + 0.1 * more * p; l.clouds = 0.15 + 0.45 * p; l.mist = 0.3 * (1 - p); l.mistTop = 4;
-      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22; l.gates = 0; l.torii = 1 - ramp(p, 0.02, 0.3);
+      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22 * (1 - ramp(p, 0, 0.2)); l.gates = 0; l.torii = 1 - ramp(p, 0.02, 0.3);
       l.ripple = 0.42 + 0.5 * p; l.tremble = 0.12 + 0.88 * p; l.snowGlow = 0.1 + e; l.white = 0.12;
       l.crackTo = mix(-2, SUMMIT + 6, Math.pow(p, 1.15)); l.crack = 0.55 + 0.75 * p; l.crater = 0.1 + 0.2 * after + 1.0 * e; l.lava = 0.16 * after * (1 - p); l.lavaTo = after;
-      l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.16 * after + 0.12 * e;
+      l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.34 * after + 0.06 * e;
       l.logoLight = 0.62 + 0.5 * p; l.logoHeat = 0.5 * e; l.logoW = SMALL * (1 - 0.3 * e);
       break;
     }
@@ -1342,14 +1382,21 @@ export function lookOf(s: Story): Look {
       l.grid = 0.75; l.neon = 0.32; l.edge = 0.9; l.pills = 0; l.gates = 0; l.torii = 0; l.ripple = 0.75; l.snowLine = mix(11.5, 19.5, ramp(d, 1, 14));
       l.lavaTo = Math.min(1.05, 0.12 + 0.95 * Math.pow(clamp01(d / 13), 0.8)); l.lava = 1.0 + 0.25 * more; l.crater = 1; l.gridFire = ramp(d, 9, 16) * (0.9 + 0.25 * more);
       l.ash = ramp(d, 0.5, 9) * (0.92 + 0.08 * more); l.throwN = 0.62 + 0.38 * more; l.sparks = 0.55 + 0.4 * more; l.cranes = 0; l.petals = 0; l.flakes = 0.22; l.logoAt = 1; l.logoW = HUGE;
-      l.crackTo = SUMMIT + 6; l.crack = 0.5 * (1 - ramp(d, 2, 12)) + 0.16; l.logoHeat = mix(1, 0.10, ramp(d, 0.3, 7)); l.logoLight = 0.85;
+      l.crackTo = SUMMIT + 6; l.crack = 0.5 * (1 - ramp(d, 2, 12)) + 0.16;
+      if (s.chapter === 'peak') {
+        // it does not stand still: the rivers leave their beds, the cracks open again, then the lake itself takes fire;
+        // after that it breathes, a wave of 32 bars, for as long as the music stays
+        const grown = ramp(b, 12, 72), flood = ramp(b, 56, 120), turn = b > 136 ? 0.5 - 0.5 * Math.cos((b - 136) * Math.PI / 64) : 0;
+        l.wide = grown * (1 - 0.4 * turn); l.lava += 0.15 * grown; l.crack += 0.5 * ramp(b, 28, 88) * (1 - 0.5 * turn); l.gridFire += 0.4 * grown;
+        l.molten = flood * (1 - 0.65 * turn); l.throwN = Math.min(1, l.throwN + 0.25 * grown); l.sparks = Math.min(1, l.sparks + 0.3 * grown);
+      } l.logoHeat = mix(1, 0.10, ramp(d, 0.3, 7)); l.logoLight = 0.85;
       break;
     }
     case 'outro': {
       const c = Math.max(ramp(b, 0, 40), ramp(p, 0, 0.8)); // sixteen beats, from the microphone
       l.sun = -0.32; l.day = 0; l.stars = 0.35 + 0.5 * c; l.clouds = 0.42 * (1 - 0.6 * c); l.mist = 0.5; l.mistTop = 4; l.fog = 0.14; l.moon = c; l.moonAt = 0.30;
-      l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.3; l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
-      l.snowLine = mix(12, -3, c); l.white = c; l.lava = 0.20 * after * (1 - c); l.lavaTo = after; l.crater = 0.10 * after; l.ash = 0.10 * after * (1 - 0.7 * c);
+      l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.3 * (1 - 0.7 * c); l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
+      l.snowLine = mix(12, -3, c); l.white = c; l.lava = 0.20 * after * (1 - c); l.lavaTo = after; l.crater = 0.10 * after; l.ash = 0.30 * after * (1 - c);
       l.petals = 0; l.flakes = 1; l.snowing = c; l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
       break;
     }
@@ -1357,42 +1404,53 @@ export function lookOf(s: Story): Look {
   return l;
 }
 
-/** In the peak, on the first beat of every eighth bar of the music, the pillar comes up again for a few beats. */
-export function surgeOf(s: Story, beatPos: number): number {
-  const b = mod(beatPos, 32);
+/** In the peak, on the first beat of every eighth bar (`count`: beats, as the music's bars count them), the pillar comes up again. */
+export function surgeOf(s: Story, count: number): number {
+  const b = mod(count, 32);
   return s.chapter === 'peak' && s.beatsIn > 4 ? ramp(b, 0, 0.12) * Math.exp(-b / 2.6) : 0;
 }
 
 /** The breath before the drop, 0..1 in the last beat of a build whose end is known: the place goes dark, but for the summit. */
 export function hushOf(s: Story): number { return s.chapter === 'build' && s.toDrop !== null ? ramp(1 - s.toDrop, 0, 0.6) : 0; }
 
+export interface Bang { flash: number; pillar: number; width: number; ring: number; ringLight: number; land: number; shake: number }
+const BANG_KEYS: Array<keyof Bang> = ['flash', 'pillar', 'width', 'ring', 'ringLight', 'land', 'shake'];
 /** The bang and what is left of it, from the drop's own beats: nothing kept, so a jump into its middle is right. */
-export function bangOf(s: Story, spb: number): { flash: number; pillar: number; width: number; ring: number; ringLight: number; land: number; shake: number } {
-  if (s.chapter !== 'drop') return { flash: 0, pillar: s.chapter === 'peak' ? 0.10 : 0, width: 1.3, ring: 0, ringLight: 0, land: s.chapter === 'peak' || s.chapter === 'outro' ? 1 : 0, shake: 0 };
+export function bangOf(s: Story, spb: number): Bang {
+  if (s.chapter !== 'drop') return { flash: 0, pillar: s.chapter === 'peak' ? 0.10 : 0, width: 1.3, ring: 0, ringLight: 0, land: 1, shake: 0 };
   const b = Math.max(0, s.beatsIn || 0), more = stakes(s), t = b * spb;
   return {
-    flash: Math.exp(-t / 0.35),
+    flash: Math.exp(-t / 0.24),
     pillar: (0.10 + (1.05 + 0.35 * more) * Math.exp(-Math.max(0, b - 1.5) / 3.6)) * Math.min(1, 0.55 + b * 2),
     width: (1.2 + 2.6 * Math.exp(-b / 2.2)) * (1 + 0.35 * more),
     ring: 4 + 95 * (1 - Math.exp(-t / 1.1)), ringLight: Math.exp(-t / 0.85),
-    // the logo rises out of the crater, past its place and back onto it
-    land: b < 3 ? 1 - Math.pow(1 - b / 3, 3) * Math.cos(b * 1.9) : 1,
+    // the logo rises out of the crater through the pillar, past its place and back onto it: four beats, so that it is seen
+    land: b < 4 ? 1 - Math.pow(1 - b / 4, 2.2) * Math.cos(b * 0.75) : 1,
     shake: Math.exp(-t / 0.7),
   };
 }
 
 // ---------------------------------------------------------------- the camera
-/** Where it stands, where it looks, how wide. Several to a chapter; a new one every phrase, reached in a glide. */
-type Shot = [number, number, number, number, number, number, number]; // x y z, look x y z, fov
+/**
+ * Where it stands, where it looks, how wide, and where on the far shore the logo stands in this view. The sun is straight
+ * ahead of the world's middle: from the right of it Fuji is to its left, from the left to its right, from the middle it
+ * stands on the summit.
+ */
+type Shot = [number, number, number, number, number, number, number, number]; // x y z, look x y z, fov, the logo's x
 const SHOTS: { [k in Story['chapter']]: Shot[] } = {
-  intro: [[0, 2.4, 2, 0, 9.5, CENTRE_Z, 36], [-9, 1.6, 0, 3, 9, CENTRE_Z, 34]],
-  groove: [[7, 3.2, 2, -3, 8.6, CENTRE_Z, 38], [-14, 2.6, 0, -3, 9.2, CENTRE_Z, 38], [0, 5.6, 4, 0, 7.6, CENTRE_Z, 40], [13, 1.7, -2, 5, 9.6, CENTRE_Z, 39]],
-  breakdown: [[-6, 2.2, -2, 2, 7.8, CENTRE_Z, 40], [10, 3.6, -5, -2, 8, CENTRE_Z, 41], [-15, 1.5, -7, 3, 8.6, CENTRE_Z, 40], [4, 6.2, 0, 0, 5.4, CENTRE_Z, 42]],
-  build: [[3, 2.2, 0, 0, 9.5, CENTRE_Z, 39]],
-  drop: [[0, 2.0, 2, 0, 22.5, CENTRE_Z, 41]],
-  peak: [[0, 2.4, 2, 0, 22.0, CENTRE_Z, 41], [-19, 3.4, -3, 1, 22.0, CENTRE_Z, 43], [15, 1.6, 0, -1, 22.4, CENTRE_Z, 42], [0, 9.5, 8, 0, 19.5, CENTRE_Z, 41]],
-  outro: [[0, 2.8, 2, 0, 16.4, CENTRE_Z, 39], [-12, 2.2, -2, 2, 16.4, CENTRE_Z, 40], [11, 4.2, 0, -1, 15.6, CENTRE_Z, 40]],
+  intro: [[-4, 2.2, 2, 0, 9.3, CENTRE_Z, 36, 0], [-10, 1.5, 0, 0, 9, CENTRE_Z, 35, 0]],
+  groove: [[21, 3, 2, 9.8, 8.8, CENTRE_Z, 38, 21], [-21, 2.6, 0, -9.8, 9, CENTRE_Z, 38, -21], [0, 5.6, 4, 0, 7.6, CENTRE_Z, 40, 0], [-9, 1.5, -2, -4, 9.8, CENTRE_Z, 44, -9]],
+  breakdown: [[-5, 2.2, -2, 1, 7.8, CENTRE_Z, 40, 0], [-8, 3.8, -5, -2, 7.6, CENTRE_Z, 41, 0], [-9, 1.5, -6, 2, 8.4, CENTRE_Z, 40, 0], [-4, 6.4, 0, 0, 5.6, CENTRE_Z, 42, 0]],
+  build: [[-2, 2.2, 0, 0, 9.5, CENTRE_Z, 39, 0]],
+  drop: [[0, 2.0, 2, 0, 22.5, CENTRE_Z, 41, 0]],
+  // from the lake; from low on the shore, close, looking up; from over the crater's height; from the other side
+  peak: [[0, 2.4, 2, 0, 22, CENTRE_Z, 41, 0], [-34, 1.4, -30, -1, 25, CENTRE_Z, 50, 0], [0, 44, -4, 0, 20.5, CENTRE_Z, 47, 0], [30, 4, -12, -2, 22.5, CENTRE_Z, 45, 0]],
+  outro: [[-2, 2.8, 2, 0, 16.4, CENTRE_Z, 39, 0], [-11, 2.2, -2, 1, 16.4, CENTRE_Z, 40, 0], [-6, 6.5, 2, 0, 14.6, CENTRE_Z, 40, 0]],
 };
+/** How long the camera's way into a chapter is, in beats, when it does not cut. */
+const WAY_BEATS: { [k in Story['chapter']]: number } = { intro: 12, groove: 12, breakdown: 16, build: 8, drop: 2, peak: 8, outro: 16 };
+/** Where the moon stands: left of all that matters. */
+const MOON_AZ = -0.31;
 
 /** Where the logo stands `at` between the far shore and the summit, how wide it is, and the crater it comes out of. */
 export function logoPlace(at: number, w: number, land: number): { y: number; z: number; w: number } {
@@ -1545,8 +1603,8 @@ function branchGeometry(): { twigs: THREE.BufferGeometry; blossoms: THREE.Instan
       }
     }
   };
-  grow(4.3, 2.0, 0, Math.PI + 0.10, 0.07, 2.7, 0);
-  grow(4.3, 1.2, 0.1, Math.PI + 0.04, 0.045, 1.6, 1);
+  grow(4.3, 1.95, 0, Math.PI + 0.10, 0.10, 2.3, 0);
+  grow(4.3, 1.2, 0.1, Math.PI + 0.04, 0.06, 1.5, 1);
   const twigs = new THREE.BufferGeometry();
   twigs.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   twigs.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -1594,6 +1652,14 @@ export class CyberFuji extends Base {
   private fell = 0;
   private wind = 0;
   private shoots = 0;
+  // what the music has done to it: kept so that a loop, a jump or a call-off never shows as a cut or a flicker
+  private lastTime = NaN;
+  private lastChapter: Story['chapter'] | null = null;
+  private sinceHit = 1e3;    // beats since the mountain blew
+  private sinceStrike = 99;  // beats since the last lightning
+  private bang = bangOf(STORY_AT_REST, 0.45);
+  private surge = 0;
+  private hush = 0;
 
   private w: Uni = {  // shared by every material of the place
     uVol: { value: null }, uClock: { value: 0 }, uPale: { value: new THREE.Color() }, uMidc: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
@@ -1605,7 +1671,7 @@ export class CyberFuji extends Base {
   private fujiU: Uni = {};
   private edgeU = v4(1, 0, 0, 0);
   private floor: Reflector;
-  private floorU = { uGrid: v4(), uWater: v4(), uWave: v4(), uRingAt: v4() };
+  private floorU = { uGrid: v4(), uWater: v4(), uWave: v4(), uRingAt: v4(), uMolten: { value: 0 } };
   readonly logo = new THREE.Group();
   private bodyU = v4(0, 0, 1, 1);
   private auraU = v4(1, 0.7, 0, 1);
@@ -1616,11 +1682,12 @@ export class CyberFuji extends Base {
   private fields: Array<{ field: { value: THREE.Vector4 }; kind: { value: THREE.Vector4 } }> = [];
   private boxC = { value: new THREE.Vector3() };
   private throwU = v4();
-  private throwB = v4(15, 9, 0, 0);
+  private throwB = v4(1e3, 0, 0, 0);
   private lampU = v4();
   private gates: THREE.Mesh[] = [];
   private torii: THREE.Mesh;
-  private toriiX = 0;
+  private ventY = 0;
+  private hullU = { value: 1.7 };
   private gateU = v4(1, 0, 1, 0);
   private toriiU = v4(0.6, 0, 1, 0);
   private pagodaU = v4(0.3, 1, 1, 0);
@@ -1628,8 +1695,12 @@ export class CyberFuji extends Base {
   private branch = new THREE.Group();
   private branchK = { value: 0 };
 
-  // where the camera is, on its way to what shotOf() asks: x y z, look x y z, fov, the sun's azimuth
-  private cam = [0, 3, 2, 0, 9, CENTRE_Z, 38, 0];
+  // where the camera is (a Shot), the view it goes to, where it came from, how far it has come and over how many beats
+  private cam: number[] = SHOTS.groove[0].slice();
+  private shot = '';
+  private from: number[] = SHOTS.groove[0].slice();
+  private way = 1;
+  private wayBeats = 8;
   private lookAt = new THREE.Vector3();
 
   constructor() {
@@ -1655,10 +1726,10 @@ export class CyberFuji extends Base {
     const geo = fujiGeometry();
     this.fujiU = {
       tSurf: { value: m.surf }, tLava: { value: m.lava }, uShake: { value: new THREE.Vector2() }, uHull: { value: 0 },
-      uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() },
+      uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 },
     };
     add(geo, 0, FUJI_VS, FUJI_FS, this.fujiU).position.z = CENTRE_Z;
-    const hull: Uni = { tSurf: this.fujiU.tSurf, uShake: this.fujiU.uShake, uHull: { value: 1.7 }, uEdge: this.edgeU };
+    const hull: Uni = { tSurf: this.fujiU.tSurf, uShake: this.fujiU.uShake, uHull: this.hullU, uEdge: this.edgeU };
     add(geo, -1, FUJI_VS, HULL_FS, hull, { side: THREE.BackSide }).position.z = CENTRE_Z;
 
     // ---- the floor: a mirror (it draws the place once more, at half size) ----
@@ -1674,16 +1745,19 @@ export class CyberFuji extends Base {
 
     // ---- what people built ----
     const gate = toriiGeometry();
-    for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }); g.scale.set(2.15, 1.75, 1.6); this.gates.push(g); } // the logo fits between their posts
+    for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }); g.scale.set(2.15, 1.75, 1.6); g.userData = { x: 0, run: 0 }; this.gates.push(g); } // the logo fits between their posts
     this.torii = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.toriiU });
     this.torii.scale.setScalar(0.72);
+    this.torii.position.set(11, 0, -27); // every view of the lake is from its left: it never stands before the logo
+    this.torii.rotation.y = -0.22;
     const pagoda = add(pagodaGeometry(), 0, BUILT_VS, BUILT_FS, { uPaint: this.pagodaU });
-    pagoda.position.set(-27, 0, SHORE_Z - 5);
+    pagoda.position.set(-34, 0, SHORE_Z - 7);
 
     // ---- the eruption ----
     const sheet = new THREE.PlaneGeometry(80, 162); // from 26 under the crater: its glow has died away at every edge
     sheet.translate(0, 55, 0);
-    const spots = [new THREE.Vector4(0, SUMMIT - 0.8, CENTRE_Z, 1), new THREE.Vector4(VENT[0], 11, CENTRE_Z + VENT[1], 1)];
+    this.ventY = sample(m.height, N, VENT[0], VENT[1]);
+    const spots = [new THREE.Vector4(0, SUMMIT - 0.8, CENTRE_Z, 1), new THREE.Vector4(VENT[0], this.ventY - 0.6, CENTRE_Z + VENT[1], 1)];
     for (const at of spots) {
       const b = { base: { value: at }, beam: v4() };
       this.beams.push(b);
@@ -1716,8 +1790,8 @@ export class CyberFuji extends Base {
 
     // ---- in the air ----
     add(swarm(130, 3), 6, LAMP_VS, LAMP_FS, { uLamp: this.lampU }, OVER);
-    add(swarm(1100, 4, 4), 7, BOMB_VS, BOMB_FS, { uThrow: this.throwU, uThrowB: this.throwB }, OVER);
-    [900, 1700, 520].forEach((n, i) => {
+    add(swarm(2400, 4, 8), 7, BOMB_VS, BOMB_FS, { uThrow: this.throwU, uThrowB: this.throwB }, OVER);
+    [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i, 1, 0, 1) };
       this.fields.push(f);
       add(swarm(n, 10 + i), 8 + i, FALL_VS, FALL_FS, { uField: f.field, uKindF: f.kind, uBoxC: this.boxC }, Object.assign({}, OVER, { side: THREE.DoubleSide }), 1);
@@ -1755,52 +1829,111 @@ export class CyberFuji extends Base {
     pick(w.uWarm, 7, 0.27); pick(w.uCool, -7, 0.2);
   }
 
-  /** Where the camera wants to be, and the azimuth of the sun there. */
-  private shotOf(s: Story, variant: number, t: number, more: number): number[] {
-    const list = SHOTS[s.chapter], i = mod(variant + this.seed, list.length), c = list[i].slice() as number[], b = Math.max(0, s.beatsIn || 0);
-    let sun = 0;
-    if (s.chapter === 'groove') sun = [-0.27, 0.26, 0, 0.2][i];
-    else if (s.chapter === 'intro') sun = [-0.16, 0.2][i];
+  /** Where the camera wants to be (Shot), with the slow ways of its own that every chapter has. */
+  private shotOf(s: Story, index: number, t: number, b: number, more: number): number[] {
+    const c = SHOTS[s.chapter][index].slice() as number[];
     if (s.chapter === 'breakdown') {
       // adrift on the lake: a long slow way there and back, that never ends
-      c[0] += 9 * Math.sin(t * 0.045); c[2] += 3 * Math.sin(t * 0.031 + 1); c[1] += 0.8 * Math.sin(t * 0.06);
-      c[3] += 3 * Math.sin(t * 0.045 + 0.6);
+      c[0] += 4 * Math.sin(t * 0.045); c[2] += 3 * Math.sin(t * 0.031 + 1); c[1] += 0.7 * Math.sin(t * 0.06);
+      c[3] += 1.5 * Math.sin(t * 0.045 + 0.6);
     } else if (s.chapter === 'build') {
       const p = clamp01(s.p), e = p * p;
-      c[2] -= 17 * e; c[1] += 0.7 * p; c[4] += 3.5 * e; c[6] -= 4.5 * e; c[0] += 2.5 * Math.sin(t * 0.09) * (1 - p);
+      c[2] -= 17 * e; c[1] += 0.7 * p; c[4] += 3.5 * e; c[6] -= 4.5 * e; c[0] += 1.6 * Math.sin(t * 0.09) * (1 - p);
     } else if (s.chapter === 'drop') {
       c[6] += 9 * Math.exp(-b / 1.6) + 2 * more; c[2] -= 4 * Math.exp(-b / 2.5);
     } else {
       const k = s.chapter === 'outro' ? 0.7 : 1;
-      c[0] += 1.6 * k * Math.sin(t * 0.08); c[1] += 0.35 * k * Math.sin(t * 0.063); c[3] += 1.0 * k * Math.sin(t * 0.05 + 1);
+      c[0] += 1.2 * k * Math.sin(t * 0.08); c[1] += 0.35 * k * Math.sin(t * 0.063); c[3] += 0.8 * k * Math.sin(t * 0.05 + 1);
     }
-    c.push(sun);
     return c;
+  }
+
+  /**
+   * Moves the camera (this.cam). In the groove and the peak it cuts to a new view on every second phrase; a drop cuts;
+   * everything else is one slow way, eased in and out, from where the camera is. Returns whether it cut.
+   */
+  private fly(s: Story, variant: number, t: number, beats: number, hit: boolean, more: number): boolean {
+    const list = SHOTS[s.chapter], every = s.chapter === 'groove' || s.chapter === 'peak' ? 2 : 4;
+    const index = mod(Math.floor(variant / every) + this.seed, list.length), key = s.chapter + index;
+    const want = this.shotOf(s, index, t, this.sinceHit, more), c = this.cam;
+    const same = this.shot.replace(/\d+$/, '') === s.chapter;
+    let cut = this.fresh || hit;
+    if (key !== this.shot) {
+      if ((same || this.shot.indexOf('drop') === 0) && every === 2) cut = true;
+      this.shot = key;
+      this.from = c.slice();
+      this.way = 0;
+      this.wayBeats = same ? 24 : WAY_BEATS[s.chapter];
+    }
+    if (cut) { this.way = 1; for (let i = 0; i < c.length; i++) c[i] = want[i]; return true; }
+    this.way = Math.min(1, this.way + beats / this.wayBeats);
+    const k = this.way * this.way * this.way * (this.way * (this.way * 6 - 15) + 10), near = 1 - Math.exp(-beats / 0.5);
+    for (let i = 0; i < c.length; i++) c[i] += (this.from[i] + (want[i] - this.from[i]) * k - c[i]) * near;
+    return false;
+  }
+
+  /** A pattern's light that begins on its beat and dies away by itself: it never begins again before `apart` beats. */
+  private strikes(count: number, more: number, on: boolean, beats: number): number {
+    this.sinceStrike += beats;
+    const bar = Math.floor(count / 4), into = count - bar * 4;
+    if (on && into < 0.25 && this.sinceStrike >= 3.5 && hash2(bar, 7) < 0.3 + 0.3 * more) {
+      this.sinceStrike = into;
+      this.boltU.value.set(0, hash2(bar, 9), 14 + 12 * hash2(bar, 10), hash2(bar, 8) < 0.5 ? -1 : 1);
+    }
+    return Math.exp(-this.sinceStrike * 4.5) * comesOn(this.sinceStrike);
   }
 
   update(f: Frame): void {
     const a = f.audio, s = f.story, w = this.w, l = this.at;
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1), t = f.t || 0;
     const bpm = a.bpm > 0 ? a.bpm : 126, spb = 60 / bpm, beats = dt / spb;
-    const lvl = clamp01(a.intensity), ph = clamp01(a.beatPhase), pos = a.beatPos;
+    // Two clocks of the music. `count` starts anew at a drop's downbeat: what has a place in a bar or a phrase takes it.
+    // a.beatPos never does: what only runs free takes that
+    const lvl = clamp01(a.intensity), ph = clamp01(a.beatPhase), count = a.beatIndex + ph;
     // Every pulse is the beat clock's, never the raw kick's: a roll's kicks come four and eight times a beat, and light on
     // each of them would be a strobe
     const pump = clamp01(a.beat) * lvl;
     const drop = s.chapter === 'drop', more = stakes(s), after = s.drops > 0 ? 1 : 0;
 
-    // ---- from the look it is in to the chapter's: at once as it enters and on a drop, else in a glide ----
-    const to = lookOf(s) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
-    for (const k of KEYS) at[k] = this.fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / (SLOW[k] || GLIDE)));
-    const bang = bangOf(s, spb), dim = 1 - 0.82 * hushOf(s), surge = surgeOf(s, pos);
+    // ---- a story that begins, or a show that comes back after it was away: it is there at once, as a new one would be ----
+    const away = a.time - this.lastTime;
+    this.lastTime = a.time;
+    if ((s.entered && s.from === null) || !(away >= 0 && away < 1.5)) this.fresh = true;
+    const fresh = this.fresh;
+    if (fresh) { this.shootU.value.w = 2; this.sinceStrike = 99; }
+
+    // ---- how long ago the mountain blew. A DJ's loop takes the story back over the same beats again and again: the
+    // eruption goes on through it, and there are always four beats or more between two hits ----
+    const inside = s.beatsIn > 0 ? s.beatsIn : 0;
+    let hit = false;
+    this.sinceHit += beats;
+    if (drop) {
+      const anew = this.lastChapter !== 'drop' || inside < 1;
+      if (fresh || inside > this.sinceHit) this.sinceHit = inside;
+      else if (this.sinceHit >= 4 && anew && this.sinceHit - inside > 1) { this.sinceHit = inside; hit = true; }
+      else if (this.sinceHit - inside < 0.1) this.sinceHit -= 0.1 * (this.sinceHit - inside); // playing on: the story's own count, gently
+    } else if (fresh) this.sinceHit = 1e3;
+    this.lastChapter = s.chapter;
+    const told = drop ? Object.assign({}, s, { beatsIn: this.sinceHit }) : s;
+
+    // ---- from the look it is in to the chapter's: at once as it begins and in a drop, else in a glide ----
+    const to = lookOf(told) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
+    for (const k of KEYS) {
+      const slow = k === 'rise' && to[k] < at[k] ? 10 : SLOW[k] || GLIDE; // lanterns come down as slowly as paper does
+      at[k] = fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / slow));
+    }
+    // the bang is the drop's; whatever is left of it when the story goes elsewhere dies away, and never in one frame
+    const bang = this.bang, now = bangOf(told, spb), fade = 1 - Math.exp(-beats / 1.2);
+    for (const k of BANG_KEYS) bang[k] = drop || fresh ? now[k] : k === 'ring' ? bang[k] : bang[k] + (now[k] - bang[k]) * fade;
+    const surge = this.surge = fresh ? 0 : Math.max(surgeOf(s, count), this.surge * Math.exp(-beats / 1.2));
+    const hush = hushOf(s);
+    this.hush = drop || fresh ? hush : this.hush + (hush - this.hush) * (1 - Math.exp(-beats / (hush > this.hush ? 0.12 : 1.5)));
+    const dim = 1 - 0.85 * this.hush;
 
     // ---- the camera ----
-    const want = this.shotOf(s, Math.floor(f.variant || 0), t, more);
-    const pace = this.fresh || (drop && (s.entered || s.beatsIn < 0.5)) ? 1 : 1 - Math.exp(-beats / (drop ? 1.2 : s.chapter === 'build' ? 3 : 7));
-    for (let i = 0; i < 8; i++) this.cam[i] += (want[i] - this.cam[i]) * pace;
-    const c = this.cam;
+    const cut = this.fly(s, Math.floor(f.variant || 0), t, beats, hit, more), c = this.cam;
     const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.22 * surge + 0.05 * l.fire * pump;
     const qx = quake * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71 + 1)) * 0.5, qy = quake * (Math.sin(t * 53 + 2) + 0.6 * Math.sin(t * 83)) * 0.5;
-    const ax = (c[3] - c[0]) / (c[5] - c[2]); // the way it looks: x for every unit of z
     this.camera.position.set(c[0], Math.max(0.7, c[1]), c[2]);
     this.lookAt.set(c[3] + qx * 2.2, c[4] + qy * 2.2, c[5]);
     this.camera.up.set(Math.sin(0.010 * Math.sin(t * 0.17) + qx * 0.012), 1, 0);
@@ -1811,8 +1944,9 @@ export class CyberFuji extends Base {
 
     this.bloom = 1 - 0.42 * clamp01(l.fire);
 
-    // ---- what moves by itself ----
-    this.drift = (this.drift + dt * (0.006 + 0.010 * l.fire)) % 10;
+    // ---- what moves by itself: each wraps where all it drives comes round (drift: whatever it is multiplied by has two
+    // decimals at most, so at 100 every one is whole) ----
+    this.drift = (this.drift + dt * (0.006 + 0.010 * l.fire)) % 100;
     this.slats = (this.slats + dt * 0.10) % 1;
     this.flow = (this.flow + dt * (0.05 + 0.13 * l.lava)) % 1;
     this.ashRise = (this.ashRise + dt * (0.028 + 0.05 * l.fire + 0.12 * bang.flash)) % 1;
@@ -1828,18 +1962,17 @@ export class CyberFuji extends Base {
     this.colours(f);
     const night = nightOf(f);
     (w.uNight.value as THREE.Vector4).set(night[0], night[1], night[2], night[3]);
-    w.uClock.value = mod(pos, 64);
-    (w.uSunD.value as THREE.Vector3).set(Math.sin(c[7]) * Math.cos(l.sun), Math.sin(l.sun), -Math.cos(c[7]) * Math.cos(l.sun));
-    (w.uKeyD.value as THREE.Vector3).set(Math.max(-0.86, Math.min(0.86, c[7] * 5)), 0.42, 0.35).normalize();
+    w.uClock.value = mod(a.beatPos, 64);
+    // the sun, the moon and the stars stand still; it is we who move, and Fuji with us before them
+    (w.uSunD.value as THREE.Vector3).set(0, Math.sin(l.sun), -Math.cos(l.sun));
+    (w.uKeyD.value as THREE.Vector3).set(Math.max(-0.86, Math.min(0.86, c[0] / 14)), 0.42, 0.35).normalize();
     (w.uSky.value as THREE.Vector4).set(l.day, l.stars * dim, l.fire * dim, l.clouds);
     w.uFog.value = l.fog;
     (w.uMist.value as THREE.Vector4).set(l.mist, l.mistTop, this.drift, l.veil);
-    (w.uMoon.value as THREE.Vector4).set(-0.37 - 0.92 * Math.atan(ax), l.moonAt, 0.042 - 0.010 * l.frost, l.moon * dim);
-    // lightning in the ash: one hit on the first beat of some bars
-    const bar = Math.floor(pos / 4), into = pos - bar * 4;
-    const strike = l.ash > 0.5 && l.fire > 0.6 && hash2(bar, 7) < 0.3 + 0.3 * more ? Math.exp(-into * 4.5) * comesOn(into) : 0, side = hash2(bar, 8) < 0.5 ? -1 : 1;
-    this.boltU.value.set(strike, hash2(bar, 9), 14 + 12 * hash2(bar, 10), side);
-    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * pump), bang.pillar + 0.4 * surge, strike * 0.6, side * 0.16);
+    (w.uMoon.value as THREE.Vector4).set(MOON_AZ, l.moonAt, 0.042 - 0.010 * l.frost, l.moon * dim);
+    const strike = this.strikes(count, more, l.ash > 0.5 && l.fire > 0.6, beats), bolt = this.boltU.value;
+    bolt.x = strike;
+    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * pump), bang.pillar + 0.4 * surge, strike * 0.6, bolt.w * 0.16);
     (w.uWay.value as THREE.Vector4).set(bang.flash, bang.ring, bang.ringLight, t * 0.0012);
     this.sunS.value.set(0.112, this.slats, 0.35 * (1 - l.day), l.sun > -0.19 ? clamp01(l.day * 1.6) : 0);
 
@@ -1847,32 +1980,35 @@ export class CyberFuji extends Base {
     const fu = this.fujiU;
     (fu.uShake.value as THREE.Vector2).set(qx * 0.10, qy * 0.07);
     (fu.uSnow.value as THREE.Vector4).set(l.snowLine, l.snowGlow, l.white, l.neon);
-    (fu.uCrack.value as THREE.Vector4).set(l.crackTo, l.crack, 0.12 + 0.88 * more, this.flow);
-    (fu.uLava.value as THREE.Vector4).set(l.lavaTo, l.lava, ph * 1.2 - 0.06, lvl);
+    (fu.uCrack.value as THREE.Vector4).set(l.crackTo, l.crack * dim, 0.12 + 0.88 * more, this.flow);
+    (fu.uLava.value as THREE.Vector4).set(l.lavaTo, l.lava * dim, ph * 1.2 - 0.06, lvl);
+    fu.uWide.value = l.wide;
     const run = comesOn(ph) * (1 - ramp(ph, 0.75, 1)) * lvl;
     (fu.uPulse.value as THREE.Vector2).set(ph * (SUMMIT + 5) - 1, run);
     this.edgeU.value.set(l.edge * dim, clamp01(l.fire * 0.8 + 0.6 * l.snowGlow), 0, 0);
+    this.hullU.value = 1.7 * (1 - 0.95 * l.white); // no black line round a white mountain
 
     // the floor
     const scroll = mod(journey(f) * PACE, 2 * GATE_GAP);
-    const ringK = comesOn(ph) * (1 - ph) * (1 - ph) * Math.max(lvl, 0.3) * mix(1, 0.25, clamp01(l.grid * 1.6)) * (s.chapter === 'breakdown' ? 0.2 : 1);
+    const ringK = comesOn(ph) * (1 - ph) * (1 - ph) * Math.max(lvl, 0.3) * mix(1, 0.25, clamp01(l.grid * 1.6)) * (1 - 0.8 * l.lamps);
     this.floorU.uGrid.value.set(l.grid * dim, scroll, 0.10 * pump * l.grid, l.gridFire);
-    this.floorU.uWater.value.set(l.ripple, l.tremble, l.ice, mix(1, 0.35, clamp01(l.grid * 2)));
+    this.floorU.uWater.value.set(l.ripple, l.tremble * dim, l.ice, mix(1, 0.35, clamp01(l.grid * 2)));
     this.floorU.uWave.value.set(SHORE_Z + Math.pow(ph, 0.8) * (4 - SHORE_Z), run, 1 + ph * 46, ringK);
+    this.floorU.uMolten.value = l.molten;
 
-    // the logo
-    const place = logoPlace(l.logoAt, l.logoW, drop ? bang.land : 1);
-    const x = mix(c[0] + ax * (place.z - c[2]), 0, l.logoAt);
+    // the logo: on the shore where the view has it, over the summit when it has risen
+    const place = logoPlace(l.logoAt, l.logoW, bang.land), x = c[7] * (1 - l.logoAt);
     const bob = 0.12 * Math.sin(t * 0.5) * (1 + 4 * l.logoAt);
     this.logo.position.set(x + qx * 0.1, place.y + bob + 0.012 * place.w * pump * l.logoAt, place.z);
     this.logo.scale.setScalar(place.w / LOGO_WIDTH * (1 + 0.012 * pump));
     this.logo.rotation.set(0, Math.atan2(c[0] - x, c[2] - place.z) * 0.85 + 0.05 * Math.sin(t * 0.21) * l.logoAt, 0);
-    this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(pos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
-    this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * dim, mix(0.8, 0.3, l.logoAt));
-    this.auraU.value.set(l.logoLight * dim * (0.75 - 0.42 * l.logoAt + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
+    this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(a.beatPos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
+    const seen = 1 - 0.45 * this.hush; // the word is never lost, also not in the dark before the drop
+    this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * seen, mix(0.8, 0.3, l.logoAt));
+    this.auraU.value.set(l.logoLight * seen * (0.75 - 0.42 * l.logoAt + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
 
     // the clouds: they drift, and bob on the bar
-        for (const q of this.pills) {
+    for (const q of this.pills) {
       const h = q.home, span = 150, px = mod(h[0] + t * 0.55 * (0.7 + h[4] * 0.6) + span / 2, span) - span / 2;
       q.mesh.position.set(px, h[1] + 0.35 * Math.sin(Math.PI * 2 * (a.barPhase + h[4])) * lvl, h[2]);
       q.mesh.scale.setScalar(h[3]);
@@ -1882,9 +2018,9 @@ export class CyberFuji extends Base {
     // the eruption
     this.beams[0].beam.value.set((bang.pillar + 0.75 * surge) * (1 + 0.10 * pump), bang.width + 0.9 * surge, bang.ring * 0.8, bang.ringLight);
     this.beams[1].beam.value.set((Math.max(0, bang.pillar - 0.1) + 0.6 * surge) * 0.55 * more, bang.width * 0.5, 0, 0);
-    this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), after ? 1 : 0.6);
-    this.throwU.value.set(mod(pos, 64), spb, 0.8 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
-    this.throwB.value.set(19 + 9 * bang.flash + 6 * surge, 9.5 + 4 * more, 0.28 * more, 0);
+    this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), ramp(l.ash, 0.2, 0.8));
+    this.throwU.value.set(mod(count, 64), spb, 0.85 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
+    this.throwB.value.set(drop ? this.sinceHit : 1e3, 0.28 * more, this.ventY, 0);
 
     // in the air
     const cp = this.camera.position;
@@ -1893,28 +2029,27 @@ export class CyberFuji extends Base {
     petal.field.value.set(l.petals, this.fell, this.wind, 0.19);
     flake.field.value.set(l.flakes, this.fell, this.wind, 0.085);
     flake.kind.value.z = l.snowing;
-    spark.field.value.set(l.sparks, mod(this.fell * 2, 224), this.wind, 0.055);
+    spark.field.value.set(l.sparks, mod(this.fell * 2, 224), this.wind, 0.06);
     this.lampU.value.set(l.lamps, l.rise, t * 0.28, dim);
 
-    // the cranes cross in 48 beats of every 64, one time from the left, the next from the right
-    const trip = Math.floor(pos / 64), way = mod(pos, 64) / 48;
-    this.craneU.value.set(way < 1 ? l.cranes : 0, clamp01(way), mod(trip, 2) ? -1 : 1, mod(pos, 64));
+    // the cranes cross in 48 beats of every 64, one time from the left, the next from the right, and are lost in the distance
+    const trip = Math.floor(a.beatPos / 64), way = mod(a.beatPos, 64) / 48;
+    this.craneU.value.set(way < 1 ? l.cranes * ramp(way, 0, 0.06) * (1 - ramp(way, 0.8, 1)) : 0, clamp01(way), mod(trip, 2) ? -1 : 1, mod(a.beatPos, 64));
     // the branch hangs before the lens, swaying, and is drawn aside when it goes
     this.branch.quaternion.copy(this.camera.quaternion);
     this.branch.position.set(0.05 * Math.sin(t * 0.5) + 1.6 * (1 - l.branch), 0.04 * Math.sin(t * 0.37 + 1) + 1.0 * (1 - l.branch), -5).applyQuaternion(this.camera.quaternion).add(cp);
     this.branch.scale.setScalar(Math.tan(fov * Math.PI / 360) / Math.tan(20 * Math.PI / 180));
     this.branchK.value = clamp01(l.branch * 1.5);
 
-    // what people built: the road's gates come with the floor, out of the water at the far shore
+    // the road's gates rise out of the water at the far shore and come down the floor in a straight line: over us, and
+    // round the logo, which stands straight ahead in every view of the groove
     for (let i = 0; i < this.gates.length; i++) {
-      const z = SHORE_Z - 6 + mod(scroll + i * GATE_GAP, 2 * GATE_GAP), up = ramp(z, SHORE_Z - 6, SHORE_Z + 9) * l.gates;
-      this.gates[i].position.set(c[0] + ax * (z - c[2]), -20 * (1 - up), z);
+      const g = this.gates[i], run1 = mod(scroll + i * GATE_GAP, 2 * GATE_GAP), z = SHORE_Z - 6 + run1;
+      if (fresh || cut || run1 < g.userData.run) g.userData.x = SHOTS.groove[mod(Math.floor(Math.floor(f.variant || 0) / 2) + this.seed, SHOTS.groove.length)][0];
+      g.userData.run = run1;
+      g.position.set(g.userData.x, -20 * (1 - ramp(z, SHORE_Z - 6, SHORE_Z + 9) * l.gates), z);
     }
-    this.gateU.value.set(1, 0, 1, 0);
-    const beside = c[0] + ax * (-27 - c[2]) + 11.8;
-    this.toriiX = this.fresh ? beside : this.toriiX + (beside - this.toriiX) * (1 - Math.exp(-beats / 6)); // to the right of the logo, a little behind the camera's ways
-    this.torii.position.set(this.toriiX, -8 * (1 - l.torii), -27);
-    this.torii.rotation.y = -0.22;
+    this.torii.position.y = -8 * (1 - l.torii);
     this.toriiU.value.set(0.22 + 0.5 * l.grid, 0, 0.9, 0);
     this.pagodaU.value.set(0.10 + 0.4 * l.neon, 0.35 + 0.65 * l.stars, 1, 0);
     this.fresh = false;
