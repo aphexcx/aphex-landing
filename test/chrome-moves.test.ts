@@ -5,7 +5,8 @@
 //  - a move is a pure function of exit / arrive: a change called off leaves the show exactly where it was;
 //  - at exit 0 and arrive 1 it is exactly the usual picture, and nothing enters the picture in one frame;
 //  - a whole move is finite and bounded at any tempo, with dt 0 and a stall; the exit ends with the logo under the
-//    floor (the bare stage for the fade), the entrance exactly at rest.
+//    floor (the bare stage for the fade), the entrance exactly at rest;
+//  - all of that in every chapter of its story, over the floor and under it.
 // Run with `npm test` (esbuild bundles this for node, then node --test runs it).
 
 import { test } from 'node:test';
@@ -13,7 +14,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { Hero, SINK } from '../src/visualizer/scenes/chrome';
+import { Hero, Pose, SINK, sinkDepth } from '../src/visualizer/scenes/chrome';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 const FLOOR_Y = -2.0;
 
@@ -57,8 +59,12 @@ class Clock {
 const COLORS = { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
 
 interface Move { exit?: number; arrive?: number; moment?: Moment; own?: boolean; moveBeats?: number }
-function frame(a: AudioFrame, k: number, mv: Move | null): Frame {
-  const f = Object.assign({ audio: a, t: a.time, beats: a.beatPos - 0.37, travel: 3 + k * 0.03, dt: a.dt, colors: COLORS, variant: Math.floor(k / 200) }, AT_REST) as Frame;
+/** The story held in one chapter: `b` beats into it, half way through. */
+function chapterAt(c: Chapter, b: number): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter: c, p: 0.5, beatsIn: b, drops: c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0 });
+}
+function frame(a: AudioFrame, k: number, mv: Move | null, story: Story = chapterAt('groove', a.beatPos)): Frame {
+  const f = Object.assign({ audio: a, t: a.time, beats: a.beatPos - 0.37, travel: 3 + k * 0.03, dt: a.dt, colors: COLORS, variant: Math.floor(k / 200), story }, AT_REST) as Frame;
   if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, mv);
   return f;
 }
@@ -95,9 +101,11 @@ function snap(h: Hero): number[] {
 /** The move's own values: the seam, the ripples, and the logo's height and turn. */
 function move(h: Hero): number[] {
   const u = (h as unknown as { S: { uSink: { value: THREE.Vector4 } } }).S.uSink.value;
-  const L = (h as unknown as { logoRig: THREE.Group }).logoRig;
-  return [u.x, u.y, u.z, L.position.y, L.rotation.y];
+  const x = h as unknown as { logoRig: THREE.Group; eul: THREE.Euler };
+  return [u.x, u.y, u.z, x.logoRig.matrix.elements[13], x.eul.y];
 }
+/** How far down the whole exit takes the logo, from where it is now. */
+function depthOf(h: Hero): number { return sinkDepth((h as unknown as { shown: Pose }).shown); }
 /** The lowest and highest point of the real logo in the world (its box's corners, as drawn this frame). */
 const BOX = (function () { const g = new THREE.Box3(); return g; })();
 function logoSpan(h: Hero): [number, number] {
@@ -148,7 +156,7 @@ test('while no own move plays, nothing differs from the show simply playing, wha
   });
 });
 
-test('at rest the logo is always well above the mirror: the move\'s cut and the glints\' fade never touch the usual picture', function () {
+test('in the groove the logo is always well above the mirror: the move\'s cut and the glints\' fade never touch the usual picture', function () {
   let low = Infinity;
   // every shot and look (variants), with and without the kick, through a breakdown
   run(140, 3000, function (k) { return { dt: 1 / 60, bd: k % 1000 > 700, mv: null }; }, function (h) { low = Math.min(low, logoSpan(h)[0]); });
@@ -231,8 +239,8 @@ test('a whole exit and a whole entrance are finite and bounded at 120, 128, 140 
         assert.ok(v[1] >= SINK.RING_R0 && v[1] <= SINK.RING_R0 + SINK.RING_R1, label + ': the ripples\' radius bounded: ' + v[1]);
         assert.ok(v[2] >= 0 && v[2] <= 1, label + ': the ripples within 0..1: ' + v[2]);
         // (the back-out ease's highest point: 4 c^3 / (27 (c + 1)^2) of the depth, a tenth)
-        const over = 4 * Math.pow(SINK.BACK, 3) / (27 * Math.pow(SINK.BACK + 1, 2)) * SINK.DEPTH;
-        assert.ok(dy <= over + 1e-9 && dy >= -SINK.DEPTH - 1e-9, label + ': the logo between a tenth over its place and fully sunk: ' + dy);
+        const over = 4 * Math.pow(SINK.BACK, 3) / (27 * Math.pow(SINK.BACK + 1, 2)) * depthOf(h);
+        assert.ok(dy <= over + 1e-9 && dy >= -depthOf(h) - 1e-9, label + ': the logo between a tenth over its place and fully sunk: ' + dy);
         assert.ok(h.camera.fov > 20 && h.camera.fov < 80, label + ': the field of view: ' + h.camera.fov);
         if (prev && prevM >= 0) {
           const dm = Math.abs(m - prevM);
@@ -263,46 +271,52 @@ test('a whole exit and a whole entrance are finite and bounded at 120, 128, 140 
   });
 });
 
-test('a drop entrance with the page\'s drop (onDrop, dropFlash 1): the sparks are thrown from where the logo is, from the surface while it is under', function () {
-  // as the page runs it: the kick fires onDrop on the change's first frame, the arriving show is seen and updated on
-  // that frame (the cut), and its own entrance runs over the beat while the drop's flash decays
-  [128, 174].forEach(function (bpm) {
-    const label = bpm + ' BPM';
+test('brought in on the drop: it is up within the first beat, whatever the entrance\'s length, and the sparks are thrown from where the logo is', function () {
+  [{ bpm: 128, moment: 'drop' as Moment, beats: 1 }, { bpm: 174, moment: 'drop' as Moment, beats: 1 }, { bpm: 138, moment: 'phrase' as Moment, beats: 4 }, { bpm: 138, moment: 'phrase' as Moment, beats: 8 }].forEach(function (c) {
+    const label = c.bpm + ' BPM, a ' + c.moment + ' of ' + c.beats + ' beats';
     const h = make(), ref = make();
-    const clk = new Clock(bpm), clkR = new Clock(bpm);
-    const lift = function (x: Hero): number { return (x as unknown as { S: { uSparkLift: { value: number } } }).S.uSparkLift.value; };
-    const age = function (x: Hero): number { return (x as unknown as { sparkAge: { value: number } }).sparkAge.value; };
-    let start = -1, t0 = -1, under = 0;
+    const clk = new Clock(c.bpm), clkR = new Clock(c.bpm);
+    const S = function (x: Hero): { uSparkAt: { value: THREE.Vector4 }; uSparkAge: { value: number } } { return (x as unknown as { S: { uSparkAt: { value: THREE.Vector4 }; uSparkAge: { value: number } } }).S; };
+    let start = NaN, under = 0;
     for (let k = 0; k < 300; k++) {
       const a = clk.step(1 / 60, false), aR = clkR.step(1 / 60, false);
-      [a, aR].forEach(function (x) {
-        x.onDrop = k === 100;
-        x.dropFlash = k >= 100 ? Math.exp(-(k - 100) / 60 / 0.7) : 0;
-      });
-      if (k === 100) { start = a.beatPos; t0 = a.time; }
-      let mv: Move | null = null;
-      if (k >= 100) {
-        const x = Math.min(1, (a.beatPos - start) / 1);
-        mv = { moment: 'drop', exit: 0, arrive: x, moveBeats: 1 };
-      }
-      h.update(frame(a, k, mv));
-      ref.update(frame(aR, k, null));
-      if (k === 100) assert.equal(age(h), 0, label + ': the drop fires the sparks on the change\'s first frame');
-      // the sparks' origin is the logo's own height off its place (the move's share), never under the floor
-      const dy = move(h)[3] - move(ref)[3];
-      assert.ok(Math.abs(lift(h) - dy) < 1e-12, label + ': the sparks\' lift ' + lift(h) + ' against the logo\'s ' + dy + ' at frame ' + k);
-      const origin = Math.max(0.9 + lift(h), FLOOR_Y + 0.05);
-      if (k >= 100 && logoSpan(h)[1] < FLOOR_Y) {
-        under++;
-        assert.equal(origin, FLOOR_Y + 0.05, label + ': with the logo still under the mirror the sparks burst from its surface');
-      }
-      assert.ok(origin <= 0.9 + 4 * Math.pow(SINK.BACK, 3) / (27 * Math.pow(SINK.BACK + 1, 2)) * SINK.DEPTH + 1e-9 && origin >= FLOOR_Y + 0.05, label + ': the origin between the surface and the logo\'s overshoot: ' + origin);
+      if (k === 0) start = a.beatPos;
+      const inn = a.beatPos - start;
+      const st = function (): Story { return Object.assign(chapterAt('drop', inn), { p: Math.min(1, inn / 16), entered: k === 0 }); };
+      [a, aR].forEach(function (x) { x.onDrop = k === 0; x.dropFlash = Math.exp(-k / 60 / 0.7); });
+      const x = Math.min(1, inn / c.beats);
+      h.update(frame(a, k, { moment: c.moment, exit: 0, arrive: x, moveBeats: c.beats }, st()));
+      ref.update(frame(aR, k, null, st()));
+      if (k === 0) assert.equal(S(h).uSparkAge.value, 0, label + ': the drop fires the sparks on its first frame');
+      const y = move(h)[3], origin = S(h).uSparkAt.value.y;
+      assert.ok(Math.abs(origin - Math.max(y, FLOOR_Y + 0.05)) < 1e-9, label + ': the sparks leave the logo, or the surface while it is under: ' + origin + ' against ' + y);
+      if (logoSpan(h)[1] < FLOOR_Y) under++;
+      if (inn >= 1) assert.ok(Math.abs(y - move(ref)[3]) < 1e-9, label + ': in its place from the second beat on');
     }
     assert.ok(under > 0, label + ': the entrance began with the logo under the mirror');
-    assert.ok(t0 >= 0);
-    // home: exactly the show that simply played the same drop, sparks included
-    assert.equal(lift(h), 0, label + ': no lift at rest');
     assert.deepEqual(snap(h), snap(ref), label + ': exactly the usual show at the end, sparks and all');
+  });
+});
+
+test('the exit works from every chapter: the logo and the ball end on the far side of the mirror, no light of the move left, and a change called off leaves no trace', function () {
+  CHAPTERS.forEach(function (c) {
+    const st = function (k: number): Story { return chapterAt(c, 8 + k * 138 / 3600); };
+    const h = make(), back = make(), ref = make();
+    const clks = [new Clock(138), new Clock(138), new Clock(138)];
+    const quiet = c === 'breakdown';
+    for (let k = 0; k < 420; k++) {
+      const x = k < 100 ? 0 : Math.min(1, (k - 100) / 200);
+      h.update(frame(clks[0].step(1 / 60, quiet), k, k < 100 ? null : { moment: 'phrase', exit: x, moveBeats: 8 }, st(k)));
+      const y = k < 100 || k >= 300 ? 0 : k < 200 ? (k - 100) / 200 : (300 - k) / 200;
+      back.update(frame(clks[1].step(1 / 60, quiet), k, y > 0 ? { moment: 'phrase', exit: y, moveBeats: 8 } : null, st(k)));
+      ref.update(frame(clks[2].step(1 / 60, quiet), k, null, st(k)));
+      snap(h).forEach(function (n, i) { assert.ok(Number.isFinite(n), c + ': value ' + i + ' at frame ' + k + ' is ' + n); });
+    }
+    const B = (h as unknown as { S: { uBallC: { value: THREE.Vector4 } } }).S.uBallC.value;
+    assert.ok(logoSpan(h)[1] < FLOOR_Y, c + ': the logo\'s last point at the end: ' + logoSpan(h)[1].toFixed(3));
+    if (c === 'peak') assert.ok(B.y + B.w < FLOOR_Y, c + ': the ball\'s last point at the end: ' + (B.y + B.w).toFixed(3));
+    assert.deepEqual([move(h)[0], move(h)[2]], [0, 0], c + ': nothing of the move left on the floor');
+    assert.deepEqual(snap(back), snap(ref), c + ': called off, it is where it never moved');
   });
 });
 
@@ -333,7 +347,7 @@ test('no fragment shader takes exp() of a bare varying: MSAA extrapolates varyin
       i = fs.indexOf('exp(', j);
     }
   });
-  assert.ok(shaders > 10 && exps > 20, 'read ' + shaders + ' shaders and ' + exps + ' exponentials');
+  assert.ok(shaders > 18 && exps > 20, 'read ' + shaders + ' shaders and ' + exps + ' exponentials');
 });
 
 test('the drawn logo never goes back against the move: down as it leaves, up as it comes in (the drop\'s overshoot aside)', function () {
