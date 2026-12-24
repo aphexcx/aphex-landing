@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeContext, install, reset, world } from './fakes';
 import { DemoSource } from '../src/visualizer/demo';
+import { DROP_BEATS, INTRO_BEATS, OUTRO_BEATS, PEAK_BEATS } from '../src/visualizer/story';
 
 install();
 
@@ -45,3 +46,10 @@ for (const row of GAPS) {
     assert.ok(Math.abs(step(demo) - want) <= 1, 'step ' + step(demo) + ', want about ' + want);
   });
 }
+
+test('the demo is one whole track: a scene tells its story in it and hands over as it comes round', function () {
+  assert.ok(DemoSource.BREAK < DemoSource.BUILD && DemoSource.BUILD < DemoSource.DROP && DemoSource.DROP < DemoSource.BARS);
+  // the drop and the peak and the outro of the microphone's rules, to the bar
+  assert.equal((DemoSource.BARS - DemoSource.DROP) * 4, DROP_BEATS + PEAK_BEATS + OUTRO_BEATS);
+  assert.ok(DemoSource.BREAK * 4 > INTRO_BEATS);
+});
