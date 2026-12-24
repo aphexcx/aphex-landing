@@ -10,6 +10,7 @@ import {
   textWidth, totemPose, wayFor,
 } from '../src/visualizer/scenes/sign';
 import { AT_REST, Colors, Frame, Moment, updateShared } from '../src/visualizer/scene';
+import { STORY_AT_REST } from '../src/visualizer/story';
 
 /** A word as the sign draws it: one row of '#' and '.' per LED row. */
 function art(word: string, font: typeof FONT_STD): string[] {
@@ -117,7 +118,7 @@ function play(s: Sign, secs: number, opts: { v0?: number; bdFrom?: number; bdTo?
       bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4, intensity: bd ? 0.2 : 0.85, dropFlash: onDrop ? 1 : 0, breakdown: bd,
       onBeat, onBar: onBeat && rel % 4 === 0, onPhrase, onDrop,
     });
-    const f: Frame = { audio: a, t, beats: beat, travel: beat, dt, colors, variant };
+    const f: Frame = { audio: a, t, beats: beat, travel: beat, dt, colors, variant, story: STORY_AT_REST };
     updateShared(f);
     s.update(f);
     run.frames++;
@@ -164,7 +165,7 @@ test('Sign update(): no audio at all, a bpm of 0 and a dt of 0 never throw and k
   const s = new Sign();
   s.enter();
   for (let i = 0; i < 10; i++) {
-    const f: Frame = { audio: audio({}), t: 0, beats: 0, travel: 0, dt: 0, colors, variant: 0 };
+    const f: Frame = { audio: audio({}), t: 0, beats: 0, travel: 0, dt: 0, colors, variant: 0, story: STORY_AT_REST };
     updateShared(f);
     s.update(f);
   }
@@ -538,7 +539,7 @@ function drive(s: Sign, bpm: number, n: number, at: (k: number) => Step, each: (
       beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4), bass: bd ? 0.2 : 0.8, mid: 0.5, high: 0.4,
       intensity: bd ? 0.2 : 0.85, breakdown: bd, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
     });
-    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt: w.dt, colors, variant }, AT_REST) as Frame;
+    const f = Object.assign({ audio: a, t, beats: beat, travel: beat, dt: w.dt, colors, variant, story: STORY_AT_REST }, AT_REST) as Frame;
     if (w.mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, w.mv);
     updateShared(f);
     s.update(f);
@@ -788,7 +789,7 @@ function frameAt(beat: number, dt: number, mv: MoveF | null): Frame {
     time: beat * 60 / 126, dt, bpm: 126, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4,
     beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat, onBar: onBeat && bi % 4 === 0, onPhrase,
   });
-  const f = Object.assign({ audio: a, t: beat * 60 / 126, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16) }, AT_REST) as Frame;
+  const f = Object.assign({ audio: a, t: beat * 60 / 126, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: STORY_AT_REST }, AT_REST) as Frame;
   if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'phrase', own: true, moveBeats: 3 }, mv);
   return f;
 }
@@ -1105,7 +1106,7 @@ function furFrame(t: number, dt: number): Frame {
     beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4), bass: 0.8, mid: 0.5, high: 0.4, intensity: 0.85, onBeat,
     onBar: onBeat && bi % 4 === 0, onPhrase: onBeat && bi % 16 === 0,
   });
-  return Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16) }, AT_REST) as Frame;
+  return Object.assign({ audio: a, t, beats: beat, travel: beat, dt, colors, variant: 2 + Math.floor(beat / 16), story: STORY_AT_REST }, AT_REST) as Frame;
 }
 
 /** The fur's motion as the shader gets it (main's uSwing and uGrav before al-b3t; the springs' answers after). */

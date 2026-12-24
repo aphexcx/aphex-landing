@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { AudioFrame } from './audio';
 import { Mode } from './controls';
 import { AT_REST, Frame, Scene } from './scene';
+import { STORY_AT_REST } from './story';
 
 /** What one round asks of the page (main.ts gives it three's renderer and the director). */
 export interface WarmGpu {
@@ -214,7 +215,7 @@ export function warmFrame(like: Frame): Frame {
   const audio = Object.assign({}, like.audio) as AudioFrame & { [k: string]: unknown };
   Object.keys(audio).forEach(function (k) { if (/^on[A-Z]/.test(k) && typeof audio[k] === 'boolean') audio[k] = false; });
   const beats = WARM_T * Math.max(0, like.audio.bpm || 0) / 60;
-  return Object.assign({ audio, t: WARM_T, beats, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant }, AT_REST); // it simply plays
+  return Object.assign({ audio, t: WARM_T, beats, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant, story: STORY_AT_REST }, AT_REST); // it simply plays
 }
 
 /** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */

@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
+import { CHAPTERS, Story, STORY_AT_REST } from './story';
 
 export interface Palette {
   name: string;
@@ -36,6 +37,8 @@ export interface Frame {
   dt: number;
   colors: Colors;
   variant: number; // bumps every phrase; scenes use it to change camera etc.
+  /** The chapter of the track's story this scene is in, how far through it, and what comes next (story.ts). */
+  story: Story;
   // ---- A change of show (the contract: artifacts/aphex-landing/briefs-20261128/transitions-interface.md) ----
   /** 0 while the show plays; 0 to 1 as it leaves. It can run back towards 0: a change that is called off. */
   exit: number;
@@ -122,6 +125,13 @@ export const U = {
   // Frame.exit and Frame.arrive of the show being drawn (names no show's own uniform uses: GLSL_COMMON declares them)
   uShowExit: { value: 0 },
   uShowArrive: { value: 1 },
+  // Frame.story of the show being drawn (feedStory)
+  uChapter: { value: 0 },
+  uChapterP: { value: 0 },
+  uBuild: { value: 0 },
+  uToDrop: { value: -1 },
+  uDrops: { value: 0 },
+  uVocal: { value: 0 },
   uRes: { value: new THREE.Vector2(1920, 1080) },
   uColA: { value: new THREE.Color() },
   uColB: { value: new THREE.Color() },
@@ -129,6 +139,17 @@ export const U = {
   uLogo: { value: null as THREE.Texture | null },
   uSdf: { value: null as THREE.Texture | null },
 };
+
+/** The story's uniforms. uBuild is p while the chapter is the build, else 0; uToDrop is -1 when no drop is known ahead. */
+function feedStory(s: Readonly<Story>): void {
+  U.uChapter.value = CHAPTERS.indexOf(s.chapter);
+  U.uChapterP.value = s.p;
+  U.uBuild.value = s.chapter === 'build' ? s.p : 0;
+  U.uToDrop.value = s.toDrop === null ? -1 : s.toDrop;
+  U.uDrops.value = s.drops;
+  U.uVocal.value = s.vocal;
+}
+feedStory(STORY_AT_REST);
 
 export function updateShared(f: Frame): void {
   const a = f.audio;
@@ -147,6 +168,7 @@ export function updateShared(f: Frame): void {
   U.uVar.value = f.variant;
   U.uShowExit.value = f.exit;
   U.uShowArrive.value = f.arrive;
+  feedStory(f.story);
   U.uColA.value.copy(f.colors.a);
   U.uColB.value.copy(f.colors.b);
   U.uColC.value.copy(f.colors.c);
@@ -155,6 +177,9 @@ export function updateShared(f: Frame): void {
 export const GLSL_COMMON = /* glsl */ `
 uniform float uTime, uBeats, uPhase, uTravel, uBeat, uKick, uBar, uBass, uMid, uHigh, uInt, uDrop, uVar;
 uniform float uShowExit, uShowArrive; // Frame.exit and Frame.arrive of the show being drawn
+// Frame.story: the chapter (0 intro, 1 groove, 2 breakdown, 3 build, 4 drop, 5 peak, 6 outro), 0..1 through it, 0..1
+// through a build (0 outside one), beats to the next drop (-1: not known), drops so far, a voice 0..1
+uniform float uChapter, uChapterP, uBuild, uToDrop, uDrops, uVocal;
 uniform vec2 uRes;
 uniform vec3 uColA, uColB, uColC;
 uniform sampler2D uLogo;
