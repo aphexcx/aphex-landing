@@ -1,366 +1,418 @@
-// The Cyber Fuji scene: update() never throws and keeps every uniform finite; no level leaves a thing away
-// from home; no wrapped value shows its cut; the drawn floor never runs backwards; and beat moves follow the
-// live beat clock, not the scene's own count.
+// The Cyber Fuji scene tells its story: any chapter can follow any other at any moment and can hold for minutes; the
+// logo is small until the drop and wider than the mountain from then on, and always in the picture; what lands on the
+// beat follows the music's clock; nothing flashes faster than the beat; its own exit works from every chapter and runs
+// back cleanly; every uniform stays finite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CyberFuji } from '../src/visualizer/scenes/cyber-fuji';
-import { AT_REST, Frame, Moment, Scene, U } from '../src/visualizer/scene';
+import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, Look, lookOf, mountain, nightOf, SUMMIT } from '../src/visualizer/scenes/cyber-fuji';
+import { LOGO_WIDTH } from '../src/visualizer/logo';
+import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
-function colors() {
-  return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
+// ---------------------------------------------------------------- frames
+function colors(i = 1): Frame['colors'] {
+  const p = PALETTES[i];
+  return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) };
 }
-function audio(over: Record<string, unknown> = {}): Frame['audio'] {
+function story(chapter: Chapter, over: Partial<Story> = {}): Story {
+  const late = chapter === 'drop' || chapter === 'peak' || chapter === 'outro';
+  return Object.assign({}, STORY_AT_REST, { chapter, p: 0.5, beatsIn: 8, drops: late ? 1 : 0 }, over);
+}
+/** The music's clock at `beat`, as the page's audio frame has it. */
+function clock(bpm: number, beat: number, dt: number, over: Record<string, unknown> = {}): Frame['audio'] {
+  const bi = Math.floor(beat), ph = beat - bi;
   return Object.assign({
-    time: 10, dt: 1 / 60, bpm: 126, beatPos: 20, beatPhase: 0, beatIndex: 20, beatInBar: 0, barPhase: 0,
-    beat: 1, kick: 1, bass: 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: 0.9, dropFlash: 0,
+    time: beat * 60 / bpm, dt, bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: ((((bi % 4) + 4) % 4) + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: Math.exp(-ph * 4.3), bass: 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: 0.9, dropFlash: 0,
     micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false,
-    onBeat: true, onKick: true, onBar: true, onPhrase: false, onDrop: false, onBreakdown: false,
-  }, over) as Frame['audio'];
+    onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false,
+  }, over) as unknown as Frame['audio'];
 }
-function frame(over: Partial<Frame> = {}): Frame {
-  return Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors: colors(), variant: 0 }, over);
+function frame(bpm: number, beat: number, dt: number, s: Story, over: Partial<Frame> = {}): Frame {
+  return Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat, dt, colors: colors(), variant: 0, story: s }, AT_REST, over);
 }
-function u(s: CyberFuji, name: string): unknown {
-  return s.material.uniforms[name] ? s.material.uniforms[name].value : undefined;
-}
-function num(s: CyberFuji, name: string): number { return u(s, name) as number; }
-function vec(s: CyberFuji, name: string): number[] { return (u(s, name) as THREE.Vector2 | THREE.Vector4).toArray(); }
-
-const ROWS: Array<[string, Partial<Frame>]> = [
-  ['a normal frame', {}],
-  ['no audio at all', { audio: undefined as unknown as Frame['audio'] }],
-  ['dt 0', { dt: 0 }],
-  ['bpm 0 and silence', { audio: audio({ bpm: 0, intensity: 0, kick: 0, beat: 0, onKick: false }) }],
-  ['a negative variant', { variant: -7 }],
-  ['a huge variant', { variant: 1e9 + 3 }],
-  ['hours into a locked set', { t: 4e4, beats: 9e4, travel: 4095.99, audio: audio({ beatPos: 9e4 + 0.5, beatPhase: 0.5 }) }],
-];
-
-function finiteUniforms(m: THREE.ShaderMaterial): string[] {
-  const bad: string[] = [];
-  for (const k of Object.keys(m.uniforms)) {
-    const v = m.uniforms[k].value as unknown;
-    const nums: number[] = typeof v === 'number' ? [v]
-      : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
-      : v instanceof THREE.Color ? [v.r, v.g, v.b]
-      : [];
-    if (nums.some((n) => !Number.isFinite(n))) bad.push(k);
-  }
-  return bad;
-}
-
-for (const [name, over] of ROWS) {
-  test('Cyber Fuji update() with ' + name + ': no throw, every uniform finite', function () {
-    const s = new CyberFuji();
-    s.enter();
-    s.resize(1920, 1080);
-    for (let i = 0; i < 3; i++) s.update(frame(over));
-    assert.deepEqual(finiteUniforms(s.material), []);
-  });
-}
-
-// Run the scene for a while at one steady state of the music, sampling the beat clock as the page would.
-function settle(s: CyberFuji, over: Record<string, unknown>, seconds: number, end = 0): void {
-  const steps = Math.round(seconds * 60);
-  for (let i = 0; i <= steps; i++) {
-    const t = 10 + i / 60;
-    const beatPos = end + i / 60 * 2.1; // 126 BPM from the beat given, never negative
-    const ph = beatPos - Math.floor(beatPos);
-    const bar = ((Math.floor(beatPos) % 4) + 4) % 4;
-    s.update(frame({ t, audio: audio(Object.assign({ beatPos, beatPhase: ph, barPhase: (bar + ph) / 4, kick: Math.exp(-ph * 4.3), beat: Math.exp(-ph * 5), onPhrase: false }, over)) }));
-  }
-}
-
-test('Cyber Fuji: no level leaves the sun away from home (up unless the page says breakdown)', function () {
-  for (const intensity of [0.3, 0.5, 0.65, 0.75, 0.9, 1.1]) {
-    const s = new CyberFuji();
-    s.enter();
-    settle(s, { intensity, breakdown: false }, 8);
-    assert.ok(Math.abs(num(s, 'uBat') - 1) < 1e-3, 'intensity ' + intensity + ': battery ' + num(s, 'uBat'));
-    settle(s, { intensity: 0.18, breakdown: true }, 20);
-    assert.ok(num(s, 'uBat') < 0.01, 'a breakdown sets the sun: battery ' + num(s, 'uBat'));
-  }
-});
-
-test('Cyber Fuji: the clouds\' bob is out and back on the bar, at any level', function () {
-  for (const intensity of [0.3, 0.65, 1]) {
-    const s = new CyberFuji();
-    s.enter();
-    for (const bar of [0, 0.5, 0.9999]) {
-      s.update(frame({ audio: audio({ intensity, barPhase: bar }) }));
-      assert.ok(Math.abs(num(s, 'uCloudBob')) < 1e-3, 'intensity ' + intensity + ' at bar phase ' + bar + ': ' + num(s, 'uCloudBob'));
-    }
-  }
-});
-
-test('Cyber Fuji: the floor\'s light wave has no cut where the beat wraps', function () {
-  for (const intensity of [0.3, 0.65, 1]) {
-    const s = new CyberFuji();
-    s.enter();
-    s.update(frame({ audio: audio({ intensity, beatPhase: 0.9999 }) }));
-    const before = vec(s, 'uWave')[1];
-    s.update(frame({ audio: audio({ intensity, beatPhase: 0 }) }));
-    const after = vec(s, 'uWave')[1];
-    assert.ok(before < 0.01 && after < 0.01, 'intensity ' + intensity + ': ' + before + ' then ' + after);
-  }
-});
-
-test('Cyber Fuji: integrated phases wrap at exactly the period of what they drive', function () {
-  const s = new CyberFuji();
-  s.enter();
-  settle(s, { intensity: 1, breakdown: false }, 400);
-  assert.ok(num(s, 'uStripe') >= 0 && num(s, 'uStripe') < Math.PI * 2 / 100, 'sun stripes (sin of 100 x) ' + num(s, 'uStripe'));
-  assert.ok(num(s, 'uCloudX') >= 0 && num(s, 'uCloudX') < 4, 'clouds (mod 4) ' + num(s, 'uCloudX'));
-});
-
-test('Cyber Fuji: the kick\'s jolt never moves the floor in depth (the drawn floor never runs backwards)', function () {
-  const s = new CyberFuji();
-  s.enter();
-  const ys: number[] = [];
-  for (let i = 0; i < 30; i++) {
-    const ph = i / 30;
-    s.update(frame({ audio: audio({ intensity: 1, beatPhase: ph, kick: Math.exp(-ph * 4.3) }) }));
-    ys.push(vec(s, 'uJolt')[1]);
-  }
-  assert.ok(Math.max(...ys) - Math.min(...ys) < 1e-9, 'depth jolt moved: ' + Math.min(...ys) + '..' + Math.max(...ys));
-});
-
-test('Cyber Fuji: beat moves follow the live beat, wherever between two beats the scene began', function () {
-  const at = (sceneBeats: number): number[] => {
-    const s = new CyberFuji();
-    s.enter();
-    s.uSeed.value = 3;
-    s.update(frame({ beats: sceneBeats, audio: audio({ beatPos: 120.25, beatPhase: 0.25, barPhase: 0.0625, intensity: 1 }) }));
-    return vec(s, 'uWave').concat(vec(s, 'uJolt'), vec(s, 'uBt'), [num(s, 'uCloudBob')]);
-  };
-  assert.deepEqual(at(7.0), at(7.6));
-});
-
-// ---- Its own exit and entrance (transitions-interface.md): the day ----
-// Nightfall as it leaves at a breakdown; sunrise as it comes in (on a drop inside the beat, at a return or a
-// phrase as a dawn).
-
-/** A scene with enter()'s random pick pinned, so two of them draw the same frames alike. */
-function pinned(): CyberFuji {
-  const s = new CyberFuji();
-  s.enter();
-  s.uSeed.value = 5;
+/** A scene with enter()'s random pick pinned, so that two of them draw the same frames alike. */
+function pinned(seed = 0): CyberFuji {
+  const s = new CyberFuji(), r = Math.random;
+  Math.random = function () { return (seed + 0.5) / 1000; };
+  try { s.enter(); } finally { Math.random = r; }
   s.resize(1920, 1080);
   return s;
 }
-/** The scene's own uniforms (not the shared ones), as numbers. */
-function ownUniforms(s: CyberFuji): Record<string, number[]> {
+/** Every number the scene hands the GPU (its own uniforms, each once), and where its camera and its things stand. */
+function numbers(s: CyberFuji): Record<string, number[]> {
   const out: Record<string, number[]> = {};
-  for (const k of Object.keys(s.material.uniforms)) {
-    if (k in U) continue;
-    const v = s.material.uniforms[k].value as unknown;
-    out[k] = typeof v === 'number' ? [v] : (v as THREE.Vector4).toArray();
-  }
+  let n = 0;
+  s.scene.updateMatrixWorld(true);
+  s.camera.updateMatrixWorld(true);
+  s.scene.traverse(function (o) {
+    out['at ' + n] = o.matrixWorld.toArray();
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m && m.uniforms) {
+      for (const k of Object.keys(m.uniforms)) {
+        if (k in U) continue;
+        const v = m.uniforms[k].value as unknown;
+        if (typeof v === 'number') out[n + ' ' + k] = [v];
+        else if (v instanceof THREE.Color) out[n + ' ' + k] = [v.r, v.g, v.b];
+        else if (v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4) out[n + ' ' + k] = v.toArray();
+      }
+    }
+    n++;
+  });
+  out.camera = s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray());
   return out;
 }
-/** The music's clock at `beat` (bpm), as the page's audio frame has it, the kick in. */
-function clock(bpm: number, beat: number, dt: number, breakdown = false): Frame['audio'] {
-  const bi = Math.floor(beat);
-  const ph = beat - bi;
-  return audio({ time: beat * 60 / bpm, dt: dt, bpm: bpm, beatPos: beat, beatPhase: ph, beatIndex: bi,
-    beatInBar: bi % 4, barPhase: ((bi % 4) + ph) / 4, beat: Math.exp(-ph * 5), kick: breakdown ? 0 : Math.exp(-ph * 4.3),
-    intensity: breakdown ? 0.2 : 0.9, breakdown: breakdown, onBeat: false, onKick: false, onBar: false });
+function broken(s: CyberFuji): string[] {
+  const n = numbers(s);
+  return Object.keys(n).filter(function (k) { return n[k].some(function (x) { return !Number.isFinite(x); }); });
 }
-/** A frame of a show `beat` beats into the music at `bpm`, with the change fields given. */
-function at(bpm: number, beat: number, dt: number, change: Partial<Frame>, breakdown = false): Frame {
-  return Object.assign({ audio: clock(bpm, beat, dt, breakdown), t: beat * 60 / bpm, beats: beat, travel: beat, dt: dt,
-    colors: colors(), variant: 0 }, AT_REST, change);
+/** A uniform of the scene by its name (the same object in every material that has it). */
+function uniform(s: CyberFuji, name: string): number[] {
+  let v: unknown = null;
+  s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms && m.uniforms[name]) v = m.uniforms[name].value; });
+  assert.ok(v !== null, 'the scene has ' + name);
+  return typeof v === 'number' ? [v] : v instanceof THREE.Color ? [v.r, v.g, v.b] : (v as THREE.Vector4).toArray();
 }
-/** The shader's floor light at a distance d below the horizon (its CPU twin): 1 lit, 0.08 out. */
-function floorLight(u: Record<string, number[]>, d: number): number {
-  const [, , front, edge] = u.uDusk;
-  const t = Math.min(1, Math.max(0, (d - (front - edge)) / (2 * edge)));
-  return 1 - 0.92 * t * t * (3 - 2 * t);
-}
-/** The shader's shadow on Fuji at a height y of the mountain (its CPU twin): 0 lit, 1 in the night's shadow. */
-function fujiShadow(u: Record<string, number[]>, y: number): number {
-  const edge = u.uDusk[3];
-  const [line, , , amount] = u.uDuskB;
-  const t = Math.min(1, Math.max(0, (y - (line - edge)) / (2 * edge)));
-  return amount * (1 - t * t * (3 - 2 * t));
+/** Plays a chapter for `seconds` at 60 frames a second from `beat` on; `each` sees every frame. Returns the last beat. */
+function play(s: CyberFuji, bpm: number, beat: number, seconds: number, at: (beatsIn: number, i: number) => Story, each?: (beat: number, i: number) => void, over: (beat: number) => Partial<Frame> = function () { return {}; }): number {
+  const from = beat, n = Math.round(seconds * 60);
+  for (let i = 0; i <= n; i++) {
+    beat = from + i * bpm / 3600;
+    s.update(frame(bpm, beat, 1 / 60, at(beat - from, i), over(beat)));
+    if (each) each(beat, i);
+  }
+  return beat;
 }
 
-const ALL_OWN: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number; breakdown: boolean }> = [
-  { name: 'nightfall (its exit at a breakdown)', moment: 'break', side: 'exit', beats: 8, breakdown: true },
-  { name: 'sunrise on a drop', moment: 'drop', side: 'arrive', beats: 1, breakdown: false },
-  { name: 'dawn at a return', moment: 'return', side: 'arrive', beats: 3, breakdown: false },
-  { name: 'dawn at a phrase', moment: 'phrase', side: 'arrive', beats: 6, breakdown: false },
+// ---------------------------------------------------------------- it never breaks
+const ROWS: Array<[string, Partial<Frame>]> = [
+  ['a normal frame', {}],
+  ['dt 0', { dt: 0 }],
+  ['a negative dt and a NaN time', { dt: -1, t: NaN }],
+  ['bpm 0 and silence', { audio: clock(120, 20, 1 / 60, { bpm: 0, intensity: 0, kick: 0, beat: 0 }) }],
+  ['a negative variant', { variant: -7 }],
+  ['a huge variant', { variant: 1e9 + 3 }],
+  ['a beat clock before zero', { audio: clock(126, -3.25, 1 / 60) }],
+  ['hours into a locked set', { t: 4e4, beats: 9e4, travel: 4095.99, audio: clock(126, 9e4 + 0.5, 1 / 60) }],
 ];
+for (const [name, over] of ROWS) {
+  test('Cyber Fuji update() with ' + name + ': no throw, every number finite', function () {
+    const s = pinned();
+    for (let i = 0; i < 3; i++) s.update(frame(126, 20 + i / 30, 1 / 60, STORY_AT_REST as Story, over));
+    assert.deepEqual(broken(s), []);
+  });
+}
 
-test('Cyber Fuji declares its own day where it has one, and a hand-over of the set that suits it elsewhere', function () {
-  assert.deepEqual(new CyberFuji().moves, {
-    exit: { break: { own: 8, under: 'fade' }, return: 'zoom-through', phrase: 'zoom-through' },
-    arrive: { drop: { own: 1, under: 'cut' }, break: 'drift', return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+const ODD: Array<[string, Partial<Story>]> = [
+  ['its first frame', { p: 0, beatsIn: 0, entered: true }],
+  ['its end', { p: 1, beatsIn: 900, beatsLeft: 0 }],
+  ['a length nobody knows', { p: 0.4, beatsIn: 70, beatsLeft: null, toDrop: null, source: 'microphone' }],
+  ['two beats long', { p: 0.5, beatsIn: 1, beatsLeft: 1, toDrop: 1 }],
+  ['a broken p and count', { p: NaN, beatsIn: NaN }],
+  ['out of its bounds', { p: 7, beatsIn: -3 }],
+  ['the fifth drop', { drops: 5 }],
+];
+test('every chapter, at every odd moment of it: a finite look, its shares inside their bounds', function () {
+  for (const c of CHAPTERS) for (const [name, over] of ODD) for (const from of [null, 'intro', 'peak'] as Array<Chapter | null>) {
+    const l = lookOf(story(c, Object.assign({ from }, over))) as unknown as Record<string, number>;
+    for (const k of Object.keys(l)) assert.ok(Number.isFinite(l[k]), c + ', ' + name + ': ' + k + ' is ' + l[k]);
+    for (const k of ['day', 'stars', 'moon', 'grid', 'neon', 'pills', 'gates', 'torii', 'tremble', 'ice', 'white', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoHeat', 'frost', 'ash']) {
+      assert.ok(l[k] >= 0 && l[k] <= 1, c + ', ' + name + ': ' + k + ' is ' + l[k]);
+    }
+    const b = bangOf(story(c, over), 0.45) as unknown as Record<string, number>;
+    for (const k of Object.keys(b)) assert.ok(Number.isFinite(b[k]), c + ', ' + name + ': the bang\'s ' + k + ' is ' + b[k]);
+  }
+});
+
+test('any chapter can follow any other at any moment: finite on every frame, and the new one is reached', function () {
+  for (const a of CHAPTERS) {
+    for (const b of CHAPTERS) {
+      if (a === b) continue;
+      const s = pinned();
+      let beat = play(s, 138, 16.3, 0.5, function (n) { return story(a, { beatsIn: 20 + n }); });
+      const drops = a === 'drop' || a === 'peak' || a === 'outro' || b === 'drop' || b === 'peak' || b === 'outro' ? 1 : 0;
+      const at = function (n: number, i: number): Story { return story(b, { beatsIn: n, p: Math.min(1, n / 64), drops, entered: i === 0, from: a }); };
+      s.update(frame(138, beat + 0.02, 1 / 60, at(0, 0)));
+      assert.deepEqual(broken(s), [], a + ' to ' + b + ', the first frame');
+      const spread = function (l: Look): number { const w = lookOf(at(110, 1)) as unknown as Record<string, number>, h = l as unknown as Record<string, number>; let d = 0; for (const k of Object.keys(w)) d = Math.max(d, Math.abs(w[k] - h[k]) / (Math.abs(w[k]) + Math.abs(h[k]) + 1)); return d; };
+      beat = play(s, 138, beat + 0.02, 50, function (n) { return at(n, 1); });
+      assert.deepEqual(broken(s), [], a + ' to ' + b);
+      if (b !== 'drop') assert.ok(spread(s.at) < 0.05, a + ' to ' + b + ' has arrived: ' + spread(s.at));
+    }
+  }
+});
+
+test('a scene that enters a chapter is in it on its first frame', function () {
+  for (const c of CHAPTERS) {
+    const s = pinned(), st = story(c, { beatsIn: 37, p: 0.6 });
+    s.update(frame(132, 50.2, 1 / 60, st));
+    assert.deepEqual(Object.assign({}, s.at), lookOf(st), c);
+  }
+});
+
+test('a jump into the middle of the drop shows the drop as it would have been: nothing of it is counted by the scene', function () {
+  const a = pinned(), b = pinned();
+  play(a, 140, 64, 6 * 60 / 140, function (n, i) { return story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }); });
+  play(b, 140, 10, 2, function (n) { return story('breakdown', { beatsIn: 30 + n, drops: 0 }); });
+  const st = story('drop', { beatsIn: 6, p: 6 / 16, entered: true, from: 'breakdown' });
+  b.update(frame(140, 70, 1 / 60, st));
+  a.update(frame(140, 70, 1 / 60, story('drop', { beatsIn: 6, p: 6 / 16 })));
+  assert.deepEqual(Object.assign({}, b.at), Object.assign({}, a.at));
+  for (const k of ['uHeat', 'uWay', 'uBeam', 'uLava', 'uThrowB']) assert.deepEqual(uniform(b, k).slice(0, 3), uniform(a, k).slice(0, 3), k);
+  assert.ok(Math.abs(a.logo.position.y - b.logo.position.y) < 1.5, 'the logo is where it belongs');
+});
+
+// ---------------------------------------------------------------- the story
+test('the story reads as it was told', function () {
+  const at = function (c: Chapter, over: Partial<Story> = {}): Look { return lookOf(story(c, over)); };
+  // the sun comes up out of the intro's night; a groove jumped into, or a story at rest, has it up
+  assert.ok(at('groove', { beatsIn: 0, from: 'intro' }).sun < 0 && at('groove', { beatsIn: 60, from: 'intro' }).sun > 0.15);
+  assert.ok(lookOf(STORY_AT_REST as Story).sun > 0.15);
+  // the grid lets go into a lake with stars, petals and lanterns, which fill the lake as the night goes on
+  assert.ok(at('groove').grid === 1 && at('breakdown', { beatsIn: 60 }).grid === 0 && at('breakdown').stars === 1);
+  assert.ok(at('breakdown', { beatsIn: 150, p: 0.9 }).lamps > 0.9 && at('breakdown', { beatsIn: 20, p: 0.1 }).lamps < 0.2);
+  // the cracks climb from the foot to over the summit, the lanterns lift off, the snow begins to glow
+  assert.ok(at('build', { p: 0 }).crackTo < 0 && at('build', { p: 1 }).crackTo > SUMMIT);
+  for (let p = 0; p < 1; p += 0.05) {
+    const a = at('build', { p }), b = at('build', { p: p + 0.05 });
+    for (const k of ['crackTo', 'crack', 'tremble', 'rise', 'snowGlow', 'crater', 'edge'] as Array<keyof Look>) assert.ok(b[k] >= a[k], k + ' rises through the build at ' + p);
+  }
+  // the rivers run down from the drop on and stay; the outro is white and quiet, and not dark
+  assert.ok(at('drop', { beatsIn: 0 }).lavaTo < 0.2 && at('drop', { beatsIn: 15 }).lavaTo >= 1 && at('peak').lavaTo >= 1 && at('peak').lava >= 1);
+  const end = at('outro', { beatsIn: 60 });
+  assert.ok(end.white === 1 && end.snowing === 1 && end.fire === 0 && end.throwN === 0 && end.moon === 1 && end.logoLight > 0.5);
+});
+
+test('after a drop the mountain is not what it was; a second drop is bigger', function () {
+  const first = lookOf(story('breakdown', { beatsIn: 60 })), again = lookOf(story('breakdown', { beatsIn: 60, drops: 1 }));
+  assert.ok(again.lava > first.lava && again.ash > first.ash && again.crater > first.crater, 'embers in its rivers, smoke over it');
+  const one = lookOf(story('peak')), two = lookOf(story('peak', { drops: 2 }));
+  assert.ok(two.lava > one.lava && two.fire > one.fire && two.throwN > one.throwN);
+  assert.ok(bangOf(story('drop', { beatsIn: 0, drops: 2 }), 0.43).pillar > bangOf(story('drop', { beatsIn: 0 }), 0.43).pillar);
+});
+
+test('the peak begins where the drop has come to', function () {
+  for (const drops of [1, 2]) {
+    const a = lookOf(story('drop', { beatsIn: 16, p: 1, drops })) as unknown as Record<string, number>, b = lookOf(story('peak', { beatsIn: 0, p: 0, drops })) as unknown as Record<string, number>;
+    for (const k of Object.keys(a)) assert.ok(Math.abs(a[k] - b[k]) <= 0.02 * (1 + Math.abs(a[k])), drops + ': ' + k + ' ' + a[k] + ' then ' + b[k]);
+  }
+});
+
+// ---------------------------------------------------------------- what is in the picture
+/** The logo's box on the screen: left, right, bottom, top, in -1..1. */
+function onScreen(s: CyberFuji): [number, number, number, number] {
+  s.scene.updateMatrixWorld(true);
+  const m = new THREE.Matrix4().multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).multiply(s.logo.matrixWorld);
+  const box: [number, number, number, number] = [9, -9, 9, -9];
+  for (const x of [-0.5, 0.5]) for (const y of [-0.1, 0.1]) {
+    const p = new THREE.Vector3(x * LOGO_WIDTH, y * LOGO_WIDTH, 0).applyMatrix4(m);
+    box[0] = Math.min(box[0], p.x); box[1] = Math.max(box[1], p.x); box[2] = Math.min(box[2], p.y); box[3] = Math.max(box[3], p.y);
+  }
+  return box;
+}
+test('the logo is in the picture in every look of every chapter: small before the drop, as wide as the screen from it', function () {
+  for (const c of CHAPTERS) for (let variant = 0; variant < 4; variant++) {
+    const s = pinned();
+    let i0 = 0;
+    // four minutes of it, seen every half second (the page's frames are finer; the ways are slow)
+    for (let sec = 0; sec <= (c === 'drop' ? 6.8 : 240); sec += c === 'drop' ? 1 / 60 : 0.5) {
+      const n = sec * 140 / 60;
+      s.update(frame(140, 64 + n, i0++ ? 0.1 : 0, story(c, { beatsIn: n, p: c === 'drop' ? n / 16 : Math.min(1, sec / 240), entered: i0 === 1 }), { variant }));
+      if (c === 'drop' && n < 3) continue; // it is on its way up
+      const [l, r, b, t] = onScreen(s), w = (r - l) / 2;
+      assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + variant + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
+      if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + variant + ': it is ' + w.toFixed(2) + ' of the screen');
+      else if (c === 'outro') assert.ok(w > 0.25 && w < 0.5, 'outro: ' + w.toFixed(2));
+      else assert.ok(w > 0.17 && w < 0.42, c + ' look ' + variant + ': it is ' + w.toFixed(2) + ' of the screen');
+    }
+  }
+});
+test('at the drop the logo stands over the summit and is wider than the mountain that is seen', function () {
+  const s = pinned();
+  play(s, 140, 64, 5, function (n, i) { return story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }); });
+  assert.ok(s.logo.position.y - 0.1 * HUGE > SUMMIT + 1, 'clear of the summit: ' + s.logo.position.y);
+  assert.ok(s.logo.scale.x * LOGO_WIDTH >= 1.8 * FOOT, 'wide: ' + s.logo.scale.x * LOGO_WIDTH);
+});
+
+test('no light comes on or goes out in one frame when a chapter follows another (the drop alone hits)', function () {
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (a === b || b === 'drop') continue;
+    const s = pinned();
+    const beat = play(s, 174, 16, 0.3, function (n) { return story(a, { beatsIn: 40 + n, drops: 1 }); });
+    let last = Object.assign({}, s.at) as unknown as Record<string, number>;
+    play(s, 174, beat + 0.05, 1, function (n) { return story(b, { beatsIn: n, p: n / 32, drops: 1, from: a }); }, function (_b, i) {
+      const now = Object.assign({}, s.at) as unknown as Record<string, number>;
+      for (const k of ['day', 'stars', 'fire', 'grid', 'lava', 'crack', 'crater', 'edge', 'snowGlow', 'moon', 'white', 'logoLight', 'logoAt']) assert.ok(Math.abs(now[k] - last[k]) < 0.06, a + ' to ' + b + ', frame ' + i + ': ' + k + ' ' + last[k] + ' to ' + now[k]);
+      last = now;
+    });
+  }
+});
+
+// ---------------------------------------------------------------- the music's clock
+test('what moves on the beat follows the music\'s beat, not the scene\'s own count', function () {
+  for (const c of ['groove', 'peak'] as Chapter[]) {
+    const at = function (own: number): Record<string, number[]> {
+      const s = pinned();
+      s.update(frame(126, 120.25, 1 / 60, story(c), { beats: own, t: 57, travel: 7.25 }));
+      return numbers(s);
+    };
+    assert.deepEqual(at(7), at(7.6), c);
+  }
+  const s = pinned();
+  s.scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m) for (const src of [m.vertexShader, m.fragmentShader]) assert.equal((src.match(/\buBeats\b/g) || []).length, (src.match(/uniform float uTime, uBeats/g) || []).length, 'a shader reads the scene\'s own count');
+  });
+});
+test('the light on the floor and up the mountain has no cut where the beat wraps', function () {
+  for (const c of CHAPTERS) {
+    const at = function (beat: number): number[] { const s = pinned(); s.update(frame(126, beat, 1 / 60, story(c), { t: 60, travel: 9 })); return [uniform(s, 'uWave')[1], uniform(s, 'uWave')[3], uniform(s, 'uPulse')[1], uniform(s, 'uBolt')[0]]; };
+    for (const v of at(23.9999).concat(at(24))) assert.ok(v < 0.03, c + ': ' + at(23.9999) + ' then ' + at(24));
+  }
+});
+test('no strobing: the lightning strikes at most once a bar and only dies away after it; the bang is one hit', function () {
+  const s = pinned();
+  let hits = 0, last = 0, lastHit = -99, bars = 0;
+  play(s, 150, 0, 60, function (n) { return story('peak', { beatsIn: n, drops: 3 }); }, function (beat) {
+    const v = uniform(s, 'uBolt')[0], ph = beat - Math.floor(beat);
+    if (v > last + 1e-6 && last < 0.02) { hits++; assert.ok(beat - lastHit > 3.5, 'two hits ' + (beat - lastHit) + ' beats apart'); lastHit = beat; assert.ok(ph < 0.1, 'on the beat: ' + ph); }
+    last = v; bars = beat / 4;
+  });
+  assert.ok(hits > 4 && hits < bars * 0.9, hits + ' in ' + bars + ' bars');
+  let flash = 9;
+  for (let b = 0; b < 16; b += 0.02) { const f = bangOf(story('drop', { beatsIn: b }), 0.4).flash; assert.ok(f <= flash && f >= 0); flash = f; }
+  assert.ok(flash < 1e-3);
+});
+test('the floor only ever runs towards us, and its gates come with it across the wrap', function () {
+  const s = pinned();
+  let last = -1, wraps = 0;
+  play(s, 140, 8, 60, function (n) { return story('groove', { beatsIn: 60 + n }); }, function () {
+    const v = uniform(s, 'uGrid')[1];
+    if (last >= 0) { let d = v - last; if (d < -80) { d += 160; wraps++; } assert.ok(d >= -1e-6 && d < 2, 'it moved ' + d); }
+    last = v;
+  });
+  assert.ok(wraps > 2);
+});
+
+// ---------------------------------------------------------------- the mountain
+test('the mountain: the summit at its height, long slopes to the shore, no pit round the rim', function () {
+  const h = mountain().height, n = Math.sqrt(h.length), at = function (x: number, z: number): number { return h[Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)]; };
+  let last = SUMMIT + 1;
+  for (const r of [3, 6, 10, 15, 21, 28, 36, 44]) {
+    let sum = 0;
+    for (let i = 0; i < 48; i++) sum += at(Math.sin(i / 48 * Math.PI * 2) * r, Math.cos(i / 48 * Math.PI * 2) * r) / 48;
+    assert.ok(sum < last - 0.8, 'it falls all the way: ' + sum + ' at ' + r + ', before ' + last);
+    last = sum;
+  }
+  assert.ok(last < 1.6, 'it reaches the water: ' + last);
+  let top = 0;
+  for (const v of h) { assert.ok(Number.isFinite(v)); top = Math.max(top, v); }
+  assert.ok(Math.abs(top - SUMMIT) < 1.2, 'the summit: ' + top);
+});
+test('the rivers start at the crater, reach the shore, and run on every side the camera sees', function () {
+  const t = mountain().lava, d = t.image.data as unknown as Uint8Array, n = t.image.width, ring = function (r: number): number[] {
+    const on: number[] = [];
+    for (let a = -80; a <= 80; a++) { const x = Math.sin(a * Math.PI / 180) * r, z = Math.cos(a * Math.PI / 180) * r, k = (Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)) * 4; if (d[k] > 90 && d[k + 2] < 128) on.push(a); }
+    return on;
+  };
+  const sides = function (on: number[]): number { return [[-80, -48], [-48, -16], [-16, 16], [16, 48], [48, 80]].filter(function (s) { return on.some(function (a) { return a >= s[0] && a <= s[1]; }); }).length; };
+  for (const r of [12, 24, 40]) { const on = ring(r); assert.ok(sides(on) >= 4, 'at ' + r + ': ' + on); assert.ok(on.length < 100, 'rivers, not a sheet, at ' + r + ': ' + on.length); }
+});
+
+// ---------------------------------------------------------------- the palettes
+test('in all eight palettes the fire is warmer than the water, and no colour is out of its range', function () {
+  const lum = function (c: number[]): number { return c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722; };
+  PALETTES.forEach(function (p, i) {
+    const s = pinned();
+    s.update(frame(126, 20, 1 / 60, story('peak'), { colors: colors(i) }));
+    const warm = uniform(s, 'uWarm'), cool = uniform(s, 'uCool'), pale = uniform(s, 'uPale'), deep = uniform(s, 'uDeep');
+    assert.ok(warm[0] - warm[2] >= cool[0] - cool[2] - 1e-6, p.name + ': warm ' + warm + ', cool ' + cool);
+    for (const c of [warm, cool, pale, deep]) assert.ok(c.every(function (x) { return x >= 0 && x <= 2; }) && lum(c) > 0.02, p.name + ': ' + c);
+    assert.ok(lum(pale) > lum(deep), p.name);
   });
 });
 
-test('Cyber Fuji: the engine takes its moves as declared', function () {
-  const fuji = new CyberFuji();
+// ---------------------------------------------------------------- its own exit and entrance
+const OWN: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats: number }> = [
+  { name: 'the night, between two tracks', moment: 'phrase', side: 'exit', beats: 8 },
+  { name: 'the night at a breakdown', moment: 'break', side: 'exit', beats: 8 },
+  { name: 'the night at a return', moment: 'return', side: 'exit', beats: 3 },
+  { name: 'the dawn on a drop', moment: 'drop', side: 'arrive', beats: 1 },
+  { name: 'the dawn at a return', moment: 'return', side: 'arrive', beats: 3 },
+  { name: 'the dawn between two tracks', moment: 'phrase', side: 'arrive', beats: 6 },
+];
+const change = function (m: { moment: Moment; side: 'exit' | 'arrive'; beats: number }, v: number): Partial<Frame> {
+  return m.side === 'exit' ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats } : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
+};
+test('it declares its own exit and entrance, and says that its drop is its own', function () {
+  const s = new CyberFuji();
+  const own: string[] = [];
+  for (const side of ['exit', 'arrive'] as const) {
+    const w = s.moves[side] as Record<string, unknown>;
+    for (const k of Object.keys(w)) if (typeof w[k] === 'object') own.push(side + ' ' + k + ' ' + (w[k] as { own: number }).own);
+  }
+  assert.deepEqual(own.sort(), OWN.map(function (m) { return m.side + ' ' + m.moment + ' ' + m.beats; }).sort());
+  assert.equal(s.story.drop, 'own');
   const plain = { name: 'Plain', kind: 'both', moves: undefined } as unknown as Scene;
-  const half = (): number => 0.5;
-  const pick = (m: Moment, from: Scene, to: Scene): string => {
-    const p = plan(m, from, to, half, null);
-    return [p.style, p.out, p.mix, p.into, p.outOwn ? 1 : 0, p.inOwn ? 1 : 0].join(' ');
-  };
-  assert.equal(pick('break', fuji, plain), 'fade 8 1 0 1 0');          // nightfall, then a fade
-  assert.equal(pick('drop', plain, fuji), 'cut 0 0 1 0 1');            // the cut, then the sunrise in the beat
-  assert.equal(pick('return', plain, fuji), 'fade 0 1 3 0 1');         // a fade into the night, then the dawn
-  assert.equal(pick('phrase', plain, fuji), 'fade 0 2 6 0 1');         // the same over 8 beats, bar to bar
-  assert.equal(pick('return', fuji, plain), 'zoom-through 0 4 0 0 0'); // on into the sun
-  assert.equal(pick('phrase', fuji, plain), 'zoom-through 0 4 0 0 0');
-  assert.equal(pick('break', plain, fuji), 'drift 0 16 0 0 0');        // it comes up behind a rest
+  const p = plan('phrase', s, plain, function () { return 0.5; }, null);
+  assert.ok(p.outOwn && p.style === 'fade' && p.out > 0, 'between two tracks it leaves with its own night');
 });
 
-// Every way a frame says 'no own move of mine now': the uniforms are exactly those of the show simply playing.
 const RESTS: Array<[string, Partial<Frame>]> = [
-  ['a frame without the change fields (as before the engine)', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
-  ['the set\'s hand-over playing over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
-  ['the set\'s hand-over playing over it as it comes in (not own)', { arrive: 0.3, moment: 'break', own: false, moveBeats: 16 }],
-  ['its own exit at its first frame (exit 0)', { exit: 0, moment: 'break', own: true, moveBeats: 8 }],
-  ['its own drop entrance at its last frame (arrive 1)', { arrive: 1, moment: 'drop', own: true, moveBeats: 1 }],
-  ['its own dawn at its last frame (arrive 1)', { arrive: 1, moment: 'return', own: true, moveBeats: 3 }],
+  ['a frame without the change fields', { exit: undefined, arrive: undefined, moment: undefined, own: undefined, moveBeats: undefined } as unknown as Partial<Frame>],
+  ['the set\'s hand-over over it as it leaves (not own)', { exit: 0.5, moment: 'phrase', own: false, moveBeats: 4 }],
+  ['the set\'s hand-over over it as it comes in (not own)', { arrive: 0.3, moment: 'break', own: false, moveBeats: 16 }],
+  ['its own exit at its first frame', { exit: 0, moment: 'phrase', own: true, moveBeats: 8 }],
+  ['its own entrance at its last frame', { arrive: 1, moment: 'phrase', own: true, moveBeats: 6 }],
 ];
-for (const [name, change] of RESTS) {
-  test('Cyber Fuji at rest, ' + name + ': exactly its usual picture', function () {
+for (const [name, over] of RESTS) {
+  test('at rest, ' + name + ': exactly its usual picture', function () {
     const a = pinned(), b = pinned();
     for (let i = 0; i < 4; i++) {
-      a.update(at(128, 20 + i / 30, 1 / 60, {}));
-      b.update(at(128, 20 + i / 30, 1 / 60, change));
-      assert.deepEqual(ownUniforms(b), ownUniforms(a), 'frame ' + i);
+      const st = story('groove', { beatsIn: 30 + i / 30 });
+      a.update(frame(128, 20 + i / 30, 1 / 60, st));
+      b.update(frame(128, 20 + i / 30, 1 / 60, st, over));
+      assert.deepEqual(numbers(b), numbers(a), 'frame ' + i);
     }
-    // and the move's own uniforms are at home: the floor lit to the camera, Fuji lit to its foot, nothing else
-    const u = ownUniforms(a);
-    assert.deepEqual(u.uDusk, [0, 0, 1.3, 0.1]);
-    assert.deepEqual(u.uDuskB, [-0.6, 0, 0, 0]);
-    for (const d of [0, 0.3, 0.7, 1.2]) assert.equal(floorLight(u, d), 1, 'floor at ' + d);
-    for (const y of [-0.45, 0, 0.5]) assert.equal(fujiShadow(u, y), 0, 'Fuji at ' + y);
+    assert.deepEqual(uniform(a, 'uNight'), [0, -100, -100, 1]);
   });
 }
-
-// A change that runs back (a breakdown called off, an entrance called off) leaves the show exactly where it would
-// have been had it never moved: from the frame its value is home again, every uniform, frame for frame.
-const RUN_BACK: Array<[string, (v: number) => Partial<Frame>, number, boolean]> = [
-  ['its nightfall at a breakdown, exit 0 to 0.6 and back', function (v) { return { exit: v, moment: 'break', own: true, moveBeats: 8 }; }, 0.6, true],
-  ['its dawn at a return, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'return', own: true, moveBeats: 3 }; }, 0.4, false],
-  ['its dawn at a phrase, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'phrase', own: true, moveBeats: 6 }; }, 0.4, false],
-  ['its sunrise on a drop, arrive 0 to 0.4 and back', function (v) { return { arrive: v, moment: 'drop', own: true, moveBeats: 1 }; }, 0.4, false],
-];
-for (const [name, change, peak, breakdown] of RUN_BACK) {
-  for (const bpm of [120, 174]) {
-    test('Cyber Fuji runs back cleanly at ' + bpm + ' BPM: ' + name, function () {
-      const entrance = 'arrive' in change(0);
-      const still = pinned(), moved = pinned();
-      const N = 60;
-      let differed = false;
-      for (let i = 0; i <= 2 * N + 30; i++) {
-        const beat = 20 + i * (bpm / 60) / 60;
-        // to the peak over N frames, back over N, then 30 frames at rest
-        const v = i <= N ? peak * i / N : i <= 2 * N ? peak * (2 * N - i) / N : 0;
-        // an exit runs back to exit 0; an entrance runs back to arrive 0 (it is then not shown), and drawn
-        // again later it is simply playing: from then on both are the show that never moved
-        const c = entrance ? (i <= 2 * N ? change(v) : {}) : change(v);
-        still.update(at(bpm, beat, 1 / 60, {}, breakdown));
-        moved.update(at(bpm, beat, 1 / 60, c, breakdown));
-        if (i > 0 && i < 2 * N && JSON.stringify(ownUniforms(moved)) !== JSON.stringify(ownUniforms(still))) differed = true;
-        if (i > 2 * N || (!entrance && (i === 0 || i === 2 * N))) assert.deepEqual(ownUniforms(moved), ownUniforms(still), 'frame ' + i);
-      }
-      assert.ok(differed, 'the move showed at all');
-    });
+test('its exit and entrance from every chapter run back cleanly: afterwards it is where it would have been', function () {
+  for (const m of OWN) for (const c of CHAPTERS) {
+    const still = pinned(), moved = pinned();
+    let differed = false;
+    for (let i = 0; i <= 50; i++) {
+      const beat = 20 + i * 140 / 3600, v = i <= 20 ? i / 40 : i <= 40 ? (40 - i) / 40 : 0, st = story(c, { beatsIn: 10 + beat });
+      const over = m.side === 'exit' ? change(m, v) : i <= 40 ? change(m, 1 - v) : {};
+      still.update(frame(140, beat, 1 / 60, st));
+      moved.update(frame(140, beat, 1 / 60, st, over));
+      if (i === 20) differed = uniform(moved, 'uNight')[0] > 0.1 || uniform(moved, 'uNight')[2] > 0;
+      if (i >= 40) assert.deepEqual(numbers(moved), numbers(still), m.name + ' from ' + c + ', frame ' + i);
+    }
+    assert.ok(differed, m.name + ' from ' + c + ': the move showed');
   }
-}
-
-// A whole own move at the tempos of a set, with frames of dt 0 and a stall: every uniform finite, the move's values
-// in their bounds, its end exactly the show's usual picture; and no light comes on or goes out in one frame.
-const BPMS = [120, 128, 140, 174];
-for (const bpm of BPMS) {
-  for (const m of ALL_OWN) {
-    test('Cyber Fuji, a whole ' + m.name + ' at ' + bpm + ' BPM (dt 0 and a stall in it): finite, bounded, ends at home, no light in one frame', function () {
-      const s = pinned(), ref = pinned();
-      const spb = 60 / bpm;
-      let beat = 16, step = 0, deepest = 0;
-      let last: Record<string, number[]> | null = null;
-      let worstFloor = 0, worstFuji = 0, worstNight = 0;
-      const frames = Math.ceil(m.beats * spb * 60) + 3;
-      for (let i = 0; i <= frames + 40; i++) {
-        // 60 frames a second, a frame of dt 0 every seventh, and a 0.4 s stall a third of the way in
-        const dt = i % 7 === 3 ? 0 : i === Math.floor(frames / 3) ? 0.4 : 1 / 60;
-        beat += dt / spb;
-        step += dt / spb;
-        const v = Math.min(1, step / m.beats);
-        const done = step >= m.beats;
-        const change: Partial<Frame> = done ? {} : m.side === 'exit'
-          ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
-          : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
-        s.update(at(bpm, beat, dt, change, m.breakdown));
-        ref.update(at(bpm, beat, dt, {}, m.breakdown));
-        const u = ownUniforms(s);
-        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (x) { return !Number.isFinite(x); }); });
-        assert.deepEqual(bad, [], 'frame ' + i);
-        const [sun, night, front, edge] = u.uDusk;
-        const [line, glow, shutter, shade] = u.uDuskB;
-        assert.ok(sun >= 0 && sun <= 1 && night >= 0 && night <= 1 && shutter >= 0 && shutter <= 1 && shade >= 0 && shade <= 1, 'uDusk ' + u.uDusk + ' uDuskB ' + u.uDuskB);
-        assert.ok(front >= -0.3 - 1e-9 && front <= 1.5 + 1e-9 && edge >= 0.06 && edge <= 0.3, 'front ' + front + ' edge ' + edge);
-        assert.ok(line >= -0.6 - 1e-9 && line <= 0.75 + 1e-9 && glow >= 0 && glow <= 1.5, 'line ' + line + ' glow ' + glow);
-        deepest = Math.max(deepest, night);
-        // no light comes on or goes out in one frame (a frame of dt 0 or the stall is not a frame of the move's pace;
-        // after its exit the show is no longer drawn, so the step from exit 1 to the next frame is never seen)
-        if (last && dt > 0 && dt < 0.1 && !(done && m.side === 'exit')) {
-          for (let d = 0; d <= 1.2; d += 0.01) worstFloor = Math.max(worstFloor, Math.abs(floorLight(u, d) - floorLight(last, d)));
-          for (let y = -0.45; y <= 0.55; y += 0.01) worstFuji = Math.max(worstFuji, Math.abs(fujiShadow(u, y) - fujiShadow(last, y)));
-          worstNight = Math.max(worstNight, Math.abs(night - last.uDusk[1]));
-        }
-        last = u;
-        if (done) assert.deepEqual(u, ownUniforms(ref), 'at home after the move, frame ' + i);
-      }
-      assert.ok(deepest > 0.5, 'the move showed at all: night ' + deepest);
-      assert.ok(worstFloor <= 0.35, 'a stretch of the floor lit or went out in one frame: ' + worstFloor);
-      assert.ok(worstFuji <= 0.35, 'a band of Fuji lit or went dark in one frame: ' + worstFuji);
-      assert.ok(worstNight <= 0.15, 'the sky fell into night (or out of it) too fast: ' + worstNight);
-    });
-  }
-}
-
-// Its own move reads only the frame: wherever its clocks stand, and whatever the scene has been through, the
-// same frame of the move gives the same move uniforms (no count of its own, no state kept between frames).
-test('Cyber Fuji: its move is a pure function of the frame\'s change fields', function () {
-  const a = pinned(), b = pinned();
-  settle(b, { intensity: 0.2, breakdown: true }, 9);
-  for (const m of ALL_OWN) {
-    for (const v of [0.05, 0.3, 0.5, 0.8, 0.97]) {
-      const change: Partial<Frame> = m.side === 'exit' ? { exit: v, moment: m.moment, own: true, moveBeats: m.beats }
-        : { arrive: v, moment: m.moment, own: true, moveBeats: m.beats };
-      a.update(at(126, 40.3, 1 / 60, change));
-      b.update(at(140, 7.9, 0, change, true));
-      assert.ok(ownUniforms(a).uDusk && ownUniforms(a).uDuskB, 'its move has its uniforms');
-      assert.notDeepEqual([ownUniforms(a).uDusk, ownUniforms(a).uDuskB], [[0, 0, 1.3, 0.1], [-0.6, 0, 0, 0]], m.name + ' at ' + v + ': the move shows');
-      assert.deepEqual([ownUniforms(a).uDusk, ownUniforms(a).uDuskB], [ownUniforms(b).uDusk, ownUniforms(b).uDuskB], m.name + ' at ' + v);
+});
+test('the night: a pure function of the change; the logo is the last light; no part of it in one frame, also at 174 BPM', function () {
+  assert.deepEqual(nightOf({ own: true, exit: 0, arrive: 1 }), [0, -100, -100, 1]);
+  const full = nightOf({ own: true, exit: 1, arrive: 1 });
+  assert.ok(full[0] === 1 && full[1] > 120 && full[2] > SUMMIT + 3 && full[3] === 0, 'all of it: ' + full);
+  const late = nightOf({ own: true, exit: 0.7, arrive: 1 });
+  assert.ok(late[0] > 0.6 && late[1] > 100 && late[3] === 1, 'the logo still shines when the rest has gone: ' + late);
+  for (const v of [NaN, -2, 3]) for (const x of nightOf({ own: true, exit: v, arrive: v })) assert.ok(Number.isFinite(x));
+  for (const m of OWN) {
+    const step = 174 / 3600 / m.beats;
+    for (let v = 0.0001; v + step <= 1; v += step) {
+      const a = nightOf({ own: true, exit: v, arrive: 1 }), b = nightOf({ own: true, exit: v + step, arrive: 1 });
+      assert.ok(Math.abs(a[0] - b[0]) < 0.1 && Math.abs(a[3] - b[3]) < 0.28, m.name + ' at ' + v.toFixed(2) + ': ' + a + ' to ' + b);
     }
   }
 });
 
-// Out-of-range change fields never reach the GPU as a NaN or outside the move's bounds.
-test('Cyber Fuji: a broken change field gives a finite, bounded move', function () {
-  const rows: Array<Partial<Frame>> = [
-    { exit: NaN, moment: 'break', own: true, moveBeats: 8 },
-    { arrive: NaN, moment: 'drop', own: true, moveBeats: 1 },
-    { exit: 3, moment: 'break', own: true, moveBeats: 0 },
-    { arrive: -2, moment: 'return', own: true, moveBeats: NaN },
-    { arrive: 0.5, moment: 'phrase', own: true, moveBeats: Infinity },
-    { exit: 0.5, moment: null, own: true, moveBeats: -4 },
-  ];
-  for (const change of rows) {
-    const s = pinned();
-    s.update(at(128, 20, 1 / 60, change));
-    const u = ownUniforms(s);
-    const bad = Object.keys(u).filter(function (k) { return u[k].some(function (x) { return !Number.isFinite(x); }); });
-    assert.deepEqual(bad, [], JSON.stringify(change));
-    assert.ok(u.uDusk[3] >= 0.06 && u.uDusk[3] <= 0.3 && u.uDusk[1] >= 0 && u.uDusk[1] <= 1, JSON.stringify(change) + ' ' + u.uDusk);
-  }
+test('the scene stands at the page\'s sizes: the mirror follows the frame', function () {
+  const s = pinned();
+  s.resize(3840, 2160);
+  assert.ok(Math.abs(s.camera.aspect - 16 / 9) < 1e-6);
+  assert.ok(CENTRE_Z + FOOT < -40, 'the lake has room before the mountain');
 });
