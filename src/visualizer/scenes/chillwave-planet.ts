@@ -100,7 +100,7 @@ const CHAPTER: Record<Chapter, Partial<Look>> = {
   breakdown: { jets: 0, hang: 1, lh: Math.log(150), pitch: -0.125, fov: 58, px: -60, py: 95, pz: -1000, haze: 0.6, stars: 0.7, nebula: 0.9, bars: 0, heat: 0.35, grid: 0.22, pulse: 0.12, dust: 1,
     lift: 0.13, speed: 1.6, lx: 0, ly: -0.12, lw: 0.24, lit: 0.55, float: 1, bob: 0.3 },
   build: { hang: 1, stars: 0.7, nebula: 0.6, dust: 0.6, sand: 1, pulse: 0.8, bob: 0.03, lw: 0.24, lit: 0.6 },
-  drop: { jets: 0, hang: 1, lh: Math.log(5), pitch: 0.2, fov: 60, haze: 0.42, stars: 0.8, nebula: 0.8, bars: 0, planet: 1.1, heat: 0.8, grid: 1, pulse: 1.2, dust: 0.5, lift: 1, speed: 3, ring: 1,
+  drop: { wake: 0, jets: 0, hang: 1, lh: Math.log(5), pitch: 0.2, fov: 60, haze: 0.42, stars: 0.8, nebula: 0.8, bars: 0, planet: 1.1, heat: 0.8, grid: 1, pulse: 1.2, dust: 0.5, lift: 1, speed: 3, ring: 1,
     lw: 0.76, lit: 1, float: 0.12, bob: 0.02 },
   peak: { jets: 0, lh: Math.log(1100), pitch: 0, fov: 62, px: -470, py: -50, pz: -310, sx: 0.55, sy: 0.62, sz: -0.2, ring: 1, ringIn: 1.2, ringOut: 2.35, haze: 0, stars: 0.9, nebula: 1, bars: 0,
     planet: 1.1, heat: 0.55, river: 0, grid: 0, dust: 0.3, speed: 14, surf: 1, lx: 0.42, ly: 0.3, lw: 0.27, lit: 0.85, float: 0.4, bob: 0 },
@@ -1208,9 +1208,10 @@ export class ChillwavePlanet implements Scene {
   camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.12, 7000);
   /** It tells its own story, and its drop is its own bang. */
   story = { drop: 'own' as const };
-  // Its own exit and entrance: night falls, the planet rises. A plain hand-over goes under both.
+  // Its own exit and entrance: night falls, the planet rises. A plain hand-over goes under both. On a drop (a mix on the
+  // decks) it is there at once, with its own hit.
   moves: Moves = {
-    arrive: { break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
     exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
   };
   /** What is shown now: the chapter's target and what is left of the way to it. */
@@ -1476,7 +1477,7 @@ export class ChillwavePlanet implements Scene {
 
     // ---- The logo: placed on the screen, turned a little in space ----
     // (two logos at once read as none: it comes as its own entrance begins to move, and goes as its own exit ends)
-    const here = !f.own ? 1 : f.exit > 0 ? 1 - smooth(0.6, 1, f.exit) : f.arrive >= 0 ? smooth(0, 0.3, f.arrive) : 1;
+    const here = !f.own || f.moment === 'drop' ? 1 : f.exit > 0 ? 1 - smooth(0.6, 1, f.exit) : f.arrive >= 0 ? smooth(0, 0.3, f.arrive) : 1;
     const D = 40, half = Math.max(1e-3, here) * L.lw * tan * this.aspect * D;
     this.sign.visible = this.halo.visible = here > 0.002;
     u.uSignShade.value = here * mix(0.5, 0.3, smooth(0.4, 0.75, L.lw));

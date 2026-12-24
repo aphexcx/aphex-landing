@@ -554,7 +554,7 @@ test('Chillwave Planet declares its story and its own night, and the engine play
   const s: Scene & { story?: unknown } = C.chillwavePlanet();
   assert.deepEqual(s.story, { drop: 'own' });
   assert.deepEqual(s.moves, {
-    arrive: { break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 16, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
     exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
   });
   const peak: Scene = Object.assign(C.chillwavePlanet(), { moves: { exit: { break: { own: 8, under: 'fade' as const } } } });
@@ -602,7 +602,7 @@ for (const [name, change] of WAYS) for (const ch of CHAPTERS) test('Chillwave Pl
   assert.equal(i, n);
   // the page holds an entrance's first frame through the whole hand-over: the show is seen from there on, and an intro whole
   if (name === 'its exit') assert.ok(dark > 0.9, 'night fell: ' + dark);
-  else if (ch === 'intro') assert.equal(dark, 0, 'the descent is its own entrance');
+  else if (ch === 'intro' || ch === 'drop') assert.equal(dark, 0, 'the descent, and the hit, are their own entrance');
   else assert.ok(dark > 0.4 && dark < 0.65, 'half a night: ' + dark);
 });
 
@@ -621,6 +621,16 @@ test('Chillwave Planet: no second logo in a hand-over: it comes once the last sh
     near(seen(ch, { arrive: 0.5, own: true, moment: 'phrase', moveBeats: 4 }), full, 1e-9, ch + ': there soon');
     near(seen(ch, { exit: 0.5, own: true, moment: 'phrase', moveBeats: 4 }), full, 1e-9, ch + ': there for long');
   }
+});
+
+test('Chillwave Planet: it can come in on its own drop: the hit, the light and the letters are there on the first frame', function () {
+  const s = show();
+  play(s, 'drop', 200, 1, { length: 16, change: function (at) { return { arrive: Math.min(1, at), own: true, moment: 'drop', moveBeats: 1 }; }, each: function (at) {
+    const sign = s.uniforms.uSignX.value as THREE.Vector3, tan = Math.tan(s.camera.fov / 2 / deg);
+    near(sign.length() / (40 * tan * ASPECT), 0.76, 1e-6, 'as wide as it gets, at ' + at);
+    assert.equal((s.uniforms.uHit.value as THREE.Vector4).w, 0, 'no night');
+    if (at === 0) assert.ok((s.uniforms.uBang.value as THREE.Vector4).w > 1, 'its flash');
+  } });
 });
 
 test('Chillwave Planet: the page\'s warm-up leaves it unentered: its first real frame is a fresh show\'s', function () {
