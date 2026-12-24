@@ -114,7 +114,7 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.haze = 0.8;
   } else if (s.chapter === 'build') {
     o.rate = mix(1 / BEATS_A_LOGO, 1.15 + 0.15 * again, p * p);
-    o.core = 0.012 + (0.24 + 0.03 * again) * Math.pow(p, 2.2);
+    o.core = 0.012 + (0.29 + 0.03 * again) * Math.pow(p, 2.2);
     o.glow = 1 + 0.6 * p;
     o.haze = 1 + 0.5 * p;
     o.bloom = 1 - 0.35 * p;
@@ -278,6 +278,13 @@ float vnoise3(vec3 q) {
   float k = floor(q.z), f = q.z - k;
   return mix(vnoise(q.xy + k * vec2(37.1, 17.3)), vnoise(q.xy + (k + 1.0) * vec2(37.1, 17.3)), f * f * (3.0 - 2.0 * f));
 }
+// Smoke in the light's own projection (qc), at a depth counted in half logos of the whole fall: it comes up past us as
+// we fall. The depth repeats every 64 of its steps, which the fall's wrap (1024 logos) is a whole number of.
+float smoke(vec2 qc, float deep) {
+  float k = floor(deep), f = deep - k;
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(vnoise(qc * 5.0 + mod(k, 64.0) * vec2(13.7, 7.3)), vnoise(qc * 5.0 + mod(k + 1.0, 64.0) * vec2(13.7, 7.3)), f);
+}
 // The three live colours, rotated by a continuous offset (0..3)
 vec3 route(float k) {
   k = mod(k, 3.0);
@@ -359,11 +366,12 @@ vec4 slab(vec3 ro, vec3 rd, float sg, float zf, float zb, vec2 off, float wide, 
   float t0 = max(tf, 0.0);
   vec2 qa = (ro.xy + rd.xy * t0) / sg + off;
   vec2 qb = (ro.xy + rd.xy * tb) / sg + off;
+  float there = 1.0;
   if (wide > 0.0) {   // a row of them side by side
     float c = clamp(floor(qa.x * LS / LW + 0.5), -1.0, 1.0);
     qa.x -= c * LW / LS; qb.x -= c * LW / LS;
     id += abs(c) * 3.0;
-    on *= c == 0.0 ? 1.0 : wide;
+    if (c != 0.0) { on *= wide; there = clamp(4.0 * wide - 0.01, 0.0, 1.0); }
   }
   vec2 lo = min(qa, qb), hi = max(qa, qb);
   if (lo.x > 1.02 || hi.x < -1.02 || lo.y > 0.23 || hi.y < -0.23) return vec4(0.0);
@@ -390,7 +398,7 @@ vec4 slab(vec3 ro, vec3 rd, float sg, float zf, float zb, vec2 off, float wide, 
   float aW = hitS >= 0.0 ? 1.0 : clamp(0.5 - dmin / fp, 0.0, 1.0);
   float a0 = max(aF, aW);
   // The deepest layers melt into the core glow instead of popping in
-  float a = a0 * smoothstep(0.003, 0.012, m);
+  float a = a0 * smoothstep(0.003, 0.012, m) * there;
   if (a <= 0.0) return vec4(0.0);
 
   tw = hitS >= 0.0 ? mix(t0, tb, hitS / max(L, 1e-6)) : t0;
@@ -542,7 +550,7 @@ void main() {
   vec3 col = vec3(0.0);
   float T = 1.0;
   float tEnd = 6.0;
-  float upLight = uLad.x * smoothstep(0.0, 0.12, rd.z);
+  float upLight = uLad.x * smoothstep(0.0, 0.5, rd.z);
 
   if (down) {
     // ---- the hall's planes that have come past the giant logo, and the nest ----
@@ -578,7 +586,7 @@ void main() {
           float l = glowLine(r - 1.36, 0.0045, fp) * (0.35 + 0.65 * arc) + 0.5 * glowLine(r - 1.42, 0.0016, fp)
                   + 0.9 * boxLine(r - 1.49, 0.018, fp) * tick * 0.5 + glowLine(r - 1.60, 0.0030, fp) * (1.0 - arc);
           vec3 gc = even(mix(neon(route(uRoute.x + lid * 0.375 + 0.8)), neon(uColC), 0.3));
-          col += T * gc * l * gate * (0.16 + 0.85 * pulseAt(Lj) + 0.35 * uRoute.w) * told * litAt(Lj, 0.0);
+          col += T * gc * l * gate * (0.24 + 1.1 * pulseAt(Lj) + 0.35 * uRoute.w) * told * litAt(Lj, 0.0);
         }
       }
     }
@@ -605,7 +613,7 @@ void main() {
         float in1 = smoothstep(0.0, 0.5, float(k) + cl) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
         float tw, m;
         vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
-                      0.12 + 0.75 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
+                      0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
         c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
         c.rgb *= 1.25;
         col += T * c.a * c.rgb;
@@ -634,7 +642,8 @@ void main() {
       float fp = pix * t / (uFoc * hs);
       float d = sdLogo(ql);
       float cover = clamp(0.5 - d / fp, 0.0, 1.0);
-      if (cover <= 0.0) continue;
+      float inner = clamp(0.5 - sdLogo((ql - OL) * S + OL) / (S * fp), 0.0, 1.0) * (1.0 - smoothstep(0.004, 0.010, fp));
+      if (cover + inner <= 0.0) continue;
       float ring = max(abs(cell.x) * 1.4, abs(cell.y)) + 0.6 * max(dp, 0.0);
       float lit = smoothstep(0.0, 1.0, uHall.x * 9.0 - ring);
       if (lit <= 0.0) continue;
@@ -643,8 +652,10 @@ void main() {
       float wave = exp(-sq((ring - uHall.z) * 1.0));
       float w = max(0.0045, 1.2 * fp);
       float line = glowLine(-d - w, w, fp);
+      cover = max(cover, inner);
+      line = max(line, inner * 0.8);
       vec3 c = even(neon(route(uHall.w + 0.32 * ring)));
-      acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.55 + 1.5 * wave) + cover * (0.035 + 0.30 * wave));
+      acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.34 + 1.75 * wave) + cover * (0.03 + 0.34 * wave));
       Th *= 1.0 - 0.94 * cover * lit * edge;
     }
     // the mirrors' edges: thin rails of light running away from us, and the seams across them
@@ -689,7 +700,7 @@ void main() {
     }
     nb = smoothstep(0.38, 0.82, nb);
     float deep = litAt(float(NL) + 1.0, 0.3);
-    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.034 * deep;
+    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.045 * deep;
     float st = starAt(rd, 34.0) + 0.7 * starAt(rd.yzx, 61.0);
     col += T * mix(uColA, neon(uColB), 0.25) * st * uLight.z * deep;
   }
@@ -729,6 +740,7 @@ void main() {
           lit *= 1.0 + uFx.z * (2.5 * sp * sp * sp - 0.6);
         }
         float L = log(max(sqrt(r2), 1e-5) / (sgPass * A)) / -LNS;
+        lit *= 0.35 + 1.5 * smoothstep(0.25, 0.8, smoke(bq, 2.0 * (L + uZoom)));
         // the pulse rings out through the deep haze and fades before it reaches the camera,
         // so a beat lifts the light around the logos and never flips the whole frame
         // its own move: the light in the haze is drawn back into the core with the nest's (the flare at its front
@@ -736,7 +748,7 @@ void main() {
         acc += vec3(lit / (r2 + 0.05)) * ((1.0 + 2.5 * pulseAt(L) * smoothstep(0.6, 2.0, L)) * litAt(L, 0.04) * toldAt(L) + 1.5 * flareAt(L) * smoothstep(0.6, 2.0, L));
       }
       acc *= tS / float(NH);
-      col += hazeCol * acc * (0.022 + 0.012 * uBass) * (1.0 + 0.7 * uCalm) * uLight.w * faceDown;
+      col += hazeCol * acc * (0.034 + 0.018 * uBass) * (1.0 + 0.7 * uCalm) * uLight.w * faceDown;
     }
   }
 
@@ -761,7 +773,7 @@ void main() {
     // (as we fall through it, or up to it, its beams leave with it: none at either end of a layer)
     ray *= smoothstep(0.0, 0.1, fz) * (1.0 - smoothstep(0.62, 0.85, fz));
     vec3 bc = even(mix(uColA, neon(uColB), clamp(0.25 + 0.5 * len, 0.0, 0.85)));
-    col += bc * acc * ray * uGiant.x * (0.30 + 0.35 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.35 * len);
+    col += bc * acc * ray * uGiant.x * (0.62 + 0.55 * uGiant.w) * litAt(1.0, 0.0) * exp(-0.28 * len);
   }
 
   // ---- the ladder's light: the letters' own columns, falling down to us from the star ----
@@ -835,8 +847,26 @@ void main() {
       float grain = vnoise(dp / R * 7.0 + vec2(0.3 * uTime, 0.0)) * 0.5 + vnoise(dp / R * 17.0 - vec2(0.0, 0.5 * uTime)) * 0.5;
       float face1 = (0.62 + 0.5 * grain) * (1.0 - 0.35 * sq(min(rl / R, 1.0)));
       vec3 sun = mix(neon(uColB), uColA, 0.55 + 0.45 * grain);
-      col += T * (even(sun) * disc * face1 + even(mix(neon(uColB), uColA, 0.25)) * corona * (1.0 - disc)) * (0.75 + 0.25 * uCore.y) * (0.92 + 0.22 * uFx.x);
+      float hot = smoothstep(0.08, 0.30, R);
+      col += T * ((even(sun) * face1 * (1.0 + 0.5 * hot) + vec3(0.30) * hot * exp(-2.0 * rl / R)) * disc + even(mix(neon(uColB), uColA, 0.25)) * corona * (1.0 - disc)) * (0.75 + 0.25 * uCore.y) * (0.92 + 0.22 * uFx.x);
       col += even(neon(uColB)) * exp(-rl / (1.3 * R + 1e-4)) * 0.10 * uCore.y;   // and a little of it in the haze before the logos
+    }
+  }
+
+  // ---- speed: when the fall gets fast, threads of light rush out past us with it ----
+  float rush = smoothstep(0.9, 2.6, uFx.y) * uLight.w * (1.0 - uGiant.x);
+  if (rush > 0.0 && cv.z > 0.02) {
+    vec2 dp = p - cv.xy * uFoc / cv.z;
+    float rl = length(dp), ang = rl > 1e-6 ? atan(dp.y, dp.x) / TAU + 0.5 : 0.0;
+    for (int l = 0; l < 3; l++) {
+      float n = 40.0 + 34.0 * float(l);
+      float c = floor(ang * n), f = fract(ang * n) - 0.5;
+      vec2 h = hash22(vec2(c, float(l) * 7.0 + 21.0));
+      float x = fract(uZoom * 0.5 + h.y);                 // one run from the light to the edge every two logos
+      float at = 0.10 * exp(2.6 * x), ln = at * (0.10 + 0.22 * rush);
+      float s = 1.0 - smoothstep(0.0, 1.0, abs(rl - at) / ln);
+      s *= exp(-sq((f + 0.6 * (h.x - 0.5)) * TAU * rl / n / (0.0011 + 0.0016 * at)));
+      col += even(mix(uColA, neon(uColB), h.x)) * s * rush * smoothstep(0.0, 0.25, x) * T * 0.9 * litAt(0.5, 0.0);
     }
   }
 
@@ -1045,6 +1075,9 @@ class ZoomThrough extends ShaderScene {
   private standAge = 0;
   private phrases = 0;
   private twist = 0;
+  /** Where the ladder stands in the frame: another place every phrase, taken slowly. */
+  private aside = 0;
+  private lean = 0;
   private climb = 0;
   private flow = 0;
   /** Beats since the last burst (99: none that is still seen). */
@@ -1113,6 +1146,9 @@ class ZoomThrough extends ShaderScene {
     this.twist += ((v === 1 ? 0.13 : v === 3 ? -0.13 : 0) - this.twist) * k; // some phrases the hall is a screw
     this.warm += ((v === 0 || v === 2 ? 1 : 0) - this.warm) * k;
     this.haze += ((v === 1 ? 2.2 : v === 3 ? 0.5 : 1.0) - this.haze) * k;
+    const kl = this.fresh ? 1 : 1 - Math.exp(-dt / 3.5);
+    this.aside += ((v === 1 ? 0.20 : v === 3 ? -0.20 : 0) - this.aside) * kl;
+    this.lean += ((v === 2 ? -0.14 : 0) - this.lean) * kl;
     // A breakdown is a rest: slow wide beams turn in the haze while the kick is out
     this.calm += (Math.min(1, Math.max(0, (0.55 - inten) / 0.35)) - this.calm) * (this.fresh ? 1 : 1 - Math.exp(-dt / 1.2));
     this.beams += (Math.max(v === 2 ? 1 : 0, 0.85 * this.calm) - this.beams) * k;
@@ -1134,9 +1170,9 @@ class ZoomThrough extends ShaderScene {
     const cy = 0.006 * Math.sin(this.swayY) * still;
     const r = this.rollAmp * Math.sin(this.roll) * (1 - 0.8 * Math.max(o.hold, o.turn)) - 0.6 * cx + 0.05 * o.turn * Math.sin(this.roll);
     this.u.uRo.value.set(cx, cy, 1);
-    const pitch = (TURN + 0.05 * Math.sin(this.swayY)) * o.turn - Math.atan(0.086 * giantHalf(screen) / this.foc) * o.hold;
+    const pitch = (TURN + this.lean + 0.05 * Math.sin(this.swayY)) * o.turn - Math.atan(0.086 * giantHalf(screen) / this.foc) * o.hold;
     const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(r), sr = Math.sin(r);
-    this.fwd.set(-cx * 0.7 + 0.10 * o.turn * Math.sin(this.sway), sp - cy * cp, -cp - cy * sp).normalize();
+    this.fwd.set(-cx * 0.7 + (this.aside + 0.08 * Math.sin(this.sway)) * o.turn, sp - cy * cp, -cp - cy * sp).normalize();
     this.up.set(0, cp, sp);
     this.right.crossVectors(this.fwd, this.up).normalize();
     this.up.crossVectors(this.right, this.fwd);
