@@ -217,7 +217,7 @@ test('story: every chapter holds for four minutes: finite, never black, and some
     let kicks = 0, still = 0, light = Infinity;
     play([[c, 528]], { mic: true, each: function (u, f) {
       assert.deepEqual(finite(u), [], c + ' at beat ' + f.beats.toFixed(1));
-      light = Math.min(light, u.lmLight[0] + u.lmLight[1] + u.lmLight[2]);
+      light = Math.min(light, u.lmLight[0] + u.lmLight[1] + u.lmLight[2] + u.lmOut[2]); // lamps, horizon, oil, light bars
       if (!f.audio.onKick) return;
       kicks++;
       if (u.lmPushes[0] === 0 || u.lmLift[0] < 0.05) still++; // a ring on the metal and the lights' lift
