@@ -180,6 +180,13 @@ export class Director {
   /** The current show's share of the picture: 1 when no change is under way, 0 while only the leaving one shows. */
   get mix(): number { return this.change ? this.at.p : 1; }
 
+  /** How much of the page's colour split the shows on screen take, each by its share of the picture (Scene.split, as they last set it). */
+  get split(): number {
+    const of = function (s: Scene): number { return s.split === undefined ? 1 : s.split; };
+    const to = of(this.cur.scene);
+    return this.prev ? of(this.prev.scene) + (to - of(this.prev.scene)) * this.mix : to;
+  }
+
   /** What the mixer draws this frame. */
   get view(): MixView {
     const v = this.mixView;
