@@ -20,7 +20,7 @@ export function heard(time: number, dt: number, beatPos: number): AudioFrame {
   };
 }
 
-export interface Play { analysis: TrackAnalysis | null; ms: number; pitch: number; playing: boolean; onAir: boolean | null; master: boolean }
+export interface Play { ref: string; analysis: TrackAnalysis | null; ms: number; pitch: number; playing: boolean; onAir: boolean | null; master: boolean }
 
 /** A booth, a page and their two clocks. */
 export class Booth {
@@ -54,11 +54,21 @@ export class Booth {
   constructor(pairing: { [id: string]: string } = {}) { this.decks.setLocal(pairing, []); }
 
   load(n: number, analysis: TrackAnalysis | null, more: Partial<Play> = {}): void {
-    this.on[n] = Object.assign({ analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false }, more);
-    this.decks.receive({ t: 'track', deck: n, analysis });
+    this.puts(n, analysis, more);
+    this.tells(n, analysis);
     this.say();
   }
-  data(n: number, analysis: TrackAnalysis): void { this.on[n].analysis = analysis; this.decks.receive({ t: 'track', deck: n, analysis }); }
+  data(n: number, analysis: TrackAnalysis): void { this.on[n].analysis = analysis; this.tells(n, analysis); }
+  /** The deck holds another track from now on; nobody has said so yet but its positions. */
+  puts(n: number, analysis: TrackAnalysis | null, more: Partial<Play> = {}): void {
+    this.on[n] = Object.assign({ ref: 'track ' + ++this.refs, analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false }, more);
+  }
+  /** The bridge's word on what the deck holds: its name, and its data or none yet. */
+  tells(n: number, analysis: TrackAnalysis | null): void { if (this.alive) this.decks.receive({ t: 'track', deck: n, ref: this.on[n].ref, analysis }); }
+  /** Something the bridge does `sec` from now. */
+  later(sec: number, what: () => void): void { this.todo.push({ at: this.t + sec, what }); }
+  private refs = 0;
+  private todo: { at: number; what: () => void }[] = [];
   set(n: number, more: Partial<Play>): void { Object.assign(this.on[n], more); this.say(); }
   /** Puts a deck at a beat of its track. */
   cue(n: number, beat: number): void { this.set(n, { ms: at(beat) }); }
@@ -67,12 +77,13 @@ export class Booth {
     if (!this.alive) return;
     for (const k of Object.keys(this.on)) {
       const d = this.on[Number(k)];
-      this.decks.receive({ t: 'pos', deck: Number(k), ms: d.ms, bpm: TRACK.bpm * d.pitch, playing: d.playing, onAir: d.onAir, master: d.master, at: this.t + this.helper });
+      this.decks.receive({ t: 'pos', deck: Number(k), ref: d.ref, ms: d.ms, bpm: TRACK.bpm * d.pitch, playing: d.playing, onAir: d.onAir, master: d.master, at: this.t + this.helper });
     }
   }
   frame(dt = 1 / 60): void {
     this.t += dt;
     for (const k of Object.keys(this.on)) { const d = this.on[Number(k)]; if (d.playing) d.ms += dt * 1000 * d.pitch; }
+    this.todo.filter((x) => x.at <= this.t).forEach((x) => { this.todo.splice(this.todo.indexOf(x), 1); x.what(); });
     if (this.t - this.said > 0.03) this.say();
     this.a = Object.assign(heard(this.t, dt, this.t * 2), this.ear);
     this.lead = this.decks.step(this.a, this.show);
