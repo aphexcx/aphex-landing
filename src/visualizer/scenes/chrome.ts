@@ -4,9 +4,11 @@
 //   groove     the hall lights up: gates roll by, the lasers snap to the beat, the small logo hangs over the mirror
 //   breakdown  the lasers go out and we sink through the floor, into the same hall upside down, slow and cool, with
 //              beads of chrome floating up to the surface over us
-//   build      still under the floor the lasers lock on to the logo one by one; it spins faster and splits them
-//   drop       up through the floor with the logo, huge, and a hundred beams fire off it
-//   peak       the logo is a giant mirror ball: its beams sweep the hall, sparks shower down, gates slam open on the bar
+//   build      still under the floor the lasers lock on to the logo one by one; it spins faster and splits them. When
+//              the drop's beat is known, two beats before it all goes dark but the one laser of the intro
+//   drop       that beam shatters: up through the floor with the logo, huge, and a hundred beams fire off it
+//   peak       the logo is a giant mirror ball: its beams sweep the hall, sparks shower down, gates slam open on the bar.
+//              After a second drop a ceiling of small balls comes down and the gates go by twice as fast
 //   outro      the beams go slow; the logo rests half sunk in its own reflection and every kick sends out a ripple
 //
 // How it works. Every chapter is one row of numbers (poseFor): where the camera and the logo are, and how much there
