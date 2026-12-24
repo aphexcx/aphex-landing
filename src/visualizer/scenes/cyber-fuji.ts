@@ -1014,7 +1014,8 @@ void main() {
     vec2 q = vQ;
     float y = q.y * 0.5 + 0.5, wd = 0.62 * sqrt(max(y * (1.12 - y), 0.0)) * (0.65 + 0.65 * y);
     float notch = smoothstep(0.0, 0.14, abs(q.x)) * 0.13 + 0.87;
-    float in1 = fall(0.04, -0.04, abs(q.x) - wd) * fall(0.03, -0.03, y - notch);
+    float px = fwidth(q.x) + fwidth(q.y) * 0.5 + 0.02; // a pixel's width, however small the petal
+    float in1 = fall(px, -px, abs(q.x) - wd) * fall(px, -px, y - notch);
     if (in1 < 0.02) discard;
     float vein = 0.85 + 0.15 * smoothstep(0.0, 0.08, abs(q.x));
     vec3 c = mix(uWarm * 0.9, white(uPale, 0.55), 0.35 + 0.5 * y) * vein;
@@ -1175,7 +1176,7 @@ void main() {
   float r = length(vQ), a = atan(vQ.y, vQ.x) / TAU * 5.0;
   float u = abs(fract(a) - 0.5) * 2.0;               // 0 in the middle of a petal, 1 between two
   float edge = 0.80 + 0.14 * (1.0 - u * u) - 0.10 * fall(0.16, 0.0, u) - 0.36 * smoothstep(0.72, 1.0, u);
-  float soft = 0.05 + 0.05 * vH.z;
+  float soft = 0.03 + 0.04 * vH.z + fwidth(r);
   float in1 = fall(soft, -soft, r - edge * (0.45 + 0.55 * vH.w));
   if (in1 < 0.01) discard;
   vec3 pet = mix(uWarm * 0.75, white(uPale, 0.55) * 0.95, smoothstep(0.05, 0.75, r)) * (0.78 + 0.22 * (1.0 - u));
