@@ -1911,7 +1911,7 @@ export class CyberFuji extends Base {
       this.gates[i].position.set(c[0] + ax * (z - c[2]), -20 * (1 - up), z);
     }
     this.gateU.value.set(1, 0, 1, 0);
-    const beside = c[0] + ax * (-27 - c[2]) + 10.5;
+    const beside = c[0] + ax * (-27 - c[2]) + 11.8;
     this.toriiX = this.fresh ? beside : this.toriiX + (beside - this.toriiX) * (1 - Math.exp(-beats / 9)); // to the right of the logo, a little behind the camera's ways
     this.torii.position.set(this.toriiX, -8 * (1 - l.torii), -27);
     this.torii.rotation.y = -0.22;
