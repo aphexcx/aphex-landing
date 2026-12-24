@@ -359,3 +359,17 @@ test('Galaxy: nothing it draws switches in one frame at the first or the last fr
   }
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
 });
+
+test('Galaxy: a chapter that lasts for minutes goes somewhere: early, in the middle and late are three pictures', function () {
+  const at = function (c: Chapter, p: number, drops: number): number[] {
+    const len = 240;
+    enter(); play(c, 40, { len, start: p * len, drops, frame: { variant: 0 } });
+    const cam = s.camera.position, up = Math.atan2(cam.y, Math.hypot(cam.x, cam.z));
+    return [Math.log(cam.length()) * 2, up * 2, g.encA / 10, g.lv.grow * 2, g.lv.heart, (g.u.uSunA.value as THREE.Vector3).dot(g.u.uMoonU.value as THREE.Vector3) * 4 * g.lv.moon];
+  };
+  for (const [c, drops] of [['groove', 0], ['breakdown', 0], ['breakdown', 1], ['peak', 1]] as Array<[Chapter, number]>) {
+    const a = at(c, 0.05, drops), b = at(c, 0.45, drops), d = at(c, 0.8, drops);
+    const apart = function (x: number[], y: number[]): number { return x.reduce(function (n, v, i) { return n + Math.abs(v - y[i]); }, 0); };
+    assert.ok(apart(a, b) > 0.35 && apart(b, d) > 0.3, c + ' (' + drops + ' drops): early to middle ' + apart(a, b).toFixed(2) + ', middle to late ' + apart(b, d).toFixed(2));
+  }
+});
