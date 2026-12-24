@@ -1707,7 +1707,7 @@ export class LogoTunnel implements Scene {
     u.uPow.value.set(
       Math.min(1, e * 12),                                  // the dark comes in from the camera's own depth
       (coming ? 1.2 : 1.0) * 4 * e * (1 - e),              // the lights flare at the front (no flash: on a drop
-                                                            // the page's own flash is the bang)
+                                                            // the story's own is the bang)
       coming ? 0 : e,                                       // leaving, the light's beams fan out through the haze
       1 - smooth01((e - 0.8) / 0.2));                       // and at the end the far tunnel goes dark too
     const fly = coming ? FLY * e : 0;               // coming in, the logo flies in out of its light
