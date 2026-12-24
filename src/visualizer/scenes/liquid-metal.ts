@@ -825,6 +825,7 @@ const GROOVE: Shot[] = [
 const BREAK: Shot[] = [
   { pitch: 1.42, yaw: 0.22, dist: 0.78, lx: 0, ly: -0.34, lz: 0.06, focus: 0.78 },
   { pitch: 1.33, yaw: -0.5, dist: 0.6, lx: 0.02, ly: -0.36, lz: 0.05, focus: 0.6 },
+  { pitch: 0.46, yaw: 0.12, dist: 1.0, lx: 0, ly: -0.15, lz: 0, focus: 1.0, stand: 0, deep: 0 }, // up for a while: the rings from above
   { pitch: 1.47, yaw: 0.56, dist: 0.95, lx: -0.05, ly: -0.26, lz: 0.08, focus: 0.95 },
 ];
 // After the drop: low before the giant letters, one look a phrase
@@ -860,12 +861,12 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       shot += variant;
       break;
     case 'breakdown':
+      put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, calm: 0, stand: UP, size: again ? BIG : 0.24,
+        deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.45, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, Math.floor(b / 32)));
       // each look drifts on, slowly in and round, for as long as it stands
       o.yaw += 0.16 * (b / 32 - Math.floor(b / 32) - 0.5); o.dist *= 1.08 - 0.16 * (b / 32 - Math.floor(b / 32));
       o.focus = o.dist;
-      put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, calm: 0, stand: UP, size: again ? BIG : 0.24,
-        deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.45, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       if (again) { o.dist *= 1.6; o.ly -= 0.1; o.lz += 0.02; o.focus = o.dist; } // giant letters want more room
       shot += Math.floor(b / 32);
       break;
