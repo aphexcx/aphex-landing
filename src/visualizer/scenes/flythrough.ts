@@ -2505,7 +2505,7 @@ export class Flythrough extends Base {
     this.bgU.uSun.value.set(S.sunY, 0.44, S.dawn);
     this.bgU.uAurora.value = S.aurora * (1 - gather);
     const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
-    this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 75, outside));
+    this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 47, outside));   // (none while we float over it)
     this.shreds.visible = this.shredU.uShred.value > 0.004;
     this.clouds.visible = u.uCloud.value.z > 0.004;
     this.clouds.renderOrder = cy < CLOUD_LO ? -80 : 1;   // under it, the towers stand before it
