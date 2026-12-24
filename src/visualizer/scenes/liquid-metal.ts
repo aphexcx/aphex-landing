@@ -901,7 +901,7 @@ const BREAK: Shot[] = [
 ];
 // where its drops fall in each look, pool units: beside the letters as the camera sees them, never before or on them
 const BREAK_DROPS: number[][][] = [
-  [[-0.2, -0.42], [0.3, -0.3]],
+  [[-0.2, -0.42], [0.38, -0.36]],
   [[0.2, -0.36], [-0.12, -0.52]],
   [[0.16, -0.3], [-0.3, -0.24]],
   [[-0.26, -0.38], [-0.04, -0.62]],
