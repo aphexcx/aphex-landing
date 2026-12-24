@@ -36,7 +36,6 @@ if ((folder + sep).startsWith(repo + sep)) {
   console.error('The pictures show his music, and the repo is public: choose a folder outside ' + repo);
   process.exit(2);
 }
-mkdirSync(folder, { recursive: true });
 
 const bundle = await build({
   stdin: { contents: "export * from './tools/map-drawing'; export * from './src/visualizer/story/map';", resolveDir: repo, loader: 'ts' },
@@ -56,6 +55,7 @@ if (slips.length) {
   process.exit(1);
 }
 const tracks = analyses.map(function (a, i) { return { a, m: buildMap(a, corrections), nr: i + 1 }; });
+mkdirSync(folder, { recursive: true });
 for (const t of tracks) write(String(t.nr).padStart(2, '0'), picture(t));
 write('sheet', sheet(tracks));
 writeFileSync(join(folder, 'maps.json'), '[\n' + tracks.map(function (t) {
