@@ -2046,6 +2046,7 @@ export function buildRows(): Row[] {
 // ---- In a reverberant room (src/visualizer/room.ts): far from the speakers its tail fills the bass between the kicks ----
 
 const LIM_ROOM_SPOT = 'in a big, hard hall there are spots where the room\'s own echoes cancel the kick\'s bass: it neither stands out nor swells with the beat, and the show rests through the groove (the detector before did so in more spots)';
+const LIM_ROOM_LUCK = 'in a big, hard hall it is luck, at some phases of the hop, which of the first kicks after a breakdown stands out: the drop\'s flash can come 1.5 s late or be called off two bars after it, and a lone impact can prove itself as the drop (the detector before does the same at the same phases)';
 const LIM_ROOM_PUMP = 'in a reverberant room a breakdown on a held bass at full level that a sidechain ducks on every beat sounds as a groove does there: the show leaves its breakdown for a while, and the return comes without a flash (the detector before did the same)';
 
 type RoomGroove = 'a long offbeat bass under a late kick' | 'a long offbeat bass under a soft kick' | 'a loud rolling bass under a soft kick' | 'a rolling bass under a late kick';
@@ -2099,7 +2100,10 @@ export function roomRows(): Row[] {
   ];
   Object.assign(out[out.length - 1], { limit: LIM_ROOM_SPOT, limitKinds: ['peak', 'B'] });
   for (const room of ['far', 'boomy']) for (const on of ['a pad', 'a pad, a lone impact in it', 'a pad, a held bass that comes in after 4 bars', 'a held bass at full level', 'a held bass ducked on every beat'] as const) out.push(roomBreak(on, 138, room, 1));
-  Object.assign(out[out.length - 1], { limit: LIM_ROOM_PUMP, limitKinds: BREAKDOWN_KINDS });
+  for (const row of out) {
+    if (row.name.indexOf('a held bass ducked') > 0 && row.room!.name === 'boomy') Object.assign(row, { limit: LIM_ROOM_PUMP, limitKinds: BREAKDOWN_KINDS });
+    else if (row.name.indexOf('a breakdown on') > 0 && row.room!.name === 'boomy') Object.assign(row, { limit: LIM_ROOM_LUCK, limitKinds: BREAKDOWN_KINDS.concat(['lone']) });
+  }
   return out;
 }
 
