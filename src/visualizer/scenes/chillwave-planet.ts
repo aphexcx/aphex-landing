@@ -374,6 +374,12 @@ vec3 ballAt(vec3 n, vec3 rd, int q) {
   col += mix(uColB, uColA, 0.35) * rim * (0.05 + 0.9 * day) * uBall.x;                     // its air
   return col;
 }
+// The planet as moving water mirrors it: its broad colours, its day and its edge, no veins
+vec3 softBall(vec3 n, vec3 rd) {
+  float day = smoothstep(-0.10, 0.62, dot(n, uSun)), broad = n3(vec3(dot(n, uE1), dot(n, uPole) * 2.4, dot(n, uE2)) * 1.7 + 4.0);
+  vec3 col = mix(uColC * 0.35, mix(uColB, uColA, 0.18), smoothstep(0.25, 0.75, broad)) * 0.62 * day;
+  return (col + mix(uColB, uColA, 0.35) * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 3.0) * 0.8 * day) * uBall.x + deep() * 0.03;
+}
 // What a mirror up here sees of the sky: the planet, its light in the air, little else
 vec3 mirrorSky(vec3 ro, vec3 rd) {
   vec3 oc = ro - uPlanet.xyz;
@@ -381,7 +387,7 @@ vec3 mirrorSky(vec3 ro, vec3 rd) {
   vec3 col = mix(deep(), uColB, 0.3) * (0.015 + 0.16 * uAir.z * pow(sat(n3(rd * 3.1 + 5.0)), 2.0) * (0.4 + 0.6 * sat(0.5 + 0.5 * dot(rd, uSun))));
   if (b < 0.0) {
     float k = fall(uPlanet.w * 0.99, uPlanet.w * 1.01, d);
-    if (k > 0.0) { float t = -b - sqrt(max(uPlanet.w * uPlanet.w - d * d, 0.0)); col = mix(col, ballAt(normalize(oc + rd * t), rd, 0), k); }
+    if (k > 0.0) { float t = -b - sqrt(max(uPlanet.w * uPlanet.w - d * d, 0.0)); col = mix(col, softBall(normalize(oc + rd * t), rd), k); }
     col += mix(uColB, uColA, 0.4) * 0.35 * exp(-max(d - uPlanet.w, 0.0) / (uPlanet.w * 0.09)) * uBall.x * (1.0 - k);
   }
   return col;
@@ -431,7 +437,7 @@ vec4 ringAt(vec3 ro, vec3 rd, vec3 pole, vec3 e1, vec3 e2, vec4 ring, float seed
   vec3 col = tint * (0.16 + 0.42 * body * body + 0.6 * glint) * (0.10 + 0.90 * shadow);
   col += silver() * wave * (0.3 + 0.7 * body) * 0.55;
   if (q > 1) {
-    float nearby = exp(-t / 150.0);
+    float nearby = exp(-t * t / 32000.0);
     if (nearby > 0.004) {
       // close by it is what it always was: water. Long swells and ripples with the sky in them
       float fp = uPx * t * sqrt(1.0 + slant);
@@ -962,8 +968,8 @@ void main() {
     p.x += 1.4 * sin(uSkyTime * (0.13 + 0.17 * c) + 90.0 * a);
     p.z += drift;
     vel *= 0.7 + 0.6 * c;
-    float big = pow(max(c, 0.0), 5.0);
-    size = 0.03 + 0.05 * a + 0.46 * big;
+    float big = pow(max(c, 0.0), 3.4);
+    size = 0.03 + 0.045 * a + 0.50 * big;
     light = (0.55 + 0.45 * sin(uSkyTime * (0.7 + 2.0 * a) + 60.0 * c)) * mix(1.1, 0.20, smoothstep(0.0, 0.3, big)) * here * (1.0 + 0.9 * uHit.y + uVocal);
   } else if (kind < 2.6) {
     float here = clamp((uDust.y * 1.15 - a) * 8.0, 0.0, 1.0);
@@ -1022,7 +1028,7 @@ void main() {
     vec3 at = vec3(riverX(z) + side * (riverW(z) + 0.7) - uRoll.x, 0.35 - uRoll.z - along * along * ${g(0.5 / MOON_R)}, -along);
     float was = max(age - 0.05, 0.0);
     vec3 now = at + vec3(cos(th) * out1, high, sin(th) * out1), old = at + vec3(cos(th) * out1, v * was - 1.9 * was * was, sin(th) * out1);
-    streak(now, old, 0.03 + 0.045 * a * a, col * 0.95 * min(uJet.y, 1.0) * exp(-age * 0.45) * smoothstep(0.02, 0.40, age) * (0.30 + 0.70 * smoothstep(0.0, 1.6, high)) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(5.0, 16.0, along) * (0.2 + 0.8 * clear(now)));
+    streak(now, old, 0.022 + 0.034 * a * a, col * 1.05 * min(uJet.y, 1.0) * exp(-age * 0.45) * smoothstep(0.02, 0.40, age) * (0.30 + 0.70 * smoothstep(0.0, 1.6, high)) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(5.0, 16.0, along) * (0.2 + 0.8 * clear(now)));
     return;
   }
   if (seed.w < 0.42) {
@@ -1082,7 +1088,8 @@ void main() {
   if (dot(n, V) > 0.0) n = -n;
   float fres = 0.35 + 0.65 * pow(1.0 - sat(dot(-V, n)), 2.0);
   vec3 col = mirrorSky(vPos, reflect(V, n)) * silver() * fres * 1.4;
-  col += silver() * (0.05 + 0.75 * pow(sat(torn), 4.0)) + mix(uColC, uColB, 0.5) * 0.06;
+  float bright = smoothstep(0.54, 0.84, torn);
+  col += silver() * 1.05 * bright * bright + mix(deep(), uColB, 0.6) * 0.09;
   col += silver() * exp(-abs(q - headAt(b)) * 30.0) * 0.8;
   gl_FragColor = vec4(col * alpha * (1.0 - uHit.w), alpha);
 }`;
@@ -1119,15 +1126,16 @@ void main() {
   float a = n3(vec3(vS.x * ${w(0.42)}, rise * 0.13, 1.0)), c = n3(vec3(vS.x * ${w(1.7)}, rise * 0.42, 5.0)), e = n3(vec3(vS.x * ${w(5)}, rise * 1.1, 9.0));
   float torn = a * 0.5 + c * 0.32 + e * 0.18;
   float body = smoothstep(0.36, 0.72, torn + 0.34 * (1.0 - vS.z) - 0.06);
-  float alpha = body * smoothstep(0.0, 0.12, age) * fall(0.70, 1.0, vS.z + 0.30 * (torn - 0.5)) * fall(2.4, 5.0, age + 1.2 * (torn - 0.5));
+  float crest = smoothstep(0.56, 0.86, torn);
+  float alpha = body * (0.55 + 0.45 * crest) * smoothstep(0.0, 0.12, age) * fall(0.70, 1.0, vS.z + 0.30 * (torn - 0.5)) * fall(2.4, 5.0, age + 1.2 * (torn - 0.5));
   alpha *= uFlood.y * 0.8 * smoothstep(3.0, 11.0, length(vPos)) * (0.10 + 0.90 * vClear);
   if (alpha < 0.004) discard;
   vec3 V = normalize(vPos), n = normalize(vN + 0.9 * (vec3(a, c, e) - 0.5));
   if (dot(n, V) > 0.0) n = -n;
   float fres = 0.30 + 0.70 * pow(1.0 - sat(dot(-V, n)), 2.0);
   vec3 col = mirrorSky(vPos, reflect(V, n)) * silver() * fres * 1.3;
-  col += silver() * (0.05 + 0.85 * pow(sat(torn), 4.0)) + mix(uColB, uColA, 0.4) * 0.07;
-  col += silver() * smoothstep(0.55, 0.95, vS.z) * 0.16;      // the crest catches the light
+  col += silver() * 1.15 * crest * crest + mix(deep(), uColB, 0.6) * 0.10 * (1.0 - crest);
+  col += silver() * smoothstep(0.55, 0.95, vS.z) * 0.22 * (0.3 + crest); // the top catches the light
   gl_FragColor = vec4(col * alpha * (1.0 - uHit.w), alpha);
 }`;
 
