@@ -14,8 +14,10 @@
 //   breakdown  8 bars or more without drive, after a groove. The lift inside an opening of drums is not one
 //   drop       the first bar where the kick AND the bass are back. A kick that comes back alone, or a groove at half
 //              its weight that ends in a fill, is still the build
-//   build      the end of a breakdown from where it starts to rise; its last 8 bars when nothing rises; half of it at most
-//   intro      up to the first full groove. An opening of 16 bars or more without drive ends in a build and a drop
+//   build      the end of a breakdown from where it starts to rise, 16 bars at most; its last 8 bars when nothing
+//              rises; never more than half of it
+//   intro      up to the first full groove. An opening of 16 bars or more without drive ends in a build and a drop,
+//              and one much longer than that floats, as a breakdown does, before it builds
 //   outro      from where the last groove loses its weight for good; else rekordbox's Outro; else the last 16 bars
 // Every boundary is a bar line of the track's own grid.
 
@@ -56,6 +58,8 @@ export interface Correction { id: string; starts: { chapter: Chapter; bar: numbe
 const DROP_BEATS = 16;      // the drop, then the peak (story.ts)
 const BREAK_BARS = 8;       // the shortest breakdown
 const BUILD_BARS = 8;       // a build nobody can measure
+const BUILD_MOST = 16;      // the longest: over a longer rise the breakdown goes on, and the build is its last part
+const FLOAT_BARS = 32;      // a quiet opening longer than this is an intro and then a breakdown
 const LONG_BARS = 16;       // an opening this long without drive ends in a drop
 const GROOVE_BARS = 12;     // a shorter groove cannot break down: what follows is a dip, unless it is LONG_BARS itself
 const HALF_BARS = 16;       // how long the kick may be back at half weight before the drop
@@ -145,15 +149,16 @@ function listen(a: TrackAnalysis, g: Grid): Bars | null {
       pulse[k].push(hi - lo);
     });
   });
-  const over = function (v: number[]): number[] { const ref = Math.max(4, part(v, 0.85)); return v.map(function (x) { return Math.min(1.2, x / ref); }); };
+  const over = function (v: number[], most = 1.2): number[] { const ref = Math.max(4, part(v, 0.85)); return v.map(function (x) { return Math.min(most, x / ref); }); };
   if (part(level[0], 0.85) < 4) return null;
   const bass = over(level[0]), mid = over(level[1]), high = over(level[2]), kl = over(pulse[0]), km = over(pulse[1]);
+  const highs = over(level[2], 2); // a riser goes well over the groove's highs
   const kick = bass.map(function (_, b) { return (Math.min(1, kl[b]) + Math.min(1, km[b])) / 2; });
   return {
     bass,
     drive: bass.map(function (x, b) { return (Math.min(1, x) + kick[b]) / 2; }),
     weight: bass.map(function (x, b) { return (x + mid[b] + high[b]) / 3; }),
-    air: bass.map(function (_, b) { return 0.6 * high[b] + 0.2 * mid[b] + 0.2 * kick[b]; }),
+    air: bass.map(function (_, b) { return 0.6 * highs[b] + 0.2 * mid[b] + 0.2 * kick[b]; }),
   };
 }
 
@@ -173,17 +178,22 @@ function runsOf(drive: number[], phraseAt: boolean[]): Run[] {
     against[0].push(against[0][i] + full);
     against[1].push(against[1][i] + 1 - full);
   });
-  const best: [number, number][] = [[0, 0]], came: [number, number][] = [[0, 0]];
+  // best[to][s]: the cheapest reading of the bars before `to` that ends in a run of s. A run of s that begins at
+  // `from` costs open(from, s) + against[s][to], so only the cheapest beginning so far has to be kept.
+  const best: [number, number][] = [[0, 0]], came: [number, number][] = [[0, 0]], from0 = [0, 0], least = [0, 0];
+  const open = function (from: number, s: number): number {
+    return best[from][1 - s] + TURN - (phraseAt[from] ? PHRASE_PULL : 0) - against[s][from];
+  };
+  const begin = function (from: number, s: number): void {
+    const cost = open(from, s);
+    if (cost < least[s]) { least[s] = cost; from0[s] = from; }
+  };
   for (let to = 1; to <= n; to++) {
-    best.push([Infinity, Infinity]); came.push([0, 0]);
-    for (let s = 0; s < 2; s++) {
-      for (let from = 0; from < to; from++) {
-        if (s === 0 && from > 0 && to < n && to - from < BREAK_BARS) continue;
-        const turn = from === 0 ? 0 : TURN - (phraseAt[from] ? PHRASE_PULL : 0);
-        const cost = (from === 0 ? 0 : best[from][1 - s]) + turn + against[s][to] - against[s][from];
-        if (cost < best[to][s]) { best[to][s] = cost; came[to][s] = from; }
-      }
-    }
+    if (to > 1) begin(to - 1, 1);
+    if (to < n && to - BREAK_BARS > 0) begin(to - BREAK_BARS, 0);
+    if (to === n) for (let from = Math.max(1, n - BREAK_BARS); from < n; from++) begin(from, 0); // the last run may be short
+    best.push([least[0] + against[0][to], least[1] + against[1][to]]);
+    came.push([from0[0], from0[1]]);
   }
   const runs: Run[] = [];
   for (let to = n, s = best[n][1] <= best[n][0] ? 1 : 0; to > 0; s = 1 - s) {
@@ -224,19 +234,20 @@ function sure(step: number, bar: number, labels: Labels): number {
 }
 
 /** The first bar with the whole bass, from the bar the kick is back: it may knock alone, or at half weight, for a while first. */
-function landing(s: Bars, run: Run): number {
+function landing(s: Bars, run: Run, labels: Labels): number {
   const bass = function (from: number): number { // over 8 bars, those with drive only: a fill says nothing
     const v: number[] = [];
     for (let b = from; b < Math.min(from + 8, run.to); b++) if (s.drive[b] >= DRIVE) v.push(s.bass[b]);
     return mean(v);
   };
   const last = Math.min(run.from + HALF_BARS + 1, run.to - 8);
-  let whole = bass(run.from), best = run.from, most = 0;
+  let whole = bass(run.from), best = run.from, most = -1;
   for (let b = run.from + 1; b <= last; b++) whole = Math.max(whole, bass(b));
-  for (let b = run.from; b <= last; b++) {
-    if (s.drive[b] < DRIVE || bass(b) < 0.9 * whole || mean(s.bass, b, b + 2) < 0.85 * whole) continue;
-    if (b === run.from) return b;
-    const step = stepAt(s.bass, b);
+  const half = bass(run.from) < 0.9 * whole;
+  for (let b = Math.max(0, run.from - 1); b <= (half ? last : Math.min(last, run.from + 4)); b++) {
+    const early = b <= run.from && labels.at[b] && s.bass[b] >= 0.75 * whole; // the bass is back, the kick a bar behind it
+    if ((s.drive[b] < DRIVE && !early) || bass(b) < 0.9 * whole) continue;
+    const step = stepAt(s.bass, b) + (labels.at[b] ? 0.1 : 0) + (b === run.from ? 0.05 : 0);
     if (step > most) { most = step; best = b; }
   }
   return best;
@@ -245,19 +256,23 @@ function landing(s: Bars, run: Run): number {
 /** How far a value steps up at a bar: two bars against the two before. */
 function stepAt(v: number[], b: number): number { return mean(v, b, b + 2) - mean(v, b - 2, b); }
 
-/** Where the way up to the drop begins, and how clearly it rises: flat, then from some bar on a climb. */
+/**
+ * Where the way up to the drop begins, and how clearly it rises. In the last bars before the drop: level up to some
+ * bar and a climb from there, or a climb (or a new level) all the way; whichever fits best. `back`: the kick's return.
+ */
 function buildStart(s: Bars, from: number, drop: number, back: number): { bar: number; rise: number } {
-  const most = Math.max(1, Math.floor((drop - from) / 2)), plain = Math.min(BUILD_BARS, most);
-  const first = Math.max(from, drop - 48), last = drop - (drop - from > 8 ? 1 : 0); // the last bar is often a hush
-  const flat = spread(s.air, first, last);
+  const most = Math.max(1, Math.min(BUILD_MOST, Math.floor((drop - from) / 2))), plain = Math.min(BUILD_BARS, most);
+  const open = drop - most, last = drop - (drop - from > 8 ? 1 : 0); // the last bar is often a hush
+  const calm = mean(s.air, Math.max(from, open - BUILD_MOST), open);
   let bar = drop - plain, rise = 0, least = Infinity;
-  for (let len = 4; len <= Math.min(32, most); len += 4) {
-    const at = drop - len, line = climb(s.air, at, last), before = mean(s.air, first, at);
-    const up = line.end - before, left = spread(s.air, first, at) + line.left;
-    if (line.slope > 0 && up >= 0.2 && left < least) { least = left; bar = at; rise = clamp01(up / 0.5) * clamp01((1 - left / Math.max(1e-6, flat)) / 0.6); }
+  for (let len = most - most % 4; len >= Math.max(4, plain - plain % 4); len -= 4) {
+    const at = drop - len, line = climb(s.air, at, last), before = at > open ? mean(s.air, open, at) : calm;
+    const up = Math.max(line.end, mean(s.air, at, last)) - before, left = spread(s.air, open, at) + line.left;
+    if (line.slope < -0.01 || up < 0.2 || left > 0.8 * least - 0.01) continue; // a shorter one must fit clearly better
+    least = left; bar = at; rise = clamp01(up / 0.5) * clamp01(1.4 - left / (0.02 * most));
   }
-  if (rise < 0.25) { bar = drop - plain; rise = 0; }
-  if (back < bar) bar = Math.max(back, drop - Math.min(32, most)); // the kick is back: that is the build
+  if (rise < 0.2) { bar = drop - plain; rise = 0; }
+  if (back < bar) bar = Math.max(back, open); // the kick is back: that is the build
   return { bar, rise };
 }
 
@@ -279,9 +294,11 @@ function climb(v: number[], from: number, to: number): { slope: number; end: num
 }
 
 /** The end of the opening inside the first groove: the bar where the bass and the rest come in over the drums. */
-function openingEnd(s: Bars, run: Run, labels: Labels): { bar: number; step: number } {
+function openingEnd(s: Bars, run: Run, usual: number, labels: Labels): { bar: number; step: number } {
   const both = s.weight.map(function (w, b) { return (w + s.bass[b]) / 2; });
-  const last = Math.min(run.from + 64, run.to - 8);
+  let last = run.from; // up to where the usual bass is in: what comes on top of it later is the groove filling out
+  while (last < run.to && mean(s.bass, last, last + 8) < 0.85 * usual) last++;
+  last = Math.min(last + 8, run.to - 4); // that mean already holds the bars after the step
   let bar = -1, most = 0.1;
   for (let b = run.from + 4; b <= last; b++) {
     if (s.drive[b] < DRIVE) continue;
@@ -289,7 +306,26 @@ function openingEnd(s: Bars, run: Run, labels: Labels): { bar: number; step: num
     const score = step + 0.5 * Math.max(0, sharp) + (labels.at[b] ? 0.05 : 0);
     if (step > 0.1 && score > most) { most = score; bar = b; }
   }
-  return { bar, step: bar < 0 ? 0 : clamp01((most - 0.1) / 0.3) };
+  let at = bar; // the sharpest step around it
+  for (let b = Math.max(run.from + 4, bar - 2); bar >= 0 && b <= Math.min(last, bar + 2); b++) if (stepAt(both, b) + (labels.at[b] ? 0.1 : 0) > stepAt(both, at) + (labels.at[at] ? 0.1 : 0)) at = b;
+  return { bar: at, step: bar < 0 ? 0 : clamp01((most - 0.1) / 0.3) };
+}
+
+/** Where a long quiet opening stops being the intro: its greatest step up on a line of 8 bars. */
+function floatStart(s: Bars, from: number, build: number, labels: Labels): { bar: number; step: number } {
+  let bar = from + LONG_BARS, most = -1;
+  for (let b = bar; b <= Math.min(from + 2 * FLOAT_BARS, build - BREAK_BARS); b++) {
+    if ((b - from) % 8 && !labels.at[b]) continue;
+    const step = mean(s.weight, b, b + 8) - mean(s.weight, b - 8, b) + (labels.at[b] ? 0.05 : 0);
+    if (step > most) { most = step; bar = b; }
+  }
+  return { bar, step: clamp01(most / 0.4) };
+}
+
+/** The last bars before a breakdown are often a fill: when a phrase ends within two bars, the breakdown begins there. */
+function afterFill(gap: number, since: number, to: number, labels: Labels): number {
+  for (let b = gap; b <= gap + 2 && to - b >= BREAK_BARS; b++) if ((b - since) % 8 === 0 || labels.at[b]) return b;
+  return gap;
 }
 
 /** Where the last groove loses its weight for good, a whole number of 4 bars after it began. -1: it does not. */
@@ -298,7 +334,7 @@ function windDown(s: Bars, from: number, to: number, end: number, labels: Labels
   for (let b = Math.max(from + 8, end - 2 * OUTRO_BARS - 2); b <= Math.min(to, end - 8); b++) {
     if (b !== to && (b - from) % 4) continue;
     const down = mean(s.weight, Math.max(from, b - 16), b) - mean(s.weight, b, Math.min(end, b + 16));
-    const score = down + (labels.at[b] ? 0.03 : 0);
+    const score = down + (labels.at[b] ? 0.05 : 0) + ((b - from) % 8 ? 0 : 0.02);
     if (down > 0.08 && score > most) { most = score; bar = b; step = clamp01(down / 0.3); }
   }
   return { bar, step };
@@ -321,7 +357,7 @@ function fromWave(s: Bars, labels: Labels): Start[] {
   const out: Start[] = [{ chapter: 'intro', bar: 0, confidence: 0.9 }];
   const stepUp = function (b: number): number { return (mean(s.drive, b, b + 4) - mean(s.drive, b - 4, b) + mean(s.bass, b, b + 4) - mean(s.bass, b - 4, b)) / 0.7; };
   const land = function (gap: number, run: Run, breaks: boolean): number {
-    const drop = landing(s, run), build = buildStart(s, gap, drop, run.from);
+    const drop = landing(s, run, labels), build = buildStart(s, gap, drop, run.from);
     if (breaks) out.push({ chapter: 'breakdown', bar: gap, confidence: sure(-stepUp(gap), gap, labels) });
     out.push({ chapter: 'build', bar: build.bar, confidence: build.rise ? sure(0.2 + 0.8 * build.rise, build.bar, labels) : 0.3 + (labels.at[build.bar] ? 0.15 : 0) });
     const c = sure(stepUp(drop), drop, labels);
@@ -332,10 +368,17 @@ function fromWave(s: Bars, labels: Labels): Start[] {
   // the opening
   const first = grooves[0], lead = runs.filter(function (r) { return r.to === first.from && !r.full; })[0];
   let since: number; // the bar the groove (or the peak) that plays now began in
-  if (lead && first.from - lead.from >= LONG_BARS) since = land(lead.from, first, false);
+  if (lead && first.from - lead.from >= LONG_BARS) {
+    since = land(lead.from, first, lead.from >= BREAK_BARS);
+    const build = out[out.length - 2];
+    if (lead.from < BREAK_BARS && build.bar - lead.from > FLOAT_BARS) {
+      const f = floatStart(s, lead.from, build.bar, labels);
+      out.splice(1, 0, { chapter: 'breakdown', bar: f.bar, confidence: Math.min(0.7, sure(f.step, f.bar, labels)) });
+    }
+  }
   else {
-    const open = openingEnd(s, first, labels);
-    since = open.bar >= 0 ? open.bar : first.from;
+    const open = openingEnd(s, first, usual, labels);
+    since = open.bar >= 0 ? open.bar : first.from ? landing(s, first, labels) : 0;
     let c = sure(open.step, since, labels);
     if (since < 4) { // the groove is there from the first bar: rekordbox's Intro, or half of what there is
       const intro = labels.kind.findIndex(function (k) { return k !== 'Intro'; }), room = Math.floor((first.to - first.from) / 2);
@@ -348,7 +391,7 @@ function fromWave(s: Bars, labels: Labels): Start[] {
 
   // every stretch without drive between two grooves
   for (let i = 1; i < grooves.length; i++) {
-    const gap = grooves[i - 1].to, len = grooves[i].from - gap;
+    const gap = afterFill(grooves[i - 1].to, since, grooves[i].from, labels), len = grooves[i].from - gap;
     if (len >= LONG_BARS || gap - since >= GROOVE_BARS) since = land(gap, grooves[i], true);
   }
 
