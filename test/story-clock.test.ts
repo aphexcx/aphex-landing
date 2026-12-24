@@ -3,27 +3,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chapter, MAX_SCENE_SEC, Story, StoryClock } from '../src/visualizer/story';
 
-type Ev = [number, 'bd' | 'kick' | 'drop' | 'build' | 'nobuild'];
+/** The detector says: a breakdown, the kick back (no event), a drop, a build, no build after all, the drop was a lone hit, nothing arrives. */
+type Ev = [number, 'bd' | 'kick' | 'drop' | 'build' | 'nobuild' | 'false' | 'dead'];
 type Heard = Parameters<StoryClock['update']>[0];
 interface Seg { chapter: Chapter; from: number; to: number; p0: number; p1: number; before: Chapter | null }
 
 /** Runs a script of the detector's output at 60 frames a second; checks on every frame what must always hold. */
 function run(script: Ev[], beats: number, o: { bpm?: number; start?: number; fps?: number; onOver?: (c: StoryClock, a: Heard) => void } = {}): { segs: Seg[]; over: number; last: Story } {
   const bpm = o.bpm || 128, fps = o.fps || 60, c = new StoryClock();
-  let bd = false, buildFrom = NaN, k = 0, origin = 0, prev = (o.start || 0) - 1e-9, over = NaN, was: Story | null = null;
+  let hears = true, bd = false, buildFrom = NaN, k = 0, origin = 0, prev = (o.start || 0) - 1e-9, over = NaN, was: Story | null = null;
   const segs: Seg[] = [];
   for (let i = 0; ; i++) {
     const time = i / fps, beat = (o.start || 0) + time * bpm / 60;
     if (beat > beats) break;
-    let drop = false;
+    let drop = false, off = false;
     while (k < script.length && script[k][0] <= beat) {
       const e = script[k++][1];
-      if (e === 'bd') bd = true; else if (e === 'build') buildFrom = beat; else if (e === 'nobuild') buildFrom = NaN;
+      if (e === 'bd') bd = true; else if (e === 'false') { bd = true; off = true; } else if (e === 'dead') { bd = false; hears = false; } else if (e === 'build') buildFrom = beat; else if (e === 'nobuild') buildFrom = NaN;
       else { bd = false; buildFrom = NaN; if (e === 'drop') { drop = true; origin = Math.floor(beat); } }
     }
     const whole = Math.floor(beat), onBeat = whole > Math.floor(prev), n = (((whole - origin) % 16) + 16) % 16;
     prev = beat;
-    const a: Heard = { time, beatPos: beat, breakdown: bd, onDrop: drop, onBar: onBeat && n % 4 === 0, onPhrase: onBeat && n === 0,
+    const a: Heard = { time, beatPos: beat, hasSignal: hears, breakdown: bd, onDrop: drop, onFalseReturn: off, onBar: onBeat && n % 4 === 0, onPhrase: onBeat && n === 0,
       build: buildFrom === buildFrom ? Math.min(1, 0.01 + (beat - buildFrom) / 32) : 0 };
     const s = c.update(a);
     const at = 'beat ' + beat.toFixed(2) + ' ' + s.chapter;
@@ -54,16 +55,20 @@ const ROWS: Row[] = [
   { name: 'two breakdowns: the second drop counts', script: [[64, 'bd'], [96, 'drop'], [160, 'bd'], [200, 'build'], [224, 'drop']], beats: 250,
     chapters: 'intro groove breakdown drop peak breakdown build drop peak', drops: 2 },
   { name: 'a dip of two bars: the groove goes on where it was', script: [[64, 'bd'], [68, 'kick']], beats: 120, chapters: 'intro groove breakdown groove' },
-  { name: 'a long breakdown with no drop after it: a new groove', script: [[64, 'bd'], [128, 'kick']], beats: 180, chapters: 'intro groove breakdown groove', at: [0, 16, 64, 136] },
+  { name: 'the kick back after a long breakdown, no event from the detector: the drop, at once', script: [[64, 'bd'], [128, 'kick']], beats: 180, chapters: 'intro groove breakdown drop peak', at: [0, 16, 64, 128, 144], drops: 1 },
+  { name: 'the kick back out of a build, no event: the drop, however short the breakdown', script: [[64, 'bd'], [72, 'build'], [84, 'kick']], beats: 90, chapters: 'intro groove breakdown build drop', at: [0, 16, 64, 72, 84], drops: 1 },
+  { name: 'five minutes in, a drop with no event: the scene stays for its peak', script: [[600, 'bd'], [664, 'kick']], beats: 700, chapters: 'intro groove breakdown drop peak' },
+  { name: 'the input dies in a breakdown: it floats on, and hands over in the end', script: [[64, 'bd'], [100, 'dead']], beats: 64 + MAX_SCENE_SEC * 128 / 60 + 40, chapters: 'intro groove breakdown outro' },
+  { name: 'the next breakdown comes in the outro: the track was not over', script: [[64, 'bd'], [96, 'drop'], [246, 'bd'], [280, 'drop']], beats: 420, chapters: 'intro groove breakdown drop peak outro breakdown drop peak', drops: 2 },
   { name: 'the kick comes and goes inside a breakdown: one breakdown', script: [[64, 'bd'], [71, 'kick'], [77, 'bd'], [88, 'kick'], [94, 'bd'], [128, 'drop']], beats: 140, chapters: 'intro groove breakdown drop' },
   { name: 'a build that was none: the breakdown goes on', script: [[64, 'bd'], [80, 'build'], [84, 'nobuild'], [96, 'drop']], beats: 100, chapters: 'intro groove breakdown build breakdown drop' },
   { name: 'a breakdown in the intro waits for its end', script: [[6, 'bd'], [60, 'drop']], beats: 70, chapters: 'intro breakdown drop', at: [0, 16, 60] },
   { name: 'a drop in the intro does not wait', script: [[2, 'bd'], [7, 'drop']], beats: 30, chapters: 'intro drop peak', at: [0, 7, 23] },
   { name: 'a build in the intro does not wait', script: [[2, 'bd'], [5, 'build'], [12, 'drop']], beats: 20, chapters: 'intro build drop' },
   { name: 'a two-beat build', script: [[64, 'bd'], [94, 'build'], [96, 'drop']], beats: 100, chapters: 'intro groove breakdown build drop' },
-  { name: 'a lone hit taken for a drop: back in the breakdown, then the real drop', script: [[64, 'bd'], [80, 'drop'], [84, 'bd'], [128, 'drop']], beats: 150, chapters: 'intro groove breakdown drop breakdown drop peak', drops: 2 },
+  { name: 'a lone hit taken for a drop: back in the breakdown where it was, then the real drop, the first', script: [[64, 'bd'], [80, 'drop'], [88, 'false'], [128, 'drop']], beats: 150, chapters: 'intro groove breakdown drop breakdown drop peak', drops: 1 },
   { name: 'a four-minute breakdown stays a breakdown', script: [[64, 'bd'], [64 + 240 * 128 / 60, 'drop']], beats: 64 + 240 * 128 / 60 + 4, chapters: 'intro groove breakdown drop' },
-  { name: 'a drop in the outro: it is a drop, and the scene stays', script: [[64, 'bd'], [96, 'drop'], [241, 'bd'], [250, 'drop']], beats: 262, chapters: 'intro groove breakdown drop peak outro drop', drops: 2 },
+  { name: 'a drop in the outro: it is a drop, and the scene stays', script: [[64, 'bd'], [96, 'drop'], [241, 'bd'], [250, 'drop']], beats: 262, chapters: 'intro groove breakdown drop peak outro breakdown drop', drops: 2 },
   { name: 'no breakdown for five minutes: the outro on a phrase line, then the hand-over', script: [], beats: long + 40, chapters: 'intro groove outro', at: [0, 16, 640], over: 656 },
   { name: 'a breakdown that never ends hands over too', script: [[64, 'bd']], beats: 64 + long + 40, chapters: 'intro groove breakdown outro' },
   { name: 'the scene comes in between two beats', script: [[64, 'bd'], [96, 'drop']], start: 3.4, beats: 130, chapters: 'intro groove breakdown drop peak', at: [3.4, 19.4, 64, 96, 112] },
@@ -87,6 +92,11 @@ test('a dip gives the groove its place back; the peak too, and its 32 bars run o
   assert.ok(Math.abs(r.segs[7].from - 240) < 0.1, 'the outro 32 bars after the peak began: ' + r.segs[7].from);
 });
 
+test('a lone hit taken for a drop: the breakdown goes on from where it was, not from its start', function () {
+  const g = run([[64, 'bd'], [80, 'drop'], [88, 'false']], 110).segs;
+  assert.ok(g[4].p0 > g[2].p1, 'from ' + g[2].p1.toFixed(2) + ' on, at ' + g[4].p0.toFixed(2));
+});
+
 test('the frame rate does not matter: the same chapters at 24, 60 and 144 frames a second and at 85 to 170 BPM', function () {
   for (const fps of [24, 60, 144]) for (const bpm of [85, 128, 170]) {
     const r = run([[64, 'bd'], [80, 'build'], [96, 'drop']], 250, { fps, bpm });
@@ -104,17 +114,34 @@ test('a key back to a scene in its outro: it plays on, with its time anew', func
   const c = new StoryClock();
   let s = c.story;
   const step = function (b: number, o: Partial<Heard> = {}): void {
-    s = c.update(Object.assign({ time: b * 60 / 128, beatPos: b, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, o));
+    s = c.update(Object.assign({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, o));
   };
   for (let b = 0; b <= 648; b++) step(b);
   assert.equal(s.chapter, 'outro');
-  c.stay({ time: 649 * 60 / 128, beatPos: 649, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
+  c.stay({ time: 649 * 60 / 128, beatPos: 649, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
   for (let b = 650; b <= 1200; b++) { step(b); assert.equal(s.chapter, 'groove'); }
+  // and after a drop it is the peak, with its 32 bars anew
+  step(1201, { onDrop: true });
+  let b = 1202;
+  for (; s.chapter !== 'outro'; b++) step(b);
+  c.stay({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
+  for (const end = b + 120; ++b < end;) { step(b); assert.equal(s.chapter, 'peak'); }
+});
+
+test('the decks fall silent in the sixth minute of a groove: the five minutes count anew', function () {
+  const c = new StoryClock();
+  const groove: Told = { chapter: 'groove', p: 0.5, beatsIn: 700, beatsLeft: 700, toDrop: null, drops: 0, vocal: 0 };
+  let s = c.story;
+  for (let b = 0; b <= 1500; b++) {
+    s = c.update({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, b < 800 ? groove : null);
+    if (b < 800 + 640) assert.equal(s.chapter, 'groove', 'at beat ' + b);
+  }
+  assert.equal(s.chapter, 'outro');
 });
 
 test('a show that is leaving runs its last chapter out: no new chapter, no jump, never past its end', function () {
   const c = new StoryClock();
-  c.update({ time: 0, beatPos: 0, breakdown: false, onDrop: true, onBar: true, onPhrase: true });
+  c.update({ time: 0, beatPos: 0, hasSignal: true, breakdown: false, onDrop: true, onBar: true, onPhrase: true });
   let was = c.story;
   for (let i = 0; i < 40; i++) {
     const s = c.coast(0.5);
@@ -140,7 +167,7 @@ class Deck {
   frame(decks: boolean, o: Partial<Heard> = {}): Story {
     this.b += 1 / 30; this.pos += 1 / 30;
     const whole = Math.floor(this.b + 1e-9), on = whole > Math.floor(this.b - 1 / 30 + 1e-9);
-    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos) : null);
+    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, hasSignal: true, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos) : null);
     assert.ok(s.p >= 0 && s.p <= 1 && s.beatsIn >= -1e-9, s.chapter + ' p ' + s.p + ' in ' + s.beatsIn);
     assert.equal(s.entered, !this.was || this.was.chapter !== s.chapter, 'entered exactly when the chapter changes, at ' + this.pos.toFixed(1));
     assert.equal(s.source, decks ? 'decks' : 'microphone');

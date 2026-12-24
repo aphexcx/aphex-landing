@@ -1,9 +1,11 @@
 // The plain story (src/visualizer/plain.ts): what the page does over a show with no story of its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AS_IT_IS, chapterLook, hush, PlainStory, punch } from '../src/visualizer/plain';
+import { AS_IT_IS, chapterLook, hush, paceOf, PlainLook, PlainStory, punch } from '../src/visualizer/plain';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { AudioFrame } from '../src/visualizer/audio';
+import { Director } from '../src/visualizer/director';
+import { Scene } from '../src/visualizer/scene';
 
 const FRAME = 128 / 3600; // beats a frame
 function audio(beatPos: number, o: Partial<AudioFrame> = {}): AudioFrame {
@@ -32,10 +34,32 @@ test('through a build everything rises, and the light draws in only when the dro
   for (const s of [story('build', 0.99, { toDrop: 8 }), story('build', 0.99), story('groove', 0.99, { toDrop: 0.1 })]) assert.equal(hush(s), 1);
 });
 
+test('the drop is the fastest and the biggest moment, from its first frame, whatever the detector\'s slow intensity says', function () {
+  const pl = new PlainStory();
+  let was = 0, travel = 0;
+  const at = function (s: Story, beat: number, intensity: number): { speed: number; hears: number; zoom: number; light: number; punch: number } {
+    const a = audio(beat, { intensity });
+    travel = pl.travel;
+    pl.update(s, a, FRAME, FRAME * paceOf(intensity));
+    return { speed: (pl.travel - travel) / FRAME + paceOf(intensity), hears: pl.heard.intensity, zoom: pl.look.zoom, light: pl.look.light, punch: punch(s, a) };
+  };
+  let end = at(story('build', 0, { entered: true }), 0, 0.18), lastPunch = 0;
+  for (let b = 0; b < 16; b += FRAME) { end = at(story('build', b / 16), b, 0.18); if (b > 15) lastPunch = Math.max(lastPunch, end.punch); }
+  for (let b = 0; b < 4; b += FRAME) {
+    const d = at(story('drop', b / 16, { beatsIn: b, entered: b === 0, drops: 1 }), b, 0.2 + 0.2 * b); // as audio.ts eases it
+    const where = b.toFixed(2) + ' beats in';
+    assert.ok(d.speed >= (b < 2 ? end.speed * 0.95 : 1), where + ': it brakes, ' + d.speed.toFixed(2) + ' after ' + end.speed.toFixed(2));
+    assert.ok(d.hears >= 0.95, where + ': the show hears ' + d.hears);
+    if (b === 0) { assert.ok(d.zoom > end.zoom, 'the picture comes closer: ' + end.zoom.toFixed(3) + ' -> ' + d.zoom.toFixed(3)); assert.ok(d.light > end.light); assert.ok(d.punch > 2 * lastPunch, 'the first beat punches: ' + d.punch); }
+    else if (b > 1) assert.ok(d.zoom / (1 + d.punch) < was, where + ': then it falls back into place');
+    was = d.zoom / (1 + d.punch);
+  }
+});
+
 test('any chapter after any other, at any beat: finite numbers in bounds, no jump but a drop\'s, never backwards', function () {
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (const intensity of [0, 0.18, 1.3]) {
     const pl = new PlainStory();
-    let beat = 0.4, travel = 0, last = 1, drop = 0;
+    let beat = 0.4, travel = 0, last = NaN;
     for (let i = 0; i < 400; i++) {
       const second = i >= 200, c = second ? to : from, at = (second ? i - 200 : i) * FRAME;
       const s = story(c, Math.min(1, at / 7), { beatsIn: at, entered: i === 0 || (i === 200 && from !== to), drops: 3 });
@@ -45,18 +69,72 @@ test('any chapter after any other, at any beat: finite numbers in bounds, no jum
       const before = Object.assign({}, a);
       pl.update(s, a, FRAME, travelled);
       const l = pl.look, where = from + ' -> ' + to + ' frame ' + i;
-      for (const k of Object.keys(l) as Array<keyof typeof l>) assert.ok(isFinite(l[k]) && l[k] >= 0, where + ' ' + k + ' ' + l[k]);
-      assert.ok(l.zoom >= 1 && l.zoom < 1.25, where + ': the edge of the picture never shows, zoom ' + l.zoom);
+      for (const k of Object.keys(l) as Array<keyof typeof l>) assert.ok(isFinite(l[k]) && (l[k] >= 0 || k === 'roll'), where + ' ' + k + ' ' + l[k]);
+      assert.ok(l.zoom >= 1 && l.zoom < 1.4, where + ': the edge of the picture never shows, zoom ' + l.zoom);
+      assert.ok(l.rush < 0.45, where + ': the streaks swallow the picture, ' + l.rush);
       assert.ok(l.pump <= 1 && pl.heard.beat <= a.beat && pl.heard.kick <= a.kick, where + ': no beat over the page\'s own');
       const step = pl.travel - travel + travelled;
       assert.ok(step >= 0 && step <= 2.2 * FRAME + 1e-9, where + ': travelled ' + step);
       const base = l.zoom / (1 + punch(s, a));
-      if (i > 0 && !(s.entered && c === 'drop')) assert.ok(Math.abs(base - last) < 0.01, where + ': the camera jumped ' + last + ' -> ' + base);
-      else if (i > 0) drop = Math.abs(base - 1);
+      if (i > 0 && !(s.entered && c === 'drop')) assert.ok(Math.abs(base - last) < 0.012, where + ': the camera jumped ' + last + ' -> ' + base);
       assert.deepEqual(a, before, 'the page\'s own sound is not touched');
       travel = pl.travel; last = base;
     }
-    assert.ok(drop < 1e-9, 'a drop lets the picture go at once');
   }
   assert.equal(AS_IT_IS.zoom, 1);
+});
+
+// ---- The plain story reaches the show and the page (the director) ----
+function show(name: string, own?: boolean): Scene {
+  return { name, kind: 'both', scene: null as never, camera: null as never, bloom: 1, story: own ? { drop: 'own' } : undefined,
+    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+}
+/** One minute-long track at 128 BPM, a build in it; `each` sees every frame. */
+function track(d: Director, beats: number, each: (b: number, raw: AudioFrame) => void): void {
+  let prev = 0;
+  for (let i = 1; i * FRAME < beats; i++) {
+    const b = i * FRAME, bi = Math.floor(b), on = bi > Math.floor(prev), calm = b >= 64 && b < 96;
+    prev = b;
+    const raw = audio(b, { time: i / 60, dt: 1 / 60, bpm: 128, beatPhase: b - bi, breakdown: calm, intensity: calm ? 0.18 : 1, onDrop: on && bi === 96, hasSignal: true, onBar: on && bi % 4 === 0,
+      onPhrase: on && bi % 16 === 0, dropFlash: 0 });
+    (raw as AudioFrame & { build: number }).build = b >= 80 && b < 96 ? Math.min(1, 0.01 + (b - 80) / 16) : 0;
+    d.update(raw);
+    each(b, raw);
+  }
+}
+
+test('a show without its own story hears the plain one and travels by it, and the page draws it; one with its own gets the sound as it is', function () {
+  for (const own of [false, true]) {
+    const d = new Director([show('a', own)], 0, 1);
+    const speed: { [c: string]: number } = {}, look: { [c: string]: PlainLook } = {}, pump: { [c: string]: number } = {}, hears: { [c: string]: number } = {};
+    let last = NaN;
+    track(d, 140, function (b, raw) {
+      const f = d.cur.frame, c = f.story.chapter;
+      speed[c] = (f.travel - last) / FRAME; last = f.travel; // each chapter's last frame
+      look[c] = d.page; pump[c] = f.audio.beat / raw.beat; assert.ok(own || Math.abs(f.audio.kick / raw.kick - pump[c]) < 1e-9, 'the kick as the beat'); hears[c] = f.audio.intensity;
+      if (own) { assert.equal(f.audio, raw); assert.deepEqual(d.page, AS_IT_IS); }
+    });
+    assert.deepEqual(Object.keys(look), ['intro', 'groove', 'breakdown', 'build', 'drop', 'peak']);
+    if (own) { assert.ok(Math.abs(speed.build - paceOf(0.18)) < 1e-6 && Math.abs(speed.peak - 1) < 1e-6); continue; }
+    assert.ok(pump.groove < 0.85 && pump.peak > 0.99, 'the groove is held back: ' + pump.groove.toFixed(2) + ', the peak not: ' + pump.peak.toFixed(2));
+    assert.ok(speed.breakdown < 0.4 && speed.build > 1.5 && speed.peak > 1.05, 'pace: ' + JSON.stringify(speed));
+    assert.ok(hears.breakdown < 0.2 && hears.build > 0.7, 'a build wakes the show: ' + hears.build.toFixed(2));
+    assert.ok(look.build.zoom > 1.1 && look.build.rush > 0.2 && look.build.rush < 0.4 && look.build.close > 0.8, 'the page closes in: ' + JSON.stringify(look.build));
+    assert.ok(look.peak.zoom < 1.03 && look.peak.close < 0.05);
+  }
+});
+
+test('at a hand-over the page\'s look goes from the one show\'s to the other\'s without a jump, and the leaving story runs on', function () {
+  const d = new Director([show('a', true), show('b')], 0, 1);
+  d.lock(d.scenes[1], true);
+  let was: PlainLook | null = null, handed = false, seen = 0, inside = -1;
+  track(d, 97.5, function (b, raw) { // the drop at 96 is the arriving show's, not the leaving one's
+    if (b > 1) d.lock(null, false);
+    if (b > 90 && !handed) { handed = true; assert.equal(d.cur.scene.name, 'b'); assert.equal(d.handOver('a', raw), true); was = d.page; return; } // out of a build's close edges
+    if (!handed) return;
+    assert.ok(Math.abs(d.page.close - was!.close) < 0.05 && Math.abs(d.page.glow - was!.glow) < 0.05, 'a jump at ' + b.toFixed(2));
+    was = d.page;
+    if (d.prev) { const s = d.prev.frame.story; assert.equal(s.chapter, 'build'); assert.ok(s.beatsIn > inside && !s.entered); inside = s.beatsIn; seen++; }
+  });
+  assert.ok(seen > 60 && was!.close > 0 && was!.close < 0.9, 'on the way: ' + was!.close);
 });

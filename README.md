@@ -14,17 +14,17 @@ One show tells one track's story, in chapters that follow the music. A breakdown
 | --- | --- | --- |
 | intro | the show comes in | its first 4 bars |
 | groove | the kick is in | until a breakdown |
-| breakdown | the kick and the bass are gone: gentle, floating | until a build or a drop; the kick back for two bars with no drop is the groove again |
+| breakdown | the kick and the bass are gone: gentle, floating | until a build or a drop; when it was only a dip (under 8 bars) the chapter before it goes on once the kick has been back two bars |
 | build | it builds up to the drop | while one is heard |
-| drop | the drop's first 4 bars | from the kick that slams back |
+| drop | the drop's first 4 bars | from the kick that comes back after a build or 8 bars of breakdown, or when the detector calls it. When that kick proves a lone hit, the breakdown goes on where it was |
 | peak | the groove after a drop: the show at its fullest | 32 bars |
 | outro | the track winds down | 4 bars, from a phrase line |
 
 From the decks (see below) the chapters are the track's own: a map of them is worked out from its beat grid, its waveform and its phrases before it plays, and the page follows the deck's position in it, so it knows a drop is coming, and a cue or a loop lands in the right chapter at once. A track is one show: the one `pairing.json` names for it, else the one shown longest ago.
 
-From the microphone a show hands over to the next one on the phrase line its outro ends on. With no breakdown for 300 seconds it goes to its outro too. The next show is the one shown longest ago; a show that throws or does not compile is passed over. The keys win at any moment.
+From the microphone a show hands over to the next one on the phrase line its outro ends on. A show still in its groove 300 seconds after it came in goes to its outro too; a breakdown heard in an outro takes the story on instead. The next show is the one shown longest ago; a show that throws or does not compile is passed over. The keys win at any moment.
 
-Every show gets the story each frame as `Frame.story` and in the shaders as `uChapter`, `uChapterP`, `uBuild`, `uToDrop`, `uDrops` and `uVocal` (the clock: `src/visualizer/story.ts`; the contract: `src/visualizer/scene.ts`). A show with a story of its own declares `story` and says what plays on its drop: one of the shared drop effects (`flash-cut`, `white-out`, `zoom-punch`, `shockwave`, `glitch-burst`), the page's pick of them, or its own bang. A show without one gets the plain story (`src/visualizer/plain.ts`): the pace and the picture close in through the build, a drop effect plays over it with new colours, and the peak pumps harder than the groove.
+Every show gets the story each frame as `Frame.story` and in the shaders as `uChapter`, `uChapterP`, `uBuild`, `uToDrop`, `uDrops` and `uVocal` (the clock: `src/visualizer/story.ts`; the contract: `src/visualizer/scene.ts`). A show with a story of its own declares `story` and says what plays on its drop: one of the shared drop effects (`flash-cut`, `white-out`, `zoom-punch`, `shockwave`, `glitch-burst`), the page's pick of them, or its own bang. A show without one gets the plain story (`src/visualizer/plain.ts`): it floats in the breakdown, the pace and the picture close in through the build, a drop effect plays over it with new colours, and the peak pumps harder than the groove. The first show's story begins with the first picture, not while the page is still getting its scenes ready.
 
 A change of show is one of two moments, which set how long it is. The hand-over between the two pictures is one a show asks for, or one of the shared set (`src/visualizer/transitions.ts`), never the same twice in a row; or the shows play their own exit and entrance (`Frame.exit`, `Frame.arrive` and `moves` in `src/visualizer/scene.ts`).
 

@@ -26,7 +26,7 @@ class Page extends Booth {
     this.director.update(this.a, this.lead);
     const s = this.story;
     assert.ok(s.p >= 0 && s.p <= 1 && isFinite(s.beatsIn) && s.beatsIn >= 0, JSON.stringify(s));
-    this.seen.push({ scene: this.on1, story: s });
+    if (!this.director.cur.unseen) this.seen.push({ scene: this.on1, story: s }); // from its first frame on the screen
     if (this.director.prev) this.left.push({ scene: this.director.prev.scene.name, story: this.director.prev.frame.story });
   }
   get on1(): string { return this.director.cur.scene.name; }
@@ -145,4 +145,17 @@ test('a scene locked by the page\'s address keeps the screen through every hand-
   b.load(2, track('B'), { playing: true, onAir: true });
   b.beats(20);
   assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'intro']);
+});
+
+test('a page opened in the middle of a set: the track\'s scene is there from the first picture, told by its deck', function () {
+  const b = new Page({ 'A|nobody|167': 'nixie' });
+  b.director.open = false; // the scenes are being made ready
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('breakdown') - 8) });
+  b.run(8);
+  assert.equal(b.seen.length, 0);
+  b.director.open = true;
+  b.run(1);
+  assert.deepEqual([b.seen[0].scene, b.seen[0].story.source, b.seen[0].story.chapter], ['Nixie', 'decks', 'breakdown']);
+  assert.ok(b.seen.every(function (x) { return x.scene === 'Nixie'; }));
+  assert.equal(b.director.prev, null, 'with no change to look at');
 });

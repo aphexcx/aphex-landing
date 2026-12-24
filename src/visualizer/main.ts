@@ -68,7 +68,8 @@ const GRAIN_FPS = 30;
 
 const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn;
-uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom, uRush, uClose;
+uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom, uAspect, uRush, uClose;
+uniform vec2 uRoll; // its cosine and sine
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -90,7 +91,11 @@ void main() {
   vec2 c = vUv - 0.5;
   float d = dot(c, c);
   vec2 off = c * uAberr * (0.4 + d * 2.0);
-  vec2 uv = 0.5 + c / uZoom;                               // the plain story's camera: 1 is the whole picture
+  // the plain story's camera: how close (1: the whole picture) and how it rolls
+  vec2 q = vec2(c.x * uAspect, c.y);
+  q = vec2(q.x * uRoll.x - q.y * uRoll.y, q.x * uRoll.y + q.y * uRoll.x) / uZoom;
+  q.x /= uAspect;
+  vec2 uv = 0.5 + q;
   vec3 col;
   col.r = texture2D(tIn, uv + off).r;
   col.g = texture2D(tIn, uv).g;
@@ -100,13 +105,13 @@ void main() {
   if (uRush > 0.001) {
     float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uFilm, 64.0), vec2(0.06711056, 0.00583715))));
     vec3 s = vec3(0.0);
-    for (int i = 0; i < 20; i++) {
-      float f = (float(i) + j) / 20.0;
-      vec3 t = texture2D(tIn, 0.5 + c / uZoom * (1.0 - uRush * f)).rgb;
+    for (int i = 0; i < 32; i++) {
+      float f = (float(i) + j) / 32.0;
+      vec3 t = texture2D(tIn, 0.5 + q * (1.0 - uRush * f)).rgb;
       float l = max(t.r, max(t.g, t.b));
       s += t * smoothstep(0.12, 0.9, l) * (1.0 - f) * (1.0 - f);
     }
-    col += s * (0.3 * smoothstep(0.0, 0.15, uRush) * smoothstep(0.0, 0.06, d)); // (0.15 would make the taps' weights 1)
+    col += s * (0.19 * smoothstep(0.0, 0.15, uRush) * smoothstep(0.0, 0.06, d)); // (the taps' weights make 2)
   }
   col *= uExposure;
   col += uFlashCol * uFlash;
@@ -401,7 +406,7 @@ function setUp(restored: () => void): Stage {
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRush: { value: 0 }, uClose: { value: 0 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRoll: { value: new THREE.Vector2(1, 0) }, uAspect: { value: 16 / 9 }, uRush: { value: 0 }, uClose: { value: 0 },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -439,6 +444,7 @@ function setUp(restored: () => void): Stage {
     try { scenes.push(b()); } catch (e) { console.error('scene failed to build', e); }
   });
   const director = new Director(scenes, 0);
+  director.open = false; // until the first picture (draw)
   const lockName = params.get('scene');
   const byName = function (n: string): Scene { return scenes.filter(function (x) { return nameKey(x.name) === nameKey(n); })[0]; };
   const look = params.get('look');
@@ -606,7 +612,9 @@ function setUp(restored: () => void): Stage {
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
     fu.uAberr.value = 0.004 + 0.02 * h.kick * h.intensity + 0.05 * a.dropFlash + page.split;
-    fu.uZoom.value = page.zoom;
+    fu.uAspect.value = W / Math.max(1, H);
+    fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
+    fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
     fu.uRush.value = page.rush;
     fu.uClose.value = page.close;
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
@@ -667,7 +675,11 @@ function setUp(restored: () => void): Stage {
       if (lost || renderer.getContext().isContextLost()) return 'lost';
       if (!drawable) return 'no targets';
       if (rung !== warmRung) { warmRung = rung; warm.reset(); } // targets of another kind (samples, format): new pipelines
-      if (!warm.done) { makeReady(a, now, dt); return 'warming'; } // it ends even when every scene is dropped
+      if (!warm.done) { // it ends even when every scene is dropped
+        makeReady(a, now, dt);
+        if (warm.done) director.open = true; // (after a GPU reset it is open already: the story went on with the music)
+        return 'warming';
+      }
       if (!director.alive) return 'no scene';
       const cur = director.cur;
       // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
