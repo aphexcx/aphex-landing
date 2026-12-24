@@ -54,6 +54,7 @@ class Player {
   private chapter: Chapter | null = null;
   private drops = 0;
   private lastIndex = NaN;
+  private energy = -1;    // the detector's intensity: it takes a few beats to follow the music
   constructor(public h: Hero, public bpm = 138, beat = 0) { this.beat = beat; }
   /** One frame of a chapter, `inn` beats into it and `p` of the way through (dt seconds after the last one). */
   frame(c: Chapter, inn: number, p: number, dt = 1 / 60, over: Partial<Story> = {}): Frame {
@@ -63,9 +64,10 @@ class Player {
     const onBeat = bi !== this.lastIndex;
     this.lastIndex = bi;
     const q = quiet(c);
+    this.energy = this.energy < 0 ? (q ? 0.15 : 0.9) : this.energy + ((q ? 0.15 : 0.9) - this.energy) * (1 - Math.exp(-dt * 1.2));
     const audio = {
       time: 100 + this.t, dt, bpm: this.bpm, beatPos: bp, beatPhase: fb, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: (((bi % 4) + 4) % 4 + fb) / 4,
-      beat: Math.exp(-fb * 5), kick: q ? 0 : Math.exp(-fb * 8), bass: 0.5, mid: 0.5, high: 0.5, level: 0.5, intensity: q ? 0.15 : 0.9,
+      beat: Math.exp(-fb * 5), kick: q ? 0 : Math.exp(-fb * 8), bass: 0.5, mid: 0.5, high: 0.5, level: 0.5, intensity: this.energy,
       dropFlash: c === 'drop' ? Math.exp(-inn / 1.6) : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: q,
       onBeat, onKick: onBeat && !q, onBar: onBeat && ((bi % 4) + 4) % 4 === 0, onPhrase: onBeat && ((bi % 16) + 16) % 16 === 0, onDrop: c === 'drop' && entered, onBreakdown: false,
     } as unknown as AudioFrame;
@@ -263,6 +265,78 @@ test('every chapter holds for four minutes: finite, and something moves on every
   });
 });
 
+/** What the eye sees of the scene's own light, one number each: nothing of it may switch in a frame. */
+function levels(h: Hero): { [name: string]: number } {
+  const S = (h as unknown as { S: { [name: string]: { value: never } } }).S;
+  const out: { [name: string]: number } = { bloom: h.bloom, split: h.split };
+  const put = function (name: string, v: unknown): void { const n: number[] = []; numbers(v, n); n.forEach(function (x, i) { out[name + '.' + i] = x; }); };
+  ['uLv', 'uAir', 'uSweepAmt', 'uRay', 'uShower', 'uTile', 'uHeat', 'uMoons', 'uDoors', 'uChop', 'uR0', 'uR1', 'uR2', 'uLogoS'].forEach(function (k) { put(k, S[k].value); });
+  out['uRay.0'] /= 5;                                    // (a number of beams, five at the most)
+  put('ball', (S.uBall.value as unknown as THREE.Vector2).y);
+  put('beads', (S.uBeads.value as unknown as THREE.Vector4).x); put('vortex', (S.uBeads.value as unknown as THREE.Vector4).w);
+  put('flash', (S.uLens.value as unknown as THREE.Vector3).z);
+  // the sparks and the crown die by their age: it only ever runs on
+  put('sparks', 1 / (1 + (S.uSparkAge.value as unknown as number))); put('crown', 1 / (1 + (S.uCrown.value as unknown as THREE.Vector2).x));
+  (S.uBeamA.value as unknown as THREE.Vector4[]).forEach(function (b, i) { out['laser ' + i] = b.w; });
+  (S.uBeamL.value as unknown as THREE.Vector2[]).forEach(function (b, i) { out['laser ' + i + ' strikes'] = b.y * (S.uBeamA.value as unknown as THREE.Vector4[])[i].w; });
+  (S.uSpotB.value as unknown as THREE.Vector4[]).forEach(function (b, i) { out['shaft ' + i] = b.w; });
+  return out;
+}
+
+test('no light switches in one frame, whatever chapter a cue leaves and enters between two beats (only the drop hits at once)', function () {
+  CHAPTERS.forEach(function (a) {
+    [0.35, 1.4, 9.4].forEach(function (into) {
+      CHAPTERS.forEach(function (b) {
+        if (b === 'drop' || a === b) return;
+        const h = make(), p = new Player(h), what = a + ' (' + into + ' beats in) to ' + b;
+        if (a === 'drop') p.play('build', 16);     // (so the drop has all it can have)
+        p.play(a, into, undefined, 32);
+        let was = levels(h), k = 0;
+        p.play(b, 0.5, function () {
+          const now = levels(h);
+          Object.keys(now).forEach(function (n) {
+            const d = Math.abs(now[n] - was[n]);
+            // (the flash dies fast by itself, and a laser that is called away is gone in a third of a beat)
+            assert.ok(d < (n === 'flash.0' ? 0.35 : n.startsWith('laser') && now[n] < was[n] ? 0.2 : 0.14), what + ', frame ' + k + ': ' + n + ' goes from ' + was[n].toFixed(3) + ' to ' + now[n].toFixed(3) + ' in one frame');
+          });
+          was = now; k++;
+        }, 32);
+      });
+    });
+  });
+});
+
+test('an own exit and an own entrance begin and end without a switch, also when the chapter changes under them', function () {
+  const moves: Array<{ side: 'exit' | 'arrive'; beats: number }> = [{ side: 'exit', beats: 8 }, { side: 'exit', beats: 4 }, { side: 'arrive', beats: 8 }, { side: 'arrive', beats: 4 }];
+  CHAPTERS.forEach(function (a) {
+    CHAPTERS.forEach(function (b) {
+      if (b === 'drop') return;
+      moves.forEach(function (m) {
+        const h = make(), p = new Player(h), I = inside(h), what = m.side + ' over ' + m.beats + ' beats in ' + a + ', then ' + b;
+        const start = p.beat;
+        let was: { [name: string]: number } | null = null, y = NaN;
+        const step = function (c: Chapter, inn: number): void {
+          const f = p.frame(c, inn, Math.min(1, inn / 32));
+          const x = Math.min(1, Math.max(0, (f.audio.beatPos - start - (m.side === 'exit' ? 4 : 0)) / m.beats));
+          if (m.side === 'exit') { if (x > 0) Object.assign(f, { exit: x, own: true, moment: 'phrase', moveBeats: m.beats }); }
+          else if (x < 1) Object.assign(f, { arrive: x, own: true, moment: 'phrase', moveBeats: m.beats });
+          h.update(f);
+          const now = levels(h), at = I.logoRig.matrix.elements[13] - FLOOR_Y;   // (from the surface to our side of it)
+          if (was) {
+            const w = was, beat = f.audio.beatPhase * 60 / 138 < 1 / 30;       // (on a beat everything may jump up)
+            if (!beat && f.story.beatsIn > 0.6) Object.keys(now).forEach(function (n) { if (n !== 'flash.0') assert.ok(now[n] - w[n] < (f.story.chapter === 'build' && n.startsWith('laser') ? 0.4 : 0.14) && w[n] - now[n] < 0.26 * Math.max(1, w[n]), /* (in the build a laser locks on in three frames, on a beat; a kick dies fast) */ what + ', ' + x.toFixed(2) + ' of the way: ' + n + ' goes from ' + w[n].toFixed(3) + ' to ' + now[n].toFixed(3)); });
+            // (on a drop the logo comes up within a beat, everywhere else it glides)
+            if (a !== 'drop') assert.ok(Math.abs(at - y) < 0.35, what + ', ' + x.toFixed(2) + ' of the way: the logo moves by ' + Math.abs(at - y).toFixed(3) + ' in a frame');
+          }
+          was = now; y = at;
+        };
+        for (let k = 0; k < 160; k++) step(a, k * 138 / 3600);
+        for (let k = 0; k < 260; k++) step(b, k * 138 / 3600);
+      });
+    });
+  });
+});
+
 test('the shutters slam open on the music\'s bar line, also when the drop starts the count of bars anew, and none comes near shut', function () {
   [0, 1, 2.5, 7].forEach(function (odd) {
     const h = make(), p = new Player(h), I = inside(h);
@@ -286,14 +360,14 @@ test('the shutters slam open on the music\'s bar line, also when the drop starts
 test('one flash a drop, on its first beat, and none anywhere else', function () {
   const h = make(), p = new Player(h), I = inside(h);
   const flash = function (): number { return I.S.uLens.value.z; };
-  p.play('build', 16, function () { assert.equal(flash(), 0); });
+  p.play('build', 16, function () { assert.ok(flash() < 1e-9); });
   let last = Infinity;
   p.play('drop', 16, function (f) {
     assert.ok(flash() <= last, 'it only dies away');
     if (f.story.beatsIn > 2) assert.ok(flash() < 0.01, 'gone in two beats');
     last = flash();
   });
-  p.play('peak', 32, function () { assert.equal(flash(), 0); });
+  p.play('peak', 32, function () { assert.ok(flash() < 1e-9); });
 });
 
 test('a glide starts where it was and lands: the share of the picture before falls from 1 to 0 and never turns back', function () {
