@@ -131,6 +131,21 @@ test('every chapter has a whole picture at any length: early, late, held for hou
   });
 });
 
+test('a long chapter goes somewhere: early, in the middle and late it stands at three different places', function () {
+  const at = function (c: Chapter, p: number, len = 160): Pose { return poseFor(Object.assign({}, STORY_AT_REST, { chapter: c, p, beatsIn: p * len, drops: 1 }), 0, {} as Pose); };
+  const apart = function (c: Chapter, key: keyof Pose, least: number): void {
+    const v = [0.06, 0.5, 0.94].map(function (p) { return at(c, p)[key]; });
+    assert.ok(Math.abs(v[1] - v[0]) > least && Math.abs(v[2] - v[1]) > least && (v[1] - v[0]) * (v[2] - v[1]) > 0, c + ': ' + key + ' goes one way: ' + v.map(function (x) { return x.toFixed(2); }).join(', '));
+  };
+  apart('breakdown', 'camH', 1.5); apart('breakdown', 'logoY', 1.5); apart('breakdown', 'yaw', 0.2);
+  apart('build', 'camH', 1.5); apart('build', 'lock', 6);
+  apart('groove', 'rise', 0.3); apart('groove', 'dist', 0.8); apart('groove', 'lasers', 0.15);
+  apart('peak', 'ballS', 0.1);
+  // the build takes up where the breakdown ends, and ends right under the surface
+  assert.ok(Math.abs(at('breakdown', 1).camH - at('build', 0).camH) < 0.8 && Math.abs(at('breakdown', 1).logoY - at('build', 0).logoY) < 0.5);
+  assert.ok(at('build', 1).camH < 2.6);
+});
+
 test('any chapter can follow any other: every value stays between the picture before and the chapter\'s own, and ends on it exactly', function () {
   CHAPTERS.forEach(function (a) {
     CHAPTERS.forEach(function (b) {
@@ -152,7 +167,7 @@ test('any chapter can follow any other: every value stays between the picture be
         cam = height(h); logo = y;
         k++;
       }, 32);
-      assert.ok(worst < (b === 'drop' ? 1.5 : 0.2), what + ': the most the camera or the logo moves in a frame: ' + worst.toFixed(3));
+      assert.ok(worst < (b === 'drop' ? 2.7 : 0.26), what + ': the most the camera or the logo moves in a frame: ' + worst.toFixed(3));
       KEYS.forEach(function (key) { assert.equal(I.shown[key], I.want[key], what + ': ' + key + ' ends on the chapter\'s own'); });
     });
   });
@@ -304,7 +319,7 @@ test('a cue into the middle of any chapter stands in its picture within three be
       let worst = 0;
       for (let k = 0; k < 90; k++) { const y = height(h), side = I.S.uSide.value; h.update(p.frame(b, 17 + k * 138 / 3600, 0.5)); if (I.S.uSide.value === side) worst = Math.max(worst, Math.abs(height(h) - y)); }
       KEYS.forEach(function (key) { assert.equal(I.shown[key], I.want[key], a + ' to the middle of ' + b + ': ' + key); });
-      assert.ok(b === 'drop' || worst < 0.35, a + ' to the middle of ' + b + ': the camera moves ' + worst.toFixed(2) + ' in a frame');
+      assert.ok(b === 'drop' || worst < 0.5, a + ' to the middle of ' + b + ': the camera moves ' + worst.toFixed(2) + ' in a frame');
     });
   });
 });

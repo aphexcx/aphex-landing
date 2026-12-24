@@ -3,8 +3,8 @@
 //   intro      an empty black stage; one laser cuts through the haze and finds an edge of chrome in the dark
 //   groove     the hall lights up: gates roll by, the lasers snap to the beat, the small logo hangs over the mirror
 //   breakdown  the lasers go out and we sink through the floor, into the same hall upside down, slow and cool, with
-//              beads of chrome floating up to the surface over us
-//   build      still under the floor the lasers lock on to the logo one by one; it spins faster and splits them. When
+//              beads of chrome floating up to the surface over us; we sink for as long as it lasts, down to its lamps
+//   build      up again: still under the floor the lasers lock on to the logo one by one; it spins faster and splits them. When
 //              the drop's beat is known, two beats before it all goes dark but the one laser of the intro
 //   drop       that beam shatters: up through the floor with the logo, huge, and a hundred beams fire off it
 //   peak       the logo is a giant mirror ball: its beams sweep the hall, sparks shower down, gates slam open on the bar.
@@ -108,6 +108,8 @@ export interface Pose {
   moons: number;
   /** How much of the light that sweeps the letters; how fast an own entrance brings the logo up (0: four beats, 1: one). */
   sweep: number; rush: number;
+  /** How far up the walls their light has climbed; the ball's size (these and the depth under the floor go with the chapter's progress). */
+  rise: number; ballS: number;
   bloom: number;
 }
 
@@ -115,7 +117,7 @@ const BASE: Readonly<Pose> = {
   side: 1, yaw: 0, camH: 1.5, dist: 16, look: 1.7, roll: 0, logoS: 0.6, logoY: 1.9,
   hall: 1, ring: 1, studio: 1, haze: 1, cool: 0, fog: 0.017, chop: 0.03,
   lasers: 1, hunt: 0, lock: 0, slow: 0, split: 0, rays: 0, shafts: 0.5, beads: 0, vortex: 0, heat: 0,
-  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, moons: 0, sweep: 1, rush: 0, bloom: 0.85,
+  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, moons: 0, sweep: 1, rush: 0, rise: 0.5, ballS: 1, bloom: 0.85,
 };
 const KEYS = Object.keys(BASE) as Array<keyof Pose>;
 
@@ -155,23 +157,28 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
     }
     case 'groove': {
       const g = GROOVE[at4(v)];
-      out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.ring = 0.75; out.haze = 0.8;
+      out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.haze = 0.8;
+      // it fills as it goes on: the light climbs the walls, more lasers come in, the logo comes nearer
+      out.dist = g.dist * (1.12 - 0.22 * p); out.rise = p; out.hall = 0.72 + 0.4 * p; out.lasers = 0.6 + 0.5 * p; out.ring = 0.55 + 0.3 * p;
       break;
     }
     case 'breakdown': {
-      // a slow float under the surface that takes minutes to come round
-      out.side = -1; out.yaw = 0.42 * Math.sin(b * Math.PI / 56 + 0.4); out.camH = 3.0 + 0.6 * Math.sin(b * Math.PI / 40); out.dist = 14.8 + 1.0 * Math.cos(b * Math.PI / 72);
-      out.look = 1.75 + 0.3 * Math.sin(b * Math.PI / 48); out.roll = 0.035 * Math.sin(b * Math.PI / 32); out.logoS = 0.62; out.logoY = 2.15;
-      out.hall = 0.34; out.ring = 0.15; out.studio = 0.95; out.haze = 0.95; out.cool = 1; out.fog = 0.026; out.chop = 0.55;
-      out.lasers = 0; out.shafts = 1.7; out.beads = 1; out.ball = again ? 0.46 + 0.05 * Math.sin(b * Math.PI / 24) : 0; out.drive = 0.1; out.ripple = 0.3; out.bloom = 1.0;
+      // we sink for as long as it lasts: from close under the surface, on the left of the logo, down to the lamps of
+      // the trusses, on its right; and slowly floating all the way
+      out.side = -1; out.yaw = -0.5 + p + 0.07 * Math.sin(b * Math.PI / 56 + 0.4); out.camH = 2.4 + 5.2 * p + 0.45 * Math.sin(b * Math.PI / 40);
+      out.dist = 16.4 - 3.2 * p + 0.5 * Math.cos(b * Math.PI / 72); out.look = 1.5 + 6.0 * p + 0.25 * Math.sin(b * Math.PI / 48);
+      out.roll = 0.035 * Math.sin(b * Math.PI / 32); out.logoS = 0.62; out.logoY = 1.9 + 4.6 * p;
+      out.hall = 0.3 + 0.3 * p; out.ring = 0.12 + 0.12 * p; out.studio = 0.95; out.haze = 0.95; out.cool = 1; out.rise = 0.5; out.fog = 0.026; out.chop = 0.55;
+      out.lasers = 0; out.shafts = 1.7; out.beads = 0.35 + 0.65 * Math.min(1, p * 1.3); out.ball = again ? 0.40 + 0.12 * p : 0; out.drive = 0.1; out.ripple = 0.3; out.bloom = 1.0;
       break;
     }
     case 'build': {
-      const e = p * p;
-      out.side = -1; out.yaw = 0.3 * Math.sin(b * Math.PI / 32); out.camH = 2.9 - 0.5 * e; out.dist = 14.4 - 3.4 * e; out.look = 2.1 + 0.25 * e; out.roll = 0.03 * Math.sin(b * Math.PI / 8) * p;
-      out.logoS = 0.62; out.logoY = 2.3 + 0.2 * e;
+      // and up again: at its end we are right under the surface
+      const e = p * p, r = ease(p);
+      out.side = -1; out.yaw = 0.3 * Math.sin(b * Math.PI / 32); out.camH = 7.4 - 5.0 * r; out.dist = 14.4 - 3.4 * e; out.look = 7.2 - 4.9 * r; out.roll = 0.03 * Math.sin(b * Math.PI / 8) * p;
+      out.logoS = 0.62; out.logoY = 6.3 - 3.85 * r;
       out.hall = 0.32 + 0.43 * e; out.ring = 0.15 + 0.5 * e; out.studio = 0.95; out.haze = 0.95 - 0.15 * e; out.cool = 1 - 0.65 * e; out.fog = 0.024; out.chop = 0.5 + 0.9 * e;
-      out.lasers = 0; out.lock = 1 + (NB - 1) * Math.min(1, p * 1.04); out.split = 1 + 4 * p; out.shafts = 0.7 - 0.5 * p; out.beads = 1; out.ball = again ? 0.46 + 0.54 * e : 0; out.vortex = p; out.heat = e;
+      out.lasers = 0; out.lock = 1 + (NB - 1) * Math.min(1, p * 1.04); out.split = 1 + 4 * p; out.shafts = 0.7 - 0.5 * p; out.beads = 1; out.ball = again ? 0.5 + 0.5 * e : 0; out.vortex = p; out.heat = e;
       out.drive = 0.3 + 0.6 * p; out.ripple = 0.4 + 0.5 * p; out.pace = 0.2 + 1.4 * e; out.bloom = 0.95 - 0.2 * e;
       break;
     }
@@ -179,7 +186,7 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
       // the hit; then its picture unfolds: the letters turn to mirror tiles and the ball comes together behind them
       out.camH = 2.3; out.dist = 13.4 + 1.2 * ease(b / 16); out.look = 3.2; out.logoS = 1.4; out.logoY = 3.5;
       out.hall = 1.05; out.ring = 1.0; out.haze = 0.55; out.chop = 0.04 + 0.5 * Math.exp(-b / 3);
-      out.rays = 1; out.tile = ease((b - 5) / 5); out.ball = ease((b - 6) / 9); out.shower = ease((b - 1) / 2); out.shafts = 0.3; out.moons = again ? out.ball : 0; out.sweep = 0.4; out.rush = 1;
+      out.rays = 1; out.rise = 1; out.ballS = 0.84; out.tile = ease((b - 5) / 5); out.ball = ease((b - 6) / 9); out.shower = ease((b - 1) / 2); out.shafts = 0.3; out.moons = again ? out.ball : 0; out.sweep = 0.4; out.rush = 1;
       out.drive = 1; out.ripple = 1; out.pace = 0.5 + 0.3 * again; out.bloom = 0.42 + 0.2 * ease(b / 7);
       break;
     }
@@ -188,6 +195,8 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
       out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.logoS = 1.4; out.logoY = 4.6;
       out.hall = 1.05; out.ring = 0.9; out.haze = 0.5; out.rays = 1; out.tile = 1; out.ball = 1; out.shower = 1; out.doors = 1; out.shafts = 0.25; out.moons = again ? 1 : 0;
       out.lasers = 0.45; out.drive = 0.55; out.ripple = 0.8; out.bloom = 0.62;
+      // the ball grows until it fills the hall, and the logo comes nearer with it
+      out.rise = 1; out.ballS = 0.84 + 0.34 * p; out.dist = g.dist * (1.05 - 0.09 * p);
       out.pace = again ? 1 : 0;      // (one gate a bar; two of them from the second drop on)
       break;
     }
@@ -204,7 +213,7 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
 
 /** How far the logo goes down in its own exit, from where the story has it: all of it goes under, the ball too. */
 export function sinkDepth(p: Readonly<Pose>): number {
-  return p.logoY * Math.min(1, Math.abs(p.side)) + Math.max(REACH, (BALL_R + BALL_UP) * Math.min(1, p.ball * 3)) * p.logoS + 0.3;
+  return p.logoY * Math.min(1, Math.abs(p.side)) + Math.max(REACH, (BALL_R * p.ballS + BALL_UP) * Math.min(1, p.ball * 3)) * p.logoS + 0.3;
 }
 
 /** The beats a chapter takes to come in; the drop comes up through the floor inside its first beat. */
@@ -242,7 +251,7 @@ const float LOGO_HD = ${f(DEPTH / 2 + 0.07)};   // half the logo's depth, bevel 
 uniform vec2 uPx;                    // the size in pixels of the picture being drawn (the mirror's is smaller)
 uniform vec3 uR0, uR1, uR2;          // routed palette: ring, lasers, gates/floor
 uniform vec4 uLv;                    // how much light: hall (gates, floor lines, fins), ring, studio, haze
-uniform vec2 uAir;                   // how thick the air is; the wave of light that runs down the hall on the beat
+uniform vec3 uAir;                   // how thick the air is; the wave of light that runs down the hall on the beat; how far up the walls the light has climbed
 uniform float uGateTravel, uGateShape, uRingShape, uRingShapeB, uRingMorph, uRingSpin, uRingPulse, uGateFlash;
 uniform vec2 uSweep, uSweepAmt;      // light sweeps behind the camera: bar sweep, slow sweep
 uniform vec4 uBeamA[NB];             // origin.xyz, brightness
@@ -472,7 +481,7 @@ vec3 floorEmit(vec3 p, float px) {
 }
 
 // The walls behind the fins, and the strips of light on the fins' edges, as a ray meets them (for reflections).
-float finGlow(float z, float y) { return (0.10 + 1.5 * wave(z) + 0.6 * uGateFlash) * exp(-y * 0.16) * gateFade(z) * uLv.x; }
+float finGlow(float z, float y) { return (0.10 + 1.5 * wave(z) + 0.6 * uGateFlash) * exp(-y * mix(0.75, 0.05, uAir.z)) * gateFade(z) * uLv.x; }
 vec3 wallsAlong(vec3 p, vec3 rd, float tMax, float rough) {
   float ax = abs(rd.x);
   if (ax < 1e-3) return vec3(0.0);
@@ -1017,7 +1026,7 @@ void main() {
   float on = mod(n + uBeatIdx, 3.0) < 0.5 ? 1.0 : 0.25;
   float fade = exp(-dist * uAir.x) * smoothstep(GATE_FAR, GATE_FAR + 26.0, vW.z);
   vec3 c = vec3(0.004) + uR2 * (0.03 + 0.12 * exp(-sq((abs(vT.x) - GATE_W) / 4.0))) * (0.35 + uGateFlash + 2.0 * wave(vW.z)) * uLv.x * (0.6 + 0.4 * step(head, 0.0));
-  c += mix(uR0, vec3(1.0), 0.3) * smoothstep(0.12, 0.05, lens) * (0.35 + 2.6 * on * uBeat) * uLv.x;
+  c += mix(uR0, vec3(1.0), 0.3) * smoothstep(0.12, 0.05, lens) * (0.35 + 2.6 * on * uBeat + /* the lamps we sink to in a breakdown */ 6.0 * smoothstep(3.0, 8.0, cameraPosition.y - FLOOR_Y) * (1.0 - uAir.y)) * uLv.x;
   gl_FragColor = vec4(mix(hazeCol() * 1.12, c, fade), 1.0);
 }`;
 
@@ -1398,16 +1407,17 @@ void main() {
   float r;
   if (aKind < 0.5) {
     float ph = fract(aRand.w + uBeads.y * (0.55 + 0.9 * aRand.z));
-    float R = 2.2 + 9.0 * sqrt(aRand.x), y = 8.5 * (1.0 - ph) + 0.05;
+    float from = max(8.5, uLogoH + 6.0);                    // (they come from the depth under the logo, however deep it is)
+    float R = 2.2 + 9.0 * sqrt(aRand.x), y = from * (1.0 - ph) + 0.05;
     R = mix(R, 1.7 + 3.4 * aRand.x, uBeads.w * 0.85);
-    y = mix(y, uLogoH + (y - 4.0) * 0.45, uBeads.w * 0.6);
+    y = mix(y, uLogoH + (y - from * 0.5) * 0.45, uBeads.w * 0.6);
     float an = aRand.y * TAU + uBeads.z * (0.4 + 3.2 / (2.2 + 9.0 * sqrt(aRand.x)));   // (its pace is its own: it does not change with R)
     c = vec3(cos(an) * R * 1.25, FLOOR_Y + y, sin(an) * R * 0.95);
     r = mix(0.06, 0.62, pow(aRand.z, 3.5)) * smoothstep(0.0, 0.06, ph) * smoothstep(aRand.w, aRand.w + 0.15, uBeads.x);
     if (gl_InstanceID < 2) {
       // two giants, one on each side of the logo in turn: the whole hall is in them
       ph = fract(uBeads.y * ${f(HERO_RATE)} + float(gl_InstanceID) * 0.5);
-      y = 9.5 * (1.0 - ph) - 0.4;
+      y = (from + 1.0) * (1.0 - ph) - 0.4;
       c = vec3((float(gl_InstanceID) - 0.5) * 10.4 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
       r = 1.15 * smoothstep(0.0, 0.05, ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
     }
@@ -1613,7 +1623,7 @@ export class Hero extends Base {
     uR1: { value: new THREE.Color(1, 1, 1) },
     uR2: { value: new THREE.Color(1, 1, 1) },
     uLv: { value: new THREE.Vector4(1, 1, 1, 1) },
-    uAir: { value: new THREE.Vector2(0.017, 0) },
+    uAir: { value: new THREE.Vector3(0.017, 0, 0.5) },
     uGateTravel: { value: 0 },
     uGateShape: { value: 0 },
     uRingShape: { value: 0 },
@@ -1842,7 +1852,7 @@ export class Hero extends Base {
     put(new THREE.Mesh(instanced(quad, ns, { aRand: [rnd(ns * 4), 4], aKind: [kind, 1] }), additive(SPARK_VS, SPARK_FS)), 30);
 
     // Beads of chrome, and the crown of drops
-    const BEADS = 110, CROWN = 90, nb = BEADS + CROWN;
+    const BEADS = 160, CROWN = 90, nb = BEADS + CROWN;
     const bk = new Float32Array(nb);
     for (let i = BEADS; i < nb; i++) bk[i] = 1;
     put(new THREE.Mesh(instanced(new THREE.SphereGeometry(1, 24, 16), nb, { aRand: [rnd(nb * 4), 4], aKind: [bk, 1] }), solid(BEAD_VS, BEAD_FS)), 3);
@@ -2108,7 +2118,7 @@ export class Hero extends Base {
     S.uLogoH.value = h;
 
     // ---- the mirror ball behind it ----
-    const face = yaw * 0.5, bz = BALL_BACK * P.logoS, br = BALL_R * P.logoS;
+    const face = yaw * 0.5, bz = BALL_BACK * P.logoS, br = BALL_R * P.ballS * P.logoS;
     S.uBallC.value.set(-Math.sin(face) * bz, FLOOR_Y + h + BALL_UP * P.logoS, -Math.cos(face) * bz, br);
     this.ballSpin = (this.ballSpin + db * TAU / 48 * (1 + 0.35 * Math.min(2, Math.max(0, s.drops - 1)))) % SPIN_WRAPS.laser;
     S.uBall.value.set(this.ballSpin, P.ball);
@@ -2124,7 +2134,7 @@ export class Hero extends Base {
 
     // ---- the light, the air ----
     S.uLv.value.set(P.hall * lit, P.ring * lit, P.studio * (1 - 0.9 * breath), P.haze * (1 - 0.7 * breath));
-    S.uAir.value.set(P.fog, 0.15 + 0.85 * inten * (1 - calm * 0.5));
+    S.uAir.value.set(P.fog, 0.15 + 0.85 * inten * (1 - calm * 0.5), P.rise);
     S.uChop.value = P.chop;
     this.bloom = P.bloom;
     this.split = 0.15 + 0.35 * Math.exp(-since);
