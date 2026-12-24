@@ -539,6 +539,15 @@ test('Dancing Cubes, peak: the bar the letters turn on is the music\'s, counted 
   }
 });
 
+test('Dancing Cubes, peak: the giants come nearer with the dawn, and never stand behind the letters', function () {
+  for (const variant of [0, 1, 2, 3]) for (const p of [0, 1]) {
+    const s = cubes();
+    play(s, 'peak', 0, 12, { length: 64, variant, at: 20, more: { p }, dt: 1 / 30 });
+    const c = s.u.uLogoPos.value.clone().applyMatrix4(s.camera.matrixWorldInverse).applyMatrix4(s.camera.projectionMatrix), w = logoShare(s);
+    for (const i of P.giants) { const v = seen(s, i), r = half(s, i) * 1.4 / v.z / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect; assert.ok(half(s, i) === 0 || Math.abs(v.x - c.x) - r > w * 0.9, 'look ' + variant + ', p ' + p + ': a giant at ' + v.x.toFixed(2) + ', the letters reach ' + w.toFixed(2)); }
+  }
+});
+
 test('Dancing Cubes, outro: the waves settle into a level floor, and on every beat a key goes down', function () {
   const s = cubes();
   const beat = play(s, 'peak', 0, 12, { length: 32 });

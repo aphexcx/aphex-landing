@@ -353,7 +353,7 @@ vec3 air(vec3 d) {
   vec3 c = uColC * 0.03 + uColB * 0.01;
   c += uColB * (0.065 * a12 + 0.22 * pow(max(a12, 0.0), 10.0)) * (0.8 + 0.4 * uBass) * uAir.x;
   float up = d.y * 0.5 + 0.5, s = max(dot(d, uSunDir), 0.0);
-  vec3 w = mix(uColC * 0.015, uColC * 0.10 + uColB * 0.10, smoothstep(0.2, 1.0, up)) + uColB * 0.16 * sq(s * s) + mix(uColA, uColB, 0.4) * 0.5 * pow(max(s, 0.0), 40.0);
+  vec3 w = mix(uColC * 0.015, uColC * 0.10 + uColB * 0.10, smoothstep(0.2, 1.0, up)) + uColB * 0.16 * sq(s * s) + mix(uColA, uColB, 0.4) * 0.36 * pow(max(s, 0.0), 40.0);
   c = mix(c, c * 0.5 + w, uAir.y);
   c += (uColB * 0.13 * exp(-abs(d.y) * 12.0) + uColC * 0.08 * exp(-abs(d.y) * 3.5)) * uAir.z;
   return c * uFog.z + uColB * uFog.w * (0.25 + 0.75 * au * au);
@@ -445,7 +445,7 @@ vec3 full(vec3 c) { // a colour at its strongest, and never so dark that it does
 }
 vec3 letterCol(float h) {
   vec3 c = h < 1.0 ? mix(uColA, full(uColB), h) : mix(full(uColB), full(uColC), min(h - 1.0, 1.0));
-  return c * min(1.0, 0.6 / max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-3)); // the pale ones are held back, so that they stay cubes
+  return c * clamp(0.6 / max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-3), 0.0, 1.6); // each to the same light: the pale ones held back, so that they stay cubes, the deep ones lifted
 }
 
 // what stands on a cube's face: a frame, a grid of nine, rings, rivets; .x: a groove, .y: a plate a little apart
@@ -1431,7 +1431,7 @@ export class DancingCubes implements Scene {
         // on every beat some of them jump, more on the crests; the hats' cubes sparkle
         const jump = ((p.gx[i] * 7 + p.gz[i] * 13 + (beatN % 11 + 11) * 5) % 11) < 2 ? hop * int * (0.25 + 0.6 * crest) * tall : 0;
         h += jump;
-        glow = (crest * crest * 0.7 + 1.2 * jump + (p.fam[i] === 2 ? 0.35 * high * r : 0.12 * mid * r)) * tall;
+        glow = (crest * crest * 0.45 + 1.0 * jump + (p.fam[i] === 2 ? 0.35 * high * r : 0.12 * mid * r)) * tall;
       }
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
@@ -1464,10 +1464,12 @@ export class DancingCubes implements Scene {
     const p = this.plan, t = num(f.t, 0), low = s.chapter === 'outro' ? 1 : 0, dawn = clamp01(this.pose.dawn);
     p.giants.forEach(function (i, n) {
       const o = i * STRIDE, j = i * 3, r = p.rnd[i], side = n % 2 ? 1 : -1, an = (r * 40 + t * 0.09 * (0.5 + r)) * 0.5, sn = Math.sin(an);
-      T[o] = side * (11 + 3.4 * n); T[o + 1] = SEA + 5.2 + 5.5 * r + 0.5 * Math.sin(t * 0.2 + r * 30) - 1.5 * low; T[o + 2] = -27 - 9 * ((n * 0.37) % 1) + 9 * dawn;
+      const far = 27 + 9 * ((n * 0.37) % 1) - 9 * dawn;
+      T[o] = side * far * ((side > 0 ? 0.86 : 0.8) + 0.075 * n); // (clear of the letters, however near they come)
+      T[o + 1] = SEA + 5.2 + 5.5 * r + 0.5 * Math.sin(t * 0.2 + r * 30) - 1.5 * low; T[o + 2] = -far;
       T[o + 3] = p.ice[i] * (1 + 0.05 * hit * int) * (0.85 + 0.4 * dawn) * (1 - low); // (over the floor there is nothing but the night)
       T[o + 4] = p.axis[j] * sn; T[o + 5] = p.axis[j + 1] * sn; T[o + 6] = p.axis[j + 2] * sn; T[o + 7] = Math.cos(an);
-      T[o + 8] = p.fam[i]; T[o + 9] = (0.35 + 1.1 * hit * int) * (1 - 0.6 * low); T[o + 10] = 0; T[o + 11] = 1;
+      T[o + 8] = p.fam[i]; T[o + 9] = 0.2 + 0.6 * hit * int; T[o + 10] = 0; T[o + 11] = 1;
     });
   }
 
@@ -1617,7 +1619,7 @@ export class DancingCubes implements Scene {
     hue /= Math.ceil((this.N - NE) / 6);
     const Bf = full(f.colors.b, this.v0), Cf = full(f.colors.c, this.v1), A = f.colors.a, k1 = clamp01(hue), k2 = clamp01(hue - 1), tint = u.uTint.value;
     tint.set(lerp(lerp(A.r, Bf.x, k1), Cf.x, k2), lerp(lerp(A.g, Bf.y, k1), Cf.y, k2), lerp(lerp(A.b, Bf.z, k1), Cf.z, k2));
-    u.uPale.value = Math.min(1, 0.6 / Math.max(0.2126 * tint.x + 0.7152 * tint.y + 0.0722 * tint.z, 1e-3));
+    u.uPale.value = Math.min(1.6, 0.6 / Math.max(0.2126 * tint.x + 0.7152 * tint.y + 0.0722 * tint.z, 1e-3));
     u.uStudio.value.set(P.studio, 1 - 0.6 * P.studio, P.beat * P.sweep);
     u.uLight.value.set(P.sun, P.lamp * (1 + 0.35 * kick), P.back, P.edge);
     u.uWall.value.set(P.crack, P.field, P.lit, Math.max(0.05, P.lw / 2));
