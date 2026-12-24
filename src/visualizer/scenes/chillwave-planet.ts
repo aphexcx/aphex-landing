@@ -344,7 +344,7 @@ vec2 skin(vec3 n, int q) {
 float bandsAt(float r, float seed, float px) {
   float d = 0.0, w = 0.0, f = 7.0, a = 1.0;
   for (int i = 0; i < 5; i++) { float k = a * (1.0 - smoothstep(0.25, 0.9, px * f)); d += k * n3(vec3(r * f, seed, 3.0 + float(i) * 5.0)); w += a; f *= 2.9; a *= 0.72; }
-  return d / w + 0.5 * (1.0 - 1.0);
+  return d / w;
 }
 // How much ring lies between a point of the planet's skin and the sun
 float ringShade(vec3 n) {
@@ -1252,7 +1252,7 @@ export class ChillwavePlanet implements Scene {
   private baked = false;
   private listening = false;
   private sign: THREE.Mesh; private halo: THREE.Mesh;
-  private stones: THREE.Mesh; private dust: THREE.Mesh; private spray: THREE.Mesh; private sheets: THREE.Mesh; private walls: THREE.Mesh; private moon: THREE.Mesh;
+  private stones: THREE.Mesh; private spray: THREE.Mesh; private sheets: THREE.Mesh; private walls: THREE.Mesh; private moon: THREE.Mesh;
 
   constructor(private getRenderer: () => THREE.WebGLRenderer | null = function () { return pageRenderer; }) {
     this.ground = new THREE.WebGLRenderTarget(BAKE, BAKE, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true,
@@ -1291,7 +1291,7 @@ export class ChillwavePlanet implements Scene {
     this.walls = add(banks, material(NOISE + LAND + LIT + COLUMN + WALL_VS, NOISE + SKY + COLUMN + WALL_FS, water), 9);
     this.sheets = add(many(strip(220, 14), 9, 21), material(NOISE + LIT + COLUMN + SHEET_VS, NOISE + SKY + COLUMN + SHEET_FS, water), 10);
     this.spray = add(many(quad, 26000, 33), material(NOISE + LAND + LIT + STREAK + COLUMN + SPRAY_VS, STREAK_FS, glow), 12);
-    this.dust = add(many(quad, 12000, 55), material(LIT + STREAK + DUST_VS, STREAK_FS, glow), 13);
+    add(many(quad, 12000, 55), material(LIT + STREAK + DUST_VS, STREAK_FS, glow), 13);
     this.baker = new THREE.Scene();
     const bq = new THREE.Mesh(quad, new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BAKE_FS, depthTest: false, depthWrite: false }));
     bq.frustumCulled = false;
