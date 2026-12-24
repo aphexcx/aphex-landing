@@ -1,0 +1,287 @@
+// Chamber's story (src/visualizer/scenes/chamber.ts), without a GPU: what its update() hands to its shaders.
+//  - any chapter can follow any other at any moment, and what is on screen glides there (only the drop cuts);
+//  - a neon ring passes on every beat of the groove, the heavier one on the bar's first, whatever came before;
+//  - its door, its windows and its roof stand where the chapter's progress says, for a chapter of any length;
+//  - its exit works from every chapter, and called off it leaves the show as it was;
+//  - an outro held for minutes is never a black screen; no number is ever broken, whatever a frame holds.
+// Run with `npm test` (esbuild bundles this for node, then node --test runs it).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { AT_REST, Frame } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story } from '../src/visualizer/story';
+import { Chamber, inHall, ride } from '../src/visualizer/scenes/chamber';
+
+type Values = { [name: string]: { value: unknown } };
+interface Inside { u: Values; here: boolean; pass: number; logo: THREE.Mesh; corridor: THREE.Mesh; hall: THREE.Mesh; route: number }
+const inside = function (c: Chamber): Inside { return c as unknown as Inside; };
+const n1 = function (c: Chamber, name: string): number { return inside(c).u[name].value as number; };
+const v4 = function (c: Chamber, name: string): THREE.Vector4 { return inside(c).u[name].value as THREE.Vector4; };
+
+const COLORS = { a: new THREE.Color('#eaf7ff'), b: new THREE.Color('#3fb6ff'), c: new THREE.Color('#1b2dff') };
+const DT = 1 / 60;
+
+/** One scene played by a made-up track: chapters by name and length, a beat clock that starts wherever it likes. */
+class Player {
+  scene = new Chamber();
+  beat: number;
+  time = 0;
+  drops = 0;
+  last: Chapter | null = null;
+  from: Chapter | null = null;
+  move: Partial<Frame> = {};
+  constructor(public bpm = 140, beat0 = 0.37) { this.beat = beat0; this.scene.resize(1920, 1080); this.enter(); }
+  enter(): void { this.scene.enter(); inside(this.scene).route = 0; this.time = 0; this.drops = 0; this.last = null; }
+  frame(chapter: Chapter, into: number, length: number | null, dt = DT): Frame {
+    const phase = this.beat - Math.floor(this.beat), index = Math.floor(this.beat);
+    const kick = chapter !== 'breakdown';
+    const entered = chapter !== this.last;
+    if (entered && chapter === 'drop') this.drops++;
+    const story: Story = {
+      chapter, p: length === null ? 1 - Math.exp(-into / 64) : Math.min(1, into / length), beatsIn: into, beatsLeft: length === null ? null : Math.max(0, length - into),
+      toDrop: chapter === 'build' && length !== null ? Math.max(0, length - into) : null, drops: this.drops, vocal: 0, source: length === null ? 'microphone' : 'decks', entered, from: this.last,
+    };
+    this.last = chapter;
+    const audio = {
+      time: this.time, dt, bpm: this.bpm, beatPos: this.beat, beatPhase: phase, beatIndex: index, beatInBar: ((index % 4) + 4) % 4, barPhase: ((((index % 4) + 4) % 4) + phase) / 4,
+      beat: Math.exp(-phase * 5), kick: kick ? Math.exp(-phase * 8) : 0, bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: kick ? 0.9 : 0.12,
+      dropFlash: chapter === 'drop' ? Math.exp(-into) : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: !kick,
+      onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: chapter === 'drop' && entered, onBreakdown: false, onFalseReturn: false,
+    };
+    return Object.assign({ audio, t: this.time, beats: this.time * this.bpm / 60, travel: 0, dt, colors: COLORS, variant: Math.floor(this.beat / 16), story }, AT_REST, this.move) as unknown as Frame;
+  }
+  /** `beats` of a chapter from `into` on; `each` sees the scene after every frame. */
+  play(chapter: Chapter, beats: number, o: { into?: number; length?: number | null; each?: (into: number) => void } = {}): void {
+    const step = DT * this.bpm / 60, from = o.into || 0, length = o.length === undefined ? beats : o.length;
+    for (let b = 0; b < beats; b += step) {
+      this.scene.update(this.frame(chapter, from + b, length));
+      if (o.each) o.each(from + b);
+      this.beat += step;
+      this.time += DT;
+    }
+  }
+}
+
+function numbers(v: unknown): number[] {
+  return typeof v === 'number' ? [v]
+    : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray()
+    : v instanceof THREE.Color ? [v.r, v.g, v.b]
+    : v instanceof THREE.Matrix3 || v instanceof THREE.Matrix4 ? Array.from(v.elements) : [];
+}
+function broken(c: Chamber): string[] {
+  const u = inside(c).u;
+  return Object.keys(u).filter(function (k) { return numbers(u[k].value).some(function (x) { return !Number.isFinite(x); }); })
+    .concat(numbers(inside(c).logo.matrix).every(Number.isFinite) ? [] : ['the logo']);
+}
+
+test('Chamber: any chapter follows any other: it comes to the right world, and nothing on screen jumps but at the drop', function () {
+  const p = new Player();
+  const at = new THREE.Vector3(), was = new THREE.Vector3();
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to) continue;
+    const what = from + ' to ' + to;
+    p.enter();
+    p.play(from, 13.4, { length: 32 });
+    was.setFromMatrixPosition(inside(p.scene).logo.matrix);
+    let fov = p.scene.camera.fov, worst = 0, passed = -1;
+    p.play(to, 24, { length: 64, into: 3, each: function (into) {
+      assert.deepEqual(broken(p.scene), [], what);
+      const s = inside(p.scene);
+      if (passed < 0 && s.here === inHall(to) && s.pass === 0) passed = into - 3;
+      assert.ok(s.corridor.visible || s.hall.visible, what + ': a world is drawn');
+      at.setFromMatrixPosition(s.logo.matrix);
+      if (to !== 'drop') worst = Math.max(worst, at.distanceTo(was) / Math.max(4, was.length()), Math.abs(p.scene.camera.fov - fov) / 40);
+      was.copy(at);
+      fov = p.scene.camera.fov;
+    } });
+    assert.ok(passed >= 0 && passed < 8.3, what + ': through after ' + passed.toFixed(1) + ' beats');
+    assert.ok(worst < 0.16, what + ': the logo and the lens glide (the worst frame: ' + worst.toFixed(3) + ')');
+  }
+});
+
+test('Chamber: a ring passes on every beat of the groove, the heavier one on the bar, whatever tempo and whatever came before', function () {
+  // a bulkhead's ring stands at (id + 0.5) * 4.5 + scroll; it passes the camera (z = 0) when the scroll is half a bay past a whole one
+  for (const [bpm, before] of [[132, null], [150, null], [174, null], [140, 'intro'], [140, 'breakdown'], [128, 'peak']] as Array<[number, Chapter | null]>) {
+    const p = new Player(bpm, 2.61);
+    if (before) p.play(before, 20.3);
+    let last = NaN, passes = 0, off = 0;
+    p.play('groove', 72, { length: null, each: function (into) {
+      // the scroll starts again every 32 bays: counted on from the frame before
+      const now = n1(p.scene, 'uScroll') / 4.5 - 0.5, bays = last === last ? last + (((now - last) % 32) + 32) % 32 : now, beat = p.beat;
+      if (into > 16 && last === last && Math.floor(bays) !== Math.floor(last)) {
+        passes++;
+        const nearest = Math.round(beat);
+        off = Math.max(off, Math.abs(beat - nearest));
+        const id = ((-Math.floor(bays) - 1) % 32 + 32) % 32;
+        assert.equal(id % 4 === 0, ((nearest % 4) + 4) % 4 === 0, bpm + ' BPM: the heavier ring is the bar\'s');
+      }
+      last = bays;
+    } });
+    assert.ok(passes >= 54 && passes <= 57, bpm + ' BPM after ' + before + ': one ring a beat (' + passes + ' in 56)');
+    assert.ok(off <= DT * bpm / 60 + 1e-6, bpm + ' BPM after ' + before + ': on the beat to the frame (' + off.toFixed(3) + ')');
+  }
+});
+
+test('ride: never backwards, never faster than 1.6 times its rate, and on the clock within four beats', function () {
+  for (let e = -2; e <= 2; e += 0.25) {
+    let pos = 100, clock = 100 + e;
+    for (let i = 0; i < 240; i++) {
+      const next = ride(pos, 0.04, 1, clock + 0.04, 4);
+      assert.ok(next - pos >= 0.02 - 1e-9 && next - pos <= 0.064 + 1e-9);
+      pos = next;
+      clock += 0.04;
+    }
+    const left = ((pos - clock) % 4 + 6) % 4 - 2;
+    assert.ok(Math.abs(left) < 1e-9, 'from ' + e + ' bays off: ' + left);
+  }
+  assert.equal(ride(3, 0, 1, 4.7, 4), 3, 'no beat, no way');
+});
+
+test('Chamber: the door is shut as the story begins, unlocks from the outside in, and is open at its end, however long the intro', function () {
+  for (const length of [4, 16, 34, 128]) {
+    const p = new Player();
+    let open = 0, first = [9, 9, 9, 9];
+    p.play('intro', length, { each: function (into) {
+      const d = v4(p.scene, 'uDoor'), free = v4(p.scene, 'uFree').toArray();
+      if (into / length < 0.6) assert.ok(d.y < 0.05, length + ' beats: shut at ' + (into / length).toFixed(2));
+      assert.ok(d.y >= open - 1e-6, 'it only opens');
+      open = d.y;
+      first = first.map(function (at, i) { return at === 9 && free[i] > 0.5 ? into / length : at; });
+    } });
+    if (length >= 16) {
+      assert.ok(first[3] < first[2] && first[2] < first[1] && first[1] < first[0], length + ' beats: ring by ring ' + first.map(function (x) { return x.toFixed(2); }).join(' '));
+      assert.ok(open > 4.5, length + ' beats: open at the end (' + open.toFixed(2) + ')');
+    }
+    p.play('groove', 8, { length: null });
+    assert.ok(v4(p.scene, 'uDoor').x > 5, 'and behind us in the groove');
+  }
+});
+
+test('Chamber: the drop is there on its first frame, from any chapter, also when a jump lands in the middle of it', function () {
+  for (const from of CHAPTERS) for (const into of [0, 7]) {
+    const p = new Player();
+    p.play(from === 'drop' ? 'peak' : from, 9.2, { length: 32 });
+    p.scene.update(p.frame('drop', into, 16));
+    const s = inside(p.scene);
+    assert.ok(s.here && s.pass === 0 && s.hall.visible && !s.corridor.visible, from + ': in the hall at once');
+    const size = n1(p.scene, 'uLogoS') / (new THREE.Vector3().setFromMatrixPosition(s.logo.matrix).length() * Math.tan(p.scene.camera.fov * Math.PI / 360) * 16 / 9);
+    assert.ok(size > 0.6 && size < 1.15, from + ': the logo as wide as the hall (' + size.toFixed(2) + ' of the frame)');
+    if (into > 0) assert.ok(n1(p.scene, 'uOpen') === 1 && n1(p.scene, 'uFly') > 0.9, 'the roof is long gone');
+  }
+});
+
+test('Chamber: the windows light one after another through a build of any length, and the roof is whole again for it', function () {
+  for (const length of [2, 16, 64]) {
+    const p = new Player();
+    p.play('drop', 16);
+    p.play('breakdown', 40);
+    let lit = -100, cracked = 0;
+    p.play('build', length, { each: function (into) {
+      const front = v4(p.scene, 'uWin').y;
+      assert.ok(front >= lit - 1e-6 && front < 100, 'a front that only moves on: ' + front);
+      lit = front;
+      assert.ok(n1(p.scene, 'uCrack') >= cracked - 1e-6);
+      cracked = n1(p.scene, 'uCrack');
+      if (into > 0.9 * length && length >= 16) assert.equal(n1(p.scene, 'uOpen'), 0, 'whole before it goes again');
+    } });
+    if (length >= 16) assert.ok(lit > 70 && cracked > 0.8, length + ' beats: the last window (' + lit.toFixed(0) + '), the roof about to go');
+  }
+});
+
+test('Chamber: its exit works from every chapter, and called off it leaves the show where its twin is', function () {
+  for (const c of CHAPTERS) {
+    const p = new Player(), twin = new Player();
+    [p, twin].forEach(function (x) { x.play(c, 10, { length: 64 }); });
+    // out to 0.7 and back, against a twin that never left
+    p.play(c, 8, { into: 10, length: 64, each: function (into) { const x = (into - 10) / 8; p.move = { own: true, moment: 'break', moveBeats: 8, exit: 1.4 * Math.min(x, 1 - x) } as Partial<Frame>; } });
+    twin.play(c, 8, { into: 10, length: 64 });
+    p.move = {};
+    [p, twin].forEach(function (x) { x.play(c, 12, { into: 18, length: 64 }); });
+    for (const k of ['uFlood', 'uBlack', 'uGateZ', 'uLogoS']) assert.ok(Math.abs(n1(p.scene, k) - n1(twin.scene, k)) < 1e-6, c + ': ' + k + ' as before');
+    for (const k of ['uRoseAt', 'uWin', 'uCol']) assert.ok(v4(p.scene, k).clone().sub(v4(twin.scene, k)).length() < 1e-6, c + ': ' + k + ' as before');
+    // and all the way
+    let flood = 0;
+    p.play(c, 8, { into: 30, length: 64, each: function (into) {
+      p.move = { own: true, moment: 'phrase', moveBeats: 8, exit: Math.min(1, (into - 29.9) / 7.9) } as Partial<Frame>;
+      assert.deepEqual(broken(p.scene), [], c);
+      const f = n1(p.scene, 'uFlood');
+      assert.ok(f >= flood - 1e-9 && f - flood < 0.12, c + ': the light rises evenly');
+      flood = f;
+    } });
+    assert.ok(flood > 0.95, c + ': flooded at the end (' + flood.toFixed(2) + ')');
+  }
+});
+
+test('Chamber: it comes into its intro out of the dark, and into every other chapter out of its light', function () {
+  for (const c of CHAPTERS) {
+    const p = new Player();
+    p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 0 } as Partial<Frame>;
+    p.scene.update(p.frame(c, 0, 32));
+    assert.equal(n1(p.scene, 'uBlack'), c === 'intro' ? 0 : 1, c);
+    assert.equal(n1(p.scene, 'uFlood'), c === 'intro' ? 0 : 1, c);
+    p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 1 } as Partial<Frame>;
+    p.scene.update(p.frame(c, 1, 32));
+    assert.equal(n1(p.scene, 'uBlack'), 1);
+    assert.equal(n1(p.scene, 'uFlood'), 0);
+  }
+});
+
+test('Chamber: a held outro stays lit and keeps moving, and so does a breakdown of four minutes', function () {
+  const p = new Player(140);
+  p.play('drop', 16);
+  p.play('peak', 20);
+  p.play('outro', 16, { length: 16 });
+  let rise = n1(p.scene, 'uRise'), pos = n1(p.scene, 'uHScroll');
+  for (let minute = 0; minute < 3; minute++) {
+    p.play('outro', 140, { into: 16 + 140 * minute, length: 16 });
+    assert.ok(n1(p.scene, 'uCandle') > 0.99 && v4(p.scene, 'uWin').x > 0.2, 'candles and windows');
+    assert.ok(n1(p.scene, 'uRise') !== rise && n1(p.scene, 'uHScroll') !== pos, 'moving');
+    rise = n1(p.scene, 'uRise');
+    pos = n1(p.scene, 'uHScroll');
+  }
+  const q = new Player(140);
+  q.play('breakdown', 560, { length: 560, each: function () { assert.deepEqual(broken(q.scene), []); } });
+  assert.ok(v4(q.scene, 'uWin').x > 0.9);
+});
+
+test('Chamber: the scene\'s own beat count moves nothing: only the music\'s clock does', function () {
+  const run = function (beats0: number): string {
+    const p = new Player();
+    const frame = p.frame.bind(p);
+    p.frame = function (c, i, l, d) { const f = frame(c, i, l, d); f.beats += beats0; f.travel += beats0 * 3; return f; };
+    p.play('groove', 12, { length: null });
+    p.play('drop', 5, { length: 16 });
+    const u = inside(p.scene).u;
+    return JSON.stringify(Object.keys(u).map(function (k) { return [k, numbers(u[k].value)]; }));
+  };
+  assert.equal(run(0), run(0.4));
+});
+
+const NAN = Number.NaN;
+const ROWS: Array<[string, (f: Frame) => void]> = [
+  ['dt 0', function (f) { f.dt = 0; }],
+  ['a stall', function (f) { f.dt = 0.5; f.audio.beatPos += 40; }],
+  ['NaN in the frame', function (f) { f.t = f.beats = f.travel = f.dt = f.variant = NAN; }],
+  ['NaN in the sound', function (f) { Object.assign(f.audio, { intensity: NAN, beatPos: NAN, beatPhase: NAN, barPhase: NAN, bpm: NAN, beat: NAN, kick: NAN, high: NAN, dropFlash: NAN }); }],
+  ['NaN in the story', function (f) { f.story = Object.assign({}, f.story, { p: NAN, beatsIn: NAN, toDrop: NAN, drops: NAN }); }],
+  ['a chapter of no length', function (f) { f.story = Object.assign({}, f.story, { p: 1, beatsIn: 0, beatsLeft: 0, toDrop: 0 }); }],
+  ['no tempo, silence', function (f) { Object.assign(f.audio, { bpm: 0, intensity: 0, beat: 0, kick: 0 }); }],
+  ['a negative and a huge phrase', function (f) { f.variant = -1e9 - 7; }],
+  ['a clock hours in', function (f) { f.t = 4e4; f.audio.beatPos += 1e6; }],
+  ['a clock before zero', function (f) { f.audio.beatPos = -3.2; }],
+];
+test('Chamber: whatever one frame holds, no number breaks, in it or after it', function () {
+  const p = new Player();
+  for (const [what, bend] of ROWS) for (const c of CHAPTERS) {
+    p.enter();
+    p.play(c, 2, { length: 32 });
+    const f = p.frame(c, 2, 32);
+    f.audio = Object.assign({}, f.audio);
+    bend(f);
+    p.scene.update(f);
+    assert.deepEqual(broken(p.scene), [], what + ' in ' + c);
+    p.play(c, 1, { into: 2, length: 32 });
+    assert.deepEqual(broken(p.scene), [], 'after ' + what + ' in ' + c);
+  }
+});
