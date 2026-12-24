@@ -230,11 +230,12 @@ test('the logo is in the picture in every look of every chapter: small before th
   for (const c of CHAPTERS) for (let variant = 0; variant < 4; variant++) {
     const s = pinned();
     let i0 = 0;
-    // four minutes of it, seen every half second (the page's frames are finer; the ways are slow)
-    for (let sec = 0; sec <= (c === 'drop' ? 6.8 : 240); sec += c === 'drop' ? 1 / 60 : 0.5) {
+    // four minutes of it, looked at twice a second
+    const dt = c === 'drop' ? 1 / 60 : 0.1;
+    for (let sec = 0; sec <= (c === 'drop' ? 6.8 : 240); sec += dt) {
       const n = sec * 140 / 60;
-      s.update(frame(140, 64 + n, i0++ ? 0.1 : 0, story(c, { beatsIn: n, p: c === 'drop' ? n / 16 : Math.min(1, sec / 240), entered: i0 === 1 }), { variant }));
-      if (c === 'drop' && n < 3) continue; // it is on its way up
+      s.update(frame(140, 64 + n, i0++ ? dt : 0, story(c, { beatsIn: n, p: c === 'drop' ? n / 16 : Math.min(1, sec / 240), entered: i0 === 1 }), { variant }));
+      if (c === 'drop' ? n < 3 : i0 % 5) continue; // (in the drop's first beats it is on its way up)
       const [l, r, b, t] = onScreen(s), w = (r - l) / 2;
       assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + variant + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
       if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + variant + ': it is ' + w.toFixed(2) + ' of the screen');
@@ -246,9 +247,10 @@ test('the logo is in the picture in every look of every chapter: small before th
 test('the torii in the lake and the moon keep clear of the logo, in every look, while a chapter holds', function () {
   for (const c of ['intro', 'breakdown', 'outro'] as Chapter[]) for (let variant = 0; variant < 4; variant++) {
     const s = pinned();
-    for (let sec = 0; sec <= 240; sec += 0.5) {
-      const n = sec * 140 / 60;
-      s.update(frame(140, 64 + n, sec ? 0.1 : 0, story(c, { beatsIn: n, p: Math.min(1, sec / 240) }), { variant }));
+    for (let i = 0; i <= 2400; i++) {
+      const sec = i / 10, n = sec * 140 / 60;
+      s.update(frame(140, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: n, p: Math.min(1, sec / 240) }), { variant }));
+      if (i % 5) continue;
       const [l, r] = onScreen(s), m = uniform(s, 'uMoon');
       const moon = new THREE.Vector3(Math.sin(m[0]) * Math.cos(m[1]), Math.sin(m[1]), -Math.cos(m[0]) * Math.cos(m[1])).multiplyScalar(300).add(s.camera.position).project(s.camera);
       if (c !== 'intro' && m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + variant + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
