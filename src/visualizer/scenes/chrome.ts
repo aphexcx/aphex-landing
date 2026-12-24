@@ -295,19 +295,19 @@ float fogAmt(float dist) { return 1.0 - exp(-dist * uAir.x); }
 // ---- What comes round on a clock that wraps: its size, its light and its place, as plain functions, so that a test can
 // ---- ask them on both sides of the wrap (test/chrome-wrap.test.ts turns this text into its own functions).
 // a floating bead, ph of its way up: its size (z: its own number) and its height over the surface (pull: into the build's orbit)
-float beadSize(float ph, float z) { return mix(0.06, 0.62, pow(z, 3.5)) * smoothstep(0.0, 0.06, ph); }
+float beadSize(float ph, float z) { return mix(0.06, 0.62, pow(z, 3.5)) * smoothstep(0.0, 0.06, ph) * (1.0 - smoothstep(0.90, 1.0, ph)); }
 float beadY(float ph, float from, float logo, float pull) { return mix(from * (1.0 - ph) + 0.05, logo + (from * (1.0 - ph) + 0.05 - from * 0.5) * 0.45, pull * 0.6); }
-// the two giants
-float giantSize(float ph) { return 1.15 * smoothstep(0.0, 0.05, ph); }
-float giantY(float ph, float from) { return (from + 1.0) * (1.0 - ph) - 0.4; }
+// the two giants: they melt all the way into the surface
+float giantSize(float ph) { return 1.15 * smoothstep(0.0, 0.05, ph) * (1.0 - smoothstep(0.95, 1.0, ph)); }
+float giantY(float ph, float from) { return (from + 2.6) * (1.0 - ph) - 1.6; }
 // how tall the fins and the trusses stand at this z
-float hallGrow(float z) { return 1.0; }
+float hallGrow(float z) { return smoothstep(GATE_FAR, GATE_FAR + 22.0, z); }
 // dust near a side of its box (u: -0.5..0.5 across it)
-float dustEdge(float u) { return 1.0; }
+float dustEdge(float u) { return 1.0 - smoothstep(0.42, 0.5, abs(u)); }
 // a falling spark, t seconds into its life
-float sparkFade(float t, float life) { return 1.0 - smoothstep(1.5, life, t); }
+float sparkFade(float t, float life) { return smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(1.5, life, t)); }
 // the wave of light, at phase f of the beat
-float waveLine(float z, float f) { return exp(-pow(abs(z - mix(-64.0, 26.0, f)) / 7.0, 2.0)); }
+float waveLine(float z, float f) { return exp(-pow(abs(z - mix(-92.0, 40.0, f)) / 7.0, 2.0)); }
 // a small ball under the ceiling
 float moonSize(float z) { return 1.35 * smoothstep(GATE_FAR + 4.0, GATE_FAR + 30.0, z); }
 
@@ -349,7 +349,7 @@ float gateInside(vec2 q) {
   float rect = step(p.x, GATE_W) * step(p.y, GATE_H) * step(p.x + p.y, GATE_W + GATE_H - c);
   float cy = GATE_H - GATE_W;
   float arch = step(p.x, GATE_W) * (p.y < cy ? 1.0 : step(length(p - vec2(0.0, cy)), GATE_W));
-  return mix(rect, arch, step(1.5, uGateShape));
+  return mix(rect, arch, smoothstep(1.0, 2.0, uGateShape));
 }
 vec3 gateEmit(vec2 q, float z, float w) {
   float d = gateDist(q);
@@ -663,6 +663,7 @@ const FLOOR_FS = /* glsl */ `
 uniform sampler2D uRefl;
 uniform vec4 uRip[NRIP];             // x, z, age in seconds, strength
 uniform float uChop, uSide;          // how restless the surface is; 1, or -1 under the floor
+uniform float uThrough;              // 1 as the camera goes through it: then it is a perfect mirror, so the two halves of the picture are alike and can change places
 varying vec3 vW;
 void main() {
   vec3 p = vW;
@@ -685,7 +686,7 @@ void main() {
   n += vec2(-0.6, 0.8) * cos(dot(p.xz, vec2(-0.6, 0.8)) * 1.4 - t * 1.1) * 0.8;
   n += vec2(0.28, -0.96) * cos(dot(p.xz, vec2(0.28, -0.96)) * 2.3 + t * 1.6 + n.x) * 0.6;
   n += vec2(-0.96, -0.28) * cos(dot(p.xz, vec2(-0.96, -0.28)) * 3.7 - t * 2.1 + n.y) * 0.45;
-  n *= uChop * 0.16 * far;
+  n *= uChop * 0.16 * far * (1.0 - uThrough);
   float crest = 0.0;
   for (int i = 0; i < NRIP; i++) {
     vec4 r = uRip[i];
@@ -693,15 +694,15 @@ void main() {
     vec2 e = (p.xz - r.xy) * vec2(0.72, 1.0);
     float rr = length(e), w = 0.45 + r.z * 0.5 + px, x = (rr - 0.6 - r.z * 8.5) / w;
     float env = r.w * exp(-x * x) * exp(-r.z * 0.9) * exp(-dist * 0.03);
-    n += e / max(rr, 1e-3) * env * sin(clamp(x, -3.0, 3.0) * 4.0) * 0.30;
+    n += e / max(rr, 1e-3) * env * sin(clamp(x, -3.0, 3.0) * 4.0) * 0.30 * (1.0 - uThrough);
     crest += env * (0.5 + 0.5 * cos(clamp(x, -3.0, 3.0) * 4.0));
   }
   // ---- what it mirrors
   float fres = pow(1.0 - clamp(v.y, 0.0, 1.0), 4.0);
-  float refl = mix(0.42, 1.0, fres) * gloss * (1.0 - seam * 0.7);
+  float refl = mix(mix(0.42, 1.0, fres) * gloss * (1.0 - seam * 0.7), 1.0, uThrough);
   vec3 nv = mat3(viewMatrix) * vec3(n.x, 0.0, n.y);
   vec2 uv = gl_FragCoord.xy / uPx + nv.xy * vec2(0.22, 0.30 * uSide) * (1.0 - 0.6 * fres);
-  float rough = (1.0 - gloss) * 3.0 + clamp(length(n) * 2.0, 0.0, 1.6);
+  float rough = ((1.0 - gloss) * 3.0 + clamp(length(n) * 2.0, 0.0, 1.6)) * (1.0 - uThrough);
   vec3 m = vec3(0.0);
   for (int i = 0; i < 3; i++) m += textureLod(uRefl, clamp(uv + vec2(0.0, (float(i) - 1.0) * 0.0016 * (1.0 + rough)), 0.001, 0.999), rough).rgb;
   m = min(m / 3.0, vec3(12.0));
@@ -719,12 +720,13 @@ void main() {
     float net = pow(max(0.0, 1.0 - abs(vnoise(p.xz * 0.55 + n * 5.0 + t * 0.13) - vnoise(p.xz * 0.55 + 31.7 - n * 5.0 - t * 0.11)) * 5.0), 6.0);
     em += mix(uR0, uR2, 0.4) * net * 0.10 * liquid * exp(-dist * 0.05) * uLv.w;
   }
-  vec3 c = vec3(0.004) + uR2 * 0.002 + m * refl + em;
+  vec3 c = m * refl + (vec3(0.004) + uR2 * 0.002 + em) * (1.0 - uThrough);
   gl_FragColor = vec4(mix(c, hazeCol() * 1.12, fogAmt(dist)), 1.0);
 }`;
 
 // The chrome itself.
 const LOGO_VS = /* glsl */ `
+uniform float uPast, uThrough;
 varying vec3 vW, vN, vO, vON, vTx, vTy;
 void main() {
   vO = position;
@@ -736,20 +738,33 @@ void main() {
   vTx = m * vec3(1.0, 0.0, 0.0);
   vTy = m * vec3(0.0, 1.0, 0.0);
   gl_Position = projectionMatrix * viewMatrix * w;
+  if (uPast > 0.5) {
+    // the half past the surface: nothing while the surface is a mirror; else over the floor that lies before it (its
+    // own near and far kept in order)
+    if (uThrough < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    else gl_Position.z = mix(-gl_Position.w, gl_Position.z, 0.02);
+  }
 }`;
 
 const LOGO_FS = /* glsl */ `
-uniform float uRim, uTile, uHeat, uMirror;   // uMirror: how much darker it is in the picture the floor mirrors
+uniform float uRim, uTile, uHeat;
+uniform float uMirror, uInMirror;    // in the picture the floor mirrors: how much darker the logo is there; 1 while that picture is drawn
+uniform float uPast, uThrough;       // 1: this is the half past the surface; how much of it is seen through it, in place of a mirror image
 uniform vec2 uBall;                  // the mirror ball's turn; how much of it is there
 uniform vec3 uLightP[3];
 uniform vec3 uLightC[3];
 varying vec3 vW, vN, vO, vON, vTx, vTy;
 
 void main() {
-  // only what is on this side of the mirror
-  if (vW.y < FLOOR_Y) discard;
-  vec3 N = normalize(vN);
-  vec3 V = normalize(cameraPosition - vW);
+  // each half on its own side of the mirror; the near one's mirror image dissolves as the far one comes through
+  bool past = uPast > 0.5;
+  if (past ? vW.y >= FLOOR_Y : vW.y < FLOOR_Y) discard;
+  if (uInMirror * uThrough > 0.0 && hash21(gl_FragCoord.xy) < uThrough) discard;
+  // the far half stands in the same hall turned over: it is lit as it will be when the picture turns over
+  vec3 flipY = vec3(1.0, past ? -1.0 : 1.0, 1.0);
+  vec3 P = vec3(vW.x, past ? 2.0 * FLOOR_Y - vW.y : vW.y, vW.z);
+  vec3 N = normalize(vN) * flipY;
+  vec3 V = normalize(cameraPosition - vW) * flipY;
   float capness = smoothstep(0.6, 0.95, abs(vON.z));
   vec3 emit = vec3(0.0);
   float rough = 0.02;
@@ -761,7 +776,7 @@ void main() {
     float e = 0.012;
     vec2 g = vec2(logoDist(vO.xy + vec2(e, 0.0)) - logoDist(vO.xy - vec2(e, 0.0)),
                   logoDist(vO.xy + vec2(0.0, e)) - logoDist(vO.xy - vec2(0.0, e))) / (2.0 * e);
-    vec3 tx = normalize(vTx), ty = normalize(vTy);
+    vec3 tx = normalize(vTx) * flipY, ty = normalize(vTy) * flipY;
     if (uTile > 0.0 && vON.z > 0.0) {
       // the letters as windows on a turning mirror ball: its tiles run through them, each a small flat mirror
       vec2 ang = vec2(vO.x / 5.4 + uBall.x, vO.y / 5.4) * (BALL_CELLS / TAU);
@@ -814,13 +829,13 @@ void main() {
   vec3 F0 = mix(vec3(0.92), vec3(0.92) * mix(vec3(1.0), uR0, 0.18), 0.6);
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - ndv, 5.0);
   // widen the reflection by its footprint on screen, so thin lights do not sparkle
-  vec3 tw = traceWorld(vW, R, rough + min(length(fwidth(R)), 0.5) * 0.6 * (1.0 - 0.8 * uTile));
+  vec3 tw = traceWorld(P, R, rough + min(length(fwidth(R)), 0.5) * 0.6 * (1.0 - 0.8 * uTile));
   vec3 col = tw * F * tint;
-  if (mirrors > 0.0) col = mix(col, col * 0.55 + tileLight(vW, R, tileH) * 0.75, mirrors);
+  if (mirrors > 0.0) col = mix(col, col * 0.55 + tileLight(P, R, tileH) * 0.75, mirrors);
 
   // coloured lights moving round the logo
   for (int i = 0; i < 3; i++) {
-    vec3 L = uLightP[i] - vW;
+    vec3 L = uLightP[i] - P;
     float dl = length(L);
     L /= max(dl, 1e-4);
     vec3 H = L + V;
@@ -831,7 +846,7 @@ void main() {
   }
   // light shafts falling on the top faces
   for (int i = 0; i < NS; i++) {
-    vec3 L = uSpotA[i].xyz - vW;
+    vec3 L = uSpotA[i].xyz - P;
     float dl = length(L);
     L /= max(dl, 1e-4);
     float cs = dot(-L, uSpotB[i].xyz);
@@ -846,7 +861,7 @@ void main() {
   for (int i = 0; i < NB; i++) {
     float hit = uBeamL[i].y * uBeamA[i].w;
     if (hit < 0.01) continue;
-    vec3 e = vW - (uBeamA[i].xyz + uBeamB[i].xyz * uBeamL[i].x);
+    vec3 e = P - (uBeamA[i].xyz + uBeamB[i].xyz * uBeamL[i].x);
     float d2 = dot(e, e) / max(uLogoS * uLogoS, 1e-3);
     vec3 bc = mix(uR1, uR0, uBeamB[i].w);
     float lit = 0.35 + 0.65 * max(dot(N, -uBeamB[i].xyz), 0.0) + 1.2 * pow(1.0 - ndv, 2.0);
@@ -860,7 +875,7 @@ void main() {
   // its own move: the metal is hot where it cuts the mirror (its reflection meets it there at a seam of light)
   if (uSink.x > 0.0) emit += mix(uR0, vec3(1.0), 0.5) * exp(-sq((vW.y - FLOOR_Y) / 0.07)) * 1.4 * uSink.x;
   col += emit;
-  gl_FragColor = vec4(min(col, vec3(24.0)) * (1.0 - uMirror), 1.0);
+  gl_FragColor = vec4(min(col, vec3(24.0)) * (1.0 - uMirror), past ? uThrough : 1.0);
 }`;
 
 // Gates: one quad per gate, drawn as glowing outlines with lamps, and shutters of light that slam open on the bar.
@@ -914,7 +929,7 @@ void main() {
     float leaf = smoothstep(gap - 0.02, gap + 0.06, ax) * inside;
     float sy = abs(fract(vQ.y / 0.7) - 0.5) * 0.7, sw = 0.035 + pw;
     float slat = exp(-sy * sy / (sw * sw)) * 0.035 / sw * (0.6 + 0.4 * hash21(vec2(floor(vQ.y / 0.7), vK)));
-    float edge = exp(-sq((ax - gap - 0.05) / (0.05 + pw))) * step(0.02, 1.0 - open) * smoothstep(0.0, 0.08, open);
+    float edge = exp(-sq((ax - gap - 0.05) / (0.05 + pw))) * (1.0 - smoothstep(0.9, 1.0, open)) * smoothstep(0.0, 0.08, open);
     float bang = open * (1.0 - open) * 4.0;
     c += (uR2 * slat * (0.5 + 1.6 * bang) + mix(uR0, vec3(1.0), 0.4) * edge * (0.8 + 2.4 * bang)) * leaf * uDoors * uLv.x * (0.4 + 0.6 * smoothstep(-70.0, -20.0, vZ));
   }
@@ -929,7 +944,7 @@ varying vec2 vF;                     // from the inner edge outwards; the fin's 
 void main() {
   float side = mod(aFin, 2.0) < 0.5 ? -1.0 : 1.0, k = floor(aFin * 0.5);
   float z = GATE_FAR + mod(k * 6.0 + uGateTravel, GATE_SP * float(NG));
-  vec3 p = vec3(side * (FIN_X + (position.x + 0.5) * 2.6), FLOOR_Y + (position.y + 0.5) * (HALL_H + 2.0), z + position.z * 0.5);
+  vec3 p = vec3(side * (FIN_X + (position.x + 0.5) * 2.6), FLOOR_Y + (position.y + 0.5) * (HALL_H + 2.0) * hallGrow(z), z + position.z * 0.5);   // (it grows out of the haze)
   vF = vec2(position.x + 0.5, aFin);
   vN = vec3(normal.x * side, normal.y, normal.z);
   vW = p;
@@ -1015,7 +1030,7 @@ varying vec3 vW;
 varying vec2 vT;
 void main() {
   float z = GATE_FAR + mod(aGate * GATE_SP + 6.0 + uGateTravel, GATE_SP * float(NG));
-  vec3 p = vec3(position.x * WALL_X * 2.0, FLOOR_Y + HALL_H - 1.0 + position.y * 2.2, z);
+  vec3 p = vec3(position.x * WALL_X * 2.0, FLOOR_Y + HALL_H - 1.0 + position.y * 2.2 * hallGrow(z), z);
   vT = vec2(p.x, position.y * 2.2);
   vW = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -1194,7 +1209,7 @@ void main() {
   rayOf(o, d, col, wide);
   float t = hallHit(o, d, face);
   vec3 p = o + d * t;
-  float s = (0.16 + t * 0.022) * (1.0 + 2.4 * wide) * step(0.97, uRay.z) * step(face, 1.5);
+  float s = (0.16 + t * 0.022) * (1.0 + 2.4 * wide) * smoothstep(0.9, 1.0, uRay.z) * step(face, 1.5);
   vec2 q = position.xy;
   // stretched by the angle it lands at
   float slant = 1.0 / max(face < 0.5 ? abs(d.y) : abs(d.x), 0.28);
@@ -1269,6 +1284,7 @@ void main() {
   vec3 box = vec3(30.0, 13.0, 34.0);
   vec3 drift = vec3(sin(aRand.w * 6.28) * 0.25, 0.12 + aRand.w * 0.1, cos(aRand.w * 9.0) * 0.2) * uTime;
   vec3 p = mod(position + drift + box * 0.5, box) - box * 0.5;
+  float edge = dustEdge(p.x / box.x) * dustEdge(p.y / box.y) * dustEdge(p.z / box.z);
   p.y += FLOOR_Y + box.y * 0.5;
   p.z -= 2.0;
   float lit = 0.06 * uLv.w;
@@ -1291,7 +1307,7 @@ void main() {
   lit += beam * 2.2;
   lc = mix(lc, uR1, clamp(beam, 0.0, 1.0));
   float tw = 0.55 + 0.45 * sin(uTime * (2.0 + aRand.x * 4.0) + aRand.y * 30.0);
-  vC = lc * lit * tw * (0.6 + 1.4 * uHigh * aRand.z);
+  vC = lc * lit * tw * (0.6 + 1.4 * uHigh * aRand.z) * edge;
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_PointSize = clamp((1.0 + aRand.z * 2.2) * uPx.y / 1080.0 * 18.0 / max(-mv.z, 0.1), 1.0, 8.0);
   gl_Position = projectionMatrix * mv;
@@ -1309,7 +1325,7 @@ void main() {
 // Star glints on the letters' corners: they fire when a sweep's reflection crosses them.
 const GLINT_VS = /* glsl */ `
 attribute float aSeed;
-uniform float uBeatIdx;
+uniform float uBeatIdx, uThrough;
 varying float vB;
 varying vec3 vC;
 void main() {
@@ -1325,7 +1341,7 @@ void main() {
   g += step(0.84, fract(aSeed * 7.13 + uBeatIdx * 0.618)) * uKick * uInt * 0.8;
   g += uDrop * step(0.6, aSeed) * 0.5;
   // a corner that looks away has none, and one going under the mirror goes out as it reaches the floor
-  g *= smoothstep(0.0, 0.3, dot(n, V)) * smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y) * uLv.z;
+  g *= smoothstep(0.0, 0.3, dot(n, V)) * smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y) * uLv.z * (1.0 - uThrough);
   vB = g;
   vC = mix(vec3(1.0), uR0, 0.3);
   vec4 mv = viewMatrix * w;
@@ -1499,7 +1515,7 @@ void main() {
   float moon = step(0.5, aBall), i = aBall - 1.0;
   // the small ones hang in two rows, a pair to every gate, and roll by with the hall; they come down out of the trusses
   float side = mod(i, 2.0) < 0.5 ? -1.0 : 1.0, z = GATE_FAR + mod(floor(i * 0.5) * GATE_SP + 6.0 + uGateTravel, GATE_SP * float(NG));
-  vec4 ball = moon < 0.5 ? uBallC : vec4(side * (mod(i, 4.0) < 1.5 ? 9.4 : 5.9), FLOOR_Y + mix(HALL_H + 2.5, mod(i, 4.0) < 1.5 ? 8.9 : 11.0, uMoons), z, moonSize(z));
+  vec4 ball = moon < 0.5 ? uBallC : vec4(side * (mod(i, 4.0) < 1.5 ? 9.4 : 5.9), FLOOR_Y + mix(HALL_H + 2.5, mod(i, 4.0) < 1.5 ? 8.9 : 11.0, uMoons), z, moonSize(z) * smoothstep(0.0, 0.3, uMoons));
   float m = moon < 0.5 ? clamp(uBall.y * 1.8 - aRand.x * 0.8, 0.0, 1.0) : step(0.002, uMoons);
   float k = m * m * (3.0 - 2.0 * m), off = 1.0 - k;
   vec3 n = aDir;
@@ -1677,6 +1693,8 @@ export class Hero extends Base {
     uRayBall: { value: 0 },
     uWheel: { value: new THREE.Vector2() },
     uMirror: { value: 0 },
+    uInMirror: { value: 0 },
+    uThrough: { value: 0 },
     uRip: { value: [] as THREE.Vector4[] },
     uChop: { value: 0 },
     uSide: { value: 1 },
@@ -1789,10 +1807,13 @@ export class Hero extends Base {
 
     // The logo
     const geo = logoGeometry({ depth: DEPTH, bevel: 0.07 });
-    this.logo = new THREE.Mesh(geo, solid(LOGO_VS, LOGO_FS));
+    this.logo = new THREE.Mesh(geo, solid(LOGO_VS, LOGO_FS, { uPast: { value: 0 } }));
+    const farHalf = solid(LOGO_VS, LOGO_FS, { uPast: { value: 1 } });
+    farHalf.transparent = true;
     this.logoRig.matrixAutoUpdate = false;
     this.scene.add(this.logoRig);
     put(this.logo, 0, 0, this.logoRig);
+    put(new THREE.Mesh(geo, farHalf), 8, 1, this.logoRig);
 
     // The floor: a mirror
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2).translate(0, FLOOR_Y, 0), solid(SKY_VS, FLOOR_FS));
@@ -1886,9 +1907,9 @@ export class Hero extends Base {
     tiles(40, 0);
     for (let i = 1; i <= NM; i++) tiles(14, i);
     const nt = which.length;
-    put(new THREE.Mesh(instanced(quad, nt, { aDir: [new Float32Array(td), 3], aRand: [rnd(nt * 4), 4], aBall: [new Float32Array(which), 1] }), solid(TILE_VS, TILE_FS)), 1);
+    put(new THREE.Mesh(instanced(quad, nt, { aDir: [new Float32Array(td), 3], aRand: [rnd(nt * 4), 4], aBall: [new Float32Array(which), 1] }), solid(TILE_VS, TILE_FS)), 2);
     this.core = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), solid(SKY_VS, CORE_FS));
-    put(this.core, 2);
+    put(this.core, 1);   // (before the tiles: it hides those on the far side)
 
     // Dust
     const DUST = 3200;
@@ -2027,7 +2048,7 @@ export class Hero extends Base {
     // the one laser of the intro, on the logo; it is this beam that shatters on the hit. (It is held for two beats and no
     // longer: when the DJ loops them the light comes back and the roll goes on.)
     const near = s.chapter === 'build' && s.toDrop !== null && s.toDrop < 2;
-    this.breathFor = near ? this.breathFor + db : Math.max(0, this.breathFor - db);
+    this.breathFor = near ? Math.min(2.4, this.breathFor + db) : Math.max(0, this.breathFor - 2 * db);
     const hold = near && this.breathFor < 2.4 ? 1 : 0;
     this.breath = first ? hold : this.breath + (hold - this.breath) * (1 - Math.exp(-db * (inDrop ? 20 : 6)));
     const breath = this.breath, lit = 1 - 0.95 * breath;
@@ -2092,7 +2113,9 @@ export class Hero extends Base {
     // ---- the camera ----
     this.drift = (this.drift + dt * (0.25 + 0.75 * inten));
     const yaw = P.yaw + Math.sin(this.drift * 0.21) * 0.05;
-    const camH = Math.max(0.05, (P.camH + Math.sin(this.drift * 0.17 + 1.0) * 0.12) * away);
+    // (its true height over the surface, below 0 under it; the lens itself keeps a hair's breadth off the floor)
+    const trueH = (P.camH + Math.sin(this.drift * 0.17 + 1.0) * 0.12) * Math.max(-1, Math.min(1, P.side));
+    const camH = Math.max(0.05, Math.abs(trueH));
     const dist = P.dist - kick * 0.3;
     this.camera.position.set(Math.sin(yaw) * dist, FLOOR_Y + camH, Math.cos(yaw) * dist);
     // right at the surface it looks level, so the hall and its mirror image change places unseen
@@ -2107,7 +2130,12 @@ export class Hero extends Base {
       this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     }
     S.uSide.value = up ? 1 : -1;
-    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -S.uSide.value * camH * 3.2)), 1, 2.4 * Math.exp(-since * 7));
+    // close to the surface it is no mirror to the logo: its half beyond it is seen through it, so the frame that turns the
+    // picture over shows the same whole logo as the one before
+    const through = 1 - ease(away / 0.35);
+    S.uThrough.value = through;
+    const aim = ease(away / 0.8);                              // (what is aimed at the logo turns over with it: it is dark at the surface)
+    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -trueH * 3.2)), 1, 2.4 * Math.exp(-since * 7));
 
     // ---- the logo: hovers, sways, faces the camera; a shove on the kick; it spins in the build ----
     // (whole turns, faster and faster, each one from a beat to a beat with a look at us before it: it faces the front on
@@ -2267,7 +2295,7 @@ export class Hero extends Base {
         const keep = i % 3 === 0 ? 1 : Math.min(1, Math.max(0, (inten - 0.3) / 0.35)) * (1 - P.slow);
         bright = P.lasers * (keep * (0.12 + 0.5 * inten * (0.35 + 0.65 * on * (0.4 + 0.6 * a.beat))) + bang * 0.2 * keep);
       }
-      S.uBeamA.value[i].set(o.x, o.y, o.z, bright * this.amt[i]);
+      S.uBeamA.value[i].set(o.x, o.y, o.z, bright * this.amt[i] * (was === LOCKED || was === HUNTING ? aim : 1));
       S.uBeamB.value[i].set(d.x, d.y, d.z, i % 4 === 0 ? 0.85 : 0);
       S.uBeamL.value[i].set(len, hit, reach);
     }
@@ -2321,7 +2349,8 @@ export class Hero extends Base {
     const bd = S.uBeads.value;
     const floated = bd.y + db * (0.012 + 0.03 * P.vortex);
     if (P.beads > 0.9 && P.vortex < 0.05) for (let i = 0; i < 2; i++) { // a giant melts into the surface
-      const was = bd.y * HERO_RATE + i * 0.5 + 0.06, then = floated * HERO_RATE + i * 0.5 + 0.06;
+      const melt = 1.6 / (Math.max(8.5, S.uLogoH.value + 6) + 2.6);   // (giantY: this much of its way is left when its middle is in the surface)
+      const was = bd.y * HERO_RATE + i * 0.5 + melt, then = floated * HERO_RATE + i * 0.5 + melt;
       if (Math.floor(then) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
     bd.set(P.beads * (1 - 0.85 * breath), floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
@@ -2346,13 +2375,14 @@ export class Hero extends Base {
       m.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld);
       m.matrixWorldInverse.copy(m.matrixWorld).invert();
       px.set(this.refl.width, this.refl.height);
+      this.S.uInMirror.value = 1;
       this.S.uMirror.value = 0.65 * this.shown.cool;   // (under the floor the logo's other self stays in the background)
       r.setRenderTarget(this.refl);
       r.setClearColor(0x000000, 1);
       r.clear();
       r.render(this.scene, m);
       r.setRenderTarget(back);
-      this.S.uMirror.value = 0;
+      this.S.uMirror.value = this.S.uInMirror.value = 0;
     }
     px.copy(U.uRes.value);
   }
