@@ -613,8 +613,8 @@ function setUp(restored: () => void): Stage {
   /** A shader that would not compile or link draws nothing, and three says so only in its diagnostics. */
   function runs(mat: THREE.Material): boolean { return programRuns(renderer.getContext(), renderer.properties, mat); }
 
-  /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
-  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
+  /** The page's own passes: the two scene pictures mixed, the bloom, the rush, the final pass to the screen. `all`: also one this frame has no use for, so that its program is ready before the show. */
+  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev'], all = false): void {
     const v = director.view;
     mixer.set(v.style, prev || v.over ? v.p : 1, v.seed, v.beats, W, H, v.phase, v.over); // v.phase: where in its beat the MIX began (push steps on the music's beats)
     // The plain story over the picture (as it is, for a show with its own), and the sound as the shows on screen hear it
@@ -638,7 +638,7 @@ function setUp(restored: () => void): Stage {
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
     fu.uFlashCol.value.copy(cur.frame.colors.a);
     fu.uExposure.value = (0.75 + 0.2 * h.intensity) * page.light;
-    if (fu.uRush.value > 0 || !warm.done) { // (its program is made ready with the scenes')
+    if (fu.uRush.value > 0 || all) {
       renderer.setRenderTarget(rtRush);
       renderer.render(rushScene, quadCam);
     }
@@ -682,7 +682,7 @@ function setUp(restored: () => void): Stage {
         materials(s, function (m) { if (!runs(m)) ok = false; });
         return ok;
       },
-      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev); },
+      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, true); },
       drop: function (s: Scene): void { faults++; director.markBroken(s, a); },
     });
   }

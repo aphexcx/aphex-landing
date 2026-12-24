@@ -158,6 +158,8 @@ test('the rush is drawn only where it can be seen: not through the tail of a pea
   for (let r = 0; r < 0.4; r += 0.0005) assert.ok(rushSeen(r + 0.0005) - rushSeen(r) < 0.0006 && rushSeen(r) >= 0 && rushSeen(r) <= r);
   const main = readFileSync('src/visualizer/main.ts', 'utf8');
   assert.equal(main.split('page.rush').length - 1, 1); assert.ok(main.indexOf('rushSeen(page.rush)') > 0);
+  // and the warm-up draws the pass all the same: its program is not compiled in the first build of the night
+  assert.ok(/shared: function \(\): void \{[^}]*composite\([^)]*, true\)/.test(main) && main.indexOf('if (fu.uRush.value > 0 || all)') > 0);
 });
 
 test('at a hand-over the page\'s look goes from the one show\'s to the other\'s without a jump, and the leaving story runs on', function () {
