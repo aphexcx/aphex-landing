@@ -271,10 +271,40 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
   const plain = fresh();
   for (let x = 62; x < 66; x += STEP) plain.update(at(track, x));
   assert.ok(Math.abs(eye(s).length() - eye(plain).length()) < 0.5, 'and drops as ever');
+  // a loop in any chapter: nothing on screen is thrown back
+  for (const chapter of CHAPTERS) {
+    if (chapter === 'drop') continue;
+    const l = fresh(), t2: Track = [[chapter, 64]];
+    let pos: Float32Array | null = null, size = l.size.slice(), e = eye(l), heard = 20;
+    for (let n = 0; n < 6; n++) for (let x = 24; x < 28; x += STEP, heard += STEP) {
+      const f = at(t2, x, { t: heard * 60 / BPM });
+      Object.assign(f.audio, { beatPos: 100 + heard, beatPhase: heard % 1, beatIndex: 100 + Math.floor(heard) });
+      l.update(f);
+      if (pos) {
+        assert.ok(eye(l).distanceTo(e) < 3.2, chapter + ', loop ' + n + ': the camera jumps');
+        for (let i = 0; i < COUNT; i += 5) if (size[i] > 0.25 && l.size[i] > 0.25) {
+          const m = Math.hypot(l.pos[i * 3] - pos[i * 3], l.pos[i * 3 + 1] - pos[i * 3 + 1], l.pos[i * 3 + 2] - pos[i * 3 + 2]);
+          assert.ok(m < 7, chapter + ', loop ' + n + ' at beat ' + x.toFixed(2) + ': logo ' + i + ' moves ' + m.toFixed(1));
+        }
+      }
+      pos = l.pos.slice(); size = l.size.slice(); e = eye(l);
+    }
+  }
   // chapters two beats long
   const quick: Track = [['outro', 8], ['build', 2], ['drop', 2], ['breakdown', 2], ['build', 2], ['drop', 2], ['peak', 2], ['intro', 2], ['groove', 8]];
   const q = fresh();
   for (let x = 4; x < 28; x += STEP) { q.update(at(quick, x)); assert.deepEqual(broken(q), [], 'at beat ' + x); assert.ok(eye(q).length() > 13 && eye(q).length() < 140); }
+});
+
+test('Lattice: the belt round the crystal never runs backwards, also into a build after a breakdown of minutes', function () {
+  const s = fresh(), track: Track = [['breakdown', 280], ['build', 32]];
+  const belt = (): number => (s as unknown as { belt: number }).belt;
+  let last = 0;
+  for (let b = 0; b < 300; b += b < 270 ? 0.5 : STEP) {
+    s.update(at(track, b, {}, b < 270 ? 0.5 * 60 / BPM : 1 / 60));
+    assert.ok(belt() >= last && belt() - last < 0.05, 'at beat ' + b);
+    last = belt();
+  }
 });
 
 test('Lattice: what has its place in a bar or a phrase counts on the music\'s bars, which a drop sets anew, not on the beats since the start', function () {

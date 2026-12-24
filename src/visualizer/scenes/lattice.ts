@@ -645,7 +645,7 @@ const enum K {
   HW, CORE,                               // the big logo: half width, light
   OUT, SPACE, FOG, HAZE,                  // how much the crystal is seen from outside, open space, fog
   BW, BH, BR, BS, CHX, CHY, CHL, MOUTH,   // the bore, the chamber, the mouths
-  YAW, STREAM, GEAR, BELT, CLEAR,         // the logos' turn, the flight (layers a beat), the layers' gears, the belt's turn, how far from the camera they keep
+  YAW, STREAM, GEAR, BELT, CLEAR,         // the logos' turn, the flight (layers a beat), the layers' gears, how fast the belt goes round (radians a beat), how far from the camera they keep
   DEEP, NEAR, SUN,                        // how deep into the walls there are logos, how far off the near ones fade, where the sun stands
   OPEN, TWIST,                            // how far the crystal's facets are drawn apart, how the tunnel winds (radians a unit)
   LI, LG, LB, LD, LX_, LK, LO,            // each chapter's own light
@@ -838,6 +838,7 @@ export class Lattice implements Scene {
   private lastBeats = 0;
   private lastT = 0;
   private bars = 0;                             // the flock's own clock, in bars: it runs on and keeps to the music's bar lines
+  private belt = 0;                             // how far the belt round the crystal has gone
   private hush = 1;                             // the lights, going out in the last beat before a drop that is known to come
   private scroll = 0;                           // the flight down the tunnel, in layers
   private envRot = 0;
@@ -1011,7 +1012,7 @@ export class Lattice implements Scene {
         w[K.OUT] = 1; w[K.SPACE] = 1; w[K.MOUTH] = 7; w[K.FOG] = 0.0012; w[K.CLEAR] = 6; w[K.DEEP] = 60;
         w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.27 + 0.15 * Math.sin(b * 0.045 + 0.3); w[K.R] = 97 - 8 * Math.sin(b * 0.061) - 6 * again;
         w[K.LX] = 5 * Math.sin(b * 0.031); w[K.LY] = -3 + 2 * Math.sin(b * 0.053); w[K.ROLL] = 0.07 * Math.sin(b * 0.027); w[K.FOC] = 1.12;
-        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = b * 0.012; w[K.HEART] = 0.5; w[K.CORE] = 1; w[K.DUST] = 0.35; w[K.DRIVE] = 0.35;
+        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.5; w[K.CORE] = 1; w[K.DUST] = 0.35; w[K.DRIVE] = 0.35;
         break;
       case 'build': {
         // on round it from where the orbit is, once and a bit, faster and faster, down to the axis, and in at the mouth
@@ -1020,7 +1021,7 @@ export class Lattice implements Scene {
         w[K.CLEAR] = 6 - 3 * p; w[K.DEEP] = 60 - 45 * ss(0.93, 1, p); w[K.OUT] = 1 - ss(0.93, 1, p); w[K.SPACE] = 1 - 0.8 * ss(0.9, 1, p); w[K.MOUTH] = 7 + 2 * p; w[K.FOG] = 0.0012 + 0.006 * ss(0.85, 1, p);
         w[K.PHI] = this.turnTo - (this.turnTo - this.turnFrom) * (1 - sweep); w[K.EL] = 0.34 * (1 - ss(0, 0.85, p));
         w[K.R] = lerp(88, 74, p) - 46 * Math.pow(dive, 2.4); w[K.ROLL] = -0.35 * Math.sin(Math.PI * ss(0.15, 0.9, p)); w[K.FOC] = lerp(1.12, 0.86, p * p);
-        w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.8 + 3 * p * p; w[K.HEART] = (0.5 + 0.9 * p) * (1 - 0.8 * ss(0.7, 0.95, p)); w[K.CORE] = 1 + 1.4 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
+        w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.012 + 0.14 * p * p; w[K.HEART] = (0.5 + 0.9 * p) * (1 - 0.8 * ss(0.7, 0.95, p)); w[K.CORE] = 1 + 1.4 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
         w[K.CALL] = p; w[K.RUNS] = 2; w[K.SHIPS] = 1 - ss(0.85, 1, p);
         break;
       }
@@ -1052,14 +1053,17 @@ export class Lattice implements Scene {
   private follow(s: Readonly<Story>, db: number): boolean {
     const T = this.tale, p = clamp01(finite(s.p, 0)), b = Math.max(0, finite(s.beatsIn, 0));
     const chapter = FORM[s.chapter] === undefined ? 'groove' : s.chapter;
+    const len = s.beatsLeft === null || s.beatsLeft === undefined ? NaN : b + finite(s.beatsLeft, NaN);
     const begins = !this.fresh && (chapter !== T.chapter || p < T.p - 0.3);
     if (this.fresh || begins) { T.b = b; T.p = p; }
     else {
-      T.b = b >= T.b - 1e-6 && b < T.b + 2 ? b : T.b + db;
-      T.p = Math.max(T.p, p);
+      const loops = b < T.b - 1e-6 || b >= T.b + 2;
+      T.b = loops ? T.b + db : b;
+      // held; only the intro builds on meanwhile, each logo to its beat
+      T.p = Math.max(p, loops && chapter === 'intro' && len > 1 ? Math.min(1, T.p + db / len) : T.p);
     }
     T.chapter = chapter;
-    T.len = s.beatsLeft === null || s.beatsLeft === undefined ? NaN : b + finite(s.beatsLeft, NaN);
+    T.len = len;
     T.toDrop = s.toDrop === null || s.toDrop === undefined ? Infinity : Math.max(0, finite(s.toDrop, Infinity));
     T.drops = Math.max(0, finite(s.drops, 0));
     T.vocal = clamp01(finite(s.vocal, 0));
@@ -1105,7 +1109,7 @@ export class Lattice implements Scene {
     // The first frame of a visit, also of one that comes without enter(): nothing of the last visit is left
     if (t < this.lastT - 1e-3 || (s.entered && s.from === null)) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.envRot = this.envTarget = 0; this.hush = 1; this.bars = count / 4; }
+    if (this.fresh) { this.envRot = this.envTarget = 0; this.hush = 1; this.belt = 0; this.bars = count / 4; }
 
     // ---- the look of the tunnel: another one each phrase, over a couple of beats ----
     const variant = Math.floor(finite(f.variant, 0));
@@ -1128,6 +1132,7 @@ export class Lattice implements Scene {
     this.settle(begins, db);
     const v = this.now;
     const dark = T.chapter === 'build' ? ss(0, 1.2, T.toDrop) : 1;
+    this.belt += db * v[K.BELT];
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
 
     // ---- the flight: a layer a beat, and a layer goes by on the beat ----
@@ -1275,7 +1280,7 @@ export class Lattice implements Scene {
     const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS, fromL } = this;
     const e = this.eye, ex = e.x, ey = e.y, ez = e.z, fx = e.f.x, fy = e.f.y, fz = e.f.z, rx = e.r.x, ry = e.r.y, rz = e.r.z, ux = e.u.x, uy = e.u.y, uz = e.u.z;
     const T = this.tale, b = T.b, p = T.p, t = m.t, phase = m.phase, kick = m.kick, beat = Math.round(m.count - phase), hush = this.hush;
-    const out = v[K.OUT], drive = v[K.DRIVE], gear = v[K.GEAR], belt = v[K.BELT];
+    const out = v[K.OUT], drive = v[K.DRIVE], gear = v[K.GEAR], belt = this.belt;
     // the crystal's chapters share its light between them (what is left of the flock's or the rows' share comes with the logos)
     const all = v[K.LI] + v[K.LG] + v[K.LB] + v[K.LD] + v[K.LX_], one = all > 1e-3 ? 1 / all : 0;
     const wI = v[K.LI] * one, wG = v[K.LG] * one, wB = v[K.LB] * one, wD = v[K.LD] * one, wX = v[K.LX_] * one;
@@ -1340,7 +1345,7 @@ export class Lattice implements Scene {
             const mx = dx > 0 ? dx : 0, my = dy > 0 ? dy : 0, mxy = dx > dy ? dx : dy;
             const d = Math.sqrt(mx * mx + my * my) + (mxy < 0 ? mxy : 0) - hr;
             sc = d <= 0 ? 0 : d >= soft ? 1 : d / soft; sc = sc * sc * (3 - 2 * sc) * ends;
-            if (a1 < 0.06 * inside) sc = 0;                  // a wall has gaps
+            if (a1 < 0.06) sc *= out;                        // a wall has gaps
             if (d > deepest) sc *= 1 - ss(deepest, deepest + 3, d);   // nobody sees that deep into the walls
             const wall = Math.exp(-(d > 0 ? d : 0) * 0.5);
             dim = wall;
@@ -1351,7 +1356,7 @@ export class Lattice implements Scene {
               const ph = mod(m.count - 3.5 - ang * 3 - a1 * 1.5, 8);
               if (ph < 1.6) { const h = Math.PI * ss(0, 1.6, ph), c = Math.cos(h), n = Math.sin(h); qw = c * cyaw - n * syaw; qy = n * cyaw + c * syaw; }
             }
-            let hull = 0, path = 0;
+            let path = 0;
             if (out > 0.3) {
               // ---- seen from outside: cut like a gem, every logo looks out of its facet; the corners are a belt round it ----
               const gx = (ix - (NX - 1) / 2) * CX + (odd ? CX / 2 : 0), px = gx < 0 ? -gx : gx, py = y0 < 0 ? -y0 : y0, pz = az0;
@@ -1366,9 +1371,8 @@ export class Lattice implements Scene {
                 x = lerp(x, cx * beltC - bh2 * beltS, oo); y = lerp(y, cx * beltS + bh2 * beltC, oo); z = lerp(z, cz, oo);
                 sc = lerp(sc, (0.35 + 0.35 * a4) * ends, oo) * (1 - ss(0.75, 0.92, call));
                 const tu = t * (0.2 + 0.6 * a3) + a4 * TAU; bx = Math.sin(tu) * 0.25; by = Math.sin(w * 0.5 + 0.8); bz = 0; bq = Math.cos(w * 0.5 + 0.8);
-                hull = 0; dim = lerp(dim, 1, oo); path = 1;
+                dim = lerp(dim, 1, oo); path = 1;
               } else {
-                hull = best;
                 if (open > 0) {
                   const P = FACETS[j], away = open * oo * (0.75 + 0.25 * fsin(t * 0.5 + j * 1.9 + (gx < 0 ? 1 : 0) + (z0 < 0 ? 2 : 0)));
                   x += (gx < 0 ? -away : away) * P[0]; y += (y0 < 0 ? -away : away) * P[1]; z += (z0 < 0 ? -away : away) * P[2];
@@ -1398,7 +1402,7 @@ export class Lattice implements Scene {
                 const s1 = Math.sin(tu), c1 = Math.cos(tu), s2 = Math.sin(tv), c2 = Math.cos(tv);
                 qx = c1 * s2; qy = s1 * c2 + qy * c; qz = -s1 * s2; qw = c1 * c2;
                 const ql = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw); qx *= ql; qy *= ql; qz *= ql; qw *= ql;
-                sc = free ? Math.max(sc, 1 - c) * (0.8 + 0.5 * a1 * (1 - c)) : sc * ss(0, 0.5, u);
+                sc = free ? Math.max(sc, 1 - c) * lerp(0.8 + 0.5 * a1, 1, c) : sc * ss(0, 0.5, u);
                 dim = lerp(1, dim, c);
               } else click = Math.exp(wait * 1.1) * (wait > -8 ? 1 : 0);
             }
