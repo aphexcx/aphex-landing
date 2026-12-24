@@ -256,7 +256,7 @@ function heard(a: AudioFrame, ch: Chapter, p: number): AudioFrame {
 }
 interface Part { chapter: Chapter; beats: number; from?: number; p?: number; drops?: number }
 /** A Machine that plays these parts one after another, a jump at each: `see` gets it after every frame. */
-function tell(parts: Part[], bpm: number, see: (m: Machine, a: AudioFrame, s: Story, k: number) => void, enterAt = 0.37): Machine {
+function tell(parts: Part[], bpm: number, see: (m: Machine, a: AudioFrame, s: Story, k: number) => void, enterAt = 0.37, intensity = -1): Machine {
   const m = make();
   const clk = new Clock(bpm);
   clk.beatPos = enterAt;
@@ -271,6 +271,7 @@ function tell(parts: Part[], bpm: number, see: (m: Machine, a: AudioFrame, s: St
       const p = part.p !== undefined ? part.p : Math.min(1, beatsIn / (b0 + part.beats));
       const s: Story = { chapter: part.chapter, p, beatsIn, beatsLeft: null, toDrop: null, drops: part.drops !== undefined ? part.drops : drops, vocal: 0, source: 'microphone', entered, from };
       heard(a, part.chapter, p);
+      if (intensity >= 0) a.intensity = intensity;
       m.update(Object.assign(frame(a, k, null), { story: s }));
       see(m, a, s, k);
       entered = false;
@@ -461,3 +462,15 @@ function m0(): string[] {
   });
   return out;
 }
+
+test('the drop hits at full strength at once, though the sound\'s intensity is still low', function () {
+  const parts: Part[] = [{ chapter: 'breakdown', beats: 24 }, { chapter: 'build', beats: 16 }, { chapter: 'drop', beats: 8 }];
+  let seen = 0;
+  tell(parts, 138, function (m, a, s) {
+    if (s.chapter !== 'drop') return;
+    seen++;
+    assert.ok(u(m, 'uLive') >= 0.95, 'at ' + s.beatsIn.toFixed(2));
+    if (a.beatPhase < 0.1 && s.beatsIn > 0.5) assert.ok(u(m, 'uWave').y > 0.6, 'the wave of light at ' + s.beatsIn.toFixed(2) + ': ' + u(m, 'uWave').y);
+  }, 0.37, 0.15);
+  assert.ok(seen > 100);
+});

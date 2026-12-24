@@ -239,6 +239,7 @@ const M = {
   uHeat: { value: 0.5 },
   uFlow: { value: 0 },                                       // the core's own clock: faster as it heats
   uOpen: { value: 0 },
+  uLive: { value: 1 },                                       // the intensity it plays at
   uGrip: { value: 0 },                                       // the held breath before a drop: dark but for the core's rim
   uHubZ: { value: 0 },
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
@@ -253,7 +254,7 @@ const M = {
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
 uniform float uBeatM, uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
-uniform float uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip;
+uniform float uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip, uLive;
 uniform vec4 uWave;
 uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze, uEmber, uLamp;
@@ -1325,7 +1326,7 @@ void main() {
   vec3 vel = vec3(et * v - er * (0.6 + 2.6 * h3), (h2 - 0.35) * 5.0);
   vec3 born = vec3(er * R, zz);
   float life = clamp(1.0 - age / (0.7 + 1.3 * h2), 0.0, 1.0);
-  float on = step(aRand.z, uSparks) * clamp(uInt * 1.4, 0.0, 1.0) * uPow.w;
+  float on = step(aRand.z, uSparks) * clamp(uLive * 1.4, 0.0, 1.0) * uPow.w;
   vec3 p0 = at(age, born, vel), p1 = at(max(age - 0.035 - 0.05 * h3, 0.0), born, vel);
   vec4 c0 = projectionMatrix * viewMatrix * vec4(p0, 1.0), c1 = projectionMatrix * viewMatrix * vec4(p1, 1.0);
   if (on * life <= 0.0 || c0.w < 0.4 || c1.w < 0.4) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vAcross = 0.0; return; }
@@ -1457,7 +1458,7 @@ vec3 path(float id, float t, float bn) {
 void main() {
   float id = position.z, t = position.x;
   float bn = uBeatN;
-  float on = step(hash11(id * 5.7 + mod(bn, 509.0) * 2.71), uArcs * 0.75) * clamp(uInt * 1.3, 0.0, 1.0) * uPow.w;
+  float on = step(hash11(id * 5.7 + mod(bn, 509.0) * 2.71), uArcs * 0.75) * clamp(uLive * 1.3, 0.0, 1.0) * uPow.w;
   float fade = exp(-uWave.w * 6.5);
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vAcross = 0.0; vA = 0.0;
   if (on * fade < 0.004) return;
@@ -1727,8 +1728,9 @@ export class Machine implements Scene {
     if (!a) return; // a slot the director has not filled yet
     const st = f.story, ch = st.chapter;
     const dt = Math.max(0, Math.min(f.dt, 0.25));
-    const inten = clamp01(a.intensity);
-    const pulse = a.beat * a.intensity;
+    // the sound's intensity takes beats to rise after a drop, and is low through a build: there the story leads
+    const inten = clamp01(Math.max(a.intensity, ch === 'drop' ? 0.95 : ch === 'build' ? 0.15 + 0.6 * clamp01(st.p) : 0));
+    const pulse = a.beat * inten;
     const bps = Math.max(0, a.bpm) / 60;
     const fb = a.beatPhase;
     const db = dt * bps;              // the beats of this frame
@@ -1824,6 +1826,7 @@ export class Machine implements Scene {
     M.uGrid.value.set(POWER.OFF + (POWER.REST - POWER.OFF) * this.grid, 0.9 * moving, s.dead, s.panel * (1 - 0.9 * hush));
     M.uLamp.value.set(this.lamps, s.lamp * (1 - 0.8 * hush), s.windows * (1 - 0.8 * hush));
     M.uGrip.value = hush;
+    M.uLive.value = inten;
     M.uOver.value = s.over;
     M.uMetal.value = s.metal * (1 + 0.16 * pulse) * beatL;
     M.uHeat.value = s.heat;
