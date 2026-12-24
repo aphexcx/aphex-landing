@@ -69,6 +69,18 @@ const CASES: Case[] = [
   { name: 'a quiet opening ends in a drop',
     track: [['pads', 24], ['rise', 8], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
     want: 'intro 1, build 25, drop 33, peak 37, breakdown 65, build 89, drop 97, peak 101, outro 129' },
+  { name: 'a long quiet opening: an intro, then it floats, then the way up to a drop',
+    track: [['pads', 24], ['perc', 32], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, breakdown 25, build 57, drop 65, peak 69, outro 97' },
+  { name: 'the fill before a breakdown belongs to the groove',
+    track: [['drums', 16], ['full', 31], ['hush', 1], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a rise of 32 bars: the build is its last 16',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 32], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 89, drop 105, peak 109, outro 137' },
+  { name: 'a rise that falls back is not the build, the last one is',
+    track: [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['pads', 8], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 81, drop 89, peak 93, outro 121' },
   { name: 'drums alone after the last breakdown are the outro, not a drop',
     track: [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['full', 32], ['pads', 8], ['drums', 16]],
     want: 'intro 1, groove 17, breakdown 49, build 65, drop 73, peak 77, outro 105' },
@@ -89,16 +101,28 @@ function aPhraseLate(p: Phrases): Phrases {
 }
 
 test('a map: every made-up track, with right phrases, with none, and with phrases that are a phrase late', function () {
+  const wrong: string[] = [];
   for (const c of CASES) {
     const right = phrasesOf(c.track);
     const ways: [string, Phrases | null][] = [['right phrases', right], ['no phrases', null], ['late phrases', aPhraseLate(right)]];
     for (const [how, phrases] of ways) {
       const a = madeUp(c.track, Object.assign({}, c.o, { phrases })), m = buildMap(a), name = `${c.name}, ${how}`;
       whole(m, a, name);
-      assert.equal(chapters(m, a), c.want, name);
+      if (chapters(m, a) !== c.want) wrong.push(`${name}:\n      ${chapters(m, a)}\n  not ${c.want}`);
       assert.equal(m.source, 'computed');
     }
   }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+test('a phrase settles the bar the waveform leaves open: the bass is back, the kick a bar later', function () {
+  const track: Section[] = [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['hum', 1], ['full', 31], ['drums', 16]];
+  const drop = function (phrases: Options['phrases']): string {
+    const a = madeUp(track, { phrases });
+    return chapters(buildMap(a), a).split(', ')[4];
+  };
+  assert.equal(drop([['Intro 1', 16], ['Chorus 1', 32], ['Down', 16], ['Up 3', 8], ['Chorus 1', 32], ['Outro 1', 16]]), 'drop 73');
+  assert.equal(drop(null), 'drop 74');
 });
 
 test('confidence: right phrases raise it, late ones lower it, and a map without a waveform hardly has any', function () {

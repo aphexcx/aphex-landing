@@ -65,7 +65,7 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
     else if (s.sound === 'pads') { l = 18 + wob; m = 42 + wob * 1.5; h = 6; }
     else if (s.sound === 'hum') { l = 64 + wob; m = 32 + wob; h = 4; }
     else if (s.sound === 'perc') { l = 16 + wob; m = 34 + 20 * (Math.floor(beat) % 2 ? click : 0) + wob; h = 8 + 50 * hat; }
-    else if (s.sound === 'rise') { l = 16 + wob; m = 36 + 20 * up + wob; h = 6 + 55 * up; }
+    else if (s.sound === 'rise') { l = 16 + wob; m = 36 + 20 * up + wob; h = 5 + 24 * up; }
     else if (s.sound === 'roll') { l = 55 * kick + 4; m = 30 + 25 * up + 20 * click; h = 15 + 45 * up * roll; }
     else { l = 2; m = 4; h = 1; }
     low[i] = Math.max(0, Math.min(127, l)); mid[i] = Math.max(0, Math.min(127, m)); high[i] = Math.max(0, Math.min(127, h));
@@ -96,5 +96,10 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
 /** What rekordbox would label these sections if it were perfect (its labels of the high mood, with their numbers). */
 export function phrasesOf(sections: Section[]): [string, number][] {
   const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', hush: 'Down' };
-  return sections.map(([sound, bars], i) => [sound === 'drums' && i > 0 ? 'Outro 1' : name[sound], bars]);
+  const out: [string, number][] = [];
+  sections.forEach(([sound, bars], i) => {
+    if (bars < 4 && out.length) out[out.length - 1][1] += bars; // a fill has no phrase of its own
+    else out.push([sound === 'drums' && i > 0 ? 'Outro 1' : name[sound], bars]);
+  });
+  return out;
 }
