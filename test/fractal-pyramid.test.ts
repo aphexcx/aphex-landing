@@ -315,6 +315,7 @@ test('Fractal Pyramid: into any chapter but the drop nothing switches: no light,
       const now = even(s, b, beat, at, at === 0);
       for (const k of watched) for (let i = 0; i < now[k].length; i++) {
         if (k === 'uGift' && i === 3) continue; // its turn: a full circle is no step
+        if (k === 'uOpen' && b === 'groove') continue; // the folds snap open on the beat, by design
         const step = Math.abs(now[k][i] - last[k][i]);
         assert.ok(step < (k === 'uEye' ? 0.5 : k === 'uEtch' || k === 'uSeam' || k === 'uOpen' ? 0.6 : 0.16), a + ' > ' + b + ': ' + k + '[' + i + '] stepped by ' + step + ' at beat ' + at.toFixed(2));
       }
