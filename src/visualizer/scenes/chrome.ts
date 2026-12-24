@@ -1663,6 +1663,7 @@ export class Hero extends Base {
   private target = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
   private hue = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
   private deep = [new THREE.Color(), new THREE.Color()];
+  private tmpC = new THREE.Color();
   private routed = false;
   private cols: THREE.Color[] = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
 
@@ -1889,8 +1890,8 @@ export class Hero extends Base {
       o.set(0, FLOOR_Y + 0.8, RING_Z + 6);
       d.set(Math.sin(th), el, Math.cos(th));
     } else {              // scissor: two fans from the sides, crossing in front of the logo
-      const left_ = i < NB / 2, j = left_ ? i : i - NB / 2;
-      const kk = j / (NB / 2 - 1) - 0.5, sx = left_ ? -1 : 1;
+      const west = i < NB / 2, j = west ? i : i - NB / 2;
+      const kk = j / (NB / 2 - 1) - 0.5, sx = west ? -1 : 1;
       o.set(sx * 11.8, FLOOR_Y + 0.5, -26);
       d.set(-sx * (0.45 + kk * 0.9 + (open - 0.5) * 0.7), 0.1 + 0.18 * (kk + 0.5), 1);
     }
@@ -1936,9 +1937,10 @@ export class Hero extends Base {
     const calm = 1 - Math.min(1, Math.max(0, (inten - 0.2) / 0.6)); // 1 in a breakdown, 0 at full tilt
     const pulse = a.beat * inten;
     const kick = a.kick * inten;
-    // the drop, in beats since it hit: what it threw into the air lives on when a cue leaves the chapter early
+    // the drop, in beats since it hit: what it threw into the air lives on when a cue leaves the chapter early, and a
+    // loop round the drop does not set it off again and again (one hit in four beats at the most)
     const inDrop = s.chapter === 'drop';
-    this.dropAge = inDrop ? s.beatsIn : first ? 99 : Math.min(99, this.dropAge + db);
+    this.dropAge = dropped && (first || this.dropAge > 4) ? s.beatsIn : Math.min(99, this.dropAge + db);
     const since = this.dropAge;
     const bang = a.dropFlash * 0.35;                           // (the page's bloom swells with the drop as well)
     // inside the beat: how far the snap from one pose to the next has come (all of it well before the next beat)
@@ -1951,8 +1953,10 @@ export class Hero extends Base {
     for (let i = 0; i < 3; i++) norm(cols[(r + i) % 3], this.target[i]);
     const kc = this.routed ? 1 - Math.exp(-dt * 1.5) : 1;
     this.routed = true;
+    // (the cooler of the two leads; while the palette changes the lead goes over from one to the other)
     norm(cols[1], this.deep[0]); norm(cols[2], this.deep[1]);
-    if (coolness(this.deep[1]) > coolness(this.deep[0])) this.deep.reverse();
+    const lead = ease(0.5 + 3 * (coolness(this.deep[1]) - coolness(this.deep[0])));
+    this.tmpC.copy(this.deep[0]).lerp(this.deep[1], lead); this.deep[1].lerp(this.deep[0], lead); this.deep[0].copy(this.tmpC);
     for (let i = 0; i < 3; i++) this.hue[i].lerp(this.target[i], kc);
     S.uR0.value.copy(this.deep[0]).lerp(this.white, 0.22);
     S.uR1.value.copy(this.deep[1]).lerp(this.deep[0], 0.5);
@@ -2210,12 +2214,12 @@ export class Hero extends Base {
     S.uShower.value = P.shower * (1 - dEase);
     S.uCrown.value.set(Math.min(10, since / bps), P.logoS);
     const bd = S.uBeads.value;
-    const float_ = bd.y + db * (0.012 + 0.03 * P.vortex);
+    const floated = bd.y + db * (0.012 + 0.03 * P.vortex);
     if (P.beads > 0.9 && P.vortex < 0.05) for (let i = 0; i < 2; i++) { // a giant melts into the surface
-      const was = bd.y * HERO_RATE + i * 0.5 + 0.06, now_ = float_ * HERO_RATE + i * 0.5 + 0.06;
-      if (Math.floor(now_) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
+      const was = bd.y * HERO_RATE + i * 0.5 + 0.06, then = floated * HERO_RATE + i * 0.5 + 0.06;
+      if (Math.floor(then) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
-    bd.set(P.beads, float_, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
+    bd.set(P.beads, floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 
     // ---- coloured lights round the logo ----
     for (let i = 0; i < 3; i++) {

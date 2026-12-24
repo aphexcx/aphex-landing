@@ -370,6 +370,39 @@ test('one flash a drop, on its first beat, and none anywhere else', function () 
   p.play('peak', 32, function () { assert.ok(flash() < 1e-9); });
 });
 
+test('a loop round the drop does not flash again on every pass: one flash in four beats at the most', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  p.play('build', 16);
+  let hits = 0, last = 0;
+  const from = p.beat;
+  // half a beat of build, half a beat of drop, over and over; then half a beat inside the drop
+  for (let n = 0; n < 16; n++) for (let k = 0; k < 26; k++) {
+    h.update(k < 13 ? p.frame('build', 15.5 + k / 26, 0.98) : p.frame('drop', (k - 13) / 26, 0.01));
+    if (I.S.uLens.value.z > last + 0.5) hits++;
+    last = I.S.uLens.value.z;
+  }
+  for (let n = 0; n < 32; n++) for (let k = 0; k < 13; k++) { h.update(p.frame('drop', k / 26, 0.01)); if (I.S.uLens.value.z > last + 0.5) hits++; last = I.S.uLens.value.z; }
+  assert.ok(hits <= Math.ceil((p.beat - from) / 4), hits + ' flashes in ' + (p.beat - from).toFixed(0) + ' beats');
+  assert.ok(hits >= 1);
+});
+
+test('a palette that changes in the breakdown glides: no hue switches in one frame', function () {
+  for (let a = 0; a < PALETTES.length; a++) for (let b = 0; b < PALETTES.length; b++) {
+    if (a === b) continue;
+    const h = make(), p = new Player(h);
+    const from = [PALETTES[a].a, PALETTES[a].b, PALETTES[a].c].map(function (c) { return new THREE.Color(c); }), to = [PALETTES[b].a, PALETTES[b].b, PALETTES[b].c].map(function (c) { return new THREE.Color(c); });
+    let was: { [name: string]: number } | null = null;
+    for (let k = 0; k < 200; k++) {
+      const f = p.frame('breakdown', 20 + k * 138 / 3600, 0.5), x = Math.min(1, Math.max(0, (k - 20) / 120));   // (the page takes two seconds)
+      f.colors = { a: from[0].clone().lerp(to[0], x), b: from[1].clone().lerp(to[1], x), c: from[2].clone().lerp(to[2], x) };
+      h.update(f);
+      const now = levels(h);
+      if (was) for (const n of Object.keys(now)) if (n.startsWith('uR')) assert.ok(Math.abs(now[n] - was[n]) < 0.09, PALETTES[a].name + ' to ' + PALETTES[b].name + ': ' + n + ' goes from ' + was[n].toFixed(2) + ' to ' + now[n].toFixed(2));
+      was = now;
+    }
+  }
+});
+
 test('a glide starts where it was and lands: the share of the picture before falls from 1 to 0 and never turns back', function () {
   [true, false].forEach(function (drop) {
     assert.equal(left(0, drop), 1); assert.equal(left(1, drop), 0); assert.equal(left(7, drop), 0);
