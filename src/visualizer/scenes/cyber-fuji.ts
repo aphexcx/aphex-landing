@@ -355,7 +355,7 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
     float n = vol(vec3(p.x * 0.019 / s + dir * uMist.z + k * 0.31, p.y * 0.065, k * 0.37)) * 0.66
       + vol(vec3(p.x * 0.062 / s + dir * uMist.z * 2.0, p.y * 0.17, k * 0.21 + 0.4)) * 0.34;
     float d = smoothstep(0.42, 0.66, n + 0.08 * uMist.x) * exp(-p.y * 2.4 / uMist.y);
-    float o = clamp(d * uMist.x * (0.16 + 0.15 * k), 0.0, 0.92) * clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
+    float o = clamp(d * uMist.x * (0.05 + 0.18 * k), 0.0, 0.92) * clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
     sum += tr * o * light * (0.75 + 0.5 * n);
     tr *= 1.0 - o;
   }
@@ -551,7 +551,7 @@ void main() {
   vec3 rock = mix(uDeep, uMidc, 0.25) * (0.10 + 0.16 * g2) * (0.75 + 0.5 * g3) * (1.25 - 0.7 * cav);
   float wood = fall(6.5, 2.0, h + (g2 - 0.5) * 5.0);
   rock = mix(rock, uDeep * 0.05 * (0.5 + g3), wood);
-  float line = h - uSnow.x + (g1 - 0.5) * 6.0 + (cav - 0.5) * 9.0 + (vein - 0.3) * 1.5;
+  float line = h - uSnow.x + (g1 - 0.5) * 6.0 + (cav - 0.5) * 9.0 + (vein - 0.3) * 1.5 + 7.0 * uSnow.z;
   float snow = smoothstep(-0.5, 0.7, line + (g3 - 0.5) * 1.4) * smoothstep(0.30, 0.52, n.y + 0.30 * (cav - 0.4) + 0.5 * uSnow.z);
   vec3 snowC = white(uPale, 0.45);
   vec3 alb = mix(rock, snowC * 0.95 * (0.82 + 0.18 * g3) * (1.1 - 0.35 * cav), snow);
@@ -1308,8 +1308,8 @@ export function lookOf(s: Story): Look {
     case 'intro': {
       // mist that opens on the mountain and closes again, every sixteen beats, and thins as the night ends
       const sway = 0.5 - 0.5 * Math.cos(b * Math.PI / 8), thin = Math.max(p * 0.7, ramp(b, 0, 96) * 0.7);
-      l.sun = -0.2 + 0.06 * thin; l.day = 0.07 + 0.25 * thin; l.stars = 0.5 - 0.25 * thin; l.clouds = 0.2;
-      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.34; l.veil = (1 - 0.6 * thin) * (0.3 + 0.7 * sway);
+      l.sun = -0.2 + 0.06 * thin; l.day = 0.04 + 0.26 * thin; l.stars = 0.5 - 0.25 * thin; l.clouds = 0.2;
+      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.30; l.veil = (1 - 0.6 * thin) * (0.3 + 0.7 * sway);
       l.grid = 0.05 + 0.13 * thin; l.neon = 0.10 + 0.25 * thin; l.edge = 0.2 + 0.35 * thin; l.pills = 0; l.gates = 0; l.torii = 1;
       l.ripple = 0.3; l.cranes = 0.6 * thin; l.crater = 0.10; l.logoLight = 0.35 + 0.35 * thin; l.petals = 0;
       break;
@@ -1327,7 +1327,7 @@ export function lookOf(s: Story): Look {
     case 'build': {
       const e = p * p;
       l.sun = -0.32; l.day = 0; l.stars = 1 - 0.55 * p; l.fire = 0.30 * e + 0.1 * more * p; l.clouds = 0.15 + 0.45 * p; l.mist = 0.3 * (1 - p); l.mistTop = 4;
-      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22; l.gates = 0; l.torii = 1 - ramp(p, 0.2, 0.55);
+      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22; l.gates = 0; l.torii = 1 - ramp(p, 0.02, 0.3);
       l.ripple = 0.42 + 0.5 * p; l.tremble = 0.12 + 0.88 * p; l.snowGlow = 0.1 + e; l.white = 0.12;
       l.crackTo = mix(-2, SUMMIT + 6, Math.pow(p, 1.15)); l.crack = 0.55 + 0.75 * p; l.crater = 0.1 + 0.2 * after + 1.0 * e; l.lava = 0.16 * after * (1 - p); l.lavaTo = after;
       l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.16 * after + 0.12 * e;
@@ -1912,7 +1912,7 @@ export class CyberFuji extends Base {
     }
     this.gateU.value.set(1, 0, 1, 0);
     const beside = c[0] + ax * (-27 - c[2]) + 11.8;
-    this.toriiX = this.fresh ? beside : this.toriiX + (beside - this.toriiX) * (1 - Math.exp(-beats / 9)); // to the right of the logo, a little behind the camera's ways
+    this.toriiX = this.fresh ? beside : this.toriiX + (beside - this.toriiX) * (1 - Math.exp(-beats / 6)); // to the right of the logo, a little behind the camera's ways
     this.torii.position.set(this.toriiX, -8 * (1 - l.torii), -27);
     this.torii.rotation.y = -0.22;
     this.toriiU.value.set(0.22 + 0.5 * l.grid, 0, 0.9, 0);
