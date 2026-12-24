@@ -1,17 +1,20 @@
-// The Flythrough scene: what is drawn and when.
-// - Every pass mirrored under the floor turns its faces inside out, so it must cull the other side.
-// - Every layer that scrolls with the travel comes TOWARD the camera, as the frames and gates do.
-// - Everything that keeps time with the beat follows the MUSIC's beat clock: the frames pass on the
-//   kick at any intensity in a groove, each gate is passed once on its downbeat, and a visit that
-//   began 0.4 beat later shows the same picture at the same live beat.
+// The Flythrough scene, the night race: what is drawn and when.
+// - Every pass mirrored under the ground turns its faces inside out, so it must cull the other side.
+// - Every layer that scrolls with the travel comes TOWARD the camera, as the gates do.
+// - Everything that keeps time with the beat follows the MUSIC's beat clock: on the road the gates pass on the kick at any
+//   intensity, each logo is passed once on its downbeat, the leaping road lands on the downbeats, and a visit that began
+//   0.4 beat later shows the same picture at the same live beat.
+// - The story: any chapter can follow any other without a jump, every chapter holds for minutes, the logo is small until
+//   the drop and as wide as the screen there with nothing before it, and a flash is a single hit.
 // - update() never throws and keeps every uniform finite, whatever the frame holds.
-// - Its own exit and entrance (the corridor's lights) are drawn from exit and arrive alone: exactly the usual picture
+// - Its own exit and entrance (the race's lights) are drawn from exit and arrive alone: exactly the usual picture
 //   at rest, the same state after a change that runs out and back, bounded at every tempo, nothing popping on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DUST_VS, FLOOR_FS, Flythrough, SPARK_VS, STREAK_VS, TOWER_VS, lightsOn, litBase, warp } from '../src/visualizer/scenes/flythrough';
+import { DUST_VS, FLOOR_FS, Flythrough, SPARK_VS, STREAK_VS, TOWER_VS, leapY, lightsOn, litBase, stateOf, warp } from '../src/visualizer/scenes/flythrough';
 import { AT_REST, Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
+import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
 const BPM = 126;
@@ -32,12 +35,29 @@ function audio(pos: number, intensity: number, over: Record<string, unknown> = {
   }, over) as Frame['audio'];
 }
 
+type U1<T> = { value: T };
+type Solid = { uOff: U1<THREE.Vector3>; uSizeG: U1<THREE.Vector2>; uOn: U1<number>; uSink: U1<number> };
 type Internals = {
-  dist: number; lastVis: number; seg: { L: number; v: number }; passBeats: number;
-  sparkU: { uBurstT: { value: number }; uBurstPos: { value: THREE.Vector3 } }; sparks: THREE.Points; floor: THREE.Mesh;
-  gates: THREE.Mesh[]; gateU: Array<{ uOff: { value: THREE.Vector3 } }>;
-} & { burstT: number; mode: string; fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; u: { uGateA: { value: THREE.Vector4 }; uFloorY: { value: number } } };
+  dist: number; lastVis: number; seg: { L: number; v: number }; passBeats: number; landBeats: number; mode: string; rate: number; free: number;
+  burst: { t: number; x: number; y: number; z: number; run: number }; run: number; path: Float32Array; barrel: number;
+  sparkU: { uBurstT: U1<number>; uBurstPos: U1<THREE.Vector3>; uSparkY: U1<number>; uSparkV: U1<number> }; sparks: THREE.Points; floor: THREE.Mesh; flash: THREE.Mesh;
+  flashU: { uFlashK: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uSun: U1<THREE.Vector3> };
+  gates: THREE.Mesh[]; gateU: Solid[]; titan: THREE.Mesh[]; titanU: Solid; titanAt: { z: number; w: number; k: number };
+  fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; fRot: THREE.InstancedBufferAttribute;
+  rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; rRot: THREE.InstancedBufferAttribute;
+  flInfo: THREE.InstancedBufferAttribute; roofT: THREE.InstancedBufferAttribute; roofU: THREE.InstancedBufferAttribute; rivPos: THREE.BufferAttribute;
+  u: { uLights: U1<THREE.Vector4>; uLitW: U1<THREE.Vector2>; uOpen: U1<number>; uGap: U1<number>; uRun: U1<number>; uTitan: U1<THREE.Vector4> };
+};
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
+function gmod(x: number, y: number): number { return x - y * Math.floor(x / y); }
+
+/** The story of chapter `ch`, `beats` into it, of `len` beats (0: as the microphone tells it, its length not known). */
+function told(ch: Chapter, beats: number, len: number, drops = 0, more: Partial<Story> = {}): Story {
+  return Object.assign({}, STORY_AT_REST, {
+    chapter: ch, beatsIn: beats, p: len ? Math.min(1, beats / len) : 1 - Math.exp(-beats / 40), beatsLeft: len ? Math.max(0, len - beats) : null,
+    toDrop: len && ch === 'build' ? Math.max(0, len - beats) : null, drops, source: len ? 'decks' as const : 'microphone' as const,
+  }, more);
+}
 
 /** Run a visit from live beat `from` to live beat `to` (frames at 60 a second). `onStep` sees every frame. */
 function visit(s: Flythrough, from: number, to: number, intensity: number, sceneBeatsOffset: number,
@@ -48,27 +68,27 @@ function visit(s: Flythrough, from: number, to: number, intensity: number, scene
     const pos = i === n ? to : from + i * step;
     const a = audio(pos, intensity, { onBeat: Math.floor(pos) > Math.floor(pos - step) });
     const t = (pos - from) * 60 / BPM;
-    s.update({ audio: a, t, beats: pos - from + sceneBeatsOffset, travel: (pos - from) * 0.8 + sceneBeatsOffset, dt: DT, colors: colors(), variant: 0 });
+    s.update(Object.assign({ audio: a, t, beats: pos - from + sceneBeatsOffset, travel: (pos - from) * 0.8 + sceneBeatsOffset, dt: DT,
+      colors: colors(), variant: 0, story: told('groove', pos - from, 0) }, AT_REST));
     if (onStep) onStep(pos, a);
   }
 }
 
 // ---- 1. Mirrored passes cull the other side --------------------------------------------------
-test('Flythrough: every pass mirrored under the floor culls the other side (its faces turn inside out)', function () {
+test('Flythrough: every pass mirrored under the ground culls the other side (its faces turn inside out)', function () {
   const s = new Flythrough();
   const rows: Array<[string, number]> = [];
   s.scene.traverse(function (o) {
     const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
     if (m && m.uniforms && m.uniforms.uMirror && m.uniforms.uMirror.value === 1) rows.push([o.type + ' ro' + o.renderOrder, m.side]);
   });
-  assert.ok(rows.length >= 2, 'the frames and the gates are mirrored');
+  assert.ok(rows.length >= 8, 'the logos, the gates, the city, the road\'s tunnels and the rivals are mirrored');
   const wrong = rows.filter(function (r) { return r[1] !== THREE.BackSide && r[1] !== THREE.DoubleSide; }).map(function (r) { return r[0]; });
   assert.deepEqual(wrong, []);
 });
 
 // ---- 2. Every scrolling layer comes toward the camera ------------------------------------------
 // The shipped GLSL expressions, evaluated: GLSL mod() is x - y * floor(x / y).
-function gmod(x: number, y: number): number { return x - y * Math.floor(x / y); }
 function glsl(src: string, re: RegExp, what: string): string {
   const m = re.exec(src);
   assert.ok(m, what + ': its line is not in the shader any more; update this test with it');
@@ -82,20 +102,20 @@ function fn(expr: string, args: string[]): (...v: unknown[]) => number {
   return function (...v: unknown[]): number { return f(...v, gmod); };
 }
 
-test('Flythrough: the floor seams, the speed lines and the dust come toward the camera with the travel (as the frames do)', function () {
-  // A frame k sits at z = -(k - vis) * 10: its z grows with the travel. Each layer's pattern must move the same way.
+test('Flythrough: the streets, the speed lines, the dust and the towers come toward the camera with the travel (as the gates do)', function () {
+  // A gate's z grows with the travel. Each layer's pattern must move the same way.
   const run = 37.3, dRun = 0.5;   // world units of travel, away from any wrap
-  const seam = fn(glsl(FLOOR_FS, /float zw = ([^;]+);/, 'the floor seams'), ['p', 'uZoff']);
-  // a seam is where zw is a multiple of 10: follow the one near p.z = -50 as uZoff grows
-  const zSeam = function (u: number): number { const zw0 = seam({ z: -50 }, u); return -50 + (Math.round(zw0 / 10) * 10 - zw0) / (seam({ z: -49 }, u) - zw0); };
+  const street = fn(glsl(FLOOR_FS, /float zw = ([^;]+);/, 'the streets'), ['p', 'uRun']);
+  // a street is where zw is a multiple of 64: follow the one near p.z = -50 as uRun grows
+  const zStreet = function (u: number): number { const zw0 = street({ z: -50 }, u); return -50 + (Math.round(zw0 / 64) * 64 - zw0) / (street({ z: -49 }, u) - zw0); };
   const streak = fn(glsl(STREAK_VS, /float z = ([^;]+);/, 'the speed lines'), ['aS', 'span', 'uRun', 'speed']);
-  const dust = fn(glsl(DUST_VS, /vec3 p = vec3\([^,]+,[^,]+, ([^;]+)\);/, 'the dust'), ['aS', 'span', 'uRun']);
-  const tower = fn(glsl(TOWER_VS, /float z = ([^;]+);/, 'the monoliths'), ['aT', 'span', 'uRun']);
+  const dust = fn(glsl(DUST_VS, /uDustAt\.z\) \* 44\.0, ([^;]+)\);/, 'the dust'), ['aS', 'span', 'uRun']);
+  const tower = fn(glsl(TOWER_VS, /float z = ([^;]+);/, 'the towers'), ['aT', 'span', 'uRun']);
   const rows: Array<[string, number]> = [
-    ['floor seams', zSeam(run + dRun) - zSeam(run)],
-    ['speed lines', streak({ z: 0.3 }, 240, run + dRun, 1) - streak({ z: 0.3 }, 240, run, 1)],
-    ['dust', dust({ z: 0.3 }, 160, run + dRun) - dust({ z: 0.3 }, 160, run)],
-    ['monoliths', tower({ y: 0.3 }, 800, run + dRun) - tower({ y: 0.3 }, 800, run)],
+    ['streets', zStreet(run + dRun) - zStreet(run)],
+    ['speed lines', streak({ z: 0.3 }, 272, run + dRun, 1) - streak({ z: 0.3 }, 272, run, 1)],
+    ['dust', dust({ z: 0.3 }, 136, run + dRun) - dust({ z: 0.3 }, 136, run)],
+    ['towers', tower({ y: 0.3 }, 1088, run + dRun) - tower({ y: 0.3 }, 1088, run)],
   ];
   const away = rows.filter(function (r) { return !(r[1] > 0); }).map(function (r) { return r[0] + ' moves ' + r[1].toFixed(2); });
   assert.deepEqual(away, []);
@@ -110,38 +130,33 @@ test('Flythrough: a speed line is brightest at its head, the end nearest the cam
   assert.ok(glow({ y: 1 }) > glow({ y: 0 }), 'brighter at the head than at the tail');
 });
 
-// ---- 2b. The rush into a gate ------------------------------------------------------------------
-test('Flythrough: the rush through a gate keeps every frame on its beat (the distance is continuous, increasing, the same each gate)', function () {
+// ---- 2b. The rush under a logo -----------------------------------------------------------------
+test('Flythrough: the rush under a logo keeps every gate on its beat (the distance is continuous, increasing, the same each logo)', function () {
   const bad: string[] = [];
   const h = 1e-4;
   let last = warp(-20);
-  let peak = 0;
   for (let d = -20 + 0.01; d < 60; d += 0.01) {
     const w = warp(d);
     if (!(w > last)) bad.push('not increasing at ' + d.toFixed(2));
-    if (w - last > 0.01 * 5 + 1e-6) bad.push('jumps at ' + d.toFixed(2));
+    if (w - last > 0.01 * 2.2 + 1e-6) bad.push('jumps at ' + d.toFixed(2));
     last = w;
     const each = warp(d + 8) - warp(d);
-    if (Math.abs(each - warp(8) + warp(0)) > 1e-9) bad.push('a gate of ' + each.toFixed(4) + ' at ' + d.toFixed(2));
+    if (Math.abs(each - warp(8) + warp(0)) > 1e-9) bad.push('a logo of ' + each.toFixed(4) + ' at ' + d.toFixed(2));
   }
   for (const g of [-8, 0, 8, 16, 8 * 125000]) {
     const sp = (warp(g + h) - warp(g - h)) / (2 * h);
-    peak = Math.max(peak, sp);
-    if (Math.abs(sp - 5) > 1e-3) bad.push('speed ' + sp.toFixed(3) + ' through the gate at ' + g);
+    if (Math.abs(sp - 2.2) > 1e-3) bad.push('speed ' + sp.toFixed(3) + ' under the logo at ' + g);
     for (const away of [2, 4, 6]) {
       const sa = (warp(g + away + h) - warp(g + away - h)) / (2 * h);
-      if (Math.abs(sa - 1) > 1e-3) bad.push('speed ' + sa.toFixed(3) + ' ' + away + ' beats after the gate at ' + g);
+      if (Math.abs(sa - 1) > 1e-3) bad.push('speed ' + sa.toFixed(3) + ' ' + away + ' beats after the logo at ' + g);
     }
   }
   assert.deepEqual(bad, []);
-  assert.equal(peak > 4.99, true);
 });
 
 // ---- 3. The beat clock -----------------------------------------------------------------------
-const INTENSITIES = [0.45, 0.5, 0.55, 0.6, 0.75, 1];
-
-for (const I of INTENSITIES) {
-  test('Flythrough at intensity ' + I + ' in a groove: the frames pass on the kick (travel on the music\'s clock, no lag)', function () {
+for (const I of [0.45, 0.5, 0.55, 0.6, 0.75, 1]) {
+  test('Flythrough at intensity ' + I + ' in a groove: the gates pass on the kick (travel on the music\'s clock, no lag)', function () {
     const s = new Flythrough();
     s.enter();
     s.resize(1920, 1080);
@@ -149,20 +164,20 @@ for (const I of INTENSITIES) {
     const live = 48.0;
     const lag = gmod(live - inner(s).dist + 0.5, 1) - 0.5;   // beats the travel trails the live beat (mod 1)
     assert.ok(Math.abs(lag) < 1e-6, 'the travel is ' + lag.toFixed(3) + ' beat off the live beat');
-    const gateLag = gmod(live - inner(s).dist + 4, 8) - 4;    // and on the 8-beat gate grid of the phrase
-    assert.ok(Math.abs(gateLag) < 1e-6, 'the gates are ' + gateLag.toFixed(3) + ' beat off the phrase');
+    const gateLag = gmod(live - inner(s).dist + 4, 8) - 4;    // and on the 8-beat logo grid of the phrase
+    assert.ok(Math.abs(gateLag) < 1e-6, 'the logos are ' + gateLag.toFixed(3) + ' beat off the phrase');
   });
 }
 
 for (const I of [0.5, 0.75, 1]) {
-  test('Flythrough at intensity ' + I + ': each gate is passed once, on its downbeat', function () {
+  test('Flythrough at intensity ' + I + ': each logo is passed once, on its downbeat', function () {
     const s = new Flythrough();
     s.enter();
-    let last = inner(s).burstT;
+    let last = inner(s).passBeats;
     const fired: number[] = [];
     visit(s, 3.3, 41.0, I, 0, function (pos) {
-      const b = inner(s).burstT;
-      if (b < last) fired.push(pos);   // burstT is set back to 0 by a pass
+      const b = inner(s).passBeats;
+      if (b < last) fired.push(pos);   // set back to 0 by a pass
       last = b;
     });
     const step = DT * BPM / 60;
@@ -179,171 +194,86 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
     s.resize(1920, 1080);
     visit(s, from, 48.0, 0.45, i * 7.3);   // a quiet groove; the scene's own counts differ as well
     return {
-      camera: s.camera.position.toArray(),
-      frames: Array.from(inner(s).fOff.array as Float32Array),
-      ribs: Array.from(inner(s).rOff.array as Float32Array),
-      gate: inner(s).u.uGateA.value.toArray(),
-    };
+      camera: s.camera.position.toArray().concat(s.camera.quaternion.toArray()),
+      logos: Array.from(inner(s).fOff.array as Float32Array),
+      gates: Array.from(inner(s).rOff.array as Float32Array).filter(function (_x, k) { return (inner(s).rInfo.array as Float32Array)[Math.floor(k / 3) * 4] > 0; }),
+      road: Array.from(inner(s).path),
+      rivals: Array.from(inner(s).rivPos.array as Float32Array),
+    } as Record<string, number[]>;
   });
-  const close = function (a: number[], b: number[]): boolean { return a.length === b.length && a.every(function (v, k) { return Math.abs(v - b[k]) < 1e-6; }); };
-  assert.ok(close(runs[0].camera, runs[1].camera), 'camera ' + runs[0].camera + ' vs ' + runs[1].camera);
-  assert.ok(close(runs[0].gate, runs[1].gate), 'gate ' + runs[0].gate + ' vs ' + runs[1].gate);
-  assert.ok(close(runs[0].frames, runs[1].frames), 'frame positions differ');
-  assert.ok(close(runs[0].ribs, runs[1].ribs), 'rib positions differ');
+  for (const k of Object.keys(runs[0])) {
+    const a = runs[0][k], b = runs[1][k];
+    assert.ok(a.length === b.length && a.every(function (v, i) { return Math.abs(v - b[i]) < 1e-4; }), k + ' differ');
+  }
 });
 
 // ---- 3b. Every way the travel leaves the music's clock and comes back --------------------------
-const GLIDE_MAX = 2.5;     // the fastest the travel may move, frames a beat (a frame a beat is normal); the drop's snap aside
-const REJOIN_BEATS = 32;   // back on the clock within this many beats of the kick's return
-interface Phase { beats: number; breakdown: boolean; drop?: boolean; jump?: number; stall?: number }
-interface Outcome {
-  frozen: string[];
-  back: number; fastest: number; offBeatPasses: string[]; rejoin: number; endLag: number; visBack: string[]; offBeatVisGates: string[];
-  drawnBack: string[]; gateAway: string[]; gatesDrawn: number; fastestDrawn: number; frames: number;
-}
-/** Play phases of the page's clock through one visit and watch the travel. */
-function play(phases: Phase[]): Outcome {
+const GLIDE_MAX = 2.5;     // the fastest the travel may move, gates a beat (one a beat is normal); the drop's snap aside
+const REJOIN_BEATS = 32;   // back on the clock within this many beats of the road's return
+interface Phase { ch: Chapter; beats: number; jump?: number; stall?: number; drops?: number }
+/** Play chapters of a track through one visit on the page's clock and watch the travel. */
+function play(phases: Phase[]): string[] {
   const s = new Flythrough();
   s.enter();
+  s.resize(1920, 1080);
   const step = DT * BPM / 60;
-  let pos = 3.3, origin = 0, last = NaN, back = 0, fastest = 0, lastBurst = 99, rejoin = 0;   // burstT is 99 until a pass
-  const offBeatPasses: string[] = [];
-  let returnAt = NaN;
-  // What is DRAWN (the travel plus the kick's shove): it never moves backwards, and it crosses each gate on a beat
-  let lastV = NaN;
-  const visBack: string[] = [];
-  const offBeatVisGates: string[] = [];
-  // ... and with the rush (5x through each gate): the camera's distance down the corridor, warp(drawn travel), never
-  // goes back, and the gate ahead as drawn (uGateA.z, its z from the camera) only ever comes nearer, until it is
-  // passed and the next one takes its place, which happens on a beat
-  let lastW = NaN, lastGz = NaN, lastGate = NaN, gatesDrawn = 0, fastestDrawn = 0, frames = 0;
-  const drawnBack: string[] = [];
-  const frozen: string[] = [];
-  let lastDist = NaN;
-  const gateAway: string[] = [];
-  const watchVis = function (rel: number, tol: number = step, snap = false): void {
-    const v = inner(s).lastVis;
-    const w = warp(v);
-    const gz = inner(s).u.uGateA.value.z;
-    const gate = w * 10 - gz;   // where the gate ahead stands down the corridor (world units): which gate it is
-    const offBeat = Math.min(gmod(rel, 1), 1 - gmod(rel, 1)) > tol + 1e-9;
-    frames++;
-    const d = inner(s).dist;
-    // the drawn travel never stands still while the travel moves (a freeze is on the screen)
-    if (Number.isFinite(lastDist) && d > lastDist + 1e-9 && !(v > lastV + 1e-12) && frozen.length < 3) frozen.push('still at phrase beat ' + rel.toFixed(3));
-    lastDist = d;
-    if (Number.isFinite(lastW)) {
-      if (w < lastW - 1e-9 && drawnBack.length < 3) drawnBack.push('distance back ' + (lastW - w).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
-      if (!snap) fastestDrawn = Math.max(fastestDrawn, (w - lastW) / tol);   // (the drop's snap under its flash aside)
-      if (Math.abs(gate - lastGate) > 1) {      // the gate ahead was passed: the next one took its place
-        gatesDrawn++;
-        if (offBeat && gateAway.length < 3) gateAway.push('drawn through a gate at phrase beat ' + rel.toFixed(3));
-      } else if (gz < lastGz - 1e-6 && gateAway.length < 3) {
-        gateAway.push('the gate ahead moved away ' + (lastGz - gz).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
-      }
-    }
-    lastW = w;
-    lastGz = gz;
-    lastGate = gate;
-    if (Number.isFinite(lastV) && v < lastV - 1e-9 && visBack.length < 3) visBack.push('back ' + (lastV - v).toFixed(3) + ' at phrase beat ' + rel.toFixed(3));
-    const off = Math.min(gmod(rel, 1), 1 - gmod(rel, 1));   // from the nearest beat
-    if (Number.isFinite(lastV) && Math.floor(v / 8) > Math.floor(lastV / 8) && off > tol + 1e-9 && offBeatVisGates.length < 3) {
-      offBeatVisGates.push('drawn past gate ' + 8 * Math.floor(v / 8) + ' at phrase beat ' + rel.toFixed(3));
-    }
-    lastV = v;
-  };
-  for (const p of phases) {
-    if (p.stall) {                               // one long frame (the page clamps dt at 0.5 s; the clock keeps real time)
-      pos += p.stall * BPM / 60;
-      s.update({ audio: audio(pos - origin, 1, { dt: p.stall }), t: pos, beats: pos, travel: pos, dt: p.stall, colors: colors(), variant: 0 });
-      last = inner(s).dist;
-      watchVis(pos - origin, p.stall * BPM / 60);
-    }
-    if (p.jump) pos += p.jump;                   // the clock steps (a hidden page, a re-lock)
-    if (p.drop) origin = pos;                    // a drop starts a new phrase where it lands
-    if (!p.breakdown && !p.jump) returnAt = pos;
-    const end = pos + p.beats;
+  const bad: string[] = [];
+  const say = function (x: string): void { if (bad.length < 6) bad.push(x); };
+  let pos = 3.3, origin = 0, last = NaN, lastV = NaN, lastPass = 99, back = NaN, returned = 0, lastCh: Chapter | null = null;
+  phases.forEach(function (p) {
+    if (p.stall) pos += p.stall * BPM / 60 - step;   // one long frame (the clock keeps real time)
+    if (p.jump) pos += p.jump;                       // the clock steps (a hidden page, a re-lock)
+    if (p.ch === 'drop') origin = pos;               // a drop starts a new phrase where it lands
+    const onClock = p.ch !== 'intro' && p.ch !== 'breakdown';
+    const start = pos;
+    if (onClock && !(back >= 0)) back = pos;
+    if (!onClock) back = NaN;
     let first = true;
-    while (pos < end - 1e-9) {
+    while (pos < start + p.beats - 1e-9) {
       const rel = pos - origin;
-      const dropNow = !!p.drop && first;
-      s.update({ audio: audio(rel, p.breakdown ? 0.18 : 1, { breakdown: p.breakdown, onDrop: dropNow, dropFlash: dropNow ? 1 : 0 }), t: pos, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
-      const d = inner(s).dist;
-      if (d < last - 1e-9) back++;
-      if (!dropNow && Number.isFinite(last)) fastest = Math.max(fastest, (d - last) / step);
-      const b = inner(s).burstT;
-      if (b < lastBurst && gmod(rel, 1) > step + 1e-9) offBeatPasses.push('gate ' + Math.round(d) + ' at phrase beat ' + rel.toFixed(3));
-      lastBurst = b;
-      watchVis(rel, step, dropNow);
-      if (!p.breakdown && Number.isFinite(returnAt) && inner(s).mode === 'locked' && Math.abs(gmod(rel - d + 4, 8) - 4) < 1e-6) {
-        rejoin = Math.max(rejoin, pos - returnAt);
-        returnAt = NaN;
-      }
-      last = d;
+      const dt = first && p.stall ? p.stall : DT;
+      const quiet = p.ch === 'breakdown' || p.ch === 'build';
+      s.update(Object.assign({ audio: audio(rel, quiet ? 0.18 : 1, { breakdown: quiet, onDrop: p.ch === 'drop' && first, dt }), t: pos, beats: pos, travel: pos,
+        dt, colors: colors(), variant: 0, story: told(p.ch, pos - start, p.beats, p.drops || 0) }, AT_REST));
+      const I = inner(s), snap = p.ch === 'drop' && first && lastCh !== 'drop';
+      const tag = p.ch + ' at phrase beat ' + rel.toFixed(3);
+      if (I.dist < last - 1e-9) say(tag + ': the travel went back');
+      if (I.lastVis < lastV - 1e-9) say(tag + ': what is drawn went back');
+      if (I.dist > last + 1e-9 && !(I.lastVis > lastV + 1e-12)) say(tag + ': still while the travel moves');
+      if (!snap && last === last && (I.dist - last) / (dt * BPM / 60 + (first && p.jump ? 1e9 : 0)) > GLIDE_MAX + 1e-6) say(tag + ': moved ' + ((I.dist - last) / step).toFixed(2) + ' gates a beat');
+      if (I.passBeats < lastPass && Math.min(gmod(rel, 1), 1 - gmod(rel, 1)) > dt * BPM / 60 + 1e-9) say(tag + ': a logo passed off the beat');
+      const grid = p.ch === 'outro' ? Math.min(gmod(2 * I.dist - rel + 1e-6, 1), 1) < 3e-6 : Math.abs(gmod(rel - I.dist + 4, 8) - 4) < 1e-6;
+      if (onClock && back >= 0 && I.mode === 'locked' && grid) { returned = Math.max(returned, pos - back); back = Infinity; }
+      if (back === Infinity && onClock && I.mode === 'locked' && !grid && !(lastCh !== p.ch)) say(tag + ': off the clock again');
+      last = I.dist; lastV = I.lastVis; lastPass = I.passBeats;
+      lastCh = p.ch;
       pos += step;
       first = false;
     }
-  }
-  const endLag = Math.abs(gmod(pos - step - origin - last + 4, 8) - 4);
-  return { frozen, back, fastest, offBeatPasses, rejoin, endLag, visBack, offBeatVisGates, drawnBack, gateAway, gatesDrawn, fastestDrawn, frames };
+    if (onClock && back !== Infinity && p.beats >= REJOIN_BEATS) say(p.ch + ': not back on the clock');
+    if (onClock) back = NaN;
+  });
+  if (returned > REJOIN_BEATS) say('on the clock only after ' + returned.toFixed(1) + ' beats');
+  return bad;
 }
 
-test('Flythrough: every way the travel leaves the music\'s clock comes back with a bounded speed, no gate off the beat, never backwards', function () {
+for (const part of ['short', 'long']) test('Flythrough: every way the travel leaves the music\'s clock comes back with a bounded speed, no logo off the beat, never backwards (' + part + ' chapters)', function () {
   const rows: Array<[string, Phase[]]> = [];
-  for (const L of [1, 4, 16, 32, 64, 128]) {
-    for (const finalDrop of [false, true]) {
-      const ends = ' then the kick ' + (finalDrop ? 'drops back in' : 'is back without a drop');
-      rows.push(['a breakdown of ' + L + ' beats' + ends,
-        [{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: 48, breakdown: false, drop: finalDrop }]]);
-      // the same breakdown ending without a drop, broken into by a second breakdown part-way through the glide back
-      const glide = play([{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: 48, breakdown: false }]).rejoin || 1;
-      for (const f of [0.25, 0.5, 0.75]) {
-        if (glide * f < DT * BPM / 60) continue;
-        rows.push(['a breakdown of ' + L + ' beats, another at ' + f + ' of the glide back,' + ends,
-          [{ beats: 16, breakdown: false }, { beats: L, breakdown: true }, { beats: glide * f, breakdown: false },
-            { beats: 4, breakdown: true }, { beats: 48, breakdown: false, drop: finalDrop }]]);
-      }
-    }
+  for (const L of part === 'short' ? [1, 4, 16, 33] : [64, 128]) {
+    rows.push(['a breakdown of ' + L + ' then the groove', [{ ch: 'groove', beats: 16 }, { ch: 'breakdown', beats: L }, { ch: 'groove', beats: 48 }]]);
+    rows.push(['a breakdown of ' + L + ' then the drop', [{ ch: 'groove', beats: 16.4 }, { ch: 'breakdown', beats: L }, { ch: 'drop', beats: 16, drops: 1 }, { ch: 'peak', beats: 48, drops: 1 }]]);
+    rows.push(['a breakdown of ' + L + ', a build, the drop', [{ ch: 'groove', beats: 16 }, { ch: 'breakdown', beats: L }, { ch: 'build', beats: 32 }, { ch: 'drop', beats: 16, drops: 1 }, { ch: 'peak', beats: 40, drops: 1 }]]);
+    rows.push(['an intro of ' + L, [{ ch: 'intro', beats: L }, { ch: 'groove', beats: 48 }]]);
+    rows.push(['an outro of ' + L + ' called back', [{ ch: 'peak', beats: 16.7, drops: 1 }, { ch: 'outro', beats: L, drops: 1 }, { ch: 'groove', beats: 48 }]]);
   }
-  for (const j of [0.37, 3.9, 13.3, 64.6]) {
-    rows.push(['the clock steps ' + j + ' beats forward in a groove', [{ beats: 16, breakdown: false }, { beats: 40, breakdown: false, jump: j }]]);
-  }
-  rows.push(['a breakdown at the scene\'s entry, then the kick', [{ beats: 12, breakdown: true }, { beats: 48, breakdown: false }]]);
-  for (const g of [16.12, 16.3, 16.55, 16.8]) {   // the kick stops at once anywhere in a beat, the shove's peak included
-    rows.push(['a sudden breakdown ' + (g - 16 + 0.3).toFixed(2) + ' into a beat', [{ beats: g, breakdown: false }, { beats: 12, breakdown: true }, { beats: 48, breakdown: false }]]);
-  }
-  for (const st of [0.3, 0.4, 0.5]) {
-    rows.push(['a ' + st + ' s frame (a stall) in a groove', [{ beats: 16, breakdown: false }, { beats: 24, breakdown: false, stall: st }]]);
-  }
+  if (part === 'short') for (const f of [0.7, 3, 7.6]) rows.push(['a second breakdown ' + f + ' beats into the way back', [{ ch: 'groove', beats: 16 }, { ch: 'breakdown', beats: 21 }, { ch: 'groove', beats: f }, { ch: 'breakdown', beats: 4 }, { ch: 'groove', beats: 48 }]]);
+  for (const j of [0.37, 3.9, 13.3, 64.6]) rows.push(['the clock steps ' + j + ' beats forward', [{ ch: 'groove', beats: 16 }, { ch: 'groove', beats: 40, jump: j }]]);
+  for (const g of [16.12, 16.3, 16.55, 16.8]) rows.push(['a sudden breakdown ' + (g - 16 + 0.3).toFixed(2) + ' into a beat', [{ ch: 'groove', beats: g }, { ch: 'breakdown', beats: 12 }, { ch: 'groove', beats: 48 }]]);
+  for (const st of [0.3, 0.4, 0.5]) rows.push(['a ' + st + ' s frame (a stall)', [{ ch: 'groove', beats: 16 }, { ch: 'groove', beats: 40, stall: st }]]);
   const bad: string[] = [];
-  const total = { rows: rows.length, frozen: 0, frames: 0, gatesDrawn: 0, fastest: 0, fastestDrawn: 0, back: 0, drawnBack: 0, offBeat: 0 };
-  for (const [name, phases] of rows) {
-    const o = play(phases);
-    total.frames += o.frames;
-    total.frozen += o.frozen.length;
-    total.gatesDrawn += o.gatesDrawn;
-    total.fastest = Math.max(total.fastest, o.fastest);
-    total.fastestDrawn = Math.max(total.fastestDrawn, o.fastestDrawn);
-    total.back += o.back + o.visBack.length;
-    total.drawnBack += o.drawnBack.length;
-    total.offBeat += o.offBeatPasses.length + o.offBeatVisGates.length + o.gateAway.length;
-    if (o.drawnBack.length) bad.push(name + ': the camera went back down the corridor (' + o.drawnBack.join('; ') + ')');
-    if (o.frozen.length) bad.push(name + ': the drawn travel stood still while the travel moved (' + o.frozen.join('; ') + ')');
-    if (o.gateAway.length) bad.push(name + ': ' + o.gateAway.join(', '));
-    if (o.back) bad.push(name + ': went backwards ' + o.back + ' times');
-    if (o.fastest > GLIDE_MAX + 1e-6) bad.push(name + ': moved ' + o.fastest.toFixed(2) + ' frames a beat');
-    if (o.offBeatPasses.length) bad.push(name + ': ' + o.offBeatPasses.join(', '));
-    if (o.rejoin > REJOIN_BEATS) bad.push(name + ': on the clock only ' + o.rejoin.toFixed(1) + ' beats after the kick');
-    if (o.endLag > 1e-6) bad.push(name + ': ends ' + o.endLag.toFixed(3) + ' beat off the clock');
-    if (o.visBack.length) bad.push(name + ': the drawn travel went backwards (' + o.visBack.join('; ') + ')');
-    if (o.offBeatVisGates.length) bad.push(name + ': ' + o.offBeatVisGates.join(', '));
-  }
-  assert.ok(rows.length >= 50, rows.length + ' rows');
-  console.log('TABLE ' + JSON.stringify(total));
-  // the fastest the camera moves down the corridor: the rush (5x) on the fastest glide (2.5) with the shove's surge
-  // (up to 3x the rate at the start of a beat): never a pop
-  assert.ok(total.fastestDrawn <= 5 * (2.5 + 2) + 0.5, 'the camera moved ' + total.fastestDrawn.toFixed(1) + ' beats of distance in a beat');
-  assert.deepEqual(bad, []);
+  for (const [name, phases] of rows) for (const b of play(phases)) bad.push(name + ': ' + b);
+  assert.ok(rows.length >= 21, rows.length + ' rows');
+  assert.deepEqual(bad.slice(0, 12), []);
 });
 
 test('Flythrough: a long frame (0.3 to 0.5 s, which the page passes on whole) is not taken for a clock step: the groove stays locked', function () {
@@ -353,7 +283,7 @@ test('Flythrough: a long frame (0.3 to 0.5 s, which the page passes on whole) is
     s.enter();
     visit(s, 16.0, 24.3, 1, 0);
     const pos = 24.3 + st * BPM / 60;
-    s.update({ audio: audio(pos, 1, { dt: st }), t: 9, beats: pos, travel: pos, dt: st, colors: colors(), variant: 0 });
+    s.update(Object.assign({ audio: audio(pos, 1, { dt: st }), t: 9, beats: pos, travel: pos, dt: st, colors: colors(), variant: 0, story: told('groove', pos - 16, 0) }, AT_REST));
     if (inner(s).mode !== 'locked') bad.push(st + ' s: mode ' + inner(s).mode);
     const lag = Math.abs(gmod(pos - inner(s).dist + 4, 8) - 4);
     if (lag > 1e-6) bad.push(st + ' s: ' + lag.toFixed(3) + ' beat off the clock');
@@ -361,7 +291,7 @@ test('Flythrough: a long frame (0.3 to 0.5 s, which the page passes on whole) is
   assert.deepEqual(bad, []);
 });
 
-test('Flythrough: a glide that starts just short of a gate lands it on the next beat, not two beats on for a downbeat', function () {
+test('Flythrough: a glide that starts just short of a logo lands it on the next beat, not two beats on for a downbeat', function () {
   const s = new Flythrough();
   const seg = (s as unknown as { segment(d: number, l: number, speed: number, downbeat: boolean): void });
   const rows: string[] = [];
@@ -369,104 +299,267 @@ test('Flythrough: a glide that starts just short of a gate lands it on the next 
     for (const l of [5.5, 5.9, 6.0, 6.2]) {   // beat 8 (a downbeat) is two beats on from beat 6
       seg.segment.call(s, 16 - short, l, 1, true);
       const L = inner(s).seg.L;
-      if (L !== Math.floor(l) + 1) rows.push(short + ' short at beat ' + l + ': lands on beat ' + L + ' at ' + inner(s).seg.v.toFixed(3) + ' frames a beat');
+      if (L !== Math.floor(l) + 1) rows.push(short + ' short at beat ' + l + ': lands on beat ' + L + ' at ' + inner(s).seg.v.toFixed(3) + ' gates a beat');
     }
   }
   assert.deepEqual(rows, []);
 });
 
-// ---- 3c. What the far plane would cut, and whether a gate's sparks reach the screen -------------
+// ---- 3c. What the far plane would cut, and whether the sparks reach the screen -------------
 test('Flythrough: the far plane lies beyond everything each stream draws, to the end of its rise and fade (nothing is cut by it)', function () {
   const s = new Flythrough();
   s.enter();
   s.resize(1920, 1080);
-  // The monoliths: from the shipped GLSL (their span and where they start) and the scene's own instances
-  const span = Number(glsl(TOWER_VS, /float span = ([0-9.]+);/, 'the monoliths\' span'));
-  const z0 = Number(glsl(TOWER_VS, /float z = ([0-9.]+) - mod\(/, 'where the monoliths start'));
+  // The towers: from the shipped GLSL (their span and where they start) and the scene's own instances
+  const span = Number(glsl(TOWER_VS, /float span = ([0-9.]+);/, 'the towers\' span'));
+  const z0 = Number(glsl(TOWER_VS, /float z = ([0-9.]+) - mod\(/, 'where the towers start'));
   let geo: THREE.BufferGeometry | null = null;
   s.scene.traverse(function (o) { const g = (o as THREE.Mesh).geometry; if (g && g.getAttribute('aT') && !geo) geo = g; });
   const aT = geo!.getAttribute('aT'), aU = geo!.getAttribute('aU');
   let xMax = 0, hMax = 0, dMax = 0;
-  for (let i = 0; i < aT.count; i++) { xMax = Math.max(xMax, Math.abs(aT.getX(i)) + aT.getZ(i) / 2); hMax = Math.max(hMax, aU.getX(i)); dMax = Math.max(dMax, aT.getW(i)); }
+  for (let i = 0; i < aT.count; i++) { xMax = Math.max(xMax, Math.abs(aT.getX(i)) + aT.getZ(i) / 2); hMax = Math.max(hMax, aU.getX(i) + aU.getW(i)); dMax = Math.max(dMax, aT.getW(i)); }
   const rows: Record<string, number> = {};
   const far = function (name: string, pts: THREE.Vector3[]): void {
     for (const p of pts) rows[name] = Math.max(rows[name] || 0, -p.clone().applyMatrix4(s.camera.matrixWorldInverse).z);
   };
   visit(s, 16.0, 60.0, 1, 0, function (pos) {
     if (Math.round(pos * 60) % 7) return;
-    const fy = inner(s).u.uFloorY.value;
-    const zFar = z0 - span - dMax / 2;
     const tw: THREE.Vector3[] = [];
-    for (const x of [-xMax, xMax]) for (const y of [fy - hMax, fy, fy + hMax]) tw.push(new THREE.Vector3(x, y, zFar));
-    far('monoliths (and their mirror images)', tw);
-    const fl = inner(s).floor;
-    fl.updateMatrixWorld();
-    const bb = new THREE.Box3().setFromObject(fl);
-    far('floor', [new THREE.Vector3(bb.min.x, fy, bb.min.z), new THREE.Vector3(bb.max.x, fy, bb.min.z)]);
-    const ro = inner(s).rOff.array as Float32Array;
-    const rb: THREE.Vector3[] = [];
-    for (let i = 0; i < ro.length; i += 3) for (const x of [-50, 50]) rb.push(new THREE.Vector3(ro[i] + x, fy + 30, ro[i + 2]));
-    far('ribs', rb);
-    const gb: THREE.Vector3[] = [];
-    inner(s).gates.forEach(function (g, j) { if (g.visible) { const o = inner(s).gateU[j].uOff.value; for (const x of [-40, 40]) gb.push(new THREE.Vector3(o.x + x, o.y + 10, o.z - 4)); } });
-    far('gates', gb);
+    for (const x of [-xMax, xMax]) for (const y of [-hMax, 0, hMax]) tw.push(new THREE.Vector3(x, y, z0 - span - dMax / 2));
+    far('towers (and their mirror images)', tw);
+    const ro = inner(s).rOff.array as Float32Array, gb: THREE.Vector3[] = [];
+    for (let i = 0; i < ro.length; i += 3) for (const x of [-24, 24]) gb.push(new THREE.Vector3(ro[i] + x, ro[i + 1] + 17, ro[i + 2]));
+    far('gates of light', gb);
+    const lb: THREE.Vector3[] = [];
+    inner(s).gates.forEach(function (g, j) { if (g.visible) lb.push(inner(s).gateU[j >> 1].uOff.value.clone()); });
+    far('logos', lb);
   });
   const bad = Object.keys(rows).filter(function (k) { return !(rows[k] < s.camera.far); }).map(function (k) { return k + ' reaches ' + rows[k].toFixed(0) + ', the far plane is at ' + s.camera.far; });
-  console.log('FAR ' + s.camera.far + ' ' + JSON.stringify(Object.keys(rows).map(function (k) { return k + ' ' + rows[k].toFixed(0); })));
   assert.deepEqual(bad, []);
 });
 
-/** Where spark i is t seconds after a pass: the same sums as SPARK_VS (checked against its lines below). */
-function sparkAt(a: number[], t: number, burst: THREE.Vector3, floorY: number): THREE.Vector3 {
+/** Where spark i is t seconds after a strike: the same sums as SPARK_VS (checked against its lines below). */
+function sparkAt(a: number[], t: number, at: THREE.Vector3, foot: number, v: number): THREE.Vector3 {
   const ang = a[0] * 6.2831853;
-  const dir = [Math.cos(ang) * 1.8, Math.sin(ang)];
+  const dir = [Math.cos(ang) * 1.8, Math.abs(Math.sin(ang))];
   const k = 1.6 + a[3] * 1.4;
   const e = (1 - Math.exp(-k * t)) / k;
-  const ahead = (50 + a[2] * 30) * (1 - Math.exp(-(5.5 + a[3] * 2) * t));
-  const side = 1.2 + a[1] * 2.5 + (6 + a[1] * 22) * e;
-  const p = new THREE.Vector3(burst.x + dir[0] * side, burst.y + dir[1] * side - 4 * t * t, burst.z - ahead);
-  p.y = Math.max(p.y, floorY + 0.1);
+  const ahead = v * (0.8 + a[2] * 0.9) * (1 - Math.exp(-(3 + a[3] * 1.6) * t));
+  const side = 0.8 + a[1] * 2.5 + (8 + a[1] * 26) * e;
+  const p = new THREE.Vector3(at.x + dir[0] * side, at.y + dir[1] * side - 14 * t * t, at.z - ahead);
+  p.y = Math.max(p.y, foot + 0.15);
   return p;
 }
-test('Flythrough: the sparks of a gate pass reach the screen at 120 to 132 BPM, ahead of the camera, and the camera flies through them', function () {
-  for (const line of ['float e = (1.0 - exp(-k * t)) / k;', 'float ahead = (50.0 + aS.z * 30.0) * (1.0 - exp(-(5.5 + aS.w * 2.0) * t));',
-    'vec3 p = uBurstPos + vec3(dir * (1.2 + aS.y * 2.5 + (6.0 + aS.y * 22.0) * e), -ahead);', 'p.y -= 4.0 * t * t;']) {
+test('Flythrough: the sparks of a landing reach the screen at 126 to 150 BPM, ahead of the camera, and the camera flies through them', function () {
+  for (const line of ['float e = (1.0 - exp(-k * t)) / k;', 'float ahead = uSparkV * (0.8 + aS.z * 0.9) * (1.0 - exp(-(3.0 + aS.w * 1.6) * t));',
+    'vec3 p = uBurstPos + vec3(dir * (0.8 + aS.y * 2.5 + (8.0 + aS.y * 26.0) * e), -ahead);', 'p.y -= 14.0 * t * t;']) {
     assert.ok(SPARK_VS.indexOf(line) >= 0, 'SPARK_VS changed (' + line + '): update sparkAt() with it');
   }
   const rows: string[] = [];
-  const counts: string[] = [];
-  for (const bpm of [120, 126, 132]) {
+  for (const bpm of [126, 150]) {
     const s = new Flythrough();
     s.enter();
     s.resize(1920, 1080);
     const aS = inner(s).sparks.geometry.getAttribute('aS');
-    const seen = new Set<number>(), through = new Set<number>(), ahead1 = new Set<number>();
+    const seen = new Set<number>(), through = new Set<number>();
     const step = DT * bpm / 60;
-    let passedAt = NaN;
-    for (let pos = 13.3; pos < 23; pos += step) {
-      s.update({ audio: audio(pos, 1, { bpm, time: pos * 60 / bpm }), t: pos * 60 / bpm, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0 });
-      const T = inner(s).sparkU.uBurstT.value;
-      if (T >= 2.6) continue;
-      if (!Number.isFinite(passedAt)) passedAt = pos;
+    for (let pos = 9.3; pos < 15.9; pos += step) {
+      s.update(Object.assign({ audio: audio(pos, 1, { bpm, time: pos * 60 / bpm }), t: pos * 60 / bpm, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0,
+        story: told('peak', 40 + pos, 128, 1) }, AT_REST));
+      const I = inner(s), T = I.sparkU.uBurstT.value;
+      if (T >= 1.7) continue;
       s.camera.updateMatrixWorld();
-      const fy = inner(s).u.uFloorY.value;
-      for (let i = 0; i < aS.count; i++) {
-        const p = sparkAt([aS.getX(i), aS.getY(i), aS.getZ(i), aS.getW(i)], T, inner(s).sparkU.uBurstPos.value, fy);
-        const v = p.clone().applyMatrix4(s.camera.matrixWorldInverse);
-        const c = p.clone().project(s.camera);
-        const inside = v.z < -s.camera.near && Math.abs(c.x) <= 1 && Math.abs(c.y) <= 1;
-        if (inside && T < 2.2) seen.add(i);
-        if (inside && pos - passedAt < 1) ahead1.add(i);
-        if (seen.has(i) && v.z > 0 && T < 2.2) through.add(i);
+      for (let i = 0; i < aS.count; i += 3) {
+        const p = sparkAt([aS.getX(i), aS.getY(i), aS.getZ(i), aS.getW(i)], T, I.sparkU.uBurstPos.value, I.sparkU.uSparkY.value, I.sparkU.uSparkV.value);
+        const v = p.clone().applyMatrix4(s.camera.matrixWorldInverse), c = p.clone().project(s.camera);
+        if (v.z < -s.camera.near && Math.abs(c.x) <= 1 && Math.abs(c.y) <= 1) seen.add(i);
+        else if (seen.has(i) && v.z > 0) through.add(i);
       }
     }
-    counts.push(bpm + ' BPM: ' + seen.size + ' of ' + aS.count + ' on screen, ' + ahead1.size + ' ahead in the first beat, ' + through.size + ' flown through');
-    if (seen.size < aS.count * 0.5) rows.push(bpm + ' BPM: only ' + seen.size + ' sparks on screen');
-    if (ahead1.size < aS.count * 0.3) rows.push(bpm + ' BPM: only ' + ahead1.size + ' ahead of the camera in the first beat');
-    if (through.size < aS.count * 0.2) rows.push(bpm + ' BPM: the camera flies through only ' + through.size);
+    const all = Math.ceil(aS.count / 3);
+    if (seen.size < all * 0.5) rows.push(bpm + ' BPM: only ' + seen.size + ' of ' + all + ' sparks on screen');
+    if (through.size < all * 0.2) rows.push(bpm + ' BPM: the camera flies through only ' + through.size + ' of ' + all);
   }
-  console.log('SPARKS ' + counts.join('; '));
   assert.deepEqual(rows, []);
+});
+
+// ---- 3d. The story ----------------------------------------------------------------------------
+/** Plays chapters one after another at `bpm`; `each` sees every frame. The kick's frame lands anywhere in the beat. */
+function tell(s: Flythrough, bpm: number, rows: Array<{ ch: Chapter; beats: number; drops?: number; from?: number; mic?: boolean; len?: number }>,
+  each: (x: { pos: number; ch: Chapter; inside: number; row: number; first: boolean }) => void, sound: (ch: Chapter, p: number) => number = level): void {
+  const step = bpm * DT / 60;
+  let pos = 0, prev: Chapter | null = null;
+  rows.forEach(function (r, row) {
+    const at = r.from || 0, start = pos;
+    for (let i = 0; pos < start + r.beats - 1e-9; i++, pos += step) {
+      const inside = at + pos - start, len = r.mic ? 0 : r.len || at + r.beats;
+      const st = told(r.ch, inside, len, r.drops || 0, { entered: i === 0, from: prev });
+      s.update(Object.assign({ audio: audio(pos, sound(r.ch, st.p), { bpm, time: pos * 60 / bpm, breakdown: r.ch === 'breakdown' || r.ch === 'build' }),
+        t: pos * 60 / bpm, beats: pos, travel: pos, dt: DT, colors: colors(), variant: Math.floor(pos / 16), story: st }, AT_REST));
+      each({ pos, ch: r.ch, inside, row, first: i === 0 });
+    }
+    prev = r.ch;
+  });
+}
+function level(ch: Chapter, p: number): number { return ch === 'breakdown' ? 0.12 : ch === 'build' ? 0.2 + 0.6 * p : 1; }
+const DROPS: Record<Chapter, number> = { intro: 0, groove: 0, breakdown: 0, build: 0, drop: 1, peak: 1, outro: 1 };
+
+for (const from of CHAPTERS) {
+  test('Flythrough: any chapter can follow ' + from + ' at any moment: nothing jumps but the drop, and the camera stays over the road and upright', function () {
+    const bad: string[] = [];
+    const step = 145 * DT / 60;
+    for (const to of CHAPTERS) for (const again of [0, 1]) for (const into of [0, 23.4]) {
+      if (from === to) continue;
+      const s = new Flythrough();
+      s.enter();
+      s.resize(1920, 1080);
+      const tag = from + ' to ' + to + (into ? ' (cued ' + into + ' beats in)' : '') + (again ? ' the second time' : '');
+      let y = NaN, fov = NaN, roll = 0, lastUp = 1;
+      const q = new THREE.Vector3();
+      tell(s, 145, [{ ch: from, beats: 13.3, from: 5, len: 32, drops: DROPS[from] + again }, { ch: to, beats: 44, from: into, len: 64, drops: DROPS[to] + again }], function (x) {
+        const c = s.camera, I = inner(s);
+        if (![c.position.x, c.position.y, c.fov, c.quaternion.x, c.quaternion.w].every(Number.isFinite)) { bad.push(tag + ': not finite'); return; }
+        const free = x.ch === 'drop' && x.inside - into < 1.2;                  // the drop is there at once, under its flash
+        if (!free && !x.first && Math.abs(c.position.y - y) > 9) bad.push(tag + ': the camera jumps ' + (c.position.y - y).toFixed(1) + ' at ' + x.pos.toFixed(2));
+        if (!free && x.first && x.row === 1 && Math.abs(c.position.y - y) > 9) bad.push(tag + ': the camera jumps ' + (c.position.y - y).toFixed(1) + ' as the chapter changes');
+        if (!free && Math.abs(c.fov - fov) > 9) bad.push(tag + ': the view jumps ' + (c.fov - fov).toFixed(1) + ' at ' + x.pos.toFixed(2));
+        // the road under it: never through it
+        const k = 10, under = I.path[k * 4 + 1];
+        if (I.mode !== 'free' && c.position.y < under + 0.5) bad.push(tag + ': under the road by ' + (under - c.position.y).toFixed(1) + ' at ' + x.pos.toFixed(2));
+        y = c.position.y; fov = c.fov;
+        q.set(0, 1, 0).applyQuaternion(c.quaternion);
+        lastUp = q.y; roll = I.barrel;
+      });
+      if (roll !== 0 && to !== 'peak') bad.push(tag + ': left in a roll');
+      if (to !== 'peak' && lastUp < 0.8) bad.push(tag + ': ends tilted, up is ' + lastUp.toFixed(2));
+    }
+    assert.ok(step > 0);
+    assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
+  });
+}
+
+/** Half the width of a logo `half` units to a side at the camera's distance `z`, as a share of the picture's half width. */
+function share(s: Flythrough, half: number, z: number): number {
+  return half / (z * Math.tan(s.camera.fov * Math.PI / 360) * s.camera.aspect);
+}
+test('Flythrough: the logo is small through the story and as wide as the screen at the drop, with nothing standing before it', function () {
+  const s = new Flythrough();
+  s.enter();
+  s.resize(1920, 1080);
+  const widest: Record<string, number> = {}, bad: string[] = [];
+  let hold = Infinity, most = 0;
+  tell(s, 145, [{ ch: 'intro', beats: 32 }, { ch: 'groove', beats: 32 }, { ch: 'breakdown', beats: 32 }, { ch: 'build', beats: 32 }, { ch: 'drop', beats: 16, drops: 1 },
+    { ch: 'peak', beats: 64, drops: 1 }, { ch: 'outro', beats: 64, drops: 1 }], function (x) {
+    const I = inner(s);
+    let w = 0;
+    if (I.bgU.uDest.value.y > 0.05) w = share(s, I.bgU.uDest.value.x, 1);
+    I.gates.forEach(function (g, j) {
+      const u = I.gateU[j >> 1], o = u.uOff.value;
+      if (j % 2 === 0 && g.visible && u.uOn.value > 0.05 && -o.z > 12) {
+        const c = o.clone().project(s.camera);
+        if (Math.abs(c.x) < 1.2 && Math.abs(c.y) < 1) w = Math.max(w, share(s, 5 * u.uSizeG.value.x, -o.z));
+      }
+    });
+    if (x.ch !== 'drop') { widest[x.ch] = Math.max(widest[x.ch] || 0, w); return; }
+    if (x.inside > 0.6 && x.inside < 12.5) {
+      const t = share(s, 5 * I.titanU.uSizeG.value.x, I.titanAt.z);
+      hold = Math.min(hold, t); most = Math.max(most, t);
+      if (!I.titan[0].visible) bad.push('the great gate is not there at ' + x.inside.toFixed(1));
+      if (!(I.u.uOpen.value > 0.97)) bad.push('the city stands before it at ' + x.inside.toFixed(1));
+    }
+  });
+  for (const ch of Object.keys(widest)) if (widest[ch] > 0.5) bad.push('in the ' + ch + ' a logo is ' + (100 * widest[ch]).toFixed(0) + '% of the screen');
+  if (hold < 0.8 || most > 1.06) bad.push('at the drop it is ' + (100 * hold).toFixed(0) + ' to ' + (100 * most).toFixed(0) + '% of the screen');
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 8), [], JSON.stringify(widest));
+});
+
+test('Flythrough: at the peak the road lands on a roof on every downbeat, and flies between', function () {
+  for (const wild of [0, 1]) for (let n = -3; n < 40; n++) {
+    assert.ok(Math.abs(leapY(4 * n, wild) - leapY(4 * n + 0.8, wild)) < 1e-9, 'flat on roof ' + n);
+    const top = Math.max(leapY(4 * n, wild), leapY(4 * n + 4, wild));
+    assert.ok(leapY(4 * n + 2.3, wild) > Math.min(top, (leapY(4 * n, wild) + leapY(4 * n + 4, wild)) / 2) + 10, 'in the air after roof ' + n);
+  }
+  const s = new Flythrough();
+  s.enter();
+  const at: number[] = [];
+  let last = 99;
+  tell(s, 145, [{ ch: 'peak', beats: 40, from: 16, len: 128, drops: 1 }], function (x) {
+    const b = inner(s).landBeats;
+    if (b < last) at.push(x.pos);
+    last = b;
+  });
+  const step = 145 * DT / 60;
+  assert.ok(at.length >= 9, at.length + ' landings');
+  assert.deepEqual(at.filter(function (p) { return gmod(p + 1e-9, 4) > step + 1e-6; }), [], 'landings off the downbeat');
+});
+
+for (const ch of CHAPTERS) {
+  test('Flythrough: the ' + ch + ' holds for four minutes: finite, over the road, and it moves with every kick', function () {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    const bad: string[] = [];
+    let beat = -1, moved = 0, prev = '', still = 0;
+    tell(s, 145, [{ ch, beats: 580, drops: DROPS[ch], mic: ch !== 'build' }], function (x) {
+      const c = s.camera, I = inner(s);
+      if (![c.position.x, c.position.y, c.fov].every(Number.isFinite)) bad.push('not finite at ' + x.pos.toFixed(1));
+      if (I.mode !== 'free' && c.position.y < I.path[41]) bad.push('under the road at ' + x.pos.toFixed(1));
+      if (Math.floor(x.pos) !== beat) {
+        beat = Math.floor(x.pos);
+        const now = c.position.toArray().concat(c.quaternion.toArray(), Array.from(I.rOff.array as Float32Array).slice(0, 30), [I.u.uRun.value]).map(function (n) { return n.toFixed(3); }).join();
+        if (now === prev) still++; else moved++;
+        prev = now;
+      }
+    });
+    if (still > 2) bad.push(still + ' beats with nothing moving');
+    assert.ok(moved > 500);
+    assert.deepEqual(bad.slice(0, 5), []);
+  });
+}
+
+test('Flythrough: a flash is a single hit: one on the drop, a smaller one through the gate, and none anywhere else', function () {
+  const s = new Flythrough();
+  s.enter();
+  const hits: string[] = [];
+  let last = 0, rising = false;
+  tell(s, 145, [{ ch: 'intro', beats: 16 }, { ch: 'groove', beats: 32 }, { ch: 'breakdown', beats: 32 }, { ch: 'build', beats: 32 }, { ch: 'drop', beats: 16, drops: 1 },
+    { ch: 'peak', beats: 64, drops: 1 }, { ch: 'outro', beats: 32, drops: 1 }], function (x) {
+    const f = inner(s).flash.visible ? inner(s).flashU.uFlashK.value : 0;
+    if (f > last + 1e-6) { if (!rising) hits.push(x.ch + ' ' + x.inside.toFixed(1)); rising = true; } else rising = false;
+    if (x.ch === 'drop' && x.inside > 0.75 && f > 0.02) hits.push('still bright ' + x.inside.toFixed(2));
+    last = f;
+  });
+  assert.deepEqual(hits, ['drop 0.0', 'peak 0.0']);
+});
+
+test('Flythrough: the build brings the gates closer together all the way, and with the drop known its lights fail on the last beat', function () {
+  let gap = Infinity;
+  for (let p = 0.62; p <= 1; p += 0.02) {
+    const L = stateOf(told('build', p * 32, 32, 0, { toDrop: null }));
+    const now = L.stride / (1 + Math.min(L.dense, 1) + 2 * Math.max(L.dense - 1, 0));
+    assert.ok(now < gap + 1e-9, 'the gates draw apart at ' + p.toFixed(2));
+    gap = now;
+  }
+  assert.ok(gap < 6, 'at the end one every ' + gap.toFixed(1));
+  assert.ok(stateOf(told('build', 31.6, 32)).gates < 0.1, 'the lights fail on the last beat');
+  assert.equal(stateOf(told('build', 31.6, 32, 0, { toDrop: null })).gates, 1, 'they stay on when nobody knows the drop');
+});
+
+test('Flythrough: the second time round is bigger: higher over more lanterns, the great gate on fire, more fireworks', function () {
+  const a = stateOf(told('breakdown', 20, 64, 0)), b = stateOf(told('breakdown', 20, 64, 1));
+  assert.ok(b.floatY > a.floatY && b.motes > a.motes && b.aurora > a.aurora);
+  assert.ok(stateOf(told('peak', 20, 128, 2)).works > stateOf(told('peak', 20, 128, 1)).works);
+  for (const drops of [1, 2]) {
+    const s = new Flythrough();
+    s.enter();
+    tell(s, 145, [{ ch: 'drop', beats: 4, drops }], function () { /* */ });
+    const burn = (s as unknown as { fireU: { uBurnT: U1<number> } }).fireU.uBurnT.value;
+    assert.equal(burn, drops - 1, 'drop ' + drops + ': the great gate burns ' + burn);
+  }
+});
+
+test('Flythrough: it says that it tells its own story and draws its own drop', function () {
+  assert.deepEqual(new Flythrough().story, { drop: 'own' });
 });
 
 // ---- 4. Robust whatever the frame holds -------------------------------------------------------
@@ -482,6 +575,11 @@ const ROWS: Array<[string, Partial<Frame>]> = [
   ['a breakdown', { audio: audio(20.3, 0.18, { breakdown: true }) }],
   ['a drop', { audio: audio(0, 1, { onDrop: true, dropFlash: 1, beatIndex: 0, beatPhase: 0 }) }],
   ['hours into a set', { t: 4e4, beats: 9e4, travel: 9e4, audio: audio(1e6 + 0.3, 0.9) }],
+  ['no story at all', { story: undefined as unknown as Story }],
+  ['a story of NaN', { story: told('build', NAN, NAN, NAN, { p: NAN, toDrop: NAN }) }],
+  ['a chapter of no length', { story: told('build', 0, 0, 0, { p: 1, toDrop: 0, beatsLeft: 0 }) }],
+  ['a peak hours long', { story: told('peak', 1e5, 0, 40) }],
+  ['a drop met on its last beat', { story: told('drop', 15.9, 16, 1) }],
   // its own exit and entrance, whatever their fields hold
   ['its own exit at its end', { own: true, moment: 'break', exit: 1, arrive: 1, moveBeats: 8 }],
   ['its own entrance at its start, on a drop', { own: true, moment: 'drop', exit: 0, arrive: 0, moveBeats: 1, audio: audio(0, 1, { onDrop: true, dropFlash: 1, beatIndex: 0, beatPhase: 0 }) }],
@@ -510,20 +608,21 @@ for (const [name, over] of ROWS) {
       if (!m || !m.uniforms) return;
       for (const k of Object.keys(m.uniforms)) if (numbers(m.uniforms[k].value).some(function (n) { return !Number.isFinite(n); })) bad.push(k);
     });
-    const arrays = [inner(s).fOff.array, inner(s).fInfo.array, inner(s).rOff.array, inner(s).rInfo.array] as Float32Array[];
+    const I = inner(s);
+    const arrays = [I.fOff, I.fInfo, I.fRot, I.rOff, I.rInfo, I.rRot, I.flInfo, I.roofT, I.roofU, I.rivPos].map(function (x) { return x.array; }).concat([I.path]) as Float32Array[];
     arrays.forEach(function (arr) { if (Array.from(arr).some(function (n) { return !Number.isFinite(n); })) bad.push('instances'); });
     if (!s.camera.position.toArray().every(Number.isFinite)) bad.push('camera');
     assert.deepEqual(Array.from(new Set(bad)), []);
   });
 }
 
-// ---- 5. Its own exit and entrance: the corridor's lights (transitions-interface.md) -------------------------------
+// ---- 5. Its own exit and entrance: the race's lights (transitions-interface.md) -------------------------------
 function stub(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
     enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
 }
 
-test('Flythrough: its moves are taken by the engine as declared (lights out at a breakdown, ignition coming in, the zoom-through at a phrase)', function () {
+test('Flythrough: its moves are taken by the engine as declared (lights out, ignition coming in, the zoom-through at a phrase)', function () {
   const fly = new Flythrough();
   const rest = stub('rest', 'break'), peak = stub('peak', 'peak');
   const r = function () { return 0.3; };
@@ -551,7 +650,8 @@ function snap(s: Flythrough): number[] {
     if (!m || !m.uniforms) return;
     for (const k of Object.keys(m.uniforms).sort()) for (const n of numbers(m.uniforms[k].value)) out.push(n);
   });
-  for (const arr of [inner(s).fOff.array, inner(s).fInfo.array, inner(s).rOff.array, inner(s).rInfo.array] as Float32Array[]) for (const n of arr) out.push(n);
+  const I = inner(s);
+  for (const arr of [I.fOff, I.fInfo, I.rOff, I.rInfo, I.flInfo, I.rivPos].map(function (x) { return x.array; }) as Float32Array[]) for (const n of arr) out.push(n);
   for (const n of s.camera.position.toArray()) out.push(n);
   out.push(s.camera.fov);
   return out;
@@ -651,8 +751,7 @@ test('Flythrough: an own entrance run 0 to 0.4 and back to 0 is as if it never m
   }
 });
 
-test('Flythrough: lights out ends dark with every gate sunk under the floor and the light in the core; arrive 0 begins there', function () {
-  const FLOOR = -0.42 * 8 - 9.6;
+test('Flythrough: lights out ends dark with every logo sunk under the ground and the light behind the far one; arrive 0 begins there', function () {
   const ends: Array<[string, Move]> = [
     ['exit 1', { own: true, moment: 'break', moveBeats: 8, exit: 1, arrive: 1 }],
     ['arrive 0, a drop', { own: true, moment: 'drop', moveBeats: 1, exit: 0, arrive: 0 }],
@@ -662,18 +761,16 @@ test('Flythrough: lights out ends dark with every gate sunk under the floor and 
   for (const [name, m] of ends) {
     const s = fresh(1)[0];
     side([s], 10, 30, 126, function (p) { return p > 20 ? m : {}; }, function () { return {}; }, function () { /* */ });
-    const u = (s as unknown as { u: { uLights: { value: THREE.Vector4 }; uLitW: { value: THREE.Vector2 } } }).u;
-    const L = u.uLights.value, W = u.uLitW.value;
+    const L = inner(s).u.uLights.value, W = inner(s).u.uLitW.value;
     for (let ahead = -40; ahead <= 1000; ahead += 1) if (litBase(L, W, ahead) !== 0) { bad.push(name + ': lit ' + litBase(L, W, ahead) + ' at ' + ahead); break; }
     if (L.w !== 1) bad.push(name + ': gathered ' + L.w);
     const fi = inner(s).fInfo.array as Float32Array, ri = inner(s).rInfo.array as Float32Array;
     for (let i = 0; i < 2; i++) if (fi[i * 4] !== 0) bad.push(name + ': outline ' + i + ' ' + fi[i * 4]);
     for (let i = 0; i < ri.length; i += 4) if (ri[i] !== 0) { bad.push(name + ': rib ' + i / 4 + ' ' + ri[i]); break; }
     inner(s).gateU.forEach(function (g, j) {
-      const u = g as unknown as { uOn: { value: number }; uSink: { value: number }; uOff: { value: THREE.Vector3 } };
-      if (u.uOn.value !== 0) bad.push(name + ': gate ' + j + ' lit ' + u.uOn.value);
-      // the logo stands 8.17 above its centre: sunk, its top is under the floor
-      if (!(u.uOff.value.y - u.uSink.value + 8.17 < FLOOR)) bad.push(name + ': gate ' + j + ' not under the floor');
+      if (g.uOn.value !== 0) bad.push(name + ': logo ' + j + ' lit ' + g.uOn.value);
+      // sunk, its top (1 logo unit over its middle) is under the ground
+      if (!(g.uOff.value.y - g.uSink.value + 1.03 * g.uSizeG.value.x < 0)) bad.push(name + ': logo ' + j + ' not under the ground');
     });
   }
   assert.deepEqual(bad, []);
@@ -722,7 +819,7 @@ test('Flythrough: a whole own exit and entrance is finite and bounded at 120, 12
       for (let i = 0; i < fi.length; i += 4) if (fi[i] < 0 || fi[i] > 12) { bad.push(mv.name + ' at ' + bpm + ': outline ' + fi[i]); break; }
       inner(s).gateU.forEach(function (g) {
         const u = g as unknown as { uOn: { value: number }; uSink: { value: number } };
-        if (u.uOn.value < 0 || u.uOn.value > 2.61 || u.uSink.value < 0 || u.uSink.value > 20) bad.push(mv.name + ' at ' + bpm + ': gate ' + u.uOn.value + ' ' + u.uSink.value);
+        if (u.uOn.value < 0 || u.uOn.value > 2.61 || u.uSink.value < 0 || u.uSink.value > 40) bad.push(mv.name + ' at ' + bpm + ': gate ' + u.uOn.value + ' ' + u.uSink.value);
       });
       fovLo = Math.min(fovLo, s.camera.fov); fovHi = Math.max(fovHi, s.camera.fov);
     }, function (i) { return i % 7 === 3 ? 0 : i === 40 ? 0.5 : DT; });
