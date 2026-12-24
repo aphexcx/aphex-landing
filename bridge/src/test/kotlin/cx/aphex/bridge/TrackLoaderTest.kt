@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
 
 class TrackLoaderTest {
     private val hub = Hub()
-    private val sent = CopyOnWriteArrayList<TrackAnalysis?>().also { list -> hub.tap { list += (it as TrackFrame).analysis } }
+    private val frames = CopyOnWriteArrayList<TrackFrame>().also { list -> hub.tap { list += it as TrackFrame } }
+    private val sent get() = frames.map { it.analysis }
     private val grid = MadeUp.steadyBeats(16, 140.0)
 
     private open inner class Deck : TrackData<String> {
@@ -71,30 +72,61 @@ class TrackLoaderTest {
     }
 
     @Test
-    fun `the same track told twice is one load, and off the network every deck is empty`() {
+    fun `the same track told twice is one load, and nothing is said of a deck when the network is gone`() {
         val loader = TrackLoader(Deck(), hub, pauseMs = 1)
         loader.deck(1, track("a")); loader.deck(1, track("a").copy(title = "Title a"))
         until { sent.size == 5 }
         loader.clear()
-        assertEquals(6, sent.size)
-        assertNull(sent.last())
+        Thread.sleep(20)
+        assertEquals(5, sent.size)
+        loader.holds(1, "a") // found again
         loader.deck(1, track("a"))
-        until { sent.size == 11 }
+        until { sent.size == 10 }
+        assertEquals(setOf<String?>("a"), frames.map { it.ref }.toSet(), "it is the same track all along")
+    }
+
+    @Test
+    fun `a load is told once, by the deck's status or by beat-link, whichever comes first, and every frame names its track`() {
+        for (statusFirst in listOf(true, false)) {
+            frames.clear()
+            val loader = TrackLoader(Deck(), hub, pauseMs = 1)
+            for (ref in listOf("a", "b")) {
+                if (statusFirst) { loader.holds(1, ref); loader.deck(1, track(ref)) } else { loader.deck(1, track(ref)); loader.holds(1, ref) }
+                val told = if (ref == "a") 5 else 10
+                until { frames.size == told }
+                repeat(3) { loader.holds(1, ref) }
+            }
+            assertEquals(List(5) { "a" } + List(5) { "b" }, frames.map { it.ref })
+            assertEquals(listOf(0, 5), sent.indices.filter { sent[it] == null }, "without data: at the load only")
+        }
+    }
+
+    @Test
+    fun `a deck found while it plays is named at once, its data may come much later, and beat-link forgetting it is no news`() {
+        val loader = TrackLoader(Deck(), hub, pauseMs = 1)
+        loader.holds(1, "a"); loader.holds(2, null)
+        assertEquals(listOf(TrackFrame(1, "a", null), TrackFrame(2, null, null)), frames.toList())
+        loader.deck(1, null); loader.holds(1, "a")
+        assertEquals(2, frames.size)
+        loader.deck(1, track("a"))
+        until { frames.size == 6 }
+        loader.deck(1, null); loader.holds(1, "a")
+        Thread.sleep(20)
+        assertEquals(6, frames.size)
+        assertTrue(frames.drop(2).all { it.ref == "a" && it.analysis != null }, "no frame without data comes before it")
     }
 
     @Test
     fun `a track goes when the deck itself says it holds another or none, whatever beat-link says`() {
         val loader = TrackLoader(Deck(), hub, pauseMs = 1)
-        loader.holds(1, "a") // told before its data is here
         loader.deck(1, track("a"))
         until { sent.size == 5 }
-        loader.holds(1, "a"); loader.holds(2, null)
+        loader.holds(1, "a")
         assertEquals(5, sent.size)
         loader.holds(1, "b") // a track whose data nobody can get
-        assertEquals(6, sent.size)
-        assertNull(sent.last())
         loader.holds(1, "b")
-        assertEquals(6, sent.size)
+        loader.holds(1, null)
+        assertEquals(listOf(TrackFrame(1, "b", null), TrackFrame(1, null, null)), frames.drop(5))
     }
 
     @Test
