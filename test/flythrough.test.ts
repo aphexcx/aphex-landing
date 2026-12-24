@@ -532,6 +532,81 @@ test('Flythrough: a flash is a single hit: one on the drop, a smaller one throug
   assert.deepEqual(hits, ['drop 0.0', 'peak 0.0']);
 });
 
+test('Flythrough: nothing that shows switches in one frame, at any change of chapter or at either end of its own moves (a drop may)', function () {
+  // every number that decides how light or how large something is, with how much of its range one frame may move it
+  const read = function (s: Flythrough): Record<string, number> {
+    const x = s as unknown as Record<string, Record<string, U1<number>>> & { look: Record<string, number>; ramp: { k: number; end: number }; clouds: THREE.Mesh };
+    const I = inner(s), o: Record<string, number> = {};
+    for (const k of ['city', 'road', 'gates', 'signs', 'dest', 'destOn', 'destFire', 'core', 'cloud', 'dawn', 'streak', 'rivals', 'beams', 'works', 'motes', 'aurora', 'open', 'gap', 'burn', 'lift', 'line']) o[k] = x.look[k];
+    o.fov = s.camera.fov / 60;
+    o.high = s.camera.position.y / 400;
+    o.road2 = x.roadU.uRoad.value; o.under = x.floorU.uRoadLow.value; o.lamps = x.lineU.uLamps.value / 5; o.tunnel = x.shellU.uTunnel.value; o.shreds = x.shredU.uShred.value;
+    o.roadEnd = 60 / (60 + Math.max(-x.roadU.uRoadEnd.value, 0));   // as the eye sees it: near the horizon a long way is a few pixels
+    o.gate = I.titan[0].visible ? I.titanU.uOn.value : 0; o.gateLight = I.u.uTitan.value.w / 2;
+    o.flash = I.flash.visible ? I.flashU.uFlashK.value : 0;
+    const tops = Array.from(I.roofU.array as Float32Array).filter(function (_n, i) { return i % 4 === 0; });
+    o.roof = Math.max(...tops) / 200 * ((x as unknown as { roofs: THREE.Mesh }).roofs.visible ? 1 : 0);
+    return o;
+  };
+  const bad: string[] = [];
+  const step = 145 * DT / 60;
+  const look = function (tag: string, s: Flythrough, last: Record<string, number> | null, except: string[] = []): Record<string, number> {
+    const now = read(s);
+    if (last) for (const k of Object.keys(now)) if (except.indexOf(k) < 0 && Math.abs(now[k] - last[k]) > 0.13) bad.push(tag + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + now[k].toFixed(2));
+    return now;
+  };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) for (const at of [0.7, 9.4, 15.2]) {
+    if (from === to || to === 'drop') continue;
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    let last: Record<string, number> | null = null;
+    tell(s, 145, [{ ch: from, beats: at + 0.4, len: 16, drops: DROPS[from] }, { ch: to, beats: 7, len: 64, drops: DROPS[to] }], function (x) {
+      // (the drop itself hits at once, and so does the way through its gate)
+      // (and on a build's last beat its lights fail: in seven frames, on purpose)
+      const hit = (x.ch === 'drop' && x.inside < 1) || (from === 'drop' && at > 14 && x.pos < at + 2.4) || (x.ch === 'build' && x.row === 0 && x.inside > 14.9);
+      // (the great gate's light beats with the kick)
+      last = look(from + ' to ' + to + ' at ' + x.pos.toFixed(2), s, hit ? null : last, gmod(x.pos, 1) < step ? ['gateLight'] : []);
+    });
+  }
+  // its own moves, from the middle of every chapter: the first frame and the last, and all between
+  for (const ch of CHAPTERS) for (const side of ['exit', 'arrive'] as const) {
+    if (ch === 'drop' && side === 'arrive') continue;
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    let last: Record<string, number> | null = null;
+    const B = side === 'exit' ? 8 : 6;
+    for (let i = 0; i < Math.round(24 / step); i++) {
+      const pos = i * step, x = (pos - 8) / B;
+      const own = side === 'exit' ? x > 0 : x < 1, v = Math.max(0, Math.min(1, x));
+      s.update(Object.assign({ audio: audio(pos, level(ch, 0.5), { bpm: 145, time: pos * 60 / 145 }), t: i * DT, beats: pos, travel: pos, dt: DT, colors: colors(), variant: 0,
+        story: told(ch, 2 + pos * 0.5, 0, DROPS[ch], { p: Math.min(1, 0.2 + pos * 0.01) }) }, AT_REST,
+        own ? { own: true, moment: 'break' as Moment, moveBeats: B, exit: side === 'exit' ? v : 0, arrive: side === 'arrive' ? v : 1 } : {}));
+      last = look(ch + ', its own ' + side + ' at ' + x.toFixed(2), s, pos < 3 ? null : last, gmod(pos, 1) < step ? ['gateLight'] : []);
+    }
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 14), [], bad.length + ' in all');
+});
+
+test('Flythrough: fireworks once in the air burn out, whatever the music does', function () {
+  const s = new Flythrough();
+  s.enter();
+  const shells = (s as unknown as { worksU: { uShell: U1<THREE.Vector4[]> } }).worksU.uShell.value;
+  let last = shells.map(function (x) { return x.w; }), up = 0;
+  const cut: string[] = [];
+  tell(s, 145, [{ ch: 'peak', beats: 17.3, from: 20, len: 128, drops: 2 }, { ch: 'breakdown', beats: 3, drops: 2 }, { ch: 'peak', beats: 2, from: 40, len: 128, drops: 2 }, { ch: 'outro', beats: 12, drops: 2 }], function (x) {
+    const now = shells.map(function (q) { return q.w; });
+    now.forEach(function (w, i) {
+      if (last[i] < 0 && w >= 0) up++;
+      if (last[i] >= 0 && last[i] < 2.7 && !(w > last[i])) cut.push('shell ' + i + ' at ' + x.pos.toFixed(2));
+    });
+    last = now;
+  });
+  assert.ok(up >= 8, up + ' went up');
+  assert.deepEqual(cut, []);
+});
+
 test('Flythrough: a DJ loops: nothing piles up, no flash fires twice, the great gate never backs away, and the picture stays between its two ends', function () {
   const loop = function (ch: Chapter, len: number, at: number, beats: number, times: number, drops: number) {
     const r: Array<{ ch: Chapter; beats: number; from: number; len: number; drops: number }> = [];
