@@ -65,7 +65,6 @@ uniform float uKnots;      // the beat's knots running up the jets
 uniform float uBeatAt;     // the music's beat (its fraction is the beat's own)
 uniform float uKeep;       // Buffer A's history: how much of the last frame stays (trails)
 uniform float uDim;        // everything's light: down to nearly nothing in the breath before the drop
-uniform float uFaint;      // the faint field of stars behind the bright ones
 
 #define kPi 3.1415926535897932
 const float iInterRadiusRs = 2.0;
@@ -669,7 +668,8 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   }
   if (!captured) {
     vec4 neb = nebula(d);
-    vec3 far = stars(d) * uFaint * (1.0 - neb.a * min(1.0, uNebula)) + neb.rgb * uNebula;
+    // (the reference's star field, faint: the bright stars are drawn sharp over the trace)
+    vec3 far = stars(d) * 0.12 * (1.0 - neb.a * min(1.0, uNebula)) + neb.rgb * uNebula;
     float invA = max(0.0, 1.0 - FinalColor.a);
     if (uStar.x > 0.0) {
       vec4 st = starBody(uCamPos, rd);
@@ -1168,7 +1168,7 @@ export class Hole {
     uSignDs: { value: 40 }, uSweep: { value: -3 }, uSignGlow: { value: 1 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
     uMass: { value: 1 }, uReach: { value: 20 }, uOuter: { value: 20 }, uStar: { value: new THREE.Vector3() },
     uNova: { value: new THREE.Vector4(1, 0, 0, 1) }, uGuest: { value: new THREE.Vector4() }, uTwin: { value: new THREE.Vector4() }, uChirp: { value: new THREE.Vector2() }, uNebula: { value: 0.5 }, uKnots: { value: 0 }, uBeatAt: { value: 0 }, uKeep: { value: 0.5 },
-    uDim: { value: 1 }, uFaint: { value: 0.6 },
+    uDim: { value: 1 },
     uHoleAt: { value: new THREE.Vector2(0.5, 0.5) }, uRipple: { value: new THREE.Vector3(9, 1, 0) }, uRipple2: { value: new THREE.Vector3(9, 1, 0) },
     uShafts: { value: 0 }, uShake: { value: new THREE.Vector2() },
     uDust: { value: new THREE.Vector4() }, uFall: { value: new THREE.Vector3() }, uBurst: { value: new THREE.Vector4() },
@@ -1424,7 +1424,6 @@ export class Hole {
     u.uShafts.value = G('shafts', w.shafts) * (0.6 + 0.8 * a.kick * int);
     u.uNebula.value = G('nebula', w.nebula) * (1 + 0.25 * beat + 0.6 * voice);
     u.uKeep.value = Math.pow(G('keep', w.keep), Math.max(dt, 1 / 240) * 60); // a share for a frame of 1/60 s
-    u.uFaint.value = 0.12;
 
     // ---- the sharp things ----
     u.uStarsLit.value.set((star ? 1.7 : 1.1) * (1 + 0.2 * beat), 0.15 + 0.35 * clamp01(a.high));
