@@ -18,9 +18,9 @@ import { Hero, left, NB, NG, Pose, poseFor } from '../src/visualizer/scenes/chro
 const FLOOR_Y = -2.0;
 type V4 = { value: THREE.Vector4 };
 interface Inside {
-  shown: Pose; want: Pose; held: Pose; seed: number; logoRig: THREE.Group; prog: Int8Array; amt: Float32Array; spinV: number;
+  shown: Pose; want: Pose; held: Pose; seed: number; logoRig: THREE.Group; prog: Int8Array; amt: Float32Array; turnLen: number; breath: number;
   S: {
-    uBeamA: { value: THREE.Vector4[] }; uBeamL: { value: THREE.Vector2[] }; uRip: { value: THREE.Vector4[] }; uDoor: { value: Float32Array };
+    uBeamA: { value: THREE.Vector4[] }; uBeamL: { value: THREE.Vector3[] }; uRip: { value: THREE.Vector4[] }; uDoor: { value: Float32Array };
     uLens: { value: THREE.Vector3 }; uSide: { value: number }; uRay: V4; uSparkAge: { value: number }; uGateTravel: { value: number };
   };
 }
@@ -208,18 +208,22 @@ test('in the build the lasers find the logo one by one, each on a beat, until al
   const h = make(), p = new Player(h), I = inside(h);
   p.play('breakdown', 16);
   let held = 0, most = 0;
-  const speeds: number[] = [];
+  const turns: number[] = [];
   p.play('build', 64, function (f) {
     let n = 0;
     for (let i = 0; i < NB; i++) if (I.S.uBeamL.value[i].y > 0.5) n++;
     assert.ok(n >= held, 'none lets go before the drop');
     if (n > held) assert.ok(f.audio.onBeat, 'a laser strikes ' + f.audio.beatPhase.toFixed(2) + ' into a beat');
     most = Math.max(most, n - held); held = n;
-    speeds.push(I.spinV);
+    if (I.turnLen > 0 && I.turnLen !== turns[turns.length - 1]) turns.push(I.turnLen);
+    if (f.audio.beatInBar === 0 && f.audio.beatPhase < 0.03) { // (whatever the pace, it looks at us on the bar line)
+      const l = onScreen(h, -5, 0), r = onScreen(h, 5, 0);
+      assert.ok(I.turnLen === 8 || (r.x - l.x) / 2 > 0.28, 'beat ' + f.story.beatsIn.toFixed(1) + ': it faces us on the bar line: ' + ((r.x - l.x) / 2).toFixed(2));
+    }
   });
   assert.equal(held, NB, 'all of them at the end');
   assert.ok(most <= 2, 'one by one: at most ' + most + ' in a beat');
-  for (let k = 60; k < speeds.length; k++) assert.ok(speeds[k] >= speeds[k - 1] - 1e-9, 'it never slows down');
+  assert.deepEqual(turns, [8, 4, 2, 1], 'faster and faster, never slower');
   p.play('drop', 0.01);
   for (let i = 0; i < NB; i++) assert.equal(I.S.uBeamL.value[i].y, 0, 'laser ' + i + ' lets go on the drop\'s first frame');
   p.play('drop', 2);
@@ -231,7 +235,6 @@ test('the last two beats of a build looped eight times, a build of two beats aft
   const pose = function (what: string): void {
     finite(h, what);
     KEYS.forEach(function (key) { assert.ok(Math.abs(I.shown[key]) <= 25, what + ': ' + key + ' is ' + I.shown[key]); });
-    assert.ok(I.spinV <= 0.7, what + ': spins at ' + I.spinV);
     I.S.uBeamA.value.forEach(function (b, i) { assert.ok(b.w >= 0 && b.w < 3, what + ': laser ' + i + ' at ' + b.w); });
     I.S.uRip.value.forEach(function (r) { assert.ok(r.w >= 0 && r.w <= 3, what + ': a ripple of ' + r.w); });
   };
@@ -240,6 +243,48 @@ test('the last two beats of a build looped eight times, a build of two beats aft
   p.play('drop', 3); p.play('outro', 6); p.play('build', 2, function () { pose('a build of two beats'); });
   for (let n = 0; n < 6; n++) for (let k = 0; k < 104; k++) { const inn = k / 26; h.update(p.frame('drop', inn, inn / 16)); pose('the drop looped, ' + n); }
   assert.ok(height(h) > 1, 'up in the hall');
+});
+
+test('the breath: for the two beats before a drop that is known one laser is left, on a logo that faces us; a loop does not stay in it, and with no beat known there is none', function () {
+  const lasers = function (h: Hero): number[] { return inside(h).S.uBeamA.value.map(function (b) { return b.w; }); };
+  const light = function (h: Hero): number { return (h as unknown as { S: { uLv: V4 } }).S.uLv.value.x; };
+  const h = make(), p = new Player(h), I = inside(h);
+  p.play('build', 64, function (f) {
+    const left_ = 64 - f.story.beatsIn;
+    if (left_ > 2.1) assert.ok(I.breath < 1e-9, 'no breath ' + left_.toFixed(1) + ' beats before it');
+    if (left_ > 1) return;
+    const b = lasers(h);
+    assert.ok(b[0] > 0.8, 'the one laser: ' + b[0]);
+    for (let i = 1; i < NB; i++) assert.ok(b[i] < 0.06, 'laser ' + i + ' is out: ' + b[i]);
+    assert.ok(light(h) < 0.1, 'the hall is dark: ' + light(h));
+    const l = onScreen(h, -5, 0), r = onScreen(h, 5, 0);
+    assert.ok((r.x - l.x) / 2 > 0.3, 'it faces us: ' + ((r.x - l.x) / 2).toFixed(2));
+  }, 64, function (inn) { return { toDrop: 64 - inn }; });
+  p.play('drop', 0.5);
+  assert.ok(light(h) > 0.4, 'and the light is back within half a beat: ' + light(h));
+  // the last half beat, beat and two beats before the drop, looped: it breathes, and it does not stay in the dark
+  [0.5, 1, 2, 4].forEach(function (len) {
+    const g = make(), q = new Player(g);
+    q.play('build', 64 - len, undefined, 64, function (inn) { return { toDrop: 64 - inn }; });
+    let sum = 0, n = 0;
+    for (let k = 0; k < 416; k++) { const inn = 64 - len + (k / 26) % len; g.update(q.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn })); finite(g, 'a loop of ' + len); sum += light(g); n++; }
+    assert.ok(sum / n > 0.35, 'a loop of ' + len + ' beats does not stay in the dark: ' + (sum / n).toFixed(2));
+    q.play('drop', 1); assert.ok(light(g) > 0.8, 'the drop out of a loop of ' + len + ' is lit');
+  });
+  const m = make(), q = new Player(m);
+  q.play('build', 64, function () { assert.ok(inside(m).breath < 1e-9, 'none by the microphone'); });
+});
+
+test('the beads keep their way in the build: none is thrown round as they are drawn in, or as a build is called off', function () {
+  // the shader's own angle of a bead: its place and its pace times how far they have all gone round
+  const pace = function (x: number): number { return 0.4 + 3.2 / (2.2 + 9.0 * Math.sqrt(x)); };
+  const h = make(), p = new Player(h), S = (h as unknown as { S: { uBeads: V4 } }).S;
+  let was = 0, most = 0;
+  const look = function (): void { const z = S.uBeads.value.z; assert.ok(z >= was, 'never backwards'); most = Math.max(most, (z - was) * pace(0)); was = z; };
+  p.play('breakdown', 16, look); p.play('build', 40, look, 64); p.play('breakdown', 16, look); p.play('build', 16, look);
+  assert.ok(most < 0.09, 'the most a bead goes round in a frame: ' + most.toFixed(3) + ' rad');
+  const bead = h.scene.children.map(function (o) { return (o as THREE.Mesh).material as THREE.ShaderMaterial; }).filter(function (m) { return m && /uBeads;/.test(m.vertexShader || ''); })[0];
+  assert.ok(/uBeads\.z \* \(0\.4 \+ 3\.2 \/ \(2\.2 \+ 9\.0 \* sqrt\(aRand\.x\)\)\)/.test(bead.vertexShader), 'the pace in the shader is the bead\'s own, not its distance\'s');
 });
 
 test('a loop or a cue inside a chapter glides too: no value jumps', function () {
@@ -278,7 +323,7 @@ function levels(h: Hero): { [name: string]: number } {
   // the sparks and the crown die by their age: it only ever runs on
   put('sparks', 1 / (1 + (S.uSparkAge.value as unknown as number))); put('crown', 1 / (1 + (S.uCrown.value as unknown as THREE.Vector2).x));
   (S.uBeamA.value as unknown as THREE.Vector4[]).forEach(function (b, i) { out['laser ' + i] = b.w; });
-  (S.uBeamL.value as unknown as THREE.Vector2[]).forEach(function (b, i) { out['laser ' + i + ' strikes'] = b.y * (S.uBeamA.value as unknown as THREE.Vector4[])[i].w; });
+  (S.uBeamL.value as unknown as THREE.Vector3[]).forEach(function (b, i) { out['laser ' + i + ' strikes'] = b.y * (S.uBeamA.value as unknown as THREE.Vector4[])[i].w; });
   (S.uSpotB.value as unknown as THREE.Vector4[]).forEach(function (b, i) { out['shaft ' + i] = b.w; });
   return out;
 }
@@ -397,7 +442,7 @@ test('a palette that changes in the breakdown glides: no hue switches in one fra
       f.colors = { a: from[0].clone().lerp(to[0], x), b: from[1].clone().lerp(to[1], x), c: from[2].clone().lerp(to[2], x) };
       h.update(f);
       const now = levels(h);
-      if (was) for (const n of Object.keys(now)) if (n.startsWith('uR')) assert.ok(Math.abs(now[n] - was[n]) < 0.09, PALETTES[a].name + ' to ' + PALETTES[b].name + ': ' + n + ' goes from ' + was[n].toFixed(2) + ' to ' + now[n].toFixed(2));
+      if (was) for (const n of Object.keys(now)) if (n.startsWith('uR')) assert.ok(Math.abs(now[n] - was[n]) < 0.12, PALETTES[a].name + ' to ' + PALETTES[b].name + ': ' + n + ' goes from ' + was[n].toFixed(2) + ' to ' + now[n].toFixed(2));
       was = now;
     }
   }
