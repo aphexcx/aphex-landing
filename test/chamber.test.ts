@@ -235,7 +235,7 @@ test('Chamber: it comes into its intro out of the dark, into its drop with the b
     const p = new Player();
     p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 0 } as Partial<Frame>;
     p.scene.update(p.frame(c, 0, 32));
-    assert.ok(Math.abs(n1(p.scene, 'uBlack') - (c === 'intro' ? 0.4 : 1)) < 1e-9, c + ': the hand-over fades it in, so the door is seen from its first frame');
+    assert.ok(Math.abs(n1(p.scene, 'uBlack') - (c === 'intro' ? 0.65 : 1)) < 1e-9, c + ': the hand-over fades it in, so the door is seen from its first frame');
     assert.equal(n1(p.scene, 'uFlood'), c === 'intro' || c === 'drop' ? 0 : 1, c);
     if (c === 'drop') assert.equal(n1(p.scene, 'uBang'), 1, 'the bang is seen whole');
     p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 1 } as Partial<Frame>;

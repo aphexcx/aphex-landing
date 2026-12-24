@@ -5,19 +5,19 @@
 //              the bar; the logo hangs small and far ahead before a glowing gate
 //   breakdown  the gate comes up and it was the way into a cathedral: floating up between its pillars while coloured
 //              light falls through tall windows
-//   build      the windows go dark and light up one after another, their beams swing to one point under the roof, the
-//              roof shakes and light breaks through its cracks
+//   build      the windows go dark and light up one after another, from the far end towards us; their beams meet behind the
+//              logo under the roof, the roof shakes and light breaks through its cracks
 //   drop       the roof flies off, a shaft of light crashes down, and in it hangs the logo, as wide as the hall
-//   peak       the cathedral is a club: beams sweep from every window, neon rings spin round the giant logo
-//   outro      the windows dim to evening; hundreds of candles rise past the logo
+//   peak       the cathedral is a club: a crowd that jumps, beams from every window, neon rings round the giant logo
+//   outro      the windows go out one by one; hundreds of candles rise past the logo
 //
 // Any chapter can follow any other. The corridor and the hall are two raymarched worlds, and the only way between them
 // is the gate: an eight-sided opening through which the other world is seen, and which comes at us until we are through
 // (a drop cuts). Every pixel belongs to one of the two, so a passage costs about what one world costs. Both write depth,
 // so ordinary geometry stands in them correctly: the logo (one chrome solid that stays on screen while the worlds change
-// round it), sparks, dust, the rings, the stones of the roof, the candles.
+// round it), sparks, dust, the rings, the stones of the roof, the crowd, the candles.
 //
-// The look follows Scott Pagano's visuals for Gareth Emery (the logo in the middle while you zoom into something).
+// The look follows Scott Pagano's stage visuals (the logo in the middle while you zoom into something).
 
 import * as THREE from 'three';
 import { logoGeometry } from '../logo';
@@ -125,8 +125,8 @@ float flooded() {
 }
 vec3 floodCol() {
   vec2 q = (gl_FragCoord.xy / uRes * 2.0 - 1.0) * vec2(uRes.x / uRes.y, 1.0);
-  float r = length(q), rays = 0.86 + 0.14 * sin(angle(q) * 9.0 + uTime * 0.4) * sin(angle(q) * 16.0 - uTime * 0.3);
-  return mix(mix(uPortalCol, vec3(1.0), 0.35) * 1.15, uHazeCol * 0.55 + uPortalCol * 0.18, smoothstep(0.15, 1.7, r / rays));
+  float r = length(q), rays = 0.95 + 0.05 * sin(angle(q) * 9.0 + uTime * 0.4) * sin(angle(q) * 16.0 - uTime * 0.3);
+  return mix(mix(uPortalCol, vec3(1.0), 0.35) * 1.15, uHazeCol * 0.55 + uPortalCol * 0.18, smoothstep(-0.5, 2.1, r / rays));
 }
 `;
 
@@ -583,7 +583,7 @@ void main() {
         float dl = length(Ld);
         float open = uDoor.y / ${DOOR_OPEN.toFixed(2)};
         float up = pos.z - uDoor.x;
-        vec3 e = uPortalCol * (0.45 + 1.1 * uPulse);
+        vec3 e = mix(uPortalCol, vec3(1.0), 0.22) * (0.45 + 1.1 * uPulse);
         lit += e * (0.7 + 1.75 * max(uFree.x, max(uFree.y, max(uFree.z, uFree.w)))) * (max(dot(n, Ld / max(dl, 1e-3)), 0.0) * 0.8 + 0.2) * exp(-dl * 2.7) * exp(-up * 0.35) * 5.0;
         lit += e * 0.05 * (0.4 + 0.6 * max(dot(n, vec3(0.0, 0.8, 0.6)), 0.0)); // and a little of it hangs in the air on our side
         lit += e * open * 3.0 * max(dot(n, vec3(-safeNorm(vec3(pos.xy, 0.0)).xy, -0.4)), 0.0) / (1.0 + up * 0.35);
@@ -722,7 +722,7 @@ void main() {
       float a = angle(dq);
       float rays = 0.65 + 0.35 * sin(a * 9.0 + uTime * 0.31) * sin(a * 17.0 - uTime * 0.23);
       float pour = uDoor.y > 0.02 ? exp(-max(u - uDoor.y, 0.0) * 0.8) * smoothstep(0.0, 1.5, uDoor.y) : 0.0;
-      col += uPortalCol * (0.4 + 0.9 * uPulse) * (pour * rays * 0.13 + s * s * 0.34) * smoothstep(1.0, 8.0, -uDoor.x);
+      col += mix(uPortalCol, vec3(1.0), 0.22) * (0.5 + 0.9 * uPulse) * (pour * rays * 0.13 + s * s * 0.34) * smoothstep(1.0, 8.0, -uDoor.x);
     }
   }
   // the logo's own glow in the haze, and a thin shadow just around the letters
@@ -1929,7 +1929,7 @@ export class Chamber implements Scene {
     this.night = fresh ? dark : this.night + (dark - this.night) * ease(1.5, de);
     const fk = smooth(out > 0 ? out : c === 'drop' ? 0 : come * (1 - this.night)); // (brought in on its own drop, the bang is its entrance)
     u.uFlood.value = fk * fk * fk;
-    u.uBlack.value = out > 0 ? 1 : 1 - 0.6 * smooth(come) * this.night;
+    u.uBlack.value = out > 0 ? 1 : 1 - 0.35 * smooth(come) * this.night;
 
     // The beat: what steps or pulses with it counts on the music's beats from the last downbeat (a.beatIndex: a drop is one)
     const pulse = clamp(num(a.beat, 0), 0, 1.5) * inten;
