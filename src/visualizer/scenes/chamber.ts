@@ -201,7 +201,7 @@ void main() {
   float seen = ofWorld(q);
   drawn();
   if (seen <= 0.0) discard;
-  ` + (adds ? 'gl_FragColor.rgb *= seen;' : 'gl_FragColor.rgb = mix(gateLight(q, uGate.z), gl_FragColor.rgb, seen);') + '\n}';
+  ` + (adds ? 'gl_FragColor.rgb *= seen;' : 'if (seen < 1.0) gl_FragColor.rgb = mix(gateLight(q, uGate.z), gl_FragColor.rgb, seen);') + '\n}';
 }
 
 const QUAD_VS = /* glsl */ `
