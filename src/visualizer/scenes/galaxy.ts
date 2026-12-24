@@ -1415,6 +1415,8 @@ ${SHADE}
 void main() {
   vec4 c = texture2D(tSoft, vUv);
 #ifdef BEHIND
+  // light added up: in its layer the alpha has added up too, and says nothing
+  c.a = 1.0;
   // the letters stay as sharp as the picture
   float dn = dot(vRay, uLogoN);
   if (abs(dn) > 1e-4) {

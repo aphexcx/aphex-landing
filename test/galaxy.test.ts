@@ -373,3 +373,12 @@ test('Galaxy: a chapter that lasts for minutes goes somewhere: early, in the mid
     assert.ok(apart(a, b) > 0.35 && apart(b, d) > 0.3, c + ' (' + drops + ' drops): early to middle ' + apart(a, b).toFixed(2) + ', middle to late ' + apart(b, d).toFixed(2));
   }
 });
+
+test('Galaxy: a layer of added light is laid over by its light alone: its alpha has added up with every sprite', function () {
+  for (const k of ['gas', 'veils', 'rays']) {
+    const m = (g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial;
+    assert.equal(m.blending, THREE.AdditiveBlending, k);
+    assert.ok(m.defines && 'BEHIND' in m.defines && /#ifdef BEHIND[^#]*c\.a = 1\.0;/.test(m.fragmentShader), k + ' multiplies its light by the alpha of its layer');
+  }
+  for (const k of ['disc', 'cloud']) assert.ok(!('BEHIND' in (((g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial).defines || {})), k + ' needs its alpha: what shines through it');
+});
