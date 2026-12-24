@@ -450,6 +450,14 @@ export const OWN_DROP_FLASH = 0.2;
  */
 export const OVER_DROP_FLASH = 0.35;
 
+/**
+ * How far main.ts's final pass pulls red and blue apart: the lens's own fringe, and what swells over it with the kick
+ * and a drop and in the plain story (`plain`), of which the shows on screen take `share` (Scene.split).
+ */
+export function splitLevel(kick: number, intensity: number, dropFlash: number, plain: number, share: number): number {
+  return 0.004 + 0.02 * kick * intensity * share + 0.05 * dropFlash * share + plain * share;
+}
+
 /** main.ts's final pass adds the palette's first colour times this over the frame on a drop (`share`: the director's). */
 export function flashLevel(dropFlash: number, share: number): number {
   return dropFlash * dropFlash * 1.5 * share;

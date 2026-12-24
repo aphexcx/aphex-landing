@@ -113,6 +113,13 @@ export interface Scene {
   camera: THREE.Camera;
   /** Bloom amount this scene looks best with (0..2). */
   bloom: number;
+  /**
+   * How much of the page's colour split it takes: 1 (left out) is all of it, 0 only the lens's own fringe, which is
+   * always there. It is a factor on all that swells: the kick's, the drop's and the plain story's. For a scene of small
+   * bright points on black, which the split tears into a red, a green and a blue one near the edges. Read after
+   * update(), so the scene may set it every frame.
+   */
+  split?: number;
   /** How it leaves and comes in (optional: a show that declares nothing gets the shared set). */
   moves?: Moves;
   /** Its own story, once it has one. Left out: the page tells the plain story over it (plain.ts). */
@@ -229,6 +236,7 @@ export class ShaderScene implements Scene {
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   material: THREE.ShaderMaterial;
   uSeed = { value: 0 };
+  split?: number;
   moves?: Moves;
   story?: OwnStory;
 
