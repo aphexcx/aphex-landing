@@ -90,12 +90,12 @@ test('a whole track with two breakdowns: every number stays a number, in the ran
 
 test('any chapter follows any other at any moment: nothing jumps, and only a drop cuts', function () {
   // the most one frame may move each number at 126 BPM (a share: 0.075)
-  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 14, fly: 0.3 };
+  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 26, fly: 0.3, gone: 2 };
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (const at of [0, 21]) {
     if (from === to) continue;
     const d = new NixieDriver(), a = audio(), f = frame(a), turn = 40 + 7 * 2.1;
     a.intensity = 1;
-    let was: Look | null = null;
+    let was: Look | null = null, lit: number[] = [];
     const drops = to === 'peak' || from === 'peak' ? 1 : 0, name = from + ' to ' + to + ' (' + at + ' beats in)';
     for (let n = 0; n < 60 * 16.5; n++) { // on past the phrase line at beat 64, and its shot's glide
       const beat = 40 + n / 60 * 2.1;
@@ -104,7 +104,11 @@ test('any chapter follows any other at any moment: nothing jumps, and only a dro
       f.t = n / 60; f.travel = beat; f.variant = Math.floor(beat / 16);
       d.update(f);
       assert.equal(notNumbers(d), '', name);
-      const now = Object.assign({}, d.look);
+      const now = Object.assign({}, d.look), u = d.uniforms;
+      // and what the look does not hold: each tube's power, the room, the switch, the hit's flash and ring, how loud the bloom is
+      const light = u.uNxPow.value.concat([u.uNxRoom.value, u.uNxClick.value, u.uNxFlash.value, u.uNxRing.value.y, d.bloom * 4]);
+      if (lit.length && f.story.chapter !== 'drop') light.forEach(function (x, i) { assert.ok(Math.abs(x - lit[i]) <= (i === 6 ? 0.3 : 0.16), name + ': light ' + i + ' jumps from ' + lit[i].toFixed(3) + ' to ' + x.toFixed(3) + ' at ' + (beat - turn).toFixed(2) + ' beats'); });
+      lit = light;
       if (was && f.story.chapter !== 'drop') {
         for (const k of LOOK_KEYS) {
           assert.ok(Math.abs(now[k] - was[k]) <= (step[k] || 0.075), name + ': ' + k + ' jumps from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' at ' + (beat - turn).toFixed(2) + ' beats');
@@ -247,7 +251,7 @@ test('the lab is gone after the drop, in the outro there are stars for the board
   const p = at('peak', 100, 1);
   assert.ok(p.lab === 0 && p.world === 1 && p.word === 1 && p.rows > 300 && p.wave === 1);
   const o = at('outro', 200, 1);
-  assert.ok(o.wall === 0 && o.stars === 1 && o.lab > 0.3 && o.glow > 0.3 && o.glow < 0.6 && o.hero === 1);
+  assert.ok(o.bench === 1 && p.bench === 0 && o.wall === 0 && o.stars === 1 && o.lab > 0.3 && o.glow > 0.3 && o.glow < 0.6 && o.hero === 1);
   assert.equal(at('groove', 40, 0).wall, 1);
   assert.equal(at('breakdown', 40, 0).inside, 1);
   assert.ok(at('drop', 14, 2).fold > 0.9 && at('drop', 14, 1).fold === 0 && at('build', 14, 1).fold > 0);
@@ -554,6 +558,24 @@ for (const [name, out, moment, peak] of CALLOFFS) {
     }
   });
 }
+
+test('the first and the last frame of its own exit and entrance change nothing in one step', function () {
+  for (const c of CHAPTERS) for (const [out, moment, beats] of [[true, 'break', 8], [true, 'phrase', 4], [false, 'break', 12], [false, 'phrase', 4], [false, 'return', 3]] as Array<[boolean, Moment, number]>) {
+    const d = new NixieDriver();
+    let was: number[] = [], cam: number[] = [];
+    play(d, [[c, 24 + beats]], function (f) {
+      const u = d.uniforms, now = u.uNxPow.value.concat([u.uNxRoom.value, u.uNxLvl.value]), at = d.camera.position.toArray().concat([d.camera.fov]);
+      if (was.length) {
+        now.forEach(function (x, i) { assert.ok(Math.abs(x - was[i]) <= (moment === 'break' ? 0.3 : 0.6), c + ', ' + (out ? 'exit' : 'entrance') + ' ' + moment + ': light ' + i + ' steps from ' + was[i].toFixed(2) + ' to ' + x.toFixed(2) + ' at beat ' + f.audio.beatPos.toFixed(2)); });
+        if (c !== 'drop') at.forEach(function (x, i) { assert.ok(Math.abs(x - cam[i]) <= 1.4, c + ': the camera steps by ' + (x - cam[i]).toFixed(2)); });
+      }
+      was = now; cam = at;
+    }, { shape: function (f) {
+      const x = (f.audio.beatPos - (out ? 20 : 0)) / beats;
+      return x < 0 || x >= 1 ? (out && x >= 1 ? own(f, true, 1, moment, beats) : f) : own(f, out, x, moment, beats);
+    } });
+  }
+});
 
 test('leaving works from every chapter: at its end nothing burns, at 120 to 174 BPM, with a stall in it', function () {
   for (const bpm of [120, 138, 174]) for (const c of CHAPTERS) for (const [moment, beats] of [['break', 8], ['phrase', 4]] as Array<[Moment, number]>) {

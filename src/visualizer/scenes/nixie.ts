@@ -154,13 +154,16 @@ const ROUND = 4608;
  */
 export const LOOK_KEYS = [
   'lab',    // the room's light on the box, the instruments and the bench
+  'bench',  // the box and the instruments: standing (1) or sunk into the bench (0)
   'wall',   // the board behind the bench
   'stars',  // the sky in the wall's place (outro)
   'hero',   // the five tubes on their box: shown
+  'gone',   // how far they have been left behind (world units toward us)
   'glow',   // how bright the tubes burn
   'race',   // how fast the numbers run: 0 on the beat, 1 too fast to read
   'air',    // equations writing themselves in the air
   'inside', // inside the glass
+  'deep',   // how many of the wires in there burn at once: more, the longer it goes on
   'rows',   // how far out the field of tubes stands and burns (world units from the five)
   'wave',   // how hard the patterns roll over it
   'hush',   // the breath before the drop: the field goes dark and only the five burn
@@ -169,6 +172,7 @@ export const LOOK_KEYS = [
   'word',   // the letters in the sky: burning
   'wide',   // their width, as a share of the screen's
   'fly',    // how fast we fly over the field (world units a beat)
+  'split',  // how much of the page's colour split it takes
   'warm',   // the gas: 1 neon's own orange, 0 the colour of the night
   'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll', // the camera: its place, what it looks at, its lens, its lean
 ] as const;
@@ -193,16 +197,16 @@ const LAB_SHOTS: Shot[] = [
 ];
 /** Over the field, one per phrase: high enough to see the patterns, low enough for the letters to stand over us. */
 const WORLD_SHOTS: Shot[] = [
-  [0, 12.5, 27, 0, 23.5, SKY, 46, 0],
-  [1.6, 5.9, 26, -3, 31, SKY, 50, 0.035],
-  [-30, 21, 22, 6, 17, SKY, 44, -0.05],
-  [26, 9.4, 26, -7, 26, SKY, 47, 0.045],
+  [0, 13.5, 27, 0, 23.5, SKY, 46, 0],
+  [1.6, 8.2, 26, -3, 28, SKY, 50, 0.035],
+  [-30, 23, 22, 6, 17, SKY, 44, -0.05],
+  [26, 11.4, 26, -7, 25, SKY, 47, 0.045],
 ];
 const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
 const GLASS: Shot = [0, 2.95, 2.3, 0, 2.9, -4, 62, 0];          // against the middle tube's glass, going in
 const RISE: Shot = [0, 12.2, 31, 0, 4.6, -16, 38, 0];           // over the five, the rows behind them in sight
 const LOW: Shot = [0, 3.7, 19.5, 0, 3.5, -2, 35, 0];            // before the five, as the race begins
-const UNDER: Shot = [0, 4.8, 24.5, 0, 25, SKY, 48, 0];           // under the letters, on the drop
+const UNDER: Shot = [0, 7.4, 25.5, 0, 25, SKY, 48, 0];           // under the letters, on the drop
 const NIGHT: Shot = [0, 2.6, 26, 0, 6.2, 0, 34, 0];             // the bench under the stars
 
 function aim(o: Look, a: Shot): void {
@@ -234,7 +238,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>): number {
  */
 export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
   const b = Math.max(0, s.beatsIn), again = s.drops > 0, shot = shotNo(s, variant);
-  o.lab = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0;
+  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.8; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0;
   o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
   switch (s.chapter) {
     case 'intro': {
@@ -254,11 +258,13 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       // down into the glass: the camera goes to the tube and through it, and the forest comes up round us
       const k = ramp(b, 0, 9);
       o.inside = ramp(b, 4.5, 9);
+      o.deep = clamp01(s.p);
       o.lab = o.wall = o.hero = 1 - ramp(b, 6, 9.5);
       o.air = 1 - ramp(b, 2, 7);
       if (again) { // from the other world: the field burns down as we sink into it
-        o.lab = o.wall = 0;
+        o.lab = o.wall = o.bench = 0;
         o.air = 0;
+        o.split = 0.35;
         o.world = 1 - ramp(b, 4, 9);
         o.word = 1 - ramp(b, 0, 6);
         o.rows = lerp(HORIZON, 0, ramp(b, 0, 9));
@@ -274,9 +280,11 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       // out of the glass again if we were inside, and the race is on
       const up = climb(s), p = clamp01(s.p);
       o.inside = s.from === 'breakdown' ? 1 - ramp(b, 0.5, 3.5) : 0;
+      o.deep = 1;
       o.race = 0.35 + 0.65 * p;
       o.glow = 1 + 0.25 * p;
       o.lab = again ? 0 : 1 - ramp(p, 0.05, 0.45);
+      o.bench = again ? 0 : 1 - ramp(p, 0.08, 0.4);
       o.wall = again ? 0 : 1 - ramp(p, 0, 0.22);
       o.air = again ? 0 : 1 - ramp(p, 0, 0.3);
       o.rows = 2 + 150 * up * (0.35 + 0.65 * up);
@@ -285,16 +293,18 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       if (again) { // the second time the ground begins to fold up round them
         o.fold = 0.35 * up;
         o.warm = 0;
-        o.world = 0.25 * up;
       }
+      o.world = 0.32 * ramp(p, 0.15, 1); // over them another sky begins to show
+      o.split = 0.6;
       if (s.from === 'breakdown') { aim(o, GLASS); toward(o, LOW, ramp(b, 0, 6)); } else aim(o, LOW);
       toward(o, RISE, ramp(p, 0.1, 1));
       break;
     }
     case 'drop':
       // the lab is gone on the beat; the field lights up under the ring that runs out from the hit
-      o.lab = o.wall = 0;
+      o.lab = o.wall = o.bench = 0;
       o.hero = 1 - ramp(b, 2, 4);
+      o.gone = 7 * Math.min(b, 6);
       o.world = 1; o.word = 1;
       o.glow = 1.15;
       o.rows = Math.min(HORIZON, 16 + 26 * b + 1.1 * b * b);
@@ -306,8 +316,9 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       toward(o, WORLD_SHOTS[0], ramp(b, 7, 16) * 0.55);
       break;
     case 'peak':
-      o.lab = o.wall = o.hero = 0;
+      o.lab = o.wall = o.hero = o.bench = 0;
       o.world = 1; o.word = 1;
+      o.split = 0.35; // a field of small lights: the split would tear every one of them in three
       o.wide = 0.95 - 0.25 * ramp(b, 0, 8);
       o.glow = 1.1;
       o.rows = HORIZON;
@@ -319,6 +330,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       break;
     case 'outro':
       o.lab = 0.55; o.wall = 0; o.stars = 1;
+      o.split = 0.3;
       o.glow = 0.46;
       o.air = 0.4;
       aim(o, NIGHT);
@@ -438,6 +450,7 @@ export class NixieDriver {
   private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
   private face: Face = { now: 0, was: 0, mix: 1, blur: 0, hit: 0 };
   private struck = [1, 1, 1, 1, 1]; // how far each tube has struck, without the chapter's low glow
+  private click = 1;
   private lvl = 0;
   private lastT = 0;
   private lastBeat = NaN;
@@ -446,6 +459,7 @@ export class NixieDriver {
   private drift = 0;             // inside the glass: how far the forest has gone by
   private haze = 0;              // slow time: smoke, clouds, stars
   private flashAt = -1e9;
+  private ring = 99;             // beats since the last hit
   private pattern = 0;
   private patternWas = 0;
   private patternAt = -1e9;
@@ -470,11 +484,12 @@ export class NixieDriver {
     uNxPat: { value: new THREE.Vector4() },         // the pattern, the one before, how far between, how hard
     uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
     uNxWarm: { value: 1 },
-    uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, -, race
+    uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, how many wires burn inside, race
     uNxIn: { value: new THREE.Vector4() },          // inside: how far gone by, slow beats, which breakdown, a voice
     uNxFlash: { value: 0 },
     uNxClick: { value: 0 },                         // the switch: 0 up, 1 thrown
     uNxHero: { value: new THREE.Vector3(HX, HY, 0) },
+    uNxBench: { value: 1 },
     uNxCamP: { value: new THREE.Vector3(0, 3, 25) },
     uNxCamX: { value: new THREE.Vector3(1, 0, 0) },
     uNxCamY: { value: new THREE.Vector3(0, 1, 0) },
@@ -500,6 +515,7 @@ export class NixieDriver {
     this.way = this.pan = 1;
     this.far = this.toldP = 0;
     this.flashAt = -1e9;
+    this.ring = 99;
     this.pattern = this.patternWas = 0;
     this.patternAt = -1e9;
   }
@@ -532,9 +548,9 @@ export class NixieDriver {
     this.toldP = this.told.p;
     const s: Readonly<Story> = this.told;
     lookOf(s, variant, this.want);
-    const shot = shotNo(s, variant), turn = !same || jump;
+    const shot = shotNo(s, variant), turn = !same || jump, first = this.chapter === '';
     if (turn || shot !== this.shot) {
-      const first = this.chapter === '', keys = turn ? LOOK_KEYS : CAMERA_KEYS;
+      const keys = turn ? LOOK_KEYS : CAMERA_KEYS;
       for (let i = 0; i < keys.length; i++) this.was[keys[i]] = L[keys[i]];
       if (turn) { this.span = first ? 0 : GLIDE[s.chapter]; this.way = this.span > 0 ? 0 : 1; }
       this.panSpan = turn ? this.span : SHOT_GLIDE;
@@ -546,7 +562,9 @@ export class NixieDriver {
     if (this.pan < 1) this.pan = Math.min(1, this.pan + db / this.panSpan);
     const way = smooth(this.way), pan = smooth(this.pan);
     for (let i = 0; i < LOOK_KEYS.length; i++) {
-      const n = LOOK_KEYS[i], x = i < LOOK_KEYS.length - CAMERA_KEYS.length ? way : pan;
+      // what burns in the sky and on the field goes out first; then the picture goes on
+      const n = LOOK_KEYS[i], out = (n === 'word' || n === 'rows') && this.want[n] < this.was[n];
+      const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : way;
       L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
     }
 
@@ -573,8 +591,12 @@ export class NixieDriver {
 
     // ---- the five ----
     let room = 0;
+    const fresh = first;
     for (let i = 0; i < 5; i++) {
-      const w = faceOf(s, beat, L.race, i, this.face), strike = tubeStrike(s, i, t);
+      const w = faceOf(s, beat, L.race, i, this.face);
+      // it strikes or goes out over two thirds of a beat at the least, also where the story jumps
+      const to = tubeStrike(s, i, t), most = db * 1.5;
+      const strike = fresh ? to : this.struck[i] + Math.max(-most, Math.min(most, to - this.struck[i]));
       u.uNxFace.value[i].set(w.now, w.was, w.mix, w.blur);
       u.uNxHit.value[i] = w.hit;
       this.struck[i] = strike;
@@ -583,12 +605,15 @@ export class NixieDriver {
       room += strike;
     }
     u.uNxRoom.value = room / 5;
-    u.uNxClick.value = s.chapter === 'intro' ? ramp(s.beatsIn, 3.86, 4) : 1;
+    const thrown = s.chapter === 'intro' ? ramp(s.beatsIn, 3.86, 4) : 1;
+    this.click = first ? thrown : this.click + Math.max(-db * 7, Math.min(db * 7, thrown - this.click));
+    u.uNxClick.value = this.click;
 
     // ---- the drop's flash: one hit, and never two within two seconds ----
     if (s.chapter === 'drop' && live.beatsIn < 1 && t - this.flashAt >= FLASH_REST) this.flashAt = t;
-    u.uNxFlash.value = s.chapter === 'drop' ? Math.exp(-Math.max(0, t - this.flashAt) * bpm / 60 * 1.9) : 0;
-    u.uNxRing.value.set(s.chapter === 'drop' ? s.beatsIn * 26 : 0, s.chapter === 'drop' ? Math.exp(-s.beatsIn * 0.35) : 0);
+    u.uNxFlash.value = Math.exp(-Math.min(60, Math.max(0, t - this.flashAt) * bpm / 60 * 2.4)); // it dies away by itself, whatever comes next
+    this.ring = s.chapter === 'drop' ? s.beatsIn : Math.min(99, this.ring + db);
+    u.uNxRing.value.set(this.ring * 26, Math.exp(-this.ring * 0.35));
 
     // ---- the pattern on the field: a new one each phrase, laid over the old one in a beat ----
     const pat = mod(variant, 6);
@@ -602,12 +627,13 @@ export class NixieDriver {
     u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
     u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
     u.uNxWarm.value = L.warm;
-    u.uNxAir.value.set(L.air, mod(run, ROUND), 0, L.race);
+    u.uNxAir.value.set(L.air, mod(run, ROUND), L.deep, L.race);
     u.uNxIn.value.set(this.drift, mod(run, ROUND), Math.max(0, s.drops), clamp01(s.vocal || 0));
     u.uNxTime.value = this.haze;
-    u.uNxHero.value.set(HX, HY * clamp01(L.lab * 6), s.chapter === 'drop' ? s.beatsIn * 7 : 0);
+    u.uNxHero.value.set(HX, HY * L.bench, L.gone);
+    u.uNxBench.value = L.bench;
     // bright letters and a bright field need less of the page's bloom than a dark bench
-    this.bloom = lerp(lerp(0.34, 0.2, L.world), 0.3, L.inside);
+    this.bloom = lerp(lerp(0.27, 0.12, L.world), 0.24, L.inside);
 
     this.power(f, t);
     this.place(t, pulse);
@@ -623,7 +649,7 @@ export class NixieDriver {
     const m = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
     if (!(m > 0)) return;
     // coming in at the story's beginning the intro strikes the tubes itself: the entrance only lets it
-    const begins = !(f.exit > 0) && this.told.chapter === 'intro';
+    const begins = !(f.exit > 0) && (this.told.chapter === 'intro' || this.told.from === 'intro');
     const style = begins ? 'warm' : powerStyle(f), q = begins ? Math.min(1, (1 - m) / 0.12) : 1 - Math.min(1, m);
     let room = 0;
     for (let i = 0; i < 5; i++) {
@@ -681,7 +707,7 @@ const TOP = [3.55, 0.01, 4.6];
 // ---- What every shader here knows ----
 
 const UNIFORMS = /* glsl */ `
-uniform float uNxLvl, uNxRoom, uNxTime, uNxWarm, uNxFlash, uNxClick, uNxPx, uNxFold;
+uniform float uNxLvl, uNxRoom, uNxTime, uNxWarm, uNxFlash, uNxClick, uNxPx, uNxFold, uNxBench;
 uniform vec4 uNxFace[5];
 uniform float uNxHit[5], uNxPow[5], uNxFill[5], uNxLC[5], uNxLX[10];
 uniform vec4 uNxBeat, uNxSet, uNxFar, uNxField, uNxPat, uNxAir, uNxIn;
@@ -711,8 +737,9 @@ uniform float uBass, uMid, uHigh, uTime, uInt;
 uniform sampler2D uSdf, uDigits, uSheet, uBack;
 #define flatout flat varying
 // the gas: neon on the bench, the colour of the night in the other world
-vec3 gasOf(float pick) { return mix(mix(lamp(uColB), lamp(uColA), smoothstep(0.62, 0.7, pick)), NEON, uNxWarm); }
-vec3 hotOf(vec3 g) { return mix(g, vec3(1.0, 0.86, 0.68), 0.55); }
+vec3 gasOf(float pick) { return mix(mix(lamp(uColB), lamp(uColA), smoothstep(0.55, 0.8, pick)), NEON, uNxWarm); }
+vec3 hazeOf() { return mix(lamp(uColB), lamp(uColC), 0.4) * 0.15 * uNxSet.z * (0.85 + 0.35 * uNxLvl) * mix(1.0, uNxRoom, 0.8); }
+vec3 hotOf(vec3 g) { return mix(g, vec3(1.0, 0.80, 0.55), 0.5); }
 `;
 
 /** The cathodes' shapes. Digit n in a box x -0.5..0.5, y -1..1; letter i 1.36 wide, 1.56 tall. */
@@ -770,13 +797,13 @@ float pattern(float k, vec2 id, vec2 w) {
 vec2 cellLight(vec2 id, vec2 w) {
   float m = length(vec2(w.x * 0.62, w.y)); // from the five outwards
   float up = smoothstep(0.0, 9.0, uNxField.z * uNxRoom - m);
-  if (w.y > -2.5) up *= smoothstep(0.35, 0.65, uNxSet.z);
-  up *= 1.0 - uNxSet.y * step(abs(w.x), 7.4) * step(abs(w.y - uNxHero.z), 2.6); // room for the five
+  up *= mix(1.0, smoothstep(0.35, 0.65, uNxSet.z), smoothstep(-2.5, -1.2, w.y)); // before the five none stands till the lab is gone
+  up *= 1.0 - smoothstep(0.0, 0.3, uNxSet.y) * smoothstep(8.8, 7.4, abs(w.x)) * smoothstep(5.0, 2.55, abs(w.y - uNxHero.z)); // room for the five
   if (up <= 0.0) return vec2(0.0);
   float p = mix(pattern(uNxPat.y, id, w), pattern(uNxPat.x, id, w), uNxPat.z) * uNxPat.w;
   float ring = uNxRing.y * exp(-sq((m - uNxRing.x) / 8.0)) * 1.8;
-  float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * step(uNxField.z, 200.0); // the newest burn brightest
-  return vec2(up, up * (0.13 + p + ring + edge) * uNxRoom * uNxField.w);
+  float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * (1.0 - smoothstep(150.0, 220.0, uNxField.z)); // the newest burn brightest
+  return vec2(up, up * (0.055 + p + ring + edge) * uNxRoom * uNxField.w);
 }
 `;
 
@@ -820,7 +847,7 @@ void main() {
   if (mod(uNxBeat.x, 16.0) < 4.0 && uNxAir.w <= 0.02) n = 10.0 + mod(id.x + 2.0, 5.0);
   vFace = vec4(n, n, 1.0, 0.0);
   vA = vec4(l.y, 1.0, 0.0, 1.0 - smoothstep(26.0, 40.0, dist));
-  vGas = gasOf(pick);
+  vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
   vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * (0.0042 + 0.004 * uNxFold)));
   // what cannot be seen goes out of the picture before it costs anything
   if (l.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4 || (uMir < 0.0 && th > 0.02)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -830,7 +857,7 @@ void main() {
   vCam = cam - at;
   vec3 p = at + position;
   vFace = uNxFace[i];
-  vA = vec4(uNxPow[i] * (0.62 + 0.55 * uNxLvl), uNxFill[i], uNxHit[i], 1.0);
+  vA = vec4(uNxPow[i] * (0.46 + 0.52 * uNxLvl), uNxFill[i], uNxHit[i], 1.0);
   vGas = mix(gasOf(0.5), NEON, uNxSet.x);
   vFade = vec2(uNxSet.y, 1.0);
 #endif
@@ -860,6 +887,9 @@ float hexLine(vec2 p, float w) {
 // what the glass mirrors: a tall window of the room's colour on the left with its bars, a thin strip on the right,
 // and the neighbours' light at both sides
 vec3 roomIn(vec3 r) {
+#ifdef FIELD_TUBES
+  return mix(lamp(uColC), lamp(uColB), 0.4) * 0.16 * smoothstep(-0.1, 0.9, r.y) * uNxRoom + gasOf(0.9) * 0.9 * uNxFar.z * uNxRoom * exp(-sq((r.y - 0.30) * 3.6)) * smoothstep(-0.1, -0.8, r.z);
+#endif
   float a = atan(r.x, abs(r.z) < 1e-4 ? 1e-4 : r.z), y = r.y;
   float win = smoothstep(-1.62, -1.54, a) * (1.0 - smoothstep(-1.06, -0.98, a)) * smoothstep(-0.42, -0.36, y) * (1.0 - smoothstep(0.62, 0.70, y));
   win *= 1.0 - 0.8 * smoothstep(0.035, 0.02, abs(a + 1.30)) - 0.8 * smoothstep(0.03, 0.015, abs(y - 0.14));
@@ -870,7 +900,7 @@ vec3 roomIn(vec3 r) {
   return c;
 }
 vec3 wire(float d, vec3 gas, vec3 hot, float px) {
-  return gas * (exp(-d * 2.6) * 0.13 + exp(-d * 8.0) * 0.36 + smoothstep(0.155, 0.05, d) * 0.62) + hot * smoothstep(0.062 + px, 0.026, d) * 1.55;
+  return gas * (exp(-d * 2.6) * 0.12 + exp(-d * 8.0) * 0.34 + smoothstep(0.17, 0.06, d) * 0.80) + hot * smoothstep(0.075 + px, 0.030, d) * 1.05 * min(1.0, 0.07 / px);
 }
 // the light of cathode n at q in its plane
 vec3 cathode(vec2 q, float n, float fill, vec3 gas, vec3 hot, float px) {
@@ -878,7 +908,7 @@ vec3 cathode(vec2 q, float n, float fill, vec3 gas, vec3 hot, float px) {
   float s = letterSd(q / LETTER, int(n - 9.5)) * LETTER;
   float in1 = smoothstep(px, -px, s);
   // a plate cut to the letter, the hot wire round its edge
-  return wire(abs(s + 0.035), gas, hot, px) * mix(0.75, 1.0, fill) + (gas * 0.62 + hot * 0.20) * in1 * fill;
+  return wire(abs(s + 0.035), gas, hot, px) * mix(0.75, 1.0, fill) + (gas * 0.80 + hot * 0.06) * in1 * fill;
 }
 float depthOf(float k) { return (k - 4.5) * 0.072; }
 void main() {
@@ -956,22 +986,25 @@ void main() {
     // the cathodes, from the back to the front: nine cold ones of thin dark wire, and the one that burns
     float rz = abs(rd.z) < 1e-3 ? (rd.z < 0.0 ? -1e-3 : 1e-3) : rd.z;
     if (near > 0.0) {
+      float before = 1.0; // the cold wires in front of the lit one cut it up less than they would
       for (int k = 0; k < 10; k++) {
         float fk = rz < 0.0 ? float(k) : 9.0 - float(k), n = mod(fk * 7.0 + 3.0, 10.0);
         float t = (depthOf(fk) - ro.z) / rz;
         vec2 q = ro.xy + rd.xy * t - vec2(0.0, MID);
         if (abs(q.x) > 0.8 || abs(q.y) > 1.3) continue;
         float d = digitSd(q, n);
-        over(vec3(0.030, 0.026, 0.026) + gas * lvl * 0.13, smoothstep(0.034 + px, 0.018, d) * 0.85 * near);
+        over(vec3(0.030, 0.026, 0.026) + gas * lvl * 0.13, smoothstep(0.034 + px, 0.018, d) * 0.85 * near * before);
         float lit = (n == vFace.x ? vFace.z : 0.0) + (n == vFace.y ? 1.0 - vFace.z : 0.0);
+        if (lit > 0.0) before = 0.32;
         if (lit > 0.0) col += wire(d + vFace.w * 0.02, gas, hot, px + 0.03 * vFace.w) * lvl * lit * (1.0 - 0.25 * vFace.w);
       }
     }
     if (near < 1.0) { // far away one plane carries it all
       vec2 q = ro.xy + rd.xy * (-ro.z / rz) - vec2(0.0, MID);
-      vec3 c = cathode(q, vFace.x, 1.0, gas, hot, px) * lvl * (1.0 - near);
+      float dot1 = smoothstep(0.035, 0.11, px); // narrower than about twenty pixels it is a glow
+      vec3 c = mix(cathode(q, vFace.x, 1.0, gas, hot, px), (gas * 0.62 + hot * 0.10) * exp(-dot(q * vec2(1.5, 0.8), q * vec2(1.5, 0.8)) * 1.1), dot1) * lvl * (1.0 - near);
       col += c;
-      al = max(al, 0.5 * (1.0 - near));
+      al = max(al, mix(0.5, 0.85, dot1) * (1.0 - near));
     }
     if (near > 0.0) {
       // the letter's plate hangs before them all: dark metal when it is cold
@@ -1006,7 +1039,7 @@ void main() {
   }
   float k = vFade.x;
   if (uMir < 0.0) k *= 0.42 * exp(-max(vL.y, 0.0) * 0.30); // in the lacquer
-  gl_FragColor = vec4(max(col, 0.0) * vFade.y, al * mix(vFade.y, 1.0, 0.4)) * k;
+  gl_FragColor = vec4(max(col, 0.0) * vFade.y + hazeOf() * al * (1.0 - vFade.y), al) * k;
 }`;
 
 // ---- The bench, and the floor of the other world ----
@@ -1023,8 +1056,7 @@ vec3 unpage(vec3 c) { // the far picture's display values, back to light
 }
 // the far picture where the ray R from here meets it
 vec3 farIn(vec3 R, float z) {
-  float k = (z - vW.z) / min(R.z, -0.02);
-  if (k <= 0.0) return vec3(0.0);
+  float k = vW.z > z + 1.0 ? (z - vW.z) / min(R.z, -0.02) : 3000.0; // past the letters there is only sky
   vec3 d = vW + R * k - uNxCamP;
   float zz = max(dot(d, uNxCamZ), 0.01);
   vec2 q = vec2(dot(d, uNxCamX) / (dot(uNxCamX, uNxCamX) * zz), dot(d, uNxCamY) / (dot(uNxCamY, uNxCamY) * zz));
@@ -1073,10 +1105,12 @@ void main() {
     c += gasOf(0.5) * s * 0.30 * haze;
     float lane = abs(fract(w.x / FX) - 0.5) * FX, run = fract((w.y - uNxField.y - uNxField.x * FZ) / 45.6 + uNxBeat.x * 0.5 + 0.5 * (1.0 - pow(max(1.0 - uNxBeat.y, 0.0), 3.0)));
     float thin = 0.022 + 0.7 * uNxPx * len, on = smoothstep(thin + 0.02, thin, lane) + 0.6 * smoothstep(thin + 0.02, thin, abs(lane - 0.34));
-    float m = length(vec2(w.x * 0.62, w.y)), up = smoothstep(0.0, 9.0, uNxField.z * uNxRoom - m) * (w.y > -2.5 ? smoothstep(0.35, 0.65, world) : 1.0);
-    c += lamp(mix(uColA, uColB, 0.4)) * on * min(1.0, 0.05 / thin) * up * (0.05 + 0.9 * exp(-run * 7.0) * uNxPat.w) * haze * uNxRoom;
+    float m = length(vec2(w.x * 0.62, w.y)), up = smoothstep(0.0, 9.0, uNxField.z * uNxRoom - m) * mix(1.0, smoothstep(0.35, 0.65, world), smoothstep(-2.5, -1.2, w.y));
+    c += lamp(mix(uColA, uColB, 0.4)) * on * min(1.0, 0.05 / thin) * up * (0.02 + 0.42 * exp(-run * 7.0) * uNxPat.w) * haze * uNxRoom * uNxField.w;
   }
-  float end = 1.0 - smoothstep(500.0, 900.0, len), there = 1.0 - uNxFar.x * step(w.y, WALL); // behind the board there is none
+  float veil = 1.0 - exp(-len * 0.0042);
+  c = mix(c, hazeOf(), veil * uNxSet.z);
+  float end = 1.0 - smoothstep(700.0, 1100.0, len) * (1.0 - uNxSet.z), there = 1.0 - uNxFar.x * step(w.y, WALL); // behind the board there is none
   gl_FragColor = vec4(max(c, 0.0) * end, 1.0) * there;
 }`;
 
@@ -1087,7 +1121,7 @@ attribute vec2 aMat; // what it is made of, which one of its kind
 attribute vec3 aLoc; // its place in the room, or on its own face (the screen, the dial)
 varying vec3 vW, vN, vO;
 flat varying vec2 vMat;
-uniform float uNxClick, uNxTime, uMir;
+uniform float uNxClick, uNxTime, uNxBench, uMir;
 void main() {
   vMat = aMat;
   vec3 p = position, n = normal;
@@ -1105,6 +1139,7 @@ void main() {
     p.xz += l * p.y; p.y -= dot(l, p.xz) * 0.8; n.xz += l * n.y; n.y -= dot(l, n.xz);
     p += o;
   }
+  p.y -= (1.0 - uNxBench) * 6.2; // when the lab goes, it goes down
   vO = aLoc; vN = n; vW = p;
   p.y *= uMir;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -1176,11 +1211,11 @@ void main() {
   }
   // the room's own light: a window of the night's colour, high on the left
   vec3 K = nrm(vec3(-0.55, 0.62, 0.45)), H = nrm(K + V), B = nrm(vec3(0.35, 0.5, -0.8));
-  vec3 night = mix(lamp(uColB), vec3(1.0), 0.15);
+  vec3 night = mix(lamp(uColB), vec3(1.0, 0.93, 0.84), 0.62);
   float dim = 0.16 + 0.84 * lab;
   c += night * dim * (alb * max(dot(N, K), 0.0) * 0.30 + F0 * pow(max(dot(N, H), 0.0), sp) * gloss * 0.7);
   c += lamp(uColC) * dim * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.0) * (0.12 + 0.5 * max(dot(N, B), 0.0));
-  float k = clamp(lab * 6.0, 0.0, 1.0);
+  float k = smoothstep(0.0, 0.12, uNxBench);
   if (uMir < 0.0) k *= 0.30 * exp(-max(vW.y, 0.0) * 0.5);
   gl_FragColor = vec4(max(c, 0.0) * k, 1.0) * (uMir < 0.0 ? 1.0 : k);
   gl_FragColor.a = uMir < 0.0 ? 0.0 : k;
@@ -1188,7 +1223,20 @@ void main() {
 
 // ---- Equations that write themselves in the air ----
 
+/** The sheet's five lines: left edge, middle, width, half height (shares of the sheet, v up). */
+const LINES = [[0.008, 0.836, 0.988, 0.066], [0.412, 0.734, 0.485, 0.056], [0.004, 0.645, 0.262, 0.052], [0.672, 0.266, 0.305, 0.056], [0.0, 0.100, 0.672, 0.066]];
+/**
+ * Where they are written, round the five and never over them, each place with room for the lines it takes:
+ * x, y, z, half a line's height, then the two lines that take turns there.
+ */
+const PLACES = [
+  [0.6, 10.9, -6.5, 0.62, 0, 4], [-8.3, 8.6, -3.2, 0.60, 3, 2], [8.0, 8.9, -4.2, 0.58, 1, 3],
+  [-10.6, 6.5, 0.4, 0.52, 2, 3], [10.4, 6.6, -0.6, 0.52, 3, 2], [0.0, 7.4, -3.4, 0.44, 4, 1],
+];
 const AIR_VS = MESH + /* glsl */ `
+attribute vec4 aAt;   // where, and half a line's height
+attribute vec4 aLine; // the line of the sheet it takes first
+attribute vec4 aNext; // and the one after
 attribute float aOne;
 varying vec2 vUv;
 flatout vec4 vLine; // where on the sheet: left, middle, width, half height
@@ -1196,22 +1244,14 @@ flatout vec4 vLife; // written so far, gone so far, how bright, seed
 void main() {
   vUv = uv;
   const float SPAN = 32.0;
-  float b = uNxAir.y / SPAN + aOne * 0.137, gen = mod(floor(b), ROUND / SPAN), x = fract(b) * SPAN;
-  float s1 = h21(vec2(gen, aOne * 7.0 + 1.0)), s2 = h21(vec2(gen + 3.0, aOne * 5.0)), s3 = h21(vec2(gen + 9.0, aOne * 3.0)), row = floor(h21(vec2(gen + 5.0, aOne)) * 4.0);
-  float v = row < 0.5 ? 0.850 : row < 1.5 ? 0.720 : row < 2.5 ? 0.265 : 0.104, wide = 0.42;
-  vLine = vec4(s1 * (1.0 - wide), v, wide, 0.062);
-  vLife = vec4(x / 7.0, smoothstep(22.0, 30.0, x), uNxAir.x * smoothstep(0.0, 0.6, x) * (1.0 - smoothstep(29.0, 31.0, x)), s2);
-  float side = mod(aOne, 2.0) < 0.5 ? -1.0 : 1.0, up = floor(mod(aOne, 8.0) / 2.0);
-  float size = mix(5.2, 8.2, s2);
-  // round the five, never over them: beside them, above them, and far behind
-  vec3 at = vec3(side * mix(4.5, 11.5, s1), 5.9 + up * 1.35 + s3 * 0.6, mix(-8.0, 3.5, s3));
-  at.y += sin(uNxTime * 0.5 + aOne * 2.0) * 0.18;
-  at.x += side * (x / SPAN - 0.5) * 1.6;
-  at.y += uNxFar.y * 1.5;
-  vec3 r = nrm(vec3(uNxCamX.x, uNxCamX.y, uNxCamX.z)), u = nrm(uNxCamY);
-  float turn = side * -0.22;
-  r = nrm(r * cos(turn) + uNxCamZ * sin(turn));
-  vec3 p = at + r * position.x * size + u * position.y * size * (vLine.w * 2.0 / vLine.z) * 0.5;
+  float b = uNxAir.y / SPAN + aOne * 0.29, gen = mod(floor(b), ROUND / SPAN), x = fract(b) * SPAN;
+  vLine = mod(gen, 2.0) < 0.5 ? aLine : aNext;
+  vLife = vec4(x / 8.0, smoothstep(21.0, 29.0, x), uNxAir.x * smoothstep(0.0, 0.6, x) * (1.0 - smoothstep(28.0, 30.0, x)), h21(vec2(gen, aOne)));
+  float wide = aAt.w * vLine.z / vLine.w, side = sign(aAt.x + 0.01); // half its width: the sheet is twice as wide as tall
+  vec3 at = aAt.xyz + vec3(side * (x / SPAN - 0.5) * 0.9, sin(uNxTime * 0.5 + aOne * 2.0) * 0.16 + uNxFar.y * 1.2, 0.0);
+  vec3 q = vec3(position.x * wide, position.y * aAt.w, 0.0);
+  float turn = -0.016 * at.x; // each a little toward us
+  vec3 p = at + vec3(q.x * cos(turn), q.y, -q.x * sin(turn));
   // in the build the numbers' rush blows them away
   p += (p - vec3(0.0, 3.0, 0.0)) * uNxAir.w * 1.5;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -1225,13 +1265,13 @@ void main() {
   vec2 uv = vec2(vLine.x + vUv.x * vLine.z, vLine.y + (vUv.y - 0.5) * 2.0 * vLine.w);
   vec3 s = texture2D(uSheet, uv).rgb;
   float front = vLife.x * 1.06, wet = exp(-max(front - vUv.x, 0.0) * 9.0) * step(vLife.x, 1.15);
-  float there = smoothstep(front, front - 0.012, vUv.x), edge = smoothstep(0.0, 0.10, vUv.x) * smoothstep(1.0, 0.90, vUv.x) * smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+  float there = smoothstep(front, front - 0.012, vUv.x), edge = smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.985, vUv.x) * smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
   // it goes as dust: the ink breaks up into grains
   float grit = vn(uv * vec2(420.0, 210.0)) * 0.6 + vn(uv * vec2(90.0, 45.0)) * 0.4, stay = smoothstep(vLife.y * 1.2 - 0.12, vLife.y * 1.2, grit);
-  vec3 ink = mix(lamp(uColB), lamp(uColA), 0.35 + 0.4 * vLife.w), c = ink * (s.r * 1.05 + s.g * 0.30 + s.b * 0.14) * stay;
-  c = mix(c, (NEON + 0.35) * (s.r * 2.2 + s.g * 0.8), wet * 0.8);
-  vec2 pen = (vUv - vec2(front, 0.5 + 0.22 * sin(front * 60.0))) * vec2(vLine.z / vLine.w * 0.25, 1.0);
-  c += (NEON + 0.3) * exp(-dot(pen, pen) * 90.0) * step(vLife.x, 1.0) * 0.8 * uNxPow[2];
+  vec3 ink = mix(lamp(uColB), lamp(uColA), 0.35 + 0.4 * vLife.w), c = ink * (s.r * 0.42 + s.g * 0.12 + s.b * 0.05) * stay;
+  c = mix(c, (NEON + 0.30) * (s.r * 1.5 + s.g * 0.5), wet * 0.8); // the ink is hot where it has just been put down
+  vec2 pen = (vUv - vec2(front, 0.5 + 0.20 * sin(front * 60.0))) * vec2(vLine.z / vLine.w, 1.0);
+  c += (NEON + 0.3) * exp(-dot(pen, pen) * 70.0) * smoothstep(1.02, 0.98, vLife.x) * 1.1;
   float beat = 0.75 + 0.5 * uNxLvl;
   gl_FragColor = vec4(max(c, 0.0) * there * edge * vLife.z * beat * uNxRoom, 1.0);
 }`;
@@ -1257,7 +1297,7 @@ void main() {
   vec3 wor = mix(gasOf(aSeed.w), NEON, step(0.6, aSeed.x)) * (1.0 + 0.8 * uNxLvl) * uNxSet.z * uNxFar.z * uNxRoom;
   float twinkle = 0.55 + 0.45 * sin(t * (2.0 + 5.0 * aSeed.w) + aSeed.y * 50.0);
   float edge = smoothstep(0.0, 0.08, f.y) * smoothstep(1.0, 0.8, f.y) * smoothstep(1.5, 4.0, d);
-  vC = vec4(mix(labc, wor, world) * twinkle * dim * edge, 1.0);
+  vC = vec4(mix(labc, wor, world) * twinkle * dim * edge * smoothstep(0.0, 0.25, abs(uNxSet.z - 0.5)), 1.0); // none as the one becomes the other
   q.xy += position.xy * r;
   gl_Position = projectionMatrix * q;
   if (d < 1.0 || edge <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1296,11 +1336,11 @@ vec3 inGas(float pick) { return mix(NEON, mix(lamp(uColB), lamp(uColA), step(0.5
 vec3 inFog(vec3 d) {
   vec3 low = inGas(0.2), deep = lamp(mix(uColC, uColB, 0.35));
   float up = d.y;
-  return low * 0.30 * exp(-sq(max(up + 0.42, 0.0) * 2.3)) + deep * (0.045 + 0.05 * smoothstep(-0.1, 0.8, up)) + low * 0.05 * exp(-dot(d.xy - vec2(0.0, 0.1), d.xy - vec2(0.0, 0.1)) * 5.0);
+  return low * 0.105 * exp(-sq(max(up + 0.40, 0.0) * 2.9)) + deep * (0.012 + 0.018 * smoothstep(-0.1, 0.8, up)) + low * 0.024 * exp(-dot(d.xy - vec2(0.0, 0.06), d.xy - vec2(0.0, 0.06)) * 9.0);
 }
-float inDim(float dist) { return exp(-dist * 0.042); }
+float inDim(float dist) { return exp(-dist * 0.036); }
 // one burns, then another: each has its turn, slowly
-float inLit(float seed) { float x = fract(uNxIn.y / 32.0 + seed * 7.13); return smoothstep(0.0, 0.10, x) * (1.0 - smoothstep(0.34, 0.62, x)); }
+float inLit(float seed) { float x = fract(uNxIn.y / 32.0 + seed * 7.13); float on = 0.24 + 0.34 * uNxAir.z; return smoothstep(0.0, 0.10, x) * (1.0 - smoothstep(on, on + 0.28, x)); }
 vec4 inClip(vec3 p) { vec4 c = uNxInCam * vec4(p, 1.0); c.z = c.z * 0.4 - 0.6 * c.w; return c; } // before all that stands on the bench
 `;
 const WIRE_VS = INSIDE + /* glsl */ `
@@ -1329,7 +1369,7 @@ void main() {
   float f = max(dot(N, V), 0.0), dim = inDim(dist), L = vS.x * uNxRoom;
   // cold it is dark metal with the forest's light on its sides; burning, a sheath of gas round a white wire
   vec3 metal = vec3(0.020) + inGas(0.2) * (0.10 * max(-N.y, 0.0) + 0.16 * pow(max(1.0 - f, 0.0), 2.5)) + lamp(uColB) * 0.16 * pow(max(dot(N, nrm(V + vec3(-0.5, 0.8, 0.3))), 0.0), 24.0) + lamp(uColB) * 0.03 * max(N.y, 0.0);
-  vec3 c = metal * uNxRoom + (gas * (0.55 + 0.9 * f) + hot * 1.5 * sq(sq(f))) * L;
+  vec3 c = metal * uNxRoom + (gas * (0.26 + 1.15 * f * f) + hot * 2.6 * sq(sq(f)) * f * f) * L;
   c = mix(inFog(-V) * uNxRoom, c, dim);
   gl_FragColor = vec4(max(c, 0.0), 1.0) * (vS.z * uNxSet.w);
 }`;
@@ -1355,7 +1395,7 @@ flatout vec4 vS;
 void main() {
   float d = vS.z < 9.5 ? digitSd(vQ, vS.z) : max(letterSd(vQ * 0.2, int(vS.z - 9.5)) * 5.0, 0.0);
   float e = smoothstep(1.9, 1.1, abs(vQ.x)) * smoothstep(2.4, 1.5, abs(vQ.y));
-  gl_FragColor = vec4(inGas(vS.y) * (exp(-d * 6.0) * 0.34 + exp(-d * 1.9) * 0.15) * vS.x * vS.w * e, 1.0);
+  gl_FragColor = vec4(inGas(vS.y) * (exp(-d * 6.0) * 0.30 + exp(-d * 1.9) * 0.085) * vS.x * vS.w * e, 1.0);
 }`;
 const ROD_VS = INSIDE + /* glsl */ `
 attribute vec4 aAt; // x, how thick, how far along, seed
@@ -1364,10 +1404,7 @@ flatout vec2 vS;
 void main() {
   float z = mod(aAt.z * DEEP + inGone(), DEEP) - DEEP + 3.0;
   vec3 p = vec3(position.x * aAt.y, position.y, position.z * aAt.y);
-  // the thin ones sag a little, like wire; beads sit on some
-  p.x += sin(p.y * 0.11 + aAt.w * 30.0) * 0.5 * step(aAt.y, 0.05);
-  float bead = step(0.62, aAt.w) * exp(-sq((fract(p.y * 0.13 + aAt.w * 9.0) - 0.5) * 16.0));
-  p.x += normal.x * bead * 0.16; p.z += normal.z * bead * 0.16;
+  p.x += sin(p.y * 0.11 + aAt.w * 30.0) * 0.5 * step(aAt.y, 0.05); // the thin ones sag a little, like wire
   p += vec3(aAt.x, 2.0, z);
   vP = p; vN = normal;
   vS = vec2(aAt.w, smoothstep(1.0, -4.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 12.0, z));
@@ -1403,10 +1440,10 @@ void main() {
   float t = uNxTime, a = atan(d.x, max(-d.z, 1e-3)), y = d.y / max(length(d.xz), 1e-3);
   float s = fbm(vec2(a * 1.6 + t * 0.05, y * 1.8 - t * 0.09) + 1.3 * fbm(vec2(a, y) * 1.1 - t * 0.04));
   vec3 c = inFog(d) * (0.55 + 1.0 * s);
-  c += inGas(0.8) * 0.10 * sq(s) * exp(-sq((y + 0.1) * 1.4));
-  float hex = hexIn(vec2(a, y) * 7.5 + vec2(t * 0.02, 0.0), 0.05);
-  c *= 1.0 - 0.55 * hex * smoothstep(0.0, 0.25, abs(y) + abs(a) * 0.4);
-  c += lamp(uColB) * 0.028 * hex * smoothstep(-0.2, 0.9, y);
+  c += inGas(0.8) * 0.035 * sq(s) * exp(-sq((y + 0.1) * 1.4));
+  float hex = hexIn(vec2(a, y) * 13.0 + vec2(t * 0.02, 0.0), 0.05), show = smoothstep(0.30, 0.62, fbm(vec2(a, y) * 2.2 + 5.0 + t * 0.02)); // the light picks out a part of the mesh, now here, now there
+  c *= 1.0 - 0.35 * hex;
+  c += (inGas(0.2) * 0.10 * exp(-sq((y + 0.25) * 2.2)) + lamp(uColB) * 0.022) * hex * show;
   c += lamp(uColA) * 0.10 * (exp(-sq((a + 0.92) * 13.0)) + 0.5 * exp(-sq((a - 1.02) * 26.0))) * smoothstep(-0.7, 0.3, y); // the lab's window, from in here
   // as we come through it, the mesh goes past
   float go = uNxSet.w, near = go * (1.0 - go) * 4.0;
@@ -1439,7 +1476,7 @@ void main() {
   float thin = smoothstep(0.30, 0.72, fbm(vQ * vec2(3.0, 2.0) + vec2(t * 0.07, vS.x * 7.0)));
   float e = smoothstep(0.0, 0.18, vQ.x) * smoothstep(1.0, 0.82, vQ.x) * smoothstep(0.0, 0.12, vQ.y) * smoothstep(1.0, 0.88, vQ.y);
   vec3 ink = mix(lamp(uColB), lamp(uColA), vS.z);
-  gl_FragColor = vec4(ink * (s.r * 0.60 + s.g * 0.34 + s.b * 0.30) * thin * e * vS.y * uNxSet.w * uNxRoom * (0.85 + 0.6 * uNxIn.w), 1.0);
+  gl_FragColor = vec4(ink * (s.r * 0.34 + s.g * 0.20 + s.b * 0.20) * thin * e * vS.y * uNxSet.w * uNxRoom * (0.85 + 0.6 * uNxIn.w), 1.0);
 }`;
 const ION_VS = INSIDE + /* glsl */ `
 attribute vec4 aSeed;
@@ -1467,7 +1504,7 @@ varying vec2 vUv;
 void main() {
   vec2 q = (vUv - vec2(0.5, 0.52)) * vec2(1.0, 1.7);
   float d = dot(q, q);
-  gl_FragColor = vec4(mix(NEON, vec3(1.0, 0.93, 0.82), 0.65 * uNxFlash + 0.2) * uNxFlash * (0.35 + 1.5 * exp(-d * 9.0)), 1.0);
+  gl_FragColor = vec4(mix(NEON, vec3(1.0, 0.90, 0.76), 0.5 * uNxFlash) * uNxFlash * (0.16 + 0.85 * exp(-d * 7.0)), 1.0);
 }`;
 const SCREEN_VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
@@ -1548,7 +1585,7 @@ vec3 starsAt(vec2 p, float n, float t) {
     float d = length(f - o), big = pow(max(r, 0.0), 9.0), w = 1.6 * sc * uNxPx;
     float s = smoothstep(0.03 + 0.05 * big + w, 0.0, d) * min(1.0, 0.05 / max(w, 1e-4));
     float tw = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * h) + h * 60.0);
-    c += mix(vec3(1.0), lamp(h < 0.5 ? aphexColB : aphexColA), 0.55) * (s * (0.35 + 2.2 * big) + big * exp(-d * 16.0) * 0.5) * step(0.45, h) * tw;
+    c += mix(vec3(1.0), lamp(h < 0.5 ? aphexColB : aphexColA), 0.55) * (s * (0.22 + 0.5 * r * r + 2.6 * big) + big * exp(-d * 16.0) * 0.4) * step(0.66, h) * tw;
   }
   return c;
 }
@@ -1561,7 +1598,8 @@ vec3 skyAt(vec3 rd, float world, float stars) {
   float cloud = smoothstep(0.42, 0.86, n), vein = smoothstep(0.10, 0.0, abs(m - 0.5)) * cloud;
   vec3 col = c * 0.010 + (mix(c, b, smoothstep(0.35, 0.75, m)) * cloud * 0.20 + a * vein * 0.09) * (0.35 + 0.75 * world);
   float band = exp(-sq((p.y - 0.42 - p.x * 0.30 + 0.10 * (n - 0.5)) * 3.0)); // the milky way over the bench
-  col += (mix(b, vec3(1.0), 0.35) * 0.075 * band * (0.35 + n)) * stars;
+  col += (mix(b, vec3(1.0), 0.35) * 0.085 * band * n * (0.5 + m)) * stars;
+  col *= 1.0 - 0.35 * stars * (1.0 - band); // dark over the bench but for the milky way
   col += starsAt(p, 26.0, t) * (0.55 + 0.75 * band * stars) * (1.0 - 0.7 * cloud * world);
   col += mix(b, c, 0.4) * exp(-max(up, 0.0) * 13.0) * (0.16 * world + 0.055 * stars) * (0.85 + 0.35 * uNxLvl); // light over the horizon
   return col * smoothstep(-0.03, 0.01, up);
@@ -1611,26 +1649,27 @@ vec3 wordAt(vec3 ro, vec3 rd) {
     vec2 u = ((ro + rd * ((z - ro.z) / rd.z)).xy - mid) / hw;
     c = mix(c, mix(gas, lamp(aphexColC), 0.35) * (0.40 - 0.045 * float(k)) * p, inkOf(u) * 0.85);
   }
-  // flames climb off every edge
-  float fl = 0.0;
-  for (int k = 1; k <= 9; k++) {
-    float fk = float(k), h = fk * 0.021 * (0.8 + 0.5 * uNxLvl);
-    float x = (vn(vec2(q.x * 15.0 + fk * 0.9, q.y * 9.0 - t * 5.5 + fk)) - 0.5) * 0.020 * fk;
-    fl += inkOf(q - vec2(x, h)) * (1.0 - fk * 0.10) * vn(vec2(q.x * 21.0, q.y * 13.0 - t * 7.0 + fk * 2.7));
+  // flames climb off every edge: how far above the ink are we, and does the fire reach there
+  float high = 1.0, tall = 0.17 + 0.05 * uNxLvl + 0.10 * uNxFlash;
+  float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.09;
+  for (int k = 1; k <= 14; k++) {
+    float fk = float(k) / 14.0;
+    high = min(high, mix(1.0, fk, inkOf(q - vec2(lean * fk, fk * tall))));
   }
-  fl *= 0.23 * (1.0 - in1);
-  c += (gas * fl * 1.5 + hi * sq(fl) * 1.1) * p;
-  c += aphexLogo(q).y * gas * 0.42 * p * (1.0 - in1);
+  float tongue = fbm(vec2(q.x * 15.0 + 3.0 * lean, q.y * 7.0 - t * 4.2)) * 1.25 + 0.18;
+  float fl = smoothstep(0.0, 0.42, tongue - high) * (1.0 - high) * (1.0 - in1);
+  c += (gas * fl * 0.85 + mix(gas, hi, 0.7) * sq(fl) * 0.9 + hot * sq(sq(fl)) * 0.5) * p;
+  c += aphexLogo(q).y * gas * 0.16 * p * (1.0 - in1);
   // the face: a plate under a mesh, white-hot along its edge
   float e = abs(d + 0.007), scale = 78.0;
   vec2 hp = q * scale, r2 = vec2(1.0, 1.7320508), hh = r2 * 0.5, ga = mod(hp, r2) - hh, gb = mod(hp - hh, r2) - hh, gg = abs(dot(ga, ga) < dot(gb, gb) ? ga : gb);
   float cell = 0.5 - max(dot(gg, vec2(0.5, 0.8660254)), gg.x), w = scale * uNxPx * length(rd) / max(length(uNxCamX) * uNxFar.w, 1e-3);
   float mesh = mix(smoothstep(0.03, 0.03 + 0.10 + w, cell), 0.8, smoothstep(0.35, 0.9, w));
   float roil = 0.75 + 0.55 * fbm(vec2(q.x * 7.0, q.y * 7.0 - t * 1.6));
-  vec3 plate = (gas * 0.95 + hi * 0.55) * roil * mix(0.55, 1.0, mesh);
-  vec3 rim = hot * smoothstep(0.016, 0.004, e) * 2.4 + (gas + hi * 0.4) * exp(-e * 60.0) * 1.1;
+  vec3 plate = (gas * 0.62 + hi * 0.20) * roil * roil * mix(0.35, 1.0, mesh);
+  vec3 rim = hot * smoothstep(0.012, 0.003, e) * 1.9 + mix(gas, hi, 0.4) * exp(-e * 75.0) * 0.75;
   c = mix(c, plate * p, in1) + rim * p * step(d, 0.03);
-  return c * fire * (0.85 + 0.30 * uNxLvl + 1.4 * uNxFlash);
+  return c * fire * (0.80 + 0.34 * uNxLvl + 0.8 * uNxFlash);
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -1895,7 +1934,7 @@ class NixieScene extends ShadertoyScene {
       this.shown.push({ mesh, on });
     };
     const out = function (): boolean { return v.uNxSet.value.w < 0.995; };               // anything but deep inside the glass
-    const lab = function (): boolean { return out() && v.uNxSet.value.x > 0.002; };
+    const lab = function (): boolean { return out() && v.uNxBench.value > 0.002; };
     const five = function (): boolean { return out() && v.uNxSet.value.y > 0.002; };
     const field = function (): boolean { return out() && v.uNxField.value.z > 2.5; };
     const world = function (): boolean { return out(); };
@@ -1921,7 +1960,8 @@ class NixieScene extends ShadertoyScene {
     add(7, all, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, { depthWrite: false }, FIELDS), field);
     add(8, hero, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, { depthWrite: false }), five);
     const count = function (n: number): Float32Array { return new Float32Array(n).map(function (_x, i) { return i; }); };
-    add(9, many(new THREE.PlaneGeometry(2, 2), { aOne: [count(10), 1] }), AIR_VS, AIR_FS, SHINES, function () { return out() && v.uNxAir.value.x > 0.002; });
+    const pick = function (f: (p: number[]) => number[]): [Float32Array, number] { return [new Float32Array(([] as number[]).concat(...PLACES.map(f))), 4]; };
+    add(9, many(new THREE.PlaneGeometry(2, 2), { aOne: [count(PLACES.length), 1], aAt: pick(function (p) { return p.slice(0, 4); }), aLine: pick(function (p) { return LINES[p[4]]; }), aNext: pick(function (p) { return LINES[p[5]]; }) }), AIR_VS, AIR_FS, SHINES, function () { return out() && v.uNxAir.value.x > 0.002; });
     const seeds = function (n: number, seed: number): Float32Array { const r = dice(seed); return new Float32Array(n * 4).map(function () { return r(); }); };
     add(10, many(new THREE.PlaneGeometry(2, 2), { aSeed: [seeds(1400, 7), 4] }), MOTE_VS, MOTE_FS, SHINES, out);
 
@@ -1961,7 +2001,7 @@ class NixieScene extends ShadertoyScene {
     this.sheet.value = D.targets[D.latest].texture;
     this.back.value = I.targets[I.latest].texture;
     this.bloom = this.drv.bloom;
-    this.split = lerp(1, 0.3, this.drv.look.stars); // the stars stay white on the kick
+    this.split = this.drv.look.split;
     for (let i = 0; i < this.shown.length; i++) this.shown[i].mesh.visible = this.shown[i].on();
   }
 }
