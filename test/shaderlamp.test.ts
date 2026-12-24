@@ -400,18 +400,18 @@ float vessels(vec3 q) {
   float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
   return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
-// The strings of the heart: from the two poles of the room out to its walls, one in every tenth of the ring, up and
+// The strings of the heart: from the two poles of the room out to its walls, one in every fourteenth of the ring, up and
 // down by turns, each with its own sag. The distance to the nearest
-const float STRINGS = 10.0;
+const float STRINGS = 14.0;
 float strings(vec3 q) {
   float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
   for (int i = 0; i < 2; i++) {
     float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
     float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
     vec2 di = vec2(cos(an), sin(an));
-    float al = dot(q.xz, di), x = clamp(al / 2.25, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
-    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.25;
-    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.25, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
+    float al = dot(q.xz, di), x = clamp(al / 2.8, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
+    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.8;
+    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
   }
   return best * 0.8;
 }
@@ -464,14 +464,14 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     return Math.min((0.17 + 0.05 * Math.sin(id * 2.7)) * M.y - Math.hypot(q, off), out, B.x + 1.3 - out);
   };
   const strings = function (x: number, y: number, z: number): number {
-    const a = Math.atan2(z, x + 1e-6) / TAU * 10, id = Math.floor(a);
+    const a = Math.atan2(z, x + 1e-6) / TAU * 14, id = Math.floor(a);
     let best = 9;
     for (let i = 0; i < 2; i++) {
-      const k = id + (i === 0 ? 0 : a - id < 0.5 ? -1 : 1), h = Math.sin(k * 2.399), up = k % 2 === 0 ? 1 : -1, an = (k + 0.5 + 0.28 * h) / 10 * TAU;
-      const cx = Math.cos(an), cz = Math.sin(an), al = x * cx + z * cz, t = Math.min(1, Math.max(0, al / 2.25)), e = 2 * t - 1;
+      const k = id + (i === 0 ? 0 : a - id < 0.5 ? -1 : 1), h = Math.sin(k * 2.399), up = k % 2 === 0 ? 1 : -1, an = (k + 0.5 + 0.28 * h) / 14 * TAU;
+      const cx = Math.cos(an), cz = Math.sin(an), al = x * cx + z * cz, t = Math.min(1, Math.max(0, al / 2.8)), e = 2 * t - 1;
       const sag = 0.55 + 0.14 * h + 0.05 * Math.sin(TAU * drift * 8 + k), end = 0.35 + 0.5 * h;
-      const c = up * (1.45 + (end - 1.45) * t - sag * (1 - e * e)), slope = (end - 1.45 + 4 * sag * e) / 2.25;
-      best = Math.min(best, Math.hypot(z * cx - x * cz, al - t * 2.25, (y - c) / Math.sqrt(1 + slope * slope)) - (0.012 + 0.006 * h + 0.06 * e * e * e * e) * M.x);
+      const c = up * (1.45 + (end - 1.45) * t - sag * (1 - e * e)), slope = (end - 1.45 + 4 * sag * e) / 2.8;
+      best = Math.min(best, Math.hypot(z * cx - x * cz, al - t * 2.8, (y - c) / Math.sqrt(1 + slope * slope)) - (0.012 + 0.006 * h + 0.06 * e * e * e * e) * M.x);
     }
     return best * 0.8;
   };

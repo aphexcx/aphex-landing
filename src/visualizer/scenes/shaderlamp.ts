@@ -277,7 +277,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.size = lerp(0.9, 0.78, later); o.sway = 0.4; o.hot = 1;
       o.tube = 1.55 + 0.22 * Math.exp(-b * 0.9); o.soft = 0.75; o.fold = 0.2; o.swell = 0.16; o.beatIn = 0;
       o.skin = 0.6; o.lamp = 1.3; o.fall = 1.0; o.vein = 0.5; o.out = 1.5; o.slow = 0.5; o.deep = 0; o.sides = 0; o.awake = 0.4 + 6 * b; o.drain = 0; o.haze = 0.3; o.dust = 1.2; o.cells = 0.5; o.pace = 2.5;
-      o.route = more & 1; o.mid = 0.3; o.spread = 0.24;
+      o.route = more & 1; o.mid = 0.6; o.spread = 0.16;
       break;
     }
     case 'peak': // fully awake: every kick sends light down a thousand veins, and we race along with it
@@ -365,18 +365,18 @@ float vessels(vec3 q) {
   float r = (0.17 + 0.05 * sin(id * 2.7)) * uMore.y;
   return min(min(r - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
-// The strings of the heart: from the two poles of the room out to its walls, one in every tenth of the ring, up and
+// The strings of the heart: from the two poles of the room out to its walls, one in every fourteenth of the ring, up and
 // down by turns, each with its own sag. The distance to the nearest
-const float STRINGS = 10.0;
+const float STRINGS = 14.0;
 float strings(vec3 q) {
   float a = atan(q.z, q.x + 1e-6) / TAU * STRINGS, id = floor(a), best = 9.0;
   for (int i = 0; i < 2; i++) {
     float k = id + (i == 0 ? 0.0 : a - id < 0.5 ? -1.0 : 1.0);
     float h = sin(k * 2.399), up = mod(k, 2.0) < 0.5 ? 1.0 : -1.0, an = (k + 0.5 + 0.28 * h) / STRINGS * TAU;
     vec2 di = vec2(cos(an), sin(an));
-    float al = dot(q.xz, di), x = clamp(al / 2.25, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
-    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.25;
-    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.25, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
+    float al = dot(q.xz, di), x = clamp(al / 2.8, 0.0, 1.0), y = 2.0 * x - 1.0, sag = 0.55 + 0.14 * h + 0.05 * sin(TAU * uDrift * 8.0 + k);
+    float end = 0.35 + 0.5 * h, c = up * (1.45 + (end - 1.45) * x - sag * (1.0 - y * y)), slope = (end - 1.45 + 4.0 * sag * y) / 2.8;
+    best = min(best, length(vec3(q.z * di.x - q.x * di.y, al - x * 2.8, (q.y - c) / sqrt(1.0 + slope * slope))) - (0.012 + 0.006 * h + 0.06 * y * y * y * y) * uMore.x);
   }
   return best * 0.8;
 }
