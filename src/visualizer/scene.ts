@@ -57,16 +57,19 @@ export const AT_REST: Readonly<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' 
   exit: 0, arrive: 1, moment: null, own: false, moveBeats: 0,
 };
 
-/** peak = hype scenes for when the kick is in; break = restful scenes for breakdowns. */
+/** The mood a scene was made for: peak = hype, break = restful. It picks no scene any more: every scene tells a whole track. */
 export type Kind = 'peak' | 'break' | 'both';
 
 /**
- * Why the show changes, which decides how hard and how long:
- * drop   - the kick slams back after a real breakdown: on the kick, done within one beat, hard;
- * break  - a breakdown has begun: at once, 8 to 32 beats, gradual;
- * return - the kick is back with no drop, or a change is called off and the picture goes back: 2 to 4 beats;
- * phrase - moving on in steady music: from a bar line, 4 or 8 beats, to a bar line;
+ * What a change of show is, which decides how hard and how long:
+ * phrase - from one track's show to the next one's: from a bar line, 8 to 32 beats, to a bar line. Each show plays its
+ *          fullest own exit and entrance here: the one declared for `phrase`, or the one for `break` where that is longer;
  * manual - a key or a lock: 1 beat.
+ * The page itself makes no other change. The three below are of the time when a breakdown and a drop changed the show;
+ * ?look= still plays them, and a show's `break` moves serve as said above:
+ * drop   - on the kick, done within one beat, hard;
+ * break  - 8 to 32 beats, gradual;
+ * return - 2 to 4 beats.
  */
 export type Moment = 'drop' | 'break' | 'return' | 'phrase' | 'manual';
 
@@ -93,6 +96,16 @@ export interface Moves {
   arrive?: { drop?: HardHandOver | Own; break?: SlowHandOver | Own; return?: MediumHandOver | Own; phrase?: MediumHandOver | Own };
 }
 
+/** A scene that tells its own story (Frame.story): the page leaves its sound, its pace and its picture alone. */
+export interface OwnStory {
+  /**
+   * What the page plays over the scene as its drop begins (the scene may set it anew at any time: it is read on the
+   * drop's frame): one of the shared drop effects by name, 'any' for the page's pick, or 'own' when the scene draws the
+   * whole bang itself (the page then adds no flash; its bloom and colour split still swell with the drop).
+   */
+  drop: HardHandOver | 'any' | 'own';
+}
+
 export interface Scene {
   name: string;
   kind: Kind;
@@ -102,6 +115,8 @@ export interface Scene {
   bloom: number;
   /** How it leaves and comes in (optional: a show that declares nothing gets the shared set). */
   moves?: Moves;
+  /** Its own story, once it has one. Left out: the page tells the plain story over it (plain.ts). */
+  story?: OwnStory;
   enter(): void;
   update(f: Frame): void;
   resize(w: number, h: number): void;
@@ -215,6 +230,7 @@ export class ShaderScene implements Scene {
   material: THREE.ShaderMaterial;
   uSeed = { value: 0 };
   moves?: Moves;
+  story?: OwnStory;
 
   constructor(
     public name: string,
