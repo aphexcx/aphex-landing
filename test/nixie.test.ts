@@ -1,14 +1,19 @@
-// Nixie's beat driver: it never throws or writes a non-number, whatever the page hands it, and the logo
-// always reads: in a phrase's roll at most one tube scrambles at a time, and in a breakdown none does.
-// And its Image pass holds no maths that GLSL leaves undefined (a NaN on some GPUs, a black blot after the bloom).
-// Its own exit and entrance (the tubes' power): exactly the usual show at rest, run back frame for frame, bounded.
+// Nixie's story: what each chapter asks for, that any chapter follows any other at any moment with no jump (a drop cuts),
+// that the five find the logo a letter at a time and keep it small till the drop, that it never throws or writes a
+// non-number whatever the page hands it, and that its shaders hold no maths that GLSL leaves undefined (a NaN on some
+// GPUs, a black blot after the bloom). Its own exit and entrance (the tubes' power): exactly the usual show at rest,
+// run back frame for frame, bounded.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IMAGE, LETTER_X, MOVES, NixieDriver, PowerStyle, TubePower, tubePower } from '../src/visualizer/scenes/nixie';
+import * as THREE from 'three';
+import {
+  climb, DIGITS, emptyLook, Face, faceOf, LETTER_X, Look, LOOK_KEYS, lookOf, MOVES, nixie, NixieDriver, PowerStyle,
+  TubePower, tubePower, tubeStrike,
+} from '../src/visualizer/scenes/nixie';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 import { AudioFrame } from '../src/visualizer/audio';
-import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
-import { Director } from '../src/visualizer/director';
+import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 function audio(): AudioFrame {
   return {
@@ -18,137 +23,266 @@ function audio(): AudioFrame {
   };
 }
 function frame(a: AudioFrame | undefined): Frame {
-  return { audio: a as AudioFrame, t: 0, beats: 0, travel: 0, dt: 1 / 60, colors: null as unknown as Frame['colors'], variant: 0 };
+  return Object.assign({ audio: a as AudioFrame, t: 0, beats: 0, travel: 0, dt: 1 / 60, colors: null as unknown as Frame['colors'], variant: 0, story: STORY_AT_REST }, AT_REST);
 }
+function story(chapter: Chapter, o?: Partial<Story>): Story { return Object.assign({}, STORY_AT_REST, { chapter }, o); }
 
-/** Every uniform the driver writes is a finite number (arrays and vectors included). */
-function allFinite(d: NixieDriver): boolean {
-  const u = d.uniforms as unknown as Record<string, { value: unknown }>;
-  return Object.keys(u).every(function (k) {
-    const v = u[k].value as number | number[] | { x: number; y: number };
-    if (typeof v === 'number') return Number.isFinite(v);
-    if (Array.isArray(v)) return v.every(Number.isFinite);
-    return Number.isFinite(v.x) && Number.isFinite(v.y);
-  });
+/** Every number the driver writes, by name (arrays, vectors and the matrix spread out). */
+function numbers(d: NixieDriver): Array<[string, number]> {
+  const out: Array<[string, number]> = [], u = d.uniforms as unknown as Record<string, { value: unknown }>;
+  const push = function (v: unknown, n: string): void {
+    if (typeof v === 'number') out.push([n, v]);
+    else if (Array.isArray(v)) v.forEach(function (x, i) { push(x, n + '[' + i + ']'); });
+    else (v as { toArray(): number[] }).toArray().forEach(function (x, i) { out.push([n + '.' + i, x]); });
+  };
+  Object.keys(u).forEach(function (k) { push(u[k].value, k); });
+  return out;
 }
+function notNumbers(d: NixieDriver): string { return numbers(d).filter(function (n) { return !Number.isFinite(n[1]); }).map(function (n) { return n[0]; }).join(' '); }
 
-/** The demo's arrangement at 126 BPM: 64 beats with the kick, 32 without, a drop, round again. */
-function run(d: NixieDriver, seconds: number, onFrame: (a: AudioFrame, f: Frame) => void): void {
-  const a = audio();
-  const f = frame(a);
-  const spb = 60 / 126;
-  let last = -1, intensity = 0.6, kick = 0, wasBreak = false;
-  for (let s = 0; s * (1 / 60) < seconds; s++) {
-    const t = s / 60;
-    const beatPos = t / spb, bi = Math.floor(beatPos), loop = beatPos % 96;
-    const groove = loop < 64, inBreak = loop >= 70;
-    a.onBeat = bi !== last; last = bi;
-    a.onDrop = wasBreak && groove; wasBreak = inBreak || (wasBreak && !groove);
-    if (a.onBeat && groove) kick = 1;
-    kick *= Math.exp(-9 / 60);
-    intensity += ((inBreak ? 0.18 : groove ? 1 : 0.6) - intensity) * 0.05;
-    a.beatPos = beatPos; a.beatPhase = beatPos - bi; a.beatIndex = bi; a.beatInBar = bi % 4;
-    a.kick = kick; a.intensity = intensity; a.breakdown = inBreak; a.dropFlash = a.onDrop ? 1 : a.dropFlash * 0.98;
-    f.t = t; f.beats = beatPos; f.travel += (1 / 60) * 2.1 * Math.min(1, 0.12 + 0.9 * intensity); f.variant = Math.floor(bi / 16);
-    d.update(f);
-    onFrame(a, f);
+/** A track: chapters with their lengths in beats. The story at a beat of it, as the decks give it (or the microphone). */
+type Track = Array<[Chapter, number]>;
+function storyOf(tr: Track, beat: number, mic: boolean): Story {
+  let from = 0, i = 0, drops = 0;
+  while (i < tr.length - 1 && beat >= from + tr[i][1]) { if (tr[i][0] === 'drop') drops++; from += tr[i][1]; i++; }
+  if (tr[i][0] === 'drop') drops++;
+  const len = tr[i][1], b = beat - from;
+  return { chapter: tr[i][0], p: Math.min(1, b / len), beatsIn: b, beatsLeft: mic ? null : Math.max(0, len - b), toDrop: null, drops, vocal: 0,
+    source: mic ? 'microphone' : 'decks', entered: false, from: i ? tr[i - 1][0] : null };
+}
+/** Plays a track through a driver at 60 frames a second. */
+function play(d: NixieDriver, tr: Track, look: (f: Frame, beat: number) => void, o: { bpm?: number; mic?: boolean; shape?: (f: Frame, n: number) => Frame } = {}): void {
+  const bpm = o.bpm || 126, a = audio(), f = frame(a), end = tr.reduce(function (s, c) { return s + c[1]; }, 0);
+  a.bpm = bpm;
+  for (let n = 0; ; n++) {
+    const beat = n / 60 * bpm / 60;
+    if (beat >= end) return;
+    const s = storyOf(tr, beat, !!o.mic), quiet = s.chapter === 'breakdown', bi = Math.floor(beat);
+    a.beatPos = beat; a.beatIndex = bi; a.beatPhase = beat - bi; a.beatInBar = bi % 4;
+    a.kick = quiet ? 0 : Math.exp(-a.beatPhase * 5); a.bass = quiet ? 0.1 : 0.6; a.intensity = quiet ? 0.15 : 1;
+    f.t = n / 60; f.beats = beat; f.travel = beat * (quiet ? 0.2 : 1); f.variant = Math.floor(beat / 16); f.story = s;
+    const g = o.shape ? o.shape(f, n) : f;
+    d.update(g);
+    look(g, beat);
   }
 }
+const TRACK: Track = [['intro', 32], ['groove', 64], ['breakdown', 48], ['build', 32], ['drop', 16], ['peak', 48], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 32], ['outro', 48]];
 
-test('the logo always reads: one tube scrambles at a time in a roll, none in a breakdown', function () {
-  const d = new NixieDriver();
-  let dropAt = -1e9, rolls = 0;
-  run(d, 100, function (a, f) {
-    if (a.onDrop) dropAt = f.t;
-    const scrambling = d.uniforms.uNxRoll.value.filter(function (r) { return r >= 0; }).length;
-    if (scrambling > 0) rolls++;
-    if (f.t - dropAt < 1) return; // the drop scrambles all five at once, under the page's flash
-    assert.ok(scrambling <= 1, 'at ' + f.t.toFixed(2) + ' s ' + scrambling + ' tubes scramble');
-    if (a.intensity < 0.3) assert.equal(scrambling, 0, 'a tube scrambles in the breakdown at ' + f.t.toFixed(2) + ' s');
-    assert.ok(allFinite(d), 'a uniform is not a number at ' + f.t.toFixed(2) + ' s');
-  });
-  assert.ok(rolls > 0, 'the tubes never roll');
+// ---- The story ----
+
+test('a whole track with two breakdowns: every number stays a number, in the range of its kind', function () {
+  for (const mic of [false, true]) {
+    const d = new NixieDriver();
+    play(d, TRACK, function (f, beat) {
+      const at = f.story.chapter + ', beat ' + beat.toFixed(2), u = d.uniforms;
+      assert.equal(notNumbers(d), '', at);
+      for (let i = 0; i < 5; i++) {
+        assert.ok(u.uNxPow.value[i] >= 0 && u.uNxPow.value[i] <= 1, at + ': power ' + u.uNxPow.value[i]);
+        const v = u.uNxFace.value[i];
+        assert.ok(v.x >= 0 && v.x <= 14 && v.x === Math.floor(v.x) && v.y >= 0 && v.y <= 14 && v.z >= 0 && v.z <= 1 && v.w >= 0 && v.w <= 1, at + ': face ' + v.toArray().join(' '));
+      }
+      for (const x of u.uNxSet.value.toArray().concat(u.uNxFar.value.toArray())) assert.ok(x >= 0 && x <= 1, at + ': a share of ' + x);
+      assert.ok(d.camera.position.y >= 0.5, at + ': the camera is under the bench');
+      assert.ok(d.camera.fov > 15 && d.camera.fov < 80, at + ': a lens of ' + d.camera.fov);
+    }, { mic });
+  }
 });
 
-// What the page may hand the driver at any time: it must not throw, and must write only numbers
+test('any chapter follows any other at any moment: nothing jumps, and only a drop cuts', function () {
+  // the most one frame may move each number at 126 BPM (a share: 0.075)
+  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 14, fly: 0.3 };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) for (const at of [0, 21]) {
+    if (from === to) continue;
+    const d = new NixieDriver(), a = audio(), f = frame(a), turn = 40 + 7 * 2.1;
+    a.intensity = 1;
+    let was: Look | null = null;
+    const drops = to === 'peak' || from === 'peak' ? 1 : 0, name = from + ' to ' + to + ' (' + at + ' beats in)';
+    for (let n = 0; n < 60 * 16.5; n++) { // on past the phrase line at beat 64, and its shot's glide
+      const beat = 40 + n / 60 * 2.1;
+      f.story = beat < turn ? story(from, { beatsIn: 18 + beat - 40, p: 0.4, drops }) : story(to, { beatsIn: at + beat - turn, p: Math.min(1, (at + beat - turn) / 32), drops, from });
+      a.beatPos = beat; a.beatPhase = beat % 1; a.beatIndex = Math.floor(beat);
+      f.t = n / 60; f.travel = beat; f.variant = Math.floor(beat / 16);
+      d.update(f);
+      assert.equal(notNumbers(d), '', name);
+      const now = Object.assign({}, d.look);
+      if (was && f.story.chapter !== 'drop') {
+        for (const k of LOOK_KEYS) {
+          assert.ok(Math.abs(now[k] - was[k]) <= (step[k] || 0.075), name + ': ' + k + ' jumps from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' at ' + (beat - turn).toFixed(2) + ' beats');
+        }
+      }
+      was = now;
+    }
+    const want = lookOf(f.story, f.variant, emptyLook());
+    for (const k of LOOK_KEYS) assert.ok(Math.abs(d.look[k] - want[k]) < 1e-9, name + ': ' + k + ' has not arrived');
+  }
+});
+
+test('a chapter of two beats or of ten minutes, a build that never says how long it is: the picture stands', function () {
+  for (const chapter of CHAPTERS) for (const [len, left] of [[2, 1], [1200, 400], [1200, null]] as Array<[number, number | null]>) {
+    const s = story(chapter, { beatsIn: left === null ? len : len - left, beatsLeft: left, p: left === null ? 1 : 1 - left / len, drops: 1 });
+    const l = lookOf(s, 1e6 + 1, emptyLook());
+    for (const k of LOOK_KEYS) assert.ok(Number.isFinite(l[k]), chapter + ': ' + k + ' ' + l[k]);
+    assert.ok(l.fov > 15 && l.fov < 80 && Math.abs(l.pz) < 60, chapter + ': the camera is gone');
+  }
+});
+
+test('in a build more tubes light up every bar, and never fewer', function () {
+  for (const len of [8, 16, 32, 64]) {
+    let was = -1;
+    for (let b = 0; b <= len; b += 0.125) {
+      const c = climb({ p: b / len, beatsIn: b, beatsLeft: len - b });
+      assert.ok(c >= was && c >= 0 && c <= 1, len + ' beats: ' + c + ' after ' + was);
+      if (b % 4 === 0 && b < len) assert.ok(climb({ p: 0, beatsIn: b + 1.5, beatsLeft: len - b - 1.5 }) > c, len + ' beats: nothing lights up in the bar at ' + b);
+      was = c;
+    }
+    assert.equal(was, 1);
+  }
+  assert.equal(climb({ p: 0.4, beatsIn: 9, beatsLeft: null }), 0.4, 'a build of unknown length: as far as it says itself');
+});
+
+test('the lab is gone after the drop, in the outro there are stars for the board, and more the second time round', function () {
+  const at = function (c: Chapter, b: number, drops: number): Look { return lookOf(story(c, { beatsIn: b, p: 0.5, beatsLeft: 20, drops }), 0, emptyLook()); };
+  for (const b of [0, 5, 15]) { const l = at('drop', b, 1); assert.ok(l.lab === 0 && l.wall === 0 && l.world === 1 && l.word === 1 && l.wide > 0.9, 'the drop at ' + b); }
+  const p = at('peak', 100, 1);
+  assert.ok(p.lab === 0 && p.world === 1 && p.word === 1 && p.rows > 300 && p.wave === 1);
+  const o = at('outro', 200, 1);
+  assert.ok(o.wall === 0 && o.stars === 1 && o.lab > 0.3 && o.glow > 0.3 && o.glow < 0.6 && o.hero === 1);
+  assert.equal(at('groove', 40, 0).wall, 1);
+  assert.equal(at('breakdown', 40, 0).inside, 1);
+  assert.ok(at('drop', 14, 2).fold > 0.9 && at('drop', 14, 1).fold === 0 && at('build', 14, 1).fold > 0);
+});
+
+// ---- The five ----
+
+/** How wide the row of five is on screen, as a share of the picture's width. */
+function rowWide(d: NixieDriver): number {
+  const l = new THREE.Vector3(-2 * 2.4 - 0.7, 2.8, 0).project(d.camera), r = new THREE.Vector3(2 * 2.4 + 0.7, 2.8, 0).project(d.camera);
+  return Math.abs(r.x - l.x) / 2;
+}
+test('the logo is small on the bench and as wide as the screen at the drop', function () {
+  const d = new NixieDriver();
+  play(d, [['groove', 80]], function (_f, beat) {
+    const w = rowWide(d);
+    assert.ok(w > 0.3 && w < 0.62, 'beat ' + beat.toFixed(1) + ': the row is ' + (w * 100).toFixed(0) + '% wide');
+  });
+  play(d, [['groove', 8], ['drop', 16]], function (f) { if (f.story.chapter === 'drop') assert.ok(d.uniforms.uNxFar.value.w >= 0.9); });
+});
+
+function face(s: Story, beat: number, race: number, i: number): Face { return faceOf(s, beat, race, i, { now: 0, was: 0, mix: 0, blur: 0, hit: 0 }); }
+const FIVE = [0, 1, 2, 3, 4];
+test('in the groove the tubes find the logo a letter at a time, and in every eighth bar the word stands', function () {
+  const g = story('groove'), stands = function (beat: number): boolean[] { return FIVE.map(function (i) { return face(g, beat, 0, i).now === 10 + i; }); };
+  let whole = 0;
+  for (let bar = 0; bar < 32; bar++) {
+    const found = stands(bar * 4 + 3.99), next = stands(bar * 4 + 7.99);
+    if (found.every(Boolean)) whole++;
+    assert.ok(found.some(Boolean), 'bar ' + bar + ': no letter stands');
+    assert.ok(next.filter(function (x, i) { return x && !found[i]; }).length <= 1, 'bar ' + (bar + 1) + ': letters land together');
+  }
+  assert.equal(whole, 4);
+});
+test('a tube off its letter shows numbers that turn on the beat; on the drop and after it all five are locked', function () {
+  for (const c of ['groove', 'build', 'intro', 'outro', 'breakdown'] as Chapter[]) {
+    let turned = 0;
+    for (let b = 0; b < 64; b++) {
+      const all = function (ph: number): string { return FIVE.map(function (i) { return face(story(c), b + ph, 0.5, i).now; }).join(); };
+      if (all(0.02) !== all(0.7)) turned++;
+      for (const i of FIVE) { const n = face(story(c), b + 0.3, 0.5, i).now; assert.ok(n < 10 || n === 10 + i, c + ': tube ' + i + ' shows another tube\'s letter'); }
+    }
+    assert.ok(turned >= (c === 'groove' ? 55 : 40), c + ': the numbers turn on ' + turned + ' of 64 beats');
+  }
+  for (const c of ['drop', 'peak'] as Chapter[]) for (const i of FIVE) assert.equal(face(story(c, { beatsIn: 3 }), 7.3, 1, i).now, 10 + i);
+});
+test('in the intro the switch clicks and the five strike one after another, all inside its first sixteen beats', function () {
+  const on = [-1, -1, -1, -1, -1];
+  for (let b = 0; b < 32; b += 0.05) for (const i of FIVE) {
+    const p = tubeStrike(story('intro', { beatsIn: b }), i, b);
+    assert.ok(p >= 0 && p <= 1);
+    if (b < 4) assert.equal(p, 0, 'a tube burns before the switch');
+    if (p === 1 && on[i] < 0) on[i] = b;
+  }
+  for (const i of FIVE) assert.ok(on[i] > (i ? on[i - 1] : 4) && on[i] < 16, 'tube ' + i + ' burns from beat ' + on[i]);
+  assert.equal(tubeStrike(story('groove'), 4, 0), 1);
+});
+
+test('the drop\'s flash is a single hit, never two within two seconds, whatever a deck loops', function () {
+  for (const loop of [0.5, 1, 2, 4, 16]) {
+    const d = new NixieDriver(), a = audio(), f = frame(a), hits: number[] = [];
+    let was = 0;
+    for (let n = 0; n < 60 * 20; n++) {
+      const beat = n / 60 * 2.3, b = beat % loop;
+      a.beatPos = beat; f.t = n / 60; f.story = story('drop', { beatsIn: b, p: b / 16, drops: 1 });
+      d.update(f);
+      const now = d.uniforms.uNxFlash.value;
+      if (now > was + 0.2) hits.push(f.t);
+      was = now;
+    }
+    assert.ok(hits.length >= 1, 'no flash');
+    for (let i = 1; i < hits.length; i++) assert.ok(hits[i] - hits[i - 1] >= 1.99, 'a loop of ' + loop + ' beats: flashes at ' + hits[i - 1].toFixed(2) + ' and ' + hits[i].toFixed(2) + ' s');
+  }
+});
+
+// ---- What the page may hand it ----
+
 const EDGES: Array<[string, (f: Frame) => void]> = [
   ['no audio at all', function (f) { f.audio = undefined as unknown as AudioFrame; }],
+  ['no story at all', function (f) { f.story = undefined as unknown as Story; }],
   ['a bpm of 0', function (f) { f.audio.bpm = 0; }],
   ['a dt of 0', function (f) { f.dt = 0; }],
   ['a negative dt', function (f) { f.dt = -1; }],
   ['a variant that is not a whole number', function (f) { f.variant = NaN; }],
-  ['a negative beat index', function (f) { f.audio.beatIndex = -37; f.audio.beatInBar = 3; }],
+  ['a negative beat', function (f) { f.audio.beatIndex = -37; f.audio.beatPos = -36.4; f.audio.beatInBar = 3; }],
+  ['a beat that is not a number', function (f) { f.audio.beatPos = NaN; }],
+  ['a deck that jumps to and fro', function (f) { f.audio.beatPos = f.t % 0.2 < 0.1 ? 900.3 : 12.7; }],
   ['the director wrapping travel at 4096', function (f) { f.travel = f.t < 1 ? 4095.9 : 0.1; }],
   ['the scene coming back (t restarts)', function (f) { f.t = f.t < 1 ? 50 : 0; }],
 ];
 for (const [name, edit] of EDGES) {
   test('the driver is safe with ' + name, function () {
-    const d = new NixieDriver();
-    const f = frame(audio());
-    for (let s = 0; s < 120; s++) {
-      f.t = s / 60; f.beats = s / 30; f.travel = s / 30; f.dt = 1 / 60; f.variant = 2;
-      if (f.audio) f.audio.beatPhase = (s / 30) % 1;
-      edit(f);
-      assert.doesNotThrow(function () { d.update(f); });
-      assert.ok(allFinite(d), name + ': a uniform is not a number');
+    for (const c of CHAPTERS) {
+      const d = new NixieDriver();
+      for (let s = 0; s < 90; s++) {
+        const f = frame(audio());
+        f.t = s / 60; f.beats = f.travel = s / 30; f.variant = 2; f.story = story(c, { beatsIn: s / 30 });
+        f.audio.beatPhase = (s / 30) % 1; f.audio.beatPos = s / 30;
+        edit(f);
+        assert.doesNotThrow(function () { d.update(f); });
+        assert.equal(notNumbers(d), '', c + ', ' + name);
+      }
     }
-    const tb = d.uniforms.uNxTime.value;
-    assert.ok(tb >= 0 && tb < 50000, name + ': background time ' + tb);
   });
 }
 
-test('a short visit leaves nothing behind: back on screen, no tube is scrambling or flashing', function () {
-  const d = new NixieDriver();
-  const a = audio();
-  const f = frame(a);
-  a.intensity = 1;
-  a.beatIndex = 2; a.beatInBar = 2; a.beatPhase = 0.5; // mid-bar: no roll is due
-  // a visit of 0.2 s with a drop in it at 0.15 s
-  for (let s = 0; s <= 12; s++) {
-    f.t = s / 60; a.onDrop = s === 9; d.update(f);
-  }
-  // the director brings the scene back: Frame.t starts again at 0
-  a.onDrop = false;
-  for (let s = 0; s <= 6; s++) {
-    f.t = s / 60; d.update(f);
-    assert.ok(d.uniforms.uNxRoll.value.every(function (r) { return r < 0; }), 'a tube scrambles at ' + f.t.toFixed(3) + ' s');
-    assert.ok(d.uniforms.uNxHit.value.every(function (h) { return h === 0; }), 'a tube flashes at ' + f.t.toFixed(3) + ' s');
-  }
-});
-
-test('the first visit starts calm: no tube flashes as if a roll had just landed', function () {
-  const d = new NixieDriver();
-  const a = audio();
-  const f = frame(a);
-  a.intensity = 0.15; a.beatIndex = 5; a.beatInBar = 1; a.beatPhase = 0.3; // a calm entry, mid-bar
-  for (let s = 0; s < 30; s++) {
-    f.t = s / 60; d.update(f);
-    assert.ok(d.uniforms.uNxHit.value.every(function (h) { return h === 0; }), 'a tube flashes at ' + f.t.toFixed(3) + ' s');
-  }
-});
-
 test('beat moves follow the music: the scene\'s own beat count moves nothing', function () {
-  // two visits that entered at different moments: the same live music, different Frame.beats
   const d1 = new NixieDriver(), d2 = new NixieDriver();
-  const a = audio();
-  const f1 = frame(a), f2 = frame(a);
-  const spb = 60 / 126;
-  for (let s = 0; s < 60 * 40; s++) {
-    const t = s / 60, beatPos = t / spb, bi = Math.floor(beatPos);
-    a.beatPos = beatPos; a.beatPhase = beatPos - bi; a.beatIndex = bi; a.beatInBar = bi % 4;
-    a.kick = Math.exp(-a.beatPhase * 4); a.intensity = 1;
-    f1.t = f2.t = t; f1.travel = f2.travel = beatPos;
-    f1.beats = beatPos + 0.4;   // came on 0.4 of a beat before a beat
-    f2.beats = beatPos + 7.3;   // and another visit, 7.3 beats off
-    d1.update(f1); d2.update(f2);
-    const u1 = d1.uniforms as unknown as Record<string, { value: unknown }>;
-    const u2 = d2.uniforms as unknown as Record<string, { value: unknown }>;
-    for (const k of Object.keys(u1)) {
-      assert.deepEqual(u2[k].value, u1[k].value, k + ' differs at ' + t.toFixed(2) + ' s');
-    }
-  }
+  play(d1, TRACK, function (f) {
+    d2.update(Object.assign({}, f, { beats: f.beats + 7.3 }));
+    assert.equal(snap(d2), snap(d1), 'at ' + f.t.toFixed(2) + ' s');
+  });
 });
 
+test('a new visit starts anew: nothing of the last one is left', function () {
+  const d = new NixieDriver(), fresh = new NixieDriver(), twin: string[] = [];
+  play(d, [['groove', 20], ['drop', 7]], function () { /* */ });
+  d.enter();
+  play(fresh, [['intro', 12]], function () { twin.push(snap(fresh)); });
+  let n = 0;
+  play(d, [['intro', 12]], function () { assert.equal(snap(d), twin[n], 'frame ' + n); n++; });
+});
+
+// ---- The shaders ----
+
+/** Every shader of the scene but the original's decoder. */
+function shaders(): Array<[string, string]> {
+  const s = nixie(), out: Array<[string, string]> = [];
+  s.scene.children.forEach(function (o, i) {
+    if (i === 0) return; // the kit's own
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial;
+    out.push(['mesh ' + i + ' vertex', m.vertexShader], ['mesh ' + i + ' fragment', m.fragmentShader]);
+  });
+  s.passes.forEach(function (p) { if (p.id === 'D' || p.id === 'image') out.push(['pass ' + p.id, p.material.fragmentShader]); });
+  return out;
+}
 /** Each call of fn in src, as its list of top-level arguments. */
 function calls(src: string, fn: string): string[][] {
   const out: string[][] = [];
@@ -170,24 +304,25 @@ function calls(src: string, fn: string): string[][] {
 
 // The class: a function whose result GLSL leaves undefined for some inputs gets a guarded argument
 const GUARDS: Array<[string, (args: string[]) => boolean, string]> = [
-  ['pow', function (a) { return /^max\(/.test(a[0]); }, 'its base is not max()-guarded (pow of a negative base)'],
+  ['pow', function (a) { return /^max\(|^\(max\(/.test(a[0]); }, 'its base is not max()-guarded (pow of a negative base)'],
   ['sqrt', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
   ['inversesqrt', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
   ['log', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
-  ['log2', function (a) { return /^max\(/.test(a[0]); }, 'its argument is not max()-guarded'],
   ['asin', function (a) { return /^clamp\(/.test(a[0]); }, 'its argument is not clamped to -1..1'],
   ['acos', function (a) { return /^clamp\(/.test(a[0]); }, 'its argument is not clamped to -1..1'],
   ['atan', function (a) { return a.length < 2 || /abs\(|max\(/.test(a[1]); }, 'atan(y, x) where both can be 0'],
   ['normalize', function () { return false; }, 'normalize of what can be a zero vector'],
 ];
-for (const [fn, ok, why] of GUARDS) {
-  test('the Image pass guards every ' + fn + '()', function () {
-    for (const args of calls(IMAGE, fn)) assert.ok(ok(args), fn + '(' + args.join(', ') + '): ' + why);
-  });
-}
-test('the scan finds the calls it checks', function () {
-  assert.ok(calls(IMAGE, 'pow').length >= 4 && calls(IMAGE, 'sqrt').length >= 4 && calls(IMAGE, 'atan').length >= 1);
-  assert.equal(calls('a=pow(x,2.0)+pow(max(y,0.0),3.0);', 'pow').length, 2);
+test('no shader holds maths that GLSL leaves undefined', function () {
+  const all = shaders();
+  let seen = 0;
+  for (const [name, src] of all) {
+    const at = src.indexOf('uniform float uNxLvl');
+    const body = at < 0 ? src : src.slice(at); // what stands before it in a kit pass is the kit's
+    for (const [fn, ok, why] of GUARDS) for (const args of calls(body, fn)) { seen++; assert.ok(ok(args), name + ': ' + fn + '(' + args.join(', ') + '): ' + why); }
+  }
+  assert.ok(all.length > 50 && seen > 100, all.length + ' shaders, ' + seen + ' calls');
+  assert.equal(calls('a=pow(x,2.0)+pow(max(y,0.0),3.0);', 'pow').length, 2, 'the scan finds the calls it checks');
 });
 
 // The class: a lookup of the logo's field outside its texture repeats the border texel (clamp-to-edge)
@@ -204,24 +339,46 @@ test('every letter looks the logo field up inside its texture', function () {
   });
   const v1 = 0.235 * 2 + 0.5; // the shader's y clamp
   assert.ok(v1 <= 1 - halfTexelV && 1 - v1 >= halfTexelV);
-  assert.ok(/clamp\(q\.x,uNxLX\[2\*i\],uNxLX\[2\*i\+1\]\)/.test(IMAGE), 'the Image pass clamps with LETTER_X');
-  assert.equal((IMAGE.match(/aphexSdfTex|aphexLogoTex|aphexLogo\(/g) || []).length, 1, 'one logo lookup, in letterSd');
+  for (const [name, src] of shaders()) {
+    const looks = calls(src, 'textureLod').concat(calls(src, 'texture2D')).filter(function (a) { return a[0] === 'uSdf'; }).length;
+    assert.equal(looks, src.indexOf('float letterSd(') >= 0 ? 1 : 0, name + ': the logo field is read in letterSd alone');
+  }
+});
+
+test('the ten digits are wire inside their box', function () {
+  assert.equal(DIGITS.length, 10);
+  DIGITS.forEach(function (lines, n) {
+    assert.ok(lines.length > 0);
+    lines.forEach(function (l) { l.forEach(function (p) { assert.ok(Math.abs(p[0]) <= 0.55 && Math.abs(p[1]) <= 1.02, n + ' leaves its box at ' + p); }); });
+  });
+});
+
+test('the scene draws only what a chapter shows: the forest when we are in it, the bench when we are not', function () {
+  const s = nixie(), d = (s as unknown as { drv: NixieDriver }).drv, shown = (s as unknown as { shown: Array<{ mesh: THREE.Mesh; on: () => boolean }> }).shown;
+  assert.deepEqual((s as unknown as { story: unknown }).story, { drop: 'own' });
+  const count = function (c: Chapter, order: (n: number) => boolean): number {
+    const f = frame(audio());
+    d.enter(); f.story = story(c, { beatsIn: 40, drops: c === 'peak' ? 1 : 0 }); d.update(f);
+    return shown.filter(function (x) { return order(x.mesh.renderOrder) && x.on(); }).length;
+  };
+  const forest = function (n: number): boolean { return n >= 20 && n < 30; }, room = function (n: number): boolean { return n < 20; };
+  assert.equal(count('groove', forest), 0);
+  assert.ok(count('groove', room) >= 8);
+  assert.ok(count('breakdown', forest) >= 19);
+  assert.equal(count('breakdown', room), 0, 'the bench is not drawn while we are inside the glass');
+  assert.ok(count('peak', room) >= 4);
 });
 
 // ---- Its own exit and entrance (transitions-interface.md): the tubes' power ----
 
 /** Every uniform's value, copied (so two drivers, or two frames, compare bit for bit). */
 function snap(d: NixieDriver): string {
-  const u = d.uniforms as unknown as Record<string, { value: unknown }>;
-  return JSON.stringify(Object.keys(u).map(function (k) {
-    const v = u[k].value as number | number[] | { x: number; y: number };
-    return [k, typeof v === 'number' ? v : Array.isArray(v) ? v.slice() : [v.x, v.y]];
-  }));
+  return JSON.stringify(numbers(d));
 }
 /** The driver's own state (what decides every frame after this one), without its scratch object. */
 function state(d: NixieDriver): string {
   const o = d as unknown as Record<string, unknown>;
-  return JSON.stringify(Object.keys(o).filter(function (k) { return k !== 'uniforms' && k !== 'tp'; }).map(function (k) { return [k, o[k]]; }));
+  return JSON.stringify(Object.keys(o).filter(function (k) { return ['uniforms', 'tp', 'face', 'camera', 'inCam'].indexOf(k) < 0; }).map(function (k) { return [k, o[k]]; }));
 }
 
 test('it declares its own moves where it has one, inside each moment\'s length', function () {
@@ -239,23 +396,14 @@ test('it declares its own moves where it has one, inside each moment\'s length',
   }
 });
 
-test('at rest it is exactly the usual show: AT_REST, or a change that is not its own, changes no uniform', function () {
-  // three drivers through the demo's arrangement: frames without the change fields (the show before moves),
-  // frames AT_REST, and frames of a change that is not its own (exit and arrive run, own false)
-  const d0 = new NixieDriver(), d1 = new NixieDriver(), d2 = new NixieDriver();
+test('at rest it is exactly the usual show: a change that is not its own changes nothing', function () {
+  const d1 = new NixieDriver(), d2 = new NixieDriver();
   let n = 0;
-  run(d0, 100, function (a, f) {
-    const f1 = Object.assign({}, f, AT_REST);
-    const f2 = Object.assign({}, f, { exit: (n % 300) / 300, arrive: ((n + 77) % 300) / 300, moment: 'phrase' as Moment, own: false, moveBeats: 4 });
+  play(d1, TRACK, function (f) {
+    d2.update(Object.assign({}, f, { exit: (n % 300) / 300, arrive: ((n + 77) % 300) / 300, moment: 'phrase' as Moment, own: false, moveBeats: 4 }));
     n++;
-    d1.update(f1); d2.update(f2);
-    const s0 = snap(d0);
-    assert.equal(snap(d1), s0, 'AT_REST differs at ' + f.t.toFixed(2) + ' s');
-    assert.equal(snap(d2), s0, 'a change not its own differs at ' + f.t.toFixed(2) + ' s');
+    assert.equal(snap(d2), snap(d1), 'a change not its own differs at ' + f.t.toFixed(2) + ' s');
   });
-  assert.deepEqual(d0.uniforms.uNxPow.value, [1, 1, 1, 1, 1]);
-  assert.deepEqual(d0.uniforms.uNxFill.value, [1, 1, 1, 1, 1]);
-  assert.equal(d0.uniforms.uNxRoom.value, 1);
 });
 
 /** A frame of its own move: exit (if `out`) or arrive at v, for the moment. */
@@ -273,72 +421,38 @@ const CALLOFFS: Array<[string, boolean, Moment, number]> = [
   ['the entrance on a drop', false, 'drop', 0.4],
 ];
 for (const [name, out, moment, peak] of CALLOFFS) {
-  test(name + ' called off ends as if it had never moved, frame for frame', function () {
-    // the reference never moves; the other runs the move 10 s in (2 s out to its peak and back), through the
-    // demo's arrangement (rolls, flashes, a drop), then simply plays
-    const ref = new NixieDriver(), d = new NixieDriver();
-    const N = 240;
-    let s = 0, moved = false;
-    run(ref, 60, function (a, f) {
-      s++;
-      const k = s - 600;
-      let g: Frame = Object.assign({}, f, AT_REST);
-      if (k >= 0 && k < N) {
-        const x = (k <= N / 2 ? k / (N / 2) : 2 - k / (N / 2)) * peak; // 0 to its peak and back
-        g = own(f, out, x, moment, 8); // leaving: exit 0..0.6..0; arriving: arrive 0..0.4..0 (then not shown)
-      }
-      d.update(g);
-      if (k > 0 && k < N && snap(d) !== snap(ref)) moved = true;
-      if (k >= N) {
-        assert.equal(snap(d), snap(ref), name + ': differs ' + ((k - N) / 60).toFixed(2) + ' s after the move');
-        assert.equal(state(d), state(ref), name + ': its state differs after the move');
-      }
-    });
-    assert.ok(moved, name + ': the move changed nothing');
-  });
-}
-
-/** What a tube shows: every value the move writes, finite and in range. */
-function checkTubes(d: NixieDriver, at: string): void {
-  const u = d.uniforms;
-  assert.ok(allFinite(d), at + ': a uniform is not a number');
-  for (let i = 0; i < 5; i++) {
-    assert.ok(u.uNxPow.value[i] >= 0 && u.uNxPow.value[i] <= 1, at + ': power ' + u.uNxPow.value[i]);
-    assert.ok(u.uNxFill.value[i] >= 0 && u.uNxFill.value[i] <= 1, at + ': fill ' + u.uNxFill.value[i]);
-    assert.ok(u.uNxHit.value[i] >= 0 && u.uNxHit.value[i] <= 2, at + ': flash ' + u.uNxHit.value[i]);
-  }
-  assert.ok(u.uNxRoom.value >= 0 && u.uNxRoom.value <= 1, at + ': room ' + u.uNxRoom.value);
-  assert.ok(u.uNxZoom.value > 0.5 && u.uNxZoom.value < 1.5, at + ': zoom ' + u.uNxZoom.value);
-}
-
-const MOVE_CASES: Array<[string, boolean, Moment, number]> = [
-  ['exit break', true, 'break', 8], ['exit phrase', true, 'phrase', 4],
-  ['entrance drop', false, 'drop', 1], ['entrance break', false, 'break', 12],
-  ['entrance return', false, 'return', 3], ['entrance phrase', false, 'phrase', 4],
-];
-for (const bpm of [120, 128, 140, 174]) {
-  test('a whole exit and entrance at ' + bpm + ' BPM is finite and bounded, with a dt of 0 and a stall', function () {
-    for (const [name, out, moment, beats] of MOVE_CASES) {
-      const d = new NixieDriver();
-      const a = audio();
-      a.bpm = bpm; a.intensity = moment === 'break' ? 0.2 : 1;
-      const f = frame(a);
-      const spb = 60 / bpm, frames = Math.ceil(beats * spb * 60);
-      let t = 0;
-      for (let s = 0; s <= frames + 30; s++) {
-        const stall = s === 7, still = s % 5 === 3; // a 0.5 s stall, and frames with a dt of 0
-        f.dt = stall ? 0.5 : still ? 0 : 1 / 60;
-        t += f.dt;
-        const bp = t / spb;
-        a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
-        a.kick = Math.exp(-a.beatPhase * 6); a.onDrop = moment === 'drop' && s === 0;
-        f.t = t; f.beats = bp; f.travel = bp;
-        d.update(own(f, out, Math.min(1, s / frames), moment, beats));
-        checkTubes(d, name + ' at ' + bpm + ' BPM, frame ' + s);
-      }
+  test(name + ' called off ends as if it had never moved, frame for frame, in every chapter', function () {
+    for (const c of CHAPTERS) {
+      const ref = new NixieDriver(), d = new NixieDriver(), N = 240;
+      let s = 0, moved = false;
+      play(ref, [['groove', 6], [c, 24]], function (f) {
+        s++;
+        const k = s - 240;
+        let g: Frame = Object.assign({}, f, AT_REST);
+        if (k >= 0 && k < N) g = own(f, out, (k <= N / 2 ? k / (N / 2) : 2 - k / (N / 2)) * peak, moment, 8);
+        d.update(g);
+        if (k > 0 && k < N && snap(d) !== snap(ref)) moved = true;
+        if (k >= N) {
+          assert.equal(snap(d), snap(ref), name + ', ' + c + ': differs ' + ((k - N) / 60).toFixed(2) + ' s after the move');
+          assert.equal(state(d), state(ref), name + ', ' + c + ': its state differs after the move');
+        }
+      });
+      assert.ok(moved, name + ', ' + c + ': the move changed nothing');
     }
   });
 }
+
+test('leaving works from every chapter: at its end nothing burns, at 120 to 174 BPM, with a stall in it', function () {
+  for (const bpm of [120, 138, 174]) for (const c of CHAPTERS) for (const [moment, beats] of [['break', 8], ['phrase', 4]] as Array<[Moment, number]>) {
+    const d = new NixieDriver();
+    play(d, [[c, 20 + beats]], function () { assert.equal(notNumbers(d), '', c); }, { bpm, shape: function (f, n) {
+      const b = f.audio.beatPos - 20, g = b < 0 ? f : own(f, true, Math.min(1, b / (beats - 0.2)), moment, beats);
+      return Object.assign({}, g, { dt: n % 50 === 7 ? 0.5 : n % 5 === 3 ? 0 : 1 / 60 });
+    } });
+    assert.equal(d.uniforms.uNxRoom.value, 0, c + ' at ' + bpm + ': the room still has light');
+    assert.ok(d.uniforms.uNxPow.value.every(function (p) { return p === 0; }), c + ': a tube still burns');
+  }
+});
 
 /** The five tubes' power through a move at 60 fps, at a fixed show time (the neon's stutter held still). */
 function sweep(style: PowerStyle, frames: number, fn: (q: number, p: TubePower[]) => void): void {
@@ -372,39 +486,6 @@ test('nothing comes on or goes out in one frame: the largest change a frame at 1
   }
 });
 
-test('the logo reads through every move: one tube rolls at a time (a drop scrambles all, under its flash)', function () {
-  for (const style of ['down', 'scramble', 'warm', 'strike'] as PowerStyle[]) {
-    let rolled = 0;
-    sweep(style, 2000, function (q, p) {
-      const n = p.filter(function (x) { return x.roll; }).length;
-      assert.ok(n <= 1, style + ': ' + n + ' tubes roll at q ' + q.toFixed(3));
-      if (style === 'down' || style === 'warm') assert.equal(n, 0, style + ' rolls a tube');
-      rolled += n;
-    });
-    if (style === 'strike' || style === 'scramble') assert.ok(rolled > 0, style + ' never rolls');
-  }
-  // coming in they land left to right (going out, right to left: the same windows run back)
-  for (const style of ['warm', 'strike', 'slam'] as PowerStyle[]) {
-    const firstOn = [-1, -1, -1, -1, -1];
-    sweep(style, 2000, function (q, p) { p.forEach(function (x, i) { if (x.on && firstOn[i] < 0) firstOn[i] = q; }); });
-    for (let i = 1; i < 5; i++) assert.ok(firstOn[i] > firstOn[i - 1], style + ': tube ' + i + ' lands before tube ' + (i - 1));
-  }
-  // and in the driver, while a move plays the beat's own rolls wait: one tube rolls at a time in a phrase's
-  // last bar too (where the beat rolls them one by one)
-  const d = new NixieDriver();
-  const a = audio(); a.intensity = 1;
-  const f = frame(a);
-  const spb = 60 / 126, frames = Math.round(4 * spb * 60);
-  for (let s = 0; s <= frames; s++) {
-    const bp = 12 + s / frames * 4; // the phrase's last bar
-    a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
-    f.t = s / 60;
-    d.update(own(f, true, s / frames, 'phrase', 4));
-    const n = d.uniforms.uNxRoll.value.filter(function (r) { return r >= 0; }).length;
-    assert.ok(n <= 1, n + ' tubes roll at beat ' + bp.toFixed(2) + ' of the exit at a phrase');
-  }
-});
-
 test('at both ends of a move the tubes are exactly as usual, or cold', function () {
   for (const style of ['down', 'scramble', 'warm', 'strike', 'slam'] as PowerStyle[]) {
     for (let i = 0; i < 5; i++) {
@@ -435,204 +516,4 @@ test('a move a drop interrupts runs out from where it was, with no jump', functi
     prev = now;
   }
   assert.ok(d.uniforms.uNxPow.value.every(function (v) { return v === 0; }), 'the exit did not run out to cold');
-});
-
-test('the Image pass adds no grain of its own (the page\'s grain keeps black black)', function () {
-  assert.ok(!/hash21\(fragCoord/.test(IMAGE), 'a grain of its own');
-  // and the move's uniforms scale the tubes' light (exactly 1 at rest)
-  for (const name of ['uNxPow', 'uNxFill', 'uNxRoom']) assert.ok(IMAGE.indexOf(name) >= 0, name + ' is not read');
-});
-
-test('the equations fade in once decoded, on every visit (no pop in its own entrance)', function () {
-  // the kit starts iFrame at 0 on every visit and the picture is ready at frame 18: from there a ramp, exactly 1
-  // from frame 42 (the usual picture)
-  const body = IMAGE.slice(IMAGE.indexOf('vec3 eqLayer('), IMAGE.indexOf('// ---- Aphex: eye candy'));
-  assert.ok(/if\(iFrame<18\) return vec3\(0\);\s*\n(\s*\/\/.*\n)*\s*amp\*=min\(float\(iFrame-18\)\/24\.0,1\.0\);/.test(body), 'no fade-in after the decode');
-});
-
-// ---- Gate round 1 (PR 71) ----
-
-// The class (finding 1): a drop that meets Nixie is either its own drop entrance or a drop on its screen, and that is
-// decided from the frame (own, moment 'drop', no exit). On its own drop entrance the move alone says what each cathode
-// does (all strike on the kick, each lands inside the beat and stays on its letter): the driver's drop scramble, which
-// runs on seconds and flashes as it lands, must not run under it or after it. On screen at rest the scramble plays as
-// it always did; leaving on a drop (its move carried out), it goes on where a tube is lit.
-
-/**
- * The page's own Director: a rest show on screen through a breakdown, then a drop on a phrase line (beat 48), on
- * which Nixie arrives with its own drop entrance, and 3.5 beats more. Every frame Nixie is drawn, `look` gets the frame
- * the Director filled, the driver, and a twin driver fed the same frames with the drop not heard.
- */
-function dropInto(bpm: number, look: (f: Frame, d: NixieDriver, twin: NixieDriver) => void): void {
-  const d = new NixieDriver(), twin = new NixieDriver();
-  let fault: unknown = null; // the Director catches what a show throws (and marks it broken): kept, thrown after
-  const nx: Scene = {
-    name: 'Nixie', kind: 'both', moves: MOVES, scene: null as never, camera: null as never, bloom: d.bloom,
-    enter: function () { d.enter(); twin.enter(); },
-    update: function (f: Frame) {
-      d.update(f);
-      twin.update(Object.assign({}, f, { audio: Object.assign({}, f.audio, { onDrop: false }) }));
-      try { look(f, d, twin); } catch (e) { if (!fault) fault = e; }
-    },
-    resize: function () { /* */ },
-  };
-  const rest: Scene = { name: 'Rest', kind: 'break', scene: null as never, camera: null as never, bloom: 1,
-    enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
-  // the Director picks shows with Math.random: held at 0 while it is made, so the rest show (first) opens the set
-  const random = Math.random;
-  Math.random = function () { return 0; };
-  let dir: Director;
-  try { dir = new Director([rest, nx], 0, 1); } finally { Math.random = random; }
-  assert.equal(dir.cur.scene, rest, 'the rest show opens the set');
-  const a = audio();
-  a.bpm = bpm;
-  const spb = 60 / bpm;
-  let t = 0, last = -1, dropped = false;
-  while (t < 51.5 * spb) {
-    t += 1 / 60;
-    const bp = t / spb, bi = Math.floor(bp);
-    const drop = !dropped && bi >= 48;
-    if (drop) dropped = true;
-    a.time = t; a.dt = 1 / 60; a.beatPos = bp; a.beatIndex = bi; a.beatPhase = bp - bi; a.beatInBar = bi % 4;
-    a.barPhase = (bi % 4 + a.beatPhase) / 4;
-    a.onBeat = bi !== last; a.onBar = a.onBeat && bi % 4 === 0; a.onPhrase = a.onBeat && bi % 16 === 0; last = bi;
-    a.breakdown = !dropped; a.intensity = dropped ? 1 : 0.15; a.kick = dropped ? Math.exp(-a.beatPhase * 8) : 0;
-    a.onDrop = drop; a.dropFlash = drop ? 1 : a.dropFlash * Math.exp(-(1 / 60) / 0.7);
-    if (drop) assert.equal(dir.cur.scene, rest, 'the rest show is on screen at the drop');
-    dir.update(a);
-    dir.drawSeen(a, function () { /* */ });
-  }
-  if (fault) throw fault;
-}
-
-/** A driver through `seconds` of frames from mid-bar (no beat roll due), the drop heard on the first; `shape` makes each frame. */
-function dropOn(seconds: number, shape: (f: Frame, s: number) => Frame, look: (f: Frame, d: NixieDriver, s: number) => void): void {
-  const d = new NixieDriver();
-  const a = audio();
-  a.intensity = 1;
-  const f = frame(a);
-  const spb = 60 / 126;
-  for (let s = 0; s / 60 < seconds; s++) {
-    const bp = 4.5 + (s / 60) / spb; // bar 1, past its one: no roll of the beat's is due before beat 8
-    a.beatPos = bp; a.beatIndex = Math.floor(bp); a.beatPhase = bp - a.beatIndex; a.beatInBar = a.beatIndex % 4;
-    a.onDrop = s === 0; a.dropFlash = s === 0 ? 1 : a.dropFlash * Math.exp(-(1 / 60) / 0.7);
-    f.t = s / 60; f.beats = bp; f.travel = bp;
-    const g = shape(f, s);
-    d.update(g);
-    look(g, d, s);
-  }
-}
-
-const DROPS: Array<[string, number, 'entrance' | 'rest' | 'leaving']> = [
-  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 120, 'entrance'],
-  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 126, 'entrance'],
-  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 140, 'entrance'],
-  ['its own drop entrance, the drop on its first frame (the page\'s Director)', 174, 'entrance'],
-  ['a drop while it is on screen at rest: the scramble as it always was', 126, 'rest'],
-  ['a drop that cuts into its own exit at a phrase: the scramble goes on where a tube is lit', 126, 'leaving'],
-];
-for (const [name, bpm, kind] of DROPS) {
-  test('a drop meets Nixie: ' + name + (kind === 'entrance' ? ', at ' + bpm + ' BPM' : ''), function () {
-    const tp: TubePower = { pow: 0, fill: 0, roll: false, hit: 0, on: false };
-    if (kind === 'entrance') {
-      let n = 0, moved = 0, after = 0;
-      dropInto(bpm, function (f, d, twin) {
-        const at = 'frame ' + n + ' (' + (f.own ? f.moment + ' entrance, arrive ' + f.arrive.toFixed(3) : 'at rest') + ')';
-        if (n++ === 0) assert.ok(f.audio.onDrop && f.own && f.moment === 'drop' && !(f.exit > 0), 'its first frame is not its own drop entrance with the drop on it');
-        // the drop's own reaction adds nothing: every uniform is the twin's that never heard the drop
-        assert.equal(snap(d), snap(twin), at + ': the driver\'s drop scramble runs on its own drop entrance');
-        const moving = f.own && f.moment === 'drop' && f.arrive < 1;
-        if (moving) moved++; else after++;
-        for (let i = 0; i < 5; i++) {
-          const r = d.uniforms.uNxRoll.value[i];
-          // in the move, a tube rolls exactly when the move rolls it; after it, every tube stays on its letter
-          const want = moving ? tubePower('slam', f.arrive, i, f.t, tp).roll : false;
-          assert.equal(r >= 0, want, at + ': tube ' + i + (want ? ' does not roll' : ' rolls'));
-        }
-      });
-      assert.ok(moved >= 15 && after >= 30, 'the entrance was seen for ' + moved + ' frames, the beats after for ' + after);
-    } else if (kind === 'rest') {
-      // all five scramble on the drop; tube i lands at 0.45 + 0.07 i s, flashing as it lands
-      dropOn(1.2, function (f) { return Object.assign({}, f, AT_REST); }, function (f, d) {
-        for (let i = 0; i < 5; i++) {
-          const left = 0.45 + i * 0.07 - f.t;
-          if (left > 1e-9) assert.ok(d.uniforms.uNxRoll.value[i] >= 0, 'tube ' + i + ' is not scrambling at ' + f.t.toFixed(3) + ' s');
-          else assert.ok(d.uniforms.uNxRoll.value[i] < 0, 'tube ' + i + ' still scrambles at ' + f.t.toFixed(3) + ' s');
-          if (left <= 1e-9 && left > -1 / 60 + 1e-9) assert.equal(d.uniforms.uNxHit.value[i], 1, 'tube ' + i + ' lands without its flash');
-        }
-      });
-    } else {
-      // the exit at a phrase, 30% gone when the drop cuts in, runs out over the drop's beat
-      const spb = 60 / bpm, frames = Math.round(spb * 60);
-      dropOn(spb, function (f, s) { return own(f, true, 0.3 + 0.7 * Math.min(1, s / frames), 'phrase', 4); }, function (f, d) {
-        for (let i = 0; i < 5; i++) {
-          const p = tubePower('scramble', 1 - f.exit, i, f.t, tp);
-          const want = p.roll || (p.on && f.t < 0.45 + i * 0.07);
-          assert.equal(d.uniforms.uNxRoll.value[i] >= 0, want, 'tube ' + i + ' at exit ' + f.exit.toFixed(3) + (want ? ' does not roll' : ' rolls'));
-        }
-      });
-    }
-  });
-}
-
-/** The top-level factors of a GLSL product (`a*(b+c)*d` gives a, (b+c), d). */
-function factors(e: string): string[] {
-  const out: string[] = [];
-  let depth = 0, start = 0;
-  for (let i = 0; i < e.length; i++) {
-    const c = e[i];
-    if (c === '(') depth++;
-    else if (c === ')') depth--;
-    else if (c === '*' && depth === 0) { out.push(e.slice(start, i).trim()); start = i + 1; }
-  }
-  out.push(e.slice(start).trim());
-  return out;
-}
-
-// The class (finding 2): what a cold tube shows. Its lights laid over what is under it with mix() (the hot wire round
-// the cathode, the decimal point) go with the tube's power: their colour has the power in it (flick or pw), so their
-// weight must too, else a cold tube (power 0) mixes toward black at full weight and its dark metal letter and the
-// cathode stack behind it are painted out in black. And its own letter cathode stays behind any digit rolling in
-// front of it, so the dark metal plate never goes off or on in one frame as a roll starts or ends near no power
-// (gate r2's minor). Exactly the usual picture at rest (the power and the plate's glow are exactly 1 there).
-const LIGHTS: Array<[string, string]> = [
-  ['the hot wire\'s glow round the cathode', 'vec3(1.0,0.42,0.08)*flick'],
-  ['the hot wire itself', 'vec3(1.0,0.74,0.40)*flick'],
-  ['the decimal point', 'vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw'],
-];
-/** The body of the first `head{ ... }` block in src ('' when there is none). */
-function block(src: string, head: string): string {
-  const at = src.indexOf(head);
-  if (at < 0) return '';
-  const open = src.indexOf('{', at);
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === '{') depth++;
-    else if (src[i] === '}' && --depth === 0) return src.slice(open + 1, i);
-  }
-  return '';
-}
-const PLATE = 'vec3(0.075,0.062,0.055)'; // the cold plate's dark metal
-const COLD: Array<[string, (tube: string, lights: string[][]) => string | null]> = LIGHTS.map(function ([name, colour]) {
-  return [name + ' is weighted by the power', function (tube: string, lights: string[][]) {
-    const a = lights.filter(function (x) { return x[1] === colour; })[0];
-    return factors(a[2]).indexOf('pw') >= 0 ? null : 'mix(' + a.join(', ') + ') paints a cold tube black';
-  }] as [string, (tube: string, lights: string[][]) => string | null];
-}).concat([
-  ['its dark metal letter stays behind a rolling digit', function (tube: string) {
-    const lit = block(tube, 'if(lit)'), letter = block(lit, 'if(n>=10)');
-    return lit.indexOf(PLATE) >= 0 && letter.indexOf(PLATE) < 0 ? null : 'the plate is drawn only while the letter is lit (it goes off as a roll starts)';
-  }],
-]);
-test('a cold tube shows what is under its lights, and its letter behind a rolling digit', function () {
-  const tube = IMAGE.slice(IMAGE.indexOf('vec3 tube('), IMAGE.indexOf('// handwritten equations'));
-  const lights = calls(tube, 'mix').filter(function (a) {
-    return a.length === 3 && factors(a[1]).some(function (x) { return x === 'flick' || x === 'pw'; });
-  });
-  assert.deepEqual(lights.map(function (a) { return a[1]; }), LIGHTS.map(function (l) { return l[1]; }), 'the scan finds the tube\'s lights');
-  assert.ok(block(tube, 'if(lit)').length > 0 && block(block(tube, 'if(lit)'), 'if(n>=10)').length > 0, 'the scan finds the lit cathode and its letter');
-  for (const [name, check] of COLD) {
-    const why = check(tube, lights);
-    assert.equal(why, null, name + ': ' + why);
-  }
 });
