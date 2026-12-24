@@ -151,7 +151,7 @@ export class Director {
   /** What the page's own passes do over the picture this frame (plain.ts). */
   page: PlainLook = Object.assign({}, AS_IT_IS);
   /** What those passes hear: the levels as the shows on screen hear them, each by its share of the picture. */
-  readonly heard = { beat: 0, kick: 0, intensity: 0 };
+  readonly heard = { beat: 0, intensity: 0 };
   /** How much of the page's drop flash the last drop keeps: its effect's share, or none when the show draws its own bang. */
   flash = 1;
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
@@ -179,6 +179,13 @@ export class Director {
 
   /** The current show's share of the picture: 1 when no change is under way, 0 while only the leaving one shows. */
   get mix(): number { return this.change ? this.at.p : 1; }
+
+  /** How much of the page's colour split the shows on screen take, each by its share of the picture (Scene.split, as they last set it). */
+  get split(): number {
+    const of = function (s: Scene): number { return s.split === undefined ? 1 : s.split; };
+    const to = of(this.cur.scene);
+    return this.prev ? of(this.prev.scene) + (to - of(this.prev.scene)) * this.mix : to;
+  }
 
   /** What the mixer draws this frame. */
   get view(): MixView {
@@ -532,7 +539,7 @@ export class Director {
     for (const s of [this.cur, this.prev]) if (s && !s.scene.story) { s.frame.audio = s.plain.heard; s.frame.travel += s.plain.travel; }
     this.page = this.prev ? blendLook(this.lookOf(this.prev), this.lookOf(this.cur), this.mix) : this.lookOf(this.cur);
     const to = this.cur.frame.audio, from = this.prev ? this.prev.frame.audio : to;
-    for (const k of ['beat', 'kick', 'intensity'] as const) this.heard[k] = from[k] + (to[k] - from[k]) * this.mix;
+    for (const k of ['beat', 'intensity'] as const) this.heard[k] = from[k] + (to[k] - from[k]) * this.mix;
   }
 
   private lookOf(s: Slot): Readonly<PlainLook> { return s.scene.story ? AS_IT_IS : s.plain.look; }
