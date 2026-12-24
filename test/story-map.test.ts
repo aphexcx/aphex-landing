@@ -1,0 +1,260 @@
+// The track map (src/visualizer/story/map.ts): a track's chapters from its beat grid, its waveform and rekordbox's
+// phrases, on made-up tracks; the story at any position of the deck; and the corrections, which win.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildMap, Correction, readAnalysis, storyAt, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
+import { madeUp, Options, phrasesOf, Section } from './made-up-tracks';
+
+/** 'intro 1, groove 17': each chapter and the bar it starts in (bar 1: the first downbeat; a pickup belongs to it). */
+function chapters(m: TrackMap, a: TrackAnalysis): string {
+  const downs = a.beats.map(function (b, i) { return b.bar === 1 ? i : -1; }).filter(function (i) { return i >= 0; });
+  return m.chapters.map(function (c, i) {
+    const bar = i === 0 ? 1 : downs.indexOf(c.fromBeat) + 1;
+    return c.chapter + ' ' + (bar || 'OFF THE BAR LINE at beat ' + c.fromBeat);
+  }).join(', ');
+}
+
+/** What holds for every map of every track. */
+function whole(m: TrackMap, a: TrackAnalysis, name: string): void {
+  assert.equal(m.id, a.id, name);
+  assert.ok(m.chapters.length > 0, name + ': no chapters');
+  assert.equal(m.chapters[0].fromBeat, 0, name + ': starts at the first beat');
+  m.chapters.forEach(function (c, i) {
+    assert.ok(c.toBeat > c.fromBeat, `${name}: ${c.chapter} is empty`);
+    assert.ok(c.confidence >= 0 && c.confidence <= 1, `${name}: ${c.chapter} confidence ${c.confidence}`);
+    if (c.chapter === 'drop') assert.ok(c.toBeat - c.fromBeat <= 16, name + ': a drop is 16 beats at most');
+    if (i > 0) {
+      assert.equal(c.fromBeat, m.chapters[i - 1].toBeat, name + ': no hole, no overlap');
+      assert.notEqual(c.chapter, m.chapters[i - 1].chapter, name + ': the same chapter twice in a row');
+      if (a.beats.length) assert.equal(a.beats[c.fromBeat].bar, 1, `${name}: ${c.chapter} is not on a bar line`);
+    }
+  });
+  if (a.beats.length) assert.equal(m.chapters[m.chapters.length - 1].toBeat, a.beats.length, name + ': ends with the grid');
+}
+
+const PLAIN: Section[] = [['drums', 16], ['full', 32], ['pads', 16], ['rise', 16], ['full', 48], ['drums', 16]];
+const PLAIN_MAP = 'intro 1, groove 17, breakdown 49, build 65, drop 81, peak 85, outro 129';
+
+interface Case { name: string; track: Section[]; o?: Options; want: string }
+const CASES: Case[] = [
+  { name: 'a plain trance shape', track: PLAIN, want: PLAIN_MAP },
+  { name: 'two breakdowns',
+    track: [['drums', 16], ['full', 24], ['pads', 16], ['rise', 8], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 41, build 57, drop 65, peak 69, breakdown 97, build 121, drop 129, peak 133, outro 161' },
+  { name: 'percussion left in the breakdown',
+    track: [['drums', 16], ['full', 32], ['perc', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a bass note held through the breakdown',
+    track: [['drums', 16], ['full', 32], ['hum', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'no breakdown', track: [['drums', 16], ['full', 96], ['drums', 16]], want: 'intro 1, groove 17, outro 113' },
+  { name: 'fills and a short dip are no breakdown',
+    track: [['drums', 15], ['hush', 1], ['full', 15], ['hush', 1], ['full', 16], ['pads', 4], ['full', 31], ['hush', 1], ['full', 16], ['drums', 16]],
+    want: 'intro 1, groove 17, outro 101' },
+  { name: 'the kick back before the bass is still the build',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['roll', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a last bar of silence before the drop belongs to the build',
+    track: [['drums', 16], ['full', 32], ['pads', 16], ['roll', 15], ['hush', 1], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 65, drop 81, peak 85, outro 113' },
+  { name: 'a breakdown with no rise: its last 8 bars are the build',
+    track: [['drums', 16], ['full', 32], ['pads', 32], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a breakdown of 8 bars keeps half of itself',
+    track: [['drums', 16], ['full', 32], ['pads', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 53, drop 57, peak 61, outro 89' },
+  { name: 'a lift in an opening of drums is part of the intro',
+    track: [['drums', 24], ['pads', 8], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 33, breakdown 65, build 89, drop 97, peak 101, outro 129' },
+  { name: 'a quiet opening ends in a drop',
+    track: [['pads', 24], ['rise', 8], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, build 25, drop 33, peak 37, breakdown 65, build 89, drop 97, peak 101, outro 129' },
+  { name: 'drums alone after the last breakdown are the outro, not a drop',
+    track: [['drums', 16], ['full', 32], ['pads', 16], ['rise', 8], ['full', 32], ['pads', 8], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 65, drop 73, peak 77, outro 105' },
+  { name: 'a track that never winds down: its last 16 bars',
+    track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 48]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the sound half a beat behind the grid', track: PLAIN, o: { soundLate: 0.5 }, want: PLAIN_MAP },
+  { name: 'three beats before the first downbeat', track: PLAIN, o: { pickup: 3, firstMs: 900 }, want: PLAIN_MAP },
+  { name: 'silence after the end', track: PLAIN, o: { tail: 6 }, want: PLAIN_MAP },
+];
+
+type Phrases = [string, number][];
+/** The same labels, every one of them a phrase (8 bars) late. */
+function aPhraseLate(p: Phrases): Phrases {
+  return p.map(function (x, i): [string, number] {
+    return [x[0], i === 0 ? x[1] + 8 : i === p.length - 1 ? Math.max(4, x[1] - 8) : x[1]];
+  });
+}
+
+test('a map: every made-up track, with right phrases, with none, and with phrases that are a phrase late', function () {
+  for (const c of CASES) {
+    const right = phrasesOf(c.track);
+    const ways: [string, Phrases | null][] = [['right phrases', right], ['no phrases', null], ['late phrases', aPhraseLate(right)]];
+    for (const [how, phrases] of ways) {
+      const a = madeUp(c.track, Object.assign({}, c.o, { phrases })), m = buildMap(a), name = `${c.name}, ${how}`;
+      whole(m, a, name);
+      assert.equal(chapters(m, a), c.want, name);
+      assert.equal(m.source, 'computed');
+    }
+  }
+});
+
+test('confidence: right phrases raise it, late ones lower it, and a map without a waveform hardly has any', function () {
+  const mean = function (o: Options): number {
+    const m = buildMap(madeUp(PLAIN, o)).chapters.slice(1);
+    return m.reduce(function (n, c) { return n + c.confidence; }, 0) / m.length;
+  };
+  const right = phrasesOf(PLAIN);
+  const r = mean({ phrases: right }), n = mean({ phrases: null }), l = mean({ phrases: aPhraseLate(right) }), w = mean({ phrases: right, wave: false });
+  const all = `right ${r.toFixed(2)}, none ${n.toFixed(2)}, late ${l.toFixed(2)}, no waveform ${w.toFixed(2)}`;
+  assert.ok(r > n + 0.05 && n > l + 0.02 && l > w, all);
+  assert.ok(r > 0.8 && w < 0.45, all);
+});
+
+test('a build whose rise can be measured is surer than one that is simply the last 8 bars', function () {
+  const sure = function (track: Section[]): number {
+    return buildMap(madeUp(track)).chapters.filter(function (c) { return c.chapter === 'build'; })[0].confidence;
+  };
+  const rise = sure([['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]]);
+  const flat = sure([['drums', 16], ['full', 32], ['pads', 32], ['full', 32], ['drums', 16]]);
+  assert.ok(rise > flat + 0.15, `rise ${rise.toFixed(2)}, flat ${flat.toFixed(2)}`);
+});
+
+test('no waveform: the phrases alone give the chapters', function () {
+  for (const c of [CASES[0], CASES[1], CASES[4]]) {
+    const a = madeUp(c.track, { wave: false, phrases: phrasesOf(c.track) }), m = buildMap(a);
+    whole(m, a, c.name);
+    assert.equal(chapters(m, a), c.want, c.name + ', phrases only');
+  }
+  // the labels of the other two moods: a chorus after a bridge is a drop
+  const a = madeUp(PLAIN, { wave: false, mood: 'mid', phrases: [['Intro', 16], ['Verse 1', 32], ['Bridge', 32], ['Chorus', 48], ['Outro', 16]] });
+  const m = buildMap(a);
+  whole(m, a, 'mid mood');
+  assert.equal(chapters(m, a), 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 129');
+});
+
+test('a track with next to nothing still has a story', function () {
+  const bare = madeUp(PLAIN, { wave: false });
+  whole(buildMap(bare), bare, 'grid only');
+  assert.equal(chapters(buildMap(bare), bare), 'intro 1, groove 17, outro 129');
+  for (const bars of [1, 2, 3, 5, 9, 17]) {
+    for (const wave of [true, false]) {
+      const a = madeUp([['full', bars]], { wave, phrases: [['Intro', bars]] });
+      whole(buildMap(a), a, `${bars} bars, wave ${wave}`);
+    }
+  }
+  for (const cut of [0, 1, 3]) { // the grid has not arrived, or only its first beats
+    const a = madeUp(PLAIN);
+    a.beats = a.beats.slice(0, cut);
+    const m = buildMap(a);
+    whole(m, a, cut + ' beats');
+    for (const ms of [-500, 0, 1e4, 1e7]) finite(storyAt(m, a, ms), `${cut} beats at ${ms}`);
+  }
+  const silent = madeUp([['hush', 64]]);
+  silent.wave!.low.fill(0); silent.wave!.mid.fill(0); silent.wave!.high.fill(0);
+  whole(buildMap(silent), silent, 'silence');
+  const short = madeUp(PLAIN); // the waveform stops half way
+  short.wave = { low: short.wave!.low.slice(0, 9000), mid: short.wave!.mid.slice(0, 9000), high: short.wave!.high.slice(0, 9000), perSecond: 150 };
+  whole(buildMap(short), short, 'half a waveform');
+  const none = madeUp(PLAIN);
+  none.wave = { low: new Uint8Array(0), mid: new Uint8Array(0), high: new Uint8Array(0), perSecond: 150 };
+  whole(buildMap(none), none, 'an empty waveform');
+});
+
+function finite(s: ReturnType<typeof storyAt>, name: string): void {
+  assert.ok(s.p >= 0 && s.p <= 1, `${name}: p ${s.p}`);
+  assert.ok(s.beatsIn >= 0 && isFinite(s.beatsIn), `${name}: beatsIn ${s.beatsIn}`);
+  assert.ok(s.beatsLeft !== null && s.beatsLeft >= 0 && isFinite(s.beatsLeft), `${name}: beatsLeft ${s.beatsLeft}`);
+  assert.ok(s.toDrop === null || (s.toDrop >= 0 && isFinite(s.toDrop)), `${name}: toDrop ${s.toDrop}`);
+  assert.ok(s.vocal >= 0 && s.vocal <= 1, `${name}: vocal ${s.vocal}`);
+}
+
+const TWICE = CASES[1];
+
+test('the story at a position: the chapter, how far, how long, and the way to the next drop', function () {
+  const a = madeUp(TWICE.track, { pickup: 2, voice: [[45, 4]] }), m = buildMap(a);
+  const at = function (bar: number, beat: number): ReturnType<typeof storyAt> { // beat 0 of a bar is its downbeat
+    const i = 2 + (bar - 1) * 4 + beat, k = Math.floor(i);
+    return storyAt(m, a, a.beats[k].ms + (i - k) * (a.beats[k + 1].ms - a.beats[k].ms));
+  };
+  const near = function (x: number | null, want: number, what: string): void { assert.ok(x !== null && Math.abs(x - want) < 0.02, `${what}: ${x}, not ${want}`); };
+  let s = at(41, 0);
+  assert.equal(s.chapter, 'breakdown');
+  near(s.beatsIn, 0, 'beatsIn'); near(s.p, 0, 'p'); near(s.beatsLeft, 64, 'beatsLeft'); near(s.toDrop, 96, 'toDrop');
+  assert.equal(s.drops, 0);
+  s = at(49, 0.5);
+  near(s.beatsIn, 32.5, 'beatsIn'); near(s.p, 32.5 / 64, 'p'); near(s.beatsLeft, 31.5, 'beatsLeft'); near(s.toDrop, 63.5, 'toDrop');
+  s = at(65, 0);
+  assert.equal(s.chapter, 'drop'); assert.equal(s.drops, 1);
+  near(s.toDrop, 256, 'the drop after this one');
+  s = at(69, 0);
+  assert.equal(s.chapter, 'peak'); assert.equal(s.drops, 1);
+  s = at(140, 0);
+  assert.equal(s.chapter, 'peak'); assert.equal(s.drops, 2); assert.equal(s.toDrop, null, 'no drop ahead');
+  assert.equal(at(20, 0).vocal, 0); assert.equal(at(46, 2).vocal, 1);
+});
+
+test('a jump, a loop, a needle search: the story is a function of the position and nothing else', function () {
+  const a = madeUp(TWICE.track), m = buildMap(a), end = a.beats[a.beats.length - 1].ms;
+  const inOrder: string[] = [];
+  for (let ms = -2000; ms < end + 5000; ms += 97) { const s = storyAt(m, a, ms); finite(s, 'at ' + ms); inOrder.push(JSON.stringify(s)); }
+  for (let k = inOrder.length - 1; k >= 0; k -= 7) assert.equal(JSON.stringify(storyAt(m, a, -2000 + 97 * k)), inOrder[k]);
+  // continuous within a chapter, and p never runs back while the track plays on
+  let last = storyAt(m, a, 0);
+  for (let ms = 10; ms < end; ms += 10) {
+    const s = storyAt(m, a, ms);
+    if (s.chapter === last.chapter) assert.ok(s.beatsIn >= last.beatsIn && s.beatsIn - last.beatsIn < 0.05 && s.p >= last.p, 'a step at ' + ms);
+    last = s;
+  }
+  assert.equal(storyAt(m, a, end + 60000).chapter, 'outro');
+  assert.equal(storyAt(m, a, end + 60000).p, 1);
+  assert.equal(storyAt(m, a, -5000).chapter, 'intro');
+  for (const bad of [NaN, Infinity, -Infinity]) finite(storyAt(m, a, bad), String(bad));
+});
+
+test('a correction replaces the computed chapters', function () {
+  const a = madeUp(PLAIN, { pickup: 1 });
+  const fix = function (starts: Correction['starts'], id = a.id): Correction[] { return [{ id, starts }]; };
+  let m = buildMap(a, fix([
+    { chapter: 'intro', bar: 1 }, { chapter: 'groove', bar: 9 }, { chapter: 'breakdown', bar: 50 },
+    { chapter: 'build', bar: 60 }, { chapter: 'drop', bar: 79 }, { chapter: 'outro', bar: 100 },
+  ]));
+  whole(m, a, 'corrected');
+  assert.equal(chapters(m, a), 'intro 1, groove 9, breakdown 50, build 60, drop 79, peak 83, outro 100', 'a drop is 16 beats, then the peak');
+  assert.equal(m.source, 'corrected');
+  assert.ok(m.chapters.every(function (c) { return c.confidence === 1; }));
+  // out of order, only from the middle on, twice the same, a bar the track does not have
+  m = buildMap(a, fix([
+    { chapter: 'drop', bar: 81 }, { chapter: 'breakdown', bar: 49 }, { chapter: 'breakdown', bar: 57 },
+    { chapter: 'outro', bar: 4000 }, { chapter: 'groove', bar: NaN },
+  ]));
+  whole(m, a, 'a rough correction');
+  assert.equal(chapters(m, a), 'intro 1, breakdown 49, drop 81, peak 85');
+  // the last one for a track wins; another track's, and one that says nothing, change nothing
+  m = buildMap(a, fix([{ chapter: 'groove', bar: 1 }]).concat(fix([{ chapter: 'peak', bar: 1 }])));
+  assert.equal(chapters(m, a), 'peak 1');
+  for (const none of [fix([{ chapter: 'peak', bar: 1 }], 'Another|Nobody|300'), fix([]), []]) {
+    assert.equal(buildMap(a, none).source, 'computed');
+    assert.equal(chapters(buildMap(a, none), a), PLAIN_MAP);
+  }
+  // the deck and the library may disagree by a second on how long a track is
+  const parts = a.id.split('|');
+  const off = function (sec: number): string { return `${parts[0]}|${parts[1]}|${Number(parts[2]) + sec}`; };
+  assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(1))).source, 'corrected');
+  assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(-1))).source, 'corrected');
+  assert.equal(buildMap(a, fix([{ chapter: 'peak', bar: 1 }], off(9))).source, 'computed');
+});
+
+test('a track from JSON: its bands and its voice are base64 there', function () {
+  const a = madeUp(PLAIN, { phrases: phrasesOf(PLAIN), voice: [[50, 8]] });
+  const b64 = function (u: Uint8Array): string { return Buffer.from(u).toString('base64'); };
+  const json = JSON.parse(JSON.stringify(Object.assign({}, a, {
+    wave: { low: b64(a.wave!.low), mid: b64(a.wave!.mid), high: b64(a.wave!.high), perSecond: 150 },
+    vocal: { values: b64(a.vocal!.values), perSecond: a.vocal!.perSecond },
+  })));
+  assert.deepEqual(readAnalysis(json), a);
+  const bare = readAnalysis(JSON.parse(JSON.stringify(Object.assign({}, a, { wave: null, phrases: null, vocal: null }))));
+  assert.equal(bare.wave, null); assert.equal(bare.vocal, null);
+});
