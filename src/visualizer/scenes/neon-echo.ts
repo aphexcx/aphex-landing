@@ -33,7 +33,7 @@ const TAU = Math.PI * 2;
 /** Copies behind the sign (the sign is copy 0). */
 const NE = 13;
 /** Travel (beats) between two copies, and world units per beat of travel. */
-const GAP = 2.4;
+const GAP = 2.56;
 const SPEED = 1.5;
 const FLOOR_Y = -2.25;
 /** z of the tubes on the logo's front face (the body is 0.36 deep). */
@@ -43,12 +43,22 @@ const ENERGY_LEN = 256;
 const ENERGY_HZ = 60;
 /** Beat-energy samples the shaders read (newest first, one each 1/60 s). */
 const NENERGY = 96;
-/** The belt the street and the roadside stand on: it comes round every LEN units and ends NEAR in front of the sign.
- *  The world's own scroll wraps at WORLD: every belt's length (LEN, the dust's) divides it. */
-const LEN = 240, NEAR = 32, WORLD = 960;
-const DUST_DEPTH = 48;
+/** The belt the street and the roadside stand on: it comes round every LEN units and ends NEAR in front of the sign. */
+const LEN = 240, NEAR = 32;
 /** Poles stand this far apart, bollards this far; both divide LEN. */
 const POLE_GAP = 24, BOLLARD_GAP = 3;
+const DUST_DEPTH = 48;
+/** The box of rain round the camera: width, height, depth. */
+const RAIN = [44, 24, 60];
+/** The belts' scroll wraps at WORLD, how far the rain has fallen at FALL (each drop's speed is a whole number of tenths). */
+const WORLD = 960, FALL = 960;
+/** The ground's own scroll wraps here, so far on that no show gets there: its noise does not come round. */
+const GROUND = WORLD * 32;
+/** What must come out even, or something jumps in one frame as a number wraps: [the wrap, what it is a multiple of]. */
+export const WRAPS: Array<[string, number, number]> = [
+  ['the street', WORLD, LEN], ['the four laps', WORLD, 4 * LEN], ['the dust', WORLD, DUST_DEPTH], ['the rain\'s depth', WORLD, RAIN[2]], ['the rain\'s fall', FALL, RAIN[1] * 10],
+  ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the road\'s marks', GROUND, 120], ['the ground and the street', GROUND, WORLD], ['the copies', 4096, GAP], ['the path', 4096, 64],
+];
 /** Where on the palette the sign sits, per colour routing (A = 0, B = 1/3, C = 2/3). */
 const HEAD_HUES = [0.30, 0.22, 0.40];
 /** The sign's tubes: one closed loop per bar of the logo (LETTERS, flat), and the order in which they catch. */
@@ -393,7 +403,7 @@ uniform vec3 uEye;         // where the camera is (cameraPosition is under the g
 uniform vec3 uVanish;
 uniform vec3 uHead;        // where the sign is
 uniform vec3 uPh;          // the path's phases at the sign: TAU * fract(s / 32, s / 16, s / 64)
-uniform vec2 uPath;        // how wide the path winds (x), the ground's scroll in units (y)
+uniform vec3 uPath;        // how wide the path winds (x), the belts' scroll in units (y), the ground's (z)
 uniform vec4 uWeather;     // rain, storm, water, mist
 uniform vec4 uStreet;      // the street: how far it stands, how much is lit, how far down the lights reach; w: the roadside
 uniform vec4 uStrike;      // lightning: where its light is, how bright
@@ -907,7 +917,7 @@ void main() {
   vec3 V = vW - cameraPosition;
   float dist = length(V);
   vec3 dir = V / max(dist, 1e-4);
-  vec2 g = vec2(vW.x, vW.z + uPath.y);
+  vec2 g = vec2(vW.x, vW.z + uPath.z), gf = vec2(g.x, mod(g.y, 240.0));   // gf: for what is finer than a float so far out can hold
   float water = uWeather.z, street = uStreet.x;
   float lane = vW.x - roadX(vW.z);
   float close = exp(-dist * 0.045);
@@ -915,11 +925,11 @@ void main() {
   vec3 cw = pal(uHue);
   // ---- its shape
   float broad = fbm(g * vec2(0.21, 0.13));
-  float grit = vnoise(g * 11.0), grit2 = vnoise(g * 29.0);
+  float grit = vnoise(gf * 11.0), grit2 = vnoise(gf * 29.0);
   float worn = vnoise(g * vec2(2.7, 1.1) + 4.0);
   float puddle = smoothstep(0.47, 0.60, broad + 0.05 * (grit - 0.5) - 0.03 * street);
   float smooth_ = max(puddle, water);
-  vec2 n = (vec2(grit, vnoise(g * 11.0 + 31.0)) - 0.5) * 0.30 * (1.0 - smooth_) * close;
+  vec2 n = (vec2(grit, vnoise(gf * 11.0 + 31.0)) - 0.5) * 0.30 * (1.0 - smooth_) * close;
   n += (vec2(vnoise(g * 1.3 + uTime * 0.05), vnoise(g * 1.3 + 9.0 - uTime * 0.04)) - 0.5) * 0.05 * (1.0 - water);
   // waves: long and slow when it is still, steep in the storm
   float wt = uTime * (0.7 + 0.9 * uChop);
@@ -1287,8 +1297,8 @@ attribute vec4 aRand;
 varying vec3 vCol;
 varying float vT;
 void main() {
-  const vec3 BOX = vec3(44.0, 24.0, 56.0);
-  float speed = 0.8 + 0.4 * aRand.w;
+  const vec3 BOX = vec3(${RAIN.map(function (x) { return x.toFixed(1); }).join(', ')});
+  float speed = 0.8 + 0.1 * floor(4.999 * aRand.w);
   float y = mod(aRand.y * BOX.y - uFall.x * speed, BOX.y);
   vec3 w = vec3(aRand.x * BOX.x + uFall.y / min(uFall.z, -1.0) * (y - 8.0), FLOOR_Y + y, 0.0);
   w.x = uEye.x + mod(w.x - uEye.x + 0.5 * BOX.x, BOX.x) - 0.5 * BOX.x;
@@ -1671,7 +1681,7 @@ export class WireEcho extends Base {
   /** What every shader of the scene reads (WORLD_GLSL). */
   private w = {
     uPx: { value: new THREE.Vector2(1920, 1080) }, uSeen: this.uSeen, uSeenBy: this.uSeenBy, uMirror: this.uMirror, uEye: { value: new THREE.Vector3() }, uVanish: { value: new THREE.Vector3(0, 0, -1) },
-    uHead: { value: new THREE.Vector3() }, uPh: { value: new THREE.Vector3() }, uPath: { value: new THREE.Vector2(1, 0) },
+    uHead: { value: new THREE.Vector3() }, uPh: { value: new THREE.Vector3() }, uPath: { value: new THREE.Vector3(1, 0, 0) },
     uWeather: { value: new THREE.Vector4() }, uStreet: { value: new THREE.Vector4() }, uStrike: { value: new THREE.Vector4(0, 40, -100, 0) },
     uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uClock: { value: new THREE.Vector3(0, 0, 1) },
     uHue: { value: 0.3 }, uHeadScale: { value: 1 }, uSignLit: { value: 1 }, uNeon: { value: 0 },
@@ -1995,7 +2005,7 @@ export class WireEcho extends Base {
     cam.updateProjectionMatrix();
     cam.position.copy(this.camPos);
     cam.lookAt(this.camLook);
-    cam.rotateZ(Math.sin(t * 0.05) * 0.03 * (1 - near) + big * 0.02 * Math.sin(TAU * s / 32 + 0.8));
+    cam.rotateZ(Math.sin(t * 0.05) * 0.03 + big * 0.02 * Math.sin(TAU * s / 32 + 0.8));
     // the hit shakes it, for a beat
     if (story.chapter === 'drop') {
       const sh = 0.02 * Math.exp(-story.beatsIn * 1.6);
@@ -2052,8 +2062,9 @@ export class WireEcho extends Base {
     const ds = first || Math.abs(s - this.lastS) > 4 ? 0 : s - this.lastS;
     this.lastS = s;
     const roll = ds * SPEED * L.flow;
-    this.road = mod(this.road + roll, WORLD);
-    this.w.uPath.value.y = this.road;
+    this.road = mod(this.road + roll, GROUND);
+    this.w.uPath.value.y = mod(this.road, WORLD);
+    this.w.uPath.value.z = this.road;
     const rip = this.uRip.value;
     for (let i = 0; i < 4; i++) { rip[i * 4 + 1] -= roll; rip[i * 4 + 2] += dt; }
     let ring = 0;
@@ -2075,7 +2086,7 @@ export class WireEcho extends Base {
     this.uDeep.value = L.deep;
     this.uRainT.value = mod(this.uRainT.value + dt * L.fall, 4096);
     const vy = -13 * L.fall;
-    this.uFall.value.set(mod(this.uFall.value.x - vy * dt, 24 * 40), -vy * L.wind, vy, -L.flow * SPEED * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * int));
+    this.uFall.value.set(mod(this.uFall.value.x - vy * dt, FALL), -vy * L.wind, vy, -L.flow * SPEED * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * int));
     this.uSize.value = 90 * (U.uRes.value.y / 1080);
 
     // ---- Lightning, on the music's beat

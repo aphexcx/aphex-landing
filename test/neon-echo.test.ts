@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Look, TUBE_ORDER, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
+import { Look, TUBE_ORDER, WRAPS, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -534,6 +534,19 @@ test('Neon Echo brought in on a drop: the lightning is its entrance, all of it l
     assert.deepEqual([spill.toArray(), light.toArray()], [[2, 1, 0], [1, 0, 1, 1]], 'arrive ' + v);
     assert.equal((s as unknown as { bolts: unknown[] }).bolts.length, 1, 'and it strikes');
   }
+});
+
+test('Neon Echo: nothing jumps when a number of the world wraps', function () {
+  for (const [what, wrap, step] of WRAPS) assert.ok(Math.abs(wrap / step - Math.round(wrap / step)) < 1e-9, what + ': ' + wrap + ' is no multiple of ' + step);
+});
+
+test('Neon Echo, the camera\'s roll does not snap as a build is called off', function () {
+  let last: THREE.Quaternion | null = null, worst = 0;
+  play(140, 60, [['groove', 90, 0], ['build', 16, 0], ['groove', 8, 0]], function (s) {
+    if (last) worst = Math.max(worst, last.angleTo(s.camera.quaternion));
+    last = s.camera.quaternion.clone();
+  });
+  assert.ok(worst < 0.012, 'the largest turn in a frame: ' + worst.toFixed(4));
 });
 
 test('Neon Echo, the camera never runs into the world: clear of the poles on the open road, between the signs on the street, over the water', function () {
