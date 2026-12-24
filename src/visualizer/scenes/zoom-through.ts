@@ -106,6 +106,9 @@ function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 function smooth(x: number): number { const k = clamp01(x); return k * k * (3 - 2 * k); }
 function mix(a: number, b: number, k: number): number { return a + (b - a) * k; }
 
+/** From 0 to 1, softly at both ends. */
+function turnOf(x: number): number { const k = clamp01(x); return k * k * k * (10 + k * (6 * k - 15)); }
+
 /** Where the picture stands: a pure function of the story, so a chapter can be entered anywhere and held for ever. */
 export function poseOf(s: Readonly<Story>): Pose {
   const p = clamp01(s.p), inn = s.beatsIn > 0 ? s.beatsIn : 0;
@@ -223,8 +226,9 @@ export class Glide {
     } else this.age += db;
     if (this.from && this.age >= this.len) this.from = null;
     if (this.from) {
-      const x = this.age / this.len, k = x * x * x * (10 + x * (6 * x - 15));
-      for (const f of FIELDS) o[f] = mix(this.from[f], o[f], k);
+      const x = this.age / this.len, k = turnOf(x);
+      const lit = turnOf(o.ladder > this.from.ladder ? x / 0.4 : (x - 0.6) / 0.4); // lit before we look up at it, and until we have looked away
+      for (const f of FIELDS) o[f] = mix(this.from[f], o[f], f === 'ladder' || f === 'wide' ? lit : k);
     }
     this.shown = o;
     return o;

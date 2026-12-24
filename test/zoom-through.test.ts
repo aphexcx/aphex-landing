@@ -294,7 +294,7 @@ test('Zoom Through: any chapter can follow any other at any moment, with no jump
   // The most each number may move in one frame at 138 BPM and 60 frames a second (its own glide, its beat and its flow)
   const most: Array<[string, number, number]> = [
     ['uCamM', -1, 0.06], ['uFoc', 0, 0.01], ['uLight', 0, 0.2], ['uLight', 2, 0.05], ['uLight', 3, 0.05], ['uCore', 0, 0.03], ['uCore', 1, 0.05],
-    ['uHall', 0, 0.08], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
+    ['uHall', 0, 0.08], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.05], ['uLad', 2, 0.05],
     ['uBody', 0, 0.05], ['uBody', 1, 0.05], ['uBody', 2, 0.05], ['uFall', 1, 0.05], ['uFall', 2, 0.05], ['uGiant', 2, 0.02],
   ];
   for (const from of CHAPTERS) {
@@ -709,7 +709,7 @@ test('Zoom Through: a cue into the middle of a drop glides there, with no burst 
     let last = snap(pl.s);
     pl.play('drop', 6, 16, function (u, inn) {
       const at = from + ' to the drop\'s beat ' + inn.toFixed(2);
-      for (const [name, i, lim] of [['uGiant', 0, 0.03], ['uHall', 0, 0.08], ['uLad', 0, 0.03], ['uLight', 0, 0.2], ['uCore', 0, 0.03]] as Array<[string, number, number]>) {
+      for (const [name, i, lim] of [['uGiant', 0, 0.03], ['uHall', 0, 0.08], ['uLad', 0, 0.05], ['uLight', 0, 0.2], ['uCore', 0, 0.03]] as Array<[string, number, number]>) {
         assert.ok(Math.abs(u[name][i] - last[name][i]) <= lim, at + ': ' + name + '[' + i + '] moves ' + Math.abs(u[name][i] - last[name][i]).toFixed(3));
       }
       assert.ok(Math.max(...u.uCamM.map((x, j) => Math.abs(x - last.uCamM[j]))) <= 0.12, at + ': the camera jumps');
@@ -785,4 +785,16 @@ test('Zoom Through: on a very fine screen the haze takes fewer samples, never no
     assert.ok(w >= lo - 1e-9 && w <= hi + 1e-9, h + ' lines: ' + w);
   }
   U.uRes.value.copy(size);
+});
+
+test('Zoom Through: the turn is never dark: the ladder is lit before we look up at it, and until we have looked away', function () {
+  for (const [from, to] of [['groove', 'breakdown'], ['peak', 'breakdown'], ['breakdown', 'build'], ['breakdown', 'outro'], ['breakdown', 'groove']] as Array<[Chapter, Chapter]>) {
+    const g = new Glide();
+    g.step(told(from, 30, 64, 1), 0, false, true);
+    for (let i = 0; i <= 400; i++) {
+      const o = g.step(told(to, i / 25, 64, 1), i ? 1 / 25 : 0, i === 0, false);
+      // a third of the way round the nest has left the frame and the ladder is what there is to see
+      if (o.turn > 0.33) assert.ok(o.ladder > 0.6, from + ' to ' + to + ', ' + (i / 25).toFixed(2) + ' beats in: turned ' + o.turn.toFixed(2) + ', the ladder at ' + o.ladder.toFixed(2));
+    }
+  }
 });
