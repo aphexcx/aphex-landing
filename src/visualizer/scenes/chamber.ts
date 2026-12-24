@@ -472,7 +472,7 @@ float lineGlow(vec3 ro, vec3 rd, vec3 o, vec3 d, float tHit, out float along) {
 
 // The light in the door's seams at a radius u: the edge of each ring that has unlocked, and a thin line round the whole
 float seams(float u, out float near) {
-  float s = 0.7 * exp(-abs(u - RI) * 6.0) * (1.0 - smoothstep(1.0, 4.0, uDoor.y)); // round its edge, from the first beat
+  float s = 1.0 * exp(-abs(u - RI) * 6.0) * (1.0 - smoothstep(1.0, 4.0, uDoor.y)); // round its edge, from the first beat
   near = RI;
   float best = abs(u - RI);
   for (int i = 0; i < 4; i++) {
@@ -1557,7 +1557,7 @@ const HALL: HallLook = {
 /** The peak's four places to stand, one a phrase: before the logo, down in the crowd, beside it, high over the floor; then the same from the other side. */
 const STANDS: Array<Partial<HallLook>> = [
   {},
-  { y: 2.6, pitch: 0.20, yaw: -0.10, roll: 0.05, el: 0.22, az: -0.09, d: 9.4, rings: 0, beams: 1.4 },
+  { y: 2.6, pitch: 0.20, yaw: -0.10, roll: 0.05, el: 0.22, az: -0.09, d: 9.4, rings: 0, beams: 1.4, dance: 0.35 },
   { y: 8, pitch: 0.04, yaw: 0.46, roll: -0.07, el: 0.04, az: 0.28, turn: 0.62, d: 10.6, rings: 0.45 },
   { y: 23, pitch: -0.50, yaw: -0.08, roll: 0.03, el: -0.43, az: -0.06, turn: -0.15, d: 12, rings: 0.6, glass: 0.65 },
 ];
@@ -1927,7 +1927,7 @@ export class Chamber implements Scene {
     const out = f.own ? clamp(num(f.exit, 0), 0, 1) : 0, come = f.own ? 1 - clamp(num(f.arrive, 1), 0, 1) : 0;
     const dark = c === 'intro' ? 1 : 0;
     this.night = fresh ? dark : this.night + (dark - this.night) * ease(1.5, de);
-    const fk = smooth(out > 0 ? out : come * (1 - this.night));
+    const fk = smooth(out > 0 ? out : c === 'drop' ? 0 : come * (1 - this.night)); // (brought in on its own drop, the bang is its entrance)
     u.uFlood.value = fk * fk * fk;
     u.uBlack.value = out > 0 ? 1 : 1 - 0.6 * smooth(come) * this.night;
 
@@ -2214,7 +2214,7 @@ export class Chamber implements Scene {
     u.uLogoHallRot.value.setFromMatrix4(this.m4).multiply(this.back(u.uHallRot.value));
     u.uInHall.value = hallShare;
     u.uInlay.value = mix(0.5, L.inlay, hallShare);
-    const lamp = c === 'intro' ? 0.1 : 0.85;
+    const lamp = c === 'intro' ? mix(0.12, 0.85, smooth((this.open - 2.6) / 3)) : 0.85; // a dark shape in the first light, lit as the door opens
     this.lamp = n.fresh ? lamp : this.lamp + (lamp - this.lamp) * ease(1, n.de);
     u.uLogoLight.value = mix(this.lamp, L.light * this.dim, hallShare);
     this.bloom = mix(0.6, L.bloom, hallShare);
