@@ -1054,7 +1054,7 @@ export class DancingCubes implements Scene {
         this.poseFor = !changed ? 6 : ch === 'drop' ? 0.35 : ch === 'breakdown' || ch === 'outro' ? 8 : ch === 'peak' ? 6 : 4;
       }
       const got = ease((this.clock - this.poseAt) / this.poseFor);
-      for (const k of KEYS_OF) P[k] = lerp(Lf[k], W[k], got);
+      for (const k of KEYS_OF) P[k] = k === 'ld' || k === 'lw' ? Lf[k] * Math.pow(W[k] / Lf[k], got) : lerp(Lf[k], W[k], got); // (a distance by its ratio: an even zoom)
     }
     this.rise = (this.rise + step * (0.02 + 0.05 * clamp01(this.pose.water))) % 40; // (every mote rises a whole number of times in that)
     this.place(P, pos, hit, int);

@@ -269,7 +269,7 @@ function steps(s: DancingCubes, from: Chapter, to: Chapter, beats = 5): { move: 
     }
     for (const k of LIGHTS) assert.ok(s.pose[k] >= 0, from + ' to ' + to + ': ' + k + ' is ' + s.pose[k]);
     const w = logoShare(s);
-    if (n++) logo = Math.max(logo, Math.abs(w - share));
+    if (n++) logo = Math.max(logo, Math.abs(w - share) / Math.max(1, share)); // (wider than the picture: by its own measure, a zoom)
     share = w;
   };
   beat = play(s, from, beat, 0.12, { length: 32, at: 20, each: look }); // three frames, for a step to compare with
