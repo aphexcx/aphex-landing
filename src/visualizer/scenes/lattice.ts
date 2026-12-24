@@ -1009,7 +1009,7 @@ export class Lattice implements Scene {
         w[K.R] = 66 - 30 * q; w[K.OX] = 2.2 * Math.sin(t * 0.13) * (1 - p) + sx * 0.5 * p; w[K.OY] = 1.6 + 1.2 * Math.sin(t * 0.11 + 1) * (1 - p) + sy * 0.5 * p;
         w[K.LY] = -2.2 * (1 - q); w[K.ROLL] = 0.10 * Math.sin(t * 0.07); w[K.FOC] = 1.15;
         w[K.SPACE] = 1 - 0.85 * ss(0.35, 1, p); w[K.FOG] = 0.004 + 0.026 * q; w[K.CORE] = 0.45 + 0.5 * p;
-        w[K.LI] = 1; w[K.FACE] = 0.8 * p; w[K.SUNH] = -0.22 + 0.08 * p; w[K.DEEP] = 7.5; w[K.RAILS] = p * p; w[K.DUST] = 0.6; w[K.DRIVE] = 0.6; w[K.YAW] = c[LOOK.YAW] * p;
+        w[K.LI] = 1; w[K.FACE] = 0.8 * p; w[K.SUNH] = -0.22 + 0.08 * p; w[K.DEEP] = 7.5; w[K.RAILS] = 0.5 * p * p; w[K.DUST] = 0.6; w[K.DRIVE] = 0.6; w[K.YAW] = c[LOOK.YAW] * p;
         break;
       }
       case 'groove':
@@ -1030,7 +1030,7 @@ export class Lattice implements Scene {
         const q = clamp01(p / 0.86), turnIn = Math.pow(q, 1.7), sweep = turnIn * turnIn * (3 - 2 * turnIn);
         const dive = clamp01((p - 0.62) / 0.38);
         w[K.HW] = lerp(13, 4.2, ss(0.45, 1, p)); w[K.CHX] = lerp(13, 3.4, ss(0.6, 1, p)); w[K.CHY] = lerp(8, 3.4, ss(0.6, 1, p)); w[K.CHL] = lerp(34, 8, ss(0.6, 1, p));
-        w[K.LAMPS] = 0.85; w[K.NEAR] = 0.85 * (1 - ss(0.8, 1, p)); w[K.SUNH] = -0.06; w[K.CLEAR] = 10 - 7 * p; w[K.DEEP] = 60 - 45 * ss(0.93, 1, p); w[K.OUT] = 1 - ss(0.93, 1, p); w[K.SPACE] = 1 - 0.8 * ss(0.9, 1, p); w[K.MOUTH] = 7 + 2 * p; w[K.FOG] = 0.0012 + 0.006 * ss(0.85, 1, p);
+        w[K.LAMPS] = 0.85; w[K.NEAR] = 0.85 * (1 - ss(0.8, 1, p)); w[K.SUN] = -0.53 - 0.75 * p; w[K.SUNH] = -0.06; w[K.CLEAR] = 10 - 7 * p; w[K.DEEP] = 60 - 45 * ss(0.93, 1, p); w[K.OUT] = 1 - ss(0.93, 1, p); w[K.SPACE] = 1 - 0.8 * ss(0.9, 1, p); w[K.MOUTH] = 7 + 2 * p; w[K.FOG] = 0.0012 + 0.006 * ss(0.85, 1, p);
         w[K.PHI] = this.turnTo - (this.turnTo - this.turnFrom) * (1 - sweep); w[K.EL] = 0.34 * (1 - ss(0, 0.85, p));
         w[K.R] = lerp(102, 74, p) - 46 * Math.pow(dive, 2.4); w[K.ROLL] = -0.35 * Math.sin(Math.PI * ss(0.15, 0.9, p)); w[K.FOC] = lerp(1.12, 0.86, p * p);
         w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.012 + 0.14 * p * p; w[K.HEART] = (0.45 + 0.9 * p) * (1 - 0.8 * ss(0.7, 0.95, p)); w[K.CORE] = 0.85 + 0.6 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
@@ -1397,10 +1397,10 @@ export class Lattice implements Scene {
               const q = (j * 8 + (gx < 0 ? 1 : 0) + (y0 < 0 ? 2 : 0) + (z0 < 0 ? 4 : 0)) * 4;
               let bx = FACET_Q[q], by = FACET_Q[q + 1], bz = FACET_Q[q + 2], bq = FACET_Q[q + 3];
               if (best < 0) { // outside the cut: a belt of them round the crystal
-                const w = a1 * TAU + belt * (1.4 - 0.6 * a2), rr = lerp(72 + 22 * Math.sqrt(a2), 20, call * call), bh2 = (a3 - 0.5) * 2.4;
+                const w = a1 * TAU + belt * (1.4 - 0.6 * a2), rr = lerp(72 + 22 * Math.sqrt(a2), 40, ss(0, 0.55, call)), bh2 = (a3 - 0.5) * 2.4;
                 const cx = Math.cos(w) * rr, cz = Math.sin(w) * rr;
                 x = lerp(x, cx * beltC - bh2 * beltS, oo); y = lerp(y, cx * beltS + bh2 * beltC, oo); z = lerp(z, cz, oo);
-                sc = lerp(sc, a4 < 0.36 ? (0.35 + 0.8 * a4) * ends : 0, oo) * (1 - ss(0.75, 0.92, call));
+                sc = lerp(sc, a4 < 0.36 ? (0.35 + 0.8 * a4) * ends : 0, oo) * (1 - ss(0.25, 0.55, call));   // (a build draws it in, and it is gone before it could cross the heart)
                 const tu = t * (0.2 + 0.6 * a3) + a4 * TAU; bx = Math.sin(tu) * 0.25; by = Math.sin(w * 0.5 + 0.8); bz = 0; bq = Math.cos(w * 0.5 + 0.8);
                 dim = lerp(dim, 0.22, oo); path = 1;
               } else {
@@ -1451,7 +1451,7 @@ export class Lattice implements Scene {
               if (wB > 0.003) {
                 const sn = fsin(t * (0.7 + 1.5 * a3) + a4 * 40), lamp = sn > 0 ? sn * sn * sn * sn * sn * sn * clamp01((lamps - a1) * 12) : 0;
                 const w = 0.5 + 0.5 * fsin(x * 0.055 + y * 0.09 - z * 0.05 + t * 0.55), ww = w * w * w * w;
-                L += wB * deep * (0.05 + 2.0 * lamp + (0.35 + 0.7 * lamps) * ww + 0.7 * T.vocal * a2); F += wB * deep * (0.95 * lamp + 0.22 * ww);
+                L += wB * deep * (0.05 + 0.7 * inside + 2.0 * lamp + (0.35 + 0.7 * lamps) * ww + 0.7 * T.vocal * a2); F += wB * deep * (0.95 * lamp + 0.22 * ww);
                 if (a2 < 0.35 + 0.3 * Math.min(1, T.drops)) tint = lerp(tint, 1, wB);
               }
               if (wD > 0.003) {
@@ -1495,7 +1495,7 @@ export class Lattice implements Scene {
                 x += share * (wx * tipC - h * tipS); y += share * (wx * tipS + h * tipC + wz * 0.22); z += share * (wz - 6);
               } else {
                 // two arms of them come at us in a great spiral, and past us
-                const u = a3 * 2.2 + tau * 0.42, f = u - Math.floor(u), an = (i & 1 ? Math.PI : 0) + (a1 + a4 - 1) * 0.75 + f * 7.5 - tau * 0.9, rr = 11 + 9 * a2 + 4 * f;
+                const u = a3 * 2.2 + tau * 0.42, f = u - Math.floor(u), an = (i & 1 ? Math.PI : 0) + (a1 + a4 - 1) * 0.55 + f * 7.5 - tau * 0.9, rr = 12 + 6 * a2 + 5 * f;
                 x += share * fcos(an) * rr * 1.35 * br2; y += share * fsin(an) * rr * 0.8 * br2; z += share * (-95 + f * 128);
                 ends2 = Math.min(ends2, 1 - Math.min(1, share * 20) * (1 - ss(0, 0.08, f) * (1 - ss(0.95, 1, f))));
               }
