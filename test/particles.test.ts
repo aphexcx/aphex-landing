@@ -137,13 +137,13 @@ function sound(s: Show, what: string): void {
 }
 /** Where each chapter comes to rest (two decimals). */
 const RESTS_AT: Record<Chapter, Partial<ReturnType<typeof at>>> = {
-  intro: { ash: 0.24, big: 1, fire: 0, wings: 0, fill: 0.3 },
+  intro: { ash: 0.24, big: 1, fire: 0, wings: 0, fill: 0.4 },
   groove: { ash: 0.07, storm: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0, fill: 1, rise: 0, rage: 0, cool: 0 },
   breakdown: { ash: 1, storm: 0, fire: 0, coal: 0, wings: 0, rise: 1 },
   build: { ash: 1, storm: 1, tight: 1, fire: 0, wings: 0 },
   drop: { ash: 0, storm: 0, point: 0, big: 2.4, fire: 1, wings: 0.42 },
   peak: { ash: 0, storm: 0, big: 2.4, fire: 1, coal: 0, wings: 1, fold: 0, rage: 1 },
-  outro: { ash: 0, big: 2.4, fire: 0.12, coal: 1, wings: 1, fold: 1, rage: 0, cool: 0.92 },
+  outro: { ash: 0, big: 2.4, fire: 0.07, coal: 1, wings: 1, fold: 1, rage: 0, cool: 0.92 },
 };
 function restsAt(s: Show, ch: Chapter, what: string): void {
   const x = at(s), want = RESTS_AT[ch];
