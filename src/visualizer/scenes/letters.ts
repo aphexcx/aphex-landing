@@ -38,6 +38,7 @@ const HALL_H = 46;
 const HALL_GAP = 16;        // from pillar to pillar
 const HALL_ROWS = 9;
 const DOOR_Z = -112;
+const FAR_Z = -175;         // outside, another A of light stands on the horizon, and is never reached
 const HALL_GONE = 160;      // travelled this far, all of the hall is behind the camera
 
 // The open world
@@ -129,7 +130,7 @@ float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a
  */
 const LIGHT = /* glsl */ `
 uniform vec3 uHorizon, uSun, uKeyCol, uStripCol, uDoorCol, uFogCol;
-uniform float uOpen, uKey, uStrip, uDoor, uHallD, uHallUp, uSlide, uSkyL, uFogDen;
+uniform float uOpen, uKey, uStrip, uDoor, uDoorZ, uHallD, uHallUp, uSlide, uSkyL, uFogDen;
 vec3 lightFrom(vec3 ro, vec3 rd, float r) {
   vec3 c = uKeyCol * uKey * (0.012 + 0.03 * max(rd.y, 0.0));
   if (rd.z > 0.03) {
@@ -159,8 +160,8 @@ vec3 lightFrom(vec3 ro, vec3 rd, float r) {
     float in_ = step(${(DOOR_Z + 4).toFixed(1)}, z) * step(z, 30.0) * step(${FY}, q.y) * (1.0 - smoothstep(${(HALL_H * 0.5).toFixed(1)}, ${HALL_H.toFixed(1)}, q.y / max(uHallUp, 0.01)));
     c += uStripCol * uStrip * exp(-sq(cell / w)) * min(1.0, 0.3 / w) * 2.2 * in_ * exp(-t * 0.012);
   }
-  if (uHallUp > 0.01 && rd.z < -0.03) {
-    float t = (${DOOR_Z.toFixed(1)} + uHallD - ro.z) / rd.z;
+  if (uDoor > 0.001 && rd.z < -0.03) {
+    float t = (uDoorZ - ro.z) / rd.z;
     if (t > 0.0) {
       vec2 q = vec2(abs(ro.x + rd.x * t), ro.y + rd.y * t - ${FY}) / ${(240 * GATE_PX).toFixed(2)};
       float w = 0.02 + r * 0.5;
@@ -214,7 +215,8 @@ uniform vec2 uPoly[6];     // the bar's outline about its centre
 uniform vec2 uMate[6];     // the other stroke of the X, about this one's centre
 uniform vec3 uBody, uEdge, uSweepCol, uWinCol, uGridCol;
 uniform vec2 uHome, uSweep, uScan;
-uniform float uSelf, uPair, uPulse, uGlow, uWin, uHeat, uChill, uTime, uScroll, uGridL;
+uniform float uSelf, uPair, uPulse, uGlow, uWin, uHeat, uTime, uScroll, uGridL;
+uniform vec2 uChill;
 varying vec3 vOP;
 varying vec3 vON;
 varying vec3 vWP;
@@ -318,19 +320,22 @@ void main() {
   float plate = lh(ci + floor(uSelf) * 7.0 + 3.0);
   vec2 ce = min(cf, 1.0 - cf) * cell;
   float seam = (1.0 - smoothstep(0.003, 0.003 + px * 1.5, min(ce.x, ce.y))) * (1.0 - smoothstep(0.02, 0.08, px));
-  vec2 wc = vec2(0.029, 0.0225);
+  vec2 wc = vec2(0.0207, 0.012);
   vec2 wi = floor(sp / wc), wf = fract(sp / wc);
   float wr = lh(wi + 11.0 + floor(uSelf) * 3.0);
-  float pane = smoothstep(0.18, 0.3, wf.x) * smoothstep(0.18, 0.3, 1.0 - wf.x) * smoothstep(0.25, 0.4, wf.y) * smoothstep(0.25, 0.4, 1.0 - wf.y);
-  float lit = step(0.72, wr) * (0.35 + 0.65 * lh(wi + 29.0)) * (0.8 + 0.2 * sin(uTime * (0.5 + wr) + wr * 50.0));
+  float pane = smoothstep(0.12, 0.2, wf.x) * smoothstep(0.12, 0.2, 1.0 - wf.x) * smoothstep(0.28, 0.4, wf.y) * smoothstep(0.28, 0.4, 1.0 - wf.y);
+  float storey = 0.25 + 0.75 * lh(vec2(floor(wi.x / 5.0) + floor(uSelf) * 5.0, wi.y));          // whole runs of a floor are lit together
+  float lit = step(0.80 - 0.35 * step(0.7, storey), wr) * (0.25 + 0.75 * lh(wi + 29.0)) * (0.85 + 0.15 * sin(uTime * (0.4 + wr) + wr * 50.0));
   float wfade = 1.0 - smoothstep(0.35, 1.1, px / wc.y);
-  float win = mix(0.05, pane * lit, wfade) * step(0.42, plate) * side * (1.0 - seam);
+  float upright = 1.0 - 0.9 * step(0.7, abs(n.y));                                              // roofs have few
+  float win = mix(0.035, pane * lit, wfade) * step(0.38, plate) * side * upright * (1.0 - seam);
+  float vent = step(plate, 0.2) * side * (1.0 - smoothstep(0.004, 0.012, px)) * smoothstep(0.3, 0.6, abs(fract(sp.y / 0.011) - 0.5) * 2.0);
   // the faces carry a few plates too, seen only from close by
   vec2 cc = vOP.xy + uHome + 9.0;
   vec2 ce2 = abs(fract(cc / vec2(0.41, 0.137)) - 0.5) * vec2(0.41, 0.137);
   float close = 1.0 - smoothstep(0.004, 0.012, px);
   float faceSeam = (1.0 - smoothstep(0.0015, 0.0015 + px, min(0.205 - ce2.x, 0.0685 - ce2.y))) * inner * close;
-  float faceWin = pane * step(0.93, wr) * inner * close;
+  float faceWin = pane * step(0.965, wr) * inner * close;
 
   vec3 bent = normalize(N + vec3(0.0, 1.0, 0.0) * scratch * 0.075 * cap + (lh(ci + 5.0) - 0.5) * 0.012 * side * V);
   vec3 R = reflect(-V, bent);
@@ -339,13 +344,13 @@ void main() {
   float fr = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
   vec3 col = refl * mix(uBody, vec3(1.0), fr);
   col *= 1.0 - 0.75 * groove - 0.6 * seam * side - 0.5 * faceSeam;
-  col *= 1.0 - 0.10 * side * plate;
+  col *= (1.0 - 0.10 * side * plate) * (1.0 - 0.55 * vent);
 
   // Light of its own. Hot metal that cools (uHeat) glows in patches, and a shiver runs its light along the word (uChill)
   float patch_ = 1.0 - uHeat * (0.75 - 1.1 * vnoise((vOP.xy + uHome) * 2.6 + vec2(uTime * 0.13, -uTime * 0.09)));
   float pulse = 1.0 + 1.5 * uPulse;
   float along = vWP.x * 0.2;
-  float chill = uChill * exp(-sq(along + 1.0 - uScan.x * 2.4) * 9.0);
+  float chill = uChill.y * exp(-sq(along + 1.0 - uChill.x * 2.9) * 9.0);
   vec3 e = uEdge * uGlow * pulse * max(patch_, 0.08) * (1.0 + 3.0 * chill);
   col += e * (bev * 0.5 + inlay * 1.35 + halo * 0.07);
   float sz = vOP.z / ${DEPTH.toFixed(2)} + 0.5;
@@ -548,7 +553,7 @@ void main() {
 
 const HALL_FS = /* glsl */ `
 uniform vec3 uWordCol;
-uniform float uWord, uHallD, uChaseAt, uChase, uStrip, uDoor, uFogDen, uLit;
+uniform float uWord, uDoorZ, uChaseAt, uChase, uStrip, uDoor, uFogDen, uLit;
 uniform vec3 uStripCol, uDoorCol, uFogCol;
 varying vec3 vWP;
 varying vec3 vN;
@@ -569,7 +574,7 @@ void main() {
   float board = 1.0 - smoothstep(0.02, 0.02 + px, abs(fract(sp.y / 3.0) - 0.5) * 3.0);
   float alb = (0.45 + 0.6 * stain) * (0.8 + 0.4 * pore) * (1.0 - 0.6 * board);
   // lit by the A at the hall's end, by the word, by its own slit
-  vec3 toDoor = vec3(0.0, 14.0, ${DOOR_Z.toFixed(1)} + uHallD) - vWP;
+  vec3 toDoor = vec3(0.0, 14.0, uDoorZ) - vWP;
   vec3 dd = toDoor / max(length(toDoor), 1e-3);
   float fall = 1.0 / (1.0 + dot(toDoor, toDoor) * 0.0006);
   vec3 col = uDoorCol * uDoor * max(dot(N, dd), 0.0) * fall * 0.5;
@@ -1244,10 +1249,9 @@ function standsOf(shapes: PieceShape[]): Stand[] {
  * - The exit, from any chapter: the word comes undone. Its bars drift up and away into the dark, turning slowly;
  *   the stage goes out part by part over the move (the beams, then the hall and the gates, the floor, the sky, last the
  *   chrome's own light) and the word's hologram, left behind, glows on: the logo in the dark.
- * - The entrance: the bars fly in from round the camera, faster and faster, the outer letters landing first and the
- *   H last when the move has beats for it, each landing turning its part of the stage on, out of the dark. Into the
- *   intro they fall out of the dark on to the floor instead, and lie there. On a drop the whole stage is on from the
- *   first frame and the camera's lens is wide, closing as they land.
+ * - The entrance: the page fades the stage in, lit and empty, and then the bars fly in from round the camera, faster and
+ *   faster, the outer letters landing first and the H last when the move has beats for it. Into the intro they fall out
+ *   of the dark on to the floor instead, and lie there. On a drop the camera's lens is wide, closing as they land.
  */
 export class OwnMove {
   drift = 0;            // the exit: how far the word has come undone (eased), 0..1
@@ -1305,14 +1309,8 @@ export class OwnMove {
       this.lit[g] = 0.8 * (u < 1 ? smooth(0.8, 1, u) : Math.exp(-(ar - L) * Math.max(f.moveBeats, 1) * 3));
     }
     this.home = 1 - out;
-    if (f.moment === 'drop') { this.punch = out * out; this.ghost = 0.45 * out; return; }
-    if (f.story.chapter !== 'intro') this.ghost = 0.45 * out;
-    // the stage comes on with the landings, from the dark the hand-over left
-    this.beams = 0.08 + 0.92 * smooth(0.6, 1, this.land[0]);
-    this.gates = 0.08 + 0.92 * smooth(0.6, 1, this.land[1]);
-    this.floor = this.gates;
-    this.sky = 0.4 + 0.6 * smooth(0.6, 1, this.land[2]);
-    this.chrome = 0.25 + 0.75 * smooth(0.6, 1, this.land[2]);
+    this.ghost = f.story.chapter === 'intro' ? 0 : 0.45 * out;
+    if (f.moment === 'drop') this.punch = out * out;
   }
 }
 
@@ -1347,9 +1345,10 @@ export const THROWS: number[][] = [
 
 /** When the intro's bars get up: the first one's beat, the beats between one and the next, how long each is on its way. */
 export function introPlan(beats: number): { first: number; gap: number; fly: number } {
-  const fly = beats < 24 ? 2 : 3, first = beats < 24 ? 0 : 1;
-  const gap = Math.max(0.5, Math.min(8, (beats - fly - 1) / (PIECES - 1)));
-  return { first, gap: gap >= 1 ? Math.floor(gap) : 0.5, fly };
+  // (after another show the scene's first beats are its fade in and its bars falling on to the floor)
+  const fly = beats < 24 ? 2 : 3, first = Math.max(0, Math.min(beats < 24 ? 7 : 8, Math.floor(beats - fly - 6.5)));
+  const gap = Math.max(0.5, Math.floor(2 * (beats - fly - first - 0.5) / (PIECES - 1)) / 2);
+  return { first, gap: gap >= 3 ? Math.min(8, Math.floor(gap)) : gap, fly };
 }
 
 /** The beats of a build of this length on which A, P, H and E lock: on bar lines when it is long, with room left for the X. */
@@ -1405,7 +1404,8 @@ export class Bars {
   private wholeTurn = false;  // this beat's throw turns its letter once round (whole or not at all)
   private locks = [NaN, NaN, NaN, NaN];   // the story beat each letter's bars left the ring on
   private held = [NaN, NaN, NaN, NaN, NaN];   // how far the ring had turned when a letter's bars left it (NaN: they have not)
-  private rose: boolean[] = [];
+  private rose: boolean[] = [];     // the intro: which have left the floor, and which are home
+  private home: boolean[] = [];
   private a = pose();
   private b = pose();
   private v = new THREE.Vector3();
@@ -1415,7 +1415,7 @@ export class Bars {
 
   constructor(private shapes: PieceShape[]) {
     for (let i = 0; i < shapes.length; i++) {
-      this.shown.push(pose()); this.aim.push(pose()); this.off.push(pose()); this.rose.push(false);
+      this.shown.push(pose()); this.aim.push(pose()); this.off.push(pose()); this.rose.push(false); this.home.push(false);
       copyPose(this.shown[i], { p: shapes[i].home, q: new THREE.Quaternion(), s: 1 });
     }
   }
@@ -1452,6 +1452,7 @@ export class Bars {
     if (fresh || jumped || newBeat) this.wholeTurn = m.amp >= 0.5;
 
     this.move(s, m, db, newBeat);
+    if (s.chapter === 'intro') this.getUp(s);
     if (turned && s.chapter === 'drop' && !fresh) this.hit('drop', -1, 1);
     else if (newBeat) this.onBeat(s, m, variant);
 
@@ -1511,7 +1512,10 @@ export class Bars {
     }
     if (s.chapter === 'intro') {
       const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
-      for (let i = 0; i < this.shapes.length; i++) this.rose[i] = s.beatsIn > plan.first + this.shapes[i].order * plan.gap + 0.05;
+      for (let i = 0; i < this.shapes.length; i++) {
+        const at = plan.first + this.shapes[i].order * plan.gap;
+        this.rose[i] = s.beatsIn > at + 0.05; this.home[i] = s.beatsIn > at + plan.fly + 0.05;
+      }
     }
   }
 
@@ -1545,17 +1549,20 @@ export class Bars {
     }
   }
 
+  /** The intro: the bars whose turn it is leave the floor, others come home (some of them between two beats). */
+  private getUp(s: Readonly<Story>): void {
+    const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
+    for (let i = 0; i < this.shapes.length; i++) {
+      const p = this.shapes[i], at = plan.first + p.order * plan.gap;
+      if (!this.rose[i] && s.beatsIn >= at) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
+      if (!this.home[i] && s.beatsIn >= at + plan.fly) { this.home[i] = true; this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 }); }
+    }
+  }
+
   /** A new beat: what lands on it. */
   private onBeat(s: Readonly<Story>, m: Music, variant: number): void {
-    if (s.chapter === 'intro') {
-      const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
-      for (let i = 0; i < this.shapes.length; i++) {
-        const p = this.shapes[i], at = plan.first + p.order * plan.gap;
-        if (!this.rose[i] && s.beatsIn >= at - 0.05) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
-        if (Math.abs(s.beatsIn - at - plan.fly) < 0.5) this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 });
-      }
-      this.hit('beat', -1, 0.4 * m.amp);
-    } else if (s.chapter === 'groove') {
+    if (s.chapter === 'intro') this.hit('beat', -1, 0.4 * m.amp);
+    else if (s.chapter === 'groove') {
       const row = THROWS[mod(variant, THROWS.length)], n = mod(m.index, 16);
       const was = row[mod(n - 1, 16)];
       for (let l = 0; l < 5; l++) if (was & (1 << l)) this.hit('land', l, 0.7 * m.amp);
@@ -1800,15 +1807,16 @@ export interface Stage {
   ghost: number;    // the hologram of the word
   chips: number;
   calm: number;     // the floor is still water
+  ring: number;     // the ring of light that runs over the floor on every kick
 }
 const STAGES: Record<Chapter, Stage> = {
-  intro:     { edge: 0.4,  heat: 0, win: 0.12, key: 0.45, door: 0.35, strip: 0.0,  chase: 0.3, lit: -1, word: 0.3, beams: 0.25, grid: 0,    gates: 0.1,  sky: 0.35, stars: 0.6, mist: 0.9, haze: 1.3,  dust: 0.6, trail: 0, ghost: 0.05, chips: 0,   calm: 0.9 },
-  groove:    { edge: 0.85, heat: 0, win: 0.3,  key: 0.6,  door: 0.8,  strip: 0.6,  chase: 1,   lit: 9,  word: 0.9, beams: 0.5,  grid: 0.15, gates: 0.35, sky: 0.6,  stars: 0.3, mist: 0.45, haze: 1, dust: 0.8, trail: 0, ghost: 0.08, chips: 0,   calm: 0.5 },
-  breakdown: { edge: 0.42, heat: 0, win: 1,    key: 1.15, door: 0.9,  strip: 0.4,  chase: 0,   lit: 9,  word: 0.2, beams: 0.35, grid: 0.03, gates: 0.22, sky: 0.55, stars: 1,   mist: 1, haze: 3.2,    dust: 1,   trail: 0, ghost: 0,    chips: 1,   calm: 1 },
-  build:     { edge: 0.6,  heat: 0, win: 0.6,  key: 0.5,  door: 0.5,  strip: 0.3,  chase: 1,   lit: 9,  word: 0.4, beams: 0.3,  grid: 0.1,  gates: 0.25, sky: 0.45, stars: 0.6, mist: 0.6, haze: 1.2,  dust: 1,   trail: 0, ghost: 0.5,  chips: 1,   calm: 0.4 },
-  drop:      { edge: 0.95, heat: 0, win: 0.45, key: 1,    door: 1.4,  strip: 1.2,  chase: 0.6, lit: 9,  word: 1.6, beams: 0.9,  grid: 0.8,  gates: 1,    sky: 1,    stars: 0.2, mist: 0.12, haze: 1, dust: 1,   trail: 0, ghost: 0.35, chips: 1,   calm: 0 },
-  peak:      { edge: 0.85, heat: 0, win: 0.45, key: 0.9,  door: 1.2,  strip: 1,    chase: 0.6, lit: 9,  word: 1,   beams: 1,    grid: 1,    gates: 1,    sky: 1,    stars: 0.3, mist: 0.12, haze: 1, dust: 1,   trail: 1, ghost: 0.35, chips: 0.3, calm: 0 },
-  outro:     { edge: 0.5,  heat: 1, win: 0.3,  key: 0.36, door: 0.4,  strip: 0.14, chase: 0.4, lit: 9,  word: 0.4, beams: 0.12, grid: 0.05, gates: 0.14, sky: 0.4,  stars: 0.9, mist: 0.85, haze: 1.8, dust: 0.5, trail: 0, ghost: 0.03, chips: 0.2, calm: 1 },
+  intro:     { edge: 0.4,  heat: 0, win: 0.12, key: 0.45, door: 0.35, strip: 0.0,  chase: 0.3, lit: -1, word: 0.3, beams: 0.25, grid: 0,    gates: 0.1,  sky: 0.35, stars: 0.6, mist: 0.9, haze: 1.3,  dust: 0.6, trail: 0, ghost: 0.05, chips: 0,   calm: 0.9, ring: 0.5 },
+  groove:    { edge: 0.85, heat: 0, win: 0.3,  key: 0.6,  door: 0.8,  strip: 0.6,  chase: 1,   lit: 9,  word: 0.9, beams: 0.5,  grid: 0.15, gates: 0.35, sky: 0.6,  stars: 0.3, mist: 0.45, haze: 1, dust: 0.8, trail: 0, ghost: 0.08, chips: 0,   calm: 0.5, ring: 1 },
+  breakdown: { edge: 0.42, heat: 0, win: 1,    key: 1.15, door: 0.9,  strip: 0.4,  chase: 0,   lit: 9,  word: 0.2, beams: 0.35, grid: 0.03, gates: 0.34, sky: 0.95, stars: 1,   mist: 1, haze: 3.2,    dust: 1,   trail: 0, ghost: 0,    chips: 1,   calm: 1, ring: 0 },
+  build:     { edge: 0.6,  heat: 0, win: 0.6,  key: 0.5,  door: 0.5,  strip: 0.3,  chase: 1,   lit: 9,  word: 0.4, beams: 0.3,  grid: 0.1,  gates: 0.25, sky: 0.45, stars: 0.6, mist: 0.6, haze: 1.2,  dust: 1,   trail: 0, ghost: 0.5,  chips: 1,   calm: 0.4, ring: 1 },
+  drop:      { edge: 0.8,  heat: 0, win: 0.45, key: 0.9,  door: 0.95,  strip: 1.0,  chase: 0.6, lit: 9,  word: 1.4, beams: 0.7,  grid: 0.8,  gates: 1,    sky: 1,    stars: 0.2, mist: 0.12, haze: 1, dust: 1,   trail: 0, ghost: 0.35, chips: 1,   calm: 0, ring: 1 },
+  peak:      { edge: 0.75, heat: 0, win: 0.45, key: 0.85, door: 0.5,  strip: 1,    chase: 0.6, lit: 9,  word: 1,   beams: 0.65,    grid: 1,    gates: 1,    sky: 1,    stars: 0.3, mist: 0.12, haze: 1, dust: 1,   trail: 1, ghost: 0.35, chips: 0.1, calm: 0, ring: 1 },
+  outro:     { edge: 0.5,  heat: 1, win: 0.3,  key: 0.36, door: 0.4,  strip: 0.14, chase: 0.4, lit: 9,  word: 0.4, beams: 0.12, grid: 0.05, gates: 0.14, sky: 0.4,  stars: 0.9, mist: 0.85, haze: 1.8, dust: 0.5, trail: 0, ghost: 0.03, chips: 0.2, calm: 1, ring: 0.5 },
 };
 const LIGHTS = Object.keys(STAGES.groove) as Array<keyof Stage>;
 
@@ -1964,7 +1972,7 @@ export class Letters extends Base {
   private lightU = {
     uHorizon: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uKeyCol: { value: new THREE.Color() },
     uStripCol: { value: new THREE.Color() }, uDoorCol: { value: new THREE.Color() }, uFogCol: { value: new THREE.Color() },
-    uOpen: { value: 0 }, uKey: { value: 0 }, uStrip: { value: 0 }, uDoor: { value: 0 }, uHallD: { value: 0 }, uHallUp: { value: 1 },
+    uOpen: { value: 0 }, uKey: { value: 0 }, uStrip: { value: 0 }, uDoor: { value: 0 }, uDoorZ: { value: DOOR_Z }, uHallD: { value: 0 }, uHallUp: { value: 1 },
     uSlide: { value: 0 }, uSkyL: { value: 0 }, uFogDen: { value: 0.0075 },
   };
   private barU = {
@@ -1972,7 +1980,7 @@ export class Letters extends Base {
     uBody: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() }, uSweepCol: { value: new THREE.Color() },
     uWinCol: { value: new THREE.Color() }, uGridCol: { value: new THREE.Color() },
     uSweep: { value: new THREE.Vector2(-20, 0) }, uScan: { value: new THREE.Vector2(0, 0) },
-    uGlow: { value: 1 }, uWin: { value: 0 }, uHeat: { value: 0 }, uChill: { value: 0 }, uPair: { value: 1 },
+    uGlow: { value: 1 }, uWin: { value: 0 }, uHeat: { value: 0 }, uChill: { value: new THREE.Vector2(0, 0) }, uPair: { value: 1 },
     uScroll: { value: 0 }, uGridL: { value: 0 },
   };
 
@@ -1989,6 +1997,9 @@ export class Letters extends Base {
   private thud = [false, false, false];
   private amp = 0;
   private voice = 0;                 // a voice that sounds, softened: the windows and the A at the end answer it
+  private twin = 0;                  // from the second drop on there are gates between the gates
+  private whirl = 0;                 // how fast the build's ring goes, softened as it ends
+  private blast = 0;                 // how much of the chips' place is the drop's
   private near = 0;                  // how nearly the breakdown's bars are the word again, softened
   private stage: Stage = Object.assign({}, STAGES.groove);
   private want: Stage = Object.assign({}, STAGES.groove);
@@ -1996,6 +2007,7 @@ export class Letters extends Base {
   private pace = 0;
   private hallD = 0;                 // how far the hall has run past
   private up = 1;                    // how far it stands
+  private farA = 0;                  // how far the A on the horizon outside is lit
   private lift = 0;                  // how far the dust has risen
   private shake = 0;
   private knock = 0;                 // the last big hit, decaying: the lens streak, the hologram, the shock on the floor
@@ -2220,6 +2232,7 @@ export class Letters extends Base {
     this.rips.forEach(function (r) { r.amt = 0; r.at = -99; });
     this.waves.forEach(function (w) { w.h = 0; w.at = -99; });
     (this.ghostU.uMissing.value as number[]).fill(0);
+    this.blast = this.whirl = 0;
     this.shake = this.knock = this.lift = this.pace = this.dist = this.hallD = 0;
     this.knockAt = this.dropAt = this.sweepAt = -99;
     this.slot = this.rip = this.wave = 0;
@@ -2330,6 +2343,7 @@ export class Letters extends Base {
     this.dist = mod(this.dist + go, DIST_WRAP);
     if (inside) {
       if (this.hallD > 0) { this.up -= db / 2; if (this.up <= 0 || this.hallD > HALL_GONE) { this.up = 0; this.hallD = 0; } }
+      else if (this.up <= 0 && this.farA > 0) this.farA = Math.max(0, this.farA - db / 2);   // the A outside goes out first
       else this.up = Math.min(1, this.up + db / 5);
     } else if (this.up > 0) {
       if (s.chapter === 'drop' || s.chapter === 'peak') this.hallD += go;
@@ -2338,6 +2352,9 @@ export class Letters extends Base {
       else if (s.chapter !== 'drop' && s.chapter !== 'peak') this.up = Math.max(0, this.up - db / 3);
     }
     if (this.up <= 0) this.hallD = 0;
+    if (fresh) this.farA = this.up <= 0 ? 1 : 0;
+    else if (this.up > 0) this.farA = 0;
+    else if (!inside) this.farA = Math.min(1, this.farA + db / 8);
   }
 
   /** What happened to the word on this frame: sparks, rings on the water, the heaving floor, the edges' flash. */
@@ -2460,20 +2477,22 @@ export class Letters extends Base {
     const since = beats - this.knockAt;
     const boom = since >= 0 ? this.knock * mv.home : 0;
     const sinceDrop = beats - this.dropAt;
-    const bang = s.chapter === 'drop' && sinceDrop >= 0 ? mv.home : 0;
+    const bang = sinceDrop >= 0 ? mv.home : 0;
     const white = this.tmpC;
 
     // ---- What the chrome and the walls mirror ----
     glowNorm(L.uHorizon.value.copy(C[6]), 0.25);
     glowNorm(L.uSun.value.copy(C[7]), 0.25);
-    glowNorm(L.uKeyCol.value.copy(f.colors.a).lerp(WHITE, 0.35), 0.8);
+    glowNorm(L.uKeyCol.value.copy(f.colors.a).lerp(WHITE, 0.68), 0.8);
     glowNorm(L.uStripCol.value.copy(C[2]), 0.3);
     glowNorm(L.uDoorCol.value.copy(C[7]).lerp(f.colors.a, 0.25), 0.32);
-    L.uFogCol.value.copy(C[6]).multiplyScalar((0.012 + 0.006 * open) * st.haze * (0.3 + 0.7 * mv.sky));
+    L.uFogCol.value.copy(C[6]).multiplyScalar((0.012 + 0.006 * open) * (1 + (st.haze - 1) * (1 - 0.6 * open)) * (0.3 + 0.7 * mv.sky));
     L.uOpen.value = open;
     L.uKey.value = st.key * (1 + 0.25 * beat + 0.35 * bang * Math.exp(-sinceDrop * 2)) * (0.12 + 0.88 * mv.chrome);
     L.uStrip.value = st.strip * mv.gates;
-    L.uDoor.value = st.door * (1 + 0.45 * this.voice + 0.18 * kick + 0.8 * bang * Math.exp(-sinceDrop * 1.2)) * mv.gates;
+    const outside = this.up <= 0;
+    L.uDoorZ.value = outside ? FAR_Z : DOOR_Z + this.hallD;
+    L.uDoor.value = (outside ? this.farA : this.up) * st.door * (1 + 0.45 * this.voice + 0.18 * kick + 0.8 * bang * Math.exp(-sinceDrop * 1.2)) * mv.gates;
     L.uHallD.value = this.hallD;
     L.uHallUp.value = this.up;
     L.uSlide.value = mod(beats * 0.35, 17);
@@ -2492,12 +2511,12 @@ export class Letters extends Base {
     B.uGlow.value = st.edge * (1 + 0.7 * beat + 1.1 * this.near) * (0.12 + 0.88 * mv.chrome);
     B.uWin.value = st.win * (1 + 0.8 * this.voice) * (0.2 + 0.8 * mv.chrome);
     B.uHeat.value = st.heat;
-    B.uChill.value = s.chapter === 'outro' ? amp * (1 - smooth(0.55, 0.7, m.phase)) : 0;
+    B.uChill.value.set(m.phase, st.heat * amp);   // (it has run off the X before the next kick)
     if (a.onBar) this.sweepAt = beats;
     const sw = beats - this.sweepAt;
     B.uSweep.value.set(-9 + sw * 20, sw >= 0 && sw < 1.1 ? (0.25 + 0.75 * amp) * Math.min(1, st.edge) * Math.sin(Math.PI * clamp01(sw / 1.1)) * mv.chrome * mv.home : 0);
     B.uSweepCol.value.copy(f.colors.a).lerp(WHITE, 0.5).multiplyScalar(2);
-    B.uScan.value.set(s.chapter === 'outro' ? m.phase : 1 - m.phase, (0.25 + 0.75 * amp) * a.beat * mv.chrome);
+    B.uScan.value.set(1 - m.phase, (0.25 + 0.75 * amp) * a.beat * (1 - st.heat) * mv.chrome);
     for (let i = 0; i < PIECES; i++) {
       const p = this.shapes[i];
       this.glow[i] *= Math.exp(-dt * 4);
@@ -2535,7 +2554,7 @@ export class Letters extends Base {
     glowNorm((fu.uGrid.value as THREE.Color).copy(C[5]), 0.25).multiplyScalar(st.grid * mv.floor);
     (fu.uGlowCol.value as THREE.Color).copy(edge).multiplyScalar(Math.min(1.2, st.edge) * (0.2 + 0.8 * mv.chrome));
     (fu.uShockCol.value as THREE.Color).copy(f.colors.a);
-    (fu.uRing.value as THREE.Vector2).set(1.2 + m.phase * 8, Math.exp(-m.phase * 2.2) * amp * mv.floor * mv.home * (s.chapter === 'breakdown' ? 0 : 1) * (1 - smooth(0.85, 1, m.phase)));
+    (fu.uRing.value as THREE.Vector2).set(1.2 + m.phase * 8, Math.exp(-m.phase * 2.2) * amp * st.ring * mv.floor * mv.home * (1 - smooth(0.85, 1, m.phase)));
     (fu.uShock.value as THREE.Vector2).set(since * 5.5, since >= 0 && since < 5 ? Math.exp(-since * 0.9) * boom : 0);
     const ru = fu.uRip.value as THREE.Vector4[];
     for (let i = 0; i < RIPPLES; i++) { const r = this.rips[i]; ru[i].set(r.x, r.z, Math.max(0, t - r.at), r.amt * mv.home); }
@@ -2554,7 +2573,7 @@ export class Letters extends Base {
     const hu = this.hallU;
     hu.uWord.value = st.word * (0.35 + 0.9 * beat + 1.6 * boom * Math.exp(-Math.max(0, since) * 1.2)) * mv.gates * mv.home;
     // the light runs down the pillars from us to the A, once a bar; in the drop it rips away from the word
-    hu.uChaseAt.value = s.chapter === 'drop' ? sinceDrop * 2.2 : mod(m.pos, 4) * 2.6 - 0.6;
+    hu.uChaseAt.value = sinceDrop >= 0 && sinceDrop < 4 ? sinceDrop * 2.4 : mod(m.pos, 4) * 2.6 - 0.6;
     hu.uChase.value = st.chase;
     hu.uLit.value = st.lit;
 
@@ -2564,7 +2583,7 @@ export class Letters extends Base {
     this.skyU.uStars.value = st.stars;
 
     // ---- Gates, and the A at the hall's end ----
-    const twin = s.drops >= 2 ? 1 : 0;
+    const twin = this.twin += ((s.drops >= 2 ? 1 : 0) - this.twin) * (this.lastChapter === null ? 1 : 1 - Math.exp(-db * 1.5));
     for (let i = 0; i < GATE_N; i++) {
       const z = mod(dist + i * GATE_GAP, GATE_LOOP) - GATE_LOOP + GATE_GAP + 14;
       this.gates[i].position.z = z;
@@ -2573,11 +2592,10 @@ export class Letters extends Base {
       const far = smooth(GATE_GAP + 14 - GATE_LOOP, 44 + GATE_GAP - GATE_LOOP, z);
       u.uAmt.value = far * st.gates * open * mv.gates * (i % 2 ? twin * 0.8 : 1);
       // a gate flares as it passes the word, and on each kick
-      u.uFlare.value = (Math.exp(-Math.abs(z) * 0.4) * 1.3 + kick * 0.5) * mv.gates * Math.min(1, st.gates * 1.5);
+      u.uFlare.value = (Math.exp(-Math.abs(z) * 0.4) * 0.8 + kick * 0.3) * mv.gates * Math.min(1, st.gates * 1.5);
     }
-    this.door.position.z = DOOR_Z + this.hallD;
-    this.door.visible = this.up > 0.01;
-    this.doorU.uAmt.value = L.uDoor.value * this.up;
+    this.door.position.z = L.uDoorZ.value;
+    this.doorU.uAmt.value = L.uDoor.value;
     this.doorU.uFill.value = 1;
     this.doorU.uFlare.value = 0.4 * kick;
 
@@ -2622,8 +2640,11 @@ export class Letters extends Base {
     cu.uRingK.value += (ring - cu.uRingK.value) * (1 - Math.exp(-db * 0.9));
     if (db <= 0 && this.lastChapter === null) cu.uRingK.value = ring;
     cu.uBlast.value = sinceDrop >= 0 && sinceDrop < 12 ? 1 - Math.exp(-sinceDrop * 0.9) : 1;
-    cu.uBlastK.value = s.chapter === 'drop' && sinceDrop >= 0 ? smooth(0, 0.15, sinceDrop) * (1 - smooth(8, 14, sinceDrop)) : 0;
-    cu.uStretch.value = Math.min(5, this.bars.whirl * 1.6);
+    const thrown = s.chapter === 'drop' && sinceDrop >= 0 ? 1 - smooth(8, 14, sinceDrop) : 0;
+    this.blast += (thrown - this.blast) * (1 - Math.exp(-db * (thrown > this.blast ? 25 : 1.5)));
+    cu.uBlastK.value = this.blast;
+    this.whirl += (this.bars.whirl - this.whirl) * (1 - Math.exp(-db * 1.8));
+    cu.uStretch.value = Math.min(5, this.whirl * 1.6);
     cu.uSize.value = 1;
     cu.uAmt.value = st.chips * (0.2 + 0.8 * mv.chrome);
     cu.uGlowL.value = st.edge * 0.6;
@@ -2641,7 +2662,7 @@ export class Letters extends Base {
     glowNorm((this.trailU.uCol.value as THREE.Color).copy(C[5]), 0.3);
     this.trailU.uAmt.value = st.trail * open * mv.floor;
 
-    this.bloom = 0.75 - 0.12 * (s.chapter === 'breakdown' ? 1 : 0) + 0.2 * bang * Math.exp(-sinceDrop * 1.6);
+    this.bloom = 0.75 - 0.1 * st.calm + 0.2 * bang * Math.exp(-sinceDrop * 1.6);
   }
 
   /** The camera: the story's shot, what is left of the last one running out, the kick's push and the shake. */
@@ -2666,7 +2687,7 @@ export class Letters extends Base {
     const dir = this.tmpV.set(o.x, o.y, o.z).sub(this.look);
     const far = Math.max(dir.length(), 1e-3);
     // the kick's push, a hit's push, and the own exit draws back from the word coming undone
-    const push = s.chapter === 'breakdown' ? 0 : 0.2 * kick + 0.4 * shake;
+    const push = 0.2 * kick * this.stage.ring + 0.4 * shake;
     dir.multiplyScalar(1 + (3.2 * mv.drift - push) / far);
     cam.position.copy(this.look).add(dir);
     cam.position.y += 1.0 * mv.drift;

@@ -132,7 +132,8 @@ test('Letters: the intro gets every bar up and home before it ends, on whole bea
   for (const L of [16, 24, 32, 33, 48, 64, 128, 271]) {
     const { first, gap, fly } = introPlan(L);
     assert.ok(first + 13 * gap + fly <= L, L + ' beats: the last is home at ' + (first + 13 * gap + fly));
-    assert.equal(gap, Math.floor(gap), L + ' beats: they rise on the beat');
+    assert.equal(2 * gap, Math.floor(2 * gap), L + ' beats: they rise on the beat or half way to the next');
+    assert.ok(gap > 0 && first >= 7, L + ' beats: after another show they have fallen on to the floor first');
     const bars = new Bars(SHAPES);
     let last: Story | null = null, lifts = 0;
     for (let b = 0; b < L - 0.01; b += 1 / 24) {
@@ -514,6 +515,51 @@ test('Letters: on the way from one chapter to another the camera stays between w
   assert.deepEqual(bad.slice(0, 6), []);
 });
 
+/** Every level of the picture that a change could switch: light, camera, sizes. */
+function levels(s: Letters): Record<string, number> {
+  const out: Record<string, number> = { bloom: s.bloom, split: s.split, fov: s.camera.fov / 40, camY: s.camera.position.y / 10 };
+  const o = s as unknown as Record<string, Record<string, THREE.IUniform>>;
+  for (const [u, keys] of [['lightU', ['uOpen', 'uKey', 'uStrip', 'uDoor', 'uSkyL', 'uHallUp']], ['barU', ['uGlow', 'uWin', 'uHeat', 'uGridL', 'uChill']], ['ghostU', ['uAmt', 'uRipple']],
+    ['chipU', ['uRingK', 'uBlastK', 'uStretch', 'uAmt']], ['hallU', ['uWord', 'uChase']], ['floorU', ['uCalm', 'uRing', 'uShock']], ['dustU', ['uAmt']], ['trailU', ['uAmt']], ['burstU', ['uAmt']],
+    ['flareU', ['uAmt']], ['doorU', ['uAmt']], ['skyU', ['uStars']], ['sparkU', ['uAmt']]] as Array<[string, string[]]>) {
+    for (const k of keys) { const v = o[u][k].value as number | THREE.Vector2; out[u + '.' + k] = typeof v === 'number' ? v : v.y; }
+  }
+  out['chipU.uStretch'] /= 5;             // (it runs from 0 to 5)
+  for (const k of ['gateU', 'beamU', 'mistU']) (s as unknown as Record<string, Array<Record<string, THREE.IUniform>>>)[k].forEach((u, i) => { out[k + i] = u.uAmt.value as number; });
+  return out;
+}
+
+test('Letters: no level of the picture switches in one frame when a chapter changes between two beats, or its own move begins or ends (only a drop may)', () => {
+  const bad = new Set<string>();
+  const watch = (name: string, at: (b: number) => { st: Story; mv: Move }, beats: number, edges: number[]): void => {
+    const s = new Letters();
+    s.resize(1920, 1080);
+    s.enter();
+    let was: Record<string, number> | null = null;
+    for (let n = 0; n < beats / (140 / 60) * FPS; n++) {
+      const b = 0.02 + n * DT * 140 / 60, { st, mv } = at(b);
+      s.update(frameOf(st, b, n ? DT : 0, 140, 0, mv));
+      const now = levels(s);
+      // the frames about the change itself, which is half way between two beats: a beat's own hits are none of this
+      if (was && edges.some((e) => Math.abs(b - e) < 0.28)) for (const k of Object.keys(now)) if (Math.abs(now[k] - was[k]) > 0.075) bad.add(name + ': ' + k + ' went from ' + was[k].toFixed(2) + ' to ' + now[k].toFixed(2) + ' at beat ' + b.toFixed(2));
+      was = now;
+    }
+  };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (to === 'drop') continue;
+    let last: Story | null = null;
+    watch(from + ' to ' + to, (b) => { last = storyAt([[from, 6.5], [to, 40]], b, last); return { st: last, mv: {} }; }, 7, [6.5]);
+  }
+  for (const chapter of CHAPTERS) {
+    let last: Story | null = null;
+    // the leaving show's move, and the page's hand-over before an own entrance: four beats with arrive at 0
+    watch(chapter + ', its exit', (b) => { last = storyAt([[chapter, 40]], b, last); return { st: last, mv: b < 2.5 ? {} : OWN_EXIT((x) => clamp((x - 2.5) / 8))(b) }; }, 11, [2.5, 10.5]);
+    last = null;
+    watch(chapter + ', its entrance', (b) => { last = storyAt([[chapter, 40]], b, last); return { st: last, mv: b < 7.5 ? OWN_IN('phrase', 3, (x) => clamp((x - 4.5) / 3))(b) : {} }; }, 7.4, [4.5]);   // (its end is a landing: a hit)
+  }
+  assert.deepEqual([...bad].slice(0, 14), [], bad.size + ' switches');
+});
+
 // ---- 3. Its own exit and entrance, from any chapter ----
 
 type MoveAt = (beat: number) => Move;
@@ -648,7 +694,7 @@ test('Letters: shown again after the page did not show it, it is a fresh one, wh
       last = st;
       if (n > 2 && n % 9 !== 0) continue;
       // the sparks of the last visit are dead, not forgotten: their places do not matter; nor do slots that hold nothing
-      const d = firstDiff(s, fresh, 1e-9, /uBX|\.rips\.\d+\.(x|z)|uRip|\.waves\.\d+\.(speed|w)|uWave|\.off\.|\.from\.|\.locks\.|\.held\.|\.matrix|modelViewMatrix|normalMatrix|\.rose\./);
+      const d = firstDiff(s, fresh, 1e-9, /uBX|\.rips\.\d+\.(x|z)|uRip|\.waves\.\d+\.(speed|w)|uWave|\.off\.|\.from\.|\.locks\.|\.held\.|\.home\.|\.matrix|modelViewMatrix|normalMatrix|\.rose\./);
       if (d) { bad.push(was + ' to ' + now + ', frame ' + n + ': ' + d); break; }
     }
   }
