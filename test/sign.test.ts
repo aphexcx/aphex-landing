@@ -485,10 +485,11 @@ test('Sign: a jump of the deck lands in the right phrase of the chapter on that 
   // cued into the middle of a dive, out of a dive and over one: it is where the music is, and out again on time
   for (const [to, dives] of [[20, true], [27, true], [35, false], [8, false]] as Array<[number, boolean]>) {
     const s = new Sign();
-    let first = -1, open = -1;
-    play(s, 12, { track: [['peak', 1e9]], from: to, each: function (sc, beat) { const g = guts(sc); if (first < 0) first = g.diving ? g.diveB : 0; if (g.diving) open = beat; } });
+    let first = -1, open = -1, n = 0;
+    // (the camera takes its place on the first frame, the dive goes on from there on the second)
+    play(s, 12, { track: [['peak', 1e9]], from: to, each: function (sc, beat) { const g = guts(sc); if (++n === 2) first = g.diving ? g.diveB : 0; if (g.diving) open = beat; } });
     assert.equal(first > 0, dives, 'cued to beat ' + to);
-    if (dives) { assert.ok(Math.abs(first - (to - 16)) < 0.1, 'at its beat ' + first); assert.ok(open < 32.2, 'over at beat ' + open); }
+    if (dives) { assert.ok(Math.abs(first - (to - 16)) < 0.15, 'at its beat ' + first); assert.ok(open < 32.2, 'over at beat ' + open); }
   }
 });
 
@@ -568,6 +569,103 @@ test('Sign: a lamp, a bubble, a flake or a puff that shows nothing (behind us, o
     seen[kind] = out && when.test(vs);
   });
   assert.deepEqual(seen, { lamps: true, bubbles: true, confetti: true, cannons: true, smoke: true });
+});
+
+/** One frame at 126 BPM: the music's beat, the beat in the bar's place, the page's time, and a story. */
+function storyFrame(beatPos: number, rel: number, time: number, t: number, dt: number, story: Story): Frame {
+  const bi = Math.floor(rel + 1e-6), ph = Math.max(0, rel - bi), bd = story.chapter === 'breakdown' || story.chapter === 'build';
+  const a = audio({
+    time, dt, bpm: 126, beatPos, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: ((((bi % 4) + 4) % 4) + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: bd ? 0 : Math.exp(-ph * 4), bass: 0.6, mid: 0.5, high: 0.4, intensity: bd ? 0.3 : 0.85, breakdown: bd,
+  });
+  return Object.assign({ audio: a, t, beats: t * 2.1, travel: t * 2, dt, colors, variant: Math.floor(rel / 16), story }, AT_REST) as Frame;
+}
+
+test('Sign: a DJ loops the last beats of a chapter (four, two, one or half a beat, many times, the beat clock looping with it or going on): the camera, the totem, the beams and the waves of light go on without a step, and the push of a build is not taken back', function () {
+  const bad: string[] = [];
+  for (const chapter of ['build', 'groove', 'peak', 'breakdown', 'outro', 'intro'] as Chapter[]) for (const loop of [4, 2, 1, 0.5]) for (const clockLoops of [true, false]) {
+    const s = new Sign(), what = chapter + ', a loop of ' + loop + (clockLoops ? ', the clock too' : '');
+    s.enter();
+    const LEN = 32, DB = 2.1 / 60, at = LEN - 0.02;
+    let inn = LEN - 9, music = 100 + inn, last: Chapter | null = null, loops = 0, looped = 0;
+    const cam = new THREE.Vector3(), q = new THREE.Quaternion(), beam = new THREE.Vector3();
+    let glow = -1, near = 1e9, turned = -1, worst = '';
+    for (let k = 0; k < 900 && !worst; k++) {
+      const st = told(chapter, inn, last, LEN, chapter === 'build' ? LEN - inn : null, chapter === 'peak' ? 1 : 0);
+      last = chapter;
+      const f = storyFrame(music, music - 100, 5 + k / 60, k / 60, 1 / 60, st);
+      updateShared(f);
+      s.update(f);
+      const g = guts(s), nf = nonFinite(s), D = (g.u.uBeamD as unknown as { value: THREE.Vector3[] }).value[0], w = (g.u.uGlow.value as THREE.Vector4).w;
+      if (nf) worst = 'not finite: ' + nf;
+      if (looped > 0 && k > 0) {
+        // (the sign has nothing of the music's old place in it: only what the eye would see jump)
+        const d = s.camera.position.distanceTo((s as unknown as { restBar: THREE.Vector3 }).restBar), dw = ((w - glow) % 64 + 64) % 64;
+        if (g.world.visible && !g.diving && cam.distanceTo(s.camera.position) > 0.09) worst = 'the camera steps ' + cam.distanceTo(s.camera.position).toFixed(3) + ' m';
+        if (q.angleTo(g.totem.quaternion) > 0.045) worst = 'the totem turns ' + q.angleTo(g.totem.quaternion).toFixed(3);
+        // (where the camera's phrase turns the beams' program does too: a light cue on the one)
+        if (turned === (s as unknown as { camPhrase: number }).camPhrase && beam.angleTo(D) > 0.08) worst = 'a beam jumps ' + beam.angleTo(D).toFixed(3);
+        if (dw > 1.06) worst = 'the waves of light jump ' + dw.toFixed(2) + ' beats';
+        if (chapter === 'build' && d > near + 0.16) worst = 'the push is taken back: ' + d.toFixed(2) + ' m, it was at ' + near.toFixed(2);
+        const u = [(g.u.uDance.value as THREE.Vector4).y, (g.u.uGlow.value as THREE.Vector4).x];
+        if (u.some(function (x) { return x < 0 || x > 1; }) || (g.u.uSignL.value as THREE.Vector4).x < 0 || (g.u.uMisc.value as THREE.Vector4).z < 0) worst = 'a level out of its range';
+        near = Math.min(near, d);
+      }
+      if (worst) { bad.push(what + ': ' + worst + ' in loop ' + loops); break; }
+      cam.copy(s.camera.position); q.copy(g.totem.quaternion); beam.copy(D); glow = w; turned = (s as unknown as { camPhrase: number }).camPhrase;
+      inn += DB; music += DB;
+      looped = Math.max(looped, 1);
+      if (inn >= at) { inn -= loop; loops++; if (clockLoops) music -= loop; }
+    }
+    if (!worst) assert.ok(loops >= 4, what + ': ' + loops + ' loops');
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of 48');
+});
+
+test('Sign: seen again after a while with no enter(), it is the show that was never seen before, frame for frame, in every chapter (also out of a dive, an outro\'s walk, a grown sign)', function () {
+  const dive = ['uSignCol', 'uSignCol2', 'uSignHot', 'uPortal', 'uExit', 'uTP', 'uTR', 'uTC', 'uOpen'];   // read inside a dive only
+  const bad: string[] = [];
+  for (const before of [['peak', 20], ['outro', 40], ['build', 30]] as Array<[Chapter, number]>) for (const c of CHAPTERS) {
+    const fresh = new Sign(), back = new Sign();
+    let last: Chapter | null = null;
+    back.enter();
+    for (let k = 0; k < 200; k++) {
+      const b = before[1] + k * 0.035, f = storyFrame(200 + b, b, 10 + k / 60, 30 + k / 60, 1 / 60, told(before[0], b, last, 64));
+      last = before[0];
+      updateShared(f); back.update(f);
+    }
+    fresh.enter();
+    let l2: Chapter | null = null;
+    for (let k = 0; k < 150; k++) {
+      const b = 5.3 + k * 0.035, f = storyFrame(700 + b, b, 200 + k / 60, k / 60, k ? 1 / 60 : 0, told(c, b, l2, 64));
+      l2 = c;
+      updateShared(f); fresh.update(f); const h1 = snapHash(fresh, dive);
+      back.update(f);
+      if (snapHash(back, dive) !== h1) { bad.push(before[0] + ', then ' + c + ': frame ' + k); break; }
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Sign: chapters of two beats, one after the other, and a two-beat build after an outro: finite, the levels between those of the chapters, the camera above the ground', function () {
+  const s = new Sign();
+  s.enter();
+  const row: Chapter[] = ['outro', 'build', 'drop', 'peak', 'breakdown', 'build', 'drop', 'outro', 'build', 'breakdown', 'groove', 'intro', 'peak', 'build', 'drop'];
+  let last: Chapter | null = null, k = 0, drops = 0;
+  for (let n = 0; n < 60; n++) {
+    const c = row[n % row.length];
+    if (c === 'drop') drops++;
+    for (let b = 0; b < 2; b += 0.035, k++) {
+      const st = told(c, b, last, 2, c === 'build' ? 2 - b : null, drops);
+      last = c;
+      const f = storyFrame(50 + n * 2 + b, n * 2 + b, 9 + k / 60, k / 60, 1 / 60, st);
+      updateShared(f); s.update(f);
+      const g = guts(s), fld = g.u.uFld.value as THREE.Vector4, L = g.u.uGlow.value as THREE.Vector4;
+      assert.equal(nonFinite(s), null, c + ' at ' + b.toFixed(2));
+      assert.ok((s.camera.position.y - fld.y) * fld.w > 1.4, c + ': the camera above the ground');
+      assert.ok(fld.w >= 1 && fld.w <= GROWN[3] + 1e-9 && L.x >= 0 && L.x <= 0.86 && L.y >= 0 && L.y <= 1.5, c + ': ' + [fld.w, L.x, L.y].join(', '));
+    }
+  }
 });
 
 test('Sign: the people are modelled the right way out (every face of every part looks outwards), whole, and each set lighter than the one before', function () {
@@ -793,7 +891,7 @@ function inner(s: Sign): Inner { return s as unknown as Inner; }
 
 /** Everything the scene drives, to the bit (its own uniforms, not the contract's two; the camera; what is drawn;
  *  the dots and their light), as one hash. */
-function snapHash(s: Sign): string {
+function snapHash(s: Sign, but: string[] = []): string {
   const nums: number[] = [];
   const take = (x: unknown): void => {
     if (typeof x === 'number') nums.push(x);
@@ -810,7 +908,7 @@ function snapHash(s: Sign): string {
     const m = (o as THREE.Mesh).material as THREE.ShaderMaterial;
     if (!(m instanceof THREE.ShaderMaterial)) return;
     for (const k of Object.keys(m.uniforms).sort()) {
-      if (k === 'uShowExit' || k === 'uShowArrive' || seen.has(m.uniforms[k])) continue;
+      if (k === 'uShowExit' || k === 'uShowArrive' || but.indexOf(k) >= 0 || seen.has(m.uniforms[k])) continue;
       seen.add(m.uniforms[k]);
       take(m.uniforms[k].value);
     }
