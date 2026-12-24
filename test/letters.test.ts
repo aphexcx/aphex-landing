@@ -257,6 +257,28 @@ test('Letters: in the peak the bars change places, and the word is whole on the 
   }
 });
 
+test('Letters: a DJ loops the last beats of a build: the bars go round again, nothing piles up, and the X still lands with the drop', () => {
+  for (const [L, loop] of [[32, 1], [32, 2], [32, 4], [16, 2], [2, 2]]) {
+    const bars = new Bars(SHAPES), db = 140 / 60 / FPS / 8;
+    let last: Story | null = null, was: Pose[] | null = null, b = 0, rounds = 0, worst = 0, locks = 0, spin = -1;
+    const end = 8 + L;
+    for (let n = 0; b < end + 1; n++) {
+      const s = storyAt([['outro', 8], ['build', L], ['drop', 16]], b, last);
+      bars.step(s, music(b), last ? db : 0, 0);
+      assert.ok(bars.spin >= spin, 'the ring never turns back'); spin = bars.spin;
+      if (s.chapter === 'build') locks += bars.hits.filter((h) => h.what === 'lock').length;
+      if (was && s.chapter === 'build') worst = Math.max(worst, farthest(was, bars.shown).step);
+      bars.shown.forEach((p, i) => assert.ok(p.p.length() < 24 && p.s > 0.9 && p.s < 1.3, L + '/' + loop + ': bar ' + i + ' is lost at beat ' + b.toFixed(2)));
+      was = clone(bars.shown); last = s;
+      b += db;
+      if (b >= end - 0.01 && rounds < 8) { b -= loop; rounds++; }
+    }
+    assert.ok(worst < 0.7, L + ' beats, a loop of ' + loop + ': a bar jumped ' + worst.toFixed(2));
+    assert.ok(locks <= 4 + 8, L + ' beats, a loop of ' + loop + ': ' + locks + ' locks');
+    SHAPES.forEach((p, i) => assert.ok(bars.shown[i].p.distanceTo(p.home) < 0.5, 'bar ' + i + ' is home after the drop'));
+  }
+});
+
 // ---- 2. The picture ----
 
 type Move = Partial<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBeats'>>;
@@ -448,6 +470,48 @@ test('Letters: a cue back before the first drop, or a drop that was none: the ha
 
 test('Letters: it declares a story with a bang of its own', () => {
   assert.deepEqual(new Letters().story, { drop: 'own' });
+});
+
+test('Letters: a live drop starts the count of the beats anew, wherever it comes: the peak dances from its own one', () => {
+  // audio.ts puts beatIndex on the drop's downbeat; beatPos runs on. Here the drop is beat 37 of the sound's count
+  const s = new Letters();
+  s.enter();
+  let last: Story | null = null;
+  for (let n = 0; n < 60 / (140 / 60) * FPS; n++) {
+    const b = n * DT * 140 / 60, st = storyAt([['build', 5], ['drop', 16], ['peak', 80]], b, last, true);
+    const count = b < 5 ? 32 + b : b - 5;
+    s.update(frameOf(st, b, n ? DT : 0, 140, 0, {}, count));
+    last = st;
+    const q = ((count % 16) + 16) % 16;
+    if (st.chapter === 'peak' && st.beatsIn > 4 && q < 0.02) {
+      SHAPES.forEach((p, i) => assert.ok(inside(s).at[i].p.distanceTo(p.home) < 0.2, 'beat ' + count.toFixed(1) + ': bar ' + i + ' is home on the one'));
+    }
+  }
+});
+
+test('Letters: on the way from one chapter to another the camera stays between where it was and where it goes', () => {
+  const bad: string[] = [];
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    const s = new Letters();
+    s.resize(1920, 1080);
+    s.enter();
+    let last: Story | null = null, held: number[] | null = null;
+    const o = s as unknown as { shown: Record<string, number>; aimShot: Record<string, number> };
+    const lo: Record<string, number> = {}, hi: Record<string, number> = {};
+    for (let n = 0; n < 16 / (140 / 60) * FPS; n++) {
+      const b = n * DT * 140 / 60, st = storyAt([[from, 7.5], [to, to === 'drop' ? 16 : 40]], b, last);
+      s.update(frameOf(st, b, n ? DT : 0, 140, 0));
+      last = st;
+      if (b < 7.4) continue;
+      for (const k of Object.keys(o.shown)) {
+        if (!held) { lo[k] = hi[k] = o.shown[k]; }
+        lo[k] = Math.min(lo[k], o.aimShot[k]); hi[k] = Math.max(hi[k], o.aimShot[k]);
+        if (o.shown[k] < lo[k] - 1e-6 || o.shown[k] > hi[k] + 1e-6) bad.push(from + ' to ' + to + ', beat ' + b.toFixed(2) + ': ' + k + ' ' + o.shown[k] + ' leaves ' + lo[k] + ' to ' + hi[k]);
+      }
+      held = held || [1];
+    }
+  }
+  assert.deepEqual(bad.slice(0, 6), []);
 });
 
 // ---- 3. Its own exit and entrance, from any chapter ----

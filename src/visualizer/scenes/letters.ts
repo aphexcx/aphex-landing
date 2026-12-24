@@ -133,7 +133,7 @@ uniform float uOpen, uKey, uStrip, uDoor, uHallD, uHallUp, uSlide, uSkyL, uFogDe
 vec3 lightFrom(vec3 ro, vec3 rd, float r) {
   vec3 c = uKeyCol * uKey * (0.012 + 0.03 * max(rd.y, 0.0));
   if (rd.z > 0.03) {
-    float t = (38.0 - ro.z) / rd.z;
+    float t = max((38.0 - ro.z) / rd.z, 0.0);
     vec2 q = ro.xy + rd.xy * t;
     float w = 0.8 + r * t * 0.4;
     float x = abs(mod(q.x + uSlide, 17.0) - 8.5);
@@ -143,7 +143,7 @@ vec3 lightFrom(vec3 ro, vec3 rd, float r) {
     c += uKeyCol * uKey * (tube * band * 1.5 + soft * 0.42);
   }
   if (rd.y > 0.03) {
-    float t = (28.0 - ro.y) / rd.y;
+    float t = max((28.0 - ro.y) / rd.y, 0.0);
     vec2 q = ro.xz + rd.xz * t;
     float w = 0.9 + r * t * 0.4;
     float tube = exp(-sq((abs(q.x) - 7.0) / w));
@@ -151,12 +151,12 @@ vec3 lightFrom(vec3 ro, vec3 rd, float r) {
     c += uKeyCol * uKey * (tube * 1.7 + rib * 0.5) * min(1.0, 1.1 / w) * exp(-t * 0.014);
   }
   if (uHallUp > 0.01 && abs(rd.x) > 0.03) {
-    float t = ((rd.x > 0.0 ? ${(HALL_X - 2).toFixed(1)} : ${(2 - HALL_X).toFixed(1)}) - ro.x) / rd.x;
+    float t = max(((rd.x > 0.0 ? ${(HALL_X - 2).toFixed(1)} : ${(2 - HALL_X).toFixed(1)}) - ro.x) / rd.x, 0.0);
     vec3 q = ro + rd * t;
     float z = q.z - uHallD;
     float w = 0.22 + r * t * 0.3;
     float cell = abs(fract((z - 8.0) / ${HALL_GAP.toFixed(1)}) - 0.5) * ${HALL_GAP.toFixed(1)};
-    float in_ = step(${(DOOR_Z + 4).toFixed(1)}, z) * step(z, 30.0) * step(${FY}, q.y) * (1.0 - smoothstep(${(HALL_H * 0.5).toFixed(1)}, ${HALL_H.toFixed(1)}, q.y / uHallUp));
+    float in_ = step(${(DOOR_Z + 4).toFixed(1)}, z) * step(z, 30.0) * step(${FY}, q.y) * (1.0 - smoothstep(${(HALL_H * 0.5).toFixed(1)}, ${HALL_H.toFixed(1)}, q.y / max(uHallUp, 0.01)));
     c += uStripCol * uStrip * exp(-sq(cell / w)) * min(1.0, 0.3 / w) * 2.2 * in_ * exp(-t * 0.012);
   }
   if (uHallUp > 0.01 && rd.z < -0.03) {
@@ -240,7 +240,7 @@ float sdPoly(vec2 p, vec2 v[6]) {
 }
 /** What the mirror shows: another bar with its glowing edges, the floor, or the stage's light. */
 vec3 seen(vec3 ro, vec3 rd, float r) {
-  float best = rd.y < -1e-3 ? (${FY} - ro.y) / rd.y : 1e6;
+  float best = rd.y < -1e-3 ? max((${FY} - ro.y) / rd.y, 0.0) : 1e6;
   bool floorHit = rd.y < -1e-3;
   int id = -1;
   vec3 bn = vec3(0.0), bl = vec3(0.0);
@@ -305,7 +305,7 @@ void main() {
   float inlay = (1.0 - smoothstep(0.009, 0.009 + aa * 1.5, in1)) * open_ * cap;
   float halo = exp(-in1 * 26.0) * open_ * cap;
   float groove = (1.0 - smoothstep(0.022, 0.022 + aa * 1.5, in1)) * (1.0 - inlay) * open_ * cap;
-  float inner = cap * smoothstep(-0.12, -0.12 - aa * 2.0, d);
+  float inner = cap * (1.0 - smoothstep(-0.12 - aa * 2.0, -0.12, d));
   // brushed steel: fine scratches across the light, gone where they are finer than a pixel
   float fine = 1.0 - smoothstep(0.002, 0.012, px);
   float scratch = (vnoise(vec2(vOP.x * 3.0, vOP.y * 210.0)) - 0.5) * fine + (vnoise(vec2(vOP.x * 1.3 + 7.0, vOP.y * 46.0)) - 0.5) * (1.0 - smoothstep(0.01, 0.05, px));
@@ -354,6 +354,7 @@ void main() {
   // a glint that crosses the word on each bar
   float sw = exp(-sq((vWP.x + vWP.y * 0.45 - uSweep.x) * 2.0)) * uSweep.y;
   col += uSweepCol * sw * (cap * 0.2 + bev * 1.3 + side * 0.15);
+  col = min(max(col, vec3(0.0)), vec3(24.0));               // (a NaN is lost here too: max(NaN, 0) is 0)
   gl_FragColor = vec4(fogged(col, dist), 1.0);
 }`;
 
@@ -462,14 +463,15 @@ void main() {
 
 /** The floor's slabs, seen where a shock wave heaves them out of it: a wave runs out from the word and they stand up in it. */
 const SLAB_VS = /* glsl */ `
-attribute vec3 aCell;             // where on the floor (x, z), and a random number
+attribute vec3 aCell;             // where on the floor (x, z), and which row
 uniform vec4 uWave[${WAVES}];     // how far out it is, how high, how wide, unused
-uniform float uShiftZ;
+uniform float uShiftZ, uRow;       // how far the way has pushed the rows on, less than a slab, and by how many slabs
 varying vec3 vWP;
 varying vec3 vN;
 varying vec3 vL;
 varying float vLift;
 ${SQ}
+float own(vec2 id) { vec3 p3 = fract(vec3(id.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float lift(vec2 p, float rnd) {
   float d = length(max(abs(p) - vec2(4.2, 0.4), 0.0));
   float h = 0.0;
@@ -480,11 +482,12 @@ float lift(vec2 p, float rnd) {
 }
 void main() {
   vec2 c = vec2(aCell.x, aCell.y + uShiftZ);
-  float h = lift(c, aCell.z);
+  float rnd = own(vec2(aCell.x, mod(aCell.z - uRow, ${(DIST_WRAP / SLAB).toFixed(1)})));   // the slab's own, wherever the way has taken it
+  float h = lift(c, rnd);
   vLift = h;
   if (h < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWP = vec3(0.0); vN = vec3(0.0, 1.0, 0.0); vL = vec3(0.0); return; }
   // it tips with the slope of the wave
-  vec2 sl = (vec2(lift(c + vec2(0.5, 0.0), aCell.z), lift(c + vec2(0.0, 0.5), aCell.z)) - h) * 1.1;
+  vec2 sl = (vec2(lift(c + vec2(0.5, 0.0), rnd), lift(c + vec2(0.0, 0.5), rnd)) - h) * 1.1;
   sl = clamp(sl, -0.55, 0.55);
   vec3 up = normalize(vec3(-sl.x, 1.0, -sl.y));
   vec3 ax = normalize(vec3(1.0, sl.x, 0.0));
@@ -1388,7 +1391,7 @@ export class Bars {
   /** In a build, how much of each letter is in its place; elsewhere 1 (0 while the bars are apart). */
   placed = [1, 1, 1, 1, 1];
   private aim: Pose[] = [];
-  private off: Pose[] = [];   // the run-over: how far off its new place each bar was when the chapter changed
+  private off: Pose[] = [];   // the run-over: where each bar was when the chapter changed (its turn and size: how far off)
   private left: boolean = false; // (to be taken on this frame)
   private run = 0;            // beats into the run-over, and its length
   private runLen = 0;
@@ -1436,7 +1439,7 @@ export class Bars {
       this.run = 0;
       this.runLen = turned ? RUN[s.chapter] : 2;
     }
-    const newBeat = !fresh && m.index !== this.lastIndex;
+    const newBeat = !fresh && !jumped && m.index !== this.lastIndex;   // (a jump lands anywhere in a beat: it is none)
     if (turned) this.begin(s, fresh);
     else if (jumped) this.settle(s);
     this.fresh = false;
@@ -1444,7 +1447,7 @@ export class Bars {
     this.lastPos = m.pos;
     this.lastIn = s.beatsIn;
     this.lastIndex = m.index;
-    if (fresh || newBeat) this.wholeTurn = m.amp >= 0.5;
+    if (fresh || jumped || newBeat) this.wholeTurn = m.amp >= 0.5;
 
     this.move(s, m, db, newBeat);
     if (turned && s.chapter === 'drop' && !fresh) this.hit('drop', -1, 1);
@@ -1463,19 +1466,19 @@ export class Bars {
       else if (s.chapter === 'peak') this.dance(i, p, m, variant, out);
       else this.shiver(p, m, out);
       const sh = this.shown[i], o = this.off[i];
-      if (this.left) { // where it is, measured from where it should be: that is what runs out, however the place itself moves
-        o.p.subVectors(sh.p, out.p);
+      if (this.left) { // where it was, and how far it was turned from the turn it should have: that runs out, however the place moves
+        o.p.copy(sh.p);
         o.q.copy(sh.q).multiply(this.q.copy(out.q).conjugate());
-        o.s = Math.log(sh.s / out.s);
+        o.s = Math.log(sh.s);
       }
       copyPose(sh, out);
       if (over) {
         const lag = s.chapter === 'drop' ? 0 : 0.3 * (p.order / PIECES);
         const x = clamp01((this.run / this.runLen - lag) / (1 - lag));
         const rest = 1 - (s.chapter === 'drop' ? x : glideIn(x));
-        sh.p.addScaledVector(o.p, rest);
+        sh.p.lerp(o.p, rest);
         sh.q.premultiply(this.q.identity().slerp(o.q, rest));
-        sh.s *= Math.exp(o.s * rest);
+        sh.s = Math.exp(mix(Math.log(out.s), o.s, rest));
       }
     }
     this.left = false;
@@ -1914,6 +1917,7 @@ export class Letters extends Base {
   name = 'Letters';
   kind: Kind = 'peak';
   bloom = 0.75;
+  split = 0.45;          // the bars' thin bright edges fall apart into three colours at the frame's sides with all of it
   camera = persp(38);
   /** It tells its own story, and the X that lands is its own bang. */
   story = { drop: 'own' as const };
@@ -1998,7 +2002,7 @@ export class Letters extends Base {
   private rip = 0;
   private waves: Array<{ at: number; h: number; speed: number; w: number }> = [];
   private wave = 0;
-  // the camera: its shot, and what is left of the last one to run over
+  // the camera: its shot, and the one it was in when that changed
   private aimShot = shot();
   private off: Shot = shot();
   private shown = shot();
@@ -2066,12 +2070,12 @@ export class Letters extends Base {
     for (let i = 0; i < SLABS_X * SLABS_Z; i++) {
       cells[i * 3] = ((i % SLABS_X) - (SLABS_X - 1) / 2) * SLAB;
       cells[i * 3 + 1] = (Math.floor(i / SLABS_X) - SLABS_Z + 9.5) * SLAB;
-      cells[i * 3 + 2] = R();
+      cells[i * 3 + 2] = Math.floor(i / SLABS_X);
     }
     const slabGeo = instanced(box, { aCell: [cells, 3] });
     const wv: THREE.Vector4[] = [];
     for (let i = 0; i < WAVES; i++) wv.push(new THREE.Vector4(0, 0, 1, 0));
-    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
+    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
     this.add(slabGeo, { uniforms: this.slabU, vertexShader: SLAB_VS, fragmentShader: SLAB_FS }, 0);
 
     // ---- The hall: pillars, and a frame across each pair of them ----
@@ -2535,6 +2539,7 @@ export class Letters extends Base {
       wu[i].set(0.5 + age * w.speed, w.h > 0 && age >= 0 && age < 9 ? w.h * Math.min(1, age / 0.12) * Math.exp(-age * 0.42) * mv.home : 0, w.w, 0);
     }
     this.slabU.uShiftZ.value = mod(dist, SLAB);
+    this.slabU.uRow.value = Math.floor(dist / SLAB);
     glowNorm((this.slabU.uShockCol.value as THREE.Color).copy(edge), 0.4);
 
     // ---- Hall ----
@@ -2639,13 +2644,13 @@ export class Letters extends Base {
     const first = this.lastShotKey < 0;
     const jumped = !turned && Math.abs(s.beatsIn - this.lastIn - db) > 0.6;
     if (!first && (turned || jumped || key !== this.lastShotKey)) {
-      for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]] - w[SHOT_KEYS[i]];
+      for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]];
       this.runShot = 0;
       this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : RUN_PHRASE[s.chapter] || 4;
     } else this.runShot += db;
     this.lastShotKey = key;
     const left = first ? 0 : 1 - glideIn(this.runShot / this.runShotLen);
-    for (let i = 0; i < SHOT_KEYS.length; i++) o[SHOT_KEYS[i]] = w[SHOT_KEYS[i]] + this.off[SHOT_KEYS[i]] * left;
+    for (let i = 0; i < SHOT_KEYS.length; i++) o[SHOT_KEYS[i]] = mix(w[SHOT_KEYS[i]], this.off[SHOT_KEYS[i]], left);
 
     this.shake *= Math.exp(-db * 3);
     const shake = this.shake * mv.home;
