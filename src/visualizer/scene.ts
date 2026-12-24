@@ -100,8 +100,8 @@ export interface Moves {
 export interface OwnStory {
   /**
    * What the page plays over the scene as its drop begins (the scene may set it anew at any time: it is read on the
-   * drop's frame): one of the shared drop effects by name, 'any' for the page's pick, or 'own' when the scene draws its
-   * own bang, which must be seen (the page's flash then keeps a fifth of itself).
+   * drop's frame): one of the shared drop effects by name, 'any' for the page's pick, or 'own' when the scene draws the
+   * whole bang itself (the page then adds no flash; its bloom and colour split still swell with the drop).
    */
   drop: HardHandOver | 'any' | 'own';
 }

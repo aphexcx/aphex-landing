@@ -150,7 +150,7 @@ export class Director {
   private mixView: MixView = { style: 0, p: 1, seed: 0, beats: 0, phase: 0, over: false };
   /** What the page's own passes do over the picture this frame (plain.ts). */
   page: PlainLook = Object.assign({}, AS_IT_IS);
-  /** How much of the page's drop flash the last drop keeps: its effect's share, or OWN_DROP_FLASH when the show draws its own bang. */
+  /** How much of the page's drop flash the last drop keeps: its effect's share, or none when the show draws its own bang. */
   flash = 1;
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
   private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
@@ -540,7 +540,7 @@ export class Director {
       const own = this.cur.scene.story;
       const word = own ? own.drop : 'any';
       this.bang = null;
-      if (word === 'own') this.flash = OWN_DROP_FLASH;
+      if (word === 'own') this.flash = 0; // the whole bang is the show's: a veil over it would only grey its blacks
       else if (!this.change) {
         const name = word === 'any' ? pickHandOver('hard', this.rnd, this.lastStyle.hard) : word;
         const style = styleOf(name);

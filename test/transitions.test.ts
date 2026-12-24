@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { CLEAR_BEATS, Director } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { at, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
+import { at, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -191,7 +191,7 @@ test('what plays over a show on its drop is the show\'s word: one effect by name
     drive(d, 128, 0, 110, function (b) { return b > 64 && b < 100; }, [100], function (b) {
       if (b >= 100 && !(flash === flash)) { over = d.view.over; style = HAND_OVERS[d.view.style].name; flash = d.flash; }
     });
-    if (word === 'own') { assert.equal(over, false, 'nothing over it'); assert.equal(flash, OWN_DROP_FLASH); }
+    if (word === 'own') { assert.equal(over, false, 'nothing over it'); assert.equal(flash, 0, 'and no flash of the page\'s'); }
     else { assert.equal(over, true, String(word)); if (word && word !== 'any') assert.equal(style, word); }
   }
 });

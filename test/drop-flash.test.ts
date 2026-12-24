@@ -42,9 +42,10 @@ function frame(time: number, bpm: number, bd: boolean, beatPos: number, dropFlas
     confidence: 1, breakdown: bd, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop, onBreakdown: false } as AudioFrame;
 }
 
-test('a show\'s own bang on the drop is seen: the flash holds the palest palette over half white for under a tenth of its beat', function () {
+test('a show\'s own bang on the drop is seen: the page adds no flash to it, so its blacks stay black in the palest palette', function () {
   const r = whiteShare('own');
-  assert.ok(r.share < 0.1, palest.name + ': over half white for ' + (100 * r.share).toFixed(0) + '% of the bang\'s beat (flash share ' + r.flash + ')');
+  assert.equal(r.flash, 0);
+  assert.ok(r.share === 0, palest.name + ': over half white for ' + (100 * r.share).toFixed(0) + '% of the bang\'s beat (flash share ' + r.flash + ')');
 });
 
 test('a drop with the flash cut over the show: a bang in the palest palette, and the show is seen again inside the beat', function () {
