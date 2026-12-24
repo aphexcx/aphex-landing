@@ -622,13 +622,13 @@ function stub(name: string, kind: Kind, moves?: Moves): Scene {
     enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
 }
 
-test('Flythrough: its moves are taken by the engine as declared (lights out, ignition coming in, the zoom-through at a phrase)', function () {
+test('Flythrough: its moves are taken by the engine as declared (lights out at a breakdown, ignition coming in; between two tracks its lights out too)', function () {
   const fly = new Flythrough();
   const rest = stub('rest', 'break'), peak = stub('peak', 'peak');
   const r = function () { return 0.3; };
   const rows: Array<[string, Moment, Scene, Scene, Record<string, unknown>]> = [
     ['leaving at a breakdown', 'break', fly, rest, { outOwn: true, out: 8, style: 'fade' }],
-    ['leaving at a phrase', 'phrase', fly, peak, { outOwn: false, out: 0, style: 'zoom-through' }],
+    ['leaving between two tracks', 'phrase', fly, peak, { outOwn: true, out: 8, style: 'fade', outMoment: 'break' }],
     ['coming in on a drop', 'drop', rest, fly, { inOwn: true, into: 1, style: 'cut', beats: 1 }],
     ['coming in at a return', 'return', rest, fly, { inOwn: true, into: 3, style: 'fade' }],
     ['coming in at a phrase', 'phrase', peak, fly, { inOwn: true, into: 6, style: 'fade', beats: 8 }],

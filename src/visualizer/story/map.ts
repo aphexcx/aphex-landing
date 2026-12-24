@@ -515,7 +515,8 @@ export function readCorrection(typed: unknown, bars = Infinity): Correction & { 
     if (s.chapter !== 'drop' || !next) return;
     if (next.bar === s.bar) slips.push(`the drop at bar ${s.bar} is lost: the ${next.chapter} begins in the same bar`);
     else if (next.bar < s.bar + DROP_BEATS / 4) slips.push(`the drop at bar ${s.bar} is cut: the ${next.chapter} begins at bar ${next.bar}`);
-    else if (next.chapter === 'build') slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar}`);
+    // a second build may follow the peak at once, if it leads to a drop of its own; else its drop was moved or taken away
+    else if (next.chapter === 'build' && (!starts[i + 2] || starts[i + 2].chapter !== 'drop')) slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar} and leads to no drop`);
   });
   return { id, starts, slips };
 }
