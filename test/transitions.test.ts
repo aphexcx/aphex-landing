@@ -349,3 +349,66 @@ test('a rehearsal (?look=): one hand-over again and again between the two shows;
   });
   assert.ok(back && peak > 0 && peak < 1, 'it ran back before the end: ' + peak.toFixed(2));
 });
+
+test('however a show comes in, the first frame it is drawn has its story entered, from nothing, at beat 0: also after two quick keys', function () {
+  for (let gap = 1; gap <= 24; gap++) for (const how of ['keys', 'decks', 'own exit'] as const) {
+    const names = ['a', 'b', 'c', 'd'], bad: string[] = [], known = new Set<string>();
+    const s = names.map(function (n) {
+      const x = show(n, 'both', how === 'own exit' ? { exit: { phrase: own(4, 'cut') } } : undefined);
+      let was = -1;
+      x.enter = function () { was = -1; };
+      x.update = function (f) { const st = f.story; if (was < 0 && !(st.entered && st.from === null && st.beatsIn === 0 && f.t === 0)) bad.push(n + ' first drawn in ' + st.chapter + ', entered ' + st.entered + ', beat ' + st.beatsIn); was = 1; known.add(n); };
+      return x;
+    });
+    const d = new Director(s, 0, gap);
+    let frames = 0;
+    drive(d, 128, 0, 40, function () { return false; }, [], function (b) {
+      const a = frame(b * 60 / 128, 128, false, b);
+      d.drawSeen(a, function () { /* */ });
+      frames++;
+      if (frames === 100 || frames === 100 + gap) { if (how === 'keys') d.jump(1, a); else d.handOver(null, a); }
+    });
+    assert.deepEqual(bad, [], how + ', ' + gap + ' frames apart');
+    assert.ok(known.size >= 2);
+  }
+});
+
+test('the show has not begun: no story runs, a scene locked from the URL is there at once; the first picture begins it', function () {
+  const s = [show('a', 'both'), show('b', 'both')];
+  const d = new Director(s, 0, 1);
+  d.open = false;
+  const other = s.filter(function (x) { return x !== d.cur.scene; })[0];
+  d.lock(other, true);
+  drive(d, 128, 0, 60, function () { return false; }, [], function () {
+    assert.deepEqual([d.cur.scene, d.change, d.cur.frame.story.entered, d.cur.frame.story.beatsIn], [other, null, false, 0]);
+    assert.ok(d.cur.frame.audio, 'the warm-up can draw it');
+  });
+  d.open = true;
+  let first = true;
+  drive(d, 128, 60, 64, function () { return false; }, [], function () {
+    const f = d.cur.frame;
+    if (first) assert.deepEqual([f.story.chapter, f.story.entered, f.story.from, f.t], ['intro', true, null, 0]);
+    first = false;
+  });
+  assert.ok(Math.abs(d.cur.frame.story.beatsIn - 4) < 0.1);
+});
+
+test('the next show is the one shown longest ago, whatever brought the others in', function () {
+  const s = ['a', 'b', 'c', 'd', 'e'].map(function (n) { return show(n, n < 'c' ? 'peak' : 'break'); });
+  const d = new Director(s, 0, 2);
+  const order: Scene[] = [d.cur.scene];
+  let b = 0;
+  for (let i = 0; i < 20; i++) {
+    const a = frame(b * 60 / 128, 128, false, b);
+    const rest = s.filter(function (x) { return x !== d.cur.scene; });
+    const longest = rest.slice().sort(function (x, y) { return order.lastIndexOf(x) - order.lastIndexOf(y); })[0];
+    if (i % 5 === 3) d.jump(s[(i * 7) % 5] === d.cur.scene ? 1 : s[(i * 7) % 5], a);
+    else {
+      d.handOver(null, a);
+      if (order.indexOf(longest) >= 0) assert.equal(d.cur.scene, longest, 'hand-over ' + i); else assert.ok(order.indexOf(d.cur.scene) < 0, 'one nobody has seen yet');
+    }
+    order.push(d.cur.scene);
+    drive(d, 128, b, b + 40, function () { return false; }, []);
+    b += 40;
+  }
+});

@@ -97,3 +97,16 @@ test('a show that draws its own bang keeps the page\'s hands off, also while a c
     assert.deepEqual(d.page, AS_IT_IS);
   }
 });
+
+test('a locked show whose story is told begins it again, and again: it never leaves and never sticks in its outro', function () {
+  const d = new Director(cast(), 0, 2), s = new Sim(d);
+  d.lock(named(d, 'K'), true); s.beats(4);
+  for (let round = 0; round < 3; round++) {
+    s.step(true);
+    s.until(function () { return d.cur.clock.story.chapter === 'outro'; });
+    const from = s.b;
+    s.until(function () { return d.cur.clock.story.chapter === 'intro'; });
+    assert.ok(s.b - from <= 17, 'its outro is 4 bars: ' + (s.b - from).toFixed(1));
+    assert.deepEqual([d.cur.scene.name, d.change, d.cur.clock.story.drops, d.cur.clock.story.from], ['K', null, 0, 'outro']);
+  }
+});

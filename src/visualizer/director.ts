@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
-import { AS_IT_IS, blendLook, PlainLook, PlainStory } from './plain';
+import { AS_IT_IS, blendLook, paceOf, PlainLook, PlainStory } from './plain';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
 import { MAX_SCENE_SEC, StoryClock } from './story';
 import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
@@ -40,7 +40,7 @@ export interface Slot {
   clock: StoryClock;
   /** What the page makes of that story while the show has none of its own. */
   plain: PlainStory;
-  /** Not seen yet (the leaving show's own exit plays first): its clocks start on the frame it is first seen. */
+  /** Not seen yet (the leaving show's own exit plays first, or its share is still 0): its clocks start on the frame it is first seen. */
   unseen: boolean;
 }
 
@@ -155,6 +155,8 @@ export class Director {
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
   private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
   locked: Scene | null = null;
+  /** The show is on: false while the page makes its scenes ready for the first time (main.ts). The first story begins with it. */
+  open = true;
   /** When a lock from the keys lets go (a lock from the URL never does). */
   private lockEnds = Infinity;
 
@@ -218,7 +220,7 @@ export class Director {
   private slot(scene: Scene, time: number, beat: number): Slot {
     const clock = new StoryClock();
     return {
-      scene, startTime: time, startBeat: beat, unseen: false, clock, plain: new PlainStory(),
+      scene, startTime: time, startBeat: beat, unseen: true, clock, plain: new PlainStory(),
       travelBase: Math.floor(this.travel / TRAVEL_BLOCK) * TRAVEL_BLOCK,
       frame: Object.assign({ audio: null as unknown as AudioFrame, t: 0, beats: 0, travel: 0, dt: 0, colors: this.colors, variant: this.variant, story: clock.story }, AT_REST),
     };
@@ -412,8 +414,6 @@ export class Director {
     at(pl, pos - base, this.at);
     // A rehearsed drop's hand-over or own entrance brings its own bang (and must be seen): the page's flash keeps its share
     if (moment === 'drop') this.flash = pl.inOwn ? OWN_DROP_FLASH : HAND_OVERS[styleOf(pl.style)].flash;
-    // A new show that will not be seen until the leaving one's own exit is over starts its clocks then
-    to.unseen = pl.out > 0;
     return true;
   }
 
@@ -475,6 +475,12 @@ export class Director {
   update(a: AudioFrame): void {
     this.now = a.time;
     if (!this.cur.scene) return; // no scene could be built at all: the page shows its still logo
+    if (!this.open) { // nobody sees a show yet: a scene locked from the URL is there from the start, and no story begins
+      const s = this.locked;
+      if (s && s !== this.cur.scene && this.enter(s)) { this.settle(this.slot(s, a.time, a.beatPos)); this.shownNow(s); }
+      this.fill(this.cur, a, 'in');
+      return;
+    }
     // The music's clock, as it moved this frame. A jump of it (a drop's snap to its downbeat) moves no change
     // further than twice the frame's own beats.
     const db = a.beatPos - this.lastBeat;
@@ -485,8 +491,7 @@ export class Director {
     if (a.onDrop && this.dBeat === 0) this.dBeat = nominal;
     this.lastBeat = a.beatPos;
     if (a.onDrop) this.flash = 1; // a drop flashes in full unless its effect, or the show, brings its own bang
-    // Journey distance: full speed with the kick, a slow drift in breakdowns
-    const travelled = nominal * Math.min(1, 0.12 + 0.9 * a.intensity);
+    const travelled = nominal * paceOf(a.intensity); // the journey
     this.travel += travelled;
     if (a.onPhrase) this.variant++;
     // The show on screen hears its story go on; one that is leaving runs its last chapter out

@@ -67,9 +67,9 @@ export const PEAK_BEATS = 128;
 export const OUTRO_BEATS = 16;
 /** With no breakdown, a scene winds down after this long; so does one breakdown that never ends. */
 export const MAX_SCENE_SEC = 300;
-/** A breakdown ends without a drop once the kick has been back this long (2 bars), on a bar line. */
+/** The kick back in a dip: the groove goes on once it has been back this long (2 bars), on a bar line. */
 export const KICK_BACK_BEATS = 8;
-/** A breakdown called off sooner than this (8 bars) was a dip: the chapter before it goes on where it was. */
+/** A breakdown shorter than this (8 bars) was a dip. When the kick comes back after a longer one, or after a build, that is the drop. */
 export const DIP_BEATS = 32;
 /** From the microphone nobody knows how long a groove or a breakdown lasts: p comes this far (63%) after so many beats. */
 const GROOVE_TYPICAL = 64;
@@ -78,7 +78,7 @@ const BREAK_TYPICAL = 40;
 const PHRASE_SLACK = 1;
 
 /** What the clock reads of the sound. `build` is 0 outside a build and rises towards 1 through one. */
-type Heard = Pick<AudioFrame, 'time' | 'beatPos' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop'> & { build?: number };
+type Heard = Pick<AudioFrame, 'time' | 'beatPos' | 'hasSignal' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop' | 'onFalseReturn'> & { build?: number };
 
 /** What a deck's map says of this moment (story/map.ts, storyAt). */
 export type Told = Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'>;
@@ -99,6 +99,10 @@ export class StoryClock {
   private before: Mark | null = null;
   private calm: Mark | null = null;
   private drops = 0;
+  /** The breakdown the last drop came out of, to go back to when its kick was a lone hit. */
+  private undo: Mark | null = null;
+  /** A breakdown was heard on the last frame. */
+  private wasCalm = false;
   /** It has been seen: the first update() begins the story. */
   begun = false;
   /** The time the scene's five minutes, and those of a breakdown, count from. */
@@ -129,6 +133,7 @@ export class StoryClock {
     }
     this.beat = a.onDrop ? a.beatPos : Math.max(this.beat, a.beatPos); // a drop puts the beat clock on its downbeat
     this.listen(a);
+    this.wasCalm = a.breakdown;
     const m = this.m;
     const inside = Math.max(0, this.beat - m.at);
     m.p = Math.max(m.p, this.reach(m.chapter, inside, a.build || 0));
@@ -181,7 +186,8 @@ export class StoryClock {
     const s = this.story;
     this.beat = this.alone = a.beatPos;
     this.m = { chapter: s.chapter, at: a.beatPos - s.beatsIn, p: s.p };
-    this.before = this.calm = this.join = null;
+    this.before = this.calm = this.undo = this.join = null;
+    this.wasCalm = false;
     this.past = false;
     this.kickAt = NaN;
     this.drops = s.drops;
@@ -204,7 +210,7 @@ export class StoryClock {
   again(a: Heard): void {
     this.over = false;
     this.drops = 0;
-    this.before = this.calm = null;
+    this.before = this.calm = this.undo = null;
     this.kickAt = NaN;
     this.since = a.time;
     this.begin('intro', a.beatPos);
@@ -234,11 +240,11 @@ export class StoryClock {
   /** The rules: from the chapter under way and what is heard now to the chapter of this frame. */
   private listen(a: Heard): void {
     const beat = this.beat;
-    if (a.onDrop) { // always, from any chapter
-      this.drops++;
-      this.over = false;
-      this.before = this.calm = null;
-      this.begin('drop', beat);
+    if (a.onDrop) { this.drop(); return; } // always, from any chapter
+    if (a.onFalseReturn && this.m.chapter === 'drop' && this.undo) { // a lone hit was taken for it: it never was
+      this.drops--;
+      this.m = this.undo;
+      this.undo = null;
       return;
     }
     // The chapters with a length of their own end on their own beat, not on the frame that finds it out
@@ -262,6 +268,10 @@ export class StoryClock {
       }
     } else if (m.chapter === 'breakdown' || m.chapter === 'build') {
       this.float(a, building);
+    } else if (a.breakdown && !this.wasCalm) { // the track was not over: its next breakdown, and the story goes on
+      this.over = false;
+      this.calmSince = a.time;
+      this.begin('breakdown', beat);
     } else if (a.onPhrase && beat - Math.max(m.at, this.alone) >= OUTRO_BEATS - PHRASE_SLACK) {
       this.over = true;
     }
@@ -271,22 +281,32 @@ export class StoryClock {
   private float(a: Heard, building: boolean): void {
     const beat = this.beat;
     if (building) { this.kickAt = NaN; if (this.m.chapter === 'breakdown') this.rise(a); return; }
-    if (a.breakdown) {
+    if (a.breakdown || !a.hasSignal) { // (nothing heard at all: it floats on)
       this.kickAt = NaN;
       // the build was none: the breakdown goes on where it was
       if (this.m.chapter === 'build') { if (this.calm) this.m = this.calm; else this.begin('breakdown', beat); this.calm = null; }
       if (a.onPhrase && a.time - this.calmSince >= MAX_SCENE_SEC) this.begin('outro', beat);
       return;
     }
-    // The kick is back and it was no drop: once it has stayed two bars, the groove goes on
+    // The kick is back. The detector leaves many a real drop without its event (a kick whose bass comes late it only
+    // counts): after a build, or a breakdown of 8 bars, that is the drop. After a dip, the groove goes on once the kick
+    // has stayed two bars
     if (!(this.kickAt <= beat)) this.kickAt = beat;
+    if (this.m.chapter === 'build' || this.kickAt - this.m.at >= DIP_BEATS) { this.drop(); return; }
     if (beat - this.kickAt < KICK_BACK_BEATS || !a.onBar) return;
-    const from = this.calm || this.m;
-    const dip = this.before && this.kickAt - from.at < DIP_BEATS;
-    if (dip) this.m = this.before!;
+    if (this.before) this.m = this.before;
     else this.begin(this.drops > 0 ? 'peak' : 'groove', beat);
     this.before = this.calm = null;
     this.kickAt = NaN;
+  }
+
+  private drop(): void {
+    this.undo = this.m.chapter === 'breakdown' ? this.m : this.m.chapter === 'build' ? this.calm : null;
+    this.drops++;
+    this.over = false;
+    this.before = this.calm = null;
+    this.kickAt = NaN;
+    this.begin('drop', this.beat);
   }
 
   private rise(a: Heard): void {
