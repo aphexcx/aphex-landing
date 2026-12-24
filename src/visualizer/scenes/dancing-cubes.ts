@@ -517,7 +517,7 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
     col += mix(uColB, mix(uColA, vec3(1.0), 0.3), m) * lk * (0.10 * wide + 3.4 * m) * uWall.x * (0.7 + 0.6 * uKick);
     col += mix(hue, mix(uColA, uColB, 0.5), 0.5) * soft * 0.16 * uWall.x * (0.6 + 0.8 * uKick); // ice still, a little: it lets light through
   }
-  col += hue * (edge * (0.06 + glow) + pt.x * (0.03 + 0.7 * glow) + mix(0.05, 0.30, uWall.y) * glow * (0.3 + 0.7 * pt.y)) * uLight.w * lit;
+  col += hue * (1.0 - 0.5 * smoothstep(0.5, 0.95, pale)) * (edge * (0.06 + glow) + pt.x * (0.03 + 0.7 * glow) + mix(0.05, 0.30, uWall.y) * glow * (0.3 + 0.7 * pt.y)) * uLight.w * lit;
   return col;
 }
 
@@ -1291,7 +1291,7 @@ export class DancingCubes implements Scene {
       // the clearing the logo flies in: a tunnel from the eye to it, a room around it
       const qx = Math.abs(dx * X.x + dy * X.y + dz * X.z), qy = Math.abs(dx * Y.x + dy * Y.y + dz * Y.z), qz = dx * Z.x + dy * Z.y + dz * Z.z;
       const far = qz > 0 ? Math.min(1, qz / 4) : 0;
-      let cl = Math.max(qx - lerp(hw + 0.8, 1.35, far) - 1.7 * hall, qy - lerp(hh + 1.0, 0.85, far) - 1.0 * hall);
+      let cl = Math.max(qx - lerp(hw + 0.8, 1.35, far) - 2.5 * hall, qy - lerp(hh + 1.0, 0.85, far) - 1.6 * hall);
       if (qz < 0) cl = Math.max(cl, -qz - 2.6);
       cl = clamp01(cl / 1.1); cl = cl * cl * (3 - 2 * cl);
       let half = Math.min(BODY[fam] + e * (fam === 2 ? 0.42 : 0.6), 0.45) * cl - 0.11 * (1 - cl);
