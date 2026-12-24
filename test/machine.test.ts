@@ -109,9 +109,10 @@ const REST = [POWER.REST, 0, 0, 1];
 test('Machine leaves and comes in by its own moves at every moment: it powers down and up, and slams on at a drop', function () {
   const m = make();
   assert.deepEqual(m.moves, {
-    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 7, under: 'fade' } },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 11, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 8, under: 'fade' } },
   });
+  assert.deepEqual(m.story, { drop: 'own' }, 'it tells its own story and draws its own bang');
 });
 
 test('at rest the front is past both ends of the shaft, stagger and width included: every piece runs exactly as usual', function () {

@@ -1600,9 +1600,11 @@ export class Machine implements Scene {
    * bursts out of the core and the modules punch home).
    */
   moves: Moves = {
-    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 7, under: 'fade' } },
-    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 11, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 8, under: 'fade' } },
   };
+  /** It tells the story itself and draws the drop's bang: the page keeps its hands off its picture. */
+  story = { drop: 'own' as const };
   private logo: THREE.Mesh;
   private plate: THREE.Mesh; private plateMat: THREE.ShaderMaterial;
   private ring: THREE.Mesh;
