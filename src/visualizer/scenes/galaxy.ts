@@ -887,7 +887,7 @@ void main() {
   float other = id >= NSA ? 1.0 : 0.0, e = mix(uEncA, uEncB, other);
   float on = smoothstep(${(ENC_HIT - 1).toFixed(1)}, ${(ENC_HIT + 3).toFixed(1)}, e) * mix(1.0, uBVis, other) * (1.0 - aSheet.w);
   // torn apart, not a sheet any more
-  on *= smoothstep(0.004, 0.02, dens) * smoothstep(26.0, 12.0, max(length(u), length(v))) * smoothstep(13.0, 36.0, length(p));
+  on *= smoothstep(0.004, 0.02, dens) * smoothstep(22.0, 8.0, max(length(u), length(v))) * smoothstep(16.0, 42.0, length(p));
   float c = cos(uRotA), n = sin(uRotA);
   p.xz = vec2(c * p.x - n * p.z, n * p.x + c * p.z);
   vAt = p;
@@ -1592,6 +1592,7 @@ export class Galaxy implements Scene {
   private lampOn = new Float32Array(LIT_DUST);
   private wander = 0;
   private lastT = NaN;
+  private voice = 0;
   private snap = true;
   private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3(); private tmp3 = new THREE.Vector3();
   private bAt = new THREE.Vector3(); private mat = new THREE.Matrix4(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
@@ -2164,7 +2165,9 @@ export class Galaxy implements Scene {
     this.logo.worldToLocal(u.uCamObj.value.copy(cp));
 
     // ---- music ----
-    const voice = clamp01(num(s.vocal, 0));
+    // a voice comes in steps from the decks: it swells and sinks here
+    this.voice = first ? clamp01(num(s.vocal, 0)) : mix(this.voice, clamp01(num(s.vocal, 0)), 1 - Math.exp(-dt / 0.35));
+    const voice = this.voice;
     // since the last hit, in beats (the drop is sixteen of them, then the peak goes on)
     const since = this.hitAge;
     const bang = Math.exp(-since * 0.55);
