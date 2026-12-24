@@ -123,6 +123,8 @@ const HEARD: { name: string; parts: Part[]; by: number }[] = [
   { name: 'a long, slow one', parts: [{ secs: 20, high: function () { return -24; } }, { secs: 40, high: function (k) { return -24 + 8 * k; } }], by: 14 },
   { name: 'a slow one with a thump in it', parts: [{ secs: 20, high: function () { return -24; } },
     { secs: 24, high: function (k) { return -24 + 5 * k; }, bass: function (t) { return t > 29 && t < 29.5 ? -18 : -45; } }], by: 14 },
+  { name: 'one after a breakdown that opened bright', parts: [{ secs: 12, high: function () { return -20; }, bass: kick(-20) },
+    { secs: 5, high: function () { return -20; } }, { secs: 5, high: function () { return -38; } }, { secs: 10, high: function (k) { return -38 + 20 * k; } }], by: 10 },
   { name: 'one over a held bass, in a second breakdown', parts: [calm, { secs: 6, high: function () { return -30; }, bass: kick(-20), breakdown: false },
     { secs: 2, high: function () { return -45; }, bass: function () { return -27; } }, Object.assign({}, rise, { bass: function () { return -27; } })], by: 13 },
 ];

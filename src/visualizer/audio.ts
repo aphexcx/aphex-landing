@@ -238,6 +238,7 @@ export class AudioEngine {
   private recoverStep = 0;
   private lastStartAttempt = -1e9;
   private silentSince = 0;
+  private wasHearing = false; // on the last frame
 
   // Onset detection
   private odfMean = 0;
@@ -468,8 +469,7 @@ export class AudioEngine {
     this.silentSince = 0;
     this.signal = false;
     this.state = 'live';
-    this.kbOver();
-    this.ear = new BuildEar(); // what was heard before is no part of a climb
+    this.soundBroke();
   }
 
   /** Take an input's graph down, and its stream unless the input or spare still uses it. Never the context. */
@@ -560,6 +560,8 @@ export class AudioEngine {
     // Heard = hops arrived (the callback stamps when) within the last second. Hops that
     // arrived before that and were never drained (a hidden tab) are history, not input.
     const hearing = this.input !== null && time - this.lastHopAt < HEAR_SEC;
+    if (!hearing && this.wasHearing) this.soundBroke();
+    this.wasHearing = hearing;
     if (!hearing && n > 0) {
       this.qHead = (this.qHead + n) % QUEUE_BLOCKS;
       this.qLen = 0;
@@ -570,6 +572,7 @@ export class AudioEngine {
       this.qHead = (this.qHead + n - maxBlocks) % QUEUE_BLOCKS;
       this.qLen -= n - maxBlocks;
       n = maxBlocks;
+      this.soundBroke();
     }
     // Time-stamp hops by the audio sample clock, not by when the frame
     // happened to run: the newest hop ended "now" at the latest, so the
@@ -665,12 +668,11 @@ export class AudioEngine {
     const fresh = time - this.lastKick < 0.25 || time - this.beatHeardAt < 0.25;
     const fullBass = signal && fastRatio > 0.55 && time - this.lastKick < 0.25;
     const fullBassHeard = signal && fastRatio > 0.55 && fresh;
-    // Nothing arrives: no breakdown, a doubtful first kick is forgotten, and the beat reading starts over
+    // Nothing arrives: no breakdown, and a doubtful first kick is forgotten
     if (!hearing) {
       this.inBreakdown = false;
       this.waitKick = -1;
       this.kickWait = -1;
-      this.kbOver();
     }
     // A return waiting for its proof: another kick with the full bass within two bars and it stands; none,
     // and it was a lone hit; nothing heard, no verdict
@@ -941,7 +943,16 @@ export class AudioEngine {
   }
 
   /**
-   * A seam (nothing arrives, a new input, the clock moved onto a drop's downbeat): on every lane the beat
+   * The sound broke off (nothing arrives any more, hops thrown away after a long stall, a new input): every listener
+   * that remembers what it heard starts anew on what it hears next.
+   */
+  private soundBroke(): void {
+    this.kbOver();
+    this.ear = new BuildEar();
+  }
+
+  /**
+   * A seam (the sound broke off, no frame for a while, the clock moved onto a drop's downbeat): on every lane the beat
    * being read is dropped unjudged and the run of kick beats starts over, and no single kick beat counts
    * until a run proves one again.
    */
