@@ -122,6 +122,7 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.turn = 1;
     o.rate = 0.01;
     o.ladder = 1;
+    o.bloom = 0.8;
     o.wide = again > 0 ? 0.55 + 0.25 * again : 0;
     o.split = 0.15;
     o.spiral = smooth((p - 0.4) / 0.6);
@@ -234,7 +235,7 @@ uniform vec4 uHall;      // the hall of mirrors: x: how much of it is lit (0..1)
 uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: length of the beams, z: hall scale, w: a kick 0..1
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
-uniform vec3 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up
+uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: how much of the hit is still let through (its own exit takes it)
 uniform float uTick;     // half beats of the music's clock (whole)
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
@@ -604,7 +605,7 @@ void main() {
       vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
                     0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
       c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
-      c.rgb *= 1.25;
+      c.rgb *= 1.1;
       col += T * c.a * c.rgb;
       T *= 1.0 - c.a;
       if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
@@ -941,11 +942,11 @@ void main() {
     vec3 hv = transpose(uCamM) * (-ro);
     vec2 dp = p - (hv.z > 0.02 ? hv.xy * uFoc / hv.z : vec2(0.0));
     float rl = length(dp), b = uCore.w;
-    col += mix(uColA, neon(uColB) * 0.6, 0.25 * smoothstep(0.0, 1.0, rl)) * uCore.z * (1.0 - 0.93 * giant * (1.0 - ignite));
+    col += mix(mix(uColA, vec3(1.0), 0.45), neon(uColB) * 0.6, 0.45 * smoothstep(0.1, 1.0, rl)) * uCore.z * uFall.w * (1.0 - 0.93 * giant * (1.0 - ignite));
     // a ring of light running out over the hall
     // (a softer one follows on the first beat of each of the drop's bars)
     float bb = mod(b, 4.0), rr = 0.12 + 0.62 * bb;
-    col += even(neon(uColB)) * exp(-sq((rl - rr) / (0.03 + 0.05 * bb))) * (b < 4.0 ? 0.55 : 0.22) * exp(-0.9 * bb) * smoothstep(0.0, 0.15, bb) * (1.0 - 0.8 * giant);
+    col += even(neon(uColB)) * exp(-sq((rl - rr) / (0.03 + 0.05 * bb))) * (b < 4.0 ? 0.55 : 0.22) * exp(-0.9 * bb) * smoothstep(0.0, 0.15, bb) * (1.0 - 0.8 * giant) * uFall.w;
     float ang = rl > 1e-6 ? atan(dp.y, dp.x) / TAU + 0.5 : 0.0;
     for (int l = 0; l < 3; l++) {
       float n = 46.0 + 31.0 * float(l);
@@ -957,7 +958,7 @@ void main() {
       float ln = 0.02 + 0.10 * v * exp(-0.12 * b);
       float x = (rl - at) / ln;
       float s = (1.0 - smoothstep(0.0, 1.0, abs(x))) * exp(-sq(f * TAU * rl / n / 0.0016));
-      col += mix(uColA, neon(uColB), h.x) * s * 1.6 * exp(-0.16 * b) * smoothstep(0.0, 0.25, b);
+      col += mix(uColA, neon(uColB), h.x) * s * 1.6 * exp(-0.16 * b) * smoothstep(0.0, 0.25, b) * uFall.w;
     }
   }
   gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -1117,7 +1118,7 @@ class ZoomThrough extends ShaderScene {
     uTick: { value: 0 },
     uForm: { value: 0 },
     uSpin: { value: 0 },
-    uFall: { value: new THREE.Vector3() },
+    uFall: { value: new THREE.Vector4(0, 0, 0, 1) },
   };
   private fwd = new THREE.Vector3();
   private right = new THREE.Vector3();
@@ -1295,7 +1296,7 @@ class ZoomThrough extends ShaderScene {
 
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
-    this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
+    this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
     this.flow = (this.flow + db * 0.25) % 2; // (its wheels turn two ways, one and one: it repeats every two planes)
     this.build(st, db);
@@ -1303,7 +1304,7 @@ class ZoomThrough extends ShaderScene {
     this.u.uForm.value = this.form;
     this.u.uSpin.value = turned * Math.PI / 12 % (Math.PI / 3);
     this.u.uHall.value.set(o.hall * this.built, (this.flow + 0.25 * PUSH * inten * shove(phase)) % 2, bpm > 0 ? 9.5 * Math.pow(phase, 0.8) - 1.2 : -9, this.trim * 0.5);
-    this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-6 * a.barPhase) : 0, o.gate, o.spiral);
+    this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-6 * a.barPhase) : 0, o.gate, o.spiral, f.exit > 0 ? 1 - ge : 1);
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;

@@ -294,6 +294,7 @@ test('Zoom Through: any chapter can follow any other at any moment, with no jump
   const most: Array<[string, number, number]> = [
     ['uCamM', -1, 0.06], ['uFoc', 0, 0.01], ['uLight', 0, 0.2], ['uLight', 2, 0.05], ['uLight', 3, 0.05], ['uCore', 0, 0.03], ['uCore', 1, 0.05],
     ['uHall', 0, 0.08], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
+    ['uFall', 1, 0.05], ['uFall', 2, 0.05], ['uGiant', 2, 0.02],
   ];
   for (const from of CHAPTERS) {
     for (const to of CHAPTERS) {
@@ -607,4 +608,32 @@ test('Zoom Through: stepped a frame at a time over every wrap of its clocks (for
     last = z;
   });
   assert.ok(wrapped >= 1, 'it went back through nought');
+});
+
+test('Zoom Through: across the first and the last frame of its own exit and entrance, in every chapter, nothing switches', function () {
+  // what the move itself draws with (the front, the lens, the sun, what is let through of the hit), a frame at a time
+  for (const ch of CHAPTERS) {
+    for (const side of ['exit', 'arrive'] as const) {
+      const beats = side === 'exit' ? 12 : 3, n = Math.round(beats * 60 / 138 * FPS);
+      const pl = new Player();
+      pl.play('groove', 5, 64).play(ch, 14, 64);
+      let last: Record<string, number[]> | null = side === 'exit' ? snap(pl.s) : null;
+      for (let i = 0; i <= n + 2; i++) {
+        const x = Math.min(1, i / n), a = step(pl.c, 1 / FPS, 138, LOUD[ch]);
+        const done = side === 'arrive' && x === 1;
+        pl.s.update(frame(a, pl.c, 0, Object.assign({ story: told(ch, 14 + i * 138 / 60 / FPS, 64, pl.drops) },
+          done ? {} : side === 'exit' ? { exit: x } : { arrive: x }, done ? {} : { own: true, moment: 'break', moveBeats: beats }) as Partial<Frame>));
+        const u = snap(pl.s);
+        if (last) {
+          const at = ch + ', ' + side + ' at ' + x.toFixed(2);
+          assert.ok(Math.abs(u.uFoc[0] - last.uFoc[0]) < 0.02, at + ': the lens moves ' + (u.uFoc[0] - last.uFoc[0]).toFixed(3));
+          assert.ok(Math.abs(u.uOut[0] - last.uOut[0]) < 0.75, at + ': the front moves ' + (u.uOut[0] - last.uOut[0]).toFixed(3));
+          assert.ok(Math.abs(u.uOut[2] - last.uOut[2]) < 0.3, at + ': the flare moves ' + (u.uOut[2] - last.uOut[2]).toFixed(3));
+          assert.ok(Math.abs(u.uCore[0] - last.uCore[0]) < 0.03 && Math.abs(u.uFall[3] - last.uFall[3]) < 0.05, at + ': the sun or the hit switches');
+        }
+        last = u;
+      }
+      if (side === 'exit') assert.ok(last!.uCore[0] < 0.04 && last!.uFall[3] === 0, ch + ': the exit leaves a point of light');
+    }
+  }
 });
