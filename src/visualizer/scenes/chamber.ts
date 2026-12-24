@@ -44,6 +44,7 @@ const HALL_CELLS = 120;   // its pattern repeats after this many bays (whole wor
 // As in the corridor, whatever goes by with the scroll repeats on a length that divides this one (test/chamber.test.ts)
 const HALL_PERIOD = BAY * HALL_CELLS;
 const PILLAR_X = 8.5;     // the pillars' distance from the middle
+const NAVE = 7.55;        // the free half width between them
 const WALL_X = 13;        // the walls'
 const SPRING_Y = 26;      // where the vault springs from the pillars; its crown is at 40
 const ROSE_Z = -84;       // the rose window at the far end
@@ -340,7 +341,7 @@ vec3 hallSeen(vec3 p, vec3 r, float lod) {
   vec2 o = p.xz - uColAt.xz, d = r.xz;
   float tc = clamp(-dot(o, d) / max(dot(d, d), 1e-4), 0.0, 60.0);
   vec2 q = o + d * tc;
-  c += uColCol * uCol.x * exp(-dot(q, q) / 14.0) * 0.5;
+  c += uColCol * uCol.x * exp(-dot(q, q) / 14.0) * 0.16;
   return c;
 }
 `;
@@ -1213,7 +1214,7 @@ void main() {
   float by = step(0.86, aSpin.z); // one in seven comes past us
   float pass = by * smoothstep(0.02, 0.45, f) * (1.0 - smoothstep(0.55, 0.95, f));
   c = mix(c, vec3(sign(x0) * (4.5 + 3.0 * aSpin.x), uHallPos.y + 2.5 + 4.0 * aSpin.y, -18.0 + 24.0 * smoothstep(0.1, 0.8, f)), pass);
-  float size = (0.34 + 2.0 * pow(aSeed.w, 4.0) + 0.6 * aSpin.w * aSpin.w) * mix(1.0, 0.6, by) * smoothstep(0.0, 0.03, uFly) * (1.0 - smoothstep(60.0, 71.0, -z));
+  float size = (0.34 + 1.4 * pow(aSeed.w, 4.0) + 0.6 * aSpin.w * aSpin.w) * mix(1.0, 0.6, by) * smoothstep(0.0, 0.03, uFly) * (1.0 - smoothstep(60.0, 71.0, -z));
   // the cone from the camera to the logo, as wide as its letters there, stays clear
   vec3 way = uLogoHall - uHallPos;
   float al = clamp(dot(c - uHallPos, way) / max(dot(way, way), 1e-3), 0.0, 1.0);
@@ -2129,11 +2130,11 @@ export class Chamber implements Scene {
     this.dim = 0.06 + 0.94 * smooth((hit - 0.2) / 0.6); // the logo is a black shape on the burst, then it lights up
     u.uCol.value.set(L.col * (1 + 2.5 * Math.exp(-hit * 1.4)) * (0.8 + 0.35 * n.pulse), 46 * Math.pow(1 - clamp(hit / 0.4, 0, 1), 2) - 3, 3.4 + 3 * Math.exp(-hit * 1.2), 0);
     if (hit < 12) u.uShock.value.set(3 + hit * 24, 0.8 * Math.exp(-hit * 0.45));
-    else u.uShock.value.set(3 + n.bar * 80, c === 'peak' ? 0.35 * Math.exp(-n.bar * 3.5) : 0);
+    else u.uShock.value.set(3 + n.bar * 80, 0.35 * Math.exp(-n.bar * 3.5) * L.pattern);
 
     u.uCandle.value = L.candle;
     u.uCrowd.value = L.crowd;
-    u.uHop.value = L.dance * n.inten;
+    u.uHop.value = L.pattern * n.inten; // the crowd dances as long as the windows beat
     this.crowd.visible = L.crowd > 0.01;
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
     u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 3200);
@@ -2197,11 +2198,17 @@ export class Chamber implements Scene {
     this.v1.set(0, 0, -cd).sub(u.uCorPos.value).applyMatrix3(this.back(u.uCorRot.value));
     this.qa.setFromEuler(this.euler.set(Math.sin(t * 0.33) * 0.12 - 0.04, Math.sin(t * 0.27) * 0.28, Math.sin(t * 0.09) * 0.25 + this.roll * 0.8, 'XYZ'))
       .premultiply(this.qc.copy(this.corQ).invert());
-    const hd = mix(L.d, 10.5, fk) - pulse * 0.035 * L.s - (c === 'drop' ? 1.6 * Math.exp(-n.into * 2.2) : 0);
+    const hd = mix(L.d, 10.5, fk) - pulse * 0.035 * L.s - 1.6 * Math.exp(-n.since * 2.2);
     const el = mix(L.el, L.pitch, fk), az = mix(L.az, L.yaw, fk);
-    this.v2.set(-Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(hd).applyMatrix3(this.back(u.uHallRot.value));
-    this.qb.setFromEuler(this.euler.set(0.35 * el + Math.sin(t * 0.33) * 0.05, az * 0.6 + L.turn + Math.sin(t * 0.27) * 0.12, L.roll * 0.6 + Math.sin(t * 0.19) * 0.02, 'YXZ'))
-      .premultiply(this.qc.copy(this.hallQ).invert());
+    this.v2.set(-Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(hd);
+    this.qb.setFromEuler(this.euler.set(0.35 * el + Math.sin(t * 0.33) * 0.05, az * 0.6 + L.turn + Math.sin(t * 0.27) * 0.12, L.roll * 0.6 + Math.sin(t * 0.19) * 0.02, 'YXZ'));
+    // it hangs between the two rows of pillars, as wide as the hall and never in a pillar's way: half its width and its
+    // thickness as it is turned now
+    const q = this.qb, wide = L.s * (Math.abs(1 - 2 * (q.y * q.y + q.z * q.z)) + 0.09 * Math.abs(2 * (q.x * q.z + q.w * q.y)));
+    const room = Math.max(0, NAVE - wide), x = u.uHallPos.value.x + this.v2.x;
+    this.v2.x += clamp(x, -room, room) - x;
+    this.v2.applyMatrix3(this.back(u.uHallRot.value));
+    q.premultiply(this.qc.copy(this.hallQ).invert());
     this.v1.lerp(this.v2, hallShare);
     this.qa.slerp(this.qb, hallShare);
     const size = mix(4.2, L.s, hallShare);

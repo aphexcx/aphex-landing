@@ -173,6 +173,23 @@ test('Chamber: the drop is there on its first frame, from any chapter, also when
   }
 });
 
+test('Chamber: from every place the peak shows it, the logo hangs clear of the pillars', function () {
+  const p = new Player(140, 0.2);
+  p.play('drop', 16);
+  const m = new THREE.Matrix3(), side = new THREE.Vector3(), mid = new THREE.Vector3();
+  let widest = 0, count = 0;
+  p.play('peak', 150, { length: null, each: function () {
+    const u = inside(p.scene).u, half = n1(p.scene, 'uLogoS');
+    mid.copy(u.uLogoHall.value as THREE.Vector3);
+    side.set(half, 0, 0).applyMatrix3(m.copy(u.uLogoHallRot.value as THREE.Matrix3).transpose()); // its right end in the hall
+    const thick = new THREE.Vector3(0, 0, half * 0.083).applyMatrix3(m);
+    const reach = Math.abs(mid.x) + Math.abs(side.x) + Math.abs(thick.x);
+    widest = Math.max(widest, reach);
+    if (reach > 5) count++;
+  } });
+  assert.ok(count > 1000 && widest < 7.72, 'the pillars begin at 7.73; the logo comes to ' + widest.toFixed(2));
+});
+
 test('Chamber: the bang is one hit: brightest on the drop\'s first beat, only ever falling, and gone while the drop goes on', function () {
   const p = new Player();
   p.play('build', 12);
