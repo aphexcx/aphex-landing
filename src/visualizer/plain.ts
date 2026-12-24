@@ -113,6 +113,10 @@ export class PlainStory {
   }
 }
 
+/** Under this nobody sees the rush, and the page does not draw it (main.ts). It opens from 0: nothing steps. */
+const RUSH_GATE = 0.015;
+export function rushSeen(rush: number): number { return rush > RUSH_GATE ? rush - RUSH_GATE : 0; }
+
 /** The page's look between two shows, `t` of the way (0: only `a`, 1: only `b`). */
 export function blendLook(a: Readonly<PlainLook>, b: Readonly<PlainLook>, t: number): PlainLook {
   const r: PlainLook = Object.assign({}, a);

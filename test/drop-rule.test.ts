@@ -7,7 +7,7 @@ import { Director } from '../src/visualizer/director';
 import { Kind, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AS_IT_IS } from '../src/visualizer/plain';
-import { HAND_OVERS, OVER_DROP_FLASH, OWN_DROP_FLASH } from '../src/visualizer/transitions';
+import { HAND_OVERS, OVER_DROP_FLASH } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -92,7 +92,7 @@ test('a show that draws its own bang keeps the page\'s hands off, also while a c
     if (during) { over(s); s.until(function () { return d.mix === 1 && !!d.change; }); } else s.beats(40);
     s.step(true);
     assert.equal(d.view.over, false);
-    assert.equal(d.flash, OWN_DROP_FLASH);
+    assert.equal(d.flash, 0, 'no veil over it');
     assert.equal(d.cur.frame.audio, s.last, 'it hears the sound as it is');
     assert.deepEqual(d.page, AS_IT_IS);
   }

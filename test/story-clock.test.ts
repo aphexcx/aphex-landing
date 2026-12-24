@@ -24,7 +24,7 @@ function run(script: Ev[], beats: number, o: { bpm?: number; start?: number; fps
     }
     const whole = Math.floor(beat), onBeat = whole > Math.floor(prev), n = (((whole - origin) % 16) + 16) % 16;
     prev = beat;
-    const a: Heard = { time, beatPos: beat, hasSignal: hears, breakdown: bd, onDrop: drop, onFalseReturn: off, onBar: onBeat && n % 4 === 0, onPhrase: onBeat && n === 0,
+    const a: Heard = { time, beatPos: beat, bpm, hasSignal: hears, breakdown: bd, onDrop: drop, onFalseReturn: off, onBar: onBeat && n % 4 === 0, onPhrase: onBeat && n === 0,
       build: buildFrom === buildFrom ? Math.min(1, 0.01 + (beat - buildFrom) / 32) : 0 };
     const s = c.update(a);
     const at = 'beat ' + beat.toFixed(2) + ' ' + s.chapter;
@@ -60,7 +60,7 @@ const ROWS: Row[] = [
   { name: 'five minutes in, a drop with no event: the scene stays for its peak', script: [[600, 'bd'], [664, 'kick']], beats: 700, chapters: 'intro groove breakdown drop peak' },
   { name: 'the input dies in a breakdown: it floats on, and hands over in the end', script: [[64, 'bd'], [100, 'dead']], beats: 64 + MAX_SCENE_SEC * 128 / 60 + 40, chapters: 'intro groove breakdown outro' },
   { name: 'the next breakdown comes in the outro: the track was not over', script: [[64, 'bd'], [96, 'drop'], [246, 'bd'], [280, 'drop']], beats: 420, chapters: 'intro groove breakdown drop peak outro breakdown drop peak', drops: 2 },
-  { name: 'the kick comes and goes inside a breakdown: one breakdown', script: [[64, 'bd'], [71, 'kick'], [77, 'bd'], [88, 'kick'], [94, 'bd'], [128, 'drop']], beats: 140, chapters: 'intro groove breakdown drop' },
+  { name: 'the kick comes and goes inside a breakdown: one breakdown', script: [[64, 'bd'], [71, 'kick'], [77, 'bd'], [81, 'kick'], [87, 'bd'], [128, 'drop']], beats: 140, chapters: 'intro groove breakdown drop' },
   { name: 'a build that was none: the breakdown goes on', script: [[64, 'bd'], [80, 'build'], [84, 'nobuild'], [96, 'drop']], beats: 100, chapters: 'intro groove breakdown build breakdown drop' },
   { name: 'a breakdown in the intro waits for its end', script: [[6, 'bd'], [60, 'drop']], beats: 70, chapters: 'intro breakdown drop', at: [0, 16, 60] },
   { name: 'a drop in the intro does not wait', script: [[2, 'bd'], [7, 'drop']], beats: 30, chapters: 'intro drop peak', at: [0, 7, 23] },
@@ -92,6 +92,24 @@ test('a dip gives the groove its place back; the peak too, and its 32 bars run o
   assert.ok(Math.abs(r.segs[7].from - 240) < 0.1, 'the outro 32 bars after the peak began: ' + r.segs[7].from);
 });
 
+// A lone hit can arrive in every chapter the detector's breakdown can last into: it was no drop in any of them
+const HITS: Array<{ in: Chapter; script: Ev[]; hit: number; then: string; start?: number }> = [
+  { in: 'intro', script: [[1, 'bd']], hit: 4, then: 'intro drop intro breakdown drop' },             // called off inside the intro's 16 beats
+  { in: 'intro', script: [[1, 'bd']], hit: 12, then: 'intro drop breakdown drop' },                   // called off after them
+  { in: 'breakdown', script: [[64, 'bd']], hit: 90, then: 'intro groove breakdown drop breakdown drop' },
+  { in: 'build', script: [[64, 'bd'], [80, 'build']], hit: 90, then: 'intro groove breakdown build drop breakdown drop' },
+  { in: 'build', script: [[1, 'bd'], [4, 'build']], hit: 9, then: 'intro build drop breakdown drop' }, // a build out of the intro
+  { in: 'outro', script: [[64, 'bd']], hit: 710, then: 'intro groove breakdown outro drop outro drop' }, // of a breakdown of five minutes
+];
+for (const h of HITS) {
+  test('a lone hit in the ' + h.in + ' (beat ' + h.hit + ') is no drop: the next one is the first', function () {
+    const r = run(h.script.concat([[h.hit, 'drop'], [h.hit + 5, 'false'], [h.hit + 14, 'drop']]), h.hit + 18);
+    assert.equal(names(r), h.then);
+    assert.equal(r.last.drops, 1);
+    assert.equal(r.segs.filter(function (s) { return s.chapter === 'drop'; })[0].before, h.in);
+  });
+}
+
 test('a lone hit taken for a drop: the breakdown goes on from where it was, not from its start', function () {
   const g = run([[64, 'bd'], [80, 'drop'], [88, 'false']], 110).segs;
   assert.ok(g[4].p0 > g[2].p1, 'from ' + g[2].p1.toFixed(2) + ' on, at ' + g[4].p0.toFixed(2));
@@ -114,17 +132,17 @@ test('a key back to a scene in its outro: it plays on, with its time anew', func
   const c = new StoryClock();
   let s = c.story;
   const step = function (b: number, o: Partial<Heard> = {}): void {
-    s = c.update(Object.assign({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, o));
+    s = c.update(Object.assign({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, o));
   };
   for (let b = 0; b <= 648; b++) step(b);
   assert.equal(s.chapter, 'outro');
-  c.stay({ time: 649 * 60 / 128, beatPos: 649, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
+  c.stay({ time: 649 * 60 / 128, beatPos: 649, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
   for (let b = 650; b <= 1200; b++) { step(b); assert.equal(s.chapter, 'groove'); }
   // and after a drop it is the peak, with its 32 bars anew
   step(1201, { onDrop: true });
   let b = 1202;
   for (; s.chapter !== 'outro'; b++) step(b);
-  c.stay({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
+  c.stay({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: false, onPhrase: false });
   for (const end = b + 120; ++b < end;) { step(b); assert.equal(s.chapter, 'peak'); }
 });
 
@@ -133,7 +151,7 @@ test('the decks fall silent in the sixth minute of a groove: the five minutes co
   const groove: Told = { chapter: 'groove', p: 0.5, beatsIn: 700, beatsLeft: 700, toDrop: null, drops: 0, vocal: 0 };
   let s = c.story;
   for (let b = 0; b <= 1500; b++) {
-    s = c.update({ time: b * 60 / 128, beatPos: b, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, b < 800 ? groove : null);
+    s = c.update({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, b < 800 ? groove : null);
     if (b < 800 + 640) assert.equal(s.chapter, 'groove', 'at beat ' + b);
   }
   assert.equal(s.chapter, 'outro');
@@ -141,7 +159,7 @@ test('the decks fall silent in the sixth minute of a groove: the five minutes co
 
 test('a show that is leaving runs its last chapter out: no new chapter, no jump, never past its end', function () {
   const c = new StoryClock();
-  c.update({ time: 0, beatPos: 0, hasSignal: true, breakdown: false, onDrop: true, onBar: true, onPhrase: true });
+  c.update({ time: 0, beatPos: 0, bpm: 128, hasSignal: true, breakdown: false, onDrop: true, onBar: true, onPhrase: true });
   let was = c.story;
   for (let i = 0; i < 40; i++) {
     const s = c.coast(0.5);
@@ -167,7 +185,7 @@ class Deck {
   frame(decks: boolean, o: Partial<Heard> = {}): Story {
     this.b += 1 / 30; this.pos += 1 / 30;
     const whole = Math.floor(this.b + 1e-9), on = whole > Math.floor(this.b - 1 / 30 + 1e-9);
-    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, hasSignal: true, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos) : null);
+    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, bpm: 128, hasSignal: true, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos) : null);
     assert.ok(s.p >= 0 && s.p <= 1 && s.beatsIn >= -1e-9, s.chapter + ' p ' + s.p + ' in ' + s.beatsIn);
     assert.equal(s.entered, !this.was || this.was.chapter !== s.chapter, 'entered exactly when the chapter changes, at ' + this.pos.toFixed(1));
     assert.equal(s.source, decks ? 'decks' : 'microphone');

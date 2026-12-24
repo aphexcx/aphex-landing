@@ -1,7 +1,8 @@
 // The plain story (src/visualizer/plain.ts): what the page does over a show with no story of its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AS_IT_IS, chapterLook, hush, paceOf, PlainLook, PlainStory, punch } from '../src/visualizer/plain';
+import { readFileSync } from 'node:fs';
+import { AS_IT_IS, chapterLook, hush, paceOf, PlainLook, PlainStory, punch, rushSeen } from '../src/visualizer/plain';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
@@ -90,12 +91,12 @@ function show(name: string, own?: boolean): Scene {
     enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
 }
 /** One minute-long track at 128 BPM, a build in it; `each` sees every frame. */
-function track(d: Director, beats: number, each: (b: number, raw: AudioFrame) => void): void {
+function track(d: Director, beats: number, each: (b: number, raw: AudioFrame) => void, after = 1): void {
   let prev = 0;
   for (let i = 1; i * FRAME < beats; i++) {
     const b = i * FRAME, bi = Math.floor(b), on = bi > Math.floor(prev), calm = b >= 64 && b < 96;
     prev = b;
-    const raw = audio(b, { time: i / 60, dt: 1 / 60, bpm: 128, beatPhase: b - bi, breakdown: calm, intensity: calm ? 0.18 : 1, onDrop: on && bi === 96, hasSignal: true, onBar: on && bi % 4 === 0,
+    const raw = audio(b, { time: i / 60, dt: 1 / 60, bpm: 128, beatPhase: b - bi, breakdown: calm, intensity: calm ? 0.18 : b >= 96 ? after : 1, onDrop: on && bi === 96, hasSignal: true, onBar: on && bi % 4 === 0,
       onPhrase: on && bi % 16 === 0, dropFlash: 0 });
     (raw as AudioFrame & { build: number }).build = b >= 80 && b < 96 ? Math.min(1, 0.01 + (b - 80) / 16) : 0;
     d.update(raw);
@@ -122,6 +123,43 @@ test('a show without its own story hears the plain one and travels by it, and th
     assert.ok(look.build.zoom > 1.1 && look.build.rush > 0.2 && look.build.rush < 0.4 && look.build.close > 0.8, 'the page closes in: ' + JSON.stringify(look.build));
     assert.ok(look.peak.zoom < 1.03 && look.peak.close < 0.05);
   }
+});
+
+test('at a hand-over out of a drop the page\'s own passes hear both shows, by their share: no step of light in one frame', function () {
+  const d = new Director([show('a'), show('b')], 0, 1);
+  const from = d.cur.scene, to = d.scenes.filter(function (s) { return s !== from; })[0];
+  from.moves = { exit: { phrase: { own: 8, under: 'fade' } } };
+  let was = NaN, handed = false, seen = 0;
+  track(d, 118, function (b, raw) {
+    if (b > 100 && !handed) { handed = true; d.handOver(to.name, raw); }
+    const now = d.heard.intensity;
+    if (b > 98) { seen++; assert.ok(Math.abs(now - was) < 0.03, 'intensity ' + was.toFixed(3) + ' -> ' + now.toFixed(3) + ' at beat ' + b.toFixed(2)); }
+    was = now;
+    if (d.mix === 0 && d.prev) assert.deepEqual(d.heard, { beat: d.prev.frame.audio.beat, kick: d.prev.frame.audio.kick, intensity: d.prev.frame.audio.intensity }, 'the leaving show is the whole picture');
+    if (!d.change) assert.equal(d.heard.beat, d.cur.frame.audio.beat);
+  }, 0.4);
+  assert.ok(handed && seen > 100);
+});
+
+test('the rush is drawn only where it can be seen: not through the tail of a peak\'s beat, not in the calm chapters', function () {
+  const share = function (c: Chapter, p: number, drops: number): number {
+    const pl = new PlainStory();
+    let on = 0, n = 0;
+    for (let b = 0; b < 8; b += FRAME) {
+      pl.update(story(c, p, { drops, beatsIn: c === 'drop' ? b : 40 + b }), audio(b), FRAME, FRAME);
+      if (b >= 4) { n++; if (rushSeen(pl.look.rush) > 0) on++; }
+    }
+    return on / n;
+  };
+  for (const c of ['intro', 'groove', 'breakdown', 'outro'] as Chapter[]) assert.equal(share(c, 0.5, 1), 0, c);
+  for (const drops of [1, 2, 3]) { const s = share('peak', 0.5, drops); assert.ok(s > 0.05 && s < 0.35, 'a peak after drop ' + drops + ': ' + (100 * s).toFixed(0) + '% of the beat'); }
+  assert.equal(share('build', 0.6, 0), 1, 'all through a build');
+  // the gate opens and closes without a step, and the page has this one gate
+  for (let r = 0; r < 0.4; r += 0.0005) assert.ok(rushSeen(r + 0.0005) - rushSeen(r) < 0.0006 && rushSeen(r) >= 0 && rushSeen(r) <= r);
+  const main = readFileSync('src/visualizer/main.ts', 'utf8');
+  assert.equal(main.split('page.rush').length - 1, 1); assert.ok(main.indexOf('rushSeen(page.rush)') > 0);
+  // and the warm-up draws the pass all the same: its program is not compiled in the first build of the night
+  assert.ok(/shared: function \(\): void \{[^}]*composite\([^)]*, true\)/.test(main) && main.indexOf('if (fu.uRush.value > 0 || all)') > 0);
 });
 
 test('at a hand-over the page\'s look goes from the one show\'s to the other\'s without a jump, and the leaving story runs on', function () {

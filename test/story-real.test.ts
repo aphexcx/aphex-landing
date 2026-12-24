@@ -23,6 +23,9 @@ interface Row {
 const ROWS: Row[] = [
   { name: 'a kick the kick test hears', bpm: 138, bars: 16, chapters: ['intro', 'groove', 'breakdown', 'drop', 'peak'], within: 0.3, event: true },
   { name: 'a kick whose bass comes late: the detector calls no drop', bpm: 150, late: true, bars: 16, chapters: ['intro', 'groove', 'breakdown', 'drop', 'peak'], within: 3, event: false },
+  { name: 'the commonest short breakdown, 8 bars, on a late-bass track at 126 BPM', bpm: 126, late: true, bars: 8, chapters: ['intro', 'groove', 'breakdown', 'drop', 'peak'], within: 5, event: false },
+  { name: 'the commonest short breakdown, 8 bars, on a late-bass track at 150 BPM', bpm: 150, late: true, bars: 8, chapters: ['intro', 'groove', 'breakdown', 'drop', 'peak'], within: 3, event: false },
+  { name: 'a dip of 6 bars on a late-bass track: no drop', bpm: 138, late: true, bars: 6, chapters: ['intro', 'groove', 'breakdown', 'groove'], within: NaN, event: false },
   { name: 'a lone impact in a long breakdown: its drop is taken back, the real one is the first', bpm: 138, bars: 32, lone: true,
     chapters: ['intro', 'groove', 'breakdown', 'drop', 'breakdown', 'drop', 'peak'], within: 0.3, event: true },
 ];
@@ -60,7 +63,8 @@ for (const row of ROWS) {
     } });
     assert.deepEqual(chapters, row.chapters);
     assert.equal(scenes.size, 1, 'one show');
-    assert.equal(drops, 1);
+    assert.equal(drops, row.chapters.indexOf('drop') < 0 ? 0 : 1);
+    if (!drops) return;
     assert.ok(dropAt >= back - 0.05 && (dropAt - back) / bs <= row.within, 'the drop ' + ((dropAt - back) / bs).toFixed(2) + ' beats after the kick');
     assert.equal(r.drops.some(function (x) { return x >= back - 0.05; }), row.event, 'the detector\'s own event');
     assert.ok(slowest > 1.7 && before < 0.4, 'the drop takes off: ' + before.toFixed(2) + ' -> ' + slowest.toFixed(2));
