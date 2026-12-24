@@ -61,6 +61,8 @@ export class DemoSource {
         else this.hat(this.next, 0.08);
       } else {
         if (s % 16 === 0) this.pad(this.next, sixteenth * 16);
+        // A riser through most of the breakdown: what the detector hears the build by (build-ear.ts)
+        if (s % 16 === 0 && bar === DemoSource.BREAK + 2) this.riser(this.next, sixteenth * 16 * (DemoSource.DROP - bar));
         if (bar >= DemoSource.BUILD) { // hats and a snare roll that rise and come closer together
           const up = (bar - DemoSource.BUILD + (s % 16) / 16) / (DemoSource.DROP - DemoSource.BUILD);
           this.hat(this.next, 0.05 + 0.3 * up);
@@ -96,6 +98,22 @@ export class DemoSource {
     hp.type = 'highpass'; hp.frequency.value = 7000;
     n.connect(hp); hp.connect(this.env(t, level, 0.06));
     n.start(t, Math.random() * 0.5); n.stop(t + 0.08);
+  }
+
+  private riser(t: number, dur: number): void {
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noise;
+    n.loop = true;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 3000;
+    const g = this.ctx.createGain();
+    // No louder than the hats by its end: the engine would take it for the room's loud level, and the highs after it for nothing
+    g.gain.setValueAtTime(0.005, t);
+    g.gain.exponentialRampToValueAtTime(0.018, t + dur / 3);
+    g.gain.exponentialRampToValueAtTime(0.032, t + dur - 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.connect(hp); hp.connect(g); g.connect(this.output);
+    n.start(t); n.stop(t + dur);
   }
 
   private snare(t: number, level: number): void {
