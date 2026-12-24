@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
+import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -88,7 +88,7 @@ test('Galaxy: any chapter follows any other, early or late in it, and nothing br
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
 });
 
-test('Galaxy: the camera never jumps from one chapter to the next; only the drop may throw it', function () {
+test('Galaxy: neither the camera nor the logo jumps from one chapter to the next; only the drop may throw them', function () {
   const bad: string[] = [], p0 = new THREE.Vector3(), q0 = new THREE.Quaternion();
   for (const a of CHAPTERS) for (const b of CHAPTERS) for (const seed of [1, 2, 3]) {
     if (b === 'drop' || a === b) continue;
@@ -96,12 +96,15 @@ test('Galaxy: the camera never jumps from one chapter to the next; only the drop
     play(a, 40, { len: 64, drops: a === 'peak' || a === 'drop' ? 1 : 0 });
     const cam = s.camera;
     p0.copy(cam.position); q0.copy(cam.quaternion);
-    let far = 0, round = 0;
+    const l0 = g.logo.quaternion.clone();
+    let far = 0, round = 0, logo = 0;
     play(b, 24, { len: 64, drops: a === 'drop' || a === 'peak' ? 1 : 0, each: function () {
       far = Math.max(far, cam.position.distanceTo(p0) / Math.max(cam.position.length(), p0.length()));
       round = Math.max(round, 2 * Math.acos(Math.min(1, Math.abs(q0.dot(cam.quaternion)))) * 180 / Math.PI);
-      p0.copy(cam.position); q0.copy(cam.quaternion);
+      logo = Math.max(logo, 2 * Math.acos(Math.min(1, Math.abs(l0.dot(g.logo.quaternion)))) * 180 / Math.PI);
+      p0.copy(cam.position); q0.copy(cam.quaternion); l0.copy(g.logo.quaternion);
     } });
+    if (logo > 4) bad.push(a + ' > ' + b + ' (start ' + seed + '): the logo snaps round by ' + logo.toFixed(1) + ' degrees');
     if (far > 0.05 || round > 3.2) bad.push(a + ' > ' + b + ' (start ' + seed + '): a frame moves it ' + (far * 100).toFixed(1) + '% of its distance and turns it ' + round.toFixed(1) + ' degrees');
   }
   assert.deepEqual(bad, []);
@@ -168,11 +171,73 @@ test('Galaxy: the second galaxy starts under the moon\'s horizon, stands clear o
   for (let i = 1; i <= 100; i++) assert.ok(encounterAt(i / 100) >= encounterAt((i - 1) / 100), 'it never turns back');
 });
 
+test('Galaxy: a deck that loops inside a chapter never throws the picture, and a roll on the drop is one hit', function () {
+  const cam = s.camera, p0 = new THREE.Vector3();
+  for (const c of CHAPTERS) for (const loop of [0.5, 4, 16]) {
+    const drops = c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0, len = c === 'drop' ? 16 : 64, at = c === 'drop' ? Math.min(loop, 12) : 40;
+    enter(); play(c, at, { len, drops });
+    p0.copy(cam.position);
+    let far = 0, lit = 0, most = 0, hits = 0, last = g.u.uSince.value as number;
+    const each = function (): void {
+      far = Math.max(far, cam.position.distanceTo(p0) / cam.position.length()); p0.copy(cam.position);
+      const n = g.u.uLit.value as number, since = g.u.uSince.value as number;
+      if (n < most) lit++;
+      most = Math.max(most, n);
+      if (since < last - 1) hits++;
+      last = since;
+    };
+    for (let i = 0; i < 24 / loop; i++) play(c, loop, { len, start: at - loop, drops, each });
+    assert.ok(far < 0.06, c + ' looping ' + loop + ' beats: a frame moves the camera by ' + (far * 100).toFixed(1) + '% of its distance');
+    assert.equal(lit, 0, c + ' looping ' + loop + ' beats: a star went out');
+    assert.equal(hits, 0, c + ' looping ' + loop + ' beats: hit again');
+  }
+  // a roll over the line from the build into the drop: into the drop twice a beat, and one hit
+  enter(); play('build', 32, { len: 32 });
+  let hits = 0, last = 1e4;
+  for (let i = 0; i < 12; i++) {
+    play('drop', 0.25, { len: 16, drops: 1, each: function () { const n = g.u.uSince.value as number; if (n < last - 1) hits++; last = n; } });
+    play('build', 0.25, { len: 32, start: 31.75, each: function () { last = g.u.uSince.value as number; } });
+  }
+  assert.equal(hits, 1);
+});
+
+test('Galaxy: nothing lights up or goes out from one frame to the next where a chapter ends', function () {
+  const lamps = function (): number { return (g.u.uLamp.value as THREE.Vector4[]).reduce(function (n, v) { return n + v.w; }, 0) * (g.u.uCloud.value as number); };
+  // cut out of an early intro: the stars that have not caught yet come up over some beats
+  enter(); play('intro', 3, { len: 60, audio: { kick: 0 } }); // (a kick lights the dust: not what is asked here)
+  let lit = g.u.uLit.value as number, light = lamps(), up = 0, more = 0;
+  play('groove', 12, { audio: { kick: 0 }, each: function () {
+    up = Math.max(up, (g.u.uLit.value as number) - lit); lit = g.u.uLit.value as number;
+    more = Math.max(more, lamps() - light); light = lamps();
+  } });
+  assert.ok(up <= 3 && lit === 90, 'stars in one frame: ' + up);
+  assert.ok(more < 0.5, 'light in the dust in one frame: ' + more.toFixed(2));
+  // out of the peak: the flying stars fade
+  for (const c of ['groove', 'breakdown', 'outro'] as Chapter[]) {
+    enter(); play('drop', 16, { len: 16, drops: 1 }); play('peak', 30, { drops: 1 });
+    let was = g.u.uBurst.value as number, step = 0;
+    play(c, 6, { drops: 1, each: function () { const n = g.u.uBurst.value as number; step = Math.max(step, Math.abs(n - was)); was = n; } });
+    assert.ok(step < 0.05 && was < 0.01, c + ': in one frame ' + step.toFixed(2) + ', left ' + was.toFixed(2));
+  }
+});
+
+test('Galaxy: after a drop the giant stays whole: a second build brings a new galaxy and never plays the collision backwards', function () {
+  enter(); play('drop', 16, { len: 16, drops: 1 }); play('peak', 128, { len: 128, drops: 1 }); play('breakdown', 48, { len: 48, drops: 1 });
+  let ours = 99, back = 0, was = -99;
+  play('build', 32, { len: 32, drops: 1, each: function () {
+    ours = Math.min(ours, g.encA);
+    if (g.bVis > 0.05) { if (g.encB < was - 1e-6) back = Math.max(back, was - g.encB); was = g.encB; }
+  } });
+  assert.ok(ours > ENC_END - 1.5, 'our galaxy went back to ' + ours.toFixed(1));
+  assert.equal(back, 0);
+  assert.ok(g.encB > 9 && g.encB < ENC_HIT, 'the new one is close: ' + g.encB.toFixed(1));
+});
+
 test('Galaxy: the encounter is real: every star finite, the tails reach far out, most stars stay with the hearts', function () {
-  const d = (g.u.uSim.value as THREE.DataTexture).image.data as unknown as Float32Array, n = 38000;
+  const d = (g.u.uSim.value as THREE.DataTexture).image.data as unknown as Float32Array, n = SIM_A + SIM_B;
   let far = 0, near = 0, bad = 0;
   for (let i = 0; i < n; i++) {
-    const o = (ENC_END * n + i) * 4, r = Math.hypot(d[o], d[o + 1], d[o + 2]);
+    const o = (ENC_END * SIM_N + (i < SIM_A ? i : i - SIM_A + HEAD_B)) * 4, r = Math.hypot(d[o], d[o + 1], d[o + 2]);
     if (!Number.isFinite(r)) bad++;
     if (r > 70) far++;
     if (r < 25) near++;
