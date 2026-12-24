@@ -167,7 +167,7 @@ test('Chillwave Planet: every noise the moon\'s ground reads along the way repea
 // ---------------------------------------------------------------------------------------------------------------
 const VARIANTS = [0, 1, 2, 3, 4];
 /** How far a number may move in one frame of 60 a second, away from the drop's own bang. */
-const RANGE: Partial<Record<keyof C.Look, number>> = { lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3 };
+const RANGE: Partial<Record<keyof C.Look, number>> = { way: 2, lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3 };
 for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + from + ', without a jump, a camera in the ground or one in the planet', function () {
   for (const to of CHAPTERS) for (const variant of VARIANTS) {
     const s = again();
@@ -296,9 +296,9 @@ test('Chillwave Planet, a second drop: the river goes to the second ring from th
     near(off, 0, 1e-6, 'where the river meets the ring lies in the second ring\'s plane, at ' + at);
     const w = (s.uniforms.uRingB.value as THREE.Vector4).w;
     assert.ok(w >= sweep - 1e-9, 'it only winds on, at ' + at + ': ' + sweep + ' to ' + w); sweep = w;
-    assert.ok((s.uniforms.uRing.value as THREE.Vector4).w === 1, 'and the first ring is whole');
+    near((s.uniforms.uRing.value as THREE.Vector4).w, 1.2, 1e-9, 'and the first ring is whole');
   } });
-  near(sweep, 1, 1e-6, 'whole');
+  near(sweep, 1.2, 1e-6, 'whole');
 });
 
 test('Chillwave Planet: every chapter can be held for four minutes', function () {
@@ -385,7 +385,9 @@ test('Chillwave Planet, build: the planet comes nearer all the way, the stones l
     const L = C.lookOf(tell('build', i * 0.8, 32), 0), d = Math.hypot(L.px, L.py, L.pz);
     assert.ok(d <= far && L.lift >= lift && L.quake >= quake); far = d; lift = L.lift; quake = L.quake;
   }
-  assert.ok(far < 760 && lift === 1 && quake === 1);
+  assert.ok(far < 520 && lift === 1 && quake === 1);
+  const start = C.lookOf(tell('build', 0, 32), 0), end = C.lookOf(tell('build', 32, 32), 0);
+  for (const k of ['planet', 'haze', 'grid', 'pulse', 'speed', 'jets'] as Array<keyof C.Look>) assert.ok(end[k] > start[k], 'more ' + k + ' at its end: it rises');
   const open = C.lookOf(tell('build', 31.8, 32), 0), hush = C.lookOf(tell('build', 31.8, 32, { toDrop: 0.2 }), 0);
   assert.ok(hush.planet < open.planet * 0.6 && hush.grid < open.grid * 0.5, 'dark before the hit');
   // a build whose end is not known never goes dark: it may wait at its end for as long as it likes
@@ -421,6 +423,31 @@ test('Chillwave Planet, peak: on the ring, close over it, with the planet beside
     assert.ok(over > 3 && over < 220, 'view ' + v + ': ' + over + ' over the ring');
     assert.ok(r > ring.x && r < ring.y, 'view ' + v + ': over the ring itself: ' + r);
   }
+});
+
+test('Chillwave Planet, peak: the ring\'s water comes toward us with its stones, whichever way round we surf', function () {
+  for (const v of VARIANTS) {
+    const s = show();
+    let beat = play(s, 'peak', 0, 4, { variant: v, length: 64 });
+    const turn0 = (s.uniforms.uBall.value as THREE.Vector4).w, run0 = s.uniforms.uRingRun.value as number, from = Math.floor(beat);
+    beat = play(s, 'peak', beat, Math.max(1, from + 2 - beat), { variant: v, length: 64, more: { beatsIn: 5 } });
+    const turn = (s.uniforms.uBall.value as THREE.Vector4).w, run = s.uniforms.uRingRun.value as number;
+    const N = s.uniforms.uPole.value as THREE.Vector3, X = s.uniforms.uFX.value as THREE.Vector3, back = s.uniforms.uFZ.value as THREE.Vector3;
+    const d = Math.atan2(Math.sin(turn - turn0), Math.cos(turn - turn0));
+    const flow = new THREE.Vector3().crossVectors(N, X).multiplyScalar(d); // what turns by d about the pole goes this way under us
+    assert.ok(flow.dot(back) > 0, 'view ' + v + ': the ring runs away from us');
+    assert.ok(run > run0, 'and the stones come');
+    if (v !== 3) assert.ok(back.z > 0.2, 'view ' + v + ': we look the way we go: ' + back.z); // (view 3 looks at the planet as we slide by)
+  }
+});
+
+test('Chillwave Planet, peak: from view to view, phrase after phrase, the camera never goes through the planet', function () {
+  const s = show();
+  let worst = Infinity;
+  play(s, 'peak', 0, 200, { length: 256, dt: 1 / 30, variant: function (b) { return Math.floor(b / 16); }, each: function () {
+    const P = s.uniforms.uPlanet.value as THREE.Vector4; worst = Math.min(worst, Math.hypot(P.x, P.y, P.z) / C.PLANET_R);
+  } });
+  assert.ok(worst > 1.12, 'as near as ' + worst + ' of its radius');
 });
 
 test('Chillwave Planet, outro: only the ring stands over the horizon, for as long as it lasts', function () {
@@ -565,6 +592,23 @@ for (const [name, change] of WAYS) for (const ch of CHAPTERS) test('Chillwave Pl
   if (name === 'its exit') assert.ok(dark > 0.9, 'night fell: ' + dark);
   else if (ch === 'intro') assert.equal(dark, 0, 'the descent is its own entrance');
   else assert.ok(dark > 0.4 && dark < 0.65, 'half a night: ' + dark);
+});
+
+test('Chillwave Planet: no second logo in a hand-over: it comes once the last show is gone, and goes before the next one comes', function () {
+  const sign = function (s: Show): THREE.Object3D { return s.scene.children.filter(function (o) { return (o as THREE.Mesh).geometry instanceof THREE.ExtrudeGeometry; })[0]; };
+  const seen = function (ch: Chapter, change: Partial<Frame>): number {
+    const s = show(); play(s, ch, 0, 1, { length: 32, change: function () { return change; } });
+    return sign(s).visible ? sign(s).scale.x : 0;
+  };
+  for (const ch of ['intro', 'groove', 'peak', 'outro'] as Chapter[]) {
+    const full = seen(ch, {});
+    assert.ok(full > 0.1, ch);
+    // the page holds arrive at 0 for as long as it mixes the two pictures, and exit at 1
+    assert.equal(seen(ch, { arrive: 0, own: true, moment: 'phrase', moveBeats: 4 }), 0, ch + ': as it comes');
+    assert.equal(seen(ch, { exit: 1, own: true, moment: 'phrase', moveBeats: 4 }), 0, ch + ': as it goes');
+    near(seen(ch, { arrive: 0.5, own: true, moment: 'phrase', moveBeats: 4 }), full, 1e-9, ch + ': there soon');
+    near(seen(ch, { exit: 0.5, own: true, moment: 'phrase', moveBeats: 4 }), full, 1e-9, ch + ': there for long');
+  }
 });
 
 test('Chillwave Planet: the page\'s warm-up leaves it unentered: its first real frame is a fresh show\'s', function () {
