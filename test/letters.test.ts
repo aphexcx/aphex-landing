@@ -630,6 +630,23 @@ test('Letters: every drop flies through the A of light: the hall\'s, and the one
   assert.ok(gap > 0.5, 'the X\'s empty place shines: ' + gap);
 });
 
+test('Letters: in the peak the A outside only ever comes nearer, however far off the last drop left it, until we are through it', () => {
+  for (const before of [4, 20, 60]) {
+    const s = new Letters();
+    s.enter();
+    let last: Story | null = null, was = NaN, back = 0;
+    for (let n = 0; n < (before + 80) / (140 / 60) * FPS; n++) {
+      const b = n * DT * 140 / 60, st = storyAt([['peak', before], ['drop', 16], ['peak', 96]], b, last);
+      s.update(frameOf(st, b, n ? DT : 0, 140, 0));
+      last = st;
+      const z = (s as unknown as { farZ: number }).farZ;
+      if (st.chapter !== 'outro' && b > 1 && z < was - 1e-6 && z > -199) back++;
+      was = z;
+    }
+    assert.equal(back, 0, 'a drop after ' + before + ' beats: it drew back in ' + back + ' frames');
+  }
+});
+
 test('Letters: it declares a story with a bang of its own', () => {
   assert.deepEqual(new Letters().story, { drop: 'own' });
 });

@@ -1883,7 +1883,7 @@ export function stageFor(s: Readonly<Story>, out: Stage): Stage {
 export function nearing(s: Readonly<Story>): { hall: number; outside: number } {
   const p = clamp01(s.p);
   const hall = s.chapter === 'intro' ? 0 : s.chapter === 'groove' ? 24 * p : s.chapter === 'build' ? 24 + 10 * p : 24;
-  const outside = s.chapter === 'peak' ? mix(-200, -105, p) : s.chapter === 'breakdown' ? mix(-160, -125, p) : s.chapter === 'build' ? mix(-125, -108, p)
+  const outside = s.chapter === 'peak' ? mix(-200, -112, p) : s.chapter === 'breakdown' ? mix(-112, -100, p) : s.chapter === 'build' ? mix(-100, -95, p)
     : s.chapter === 'outro' ? mix(-150, -270, cooled(s)) : -175;
   return { hall, outside };
 }
@@ -2414,7 +2414,8 @@ export class Letters extends Base {
     if (fresh) { this.farA = this.up <= 0 ? 1 : 0; this.farZ = near.outside; }
     else if (this.up > 0) { this.farA = 0; this.farZ = FAR_Z; }
     else if (!inside) {
-      if (s.chapter === 'drop' && this.farZ > FAR_Z) this.farZ += go;
+      // (one that a drop has left near in front of the peak does not draw back: we fly on through it)
+      if (this.farZ > FAR_Z && (s.chapter === 'drop' || (s.chapter === 'peak' && this.farZ > near.outside + 12))) this.farZ += go;
       else this.farZ += Math.max(-3 * db, Math.min(3 * db, (near.outside - this.farZ) * (1 - Math.exp(-db * 0.5))));
       if (this.farZ > 25) { this.farA = 0; this.farZ = FAR_Z; }                       // through: it is behind the camera
       this.farA = Math.min(1, this.farA + db / 8);
