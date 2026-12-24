@@ -16,6 +16,7 @@ const BLOCKS = 18;         // over the last three minutes of it (a dense dry tra
 const FIRST = 6;           // from the first minute on
 const PULSE_SEC = 4;       // the bass's swell with the beat is read over about this long
 const PULSE_DB = 0.5;      // and is this deep (the amplitude of its once-a-beat part)
+const GROOVE_DB = 1;       // and this deep where it tells of the place: a dry pad trembles by less, and has nothing in it to fall
 const PULSE_MOST = 6;      // dB from its mean that count at most: a boom or a bass that comes in, one big step, passes for a beat for less than three beats (audio.ts KB_ROOM)
 const LEVEL = 0.7;         // the bass at this share of the room's loud level: the groove's, not a breakdown's
 /** The beats it may swell with (Hz: 85 to 170 BPM). The beat clock's own can be wrong for minutes after a breakdown in a room. */
@@ -49,7 +50,8 @@ export class RoomPulse {
       this.s[i] += k * (off * Math.sin(a) - this.s[i]);
       most = Math.max(most, this.c[i] * this.c[i] + this.s[i] * this.s[i]);
     }
-    this.swells = level > LEVEL && 2 * Math.sqrt(most) > PULSE_DB;
+    const swell = level > LEVEL ? 2 * Math.sqrt(most) : 0;
+    this.swells = swell > PULSE_DB;
 
     this.last.push(eH);
     if (this.last.length > FALL_HOPS) this.last.shift();
@@ -58,7 +60,7 @@ export class RoomPulse {
     const now = dB(sum / this.last.length);
     this.tops.push(now);
     if (this.tops.length > Math.round(FALL_SEC / dt)) this.tops.shift();
-    if (!this.swells) return;
+    if (swell <= GROOVE_DB) return;
     this.n++;
     if (Math.max(...this.tops) - now > FALL_DB) this.fell++;
     if (this.n * dt < BLOCK_SEC) return;

@@ -36,6 +36,8 @@ const CASES: Case[] = [
   { name: 'half a minute of groove in a room: nothing is said yet', sounds: [{ secs: 40, fall: 3, swell: 3 }], room: false, kick: false },
   // What tells nothing of the place is not counted, neither for a room nor against one
   { name: 'four minutes of pads, or of a quiet room before the show', sounds: [PADS], room: false, kick: false },
+  { name: 'four minutes of a dry pad at its full bass that trembles by 0.7 dB', sounds: [{ secs: 240, fall: 0, swell: 0.7 }], room: false, kick: false },
+  { name: 'a room, then a kick in it that swells by only 0.7 dB', sounds: [ROOM, { secs: 40, fall: 3, swell: 0.7 }], room: true, kick: true },
   { name: 'a dry set, then four minutes of pads', sounds: [DRY, PADS], room: false, kick: false },
   { name: 'half an hour of talk beside the laptop (falls, no beat), then a groove in a room', sounds: [{ secs: 1800, fall: 20, swell: 0 }, ROOM], room: true, kick: true },
   // The last three minutes of groove count: a new place is known after them
