@@ -942,9 +942,11 @@ void main() {
 
   float hitT;
   vec4 wall = walls(ro, rd, pxAng, hitT);
-  // Where the depth breaks (a rib before the water) the pixel is taken again at three more points: smooth edges
-  float lt = log2(clamp(hitT, 0.5, 300.0));
-  if (fwidth(lt) > 0.07) {
+  // Where the depth breaks and it shows (a rib before the water, not dark steel before dark steel, nor what is far off in
+  // the haze) the pixel is taken again at three more points: smooth edges
+  float ht = min(hitT, 300.0), lt = log2(max(ht, 0.5));
+  float shows = fwidth(wall.a) + fwidth(dot(wall.rgb, vec3(0.4)));
+  if (fwidth(lt) > 0.07 && shows > 0.03 && ht - fwidth(ht) < 40.0) {
     float t1;
     for (int i = 0; i < 3; i++) {
       vec2 o = i == 0 ? vec2(0.375, -0.125) : i == 1 ? vec2(-0.375, 0.25) : vec2(0.125, 0.4);
