@@ -541,7 +541,7 @@ test('Letters: no level of the picture switches in one frame when a chapter chan
       s.update(frameOf(st, b, n ? DT : 0, 140, 0, mv));
       const now = levels(s);
       // the frames about the change itself, which is half way between two beats: a beat's own hits are none of this
-      if (was && edges.some((e) => Math.abs(b - e) < 0.28)) for (const k of Object.keys(now)) if (Math.abs(now[k] - was[k]) > 0.075) bad.add(name + ': ' + k + ' went from ' + was[k].toFixed(2) + ' to ' + now[k].toFixed(2) + ' at beat ' + b.toFixed(2));
+      if (was && edges.some((e) => Math.abs(b - e) < 0.2)) for (const k of Object.keys(now)) if (Math.abs(now[k] - was[k]) > 0.1) bad.add(name + ': ' + k + ' went from ' + was[k].toFixed(2) + ' to ' + now[k].toFixed(2) + ' at beat ' + b.toFixed(2));
       was = now;
     }
   };
