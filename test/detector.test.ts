@@ -10,7 +10,7 @@
 import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import { B_BEATS, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { B_BEATS, BUILD_OVER, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
 import { SR, setRate } from './harness/synth';
 // A plain ES module beside the sweep script (no types)
 // @ts-ignore
@@ -24,7 +24,7 @@ const KICK_LATE = 0.12;
 
 /** A kick the engine heard counts as that real kick from this long before it to this long after (s). */
 const HEARD_EARLY = 0.02, HEARD_LATE = 0.08;
-import { bpmAt, drops, intervals, median, phaseErrors, run, Run } from './harness/run';
+import { bpmAt, buildsOf, drops, intervals, median, phaseErrors, run, Run } from './harness/run';
 
 interface Result {
   name: string;
@@ -35,6 +35,8 @@ interface Result {
   breakdowns: string;
   drops: string;
   scenes: string;
+  /** The builds it heard, each with its top. */
+  builds: string;
   /** The real kicks the engine heard, of all the row's kicks. */
   heard: string;
   share: number;
@@ -54,7 +56,7 @@ interface Result {
   /** The frames that said onBreakdown (s), and the seconds the director played break scenes after 6 s. */
   onBreakdown: number[];
   restSec: number;
-  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, rest, drop, falsedrop, lone, storm, flash, kicks, heard, B, frame, return). */
+  /** The kind of each failure (tempo, phase: the beat on the kick or locked on it, kickfx, peak, rest, drop, falsedrop, lone, storm, flash, kicks, heard, B, frame, return, build). */
   kinds: string[];
 }
 
@@ -173,6 +175,26 @@ function judge(row: Row, r: Run): Result {
     outBeats = outBeats === null ? b : Math.max(outBeats, b);
     if (b > B_BEATS) fail('B', 'in a breakdown ' + b.toFixed(1) + ' beats into the drums from ' + w[0].toFixed(1) + (lastIn >= w[1] - 2 * beatSec ? ' (to their end)' : ''));
   }
+  // Every row: the build is a rise inside a breakdown that says when it starts, and none is heard in the drums
+  const bs = buildsOf(r);
+  if (r.buildFaults.length) fail('build', r.buildFaults.length + ' frame(s) of a build that contradict themselves, the first at ' + r.buildFaults[0].toFixed(2));
+  for (const w of drumWindows(row)) {
+    const b = bs.filter(function (x) { return x.from < w[1] && x.to > w[0] + BUILD_OVER; })[0];
+    if (b) fail('build', 'a build in the drums ' + s1(w[0]) + '-' + s1(w[1]) + ': ' + s1(b.from) + '-' + s1(b.to));
+  }
+  if (e.builds) {
+    const left = bs.slice();
+    for (const want of e.builds) {
+      const i = left.findIndex(function (x) { return x.from >= want.from && x.from <= want.by; });
+      const said = 'the build from ' + s1(want.from) + ' to ' + s1(want.until);
+      if (i < 0) { fail('build', said + ' is not heard by ' + s1(want.by)); continue; }
+      const x = left.splice(i, 1)[0];
+      if (x.to < want.until - 0.05) fail('build', said + ' is given up at ' + s1(x.to));
+      if (x.to > want.until + (want.over || BUILD_OVER)) fail('build', said + ' goes on to ' + s1(x.to));
+      if (x.top < 0.5) fail('build', said + ' rises to ' + x.top.toFixed(2) + ' only');
+    }
+    for (const x of left) fail('build', 'a build where there is none: ' + s1(x.from) + '-' + s1(x.to));
+  }
   return {
     name: row.name,
     finding: row.finding || '',
@@ -181,6 +203,7 @@ function judge(row: Row, r: Run): Result {
     phase: phase,
     breakdowns: iv.map(function (b) { return s1(b[0]) + '-' + s1(b[1]); }).join(', ') || 'none',
     drops: ds.map(function (d) { return d.t.toFixed(2) + (d.off >= 0 ? ' (called off ' + d.off.toFixed(2) + ')' : ''); }).join(', ') || 'none',
+    builds: bs.map(function (b) { return s1(b.from) + '-' + s1(b.to) + ' to ' + b.top.toFixed(2); }).join(', ') || 'none',
     scenes: r.scenes.map(function (c) { return s1(c.t) + ' ' + (c.kind === 'peak' ? 'P' : 'B') + ' ' + c.how; }).join(', ') || 'none',
     onBreakdown: r.breakdownEvents,
     restSec: r.peakScene.reduce(function (n, p, i) { return n + (p === 0 && r.times[i] > 6 ? 1 / r.fps : 0); }, 0),
@@ -193,6 +216,9 @@ function judge(row: Row, r: Run): Result {
 }
 
 const results: Result[] = [];
+
+/** No limit excuses a build heard wrongly, not even a row's own limit that names no kinds. */
+const NEVER_EXCUSED = 'build';
 
 /**
  * The checks a row's own marked limit excuses: every one ('*') when it names none, those of limitKinds, or none.
@@ -224,7 +250,7 @@ for (const row of chosen) {
     } catch (e) {
       // A row that throws is recorded as a FAIL (with its own limit, and its signal dropped), so a sweep names it as a row
       // that threw, never as a row that is not there
-      results.push({ name: row.name, finding: row.finding || '', limit: '', bpm: '', phase: '', breakdowns: '', drops: '', scenes: '', heard: '',
+      results.push({ name: row.name, finding: row.finding || '', limit: '', bpm: '', phase: '', breakdowns: '', drops: '', scenes: '', builds: '', heard: '',
         share: 0, outBeats: null, failures: ['the row threw: ' + String(e)], kinds: ['threw'], excused: false, own: ownExcuse(row), trade: row.trade, onBreakdown: [], restSec: 0 });
       if (row.done) row.done();
       throw e;
@@ -236,7 +262,7 @@ for (const row of chosen) {
     res.table = table;
     res.trade = row.trade;
     if (row.phaseLimit) res.limit = (res.limit ? res.limit + '; ' : '') + row.phaseLimit.limit;
-    res.excused = res.failures.length > 0 && res.kinds.every(function (k) { return own.indexOf('*') >= 0 || own.indexOf(k) >= 0 || table.indexOf(k) >= 0; });
+    res.excused = res.failures.length > 0 && res.kinds.every(function (k) { return k !== NEVER_EXCUSED && (own.indexOf('*') >= 0 || own.indexOf(k) >= 0 || table.indexOf(k) >= 0); });
     const spare = table.filter(function (k) { return res.kinds.indexOf(k) < 0 || own.indexOf('*') >= 0 || own.indexOf(k) >= 0; });
     res.spare = spare;
     results.push(res);
@@ -247,10 +273,10 @@ for (const row of chosen) {
 }
 
 after(function () {
-  const head = '| row | gate | BPM read | beat vs kick, ms | kicks heard | B, beats | breakdowns (s) | drops (s) | scenes (s, kind, how) | verdict |\n' +
-    '|---|---|---|---|---|---|---|---|---|---|\n';
+  const head = '| row | gate | BPM read | beat vs kick, ms | kicks heard | B, beats | breakdowns (s) | drops (s) | builds (s) | scenes (s, kind, how) | verdict |\n' +
+    '|---|---|---|---|---|---|---|---|---|---|---|\n';
   const body = results.map(function (r) {
-    return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.scenes,
+    return '| ' + [r.name, r.finding, r.bpm, r.phase, r.heard, r.outBeats === null ? '' : r.outBeats.toFixed(1), r.breakdowns, r.drops, r.builds, r.scenes,
       verdictCell(r)].join(' | ') + ' |';
   }).join('\n');
   const label = tableLabel;
