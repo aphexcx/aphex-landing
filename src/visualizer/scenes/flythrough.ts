@@ -47,7 +47,7 @@ const CAM_FAR = 1700;   // the camera's far plane
 const CORE_Z = 900;     // how far ahead the light at the end of the road is
 const SPAN = 1088;      // the city repeats after this many world units: 17 rows of blocks
 const BLOCK = 64;
-const RUN_WRAP = 4 * SPAN; // every stream's own span divides a quarter of this
+export const RUN_WRAP = 4 * SPAN; // every stream's own span divides a quarter of this
 const PATH_N = 256, PATH_Z0 = 40, PATH_DZ = 4; // the road's path ahead, as the shaders read it: one texel every 4 units
 const CLOUD_LO = 215, CLOUD_HI = 330; // the cloud deck
 const TITAN_D = 320;    // how far off the great gate stands
@@ -192,12 +192,12 @@ export function stateOf(s: Readonly<Story>): Look {
     case 'drop': {
       const go = smooth(12.6, 16, b);
       return Object.assign(o, { stride: mix(40, 58, go), camH: 4.4, curve: 0.25, fov: mix(74, 88, go), pitch: mix(0.15, 0.03, go), city: 1.25, open: 1, gap: 0.5,
-        road: 1.2, gates: 0.5, sparse: 1, destOn: 0, core: 1.1, streak: mix(0.7, 1.6, go), beams: 1, works: again ? 1 : 0, shake: 0.3,
+        road: 1.2, gates: 0, destOn: 0, core: 1.1, streak: mix(0.7, 1.6, go), beams: 1, works: again ? 1 : 0, shake: 0.3,
         blast: 0.6 + 1.1 * Math.exp(-b * 0.9) });
     }
     case 'peak':
-      return Object.assign(o, { stride: 58, camH: 7, alt: again ? 176 : 150, gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.1,
-        road: 1.1, burn: 1, signs: 1, dest: 0.12, core: 0.7, streak: 1.25, beams: 1, works: again ? 1 : 0.45, aurora: again ? 0.8 : 0,
+      return Object.assign(o, { stride: 58, camH: 7, alt: again ? 176 : 150, gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.4,
+        road: 1.25, burn: 1, signs: 1, dest: 0.12, core: 0.7, streak: 1.25, beams: 1, works: again ? 1 : 0.45, aurora: again ? 0.8 : 0,
         blast: 0.1 });
     case 'outro':
       return Object.assign(o, { stride: 36, camH: 4.6, curve: 0.3, fov: 64, pitch: 0.05, city: 0.4, open: 1, gap: 0.3, road: 0.55, gates: 0.75,
@@ -533,7 +533,7 @@ void main() {
 // ---------------------------------------------------------------------------
 // The cloud deck: marched through a slab of tiling noise, lit from under by the city and from above by the night.
 // Drawn over the city while the camera is above it or in it, and behind the towers while it is under it.
-const CLOUD_FS = WORLD_FS + /* glsl */ `
+export const CLOUD_FS = WORLD_FS + /* glsl */ `
 varying vec3 vDir;
 float dens(vec3 p, float fine) {
   float h = (p.y - uCloud.x) / (uCloud.y - uCloud.x);
@@ -546,7 +546,7 @@ float dens(vec3 p, float fine) {
   if (hh >= 1.0 || hill <= 0.0) return 0.0;
   float b = texture(uN3, q / 136.0 + vec3(0.0, uTime * 0.003, 0.0)).r;
   float d = (0.25 + 0.75 * hill) * smoothstep(0.0, 0.1, hh) * (1.0 - smoothstep(0.45, 1.0, hh)) - (1.0 - b) * 0.72 + 0.12;
-  if (fine > 0.01) d -= (0.6 - texture(uN3, q / 45.3333).r) * 0.42 * fine;
+  if (fine > 0.01) d -= (0.6 - texture(uN3, q * (3.0 / 136.0)).r) * 0.42 * fine;
   return clamp(d * 2.6, 0.0, 1.0);
 }
 void main() {
@@ -559,7 +559,7 @@ void main() {
   t1 = min(t1, t0 + mix(340.0, 1100.0, smoothstep(300.0, 1800.0, t0)));
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float inside = 1.0 - smoothstep(0.0, 70.0, t0);
-  float thin = mix(1.0, 0.34, inside);
+  float thin = mix(1.0, 0.15, inside);
   float T = 1.0, last = t0;
   vec3 acc = vec3(0.0);
   vec3 toL = nrm(uLight - ro);
@@ -585,7 +585,6 @@ void main() {
     vec3 c = mix(uColC, uColB, 0.35) * (0.022 + 0.2 * lit * h) + mix(uColB, uColA, 0.45) * lit * lit * h * 0.17 + glow;
     c += mix(uColA, uColB, 0.5) * lit * pow(fwd, 6.0) * 0.16 * (0.4 + uCore);
     c = mix(c, haze(vec3(rd.x, 0.0, rd.z)) * 1.1, smoothstep(700.0, 5000.0, t));
-    c *= 1.0 + 1.1 * inside * lit;
     float a = 1.0 - exp(-d * dt * 0.06 * thin);
     acc += T * a * c;
     T *= 1.0 - a;
@@ -678,7 +677,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 
-const ROAD_FS = WORLD_FS + /* glsl */ `
+export const ROAD_FS = WORLD_FS + /* glsl */ `
 uniform float uRoad, uRoadEnd, uLineZ, uLine, uStreakR, uRamp;
 varying vec3 vW;
 varying float vU, vS, vD;
@@ -686,7 +685,7 @@ void main() {
   float ahead = -vW.z;
   float slab = floor(vU / 4.34 + 0.5);
   float past = uRoadEnd + hash11(slab * 3.7 + 9.0) * 15.0 - vW.z;     // > 0: beyond the road's broken end
-  if (past > 0.0) discard;
+  if (past > 0.0 || vW.y < 0.0) discard;
   vec3 v = vW - cameraPosition;
   float dist = length(v);
   vec3 V = v / max(dist, 1e-4);
@@ -746,7 +745,7 @@ void main() {
     a = mix(1.0, a, uLow);
   }
   col = mix(col, haze(V), 1.0 - exp(-dist * uFog)) * veil(vW);
-  a *= 1.0 - smoothstep(700.0, 920.0, dist);
+  a *= (1.0 - smoothstep(700.0, 920.0, dist)) * mix(litBase(ahead), 1.0, uLow);   // (a raised road goes out with its lights: nothing dark is left before the far logo)
   gl_FragColor = vec4(safe(col), clamp(a, 0.0, 1.0));
 }`;
 
@@ -766,7 +765,7 @@ void main() {
   vW = w;
   gl_Position = pa.z < 0.001 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
-const SHELL_FS = WORLD_FS + /* glsl */ `
+export const SHELL_FS = WORLD_FS + /* glsl */ `
 uniform float uMirror;
 varying vec3 vW, vP;
 varying float vT;
@@ -1037,7 +1036,7 @@ void main() {
   vSeed = aU.y;
   vKind = aU.z;
   vOn = lightsOn(-z);
-  float aside = sign(aT.x) * max(-z - 60.0, 0.0) * uGap * smoothstep(20.0, 50.0, abs(aT.x));
+  float aside = sign(aT.x) * max(-z - 60.0, 0.0) * uGap * (aU.z > 3.5 && aU.z < 4.5 ? 1.7 : 1.0) * smoothstep(20.0, 50.0, abs(aT.x));   // (a bridge's halves close over us)
   vec3 w = vec3(aT.x + aside + pathAt(z).x, base - sunk, z) + vL;
   if (uMirror > 0.5) { w.y = -w.y; vN.y = -vN.y; }
   vW = w;
@@ -1469,18 +1468,18 @@ void main() {
   if (t < 0.0 || t > 2.8) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vX = 0.0; return; }
   float rnd = fract(aS.x * 43.7 + aS.y * 17.3 + aS.z * 91.1);
   float reach = (105.0 + 50.0 * fract(aS.w * 0.618)) * (fract(aS.w * 0.37) < 0.4 ? 0.94 + 0.06 * rnd : 0.5 + 0.5 * rnd);
-  vec4 a = viewMatrix * vec4(spark(sh, aS.xyz, reach, max(t - 0.07 - 0.1 * t, 0.0)), 1.0);
+  vec4 a = viewMatrix * vec4(spark(sh, aS.xyz, reach, max(t - 0.1 - 0.12 * t, 0.0)), 1.0);
   vec4 b = viewMatrix * vec4(spark(sh, aS.xyz, reach, t), 1.0);
   vec2 d = b.xy / max(-b.z, 1.0) - a.xy / max(-a.z, 1.0);
   d /= max(length(d), 1e-6);
   vec4 q = mix(a, b, position.y);
-  q.xy += vec2(-d.y, d.x) * position.x * max(0.45, -q.z * 0.0017);
+  q.xy += vec2(-d.y, d.x) * position.x * max(0.6, -q.z * 0.0024);
   gl_Position = projectionMatrix * q;
   vX = position.x;
-  float life = exp(-t * 0.95) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.22, t);   // (all in one place at first: no white disc)
+  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * smoothstep(0.02, 0.22, t);   // (all in one place at first: no white disc)
   float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
-  vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.12 + 0.88 * position.y * position.y) * 2.3 * uWorks * lightsOn(-sh.z);
+  vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
 }`;
 const WORKS_FS = SAFE + /* glsl */ `
 varying vec3 vCol;
@@ -1513,9 +1512,9 @@ void main() {
   if (r2 > 1.0) discard;
   float n = texture(uN3, vec3(vQ * 0.42 + vInfo.x, vInfo.x)).r;
   float m = texture(uN3, vec3(vQ * 1.5 - vInfo.x, vInfo.x * 1.7)).r;
-  float a = smoothstep(0.3, 0.75, n + 0.45 * (m - 0.5) + 0.32 * (1.0 - r2) - 0.22) * (1.0 - r2) * 0.75 * vInfo.y;
-  float lit = clamp(0.35 + 0.65 * vInfo.z + 0.5 * vQ.y + 0.6 * (m - 0.45), 0.0, 1.4);
-  vec3 c = mix(uColC, uColB, 0.35) * (0.05 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.16
+  float a = smoothstep(0.4, 0.66, n + 0.6 * (m - 0.5) + 0.3 * (1.0 - r2) - 0.24) * smoothstep(0.0, 0.5, 1.0 - r2) * 0.85 * vInfo.y;
+  float lit = clamp(0.1 + 0.5 * vInfo.z + 0.75 * vQ.y + 1.5 * (m - 0.45), 0.0, 1.4);
+  vec3 c = mix(uColC, uColB, 0.35) * (0.012 + 0.24 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.2
     + mix(uColA, uColB, 0.35) * (1.0 - vInfo.z) * 0.16 * uCity;
   gl_FragColor = vec4(safe(c * a), a);
 }`;
@@ -1607,7 +1606,6 @@ function cloudNoise(n: number): THREE.Data3DTexture {
 }
 
 type Uni = { [k: string]: THREE.IUniform };
-type Solid = { off: THREE.Vector3; rot: THREE.Vector3; size: THREE.Vector2 };
 
 /** The night race: one story per track, down one road. */
 export class Flythrough extends Base {
@@ -1909,7 +1907,7 @@ export class Flythrough extends Base {
       ta.push(x, z, wd, dp); tb.push(ht, seed, kind, 0);
       if (h(8) < 0.42) { ta.push(x, z, wd * 0.6, dp * 0.6); tb.push(Math.min(ht * (0.25 + 0.35 * h(9)), CLOUD_LO - 9 - ht), seed * 0.7 + 0.1, h(9) < 0.6 ? 2 : 0, ht); }
     }
-    for (let i = 0; i < 3; i++) { ta.push(0, [3, 8, 14][i] / rows, 760, 13); tb.push(4.5, 0.2 + 0.3 * i, 4, 31 + 6 * i); }   // bridges across, over the gates
+    for (let i = 0; i < 3; i++) { for (const x of [-190, 190]) { ta.push(x, [3, 8, 14][i] / rows, 380, 13); tb.push(4.5, 0.2 + 0.3 * i, 4, 31 + 6 * i); } }   // bridges across, over the gates, in two halves
     twice(boxes(new THREE.InstancedBufferAttribute(new Float32Array(ta), 4), new THREE.InstancedBufferAttribute(new Float32Array(tb), 4), ta.length / 4),
       TOWER_VS, TOWER_FS, {}, 0, -5, {});
     this.roofT = inst(ROOFS, 4);
@@ -2408,7 +2406,7 @@ export class Flythrough extends Base {
     const roll = -accel * 0.05 * (1 - S.fly) + c.sway * S.shots * Math.sin(at * 0.37 + 1.0) + S.fly * 0.035 * drift2
       + (S.dense > 0.01 ? 0.05 * clamp(S.dense, 0, 1) * (1 - S.fly) * Math.sin(this.flow * Math.PI / 8) : 0) - barrel * Math.PI * 2;
     cam.rotation.set(
-      mix(onP, 0.03 * drift2, S.fly) + S.pitch + S.shots * c.pitch * (1 - S.fly) + 0.01 * landK + shook * 0.006 * Math.sin(fb * 53),
+      mix(onP, 0.03 * drift2, S.fly) + S.pitch * (1 - 0.75 * gather * S.fly) + S.shots * c.pitch * (1 - S.fly) + 0.01 * landK + shook * 0.006 * Math.sin(fb * 53),
       mix(onY + S.shots * c.x * 0.006, 0.34 * S.yaw * Math.sin(at * 0.05), S.fly), roll);
     const pass = Math.exp(-this.passBeats * 2.2) * (1 - S.fly);
     const burstThrough = Math.exp(-this.through * 0.9) * smooth(0, 0.4, this.through);

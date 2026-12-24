@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DUST_VS, FLOOR_FS, Flythrough, SPARK_VS, STREAK_VS, TOWER_VS, leapY, lightsOn, litBase, stateOf, warp } from '../src/visualizer/scenes/flythrough';
+import { CLOUD_FS, DUST_VS, FLOOR_FS, Flythrough, ROAD_FS, RUN_WRAP, SHELL_FS, SPARK_VS, STREAK_VS, TOWER_VS, leapY, lightsOn, litBase, stateOf, warp } from '../src/visualizer/scenes/flythrough';
 import { AT_REST, Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -119,6 +119,25 @@ test('Flythrough: the streets, the speed lines, the dust and the towers come tow
   ];
   const away = rows.filter(function (r) { return !(r[1] > 0); }).map(function (r) { return r[0] + ' moves ' + r[1].toFixed(2); });
   assert.deepEqual(away, []);
+});
+
+test('Flythrough: every pattern that scrolls repeats exactly where the run wraps, so nothing pops there', function () {
+  const bad: string[] = [];
+  // the lengths each shader divides the running distance by
+  const rows: Array<[string, string, RegExp]> = [
+    ['streets, lamps, traffic and puddles', FLOOR_FS, /\bzw \/ ([0-9.]+)/g], ['the road', ROAD_FS, /\bvS(?: \+ [^;]*?\))?\)? \/ ([0-9.]+)/g],
+    ['tunnels', SHELL_FS, /\b(?:vP\.z|arrow) \/ ([0-9.]+)/g], ['clouds', CLOUD_FS, /\bq(?:\.x|\.z)? \/ ([0-9.]+)/g], ['clouds, their glow', CLOUD_FS, /\(p\.z - uRun\) \/ ([0-9.]+)/g],
+  ];
+  for (const [name, src, re] of rows) {
+    const found = Array.from(src.matchAll(re)).map(function (m) { return Number(m[1]); });
+    assert.ok(found.length > 0, name + ': no scrolling pattern found; update this test with the shader');
+    for (const n of found) if (Math.abs(gmod(RUN_WRAP / n + 0.5, 1) - 0.5) > 1e-9) bad.push(name + ': every ' + n);
+  }
+  for (const [name, src, speeds] of [['towers', TOWER_VS, [1]], ['speed lines', STREAK_VS, [1, 1.25, 1.5, 1.75]], ['dust', DUST_VS, [1]]] as Array<[string, string, number[]]>) {
+    const span = Number(glsl(src, /float span = ([0-9.]+);/, name));
+    for (const v of speeds) if (gmod(RUN_WRAP * v, span) !== 0) bad.push(name + ': every ' + span + ' at ' + v);
+  }
+  assert.deepEqual(bad, []);
 });
 
 test('Flythrough: a speed line is brightest at its head, the end nearest the camera', function () {
