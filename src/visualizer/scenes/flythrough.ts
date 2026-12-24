@@ -433,7 +433,7 @@ vec3 sky(vec3 rd) {
     float cl2 = smoothstep(0.5, 0.72, fbm(vec2(ax * 3.0 + uTime * 0.006, (rd.y + 0.006) * 34.0 + 5.0)));
     col = mix(col, sun * (0.92 + 0.12 * uBeat), disc * uSun.z * smoothstep(-0.01, 0.11, rd.y + 0.02 * band));      // its foot dissolves in the light on the horizon
     float hz = exp(-e * 11.0) * exp(-ax * ax * 2.6);
-    col += (mix(uColA, vec3(1.0), 0.2) * hz * 0.5 + mix(uColA, uColB, 0.5) * exp(-e * 4.0) * exp(-ax * ax * 0.9) * 0.16) * uDawn * min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
+    col += (mix(uColA, vec3(1.0), 0.2) * hz * 0.3 + mix(uColA, uColB, 0.5) * exp(-e * 4.0) * exp(-ax * ax * 0.9) * 0.13) * uDawn * min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     col += mix(uColA, uColB, 0.5) * exp(-max(r - uSun.y, 0.0) * 6.5) * (1.0 - disc) * 0.34 * uSun.z * (1.0 + 0.5 * uBeat);
     col = mix(col, uColC * 0.05 + col * 0.22, cl * 0.85 * uDawn);
     col += mix(uColA, uColB, 0.4) * max(cl2 - cl, 0.0) * 0.55 * uDawn * exp(-r * 1.6);
@@ -543,7 +543,7 @@ void main() {
     seen /= max(wsum, 1e-4);
     col += mix(uColA, uColB, 0.45) * seen * (0.35 + 1.6 * beams) * min(uTitan.w, 1.6) * 0.34 * exp(-r * 0.55) * smoothstep(12.0, 90.0, -uTitan.z);
   }
-  float open = 1.0 - 0.6 * logoAt(destP(rd, toL, rt, up)).x * uDest.y;
+  float open = 1.0 - mix(0.6, 1.0, uDawn) * logoAt(destP(rd, toL, rt, up)).x * uDest.y;
   col += mix(uColB, uColA, 0.4) * beams * open * exp(-r * 1.7) * smoothstep(0.02, 0.14, r) * (0.2 + 0.26 * uBeat) * uGlow * uLightScr.z * min(uCore + uDawn * 0.7, 1.6) * step(-0.02, rd.y);
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
@@ -2545,7 +2545,7 @@ export class Flythrough extends Base {
       const ryk = this.roadY(kr);
       const wave = gateWave * Math.exp(-(r - this.passBeats * 11) * (r - this.passBeats * 11) * 0.25);
       const down = whole && mod(kr, 4) === 0;
-      const near = mix(0.5 + 0.5 * smooth(0.1, 1.2, r), smooth(46, 120, -z), lift);   // (a lantern goes out before it hangs in our face)
+      const near = mix(0.5 + 0.5 * smooth(0.1, 1.2, r), smooth(30, 78, -z), lift);   // (a lantern goes out before it hangs in our face)
       const lit = lightsOn(Lt, Lw, -z);
       const burnK = S.burn * (!whole ? 0 : mod(kr, 2) === 0 ? 1 : 1 - 0.4 * smooth(0.1, 0.9, S.leap)) * (1 - lift);
       // floating: scattered above the clouds, each at its own slant, turning slowly
@@ -2568,7 +2568,7 @@ export class Flythrough extends Base {
       const shape = mod(Math.floor(kr / 16), 3);          // another kind of gate on every 16 beats of road
       ri[n * 4 + 2] = shape + 0.98 * h1;
       ri[n * 4 + 3] = lift;
-      const fireK = burnK * w * lit * (0.35 + 0.65 * smooth(0.05, 0.8, r)), glowK = lift * w * lit * smooth(46, 120, -z);
+      const fireK = burnK * w * lit * (0.35 + 0.65 * smooth(0.05, 0.8, r)), glowK = lift * w * lit * smooth(30, 78, -z);
       if (nl < gl.length && fireK > 0.004) gl[nl++].set(z, fireK);
       if (nf < NF && fireK + glowK > 0.004) {
         for (let q = 0; q < 3; q++) fo[nf * 3 + q] = ro[n * 3 + q];
