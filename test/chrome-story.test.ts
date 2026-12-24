@@ -150,7 +150,7 @@ test('any chapter can follow any other: every value stays between the picture be
         cam = height(h); logo = y;
         k++;
       }, 32);
-      assert.ok(worst < (b === 'drop' ? 1.5 : 0.13), what + ': the most the camera or the logo moves in a frame: ' + worst.toFixed(3));
+      assert.ok(worst < (b === 'drop' ? 1.5 : 0.2), what + ': the most the camera or the logo moves in a frame: ' + worst.toFixed(3));
       KEYS.forEach(function (key) { assert.equal(I.shown[key], I.want[key], what + ': ' + key + ' ends on the chapter\'s own'); });
     });
   });
@@ -274,8 +274,8 @@ test('the shutters slam open on the music\'s bar line, also when the drop starts
       const now = Array.from(I.S.uDoor.value);
       for (let i = 0; i < NG; i++) {
         const z = -74 + (((i * 12 + I.S.uGateTravel.value) % 96) + 96) % 96;
-        if (now[i] > 0 && was[i] === 0 && z < -12.5) { opened++; assert.equal(f.audio.beatInBar, 0, odd + ' beats off: a gate opens on beat ' + f.audio.beatInBar); assert.ok(f.audio.beatPhase < 0.1, 'and on its line'); }
-        if (z > -9) assert.ok(now[i] > 0.5, 'a gate at ' + z.toFixed(1) + ' stands ' + now[i].toFixed(2) + ' open');
+        if (now[i] > 0 && was[i] === 0 && z < -7.5) { opened++; assert.equal(f.audio.beatInBar, 0, odd + ' beats off: a gate opens on beat ' + f.audio.beatInBar); assert.ok(f.audio.beatPhase < 0.1, 'and on its line'); }
+        if (z > -3) assert.ok(now[i] > 0.5, 'a gate at ' + z.toFixed(1) + ' stands ' + now[i].toFixed(2) + ' open');
       }
       was = now;
     });

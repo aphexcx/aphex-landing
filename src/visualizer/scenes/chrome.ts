@@ -59,11 +59,12 @@ export const BALL_CELLS = 150;  // the mirror tiles that run through the letters
 // turns. The laser patterns and the mirror ball read theirs through cos and sin: a wrap of TAU.
 export const SPIN_WRAPS = { ring: 2, laser: Math.PI * 2 };
 const DEPTH = 0.9;        // extrusion of the logo
+const HERO_RATE = 2.6;    // how often a giant bead comes round, times the beads' own float: every 16 beats there is one
 /** The logo's reach above and below its centre (at scale 1: half a letter, its bevel, the sway and the tilt). */
 const REACH = 1.3;
 /** The mirror ball's radius and how far behind the letters its middle is, for a logo of scale 1. */
-const BALL_R = 3.0;
-const BALL_BACK = 3.9;
+const BALL_R = 3.8;
+const BALL_BACK = 4.7;
 // Its own move, through the mirror (see update()): the logo goes down by its height over the floor and its reach.
 export const SINK = {
   TURN: 0.32,             // the turn it makes as it goes (radians about the vertical)
@@ -98,6 +99,8 @@ export interface Pose {
   tile: number; ball: number; shower: number; doors: number;
   /** The least energy the scene shows, whatever the detector says; how hard a kick rings the mirror; the hall's own pace on top of the music's. */
   drive: number; ripple: number; pace: number;
+  /** The breath before the drop: what is left of all light. Two small balls beside the big one, from the second drop on. */
+  breath: number; moons: number;
   bloom: number;
 }
 
@@ -105,7 +108,7 @@ const BASE: Readonly<Pose> = {
   side: 1, yaw: 0, camH: 1.5, dist: 16, look: 1.7, roll: 0, logoS: 0.6, logoY: 1.9,
   hall: 1, ring: 1, studio: 1, haze: 1, cool: 0, fog: 0.017, chop: 0.03,
   lasers: 1, hunt: 0, lock: 0, slow: 0, split: 0, rays: 0, shafts: 0.5, beads: 0, vortex: 0, heat: 0,
-  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, bloom: 0.85,
+  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, breath: 1, moons: 0, bloom: 0.85,
 };
 const KEYS = Object.keys(BASE) as Array<keyof Pose>;
 
@@ -119,10 +122,10 @@ const GROOVE: Shot[] = [
 ];
 /** The peak's: the mirror ball in the middle of everything. */
 const PEAK: Shot[] = [
-  { yaw: 0.0, camH: 2.6, dist: 17.5, look: 4.3 },
-  { yaw: -0.3, camH: 1.0, dist: 17.0, look: 4.7 },
-  { yaw: 0.0, camH: 6.4, dist: 18.0, look: 3.7 },
-  { yaw: 0.3, camH: 3.4, dist: 16.5, look: 4.2 },
+  { yaw: 0.0, camH: 2.6, dist: 17.5, look: 5.0 },
+  { yaw: -0.3, camH: 1.0, dist: 17.0, look: 5.1 },
+  { yaw: 0.0, camH: 7.2, dist: 18.0, look: 4.6 },
+  { yaw: 0.3, camH: 3.4, dist: 16.5, look: 4.9 },
 ];
 const at4 = function (v: number): number { return ((Math.floor(v) % 4) + 4) % 4; };
 
@@ -148,35 +151,35 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
     }
     case 'breakdown': {
       // a slow float under the surface that takes minutes to come round
-      out.side = -1; out.yaw = 0.42 * Math.sin(b * Math.PI / 56 + 0.4); out.camH = 3.3 + 0.7 * Math.sin(b * Math.PI / 40); out.dist = 14.8 + 1.0 * Math.cos(b * Math.PI / 72);
-      out.look = 2.0 + 0.35 * Math.sin(b * Math.PI / 48); out.roll = 0.035 * Math.sin(b * Math.PI / 32); out.logoS = 0.62; out.logoY = 2.7;
+      out.side = -1; out.yaw = 0.42 * Math.sin(b * Math.PI / 56 + 0.4); out.camH = 3.0 + 0.6 * Math.sin(b * Math.PI / 40); out.dist = 14.8 + 1.0 * Math.cos(b * Math.PI / 72);
+      out.look = 1.75 + 0.3 * Math.sin(b * Math.PI / 48); out.roll = 0.035 * Math.sin(b * Math.PI / 32); out.logoS = 0.62; out.logoY = 2.15;
       out.hall = 0.42; out.ring = 0.45; out.studio = 0.55; out.haze = 1.1; out.cool = 1; out.fog = 0.026; out.chop = 0.55;
-      out.lasers = 0; out.shafts = 1; out.beads = 1 + 0.35 * again; out.drive = 0.1; out.ripple = 0.3; out.bloom = 1.0;
+      out.lasers = 0; out.shafts = 1; out.beads = 1; out.ball = again ? 0.46 + 0.05 * Math.sin(b * Math.PI / 24) : 0; out.drive = 0.1; out.ripple = 0.3; out.bloom = 1.0;
       break;
     }
     case 'build': {
       const e = p * p;
-      out.side = -1; out.yaw = 0.3 * Math.sin(b * Math.PI / 32); out.camH = 2.9 - 0.5 * e; out.dist = 14.4 - 3.4 * e; out.look = 2.35 + 0.1 * e; out.roll = 0.03 * Math.sin(b * Math.PI / 8) * p;
-      out.logoS = 0.62; out.logoY = 2.6;
+      out.side = -1; out.yaw = 0.3 * Math.sin(b * Math.PI / 32); out.camH = 2.9 - 0.5 * e; out.dist = 14.4 - 3.4 * e; out.look = 2.1 + 0.25 * e; out.roll = 0.03 * Math.sin(b * Math.PI / 8) * p;
+      out.logoS = 0.62; out.logoY = 2.3 + 0.2 * e;
       out.hall = 0.35 + 0.55 * e; out.ring = 0.35 + 0.75 * e; out.studio = 0.55 + 0.4 * p; out.haze = 1.0 + 0.3 * e; out.cool = 1 - 0.65 * e; out.fog = 0.024; out.chop = 0.5 + 0.9 * e;
-      out.lasers = 0; out.lock = 1 + (NB - 1) * Math.min(1, p * 1.04); out.split = 1 + 4 * p; out.shafts = 0.7 - 0.5 * p; out.beads = 1 + 0.35 * again; out.vortex = p; out.heat = e;
+      out.lasers = 0; out.lock = 1 + (NB - 1) * Math.min(1, p * 1.04); out.split = 1 + 4 * p; out.shafts = 0.7 - 0.5 * p; out.beads = 1; out.ball = again ? 0.46 + 0.54 * e : 0; out.vortex = p; out.heat = e;
       out.drive = 0.3 + 0.6 * p; out.ripple = 0.4 + 0.5 * p; out.pace = 0.2 + 1.4 * e; out.bloom = 1.0;
       // the breath before the first beat, when that beat is known
-      if (s.toDrop !== null && s.toDrop < 1) { const h = 1 - 0.75 * ease(1 - s.toDrop); out.hall *= h; out.ring *= h; out.haze *= h; out.studio *= h; }
+      if (s.toDrop !== null && s.toDrop < 1) out.breath = 1 - 0.8 * ease((1 - s.toDrop) * 1.6);
       break;
     }
     case 'drop': {
       // the hit; then its picture unfolds: the letters turn to mirror tiles and the ball comes together behind them
       out.camH = 2.3; out.dist = 13.4 + 1.2 * ease(b / 16); out.look = 3.2; out.logoS = 1.4; out.logoY = 3.5;
       out.hall = 1.15; out.ring = 1.3; out.haze = 1.25; out.chop = 0.04 + 0.5 * Math.exp(-b / 3);
-      out.rays = 1; out.tile = ease((b - 5) / 5); out.ball = ease((b - 6) / 9); out.shower = ease((b - 1) / 2); out.shafts = 0.3;
+      out.rays = 1; out.tile = ease((b - 5) / 5); out.ball = ease((b - 6) / 9); out.shower = ease((b - 1) / 2); out.shafts = 0.3; out.moons = again ? out.ball : 0;
       out.drive = 1; out.ripple = 1; out.pace = 0.5 + 0.3 * again; out.bloom = 0.8;
       break;
     }
     case 'peak': {
       const g = PEAK[at4(v)];
-      out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.logoS = 1.46; out.logoY = 4.75;
-      out.hall = 1.1; out.ring = 1.1; out.haze = 1.2; out.rays = 1; out.tile = 1; out.ball = 1; out.shower = 1; out.doors = 1; out.shafts = 0.25;
+      out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.logoS = 1.4; out.logoY = 5.5;
+      out.hall = 1.1; out.ring = 1.1; out.haze = 1.2; out.rays = 1; out.tile = 1; out.ball = 1; out.shower = 1; out.doors = 1; out.shafts = 0.25; out.moons = again ? 1 : 0;
       out.lasers = 0.75; out.drive = 0.55; out.ripple = 0.8; out.pace = 0.15 + 0.35 * again; out.bloom = 0.8;
       break;
     }
@@ -244,6 +247,7 @@ uniform float uLogoS;                // the logo's scale
 // its own exit and entrance, through the mirror: the seam where the chrome cuts the floor, the ripples' radius,
 // their brightness. All 0 while it simply plays (and every use of it sits behind a test of its own amount).
 uniform vec4 uSink;
+uniform vec3 uLampP[3];              // the mirror ball's lamps
 
 float sq(float x) { return x * x; }
 // atan(y, x) that is defined at the origin
@@ -467,6 +471,25 @@ vec3 wallsAlong(vec3 p, vec3 rd, float tMax, float rough) {
   return mix(uR1, uR2, 0.4) * exp(-d * d / (w * w)) * (0.07 / w) * 2.2 * finGlow(h.z, y);
 }
 
+// What a small flat mirror of the ball throws at us besides the hall itself: the ball's lamps (a wide patch of lit
+// tiles that the uneven tiles break up, and here and there one that flashes straight into the lens) and the room's
+// many small lights. h: the tile's own number.
+vec3 tileLight(vec3 p, vec3 rd, float h) {
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float d = max(dot(rd, normalize(uLampP[i] - p)), 0.0);
+    float d2 = d * d, d8 = d2 * d2 * d2 * d2;
+    c += mix(i == 2 ? uR1 : uR0, vec3(1.0), 0.35) * (d8 * d2 * 0.42 + pow(d, 220.0) * 5.0);
+  }
+  float up = rd.y * 0.5 + 0.5;
+  c += mix(uR2, uR0, up) * (0.05 + 0.16 * up * up) * (0.4 + 0.6 * uBeat);
+  vec2 g = vec2(atan2s(rd.x, rd.z) * 5.0, rd.y * 9.0), id = floor(g);
+  float s = hash21(id + 40.0);
+  vec2 q = fract(g) - 0.5;
+  c += (s < 0.5 ? uR0 : uR1) * step(0.62, s) * exp(-dot(q, q) * 14.0) * 1.1;
+  return c * (0.35 + 0.65 * h) * (0.25 + 0.75 * uLv.x);
+}
+
 // The lasers as seen along a ray (for reflections).
 vec3 beamsAlong(vec3 ro, vec3 rd, float tMax) {
   vec3 c = vec3(0.0);
@@ -627,7 +650,7 @@ void main() {
     if (r.w < 0.002) continue;
     vec2 e = (p.xz - r.xy) * vec2(0.72, 1.0);
     float rr = length(e), w = 0.45 + r.z * 0.5 + px, x = (rr - 0.6 - r.z * 8.5) / w;
-    float env = r.w * exp(-x * x) * exp(-r.z * 0.9);
+    float env = r.w * exp(-x * x) * exp(-r.z * 0.9) * exp(-dist * 0.03);
     n += e / max(rr, 1e-3) * env * sin(clamp(x, -3.0, 3.0) * 4.0) * 0.30;
     crest += env * (0.5 + 0.5 * cos(clamp(x, -3.0, 3.0) * 4.0));
   }
@@ -689,6 +712,7 @@ void main() {
   vec3 emit = vec3(0.0);
   float rough = 0.02;
   vec3 tint = vec3(1.0);
+  float mirrors = 0.0, tileH = 0.0;    // how much of this point is the ball's tiles; the tile's own number
 
   if (capness > 0.0) {
     float d = logoDist(vO.xy);
@@ -703,15 +727,17 @@ void main() {
       vec2 c = (id + 0.5) * (TAU / BALL_CELLS) - vec2(uBall.x, 0.0);
       vec2 cell = vec2(mod(id.x, BALL_CELLS), id.y + 32.0);
       float h1 = hash21(cell), h2 = hash21(cell + 17.3);
-      vec2 tn = sin(c) * 1.05 + (vec2(h1, h2) - 0.5) * 0.10;
+      vec2 tn = sin(c) * 1.05 + (vec2(h1, h2) - 0.5) * 0.16;
       vec3 nt = normalize(N + tx * tn.x + ty * tn.y);
       vec2 aa = fwidth(ang);
       float grout = smoothstep(0.44, 0.44 + max(aa.x, aa.y) + 0.03, max(fr.x, fr.y));
       N = normalize(mix(N, nt, uTile * capness));
       tint *= 1.0 - 0.8 * grout * uTile;
+      mirrors = uTile * capness * (1.0 - 0.85 * grout) * smoothstep(-0.02, -0.07, d);
+      tileH = hash21(cell + 5.1);
     }
     // a rounded, pillowed face: the normal leans outwards near the edges
-    float lean = smoothstep(-0.2, 0.0, d) * 0.9;
+    float lean = smoothstep(mix(-0.2, -0.07, uTile), 0.0, d) * 0.9;
     // fine brushing across the face
     float brush = (vnoise(vec2(vO.x * 2.0, vO.y * 160.0)) - 0.5) * (1.0 - uTile);
     vec3 nn = N + (tx * g.x + ty * g.y) * lean * capness + ty * brush * 0.035 * capness;
@@ -724,7 +750,7 @@ void main() {
     float chase = 0.55 + 0.45 * sin(vO.x * 1.4 - uTime * 2.4);
     emit += mix(uR1, uR0, 0.35) * inlay * (0.22 + 0.45 * uBeat + 0.4 * uDrop + 1.6 * uHeat) * chase * uLv.z;
     // the outline itself, lit through the tiles so that the letters read on the ball
-    emit += mix(uR0, vec3(1.0), 0.5) * smoothstep(0.075, 0.02, -d) * capness * uTile * (0.55 + 0.5 * uBeat);
+    emit += mix(uR0, vec3(1.0), 0.4) * smoothstep(0.045, 0.02, -d) * capness * uTile * (0.35 + 0.45 * uBeat);
     rough = mix(0.02, 0.06, groove);
   }
   float side = 1.0 - capness;
@@ -748,6 +774,7 @@ void main() {
   // widen the reflection by its footprint on screen, so thin lights do not sparkle
   vec3 tw = traceWorld(vW, R, rough + min(length(fwidth(R)), 0.5) * 0.6 * (1.0 - 0.8 * uTile));
   vec3 col = tw * F * tint;
+  if (mirrors > 0.0) col += tileLight(vW, R, tileH) * mirrors * 1.5;
 
   // coloured lights moving round the logo
   for (int i = 0; i < 3; i++) {
@@ -1050,7 +1077,6 @@ uniform vec4 uRay;                   // how many each laser is split into; the b
 uniform mat4 uLogoM;
 uniform vec4 uBallC;                 // the ball's middle and radius
 uniform vec2 uBall;
-uniform vec3 uLampP[3];
 vec2 turn(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x + s * v.y, c * v.y - s * v.x); }
 float hallHit(vec3 o, vec3 d, out float face) {
   float ty = d.y < 0.0 ? (FLOOR_Y - o.y) / min(d.y, -1e-4) : (FLOOR_Y + HALL_H - 1.6 - o.y) / max(d.y, 1e-4);
@@ -1070,7 +1096,7 @@ void rayOf(out vec3 o, out vec3 d, out vec3 col) {
     vec3 in_ = normalize(o1 - lamp);
     float face = -dot(in_, n);
     vec3 d1 = reflect(in_, n);
-    vec3 out_ = normalize(mat3(uLogoM) * vec3(aAt.x * 0.16 + aDir.x * 0.75, aAt.y * 0.5 + aDir.y, abs(aDir.z) * 0.75 - 0.25));
+    vec3 out_ = normalize(mat3(uLogoM) * vec3(aAt.x * 0.16 + aDir.x * 0.75, aAt.y * 0.5 + aDir.y, aDir.z * 0.55 - 0.45));
     out_.xz = turn(out_.xz, 0.35 * sin(uBall.x * 3.0 + aSeed.x * TAU));
     o = mix(o1, (uLogoM * vec4(aAt, 1.0)).xyz, uRay.w);
     d = normalize(mix(d1, out_, uRay.w) + vec3(0.0, 1e-4, 0.0));
@@ -1236,13 +1262,13 @@ void main() {
   // a few corners catch the light on the kick, all of them on the drop
   // which corners: by the music's beat count, so the set changes on the kick, never beside it
   g += step(0.84, fract(aSeed * 7.13 + uBeatIdx * 0.618)) * uKick * uInt * 0.8;
-  g += uDrop * (0.4 + 0.6 * aSeed);
+  g += uDrop * step(0.6, aSeed) * 0.5;
   // a corner that looks away has none, and one going under the mirror goes out as it reaches the floor
   g *= smoothstep(0.0, 0.3, dot(n, V)) * smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y) * uLv.z;
   vB = g;
   vC = mix(vec3(1.0), uR0, 0.3);
   vec4 mv = viewMatrix * w;
-  gl_PointSize = clamp(g, 0.0, 1.2) * uPx.y / 1080.0 * 1000.0 * clamp(uLogoS, 0.5, 1.2) / max(-mv.z, 1.0);
+  gl_PointSize = clamp(g, 0.0, 1.2) * uPx.y / 1080.0 * 800.0 * clamp(uLogoS, 0.5, 1.2) / max(-mv.z, 1.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -1302,7 +1328,7 @@ void main() {
     float gush = fract(uBar - col * 0.25);
     amount = uShower * (1.0 - smoothstep(1.5, life, tt)) * (0.35 + 0.65 * exp(-gush * 2.5)) * step(aRand.y, 0.35 + 0.65 * uShower);
   }
-  vec3 p = fly(p0, v, tt), q = fly(p0, v, max(tt - 0.028, 0.0));
+  vec3 p = fly(p0, v, tt), q = fly(p0, v, max(tt - 0.045, 0.0));
   vec3 e = p - q; float el = length(e);
   vec3 dir = el > 1e-4 ? e / el : vec3(0.0, -1.0, 0.0);
   vec3 cr = cross(dir, p - cameraPosition);
@@ -1343,7 +1369,14 @@ void main() {
     y = mix(y, uLogoH + (y - 4.0) * 0.45, uBeads.w * 0.6);
     float an = aRand.y * TAU + uBeads.z * (0.4 + 3.2 / R);
     c = vec3(cos(an) * R * 1.25, FLOOR_Y + y, sin(an) * R * 0.95);
-    r = mix(0.05, 0.42, pow(aRand.z, 3.0)) * smoothstep(0.0, 0.06, ph) * smoothstep(aRand.w, aRand.w + 0.15, uBeads.x);
+    r = mix(0.06, 0.62, pow(aRand.z, 3.5)) * smoothstep(0.0, 0.06, ph) * smoothstep(aRand.w, aRand.w + 0.15, uBeads.x);
+    if (gl_InstanceID < 2) {
+      // two giants, one on each side of the logo in turn: the whole hall is in them
+      ph = fract(uBeads.y * ${f(HERO_RATE)} + float(gl_InstanceID) * 0.5);
+      y = 9.5 * (1.0 - ph) - 0.4;
+      c = vec3((float(gl_InstanceID) - 0.5) * 8.6 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
+      r = 1.15 * smoothstep(0.0, 0.05, ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
+    }
     // a wobble as it rises, flatter as it meets the surface
     float wob = 0.13 * sin(uTime * (3.0 + aRand.x * 3.0) + aRand.y * 40.0);
     float near = 1.0 - smoothstep(0.0, 1.2, y / max(r * 3.0, 0.05));
@@ -1375,8 +1408,8 @@ void main() {
   vec3 R = reflect(-V, N);
   float ndv = clamp(dot(N, V), 0.0, 1.0);
   vec3 c = traceWorld(vW, R, 0.03 + min(length(fwidth(R)), 0.5) * 0.5) + logoSeen(vW, R);
-  c *= 0.9 + 0.1 * pow(1.0 - ndv, 5.0);
-  c += mix(uR0, uR1, 0.4) * pow(1.0 - ndv, 3.0) * 0.22 * uLv.w;
+  float rim = pow(1.0 - ndv, 2.5);
+  c = c * 1.3 + mix(uR0, uR1, 0.4) * rim * (0.35 + 0.25 * N.y) * uLv.w;
   gl_FragColor = vec4(mix(hazeCol() * 1.12, min(c, vec3(16.0)), exp(-length(cameraPosition - vW) * uAir.x)), 1.0);
 }`;
 
@@ -1384,33 +1417,36 @@ void main() {
 const TILE_VS = /* glsl */ `
 attribute vec3 aDir;
 attribute vec4 aRand;
+attribute float aBall;               // 0 the big one, -1 and 1 its moons
 uniform vec4 uBallC;
 uniform vec2 uBall;
+uniform float uMoons;
 varying vec3 vW, vN;
 varying vec2 vQ;
 varying float vH;
 vec2 turn(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x + s * v.y, c * v.y - s * v.x); }
 void main() {
-  float m = clamp(uBall.y * 1.8 - aRand.x * 0.8, 0.0, 1.0);
+  float moon = abs(aBall);
+  float m = clamp(mix(uBall.y, uMoons, moon) * 1.8 - aRand.x * 0.8, 0.0, 1.0);
   float k = m * m * (3.0 - 2.0 * m), off = 1.0 - k;
   vec3 n = aDir;
-  n.xz = turn(n.xz, uBall.x);
+  n.xz = turn(n.xz, uBall.x * (1.0 - 3.0 * moon));
+  vec4 ball = mix(uBallC, vec4(uBallC.x + aBall * uBallC.w * 1.75, uBallC.y + uBallC.w * 0.42, uBallC.z + uBallC.w * 0.2, uBallC.w * 0.30), moon);
   // a tile's way home: up out of the floor all round, a spiral, tumbling
-  vec3 o = n * uBallC.w;
+  vec3 o = n * ball.w;
   o.xz = turn(o.xz * (1.0 + off * 1.4), off * 3.5);
-  float y = mix(FLOOR_Y - 0.6, uBallC.y + o.y, 1.0 - off * off);
-  vec3 c = vec3(uBallC.x + o.x, y, uBallC.z + o.z);
-  vec3 jit = (aRand.yzw - 0.5) * 0.06;
+  float y = mix(FLOOR_Y - 0.6, ball.y + o.y, 1.0 - off * off);
+  vec3 c = vec3(ball.x + o.x, y, ball.z + o.z);
+  vec3 jit = (aRand.yzw - 0.5) * 0.11;
   n = normalize(n + jit + (aRand.yzw - 0.5) * off * 5.0 * vec3(sin(uTime * 3.0 + aRand.y * 9.0), cos(uTime * 2.3 + aRand.z * 9.0), 1.0));
   vec3 tx = normalize(cross(vec3(0.0, 1.0, 0.001), n)), ty = cross(n, tx);
-  float s = uBallC.w * ${f(Math.PI / 40 * 0.465)} * smoothstep(0.0, 0.1, m);
+  float s = ball.w * ${f(Math.PI / 40 * 0.465)} * smoothstep(0.0, 0.1, m);
   vec3 p = c + (tx * position.x + ty * position.y) * s;
   vW = p; vN = n; vQ = position.xy; vH = aRand.w;
   gl_Position = m > 0.0 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 const TILE_FS = /* glsl */ `
-uniform vec3 uLampP[3];
 varying vec3 vW, vN;
 varying vec2 vQ;
 varying float vH;
@@ -1419,12 +1455,10 @@ void main() {
   vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
   if (dot(N, V) < 0.0) N = -N;
   vec3 R = reflect(-V, N);
-  vec3 c = traceWorld(vW, R, 0.05) * mix(vec3(0.9), uR0, 0.12) * (0.55 + 0.45 * vH);
-  // a tile that throws a lamp straight into the lens flashes
-  for (int i = 0; i < 3; i++) c += mix(uR0, vec3(1.0), 0.5) * pow(max(dot(R, normalize(uLampP[i] - vW)), 0.0), 260.0) * 5.0;
+  vec3 c = traceWorld(vW, R, 0.05) * mix(vec3(0.9), uR0, 0.12) * (0.55 + 0.45 * vH) + tileLight(vW, R, vH);
   c *= 1.0 - 0.55 * smoothstep(0.80, 0.98, max(abs(vQ.x), abs(vQ.y)));
   // the letters in front of it stay the brighter ones
-  c *= 0.75 - 0.55 * logoAura(cameraPosition, -V);
+  c *= 0.80 - 0.62 * logoAura(cameraPosition, -V);
   gl_FragColor = vec4(min(c, vec3(12.0)), 1.0);
 }`;
 
@@ -1556,6 +1590,7 @@ export class Hero extends Base {
     uHeat: { value: 0 },
     uBall: { value: new THREE.Vector2() },
     uBallC: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uMoons: { value: 0 },
     uLampP: { value: LAMPS.map(function (l) { return new THREE.Vector3(l[0], l[1], l[2]); }) },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightC: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
@@ -1758,8 +1793,9 @@ export class Hero extends Base {
       const la = ((r + 0.5) / ROWS - 0.5) * Math.PI, n = Math.max(3, Math.round(Math.cos(la) * ROWS * 2));
       for (let i = 0; i < n; i++) { const lo = (i + 0.5) / n * TAU; td.push(Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo)); }
     }
-    const nt = td.length / 3;
-    put(new THREE.Mesh(instanced(quad, nt, { aDir: [new Float32Array(td), 3], aRand: [rnd(nt * 4), 4] }), solid(TILE_VS, TILE_FS)), 0);
+    const one = td.length / 3, nt = one * 3, which = new Float32Array(nt);
+    for (let i = 0; i < nt; i++) which[i] = i < one ? 0 : i < one * 2 ? -1 : 1;
+    put(new THREE.Mesh(instanced(quad, nt, { aDir: [new Float32Array(td.concat(td, td)), 3], aRand: [rnd(nt * 4), 4], aBall: [which, 1] }), solid(TILE_VS, TILE_FS)), 0);
     this.core = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), solid(SKY_VS, CORE_FS));
     put(this.core, 0);
 
@@ -1946,7 +1982,7 @@ export class Hero extends Base {
       this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     }
     S.uSide.value = up ? 1 : -1;
-    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -S.uSide.value * camH * 3.2)), 1, inDrop ? 0.85 * Math.exp(-s.beatsIn * 3.2) : 0);
+    S.uLens.value.set(away >= 1 ? -1.6 * S.uSide.value : Math.max(-1.6, Math.min(1.6, -S.uSide.value * camH * 3.2)), 1, inDrop ? 0.5 * Math.exp(-s.beatsIn * 4) : 0);
 
     // ---- the logo: hovers, sways, faces the camera; a shove on the kick; it spins in the build ----
     if (s.chapter === 'build') {
@@ -1980,17 +2016,18 @@ export class Hero extends Base {
     S.uBallC.value.set(-Math.sin(face) * bz, FLOOR_Y + h, -Math.cos(face) * bz, br);
     this.ballSpin = (this.ballSpin + db * TAU / 48 * (1 + 0.35 * Math.min(2, Math.max(0, s.drops - 1)))) % SPIN_WRAPS.laser;
     S.uBall.value.set(this.ballSpin, P.ball);
+    S.uMoons.value = P.moons;
     const body = br * 0.985 * ease((P.ball - 0.8) / 0.2) + 1e-4;
     this.core.position.set(S.uBallC.value.x, S.uBallC.value.y, S.uBallC.value.z);
     this.core.scale.setScalar(body);
     S.uTile.value = P.tile;
-    S.uHeat.value = P.heat;
+    S.uHeat.value = P.heat * P.breath;
 
     // ---- sky dome follows the camera ----
     this.sky.position.copy(this.camera.position);
 
     // ---- the light, the air ----
-    S.uLv.value.set(P.hall, P.ring, P.studio, P.haze);
+    S.uLv.value.set(P.hall, P.ring, P.studio, P.haze).multiplyScalar(P.breath);
     S.uAir.value.set(P.fog, 0.15 + 0.85 * inten * (1 - calm * 0.5));
     S.uChop.value = P.chop;
     this.bloom = P.bloom;
@@ -2019,7 +2056,7 @@ export class Hero extends Base {
     for (let k = 0; k < NG; k++) {
       const z = GATE_FAR + (((k * GATE_SP + S.uGateTravel.value) % (GATE_SP * NG)) + GATE_SP * NG) % (GATE_SP * NG);
       if (z < GATE_FAR + 12) { this.opening[k] = 0; door[k] = 0; }
-      else if (z > -12) this.opening[k] = 1;             // none comes near with its shutters down
+      else if (z > -7) this.opening[k] = 1;              // none comes near with its shutters down
       else if (!this.opening[k] && z > nz) { nz = z; next = k; }
       if (this.opening[k]) door[k] = Math.min(1, door[k] + db * 3.2);
     }
@@ -2081,7 +2118,7 @@ export class Hero extends Base {
         this.corner(this.huntOf[m8(n)], this.tmpV);
         this.tmpV.lerp(this.tmpW, 1 - barIn);
         const lost = i ? 0 : 1 - ease((s.beatsIn - 1) / 5);
-        this.tmpV.x += lost * 9 * Math.cos(s.beatsIn * 0.55); this.tmpV.y += lost * (3.2 + 2.0 * Math.sin(s.beatsIn * 0.8)); this.tmpV.z += lost * 2;
+        this.tmpV.x += lost * 9 * Math.cos(s.beatsIn * 0.55); this.tmpV.y += lost * (0.9 + 1.9 * Math.sin(s.beatsIn * 0.8 + 0.4)); this.tmpV.z += lost * 2;
         d.copy(this.tmpV).sub(o); len = Math.max(d.length(), 0.01); d.divideScalar(len);
         hit = (i ? 1 : ease((s.beatsIn - 5.2) / 0.6)) * (1 - dEase);
         if (hit < 0.02) len = 60;
@@ -2093,7 +2130,7 @@ export class Hero extends Base {
         const keep = i % 3 === 0 ? 1 : Math.min(1, Math.max(0, (inten - 0.3) / 0.35)) * (1 - P.slow);
         bright = P.lasers * (keep * (0.12 + 0.5 * inten * (0.35 + 0.65 * on * (0.4 + 0.6 * a.beat))) + a.dropFlash * 0.2 * keep);
       }
-      S.uBeamA.value[i].set(o.x, o.y, o.z, bright * this.amt[i]);
+      S.uBeamA.value[i].set(o.x, o.y, o.z, bright * this.amt[i] * P.breath);
       S.uBeamB.value[i].set(d.x, d.y, d.z, i % 4 === 0 ? 0.85 : 0);
       S.uBeamL.value[i].set(len, hit);
     }
@@ -2134,7 +2171,12 @@ export class Hero extends Base {
     S.uShower.value = P.shower * (1 - dEase);
     S.uCrown.value.set(inDrop ? Math.min(10, dropSec) : 10, P.logoS, inDrop ? 1 : 0, 0);
     const bd = S.uBeads.value;
-    bd.set(P.beads, bd.y + db * (0.012 + 0.03 * P.vortex), bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
+    const float_ = bd.y + db * (0.012 + 0.03 * P.vortex);
+    if (P.beads > 0.9 && P.vortex < 0.05) for (let i = 0; i < 2; i++) { // a giant melts into the surface
+      const was = bd.y * HERO_RATE + i * 0.5 + 0.06, now_ = float_ * HERO_RATE + i * 0.5 + 0.06;
+      if (Math.floor(now_) > Math.floor(was)) this.ring((i - 0.5) * 8.6, 4.2, 1.6);
+    }
+    bd.set(P.beads, float_, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 
     // ---- coloured lights round the logo ----
     for (let i = 0; i < 3; i++) {
