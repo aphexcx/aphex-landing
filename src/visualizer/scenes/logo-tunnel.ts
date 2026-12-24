@@ -285,7 +285,7 @@ void main() {
   if (what < 0.5) {
     float belly = ss(0.17, 0.13, abs(a - 0.5)) * ss(0.56, 0.5, s) * ss(0.02, 0.06, s);
     float along = rule(a * 14.0, 0.035) * (1.0 - belly);
-    float pleats = rule(a * 64.0, 0.12) * belly;
+    float pleats = rule(a * 64.0, 0.12) * belly * (1.0 - 0.8 * ss(0.3, 1.2, fwidth(a * 64.0)));   // (far away they would run together to a white throat)
     float ribs = rule(s * 26.0, 0.03) * (1.0 - belly) * 0.45;
     vec2 g = vec2(s * 46.0, a * 22.0);
     vec2 cell = floor(g), c = fract(g) - 0.5;
@@ -1168,7 +1168,7 @@ const BUILD_END = look({ pace: 8, shove: 0.35, dist: 3.5, size: 2.2, face: 0.55,
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
   ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, escort: 1, cross: 0, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
 const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, split: 0.7 }, PEAK);
-const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.42, air: 0.1, dusk: 0.12, motes: 1, streak: 0.04, wake: 0.3, ring: 0.7, soft: 1, ringR: 4.2,
+const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.42, air: 0.1, dusk: 0.12, motes: 1, streak: 0.04, wake: 0, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 1, ahead: 1, cross: 1, alive: 0.8, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
@@ -1880,8 +1880,7 @@ export class LogoTunnel implements Scene {
     u.uBurst.value.set(Math.min(since, 5), Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5));
 
     this.swim(s, L, dBeat, bpm, t, inBar, bend);
-    // (while it turns about, the wake would wind into a drum: it is gone for that bar)
-    u.uWake.value = L.wake * (1 - 0.5 * down) * (this.figure === 3 ? 1 - smooth01(inBar * 2) * smooth01((4 - inBar) * 2) : 1);
+    u.uWake.value = L.wake * (1 - 0.5 * down);
     this.wake.update(this.m4b, u.uLogoPos.value, size, bend, step * SEG);
   }
 
@@ -1919,8 +1918,8 @@ export class LogoTunnel implements Scene {
         const late = 1 - smooth01(c * 1.25 - (i - POD.length) * 0.05);
         z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * far * 46;
         x = x * (1 + 1.6 * far * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y = y * (1 + 0.3 * far) + Math.sin(t * 0.27 + i * 1.3) * 1.3;
-        yaw = Math.sign(l.x) * 0.9 * far + Math.cos(t * 0.19 + i * 1.9) * 0.1; bow = Math.sign(l.x) * 0.3 * far * (1 - far) * 4 - Math.sin(t * 0.19 + i * 1.9) * 0.08; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
-        there = Math.min(1, c * 3) * clamp01(drops - l.from + 1) * (1 - smooth01(far * 1.6 - 0.6));   // in the outro they swim off
+        yaw = Math.sign(l.x) * 0.6 * far + Math.cos(t * 0.19 + i * 1.9) * 0.1; bow = Math.sign(l.x) * 0.3 * far * (1 - far) * 4 - Math.sin(t * 0.19 + i * 1.9) * 0.08; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
+        there = Math.min(1, c * 3) * clamp01(drops - l.from + 1) * (1 - smooth01(far * 2));   // in the outro they swim off
       }
       x += bend.x * z * z; y += bend.y * z * z;
       this.euler.set(pitch, yaw, -bow * 1.6 + Math.sin(t * 0.17 + i) * 0.12);
