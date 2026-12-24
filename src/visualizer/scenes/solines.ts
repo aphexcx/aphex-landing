@@ -239,8 +239,8 @@ vec3 skyAt(vec3 dir, vec2 q, float detail) {
         float h = hash21(id + float(i) * 31.0);
         vec2 o = (vec2(hash21(id + 1.7), hash21(id + 9.2)) - 0.5) * 0.7;
         float tw = 0.65 + 0.35 * sin(uTime * (1.0 + 2.0 * h) + h * 50.0);
-        float s = exp(-dot(f - o, f - o) * (i == 0 ? 420.0 : 190.0)) * step(i == 0 ? 0.80 : 0.55, h) * tw;
-        c += mix(uHot, uLn2, fract(h * 7.0) * 0.6) * s * night * (i == 0 ? 1.1 : 0.45) / (1.0 + 6.0 * uSun2.w * exp(-r * 2.0));
+        float s = exp(-dot(f - o, f - o) * (i == 0 ? 420.0 : 190.0)) * step(i == 0 ? 0.86 : 0.68, h) * tw;
+        c += mix(uHot, uLn2, fract(h * 7.0) * 0.6) * s * night * (i == 0 ? 1.1 : 0.30) / (1.0 + 6.0 * uSun2.w * exp(-r * 2.0));
       }
     }
     // the halo: ice in the air around the sun, with its two mock suns
@@ -914,7 +914,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     return Object.assign(L, {
       speed: 0.8 + 2.4 * p * p, a: (0.35 + 1.75 * swell) * big, b: 0.10 + 0.40 * swell, c: 0.15, eye: 1.6,
       pitch: 0.02 + 0.03 * climb, roll: 0.03 * Math.sin(pos * TAU / 16) * p, fov: lerp(60, 66, climb),
-      sunY: lerp(0.02, 0.20, smooth(p * 1.4)), sunR: 0.20, word: at.drops > 0 ? 1 : 0, wordW: 0.42, hot: 0.95 + 0.5 * climb, corona: 0.8 + 0.8 * climb, rays: 0.7 + 1.3 * climb,
+      sunY: lerp(0.02, 0.20, smooth(p * 1.4)), sunR: 0.20, word: at.drops > 0 ? 1 : 0, wordW: 0.42, hot: 0.95 + 0.5 * climb, corona: 0.8 + 0.8 * climb, rays: 0.7 + 1.5 * climb,
       glass: at.drops > 0 ? 0 : 1, glassY: 0.22, glassW: 0.28,
       dusk: 0.75 + 0.45 * climb, stars: 0.5 * (1 - climb), clouds: 0.5 + 0.4 * climb, haze: 0.5, wave: 1 + 0.15 * swell - 0.45 * climb, line: 1 + 0.15 * climb, route: again % 2 ? 1 : 0,
       giant: 23 * big * smooth((p - 0.22) / 0.70), crest: lerp(90, 13, Math.pow(clamp01((p - 0.22) / 0.78), 0.62)), spray: smooth((p - 0.45) / 0.45),
@@ -1306,7 +1306,10 @@ export class Solines implements Scene {
     u.uAir.value.set(c.lift, c.veil * (1 + 0.45 * this.voice), c.tall * (1 + 0.25 * this.voice), still);
     u.uRide.value.set(ride, since, c.ride, c.arch);
     u.uRail.value.set(c.rail * hush, c.laid * (c.crest + 3), smooth(c.ride), 0);
-    u.uSun.value.set(c.sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
+    // behind a giant wave the sun keeps close under the crest: nobody sees it, and its light crowds over the lip
+    const top = lerp(c.sunR, c.wordW * 0.26, clamp01(c.word));
+    const sunY = lerp(c.sunY, Math.max(c.sunY, Math.tan(Math.asin(over)) - top * 1.15), smooth((over - 0.12) / 0.2));
+    u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
     u.uGlass.value.set(c.glassY + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
@@ -1316,7 +1319,7 @@ export class Solines implements Scene {
     const hit = since < 3 && (s.chapter === 'drop' || s.chapter === 'peak') ? since : 3;
     u.uLens.value.set(c.orbs, 0.15 + 1.5 * hit, 1.2 * Math.exp(-hit * 1.6) * (1 - hit / 3), 0);
 
-    moveUniforms(f, Math.max(0, c.sunY + lerp(c.sunR, c.wordW * 0.26, clamp01(c.word))), u.uMove.value, u.uMove2.value);
+    moveUniforms(f, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
     this.paint(f, c.route);
     const r = u.uReact.value;
     for (let i = 0; i < REACT_AT.length; i++) r[i] = spectrum(REACT_AT[i], a.bass, a.mid, a.high, a.kick, a.intensity);
