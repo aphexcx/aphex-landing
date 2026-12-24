@@ -351,7 +351,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
 }
 
 /** Over how many beats the picture runs from what was on screen to the new chapter's. A drop cuts. */
-export const GLIDE: { [K in Story['chapter']]: number } = { intro: 6, groove: 6, breakdown: 5, build: 4, drop: 0, peak: 6, outro: 9 };
+export const GLIDE: { [K in Story['chapter']]: number } = { intro: 6, groove: 6, breakdown: 5, build: 4, drop: 0, peak: 6, outro: 6 };
 const SHOT_GLIDE = 8;
 /** A way back of no more than this many beats inside a chapter is a deck's loop: the picture holds. */
 const LOOP = 8.5;
@@ -817,7 +817,7 @@ float pattern(float k, vec2 id, vec2 w) {
   }
   if (k < 1.5) { // a chessboard turns over
     float on = mod(floor(id.x * 0.5) + floor(id.y * 0.5) + b, 2.0);
-    return on < 0.5 ? 0.3 + 0.8 * exp(-ph * 2.0) : 0.3 * exp(-ph * 7.0);
+    return on < 0.5 ? 0.16 + 0.84 * exp(-ph * 2.0) : 0.3 * exp(-ph * 7.0);
   }
   if (k < 2.5) { // walls of light march at us, two rows a beat
     float f = fract((id.y + go * 2.0) / 9.0);
@@ -827,7 +827,7 @@ float pattern(float k, vec2 id, vec2 w) {
     float lane = floor(abs(id.x + 0.5) / 2.0), far = 24.0 - w.y;
     float band = lane < 2.0 ? uBass : lane < 6.0 ? mix(uBass, uMid, (lane - 1.0) / 5.0) : mix(uMid, uHigh, min((lane - 6.0) / 8.0, 1.0));
     float top = (0.12 + band * (0.75 + 0.5 * h11(lane * 3.7 + floor(id.x / 40.0)))) * 125.0;
-    return smoothstep(5.0, -5.0, far - top) * (0.45 + 0.5 * exp(-ph * 3.0)) + exp(-sq((far - top) / 3.0)) * 0.7;
+    return smoothstep(5.0, -5.0, far - top) * (0.16 + 0.42 * exp(-ph * 3.0)) + exp(-sq((far - top) / 3.0)) * 0.7;
   }
   if (k < 4.5) { // three arms turn, an eighth of the way round a beat
     vec2 q = vec2(w.x, w.y + 55.0);
@@ -846,6 +846,7 @@ vec2 cellLight(vec2 id, vec2 w, float reach) { // reach: how far out it burns
   up *= 1.0 - smoothstep(0.0, 0.3, uNxSet.y) * smoothstep(8.8, 7.4, abs(w.x)) * smoothstep(5.0, 2.55, abs(w.y - uNxHero.z)); // room for the five
   if (up <= 0.0) return vec2(0.0);
   float p = mix(pattern(uNxPat.y, id, w), pattern(uNxPat.x, id, w), uNxPat.z) * uNxPat.w;
+  p = 1.25 * (1.0 - exp(-p * 1.1)); // a crest stands out, a field all alight does not white out
   float ring = uNxRing.y * exp(-sq((m - uNxRing.x) / 8.0)) * 1.8;
   float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * (1.0 - smoothstep(150.0, 220.0, uNxField.z)); // the newest burn brightest
   return vec2(up, up * (0.055 + p + ring + edge) * (0.74 + 0.52 * uNxBeat.w) * uNxRoom * uNxField.w);
