@@ -219,7 +219,7 @@ float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
         if(r > 9.) continue;
         float rr = .9 + 2.1*sqrt(f.z);
         h -= f.w*.9*exp(-r*r*.7)*sin(3.1416*min(f.z/.8, 1.));
-        h += f.w*(1.1 + .5*sin(atan(d.y, d.x)*9. + f.x*50.))*exp(-(r - rr)*(r - rr)*7.)*exp(-f.z*2.2)*smoothstep(0., .12, f.z);
+        h += f.w*(1.1 + .5*sin(atan(d.y, d.x + 1e-7)*9. + f.x*50.))*exp(-(r - rr)*(r - rr)*7.)*exp(-f.z*2.2)*smoothstep(0., .12, f.z);
     }
     h += .0045*ripple(q);
     // the meniscus: the metal climbs the letters' sides
@@ -249,7 +249,7 @@ void mainImage(out vec4 o, in vec2 fc){
             + texelFetch(iChannel0, clamp(ip + ivec2(0, 1), ivec2(0), m), 0).x
             + texelFetch(iChannel0, clamp(ip - ivec2(0, 1), ivec2(0), m), 0).x;
     float h = (n*.5 - c.y)*DAMP;
-    h = mix(h, n*.25*DAMP, .035); // heavy metal: the finest ripples die first, so a ring runs out clean
+    h = mix(h, n*.25*DAMP, .07); // heavy metal: the finest ripples die first, so a ring runs out clean
     float tpu = S.y/(2.*SIM_EXT);   // texels per pool unit
     float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
     vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
@@ -323,7 +323,7 @@ vec3 env(vec3 r){
     }
     // tall bars of light round the horizon: long still streaks in a mirror, torn to ribbons in a sea
     if(lmOut.z > 0.){
-        float az = atan(r.x, r.y)/TAU*31. + .5, id = mod(floor(az), 31.), f = fract(az) - .5;
+        float az = atan(r.x, r.y + 1e-7)/TAU*31. + .5, id = mod(floor(az), 31.), f = fract(az) - .5;
         float k = h21(vec2(id, 2.7)), e = r.z;
         float w = .018 + .05*k*k, on = step(.38, k);
         float x = abs(f + .4*(k - .5)), ends = smoothstep(.0, .02, e)*smoothstep(.22 + .5*k, .18 + .44*k, e);
@@ -340,7 +340,7 @@ vec3 env(vec3 r){
     if(lmLight.w > 0.){
         vec2 p = r.xy/(abs(r.z) + .22);
         float k = clouds(p*1.7 + vec2(iTime*.05, lmFlow*.02));
-        float az = atan(r.x, r.y), da = az - lmBolt.x;
+        float az = atan(r.x, r.y + 1e-7), da = az - lmBolt.x;
         float lit = lmBolt.y*exp(-da*da*2.2);
         vec3 sky = mix(disp(aphexColC)*.12, disp(aphexColB)*.42, smoothstep(.4, .85, k))*smoothstep(.3, .8, k);
         c += lmLight.w*sky*(1. + 9.*lit);
@@ -577,11 +577,21 @@ vec3 chrome(vec3 l, vec3 nl, vec3 pos, vec3 rd, bool deep){
     return col;
 }
 
-// what the metal at pos mirrors along r: the studio, or the letters, the drops and the metal that stands before it
-vec3 mirrored(vec3 pos, vec3 r, float th){
-    float dim = mix(.5, 1., smoothstep(-.3, .05, r.z)); // looking down it sees the pool: the studio again, darker
-    if(r.z < .03){ r.z = .03 + abs(r.z - .03)*.5; r = normalize(r); }
-    vec3 c = env(r);
+// the studio as one pixel of a curved mirror sees it: its lines of light shrink below a pixel in a tight curve and would
+// sparkle as the metal moves, so where the normal turns across the pixel (nx, ny) four rays share it
+vec3 up1(vec3 r){ return r.z < .03 ? normalize(vec3(r.xy, .03 + abs(r.z - .03)*.5)) : r; } // looking down it sees the pool: the studio again
+vec3 studio(vec3 rd, vec3 n, vec3 nx, vec3 ny){
+    if(dot(nx, nx) + dot(ny, ny) < .0004) return env(up1(reflect(rd, n)));
+    vec3 a = .375*nx + .125*ny, b = -.125*nx + .375*ny;
+    return .25*(env(up1(reflect(rd, normalize(n + a)))) + env(up1(reflect(rd, normalize(n - a))))
+              + env(up1(reflect(rd, normalize(n + b)))) + env(up1(reflect(rd, normalize(n - b)))));
+}
+// what the metal at pos mirrors: the studio, or the letters, the drops and the metal that stands before it
+vec3 mirrored(vec3 pos, vec3 rd, vec3 n, vec3 nx, vec3 ny, float th){
+    vec3 r = reflect(rd, n);
+    float dim = mix(.5, 1., smoothstep(-.3, .05, r.z)); // (the pool's own light is less)
+    r = up1(r);
+    vec3 c = studio(rd, n, nx, ny);
     // metal that stands in the way: dark, with a little of what it mirrors itself
     // (not among the spikes: their valleys are dark by their own depth)
     if(lmSea.y > .004 || lmCrown.y > .004){
@@ -631,20 +641,13 @@ void mainImage(out vec4 O, in vec2 fc){
     // the haze the far pool runs out into: the studio's own light along the horizon
     vec3 hz = env(normalize(vec3(rd.xy, .03)))*.4*film(.12) + disp(aphexColC)*.05;
     float tHit = FAR;
-    vec3 col;
-    if(tL > 0.){
-        // settle the hit onto the smooth surface, so the bevels do not step with the field's texels
-        for(int j = 0; j < 3; j++) tL += sdLetExact(lo + ldir*tL);
-        vec3 l = lo + ldir*tL, pos = ro + rd*tL;
-        col = chrome(l, letNormal(l), pos, rd, true);
-        // where the letters meet the metal, a line of light
-        float over = pos.z - heightAt(pos.xy);
-        col += disp(aphexColA)*exp(-max(over, 0.)/(.02*lmLetA.x))*(.25 + .6*aphexBeat)*lmLetB.w;
-        tHit = tL;
-    } else if(tP > 0.){
-        vec3 pos = ro + rd*tP;
-        vec2 q = pos.xy, g;
-        float ld, h0, sp, h, x0, x1, x2, x3;
+    vec3 col, pos = vec3(0), n = vec3(0, 0, 1);
+    vec2 q = vec2(0), g = vec2(0);
+    float ld = 1., h0 = 0., sp = 0., h = 0., crowned = 0.; // crowned: 1 on the crown and the jets
+    if(tL <= 0. && tP > 0.){
+        pos = ro + rd*tP;
+        q = pos.xy;
+        float x0, x1, x2, x3;
         // among the spikes the baked height is coarser than they are: a second round, from where the exact surface is
         bool fine = lmSea.z > .004 && texture(iChannel1, bakeUV(q)).y < lmBake.z*.9;
         for(int j = 0; j < 2; j++){
@@ -656,32 +659,46 @@ void mainImage(out vec4 O, in vec2 fc){
             tP += clamp((pos.z - h)/max(f1, .2), -.02, .02);
             pos = ro + rd*tP; q = pos.xy;
         }
-        vec3 n = normalize(vec3(-g*lmTune.x, 1));
-        float up1 = 0.; // 1 on the crown and the jets
+        n = normalize(vec3(-g*lmTune.x, 1));
         if(lmCrown.y > .004 || lmFall[0].z*lmFall[0].w > 0. || lmFall[1].z*lmFall[1].w > 0. || lmFall[2].w > 0. || lmFall[3].w > 0.){
             float a = (pos.z - h)*lmBake.z, b = standing(pos)*.7;
             if(b < .2){
                 const vec2 k = vec2(1, -1)*.0012;
                 vec3 nb = normalize(k.xyy*standing(pos + k.xyy) + k.yyx*standing(pos + k.yyx) + k.yxy*standing(pos + k.yxy) + k.xxx*standing(pos + k.xxx) + vec3(0, 0, 1e-7));
-                up1 = clamp(.5 + .5*(a - b)/.045, 0., 1.);
-                n = normalize(mix(n, nb, up1));
+                crowned = clamp(.5 + .5*(a - b)/.045, 0., 1.);
+                n = normalize(mix(n, nb, crowned));
             }
         }
         if(dot(n, rd) > -.02) n = normalize(n - rd*(dot(n, rd) + .02)); // a slope the light sees steeper than it is
+    }
+    // how the normal turns from this pixel to the next (none across an edge)
+    vec3 nx = dFdx(n), ny = dFdy(n);
+    if(dot(nx, nx) > .5) nx = vec3(0);
+    if(dot(ny, ny) > .5) ny = vec3(0);
+    if(tL > 0.){
+        // settle the hit onto the smooth surface, so the bevels do not step with the field's texels
+        for(int j = 0; j < 3; j++) tL += sdLetExact(lo + ldir*tL);
+        vec3 l = lo + ldir*tL;
+        pos = ro + rd*tL;
+        col = chrome(l, letNormal(l), pos, rd, true);
+        // where the letters meet the metal, a line of light
+        float over = pos.z - heightAt(pos.xy);
+        col += disp(aphexColA)*exp(-max(over, 0.)/(.02*lmLetA.x))*(.25 + .6*aphexBeat)*lmLetB.w;
+        tHit = tL;
+    } else if(tP > 0.){
         float wet = lmFront.x < 2. ? pourWet(q, h0) : 1.;
-        float th = h0*3.*smoothstep(0., .025, lmSea.x + lmSea.y) + dot(g, g)*.5 + iTime*.05 + pos.z*1.4*up1;
+        float th = h0*3.*smoothstep(0., .025, lmSea.x + lmSea.y) + dot(g, g)*.5 + iTime*.05 + pos.z*1.4*crowned;
         // the oil: slow colours that slide over the metal
         if(lmLight.z > 0.) th += lmLight.z*1.1*noise(q*3.1 + vec2(iTime*.11, -iTime*.07));
-        vec3 r = reflect(rd, n);
-        col = metal(rd, n, th, mirrored(pos + n*.002, r, th));
-        if(up1 > 0. && lmCrown.y > .004) col += up1*disp(mix(aphexColB, aphexColA, smoothstep(.3, 1., pos.z/lmCrown.y)))*(.10 + .55*pow(clamp(1. - dot(n, -rd), 0., 1.), 2.) + .35*smoothstep(.45, 1.05, pos.z/lmCrown.y));
+        col = metal(rd, n, th, mirrored(pos + n*.002, rd, n, nx, ny, th));
+        if(crowned > 0. && lmCrown.y > .004) col += crowned*disp(mix(aphexColB, aphexColA, smoothstep(.3, 1., pos.z/lmCrown.y)))*(.10 + .55*pow(clamp(1. - dot(n, -rd), 0., 1.), 2.) + .35*smoothstep(.45, 1.05, pos.z/lmCrown.y));
         // brushed streak along the swell
-        float an = pow(abs(dot(normalize(g + 1e-5), normalize(vec2(1, .4)))), 24.);
-        col += film(th)*an*min(length(g), 1.)*.3*lmLight.x*(1. - up1);
+        float an = pow(abs(dot(g/max(length(g), 1e-5), normalize(vec2(1, .4)))), 24.);
+        col += film(th)*an*min(length(g), 1.)*.3*lmLight.x*(1. - crowned);
         col *= 1. + aphexBass*aphexInt*.4;
         // the valleys between the spikes are dark, their tips catch the light
         if(lmSea.z > .002){
-            float k = smoothstep(.0, .03, lmSea.z)*(1. - up1);
+            float k = smoothstep(.0, .03, lmSea.z)*(1. - crowned);
             col *= mix(1., .22 + 1.1*smoothstep(0., .55, sp), k*smoothstep(.02, .2, sp + .1));
             col += disp(mix(aphexColB, aphexColA, .5))*pow(clamp(sp, 0., 1.4), 4.)*k*(.10 + .6*lmTune.w);
             if(lmGiant.w > .004){
@@ -694,7 +711,7 @@ void mainImage(out vec4 O, in vec2 fc){
             }
         }
         // the crown shades the pool inside it
-        if(lmCrown.y > .004) col *= 1. - .6*smoothstep(0., .2, lmCrown.y)*smoothstep(1.02, .8, length(q)/lmCrown.x)*(1. - up1);
+        if(lmCrown.y > .004) col *= 1. - .6*smoothstep(0., .2, lmCrown.y)*smoothstep(1.02, .8, length(q)/lmCrown.x)*(1. - crowned);
         // a wave's thin crest lets the light through
         if(lmSea.y > .004) col += disp(aphexColB)*smoothstep(.45, 1.5, h/lmSea.y)*.16*lmLight.w;
         // where the metal is not, the pool's bare floor
@@ -909,13 +926,13 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       put({ pitch: 1.14 + 0.16 * smooth(1, 16, b), yaw: -0.12 + 0.12 * smooth(0, 16, b), dist: 1.5 - 0.38 * smooth(2, 16, b), lz: 0.13 - 0.03 * smooth(4, 16, b),
         swell: 0.02, steep: 1.2, sea: SEA * smooth(5, 16, b), spikes: 0.04 * smooth(9, 16, b), crests: 1, grid: 0.036, lean: 0.3, dance: 1,
         lamps: 0.75, glow: 0.12, clouds: 0.35 + 0.65 * smooth(4, 16, b), bars: 1,
-        stand: UP, size: BIG, deep: -0.2 + (0.2 + BIG * TALL + CLEAR) * rise + 0.03 * Math.sin(Math.PI * clamp01(b / 6)), wet: 1 - 0.65 * smooth(6, 16, b), lit: 1, bloom: 0.75, split: 0.6, focus: 1.3 });
+        stand: UP, size: BIG, deep: -0.2 + (0.2 + BIG * TALL + CLEAR) * rise + 0.03 * Math.sin(Math.PI * clamp01(b / 6)), wet: 1 - 0.65 * smooth(6, 16, b), lit: 1, bloom: 0.75, split: 0.4, focus: 1.3 });
       break;
     }
     case 'peak':
       put(at(PEAK, variant));
       put({ swell: 0.02, steep: 1.2, sea: again ? SEA * 1.2 : SEA, spikes: 0.04, crests: 1, grid: 0.036, lean: 0.3, dance: 1, lamps: 0.8, glow: 0.14, clouds: 1, bars: 1,
-        stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, bloom: 0.75, split: 0.4, focus: 1.1 });
+        stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, bloom: 0.75, split: 0.25, focus: 1.1 });
       shot += variant;
       break;
     case 'outro': {
