@@ -2071,18 +2071,23 @@ function roomGroove(kind: RoomGroove, bpm: number, room: string, seed: number): 
 }
 
 /** The room known, a breakdown of 16 bars and its return: the show rests in it from 10 s in and the drop comes with the drums. */
-function roomBreak(on: 'a pad' | 'a held bass' | 'a held bass ducked on every beat', bpm: number, room: string, seed: number): Row {
+type RoomBreak = 'a pad' | 'a held bass at full level' | 'a held bass ducked on every beat' | 'a pad, a lone impact in it' | 'a pad, a held bass that comes in after 4 bars';
+function roomBreak(on: RoomBreak, bpm: number, room: string, seed: number): Row {
   const b1 = Math.ceil(100 * bpm / 240) * 4, b2 = b1 + 64, b3 = b2 + 48, stop = beat(bpm, b1), back = beat(bpm, b2);
   const tr = new Track(beat(bpm, b3), 503);
   groove(tr, bpm, 0, b1, { bass: true });
   tr.pad(stop, back, 0.05);
-  if (on === 'a held bass') tr.sub(stop, back, 0.3, 45);
+  if (on === 'a held bass at full level') tr.sub(stop, back, 1.1, 60);
+  if (on === 'a pad, a held bass that comes in after 4 bars') tr.sub(stop + 16 * 60 / bpm, back, 1.1, 60);
+  const hit = stop + 24 * 60 / bpm;
+  if (on === 'a pad, a lone impact in it') tr.impact(hit, 1);
   if (on === 'a held bass ducked on every beat') tr.ducked(stop, back, bpm, 'bass', 0.6, 0.15);
   groove(tr, bpm, b2, b3, { bass: true });
   tr.returns.push(back);
   return {
     name: 'room: a breakdown on ' + on + ' and its return, ' + room + ' ' + seed + ' @' + bpm, track: tr, room: { name: room, seed: seed },
-    expect: { peak: [[60, stop - 1], [back + 1.5, tr.seconds]], rest: [[stop + 10, back - 0.05]], drops: [back], dropLate: PROVED_LATE, drums: [[60, stop - 1], [back, tr.seconds - 1]] },
+    expect: { peak: [[60, stop - 1], [back + 1.5, tr.seconds]], rest: on === 'a pad, a lone impact in it' ? [[hit + callOff(bpm) + 0.3, back - 0.05]] : [[stop + 10, back - 0.05]],
+      lone: on === 'a pad, a lone impact in it' ? [hit] : undefined, drops: [back], dropLate: PROVED_LATE, drums: [[60, stop - 1], [back, tr.seconds - 1]] },
   };
 }
 
@@ -2093,7 +2098,7 @@ export function roomRows(): Row[] {
     roomGroove('a loud rolling bass under a soft kick', 138, 'boomy', 1), roomGroove('a rolling bass under a late kick', 138, 'boomy', 2),
   ];
   Object.assign(out[out.length - 1], { limit: LIM_ROOM_SPOT, limitKinds: ['peak', 'B'] });
-  for (const room of ['far', 'boomy']) for (const on of ['a pad', 'a held bass', 'a held bass ducked on every beat'] as const) out.push(roomBreak(on, 138, room, 1));
+  for (const room of ['far', 'boomy']) for (const on of ['a pad', 'a pad, a lone impact in it', 'a pad, a held bass that comes in after 4 bars', 'a held bass at full level', 'a held bass ducked on every beat'] as const) out.push(roomBreak(on, 138, room, 1));
   Object.assign(out[out.length - 1], { limit: LIM_ROOM_PUMP, limitKinds: BREAKDOWN_KINDS });
   return out;
 }
