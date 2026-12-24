@@ -1,7 +1,8 @@
 // Aphex live visualizer — /live/
 // Open it on the screen behind the decks (the mic starts as it opens),
-// click once for fullscreen, and it runs on its own: beat/BPM/drop
-// detection from the microphone drives a rotation of logo scenes.
+// click once for fullscreen, and it runs on its own: beat/BPM/breakdown/drop
+// detection from the microphone takes each scene through one story per track
+// (story.ts), and from scene to scene (director.ts).
 // From that first click or key on it is in performance mode: nothing but
 // the picture is drawn, and only keys with Shift held do anything.
 //
@@ -11,10 +12,12 @@
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine, AudioFrame } from './audio';
-import { Director } from './director';
-import { flashLevel, Mixer } from './transitions';
+import { Director, nameKey } from './director';
+import { rushSeen } from './plain';
+import { flashLevel, Mixer, splitLevel } from './transitions';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
+import { storyText } from './story';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -64,8 +67,9 @@ const GRAIN = 5 / 255;
 const GRAIN_FPS = 30;
 
 const FINAL_FS = /* glsl */ `
-uniform sampler2D tIn;
-uniform float uFilm, uAberr, uFlash, uGrain, uExposure;
+uniform sampler2D tIn, tRush;
+uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom, uAspect, uRush, uClose;
+uniform vec2 uRoll; // its cosine and sine
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -87,20 +91,50 @@ void main() {
   vec2 c = vUv - 0.5;
   float d = dot(c, c);
   vec2 off = c * uAberr * (0.4 + d * 2.0);
+  // the plain story's camera: how close (1: the whole picture) and how it rolls
+  vec2 q = vec2(c.x * uAspect, c.y);
+  q = vec2(q.x * uRoll.x - q.y * uRoll.y, q.x * uRoll.y + q.y * uRoll.x) / uZoom;
+  q.x /= uAspect;
+  vec2 uv = 0.5 + q;
   vec3 col;
-  col.r = texture2D(tIn, vUv + off).r;
-  col.g = texture2D(tIn, vUv).g;
-  col.b = texture2D(tIn, vUv - off).b;
+  col.r = texture2D(tIn, uv + off).r;
+  col.g = texture2D(tIn, uv).g;
+  col.b = texture2D(tIn, uv - off).b;
+  if (uRush > 0.0) {                                       // RUSH_FS: light over the picture, which stays sharp
+    vec2 e = 1.0 / vec2(textureSize(tRush, 0));            // (the mean of its neighbours takes its dither out)
+    col += 0.25 * (texture2D(tRush, uv + e).rgb + texture2D(tRush, uv - e).rgb + texture2D(tRush, uv + vec2(e.x, -e.y)).rgb + texture2D(tRush, uv + vec2(-e.x, e.y)).rgb);
+  }
   col *= uExposure;
   col += uFlashCol * uFlash;
   col = aces(col);
-  col *= 1.0 - smoothstep(0.18, 0.7, d) * 0.55;          // vignette
+  col *= 1.0 - smoothstep(mix(0.18, 0.04, uClose), mix(0.7, 0.5, uClose), d) * mix(0.55, 0.92, uClose); // vignette
   uvec3 p = uvec3(uvec2(gl_FragCoord.xy), uint(uFilm));
   float n = (white(p) + white(p + uvec3(1u, 0u, 0u)) + white(p + uvec3(0u, 1u, 0u)) + white(p + uvec3(1u, 1u, 0u))) * 0.25;
   // and half a step of 255 of dither (a hash of its own: uFilm stays under 65536): the 8-bit rounding keeps the
   // picture's mean, the dark glows do not band where the grain is near 0, and 0 still rounds to 0
   float dz = white(p + uvec3(0u, 0u, 65536u)) * 0.5 / 255.0;
   gl_FragColor = vec4(grain(clamp(toSRGB(col), 0.0, 1.0), n) + dz, 1.0);
+}`;
+
+/**
+ * The plain story's rush: the light of what lies towards the middle trails outwards. A pass of its own at half the
+ * scenes' size, so that the quality ladder reaches it, drawn only while it can be seen (plain.ts, rushSeen). The taps'
+ * places are dithered: no steps along a trail.
+ */
+const RUSH_FS = /* glsl */ `
+uniform sampler2D tIn;
+uniform float uFilm, uRush;
+varying vec2 vUv;
+void main() {
+  vec2 c = vUv - 0.5;
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uFilm, 64.0), vec2(0.06711056, 0.00583715))));
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < 20; i++) {
+    float f = (float(i) + j) / 20.0;
+    vec3 t = texture2D(tIn, 0.5 + c * (1.0 - uRush * f)).rgb;
+    s += t * smoothstep(0.12, 0.9, max(t.r, max(t.g, t.b))) * (1.0 - f) * (1.0 - f);
+  }
+  gl_FragColor = vec4(s * (0.19 * smoothstep(0.0, 0.135, uRush) * smoothstep(0.0, 0.06, dot(c, c))), 1.0); // (the taps' weights make 1.3)
 }`;
 
 const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -301,6 +335,7 @@ interface Stage {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -316,7 +351,7 @@ interface Stage {
       scene: cur ? cur.name : null, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
       breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors + (stage ? stage.faults() : 0), frames: frames, beatPos: a.beatPos,
       mode: mode, hud: hudOn, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
-      wake: wake.state,
+      wake: wake.state, story: d ? d.cur.clock.story : null, change: d && d.change ? d.change.plan.moment : null,
     }, stage ? stage.info() : {});
     if (a.onDrop) {
       const w = window as unknown as { __drops?: number };
@@ -373,6 +408,7 @@ function setUp(restored: () => void): Stage {
   const rtA = new THREE.WebGLRenderTarget(16, 16, rtOpts);
   const rtB = new THREE.WebGLRenderTarget(16, 16, rtOpts);
   const rtMix = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
+  const rtRush = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -381,8 +417,8 @@ function setUp(restored: () => void): Stage {
   const mixMat = mixer.material;
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
-      tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 },
+      tIn: { value: rtMix.texture }, tRush: { value: rtRush.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRoll: { value: new THREE.Vector2(1, 0) }, uAspect: { value: 16 / 9 }, uRush: { value: 0 }, uClose: { value: 0 },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -391,6 +427,14 @@ function setUp(restored: () => void): Stage {
   const finalQuad = new THREE.Mesh(quadGeo, finalMat);
   finalQuad.frustumCulled = false;
   finalScene.add(finalQuad);
+  const rushMat = new THREE.ShaderMaterial({
+    uniforms: { tIn: { value: rtMix.texture }, uFilm: finalMat.uniforms.uFilm, uRush: finalMat.uniforms.uRush },
+    vertexShader: QUAD_VS, fragmentShader: RUSH_FS, depthTest: false, depthWrite: false,
+  });
+  const rushScene = new THREE.Scene();
+  const rushQuad = new THREE.Mesh(quadGeo, rushMat);
+  rushQuad.frustumCulled = false;
+  rushScene.add(rushQuad);
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 1.0, 0.5, 0.75);
   const bloomTargets = [bloom.renderTargetBright].concat(bloom.renderTargetsHorizontal, bloom.renderTargetsVertical);
 
@@ -420,8 +464,9 @@ function setUp(restored: () => void): Stage {
     try { scenes.push(b()); } catch (e) { console.error('scene failed to build', e); }
   });
   const director = new Director(scenes, 0);
+  director.open = false; // until the first picture (draw)
   const lockName = params.get('scene');
-  const byName = function (n: string): Scene { return scenes.filter(function (x) { return x.name.toLowerCase().replace(/\s/g, '') === n.toLowerCase(); })[0]; };
+  const byName = function (n: string): Scene { return scenes.filter(function (x) { return nameKey(x.name) === nameKey(n); })[0]; };
   const look = params.get('look');
   if (look) {
     // A rehearsal of one change (a preview): between the shows of ?scene=<a>,<b>
@@ -477,11 +522,12 @@ function setUp(restored: () => void): Stage {
   function build(r: Rung, w: number, h: number): void {
     const type = r.float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     // Every target is freed and made again, so that a retry never keeps an allocation that failed
-    [rtA, rtB, rtMix].concat(bloomTargets).forEach(function (rt) { rt.dispose(); rt.texture.type = type; });
+    [rtA, rtB, rtMix, rtRush].concat(bloomTargets).forEach(function (rt) { rt.dispose(); rt.texture.type = type; });
     rtA.samples = rtB.samples = r.samples;
     rtA.setSize(w, h);
     rtB.setSize(w, h);
     rtMix.setSize(w, h);
+    rtRush.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
     bloom.setSize(w, h);
   }
 
@@ -494,7 +540,7 @@ function setUp(restored: () => void): Stage {
     if (gl.isContextLost()) return false;
     for (let i = 0; i < 32 && gl.getError() !== gl.NO_ERROR; i++) { /* errors left from before */ }
     let ok = true;
-    [rtA, rtB, rtMix].concat(bloomTargets).forEach(function (rt) {
+    [rtA, rtB, rtMix, rtRush].concat(bloomTargets).forEach(function (rt) {
       renderer.setRenderTarget(rt);
       const p = renderer.properties.get(rt) as { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFramebuffer?: WebGLFramebuffer };
       [p.__webglMultisampledFramebuffer, p.__webglFramebuffer].forEach(function (fb) {
@@ -570,24 +616,35 @@ function setUp(restored: () => void): Stage {
   /** A shader that would not compile or link draws nothing, and three says so only in its diagnostics. */
   function runs(mat: THREE.Material): boolean { return programRuns(renderer.getContext(), renderer.properties, mat); }
 
-  /** The page's own passes: the two scene pictures mixed, the bloom, the final pass to the screen. */
-  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
+  /** The page's own passes: the two scene pictures mixed, the bloom, the rush, the final pass to the screen. `all`: also one this frame has no use for, so that its program is ready before the show. */
+  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev'], all = false): void {
     const v = director.view;
-    mixer.set(v.style, prev ? v.p : 1, v.seed, v.beats, W, H, v.phase); // where in its beat the MIX began: push steps on the music's beats
+    mixer.set(v.style, prev || v.over ? v.p : 1, v.seed, v.beats, W, H, v.phase, v.over); // v.phase: where in its beat the MIX began (push steps on the music's beats)
+    // The plain story over the picture (as it is, for a show with its own), and the sound as the shows on screen hear it
+    const page = director.page, h = director.heard;
     renderer.setRenderTarget(rtMix);
     renderer.render(mixScene, quadCam);
 
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-    bloom.strength = sceneBloom * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
+    bloom.strength = sceneBloom * page.glow * (0.42 + 0.22 * h.beat * h.intensity + 0.5 * a.dropFlash);
     bloom.render(renderer, rtMix, rtMix, dt, false);
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash;
+    fu.uAberr.value = splitLevel(h.kick, h.intensity, a.dropFlash, page.split, director.split);
+    fu.uAspect.value = W / Math.max(1, H);
+    fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
+    fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
+    fu.uRush.value = rushSeen(page.rush);
+    fu.uClose.value = page.close;
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
     fu.uFlashCol.value.copy(cur.frame.colors.a);
-    fu.uExposure.value = 0.75 + 0.2 * a.intensity;
+    fu.uExposure.value = (0.75 + 0.2 * h.intensity) * page.light;
+    if (fu.uRush.value > 0 || all) {
+      renderer.setRenderTarget(rtRush);
+      renderer.render(rushScene, quadCam);
+    }
     renderer.setRenderTarget(null);
     renderer.render(finalScene, quadCam);
   }
@@ -628,7 +685,7 @@ function setUp(restored: () => void): Stage {
         materials(s, function (m) { if (!runs(m)) ok = false; });
         return ok;
       },
-      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev); },
+      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, true); },
       drop: function (s: Scene): void { faults++; director.markBroken(s, a); },
     });
   }
@@ -643,7 +700,11 @@ function setUp(restored: () => void): Stage {
       if (lost || renderer.getContext().isContextLost()) return 'lost';
       if (!drawable) return 'no targets';
       if (rung !== warmRung) { warmRung = rung; warm.reset(); } // targets of another kind (samples, format): new pipelines
-      if (!warm.done) { makeReady(a, now, dt); return 'warming'; } // it ends even when every scene is dropped
+      if (!warm.done) { // it ends even when every scene is dropped
+        makeReady(a, now, dt);
+        if (warm.done) director.open = true; // (after a GPU reset it is open already: the story went on with the music)
+        return 'warming';
+      }
       if (!director.alive) return 'no scene';
       const cur = director.cur;
       // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
@@ -656,7 +717,7 @@ function setUp(restored: () => void): Stage {
       if (director.cur !== cur || !director.complete(drew)) return 'failed';
       composite(a, now, dt, cur, director.prev);
       if (renderer.getContext().isContextLost()) return 'lost';
-      return runs(mixMat) && runs(finalMat) ? 'shown' : 'broken pass';
+      return runs(mixMat) && runs(rushMat) && runs(finalMat) ? 'shown' : 'broken pass';
     },
     faults: function (): number { return faults; },
     readiness: function (): Readiness { return warm; },
