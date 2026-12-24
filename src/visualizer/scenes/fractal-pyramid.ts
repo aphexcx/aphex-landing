@@ -1001,7 +1001,7 @@ export function lookOf(s: Told, n: Now): Look {
     // another fold every second beat, until the swarm is whole
     const step = n.at / 2, k = Math.floor(step);
     L.folds = Math.min(FULL, k + snap((step - k) * 2.2));
-    L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(L.folds / FULL)); L.roll = [0, 0.10, -0.08, 0][v];
+    L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))); L.roll = [0, 0.10, -0.08, 0][v];
     L.leanX = [0, 0.20, -0.16, 0.42][v]; L.leanY = [0, -0.16, 0.24, 0.06][v];
     L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [2.7, 2.2, 3.1, 2.5][v], ease(L.folds / 6));
     L.edge = 0.38; L.glow = 0.7; L.shafts = 0.26; L.glints = 0.8;
