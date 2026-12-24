@@ -15,6 +15,8 @@ import { AudioFrame } from './audio';
 import { AS_IT_IS, blendLook, PlainLook, PlainStory } from './plain';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
 import { MAX_SCENE_SEC, StoryClock } from './story';
+import { Lead } from './story/decks';
+import { storyAt } from './story/map';
 import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
 
 /** A change that runs backwards is undone within this many beats. */
@@ -472,7 +474,8 @@ export class Director {
     return n;
   }
 
-  update(a: AudioFrame): void {
+  /** One frame of the show. `lead` is the deck that leads: its track tells the story; null: the microphone does. */
+  update(a: AudioFrame, lead: Lead | null = null): void {
     this.now = a.time;
     if (!this.cur.scene) return; // no scene could be built at all: the page shows its still logo
     // The music's clock, as it moved this frame. A jump of it (a drop's snap to its downbeat) moves no change
@@ -491,7 +494,8 @@ export class Director {
     if (a.onPhrase) this.variant++;
     // The show on screen hears its story go on; one that is leaving runs its last chapter out
     const told = this.cur;
-    if (!told.unseen) told.clock.update(a);
+    const says = lead ? storyAt(lead.map, lead.analysis, lead.positionMs) : null;
+    if (!told.unseen) told.clock.update(a, says);
     if (this.prev) this.prev.clock.coast(this.dBeat);
     if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
     if (this.locked && a.time >= this.lockEnds) this.lock(null, false); // a key lock has had its time
@@ -511,7 +515,7 @@ export class Director {
       this.cur.startTime = a.time;
       this.cur.startBeat = a.beatPos;
     }
-    if (!this.cur.unseen && !this.cur.clock.begun) this.cur.clock.update(a); // its first frame
+    if (!this.cur.unseen && !this.cur.clock.begun) this.cur.clock.update(a, says); // its first frame
     this.drop(nominal);
     // Palette glide (~1 beat)
     const k = 1 - Math.exp(-a.dt * 3);

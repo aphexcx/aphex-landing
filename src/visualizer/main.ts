@@ -45,6 +45,7 @@ import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
 import { Quality } from './quality';
+import { openDecks } from './story/rehearse';
 import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
@@ -189,10 +190,11 @@ interface Stage {
   const startT = clock.last;
   const audio = new AudioEngine();
   let demo: DemoSource | null = null;
+  const { decks, sounds } = openDecks(params, audio); // the decks on the network, or one track rehearsed (?rehearse)
   if (params.has('demo')) {
     demo = new DemoSource();
     audio.useSource(demo.ctx, demo.output);
-  } else {
+  } else if (!sounds) {
     audio.start();
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
@@ -304,7 +306,7 @@ interface Stage {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
-        (d ? '\n' + storyText(d.cur.clock.story) : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -347,7 +349,7 @@ interface Stage {
       a = audio.update(now, dt);
       if (stage) {
         if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
-        stage.director.update(a);
+        stage.director.update(a, decks.step(a, stage.director)); // the deck that leads, or null: the microphone
         shown = stage.draw(a, now, dt);
       }
     } catch (e) {
