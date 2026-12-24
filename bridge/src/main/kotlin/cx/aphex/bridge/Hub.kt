@@ -24,8 +24,8 @@ class Hub {
             is Devices -> devices = frame
             is TrackFrame -> {
                 // The same track without its data is no news: a page that comes now still gets the data we have
-                val same = tracks[frame.deck]?.ref == frame.ref
-                if (!same || frame.analysis != null) tracks[frame.deck] = frame
+                val had = tracks[frame.deck]
+                if (had == null || had.ref != frame.ref || frame.analysis != null) tracks[frame.deck] = frame
                 if (positions[frame.deck]?.ref != frame.ref) positions.remove(frame.deck)
             }
             is Pos -> positions[frame.deck] = frame

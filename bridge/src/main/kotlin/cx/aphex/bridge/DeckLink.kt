@@ -169,7 +169,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
 
     private var tick = 0
 
-    /** The track each deck's status names, and the moment of the first status that did. */
+    /** The track each deck's status names, and the moment of the first status in which we saw that. */
     private val named = HashMap<Int, Pair<DataReference?, Long>>()
 
     private fun sendPositions() {

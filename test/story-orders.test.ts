@@ -1,5 +1,5 @@
-// The deck bridge says two things of a deck on two ways that know nothing of each other: where it is (at once, 40 times a
-// second) and what it holds (with the deck's next status, and the track's data when its player has answered: after a tenth
+// The deck bridge says two things of a deck on two ways that know nothing of each other: where it is (40 times a second, of
+// a deck that stands 5 times: the first word can be a fifth of a second away) and what it holds (with the deck's next status, and the track's data when its player has answered: after a tenth
 // of a second, or seconds, or half a minute). Here every order of them the bridge can produce, at a load, when it finds a
 // deck, and at a late answer: what the page makes of them is the same in each.
 import test from 'node:test';

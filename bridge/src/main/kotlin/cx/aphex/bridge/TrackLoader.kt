@@ -18,9 +18,9 @@ data class LoadedTrack<R>(val ref: R, val title: String, val artist: String, val
  * Turns what is known of the decks into `track` frames. Two sources, in any order: the deck's own status names the track it
  * holds, several times a second (`holds`); and beat-link finds that track's title in its player's database, a moment or half
  * a minute later (`deck`), when the deck may hold another one by now. A frame without data goes out when the name changes,
- * and only then. Once both mean the same track its data is asked for: the analysis goes out as soon as its beat grid is
- * here, and again with each part that follows. A part that does not come is asked for again a few times; a player analysing
- * a track itself needs up to a minute for the grid.
+ * and when a deck is found again after a lost network. Once both mean the same track its data is asked for: the analysis
+ * goes out as soon as its beat grid is here, and again with each part that follows. A part that does not come is asked for
+ * again a few times; a player analysing a track itself needs up to a minute for the grid.
  */
 class TrackLoader<R>(
     private val data: TrackData<R>,

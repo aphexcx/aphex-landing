@@ -66,8 +66,11 @@ class TrackLoaderTest {
         val loader = TrackLoader(deck, hub, pauseMs = 1)
         loader.load(track("old"))
         asked.await(5, TimeUnit.SECONDS)
-        loader.load(track("new"))
+        loader.holds(1, "new") // beat-link has not found this one yet
         answer.countDown()
+        Thread.sleep(50)
+        assertEquals(listOf(TrackFrame(1, "old", null), TrackFrame(1, "new", null)), frames.toList())
+        loader.deck(1, track("new"))
         until { sent.lastOrNull()?.vocal != null }
         Thread.sleep(50)
         assertEquals(setOf("Title new"), sent.filterNotNull().map { it.title }.toSet())
@@ -88,7 +91,7 @@ class TrackLoaderTest {
     }
 
     @Test
-    fun `a load is told once, by the deck's status or by beat-link, whichever comes first, and every frame names its track`() {
+    fun `a load is told once, whether the deck's status or beat-link comes first, and every frame names its track`() {
         for (statusFirst in listOf(true, false)) {
             frames.clear()
             val loader = TrackLoader(Deck(), hub, pauseMs = 1)

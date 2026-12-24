@@ -104,6 +104,8 @@ class ServerTest {
     fun `a page that comes while the decks are found again gets the data and the position we have`() {
         val port = serve(Server(hub, port = 0))
         fun told(vararg frames: Frame) { Client(port).run { assertEquals(frames.toList(), next(frames.size)); silent(100); leave() } }
+        hub.send(TrackFrame(1, null, null)) // the first word of a deck, and it holds none: else its positions mean nothing to the page
+        told(TrackFrame(1, null, null))
         hub.send(TrackFrame(1, "a", analysis)); hub.send(pos)
         hub.send(TrackFrame(1, "a", null)) // the same track: that its data is asked for again is no news
         told(TrackFrame(1, "a", analysis), pos)
