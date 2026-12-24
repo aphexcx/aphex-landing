@@ -35,12 +35,13 @@ function make(): Machine {
     if (!initial) {
       initial = Object.keys(u).map(function (k) {
         const v = u[k].value;
-        return { u: u[k], v: v && typeof v.clone === 'function' ? v.clone() : v };
+        return { u: u[k], v: Array.isArray(v) ? v.map(function (e) { return e.clone(); }) : v && typeof v.clone === 'function' ? v.clone() : v };
       });
     } else {
       initial.forEach(function (e) {
         const v = e.v as { clone?: () => unknown } | number | null;
-        if (v && typeof v === 'object' && typeof v.clone === 'function') e.u.value.copy(v);
+        if (Array.isArray(e.v)) e.v.forEach(function (x, i) { e.u.value[i].copy(x); });
+        else if (v && typeof v === 'object' && typeof v.clone === 'function') e.u.value.copy(v);
         else e.u.value = v;
       });
     }
@@ -294,7 +295,7 @@ function logoOnScreen(m: Machine): { width: number; reach: number } {
 }
 
 test('every chapter sets a finite, bounded state for any progress and any number of drops', function () {
-  const max: { [k: string]: number } = { hub: 0, speed: 4, gimbal: 6, torch: 3 };
+  const max: { [k: string]: number } = { hub: 0, speed: 4, gimbal: 6, torch: 3, close: 6 };
   CHAPTERS.forEach(function (chapter) {
     [0, 1, 2, 3, 9].forEach(function (drops) {
       for (let p = -0.5; p <= 1.5; p += 0.05) {
@@ -695,4 +696,115 @@ test('no pass can make a NaN of equal edges: every width taken from a derivative
   shaders().forEach(function (src) {
     (src.match(/(float|vec2) (w|cw|ww) = [^;]*fwidth\([^;]*;/g) || []).forEach(function (line) { assert.ok(/1e-\d/.test(line), line); });
   });
+});
+
+// ---- Nothing switches in one frame where there is a measure to fade it by; every part reads its own place --------
+
+/** A shader's text as the compiler sees it with these names defined (#ifdef, #else, #endif). */
+function resolved(src: string, defs: string[]): string {
+  const keep: boolean[] = [];
+  return src.split('\n').filter(function (line) {
+    const m = /^#(ifdef|else|endif)\s*(\w*)/.exec(line);
+    if (!m) return keep.every(function (k) { return k; });
+    if (m[1] === 'ifdef') keep.push(defs.indexOf(m[2]) >= 0);
+    else if (m[1] === 'else') keep.push(!keep.pop());
+    else keep.pop();
+    return false;
+  }).join('\n');
+}
+function mainOf(src: string): string { return src.slice(src.lastIndexOf('void main()')); }
+function vertexOf(m: Machine, child: number): string { return ((m.scene.children[child] as THREE.Mesh).material as THREE.ShaderMaterial).vertexShader; }
+
+test('every light of the sparks and the arcs goes with the measure that fades them, and no gliding value meets a hard edge', function () {
+  const sparks = shaders().filter(function (s) { return /float on = [^;]*uSparks/.test(s); });
+  assert.equal(sparks.length, 1, 'the sparks\' shader');
+  const lights = (mainOf(sparks[0]).match(/vCol = [^;]*;/g) || []).filter(function (l) { return !/vCol = vec3\(0\.0\);/.test(l); });
+  assert.ok(lights.length >= 2);
+  lights.forEach(function (l) { assert.ok(/\* on\b/.test(l), 'it ignores the power, the intensity and the sparks\' share: ' + l); });
+  shaders().forEach(function (s) {
+    // a value that glides, compared with an edge: what hangs on it pops as it passes
+    [/step\([^;]*?, uSparks\)/, /step\([^;]*?, uArcs[^)]*\)/, /step\(uLamp\.x/, /uLamp\.x\s*[<>]/].forEach(function (re) { const hit = re.exec(s); assert.ok(!hit, 'a hard edge on a gliding value: ' + (hit && hit[0])); });
+  });
+});
+
+test('the block adrift is lit from where it is, not from where the shaft\'s first ring has scrolled to', function () {
+  const main = mainOf(resolved(vertexOf(make(), 1), ['HULK']));
+  // the place its power, its lamp and its breath are worked out for: the last z0 before they are
+  const places = main.slice(0, main.indexOf('powerAt(')).match(/\bz0 = [^;]+;/g)!;
+  const own = /uHulkM\[3\]\.z/.test(places[places.length - 1]);
+  const smooth = function (a: number, b: number, x: number): number { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  let seen = 0;
+  // the shaft's scroll wraps during the crossing for one of these four starts
+  [0, 8, 16, 24].forEach(function (from) {
+    let last = NaN;
+    const m = make();
+    drive(stretch('breakdown', 200, 0, 90, 145, 'groove'), 145, function (mm, k) {
+      if (k === 2) (mm as unknown as { dist: number }).dist = from;
+      if (!mm.scene.children[1].visible) { last = NaN; return; }
+      const z = own ? (u(mm, 'uHulkM') as THREE.Matrix4).elements[14] : -(((-(u(mm, 'uZm') as number)) % 64 + 64) % 64);
+      const lamp = 1 - 0.7 * smooth(-6, -2.5, z);   // lampAt's share by depth
+      seen++;
+      if (last === last) assert.ok(Math.abs(lamp / last - 1) < 0.12, 'its lamp goes from ' + last.toFixed(2) + ' to ' + lamp.toFixed(2) + ' in one frame (' + k + ')');
+      last = lamp;
+    }, m);
+  });
+  assert.ok(seen > 2000);
+  const dead = main.indexOf('gr = 0.0;');
+  assert.ok(dead > 0 && dead < main.indexOf('vPow = '), 'it has no grid of its own: set before its lights are worked out');
+});
+
+test('no change of chapter between two beats switches anything seen in one frame (a drop alone may)', function () {
+  const plate = function (m: Machine): number {
+    const p = m.scene.children.filter(function (o) { const g = (o as THREE.Mesh).geometry as THREE.PlaneGeometry; return g && g.type === 'PlaneGeometry' && g.parameters.width > 5; })[0];
+    return p.visible ? p.scale.y : 0;
+  };
+  /** What the audience sees of it, by name: [value, how much of it may change in one frame]. */
+  const watch = function (m: Machine): { [n: string]: [number, number] } {
+    const out: { [n: string]: [number, number] } = { fov: [m.camera.fov, 1], plate: [plate(m), 0.13], x: [m.camera.position.x, 0.15], y: [m.camera.position.y, 0.15], z: [m.camera.position.z, 0.15] };
+    [['uCoreI', 0.15], ['uHeat', 0.13], ['uLive', 0.13], ['uPulse', 0.13], ['uOver', 0.13], ['uOpen', 0.13], ['uMetal', 0.13], ['uSparks', 0.13], ['uArcs', 0.13], ['uGrip', 0.13], ['uHubZ', 0.25]].forEach(function (e) { out[e[0]] = [u(m, e[0] as string) as number, e[1] as number]; });
+    ['uGrid', 'uLamp', 'uAir', 'uLogoK', 'uTorch'].forEach(function (n) { (u(m, n).toArray() as number[]).forEach(function (v, i) { out[n + '[' + i + ']'] = [v, n === 'uGrid' && i === 1 ? 0.2 : 0.13]; }); });
+    out['the wave'] = [u(m, 'uWave').y, 0.13]; out['the shock'] = [u(m, 'uShock').y, 0.13]; out['loose parts'] = [u(m, 'uLoose').x, 0.13];
+    (u(m, 'uGimR').toArray() as number[]).forEach(function (v, i) { out['ring ' + i] = [v, 0.45]; });
+    return out;
+  };
+  const faults: string[] = [];
+  CHAPTERS.forEach(function (from) {
+    CHAPTERS.forEach(function (to) {
+      if (from === to || to === 'drop') return;
+      const m = make(), clk = new Clock(120), per = DT * 2;
+      let last: { [n: string]: [number, number] } = {};
+      for (let k = 0; k < 304 + 40; k++) {
+        const now = k < 304, ch = now ? from : to, a = clk.step(DT, ch === 'breakdown');
+        a.intensity = 0.3;   // quiet, and the same on both sides: only the chapter changes
+        const beatsIn = now ? 2 + k * per : (k - 304) * per;
+        const s: Story = { chapter: ch, p: now ? 0.97 : 0.03, beatsIn, beatsLeft: null, toDrop: from === 'build' && now ? 0.4 : null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || k === 304, from: k < 304 ? null : from };
+        m.update(Object.assign(frame(a, 0, null), { story: s }));
+        const seen = watch(m);
+        // the first frames of the new chapter lie between two beats (the change is at 10.5)
+        if (k >= 304 && k < 316) Object.keys(seen).forEach(function (n) {
+          const d = Math.abs(seen[n][0] - last[n][0]);
+          if (d > seen[n][1]) faults.push(from + ' to ' + to + ', frame ' + (k - 304) + ': ' + n + ' ' + last[n][0].toFixed(2) + ' to ' + seen[n][0].toFixed(2));
+        });
+        last = seen;
+      }
+    });
+  });
+  assert.deepEqual(faults.slice(0, 10), [], faults.length + ' switches');
+});
+
+test('the plate behind the small logo opens and shuts, it does not switch what is behind it on and off', function () {
+  const m = make(), clk = new Clock(138);
+  const mesh = m.scene.children.filter(function (o) { const g = (o as THREE.Mesh).geometry as THREE.PlaneGeometry; return g && g.type === 'PlaneGeometry' && g.parameters.width > 5; })[0] as THREE.Mesh;
+  const writes: { [v: string]: boolean } = {};
+  let last = NaN;
+  for (let k = 0; k < 500; k++) {
+    const ch: Chapter = k < 120 ? 'peak' : 'groove';
+    m.update(Object.assign(frame(clk.step(DT, false), 0, null), { story: { chapter: ch, p: 0.5, beatsIn: 20 + k * 0.03, beatsLeft: null, toDrop: null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || k === 120, from: k < 120 ? null : 'peak' } as Story }));
+    const h = mesh.visible ? mesh.scale.y : 0;
+    if (last === last) assert.ok(Math.abs(h - last) < 0.12, 'its height at frame ' + k + ': ' + last + ' to ' + h);
+    last = h;
+    writes[String((mesh.material as THREE.ShaderMaterial).depthWrite)] = true;
+  }
+  assert.deepEqual(Object.keys(writes), ['true'], 'solid whenever it is there');
+  assert.ok(last > 0.5, 'shut again behind the small logo');
 });
