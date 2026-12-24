@@ -12,7 +12,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { Machine, POWER } from '../src/visualizer/scenes/machine';
+import { Chapter, CHAPTERS, STORY_AT_REST, Story } from '../src/visualizer/story';
+import { Machine, POWER, State, stateOf } from '../src/visualizer/scenes/machine';
 
 function uniformsOf(m: Machine): { [name: string]: THREE.IUniform } {
   return ((m.scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
@@ -77,7 +78,7 @@ const COLORS = { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.16, 0.9,
 
 interface Move { exit?: number; arrive?: number; moment?: Moment; own?: boolean; moveBeats?: number }
 function frame(a: AudioFrame, k: number, mv: Move | null): Frame {
-  const f = Object.assign({ audio: a, t: a.time, beats: a.beatPos - 0.37, travel: 3 + k * 0.03, dt: a.dt, colors: COLORS, variant: Math.floor(k / 200) }, AT_REST) as Frame;
+  const f = Object.assign({ audio: a, t: a.time, beats: a.beatPos - 0.37, travel: 3 + k * 0.03, dt: a.dt, colors: COLORS, variant: Math.floor(k / 200), story: STORY_AT_REST as Story }, AT_REST) as Frame;
   if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, mv);
   return f;
 }
@@ -91,6 +92,7 @@ function snap(m: Machine): number[] {
     const v = u[name].value;
     if (typeof v === 'number') out.push(v);
     else if (v && typeof v.toArray === 'function') out.push.apply(out, v.toArray());
+    else if (Array.isArray(v)) v.forEach(function (e) { out.push.apply(out, e.toArray()); });
   });
   const cam = m.camera;
   out.push.apply(out, cam.position.toArray());
@@ -104,11 +106,11 @@ function pow(m: Machine): THREE.Vector4 {
 }
 const REST = [POWER.REST, 0, 0, 1];
 
-test('Machine declares its own moves: a power-down at a breakdown, a slam on a drop, a power-up at a return or a phrase', function () {
+test('Machine leaves and comes in by its own moves at every moment: it powers down and up, and slams on at a drop', function () {
   const m = make();
   assert.deepEqual(m.moves, {
-    exit: { break: { own: 8, under: 'fade' }, phrase: 'zoom-through' },
-    arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
+    exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 7, under: 'fade' } },
+    arrive: { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
   });
 });
 
@@ -240,5 +242,166 @@ test('a whole exit and a whole entrance are finite and bounded at 120, 128, 140 
       assert.ok(worstStep < 6, bpm + ' ' + mvd.name + ': the steepest step of the move, per unit of its value: ' + worstStep.toFixed(2));
       assert.ok(worstPiece <= 0.5, bpm + ' ' + mvd.name + ': nothing comes on or goes in one frame: a piece moves ' + worstPiece.toFixed(2) + ' of its way in a frame');
     });
+  });
+});
+
+// ---- The story -------------------------------------------------------------------------------------------------
+
+const DT = 1 / 60;
+/** The kick is out in a breakdown; it comes back through a build. */
+function heard(a: AudioFrame, ch: Chapter, p: number): AudioFrame {
+  const i = ch === 'breakdown' ? 0.12 : ch === 'build' ? 0.2 + 0.6 * p : 1;
+  return Object.assign(a, { intensity: i, kick: a.kick * i });
+}
+interface Part { chapter: Chapter; beats: number; from?: number; p?: number; drops?: number }
+/** A Machine that plays these parts one after another, a jump at each: `see` gets it after every frame. */
+function tell(parts: Part[], bpm: number, see: (m: Machine, a: AudioFrame, s: Story, k: number) => void, enterAt = 0.37): Machine {
+  const m = make();
+  const clk = new Clock(bpm);
+  clk.beatPos = enterAt;
+  let from: Chapter | null = null, k = 0, drops = 0;
+  parts.forEach(function (part) {
+    if (part.chapter === 'drop') drops++;
+    const start = clk.beatPos, b0 = part.from || 0;
+    let entered = true;
+    while (clk.beatPos - start < part.beats) {
+      const a = clk.step(k === 0 ? 0 : DT, part.chapter === 'breakdown');
+      const beatsIn = b0 + Math.max(0, clk.beatPos - start);
+      const p = part.p !== undefined ? part.p : Math.min(1, beatsIn / (b0 + part.beats));
+      const s: Story = { chapter: part.chapter, p, beatsIn, beatsLeft: null, toDrop: null, drops: part.drops !== undefined ? part.drops : drops, vocal: 0, source: 'microphone', entered, from };
+      heard(a, part.chapter, p);
+      m.update(Object.assign(frame(a, k, null), { story: s }));
+      see(m, a, s, k);
+      entered = false;
+      k++;
+    }
+    from = part.chapter;
+  });
+  return m;
+}
+const u = function (m: Machine, name: string): any { return uniformsOf(m)[name].value; };
+/** The logo's width on screen (a share of the frame's), and the furthest its corners reach (1: the frame's edge). */
+function logoOnScreen(m: Machine): { width: number; reach: number } {
+  const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+  m.camera.updateMatrixWorld();
+  const v = [[-5, -1.25], [-5, 1.25], [5, -1.25], [5, 1.25]].map(function (c) {
+    return new THREE.Vector3(c[0], c[1], 0).applyMatrix4(logo.matrixWorld).project(m.camera);
+  });
+  const x = v.map(function (q) { return q.x; });
+  return { width: (Math.max.apply(null, x) - Math.min.apply(null, x)) / 2, reach: Math.max.apply(null, v.map(function (q) { return Math.max(Math.abs(q.x), Math.abs(q.y)); })) };
+}
+
+test('every chapter sets a finite, bounded state for any progress and any number of drops', function () {
+  const max: { [k: string]: number } = { hub: 0, speed: 4, gimbal: 6, torch: 3 };
+  CHAPTERS.forEach(function (chapter) {
+    [0, 1, 2, 3, 9].forEach(function (drops) {
+      for (let p = -0.5; p <= 1.5; p += 0.05) {
+        const s = stateOf(Object.assign({}, STORY_AT_REST, { chapter, p, drops })) as State & { [k: string]: number };
+        Object.keys(s).forEach(function (n) {
+          assert.ok(Number.isFinite(s[n]), chapter + ' ' + n);
+          const hi = max[n] !== undefined ? max[n] : 1.6, lo = n === 'hub' ? -8 : 0;
+          assert.ok(s[n] >= lo - 1e-9 && s[n] <= hi + 1e-9, chapter + ' p ' + p.toFixed(2) + ' drops ' + drops + ': ' + n + ' = ' + s[n]);
+        });
+      }
+    });
+  });
+});
+
+test('any chapter follows any other at any moment: everything stays finite, and it ends where that chapter stands', function () {
+  const pairs: Array<[Chapter, Chapter]> = [];
+  CHAPTERS.forEach(function (a) { CHAPTERS.forEach(function (b) { pairs.push([a, b]); }); });
+  pairs.forEach(function (c) {
+    // cut in the middle of a beat, straight into the middle of the other (a cue on a deck)
+    const m = tell([{ chapter: c[0], beats: 5.6, p: 0.4, drops: 1 }, { chapter: c[1], beats: 26, from: c[1] === 'drop' ? 3 : 0, p: 0.7, drops: 1 }], 140, function (mm, _a, _s, k) {
+      snap(mm).forEach(function (n, i) { assert.ok(Number.isFinite(n), c.join(' to ') + ': value ' + i + ' at frame ' + k); });
+    });
+    const want = stateOf(Object.assign({}, STORY_AT_REST, { chapter: c[1], p: 0.7, drops: 1 }));
+    const near = function (name: string, got: number, w: number): void { assert.ok(Math.abs(got - w) < 0.03, c.join(' to ') + ': ' + name + ' ' + got + ', wanted ' + w); };
+    near('the overload', u(m, 'uOver'), want.over);
+    near('the claws', u(m, 'uOpen'), want.open);
+    near('the hub', u(m, 'uHubZ'), want.hub);
+    near('the grid', (u(m, 'uGrid').x - POWER.OFF) / (POWER.REST - POWER.OFF), c[1] === 'build' ? 0.04 + 0.96 * 0.7 : want.grid);
+    near('the torch', u(m, 'uTorch').w, want.torch);
+  });
+});
+
+test('the logo: small through the story, as wide as the frame from the drop, never out of it', function () {
+  const parts: Part[] = [{ chapter: 'intro', beats: 32 }, { chapter: 'groove', beats: 80 }, { chapter: 'breakdown', beats: 80 }, { chapter: 'build', beats: 32 },
+    { chapter: 'drop', beats: 16 }, { chapter: 'peak', beats: 80 }, { chapter: 'outro', beats: 64 }, { chapter: 'breakdown', beats: 40 }, { chapter: 'drop', beats: 16 }, { chapter: 'peak', beats: 40 }];
+  tell(parts, 138, function (m, _a, s) {
+    const l = logoOnScreen(m), at = s.chapter + ' ' + s.beatsIn.toFixed(1) + ': ' + (l.width * 100).toFixed(0) + '%';
+    assert.ok(l.reach < 1.04, 'inside the frame at ' + at + ', reach ' + l.reach.toFixed(2));
+    if (s.chapter === 'breakdown' ? s.beatsIn > 14 : s.chapter !== 'drop' && s.chapter !== 'peak' && s.chapter !== 'outro') assert.ok(l.width > 0.11 && l.width < 0.42, 'small at ' + at);
+    if (s.chapter === 'drop' ? s.beatsIn > 3 : s.chapter === 'peak') assert.ok(l.width > 0.72, 'big at ' + at);
+    if (s.chapter === 'outro') assert.ok(l.width > 0.33, 'still there at ' + at);
+  });
+});
+
+test('the build brings the grid back a step on every beat, and all of it is on at the end', function () {
+  let last = -1, moved = 0, between = 0;
+  tell([{ chapter: 'breakdown', beats: 24 }, { chapter: 'build', beats: 32 }], 128, function (m, a, s) {
+    const g = u(m, 'uGrid').x as number;
+    if (s.chapter === 'build') {
+      assert.ok(g >= last - 1e-9, 'it never goes back: ' + g + ' after ' + last);
+      if (s.beatsIn > 4) { if (a.beatPhase < 0.4) moved += g - last; else between += g - last; }
+    }
+    last = g;
+  });
+  assert.ok(moved > 10 * between, 'it moves on the beat (' + moved.toFixed(3) + '), not between two (' + between.toFixed(3) + ')');
+  assert.ok((last - POWER.OFF) / (POWER.REST - POWER.OFF) > 0.93, 'all of it on: ' + last);
+});
+
+test('the core moves on every kick, in every chapter with a kick, and never flashes twice in a beat', function () {
+  CHAPTERS.forEach(function (chapter) {
+    const b0 = chapter === 'drop' ? 9 : 0;
+    const seen: { [beat: number]: { lo: number; hi: number; peaks: number; last: number; up: boolean } } = {};
+    tell([{ chapter, beats: 24, from: b0, p: 0.8, drops: 1 }], 138, function (m, a, s) {
+      if (s.beatsIn < b0 + 8) return;
+      const lum = u(m, 'uCoreI') as number;
+      const e = seen[a.beatIndex] || (seen[a.beatIndex] = { lo: lum, hi: lum, peaks: 0, last: lum, up: false });
+      e.lo = Math.min(e.lo, lum); e.hi = Math.max(e.hi, lum);
+      if (lum > e.last + 0.002 && !e.up) { e.up = true; e.peaks++; }
+      if (lum < e.last - 0.002) e.up = false;
+      e.last = lum;
+    });
+    Object.keys(seen).slice(1, -1).forEach(function (b) {
+      const e = seen[Number(b)];
+      assert.ok(e.peaks <= 1, chapter + ': the core flashes ' + e.peaks + ' times in beat ' + b);
+      if (chapter !== 'breakdown') assert.ok(e.hi - e.lo > 0.08 * e.hi, chapter + ': the core moves on the kick, ' + e.lo.toFixed(2) + '..' + e.hi.toFixed(2));
+    });
+  });
+});
+
+test('its beat patterns are the music\'s: a scene that came in at another moment shows the same beat', function () {
+  const names = ['uBeatM', 'uChase', 'uBeatN', 'uWave', 'uGlint', 'uPulse'];
+  const at = function (enterAt: number): number[] {
+    let out: number[] = [];
+    tell([{ chapter: 'groove', beats: 40.5 - enterAt }], 125, function (m, a) {
+      if (a.beatPos < 39.99 || out.length) return;
+      out = names.reduce(function (all: number[], n) { const v = u(m, n); return all.concat(typeof v === 'number' ? [v] : v.toArray()); }, [a.beatPos]);
+    }, enterAt);
+    return out;
+  };
+  const a = at(0), b = at(12.5);   // 12.5 beats: a whole number of frames at 125 BPM, so both see the same moment
+  assert.equal(a.length, b.length);
+  a.forEach(function (v, i) { assert.ok(Math.abs(v - b[i]) < 1e-6, 'value ' + i + ': ' + v + ' and ' + b[i]); });
+});
+
+test('a chapter held for four minutes stays whole and keeps moving, and the camera stays inside the shaft', function () {
+  (['breakdown', 'outro', 'peak'] as Chapter[]).forEach(function (chapter) {
+    let still = 0, worst = 0;
+    let last: number[] | null = null;
+    tell([{ chapter, beats: 560, p: 1, drops: 1 }], 140, function (m, _a, _s, k) {
+      const c = m.camera.position;
+      worst = Math.max(worst, Math.hypot(c.x, c.y));
+      if (k % 120 !== 0) return;
+      snap(m).forEach(function (n, i) { assert.ok(Number.isFinite(n), chapter + ': value ' + i + ' at frame ' + k); });
+      const moves = [u(m, 'uZm') as number, u(m, 'uFlow') as number, c.x, c.y];
+      const was = last;
+      if (was && moves.every(function (n, i) { return Math.abs(n - was[i]) < 1e-3; })) still++;
+      last = moves;
+    });
+    assert.equal(still, 0, chapter + ': it never stands still');
+    assert.ok(worst < 4.45, chapter + ': the camera keeps clear of the blocks (they reach in to 4.67): ' + worst.toFixed(2));
   });
 });
