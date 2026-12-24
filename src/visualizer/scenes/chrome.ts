@@ -15,7 +15,7 @@
 // is of each thing. After a change what is shown goes from the picture there was to the new row over a few beats, always
 // between the two, so any chapter can follow any other and a chapter can hold for as long as the music does.
 //
-// The floor is a true mirror: update() draws the hall once more from under it, at half size, and the floor shows
+// The floor is a true mirror: update() draws the hall once more from under it, at half size or less, and the floor shows
 // that picture through its ripples. Under the floor is the same hall, mirrored: the camera never goes below it, the
 // picture is turned over instead (and the logo the other way round, so it stays upright). A camera right at the
 // surface sees the two halves alike, so the crossing has no seam; a lip of liquid chrome runs over the lens there.
@@ -1047,8 +1047,8 @@ void ribbon(vec3 o, vec3 d, float len, float hw, vec3 col, float fadeIn, float f
   float pxw = distC * 2.0 / (uPx.y * abs(projectionMatrix[1][1]));
   float w = max(hw, pxw * 1.5);
   vHue = vec4(col, hw / w);
-  p += side * position.x * w * 6.0;
-  vUvB = vec2(position.x * 6.0, (position.y * 0.5 + 0.5) * len);
+  p += side * position.x * w * 4.5;
+  vUvB = vec2(position.x * 4.5, (position.y * 0.5 + 0.5) * len);
   vEnd = vec3(fadeIn, fadeOut, seed);
   vLen = len;
   vStop = vec2(1e6, 0.0);
@@ -1890,7 +1890,9 @@ export class Hero extends Base {
 
   resize(w: number, h: number): void {
     super.resize(w, h);
-    this.refl.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
+    // (half the picture's size, and no more than 1280 wide: its ripples hide the rest, and at 4K it would cost a picture of its own)
+    const k = Math.min(0.5, 1280 / Math.max(1, w));
+    this.refl.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
   }
 
   enter(): void {
@@ -2304,7 +2306,7 @@ export class Hero extends Base {
       const was = bd.y * HERO_RATE + i * 0.5 + 0.06, then = floated * HERO_RATE + i * 0.5 + 0.06;
       if (Math.floor(then) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
-    bd.set(P.beads, floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
+    bd.set(P.beads * (1 - 0.85 * breath), floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 
     // ---- coloured lights round the logo ----
     for (let i = 0; i < 3; i++) {
