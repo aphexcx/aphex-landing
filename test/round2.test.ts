@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Director, Slot } from '../src/visualizer/director';
 import { Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { HAND_OVERS, HandOver, MOMENTS, plan } from '../src/visualizer/transitions';
+import { HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, plan } from '../src/visualizer/transitions';
 
 interface Spy extends Scene { updates: number; enters: number; throwOnEnter?: number }
 function show(name: string, kind: Kind, moves?: Moves, throwOnEnter?: number): Spy {
@@ -173,7 +173,7 @@ test('G5: after a drop whose effect took the whole flash, a drop on a locked sho
   d.lock(r, true);
   c.run(30, function () { return true; });
   c.step(false, { onDrop: true });
-  assert.equal(d.flash, 1, 'the locked show gets the page\'s flash');
+  assert.equal(d.flash, OVER_DROP_FLASH, 'the locked show gets the page\'s flash');
 });
 
 // ---- G7: a field of the contract never jumps while its show is on screen ----

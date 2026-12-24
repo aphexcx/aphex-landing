@@ -1,12 +1,12 @@
 // The page's drop flash and a show's own bang on the drop: the bang must be seen in every palette, the palest
-// included; a drop on which the page plays the flash cut keeps the flash whole.
+// included; the flash cut over a show that stays is a bang that lets the show through inside the beat.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Director } from '../src/visualizer/director';
 import { Kind, Moves, OwnStory, PALETTES, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { flashLevel, OWN_DROP_FLASH } from '../src/visualizer/transitions';
+import { flashLevel, OVER_DROP_FLASH, OWN_DROP_FLASH } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -47,10 +47,10 @@ test('a show\'s own bang on the drop is seen: the flash holds the palest palette
   assert.ok(r.share < 0.1, palest.name + ': over half white for ' + (100 * r.share).toFixed(0) + '% of the bang\'s beat (flash share ' + r.flash + ')');
 });
 
-test('a drop with the flash cut over the show keeps the page\'s flash whole', function () {
+test('a drop with the flash cut over the show: a bang in the palest palette, and the show is seen again inside the beat', function () {
   const r = whiteShare('flash-cut');
-  assert.equal(r.flash, 1);
-  assert.ok(r.share > 0.5, 'the bang: over half white for ' + (100 * r.share).toFixed(0) + '% of the beat');
+  assert.equal(r.flash, OVER_DROP_FLASH);
+  assert.ok(r.share > 0.15 && r.share < 0.6, 'the bang: over half white for ' + (100 * r.share).toFixed(0) + '% of the beat');
 });
 
 test('a rehearsal of a drop (?look=drop) just after a real drop: an own entrance keeps its share of the flash', function () {

@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { Director } from '../src/visualizer/director';
 import { Kind, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { HAND_OVERS, OWN_DROP_FLASH } from '../src/visualizer/transitions';
+import { AS_IT_IS } from '../src/visualizer/plain';
+import { HAND_OVERS, OVER_DROP_FLASH, OWN_DROP_FLASH } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -72,7 +73,7 @@ for (const st of STATES) {
       else assert.deepEqual([now.chapter, now.entered], ['intro', false], 'a show nobody has seen yet has no drop');
       // the bang: an effect over the show; during a change the mixer is taken, and the page's flash is the bang
       assert.equal(d.view.over, !st.change);
-      assert.equal(d.flash, st.change ? 1 : HAND_OVERS[d.view.style].flash);
+      assert.equal(d.flash, st.change ? 1 : HAND_OVERS[d.view.style].flash * OVER_DROP_FLASH);
       if (!st.change) assert.notEqual(d.paletteName(), palette, 'new colours');
       s.bd = true;
       const settled = st.change ? 40 : 14;
@@ -93,6 +94,6 @@ test('a show that draws its own bang keeps the page\'s hands off, also while a c
     assert.equal(d.view.over, false);
     assert.equal(d.flash, OWN_DROP_FLASH);
     assert.equal(d.cur.frame.audio, s.last, 'it hears the sound as it is');
-    assert.deepEqual([d.page.zoom, d.page.glow, d.page.light, d.page.split], [1, 1, 1, 0]);
+    assert.deepEqual(d.page, AS_IT_IS);
   }
 });

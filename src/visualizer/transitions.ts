@@ -444,6 +444,12 @@ export class Mixer {
  */
 export const OWN_DROP_FLASH = 0.2;
 
+/**
+ * How much of an effect's share of the flash is left when it plays over the show that stays: the show bursts out of
+ * itself, and must be seen again inside the beat (in a pale palette the whole flash is white for most of a second).
+ */
+export const OVER_DROP_FLASH = 0.5;
+
 /** main.ts's final pass adds the palette's first colour times this over the frame on a drop (`share`: the director's). */
 export function flashLevel(dropFlash: number, share: number): number {
   return dropFlash * dropFlash * 1.5 * share;

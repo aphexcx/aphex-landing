@@ -6,7 +6,8 @@
 //   groove     the show, a little held back: the peak must have somewhere to go
 //   breakdown  floats: the picture breathes slowly, the light blooms
 //   build      closes in: the pace rises, the picture creeps closer and shakes on the beat, then twice, then four
-//              times a beat; when the drop's beat is known, the light draws in just before it
+//              times a beat, its light streaks outwards from the middle and the edges go dark; when the drop's
+//              beat is known, the light draws in just before it
 //   drop       lets go: one of the shared drop effects (director.ts), and every beat punches
 //   peak       pumps harder than the groove, and harder after each drop
 //   outro      calms down, and can stay so for minutes
@@ -23,35 +24,37 @@ export interface PlainLook {
   energy: number;
   /** How fast it travels, against its usual pace. */
   pace: number;
-  /** The page's passes: how close the picture is (1: whole), the extra colour split, the bloom, the light. */
+  /** The page's passes: how close the picture is (1: whole), the extra colour split, the light streaking outwards from the middle, the dark closing in from the edges, the bloom, the light. */
   zoom: number;
   split: number;
+  rush: number;
+  close: number;
   glow: number;
   light: number;
 }
 
 /** What the page does over a show that tells its own story: nothing. */
-export const AS_IT_IS: Readonly<PlainLook> = Object.freeze({ pump: 1, energy: 0, pace: 1, zoom: 1, split: 0, glow: 1, light: 1 });
+export const AS_IT_IS: Readonly<PlainLook> = Object.freeze({ pump: 1, energy: 0, pace: 1, zoom: 1, split: 0, rush: 0, close: 0, glow: 1, light: 1 });
 
 function smooth(x: number): number { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+
+/** The parts of the look a chapter leaves alone. */
+const CALM = { energy: 0, zoom: 1, split: 0, rush: 0, close: 0 };
 
 /** Where a chapter stands `p` through it, before the beat is added. */
 export function chapterLook(s: Story): PlainLook {
   const stakes = Math.min(1, Math.max(0, s.drops - 1) * 0.5); // the second drop is bigger than the first, the third the most
-  const e = s.p * s.p;
+  const e = Math.pow(s.p, 1.5);
   switch (s.chapter) {
-    case 'intro': return { pump: 0.6 + 0.2 * s.p, energy: 0, pace: 0.9 + 0.1 * s.p, zoom: 1, split: 0, glow: 1, light: 0.8 + 0.2 * smooth(s.p) };
-    case 'groove': return { pump: 0.8, energy: 0, pace: 1, zoom: 1, split: 0, glow: 1, light: 1 };
-    case 'breakdown': return { pump: 0.6, energy: 0, pace: 1, zoom: 1 + 0.02 * (1 - Math.cos(s.beatsIn * Math.PI / 16)), split: 0, glow: 1.35, light: 1 };
-    case 'build': {
-      const hush = s.toDrop !== null && s.toDrop < 1 ? smooth(1 - s.toDrop) : 0; // the breath before the drop
-      return { pump: 0.6 + 0.4 * s.p, energy: 0.2 + 0.6 * e, pace: 1 + 4 * e, zoom: 1 + 0.1 * e, split: 0.012 * e, glow: 1.35 - 0.2 * s.p, light: (1 + 0.15 * e) * (1 - 0.65 * hush) };
-    }
-    case 'drop': return { pump: 1, energy: 0, pace: 1.3 + 0.9 * Math.exp(-s.beatsIn / 3), zoom: 1, split: 0, glow: 1.3 + 0.15 * stakes, light: 1.1 };
-    case 'peak': return { pump: 1, energy: 0, pace: 1.15 + 0.1 * stakes, zoom: 1, split: 0, glow: 1.15 + 0.15 * stakes, light: 1.06 };
+    case 'intro': return Object.assign({}, CALM, { pump: 0.6 + 0.2 * s.p, pace: 0.9 + 0.1 * s.p, glow: 1, light: 0.8 + 0.2 * smooth(s.p) });
+    case 'groove': return Object.assign({}, CALM, { pump: 0.8, pace: 1, glow: 1, light: 1 });
+    case 'breakdown': return Object.assign({}, CALM, { pump: 0.6, pace: 1, zoom: 1 + 0.02 * (1 - Math.cos(s.beatsIn * Math.PI / 16)), glow: 1.35, light: 1 });
+    case 'build': return { pump: 0.6 + 0.4 * s.p, energy: 0.2 + 0.65 * e, pace: 1 + 5 * e, zoom: 1 + 0.15 * e, split: 0.006 * e, rush: 0.04 + 0.26 * e, close: e, glow: 1.35 + 0.35 * e, light: 1 + 0.3 * e };
+    case 'drop': return Object.assign({}, CALM, { pump: 1, pace: 1.3 + 0.9 * Math.exp(-s.beatsIn / 3), rush: 0.3 * Math.exp(-s.beatsIn / 1.5), glow: 1.3 + 0.15 * stakes, light: 1.1 });
+    case 'peak': return Object.assign({}, CALM, { pump: 1, pace: 1.15 + 0.1 * stakes, glow: 1.15 + 0.15 * stakes, light: 1.06 });
     case 'outro': {
       const k = 1 - Math.exp(-s.beatsIn / 16);
-      return { pump: 0.85 - 0.25 * k, energy: 0, pace: 1 - 0.45 * k, zoom: 1, split: 0, glow: 1 + 0.2 * k, light: 1 - 0.12 * k };
+      return Object.assign({}, CALM, { pump: 0.85 - 0.25 * k, pace: 1 - 0.45 * k, close: 0.3 * k, glow: 1 + 0.2 * k, light: 1 - 0.12 * k });
     }
   }
 }
@@ -68,6 +71,9 @@ export function punch(s: Story, a: AudioFrame): number {
 
 /** However fast the chapter asks it to go, a show travels at most this much a beat (its usual pace with the kick in is 1). */
 const TOP_PACE = 2.2;
+/** The breath before the drop: how much of the light is left when its first beat is known to be this near. */
+export function hush(s: Story): number { return s.chapter === 'build' && s.toDrop !== null && s.toDrop < 1 ? 1 - 0.65 * smooth(1 - s.toDrop) : 1; }
+
 const KEYS = Object.keys(AS_IT_IS) as Array<keyof PlainLook>;
 /** The look goes from one chapter to the next over about this many beats; a drop takes it at once. */
 const GLIDE_BEATS = 1.5;
@@ -91,8 +97,9 @@ export class PlainStory {
       for (const key of KEYS) this.at[key] += (to[key] - this.at[key]) * k;
     }
     const l = this.at;
-    this.look = Object.assign({}, l, { zoom: l.zoom * (1 + punch(s, a)) });
-const want = travelled * l.pace;
+    const hit = punch(s, a); // each punch throws the light out a little too
+    this.look = Object.assign({}, l, { zoom: l.zoom * (1 + hit), rush: l.rush + 2.5 * hit, light: l.light * hush(s) });
+    const want = travelled * l.pace;
     this.travel += (l.pace > 1 ? Math.max(travelled, Math.min(want, TOP_PACE * beats)) : want) - travelled;
     const h = Object.assign(this.heard, a);
     h.beat = a.beat * l.pump;
