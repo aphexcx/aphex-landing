@@ -238,6 +238,25 @@ test('Chillwave Planet: a bar of the drop looped: the river goes on winding roun
   });
   near(sweep, 1, 1e-6, 'it closes');
 });
+test('Chillwave Planet: a deck jumps into the middle of any chapter: the show is there within the bar, without a jump of the picture', function () {
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to) continue;
+    const s = again();
+    let beat = play(s, from, 0, 20, { length: 64 });
+    let was = Object.assign({}, s.look);
+    const keys = Object.keys(was) as Array<keyof C.Look>;
+    const dt = 1 / 60, step = dt * 138 / 60, n = Math.ceil(C.CUE / step) + 2;
+    for (let i = 0; i < n; i++, beat += step) {
+      const story = tell(to, 9 + i * step, 32, { entered: i === 0 });
+      s.update(Object.assign({ audio: clock(138, beat, dt), t: beat * 60 / 138, beats: beat, travel: beat, dt, colors, variant: 0, story }, AT_REST) as Frame);
+      const L = s.look;
+      if (to !== 'drop') for (const k of keys) assert.ok(Math.abs(L[k] - was[k]) <= 0.09 * (RANGE[k] || 1), from + ' to ' + to + ': ' + k + ' went from ' + was[k] + ' to ' + L[k]);
+      was = Object.assign({}, L);
+      if (i === n - 1) { const t = C.lookOf(story, 0); for (const k of keys) near(L[k], t[k], 1e-6, from + ' to ' + to + ': ' + k); }
+    }
+  }
+});
+
 test('Chillwave Planet: a search to another place of the same chapter goes there', function () {
   const s = show();
   const beat = play(s, 'intro', 0, 60, { length: 64 });

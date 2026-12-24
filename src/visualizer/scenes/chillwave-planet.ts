@@ -198,6 +198,8 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
 /** Beats over which a change into the chapter is drawn out; a new phrase's camera in the same chapter takes TURN. */
 export const GLIDE: Record<Chapter, number> = { intro: 8, groove: 18, breakdown: 14, build: 8, drop: 0.9, peak: 11, outro: 18 };
 export const TURN = 7;
+/** Beats for a chapter that a deck jumps into past its beginning: there within the bar. */
+export const CUE = 4;
 /** A jump back of at most this many beats inside a chapter is a DJ's loop. */
 export const LOOP = 16;
 /** Seconds undrawn after which the page's coming back to this show is a new visit. */
@@ -1364,7 +1366,7 @@ export class ChillwavePlanet implements Scene {
       const turn = f.variant !== this.lastVariant && (s.chapter === 'groove' || s.chapter === 'peak');
       if (!same || turn || sought) {
         Object.assign(this.held, L);
-        this.gone = 0; this.over = !same ? GLIDE[s.chapter] : sought ? SEEK : TURN;
+        this.gone = 0; this.over = !same ? (s.beatsIn > 2 ? Math.min(CUE, GLIDE[s.chapter]) : GLIDE[s.chapter]) : sought ? SEEK : TURN;
       } else this.gone += beats;
       const w = left(this.gone / this.over);
       KEYS.forEach((k) => { L[k] = to[k] + (this.held[k] - to[k]) * w; });
