@@ -816,15 +816,18 @@ void streak(vec3 now, vec3 old, float size, vec3 light, float under) {
 }
 vec3 heatCol(float t) { return t < 0.5 ? mix(uColC, uColB, t * 2.0) : mix(uColB, mix(uColA, vec3(1.0), 0.3), t * 2.0 - 1.0); }
 `;
-const STREAK_FS = String.raw`
+/** The trace's coverage under a pixel of the page: the picture is shown shaken by uShake (IMAGE). */
+const COVER = String.raw`
 uniform sampler2D uTrace;
-uniform vec2 uRes;
+float cover() { return texture2D(uTrace, gl_FragCoord.xy / uRes - uShake / vec2(uRes.x / uRes.y, 1.0)).a; }
+`;
+const STREAK_FS = 'uniform vec2 uRes, uShake;' + COVER + String.raw`
 varying vec4 vQ;
 varying vec3 vCol;
 varying float vBehind;
 void main() {
   float d = length(vec2(max(abs(vQ.x) - vQ.w, 0.0), vQ.y)) / vQ.z;
-  float hidden = vBehind > 0.0 ? texture2D(uTrace, gl_FragCoord.xy / uRes).a * vBehind : 0.0;
+  float hidden = vBehind > 0.0 ? cover() * vBehind : 0.0;
   float tail = mix(1.0, clamp(0.5 + 0.5 * vQ.x / (vQ.w + vQ.z), 0.0, 1.0), clamp(vQ.w / vQ.z - 0.5, 0.0, 1.0)); // brightest where it is now
   gl_FragColor = vec4(vCol * exp(-1.8 * d * d) * (0.12 + 0.88 * tail * tail) * (1.0 - hidden), 1.0);
 }`;
@@ -839,79 +842,110 @@ void main() {
   float px = 0.75 + 1.7 * mag;
   streak(uCamPos + at, uOldPos + at, px * 2.0 * uTanH * 900.0 / uRes.y, c * (0.16 + 0.45 * a * a + 3.2 * mag) * tw * uStarsLit.x, 1.0);
 }`;
-const DUST_VS = String.raw`
-uniform vec4 uDust; // the disk's time, the step of it in this frame, the dust's light, the share of it that falls in
-uniform vec3 uFall; // how far the falling dust has fallen, the step of it in this frame, how high over the disk it comes in
-uniform float uReach;
-vec3 orbit(float r, float az, float y) { return vec3(r * cos(az), y, r * sin(az)); }
-void main() {
-  float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9);
-  vec3 now, old;
-  float r, fade = 1.0;
-  if (seed.w < uDust.w) {
-    // falling: round and round on a closing spiral, faster and faster (closed form, so nothing is kept)
-    float k = 0.55, x = fract(seed.x + uFall.x), tau = 6.0 * x, r0 = 30.0, was = max(0.0, tau - 6.0 * uFall.y);
-    r = r0 * exp(-k * tau);
-    float rOld = r0 * exp(-k * was);
-    float turn = 34.0 * keplerian(r0) / (1.5 * k);
-    float az = seed.y * TAU - turn * (exp(1.5 * k * tau) - 1.0), azOld = seed.y * TAU - turn * (exp(1.5 * k * was) - 1.0);
-    float h = (seed.z - 0.5) * uFall.z;
-    now = orbit(r, az, r * h); old = orbit(rOld, azOld, rOld * h);
-    fade = smoothstep(0.0, 0.15, x) * smoothstep(1.2, 2.0, r) * 1.5;
-  } else {
-    float reach = max(uReach, 3.0) + 2.0;
-    r = 2.5 + (reach - 2.5) * pow(seed.x, 0.7);
-    float w = keplerian(r), az = seed.y * TAU - w * uDust.x, tilt = (seed.z - 0.5) * (0.20 + 0.25 * a * a);
-    now = orbit(r, az, r * tilt * sin(az + 40.0 * a) + (b - 0.5) * 0.5);
-    float azo = az + w * uDust.y;
-    old = orbit(r, azo, r * tilt * sin(azo + 40.0 * a) + (b - 0.5) * 0.5);
-    fade = smoothstep(reach, reach - 3.0, r) * step(0.02, uReach);
+/**
+ * How the points move. Each system has ONE function that says where a point is: its seed and the state of its system
+ * go in, its place comes out (and in w how far along its way it is, 0..1, where that way begins again at its end). A
+ * streak asks it twice, with this frame's state and with the last frame's, so it always says how the point moved.
+ * Plain sums on floats only: the test runs this very text.
+ */
+export const MOTION = String.raw`
+// The dust: riding the disk the way its gas turns, or (the share of it that falls) round and round on a closing
+// spiral, faster and faster. time: the disk's; reach: how far the disk has grown; fallen: how far the falling part is
+vec4 dustAt(float sx, float sy, float sz, float sw, float time, float reach, float fallen, float share) {
+  float a = fract(sw * 57.3);
+  float b = fract(sw * 713.9);
+  if (sw < share) {
+    float x = fract(sx + fallen);
+    float r = 30.0 * exp(-3.3 * x);
+    float az = sy * TAU - 34.0 * keplerian(30.0) / 0.825 * (exp(4.95 * x) - 1.0);
+    return vec4(r * cos(az), r * (sz - 0.5) * 0.35, r * sin(az), x);
   }
-  float v = sqrt(0.5 / max(r, 1.5));
-  vec3 way = normalize(vec3(now.z, 0.0, -now.x));
-  float doppler = sqrt(1.0 - v * v) / (1.0 - v * dot(way, normalize(uCamPos - now)));
-  float bright = (0.12 + 1.8 * pow(b, 7.0)) * pow(doppler, 2.4);
-  streak(now, old, 0.008 + 0.022 * a * a + 0.04 * pow(b, 16.0), heatCol(clamp(1.0 - r / 17.0 + 0.3 * (a - 0.5) + 0.8 * (doppler - 1.0), 0.0, 0.95)) * bright * fade * uDust.z, 0.85 * behind(now));
-}`;
-const SPARKS_VS = String.raw`
-uniform vec4 uBurst; // beats since it burst, the step in this frame, its light, how flat it flies (1: in the disk's plane)
-float reachOf(float v, float age) { return 1.0 + v * (1.0 - exp(-max(age, 0.0) / 3.5)); }
-void main() {
-  float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9);
-  float z = (seed.x * 2.0 - 1.0) * mix(1.0, 0.10, uBurst.w), az = seed.y * TAU;
-  vec3 dir = vec3(sqrt(1.0 - z * z) * cos(az), z, sqrt(1.0 - z * z) * sin(az));
-  float v = 9.0 + 75.0 * seed.z * seed.z;
-  vec3 now = dir * reachOf(v, uBurst.x), old = dir * reachOf(v, uBurst.x - uBurst.y);
-  float cool = exp(-uBurst.x / (2.0 + 5.0 * a));
-  streak(now, old, 0.03 + 0.05 * b * b, heatCol(clamp(0.25 + cool, 0.0, 1.0)) * (0.3 + 2.5 * b * b * b) * cool * uBurst.z, 0.5 * behind(now));
-}`;
-// The star that comes too close in the build: a ball, then a rope of light wound round the hole
-const STREAM_VS = String.raw`
-uniform vec4 uStream;  // how far its head has come (0 far out, 1 in the hole), how long it is drawn out, its light, its flow
-uniform vec3 uStreamAt; // the angle it comes in from, the step of its head and of its flow in this frame
-vec3 path(float w) {
+  float far = pow(sx, 0.7);
+  float r = 2.5 + (max(reach, 3.0) - 0.5) * far;
+  float az = sy * TAU - keplerian(2.5 + 19.5 * far) * time; // at the speed of its place in the grown disk
+  float tilt = (sz - 0.5) * (0.20 + 0.25 * a * a);
+  return vec4(r * cos(az), r * tilt * sin(az + 40.0 * a) + (b - 0.5) * 0.5, r * sin(az), 0.5);
+}
+// The sparks of an explosion, age beats after it. thin: 1 when they fly in the disk's plane
+vec4 sparkAt(float sx, float sy, float sz, float age, float thin) {
+  float z = (sx * 2.0 - 1.0) * mix(1.0, 0.10, thin);
+  float h = sqrt(max(0.0, 1.0 - z * z));
+  float r = 1.0 + (9.0 + 75.0 * sz * sz) * (1.0 - exp(-max(age, 0.0) / 3.5));
+  return vec4(r * h * cos(sy * TAU), r * z, r * h * sin(sy * TAU), 0.5);
+}
+// The rope a star is torn into: along the way of streamPath, from its head back over len of that way. flow: how far
+// its sparks have gone along it, toward the hole. It is made of strands that wind round it
+vec4 ropeAt(float sx, float sw, float head, float len, float flow, float az0) {
+  float a = fract(sw * 57.3);
+  float b = fract(sw * 713.9);
+  float c = pow(fract(sw * 1931.7), 0.45);
+  float x = fract(sx - flow);
+  float w = head - len * x;
+  float drawn = smoothstep(0.02, 0.35, len);
   float f = 1.0 - clamp(w, 0.0, 1.0);
   float r = 1.7 + 31.0 * pow(f, 1.6);
-  float az = uStreamAt.x - (1.1 * w + 15.0 * w * w * w * w);
-  return vec3(r * cos(az), r * (0.05 + 0.30 * f) * sin(az * 0.9 + 1.2), r * sin(az));
-}
-void main() {
-  float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9), c = fract(seed.w * 1931.7);
-  float x = fract(seed.x + uStream.w), drawn = smoothstep(0.02, 0.35, uStream.y);
-  float w = uStream.x - uStream.y * x, was = w - uStreamAt.y - uStream.y * uStreamAt.z;
-  float cz = a * 2.0 - 1.0, cr = sqrt(1.0 - cz * cz) , ca = b * TAU;
-  vec3 off = vec3(cr * cos(ca), cz, cr * sin(ca)) * pow(c, 0.45);
-  vec3 now = path(w), old = path(was);
-  float r = length(now);
-  float wide = mix(0.8, 0.12 + 0.045 * r, drawn);
-  // the rope is made of strands that wind round it
+  float az = az0 - (1.1 * w + 15.0 * w * w * w * w);
+  float px = r * cos(az);
+  float py = r * (0.05 + 0.30 * f) * sin(az * 0.9 + 1.2);
+  float pz = r * sin(az);
+  float wide = mix(0.8, 0.12 + 0.045 * sqrt(r * r + py * py), drawn);
+  float cz = a * 2.0 - 1.0;
+  float cr = sqrt(max(0.0, 1.0 - cz * cz)) * c;
+  float ox = cr * cos(b * TAU);
+  float oy = cz * c;
+  float oz = cr * sin(b * TAU);
   float st = TAU * floor(a * 5.0) / 5.0 + w * 55.0;
-  vec3 up = vec3(0.0, 1.0, 0.0), side = normalize(vec3(now.x, 0.0, now.z) + 1e-4);
-  off = mix(off, (side * cos(st) + up * sin(st)) * (0.35 + 0.6 * a) + off * 0.7, drawn);
-  float ends = smoothstep(0.0, 0.03, x) * smoothstep(1.0, 0.85, x) * step(w, 1.0) * step(0.0, w);
-  ends = mix(1.0, ends, drawn) * smoothstep(0.98, 0.78, w);
-  float hot = clamp(0.95 - r / 40.0 - 0.42 * pow(c, 0.45) + 0.2 * (b - 0.5), 0.12, 0.95); // white in its heart, red at its skin
-  streak(now + off * wide, old + off * wide, 0.018 + 0.026 * b * b, heatCol(hot) * (0.22 + 1.5 * b * b * b * b * b) * ends * uStream.z, 0.6 * behind(now));
+  float arm = 0.35 + 0.6 * a;
+  ox = mix(ox, cos(az) * cos(st) * arm + ox * 0.7, drawn);
+  oy = mix(oy, sin(st) * arm + oy * 0.7, drawn);
+  oz = mix(oz, sin(az) * cos(st) * arm + oz * 0.7, drawn);
+  return vec4(px + ox * wide, py + oy * wide, pz + oz * wide, x);
+}
+`;
+// From where a point was to where it is; one that began its way anew in this frame has no streak
+const FROM = String.raw`
+vec3 from(vec4 old, vec4 now) { return abs(now.w - old.w) > 0.5 ? now.xyz : old.xyz; }
+`;
+const DUST_VS = MOTION + FROM + String.raw`
+uniform vec4 uDust;     // the state of the dust: the disk's time, its reach, how far the falling part has fallen, its share
+uniform vec3 uDustWas;  // and the first three of it a frame ago
+uniform float uDustLit; // the dust's light
+void main() {
+  float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9);
+  vec4 now = dustAt(seed.x, seed.y, seed.z, seed.w, uDust.x, uDust.y, uDust.z, uDust.w);
+  vec4 old = dustAt(seed.x, seed.y, seed.z, seed.w, uDustWas.x, uDustWas.y, uDustWas.z, uDust.w);
+  float r = length(now.xz), reach = max(uDust.y, 3.0) + 2.0;
+  float fade = seed.w < uDust.w ? smoothstep(0.0, 0.15, now.w) * smoothstep(1.2, 2.0, r) * 1.5
+    : (1.0 - smoothstep(reach - 3.0, reach, r)) * step(0.02, uDust.y);
+  float v = sqrt(0.5 / max(r, 1.5));
+  vec3 way = normalize(vec3(now.z, 0.0, -now.x));
+  float doppler = sqrt(1.0 - v * v) / (1.0 - v * dot(way, normalize(uCamPos - now.xyz)));
+  float bright = (0.12 + 1.8 * pow(b, 7.0)) * pow(doppler, 2.4);
+  streak(now.xyz, from(old, now), 0.008 + 0.022 * a * a + 0.04 * pow(b, 16.0), heatCol(clamp(1.0 - r / 17.0 + 0.3 * (a - 0.5) + 0.8 * (doppler - 1.0), 0.0, 0.95)) * bright * fade * uDustLit, 0.85 * behind(now.xyz));
+}`;
+const SPARKS_VS = MOTION + FROM + String.raw`
+uniform vec3 uBurst;     // the explosion's sparks: beats since it, their light, how thin the sheet is they fly in
+uniform float uBurstWas; // their beats a frame ago
+void main() {
+  float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9);
+  vec4 now = sparkAt(seed.x, seed.y, seed.z, uBurst.x, uBurst.z), old = sparkAt(seed.x, seed.y, seed.z, uBurstWas, uBurst.z);
+  float cool = exp(-uBurst.x / (2.0 + 5.0 * a));
+  streak(now.xyz, from(old, now), 0.03 + 0.05 * b * b, heatCol(clamp(0.25 + cool, 0.0, 1.0)) * (0.3 + 2.5 * b * b * b) * cool * uBurst.y, 0.5 * behind(now.xyz));
+}`;
+// The star that comes too close in the build: a ball, then a rope of light wound round the hole
+const STREAM_VS = MOTION + FROM + String.raw`
+uniform vec4 uStream;    // how far its head has come (0 far out, 1 in the hole), how long it is drawn out, its flow, its light
+uniform vec3 uStreamWas; // the first three of it a frame ago
+uniform float uStreamAt; // the angle it comes in from
+void main() {
+  float b = fract(seed.w * 713.9), c = fract(seed.w * 1931.7);
+  vec4 now = ropeAt(seed.x, seed.w, uStream.x, uStream.y, uStream.z, uStreamAt);
+  vec4 old = ropeAt(seed.x, seed.w, uStreamWas.x, uStreamWas.y, uStreamWas.z, uStreamAt);
+  float x = now.w, w = uStream.x - uStream.y * x, drawn = smoothstep(0.02, 0.35, uStream.y);
+  float ends = smoothstep(0.0, 0.03, x) * (1.0 - smoothstep(0.85, 1.0, x)) * step(w, 1.0) * step(0.0, w);
+  ends = mix(1.0, ends, drawn) * (1.0 - smoothstep(0.78, 0.98, w));
+  float hot = clamp(0.95 - length(now.xyz) / 40.0 - 0.42 * pow(c, 0.45) + 0.2 * (b - 0.5), 0.12, 0.95); // white in its heart, red at its skin
+  streak(now.xyz, from(old, now), 0.018 + 0.026 * b * b, heatCol(hot) * (0.22 + 1.5 * b * b * b * b * b) * ends * uStream.w, 0.6 * behind(now.xyz));
 }`;
 const NOISE = String.raw`
 uniform highp sampler3D uNoise;
@@ -945,13 +979,14 @@ void main() {
   gl_Position = vec4(s.x * 2.0 * uRes.y / uRes.x, s.y * 2.0, depthOf(s.z), 1.0) * s.z;
 }`;
 const ROCKS_FS = String.raw`
-uniform sampler2D uTrace;
 uniform vec4 uRocks;
 varying vec3 vW, vN;
 varying float vR, vBehind;
 void main() {
   vec3 V = normalize(uCamPos - vW);
-  vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+  vec3 n = cross(dFdx(vW), dFdy(vW));
+  float nn = dot(n, n);
+  n = nn > 1e-20 ? n * inversesqrt(nn) : V; // (nothing, where a triangle is seen edge on or a rock is still a point)
   if (dot(n, V) < 0.0) n = -n;
   float g = nz(vN * 3.0), g2 = nz(vN * 9.0 + 7.0);
   n = normalize(n + 0.6 * (vec3(g, nz(vN * 3.0 + 21.0), g2) - 0.5));
@@ -961,7 +996,7 @@ void main() {
   float dif = max(dot(n, L), 0.0), rim = pow(max(0.0, 1.0 - max(dot(n, V), 0.0)), 4.0) * max(dot(-V, L), 0.0);
   vec3 col = fire * (0.16 + 0.60 * g * g2) * (dif * light) + fire * rim * light * 0.16 + mix(uColC, uColB, 0.3) * 0.03 * (0.4 + g);
   col += uColB * smoothstep(0.62, 0.80, nz(vN * 1.6 + 3.0)) * uRocks.w * 6.0 / (vR * vR); // embers in them
-  float hidden = texture2D(uTrace, gl_FragCoord.xy / uRes).a * vBehind * 0.92;
+  float hidden = cover() * vBehind * 0.92;
   gl_FragColor = vec4(col * uLit * uDim, 1.0 - hidden);
 }`;
 // APHEX at the drop: the wordmark across the picture, lit from the hole behind it, its light in shafts toward the
@@ -1105,7 +1140,9 @@ class Glide {
   v = 0;
   constructor(public x: number) {}
   to(target: number, dt: number, tau: number): number {
-    const w = 2 / tau, d = this.x - target, t = (this.v + w * d) * dt, e = Math.exp(-w * dt);
+    const w = 2 / tau, d = this.x - target;
+    if (this.v * d > 0) this.v *= Math.exp(-dt / 0.15); // its target is behind it now: it brakes
+    const t = (this.v + w * d) * dt, e = Math.exp(-w * dt);
     this.v = (this.v - w * t) * e;
     this.x = target + (d + t) * e;
     return this.x;
@@ -1171,8 +1208,9 @@ export class Hole {
     uDim: { value: 1 },
     uHoleAt: { value: new THREE.Vector2(0.5, 0.5) }, uRipple: { value: new THREE.Vector3(9, 1, 0) }, uRipple2: { value: new THREE.Vector3(9, 1, 0) },
     uShafts: { value: 0 }, uShake: { value: new THREE.Vector2() },
-    uDust: { value: new THREE.Vector4() }, uFall: { value: new THREE.Vector3() }, uBurst: { value: new THREE.Vector4() },
-    uStream: { value: new THREE.Vector4() }, uStreamAt: { value: new THREE.Vector3() }, uRocks: { value: new THREE.Vector4() },
+    uDust: { value: new THREE.Vector4() }, uDustWas: { value: new THREE.Vector3() }, uDustLit: { value: 0 },
+    uBurst: { value: new THREE.Vector3() }, uBurstWas: { value: 0 },
+    uStream: { value: new THREE.Vector4() }, uStreamWas: { value: new THREE.Vector3() }, uStreamAt: { value: 0 }, uRocks: { value: new THREE.Vector4() },
     uStarsLit: { value: new THREE.Vector2(1, 0.2) }, uShutter: { value: 1 },
     uBig: { value: new THREE.Vector4(0, 0, 0.7, 0) }, uBigIn: { value: new THREE.Vector2() }, uBang: { value: 0 },
   };
@@ -1193,7 +1231,10 @@ export class Hole {
   private born = Infinity;
   private bornAt = 0;      // the beat of the intro it explodes on
   private wait = 1;        // how many beats the star is seen before that
-  private streamAz = 0;
+  private built = 0;  // how far the build is, as the scene shows it: it never runs back
+  private blow = 0;   // the blast's push on the rocks
+  /** The move under way is light alone (it began under the star). */
+  private bare = false;
   /** Beats since the last drop burst (its flash, the wordmark's landing), and seconds since that flash. */
   private burst = Infinity;
   private flashed = Infinity;
@@ -1303,8 +1344,10 @@ export class Hole {
       u.uDiskTime.value = Math.random() * 40;
       this.az = 1.66;
       this.heat = 0;
-      u.uFall.value.x = 0;
+      u.uDust.value.set(0, 0, 0, 0);
+      u.uBurst.value.set(0, 0, 0);
       u.uStream.value.set(0, 0, 0, 0);
+      this.blow = 0;
       u.uGuest.value.set(0, 0, 0, 0);
       u.uTwin.value.set(0, 0, 0, 0);
       u.uChirp.value.set(0, 0);
@@ -1350,7 +1393,10 @@ export class Hole {
     // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
     // kick) and settles over the beat. When the story begins at its beginning there is no hole to come out of (and
     // none to fall into while there is only the star): the light alone comes, in three beats, and goes in three
-    const lightOnly = star || (f.exit === 0 && this.born < Infinity);
+    // (a move that began under the star stays so to its end, also past the explosion). What the next move is, is settled
+    // where no change of it can be seen: at rest, and in the dark
+    if (fresh || fall <= 0 || fall >= 0.97) this.bare = star;
+    const lightOnly = this.bare;
     const fk = lightOnly ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
     // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
     // frame (and comes back on over the first 30 % of the way out: on a drop over about six frames, even at 174 BPM).
@@ -1379,11 +1425,13 @@ export class Hole {
     // ---- the drop ----
     const d = s.chapter === 'drop' ? s.beatsIn : s.chapter === 'peak' ? 16 + s.beatsIn : Infinity; // beats since its first
     u.uBang.value = Math.max(young ? 3.5 * Math.exp(-g / 0.22) : 0, 2.6 * Math.exp(-this.burst / 0.25));
-    if (young && !(d < 16)) u.uBurst.value.set(g, db, 1.6 * (1 - ease((g - 8) / 8)), 0);
-    else if (d < 16) u.uBurst.value.set(d, db, 2.0 * (1 - ease((d - 8) / 8)), 0.85);
-    else u.uBurst.value.set(0, 0, 0, 0);
-    // APHEX across the picture: it lands on the first kick, stands through three bars, and the hole takes it
     const gone = Math.exp(-db / 0.35); // what the music calls off goes out over a beat, not in a frame
+    const sparks = u.uBurst.value, was = sparks.x;
+    if (d < 16) sparks.set(d, 2.0 * (1 - ease((d - 8) / 8)), 0.85);
+    else if (sparks.z > 0) sparks.set(was + db, sparks.y * gone < 0.01 ? 0 : sparks.y * gone, sparks.y * gone < 0.01 ? 0 : sparks.z);
+    else sparks.set(young ? g : 0, young ? 1.6 * (1 - ease((g - 8) / 8)) : 0, 0);
+    u.uBurstWas.value = sparks.x > was && sparks.x - was < 0.5 ? was : sparks.x; // (a jump of the deck is no flight)
+    // APHEX across the picture: it lands on the first kick, stands through three bars, and the hole takes it
     if (d < 16) {
       const land = Math.exp(-this.burst / 0.35), k = Math.max(ease((d - 11.5) / 4), fk); // (and when the show leaves under it)
       u.uBig.value.set(0, 0, 0.72 * (1 + 0.5 * land + 0.05 * beat) * (1 - 0.35 * k), Math.min(1 - Math.max(ease((d - 14.6) / 1.2), ease((fk - 0.75) / 0.2)), bursts ? 0.5 : u.uBig.value.w + db * (this.burst < 1 ? 6 : 1)));
@@ -1427,17 +1475,29 @@ export class Hole {
 
     // ---- the sharp things ----
     u.uStarsLit.value.set((star ? 1.7 : 1.1) * (1 + 0.2 * beat), 0.15 + 0.35 * clamp01(a.high));
-    u.uDust.value.set(u.uDiskTime.value, step, G('dust', w.dust) * (star ? 0 : 0.75 + 0.6 * beat), G('fall', w.fall));
-    const drawn = (0.05 + 0.03 * int) * rush * db;
-    u.uFall.value.x = (u.uFall.value.x + drawn) % 1; u.uFall.value.y = drawn; u.uFall.value.z = 0.35;
-    u.uRocks.value.set(u.uDiskTime.value, G('rocks', w.rocks) * (star ? 0 : 1), d < 40 ? 2.2 * (d / 2) * Math.exp(1 - d / 2) * 0.5 : 0, 0.25 + 0.6 * clamp01(w.hot - 0.8) + 0.5 * beat);
-    const built = s.chapter === 'build' ? clamp01(this.glide('built', clamp01(s.p), dt, 0.3, turned)) : 0;
+    const fallen = u.uDust.value.z + (0.05 + 0.03 * int) * rush * db;
+    u.uDustWas.value.set(u.uDust.value.x, u.uDust.value.y, u.uDust.value.z);
+    u.uDust.value.set(u.uDiskTime.value, u.uReach.value, fallen, G('fall', w.fall));
+    if (fresh || u.uDust.value.x < u.uDustWas.value.x) u.uDustWas.value.set(u.uDust.value.x, u.uDust.value.y, fallen); // (the disk's clock wrapped)
+    if (fallen > 1) { u.uDust.value.z -= 1; u.uDustWas.value.z -= 1; } // one whole way: nothing moves, and the shader's floats stay exact
+    u.uDustLit.value = G('dust', w.dust) * (star ? 0 : 0.75 + 0.6 * beat);
+    // the blast's push on the rocks: out and back, never faster than it goes by itself (a jump of the deck)
+    const push = d < 40 ? 1.1 * (d / 2) * Math.exp(1 - d / 2) : 0;
+    this.blow = Math.min(this.blow + 1.6 * db, Math.max(push, this.blow * gone < 0.002 ? 0 : this.blow * gone));
+    u.uRocks.value.set(u.uDiskTime.value, G('rocks', w.rocks) * (star ? 0 : 1), this.blow, 0.25 + 0.6 * clamp01(w.hot - 0.8) + 0.5 * beat);
+    // How far the build is: smoothed, and never backwards (a loop holds it); a jump far back begins it anew
+    const building = s.chapter === 'build', anew = building && (turned || s.p < this.built - 0.3);
+    if (building) {
+      const p = clamp01(this.glide('built', clamp01(s.p), dt, 0.3, anew));
+      this.built = anew ? p : Math.max(this.built, p);
+    }
+    const built = this.built;
     // Every second build brings another hole in place of the star: it spirals in, the two ring through space faster
     // and faster, and on the drop they are one
     const twin = s.chapter === 'build' && s.drops % 2 === 1;
-    if (s.chapter === 'build' && turned) this.streamAz = this.az + 2.4;
+    if (anew) u.uStreamAt.value = this.az + 2.4;
     if (twin) {
-      const p = built, near = 1 - ease(p * 0.97), far = Math.min(1.9 + 8 * Math.pow(near, 0.8), 0.6 * Math.exp(c.dist.x)), az = this.streamAz - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
+      const p = built, near = 1 - ease(p * 0.97), far = Math.min(1.9 + 8 * Math.pow(near, 0.8), 0.6 * Math.exp(c.dist.x)), az = u.uStreamAt.value - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
       u.uTwin.value.set(far * Math.cos(az), far * 0.22 * Math.sin(az * 0.8 + 1), far * Math.sin(az), 0.62 * ease(p / 0.08));
       u.uChirp.value.set(0.0085 * ease(p / 0.9) * (1 - breath), -az * 2);
     } else {
@@ -1447,13 +1507,16 @@ export class Hole {
     // the star torn apart: a ball that comes in, drawn out from a third of the build on, wound round the hole to its end
     if (s.chapter === 'build' && !twin) {
       const p = built;
-      const head = 0.12 + 0.93 * ease(p / 0.8), was = u.uStream.value.x;
-      const g3 = streamPath(head, this.streamAz, this.tmp);
+      const S = u.uStream.value, head = 0.12 + 0.93 * ease(p / 0.8), end = 0.10 + 0.20 * ease(p / 0.3);
+      const g3 = streamPath(head, u.uStreamAt.value, this.tmp);
       u.uGuest.value.set(g3.x, g3.y, g3.z, 1.7 * ease(p / 0.06) * (1 - ease((p - 0.18) / 0.36)) * (1 + 0.04 * beat));
-      u.uStream.value.set(head, 0.02 + 0.85 * ease((p - 0.16) / 0.64), ease((p - 0.10) / 0.12) * lerp(1.2, 2.0, p) * (1 + 0.5 * beat), (u.uStream.value.w + db * 0.03 * ease((p - 0.4) / 0.3)) % 1);
-      u.uStreamAt.value.set(this.streamAz, turned ? 0 : Math.min(0.03, Math.max(0, head - was)), db * 0.03 * ease((p - 0.4) / 0.3));
+      u.uStreamWas.value.set(S.x, S.y, S.z);
+      S.set(head, head - end, (anew ? 0 : S.z) + db * 0.03 * ease((p - 0.4) / 0.3), ease((p - 0.10) / 0.12) * lerp(1.2, 2.0, p) * (1 + 0.5 * beat));
+      if (anew) u.uStreamWas.value.set(S.x, S.y, S.z);
     } else {
-      u.uStream.value.z = u.uStream.value.z * gone < 0.01 ? 0 : u.uStream.value.z * gone;
+      const S = u.uStream.value;
+      S.w = S.w * gone < 0.01 ? 0 : S.w * gone;
+      u.uStreamWas.value.set(S.x, S.y, S.z);
       u.uGuest.value.w = u.uGuest.value.w * gone < 0.02 ? 0 : u.uGuest.value.w * gone;
     }
 
@@ -1576,7 +1639,7 @@ class BlackHoleScene extends ShadertoyScene {
     rocks.setAttribute('position', ico.getAttribute('position'));
     rocks.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds(260, 5), 4));
     rocks.instanceCount = 260;
-    add(new THREE.Mesh(rocks, new THREE.ShaderMaterial({ uniforms, vertexShader: SEE + NOISE + ROCKS_VS, fragmentShader: SEE + NOISE + ROCKS_FS, transparent: true, depthTest: true, depthWrite: true })),
+    add(new THREE.Mesh(rocks, new THREE.ShaderMaterial({ uniforms, vertexShader: SEE + NOISE + ROCKS_VS, fragmentShader: SEE + COVER + NOISE + ROCKS_FS, transparent: true, depthTest: true, depthWrite: true })),
       1, function () { return u.uRocks.value.y > 0.001; });
     // the stars stand all round, in every direction alike
     add(points(18000, 11, STARS_VS, function (s) {
@@ -1585,9 +1648,9 @@ class BlackHoleScene extends ShadertoyScene {
         s[i] = r * Math.cos(az); s[i + 1] = z; s[i + 2] = r * Math.sin(az);
       }
     }), 2, function () { return true; });
-    add(points(14000, 23, DUST_VS), 3, function () { return u.uDust.value.z > 0.001; });
-    add(points(16000, 37, STREAM_VS), 4, function () { return u.uStream.value.z > 0.001; });
-    add(points(6000, 41, SPARKS_VS), 5, function () { return u.uBurst.value.z > 0.001; });
+    add(points(14000, 23, DUST_VS), 3, function () { return u.uDustLit.value > 0.001; });
+    add(points(16000, 37, STREAM_VS), 4, function () { return u.uStream.value.w > 0.001; });
+    add(points(6000, 41, SPARKS_VS), 5, function () { return u.uBurst.value.y > 0.001; });
     add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: NOISE + FRONT_FS,
       transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,

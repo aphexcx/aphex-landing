@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FALL, Hole, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
+import { FALL, Hole, MOTION, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
@@ -365,7 +365,7 @@ function sound(h: Hole, tag: string): void {
   assert.ok(u.uTanH.value > 0.2 && u.uTanH.value < 1.2, tag + 'field of view stays sane: ' + u.uTanH.value);
   assert.ok(u.uMass.value >= 0 && u.uMass.value <= 1 && u.uLit.value === 1 && u.uKeep.value >= 0 && u.uKeep.value < 0.95, tag + 'mass, light, history bounded');
   assert.ok(u.uOuter.value >= 20 && u.uReach.value > 0 && u.uReach.value < 28, tag + 'the disk: ' + u.uReach.value);
-  assert.ok(u.uBright.value > 0.05 && u.uBright.value < 1.6 && u.uDust.value.z >= 0 && u.uJet.value >= 0, tag + 'light bounded');
+  assert.ok(u.uBright.value > 0.05 && u.uBright.value < 1.6 && u.uDustLit.value >= 0 && u.uJet.value >= 0, tag + 'light bounded');
 }
 
 test('black hole: every chapter from every other, at any point of it, is sound on its first frame and after', function () {
@@ -393,7 +393,7 @@ test('black hole: chapters far longer or shorter than any it expects are sound, 
   const h = play([{ ch: 'outro', beats: 600, len: 64 }], 138, 'decks', function () { /* */ });
   const d = h.u.uCamPos.value.length();
   assert.ok(d > 6 && d < 9, 'the outro holds the camera near the hole, not in it: ' + d);
-  assert.ok(h.u.uReach.value > 4 && h.u.uDust.value.z > 0.5 && h.u.uBright.value > 0.25, 'and there is still a ring of fire, and dust falling in');
+  assert.ok(h.u.uReach.value > 4 && h.u.uDustLit.value > 0.5 && h.u.uBright.value > 0.25, 'and there is still a ring of fire, and dust falling in');
 });
 
 test('black hole: the beat its star explodes on: half way through what is left of the intro, on a bar, eight bars in at most', function () {
@@ -513,8 +513,8 @@ test('black hole: a loop never strobes the picture: at most one flash in two sec
 test('black hole: nothing big goes in one frame when the music calls its chapter off', function () {
   const read = function (h: Hole): { [k: string]: number } {
     const u = h.u;
-    return { rope: u.uStream.value.z, guest: u.uGuest.value.w, twin: u.uTwin.value.w, chirp: u.uChirp.value.x, wordmark: u.uBig.value.w,
-      dust: u.uDust.value.z, jets: u.uJet.value, rocks: u.uRocks.value.y };
+    return { rope: u.uStream.value.w, guest: u.uGuest.value.w, twin: u.uTwin.value.w, chirp: u.uChirp.value.x, wordmark: u.uBig.value.w,
+      dust: u.uDustLit.value, jets: u.uJet.value, rocks: u.uRocks.value.y, sparks: u.uBurst.value.y, blast: u.uRocks.value.z };
   };
   const per = 138 / 3600;
   for (const from of ['build', 'drop'] as Chapter[]) for (const drops of [0, 1]) for (const p of [0.1, 0.4, 0.7, 0.95]) for (const to of CHAPTERS) {
@@ -549,7 +549,7 @@ test('black hole: a new visit that begins with the star shows nothing of the las
   steps(600, 138, function (k) { return tell('outro', k * 0.038, 64); }, function () { /* */ }, h);
   steps(700, 138, function (k) { return tell('intro', k * 0.038, 32); }, function (x, k) {
     assert.ok(x.u.uRocks.value.y < 0.01, 'frame ' + k + ': rocks ' + x.u.uRocks.value.y);
-    if (x.u.uStar.value.x > 0) assert.equal(x.u.uDust.value.z, 0, 'frame ' + k + ': no dust while there is only the star');
+    if (x.u.uStar.value.x > 0) assert.equal(x.u.uDustLit.value, 0, 'frame ' + k + ': no dust while there is only the star');
   }, h);
 });
 
@@ -575,4 +575,156 @@ test('black hole: its trails are as long at any frame rate', function () {
     return Math.pow(h.u.uKeep.value, hz / 10);
   });
   assert.ok(Math.abs(left[1] - left[0]) < 0.01 && Math.abs(left[2] - left[0]) < 0.01, 'what is left of a picture after a tenth of a second at 60, 120 and 30 a second: ' + left.join(', '));
+});
+
+// ---- The one fix round of pull request 111 (2026-12-24) ----
+
+/** The shader's own functions (MOTION: plain sums on floats) as JavaScript. */
+interface Motion {
+  dustAt(sx: number, sy: number, sz: number, sw: number, time: number, reach: number, fallen: number, share: number): number[];
+  sparkAt(sx: number, sy: number, sz: number, age: number, thin: number): number[];
+  ropeAt(sx: number, sw: number, head: number, len: number, flow: number, az0: number): number[];
+}
+function motion(): Motion {
+  const js = MOTION.replace(/\/\/.*$/gm, '')
+    .replace(/vec4 (\w+)\(([^)]*)\) \{/g, function (_m, name, args) { return 'function ' + name + '(' + args.replace(/float /g, '') + ') {'; })
+    .replace(/\bfloat (\w+) =/g, 'let $1 =');
+  return new Function(`const TAU = 6.2831853, { exp, cos, sin, pow, sqrt, floor, max, min } = Math, vec4 = (...a) => a, fract = (x) => x - floor(x),
+    clamp = (x, a, b) => min(max(x, a), b), mix = (a, b, t) => a + (b - a) * t, keplerian = (r) => 0.70710678 / (r * sqrt(r)),
+    smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    ${js}; return { dustAt, sparkAt, ropeAt };`)() as Motion;
+}
+const SEEDS: number[][] = [];
+for (let i = 0; i < 48; i++) SEEDS.push([(i * 0.6180339 + 0.013) % 1, (i * 0.7548776 + 0.21) % 1, (i * 0.5698402 + 0.37) % 1, (i * 0.8191725 + 0.004) % 1]);
+
+test('black hole: a streak says how its point moved: from where the point was the frame before, and what falls goes inward', function () {
+  const M = motion();
+  // where each point of a system is, by the state the scene gives its shader: this frame's, and the last one's as the shader is told it
+  interface System { name: string; at: (h: Hole, s: number[], was: boolean) => number[]; lit: (h: Hole) => number; way: (h: Hole, s: number[], now: number[], before: number[]) => number }
+  const radius = function (p: number[]): number { return Math.hypot(p[0], p[1], p[2]); };
+  const systems: System[] = [
+    { name: 'the dust', lit: function (h) { return h.u.uDustLit.value; }, at: function (h, s, was) {
+      const d = h.u.uDust.value, w = h.u.uDustWas.value;
+      return was ? M.dustAt(s[0], s[1], s[2], s[3], w.x, w.y, w.z, d.w) : M.dustAt(s[0], s[1], s[2], s[3], d.x, d.y, d.z, d.w);
+    }, way: function (h, s, now, before) { // the falling part inward, the rest the way the gas turns (its angle runs down)
+      if (s[3] < h.u.uDust.value.w) return Math.hypot(before[0], before[2]) - Math.hypot(now[0], now[2]);
+      return before[2] * now[0] - before[0] * now[2];
+    } },
+    { name: 'the sparks', lit: function (h) { return h.u.uBurst.value.y; }, at: function (h, s, was) {
+      const b = h.u.uBurst.value;
+      return M.sparkAt(s[0], s[1], s[2], was ? h.u.uBurstWas.value : b.x, b.z);
+    }, way: function (_h, _s, now, before) { return radius(now) - radius(before); } },
+    { name: 'the rope', lit: function (h) { return h.u.uStream.value.w; }, at: function (h, s, was) {
+      const r = h.u.uStream.value, w = h.u.uStreamWas.value;
+      return was ? M.ropeAt(s[0], s[3], w.x, w.y, w.z, h.u.uStreamAt.value) : M.ropeAt(s[0], s[3], r.x, r.y, r.z, h.u.uStreamAt.value);
+    }, way: function (h, _s, now, before) { // along its way, 0 far out to 1 in the hole
+      const r = h.u.uStream.value, w = h.u.uStreamWas.value;
+      return (r.x - r.y * now[3]) - (w.x - w.y * before[3]);
+    } },
+  ];
+  const per = 138 / 3600;
+  const track = function (build: number, p: (x: number) => number): Array<(k: number) => Story> {
+    // a whole track, its build of `build` beats (p: how the build's progress is told), then the drop and what follows
+    return [function (k) {
+      let b = k * per;
+      if (b < 16) return tell('intro', b, 16);
+      b -= 16; if (b < 24) return tell('groove', b, 24);
+      b -= 24; if (b < 16) return tell('breakdown', b, 16);
+      b -= 16; if (b < build) return tell('build', b, build, { p: p(b / build) });
+      b -= build; if (b < 16) return tell('drop', b, 16);
+      b -= 16; if (b < 16) return tell('peak', b, 16);
+      return tell('outro', b - 16, 32);
+    }];
+  };
+  const plays: Array<{ name: string; beats: number; at: (k: number) => Story }> = [
+    { name: 'a build of 32 beats', beats: 150, at: track(32, function (x) { return x; })[0] },
+    { name: 'a build of 8 beats', beats: 120, at: track(8, function (x) { return x; })[0] },
+    { name: 'a build of 64 beats', beats: 130, at: track(64, function (x) { return x; })[0] },
+    { name: 'a build told in steps (the microphone)', beats: 100, at: track(32, function (x) { return Math.floor(x * 6) / 6; })[0] },
+    { name: 'a loop on two beats of the build', beats: 40, at: function (k) { const b = k * per; return tell('build', b < 20 ? b : 18 + (b % 2), 32); } },
+  ];
+  const seen: { [name: string]: number } = {};
+  for (const pl of plays) {
+    const before: { [name: string]: { at: number[][]; lit: number; share: number } } = {};
+    let chapter = '';
+    steps(Math.floor(pl.beats / per), 138, pl.at, function (h, k) {
+      const now = pl.at(k), turned = now.chapter !== chapter;
+      chapter = now.chapter;
+      for (const sy of systems) {
+        const at = SEEDS.map(function (s) { return sy.at(h, s, false); }), b = before[sy.name], tag = pl.name + ', ' + now.chapter + ' ' + now.beatsIn.toFixed(2) + ', ' + sy.name + ': ';
+        if (b && b.lit > 0.001 && sy.lit(h) > 0.001 && !turned) SEEDS.forEach(function (s, i) {
+          if (Math.abs(at[i][3] - b.at[i][3]) > 0.5) return; // it began its way again: no streak (FROM)
+          if (sy.name === 'the dust' && s[3] < h.u.uDust.value.w !== s[3] < b.share) return; // a grain that falls from now on, or no more: it begins anew
+          const was = sy.at(h, s, true), off = Math.hypot(was[0] - b.at[i][0], was[1] - b.at[i][1], was[2] - b.at[i][2]);
+          assert.ok(off < 1e-6, tag + 'its streak begins ' + off + ' from where the point was');
+          assert.ok(sy.way(h, s, at[i], b.at[i]) >= -1e-7, tag + 'it goes the wrong way, by ' + sy.way(h, s, at[i], b.at[i]));
+          seen[sy.name] = (seen[sy.name] || 0) + 1;
+        });
+        before[sy.name] = { at, lit: sy.lit(h), share: h.u.uDust.value.w };
+      }
+    });
+  }
+  for (const sy of systems) assert.ok(seen[sy.name] > 10000, sy.name + ' was looked at: ' + seen[sy.name]);
+});
+
+test('black hole: a move that began under the star is light alone to its end, and only that move', function () {
+  const per = 138 / 3600;
+  // an exit that begins in the intro, across the explosion, by the music or by a jump; one that is called off after it
+  const exits: Array<{ name: string; intro: number; leave: number; beats: number; back?: number; jump?: number }> = [
+    { name: 'across the explosion', intro: 16, leave: 4, beats: 8 },
+    { name: 'it explodes near its end', intro: 16, leave: 1, beats: 8 },
+    { name: 'a short one', intro: 32, leave: 14.5, beats: 3 },
+    { name: 'the music jumps on in the middle of it', intro: 32, leave: 4, beats: 8, jump: 8 },
+    { name: 'called off after the explosion', intro: 16, leave: 5, beats: 8, back: 10 },
+  ];
+  for (const e of exits) {
+    const h = make0(), clk = new Clock(138);
+    let last: { d: number; F: THREE.Vector3 } | null = null;
+    for (let k = 0; k * per < e.leave + e.beats + 6; k++) {
+      const b = k * per, a = clk.step(1 / 60, false);
+      let x = Math.max(0, Math.min(1, (b - e.leave) / e.beats));
+      if (e.back !== undefined && b > e.back) x = Math.max(0, (e.back - e.leave) / e.beats - (b - e.back) / 4);
+      const story = b < e.intro && !(e.jump !== undefined && b >= e.jump) ? tell('intro', b, e.intro) : tell('groove', b - Math.min(e.intro, e.jump || e.intro), 64);
+      h.update(Object.assign(frame(k / 60, a, { story }), AT_REST, x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: e.beats } : {}) as Frame);
+      const d = h.u.uCamPos.value.length(), F = h.u.uCamF.value.clone();
+      if (last && x < 0.97) assert.ok(Math.abs(Math.log(d / last.d)) < 0.08 && F.angleTo(last.F) < 0.05, e.name + ', beat ' + b.toFixed(2) + ', exit ' + x.toFixed(3) + ': the camera from ' + last.d.toFixed(1) + ' to ' + d.toFixed(1));
+      last = { d, F };
+    }
+  }
+  // the same instance back later: it comes in as a fresh one does, out of the hole
+  const pasts: Array<{ name: string; until: number; leave: boolean }> = [
+    { name: 'it began with the star, and played on', until: 60, leave: false },
+    { name: 'it began with the star, and left after it', until: 60, leave: true },
+    { name: 'it left under the star', until: 6, leave: true },
+  ];
+  for (const p of pasts) for (const at of [0.05, 0.1, 0.25, 0.5, 0.9]) {
+    const old = make0(), fresh = make0(), clk = new Clock(138);
+    let k = 0;
+    const give = function (h: Hole, a: AudioFrame, s: Story, mv: Partial<Frame>): void { h.update(Object.assign(frame(k / 60, a, { story: s }), AT_REST, mv) as Frame); };
+    for (; k * per < p.until; k++) {
+      const b = k * per, x = p.leave ? Math.max(0, 1 - (p.until - b) / 4) : 0;
+      give(old, clk.step(1 / 60, false), b < 16 ? tell('intro', b, 16) : tell('groove', b - 16, 64), x > 0 ? { moment: 'break', own: true, exit: x, moveBeats: 4 } : {});
+    }
+    k += 600; // unseen for ten seconds
+    for (const arrive of [0, at]) {
+      const a = clk.step(1 / 60, false), mv = { moment: 'break' as Moment, own: true, arrive, moveBeats: 12 };
+      give(old, a, tell('groove', 40, 64), mv); give(fresh, a, tell('groove', 40, 64), mv);
+      k++;
+    }
+    const tag = p.name + ', back at arrive ' + at + ': ', d = old.u.uCamPos.value.length(), dn = fresh.u.uCamPos.value.length();
+    assert.equal(old.u.uLit.value, fresh.u.uLit.value, tag + 'the light of a fresh one');
+    if (at <= 0.5) assert.ok(Math.abs(Math.log(d / dn)) < 0.35, tag + 'as deep in the hole as a fresh one: ' + d.toFixed(1) + ' and ' + dn.toFixed(1));
+  }
+});
+
+test('black hole: a glide whose target turns brakes: the camera never comes much nearer the hole than a chapter asks', function () {
+  let low = Infinity, at = '';
+  for (const bpm of [120, 174]) for (const a of CHAPTERS) for (const len of [1, 2, 4]) for (const b of CHAPTERS) {
+    const per = bpm / 3600;
+    steps(Math.floor(len / per) + 240, bpm, function (k) { const x = k * per; return x < len ? tell(a, x, len) : tell(b, x - len, 32); }, function (h) {
+      const d = h.u.uCamPos.value.length();
+      if (d < low) { low = d; at = len + ' beats of ' + a + ', then ' + b + ' at ' + bpm; }
+    });
+  }
+  assert.ok(low > 4.2, 'the nearest: ' + low.toFixed(2) + ' (' + at + ')');
 });
