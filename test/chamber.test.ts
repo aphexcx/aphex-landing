@@ -125,12 +125,12 @@ test('Chamber: a ring passes on every beat of the groove, the heavier one on the
   }
 });
 
-test('ride: never backwards, never faster than 1.6 times its rate, and on the clock within four beats', function () {
-  for (let e = -2; e <= 2; e += 0.25) {
+test('ride: never slower than nine tenths of its rate, never faster than 1.6 times, and on the clock within seven beats', function () {
+  for (let e = -2; e < 2; e += 0.25) {
     let pos = 100, clock = 100 + e;
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 200; i++) {
       const next = ride(pos, 0.04, 1, clock + 0.04, 4);
-      assert.ok(next - pos >= 0.02 - 1e-9 && next - pos <= 0.064 + 1e-9);
+      assert.ok(next - pos >= 0.036 - 1e-9 && next - pos <= 0.064 + 1e-9);
       pos = next;
       clock += 0.04;
     }
@@ -193,16 +193,16 @@ test('Chamber: the windows light one after another through a build of any length
     const p = new Player();
     p.play('drop', 16);
     p.play('breakdown', 40);
-    let lit = -100, cracked = 0;
+    let lit = 100, cracked = 0;
     p.play('build', length, { each: function (into) {
       const front = v4(p.scene, 'uWin').y;
-      assert.ok(front >= lit - 1e-6 && front < 100, 'a front that only moves on: ' + front);
+      assert.ok(front <= lit + 1e-6 && front > -20, 'a front that only comes nearer: ' + front);
       lit = front;
       assert.ok(n1(p.scene, 'uCrack') >= cracked - 1e-6);
       cracked = n1(p.scene, 'uCrack');
       if (into > 0.9 * length && length >= 16) assert.equal(n1(p.scene, 'uOpen'), 0, 'whole before it goes again');
     } });
-    if (length >= 16) assert.ok(lit > 70 && cracked > 0.8, length + ' beats: the last window (' + lit.toFixed(0) + '), the roof about to go');
+    if (length >= 16) assert.ok(lit < 0 && cracked > 0.8, length + ' beats: the nearest window (' + lit.toFixed(0) + '), the roof about to go');
   }
 });
 
@@ -235,7 +235,7 @@ test('Chamber: it comes into its intro out of the dark, and into every other cha
     const p = new Player();
     p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 0 } as Partial<Frame>;
     p.scene.update(p.frame(c, 0, 32));
-    assert.equal(n1(p.scene, 'uBlack'), c === 'intro' ? 0 : 1, c);
+    assert.ok(Math.abs(n1(p.scene, 'uBlack') - (c === 'intro' ? 0.4 : 1)) < 1e-9, c + ': the hand-over fades it in, so the door is seen from its first frame');
     assert.equal(n1(p.scene, 'uFlood'), c === 'intro' ? 0 : 1, c);
     p.move = { own: true, moment: 'phrase', moveBeats: 6, arrive: 1 } as Partial<Frame>;
     p.scene.update(p.frame(c, 1, 32));
@@ -291,6 +291,8 @@ const ROWS: Array<[string, (f: Frame) => void]> = [
 const ALL = function (c: Chamber): { [k: string]: number[] } {
   const u = inside(c).u, out: { [k: string]: number[] } = { logo: numbers(inside(c).logo.matrix), fov: [c.camera.fov] };
   Object.keys(u).forEach(function (k) { out[k] = numbers(u[k].value); });
+  // some hold a light and a place in one: the light alone, and the turn alone
+  out.uShockLight = [out.uShock[1]]; out.uWinLight = [out.uWin[0], out.uWin[2]]; out.uRoseTurn = [out.uRoseAt[2], out.uRoseAt[3]]; out.uColLight = [out.uCol[0]];
   return out;
 };
 
@@ -316,15 +318,16 @@ test('Chamber: a DJ loops the end of a build, the drop, the door: nothing goes b
     p.play('build', length);
     let front = v4(p.scene, 'uWin').y, crack = n1(p.scene, 'uCrack');
     for (let i = 0; i < 8; i++) p.play('build', loop, { into: length - loop, length, each: function () {
-      assert.ok(v4(p.scene, 'uWin').y >= front - 1e-6 && n1(p.scene, 'uCrack') >= crack - 1e-6, length + ' beats, the last ' + loop + ' again: the windows stay lit, the roof stays cracked');
+      assert.ok(v4(p.scene, 'uWin').y <= front + 1e-6 && n1(p.scene, 'uCrack') >= crack - 1e-6, length + ' beats, the last ' + loop + ' again: the windows stay lit, the roof stays cracked');
       front = v4(p.scene, 'uWin').y; crack = n1(p.scene, 'uCrack');
     } });
-    assert.ok(front < 100 && crack <= 1);
+    assert.ok(front > -20 && crack <= 1);
   }
   const q = new Player();
   q.play('build', 8);
   q.play('drop', 4, { length: 16 });
-  for (let i = 0; i < 6; i++) q.play('drop', 4, { into: 0, length: 16, each: function () { assert.ok(n1(q.scene, 'uBang') < 0.01, 'no second bang in the loop'); assert.ok(n1(q.scene, 'uOpen') === 1, 'the roof stays off'); } });
+  q.play('drop', 12, { into: 4, length: 16 });
+  for (const loop of [16, 4, 4, 1, 1]) q.play('drop', loop, { into: 0, length: 16, each: function () { assert.ok(n1(q.scene, 'uBang') < 0.01, 'no second bang in the loop'); assert.ok(n1(q.scene, 'uOpen') === 1, 'the roof stays off'); } });
   const d = new Player();
   d.play('intro', 28, { length: 32 });
   let open = v4(d.scene, 'uDoor').y;
@@ -333,14 +336,15 @@ test('Chamber: a DJ loops the end of a build, the drop, the door: nothing goes b
   const j = new Player();
   j.play('build', 30, { length: 32 });
   j.play('build', 6, { into: 2, length: 32 });
-  assert.ok(n1(j.scene, 'uCrack') < 0.3 && v4(j.scene, 'uWin').y < 30, 'back at the start of the build');
+  assert.ok(n1(j.scene, 'uCrack') < 0.3 && v4(j.scene, 'uWin').y > 40, 'back at the start of the build');
 });
 
 test('Chamber: what is on screen goes from where it is when the chapter changes: only the drop cuts', function () {
-  // the most a value may move in one frame, as a share of its whole range (a passage and a bar's look are quick, not a cut)
+  // the most a value may move in one frame, as a share of its whole range (a passage and a bar's look are quick, not a cut;
+  // the shaft beats with the kick, and the wave of light begins on the bar)
   const TABLE: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
     ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
-    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
+    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uFly', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
   const worst: { [k: string]: [number, string] } = {}; // of each value: its longest step, and where
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to || to === 'drop') continue;
@@ -352,9 +356,9 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
       const now = ALL(p.scene), s = inside(p.scene);
       for (const [k, range, most] of TABLE) {
         // a world that was not drawn the frame before may stand wherever it likes
-        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
+        const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uShock|uWin|uRose|uHScroll|uCol/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
         if (!(ofHall && !hall) && !(ofCor && !corridor)) {
-          const d = Math.max.apply(null, now[k].map(function (x, i) { return Math.abs(x - was[k][i]) / range; }));
+          const d = Math.max.apply(null, now[k].map(function (x, i) { const d = Math.abs(x - was[k][i]); return (k === 'uHScroll' ? Math.min(d, 1200 - d) : d) / range; }));
           if (!worst[k] || d > worst[k][0]) worst[k] = [d, from + ' to ' + to];
         }
       }
@@ -362,6 +366,58 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
     } });
   }
   assert.deepEqual(TABLE.filter(function (r) { return worst[r[0]][0] > r[2]; }).map(function (r) { return r[0] + ' jumps by ' + worst[r[0]][0].toFixed(3) + ' of its range, ' + worst[r[0]][1]; }), []);
+});
+
+test('Chamber: a loop on the deck takes the beat count back: what moves with the beat goes on, on the beat', function () {
+  const jump = function (c: Chapter, loop: number, each: (p: Player) => void): void {
+    const p = new Player(140, 0);
+    if (c !== 'groove') p.play('drop', 16);
+    p.play(c, 24, { length: 64 });
+    for (let i = 0; i < 10; i++) { // the last beats again and again: the count of beats goes back with them
+      p.beat -= loop;
+      p.play(c, loop, { into: 24 - loop, length: 64, each: function () { each(p); } });
+    }
+  };
+  for (const loop of [1, 2, 4, 16]) {
+    let way = NaN, turn = NaN, sweep: number[][] = [], ring = NaN;
+    jump('peak', loop, function (p) {
+      const u = inside(p.scene).u, at = v4(p.scene, 'uRoseAt'), now = n1(p.scene, 'uHScroll');
+      const beams = (u.uBeamO.value as THREE.Vector4[]).map(function (o, i) { const d = (u.uBeamD.value as THREE.Vector4[])[i]; return [o.x, o.z, d.x, d.y, d.z]; });
+      const r = (inside(p.scene) as unknown as { rings: THREE.InstancedMesh }).rings, m = new THREE.Matrix4();
+      r.getMatrixAt(1, m);
+      const spin = m.elements[0] / Math.hypot(m.elements[0], m.elements[1], m.elements[2]);
+      if (way === way) {
+        assert.ok(((now - way) % 1200 + 1200) % 1200 < 1.2, loop + ' beats: the hall goes on (' + (now - way).toFixed(2) + ')');
+        assert.ok(Math.abs(Math.atan2(at.w, at.z) - turn) < 0.2 || Math.abs(Math.atan2(at.w, at.z) - turn) > 6, loop + ' beats: the rose');
+        assert.ok(Math.abs(spin - ring) < 0.25, loop + ' beats: the rings (' + Math.abs(spin - ring).toFixed(2) + ')');
+        // each window's beam, found again by where the window has moved to
+        for (const b of beams) for (const w of sweep) if (b[0] === w[0] && Math.abs(b[1] - w[1]) < 2) assert.ok(Math.hypot(b[2] - w[2], b[3] - w[3], b[4] - w[4]) < 0.2, loop + ' beats: the beams');
+      }
+      way = now; turn = Math.atan2(at.w, at.z); ring = spin; sweep = beams;
+    });
+    let last = NaN, off = 0;
+    jump('groove', loop, function (p) {
+      const now = n1(p.scene, 'uScroll') / 4.5 - 0.5, step = last === last ? ((now - last) % 32 + 32) % 32 : 0;
+      assert.ok(step < 1, loop + ' beats: the corridor never runs back (' + step.toFixed(2) + ')');
+      if (last === last && Math.floor(last + step) !== Math.floor(last)) off = Math.max(off, Math.abs(p.beat - Math.round(p.beat)));
+      last = last === last ? last + step : now;
+    });
+    assert.ok(off < 0.06, loop + ' beats looped in the groove: the rings stay on the beat (' + off.toFixed(3) + ')');
+  }
+});
+
+test('Chamber: a drop of two beats leaves nothing hanging: what it lit dies away in the breakdown after it', function () {
+  const p = new Player();
+  p.play('build', 8);
+  p.play('drop', 2, { length: 2 });
+  let hot = n1(p.scene, 'uHot'), wave = numbers(inside(p.scene).u.uShock.value)[1];
+  assert.ok(hot > 0.1 && wave > 0.1);
+  p.play('breakdown', 12, { length: 32, each: function () {
+    const h = n1(p.scene, 'uHot'), w = numbers(inside(p.scene).u.uShock.value)[1];
+    assert.ok(h <= hot + 1e-9 && hot - h < 0.05 && w <= wave + 1e-9 && wave - w < 0.05, 'no cut in it');
+    hot = h; wave = w;
+  } });
+  assert.ok(hot < 0.01 && wave < 0.01);
 });
 
 test('Chamber: a scene the director brings back without entering it shows what a fresh one shows', function () {
