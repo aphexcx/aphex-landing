@@ -15,6 +15,8 @@ import { AudioFrame } from './audio';
 import { AS_IT_IS, blendLook, paceOf, PlainLook, PlainStory } from './plain';
 import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from './scene';
 import { MAX_SCENE_SEC, StoryClock } from './story';
+import { Lead } from './story/decks';
+import { storyAt } from './story/map';
 import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
 
 /** A change that runs backwards is undone within this many beats. */
@@ -157,6 +159,8 @@ export class Director {
   /** A rehearsal (?look=): one kind of change again and again between two shows, in place of the rules. */
   private look: { moment: Moment; force: HandOver | undefined; pair: Scene[]; calloff: boolean; ended: number } | null = null;
   locked: Scene | null = null;
+  /** The show on screen was picked with a key, or a lock, since the last hand-over. */
+  keyed = false;
   /** The show is on: false while the page makes its scenes ready for the first time (main.ts). The first story begins with it. */
   open = true;
   /** When a lock from the keys lets go (a lock from the URL never does). */
@@ -309,13 +313,19 @@ export class Director {
   /**
    * The lead has passed to another track (the decks): its show comes in, the old one plays its exit. The show is the
    * one named (as the URL writes it, spaces and capitals do not matter), or with null, or a name no healthy show has,
-   * the one shown longest ago. The name of the show that is leaving calls the change off: it runs back. A lock from
-   * the keys and a rehearsal win over the decks. False when no other show could come in.
+   * the one shown longest ago. `drop`: it comes in on its own track's drop, within one beat.
+   * The name of the show that is leaving calls the change off: it runs back. A lock from the keys and a rehearsal win
+   * over the decks. False when no other show could come in.
    */
-  handOver(sceneName: string | null, a: AudioFrame): boolean {
+  handOver(sceneName: string | null, a: AudioFrame, drop = false): boolean {
     if (this.locked || this.look) return false;
     const named = sceneName === null ? undefined : this.scenes.filter((s) => nameKey(s.name) === nameKey(sceneName) && !this.broken.has(s))[0];
-    return this.begin('phrase', named || this.pick(), a);
+    if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
+      if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
+      return true;
+    }
+    this.keyed = false;
+    return this.begin(drop ? 'drop' : 'phrase', named || this.pick(), a);
   }
 
   /**
@@ -359,6 +369,7 @@ export class Director {
    * nothing happens when that comes to the show on screen. True when a show is on its way.
    */
   private begin(moment: Moment, scene: Scene, a: AudioFrame, force?: HandOver): boolean {
+    if (moment === 'manual') this.keyed = true;
     const c = this.change;
     if (c && this.prev) {
       // A change to a show of the change under way turns it, never snaps it: on to the arriving show, or back to
@@ -481,7 +492,8 @@ export class Director {
     return n;
   }
 
-  update(a: AudioFrame): void {
+  /** One frame of the show. `lead` is the deck that leads: its track tells the story; null: the microphone does. */
+  update(a: AudioFrame, lead: Lead | null = null): void {
     this.now = a.time;
     if (!this.cur.scene) return; // no scene could be built at all: the page shows its still logo
     if (!this.open) { // nobody sees a show yet: a scene locked from the URL is there from the start, and no story begins
@@ -499,13 +511,16 @@ export class Director {
     // frame's own beats move it
     if (a.onDrop && this.dBeat === 0) this.dBeat = nominal;
     this.lastBeat = a.beatPos;
-    if (a.onDrop) this.flash = 1; // a drop flashes in full unless its effect, or the show, brings its own bang
+    // A drop flashes in full unless its effect, or the show, brings its own bang; one that brings the show in (handOver,
+    // just before this) has its share already
+    if (a.onDrop && !(this.change && this.change.plan.moment === 'drop')) this.flash = 1;
     const travelled = nominal * paceOf(a.intensity); // the journey
     this.travel += travelled;
     if (a.onPhrase) this.variant++;
     // The show on screen hears its story go on; one that is leaving runs its last chapter out
     const told = this.cur;
-    if (!told.unseen) told.clock.update(a);
+    const says = lead ? storyAt(lead.map, lead.analysis, lead.positionMs) : null;
+    if (!told.unseen) told.clock.update(a, says);
     if (this.prev) this.prev.clock.coast(this.dBeat);
     if (this.locked && this.broken.has(this.locked)) this.locked = null; // a key or ?scene= lock on a broken scene lets go
     if (this.locked && a.time >= this.lockEnds) this.lock(null, false); // a key lock has had its time
@@ -525,7 +540,7 @@ export class Director {
       this.cur.startTime = a.time;
       this.cur.startBeat = a.beatPos;
     }
-    if (!this.cur.unseen && !this.cur.clock.begun) this.cur.clock.update(a); // its first frame
+    if (!this.cur.unseen && !this.cur.clock.begun) this.cur.clock.update(a, says); // its first frame
     this.drop(nominal);
     // Palette glide (~1 beat)
     const k = 1 - Math.exp(-a.dt * 3);
