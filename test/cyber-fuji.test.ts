@@ -537,7 +537,7 @@ const OWN: Array<{ name: string; moment: Moment; side: 'exit' | 'arrive'; beats:
   { name: 'the night, between two tracks', moment: 'phrase', side: 'exit', beats: 8 },
   { name: 'the night at a breakdown', moment: 'break', side: 'exit', beats: 8 },
   { name: 'the night at a return', moment: 'return', side: 'exit', beats: 3 },
-  { name: 'the dawn on a drop', moment: 'drop', side: 'arrive', beats: 1 },
+  { name: 'its eruption, on a drop', moment: 'drop', side: 'arrive', beats: 1 },
   { name: 'the dawn at a return', moment: 'return', side: 'arrive', beats: 3 },
   { name: 'the dawn between two tracks', moment: 'phrase', side: 'arrive', beats: 6 },
 ];
@@ -589,22 +589,31 @@ test('its exit and entrance from every chapter run back cleanly: afterwards it i
       if (i === 20) differed = uniform(moved, 'uNight')[0] > 0.04 && uniform(moved, 'uNight')[2] > -5;
       if (i >= 40) assert.deepEqual(numbers(moved), numbers(still), m.name + ' from ' + c + ', frame ' + i);
     }
-    assert.ok(differed, m.name + ' from ' + c + ': the move showed');
+    assert.equal(differed, m.moment !== 'drop', m.name + ' from ' + c + ': the night shows, but not over a drop');
+  }
+});
+test('it can come in on its own drop: the hit is there on the first frame, whole, and no night lies over it', function () {
+  const s = pinned();
+  for (let i = 0; i < 26; i++) {
+    const n = i * 140 / 3600;
+    s.update(frame(140, 64 + n, i ? 1 / 60 : 0, story('drop', { beatsIn: n, p: n / 16, entered: i === 0, from: null }), change({ moment: 'drop', side: 'arrive', beats: 1 }, Math.min(1, n))));
+    if (i === 0) assert.ok(uniform(s, 'uWay')[0] === 1 && uniform(s, 'uHeat')[1] > 0.5, 'the flash and the pillar: ' + uniform(s, 'uWay') + ' ' + uniform(s, 'uHeat'));
+    assert.deepEqual(uniform(s, 'uNight'), [0, -100, -100, 1], 'frame ' + i);
   }
 });
 test('the night: a pure function of the change; the logo is the last light; no part of it in one frame, also at 174 BPM', function () {
-  assert.deepEqual(nightOf({ own: true, exit: 0, arrive: 1 }), [0, -100, -100, 1]);
-  const full = nightOf({ own: true, exit: 1, arrive: 1 });
+  assert.deepEqual(nightOf({ own: true, exit: 0, arrive: 1, moment: 'phrase' }), [0, -100, -100, 1]);
+  const full = nightOf({ own: true, exit: 1, arrive: 1, moment: 'phrase' });
   assert.ok(full[0] === 1 && full[1] > 120 && full[2] > SUMMIT + 3 && full[3] === 0, 'all of it: ' + full);
-  const first = nightOf({ own: true, exit: 0, arrive: 0 });
+  const first = nightOf({ own: true, exit: 0, arrive: 0, moment: 'phrase' });
   assert.ok(first[0] < 0.6 && first[2] < SUMMIT - 8 && first[3] === 1, 'it comes in out of the half dark, its summit and its logo lit: ' + first);
-  const late = nightOf({ own: true, exit: 0.7, arrive: 1 });
+  const late = nightOf({ own: true, exit: 0.7, arrive: 1, moment: 'phrase' });
   assert.ok(late[0] > 0.6 && late[1] > 100 && late[3] === 1, 'the logo still shines when the rest has gone: ' + late);
-  for (const v of [NaN, -2, 3]) for (const x of nightOf({ own: true, exit: v, arrive: v })) assert.ok(Number.isFinite(x));
+  for (const v of [NaN, -2, 3]) for (const x of nightOf({ own: true, exit: v, arrive: v, moment: 'phrase' })) assert.ok(Number.isFinite(x));
   for (const m of OWN) {
     const step = 174 / 3600 / m.beats;
     for (let v = 0.0001; v + step <= 1; v += step) {
-      const a = nightOf({ own: true, exit: v, arrive: 1 }), b = nightOf({ own: true, exit: v + step, arrive: 1 });
+      const a = nightOf({ own: true, exit: v, arrive: 1, moment: m.moment }), b = nightOf({ own: true, exit: v + step, arrive: 1, moment: m.moment });
       assert.ok(Math.abs(a[0] - b[0]) < 0.1 && Math.abs(a[3] - b[3]) < 0.28, m.name + ' at ' + v.toFixed(2) + ': ' + a + ' to ' + b);
     }
   }
