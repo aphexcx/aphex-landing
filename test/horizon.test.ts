@@ -99,6 +99,8 @@ test('horizon: the same live beat moves the same, whatever the scene\'s own beat
   }
 });
 
+const SHADER = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'horizon.ts'), 'utf8');
+
 // ------------------------------------------------------------------ the story
 type Change = Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBeats'>;
 const BPM = 128, DB = BPM / 60 / 60; // beats a frame at 60 a second
@@ -368,6 +370,180 @@ test('horizon: a story at its edges is finite and in bounds (no length, past its
   }
 });
 
+// ------------------------------------------------------------------ the way from one picture to the next
+// THE CLASS: a blend of two states that can leave the range between them. The way was "the target plus an offset that
+// fades": while the target moved too, that ran past both ends (a loop in a build piled it up at every repeat, until the
+// light was under zero and the scene black; a moon's radius went through zero). Every value of the picture is followed
+// frame by frame: it lies between what was shown as the move began and where the story wants it now.
+interface Leg { chapter: Chapter; from: number; to: number; len: number }
+/** A build, and then its last `n` beats again, `times` times. */
+function loop(len: number, n: number, times: number): Leg[] {
+  const legs: Leg[] = [{ chapter: 'build', from: 0, to: len, len }];
+  for (let i = 0; i < times; i++) legs.push({ chapter: 'build', from: len - n, to: len, len });
+  return legs;
+}
+function whole(chapter: Chapter, len: number, upTo = len): Leg { return { chapter, from: 0, to: upTo, len }; }
+const WAYS: Array<{ name: string; legs: Leg[] }> = [
+  { name: 'the last beat of a build, looped', legs: loop(32, 1, 8) },
+  { name: 'the last 2 beats of a build, looped', legs: loop(32, 2, 6) },
+  { name: 'the last 4 beats of a build, looped', legs: loop(16, 4, 6) },
+  { name: 'the last 2 beats of a long build, looped, then the drop', legs: loop(64, 2, 5).concat(whole('drop', 16)) },
+  { name: 'the first beat of a drop, looped', legs: [whole('build', 16), whole('drop', 16, 1), whole('drop', 16, 1), whole('drop', 16, 1), whole('drop', 16)] },
+  { name: 'an outro, then a build of 2 beats', legs: [whole('outro', 40), whole('build', 2), whole('drop', 16)] },
+  { name: 'an outro, then a build of 3 beats', legs: [whole('outro', 40), whole('build', 3), whole('drop', 16)] },
+  { name: 'an intro cut short by a build', legs: [whole('intro', 88, 4), whole('build', 16)] },
+  { name: 'a peak, then a build', legs: [whole('peak', 40), whole('build', 8)] },
+  { name: 'a drop, then a build', legs: [whole('drop', 16), whole('build', 16)] },
+  { name: 'a groove, then an outro', legs: [whole('groove', 40), whole('outro', 8)] },
+];
+for (const a of CHAPTERS) for (const b of CHAPTERS) if (a !== b) WAYS.push({ name: a + ', then 8 beats of ' + b, legs: [whole(a, 24), whole(b, 8)] });
+
+test('horizon: on the way from one picture to the next every value stays between the two', function () {
+  const twin = fresh();
+  for (const w of WAYS) {
+    const s = fresh();
+    let i = 0, drops = 1, from: Chapter | null = null, prev: Leg | null = null;
+    let was: Record<string, number> = {}, start: Record<string, number> | null = null;
+    for (const leg of w.legs) {
+      if (prev && prev.chapter !== leg.chapter) { from = prev.chapter; if (leg.chapter === 'drop') drops++; }
+      if (prev) start = was; // a move begins: from what was on the screen
+      prev = leg;
+      for (let n = 0; leg.from + n * DB < leg.to; n++, i++) {
+        const f = frame(i, tell(leg.chapter, leg.from + n * DB, leg.len, drops, { from }));
+        s.update(f);
+        // where the story wants everything now: the picture of a scene that begins here
+        twin.enter();
+        (twin as unknown as { seed: number }).seed = 0;
+        twin.update(f);
+        const p = pose(s), to = pose(twin), at = w.name + ', beat ' + (leg.from + n * DB).toFixed(2) + ' of ' + leg.chapter;
+        for (const k in p) {
+          const a = start ? start[k] : to[k];
+          assert.ok(p[k] >= Math.min(a, to[k]) - 1e-9 && p[k] <= Math.max(a, to[k]) + 1e-9,
+            at + ': ' + k + ' is ' + p[k].toFixed(3) + ', not between ' + a.toFixed(3) + ' and ' + to[k].toFixed(3));
+        }
+        // and what the shader divides by is never near zero, a share of light never outside 0 to 1
+        assert.ok(vec(s, 'uSun').z > 0.1 && vec(s, 'uMoon').z > 0.1 && vec(s, 'uMon').x > 0.3 && vec(s, 'uCam2').y > 0.8, at + ': a radius, the monument or the lens is near zero');
+        for (const x of [vec(s, 'uCam2').w, vec(s, 'uSky').x, vec(s, 'uSky').y, vec(s, 'uSky').z, 0.5 + 0.5 * vec(s, 'uMoon').w]) assert.ok(x >= 0 && x <= 1, at + ': a share of light is ' + x);
+        was = p;
+      }
+    }
+  }
+});
+
+// ---- the shader's own text, run here
+type Scope = Record<string, unknown>;
+interface Xyz { x: number; y: number; z: number }
+const GL: Scope = {
+  abs: Math.abs, floor: Math.floor, sin: Math.sin, min: Math.min, max: Math.max, sign: Math.sign, TAU: 2 * Math.PI, ROAD: 6.5, WZ: 0.000383495197,
+  smoothstep: function (a: number, b: number, x: number): number { const c = Math.min(1, Math.max(0, (x - a) / (b - a))); return c * c * (3 - 2 * c); },
+  hash11: function (q: number): number { let x = q * 0.1031; x -= Math.floor(x); x *= x + 33.33; x *= x + x; return x - Math.floor(x); },
+  vec2: function (x: number, y: number) { return { x, y }; },
+  vec3: function (x: number, y: number, z: number) { return { x, y, z }; },
+};
+/** `code` made with these names in scope. */
+function made(code: string, scope: Scope): unknown {
+  const all = Object.assign({}, GL, scope), names = Object.keys(all);
+  return new Function(...names, 'return (' + code + ');')(...names.map(function (n) { return all[n]; }));
+}
+/** A small function of the shader (numbers and .x .y .z only) as one of this language. */
+function shaderFunction<R>(name: string, args: string, scope: Scope): (xz: { x: number; y: number }, dz: number) => R {
+  const m = new RegExp('\\n(?:float|vec3) ' + name + '\\([^)]*\\) \\{[^\\n]*\\n([\\s\\S]*?)\\n\\}').exec(SHADER);
+  assert.ok(m, 'the shader has a ' + name + '()');
+  const body = m![1].replace(/\/\/[^\n]*/g, '').replace(/\b(?:float|vec2|vec3) (\w+) =/g, 'let $1 =');
+  return made('function(' + args + ') {' + body + '}', scope) as (xz: { x: number; y: number }, dz: number) => R;
+}
+function part(what: string, re: RegExp): string { const m = re.exec(SHADER); assert.ok(m, 'found in the shader: ' + what); return m![1]; }
+
+// THE CLASS: one place still measures the old straight road after the ground got a shore and a bend. The village's lamps
+// lay on the open lake. Nothing that stands on the land may stand on the water, wherever the water is.
+test('horizon: no lamp and no hill stands on the lake or on the river', function () {
+  const lamp = part('where the village lamps are', /if \(town > 0\.01 && (.+)\) \{/);
+  const grounds = [
+    { name: 'the outro\'s lake', uLife: { x: 0 }, uShow2: { w: 1 }, uLand: { x: 0.24 }, D: 441 },
+    { name: 'the peak\'s river', uLife: { x: 1 }, uShow2: { w: 0 }, uLand: { x: 0.33 }, D: 242 },
+    { name: 'the river as it fades into a breakdown', uLife: { x: 0.6 }, uShow2: { w: 0 }, uLand: { x: 0.25 }, D: 330 },
+    { name: 'the groove\'s road', uLife: { x: 0 }, uShow2: { w: 0 }, uLand: { x: 0.2 }, D: 441 },
+  ];
+  const wrong: string[] = [];
+  for (const g of grounds) for (const noise of [0, 0.5, 1]) for (const cam of [-8, 0, 8]) {
+    const scope: Scope = Object.assign({ vnoise: function () { return noise; }, uCam: { y: cam } }, g);
+    scope.shore = shaderFunction<number>('shore', 'xz', scope);
+    const water = shaderFunction<Xyz>('water', 'xz, dz', scope);
+    scope.water = water;
+    const valley = shaderFunction<number>('valley', 'xz, dz', scope);
+    const lampAt = made('function(P, rx0, wide) { return ' + lamp + '; }', scope) as (P: { x: number }, rx0: number, wide: number) => boolean;
+    let wet = 0, lamps = 0, hills = 0;
+    for (let dz = 4; dz < 240; dz += 3) for (let x = -90; x <= 90; x += 1.5) {
+      const xz = { x, y: -1000 - dz * 7.3 }, w = water(xz, dz);
+      if (Math.abs(w.x) >= w.y) continue;
+      wet++;
+      if (lampAt({ x }, w.x, w.y)) lamps++;
+      if (valley(xz, dz) > 0) hills++;
+    }
+    assert.ok(wet > 300, g.name + ': water was looked at: ' + wet);
+    if (lamps || hills) wrong.push(g.name + ' (noise ' + noise + ', camera at ' + cam + '): of ' + wet + ' places on the water ' + lamps + ' may hold a lamp and ' + hills + ' a hill');
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// The bead of the sun on a phrase line of the peak. The phrases count from the last drop (audio.beatIndex), which can lie
+// on any beat of audio.beatPos: the bead must break out ON the line, also when the shot changes there (it always does),
+// and stay in its place on the moon's edge until it is gone.
+test('horizon: the peak\'s bead breaks out on the phrase line and stays where it is, wherever the drop lay', function () {
+  const turn = part('where on the edge the bead is', /float turn = ([^;]+);[^\n]*\n\s*vec2 bp =/);
+  const where = made('function(uBP, uTurn) { return ' + turn + '; }', {}) as (uBP: number, uTurn: number) => number;
+  const wrong: string[] = [];
+  for (let origin = 40; origin < 56; origin++) {
+    const s = fresh();
+    let place = NaN, lit = 0, dark = '', leap = '';
+    for (let i = 0; i * DB < 60; i++) {
+      const pos = origin + 16 + i * DB, idx = Math.floor(pos) - origin;
+      const f = frame(i, tell('peak', i * DB, 128, 1, { from: 'drop' }), AT_REST, Math.floor(idx / 16));
+      f.audio = Object.assign({}, f.audio, { beatPos: pos, beatPhase: pos - Math.floor(pos), beatIndex: idx });
+      s.update(f);
+      const into = (idx % 16) + (pos - Math.floor(pos)), z = vec(s, 'uEcl').z;
+      if (i * DB > 14 && into < DB && z < 0.6) dark = 'on the line at beat ' + idx + ' the bead is ' + z.toFixed(2);
+      const now = where(((pos % 4096) + 4096) % 4096, uniforms(s).uTurn ? uniforms(s).uTurn.value as number : NaN);
+      if (into > 2 * DB && into < 3) { lit++; if (now !== place) leap = 'it leaps along the edge ' + into.toFixed(2) + ' beats into a phrase'; }
+      place = now;
+    }
+    assert.ok(lit > 100, 'beads were looked at: ' + lit);
+    if (dark || leap) wrong.push('a drop on beat ' + origin + ': ' + [dark, leap].filter(Boolean).join('; '));
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// The monument is far off, farther than the ground is drawn: below its foot the ground is still in front of it.
+test('horizon: the monument ends at the ground, also when it stands past the ground\'s reach', function () {
+  const seen = made('function(tm, tg, tFloor) { return ' + part('what of the monument is seen', /float lc = ([^;]+);/) + '; }', {}) as (tm: number, tg: number, tFloor: number) => number;
+  assert.equal(seen(441, 1e5, 300), 0, 'a ray that meets the ground at 300 does not see a monument at 441');
+  assert.equal(seen(441, 1e5, 1e5), 1, 'one over the horizon does');
+  assert.equal(seen(441, 90, 300), 0, 'one that meets a hill does not');
+});
+
+// A build may begin between two beats, and from the microphone it slows down as it goes. The step of each beat grows out
+// of nothing, never snaps, and never pulls the moon back.
+test('horizon: the moon\'s steps on the beat neither snap nor go back, wherever between two beats the build began', function () {
+  for (const mic of [false, true]) for (const off of [0, 0.2, 0.35, 0.6, 0.9]) {
+    const s = fresh(), len = 32;
+    let was = NaN;
+    for (let i = 0; i * DB < 24; i++) {
+      const b = i * DB, pos = 40 + off + b;
+      const f = frame(i, tell('build', b, len, 0, mic ? { from: 'breakdown', p: 1 - Math.pow(0.5, b / 6), beatsLeft: null, toDrop: null } : { from: 'breakdown' }));
+      f.audio = Object.assign({}, f.audio, { beatPos: pos, beatPhase: pos - Math.floor(pos), beatIndex: Math.floor(pos) });
+      s.update(f);
+      const az = vec(s, 'uMoon').x / 0.47;           // 1 as the build begins, 0 at its end
+      if (i > 0) {
+        const at = (mic ? 'microphone' : 'decks') + ', begun ' + off + ' into a beat, beat ' + b.toFixed(2) + ': ';
+        const most = 4.2 * DB * (mic ? Math.LN2 / 6 : 1 / len);
+        assert.ok(was - az <= most, at + 'a snap of ' + (was - az).toFixed(4) + ' (at most ' + most.toFixed(4) + ' a frame)');
+        assert.ok(az <= was + 1e-9, at + 'the moon goes back');
+      }
+      was = az;
+    }
+  }
+});
+
 // ------------------------------------------------------------------ its own exit and entrance
 // It leaves by its SUNSET from any chapter: the sun and the moon go under, night falls, the letters light up. It
 // comes in the same way backwards, dark. On a drop, its ERUPTION. Each is a pure function of Frame.exit / arrive over
@@ -438,7 +614,6 @@ test('horizon: a change called off and run back leaves it exactly as if it never
 // THE CLASS: a light that belongs to the sun is gone when the sun has set (one factor, SUN_UP: how much of the sun is
 // over the horizon), one that belongs to the moon when the moon has (MOON_UP). The corona once stayed as an arc on the
 // night horizon.
-const SHADER = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'horizon.ts'), 'utf8');
 const LIGHTS: Array<{ light: string; term: RegExp }> = [
   { light: 'the sun\'s disk', term: /col = mix\(col, sc, disk \* slat \* SUN_UP\);/ },
   { light: 'its glow (the afterglow over the horizon)', term: /col \+= mix\(nB, nA, 0\.35\) \* glow \* lightOn \* SUN_UP;/ },

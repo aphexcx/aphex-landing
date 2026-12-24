@@ -28,12 +28,14 @@ const SUNK = -40;
 const BACK = 1.2;
 /** The page's bloom on this scene, but for the eclipse. */
 const BLOOM = 0.8;
+/** The least radius (radians) and size the shader is ever given: it divides by them. */
+const LEAST = 0.02;
 /** The shadow's front this far down the valley: none of it is seen. */
 const NO_SHADOW = 300;
 
 /**
  * Everything the picture is made of at one moment. A chapter says where each of these should be (aim), as a function
- * of the story alone; what is shown is that, plus what is left of the way from the picture before the chapter began.
+ * of the story alone; what is shown is on its way there from the picture before the chapter began, always between the two.
  */
 interface Pose {
   // the camera: its height and side offset, its bank, how far over the horizon and how far to the side it looks, its lens
@@ -163,7 +165,9 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     const again = Math.min(s.drops, 1);
     // how far: the moon moves on every beat (this beat's step is what one beat is of the way), and stops at the last
     // sliver of the sun: the rest is the drop's
-    const u = Math.min(0.975, clamp(p + Math.min(0.03, shove * (beats > 1 ? p / beats : 0)), 0, 1));
+    // What one beat is of the way: known from the decks; else no more than the build's own pace now, which slows down
+    const beat = s.beatsLeft !== null ? 1 / Math.max(1, beats + s.beatsLeft) : (1 - p) * p / Math.max(1, beats);
+    const u = Math.min(0.975, clamp(p + Math.min(0.03, shove * beat * Math.min(1, beats)), 0, 1));
     // after a night (a track that builds right out of its intro) the sun comes up first
     const night = s.from === 'intro';
     const up = night ? ease(u / 0.3) : 1, m = night ? clamp((u - 0.25) / 0.75, 0, 1) : u;
@@ -258,6 +262,7 @@ uniform vec4 uShow;     // x long rays, y meteors, z aurora, w the planets
 uniform vec4 uShow2;    // x searchlights, y the stake (0 first time, 1 the second), z embers, w the road as a still lake
 uniform vec4 uRingAge;  // beats since each of the last four kicks
 uniform vec4 uRingAmp;
+uniform float uTurn;    // where on the moon's edge this phrase's bead breaks out (an angle)
 uniform float uLift;    // its eruption on a drop: the monument's height over its place (< 0 still in the ground)
 
 #define MW 80.0          // half width of the monument (logo x -1..1)
@@ -355,9 +360,24 @@ float shore(vec2 xz) {   // how much wider than the road the still lake lies her
   float side = sign(xz.x) * 3.0;
   return uShow2.w * (14.0 + 44.0 * vnoise(vec2(xz.y * 0.03125, side + 9.0)) + 7.0 * vnoise(vec2(xz.y * 0.15625, side + 20.0)));
 }
+// Where the water lies at xz, dz off the camera: x from its middle (the road, or the river with its bends), y its half
+// width here (the river swells, the lake has a shore), z how much of that is the lake's. Whatever stands on the land or
+// lies on the water asks this one place.
+vec3 water(vec2 xz, float dz) {
+  float mid = 0.0, w = ROAD, sh = shore(xz);
+  if (uLife.x > 0.0) {
+    mid = uLife.x * (9.0 * sin(xz.y * (87.0 * WZ)) + 4.0 * sin(xz.y * (211.0 * WZ) + 1.0)) * smoothstep(8.0, 110.0, dz);
+    w = ROAD * (1.0 + uLife.x * 0.35 * (vnoise(vec2(xz.y * 0.0625, 5.0)) - 0.3));
+  }
+  return vec3(xz.x - mid, w + sh, sh);
+}
 float valley(vec2 xz, float dz) {
   float xr = abs(xz.x - uCam.y * (1.0 - dz / D)) / max(dz, 1.0);
-  return smoothstep(uLand.x, uLand.x + 0.34, xr) * smoothstep(ROAD + 1.0, ROAD + 5.0 + 14.0 * uShow2.w, abs(xz.x) - shore(xz));
+  float v = smoothstep(uLand.x, uLand.x + 0.34, xr);
+  if (v <= 0.0) return 0.0;
+  vec3 w = water(xz, dz);
+  // off the straight road (the march begins at its edge) and off the river's bends
+  return v * smoothstep(ROAD + 1.0, ROAD + 5.0 + 14.0 * uShow2.w, min(abs(xz.x) - w.z, abs(w.x) - (w.y - ROAD)));
 }
 float terrain(vec2 xz, float dz) {
   float v = valley(xz, dz);
@@ -667,11 +687,12 @@ vec3 sky(vec3 rd, float detail) {
     // the last bead of the sun on the moon's edge
     if (uEcl.z > 0.001) {
       vec2 away = from(vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y)), uSun.xy);
-      float turn = hash11(floor(uBP / 16.0) + 0.5) * TAU;                    // in totality: anywhere on the edge, a new place each phrase
+      float turn = uTurn;                            // in totality: anywhere on the edge, a new place each phrase
       vec2 bp = sv + (length(away) > 1e-4 ? normalize(away) : vec2(cos(turn), sin(turn))) * R;
       float bd = length(bp);
       float star = exp(-abs(bp.x) * 260.0) * exp(-abs(bp.y) * 9.0) + exp(-abs(bp.y) * 260.0) * exp(-abs(bp.x) * 6.0);
       bead = nW * uEcl.z * SUN_UP * (2.6 * exp(-bd * 95.0) + 0.35 * exp(-bd * 14.0) + 0.6 * star);
+      bead *= 1.0 - 0.94 * smoothstep(0.5, 1.0, uEcl.x) * (1.0 - smoothstep(0.97, 1.0, mr));   // in totality none of it lies on the black moon
     }
     // clouds of the dusk drift in front of both
     if (cl > 0.0 && uSky.y > 0.01) col = mix(col, mix(nC, nB, 0.45) * 0.10 + mix(nB, nA, 0.5) * 0.12 * exp(-sr * 3.0) * lightOn, cl * 0.55 * uSky.y * (1.0 - DARK));
@@ -984,9 +1005,8 @@ void main() {
     float pulse = 0.45 + 0.55 * uBeat + 2.5 * rl;
     vec3 lineC = mix(nB, nC, 0.3);
     float lake = uShow2.w;
-    float bend = uLife.x * (9.0 * sin(P.z * (87.0 * WZ)) + 4.0 * sin(P.z * (211.0 * WZ) + 1.0)) * smoothstep(8.0, 110.0, dz);
-    float rx0 = P.x - bend;
-    float wide = ROAD * (1.0 + uLife.x * 0.35 * (vnoise(vec2(P.z * 0.0625, 5.0)) - 0.3)) + shore(P.xz);
+    vec3 wat = water(P.xz, dz);
+    float rx0 = wat.x, wide = wat.y;                  // from the middle of the road or the river, and its half width here
     vec3 sd = normalize(vec3(sin(uSun.x), max(SUN_EL, 0.02), -cos(uSun.x)));
     vec3 md = normalize(vec3(sin(uMoon.x) * 0.8, 0.55, -0.35));   // the moon's light, from high enough to show the slopes
     float offBank = max(abs(rx0) - wide, 0.0);   // the river lights its banks
@@ -1069,7 +1089,7 @@ void main() {
     }
     // small lamps of the valley: they come on where the night (or the shadow) lies
     float town = uLife.y * max(NIGHT, max(shade, DARK)) * smoothstep(14.0, 45.0, tg);
-    if (town > 0.01 && abs(P.x) > ROAD + 3.0) {
+    if (town > 0.01 && abs(rx0) > wide + 3.0) {
       vec2 tq = P.xz * 0.5;
       vec2 ti = floor(tq);
       float th = hash21(mod(ti, 8192.0) + 17.0);
@@ -1092,7 +1112,7 @@ void main() {
   }
 
   // ---- the monument, the searchlights behind it, with everything nearer than its plane in front
-  float lc = (tm < tg) ? 1.0 : 0.0;
+  float lc = (tm < min(tg, tFloor)) ? 1.0 : 0.0;   // the ground goes on past its last drawn stone
   float covHere = logoCov(lp, 0.0) * lc;
   if (lc > 0.5) col = monument(col + beams(lp) * (1.0 - 0.6 * SUN_UP * (1.0 - smoothstep(sunRl * 0.9, sunRl * 1.05, length(lp - lpS)))), lp, lpS, sunRl, covHere);
 
@@ -1301,13 +1321,14 @@ class Horizon implements Scene {
     uShow2: { value: new THREE.Vector4() },
     uRingAge: { value: new THREE.Vector4(99, 99, 99, 99) },
     uRingAmp: { value: new THREE.Vector4() },
+    uTurn: { value: 0 },
     uLift: { value: 0 },
     uNoise: { value: noiseTexture() },
     uMoonMap: { value: moonTexture() },
   };
-  /** What is shown, and what is left of the way to it: the picture as the chapter began less where it should have been. */
+  /** What is shown, and the picture the way to it began from. */
   private pose: Pose = Object.assign({}, NIGHT_ROAD);
-  private off: Pose = Object.assign({}, NIGHT_ROAD);
+  private start: Pose = Object.assign({}, NIGHT_ROAD);
   /** Beats since that way began, and its length. */
   private wayAt = 0;
   private wayLen = 0;
@@ -1365,14 +1386,17 @@ class Horizon implements Scene {
     const jumped = !!l && l.chapter === s.chapter && Math.abs(s.beatsIn - l.beatsIn - db) > 0.5; // a deck's loop may be one beat long
     if (!l) this.wayLen = 0;
     else if (l.chapter !== s.chapter || jumped || l.shot !== shot) {
-      for (const k of KEYS) this.off[k] = L[k] - to[k];
+      Object.assign(this.start, L);
       this.wayAt = 0;
       this.wayLen = l.chapter !== s.chapter ? WAY[s.chapter] : jumped ? 6 : 8;
     }
     this.last = { chapter: s.chapter, beatsIn: s.beatsIn, shot };
     this.wayAt += db;
-    const left = this.wayLen > 0 ? 1 - ease(this.wayAt / this.wayLen) : 0;
-    for (const k of KEYS) L[k] = to[k] + (left > 0 ? this.off[k] * left : 0);
+    // Every value lies between its two ends, however the end moves meanwhile and however often the way begins anew (a
+    // loop): nothing piles up. The bead on a phrase line is a hit: it comes at once, also when the shot changes there.
+    const way = this.wayLen > 0 ? ease(this.wayAt / this.wayLen) : 1;
+    for (const k of KEYS) L[k] = way < 1 ? mix(this.start[k], to[k], way) : to[k];
+    L.glint = Math.max(L.glint, to.glint);
 
     // ---- its own exit and entrance: a pure function of how far it is gone, over the picture as it is
     const mv = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
@@ -1407,9 +1431,9 @@ class Horizon implements Scene {
       L.pitch + Math.sin(t * 0.13) * 0.006 + shake * Math.sin(t * 53 + 1),
     );
     u.uCam2.value.set(L.yaw, L.foc, clamp(s.vocal, 0, 1), L.light);
-    u.uMon.value.set(L.size, mix(L.lit, 1, litK) * (leaving ? 1 : dim), L.burn * dim, L.silver * dim);
-    u.uSun.value.set(L.sunAz, sunEl, L.sunR, L.slats);
-    u.uMoon.value.set(L.moonAz, moonEl, L.moonR, L.full);
+    u.uMon.value.set(Math.max(LEAST, L.size), mix(L.lit, 1, litK) * (leaving ? 1 : dim), L.burn * dim, L.silver * dim);
+    u.uSun.value.set(L.sunAz, sunEl, Math.max(LEAST, L.sunR), L.slats);
+    u.uMoon.value.set(L.moonAz, moonEl, Math.max(LEAST, L.moonR), L.full);
     u.uSky.value.set(Math.max(L.night, nightK), L.violet * dim, L.glow * dim, dark);
     u.uEcl.value.set(total * L.crown, L.reach, Math.max(bead, total * L.glint), L.burst * dim);
     u.uLand.value.set(L.valley, L.relief, L.wire * (1 - 0.6 * nightK), L.mist * dim);
@@ -1431,6 +1455,9 @@ class Horizon implements Scene {
     u.uRingAge.value.set(this.ringAge[0], this.ringAge[1], this.ringAge[2], this.ringAge[3]);
     u.uRingAmp.value.set(this.ringAmp[0], this.ringAmp[1], this.ringAmp[2], this.ringAmp[3]);
     u.uPhr.value = a ? ((((a.beatIndex % 16) + 16) % 16) + a.beatPhase) / 16 : 0;
+    // on the engine's own phrases, as the bead: they count from the last drop's downbeat
+    const nth = a && Number.isFinite(a.beatIndex) ? Math.floor(a.beatIndex / 16) : 0;
+    u.uTurn.value = 2 * Math.PI * (nth * 0.618034 - Math.floor(nth * 0.618034));
     // The music's running beat for the patterns over beats (every period divides 4096, so the wrap is unseen)
     u.uBP.value = a && Number.isFinite(a.beatPos) ? ((a.beatPos % 4096) + 4096) % 4096 : 0;
   }
