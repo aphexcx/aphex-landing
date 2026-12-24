@@ -259,6 +259,7 @@ class Player {
   drops = 0;
   /** The beat the music's phrases count from (the detector puts it on a drop's downbeat). */
   origin = 0;
+  variant: number | null = null;
   constructor(public bpm = 138) { this.s.enter(); }
   /** `beats` of a chapter that is `len` long, from `from` beats into it; `each` sees every frame. */
   play(chapter: Chapter, beats: number, len: number | null, each?: (u: Record<string, number[]>, inn: number) => void, from = 0): this {
@@ -271,7 +272,7 @@ class Player {
       a.beatInBar = ((a.beatIndex % 4) + 4) % 4;
       a.barPhase = (a.beatInBar + a.beatPhase) / 4;
       const inn = from + i * this.bpm / 60 / FPS;
-      this.s.update(frame(a, this.c, Math.floor(this.c.beatPos / 16), { story: told(chapter, inn, len, this.drops) }));
+      this.s.update(frame(a, this.c, this.variant === null ? Math.floor(this.c.beatPos / 16) : this.variant, { story: told(chapter, inn, len, this.drops) }));
       if (each) each(snap(this.s), inn);
     }
     return this;
@@ -636,4 +637,109 @@ test('Zoom Through: across the first and the last frame of its own exit and entr
       if (side === 'exit') assert.ok(last!.uCore[0] < 0.04 && last!.uFall[3] === 0, ch + ': the exit leaves a point of light');
     }
   }
+});
+
+test('Zoom Through: the hall is dark only on the last half beat before a phrase, also from the drop into the peak: from the first beat on it only comes up', function () {
+  const pl = new Player();
+  pl.play('build', 16, 16).play('drop', 16, 16);
+  let last = -1;
+  pl.play('peak', 40, 64, function (u, inn) {
+    const into = inn % 16;
+    if (into < 1.4) assert.ok(u.uHall[0] >= last - 1e-9, inn.toFixed(2) + ' beats into the peak the hall goes down to ' + u.uHall[0].toFixed(2));
+    if (into > 1.8 && into < 15.4) assert.ok(u.uHall[0] > 0.45, inn.toFixed(2) + ' beats into the peak the hall is at ' + u.uHall[0].toFixed(2));
+    last = u.uHall[0];
+  });
+});
+
+test('Zoom Through: a DJ who loops over a phrase line of the peak gets one new hall and one fall at the most, not one for every turn', function () {
+  for (const [from, len] of [[15, 1], [31, 1], [15.25, 0.5], [30, 2], [28, 4], [16, 1], [32, 1], [32, 0.5], [12, 8]]) {
+    const pl = new Player();
+    pl.play('drop', 16, 16).play('peak', from, 128);
+    const at = ' (a loop of ' + len + ' beats from beat ' + from + ')';
+    let form = snap(pl.s).uForm[0], forms = 0, layer = Math.floor(snap(pl.s).uZoom[0]), falls = 0, dark = 0, n = 0;
+    for (let i = 0; i < 32 / len; i++) {
+      pl.variant = 100 + i; // every turn counts its phrase anew
+      pl.play('peak', len, 128, function (u) {
+        if (u.uForm[0] !== form) { forms++; form = u.uForm[0]; }
+        if (Math.floor(u.uZoom[0]) !== layer) { falls++; layer = Math.floor(u.uZoom[0]); }
+        n++;
+        if (u.uHall[0] < 0.4) dark++;
+      }, from);
+    }
+    assert.ok(forms <= 1, forms + ' new halls' + at);
+    assert.ok(falls <= 1, falls + ' falls through the giant logo' + at);
+    assert.ok(dark / n < 0.08, 'the hall is dark for ' + (100 * dark / n).toFixed(0) + '% of it' + at);
+  }
+});
+
+test('Zoom Through: a drop that the microphone reports between two beats still unfolds on the beat', function () {
+  for (const late of [0.4, 0.2, -0.3]) {
+    const pl = new Player();
+    pl.play('breakdown', 32, 32);
+    pl.c.beatPos = Math.round(pl.c.beatPos) + late;
+    let ring = 0, part = 0, form = -1, seen = 0;
+    const on = (what: string, inn: number, want: number) => {
+      const off = pl.c.beatPos - want - Math.round(pl.c.beatPos - want);
+      seen++;
+      assert.ok(off > -0.15 && off < 0.1, 'reported ' + late + ' of a beat off: ' + what + ' ' + inn.toFixed(2) + ' beats in is ' + off.toFixed(2) + ' off the beat');
+    };
+    pl.play('drop', 16, 16, function (u, inn) {
+      if (inn < 1) assert.ok(inn > 0.1 || u.uCore[2] > 1, 'the burst is there at once');
+      if (u.uRing[0] < ring - 1) on('a ring', inn, 0);
+      ring = u.uRing[0];
+      if (part < 1e-6 && u.uHall[0] > 1e-6) on('the hall', inn, 0);
+      part = u.uHall[0];
+    });
+    form = snap(pl.s).uForm[0];
+    let layer = Math.floor(snap(pl.s).uZoom[0]);
+    pl.play('peak', 40, 128, function (u, inn) {
+      if (form >= 0 && u.uForm[0] !== form && inn > 1) on('a new hall', inn, 0);
+      form = u.uForm[0];
+      if (Math.floor(u.uZoom[0]) !== layer) { layer = Math.floor(u.uZoom[0]); assert.ok(Math.abs(inn - 17) < 1.3 || inn > 30, 'the fall comes with the new hall, not at ' + inn.toFixed(1)); }
+    });
+    assert.ok(seen >= 6, seen + ' things on the beat');
+  }
+});
+
+test('Zoom Through: a cue into the middle of a drop glides there, with no burst and no cut', function () {
+  for (const from of CHAPTERS) {
+    if (from === 'drop') continue;
+    const pl = new Player();
+    pl.play('groove', 5, 64).play(from, 21, 64);
+    let last = snap(pl.s);
+    pl.play('drop', 6, 16, function (u, inn) {
+      const at = from + ' to the drop\'s beat ' + inn.toFixed(2);
+      for (const [name, i, lim] of [['uGiant', 0, 0.03], ['uHall', 0, 0.08], ['uLad', 0, 0.03], ['uLight', 0, 0.2], ['uCore', 0, 0.03]] as Array<[string, number, number]>) {
+        assert.ok(Math.abs(u[name][i] - last[name][i]) <= lim, at + ': ' + name + '[' + i + '] moves ' + Math.abs(u[name][i] - last[name][i]).toFixed(3));
+      }
+      assert.ok(Math.max(...u.uCamM.map((x, j) => Math.abs(x - last.uCamM[j]))) <= 0.12, at + ': the camera jumps');
+      assert.ok(u.uCore[2] < 1e-6, at + ': a burst');
+      last = u;
+    }, 9);
+  }
+});
+
+test('Zoom Through: the giant logo stays whole on every shape of screen, on the kick too', function () {
+  const size = U.uRes.value.clone();
+  for (const [w, h] of [[1920, 1080], [1024, 768], [2560, 1080], [3200, 1080], [4320, 1080]]) {
+    U.uRes.value.set(w, h);
+    const pl = new Player();
+    pl.play('build', 8, 8);
+    let widest = 0;
+    pl.play('drop', 16, 16, function (u) { widest = Math.max(widest, halfWidth(u, 0)); });
+    assert.ok(2 * widest <= w / h, w + 'x' + h + ': it is ' + (200 * widest * h / w).toFixed(0) + '% of the width');
+    assert.ok(widest * 0.42 < 0.8, w + 'x' + h + ': it is ' + (42 * widest).toFixed(0) + '% of the height');
+    // the window the shader calls the giant logo by (m0, a half width) has it whole inside
+    const src = pl.s.material.fragmentShader, m = /float stands = smoothstep\(([\d.]+), ([\d.]+), m0\) \* \(1\.0 - smoothstep\(([\d.]+), ([\d.]+), m0\)\)/.exec(src);
+    assert.ok(m && widest <= parseFloat(m[3]), 'its light goes at a half width of ' + (m && m[3]) + ', it is ' + widest.toFixed(2));
+  }
+  U.uRes.value.copy(size);
+});
+
+test('Zoom Through: every uniform the scene feeds is read by its shader', function () {
+  const s = infiniteZoom(), src = s.material.fragmentShader;
+  const body = src.slice(src.indexOf('const float S ='));
+  const own = Object.keys(s.material.uniforms).filter((k) => !(k in U) && k !== 'uSeed');
+  assert.ok(own.length > 12);
+  assert.deepEqual(own.filter((k) => !new RegExp('\\b' + k + '\\b').test(body)), []);
 });

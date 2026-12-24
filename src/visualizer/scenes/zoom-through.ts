@@ -47,8 +47,8 @@ const WARP_AT = 0.08;
 const PUSH = 0.9;
 /** The ladder: how far we turn over to look up at it (radians). */
 const TURN = 2.79;
-/** How wide the giant logo stands: this share of the screen's width (and never higher than most of it). */
-const GIANT = 0.92;
+/** How wide the giant logo stands: this share of the screen's width (and on a very wide one no higher than two thirds of it); the kick takes it no further than the edge. */
+const GIANT = 0.9;
 /**
  * Its own move (transitions-interface.md): the light's front, in log-depth (layers from the camera), from where
  * the whole nest is lit (OUT_FROM: nearer than the passing layer) to where all of it is dark, the nebula too
@@ -174,9 +174,9 @@ export function poseOf(s: Readonly<Story>): Pose {
   return o;
 }
 
-/** How many beats the picture takes from the chapter before into this one. A drop comes at once, under its own burst. */
+/** How many beats the picture takes from the chapter before into this one (but a drop's hit comes at once, under its own burst). */
 export function glideBeats(to: Chapter): number {
-  return to === 'drop' ? 0 : to === 'breakdown' ? 12 : to === 'build' ? 6 : to === 'outro' ? 12 : to === 'intro' ? 6 : 4;
+  return to === 'breakdown' ? 12 : to === 'build' ? 6 : to === 'outro' ? 12 : to === 'intro' ? 6 : 4;
 }
 
 /**
@@ -192,7 +192,7 @@ export class Glide {
   private lastIn = 0;
   /**
    * One frame, `db` beats after the last. `changed`: another chapter than the last frame's; `cut`: there is no picture
-   * before it. A jump inside a chapter (a loop, a cue) glides too, but for one back to a drop's first beat: that is a hit.
+   * before it, or a drop's burst covers it. A jump inside a chapter (a loop, a cue) glides too.
    */
   step(s: Readonly<Story>, db: number, changed: boolean, cut: boolean): Pose {
     const o = poseOf(s);
@@ -200,9 +200,9 @@ export class Glide {
     this.lastIn = s.beatsIn;
     if (cut) this.from = null;
     else if (changed || jumped) {
-      this.len = changed || (s.chapter === 'drop' && s.beatsIn < 1) ? glideBeats(s.chapter) : 4;
+      this.len = changed ? glideBeats(s.chapter) : 4;
       this.age = 0;
-      this.from = this.len > 0 ? this.shown : null;
+      this.from = this.shown;
     } else this.age += db;
     if (this.from && this.age >= this.len) this.from = null;
     if (this.from) {
@@ -236,7 +236,7 @@ uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: len
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
 uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: how much of the hit is still let through (its own exit takes it)
-uniform float uTick;     // half beats of the music's clock (whole)
+uniform float uRing;     // the drop's ring of light: beats since the last one began, on the music's beat
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
 const float S = 6.0;
@@ -574,7 +574,7 @@ void main() {
 
   vec3 col = vec3(0.0);
   float T = 1.0;
-  float tEnd = 6.0;
+  float tSum = 0.0;                                      // where the solid things of this pixel are, by how much of it each covers
   float upLight = uLad.x * smoothstep(0.0, 0.5, rd.z);
 
   // the hit: at first the giant logo stands black against the light, then its letters take fire
@@ -607,8 +607,8 @@ void main() {
       c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
       c.rgb *= 1.1;
       col += T * c.a * c.rgb;
+      tSum += T * c.a * min(tw, 6.0);
       T *= 1.0 - c.a;
-      if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
       if (T < 0.01) break;
     }
   }
@@ -623,16 +623,16 @@ void main() {
       float hush = 1.0 - smoothstep(0.7, 2.2, m0);
       float told = toldAt(Lj);
       float pulse = pulseAt(Lj) * mix(0.25, 1.0, hush);
-      float stands = smoothstep(0.30, 0.62, m0) * (1.0 - smoothstep(1.7, 3.4, m0)) * step(1e-3, uGiant.x);
+      float stands = smoothstep(0.30, 0.62, m0) * (1.0 - smoothstep(2.0, 3.6, m0)) * step(1e-3, uGiant.x);
       float open = uGiant.x * stands * ignite;
       float tw, m;
       vec4 c = slab(ro, rd, sg, sg * A, sg * (A - TH), OL, 0.0, vec3(0.0), 1.0, base + float(j), pulse,
                     litAt(Lj, 0.05) * told, flareAt(Lj) * mix(0.35, 1.0, hush), open, tw, m);
-      c.a *= max(told, uLight.x < 0.0 ? 0.0 : smoothstep(0.02, 0.25, told));
+      c.a *= smoothstep(0.02, 0.25, told);
       col += T * c.a * c.rgb;
       giant = max(giant, T * c.a * stands);
+      tSum += T * c.a * min(tw, 6.0);
       T *= 1.0 - c.a;
-      if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
       if (T < 0.01) break;
       float gate = smoothstep(0.14, 0.40, m0) * (1.0 - smoothstep(3.0, 9.0, m0)) * uFall.y;
       float tg = (sg * A - ro.z) / rd.z;
@@ -653,6 +653,9 @@ void main() {
       }
     }
   }
+
+  float tEnd = tSum + 6.0 * T;                           // how far the haze reaches
+  float tHit = T < 0.999 ? tSum / (1.0 - T) : 1e3;       // where the solid lies: behind it only its clear share is seen
 
   // ---- the hall of mirrors: the giant logo again and again, above, below and beside us ----
   if (down && uHall.x > 0.0) {
@@ -851,7 +854,7 @@ void main() {
   if (upLight > 0.0) {
     float hw = 0.25 * LS;
     if (rd.y > 1e-3) {
-      float ta = max((LB - hw - ro.y) / rd.y, 0.0), tb = min((LB + hw - ro.y) / rd.y, min(14.0, tEnd > 5.9 ? 14.0 : tEnd));
+      float ta = max((LB - hw - ro.y) / rd.y, 0.0), tb = min((LB + hw - ro.y) / rd.y, tSum + 14.0 * T);
       if (tb > ta) {
         float acc = 0.0;
         for (int i = 0; i < NC; i++) {
@@ -885,7 +888,7 @@ void main() {
     float sgs = down ? sg0 * exp(-(float(j) - 0.5) * LNS) : 0.8;
     float zs = down ? sgs * (A - 0.5 * TH) : 1.0 + (float(j) + fract(uLad.y * 1.5)) * 0.9 + 0.25;
     float t = (zs - ro.z) / rd.z;
-    if (t <= 0.0 || t > (tEnd > 5.9 ? 9.0 : tEnd)) continue;
+    if (t <= 0.0 || t > 9.0) continue;
     vec3 X = ro + rd * t;
     float seed = down ? base + float(j) : float(j) - floor(uLad.y * 1.5) + 7.0;
     vec3 g = mote(X.xy / sgs, pix * t / (uFoc * sgs), seed, down ? uFx.y : 0.0);
@@ -893,7 +896,7 @@ void main() {
     float on = down ? litAt(float(j) + 0.5 - fz, 0.0) : upLight * litAt(0.9 * log2(zs), 0.0);
     float lit = down ? coneLit(X, 0.01) : 0.6;
     float ring = down ? 1.2 * pulseAt(float(j) + 0.5 - fz) : 0.0;   // the beat's pulse shows in the dust as it goes by
-    col += mix(uColA, neon(uColB) * 0.5, g.y) * g.x * on * (0.08 + lit * (0.7 + 0.8 * g.z * uHigh + ring));
+    col += (t < tHit ? 1.0 : T) * mix(uColA, neon(uColB) * 0.5, g.y) * g.x * on * (0.08 + lit * (0.7 + 0.8 * g.z * uHigh + ring));
   }
 
   // ---- the core itself: a hot point and an anamorphic streak through it; in a build a sun that grows ----
@@ -930,10 +933,10 @@ void main() {
       float c = floor(ang * n), f = fract(ang * n) - 0.5;
       vec2 h = hash22(vec2(c, float(l) * 7.0 + 21.0));
       float x = fract(uZoom * 0.5 + h.y);                 // one run from the light to the edge every two logos
-      float at = 0.10 * exp(2.6 * x), ln = at * (0.10 + 0.22 * rush);
+      float at = 0.10 * exp(3.2 * x), ln = at * (0.10 + 0.22 * rush);
       float s = 1.0 - smoothstep(0.0, 1.0, abs(rl - at) / ln);
       s *= exp(-sq((f + 0.6 * (h.x - 0.5)) * TAU * rl / n / (0.0011 + 0.0016 * at)));
-      col += even(mix(uColA, neon(uColB), h.x)) * s * rush * smoothstep(0.0, 0.25, x) * T * 0.9 * litAt(0.5, 0.0);
+      col += even(mix(uColA, neon(uColB), h.x)) * s * rush * smoothstep(0.0, 0.25, x) * (1.0 - smoothstep(0.88, 1.0, x)) * T * 0.9 * litAt(0.5, 0.0);
     }
   }
 
@@ -945,7 +948,7 @@ void main() {
     col += mix(mix(uColA, vec3(1.0), 0.45), neon(uColB) * 0.6, 0.45 * smoothstep(0.1, 1.0, rl)) * uCore.z * uFall.w * (1.0 - 0.93 * giant * (1.0 - ignite));
     // a ring of light running out over the hall
     // (a softer one follows on the first beat of each of the drop's bars)
-    float bb = mod(b, 4.0), rr = 0.12 + 0.62 * bb;
+    float bb = uRing, rr = 0.12 + 0.62 * bb;
     col += even(neon(uColB)) * exp(-sq((rl - rr) / (0.03 + 0.05 * bb))) * (b < 4.0 ? 0.55 : 0.22) * exp(-0.9 * bb) * smoothstep(0.0, 0.15, bb) * (1.0 - 0.8 * giant) * uFall.w;
     float ang = rl > 1e-6 ? atan(dp.y, dp.x) / TAU + 0.5 : 0.0;
     for (int l = 0; l < 3; l++) {
@@ -1090,7 +1093,7 @@ export function onBeats(fall: number, rate: number, beat: number): number {
 const SG_PASS = 1 / 0.86;
 export function scaleAt(u: number): number { return SG_PASS * Math.pow(NEST, u - 1); }
 /** Half the giant logo's width, in screen heights, on a screen of this shape. */
-export function giantHalf(aspect: number): number { return Math.min(GIANT * 0.5 * aspect, 1.9); }
+export function giantHalf(aspect: number): number { return Math.min(GIANT * 0.5 * aspect, 1.5); }
 /** Where between two layers it stands then. */
 export function giantAt(aspect: number, foc: number): number {
   const half = giantHalf(aspect);
@@ -1115,7 +1118,7 @@ class ZoomThrough extends ShaderScene {
     uHall: { value: new THREE.Vector4() },
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
     uLad: { value: new THREE.Vector4() },
-    uTick: { value: 0 },
+    uRing: { value: 0 },
     uForm: { value: 0 },
     uSpin: { value: 0 },
     uFall: { value: new THREE.Vector4(0, 0, 0, 1) },
@@ -1154,7 +1157,6 @@ class ZoomThrough extends ShaderScene {
   private stand = NaN;
   private standFrom = NaN;
   private standAge = 0;
-  private phrases = 0;
   /** How the hall is built, how much of that is up, and how far its wheels have turned. */
   private form = 0;
   private built = 1;
@@ -1164,6 +1166,11 @@ class ZoomThrough extends ShaderScene {
   private lean = 0;
   private climb = 0;
   private flow = 0;
+  /** The music's beat the chapter began on (a whole one). */
+  private first = 0;
+  /** Which phrase since the drop: 0 the drop itself. It only rises: a loop over a phrase line does not turn it back and forth. */
+  private nth = 0;
+  private nthSoon = 0;
   /** Beats since the last burst (99: none that is still seen). */
   private hit = 99;
 
@@ -1190,7 +1197,7 @@ class ZoomThrough extends ShaderScene {
     super.enter();
     this.sway = 0; this.swayY = 0; this.roll = 0; this.accent = 0;
     this.climb = 0; this.flow = 0; this.speed = 0; this.hit = 99;
-    this.form = 0; this.built = 1; this.spin = 0; this.beamAng = 0;
+    this.form = 0; this.built = 1; this.spin = 0; this.beamAng = 0; this.nth = 0; this.nthSoon = 0;
     this.stand = NaN; this.lock = null;
     this.fresh = true;
   }
@@ -1210,15 +1217,22 @@ class ZoomThrough extends ShaderScene {
     // ---- the chapter: what the picture is to be, and the way there from what it was ----
     const changed = !this.fresh && st.chapter !== this.chapter;
     this.chapter = st.chapter;
-    const o = this.glide.step(st, db, changed, this.fresh);
+    // From the microphone a chapter can begin between two beats: what unfolds in the drop and its peak counts whole beats
+    if (this.fresh || changed || !(Math.abs(beat - this.first - st.beatsIn) <= 0.75)) this.first = Math.round(beat - st.beatsIn);
+    const inn = Math.max(0, beat - this.first), after = st.chapter === 'drop' || st.chapter === 'peak';
+    // The hit. (A DJ who loops the drop's first beat gets one burst, not a strobe: the next one comes eight beats later at the soonest)
+    this.hit = Math.min(99, this.hit + db);
+    const bang = st.chapter === 'drop' && st.beatsIn < 1 && (this.fresh || this.hit >= 8);
+    if (bang) this.hit = Math.max(0, st.beatsIn);
+    const hit = this.hit;
+    const o = this.glide.step(after ? Object.assign({}, st, { beatsIn: inn }) : st, db, changed, this.fresh || bang);
     this.bloom = o.bloom;
     this.split = o.split;
 
     // Variant (every phrase): camera and colour routing, eased in
     const v = ((f.variant % 4) + 4) % 4;
     if (this.fresh) this.lastVariant = f.variant;
-    const phrase = f.variant !== this.lastVariant;
-    if (phrase) { this.lastVariant = f.variant; this.accent = 1; }
+    if (f.variant !== this.lastVariant) { this.lastVariant = f.variant; this.accent = 1; }
     this.accent *= Math.exp(-dt * 1.2);
     // On entry the look starts where this phrase's variant wants it; later changes ease in
     const k = this.fresh ? 1 : 1 - Math.exp(-dt / 1.6);
@@ -1244,8 +1258,9 @@ class ZoomThrough extends ShaderScene {
 
     const screen = U.uRes.value.y > 0 ? U.uRes.value.x / U.uRes.value.y : 16 / 9;
     const at = giantAt(screen, this.foc);
-    this.move(st, o, at, beat, phase, db, dt, inten, changed, phrase);
-    const zoom = this.shown + 0.05 * o.hold * kick * (0.4 + 0.6 * inten); // the giant logo pumps on the kick
+    const fallThrough = this.count(st, after, inn, changed, bang);
+    this.move(st, o, at, beat, phase, db, dt, inten, changed, bang, fallThrough);
+    const zoom = this.shown + 0.025 * o.hold * kick * (0.4 + 0.6 * inten); // the giant logo pumps on the kick
     this.u.uZoom.value = ((zoom % 1024) + 1024) % 1024;                   // 1024: a whole number of the shader's ids
 
     // ---- the camera: down at the core (with a little lead in the sway's direction), the giant logo in the middle of
@@ -1282,10 +1297,6 @@ class ZoomThrough extends ShaderScene {
     this.u.uWave.value.x = 1.35 + (0.45 - wp) * 9;
     this.u.uWave.value.y = (0.25 + 0.75 * inten) * (bpm > 0 ? 1 : 0) * Math.min(1, wp * 6) * (lands === 0 ? 1.15 : 0.75);
     // The hit: a shock front out of the core over about four beats, one burst, and the sparks it throws
-    // (a DJ who loops the drop's first beat gets one burst, not a strobe: the next one comes eight beats later at the soonest)
-    this.hit = Math.min(99, this.hit + db);
-    if (st.chapter === 'drop' && st.beatsIn < 1 && (this.fresh || this.hit >= 8)) this.hit = Math.max(0, st.beatsIn);
-    const hit = this.hit;
     this.u.uWave.value.z = 5.5 - Math.min(hit, 20) * 1.6;
     this.u.uWave.value.w = hit < 6 ? 2.0 * Math.min(1, 1.6 * Math.exp(-hit * 0.5)) : 0;
     this.u.uFx.value.set(kick * (0.3 + 0.7 * inten), this.speed, this.beams, this.beamAng);
@@ -1297,9 +1308,10 @@ class ZoomThrough extends ShaderScene {
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
     this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
+    this.u.uRing.value = inn < 4 ? hit : inn % 4;
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
     this.flow = (this.flow + db * 0.25) % 2; // (its wheels turn two ways, one and one: it repeats every two planes)
-    this.build(st, db);
+    this.build(st, after, db);
     const turned = this.spin + 0.5 * PUSH * inten * shove(phase);
     this.u.uForm.value = this.form;
     this.u.uSpin.value = turned * Math.PI / 12 % (Math.PI / 3);
@@ -1309,24 +1321,38 @@ class ZoomThrough extends ShaderScene {
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
     this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 9.5 - 14 * (beat / 32 - Math.floor(beat / 32)) : -9);
-    this.u.uTick.value = ((Math.floor(beat * 2) % 1024) + 1024) % 1024;
     this.fresh = false;
   }
 
-  /** The hall is built another way every phrase of a peak (and begins another way after each drop): dark for the last half beat, then up ring by ring. */
-  private build(st: Readonly<Story>, db: number): void {
-    const nth = Math.max(0, (st.drops || 1) - 1), inn = st.beatsIn > 0 ? st.beatsIn : 0;
-    const want = st.chapter === 'drop' ? nth % 3 : st.chapter === 'peak' ? (nth + 1 + Math.floor((inn + 0.5) / 16)) % 3 : this.form;
-    if (this.fresh || (st.chapter === 'drop' && this.hit < 1)) { this.form = want; this.built = 1; }
+  /**
+   * Which phrase since the drop it is (nth), and which it is half a beat from now (nthSoon). True on the frame a phrase
+   * begins on which we fall through the giant logo: the first line inside a peak and every second one after it.
+   */
+  private count(st: Readonly<Story>, after: boolean, inn: number, changed: boolean, bang: boolean): boolean {
+    if (!after) return false;
+    const from = st.chapter === 'peak' ? 1 : 0, now = from + Math.floor(inn / 16), soon = from + Math.floor((inn + 0.5) / 16);
+    // it starts anew with a drop, on the way in from elsewhere, and when a DJ goes back by more than a phrase
+    const anew = this.fresh || bang || (changed && now < this.nth) || now < this.nth - 1;
+    const next = !anew && now > this.nth;
+    if (anew) { this.nth = now; this.nthSoon = soon; }
+    this.nth = Math.max(this.nth, now);
+    this.nthSoon = Math.max(this.nthSoon, soon);
+    return next && this.nth >= 2 && this.nth % 2 === 0;
+  }
+
+  /** The hall is built another way every phrase after a drop (and begins another way after each): it goes dark for the last half beat, then comes up ring by ring. */
+  private build(st: Readonly<Story>, after: boolean, db: number): void {
+    const want = after ? (Math.max(0, (st.drops || 1) - 1) + this.nthSoon) % 3 : this.form;
+    if (this.fresh || this.hit === 0) { this.form = want; this.built = 1; }
     if (want !== this.form) {
-      this.built -= 2 * db;
+      this.built -= 2.4 * db;
       if (this.built <= 0) { this.built = 0; this.form = want; }
     } else this.built = Math.min(1, this.built + 0.6 * db);
     this.spin = (this.spin + 0.5 * db) % 4; // a sixth of a turn in four of these: the wheels have six logos
   }
 
   /** The fall: in the groove on the music's clock, else at the chapter's own rate; and the giant logo's stand. */
-  private move(st: Readonly<Story>, o: Pose, at: number, beat: number, phase: number, db: number, dt: number, inten: number, changed: boolean, phrase: boolean): void {
+  private move(st: Readonly<Story>, o: Pose, at: number, beat: number, phase: number, db: number, dt: number, inten: number, changed: boolean, bang: boolean, fallThrough: boolean): void {
     const before = this.shown, was = this.fall;
     const push = PUSH * inten;
     const jumped = Math.abs(beat - this.lastBeat - db) > 0.5;
@@ -1349,12 +1375,11 @@ class ZoomThrough extends ShaderScene {
     }
     this.shown = this.fall;
     if (o.hold > 0) {
-      if (!(this.stand === this.stand) || (st.chapter === 'drop' && changed)) { // the next logo below us becomes the giant one
+      if (!(this.stand === this.stand) || bang) { // the next logo below us becomes the giant one
         this.stand = this.standFrom = Math.ceil(this.fall - at - 0.05);
         this.standAge = 99;
-        this.phrases = 0;
       } else this.standAge += db;
-      if (phrase && st.chapter === 'peak' && o.hold === 1 && ++this.phrases % 2 === 0) { // through it, into the one in its gap
+      if (fallThrough && o.hold === 1) { // through it, into the one in its gap
         this.standFrom = this.stand;
         this.stand++;
         this.standAge = 0;
