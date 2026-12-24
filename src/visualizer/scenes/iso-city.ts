@@ -7,7 +7,7 @@
 // (peak); before dawn the smoke drifts and the windows go dark street by street (outro).
 //
 // It began as a port of 'Genuary 2025 day 5' by Kali, shadertoy.com/view/X3KcWR: an isometric fractal city. His fractal
-// (cir1, his maths) is the plan this city stands on: its lines are etched in the bare ground, the squares and the roofs.
+// (cir1, his maths) is the plan this city stands on: its lines are etched in the bare ground and the square, and it says where the city stands high.
 //
 // How it is made: one tile of 12 x 12 blocks that repeats, so the camera can travel for ever. Every part of every
 // building is one instance of a box or a cylinder. A building is one texel of a small texture written every frame:
@@ -47,6 +47,7 @@ export interface Building {
   turn: number;             // its turn in an intro: 0 rises first
   y: number; v: number;     // its height now, a spring
   neon: number;
+  lead: number;             // 1: it is one of the roofs that lead the party just now
   party: number;
   lit: number;
 }
@@ -54,7 +55,7 @@ export interface Building {
 interface Parts { lot: number[]; box: number[]; y: number[]; sty: number[] }
 interface Roof { b: number; x: number; z: number; hx: number; hz: number; f: number; a: number; many?: number }
 interface Plan {
-  sights: Array<[number, number]>;  // what the camera travels between: the stages, the wheels, the parks, the canal, the high quarters
+  sights: Array<[number, number, boolean]>; // what the camera travels between: the stages, the wheels, the parks, the canal, the high quarters; true: people party there
   squares: Array<[number, number]>; // the middles of the blocks a square can take: no landmark, no rail, no canal
   buildings: Building[];
   boxes: Parts;
@@ -99,7 +100,7 @@ export function planCity(): Plan {
   const stacks: Plan['stacks'] = [];
   const lots = new Float32Array(LOTS * LOTS * 4);
   const squares: Plan['squares'] = [];
-  const sights: Plan['sights'] = [[CANAL, 13], [CANAL, 38], [22, 27], [18, 52], [52, 47]];
+  const sights: Plan['sights'] = [[CANAL, 13, true], [CANAL, 38, true], [22, 27, false], [18, 52, false], [52, 47, false]];
   const pick = function <T>(a: T[]): T { return a[Math.min(a.length - 1, Math.floor(rnd() * a.length))]; };
 
   // the building under construction
@@ -110,7 +111,7 @@ export function planCity(): Plan {
     const lx = Math.round(x / PITCH), lz = Math.round(z / PITCH);
     const street = Math.abs(x - lx * PITCH) <= Math.abs(z - lz * PITCH) ? lx % BLOCKS : BLOCKS + lz % BLOCKS;
     buildings.push({ x, z, h, r: 0, climb, order: rnd(), street, turn: 0,
-      beat: (Math.floor(x / PITCH) + Math.floor(z / PITCH)) % 2 as 0 | 1, bounce: 0.5 + rnd() * 0.5, y: h, v: 0, neon: 0, party: 0, lit: 0 });
+      beat: (Math.floor(x / PITCH) + Math.floor(z / PITCH)) % 2 as 0 | 1, bounce: 0.5 + rnd() * 0.5, y: h, v: 0, neon: 0, lead: 1, party: 0, lit: 0 });
   }
   /** One part: middle, half sizes, from f0 * height + a0 up to f1 * height + a1; `open`: a roof to dance on. */
   function part(to: Parts, x: number, z: number, hx: number, hz: number, f0: number, a0: number, f1: number, a1: number, kind: number, o: { taper?: number; open?: boolean; seed?: number } = {}): void {
@@ -206,9 +207,9 @@ export function planCity(): Plan {
       if (notch > 0.72) box(wx * 0.2, -wz * 0.2, wx * 0.5, wz * 0.5, 1, 0, 1, 0.2, face, { seed: rnd() });
       roofThings(0, 0, wx, wz, 1, 0, wx * wz > 0.4 ? 4 : 2);
     }
-    if (rnd() < 0.22) { // a sign on the roof
-      const alongX = rnd() < 0.5, l = Math.min(0.42, (alongX ? wx : wz) * 0.8);
-      box(alongX ? 0 : -wx * 0.85, alongX ? -wz * 0.85 : 0, alongX ? l : 0.02, alongX ? 0.02 : l, 1, 0.08, 1, 0.42, K.SCREEN, { seed: rnd() });
+    if (rnd() < 0.09) { // a sign on the roof
+      const alongX = rnd() < 0.5, l = Math.min(0.8, (alongX ? wx : wz) * 0.92);
+      box(alongX ? 0 : -wx * 0.85, alongX ? -wz * 0.85 : 0, alongX ? l : 0.02, alongX ? 0.02 : l, 1, 0.08, 1, 0.62, K.SCREEN, { seed: rnd() });
     }
   }
   /** Four little houses with hipped roofs. */
@@ -303,7 +304,7 @@ export function planCity(): Plan {
     // how tall the block stands: two high quarters in the tile, broken up by his fractal
     const high = 0.5 + 0.28 * Math.cos(u * (i - 4)) * Math.cos(u * (j - 5)) + 0.26 * Math.cos(2 * u * (i - 5) + 1) * Math.cos(u * (j - 4)) + 0.9 * (kali(i * 0.37 - 2, j * 0.41 - 2.2) - 0.72);
     let ground = 0;
-    if (what) sights.push([x0 + 2, z0 + 2]);
+    if (what) sights.push([x0 + 2, z0 + 2, what === 'stage' || what === 'wheel']);
     if (!what && [CANAL].concat(RAIL_AT[0]).every(function (q) { return Math.abs(x0 + 2 - q) > 3; }) && Math.abs(z0 + 2 - RAIL_AT[1]) > 3) squares.push([x0 + 2, z0 + 2]);
     if (what === 'park') {
       ground = 1;
@@ -496,15 +497,15 @@ float sunlit(vec4 sh) {
   s += texture(uShadow, p + vec3(-e, e, 0.0)); s += texture(uShadow, p + vec3(e, e, 0.0));
   return s * 0.25;
 }
-// Kali's cir1 (his maths): the two orbit traps, near 1 on his lines
-vec2 kali(vec2 p) {
-  float kx = 1000., ky = 1000.;
-  for (int i = 0; i < 7; i++) {
+// Kali's cir1 (his maths), folded three times and no further: the level lines of its y trap, as clean traces 0..1
+float traces(vec2 p) {
+  float ky = 1000.;
+  for (int i = 0; i < 3; i++) {
     p = abs(p) / clamp(p.x * p.y, .3, 5.) - 1.;
-    kx = min(kx, abs(p.x));
     ky = min(ky, abs(p.y));
   }
-  return vec2(exp(-.5 * kx), exp(-1. * ky));
+  float b = exp(-ky) * 5.0, w = clamp(fwidth(b), 1e-4, 0.3);
+  return (1.0 - smoothstep(-w, w, abs(fract(b) - 0.5) - 0.12)) * (1.0 - smoothstep(0.12, 0.3, w));
 }
 float rings(vec2 w) {
   float a = (length(w - uWaveA.xy) - uWaveA.z) * 1.1, b = (length(w - uWaveB.xy) - uWaveB.z) * 1.1;
@@ -582,7 +583,7 @@ void main() {
   float ao = mix(0.45, 1.0, smoothstep(0.0, 1.4, vW.y));
   vec3 alb = stone(fract(seed * 7.13)), glow = vec3(0.0);
   float ring = rings(vW.xz);
-  vec3 hue = fract(seed * 13.7) < 0.4 ? uHb : fract(seed * 13.7) < 0.75 ? uHa : uHc;
+  vec3 hue = fract(seed * 13.7) < 0.62 ? uHb : fract(seed * 13.7) < 0.93 ? uHc : uHa; // the logo keeps A
   hue *= 0.5 / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 0.5);
   float beat = exp(-uPhase * 3.5);
   if (kind > 9.5) { // the wheel
@@ -605,7 +606,7 @@ void main() {
       glow = mix(glow, uHa * (0.9 + 0.9 * pulse), l.r) + uHa * l.g * 0.15 * pulse;
       glow *= inside * (0.3 + 0.7 * max(night, party)) * (1.0 - 0.75 * uMood.y);
     } else {
-      float bars = step(fract(u * 4.0 + 0.5), 0.86) * step(v, 0.15 + 0.85 * abs(sin(floor(u * 4.0 + 0.5) * 2.1 + seed * 30.0 + step_ * 1.7)));
+      float bars = step(fract(u * 2.5 + 0.5), 0.8) * step(v, 0.15 + 0.85 * abs(sin(floor(u * 2.5 + 0.5) * 2.1 + seed * 30.0 + step_ * 1.7)));
       glow = mix(uHa, uHb, v) * bars * inside * (0.2 + 0.6 * night + 0.6 * party) * (0.6 + 0.4 * pulse) * (1.0 - 0.6 * uMood.y);
     }
   } else if (kind > 6.5) { // a lamp on a mast
@@ -620,10 +621,6 @@ void main() {
     float fw = max(fwidth(p.x) + fwidth(p.y), 1e-4);
     float rim = sdown(0.03, 0.03 + fw, e);
     alb = mix(alb, vec3(0.3), 0.35) * 0.85;
-    vec2 k = kali(p * 0.9 + seed * 3.0 + 0.4);
-    float kw = clamp(fwidth(k.x), 1e-3, 0.2);
-    float etched = sdown(0.86 - kw, 0.86 + kw, k.x);
-    alb *= 0.72 + 0.4 * etched;
     float open = isRound ? vSty.w - 2.0 : vSty.w;
     float what = fract(seed * 23.0);
     if (kind < 4.5 && open > 0.5) {
@@ -633,11 +630,11 @@ void main() {
         alb = mix(alb, vec3(0.5), sdown(0.04, 0.04 + fw, d));
         alb = mix(alb, uHb * 0.3 + vec3(0.0, 0.08, 0.1), in_);
         glow += uHb * in_ * (0.08 + 0.5 * night) * (0.7 + 0.5 * vnoise(p * 14.0 + uTime * 0.6)) * vSt.y;
-      } else if (what < 0.32) { // a landing place
+      } else if (what < 0.22) { // a landing place
         float r = length(p), R = min(h.x, h.y) * 0.62;
         float c = sdown(0.0, fw, abs(r - R) - 0.018);
-        float H = max(sdown(0.0, fw, max(abs(abs(p.x) - R * 0.35) - 0.02, abs(p.y) - R * 0.45)), sdown(0.0, fw, max(abs(p.x) - R * 0.35, abs(p.y) - 0.02)));
-        alb = mix(alb, vec3(0.7), max(c, H) * 0.8);
+        float dot_ = sdown(0.0, fw, abs(r - R * 0.3) - 0.014);
+        alb = mix(alb, vec3(0.6), max(c, dot_) * 0.7);
       } else if (what < 0.5) { // a garden
         float g = sdown(0.0, fw, max(abs(p.x) - h.x * 0.7, abs(p.y) - h.y * 0.7));
         alb = mix(alb, (vec3(0.08, 0.17, 0.07) + uHc * 0.06) * (0.6 + 0.9 * vnoise(p * 22.0)), g);
@@ -662,7 +659,7 @@ void main() {
       glow += c * tile * vSt.w * (0.05 + pat * (0.14 + 0.5 * beat));
       alb *= 1.0 - 0.7 * vSt.w * tile;
     }
-    glow += uHb * etched * ring * 0.35;
+    glow += uHb * ring * 0.03;
   } else if (kind > 4.5) { // plain metal: tanks, machines, pipes
     vec3 m = fract(seed * 3.3) < 0.5 ? vec3(0.4) : alb;
     alb = m * (0.75 + 0.25 * span(fract(vL.y * 9.0), 0.1, 0.9, fwidth(vL.y * 9.0)));
@@ -750,13 +747,9 @@ void main() {
   float built = smoothstep(0.02, 0.35, st.x);
   float up = standing(w);
   // his plan, etched in the ground
-  vec2 k = kali((mod(w, 15.0) - 7.5) * 0.13);
-  float kw = clamp(fwidth(k.x), 1e-4, 0.1);
-  float lines = sdown(.87 - kw, .87 + kw, k.x);
-  float band = k.y * 5.0, bw = clamp(fwidth(band), 1e-4, 0.3);
-  float etched = sdown(-bw, bw, abs(fract(band) - 0.5) - 0.12);
+  float etched = traces((mod(w, 15.0) - 7.5) * 0.13);
   vec3 cop = vec3(0.3, 0.17, 0.11) * mix(vec3(1.0), 0.3 + 0.7 * uHb, 0.35);
-  vec3 bare = mix(cop, vec3(0.1, 0.11, 0.13), 0.35 + 0.45 * lines) * (0.75 + 0.35 * etched);
+  vec3 bare = mix(cop, vec3(0.1, 0.11, 0.13), 0.6) * (0.8 + 0.5 * etched);
   // a street: asphalt, a curb, a dashed line, crossings
   vec3 road = vec3(0.055, 0.057, 0.066);
   bool alongZ = s.x < s.y;
@@ -778,7 +771,7 @@ void main() {
   } else if (lot.y > 1.5) {
     vec2 q = bl * 2.0, f = fract(q); vec2 fq = fwidth(q);
     float slab = smoothstep(0.03, 0.03 + max(fq.x, fq.y), min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
-    alb = mix(alb, vec3(0.24, 0.23, 0.23) * (0.7 + 0.3 * slab) * (0.8 + 0.25 * lines), built);
+    alb = mix(alb, vec3(0.24, 0.23, 0.23) * (0.7 + 0.3 * slab), built);
   }
   alb = mix(alb, mix(bare, pave, 0.35 + 0.65 * up), curb);
   alb = mix(alb, road, street * (1.0 - 0.75 * uSquareB.w));
@@ -798,29 +791,28 @@ void main() {
   vec2 lf = abs(fract(bl) - 0.5);
   float outl = smoothstep(0.455, 0.455 + fw, max(lf.x, lf.y)) * (1.0 - smoothstep(0.475, 0.475 + fw, max(lf.x, lf.y))) * inBlock;
   float plan = uSquareB.w * bare1;
-  glow += (uHb * outl * (0.3 + 1.1 * ring) + mix(uHb, uHa, 0.4) * (1.0 - lines) * (0.035 + 0.5 * ring) + uHc * etched * (0.02 + 0.2 * ring)) * plan;
-  glow += uHb * (1.0 - lines) * ring * 0.1 * inBlock * (1.0 - plan);
+  glow += (uHb * outl * (0.3 + 1.1 * ring) + mix(uHb, uHa, 0.4) * etched * (0.05 + 0.75 * ring)) * plan;
+  glow += uHb * etched * ring * 0.12 * inBlock * (1.0 - plan);
   // the lamps along the curbs
   vec2 lp = vec2(across - 0.46, (fract(along * 0.8) - 0.5) * 1.25);
-  float lamp = exp(-dot(lp, lp) * 26.0) + 0.35 * exp(-dot(lp, lp) * 5.0);
+  float lamp = exp(-lp.x * lp.x * 7.0) * (0.55 + 0.45 * cos(lp.y / 1.25 * TAU));
   if (water > 0.0) { // it carries the light of the houses on its quays, broken by the waves
     float house = hash21(vec2(floor(w.y * 3.0), step(0.0, t.x - CANAL_AT)));
     vec3 c = house < 0.4 ? mix(vec3(1.0, 0.62, 0.3), uHa, 0.35) : house < 0.7 ? uHb : uHc;
     glow += water * (c * smoothstep(0.52, 0.9, waves) * smoothstep(0.3, 0.9, fract(house * 7.0)) * (0.05 + 0.5 * night + 0.7 * uMood.z) + uSkyCol * smoothstep(0.55, 0.8, waves) * 0.5) * up;
     glow += uHb * water * ring * 0.25;
   }
-  glow += mix(vec3(1.0, 0.62, 0.3), uHa, 0.3) * lamp * (1.0 - water) * (0.02 + 0.32 * max(night, uMood.y * 0.5)) * (1.0 - inBlock) * (1.0 - uSquareB.w) * up;
+  glow += mix(vec3(1.0, 0.62, 0.3), uHb, 0.62) * lamp * (1.0 - water) * (0.015 + 0.13 * night) * (1.0 - inBlock) * (1.0 - uSquareB.w) * up;
   // the square under the logo: slabs in his pattern, a lit rim, and the dial the build fills
   if (uSquare.w > 0.001) {
     vec2 d = w - uSquare.xy; d = vec2(dot(d, uSquareB.xy), dot(d, vec2(-uSquareB.y, uSquareB.x)));
     vec2 hb = vec2(uSquare.z, uSquareD) + 0.7, q = abs(d) - hb + 0.4;
     float e = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.4;
     float in_ = sdown(0.0, fw, e) * uSquare.w;
-    vec2 k2 = kali(d / uSquare.z * 1.1 + 0.05); float k2w = clamp(fwidth(k2.x), 1e-4, 0.1);
-    float l2 = sdown(0.84 - k2w, 0.84 + k2w, k2.x);
-    vec3 sq = mix(vec3(0.2, 0.19, 0.2), cop * 1.2, 0.4) * (0.55 + 0.45 * l2);
+    float l2 = traces(d / uSquare.z * 1.05 + 0.02);
+    vec3 sq = mix(vec3(0.2, 0.19, 0.2), cop * 1.2, 0.4) * 0.6;
     alb = mix(alb, sq, in_);
-    glow = mix(glow, uHb * (1.0 - l2) * (0.05 + 0.22 * beat * uInt + 0.35 * uMood.w * beat), in_);
+    glow = mix(glow, uHb * (0.02 + l2 * (0.16 + 0.25 * beat * uInt) + uMood.w * (0.1 + 0.3 * beat) * (0.35 + l2)), in_);
     float turn = fract(atan(d.x * 0.62, d.y) / TAU + 1.0);
     float rim = sdown(0.0, fw, abs(e + 0.12) - 0.035);
     float ticks = step(0.12, abs(fract(turn * 48.0) - 0.5));
@@ -840,7 +832,7 @@ void main() {
   float a = iCar.y + dirn * uDrive * iCar.z;
   vec2 p = z ? vec2(iCar.x + dirn * 0.17, a) : vec2(a, iCar.x - dirn * 0.17);
   p = near(p);
-  vec3 b = position * vec3(0.055, 0.055, 0.11); b.y += 0.012;
+  vec3 b = position * vec3(0.07, 0.07, 0.14); b.y += 0.012;
   if (position.y > 0.5) b.z *= 0.6;
   float bus = step(0.9, fract(iCar.w * 13.0)); b *= vec3(1.0 + 0.3 * bus, 1.0 + 1.0 * bus, 1.0 + 1.4 * bus);
   vL2 = position; vec3 n = normal;
@@ -887,7 +879,7 @@ void main() {
   float front = vQ.y > 0.0 ? pow(max(1.0 - vQ.y, 0.0), 2.0) : 0.0;
   float back = vQ.y <= 0.0 ? pow(max(1.0 + vQ.y, 0.0), 2.0) * exp(-vQ.x * vQ.x * 9.0) : 0.0;
   vec3 c = fract(vSeed * 5.0) < 0.5 ? uHb : mix(uHb, uHa, 0.6);
-  gl_FragColor = vec4((uHa * front * 0.4 + c * back * 0.75) * x * vUp * (0.35 + 0.65 * uMood.x), 1.0);
+  gl_FragColor = vec4((uHa * front * 0.4 + c * back * 0.75) * x * vUp * (0.6 + 0.4 * uMood.x), 1.0);
 }`;
 
 /** The people on the roofs: they come with the party and jump on the beat. */
@@ -1029,6 +1021,7 @@ void main() {
   float edge = -(texture2D(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5)).r - 0.5) * 0.25;
   float top = smoothstep(0.55, 0.9, n.y), side = clamp(vP.z / 0.35, -1.0, 1.0);
   float fw = max(fwidth(q.x), 1e-5);
+  vec3 face = mix(uHa, vec3(1.0), 0.5 * (1.0 - min(uHa.x, min(uHa.y, uHa.z))));
   vec3 glass = mix(uHc, uHb, 0.5 + 1.6 * q.y) * 0.09 + uHa * 0.02;
   vec2 pg = abs(fract(q * 24.0) - 0.5), pw = max(fwidth(q) * 24.0, vec2(1e-3));
   float panel = max(smoothstep(0.5 - 1.5 * pw.x, 0.5, pg.x), smoothstep(0.5 - 1.5 * pw.y, 0.5, pg.y)) * smoothstep(0.012, 0.03, edge) * sdown(0.2, 0.5, pw.x);
@@ -1036,7 +1029,7 @@ void main() {
   float rim = sdown(0.009, 0.009 + max(fw * 1.5, 0.003), edge);
   float inner = sdown(0.01, 0.045, edge) * (1.0 - rim);
   vec3 roof = glass + uHb * panel * 0.08 + uHa * sheen * (0.12 + 0.2 * uInt) * (1.0 - rim)
-    + uHa * rim * uGlow.x + mix(uHb, uHa, 0.55) * inner * (0.3 + 0.7 * uGlow.w) + uHa * (0.1 + 0.3 * uGlow.w) * (0.75 + 1.2 * q.y) * (1.0 - rim);
+    + mix(uHa, face, 0.45) * rim * uGlow.x + mix(uHb, face, 0.75) * inner * (0.36 + 0.7 * uGlow.w) + face * (0.16 + 0.3 * uGlow.w) * (0.75 + 1.2 * q.y) * (1.0 - rim);
   float slit = sdown(0.05, 0.18, abs(side + 0.1));
   float wx = q.x * 90.0 + q.y * 90.0;
   float win = step(0.6, fract(wx)) * step(0.8, hash11(floor(wx) + floor(uClock) * 7.1)) * step(abs(side - 0.5), 0.16) * sdown(0.25, 0.6, fwidth(wx));
@@ -1094,7 +1087,7 @@ void main() {
 
 /** The searchlights. */
 const BEAM_VS = SHARED + /* glsl */ `
-attribute vec4 iLot; attribute vec4 iMast; // offset x, z, seed, -
+attribute vec4 iLot; attribute vec4 iMast; // offset x, z (a big one: which corner of the square), seed, 1: a big one
 uniform vec3 uSee; uniform vec2 uBeams; // how bright, how wild
 varying vec2 vQ; flat varying float vSeed; varying float vA;
 void main() {
@@ -1102,13 +1095,21 @@ void main() {
   vec2 at = near(iLot.xy) + iMast.xy;
   vec3 foot = vec3(at.x, st.x, at.y);
   float s = iMast.z, a = s * TAU + uClock * TAU / 16.0 * (s < 0.5 ? 1.0 : -1.0), lean = 0.28 + 0.2 * sin(uClock * TAU / 32.0 + s * 30.0);
+  bool big = iMast.w > 0.5;
+  if (big) { // from a corner of the square, out and up, swinging over two bars
+    vec2 c = iMast.xy * (vec2(uSquare.z, uSquareD) + 0.55);
+    at = uSquare.xy + uSquareB.xy * c.x + vec2(-uSquareB.y, uSquareB.x) * c.y;
+    foot = vec3(at.x, 0.05, at.y);
+    vec2 o = uSquareB.xy * iMast.x + vec2(-uSquareB.y, uSquareB.x) * iMast.y * 0.5;
+    a = atan(o.y, o.x) + 0.5 * sin(uClock * TAU / 8.0 + s * TAU); lean = 0.42 + 0.16 * sin(uClock * TAU / 16.0 + s * 9.0);
+  }
   vec3 d = normalize(vec3(cos(a) * lean, 1.0, sin(a) * lean));
-  float len = 12.0;
+  float len = big ? 17.0 : 12.0;
   vec3 side = cross(d, uSee); side *= inversesqrt(max(dot(side, side), 1e-4));
   vQ = vec2(position.x, position.y);
-  float along = position.y * len, wide = 0.035 + along * 0.05;
+  float along = position.y * len, wide = big ? 0.12 + along * 0.1 : 0.045 + along * 0.06;
   vec3 w = foot + d * along + side * position.x * wide;
-  vSeed = s; vA = uBeams.x * smoothstep(s * 0.7, s * 0.7 + 0.3, uBeams.x) * step(0.4, st.x) * standing(at);
+  vSeed = s; vA = uBeams.x * smoothstep(s * 0.7, s * 0.7 + 0.3, uBeams.x) * standing(at) * (big ? uSquare.w * 1.3 : step(0.4, st.x));
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 const BEAM_FS = /* glsl */ `
@@ -1206,6 +1207,12 @@ function lerp(a: number, b: number, k: number): number { return a + (b - a) * k;
 function wrap(d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); }
 function approach(cur: number, target: number, rate: number, dt: number): number { return cur + (target - cur) * (1 - Math.exp(-dt * rate)); }
 function hash(n: number): number { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
+
+/** How far the drop's wave has run, `b` beats into the drop: it starts on the second beat, when the flash is gone, and goes a step a beat. */
+function dropWave(b: number): number {
+  const t = b - 1, k = Math.floor(t);
+  return t < 0 ? -9 : 6 * (k + 1 - Math.pow(1 - (t - k), 2.2)) + 0.5 * (t - k);
+}
 
 /** A box from the ground up: x and z -1..1, y 0..1, no floor. */
 function boxGeometry(): THREE.BufferGeometry {
@@ -1344,6 +1351,7 @@ export class IsoCity implements Scene {
   private sight = 0;              // where the camera is going
   private seen: number[] = [];    // and where it has just been
   private drive = 0;
+  private dark = 0;               // how many streets have gone dark in the outro
   private crowd = 0;              // how many people have come to the square
   private climb = 0;              // the step the build stands on
   private grown = Infinity;       // how many buildings the intro has pushed up
@@ -1358,6 +1366,7 @@ export class IsoCity implements Scene {
   private mistX = 0;
   private fired: number[] = Array.from({ length: SHELLS }, function () { return NaN; });
   private live: number[] = Array.from({ length: SHELLS }, function () { return 0; });
+  private sky = Array.from({ length: SHELLS }, function () { return new THREE.Vector4(); }); // where each shell went up (x, z), its colour, its size
   private R = new THREE.Vector3(); private Up = new THREE.Vector3(); private F = new THREE.Vector3();
   private m4 = new THREE.Matrix4(); private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3();
 
@@ -1466,6 +1475,7 @@ export class IsoCity implements Scene {
     const tex = function (b: number): number[] { const q = plan.buildings[b]; return [q.x, q.z, (b % STATE_W + 0.5) / STATE_W, (Math.floor(b / STATE_W) + 0.5) / STATE_H]; };
     const stand = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0);
     const bl: number[] = [], bm: number[] = [];
+    [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(function (c, i) { bl.push(0, 0, 0, 0); bm.push(c[0], c[1], i / 4 + 0.06, 1); });
     plan.masts.slice(0, 40).forEach(function (m) { bl.push.apply(bl, tex(m[0])); bm.push(m[1], m[2], rnd(), 0); });
     add(instanced(stand, { iLot: [bl, 4], iMast: [bm, 4] }, bm.length / 4), material(BEAM_VS, BEAM_FS, Object.assign({ side: THREE.DoubleSide }, light)), 12);
     const sl: number[] = [], sp: number[] = [];
@@ -1500,11 +1510,12 @@ export class IsoCity implements Scene {
   }
 
   /** The next sight: the nearest one that is some way off and that it has not just seen. */
-  private setOut(): void {
+  private setOut(party: boolean): void {
     let best = 1e9, at = this.sight;
     this.plan.sights.forEach((q, i) => {
       const d = Math.hypot(wrap(q[0] - this.panX), wrap(q[1] - this.panZ));
-      if (d > 5 && d < best && this.seen.indexOf(i) < 0) { best = d; at = i; }
+      const far = party && q[2] ? d * 0.5 : d;
+      if (d > 5 && far < best && this.seen.indexOf(i) < 0) { best = far; at = i; }
     });
     this.sight = at;
     this.seen.push(at);
@@ -1528,8 +1539,8 @@ export class IsoCity implements Scene {
       breakdown: { zoom: 8.8, elev: 0.52, night: 1, dawn: 0, lit: 0.12 + 0.8 * ease(Math.max(p, s.beatsIn / 64)), tall: 0, ship: 0.38, sx: 0, sy: -0.03, land: 1, beams: 0, drive: 0.7, pan: 0, mist: 0 },
       build: { zoom: lerp(9.2, 10, p), elev: lerp(0.52, 0.55, p), night: 1, dawn: 0, lit: 0.92, tall: this.climb, ship: 0.38, sx: 0, sy: -0.04, land: 1, beams: ease(0.25 + p), drive: 1 + p, pan: 0, mist: 0 },
       drop: { zoom: 13.5, elev: 0.62, night: 1, dawn: 0, lit: 0.95, tall: 0.75 + 0.15 * more, ship: 0.86, sx: 0, sy: 0.02, land: 0, beams: 0.7, drive: 1.6, pan: 0.4, mist: 0 },
-      peak: { zoom: [10.5, 7.6, 12.4, 8.8][v & 3], elev: [0.62, 0.68, 0.62, 0.58][v & 3], night: 1, dawn: 0, lit: 0.62, tall: 0.75 + 0.15 * more, ship: 0.42, sx: 0.12 * sway, sy: 0.2, land: 0, beams: 0.45, drive: 1.4, pan: 1.1, mist: 0 },
-      outro: { zoom: 11.5, elev: 0.6, night: 0.72, dawn: ease(0.25 + p), lit: 0.9, tall: 0.6, ship: 0.28, sx: 0.1 * sway, sy: 0.16 + 0.03 * sway2, land: 0, beams: 0, drive: 0.35, pan: 0.45, mist: 1 },
+      peak: { zoom: [10.5, 7.6, 12.4, 8.8][v & 3], elev: [0.62, 0.68, 0.62, 0.58][v & 3], night: 1, dawn: 0, lit: 0.55, tall: 0.75 + 0.15 * more, ship: 0.42, sx: 0.12 * sway, sy: 0.2, land: 0, beams: more > 0 ? 0.95 : 0.45, drive: 1.4, pan: 1.1, mist: 0 },
+      outro: { zoom: 11.5, elev: 0.6, night: 0.96, dawn: 0.32 * ease(p), lit: 0.95, tall: 0.6, ship: 0.28, sx: 0.1 * sway, sy: 0.16 + 0.03 * sway2, land: 0, beams: 0, drive: 0.35, pan: 0.45, mist: 1 },
     };
     return looks[s.chapter];
   }
@@ -1582,10 +1593,11 @@ export class IsoCity implements Scene {
     this.lastJ = j;
     const v = f.variant;
     // each phrase it sets out for the nearest sight it has not just seen, pushed on by the beat, and stays round it
-    if (first || v !== this.variant) this.setOut();
+    if (first || v !== this.variant) this.setOut(ch === 'peak');
     this.variant = v;
     const to = this.plan.sights[this.sight];
-    const ex = wrap(to[0] + 1.6 * Math.sin(f.t * 0.19) - this.panX), ez = wrap(to[1] + 1.6 * Math.sin(f.t * 0.23 + 2) - this.panZ), far = Math.hypot(ex, ez);
+    const below = 0.17 * zoom / Math.sin(L.elev), sa = Math.sin(this.az), ca = Math.cos(this.az); // it looks past the sight, which then stands below the logo
+    const ex = wrap(to[0] - sa * below + 1.3 * Math.sin(f.t * 0.19) - this.panX), ez = wrap(to[1] - ca * below + 1.3 * Math.sin(f.t * 0.23 + 2) - this.panZ), far = Math.hypot(ex, ez);
     if (far > 1e-3) {
       const go = Math.min(far, ds * L.pan * (0.12 + 0.95 * ease(far / 6))) / far;
       this.panX += ex * go; this.panZ += ez * go;
@@ -1652,7 +1664,7 @@ export class IsoCity implements Scene {
     const det = a11 * a22 - a12 * a21;
     u.uShipMat.value.set(a22 / det, -a12 / det, -a21 / det, a11 / det);
     ax.set(lx - tx, hover, lz - tz);
-    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.72 : ch === 'peak' ? 0.58 : 0.45, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
+    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.72 : ch === 'breakdown' || ch === 'build' ? 0.4 : 0.6, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
 
     // ---- The camera's own matrices ----
     const cam = this.camera;
@@ -1677,6 +1689,8 @@ export class IsoCity implements Scene {
     const rw = [u.uWaveA.value, u.uWaveB.value];
     for (let i = 0; i < 2; i++) rw[i].set(gx, gz, this.ring[i] * 8, this.ringPow[i] * Math.exp(-this.ring[i] * 1.1));
 
+    if (ch === 'drop' && s.beatsIn >= 1 && s.beatsIn < 9) rw[1].set(gx, gz, dropWave(s.beatsIn), 1.5);
+
     // ---- Its own exit and entrance: a front round the logo; the city stands inside it ----
     const fallen = f.own ? clamp01(f.exit > 0 ? f.exit : 1 - f.arrive) : 0;
     const reach = 0.5 * Math.hypot(zoom * this.aspect, zoom / sE) + 9;
@@ -1690,11 +1704,12 @@ export class IsoCity implements Scene {
     const breath = ch === 'build' && s.toDrop !== null && s.toDrop < 1 ? ease((1 - s.toDrop) * 6) : 0;
 
     // ---- The buildings ----
-    this.raise(f, first, land, hover, half * deep, sE, cE, breath);
+    this.raise(f, first, land, hover, half * deep, sE, cE, breath, newBeat);
 
     // ---- The light ----
     this.daylight(f, hit, int);
-    u.uStreetCol.value.multiplyScalar(1 - 0.85 * breath);
+    u.uStreetCol.value.multiplyScalar((1 - 0.85 * breath) * (ch === 'drop' ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1));
+    u.uSunCol.value.multiplyScalar(1 - 0.9 * fallen); u.uSkyCol.value.multiplyScalar(1 - 0.7 * fallen);
 
     // ---- The rest ----
     this.drive = (this.drive + dt * bps * L.drive * 1.1) % (CITY * 4);
@@ -1725,7 +1740,7 @@ export class IsoCity implements Scene {
   }
 
   /** Every building's texel: where its spring takes its height, its windows, its neon, its party. */
-  private raise(f: Frame, first: boolean, land: number, hover: number, deepHalf: number, sE: number, cE: number, breath: number): void {
+  private raise(f: Frame, first: boolean, land: number, hover: number, deepHalf: number, sE: number, cE: number, breath: number, step: boolean): void {
     const a = f.audio, s = f.story, ch = s.chapter, L = this.look, st = this.state, B = this.plan.buildings;
     const dt = f.dt > 0 ? f.dt : 0, tx = this.panX, tz = this.panZ, int = clamp01(a.intensity);
     const ph = clamp01(a.beatPhase), bn = Math.floor(a.beatPos);
@@ -1737,10 +1752,9 @@ export class IsoCity implements Scene {
     this.swing = first ? swing : approach(this.swing, swing, 3, dt);
     const amp = this.swing;
     const env = Math.exp(-ph * 5) * (1 - Math.exp(-ph * 30)) * 1.5 * (0.4 + 0.6 * int) * amp;
-    // the drop's wave: out from the logo a step a beat, over the edges of the picture inside a bar
+    // the drop's wave: out from the logo a step a beat, past the edges of the picture inside two bars
     const inDrop = ch === 'drop' ? s.beatsIn : ch === 'peak' ? 99 : -1;
-    const wb = Math.floor(inDrop), wf = inDrop - wb;
-    const wave = inDrop < 0 ? -9 : 8 * (wb + 1 - Math.pow(1 - wf, 2.2)) + 0.5 * wf;
+    const wave = inDrop < 0 ? -9 : dropWave(inDrop);
     const sq = this.square, cq = Math.cos(sq.yaw), sqn = Math.sin(sq.yaw), W = this.u.uShip.value.w;
     const hw = W + 0.7, hd = deepHalf * 0.25 + 0.7, tan = sE / cE; // the square's half sizes
     const cs = Math.max(0.2, Math.cos(sq.yaw - this.az)), ss = Math.sin(sq.yaw - this.az), vx = Math.sin(this.az), vz = Math.cos(this.az);
@@ -1751,14 +1765,17 @@ export class IsoCity implements Scene {
       return hi < lo ? -99 : hi;
     };
     const fr = this.u.uFrontC.value;
-    const dark = ch === 'outro' ? clamp01(s.p * 1.08 + s.beatsIn / 256) * 24 : 0;
-    const kL = 1 - Math.exp(-dt * 1.5), kN = 1 - Math.exp(-dt * 10), kNd = 1 - Math.exp(-dt * 0.8);
+    if (ch !== 'outro') this.dark = 0; else if (step || first) this.dark = Math.floor(clamp01(s.p * 1.08 + s.beatsIn / 256) * 24);
+    const dark = this.dark;
+    const phrase = Math.floor(a.beatPos / 16) % 4096, share = s.drops > 1 ? 0.42 : 0.3, kP = 1 - Math.exp(-dt * 2.5);
+    const kL = 1 - Math.exp(-dt * (ch === 'outro' ? 6 : 1.5)), kN = 1 - Math.exp(-dt * 10), kNd = 1 - Math.exp(-dt * 0.8);
     for (let i = 0; i < B.length; i++) {
       const b = B[i];
       const dx = wrap(b.x - tx), dz = wrap(b.z - tz), wx = tx + dx, wz = tz + dz;
       // the intro: out from the middle, one after another
       const up = b.turn < this.grown ? 1 : 0;
-      let h = b.h * up * (1 + L.tall * b.climb * 1.55);
+      const ring = b.climb > 0.2 && L.tall > 0 ? ease((16 - Math.hypot(wrap(b.x - sq.x), wrap(b.z - sq.z))) / 9) : 0; // round the square they climb highest
+      let h = b.h * up * (1 + L.tall * (b.climb * 1.2 + ring * 0.25)) + up * L.tall * ring * (1.3 + 1.3 * b.order);
       // the square the logo comes down on, and nothing in front of it that would hide it
       if (land > 0.001) {
         const ox = wrap(b.x - sq.x), oz = wrap(b.z - sq.z);
@@ -1784,17 +1801,20 @@ export class IsoCity implements Scene {
       const nT = ch === 'outro' ? 0.1 : ch === 'drop' || ch === 'peak' ? hitBy : 0;
       b.neon = first ? nT : b.neon + (nT - b.neon) * (nT > b.neon ? kN : kNd);
       b.party = first ? this.party * hitBy : b.party + (this.party * (ch === 'drop' || ch === 'peak' ? hitBy : 1) - b.party) * (this.party * hitBy > b.party ? kN : kNd);
+      const lT = ch === 'outro' ? 1 : hash(i * 7.31 + phrase * 3.7) < share ? 1 : 0.2;
+      b.lead = first ? lT : b.lead + (lT - b.lead) * kP;
       let lit = L.lit * (0.22 + 0.62 * b.order);
       if (ch === 'outro' && (b.street * 7 + 5) % 24 < dark) lit = 0.035 + 0.05 * b.order;
       b.lit = first ? lit : b.lit + (lit - b.lit) * kL;
-      const q = (d - wave) / 2.2, bump = inDrop >= 0 && inDrop < 6 ? Math.exp(-q * q) * Math.exp(-inDrop * 0.12) : 0;
+      const q = (d - wave) / 2.4, bump = inDrop >= 1 && inDrop < 12 ? Math.exp(-q * q) * Math.exp(-(inDrop - 1) * 0.07) : 0;
+      const dim = ch === 'drop' && d >= wave ? 0.06 : 1 - 0.93 * breath; // dark until the wave comes by
       let rise = 1;
       if (fr.w > 0) { const e = clamp01((fr.z - Math.hypot(wx - fr.x, wz - fr.y)) / fr.w); rise = e * e * (3 - 2 * e); }
       const o = i * 4;
       st[o] = (b.y * (1 + ((bn + b.beat) % 2 === 0 ? env * b.bounce : 0)) + bump * 0.9 * Math.min(1, b.y)) * rise;
-      st[o + 1] = b.lit * rise * (1 - 0.93 * breath);
-      st[o + 2] = (b.neon + bump * 0.6) * rise;
-      st[o + 3] = b.party * rise;
+      st[o + 1] = b.lit * rise * dim;
+      st[o + 2] = (b.neon * b.lead + bump * 1.5) * rise;
+      st[o + 3] = b.party * (0.3 + 0.7 * b.lead) * rise;
     }
   }
 
@@ -1812,38 +1832,41 @@ export class IsoCity implements Scene {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
     };
     const x = this.tmp, day = (1 - n) * (1 - d);
-    tint(u.uSunCol.value, 1.0, 0.66, 0.38, A, 0.4, 2.1 * day);
+    tint(u.uSunCol.value, 1.0, 0.68, 0.42, A, 0.24, 2.0 * day);
     u.uSunCol.value.add(tint(x, 0.35, 0.5, 0.95, C, 0.45, 0.42 * n * (1 - 0.6 * d))).add(tint(x, 1.0, 0.56, 0.44, B, 0.25, 0.95 * d));
     tint(u.uSkyCol.value, 0.3, 0.5, 0.75, B, 0.45, 0.42 * day);
     u.uSkyCol.value.add(tint(x, 0.1, 0.16, 0.4, C, 0.5, 0.16 * n)).add(tint(x, 0.5, 0.4, 0.62, B, 0.4, 0.2 * d));
     tint(u.uStreetCol.value, 1.0, 0.6, 0.3, B, 0.45, 0.42 * n * (0.75 + 0.35 * hit * int) * (1 - 0.6 * d));
-    tint(u.uMistCol.value, 0.6, 0.52, 0.62, B, 0.28, 0.15 + 0.22 * d);
+    tint(u.uMistCol.value, 0.3, 0.4, 0.75, B, 0.3, 0.07 + 0.16 * d);
     // the light comes from the left, over the viewer's shoulder, and goes round a little with the hours
     const an = this.az + Math.PI * 0.62 + 0.35 * Math.sin(f.t * 0.05), el = 0.85 - 0.45 * d;
     u.uSunDir.value.set(-Math.sin(an) * Math.cos(el), Math.sin(el), -Math.cos(an) * Math.cos(el)).normalize();
   }
 
-  /** The shells: each slot climbs for a beat, bursts on the beat and hangs; more of them after a second drop. */
+  /** The shells: each slot climbs for a beat, bursts on the beat and hangs, beside the logo; after a second drop they go up in pairs. */
   private fireworks(f: Frame, first: boolean): void {
-    const a = f.audio, s = f.story, u = this.u, on = s.chapter === 'peak' || (s.chapter === 'drop' && s.beatsIn > 3);
-    const every = 8, many = s.chapter === 'drop' ? 5 : Math.min(SHELLS, 6 + 2 * Math.max(0, s.drops - 1));
-    const zoom = Math.min(this.look.zoom, 25 / this.aspect), col = [u.uHa.value, u.uHb.value, u.uHc.value];
+    const a = f.audio, s = f.story, u = this.u, big = s.chapter === 'drop', on = s.chapter === 'peak' || (big && s.beatsIn > 5), pairs = s.drops > 1;
+    const every = 8, many = pairs ? SHELLS : 6;
+    const zoom = Math.min(this.look.zoom, 25 / this.aspect), col = [u.uHb.value, u.uHc.value, u.uHa.value];
     const lights: Array<{ i: number; k: number }> = [];
     for (let k = 0; k < SHELLS; k++) {
-      const off = [0, 4, 2, 6, 1, 5, 3, 7, 0, 4][k], pos = a.beatPos + 1 - off; // it climbs for the beat before its own
-      const n = Math.floor(pos / every), age = pos - n * every - 1;
-      if (n !== this.fired[k]) { this.fired[k] = n; this.live[k] = on && !first && k < many ? 1 : 0; }
+      const off = pairs ? [0, 0, 4, 4, 2, 2, 6, 6, 5, 5][k] : [0, 4, 2, 6, 1, 5, 3, 7, 0, 4][k], pos = a.beatPos + 1 - off; // it climbs for the beat before its own
+      const n = Math.floor(pos / every), age = pos - n * every - 1, sky = this.sky[k];
+      if (n !== this.fired[k]) {
+        this.fired[k] = n; this.live[k] = on && !first && k < many ? 1 : 0;
+        const twin = pairs ? k >> 1 : k, r = function (q: number): number { return hash(twin * 17.3 + n * 3.71 + q); };
+        // left and right in turn, clear of the letters: beside a small logo, over and under the big one
+        const side = k % 2 ? 1 : -1, h = 13;
+        const x = side * (big ? 0.12 + 0.34 * r(2) : 0.29 + 0.17 * r(2)) * zoom * this.aspect, y = (big ? 0.4 + 0.06 * r(3) : 0.02 + 0.36 * r(3)) * zoom;
+        const c = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, x).addScaledVector(this.Up, y);
+        c.addScaledVector(this.F, (c.y - h) / -this.F.y);
+        sky.set(c.x, c.z, Math.floor(r(4) * 2.4), (2.6 + 1.6 * r(5)) * zoom / 10 * (pairs ? 1.15 : 1));
+      }
       const sh = u.uShell.value[k], sc = u.uShellCol.value[k];
       if (!this.live[k] || f.own) { sh.w = 99; sc.w = 0; continue; }
-      const r = function (q: number): number { return hash(k * 17.3 + n * 3.71 + q); };
-      const h = 13;
-      // over the city, away from the logo's middle
-      const x = (r(2) - 0.5) * zoom * this.aspect * 0.9, y = (0.02 + 0.46 * r(3)) * zoom;
-      const c = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, x).addScaledVector(this.Up, y);
-      const t = (c.y - h) / -this.F.y; c.addScaledVector(this.F, t);
-      sh.set(c.x, h, c.z, age);
-      const q = col[Math.floor(r(4) * 3)];
-      sc.set(q.x, q.y, q.z, (1.5 + 1.7 * r(5)) * zoom / 10 * (1 + 0.15 * Math.max(0, s.drops - 1)));
+      sh.set(this.panX + wrap(sky.x - this.panX), 13, this.panZ + wrap(sky.y - this.panZ), age);
+      const q = col[sky.z];
+      sc.set(q.x, q.y, q.z, sky.w);
       if (age >= 0 && age < 3) lights.push({ i: Math.exp(-age * 1.6), k });
     }
     lights.sort(function (p, q) { return q.i - p.i; });
@@ -1851,7 +1874,7 @@ export class IsoCity implements Scene {
       const l = lights[i];
       if (!l) { u.uFire.value[i].set(0, 0, 0, 0); continue; }
       const sh = u.uShell.value[l.k], sc = u.uShellCol.value[l.k];
-      u.uFire.value[i].set(sh.x, sh.y, sh.z, l.i * 0.9);
+      u.uFire.value[i].set(sh.x, 9, sh.z, l.i * 1.5);
       u.uFireCol.value[i].set(sc.x, sc.y, sc.z);
     }
   }

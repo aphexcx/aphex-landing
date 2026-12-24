@@ -297,21 +297,26 @@ test('Iso City, build: the towers climb on every bar, and never stand between th
   }
 });
 
-test('Iso City, drop: the logo is as wide as the city through it, and the wave has turned every roof inside a bar', function () {
+test('Iso City, drop: the logo is as wide as the city through it, and after the flash the wave turns every roof, a step a beat', function () {
   const s = city();
   let beat = play(s, 'build', 0, 16);
   assert.ok(mean(channel(s, 2)) < 0.02, 'no neon before the drop');
   let least = 1, mostUp = 0;
+  const turned: number[] = [];
   beat = play(s, 'drop', beat, 16, { each: function (at) {
     if (at > 1) { least = Math.min(least, logoShare(s)); mostUp = Math.max(mostUp, logoShare(s)); }
     const n = channel(s, 2).filter(function (x) { return x > 0.5; }).length / B.length;
-    if (at < 0.4) assert.ok(n < 0.3, 'the wave starts at the logo: ' + n);
-    if (at > 6) assert.ok(n > 0.99, 'every roof has turned: ' + n);
+    if (at < 0.95) { assert.ok(n < 0.01, 'the roofs wait for the flash to go: ' + n); assert.ok(Math.max.apply(null, channel(s, 1)) < 0.1, 'and the city is dark'); }
+    if (at % 1 < 0.03) turned.push(s.state.filter(function (_, k) { return k % 4 === 1; }).filter(function (x) { return x > 0.12; }).length);
   } });
+  for (let i = 2; i < 7; i++) assert.ok(turned[i] > turned[i - 1], 'the lights come back beat by beat: ' + turned);
   assert.ok(least > 0.78 && mostUp < 1.06, 'the logo holds: ' + least + ' to ' + mostUp);
   play(s, 'peak', beat, 24, { length: 64 });
   assert.ok(logoShare(s) < 0.5, 'and goes back to an airship after it');
-  assert.ok(mean(channel(s, 3)) > 0.95, 'the party is on every roof');
+  const party = channel(s, 3), neon = channel(s, 2);
+  assert.ok(party.every(function (x) { return x > 0.3; }), 'the party is on every roof');
+  const lead = neon.filter(function (x) { return x > 0.9; }).length / B.length;
+  assert.ok(lead > 0.2 && lead < 0.4, 'and a few roofs lead it: ' + lead);
 });
 
 test('Iso City: the logo is in the picture on every frame of its way down and up', function () {
