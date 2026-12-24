@@ -405,7 +405,7 @@ uniform vec4 uMist;         // how thick, its height, its drift (x, z)
 
 float sdown(float lo, float hi, float x) { return 1.0 - smoothstep(lo, hi, x); } // 1 below lo, 0 above hi
 vec2 near(vec2 p) { vec2 d = p - uTile.xy; return uTile.xy + d - uTile.z * floor(d * uTile.w + 0.5); } // the copy the camera sees
-float noise2(vec2 p) {
+float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), f.x), f.y);
 }
@@ -517,8 +517,8 @@ float sdLogo(vec2 q) {
 }
 // all the light on a surface but its own
 vec3 lit(vec3 alb, vec3 n, vec3 w, float sun, float ao) {
-  float cloud = noise2(w.xz * 0.11 + uMist.zw * 2.6) * 0.65 + noise2(w.xz * 0.27 + uMist.zw * 3.4) * 0.35;
-  vec3 L = uSunCol * max(dot(n, uSunDir), 0.0) * sun * (1.0 - 0.5 * smoothstep(0.48, 0.66, cloud));
+  float cloud = vnoise(w.xz * 0.11 + uMist.zw * 2.6) * 0.65 + vnoise(w.xz * 0.27 + uMist.zw * 3.4) * 0.35;
+  vec3 L = uSunCol * max(dot(n, uSunDir), 0.0) * sun * (1.0 - 0.5 * smoothstep(0.48, 0.66, cloud)) * mix(1.0, 0.15 + 2.0 * smoothstep(0.8, 5.0, w.y), uMood.y);
   L += uSkyCol * (0.55 + 0.45 * n.y) * ao;
   L += uStreetCol * exp(-max(w.y, 0.0) * 1.7) * (0.75 - 0.35 * n.y);
   for (int i = 0; i < 4; i++) {
@@ -535,7 +535,7 @@ vec3 finish(vec3 col, vec3 w) {
   float deep = exp(-max(w.y, 0.0) * 0.55);
   col = mix(col, uSkyCol * 0.16, deep * 0.35);
   if (uMist.x > 0.001) {
-    float m = noise2(w.xz * 0.35 + uMist.zw) * 0.6 + noise2(w.xz * 0.9 - uMist.zw * 1.7) * 0.4;
+    float m = vnoise(w.xz * 0.35 + uMist.zw) * 0.6 + vnoise(w.xz * 0.9 - uMist.zw * 1.7) * 0.4;
     float f = uMist.x * exp(-max(w.y, 0.0) / uMist.y) * smoothstep(0.15, 0.85, m);
     col = mix(col, uMistCol, clamp(f, 0.0, 0.92));
   }
@@ -578,6 +578,7 @@ void main() {
   vec3 alb = stone(fract(seed * 7.13)), glow = vec3(0.0);
   float ring = rings(vW.xz);
   vec3 hue = fract(seed * 13.7) < 0.4 ? uHb : fract(seed * 13.7) < 0.75 ? uHa : uHc;
+  hue *= 0.5 / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 0.5);
   float beat = exp(-uPhase * 3.5);
   if (kind > 9.5) { // the wheel
     alb = vec3(0.25);
@@ -626,7 +627,7 @@ void main() {
         float in_ = sdown(0.0, fw, d);
         alb = mix(alb, vec3(0.5), sdown(0.04, 0.04 + fw, d));
         alb = mix(alb, uHb * 0.3 + vec3(0.0, 0.08, 0.1), in_);
-        glow += uHb * in_ * (0.08 + 0.5 * night) * (0.7 + 0.5 * noise2(p * 14.0 + uTime * 0.6)) * vSt.y;
+        glow += uHb * in_ * (0.08 + 0.5 * night) * (0.7 + 0.5 * vnoise(p * 14.0 + uTime * 0.6)) * vSt.y;
       } else if (what < 0.32) { // a landing place
         float r = length(p), R = min(h.x, h.y) * 0.62;
         float c = sdown(0.0, fw, abs(r - R) - 0.018);
@@ -634,7 +635,7 @@ void main() {
         alb = mix(alb, vec3(0.7), max(c, H) * 0.8);
       } else if (what < 0.5) { // a garden
         float g = sdown(0.0, fw, max(abs(p.x) - h.x * 0.7, abs(p.y) - h.y * 0.7));
-        alb = mix(alb, (vec3(0.08, 0.17, 0.07) + uHc * 0.06) * (0.6 + 0.9 * noise2(p * 22.0)), g);
+        alb = mix(alb, (vec3(0.08, 0.17, 0.07) + uHc * 0.06) * (0.6 + 0.9 * vnoise(p * 22.0)), g);
       } else if (what < 0.62) { // solar cells
         vec2 q = p / vec2(0.16, 0.1), f = fract(q);
         float cell = span(f.x, 0.06, 0.94, fwidth(q.x)) * span(f.y, 0.1, 0.9, fwidth(q.y)) * sdown(0.0, fw, max(abs(p.x) - h.x * 0.8, abs(p.y) - h.y * 0.8));
@@ -643,7 +644,7 @@ void main() {
     }
     alb = mix(alb, vec3(0.55) * (0.5 + 0.5 * uHa), rim * 0.6);
     // the drop: a line of neon round the roof. The party: its floor is lit, and changes on the beat
-    float line = sdown(0.0, fw, abs(e - 0.07) - 0.016) * step(0.12, min(h.x, h.y));
+    float line = sdown(0.0, fw, abs(e - 0.07) - 0.016) * step(isRound ? 0.15 : 0.24, min(h.x, h.y));
     glow += hue * line * vSt.z * (1.0 + 1.1 * beat);
     if (open > 0.5 && vSt.w > 0.001) {
       vec2 g = vec2(max(floor(h.x * 2.0 / 0.17), 1.0), max(floor(h.y * 2.0 / 0.17), 1.0));
@@ -705,7 +706,7 @@ void main() {
     float fv = max(fwidth(v), 1e-4), fc = max(fwidth(u), 1e-4);
     float top = sdown(0.0, fv, abs(v - 0.028) - 0.013);
     float corner = isRound || fract(seed * 11.0) > 0.45 ? 0.0 : sdown(0.0, fc, abs(hw - abs(u) - 0.014) - 0.01);
-    glow += hue * max(top, corner * 0.6) * vSt.z * (0.9 + 1.0 * beat);
+    glow += hue * max(top, corner * 0.6) * vSt.z * (0.9 + 1.0 * beat) * step(0.24, max(vDim.x, vDim.y));
     glow += uHb * pane * ring * 0.22;
     vec3 body = lit(alb, n, vW, sun, ao);
     vec3 pcol = glass * ao + lit(vec3(0.02), n, vW, sun, ao);
@@ -763,7 +764,7 @@ void main() {
   vec3 alb = mix(bare, vec3(0.12, 0.12, 0.13) + 0.05 * etched, built * 0.7);
   if (lot.y > 0.5 && lot.y < 1.5) { // a park: grass, paths, a pond
     vec2 c = bl - 2.0; float r = length(c);
-    vec3 grass = (vec3(0.05, 0.11, 0.045) + uHc * 0.035) * (0.7 + 0.6 * noise2(w * 9.0));
+    vec3 grass = (vec3(0.05, 0.11, 0.045) + uHc * 0.035) * (0.7 + 0.6 * vnoise(w * 9.0));
     float path = sdown(0.0, fw, abs(r - 1.45) - 0.05) + sdown(0.0, fw, min(abs(c.x - c.y), abs(c.x + c.y)) - 0.06) * step(1.45, r);
     float pond = sdown(0.0, fw, length(c * vec2(1.0, 1.35)) - 0.62 - 0.1 * sin(atan(c.y, c.x) * 3.0));
     vec3 pk = mix(grass, vec3(0.28, 0.24, 0.2), min(path, 1.0));
@@ -781,9 +782,10 @@ void main() {
   float water = sdown(0.4, 0.4 + fw, cx) * smoothstep(0.42, 0.42 + fw, s.y);
   float waves = 0.0;
   if (water > 0.0) {
-    waves = noise2(vec2(w.x * 9.0 + uTime * 0.5, w.y * 2.6 - uTime * 0.35)) * 0.6 + noise2(vec2(w.x * 21.0 - uTime * 0.7, w.y * 6.0 + uTime * 0.3)) * 0.4;
+    waves = vnoise(vec2(w.x * 9.0 + uTime * 0.5, w.y * 2.6 - uTime * 0.35)) * 0.6 + vnoise(vec2(w.x * 21.0 - uTime * 0.7, w.y * 6.0 + uTime * 0.3)) * 0.4;
     alb = mix(alb, uHb * 0.035 + vec3(0.008, 0.02, 0.035), water);
   }
+  alb *= 1.0 - 0.62 * uSquareB.w * bare1 * min(night * 1.4, 1.0);
   float sun = sunlit(vSh);
   vec3 glow = vec3(0.0);
   float ring = rings(w), beat = exp(-uPhase * 3.5);
@@ -1179,7 +1181,7 @@ varying vec2 vQ; varying float vA; flat varying float vSeed;
 ` + SHARED + /* glsl */ `
 void main() {
   float r = dot(vQ, vQ);
-  float n = noise2(vQ * 2.2 + vSeed * 40.0 + vec2(0.0, -uTime * 0.25)) * 0.65 + noise2(vQ * 5.0 - vSeed * 9.0) * 0.35;
+  float n = vnoise(vQ * 2.2 + vSeed * 40.0 + vec2(0.0, -uTime * 0.25)) * 0.65 + vnoise(vQ * 5.0 - vSeed * 9.0) * 0.35;
   float a = vA * sdown(0.0, 1.0, r + (n - 0.5) * 0.9) * 0.6;
   vec3 c = uSkyCol * 0.9 + uSunCol * 0.12 + uStreetCol * 0.1;
   gl_FragColor = vec4(c, clamp(a, 0.0, 1.0));
@@ -1411,7 +1413,7 @@ export class IsoCity implements Scene {
         who.push(rnd(), 0.135 + rnd() * 0.04);
       }
     });
-    const body = [[0, 0, 0.26, 0.85, 0.18], [0, 0.88, 0.2, 0.34, 0.2], [-0.36, 0.55, 0.08, 0.75, 0.08], [0.36, 0.55, 0.08, 0.75, 0.08]];
+    const body = [[0, 0, 0.21, 0.82, 0.15], [0, 0.9, 0.16, 0.32, 0.16], [-0.47, 0.6, 0.055, 0.62, 0.055], [0.47, 0.6, 0.055, 0.62, 0.055], [0, 0.6, 0.5, 0.11, 0.05]];
     const pos: number[] = [], nor: number[] = [], ix: number[] = [];
     body.forEach(function (b) {
       const base = pos.length / 3, p = box.attributes.position, n = box.attributes.normal;
@@ -1637,7 +1639,7 @@ export class IsoCity implements Scene {
     const det = a11 * a22 - a12 * a21;
     u.uShipMat.value.set(a22 / det, -a12 / det, -a21 / det, a11 / det);
     ax.set(lx - tx, hover, lz - tz);
-    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.62 : 0.45, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
+    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.62 : ch === 'peak' ? 0.58 : 0.45, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
 
     // ---- The camera's own matrices ----
     const cam = this.camera;
@@ -1699,7 +1701,7 @@ export class IsoCity implements Scene {
     u.uSquareD.value = half * deep * 0.25;
     u.uSquareB.value.set(Math.cos(this.square.yaw), -Math.sin(this.square.yaw), ch === 'build' ? p : 0, ch === 'intro' ? 1 : approach(u.uSquareB.value.w, 0, 1.2, dt));
     if (first && ch !== 'intro') u.uSquareB.value.w = 0;
-    u.uGlow.value.set(0.85 + 0.6 * hit * int + 0.5 * a.dropFlash, 0.7 + 0.9 * hit * int + (ch === 'build' ? 1.2 * p : 0), -1.6 + 3.2 * a.barPhase, ch === 'drop' ? 0.45 + 0.4 * hit : 0);
+    u.uGlow.value.set(0.85 + 0.6 * hit * int + 0.5 * a.dropFlash, 0.7 + 0.9 * hit * int + (ch === 'build' ? 1.2 * p : 0), -1.6 + 3.2 * a.barPhase, ch === 'drop' ? 0.45 + 0.4 * hit : ch === 'peak' ? 0.22 + 0.2 * hit * int : 0.06);
     u.uFall.value = Math.max(0.6, Math.min(hover, 5.5));
     u.uFallAmt.value = (0.012 + 0.045 * L.night) * (0.4 + 0.6 * hit * int + (ch === 'build' ? p : 0) + (ch === 'drop' ? 5 * Math.exp(-s.beatsIn * 1.2) : 0)) * (1 - 0.7 * land);
     u.uBeams.value.set(L.beams * (1 - breath), 0);
@@ -1795,7 +1797,8 @@ export class IsoCity implements Scene {
       return out;
     };
     const A = full(f.colors.a, u.uHa.value), B = full(f.colors.b, u.uHb.value), C = full(f.colors.c, u.uHc.value);
-    u.uPale.value = Math.min(1, 0.6 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
+    const pale = Math.min(1, 0.6 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
+    u.uPale.value = lerp(1, pale, clamp01((this.shipX - 0.42) / 0.3)); // held back only when it fills the picture
     const tint = function (out: THREE.Vector3, r: number, g: number, b: number, h: THREE.Vector3, k: number, amt: number): THREE.Vector3 {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
     };
