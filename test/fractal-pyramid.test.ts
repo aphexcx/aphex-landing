@@ -432,7 +432,7 @@ test('Fractal Pyramid leaves from any chapter: everything goes into the gift, th
         assert.ok(a.u.uAway.value === 1 && a.look.gift > 1 && a.look.open < 1e-9, chapter + ': the gift is shut at the end');
         // gone, it is dark; about to come in, the gift stands there under the stars
         if (side === 'exit') assert.ok(a.look.dim > 0.999 && a.look.room < 1e-9 && a.look.seam < 1e-9, chapter + ': dark at the end');
-        else assert.ok(a.look.dim < 0.9 && a.look.room > 0.5 && a.look.stars > 0.5, chapter + ': there at the start');
+        else assert.ok(a.look.dim < 0.9 && a.look.room > 0.25 && a.look.stars > 0.5, chapter + ': there at the start');
       }
     }
     assert.deepEqual(read(a), read(b), chapter + ' ' + side + ': called off');

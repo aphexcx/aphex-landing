@@ -705,8 +705,9 @@ void main() {
     vec3 d = vW - cameraPosition;
     float z = dot(d, uFwd);
     vec2 h = vec2(dot(d, uRight), dot(d, uUp)) * uGate.z / max(z, 0.1) - uGateAt;
-    float clear = (1.0 - smoothstep(0.05, 0.9, length(max(abs(h) - uGate.xy, 0.0)) / max(uGate.y, 1e-3))) * (1.0 - smoothstep(-0.1, 0.1, z - uGate.z)) * (1.0 - clamp(uGift.z, 0.0, 1.0));
-    glow *= 1.0 - 0.92 * clear; glass *= 1.0 - 0.85 * clear; a *= 1.0 - 0.95 * clear;
+    // (a soft oval, wider than they are: its rim is not to be seen)
+    float clear = (1.0 - smoothstep(0.55, 2.1, length(h / max(uGate.xy * vec2(1.0, 2.4), vec2(1e-3))))) * (1.0 - clamp(uGift.z, 0.0, 1.0));
+    glow *= 1.0 - 0.90 * clear; glass *= 1.0 - 0.80 * clear; a *= 1.0 - 0.90 * clear;
   }
   vec3 col = glass + glow * (0.75 + 0.55 * uPulse);
   gl_FragColor = vec4(min(col, vec3(9.0)) * uGiftShow, a * uGiftShow);
@@ -1039,7 +1040,7 @@ export function lookOf(s: Told, n: Now): Look {
     L.el = 0.15 - 0.06 * g; L.dist = 16 - 5.2 * g; L.aimY = -0.95;
     L.logo = 0.13; L.logoY = -1.14; L.hot = 0.5 + 1.0 * g; L.swing = 0; L.folds = 0;
     L.gift = 1.15; L.giftY = -1.66; L.seam = Math.max(clamp01(b / 8), 4.8 * clamp01(p * 1.5)); L.etch = 6 * ease((p - 0.2) / 0.75); L.blade = 3.2; L.sheets = 0.42; L.dark = 1 - 0.4 * p;
-    L.bob = 0.05; L.split = 0; L.room = 0.7; L.heart = 0.4; L.floor = 1; L.stars = 0.8; L.nebula = 0.45; L.shafts = 0.10; L.motes = 0.5; L.far = 0.01; L.bloom = 0.65 - 0.2 * ease(L.etch / 6);
+    L.bob = 0.05; L.split = 0; L.room = lerp(0.26, 0.7, g); L.heart = 0.4; L.floor = 1; L.stars = 0.8; L.nebula = 0.45; L.shafts = 0.10; L.motes = 0.5; L.far = 0.01; L.bloom = 0.65 - 0.2 * ease(L.etch / 6);
   } else if (s.chapter === 'groove') {
     // another fold every second beat, until the swarm is whole
     const step = n.at / 2, k = Math.floor(step);
@@ -1110,7 +1111,7 @@ const GONE: Partial<Look> = {
   glass: 0, rainbow: 0, beams: 0, floor: 1, stars: 0.6, nebula: 0.3, room: 0.7, heart: 0.6, shafts: 0.3, glints: 0.2, motes: 0.3, pull: 0.5, scatter: 0, dim: 0, bloom: 0.5,
 };
 /** What lights the gift as it takes everything back; coming in, it is as dark as the story has it. */
-const LIT: Array<keyof Look> = ['seam', 'etch', 'hot', 'blade', 'sheets', 'dark', 'shafts', 'bloom'];
+const LIT: Array<keyof Look> = ['seam', 'etch', 'hot', 'blade', 'sheets', 'dark', 'shafts', 'bloom', 'room'];
 /**
  * The scene's exit at `x` (0..1): everything goes back into the gift, and the gift into the dark. `coming`: its entrance,
  * the same way back, but it begins with the gift standing there unlit under the stars: the page fades it in, and
