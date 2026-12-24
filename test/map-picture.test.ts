@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { buildMap, Correction, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { barOf, clock, correctionOf, picture, scaleOf, sheet, unusable } from '../tools/map-drawing';
@@ -129,6 +130,16 @@ test('the tool makes no folder it then refuses', function () {
   assert.equal(run.status, 2, run.stderr);
   assert.ok(/outside/.test(run.stderr), run.stderr);
   assert.ok(!fs.existsSync(path.join(root, 'dist', 'refused')), 'the folder is there');
+
+  // nor one outside the repo when it refuses the corrections
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maps-')), at = function (name: string): string { return path.join(tmp, name); };
+  const a = madeUp(TRACK, { wave: false });
+  fs.writeFileSync(at('track.json'), JSON.stringify(a));
+  fs.writeFileSync(at('fix.json'), JSON.stringify([{ id: a.id, starts: [{ chapter: 'Drop', bar: 81 }] }]));
+  const no = spawnSync('node', [path.join(root, 'tools', 'map-picture.mjs'), at('track.json'), '--corrections', at('fix.json'), '--out', at('out')], { encoding: 'utf8' });
+  assert.equal(no.status, 1, no.stderr);
+  assert.ok(/no chapter "Drop"/.test(no.stderr), no.stderr);
+  assert.ok(!fs.existsSync(at('out')), 'an empty folder is left');
 });
 
 test('a slip in the corrections file is named', function () {
