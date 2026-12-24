@@ -719,7 +719,7 @@ void main() {
         float line = max(glowLine(-d - w, w, fp), 0.8 * inner);
         cover = max(cover, inner);
         vec3 c = mix(even(neon(route(uHall.w + 0.30 * ring))), even(mix(uColA, neon(uColB), 0.25)), 0.6 * uBody.y);
-        acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.42 + 1.9 * wave) + cover * (0.05 + 0.42 * wave + 0.40 * uBody.y));
+        acc += c * (dp < 0.0 ? 1.0 : T) * Th * lit * fog * edge * (line * (0.42 + 1.9 * wave) + cover * (0.05 + 0.42 * wave + 0.70 * uBody.y));
         Th *= 1.0 - 0.94 * cover * lit * edge;
       }
     } else {
@@ -748,7 +748,7 @@ void main() {
         // the floor itself: a dark mirror with the giant logo's light along its middle
         float sheen = exp(-sq(x * 0.8)) * exp(-0.5 * abs(dp)) * 0.05;
         vec3 c = mix(even(neon(route(uHall.w + 0.30 * ring))), even(mix(uColA, neon(uColB), 0.25)), 0.6 * uBody.y);
-        acc += c * (dp < 0.0 ? 1.0 : T) * lit * fog * (line * (0.42 + 1.9 * wave) + cover * (0.10 + 0.55 * wave + 0.45 * uBody.y) + sheen);
+        acc += c * (dp < 0.0 ? 1.0 : T) * lit * fog * (line * (0.42 + 1.9 * wave) + cover * (0.10 + 0.55 * wave + 0.75 * uBody.y) + sheen);
       }
     }
     // the mirrors' edges: thin rails of light running away from us, and the seams across them
