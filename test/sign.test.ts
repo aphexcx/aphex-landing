@@ -307,34 +307,36 @@ test('Sign: every chapter holds for four minutes: finite, never a dark sign for 
 
 test('Sign: the intro switches the sign on dot by dot, new dots on every beat, until APHEX stands alone; the totem is lifted from among them to its place', function () {
   const s = new Sign();
-  const lit: number[] = [], high: number[] = [];
+  const lit: number[] = [], high: number[] = [], word = art('APHEX', FONT_CHONK);
   let end = '';
   play(s, 32 * 60 / 126 + 0.3, {
     track: [['intro', 32], ['groove', 1e9]],
     each: function (sc, beat, st) {
       if (st.chapter !== 'intro') return;
       const b = Math.floor(beat);
-      let n = 0;
-      for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (isLit(sc, c, r)) n++;
+      let n = 0, sparks = 0;
+      for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) if (isLit(sc, c, r)) { if (word[r][c - 8] === '#') n++; else sparks++; }
+      assert.ok(sparks < 50, 'the other dots only spark: ' + sparks + ' at beat ' + beat.toFixed(2));
       if (beat % 1 > 0.8) { lit[b] = n; high[b] = guts(sc).totem.position.y; }
       if (b === 31 && beat % 1 > 0.9) { end = ''; for (let r = 0; r < ROWS; r++) for (let c = 8; c < 52; c++) end += isLit(sc, c, r) ? '#' : '.'; }
     },
   });
-  for (let b = 1; b < 14; b++) assert.ok(lit[b] > lit[b - 1], 'beat ' + b + ': ' + lit[b] + ' dots, ' + lit[b - 1] + ' the beat before');
+  for (let b = 1; b < 25; b++) assert.ok(lit[b] > lit[b - 1], 'beat ' + b + ': ' + lit[b] + ' of the word\'s dots, ' + lit[b - 1] + ' the beat before');
   assert.ok(lit[0] > 0 && lit[0] < 40, 'a handful on the first beat: ' + lit[0]);
   assert.equal(end, art('APHEX', FONT_CHONK).join(''), 'only the word at the end');
   assert.ok(high[31] - high[1] > 1.5, 'lifted by ' + (high[31] - high[1]).toFixed(2) + ' m');
   for (let b = 2; b < 32; b++) assert.ok(high[b] > high[b - 1] - 0.09, 'never dropped again (its bounce apart), beat ' + b);
 });
 
-/** The number the countdown shows (its letters twice as wide, in the middle), or 0. */
+/** The number the countdown shows (in wide figures, in the middle, three dark columns at least either side), or 0. */
 function numberOn(s: Sign): number {
   for (let n = COUNT_FROM; n >= 1; n--) {
-    const text = String(n), w = text.length * 14 + (text.length - 1) * 2, x0 = Math.floor((COLS - w) / 2);
+    const text = String(n), k = text.length > 1 ? 2 : 3, w = (text.length * 6 - 1) * k, x0 = Math.floor((COLS - w) / 2);
     let same = true;
-    for (let i = 0; i < text.length && same; i++) for (let c = 0; c < 14 && same; c++) for (let r = 0; r < ROWS && same; r++) {
-      if (glyphDot(FONT_CHONK, text.charCodeAt(i), Math.floor(c / 2), r) !== isLit(s, x0 + i * 16 + c, r)) same = false;
+    for (let i = 0; i < text.length && same; i++) for (let c = 0; c < 5 * k && same; c++) for (let r = 0; r < ROWS && same; r++) {
+      if (glyphDot(FONT_STD, text.charCodeAt(i), Math.floor(c / k), r) !== isLit(s, x0 + i * 6 * k + c, r)) same = false;
     }
+    for (let c = 1; c <= 3 && same; c++) for (let r = 0; r < ROWS && same; r++) if (isLit(s, x0 - c, r) || isLit(s, x0 + w - 1 + c, r)) same = false;
     if (same) return n;
   }
   return 0;

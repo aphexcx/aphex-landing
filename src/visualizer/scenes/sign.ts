@@ -666,7 +666,8 @@ vec3 bandLight(vec2 p, vec4 r) {
   x = 0.5 + 0.5 * cos(6.2831853 * x);
   x *= x; x *= x;
   vec4 now = vec4(equal(ivec4(int(uShock.z + 0.5)), ivec4(0, 1, 2, 3))), then = vec4(equal(ivec4(int(uShock.w + 0.5)), ivec4(0, 1, 2, 3)));
-  float w = dot(x, mix(now, then, uTurn));
+  // far off the waves would crowd into grooves: there only their mean is left
+  float w = mix(dot(x, mix(now, then, uTurn)), 0.27, smoothstep(55.0, 150.0, length(p - uCamF.xz)));
   float side = 0.5 + 0.5 * sin(d * 0.09 - b * 0.19634954 + a * 6.2831853);
   return mix(uBandA, uBandB, side) * (0.06 + w) * uGlow.y;
 }
@@ -728,7 +729,7 @@ vec3 wheel(vec3 ro, vec3 rd) {
   float t = (C.z - ro.z) / min(rd.z, -1e-3);
   vec2 q = ro.xy + rd.xy * t - C.xy;
   float r = length(q), px = max(uMisc.x * t, 0.02);
-  if (r > 30.0 && abs(q.x) > 14.0) return vec3(0.0);
+  if ((r > 30.0 && abs(q.x) > 14.0) || ro.y + rd.y * t < 1.5) return vec3(0.0);     // it stands behind the crowd's heads
   float a = atan(q.y, q.x) / 6.2831853 + uStage.w * 0.0016;
   float w = max(0.16, px);
   float rim = exp(-sq((r - 21.0) / w)) + 0.6 * exp(-sq((r - 18.6) / w));
@@ -755,7 +756,6 @@ void main() {
   col += uWashCol * wash * 0.09 * uMisc.z;
   float sheets = haze(rd * 140.0 + vec3(0.0, 0.0, uStage.w * 0.6));
   col += uHazeCol * smoothstep(0.45, 0.95, sheets) * exp(-max(el, 0.0) * 2.2) * 0.07;
-  if (rd.z < -0.2 && el > -0.12 && el < 0.45) col += wheel(rf, rd) * smoothstep(-0.01, 0.01, el + 0.01);
 
   float own = 1.0 - uGlow.z;            // the stage of the hand-held sign: gone once the sign is the stage
   // ---- the stage, 70 m off: its screen with the logo, light towers, the deck, who plays on it ----
@@ -813,7 +813,7 @@ void main() {
     toStage = toStage / max(length(toStage), 1e-4);
     float sa = max(dot(rd, toStage), 0.0);
     float cloud = exp(-(1.0 - sa) * 9.0) * (0.35 + 0.65 * haze(rd * 90.0 + vec3(uStage.w * 0.4, 0.0, 0.0)));
-    st += uWashCol * cloud * 0.55 * (0.75 + 0.25 * uStage.x) * sdown(0.12, 0.55, rd.y);
+    st += uWashCol * cloud * 0.55 * (0.85 + 0.15 * uStage.x) * sdown(0.12, 0.55, rd.y);
     col += st * own * uMisc.z;
   }
 
@@ -823,12 +823,11 @@ void main() {
     gT = max(rf.y - 1.45, 0.02) / -rd.y;
     vec3 p = rf + rd * gT;
     vec2 g = p.xz / 1.7, id = floor(g);
-    // the crowd that nobody could tell apart from here: its tone, its grain, the sign's light on it, the haze over it
-    float grain = mix(0.35 + 1.3 * hash21(floor(p.xz / 0.62)), 1.0, smoothstep(0.3, 1.2, uMisc.x * gT / 0.62 / max(-rd.y, 0.05)));
+    // the crowd that nobody could tell apart from here: its tone, the sign's light on it, the haze over it
     float dB = length(toWorld(p) - uBarW);
     vec3 floorC = (uFogCol * uSignL.z + uStageCol * 0.05) * 0.16 + uSignAvg * uSignL.x * 0.07 / (1.0 + dB * dB * uSignL.y);
     floorC += bandLight(p.xz, vec4(0.5)) * 0.05;
-    floorC = mix(floorC * grain * smoothstep(20.0, 60.0, gT), uFogCol * 0.42, 1.0 - exp(-gT * uSignL.w));
+    floorC = mix(floorC * smoothstep(20.0, 60.0, gT), uFogCol * 0.42, 1.0 - exp(-gT * uSignL.w));
     vec4 h = hash42(id);
     float px = uMisc.x * gT / 1.7, py = px / max(-rd.y, 0.02);
     vec2 q = g - id - 0.5 - (h.xy - 0.5) * 0.5;
@@ -838,9 +837,12 @@ void main() {
     float dotL = exp(-sq(w.x / ax) - sq(w.y / ay)) * (r * r) / (ax * ay);
     float even = 3.14159 * r * r;
     vec3 lc = vec3(0.95, 0.97, 1.0) * uGlow.x * 14.0 * step(h.z, 0.5) + bandLight(p.xz, h) * 22.0;
-    float past = smoothstep(${(FAR_CROWD - 14).toFixed(1)}, ${FAR_CROWD.toFixed(1)}, gT) * step(-62.0 - 400.0 * uGlow.z, p.z) * exp(-gT * 0.0035);
+    float past = smoothstep(${(FAR_CROWD * 0.6).toFixed(1)}, ${FAR_CROWD.toFixed(1)}, gT) * step(-62.0 - 400.0 * uGlow.z, p.z) * exp(-gT * 0.0035);
+    vec3 sky = col;
     col = floorC + lc * mix(dotL, even, smoothstep(0.25, 0.7, py)) * past * (1.0 + 2.0 * ringAt(length(p.xz)));
+    col = mix(col, sky, smoothstep(80.0, 300.0, gT));             // and out into the haze over the horizon
   }
+  if (rd.z < -0.2 && el > -0.3 && el < 0.45) col += wheel(rf, rd);
 
   // ---- beams from the fixtures through the haze, and the lamps they come from ----
   for (int i = 0; i < ${N_BEAMS}; i++) {
@@ -914,7 +916,9 @@ void person() {
   p += dc / max(rc, 1e-3) * 0.95 * exp(-rc * 1.5) * (1.0 - smoothstep(2.4, 4.0, uCamF.y));
   if (aOff.z > 0.5) { p = vec2(0.3, -0.42); gR = vec4(0.4, 0.4, 0.5, 0.05); gQ = vec4(0.4, 0.0, 0.9, 0.99); }
   gDist = length(vec3(p.x, 1.5, p.y) - uCamF);
-  float inSet = aOff.z > 0.5 ? gCarry : step(uGrid.z, gDist) * step(gDist, uGrid.w);
+  // (towards the last of them they thin out, one by one)
+  float last = ${FAR_CROWD.toFixed(1)} * (0.6 + 0.4 * sqrt(fract(gR.w * 57.3)));
+  float inSet = aOff.z > 0.5 ? gCarry : step(uGrid.z, gDist) * step(gDist, uGrid.w) * step(gDist, last);
   // nobody stands on the stage, nor in the camera
   gShown = inSet * step(${(STAGE_Z + 7).toFixed(1)} - 400.0 * uGlow.z, p.y) * step(0.62, max(gDist, aOff.z));
   gH = 0.92 + 0.15 * gR.z;
@@ -937,6 +941,9 @@ void arm(float side) {
   float hands = uDance.y + ringAt(length(gBase.xz)) * 0.8;
   gUp = smoothstep(gQ.y - 0.12, gQ.y + 0.12, hands * 1.24 - 0.12);
   if (side < 0.0) gUp *= step(0.42, gQ.z);
+  // right before us nobody's arm stands across the sign
+  vec2 ln = -uCamF.xz / max(length(uCamF.xz), 1e-3), pc = gBase.xz - uCamF.xz;
+  gUp *= max(smoothstep(0.5, 1.1, abs(pc.x * ln.y - pc.y * ln.x)), smoothstep(5.0, 8.0, gDist));
   if (side > 0.0) gUp = max(gUp, gPhone);
   gS = vec3(side * 0.185, 1.4 * gH, 0.0);
   float sway = sin(6.2831853 * (uGlow.w * 0.125) + gBase.x * 0.13 + gR.x * 1.2);
@@ -982,7 +989,7 @@ varying vec3 vN, vF, vW;
 varying vec4 vC;          // the cloth's or the skin's colour; how much of its own light it has
 varying vec3 vE;          // that light
 varying vec2 vQ;
-varying vec4 vL;          // the place on the person (their own frame), and what it is: 0 cloth, 1 skin, 2 hair, 3 a beach ball
+varying vec4 vL;          // the place on the person (their own frame), and what it is: 0 cloth, 1 skin, 2 hair, 3 a ball, 4 a flag
 void main() {
   person();
   vL = vec4(position + gR.xyz * 3.0, 0.0);
@@ -1031,7 +1038,11 @@ void main() {
     vec3 d1 = unit(gE - gS), d2 = unit(gW - gE);
     vec3 d = unit(mix(d1, d2, smoothstep(0.7, 1.3, t)));
     vec3 n1 = unit(cross(d, vec3(0.31, 0.12, 0.94))), n2 = cross(d, n1);
-    P = (t < 1.0 ? mix(gS, gE, t) : mix(gE, gW, t - 1.0)) + n1 * position.x + n2 * position.y;
+    // a soft elbow: a curve from a little before it to a little past it
+    float el = clamp((t - 0.65) / 0.7, 0.0, 1.0);
+    vec3 e0 = mix(gS, gE, 0.65), e1 = mix(gE, gW, 0.35);
+    vec3 bend = mix(mix(e0, gE, el), mix(gE, e1, el), el);
+    P = (t < 0.65 ? mix(gS, gE, t) : t > 1.35 ? mix(gE, gW, t - 1.0) : bend) + n1 * position.x + n2 * position.y;
     N = n1 * normal.x + n2 * normal.y;
     float sleeve = gQ.z < 0.55 ? 0.5 : gQ.z < 0.8 ? 0.12 : 1.86;
     c = t < sleeve ? cloth : skin;
@@ -1067,8 +1078,10 @@ void main() {
       float ph = k * 5.0 - 6.2831853 * uGlow.w * 0.25 + gR.x * 9.0;
       P.z += sin(ph) * 0.12 * k; P.y += cos(ph * 0.7) * 0.05 * k - 0.12 * k * k;
       N = normalize(vec3(-cos(ph) * 0.6, 0.1, 1.0));
-      c = mix(uBandA, uBandB, step(0.5, fract(position.y * 1.7 + gR.y))) * 0.55;
-    } else c = vec3(0.1);
+      c = mix(uBandA, uBandB, step(0.5, gR.y));
+      vL.w = 4.0;
+    } else c = vec3(0.3);
+    P.y -= 4.0 * smoothstep(3.5, 7.0, uCamF.y);                  // taken down when seen from high up
     P.x += P.y * 0.06 * sin(6.2831853 * uGlow.w * 0.125 + gR.y * 6.0);
   }
   vec3 F = toField(P);
@@ -1102,13 +1115,18 @@ void main() {
   vec3 N = vN / max(length(vN), 1e-4);
   if (dot(N, V) < 0.0) N = -N;
   float nearBy = 1.0 - smoothstep(4.0, 11.0, length(vF - uCamF));
-  vec3 alb = vC.rgb;
+  // the nearest are shapes against the light
+  vec3 alb = vC.rgb * (vL.w < 2.5 ? 1.0 - 0.8 * (1.0 - smoothstep(2.0, 7.0, length(vF - uCamF))) : 1.0);
   if (vC.w < 0.5 && (nearBy > 0.0 || vL.w > 2.5)) {
     if (vL.w < 0.5) {
       // cloth hangs in folds
       vec3 q = vL.xyz * vec3(17.0, 7.0, 17.0);
       vec3 fold = vec3(sin(q.x + 1.7 * sin(q.y * 1.3 + q.z)), 0.35 * sin(q.y * 2.1 + q.x), sin(q.z + 1.9 * sin(q.y * 1.1 - q.x)));
       N = normalize(N + fold * 0.3 * nearBy);
+    } else if (vL.w > 3.5) {
+      // a flag: a white cross in its colour
+      alb = mix(alb, vec3(0.8), max(step(abs(vQ.x - 0.36), 0.07), step(abs(vQ.y - 0.5), 0.1)));
+      nearBy = 0.0;
     } else if (vL.w > 2.5) {
       // a beach ball: six panels, every other one white, and its caps
       float cap = step(0.44, abs(vQ.y - 0.5));
@@ -1126,7 +1144,9 @@ void main() {
   float rim = fres * fres * fres * fres * (vL.w > 1.5 && vL.w < 2.5 ? 1.7 : 1.0);
   // the stage's light from the front: it catches their edges; a little light all round
   float st = dot(N, uStageW);
-  vec3 col = alb * (uFogCol * uSignL.z + uStageCol * 0.1 * max(st * 0.7 + 0.3, 0.0)) * (1.0 - 0.6 * nearBy) + uStageCol * rim * smoothstep(-0.25, 0.7, st) * 0.6;
+  vec3 col = alb * (uFogCol * uSignL.z + uStageCol * 0.1 * max(st * 0.7 + 0.3, 0.0)) + uStageCol * rim * smoothstep(-0.25, 0.7, st) * 0.6;
+  // a ball, a flag: thin, the stage's light comes through them
+  if (vL.w > 2.5) col += alb * (uStageCol * 0.2 * (0.6 + 0.4 * st) + uFogCol * 0.5);
   // the sign's light: from the nearest stretch of the bar, out of the face on this side
   vec3 ba = uBarB - uBarA;
   float s = clamp(dot(vW - uBarA, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
@@ -1173,13 +1193,13 @@ void main() {
   float t = uHops + floor(aSeed.y * 4.0) * 0.25, n = floor(t), u = t - n;
   vec2 p = mix(spot(n), spot(n + 1.0), u);
   float R = (0.2 + 0.18 * aSeed.z) * smoothstep(aSeed.x * 0.8, aSeed.x * 0.8 + 0.2, uBalls);
-  float h = 2.15 + R + (1.6 + 2.2 * aSeed.w) * 4.0 * u * (1.0 - u);
+  float h = 2.15 + R + (0.8 + 0.7 * aSeed.w) * 4.0 * u * (1.0 - u);
   float a = t * 5.0 + aSeed.x * 40.0, ca = cos(a), sa = sin(a);
   vec3 q = position;
   q.yz = vec2(q.y * ca - q.z * sa, q.z * ca + q.y * sa);
   q.xy = vec2(q.x * 0.8 - q.y * 0.6, q.y * 0.8 + q.x * 0.6);
   vN = q; vF = vec3(p.x, h, p.y) + q * R; vW = toWorld(vF);
-  vC = vec4(mix(uBandA, uBandB, step(0.5, aSeed.w)), 0.0); vE = vec3(0.0); vQ = uv; vL = vec4(q, 3.0);
+  vC = vec4(uBandB, 0.0); vE = vec3(0.0); vQ = uv; vL = vec4(q, 3.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }
 `;
@@ -1212,7 +1232,9 @@ void main() {
     float tw = 0.75 + 0.25 * sin(uTime * (0.6 + gR.x) + gR.z * 40.0);
     vCol = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.9, 0.74), step(0.7, gR.w)) * tw * (1.5 + 2.2 * gR.x) * smoothstep(gQ.w, gQ.w + 0.06, uGlow.x * 0.86);
   }
-  vCol *= max(seen, 0.2) * exp(-z * 0.005) * smoothstep(0.5, 1.4, z) * (1.0 + 1.5 * ringAt(length(gBase.xz)));
+  float close = 1.0 - smoothstep(2.0, 9.0, z);               // one close by must not outshine the sign
+  halo *= 1.0 - 0.5 * close;
+  vCol *= (1.0 - 0.55 * close) * max(seen, 0.2) * exp(-z * 0.005) * smoothstep(0.5, 1.4, z) * (1.0 + 1.5 * ringAt(length(gBase.xz)));
   mv.xyz *= 1.0 - 0.06 / z;                                  // in front of the hand that holds it
   mv.xy += vP * R * halo / uPx * -mv.z;
   gl_Position = projectionMatrix * mv;
@@ -1348,7 +1370,7 @@ void main() {
   F.y -= 1.5 * max(t - 0.7, 0.0) * (0.75 + 0.5 * r.x);
   F.xz += vec2(sin(t * 1.3 + r.x * 20.0), cos(t * 1.1 + r.y * 20.0)) * 0.5 * smoothstep(0.6, 2.0, t);
   if (t <= 0.0 || F.y < 1.2) vFade = 0.0;
-  size *= 2.4;
+  size *= 6.0;
 #else
   vec3 b = aSeed.w < 0.45 ? vec3(9.0, 7.0, 9.0) : vec3(46.0, 24.0, 46.0);
   size *= aSeed.w < 0.45 ? 0.75 : 1.9;
@@ -2036,7 +2058,7 @@ export const WAY_NAMES = ['slam', 'scroll', 'one by one', 'colour cycle', 'typin
 const GROOVE_WAYS = [WAY.SLAM, WAY.WAVES, WAY.SCROLL, WAY.ONE_BY_ONE, WAY.LOGO, WAY.CYCLE, WAY.TYPE, WAY.FLASHY];
 const PEAK_WAYS = [WAY.WAVES, WAY.LOGO, WAY.CYCLE, WAY.SLAM, WAY.FLASHY, WAY.SCROLL];
 const BREAK_WAYS = [WAY.BREATHE, WAY.SCROLL_SLOW, WAY.CYCLE_SLOW, WAY.TYPE_SLOW];
-const OUTRO_WAYS = [WAY.THANKS, WAY.CYCLE_SLOW, WAY.YEAR];   // (and the year in the first phrase's second half)
+const OUTRO_WAYS = [WAY.THANKS, WAY.THANKS, WAY.YEAR];   // (and the year in the first phrase's second half)
 
 /** What it says to the crowd as the track winds down, before the year. */
 export const THANKS = 'THANK YOU';
@@ -2143,8 +2165,10 @@ interface Mood {
   sway: number;     // the crowd's slow sway
   phones: number;   // the share of phone lights
   bands: number;    // the wristbands' light
+  logo: number;     // the logo on its screen, quiet while the sign says the name (full while a figure plays instead)
   stage: number;    // the stage's light
   beams: number;    // its beams
+  few: number;      // 1: all but three of them are out
   sign: number;     // the sign's light on the field
   stars: number;
   bubbles: number;
@@ -2152,13 +2176,13 @@ interface Mood {
   balls: number;    // the beach balls
 }
 const MOODS: { [c in Chapter]: Mood } = {
-  intro:     { calm: 0.5, jump: 0.025, hands: 0.04, pump: 0.03, sway: 0.2, phones: 0.05, bands: 0, stage: 0.12, beams: 0.06, sign: 1.7, stars: 0.8, bubbles: 0.08, paper: 0, balls: 0 },
-  groove:    { calm: 0, jump: 0.08, hands: 0.2, pump: 0.06, sway: 0, phones: 0.03, bands: 0, stage: 1, beams: 1, sign: 1.1, stars: 0.12, bubbles: 0.2, paper: 0, balls: 1 },
-  breakdown: { calm: 1, jump: 0, hands: 0.16, pump: 0, sway: 1, phones: 0.6, bands: 0, stage: 0.13, beams: 0.07, sign: 1.4, stars: 1, bubbles: 1, paper: 0, balls: 0 },
-  build:     { calm: 0.35, jump: 0.03, hands: 0.2, pump: 0.05, sway: 0.4, phones: 0.35, bands: 0, stage: 0.35, beams: 0.3, sign: 1.4, stars: 0.4, bubbles: 0.35, paper: 0, balls: 0 },
-  drop:      { calm: 0, jump: 0.22, hands: 1, pump: 0.13, sway: 0, phones: 0.02, bands: 1.5, stage: 1, beams: 1.2, sign: 3.4, stars: 0, bubbles: 0, paper: 1, balls: 0 },
-  peak:      { calm: 0, jump: 0.22, hands: 0.72, pump: 0.13, sway: 0, phones: 0.02, bands: 1.1, stage: 1, beams: 1.1, sign: 1.9, stars: 0, bubbles: 0.06, paper: 0.7, balls: 1 },
-  outro:     { calm: 0.7, jump: 0.02, hands: 0.1, pump: 0.03, sway: 0.7, phones: 0.25, bands: 0, stage: 0.42, beams: 0.28, sign: 1.2, stars: 0.8, bubbles: 0.45, paper: 0, balls: 0 },
+  intro:     { calm: 0.5, jump: 0.025, hands: 0.04, pump: 0.03, sway: 0.2, phones: 0.05, bands: 0, logo: 0, stage: 0.12, beams: 0.06, few: 1, sign: 1.7, stars: 0.8, bubbles: 0.08, paper: 0, balls: 0 },
+  groove:    { calm: 0, jump: 0.08, hands: 0.2, pump: 0.06, sway: 0, phones: 0.03, bands: 0, logo: 0.3, stage: 1, beams: 1, few: 0, sign: 1.1, stars: 0.12, bubbles: 0.2, paper: 0, balls: 1 },
+  breakdown: { calm: 1, jump: 0, hands: 0.16, pump: 0, sway: 1, phones: 0.6, bands: 0, logo: 0, stage: 0.13, beams: 0.07, few: 1, sign: 1.4, stars: 1, bubbles: 1, paper: 0, balls: 0 },
+  build:     { calm: 0.35, jump: 0.03, hands: 0.2, pump: 0.05, sway: 0.4, phones: 0.35, bands: 0, logo: 0.12, stage: 0.35, beams: 0.3, few: 0, sign: 1.4, stars: 0.4, bubbles: 0.35, paper: 0, balls: 0 },
+  drop:      { calm: 0, jump: 0.22, hands: 1, pump: 0.13, sway: 0, phones: 0.02, bands: 1.5, logo: 0, stage: 1, beams: 1.2, few: 0, sign: 3.4, stars: 0, bubbles: 0, paper: 1, balls: 0 },
+  peak:      { calm: 0, jump: 0.22, hands: 0.72, pump: 0.13, sway: 0, phones: 0.02, bands: 1.1, logo: 0, stage: 1, beams: 1.1, few: 0, sign: 1.9, stars: 0, bubbles: 0.06, paper: 0.7, balls: 1 },
+  outro:     { calm: 0.7, jump: 0.02, hands: 0.1, pump: 0.03, sway: 0.7, phones: 0.25, bands: 0, logo: 0, stage: 0.36, beams: 0.3, few: 1, sign: 1.2, stars: 0.8, bubbles: 0.45, paper: 0, balls: 0 },
 };
 const MOOD_KEYS = Object.keys(MOODS.groove) as Array<keyof Mood>;
 
@@ -2524,7 +2548,7 @@ export class Sign extends Base {
     balls.setAttribute('position', new THREE.Float32BufferAttribute(ball.pos, 3));
     balls.setAttribute('uv', new THREE.Float32BufferAttribute(ball.uv, 2));
     balls.setIndex(ball.idx);
-    const NB = 9, bs = new Float32Array(NB * 4);
+    const NB = 4, bs = new Float32Array(NB * 4);
     for (let i = 0; i < bs.length; i++) bs[i] = R();
     balls.setAttribute('aSeed', new THREE.InstancedBufferAttribute(bs, 4));
     balls.instanceCount = NB;
@@ -2566,7 +2590,7 @@ export class Sign extends Base {
     dust.renderOrder = 6;
     this.world.add(dust);
     this.addQuads(mat(CONFETTI_VS, CONFETTI_FS, { transparent: true, depthWrite: false, side: THREE.DoubleSide }), 5200, R, 3);
-    this.addQuads(mat(CONFETTI_VS, CONFETTI_FS, { defines: { CANNON: '' }, transparent: true, depthWrite: false, side: THREE.DoubleSide }), 4200, R, 3);
+    this.addQuads(mat(CONFETTI_VS, CONFETTI_FS, { defines: { CANNON: '' }, transparent: true, depthWrite: false, side: THREE.DoubleSide }), 1400, R, 3);
     this.addQuads(mat(JET_VS, JET_FS, { transparent: true, depthWrite: false }), 260, R, 3);
     this.scene.add(this.world);
 
@@ -2760,9 +2784,11 @@ export class Sign extends Base {
     const glow = 1 - 0.92 * this.dark;
     // the wall is seven times the light of a word: the fur, the haze and the page's bloom take it down to be read
     const wall = chapter === 'drop' ? 1 - 0.6 * smooth(10, 16, beatsIn) : 0;
-    this.bloom = mix(1, 0.42, wall);
-    this.u.uLedGain.value = ((4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * mix(1, 0.4, wall) * (0.75 + 0.25 * peak) + calm * (5.2 + 1.4 * Math.sin(time * 0.9))) * glow;
-    this.u.uDotGain.value = (1.0 + 0.25 * this.flare * peak) * mix(1, 0.72, wall);
+    // (and the countdown's numbers, for the same reason)
+    const counted = chapter === 'build' && toDrop !== null ? 1 - smooth(COUNT_FROM * COUNT_BEATS - 1, COUNT_FROM * COUNT_BEATS, toDrop) : 0;
+    this.bloom = mix(1, 0.16 + 0.4 * Math.exp(-beatsIn * 5), wall) * (1 - 0.6 * counted);
+    this.u.uLedGain.value = ((4.4 + 3.6 * this.flare * peak + 0.8 * bass * peak) * mix(1, 0.17, wall) * (1 - 0.35 * counted) * (0.75 + 0.25 * peak) + calm * (5.2 + 1.4 * Math.sin(time * 0.9))) * glow;
+    this.u.uDotGain.value = (1.0 + 0.25 * this.flare * peak) * mix(1, 0.6, wall) * (1 - 0.45 * counted);
     this.festival(s, at, beatPos, phase, inten, kick, calm, time, f, big, drops, bpm);
     this.u.uCamL.value.copy(this.camera.position);
     this.tm.copy(this.totem.matrixWorld).invert();
@@ -2905,7 +2931,7 @@ export class Sign extends Base {
       }
       case 'drop': {
         // the word across the whole frame; then back and up, and the field opens under it
-        const e = smooth(1.5, 16, beat), st = Math.min(drops, 3);
+        const e = smooth(1, 13, beat), st = Math.min(drops, 3);
         const d = mix(0.61, st === 3 ? 1.5 : 1.22, e);
         const h = st === 2 ? up(3.2) : st === 3 ? up(17) : up(7.5);
         this.put(out, (st === 2 ? 0.42 : st === 3 ? -0.3 : 0.12) * e, d, mix(C.y - 0.17, h, e), 0, mix(-0.02, st === 3 ? -0.34 : -0.2, e), 0, 50, 0);
@@ -3190,7 +3216,7 @@ export class Sign extends Base {
       // a rank of as many as the panel holds with room to march three columns either way, centred
       const n = Math.floor((COLS - ICON_W - 6) / 16) + 1;
       const x0 = Math.floor((COLS - ((n - 1) * 16 + ICON_W)) / 2) + dir * (step * 2 - 3);
-      const shift = Math.min(0, -7 + Math.floor(t * 28));        // drops in a row at a time in the first sixteenth
+      const shift = Math.min(0, -6 + Math.floor(t * 28));        // drops in a row at a time in the first sixteenth
       this.ledColor(this.hue + 0.45, this.paintCol);
       this.flashW = kf * 0.5;
       this.bright = 1;
@@ -3228,7 +3254,7 @@ export class Sign extends Base {
     }
   }
 
-  /** The sign switching on, dot by dot, a handful on every beat; then all but the word's go out again. */
+  /** The sign switching on, dot by dot, a handful on every beat: the word's stay lit, the others only spark. */
   private drawBoot(word: string, p: number, beat: number, phase: number): void {
     const home = Math.floor((COLS - textWidth(word, FONT_CHONK)) / 2);
     const n0 = Math.floor(beat + 1e-6), per = beat > 0.01 ? p / beat : 0;    // the progress of one beat
@@ -3237,12 +3263,11 @@ export class Sign extends Base {
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       const o = DOT_ORDER[r * COLS + c], i = Math.floor((c - home) / 9);
       const own = c >= home && i < word.length && glyphDot(FONT_CHONK, word.charCodeAt(i), (c - home) - i * 9 > 7 ? 7 : (c - home) - i * 9, r) && (c - home) - i * 9 < 8;
-      const on = 0.03 + 0.52 * o * o * 0.6 + 0.2 * o, off = 0.56 + 0.32 * DOT_ORDER[((r * COLS + c) * 7 + 11) % (COLS * ROWS)];
+      const on = 0.01 + 0.8 * o;
       if (now < on) continue;
-      const fresh = was < on ? Math.exp(-phase * 3) : 0;                     // this beat's own: white first
-      let k = own ? 0.55 + 0.4 * smooth(0.5, 0.9, p) : 0.3 + 0.25 * hashN(r * COLS + c + n0 * 31);
-      if (!own && now >= off) k *= was >= off ? 0 : 1 - smooth(0, 0.7, phase);
-      k = k * (0.8 + 0.2 * pulse) + fresh * 0.7;
+      const age = was < on ? phase : 1 + Math.floor((was - on) / Math.max(per, 1e-6)) + phase;   // beats since its own came on
+      const fresh = age < 1 ? Math.exp(-age * 3) : 0;                        // this beat's own: white first
+      const k = (own ? 0.5 + 0.4 * smooth(0.6, 0.95, p) : 0.5 * Math.max(0, 1 - age / 1.6)) * (0.8 + 0.2 * pulse) + fresh * 0.7;
       if (k <= 0.004) continue;
       this.gradBase = this.hue + (own ? 0 : 0.35 * (hashN(o * 977) - 0.5));
       this.gradStep = 0.004;
@@ -3294,30 +3319,31 @@ export class Sign extends Base {
     }
   }
 
-  /** The countdown to the drop: a number two beats long, in letters twice as wide, and a fuse each side of it. */
+  /** The countdown to the drop: a number two beats long, in wide figures of the thin font (its holes are two rows high:
+   *  a number stays a number in the glare), and a fuse each side of it. */
   private drawCount(n: number, toDrop: number): void {
     const gone = 1 - clamp(toDrop / COUNT_BEATS - (n - 1), 0, 1);             // through this number, 0..1
-    const text = String(n), k = 2;
-    const glyph = 7 * k, w = text.length * glyph + (text.length - 1) * k, x0 = Math.floor((COLS - w) / 2);
+    const text = String(n), k = text.length > 1 ? 2 : 3;
+    const glyph = 5 * k, w = text.length * glyph + (text.length - 1) * k, x0 = Math.floor((COLS - w) / 2);
     const heat = 1 - (n - 1) / COUNT_FROM;
     const slam = Math.exp(-gone * 7);
     this.gradStep = 0;
     this.gradBase = this.hue + 0.3 * heat;
-    this.flashW = Math.min(1, 0.25 + 0.6 * heat + slam);
+    this.flashW = Math.min(1, 0.6 + 0.4 * heat + slam);
     this.bright = 0.72 + 0.28 * slam + 0.1 * heat;
     for (let i = 0; i < text.length; i++) for (let c = 0; c < glyph; c++) for (let r = 0; r < ROWS; r++) {
-      if (glyphDot(FONT_CHONK, text.charCodeAt(i), Math.floor(c / k), r)) this.paintGrad(0, x0 + i * (glyph + k) + c, r);
+      if (glyphDot(FONT_STD, text.charCodeAt(i), Math.floor(c / k), r)) this.paintGrad(0, x0 + i * (glyph + k) + c, r);
     }
-    const side = x0 - 2, left = side * (1 - gone);
+    const side = x0 - 4, left = side * (1 - gone);
     for (let c = 0; c < side; c++) {
       const lit = clamp(left - c, 0, 1), spark = Math.exp(-Math.pow((left - c - 0.5) / 1.1, 2));
       for (let r = 1; r < ROWS - 1; r++) {
         const taper = Math.abs(r - 3) <= 2 ? 1 : 0;
         this.flashW = Math.min(1, spark);
-        this.bright = taper * (lit * (0.32 + 0.25 * heat) + spark * 0.8) * (Math.abs(r - 3) === 2 ? 0.55 : 1);
+        this.bright = taper * (lit * (0.2 + 0.2 * heat) + spark * 0.6) * (Math.abs(r - 3) === 2 ? 0.55 : 1);
         if (this.bright < 0.01) continue;
-        this.paintGrad(0, x0 - 2 - c, r);
-        this.paintGrad(0, x0 + w + 1 + c, r);
+        this.paintGrad(0, x0 - 5 - c, r);
+        this.paintGrad(0, x0 + w + 4 + c, r);
       }
     }
   }
@@ -3403,9 +3429,9 @@ export class Sign extends Base {
         break;
       case WAY.WALL: this.drawWall(word, Math.max(0, fin(s.beatsIn)), phase); break;
       case WAY.THANKS: {
-        // two letters a beat, then held, warm, a breath on every beat
-        const n = Math.min(THANKS.length, Math.floor(pb * 2) + 1);
-        for (let i = 0; i < n; i++) this.charFlash[i & 15] = Math.exp(-(pb * 2 - i) * 1.6);
+        // two letters a beat the first time (after it, all at once), then held, warm, a breath on every beat
+        const again = beat >= 16, n = again ? THANKS.length : Math.min(THANKS.length, Math.floor(pb * 2) + 1);
+        for (let i = 0; i < n; i++) this.charFlash[i & 15] = Math.exp(-(again ? pb : pb * 2 - i) * 1.6);
         this.gradBase = hue - beatPos * 0.01; this.gradStep = 0.005;
         this.bright = 0.74 + 0.18 * Math.exp(-phase * 4);
         this.flashW = 0.2;
@@ -3478,7 +3504,10 @@ export class Sign extends Base {
         if (phase < 0.5) {
           const cx = x0 + n * 6;
           const k = this.bright;
-          for (let i = 0; i < 5; i++) for (let r = 0; r < ROWS; r++) px.dot(cx + i, r, 0.9 * k, 0.9 * k, 0.95 * k);
+          if (slowly) this.bright = 0.4;      // in a breakdown it glows in the word's own colour
+          for (let i = 0; i < 5; i++) for (let r = 0; r < ROWS; r++) {
+            if (slowly) this.paintGrad(0, cx + i, r); else px.dot(cx + i, r, 0.9 * k, 0.9 * k, 0.95 * k);
+          }
         }
         break;
       }
@@ -3555,9 +3584,9 @@ export class Sign extends Base {
     lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.3), 0.11, u.uFillCol.value);
     u.uFillCol.value.multiplyScalar((0.55 + 0.45 * M.stage) * (1 - 0.85 * this.dark));
     lumCap(this.tc.copy(C.c), 0.3, u.uAmbF.value);
-    u.uAmbF.value.multiplyScalar(0.05);
+    u.uAmbF.value.multiplyScalar(0.05 * (0.35 + 0.65 * M.stage));
     lumCap(this.tc.copy(C.c).lerp(C.b, 0.3), 0.14, u.uHazeCol.value);
-    u.uHazeCol.value.multiplyScalar(0.45 + 0.55 * M.stage + 0.4 * this.hit);
+    u.uHazeCol.value.multiplyScalar(0.45 + 0.55 * M.stage);
     u.uFogCol.value.copy(u.uHazeCol.value).multiplyScalar(0.55 * (1 - 0.8 * this.dark));
     lumCap(this.tc.copy(C.b).lerp(C.c, 0.4), 0.11, u.uWashCol.value);
     u.uWashCol.value.multiplyScalar(0.7 + 0.3 * peak + 0.25 * kick * peak);
@@ -3571,8 +3600,8 @@ export class Sign extends Base {
     u.uStageW.value.set(mix(STAGE_X / 70, 0, big), 0.18, -1).normalize();
     // while a figure plays and the word is off the bar, the stage's logo carries the name
     this.logoBoost += ((this.figureOn ? 1 : 0) - this.logoBoost) * (1 - Math.exp(-dt * 6));
-    u.uStage.value.set((1.0 + 0.35 * Math.exp(-phase * 5) * peak * inten) * (1 + 0.45 * this.logoBoost), (beatPos / 8) % 1, (beatPos / 4) % 1, fin(f.travel));
-    u.uMisc.value.set(2 * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, U.uRes.value.y), (0.55 + 0.6 * this.flare * peak + 0.35 * calm) * (1 - this.dark) * (s.chapter === 'drop' ? 0.35 : 1), lights, calm);
+    u.uStage.value.set((1.0 + 0.35 * Math.exp(-phase * 5) * peak * inten) * mix(M.logo, s.chapter === 'groove' ? 1.3 : M.logo, this.logoBoost), (beatPos / 8) % 1, (beatPos / 4) % 1, fin(f.travel));
+    u.uMisc.value.set(2 * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, U.uRes.value.y), (0.55 + 0.6 * this.flare * peak + 0.35 * calm) * (1 - this.dark) * (s.chapter === 'drop' ? 0.12 : 1), lights, calm);
 
     // ---- the crowd ----
     u.uDance.value.set(M.jump * (0.45 + 0.55 * live), M.hands, M.pump * (0.45 + 0.55 * live), M.sway);
@@ -3609,7 +3638,7 @@ export class Sign extends Base {
       ax = mix(ax, w * (1.1 + 0.5 * open) + swing, big);
       tilt = mix(tilt, 0.12 + 0.1 * row, big);
       u.uBeamD.value[i].set(Math.sin(ax), Math.cos(ax), 0).multiplyScalar(Math.cos(tilt)).add(this.tv.set(0, 0, Math.sin(tilt))).normalize();
-      const g = (top ? 0.55 : 0.4) * M.beams * (0.8 + 0.5 * kick * peak) * (1 - 0.95 * this.dark) * (1 + 1.2 * this.hit);
+      const g = (top ? 0.55 : 0.4) * M.beams * (0.8 + 0.5 * kick * peak) * (1 - 0.95 * this.dark) * (1 + 1.2 * this.hit) * (i % 3 === 1 ? 1 + M.few : 1 - M.few);
       lumCap(this.tc.copy(i % 3 === 2 ? C.a : C.b), 0.6, u.uBeamC.value[i]).multiplyScalar(g);
     }
     // lasers: two fans over the crowd, scanning up and down over the phrase; only while the kick plays
