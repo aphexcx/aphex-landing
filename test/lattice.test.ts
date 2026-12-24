@@ -160,6 +160,27 @@ for (const to of CHAPTERS) {
   });
 }
 
+test('Lattice: nothing switches in one frame when a chapter gives way to another: not a light, not a colour, not a uniform', function () {
+  const glow = (s: Lattice): number[] => {
+    const out = [0, 0, 0, 0];
+    for (let i = 0; i < COUNT; i++) for (let k = 0; k < 4; k++) out[k] += s.size[i] * s.lit[i * 4 + k];
+    return out;
+  };
+  for (const before of CHAPTERS) for (const to of CHAPTERS) {
+    if (to === before || to === 'drop') continue;                      // (a drop hits at once)
+    const s = fresh(), track: Track = [['groove', 4], [before, 24.6], [to, 32]];
+    for (let b = 20; b < 28.59; b += 0.1) s.update(at(track, b, {}, 0.1 * 60 / BPM));
+    const EPS = 0.002;
+    s.update(at(track, 28.6 - EPS, {}, EPS * 60 / BPM));
+    const light = glow(s), un = snapUniforms(s);
+    const sound = at([[before, 64]], 28.6 + EPS).audio;                 // the music goes on: only the chapter changes
+    s.update(at(track, 28.6 + EPS, { audio: sound }, 2 * EPS * 60 / BPM));
+    glow(s).forEach((x, k) => assert.ok(Math.abs(x - light[k]) < 12 + 0.03 * Math.abs(light[k]), before + ' to ' + to + ': the logos\' light ' + k + ' goes from ' + light[k].toFixed(0) + ' to ' + x.toFixed(0)));
+    const now = snapUniforms(s);
+    for (const k of Object.keys(un)) un[k].forEach((x, i) => assert.ok(Math.abs(now[k][i] - x) < 0.03 + 0.03 * Math.abs(x), before + ' to ' + to + ': ' + k + '[' + i + '] goes from ' + x + ' to ' + now[k][i]));
+  }
+});
+
 test('Lattice: from the microphone, where nobody knows how long a chapter lasts, every chapter still tells its story', function () {
   for (const chapter of CHAPTERS) {
     const s = fresh();

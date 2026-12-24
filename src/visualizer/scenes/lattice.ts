@@ -198,7 +198,7 @@ void main() {
   float px = max(length(fwidth(vQ.xy)), 1e-4);
   // the neon inlay round the letters: anti-aliased, its energy kept as it thins
   float s2 = sdLogo(vQ.xy);
-  float lw = 0.007, dd = abs(s2 + 0.022), aa = px * 0.6;
+  float lw = 0.009, dd = abs(s2 + 0.022), aa = px * 0.6;
   float inlay = exp(-dd * dd / (lw * lw + aa * aa)) * lw / sqrt(lw * lw + aa * aa) * face;
   float scan = 0.72 + 0.28 * cos(vQ.y * TAU * 30.0) * (1.0 - smoothstep(0.004, 0.012, px));
   // polished black: the studio lights, the big logo mirrored in the sides
@@ -224,7 +224,7 @@ void main() {
   col += (mix(uColA, uHeroCol, 0.4) * (0.05 * sd + 1.3 * sp) + uRimCol * 0.03 * max(-n.y, 0.0)) * day * (0.15 + 0.85 * room);
   // its own light
   vec3 own = mix(uRimCol, uHeroCol, vL.z);
-  col += own * (inlay * vL.x * 2.6 + face * scan * vL.y * 0.55 + (1.0 - face) * vL.y * 0.10);
+  col += own * (inlay * vL.x * 3.0 + face * scan * vL.y * 0.55 + (1.0 - face) * vL.y * 0.10);
   // at the front of its own exit or entrance: burning
   col += mix(uRimCol, uHeroCol, 0.5) * vE.z * (0.5 * face * scan + 4.0 * inlay);
   gl_FragColor = vec4(max(inAir(col, rd, dist), 0.0), 1.0);
@@ -277,7 +277,7 @@ void main() {
       sky += mix(uFogCol, uRimCol, smoothstep(0.4, 0.75, neb2)) * pow(smoothstep(0.38, 0.85, neb), 1.6) * (0.10 + 0.14 * neb2);
       // the thin air on its edge, brightest where the sun comes up
       sky += mix(uRimCol, uHeroCol, 0.35 * exp(-over / 9.0)) * (exp(-over / 5.0) * 0.55 + exp(-over / 34.0) * 0.10) * dawn * uPlanet;
-      sky += uHeroCol * (pow(glare, 2600.0) * 3.0 + pow(glare, 160.0) * 0.12 + pow(glare, 14.0) * 0.045) * uPlanet;
+      sky += uHeroCol * smoothstep(0.35, 0.8, space) * (pow(glare, 2600.0) * 3.0 + pow(glare, 160.0) * 0.12 + pow(glare, 14.0) * 0.045) * uPlanet;
     } else {
       // its night side: dark ground, lamps along the coasts
       float t = D * ca - sqrt(max(-over * (PR + b), 0.0));
@@ -306,9 +306,12 @@ void main() {
 const HERO_VS = /* glsl */ `
 varying vec3 vQ, vN, vW;
 varying float vF;
+uniform float uTurn;   // seen from outside it turns to us
 void main() {
-  vQ = position; vN = normal; vF = normal.z;
-  vec3 w = position * vec3(uHero.x, uHero.x, uHero.x * 0.55);
+  float cs = cos(uTurn), sn = sin(uTurn);
+  mat3 T = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+  vQ = position; vN = T * normal; vF = normal.z;
+  vec3 w = T * (position * vec3(uHero.x, uHero.x, uHero.x * 0.55));
   vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
@@ -345,17 +348,19 @@ attribute float iK;   // 0 the halo, 1..5 an echo behind it
 varying vec2 vP;
 varying float vK;
 varying vec3 vW;
-uniform float uEcho;
+uniform float uEcho, uTurn;
 void main() {
+  float cs = cos(uTurn), sn = sin(uTurn);
   vK = iK;
   float back = iK * uHero.x * uEcho;
   float sc = uHero.x * (1.0 + iK * uEcho * 0.25);
   vP = position.xy * vec2(1.9, 1.15);
-  vec3 w = vec3(vP * sc, -0.09 * uHero.x - back);
+  vec3 w = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs) * vec3(vP * sc, -0.09 * uHero.x - back);
   vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 const HALO_FS = /* glsl */ `
+uniform float uHalo;
 varying vec2 vP;
 varying float vK;
 varying vec3 vW;
@@ -364,10 +369,10 @@ void main() {
   float edge = (1.0 - smoothstep(1.35, 1.9, abs(vP.x))) * (1.0 - smoothstep(0.7, 1.15, abs(vP.y)));
   float px = max(length(fwidth(vP)), 1e-4);
   vec3 col;
-  if (vK < 0.5) col = uHeroCol * (exp(-max(s, 0.0) * 14.0) * 0.24 + exp(-max(s, 0.0) * 4.0) * 0.035) * (0.7 + 0.8 * uHero.z);
+  if (vK < 0.5) col = uHalo * uHeroCol * (exp(-max(s, 0.0) * 14.0) * 0.24 + exp(-max(s, 0.0) * 4.0) * 0.035) * (0.7 + 0.8 * uHero.z);
   else {
     float w = max(0.006, px * 0.8);
-    col = mix(uHeroCol, uRimCol, vK / 5.0) * exp(-abs(s - 0.004) / w) * 0.006 / w * (1.0 - vK / 6.5) * 0.55 * (0.5 + 0.8 * uHero.z);
+    col = mix(uHeroCol, uRimCol, vK / 5.0) * exp(-abs(s - 0.004) / w) * 0.006 / w * (1.0 - vK / 6.5) * 0.55 * uHalo * (0.5 + 0.8 * uHero.z);
   }
   gl_FragColor = vec4(col * edge * uHero.y * exp(-uAir.x * length(vW - uCam) * 0.6), 1.0);
 }`;
@@ -453,6 +458,7 @@ void main() {
  */
 const SHIP_VS = /* glsl */ `
 attribute vec2 iShip;  // a number of its own, 0 outside, 1 inside
+uniform float uCall;   // how far a build has called them in
 uniform vec4 uShips;   // how bright outside, inside; the flight inside (beats / 8), a trail's length there
 varying vec3 vC;       // across, along (1 at the ship), how bright
 vec3 path(float back) {
@@ -461,7 +467,7 @@ vec3 path(float back) {
     float a = (uTime * 0.034 * (0.7 + 0.6 * h) - back * 0.05) * TAU * (fract(h * 13.0) > 0.5 ? 1.0 : -1.0) + h * 40.0;
     float r = 50.0 + 26.0 * fract(h * 5.3);
     vec3 o = vec3(cos(a) * r, sin(a + h * 9.0) * r * 0.34 + (fract(h * 7.7) - 0.5) * 26.0, sin(a) * r);
-    float k = pow(clamp(uBuild * 1.25 - 0.3 * h - back * 0.03, 0.0, 1.0), 2.0);
+    float k = pow(clamp(uCall * 1.25 - 0.3 * h - back * 0.03, 0.0, 1.0), 2.0);
     return mix(o, vec3(0.0, 0.0, ZH + 2.0), k);
   }
   float u = fract(uShips.z + h) - back * uShips.w;
@@ -644,11 +650,12 @@ const enum K {
   OPEN, TWIST,                            // how far the crystal's facets are drawn apart, how the tunnel winds (radians a unit)
   LI, LG, LB, LD, LX_, LK, LO,            // each chapter's own light
   RAILS, SHEET, DUST, HEART, DRIVE,
+  CALL, HOT, RUNS, SHIPS,                 // how far a build has called the lights in, the drop's heat, lights to a rail, the traffic outside
   N,
 }
 
 /** Shares of the picture among them: between 0 and 1, always. */
-export const SHARES: number[] = [K.OUT, K.SPACE, K.NEAR, K.LI, K.LG, K.LB, K.LD, K.LX_, K.LK, K.LO];
+export const SHARES: number[] = [K.OUT, K.SPACE, K.NEAR, K.LI, K.LG, K.LB, K.LD, K.LX_, K.LK, K.LO, K.CALL, K.HOT, K.SHIPS];
 
 /** The camera's numbers come first; how far each may swing on (what it did in its last beat, at most this). */
 const CAMERA = K.HW;
@@ -811,6 +818,7 @@ export class Lattice implements Scene {
   private fromV = new Float32Array(COUNT * 3);
   private fromQ = new Float32Array(COUNT * 4);
   private fromS = new Float32Array(COUNT);
+  private fromL = new Float32Array(COUNT * 4);
   private form: Form = Form.Crystal;
   private flown = 1e9;                          // beats since the change
 
@@ -867,7 +875,7 @@ export class Lattice implements Scene {
       uRimCol: { value: new C(0.5, 0.5, 0.5) }, uHeroCol: { value: new C(1, 1, 1) }, uFogCol: { value: new C(0.1, 0.1, 0.1) }, uFaceCol: { value: new C(0.1, 0.1, 0.1) },
       uSun: { value: new V3(-0.5, -0.16, -0.85).normalize() }, uEnvRot: { value: 0 },
       uGone: { value: new V4(FRONT_REST, FRONT_BAND, FRONT_JIT, 0) },
-      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uPulse: { value: new THREE.Vector2(1, 1) },
+      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
       uSheet: { value: new THREE.Vector2(0, 0) }, uGlow: { value: new V4() }, uDust: { value: new V3() }, uBang: { value: 0 },
     }, U) as Record<string, THREE.IUniform>;
     this.plant();
@@ -985,7 +993,7 @@ export class Lattice implements Scene {
     w[K.R] = 30; w[K.FOC] = c[LOOK.FOCAL]; w[K.HW] = 3.7; w[K.CORE] = 1; w[K.HAZE] = 0.65;
     w[K.BW] = c[0]; w[K.BH] = c[1]; w[K.BR] = c[2]; w[K.BS] = c[3];
     w[K.CHX] = w[K.CHY] = 3.4; w[K.CHL] = 8; w[K.YAW] = c[LOOK.YAW]; w[K.CLEAR] = 2.5; w[K.DEEP] = 9; w[K.SUN] = -0.53; w[K.DRIVE] = 1;
-    w[K.DUST] = 1; w[K.RAILS] = 1;
+    w[K.DUST] = 1; w[K.RAILS] = 1; w[K.RUNS] = 1; w[K.SHIPS] = 1;
     switch (s.chapter) {
       case 'intro': {
         const q = p * p * (3 - 2 * p);
@@ -1012,14 +1020,15 @@ export class Lattice implements Scene {
         w[K.CLEAR] = 6 - 3 * p; w[K.DEEP] = 60 - 45 * ss(0.93, 1, p); w[K.OUT] = 1 - ss(0.93, 1, p); w[K.SPACE] = 1 - 0.8 * ss(0.9, 1, p); w[K.MOUTH] = 7 + 2 * p; w[K.FOG] = 0.0012 + 0.006 * ss(0.85, 1, p);
         w[K.PHI] = this.turnTo - (this.turnTo - this.turnFrom) * (1 - sweep); w[K.EL] = 0.34 * (1 - ss(0, 0.85, p));
         w[K.R] = lerp(88, 74, p) - 46 * Math.pow(dive, 2.4); w[K.ROLL] = -0.35 * Math.sin(Math.PI * ss(0.15, 0.9, p)); w[K.FOC] = lerp(1.12, 0.86, p * p);
-        w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.8 + 3 * p * p; w[K.HEART] = 0.5 + 1.6 * p * p; w[K.CORE] = 1 + 1.4 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
+        w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.8 + 3 * p * p; w[K.HEART] = (0.5 + 0.9 * p) * (1 - 0.8 * ss(0.7, 0.95, p)); w[K.CORE] = 1 + 1.4 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
+        w[K.CALL] = p; w[K.RUNS] = 2; w[K.SHIPS] = 1 - ss(0.85, 1, p);
         break;
       }
       case 'drop': {
         const r = 21 + 18 * Math.exp(-2.4 * b), foc = 1.12, hw = this.wide(0.86, 21, foc);
         w[K.R] = r; w[K.FOC] = foc; w[K.HW] = hw; w[K.CORE] = 1.15; w[K.PHI] = 0.10 * Math.sin(b * 0.22); w[K.EL] = 0.05 * Math.sin(b * 0.17);
         w[K.ROLL] = 0.05 * Math.sin(b * 0.3); w[K.SPACE] = 0.25; w[K.FOG] = 0.016; w[K.HAZE] = 0.7; w[K.CHX] = hw + 0.5; w[K.CHY] = hw * 0.25 + 1.2; w[K.CHL] = 24;
-        w[K.BW] = 3.6; w[K.BH] = 3; w[K.BR] = 3; w[K.STREAM] = 1; w[K.LX_] = 1; w[K.YAW] = 0; w[K.DEEP] = 17;
+        w[K.BW] = 3.6; w[K.BH] = 3; w[K.BR] = 3; w[K.STREAM] = 1; w[K.LX_] = 1; w[K.HOT] = Math.exp(-1.2 * b); w[K.YAW] = 0; w[K.DEEP] = 17;
         // from the second bar on the layers turn like gears, a notch on every beat
         const g = Math.max(0, b - 4), n = Math.floor(g), f = g - n;
         w[K.GEAR] = 0.15 * (n + 1 - Math.pow(1 - f, 3)) * (g > 0 ? 1 : 0);
@@ -1154,7 +1163,7 @@ export class Lattice implements Scene {
     this.form = form;
     this.flown = flown;
     if (flown > 1e8) return;
-    this.from.set(this.pos); this.fromQ.set(this.rot); this.fromS.set(this.size);
+    this.from.set(this.pos); this.fromQ.set(this.rot); this.fromS.set(this.size); this.fromL.set(this.lit);
     const k = db > 1e-3 ? 1 / db : 0;
     for (let i = 0; i < COUNT * 3; i++) {
       const d = (this.pos[i] - this.was[i]) * k;
@@ -1195,22 +1204,25 @@ export class Lattice implements Scene {
     u.uBore.value.set(v[K.BW] + 0.45 * m.kick, v[K.BH] + 0.45 * m.kick, v[K.BR], Math.max(0.5, v[K.BS]));
     u.uChamb.value.set(v[K.CHX], v[K.CHY], Math.max(1, v[K.CHL]), v[K.MOUTH]);
     u.uAir.value.set(v[K.FOG], v[K.SPACE] * (1 - 0.6 * m.gone), v[K.HAZE], v[K.DRIVE]);
-    const flare = Math.exp(-m.phase * 4) * m.inten * (v[K.LB] > 0.5 ? 0.25 : 1);
+    const flare = Math.exp(-m.phase * 4) * m.inten * (1 - 0.75 * v[K.LB]);
     const pop = T.chapter === 'drop' ? 1 + 0.14 * Math.exp(-b * 3) * Math.cos(b * 9) : 1; // it lands, and rings
-    u.uHero.value.set(v[K.HW] * pop * (1 + 0.02 * m.kick), v[K.CORE] * (0.25 + 0.75 * hush), flare, v[K.SHEET]);
+    u.uTurn.value = Math.atan2(Math.sin(v[K.PHI]), Math.cos(v[K.PHI])) * ss(0.3, 0.7, v[K.OUT]);
+    u.uHero.value.set(v[K.HW] * (1 + 2.6 * m.gone * v[K.OUT]) * pop * (1 + 0.02 * m.kick), v[K.CORE] * (0.25 + 0.75 * hush), flare, v[K.SHEET]);
     u.uGone.value.set(m.front, FRONT_BAND, FRONT_JIT, m.gone);
     u.uRails.value = v[K.RAILS] * left;
     u.uTwist.value = v[K.TWIST];
-    u.uPulse.value.set((0.35 + 0.9 * m.inten) * hush * (1 - 0.75 * v[K.LB]), 1 + (T.chapter === 'build' ? 1 : 0));
-    u.uGlow.value.set((0.10 + 0.10 * m.kick) * (1 - 0.8 * v[K.SPACE]) * hush, (0.10 + 0.32 * m.kick) * hush * (1 - 0.7 * v[K.OUT]), v[K.HEART] * hush * left * (0.9 + 0.3 * m.kick), 0.26);
+    u.uCall.value = v[K.CALL];
+    u.uPulse.value.set((0.35 + 0.9 * m.inten) * hush * (1 - 0.75 * v[K.LB]), v[K.RUNS]);
+    u.uGlow.value.set((0.06 + 0.09 * m.kick) * (1 - 0.8 * v[K.SPACE]) * (1 - 0.6 * v[K.LX_]) * hush, (0.10 + 0.32 * m.kick) * hush * (1 - 0.7 * v[K.OUT]), v[K.HEART] * hush * left * (0.7 + 0.3 * m.kick), 0.23);
     u.uDust.value.set(this.scroll * CZ % 60, v[K.DUST] * (0.5 + 0.6 * m.kick), 1);
     u.uEcho.value = 0.26 + 0.12 * m.kick;
+    u.uHalo.value = 1 - 0.65 * v[K.LX_] - 0.4 * v[K.LK];           // large, it needs no halo to be seen
     u.uBang.value = T.chapter === 'drop' ? 1.2 * Math.exp(-b * 4) : 0;
     this.bang.visible = u.uBang.value > 0.003;
     this.heart.visible = u.uGlow.value.z > 0.002;
     u.uGird.value = ss(0.5, 1, v[K.OUT]) * left * (0.15 + 0.85 * hush);
     this.lamps.visible = u.uGird.value > 0.002;
-    u.uShips.value.set(u.uGird.value * (1 - ss(0.85, 1, T.chapter === 'build' ? T.p : 0)), v[K.LG] * left * (1 - v[K.OUT]), mod(m.count / 8, 1), 0.16);
+    u.uShips.value.set(u.uGird.value * v[K.SHIPS], v[K.LG] * left * (1 - v[K.OUT]), mod(m.count / 8, 1), 0.16);
     this.ships.visible = u.uShips.value.x + u.uShips.value.y > 0.002;
     this.rails.visible = u.uRails.value > 0.002 || this.lamps.visible;
 
@@ -1238,9 +1250,9 @@ export class Lattice implements Scene {
     }
     const az = v[K.SUN];
     u.uSun.value.set(Math.sin(az), -0.16, -Math.cos(az)).normalize();
-    this.bloom = 1 - 0.35 * v[K.LX_];
+    this.bloom = 1 - 0.45 * v[K.LX_] - 0.15 * v[K.LK];
     // small bright letters on black: the page's colour split would tear them into three. On the drop it is part of the hit
-    this.split = 0.25 + 0.35 * v[K.LX_];
+    this.split = 0.2 + 0.4 * v[K.LX_] * v[K.HOT];
   }
 
   /** The palette's three live colours, mixed by the weights at c[i..i+2]. */
@@ -1260,11 +1272,14 @@ export class Lattice implements Scene {
 
   /** Every logo's place, turn, size and light, and the two draws' lists of them. */
   private place(v: Float64Array, m: { beats: number; count: number; phase: number; kick: number; front: number; t: number; shove: number; bar: number }): void {
-    const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS } = this;
+    const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS, fromL } = this;
     const e = this.eye, ex = e.x, ey = e.y, ez = e.z, fx = e.f.x, fy = e.f.y, fz = e.f.z, rx = e.r.x, ry = e.r.y, rz = e.r.z, ux = e.u.x, uy = e.u.y, uz = e.u.z;
     const T = this.tale, b = T.b, p = T.p, t = m.t, phase = m.phase, kick = m.kick, beat = Math.round(m.count - phase), hush = this.hush;
     const out = v[K.OUT], drive = v[K.DRIVE], gear = v[K.GEAR], belt = v[K.BELT];
-    const wI = v[K.LI], wG = v[K.LG], wB = v[K.LB], wD = v[K.LD], wX = v[K.LX_], wK = v[K.LK], wO = v[K.LO];
+    // the crystal's chapters share its light between them (what is left of the flock's or the rows' share comes with the logos)
+    const all = v[K.LI] + v[K.LG] + v[K.LB] + v[K.LD] + v[K.LX_], one = all > 1e-3 ? 1 / all : 0;
+    const wI = v[K.LI] * one, wG = v[K.LG] * one, wB = v[K.LB] * one, wD = v[K.LD] * one, wX = v[K.LX_] * one;
+    const call = v[K.CALL], hot = v[K.HOT];
     const flying = this.flown < FLY + LATE;
     const site = this.form === Form.Site, crystal = site || this.form === Form.Crystal, flock = this.form === Form.Flock;
     const HW = this.u.uHero.value.x, hero = HW * 1.06, heroY = HW * 0.27;
@@ -1285,6 +1300,8 @@ export class Lattice implements Scene {
     // ---- the flock ----
     const tau = this.bars, bar0 = Math.floor(tau), barF = tau - bar0;
     if (flock) for (let g = 0; g < 3; g++) for (let n = 0; n < 6; n++) this.wayPoint(g, bar0 - 3 + n, (g * 6 + n) * 3);
+    // a third of the flock leads, another third each phrase
+    const verse = Math.floor(m.count / 16), leadNow = mod(verse, 3), leadWas = mod(verse - 1, 3), leadIn = ss(0, 2, m.count - verse * 16);
     const phrase = Math.floor(tau / 4), phraseF = tau / 4 - phrase, wayNow = mod(phrase, 3), wayWas = mod(phrase - 1, 3);
     const tip = 0.38 * Math.cos(Math.PI * (bar0 + ss(0, 0.35, barF))), tipC = Math.cos(tip), tipS = Math.sin(tip);   // the wheel's tilt: over to the other side
     const sheetZ = ez * m.bar, sheetK = v[K.SHEET];
@@ -1344,10 +1361,10 @@ export class Lattice implements Scene {
               const q = (j * 8 + (gx < 0 ? 1 : 0) + (y0 < 0 ? 2 : 0) + (z0 < 0 ? 4 : 0)) * 4;
               let bx = FACET_Q[q], by = FACET_Q[q + 1], bz = FACET_Q[q + 2], bq = FACET_Q[q + 3];
               if (best < 0) { // outside the cut: a belt of them round the crystal
-                const w = a1 * TAU + belt * (1.4 - 0.6 * a2), rr = lerp(61 + 24 * Math.sqrt(a2), 20, wD * p * p), bh2 = (a3 - 0.5) * 3 * (0.4 + a4);
+                const w = a1 * TAU + belt * (1.4 - 0.6 * a2), rr = lerp(61 + 24 * Math.sqrt(a2), 20, call * call), bh2 = (a3 - 0.5) * 3 * (0.4 + a4);
                 const cx = Math.cos(w) * rr, cz = Math.sin(w) * rr;
                 x = lerp(x, cx * beltC - bh2 * beltS, oo); y = lerp(y, cx * beltS + bh2 * beltC, oo); z = lerp(z, cz, oo);
-                sc = lerp(sc, (0.35 + 0.35 * a4) * ends, oo) * (1 - ss(0.75, 0.92, wD * p));
+                sc = lerp(sc, (0.35 + 0.35 * a4) * ends, oo) * (1 - ss(0.75, 0.92, call));
                 const tu = t * (0.2 + 0.6 * a3) + a4 * TAU; bx = Math.sin(tu) * 0.25; by = Math.sin(w * 0.5 + 0.8); bz = 0; bq = Math.cos(w * 0.5 + 0.8);
                 hull = 0; dim = lerp(dim, 1, oo); path = 1;
               } else {
@@ -1390,8 +1407,8 @@ export class Lattice implements Scene {
             if (wG > 0.003) {
               const blink = DICE[(i * 7 + beat * 131) & (DICE_N - 1)] > 0.965 ? Math.exp(-phase * 3) : 0;
               L += wG * ((0.34 + 1.5 * kick * drive) * (0.04 + 0.96 * wall) + (run * 1.5 + sheet * 1.5) * (0.25 + 0.75 * wall));
-              F += wG * (blink * 1.1 + sheet * 0.30 * wall + run * 0.12 * wall);
-              if (blink > 0) tint = 1;
+              F += wG * (0.10 * kick * drive * wall + blink * 1.1 + sheet * 0.30 * wall + run * 0.12 * wall);
+              if (blink > 0) tint = lerp(tint, 1, blink * wG);
             }
             if (wB > 0.003 || wD > 0.003) {
               const deep = dim;
@@ -1399,23 +1416,22 @@ export class Lattice implements Scene {
                 const sn = fsin(t * (0.7 + 1.5 * a3) + a4 * 40), lamp = sn > 0 && a1 < 0.7 ? sn * sn * sn * sn * sn * sn : 0;
                 const w = 0.5 + 0.5 * fsin(x * 0.055 + y * 0.09 - z * 0.05 + t * 0.55), ww = w * w * w * w;
                 L += wB * deep * (0.04 + 1.7 * lamp + 1.0 * ww + 0.7 * T.vocal * a2); F += wB * deep * (0.95 * lamp + 0.22 * ww);
-                if (a2 < 0.35 + 0.3 * Math.min(1, T.drops)) tint = 1;
+                if (a2 < 0.35 + 0.3 * Math.min(1, T.drops)) tint = lerp(tint, 1, wB);
               }
               if (wD > 0.003) {
                 // every light runs over the crystal to the mouth we will dive into; behind it the crystal goes dark
-                const ph = mod(path * (1.5 + p) + phase, 1), band = Math.pow(1 - ph, 5);
-                const left = 1 - ss(1.25 - 1.2 * p, 1.6 - 1.2 * p, path + 0.25 * a3);
-                L += wD * deep * hush * (0.05 * left + band * (0.9 + 2.6 * p) * Math.max(left, 0.1) + Math.exp(-path * 7) * 1.8 * p);
-                F += wD * deep * hush * (band * (0.35 + 0.9 * p) * left + Math.exp(-path * 7) * 0.9 * p);
-                tint = Math.max(tint, Math.exp(-path * 3));
+                const ph = mod(path * (1.5 + call) + phase, 1), band = Math.pow(1 - ph, 5);
+                const left = 1 - ss(1.25 - 1.2 * call, 1.6 - 1.2 * call, path + 0.25 * a3);
+                L += wD * deep * hush * (0.05 * left + band * (0.9 + 2.6 * call) * Math.max(left, 0.1) + Math.exp(-path * 7) * 1.8 * call);
+                F += wD * deep * hush * (band * (0.35 + 0.9 * call) * left + Math.exp(-path * 7) * 0.9 * call);
+                tint = lerp(tint, Math.max(tint, Math.exp(-path * 3)), wD);
               }
             }
             if (wX > 0.003) {
               // all of them at once; then a wave out from the big logo on every beat
               const rr = Math.sqrt(x * x + y * y + z * z) / 60, w = Math.exp(-Math.abs(rr - phase * 1.15) * 9) * (1 - phase * 0.6);
-              const hot = Math.exp(-b * 1.2);
               L += wX * (0.7 + 0.8 * hot + 1.5 * w); F += wX * (0.10 + 0.22 * a3 + 0.45 * hot + 0.7 * w); dim = lerp(dim, Math.max(dim, 0.25), wX);
-              tint = a2 < 0.33 || ((id + beat) & 3) === 0 ? 1 : tint;
+              if (a2 < 0.33 || ((id + beat) & 3) === 0) tint = lerp(tint, 1, wX);
             }
           } else if (flock) {
             // ---- a flock of birds ----
@@ -1454,9 +1470,9 @@ export class Lattice implements Scene {
             const s1 = fsin(ya), c1 = fcos(ya), s2 = fsin(ro), c2 = fcos(ro);
             qx = s1 * s2; qy = s1 * c2; qz = c1 * s2; qw = c1 * c2;
             sc = (0.30 + 0.34 * a4 * a4) * ends2;
-            const wave = Math.exp(-Math.abs(fp - 0.7) * 2.2), lead = Math.floor(a2 * 3) === mod(Math.floor(m.count / 16), 3) ? 1 : 0;
-            L = wK * (0.22 + 0.9 * wave + (0.2 + 1.4 * lead) * kick); F = wK * (0.03 + 0.20 * lead + 0.55 * wave + 0.45 * lead * kick); dim = 0.45;
-            tint = lead ? 1 : a4 < 0.25 ? 0.6 : 0;
+            const wave = Math.exp(-Math.abs(fp - 0.7) * 2.2), third = Math.floor(a2 * 3), lead = (third === leadNow ? leadIn : 0) + (third === leadWas ? 1 - leadIn : 0);
+            L = (0.22 + 0.9 * wave + (0.2 + 1.4 * lead) * kick); F = (0.03 + 0.20 * lead + 0.55 * wave + 0.45 * lead * kick); dim = 0.45;
+            tint = lerp(a4 < 0.25 ? 0.6 : 0, 1, lead);
           } else {
             // ---- calm, wide rows, under us and over us ----
             const j3 = i * 3, side = seat[j3 + 1], back = seat[j3 + 2];
@@ -1466,7 +1482,7 @@ export class Lattice implements Scene {
             qx = -side * 0.12 * qw; qz = side * 0.12 * qy;
             sc = ss(0, 8, z + 175) * 1.1 * (1 - ss(20, 32, z)); dim = 0.7;
             const far = Math.sqrt(x * x * 0.35 + z * z), w = Math.exp(-Math.abs(far * 0.022 - phase * 1.25) * 6) * (1 - phase * 0.5);
-            L = wO * (0.16 + 1.1 * w * drive); F = wO * (0.05 + 0.4 * w * drive); tint = Math.exp(-far * 0.03);
+            L = (0.16 + 1.1 * w * drive); F = (0.05 + 0.4 * w * drive); tint = Math.exp(-far * 0.03);
           }
 
           let there = 1;
@@ -1478,6 +1494,7 @@ export class Lattice implements Scene {
             const bx = fromQ[j4], by = fromQ[j4 + 1], bz = fromQ[j4 + 2], bq = fromQ[j4 + 3], dot = qx * bx + qy * by + qz * bz + qw * bq < 0 ? -1 : 1;
             qx = lerp(bx * dot, qx, c); qy = lerp(by * dot, qy, c); qz = lerp(bz * dot, qz, c); qw = lerp(bq * dot, qw, c);
             const ql = 1 / Math.sqrt(Math.max(1e-9, qx * qx + qy * qy + qz * qz + qw * qw)); qx *= ql; qy *= ql; qz *= ql; qw *= ql;
+            L = lerp(fromL[j4], L, c); F = lerp(fromL[j4 + 1], F, c); tint = lerp(fromL[j4 + 2], tint, c); dim = lerp(fromL[j4 + 3], dim, c);
             sc = lerp(fromS[i], sc, c) * lerp(1, crystal ? ends : ends2, ss(0, 1.5, this.flown)); // (a layer that comes round again meanwhile is out of sight)
           }
 
@@ -1505,7 +1522,7 @@ export class Lattice implements Scene {
             }
             const ox = Math.abs(sx) / (hero * sizeAt);
             if (ox < 1.35 && depth > D && inside > 0) {
-              const across = 1 - ss(0.95, 1.35, ox), oy = Math.abs(sy) / (heroY * sizeAt), k2 = 1 - 0.88 * inside * across * (1 - ss(0.95, 1.5, oy));
+              const across = 1 - ss(0.95, 1.35, ox), oy = Math.abs(sy) / (heroY * sizeAt), k2 = 1 - 0.88 * there * inside * across * (1 - ss(0.95, 1.5, oy));
               L *= k2; F *= k2; dim *= k2;
             }
           }
