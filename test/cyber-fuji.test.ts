@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, hushOf, Look, lookOf, mountain, nightOf, SUMMIT } from '../src/visualizer/scenes/cyber-fuji';
+import { bangOf, CENTRE_Z, CyberFuji, FOOT, HUGE, hushOf, Look, lookOf, mountain, nightOf, SUMMIT, surgeOf } from '../src/visualizer/scenes/cyber-fuji';
 import { LOGO_WIDTH } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -298,6 +298,11 @@ test('no strobing: the lightning strikes at most once a bar and only dies away a
   let flash = 9;
   for (let b = 0; b < 16; b += 0.02) { const f = bangOf(story('drop', { beatsIn: b }), 0.4).flash; assert.ok(f <= flash && f >= 0); flash = f; }
   assert.ok(flash < 1e-3);
+  // and the peak's surges come eight bars apart
+  let ups = 0, was = 0;
+  for (let b = 0; b < 128; b += 0.02) { const v = surgeOf(story('peak', { beatsIn: 8 + b }), b); if (v > 0.5 && was <= 0.5) ups++; was = v; }
+  assert.equal(ups, 4);
+  for (const c of CHAPTERS) if (c !== 'peak') assert.equal(surgeOf(story(c), 0.5), 0, c);
 });
 test('no strobing in a roll: kicks that come eight times a beat move nothing but what the beat clock moves', function () {
   for (const c of ['build', 'groove', 'peak'] as Chapter[]) {

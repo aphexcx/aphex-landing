@@ -327,17 +327,18 @@ vec3 hot(float t) {
 // The haze low in the sky, which is also what far things fade into
 vec3 haze(vec3 rd) {
   float sun = max(dot(normalize(vec3(rd.x, 0.02, rd.z)), normalize(vec3(uSunD.x, 0.02, uSunD.z))), 0.0);
-  vec3 night = uDeep * 0.22 + uCool * 0.035;
+  vec3 night = uDeep * 0.17 + uCool * 0.028;
   vec3 dawn = mix(uDeep * 0.75 + uCool * 0.045, uWarm * 0.42 + uPale * 0.07, pow(sun, 16.0));
   vec3 c = mix(night, dawn, uSky.x);
   float fz = exp(-abs(atan(rd.x, -rd.z)) * 1.6);
-  c += uWarm * uSky.z * (0.03 + 0.13 * fz * fz) + uWarm * uHeat.x * 0.05 * fz;
+  c += uWarm * uSky.z * (0.014 + 0.12 * fz * fz) + uWarm * uHeat.x * 0.05 * fz;
   return c * (1.0 - 0.85 * uNight.x);
 }
 // Mist lying on the water: six sheets of it, one behind the other, that drift at their own pace. rgb its light, a what
 // it lets through
 vec3 mistLight(vec3 rd) {
-  return haze(rd) * 0.7 + mix(uCool, uPale, 0.5) * (0.085 + 0.20 * uSky.x + 0.11 * uMoon.w) * (1.0 - 0.9 * uNight.x) + uWarm * uSky.z * 0.05;
+  float sun = max(dot(normalize(vec3(rd.x, 0.02, rd.z)), normalize(vec3(uSunD.x, 0.02, uSunD.z))), 0.0);
+  return haze(rd) * 0.7 + mix(uCool, uPale, 0.55) * (0.10 + 0.24 * uSky.x + 0.12 * uMoon.w) * (1.0 - 0.9 * uNight.x) + uWarm * (uSky.z * 0.05 + uSky.x * 0.35 * pow(sun, 24.0) * (1.0 - uNight.x));
 }
 vec4 mistOn(vec3 ro, vec3 rd, float far) {
   if (uMist.x < 0.004 || rd.z > -0.02) return vec4(0.0, 0.0, 0.0, 1.0);
@@ -353,7 +354,7 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
     float n = vol(vec3(p.x * 0.019 / s + dir * uMist.z + k * 0.31, p.y * 0.065, k * 0.37)) * 0.66
       + vol(vec3(p.x * 0.062 / s + dir * uMist.z * 2.0, p.y * 0.17, k * 0.21 + 0.4)) * 0.34;
     float d = smoothstep(0.40, 0.74, n + 0.10 * uMist.x) * exp(-p.y * 2.4 / uMist.y);
-    float o = clamp(d * uMist.x * 0.62, 0.0, 0.9) * clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
+    float o = clamp(d * uMist.x * (0.16 + 0.15 * k), 0.0, 0.92) * clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
     sum += tr * o * light * (0.75 + 0.5 * n);
     tr *= 1.0 - o;
   }
@@ -362,7 +363,7 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
 // The veil the mountain hides behind before dawn: torn banks before its slopes. h its height, x across it
 float veilAt(vec3 P) {
   if (uMist.w < 0.004) return 0.0;
-  float n = vol(vec3(P.x * 0.012 + uMist.z * 2.0, P.y * 0.034, 0.5)) * 0.68 + vol(vec3(P.x * 0.037 - uMist.z * 3.0, P.y * 0.09, 0.2)) * 0.32;
+  float n = vol(vec3(P.x * 0.012 + uMist.z * 2.0, P.y * 0.045, 0.5)) * 0.68 + vol(vec3(P.x * 0.037 - uMist.z * 3.0, P.y * 0.09, 0.2)) * 0.32;
   return uMist.w * smoothstep(0.36, 0.62, n + 0.16 - P.y * 0.007);
 }
 vec3 aerial(vec3 col, vec3 ro, vec3 rd, float dist) {
@@ -462,18 +463,19 @@ vec3 sky(vec3 rd) {
     float c = vol(q + vec3(wr * 0.11, wr * 0.07, 0.0)) * 0.62 + bil(q * 2.6 + wr * 0.12) * 0.38;
     float thick = smoothstep(0.62 - 0.3 * uSky.w, 0.86 - 0.22 * uSky.w, c);
     float sun = pow(max(dot(rd, uSunD), 0.0), 6.0);
-    float core = exp(-length(vec2(az * 0.9, rd.y - 0.32)) * 2.1);
+    float core = exp(-length(vec2(az * 0.8, rd.y - 0.26)) * 2.0);
     float seam = fall(0.55, 0.05, thick) * thick * 4.0; // light comes through where it is thin
     vec3 lit = (uWarm * 0.6 + uPale * 0.12) * sun * dayK * (0.25 + seam)
-      + hot(0.03 + 0.62 * core * (0.10 + seam) * (1.0 + 0.35 * uBeat)) * fire * 0.6
+      + hot((0.02 + 0.95 * core * core * seam + 0.10 * core + 0.16 * seam * core) * (1.0 + 0.35 * uBeat)) * fire * 0.75
       + white(uPale, 0.4) * uHeat.y * core * (0.15 + seam) * 0.7
       + uCool * 0.03;
     lit += white(uCool, 0.55) * uHeat.z * exp(-abs(az - uHeat.w) * 3.0) * (0.3 + seam) * 0.9;
     float vis = thick * smoothstep(0.012, 0.09, rd.y) * clamp(uSky.w * 1.3, 0.0, 1.0);
     col = mix(col, uDeep * 0.03 + lit, vis * 0.92);
   }
-  // ---- the pillar's light on the whole sky, and the bang ----
-  float ax = abs(az);
+  // ---- the pillar's light on the whole sky, and the bang: a ball of light out of the crater ----
+  float ax = abs(az), blast = length(vec2(az, rd.y - 0.24));
+  col += (white(uPale, 0.5) * 2.2 * exp(-blast * blast * 34.0) + white(uWarm, 0.3) * 1.1 * exp(-blast * 3.6)) * uWay.x * uWay.x;
   col += white(uWarm, 0.25) * uHeat.y * (0.10 * exp(-ax * 3.6) + 0.30 * exp(-ax * 11.0));
   // ---- three ranges of hills along the horizon ----
   float px = fwidth(rd.y) + 1e-5;
@@ -559,9 +561,9 @@ void main() {
   vec3 md = normalize(vec3(sin(uMoon.x), 0.55, 0.45));
   float moon = max(dot(nb, md), 0.0);
   float ao = clamp(1.25 - 0.9 * cav, 0.25, 1.0);
-  vec3 light = (uDeep * 0.7 + uCool * 0.14) * (0.45 + 0.55 * nb.y) * ao * (0.55 + 0.45 * uSky.x + 0.5 * uSky.y);
+  vec3 light = (uDeep * 0.7 + uCool * 0.14) * (0.45 + 0.55 * nb.y) * ao * (0.55 + 0.45 * uSky.x + 0.5 * uSky.y) * (1.0 - 0.45 * uSnow.z);
   light += (uWarm * 0.9 + uPale * 1.15) * key * uSky.x;
-  light += white(uCool, 0.5) * moon * uMoon.w * 0.5;
+  light += white(uCool, 0.55) * moon * uMoon.w * (0.5 + 0.45 * uSnow.z);
   vec3 toC = vec3(0.0, SUMMIT + 9.0, 0.0) - vP;
   float cl = dot(toC, toC);
   light += (uWarm * 2.2 + uPale * 0.6) * max(dot(nb, toC / sqrt(cl)), 0.0) * (uHeat.x * 1.0 + uHeat.y * 3.0) / (1.0 + cl * 0.006);
@@ -1321,7 +1323,7 @@ export function lookOf(s: Story): Look {
     case 'build': {
       const e = p * p;
       l.sun = -0.32; l.day = 0; l.stars = 1 - 0.55 * p; l.fire = 0.30 * e + 0.1 * more * p; l.clouds = 0.15 + 0.45 * p; l.mist = 0.3 * (1 - p); l.mistTop = 4;
-      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22; l.gates = 0; l.torii = 1 - ramp(p, 0.75, 1);
+      l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22; l.gates = 0; l.torii = 1 - ramp(p, 0.2, 0.55);
       l.ripple = 0.42 + 0.5 * p; l.tremble = 0.12 + 0.88 * p; l.snowGlow = 0.1 + e; l.white = 0.12;
       l.crackTo = mix(-2, SUMMIT + 6, Math.pow(p, 1.15)); l.crack = 0.55 + 0.75 * p; l.crater = 0.1 + 0.2 * after + 1.0 * e; l.lava = 0.16 * after * (1 - p); l.lavaTo = after;
       l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.16 * after + 0.12 * e;
@@ -1349,6 +1351,12 @@ export function lookOf(s: Story): Look {
     }
   }
   return l;
+}
+
+/** In the peak, on the first beat of every eighth bar of the music, the pillar comes up again for a few beats. */
+export function surgeOf(s: Story, beatPos: number): number {
+  const b = mod(beatPos, 32);
+  return s.chapter === 'peak' && s.beatsIn > 4 ? ramp(b, 0, 0.12) * Math.exp(-b / 2.6) : 0;
 }
 
 /** The breath before the drop, 0..1 in the last beat of a build whose end is known: the place goes dark, but for the summit. */
@@ -1526,15 +1534,15 @@ function branchGeometry(): { twigs: THREE.BufferGeometry; blossoms: THREE.Instan
       for (let k = 0; k < 6; k++) al.push(i / n);
       x = nx; y = ny; z = nz; a = a1 * 0.85 + a * 0.15 - 0.012;
       if (depth < 3 && R() < 0.30 && i > 0) grow(x, y, z, a + (R() < 0.5 ? -1 : 1) * (0.5 + 0.5 * R()), w1 * 0.7, len * (0.35 + 0.25 * R()), depth + 1);
-      const many = depth === 0 ? 0.35 : 1.5;
+      const many = depth === 0 ? 0.3 : 0.85;
       for (let k = 0; k < 3; k++) if (R() < many * 0.5) {
         at.push(x + (R() - 0.5) * 0.26, y + (R() - 0.5) * 0.26, z + 0.03 + R() * 0.12, 0.075 + 0.055 * R());
         how.push(R() * 6.28, R(), R(), R() < 0.2 ? 0.25 : 0.8 + 0.2 * R());
       }
     }
   };
-  grow(4.3, 2.35, 0, Math.PI + 0.10, 0.075, 3.4, 0);
-  grow(4.4, 1.55, 0.1, Math.PI + 0.02, 0.05, 1.9, 1);
+  grow(4.2, 2.05, 0, Math.PI - 0.06, 0.07, 2.35, 0);
+  grow(4.2, 1.25, 0.1, Math.PI - 0.05, 0.045, 1.15, 1);
   const twigs = new THREE.BufferGeometry();
   twigs.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   twigs.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -1661,7 +1669,7 @@ export class CyberFuji extends Base {
 
     // ---- what people built ----
     const gate = toriiGeometry();
-    for (let i = 0; i < 2; i++) this.gates.push(add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }));
+    for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }); g.scale.set(2.15, 1.75, 1.6); this.gates.push(g); } // the logo fits between their posts
     this.torii = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.toriiU });
     this.torii.scale.setScalar(0.72);
     const pagoda = add(pagodaGeometry(), 0, BUILT_VS, BUILT_FS, { uPaint: this.pagodaU });
@@ -1778,7 +1786,7 @@ export class CyberFuji extends Base {
     // ---- from the look it is in to the chapter's: at once as it enters and on a drop, else in a glide ----
     const to = lookOf(s) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
     for (const k of KEYS) at[k] = this.fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / (SLOW[k] || GLIDE)));
-    const bang = bangOf(s, spb), dim = 1 - 0.82 * hushOf(s);
+    const bang = bangOf(s, spb), dim = 1 - 0.82 * hushOf(s), surge = surgeOf(s, pos);
 
     // ---- the camera ----
     const want = this.shotOf(s, Math.floor(f.variant || 0), t, more);
@@ -1786,7 +1794,7 @@ export class CyberFuji extends Base {
     for (let i = 0; i < 8; i++) this.cam[i] += (want[i] - this.cam[i]) * pace;
     this.fresh = false;
     const c = this.cam;
-    const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.05 * l.fire * pump;
+    const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.22 * surge + 0.05 * l.fire * pump;
     const qx = quake * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71 + 1)) * 0.5, qy = quake * (Math.sin(t * 53 + 2) + 0.6 * Math.sin(t * 83)) * 0.5;
     this.camera.position.set(c[0], Math.max(0.7, c[1]), c[2]);
     this.lookAt.set(c[3] + qx * 2.2, c[4] + qy * 2.2, c[5]);
@@ -1818,14 +1826,14 @@ export class CyberFuji extends Base {
     w.uClock.value = mod(pos, 64);
     (w.uSunD.value as THREE.Vector3).set(Math.sin(c[7]) * Math.cos(l.sun), Math.sin(l.sun), -Math.cos(c[7]) * Math.cos(l.sun));
     (w.uKeyD.value as THREE.Vector3).set(Math.max(-0.86, Math.min(0.86, c[7] * 5)), 0.42, 0.35).normalize();
-    (w.uSky.value as THREE.Vector4).set(l.day, l.stars * dim, l.fire * (1 + 0.5 * bang.flash) * dim, l.clouds);
+    (w.uSky.value as THREE.Vector4).set(l.day, l.stars * dim, l.fire * dim, l.clouds);
     (w.uMist.value as THREE.Vector4).set(l.mist, l.mistTop, this.drift, l.veil);
-    (w.uMoon.value as THREE.Vector4).set(0.36 + 0.03 * Math.sin(t * 0.01), l.moonAt, 0.042 - 0.010 * l.frost, l.moon * dim);
+    (w.uMoon.value as THREE.Vector4).set(-0.37 + 0.03 * Math.sin(t * 0.01), l.moonAt, 0.042 - 0.010 * l.frost, l.moon * dim);
     // lightning in the ash: one hit on the first beat of some bars
     const bar = Math.floor(pos / 4), into = pos - bar * 4;
     const strike = l.ash > 0.5 && l.fire > 0.6 && hash2(bar, 7) < 0.3 + 0.3 * more ? Math.exp(-into * 4.5) * comesOn(into) : 0, side = hash2(bar, 8) < 0.5 ? -1 : 1;
     this.boltU.value.set(strike, hash2(bar, 9), 14 + 12 * hash2(bar, 10), side);
-    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * pump), bang.pillar, strike * 0.6, side * 0.16);
+    (w.uHeat.value as THREE.Vector4).set(l.crater * (1 + 0.35 * pump), bang.pillar + 0.4 * surge, strike * 0.6, side * 0.16);
     (w.uWay.value as THREE.Vector4).set(bang.flash, bang.ring, bang.ringLight, t * 0.0012);
     this.sunS.value.set(0.112, this.slats, 0.35 * (1 - l.day), l.sun > -0.19 ? clamp01(l.day * 1.6) : 0);
 
@@ -1866,11 +1874,11 @@ export class CyberFuji extends Base {
     }
 
     // the eruption
-    this.beams[0].beam.value.set(bang.pillar * (1 + 0.10 * pump), bang.width, bang.ring * 0.8, bang.ringLight);
-    this.beams[1].beam.value.set(bang.pillar * 0.55 * more, bang.width * 0.5, 0, 0);
+    this.beams[0].beam.value.set((bang.pillar + 0.75 * surge) * (1 + 0.10 * pump), bang.width + 0.9 * surge, bang.ring * 0.8, bang.ringLight);
+    this.beams[1].beam.value.set((bang.pillar + 0.6 * surge) * 0.55 * more, bang.width * 0.5, 0, 0);
     this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), after ? 1 : 0.6);
     this.throwU.value.set(mod(pos, 64), spb, 0.8 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
-    this.throwB.value.set(19 + 9 * bang.flash, 9.5 + 4 * more, 0.28 * more, 0);
+    this.throwB.value.set(19 + 9 * bang.flash + 6 * surge, 9.5 + 4 * more, 0.28 * more, 0);
 
     // in the air
     const cp = this.camera.position;
@@ -1893,8 +1901,8 @@ export class CyberFuji extends Base {
 
     // what people built: the road's gates come with the floor, out of the water at the far shore
     for (let i = 0; i < this.gates.length; i++) {
-      const z = SHORE_Z - 6 + mod(scroll + i * GATE_GAP, 2 * GATE_GAP), up = ramp(z, SHORE_Z - 6, SHORE_Z + 6) * l.gates;
-      this.gates[i].position.set(c[0] + ax * (z - c[2]), -11 * (1 - up), z);
+      const z = SHORE_Z - 6 + mod(scroll + i * GATE_GAP, 2 * GATE_GAP), up = ramp(z, SHORE_Z - 6, SHORE_Z + 9) * l.gates;
+      this.gates[i].position.set(c[0] + ax * (z - c[2]), -20 * (1 - up), z);
     }
     this.gateU.value.set(1, 0, 1, 0);
     this.torii.position.set(9.5, -8 * (1 - l.torii), -27);
