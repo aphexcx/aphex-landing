@@ -1681,8 +1681,8 @@ export class CyberFuji extends Base {
     pagoda.position.set(-27, 0, SHORE_Z - 5);
 
     // ---- the eruption ----
-    const sheet = new THREE.PlaneGeometry(80, 136);
-    sheet.translate(0, 64, 0);
+    const sheet = new THREE.PlaneGeometry(80, 162); // from 26 under the crater: its glow has died away at every edge
+    sheet.translate(0, 55, 0);
     const spots = [new THREE.Vector4(0, SUMMIT - 0.8, CENTRE_Z, 1), new THREE.Vector4(VENT[0], 11, CENTRE_Z + VENT[1], 1)];
     for (const at of spots) {
       const b = { base: { value: at }, beam: v4() };
