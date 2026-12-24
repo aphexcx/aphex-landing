@@ -837,7 +837,7 @@ void main() {
   float tw = 1.0 + uStarsLit.y * sin(uTime * (2.0 + 5.0 * b) + 40.0 * a);
   vec3 at = seed.xyz * 900.0;
   float px = 0.75 + 1.7 * mag;
-  streak(uCamPos + at, uOldPos + at, px * 2.0 * uTanH * 900.0 / uRes.y, c * (0.10 + 0.35 * a * a + 3.2 * mag) * tw * uStarsLit.x, 1.0);
+  streak(uCamPos + at, uOldPos + at, px * 2.0 * uTanH * 900.0 / uRes.y, c * (0.16 + 0.45 * a * a + 3.2 * mag) * tw * uStarsLit.x, 1.0);
 }`;
 const DUST_VS = String.raw`
 uniform vec4 uDust; // the disk's time, the step of it in this frame, the dust's light, the share of it that falls in
@@ -909,7 +909,7 @@ void main() {
   vec3 up = vec3(0.0, 1.0, 0.0), side = normalize(vec3(now.x, 0.0, now.z) + 1e-4);
   off = mix(off, (side * cos(st) + up * sin(st)) * (0.35 + 0.6 * a) + off * 0.7, drawn);
   float ends = smoothstep(0.0, 0.03, x) * smoothstep(1.0, 0.85, x) * step(w, 1.0) * step(0.0, w);
-  ends = mix(1.0, ends, drawn) * smoothstep(1.0, 0.90, w);
+  ends = mix(1.0, ends, drawn) * smoothstep(0.98, 0.78, w);
   float hot = clamp(0.95 - r / 40.0 - 0.42 * pow(c, 0.45) + 0.2 * (b - 0.5), 0.12, 0.95); // white in its heart, red at its skin
   streak(now + off * wide, old + off * wide, 0.018 + 0.026 * b * b, heatCol(hot) * (0.22 + 1.5 * b * b * b * b * b) * ends * uStream.z, 0.6 * behind(now));
 }`;
@@ -1257,7 +1257,7 @@ export class Hole {
       shot({ elev: lerp(0.62, 0.20, ease(b / 8)), roll: lerp(-0.5, 0.2, ease(b / 10)), dist: lerp(17, 25, ease(b / 8)), fov: lerp(66, 46, ease(b / 6)), aim: 0, aimX: 0 });
       w.tau = 0.5; w.spin = 0.10 * (1 - ease(b / 16)) + 0.035;
       w.reach = 22; w.jets = 1; w.shafts = 0.9; w.keep = 0.4; w.shake = 0.7 * Math.exp(-b / 3); w.shutter = 2;
-      w.dust = 1.6; w.rocks = 1; w.crown = ease((b - 13) / 3); w.crownSize = 0.68; w.hot = 1.5; w.rush = 1.7; w.nebula = 1.1; w.bright = 0.85;
+      w.dust = 1.6; w.rocks = 1; w.crown = ease((b - 13) / 3); w.crownSize = 0.68; w.hot = 1.5; w.rush = 1.7; w.nebula = 1.1; w.bright = 0.7;
     } else if (s.chapter === 'peak') {
       // the hole at its fullest
       shot(turn(PEAKS, Math.floor(b / 16)));
@@ -1427,7 +1427,7 @@ export class Hole {
     u.uFaint.value = 0.12;
 
     // ---- the sharp things ----
-    u.uStarsLit.value.set((star ? 1.15 : 0.85) * (1 + 0.2 * beat), 0.15 + 0.35 * clamp01(a.high));
+    u.uStarsLit.value.set((star ? 1.7 : 1.1) * (1 + 0.2 * beat), 0.15 + 0.35 * clamp01(a.high));
     u.uDust.value.set(u.uDiskTime.value, step, G('dust', w.dust) * (star ? 0 : 0.75 + 0.6 * beat), G('fall', w.fall));
     const drawn = (0.05 + 0.03 * int) * rush * db;
     u.uFall.value.x = (u.uFall.value.x + drawn) % 1; u.uFall.value.y = drawn; u.uFall.value.z = 0.35;
@@ -1580,7 +1580,7 @@ class BlackHoleScene extends ShadertoyScene {
     add(new THREE.Mesh(rocks, new THREE.ShaderMaterial({ uniforms, vertexShader: SEE + NOISE + ROCKS_VS, fragmentShader: SEE + NOISE + ROCKS_FS, transparent: true, depthTest: true, depthWrite: true })),
       1, function () { return u.uRocks.value.y > 0.001; });
     // the stars stand all round, in every direction alike
-    add(points(9000, 11, STARS_VS, function (s) {
+    add(points(18000, 11, STARS_VS, function (s) {
       for (let i = 0; i < s.length; i += 4) {
         const z = s[i] * 2 - 1, az = s[i + 1] * Math.PI * 2, r = Math.sqrt(1 - z * z);
         s[i] = r * Math.cos(az); s[i + 1] = z; s[i + 2] = r * Math.sin(az);
