@@ -615,6 +615,35 @@ test('Shaderlamp: on the way from one state to the next, no number leaves the ra
   }
 });
 
+// Only a drop may hit at once: whatever else the music does between two beats, nothing that is seen steps in one frame.
+test('Shaderlamp: a jump out of any chapter, between two beats, steps no light, no wall and no camera in one frame', function () {
+  /** What is seen, each with the most it may move in one frame (the kick's own hits are on the beat, and no beat falls here). */
+  const seen = function (s: Shaderlamp): Array<[string, number, number]> {
+    const u = s.material.uniforms, L = u.uLight.value, V = u.uVein.value, A = u.uAwake.value, B = u.uBody.value, M = u.uMore.value, S = u.uSmall.value;
+    return [['his light', L.x, 0.06], ['the lamp', L.y, 0.12], ['the haze', L.w, 0.08], ['the veins', V.x, 0.05], ['the kick\'s light', V.y, 0.15], ['the racing light', V.z, 0.12],
+      ['the slow light', A.z, 0.08], ['the drop\'s light', A.w, 0.12], ['the tube', B.x, 0.05], ['the folds', B.w, 0.03], ['the strings', M.x, 0.08], ['the vessels', M.y, 0.08],
+      ['the cells', S.y, 0.05], ['the swallow', u.uWave.value.x, 0.02], ['its light', u.uWave.value.z, 0.06], ['the lens', u.uFocal.value, 0.08], ['bloom', s.bloom, 0.05], ['split', s.split!, 0.05]];
+  };
+  const bpm = 136, per = bpm / 3600, deep: Record<Chapter, [number, number]> = { intro: [30, 32], groove: [33, 64], breakdown: [30, 64], build: [31.7, 32], drop: [0.3, 16], peak: [33, 64], outro: [50, 64] };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (to === 'drop' || to === from) continue;
+    const s = lamp();
+    let beat = 33.4 - 300 * per, was: Array<[string, number, number]> | null = null, heard = INTENSITY[from];
+    for (let i = 0; i < 312; i++) { // the last frame of `from` is the 300th, 0.4 of the way through a beat, in a phrase's first bar
+      const [at, len] = deep[from], b = Math.max(0, at - (300 - i) * per), gone = (i - 300) * per;
+      const st = i < 300 ? story(from, b, len, from === 'build' ? { toDrop: len - b } : {}) : story(to, 9 + gone, 32, { entered: i === 300, from: from });
+      const f = told(bpm, beat, beat, 1 / 60, st, { variant: 2 });
+      heard += (1 - Math.exp(-1 / 60 / 1.5)) * (INTENSITY[st.chapter] - heard); // as audio.ts lets it rise and fall
+      f.audio.intensity = heard;
+      s.update(f);
+      beat += per;
+      const now = seen(s);
+      if (was && i >= 300) now.forEach(function (x, k) { assert.ok(Math.abs(x[1] - was![k][1]) <= x[2], from + ' to ' + to + ', frame ' + (i - 299) + ': ' + x[0] + ' stepped from ' + was![k][1].toFixed(3) + ' to ' + x[1].toFixed(3)); });
+      was = now;
+    }
+  }
+});
+
 test('Shaderlamp: brought back without enter(), it shows what a fresh one shows', function () {
   for (const ch of CHAPTERS) {
     const old = lamp(), young = lamp();
@@ -632,7 +661,7 @@ test('Shaderlamp: nothing jumps where a clock is wrapped: the walls (the flow), 
   // the slow drift is only ever read as whole turns: every use of it is a whole number of rounds
   const uses = new Shaderlamp().material.fragmentShader.replace(/uniform float uDrift;[^\n]*/, '').match(/[^\n]{0,24}uDrift[^\n]{0,24}/g) || [];
   assert.ok(uses.length > 8);
-  for (const use of uses) assert.match(use, /uDrift( \* (\d+\.0\b|vec3\((\d+\.0, ){2}\d+\.0\)))?[)\s,]/, use);
+  for (const use of uses) assert.match(use, /uDrift(?: \* (?:\d+\.0(?!\d)|vec3\((?:\d+\.0, ){2}\d+\.0\))|(?! \*))/, use);
   for (const ch of ['groove', 'breakdown'] as Chapter[]) for (const clockName of ['uFlow']) {
     const s = lamp();
     s.update(told(136, 40.3, 40.3, 1 / 60, story(ch, 20, 32)));

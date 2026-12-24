@@ -496,8 +496,8 @@ float raced(float s, float tail) {
 float slowed(vec3 q) {
   float a = sin(q.x * 1.6 + q.y * 1.1 + TAU * uDrift * 2.0) * sin(q.z * 1.4 - q.y * 0.9 + TAU * uDrift);
   float b = sin(q.y * 2.3 - q.x * 0.8 + TAU * uDrift * 3.0) * sin(q.z * 1.9 + q.x * 1.2 - TAU * uDrift * 2.0);
-  float f = 0.5 + 0.35 * a + 0.35 * b;
-  return f * f;
+  float f = clamp(0.5 + 0.42 * a + 0.42 * b, 0.0, 1.3);
+  return f * f * f * 1.35;
 }
 
 vec3 hash33(vec3 p) {
@@ -575,6 +575,7 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
         vec3 ml = (m - uCamPos) * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
         vec2 on = (el + ml * (ml.z < -1e-4 ? min(-el.z / ml.z, 40.0) : 40.0)).xy / uLogoScale;
         cov *= smoothstep(0.06, 0.3, length(max(abs(on) - vec2(1.0, 0.2), 0.0)));
+        cov *= smoothstep(0.0, 0.07, uSmall.y - h.x);           // more or fewer of them: each fades in and out
         if (cov > 0.0) {
           float hit = (-B - sqrt(max(R * R - near * near, 0.0) * A)) / A;
           vec3 c = rd * hit - w;                              // from its middle to the hit
@@ -637,6 +638,7 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     float dist = length(o), y = 2.0 * x - 1.0;
     float r = (0.013 + 0.006 * h + 0.05 * y * y * y * y) * uMore.x * smoothstep(0.1, 0.9, t), px = t * pixK;
     float cov = (1.0 - smoothstep(max(r - px, 0.0), r + px, dist)) * min(1.0, r / px) * smoothstep(0.0, 0.03, x);
+    cov *= smoothstep(0.0, 0.16, tmax - t);                    // it grows out of what it meets
     if (cov < 0.004) continue;
     vec3 Q = S + vec3(0.0, 0.0, -0.2);                         // in the world
     vec3 e = rd - T * dot(rd, T);
@@ -703,7 +705,8 @@ void main() {
     vec4 v1 = textureLod(uVeins, uv, l1od);
     vec4 v2 = textureLod(uVeins, uv * vec2(3.0, 2.0) + 0.37, l2od);
     // the vein stands up out of the skin: its slope, along the two ways round; and the skin's grain
-    vec2 h = vec2(textureLod(uVeins, uv + vec2(2.0 / 2048.0, 0.0), l1od).r - v1.r, textureLod(uVeins, uv + vec2(0.0, 2.0 / 1024.0), l1od).r - v1.r) * smoothstep(0.2, 0.55, v1.r) * (1.0 - 0.8 * sunk);
+    vec2 h = 0.5 * vec2(textureLod(uVeins, uv + vec2(2.0 / 2048.0, 0.0), l1od).r - textureLod(uVeins, uv - vec2(2.0 / 2048.0, 0.0), l1od).r,
+                        textureLod(uVeins, uv + vec2(0.0, 1.5 / 1024.0), l1od).r - textureLod(uVeins, uv - vec2(0.0, 1.5 / 1024.0), l1od).r) * smoothstep(0.2, 0.55, v1.r) * (1.0 - 0.8 * sunk);
     vec2 guv = uv * vec2(5.0, 3.0);
     float glod = lod + 3.0, g0 = textureLod(uVeins, guv, glod).a;
     vec2 g2 = vec2(textureLod(uVeins, guv + vec2(0.004, 0.0), glod).a, textureLod(uVeins, guv + vec2(0.0, 0.008), glod).a) - g0;
@@ -756,7 +759,7 @@ void main() {
     col += deepC * edge * (0.05 + 0.14 * uLight.x * awake) * gain * ao;
 
     // the veins: a dark thread at rest, and the light in them: white hot only where it runs, in the middle
-    float aa = max(foot * 0.6, 0.0012) / 0.08 + 0.1 * sunk;
+    float aa = max(foot * 0.6, 0.45 * max(texel.x, texel.y)) / 0.08 + 0.1 * sunk;
     float skinOnly = (1.0 - down_) * smoothstep(0.06, 0.4, rho);
     float c1 = smoothstep(0.5 - aa, 0.5 + aa, v1.r) * skinOnly, core = smoothstep(0.52, 0.72, v1.r) * skinOnly;
     float c2 = smoothstep(0.5 - aa * 2.0, 0.5 + aa * 2.0, v2.r) * (1.0 - smoothstep(0.6, 2.4, lod)) * (1.0 - 0.7 * sunk) * skinOnly;
@@ -774,7 +777,7 @@ void main() {
     lights += veinC * c2 * (uVein.x * 0.2 + run2 * 0.45 + slow * 0.12);
     lights += mix(deepC, veinC, 0.3) * g1 * (run1 * 0.6 + slow * 0.55 + uVein.x * 0.25);
     // the slow light itself, under all of it
-    lights += flesh * slow * (0.25 + 0.75 * ao) * 0.55;
+    lights += flesh * slow * (0.15 + 0.85 * ao) * 0.62;
     // the side vessels glow from far inside, and answer the kick
     lights += mix(PM[2], veinC, 0.35) * down_ * (0.25 + 1.2 * uVein.y * kicked(ld * 0.6 + 0.4, 3.0) + 0.9 * uVein.z * raced(ld, 3.0) + 0.4 * slow) * (0.4 + 0.6 * uLight.x);
     // the lights of the drop: all of it at once
@@ -798,7 +801,7 @@ void main() {
   float lb = dot(L, d), lc = sqrt(max(dot(L, L) - lb * lb, 0.0) + 0.02 + 0.12 * uLogoScale * uLogoScale);
   float te = min(t, 8.0);
   float glow = (atan((te - lb) / lc) + atan(lb / lc)) / lc;
-  col += lampC * glow * uLight.w * lampPow * 0.022 * gain;
+  col += mix(lampC, veinC, 0.55) * glow * uLight.w * lampPow * 0.022 * gain;
 
   // ---- the logo ----
   vec3 lo = (r - uLogoPos) * uLogoRot / uLogoScale;
@@ -946,6 +949,10 @@ export class Shaderlamp extends ShaderScene {
   private lastJ = NaN;
   private drift = 0;
   private race = 0;
+  // how far up a build is, how much of the breath is held, the light of the drop's hit
+  private rise = 0;
+  private held = 0;
+  private bang = 0;
   // the two-bar swing of the light across the logo (glides when a drop re-sets the phrase)
   private swing = 0;
   private swingSet = false;
@@ -983,6 +990,7 @@ export class Shaderlamp extends ShaderScene {
     this.heardAt = NaN;
     this.drift = 0;
     this.race = 0;
+    this.rise = this.held = this.bang = 0;
     this.phrase = NaN;
     this.chapter = null;
     this.nod = 0;
@@ -1079,7 +1087,14 @@ export class Shaderlamp extends ShaderScene {
     this.kickE = Math.max(kick, this.kickE - dt * 4);
     this.uKickE.value = this.kickE;
     // the heart: once a bar at rest; in a build it doubles, and doubles again (each new beat fades in between the old ones)
-    const inBar = mod(fin(a.beatIndex, 0), 4) + phase, up = s.chapter === 'build' ? clamp01(s.p) : 0;
+    const inPhrase = mod(fin(a.beatIndex, 0), 16) + phase, inBar = inPhrase % 4;
+    // how far up a build is; what a build leaves behind when it is cut short, and the drop's light when the music jumps
+    // out of it, run out within a beat or two
+    const easeOut = Math.exp(-dt * bps * 2.5);
+    this.rise = s.chapter === 'build' ? Math.max(clamp01(s.p), this.rise * easeOut) : this.rise * easeOut;
+    this.held = Math.max(this.held * easeOut, s.chapter === 'build' && s.toDrop !== null ? step(1, 0.2, s.toDrop) : 0);
+    if (s.chapter === 'drop') { this.held = 0; this.bang = Math.exp(-Math.max(0, s.beatsIn) * 3); } else this.bang *= easeOut;
+    const up = this.rise;
     const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.5, 0.75, up) * heartbeat(phase));
     // a light swings across the logo and back every two bars, on the music's bars; when a drop re-sets
     // the phrase it glides to its new place instead of jumping
@@ -1093,16 +1108,15 @@ export class Shaderlamp extends ShaderScene {
     // ---- the body ----
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
-    // the great swallow: four beats from the deep to the eye, from the phrase line on (in a build, from every bar line)
-    const inPhrase = mod(fin(a.beatIndex, 0), 16) + phase, gone = clamp01((s.chapter === 'build' ? inBar : inPhrase) / 4), swell = Math.sin(Math.PI * gone);
-    this.uWave.value.set(L.wave * swell, 3.2 * (1 - gone), 3.2 * L.wave * swell * swell);
+    // the great swallow: a bar long, from the deep to the eye, on the first bar of every phrase (in a build, on every bar)
+    const gone = inBar / 4, swell = Math.sin(Math.PI * gone), wave = L.wave * swell * (inPhrase < 4 ? 1 : Math.min(1, up * 4));
+    this.uWave.value.set(wave, 3.2 * (1 - gone), 3.2 * wave * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
-    const held = s.chapter === 'build' && s.toDrop !== null ? 1 - 0.9 * step(1, 0.2, s.toDrop) : 1;
+    const held = 1 - 0.9 * this.held;
     this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held) * (1 + 0.2 * s.vocal), L.fall, L.haze);
     this.race = mod(this.race + dt * bps * (0.4 + 3.2 * up * up), 1);
     this.uVein.value.set(L.vein * held, L.out * (0.25 + 0.75 * inten), L.race * held, this.race);
-    const bang = s.chapter === 'drop' ? Math.exp(-Math.max(0, s.beatsIn) * 3) : 0;
-    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.95 * bang);
+    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.95 * this.bang);
     this.uSmall.value.set(L.dust, L.cells, clamp01(L.route), clamp01(L.deep));
     this.uMore.value.set(L.cords, L.sides, L.carry);
     this.bloom = L.bloom;
