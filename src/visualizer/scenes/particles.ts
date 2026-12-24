@@ -208,6 +208,12 @@ vec4 stormOf(vec4 q, float r2, St s) {
   heat *= smoothstep(0.0, 0.1, k) * (1.0 - smoothstep(0.93, 1.0, k));
   return vec4(p, heat * mix(1.5, 0.08, sqrt(T)));
 }
+// Where everything crowds into one place (the tight storm, the burst's first moment) only some of the sparks are drawn,
+// each the brighter for it: the same light for a third of the work. r: a random of the spark's own.
+float crowdOf(St s, float r) {
+  float c = max(0.72 * smoothstep(0.30, 0.85, s.f.z * s.f.w), 0.68 * smoothstep(0.0, 0.25, s.e.y));
+  return step(c, r) / (1.0 - c);
+}
 // How far into the storm a spark is: each is caught at its own moment.
 float caughtOf(St s, float r) { return smoothstep(r * 0.5, r * 0.5 + 0.5, s.f.z); }
 
@@ -373,13 +379,13 @@ void main() {
   float T = s.f.z * s.f.w;
   ca = mix(ca, mix(uFireB, uFireA, T), 0.85 * T);
   c = mix(ca, c, home);
-  lift = mix(2.6 * (1.0 - 0.62 * s.f.y), lift, home);          // (the intro's dust is dim: a few of it shine)
+  lift = mix(3.3 * (1.0 - 0.68 * s.f.y), lift, home);          // (the intro's dust is dim: a few of it shine)
   // its own move: a spark flares and goes out on the wind; out of the drop's point its light grows with it
   float mv = fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()));
   // the intro's logo is faint: its light comes up with the sparks that have found it
   float faint = 1.0 - 0.45 * s.f.y * home;
-  vec3 col = c * 0.115 * lift * slab * shade * mv * max(q1.w, 0.0) * faint;
-  float g = glintOf(aB.x, s.a.x, uGlintP) * shade * min(1.0, mv);
+  vec3 col = c * 0.115 * lift * slab * shade * mv * max(q1.w, 0.0) * faint * crowdOf(s, fract(aB.y * 13.7)) * mix(0.82, 1.0, clamp(big - 1.0, 0.0, 1.0));
+  float g = glintOf(aB.x, s.a.x, uGlintP) * shade * min(1.0, mv) * step(1e-6, col.r + col.g + col.b);
   emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * mix(1.0, 0.45, home), 1.0, mix(1.0, 0.2, home));
 }`;
 
@@ -549,7 +555,7 @@ vec4 snowOf(St s) {
   vec3 p = vec3((aA.x - 0.5) * 52.0, FLOOR_Y + k * 17.0, 13.0 - aA.z * 36.0);
   p.xz += vec2(sin(s.a.x * 0.5 + aB.y * 40.0 + k * 9.0), cos(s.a.x * 0.42 + aB.x * 40.0 + k * 7.0)) * (0.4 + 0.5 * aB.z);
   float glow = step(0.86, aB.y);
-  return vec4(p, smoothstep(0.0, 0.04, k) * (1.0 - smoothstep(0.85, 1.0, k)) * (0.7 + 2.0 * glow * (0.5 + 0.5 * sin(s.a.x * 1.7 + aA.x * 90.0))));
+  return vec4(p, smoothstep(0.0, 0.04, k) * (1.0 - smoothstep(0.85, 1.0, k)) * (1.5 + 2.4 * glow * (0.5 + 0.5 * sin(s.a.x * 1.7 + aA.x * 90.0))));
 }
 
 float own() { return fract(aB.w * 5.37 + aA.w * 3.11); }   // the spark's random for its own move
@@ -623,8 +629,9 @@ void main() {
   c = mix(c, cw, look.x);
   float mv = fadeOf(awayOf(s.e.x, aC.x, own())) * min(1.0, burstOf(s.e.y, own()));   // its own move's light
   float b = 0.085 * (1.0 + 2.0 * s.f.x * (1.0 - look.x)) * (1.0 - 0.72 * s.f.x * s.f.y) * clamp(q1.w, 0.0, 3.0) * (0.6 + 0.45 * uBeat * uInt + 0.25 * uKickG) * (1.0 + 2.2 * comet + 0.6 * big) * mv;
+  b *= crowdOf(s, fract(aB.x * 13.7));
   b *= mix(1.0, 2.7, look.x) * mix(1.0, 0.7, s.g.y * look.x);   // folded, the wings are embers too
-  float g = glintOf(aB.y, s.a.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv);
+  float g = glintOf(aB.y, s.a.x, uGlintP * 2.0) * step(0.2, q1.w) * min(1.0, mv) * step(1e-6, b);
   emit(q1.xyz, q0.xyz, size, c * b + uHot * g * 1.4, g, comet, uMaxStreak * (1.0 + 4.0 * comet), 0.5, 1.0);
 }`;
 
@@ -686,7 +693,7 @@ void main() {
   vec3 p0 = blastPos(R0, s0);
   if (R0 > R1) p0 = p1;                         // a new kick restarts the ring: no streak back across the screen
   // (as the logo comes apart its ring goes out with it)
-  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8 * (1.0 - s.e.x) * (1.0 - s.f.x) * min(1.0, burstOf(s.e.y, aB.z));
+  float b = A * A * exp(-R1 * 0.22) * smoothstep(0.0, 0.4, R1) * 0.8 * (1.0 - s.e.x) * sq(max(0.0, 1.0 - 1.6 * s.f.x)) * min(1.0, burstOf(s.e.y, aB.z));
   vec3 c = mix(mix(uHot, uLogoB, aB.z * 0.7), uFireB, s.e.w * 0.7);
   emit(p1, p0, 0.016 + 0.01 * aB.w, c * b, 0.0, 0.0, uMaxStreak * 1.4, 0.6, 1.0);
 }`;
@@ -856,6 +863,8 @@ uniform vec4 uAir;       // mist of the breakdown, smoke of the fire, the storm'
 uniform float uBurstR;   // how far the burst's front has run out, in frame heights
 uniform float uHush;
 varying vec2 vNdc;
+float sq1(float x) { return x * x; }
+float sq2(vec3 v) { return dot(v, v); }
 void main() {
   vec4 v = uInvProj * vec4(vNdc, 1.0, 1.0);
   vec3 dir = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
@@ -882,7 +891,7 @@ void main() {
     vec3 mp = dir * 1.7 + vec3(uClock * 0.035, -uClock * 0.012, 0.0);
     float m = vn(mp + 1.4 * vn(mp * 1.3 + 4.0)) * 0.6 + vn(mp * 2.7 + 9.0) * 0.4;
     float up = exp(-sq2(dir - normalize(vec3(-0.35, 0.55, -0.75))) * 1.6);
-    col += (mix(uFireC, uFireB, m) * m * m * 0.05 + uFireB * up * (0.006 + 0.03 * m) + uFireA * up * up * up * 0.012) * uAir.x;
+    col += (mix(uFireC, uFireB, m) * m * m * 0.045 + uFireB * up * 0.022 * m * m + uFireA * up * up * up * 0.006) * uAir.x;
   }
   // smoke over the fire, lit from below
   if (uAir.y > 0.0) {
@@ -910,11 +919,11 @@ void main() {
     col += uFireA * uAir.w * (1.5 * exp(-l * 2.6) + 1.3 * fan * exp(-l * 1.1)) + uFireB * front * 1.5;
   }
   gl_FragColor = vec4(col, 1.0);
-}`.replace('void main() {', 'float sq1(float x) { return x * x; }\nfloat sq2(vec3 v) { return dot(v, v); }\nvoid main() {');
+}`;
 
 // A soft copy of the logo glowing behind the sparks (the shared logo texture, blurred by its mipmaps), and its flames.
 // vP: the place in the logo's own units (the letters reach from -5 to 5 across and from -1 to 1 up).
-const CARD_VS = 'varying vec2 vP; uniform float uBig; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+const CARD_VS = 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const CARD_FS = GLSL_COMMON + NOISE + /* glsl */ `
 uniform vec3 uGlowCol, uFireA, uFireB, uFireC;
 uniform float uGlow, uClock;
@@ -950,20 +959,21 @@ void main() {
     float t = uClock;
     vec2 w1 = vec2(vn2(p * vec2(0.9, 0.7) + vec2(3.1, -t * 1.5)), vn2(p * vec2(0.9, 0.7) + vec2(11.7, -t * 1.7))) - 0.5;
     vec2 w2 = vec2(vn2(p * vec2(2.6, 1.9) + vec2(5.3, -t * 3.4)), vn2(p * vec2(2.6, 1.9) + vec2(17.1, -t * 3.0))) - 0.5;
-    float tall = 2.3 * (0.8 + 0.35 * uFlame.y);
+    float tall = 3.4 * (0.8 + 0.35 * uFlame.y);
     float acc = 0.0;
     for (int i = 0; i < 14; i++) {
       float k = (float(i) + 0.5) / 14.0;
       float hh = k * k * tall;
       vec2 o = p - vec2(0.0, hh) + (w1 * 1.5 + w2 * 0.7) * vec2(1.0, 0.5) * (0.12 + hh * 0.75);
-      acc += body(o, 1.0 + 3.0 * k) * (1.0 - k) * (1.0 - k);
+      acc += body(o, 1.0 + 3.0 * k) * (1.0 - k);
     }
     acc *= 0.19;
     float n = vn2(p * vec2(2.2, 1.0) + w1 * 1.6 - vec2(0.0, t * 2.7)) * 0.6 + vn2(p * vec2(5.3, 2.3) + w2 * 1.2 - vec2(0.0, t * 4.6)) * 0.4;
-    float f = max(0.0, acc * (0.15 + 1.75 * n * n) - 0.17 * (1.0 - n));
+    float ridge = 1.0 - abs(2.0 * n - 1.0);
+    float f = 0.95 * min(1.0, acc * 1.8) * ridge * ridge * ridge;
     vec3 fc = mix(uFireC, uFireB, smoothstep(0.03, 0.30, f));
-    fc = mix(fc, uFireA, smoothstep(0.38, 0.8, f) * 0.75);
-    col += fc * f * uFlame.x * (0.95 + 0.35 * uFlame.y);
+    fc = mix(fc, uFireA, smoothstep(0.45, 0.95, f) * 0.6);
+    col += fc * f * uFlame.x * (0.85 + 0.30 * uFlame.y);
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -1496,7 +1506,6 @@ export class Particles extends Base {
     const recall = ch === 'breakdown' && st.beatsIn > 36 && m48 < 14 ? 1 : 0;
     this.memory += Math.max(-db / 7, Math.min(db / 7, recall - this.memory));
     const tight = s8.tight, storm = ease(s8.storm), T = storm * tight;
-    const home = 1 - Math.max(s8.ash, 0);
     // How hard everything goes: the music's own level, and at least what the chapter means (a build is quiet at first)
     const drive = Math.max(i1, 0.75 * T);
 
@@ -1545,7 +1554,7 @@ export class Particles extends Base {
     // never wrapped: each spark turns at its own multiple of it, so no period is seamless (8 hours is ~13k rad)
     this.spin += dt * bps * (0.05 + 0.16 * i1);
     // The wind through the cloud; the whirl, slow at first, and how fast the ash falls into it
-    this.blown = (this.blown + dt * (0.9 + 2.2 * (1 - home) * storm)) % 56000;
+    this.blown = (this.blown + dt * (0.9 + 2.2 * s8.ash * storm)) % 56000;
     this.whirl += db * (0.10 + 0.34 * storm + 1.05 * T * T);
     this.fallen += db * storm * (0.02 + 0.085 * tight);
 
