@@ -40,6 +40,13 @@ function numbers(d: NixieDriver): Array<[string, number]> {
 }
 function notNumbers(d: NixieDriver): string { return numbers(d).filter(function (n) { return !Number.isFinite(n[1]); }).map(function (n) { return n[0]; }).join(' '); }
 
+/** What the story asks of this driver now: its chapter's count brought onto the music's beats, as the driver has it. */
+function asked(d: NixieDriver, s: Story, variant: number, o: Look): Look {
+  const l = d as unknown as { late: number; lateBar: number };
+  assert.ok(Math.abs(l.late) <= 0.5 && Math.abs(l.lateBar) <= 2, 'more than half a beat or half a bar off: ' + l.late + ', ' + l.lateBar);
+  return lookOf(s, variant, o, l.late, l.lateBar);
+}
+
 /** A track: chapters with their lengths in beats. The story at a beat of it, as the decks give it (or the microphone). */
 type Track = Array<[Chapter, number]>;
 function storyOf(tr: Track, beat: number, mic: boolean): Story {
@@ -116,7 +123,7 @@ test('any chapter follows any other at any moment: nothing jumps, and only a dro
       }
       was = now;
     }
-    const want = lookOf(f.story, f.variant, emptyLook());
+    const want = asked(d, f.story, f.variant, emptyLook());
     for (const k of LOOK_KEYS) assert.ok(Math.abs(d.look[k] - want[k]) < 1e-9, name + ': ' + k + ' has not arrived');
   }
 });
@@ -133,7 +140,7 @@ test('between two chapters every number stays between what was shown and what is
       f.t = 1 + n / 60; f.travel = beat;
       d.update(f);
       if (first) { was = Object.assign({}, d.look); continue; }
-      lookOf(f.story, 0, want);
+      asked(d, f.story, 0, want);
       for (const k of LOOK_KEYS) {
         const lo = Math.min(was![k], want[k]) - 1e-9, hi = Math.max(was![k], want[k]) + 1e-9;
         assert.ok(d.look[k] >= lo && d.look[k] <= hi, from + ' to ' + to + ': ' + k + ' is ' + d.look[k] + ', not between ' + lo + ' and ' + hi);
@@ -159,7 +166,7 @@ test('a deck loops the last beats of a build: the picture holds, nothing runs ba
     };
     for (let b = 0; b < 32; b += 0.035) at(b, b > 6);
     for (let k = 0; k < 8; k++) for (let b = 32 - loop; b < 32; b += 0.035) at(b, true);
-    const want = lookOf(f.story, 0, emptyLook());
+    const want = asked(d, f.story, 0, emptyLook());
     for (const k of LOOK_KEYS) assert.ok(Math.abs(d.look[k] - want[k]) < 0.05 * (1 + Math.abs(want[k])), k + ' after the loops');
   }
 });
@@ -169,7 +176,7 @@ test('a long way back inside a chapter is a jump: the picture goes there', funct
   play(d, [['build', 30]], function () { /* */ }, { mic: false });
   const f = frame(audio());
   for (let n = 0; n < 200; n++) { f.t = 60 + n / 60; f.audio.beatPos = f.travel = 100 + n / 30; f.audio.beatIndex = Math.floor(f.audio.beatPos); f.story = story('build', { beatsIn: 2 + n / 30, p: (2 + n / 30) / 64, beatsLeft: 62 - n / 30 }); d.update(f); }
-  assert.ok(Math.abs(d.look.rows - lookOf(f.story, 0, emptyLook()).rows) < 1e-9);
+  assert.ok(Math.abs(d.look.rows - asked(d, f.story, 0, emptyLook()).rows) < 1e-9);
 });
 
 test('bars and phrases are the music\'s: a drop that moves the count moves them with it', function () {
@@ -341,6 +348,61 @@ test('in a build more tubes light up every bar, and never fewer', function () {
     assert.equal(was, 1);
   }
   assert.equal(climb({ p: 0.4, beatsIn: 9, beatsLeft: null }), 0.4, 'a build of unknown length: as far as it says itself');
+});
+
+test('every chapter after every other, begun at any half beat: nothing the shaders are handed steps in one frame', function () {
+  // what runs by itself (the beat, the flight, slow time) and what a tube shows are left out: they step or come round on purpose
+  const free = /^uNx(Beat|Face|Time|Hit|Pat|InCam|Air\.1|Field\.[01]|In\.[01])/, most: { [k: string]: number } = {
+    'uNxField.2': 75, uNxHero: 5, 'uNxHero.1': 0.12, uNxCam: 1.8, 'uNxRing.0': 4000, uNxFlash: 0.3, uNxLvl: 0.45, uNxPow: 0.16, uNxClick: 0.3, uNxIn: 0.35 };
+  const limit = function (n: string): number { const k = Object.keys(most).filter(function (x) { return n.indexOf(x) === 0; }).sort(function (x, y) { return y.length - x.length; })[0]; return k ? most[k] : 0.12; };
+  for (const from of CHAPTERS) for (const to of CHAPTERS) for (let half = 0; half < 8; half++) {
+    if (from === to || to === 'drop') continue;
+    const d = new NixieDriver(), a = audio(), f = frame(a), turn = 66 + half / 2;
+    a.intensity = 1;
+    let was: Array<[string, number]> = [];
+    for (let n = 0; n < 200; n++) {
+      const beat = turn - 2 + n * 0.036, bi = Math.floor(beat), drops = from === 'drop' || from === 'peak' || to === 'peak' ? 1 : 0;
+      f.story = beat < turn ? story(from, { beatsIn: 11 + beat - turn, p: 0.3, beatsLeft: 24, drops }) : story(to, { beatsIn: beat - turn, p: (beat - turn) / 32, beatsLeft: 32 - beat + turn, drops, from });
+      a.beatPos = beat; a.beatIndex = bi; a.beatPhase = beat - bi; a.beatInBar = bi % 4; a.beat = Math.exp(-a.beatPhase * 5);
+      f.t = 1 + n / 60; f.travel = beat; f.variant = Math.floor(beat / 16);
+      d.update(f);
+      const now = numbers(d);
+      if (was.length) now.forEach(function (x, i) {
+        if (!free.test(x[0])) assert.ok(Math.abs(x[1] - was[i][1]) <= limit(x[0]), from + ' to ' + to + ' on the half beat ' + half + ': ' + x[0] + ' steps from ' + was[i][1].toFixed(3) + ' to ' + x[1].toFixed(3) + ' at ' + (beat - turn).toFixed(2));
+      });
+      was = now;
+    }
+  }
+});
+
+test('the switch, the tubes and the rows of the build come on the music\'s beats and bars, wherever the chapter began', function () {
+  for (const off of [0, 0.3, 0.5, 0.8, 1.6, 2.4]) {
+    const d = new NixieDriver(), a = audio(), f = frame(a);
+    let click = -1, first = -1, rows = 0, still = false;
+    const steps: number[] = [];
+    for (let n = 0; n < 900; n++) {
+      const beat = 16 + off + n / 30, bi = Math.floor(beat), b = beat - 16 - off;
+      a.beatPos = beat; a.beatIndex = bi; a.beatPhase = beat - bi; a.beatInBar = bi % 4;
+      f.t = 1 + n / 60; f.travel = beat; f.story = story('intro', { beatsIn: b, p: b / 32, beatsLeft: 32 - b });
+      d.update(f);
+      if (click < 0 && d.uniforms.uNxClick.value > 0.99) click = beat;
+      if (first < 0 && d.uniforms.uNxPow.value[1] > 0) first = beat;
+    }
+    assert.ok(Math.abs(click - Math.round(click)) < 0.2 && Math.abs(first - Math.round(first)) < 0.3, off + ': the switch at ' + click.toFixed(2) + ', the second tube at ' + first.toFixed(2));
+    const e = new NixieDriver();
+    for (let n = 0; n < 900; n++) {
+      const beat = 16 + off + n / 30, bi = Math.floor(beat), b = beat - 16 - off;
+      a.beatPos = beat; a.beatIndex = bi; a.beatPhase = beat - bi; a.beatInBar = bi % 4;
+      f.t = 1 + n / 60; f.travel = beat; f.story = story('build', { beatsIn: b, p: b / 32, beatsLeft: 32 - b, from: 'groove' });
+      e.update(f);
+      const r = e.look.rows;
+      if (b > 5 && still && r - rows > 0.005) steps.push(beat); // they begin to come
+      still = r - rows <= 0.005;
+      rows = r;
+    }
+    assert.ok(steps.length >= 5, 'rows come ' + steps.length + ' times');
+    for (const x of steps) assert.ok(Math.min(x % 4, 4 - x % 4) < 0.35, off + ': rows come at beat ' + x.toFixed(2) + ' of the music, not on a bar');
+  }
 });
 
 test('the breath before the drop comes only where the drop\'s beat is known', function () {

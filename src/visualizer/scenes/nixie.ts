@@ -230,25 +230,26 @@ function shotNo(s: Readonly<Story>, variant: number): number {
 }
 
 /** How far a build has come, in steps: every bar more tubes light up, over the bar's first beat and a half. */
-export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>): number {
+export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>, lateBar = 0): number {
   const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
   if (!(len >= 8)) return clamp01(s.p); // the length is not known, or too short for bars: as far as the build itself says
-  const bars = len / 4, bar = Math.floor(s.beatsIn / 4);
-  return clamp01((bar + smooth((s.beatsIn - bar * 4) / 1.5)) / bars);
+  const bars = len / 4, b = Math.max(0, s.beatsIn + lateBar), bar = Math.floor(b / 4);
+  return clamp01((bar + smooth((b - bar * 4) / 1.5)) / bars);
 }
 
 /**
  * What a chapter looks like, from the story alone (and the phrase, for the camera): no memory, so a jump into the
- * middle of a chapter shows its middle.
+ * middle of a chapter shows its middle. `late`, `lateBar`: what brings the chapter's count onto the music's beats and bars
+ * (0 where it began on one, as a deck's map has it; the microphone's need not).
  */
-export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
-  const b = Math.max(0, s.beatsIn), again = s.drops > 0, shot = shotNo(s, variant);
+export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0): Look {
+  const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant);
   o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
   o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
   switch (s.chapter) {
     case 'intro': {
       // the switch clicks on beat 4; the tubes strike from there (tubeStrike); the room comes up with them
-      o.lab = 0.45 + 0.55 * ramp(b, 4, 12);
+      o.lab = 0.45 + 0.55 * ramp(onBeat, 4, 12);
       o.work = 0.3;
       o.wall = 0.10 + 0.75 * ramp(b, 6, 16);
       o.glow = 0.8;
@@ -285,7 +286,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
     }
     case 'build': {
       // out of the glass again if we were inside, and the race is on
-      const up = climb(s), p = clamp01(s.p);
+      const up = climb(s, lateBar), p = clamp01(s.p);
       o.inside = s.from === 'breakdown' ? 1 - ramp(b, 0.5, 3.5) : 0;
       o.deep = 1;
       o.race = 0.35 + 0.65 * p;
@@ -436,10 +437,10 @@ export function faceOf(s: Readonly<Story>, beat: number, race: number, i: number
   }
 }
 
-/** How far tube i has struck in the intro: cold until the switch clicks on beat 4, then one every two beats. */
-export function tubeStrike(s: Readonly<Story>, i: number, t: number): number {
+/** How far tube i has struck in the intro: cold until the switch clicks on beat 4, then one on every second beat. */
+export function tubeStrike(s: Readonly<Story>, i: number, t: number, late = 0): number {
   if (s.chapter !== 'intro') return 1;
-  const x = clamp01((s.beatsIn - 4.3 - i * 1.9) / 1.6);
+  const x = clamp01((s.beatsIn + late - 4 - i * 2) / 1.5);
   return smooth(x) * (1 - 0.5 * 4 * x * (1 - x) * stutter(t, i));
 }
 
@@ -460,6 +461,8 @@ export class NixieDriver {
   private panSpan = 1;
   private far = 0;               // the furthest beat of this chapter shown yet: a deck's loop holds the picture there
   private toldP = 0;
+  private late = 0;
+  private lateBar = 0;
   private told: Story = Object.assign({}, STORY_AT_REST);
   private chapter: Story['chapter'] | '' = '';
   private shot = 0;
@@ -574,7 +577,12 @@ export class NixieDriver {
     this.far = this.told.beatsIn;
     this.toldP = this.told.p;
     const s: Readonly<Story> = this.told;
-    lookOf(s, variant, this.want);
+    if (!same || jump) { // the chapter's own count, brought onto the music's beats and bars
+      const off = live.beatsIn - ph, bar = live.beatsIn - ph - mod(k, 4);
+      this.late = Math.round(off) - off;
+      this.lateBar = Math.round(bar / 4) * 4 - bar;
+    }
+    lookOf(s, variant, this.want, this.late, this.lateBar);
     const shot = shotNo(s, variant), turn = !same || jump, first = this.chapter === '';
     if (turn || shot !== this.shot) {
       const keys = turn ? LOOK_KEYS : CAMERA_KEYS;
@@ -633,7 +641,7 @@ export class NixieDriver {
       const w = faceOf(s, beat, L.race, i, this.face, this.raced), over = (this.rolled - i * 0.06) / 0.5;
       if (over < 1 && this.held[i] !== w.now) rollTo(w, over, k, i, this.held[i], w.now);
       // it strikes or goes out over two thirds of a beat at the least, also where the story jumps
-      const to = tubeStrike(s, i, t), most = db * 1.5;
+      const to = tubeStrike(s, i, t, this.late), most = db * 1.5;
       const strike = first ? to : this.struck[i] + Math.max(-most, Math.min(most, to - this.struck[i]));
       u.uNxFace.value[i].set(w.now, w.was, w.mix, w.blur);
       u.uNxHit.value[i] = w.hit;
@@ -643,7 +651,7 @@ export class NixieDriver {
       room += strike;
     }
     u.uNxRoom.value = room / 5;
-    const thrown = s.chapter === 'intro' ? ramp(s.beatsIn, 3.86, 4) : 1;
+    const thrown = s.chapter === 'intro' ? ramp(s.beatsIn + this.late, 3.86, 4) : 1;
     this.click = first ? thrown : this.click + Math.max(-db * 7, Math.min(db * 7, thrown - this.click));
     u.uNxClick.value = this.click;
 
@@ -1363,7 +1371,7 @@ void main() {
   vec3 labc = mix(lamp(uColB) * 0.18, NEON * 1.2, glow) * (0.25 + uNxSet.x);
   vec3 wor = mix(gasOf(aSeed.w), NEON, step(0.6, aSeed.x)) * (1.0 + 0.8 * uNxLvl) * uNxSet.z * uNxFar.z * uNxRoom;
   float twinkle = 0.55 + 0.45 * sin(t * (2.0 + 5.0 * aSeed.w) + aSeed.y * 50.0);
-  float edge = smoothstep(0.0, 0.08, f.y) * smoothstep(1.0, 0.8, f.y) * smoothstep(1.5, 4.0, d);
+  float edge = smoothstep(0.0, 0.08, f.y) * smoothstep(1.0, 0.8, f.y) * smoothstep(0.0, 0.05, f.x) * smoothstep(1.0, 0.95, f.x) * smoothstep(0.0, 0.05, f.z) * smoothstep(1.0, 0.95, f.z) * smoothstep(1.5, 4.0, d); // each way comes round unseen
   vC = vec4(mix(labc, wor, world) * twinkle * dim * edge * smoothstep(0.0, 0.25, abs(uNxSet.z - 0.5)), 1.0); // none as the one becomes the other
   q.xy += position.xy * r;
   gl_Position = projectionMatrix * q;
@@ -1564,11 +1572,12 @@ flatout vec3 vC;
 void main() {
   float z = mod(aSeed.z * DEEP + inGone(), DEEP) - DEEP + 2.0, t = uNxTime;
   vec3 p = vec3((aSeed.x - 0.5) * 34.0 + sin(t * 0.4 + aSeed.w * 40.0) * 0.6, fract(aSeed.y + t * (0.010 + 0.014 * aSeed.w)) * 20.0 - 7.5, z);
+  float h = fract(aSeed.y + t * (0.010 + 0.014 * aSeed.w)), round1 = smoothstep(0.0, 0.06, h) * smoothstep(1.0, 0.94, h) * smoothstep(-DEEP + 2.0, -DEEP + 14.0, z); // it comes round unseen
   float dist = length(p - uNxInEye), r = max(0.018 + 0.05 * aSeed.w * aSeed.w, dist * 0.0011);
   vec4 c = inClip(p);
   c.xy += position.xy * r * vec2(uNxInCam[0][0] == 0.0 ? 1.0 : length(vec3(uNxInCam[0][0], uNxInCam[1][0], uNxInCam[2][0])), length(vec3(uNxInCam[0][1], uNxInCam[1][1], uNxInCam[2][1])));
   vQ = position.xy;
-  vC = mix(inGas(aSeed.x), hotOf(inGas(0.2)), 0.4) * (0.5 + 0.5 * sin(t * (1.0 + aSeed.w * 2.0) + aSeed.y * 60.0)) * inDim(dist) * smoothstep(1.0, 4.0, dist) * uNxSet.w * uNxRoom * 0.9;
+  vC = mix(inGas(aSeed.x), hotOf(inGas(0.2)), 0.4) * (0.5 + 0.5 * sin(t * (1.0 + aSeed.w * 2.0) + aSeed.y * 60.0)) * inDim(dist) * smoothstep(1.0, 4.0, dist) * round1 * uNxSet.w * uNxRoom * 0.9;
   gl_Position = c;
   if (z > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
