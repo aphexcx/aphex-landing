@@ -5,8 +5,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Hero, GATE_SP, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS, SPIN_WRAPS } from '../src/visualizer/scenes/chrome';
-import { Frame } from '../src/visualizer/scene';
+import { Hero, BALL_CELLS, GATE_SP, NB, NG, RING_DASHES, RING_TICKS, SHAFT_CELLS, SPIN_WRAPS } from '../src/visualizer/scenes/chrome';
+import { AT_REST, Frame } from '../src/visualizer/scene';
+import { STORY_AT_REST } from '../src/visualizer/story';
 
 const PI = Math.PI, TAU = 2 * Math.PI, EPS = 1e-9;
 const fract = (x: number) => x - Math.floor(x);
@@ -27,20 +28,26 @@ const ROWS: Array<[string, number, number]> = [
   ['shaft noise cell', mod(Math.floor(0 * SHAFT_CELLS), SHAFT_CELLS), mod(Math.floor(1 * SHAFT_CELLS), SHAFT_CELLS)],
   // sky: clouds and pinpoints are laid out by angle; they are gone before its cut, straight behind (rd.z = 1)
   ['sky patterns at the cut', 1 - smoothstep(-0.1, 0.35, 1 - EPS), 0],
-  // gate lamps: the chase steps by the music's beat index, which the scene wraps at 64
-  ['lamp chase over the beat wrap (64 where 0 follows)', mod(5 - 64 * 2, 8), mod(5 - 0 * 2, 8)],
+  // gate lamps and the trusses' heads: the chases step by the music's beat index, which the scene wraps at 192
+  ['lamp chase over the beat wrap (192 where 0 follows)', mod(5 - 192 * 2, 8), mod(5 - 0 * 2, 8)],
+  ['truss chase over the beat wrap (192 where 0 follows)', mod(4 + 192, 3), mod(4 + 0, 3)],
   // the hall: the director wraps travel every 4096 beats = 1024 * GATE_SP here; the gates, the floor grid, its
   // seams and its tile hash (mod 64 of 4-unit tiles) all repeat a whole number of times in that jump
   ['gates over the travel wrap', mod(1024 * GATE_SP, GATE_SP * NG), 0],
   ['floor cells over the travel wrap', mod(1024 * GATE_SP, 2), 0],
   ['floor seams over the travel wrap', mod(1024 * GATE_SP, 8), 0],
   ['floor tiles over the travel wrap', mod(1024 * GATE_SP / 4, 64), 0],
+  // the fins stand 6 apart, and the panels behind them take their look from one of 16
+  ['fins over the travel wrap', mod(1024 * GATE_SP, 6), 0],
+  ['wall panels over the travel wrap', mod(1024 * GATE_SP / 6, 16), 0],
   // the spins: each wraps at a period its readers repeat over (the ring's dashes and ticks, the lasers' angles)
   ['ring dashes over the ring spin wrap', fract(0.3 * RING_DASHES + SPIN_WRAPS.ring), fract(0.3 * RING_DASHES + 0)],
   ['ring ticks over the ring spin wrap', fract(0.3 * RING_TICKS - SPIN_WRAPS.ring * 0.5), fract(0.3 * RING_TICKS - 0)],
   ['burst lasers over their spin wrap', Math.cos(0.7 + SPIN_WRAPS.laser), Math.cos(0.7 + 0)],
   ['tunnel lasers over their spin wrap', Math.sin(0.7 - SPIN_WRAPS.laser), Math.sin(0.7 - 0)],
-  ['the scene\'s own travel modulus', mod(GATE_SP * NG * 8, GATE_SP * NG) + mod(GATE_SP * NG * 8, 8) + mod(GATE_SP * NG * 8 / 4, 64), 0],
+  ['the mirror tiles in the letters over the ball\'s wrap', mod(7 + SPIN_WRAPS.laser * BALL_CELLS / TAU, BALL_CELLS), 7],
+  ['the burst\'s steps over their wrap (2 NB steps of half a spoke)', Math.cos(0.7 + 2 * NB * TAU / NB / 2), Math.cos(0.7)],
+  ['the scene\'s own travel modulus', mod(GATE_SP * NG * 8, GATE_SP * NG) + mod(GATE_SP * NG * 8, 8) + mod(GATE_SP * NG * 8 / 4, 64) + mod(GATE_SP * NG * 8 / 6, 16), 0],
 ];
 
 for (const [what, before, after] of ROWS) {
@@ -123,7 +130,7 @@ test('the spins cross their wraps without a jump (the real scene, a frame either
   for (const pattern of [0, 1]) {
     h.enter();
     sp.seed = 0;
-    const f = { audio: audio({ intensity: 1 }), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: pattern } as Frame;
+    const f = Object.assign({ audio: audio({ intensity: 1 }), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: pattern, story: STORY_AT_REST }, AT_REST) as Frame;
     h.update(f);                                   // settles the phrase state for this pattern
     // each spin just short of its wrap; an update with dt 0 writes the uniforms without moving them,
     // so 'before' really is the pre-wrap state and the next frame is the crossing
@@ -152,7 +159,7 @@ test('enter, resize and update are safe on every kind of frame', () => {
   hero.resize(1920, 1080);
   hero.resize(3, 2);
   for (const [what, over] of FRAMES) {
-    const f = Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: 3 }, over) as Frame;
+    const f = Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors, variant: 3, story: STORY_AT_REST }, AT_REST, over) as Frame;
     assert.doesNotThrow(() => hero.update(f), what);
     assert.ok(Number.isFinite(hero.camera.position.x + hero.camera.position.y + hero.camera.position.z), what + ': camera');
   }

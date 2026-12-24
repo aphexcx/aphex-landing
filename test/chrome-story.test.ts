@@ -1,0 +1,321 @@
+// Chrome tells one track's story (src/visualizer/scenes/chrome.ts). What has to hold whatever the music does:
+//  - any chapter can follow any other at any moment: nothing jumps but the drop, every value stays between the
+//    picture before and the chapter's own, and after a few beats the chapter's own picture is there exactly;
+//  - over the floor and under it are one hall: the picture is turned over only when the camera is right at the surface;
+//  - the logo is upright and reads from left to right in every chapter, small through the story, as wide as the screen
+//    on the drop;
+//  - a chapter can be held for minutes, looped, or last two beats, and something moves on every kick;
+//  - what falls on a bar falls on the music's bar, also when the drop starts the count anew.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { AudioFrame } from '../src/visualizer/audio';
+import { AT_REST, Frame, PALETTES } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Hero, left, NB, NG, Pose, poseFor } from '../src/visualizer/scenes/chrome';
+
+const FLOOR_Y = -2.0;
+type V4 = { value: THREE.Vector4 };
+interface Inside {
+  shown: Pose; want: Pose; held: Pose; seed: number; logoRig: THREE.Group; prog: Int8Array; amt: Float32Array; spinV: number;
+  S: {
+    uBeamA: { value: THREE.Vector4[] }; uBeamL: { value: THREE.Vector2[] }; uRip: { value: THREE.Vector4[] }; uDoor: { value: Float32Array };
+    uLens: { value: THREE.Vector3 }; uSide: { value: number }; uRay: V4; uSparkAge: { value: number }; uGateTravel: { value: number };
+  };
+}
+const inside = function (h: Hero): Inside { return h as unknown as Inside; };
+
+/** Chrome made and entered on a fixed random sequence: two of them are the same show. */
+function make(seed = 0): Hero {
+  const r = Math.random;
+  let s = 12345;
+  Math.random = function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  try {
+    const h = new Hero();
+    h.resize(1920, 1080);
+    h.enter();
+    inside(h).seed = seed;
+    return h;
+  } finally {
+    Math.random = r;
+  }
+}
+
+const COLORS = { a: new THREE.Color(PALETTES[2].a), b: new THREE.Color(PALETTES[2].b), c: new THREE.Color(PALETTES[2].c) };
+const quiet = function (c: Chapter): boolean { return c === 'breakdown' || c === 'build'; };
+
+/** Plays a track to a Chrome, frame by frame: the chapters one after the other, on the music's clock. */
+class Player {
+  beat = 0;               // the free-running beat
+  origin = 0;             // where the count of bars and phrases starts (a live drop starts it anew)
+  t = 0;
+  private from: Chapter | null = null;
+  private chapter: Chapter | null = null;
+  private drops = 0;
+  private lastIndex = NaN;
+  constructor(public h: Hero, public bpm = 138, beat = 0) { this.beat = beat; }
+  /** One frame of a chapter, `inn` beats into it and `p` of the way through (dt seconds after the last one). */
+  frame(c: Chapter, inn: number, p: number, dt = 1 / 60, over: Partial<Story> = {}): Frame {
+    const entered = c !== this.chapter;
+    if (entered) { this.from = this.chapter; this.chapter = c; if (c === 'drop') this.drops++; }
+    const bp = this.beat, count = bp - this.origin, bi = Math.floor(count), fb = count - bi;
+    const onBeat = bi !== this.lastIndex;
+    this.lastIndex = bi;
+    const q = quiet(c);
+    const audio = {
+      time: 100 + this.t, dt, bpm: this.bpm, beatPos: bp, beatPhase: fb, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: (((bi % 4) + 4) % 4 + fb) / 4,
+      beat: Math.exp(-fb * 5), kick: q ? 0 : Math.exp(-fb * 8), bass: 0.5, mid: 0.5, high: 0.5, level: 0.5, intensity: q ? 0.15 : 0.9,
+      dropFlash: c === 'drop' ? Math.exp(-inn / 1.6) : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: q,
+      onBeat, onKick: onBeat && !q, onBar: onBeat && ((bi % 4) + 4) % 4 === 0, onPhrase: onBeat && ((bi % 16) + 16) % 16 === 0, onDrop: c === 'drop' && entered, onBreakdown: false,
+    } as unknown as AudioFrame;
+    const story: Story = Object.assign({}, STORY_AT_REST, { chapter: c, p, beatsIn: inn, drops: this.drops, entered, from: this.from }, over);
+    const f = Object.assign({ audio, t: this.t, beats: bp, travel: 3 + bp, dt, colors: COLORS, variant: Math.floor(count / 16), story }, AT_REST) as Frame;
+    this.beat += dt * this.bpm / 60;
+    this.t += dt;
+    return f;
+  }
+  /** `beats` of a chapter, from its start; `each` after every frame. */
+  play(c: Chapter, beats: number, each?: (f: Frame) => void, len = beats, over: (inn: number) => Partial<Story> = function () { return {}; }): void {
+    const start = this.beat;
+    while (this.beat - start < beats - 1e-9) {
+      const inn = this.beat - start;
+      const f = this.frame(c, inn, Math.min(1, inn / len), 1 / 60, over(inn));
+      this.h.update(f);
+      if (each) each(f);
+    }
+  }
+}
+
+function numbers(v: unknown, out: number[]): void {
+  if (typeof v === 'number') out.push(v);
+  else if (v instanceof Float32Array) v.forEach(function (x) { out.push(x); });
+  else if (Array.isArray(v)) v.forEach(function (x) { numbers(x, out); });
+  else if (v && typeof (v as { toArray?: unknown }).toArray === 'function') out.push.apply(out, (v as { toArray(): number[] }).toArray());
+}
+/** Every number the scene drives. */
+function all(h: Hero): number[] {
+  const out: number[] = [];
+  const S = (h as unknown as { S: { [name: string]: { value: unknown } } }).S;
+  Object.keys(S).forEach(function (k) { numbers(S[k].value, out); });
+  numbers(h.camera.position, out); numbers(h.camera.quaternion, out); numbers(h.camera.projectionMatrix, out); out.push(h.bloom);
+  return out;
+}
+const finite = function (h: Hero, what: string): void { all(h).forEach(function (n, i) { if (!Number.isFinite(n)) assert.fail(what + ': value ' + i + ' is ' + n); }); };
+
+/** Where a point of the logo (in its own space) is on the screen, -1..1 both ways. */
+function onScreen(h: Hero, x: number, y: number, z = 0.5): THREE.Vector3 {
+  h.camera.updateMatrixWorld();
+  return new THREE.Vector3(x, y, z).applyMatrix4(inside(h).logoRig.matrix).applyMatrix4(h.camera.matrixWorldInverse).applyMatrix4(h.camera.projectionMatrix);
+}
+/** The camera's height over the floor in the story's own terms: below zero under the floor. */
+const height = function (h: Hero): number { return (h.camera.position.y - FLOOR_Y) * inside(h).S.uSide.value; };
+const KEYS = Object.keys(poseFor(STORY_AT_REST, 0, {} as Pose)) as Array<keyof Pose>;
+
+test('every chapter has a whole picture at any length: early, late, held for hours, with no drop known or one a hair away', function () {
+  CHAPTERS.forEach(function (c) {
+    [0, 0.3, 7, 129, 5000].forEach(function (b) {
+      [0, 0.5, 1].forEach(function (p) {
+        [null, 0, 0.5, 64].forEach(function (toDrop) {
+          [0, 1, 2, 9].forEach(function (drops) {
+            const q = poseFor(Object.assign({}, STORY_AT_REST, { chapter: c, beatsIn: b, p, toDrop, drops }), 3, {} as Pose);
+            KEYS.forEach(function (k) { assert.ok(Number.isFinite(q[k]), c + ' ' + b + ' beats in: ' + k + ' is ' + q[k]); });
+            assert.ok(q.camH > 0.5 && q.dist > 9 && q.dist < 21, c + ': the camera inside the hall: ' + q.camH + ', ' + q.dist);
+            assert.ok(q.hall >= 0 && q.ring >= 0 && q.studio > 0 && q.haze > 0 && q.fog > 0 && q.chop >= 0 && q.logoS > 0.4 && q.logoY >= 0, c + ': no light below nothing');
+          });
+        });
+      });
+    });
+  });
+});
+
+test('any chapter can follow any other: every value stays between the picture before and the chapter\'s own, and ends on it exactly', function () {
+  CHAPTERS.forEach(function (a) {
+    CHAPTERS.forEach(function (b) {
+      const h = make(), p = new Player(h), I = inside(h), what = a + ' to ' + b;
+      p.play(a, 9.4, undefined, 32);
+      const before = Object.assign({}, I.shown);
+      let cam = height(h), logo = I.logoRig.matrix.elements[13], worst = 0;
+      let k = 0;
+      p.play(b, 14, function () {
+        finite(h, what);
+        KEYS.forEach(function (key) {
+          const lo = Math.min(I.held[key], I.want[key]) - 1e-9, hi = Math.max(I.held[key], I.want[key]) + 1e-9;
+          assert.ok(I.shown[key] >= lo && I.shown[key] <= hi, what + ': ' + key + ' is ' + I.shown[key] + ', outside ' + lo + ' to ' + hi);
+        });
+        if (k === 0 && a !== b) KEYS.forEach(function (key) { assert.ok(Math.abs(I.shown[key] - before[key]) < 1e-9, what + ': ' + key + ' jumps on the first frame'); });
+        // the camera and the logo glide (on a drop too: fast, but no cut)
+        const side = I.S.uSide.value, y = (I.logoRig.matrix.elements[13] - FLOOR_Y) * side;
+        if (k > 0) worst = Math.max(worst, Math.abs(height(h) - cam), Math.abs(y - logo));
+        cam = height(h); logo = y;
+        k++;
+      }, 32);
+      assert.ok(worst < (b === 'drop' ? 1.5 : 0.13), what + ': the most the camera or the logo moves in a frame: ' + worst.toFixed(3));
+      KEYS.forEach(function (key) { assert.equal(I.shown[key], I.want[key], what + ': ' + key + ' ends on the chapter\'s own'); });
+    });
+  });
+});
+
+test('the picture is turned over only with the camera right at the surface and level, the logo half through it', function () {
+  let turns = 0;
+  (['breakdown', 'build'] as Chapter[]).forEach(function (low) {
+    (['intro', 'groove', 'peak', 'outro', 'drop'] as Chapter[]).forEach(function (high) {
+      [[high, low], [low, high]].forEach(function (pair) {
+        const h = make(), p = new Player(h), I = inside(h);
+        p.play(pair[0], 9.4, undefined, 32);
+        let side = I.S.uSide.value, lastH = height(h);
+        p.play(pair[1], 12, function () {
+          const now = I.S.uSide.value;
+          if (now !== side) {
+            turns++;
+            // (between two frames: the one before or the one after is at the surface, on a drop within a frame's rush)
+            const near = Math.min(Math.abs(lastH), Math.abs(height(h)));
+            assert.ok(near < (pair[1] === 'drop' ? 0.6 : 0.12), pair.join(' to ') + ': turned over ' + near.toFixed(3) + ' from the surface');
+            const d = h.camera.getWorldDirection(new THREE.Vector3());
+            assert.ok(Math.abs(d.y) < 0.05, pair.join(' to ') + ': the camera looks level there: ' + d.y.toFixed(3));
+            assert.ok(Math.abs(I.S.uLens.value.x) < (pair[1] === 'drop' ? 1.6 : 0.6), pair.join(' to ') + ': the lip of chrome is on the lens');
+          }
+          side = now; lastH = height(h);
+        }, 32);
+        assert.equal(side, pair[1] === low ? -1 : 1, pair.join(' to ') + ': on the right side of the floor');
+        assert.equal(Math.abs(I.S.uLens.value.x), 1.6, pair.join(' to ') + ': nothing left on the lens');
+      });
+    });
+  });
+  assert.equal(turns, 20, 'each way through the floor crosses it once');
+});
+
+test('the logo is upright, reads from left to right and is whole on the screen in every chapter: small in the story, as wide as the screen on the drop', function () {
+  const widths: { [c: string]: [number, number] } = { intro: [0.24, 0.38], groove: [0.24, 0.38], breakdown: [0.26, 0.42], drop: [0.8, 0.98], peak: [0.6, 0.82], outro: [0.3, 0.46] };
+  CHAPTERS.forEach(function (c) {
+    for (let seed = 0; seed < 4; seed++) {
+      const h = make(seed), p = new Player(h);
+      let k = 0;
+      p.play(c, 40, function () {
+        if (k++ % 30 || c === 'build') return;     // (in the build it spins)
+        const l = onScreen(h, -5, 0), r = onScreen(h, 5, 0), t = onScreen(h, 0, 1), b = onScreen(h, 0, -1), w = (r.x - l.x) / 2;
+        assert.ok(w >= widths[c][0] && w <= widths[c][1], c + ', shot ' + seed + ': ' + (w * 100).toFixed(0) + '% of the width');
+        assert.ok(t.y > b.y, c + ': upright');
+        assert.ok(l.x > -1 && r.x < 1 && t.y < 0.9 && b.y > -0.9, c + ', shot ' + seed + ': whole on the screen');
+      }, 40);
+    }
+  });
+});
+
+test('in the build the lasers find the logo one by one, each on a beat, until all of them hold it; it spins faster; the drop lets go at once', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  p.play('breakdown', 16);
+  let held = 0, most = 0;
+  const speeds: number[] = [];
+  p.play('build', 64, function (f) {
+    let n = 0;
+    for (let i = 0; i < NB; i++) if (I.S.uBeamL.value[i].y > 0.5) n++;
+    assert.ok(n >= held, 'none lets go before the drop');
+    if (n > held) assert.ok(f.audio.onBeat, 'a laser strikes ' + f.audio.beatPhase.toFixed(2) + ' into a beat');
+    most = Math.max(most, n - held); held = n;
+    speeds.push(I.spinV);
+  });
+  assert.equal(held, NB, 'all of them at the end');
+  assert.ok(most <= 2, 'one by one: at most ' + most + ' in a beat');
+  for (let k = 60; k < speeds.length; k++) assert.ok(speeds[k] >= speeds[k - 1] - 1e-9, 'it never slows down');
+  p.play('drop', 0.01);
+  for (let i = 0; i < NB; i++) assert.equal(I.S.uBeamL.value[i].y, 0, 'laser ' + i + ' lets go on the drop\'s first frame');
+  p.play('drop', 2);
+  assert.ok(inside(h).S.uRay.value.y > 0.3, 'the beams are the logo\'s now');
+});
+
+test('the last two beats of a build looped eight times, a build of two beats after an outro, a drop looped: finite, bounded, nothing piles up', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  const pose = function (what: string): void {
+    finite(h, what);
+    KEYS.forEach(function (key) { assert.ok(Math.abs(I.shown[key]) <= 25, what + ': ' + key + ' is ' + I.shown[key]); });
+    assert.ok(I.spinV <= 0.7, what + ': spins at ' + I.spinV);
+    I.S.uBeamA.value.forEach(function (b, i) { assert.ok(b.w >= 0 && b.w < 3, what + ': laser ' + i + ' at ' + b.w); });
+    I.S.uRip.value.forEach(function (r) { assert.ok(r.w >= 0 && r.w <= 3, what + ': a ripple of ' + r.w); });
+  };
+  p.play('build', 62, undefined, 64);
+  for (let n = 0; n < 8; n++) for (let k = 0; k < 52; k++) { const inn = 62 + k / 52 * 2; h.update(p.frame('build', inn, inn / 64)); pose('loop ' + n); }
+  p.play('drop', 3); p.play('outro', 6); p.play('build', 2, function () { pose('a build of two beats'); });
+  for (let n = 0; n < 6; n++) for (let k = 0; k < 104; k++) { const inn = k / 26; h.update(p.frame('drop', inn, inn / 16)); pose('the drop looped, ' + n); }
+  assert.ok(height(h) > 1, 'up in the hall');
+});
+
+test('a loop or a cue inside a chapter glides too: no value jumps', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  p.play('breakdown', 30.2, undefined, 64);
+  const was = Object.assign({}, I.shown);
+  h.update(p.frame('breakdown', 3, 0.05));
+  KEYS.forEach(function (key) { assert.ok(Math.abs(I.shown[key] - was[key]) < 1e-9, key + ' jumps from ' + was[key] + ' to ' + I.shown[key]); });
+});
+
+test('every chapter holds for four minutes: finite, and something moves on every kick', function () {
+  CHAPTERS.forEach(function (c) {
+    const h = make(), p = new Player(h, 138), I = inside(h);
+    let kicks = 0, rings = 0, k = 0;
+    p.play(c, 552, function (f) {
+      if (k++ % 60 === 0) finite(h, c);
+      if (!f.audio.onKick || f.story.beatsIn < 12) return;
+      kicks++;
+      if (I.S.uRip.value.some(function (r) { return r.z === 0 && r.w > 0.2; })) rings++;
+    }, 552);
+    if (quiet(c)) assert.equal(kicks, 0, c + ' has no kick in this track');
+    else assert.ok(rings === kicks && kicks > 500, c + ': ' + rings + ' rings on the mirror for ' + kicks + ' kicks');
+  });
+});
+
+test('the shutters slam open on the music\'s bar line, also when the drop starts the count of bars anew, and none comes near shut', function () {
+  [0, 1, 2.5, 7].forEach(function (odd) {
+    const h = make(), p = new Player(h), I = inside(h);
+    p.play('build', 16 + odd);
+    p.origin = p.beat;                       // the engine sets the bar to the drop's downbeat
+    p.play('drop', 16);
+    let was = Array.from(I.S.uDoor.value), opened = 0;
+    p.play('peak', 64, function (f) {
+      const now = Array.from(I.S.uDoor.value);
+      for (let i = 0; i < NG; i++) {
+        const z = -74 + (((i * 12 + I.S.uGateTravel.value) % 96) + 96) % 96;
+        if (now[i] > 0 && was[i] === 0 && z < -12.5) { opened++; assert.equal(f.audio.beatInBar, 0, odd + ' beats off: a gate opens on beat ' + f.audio.beatInBar); assert.ok(f.audio.beatPhase < 0.1, 'and on its line'); }
+        if (z > -9) assert.ok(now[i] > 0.5, 'a gate at ' + z.toFixed(1) + ' stands ' + now[i].toFixed(2) + ' open');
+      }
+      was = now;
+    });
+    assert.ok(opened >= 12, odd + ' beats off: ' + opened + ' gates opened on 16 bars');
+  });
+});
+
+test('one flash a drop, on its first beat, and none anywhere else', function () {
+  const h = make(), p = new Player(h), I = inside(h);
+  const flash = function (): number { return I.S.uLens.value.z; };
+  p.play('build', 16, function () { assert.equal(flash(), 0); });
+  let last = 1;
+  p.play('drop', 16, function (f) {
+    assert.ok(flash() <= last, 'it only dies away');
+    if (f.story.beatsIn > 2) assert.ok(flash() < 0.01, 'gone in two beats');
+    last = flash();
+  });
+  p.play('peak', 32, function () { assert.equal(flash(), 0); });
+});
+
+test('a glide starts where it was and lands: the share of the picture before falls from 1 to 0 and never turns back', function () {
+  [true, false].forEach(function (drop) {
+    assert.equal(left(0, drop), 1); assert.equal(left(1, drop), 0); assert.equal(left(7, drop), 0);
+    for (let i = 1; i <= 100; i++) assert.ok(left(i / 100, drop) <= left((i - 1) / 100, drop));
+  });
+});
+
+test('the same frames to a fresh Chrome and to one that has already told a whole story and is entered again: the same picture', function () {
+  const old = make(), fresh = make();
+  const p = new Player(old);
+  CHAPTERS.forEach(function (c) { p.play(c, 20); });
+  const r = Math.random;
+  Math.random = function () { return 0.3; };
+  old.enter(); fresh.enter();
+  Math.random = r;
+  const a = new Player(old), b = new Player(fresh);
+  (['intro', 'groove', 'breakdown'] as Chapter[]).forEach(function (c) { a.play(c, 12); b.play(c, 12); });
+  const skip = function (h: Hero): number[] { // (the beads float on from wherever they were)
+    const S = (h as unknown as { S: { uBeads: V4 } }).S; S.uBeads.value.set(0, 0, 0, 0); return all(h);
+  };
+  const x = skip(old), y = skip(fresh);
+  x.forEach(function (n, i) { assert.ok(Math.abs(n - y[i]) < 1e-6, 'value ' + i + ': ' + n + ' against ' + y[i]); });
+});
