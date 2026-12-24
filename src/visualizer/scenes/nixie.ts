@@ -1731,13 +1731,13 @@ vec3 wordAt(vec3 ro, vec3 rd) {
   // flames climb off every edge: how far above the ink are we, and does the fire reach there
   float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
   float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
-  for (int k = 0; k <= 14; k++) {
-    float fk = float(k) / 14.0;
-    high = min(high, fk + 3.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
+  for (int k = 0; k <= 26; k++) {
+    float fk = float(k) / 26.0;
+    high = min(high, fk + 2.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
   }
   float tongue = fbm(vec2(q.x * 24.0 + 9.0 * lean, q.y * 5.0 - t * 3.6)) * 1.05 + 0.75 * sq(vn(vec2(q.x * 9.0 + t * 0.7, t * 1.9))) + 0.02;
   float fl = smoothstep(0.0, 0.36, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
-  c += (mix(gas, NEON, 0.72) * fl * 0.80 + mix(hi, NEON, 0.35) * sq(fl) * 0.55 + hot * sq(sq(fl)) * 0.30) * round1;
+  c += (mix(gas, NEON, 0.85) * fl * 0.62 + mix(hi, NEON, 0.75) * sq(fl) * 0.42 + hot * sq(sq(fl)) * 0.16) * round1;
   c += aphexLogo(q).y * gas * 0.16 * round1 * (1.0 - in1);
   // the face: a plate under a mesh, white-hot along its edge
   float e = abs(d + 0.007), scale = 78.0;
@@ -1746,7 +1746,7 @@ vec3 wordAt(vec3 ro, vec3 rd) {
   float mesh = mix(smoothstep(0.03, 0.03 + 0.10 + w, cell), 0.8, smoothstep(0.35, 0.9, w));
   float roil = 0.75 + 0.55 * fbm(vec2(q.x * 7.0, q.y * 7.0 - t * 1.6));
   vec3 plate = (gas * 0.55 + hi * 0.10) * roil * roil * mix(0.30, 1.0, mesh);
-  vec3 rim = hot * smoothstep(0.010, 0.002, e) * 1.25 + mix(gas, hi, 0.35) * exp(-e * 70.0) * 0.70;
+  vec3 rim = hot * smoothstep(0.010, 0.002, e) * 1.25 + mix(gas, hi, 0.35) * exp(-e * 105.0) * 0.70;
   c = mix(c, plate * p, in1) + rim * p * smoothstep(0.06, 0.02, d);
   return c * fire * (0.80 + 0.34 * uNxLvl + 0.45 * uNxFlash);
 }
@@ -1772,7 +1772,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 type Line = Array<[number, number]>;
 /** An arc of an ellipse as a line: centre, radii, from angle a0 to a1. */
 function arc(cx: number, cy: number, rx: number, ry: number, a0: number, a1: number): Line {
-  const out: Line = [], n = 28;
+  const out: Line = [], n = 44;
   for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
   return out;
 }
