@@ -52,7 +52,8 @@ export class Rig {
     const h = this.director.handOver.bind(this.director);
     this.director.handOver = (s, a, drop) => { const from = this.director.cur.scene.name; const r = h(s, a, drop); this.log.push(this.t.toFixed(2) + ' s hand-over(' + s + '): ' + from + ' -> ' + this.director.cur.scene.name + ' dir ' + (this.director.change ? this.director.change.dir : '-')); return r; };
   }
-  send(m: DeckMessage): void { this.page.receive(m); }
+  /** A track message without a name is about the one track that deck has in these tests. */
+  send(m: Partial<DeckMessage>): void { this.page.receive(Object.assign('deck' in m ? { ref: 'on deck ' + m.deck } : {}, m) as DeckMessage); }
   k = 0; micBeat = 0;
   step(): void { // 1 ms
     this.k++; const dt = 0.001; this.t = this.k * dt;
