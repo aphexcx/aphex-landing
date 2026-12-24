@@ -37,7 +37,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     private val log = LoggerFactory.getLogger("link")
     private val devices = DeviceFinder.getInstance()
     private val virtualPlayer = VirtualCdj.getInstance()
-    private val loader = TrackLoader(BeatLinkData, hub, say = say)
+    private val loader = TrackLoader(BeatLinkData, hub, name = ::nameOf, say = say)
 
     /** The channels the mixer last called audible. It says so only while one is here with the feature on. */
     @Volatile private var onAir: Set<Int>? = null
@@ -169,6 +169,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
 
     private var tick = 0
 
+    /** The track each deck's status names, and the moment of the first status in which we saw that. */
+    private val named = HashMap<Int, Pair<DataReference?, Long>>()
+
     private fun sendPositions() {
         try {
             tick++
@@ -176,10 +179,13 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             if (!time.isRunning) return
             val master = virtualPlayer.tempoMaster?.deviceNumber
             for ((deck, position) in time.latestPositions) {
+                val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
+                val track = trackOn(status)
+                val since = named[deck]?.takeIf { it.first == track } ?: Pair(track, status.timestamp).also { named[deck] = it }
                 // A deck that stands still says so five times a second.
                 if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
                 val last = time.getLatestUpdateFor(deck) ?: continue
-                pos(deck, position, last.timestamp, tempo(virtualPlayer.getLatestStatusFor(deck)), onAir, master, System.nanoTime())
+                pos(deck, track, since.second, position, last.timestamp, tempo(status), onAir, master, System.nanoTime())
                     ?.let(hub::send)
             }
         } catch (e: Exception) {
@@ -193,10 +199,13 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         /** A player sends something at least every 200 ms. After this long without a word it is gone, wherever it was heading. */
         const val SILENCE_NANOS = 1_000_000_000L
 
-        /** `heard` is when the deck last sent anything, on the same clock as `now`. */
-        fun pos(deck: Int, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long): Pos? {
-            if (now - heard > SILENCE_NANOS) return null
-            return Pos(deck, millisAt(position, now), bpm, position.playing, onAir?.contains(deck), master == deck, Clock.seconds(now))
+        /**
+         * `heard` is when the deck last sent anything, `named` when its status first named `track`, on the same clock as `now`.
+         * A position from before that is the old track's: where that one was, and that it played.
+         */
+        fun pos(deck: Int, track: DataReference?, named: Long, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long): Pos? {
+            if (now - heard > SILENCE_NANOS || position.timestamp < named) return null
+            return Pos(deck, track?.let(::nameOf), millisAt(position, now), bpm, position.playing, onAir?.contains(deck), master == deck, Clock.seconds(now))
         }
 
         /** From the status packets: they carry the tempo in hundredths, the CDJ-3000's position packets only in tenths. */
@@ -216,6 +225,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             return if (none) null
             else DataReference(status.trackSourcePlayer, status.trackSourceSlot, status.rekordboxId, status.trackType)
         }
+
+        /** A track's name in the frames: the player whose stick or disc it is on, which of the two, its number there. */
+        fun nameOf(track: DataReference) = "${track.player}/${track.slot}/${track.rekordboxId}/${track.trackType}"
 
         /** Where the deck is now, from where it last was: beat-link's own sum, without rounding to whole milliseconds. */
         fun millisAt(position: TrackPositionUpdate, now: Long): Double {

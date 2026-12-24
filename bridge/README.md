@@ -72,14 +72,19 @@ The socket sends one JSON object per message. A page that connects late first ge
 ```
 {"t":"hello","v":1,"player":5}
 {"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}
-{"t":"track","deck":1,"analysis":{...}}
-{"t":"pos","deck":1,"ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
+{"t":"track","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","analysis":{...}}
+{"t":"pos","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
 ```
 
-- `track`: `analysis` is null at once when a deck loads or unloads, so the old track is gone. The new one follows when its
-  beat grid is here, and again with each part that arrives.
+- `ref` names the track a deck holds, as the deck's own status does: the player whose stick or disc it is on, which of the
+  two, and its number there. It is null when the deck holds none, or one without a name. The same track keeps its name over
+  a lost network and a restart of the bridge, so another `ref` is a load, and nothing else is: not a null `analysis`, not
+  a silence, and not which of two messages came first. A `pos` is about the track it names.
+- `track` comes when the name changes, or the deck is found again after a lost network, with `analysis` null; again when
+  the track's beat grid is here, which can be a moment or half a minute later; and again with each part that arrives.
 - `pos`: 40 times a second while a deck plays, 5 times a second while it stands. A deck that has been silent for a second
-  has no `pos`, so a pulled cable does not play on.
+  has no `pos`, so a pulled cable does not play on. After a load the first one can come a fifth of a second after the new
+  name, and after the data too: until then nobody knows where that track is, or whether it plays.
 - `at` is the bridge's own clock in seconds. `onAir` is null until a mixer reports its channels.
 
 A recording is the same objects, one per line, with `at` in front.
@@ -106,6 +111,9 @@ A stick exported from this Mac's rekordbox after phrase analysis. No player on n
 - [ ] Each channel fader, the crossfader and the trim: `on air` and `off air` follow. If nothing is said, look for the
       channels-on-air setting in the mixer's menu.
 - [ ] Load a track on deck 2 from the stick in deck 1.
+- [ ] Load a track over the one that plays, so that it stands at its cue: the page goes to the other deck or to the microphone,
+      and shows the new track's scene only when it is started. In the recording no `pos` under the new `ref` says
+      `"playing":true` before that.
 - [ ] Pull the Mac's cable while a deck plays: the page goes on by the microphone within two seconds. Put it back: the bridge
       joins again as player 5 and the page returns to the decks.
 - [ ] Switch the mixer off and on again while a deck plays. Then a player that is not playing: its next track is named again.
