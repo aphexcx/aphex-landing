@@ -984,9 +984,9 @@ void main() {
       + 0.18 * nz(vec3(q2 * 5.6 + wp * 4.0 + vec2(0.0, -uTime * 5.5), 21.0));
     float edge = exp(-abs(d) * 230.0) + 0.22 * exp(-abs(d) * 48.0), halo = exp(-max(d, 0.0) * 9.0);
     vec3 A = mix(uColA, vec3(1.0), 0.35);
-    float burn = smoothstep(0.30, 0.74, fire + 0.10 * uBigIn.y);
-    vec3 c = body * mix(mix(uColB * 0.16, uColB * 0.95, smoothstep(0.0, 0.62, burn)), A * 1.35, smoothstep(0.52, 1.0, burn));
-    c += A * edge * (0.42 + 0.35 * uBigIn.y) + mix(uColB, uColA, 0.2) * sh * (0.12 + 0.20 * uBigIn.y) * (1.0 - body);
+    float burn = smoothstep(0.30, 0.74, fire + 0.05 * uBigIn.y);
+    vec3 c = body * mix(mix(uColB * 0.16, uColB * 0.95, smoothstep(0.0, 0.62, burn)), A * 1.05, smoothstep(0.55, 1.0, burn));
+    c += A * edge * (0.42 + 0.25 * uBigIn.y) + mix(uColB, uColA, 0.2) * sh * (0.12 + 0.20 * uBigIn.y) * (1.0 - body);
     float a = clamp(max(body, 0.12 + 0.70 * halo), 0.0, 1.0);
     col = vec4(c, a) * uBig.w;
   }
@@ -1238,7 +1238,7 @@ export class Hole {
       w.dust = 1.4 + 0.6 * more; w.rocks = 0.9; w.crown = 1; w.crownSize = 1; w.hot = 1.35 + 0.3 * more; w.rush = 1.5; w.nebula = 1; w.fall = 0.25; w.bright = 0.55;
     } else {
       // it has won: it draws everything in, and the camera with it, slower and slower, and never quite there
-      const k = 1 - Math.exp(-b / 40), sw = Math.sin(b * Math.PI / 32);
+      const k = Math.max(1 - Math.exp(-b / 40), 0.75 * ease(p)), sw = Math.sin(b * Math.PI / 32);
       shot({ elev: lerp(0.16, 0.42, k) + 0.04 * sw, roll: lerp(0.2, 0.5, k) + 0.05 * sw, dist: lerp(23, 13.5, k), fov: lerp(46, 54, k), aim: 0, aimX: 0.5 * sw });
       w.tau = 3.2; w.spin = 0.035; w.keep = 0.62;
       w.reach = lerp(20, 10.5, k); w.dust = 1.9; w.fall = lerp(0.5, 0.95, k); w.rocks = lerp(0.8, 0.45, k);
@@ -1305,12 +1305,14 @@ export class Hole {
     // exactly where it would have been.
     const fall = fallOf(f);
     // How deep the camera is: smooth at both ends; on a drop it starts at its fastest (the hole bursts open on the
-    // kick) and settles over the beat. While there is only the star there is no hole to fall into: the light alone goes
-    const fk = star ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
+    // kick) and settles over the beat. When the story begins at its beginning there is no hole to come out of (and
+    // none to fall into while there is only the star): the light alone comes, in three beats, and goes in three
+    const lightOnly = star || (f.exit === 0 && this.born < Infinity);
+    const fk = lightOnly ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
     // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the
     // frame (and comes back on over the first 30 % of the way out: on a drop over about six frames, even at 174 BPM).
     // From this frame's fields alone, so a show brought back unseen with no enter() starts black, as its move says.
-    const lx = star ? fall : Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
+    const lx = fall <= 0 ? 0 : lightOnly ? clamp01(1 - (1 - fall) * Math.max(1, f.moveBeats) / 3) : Math.min(1, Math.max(0, (fall - 0.7) / 0.3));
     u.uLit.value = 1 - lx * lx * (3 - 2 * lx);
 
     // ---- the star, its collapse, the supernova ----
@@ -1383,18 +1385,19 @@ export class Hole {
     const drawn = (0.05 + 0.03 * int) * G('rush2', w.rush) * db;
     u.uFall.value.x = (u.uFall.value.x + drawn) % 1; u.uFall.value.y = drawn; u.uFall.value.z = 0.35;
     u.uRocks.value.set(u.uDiskTime.value, star ? 0 : G('rocks', w.rocks), d < 40 ? 2.2 * (d / 2) * Math.exp(1 - d / 2) * 0.5 : 0, 0.25 + 0.6 * clamp01(w.hot - 0.8) + 0.5 * beat);
+    const built = s.chapter === 'build' ? clamp01(this.glide('built', clamp01(s.p), dt, 0.3, fresh || s.entered)) : 0;
     // Every second build brings another hole in place of the star: it spirals in, the two ring through space faster
     // and faster, and on the drop they are one
     const twin = s.chapter === 'build' && s.drops % 2 === 1;
     if (s.chapter === 'build' && (s.entered || fresh)) this.streamAz = this.az + 2.4;
     if (twin) {
-      const p = clamp01(s.p), near = 1 - ease(p * 0.97), far = 1.9 + 13 * Math.pow(near, 0.8), az = this.streamAz - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
+      const p = built, near = 1 - ease(p * 0.97), far = 1.9 + 13 * Math.pow(near, 0.8), az = this.streamAz - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
       u.uTwin.value.set(far * Math.cos(az), far * 0.22 * Math.sin(az * 0.8 + 1), far * Math.sin(az), 0.62 * ease(p / 0.08));
       u.uChirp.value.set(0.0085 * ease(p / 0.9) * (1 - breath), -az * 2);
     } else { u.uTwin.value.set(0, 0, 0, 0); u.uChirp.value.set(0, 0); }
     // the star torn apart: a ball that comes in, drawn out from a third of the build on, wound round the hole to its end
     if (s.chapter === 'build' && !twin) {
-      const p = clamp01(s.p);
+      const p = built;
       const head = 0.12 + 0.93 * ease(p / 0.8), was = u.uStream.value.x;
       const g3 = streamPath(head, this.streamAz, this.tmp);
       u.uGuest.value.set(g3.x, g3.y, g3.z, 1.7 * ease(p / 0.06) * (1 - ease((p - 0.18) / 0.36)) * (1 + 0.04 * beat));
@@ -1479,6 +1482,8 @@ export class Hole {
 /** The black hole's show: the traced picture through the Shadertoy kit, and the sharp things over it. */
 class BlackHoleScene extends ShadertoyScene {
   moves = MOVES;
+  /** It tells its own story, and its drop is its own bang: the page keeps its own flash small. */
+  story = { drop: 'own' as const };
   private trace = { value: null as THREE.Texture | null };
   private lit: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
 

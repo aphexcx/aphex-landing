@@ -459,3 +459,22 @@ test('black hole: APHEX is small through the story and stands across the picture
   assert.ok(big.drop > 0.65, 'and takes most of the picture\'s width: ' + big.drop);
   for (const ch of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) assert.ok(small[ch] > 0.3 && small[ch] < 0.8, ch + ': the inscription is there, and small: ' + small[ch]);
 });
+
+test('black hole: it comes in at the beginning of its story as light on a star, never out of a hole that is not there', function () {
+  // its entrance (12 beats, or 4) runs on past the star's end: no jump of the camera there, and the light is on in three beats
+  for (const beats of [4, 12]) for (const len of [16, 32]) {
+    const h = make0(), clk = new Clock(138), per = 138 / 3600;
+    let last: { d: number; F: THREE.Vector3 } | null = null, lit = 0;
+    for (let k = 0; k * per < 20; k++) {
+      const b = k * per, a = clk.step(1 / 60, false), x = Math.min(1, b / beats);
+      const s = b < len ? tell('intro', b, len, { entered: k === 0 }) : tell('groove', b - len, 64);
+      h.update(Object.assign(frame(k / 60, a, { story: s }), AT_REST, x < 1 ? { moment: 'break', own: true, arrive: x, moveBeats: beats } : {}) as Frame);
+      const d = h.u.uCamPos.value.length(), F = h.u.uCamF.value.clone(), tag = beats + '-beat entrance, ' + len + '-beat intro, beat ' + b.toFixed(2) + ': ';
+      assert.ok(d > 20, tag + 'the camera stands off: ' + d);
+      assert.ok(h.u.uLit.value >= lit, tag + 'the light only comes');
+      if (b >= 3.1) assert.equal(h.u.uLit.value, 1, tag + 'and is on after three beats');
+      if (last) assert.ok(Math.abs(Math.log(d / last.d)) < 0.05 && F.angleTo(last.F) < 0.03, tag + 'no jump');
+      lit = h.u.uLit.value; last = { d, F };
+    }
+  }
+});
