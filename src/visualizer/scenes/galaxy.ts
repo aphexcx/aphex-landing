@@ -405,7 +405,7 @@ vec3 pulled(vec3 p, vec4 rnd) {
   vec2 to = uTide.xy - p.xz;
   float k = uTide.z * smoothstep(12.0, 45.0, length(p.xz)) / (1.0 + dot(to, to) * 0.0016);
   p += vec3(to.x, uTide.w - p.y, to.y) * k;
-  if (uBridge > 0.001 && rnd.w < 0.13) {
+  if (uBridge > 0.001 && rnd.w < 0.18) {
     float q = fract(rnd.w * 91.7 + rnd.x * 3.1 + uTime * 0.035), bow = sin(q * PI);
     vec3 b = vec3(uTide.x, uTide.w, uTide.y);
     vec3 at = b * q + vec3(-b.z, 0.0, b.x) * 0.26 * bow + (vec3(rnd.x, rnd.y, fract(rnd.w * 517.0)) - 0.5) * (1.6 + 5.0 * bow);
@@ -557,14 +557,14 @@ void main() {
     float rg = (r - 8.6) / 1.1;
     j += uRingCol * exp(-rg * rg) * (0.02 + 0.32 * n3.a * n4.b) * bb * 0.5 * lift;
     // the kick's wave: a narrow crest of light that runs out over arms and gaps alike
-    j += mix(uRingCol, uArmCol, smoothstep(8.0, 30.0, r)) * wv * exp(-r / 42.0) * smoothstep(RG, RG - 16.0, r) * (0.018 + 0.075 * clump + 0.03 * grain * n3.b);
+    j += mix(uRingCol, uArmCol, smoothstep(8.0, 30.0, r)) * wv * exp(-r / 42.0) * smoothstep(RG, RG - 16.0, r) * (0.004 + 0.05 * clump * (0.3 + arm) + 0.014 * grain * n3.b);
     // the dust itself, lit from the middle
     j += uDustCol * dust * exp(-r / 16.0) * 0.10 * uBreath;
     acc += T * j * vz * dl * uDisc * uDim * 2.4;
     T *= exp(-dust * 0.85 * min(dl, 2.2) * uDisc);
   }
   if (!lit) acc += T * bulge;
-  acc = mix(acc, acc * uDisc, step(uDisc, 0.999)) * shadeAt(rd, 0.72);
+  acc = mix(acc, acc * uDisc, step(uDisc, 0.999)) * shadeAt(rd, 0.72 + 0.12 * uMerge);
   gl_FragColor = vec4(acc, T);
 }`;
 
@@ -712,8 +712,8 @@ void main() {
       float lit = step(aOrd, uLitFrom - 0.5), fresh = step(aOrd, uLit - 0.5) - lit;
       float flare = exp(-uLitAge * 1.4);
       on *= lit + fresh * smoothstep(0.0, 0.12, uLitAge) * (1.0 + 3.0 * flare);
-      big = 1.0 + fresh * 1.1 * flare + uCloud * (0.35 + 0.3 * uKickNow);
-      vSoft = uCloud;
+      big = mix(1.0, aOrd < 7.5 ? 0.62 + 0.14 * uKickNow : 0.42, uCloud) + fresh * 1.1 * flare;
+      vSoft = -0.55 * uCloud;
     }
     float c = cos(uRotA), n = sin(uRotA);
     p.xz = vec2(c * p.x - n * p.z, n * p.x + c * p.z);
@@ -733,7 +733,7 @@ void main() {
   vec3 col = mix(mix(uStarB, vec3(1.0), 0.55), mix(uStarA, vec3(1.0), 0.4), aRand.x);
   if (aPop >= 0.0) col = mix(uStarD, vec3(1.0), 0.45 + 0.4 * aRand.x);
   // the first ones in the dust are hard white points
-  if (aOrd >= 0.0) col = mix(col, vec3(1.25), uCloud * (aOrd < 0.5 ? 0.95 : 0.55)) * mix(1.0, aOrd < 7.5 ? 1.5 : 0.7, uCloud);
+  if (aOrd >= 0.0) col = mix(col, vec3(1.25), uCloud * (aOrd < 0.5 ? 0.95 : 0.4)) * mix(1.0, aOrd < 7.5 ? 1.7 : 0.8, uCloud);
   vCol = col * b * tw * on * smoothstep(1.5, 6.0, dist) * shadeAt(p - cameraPosition, 0.9);
   vRot = 0.12;
 }`;
@@ -887,7 +887,7 @@ void main() {
   float other = id >= NSA ? 1.0 : 0.0, e = mix(uEncA, uEncB, other);
   float on = smoothstep(${(ENC_HIT - 1).toFixed(1)}, ${(ENC_HIT + 3).toFixed(1)}, e) * mix(1.0, uBVis, other) * (1.0 - aSheet.w);
   // torn apart, not a sheet any more
-  on *= smoothstep(0.004, 0.02, dens) * smoothstep(26.0, 14.0, max(length(u), length(v)));
+  on *= smoothstep(0.004, 0.02, dens) * smoothstep(26.0, 12.0, max(length(u), length(v))) * smoothstep(13.0, 36.0, length(p));
   float c = cos(uRotA), n = sin(uRotA);
   p.xz = vec2(c * p.x - n * p.z, n * p.x + c * p.z);
   vAt = p;
@@ -908,7 +908,7 @@ void main() {
   float thread = a * 0.6 + b * 0.55;
   thread = 0.16 + 1.9 * thread * thread * thread;
   // seen along the sheet there is more of it in the way
-  gl_FragColor = vec4(vCol * thread * uVeil * min(1.0 / max(face, 0.2), 4.0) * smoothstep(2.0, 20.0, far), 1.0);
+  gl_FragColor = vec4(vCol * thread * uVeil * min(1.0 / max(face, 0.42), 2.4) * smoothstep(2.0, 20.0, far), 1.0);
 }`;
 
 /** The first cloud: cold dust, dark until the stars inside it catch. Marched, lit by up to eight of them. */
@@ -973,7 +973,7 @@ void main() {
       // the star that lights this place most: the billows on the way to it throw their shadows here
       if (who >= 0) {
         vec3 v = uLamp[who].xyz - p;
-        float l = length(v), st = min(l * 0.5, 2.6);
+        float l = max(length(v), 1e-3), st = min(l * 0.5, 2.6);
         float inWay = grainAt(p + v / l * st, z) + grainAt(p + v / l * min(l * 0.8, 6.0), z);
         L += lead * exp(-inWay * 1.35);
       }
@@ -1057,7 +1057,9 @@ void main() {
   vec4 f1 = textureLod(uMoonTex, at.yx * 6.625 / TL + 0.31, log2(max(px * texel * 6.625, 1.0)));
   vec4 f2 = textureLod(uMoonTex, at * 31.0 / TL + 0.77, log2(max(px * texel * 31.0, 1.0)));
   vec2 slope = g.gb + f1.bg * 0.36 + f2.gb * 0.16;
-  vec3 Et = normalize(uMoonE - n * dot(uMoonE, n)), Nt = cross(Et, n);
+  vec3 Et = uMoonE - n * dot(uMoonE, n);
+  Et /= max(length(Et), 1e-4);
+  vec3 Nt = cross(Et, n);
   Nt *= sign(dot(Nt, uMoonN));
   vec3 N = normalize(n - Et * slope.x - Nt * slope.y);
   vec3 V = -rd;
@@ -1082,11 +1084,11 @@ void main() {
   col += uSkyCol * alb * (0.20 + 0.55 * max(dot(N, uMoonU), 0.0) + 0.95 * pow(max(dot(N, back), 0.0), 2.0)) * (0.45 + 0.55 * smoothstep(-0.16, 0.06, g.r));
   // cracks the collision left: light from below, along the ridges of the noise
   if (uCrack > 0.001) {
-    vec2 w = at * (4.0 / (8.0 * TL)) + f1.gb * 0.0035;
+    vec2 w = at * (4.0 / (8.0 * TL)) + f1.gb * 0.0009;
     float a1 = abs(textureLod(uNoise, w, lod - 2.0).r - 0.52), a2 = abs(textureLod(uNoise, w.yx * 2.0 + 0.4, lod - 1.0).r - 0.5);
     float wide = textureLod(uNoise, at * (2.0 / (8.0 * TL)) + 0.7, 3.0).b;
-    float vein = max(smoothstep(0.016, 0.003, a1), 0.75 * smoothstep(0.022, 0.004, a2) * smoothstep(0.35, 0.6, wide));
-    float halo = max(smoothstep(0.10, 0.0, a1), 0.6 * smoothstep(0.09, 0.0, a2) * smoothstep(0.35, 0.6, wide));
+    float vein = max(smoothstep(0.0095, 0.0, a1), 0.75 * smoothstep(0.012, 0.0, a2) * smoothstep(0.35, 0.6, wide));
+    float halo = max(smoothstep(0.06, 0.0, a1), 0.6 * smoothstep(0.055, 0.0, a2) * smoothstep(0.35, 0.6, wide));
     col *= 1.0 - 0.7 * vein * uCrack;
     col += uCrackCol * (vein * 1.5 + halo * halo * 0.22) * uCrack;
   }
@@ -1131,7 +1133,9 @@ uniform vec3 uSunA, uSunB, uSunACol, uSunBCol, uSkyCol;
 varying vec3 vN, vW, vO;
 void main() {
   // the true face of the broken stone, softened by the ball it was
-  vec3 G = normalize(cross(dFdx(vW), dFdy(vW)));
+  vec3 G = cross(dFdx(vW), dFdy(vW));
+  float gl = length(G);
+  G = gl > 1e-12 ? G / gl : normalize(vN);
   vec3 V = normalize(cameraPosition - vW);
   if (dot(G, V) < 0.0) G = -G;
   vec4 n = texture2D(uNoise, vO.xy * 0.55 + vO.zx * 0.37), f = texture2D(uNoise, vO.zy * 1.9 + vO.x);
@@ -1587,6 +1591,7 @@ export class Galaxy implements Scene {
   private hitAge = 1e4;
   private lampOn = new Float32Array(LIT_DUST);
   private wander = 0;
+  private lastT = NaN;
   private snap = true;
   private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3(); private tmp3 = new THREE.Vector3();
   private bAt = new THREE.Vector3(); private mat = new THREE.Matrix4(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
@@ -1902,6 +1907,7 @@ export class Galaxy implements Scene {
     this.rotA = Math.random() * TAU;
     this.lastTravel = NaN;
     this.lastBeats = NaN;
+    this.lastT = NaN;
     this.wv.fill(0);
     this.wvBeat = -1e9;
     this.litBeat = -1e9;
@@ -1917,7 +1923,7 @@ export class Galaxy implements Scene {
     w.form = 1; w.born = 1.1; w.cloud = 0; w.glow = 0; w.disc = 1; w.merge = 0; w.burn = 0; w.gas = 0.35; w.moon = 0; w.crack = after ? 1 : 0; w.rise = 0; w.deep = 0;
     w.heart = 0.58; w.blaze = 0; w.pops = 0; w.river = 0.25; w.neb = 0.75; w.spin = 1; w.drift = 1; w.burst = 0; w.veil = 0; w.waves = 1;
     let enc = after ? ENC_END : ENC_FAR;
-    if (after) { w.merge = 1; w.burn = 0.55; w.gas = 1; w.heart = 1.05; w.pops = 0.5; w.veil = 0.85; }
+    if (after) { w.merge = 1; w.burn = 0.55; w.gas = 1; w.heart = 1.05; w.pops = 0.5; w.veil = 0.6; }
     if (c === 'intro') {
       w.form = 0.32 * smooth(0.72, 1, p); w.cloud = 1; w.glow = smooth(0.3, 1, p); w.born = 0.85 * smooth(0.35, 1, p); w.disc = 0; w.merge = 0; w.gas = 0; w.burn = 0;
       w.heart = 0; w.neb = 0.22; w.river = 0.12; w.spin = 0.5; w.drift = 0.7; w.pops = 0;
@@ -1992,6 +1998,9 @@ export class Galaxy implements Scene {
     if (this.lastBeats !== this.lastBeats) this.lastBeats = f.beats;
     const dB = Math.max(0, Math.min(4, num(f.beats - this.lastBeats, 0)));
     this.lastBeats = f.beats;
+    const away = f.t - this.lastT;
+    if (!(away >= 0 && away < 1.5)) { this.snap = true; this.wv.fill(0); this.hitAge = 1e4; }
+    this.lastT = f.t;
     const first = this.snap;
     const intensity = Math.min(1.2, num(a.intensity, 0)), int1 = Math.min(1, intensity);
     const pulse = a.beat * intensity;
@@ -2003,7 +2012,7 @@ export class Galaxy implements Scene {
 
     // ---- the chapter: where every number should stand, and the way there ----
     const c = s.chapter, hit = c === 'drop', changed = this.chapter !== c, told = Math.max(0, num(s.beatsIn, 0)), p = clamp01(num(s.p, 0));
-    if (changed) { this.inn = told; this.far = p; }
+    if (changed || first) { this.inn = told; this.far = p; }
     else {
       this.inn += dB;
       if (told > this.inn) this.inn += (told - this.inn) * (1 - Math.exp(-dB / 2)); // it was cued on: catch up
@@ -2011,14 +2020,15 @@ export class Galaxy implements Scene {
     }
     const beatsIn = this.inn, ph = clamp01(num(a.beatPhase, 0));
     this.hitAge = Math.min(1e4, this.hitAge + dB);
-    if (hit && changed && this.hitAge > 8) this.hitAge = told;
+    if (first) this.hitAge = hit ? told : c === 'peak' ? 16 + told : 1e4;
+    else if (hit && changed && this.hitAge > 8) this.hitAge = told;
     else if (this.hitAge < 200) { // on the music's beat, also after a loop of an odd length
       let off = ph - (this.hitAge - Math.floor(this.hitAge));
       off -= Math.round(off);
       this.hitAge = Math.max(0, this.hitAge + off * (1 - Math.exp(-dB / 0.5)));
     }
     const encWant = this.chapterLevels(f, this.want), after = num(s.drops, 0) > 0;
-    if (changed) {
+    if (changed || first) {
       const moonNow = c === 'breakdown' || c === 'build', moonThen = this.chapter === 'breakdown' || this.chapter === 'build';
       // off the moon: we go on round the galaxy from where we are
       if (moonThen && !moonNow) { this.az = this.pose.az - this.cA.b; }
@@ -2161,7 +2171,7 @@ export class Galaxy implements Scene {
     // the hearts breathe with the pads (mid band), with a voice, and a little on their own
     const breathT = 0.8 + 0.45 * Math.min(1.4, a.mid) / 1.4 + 0.06 * Math.sin(f.t * 0.7) + 0.25 * voice;
     this.breath += (breathT - this.breath) * (1 - Math.exp(-dt / 0.45));
-    u.uBreath.value = (this.breath + 0.22 * bang) * (1 - 0.62 * lv.blaze * (1 - bang));
+    u.uBreath.value = this.breath * (1 - 0.62 * lv.blaze * (1 - bang));
     // kicks lift the arms a touch (a lift, never a flash)
     this.lift += (0.85 + 0.2 * int1 + 0.28 * a.kick * intensity + 0.1 * pulse - this.lift) * (1 - Math.exp(-dt / 0.05));
     u.uArmLift.value = this.lift;
@@ -2176,11 +2186,12 @@ export class Galaxy implements Scene {
       this.wvBeat = beat;
     }
     const slot = ((beat % 16) + 16) % 16;
-    if (ph < 0.6) this.wv[slot] = Math.max(this.wv[slot], Math.min(1, a.kick * intensity * (1 + 0.5 * lv.merge)));
+    if (ph < 0.6) this.wv[slot] = Math.max(this.wv[slot], Math.min(1, a.kick * intensity * (a.beatInBar === 0 ? 1.25 : 0.55)));
     u.uPulse.value = 64 + ((pos % 64) + 64) % 64;
     u.uWaveL.value = 6.5 + 2.5 * lv.merge;
     // a bright arc sweeps across the logo every two bars
-    u.uSweep.value = -1.6 + (((pos % 8) + 8) % 8) / 8 * 3.2;
+    const count = num(a.beatIndex, 0) + ph;
+    u.uSweep.value = -1.6 + (((count % 8) + 8) % 8) / 8 * 3.2;
     u.uSweepA.value = 0.45 + 0.5 * intensity;
 
     // ---- the first cloud: the next stars catch on a beat ----
@@ -2207,7 +2218,7 @@ export class Galaxy implements Scene {
       const on = lv.cloud < 0.004 ? 0 : i < u.uLitFrom.value ? 1 : i < u.uLit.value ? smooth(0, 0.12, age) * (1 + 2.6 * Math.exp(-age * 1.1)) : 0;
       // on a beat in the intro; when the cloud goes they come up softly
       this.lampOn[i] = first ? on : mix(this.lampOn[i], on, 1 - Math.exp(-dB / (c === 'intro' ? 0.03 : 2)));
-      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1, 0.4, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
+      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 0.9, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
     }
 
     this.colours(f, first, dt, bang, voice);
@@ -2222,16 +2233,16 @@ export class Galaxy implements Scene {
     u.uSunBCol.value.multiplyScalar(this.bVis * Math.min(2.4, 2600 / (dBm * dBm)) * (1 - smooth(ENC_HIT, ENC_HIT + 6, eB)));
     u.uMoonAt.value.set((tr * 0.021 + f.t * 0.006) % (8 * MOON_TILE), (tr * 0.034 + f.t * 0.010) % (8 * MOON_TILE));
     u.uCrack.value = lv.crack * (0.75 + 0.35 * a.kick * int1 + 0.2 * Math.sin(f.t * 0.6));
-    u.uRise.value = lv.rise * 1.02; u.uRockT.value = f.t % 1000;
-    u.uSince.value = since; u.uBurst.value = lv.burst * (hit ? 1 : 0.4 + 0.6 * int1);
+    u.uRise.value = lv.rise * 1.02; u.uRockT.value = f.t;
+    u.uSince.value = since; u.uBurst.value = lv.burst;
     u.uMetBeat.value = ((pos % 192) + 192) % 192; u.uMeteors.value = lv.moon * lv.moon * (1 - 0.8 * lv.rise);
-    u.uRays.value = lv.blaze * (0.42 + 0.35 * a.kick * int1 + 0.35 * bang);
+    u.uRays.value = lv.blaze * (0.42 + 0.35 * a.kick * int1 + 0.12 * bang);
     const bar = 4 * clamp01(num(a.barPhase, 0));
-    u.uShock.value.set(0.02 + 0.98 * (1 - Math.exp(-since * 0.17)), 1.7 * Math.exp(-since * 0.3), 0.03 + bar * 0.19, 0.4 * lv.merge * int1 * Math.exp(-bar * 0.75) * smooth(0, 0.08, bar) * (c === 'outro' ? 0 : 1));
-    u.uPops.value = lv.pops * (0.4 + 0.6 * int1); u.uPopBeat.value = ((pos % 8) + 8) % 8;
+    u.uShock.value.set(0.02 + 0.98 * (1 - Math.exp(-since * 0.17)), 1.25 * Math.exp(-since * 0.3), 0.03 + bar * 0.19, 0.4 * lv.merge * int1 * Math.exp(-bar * 0.75) * smooth(0, 0.08, bar) * (c === 'outro' ? 0 : 1));
+    u.uPops.value = lv.pops * (0.4 + 0.6 * int1); u.uPopBeat.value = ((count % 8) + 8) % 8;
     u.uDeep.value = lv.deep; u.uBeacon.value = lv.deep * smooth(180, 900, D1);
     u.uTails.value = lv.merge;
-    u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.6 * bang;
+    u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.25 * bang;
     // the logo blazes against a darker galaxy, whose torn arms come up behind it as the drop goes on; over the moon it is quieter
     u.uDim.value = (1 - lv.blaze * (0.6 - 0.8 * smooth(0, 14, since))) * (1 - 0.36 * lv.moon * (1 - lv.rise));
     u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * a.kick * int1); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
@@ -2288,7 +2299,9 @@ export class Galaxy implements Scene {
     const armSrc = this.route === 1 ? C.c : C.b, othSrc = this.route === 1 ? C.b : C.c, knotSrc = this.route === 1 ? C.b : this.route === 2 ? C.a : C.c;
     this.colArm.lerp(atLum(this.tc, armSrc, 0.5), kc);
     this.colKnot.lerp(atLum(this.tc, knotSrc, 0.5), kc);
-    this.colOth.lerp(atLum(this.tc, othSrc, 0.5), kc);
+    atLum(this.tc, othSrc, 0.5); atLum(this.tc2, armSrc, 0.5);
+    const alike = 1 - smooth(0.16, 0.5, Math.abs(this.tc.r - this.tc2.r) + Math.abs(this.tc.g - this.tc2.g) + Math.abs(this.tc.b - this.tc2.b));
+    this.colOth.lerp(this.tc.lerp(atLum(this.tc2, C.a, 0.72).lerp(WHITE, 0.25), 0.85 * alike), kc);
     this.colNeb.lerp(atLum(this.tc, this.route === 2 ? C.b : C.c, 0.4), kc);
     u.uArmCol.value.copy(this.colArm);
     u.uFarArm.value.copy(this.colArm).lerp(this.colOth, 0.25 + 0.6 * lv.merge);
@@ -2312,7 +2325,7 @@ export class Galaxy implements Scene {
     // the cloud: cold until its stars warm it
     u.uCloudCold.value.copy(this.colNeb).lerp(this.colArm, 0.35).multiplyScalar(0.0055);
     u.uCloudEdge.value.copy(this.colArm).multiplyScalar(0.0026);
-    u.uCloudWarm.value.copy(this.colOth).lerp(this.colArm, 0.4).multiplyScalar(0.026);
+    u.uCloudWarm.value.copy(this.colOth).lerp(this.colArm, 0.4).multiplyScalar(0.05);
     for (let i = 0; i < LIT_DUST; i++) {
       const src = i % 3 === 0 ? u.uCoreCol.value : i % 3 === 1 ? this.colArm : this.colOth;
       u.uLampCol.value[i].copy(src).lerp(u.uCoreCol.value, 0.25);

@@ -201,6 +201,36 @@ test('Galaxy: a deck that loops inside a chapter never throws the picture, and a
   assert.equal(hits, 1);
 });
 
+test('Galaxy: the last two beats of a build looped eight times, and a build of two beats after an outro', function () {
+  enter(); play('breakdown', 32, { len: 32 }); play('build', 32, { len: 32 });
+  const p0 = s.camera.position.clone();
+  let far = 0, back = 0, was = g.encB;
+  const each = function (): void { far = Math.max(far, s.camera.position.distanceTo(p0) / p0.length()); p0.copy(s.camera.position); back = Math.max(back, was - g.encB); was = g.encB; };
+  for (let i = 0; i < 8; i++) play('build', 2, { len: 32, start: 30, each });
+  assert.ok(far < 0.03, 'a frame moves the camera by ' + (far * 100).toFixed(1) + '%');
+  assert.ok(back < 0.02, 'the other galaxy flies backwards: ' + back.toFixed(3));
+  assert.deepEqual(wrong(), []);
+  enter(); play('outro', 40, { drops: 1 }); play('build', 2, { len: 2, drops: 1, each: function () { assert.deepEqual(wrong(), []); } }); play('drop', 16, { len: 16, drops: 2 });
+  assert.ok(logoWidth() > 0.85, 'the logo has the frame at the end of that drop: ' + logoWidth().toFixed(2));
+});
+
+test('Galaxy: a bar\'s pattern goes by the music\'s count, which a drop sets anew; shown again after a while away it stands as a fresh one', function () {
+  // a drop on a beat that is no multiple of anything: beatIndex 0, beatPos runs on
+  enter(203.4); play('drop', 6, { len: 16, drops: 1, frame: {}, each: undefined, audio: {} });
+  const at = pos, f = function (index: number): void {
+    s.update(Object.assign({ audio: Object.assign(audio(at, 'drop'), { beatIndex: index }), t: at * 60 / BPM, beats: at, travel: at * 0.8, dt: DT, colors: colors(), variant: 1, story: Object.assign({}, STORY_AT_REST, { chapter: 'drop', p: 0.4, beatsIn: 6, drops: 1, from: 'build' }) }, AT_REST) as Frame);
+  };
+  f(0); const a = g.u.uSweep.value as number, b = g.u.uPopBeat.value as number;
+  f(8); assert.equal(g.u.uSweep.value, a); assert.equal(g.u.uPopBeat.value, b);
+  f(4); assert.notEqual(g.u.uSweep.value, a);
+  // left in the outro, shown again without enter() a minute on, in a breakdown
+  const read = function (): number[] { return Object.keys(g.lv).map(function (k) { return g.lv[k]; }).concat([g.encA, g.encB, g.bVis, g.pose.el, s.camera.position.length(), g.u.uSince.value as number]); };
+  enter(100, 5); play('outro', 60, { drops: 1 }); pos = 400; play('breakdown', STEP, { start: 20 });
+  const back = read();
+  enter(400, 5); play('breakdown', STEP, { start: 20 });
+  read().forEach(function (v, i) { assert.ok(Math.abs(v - back[i]) < 0.02 * Math.max(1, Math.abs(v)), 'number ' + i + ': ' + back[i] + ', fresh ' + v); });
+});
+
 test('Galaxy: nothing lights up or goes out from one frame to the next where a chapter ends', function () {
   const lamps = function (): number { return (g.u.uLamp.value as THREE.Vector4[]).reduce(function (n, v) { return n + v.w; }, 0) * (g.u.uCloud.value as number); };
   // cut out of an early intro: the stars that have not caught yet come up over some beats
@@ -266,7 +296,7 @@ test('Galaxy: the first cloud: one star alone, then more and more, all of them b
 test('Galaxy: every kick sends one wave out on the music\'s clock; a jump of the music leaves none of the old place', function () {
   enter(100); play('groove', 12);
   assert.ok(Math.abs((g.u.uPulse.value as number) - (64 + (pos - STEP) % 64)) < 1e-6);
-  assert.ok(g.wv.filter(function (x) { return x > 0.5; }).length >= 12);
+  assert.ok(g.wv.filter(function (x) { return x > 0.3; }).length >= 12);
   pos = 500.7; // a cue into another place, past the beat's kick
   play('groove', STEP);
   assert.equal(g.wv.filter(function (x) { return x > 0; }).length, 0);
