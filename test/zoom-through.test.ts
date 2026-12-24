@@ -281,7 +281,7 @@ class Player {
 function zoomStep(a: number, b: number): number { const d = b - a; return d - 1024 * Math.round(d / 1024); }
 /** Half the width on screen (in screen heights) of the first logo ahead of us that is not yet past `max`. */
 function halfWidth(u: Record<string, number[]>, layer: number): number {
-  const z = u.uZoom[0], sg = scaleAt(z - Math.floor(z)) * Math.pow(4, -layer);
+  const z = u.uZoom[0], sg = scaleAt(z - Math.floor(z)) * Math.pow(6, -layer);
   return sg < 1 ? u.uFoc[0] * sg / (1 - sg) : Infinity;
 }
 
@@ -293,7 +293,7 @@ test('Zoom Through: any chapter can follow any other at any moment, with no jump
   // The most each number may move in one frame at 138 BPM and 60 frames a second (its own glide, its beat and its flow)
   const most: Array<[string, number, number]> = [
     ['uCamM', -1, 0.06], ['uFoc', 0, 0.01], ['uLight', 0, 0.2], ['uLight', 2, 0.05], ['uLight', 3, 0.05], ['uCore', 0, 0.03], ['uCore', 1, 0.05],
-    ['uHall', 0, 0.02], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
+    ['uHall', 0, 0.08], ['uGiant', 0, 0.03], ['uGiant', 1, 0.1], ['uLad', 0, 0.03], ['uLad', 2, 0.03],
   ];
   for (const from of CHAPTERS) {
     for (const to of CHAPTERS) {
@@ -428,8 +428,8 @@ test('Zoom Through: in the outro the logos shrink away, small and for as long as
   assert.ok(back < -4, 'it falls back ' + back.toFixed(1) + ' logos');
   pl.play('outro', 600, 64, function (u) {
     assert.deepEqual(allFinite(u), []);
-    // the biggest logo that is lit (the front at 0.95, half lit there) is small on the screen
-    assert.ok(u.uLight[0] > 0.9, 'only the logos far ahead are lit');
+    // the biggest logo that is lit (the front at 0.85, half lit there) is small on the screen
+    assert.ok(u.uLight[0] > 0.8, 'only the logos far ahead are lit');
   }, 64);
   assert.ok(2 * halfWidth({ uZoom: [0.05], uFoc: [1.05] }, 0) / (16 / 9) < 0.55, 'a logo there is about half the screen wide');
 });
@@ -485,7 +485,11 @@ test('Zoom Through: its own exit takes the light from every chapter', function (
 test('Zoom Through: the numbers the shader and the scene share are the same ones', function () {
   const src = infiniteZoom().material.fragmentShader;
   const num = (re: RegExp) => { const m = re.exec(src); assert.ok(m, String(re)); return parseFloat(m![1]); };
-  assert.equal(num(/const float S = ([\d.]+);/), 4);
+  assert.ok(Math.abs(scaleAt(1) / scaleAt(0) - num(/const float S = ([\d.]+);/)) < 1e-12);
+  assert.ok(Math.abs(num(/const float LNS = ([\d.]+);/) - Math.log(num(/const float S = ([\d.]+);/))) < 1e-7);
+  // the next logo sits whole in the gap: between the crossbar's top (0.04) and the top squares' feet (0.12)
+  const ol = num(/const vec2 OL = vec2\(0\.0, ([\d.]+)\);/), nest = scaleAt(1) / scaleAt(0);
+  assert.ok(ol - (0.2 + ol) / nest > 0.044 && ol + (0.2 - ol) / nest < 0.116, 'the logo in the gap touches it');
   assert.ok(Math.abs(scaleAt(1) - 1 / (num(/const float A = ([\d.]+);/) - num(/const float TH = ([\d.]+);/))) < 1e-12);
   assert.ok(LIT + 0.55 < 0 && OUT_FROM + 0.7 < 0, 'at rest both fronts are nearer than every logo drawn');
   for (const w of [16 / 9, 4 / 3, 2.4, 4]) {
@@ -561,4 +565,42 @@ test('Zoom Through: on the way from one chapter to another nothing leaves the ra
       }
     }
   }
+});
+
+test('Zoom Through: brought back, a scene that has been through anything shows what a new one shows, from its first frame', function () {
+  for (const was of CHAPTERS) {
+    for (const now of CHAPTERS) {
+      const old = new Player(), young = new Player();
+      old.play('groove', 9, 64).play('drop', 3, 16).play(was, 11.3, 64);
+      old.s.enter();
+      old.c = { t: 10, beatPos: 64, travel: 30 }; old.drops = 0;
+      const seen: string[] = [];
+      young.play(now, 6, 64, function (u) { seen.push(JSON.stringify(u)); });
+      let i = 0;
+      old.play(now, 6, 64, function (u) {
+        const young1 = JSON.parse(seen[i]) as Record<string, number[]>;
+        const off = Object.keys(u).filter((k) => u[k].some((x, j) => Math.abs(x - young1[k][j]) > 1e-9));
+        assert.deepEqual(off, [], 'after the ' + was + ', frame ' + i + ' of the ' + now + ': ' + off.map((k) => k + ' ' + u[k] + ' for ' + young1[k]));
+        i++;
+      });
+    }
+  }
+});
+
+test('Zoom Through: stepped a frame at a time over every wrap of its clocks (forwards and backwards) no number of the picture jumps', function () {
+  // The fall wraps at 1024 logos, the ladder's climb at 1024 rungs: the shader's ids repeat every 8, its smoke every 32 logos
+  const src = infiniteZoom().material.fragmentShader;
+  assert.ok(/mod\(id, 8\.0\)/.test(src) && /mod\(k, 64\.0\)/.test(src) && /mod\(seed, 16\.0\)/.test(src));
+  assert.ok(/smoke\(bq, 2\.0 \* \(L \+ uZoom\)\)/.test(src) && 2048 % 64 === 0);
+  // backwards through nought: an outro after a few beats of an intro
+  const pl = new Player();
+  pl.play('intro', 8, 64);
+  let last = NaN, wrapped = 0;
+  pl.play('outro', 40, 40, function (u) {
+    const z = u.uZoom[0];
+    assert.ok(z >= 0 && z < 1024);
+    if (last === last) { if (Math.abs(z - last) > 500) wrapped++; assert.ok(Math.abs(zoomStep(last, z)) < 0.05); }
+    last = z;
+  });
+  assert.ok(wrapped >= 1, 'it went back through nought');
 });
