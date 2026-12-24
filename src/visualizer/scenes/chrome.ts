@@ -872,7 +872,7 @@ void main() {
     float leaf = smoothstep(gap - 0.02, gap + 0.06, ax) * inside;
     float sy = abs(fract(vQ.y / 0.7) - 0.5) * 0.7, sw = 0.035 + pw;
     float slat = exp(-sy * sy / (sw * sw)) * 0.035 / sw * (0.6 + 0.4 * hash21(vec2(floor(vQ.y / 0.7), vK)));
-    float edge = exp(-sq((ax - gap - 0.05) / (0.05 + pw))) * step(0.02, 1.0 - open);
+    float edge = exp(-sq((ax - gap - 0.05) / (0.05 + pw))) * step(0.02, 1.0 - open) * smoothstep(0.0, 0.08, open);
     float bang = open * (1.0 - open) * 4.0;
     c += (uR2 * slat * (0.5 + 1.6 * bang) + mix(uR0, vec3(1.0), 0.4) * edge * (0.8 + 2.4 * bang)) * leaf * uDoors * uLv.x * (0.4 + 0.6 * smoothstep(-70.0, -20.0, vZ));
   }
@@ -1541,7 +1541,7 @@ export class Hero extends Base {
   name = 'Chrome';
   kind: Kind = 'both';
   bloom = 0.85;
-  /** Thin beams and sparks: the page's colour split would tear them into three near the edges. */
+  /** Thin beams and sparks: the page's colour split would tear them into three near the edges (it is part of the drop's hit). */
   split = 0.3;
   camera = persp(38);
   /** It tells its own story, and draws the drop's bang itself. */
@@ -1957,8 +1957,9 @@ export class Hero extends Base {
     // How far under: its exit, or its entrance played backwards. 0 while no own move plays, so every term of the
     // move below adds exactly 0 at exit 0 and at arrive 1. Everything is a pure function of this value (and of
     // the moment, which changes only at rest): a change that runs back undoes it, and no state is kept.
-    // (Brought in on a track's drop it is up within the first beat, whatever the entrance's length.)
-    const came = inDrop && fr.own ? Math.min(1, fr.arrive * Math.max(1, fr.moveBeats)) : fr.arrive;
+    // (It is up within four beats however long the entrance is, so that a short intro still has its laser; brought in on
+    // a track's drop, within the first beat.)
+    const came = fr.own ? Math.min(1, fr.arrive * Math.max(1, fr.moveBeats / (inDrop ? 1 : 4))) : fr.arrive;
     const gone = !fr.own ? 0 : fr.exit > 0 ? fr.exit : 1 - came;
     const dEase = gone * gone * (3 - 2 * gone);            // slow out of its place, slow into the floor
     // on a drop it bursts up through the surface: fast out of the floor, a tenth of the way over its place, then
@@ -2040,6 +2041,7 @@ export class Hero extends Base {
     S.uAir.value.set(P.fog, 0.15 + 0.85 * inten * (1 - calm * 0.5));
     S.uChop.value = P.chop;
     this.bloom = P.bloom;
+    this.split = inDrop ? 0.3 + 0.5 * Math.exp(-s.beatsIn) : 0.3;
 
     // ---- the hall moves with the journey ----
     // A gate passes the logo every bar at full speed. The director wraps its travel every
