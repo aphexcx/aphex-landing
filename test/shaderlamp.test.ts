@@ -415,7 +415,7 @@ float map(vec3 p) {
   float dw = (length(p - uCamPos) - uWave.y) * 2.6;
   d -= uWave.x * exp(-dw * dw);
   d -= length(vec2(sqrt(dot(w.xz, w.xz) + 0.01) - 1.0, w.y));
-  if (uMore.y > 0.01 && d < 0.6) d = smax(d, vessels(q), 0.34);
+  if (uMore.y > 0.01 && d < 0.6) d = smax(d, vessels(q), 0.34 * min(uMore.y, 1.0));
   // the tissue parts round the lamp, and round the eye's way to it (which widens to the logo's width)
   vec3 bar = uLogoRot[0] * uLogoScale * 0.8;
   float room = uLogoScale * 0.42 - segment(p, uLogoPos - bar, uLogoPos + bar);
@@ -423,7 +423,7 @@ float map(vec3 p) {
   float h = clamp(dot(r, v) / max(dot(v, v), 1e-8), 0.0, 1.0);
   r -= v * h;
   r -= uLogoRot[0] * dot(r, uLogoRot[0]) * (1.0 - uSwell.z / (uSwell.z + uLogoScale * h));
-  return smax(d, max(uSwell.z - length(r), room), 0.14);
+  return smax(d, max(uSwell.z - length(r), room), 0.26);
 }`;
 type P3 = [number, number, number];
 function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
@@ -465,11 +465,11 @@ function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
     const dl = (Math.hypot(x - L.x, y - L.y, z - L.z) - S.y) * 3;
     const dw = (Math.hypot(x - C.x, y - C.y, z - C.z) - W.y) * 2.6;
     d += S.x * Math.exp(-dl * dl) - W.x * Math.exp(-dw * dw) - Math.hypot(Math.sqrt(wx * wx + wz * wz + 0.01) - 1, wy);
-    if (M.y > 0.01 && d < 0.6) d = smax(d, vessels(x, y, qz), 0.34);
+    if (M.y > 0.01 && d < 0.6) d = smax(d, vessels(x, y, qz), 0.34 * Math.min(M.y, 1));
     const px = x - C.x, py = y - C.y, pz = z - C.z, h = Math.min(1, Math.max(0, (px * vx + py * vy + pz * vz) / vv));
     const rx = px - vx * h, ry = py - vy * h, rz = pz - vz * h, k = (rx * R[0] + ry * R[1] + rz * R[2]) * (1 - S.z / (S.z + size * h));
     const o = Math.max(S.z - Math.hypot(rx - R[0] * k, ry - R[1] * k, rz - R[2] * k), size * 0.42 - segment(x, y, z, e0, e1));
-    return smax(d, o, 0.14);
+    return smax(d, o, 0.26);
   };
 }
 /** How far the eye is from a wall, and whether a wall stands between it and any part of the lamp. */
@@ -557,9 +557,9 @@ test('Shaderlamp: the logo is small through the story, giant at the drop; the ou
   const o = {} as ReturnType<typeof poseOf>;
   for (let phrase = 0; phrase < 12; phrase++) for (let b = 0; b <= 256; b += 1.7) {
     for (const ch of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) assert.ok(poseOf(story(ch, b, 64), phrase, o).size <= 0.35, ch + ' ' + o.size);
-    if (b < 16) assert.ok(poseOf(story('drop', b, 16), phrase, o).size >= 0.75, 'drop ' + o.size);
+    if (b < 16) assert.ok(poseOf(story('drop', b, 16), phrase, o).size >= 0.7, 'drop ' + o.size);
     poseOf(story('outro', b, 64), phrase, o);
-    assert.ok(o.lamp >= 0.55 && o.awake >= 0.6 && o.size >= 0.15, 'outro at beat ' + b);
+    assert.ok(o.lamp >= 0.55 && o.awake >= 0.5 && o.size >= 0.15, 'outro at beat ' + b);
   }
 });
 
@@ -577,6 +577,27 @@ test('Shaderlamp: the great swallow starts on the phrase line, also after a drop
   }
 });
 
+test('Shaderlamp: at the drop and after it no letter leaves the frame, whatever the kick and the sway do', function () {
+  for (const [ch, len] of [['drop', 16], ['peak', 128]] as Array<[Chapter, number]>) for (const t0 of [0, 97, 311]) {
+    const s = lamp();
+    let most = 0;
+    for (let i = 0; i < len / 136 * 3600; i++) {
+      const beat = 32 + i / 3600 * 136, f = told(136, beat, beat, 1 / 60, story(ch, beat - 32, len));
+      f.t = t0 + i / 60;
+      s.update(f);
+      const u = s.material.uniforms, C = u.uCamPos.value, L = u.uLogoPos.value, k = u.uLogoScale.value as number;
+      const R = (u.uLogoRot.value as THREE.Matrix3).elements, M = (u.uCamRot.value as THREE.Matrix3).elements;
+      for (const x of [-1, 1]) for (const y of [-0.2, 0.2]) { // the ends of the A and the X, on the face
+        const v = [0, 1, 2].map((a) => [L.x, L.y, L.z][a] + (R[a] * x + R[3 + a] * y + R[6 + a] * 0.08) * k - [C.x, C.y, C.z][a]);
+        const at = (a: number): number => v[0] * M[a] + v[1] * M[a + 1] + v[2] * M[a + 2];
+        most = Math.max(most, Math.abs(at(0) / -at(6)) * (u.uFocal.value as number) / (1920 / 1080), Math.abs(at(3) / -at(6)) * (u.uFocal.value as number));
+      }
+    }
+    assert.ok(most < 0.985, ch + ' from second ' + t0 + ': a letter reaches ' + most.toFixed(3) + ' of the way to the edge');
+    if (ch === 'drop') assert.ok(most > 0.8, 'and the logo is about as wide as the screen: ' + most.toFixed(3));
+  }
+});
+
 test('Shaderlamp: the breath is held in the last beat before a drop that is known, and only there', function () {
   const light = function (st: Story): number {
     const s = lamp();
@@ -584,8 +605,8 @@ test('Shaderlamp: the breath is held in the last beat before a drop that is know
     return s.material.uniforms.uLight.value.x as number;
   };
   const open = light(story('build', 31.9, 32));
-  assert.ok(open > 0.2, 'from the microphone, with no drop known, a build never goes dark');
-  assert.ok(light(story('build', 24, 32, { toDrop: 8 })) > 0.2, 'eight beats before it the walls are lit');
+  assert.ok(open > 0.15, 'from the microphone, with no drop known, a build never goes dark');
+  assert.ok(light(story('build', 24, 32, { toDrop: 8 })) > 0.15, 'eight beats before it the walls are lit');
   assert.ok(light(story('build', 31.9, 32, { toDrop: 0.1 })) < open * 0.2, 'the walls are dark just before it');
 });
 
@@ -622,7 +643,7 @@ test('Shaderlamp: a jump out of any chapter, between two beats, steps no light, 
   /** What is seen, each with the most it may move in one frame (the kick's own hits are on the beat, and no beat falls here). */
   const seen = function (s: Shaderlamp): Array<[string, number, number]> {
     const u = s.material.uniforms, L = u.uLight.value, V = u.uVein.value, A = u.uAwake.value, B = u.uBody.value, M = u.uMore.value, S = u.uSmall.value;
-    return [['his light', L.x, 0.06], ['the lamp', L.y, 0.12], ['the haze', L.w, 0.08], ['the veins', V.x, 0.05], ['the kick\'s light', V.y, 0.15], ['the racing light', V.z, 0.12],
+    return [['his light', L.x, 0.06], ['the lamp', L.y, 0.12], ['the haze', L.w, 0.08], ['the veins', V.x, 0.05], ['the kick\'s light', V.y, 0.15], ['the racing light', V.z, 0.17],
       ['the slow light', A.z, 0.08], ['the drop\'s light', A.w, 0.12], ['the tube', B.x, 0.05], ['the folds', B.w, 0.03], ['the strings', M.x, 0.08], ['the vessels', M.y, 0.08],
       ['the cells', S.y, 0.05], ['the swallow', u.uWave.value.x, 0.02], ['its light', u.uWave.value.z, 0.06], ['the lens', u.uFocal.value, 0.08], ['bloom', s.bloom, 0.05], ['split', s.split!, 0.05]];
   };
@@ -657,7 +678,7 @@ test('Shaderlamp: a DJ\'s loop: the drop hits once, the body stays awake, and th
       was = bang;
       assert.deepEqual(finiteUniforms(s.material), []);
       if (ch === 'drop') dark = Math.min(dark, u.uAwake.value.x);
-      if (ch === 'build') assert.ok(u.uBody.value.x > 0.3 && u.uBody.value.x < 1.8 && s.material.uniforms.uVein.value.z < 1.6, 'the build keeps its bounds');
+      if (ch === 'build') assert.ok(u.uBody.value.x > 0.25 && u.uBody.value.x < 1.8 && s.material.uniforms.uVein.value.z < 1.75, 'the build keeps its bounds');
     }
   };
   for (let i = 0; i < 8; i++) play('build', 30, 32, 32);
@@ -666,6 +687,36 @@ test('Shaderlamp: a DJ\'s loop: the drop hits once, the body stays awake, and th
   play('drop', 2, 16, 16);
   assert.equal(hits, 1, 'the drop\'s light came ' + hits + ' times');
   assert.ok(dark > 5, 'the body stays awake through it: ' + dark.toFixed(2));
+});
+
+test('Shaderlamp: a loop of one beat, or of half a one, moves the camera and the walls no further in a frame than the music does', function () {
+  const bpm = 136, per = bpm / 3600;
+  for (const [ch, at, len] of [['build', 11.2, 32], ['drop', 0, 16], ['outro', 20, 64], ['breakdown', 30, 64]] as Array<[Chapter, number, number]>) for (const loop of [1, 0.5]) {
+    const s = lamp(), step = [0, 0];
+    let beat = 64.2, was: number[] | null = null;
+    for (let i = 0; i < 400; i++, beat += per) {
+      const n = i < 100 ? i * per : 100 * per + (i - 100) * per % loop; // it plays on, then loops
+      s.update(told(bpm, beat, beat, 1 / 60, story(ch, at + n, len), { variant: 1 }));
+      const u = s.material.uniforms, m = (u.uCamRot.value as THREE.Matrix3).elements, now = [m[6], m[7], m[8], u.uLight.value.y / 4, s['cur'].tube / 2];
+      if (was) { const d = Math.max(...now.map((x, k) => Math.abs(x - was![k]))); if (i > 40) step[i < 100 ? 0 : 1] = Math.max(step[i < 100 ? 0 : 1], d); }
+      was = now;
+    }
+    assert.ok(step[1] < step[0] * 1.6 + 0.012, ch + ', a loop of ' + loop + ': a frame moves by ' + step[1].toFixed(4) + ', without the loop by ' + step[0].toFixed(4));
+  }
+});
+
+test('Shaderlamp: a side vessel opens from nothing', function () {
+  const s = lamp();
+  s.update(told(136, 40.3, 40.3, 1 / 60, story('peak', 20, 32)));
+  const at = function (open: number): number[] {
+    s.material.uniforms.uMore.value.y = open;
+    const map = walls(s), out: number[] = [];
+    for (let i = 0; i < 3000; i++) { const a = i * 2.4, r = 1 + 1.6 * ((i * 0.618) % 1), y = 1.5 * Math.sin(i * 1.3); out.push(map(r * Math.sin(a), y, r * Math.cos(a) - 0.2)); }
+    return out;
+  };
+  const none = at(0), few = at(0.0101);
+  // (above 0 is the open: only there, and at its edge, is a wall seen)
+  none.forEach(function (x, i) { assert.ok(Math.abs(Math.max(x, 0) - Math.max(few[i], 0)) < 0.004, 'a wall moves by ' + (few[i] - x).toFixed(3) + ' as it opens'); });
 });
 
 test('Shaderlamp: brought back without enter(), it shows what a fresh one shows', function () {
