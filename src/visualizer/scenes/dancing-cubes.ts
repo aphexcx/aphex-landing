@@ -573,7 +573,7 @@ void main() {
       col = mix(col, iceLook(V, N, p, px, edge, tint) + tint * edge * glow * 0.5, vC.z);
     }
   }
-  col = mix(col, air(V), fog * (vR.z > 0.5 ? 0.35 : 1.0));
+  col = mix(col, air(V), fog * (vR.z > 0.5 ? 0.15 : 1.0)); // (the letters show through the haze)
   gl_FragColor = vec4(col, 1.0);
 }`;
 
