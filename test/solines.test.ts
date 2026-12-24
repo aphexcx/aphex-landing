@@ -479,6 +479,17 @@ test('Solines: the giant wave swallows the sun and the glass, and neither comes 
   }
 });
 
+test('Solines moves: leaving from the climb, the wave lies down as the sun sets and the glass is left over a level sea', function () {
+  const s = fresh();
+  play(s, [['build', 40, 0.8]], () => { /* */ });
+  assert.ok(s.u.uGiant.value.x > 12 && s.u.uGlass.value.z < 0.01, 'on the climb');
+  const story: Story = Object.assign({}, STORY_AT_REST, { chapter: 'build' as Chapter, p: 0.8, beatsIn: 40 });
+  s.update(tick(BPM, 1100, { story, own: true, moment: 'phrase', moveBeats: 8, exit: 1 }));
+  assert.ok(s.u.uGiant.value.x === 0 && s.u.uGlass.value.z === 1 && s.camera.position.y < 5, 'at the end of the exit');
+  s.update(tick(BPM, 1101, { story, own: true, moment: 'phrase', moveBeats: 8, exit: 0 }));
+  assert.ok(s.u.uGiant.value.x > 12 && s.u.uGlass.value.z < 0.01, 'called off: the wave stands again');
+});
+
 test('Solines moves: the glass logo stays in the dusk as the sun sets behind it', function () {
   const src = new Solines().materials()[0].fragmentShader;
   assert.ok(/q\.y \+= sink;/.test(src) && /uGlass\.x - uSun\.x \+ uMove2\.x/.test(src), 'what counts from the sunk sun counts its way down back in');
