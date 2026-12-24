@@ -632,7 +632,7 @@ function setUp(restored: () => void): Stage {
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = splitLevel(h.kick, h.intensity, a.dropFlash, page.split, director.split);
+    fu.uAberr.value = splitLevel(h.beat, h.intensity, a.dropFlash, page.split, director.split);
     fu.uAspect.value = W / Math.max(1, H);
     fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
     fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
