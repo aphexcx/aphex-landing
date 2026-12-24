@@ -644,11 +644,11 @@ vec4 fxAt(float x) {
   // each kick runs back down the trail: a copy shows the beat of 0.13 s per gap ago; in its own moves the light
   // spills down the trail or runs back up it (spillAt: 1 at rest)
   float reach = 1.0 - smoothstep(uTrail.y - 3.0, uTrail.y + 3.0, age * SPEED);
-  float trail = exp(-age / uTau) * rise * fadeOut * 0.60 * reach;
+  float trail = exp(-age / uTau) * rise * fadeOut * 0.85 * reach;
   float stack = 0.75 * exp(-x * 0.10);
   float g = mix(trail, stack, ks) * spillAt(age * SPEED * (1.0 - ks)) * uTrail.x * uClock.z;
   g = mix(g, 1.1 * (1.0 - uBurst) * step(0.001, uBurst) * exp(-x * 0.05), step(0.001, uBurst));
-  return vec4(g, uHue0 + uHueDir * (mix(age, x * 1.6, ks)) * 0.016, 1.0 + age * 0.035,
+  return vec4(g, uHue0 + uHueDir * (mix(age, x * 1.6, ks)) * 0.016, 1.0 + age * 0.05,
               2.4 * energyAt(mix(age / GAP * 7.6, x * 1.5, ks)));
 }
 vec3 place(vec2 lp, float x) {
@@ -1039,7 +1039,7 @@ void main() {
   float dist = length(dir);
   dir /= max(dist, 1e-4);
   float d = max(uHead.z - vW.z, 0.0);
-  if ((vKind < 0.5 || vKind > 2.5) && uStreet.x < mistAt()) discard;
+  if (vW.y < FLOOR_Y || ((vKind < 0.5 || vKind > 2.5) && uStreet.x < mistAt())) discard;   // what has sunk is not in the ground's mirror
   float reach = (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - vW.z)) * spillAt(d) * uClock.z;
   vec3 L = uStrike.xyz - vW;
   float ll = length(L);
@@ -1204,7 +1204,7 @@ void main() {
   float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0, lap) + (aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 0.0 : 0.035 * uLight.w * spillAt(max(uHead.z - z0, 0.0))) : 1.0;
   vCol = mix(neon(aU.z + (kind < 1.5 ? 0.21 * lap : 0.0)), vec3(1.0), 0.8 * hit) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0050) * smoothstep(1.0, 5.0, dist);
   vU = aU.xy; vKind = kind; vZa = a.z; vZb = b.z;
-  if (!seen || up < 0.002 || light < 0.002) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+  if (!seen || up < 0.002 || light < 0.002 || min(a.y, b.y) < FLOOR_Y) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }
 `;
 const LINE_FS = /* glsl */ `
@@ -1569,7 +1569,7 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
   }
   // the roadside of the open road
   for (let i = 0; i < LEN / POLE_GAP; i++) for (let sd = 0; sd < 2; sd++) {
-    const side = sd ? 1 : -1, x = side * 12, anchor = i * POLE_GAP + sd * POLE_GAP / 2;
+    const side = sd ? 1 : -1, x = side * 19, anchor = i * POLE_GAP + sd * POLE_GAP / 2;
     boxes.push({ at: [x, anchor, 0, 1], size: [0.17, 7.6, 0.17, 0] });
     boxes.push({ at: [x, anchor, 6.8, 1], size: [2.3, 0.12, 0.14, 0] });
     boxes.push({ at: [x, anchor, 6.1, 1], size: [1.5, 0.10, 0.12, 0] });
@@ -1592,8 +1592,8 @@ interface Rig { x: number; y: number; z: number; lx: number; ly: number; lz: num
 const RIGS: { [name: string]: Rig[] } = {
   // The trail leans to the side the camera stands on (update()), so it sweeps away beside the sign, not behind it
   groove: [
-    { x: 10.5, y: 2.6, z: 24.5, lx: 1.6, ly: 1.5, lz: -6.0, fov: 43 },    // from the right
-    { x: -11.0, y: 1.0, z: 23.5, lx: -2.0, ly: 1.7, lz: -6.0, fov: 43 },  // from the left, lower
+    { x: 9.4, y: 2.6, z: 24.5, lx: 1.6, ly: 1.5, lz: -6.0, fov: 43 },    // from the right
+    { x: -9.6, y: 1.0, z: 23.5, lx: -2.0, ly: 1.7, lz: -6.0, fov: 43 },  // from the left, lower
     { x: 8.0, y: -1.3, z: 23.0, lx: 2.6, ly: 1.9, lz: -6.0, fov: 44 },    // down by the wet road
     { x: -7.0, y: 8.6, z: 25.0, lx: -1.6, ly: -0.2, lz: -8.0, fov: 43 },  // high, over the river of copies
   ],
@@ -1620,14 +1620,16 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, o: Rig): Rig
   if (s.chapter === 'breakdown' || s.chapter === 'build') {
     // a slow journey round the sign that takes minutes to come back: down by the water, where it and its mirror image fill
     // the middle of the picture, then high over it, where the old signs on the bottom show; out into the night, then close
-    const a = (s.drops > 0 ? 0.30 : 0.55) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 23.5 - 4.0 * Math.sin(TAU * beats / 208 + 0.4);
+    const a = (s.drops > 0 ? 0.30 : 0.46) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 23.5 - 4.0 * Math.sin(TAU * beats / 208 + 0.4);
     o.x = far * Math.sin(a); o.z = far * Math.cos(a); o.y = -1.3 + 8.6 * high; o.lx = 3.4 * Math.sin(TAU * beats / 128 + 2.2); o.ly = -0.6 - 1.2 * high; o.lz = -2; o.fov = 42;
     return s.chapter === 'build' ? mixRig(o, UNDER, ease(p), o) : o;
   }
   if (s.chapter === 'drop') return mixRig(HIT, RIGS.peak[0], ease((s.beatsIn - 1.5) / 13), o);
   if (s.chapter === 'peak') return Object.assign(o, RIGS.peak[v]);
   if (s.chapter === 'outro') return mixRig(s.drops > 0 ? RIGS.peak[0] : RIGS.groove[0], STILL, ease(p / 0.85), o);
-  return Object.assign(o, RIGS.groove[v]);
+  Object.assign(o, RIGS.groove[v]);
+  if (s.drops > 0) o.x *= 0.7;   // between the houses
+  return o;
 }
 
 /** A bolt under way. from / to: in the world; mark: the sign it lands on. */
@@ -1646,7 +1648,8 @@ export class WireEcho extends Base {
   /**
    * Its own exit and entrance (Frame.exit, Frame.arrive), from and into any chapter. It comes in by STRIKING: out of
    * the dark night its tubes light one by one (in an intro only those that have caught), then the light spills down its
-   * copies, the roadside or the street and the ground to the horizon. It leaves by GATHERING: the dark closes in from
+   * copies, the roadside or the street and the ground to the horizon; on a drop the lightning does it all at once. It
+   * leaves by GATHERING: the dark closes in from
    * the horizon and the light runs into the sign, bright on black (light on black: an 'add' hands it over well).
    */
   moves: Moves = {
@@ -1877,7 +1880,8 @@ export class WireEcho extends Base {
   private move(f: Frame): number {
     const sp = this.uSpill.value, li = this.uLight.value;
     const out = f.own === true && f.exit > 0 ? c01(f.exit) : 0;
-    const into = f.own === true && !(f.exit > 0) && f.arrive < 1 ? c01(1 - f.arrive) : 0;
+    // brought in on its own track's drop, the lightning is its entrance: everything is lit at once
+    const into = f.own === true && !(f.exit > 0) && f.arrive < 1 && f.story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
     const w = Math.min(0.45, Math.max(0.12, 0.9 / Math.max(1, f.moveBeats || 0)));
     if (out > 0) {
       // Gather: the dark closes in from the horizon (the far lights, copies and ground first) with a crest of light
@@ -2121,10 +2125,10 @@ export class WireEcho extends Base {
         this.sparks(b.to.x, b.to.y, 0.4, 7, this.w.uHue.value, 1, 1.5);
       } else {
         // from the sign to the street, and on down it, side to side, a beat at a time
-        const n = mod(beat, 4), deep = [3, 15, 30, 48][n], side = mod(beat, 2) ? 1 : -1;
+        const n = mod(beat, 4), deep = [9, 21, 36, 56][n], side = mod(beat, 2) ? 1 : -1;
         let best: Mark | null = null, bd = Infinity;
-        for (const m of this.marks) { if (m.side !== side) continue; const d = Math.abs(-this.beltZ(m.anchor) - deep); if (d < bd) { bd = d; best = m; } }
-        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.26;
+        for (const m of this.marks) { if (m.side !== side || m.y > 16) continue; const d = Math.abs(-this.beltZ(m.anchor) - deep); if (d < bd) { bd = d; best = m; } }
+        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.19;
         this.chain = best;
         if (best) {
           hit.z = hit.x; hit.w = hit.y; hit.x = best.id; hit.y = 1;
@@ -2145,7 +2149,7 @@ export class WireEcho extends Base {
       if (b.on === 'sign') b.to.y = hy + scale;
       if (b.on === 'street' && b.mark) {
         b.to.set(b.mark.x, FLOOR_Y + b.mark.y, this.beltZ(b.mark.anchor) + 0.3);
-        if (b.fromMark) b.from.set(b.fromMark.x, FLOOR_Y + b.fromMark.y, this.beltZ(b.fromMark.anchor) + 0.3); else b.from.set(hx + 4.6 * scale * b.mark.side, hy + 1.1 * scale, 0.3);
+        if (b.fromMark) b.from.set(b.fromMark.x, FLOOR_Y + b.fromMark.y, this.beltZ(b.fromMark.anchor) + 0.3); else b.from.set(b.mark.side < 0 ? LETTER_CENTERS[0] : 4.8, 1, FRONT).applyMatrix4(this.body.matrix);   // the A's tip, or the X's
       }
       if (l > L.w) L.set(b.to.x, b.on === 'sky' || b.on === 'cloud' ? 22 : b.to.y + 3, b.to.z + 2, l);
       if (env > 0.004 && b.on !== 'cloud') n = this.drawBolt(b, env, n);
@@ -2163,7 +2167,7 @@ export class WireEcho extends Base {
    *  branches that leave it. The same seed is the same bolt; it trembles a little as it dies. Returns the next free one. */
   private drawBolt(b: Bolt, env: number, n: number): number {
     const X = this.boltX, N = BOLT_SEGS, A = this.boltA, BB = this.boltB;
-    const len = b.from.distanceTo(b.to), rough = b.on === 'street' ? 0.16 : 0.13, sd = b.seed * 91.7;
+    const len = b.from.distanceTo(b.to), rough = b.on === 'street' ? 0.26 : 0.13, sd = b.seed * 91.7;
     const off = function (i: number, k: number): number { return hash(sd + i * 3.1 + k * 0.77) - 0.5 + 0.10 * Math.sin(b.age * 40 + i * 2 + k); };
     X[0] = b.from.x; X[1] = b.from.y; X[2] = b.from.z; X[N * 3] = b.to.x; X[N * 3 + 1] = b.to.y; X[N * 3 + 2] = b.to.z;
     for (let half = N / 2; half >= 1; half /= 2) for (let i = half; i < N; i += half * 2) for (let k = 0; k < 3; k++) {

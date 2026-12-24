@@ -525,6 +525,27 @@ test('Neon Echo, each chapter held for four minutes: finite, and something still
   }
 });
 
+test('Neon Echo brought in on a drop: the lightning is its entrance, all of it lit from the first frame', function () {
+  const drop = Object.assign(tale('drop', 0), { drops: 1, entered: true });
+  for (const v of [0, 0.4, 1]) {
+    const s = scene();
+    s.update(Object.assign(at(138, 32, 31.98, 1 / 60, { arrive: v, moment: 'phrase', own: true, moveBeats: 12 }), { story: drop }));
+    const { spill, light } = moveUniforms(s);
+    assert.deepEqual([spill.toArray(), light.toArray()], [[2, 1, 0], [1, 0, 1, 1]], 'arrive ' + v);
+    assert.equal((s as unknown as { bolts: unknown[] }).bolts.length, 1, 'and it strikes');
+  }
+});
+
+test('Neon Echo, the camera never runs into the world: clear of the poles on the open road, between the signs on the street, over the water', function () {
+  for (const [c, d] of WAYS) play(138, 12, [[c, 552, d]], function (s) {
+    const m = s as unknown as { look: Look }, cam = s.camera.position;
+    // the poles stand 19 from the road's middle, which winds up to 3.8 of its path; the street's blades hang 11 from its middle
+    if (m.look.poles > 0.05) assert.ok(Math.abs(cam.x) < 19 - 1.2 - 3.8 * m.look.amp - 0.5, c + ' after ' + d + ': a pole at ' + cam.x.toFixed(1));
+    if (m.look.rise > 0.05) assert.ok(Math.abs(cam.x) < 10.5, c + ' after ' + d + ': a sign at ' + cam.x.toFixed(1));
+    assert.ok(cam.y > -2.25 + 0.2, c + ' after ' + d + ': over the ground');
+  });
+});
+
 test('Neon Echo, a build of two beats, a chapter of no length, a p of 1 held: nothing divides by nothing', function () {
   finite(play(174, 60, [['breakdown', 0.01, 0], ['build', 2, 0], ['drop', 16, 1], ['peak', 0.01, 1], ['outro', 0.01, 1]], function () { /* */ }), 'short chapters');
 });
