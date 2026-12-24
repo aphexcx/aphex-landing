@@ -274,7 +274,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
-      // (what tells the way up is kept for its end: half of the squeeze comes in the last quarter)
+      // (what tells the way up is kept for its end: seven tenths of the squeeze come in its second half)
       const q = ease(p), late = p * p, close = Math.pow(p, 1.8), go = ease(p * 1.5), far = down(1.32, 0.72, 0.85);
       o.camR = lerp(1.4, far.camR, go); o.camH = lerp(0.45, 0, go); o.lampA = far.lampA * go; o.lampR = far.lampR * go; o.focal = lerp(0.82, 0.95, q);
       o.size = lerp(0.25, 0.27, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
