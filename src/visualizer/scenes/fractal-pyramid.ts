@@ -1055,14 +1055,15 @@ export function lookOf(s: Told, n: Now): Look {
     L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.70, 0.50, 0.98, 0.58][v]; L.dist = [18.5, 16, 19.5, 14.5][v] * lerp(1.12, 0.84, p); L.aimY = [0.4, 1.0, 0.0, 0.9][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
     L.logo = 0.36; L.logoY = 0.65; L.edge = 0.10; L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
   } else if (s.chapter === 'build') {
-    // the folds close one after another; from p 0.8 on it is one pyramid
-    const one = ease((p - 0.57) / 0.18), near = ease(p);
-    L.shake = 0.035 * p * p * p;
-    L.folds = FULL * (1 - clamp01((Math.pow(p, 0.9) - 0.06) / 0.72));
+    // the folds close one after another; from p 0.64 on it is one pyramid, shaking (from the microphone a build is over
+    // at about two thirds: nobody can hear how long it will be)
+    const one = ease((p - 0.47) / 0.17), near = ease(p);
+    L.shake = 0.035 * p * p;
+    L.folds = FULL * (1 - clamp01((Math.pow(p, 0.9) - 0.06) / 0.61));
     L.el = 0.12 - 0.05 * p; L.dist = lerp(16, 8.8, near); L.aimY = lerp(0, -0.35, one); L.ring = lerp(2.8, 2.4, p); L.size = lerp(2.4, 2.0, p) * (1 - one);
     L.logo = lerp(0.34, 0.20, ease(p * 1.4)); L.logoY = lerp(0, -0.72, one); L.hot = 1.2 + 1.2 * p; L.swing = 1 - p;
     L.gift = 2.0 * one; L.giftY = -1.45; L.seam = 5 * one; L.etch = 6 * one; L.blade = 2.5 + 3.5 * p; L.sheets = 0.35 + 0.30 * p; L.dark = 0.45;
-    L.edge = 0.38 + 0.6 * p; L.glow = 0.8 + 0.8 * p; L.room = 0.8 + 0.5 * p; L.heart = 0.8 + 1.6 * p; L.shafts = 0.26 + 0.10 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.bloom = 0.7 - 0.25 * one; L.charge = one * clamp01((p - 0.7) / 0.3);
+    L.edge = 0.38 + 0.6 * p; L.glow = 0.8 + 0.8 * p; L.room = 0.8 + 0.5 * p; L.heart = 0.8 + 1.6 * p; L.shafts = 0.26 + 0.10 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.bloom = 0.7 - 0.25 * one; L.charge = one * clamp01((p - 0.5) / 0.5);
     // the last beat before a drop that is known: it holds its breath
     if (s.toDrop !== null && s.toDrop < 1) L.dim = 0.85 * ease((1 - s.toDrop) * 3);
   } else if (s.chapter === 'drop') {

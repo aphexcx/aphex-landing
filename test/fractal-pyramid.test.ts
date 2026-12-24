@@ -182,6 +182,9 @@ test('Fractal Pyramid, build: the folds close one after another until one pyrami
   }
   assert.equal(last, 0);
   assert.ok(gift > 1.5);
+  // from the microphone a build is over at about two thirds, with no count to its end: the pyramid stands there by then
+  const heard = lookOf(Object.assign({}, TELL, { chapter: 'build' as Chapter, p: 0.66 }), NOW);
+  assert.ok(heard.folds === 0 && heard.gift > 1.9 && heard.shake > 0.01 && heard.dim === 0, JSON.stringify(heard));
 });
 
 test('Fractal Pyramid, the logo: a small light through the story, as wide as the screen at the drop, and there in every chapter', function () {
