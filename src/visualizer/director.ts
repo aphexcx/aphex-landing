@@ -302,17 +302,18 @@ export class Director {
   /**
    * The lead has passed to another track (the decks): its show comes in, the old one plays its exit. The show is the
    * one named (as the URL writes it, spaces and capitals do not matter), or with null, or a name no healthy show has,
-   * the one shown longest ago. The name of the show that is leaving calls the change off: it runs back. A lock from
-   * the keys and a rehearsal win over the decks. False when no other show could come in.
+   * the one shown longest ago. `drop`: it comes in on its own track's drop, within one beat.
+   * The name of the show that is leaving calls the change off: it runs back. A lock from the keys and a rehearsal win
+   * over the decks. False when no other show could come in.
    */
-  handOver(sceneName: string | null, a: AudioFrame): boolean {
+  handOver(sceneName: string | null, a: AudioFrame, drop = false): boolean {
     if (this.locked || this.look) return false;
     const named = sceneName === null ? undefined : this.scenes.filter((s) => nameKey(s.name) === nameKey(sceneName) && !this.broken.has(s))[0];
     if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
       if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
       return true;
     }
-    return this.begin('phrase', named || this.pick(), a);
+    return this.begin(drop ? 'drop' : 'phrase', named || this.pick(), a);
   }
 
   /**

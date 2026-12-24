@@ -50,7 +50,7 @@ export class Rig {
     const scenes = names.map((name) => ({ name, kind: 'both', scene: null, camera: null, bloom: 1, enter() { /* */ }, update() { /* */ }, resize() { /* */ } })) as unknown as Scene[];
     this.director = new Director(scenes, 0, 5);
     const h = this.director.handOver.bind(this.director);
-    this.director.handOver = (s, a) => { const from = this.director.cur.scene.name; const r = h(s, a); this.log.push(this.t.toFixed(2) + ' s hand-over(' + s + '): ' + from + ' -> ' + this.director.cur.scene.name + ' dir ' + (this.director.change ? this.director.change.dir : '-')); return r; };
+    this.director.handOver = (s, a, drop) => { const from = this.director.cur.scene.name; const r = h(s, a, drop); this.log.push(this.t.toFixed(2) + ' s hand-over(' + s + '): ' + from + ' -> ' + this.director.cur.scene.name + ' dir ' + (this.director.change ? this.director.change.dir : '-')); return r; };
   }
   send(m: DeckMessage): void { this.page.receive(m); }
   k = 0; micBeat = 0;

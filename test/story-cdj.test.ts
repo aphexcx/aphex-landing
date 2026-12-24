@@ -69,7 +69,7 @@ test('CUE on the leading deck: its story ends where it played, whatever its cue 
 
 test('the decks\' network drops out for a while in a blend: the same track leads, the same scene stays', function () {
   for (const gap of [0.7, 0.9, 2.4, 2.6, 5, 20]) for (const second of [0, 1]) for (const late of [0.02, 0.1, 0.4]) {
-    const { r, decks } = rig(first('peak'), 0);
+    const { r, decks } = rig(first('outro'), 0);
     decks[1].playing = decks[1].onAir = false;
     r.run(12);
     decks[1].playing = decks[1].onAir = true;
@@ -126,7 +126,7 @@ test('a roll shorter than a beat leaves the page\'s beat at its own pace', funct
 
 test('a track mixed in on a loop brings its scene, also when the loop holds none of its four-bar lines', function () {
   for (const [from, len] of [[0, 8], [4, 4], [8, 4], [8, 8], [5, 1]]) {
-    const { r, decks: [, b] } = rig(first('peak'), from);
+    const { r, decks: [, b] } = rig(first('outro'), from);
     b.onAir = b.playing = false;
     r.run(12);
     b.loop = [ms(from), ms(from + len)]; b.playing = b.onAir = true;

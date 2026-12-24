@@ -83,7 +83,7 @@ test('focus 2: the map comes late: from the microphone to the decks with no step
 
 test('focus 3: a blend is one change of scene, called off it is the old one again; a leaving scene never hears the new track', function () {
   const b = new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
-  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('peak') + 2) });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro') - 38) });
   b.beats(40);
   assert.equal(b.on1, 'Horizon');
   b.left = [];
@@ -139,9 +139,9 @@ test('a scene locked by the page\'s address keeps the screen through every hand-
   const b = new Page({ 'B|nobody|167': 'sign' });
   b.director.lock(b.scenes[2], true);
   b.run(3);
-  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('peak') + 2) });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro') + 2) });
   b.beats(20);
-  assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'peak']);
+  assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'outro']);
   b.load(2, track('B'), { playing: true, onAir: true });
   b.beats(20);
   assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'intro']);

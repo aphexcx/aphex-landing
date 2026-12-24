@@ -152,7 +152,7 @@ test('focus 2: a track without data plays by the microphone; its map takes over 
 
 test('focus 3: a long blend hands over once, at a four-bar line of the new track; pulled out, the old scene comes back', function () {
   const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
-  b.load(1, track('A'), { playing: true, onAir: true, ms: at(200) });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   b.run(3);
   b.load(2, track('B'), { playing: true, ms: at(1) });
   b.run(2);
@@ -170,7 +170,7 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   assert.equal(b.lead!.analysis.title, 'A');
   // pulled out inside the hand-over: it turns round as soon as that is sure, not four bars later
   const e = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
-  e.load(1, track('A'), { playing: true, onAir: true, ms: at(200) });
+  e.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   e.run(12);
   e.load(2, track('B'), { playing: true, onAir: true, ms: at(0) });
   e.run(0.5);
@@ -185,7 +185,7 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   assert.equal(e.scene, 'sign');
   // and tracks with no scene of their own: the one that was on the screen
   const c = new Booth();
-  c.load(1, track('A'), { playing: true, onAir: true, ms: at(200) });
+  c.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   c.run(3);
   const was = c.scene;
   c.load(2, track('B'), { playing: true, onAir: true, ms: at(1) });

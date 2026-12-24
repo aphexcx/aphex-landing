@@ -2,10 +2,11 @@
 // page's and the helper's), a microphone that hears a plain 120 BPM, and a director that only writes down what it is told.
 import { AudioFrame } from '../src/visualizer/audio';
 import { Decks, Lead, Show } from '../src/visualizer/story/decks';
-import { storyAt, TrackAnalysis } from '../src/visualizer/story/map';
+import { buildMap, storyAt, TrackAnalysis } from '../src/visualizer/story/map';
 import { madeUp } from '../src/visualizer/story/made-up';
 
 export const TRACK = madeUp().analysis;
+export const MAP = buildMap(TRACK);
 /** The same music under another name. */
 export function track(name: string): TrackAnalysis { return Object.assign({}, TRACK, { id: name + '|nobody|167', title: name }); }
 
@@ -31,7 +32,7 @@ export class Booth {
   on: { [n: number]: Play } = {};
   scene = 'first';
   others = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8'];
-  calls: { to: string | null; t: number; beat: number; before: string; scene: string }[] = [];
+  calls: { to: string | null; t: number; beat: number; before: string; scene: string; drop: boolean }[] = [];
   lead: Lead | null = null;
   a: AudioFrame = heard(0, 1 / 60, 0);
   /** What the microphone hears besides (a breakdown, a drop): written into every frame before the decks see it. */
@@ -42,10 +43,10 @@ export class Booth {
     booth: this as Booth,
     scenes: ['first', 'horizon', 'sign', 'blackhole'].map(function (name) { return { name }; }),
     get cur() { return { scene: { name: this.booth!.scene } }; },
-    handOver(to: string | null, a: AudioFrame) {
+    handOver(to: string | null, a: AudioFrame, drop = false) {
       const b = this.booth!, before = b.scene;
       b.scene = to || b.others.shift() || before + '+';
-      b.calls.push({ to, t: b.t, beat: a.beatPos, before, scene: b.scene });
+      b.calls.push({ to, t: b.t, beat: a.beatPos, before, scene: b.scene, drop });
     },
   };
 

@@ -6,11 +6,12 @@
 // are the track's: exact, whatever the room sounds like. With no deck (none found, the cable pulled, a track with no
 // beat grid) the frame stays as the microphone made it, and the page goes on by the microphone.
 //
-// Who leads:
-//   a mixer reports   the deck that last came on air and plays. A deck that comes on air later takes the lead at its
-//                     own next four-bar line; pulled out again, the lead goes back, and so does the scene
-//   no mixer          the deck that plays. The lead passes when it stops, or when a newer deck has played 128 beats
-//                     while the leading track is in its last chapter
+// Who leads: the track whose story is on the screen, and the lead passes when that story is told (passes()):
+//   a mixer reports   to the deck that came on the air after it, at that track's next four-bar line, once the leading
+//                     track is in its outro, or its deck is off the air or stopped. Sooner only on a drop: when the new
+//                     track's drop begins with both on the air, the lead passes on its first beat, with a hard cut
+//   no mixer          the same, but nobody knows what is heard: to a deck that plays when the leading one stops, or that
+//                     has played 128 beats while the leading track is in its outro
 // At most one hand-over per four bars, whatever the faders do. One called off inside its first four bars (the new track
 // pulled out again) is taken back at once: the old scene turns round in its exit.
 //
@@ -21,7 +22,7 @@
 
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
-import { CHAPTERS, Story } from '../story';
+import { Chapter, CHAPTERS, Story } from '../story';
 import { buildMap, Correction, readAnalysis, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
 
 /** The track the story follows, and where in it the music is. */
@@ -35,8 +36,32 @@ export interface Lead {
 export interface Show {
   readonly cur: { scene: { name: string } };
   readonly scenes: readonly { name: string }[];
-  /** The lead passed: on to the named scene, or with null to the one shown longest ago. */
-  handOver(sceneName: string | null, a: AudioFrame): void;
+  /** The lead passed: on to the named scene, or with null to the one shown longest ago. `drop`: on the new track's drop, in one beat. */
+  handOver(sceneName: string | null, a: AudioFrame, drop?: boolean): void;
+}
+
+/** What decides whether the lead passes to a deck that came on after the leading one. */
+export interface Blend {
+  /** A mixer says what is on the air. */
+  mixer: boolean;
+  /** Four bars have gone by since the last hand-over. */
+  free: boolean;
+  /** The leading track: its chapter (null: nobody knows it); `gone`: its deck is off the air or stopped. */
+  out: { chapter: Chapter | null; gone: boolean };
+  /** The new one: its chapter, the beats since that began, the beats it has played, and whether it stands at a four-bar line. */
+  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean };
+}
+
+/**
+ * The rule of the hand-over between two decks: 'line' (on the new track's four-bar line), 'drop' (on its drop's first
+ * beat, whatever chapter the leading track is in: he mixes on the drop), or null: the leading track keeps its story. So a
+ * build or a drop of the leading track is never cut, but by another drop or by its own deck. Its table: test/story-lead.test.ts.
+ */
+export function passes(b: Blend): 'line' | 'drop' | null {
+  if (!b.free) return null;
+  if (b.in.chapter === 'drop' && b.in.beatsIn < 1 && (b.mixer || b.out.gone)) return 'drop';
+  const told = b.out.chapter === null || b.out.chapter === 'outro';
+  return b.in.line && (b.out.gone || (told && (b.mixer || b.in.played >= BLEND_BEATS))) ? 'line' : null;
 }
 
 /** One frame of the deck socket (the plan's interface C), its arrays decoded. */
@@ -197,7 +222,7 @@ export class Decks {
   private prior: string | null = null;
   /** The scene a track had when the lead left it: where a hand-over called off goes back to. */
   private had: { [name: string]: string } = {};
-  /** The beat of the last hand-over, on the page's own beat clock; and since when one waits for its line (NaN: none does). */
+  /** The beat of the last hand-over, on the page's own beat clock; and since when one waits only for its line (NaN: none does). */
   private handedAt = -Infinity;
   private waits = NaN;
 
@@ -369,8 +394,9 @@ export class Decks {
 
   private hand(a: AudioFrame, scene: string | null): string | null { this.handedAt = this.now(a); return scene; }
 
-  /** Who leads now, by the rules at the top of this file. A hand-over's scene (null: any), undefined for none. */
-  private choose(now: number, a: AudioFrame, show: Show): string | null | undefined {
+  /** Who leads now, by the rules at the top of this file. The hand-over this frame, if any: its scene (null: any), and if it is on a drop. */
+  private choose(now: number, a: AudioFrame, show: Show): { scene: string | null; drop: boolean } | null {
+    const to = (scene: string | null | undefined, drop = false): { scene: string | null; drop: boolean } | null => scene === undefined ? null : { scene, drop };
     for (const d of this.decks) d.quiet += Math.min(a.dt, 0.05);
     const heard = this.decks.filter(function (d) { return d.quiet < QUIET_SEC; });
     if (!heard.length) { this.silent = true; this.offset = NaN; }
@@ -389,55 +415,60 @@ export class Decks {
     const free = this.now(a) - this.handedAt >= HAND_OVER_BEATS;
     const led = this.lead && this.lead.deck.load === this.lead.load ? this.lead.deck : null; // its track is still loaded
     if (led) l!.name = this.nameOf(led);
-    if (led && led.since === led.since) {
-      const next = on.filter(function (d) { return d !== led && d.since > led.since; })
-        .sort(function (x, y) { return y.since - x.since; })[0];
-      if (next && free && (mixer || (this.ending(led) && (now - next.since) * next.bpm / 60 >= BLEND_BEATS))) {
-        // At its four-bar line; a track held in a loop may never come to one: then after as long as one is away
-        if (this.waits !== this.waits) this.waits = this.now(a);
-        if (this.atLine(next, 16) || this.now(a) - this.waits >= 17) return this.take(next, a, show);
-      } else this.waits = NaN;
-      if (!led.paired && led.analysis && free && this.atLine(led, 16)) {
+    const gone = !!led && led.since !== led.since;
+    const newest = function (x: Deck, y: Deck): number { return y.since - x.since || Number(y.master) - Number(x.master) || x.n - y.n; };
+    if (led) {
+      const next = on.filter(function (d) { return d !== led && (gone || d.since >= led.since); }).sort(newest)[0];
+      if (!next) {
+        if (gone && on.indexOf(led) < 0 && plays.indexOf(led) < 0) this.lead = null; // off the air with nobody else on it, a track that plays keeps the lead
+      } else if (gone && !free && this.prior === this.nameOf(next)) {
+        // A hand-over called off in its first four bars is taken back at once (and once: then the four bars count again)
+        const scene = this.take(next, a, show);
+        this.prior = null;
+        return to(scene);
+      } else {
+        const s = next.map ? storyAt(next.map, next.analysis!, next.told) : null, l0 = led.map ? storyAt(led.map, led.analysis!, led.told).chapter : null;
+        const played = (now - next.since) * next.bpm / 60;
+        const ask = (line: boolean): 'line' | 'drop' | null => passes({ mixer, free, out: { chapter: this.ends(led) ? 'outro' : l0, gone },
+          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line } });
+        const how = ask(this.lined(next, gone ? now - led.onAt : 0));
+        if (how) return to(this.take(next, a, show), how === 'drop');
+        // A track held in a loop may never come to its line: then after as long as one is away
+        if (ask(true)) { if (this.waits !== this.waits) this.waits = this.now(a); else if (this.now(a) - this.waits >= 17) return to(this.take(next, a, show)); } else this.waits = NaN;
+      }
+      if (!led.paired && led.analysis && free && !gone && this.lined(led, 0) && !/build|drop/.test(storyAt(led.map!, led.analysis, led.told).chapter)) {
         // Its data came late, and the track may have a scene of its own
         const wanted = this.wants(led);
-        if (wanted) return this.hand(a, wanted);
+        if (wanted) return to(this.hand(a, wanted));
       }
-      return undefined;
+      return null;
     }
-    // Nobody leads, or the one that did went off: the track that led last, else the newest, else the tempo master
+    // Nobody leads: the track that led last, else the newest deck, else the tempo master
     const was = (d: Deck): number => l && l.name === this.nameOf(d) ? 1 : 0;
-    const to = on.slice().sort(function (x, y) {
-      return was(y) - was(x) || y.since - x.since || Number(y.master) - Number(x.master) || x.n - y.n;
-    })[0];
-    if (!to) {
-      if (!led || plays.indexOf(led) < 0) this.lead = null; // off the air with nobody else on it, a track that plays keeps the lead
-      return undefined;
-    }
-    if (was(to)) return this.take(to, a, show);
-    if (!led) {
-      // After a silence the deck that led is waited for: until it is heard, and until its track is known
-      const d = l && l.deck;
-      if (d && now - this.heardAt < PATIENCE_SEC && (heard.indexOf(d) < 0 ? now - this.heardAt < FOUND_SEC : !d.analysis && d.onAt === now)) return undefined;
-      return free ? this.take(to, a, show) : undefined; // nothing on the screen to leave: at once
-    }
-    // One hand-over is taken back at once (and once: then the four bars count again); any other waits for a bar line
-    const back = !free && this.prior === this.nameOf(to);
-    if (!back && !(free && this.atLine(to, 4))) return undefined;
-    const scene = this.take(to, a, show);
-    if (back) this.prior = null;
-    return scene;
+    const first = on.slice().sort(function (x, y) { return was(y) - was(x) || newest(x, y); })[0];
+    if (!first) return null;
+    if (was(first)) return to(this.take(first, a, show));
+    // After a silence the deck that led is waited for: until it is heard, and until its track is known
+    const d = l && l.deck;
+    if (d && now - this.heardAt < PATIENCE_SEC && (heard.indexOf(d) < 0 ? now - this.heardAt < FOUND_SEC : !d.analysis && d.onAt === now)) return null;
+    return free ? to(this.take(first, a, show)) : null; // nothing on the screen to leave: at once
   }
 
-  /** The deck stands at a line of `every` beats (a track without a beat grid has none to wait for). */
-  private atLine(d: Deck, every: number): boolean {
-    return !d.analysis || !d.analysis.beats || d.analysis.beats.length < 2 || sinceLine(d, every) < AT_LINE;
+  /**
+   * The deck stands at its four-bar line; or, when the leading one went off `ago` seconds ago (that is only sure after a
+   * while: it might have been a cut on the fader), at the first bar line after a four-bar line went by meanwhile.
+   */
+  private lined(d: Deck, ago: number): boolean {
+    if (!d.analysis || !d.analysis.beats || d.analysis.beats.length < 2) return true; // no beat grid: no line to wait for
+    const since = sinceLine(d, 16);
+    return since < AT_LINE || (since < ago * d.bpm / 60 + AT_LINE && sinceLine(d, 4) < AT_LINE);
   }
 
-  /** The leading track is in its last chapter (one without a map: nobody knows, so a newer deck need not wait). */
-  private ending(d: Deck): boolean {
+  /** The deck's track is in its last chapter, and that is not a drop it is in (a map corrected by hand may have no outro). */
+  private ends(d: Deck): boolean {
     if (!d.map) return true;
-    const c = d.map.chapters;
-    return this.chapterAt(d, d.told) === c.length - 1;
+    const c = d.map.chapters, i = this.chapterAt(d, d.told);
+    return i === c.length - 1 && c[i].chapter !== 'build' && c[i].chapter !== 'drop';
   }
 
   /**
@@ -446,14 +477,16 @@ export class Decks {
    */
   step(a: AudioFrame, show: Show): Lead | null {
     if (!this.checked) this.check(show);
-    const scene = this.choose(this.clock(), a, show);
+    const now = this.clock(), next = this.choose(now, a, show);
     const d = this.lead ? this.lead.deck : null;
     let lead: Lead | null = null;
     if (d && d.map && d.analysis) {
-      this.byTrack(a, d, d.analysis, storyAt(d.map, d.analysis, d.told));
+      // A leading deck that stands still, its story not yet handed over: the beat is the one that is heard
+      const heard = d.playing ? d : this.decks.filter(function (x) { return x.onAt === now && x.map !== null; })[0] || d;
+      this.byTrack(a, heard, heard.analysis!, storyAt(d.map, d.analysis, d.told));
       lead = { map: d.map, analysis: d.analysis, positionMs: d.told };
     } else this.byEar(a);
-    if (scene !== undefined) show.handOver(scene, a); // on the frame's own beat: only now does it have one
+    if (next) show.handOver(next.scene, a, next.drop); // on the frame's own beat: only now does it have one
     return lead;
   }
 
@@ -515,7 +548,7 @@ export class Decks {
     this.ease(a);
   }
 
-  /** A deck leads: the beat clock, the breakdown, the drops (and the levels, where no microphone hears) are its track's. */
+  /** A deck leads: the breakdown and the drops are its story's (s); the beat clock, and the levels where no microphone hears, those of the deck that is heard. */
   private byTrack(a: AudioFrame, d: Deck, an: TrackAnalysis, s: Pick<Story, 'chapter' | 'p' | 'beatsIn'>): void {
     const bpm = d.bpm > 0 ? d.bpm : an.bpm;
     const was = this.beat === this.beat ? this.beat : a.beatPos;
