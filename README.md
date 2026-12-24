@@ -138,7 +138,6 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 
 ## Credits
 
-- Horizon (`src/visualizer/scenes/horizon.ts`): the eclipse's lensed ring and disc band are after the look of 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (the look only; no code from it).
 - Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
 - Iso City (`src/visualizer/scenes/iso-city.ts`) began as a port of [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali; his fractal is the plan its city stands on.
 - Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
