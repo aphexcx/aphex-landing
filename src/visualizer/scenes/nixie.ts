@@ -164,6 +164,7 @@ export const LOOK_KEYS = [
   'race',   // how fast the numbers run: 0 on the beat, 1 too fast to read
   'air',    // equations writing themselves in the air
   'inside', // inside the glass
+  'again',  // the second time round: the forest burns in the night's colours, and the letters stand in it
   'deep',   // how many of the wires in there burn at once: more, the longer it goes on
   'rows',   // how far out the field of tubes stands and burns (world units from the five)
   'wave',   // how hard the patterns roll over it
@@ -242,7 +243,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>): number {
  */
 export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
   const b = Math.max(0, s.beatsIn), again = s.drops > 0, shot = shotNo(s, variant);
-  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.8; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0;
+  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.8; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
   o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
   switch (s.chapter) {
     case 'intro': {
@@ -471,6 +472,7 @@ export class NixieDriver {
   private raced = 0;             // how many numbers the race has run through
   private hush = 0;
   private heard = -1;            // where in its chapter the story was a frame ago
+  private voice = 0;
   private lvl = 0;
   private lastT = 0;
   private lastBeat = NaN;
@@ -505,7 +507,7 @@ export class NixieDriver {
     uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
     uNxWarm: { value: 1 },
     uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, how many wires burn inside, race
-    uNxIn: { value: new THREE.Vector4() },          // inside: how far gone by, slow beats, which breakdown, a voice
+    uNxIn: { value: new THREE.Vector4() },          // inside: how far gone by, slow beats, the second time (1), a voice
     uNxFlash: { value: 0 },
     uNxClick: { value: 0 },                         // the switch: 0 up, 1 thrown
     uNxHero: { value: new THREE.Vector3(HX, HY, 0) },
@@ -538,7 +540,7 @@ export class NixieDriver {
     this.far = this.toldP = 0;
     this.flashAt = -1e9;
     this.ring = this.rolled = 99;
-    this.raced = this.hush = 0;
+    this.raced = this.hush = this.voice = 0;
     this.heard = -1;
     this.pattern = this.patternWas = 0;
     this.patternAt = -1e9;
@@ -619,12 +621,12 @@ export class NixieDriver {
     let tr = 0;
     if (this.lastTravel === this.lastTravel) { tr = (f.travel || 0) - this.lastTravel; if (tr < -1000) tr += 4096; if (!(tr > 0 && tr < 8)) tr = 0; }
     this.lastTravel = f.travel || 0;
+    this.voice += (clamp01(s.vocal || 0) - this.voice) * (1 - Math.exp(-dt * 5));
     this.haze = mod(this.haze + tr * 0.2 + dt * 0.12, 50000);
     this.drift = mod(this.drift + db * (0.55 + 1.6 * L.race), 4096);
 
     // ---- the five ----
     let room = 0;
-    const fresh = first;
     this.rolled = Math.min(99, this.rolled + db);
     this.raced = mod(this.raced + step * (6 + 12 * L.race * L.race), 8192);
     for (let i = 0; i < 5; i++) {
@@ -632,7 +634,7 @@ export class NixieDriver {
       if (over < 1 && this.held[i] !== w.now) rollTo(w, over, k, i, this.held[i], w.now);
       // it strikes or goes out over two thirds of a beat at the least, also where the story jumps
       const to = tubeStrike(s, i, t), most = db * 1.5;
-      const strike = fresh ? to : this.struck[i] + Math.max(-most, Math.min(most, to - this.struck[i]));
+      const strike = first ? to : this.struck[i] + Math.max(-most, Math.min(most, to - this.struck[i]));
       u.uNxFace.value[i].set(w.now, w.was, w.mix, w.blur);
       u.uNxHit.value[i] = w.hit;
       this.struck[i] = strike;
@@ -666,7 +668,7 @@ export class NixieDriver {
     u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
     u.uNxWarm.value = L.warm;
     u.uNxAir.value.set(L.air, mod(run, ROUND), L.deep, L.race);
-    u.uNxIn.value.set(this.drift, mod(run, ROUND), Math.max(0, s.drops), clamp01(s.vocal || 0));
+    u.uNxIn.value.set(this.drift, mod(run, ROUND), L.again, this.voice);
     u.uNxTime.value = this.haze;
     u.uNxHero.value.set(HX, HY * L.bench, L.gone);
     u.uNxBench.value = L.bench;
@@ -1396,7 +1398,7 @@ const INSIDE = MESH + /* glsl */ `
 const float DEEP = 64.0; // the forest's length: it comes round again
 float inGone() { return uNxIn.x * 1.5; }
 // the gas in here: neon the first time, the night's colour the second
-vec3 inGas(float pick) { return mix(NEON, mix(lamp(uColB), lamp(uColA), step(0.5, pick)), smoothstep(0.5, 1.0, uNxIn.z)); }
+vec3 inGas(float pick) { return mix(NEON, mix(lamp(uColB), lamp(uColA), step(0.5, pick)), uNxIn.z); }
 vec3 inFog(vec3 d) {
   vec3 low = inGas(0.2), deep = lamp(mix(uColC, uColB, 0.35));
   float up = d.y;
@@ -1418,7 +1420,7 @@ void main() {
   p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z); n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
   p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
   vP = p; vN = n;
-  float here = step(aHow.z, uNxIn.z + 0.5);
+  float here = mix(1.0, uNxIn.z, step(0.5, aHow.z)); // the letters come the second time
   vS = vec3(inLit(aHow.y) * (0.8 + 0.5 * uNxIn.w), aHow.y, here * smoothstep(1.5, -3.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z));
   gl_Position = inClip(p);
   if (vS.z <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1448,7 +1450,7 @@ void main() {
   vec3 p = vec3(vQ * aAt.w, 0.0);
   p.xz = vec2(c * p.x, -s * p.x);
   p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
-  float here = step(aHow.z, uNxIn.z + 0.5) * smoothstep(1.5, -3.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z);
+  float here = mix(1.0, uNxIn.z, step(0.5, aHow.z)) * smoothstep(1.5, -3.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z);
   vS = vec4(inLit(aHow.y) * here * uNxRoom * uNxSet.w * (0.8 + 0.5 * uNxIn.w), aHow.y, aHow.w, inDim(length(p - uNxInEye)));
   gl_Position = inClip(p);
   if (vS.x <= 0.003) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -2041,7 +2043,7 @@ class NixieScene extends ShadertoyScene {
         const side = letter ? (n + i) % 2 ? 1 : -1 : r() < 0.5 ? -1 : 1, off = r(), size = letter ? 4.4 + 1.2 * r() : 2.1 + 3.2 * r() * r();
         const x = side * (letter ? 7.2 + 3 * off : 3.6 + size * 0.45 + 15 * off * off), y = letter ? 1.5 + 2 * r() : (r() - 0.42) * 9;
         at.set([x, y, letter ? ((n - 10) / 5 + i) / c : (i + r()) / c, size], i * 4);
-        how.set([-side * (0.15 + 0.55 * r()), r(), letter ? 2 : 0, n], i * 4);
+        how.set([-side * (0.15 + 0.55 * r()), r(), letter ? 1 : 0, n], i * 4);
       }
       for (let i = 0; i < c * 4; i++) { glowAt.push(at[i]); glowHow.push(how[i]); }
       add(21, many(wireGeometry(letter ? LETTER_WIRES[n - 10] : DIGITS[n], letter ? 0.03 : 0.042, 9), { aAt: [at, 4], aHow: [how, 4] }), WIRE_VS, WIRE_FS, Object.assign({}, COVERS, { depthWrite: true }), inside);

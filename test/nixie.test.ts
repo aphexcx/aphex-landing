@@ -242,7 +242,7 @@ test('a jump inside a chapter, a cue into the middle of a drop, a second drop ou
     ['the breakdown, beat 2 to 10', ['breakdown', 2, 0], ['breakdown', 10, 0]], ['the intro, beat 5 to 20', ['intro', 5, 0], ['intro', 20, 0]],
     ['the build, beat 2 to 28', ['build', 2, 0], ['build', 28, 0]], ['the first peak to the second', ['peak', 20, 1], ['peak', 20, 2]],
     ['the groove into the middle of a drop', ['groove', 20, 0], ['drop', 7, 1]], ['the peak back into the drop', ['peak', 8, 1], ['drop', 8, 1]],
-    ['the first breakdown to the second', ['breakdown', 30, 0], ['breakdown', 30, 1]],
+    ['the first breakdown to the second', ['breakdown', 30, 0], ['breakdown', 30, 1]], ['the first drop to the second', ['drop', 9, 1], ['drop', 9, 2]],
   ];
   for (const mic of [false, true]) for (const [name, a, b] of rows) {
     const d = new NixieDriver(), at: Array<[Chapter, number, number, Chapter | null]> = [];
