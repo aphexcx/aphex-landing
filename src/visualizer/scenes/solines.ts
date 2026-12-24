@@ -1315,7 +1315,7 @@ export class Solines implements Scene {
     const sunY = lerp(c.sunY, lip - top * 1.15 - 0.03, under);
     u.uSun.value.set(sunY, c.sunR, clamp01(c.word), c.wordW * (1 + 0.012 * kick * int));
     u.uSun2.value.set(c.hot, c.corona, c.rays * (1 + 0.8 * clamp01(finite(a.dropFlash, 0))), c.dusk * lerp(1, hush, 0.8));
-    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass), c.dark);
+    u.uGlass.value.set(lerp(c.glassY, lip - 0.14, under) + 0.004 * this.voice, c.glassW * (1 + 0.02 * kick * int), clamp01(c.glass) * (1 - smooth((under - 0.75) / 0.25)), c.dark);   // (gone once the wave stands before it: its ends would peep out)
     u.uAiry.value.set(c.stars, c.clouds, c.halo, c.haze);
     u.uSpark.value.set(c.spark, clamp01((c.speed - 1) / 2) * 1.5, c.spray, since < 14 ? 1.5 : 0);
     this.rise = mod(this.rise + beats / 40, 1000);
