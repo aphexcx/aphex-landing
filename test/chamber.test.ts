@@ -171,6 +171,21 @@ test('Chamber: the drop is there on its first frame, from any chapter, also when
   }
 });
 
+test('Chamber: the bang is one hit: brightest on the drop\'s first beat, only ever falling, and gone while the drop goes on', function () {
+  const p = new Player();
+  p.play('build', 12);
+  assert.ok(n1(p.scene, 'uBang') < 1e-6, 'none before it');
+  let last = 2;
+  p.play('drop', 16, { each: function (into) {
+    const b = n1(p.scene, 'uBang');
+    assert.ok(b <= last, 'it only falls');
+    if (into === 0) assert.equal(b, 1);
+    if (into > 2) assert.ok(b < 0.01, 'gone by the third beat');
+    last = b;
+  } });
+  p.play('peak', 32, { each: function () { assert.ok(n1(p.scene, 'uBang') < 1e-6, 'and never again without a drop'); } });
+});
+
 test('Chamber: the windows light one after another through a build of any length, and the roof is whole again for it', function () {
   for (const length of [2, 16, 64]) {
     const p = new Player();

@@ -84,6 +84,13 @@ float sdBox2(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) +
 // Undefined maths gives NaN on some GPUs (and the bloom spreads one NaN pixel into a blot), so every
 // normalize, inversesqrt, pow, atan and division here is guarded at its source.
 vec3 safeNorm(vec3 v) { return v * inversesqrt(max(dot(v, v), 1e-12)); }
+// Its own exit and entrance: the light ahead grows from the middle of the picture and reaches the corners last
+float flooded() {
+  vec2 q = (gl_FragCoord.xy / uRes * 2.0 - 1.0) * vec2(uRes.x / uRes.y, 1.0);
+  float r = min(length(q) / length(vec2(uRes.x / uRes.y, 1.0)), 1.0);
+  return smoothstep(0.0, 1.0, uFlood * 1.9 - r * 0.9);
+}
+vec3 floodCol() { return mix(uPortalCol, vec3(1.0), 0.2 + 0.4 * (1.0 - uFlood)) * (0.72 + 0.5 * (1.0 - uFlood)); }
 float lum1(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float sq(float x) { return x * x; }
 float angle(vec2 p) { return atan(p.y, abs(p.x) + abs(p.y) < 1e-6 ? 1e-6 : p.x); }
@@ -704,7 +711,7 @@ void main() {
   }
   if (uSide > 1.5) col = mix(col, gateLight(q, uScroll * 48.0 / ${PERIOD}.0), uGate.y) + gateRim(q) * uGate.w;
 
-  col = mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack;
+  col = mix(col, floodCol(), flooded()) * uBlack;
   gl_FragColor = vec4(col, 1.0);
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
@@ -716,6 +723,7 @@ uniform vec2 uDepthAB;
 uniform float uSide, uPix, uAir, uCrack, uDance;
 uniform vec4 uBeamO[14], uBeamD[14]; // the narrow beams: where each begins and its light; where it goes and how far
 uniform vec3 uBeamC[14];
+uniform float uBang;                 // the drop's one flash: 1 on its first beat, gone within the second
 uniform float uBeamOn, uSteps;       // whether there are any; how finely the light in the air is gone through
 uniform vec2 uTile;      // the dance floor: which tiles, the beat's decay
 varying vec3 vRay;
@@ -994,8 +1002,17 @@ void main() {
     if (L.z < t) col = col * (1.0 - 0.75 * smoothstep(0.35, 0.9, L.y)) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.02);
   }
   if (uSide > 1.5) col = mix(col, gateLight(gq, uClock * 0.4), uGate.y) + gateRim(gq) * uGate.w;
+  // The bang: a burst of light behind the logo; what stands before it (the letters, the stones, the crowd) is dark on it
+  if (uBang > 0.004) {
+    vec3 c = safeNorm(uLogoHall - ro);
+    vec3 rx = safeNorm(cross(c, vec3(0.0, 1.0, 0.0))), ry = cross(rx, c);
+    vec2 e = vec2(dot(rd, rx), dot(rd, ry)) / max(dot(rd, c), 0.05);
+    float r = length(e), a = angle(e);
+    float rays = 0.62 + 0.38 * sin(a * 11.0 + 1.0) * sin(a * 27.0) + 0.25 * sin(a * 7.0 + 2.0);
+    col += mix(uColCol, vec3(1.0), 0.45) * (uBang * (2.2 * exp(-r * r * 1.6) + 0.95 * rays * exp(-r * 0.9)) + 0.9 * uBang * exp(-e.x * e.x * 10.0) * smoothstep(-0.7, 0.3, e.y));
+  }
 
-  col = mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack;
+  col = mix(col, floodCol(), flooded()) * uBlack;
   gl_FragColor = vec4(col, 1.0);
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
@@ -1048,8 +1065,8 @@ void main() {
   float d = (texture2D(uSdf, vec2(vL.x * 0.5 + 0.5, vL.y * 2.0 + 0.5)).r - 0.5) * 0.25;
   float w = max(fwidth(d), 1e-5);
   float line = (1.0 - smoothstep(0.0022, 0.0022 + 1.5 * w, abs(d + 0.0155))) * front * clamp(0.004 / w, 0.0, 1.0);
-  col = mix(col, (uEdgeCol * 1.5 + 0.15) * (0.55 + 0.9 * uPulse), line * uInlay);
-  col = mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.06, uFlood);
+  col = mix(col, (uEdgeCol * 1.5 + 0.15) * (0.55 + 0.9 * uPulse) * min(uLogoLight * 1.8, 1.0), line * uInlay);
+  col = mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.06, flooded());
   gl_FragColor = vec4(col * uBlack, 1.0);
 }`;
 
@@ -1189,7 +1206,7 @@ void main() {
   vec3 col = vec3(0.09 + 0.06 * vTone) * lit * 1.4;
   col += uGA * uHot * (0.25 + 0.75 * fresnel(safeNorm(vP), nV, 2.0)) * 1.2;
   col = mix(uHazeCol * 0.02, col, exp(min(vP.z, 0.0) * 0.012));
-  gl_FragColor = vec4(mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack, 1.0);
+  gl_FragColor = vec4(mix(col, floodCol(), flooded()) * uBlack, 1.0);
 }`;
 
 // The neon rings: in the hall they hang over the nave like crowns of light; after the drop they spin round the logo
@@ -1212,7 +1229,7 @@ varying vec3 vP;
 void main() {
   float corner = pow(clamp(0.5 + 0.5 * cos(vA * 8.0), 0.0, 1.0), 24.0);
   vec3 c = (vGlow.rgb * (1.1 + 1.4 * corner) + 0.18 + 0.5 * corner) * vGlow.a * smoothstep(1.0, 7.0, -vP.z);
-  gl_FragColor = vec4(c * exp(min(vP.z, 0.0) * 0.012) * (1.0 - uFlood) * uBlack, 1.0);
+  gl_FragColor = vec4(c * exp(min(vP.z, 0.0) * 0.012) * (1.0 - flooded()) * uBlack, 1.0);
 }`;
 
 // Candles: small lights that rise through the hall and out under the sky
@@ -1243,15 +1260,16 @@ varying vec2 vC;
 varying vec4 vCol;
 void main() {
   // the wax below, lit from its own flame; the flame, a drop of light; and its glow
-  vec2 p = vC;
+  // (a small quad in the page's 4-sample target reads vC far outside -1..1: held there, or the exp below runs away)
+  vec2 p = clamp(vC, -1.0, 1.0);
   float wax = smoothstep(0.075, 0.055, abs(p.x)) * smoothstep(-0.50, -0.47, p.y) * smoothstep(-0.06, -0.09, p.y);
   vec2 f = p - vec2(0.0, 0.05);
   float wy = f.y > 0.0 ? f.y * 0.42 : f.y * 1.1;
   float flame = exp(-sq(length(vec2(f.x * 1.25, wy)) * 14.0));
   float glow = exp(-dot(f, f) * 9.0) * 0.16 + exp(-dot(f, f) * 60.0) * 0.3;
-  vec3 c = uFlame * (glow + wax * (0.10 + 0.55 * exp((p.y + 0.07) * 9.0))) + mix(uFlame, vec3(1.0), 0.6) * flame * 2.2;
+  vec3 c = uFlame * (glow + wax * (0.10 + 0.55 * exp(min(p.y + 0.07, 0.0) * 9.0))) + mix(uFlame, vec3(1.0), 0.6) * flame * 2.2;
   float edge = smoothstep(1.0, 0.7, max(abs(p.x), abs(p.y)));
-  gl_FragColor = vec4(c * vCol.a * edge * (1.0 - uFlood) * uBlack, 1.0);
+  gl_FragColor = vec4(c * vCol.a * edge * (1.0 - flooded()) * uBlack, 1.0);
 }`;
 
 // The crowd: people on the floor after the drop, dark against the light, each jumping with the beat and landing on it
@@ -1323,7 +1341,7 @@ void main() {
   float fl = vWho.y * exp(-dot(q, q) * 420.0);
   col += uFlame * fl * 2.4 + uFlame * vWho.y * exp(-dot(q, q) * 14.0) * 0.18 * a;
   a = max(a, smoothstep(0.15, 0.5, fl));
-  gl_FragColor = vec4(mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack, a);
+  gl_FragColor = vec4(mix(col, floodCol(), flooded()) * uBlack, a);
 }`;
 
 // ---- The windows, painted once ----
@@ -1602,7 +1620,7 @@ export class Chamber implements Scene {
     uWin: { value: new THREE.Vector4(1, 1000, 1, 0) }, uWinBeat: { value: new THREE.Vector4() },
     uHScroll: { value: 0 }, uClock: { value: 0 }, uRoseAt: { value: new THREE.Vector4(ROSE_Z, 1, 1, 0) },
     uCol: { value: new THREE.Vector4(0, 0, 4, 0) }, uColAt: { value: new THREE.Vector3() }, uShock: { value: new THREE.Vector2() }, uOpen: { value: 0 },
-    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 34 },
+    uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBang: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 34 },
     uBeamO: { value: four(BEAMS) }, uBeamD: { value: four(BEAMS) }, uBeamC: { value: three(BEAMS) }, uTile: { value: new THREE.Vector2() },
     // the logo, and what is in the air
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
@@ -1674,6 +1692,7 @@ export class Chamber implements Scene {
   private v3 = new THREE.Vector3();
   private v4 = new THREE.Vector3();
   private beamLight = 0;
+  private dim = 1;
 
   constructor() {
     this.u.uGlass.value = glassTexture();
@@ -1981,7 +2000,9 @@ export class Chamber implements Scene {
 
     // ---- The shaft of light, and the wave of light from its foot ----
     const hit = c === 'drop' ? n.into : 99;
-    u.uCol.value.set(L.col * (1 + 5 * Math.exp(-hit * 2.4)) * (0.8 + 0.35 * n.pulse), c === 'drop' ? 46 * Math.pow(1 - clamp(hit / 0.4, 0, 1), 2) - 3 : -10, 3.4 + 3 * Math.exp(-hit * 1.2), 0);
+    u.uBang.value = Math.exp(-hit * 2.7);
+    this.dim = 0.06 + 0.94 * smooth((hit - 0.15) / 0.75); // the logo is a black shape on the burst, then it lights up
+    u.uCol.value.set(L.col * (1 + 2.5 * Math.exp(-hit * 1.4)) * (0.8 + 0.35 * n.pulse), c === 'drop' ? 46 * Math.pow(1 - clamp(hit / 0.4, 0, 1), 2) - 3 : -10, 3.4 + 3 * Math.exp(-hit * 1.2), 0);
     if (c === 'drop') u.uShock.value.set(3 + hit * 24, 1.6 * Math.exp(-hit * 0.45));
     else u.uShock.value.set(3 + n.bar * 80, c === 'peak' ? 0.35 * Math.exp(-n.bar * 3.5) : 0);
 
@@ -2063,7 +2084,7 @@ export class Chamber implements Scene {
     u.uLogoHallRot.value.setFromMatrix4(this.m4).multiply(this.back(u.uHallRot.value));
     u.uInHall.value = hallShare;
     u.uInlay.value = mix(0.5, L.inlay, hallShare);
-    u.uLogoLight.value = mix(0.85, L.light, hallShare);
+    u.uLogoLight.value = mix(0.85, L.light * this.dim, hallShare);
     this.bloom = mix(0.6, L.bloom, hallShare);
     u.uColAt.value.copy(u.uLogoHall.value);
     this.placeBeams(n);
