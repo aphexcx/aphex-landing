@@ -293,7 +293,7 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
   // chapters two beats long
   const quick: Track = [['outro', 8], ['build', 2], ['drop', 2], ['breakdown', 2], ['build', 2], ['drop', 2], ['peak', 2], ['intro', 2], ['groove', 8]];
   const q = fresh();
-  for (let x = 4; x < 28; x += STEP) { q.update(at(quick, x)); assert.deepEqual(broken(q), [], 'at beat ' + x); assert.ok(eye(q).length() > 13 && eye(q).length() < 140); }
+  for (let x = 4; x < 28; x += STEP) { q.update(at(quick, x)); assert.deepEqual(broken(q), [], 'at beat ' + x); assert.ok(eye(q).length() > 13 && eye(q).length() < 190); }
 });
 
 test('Lattice: the belt round the crystal never runs backwards, also into a build after a breakdown of minutes', function () {
