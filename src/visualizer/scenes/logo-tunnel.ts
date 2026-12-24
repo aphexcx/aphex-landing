@@ -664,7 +664,7 @@ vec3 emissive(Hit h, float zRel) {
       float fill = ss(pxl, -pxl, d);
       float gl = exp(-max(d, 0.0) * 40.0) * 0.18;
       float bar = exp(-uBar * 9.0) * uInt;               // flares on the downbeat of every bar
-      e += uCLogo * (fill + gl) * (0.45 + 1.6 * wv + 1.0 * bar + 0.3 * uMid) * (1.0 - 0.65 * uGlass.x);
+      e += uCLogo * (fill + gl) * (0.3 + 1.1 * wv + 0.6 * bar + 0.2 * uMid) * (1.0 - 0.55 * uGlass.x);     // (quieter than the logo we are after)
     }
   } else {
     // wall: corner light lines, glowing seams, status lights and the odd engraved logo plate
