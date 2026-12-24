@@ -14,13 +14,16 @@
 //   intro      a point of light far below; it becomes a tiny logo, and the nest lights up from the core out to us
 //   groove     the fall: one logo a bar, on the bar, a push on every beat
 //   breakdown  the fall stops and we turn over: above us stands the ladder, every logo we fell through, hung from the
-//              star we came from, the letters' own light falling down through them
-//   build      we turn over and fall again, each logo faster than the last, towards a light that grows into a sun
-//   drop       the light: one burst, and one giant logo stands across the screen, its letters open and the light
-//              pouring through them at us
-//   peak       it stays, and the hall of mirrors lights up behind it, ring by ring: the logo above, below and beside
-//              us for ever, a wave of light running out through it on every kick; on every second phrase we fall
-//              through the giant logo and the one in its gap takes its place
+//              star we came from, the letters' own light falling down through them; late in a long one it winds itself up
+//              into a spiral
+//   build      we turn over and fall again, each logo faster than the last and each on a beat, towards a light that
+//              grows into a sun
+//   drop       the light: one burst with a giant logo black in it, right across the screen; then its letters take fire
+//              and the light pours through them at us, and with each bar more of the hall behind it comes up
+//   peak       it stays, and the hall of mirrors is lit all the way down: the logo above, below and beside us for ever,
+//              a wave of light running out through it on every kick. Every phrase the hall is built another way (rows,
+//              wheels turning round us, a floor and a ceiling), and on every second one we fall through the giant logo
+//              and the one in its gap takes its place
 //   outro      the hall goes dark, the fall runs backwards: the logos shrink away, a step on every beat, into the point
 // Every chapter is a state (poseOf) that can be held for ever; from any one to any other the picture eases over (Glide).
 //
@@ -59,8 +62,8 @@ export const OUT_SOFT = 0.7;
 export const OUT_FLARE = 1.3;
 export const OUT_LENS = 0.2;
 /**
- * Where the front is when the move is at g (0..1): it spends the move on the logos one can see (a logo three
- * layers in is a sixteenth of the first one's size), then runs through the deep ones into the core at the end.
+ * Where the front is when the move is at g (0..1): it spends the move on the logos one can see (a logo two
+ * layers in is a thirty-sixth of the first one's size), then runs through the deep ones into the core at the end.
  * Rises all the way (its slope is never below 4.2), so the front never steps back while the move goes on.
  */
 export function outFront(g: number): number {
@@ -113,7 +116,6 @@ export function poseOf(s: Readonly<Story>): Pose {
     o.rate = mix(0.02, 1 / BEATS_A_LOGO, p * p * p);
     o.haze = 0.4 + 0.6 * p;
     o.split = 0.15 + 0.35 * p;
-    o.door = p * p;
     o.glow = 1.7 - 0.7 * p;
     o.stars = 1 - 0.75 * smooth((p - 0.5) / 0.5);
   } else if (s.chapter === 'breakdown') {
@@ -232,7 +234,7 @@ uniform vec4 uHall;      // the hall of mirrors: x: how much of it is lit (0..1)
 uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: length of the beams, z: hall scale, w: a kick 0..1
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
-uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: unused
+uniform vec3 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up
 uniform float uTick;     // half beats of the music's clock (whole)
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
@@ -580,35 +582,33 @@ void main() {
   if (uLad.x > 0.0) {
     // ---- the ladder: every logo we fell through, standing one above the other over us ----
     float cl = fract(uLad.y), cb = floor(uLad.y);
-    {
-      for (int k = 0; k < NR; k++) {
-        float h = (float(k) + cl) * LD - 2.4;            // the lowest ones are beside us and below, just gone by
-        float lt = LT + 0.75 * max(0.0, 0.4 - h), ct = cos(lt), st = sin(lt);
-        vec3 ay = vec3(0.0, -ct, st), an = vec3(0.0, -st, -ct);
-        vec3 rdl = vec3(rd.x, dot(rd, ay), dot(rd, an));
-        if (rdl.z > -1e-3) continue;
-        vec2 hg = hang(h);
-        vec3 o = ro - vec3(hg.x, LB, 1.0 + h);
-        vec3 rol = vec3(o.x, dot(o, ay), dot(o, an));
-        if (rol.z <= 0.0) continue;
-        mat2 hr = rot(hg.y);
-        rol.xy = hr * rol.xy;
-        vec3 rdk = vec3(hr * rdl.xy, rdl.z);
-        float id = mod(float(k) - cb, 8.0);
-        float Lh = 0.9 * log2(1.0 + max(h, 0.0));
-        float glint = exp(-sq((h / LD - uLad.w) * 0.9));
-        float far1 = exp(-max(h, 0.0) * 0.055);
-        float in1 = smoothstep(-2.3, -1.5, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
-        float tw, m;
-        vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
-                      0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
-        c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
-        c.rgb *= 1.25;
-        col += T * c.a * c.rgb;
-        T *= 1.0 - c.a;
-        if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
-        if (T < 0.01) break;
-      }
+    for (int k = 0; k < NR; k++) {
+      float h = (float(k) + cl) * LD - 2.4;            // the lowest ones are beside us and below, just gone by
+      float lt = LT + 0.75 * max(0.0, 0.4 - h), ct = cos(lt), st = sin(lt);
+      vec3 ay = vec3(0.0, -ct, st), an = vec3(0.0, -st, -ct);
+      vec3 rdl = vec3(rd.x, dot(rd, ay), dot(rd, an));
+      if (rdl.z > -1e-3) continue;
+      vec2 hg = hang(h);
+      vec3 o = ro - vec3(hg.x, LB, 1.0 + h);
+      vec3 rol = vec3(o.x, dot(o, ay), dot(o, an));
+      if (rol.z <= 0.0) continue;
+      mat2 hr = rot(hg.y);
+      rol.xy = hr * rol.xy;
+      vec3 rdk = vec3(hr * rdl.xy, rdl.z);
+      float id = mod(float(k) - cb, 8.0);
+      float Lh = 0.9 * log2(1.0 + max(h, 0.0));
+      float glint = exp(-sq((h / LD - uLad.w) * 0.9));
+      float far1 = exp(-max(h, 0.0) * 0.055);
+      float in1 = smoothstep(-2.3, -1.5, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
+      float tw, m;
+      vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
+                    0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
+      c.a *= in1 * smoothstep(0.0, 0.3, uLad.x);
+      c.rgb *= 1.25;
+      col += T * c.a * c.rgb;
+      T *= 1.0 - c.a;
+      if (c.a > 0.5 && tEnd > 5.0) tEnd = tw;
+      if (T < 0.01) break;
     }
   }
   if (down && T > 0.01) {
@@ -830,9 +830,8 @@ void main() {
     vec2 qe = (ro.xy + rd.xy * ((sg0 * A - ro.z) / rd.z)) / sg0;
     float len = length(qe);
     float acc = 0.0;
-    float dith = jit;
     for (int i = 0; i < NP; i++) {
-      float s = (float(i) + dith) / float(NP);            // 0 at the logo's plane, 1 at the end of the beam
+      float s = (float(i) + jit) / float(NP);            // 0 at the logo's plane, 1 at the end of the beam
       float k = 1.0 / (1.0 + uGiant.y * s * (1.0 + s));
       vec2 q = OL + qe * k;
       float soft = 0.004 + 0.03 * s + 0.35 * len * uGiant.y * k * k / float(NP);
@@ -1075,6 +1074,17 @@ export function fallAt(beatPos: number, push: number): number {
   return cyc + u - WARP / (2 * Math.PI) * (Math.sin(2 * Math.PI * (u - WARP_AT)) + Math.sin(2 * Math.PI * WARP_AT));
 }
 
+/**
+ * How fast to fall (logos a beat) so that the next logo goes by exactly on a beat of the music's clock: the pace asked
+ * for, bent to the beat that lies nearest to where it would go by. `beat` is where the music is, `fall` where we are.
+ */
+export function onBeats(fall: number, rate: number, beat: number): number {
+  if (!(rate > 0)) return rate;
+  const left = 1 - (fall - Math.floor(fall)), at = beat + left / rate; // the beat it would go by on
+  const wait = Math.round(at) - beat;
+  return wait > 1e-3 ? Math.min(1.8 * rate, Math.max(0.55 * rate, left / wait)) : rate;
+}
+
 /** A logo's scale when the fall is `u` past a whole layer (sg0 in the shader; A - TH = 0.86). */
 const SG_PASS = 1 / 0.86;
 export function scaleAt(u: number): number { return SG_PASS * Math.pow(NEST, u - 1); }
@@ -1107,7 +1117,7 @@ class ZoomThrough extends ShaderScene {
     uTick: { value: 0 },
     uForm: { value: 0 },
     uSpin: { value: 0 },
-    uFall: { value: new THREE.Vector4() },
+    uFall: { value: new THREE.Vector3() },
   };
   private fwd = new THREE.Vector3();
   private right = new THREE.Vector3();
@@ -1293,8 +1303,7 @@ class ZoomThrough extends ShaderScene {
     this.u.uForm.value = this.form;
     this.u.uSpin.value = turned * Math.PI / 12 % (Math.PI / 3);
     this.u.uHall.value.set(o.hall * this.built, (this.flow + 0.25 * PUSH * inten * shove(phase)) % 2, bpm > 0 ? 9.5 * Math.pow(phase, 0.8) - 1.2 : -9, this.trim * 0.5);
-    const u = this.shown - Math.floor(this.shown);
-    this.u.uFall.value.set(o.door * inten * Math.exp(-9 * u) * o.door, o.gate, o.spiral, 0);
+    this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-6 * a.barPhase) : 0, o.gate, o.spiral);
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
@@ -1333,7 +1342,7 @@ class ZoomThrough extends ShaderScene {
       const surge = o.rate * 0.6 * push * shove(phase);
       if (this.fresh) this.base = 0;
       else if (this.lock || changed) this.base = was - surge; // the picture goes on from where it is
-      else this.base += o.rate * db;
+      else this.base += (st.chapter === 'build' ? onBeats(this.base, o.rate, beat - db) : o.rate) * db;
       this.lock = null;
       this.fall = this.base + surge;
     }

@@ -412,11 +412,15 @@ test('Zoom Through: in the build each logo comes faster than the last and the li
     const p = poseOf(told('build', inn, 64, 0));
     assert.ok(p.core >= light, 'the light grows'); light = p.core;
   });
-  assert.ok(passes.length > 25 && fell > 25, passes.length + ' logos');
+  assert.ok(passes.length > 22 && fell > 22, passes.length + ' logos');
   const gaps = passes.slice(1).map((x, i) => x - passes[i]);
   const mean = (g: number[]) => g.reduce((a, b) => a + b, 0) / g.length;
   assert.ok(mean(gaps.slice(0, 5)) > 2.5 * mean(gaps.slice(-5)), 'the first gaps against the last: ' + mean(gaps.slice(0, 5)).toFixed(2) + ', ' + mean(gaps.slice(-5)).toFixed(2));
-  assert.ok(Math.min(...gaps) > 0.4, 'no two logos within half a beat: ' + Math.min(...gaps).toFixed(2));
+  assert.ok(Math.min(...gaps) > 0.9, 'never faster than the beat: ' + Math.min(...gaps).toFixed(2));
+  // each goes by on a beat (a frame is 0.04 of one), once the way out of the breakdown is over
+  const late = passes.filter((x) => x > 8);
+  for (const x of late) assert.ok(Math.abs(x - Math.round(x)) < 0.06, 'a logo goes by at beat ' + x.toFixed(2));
+  for (let i = 1; i < gaps.length; i++) if (passes[i] > 8) assert.ok(gaps[i] <= gaps[i - 1] + 0.1, 'none comes slower than the one before: ' + gaps.map((g) => g.toFixed(1)).join(' '));
 });
 
 test('Zoom Through: in the outro the logos shrink away, small and for as long as it is held', function () {
