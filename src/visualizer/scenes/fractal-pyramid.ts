@@ -15,7 +15,7 @@
 // How it is made: COUNT crystals, each a real octahedron. A small pass writes where each one stands, how it is turned
 // and how big it is into three textures of one texel a crystal (PLACE_FS): a formation for every chapter, and the way
 // from one to the next, crystal by crystal. It keeps no state on the GPU: any chapter can follow any other. The
-// crystals' light is traced inside each of them (gem()). A mirror pass draws the floor's reflection, and a small
+// crystals' light is traced inside each of them (CRYSTAL_FS). A mirror pass draws the floor's reflection, and a small
 // picture of what is behind the glass gives the petals and the diamond something to refract.
 
 import * as THREE from 'three';
@@ -90,7 +90,8 @@ uniform vec4 uLev[${FOLDS}];  // each fold: its turn, how far it moves, and roun
 uniform vec4 uPose;       // the swarm's own turn
 uniform float uOpen, uRing, uSize, uSpin, uFlow, uBurst, uGrow, uBud, uScatter, uWaveAt, uWave;
 uniform float uBlooms, uBays;  // the second breakdown and the second drop raise the stakes: another flower, a greater palace
-uniform vec4 uPat;
+uniform vec4 uPat;         // the waves of the palace's walls
+uniform vec4 uFig;         // which of its four figures is lit
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform vec4 uGate;       // the logo as the camera sees it: half width, half height, how far, and how dark the crystals behind it are held
 uniform vec2 uGateAt;     // and where, from the middle of the view
@@ -164,15 +165,16 @@ Place fold(uint all) {
   float r2 = dot(p, p);
   p *= sqrt((r2 + 3.2 * w1) / max(r2, 1e-4));
   float s = uSize * exp2(-0.25 * min(uOpen, 11.0)) * small * show;
+  float back = 0.0;
   c.s = 1.0;
   if (copy > 0u) {
     float w = opened(5) * (copy == 1u ? 1.0 : 0.0), t = -2.0 * uSpin, cs = cos(t), sn = sin(t);
     p = vec3(cs * p.x - sn * p.y, sn * p.x + cs * p.y, p.z);
     q = qmul(vec4(0.0, 0.0, sin(t * 0.5), cos(t * 0.5)), q);
-    p = p * (1.0 + 1.9 * w) - vec3(0.0, 0.0, 15.0 * w);
+    p *= 1.0 + 1.9 * w; back = 15.0 * w;
     s *= 2.3 * w; c.s = 0.30;
   }
-  c.p = qrot(uPose, p);
+  c.p = qrot(uPose, p) + uFwd * back;
   c.q = qmul(uPose, q);
   c.a = vec3(1.0, 0.42, 0.42) * s;
   float r = sqrt(r2);
@@ -209,9 +211,12 @@ Place flower(uint id) {
   float run = fract(uFlow * 0.045 + fr * 0.37 + float(k) * 0.125);
   float g = (v - run * 1.4 + 0.2) / 0.12;
   float brim = max(smoothstep(0.80, 0.97, abs(u)), smoothstep(0.90, 0.99, v));
-  c.l = 0.45 * exp(-g * g) * (1.0 - v * 0.5) + brim * 0.22;
+  // the petals wake one after another: a few are lit, the rest rest
+  float wake = 0.5 + 0.5 * sin(uFlow * 0.15 + TAU * fract(float(k) * 0.375 + fr * 1.31));
+  wake *= wake * wake;
+  c.l = 0.5 * exp(-g * g) * (1.0 - v * 0.5) * wake + brim * (0.05 + 0.20 * wake);
   c.h = fract(0.10 + fr * 0.45 + v * 0.40 + 0.37 * more);
-  c.s = mix(0.35, 1.0, smoothstep(0.0, 0.55, v)) * mix(0.75, 1.0, abs(u)) + brim * 0.6;
+  c.s = (0.20 + 1.05 * wake) * mix(0.45, 1.0, smoothstep(0.0, 0.55, v)) * mix(0.75, 1.0, abs(u)) + brim * 0.25;
   c.late = v * 0.55 + fr * 0.2 + 0.25 * rnd(id, 1u);
   return c;
 }
@@ -233,14 +238,19 @@ Place burst(uint id) {
   return c;
 }
 
-/** The palace: a round hall of arches under a dome with an open eye, every stone a crystal; and the swarm itself, a
- *  crown behind the logo. */
+/** The palace: a round hall of arches under a dome with an open eye, every stone a crystal, dark, with one great figure
+ *  of light in it at a time; and behind the logo a star of long crystals that turns a step on every beat. */
 Place palace(uint id) {
   Place c;
+  float step1 = floor(uClock) + 1.0 - pow(max(1.0 - fract(uClock), 0.0), 4.0);
   if (id >= 7168u) {
-    c = fold(id & 1023u);
-    c.p = uHeartAt + c.p * 0.80 + uFwd * 2.4;
-    c.a *= 0.62; c.l *= 0.8; c.s = 0.8; c.late = 0.75 + 0.25 * c.late;
+    uint n = id - 7168u;
+    float a = (float(n) + 0.5 * step1) / 32.0 * TAU, far = n % 2u == 0u ? 3.9 : 3.5;
+    vec3 r = uRight * cos(a) + uUp * sin(a), t = uUp * cos(a) - uRight * sin(a);
+    c.p = uHeartAt + r * far + uFwd * 1.4;
+    c.q = qbasis(r, t, cross(r, t));
+    c.a = n < 32u ? vec3(n % 2u == 0u ? 0.95 : 0.50, 0.15, 0.15) : vec3(0.0);
+    c.l = uWave * 0.25; c.h = 0.35; c.s = 0.9; c.late = 0.9;
     return c;
   }
   uint col = id & 127u, tier = id >> 7u;
@@ -262,7 +272,12 @@ Place palace(uint id) {
   float a1 = sin(PI * (ax * uPat.x + v * uPat.y)), a2 = sin(PI * (ax * uPat.z - v * uPat.w));
   float k = smoothstep(-0.1, 0.9, a1 * a2);
   float dome = smoothstep(WALL - 1.0, WALL + 1.0, s);
-  float outby = 0.2 + rib * 1.5 + k * 1.25 * (0.4 + 0.6 * dome) - inside * 2.6;
+  // the great figure of light: the arches, rings that climb a step a beat, the ribs' star, the crossing waves
+  float hoop = s < WALL + 0.4 && ax < 0.74 ? exp(-abs(arch - y) * 2.6) : 0.0;
+  float climb = fract(v * 2.5 - 0.25 * step1), ring = smoothstep(0.0, 0.05, climb) * (1.0 - smoothstep(0.20, 0.25, climb)) * (1.0 - inside);
+  float spine = smoothstep(0.84, 0.94, ax) * smoothstep(0.5, 2.0, s);
+  float figure = clamp(hoop * uFig.x + ring * uFig.y + spine * uFig.z + k * dome * uFig.w, 0.0, 1.0);
+  float outby = 0.2 + rib * 1.5 + k * 1.0 * (0.4 + 0.6 * dome) + figure * 0.5 - inside * 2.6;
   c.p = R * r + Y * (y + ${FLOOR.toFixed(2)}) + N * outby;
   float round = max(r, 0.6) / RAD;
   float hx = RAD * TAU / 128.0 * 0.5 * round, hy = 23.0 / 56.0;
@@ -271,12 +286,9 @@ Place palace(uint id) {
   // on the beat the scattered stones fall back into place
   c.p += (vec3(rnd(id, 0u), rnd(id, 1u), rnd(id, 2u)) - 0.5) * uScatter * (0.4 + k) + N * uScatter * 0.7 * k;
   float g = (v - uWaveAt * 1.25) / 0.09;
-  // each arch is drawn by a line of light, and so are the ribs over it
-  float hoop = s < WALL + 0.4 && ax < 0.74 ? exp(-abs(arch - y) * 3.2) : 0.0;
-  float spine = smoothstep(0.90, 0.99, ax) * smoothstep(1.0, 3.0, s);
-  c.l = uWave * 1.3 * exp(-g * g) * (0.15 + k) + hoop * 0.75 + spine * 0.30 + 0.10 * k * dome;
-  c.h = clamp(mix(0.16 + 0.55 * k, 0.9, max(hoop, spine)) + 0.10 * v, 0.0, 1.0);
-  c.s = mix(0.30, 1.0, max(k, rib)) * mix(1.0, 0.30, inside) + hoop * 0.8;
+  c.l = uWave * 0.35 * exp(-g * g) + figure * (0.45 + 0.35 * uWave);
+  c.h = clamp(mix(0.10 + 0.12 * k + 0.10 * v, 0.55, figure), 0.0, 1.0);
+  c.s = (0.20 + 0.14 * k + 0.12 * rib) * mix(1.0, 0.45, inside) + figure * 0.95;
   c.late = v * 0.72 + 0.28 * rnd(id, 3u);
   return c;
 }
@@ -343,8 +355,9 @@ void main() {
     float m = clamp(uAway * 1.6 - 0.6 * rnd(id, 12u), 0.0, 1.0);
     m = m * m * (3.0 - 2.0 * m);
     c.p = mix(c.p, vec3(0.0, -0.2, 0.0), m);
-    float turn = 2.4 * m, cs = cos(turn), sn = sin(turn);
-    c.p.xz = vec2(cs * c.p.x + sn * c.p.z, cs * c.p.z - sn * c.p.x);
+    // (round the line of sight: they draw in from all sides, and none sweeps past the lens)
+    float turn = 1.8 * m, cs = cos(turn), sn = sin(turn);
+    c.p = c.p * cs + cross(uFwd, c.p) * sn + uFwd * dot(uFwd, c.p) * (1.0 - cs);
     c.a *= 1.0 - smoothstep(0.55, 1.0, m);
     c.l += 0.8 * m * (1.0 - m);
   }
@@ -360,9 +373,12 @@ void main() {
   // behind them it is darker, so that they can be read on the busiest wall
   if (z > uGate.z - 0.6) {
     vec2 h = vec2(dot(d, uRight), dot(d, uUp)) * uGate.z / z - uGateAt;
-    float dark = uGate.w * (1.0 - smoothstep(0.0, 0.35 * uGate.x + 0.5, length(max(abs(h) - uGate.xy, 0.0))));
+    float dark = uGate.w * (1.0 - smoothstep(0.7, 1.9, length(h / (uGate.xy + 0.35 * uGate.x + 0.2))));
     c.s *= 1.0 - dark; c.l *= 1.0 - 0.8 * dark;
   }
+  // and what is much nearer than they are is held back too: the letters are the brightest thing
+  float near = mix(0.40, 1.0, smoothstep(0.30, 0.85, z / uGate.z));
+  c.s *= near; c.l *= near;
   c.a *= smoothstep(0.5 + big, 1.6 + big * 2.0, z) + step(z, -big * 2.0);
   oPos = vec4(c.p, c.l);
   oRot = c.q;
@@ -543,8 +559,8 @@ void main() {
   float h = hash21(id);
   vec2 o = vec2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5;
   o.x *= 1.0; fs.x *= max(cos(el), 0.05);
-  float star = (1.0 - smoothstep(0.0, 0.10, length(fs - o * vec2(0.6 * max(cos(el), 0.05), 0.6)))) * step(0.965, h);
-  col += mix(uKA, vec3(1.0), 0.4) * star * uStars * (0.35 + 0.25 * sin(uTime * 1.7 + h * 500.0) + 0.5 * uHigh) * (h - 0.955) * 40.0;
+  float star = (1.0 - smoothstep(0.0, 0.17, length(fs - o * vec2(0.6 * max(cos(el), 0.05), 0.6)))) * step(0.965, h);
+  col += mix(uKA, vec3(1.0), 0.4) * star * uStars * (0.35 + 0.25 * sin(uTime * 1.7 + h * 500.0) + 0.5 * uHigh) * (h - 0.955) * 22.0;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -569,7 +585,7 @@ void main() {
   // a ring runs out over it from under the middle on every kick
   float x = r - uPhase * 7.0, ring = exp(-x * x * 1.6) * uRipple * (1.0 - uPhase) * exp(-r * 0.12);
   vec2 uv = gl_FragCoord.xy / uView;
-  float wob = ring * sin(x * 5.0) * 0.02 + 0.0012 * sin(vW.x * 3.1 + uTime * 0.7) * sin(vW.z * 2.7 - uTime * 0.6);
+  float wob = ring * sin(x * 5.0) * 0.007 + 0.0012 * sin(vW.x * 3.1 + uTime * 0.7) * sin(vW.z * 2.7 - uTime * 0.6);
   uv.y += wob;
   float blur = 0.0016 + 0.004 * smoothstep(4.0, 30.0, far);
   vec3 m = texture2D(tMirror, uv).rgb * 0.4 + texture2D(tMirror, uv + vec2(0.0, blur)).rgb * 0.2 + texture2D(tMirror, uv - vec2(0.0, blur)).rgb * 0.2
@@ -615,7 +631,9 @@ void main() {
 }`;
 const GIFT_FS = /* glsl */ `
 varying vec3 vW, vN; varying vec2 vS; varying float vSide;
-uniform vec4 uGift;
+uniform vec4 uGift, uGate;
+uniform vec2 uGateAt;
+uniform vec3 uRight, uUp, uFwd;
 uniform float uEtch, uSeam, uGiftDark, uPulse, uMirror, uGiftShow, uClock, uCharge;   // uCharge: how full of light it is
 ${LIGHT}
 // (open, it lies on the mirror: its floor is clear then and its sides are thin)
@@ -670,6 +688,14 @@ void main() {
   glass *= 1.0 - 0.82 * uGift.z;
   float low = 1.0 - clamp(length(vW - vec3(0.0, uGift.y + 0.45 * uGift.x, 0.0)) / max(uGift.x * 1.5, 1e-3), 0.0, 1.0);
   glow += mix(uKA, vec3(1.0), 0.3) * uCharge * low * low * 0.6;
+  // the glass is clear before the letters: the small light inside it is to be read
+  if (uMirror < 0.5) {
+    vec3 d = vW - cameraPosition;
+    float z = dot(d, uFwd);
+    vec2 h = vec2(dot(d, uRight), dot(d, uUp)) * uGate.z / max(z, 0.1) - uGateAt;
+    float clear = (1.0 - smoothstep(0.05, 0.9, length(max(abs(h) - uGate.xy, 0.0)) / max(uGate.y, 1e-3))) * (1.0 - smoothstep(-0.1, 0.1, z - uGate.z)) * (1.0 - clamp(uGift.z, 0.0, 1.0));
+    glow *= 1.0 - 0.92 * clear; glass *= 1.0 - 0.85 * clear; a *= 1.0 - 0.95 * clear;
+  }
   vec3 col = glass + glow * (0.75 + 0.55 * uPulse);
   gl_FragColor = vec4(min(col, vec3(9.0)) * uGiftShow, a * uGiftShow);
 }`;
@@ -681,8 +707,9 @@ void main() {
   float f = position.z * 1.5707963 + uGift.w + 0.7853982;
   vec3 C = vec3(sin(f), 0.0, cos(f)) * 1.41421356, A = vec3(0.0, ${TALL.toFixed(2)}, 0.0);
   vec3 e = mix(C, A, position.x);
-  vec3 o = e - vec3(0.0, ${(TALL * 0.28).toFixed(3)}, 0.0);
-  vec3 p = e + o / max(length(o), 1e-3) * position.y * uBlade;
+  vec3 o = vec3(C.x * mix(0.55, 0.22, position.x), position.x * 0.80 + 0.02, C.z * mix(0.55, 0.22, position.x));   // out from its edge, and over the tip apart from the others
+  o /= max(length(o), 1e-3);
+  vec3 p = e + o * position.y * uBlade;
   vT = position;
   vec3 g = p * uGift.x + vec3(0.0, uGift.y, 0.0);
   if (uMirror > 0.5) g.y = ${(2 * FLOOR).toFixed(2)} - g.y;
@@ -699,7 +726,7 @@ void main() {
   float s2 = s * 3.7 + uTime * 0.2, fine = mix(hash11(floor(s2)), hash11(floor(s2) + 1.0), smoothstep(0.0, 1.0, fract(s2)));
   streak = mix(0.12 + 1.1 * streak * streak * (0.4 + 0.6 * fine), 0.45, smoothstep(0.72, 1.0, vT.x));   // (over the tip the four sheets meet as one)
   float f = 1.0 - clamp(vT.y, 0.0, 1.0);
-  float ends = smoothstep(0.0, 0.15, vT.x);
+  float ends = smoothstep(0.0, 0.15, vT.x) * (1.0 - 0.88 * smoothstep(0.45, 1.0, vT.x));   // (it thins out towards the tip)
   vec3 col = mix(uKB, uKA, f * f) * (0.35 * f * f + 0.65 * exp(-vT.y * 6.0)) * f * streak * ends * on * uBladeLight * (0.5 + 0.8 * uPulse);
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -814,7 +841,7 @@ void main() {
   // the first is the one white beam that falls in from above; the others are what the logo makes of it
   bool in0 = position.z < 0.5;
   float a = in0 ? PI * 0.5 : position.z / ${BEAMS}.0 * TAU + uBeams.y * (mod(position.z, 2.0) < 0.5 ? 1.0 : -0.62) + 0.13;
-  float r = 0.4 + 30.0 * position.y, w = in0 ? 0.055 * position.x : mix(0.05, uBeams.z, smoothstep(0.0, 1.0, position.y)) * position.x;
+  float r = 0.4 + 30.0 * position.y, w = in0 ? 0.045 * position.x : (0.022 + uBeams.z * position.y * position.y) * position.x;
   float b = a + w * (0.4 + 0.6 * position.y);
   vec3 p = uHeartAt + (uRight * cos(b) + uUp * sin(b)) * r + uFwd * (1.5 + 0.25 * r);
   vB = position;
@@ -828,12 +855,13 @@ ${LIGHT}
 void main() {
   float u = vB.x * 0.5 + 0.5, r = vB.y;
   float on = smoothstep(vB.z, vB.z + 1.0, uBeams.w);
-  float edge = smoothstep(0.0, 0.10, u) * (1.0 - smoothstep(0.90, 1.0, u));
+  float edge = max(1.0 - vB.x * vB.x, 0.0);   // soft to both sides
+  edge *= edge;
   float s = u * 19.0 + vB.z * 5.0, sl = uTime * 0.25;
   float streak = 0.5 + 0.5 * mix(hash11(floor(s + sl) + vB.z), hash11(floor(s + sl) + 1.0 + vB.z), smoothstep(0.0, 1.0, fract(s + sl)));
   bool in0 = vB.z < 0.5;
-  vec3 split = mix(mix(uKA, vec3(1.0), 0.3) * 0.7, spectrum(u) * 1.6, in0 ? 0.0 : smoothstep(0.05, 0.26, r));
-  float fall = smoothstep(0.0, 0.05, r) * (in0 ? 0.9 * exp(-r * 1.2) : exp(-r * 2.4));
+  vec3 split = mix(mix(uKA, vec3(1.0), 0.3) * 0.7, spectrum(u) * 1.6, in0 ? 0.0 : smoothstep(0.07, 0.24, r));
+  float fall = smoothstep(0.02, 0.16, r) * (in0 ? 0.9 * exp(-r * 1.2) : exp(-r * 2.4));
   if (in0) on = uFloor;   // (it falls into the hall, not into the open flower)
   gl_FragColor = vec4(split * edge * streak * fall * on * uBeams.x * (0.7 + 0.5 * uPulse), 1.0);
 }`;
@@ -929,7 +957,7 @@ void main() {
 export interface Look {
   az: number; el: number; dist: number; aimY: number; roll: number; leanX: number; leanY: number;
   logo: number; logoY: number; cut: number; hot: number; swing: number;
-  gift: number; giftY: number; open: number; etch: number; seam: number; blade: number; rays2: number; dark: number; charge: number;
+  gift: number; giftY: number; open: number; etch: number; seam: number; blade: number; sheets: number; dark: number; charge: number;
   folds: number; ring: number; size: number; grow: number; bud: number; scatter: number;
   glass: number; rainbow: number; edge: number; glow: number; far: number; veil: number;
   room: number; heart: number; floor: number; stars: number; nebula: number;
@@ -940,13 +968,13 @@ export interface Look {
 const REST: Look = {
   az: 0, el: 0.12, dist: 16, aimY: 0, roll: 0, leanX: 0, leanY: 0,
   logo: 0.36, logoY: 0, cut: 0, hot: 1.2, swing: 1,
-  gift: 0, giftY: -0.9, open: 0, etch: 0, seam: 0, blade: 2, rays2: 0.5, dark: 1, charge: 0,
+  gift: 0, giftY: -0.9, open: 0, etch: 0, seam: 0, blade: 2, sheets: 0.5, dark: 1, charge: 0,
   folds: FULL, ring: 2.5, size: 2.0, grow: 1, bud: 0, scatter: 0,
   glass: 0, rainbow: 0, edge: 0.35, glow: 1, far: 0.035, veil: 0.4,
   room: 0.8, heart: 0.8, floor: 0, stars: 1, nebula: 1,
   beams: 0, fan: 0.35, rays: 8, shafts: 0.3, glints: 0.6, motes: 0.5, pull: 0,
   shake: 0, bob: 0, wave: 1,
-  bloom: 0.7, split: 0.5, hold: 0.6, dim: 0,
+  bloom: 0.7, split: 0.3, hold: 0.6, dim: 0,
 };
 
 /** How long the picture takes from one chapter's look to the next one's, in beats. */
@@ -966,9 +994,9 @@ const RAISE = 5, RAISE_TAKES = 10.5;
 /** A way back of up to this many beats inside one chapter is a loop. */
 const LOOP = 17;
 /** The folds' turns (degrees) and how far each moves: four families of patterns, one a phrase. */
-const BASE = [[30, 45, 60, 20, 45, 30, 60, 45, 30, 45], [45, 90, 30, 45, 15, 60, 30, 45, 60, 30], [60, 30, 45, 60, 30, 15, 45, 30, 45, 60], [20, 60, 90, 30, 60, 45, 30, 45, 30, 45]];
-const MOVE = [[1.5, 1.25, 0.95, 0.72, 0.55, 0.42, 0.34, 0.26, 0.17, 0.12], [1.9, 0.85, 1.15, 0.6, 0.62, 0.36, 0.38, 0.24, 0.18, 0.12],
-  [1.2, 1.5, 0.7, 0.95, 0.45, 0.5, 0.3, 0.28, 0.16, 0.13], [1.7, 1.05, 1.05, 0.66, 0.5, 0.46, 0.3, 0.24, 0.2, 0.1]];
+const BASE = [[30, 30, 60, 45, 30, 30, 45, 30, 45, 60], [60, 45, 30, 30, 45, 15, 60, 45, 30, 45], [60, 30, 45, 60, 30, 15, 45, 30, 45, 60], [90, 30, 45, 60, 15, 30, 30, 45, 60, 30]];
+const MOVE = [[1.1, 1.35, 0.75, 0.85, 0.42, 0.48, 0.30, 0.26, 0.16, 0.12], [1.3, 1.25, 0.85, 0.62, 0.50, 0.36, 0.30, 0.24, 0.16, 0.12],
+  [1.2, 1.5, 0.7, 0.95, 0.45, 0.5, 0.3, 0.28, 0.16, 0.13], [0.9, 1.6, 0.6, 1.0, 0.40, 0.5, 0.28, 0.26, 0.16, 0.12]];
 
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 function lerp(a: number, b: number, t: number): number { return t >= 1 ? b : a + (b - a) * t; }
@@ -994,31 +1022,31 @@ export function lookOf(s: Told, n: Now): Look {
   if (s.chapter === 'intro') {
     const g = ease(b / 48);
     L.el = 0.15 - 0.06 * g; L.dist = 16 - 5.2 * g; L.aimY = -0.95;
-    L.logo = 0.11; L.logoY = -1.12; L.hot = 0.15 + 0.7 * p; L.swing = 0; L.folds = 0;
-    L.gift = 1.15; L.giftY = -1.66; L.seam = 4.8 * Math.max(clamp01(b / 26), clamp01(p * 1.15)); L.etch = 6 * Math.max(ease((b - 14) / 60), ease((p - 0.3) / 0.7)); L.blade = 3.2; L.rays2 = 0.42; L.dark = 1 - 0.4 * p;
-    L.bob = 0.05; L.split = 0.2; L.room = 0.7; L.heart = 0.4; L.floor = 1; L.stars = 0.8; L.nebula = 0.45; L.shafts = 0.10; L.motes = 0.5; L.far = 0.01; L.bloom = 0.65;
+    L.logo = 0.13; L.logoY = -1.14; L.hot = 0.5 + 1.0 * ease(b / 40); L.swing = 0; L.folds = 0;
+    L.gift = 1.15; L.giftY = -1.66; L.seam = 4.8 * Math.max(clamp01(b / 26), clamp01(p * 1.15)); L.etch = 6 * Math.max(ease((b - 14) / 60), ease((p - 0.3) / 0.7)); L.blade = 3.2; L.sheets = 0.42; L.dark = 1 - 0.4 * p;
+    L.bob = 0.05; L.split = 0; L.room = 0.7; L.heart = 0.4; L.floor = 1; L.stars = 0.8; L.nebula = 0.45; L.shafts = 0.10; L.motes = 0.5; L.far = 0.01; L.bloom = 0.65 - 0.2 * ease(L.etch / 6);
   } else if (s.chapter === 'groove') {
     // another fold every second beat, until the swarm is whole
     const step = n.at / 2, k = Math.floor(step);
     L.folds = Math.min(FULL, k + snap((step - k) * 2.2));
     L.el = [0.08, 0.20, -0.12, 0.30][v]; L.dist = lerp(9.5, [16, 14.5, 13, 17][v], ease(b / (2 * FULL))); L.roll = [0, 0.10, -0.08, 0][v];
-    L.leanX = [0, 0.20, -0.16, 0.42][v]; L.leanY = [0, -0.16, 0.24, 0.06][v];
-    L.open = 1; L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [2.7, 2.2, 3.1, 2.5][v], ease(L.folds / 6));
+    L.leanX = [0, 0.12, -0.12, 0.20][v]; L.leanY = [0, -0.12, 0.16, 0.05][v];
+    L.open = 1; L.logo = 0.36; L.size = 2.3; L.ring = lerp(3.5, [3.0, 3.2, 3.1, 3.3][v], ease(L.folds / 6));
     L.edge = 0.38; L.glow = 0.7; L.shafts = 0.26; L.glints = 0.8;
   } else if (s.chapter === 'breakdown') {
     L.wave = 0; L.open = 1; L.glass = 1; L.rainbow = 1.1 + 0.4 * more; L.grow = 1 + 0.12 * more;
     L.bud = 1 - ease((b + 6) / 62);   // it opens for fifteen bars
-    L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.66, 0.32, 0.92, 0.20][v]; L.dist = [15, 11.5, 16, 9.8][v]; L.aimY = [0.3, 0.9, -0.2, 1.1][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
-    L.logo = 0.28; L.logoY = 0.65; L.edge = 0.10; L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
+    L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.70, 0.50, 0.98, 0.58][v]; L.dist = [18.5, 16, 19.5, 14.5][v]; L.aimY = [0.4, 1.0, 0.0, 0.9][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
+    L.logo = 0.36; L.logoY = 0.65; L.edge = 0.10; L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
   } else if (s.chapter === 'build') {
     // the folds close one after another; from p 0.8 on it is one pyramid
-    const one = ease((p - 0.60) / 0.18), near = ease(p);
+    const one = ease((p - 0.57) / 0.18), near = ease(p);
     L.shake = 0.035 * p * p * p;
     L.folds = FULL * (1 - clamp01((Math.pow(p, 0.9) - 0.06) / 0.72));
     L.el = 0.12 - 0.05 * p; L.dist = lerp(16, 8.8, near); L.aimY = lerp(0, -0.35, one); L.ring = lerp(2.8, 2.4, p); L.size = lerp(2.4, 2.0, p) * (1 - one);
-    L.logo = lerp(0.34, 0.13, ease(p * 1.4)); L.logoY = lerp(0, -0.72, one); L.hot = 1.2 + 1.2 * p; L.swing = 1 - p;
-    L.gift = 2.0 * one; L.giftY = -1.45; L.seam = 5 * one; L.etch = 6 * one; L.blade = 2.5 + 3.5 * p; L.rays2 = 0.35 + 0.65 * p; L.dark = 0.45;
-    L.edge = 0.38 + 0.6 * p; L.glow = 0.8 + 0.8 * p; L.room = 0.8 + 0.5 * p; L.heart = 0.8 + 1.6 * p; L.shafts = 0.26 + 0.34 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.charge = one * clamp01((p - 0.7) / 0.3);
+    L.logo = lerp(0.34, 0.20, ease(p * 1.4)); L.logoY = lerp(0, -0.72, one); L.hot = 1.2 + 1.2 * p; L.swing = 1 - p;
+    L.gift = 2.0 * one; L.giftY = -1.45; L.seam = 5 * one; L.etch = 6 * one; L.blade = 2.5 + 3.5 * p; L.sheets = 0.35 + 0.30 * p; L.dark = 0.45;
+    L.edge = 0.38 + 0.6 * p; L.glow = 0.8 + 0.8 * p; L.room = 0.8 + 0.5 * p; L.heart = 0.8 + 1.6 * p; L.shafts = 0.26 + 0.10 * p; L.pull = 0.75 * p; L.motes = 0.7 + 0.8 * p; L.floor = one; L.bloom = 0.7 - 0.25 * one; L.charge = one * clamp01((p - 0.7) / 0.3);
     // the last beat before a drop that is known: it holds its breath
     if (s.toDrop !== null && s.toDrop < 1) L.dim = 0.85 * ease((1 - s.toDrop) * 3);
   } else if (s.chapter === 'drop') {
@@ -1027,20 +1055,20 @@ export function lookOf(s: Told, n: Now): Look {
     L.logo = 1.12 * up * (1 + 0.10 * Math.exp(-b * 1.5) * Math.sin(b * 5)); L.logoY = lerp(-1.4, 0.05, up); L.cut = 1; L.hot = 0.35 + 2.5 * Math.exp(-b * 2.2); L.swing = 0.55;
     L.gift = lerp(2.0, 3.3, snap(b / 1.6)); L.giftY = FLOOR + 0.03; L.seam = 5; L.etch = 6; L.blade = 0; L.dark = 0.75;
     L.el = 0.13; L.dist = 12.6 - 0.5 * ease(b / 16); L.aimY = 0.25;
-    L.edge = 0.3; L.glow = 0.7; L.floor = 1; L.stars = 0.5; L.nebula = 0.5; L.beams = 0.8 * ease((b - 0.2) / 2); L.fan = 0.15 + 0.35 * ease(b / 8); L.rays = 8 + 4 * more;
+    L.edge = 0.3; L.glow = 0.7; L.floor = 1; L.stars = 0.5; L.nebula = 0.5; L.beams = 1.5 * ease((b - 0.2) / 2); L.fan = 0.15 + 0.35 * ease(b / 8); L.rays = 8 + 4 * more;
     L.shafts = 0.10; L.glints = 1.2; L.motes = 0.8; L.room = 0.85; L.far = 0.045; L.bloom = 0.5; L.veil = 0.15; L.split = 0.6; L.hold = 0.5;
   } else if (s.chapter === 'peak') {
-    L.az = [0, 0.3927, -0.3927, 0][v]; L.el = [0.02, -0.12, 0.10, -0.36][v]; L.dist = [10.6, 9.4, 10.8, 8][v]; L.aimY = [1.5, 2.3, 1.0, 3.0][v];
-    L.logo = [0.46, 0.42, 0.47, 0.37][v]; L.logoY = [1.5, 2.2, 1.2, 2.8][v]; L.cut = 0.85; L.hot = 0.9; L.size = 1.6; L.ring = 3.4; L.hold = 0.85; L.split = 0.4;
+    L.az = [0, 0.3927, -0.3927, 0][v]; L.el = [0.02, -0.12, 0.66, -0.36][v]; L.dist = [10.6, 9.4, 12.0, 8][v]; L.aimY = [1.5, 2.3, 0.2, 3.0][v];
+    L.logo = [0.46, 0.42, 0.52, 0.37][v]; L.logoY = [1.5, 2.2, 0.9, 2.8][v]; L.cut = 0.85; L.hot = 0.9; L.size = 1.6; L.ring = 3.4; L.hold = 0.85; L.split = 0.4;
     L.gift = 4.4; L.giftY = FLOOR + 0.03; L.open = 1; L.seam = 5; L.etch = 6; L.dark = 0.8;
-    L.edge = 0.16; L.glow = 0.9; L.far = 0.05; L.floor = 1; L.stars = 0.6; L.nebula = 0.8; L.beams = 0.55; L.fan = 0.42; L.rays = 8 + 4 * more;
+    L.edge = 0.16; L.glow = 0.9; L.far = 0.05; L.floor = 1; L.stars = 0.6; L.nebula = 0.8; L.beams = 1.1; L.fan = 0.5; L.rays = 8 + 4 * more;
     L.shafts = 0.12; L.glints = 1.3; L.motes = 0.7; L.room = 0.7; L.scatter = 1; L.veil = 0.12; L.bloom = 0.5;
   } else {
     const g = ease(b / 64);
     L.az = [0, 0.5, -0.4, 0.9][v]; L.el = [0.08, 0.16, 0.05, 0.12][v]; L.dist = [15, 13.5, 14.5, 13][v];
     L.logo = 0.40; L.logoY = 0.1; L.cut = 0.7; L.hot = 0.6;
     L.gift = 2.4 * (1 - 0.5 * g); L.giftY = FLOOR + 0.03; L.open = 1; L.etch = 6 - 3 * g; L.seam = 3.4 * (1 - g); L.dark = 1;
-    L.split = 0.25; L.edge = 0.3; L.floor = 1; L.nebula = 0.8; L.shafts = 0.26; L.glints = 0.4; L.motes = 0.4; L.far = 0.02;
+    L.split = 0; L.edge = 0.3; L.floor = 1; L.nebula = 0.8; L.shafts = 0.26; L.glints = 0.4; L.motes = 0.4; L.far = 0.02;
   }
   return L;
 }
@@ -1059,11 +1087,11 @@ export function between(was: Look, to: Look, m: number): Look {
 
 /** Where its exit goes: everything is back in the gift. */
 const GONE: Partial<Look> = {
-  shake: 0, bob: 0, dist: 11, el: 0.10, aimY: -0.95, roll: 0, leanX: 0, leanY: 0, logo: 0.10, logoY: -1.12, hot: 1.0, cut: 0, gift: 1.25, giftY: -1.66, open: 0, etch: 6, seam: 5, blade: 2.8, rays2: 0.5, dark: 0.7,
-  glass: 0, rainbow: 0, beams: 0, floor: 1, stars: 0.6, nebula: 0.3, room: 0.7, heart: 0.6, shafts: 0.3, glints: 0.2, motes: 0.3, pull: 0.5, scatter: 0, dim: 0, bloom: 0.65,
+  shake: 0, bob: 0, dist: 11, el: 0.10, aimY: -0.95, roll: 0, leanX: 0, leanY: 0, logo: 0.13, logoY: -1.14, hot: 1.6, cut: 0, gift: 1.25, giftY: -1.66, open: 0, etch: 6, seam: 5, blade: 2.8, sheets: 0.5, dark: 0.7,
+  glass: 0, rainbow: 0, beams: 0, floor: 1, stars: 0.6, nebula: 0.3, room: 0.7, heart: 0.6, shafts: 0.3, glints: 0.2, motes: 0.3, pull: 0.5, scatter: 0, dim: 0, bloom: 0.5,
 };
 /** What lights the gift as it takes everything back; coming in, it is as dark as the story has it. */
-const LIT: Array<keyof Look> = ['seam', 'etch', 'hot', 'blade', 'rays2', 'dark', 'shafts', 'bloom'];
+const LIT: Array<keyof Look> = ['seam', 'etch', 'hot', 'blade', 'sheets', 'dark', 'shafts', 'bloom'];
 /**
  * The scene's exit at `x` (0..1): everything goes back into the gift, and the gift into the dark. `coming`: its entrance,
  * the same way back, but it begins with the gift standing there unlit under the stars: the page fades it in, and
@@ -1112,7 +1140,7 @@ export class FractalPyramid implements Scene {
 
   private placeRt: THREE.WebGLRenderTarget;
   private behindRt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
-  private mirrorRt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: true });
+  private mirrorRt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4 });
   private placeScene = new THREE.Scene();
   private placeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private behindScene = new THREE.Scene();
@@ -1121,13 +1149,14 @@ export class FractalPyramid implements Scene {
   private logoTwin: THREE.Mesh;
   private levNow = new Float64Array(FOLDS * 2);
   private patNow = [2, 3, 1, 4];
+  private figNow = [1, 0, 0, 0];
 
   // ---- what it keeps from frame to frame ----
   private shown: Look | null = null;  // the look last drawn
   private was: Look | null = null;    // the look it comes from, and how far it has gone from it
   private gone = 1;
   private goes = 1;
-  private held: { chapter: Chapter; beatsIn: number; p: number; at: number; raw: number } | null = null;
+  private held: { chapter: Chapter; beatsIn: number; p: number; at: number; raw: number } | null = null; // told(); raw: the story's own beats, as last heard
   private variant: number | null = null;
   private settled = false; // the patterns stand where the beat has them
   private start = 40;
@@ -1152,7 +1181,7 @@ export class FractalPyramid implements Scene {
       tPos: { value: this.placeRt.textures[0] }, tRot: { value: this.placeRt.textures[1] }, tAxes: { value: this.placeRt.textures[2] },
       tBehind: { value: this.behindRt.texture }, tMirror: { value: this.mirrorRt.texture }, uSdf: U.uSdf,
       uForm: vec(4), uPass: vec(3), uAway: num(0), uLev: { value: Array.from({ length: FOLDS }, function () { return new THREE.Vector4(); }) }, uPose: { value: new THREE.Quaternion() },
-      uOpen: num(FULL), uRing: num(2.5), uSize: num(2), uSpin: num(0), uFlow: num(0), uBurst: num(0), uBlooms: num(0), uBays: num(8), uGrow: num(1), uBud: num(0), uScatter: num(0), uWaveAt: num(0), uWave: num(0), uPat: vec(4),
+      uOpen: num(FULL), uRing: num(2.5), uSize: num(2), uSpin: num(0), uFlow: num(0), uBurst: num(0), uBlooms: num(0), uBays: num(8), uGrow: num(1), uBud: num(0), uScatter: num(0), uWaveAt: num(0), uWave: num(0), uPat: vec(4), uFig: vec(4),
       uEye: vec(3), uRight: vec(3), uUp: vec(3), uFwd: vec(3), uGate: vec(4), uGateAt: vec(2), uClock: num(0),
       uRoom: { value: new THREE.Matrix3() }, uKA: { value: new THREE.Color() }, uKB: { value: new THREE.Color() }, uKC: { value: new THREE.Color() }, uRoomLight: num(1), uHeartAt: vec(3), uHeart: num(1),
       uGlass: num(0), uRainbow: num(0), uEdge: num(0), uGlow: num(1), uPulse: num(0), uFar: num(0.03), uVeil: num(0.5), uView: vec(2), uAspect: num(16 / 9), uPx: num(1080),
@@ -1256,9 +1285,9 @@ export class FractalPyramid implements Scene {
   private told(s: Story, beat: number, db: number): { chapter: Chapter; beatsIn: number; p: number; at: number; toDrop: number | null; drops: number; isNew: boolean; jumped: boolean } {
     const at = Math.max(0, beat - Math.round(beat - s.beatsIn)), h = this.held, p = clamp01(s.p), b = Math.max(0, s.beatsIn || 0);
     const isNew = !h || s.entered || h.chapter !== s.chapter;
-    const jumped = !isNew && (b < h!.raw - LOOP || b > h!.raw + db + 2);
+    const jumped = !isNew && (b < h!.beatsIn - LOOP || b > h!.raw + db + 2);
     if (isNew || jumped) this.held = { chapter: s.chapter, beatsIn: b, p, at, raw: b };
-    else { h!.beatsIn = Math.max(h!.beatsIn, b); h!.p = Math.max(h!.p, p); h!.at = Math.max(h!.at, at); h!.raw = Math.max(b, h!.beatsIn - LOOP); }
+    else { h!.beatsIn = Math.max(h!.beatsIn, b); h!.p = Math.max(h!.p, p); h!.at = Math.max(h!.at, at); h!.raw = b; }
     const n = this.held!, looping = n.beatsIn > b + 0.01;
     return { chapter: s.chapter, beatsIn: n.beatsIn, p: n.p, at: n.at, toDrop: looping ? null : s.toDrop, drops: s.drops, isNew, jumped };
   }
@@ -1310,9 +1339,10 @@ export class FractalPyramid implements Scene {
     this.hush = s.chapter === 'drop' ? 0 : this.hush + (L.dim - this.hush) * (1 - Math.exp(-dt * 16));
 
     // ---- the change of show ----
-    const x = f.own ? clamp01(f.exit > 0 ? f.exit : 1 - f.arrive) : 0;
+    // (coming in on a drop needs no entrance beside the story's own: the gift opens, and that is the bang)
+    const coming = !(f.exit > 0), x = !f.own || (coming && f.moment === 'drop') ? 0 : clamp01(coming ? 1 - f.arrive : f.exit);
     L.dim = this.hush;
-    this.look = leaving(L, x, !(f.exit > 0));
+    this.look = leaving(L, x, coming);
     this.draw(f, this.look, beat, phase, x, inten);
     this.patterns(beat, now.variant, inten, 1 - Math.exp(-db * 7.5));
     this.passes(first);
@@ -1367,9 +1397,15 @@ export class FractalPyramid implements Scene {
     logo.scale.setScalar(Math.max(L.logo, 1e-4));
     logo.visible = L.logo > 0.002;
     logo.updateMatrixWorld(true);
+    // in the mirror it is as large as it is free of the gift: in there it would only be a broken word upside down
+    const free = clamp01((L.logo - 0.22) / 0.12);
+    logo.scale.multiplyScalar(Math.max(free, 1e-4));
+    logo.updateMatrixWorld(true);
     this.logoTwin.matrix.makeScale(1, -1, 1).setPosition(0, 2 * FLOOR, 0).multiply(logo.matrixWorld);
     this.logoTwin.matrixWorldNeedsUpdate = true;
-    this.logoTwin.visible = logo.visible;
+    this.logoTwin.visible = free > 0.002;
+    logo.scale.setScalar(Math.max(L.logo, 1e-4));
+    logo.updateMatrixWorld(true);
     u.uLogoRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(logo.quaternion));
     u.uCut.value = clamp01(L.cut); u.uHot.value = Math.max(0, L.hot);
     u.uSweep.value = -1.0 + 2.6 * clamp01(f.audio.barPhase || 0);
@@ -1383,7 +1419,7 @@ export class FractalPyramid implements Scene {
     // ---- the gift ----
     u.uGift.value.set(Math.max(L.gift, 0), L.giftY + L.bob * Math.sin(flow * 0.2), L.open, this.turn + shake * 1.2 * Math.sin(t * 61));
     u.uEtch.value = L.etch; u.uSeam.value = L.seam; u.uGiftDark.value = clamp01(L.dark); u.uCharge.value = L.charge; u.uGiftShow.value = clamp01(L.gift * 1.2); u.uBlade.value = L.blade;
-    u.uBladeLight.value = clamp01(L.gift * 1.2) * (1 - clamp01(L.open * 6)) * clamp01(L.blade) * L.rays2;
+    u.uBladeLight.value = clamp01(L.gift * 1.2) * (1 - clamp01(L.open * 6)) * clamp01(L.blade) * L.sheets;
 
     // ---- the crystals ----
     const c = this.chain, form = function (k: number): number { return c[Math.min(k, c.length - 1)].form; }, gone = function (k: number): number { return k < c.length ? c[k].gone : 0; };
@@ -1419,7 +1455,8 @@ export class FractalPyramid implements Scene {
     for (let l = 0; l < FOLDS; l++) {
       // the first two take turns, one on each beat; the deeper ones move every fourth and eighth
       const every = l < 2 ? 2 : l < 5 ? 4 : 8, step = Math.floor((b + (l < 2 ? l : l * 3)) / every), i = l * 2;
-      const turn = (BASE[v][l] + 30 * (Math.floor(hash(step * 7.31 + l * 3.7) * 5) - 2) * calm) * Math.PI / 180;
+      // (freely round the line of sight, with care in depth: a figure stays a figure)
+      const lot = hash(step * 7.31 + l * 3.7), turn = (BASE[v][l] + 30 * (l % 3 ? Math.floor(lot * 3) - 1 : Math.floor(lot * 5) - 2) * calm) * Math.PI / 180;
       const reach = MOVE[v][l] * (0.8 + 0.4 * hash(step * 3.17 + l * 9.1));
       this.levNow[i] = lerp(this.levNow[i], turn, k);
       this.levNow[i + 1] = lerp(this.levNow[i + 1], reach, k);
@@ -1427,6 +1464,10 @@ export class FractalPyramid implements Scene {
     }
     for (let i = 0; i < 4; i++) P[i] = lerp(P[i], [1, 3, 2, 5][i] + Math.floor(hash(Math.floor(b / 2) * 1.93 + i * 5.7 + v) * [3, 7, 4, 8][i]), k);
     u.uPat.value.set(P[0], P[1], P[2], P[3]);
+    // the palace lights one great figure a bar
+    const lit = mod(Math.floor(b / 4), 4), F = this.figNow;
+    for (let i = 0; i < 4; i++) F[i] = lerp(F[i], i === lit ? 1 : 0, k);
+    u.uFig.value.set(F[0], F[1], F[2], F[3]);
   }
 
   /**

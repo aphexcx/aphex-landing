@@ -464,3 +464,23 @@ test('Fractal Pyramid: the page\'s warm-up draws every pass of its own, also the
   assert.deepEqual(asked, [true, false]);
   assert.equal(s.passScenes().length, 3);
 });
+
+test('Fractal Pyramid comes in on a drop with its bang: the flash and the opening gift, from the first frame', function () {
+  const a = fresh(), b = fresh();
+  for (let i = 0; i < 60; i++) {
+    const at = 0.16 + i * 140 / 3600, more: Partial<Story> = { from: null };
+    a.update(frame('drop', at, at, { length: 16, more, change: function () { return moving('arrive', Math.max(0, 1 - at), 'drop'); } }, i === 0));
+    b.update(frame('drop', at, at, { length: 16, more }, i === 0));
+    assert.deepEqual(read(a), read(b), 'frame ' + i);
+    if (i === 0) assert.ok(a.u.uFlash.value > 1, 'the flash ' + a.u.uFlash.value);
+  }
+});
+
+test('Fractal Pyramid: beat jumps back that add up to more than a loop are a jump, not a picture that waits', function () {
+  const s = fresh(), per = 140 / 3600;
+  play(s, 'groove', 0, 60, { length: 80 });
+  for (let i = 0; i < 40; i++) s.update(frame('groove', 48 + i * per, 48 + i * per, { length: 80 }, false));   // twelve beats back
+  assert.equal(s.look.folds, FULL);
+  for (let i = 0; i < 120; i++) s.update(frame('groove', 4 + i * per, 4 + i * per, { length: 80 }, false));    // and all the way
+  assert.ok(s.look.folds < 6, 'it still shows ' + s.look.folds + ' folds');
+});
