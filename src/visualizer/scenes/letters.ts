@@ -1861,7 +1861,8 @@ export function stageFor(s: Readonly<Story>, out: Stage): Stage {
   } else if (s.chapter === 'build') {
     const h = p * p;
     out.edge += 0.45 * p; out.key += 0.35 * p; out.door += 0.6 * h; out.strip += 0.9 * h; out.word += 0.6 * p; out.beams += 0.5 * h; out.hot = 0.85 * h;
-    out.grid += 0.4 * h; out.gates += 0.35 * h; out.sky += 0.4 * h; out.mist -= 0.45 * p; out.dust += 0.8 * p; out.ghost += 0.3 * p; out.calm -= 0.4 * p;
+    out.grid += 0.4 * h; out.gates += 0.35 * h; out.sky += 0.4 * h; out.mist -= 0.45 * p; out.dust += 0.8 * p; out.calm -= 0.4 * p;
+    out.ghost = (out.ghost + 0.3 * p) * smooth(2, 5, s.beatsIn);   // (the camera is back in front of the word by then)
     // the last beats, when they are known: the lights go down, and only the word and its gap are left
     if (s.toDrop !== null) {
       const hush = 1 - 0.82 * smooth(2, 0.6, s.toDrop);
