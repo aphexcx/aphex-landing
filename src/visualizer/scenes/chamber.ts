@@ -50,6 +50,7 @@ const MOTES = 3200;
 const STONES = 520;
 const CANDLES = 760;
 const RINGS = 7;
+const CROWD = 900;
 
 const CORRIDOR_GEO = /* glsl */ `
 #define R 7.2
@@ -207,7 +208,7 @@ uniform vec3 uGA, uGB, uGC;           // the glass colours
 uniform vec3 uSun;                    // towards the light outside: up and along the hall for 1 outwards; its strength
 uniform vec2 uSides;                  // how much light falls in from the left and from the right
 uniform vec4 uWin;                    // the windows' light, how far ahead they are lit, the light of the dark ones, the beat's pattern
-uniform vec2 uWinBeat;                // the pattern: the beat's decay, which half is on
+uniform vec4 uWinBeat;                // the pattern: the beat's decay, which beat (0..63), its kind (0 every other window, 1 a run down the hall, 2 columns of light), the beat's phase
 uniform float uHScroll, uClock;
 uniform vec4 uRoseAt;                 // the rose: its z, its light, cos and sin of its turn
 uniform vec4 uCol;                    // the shaft of light: its light, its foot (it falls), its width, 0
@@ -223,9 +224,10 @@ float winLevel(float k, float side) {
   float lit = smoothstep(0.0, 1.0, x);
   float h = hash11(mod(k, ${HALL_CELLS}.0) * 3.7 + side * 11.0 + 17.0);
   float cloud = 0.8 + 0.2 * sin(uClock * (0.25 + 0.2 * h) + h * 40.0);
-  float half1 = step(0.5, fract(0.5 * (k + step(0.0, side) + uWinBeat.y)) + 0.01);
+  float beat = uWinBeat.z < 0.5 ? 1.5 * step(0.5, fract(0.5 * (k + step(0.0, side) + uWinBeat.y)) + 0.01) * uWinBeat.x
+    : uWinBeat.z < 1.5 ? 1.9 * exp(-sq((ahead - uWinBeat.w * 100.0) / 13.0)) : 0.9 * uWinBeat.x;
   float l = mix(uWin.z, uWin.x * cloud, lit) + lit * (1.0 - smoothstep(0.6, 3.0, x)) * 0.9 * uWin.x * step(uWin.y, 200.0);
-  return l * mix(1.0, 0.45 + 1.5 * half1 * uWinBeat.x, uWin.w);
+  return l * mix(1.0, 0.45 + beat, uWin.w);
 }
 // The light that falls on p through the windows of one side (-1 left, 1 right). lod: how blurred the panes are
 vec3 winLight(vec3 p, float side, float lod) {
@@ -690,7 +692,7 @@ void main() {
 
 const HALL_FS = /* glsl */ `
 uniform vec2 uDepthAB;
-uniform float uSide, uPix, uAir, uCrack, uDance, uShake;
+uniform float uSide, uPix, uAir, uCrack, uDance;
 uniform vec4 uBeams;     // the narrow beams: their light, how far they swing to one point, their sweep (two phases)
 uniform vec3 uBeamTo;    // that point
 uniform vec2 uTile;      // the dance floor: which tiles, the beat's decay
@@ -743,7 +745,7 @@ vec3 hallNormal(vec3 p, float e) {
   return safeNorm(k.xyy * hall(p + k.xyy * e).x + k.yyx * hall(p + k.yyx * e).x +
                   k.yxy * hall(p + k.yxy * e).x + k.xxx * hall(p + k.xxx * e).x);
 }
-float noise2(vec2 p) {
+float cloudy(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
@@ -813,6 +815,10 @@ void main() {
     float lv = winLevel(id, sx);
     float shine = 0.8 + 0.5 * smoothstep(-0.2, 0.9, dot(rd, normalize(vec3(sx, uSun.x, uSun.y)))); // brighter towards the sun
     float tw = 1.0 + 0.35 * sin(uClock * (0.6 + 2.0 * g.a) + g.a * 60.0) * (1.0 - 0.6 * uWin.w);     // each pane breathes on its own
+    if (uWinBeat.z > 1.5) { // columns of light: each window filled to its own height, falling back until the next beat
+      float lx = floor(uv.x * 4.0), top = (0.25 + 0.75 * hash21(vec2(mod(id, ${HALL_CELLS}.0) * 4.0 + lx, uWinBeat.y + sx * 70.0))) * (0.35 + 0.65 * uWinBeat.x);
+      lv *= mix(1.0, 0.22 + 1.5 * (1.0 - smoothstep(top - 0.02, top + 0.02, uv.y)), uWin.w);
+    }
     col = glassCol(g.rgb) * (lv * shine * tw * 1.25) + uHazeCol * 0.008;
     col += glassCol(vec3(0.33)) * lv * 0.03;
   } else if (hit) {
@@ -851,7 +857,7 @@ void main() {
       float inOct = 1.0 - smoothstep(-px, px, oct);
       vec2 cid = mod(id, vec2(${(HALL_PERIOD / 2.5).toFixed(1)}));
       float tone = hash21(cid + 3.0);
-      float vein = noise2(vec2(pos.x, mod(zc, ${HALL_PERIOD.toFixed(1)})) * 1.7 + tone * 9.0);
+      float vein = cloudy(vec2(pos.x, mod(zc, ${HALL_PERIOD.toFixed(1)})) * 1.7 + tone * 9.0);
       float fine = 1.0 / (1.0 + px * 6.0);
       vec3 alb = vec3(mix(0.05, 0.10 + 0.05 * tone * fine, inOct)) * (0.75 + 0.5 * vein * fine) * (1.0 - 0.6 * edge * fine);
       col = alb * lit * 1.5 * ao;
@@ -875,7 +881,7 @@ void main() {
       col = vec3(0.11) * lit * ao * (0.8 + 0.4 * st.y);
       col += mix(uGA, uGC, 0.35) * star * (0.05 + 0.25 * lum1(lit)) * (1.0 - uCrack);
       float line = exp(-st.x * mix(26.0, 9.0, uCrack));
-      col += (uGA * 1.2 + 0.15) * line * uCrack * (0.35 + 0.65 * noise2(sg * 0.8 + uClock * 2.0)) * (1.0 + 0.8 * uPulse) * 1.3;
+      col += (uGA * 1.2 + 0.15) * line * uCrack * (0.35 + 0.65 * cloudy(sg * 0.8 + uClock * 2.0)) * (1.0 + 0.8 * uPulse) * 1.3;
       vec3 s = sky(rd);
       col = mix(col, s, gone);
       isSky = gone > 0.5;
@@ -1227,6 +1233,78 @@ void main() {
   gl_FragColor = vec4(c * vCol.a * edge * (1.0 - uFlood) * uBlack, 1.0);
 }`;
 
+// The crowd: people on the floor after the drop, dark against the light, each jumping with the beat and landing on it
+const CROWD_VS = /* glsl */ `
+uniform float uCrowd, uHop, uCandle;
+uniform vec3 uFlame;
+attribute vec4 aRand;
+attribute vec2 aCorner;
+varying vec2 vC;
+varying vec4 vWho;
+varying vec3 vRim;
+varying float vFar;
+void main() {
+  float z = -mod(aRand.y * 64.0 - uHScroll, 64.0) + 1.0;
+  float x = (aRand.x * 2.0 - 1.0) * 6.9;
+  float ph = fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0);
+  float hop = uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w);
+  float here = smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, uCrowd);
+  float size = (0.92 + 0.22 * aRand.w) * here;
+  vec4 mv = modelViewMatrix * vec4(x, hop, z, 1.0);
+  mv.xy += vec2(aCorner.x * 0.75, (aCorner.y * 0.5 + 0.5) * 2.5) * size;
+  gl_Position = size < 0.02 || mv.z > -1.6 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
+  vC = vec2(aCorner.x * 0.75, (aCorner.y * 0.5 + 0.5) * 2.5);
+  float sway = sin(uClock * (1.1 + aRand.x) + aRand.y * 40.0);
+  float holds = step(0.5, fract(aRand.x * 91.0)) * uCandle;
+  vWho = vec4(aRand.z, holds, sway, max(step(0.35, fract(aRand.x * 57.0)) * uHop, 0.7 * holds));
+  vec2 o = vec2(x, z) - uColAt.xz;
+  float side = x > 0.0 ? 1.0 : 0.0;
+  vRim = uColCol * uCol.x * 40.0 / (30.0 + dot(o, o)) + mix(uGA, side > 0.5 ? uGB : uGC, 0.6) * (0.10 + 0.55 * uWinBeat.x * uWin.w) + uFlame * 0.10 * (1.0 - uHop);
+  vFar = -mv.z;
+}`;
+const CROWD_FS = /* glsl */ `
+uniform vec3 uFlame;
+varying vec2 vC;
+varying vec4 vWho;
+varying vec3 vRim;
+varying float vFar;
+float limb(vec2 p, vec2 a, vec2 b, float r) {
+  vec2 d = b - a, e = p - a;
+  return length(e - d * clamp(dot(e, d) / dot(d, d), 0.0, 1.0)) - r;
+}
+float body(vec2 p) {
+  float up = vWho.w;
+  float d = length((p - vec2(0.02 * vWho.z, 1.60)) * vec2(1.12, 1.0)) - 0.125;
+  d = min(d, limb(p, vec2(0.0, 1.30), vec2(0.0, 0.85), 0.17));
+  d = min(d, limb(p, vec2(-0.13, 1.33), vec2(0.13, 1.33), 0.085));
+  d = min(d, min(limb(p, vec2(-0.07, 0.85), vec2(-0.10, 0.0), 0.085), limb(p, vec2(0.07, 0.85), vec2(0.10, 0.0), 0.085)));
+  for (int i = 0; i < 2; i++) {
+    float s = i == 0 ? -1.0 : 1.0;
+    vec2 sh = vec2(s * 0.20, 1.34);
+    vec2 el = sh + mix(vec2(s * 0.06, -0.30), vec2(s * (0.13 + 0.05 * vWho.x), 0.24), up);
+    vec2 ha = el + mix(vec2(-s * 0.03, -0.27), vec2(-s * 0.04 + 0.10 * vWho.z, 0.32), up);
+    d = min(d, min(limb(p, sh, el, 0.05), limb(p, el, ha, 0.042)));
+  }
+  return d;
+}
+void main() {
+  float d = body(vC);
+  float w = max(fwidth(d), 1e-4);
+  float a = clamp(0.5 - d / w, 0.0, 1.0);
+  if (a < 0.02 && vWho.y <= 0.0) discard;
+  // lit from above and behind: an edge of light on heads, shoulders and hands
+  float above = body(vC + vec2(0.0, 0.05));
+  float rim = smoothstep(-0.02, 0.03, above) * smoothstep(0.5, 1.5, vC.y);
+  vec3 col = vRim * (0.02 + 0.9 * rim) + uHazeCol * 0.006;
+  col = mix(uHazeCol * 0.02, col, exp(-vFar * 0.016));
+  vec2 hand = vec2(0.20, 1.34) + mix(vec2(0.06, -0.30), vec2(0.13 + 0.05 * vWho.x, 0.24), vWho.w) + mix(vec2(-0.03, -0.27), vec2(-0.04 + 0.10 * vWho.z, 0.32), vWho.w);
+  vec2 q = (vC - hand - vec2(0.0, 0.10)) * vec2(1.4, 1.0);
+  float fl = vWho.y * exp(-dot(q, q) * 420.0);
+  col += uFlame * fl * 2.4 + uFlame * vWho.y * exp(-dot(q, q) * 14.0) * 0.18 * a;
+  a = max(a, smoothstep(0.15, 0.5, fl));
+  gl_FragColor = vec4(mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack, a);
+}`;
+
 // ---- The windows, painted once ----
 
 /** The panes of one window, 7.8 wide and 34 high, and its tracery: r, g and b are the shares of the three glass colours, a a number of the pane's own. */
@@ -1308,7 +1386,7 @@ export function glassTexture(): THREE.DataTexture {
 
 /** The rose window, on the square that holds it: rings of petals round an eight-sided heart. The shares are as above. */
 export function roseTexture(): THREE.DataTexture {
-  const N = 1024;
+  const N = 512;
   const data = new Uint8Array(N * N * 4);
   const TAU = Math.PI * 2;
   // each ring: from, to, how many panes round, the shares of the three colours for even and odd panes
@@ -1385,13 +1463,13 @@ export interface HallLook {
   d: number; el: number; az: number; s: number; // the logo: how far, how high, how far aside (radians), half its width
   glass: number; dark: number; left: number; right: number; air: number; rose: number;
   beams: number; to: number; col: number; candle: number; rings: number; dance: number; pattern: number; inlay: number; light: number;
-  bloom: number;
+  bloom: number; crowd: number;
 }
 const HALL: HallLook = {
   y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
   d: 8.7, el: 0.03, az: 0, s: 7.2,
   glass: 0.8, dark: 0.8, left: 0.15, right: 0.15, air: 0.8, rose: 0.9,
-  beams: 1, to: 0, col: 0.42, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.55, bloom: 0.4,
+  beams: 1, to: 0, col: 0.42, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.55, bloom: 0.4, crowd: 1,
 };
 /** The peak's four places to stand, one a phrase. */
 const STANDS: Array<Partial<HallLook>> = [
@@ -1408,7 +1486,7 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
   if (c === 'build') return Object.assign({}, HALL, {
     y: 7, pitch: 0.25, fov: 62 - 9 * e, speed: 1.2 + 3 * p * p, d: 28 - 5 * e, el: 0.46, s: 4.3 + 1.2 * e,
     glass: 1.15, dark: 0.04, left: 0.45 * (1 - 0.6 * p), right: 0.45 * (1 - 0.6 * p), rose: 0.25 + 0.8 * p,
-    beams: 0.5 + 0.9 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.6 + 0.3 * p, bloom: 0.55,
+    beams: 0.5 + 0.9 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.6 + 0.3 * p, bloom: 0.55, crowd: 0,
   });
   if (c === 'drop') return Object.assign({}, HALL, { col: 0.8, beams: 1.1, fov: 64, light: 0.6, bloom: 0.45 });
   if (c === 'peak') return Object.assign({}, HALL, STANDS[v]);
@@ -1416,7 +1494,7 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
     y: 9 + 1.8 * Math.sin(t * 0.11), pitch: 0.07, yaw: 0.12 * Math.sin(t * 0.05), speed: 0.9,
     d: 15, el: 0.09, az: 0.05 * Math.sin(t * 0.05), s: 7.2,
     glass: 0.30, dark: 0.30, left: 0.12, right: 0.30, air: 0.85, rose: 0.45,
-    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.5, bloom: 0.6,
+    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.5, bloom: 0.6, crowd: 0.8,
   });
   // the breakdown, and what a passage out of the hall leaves behind
   return Object.assign({}, HALL, {
@@ -1424,7 +1502,7 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
     yaw: 0.20 * Math.sin(t * 0.063 + 0.6), roll: 0.04 * Math.sin(t * 0.08), speed: 1.5,
     d: 26, el: 0.14 - 0.10 * e, az: 0.05 * Math.sin(t * 0.063 + 0.6), s: 4.2,
     glass: 1, dark: 0.95, left: 0.30, right: 1, air: 1, rose: 0.9,
-    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 0.7, bloom: 0.6,
+    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 0.7, bloom: 0.6, crowd: 0,
   });
 }
 const LOOK_KEYS = Object.keys(HALL) as Array<keyof HallLook>;
@@ -1497,7 +1575,7 @@ export class Chamber implements Scene {
     uGA: { value: new THREE.Color() }, uGB: { value: new THREE.Color() }, uGC: { value: new THREE.Color() },
     uSkyCol: { value: new THREE.Color() }, uColCol: { value: new THREE.Color() },
     uSun: { value: new THREE.Vector3(1.45, -0.3, 3) }, uSides: { value: new THREE.Vector2(0.3, 1) },
-    uWin: { value: new THREE.Vector4(1, 1000, 1, 0) }, uWinBeat: { value: new THREE.Vector2() },
+    uWin: { value: new THREE.Vector4(1, 1000, 1, 0) }, uWinBeat: { value: new THREE.Vector4() },
     uHScroll: { value: 0 }, uClock: { value: 0 }, uRoseAt: { value: new THREE.Vector4(ROSE_Z, 1, 1, 0) },
     uCol: { value: new THREE.Vector4(0, 0, 4, 0) }, uColAt: { value: new THREE.Vector3() }, uShock: { value: new THREE.Vector2() }, uOpen: { value: 0 },
     uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBeams: { value: new THREE.Vector4() }, uBeamTo: { value: new THREE.Vector3() }, uTile: { value: new THREE.Vector2() },
@@ -1505,7 +1583,7 @@ export class Chamber implements Scene {
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
     uSparkZ: { value: 0 }, uStreak: { value: 0.3 }, uSparkAmt: { value: 1 }, uDustAmt: { value: 1 }, uAspect: { value: 16 / 9 }, uSize: { value: 26 }, uHigh2: { value: 0 },
     uFall: { value: 0 }, uMoteAmt: { value: 1 }, uGrit: { value: 0 }, uFly: { value: 0 }, uHot: { value: 0 },
-    uCandle: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
+    uCandle: { value: 0 }, uCrowd: { value: 0 }, uHop: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
   };
   // Each world's own share of the gate: the one that lies around it (1), the one seen through it (2), or no gate (0)
   private corSide = { value: 0 };
@@ -1517,6 +1595,7 @@ export class Chamber implements Scene {
   private hallGroup = new THREE.Group();  // and in the hall's
   private stones: THREE.Mesh;
   private candles: THREE.Mesh[] = [];
+  private crowd: THREE.Mesh;
   private rings: THREE.InstancedMesh;
   private ringGlow: THREE.InstancedBufferAttribute;
   private logo: THREE.Mesh;
@@ -1633,6 +1712,12 @@ export class Chamber implements Scene {
     rg.setAttribute('aGlow', this.ringGlow);
     this.rings = new THREE.InstancedMesh(rg, new THREE.ShaderMaterial({ uniforms: all, vertexShader: RING_VS, fragmentShader: GLSL_COMMON + SHARED + RING_FS }), RINGS);
     put(this.hallGroup, this.rings);
+
+    // The crowd: cut out by their own shape, so they stand in the depth like the rest
+    this.crowd = new THREE.Mesh(quads([-1, -1, 1, -1, 1, 1, -1, 1], CROWD), new THREE.ShaderMaterial({
+      uniforms: all, vertexShader: H + CROWD_VS, fragmentShader: GLSL_COMMON + SHARED + CROWD_FS, side: THREE.DoubleSide, alphaToCoverage: true,
+    }));
+    put(this.hallGroup, this.crowd);
 
     // The candles, and their reflections: those are drawn only where the floor hides them
     const cg = quads([-1, -1, 1, -1, 1, 1, -1, 1], CANDLES);
@@ -1838,7 +1923,7 @@ export class Chamber implements Scene {
     } else this.front = 1000;
     this.lastStep = n.beat;
     u.uWin.value.set(L.glass * hush, this.front, L.dark * hush, L.pattern);
-    u.uWinBeat.value.set(Math.exp(-n.phase * 3.2), mod(n.beat, 2));
+    u.uWinBeat.value.set(Math.exp(-n.phase * 3.2), mod(n.beat, 64), c === 'peak' ? mod(Math.floor(n.variant), 3) : 0, n.phase);
     u.uSides.value.set(L.left * hush, L.right * hush);
     u.uSun.value.set(1.35 + 0.35 * Math.sin(t * 0.043), -0.35 + 0.35 * Math.sin(t * 0.031 + 0.5), 3);
     u.uAir.value = L.air;
@@ -1870,6 +1955,9 @@ export class Chamber implements Scene {
     else u.uShock.value.set(3 + n.bar * 80, c === 'peak' ? 0.5 * Math.exp(-n.bar * 3.5) : 0);
 
     u.uCandle.value = L.candle;
+    u.uCrowd.value = L.crowd;
+    u.uHop.value = L.dance * n.inten;
+    this.crowd.visible = L.crowd > 0.01;
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
     u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 4000);
     u.uMoteAmt.value = n.seen * (0.75 + 0.5 * n.pulse);
