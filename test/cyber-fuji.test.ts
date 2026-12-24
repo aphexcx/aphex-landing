@@ -118,7 +118,7 @@ test('every chapter, at every odd moment of it: a finite look, its shares inside
   for (const c of CHAPTERS) for (const [name, over] of ODD) for (const from of [null, 'intro', 'peak'] as Array<Chapter | null>) {
     const l = lookOf(story(c, Object.assign({ from }, over))) as unknown as Record<string, number>;
     for (const k of Object.keys(l)) assert.ok(Number.isFinite(l[k]), c + ', ' + name + ': ' + k + ' is ' + l[k]);
-    for (const k of ['day', 'stars', 'moon', 'grid', 'neon', 'pills', 'gates', 'torii', 'tremble', 'ice', 'white', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoHeat', 'frost', 'ash']) {
+    for (const k of ['day', 'stars', 'moon', 'grid', 'neon', 'pills', 'gates', 'torii', 'tremble', 'ice', 'white', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoHeat', 'frost', 'ash', 'wide', 'molten', 'split', 'veil']) {
       assert.ok(l[k] >= 0 && l[k] <= 1, c + ', ' + name + ': ' + k + ' is ' + l[k]);
     }
     const b = bangOf(story(c, over), 0.45) as unknown as Record<string, number>;

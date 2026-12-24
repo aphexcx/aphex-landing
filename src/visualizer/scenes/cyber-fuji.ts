@@ -193,7 +193,7 @@ export function mountain(): Mountain {
     if (best >= 0) acc[best] += acc[k];
   }
 
-  const soft = blur(h, 4), veins = blur(acc.map(function (v) { return Math.min(1, Math.max(0, (Math.log(v) - 1.6) / 4)); }), 1);
+  const soft = blur(h, 4), veins = acc.map(function (v) { return Math.min(1, Math.max(0, (Math.log(v) - 1.6) / 4)); });
   const surf = new Uint8Array(N * N * 4), cell = SPAN / N;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const k = y * N + x;
@@ -203,7 +203,10 @@ export function mountain(): Mountain {
     surf[k * 4] = Math.round((-gx * l * 0.5 + 0.5) * 255);
     surf[k * 4 + 1] = Math.round((-gz * l * 0.5 + 0.5) * 255);
     surf[k * 4 + 2] = Math.round(Math.min(1, Math.max(0, 0.5 + (soft[k] - h[k]) * 1.4)) * 255);
-    surf[k * 4 + 3] = Math.round(Math.min(1, veins[k] * 1.75) * 255);
+    // (a line one texel wide is a stair on the screen: its neighbours take a little of it)
+    const at = function (dx: number, dy: number): number { return veins[Math.min(N - 1, Math.max(0, y + dy)) * N + Math.min(N - 1, Math.max(0, x + dx))]; };
+    const side = (at(-1, 0) + at(1, 0) + at(0, -1) + at(0, 1)) * 0.25, corner = (at(-1, -1) + at(1, -1) + at(-1, 1) + at(1, 1)) * 0.25;
+    surf[k * 4 + 3] = Math.round(Math.min(1, veins[k] * 0.62 + side * 0.34 + corner * 0.10) * 255);
   }
 
   // ---- the rivers: from the crater's rim (and the side vent) down the worn slope to the shore, branching ----
@@ -371,12 +374,12 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
 float veilAt(vec3 P) {
   if (uMist.w < 0.004) return 0.0;
   float n = vol(vec3(P.x * 0.012 + uMist.z * 2.0, P.y * 0.045, 0.5)) * 0.68 + vol(vec3(P.x * 0.037 - uMist.z * 3.0, P.y * 0.09, 0.2)) * 0.32;
-  return uMist.w * smoothstep(0.40, 0.60, n + 0.20 * uMist.w - 0.02);
+  return uMist.w * smoothstep(0.40, 0.60, n + 0.42 * uMist.w * uMist.w - 0.08);
 }
 vec3 aerial(vec3 col, vec3 ro, vec3 rd, float dist) {
   col = mix(haze(rd), col, exp(-dist * (0.0022 + 0.002 * uSky.z)));
   vec4 m = mistOn(ro, rd, dist);
-  return col * m.a + m.rgb;
+  return col * m.a + m.rgb + white(uPale, 0.5) * (0.34 * uWay.x * uWay.x);
 }
 `;
 
@@ -463,7 +466,7 @@ vec3 sky(vec3 rd) {
   // ---- the land burns to both sides ----
   if (fire > 0.004) {
     float side = smoothstep(0.10, 0.45, abs(az)), tongue = vol(vec3(az * 1.9, up * 1.6 - uTime * 0.05, 0.3)) * 0.6 + vol(vec3(az * 5.3, up * 3.9 - uTime * 0.11, 0.7)) * 0.4;
-    col += hot(side * exp(-up * 13.0) * smoothstep(0.30, 0.75, tongue) * (0.62 + 0.25 * uBeat)) * fire * 0.7;
+    col += hot(side * exp(-up * 13.0) * smoothstep(0.30, 0.75, tongue) * (0.55 + 0.2 * uBeat)) * fire * 0.55;
   }
   // ---- clouds high over the place: lit from under by the sun, or by the fire ----
   if (uSky.w > 0.004 && rd.y > 0.012) {
@@ -485,7 +488,7 @@ vec3 sky(vec3 rd) {
   }
   // ---- the pillar's light on the whole sky, and the bang: a ball of light out of the crater ----
   float ax = abs(az), blast = length(vec2(az, rd.y - 0.24));
-  col += (white(uPale, 0.5) * 2.2 * exp(-blast * blast * 34.0) + white(uWarm, 0.35) * 2.0 * exp(-blast * 2.6)) * uWay.x * uWay.x;
+  col += (white(uPale, 0.5) * 2.2 * exp(-blast * blast * 34.0) + white(uWarm, 0.35) * 2.0 * exp(-blast * 2.6) + white(uPale, 0.5) * 0.34) * uWay.x * uWay.x;
   col += white(uWarm, 0.25) * uHeat.y * (0.10 * exp(-ax * 3.6) + 0.30 * exp(-ax * 11.0));
   // ---- three ranges of hills along the horizon ----
   float px = fwidth(rd.y) + 1e-5;
@@ -596,7 +599,7 @@ void main() {
   if (uCrack.y > 0.003) {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
     float tip = exp(-abs(h - uCrack.x + (g1 - 0.5) * 7.0) * 0.45);
-    float web = smoothstep(0.38, 0.62, vein + (g3 - 0.5) * 0.16) + 0.8 * smoothstep(0.25, 0.9, r.x);
+    float thin = smoothstep(0.12, 0.60, vein), web = thin * thin + 0.8 * smoothstep(0.25, 0.9, r.x);
     float beatK = 0.55 + 0.75 * uBeat;
     col += hot(web * (0.35 + 0.65 * tip) * up * beatK) * uCrack.y * 1.5;
     col += uWarm * 0.10 * up * uCrack.y * smoothstep(0.1, 0.5, vein) * beatK;
@@ -709,7 +712,7 @@ void main() {
   vec3 refl = texture2D(tDiffuse, ruv).rgb * 0.4 + texture2D(tDiffuse, ruv + vec2(0.0, sm)).rgb * 0.2 + texture2D(tDiffuse, ruv - vec2(0.0, sm)).rgb * 0.2
     + texture2D(tDiffuse, ruv + vec2(0.0, sm * 2.4)).rgb * 0.1 + texture2D(tDiffuse, ruv - vec2(0.0, sm * 2.4)).rgb * 0.1;
   float fres = 0.22 + 0.78 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 4.0);
-  vec3 col = uDeep * 0.02 + refl * fres * (0.92 - 0.35 * uWater.z);
+  vec3 col = uDeep * 0.02 + refl * fres * (0.92 - 0.35 * uWater.z) * (1.0 - 0.45 * smoothstep(0.1, 0.2, uFog)); // black water under the mist
   // ---- ice and snow on it ----
   if (uWater.z > 0.003) {
     float d1 = vol(vec3(p * vec2(0.021, 0.035), 0.3)), d2 = vol(vec3(p * vec2(0.09, 0.2), 0.6));
@@ -740,9 +743,9 @@ void main() {
   if (uMolten > 0.003) {
     vec2 mp = vec2(p.x, p.y - uGrid.y); // the scroll wraps at ${(2 * GATE_GAP).toFixed(0)}, where these come round
     float warp = vol(vec3(mp * 0.05, 0.8)) * 0.12, cr = bil(vec3(mp * 0.05 + warp, 0.3)) * 0.6 + bil(vec3(mp * 0.15 - warp, 0.7)) * 0.4;
-    float vein = fall(0.60, 0.40, cr), from = exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
+    float vein = fall(0.53, 0.37, cr), from = exp(-(p.y - ${SHORE_Z.toFixed(1)}) * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
     col = mix(col, col * 0.30 + uWarm * 0.012, on * 0.8);
-    col += hot(vein * vein * (0.50 + 0.55 * wave + 0.22 * uBeat)) * on;
+    col += hot(vein * vein * (0.42 + 0.26 * wave + 0.16 * uBeat)) * on * 0.8;
   }
   // ---- the rivers of light, on down the grid from the shore ----
   if (uGrid.w > 0.003) {
@@ -1081,12 +1084,12 @@ void main() {
   float r = length(p.xz - vec2(0.0, CZ)), ground = SUMMIT * max(exp(-max(r - 2.7, 0.0) / 27.0) * 1.25 - 0.25, 0.0);
   float life = clamp(1.0 - age / 7.6, 0.0, 1.0); // out before its throw comes round again, at any tempo
   float on = step(aSeed.y, uThrow.w) * step(age, uThrowB.x + 0.05) * step(ground, p.y + 0.4) * smoothstep(0.0, 0.05, t);
-  float rock = step(0.86, aSeed.z);
+  float rock = step(0.93, aSeed.z);
   vHot = vec2(sqrt(life) * (0.6 + 0.8 * s3) * uThrow.z, rock);
   vec4 v = viewMatrix * vec4(p, 1.0);
   vec3 dv = mat3(viewMatrix) * vel;
   vec2 d = dir2(dv.xy);
-  float size = mix((0.12 + 0.20 * aSeed.z * aSeed.z) * (0.5 + 0.5 * life), 0.45 + 0.5 * s2, rock);
+  float size = mix((0.12 + 0.20 * aSeed.z * aSeed.z) * (0.5 + 0.5 * life), 0.4 + 0.9 * s2 * s2, rock);
   v.xy += d * position.y * (size + length(dv.xy) * 0.022 * (1.0 - rock)) + vec2(d.y, -d.x) * position.x * size;
   vQ = position.xy;
   gl_Position = on * vHot.x > 0.01 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
@@ -1097,7 +1100,7 @@ varying vec2 vHot;
 void main() {
   float k = 1.0 - uNight.x;
   if (vHot.y > 0.5) {
-    float r = length(vQ) + 0.22 * sin(atan(vQ.y, vQ.x) * 3.0 + vHot.x * 9.0), in1 = fall(0.85, 0.72, r), low = fall(0.3, -0.8, vQ.y);
+    float an = atan(vQ.y, vQ.x) + vHot.x * 40.0, r = length(vQ) * (1.12 + 0.16 * abs(sin(an * 2.5)) + 0.13 * sin(an * 2.0 + 1.0)), in1 = fall(0.85, 0.72, r), low = fall(0.3, -0.8, vQ.y);
     gl_FragColor = vec4((uDeep * 0.02 + hot(0.75 * vHot.x * smoothstep(0.35, 0.8, r) * (0.35 + low))) * in1 * k, in1 * k);
     return;
   }
@@ -1318,10 +1321,11 @@ export interface Look {
   logoHeat: number;
   frost: number;
   logoLight: number;
+  split: number;    // of the page's colour split
 }
 const KEYS: Array<keyof Look> = ['sun', 'day', 'stars', 'fire', 'clouds', 'mist', 'mistTop', 'fog', 'veil', 'moon', 'moonAt', 'grid', 'neon', 'edge',
   'pills', 'gates', 'torii', 'ripple', 'tremble', 'ice', 'snowLine', 'snowGlow', 'white', 'crackTo', 'crack', 'lavaTo', 'lava', 'crater', 'gridFire', 'wide', 'molten',
-  'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight'];
+  'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight', 'split'];
 /** How many beats a value takes to come most of the way to a new chapter's (left out: GLIDE). Slow things are slow. */
 const GLIDE = 2.5;
 const SLOW: { [k in keyof Look]?: number } = { molten: 6, wide: 6, branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4 };
@@ -1342,16 +1346,16 @@ export function lookOf(s: Story): Look {
     sun: mix(-0.06, 0.19, up), day: 1, stars: 0.1, fire: 0, clouds: 0.42, mist: 0.22, mistTop: 5, fog: 0.10, veil: 0, moon: 0, moonAt: 0.1,
     grid: 1, neon: 1, edge: 1, pills: 1, gates: 1, torii: 0, ripple: 0.5, tremble: 0, ice: 0, snowLine: 11.5, snowGlow: 0.1, white: 0,
     crackTo: -8, crack: 0, lavaTo: 0, lava: 0, crater: 0.05 * after, gridFire: 0, wide: 0, molten: 0, ash: 0, throwN: 0, sparks: 0, petals: 0.05, flakes: 0, snowing: 0,
-    lamps: 0, rise: 0, cranes: 1, branch: 0, logoAt: 0, logoW: SMALL, logoHeat: 0, frost: 0, logoLight: 1,
+    lamps: 0, rise: 0, cranes: 1, branch: 0, logoAt: 0, logoW: SMALL, logoHeat: 0, frost: 0, logoLight: 1, split: 0.8,
   };
   switch (s.chapter) {
     case 'intro': {
       // mist that opens on the mountain and closes again, every sixteen beats, and thins as the night ends
       const sway = 0.5 - 0.5 * Math.cos(b * Math.PI / 8), thin = Math.max(p * 0.7, ramp(b, 0, 96) * 0.7);
       l.sun = -0.2 + 0.06 * thin; l.day = 0.04 + 0.26 * thin; l.stars = 0.5 - 0.25 * thin; l.clouds = 0.2;
-      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.20; l.veil = (1 - 0.6 * thin) * (0.3 + 0.7 * sway);
+      l.mist = 1.2 - 0.3 * thin; l.mistTop = mix(9, 6, thin); l.fog = 0.17; l.veil = clamp01((1 - 0.4 * thin) * (0.15 + 1.15 * sway));
       l.grid = 0.05 + 0.13 * thin; l.neon = 0.10 + 0.25 * thin; l.edge = 0.2 + 0.35 * thin; l.pills = 0; l.gates = 0; l.torii = 1;
-      l.ripple = 0.3; l.cranes = 0.6 * thin; l.crater = 0.10; l.logoLight = 0.35 + 0.35 * thin; l.petals = 0;
+      l.split = 0.3; l.ripple = 0.3; l.cranes = 0.6 * thin; l.crater = 0.10; l.logoLight = 0.35 + 0.35 * thin; l.petals = 0;
       break;
     }
     case 'groove': break;
@@ -1360,7 +1364,7 @@ export function lookOf(s: Story): Look {
       l.moon = ramp(b, 4, 24); l.moonAt = mix(0.10, 0.36, clamp01(b / 220));
       l.grid = 0; l.neon = 0.10; l.edge = 0.42; l.pills = 0.22; l.gates = 0; l.torii = 1; l.ripple = 0.42;
       l.petals = 0.25 + 0.6 * ramp(b, 4, 48) + 0.15 * more; l.lamps = clamp01(Math.max(p, b / 160) * 1.15) * ramp(b, 6, 16);
-      l.branch = ramp(b, 10, 34); l.lava = 0.16 * after; l.lavaTo = after; l.crater = 0.06 + 0.16 * after; l.ash = 0.34 * after; l.logoLight = 0.62;
+      l.split = 0.2; l.branch = ramp(b, 10, 34); l.lava = 0.16 * after; l.lavaTo = after; l.crater = 0.06 + 0.16 * after; l.ash = 0.34 * after; l.logoLight = 0.62;
       l.white = 0.12;
       break;
     }
@@ -1370,7 +1374,7 @@ export function lookOf(s: Story): Look {
       l.moon = 1 - 0.7 * p; l.moonAt = 0.36; l.grid = 0.55 * e; l.neon = 0.15 + 0.35 * p; l.edge = 0.45 + 0.75 * p; l.pills = 0.22 * (1 - ramp(p, 0, 0.2)); l.gates = 0; l.torii = 1 - ramp(p, 0.02, 0.3);
       l.ripple = 0.42 + 0.5 * p; l.tremble = 0.12 + 0.88 * p; l.snowGlow = 0.1 + e; l.white = 0.12;
       l.crackTo = mix(-2, SUMMIT + 6, Math.pow(p, 1.15)); l.crack = 0.55 + 0.75 * p; l.crater = 0.1 + 0.2 * after + 1.0 * e; l.lava = 0.16 * after * (1 - p); l.lavaTo = after;
-      l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.34 * after + 0.06 * e;
+      l.split = 0.2; l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.34 * after + 0.06 * e;
       l.logoLight = 0.62 + 0.5 * p; l.logoHeat = 0.5 * e; l.logoW = SMALL * (1 - 0.3 * e);
       break;
     }
@@ -1387,7 +1391,7 @@ export function lookOf(s: Story): Look {
         // it does not stand still: the rivers leave their beds, the cracks open again, then the lake itself takes fire;
         // after that it breathes, a wave of 32 bars, for as long as the music stays
         const grown = ramp(b, 12, 72), flood = ramp(b, 56, 120), turn = b > 136 ? 0.5 - 0.5 * Math.cos((b - 136) * Math.PI / 64) : 0;
-        l.wide = grown * (1 - 0.4 * turn); l.lava += 0.15 * grown; l.crack += 0.5 * ramp(b, 28, 88) * (1 - 0.5 * turn); l.gridFire += 0.4 * grown;
+        l.wide = grown * (1 - 0.4 * turn); l.crack += 0.34 * ramp(b, 28, 88) * (1 - 0.5 * turn); l.gridFire *= 1 - 0.45 * flood;
         l.molten = flood * (1 - 0.65 * turn); l.throwN = Math.min(1, l.throwN + 0.25 * grown); l.sparks = Math.min(1, l.sparks + 0.3 * grown);
       } l.logoHeat = mix(1, 0.10, ramp(d, 0.3, 7)); l.logoLight = 0.85;
       break;
@@ -1397,7 +1401,7 @@ export function lookOf(s: Story): Look {
       l.sun = -0.32; l.day = 0; l.stars = 0.35 + 0.5 * c; l.clouds = 0.42 * (1 - 0.6 * c); l.mist = 0.5; l.mistTop = 4; l.fog = 0.14; l.moon = c; l.moonAt = 0.30;
       l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.3 * (1 - 0.7 * c); l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
       l.snowLine = mix(12, -3, c); l.white = c; l.lava = 0.20 * after * (1 - c); l.lavaTo = after; l.crater = 0.10 * after; l.ash = 0.30 * after * (1 - c);
-      l.petals = 0; l.flakes = 1; l.snowing = c; l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
+      l.split = 0.15; l.petals = 0; l.flakes = 1; l.snowing = c; l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
       break;
     }
   }
@@ -1632,7 +1636,9 @@ export class CyberFuji extends Base {
   kind: Kind = 'both';
   bloom = 1.0;
   camera = persp(38);
-  /** It tells its own story, and its drop is its own bang (the page then keeps most of its flash to itself). */
+  /** How much of the page's colour split on the kick it takes; set by the chapter. */
+  split = 1;
+  /** It tells its own story, and its drop is its own bang. */
   story = { drop: 'own' as const };
   /** The night (nightOf): 8 beats as it leaves; it comes in as a dawn, on a drop inside the beat. */
   moves: Moves = {
@@ -1708,7 +1714,7 @@ export class CyberFuji extends Base {
     const m = mountain();
     this.w.uVol.value = m.vol;
     this.camera.near = 0.3;
-    this.camera.far = 420;
+    this.camera.far = 3200;
     this.camera.layers.enable(1); // 1: what the mirror does not need to see
 
     const add = (geo: THREE.BufferGeometry, order: number, vs: string, fs: string, u: Uni, o: THREE.ShaderMaterialParameters = {}, layer = 0): THREE.Mesh => {
@@ -1733,12 +1739,12 @@ export class CyberFuji extends Base {
     add(geo, -1, FUJI_VS, HULL_FS, hull, { side: THREE.BackSide }).position.z = CENTRE_Z;
 
     // ---- the floor: a mirror (it draws the place once more, at half size) ----
-    this.floor = new Reflector(new THREE.PlaneGeometry(520, 300), {
+    this.floor = new Reflector(new THREE.PlaneGeometry(6000, 3000), {
       textureWidth: 640, textureHeight: 360, clipBias: 0.002, multisample: 4,
       shader: { name: 'FujiLake', uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } }, vertexShader: FLOOR_VS, fragmentShader: FLOOR_FS },
     });
     this.floor.rotation.x = -Math.PI / 2;
-    this.floor.position.set(0, 0, -110);
+    this.floor.position.set(0, 0, -1460); // from behind the camera to the horizon, also for a view from above
     this.floor.frustumCulled = false;
     Object.assign((this.floor.material as THREE.ShaderMaterial).uniforms, U, this.w, this.floorU);
     this.scene.add(this.floor);
@@ -1943,6 +1949,7 @@ export class CyberFuji extends Base {
     this.camera.updateMatrixWorld();
 
     this.bloom = 1 - 0.42 * clamp01(l.fire);
+    this.split = l.split;
 
     // ---- what moves by itself: each wraps where all it drives comes round (drift: whatever it is multiplied by has two
     // decimals at most, so at 100 every one is whole) ----
