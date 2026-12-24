@@ -122,7 +122,7 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 - Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
 - Iso City (`src/visualizer/scenes/iso-city.ts`) is ported from [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali.
 - Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
-- Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
+- Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) began as a port of [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy, CC BY-NC-SA 3.0); it is a world of its own code now, made after that picture: the river, the grid, the marbled planet and the light bars are his.
 - Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
 - The live visualizer's Shaderlamp scene (`src/visualizer/scenes/shaderlamp.ts`) is ported from [Shaderlamp](https://www.shadertoy.com/view/MdjyRm) by lherm.
 - Fractal Pyramid (`src/visualizer/scenes/fractal-pyramid.ts`) is ported from ['fractal pyramid'](https://www.shadertoy.com/view/tsXBzS) by bradjamesgrant.
