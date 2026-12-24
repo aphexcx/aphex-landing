@@ -90,7 +90,7 @@ test('a whole track with two breakdowns: every number stays a number, in the ran
 
 test('any chapter follows any other at any moment: nothing jumps, and only a drop cuts', function () {
   // the most one frame may move each number at 126 BPM (a share: 0.075)
-  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 26, fly: 0.3, gone: 2 };
+  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 75, fly: 0.3, gone: 2 };
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (const at of [0, 21]) {
     if (from === to) continue;
     const d = new NixieDriver(), a = audio(), f = frame(a), turn = 40 + 7 * 2.1;
@@ -460,6 +460,27 @@ test('every letter looks the logo field up inside its texture', function () {
     const looks = calls(src, 'textureLod').concat(calls(src, 'texture2D')).filter(function (a) { return a[0] === 'uSdf'; }).length;
     assert.equal(looks, src.indexOf('float letterSd(') >= 0 ? 1 : 0, name + ': the logo field is read in letterSd alone');
   }
+});
+
+test('a wire\'s faces look outwards: seen from outside, its lit side is drawn', function () {
+  const s = nixie();
+  let seen = 0;
+  s.scene.children.forEach(function (o) {
+    const m = o as THREE.Mesh;
+    if (m.renderOrder !== 21) return; // the numbers in the forest
+    seen++;
+    const p = m.geometry.getAttribute('position'), n = m.geometry.getAttribute('normal'), ix = m.geometry.index!;
+    const at = function (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | THREE.GLBufferAttribute, i: number): THREE.Vector3 { return new THREE.Vector3().fromBufferAttribute(a as THREE.BufferAttribute, i); };
+    let out = 0, all = 0;
+    for (let i = 0; i < ix.count; i += 3) {
+      const a = at(p, ix.getX(i)), b = at(p, ix.getX(i + 1)), c = at(p, ix.getX(i + 2)), f = b.clone().sub(a).cross(c.clone().sub(a));
+      if (f.length() < 1e-9) continue;
+      all++;
+      if (f.dot(at(n, ix.getX(i)).add(at(n, ix.getX(i + 1))).add(at(n, ix.getX(i + 2)))) > 0) out++;
+    }
+    assert.ok(out / all > 0.98, 'mesh ' + seen + ': ' + out + ' of ' + all + ' faces look outwards');
+  });
+  assert.equal(seen, 15);
 });
 
 test('the ten digits are wire inside their box', function () {

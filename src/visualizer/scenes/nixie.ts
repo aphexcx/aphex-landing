@@ -141,7 +141,7 @@ const HY = 0.95;
 const FX = 3.2, FZ = 3.8;
 const COLS = 91, ROWS = 96;
 const FIRST = 31.6; // rows stand at FIRST - k * FZ: one of them just behind the five
-const HORIZON = 330; // as far out as it burns
+const HORIZON = 900; // as far out as it burns: past the last row that is drawn the floor carries the light
 /** Where the board hangs behind the bench, and where the letters burn behind the field. */
 const WALL = -14, SKY = -150;
 /** The beat and the rows flown are counted round this: a whole number of turns for every pattern (2, 9, 12, 16, 32, 64). */
@@ -311,6 +311,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look): Look {
       o.wave = 0.5 + 0.5 * ramp(b, 4, 8);
       o.fold = s.drops > 1 ? 0.35 + 0.65 * ramp(b, 0, 14) : 0;
       o.fly = 5.2;
+      o.split = 0.45;
       o.warm = 1 - ramp(b, 0.5, 6);
       aim(o, UNDER);
       toward(o, WORLD_SHOTS[0], ramp(b, 7, 16) * 0.55);
@@ -726,6 +727,8 @@ float vn(vec2 p) {
   return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int k = 0; k < 4; k++) { s += a * vn(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; a *= 0.5; } return s; }
+// the word in the sky: half its width in the world, and the height of its middle
+vec2 wordPlace() { float hw = uNxFar.w * (uNxCamP.z - SKY) * length(uNxCamX) * (1.0 + 0.012 * uNxLvl); return vec2(hw, 13.0 + hw * 0.30); }
 // a palette colour as a light: its hue at full strength, a pale one held back so it does not outshine the others
 vec3 lamp(vec3 c) { float m = max(max(c.r, c.g), max(c.b, 1e-3)); c /= m; return c * (1.0 - 0.35 * min(c.r, min(c.g, c.b))); }
 `;
@@ -738,7 +741,7 @@ uniform sampler2D uSdf, uDigits, uSheet, uBack;
 #define flatout flat varying
 // the gas: neon on the bench, the colour of the night in the other world
 vec3 gasOf(float pick) { return mix(mix(lamp(uColB), lamp(uColA), smoothstep(0.55, 0.8, pick)), NEON, uNxWarm); }
-vec3 hazeOf() { return mix(lamp(uColB), lamp(uColC), 0.4) * 0.15 * uNxSet.z * (0.85 + 0.35 * uNxLvl) * mix(1.0, uNxRoom, 0.8); }
+vec3 hazeOf() { return mix(lamp(uColB), lamp(uColC), 0.4) * 0.15 * uNxSet.z * uNxSet.z * (0.85 + 0.35 * uNxLvl) * mix(1.0, uNxRoom, 0.8); }
 vec3 hotOf(vec3 g) { return mix(g, vec3(1.0, 0.80, 0.55), 0.5); }
 `;
 
@@ -848,9 +851,13 @@ void main() {
   vFace = vec4(n, n, 1.0, 0.0);
   vA = vec4(l.y, 1.0, 0.0, 1.0 - smoothstep(26.0, 40.0, dist));
   vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
-  vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * (0.0042 + 0.004 * uNxFold)));
+  vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * 0.0042));
+  // and where the ground has folded up, none stands before the word
+  vec2 word = wordPlace(), see = cameraPosition.xy + (at.xy + N * 2.0 - cameraPosition.xy) * ((SKY - cameraPosition.z) / min(at.z - cameraPosition.z, -0.5));
+  vec2 off = abs(vec2(see.x, see.y - word.y)) / word.x - vec2(1.04, 0.30);
+  vFade.x *= mix(1.0, smoothstep(0.0, 0.10, max(off.x, off.y)), smoothstep(0.02, 0.08, th) * uNxFar.z);
   // what cannot be seen goes out of the picture before it costs anything
-  if (l.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4 || (uMir < 0.0 && th > 0.02)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (l.x <= 0.002 || vFade.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4 || (uMir < 0.0 && th > 0.02)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #else
   int i = int(aTube + 0.5);
   at = vec3((aTube - 2.0) * uNxHero.x, uNxHero.y, uNxHero.z);
@@ -1078,7 +1085,7 @@ void main() {
   vec3 mir = vec3(0.0);
   float zf = mix(SKY, WALL, step(0.02, uNxFar.x));
   for (int j = 0; j < 5; j++) { vec3 q = R; q.y *= 1.0 + (float(j) - 2.0) * 0.07; mir += farIn(q, zf); }
-  vec3 c = mir * 0.2 * (0.25 + 0.75 * F) * mix(0.55, 1.0, world);
+  vec3 c = mir * 0.2 * mix(0.25 + 0.75 * F, 0.03 + 0.80 * F, world) * mix(0.55, 1.0, world);
   // the five light the bench
   vec3 gas = mix(gasOf(0.5), NEON, lab);
   float pool = 0.0;
@@ -1099,7 +1106,7 @@ void main() {
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
       vec2 k = vec2(ci + float(i), ri + float(j)), at = vec2(k.x * FX, FIRST - k.y * FZ + uNxField.y), d = w - at;
       if (abs(k.x) > 60.0) continue;
-      s += cellLight(vec2(k.x, mod(k.y + uNxField.x, ROUND)), at).y * mix(exp(-dot(d, d) * 0.42), 0.17, far);
+      s += cellLight(vec2(k.x, mod(k.y + uNxField.x, ROUND)), at).y * mix(exp(-dot(d, d) * 0.42), 0.17, far) * mix(1.0, 3.2, smoothstep(250.0, 330.0, len));
     }
     float haze = exp(-len * 0.0042);
     c += gasOf(0.5) * s * 0.30 * haze;
@@ -1159,7 +1166,7 @@ void main() {
     float ring = fbm(vec2(vO.x * 0.35, vO.y * 5.0 + vO.z * 5.0) + 0.6 * vn(vO.xy * 0.8));
     alb = mix(vec3(0.16, 0.075, 0.035), vec3(0.34, 0.17, 0.08), smoothstep(0.3, 0.7, ring)) * (0.85 + 0.3 * vn(vec2(vO.x * 1.5, vO.y * 60.0)));
     gloss = 0.7; metal = 0.0;
-  } else if (m > 1.5 && m < 2.5) { alb = vec3(0.62, 0.42, 0.18); gloss = 0.85; metal = 1.0; }
+  } else if (m > 1.5 && m < 2.5) { alb = vec3(0.74, 0.46, 0.15); gloss = 0.85; metal = 1.0; }
   else if (m > 2.5 && m < 3.5) { // a jewel: one of four counts the beat, the red one says the power is on
     float on = vMat.y < 3.5 ? (abs(uNxBeat.z - vMat.y) < 0.5 ? exp(-uNxBeat.y * 2.6) : 0.0) * uNxClick : uNxClick;
     vec3 c = vMat.y < 3.5 ? lamp(uColA) : vec3(1.0, 0.10, 0.05);
@@ -1195,7 +1202,7 @@ void main() {
   } else if (m > 5.5 && m < 6.5) { alb = vec3(0.030); gloss = 0.35; metal = 0.0; }
   else if (m > 6.5 && m < 7.5) { alb = vec3(0.55, 0.56, 0.60); gloss = 0.95; metal = 1.0; }
   else if (m > 7.5 && m < 8.5) { alb = vec3(0.45, 0.40, 0.36); gloss = 0.8; metal = 1.0; }
-  else if (m > 8.5) { alb = vec3(0.72, 0.52, 0.26) * (0.8 + 0.4 * step(0.0, sin(atan(vO.z - ${TOP[2].toFixed(2)}, abs(vO.x - ${TOP[0].toFixed(2)}) + 1e-3) * 5.0))); gloss = 0.92; metal = 1.0; }
+  else if (m > 8.5) { alb = vec3(0.86, 0.52, 0.15) * (0.8 + 0.4 * step(0.0, sin(atan(vO.z - ${TOP[2].toFixed(2)}, abs(vO.x - ${TOP[0].toFixed(2)}) + 1e-3) * 5.0))); gloss = 0.92; metal = 1.0; }
   else { // black crackle paint, brushed where it is flat
     alb *= 0.7 + 0.6 * vn(vO.xz * vec2(1.0, 40.0) + vO.y * 40.0);
   }
@@ -1268,7 +1275,7 @@ void main() {
   float there = smoothstep(front, front - 0.012, vUv.x), edge = smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.985, vUv.x) * smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
   // it goes as dust: the ink breaks up into grains
   float grit = vn(uv * vec2(420.0, 210.0)) * 0.6 + vn(uv * vec2(90.0, 45.0)) * 0.4, stay = smoothstep(vLife.y * 1.2 - 0.12, vLife.y * 1.2, grit);
-  vec3 ink = mix(lamp(uColB), lamp(uColA), 0.35 + 0.4 * vLife.w), c = ink * (s.r * 0.42 + s.g * 0.12 + s.b * 0.05) * stay;
+  vec3 ink = mix(lamp(uColB), lamp(uColA), 0.35 + 0.4 * vLife.w), c = ink * (s.r * 0.68 + s.g * 0.17 + s.b * 0.07) * stay;
   c = mix(c, (NEON + 0.30) * (s.r * 1.5 + s.g * 0.5), wet * 0.8); // the ink is hot where it has just been put down
   vec2 pen = (vUv - vec2(front, 0.5 + 0.20 * sin(front * 60.0))) * vec2(vLine.z / vLine.w, 1.0);
   c += (NEON + 0.3) * exp(-dot(pen, pen) * 70.0) * smoothstep(1.02, 0.98, vLife.x) * 1.1;
@@ -1289,7 +1296,7 @@ void main() {
   vec3 f = fract(aSeed.xyz + v * t * (0.5 + aSeed.w) + 0.01 * sin(t * (0.6 + aSeed.w) + aSeed.zxy * 40.0));
   vec3 p = mix(lo, hi, f);
   vec4 q = viewMatrix * vec4(p, 1.0);
-  float d = max(-q.z, 0.01), size = mix(0.014 + 0.024 * aSeed.w * aSeed.w, 0.10 + 0.22 * aSeed.w * aSeed.w, world);
+  float d = max(-q.z, 0.01), size = mix(0.014 + 0.024 * aSeed.w * aSeed.w, 0.07 + 0.13 * aSeed.w * aSeed.w, world);
   float r = max(size, uNxPx * d * 0.9), dim = min(1.0, sq(size / r));
   vQ = position.xy;
   float glow = exp(-dot(p - vec3(clamp(p.x, -5.0, 5.0), 3.0, 0.0), p - vec3(clamp(p.x, -5.0, 5.0), 3.0, 0.0)) * 0.035) * uNxRoom;
@@ -1471,7 +1478,7 @@ void main() {
   float t = uNxTime;
   // the writing curls and thins like smoke
   vec2 w = vec2(fbm(vQ * vec2(5.0, 3.0) + t * 0.16 + vS.x * 3.0), fbm(vQ * vec2(5.0, 3.0) - t * 0.13 + vS.x * 5.0 + 9.0)) - 0.47;
-  vec2 q = vQ + w * vec2(0.035, 0.11);
+  vec2 q = vQ + w * vec2(0.05, 0.17);
   vec3 s = textureLod(uSheet, q, 0.0).rgb;
   float thin = smoothstep(0.30, 0.72, fbm(vQ * vec2(3.0, 2.0) + vec2(t * 0.07, vS.x * 7.0)));
   float e = smoothstep(0.0, 0.18, vQ.x) * smoothstep(1.0, 0.82, vQ.x) * smoothstep(0.0, 0.12, vQ.y) * smoothstep(1.0, 0.88, vQ.y);
@@ -1504,7 +1511,7 @@ varying vec2 vUv;
 void main() {
   vec2 q = (vUv - vec2(0.5, 0.52)) * vec2(1.0, 1.7);
   float d = dot(q, q);
-  gl_FragColor = vec4(mix(NEON, vec3(1.0, 0.90, 0.76), 0.5 * uNxFlash) * uNxFlash * (0.16 + 0.85 * exp(-d * 7.0)), 1.0);
+  gl_FragColor = vec4(mix(NEON, vec3(1.0, 0.90, 0.76), 0.5 * uNxFlash) * uNxFlash * (0.10 + 0.75 * exp(-d * 7.0)), 1.0);
 }`;
 const SCREEN_VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
@@ -1565,10 +1572,10 @@ vec3 boardAt(vec3 ro, vec3 rd) {
   float small = texture(iChannel0, vec2(fract(u2.x), fract(u2.y))).r * smoothstep(0.35, 0.65, vn(q * 0.23 + 11.0));
   float old = texture(iChannel0, vec2(fract(b.x / 21.0 + 0.4), fract(b.y / 10.0 + 0.55))).b; // wiped, not quite gone
   float chalk = (max(ink * 0.95, small * 0.6) * grain + old * 0.22) * sheetOn();
-  vec3 c = (slate + mix(vec3(0.75), lamp(aphexColA), 0.35) * chalk * 0.75) * light * 1.6;
+  vec3 c = (slate + mix(vec3(0.75), lamp(aphexColA), 0.35) * chalk * 0.55) * light * 1.6;
   // its frame, the ledge, and the dark wall round it
   float frame = smoothstep(0.55, 0.50, max(e.x, e.y)) * (1.0 - in1);
-  vec3 wood = vec3(0.20, 0.10, 0.05) * (0.6 + 0.8 * vn(q * vec2(0.8, 14.0))) * light * 2.2;
+  vec3 wood = vec3(0.20, 0.10, 0.05) * (0.6 + 0.8 * vn(q * vec2(0.8, 14.0))) * light * 1.1;
   float tiles = max(smoothstep(0.96, 0.99, abs(fract(q.x * 0.42) * 2.0 - 1.0)), smoothstep(0.96, 0.99, abs(fract(q.y * 0.42) * 2.0 - 1.0)));
   vec3 wall = mix(vec3(0.09, 0.09, 0.10), lamp(aphexColC) * 0.10, 0.5) * (0.75 + 0.35 * dusty) * (1.0 - 0.45 * tiles) * light * 1.2;
   return mix(mix(wall, wood, frame), c, in1);
@@ -1583,7 +1590,7 @@ vec3 starsAt(vec2 p, float n, float t) {
     float h = h21(id + fk * 5.1), r = h21(id + 9.7);
     vec2 o = (vec2(h21(id + 2.3), h21(id + 4.9)) - 0.5) * 0.8;
     float d = length(f - o), big = pow(max(r, 0.0), 9.0), w = 1.6 * sc * uNxPx;
-    float s = smoothstep(0.03 + 0.05 * big + w, 0.0, d) * min(1.0, 0.05 / max(w, 1e-4));
+    float s = smoothstep(0.016 + 0.014 * r + 0.045 * big + w, 0.0, d) * min(1.0, 0.05 / max(w, 1e-4));
     float tw = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * h) + h * 60.0);
     c += mix(vec3(1.0), lamp(h < 0.5 ? aphexColB : aphexColA), 0.55) * (s * (0.22 + 0.5 * r * r + 2.6 * big) + big * exp(-d * 16.0) * 0.4) * step(0.66, h) * tw;
   }
@@ -1625,9 +1632,8 @@ vec3 wheelAt(vec2 p, float much) {
 float inkOf(vec2 q) { return smoothstep(0.006, -0.006, aphexLogoDist(q)); }
 vec3 wordAt(vec3 ro, vec3 rd) {
   if (rd.z > -0.02) return vec3(0.0);
-  float hw = uNxFar.w * (ro.z - SKY) * length(uNxCamX), fire = uNxFar.z; // half its width in the world
-  hw *= 1.0 + 0.012 * uNxLvl;
-  vec2 mid = vec2(0.0, 13.0 + hw * 0.30), q = ((ro + rd * ((SKY - ro.z) / rd.z)).xy - mid) / hw;
+  float hw = wordPlace().x, fire = uNxFar.z;
+  vec2 mid = vec2(0.0, wordPlace().y), q = ((ro + rd * ((SKY - ro.z) / rd.z)).xy - mid) / hw;
   if (abs(q.x) > 1.7 || q.y > 1.0 || q.y < -0.75) return vec3(0.0);
   float pw[5];
   int ni = 0;
@@ -1640,7 +1646,7 @@ vec3 wordAt(vec3 ro, vec3 rd) {
     glow += pw[i] * exp(-dot(g, g));
   }
   float p = pw[ni], t = uNxTime;
-  vec3 gas = mix(lamp(aphexColB), NEON, uNxWarm), hi = lamp(aphexColA), hot = mix(hi, vec3(1.0, 0.95, 0.88), 0.6);
+  vec3 gas = mix(lamp(aphexColB), NEON, uNxWarm), hi = lamp(aphexColA), hot = mix(hi, vec3(1.0, 0.95, 0.88), 0.35);
   float d = aphexLogoDist(q), in1 = smoothstep(0.004, -0.004, d);
   vec3 c = gas * glow * 0.115;
   // they are thick: behind the face its sides go back into the sky
@@ -1650,15 +1656,15 @@ vec3 wordAt(vec3 ro, vec3 rd) {
     c = mix(c, mix(gas, lamp(aphexColC), 0.35) * (0.40 - 0.045 * float(k)) * p, inkOf(u) * 0.85);
   }
   // flames climb off every edge: how far above the ink are we, and does the fire reach there
-  float high = 1.0, tall = 0.17 + 0.05 * uNxLvl + 0.10 * uNxFlash;
-  float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.09;
-  for (int k = 1; k <= 14; k++) {
+  float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
+  float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
+  for (int k = 0; k <= 14; k++) {
     float fk = float(k) / 14.0;
-    high = min(high, mix(1.0, fk, inkOf(q - vec2(lean * fk, fk * tall))));
+    high = min(high, fk + max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
   }
-  float tongue = fbm(vec2(q.x * 15.0 + 3.0 * lean, q.y * 7.0 - t * 4.2)) * 1.25 + 0.18;
-  float fl = smoothstep(0.0, 0.42, tongue - high) * (1.0 - high) * (1.0 - in1);
-  c += (gas * fl * 0.85 + mix(gas, hi, 0.7) * sq(fl) * 0.9 + hot * sq(sq(fl)) * 0.5) * p;
+  float tongue = fbm(vec2(q.x * 15.0 + 3.0 * lean, q.y * 7.0 - t * 4.2)) * 1.25 + 0.16;
+  float fl = smoothstep(0.0, 0.45, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
+  c += (gas * fl * 0.55 + mix(gas, hi, 0.6) * sq(fl) * 0.65 + hot * sq(sq(fl)) * 0.35) * p;
   c += aphexLogo(q).y * gas * 0.16 * p * (1.0 - in1);
   // the face: a plate under a mesh, white-hot along its edge
   float e = abs(d + 0.007), scale = 78.0;
@@ -1666,10 +1672,10 @@ vec3 wordAt(vec3 ro, vec3 rd) {
   float cell = 0.5 - max(dot(gg, vec2(0.5, 0.8660254)), gg.x), w = scale * uNxPx * length(rd) / max(length(uNxCamX) * uNxFar.w, 1e-3);
   float mesh = mix(smoothstep(0.03, 0.03 + 0.10 + w, cell), 0.8, smoothstep(0.35, 0.9, w));
   float roil = 0.75 + 0.55 * fbm(vec2(q.x * 7.0, q.y * 7.0 - t * 1.6));
-  vec3 plate = (gas * 0.62 + hi * 0.20) * roil * roil * mix(0.35, 1.0, mesh);
-  vec3 rim = hot * smoothstep(0.012, 0.003, e) * 1.9 + mix(gas, hi, 0.4) * exp(-e * 75.0) * 0.75;
+  vec3 plate = (gas * 0.55 + hi * 0.10) * roil * roil * mix(0.30, 1.0, mesh);
+  vec3 rim = hot * smoothstep(0.010, 0.002, e) * 1.25 + mix(gas, hi, 0.35) * exp(-e * 70.0) * 0.70;
   c = mix(c, plate * p, in1) + rim * p * step(d, 0.03);
-  return c * fire * (0.80 + 0.34 * uNxLvl + 0.8 * uNxFlash);
+  return c * fire * (0.80 + 0.34 * uNxLvl + 0.45 * uNxFlash);
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -1769,7 +1775,7 @@ function wireGeometry(lines: Line[], r: number, sides: number): THREE.BufferGeom
     }
     for (let i = 0; i + 1 < n; i++) for (let k = 0; k < sides; k++) {
       const a = base + i * sides + k, b = base + i * sides + (k + 1) % sides, c = a + sides, d = b + sides;
-      idx.push(a, c, b, b, c, d);
+      idx.push(a, b, c, b, d, c);
     }
   });
   const g = new THREE.BufferGeometry();
