@@ -134,3 +134,12 @@ test('a track mixed in on a loop brings its scene, also when the loop holds none
     assert.equal(r.director.cur.scene.name, 'Sign', 'a loop of ' + len + ' from ' + from);
   }
 });
+
+test('a stopped deck that is searched through tells no story', function () {
+  const { r, decks: [a] } = rig(first('peak') + 4);
+  r.run(4);
+  const said = trace(r);
+  a.playing = false;
+  for (let i = 0; i < 18; i++) { r.run(0.1); a.ms = ms(first('drop') - 2 + i / 4); } // jogged over the drop
+  assert.deepEqual([r.drops.length, said], [0, ['Horizon peak']]);
+});
