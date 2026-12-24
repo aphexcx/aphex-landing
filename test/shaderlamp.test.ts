@@ -577,6 +577,23 @@ test('Shaderlamp: the great swallow starts on the phrase line, also after a drop
   }
 });
 
+// A breakdown can run two minutes, a peak longer: its end is a place its beginning was not, and it goes there steadily.
+test('Shaderlamp: every chapter that can last goes somewhere with its progress', function () {
+  const goes: Array<[Chapter, Array<[keyof ReturnType<typeof poseOf>, number]>]> = [ // what moves, and by how much at least
+    ['groove', [['awake', 0.6], ['vein', 0.06], ['sides', 0.4]]],
+    ['breakdown', [['camH', 0.8], ['camR', 0.4], ['fill', 2.5], ['cords', 0.7], ['size', 0.08]]],
+    ['peak', [['sides', 0.7], ['pace', 0.8], ['vein', 0.12]]],
+    ['outro', [['lampA', 0.3], ['size', 0.07]]],
+  ];
+  for (const [ch, list] of goes) for (const drops of [0, 1, 2]) for (const [key, least] of list) {
+    // at the same beat of the slow sways, so that only the progress is seen
+    const at = [0, 0.25, 0.5, 0.75, 1].map(function (p) { return poseOf(story(ch, 240, 480, { p: p, drops: drops }), 0, {} as ReturnType<typeof poseOf>)[key]; });
+    const way = Math.sign(at[4] - at[0]);
+    assert.ok(Math.abs(at[4] - at[0]) >= least, ch + ': ' + key + ' goes from ' + at[0].toFixed(2) + ' to ' + at[4].toFixed(2));
+    for (let i = 1; i < 5; i++) assert.ok((at[i] - at[i - 1]) * way >= least * 0.1, ch + ': ' + key + ' stands still between ' + (i - 1) / 4 + ' and ' + i / 4);
+  }
+});
+
 test('Shaderlamp: at the drop and after it no letter leaves the frame, whatever the kick and the sway do', function () {
   for (const [ch, len] of [['drop', 16], ['peak', 128]] as Array<[Chapter, number]>) for (const t0 of [0, 97, 311]) {
     const s = lamp();

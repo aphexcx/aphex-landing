@@ -184,6 +184,7 @@ interface Pose {
   out: number;    // the light a kick sends out along them
   race: number;   // the light that races in along them, towards the lamp
   slow: number;   // the slow light under the skin
+  fill: number;   // how high it stands: it fills the room from the floor (3: all of it)
   awake: number;  // how far from the lamp the body is awake (dark and colourless beyond)
   drain: number;  // how much of the colour is gone beyond that
   haze: number;
@@ -204,12 +205,12 @@ type Key = keyof Pose;
 const REST: Pose = {
   camR: 1.15, camH: 0, lampA: 0.75, lampR: 0.95, lampH: 0, roll: 0, focal: 1, size: 0.3, sway: 1,
   tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, wave: 0.12, beatIn: 0,
-  skin: 0.42, lamp: 1.1, fall: 6, vein: 0.05, out: 0.8, race: 0, slow: 0.12, awake: 1.25, drain: 0.25, haze: 0.35, carry: 0.9, bloom: 0.9, split: 0.4, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
+  skin: 0.42, lamp: 1.1, fall: 6, vein: 0.05, out: 0.8, race: 0, slow: 0.12, fill: 3, awake: 1.25, drain: 0.25, haze: 0.35, carry: 0.9, bloom: 0.9, split: 0.4, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
   route: 0, hot: 0, pace: 1, mid: -0.1, spread: 0.32,
 };
 const KEYS = Object.keys(REST) as Key[];
 /** The keys that are light: they settle faster than what moves. */
-const LIGHT: ReadonlySet<Key> = new Set<Key>(['skin', 'lamp', 'vein', 'out', 'race', 'slow', 'awake', 'drain', 'haze', 'carry', 'bloom', 'split', 'dust']);
+const LIGHT: ReadonlySet<Key> = new Set<Key>(['skin', 'lamp', 'vein', 'out', 'race', 'slow', 'fill', 'awake', 'drain', 'haze', 'carry', 'bloom', 'split', 'dust']);
 
 /**
  * The eye at radius camR looks down the tube along the line that passes the torus's axis at `past`, and the lamp hangs
@@ -227,7 +228,7 @@ const GROOVE: Array<Partial<Pose>> = [
   { ...down(1.46, 0.62, 1.15), camH: 0.1, lampH: 0.0, roll: 0.15, size: 0.26, mid: -0.2, spread: 0.28 },
   { camR: 1.4, camH: 0.05, lampA: 0.1, lampR: 0.72, lampH: 0.0, roll: 0.08, size: 0.34, route: 1, mid: 0.16, spread: 0.29 }, // lherm's framing: the hole's pillar behind the lamp
   { ...down(1.3, 0.72, 0.85), camH: 0.32, lampH: -0.06, roll: 0.35, mid: -0.29, spread: 0.28 },
-  { ...down(1.34, 0.66, 0.85), camH: 0.0, lampH: 0.03, roll: 1.05, route: 1, lamp: 0.85, awake: 0.85, mid: -0.5, spread: 0.31 },
+  { ...down(1.34, 0.66, 0.85), camH: 0.0, lampH: 0.03, roll: 1.05, route: 1, lamp: 0.85, mid: -0.5, spread: 0.31 },
 ];
 /** After the drop: closer, wider, faster. */
 const PEAK: Array<Partial<Pose>> = [
@@ -237,7 +238,11 @@ const PEAK: Array<Partial<Pose>> = [
   { ...down(1.24, 0.76, 0.66), camH: 0.3, lampH: -0.03, roll: 0.9, route: 1, mid: -0.33, spread: 0.34 },
 ];
 
-/** Where the story stands, as a pose. Pure: the same story and phrase always give the same pose. */
+/**
+ * Where the story stands, as a pose. In a chapter that can last (his breakdowns run for minutes) something one can see
+ * goes with its progress, so that its end is a place its beginning was not. Pure: the same story and phrase always give the
+ * same pose.
+ */
 export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
   Object.assign(o, REST);
   const p = clamp01(s.p), b = Math.max(0, s.beatsIn), more = Math.min(s.drops, 3);
@@ -253,24 +258,29 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.slow = 0.05; o.awake = lerp(0.6, 1.2, q); o.drain = 0.5; o.haze = lerp(0.8, 0.5, q); o.dust = 0.5; o.cells = 0.1; o.pace = lerp(0.5, 0.9, q); o.mid = lerp(0.41, -0.21, q); o.spread = lerp(0.14, 0.25, q);
       break;
     }
-    case 'groove':
+    case 'groove': // the body wakes: the light round the lamp reaches further and further into it
+      o.awake = lerp(0.95, 1.75, p); o.vein = lerp(0.03, 0.12, p); o.out = lerp(0.65, 0.95, p); o.sides = lerp(0.6, 1.2, p); o.cells = lerp(0.14, 0.36, p);
       Object.assign(o, GROOVE[mod(phrase, GROOVE.length)]);
       break;
     case 'breakdown': // the tube has opened into one great soft room; the lamp floats in the middle of it
-      o.camR = 1.62 + 0.22 * Math.sin(k * b / 48); o.camH = 0.4 * Math.sin(k * b / 64 + 0.4);
-      o.lampA = 0; o.lampR = 0; o.lampH = 0.08 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = 0.2; o.sway = 2.2;
-      o.tube = 1.72; o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
-      o.skin = 0.12; o.lamp = 1.9; o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = 0.62 + 0.2 * more; o.deep = 0.85 - 0.2 * more; o.cords = 1 + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0; o.haze = 1.2; o.bloom = 1.1; o.dust = 0.7; o.cells = 0.3 + 0.12 * more; o.pace = 1 + 0.4 * more;
+      // we come in low, at the wall, the lamp small and far; we drift up and in to it, while the light under the skin
+      // fills the room from its floor and the strings of the heart come into it
+      o.camR = lerp(2.1, 1.4, p) + 0.1 * Math.sin(k * b / 48); o.camH = lerp(-0.75, 0.45, p) + 0.1 * Math.sin(k * b / 40);
+      o.lampA = 0; o.lampR = 0; o.lampH = lerp(-0.3, 0.12, p) + 0.06 * Math.sin(k * b / 24); o.roll = 0.12 * Math.sin(k * b / 80); o.focal = 0.82; o.size = lerp(0.15, 0.25, p); o.sway = 2.2;
+      o.tube = lerp(1.78, 1.58, p); o.soft = 1; o.fold = 0.24; o.swell = 0; o.wave = 0; o.beatIn = 0.05;
+      o.skin = 0.12; o.lamp = lerp(1.6, 2, p); o.fall = 0.8; o.vein = 0.05 + 0.08 * more; o.out = 0; o.slow = lerp(0.6, 0.9, p) + 0.2 * more; o.fill = lerp(-1.0, 1.9, p);
+      o.deep = lerp(0.95, 0.55, p) - 0.15 * more; o.cords = lerp(0.3, 1.15, p) + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0;
+      o.haze = 1.2; o.bloom = 1.1; o.dust = 0.7; o.cells = lerp(0.2, 0.4, p) + 0.12 * more; o.pace = 1 + 0.4 * more;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
       // (what tells the way up is kept for its end: half of the squeeze comes in the last quarter)
       const q = ease(p), late = p * p, close = Math.pow(p, 1.8), go = ease(p * 1.5), far = down(1.32, 0.72, 0.85);
-      o.camR = lerp(1.6, far.camR, go); o.camH = lerp(0.25, 0, go); o.lampA = far.lampA * go; o.lampR = far.lampR * go; o.focal = lerp(0.82, 0.95, q);
-      o.size = lerp(0.2, 0.26, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
+      o.camR = lerp(1.4, far.camR, go); o.camH = lerp(0.45, 0, go); o.lampA = far.lampA * go; o.lampR = far.lampR * go; o.focal = lerp(0.82, 0.95, q);
+      o.size = lerp(0.25, 0.27, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
       o.tube = lerp(1.5, 0.42, close); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, late); o.clear = lerp(0.12, 0.16, q);
       o.skin = lerp(0.12, 0.2, q); o.lamp = lerp(1.9, 2.3, late); o.fall = lerp(0.8, 8, q); o.vein = lerp(0.05 + 0.08 * more, 0.02, q); o.out = 0; o.race = lerp(0.25, 1.7, late);
-      o.deep = lerp(0.85 - 0.2 * more, 0, ease(p * 1.6)); o.cords = (1 + 0.25 * more) * (1 - ease((p - 0.25) * 2.2)); o.sides = q; o.slow = (0.62 + 0.2 * more) * (1 - q); o.awake = 9;
+      o.deep = lerp(0.55 - 0.15 * more, 0, ease(p * 1.6)); o.cords = (1.15 + 0.25 * more) * (1 - ease((p - 0.25) * 2.2)); o.sides = q; o.slow = (0.9 + 0.2 * more) * (1 - q); o.awake = 9;
       o.haze = lerp(1.2, 0.6, q); o.cells = lerp(0.3, 0.55, q); o.pace = lerp(1, 3, late); o.route = more & 1; o.mid = lerp(0.55, -0.62, step(0.35, 0.95, p)); o.spread = 0.14;
       break;
     }
@@ -288,14 +298,14 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       Object.assign(o, PEAK[mod(phrase, PEAK.length)]);
       o.route = mod(o.route + more + 1, 2);
       o.tube = 0.8; o.soft = 0.4; o.swell = 0.13; o.wave = 0.13;
-      o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = 0.2 + 0.05 * more; o.out = 1.7; o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.split = 0.3; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = 0.6 + 0.12 * more; o.pace = 2.5 + 0.35 * more;
+      o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = lerp(0.14, 0.3, p) + 0.05 * more; o.out = lerp(1.5, 1.9, p); o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.split = 0.3; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = lerp(0.4, 0.7, p) + 0.12 * more; o.sides = lerp(0.8, 1.7, p); o.pace = lerp(2.1, 3.2, p) + 0.35 * more; // faster, and more and more ways lead off
       break;
     case 'outro': { // the colour drains back into the lamp; it glows and fades like slow breath
-      const q = ease(p * 2.5), breath = 0.5 - 0.5 * Math.cos(k * b / 8); // (drained before its middle: then it only breathes)
-      Object.assign(o, down(1.42, 0.62, lerp(1.0, 1.4, q))); o.camH = 0.05 * Math.sin(k * b / 32); o.size = lerp(0.24, 0.18, q);
+      const q = ease(p * 2.5), breath = 0.5 - 0.5 * Math.cos(k * b / 8); // (drained before its middle: then it only breathes, and the lamp goes ahead, further and further)
+      Object.assign(o, down(1.46, lerp(0.62, 0.57, p), lerp(1.0, 1.95, p))); o.camH = 0.05 * Math.sin(k * b / 32); o.size = lerp(0.24, 0.15, p);
       o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04; o.wave = 0.04;
       o.skin = lerp(0.3, 0.12, q); o.lamp = 0.7 + 0.5 * breath; o.vein = 0.04; o.out = lerp(0.7, 0.4, q); o.slow = 0.1; o.awake = lerp(1.2, 0.5, q) + 0.22 * breath; o.drain = lerp(0.6, 1, q);
-      o.haze = 0.3 + 0.2 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, -0.05, q); o.spread = lerp(0.3, 0.21, q);
+      o.haze = 0.3 + 0.2 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, 0.27, p); o.spread = lerp(0.31, 0.15, p);
       break;
     }
   }
@@ -328,7 +338,7 @@ uniform vec4 uLight;      // his light, the lamp's power, its fall-off, the haze
 uniform vec4 uVein;       // the veins: at rest, a kick's light, the racing light, the racing light's place 0..1
 uniform vec4 uAwake;      // how far the body is awake, how much colour is gone beyond, the slow light, the lights of the drop
 uniform vec4 uSmall;      // dust, cells, route, how deep under the skin the veins lie
-uniform vec3 uMore;       // the strings of the heart, the vessels that leave the tube (0: none); how fast a kick's light fades on its way
+uniform vec4 uMore;       // the strings of the heart, the vessels that leave the tube (0: none); how fast a kick's light fades on its way; how high the slow light stands
 uniform float uHot;       // the veins' colour: 0 the palette's second, 1 its first
 uniform float uKickE;     // kick, smoothed
 uniform float uSweep;     // a light that swings across the logo and back every two bars
@@ -532,7 +542,7 @@ vec3 dust(vec3 ro, vec3 rd, float tmax, vec3 lampC, float lampPow) {
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-4));
   vec3 tm = (cell + max(st, 0.0) - p) * st * inv;   // cell units
   float pixK = 2.0 / (uRes.y * uFocal);
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 9; i++) {
     vec3 h = hash33(cell);
     for (int k = 0; k < 2; k++) {
       vec3 w = (cell + 0.06 + 0.88 * h) * CS + 0.012 * sin(TAU * (h.yzx + uFlow)) - ro;   // a slow drift, periodic with the flow
@@ -570,7 +580,7 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-4));
   vec3 tm = (cell + max(st, 0.0) - p) * st * inv;
   float pixK = 2.0 / (uRes.y * uFocal);
-  for (int i = 0; i < 14; i++) {
+  for (int i = 0; i < 11; i++) {
     float is = hash21(cell.xy + cell.z * vec2(17.31, 5.77));      // is there one here at all
     if (is < uSmall.y) {
       vec3 h = hash33(cell + 3.7);
@@ -587,7 +597,7 @@ vec4 cells(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 body, float power) {
         o += ax * dot(o, ax) * K;
         float A = dot(dd, dd), B = dot(o, dd), near = sqrt(max(dot(o, o) - B * B / A, 0.0));   // the closest it comes, in the disc's own space
         float px = al * pixK * 2.5;
-        float cov = (1.0 - smoothstep(R - px, R, near)) * smoothstep(0.12, 0.34, al);
+        float cov = (1.0 - smoothstep(R - px, R, near)) * smoothstep(0.12, 0.34, al) * (1.0 - smoothstep(2.8, 3.5, al));
         // (never over the letters: gone where its middle would stand before them)
         vec3 ml = (m - uCamPos) * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
         vec2 on = (el + ml * (ml.z < -1e-4 ? min(-el.z / ml.z, 40.0) : 40.0)).xy / uLogoScale;
@@ -796,7 +806,7 @@ void main() {
     float s2 = ld + v1.g * 3.0 + v2.g;
     float run1 = uVein.y * kicked(s, 5.0) + uVein.z * raced(s, 4.0);
     float run2 = uVein.y * kicked(s2, 4.0) + uVein.z * raced(s2, 3.0);
-    float slow = uAwake.z * slowed(q);
+    float slow = uAwake.z * slowed(q) * (1.0 - smoothstep(-0.45, 0.45, q.y + 0.18 * sin(q.x * 2.1 + TAU * uDrift * 3.0) * sin(q.z * 1.7) - uMore.w));
     float wv = (t - uWave.y) * 3.4, swallow = uWave.z * exp(-wv * wv);
     run1 += swallow; run2 += swallow;
     float round_ = 0.35 + 0.65 * ndv;                 // a tube: darker towards its sides
@@ -901,10 +911,10 @@ void main() {
     col = col * st.a + st.rgb;
   }
   if (uSmall.y > 0.0) {
-    vec4 cl = cells(r, d, min(t, 6.0), lampC, mix(veinC, PM[0], 0.5) * gain, lampPow);
+    vec4 cl = cells(r, d, min(t, 3.6), lampC, mix(veinC, PM[0], 0.5) * gain, lampPow);
     col = col * cl.a + cl.rgb;
   }
-  col += dust(r, d, min(t, 1.9), lampC, lampPow) * uSmall.x;
+  col += dust(r, d, min(t, 1.4), lampC, lampPow) * uSmall.x;
 
   col *= 1.0 + 0.15 * kick;
   gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -949,7 +959,7 @@ export class Shaderlamp extends ShaderScene {
   private uVein = { value: new THREE.Vector4(0, 0, 0, 0) };
   private uAwake = { value: new THREE.Vector4(9, 0, 0, 0) };
   private uSmall = { value: new THREE.Vector4(1, 0, 0, 0) };
-  private uMore = { value: new THREE.Vector3(0, 0, 0.55) };
+  private uMore = { value: new THREE.Vector4(0, 0, 0.55, 3) };
   private uHot = { value: 0 };
   private uKickE = { value: 0 };
   private uSweep = { value: 0 };
@@ -1152,7 +1162,7 @@ export class Shaderlamp extends ShaderScene {
     this.uVein.value.set(L.vein * held, L.out * (0.25 + 0.75 * inten), L.race * held, this.race);
     this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.6 * this.bang);
     this.uSmall.value.set(L.dust, L.cells, clamp01(L.route), clamp01(L.deep));
-    this.uMore.value.set(L.cords, L.sides, L.carry);
+    this.uMore.value.set(L.cords, L.sides, L.carry, L.fill);
     this.bloom = L.bloom;
     this.split = L.split;
     this.uHot.value = clamp01(L.hot);
