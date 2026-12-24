@@ -61,6 +61,7 @@ npm ci
 npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
 npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test; among them a table of the detector's decisions on named signals (printed, and in dist/test/)
 npm run detect -- recording.wav   # what the detector decides on a recording
+node tools/map-picture.mjs <analysis.json>... --out <folder outside the repo>   # pictures of the track maps (src/visualizer/story/map.ts); needs rsvg-convert
 ```
 
 The deck bridge, a separate program that reads the DJ decks for `/live/`, is in `bridge/` with its own README and its own build.
