@@ -539,8 +539,9 @@ vec3 finish(vec3 col, vec3 w) {
   float deep = exp(-max(w.y, 0.0) * 0.55);
   col = mix(col, uSkyCol * 0.16, deep * 0.35);
   if (uMist.x > 0.001) {
-    float m = vnoise(w.xz * 0.35 + uMist.zw) * 0.6 + vnoise(w.xz * 0.9 - uMist.zw * 1.7) * 0.4;
-    float f = uMist.x * exp(-max(w.y, 0.0) / uMist.y) * smoothstep(0.15, 0.85, m);
+    vec2 q = w.xz * 0.23 + uMist.zw; float m = 0.0, k = 0.5;
+    for (int i = 0; i < 4; i++) { m += k * vnoise(q); q = mat2(0.8, 0.6, -0.6, 0.8) * q * 2.03 - uMist.zw * 0.6; k *= 0.5; }
+    float f = uMist.x * exp(-max(w.y, 0.0) / uMist.y) * smoothstep(0.2, 0.75, m) * standing(w.xz);
     col = mix(col, uMistCol, clamp(f, 0.0, 0.92));
   }
   vec2 q = shipPlane();
@@ -1627,13 +1628,13 @@ export class IsoCity implements Scene {
     const half = wide / 2, scale = half / 5;
     const thick = 0.31 * scale * (1 + 0.6 * land);
     const hover = lerp((ch === 'intro' ? lerp(2.8, 6.2, ease(p)) : 6.2) + 9 * Math.min(1, L.tall * 1.6) + 0.12 * Math.sin(f.t * 0.5) - this.dip, 0.16 + thick, land);
-    // the world point at that height on the ray through its place on the screen
+    // its place on the screen: its own in the air, the square's when it is down; then the world point there at its height
     const tx = this.panX, tz = this.panZ;
-    const at = this.tmp.set(tx, 0, tz).addScaledVector(R, L.sx * zoom).addScaledVector(Up, L.sy * zoom);
-    const t = (at.y - hover) / -F.y;
-    at.addScaledVector(F, t);
-    // down on the square it stays where it landed
-    const lx = at.x + (tx + wrap(this.square.x - tx) - at.x) * land, lz = at.z + (tz + wrap(this.square.z - tz) - at.z) * land;
+    const at = this.tmp.set(wrap(this.square.x - tx), 0.16 + thick, wrap(this.square.z - tz));
+    const px = lerp(L.sx * zoom, at.dot(R), land), py = lerp(L.sy * zoom, at.dot(Up), land);
+    at.set(tx, 0, tz).addScaledVector(R, px).addScaledVector(Up, py);
+    at.addScaledVector(F, (at.y - hover) / -F.y);
+    const lx = at.x, lz = at.z;
     let yawD = this.square.yaw - az; yawD = Math.atan2(Math.sin(yawD), Math.cos(yawD));
     const yaw = az + yawD * land;
     const deep = 1 / Math.max(0.3, sE); // stretched along the floor, so that it reads true on the screen

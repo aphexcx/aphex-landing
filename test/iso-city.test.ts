@@ -314,6 +314,21 @@ test('Iso City, drop: the logo is as wide as the city through it, and the wave h
   assert.ok(mean(channel(s, 3)) > 0.95, 'the party is on every roof');
 });
 
+test('Iso City: the logo is in the picture on every frame of its way down and up', function () {
+  for (const variant of [0, 1, 2, 3]) {
+    const s = city();
+    const inside = function (at: number): void { // its middle, as a share of the picture's half height and half width
+      const m = s.u.uShipAt.value, asp = s.camera.right / s.camera.top;
+      assert.ok(Math.abs(m.y) < 0.36 && Math.abs(m.x) + logoShare(s) * asp / 2 < asp / 2 * 1.08, 'at ' + at.toFixed(2) + ': ' + m.x.toFixed(2) + ', ' + m.y.toFixed(2) + ' as wide as ' + logoShare(s).toFixed(2));
+    };
+    let beat = play(s, 'groove', 0, 8, { variant, each: inside });
+    beat = play(s, 'breakdown', beat, 24, { variant, each: inside });
+    beat = play(s, 'build', beat, 16, { variant, each: inside });
+    beat = play(s, 'drop', beat, 16, { variant, each: inside });
+    play(s, 'peak', beat, 16, { variant: variant + 1, each: inside });
+  }
+});
+
 test('Iso City, outro: the windows go dark street by street, and never all of them', function () {
   const s = city();
   let beat = play(s, 'peak', 0, 8);
