@@ -154,11 +154,16 @@ float sunDist(vec2 q) {
   float word = sdLogo(q / uSun.w) * uSun.w;
   return mix(ball, word, uSun.z);
 }
+// the logo's light as a soft shape: it fades out beyond the picture's own box
+float logoGlow(vec2 lp, float lod) {
+  vec2 b = vec2(0.985, 0.235), c = clamp(lp, -b, b);
+  return logoAt(c, lod) * exp(-length(lp - c) * 9.0);
+}
 // the light of the sun as a soft shape (rays, the water): blur in tangents
 float sunSoft(vec2 q, float blur) {
   float ball = 1.0 - smoothstep(-blur, blur, length(q) - uSun.y);
   if (uSun.z <= 0.0) return ball;
-  float word = logoAt(q / uSun.w, clamp(log2(max(blur / uSun.w * 1024.0, 1.0)), 0.0, 7.0));
+  float word = logoGlow(q / uSun.w, clamp(log2(max(blur / uSun.w * 1024.0, 1.0)), 0.0, 7.0));
   return mix(ball, word, uSun.z);
 }
 vec2 glassP(vec2 q) { return (q - vec2(0.0, uGlass.x - uSun.x + uMove2.x)) / max(uGlass.y, 1e-3); }
@@ -210,8 +215,9 @@ vec3 sunFace(vec2 q, float sd) {
   vec3 c = mix(mix(uDeep, uMidC, 0.45) * 0.75, uMidC * 0.95, cell);
   float big = fbm(uv * 0.016 + vec2(-t, t * 0.7));                       // slow, wide shoals of heat
   c *= 0.62 + 0.75 * smoothstep(0.3, 0.7, big);
+  c += mix(uMidC, uHot, 0.35) * smoothstep(0.45, 0.75, big) * 0.22 * (1.0 - uSun.z);
   c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * mix(0.35, 0.18, uSun.z);
-  c += uHot * thread * mix(0.42, 0.34, uSun.z);
+  c += uHot * thread * mix(0.17, 0.34, uSun.z);
   c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.7 * (1.0 - 0.6 * uSun.z));   // spots
   float depth = mix(uSun.y * 0.5, uSun.w * 0.034, uSun.z);
   float edge = clamp(1.0 + sd / depth, 0.0, 1.0);                       // 1 at the edge, 0 deep inside
@@ -370,6 +376,7 @@ void main() {
   float close = 1.0 / (1.0 + dist * dist * 0.03);
   float calm = 0.35 + 0.65 * clamp(uSwa.x + uSwa.y + uSwa.w + uGiant.x * 0.1, 0.0, 1.0);
   vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.16) + r4 * 0.20 * close) * calm / (1.0 + dist * 0.012);
+  rip *= 1.0 - 0.68 * uRide.z;                                                  // from the ride, high above, ripples melt together
   vec3 N = normalize(vec3(-g.x - rip.x * 0.8, 1.0, g.y + rip.y));
   vec3 R = reflect(-V, N);
   R.y = abs(R.y) + 0.002;
@@ -387,6 +394,7 @@ void main() {
   }
   float above = 1.0 - uMove2.y;
   float glit = 0.30 + 1.6 * smoothstep(0.42, 0.98, r2.x + r3.y / (1.0 + dist * 0.05) + r4.x * close + 0.5);
+  glit = mix(glit, 0.85, 0.75 * uRide.z);
   col += mix(uMidC, uHot, smoothstep(0.6, 1.5, glit)) * shape * glit * (0.05 + 0.80 * F) * 1.05 * uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + mix(uSun.y, uSun.w * 0.25, uSun.z));
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
