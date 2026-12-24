@@ -392,6 +392,7 @@ export class ShadertoyScene implements Scene {
   name: string;
   kind: Kind;
   bloom: number;
+  split?: number;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** iMouse as fractions of the inner size (z, w keep Shadertoy's sign meaning). Default 0: never clicked. */

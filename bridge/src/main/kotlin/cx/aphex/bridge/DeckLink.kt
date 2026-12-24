@@ -1,0 +1,268 @@
+package cx.aphex.bridge
+
+import java.net.BindException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.io.path.exists
+import kotlin.io.path.readBytes
+import org.deepsymmetry.beatlink.BeatFinder
+import org.deepsymmetry.beatlink.CdjStatus
+import org.deepsymmetry.beatlink.DeviceAnnouncement
+import org.deepsymmetry.beatlink.DeviceAnnouncementListener
+import org.deepsymmetry.beatlink.DeviceFinder
+import org.deepsymmetry.beatlink.DeviceUpdate
+import org.deepsymmetry.beatlink.DeviceUpdateListener
+import org.deepsymmetry.beatlink.LifecycleListener
+import org.deepsymmetry.beatlink.LifecycleParticipant
+import org.deepsymmetry.beatlink.OnAirListener
+import org.deepsymmetry.beatlink.VirtualCdj
+import org.deepsymmetry.beatlink.data.AnalysisTagFinder
+import org.deepsymmetry.beatlink.data.BeatGridFinder
+import org.deepsymmetry.beatlink.data.CrateDigger
+import org.deepsymmetry.beatlink.data.DataReference
+import org.deepsymmetry.beatlink.data.MetadataFinder
+import org.deepsymmetry.beatlink.data.TimeFinder
+import org.deepsymmetry.beatlink.data.TrackMetadataListener
+import org.deepsymmetry.beatlink.data.TrackPositionUpdate
+import org.deepsymmetry.beatlink.dbserver.ConnectionManager
+import org.slf4j.LoggerFactory
+
+/**
+ * The decks' network, through beat-link: we join it as one more player that never plays, and the players then tell us what
+ * they do. We ask them for a track's data. We never tell a player to do anything: no load, sync, tempo, master or start
+ * (`NoCommandsTest` holds this file to it).
+ */
+class DeckLink(private val player: Int, private val hub: Hub, private val say: (String) -> Unit) {
+    private val log = LoggerFactory.getLogger("link")
+    private val devices = DeviceFinder.getInstance()
+    private val virtualPlayer = VirtualCdj.getInstance()
+    private val loader = TrackLoader(BeatLinkData, hub, name = ::nameOf, say = say)
+
+    /** The channels the mixer last called audible. It says so only while one is here with the feature on. */
+    @Volatile private var onAir: Set<Int>? = null
+    private var joinedAs = 0
+
+    fun start() {
+        virtualPlayer.useStandardPlayerNumber = false
+        devices.addDeviceAnnouncementListener(object : DeviceAnnouncementListener {
+            override fun deviceFound(announcement: DeviceAnnouncement) = devicesChanged("Found", announcement)
+            override fun deviceLost(announcement: DeviceAnnouncement) = devicesChanged("Lost", announcement)
+        })
+        virtualPlayer.addLifecycleListener(object : LifecycleListener {
+            override fun started(sender: LifecycleParticipant) = Unit
+            override fun stopped(sender: LifecycleParticipant) {
+                say("Off the decks' network")
+                loader.clear()
+                sendDevices()
+            }
+        })
+        MetadataFinder.getInstance().addTrackMetadataListener(TrackMetadataListener { update ->
+            loader.deck(update.player, update.metadata?.let {
+                LoadedTrack(it.trackReference, it.title.orEmpty(), it.artist?.label.orEmpty(), it.duration, it.tempo / 100.0)
+            })
+        })
+        virtualPlayer.addUpdateListener(DeviceUpdateListener { update ->
+            if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update))
+        })
+        BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
+
+        hub.send(Hello(1, player))
+        sendDevices()
+        thread(isDaemon = true, name = "stay on the network") {
+            while (true) {
+                try { stayOn() } catch (e: Exception) { explain(e) }
+                Thread.sleep(2000)
+            }
+        }
+        Executors.newSingleThreadScheduledExecutor { Thread(it, "positions").apply { isDaemon = true } }
+            .scheduleAtFixedRate(::sendPositions, 0, TICK_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** Joins, or joins again after the cable was out. Everything here does nothing when it already runs. */
+    private fun stayOn() {
+        // beat-link forgets the number when it stops, and a finder that starts it again would let it take any other.
+        if (virtualPlayer.isRunning && virtualPlayer.deviceNumber.toInt() != joinedAs) virtualPlayer.stop()
+        if (!virtualPlayer.isRunning) {
+            devices.start()
+            if (devices.currentDevices.isEmpty()) return
+            if (devices.currentDevices.any { it.deviceNumber == player }) {
+                tell("Another device is player $player. Start with another --player, or give that one another number")
+                return
+            }
+            if (!virtualPlayer.start(player.toByte())) {
+                tell("Could not join as player $player yet; still trying (~/.aphex-live/bridge.log says why)")
+                return
+            }
+            joinedAs = virtualPlayer.deviceNumber.toInt()
+            lastTrouble = ""
+            rounds = 0
+            say("Joined the decks' network as player $joinedAs")
+            hub.send(Hello(1, joinedAs))
+            sendDevices()
+        }
+        BeatFinder.getInstance().start()
+        MetadataFinder.getInstance().start()
+        CrateDigger.getInstance().start()
+        BeatGridFinder.getInstance().start()
+        AnalysisTagFinder.getInstance().start()
+        TimeFinder.getInstance().start()
+        if (rounds++ % 5 == 1) askAgain()
+    }
+
+    private var rounds = 0 // since we joined, one every two seconds
+
+    /**
+     * beat-link asks a player where its database is when it first hears it, for six seconds, and then never again. A player
+     * that takes longer to start would have no tracks for the whole night, and neither would one that answers so fast that
+     * beat-link, itself just starting, drops the answer (`ConnectionManager.start` in 8.0.0). beat-link's own question, put again to those that
+     * have not answered: telling it that the player was found does just that, and leaves the other players alone.
+     */
+    private fun askAgain() {
+        val databases = ConnectionManager.getInstance()
+        val asks = devices.deviceAnnouncementListeners.first { it.javaClass.name.startsWith(ConnectionManager::class.java.name) }
+        devices.currentDevices
+            .filter { isDeck(it) && databases.getPlayerDBServerPort(it.deviceNumber) !in 1 until NOT_READY }
+            .forEach { log.info("asking player {} for its database again", it.deviceNumber); asks.deviceFound(it) }
+    }
+
+    private var lastTrouble = ""
+
+    private fun explain(e: Exception) {
+        val trouble = if (e is BindException)
+            "Another program holds the decks' network ports: close rekordbox (and any other DJ Link program) on this Mac"
+        else "Trouble on the decks' network: $e"
+        log.info("details", e)
+        tell(trouble)
+    }
+
+    /** Says a trouble once, not at every try. */
+    private fun tell(trouble: String) {
+        if (trouble != lastTrouble) say(trouble)
+        lastTrouble = trouble
+    }
+
+    private fun devicesChanged(what: String, device: DeviceAnnouncement) {
+        // CDJ-3000s fight over which of them hosts this one, so it comes and goes all night.
+        if (device.deviceName == "NXS-GW") return
+        say("$what ${device.deviceName} (number ${device.deviceNumber})")
+        if (devices.isRunning && devices.currentDevices.none(::isMixer)) onAir = null
+        sendDevices()
+    }
+
+    private fun isDeck(device: DeviceAnnouncement) = device.deviceNumber in 1..6 && !isMixer(device)
+
+    private fun isMixer(device: DeviceAnnouncement) = device.deviceNumber == 33 || device.deviceName.startsWith("DJM")
+
+    private var lastDevices: Devices? = null
+
+    @Synchronized
+    private fun sendDevices() {
+        val here = if (devices.isRunning) devices.currentDevices else emptySet()
+        val now = Devices(
+            here.filter(::isDeck).map { Deck(it.deviceNumber, it.deviceName) }.sortedBy { it.n },
+            mixer = here.any(::isMixer),
+        )
+        if (now != lastDevices) hub.send(now)
+        lastDevices = now
+    }
+
+    private var tick = 0
+
+    /** The track each deck's status names, and the moment of the first status in which we saw that. */
+    private val named = HashMap<Int, Pair<DataReference?, Long>>()
+
+    private fun sendPositions() {
+        try {
+            tick++
+            val time = TimeFinder.getInstance()
+            if (!time.isRunning) return
+            val master = virtualPlayer.tempoMaster?.deviceNumber
+            for ((deck, position) in time.latestPositions) {
+                val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
+                val track = trackOn(status)
+                val since = named[deck]?.takeIf { it.first == track } ?: Pair(track, status.timestamp).also { named[deck] = it }
+                // A deck that stands still says so five times a second.
+                if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
+                val last = time.getLatestUpdateFor(deck) ?: continue
+                pos(deck, track, since.second, position, last.timestamp, tempo(status), onAir, master, System.nanoTime())
+                    ?.let(hub::send)
+            }
+        } catch (e: Exception) {
+            log.warn("positions", e)
+        }
+    }
+
+    companion object {
+        private const val TICK_MS = 25L
+
+        /** A player sends something at least every 200 ms. After this long without a word it is gone, wherever it was heading. */
+        const val SILENCE_NANOS = 1_000_000_000L
+
+        /**
+         * `heard` is when the deck last sent anything, `named` when its status first named `track`, on the same clock as `now`.
+         * A position from before that is the old track's: where that one was, and that it played.
+         */
+        fun pos(deck: Int, track: DataReference?, named: Long, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long): Pos? {
+            if (now - heard > SILENCE_NANOS || position.timestamp < named) return null
+            return Pos(deck, track?.let(::nameOf), millisAt(position, now), bpm, position.playing, onAir?.contains(deck), master == deck, Clock.seconds(now))
+        }
+
+        /** From the status packets: they carry the tempo in hundredths, the CDJ-3000's position packets only in tenths. */
+        fun tempo(status: DeviceUpdate?): Double =
+            if (status == null || status.bpm == NO_BPM) 0.0 else Math.round(status.effectiveTempo * 100) / 100.0
+
+        private const val NO_BPM = 0xffff
+
+        /** What a player that is still starting gives as its database's port. */
+        private const val NOT_READY = 0xffff
+
+        /** The track a player says it has loaded, named as beat-link's own finder names it; null when it has none. */
+        fun trackOn(status: CdjStatus): DataReference? {
+            val none = status.trackType in setOf(CdjStatus.TrackType.UNKNOWN, CdjStatus.TrackType.NO_TRACK) ||
+                status.trackSourceSlot in setOf(CdjStatus.TrackSourceSlot.UNKNOWN, CdjStatus.TrackSourceSlot.NO_TRACK) ||
+                status.rekordboxId == 0
+            return if (none) null
+            else DataReference(status.trackSourcePlayer, status.trackSourceSlot, status.rekordboxId, status.trackType)
+        }
+
+        /** A track's name in the frames: the player whose stick or disc it is on, which of the two, its number there. */
+        fun nameOf(track: DataReference) = "${track.player}/${track.slot}/${track.rekordboxId}/${track.trackType}"
+
+        /** Where the deck is now, from where it last was: beat-link's own sum, without rounding to whole milliseconds. */
+        fun millisAt(position: TrackPositionUpdate, now: Long): Double {
+            if (!position.playing) return position.milliseconds.toDouble()
+            val moved = (now - position.timestamp) / 1e6 * position.pitch
+            return maxOf(0.0, position.milliseconds + if (position.reverse) -moved else moved)
+        }
+    }
+}
+
+/**
+ * A track's data from the player that holds its stick, by whichever way beat-link gets it: the player's files, or its
+ * database. beat-link's finder for waveforms stays off: it also asks for previews, which we have no use for.
+ */
+private object BeatLinkData : TrackData<DataReference> {
+    override fun beats(track: DataReference) = BeatGridFinder.getInstance().requestBeatGridFrom(track)?.let { grid ->
+        (1..grid.beatCount).map { GridBeat(grid.getTimeWithinTrack(it).toInt(), grid.getBeatWithinBar(it)) }
+    }
+
+    override fun phrases(track: DataReference) = Anlz.phrases(ask(track, ".EXT", "PSSI"))
+
+    override fun wave(track: DataReference) = Anlz.wave(ask(track, ".2EX", "PWV7"))
+
+    /**
+     * Nobody is known to have read this over the link. beat-link does not know the tag: when it has the player's files it
+     * hands back the first tag it does not know, which is another one. But asking makes it fetch the file, and we find the
+     * tag in there ourselves. Without the files the question goes to the player's database, and the answer is the tag.
+     */
+    override fun vocal(track: DataReference): Vocal? {
+        val answer = ask(track, ".2EX", "PVDI")
+        val file = CrateDigger.getInstance().downloadDirectory.toPath()
+            .resolve("player-${track.player}-slot-${track.slot.protocolValue}-track-${track.rekordboxId}-anlz.2ex")
+        return Anlz.vocal(if (file.exists()) Anlz.sections(file.readBytes())["PVDI"] else answer)
+    }
+
+    private fun ask(track: DataReference, file: String, tag: String) =
+        AnalysisTagFinder.getInstance().requestAnalysisTagFrom(track, file, tag)
+}
