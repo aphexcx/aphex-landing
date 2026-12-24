@@ -120,7 +120,7 @@ vec2 sag(vec2 q){
 float letSolid(float ld, float z){
     float S = lmLetA.x, rb = .034*S, mid = .5*(lmLetB.x + lmLetB.y), hz = .5*(lmLetB.y - lmLetB.x);
     // faces pillowed a little, so they catch the studio's lights across their width
-    vec2 w = vec2(ld + rb - lmLetA.w*.012*S, abs(z - mid) - hz - .012*S*smoothstep(0., -.06*S, ld) + rb);
+    vec2 w = vec2(ld + rb - lmLetA.w*.012*S, abs(z - mid) - hz - .009*S*smoothstep(0., -.03*S, ld) + rb);
     return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - rb;
 }
 // distance to the letters, a point in their own frame (the logo's field finds them; its steps are 8 bits)
@@ -425,11 +425,11 @@ float crown(vec3 p){
     float thick = lmCrown.w*(1. - .55*min(z/top, 1.));
     vec2 w = vec2(abs(r - rc) - thick, p.z - top);
     float wall = min(max(w.x, w.y), 0.) + length(max(w, 0.)) - .003;
-    float side = f/N*TAU*r, s = clamp((z - top*.7)/max(tip - top*.7, .01), 0., 1.);
-    float finger = length(vec3(r - rc, side, p.z - clamp(p.z, 0., tip))) - mix(.034, .0065, sqrt(s))*min(H*4., 1.);
+    float wide = TAU*r/N, side = f*wide, s = clamp((z - top*.7)/max(tip - top*.7, .01), 0., 1.);
+    float finger = length(vec3(r - rc, side, p.z - clamp(p.z, 0., tip))) - mix(min(.028, .2*wide), .0065, sqrt(s))*min(H*4., 1.);
     float rt = R + lmCrown.z*tip*tip/max(H, .05);
     float bead = length(vec3(r - rt, side, p.z - tip)) - (.010 + .010*fract(rnd*9.1))*min(H*4., 1.);
-    return smin(smin(wall, finger, .03), bead, .012);
+    return smin(smin(wall, finger, min(.03, .25*wide)), bead, .012);
 }
 // what a drop leaves in the air: the column that jumps out of its pit, and the bead it lets go
 float jet(vec3 p, vec4 f){
@@ -448,8 +448,8 @@ float standing(vec3 p){
     for(int i = 0; i < ${FALLS}; i++){
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= .35 || f.z >= 2.85) continue;
-        vec2 e = p.xy - f.xy;
-        if(dot(e, e) < 36.*f.w*f.w) d = smin(d, jet(p, f), .02);
+        float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
+        d = e > f.w ? min(d, e) : smin(d, jet(p, f), .02);
     }
     return d;
 }
@@ -458,7 +458,7 @@ float liquid(vec3 p){
     vec4 b = texture(iChannel1, bakeUV(p.xy));
     float d = (p.z - b.x)*b.y;
     float s = standing(p)*.7;
-    return s < .2 ? smin(d, s, .045) : d;
+    return smin(d, s, .045);
 }
 // a ray against the metal: the distance along it, or -1
 float hitLiquid(vec3 ro, vec3 rd, float tEnd){
@@ -577,8 +577,8 @@ vec3 chrome(vec3 l, vec3 nl, vec3 pos, vec3 rd, bool deep){
 
 // what the metal at pos mirrors along r: the studio, or the letters, the drops and the metal that stands before it
 vec3 mirrored(vec3 pos, vec3 r, float th){
-    float dim = 1.;
-    if(r.z < .03){ dim = .55; r.z = .03 + abs(r.z)*.5; r = normalize(r); }
+    float dim = mix(.5, 1., smoothstep(-.3, .05, r.z)); // looking down it sees the pool: the studio again, darker
+    if(r.z < .03){ r.z = .03 + abs(r.z - .03)*.5; r = normalize(r); }
     vec3 c = env(r);
     // metal that stands in the way: dark, with a little of what it mirrors itself
     // (not among the spikes: their valleys are dark by their own depth)
@@ -641,11 +641,19 @@ void mainImage(out vec4 O, in vec2 fc){
         tHit = tL;
     } else if(tP > 0.){
         vec3 pos = ro + rd*tP;
-        vec2 q = pos.xy;
-        float e = clamp(tP*px/max(sqrt(-min(rd.z, -.02)), .2), .0007, .03); // about a pixel, where this ray meets the pool
-        float ld, h0, sp, x0, x1, x2, x3;
-        float h = poolH(q, ld, h0, sp, x3);
-        vec2 g = vec2(poolH(q + vec2(e, 0), x0, x1, x2, x3) - h, poolH(q + vec2(0, e), x0, x1, x2, x3) - h)/e;
+        vec2 q = pos.xy, g;
+        float ld, h0, sp, h, x0, x1, x2, x3;
+        // among the spikes the baked height is coarser than they are: a second round, from where the exact surface is
+        bool fine = lmSea.z > .004 && texture(iChannel1, bakeUV(q)).y < lmBake.z*.9;
+        for(int j = 0; j < 2; j++){
+            float e = clamp(tP*px/max(sqrt(-min(rd.z, -.02)), .2), .0007, .03); // about a pixel, where this ray meets the pool
+            h = poolH(q, ld, h0, sp, x3);
+            g = vec2(poolH(q + vec2(e, 0), x0, x1, x2, x3) - h, poolH(q + vec2(0, e), x0, x1, x2, x3) - h)/e;
+            if(!fine || j == 1) break;
+            float f1 = dot(g, rd.xy) - rd.z; // how fast the ray sinks into the metal
+            tP += clamp((pos.z - h)/max(f1, .2), -.02, .02);
+            pos = ro + rd*tP; q = pos.xy;
+        }
         vec3 n = normalize(vec3(-g*lmTune.x, 1));
         float up1 = 0.; // 1 on the crown and the jets
         if(lmCrown.y > .004 || lmFall[0].z*lmFall[0].w > 0. || lmFall[1].z*lmFall[1].w > 0. || lmFall[2].w > 0. || lmFall[3].w > 0.){
