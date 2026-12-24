@@ -1597,10 +1597,11 @@ const STEAM_VS = GLSL_MACHINE + /* glsl */ `
 attribute vec4 aRand;
 varying vec2 vQ;
 varying vec4 vS;   // seed, level, age, -
-varying vec3 vLight;
+varying vec3 vLight, vAt;   // its light, and where in the shaft it is
+uniform mat4 uCamWorld;
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vQ = position.xy; vS = vec4(0.0); vLight = vec3(0.0);
+  vQ = position.xy; vS = vec4(0.0); vLight = vec3(0.0); vAt = vec3(0.0);
   vec3 p;
   float size, lvl, age, spin;
   if (aRand.w < 0.55) {
@@ -1637,17 +1638,22 @@ void main() {
     + normCol(uEdge) * uTorch.w * 0.25 * smoothstep(0.75, 0.97, dot(normalize(p - cameraPosition), uTorch.xyz));
   vS = vec4(aRand.x * 37.0 + aRand.y * 11.0, lvl, age, 0.0);
   mv.xy += rot(spin) * position.xy * size;
+  vAt = (uCamWorld * mv).xyz;
   gl_Position = projectionMatrix * mv;
 }`;
 const STEAM_FS = GLSL_MACHINE + /* glsl */ `
 varying vec2 vQ;
 varying vec4 vS;
-varying vec3 vLight;
+varying vec3 vLight, vAt;
+uniform mat4 uHulkInv;
+uniform float uHulkOn;
 void main() {
   float r = length(vQ);
   if (r > 1.0) discard;
   float n = fbm3(vec3(vQ * 1.7 + vS.x, vS.x + uTime * 0.12 + vS.z));
   float d = smoothstep(0.28 + 0.35 * r, 0.85, n + 0.22 * (1.0 - r)) * (1.0 - r * r) * vS.y;
+  // it thins out towards the block adrift (a box in its own frame): a flat sheet would be cut by it in a straight line
+  if (uHulkOn > 0.5) d *= smoothstep(0.0, 1.3, length(max(abs((uHulkInv * vec4(vAt, 1.0)).xyz + vec3(0.0, 0.16, 0.0)) - vec3(0.93, 1.5, 0.87), 0.0)));
   // thin and lit: it adds its light and hides a little of what is behind it
   gl_FragColor = vec4(vLight * d * 0.55, d * 0.4);
 }`;

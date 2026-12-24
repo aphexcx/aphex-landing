@@ -902,3 +902,9 @@ test('the block adrift passes between us and the logo, however near we have come
   });
   assert.ok(seen > 300);
 });
+
+test('the steam thins out towards the block adrift: no flat sheet of it is cut by the block in a straight line', function () {
+  const steam = shaders().filter(function (s) { return /fbm3\(vec3\(vQ/.test(s) && /\* vS\.y;/.test(s); });
+  assert.equal(steam.length, 1, 'the steam\'s shader');
+  assert.ok(/d \*= smoothstep\([^;]*uHulkInv \* vec4\(vAt, 1\.0\)/.test(mainOf(steam[0])), 'its density goes by the distance to the block');
+});
