@@ -68,9 +68,8 @@ uniform float lmSweep;   // a light sweeps across the letters once a bar: -1 .. 
 uniform float lmRainbow; // how much of the original's rainbow film is mixed into the palette's
 uniform float lmFlow;    // how far the metal has streamed, as drawn (set by the scene: never back)
 uniform float lmThump;   // the letters thump: > 0 on the frame a bar starts (and at the drop)
-uniform float lmCalm;    // 0 .. 1: the studio's lights go down over the pool, the letters stay lit
 uniform vec4 lmCam;      // pitch from straight down, yaw, distance, look-at y
-uniform vec4 lmCamB;     // look-at x, look-at z, lens (1: the original's), roll
+uniform vec3 lmCamB;     // look-at x, look-at z, roll
 uniform vec4 lmSea;      // the swell's height, the storm's, the spikes', how far out the spikes stand
 uniform vec4 lmSpike;    // the spikes: lean to the middle, spacing, the kick in them, 1 = only on the sea's crests
 uniform vec4 lmLetA;     // the letters: half width, stand (0 lying in the pool, PI/2 upright), height of their middle, melt
@@ -83,7 +82,7 @@ uniform vec4 lmBolt;     // lightning: azimuth, strength, its shape's seed; w = 
 uniform vec4 lmOut;      // the letters' outline on the water: half width, strength; z = the light bars round the horizon;
                          // w = the live beat's phase
 uniform vec4 lmTune;     // the slope the light sees (x the real one), dust, haze, the kick's light
-uniform vec4 lmPost;     // depth of field: strength, distance in focus; the vignette, free
+uniform vec2 lmPost;     // depth of field: strength, distance in focus
 uniform vec4 lmBake;     // Buffer B: its middle in the pool; the march's step off the spikes; the highest the metal reaches
 uniform vec4 lmFall[${FALLS}];  // drops with a body: where, age (0 = it hits; its own unit), size (0: none)
 uniform vec4 lmPush[${PUSHES}]; // pushes into the ripples this frame: where, how hard, how wide
@@ -604,7 +603,7 @@ vec3 mirrored(vec3 pos, vec3 r, float th){
 void mainImage(out vec4 O, in vec2 fc){
     vec2 R = iResolution.xy;
     vec2 p = (fc - .5*R)/R.y;
-    float px = .6*lmCamB.z/R.y; // a pixel's angle
+    float px = .6/R.y; // a pixel's angle
 
     // the camera: straight down at distance 1/.6 is the original's view (the pool under pixel p is p)
     float cp = cos(lmCam.x), spt = sin(lmCam.x), cy = cos(lmCam.y), sy = sin(lmCam.y);
@@ -613,9 +612,9 @@ void mainImage(out vec4 O, in vec2 fc){
     mat2 yr = mat2(cy, sy, -sy, cy);
     fw.xy = yr*fw.xy; up.xy = yr*up.xy; rt.xy = yr*rt.xy; ro.xy = yr*ro.xy;
     ro += vec3(lmCamB.x, lmCam.w, lmCamB.y);
-    float cr = cos(lmCamB.w), sr = sin(lmCamB.w);
+    float cr = cos(lmCamB.z), sr = sin(lmCamB.z);
     p = mat2(cr, sr, -sr, cr)*p;
-    vec3 rd = normalize((rt*p.x + up*p.y)*.6*lmCamB.z + fw);
+    vec3 rd = normalize((rt*p.x + up*p.y)*.6 + fw);
     gKey = normalize(vec3(fw.x + .22*sin(lmSpin*.7), fw.y + .12*cos(lmSpin*.5), -fw.z));
 
     vec3 lo = toLet(ro), ldir = toLet(ro + rd) - lo;
@@ -683,8 +682,6 @@ void mainImage(out vec4 O, in vec2 fc){
         if(lmSea.y > .004) col += disp(aphexColB)*smoothstep(.45, 1.5, h/lmSea.y)*.16*lmLight.w;
         // where the metal is not, the pool's bare floor
         if(lmFront.x < 2.) col = mix(bareFloor(rd), col, wet);
-        // breakdowns: the studio's lights go down over the pool
-        col *= 1. - .5*lmCalm;
         // the letters hide the studio from the metal beside them
         float S = lmLetA.x;
         col *= mix(.15, 1., smoothstep(0., .14*S, ld));
@@ -778,7 +775,7 @@ void mainImage(out vec4 O, in vec2 fc){
         float lb = dot(b, L);
         col = mix(lb < lo || lb > hi ? a : b, col, smoothstep(.02, .12, me*step(.001, lmPost.x)));
     }
-    col *= mix(1., .7 + .3*pow(16.*uv.x*uv.y*(1. - uv.x)*(1. - uv.y), .2), lmPost.z);
+    col *= .7 + .3*pow(16.*uv.x*uv.y*(1. - uv.x)*(1. - uv.y), .2);
     O = vec4(col, 1);
 }
 `;
@@ -792,13 +789,13 @@ const BIG = 0.5;        // the giant letters'
 const TALL = 0.2;       // the letters' half height, of their half width
 
 const REST = {
-  // the camera: pitch from straight down, yaw, distance, what it looks at, lens, roll
-  pitch: 0.74, yaw: 0, dist: 1.5, lx: 0, ly: 0.04, lz: 0, lens: 1, roll: 0,
+  // the camera: pitch from straight down, yaw, distance, what it looks at
+  pitch: 0.74, yaw: 0, dist: 1.5, lx: 0, ly: 0.04, lz: 0,
   // the metal: the swell, the storm, the spikes and how far out they stand, their lean, the kick in them, 1 = on
   // crests only, how far apart they stand
   swell: 0.06, sea: 0, spikes: 0, reach: 2.6, lean: 0, dance: 0, crests: 0, grid: 0.05,
-  // the light the metal sees: the slope's share, lamps, horizon, oil, clouds, light bars; the lights down; bloom
-  steep: 2, lamps: 1, glow: 1, oil: 0, clouds: 0, bars: 0, calm: 0, bloom: 0.8, haze: 1, dust: 1,
+  // the light the metal sees: the slope's share, lamps, horizon, oil, clouds, light bars; bloom
+  steep: 2, lamps: 1, glow: 1, oil: 0, clouds: 0, bars: 0, bloom: 0.8, haze: 1, dust: 1,
   // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave
   size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0,
   // the great drop: its radius and how high it hangs
@@ -861,7 +858,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       shot += variant;
       break;
     case 'breakdown':
-      put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, calm: 0, stand: UP, size: again ? BIG : 0.24,
+      put({ swell: 0.05, steep: 1.25, lamps: 0.25, glow: 0.14, oil: 0.95, bars: 0.35, stand: UP, size: again ? BIG : 0.24,
         deep: again ? 0.05 : 0.24 * TALL + 0.004, lit: 0.45, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, Math.floor(b / 32)));
       // each look drifts on, slowly in and round, for as long as it stands
@@ -876,7 +873,7 @@ export function poseOf(s: Story, variant: number): { pose: Pose; shot: string } 
       put(DROP_AT);
       put({ pitch: 1.34 - 0.2 * smooth(0, 0.8, p), yaw: DROP_AT.yaw! - 1.5 * Math.pow(1 - p, 1.6), dist: 1.2 + 0.3 * smooth(0, 1, p), lz: 0.17 - 0.04 * smooth(0.6, 1, p),
         swell: 0.03 * (1 - p), steep: 1, spikes: 0.012 + (again ? 0.125 : 0.105) * Math.pow(p, 1.15) * (1 + 0.22 * Math.exp(-bar * 5)), reach: 0.5 + 2.6 * smooth(0, 0.55, p),
-        lean: 0.15 + 0.75 * p, dance: 0.5, lamps: 0.7, glow: 0.2, oil: 0.25 * (1 - p), bars: 0.5 + 0.5 * p, calm: 0.1,
+        lean: 0.15 + 0.75 * p, dance: 0.5, lamps: 0.7, glow: 0.2, oil: 0.25 * (1 - p), bars: 0.5 + 0.5 * p,
         stand: UP, size: BIG, deep: -0.2, lit: 0, giant: 0.018 + 0.115 * Math.pow(p, 0.9), high: HANG, bloom: 0.75, focus: 1.3 });
       if (s.toDrop !== null && s.toDrop < FALL) {
         const x = 1 - Math.max(0, s.toDrop) / FALL; // it falls, and the lights hold their breath
@@ -959,14 +956,14 @@ export function pourSureAt(fr: THREE.Vector3, x: number, y: number): number {
  * most over the pool the screen sees is at one of the four corners' rays (as the shader casts them). A ray that grazes
  * the pool, or looks over it, counts as reaching 4 out (the haze hides the rest).
  */
-export function seenReach(cam: THREE.Vector4, camB: THREE.Vector4, aspect: number): number {
+export function seenReach(cam: THREE.Vector4, camB: THREE.Vector3, aspect: number): number {
   const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y);
   const ox = sy * cam.z * sp + camB.x, oy = -cy * cam.z * sp + cam.w, oz = cam.z * cp + camB.y;
-  const cr = Math.cos(camB.w), sr = Math.sin(camB.w);
+  const cr = Math.cos(camB.z), sr = Math.sin(camB.z);
   let most = 0;
   for (let i = 0; i < 4; i++) {
     const x0 = (i & 1 ? 0.5 : -0.5) * aspect, y0 = i & 2 ? 0.5 : -0.5;
-    const px = (cr * x0 - sr * y0) * 0.6 * camB.z, py = (sr * x0 + cr * y0) * 0.6 * camB.z;
+    const px = (cr * x0 - sr * y0) * 0.6, py = (sr * x0 + cr * y0) * 0.6;
     // rt * px + up * py + fw before the yaw (rt = x, up = (0, cp, sp), fw = (0, sp, -cp)), then the yaw on xy
     const dx = px, dy = cp * py + sp, dz = sp * py - cp;
     const rx = cy * dx - sy * dy, ry = sy * dx + cy * dy;
@@ -1017,10 +1014,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   const list = function (n: number): THREE.Vector4[] { const r: THREE.Vector4[] = []; for (let i = 0; i < n; i++) r.push(v4()); return r; };
   const u = {
     lmSpin: { value: 0 }, lmLift: { value: 0 }, lmSweep: { value: -2 }, lmRainbow: { value: 0 }, lmFlow: { value: 0 },
-    lmThump: { value: 0 }, lmCalm: { value: 0 },
-    lmCam: { value: v4() }, lmCamB: { value: v4() }, lmSea: { value: v4() }, lmSpike: { value: v4() },
+    lmThump: { value: 0 },
+    lmCam: { value: v4() }, lmCamB: { value: new THREE.Vector3() }, lmSea: { value: v4() }, lmSpike: { value: v4() },
     lmLetA: { value: v4() }, lmLetB: { value: v4() }, lmCrown: { value: v4() }, lmRing: { value: v4() }, lmGiant: { value: v4() },
-    lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: v4() }, lmBake: { value: v4() },
+    lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: new THREE.Vector2() }, lmBake: { value: v4() },
     lmFall: { value: list(FALLS) }, lmPush: { value: list(PUSHES) }, lmPushes: { value: 0 }, lmBead: { value: list(BEADS) }, lmBeads: { value: 0 },
     lmFront: { value: new THREE.Vector3(POUR_FULL, 0, 1) },
   };
@@ -1030,6 +1027,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   let kicks = 0; // since the scene came on: each throws its splash somewhere else
   let vocal = 0;
   let boltAge = 9, boltAz = 0, boltSeed = 0;
+  let struck = 9, flash = 0; // beats since the drop (or its echo in the storm) struck, and how bright its flash was
   let wasBeads: number[] = []; // the height over the pool each timed bead had on the last frame, by its own number
   const splashes: Splash[] = [{ x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }, { x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }];
   // the picture as shown: a blend from what it showed when the chapter (or its look) changed to what is asked now,
@@ -1073,7 +1071,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   function glide(s: Story, variant: number, db: number, fresh: boolean): boolean {
     const want = poseOf(s, variant);
     const back = s.beatsIn < lastIn - 0.5; // the deck went back (a loop, a cue) inside its chapter
-    const turned = fresh || s.chapter !== lastChapter || (back && s.chapter === 'drop' && s.beatsIn < 1);
+    const turned = fresh || s.chapter !== lastChapter || (s.chapter === 'drop' && s.beatsIn < lastIn && s.beatsIn < 1);
     if (turned || back || want.shot !== lastShot) {
       leftOf = fresh ? 0 : turned || want.shot !== lastShot ? GLIDE[s.chapter] : Math.min(1, GLIDE[s.chapter]);
       leftBeats = leftOf;
@@ -1115,7 +1113,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const entered = f.t < lastT || (s.entered && s.from === null);
       lastT = f.t;
       if (entered) {
-        spinTarget = 0; rise = 0; kicks = 0; vocal = s.vocal || 0; boltAge = 9; boltAz = 0; boltSeed = 0; wasBeads = []; lastAge = [9, 9];
+        spinTarget = 0; rise = 0; kicks = 0; vocal = s.vocal || 0; boltAge = 9; boltAz = 0; boltSeed = 0; struck = 9; flash = 0; wasBeads = []; lastAge = [9, 9];
         u.lmSpin.value = 0;
         splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; });
       }
@@ -1138,7 +1136,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         o.dist * (1 + 0.04 * Math.sin(t * 0.09)) * lift,
         o.ly,
       );
-      u.lmCamB.value.set(o.lx, o.lz + 0.6 * o.sea * 0.25 * Math.sin(u.lmFlow.value * 0.5), o.lens, o.roll + o.sea * 0.5 * Math.sin(u.lmFlow.value * 0.37));
+      u.lmCamB.value.set(o.lx, o.lz + 0.6 * o.sea * 0.25 * Math.sin(u.lmFlow.value * 0.5), o.sea * 0.5 * Math.sin(u.lmFlow.value * 0.37));
       // its own exit and entrance: how far out the metal reaches, as a share of what the camera sees now (set before
       // anything below decides by it)
       const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, u.lmCamB.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
@@ -1160,8 +1158,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const sink = Math.exp(-dt * 6);
         crown.y = crown.y * sink * met < 0.002 ? 0 : crown.y * sink; ring.y = ring.y * sink * met < 0.002 ? 0 : ring.y * sink; ring.w *= sink; ring.x += 0.5 * db;
       }
-      const flash = hit >= 0 ? (inDrop ? 3.6 : 1) * Math.exp(-hit * 3) : 0;
-      if (hit >= 0 && ((inDrop && turned) || (!inDrop && a.onBar && hit < 1))) push(0, 0, 0.5 * met, 90);
+      // its flash and its push into the ripples: one a strike, and never two within a beat, however short a loop the
+      // DJ rolls on the drop
+      struck += db;
+      if (hit >= 0 && hit < 1 && struck >= 1 && (inDrop ? turned : a.onBar)) { struck = 0; flash = inDrop ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
 
       // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
       // bars since the chapter's first bar line; the drop's unit of age is a beat
@@ -1281,11 +1281,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         boltAge = 0; boltSeed = (boltSeed + 7.31) % 97;
         boltAz = -cam.y + (rnd(boltSeed, 1) < 0.5 ? -1 : 1) * (0.12 + 0.3 * rnd(boltSeed, 2));
       }
-      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5), boltSeed, flash);
+      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5), boltSeed, flash * Math.exp(-struck * 3));
       u.lmLight.value.set(o.lamps, o.glow, o.oil * (1 + 0.5 * vocal), o.clouds);
-      u.lmCalm.value = o.calm;
       u.lmTune.value.set(o.steep, o.dust, o.haze, 0.5 * kick);
-      u.lmPost.value.set(o.dof, o.focus, 1, 0);
+      u.lmPost.value.set(o.dof, o.focus);
       kit.bloom = o.bloom;
       // colour routing: some phrases mix in the original's rainbow film, and the second time round
       // (a palette with little colour of its own gets some always: oil on chrome)

@@ -180,7 +180,7 @@ test('beat: a groove\'s splashes land off the letters, over and under the H too;
 /** What the picture is made of, without what may jump on a beat by design (beads, pushes, lightning, a splash), and
  *  how far each may move in one frame of 60 (radians, pool units, shares), away from the drop's first beat. */
 const STEP: { [k: string]: number } = {
-  lmCam: 0.05, lmCamB: 0.02, lmSea: 0.09, lmLetA: 0.05, lmLetB: 0.05, lmGiant: 0.05, lmLight: 0.1, lmOut: 0.06, lmPost: 0.05, lmCalm: 0.05,
+  lmCam: 0.05, lmCamB: 0.02, lmSea: 0.09, lmLetA: 0.05, lmLetB: 0.05, lmGiant: 0.05, lmLight: 0.1, lmOut: 0.06, lmPost: 0.05,
 };
 ALL.forEach(function (from) {
   test('any chapter can follow ' + from + ': no jump but the drop\'s, nothing breaks, and it arrives where the chapter stands', function () {
@@ -252,8 +252,8 @@ test('story: odd ones: a chapter of no length, a build of two beats, a drop on t
 });
 
 /** The parts of the picture that are a pose's own values, as the uniforms carry them. */
-function carried(o: Pose): number[] { return [o.size, o.stand, o.melt, o.lamps, o.glow, o.oil, o.clouds, o.outline, o.bars, o.dof, o.focus, o.calm, o.swell, o.sea]; }
-function shownOf(u: Snap): number[] { return [u.lmLetA[0], u.lmLetA[1], u.lmLetA[3]].concat(u.lmLight, [u.lmOut[1], u.lmOut[2], u.lmPost[0], u.lmPost[1], u.lmCalm[0], u.lmSea[0], u.lmSea[1]]); }
+function carried(o: Pose): number[] { return [o.size, o.stand, o.melt, o.lamps, o.glow, o.oil, o.clouds, o.outline, o.bars, o.dof, o.focus, o.swell, o.sea]; }
+function shownOf(u: Snap): number[] { return [u.lmLetA[0], u.lmLetA[1], u.lmLetA[3]].concat(u.lmLight, [u.lmOut[1], u.lmOut[2], u.lmPost[0], u.lmPost[1], u.lmSea[0], u.lmSea[1]]); }
 
 test('story: between two chapters every value stays between where it was and where it goes', function () {
   ALL.forEach(function (from) {
@@ -290,7 +290,6 @@ test('story: a DJ loops the last two beats of the build eight times, then lets i
     t += 1 / 60; pos += BPM / 3600;
     return snapshot(s);
   };
-  const lo = poseOf(Object.assign({}, STORY_AT_REST, { chapter: 'build', p: 30 / 32, beatsIn: 30, toDrop: 2 }), 0).pose;
   for (let loop = 0; loop < 8; loop++) for (let b = 30; b < 32; b += BPM / 3600) {
     const u = frameAt(b, 'build', false), now = shownOf(u);
     assert.deepEqual(finite(u), []);
@@ -298,10 +297,18 @@ test('story: a DJ loops the last two beats of the build eight times, then lets i
     now.forEach(function (v, i) { assert.ok(Math.abs(v - prev[i]) < 0.06, 'loop ' + loop + ': value ' + i + ' jumps from ' + prev[i] + ' to ' + v); });
     prev = now;
   }
-  assert.ok(lo.lamps > 0);
   const hit = frameAt(0, 'drop', true);
   assert.equal(hit.lmGiant[3], 0);
   assert.ok(hit.lmBolt[3] > 3);
+  // and a roll of a quarter beat on the drop itself: its flash comes once a beat at most
+  let flashes = 1, was = hit.lmBolt[3], since = 0;
+  for (let roll = 0; roll < 16; roll++) for (let b = 0; b < 0.25; b += BPM / 3600) {
+    const now = frameAt(b, 'drop', false).lmBolt[3];
+    since += BPM / 3600;
+    if (now > was) { flashes++; assert.ok(since >= 0.95, 'two flashes ' + since.toFixed(2) + ' beats apart'); since = 0; }
+    was = now;
+  }
+  assert.ok(flashes >= 3 && flashes <= 5, 'flashes in four beats of rolls: ' + flashes);
 });
 
 test('story: a scene the page comes back to without enter() plays exactly as a new one', function () {
@@ -494,17 +501,17 @@ test('moves: the front spans what the camera sees: seenReach is the farthest see
     const R = function (): number { st = (st * 16807) % 2147483647; return st / 2147483647; };
     for (let n = 0; n < 300; n++) {
       const cam = new THREE.Vector4(R() * 1.5, (R() * 2 - 1) * 1.6, 0.5 + R() * 1.3, R() * 0.4 - 0.35);
-      const camB = new THREE.Vector4(R() * 0.2 - 0.1, R() * 0.13, 1, (R() * 2 - 1) * 0.05);
+      const camB = new THREE.Vector3(R() * 0.2 - 0.1, R() * 0.13, (R() * 2 - 1) * 0.05);
       const aspect = [16 / 9, 4 / 3, 21 / 9, 1][n % 4];
       // the shader's camera, built as mainImage builds it
-      const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y), cr = Math.cos(camB.w), sr = Math.sin(camB.w);
+      const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y), cr = Math.cos(camB.z), sr = Math.sin(camB.z);
       const yaw = function (v: number[]): number[] { return [cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]]; };
       const fw = yaw([0, sp, -cp]), up = yaw([0, cp, sp]), rt = yaw([1, 0, 0]), ro = yaw([0, -cam.z * sp, cam.z * cp]);
       ro[0] += camB.x; ro[1] += cam.w; ro[2] += camB.y;
       let most = 0;
       for (let i = 0; i <= 40; i++) for (let j = 0; j <= 24; j++) {
         const x0 = (i / 40 - 0.5) * aspect, y0 = j / 24 - 0.5, px = cr * x0 - sr * y0, py = sr * x0 + cr * y0;
-        const d = [0, 1, 2].map(function (k) { return (rt[k] * px + up[k] * py) * 0.6 * camB.z + fw[k]; });
+        const d = [0, 1, 2].map(function (k) { return (rt[k] * px + up[k] * py) * 0.6 + fw[k]; });
         let field = 4;
         if (d[2] < -1e-3) {
           const tp = ro[2] / -d[2];
