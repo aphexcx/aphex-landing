@@ -46,6 +46,7 @@ import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
 import { Quality } from './quality';
+import { openDecks } from './story/rehearse';
 import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
@@ -101,7 +102,7 @@ void main() {
   col.g = texture2D(tIn, uv).g;
   col.b = texture2D(tIn, uv - off).b;
   if (uRush > 0.0) {                                       // RUSH_FS: light over the picture, which stays sharp
-    vec2 e = 1.0 / vec2(textureSize(tRush, 0));            // (the mean of its neighbours takes its dither out)
+    vec2 e = 0.5 / vec2(textureSize(tRush, 0));            // (a tent over its neighbours takes its dither out)
     col += 0.25 * (texture2D(tRush, uv + e).rgb + texture2D(tRush, uv - e).rgb + texture2D(tRush, uv + vec2(e.x, -e.y)).rgb + texture2D(tRush, uv + vec2(-e.x, e.y)).rgb);
   }
   col *= uExposure;
@@ -220,10 +221,11 @@ interface Stage {
   const startT = clock.last;
   const audio = new AudioEngine();
   let demo: DemoSource | null = null;
+  const { decks, sounds } = openDecks(params, audio); // the decks on the network, or one track rehearsed (?rehearse)
   if (params.has('demo')) {
     demo = new DemoSource();
     audio.useSource(demo.ctx, demo.output);
-  } else {
+  } else if (!sounds) {
     audio.start();
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
@@ -320,7 +322,7 @@ interface Stage {
   }
 
   function report(a: AudioFrame, now: number, dt: number, shown: Shown): void {
-    const note = micText(a.micState);
+    const note = [decks.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
     const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked) : '';
@@ -335,7 +337,7 @@ interface Stage {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
-        (d ? '\n' + storyText(d.cur.clock.story) : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -378,7 +380,7 @@ interface Stage {
       a = audio.update(now, dt);
       if (stage) {
         if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
-        stage.director.update(a);
+        stage.director.update(a, decks.step(a, stage.director)); // the deck that leads, or null: the microphone
         shown = stage.draw(a, now, dt);
       }
     } catch (e) {
@@ -632,7 +634,7 @@ function setUp(restored: () => void): Stage {
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = splitLevel(h.kick, h.intensity, a.dropFlash, page.split, director.split);
+    fu.uAberr.value = splitLevel(h.beat, h.intensity, a.dropFlash, page.split, director.split);
     fu.uAspect.value = W / Math.max(1, H);
     fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
     fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered

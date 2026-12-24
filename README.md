@@ -20,6 +20,8 @@ One show tells one track's story, in chapters that follow the music. A breakdown
 | peak | the groove after a drop: the show at its fullest | 32 bars |
 | outro | the track winds down | 4 bars, from a phrase line |
 
+From the decks (see below) the chapters are the track's own: a map of them is worked out from its beat grid, its waveform and its phrases before it plays, and the page follows the deck's position in it, so it knows a drop is coming, and a cue or a loop lands in the right chapter at once. A track is one show: the one `pairing.json` names for it, else the one shown longest ago.
+
 From the microphone a show hands over to the next one on the phrase line its outro ends on. A show still in its groove 300 seconds after it came in goes to its outro too; a breakdown heard in an outro takes the story on instead. The next show is the one shown longest ago; a show that throws or does not compile is passed over. The keys win at any moment.
 
 Every show gets the story each frame as `Frame.story` and in the shaders as `uChapter`, `uChapterP`, `uBuild`, `uToDrop`, `uDrops` and `uVocal` (the clock: `src/visualizer/story.ts`; the contract: `src/visualizer/scene.ts`). A show with a story of its own declares `story` and says what plays on its drop: one of the shared drop effects (`flash-cut`, `white-out`, `zoom-punch`, `shockwave`, `glitch-burst`), the page's pick of them, or its own bang. A show without one gets the plain story (`src/visualizer/plain.ts`): it floats in the breakdown, the pace and the picture close in through the build, a drop effect plays over it with new colours, and the peak pumps harder than the groove. The first show's story begins with the first picture, not while the page is still getting its scenes ready.
@@ -31,6 +33,21 @@ A change of show is one of two moments, which set how long it is. The hand-over 
 | phrase | from one track's show to the next one's | 8 to 32 beats, bar line to bar line; each show plays the longer of its own `phrase` and `break` moves | `push`, `logo-iris`, `radial-wipe`, `zoom-through`, `glitch-slices`, `rgb-split` |
 | manual | a key or a lock | 1 beat | as phrase |
 
+### The decks
+
+When the page is opened from the deck bridge on the same Mac (`bridge/`: `http://127.0.0.1:17352/live/`), it asks the bridge for the decks, and as long as one leads, the story, the beat, the tempo, the breakdowns and the drops are its track's (`src/visualizer/story/decks.ts`). Where no microphone hears the room, the levels come from the track's waveform too. The page at any other address never looks for decks.
+
+| | Which deck leads |
+| --- | --- |
+| a mixer is on the network | the deck whose story is on the screen, until that story is told. A second deck on the air takes the lead at its own next four-bar line once the leading track is in its outro, or the leading deck is off the air or stopped; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
+| no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the leading track is in its outro |
+
+There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. Nothing off the air drives the screen: when the leading deck is off the air, stopped, or loads another track and no other deck is on, and when the bridge or the decks fall silent, the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet, or cannot be used (the console says so), plays by the microphone. A scene picked with a key stays until the next hand-over.
+
+The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop.
+
+Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
+
 ### Live visualizer keys and options
 
 Until its first click or key the page is setting up. First it gets every scene ready, so that no scene's first frame, nor a part of a scene that first shows later (a burst, a dive), holds up the picture in the show (the intro counts them: getting scenes ready: 7 of 23; meanwhile the screen shows the logo, still). The intro stays up until 12 seconds after they are ready, and a line says so if the microphone is blocked or missing. The first click or key starts the show (one made before the scenes are ready starts it once they are), which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
@@ -38,7 +55,7 @@ Until its first click or key the page is setting up. First it gets every scene r
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
-| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it |
+| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads |
 | `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once, in any chapter) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
@@ -49,6 +66,9 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 | URL option | Does |
 | --- | --- |
 | `?demo` | Feeds a silent built-in drum loop in place of the microphone, for a preview without music. The loop is one whole track of 64 bars (two minutes): 16 bars of groove, 8 of breakdown that build up, the drop and 40 bars after it, so a scene tells its whole story in it |
+| `?rehearse` | Plays a made-up track of 96 bars (under three minutes, with sound) as if a deck played it, with its map: every chapter of a story, with two breakdowns and two drops, round and round. `[` and `]` step back and on by a chapter |
+| `?rehearse=<analysis>&audio=<sound>` | The same with a real track: its analysis as the bridge's `library` writes it, and its sound (anything Chrome plays, and AIFF), both by their path on the page's own server, and only on a page served by this Mac. Without `audio` it runs in silence |
+| `&from=<chapter>` | Starts a rehearsal eight beats before that chapter first begins |
 | `?scene=<name>` | Locks one scene for good (its name in lower case, without spaces), for a preview |
 | `?look=<what>&scene=<a>,<b>` | Plays one kind of change again and again between scenes a and b (on a phrase line, 8 beats after the last one ends), in place of the automatic changes, for a preview: `<what>` is a moment (`phrase`, `manual`, or `drop`, `break`, `return`, for which the scenes still have moves though the page itself no longer changes the show there: the scenes' own exits and entrances play), a hand-over of the set by name (it alone), or `calloff` (a breakdown's change called off at 60%) |
 | `?hud` | Keeps the stats overlay shown, for a preview |
@@ -120,7 +140,7 @@ Swap the roles, following the same order as above: verify `aphex.dj` in your acc
 
 - Horizon (`src/visualizer/scenes/horizon.ts`): the eclipse's lensed ring and disc band are after the look of 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (the look only; no code from it).
 - Black Hole (`src/visualizer/scenes/black-hole.ts`): ported from 'Kerr Newman Black Hole' by baopinsui, https://www.shadertoy.com/view/wXdfzj (its header names https://github.com/baopinshui/NPGS, which is GPL-3.0).
-- Iso City (`src/visualizer/scenes/iso-city.ts`) is ported from [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali.
+- Iso City (`src/visualizer/scenes/iso-city.ts`) began as a port of [Genuary 2025 day 5](https://www.shadertoy.com/view/X3KcWR) by Kali; his fractal is the plan its city stands on.
 - Nixie (`src/visualizer/scenes/nixie.ts`): ported from 'NIXIE' by objreader, https://www.shadertoy.com/view/NfSyWz.
 - Live visualizer scene **Chillwave Planet** (`src/visualizer/scenes/chillwave-planet.ts`) is ported from [chillwave planet](https://www.shadertoy.com/view/ftV3zK) by z0rg (Shadertoy).
 - Solines (`src/visualizer/scenes/solines.ts`) is ported from [Solines](https://www.shadertoy.com/view/MtBGRt) by poljere (Pol Jeremias).
