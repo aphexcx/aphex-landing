@@ -139,13 +139,13 @@ function cubes(): DancingCubes {
   Math.random = function () { return 0; };
   try { const s = new DancingCubes(); s.resize(1920, 1080); s.enter(); return s; } finally { Math.random = r; }
 }
-interface Play { length?: number; bpm?: number; dt?: number; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number) => void; more?: Partial<Story>; variant?: number; at?: number; origin?: number }
+interface Play { length?: number; bpm?: number; dt?: number; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number) => void; more?: Partial<Story>; variant?: number; at?: number; origin?: number; loud?: boolean }
 /** Plays `beats` of a chapter from `from`, 60 frames a second; `each` sees every frame. Returns the beat it got to. */
 function play(s: DancingCubes, chapter: Chapter, from: number, beats: number, o: Play = {}): number {
   const bpm = o.bpm || 140, dt = o.dt || 1 / 60, per = dt * bpm / 60, n = Math.round(beats / per);
   for (let i = 0; i < n; i++) {
     const inn = (o.at || 0) + i * per, beat = from + i * per;
-    s.update(Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown', o.origin), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
+    s.update(Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown' && !o.loud, o.origin), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
       variant: o.variant === undefined ? 0 : o.variant, story: tell(chapter, inn, o.length || beats, Object.assign({ entered: i === 0 }, o.more)) }, AT_REST, o.change ? o.change(inn) : {}) as Frame);
     if (o.each) o.each(inn);
   }
@@ -212,6 +212,44 @@ for (const row of ROWS_IN) test('Dancing Cubes, every chapter: ' + row.name, fun
  * the frame before (fast is fine, a jump is not), and how much its size changes in a frame; both as shares of the
  * picture's height. And the worst step of the logo's width.
  */
+/** All the light there is in the beams, and the letters' and the cubes' mean colour: what a reader of the uniforms would miss. */
+function beams(s: DancingCubes): number { let e = 0; for (let i = 11; i < s.beamAt.length; i += 12) e += s.beamAt[i]; return e; }
+function hue(s: DancingCubes, from: number, to: number): number { let h = 0; for (let i = from; i < to; i++) h += s.cubes[i * STRIDE + 8]; return h / (to - from); }
+/** Nothing seen switches in one frame: every number of the light and the camera a frame apart, between two beats. */
+function smooth(s: DancingCubes, step: () => void, what: string): void {
+  const skip = ['cubes', 'uWave', 'uDust', 'uShadowMat', 'uMove'], // (uMove: a front's width means nothing at 0; what it does to a cube is tested below)
+    x = read(s), b = beams(s), h = [hue(s, 0, NE), hue(s, NE, s.N)];
+  step();
+  const y = read(s);
+  for (const k of Object.keys(x)) if (!skip.includes(k)) x[k].forEach(function (v, i) { assert.ok(Math.abs(y[k][i] - v) < (/Pos|camera/.test(k) ? 0.15 : 0.06) * Math.max(1, Math.abs(v)), what + ': ' + k + '[' + i + '] steps from ' + v.toFixed(3) + ' to ' + y[k][i].toFixed(3)); });
+  assert.ok(Math.abs(beams(s) - b) < 0.25 * Math.max(0.5, b), /* (the kick's own fall is 0.18 a frame) */ what + ': the beams step from ' + b.toFixed(2) + ' to ' + beams(s).toFixed(2));
+  [hue(s, 0, NE), hue(s, NE, s.N)].forEach(function (v, i) { assert.ok(Math.abs(v - h[i]) < 0.06, what + ': the colours step from ' + h[i].toFixed(2) + ' to ' + v.toFixed(2)); });
+}
+const FRAME = 1 / 60 * 140 / 60; // a frame at 140 BPM, in beats
+test('Dancing Cubes: no light and no colour switches in one frame, as chapters change between two beats and as a phrase begins', function () {
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to || to === 'drop') continue; // (only a drop may hit at once)
+    const s = cubes();
+    play(s, from, 16.3, 2, { length: 32, at: from === 'drop' ? 0 : 24, loud: true }); // (the sound's own level is the page's to smooth)
+    smooth(s, function () { play(s, to, 18.3 + FRAME, FRAME, { length: 32, at: 5, more: { from }, loud: true }); }, from + ' to ' + to);
+  }
+  for (const ch of ['groove', 'peak'] as Chapter[]) {
+    const s = cubes();
+    play(s, ch, 30, 2 - 0.01, { length: 64, variant: 3 });
+    smooth(s, function () { play(s, ch, 32, FRAME, { length: 64, at: 2, variant: 4 }); }, ch + ', a new phrase');
+  }
+});
+test('Dancing Cubes: its own exit fades what is in the air, first frame and last, and leaves the logo alone', function () {
+  for (const ch of CHAPTERS) {
+    const s = cubes(), at0 = ch === 'drop' ? 0.4 : 24, move = function (v: number): Play { return { length: 32, change: function () { return { exit: v, moment: 'break', own: true, moveBeats: 8 }; } }; };
+    play(s, ch, 16.3, 2, { length: 32, at: at0 });
+    smooth(s, function () { play(s, ch, 18.3 + FRAME, FRAME, Object.assign({ at: at0 + 2 }, move(0.005))); }, ch + ', the exit begins');
+    play(s, ch, 18.4, 0.2, Object.assign({ at: at0 + 2 }, move(0.99)));
+    smooth(s, function () { play(s, ch, 18.6 + FRAME, FRAME, Object.assign({ at: at0 + 2.2 }, move(1))); }, ch + ', the exit ends');
+    assert.equal(beams(s), 0, ch + ': beams are left');
+  }
+});
+
 const LIGHTS = ['sun', 'lamp', 'back', 'lit', 'edge', 'haze', 'water', 'horizon', 'stars', 'crack', 'field', 'bloom', 'air', 'halo', 'studio', 'above', 'lw', 'ld', 'fogA'] as const;
 function steps(s: DancingCubes, from: Chapter, to: Chapter, beats = 5): { move: number; grow: number; logo: number } {
   let beat = play(s, from, 16.3, 2, { length: 32, at: 18 });

@@ -210,10 +210,15 @@ export interface Pose {
   air: number; halo: number;
   /** The lamps over the first cube; how far the sky's light comes from straight above. */
   studio: number; above: number;
+  /** The beams of light, each kind by its own measure: over the first cube, out of the cracks, through the burst, over the keys. */
+  cone: number; blades: number; rays: number; keys: number;
+  /** The dust in the light; how the picture shakes; how much the kick moves the logo and the bar's light runs through it. */
+  dust: number; shake: number; beat: number;
 }
 const REST: Pose = {
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 53.13, lx: 0, ly: 0, ld: HOME, lw: 3, lyaw: 0, ltilt: 0,
   sun: 0.25, lamp: 1, back: 1, lit: 1, edge: 1, haze: 1, water: 0, horizon: 0, stars: 0, fogA: 1, fogB: FAR + 1, crack: 0, field: 0, bloom: 0.8, air: 1, halo: 1, studio: 0, above: 0,
+  cone: 0, blades: 0, rays: 0, keys: 0, dust: 1, shake: 0, beat: 1,
 };
 const KEYS_OF = Object.keys(REST) as Array<keyof Pose>;
 
@@ -246,13 +251,13 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
   switch (s.chapter) {
     case 'intro': {
       const t = introSteps(s), q = clamp01(b / (t.out * 1.12)), fill = introFill(s);
-      out.ld = HOME * Math.exp(-2.85 * (1 - q * q * (3 - 2 * q)));
+      out.ld = HOME * Math.exp(-3.3 * (1 - q * q * (3 - 2 * q)));
       out.z = -(HOME - out.ld);
       out.lyaw *= q; out.ltilt = lerp(0.42, out.ltilt, ease(q * 1.4));
-      out.lamp = lerp(0.12, 1, fill); out.back = lerp(0, 1, fill); out.haze = lerp(0.12, 1, fill); out.edge = lerp(0.2, 1, fill); out.lit = lerp(0.1, 1, ease((q - 0.25) * 1.8));
+      out.lamp = lerp(0.12, 1, fill); out.back = lerp(0, 1, fill); out.haze = lerp(0.12, 1, fill); out.edge = lerp(0.2, 1, fill); out.lit = ease((q - 0.2) * 1.8);
       out.sun = lerp(1.3, 0, ease(q)); out.fogB = lerp(8, FAR + 1, ease(fill * 1.5)); out.bloom = lerp(0.6, 0.8, q);
-      out.studio = 1 - ease((b - t.all) / Math.max(1, t.out - t.all)); out.above = 1 - fill;
-      out.air = lerp(0.12, 1, fill); out.halo = ease((b - t.all) / Math.max(1, t.out - t.all));
+      out.studio = 1 - ease((b - t.all) / Math.max(1, t.out - t.all)); out.above = 1 - fill; out.cone = 1 - ease((b - t.row) / Math.max(1, t.out - t.row)); out.dust = lerp(0.25, 1, fill);
+      out.air = lerp(0.12, 1, fill); out.halo = ease((b - lerp(t.all, t.out, 0.5)) / Math.max(1, 0.7 * (t.out - t.all)));
       break;
     }
     case 'groove':
@@ -267,7 +272,7 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
     case 'breakdown':
       out.y = 0.35 * w(64); out.x = 0.3 * w(88, 0.2); out.z = 0.4; out.pitch = 0.1 + 0.05 * w(72, 0.6); out.roll = 0.06 * w(80); out.fov = 50;
       out.ld = 6.1; out.lw = wide(0.32); out.ly = -0.25 + 0.12 * w(32); out.lyaw = 0.3 * w(64);
-      out.water = 1; out.lamp = 0.12; out.back = 0.8; out.sun = 1 + 0.3 * more; out.edge = 0.25; out.haze = 0.4; out.fogA = 2; out.fogB = 20; out.bloom = 0.9;
+      out.water = 1; out.beat = 0; out.dust = 1.6; out.lamp = 0.12; out.back = 0.8; out.sun = 1 + 0.3 * more; out.edge = 0.25; out.haze = 0.4; out.fogA = 2; out.fogB = 20; out.bloom = 0.9;
       break;
     case 'build': {
       const l = laid(p), up = ease(p * 1.1);
@@ -276,12 +281,14 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       const back = ease(p * 4);
       out.ld = lerp(6.1, 12.5, back); out.lw = wide(lerp(0.32, 0.9, ease((l - 0.62) / 0.3))); out.ly = lerp(-0.25, 0.9, back) * (1 - ease((l - 0.62) / 0.3));
       out.lyaw *= 1 - p; out.ltilt *= 1 - p;
+      out.shake = p * p; out.blades = ease((p - 0.3) / 0.6) * (0.35 + p); out.beat = ease(p * 3); out.dust = 1.6 - 0.6 * p;
       out.water = 1 - ease(p * 2.2); out.haze = 0.5 + 2.2 * l; out.sun = lerp(1, 0.16, ease(p * 1.15)); out.lamp = lerp(0.3, 0.34, p); out.back = 0.8; out.edge = lerp(0.3, 0.55, p);
       out.crack = ease((p - 0.12) / 0.75) * (0.5 + 0.9 * p); out.air = lerp(1, 0.6, p); out.fogA = lerp(2, 8, p); out.fogB = lerp(20, 34, ease(p * 2)); out.bloom = 0.85;
       break;
     }
     case 'drop': {
       const hit = Math.exp(-b * 1.4);
+      out.rays = Math.exp(-b * 1.1); out.shake = 1.4 * Math.exp(-b * 1.2);
       out.fov = 53 + 17 * hit; out.z = -0.5 + 1.3 * ease(b / 16); out.roll = 0.05 * w(32) * (1 - hit);
       out.ld = 8.6 - 1.2 * hit; out.lw = wide(0.88 + 0.05 * more); out.lyaw = 0.09 * w(16); out.ltilt = 0.05 * w(12, 0.3);
       out.sun = 0.6; out.lamp = 0.55; out.back = 1; out.haze = 1; out.bloom = 0.62; out.stars = 1; out.horizon = 0.5 * ease((b - 4) / 10); out.fogA = 4; out.fogB = 34;
@@ -294,6 +301,7 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       out.sun = 1.1; out.lamp = 0.5; out.back = 2; out.haze = 1.1; out.stars = 1; out.horizon = 1; out.field = 1; out.fogA = 8; out.fogB = 42; out.bloom = 0.85;
       break;
     case 'outro':
+      out.keys = 1;
       out.y = 0.35 + 0.15 * w(64); out.x = 0.8 * w(96); out.pitch = -0.12; out.roll = 0.02 * w(64); out.fov = 52;
       out.ld = 11; out.lw = wide(0.36); out.ly = 1.15; out.lyaw = 0.14 * w(64); out.ltilt = 0.03 * w(48, 0.3);
       out.sun = 0.4; out.lamp = 0.22; out.back = 1.5; out.haze = 0.5; out.stars = 0.8; out.horizon = 0.4; out.field = 1; out.fogA = 6; out.fogB = 34; out.edge = 0.5; out.bloom = 0.8;
@@ -384,7 +392,7 @@ uniform vec3 uLogoPos, uLogoX, uLogoY, uLogoZ, uLampPos;
 uniform vec4 uLight;    // sun, lamp, the logo's light, the edges' glow
 uniform vec4 uWall;     // the light in the cracks, how much of a field, how the logo is lit, half its width
 uniform float uPix, uWave;
-uniform vec2 uStudio;    // the lamps of the intro; how dark the bodies are under them
+uniform vec3 uStudio;    // the lamps of the intro; how dark the bodies are under them; how far the bar's light shows in the letters
 vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 vec2 onLogo(vec3 p) { vec3 d = p - uLogoPos; return vec2(dot(d, uLogoX), dot(d, uLogoY)) / uWall.w; }
 
@@ -401,11 +409,10 @@ float sunlit(vec3 p, vec3 n) {
 }
 float ggx(float nh, float r) { float a2 = sq(r * r); return a2 / (PI * sq(nh * nh * (a2 - 1.0) + 1.0)); }
 
-// the logo's three colours: every one reads as light
+// the logo's three colours (0, 1, 2, and what lies between them): every one reads as light
 vec3 letterCol(float h) {
-  float i = mod(floor(h + 0.5), 3.0);
   vec3 b = uColB / max(max(uColB.r, max(uColB.g, uColB.b)), 0.05);
-  return i < 0.5 ? uColA : i < 1.5 ? mix(uColA, b, 0.62) : mix(b, vec3(1.0), 0.25);
+  return h < 1.0 ? mix(uColA, mix(uColA, b, 0.62), h) : mix(mix(uColA, b, 0.62), mix(b, vec3(1.0), 0.25), min(h - 1.0, 1.0));
 }
 
 // what stands on a cube's face: a frame, a grid of nine, rings, rivets; .x: a groove, .y: a plate a little apart
@@ -504,6 +511,7 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, float px, float edge, vec3 tint) {
   float into = 0.35 + 0.65 * (0.5 + 0.5 * N.y);
   vec3 deep = exp(-t * (0.5 + 1.2 * vR.y) * (1.25 - tint / max(max(tint.r, max(tint.g, tint.b)), 0.05)));
   vec3 col = through * deep * 1.25;
+  col += tint * 0.22 * (1.0 - smoothstep(0.03, 0.10, vR.y)) * into * uLight.x; // a crumb is all white edges
   col += tint * (0.05 + 0.10 * cl * into + 0.6 * sq(l2 * l2) + 0.10 * l2) * uLight.x * 1.3;
   col += mix(tint, vec3(1.0), 0.45) * (0.16 * farEdge * (0.4 + l2) + 0.05 * crack * into) * uLight.x;
   float net = web(vW.xz * 0.8 + vW.y * 0.3, uTime * 0.7);
@@ -537,7 +545,7 @@ void main() {
     float front = smoothstep(0.5, 0.95, dot(N, uLogoZ));
     c = mix(c, vec3(1.0), 0.18 * front);
     float wv = exp(-sq((lq.x * 2.5 - uWave) * 1.6));
-    col = c * (0.24 + 0.62 * front - 0.30 * edge * front + 0.20 * uKick + 0.40 * wv) * (0.82 + 0.30 * vR.x) * (0.85 + vC.y);
+    col = c * (0.24 + 0.62 * front - 0.30 * edge * front + 0.20 * uKick + 0.40 * wv * uStudio.z) * (0.82 + 0.30 * vR.x) * (0.85 + vC.y);
     vec3 R = reflect(V, N);
     float fr = 0.05 + 0.95 * pow(max(1.0 - max(dot(-V, N), 0.0), 0.0), 5.0);
     vec3 h = normalize(uSunDir - V * 1.0001);
@@ -858,13 +866,16 @@ export class DancingCubes implements Scene {
   private grown = new Float32Array(NE).fill(1);       // a cube that begins again at the far end grows out of nothing
   private share = [1, 0, 0, 0]; private waves = [1, 0, 0, 0]; private curl = 0; private risen = 0; private tall = 0;
   private dance = [0, 0, 0, 0];
+  private route = 0;                                  // which colour each family has: it goes round, a step a phrase
+  private laidTo = 0;                                 // how much of the wall stood last
+  private bang = 0;
   private bars = new Steps(); private quarters = new Steps(); private slides = new Steps();
   private layerC = new Float32Array(64); private layerS = new Float32Array(64); private layerQ = new Float32Array(128);
-  private keyAge = new Float32Array(KEYS); private keyVel = new Float32Array(KEYS);
+  private keyAge = new Float32Array(KEYS * 2); private keyVel = new Float32Array(KEYS * 2); // each key's last two strokes
   private C = new THREE.Vector3(); private X = new THREE.Vector3(1, 0, 0); private Y = new THREE.Vector3(0, 1, 0); private Z = new THREE.Vector3(0, 0, 1);
   private F = new THREE.Vector3(0, 0, -1); private LQ = new THREE.Quaternion();
   private q0 = new THREE.Quaternion(); private v0 = new THREE.Vector3(); private v1 = new THREE.Vector3(); private m4 = new THREE.Matrix4();
-  private beamAt = new Float32Array(BEAMS * 12); private beams = 0;
+  readonly beamAt = new Float32Array(BEAMS * 12); private beams = 0;
 
   private buffer = new THREE.InstancedInterleavedBuffer(this.cubes, STRIDE);
   private beamBuffer = new THREE.InstancedInterleavedBuffer(this.beamAt, 12);
@@ -883,7 +894,7 @@ export class DancingCubes implements Scene {
     uMove: { value: new THREE.Vector3(0, 0.5, 0) },
     uLogoPos: { value: this.C }, uLogoX: { value: this.X }, uLogoY: { value: this.Y }, uLogoZ: { value: this.Z },
     uLampPos: { value: new THREE.Vector3() }, uLight: { value: new THREE.Vector4(0, 1, 1, 1) }, uWall: { value: new THREE.Vector4(0, 0, 1, 1.5) },
-    uPix: { value: 0.001 }, uHalo: { value: 1 }, uStudio: { value: new THREE.Vector2(0, 1) }, uWave: { value: 0 }, uEnv: { value: this.envRt.texture }, uShadow: { value: null as THREE.Texture | null }, uShadowMat: { value: new THREE.Matrix4() },
+    uPix: { value: 0.001 }, uHalo: { value: 1 }, uStudio: { value: new THREE.Vector3(0, 1, 1) }, uWave: { value: 0 }, uEnv: { value: this.envRt.texture }, uShadow: { value: null as THREE.Texture | null }, uShadowMat: { value: new THREE.Matrix4() },
     uDust: { value: new THREE.Vector4(0, 0, 1, 1) },
   }, U);
 
@@ -994,7 +1005,7 @@ export class DancingCubes implements Scene {
     // (the director may come back to it without enter(): its clock then starts again, and so does all of it)
     const first = this.fresh || t < this.lastT, s = this.hear(f.story, first), ch = s.chapter, bIn = s.beatsIn;
     this.lastT = t;
-    if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.since = Infinity; }
+    if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = this.bang = this.laidTo = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.since = Infinity; }
     this.fresh = false;
     this.clock += step;
     // the beat, on the music's clock: a push that is there on the beat and gone before the next
@@ -1029,6 +1040,9 @@ export class DancingCubes implements Scene {
     this.risen = g(this.risen, ch === 'peak' ? 1 : 0, ch === 'outro' ? 16 : 6);
     this.tall = ease(this.risen) * (s.drops > 1 ? 1.25 : 1);
 
+    const wantHue = ((Math.floor(num(f.variant, 0)) % 3) + 3) % 3, ahead = (((wantHue - this.route) % 3) + 3) % 3;
+    this.route = first || ahead <= step / 4 ? wantHue : (this.route + step / 4) % 3;
+
     // ---- The camera, the logo's place, the light ----
     poseOf(s, look, this.clock, this.aspect, this.want);
     const P = this.pose, W = this.want, Lf = this.left;
@@ -1043,7 +1057,8 @@ export class DancingCubes implements Scene {
       for (const k of KEYS_OF) P[k] = lerp(Lf[k], W[k], got);
     }
     this.rise = (this.rise + step * (0.02 + 0.05 * clamp01(this.pose.water))) % 40; // (every mote rises a whole number of times in that)
-    this.place(P, pos, hit, int, ch, clamp01(s.p), num(a && a.dropFlash, 0));
+    this.place(P, pos, hit, int);
+    if (P.keys > 0) this.play(pos);
 
     // ---- The cubes ----
     if (changed) {
@@ -1063,15 +1078,14 @@ export class DancingCubes implements Scene {
     this.lastStep = step;
     this.chapter = ch; this.lastIn = bIn;
     this.buffer.needsUpdate = true;
-    this.shine(f, s, hit);
-    this.paint(f, s, a, hit, int);
+    this.shine(f, hit);
+    this.paint(f, s, a, hit, int, step);
     this.passes(first);
   }
 
   /** The camera from the pose, and the logo ahead of it. */
-  private place(P: Pose, pos: number, hit: number, int: number, ch: Chapter, p: number, flash: number): void {
-    const cam = this.camera, kick = ch === 'breakdown' ? 0 : hit * int;
-    const shake = ch === 'build' ? p * p * 0.035 * hit : ch === 'drop' ? 0.05 * flash * hit : 0;
+  private place(P: Pose, pos: number, hit: number, int: number): void {
+    const cam = this.camera, kick = hit * int * P.beat, shake = 0.035 * P.shake * hit;
     // over the sea the eye rides the waves: up a crest, down into the trough, never into the cubes
     let ride = 0;
     const open = this.tall * (1 - this.curl);
@@ -1149,7 +1163,7 @@ export class DancingCubes implements Scene {
     const p = this.plan, S = this.drawn, C = this.C, X = this.X, Y = this.Y, Z = this.Z;
     const bass = Math.min(1.2, num(a && a.bass, 0)), mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const lvl = [bass, mid, high], dance = 0.3 + 0.7 * int, t = num(f.t, 0);
-    const bar = Math.floor(pos / 4), barX = pos / 4 - bar, phrase = Math.floor(pos / 16) % 4096, phr = pos / 16 - Math.floor(pos / 16);
+    const bar = Math.floor(pos / 4), barX = pos / 4 - bar, phrase = Math.max(-9, Math.floor(pos / 16) % 4096), phr = pos / 16 - Math.floor(pos / 16);
     const D = this.dance, calm = fill >= 1;
     // whole layers turn, half a turn a bar, one this way, the next that way; rows slide by a cell; every cube turns
     const turns = this.bars.go(bar, barX * 2, calm && this.look === 1 && s.chapter === 'groove') * Math.PI;
@@ -1164,7 +1178,7 @@ export class DancingCubes implements Scene {
     }
     // a quarter turn about its family's axis
     const qs = Math.sin(quarter / 2), qc = Math.cos(quarter / 2);
-    const hw = this.pose.lw / 2, hh = hw * 0.25, route = f.variant ? (f.variant % 3) : 0;
+    const hw = this.pose.lw / 2, hh = hw * 0.25, route = this.route, taken = ease(phr * 8);
     const barRing = barX * 26, barAmp = (1 - barX) * clamp01(barX / 0.06), phrRing = phr * 34, phrAmp = (1 - phr) * clamp01(phr / 0.03);
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, len = p.len[i];
@@ -1190,7 +1204,7 @@ export class DancingCubes implements Scene {
       cl = clamp01(cl / 1.1); cl = cl * cl * (3 - 2 * cl);
       let half = Math.min(0.1 + e * 0.6, 0.45) * cl - 0.11 * (1 - cl);
       half *= this.grown[i];
-      const lead = ((i * 7 + phrase * 13) % 10) < 3 ? 1 : 0.22; // some of them lead, others each phrase
+      const lead = lerp(((i * 7 + (phrase + 9) * 13) % 10) < 3 ? 1 : 0.22, ((i * 7 + (phrase + 10) * 13) % 10) < 3 ? 1 : 0.22, taken); // some of them lead, others each phrase
       let glow = (0.35 * lvl[fam] + (fam === 0 ? 0.8 * hit : 0)) * int * lead + 1.1 * shell + 0.8 * big;
       // the hats' cubes hop off the beat, the kick's jump outwards on it
       if (fam === 0) { const j = 0.07 * hit * int; x += x * j / (1 + Math.abs(x)); y += y * j / (1 + Math.abs(y)); }
@@ -1228,7 +1242,7 @@ export class DancingCubes implements Scene {
   private wall(T: Float32Array, s: Story, ph: number, hit: number): void {
     const p = this.plan, n = lengthOf(s, 32), pr = clamp01(s.p);
     const beatP = 1 / n, shoved = pr + ((1 - Math.pow(1 - ph, 3)) - ph) * beatP * 0.45; // more of them land on the beat
-    const L = laid(shoved), fly = Math.min(0.3, Math.max(0.05, 6 / n));
+    const L = this.laidTo = laid(shoved), fly = Math.min(0.3, Math.max(0.05, 6 / n));
     const end = clamp01((pr - 0.8) / 0.2), press = end * end, sink = ease((pr - 0.35) / 0.5);
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, turn = p.turn[i], r = p.rnd[i];
@@ -1299,7 +1313,6 @@ export class DancingCubes implements Scene {
     const p = this.plan, S = this.drawn, tall = this.tall, floor = s.chapter === 'outro', depth = NZ * SP;
     const mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const ringPh = pos / 4 * TAU, beatN = Math.floor(pos), curl = this.curl, bx = clamp01((pos - beatN) / 0.6), hop = 4 * bx * (1 - bx);
-    if (floor) this.play(pos);
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, r = p.rnd[i];
       const x0 = (p.gx[i] - NX / 2 + 0.5) * SP;
@@ -1319,8 +1332,8 @@ export class DancingCubes implements Scene {
       }
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
-        const key = Math.floor(p.gx[i] / KEY), age = this.keyAge[key] - Math.max(0, 2 - z0) * 0.022, v = this.keyVel[key];
-        if (age > 0 && v > 0) { const e = (1 - Math.exp(-age * 14)) * Math.exp(-age * 1.1) * v; h -= 0.3 * e; glow += 2.4 * e; }
+        const e = this.pressed(Math.floor(p.gx[i] / KEY), z0);
+        if (e > 0) { h -= 0.3 * e; glow += 2.4 * e; }
         if (p.gx[i] % KEY === 0) h -= 0.05; // the gap between two keys
       }
       // it leans with the water (half the angle, the way a quaternion wants it)
@@ -1351,6 +1364,16 @@ export class DancingCubes implements Scene {
     });
   }
 
+  /** How far key k is down at z, 0..1. */
+  private pressed(k: number, z: number): number {
+    let e = 0;
+    for (let j = k; j < 2 * KEYS; j += KEYS) { // its last two strokes: a new one does not cut the one before
+      const age = this.keyAge[j] - Math.max(0, 2 - z) * 0.022, v = this.keyVel[j];
+      if (age > 0 && v > 0) e = Math.max(e, (1 - Math.exp(-age * 14)) * Math.exp(-age * 1.1) * v);
+    }
+    return e;
+  }
+
   /** The tune the floor plays: a note on every half beat, a chord on the beat; which keys are down, and since when. */
   private play(pos: number): void {
     const A = this.keyAge, V = this.keyVel;
@@ -1359,7 +1382,7 @@ export class DancingCubes implements Scene {
     for (let n = now - 9; n <= now; n++) {
       const age = pos - n / 2, on = ((n % 2) + 2) % 2 === 0, bar = Math.floor(n / 8), st = ((n % 8) + 8) % 8;
       const root = [0, 5, 3, 7][((bar % 4) + 4) % 4], up = [0, 2, 4, 6, 7, 6, 4, 2][st] + (((bar % 8) + 8) % 8 > 3 ? [0, 1, 0, 2, 0, 1, 0, -1][st] : 0);
-      const put = function (k: number, v: number): void { const q = ((k % KEYS) + KEYS) % KEYS; if (age < A[q]) { A[q] = age; V[q] = v; } };
+      const put = function (k: number, v: number): void { const q = ((k % KEYS) + KEYS) % KEYS; if (age < A[q]) { A[q + KEYS] = A[q]; V[q + KEYS] = V[q]; A[q] = age; V[q] = v; } };
       put(KEYS / 2 - 5 + root + up, on ? 0.8 : 0.55);
       if (st === 0) { put(KEYS / 2 - 9 + root, 1); put(KEYS / 2 + 5 + root, 0.7); }
       if (st === 4) { put(KEYS / 2 - 7 + root, 0.8); }
@@ -1369,7 +1392,7 @@ export class DancingCubes implements Scene {
   /** The logo's own cubes. */
   private letters(T: Float32Array, f: Frame, s: Story, hit: number, int: number, ph: number, pos: number): void {
     const vx = this.plan.voxels, C = this.C, X = this.X, Y = this.Y, Z = this.Z, Q = this.LQ, V = this.pose.lw / 75;
-    const ch = s.chapter, b = Math.max(0, num(s.beatsIn, 0)), t = num(f.t, 0), kick = ch === 'breakdown' ? 0 : hit * int;
+    const ch = s.chapter, b = Math.max(0, num(s.beatsIn, 0)), t = num(f.t, 0), kick = hit * int * this.pose.beat;
     const st = introSteps(s), ice = ch === 'breakdown' ? 1 : ch === 'build' ? 1 - ease(clamp01(s.p) * 3) : 0;
     const bar = Math.floor(pos / 4), barX = pos / 4 - bar;
     const loose = ch === 'drop' ? 1 - ease(b / 1.7) : 0;
@@ -1423,45 +1446,46 @@ export class DancingCubes implements Scene {
     }
   }
 
+  /** How far its own exit or entrance has it away from its usual picture: 0 at home, 1 gone. */
+  private away(f: Frame): number { return f.own ? clamp01(f.exit > 0 ? f.exit : 1 - f.arrive) : 0; }
+
   /** The beams of light. */
-  private shine(f: Frame, s: Story, hit: number): void {
-    const ch = s.chapter, B = this.beamAt, A = f.colors.a, Bc = f.colors.b, t = num(f.t, 0), b = Math.max(0, num(s.beatsIn, 0)), pr = clamp01(s.p);
+  private shine(f: Frame, hit: number): void {
+    const P = this.pose, B = this.beamAt, A = f.colors.a, Bc = f.colors.b, t = num(f.t, 0), stay = 1 - this.away(f);
     let n = 0;
     const put = function (x0: number, y0: number, z0: number, w0: number, x1: number, y1: number, z1: number, w1: number, k: number, e: number): void {
+      e *= stay; // its own exit takes them with the cubes
       if (n >= BEAMS || !(e > 0.001)) return;
       const o = n++ * 12;
       B[o] = x0; B[o + 1] = y0; B[o + 2] = z0; B[o + 3] = w0; B[o + 4] = x1; B[o + 5] = y1; B[o + 6] = z1; B[o + 7] = w1;
       B[o + 8] = lerp(A.r, Bc.r, k); B[o + 9] = lerp(A.g, Bc.g, k); B[o + 10] = lerp(A.b, Bc.b, k); B[o + 11] = e;
     };
     const h = function (i: number): number { const x = Math.sin(i * 91.17) * 43758.5453; return x - Math.floor(x); };
-    if (ch === 'intro') {
-      // the lamp the first cube drops into
-      const e = 1 - ease((b - introSteps(s).row) / Math.max(1, introSteps(s).out - introSteps(s).row));
-      put(this.C.x, this.C.y + 0.75, this.C.z - 0.12, 0.03, this.C.x, this.C.y - 0.35, this.C.z - 0.12, 0.2, 0.3, 0.5 * e);
-    }
-    const water = this.pose.water;
+    // the lamp the first cube drops into
+    const D = P.ld, C = this.C;
+    put(C.x, C.y + 2.2 * D, C.z - 0.35 * D, 0.10 * D, C.x, C.y - 0.95 * D, C.z - 0.35 * D, 0.55 * D, 0.3, 0.5 * P.cone);
+    const water = P.water;
     if (water > 0.01) for (let i = 0; i < 16; i++) {
       const x = (h(i) - 0.5) * 26 + 1.5 * Math.sin(t * 0.05 + i), z = -4 - 14 * h(i + 40);
       put(x + 3, 9, z, 0.25 + 0.5 * h(i + 9), x - 2.5, -7, z + 1.5, 0.9 + 1.4 * h(i + 20), 0.7, 0.11 * water * (0.45 + 0.55 * Math.sin(t * (0.13 + 0.1 * h(i + 3)) + i * 2.1)));
     }
-    if (ch === 'build' && pr > 0.3) {
+    if (P.blades > 0.001) {
       // out of the cracks, as far as the wall stands: blades of light that lean away from the middle
-      const L = laid(pr), e = ease((pr - 0.3) / 0.6) * (0.35 + 0.65 * hit) * (0.35 + pr);
+      const L = this.laidTo, e = P.blades * (0.35 + 0.65 * hit);
       for (let i = 0; i < 70; i++) {
         const row = Math.floor(h(i + 7) * ROWS), col = Math.floor(h(i + 70) * COLS);
-        if ((row + 1) / ROWS > L) continue;
         const x = (col - COLS / 2 + (row % 2 ? 0.25 : -0.25)) * PITCH, y = (row - ROWS / 2 + 1) * PITCH, k = 0.5 + 0.5 * Math.sin(t * (0.5 + h(i)) + i * 1.7);
-        put(x, y, WALL_Z + 0.3, 0.02, x * 1.22, y * 1.3, WALL_Z + 3.4 + 1.5 * h(i + 3), 0.16, 0.35, 0.38 * e * k);
+        put(x, y, WALL_Z + 0.3, 0.02, x * 1.22, y * 1.3, WALL_Z + 3.4 + 1.5 * h(i + 3), 0.16, 0.35, 0.38 * e * k * clamp01((L - (row + 1) / ROWS) * 12));
       }
     }
-    if (ch === 'drop') for (let i = 0; i < 40; i++) { // through the hole, past us
-      const an = i / 40 * TAU + h(i) * 0.12, r = 1 + 3.2 * h(i + 5), e = Math.exp(-b * 1.1) * (0.4 + 0.6 * h(i + 11));
+    if (P.rays > 0.001) for (let i = 0; i < 40; i++) { // through the hole, past us
+      const an = i / 40 * TAU + h(i) * 0.12, r = 1 + 3.2 * h(i + 5), e = P.rays * (0.4 + 0.6 * h(i + 11));
       put(this.C.x + r * 1.6 * Math.cos(an), this.C.y + r * 0.45 * Math.sin(an), this.C.z - 0.4, 0.05, r * 8 * Math.cos(an), r * 4.4 * Math.sin(an), -1.5, 0.5, 0.45, 0.45 * e);
     }
-    if (ch === 'outro') for (let k = 0; k < KEYS; k++) if (this.keyVel[k] > 0 && this.keyAge[k] < 4) {
+    if (P.keys > 0.001) for (let k = 0; k < KEYS; k++) {
       // over a key that sounds, light rises
-      const x = (k * KEY + KEY / 2 - NX / 2) * SP, e = Math.min(1, this.keyAge[k] * 8) * Math.exp(-this.keyAge[k] * 0.9) * this.keyVel[k];
-      for (let j = 0; j < 3; j++) { const z = -3.5 - 4.5 * j; put(x, SEA, z, 0.9, x, SEA + 1.4 + 1.8 * e, z, 0.9, 0.3 + 0.2 * j, 0.10 * e); }
+      const x = (k * KEY + KEY / 2 - NX / 2) * SP;
+      for (let j = 0; j < 3; j++) { const z = -3.5 - 4.5 * j, e = this.pressed(k, z); if (e > 0.02) put(x, SEA, z, 0.9, x, SEA + 1.4 + 1.8 * e, z, 0.9, 0.3 + 0.2 * j, 0.13 * e * P.keys); }
     }
     this.beams = n;
     for (let i = n; i < BEAMS; i++) B[i * 12 + 11] = 0;
@@ -1469,22 +1493,22 @@ export class DancingCubes implements Scene {
   }
 
   /** The uniforms: the lights and the air. */
-  private paint(f: Frame, s: Story, a: AudioFrame, hit: number, int: number): void {
+  private paint(f: Frame, s: Story, a: AudioFrame, hit: number, int: number, step: number): void {
     const u = this.u, P = this.pose, cam = this.camera, b = Math.max(0, num(s.beatsIn, 0));
-    const fall = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
-    setMove(u.uMove.value, fall, f.exit > 0 ? false : f.moment === 'drop', f.moveBeats);
-    const away = clamp01(fall), kick = hit * int;
+    const away = this.away(f), kick = hit * int;
+    setMove(u.uMove.value, away, f.exit > 0 ? false : f.moment === 'drop', f.moveBeats);
     // the burst's own bang: one hit, gone within two beats; in the palette's second colour, so the letters read in it
-    const bang = s.chapter === 'drop' ? 0.9 * Math.exp(-b * 4.5) : 0;
+    this.bang = s.chapter === 'drop' ? 0.9 * Math.exp(-b * 4.5) : this.bang * Math.exp(-step * 4.5);
+    const bang = this.bang;
     u.uAir.value.set(P.haze * (1 - 0.5 * away), P.water, P.horizon, P.stars * (1 - away));
     u.uFog.value.set(P.fogA, Math.max(P.fogA + 1, P.fogB), (1 - 0.75 * away) * P.air, bang + (u.uMove.value.z > 1.5 ? 0.5 * away * away : 0));
     u.uHalo.value = P.halo * P.lit;
-    u.uStudio.value.set(P.studio, 1 - 0.6 * P.studio);
+    u.uStudio.value.set(P.studio, 1 - 0.6 * P.studio, P.beat);
     u.uLight.value.set(P.sun, P.lamp * (1 + 0.35 * kick), P.back, P.edge);
     u.uWall.value.set(P.crack, P.field, P.lit, Math.max(0.05, P.lw / 2));
     u.uGlowDir.value.copy(this.C).addScaledVector(this.Z, -1.2).sub(cam.position).normalize();
     const bx = num(a && a.barPhase, 0) * TAU;
-    u.uWave.value = s.chapter === 'breakdown' ? -9 : -4.5 + 9 * clamp01(num(a && a.barPhase, 0)); // off the letters at both ends of the bar
+    u.uWave.value = -4.5 + 9 * clamp01(num(a && a.barPhase, 0)); // off the letters at both ends of the bar
     this.v0.set(1, 0, 0).applyQuaternion(cam.quaternion); this.v1.set(0, 1, 0).applyQuaternion(cam.quaternion);
     u.uLampPos.value.copy(cam.position).addScaledVector(this.v1, 1 + 0.35 * Math.sin(bx)).addScaledVector(this.F, -0.5).addScaledVector(this.v0, 0.9 * Math.cos(bx));
     const water = clamp01(P.water), field = clamp01(P.field);
@@ -1494,7 +1518,7 @@ export class DancingCubes implements Scene {
     u.uPix.value = 2 * tan / Math.max(1, U.uRes.value.y);
     const own = (this.sky.material as THREE.ShaderMaterial).uniforms;
     own.uCamR.value.copy(this.v0); own.uCamU.value.copy(this.v1); own.uFrame.value.set(tan * this.aspect, tan);
-    u.uDust.value.set(this.drawn % 16, this.rise, s.chapter === 'intro' ? 0.25 + 0.75 * introFill(s) : 1 + 0.6 * water, 1 + 0.5 * water);
+    u.uDust.value.set(this.drawn % 16, this.rise, P.dust * (1 - 0.7 * away), 1 + 0.5 * water);
     this.bloom = P.bloom;
   }
 
