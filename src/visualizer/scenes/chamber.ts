@@ -1892,7 +1892,8 @@ export class Chamber implements Scene {
     const dt = clamp(num(f.dt, 0), 0, 0.1), t = num(f.t, 0);
     const inten = clamp(num(a.intensity, 0), 0, 1);
     const phase = clamp(num(a.beatPhase, 0), 0, 1), beat = Math.floor(num(a.beatIndex, 0)), raw = num(a.beatPos, 0), bar = clamp(num(a.barPhase, 0), 0, 1);
-    const pNow = clamp(num(s.p, 0), 0, 1), intoNow = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
+    const heard = s.chapter === 'build' && s.toDrop === null ? 1.4 : 1; // from the sound alone a build stands at about two thirds when its drop comes: it runs ahead
+    const pNow = clamp(num(s.p, 0) * heard, 0, 1), intoNow = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
     const variant = num(f.variant, 0), c = s.chapter;
     let db = this.lastBeat === this.lastBeat ? raw - this.lastBeat : 0;
     const back1 = db < 0;

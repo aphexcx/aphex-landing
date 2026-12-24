@@ -242,6 +242,14 @@ test('Chamber: the windows light one after another through a build of any length
   }
 });
 
+test('Chamber: a build heard by the microphone, two thirds told when the drop comes, has its last window lit and its roof about to go', function () {
+  const p = new Player(), frame = p.frame.bind(p);
+  p.play('breakdown', 20, { length: null });
+  p.frame = function (c, into, length, dt) { const f = frame(c, into, length, dt); f.story = Object.assign({}, f.story, { p: 0.68 * into / 12, toDrop: null, beatsLeft: null }); return f; };
+  p.play('build', 12);
+  assert.ok(v4(p.scene, 'uWin').y < 0 && n1(p.scene, 'uCrack') > 0.75, 'the light has come to ' + v4(p.scene, 'uWin').y.toFixed(0) + ', the cracks to ' + n1(p.scene, 'uCrack').toFixed(2));
+});
+
 test('Chamber: its exit works from every chapter, and called off it leaves the show where its twin is', function () {
   for (const c of CHAPTERS) {
     const p = new Player(), twin = new Player();
