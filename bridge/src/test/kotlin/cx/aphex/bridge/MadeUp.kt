@@ -23,10 +23,10 @@ object MadeUp {
         beats.forEach { writeShort(it.bar); writeShort((bpm * 100).toInt()); writeInt(it.ms) }
     })
 
-    /** Columns as (low, mid, high); the file holds them as mid, high, low. */
+    /** Columns as (low, mid, high), the order in the file. */
     fun wave(columns: List<Triple<Int, Int, Int>>) = section("PWV7", 24, bytes {
         writeInt(3); writeInt(columns.size); writeInt(0x00960000)
-        columns.forEach { (low, mid, high) -> writeByte(mid); writeByte(high); writeByte(low) }
+        columns.forEach { (low, mid, high) -> writeByte(low); writeByte(mid); writeByte(high) }
     })
 
     /** A phrase as rekordbox writes it: its beat counts from 1. */
