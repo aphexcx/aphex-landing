@@ -21,7 +21,7 @@
 // - The lightning is drawn anew each frame from its seed. It strikes on the music's beat and never faster (strikeFor).
 // - Its own moves (Frame.exit, Frame.arrive): it comes in by STRIKING (out of the dark the sign's tubes light, then the
 //   light spills out of it to the horizon) and leaves by GATHERING (the dark closes in while the light runs into the
-//   sign). Both are pure functions of the change (move() below) laid over whatever chapter it is in.
+//   sign). Both follow the change alone (move() below), laid over whatever chapter it is in.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
@@ -1661,10 +1661,10 @@ export class WireEcho extends Base {
   story = { drop: 'own' as const };
   /**
    * Its own exit and entrance (Frame.exit, Frame.arrive), from and into any chapter. It comes in by STRIKING: out of
-   * the dark night its tubes light one by one (in an intro only those that have caught), then the light spills down its
-   * copies, the roadside or the street and the ground to the horizon; on a drop the lightning does it all at once. It
-   * leaves by GATHERING: the dark closes in from
-   * the horizon and the light runs into the sign, bright on black (light on black: an 'add' hands it over well).
+   * the dark night its tubes light one by one (in an intro they catch by themselves, and are seen to from the first),
+   * then the light spills down its copies, the roadside or the street and the ground to the horizon; on a drop the
+   * lightning does it all at once. It leaves by GATHERING: the dark closes in from the horizon and the light runs into
+   * the sign, bright on black (light on black: an 'add' hands it over well).
    */
   moves: Moves = {
     arrive: { break: { own: 12, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
@@ -1744,6 +1744,7 @@ export class WireEcho extends Base {
   private lastS = 0;
   private lastBeat = 0;
   private lastCaught = ALL_TUBES;
+  private way: 'catch' | 'strike' | 'lit' | null = null;   // how the entrance under way brings the sign in (move())
   private hush = 1;                    // how much of the street a phrase's end leaves lit
   private chain: Mark | null = null;   // where the lightning is on the street
   private camPos = new THREE.Vector3();
@@ -1891,16 +1892,22 @@ export class WireEcho extends Base {
   }
 
   /**
-   * Its own move this frame, as a pure function of the frame's change fields (nothing is kept, so a change that runs
-   * back undoes it frame for frame): sets uSpill and uLight and returns what the sign's tubes are multiplied by.
+   * Its own move this frame, as a pure function of the frame's change fields and of the way it came in (nothing else is
+   * kept, so a change that runs back undoes it frame for frame): sets uSpill and uLight and returns what the sign's tubes
+   * are multiplied by.
    * Outside its own moves (and at exit 0 and arrive 1) every value is its rest value. The soft width of the light's
    * front is a share of the move, wider for a shorter one, so nothing comes on in one frame even at 174 BPM.
    */
   private move(f: Frame): number {
     const sp = this.uSpill.value, li = this.uLight.value;
     const out = f.own === true && f.exit > 0 ? c01(f.exit) : 0;
-    // brought in on its own track's drop, the lightning is its entrance: everything is lit at once
-    const into = f.own === true && !(f.exit > 0) && f.arrive < 1 && f.story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
+    const into = f.own === true && !(f.exit > 0) && f.arrive < 1 ? c01(1 - f.arrive) : 0;
+    // How it comes in is settled as the entrance begins and holds to its end, whatever the chapters do meanwhile: in an
+    // intro the tubes catch by themselves (the entrance brings in the world round them and hides none of them), else it
+    // strikes them. A drop lights everything at once, whenever it comes
+    if (!(into > 0)) this.way = null;
+    else if (f.story.chapter === 'drop') this.way = 'lit';
+    else if (!this.way) this.way = f.story.chapter === 'intro' ? 'catch' : 'strike';
     const w = Math.min(0.45, Math.max(0.12, 0.9 / Math.max(1, f.moveBeats || 0)));
     if (out > 0) {
       // Gather: the dark closes in from the horizon (the far lights, copies and ground first) with a crest of light
@@ -1910,16 +1917,16 @@ export class WireEcho extends Base {
       li.set(1, 0, 1 + 0.8 * h, 1 - 0.7 * ease(out / 0.6));
       return 1 + 0.7 * h;
     }
-    if (into > 0) {
+    if (into > 0 && this.way !== 'lit') {
       // Strike, as the move goes on (p 0 to 1): out of the dark night the tubes fill (every one full by p 0.27), the
       // glass lights behind them once every letter has a lit stroke (the X's first, the last, at p 0.047); only then
       // the light spills out of the sign (p 0.28 to 0.95) with a crest running with it; the sky comes up as it
       // reaches the horizon, swelling a little as it gets there (p 0.7 to 1)
-      const p = 1 - into;
-      const fill = c01(p / STRIKE_FILL);
+      const p = 1 - into, strikes = this.way === 'strike';
+      const fill = strikes ? c01(p / STRIKE_FILL) : 1;
       const x = c01((p - 0.7) / 0.3);
       sp.set(-w / 2 + (1 + w) * c01((p - STRIKE_FILL) / (0.95 - STRIKE_FILL)), w, 0.8 * c01((0.95 - p) / 0.15));
-      li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), ease((p - 0.05) / 0.31), 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
+      li.set(fill, c01(fill * 8) * c01((1 - fill) * 8), strikes ? ease((p - 0.05) / 0.31) : 1, 1 - 0.45 * (1 - ease((p - 0.55) / 0.4)) + 1.2 * x * (1 - x));
       return 1;
     }
     sp.set(SPILL_REST[0], SPILL_REST[1], SPILL_REST[2]);
@@ -1948,7 +1955,7 @@ export class WireEcho extends Base {
     this.camera.fov = 40;
     this.camPos.set(0, 0, 0);
     this.camLook.set(0, 0, 0);
-    this.was = null;
+    this.was = this.way = null;
     this.snap = true;
   }
 
@@ -1966,7 +1973,8 @@ export class WireEcho extends Base {
     const t = f.t;
     // A change of show that is called off comes back to this one without entering it, after a while in which nobody drew
     // it: it shows what a fresh one would
-    if (t < this.lastT || t - this.lastT > 1) this.enter();
+    // (a page that stood still is no return: it clamps the dt of that one frame to half a second)
+    if (t < this.lastT || (t - this.lastT > 1 && f.dt < 0.45)) this.enter();
     this.lastT = t;
     // A DJ loops: a few beats of a chapter come again and again. The story stands where it had got to until the music is
     // past it; only a longer way back is one (a cue)
@@ -1988,7 +1996,7 @@ export class WireEcho extends Base {
     // ---- The look of the chapter, gliding
     const L = this.look, want = lookFor(story, this.want, Math.floor(f.variant / 2));
     // the power fails for a beat, not for as long as a DJ loops that beat
-    this.dark = want.power < 0.1 ? this.dark + beats : Math.max(0, this.dark - beats / 4);
+    this.dark = want.power < 0.1 ? Math.min(2.5, this.dark + beats) : Math.max(0, this.dark - beats / 4);
     if (want.power < 0.1 && this.dark > 1.5) want.power = 0.7;
     for (const k of LOOKS) if (k !== 'tubes') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const step = TUBE_RATE * dt;
