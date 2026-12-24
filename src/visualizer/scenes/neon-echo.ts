@@ -31,9 +31,9 @@ import { Base, ease, journey, mod, pageRenderer, persp } from './kit';
 
 const TAU = Math.PI * 2;
 /** Copies behind the sign (the sign is copy 0). */
-const NE = 17;
+const NE = 13;
 /** Travel (beats) between two copies, and world units per beat of travel. */
-const GAP = 1.6;
+const GAP = 2.4;
 const SPEED = 1.5;
 const FLOOR_Y = -2.25;
 /** z of the tubes on the logo's front face (the body is 0.36 deep). */
@@ -73,8 +73,8 @@ function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758
 export interface Look {
   /** How much rain, how fast it falls, how far the wind bends it. */
   rain: number; fall: number; wind: number;
-  /** 0 a wet road, 1 deep water; how rough the water is. */
-  water: number; chop: number;
+  /** 0 a wet road, 1 deep water; how rough the water is; how much of the old signs on its bottom still glows. */
+  water: number; chop: number; deep: number;
   /** 0 a clear night with stars, 1 low black clouds; mist near the ground. */
   storm: number; mist: number;
   /** The copies: how bright, how far from the sign they are still lit, how much of them is smoke, how far they are
@@ -96,23 +96,32 @@ const ALL_TUBES = TUBES + 1;
 /** World units the farthest copy and the far end of the street are away: lit to there is lit to the end. */
 const ALL_FAR = LEN + 20;
 
-/** What the chapters are, as a pure function of the story: where each stands at p, to be held as long as the music does. */
-export function lookFor(s: Readonly<Story>, o: Look): Look {
+/**
+ * What the chapters are, as a pure function of the story: where each stands at p, to be held as long as the music does.
+ * `turn` counts pairs of phrases: the groove's weather turns with it, so a long one has something new every 32 beats.
+ */
+export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
   const p = c01(s.p), again = s.drops > 0;
   // The groove: the state the others are told against
-  o.rain = 0.1; o.fall = 1; o.wind = 0.06; o.water = 0; o.chop = 0.1; o.storm = 0.35; o.mist = 0.3;
+  o.rain = 0.1; o.fall = 1; o.wind = 0.06; o.water = 0; o.chop = 0.1; o.deep = 1; o.storm = 0.35; o.mist = 0.3;
   o.trail = 1; o.far = ALL_FAR; o.smoke = 0; o.stack = 0;
   o.rise = again ? 1 : 0; o.lit = again ? 0.35 : 0; o.poles = again ? 0 : 1;
   o.lift = again ? 0.6 : 0; o.size = 1; o.amp = again ? 0.45 : 1; o.flow = 1; o.neon = 0; o.power = 1; o.tubes = ALL_TUBES;
-  if (s.chapter === 'intro') {
+  const now = mod(turn, 4);
+  if (s.chapter === 'groove') {
+    if (now === 1) { o.rain = 0; o.storm = 0.06; o.mist = 0.15; }                                          // it clears: stars, an aurora
+    else if (now === 2) { o.water = 0.9; o.chop = 0.03; o.rain = 0.06; o.mist = 0.5; o.poles = again ? 0 : 0.8; }   // the road runs under water
+    else if (now === 3) { o.rain = 0.45; o.storm = 0.6; o.mist = 0.9; o.wind = 0.16; }                      // a shower
+  } else if (s.chapter === 'intro') {
     o.rain = 0.16; o.storm = 0.5; o.mist = 0.6; o.trail = 0.7 * ease((p - 0.8) / 0.2);
     o.tubes = 0.35 + p * (TUBES + 0.4);   // the first buzzes from the start; the last has caught at p 0.95
     o.amp = 0.6;
   } else if (s.chapter === 'breakdown') {
     o.rain = 0.32 + 0.3 * p; o.fall = 0.5; o.wind = 0.04; o.water = 1; o.chop = 0.1; o.storm = 0.4 + 0.3 * p; o.mist = 0.8;
     o.smoke = 1; o.lit = again ? 0.14 : 0; o.lift = 0.45; o.amp = 0.5; o.flow = 0.7;
+    o.poles = again ? 0 : 0.84 - 0.34 * p; o.trail = 1 - 0.45 * p;   // the water climbs the poles, the smoke thins
   } else if (s.chapter === 'build') {
-    o.rain = 0.62 + 0.38 * p; o.fall = 0.8 + 0.9 * p; o.wind = 0.1 + 0.5 * p; o.water = 1; o.chop = 0.2 + 0.8 * p;
+    o.rain = 0.62 + 0.38 * p; o.fall = 0.8 + 0.9 * p; o.wind = 0.1 + 0.5 * p; o.water = 1; o.chop = 0.2 + 0.8 * p; o.poles = again ? 0 : 0.5;
     o.storm = 0.75 + 0.25 * p; o.mist = 0.6; o.smoke = c01(1 - 1.8 * p); o.stack = p; o.lit = again ? 0.14 + 0.3 * p : 0;
     o.lift = 0.45 + 0.5 * p; o.amp = 0.5 * (1 - p); o.flow = 0.7; o.power = 1 - 0.12 * p;
     // where the drop is known, the power fails on the beat before it
@@ -123,7 +132,7 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
     o.flow = s.chapter === 'drop' ? -0.8 - 5.2 * ease((s.beatsIn - 3) / 11) : -6;
   } else if (s.chapter === 'outro') {
     o.rain = 0.6 * c01(1 - 5 * p); o.neon = again ? c01(1 - 4 * p) : 0; o.fall = 0.8; o.water = ease(p / 0.35); o.chop = 0.04;
-    o.storm = 0.35 * (1 - ease(p / 0.6)) + 0.05; o.mist = 0.55; o.poles = again ? 0 : 1 - ease((p - 0.6) / 0.25);
+    o.deep = 1 - ease((p - 0.35) / 0.3); o.storm = 0.35 * (1 - ease(p / 0.6)) + 0.05; o.mist = 0.55; o.poles = again ? 0 : 1 - ease((p - 0.6) / 0.25);
     const out = ease(p / 0.78), q = c01((p - 0.04) / 0.6);
     if (again) {
       // the street goes dark from its far end, and what is dark sinks
@@ -139,7 +148,7 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
-  rain: 1.2, fall: 1.2, wind: 1.2, water: 1.6, chop: 1.2, storm: 1.6, mist: 1.6, trail: 1.0, far: 0.35, smoke: 1.4, stack: 0.3,
+  rain: 1.2, fall: 1.2, wind: 1.2, water: 1.6, chop: 1.2, deep: 1.2, storm: 1.6, mist: 1.6, trail: 1.0, far: 0.35, smoke: 1.4, stack: 0.3,
   rise: 0.9, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, tubes: 0,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
@@ -163,8 +172,9 @@ export function tubeLight(k: number, caught: number, t: number, kick: number): n
  *  beats, and the strike on the next phrase line (strikeFor) lights them all again. */
 export function hushFor(beatPos: number): number { return 1 - 0.8 * ease((mod(beatPos, 16) - 13.6) / 2.2); }
 
-/** A bolt of lightning: how near (0 on the horizon, 1 at the sign) and how bright; null: none on this beat. */
-export interface Strike { near: number; gain: number; on: 'sky' | 'sign' | 'street' }
+/** Lightning: how near (0 on the horizon, 1 at the sign), how bright, and where: inside the clouds, a bolt from the sky,
+ *  one on the sign, an arc along the street. */
+export interface Strike { near: number; gain: number; on: 'cloud' | 'sky' | 'sign' | 'street' }
 /**
  * What the lightning does as beat `beat` (AudioFrame.beatIndex, the music's own count) begins. Once a beat at the most,
  * so a flash is a single hit and never faster than the beat. It comes nearer and more often through the build.
@@ -172,7 +182,7 @@ export interface Strike { near: number; gain: number; on: 'sky' | 'sign' | 'stre
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const every = function (n: number): boolean { return mod(beat, n) === 0; };
   const p = c01(s.p);
-  if (s.chapter === 'breakdown') return p > 0.55 && every(16) ? { near: 0, gain: 0.25, on: 'sky' } : null;
+  if (s.chapter === 'breakdown') return p > 0.55 && every(16) ? { near: 0, gain: 0.35, on: 'cloud' } : null;   // a glow inside the clouds, no bolt
   if (s.chapter === 'build') {
     const n = p < 0.3 ? 8 : p < 0.6 ? 4 : p < 0.85 ? 2 : 1;
     return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky' } : null;
@@ -420,6 +430,8 @@ float roadX(float z) {
   return uPath.x * (${PX1.toFixed(2)} * sin(uPh.x + TAU * sr / 32.0) + ${PX2.toFixed(2)} * sin(uPh.y + TAU * sr / 16.0 + 1.3));
 }
 float wrapZ(float anchor) { return NEAR - mod(NEAR - (anchor - uPath.y), LEN); }
+// which time round this is for it, 0 to 3: the street comes back with other colours, other dead signs, other windows
+float lapOf(float anchor) { return mod(floor((NEAR - (anchor - uPath.y)) / LEN), 4.0); }
 // The palette for glass and gas: a dark colour of it still glows
 vec3 neon(float h) {
   vec3 c = pal(h);
@@ -427,7 +439,8 @@ vec3 neon(float h) {
   return c * (max(m, 0.72) / m);
 }
 // The light of the street's sign \`id\` (on side -1 or 1) at z: 0 dark, 1 on, more on the beat
-float signOn(float id, float side, float z) {
+float signOn(float id, float side, float z, float lap) {
+  if (id > 999.5 && mod(lap, 2.0) > 0.5) return 0.0;                  // where the street has a crossroads this time
   float down = uHead.z - z, d = max(down, 0.0);
   float reach = (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, down)) * smoothstep(0.5, 1.0, uStreet.x);
   float ends = (1.0 - smoothstep(LEN - NEAR - 34.0, LEN - NEAR - 4.0, -z));
@@ -439,6 +452,7 @@ float signOn(float id, float side, float z) {
   float sides = 0.3 + 1.2 * (mod(floor(uClock.x) + step(0.0, side), 2.0) < 0.5 ? exp(-1.6 * fract(uClock.x)) : 0.0);
   float some = 0.35 + 1.1 * step(0.5, fract(seed * 7.0 + floor(uClock.x * 0.5) * 0.381)) * exp(-0.8 * fract(uClock.x * 0.5) * 2.0);
   float lit = dot(uPat, vec4(all, wave, sides, some));
+  lit *= step(0.14, hash11(id * 0.37 + lap * 7.1));                   // some are dead this time
   // one in nine has a bad tube
   lit *= seed * 9.0 < 1.0 ? 0.55 + 0.45 * step(0.35, hash11(floor(uTime * 11.0) + id)) : 1.0;
   float hit = (abs(uHit.x - id) < 0.5 ? uHit.y : 0.0) + (abs(uHit.z - id) < 0.5 ? uHit.w : 0.0);
@@ -454,7 +468,7 @@ vec3 hazeCol(vec3 dir) {
   vec3 g = mix(uColB, uColA, 0.35);
   c += g * (0.10 * exp(-vd * 500.0) + 0.03 * exp(-vd * 30.0)) * (0.85 + 0.3 * uBass) * (1.0 - 0.7 * storm);
   // the lit street's own glow where it meets the sky
-  c += mix(uColB, uColA, 0.2) * uStreet.x * uStreet.y * uClock.z * smoothstep(40.0, 200.0, uStreet.z) * (0.30 * exp(-vd * 160.0) + 0.05 * exp(-vd * 14.0));
+  c += mix(uColB, uColA, 0.2) * uStreet.x * uStreet.y * uClock.z * smoothstep(40.0, 200.0, uStreet.z) * (0.10 * exp(-vd * 420.0) + 0.035 * exp(-vd * 14.0));
   c *= uLight.w * mix(0.35, 1.0, uClock.z);
   vec3 L = uStrike.xyz - uEye;
   float la = max(1.0 - dot(dir, L / max(length(L), 1e-3)), 0.0);
@@ -547,8 +561,9 @@ void main() {
   vec3 ax = normalize(cross(uVanish, vec3(0.0, 1.0, 0.0)));
   vec3 ay = cross(ax, uVanish);
   float vd = max(1.0 - dot(dir, uVanish), 0.0);
-  float rays = fbm(vec2(atan2s(dot(dir, ay), dot(dir, ax)) * 4.0, uTime * 0.04));
-  rays = smoothstep(0.4, 0.9, rays) * exp(-vd * 3.0) * smoothstep(-0.02, 0.08, h) * (1.0 - storm);
+  float ang = atan2s(dot(dir, ay), dot(dir, ax));
+  float rays = 0.65 * vnoise(vec2(ang * 3.0 + 20.0, uTime * 0.05)) + 0.35 * vnoise(vec2(ang * 6.0 + 50.0, uTime * 0.07));
+  rays = smoothstep(0.25, 1.0, rays) * exp(-vd * 3.0) * smoothstep(-0.02, 0.08, h) * (1.0 - storm);
   col += mix(uColB, uColA, 0.3) * rays * 0.014 * (0.8 + 0.4 * uBass) * sky;
   if (h > 0.0) {
     // The clouds: a high thin deck on a clear night, a low heavy one in a storm, lit from the horizon, from the street
@@ -569,8 +584,8 @@ void main() {
     float az = atan2s(dir.x, -dir.z);
     float clear = (1.0 - smoothstep(0.1, 0.6, storm)) * sky;
     if (clear > 0.0) {
-      float fold = fbm(vec2(az * 3.0 + uTime * 0.015, uTime * 0.03));
-      float curtain = exp(-sq((h - 0.3 - 0.12 * fold) * 6.0)) * smoothstep(0.3, 0.8, fbm(vec2(az * 5.0 + fold * 2.0, uTime * 0.04)));
+      float fold = vnoise(vec2(az * 2.2 + uTime * 0.015 + 30.0, uTime * 0.03));
+      float curtain = exp(-sq((h - 0.3 - 0.12 * fold) * 6.0)) * smoothstep(0.2, 0.95, 0.7 * vnoise(vec2(az * 4.0 + fold * 1.5 + 20.0, uTime * 0.05)) + 0.3 * vnoise(vec2(az * 11.0 + 50.0, uTime * 0.08)));
       col += mix(uColC, uColB, fold) * curtain * 0.05 * (0.85 + 0.3 * uMid) * clear;
     }
     // Stars, twinkling with the highs, behind the clouds
@@ -587,6 +602,14 @@ void main() {
       vec3 dark = hazeCol(vec3(dir.x, 0.02, dir.z)) * 0.45;
       col = mix(col, dark, far.y * 0.55 * town);
       col = mix(col, dark * 0.5, near.y * 0.7 * town);
+      // now and then a night train crosses in front of it, all its windows lit
+      float run = fract(uTime / 47.0), way = step(0.5, fract(floor(uTime / 47.0) * 0.5)) * 2.0 - 1.0;
+      float back = mix(-1.5, 2.1, run) - way * az;   // how far this place is behind its head
+      float train = step(0.0, back) * step(back, 0.46) * step(0.0050, h) * step(h, 0.0125);
+      float car = fract(back / 0.0575);
+      float panes = step(0.06, car) * step(car, 0.94) * step(0.28, fract(back * 210.0)) * step(0.0070, h) * step(h, 0.0108);
+      col = mix(col, dark * 0.4, train * town);
+      col += mix(neon(0.08), vec3(1.0, 0.85, 0.6), 0.35) * train * panes * 0.75 * town * sky * uSignLit;
       col += (neon(0.15 + 0.2 * hash11(floor(az * 60.0))) * far.x * (1.0 - near.y) * 0.5 + neon(0.33) * near.x * 0.7) * town * sky;
     }
   }
@@ -606,6 +629,7 @@ uniform float uYawX, uFront;
 uniform float uTau, uHue0, uHueDir, uHeadGain;
 uniform vec3 uHeadOff;     // where the sign stands off its path
 uniform vec4 uTrail;       // the copies: how bright, how far they are lit, how much is smoke, how far they are pulled back
+uniform float uLean;       // to which side the trail leans, -1 to 1
 uniform float uBurst;      // the drop: the stack flies out to the horizon, 0 to 1
 float ageOf(float x) { return x < 1.0 ? uAge1 * x : uAge1 + (x - 1.0) * GAP; }
 // how far copy x is pulled back behind the sign: the nearest first
@@ -614,18 +638,18 @@ float stackOf(float x) { return smoothstep(0.0, 1.0, uTrail.w * 1.7 - 0.7 * x / 
 vec4 fxAt(float x) {
   if (x < 0.001) return vec4(uHeadGain, uHue0, 1.0, 0.0);
   float age = ageOf(x), ks = stackOf(x);
-  float r = clamp((age - 0.8) / 4.0, 0.0, 1.0);
+  float r = clamp((age - 1.6) / 4.4, 0.0, 1.0);
   float rise = r * r * (3.0 - 2.0 * r);   // dark right behind the sign, brightest a few copies back
   float fadeOut = clamp((float(NE - 1) * GAP - age) / (GAP * 4.0), 0.0, 1.0);
-  // each kick runs back down the trail: a copy shows the beat of 0.09 s per gap ago; in its own moves the light
+  // each kick runs back down the trail: a copy shows the beat of 0.13 s per gap ago; in its own moves the light
   // spills down the trail or runs back up it (spillAt: 1 at rest)
   float reach = 1.0 - smoothstep(uTrail.y - 3.0, uTrail.y + 3.0, age * SPEED);
-  float trail = exp(-age / uTau) * rise * fadeOut * 0.62 * reach;
+  float trail = exp(-age / uTau) * rise * fadeOut * 0.60 * reach;
   float stack = 0.75 * exp(-x * 0.10);
   float g = mix(trail, stack, ks) * spillAt(age * SPEED * (1.0 - ks)) * uTrail.x * uClock.z;
   g = mix(g, 1.1 * (1.0 - uBurst) * step(0.001, uBurst) * exp(-x * 0.05), step(0.001, uBurst));
   return vec4(g, uHue0 + uHueDir * (mix(age, x * 1.6, ks)) * 0.016, 1.0 + age * 0.035,
-              1.6 * energyAt(mix(age / GAP * 0.09 * 60.0, x * 1.5, ks)));
+              2.4 * energyAt(mix(age / GAP * 7.6, x * 1.5, ks)));
 }
 vec3 place(vec2 lp, float x) {
   float ks = x < 0.001 ? 0.0 : max(stackOf(x), step(0.001, uBurst));
@@ -635,7 +659,7 @@ vec3 place(vec2 lp, float x) {
   vec2 xy = vec2(${PX1.toFixed(2)} * sin(a) + ${PX2.toFixed(2)} * sin(b), ${PY.toFixed(2)} * sin(c + 0.7)) * uPath.x;
   vec2 dv = vec2(${PX1.toFixed(2)} * TAU / 32.0 * cos(a) + ${PX2.toFixed(2)} * TAU / 16.0 * cos(b), ${PY.toFixed(2)} * TAU / 64.0 * cos(c + 0.7)) * uPath.x;
   float sw = sin(c);
-  xy += vec2(age * 0.05 * sw, age * 0.035);
+  xy += vec2(age * (0.05 * sw + 0.36 * uLean), age * 0.045);
   float yaw = atan(dv.x, SPEED) * 0.6 + uYawX;
   float pitch = -atan(dv.y, SPEED) * 0.8;
   float roll = -atan(dv.x, SPEED) * 0.35 + 0.06 * sw;
@@ -686,19 +710,21 @@ void main() {
   bool seen = caps(corner, ca, cb, uWidth * 0.5 * (fa.z + fb.z) * (1.0 + 1.5 * smoke) * size, uHalo * (1.0 + 2.0 * soft), thin);
   vSoft = soft;
   // Depth haze: the far copies sink into the dark
-  float fogA = exp(-max(-wa.z - 4.0, 0.0) * 0.04), fogB = exp(-max(-wb.z - 4.0, 0.0) * 0.04);
+  float fogA = exp(-max(-wa.z - 4.0, 0.0) * 0.022), fogB = exp(-max(-wb.z - 4.0, 0.0) * 0.022);
   // Rails grow out of the logo rather than start at it; smoke has none, nor has a stack
   float railA = mix(1.0, smoothstep(0.0, 2.4, ageA) * (1.0 - stackOf(aX.x)), uRail), railB = mix(1.0, smoothstep(0.0, 2.4, ageB) * (1.0 - stackOf(aX.y)), uRail);
   // A rail seen end-on (looking down the trail) has all its segments on the same pixels: each one
   // gives light in proportion to its length on screen, so the pile-up is one point, not a blob.
   float len = length(vB - vA);
   float endOn = mix(1.0, clamp(len / (vHw * uHalo), 0.0, 1.0) * (1.0 - uTrail.z), uRail);
-  float gone = 1.0 - smoke * (0.35 + 0.65 * smoothstep(2.0, 12.0, ageB));   // a line that has turned to smoke is no line any more
+  float gone = 1.0 - smoke * (0.45 + 0.55 * smoothstep(1.5, 6.5, ageB));   // a line that has turned to smoke is no line any more
   vGain = vec2(fa.x * fogA * railA, fb.x * fogB * railB) * thin * endOn * on * gone;
   if (!seen || vGain.x + vGain.y < 0.002) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
   vHue = vec2(fa.y, fb.y);
   vPulse = vec2(fa.w, fb.w);
-  vWh = vec2(aX.x < 0.5 ? 1.0 : 0.12, aX.y < 0.5 ? 1.0 : 0.12);
+  // white-hot cores: the sign's most of all when it leads its street (it is then the one white thing there), its copies' too
+  float wh = 1.0 + 1.5 * clamp((uHeadScale - 1.0) / 1.1, 0.0, 1.0);
+  vWh = vec2(aX.x < 0.5 ? wh : 0.8, aX.y < 0.5 ? wh : 0.8);
   vU = aU.xy; vLen = aU.z; vPhase = aU.w;
   vHead = aX.x < 0.001 && aX.y < 0.001 && uRail < 0.5 ? 1.0 : 0.0;   // the sign's own tubes (they strike)
   // the spark spirals back down the trail by age; no fract() here (the fragment shader takes it after mixing)
@@ -757,7 +783,7 @@ void main() {
   vAge = age;
   float fog = exp(-max(-w.z - 6.0, 0.0) * 0.018);
   vec3 gas = neon(fx.y + 0.05 + age * 0.006);
-  vCol = gas * (0.55 / max(dot(gas, vec3(0.3, 0.55, 0.15)), 0.35)) * uTrail.x * uTrail.z * (1.0 - stackOf(aCopy)) * fog * smoothstep(1.0, 6.0, age) * exp(-age / 17.0) * clamp((float(NE - 1) * GAP - age) / 6.0, 0.0, 1.0)
+  vCol = gas * (0.50 / max(dot(gas, vec3(0.3, 0.55, 0.15)), 0.42)) * uTrail.x * uTrail.z * (1.0 - stackOf(aCopy)) * fog * smoothstep(1.0, 6.0, age) * exp(-age / 17.0) * clamp((float(NE - 1) * GAP - age) / 6.0, 0.0, 1.0)
     * spillAt(age * SPEED) * uClock.z * (0.8 + fx.w);
   gl_Position = dot(vCol, vec3(1.0)) < 1e-3 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }
@@ -775,7 +801,7 @@ void main() {
   float wisps = 0.12 + 1.35 * smoothstep(0.32, 0.78, fbm(q * 2.1 + warp * 3.0));
   // the sign stands before it: there the smoke is thin
   vec2 s = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;
-  float back = uMirror > 0.5 ? 0.7 : mix(0.40, 1.0, smoothstep(0.0, 0.14, length(max(s, 0.0))));
+  float back = uMirror > 0.5 ? 0.7 : mix(0.16, 1.0, smoothstep(0.0, 0.16, length(max(s, 0.0))));
   float edge = (1.0 - smoothstep(0.75, 1.0, abs(vP.x) / 1.45)) * (1.0 - smoothstep(0.5, 1.0, abs(vP.y) / 0.85));
   gl_FragColor = vec4(vCol * (0.12 * l.x * (1.0 - a) + 0.20 * l.y) * wisps * edge * back, 1.0);
 }
@@ -856,7 +882,7 @@ void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Positio
 
 const FLOOR_FS = /* glsl */ `
 uniform sampler2D uRefl;
-uniform float uChop, uRainT;
+uniform float uChop, uDeep, uRainT;
 uniform vec4 uRip[4];    // x, z, age, strength
 varying vec3 vW;
 // Rain rings: (the slope they give the water, their light)
@@ -935,14 +961,14 @@ void main() {
   vec3 light = cw * pool * 0.55 * (0.7 + 0.5 * uBass + 0.3 * uBeat) * uLight.z * uClock.z * uSignLit;
   // the bollards' pools, the street's signs over the pavements
   float bz = fract(g.y / ${BOLLARD_GAP.toFixed(1)} + 0.5) - 0.5, bx = abs(lane) - 7.0;
-  light += pal(uHue + 0.3) * exp(-bx * bx * 1.5 - bz * bz * 14.0) * 0.16 * lit * uStreet.w * (1.0 - water) * uClock.z;
+  light += pal(uHue + 0.3) * exp(-bx * bx * 1.5 - bz * bz * 14.0) * 0.16 * lit * smoothstep(0.9, 1.0, uStreet.w) * uClock.z;
   float d = max(uHead.z - vW.z, 0.0), sd = sign(vW.x);
   float blk = floor(g.y / 11.0 + 0.5 * step(0.0, vW.x)), bf = fract(g.y / 11.0 + 0.5 * step(0.0, vW.x)) - 0.5;
   float kerb = exp(-max(11.5 - abs(vW.x), 0.0) * 0.26);
   light += neon(hash11(blk + 40.0 * step(0.0, vW.x)) * 0.75) * kerb * (0.4 + 0.6 * exp(-bf * bf * 9.0)) * 0.22 * street * uStreet.y * lit
     * (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - vW.z)) * (0.6 + 0.8 * energyAt(d * 0.42)) * uClock.z;
   vec3 toS = uStrike.xyz - vW;
-  light += mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.05 + 1.6 / (1.0 + 0.01 * dot(toS, toS))) * uLight.w;
+  light += mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.05 + 3.2 / (1.0 + 0.012 * dot(toS, toS))) * uLight.w;
   // ---- the asphalt, its paint, its cat's eyes
   float road = mix(0.10 + 0.10 * grit * grit2, 0.03, puddle);
   float fine = 1.0 - smoothstep(20.0, 70.0, dist);
@@ -969,7 +995,7 @@ void main() {
     float in_ = step(abs(l.x), 0.98) * step(abs(l.y), 0.245);
     vec3 tx = textureLod(uLogo, clamp(uvl, 0.0, 1.0), clamp(log2(max(dist * 0.35, 1.0)), 1.5, 6.0)).rgb;
     float breath = 0.5 + 0.5 * sin(uTime * 0.35 + h * 30.0);
-    col += water * (1.0 - fres) * exp(-dist * 0.03) * (uColC * 0.02 + neon(0.2 + 0.5 * h) * in_ * step(0.35, h) * (0.30 * tx.g + 0.20 * tx.r) * breath) * lit * uClock.z;
+    col += water * (1.0 - fres) * exp(-dist * 0.03) * (uColC * 0.02 + neon(0.2 + 0.5 * h) * in_ * step(0.35, h) * (0.30 * tx.g + 0.20 * tx.r) * breath * uDeep) * lit * uClock.z;
     col += cw * water * pool * 0.10 * (1.0 - fres) * uLight.z * uClock.z * uSignLit;
   }
   // rain where it hits
@@ -990,10 +1016,16 @@ varying vec4 vS;         // the size, the seed
 varying float vKind, vZ;
 void main() {
   float z0 = wrapZ(aAt.y), kind = aAt.w;
-  float up = kind < 0.5 || kind > 2.5 ? uStreet.x : kind < 1.5 ? uStreet.w : uStreet.w * (1.0 - uWeather.z);
-  vP = position * aSize.xyz;
-  vN = normal; vS = aSize; vKind = kind; vZ = z0;
-  vec3 w = vec3(aAt.x + position.x * aSize.x + (kind < 0.5 || kind > 2.5 ? 0.0 : roadX(z0)), FLOOR_Y + aAt.z + position.y * aSize.y, z0 + position.z * aSize.z);
+  float lap = lapOf(aAt.y);
+  float up = kind < 0.5 || kind > 2.5 ? uStreet.x : uStreet.w;
+  if (kind < 0.5 && aSize.w > 1.5 && mod(lap, 2.0) > 0.5) up = 0.0;
+  float drown = kind > 0.5 && kind < 2.5 ? 8.2 * (1.0 - uStreet.w) : 0.0;   // the roadside sinks in the water
+  vec3 size = aSize.xyz;
+  if (kind < 0.5 && size.x > 15.0) size.y *= 0.7 + 0.6 * hash11(aSize.w * 31.0 + lap * 5.3);   // the towers behind: another skyline each time
+  vP = position * size;
+  vN = normal; vS = vec4(size, fract(aSize.w) * 0.999 + 0.0005);
+  if (kind < 0.5) vS.w = fract(vS.w + 0.271 * lap); vKind = kind; vZ = z0;
+  vec3 w = vec3(aAt.x + position.x * size.x + (kind < 0.5 || kind > 2.5 ? 0.0 : roadX(z0)), FLOOR_Y + aAt.z + position.y * size.y - drown, z0 + position.z * size.z);
   vW = w;
   gl_Position = up < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }
@@ -1007,7 +1039,7 @@ void main() {
   float dist = length(dir);
   dir /= max(dist, 1e-4);
   float d = max(uHead.z - vW.z, 0.0);
-  if ((vKind < 0.5 || vKind > 2.5 ? uStreet.x : vKind < 1.5 ? uStreet.w : uStreet.w * (1.0 - uWeather.z)) < mistAt()) discard;
+  if ((vKind < 0.5 || vKind > 2.5) && uStreet.x < mistAt()) discard;
   float reach = (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - vW.z)) * spillAt(d) * uClock.z;
   vec3 L = uStrike.xyz - vW;
   float ll = length(L);
@@ -1031,7 +1063,7 @@ void main() {
     col = uColC * 0.004 + flash * 0.30;
     // the street's light on it, stronger near the ground
     col += tint * (0.030 * exp(-vP.y * 0.10) + 0.012) * (side ? 1.0 : 0.6) * uStreet.y * reach * (0.7 + 0.7 * energyAt(d * 0.42));
-    col += pal(uHue) * 0.05 * uSignLit * uLight.z * uClock.z * spillAt(d) * exp(-sq((vW.y - uHead.y) * 0.10) - sq((vW.z - uHead.z) * 0.05)) * (side ? 1.0 : 0.3);
+    col += pal(uHue) * 0.022 * uSignLit * uLight.z * uClock.z * spillAt(d) * exp(-sq((vW.y - uHead.y) * 0.10) - sq((vW.z - uHead.z) * 0.05)) * (side ? 1.0 : 0.3);
     if (abs(vN.y) < 0.5) {
       vec2 cell = vec2(1.7 + 0.7 * fract(seed * 3.7), 2.3), c = (q + vec2(wide * 0.5, 0.0)) / cell;
       vec2 id = floor(c), f = fract(c), fw = fwidth(c);
@@ -1046,7 +1078,8 @@ void main() {
       wc *= mix(1.0, 0.30, step(0.45, how) * step(f.y, 0.80) * step(0.80 - 0.45 * fract(how * 9.0), f.y));   // a blind, part of the way down
       wc *= 1.0 - 0.5 * step(0.6, how) * step(abs(f.x - 0.32), 0.07);                                 // a curtain
       float above = step(4.8, vP.y) * step(vP.y, vS.y - 1.0);
-      col += wc * mix(0.045, on * pane, detail) * above * reach;
+      float late = step(0.955, ra);                                                                  // someone is still up
+      col += wc * mix(0.045 * reach, on * pane * max(reach, late * 0.45 * spillAt(d)), detail) * above;
       col += (tint * 0.012 * reach + flash * 0.25) * pane * (1.0 - on) * above * detail;   // dark glass
       // ledges between the floors, pipes and streaks of wet down the wall: they catch what light there is
       float ledge = 1.0 - smoothstep(0.02, 0.05 + fw.y, abs(f.y - 0.10));
@@ -1071,7 +1104,7 @@ void main() {
       col += tint * exp(-sq((edge - 0.18) * 11.0)) * climb * 0.8 * step(0.55, fract(seed * 3.3)) * step(4.2, vP.y) * uStreet.y * reach;
     } else col += flash * 0.5;
   }
-  float fog = exp(-max(dist - 14.0, 0.0) * (vKind < 0.5 ? 0.0105 : 0.022));
+  float fog = exp(-max(dist - 14.0, 0.0) * (vKind < 0.5 || vKind > 2.5 ? 0.0075 : 0.022));
   gl_FragColor = vec4(mix(hazeCol(vec3(dir.x, max(dir.y, 0.0), dir.z)), col, fog), 1.0);
 }
 `;
@@ -1082,9 +1115,9 @@ const MIST = /* glsl */ `
 float mistAt() { return 0.004 + 0.992 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
 // What is behind the sign keeps back where the sign stands before it in the picture: it must always read
 float keepBack(float z) {
-  if (uMirror > 0.5 || z > uHead.z - 1.0) return 1.0;
+  if (uMirror > 0.5) return 1.0;
   vec2 p = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;
-  return mix(uSeenBy.z, 1.0, smoothstep(0.0, 0.09, length(max(p, 0.0))));
+  return mix(z > uHead.z - 1.0 ? 0.0 : uSeenBy.z, 1.0, smoothstep(0.01, 0.10, length(max(p, 0.0))));
 }
 `;
 
@@ -1097,17 +1130,19 @@ attribute vec4 aSign;    // the anchor, the sign's id, its side, its hue
 varying vec2 vP, vHalf;
 varying vec3 vCol;
 varying vec2 vLogo;
-varying float vFog;
+varying float vFog, vCross;
 varying vec3 vDir;
 void main() {
   float z0 = wrapZ(aSign.x);
   vP = corner * aFace.xy; vHalf = aFace.xy;
   vLogo = aFace.zw;
   vec3 w = vec3(aAt.x + cos(aAt.w) * vP.x, FLOOR_Y + aAt.y + vP.y, z0 + aAt.z - sin(aAt.w) * vP.x);
-  vCol = neon(aSign.w) * signOn(aSign.y, aSign.z, z0);
+  float lap = lapOf(aSign.x), hit = (abs(uHit.x - aSign.y) < 0.5 ? uHit.y : 0.0);
+  vCol = mix(neon(aSign.w + 0.21 * lap), vec3(1.0), 0.8 * hit) * signOn(aSign.y, aSign.z, z0, lap);
+  vCross = aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 1.0 : 0.0;
   vDir = w - uEye;
   float dist = length(vDir);
-  vFog = exp(-max(dist - 14.0, 0.0) * 0.0085);
+  vFog = exp(-max(dist - 14.0, 0.0) * 0.0050);
   gl_Position = uStreet.x < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -1116,24 +1151,27 @@ uniform sampler2D uSdf;
 varying vec2 vP, vHalf;
 varying vec3 vCol;
 varying vec2 vLogo;
-varying float vFog;
+varying float vFog, vCross;
 varying vec3 vDir;
 void main() {
-  if (min(uStreet.x, smoothstep(2.0, 8.0, -vDir.z)) < mistAt()) discard;
+  if (vCross > 0.5) discard;
+  float z = vDir.z + uEye.z;
+  if (min(uStreet.x, smoothstep(2.0, 8.0, -vDir.z)) * (z > uHead.z - 1.0 ? keepBack(z) : 1.0) < mistAt()) discard;
   vec3 flash = mix(uColB, vec3(1.0), 0.6) * uStrike.w * 0.05 * uLight.w;
-  vec3 lit = vCol * keepBack(vDir.z + uEye.z);
+  vec3 lit = vCol * keepBack(z);
   vec3 col = uColC * 0.003 + lit * 0.012 + flash;
   vec3 at = vDir + uEye;
-  col += pal(uHue) * 0.045 * uSignLit * uLight.z * uClock.z * spillAt(abs(uHead.z - at.z)) * exp(-sq((at.y - uHead.y) * 0.10) - sq((at.z - uHead.z) * 0.05));
+  col += pal(uHue) * 0.022 * uSignLit * uLight.z * uClock.z * spillAt(abs(uHead.z - at.z)) * exp(-sq((at.y - uHead.y) * 0.10) - sq((at.z - uHead.z) * 0.05));
   vec2 e = vHalf - abs(vP);
   col += lit * 0.05 * exp(-max(min(e.x, e.y), 0.0) * 3.0);
   if (vLogo.y > 0.0) {
     vec2 p = vP / vLogo.y + vec2(vLogo.x, 0.0);
     vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
-    float in_ = step(0.0, uv.y) * step(uv.y, 1.0);
+    float in_ = step(0.0, uv.y) * step(uv.y, 1.0) * (vLogo.x != 0.0 ? step(abs(p.x - vLogo.x), 0.215) : 1.0);   // one letter, not its neighbours
     float d = (texture2D(uSdf, clamp(uv, 0.001, 0.999)).r - 0.5) * 0.25;
     float px = fwidth(p.x) + 1e-4;
     float glass = 1.0 - smoothstep(-px, px, d);
+    col += uColB * 0.018 * glass * uLight.w * mix(0.3, 1.0, uClock.z);   // glass with no light in it
     col += lit * in_ * (glass * (0.22 + 0.5 * exp(min(d, 0.0) * 55.0)) + 0.16 * exp(-max(d, 0.0) * 32.0));
   }
   vec3 dir = vDir / max(length(vDir), 1e-4);
@@ -1155,13 +1193,16 @@ void main() {
   float up = kind < 1.5 ? uStreet.x : uStreet.w;
   vec3 a = vec3(aA.x, FLOOR_Y + aA.y, z0 + aA.z), b = vec3(aB.x, FLOOR_Y + aB.y, z0 + aB.z);
   if (kind > 1.5) {
+    a.y -= 8.2 * (1.0 - up); b.y -= 8.2 * (1.0 - up);
     float xa = roadX(z0), xb = roadX(z0 - POLE_GAP);
     a.x += mix(xa, xb, -aA.z / POLE_GAP); b.x += mix(xa, xb, -aB.z / POLE_GAP);
   }
   float dist = length(0.5 * (a + b) - uEye);
   bool seen = caps(corner, projectionMatrix * viewMatrix * vec4(a, 1.0), projectionMatrix * viewMatrix * vec4(b, 1.0), kind > 1.5 ? 0.035 : kind > 0.5 ? 0.17 : 0.075, kind > 1.5 ? 4.0 : 5.0, thin);
-  float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0) : 1.0;
-  vCol = neon(aU.z) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0085) * smoothstep(1.0, 5.0, dist);
+  float lap = lapOf(aSign.x), hit = kind < 1.5 && abs(uHit.x - aSign.y) < 0.5 ? uHit.y : 0.0;
+  // glass with nothing in it still shows, a little
+  float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0, lap) + (aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 0.0 : 0.035 * uLight.w * spillAt(max(uHead.z - z0, 0.0))) : 1.0;
+  vCol = mix(neon(aU.z + (kind < 1.5 ? 0.21 * lap : 0.0)), vec3(1.0), 0.8 * hit) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0050) * smoothstep(1.0, 5.0, dist);
   vU = aU.xy; vKind = kind; vZa = a.z; vZb = b.z;
   if (!seen || up < 0.002 || light < 0.002) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }
@@ -1181,9 +1222,9 @@ void main() {
   if (vKind > 1.5) {
     // a cable: next to nothing, until a kick's light runs along it towards the sign from far down the road
     float z = mix(vZa, vZb, at.x);
-    float pulse = energyAt(clamp((z + 95.0) * 0.85, 0.0, 94.0)) * smoothstep(-95.0, -70.0, z);
+    float pulse = energyAt(clamp((z + 95.0) * 0.85, 0.0, 94.0)) * smoothstep(-60.0, -18.0, z);
     vec3 toS = mix(uColB, vec3(1.0), 0.6) * uStrike.w * 0.12;
-    c = (vCol * 0.035 + toS) * core + (mix(vCol, vec3(1.0), 0.35) * core * 1.5 + vCol * h * 0.5) * pulse * spillAt(max(-z, 0.0)) * uClock.z;
+    c = (vCol * 0.06 + toS) * core + (mix(vCol, vec3(1.0), 0.35) * core * 1.5 + vCol * h * 0.5) * pulse * spillAt(max(-z, 0.0)) * uClock.z;
   } else {
     // a marquee's bulbs run round it on the beat
     float on = 1.0;
@@ -1438,10 +1479,11 @@ export interface Mark { id: number; side: number; anchor: number; x: number; y: 
  * roadside of the open road: poles with their cables, and bollards.
  */
 function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; marks: Mark[] } {
-  const boxes: Box[] = [], lines: Line[] = [], faces: Face[] = [], marks: Mark[] = [];
+  const boxes: Box[] = [], lines: Line[] = [], faces: Face[] = [], all: Mark[] = [];
   let seed = 20261;
   const r = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  let id = 0;
+  let count = 0, id = 0, cross = 0;   // cross: 1 for what makes way for a crossroads every second time round (1000 on its number)
+  const next = function (): number { id = ++count + 1000 * cross; return id; };
   // the four places of the palette a sign can have: never two neighbours the same
   const HUES = [0.02, 0.33, 0.18, 0.60, 0.33, 0.08, 0.50];
   const hueOf = function (n: number): number { return HUES[((n % HUES.length) + HUES.length) % HUES.length]; };
@@ -1470,36 +1512,37 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
     const side = sd ? 1 : -1;
     let z = 0, n = 0;
     while (z < LEN - 0.5) {
+      cross = z > 108 && z < 126 ? 1 : 0;
       const w = z > LEN - 16 ? LEN - z : 7.5 + 6 * r(), front = 13 + 1.2 * r(), h = 12 + 26 * r() * r(), anchor = z + w / 2;
-      boxes.push({ at: [side * (front + 7), anchor, 0, 0], size: [14, h, w - 0.25, r()] });
-      if (n % 2 === 0) boxes.push({ at: [side * (front + 25), anchor, 0, 0], size: [16, h + 14 + 26 * r(), w + 5, r()] });   // a taller one behind
+      boxes.push({ at: [side * (front + 7), anchor, 0, 0], size: [14, h, w - 0.25, r() + 2 * cross] });
+      if (n % 2 === 0) boxes.push({ at: [side * (front + 25), anchor, 0, 0], size: [16, h + 14 + 26 * r(), w + 5, r() + 2 * cross] });   // a taller one behind
       const hue = hueOf(n + sd * 3), what = (n + sd) % 3;
       if (what === 0) {
         // a blade: the five letters one over the other, a marquee round them
-        const k = 0.82 + 0.35 * r(), pitch = 2.45 * k, x = side * (front - 1.35 * k), y0 = 4.9 + 2 * r(), sign: [number, number, number] = [anchor - w * 0.32, ++id, side];
+        const k = 0.82 + 0.35 * r(), pitch = 2.45 * k, x = side * (front - 1.35 * k), y0 = 4.9 + 2 * r(), sign: [number, number, number] = [anchor - w * 0.32, next(), side];
         for (let l = 0; l < 5; l++) {
           const y = y0 + pitch * (4 - l + 0.5);
           faces.push({ at: [x, y, 0, 0], face: [1.12 * k, pitch / 2, LETTER_CENTERS[l] / 5, 5 * k], sign: [sign[0], id, side, hue] });
           tubes(l, x, y, 0, k, 0, hue, sign);
         }
         shape(rect(1.32 * k, pitch * 2.5 + 0.22 * k), true, x, y0 + pitch * 2.5, 0, 0, hueOf(n + 4), 1, sign);
-        marks.push({ id, side, anchor: sign[0], x, y: y0 + pitch * 2.5 });
+        all.push({ id, side, anchor: sign[0], x, y: y0 + pitch * 2.5 });
       } else if (what === 1) {
         // a board that stands out from the wall, turned to the road
-        const k = 0.92 + 0.3 * r(), yaw = -side * (1.06 + 0.14 * r()), x = side * (front - 5.4 * k * Math.cos(yaw)), y = 7.5 + 5 * r(), sign: [number, number, number] = [anchor, ++id, side];
+        const k = 0.92 + 0.3 * r(), yaw = -side * (1.06 + 0.14 * r()), x = side * (front - 5.4 * k * Math.cos(yaw)), y = 7.5 + 5 * r(), sign: [number, number, number] = [anchor, next(), side];
         faces.push({ at: [x, y, 0, yaw], face: [5.5 * k, 1.5 * k, 0, 5 * k], sign: [anchor, id, side, hue] });
         tubes(-1, x, y, 0, k, yaw, hue, sign);
         shape(rect(5.5 * k, 1.5 * k), true, x, y, 0, yaw, hueOf(n + 2), n % 2, sign);
-        marks.push({ id, side, anchor, x, y });
+        all.push({ id, side, anchor, x, y });
       } else {
         // a big one on the roof, facing us
-        const k = 1.5 + 0.7 * r(), x = side * (front + 4.6 * k), y = h + 1.9 * k, sign: [number, number, number] = [anchor + w * 0.3, ++id, side];
+        const k = 1.5 + 0.7 * r(), x = side * (front + 4.6 * k), y = h + 1.9 * k, sign: [number, number, number] = [anchor + w * 0.3, next(), side];
         tubes(-1, x, y, 0, k, 0, hue, sign);
         faces.push({ at: [x, y, 0, 0], face: [5.3 * k, 1.3 * k, 0, 5 * k], sign: [sign[0], id, side, hue] });
-        marks.push({ id, side, anchor: sign[0], x, y });
+        all.push({ id, side, anchor: sign[0], x, y });
       }
       // low, over the pavement: a small sign with a mark of its own
-      const sx = side * (front - 1.25), sy = 3.9 + 0.8 * r(), sh = hueOf(n * 3 + 1 + sd), sign: [number, number, number] = [anchor + w * 0.22, ++id, side];
+      const sx = side * (front - 1.25), sy = 3.9 + 0.8 * r(), sh = hueOf(n * 3 + 1 + sd), sign: [number, number, number] = [anchor + w * 0.22, next(), side];
       faces.push({ at: [sx, sy, 0, 0], face: [1.05, 0.72, 0, 0], sign: [sign[0], id, side, sh] });
       shape(rect(1.02, 0.69), true, sx, sy, 0, 0, sh, 0, sign);
       const m = Math.floor(r() * 5);
@@ -1512,14 +1555,17 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
       n++;
     }
   }
-  // right across the road, over our heads
-  for (let g = 0; g < 4; g++) {
-    const k = 2.1, y = 17.5, anchor = 25 + g * 60, hue = hueOf(g * 2 + 1), sign: [number, number, number] = [anchor, ++id, g % 2 ? 1 : -1];
-    tubes(-1, 0, y, 0, k, 0, hue, sign);
-    faces.push({ at: [0, y, -0.1, 0], face: [5.35 * k, 1.35 * k, 0, 5 * k], sign: [anchor, id, sign[2], hue] });
-    shape(rect(5.35 * k, 1.35 * k), true, 0, y, 0, 0, hueOf(g * 2 + 3), 1, sign);
-    [-1, 1].forEach(function (s) { boxes.push({ at: [s * 11.9, anchor, 0, 3], size: [0.45, y + 3.4, 0.45, 0.5] }); });
-    [-1, 1].forEach(function (s) { boxes.push({ at: [0, anchor - 0.5, y + s * 3.1, 3], size: [23.8, 0.28, 0.28, 0.5] }); });
+  cross = 0;
+  // right across the road, over our heads: arches with a letter each, that spell the name as we fly under them, then the
+  // whole of it
+  for (let g = 0; g < 6; g++) {
+    const letter = g < 5 ? g : -1, k = letter < 0 ? 2.1 : 2.7, y = letter < 0 ? 16.2 : 16.6, anchor = 226 - g * 40, hue = hueOf(g * 2 + 1), sign: [number, number, number] = [anchor, next(), g % 2 ? 1 : -1];
+    const w = letter < 0 ? 5.35 * k : 1.35 * k, h = 1.3 * k;
+    tubes(letter, 0, y, 0, k, 0, hue, sign);
+    faces.push({ at: [0, y, -0.1, 0], face: [w, h, letter < 0 ? 0 : LETTER_CENTERS[letter] / 5, 5 * k], sign: [anchor, id, sign[2], hue] });
+    shape(rect(w, h), true, 0, y, 0, 0, hueOf(g * 2 + 3), 1, sign);
+    [-1, 1].forEach(function (s) { boxes.push({ at: [s * 11.9, anchor, 0, 3], size: [0.45, y + h + 0.3, 0.45, 0.5] }); });
+    [-1, 1].forEach(function (s) { boxes.push({ at: [0, anchor - 0.5, y + s * (h + 0.15), 3], size: [23.8, 0.24, 0.24, 0.5] }); });
   }
   // the roadside of the open road
   for (let i = 0; i < LEN / POLE_GAP; i++) for (let sd = 0; sd < 2; sd++) {
@@ -1536,7 +1582,7 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
   for (let i = 0; i < LEN / BOLLARD_GAP; i++) [-7, 7].forEach(function (x) {
     boxes.push({ at: [x, i * BOLLARD_GAP, 0, 2], size: [0.07, 0.8, 0.07, i % 2] });
   });
-  return { boxes, lines, faces, marks };
+  return { boxes, lines, faces, marks: all.filter(function (m) { return m.id < 1000; }) };   // the lightning keeps to those that are always there
 }
 
 // ---------------------------------------------------------------------------
@@ -1544,18 +1590,18 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
 /** Where the camera stands (from the sign's place on the road), what it looks at, how wide it sees. */
 interface Rig { x: number; y: number; z: number; lx: number; ly: number; lz: number; fov: number }
 const RIGS: { [name: string]: Rig[] } = {
-  // Every framing looks down a little, so the trail rises from behind the logo to the horizon
+  // The trail leans to the side the camera stands on (update()), so it sweeps away beside the sign, not behind it
   groove: [
-    { x: 0.0, y: 2.9, z: 20.0, lx: 0.0, ly: 1.7, lz: -4.0, fov: 40 },    // straight on
-    { x: 8.2, y: 2.4, z: 16.5, lx: -1.6, ly: 1.6, lz: -5.0, fov: 41 },   // from the right
-    { x: -8.2, y: -0.8, z: 15.5, lx: 1.8, ly: 1.7, lz: -5.0, fov: 42 },  // low, by the water
-    { x: -3.4, y: 7.2, z: 18.5, lx: 0.6, ly: 0.2, lz: -7.0, fov: 41 },   // high, over the river of copies
+    { x: 10.5, y: 2.6, z: 24.5, lx: 1.6, ly: 1.5, lz: -6.0, fov: 43 },    // from the right
+    { x: -11.0, y: 1.0, z: 23.5, lx: -2.0, ly: 1.7, lz: -6.0, fov: 43 },  // from the left, lower
+    { x: 8.0, y: -1.3, z: 23.0, lx: 2.6, ly: 1.9, lz: -6.0, fov: 44 },    // down by the wet road
+    { x: -7.0, y: 8.6, z: 25.0, lx: -1.6, ly: -0.2, lz: -8.0, fov: 43 },  // high, over the river of copies
   ],
   peak: [
-    { x: 0.0, y: 0.7, z: 23.0, lx: 0.0, ly: 3.5, lz: -6.0, fov: 58 },    // down the middle
-    { x: -5.6, y: -0.9, z: 21.0, lx: 2.6, ly: 4.0, lz: -8.0, fov: 60 },  // low along the left pavement
-    { x: 2.0, y: 7.6, z: 24.0, lx: -0.6, ly: 2.6, lz: -10.0, fov: 58 },  // high between the signs
-    { x: 6.2, y: -1.4, z: 19.0, lx: -2.6, ly: 4.6, lz: -7.0, fov: 62 },  // nearly on the ground, from the right
+    { x: 0.0, y: 0.6, z: 18.6, lx: 0.0, ly: 3.5, lz: -6.0, fov: 60 },    // down the middle
+    { x: -5.0, y: -0.9, z: 17.4, lx: 2.0, ly: 4.0, lz: -8.0, fov: 62 },  // low along the left pavement
+    { x: 1.6, y: 7.4, z: 19.4, lx: -0.5, ly: 3.0, lz: -10.0, fov: 60 },  // high between the signs
+    { x: 5.4, y: -1.5, z: 16.4, lx: -2.0, ly: 4.6, lz: -7.0, fov: 64 },  // nearly on the ground, from the right
   ],
 };
 function mixRig(a: Rig, b: Rig, t: number, o: Rig): Rig {
@@ -1563,8 +1609,8 @@ function mixRig(a: Rig, b: Rig, t: number, o: Rig): Rig {
   o.lx = lerp(a.lx, b.lx, t); o.ly = lerp(a.ly, b.ly, t); o.lz = lerp(a.lz, b.lz, t); o.fov = lerp(a.fov, b.fov, t);
   return o;
 }
-const STILL: Rig = { x: 1.6, y: -1.25, z: 29, lx: 0.2, ly: 1.5, lz: -2, fov: 36 };      // the intro begins here, and the outro ends
-const CLOSER: Rig = { x: -0.6, y: -0.6, z: 23, lx: 0, ly: 1.4, lz: -3, fov: 37 };
+const STILL: Rig = { x: 1.6, y: -1.2, z: 31, lx: 0.2, ly: 0.7, lz: -2, fov: 38 };      // the intro begins here, and the outro ends
+const CLOSER: Rig = { x: 3.0, y: -0.6, z: 26, lx: 0.4, ly: 1.2, lz: -3, fov: 39 };
 const UNDER: Rig = { x: 0, y: -1.75, z: 11.2, lx: 0, ly: 2.9, lz: -2, fov: 50 };        // the build ends here, looking up at the storm
 const HIT: Rig = { x: 0, y: -0.9, z: 12.8, lx: 0, ly: 3.9, lz: -6, fov: 58 };           // the drop: the sign as wide as the screen
 /** The camera a chapter asks for, as a pure function of the story, the phrase and the music's beats. */
@@ -1572,10 +1618,10 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, o: Rig): Rig
   const p = c01(s.p), v = mod(variant, 4);
   if (s.chapter === 'intro') return mixRig(STILL, CLOSER, ease(p), o);
   if (s.chapter === 'breakdown' || s.chapter === 'build') {
-    // a slow journey round the sign that takes minutes to come back: down by the water, then high over it, where the old
-    // signs on the bottom show; out into the night, then close
-    const a = (s.drops > 0 ? 0.34 : 0.62) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 17.5 - 4.5 * Math.sin(TAU * beats / 208 + 0.4);
-    o.x = far * Math.sin(a); o.z = far * Math.cos(a); o.y = -1.45 + 7.2 * high; o.lx = -1.2 * Math.sin(a); o.ly = 1.7 - 2.1 * high; o.lz = -2.5; o.fov = 41;
+    // a slow journey round the sign that takes minutes to come back: down by the water, where it and its mirror image fill
+    // the middle of the picture, then high over it, where the old signs on the bottom show; out into the night, then close
+    const a = (s.drops > 0 ? 0.30 : 0.55) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 23.5 - 4.0 * Math.sin(TAU * beats / 208 + 0.4);
+    o.x = far * Math.sin(a); o.z = far * Math.cos(a); o.y = -1.3 + 8.6 * high; o.lx = 3.4 * Math.sin(TAU * beats / 128 + 2.2); o.ly = -0.6 - 1.2 * high; o.lz = -2; o.fov = 42;
     return s.chapter === 'build' ? mixRig(o, UNDER, ease(p), o) : o;
   }
   if (s.chapter === 'drop') return mixRig(HIT, RIGS.peak[0], ease((s.beatsIn - 1.5) / 13), o);
@@ -1631,7 +1677,7 @@ export class WireEcho extends Base {
   /** Where the copies are and how they look (POSE). */
   private pose = {
     uAge1: { value: 0 }, uYawX: { value: 0 }, uFront: { value: FRONT }, uTau: { value: 10 }, uHue0: this.w.uHue, uHueDir: { value: 1 },
-    uHeadGain: this.uHeadGain, uHeadOff: { value: new THREE.Vector3() }, uTrail: { value: new THREE.Vector4(1, ALL_FAR, 0, 0) }, uBurst: { value: 0 },
+    uHeadGain: this.uHeadGain, uHeadOff: { value: new THREE.Vector3() }, uTrail: { value: new THREE.Vector4(1, ALL_FAR, 0, 0) }, uBurst: { value: 0 }, uLean: { value: 1 },
   };
   private uTubeOn = { value: new Float32Array(TUBES).fill(1) };
   private uSpark = { value: 0 };
@@ -1639,6 +1685,7 @@ export class WireEcho extends Base {
   private uPulse = { value: 1 };
   private uRip = { value: new Float32Array(16) };
   private uChop = { value: 0 };
+  private uDeep = { value: 1 };
   private uRainT = { value: 0 };
   private uFall = { value: new THREE.Vector4(0, 0, -12, 0) };
   private uSize = { value: 60 };
@@ -1711,7 +1758,7 @@ export class WireEcho extends Base {
     const floorGeo = new THREE.PlaneGeometry(420, 300);
     floorGeo.rotateX(-Math.PI / 2);
     floorGeo.translate(0, FLOOR_Y, -110);
-    add(new THREE.Mesh(floorGeo, mat(FLOOR_VS, common + NOISE + FLOOR_FS, { uRefl: { value: this.refl.texture }, uChop: this.uChop, uRainT: this.uRainT, uRip: this.uRip }, solid)), -30, 1);
+    add(new THREE.Mesh(floorGeo, mat(FLOOR_VS, common + NOISE + FLOOR_FS, { uRefl: { value: this.refl.texture }, uChop: this.uChop, uDeep: this.uDeep, uRainT: this.uRainT, uRip: this.uRip }, solid)), -30, 1);
 
     // The street and the roadside
     const ol = outline(), town = street(ol.segs);
@@ -1755,8 +1802,8 @@ export class WireEcho extends Base {
         uWidth: { value: width }, uHalo: { value: 5.0 }, uRail: { value: rail }, uCore: { value: 1.8 * gain }, uHaloGain: { value: 0.5 * gain },
         uWhite: { value: white }, uSparkGain: { value: 1 }, uSpark: this.uSpark, uTubeOn: this.uTubeOn,
       }, this.pose), blend);
-    add(new THREE.Mesh(rails, wire(1, 0.011, 0.5, 0.1, light)), 10, 0);
-    add(new THREE.Mesh(wires, wire(0, 0.024, 1.0, 0.25, max)), 20, 0);
+    add(new THREE.Mesh(rails, wire(1, 0.011, 0.2, 0.1, light)), 10, 0);
+    add(new THREE.Mesh(wires, wire(0, 0.034, 1.0, 0.25, max)), 20, 0);
     const smoke = instanced(SHEET, { aCopy: 1 }, NE - 2, function (i, put) { put.aCopy.push(i + 1); });
     add(new THREE.Mesh(smoke, mat(common + POSE + SMOKE_VS, common + NOISE + SMOKE_FS, Object.assign({}, this.pose), light)), 8, 0);
 
@@ -1882,7 +1929,8 @@ export class WireEcho extends Base {
     const a = f.audio, story = f.story;
     const dt = Math.max(0, Math.min(f.dt, 0.1));
     const t = f.t;
-    const int = Math.max(0, Math.min(1, a.intensity));
+    // the music's own measure takes beats to rise after a drop: the street is awake from the first one
+    const int = Math.max(story.chapter === 'drop' ? 0.9 : story.chapter === 'peak' ? 0.7 : 0, Math.min(1, a.intensity));
     const s = journey(f);
     const first = this.snap;
     this.snap = false;
@@ -1892,7 +1940,7 @@ export class WireEcho extends Base {
     const headK = this.move(f);
 
     // ---- The look of the chapter, gliding
-    const L = this.look, want = lookFor(story, this.want);
+    const L = this.look, want = lookFor(story, this.want, Math.floor(f.variant / 2));
     for (const k of LOOKS) if (k !== 'tubes') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const step = TUBE_RATE * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
@@ -1960,7 +2008,9 @@ export class WireEcho extends Base {
     const pulse = 0.35 * a.kick * int + 0.25 * a.dropFlash;
     const scale = L.size * (1 + 0.025 * pulse);
     this.w.uHeadScale.value = scale;
-    this.pose.uTau.value = 8 + 6 * (1 - int);   // a longer, calmer trail in a breakdown
+    this.pose.uTau.value = 15 + 5 * (1 - int);   // a longer, calmer trail in a breakdown
+    const lean = story.chapter === 'groove' || story.chapter === 'intro' || story.chapter === 'outro' ? Math.sign(rig.x) : 0;
+    this.pose.uLean.value += (lean - this.pose.uLean.value) * (first ? 1 : 1 - Math.exp(-dt / 2.2));
     this.pose.uTrail.value.set(L.trail, L.far, L.smoke, L.stack);
     this.pose.uBurst.value = story.chapter === 'drop' ? c01(story.beatsIn / 2.2) : 0;
 
@@ -2018,6 +2068,7 @@ export class WireEcho extends Base {
     this.w.uNeon.value = L.neon;
     this.w.uClock.value.set(mod(a.beatPos, 16), a.barPhase, L.power);
     this.uChop.value = L.chop;
+    this.uDeep.value = L.deep;
     this.uRainT.value = mod(this.uRainT.value + dt * L.fall, 4096);
     const vy = -13 * L.fall;
     this.uFall.value.set(mod(this.uFall.value.x - vy * dt, 24 * 40), -vy * L.wind, vy, -L.flow * SPEED * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * int));
@@ -2045,10 +2096,10 @@ export class WireEcho extends Base {
     this.tv.copy(this.w.uHead.value).project(cam);
     const F = this.bg.uCamF.value;
     this.uSeen.value.set(this.tv.x * 0.5 * cam.aspect, this.tv.y * 0.5, -F.y / Math.max(Math.hypot(F.x, F.z), 0.2) / (2 * th), L.wind);
-    const per = 0.5 / (th * Math.max(3, this.camPos.z));
+    const per = 0.5 / (th * Math.max(3, cam.position.distanceTo(this.w.uHead.value)));
     this.uSeenBy.value.set(5.1 * scale * per, 1.15 * scale * per, lerp(1, 0.22, big));
     this.uBang.value = story.chapter === 'drop' ? 1.5 * Math.exp(-Math.max(0, story.beatsIn) * 7) : 0;
-    this.bloom = 0.95 - 0.2 * big;
+    this.bloom = (0.95 - 0.2 * big) * (1 - 0.45 * a.dropFlash);   // the page blooms harder on a drop: the strike is bright enough
 
     this.mirror();
   }
@@ -2057,12 +2108,12 @@ export class WireEcho extends Base {
   private lightning(story: Readonly<Story>, a: Frame['audio'], dt: number, beat: number, newBeat: boolean, cut: boolean, hx: number, hy: number, scale: number, roll: number): void {
     const hit = this.w.uHit.value, B = this.bolts;
     hit.y *= Math.exp(-dt * 3.2); hit.w *= Math.exp(-dt * 3.2);
-    B.forEach(function (b) { b.age += dt; if (b.on === 'sky') { b.from.z -= roll; b.to.z -= roll; } });
+    B.forEach(function (b) { b.age += dt; if (b.on === 'sky' || b.on === 'cloud') { b.from.z -= roll; b.to.z -= roll; } });
     while (B.length && (B[0].age > 0.9 || B.length > BOLTS)) B.shift();
     const r = function (k: number): number { return hash(beat * 3.7 + k * 17.3); };
     const spawn = (st: Strike): void => {
       const b: Bolt = { age: 0, seed: mod(beat, 512) + 1, gain: st.gain, width: 0.10, on: st.on, from: new THREE.Vector3(), to: new THREE.Vector3(), mark: null, fromMark: null };
-      if (st.on === 'sky') {
+      if (st.on === 'sky' || st.on === 'cloud') {
         const z = lerp(-150, -12, st.near), wide = lerp(70, 13, st.near), x = (r(1) < 0.5 ? -1 : 1) * wide * (0.35 + 0.65 * r(2));
         b.to.set(x, FLOOR_Y, z); b.from.set(x + (r(3) - 0.5) * 30, lerp(62, 44, st.near), z - 6); b.width = lerp(0.34, 0.14, st.near);
       } else if (st.on === 'sign') {
@@ -2070,10 +2121,10 @@ export class WireEcho extends Base {
         this.sparks(b.to.x, b.to.y, 0.4, 7, this.w.uHue.value, 1, 1.5);
       } else {
         // from the sign to the street, and on down it, side to side, a beat at a time
-        const n = mod(beat, 4), deep = [20, 42, 66, 94][n], side = mod(beat, 2) ? 1 : -1;
+        const n = mod(beat, 4), deep = [3, 15, 30, 48][n], side = mod(beat, 2) ? 1 : -1;
         let best: Mark | null = null, bd = Infinity;
         for (const m of this.marks) { if (m.side !== side) continue; const d = Math.abs(-this.beltZ(m.anchor) - deep); if (d < bd) { bd = d; best = m; } }
-        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.11;
+        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.26;
         this.chain = best;
         if (best) {
           hit.z = hit.x; hit.w = hit.y; hit.x = best.id; hit.y = 1;
@@ -2090,14 +2141,14 @@ export class WireEcho extends Base {
     L.w = 0;
     let n = 0;
     for (const b of B) {
-      const env = Math.exp(-b.age * 6.5) * b.gain, l = env * (b.on === 'street' ? 0.22 : 1);
+      const env = Math.exp(-b.age * (b.gain > 1 ? 10 : 6.5)) * b.gain, l = env * (b.on === 'street' ? 0.22 : 1);
       if (b.on === 'sign') b.to.y = hy + scale;
       if (b.on === 'street' && b.mark) {
         b.to.set(b.mark.x, FLOOR_Y + b.mark.y, this.beltZ(b.mark.anchor) + 0.3);
-        if (b.fromMark) b.from.set(b.fromMark.x, FLOOR_Y + b.fromMark.y, this.beltZ(b.fromMark.anchor) + 0.3); else b.from.set(hx + 4.5 * scale * b.mark.side, hy, 0.3);
+        if (b.fromMark) b.from.set(b.fromMark.x, FLOOR_Y + b.fromMark.y, this.beltZ(b.fromMark.anchor) + 0.3); else b.from.set(hx + 4.6 * scale * b.mark.side, hy + 1.1 * scale, 0.3);
       }
-      if (l > L.w) L.set(b.to.x, b.on === 'sky' ? 22 : b.to.y + 3, b.to.z + 2, l);
-      if (env > 0.004) n = this.drawBolt(b, env, n);
+      if (l > L.w) L.set(b.to.x, b.on === 'sky' || b.on === 'cloud' ? 22 : b.to.y + 3, b.to.z + 2, l);
+      if (env > 0.004 && b.on !== 'cloud') n = this.drawBolt(b, env, n);
     }
     // never an empty draw: its program and pipeline are ready from the first frame on
     if (n === 0) { this.boltB.setXYZW(0, 0, 0, 0, 0); n = 1; }
@@ -2116,7 +2167,7 @@ export class WireEcho extends Base {
     const off = function (i: number, k: number): number { return hash(sd + i * 3.1 + k * 0.77) - 0.5 + 0.10 * Math.sin(b.age * 40 + i * 2 + k); };
     X[0] = b.from.x; X[1] = b.from.y; X[2] = b.from.z; X[N * 3] = b.to.x; X[N * 3 + 1] = b.to.y; X[N * 3 + 2] = b.to.z;
     for (let half = N / 2; half >= 1; half /= 2) for (let i = half; i < N; i += half * 2) for (let k = 0; k < 3; k++) {
-      X[i * 3 + k] = 0.5 * (X[(i - half) * 3 + k] + X[(i + half) * 3 + k]) + off(i, k) * len * rough * (half * 2 / N) * (k === 1 ? 0.5 : 1.15);
+      X[i * 3 + k] = 0.5 * (X[(i - half) * 3 + k] + X[(i + half) * 3 + k]) + off(i, k) * len * rough * (half * 2 / N) * (k === 1 ? 0.5 : 1.15) + (k === 1 && b.on === 'street' && half === N / 2 ? 0.16 * len : 0);   // an arc bows up
     }
     const seg = function (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, w: number, g: number): void {
       if (n >= MAX_SEGS) return;

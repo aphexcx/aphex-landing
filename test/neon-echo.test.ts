@@ -396,7 +396,7 @@ test('Neon Echo, every chapter anywhere in it: every number of its look is a san
   for (const [c, d] of WAYS) for (const p of PS) {
     const l = look(tale(c, p, d)), say = c + ' at ' + p + ' after ' + d + ' drops: ';
     for (const k of Object.keys(l) as Array<keyof Look>) assert.ok(Number.isFinite(l[k]), say + k + ' ' + l[k]);
-    for (const k of ['rain', 'water', 'chop', 'storm', 'mist', 'trail', 'smoke', 'stack', 'rise', 'lit', 'poles', 'neon', 'power'] as Array<keyof Look>) assert.ok(l[k] >= 0 && l[k] <= 1, say + k + ' ' + l[k]);
+    for (const k of ['rain', 'water', 'chop', 'deep', 'storm', 'mist', 'trail', 'smoke', 'stack', 'rise', 'lit', 'poles', 'neon', 'power'] as Array<keyof Look>) assert.ok(l[k] >= 0 && l[k] <= 1, say + k + ' ' + l[k]);
     assert.ok(l.size >= 1 && l.size <= 2.1 && l.fall > 0, say + 'size ' + l.size + ', fall ' + l.fall);
   }
 });
@@ -419,10 +419,25 @@ test('Neon Echo tells its story: what each chapter is', function () {
   for (const d of [0, 1]) {
     const l = at('outro', 1, d);
     assert.ok(l.rain === 0 && l.water === 1 && l.size === 1 && l.rise === 0 && l.power === 1 && l.tubes > TUBE_ORDER.length, 'the outro ends on one lit sign over still water');
-    assert.ok(l.far < 0, 'and nothing else is lit');
+    assert.ok(l.far < 0 && l.deep === 0, 'and nothing else is lit, not on the bottom either');
     let last = Infinity;
     for (let i = 0; i <= 50; i++) { const f = at('outro', i / 50, d).far; assert.ok(f <= last + 1e-9, 'the dark comes from the far end, and never goes back'); last = f; }
   }
+});
+
+test('Neon Echo, a long groove: its weather turns every 32 beats, comes round, and the sign and its trail stay', function () {
+  const turns = [0, 1, 2, 3].map(function (n) { return lookFor(tale('groove', 0.5), {} as Look, n); });
+  for (let i = 0; i < 4; i++) for (let j = 0; j < i; j++) assert.notDeepEqual(turns[i], turns[j], 'turns ' + j + ' and ' + i + ' differ');
+  assert.deepEqual(lookFor(tale('groove', 0.5), {} as Look, 7), turns[3]);
+  assert.deepEqual(lookFor(tale('groove', 0.5), {} as Look, -1), turns[3]);
+  for (const l of turns) assert.ok(l.trail === 1 && l.size === 1 && l.tubes > TUBE_ORDER.length && l.power === 1);
+  assert.deepEqual(lookFor(tale('peak', 0.5), {} as Look, 2), look(tale('peak', 0.5)), 'only the groove has weather of its own');
+});
+
+test('Neon Echo, the breakdown goes somewhere: the water climbs the poles, the smoke thins, and its lightning stays in the clouds', function () {
+  let poles = Infinity, trail = Infinity;
+  for (const p of PS) { const l = look(tale('breakdown', p, 0)); assert.ok(l.poles < poles && l.trail < trail && l.trail >= 0.5); poles = l.poles; trail = l.trail; }
+  for (const p of PS) for (let b = 0; b < 64; b++) { const st = strikeFor(tale('breakdown', p), b); assert.ok(!st || st.on === 'cloud'); }
 });
 
 test('Neon Echo, the power fails on the beat before a drop that is known, and only then', function () {
