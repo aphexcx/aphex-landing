@@ -123,8 +123,9 @@ function audio(o: Partial<AudioFrame>): AudioFrame {
     onPhrase: false, onDrop: false, onBreakdown: false,
   } as AudioFrame, o);
 }
-function clock(bpm: number, beat: number, dt: number, quiet: boolean): AudioFrame {
-  const bi = Math.floor(beat), ph = beat - bi;
+/** The music at `beat`; its bars and phrases count from `origin` (the engine starts them anew on every drop). */
+function clock(bpm: number, beat: number, dt: number, quiet: boolean, origin = 0): AudioFrame {
+  const bi = Math.floor(beat) - origin, ph = beat - Math.floor(beat);
   return audio({ time: beat * 60 / bpm, dt, bpm, beatPos: beat, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, bass: quiet ? 0 : 0.6, mid: 0.4, high: 0.4,
     barPhase: (((bi % 4) + 4) % 4 + ph) / 4, beat: Math.exp(-ph * 5), kick: quiet ? 0 : Math.exp(-ph * 6), breakdown: quiet, intensity: quiet ? 0.15 : 0.9 });
 }
@@ -138,13 +139,13 @@ function cubes(): DancingCubes {
   Math.random = function () { return 0; };
   try { const s = new DancingCubes(); s.resize(1920, 1080); s.enter(); return s; } finally { Math.random = r; }
 }
-interface Play { length?: number; bpm?: number; dt?: number; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number) => void; more?: Partial<Story>; variant?: number; at?: number }
+interface Play { length?: number; bpm?: number; dt?: number; change?: (beatsIn: number) => Partial<Frame>; each?: (beatsIn: number) => void; more?: Partial<Story>; variant?: number; at?: number; origin?: number }
 /** Plays `beats` of a chapter from `from`, 60 frames a second; `each` sees every frame. Returns the beat it got to. */
 function play(s: DancingCubes, chapter: Chapter, from: number, beats: number, o: Play = {}): number {
   const bpm = o.bpm || 140, dt = o.dt || 1 / 60, per = dt * bpm / 60, n = Math.round(beats / per);
   for (let i = 0; i < n; i++) {
     const inn = (o.at || 0) + i * per, beat = from + i * per;
-    s.update(Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown'), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
+    s.update(Object.assign({ audio: clock(bpm, beat, dt, chapter === 'breakdown', o.origin), t: beat * 60 / bpm, beats: beat, travel: beat * 0.9, dt, colors,
       variant: o.variant === undefined ? 0 : o.variant, story: tell(chapter, inn, o.length || beats, Object.assign({ entered: i === 0 }, o.more)) }, AT_REST, o.change ? o.change(inn) : {}) as Frame);
     if (o.each) o.each(inn);
   }
@@ -158,6 +159,12 @@ function read(s: DancingCubes): Record<string, number[]> {
     out[k] = typeof v.value === 'number' ? [v.value] : (v.value as THREE.Vector4).toArray();
   }
   return out;
+}
+/** Two shows hand the GPU the same numbers: names the first that differs (a diff of all of them takes minutes). */
+function same(a: DancingCubes, b: DancingCubes, what: string): void {
+  const x = read(a), y = read(b);
+  assert.deepEqual(Object.keys(x), Object.keys(y));
+  for (const k of Object.keys(x)) { const i = x[k].findIndex(function (v, n) { return !Object.is(v + 0, y[k][n] + 0); }); assert.ok(i < 0, what + ': ' + k + '[' + i + '] is ' + x[k][i] + ' and not ' + y[k][i]); }
 }
 function finite(s: DancingCubes, what: string): void {
   const u = read(s);
@@ -205,7 +212,8 @@ for (const row of ROWS_IN) test('Dancing Cubes, every chapter: ' + row.name, fun
  * the frame before (fast is fine, a jump is not), and how much its size changes in a frame; both as shares of the
  * picture's height. And the worst step of the logo's width.
  */
-function steps(s: DancingCubes, from: Chapter, to: Chapter): { move: number; grow: number; logo: number } {
+const LIGHTS = ['sun', 'lamp', 'back', 'lit', 'edge', 'haze', 'water', 'horizon', 'stars', 'crack', 'field', 'bloom', 'air', 'halo', 'studio', 'above', 'lw', 'ld', 'fogA'] as const;
+function steps(s: DancingCubes, from: Chapter, to: Chapter, beats = 5): { move: number; grow: number; logo: number } {
   let beat = play(s, from, 16.3, 2, { length: 32, at: 18 });
   const was = new Float32Array(s.N * 7), A = s.cubes; // where it was, its step, its size
   let grow = 0, move = 0, logo = 0, share = logoShare(s), n = 0;
@@ -221,12 +229,13 @@ function steps(s: DancingCubes, from: Chapter, to: Chapter): { move: number; gro
       }
       was[k] = X; was[k + 1] = Y; was[k + 2] = Z; was[k + 3] = dx; was[k + 4] = dy; was[k + 5] = dz; was[k + 6] = A[o + 3];
     }
+    for (const k of LIGHTS) assert.ok(s.pose[k] >= 0, from + ' to ' + to + ': ' + k + ' is ' + s.pose[k]);
     const w = logoShare(s);
     if (n++) logo = Math.max(logo, Math.abs(w - share));
     share = w;
   };
   beat = play(s, from, beat, 0.12, { length: 32, at: 20, each: look }); // three frames, for a step to compare with
-  play(s, to, beat, 5, { length: 32, at: to === 'drop' ? 0 : 9, more: { from }, each: look });
+  play(s, to, beat, beats, { length: 32, at: to === 'drop' ? 0 : 9, more: { from }, each: look });
   finite(s, from + ' to ' + to);
   return { move, grow, logo };
 }
@@ -255,6 +264,48 @@ for (const ch of CHAPTERS) test('Dancing Cubes: ' + ch + ' can be held for four 
   finite(s, ch);
   assert.equal(still, 0, ch + ': ' + still + ' of ' + n + ' frames stood still');
   assert.equal(dark, 0, ch + ': it went dark');
+});
+
+test('Dancing Cubes: what flies past begins again far ahead, and nobody sees it jump', function () {
+  for (const ch of ['groove', 'peak', 'outro'] as Chapter[]) {
+    const s = cubes(), first = s.plan.k.length, w = steps(s, ch, ch, 24);
+    assert.ok(first > 0 && w.move < 0.2 && w.grow < 0.2, ch + ': ' + JSON.stringify(w));
+  }
+});
+
+// A DJ loops: the story goes back by a few beats, again and again
+test('Dancing Cubes: the last beats of a build looped eight times take no brick down, and nothing piles up', function () {
+  for (const loop of [1, 2, 4]) {
+    const s = cubes();
+    let beat = play(s, 'build', 0, 8, { length: 32, at: 24 });
+    const bricks = function (): number { let n = 0; for (let i = 0; i < NE; i++) if (P.turn[i] >= 0 && Math.hypot(at(s, i).x - P.bx[i], at(s, i).y - P.by[i]) < 0.3) n++; return n; };
+    assert.equal(bricks(), ROWS * COLS);
+    for (let k = 0; k < 8; k++) beat = play(s, 'build', beat, loop, { length: 32, at: 32 - loop, each: function () { assert.equal(bricks(), ROWS * COLS, 'a loop of ' + loop); } });
+    finite(s, 'looped');
+  }
+  // a build of two beats after an outro: the wall still stands at its end
+  const s = cubes(), beat = play(s, 'outro', 0, 4, { length: 32 });
+  play(s, 'build', beat, 2, { length: 2 });
+  finite(s, 'a build of two beats');
+  let far = 0;
+  for (let i = 0; i < NE; i++) far = Math.max(far, at(s, i).length());
+  assert.ok(far < 80, 'a cube is ' + far + ' away');
+});
+test('Dancing Cubes: a drop looped in its first beats is one burst, not eight', function () {
+  const s = cubes();
+  let beat = play(s, 'drop', 0, 4, {}), k = 0;
+  for (; k < 6; k++) beat = play(s, 'drop', beat, 4, { length: 16, each: function () { assert.ok(s.u.uFog.value.w < 0.01, 'the bang again'); assert.ok(logoShare(s) > 0.75); } });
+});
+
+test('Dancing Cubes: a show that comes back without enter() starts like a new one', function () {
+  for (const ch of CHAPTERS) {
+    const fresh = cubes(), back = cubes();
+    let beat = play(back, 'peak', 700, 8, { length: 32, more: { drops: 2 } });
+    beat = play(back, 'breakdown', beat, 3, { length: 32 }); // it was last seen in the middle of a change
+    play(fresh, ch, 2, 3, { length: 32, at: 6 });
+    play(back, ch, 2, 3, { length: 32, at: 6 });
+    same(back, fresh, ch);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -376,6 +427,16 @@ test('Dancing Cubes, peak: a sea in waves, the eye always over it, and a new col
   }
 });
 
+test('Dancing Cubes, peak: the bar the letters turn on is the music\'s, counted from the drop, wherever that fell', function () {
+  for (const origin of [0, 1, 7, 18]) {
+    const s = cubes(), turns: number[] = [];
+    let was = NaN;
+    play(s, 'peak', 40, 12, { length: 64, origin, each: function (b) { const h = Math.round(s.cubes[NE * STRIDE + 8]); if (b > 0.1 && h !== was && was === was) turns.push(40 + b - origin); was = h; } });
+    assert.ok(turns.length >= 2, 'it turns');
+    for (const t of turns) assert.ok(((t % 4) + 4) % 4 < 0.6, 'origin ' + origin + ': it turns at beat ' + t.toFixed(2) + ' of the phrase');
+  }
+});
+
 test('Dancing Cubes, outro: the waves settle into a level floor, and on every beat a key goes down', function () {
   const s = cubes();
   const beat = play(s, 'peak', 0, 12, { length: 32 });
@@ -388,7 +449,7 @@ test('Dancing Cubes, outro: the waves settle into a level floor, and on every be
     now.forEach(function (k) { if (!was.has(k)) downs.push(b); });
     was = now;
   } });
-  const ys = Array.from({ length: NE }, function (_, i) { return at(s, i).y; });
+  const ys = Array.from({ length: NE }, function (_, i) { return i; }).filter(function (i) { return !P.giants.includes(i); }).map(function (i) { return at(s, i).y; });
   assert.ok(Math.max.apply(null, ys) < -2.55 && Math.min.apply(null, ys) > -3.1, 'a floor: ' + Math.min.apply(null, ys) + ' to ' + Math.max.apply(null, ys));
   for (let b = 25; b < 47; b++) assert.ok(downs.some(function (d) { return Math.abs(d - b) < 0.45; }), 'no key goes down about beat ' + b);
 });
@@ -470,7 +531,7 @@ test('move: at rest every number is exactly the usual one, whatever the frame sa
     const a = cubes(), b = cubes();
     play(a, 'groove', 20, 0.5, { length: 32 });
     play(b, 'groove', 20, 0.5, { length: 32, change: function () { return change; } });
-    assert.deepEqual(read(b), read(a), name);
+    same(b, a, name);
     assert.deepEqual(read(a).uMove, REST_MOVE);
   }
 });
@@ -489,7 +550,7 @@ test('move: a change called off runs back and leaves no trace, from every chapte
     play(still, ch, 20, 2, { length: 32, at: 6 });
     play(moved, ch, 20, 2, { length: 32, at: 6, change: function (b) { return change(0.6 * Math.max(0, Math.sin((b - 6) / 1.8 * Math.PI))); }, each: function () { if (moved.u.uMove.value.z > 0) showed++; } });
     assert.ok(showed > 20, name + ' showed at all');
-    assert.deepEqual(read(moved), read(still), ch + ', ' + name);
+    same(moved, still, ch + ', ' + name);
   }
 });
 

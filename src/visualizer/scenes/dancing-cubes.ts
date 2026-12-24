@@ -28,6 +28,7 @@ import { ease, pageRenderer } from './kit';
 const TAU = Math.PI * 2;
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; } // (a NaN is 0)
 function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
+function sq(x: number): number { return x * x; }
 function num(x: number | null | undefined, or: number): number { return typeof x === 'number' && isFinite(x) ? x : or; }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -63,6 +64,8 @@ export interface Plan {
   sx: Float32Array; sy: Float32Array; hx: Float32Array; hy: Float32Array; hz: Float32Array; hs: Float32Array;
   // the sea
   gx: Uint8Array; gz: Uint8Array;
+  // the few giants: far off in the deep, and over the horizon of the sea
+  giants: number[];
   // the logo's cubes: column, row and layer
   voxels: Array<[number, number, number]>;
 }
@@ -102,7 +105,7 @@ export function planCubes(): Plan {
   const p: Plan = {
     rnd: f(), delay: f(), cx: f(), cy: f(), k: new Int16Array(NE), start: new Int16Array(NE), len: new Int16Array(NE), fam: new Uint8Array(NE), rank: f(),
     ang: f(), ring: f(), high: f(), ice: f(), axis: f(3), lane: new Uint8Array(NE), turn: f().fill(-1), bx: f(), by: f(),
-    sx: f(), sy: f(), hx: f(), hy: f(), hz: f(), hs: f(), gx: new Uint8Array(NE), gz: new Uint8Array(NE), voxels: voxels(),
+    sx: f(), sy: f(), hx: f(), hy: f(), hz: f(), hs: f(), gx: new Uint8Array(NE), gz: new Uint8Array(NE), giants: [], voxels: voxels(),
   };
   // ---- the lattice: every column the eye can see, nearest first, until the cubes run out ----
   const cells: Array<[number, number, number, number, number, number]> = [];
@@ -149,6 +152,7 @@ export function planCubes(): Plan {
   }
   big.filter(function (_, n) { return n % 9 === 4; }).forEach(function (i, n) { // and a few giants, far off in the deep
     p.ice[i] = 1.3 + 1.5 * rnd(); p.ring[i] = 13 + 4 * rnd(); p.ang[i] = n * 2.4; p.high[i] = (n % 2 ? 1 : -1) * (2.5 + 3.5 * rnd()); p.lane[i] = 0;
+    p.giants.push(i);
   });
   // ---- the wall: its bricks are cubes of the ice's middle size; laid row on row, one row to the right, the next to the left ----
   const bricks = order.filter(function (i) { return p.ice[i] > 0.09 && p.ice[i] < 0.3; }).sort(function (a, b) { return p.delay[a] - p.delay[b]; }).slice(0, ROWS * COLS);
@@ -180,6 +184,11 @@ export function planCubes(): Plan {
   const byColumn: number[][] = Array.from({ length: NX }, function () { return []; });
   for (let i = 0; i < NE; i++) byColumn[p.gx[i]].push(i);
   byColumn.forEach(function (c) { c.sort(function (a, b) { return p.hz[a] - p.hz[b]; }).forEach(function (i, n) { p.gz[i] = n; }); });
+  // the giants leave the sea; their places in it are the ones farthest out, where nobody misses them
+  p.giants.forEach(function (i, n) {
+    const j = byColumn[n % 2 ? NX - 1 : 0][n], gx = p.gx[i], gz = p.gz[i];
+    p.gx[i] = p.gx[j]; p.gz[i] = p.gz[j]; p.gx[j] = gx; p.gz[j] = gz;
+  });
   return p;
 }
 
@@ -799,6 +808,8 @@ export class DancingCubes implements Scene {
   bloom = 0.8;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(REST.fov, 16 / 9, 0.02, 160);
+  /** Half of the page's colour split: its edges are thin bright lines, which the whole of it tears into three. */
+  split = 0.5;
   /** It draws its own drop: the burst. */
   story = { drop: 'own' as const };
   /**
@@ -981,7 +992,7 @@ export class DancingCubes implements Scene {
     // (the director may come back to it without enter(): its clock then starts again, and so does all of it)
     const first = this.fresh || t < this.lastT, s = this.hear(f.story, first), ch = s.chapter, bIn = s.beatsIn;
     this.lastT = t;
-    if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = 0; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.since = Infinity; }
+    if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.since = Infinity; }
     this.fresh = false;
     this.clock += step;
     // the beat, on the music's clock: a push that is there on the beat and gone before the next
@@ -1005,7 +1016,6 @@ export class DancingCubes implements Scene {
     this.pace = first ? turnGoal : turnGoal + (this.pace - turnGoal) * Math.exp(-step / 2);
     for (let i = 0; i < 3; i++) this.orbit[i] = (this.orbit[i] + step * this.pace * [0.75, 1, 1.3][i]) % TAU;
     this.swell += step;
-    this.rise = (this.rise + step * (0.02 + 0.05 * clamp01(this.pose.water))) % 40; // (every mote rises a whole number of times in that)
     // how much of each: it gets there in so many beats, and is exactly there then
     const g = function (x: number, to: number, beats: number): number { return first ? to : x < to ? Math.min(to, x + step / beats) : Math.max(to, x - step / beats); };
     for (let i = 0; i < 4; i++) {
@@ -1030,6 +1040,7 @@ export class DancingCubes implements Scene {
       const got = ease((this.clock - this.poseAt) / this.poseFor);
       for (const k of KEYS_OF) P[k] = lerp(Lf[k], W[k], got);
     }
+    this.rise = (this.rise + step * (0.02 + 0.05 * clamp01(this.pose.water))) % 40; // (every mote rises a whole number of times in that)
     this.place(P, pos, hit, int, ch, clamp01(s.p), num(a && a.dropFlash, 0));
 
     // ---- The cubes ----
@@ -1125,8 +1136,8 @@ export class DancingCubes implements Scene {
       case 'groove': this.lattice(T, f, s, a, hit, int, ph, pos, step, 2); break;
       case 'breakdown': this.ice(T, f, s, 1); break;
       case 'build': this.ice(T, f, s, 1 - ease(clamp01(s.p) * 1.6)); this.wall(T, s, ph, hit); break;
-      case 'drop': this.burst(T, Math.max(0, num(s.beatsIn, 0)), hit); break;
-      default: this.sea(T, s, a, int, pos, step);
+      case 'drop': this.burst(T, Math.max(0, num(s.beatsIn, 0)), hit, pos / 4 - Math.floor(pos / 4)); break;
+      default: this.sea(T, s, a, int, pos, step); this.monoliths(T, f, s, hit, int);
     }
     this.letters(T, f, s, hit, int, ph, pos);
   }
@@ -1246,8 +1257,9 @@ export class DancingCubes implements Scene {
   }
 
   /** The burst: every piece thrown from the wall to where it hangs, some past the eye; then almost no time passes. */
-  private burst(T: Float32Array, b: number, hit: number): void {
-    const p = this.plan, k = 1 - Math.exp(-b * 2.1), drift = 1 + 0.012 * b + 0.035 * hit * k, swirl = 0.012 * b;
+  private burst(T: Float32Array, b: number, hit: number, barX: number): void {
+    const p = this.plan, k = 1 - Math.exp(-b * 2.1), drift = 1 + 0.010 * b + 0.03 * hit * k, swirl = 0.016 * b;
+    const C = this.C, ring = barX * 24, amp = (1 - barX) * clamp01(barX / 0.06) * clamp01((b - 3) * 4);
     const c = Math.cos(swirl), sn = Math.sin(swirl);
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, j = i * 3, brick = p.turn[i] >= 0, r = p.rnd[i];
@@ -1257,7 +1269,9 @@ export class DancingCubes implements Scene {
       T[o + 3] = by && e >= 1 ? 0 : brick ? lerp(PITCH * 0.475, p.hs[i], e) : p.hs[i] * clamp01(b * 5);
       const an = ((brick ? 3 : 7) * e * (0.4 + r) + b * 0.16 * (0.3 + r)) * 0.5, s = Math.sin(an);
       T[o + 4] = p.axis[j] * s; T[o + 5] = p.axis[j + 1] * s; T[o + 6] = p.axis[j + 2] * s; T[o + 7] = Math.cos(an);
-      T[o + 8] = p.fam[i]; T[o + 9] = 0.15 + 0.7 * Math.exp(-b * 1.2) + 0.6 * hit * (r > 0.65 ? 1 : 0.1); T[o + 10] = 0; T[o + 11] = 1;
+      const dx = T[o] - C.x, dy = T[o + 1] - C.y, dz = T[o + 2] - C.z, q = (Math.sqrt(dx * dx + dy * dy + dz * dz) - ring) / 2, sh = q > -1.6 && q < 1.6 ? sq(1 - q * q * 0.39) * amp : 0;
+      T[o + 3] *= 1 + 0.35 * sh;
+      T[o + 8] = p.fam[i]; T[o + 9] = 0.15 + 0.7 * Math.exp(-b * 1.2) + 0.6 * hit * (r > 0.65 ? 1 : 0.1) + 1.3 * sh; T[o + 10] = 0; T[o + 11] = 1;
     }
   }
 
@@ -1319,8 +1333,20 @@ export class DancingCubes implements Scene {
       if (hz > 0.4 || hz < -0.4) { const sZ = Math.sin(hz), cZ = Math.cos(hz), l = 1 / Math.sqrt(1 + hx * hx); T[o + 4] = hx * cZ * l; T[o + 5] = hx * sZ * l; T[o + 6] = sZ * l; T[o + 7] = cZ * l; }
       else { const l = 1 / Math.sqrt((1 + hx * hx) * (1 + hz * hz)); T[o + 4] = hx * l; T[o + 5] = hx * hz * l; T[o + 6] = hz * l; T[o + 7] = l; }
       const hc = clamp01(h / 3.2);
-      T[o + 8] = floor && tall < 0.01 ? (Math.floor(p.gx[i] / KEY) % 7 === 0 ? 1 : 2) : 2 - 1.9 * hc * Math.min(1, tall); T[o + 9] = glow; T[o + 10] = 0; T[o + 11] = 0.55 + 0.45 * clamp01(0.35 + h * 0.3);
+      T[o + 8] = floor && tall < 0.01 ? (Math.floor(p.gx[i] / KEY) % 7 === 0 ? 1 : 2) : 2 - 1.9 * hc * Math.min(1, tall) + (s.drops > 1 ? 1 : 0); T[o + 9] = glow; T[o + 10] = 0; T[o + 11] = 0.55 + 0.45 * clamp01(0.35 + h * 0.3);
     }
+  }
+
+  /** Over the horizon the giants hang and turn, a quarter of the sky each side of the logo; they breathe with the beat. */
+  private monoliths(T: Float32Array, f: Frame, s: Story, hit: number, int: number): void {
+    const p = this.plan, t = num(f.t, 0), low = s.chapter === 'outro' ? 1 : 0;
+    p.giants.forEach(function (i, n) {
+      const o = i * STRIDE, j = i * 3, r = p.rnd[i], side = n % 2 ? 1 : -1, an = (r * 40 + t * 0.09 * (0.5 + r)) * 0.5, sn = Math.sin(an);
+      T[o] = side * (11 + 3.4 * n); T[o + 1] = SEA + 5.2 + 5.5 * r + 0.5 * Math.sin(t * 0.2 + r * 30) - 1.5 * low; T[o + 2] = -27 - 9 * ((n * 0.37) % 1);
+      T[o + 3] = p.ice[i] * (1 + 0.05 * hit * int);
+      T[o + 4] = p.axis[j] * sn; T[o + 5] = p.axis[j + 1] * sn; T[o + 6] = p.axis[j + 2] * sn; T[o + 7] = Math.cos(an);
+      T[o + 8] = p.fam[i]; T[o + 9] = (0.35 + 1.1 * hit * int) * (1 - 0.6 * low); T[o + 10] = 0; T[o + 11] = 1;
+    });
   }
 
   /** The tune the floor plays: a note on every half beat, a chord on the beat; which keys are down, and since when. */
