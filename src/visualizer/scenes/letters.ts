@@ -1927,7 +1927,7 @@ export class Letters extends Base {
   name = 'Letters';
   kind: Kind = 'peak';
   bloom = 0.75;
-  split = 0.45;          // the bars' thin bright edges fall apart into three colours at the frame's sides with all of it
+  split = 0.35;          // the bars' thin bright edges fall apart into three colours at the frame's sides with all of it
   camera = persp(38);
   /** It tells its own story, and the X that lands is its own bang. */
   story = { drop: 'own' as const };
@@ -2390,7 +2390,7 @@ export class Letters extends Base {
         this.ripple(t, LETTER_CENTERS[i], 0.5, 0.5 * h.hard);
       } else if (s.chapter === 'drop') {
         this.shake = Math.max(this.shake, 0.3); this.heave(beats, 0.7, 9, 2.2);
-        for (let i = 0; i < PIECES; i++) this.glow[i] = Math.max(this.glow[i], 0.45);
+        for (let i = 0; i < PIECES; i++) this.glow[i] = Math.max(this.glow[i], 0.28);
       } else if (s.chapter === 'peak') {
         this.shake = Math.max(this.shake, 0.16); this.heave(beats, 0.34, 10, 1.7);
         this.sparks(t, 0, 99, 0.16, 0.8);
