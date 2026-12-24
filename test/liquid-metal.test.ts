@@ -36,6 +36,9 @@ type Change = Partial<Pick<Frame, 'exit' | 'arrive' | 'moment' | 'own' | 'moveBe
 type Part = [Chapter, number]; // a chapter and its beats
 interface Play {
   bpm?: number; mic?: boolean; from?: number; variant?: number;
+  /** How far the story's count of beats has slid against the music's own at this many beats from the start (the decks
+   *  settle their offset; the engine nudges its phase). */
+  slide?: (beat: number) => number;
   /** The change of show at this many beats from the start. */
   change?: (beat: number) => Change;
   /** Plays on a scene that has played before (it gets no enter()), in place of a fresh one. */
@@ -72,7 +75,7 @@ function play(parts: Part[], o: Play = {}): Snap[] {
       const level = quiet ? 0.15 : c === 'build' ? 0.5 : 1;
       travel += step * bpm / 60 * Math.min(1, 0.12 + 0.9 * level);
       const story: Story = {
-        chapter: c, p: Math.min(1, b / len), beatsIn: b, beatsLeft: o.mic ? null : len - b, toDrop: o.mic ? null : to, drops, vocal: 0,
+        chapter: c, p: Math.min(1, b / len), beatsIn: Math.max(0, b + (o.slide ? o.slide(beat) : 0)), beatsLeft: o.mic ? null : len - b, toDrop: o.mic ? null : to, drops, vocal: 0,
         source: o.mic ? 'microphone' : 'decks', entered, from,
       };
       const audio = {
@@ -326,7 +329,7 @@ test('story: between two chapters every value stays between where it was and whe
     ALL.forEach(function (to) {
       if (to === from) return;
       let start: number[] = [], last: number[] = [];
-      play([[from, 9.4], [to, 16]], { variant: 1, each: function (u, f) {
+      play([[from, 8], [to, 16]], { variant: 1, each: function (u, f) { // (on a bar line: poseOf's own count of bars is the scene's)
         const now = shownOf(u);
         if (f.story.chapter === to) {
           if (f.story.entered) start = last;
@@ -502,6 +505,220 @@ test('story: nothing in the air blinks out, however a chapter is left or a move 
 test('story: it declares that it tells its own, and draws its own drop', function () {
   assert.deepEqual(liquidMetal().story, { drop: 'own' });
   assert.ok(ownCount('C', /lmBolt/g) > 0);
+});
+
+// ---- WHEN is the music's clock (round 2 of the read, its findings 1 and 2) ----
+// A chapter can begin anywhere in a bar: from the microphone, a key, a deck that takes over, a track with a pickup. A
+// count from its beginning says how far it is, never when something happens: whatever steps with the beat or the bar steps
+// on the frame where the music's own bar begins, once.
+
+/** The frames where the music's bar began. */
+function barBegan(f: Frame, was: number): boolean { return was >= 0 && f.audio.barPhase < was - 0.5; }
+/** A chapter begun at each half beat of a bar and at four phases of a beat; and the same with the story's count sliding. */
+const BEGUN: Array<{ from: number; slide?: (beat: number) => number; name: string }> = [];
+for (let half = 0; half < 8; half++) [0, 0.1, 0.25, 0.4].forEach(function (ph) {
+  const from = half / 2 + ph;
+  BEGUN.push({ from, name: 'begun ' + from.toFixed(2) + ' beats into a bar' });
+  if (half % 4 === 0) BEGUN.push({ from, slide: function (b) { return 0.3 * Math.sin(b * 0.9) + 1e-9 * Math.sin(b * 700); }, name: 'begun ' + from.toFixed(2) + ' beats into a bar, the count sliding' });
+});
+
+test('clock: the build pushes its spikes where the bar begins, and nowhere else, wherever the build began', function () {
+  BEGUN.forEach(function (o) {
+    let last = 0, phase = -1, pushes = 0, bars = 0;
+    play([['build', 32]], { mic: true, from: o.from, slide: o.slide, each: function (u, f) {
+      const spikes = u.lmSea[2], bar = barBegan(f, phase);
+      if (f.beats > 9) { // (once it has glided in)
+        if (bar) bars++;
+        if (spikes > last * 1.08) { pushes++; assert.ok(bar, o.name + ': the spikes jump from ' + last.toFixed(4) + ' to ' + spikes.toFixed(4) + ' at bar phase ' + f.audio.barPhase.toFixed(2)); }
+      }
+      last = spikes; phase = f.audio.barPhase;
+    } });
+    assert.ok(bars >= 4 && pushes === bars, o.name + ': ' + pushes + ' pushes in ' + bars + ' bars');
+  });
+});
+
+test('clock: a falling drop falls once, lands once and lands where the bar begins, wherever its chapter began', function () {
+  (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (c) {
+    BEGUN.forEach(function (o) {
+      const label = c + ' ' + o.name, was: Array<number[] | null> = [null, null], landed: number[] = [];
+      let phase = -1;
+      play([[c, 56]], { from: o.from, slide: o.slide, each: function (u, f) {
+        const bar = barBegan(f, phase);
+        for (let k = 0; k < 2; k++) {
+          const [x, y, age, size] = u.lmFall.slice(k * 4, k * 4 + 4), w = was[k];
+          if (w && w[3] > 0.003 && size > 0.003 && Math.abs(age - w[2]) > 0.2) assert.ok(w[2] > 2.8 && age < -2, label + ': drop ' + k + ' jumps from age ' + w[2].toFixed(2) + ' to ' + age.toFixed(2) + ' at beat ' + f.beats.toFixed(2));
+          if (w && w[2] < 0 && age >= 0 && age < 1 && size > 0.003) {
+            assert.ok(bar, label + ': drop ' + k + ' lands at bar phase ' + f.audio.barPhase.toFixed(2));
+            if (k === 0) landed.push(f.beats);
+          }
+          was[k] = [x, y, age, size];
+        }
+        // the push of a landing is there on that frame and on no other
+        let hard = 0;
+        for (let i = 0; i < u.lmPushes[0]; i++) if (Math.abs(u.lmPush[i * 4 + 3] - 2.6) < 1e-9) hard++;
+        if (hard) assert.ok(bar, label + ': a landing pushes the metal at bar phase ' + f.audio.barPhase.toFixed(2));
+        assert.ok(hard <= 1 || c === 'breakdown', label + ': ' + hard + ' landings in a frame');
+        phase = f.audio.barPhase;
+      } });
+      const every = c === 'outro' ? 16 : 8;
+      assert.ok(landed.length >= (c === 'outro' ? 2 : 6), label + ': landings at ' + landed.map(function (v) { return v.toFixed(1); }));
+      assert.ok(landed[0] < (c === 'outro' ? 16 : 7), label + ': the first lands at beat ' + landed[0].toFixed(1));
+      for (let i = 1; i < landed.length; i++) assert.ok(Math.abs(landed[i] - landed[i - 1] - every) < 0.1, label + ': landings at ' + landed.map(function (v) { return v.toFixed(1); }));
+    });
+  });
+});
+
+test('clock: the breakdown changes its look, and the storm strikes, flashes, thumps and sends its great wave, where a bar begins', function () {
+  BEGUN.forEach(function (o) {
+    let phase = -1, near = 9, last: Snap | null = null, looks = 0;
+    // the third look lies the letters down: the first frame they lean is the frame after the look changed
+    play([['breakdown', 70]], { from: o.from, slide: o.slide, each: function (u, f) {
+      near = barBegan(f, phase) ? 0 : near + 1;
+      if (last && last.lmLetA[1] === Math.PI / 2 && u.lmLetA[1] < Math.PI / 2) { looks++; assert.ok(near <= 2, o.name + ': the look changes at bar phase ' + f.audio.barPhase.toFixed(2)); }
+      last = u; phase = f.audio.barPhase;
+    } });
+    assert.equal(looks, 1, o.name + ': the look from above');
+    let strikes = 0, bolts = 0;
+    last = null; phase = -1;
+    play([['peak', 68]], { from: o.from, slide: o.slide, each: function (u, f) {
+      const bar = barBegan(f, phase), w = last;
+      if (w) {
+        if (u.lmBolt[3] > w.lmBolt[3]) { strikes++; assert.ok(bar, o.name + ': the storm strikes at bar phase ' + f.audio.barPhase.toFixed(2)); }
+        if (u.lmBolt[1] > w.lmBolt[1]) { bolts++; assert.ok(bar, o.name + ': lightning at bar phase ' + f.audio.barPhase.toFixed(2)); }
+        if (u.lmThump[0] > 0) assert.ok(bar, o.name + ': the letters thump at bar phase ' + f.audio.barPhase.toFixed(2));
+        if (u.lmWave[0] > w.lmWave[0] + 1) assert.ok(bar, o.name + ': the great wave sets off at bar phase ' + f.audio.barPhase.toFixed(2));
+        if (u.lmRing[0] < w.lmRing[0] - 0.5) assert.ok(bar, o.name + ': the ring sets off at bar phase ' + f.audio.barPhase.toFixed(2));
+      }
+      last = u; phase = f.audio.barPhase;
+    } });
+    assert.ok(strikes >= 1 && strikes <= 3 && bolts > 5, o.name + ': ' + strikes + ' strikes, ' + bolts + ' bolts');
+  });
+});
+
+// ---- Nothing is cut off by a limit it has not reached (round 2 of the read, its finding 3) ----
+
+/** A scalar helper of the shader (`float name(float a){ return ...; }`) as a function here. */
+function shaderScalar(name: string): (a: number) => number {
+  const m = new RegExp('float ' + name + '\\(float a\\)\\{ return ([^;]*); \\}').exec(passSource('C'));
+  assert.ok(m, 'the shader has no ' + name + '(age)');
+  const clamp = function (x: number, a: number, b: number): number { return Math.min(b, Math.max(a, x)); };
+  const smoothstep = function (a: number, b: number, x: number): number { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+  // eslint-disable-next-line no-new-func
+  const fn = new Function('a', 'sin', 'min', 'max', 'clamp', 'smoothstep', 'return ' + m![1]) as (...v: unknown[]) => number;
+  return function (a) { return fn(a, Math.sin, Math.min, Math.max, clamp, smoothstep); };
+}
+test('limits: what a drop leaves in the air is gone, or not there yet, where the shader starts and stops to draw it', function () {
+  const src = passSource('C');
+  const [from, to] = (/f\.z <= ([.\d]+) \|\| f\.z >= ([.\d]+)\) continue;/.exec(src) || []).slice(1).map(Number);
+  const until = Number((/f\.z >= ([.\d]+)\) continue;\s*float z = /.exec(src.replace(/\/\/[^\n]*/g, '')) || [])[1]);
+  assert.ok(from > 0 && to > from && until > 0, 'the limits as the shader has them: ' + [from, to, until]);
+  // in the drop's own size: how high the column and the bead stand, how wide they are
+  const rows: Array<[string, number, number]> = [
+    ['the column as it starts', shaderScalar('columnWide')(from), 0.02], ['the column as it ends', shaderScalar('columnWide')(to), 0.02],
+    ['the bead as it starts', shaderScalar('beadWide')(from), 0.02], ['the bead as it ends', shaderScalar('beadWide')(to), 0.02],
+    ['the falling drop as it goes under', shaderScalar('dropWide')(until), 0.02],
+  ];
+  rows.forEach(function ([name, wide, most]) { assert.ok(wide >= 0 && wide <= most, name + ' is still ' + wide.toFixed(2) + ' of the drop wide'); });
+  assert.ok(shaderScalar('columnWide')(2.75) < 1e-9 && shaderScalar('beadWide')(2.75) < 1e-9 && shaderScalar('beadHigh')(2.75) < 0, 'nothing from 2.75 on, the bead back in the pool');
+  const bead = shaderScalar('beadHigh');
+  assert.ok(bead(to) < 0, 'the bead ends ' + bead(to).toFixed(2) + ' drops over the pool');
+  for (let a = from; a < to; a += 0.01) assert.ok(Math.abs(bead(a + 0.01) - bead(a)) < 0.12, 'the bead jumps at age ' + a.toFixed(2));
+});
+
+/** Things in the air on frame `a` with nothing near them on frame `b`, as wide as can be seen (a pool unit is about 1000 pixels). */
+function missing(a: Snap, b: Snap): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < a.lmBeads[0]; i++) {
+    const [x, y, z, r] = a.lmBead.slice(i * 4, i * 4 + 4);
+    if (z - r < 0.036) continue; // its lower edge meets the metal within the frame: the fastest (the storm's biggest splash) falls 2.1 a second
+    if (r < 0.0016 || (a.lmFall[10] < 0.3 && Math.hypot(x - a.lmFall[8], y - a.lmFall[9]) < 0.05)) continue; // (a kick throws its beads out of the metal as it hits)
+    let near = false;
+    for (let j = 0; j < b.lmBeads[0] && !near; j++) near = Math.hypot(b.lmBead[j * 4] - x, b.lmBead[j * 4 + 1] - y, b.lmBead[j * 4 + 2] - z) < 0.045 && Math.abs(b.lmBead[j * 4 + 3] - r) < 0.35 * r + 0.0012;
+    if (!near) out.push('a bead ' + (r * 2000).toFixed(0) + ' pixels wide at height ' + z.toFixed(3));
+  }
+  for (let k = 0; k < 4; k++) {
+    const [x, y, age, w] = a.lmFall.slice(k * 4, k * 4 + 4);
+    // a splash begins with nothing (its pit opens, its column rises); from 2.75 on nothing of a drop is left
+    if (w < 0.0016 || age >= 2.75 || (k > 1 && age < 0.3)) continue;
+    if (age < 0) {
+      const on = onScreen(a, x, y, 0.6 * w - 0.28 * age);
+      if (on[0] < -0.03 || on[0] > 1.03 || on[1] < -0.03 || on[1] > 1.03) continue; // still over the picture
+    }
+    let near = false;
+    for (let j = 0; j < 4 && !near; j++) {
+      const n = b.lmFall.slice(j * 4, j * 4 + 4);
+      near = Math.hypot(n[0] - x, n[1] - y) < 0.02 && Math.abs(n[2] - age) < 0.6 && Math.abs(n[3] - w) < 0.35 * w + 0.0012;
+    }
+    if (!near) out.push('drop ' + k + ' of age ' + age.toFixed(2) + ', ' + (w * 2000).toFixed(0) + ' pixels wide');
+  }
+  return out;
+}
+test('limits: no bead, drop or spray comes or goes in one frame, in any chapter, at any tempo, wherever a chapter is left', function () {
+  const runs: Array<[string, Part[], Play]> = [];
+  [120, 150, 174].forEach(function (bpm) {
+    runs.push([bpm + ' BPM', [['intro', 20], ['groove', 40], ['breakdown', 44], ['build', 8]], { bpm }]);
+    runs.push([bpm + ' BPM', [['drop', 16], ['peak', 72], ['outro', 40]], { bpm }]);
+  });
+  // left in the middle of the storm's second strike, for each chapter; and quiet chapters after each other, off the bar
+  ALL.forEach(function (to) { if (to !== 'drop' && to !== 'peak') runs.push(['the storm left while it strikes', [['drop', 16], ['peak', 19.3], [to, 12]], {}]); });
+  (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (a) { (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (b) {
+    if (a !== b) [4.4, 6.2, 9.7, 13].forEach(function (n) { runs.push([a + ' left after ' + n + ' beats', [[a, n], [b, 14]], { from: 1.3 }]); });
+  }); });
+  let seen = 0;
+  runs.forEach(function ([name, parts, o]) {
+    let was: Snap | null = null;
+    play(parts, Object.assign({}, o, { each: function (u: Snap, f: Frame) {
+      if (was && !(f.story.entered && f.story.chapter === 'drop')) {
+        seen += was.lmBeads[0];
+        const label = name + ', ' + f.story.chapter + ' at beat ' + f.story.beatsIn.toFixed(2) + ': ';
+        assert.deepEqual(missing(was, u).map(function (s) { return label + s + ' is gone in one frame'; }), []);
+        assert.deepEqual(missing(u, was).map(function (s) { return label + s + ' is there in one frame'; }), []);
+      }
+      was = u;
+    } }));
+  });
+  assert.ok(seen > 5000, 'beads seen: ' + seen);
+});
+
+test('limits: every kick of a groove and of the storm has its splash, up to 174 BPM', function () {
+  [120, 150, 174].forEach(function (bpm) { (['groove', 'peak'] as Chapter[]).forEach(function (c) {
+    let kicks = 0, splashes = 0;
+    play([[c, 40]], { bpm, each: function (u, f) { if (f.audio.onKick) { kicks++; if (u.lmFall[10] < 0.1 && u.lmFall[11] > 0.01) splashes++; } } });
+    assert.ok(kicks >= 39 && splashes === kicks, c + ' at ' + bpm + ' BPM: ' + splashes + ' splashes of ' + kicks + ' kicks');
+  }); });
+});
+
+test('limits: the light bars only dim while the great drop falls, however short the build', function () {
+  [2, 4, 8, 32].forEach(function (len) {
+    let last = Infinity;
+    for (let left = Math.min(1.5, len); left >= 0; left -= 0.02) {
+      const bars = poseOf(Object.assign({}, STORY_AT_REST, { chapter: 'build', p: 1 - left / len, beatsIn: len - left, toDrop: left }), 0).pose.bars;
+      assert.ok(bars <= last + 1e-9, 'a build of ' + len + ' beats: the bars rise to ' + bars.toFixed(3) + ' with ' + left.toFixed(2) + ' beats left');
+      last = bars;
+    }
+    const before = poseOf(Object.assign({}, STORY_AT_REST, { chapter: 'build', p: Math.max(0, 1 - 1.51 / len), beatsIn: Math.max(0, len - 1.51), toDrop: 1.51 }), 0).pose.bars;
+    const after = poseOf(Object.assign({}, STORY_AT_REST, { chapter: 'build', p: 1 - 1.49 / len, beatsIn: len - 1.49, toDrop: 1.49 }), 0).pose.bars;
+    assert.ok(Math.abs(after - before) < 0.02, 'a build of ' + len + ' beats: the bars step from ' + before.toFixed(3) + ' to ' + after.toFixed(3) + ' as the drop lets go');
+  });
+});
+
+test('limits: a drop still on its way when one quiet chapter follows another is its own size x the metal under it, never less and less', function () {
+  let seen = 0;
+  // the entrance sets off at each of these beats, the chapter turns while the metal reaches the drop's spot
+  for (let s = 0; s < 4; s += 0.25) [3.6, 4.4, 5.2, 6].forEach(function (turn) {
+    const change = function (beat: number): Change { return { own: true, moment: 'phrase', moveBeats: 8, arrive: Math.min(1, Math.max(0, beat - s) / 8) }; };
+    const fr = new THREE.Vector4();
+    let size = 0, at = '';
+    play([['breakdown', turn], ['outro', 3]], { change, each: function (u, f) {
+      const [x, y, age, w] = u.lmFall, spot = x.toFixed(3) + ',' + y.toFixed(3), sure = pourSureAt(fr.fromArray(u.lmFront), x, y);
+      if (age > 2.8 || sure < 0.15 || w < 0.001) return;
+      if (f.story.chapter !== 'outro') { at = spot; size = w / sure; return; } // its size as the chapter turns
+      if (spot !== at) return;
+      seen++;
+      assert.ok(Math.abs(w / sure - size) < 0.03 * size, 'the entrance at beat ' + s + ', the turn at ' + turn + ': the drop goes from ' + size.toFixed(4) + ' to ' + (w / sure).toFixed(4) + ' (metal ' + sure.toFixed(2) + ' there) at age ' + age.toFixed(2));
+    } });
+  });
+  assert.ok(seen > 200, 'frames seen: ' + seen);
 });
 
 // ---- Its own exit and entrance: the metal drains into the middle of the pool and pours back ----
