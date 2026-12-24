@@ -649,6 +649,9 @@ export class NixieDriver {
   }
 }
 
+/** Where the brass top spins on the bench. */
+const TOP = [3.55, 0.01, 4.6];
+
 // ---- What every shader here knows ----
 
 const UNIFORMS = /* glsl */ `
@@ -1057,7 +1060,7 @@ attribute vec2 aMat; // what it is made of, which one of its kind
 attribute vec3 aLoc; // its place in the room, or on its own face (the screen, the dial)
 varying vec3 vW, vN, vO;
 flat varying vec2 vMat;
-uniform float uNxClick, uMir;
+uniform float uNxClick, uNxTime, uMir;
 void main() {
   vMat = aMat;
   vec3 p = position, n = normal;
@@ -1067,12 +1070,20 @@ void main() {
     p -= o; p.yz = vec2(c * p.y - s * p.z, s * p.y + c * p.z); p += o;
     n.yz = vec2(c * n.y - s * n.z, s * n.y + c * n.z);
   }
+  if (aMat.x > 8.5) { // the top: it spins on its point, leaning a little, and goes on spinning
+    vec3 o = vec3(${TOP[0].toFixed(2)}, ${TOP[1].toFixed(2)}, ${TOP[2].toFixed(2)});
+    float lean = 0.10 + 0.035 * sin(uNxTime * 0.9), a = uNxTime * 2.6, spin = mod(uNxTime * 90.0, 6.2831853), c = cos(spin), s = sin(spin);
+    p -= o; p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z); n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
+    vec2 l = vec2(cos(a), sin(a)) * lean;
+    p.xz += l * p.y; p.y -= dot(l, p.xz) * 0.8; n.xz += l * n.y; n.y -= dot(l, n.xz);
+    p += o;
+  }
   vO = aLoc; vN = n; vW = p;
   p.y *= uMir;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 /** What a prop is made of (aMat.x). */
-const MAT = { metal: 0, wood: 1, brass: 2, lamp: 3, screen: 4, dial: 5, rubber: 6, lever: 7, socket: 8 };
+const MAT = { metal: 0, wood: 1, brass: 2, lamp: 3, screen: 4, dial: 5, rubber: 6, lever: 7, socket: 8, top: 9 };
 const PROP_FS = MESH + /* glsl */ `
 varying vec3 vW, vN, vO;
 flat varying vec2 vMat;
@@ -1121,7 +1132,8 @@ void main() {
     alb = vec3(0.03); gloss = 0.9; metal = 0.0;
   } else if (m > 5.5 && m < 6.5) { alb = vec3(0.030); gloss = 0.35; metal = 0.0; }
   else if (m > 6.5 && m < 7.5) { alb = vec3(0.55, 0.56, 0.60); gloss = 0.95; metal = 1.0; }
-  else if (m > 7.5) { alb = vec3(0.45, 0.40, 0.36); gloss = 0.8; metal = 1.0; }
+  else if (m > 7.5 && m < 8.5) { alb = vec3(0.45, 0.40, 0.36); gloss = 0.8; metal = 1.0; }
+  else if (m > 8.5) { alb = vec3(0.72, 0.52, 0.26) * (0.8 + 0.4 * step(0.0, sin(atan(vO.z - ${TOP[2].toFixed(2)}, abs(vO.x - ${TOP[0].toFixed(2)}) + 1e-3) * 5.0))); gloss = 0.92; metal = 1.0; }
   else { // black crackle paint, brushed where it is flat
     alb *= 0.7 + 0.6 * vn(vO.xz * vec2(1.0, 40.0) + vO.y * 40.0);
   }
@@ -1799,6 +1811,8 @@ function bench(): THREE.BufferGeometry {
   put(box(0.10, 1.90, 0.10, 0.03), MAT.lever, 1, R, at(-1.72, 2.25, 1.79));
   put(box(0.10, 1.90, 0.10, 0.03), MAT.lever, 1, R, at(1.72, 2.25, 1.79));
   for (let i = 0; i < 3; i++) put(new THREE.CylinderGeometry(0.20, 0.24, 0.24, 20), MAT.rubber, 0, R, at(-1.1 + i * 1.1, 0.78, 1.86, Q));
+  // a brass top. It spins, whichever world this is
+  add(new THREE.LatheGeometry([[0, 0], [0.035, 0.05], [0.10, 0.20], [0.42, 0.34], [0.46, 0.40], [0.42, 0.46], [0.13, 0.54], [0.06, 0.60], [0.05, 0.92], [0.075, 0.95], [0.06, 0.99], [0, 1.0]].map(function (v) { return new THREE.Vector2(v[0], v[1]); }), 40), MAT.top, 0, at(TOP[0], TOP[1], TOP[2]));
   // cables on the bench
   const cable = function (p: number[][], r: number): void {
     const c = new THREE.CatmullRomCurve3(p.map(function (v) { return new THREE.Vector3(v[0], v[1], v[2]); }));
