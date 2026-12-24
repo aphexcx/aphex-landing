@@ -684,6 +684,22 @@ test('Shaderlamp: a jump out of any chapter, between two beats, steps no light, 
   }
 });
 
+test('Shaderlamp: a build the microphone hears is at its height where its drop comes; a drop that gets known on the way steps nothing', function () {
+  const o = {} as ReturnType<typeof poseOf>, bpm = 136, per = bpm / 3600;
+  const known = Object.assign({}, poseOf(story('build', 32, 32, { toDrop: 0 }), 0, {} as typeof o));
+  poseOf(story('build', 9, 13.4), 0, o); // the progress stands at 0.67, no end known
+  assert.ok(o.race > known.race * 0.9 && o.tube < known.tube + 0.12, 'race ' + o.race.toFixed(2) + ', tube ' + o.tube.toFixed(2));
+  const s = lamp();
+  let beat = 40, was: number[] | null = null;
+  for (let i = 0; i < 400; i++, beat += per) {
+    const b = 8 + i * per / 4;
+    s.update(told(bpm, beat, beat, 1 / 60, story('build', b, 32, i < 200 ? {} : { toDrop: 32 - b }), { variant: 1 }));
+    const u = s.material.uniforms, now = [s['cur'].tube, u.uVein.value.z, u.uCamPos.value.y, s['cur'].camR, u.uLight.value.x];
+    if (was && i >= 198 && i < 204) now.forEach(function (x, k) { assert.ok(Math.abs(x - was![k]) < 0.05, 'frame ' + i + ': number ' + k + ' stepped by ' + (x - was![k]).toFixed(3)); });
+    was = now;
+  }
+});
+
 test('Shaderlamp: a DJ\'s loop: the drop hits once, the body stays awake, and the end of a build looped comes to no harm', function () {
   const bpm = 136, per = bpm / 3600, s = lamp();
   let beat = 60, hits = 0, was = 1, dark = Infinity;
@@ -713,7 +729,7 @@ test('Shaderlamp: a loop of one beat, or of half a one, moves the camera and the
     let beat = 64.2, was: number[] | null = null;
     for (let i = 0; i < 400; i++, beat += per) {
       const n = i < 100 ? i * per : 100 * per + (i - 100) * per % loop; // it plays on, then loops
-      s.update(told(bpm, beat, beat, 1 / 60, story(ch, at + n, len), { variant: 1 }));
+      s.update(told(bpm, beat, beat, 1 / 60, story(ch, at + n, len, ch === 'build' ? { toDrop: len - at - n } : {}), { variant: 1 })); // (decks: the drop is known)
       const u = s.material.uniforms, m = (u.uCamRot.value as THREE.Matrix3).elements, now = [m[6], m[7], m[8], u.uLight.value.y / 4, s['cur'].tube / 2];
       if (was) { const d = Math.max(...now.map((x, k) => Math.abs(x - was![k]))); if (i > 40) step[i < 100 ? 0 : 1] = Math.max(step[i < 100 ? 0 : 1], d); }
       was = now;

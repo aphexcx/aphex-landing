@@ -239,6 +239,12 @@ const PEAK: Array<Partial<Pose>> = [
 ];
 
 /**
+ * How far up a build is. With a drop that is known it is the build's own progress. The microphone knows no end: its drop
+ * comes with the progress at about two thirds, so there the way up is climbed sooner, and its top can be held.
+ */
+function climb(s: Readonly<Story>): number { return clamp01(s.toDrop === null ? s.p * 1.45 : s.p); }
+
+/**
  * Where the story stands, as a pose. In a chapter that can last (his breakdowns run for minutes) something one can see
  * goes with its progress, so that its end is a place its beginning was not. Pure: the same story and phrase always give the
  * same pose.
@@ -275,7 +281,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
       // (what tells the way up is kept for its end: seven tenths of the squeeze come in its second half)
-      const q = ease(p), late = p * p, close = Math.pow(p, 1.8), go = ease(p * 1.5), far = down(1.32, 0.72, 0.85);
+      const p = climb(s), q = ease(p), late = p * p, close = Math.pow(p, 1.8), go = ease(p * 1.5), far = down(1.32, 0.72, 0.85);
       o.camR = lerp(1.4, far.camR, go); o.camH = lerp(0.45, 0, go); o.lampA = far.lampA * go; o.lampR = far.lampR * go; o.focal = lerp(0.82, 0.95, q);
       o.size = lerp(0.25, 0.27, q); o.sway = lerp(2, 0.3, q); o.roll = 0.25 * late;
       o.tube = lerp(1.5, 0.42, close); o.soft = lerp(1, 0.55, q); o.fold = lerp(0.24, 0.12, q); o.swell = 0; o.wave = 0.1 * q; o.beatIn = lerp(0.06, 0.13, late); o.clear = lerp(0.12, 0.16, q);
@@ -978,6 +984,7 @@ export class Shaderlamp extends ShaderScene {
   private phrase = NaN;
   private chapter: Chapter | null = null;
   private beatsIn = 0;
+  private blind = false; // no drop was known ahead
   private heardAt = NaN; // the music's time of the last frame
   private aspect = 16 / 9;
   // logo nod (a damped spring, kicked on the beat)
@@ -1051,7 +1058,7 @@ export class Shaderlamp extends ShaderScene {
    */
   private settle(s: Readonly<Story>, phrase: number, dt: number, bps: number): Pose {
     const T = poseOf(s, phrase, this.target), first = this.chapter === null;
-    const jumped = s.chapter !== this.chapter || phrase !== this.phrase || Math.abs(s.beatsIn - this.beatsIn - dt * bps) > 0.1; // (a DJ's loop can be half a beat long)
+    const jumped = s.chapter !== this.chapter || phrase !== this.phrase || (s.toDrop === null) !== this.blind || Math.abs(s.beatsIn - this.beatsIn - dt * bps) > 0.1; // (a DJ's loop can be half a beat long)
     const rate = SETTLE[s.chapter] * bps;
     for (let i = 0; i < KEYS.length; i++) {
       const key = KEYS[i];
@@ -1066,7 +1073,7 @@ export class Shaderlamp extends ShaderScene {
       this.left[i] = x; this.speed[i] = v;
       this.cur[key] = T[key] + x;
     }
-    this.chapter = s.chapter; this.phrase = phrase; this.beatsIn = s.beatsIn;
+    this.chapter = s.chapter; this.phrase = phrase; this.beatsIn = s.beatsIn; this.blind = s.toDrop === null;
     return this.cur;
   }
 
@@ -1133,7 +1140,7 @@ export class Shaderlamp extends ShaderScene {
     // how far up a build is, the breath held before a drop, the drop's light: when the music jumps in or out of them, they
     // come and go within a beat or two
     const easeOut = Math.exp(-dt * bps * 2.5);
-    const risen = s.chapter === 'build' ? clamp01(s.p) : 0;
+    const risen = s.chapter === 'build' ? climb(s) : 0;
     this.rise = risen + (this.rise - risen) * easeOut;
     this.held = Math.max(this.held * easeOut, s.chapter === 'build' && s.toDrop !== null ? step(1, 0.2, s.toDrop) : 0);
     // (the drop hits once, as it comes: a DJ who loops its first beats does not flash the room each time round)
