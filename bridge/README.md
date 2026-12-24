@@ -72,12 +72,16 @@ The socket sends one JSON object per message. A page that connects late first ge
 ```
 {"t":"hello","v":1,"player":5}
 {"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}
-{"t":"track","deck":1,"analysis":{...}}
-{"t":"pos","deck":1,"ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
+{"t":"track","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","analysis":{...}}
+{"t":"pos","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
 ```
 
-- `track`: `analysis` is null at once when a deck loads or unloads, so the old track is gone. The new one follows when its
-  beat grid is here, and again with each part that arrives.
+- `ref` names the track a deck holds, as the deck's own status does: the player whose stick or disc it is on, which of the
+  two, and its number there. It is null when the deck holds none, or one without a name. The same track keeps its name over
+  a lost network and a restart of the bridge, so another `ref` is a load, and nothing else is: not a null `analysis`, not
+  a silence, and not which of two messages came first. A `pos` is about the track it names.
+- `track` comes when the name changes, with `analysis` null; again when the track's beat grid is here, which can be a
+  moment or half a minute later; and again with each part that arrives.
 - `pos`: 40 times a second while a deck plays, 5 times a second while it stands. A deck that has been silent for a second
   has no `pos`, so a pulled cable does not play on.
 - `at` is the bridge's own clock in seconds. `onAir` is null until a mixer reports its channels.

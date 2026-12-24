@@ -250,7 +250,7 @@ test('focus 5: the helper dies: the microphone within two seconds, the same scen
     assert.equal(b.a.bpm, 120, 'the microphone\'s tempo');
     b.scene = 'other'; // the microphone's story, or a key, has moved on
     b.alive = true;
-    if (how === 'restarted') { b.helper = 3; b.decks.receive({ t: 'track', deck: 1, analysis: null }); b.run(1); b.decks.receive({ t: 'track', deck: 1, analysis: track('A') }); }
+    if (how === 'restarted') { b.helper = 3; b.decks.receive({ t: 'track', deck: 1, ref: b.on[1].ref, analysis: null }); b.run(1); b.decks.receive({ t: 'track', deck: 1, ref: 'x1', analysis: track('A') }); }
     b.say();
     b.run(0.1);
     assert.equal(b.lead && b.lead.analysis.title, 'A', how);
@@ -420,8 +420,8 @@ test('a mistake in Afik\'s two files is left out and said, and costs nothing els
     let t = 0;
     const d = new Decks(function () { return t; });
     d.setLocal(pairing, corrections);
-    d.receive({ t: 'track', deck: 1, analysis: track('A') });
-    d.receive({ t: 'pos', deck: 1, ms: 1000, bpm: TRACK.bpm, playing: true, onAir: true, master: true, at: 0 });
+    d.receive({ t: 'track', deck: 1, ref: 'x1', analysis: track('A') });
+    d.receive({ t: 'pos', deck: 1, ref: 'x1', ms: 1000, bpm: TRACK.bpm, playing: true, onAir: true, master: true, at: 0 });
     t = 0.01;
     const lead = d.step(heard(t, 1 / 60, 0), show);
     assert.equal(lead && lead.map.source, Array.isArray(corrections) && corrections.indexOf(good) >= 0 ? 'corrected' : 'computed');
@@ -434,10 +434,10 @@ test('a mistake in Afik\'s two files is left out and said, and costs nothing els
 test('a frame of the socket is read, its bytes from base64; anything else is nothing', function () {
   const b64 = function (u: Uint8Array): string { return Buffer.from(u).toString('base64'); };
   const w = TRACK.wave!, v = TRACK.vocal!;
-  const json = JSON.stringify({ t: 'track', deck: 2, analysis: Object.assign({}, TRACK, {
+  const json = JSON.stringify({ t: 'track', deck: 2, ref: 'x', analysis: Object.assign({}, TRACK, {
     wave: { low: b64(w.low), mid: b64(w.mid), high: b64(w.high), perSecond: w.perSecond }, vocal: { values: b64(v.values), perSecond: v.perSecond } }) });
-  assert.deepEqual(decode(json), { t: 'track', deck: 2, analysis: TRACK });
-  assert.deepEqual(decode('{"t":"track","deck":1,"analysis":null}'), { t: 'track', deck: 1, analysis: null });
+  assert.deepEqual(decode(json), { t: 'track', deck: 2, ref: 'x', analysis: TRACK });
+  assert.deepEqual(decode('{"t":"track","deck":1,"ref":"x","analysis":null}'), { t: 'track', deck: 1, ref: 'x', analysis: null });
   for (const x of ['', 'nonsense', '7', 'null', '{"t":"later"}', '{}']) assert.equal(decode(x), null, x);
 });
 
@@ -466,8 +466,8 @@ test('a socket that closes is opened again, and the pairing is read before the f
     const calls: (string | null)[] = [];
     const show = { cur: { scene: { name: 'x' } }, scenes: [{ name: 'Horizon' }], keyed: false, handOver: function (n: string | null) { calls.push(n); } };
     sockets[0].onopen();
-    sockets[0].onmessage({ data: '{"t":"track","deck":1,"analysis":' + JSON.stringify(Object.assign({}, track('A'), { wave: null, vocal: null })) + '}' });
-    sockets[0].onmessage({ data: '{"t":"pos","deck":1,"ms":500,"bpm":138,"playing":true,"onAir":true,"master":true,"at":1}' });
+    sockets[0].onmessage({ data: '{"t":"track","deck":1,"ref":"x","analysis":' + JSON.stringify(Object.assign({}, track('A'), { wave: null, vocal: null })) + '}' });
+    sockets[0].onmessage({ data: '{"t":"pos","deck":1,"ref":"x","ms":500,"bpm":138,"playing":true,"onAir":true,"master":true,"at":1}' });
     decks.step(heard(1, 1 / 60, 2), show);
     assert.deepEqual(calls, [], 'the files are still on their way');
     answer();
