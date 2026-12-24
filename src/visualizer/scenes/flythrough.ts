@@ -57,7 +57,7 @@ const DUST = 1300;
 const SPARKS = 700;
 const MOTES = 420;
 const BURSTS = 6, BURST_N = 150;
-const SHREDS = 22;
+const SHREDS = 17;
 const RIVALS = 5, RIV_N = 40;
 const BEAMS = 9;
 
@@ -336,6 +336,7 @@ vec3 fireCol(float f) {
 }
 // The light the burning gates throw on what lies at z
 vec3 gateLight(float z) {
+  if (uGateL[0].y <= 0.0) return vec3(0.0);     // (they come nearest first: none burns)
   float l = 0.0;
   for (int i = 0; i < 7; i++) l += uGateL[i].y * exp(-abs(z - uGateL[i].x) * 0.05);
   return fireBody() * l;
