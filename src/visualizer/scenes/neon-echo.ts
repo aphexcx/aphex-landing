@@ -1114,7 +1114,7 @@ void main() {
       col += tint * exp(-sq((edge - 0.18) * 11.0)) * climb * 0.8 * step(0.55, fract(seed * 3.3)) * step(4.2, vP.y) * uStreet.y * reach;
     } else col += flash * 0.5;
   }
-  float fog = exp(-max(dist - 14.0, 0.0) * (vKind < 0.5 || vKind > 2.5 ? 0.0075 : 0.022));
+  float fog = exp(-max(dist - 14.0, 0.0) * (vKind < 0.5 || vKind > 2.5 ? 0.0075 : 0.022)) * (1.0 - smoothstep(LEN - NEAR - 45.0, LEN - NEAR - 8.0, -vZ));   // the belt's far end is all haze: nothing is seen to come
   gl_FragColor = vec4(mix(hazeCol(vec3(dir.x, max(dir.y, 0.0), dir.z)), col, fog), 1.0);
 }
 `;
@@ -1964,7 +1964,8 @@ export class WireEcho extends Base {
     // ---- Beat energy: sampled at a fixed rate; the shaders read it back with a delay by distance
     if (a.onBar) this.barEnv = 1;
     this.barEnv *= Math.exp(-dt * 3.0);
-    const e = Math.max(a.kick * int, this.barEnv * 0.45 * (1 - int * 0.6), a.dropFlash * 1.3);
+    const kick = a.kick * int * (story.chapter === 'outro' ? 0.45 : 1);   // an ending only nods
+    const e = Math.max(kick, this.barEnv * 0.45 * (1 - int * 0.6), a.dropFlash * 1.3);
     this.eAcc += dt * ENERGY_HZ;
     while (this.eAcc >= 1) {
       this.eAcc -= 1;
@@ -2019,7 +2020,7 @@ export class WireEcho extends Base {
     this.pose.uAge1.value = s - Math.floor(s / GAP) * GAP;
     this.w.uPh.value.set(TAU * mod(s / 32, 1), TAU * mod(s / 16, 1), TAU * mod(s / 64, 1));
     this.pose.uYawX.value = Math.atan2(this.camPos.x - hx, Math.max(6, this.camPos.z)) * lerp(0.5, 0.25, big);
-    const pulse = 0.35 * a.kick * int + 0.25 * a.dropFlash;
+    const pulse = 0.35 * kick + 0.25 * a.dropFlash;
     const scale = L.size * (1 + 0.025 * pulse);
     this.w.uHeadScale.value = scale;
     this.pose.uTau.value = 15 + 5 * (1 - int);   // a longer, calmer trail in a breakdown
@@ -2031,7 +2032,7 @@ export class WireEcho extends Base {
     // ---- Its tubes: which have caught, and the light they give
     const on = this.uTubeOn.value;
     let lit = 0;
-    for (let i = 0; i < TUBES; i++) { on[i] = tubeLight(i, L.tubes, t, a.kick * int); lit += on[i]; }
+    for (let i = 0; i < TUBES; i++) { on[i] = tubeLight(i, L.tubes, t, kick); lit += on[i]; }
     lit /= TUBES;
     this.w.uSignLit.value = lit;
     this.uHeadGain.value = (1 + pulse + 0.05 * a.mid * Math.sin(t * 37.0)) * headK * L.power;   // a neon tube hums with the mids
