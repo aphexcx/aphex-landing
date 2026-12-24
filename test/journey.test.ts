@@ -23,6 +23,8 @@ function frame(time: number, bpm: number, breakdown: boolean, beatPos?: number):
 
 const BPM = 170, DT = 0.1;
 const STEP = DT * BPM / 60; // travel a frame at full intensity
+/** The most the plain story lets a show travel, against its usual pace with the kick in (plain.ts, TOP_PACE). */
+const TOP = 2.2;
 
 /** Drives a director far past 4096 beats of travel; calls back with every slot's travel on every frame. */
 function drive(d: Director, seconds: number, breakdownAt: (t: number) => boolean, each: (s: Slot, travel: number) => void): void {
@@ -65,7 +67,9 @@ function step(prev: number, next: number, period: number): number {
 }
 
 test('journey: a scene that plays across the old wrap sees no step, in any of its periods', function (t) {
+  // a show with its own story: the page leaves its pace alone (the plain story's is the next test's)
   const s = [scene('locked', 'peak'), scene('other', 'break')];
+  s[0].story = { drop: 'own' };
   const d = new Director(s, 0);
   d.lock(s[0], true); // as ?scene= does: it plays for as long as the run
   const trace: number[] = [];
@@ -85,15 +89,16 @@ test('journey: scenes switching and crossfading across the old wrap: no slot eve
   const d = new Director(s, 0);
   const last = new Map<Slot, number>();
   let checked = 0, slots = 0;
-  // a breakdown of 20 s every 70 s: scenes change, and crossfade, all the way through
-  drive(d, PAST_WRAP, function (t) { return t % 70 > 50; }, function (slot, tr) {
+  // a breakdown of 20 s every 70 s, and a key every 60 s: scenes change, and crossfade, all the way through
+  let keys = 0;
+  drive(d, PAST_WRAP, function (t) { if (t > 60 * (keys + 1)) { keys++; d.jump(1, frame(t, BPM, false)); } return t % 70 > 50; }, function (slot, tr) {
     const was = last.get(slot);
     if (was === undefined) {
       slots++;
-      assert.ok(tr >= 0 && tr < 4096 + STEP, 'a scene enters with its travel under 4096: ' + tr);
+      assert.ok(tr >= 0 && tr < 4096 + TOP * STEP, 'a scene enters with its travel under 4096: ' + tr);
     } else {
       const dt = tr - was;
-      assert.ok(dt >= 0 && dt <= STEP + 1e-9, 'a slot stepped by ' + dt);
+      assert.ok(dt >= 0 && dt <= TOP * STEP + 1e-9, 'a slot stepped by ' + dt);
       checked++;
     }
     last.set(slot, tr);
