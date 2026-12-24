@@ -235,7 +235,7 @@ float winLevel(float k, float side) {
 float sunLevel(float k, float side) {
   float h = hash11(mod(k, ${HALL_CELLS}.0) * 5.3 + side * 7.0 + 31.0);
   float s = 0.5 + 0.5 * sin(k * 2.0943951 + side * 1.1 + h * 1.4 + uClock * 0.11);
-  return mix(0.10 + 1.5 * smoothstep(0.45, 0.95, s), 1.0, uWin.w);
+  return mix(0.06 + 1.45 * smoothstep(0.55, 0.98, s), 1.0, uWin.w);
 }
 // The light that falls on p through the windows of one side (-1 left, 1 right). lod: how blurred the panes are
 vec3 winLight(vec3 p, float side, float lod) {
@@ -267,21 +267,21 @@ vec3 roseSeen(vec2 q, float lod) {
 }
 vec3 sky(vec3 rd) {
   float up = max(rd.y, 0.0);
-  vec3 c = uSkyCol * (0.035 + 0.10 * sq(1.0 - up));
+  vec3 c = uSkyCol * (0.018 + 0.07 * sq(1.0 - up));
   vec2 q = rd.xz / max(rd.y, 0.12);
   // two layers of stars
   for (int i = 0; i < 2; i++) {
     vec2 g = q * (i == 0 ? 11.0 : 23.0), id = floor(g);
     float h = hash21(id + float(i) * 57.0);
     vec2 o = vec2(hash21(id + 13.0), hash21(id + 29.0)) - 0.5;
-    float s = step(0.72, h) * exp(-dot(fract(g) - 0.5 - o * 0.6, fract(g) - 0.5 - o * 0.6) * 260.0);
-    c += mix(vec3(1.0), uGA, 0.5) * s * (0.6 + 0.5 * sin(uClock * (1.0 + 2.0 * h) + h * 90.0)) * (i == 0 ? 1.3 : 0.6);
+    float s = step(0.72, h) * exp(-dot(fract(g) - 0.5 - o * 0.6, fract(g) - 0.5 - o * 0.6) * (i == 0 ? 170.0 : 120.0));
+    c += mix(vec3(1.0), uGA, 0.5) * s * (0.6 + 0.5 * sin(uClock * (1.0 + 2.0 * h) + h * 90.0)) * (i == 0 ? 2.0 : 0.9);
   }
   // curtains of light that wander over it
   float a = q.x * 1.3 + 0.7 * sin(q.y * 1.1 + uClock * 0.21) + 0.35 * sin(q.y * 2.7 - uClock * 0.33);
   float fold = pow(max(0.0, 0.5 + 0.5 * sin(a * 2.2)), 6.0);
   float fine = 0.7 + 0.3 * sin(q.y * 9.0 + a * 6.0 + uClock);
-  c += mix(uGB, uGC, 0.5 + 0.5 * sin(a * 0.7 + 1.0)) * fold * fine * 0.16 * smoothstep(0.1, 0.5, up);
+  c += mix(uGB, uGC, 0.5 + 0.5 * sin(a * 0.7 + 1.0)) * fold * fine * 0.075 * smoothstep(0.1, 0.6, up);
   return c;
 }
 // The hall along a ray without a march: the windows behind the pillars, the rose, the floor, the vault or the sky
@@ -444,7 +444,7 @@ float lineGlow(vec3 ro, vec3 rd, vec3 o, vec3 d, float tHit, out float along) {
 
 // The light in the door's seams at a radius u: the edge of each ring that has unlocked, and a thin line round the whole
 float seams(float u, out float near) {
-  float s = 0.0;
+  float s = 0.7 * exp(-abs(u - RI) * 6.0) * (1.0 - smoothstep(1.0, 4.0, uDoor.y)); // round its edge, from the first beat
   near = RI;
   float best = abs(u - RI);
   for (int i = 0; i < 4; i++) {
@@ -555,8 +555,8 @@ void main() {
         float dl = length(Ld);
         float open = uDoor.y / ${DOOR_OPEN.toFixed(2)};
         float up = pos.z - uDoor.x;
-        vec3 e = uPortalCol * (0.55 + 0.7 * uPulse);
-        lit += e * (0.25 + 2.2 * max(uFree.x, max(uFree.y, max(uFree.z, uFree.w)))) * (max(dot(n, Ld / max(dl, 1e-3)), 0.0) * 0.8 + 0.2) * exp(-dl * 1.5) * exp(-up * 0.35) * 3.4;
+        vec3 e = uPortalCol * (0.45 + 1.1 * uPulse);
+        lit += e * (0.7 + 1.75 * max(uFree.x, max(uFree.y, max(uFree.z, uFree.w)))) * (max(dot(n, Ld / max(dl, 1e-3)), 0.0) * 0.8 + 0.2) * exp(-dl * 1.5) * exp(-up * 0.35) * 3.4;
         lit += e * 0.10 * (0.4 + 0.6 * max(dot(n, vec3(0.0, 0.8, 0.6)), 0.0)); // and a little of it hangs in the air on our side
         lit += e * open * 3.0 * max(dot(n, vec3(-safeNorm(vec3(pos.xy, 0.0)).xy, -0.4)), 0.0) / (1.0 + up * 0.35);
         spc += e * s * 0.25;
@@ -694,7 +694,7 @@ void main() {
       float a = angle(dq);
       float rays = 0.65 + 0.35 * sin(a * 9.0 + uTime * 0.31) * sin(a * 17.0 - uTime * 0.23);
       float pour = uDoor.y > 0.02 ? exp(-max(u - uDoor.y, 0.0) * 0.55) * smoothstep(0.0, 1.5, uDoor.y) : 0.0;
-      col += uPortalCol * (0.5 + 0.7 * uPulse) * (pour * rays * 0.26 + s * 0.10);
+      col += uPortalCol * (0.4 + 0.9 * uPulse) * (pour * rays * 0.26 + s * 0.13) * smoothstep(1.0, 8.0, -uDoor.x);
     }
   }
   // the logo's own glow in the haze, and a thin shadow just around the letters
@@ -794,7 +794,7 @@ float beamGlow(vec3 ro, vec3 rd, vec3 o, vec3 d, float tHit, float len) {
   float tb = clamp(dot(ro + rd * tr - o, d), 0.0, len);
   float dist = length(ro + rd * tr - (o + d * tb));
   float wd = 0.05 + tb * 0.016;
-  return exp(-dist * dist / (wd * wd)) * smoothstep(len, len * 0.6, tb) * min(1.0 / sqrt(den), 4.0) * (0.35 + 0.65 * exp(-tb * 0.05));
+  return exp(-dist * dist / (wd * wd)) * smoothstep(3.0, 14.0, tr) * (1.0 - smoothstep(len * 0.35, len * 0.88, tb)) * min(1.0 / sqrt(den), 4.0) * (0.35 + 0.65 * exp(-tb * 0.05));
 }
 
 void main() {
@@ -875,7 +875,7 @@ void main() {
     lit += glow * zone * (0.14 + 1.5 * max(dot(n, vec3(sx * 0.94, 0.1, -0.33)), 0.0) + 0.16 * max(-n.x * sx, 0.0) + 0.45 * max(-n.y, 0.0)) * uAir;
     vec3 lc = vec3(uColAt.x - pos.x, 0.0, uColAt.z - pos.z);
     float dc2 = dot(lc, lc);
-    lit += uColCol * uCol.x * step(uCol.y, pos.y + 2.0) * (max(dot(n, lc * inversesqrt(dc2 + 1e-3)), 0.0) + 0.15) * 26.0 / (20.0 + dc2);
+    lit += uColCol * uCol.x * step(uCol.y, pos.y + 2.0) * (max(dot(n, lc * inversesqrt(dc2 + 1e-3)), 0.0) + 0.08) * 16.0 / (16.0 + dc2);
     lit += shockC * 3.0;
     lit += uHazeCol * 0.035;
     lit += mix(uSkyCol, uGB, 0.3) * uOpen * 0.10 * max(n.y, 0.0);
@@ -971,7 +971,7 @@ void main() {
       if (uSides.x > 0.02) li += winLight(p, -1.0, lod) * uSides.x;
       sum += li * dens * dt * exp(-(a0) * 0.018);
     }
-    col += sum * 0.075 * uAir;
+    col += sum * 0.062 * uAir;
   }
   // The narrow beams, one from the head of each window
   if (uBeamOn > 0.0) for (int i = 0; i < 14; i++) col += uBeamC[i] * beamGlow(ro, rd, uBeamO[i].xyz, uBeamD[i].xyz, tEnd, uBeamD[i].w) * uBeamO[i].w;
@@ -985,7 +985,7 @@ void main() {
     float s = (o.x * d.y - o.y * d.x) * inversesqrt(dd);      // the side it passes on: the streaks in the shaft follow it
     float str = 0.72 + 0.28 * sin(s * 2.1 + sin(uClock * 0.7)) * sin(s * 5.3 - uClock * 0.9) + 0.14 * sin(s * 13.0 + uClock * 1.7);
     float w = uCol.z;
-    float core = exp(-dot(q, q) / (w * w)) + 0.35 * exp(-dot(q, q) / (w * w * 6.0));
+    float core = exp(-dot(q, q) / (w * w)) + 0.10 * exp(-dot(q, q) / (w * w * 6.0));
     col += uColCol * uCol.x * core * str * smoothstep(uCol.y - 3.0, uCol.y + 3.0, y) * (0.12 + 0.88 * smoothstep(4.0, 40.0, y)) * min(inversesqrt(dd), 2.0) * 0.42;
   }
   // the logo's own glow in the haze, and a thin shadow just around the letters
@@ -1038,7 +1038,7 @@ void main() {
   float gx = (vL.x * 0.8 + vL.y * 1.5 - uSweep) * 3.2;
   float glint = exp(-gx * gx) * front;
   vec3 col = chrome * mix(0.3, 1.0, front) + uLogoTint * 0.06 * front;
-  col += uEdgeCol * (1.0 - front) * (0.9 + 1.2 * uPulse);
+  col += uEdgeCol * (1.0 - front) * (0.9 + 1.2 * uPulse) * mix(1.0, 0.45, uInHall);
   col += mix(vec3(1.0), uLogoTint, 0.4) * glint * (0.25 + 0.6 * uPulse);
   col += uPortalCol * fres * 0.5 * (1.0 - uInHall);
   // the shaft of light falls on its upper edges
@@ -1188,7 +1188,7 @@ void main() {
   lit += mix(uSkyCol, uGB, 0.3) * 0.22 * max(n.y, 0.0);
   vec3 col = vec3(0.09 + 0.06 * vTone) * lit * 1.4;
   col += uGA * uHot * (0.25 + 0.75 * fresnel(safeNorm(vP), nV, 2.0)) * 1.2;
-  col = mix(uHazeCol * 0.02, col, exp(vP.z * 0.012));
+  col = mix(uHazeCol * 0.02, col, exp(min(vP.z, 0.0) * 0.012));
   gl_FragColor = vec4(mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack, 1.0);
 }`;
 
@@ -1210,9 +1210,9 @@ varying vec4 vGlow;
 varying float vA;
 varying vec3 vP;
 void main() {
-  float corner = pow(0.5 + 0.5 * cos(vA * 8.0), 24.0);
-  vec3 c = (vGlow.rgb * (1.1 + 1.4 * corner) + 0.18 + 0.5 * corner) * vGlow.a;
-  gl_FragColor = vec4(mix(c * exp(vP.z * 0.012), mix(uPortalCol, vec3(1.0), 0.2) * 0.72, uFlood) * uBlack, 1.0);
+  float corner = pow(clamp(0.5 + 0.5 * cos(vA * 8.0), 0.0, 1.0), 24.0);
+  vec3 c = (vGlow.rgb * (1.1 + 1.4 * corner) + 0.18 + 0.5 * corner) * vGlow.a * smoothstep(1.0, 7.0, -vP.z);
+  gl_FragColor = vec4(c * exp(min(vP.z, 0.0) * 0.012) * (1.0 - uFlood) * uBlack, 1.0);
 }`;
 
 // Candles: small lights that rise through the hall and out under the sky
@@ -1234,7 +1234,7 @@ void main() {
   gl_Position = size < 1e-3 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
   float flick = 0.82 + 0.18 * sin(uClock * (5.0 + 4.0 * aRand.x) + aRand.y * 90.0) * sin(uClock * 3.1 + aRand.z * 50.0);
   float ends = smoothstep(0.0, 2.0, y) * (1.0 - smoothstep(33.0, 40.0, y));
-  vCol = vec4(1.0, 1.0, 1.0, flick * ends * smoothstep(1.2, 4.0, -mv.z) * exp(mv.z * 0.012) * (uMirror < 0.0 ? 0.22 : 1.0) * (0.8 + 0.5 * uPulse));
+  vCol = vec4(1.0, 1.0, 1.0, flick * ends * smoothstep(3.0, 9.0, -mv.z) * exp(mv.z * 0.012) * (uMirror < 0.0 ? 0.22 : 1.0) * (0.8 + 0.5 * uPulse));
   vC = aCorner;
 }`;
 const CANDLE_FS = /* glsl */ `
@@ -1317,7 +1317,7 @@ void main() {
   float above = body(vC + vec2(0.0, 0.05));
   float rim = smoothstep(-0.02, 0.03, above) * smoothstep(0.5, 1.5, vC.y);
   vec3 col = vRim * (0.015 + 0.5 * rim) + uHazeCol * 0.006;
-  col = mix(uHazeCol * 0.02, col, exp(-vFar * 0.016));
+  col = mix(uHazeCol * 0.02, col, exp(-max(vFar, 0.0) * 0.016));
   vec2 hand = vec2(0.20, 1.34) + mix(vec2(0.06, -0.30), vec2(0.13 + 0.05 * vWho.x, 0.24), vWho.w) + mix(vec2(-0.03, -0.27), vec2(-0.04 + 0.10 * vWho.z, 0.32), vWho.w);
   vec2 q = (vC - hand - vec2(0.0, 0.10)) * vec2(1.4, 1.0);
   float fl = vWho.y * exp(-dot(q, q) * 420.0);
@@ -1489,8 +1489,8 @@ export interface HallLook {
 const HALL: HallLook = {
   y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
   d: 8.7, el: 0.03, az: 0, s: 7.2,
-  glass: 0.8, dark: 0.8, left: 0.15, right: 0.15, air: 0.8, rose: 0.9,
-  beams: 1, to: 0, col: 0.42, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.8, bloom: 0.4, crowd: 1,
+  glass: 0.8, dark: 0.8, left: 0.12, right: 0.12, air: 0.6, rose: 0.9,
+  beams: 1, to: 0, col: 0.3, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.72, bloom: 0.3, crowd: 1,
 };
 /** The peak's four places to stand, one a phrase. */
 const STANDS: Array<Partial<HallLook>> = [
@@ -1509,7 +1509,7 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number): Hal
     glass: 1.15, dark: 0.04, left: 0.45 * (1 - 0.6 * p), right: 0.45 * (1 - 0.6 * p), rose: 0.25 + 0.8 * p,
     beams: 0.5 + 0.9 * p, to: 1, col: 0, rings: 0, dance: 0, pattern: 0, inlay: 0.4 + 0.6 * p, light: 0.9 + 0.3 * p, bloom: 0.55, crowd: 0,
   });
-  if (c === 'drop') return Object.assign({}, HALL, { col: 0.8, beams: 1.1, fov: 64, light: 0.9, bloom: 0.45 });
+  if (c === 'drop') return Object.assign({}, HALL, { col: 0.5, beams: 1.1, fov: 64, light: 0.78, bloom: 0.36 });
   if (c === 'peak') return Object.assign({}, HALL, STANDS[v]);
   if (c === 'outro') return Object.assign({}, HALL, {
     y: 9 + 1.8 * Math.sin(t * 0.11), pitch: 0.07, yaw: 0.12 * Math.sin(t * 0.05), speed: 0.9,
@@ -1737,7 +1737,7 @@ export class Chamber implements Scene {
     const rg = new THREE.TorusGeometry(1, 0.008, 6, 8);
     this.ringGlow = new THREE.InstancedBufferAttribute(new Float32Array(RINGS * 4), 4);
     rg.setAttribute('aGlow', this.ringGlow);
-    this.rings = new THREE.InstancedMesh(rg, new THREE.ShaderMaterial({ uniforms: all, vertexShader: RING_VS, fragmentShader: GLSL_COMMON + SHARED + RING_FS }), RINGS);
+    this.rings = new THREE.InstancedMesh(rg, light(RING_VS, GLSL_COMMON + SHARED + RING_FS), RINGS);
     put(this.hallGroup, this.rings);
 
     // The crowd: cut out by their own shape, so they stand in the depth like the rest
@@ -1843,8 +1843,10 @@ export class Chamber implements Scene {
     // After a drop the light falls in through other colours than before it
     if (n.fresh || n.c === 'breakdown') this.swap = n.drops % 2 === 1;
     neon(u.uGA.value, A, 1);
-    neon(u.uGB.value, this.swap ? C : B, 1);
-    neon(u.uGC.value, this.swap ? B : C, 0.9);
+    const field = this.swap ? C : B;
+    neon(u.uGB.value, field, 0.4 + 0.6 * Math.sqrt(clamp(Math.max(field.r, field.g, field.b), 0, 1)));
+    const deep = this.swap ? B : C;
+    neon(u.uGC.value, deep, 0.9 * (0.25 + 0.75 * Math.sqrt(clamp(Math.max(deep.r, deep.g, deep.b), 0, 1))));
     neon(u.uSkyCol.value, C, 1).lerp(neon(this.tmpA, B, 1), 0.3);
     neon(u.uColCol.value, A, 1).lerp(white.setRGB(1, 1, 1), 0.35);
     neon(u.uFlame.value, A, 1).lerp(white.setRGB(1.0, 0.58, 0.24), 0.45);
@@ -1979,9 +1981,9 @@ export class Chamber implements Scene {
 
     // ---- The shaft of light, and the wave of light from its foot ----
     const hit = c === 'drop' ? n.into : 99;
-    u.uCol.value.set(L.col * (1 + 2.2 * Math.exp(-hit * 2.2)) * (0.8 + 0.35 * n.pulse), c === 'drop' ? 46 * Math.pow(1 - clamp(hit / 0.4, 0, 1), 2) - 3 : -10, 4.6 + 5 * Math.exp(-hit * 1.2), 0);
+    u.uCol.value.set(L.col * (1 + 5 * Math.exp(-hit * 2.4)) * (0.8 + 0.35 * n.pulse), c === 'drop' ? 46 * Math.pow(1 - clamp(hit / 0.4, 0, 1), 2) - 3 : -10, 3.4 + 3 * Math.exp(-hit * 1.2), 0);
     if (c === 'drop') u.uShock.value.set(3 + hit * 24, 1.6 * Math.exp(-hit * 0.45));
-    else u.uShock.value.set(3 + n.bar * 80, c === 'peak' ? 0.5 * Math.exp(-n.bar * 3.5) : 0);
+    else u.uShock.value.set(3 + n.bar * 80, c === 'peak' ? 0.35 * Math.exp(-n.bar * 3.5) : 0);
 
     u.uCandle.value = L.candle;
     u.uCrowd.value = L.crowd;
@@ -2107,7 +2109,7 @@ export class Chamber implements Scene {
       this.m4.compose(this.v2, this.qa.slerp(this.qb, r), this.v3.set(size, size, size * mix(1.3, 1, r)));
       this.rings.setMatrixAt(i, this.m4);
       const col = i % 3 === 0 ? u.uGA.value : i % 3 === 1 ? u.uGB.value : u.uGC.value;
-      this.ringGlow.setXYZW(i, col.r, col.g, col.b, mix(0.55 * Math.min(1, L.glass + 0.2), 0.75 + 0.8 * n.pulse, r) * smooth((9 - z) / 6 + r * 9));
+      this.ringGlow.setXYZW(i, col.r, col.g, col.b, mix(0.55 * Math.min(1, L.glass + 0.2), 0.45 + 0.65 * n.pulse, r) * smooth((9 - z) / 6 + r * 9));
     }
     this.rings.instanceMatrix.needsUpdate = true;
     this.ringGlow.needsUpdate = true;
