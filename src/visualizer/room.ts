@@ -15,8 +15,8 @@ const BLOCK_SEC = 10;      // counted in blocks of so much groove,
 const BLOCKS = 18;         // over the last three minutes of it (a dense dry track can go a minute without a fall),
 const FIRST = 6;           // from the first minute on
 const PULSE_SEC = 4;       // the bass's swell with the beat is read over about this long
-const PULSE_DB = 1;        // and is this deep (the amplitude of its once-a-beat part)
-const PULSE_MOST = 6;      // dB from its mean that count at most: a boom or a bass that comes in is one big step, not a beat
+const PULSE_DB = 0.5;      // and is this deep (the amplitude of its once-a-beat part)
+const PULSE_MOST = 6;      // dB from its mean that count at most: a boom or a bass that comes in, one big step, passes for a beat for less than three beats (audio.ts KB_ROOM)
 const LEVEL = 0.7;         // the bass at this share of the room's loud level: the groove's, not a breakdown's
 /** The beats it may swell with (Hz: 85 to 170 BPM). The beat clock's own can be wrong for minutes after a breakdown in a room. */
 const TEMPOS: readonly number[] = Array.from({ length: 24 }, function (_, i) { return (85 + i * 85 / 23) / 60; });

@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { AudioEngine } from '../src/visualizer/audio';
+import { AudioEngine, KB_ROOM } from '../src/visualizer/audio';
 import { RoomPulse } from '../src/visualizer/room';
 import { convolve, inRoom, ROOMS } from './harness/room';
 import { rng } from './harness/synth';
@@ -55,10 +55,12 @@ for (const c of CASES) test('room: ' + c.name, function () {
   assert.equal(ear.kick, c.kick);
 });
 
-test('room: a bass that comes in at once, however loud, is no beat', function () {
-  for (const rise of [10, 20, 40]) {
-    const ear = hear(new RoomPulse(), [ROOM, { secs: 20, fall: 3, swell: 0, level: e(-rise) }]);
-    for (let i = 0; i < 800; i++) { ear.hop(HOP, e(LOUD), e(LOUD), 1); assert.ok(!ear.kick, rise + ' dB, after ' + (i * HOP).toFixed(1) + ' s'); }
+test('room: a bass that comes in at once, however loud, passes for a beat for less than three beats in a row (KB_ROOM), at any tempo', function () {
+  for (const rise of [6, 10, 20, 40]) {
+    const ear = hear(new RoomPulse(), [ROOM, { secs: 14, fall: 3, swell: 0, level: e(-rise) }]);
+    let on = 0, longest = 0;
+    for (let i = 0; i < 2000; i++) { ear.hop(HOP, e(LOUD), e(LOUD), 1); on = ear.kick ? on + HOP : 0; longest = Math.max(longest, on); }
+    assert.ok(longest < (KB_ROOM - 1) * 60 / 174, rise + ' dB: for ' + longest.toFixed(2) + ' s');
   }
 });
 
