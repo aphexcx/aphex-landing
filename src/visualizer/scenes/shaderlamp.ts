@@ -227,7 +227,7 @@ const GROOVE: Array<Partial<Pose>> = [
   { ...down(1.46, 0.62, 1.15), camH: 0.1, lampH: 0.0, roll: 0.15, size: 0.26, mid: -0.2, spread: 0.28 },
   { camR: 1.4, camH: 0.05, lampA: 0.1, lampR: 0.72, lampH: 0.0, roll: 0.08, size: 0.34, route: 1, mid: 0.16, spread: 0.29 }, // lherm's framing: the hole's pillar behind the lamp
   { ...down(1.3, 0.72, 0.85), camH: 0.32, lampH: -0.06, roll: 0.35, mid: -0.29, spread: 0.28 },
-  { ...down(1.34, 0.66, 0.85), camH: 0.0, lampH: 0.03, roll: 1.05, route: 1, mid: -0.51, spread: 0.31 },
+  { ...down(1.34, 0.66, 0.85), camH: 0.0, lampH: 0.03, roll: 1.05, route: 1, lamp: 0.85, awake: 0.85, mid: -0.5, spread: 0.31 },
 ];
 /** After the drop: closer, wider, faster. */
 const PEAK: Array<Partial<Pose>> = [
@@ -810,7 +810,7 @@ void main() {
     // the side vessels glow from far inside, and answer the kick
     lights += mix(PM[2], veinC, 0.35) * down_ * (0.25 + 1.2 * uVein.y * kicked(ld * 0.6 + 0.4, 3.0) + 0.9 * uVein.z * raced(ld, 3.0) + 0.4 * slow) * (0.4 + 0.6 * uLight.x);
     // the lights of the drop: all of it at once
-    lights += (veinC * (c1 * 1.7 + g1 * 0.4 + c2 * 0.5) + vec3(1.0) * core + flesh * 0.6) * uAwake.w;
+    lights += (veinC * (c1 * 1.7 + g1 * 0.35 + c2 * 0.5) + vec3(1.0) * core * 0.7 + flesh * 0.5) * uAwake.w;
     col += lights * awake * gain;
 
     // the colour drains out of what is not awake
@@ -1150,7 +1150,7 @@ export class Shaderlamp extends ShaderScene {
     this.uLight.value.set(L.skin * held, L.lamp * (0.5 + 0.5 * held) * (1 + 0.2 * s.vocal), L.fall, L.haze);
     this.race = mod(this.race + dt * bps * (0.4 + 3.2 * up * up), 1);
     this.uVein.value.set(L.vein * held, L.out * (0.25 + 0.75 * inten), L.race * held, this.race);
-    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.95 * this.bang);
+    this.uAwake.value.set(L.awake, clamp01(L.drain), L.slow * (1 + 0.6 * s.vocal), 0.6 * this.bang);
     this.uSmall.value.set(L.dust, L.cells, clamp01(L.route), clamp01(L.deep));
     this.uMore.value.set(L.cords, L.sides, L.carry);
     this.bloom = L.bloom;
