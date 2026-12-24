@@ -877,6 +877,7 @@ export class DancingCubes implements Scene {
   private share = [1, 0, 0, 0]; private waves = [1, 0, 0, 0]; private curl = 0; private risen = 0; private tall = 0;
   private dance = [0, 0, 0, 0];
   private route = 0;                                  // which colour each family has: it goes round, a step a phrase
+  private cued = false;                               // it came into the middle of this chapter
   private laidTo = 0;                                 // how much of the wall stood last
   private bang = 0;
   private bars = new Steps(); private quarters = new Steps(); private slides = new Steps();
@@ -1028,6 +1029,7 @@ export class DancingCubes implements Scene {
     const changed = !first && (ch !== this.chapter || (jumped && ch === this.chapter));
     const from = this.chapter;
     const turned = look !== this.look;
+    if (first || changed) this.cued = bIn > 4; // a deck was cued into the middle of a chapter: it gets there at once, not at the chapter's own pace
     this.look = look;
 
     // ---- The paces ----
@@ -1049,7 +1051,7 @@ export class DancingCubes implements Scene {
       this.dance[i] = g(this.dance[i], (ch === 'groove' || full) && i === look ? 1 : 0, 3);
     }
     this.curl = ease(this.share[2]);
-    this.risen = g(this.risen, ch === 'peak' ? 1 : 0, ch === 'outro' ? 16 : 6);
+    this.risen = g(this.risen, ch === 'peak' ? 1 : 0, ch === 'outro' && !this.cued ? 16 : this.cued ? 3 : 6);
     this.tall = ease(this.risen) * (s.drops > 1 ? 1.25 : 1);
 
     const wantHue = ((Math.floor(num(f.variant, 0)) % 3) + 3) % 3, ahead = (((wantHue - this.route) % 3) + 3) % 3;
@@ -1063,7 +1065,7 @@ export class DancingCubes implements Scene {
       if (changed || (turned && (ch === 'groove' || ch === 'peak' || full))) {
         for (const k of KEYS_OF) Lf[k] = P[k];
         this.poseAt = this.clock;
-        this.poseFor = !changed ? 6 : ch === 'drop' ? 0.35 : ch === 'breakdown' || ch === 'outro' ? 8 : ch === 'peak' ? 6 : 4;
+        this.poseFor = !changed ? 6 : ch === 'drop' ? 0.35 : this.cued ? 3 : ch === 'breakdown' || ch === 'outro' ? 8 : ch === 'peak' ? 6 : 4;
       }
       const got = ease((this.clock - this.poseAt) / this.poseFor);
       for (const k of KEYS_OF) P[k] = k === 'ld' || k === 'lw' ? Lf[k] * Math.pow(W[k] / Lf[k], got) : lerp(Lf[k], W[k], got); // (a distance by its ratio: an even zoom)
@@ -1075,7 +1077,7 @@ export class DancingCubes implements Scene {
     // ---- The cubes ----
     if (changed) {
       this.changeAt = this.clock;
-      const slow = ch === 'breakdown' ? [5, 5] : ch === 'peak' ? [3, 4] : ch === 'outro' ? [5, 3] : ch === 'drop' ? [0.6, 0] : from === 'breakdown' && ch === 'build' ? [2, 0] : [3, 2];
+      const slow = this.cued && ch !== 'drop' ? [2, 1] : ch === 'breakdown' ? [5, 5] : ch === 'peak' ? [3, 4] : ch === 'outro' ? [5, 3] : ch === 'drop' ? [0.6, 0] : from === 'breakdown' && ch === 'build' ? [2, 0] : [3, 2];
       this.changeFor = slow[0]; this.spread = slow[1];
       this.was.set(this.cubes);
     }

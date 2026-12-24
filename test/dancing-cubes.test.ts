@@ -532,6 +532,20 @@ test('Dancing Cubes: it goes on from where it is when a deck jumps inside a chap
   assert.ok(worst < 0.4, 'a cube jumped by ' + worst); // (the ice goes round fast by then; a real jump is several units)
 });
 
+test('Dancing Cubes: cued into the middle of a chapter, it is there within a bar', function () {
+  const there: Partial<Record<Chapter, (s: DancingCubes) => boolean>> = {
+    groove: function (s) { return Math.abs(s.pose.lamp - 0.9) < 0.01 && s.cubes[10] === 0; },
+    breakdown: function (s) { let n = 0; for (let i = 0; i < NE; i++) n += s.cubes[i * STRIDE + 10]; return n === NE && s.pose.water === 1; },
+    outro: function (s) { let high = 0; for (let i = 0; i < NE; i++) if (!P.giants.includes(i) && at(s, i).y > -2.5) high++; return high === 0; },
+  };
+  for (const ch of Object.keys(there) as Chapter[]) for (const from of CHAPTERS) {
+    if (from === ch) continue;
+    const s = cubes(), beat = play(s, from, 0, 4, { length: 32, at: 14 });
+    play(s, ch, beat, 4, { length: 64, at: 30 });
+    assert.ok(there[ch]!(s), from + ' to the middle of ' + ch);
+  }
+});
+
 test('Dancing Cubes: it draws its own drop, and no hit comes faster than the beat', function () {
   assert.deepEqual(new DancingCubes().story, { drop: 'own' });
   const s = cubes(), bang: number[] = [];
