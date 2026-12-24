@@ -161,6 +161,78 @@ for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + 
   }
 });
 
+test('Chillwave Planet: a change stays between what was shown and where it goes, whatever the chapters are', function () {
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (from === to) continue; // that is a loop (below)
+    const s = show();
+    const beat = play(s, from, 0.3, 7, { length: 9 });
+    const start = Object.assign({}, s.look);
+    // where the new chapter's own targets go while the change is drawn out
+    const lo = Object.assign({}, start), hi = Object.assign({}, start), keys = Object.keys(start) as Array<keyof C.Look>;
+    play(s, to, beat, 20, { length: 24, each: function (at, f) {
+      const t = C.lookOf(f.story, 0);
+      keys.forEach(function (k) { lo[k] = Math.min(lo[k], t[k]); hi[k] = Math.max(hi[k], t[k]); });
+      keys.forEach(function (k) { assert.ok(s.look[k] >= lo[k] - 1e-9 && s.look[k] <= hi[k] + 1e-9, from + ' to ' + to + ' at ' + at.toFixed(2) + ': ' + k + ' is ' + s.look[k] + ', not in ' + lo[k] + ' to ' + hi[k]); });
+    } });
+  }
+});
+
+/** Plays `beats` of a looped piece of a chapter: its place goes from `a` to `b` and back to `a`, again and again. */
+function looped(s: Show, chapter: Chapter, from: number, a: number, b: number, times: number, length: number, each: (at: number) => void): number {
+  const dt = 1 / 60, step = dt * 138 / 60, n = Math.round((b - a) * times / step);
+  for (let i = 0; i < n; i++) {
+    const at = i * step, beat = from + at, inn = a + at % (b - a);
+    s.update(Object.assign({ audio: clock(138, beat, dt), t: beat * 60 / 138, beats: beat, travel: beat, dt, colors, variant: 0,
+      story: tell(chapter, inn, length, { toDrop: chapter === 'build' ? length - inn : null }) }, AT_REST) as Frame);
+    each(at);
+  }
+  return from + n * step;
+}
+for (const size of [0.5, 1, 2, 4]) test('Chillwave Planet: a DJ loops the last ' + size + ' beats of the build eight times: the picture waits, it does not run back', function () {
+  const s = show();
+  const beat = play(s, 'build', 0, 32, { length: 32 });
+  const d = function (): number { return Math.hypot(s.look.px, s.look.py, s.look.pz); };
+  let far = d(), lift = s.look.lift;
+  const end = looped(s, 'build', beat, 32 - size, 32, 8, 32, function (at) {
+    assert.ok(d() <= far + 1e-6 && s.look.lift >= lift - 1e-9, 'at ' + at.toFixed(2)); far = d(); lift = s.look.lift;
+  });
+  finite(s, 'after the loop');
+  // and then the drop comes as it always does
+  play(s, 'drop', end, 16);
+  near(s.look.sweep, 1, 1e-6, 'the ring'); assert.ok(s.look.lw > 0.72);
+});
+test('Chillwave Planet: a bar of the drop looped: the river goes on winding round the planet', function () {
+  const s = show();
+  const beat = play(s, 'drop', 0, 8, { length: 16 });
+  let sweep = s.look.sweep, hit = (s.uniforms.uFlood.value as THREE.Vector4).x;
+  looped(s, 'drop', beat, 4, 8, 3, 16, function (at) {
+    const h = (s.uniforms.uFlood.value as THREE.Vector4).x;
+    assert.ok(s.look.sweep >= sweep - 1e-9 && h >= hit, 'at ' + at); sweep = s.look.sweep; hit = h;
+  });
+  near(sweep, 1, 1e-6, 'it closes');
+});
+test('Chillwave Planet: a search to another place of the same chapter goes there', function () {
+  const s = show();
+  const beat = play(s, 'intro', 0, 60, { length: 64 });
+  const low = height(s);
+  play(s, 'intro', beat, 6, { length: 640 }); // back to its first beats
+  assert.ok(height(s) > low * 8, low + ' to ' + height(s));
+});
+
+test('Chillwave Planet: the page comes back to it without entering it: it shows what a fresh show shows', function () {
+  const at = function (ch: Chapter, t: number): Frame {
+    return Object.assign({ audio: clock(138, 300.25, 1 / 60), t, beats: t * 2.3, travel: 700, dt: 1 / 60, colors, variant: 2, story: tell(ch, 9, 64) }, AT_REST) as Frame;
+  };
+  for (const ch of CHAPTERS) for (const t of [0, 40, 90]) {
+    const back = show();
+    play(back, 'peak', 0, 20); // it left the screen in a peak, at about t 9
+    back.update(at(ch, t));
+    const fresh = show();
+    fresh.update(at(ch, t));
+    assert.deepEqual(read(back), read(fresh), ch + ' at ' + t);
+  }
+});
+
 test('Chillwave Planet: every chapter can be held for four minutes', function () {
   for (const ch of CHAPTERS) {
     const s = show();

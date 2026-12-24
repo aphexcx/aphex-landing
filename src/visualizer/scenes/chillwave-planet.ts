@@ -16,8 +16,8 @@
 //   outro      the planet has sunk; only its ring stands over the horizon, a thin arc over the dark plain
 //
 // How it is built. Every chapter is a pure function of the story (lookOf): a list of numbers that says where the camera,
-// the planet, the ring and the logo stand and how much of everything there is. What is shown is that target plus an offset
-// that runs out after a change of chapter, so any chapter can follow any other, at any moment, without a jump. The camera
+// the planet, the ring and the logo stand and how much of everything there is. After a change of chapter what is shown goes
+// from where it stood to that target, so any chapter can follow any other, at any moment, without a jump. The camera
 // is always at the origin; the moon is a mesh under it that rolls by, and the sky with the planet and the ring is one
 // function of a ray (heavens), which the picture, the river and the logo's metal all look into.
 
@@ -139,7 +139,6 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     L.shine = smooth(0.02, 0.8, p);
     L.haze = 0.16 + 0.3 * p * p;
     L.grid = 0.02 + 0.3 * smooth(0.45, 1, p);
-    L.lh -= 0.02 * Math.min(b, 40) / 40;
     L.ly = mix(0.52, 0.12, k);
   } else if (s.chapter === 'groove') {
     Object.assign(L, GROOVES[v]);
@@ -187,9 +186,13 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
 /** Beats over which a change into the chapter is drawn out; a new phrase's camera in the same chapter takes TURN. */
 export const GLIDE: Record<Chapter, number> = { intro: 8, groove: 18, breakdown: 14, build: 8, drop: 0.9, peak: 11, outro: 18 };
 export const TURN = 7;
-/** Beats over which a jump inside a chapter is drawn out. */
+/** A jump back of at most this many beats inside a chapter is a DJ's loop. */
+export const LOOP = 16;
+/** Seconds undrawn after which the page's coming back to this show is a new visit. */
+export const AWAY = 1.5;
+/** Beats over which a jump to another place of the same chapter is drawn out. */
 export const SEEK = 3;
-/** The offset's share that is left, `x` 0..1 of the way through the glide. */
+/** The share that is left of what was shown, `x` 0..1 of the way through the glide. */
 function left(x: number): number { const t = 1 - clamp01(x); return t * t * t * (1 + 3 * (1 - t) + 6 * (1 - t) * (1 - t)); }
 
 /**
@@ -967,7 +970,7 @@ varying vec3 vPos, vN;
 varying vec4 vS;     // along, across, which, light
 void main() {
   float q = position.x * 1.02, v = position.y, b = uFlood.x;
-  vec3 now = course(q), nx = course(min(q + 0.004, 1.03)), dir = normalize(nx - now + vec3(0.0, 1e-5, 0.0));
+  vec3 now = course(q), nx = course(min(q + 0.004, 1.03)), dir = normalize(nx - now + vec3(0.0, 1e-4, 0.0));
   vec3 x = normalize(cross(dir, vec3(0.2, 0.1, 1.0))), y = cross(dir, x);
   float wide = wideAt(q), an = seed.x * TAU + q * (6.0 + 5.0 * seed.y) - b * (0.7 + 0.5 * seed.z);
   float r = wide * (0.15 + 0.55 * seed.w) * (1.0 + 0.25 * sin(q * 40.0 - b * 5.0 + seed.x * 30.0));
@@ -1070,6 +1073,8 @@ export class ChillwavePlanet implements Scene {
   name = 'Chillwave Planet';
   kind = 'break' as const;
   bloom = 0.8;
+  /** How much of the page's colour split it takes: its stars are points, which the whole split tears in three. */
+  split = 0.3;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.12, 7000);
   /** It tells its own story, and its drop is its own bang. */
@@ -1083,11 +1088,14 @@ export class ChillwavePlanet implements Scene {
   look: Look = lookOf(STORY_AT_REST, 0);
   uniforms: Record<string, THREE.IUniform>;
 
-  private off: Look = Object.assign({}, this.look);
+  private held: Look = Object.assign({}, this.look); // what was shown when the last change began
   private gone = 1e9;      // beats since the last change of chapter or phrase
   private over = 1;        // beats that change is drawn out over
   private fresh = true;    // the next frame is this visit's first
-  private last: { chapter: Chapter | null; drops: number; variant: number; beatsIn: number } = { chapter: null, drops: 0, variant: 0, beatsIn: 0 };
+  private told: Story = Object.assign({}, STORY_AT_REST); // the story as this show tells it: a DJ's loop does not run it back
+  private place = 0;       // where in its chapter the music was, a frame ago
+  private lastVariant = 0;
+  private lastT = 0;
   private roll = 0;        // the way rolled over the moon
   private side = 0;        // where across it we are
   private run = 0;         // the way the water has run
@@ -1178,30 +1186,49 @@ export class ChillwavePlanet implements Scene {
   step(f: Frame): void {
     const a = f.audio, s = f.story || STORY_AT_REST, u = this.uniforms;
     const beats = Math.max(0, f.dt) * Math.max(0, a.bpm) / 60, dt = Math.max(0, f.dt);
-    const to = lookOf(s, f.variant), L = this.look, last = this.last;
+    const L = this.look, was = this.told;
+    // A visit begins with enter(), and also when the page comes back to this show after leaving it undrawn for a while
+    // (its clock has run on, or starts again): nobody saw where it stood, so it shows what a fresh show would
+    if (Math.abs(f.t - this.lastT - dt) > AWAY) this.fresh = true;
+    this.lastT = f.t;
 
-    // ---- Where we are: the target, and what is left of the way to it ----
+    // ---- The story as we tell it ----
+    // A DJ loops the last beats of a build, or a bar of the drop: the picture then waits (or plays on), it does not run
+    // back. A jump of more than four bars is a search for another place: we go there.
+    const same = !this.fresh && s.chapter === was.chapter && s.drops === was.drops;
+    const step = s.beatsIn - this.place - beats;             // how far the music's place in the chapter jumped
+    const sought = same && (step > 2 || step < -LOOP);
+    const loop = same && !sought && s.beatsIn < was.beatsIn; // back a little, and not yet where we had been
+    this.place = s.beatsIn;
+    const now: Story = Object.assign({}, s);
+    if (loop) {
+      now.p = Math.max(s.p, was.p);
+      now.beatsIn = was.beatsIn + beats;
+      if (s.toDrop !== null && was.toDrop !== null) now.toDrop = Math.min(s.toDrop, was.toDrop);
+    }
+    this.told = now;
+    const to = lookOf(now, f.variant);
+
+    // ---- Where we are: from what was shown when the last change began, to the target; always between the two ----
     if (this.fresh) {
       this.fresh = false;
       this.gone = 1e9; this.over = 1;
-      KEYS.forEach((k) => { this.off[k] = 0; L[k] = to[k]; });
+      KEYS.forEach((k) => { this.held[k] = L[k] = to[k]; });
       this.roll = 0; this.side = riverX(0); this.run = this.rise = this.fall = this.drift = this.ringRun = 0; this.spin = 0.6;
-      this.hit = s.chapter === 'drop' ? s.beatsIn : 99;
-      this.star = 9; this.sheen = 0; this.back = 1;
+      this.hit = 99;
+      this.star = 9; this.starSeed = 0; this.back = 1;
     } else {
-      const chapter = s.chapter !== last.chapter || (s.chapter === 'drop' && s.drops !== last.drops);
-      const turn = f.variant !== last.variant && (s.chapter === 'groove' || s.chapter === 'peak');
-      const moved = !chapter && Math.abs(s.beatsIn - last.beatsIn - beats) > 2; // a deck's loop or needle search inside the chapter
-      if (chapter || turn || moved) {
-        KEYS.forEach((k) => { this.off[k] = L[k] - to[k]; });
-        this.gone = 0; this.over = chapter ? GLIDE[s.chapter] : moved ? SEEK : TURN;
+      const turn = f.variant !== this.lastVariant && (s.chapter === 'groove' || s.chapter === 'peak');
+      if (!same || turn || sought) {
+        Object.assign(this.held, L);
+        this.gone = 0; this.over = !same ? GLIDE[s.chapter] : sought ? SEEK : TURN;
       } else this.gone += beats;
       const w = left(this.gone / this.over);
-      KEYS.forEach((k) => { L[k] = to[k] + this.off[k] * w; });
+      KEYS.forEach((k) => { L[k] = to[k] + (this.held[k] - to[k]) * w; });
+      if (f.variant !== this.lastVariant) { this.star = 0; this.starSeed = (this.starSeed + 1.618) % 97; } else this.star = Math.min(9, this.star + beats / 7);
     }
-    if (s.chapter === 'drop') this.hit = s.beatsIn; else this.hit = Math.min(99, this.hit + beats);
-    if (f.variant !== last.variant) { this.star = 0; this.starSeed = (this.starSeed + 1.618) % 97; } else this.star = Math.min(9, this.star + beats / 7);
-    last.chapter = s.chapter; last.drops = s.drops; last.variant = f.variant; last.beatsIn = s.beatsIn;
+    this.lastVariant = f.variant;
+    this.hit = s.chapter === 'drop' ? Math.max(0, now.beatsIn) : Math.min(99, this.hit + beats);
 
     const night = nightOf(f), day = 1 - night, pulse = a.beat * a.intensity;
     // ---- Ways and turns: they add up, and wrap where every reader of them repeats ----
