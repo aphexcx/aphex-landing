@@ -2082,23 +2082,27 @@ const HEART = [0x70, 0xf8, 0xfc, 0x7e, 0x3e, 0x7e, 0xfc, 0xf8, 0x70];
 /** The countdown to the drop: from ten, two beats a number, when the beats to the drop are known. */
 export const COUNT_FROM = 10;
 export const COUNT_BEATS = 2;
-export function countAt(toDrop: number | null): number {
+/** The number at `toDrop` beats before the drop, `phase` into the music's beat: it turns on the kick (0: none). */
+export function countAt(toDrop: number | null, phase: number): number {
   if (toDrop === null || !(toDrop > 0)) return 0;
-  const n = Math.ceil(toDrop / COUNT_BEATS - 1e-6);
+  const n = Math.ceil(Math.max(1, Math.round(toDrop + phase)) / COUNT_BEATS);     // whole beats from the last kick to the drop
   return n <= COUNT_FROM ? n : 0;
 }
 
-/** Where in its chapter the music is: whole bars from the bar line nearest the chapter's start. */
+/** Where in its chapter the music is, on the music's own bars: whatever steps, steps on the kick. */
 export interface Place { beat: number; phrase: number; pb: number }
+const EARLY = 0.25;     // a chapter begun this little before a bar line begins with that bar
 /**
- * The chapter's own beat (0 on the bar line nearest its start), the phrase of 16 beats it is in and the beat in that
- * phrase: a function of the frame alone, so a jump of the deck lands in the right place at once.
+ * The chapter's own beat, counted from the bar line it began on or after (so one begun in the middle of a bar is that far
+ * into it from its first frame, and nothing waits); below 0 only for the moment before the bar line it began just before.
+ * The phrase of 16 beats it is in, and the beat in that phrase. A function of the frame alone, so a jump of the deck
+ * lands in the right place at once.
  */
 export function placeIn(beatsIn: number, beatPos: number, beatInBar: number, phase: number): Place {
   const start = beatPos - beatsIn, bar = beatPos - beatInBar - phase;
-  const origin = bar + 4 * Math.round((start - bar) / 4);
-  const beat = Math.max(0, beatPos - origin), phrase = Math.floor(beat / 16 + 1e-9);
-  return { beat, phrase, pb: Math.max(0, beat - phrase * 16) };
+  const origin = bar + 4 * Math.floor((start - bar + EARLY) / 4);
+  const beat = beatPos - origin, phrase = Math.max(0, Math.floor(beat / 16 + 1e-9));
+  return { beat, phrase, pb: beat - phrase * 16 };
 }
 
 /** Does this phrase of the chapter dive into the sign? After the drop every fourth; in a groove only a long one's. */
@@ -2223,6 +2227,7 @@ const FOOT = 0.6;                              // the grown sign stands in the f
 interface Shot { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: number }
 
 const DIVE_BEATS = 16;
+const HURRY = 4;
 const LOOP = 8.5;       // beats back inside a chapter up to which it is a DJ's loop, not a jump
 const UNSEEN = 1.2;     // seconds between two frames after which the show was not on screen
 
@@ -2418,7 +2423,10 @@ export class Sign extends Base {
   private camOff = 0;
   private farP = 0;           // the furthest the chapter has been: a loop does not take the rise back
   private farIn = 0;
+  private kickIn = 0;         // the chapter's beat at the music's last kick, and that kick's number
+  private kickNo = 0;
   private diving = false;
+  private hurry = false;      // the chapter has changed on the way in or inside: it goes HURRY times as fast to the orb
   private diveStart = 0;      // the music's beat the dive began on
   private diveB = 0;          // beats into the dive, on the music's clock (glides over any step of the clock)
   private divePhrase = 0;     // the phrase it began in, and its chapter
@@ -2666,7 +2674,7 @@ export class Sign extends Base {
 
   enter(): void {
     this.entered = false;
-    this.diving = false;
+    this.diving = this.hurry = false;
     this.tunnelOn(false);
     this.world.visible = true;
     this.flare = 0;
@@ -2739,7 +2747,12 @@ export class Sign extends Base {
     this.lastAt = at.beat;
     const p = this.farP = Math.max(this.farP, clamp(fin(s.p), 0, 1));
     this.farIn = Math.max(this.farIn, beatsIn);
-    const camBeat = at.beat + this.camOff, camPhrase = Math.floor(camBeat / 16 + 1e-9);
+    // the chapter's beat at the music's last kick (below 0: it began after that kick); it moves on with the kick only
+    const kickNo = Math.round(beatPos - phase);
+    if (turned || jumped) this.kickIn = beatsIn - phase;
+    else if (kickNo !== this.kickNo) this.kickIn = Math.max(this.kickIn, this.farIn - phase);
+    this.kickNo = kickNo;
+    const camBeat = at.beat + this.camOff, camPhrase = Math.max(0, Math.floor(camBeat / 16 + 1e-9));
     const cam: Place = { beat: camBeat, phrase: camPhrase, pb: camBeat - camPhrase * 16 };
     moodFor(chapter, p, drops, this.want);
     // the levels glide to the chapter's; into the drop they are there with it
@@ -2777,15 +2790,15 @@ export class Sign extends Base {
     if (turned) {
       if (this.diving) {
         if (chapter === 'drop' || first || this.diveB < 1) this.stopDive();
-        else if (this.diveB < 12) { this.diveB = 12; this.diveStart = count - 12; }  // from inside: straight out of the orb
+        else if (this.diveB < 12) this.hurry = true;      // on its way in, or inside: on through it at speed, and out of the orb
       }
       this.cutTo(first ? 0 : EASE_IN[chapter], count);
     } else if (jumped || (cam.phrase !== this.camPhrase && !this.diving)) {
       this.cutTo(4, count);
     }
-    // (on a chapter's first frame, a deck cued into the middle of it, the camera first takes its place: the dive starts
-    // from there on the next one)
-    if (dives && !this.diving && !turned && at.pb < 12 && at.phrase !== this.phrase) this.startDive(count - at.pb, at.pb, variant, chapter, at.phrase);
+    // (it starts on its phrase's one and nowhere else: a deck cued into the middle of that phrase shows the sign. On a
+    // chapter's first frame the camera first takes its place: the dive starts from there on the next one)
+    if (dives && !this.diving && !turned && at.pb < 1 && at.phrase !== this.phrase) this.startDive(count - at.pb, at.pb, variant, chapter, at.phrase);
     this.chapter = chapter;
     this.phrase = turned && dives ? -1 : at.phrase;
     this.camPhrase = cam.phrase;
@@ -2793,6 +2806,11 @@ export class Sign extends Base {
     // ---- the dive's clock: the music's, gliding over any step of it, never backwards ----
     let b = 0;
     if (this.diving) {
+      if (this.hurry) {
+        this.diveB = Math.min(12, this.diveB + dt * Math.max(bpm, 60) / 60 * HURRY);
+        this.diveStart = count - this.diveB;
+        if (this.diveB >= 12) this.hurry = false;
+      }
       const target = count - this.diveStart;
       let nb = this.diveB + dt * bpm / 60;
       nb += (target - nb) * (1 - Math.exp(-dt * 4));
@@ -2806,7 +2824,7 @@ export class Sign extends Base {
     // ---- what the sign says ----
     const out = this.diving && b >= 12;
     const saysPhrase = out && chapter === this.diveChapter ? this.divePhrase + 1 : at.phrase;
-    const shown = chapter === 'build' ? countAt(toDrop) : 0;
+    const shown = chapter === 'build' ? countAt(toDrop, phase) : 0;
     const way = this.diving && b < 12 ? WAY.DIVE : shown > 0 ? WAY.COUNT : wayFor(chapter, saysPhrase, at.pb);
     const fig = this.diving ? FIG.NONE : figureFor(chapter, at.phrase);
     this.hue = this.diving && b < 12 ? this.diveHue : signHue(variant);
@@ -2832,7 +2850,7 @@ export class Sign extends Base {
     this.poseCalm = calm;
     this.poseInten = inten;
     this.poseUp = Math.max(big, 0.7 * calm);
-    this.poseLow = this.lowered(dt, first);
+    this.poseLow = this.lowered(dt, snap);
     this.totemAt(time, beatPos, this.te, this.totem.quaternion, this.totem.position);
     this.totem.updateMatrixWorld(true);
     this.invQ.copy(this.totem.quaternion).invert();
@@ -2899,10 +2917,11 @@ export class Sign extends Base {
     totemPose(t, beat, this.poseCalm, this.poseInten, e, q, p, this.poseUp);
     p.y -= this.poseLow;
   };
-  /** How far down the totem is held (m): down among them until the intro lifts it; left early, it comes up in a second. */
-  private lowered(dt: number, first: boolean): number {
+  /** How far down the totem is held (m): down among them until the intro lifts it; left early, it comes up in a second,
+   *  or into a drop at once. */
+  private lowered(dt: number, snap: boolean): number {
     const to = LOWERED * this.lift;
-    if (first) return to;
+    if (snap) return to;
     const d = to - this.poseLow, step = 3.2 * dt;
     return this.poseLow + clamp(d, -step, step);
   }
@@ -2943,7 +2962,7 @@ export class Sign extends Base {
   }
 
   private stopDive(): void {
-    this.diving = false;
+    this.diving = this.hurry = false;
     this.tunnelOn(false);
     this.world.visible = true;
   }
@@ -3324,10 +3343,10 @@ export class Sign extends Base {
   }
 
   /** The sign switching on, dot by dot, a handful on every beat: the word's stay lit, the others only spark. */
-  private drawBoot(word: string, p: number, beat: number, phase: number): void {
+  private drawBoot(word: string, per: number, phase: number): void {
     const home = Math.floor((COLS - textWidth(word, FONT_CHONK)) / 2);
-    const n0 = Math.floor(beat + 1e-6), per = beat > 0.01 ? p / beat : 0;    // the progress of one beat
-    const now = Math.min(1, per * (n0 + 1)), was = per * n0;                 // by the end of this beat, by the last one's
+    // per: how much of the chapter a beat is. What comes on comes on with the kick, all of it that belongs to the beat
+    const now = Math.min(1, per * (this.kickIn + 1)), was = per * this.kickIn, p = Math.max(0, was);
     const pulse = Math.exp(-phase * 3.5);
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       const o = DOT_ORDER[r * COLS + c], i = Math.floor((c - home) / 9);
@@ -3483,9 +3502,9 @@ export class Sign extends Base {
     if (way === WAY.BREATHE || way === WAY.SCROLL_SLOW || way === WAY.CYCLE_SLOW || way === WAY.YEAR) this.drawStars(26, 0.45, beatPos);
     const std = FONT_STD, chonk = FONT_CHONK;
     const wS = textWidth(word, std), wC = textWidth(word, chonk);
-    const landing = way === WAY.SLAM || way === WAY.DIVE ? Math.exp(-pb * 6) : 0;   // slammed in on the phrase's one
+    const landing = (way === WAY.SLAM || way === WAY.DIVE) && pb >= 0 ? Math.exp(-pb * 6) : 0;   // slammed in on the phrase's one
     switch (way) {
-      case WAY.BOOT: this.drawBoot(word, this.farP, this.farIn, phase); break;
+      case WAY.BOOT: this.drawBoot(word, s.beatsLeft !== null ? 1 / Math.max(1, fin(s.beatsIn) + fin(s.beatsLeft)) : this.farIn > 0.01 ? this.farP / this.farIn : 0, phase); break;
       case WAY.WAVES: this.drawWaves(word, beatPos, phase, kf); break;
       case WAY.RISE: {
         // with the drop's beat known the light is all the way in when the countdown begins
@@ -3679,7 +3698,7 @@ export class Sign extends Base {
     // (it runs on when the chapter ends under it; a new one starts where the last has long faded)
     if (this.snap) { this.ringK = 0; this.ringAt = -1e9; }
     if (s.chapter === 'drop') { this.ringK = 1.3; this.ringAt = this.count - at.beat; }
-    else if (s.chapter === 'peak' && at.beat % 32 < 1 && this.count - this.ringAt > 24) { this.ringK = 0.6; this.ringAt = this.count; }
+    else if (s.chapter === 'peak' && at.beat >= 0 && at.beat % 32 < 1 && this.count - this.ringAt > 24) { this.ringK = 0.6; this.ringAt = this.count; }
     const ringB = Math.max(0, this.count - this.ringAt);
     // the bands' pattern of the phrase; one turns into the next over two beats
     const band = patternIn(s.chapter, at.phrase);
@@ -3737,8 +3756,9 @@ export class Sign extends Base {
 
     // ---- confetti and smoke: fired on the drop and on every second phrase after it ----
     const st = fin(f.t);   // the scene's own time (it stays small) for what goes to the shaders
-    const sinceShot = s.chapter === 'drop' ? at.beat : s.chapter === 'peak' ? at.beat % 32 : -1;
-    if (sinceShot >= 0 && bpm > 0) this.shotAt = time - sinceShot * 60 / bpm;
+    // (after it they fire on the bar line itself: a peak begun in the middle of a bar has none already in the air)
+    if (s.chapter === 'drop' && bpm > 0) this.shotAt = time - at.beat * 60 / bpm;
+    else if (s.chapter === 'peak' && at.beat >= 0 && at.beat % 32 < 0.5 && time - this.shotAt > 3) this.shotAt = time;
     u.uConf.value.set(M.paper, st * 1.15, Math.min(1e3, Math.max(0, time - this.shotAt)), 1 + 0.18 * Math.min(drops, 3));
 
     // bubbles and dust drift slowly on the journey

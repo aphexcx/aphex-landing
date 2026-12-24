@@ -343,7 +343,8 @@ function numberOn(s: Sign): number {
 }
 
 test('Sign: with the drop\'s beat known a build counts down to it from ten, two beats a number, and goes dark for the last half beat; unknown, it shows a rise and no number', function () {
-  assert.deepEqual([null, 0, 0.1, 2, 2.1, 19, 20, 20.1, 64].map(countAt), [0, 0, 1, 1, 2, 10, 10, 0, 0]);
+  // (beats to the drop, how far into the beat; the clocks a little apart in the last three: it still turns on the kick)
+  assert.deepEqual(([[null, 0], [0, 0], [0.1, 0.9], [2, 0], [2.1, 0.9], [19, 0], [20, 0], [20.1, 0.9], [64, 0], [18.1, 0], [17.9, 0], [18.05, 0.99]] as Array<[number | null, number]>).map(function (x) { return countAt(x[0], x[1]); }), [0, 0, 1, 1, 2, 10, 10, 0, 0, 9, 9, 10]);
   for (const len of [16, 32, 64]) {
     const s = new Sign();
     const seen: Array<[number, number]> = [];
@@ -478,18 +479,18 @@ test('Sign: a jump of the deck lands in the right phrase of the chapter on that 
   for (const start of [0, 12, 12.4, 11.6]) {
     for (const b of [start, start + 0.7, start + 15.2, start + 16.7, start + 200.3]) {
       const bi = Math.floor(b), at = placeIn(b - start, b, bi % 4, b - bi);
-      const origin = 4 * Math.round(start / 4);
-      assert.ok(Math.abs(at.beat - Math.max(0, b - origin)) < 1e-9 && at.phrase === Math.floor(at.beat / 16 + 1e-9) && at.pb >= 0 && at.pb < 16, 'from ' + start + ' at ' + b + ': ' + JSON.stringify(at));
+      const origin = 4 * Math.floor((start + 0.25) / 4);      // the bar line it began on, or after; or just before
+      assert.ok(Math.abs(at.beat - (b - origin)) < 1e-9 && at.phrase === Math.max(0, Math.floor(at.beat / 16 + 1e-9)) && at.pb >= -0.25 && at.pb < 16, 'from ' + start + ' at ' + b + ': ' + JSON.stringify(at));
     }
   }
-  // cued into the middle of a dive, out of a dive and over one: it is where the music is, and out again on time
-  for (const [to, dives] of [[20, true], [27, true], [35, false], [8, false]] as Array<[number, boolean]>) {
+  // a dive starts on its phrase's one: cued to it or before it there is one, out again on time; cued into the middle of
+  // that phrase there is none, and the sign is seen (no frame of the crowd, then the inside of the sign in the next)
+  for (const [to, dives] of [[8, true], [15.9, true], [16.4, true], [20, false], [27, false], [35, false]] as Array<[number, boolean]>) {
     const s = new Sign();
-    let first = -1, open = -1, n = 0;
-    // (the camera takes its place on the first frame, the dive goes on from there on the second)
-    play(s, 12, { track: [['peak', 1e9]], from: to, each: function (sc, beat) { const g = guts(sc); if (++n === 2) first = g.diving ? g.diveB : 0; if (g.diving) open = beat; } });
-    assert.equal(first > 0, dives, 'cued to beat ' + to);
-    if (dives) { assert.ok(Math.abs(first - (to - 16)) < 0.15, 'at its beat ' + first); assert.ok(open < 32.2, 'over at beat ' + open); }
+    let from = -1, till = -1;
+    play(s, (33 - Math.min(to, 32)) * 60 / 126 + 0.6, { track: [['peak', 1e9]], from: to, each: function (sc, beat) { const g = guts(sc); if (g.diving) { if (from < 0) from = beat; till = beat; } else assert.ok(g.world.visible, 'the field is seen'); } });
+    assert.equal(from > 0, dives, 'cued to beat ' + to);
+    if (dives) { assert.ok(from < Math.max(16, to) + 0.1, 'from its beat ' + from); assert.ok(till < 32.2, 'over at beat ' + till); }
   }
 });
 
@@ -683,6 +684,132 @@ test('Sign: nothing seen switches in one frame where a chapter ends in the middl
   }
   assert.ok(runs > 50);
   assert.deepEqual(bad.slice(0, 14), [], bad.length + ' steps in ' + runs + ' changes');
+});
+
+// WHEN a thing happens is the music's clock alone (the frame the beat's phase wraps in, the bar's place in a.beatIndex).
+// The scene's own counts (from its entry, from a chapter's beginning) say how far a thing has come, never when it steps.
+test('Sign: every way of the sign that steps, in a chapter begun at any quarter of a bar and at three phases of a beat, steps on the kick (the typed ones on its half too), never in between, and nothing stands still at its first value', function () {
+  const bad: string[] = [], seen: Record<string, number> = {};
+  const DB = 2.1 / 60;
+  for (const q of [0, 1, 2, 3]) for (const ph0 of [0, 0.37, 0.9]) for (const [c, len, beats] of [['intro', 16, 16], ['groove', null, 118], ['outro', null, 20], ['build', 32, 32]] as Array<[Chapter, number | null, number]>) {
+    const s = new Sign(), start = q + ph0, what = c + ' begun at beat ' + start.toFixed(2) + ' of a bar';
+    s.enter();
+    let last: Chapter | null = null, was: Float32Array | null = null, n = -1;
+    const said = function (text: string): void { if (bad.filter(function (x) { return x.startsWith(what); }).length < 2) bad.push(what + ': ' + text); };
+    const still: Array<[number, string, number, number]> = [];   // the first beats: the time, the dots, the light, how white
+    for (let k = 0; k * DB < beats; k++) {
+      const inn = k * DB, rel = start + inn, r0 = rel - DB;
+      const st = told(c, inn, last, len, c === 'build' ? Math.max(0, Math.ceil(start + 32) - rel) : null);
+      last = c;
+      const f = storyFrame(100 + rel, rel, 5 + k / 60, k / 60, 1 / 60, st);
+      f.audio.kick = 0;
+      updateShared(f); s.update(f);
+      const d = s.pixels.data, wrapped = Math.floor(rel + 1e-6) !== Math.floor(r0 + 1e-6), half = Math.floor(rel * 2 + 2e-6) !== Math.floor(r0 * 2 + 2e-6);
+      const at = placeIn(inn, 100 + rel, f.audio.beatInBar, f.audio.beatPhase), way = wayFor(c, at.phrase, at.pb), fig = figureFor(c, at.phrase) !== FIG.NONE && at.pb >= 12;
+      let up = 0, lit = 0, white = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const v = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (was) up = Math.max(up, v - Math.max(was[i], was[i + 1], was[i + 2]));
+        if (v > 0.3) { lit++; white += Math.min(d[i], d[i + 1], d[i + 2]) / v; }
+      }
+      if (inn < 2.2) still.push([inn, Array.from(d).map(function (x) { return x.toFixed(3); }).join(), lit, lit ? white / lit : 0]);
+      if (k > 1 && !guts(s).diving && !fig) {
+        if (way === WAY.BOOT && up > 0.08 && !wrapped) said('dots come on off the kick, at phase ' + f.audio.beatPhase.toFixed(2));
+        if ((way === WAY.ONE_BY_ONE || way === WAY.TYPE || (way === WAY.THANKS && at.beat < 16)) && up > 0.25 && !half) said(way + ' steps off the kick, at phase ' + f.audio.beatPhase.toFixed(2));
+        if (way === WAY.BOOT && wrapped && inn < 11 && up < 0.2) said('no new dots on the kick at ' + inn.toFixed(2));
+        seen[way] = (seen[way] || 0) + 1;
+      }
+      if (c === 'build') { const m = numberOn(s); if (m > 0 && n > 0 && m !== n && !wrapped) said('the number changes off the kick, at phase ' + f.audio.beatPhase.toFixed(2)); if (m > 0) n = m; }
+      was = d.slice();
+    }
+    // it does not stand still at its first value for longer than a beat, and a landing's white falls
+    for (let i = 0; i < still.length; i++) {
+      const j = still.findIndex(function (x) { return x[0] >= still[i][0] + 1.03; });
+      if (j < 0) break;
+      let same = true;
+      for (let k = i + 1; k <= j && same; k++) same = still[k][1] === still[i][1];
+      if (same) { said('the sign stands still from beat ' + still[i][0].toFixed(2)); break; }
+    }
+    if (c === 'groove') { const x = still.filter(function (y) { return y[0] > 0.7 && y[0] < 1.2; }); if (x.some(function (y) { return y[3] > 0.6; })) said('the landing stays white: ' + Math.max.apply(null, x.map(function (y) { return y[3]; })).toFixed(2)); }
+    if (c === 'outro') { const a0 = still[0][2], a1 = still.filter(function (y) { return y[0] > 1.05; })[0][2]; if (!(a1 > a0)) said('the first letters wait: ' + a0 + ' dots, a beat later ' + a1); }
+  }
+  assert.deepEqual(bad.slice(0, 16), [], bad.length + ' faults');
+  for (const w of [WAY.BOOT, WAY.ONE_BY_ONE, WAY.TYPE, WAY.THANKS]) assert.ok(seen[w] > 500, 'way ' + w + ' was seen: ' + seen[w]);
+});
+
+// Every shortcut (the snap into a drop, the early way out of a dive) from every state it can be taken in.
+/** Plays `before` (chapter, beats of it, its length) and then `to`; `each` on every frame of `to`, with the beats in it,
+ *  and on the last one before it (below 0). */
+function shortcut(before: Array<[Chapter, number, number | null]>, to: Chapter, beats: number, each: (s: Sign, inn: number) => void): void {
+  const s = new Sign(), DB = 2.1 / 60;
+  s.enter();
+  let last: Chapter | null = null, b = 200, k = 0, drops = 0;
+  const step = function (c: Chapter, inn: number, len: number | null): void {
+    const f = storyFrame(b, b - 200, 5 + k / 60, k / 60, 1 / 60, told(c, inn, last, len, null, c === 'peak' ? 1 : drops));
+    last = c; k++; b += DB;
+    updateShared(f); s.update(f);
+  };
+  for (const [c, n, len] of before) { if (c === 'peak') drops = 1; for (let i = 0; i * DB < n; i++) step(c, i * DB, len); }
+  each(s, -DB);      // the last frame before the change
+  if (to === 'drop') drops++;
+  for (let i = 0; i * DB < beats; i++) { step(to, i * DB, to === 'drop' ? 16 : null); each(s, i * DB); }
+}
+
+test('Sign: a drop at every half beat of the intro, of a build, of a two-beat build after a short intro, of a dive, a breakdown, an outro: the word stands across the frame from the drop\'s first frame', function () {
+  const rows: Array<Array<[Chapter, number, number | null]>> = [];
+  for (let n = 0.5; n < 16; n += 0.5) { rows.push([['intro', n, 16]]); rows.push([['peak', 16 + n, null]]); rows.push([['breakdown', 8, null], ['build', n, null]]); }
+  for (let n = 0.5; n < 32; n += 1.5) rows.push([['intro', n, 32]]);
+  for (let n = 1; n < 12; n++) rows.push([['intro', n, 16], ['build', 2, null]]);
+  for (let n = 1; n < 12; n += 2) for (const c of ['outro', 'intro', 'breakdown'] as Chapter[]) rows.push([['peak', 20, null], [c, n, c === 'intro' ? 16 : null]]);   // the grown sign on its way back to the hand
+  for (let n = 2; n < 20; n += 3) { rows.push([['breakdown', n, null]]); rows.push([['outro', n, null]]); rows.push([['groove', n, null]]); }
+  const bad: string[] = [];
+  for (const r of rows) {
+    const what = r.map(function (x) { return x[0] + ' ' + x[1]; }).join(', ');
+    let worst = '';
+    shortcut(r, 'drop', 1.4, function (s, inn) {
+      if (worst || inn < 0) return;
+      const g = guts(s), M = g.totem.matrixWorld;
+      const a = dotPosition(0, 3, new THREE.Vector3()).applyMatrix4(M).project(s.camera), z = dotPosition(58, 3, new THREE.Vector3()).applyMatrix4(M).project(s.camera);
+      if (!g.world.visible || g.tunnelShown) worst = 'the inside of the sign is still drawn';
+      else if (!(z.x - a.x > 1.6 && z.x - a.x < 2.1 && Math.abs(a.x + z.x) < 0.3 && Math.abs(a.y + z.y) < 0.7)) worst = 'the word from ' + a.x.toFixed(2) + ',' + a.y.toFixed(2) + ' to ' + z.x.toFixed(2) + ',' + z.y.toFixed(2);
+      if (worst) worst += ' at beat ' + inn.toFixed(2);
+    });
+    if (worst) bad.push('a drop after ' + what + ': ' + worst);
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + rows.length);
+});
+
+test('Sign: a change of chapter at every half beat of a dive, and of a push through the crowd: the field is never cut away in a frame, the camera never steps while it is seen, and a dive is out again within eight beats', function () {
+  const bad: string[] = [];
+  /** How much of the frame shows the field: all of it but the dot's disc, none inside the sign, the orb's share as it opens. */
+  const field = function (s: Sign): number {
+    const g = guts(s), W = 1920, H = 1080, P = g.u.uPortal.value as THREE.Vector4, C = g.u.uTC.value as THREE.Vector4;
+    if (!g.world.visible) return 0;
+    if (!g.tunnelShown || C.w <= 0) return 1;
+    if (P.w > 0.5 && P.z < 1e5) return 1 - Math.min(1, Math.PI * P.z * P.z / (W * H));
+    const E = g.u.uExit.value as THREE.Vector4, d = Math.abs((g.u.uTP.value as THREE.Vector3).z - E.x);
+    const inside = d < E.y ? 1 : Math.min(1, Math.PI * Math.pow(E.y / Math.sqrt(Math.max(d * d - E.y * E.y, 1e-3)) / C.x * H / 2, 2) / (W * H));
+    return Math.max(inside * E.z, 1 - C.w);
+  };
+  for (const to of ['breakdown', 'outro', 'groove', 'build', 'intro'] as Chapter[]) for (const from of ['peak', 'build'] as Chapter[]) for (let n = 0.25; n < 16; n += 0.5) {
+    if (from === to) continue;
+    const what = from + (from === 'peak' ? ', its dive at ' : ' at beat ') + n + ', then ' + to;
+    let was = -1, worst = '', still = true, dived = false;
+    const pos = new THREE.Vector3();
+    shortcut(from === 'peak' ? [['peak', 16 + n, null]] : [['breakdown', 8, null], ['build', n, 16]], to, 9, function (s, inn) {
+      const g = guts(s), now = field(s), plain = now === 1 && !g.tunnelShown && !g.diving;
+      if (was >= 0 && !worst) {
+        if (Math.abs(now - was) > 0.5) worst = 'the field goes from ' + was.toFixed(2) + ' of the frame to ' + now.toFixed(2);
+        if (plain && !still && pos.distanceTo(s.camera.position) > 0.25) worst = 'the camera steps ' + pos.distanceTo(s.camera.position).toFixed(2) + ' m';
+        if (inn > 8 && g.diving) worst = 'still in the dive';
+        if (worst) worst += ' at beat ' + inn.toFixed(2);
+      }
+      was = now; still = !plain; dived = dived || g.diving; pos.copy(s.camera.position);
+    });
+    if (worst) bad.push(what + ': ' + worst);
+    if (from === 'peak' && n > 1.5 && n < 15 && !dived) bad.push(what + ': there was no dive');
+  }
+  assert.deepEqual(bad.slice(0, 14), [], bad.length + ' faults');
 });
 
 test('Sign: chapters of two beats, one after the other, and a two-beat build after an outro: finite, the levels between those of the chapters, the camera above the ground', function () {
