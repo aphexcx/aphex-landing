@@ -1160,7 +1160,7 @@ function look(over: Partial<Look>, base: Look = GROOVE): Look { return Object.as
 const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks: 0, sea: 0, motes: 0, wake: 0, fish: 0, ring: 0.75, sunSize: 0.45, sun: 0.55,
   portal: 0.5, dust: 0.6, fov: 0.66, bend: 0, sway: 0.35, cross: 0, split: 0.3 });
 const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.3, fish: 1, ring: 0.12, soft: 1,
-  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, pod: 1, bloom: 0.8, split: 0.25 });
+  sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, turn: 0.5, pod: 1, bloom: 0.8, split: 0.25 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.3, glass: 1, windows: 0, lamps: 0.35, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.35, soft: 0.3,
   sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 3.5, size: 2.2, face: 0.55, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
@@ -1789,10 +1789,10 @@ export class LogoTunnel implements Scene {
 
     // --- the logo: on the way ahead, upright on screen, nudged toward us on the beat ---
     // and at every phrase change it turns once about its upright axis (over a beat and a half)
-    // (slowly in the breakdown; not from the drop on, where it has figures of its own)
-    if (this.lastVariant >= 0 && v !== this.lastVariant && open < 0.5) this.spin360 = 0;
+    // (not in the breakdown, where it sways, nor from the drop on, where it has figures of its own)
+    if (this.lastVariant >= 0 && v !== this.lastVariant && open < 0.5 && s.chapter !== 'breakdown') this.spin360 = 0;
     this.lastVariant = v;
-    this.spin360 = s.chapter === 'drop' ? 1 : Math.min(1, this.spin360 + dBeat / mix(1.5, 8, clamp01(L.glass - L.rush * 2)));
+    this.spin360 = s.chapter === 'drop' ? 1 : Math.min(1, this.spin360 + dBeat / 1.5);
     const sp = this.spin360;
     const turn = sp * sp * (3 - 2 * sp) * Math.PI * 2 * this.rollDir;
     const beat = (a.beat || 0) * int;
@@ -1899,6 +1899,7 @@ export class LogoTunnel implements Scene {
       const w = this.whales[i], mine = i < POD.length, far1 = i - POD.length - ESCORT.length;
       const l = mine ? POD[i] : far1 >= 0 ? CROSS[far1] : ESCORT[i - POD.length];
       let x = l.x, y = l.y, z: number, there: number, yaw = 0, pitch = 0;
+      let bow = 0;        // how hard it turns: its body bows and leans into the turn
       if (mine) {
         let r = (l.z + POD_BACK + this.swimBy * l.pace * 2) % POD_ROUND;
         if (r < 0) r += POD_ROUND;
@@ -1906,29 +1907,29 @@ export class LogoTunnel implements Scene {
         // as they swim on ahead their way curves out to the side: we see them turn, and from the side again
         const on = Math.max(0, z), to = l.x < 0 || i === 1 ? -1 : 1;
         x += to * 0.013 * on * on + Math.sin(z * 0.045 + i * 1.7) * 2.2; y = y * (1 + on * 0.016) + Math.sin(z * 0.06 + i * 2.6) * 1.4;
-        yaw = to * Math.atan(0.026 * on) + Math.cos(z * 0.045 + i * 1.7) * 0.1; pitch = -Math.cos(z * 0.06 + i * 2.6) * 0.084;
+        yaw = to * Math.atan(0.026 * on) + Math.cos(z * 0.045 + i * 1.7) * 0.1; bow = to * 0.2 * clamp01(on / 12); pitch = -Math.cos(z * 0.06 + i * 2.6) * 0.084;
         there = L.pod * clamp01(drops - l.from + 1) * clamp01((r - 0.5) / 4) * clamp01((POD_ROUND - r) / 14);
       } else if (far1 >= 0) {
         const q = (l.pace + this.crossed) % 1, to = l.x;
         z = l.z; x = to * CROSS_HALF * (2 * q - 1); y += Math.sin(q * 9 + i) * 1.6;
-        yaw = to * (1.42 + 0.12 * Math.sin(q * 7 + i)); pitch = -Math.cos(q * 9 + i) * 0.1;
+        yaw = to * (1.42 + 0.12 * Math.sin(q * 7 + i)); bow = to * 0.12 * Math.cos(q * 7 + i); pitch = -Math.cos(q * 9 + i) * 0.1;
         there = L.cross * clamp01(q * 9) * clamp01((1 - q) * 9);
       } else {
         const c = L.escort, far = L.ahead;
         const late = 1 - smooth01(c * 1.25 - (i - POD.length) * 0.05);
         z = l.z + Math.sin(t * 0.23 * l.pace + i * 2.1) * 2.6 + surge * 1.6 - late * 34 + far * far * 46;
         x = x * (1 + 1.6 * far * far) + Math.sin(t * 0.19 + i * 1.9) * 1.5; y = y * (1 + 0.3 * far) + Math.sin(t * 0.27 + i * 1.3) * 1.3;
-        yaw = Math.sign(l.x) * 0.9 * far + Math.cos(t * 0.19 + i * 1.9) * 0.1; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
+        yaw = Math.sign(l.x) * 0.9 * far + Math.cos(t * 0.19 + i * 1.9) * 0.1; bow = Math.sign(l.x) * 0.3 * far * (1 - far) * 4 - Math.sin(t * 0.19 + i * 1.9) * 0.08; pitch = -Math.cos(t * 0.27 + i * 1.3) * 0.12;
         there = Math.min(1, c * 3) * clamp01(drops - l.from + 1) * (1 - smooth01(far * 1.6 - 0.6));   // in the outro they swim off
       }
       x += bend.x * z * z; y += bend.y * z * z;
-      this.euler.set(pitch, yaw, -yaw * 1.3 + Math.sin(t * 0.17 + i) * 0.12);
+      this.euler.set(pitch, yaw, -bow * 1.6 + Math.sin(t * 0.17 + i) * 0.12);
       w.pose.makeRotationFromEuler(this.euler);
       w.pose.scale(this.v.setScalar(l.size));
       w.pose.setPosition(x, y, z);
       w.glow.set(there, song, i, L.alive);
       w.swim.value = this.stroke * (l.size < 8 ? 2 : 1) + i * 1.9;
-      w.turn.value = -yaw * 1.6;
+      w.turn.value = -bow;
       w.mesh.visible = there > 0.003;
     }
     // the schools: we drift past them, one and then the other
