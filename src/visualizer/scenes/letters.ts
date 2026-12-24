@@ -935,10 +935,8 @@ void main() {
   vec3 ring = vec3(sin(an) * rad, 1.9 + 2.6 * cos(an) + (aC.w - 0.5) * 5.0, 8.0 - cos(an) * rad);
   ring.y = max(ring.y, ${FY} + 0.2);
   vec3 p = mix(hang, ring, uRingK);
-  // thrown out from the word by the drop
-  vec3 dir = normalize(vec3(aE.x - 0.5, 0.15 + 0.5 * aE.y, aE.z - 0.45) + 1e-3);
-  vec3 out_ = vec3((aC.x - 0.5) * 9.0, 0.0, 0.0) + dir * uBlast * (6.0 + 22.0 * aE.w);
-  out_.y = max(out_.y, ${FY} + 0.1);
+  // the drop bursts the ring: up and outwards, away from the word
+  vec3 out_ = ring + normalize(vec3(sin(an), 0.55 + 0.6 * aE.y, -cos(an) - 0.35)) * uBlast * (12.0 + 30.0 * aE.w);
   p = mix(p, out_, uBlastK);
   vec3 ax = normalize(aE.xyz - 0.5 + vec3(1e-3, 2e-3, 0.0));
   mat3 T = turn(ax, uTime * (0.2 + aE.w * 0.5) + aE.w * 40.0 + uBlast * 3.0);
@@ -1187,8 +1185,8 @@ export function pieceShapes(): PieceShape[] {
       const r = form === 'A' ? 1.35 : form === 'stroke' ? 1.4 : form === 'long' ? 1.12 : 0.66;
       for (let tries = 0; tries < 4000; tries++) {
         const an = F() * TAU, rad = Math.sqrt(F());
-        const x = Math.cos(an) * rad * 8.6, z = -0.4 + Math.sin(an) * rad * 6.2;
-        if (tries < 3999 && spots.some(function (o) { return Math.hypot(o.x - x, o.z - z) < o.r + r + 0.12; })) continue;
+        const x = Math.cos(an) * rad * 9.4, z = -1.2 + Math.sin(an) * rad * 6.6;
+        if (tries < 3999 && ((z > 0.4 && Math.abs(x + 0.35 * z) < 2.2 + r) || spots.some(function (o) { return Math.hypot(o.x - x, o.z - z) < o.r + r + 0.12; }))) continue;
         lie.p.set(x, 0, z);
         break;
       }
@@ -1815,8 +1813,8 @@ const STAGES: Record<Chapter, Stage> = {
   breakdown: { edge: 0.42, heat: 0, win: 1,    key: 1.15, door: 0.9,  strip: 0.4,  chase: 0,   lit: 9,  word: 0.2, beams: 0.35, grid: 0.03, gates: 0.34, sky: 0.95, stars: 1,   mist: 1, haze: 3.2,    dust: 1,   trail: 0, ghost: 0,    chips: 1,   calm: 1, ring: 0 },
   build:     { edge: 0.6,  heat: 0, win: 0.6,  key: 0.5,  door: 0.5,  strip: 0.3,  chase: 1,   lit: 9,  word: 0.4, beams: 0.3,  grid: 0.1,  gates: 0.25, sky: 0.45, stars: 0.6, mist: 0.6, haze: 1.2,  dust: 1,   trail: 0, ghost: 0.5,  chips: 1,   calm: 0.4, ring: 1 },
   drop:      { edge: 0.8,  heat: 0, win: 0.45, key: 0.9,  door: 0.95,  strip: 1.0,  chase: 0.6, lit: 9,  word: 1.4, beams: 0.7,  grid: 0.8,  gates: 1,    sky: 1,    stars: 0.2, mist: 0.12, haze: 1, dust: 1,   trail: 0, ghost: 0.35, chips: 1,   calm: 0, ring: 1 },
-  peak:      { edge: 0.75, heat: 0, win: 0.45, key: 0.85, door: 0.5,  strip: 1,    chase: 0.6, lit: 9,  word: 1,   beams: 0.65,    grid: 1,    gates: 1,    sky: 1,    stars: 0.3, mist: 0.12, haze: 1, dust: 1,   trail: 1, ghost: 0.35, chips: 0.1, calm: 0, ring: 1 },
-  outro:     { edge: 0.5,  heat: 1, win: 0.3,  key: 0.36, door: 0.4,  strip: 0.14, chase: 0.4, lit: 9,  word: 0.4, beams: 0.12, grid: 0.05, gates: 0.14, sky: 0.4,  stars: 0.9, mist: 0.85, haze: 1.8, dust: 0.5, trail: 0, ghost: 0.03, chips: 0.2, calm: 1, ring: 0.5 },
+  peak:      { edge: 0.75, heat: 0, win: 0.45, key: 0.85, door: 0.5,  strip: 1,    chase: 0.6, lit: 9,  word: 1,   beams: 0.65,    grid: 1,    gates: 1,    sky: 1,    stars: 0.3, mist: 0.12, haze: 1, dust: 1,   trail: 1, ghost: 0.35, chips: 0,   calm: 0, ring: 1 },
+  outro:     { edge: 0.5,  heat: 1, win: 0.3,  key: 0.42, door: 0.3,  strip: 0.14, chase: 0.4, lit: 9,  word: 0.4, beams: 0.06, grid: 0.03, gates: 0.07, sky: 0.22, stars: 0.9, mist: 0.4,  haze: 0.9, dust: 0.4, trail: 0, ghost: 0.02, chips: 0,   calm: 1, ring: 0.5 },
 };
 const LIGHTS = Object.keys(STAGES.groove) as Array<keyof Stage>;
 
@@ -1899,9 +1897,9 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
     else if (v === 2) setShot(out, 5.5 + 1.5 * d1, 4.6 + 0.5 * d2, 13.2, 0, 0.7, -1, 44, 0.02);
     else setShot(out, 4.4 + d1, -1.1, 11.4, -0.4, 1.5, 0, 50, 0.05);
   } else {
-    // slowly away from it
-    const e = 1 - Math.exp(-s.beatsIn / 72);
-    setShot(out, -3.2 + 1.2 * d1, -0.7 + 0.2 * d2, mix(14, 21, e), 0, mix(0.5, 1.4, e), 0, 40, 0);
+    // slowly away from it, from its side, so that the A of light stands beside the word and not behind a letter of it
+    const z = mix(12, 18.5, 1 - Math.exp(-s.beatsIn / 72));
+    setShot(out, 0.56 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, -0.6, mix(0.6, 1.3, 1 - Math.exp(-s.beatsIn / 72)), 0, 42, 0);
   }
   if (wide > 1) { out.x *= wide; out.z = out.lz + (out.z - out.lz) * wide; }
   return out;
@@ -1917,7 +1915,7 @@ const RUN_PHRASE: Partial<Record<Chapter, number>> = { groove: 4, peak: 2 };
 // Roles: body, edge, beamA, beamB, gate, grid, horizon, halo
 const ROUTES: number[][][] = [
   [[1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 0, 1], [0, 1, 0]],
-  [[0, 1, 0], [1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 1, 0], [0, 0, 1], [0, 1, 0], [1, 0, 0]],
+  [[0, 1, 0], [1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 1, 0]],
   [[0.5, 0.5, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1]],
 ];
 const ROLES = 8;
@@ -2596,7 +2594,7 @@ export class Letters extends Base {
     }
     this.door.position.z = L.uDoorZ.value;
     this.doorU.uAmt.value = L.uDoor.value;
-    this.doorU.uFill.value = 1;
+    this.doorU.uFill.value = 1 - 0.6 * smooth(30, 105, this.hallD);   // (near, it would fill the frame with light)
     this.doorU.uFlare.value = 0.4 * kick;
 
     // ---- Beams: in the hall they fall from between the pillars, outside they stand up from the floor ----
@@ -2646,7 +2644,7 @@ export class Letters extends Base {
     this.whirl += (this.bars.whirl - this.whirl) * (1 - Math.exp(-db * 1.8));
     cu.uStretch.value = Math.min(5, this.whirl * 1.6);
     cu.uSize.value = 1;
-    cu.uAmt.value = st.chips * (0.2 + 0.8 * mv.chrome);
+    cu.uAmt.value = Math.max(st.chips, this.blast * Math.exp(-Math.max(0, sinceDrop) * 0.35)) * (0.2 + 0.8 * mv.chrome);
     cu.uGlowL.value = st.edge * 0.6;
 
     // ---- The bang: the lens streak and the rays behind the word ----
