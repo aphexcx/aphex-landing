@@ -460,7 +460,7 @@ export class NixieDriver {
     uNxLC: { value: LC.slice() },
     uNxLX: { value: LETTER_X.slice() },
     uNxTime: { value: 0 },                          // slow time
-    uNxBeat: { value: new THREE.Vector4() },        // the music's beat (whole, wrapped), its part, the bar's beat, kick
+    uNxBeat: { value: new THREE.Vector4() },        // the music's beat (whole, wrapped), its part, the bar's beat, its pulse
     uNxSet: { value: new THREE.Vector4(1, 1, 0, 0) },   // the room's light, the five shown, the other world, inside
     uNxFar: { value: new THREE.Vector4(1, 0, 0, 0.95) },// the board, the stars, the letters' fire, their width
     uNxField: { value: new THREE.Vector4() },       // whole rows flown, the part of one, how far out it burns, nearest z
@@ -512,7 +512,7 @@ export class NixieDriver {
     const run = a && isFinite(a.beatPos) ? a.beatPos : 0, ph = a && isFinite(a.beatPhase) ? clamp01(a.beatPhase) : 0;
     const k = a && isFinite(a.beatIndex) ? Math.floor(a.beatIndex) : 0, beat = k + Math.min(ph, 0.999999);
     const bpm = a && a.bpm > 0 ? a.bpm : 120, db = dt * bpm / 60;
-    const kick = a ? a.kick : 0, bass = a ? a.bass : 0, intensity = a ? a.intensity : 0.6;
+    const bass = a ? a.bass : 0, intensity = a ? a.intensity : 0.6;
     const variant = Math.floor(f.variant || 0);
 
     // ---- what the story asks for, and the way there from what is on screen ----
@@ -548,7 +548,8 @@ export class NixieDriver {
     }
 
     // ---- the beat ----
-    const pulse = kick * intensity;
+    // the page's beat, never its raw kick: in a roll that comes eight times a beat, and light on it would strobe
+    const pulse = a ? clamp01(a.beat * intensity) : 0;
     const target = Math.min(1, 0.12 + 0.85 * pulse + 0.2 * bass * intensity);
     this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 24 : 4)));
     u.uNxLvl.value = this.lvl * L.glow;

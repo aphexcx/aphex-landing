@@ -59,7 +59,7 @@ function play(d: NixieDriver, tr: Track, look: (f: Frame, beat: number) => void,
     if (beat >= end) return;
     const s = storyOf(tr, beat, !!o.mic), quiet = s.chapter === 'breakdown', bi = Math.floor(beat);
     a.beatPos = beat; a.beatIndex = bi; a.beatPhase = beat - bi; a.beatInBar = bi % 4;
-    a.kick = quiet ? 0 : Math.exp(-a.beatPhase * 5); a.bass = quiet ? 0.1 : 0.6; a.intensity = quiet ? 0.15 : 1;
+    a.kick = quiet ? 0 : Math.exp(-a.beatPhase * 5); a.beat = quiet ? 0 : Math.exp(-a.beatPhase * 5); a.bass = quiet ? 0.1 : 0.6; a.intensity = quiet ? 0.15 : 1;
     f.t = n / 60; f.beats = beat; f.travel = beat * (quiet ? 0.2 : 1); f.variant = Math.floor(beat / 16); f.story = s;
     const g = o.shape ? o.shape(f, n) : f;
     d.update(g);
@@ -315,6 +315,18 @@ test('the drop\'s flash is a single hit, never two within two seconds, whatever 
     assert.ok(hits.length >= 1, 'no flash');
     for (let i = 1; i < hits.length; i++) assert.ok(hits[i] - hits[i - 1] >= 1.99, 'a loop of ' + loop + ' beats: flashes at ' + hits[i - 1].toFixed(2) + ' and ' + hits[i].toFixed(2) + ' s');
   }
+});
+
+test('no light flashes faster than the beat: a drum roll in the build moves nothing by itself', function () {
+  const steady = new NixieDriver(), roll = new NixieDriver();
+  play(steady, [['groove', 8], ['build', 32]], function (f) {
+    roll.update(Object.assign({}, f, { audio: Object.assign({}, f.audio, { kick: Math.exp(-((f.audio.beatPos * 8) % 1) * 5), onKick: true }) }));
+    assert.equal(snap(roll), snap(steady), 'the roll shows at ' + f.t.toFixed(2) + ' s');
+  });
+  let rises = 0, was = 0, up = false;
+  const d = new NixieDriver();
+  play(d, [['build', 32]], function () { const l = d.uniforms.uNxLvl.value; if (l > was + 1e-4 && !up) { rises++; up = true; } else if (l < was) up = false; was = l; });
+  assert.ok(rises <= 34, 'the light rises ' + rises + ' times in 32 beats');
 });
 
 // ---- What the page may hand it ----
