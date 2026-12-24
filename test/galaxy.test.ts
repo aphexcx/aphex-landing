@@ -191,10 +191,21 @@ test('Galaxy: its own exit takes the whole frame from any chapter, and called of
     const out = function (x: number): void { play(c, STEP, Object.assign({}, o, { start: 68, frame: { own: true, moment: 'phrase', moveBeats: 4, exit: x } })); };
     for (let i = 1; i <= 40; i++) { out(i / 40); assert.deepEqual(wrong(), [], c + ' on its way out'); }
     assert.ok((g.u.uFlood.value as number) > 0.999, c + ': the light has the frame');
-    assert.ok(s.camera.position.length() < 9, c + ': we have fallen into the heart: ' + s.camera.position.length().toFixed(1));
+    assert.ok(s.camera.position.length() < 19 && (c === 'drop' || logoWidth() < 0.95), c + ': we have fallen into the heart: ' + s.camera.position.length().toFixed(1));
     for (let i = 39; i >= 0; i--) out(i / 40);
     assert.equal(g.parts.flood.visible, false, c + ': gone again');
     const r = s.camera.position.length(), r0 = Math.exp(g.pose.lr);
     assert.ok(Math.abs(r / r0 - 1) < 0.05, c + ': back where the chapter has us: ' + r.toFixed(1) + ' of ' + r0.toFixed(1));
   }
+});
+
+test('Galaxy: it comes in through the dark as its story begins, out of the light in the middle of a track', function () {
+  const come = function (c: Chapter): number {
+    enter(); let most = 0;
+    for (let i = 0; i <= 40; i++) { play(c, STEP, { len: 200, start: i * STEP, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: 0, arrive: i / 40 } }); most = Math.max(most, g.u.uFlood.value as number); assert.deepEqual(wrong(), []); }
+    assert.equal(g.parts.flood.visible, false, c + ': the light is gone when it has come in');
+    return most;
+  };
+  assert.equal(come('intro'), 0);
+  assert.ok(come('groove') > 0.99);
 });

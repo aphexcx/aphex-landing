@@ -417,7 +417,7 @@ const DISC_FS = /* glsl */ `
 uniform sampler2D uNoise;
 uniform vec3 uCam, uLogoN, uLogoX, uLogoY;
 uniform vec3 uArmCol, uCoreCol, uRingCol, uKnotCol, uDustCol, uBulgeCol, uFarArm;
-uniform float uRotA, uFlow, uBreath, uArmLift, uLogoHW, uPixAng, uDisc, uThick, uMerge, uBurn, uDim;
+uniform float uRotA, uFlow, uBreath, uArmLift, uLogoHW, uDisc, uThick, uMerge, uBurn, uDim;
 uniform vec4 uTide; // the other heart in our plane (xz, before the turn), how hard it pulls
 varying vec3 vRay;
 ${WAVES}
@@ -453,13 +453,16 @@ void main() {
   float tb = -dot(ro, rd); // the heart's nearest point on this ray: the bulge shines through the dust before it
   float sy = rd.y < 0.0 ? -1.0 : 1.0, ry = sy * max(abs(rd.y), 1e-4);
   // where the ray meets the plane, warped and lifted: twice is enough
-  float off = 0.0, r0 = 0.0;
+  float off = 0.0, r0 = 0.0, tm = 0.0;
+  vec2 gm = vec2(0.0);
   for (int i = 0; i < 2; i++) {
-    vec3 p = ro + rd * max((off - ro.y) / ry, 0.0);
-    vec2 g = turn * p.xz;
-    r0 = min(length(g), 90.0);
-    off = plane(g, r0);
+    tm = max((off - ro.y) / ry, 0.0);
+    gm = turn * (ro + rd * tm).xz;
+    r0 = min(length(gm), 90.0);
+    off = plane(gm, r0);
   }
+  // fine detail stands on the middle plane: every sheet with a shifted copy of its own would echo at a flat angle
+  float flat_ = tm > 0.0 ? 0.92 : 0.0;
   float h = (0.30 + r0 * 0.0085) * uThick;
   float dl = 0.32 * h / max(abs(rd.y), 0.075); // the way through one sheet; edge-on it does not pile up for ever
   vec3 acc = vec3(0.0);
@@ -476,8 +479,9 @@ void main() {
     float r = length(g);
     if (r > RG) continue;
     // the other galaxy draws our edge out toward it
-    vec2 to = uTide.xy - g;
-    g -= to * uTide.z * smoothstep(12.0, 45.0, r) / (1.0 + dot(to, to) * 0.0016);
+    vec2 to = uTide.xy - g, pull = to * uTide.z * smoothstep(12.0, 45.0, r) / (1.0 + dot(to, to) * 0.0016);
+    vec2 d = mix(g, gm, flat_) - pull;
+    g -= pull;
     r = length(g);
     float th = atan(g.y, g.x), lr = log(r + 0.5);
     float s = th + BP * lr * (1.0 - 0.16 * uMerge);
@@ -486,14 +490,16 @@ void main() {
     vec4 n1 = textureLod(uNoise, vec2(s / TAU * 2.0 + uFlow, lr * 0.9), log2(max(length(gx) * 560.0 / max(r, 1.0), 1.0)));
     // clouds and dust lie in the plane as they do in photographs: not combed along the arms, a little sheared by them
     vec2 shear = vec2(cos(s), sin(s)) * 0.10;
-    vec4 n2 = textureGrad(uNoise, g * 0.030 + shear + vec2(0.37, 0.61) + k * 0.012, gx * 0.030, gy * 0.030);
-    vec4 n3 = textureGrad(uNoise, g.yx * 0.093 + shear * 0.6 + vec2(0.11, 0.83) - k * 0.017, gx.yx * 0.093, gy.yx * 0.093);
-    vec4 n4 = textureGrad(uNoise, g * 0.31 + n3.rg * 0.06 + k * 0.03, gx * 0.31, gy * 0.31);
+    vec4 n2 = textureGrad(uNoise, d * 0.030 + shear + vec2(0.37, 0.61) + k * 0.012, gx * 0.030, gy * 0.030);
+    vec4 n3 = textureGrad(uNoise, d.yx * 0.093 + shear * 0.6 + vec2(0.11, 0.83) - k * 0.017, gx.yx * 0.093, gy.yx * 0.093);
+    vec4 n4 = textureGrad(uNoise, d * 0.31 + n3.rg * 0.06 + k * 0.03, gx * 0.31, gy * 0.31);
     float ph = NA * s + (n1.r - 0.5) * 2.2 + (n2.r - 0.5) * 1.7 * (1.0 + uMerge);
     float cph = 0.5 + 0.5 * cos(ph);
     float arm = cph * cph * cph;
     float lane = pow(0.5 + 0.5 * cos(ph + 1.0), 6.0);
-    float env = smoothstep(4.0, 11.0, r) * exp(-r / (21.0 + 6.0 * uMerge)) * smoothstep(RG, RG - 16.0, r);
+    float env = smoothstep(4.0, 11.0, r) * exp(-r / (21.0 - 3.5 * uMerge)) * smoothstep(RG, RG - 16.0, r);
+    // what lies right under us is stars, not fog
+    env *= mix(0.22, 1.0, smoothstep(9.0, 34.0, t));
     float vz = exp(-k * k), vzd = exp(-k * k * 3.0);
     float lift = 1.0 + wave(r) * 1.7;
     // dust: a broken lane down the arms' inner edge, feathers off it, a web between
@@ -557,7 +563,7 @@ vec4 simAt(int id) {
  * FLOWN: `position` is a small offset from star aId of the encounter; else it is the star's own place.
  */
 const STAR_VS = /* glsl */ `
-uniform float uRotA, uPx, uTw, uLift, uForm, uBorn, uSpread, uBurn;
+uniform float uRotA, uPx, uTw, uLift, uForm, uBorn, uSpread, uBurn, uTails;
 uniform vec3 uStarA, uStarB, uStarC, uStarD;
 attribute vec4 aRand;
 varying vec3 vCol;
@@ -588,14 +594,14 @@ void main() {
   float c = cos(uRotA), n = sin(uRotA);
   p.xz = vec2(c * p.x - n * p.z, n * p.x + c * p.z);
   vec4 mv = viewMatrix * vec4(p, 1.0);
-  on *= 1.0 + 1.6 * w;
+  on *= 1.0 + 1.6 * w + uTails * smoothstep(34.0, 62.0, r) * 1.3; // the streams stand out against the dark
 #endif
   gl_Position = projectionMatrix * mv;
   float dist = max(-mv.z, 0.5);
   float m = aRand.z;
   float raw = uPx * (0.3 + 2.6 * m * m * m) * 30.0 / dist;
 #ifdef FAR
-  raw = uPx * (0.9 + 2.6 * m * m * m);
+  raw = uPx * (0.95 + 3.2 * m * m * m);
 #endif
   float sz = clamp(raw, 1.6 * uPx, 9.0 * uPx);
   gl_PointSize = on > 0.001 ? sz : 0.0;
@@ -688,6 +694,20 @@ void main() {
   float sy = exp(-abs(d.x) * 160.0) * pow(max(0.0, 1.0 - abs(d.y)), 3.0);
   float fade = 1.0 - r2;
   gl_FragColor = vec4(vCol * (core + (sx + sy) * 0.9) * fade, 1.0);
+}`;
+
+/** Our galaxy's heart seen from very far: the one light that never gets lost among the others, and beats. */
+const BEACON_VS = /* glsl */ `
+uniform float uBeacon, uPx, uKickNow;
+uniform vec3 uCoreCol;
+varying vec3 vCol;
+varying float vRot, vSoft;
+void main() {
+  gl_Position = uBeacon > 0.002 ? projectionMatrix * viewMatrix * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  gl_PointSize = uPx * (120.0 + 90.0 * uKickNow);
+  vCol = uCoreCol * uBeacon * (0.75 + 1.0 * uKickNow);
+  vRot = 0.12;
+  vSoft = 0.3;
 }`;
 
 /** World-sized soft sprites: star-forming knots, gas, globular clusters, far galaxies, dust motes. */
@@ -798,7 +818,7 @@ float grainAt(vec3 p, out vec4 a) {
   if (edge <= 0.0) { a = vec4(0.0); return 0.0; }
   vec3 u = q * 0.0165 + vec3(0.1, 0.4, uTime * 0.0012);
   a = textureLod(uVol, u, 0.0);
-  vec4 b = textureLod(uVol, u * 3.3 + a.rgb * 0.22 + vec3(0.0, uTime * 0.002, 0.0), 0.0);
+  vec4 b = textureLod(uVol, u * 2.7 + a.rgb * 0.22 + vec3(0.0, uTime * 0.002, 0.0), 0.0);
   float d = a.r * 0.62 + b.g * 0.3 + (b.b - 0.5) * 0.24;
   a.g = b.b; a.a = b.a;
   return smoothstep(0.50, 0.70, d + 0.13 * edge - 0.05) * smoothstep(0.0, 0.3, edge);
@@ -812,22 +832,23 @@ void main() {
   if (D <= 0.0) return;
   float sq = sqrt(D), t0 = max((-B - sq) / A, 0.0), t1 = (-B + sq) / A;
   if (t1 <= t0) return;
-  const int N = 44;
-  float dt = (t1 - t0) / float(N);
+  t0 = max(t0, 3.0);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float t = t0 + dt * jit, T = 1.0;
+  float t = t0 + 1.1 * jit, T = 1.0;
   vec3 acc = vec3(0.0);
-  for (int i = 0; i < N; i++) {
-    if (T < 0.02) break;
+  for (int i = 0; i < 84; i++) {
+    if (T < 0.02 || t > t1) break;
     vec3 p = ro + rd * t;
     p.y /= uFlat;
     vec4 a, z;
-    float den = grainAt(p, a);
+    float den = grainAt(p, a) * smoothstep(3.0, 20.0, t); // no wall of dust right before the eyes
+    float dt = den > 0.002 ? 0.85 + 0.012 * t : 1.9; // short steps in the dust, long ones between
     if (den > 0.002) {
       // the lit side of a billow: thinner dust a little way up means light from outside reaches it
       float up = grainAt(p + vec3(1.6, 2.6, 0.8), z);
-      vec3 L = uCloudCold * (0.35 + 1.9 * clamp(den - up, 0.0, 1.0)) + uCloudEdge * pow(clamp(1.0 - den, 0.0, 1.0), 2.0) * 0.5;
-      L += uCloudWarm * uCloudGlow * (0.5 + 1.1 * a.r) * exp(-dot(p, p) * 0.0016);
+      float face = clamp(den - up, 0.0, 1.0);
+      vec3 L = uCloudCold * (0.16 + 2.4 * face) + uCloudEdge * pow(clamp(1.0 - den, 0.0, 1.0), 2.0) * 0.5;
+      L += uCloudWarm * uCloudGlow * (0.10 + 2.3 * face + 1.2 * a.g * a.g) * exp(-dot(p, p) * 0.0011);
       float most = 0.0; int who = -1;
       vec3 lead = vec3(0.0);
       for (int k = 0; k < 8; k++) {
@@ -946,8 +967,8 @@ void main() {
   if (uCrack > 0.001) {
     vec4 q = texture2D(uNoise, at * 0.047 + (g.r) * 0.08);
     vec4 q2 = texture2D(uNoise, at.yx * 0.19 + 0.4);
-    float vein = smoothstep(0.80, 0.97, q.g + 0.12 * (q2.g - 0.5));
-    float halo = smoothstep(0.55, 0.95, q.g);
+    float vein = smoothstep(0.66, 0.84, q.g + 0.16 * (q2.g - 0.5));
+    float halo = smoothstep(0.42, 0.8, q.g);
     col *= 1.0 - 0.6 * vein * uCrack;
     col += uCrackCol * (vein * vein * 2.2 + halo * halo * 0.16) * uCrack * (0.7 + 0.5 * q2.b);
   }
@@ -961,44 +982,54 @@ const ROCK_VS = /* glsl */ `
 attribute vec3 aFrom;  // on the ground round the traveller: along E, along N, when it lets go (0..1)
 attribute vec4 aRock;  // size, spin, two throws
 uniform vec3 uMoonC, uMoonU, uMoonE, uMoonN;
-uniform float uRise, uRockT, uMoonDrop;
-varying vec3 vN, vW;
-varying float vA;
+uniform float uRise, uRockT;
+uniform sampler2D uNoise;
+varying vec3 vN, vW, vO;
 void main() {
   float up = max(uRise - aFrom.z, 0.0);
   float h = up * up * (14.0 + 22.0 * aRock.z) + up * 0.8;
   vec3 n = normalize(uMoonU + (uMoonE * aFrom.x + uMoonN * aFrom.y) / ${MOON_R.toFixed(1)});
   float a = uRockT * (0.25 + aRock.y) + aRock.w * 6.283, b = uRockT * (0.18 + aRock.z * 0.6) + aRock.y * 6.283;
   mat3 m = mat3(cos(a), sin(a), 0.0, -sin(a), cos(a), 0.0, 0.0, 0.0, 1.0) * mat3(cos(b), 0.0, -sin(b), 0.0, 1.0, 0.0, sin(b), 0.0, cos(b));
-  // no two alike: the same solid squeezed three ways
-  vec3 sq = vec3(0.7 + 0.6 * aRock.y, 0.55 + 0.5 * aRock.z, 0.75 + 0.5 * aRock.w);
+  // no two alike: the same ball squeezed three ways, broken flat here and there, dented by the noise
+  vec3 sq = vec3(0.7 + 0.6 * aRock.y, 0.55 + 0.5 * aRock.z, 0.75 + 0.5 * aRock.w), o = position;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i) + aRock.w * 17.0;
+    vec3 cut = normalize(vec3(hash11(fi * 1.7) - 0.5, hash11(fi * 2.3 + 4.0) - 0.5, hash11(fi * 3.1 + 9.0) - 0.5));
+    o -= cut * max(dot(o, cut) - 0.62 - 0.2 * hash11(fi), 0.0);
+  }
+  vec2 du = o.xy * 0.16 + o.zx * 0.11 + aRock.yw;
+  o *= 0.86 + 0.42 * textureLod(uNoise, du, 2.0).r - 0.16 * textureLod(uNoise, du * 2.7, 2.0).g;
+  vO = o + aRock.yzw * 3.0;
   vN = m * normalize(normal / sq);
   vec3 c = uMoonC + n * (${MOON_R.toFixed(1)} - 0.12 + h) + (uMoonE * (aRock.w - 0.5) + uMoonN * (aRock.y - 0.5)) * h * 0.5;
-  vW = c + m * (position * sq * aRock.x) * smoothstep(0.0, 0.04, up);
-  vA = 1.0;
+  // one that would fly into the lens is gone before it gets there
+  vW = c + m * (o * sq * aRock.x) * smoothstep(0.0, 0.04, up) * smoothstep(1.3, 3.4, distance(c, cameraPosition));
   gl_Position = up > 0.0 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const ROCK_FS = /* glsl */ `
 uniform sampler2D uNoise;
 uniform vec3 uSunA, uSunB, uSunACol, uSunBCol, uSkyCol;
-varying vec3 vN, vW;
-varying float vA;
+varying vec3 vN, vW, vO;
 void main() {
-  vec3 N = normalize(vN), V = normalize(cameraPosition - vW);
-  vec4 n = texture2D(uNoise, vN.xy * 0.45 + vN.zx * 0.31);
-  N = normalize(N + (n.rgb - 0.5) * 0.55);
+  // the true face of the broken stone, softened by the ball it was
+  vec3 G = normalize(cross(dFdx(vW), dFdy(vW)));
+  vec3 V = normalize(cameraPosition - vW);
+  if (dot(G, V) < 0.0) G = -G;
+  vec4 n = texture2D(uNoise, vO.xy * 0.55 + vO.zx * 0.37), f = texture2D(uNoise, vO.zy * 1.9 + vO.x);
+  vec3 N = normalize(G * 0.75 + normalize(vN) * 0.5 + (n.rgb - 0.5) * 0.5 + (f.gbr - 0.5) * 0.4);
   float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
-  vec3 col = uSunACol * (max(dot(N, uSunA), 0.0) * 0.75 + rim * 0.5 * max(dot(-V, uSunA), 0.0))
-           + uSunBCol * (max(dot(N, uSunB), 0.0) * 0.75 + rim * 0.5 * max(dot(-V, uSunB), 0.0)) + uSkyCol * 0.4;
-  gl_FragColor = vec4(col * (0.35 + 0.6 * n.b), 1.0);
+  vec3 col = uSunACol * (max(dot(N, uSunA), 0.0) * 0.8 + rim * 0.6 * max(dot(-V, uSunA), 0.0))
+           + uSunBCol * (max(dot(N, uSunB), 0.0) * 0.8 + rim * 0.6 * max(dot(-V, uSunB), 0.0)) + uSkyCol * 0.35;
+  gl_FragColor = vec4(col * (0.2 + 0.55 * n.b + 0.35 * f.b), 1.0);
 }`;
 
 /** The burst: stars thrown out from where the hearts meet, each a streak along its way. */
 const BURST_VS = /* glsl */ `
 attribute vec3 aDir;
 attribute vec4 aRand;  // x speed, y the beat it leaves on (0: with the hit), z colour, w size
-uniform float uSince, uBurst, uPx, uRotA, uFrameH;
-uniform vec3 uStarA, uStarB, uStarD;
+uniform float uSince, uBurst, uPx;
+uniform vec3 uStarB, uStarD;
 varying vec3 vCol;
 varying vec2 vQ;
 float way(float a) { return (1.0 + aRand.x * 1.6) * (30.0 * a / (1.0 + 0.16 * a) ); }
@@ -1028,6 +1059,42 @@ varying vec2 vQ;
 void main() {
   float e = exp(-vQ.y * vQ.y * 3.0) * smoothstep(1.0, 0.75, abs(vQ.y));
   gl_FragColor = vec4(vCol * e * vQ.x * vQ.x * smoothstep(1.0, 0.94, vQ.x), 1.0);
+}`;
+
+/** Over the moon: slow shooting stars, each on its own beat, and one comet that hangs there and crosses in minutes. */
+const METEOR_VS = /* glsl */ `
+attribute vec4 aWay;   // where it begins (along E, up), which way it goes
+attribute vec4 aWhen;  // the beat it starts on, every how many beats, how long it lasts, how bright (below 0: the comet)
+uniform vec3 uMoonE, uMoonN, uMoonU, uStarA, uStarB;
+uniform float uMetBeat, uMeteors, uPx;
+varying vec3 vCol;
+varying vec2 vQ;
+void main() {
+  float comet = step(aWhen.w, 0.0);
+  float s = mod(uMetBeat - aWhen.x, aWhen.y) / aWhen.z;
+  float life = smoothstep(0.0, 0.12, s) * smoothstep(1.0, 0.65, s);
+  float tail = mix(0.22 * min(s * 3.0, 1.0), 0.16, comet);
+  float at = s, back = s - tail;
+  vec3 a = normalize(uMoonN + uMoonE * (aWay.x + aWay.z * at) + uMoonU * (aWay.y + aWay.w * at));
+  // the comet's tail points away from the galaxy's heart, not along its way
+  vec3 b = normalize(uMoonN + uMoonE * (aWay.x + mix(aWay.z * back, aWay.z * at + 0.34, comet)) + uMoonU * (aWay.y + mix(aWay.w * back, aWay.w * at + 0.15, comet)));
+  vec4 ca = projectionMatrix * vec4(mat3(viewMatrix) * a, 1.0), cb = projectionMatrix * vec4(mat3(viewMatrix) * b, 1.0);
+  vCol = mix(mix(uStarA, vec3(1.0), 0.4), mix(uStarB, vec3(1.0), 0.2), comet) * abs(aWhen.w) * life * uMeteors;
+  vQ = position.xy;
+  if (life * uMeteors < 0.003 || ca.w < 0.05 || cb.w < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 asp = vec2(uRes.x / uRes.y, 1.0);
+  vec2 pa = ca.xy / ca.w * asp, pb = cb.xy / cb.w * asp, dir = normalize(pa - pb + 1e-6);
+  // the comet's tail opens, a shooting star's closes
+  float w = mix(mix(0.4, 1.7, position.x), mix(26.0, 3.0, position.x), comet) * uPx / uRes.y * 2.0;
+  gl_Position = vec4((mix(pb, pa, position.x) + vec2(-dir.y, dir.x) * position.y * w) / asp, 0.0, 1.0);
+}`;
+const METEOR_FS = /* glsl */ `
+varying vec3 vCol;
+varying vec2 vQ;
+void main() {
+  float e = exp(-vQ.y * vQ.y * 3.0) * smoothstep(1.0, 0.7, abs(vQ.y));
+  float x = vQ.x;
+  gl_FragColor = vec4(vCol * e * (x * x * 0.7 + 0.9 * smoothstep(0.93, 1.0, x)), 1.0);
 }`;
 
 /** The ring of light the collision drives through the disc's plane, and a fainter one on every bar after it. */
@@ -1115,7 +1182,7 @@ void main() {
 const LOGO_FS = /* glsl */ `
 uniform sampler2D uSdf, uNoise;
 uniform vec3 uFaceCol, uRimCol, uSideCol, uSweepCol, uEnvBand, uInA, uInB, uCamObj;
-uniform float uBreath, uSweep, uSweepA, uHW, uGlow, uRotA, uBlaze, uLogoOn, uSince;
+uniform float uSweep, uSweepA, uHW, uGlow, uRotA, uBlaze, uLogoOn;
 varying vec3 vN, vW, vL, vNL;
 // What the logo's polished sides mirror: the galaxy's bright plane, its arms
 // passing round, and stars.
@@ -1171,11 +1238,12 @@ void main() {
   if (uBlaze > 0.001) {
     vec4 f1 = texture2D(uNoise, lp * vec2(1.1, 1.5) + vec2(uTime * 0.05, -uTime * 0.09));
     vec4 f2 = texture2D(uNoise, lp * vec2(3.1, 3.7) + f1.rg * 0.35 + vec2(-uTime * 0.07, -uTime * 0.16));
-    float fire = smoothstep(0.25, 0.95, f1.b * 0.7 + f2.g * 0.65);
-    faceC = mix(faceC, uFaceCol * (0.5 + 0.35 * fire) + uInB * 0.55 * (1.0 - fire) + uRimCol * (rim * 0.75 + 0.22 * fire * fire), uBlaze);
+    float fire = smoothstep(0.30, 0.92, f1.b * 0.7 + f2.g * 0.65);
+    vec3 hot = uFaceCol * (0.20 + 0.75 * fire * fire) + mix(uInB, uInA, f1.r) * (0.75 - 0.45 * fire) + uFaceCol * exp(-edge * 34.0) * 0.55 + uRimCol * exp(-edge * 150.0) * (0.55 + 0.25 * uBeat);
+    faceC = mix(faceC, hot + uSweepCol * sweep * 0.25, uBlaze);
   }
   // sides and bevels: polished, mirroring the disc, with a fresnel rim
-  vec3 sideC = env(R) * (0.4 + fr) + mix(uRimCol, uSideCol * 2.0, 0.45) * fr * 0.8 + uSideCol * 0.1 + uFaceCol * uGlow * 0.25;
+  vec3 sideC = (env(R) * (0.4 + fr) + mix(uRimCol, uSideCol * 2.0, 0.45) * fr * 0.8 + uSideCol * 0.1 + uFaceCol * uGlow * 0.25) * (1.0 - 0.6 * uBlaze);
   gl_FragColor = vec4(mix(sideC, faceC, face) * uLogoOn, 1.0);
 }`;
 
@@ -1256,11 +1324,11 @@ const VIEWS: View[] = [
 ];
 /** The merged giant's: farther out, for the tails. */
 const GIANT: View[] = [
-  { d: 82, e: 0.5, fov: 54, roll: 0.1, az: 0.0, ox: 0 },
-  { d: 58, e: 0.2, fov: 62, roll: -0.18, az: 0.8, ox: 5 },
-  { d: 98, e: 1.12, fov: 56, roll: 0.0, az: -0.5, ox: 0 },
-  { d: 44, e: 0.36, fov: 62, roll: 0.14, az: 1.3, ox: -4 },
-  { d: 90, e: 0.28, fov: 46, roll: -0.12, az: 0.5, ox: 9 },
+  { d: 122, e: 0.62, fov: 54, roll: 0.12, az: 0.0, ox: 0 },
+  { d: 66, e: 0.2, fov: 62, roll: -0.18, az: 0.8, ox: 6 },
+  { d: 140, e: 1.05, fov: 54, roll: 0.0, az: -0.5, ox: 0 },
+  { d: 52, e: 0.36, fov: 62, roll: 0.14, az: 1.3, ox: -4 },
+  { d: 112, e: 0.33, fov: 50, roll: -0.16, az: 0.5, ox: 12 },
 ];
 
 class Smooth {
@@ -1316,13 +1384,16 @@ export class Galaxy implements Scene {
   bloom = 0.6;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20000);
+  /** It tells its own story, and draws the drop's bang itself. */
+  story = { drop: 'own' as const };
   /**
    * Its own exit and entrance: it leaves by a fall into its core's light, from wherever the camera is (the
-   * galaxy spins up as we dive); in a breakdown it comes in out of that light.
+   * galaxy spins up as we dive). It comes in as its story begins, drifting through the dark into the cold cloud;
+   * in the middle of a track, out of the core's light.
    */
   moves: Moves = {
-    arrive: { break: { own: 12, under: 'fade' } },
-    exit: { return: { own: 3, under: 'add' }, phrase: { own: 4, under: 'fade' } },
+    arrive: { break: { own: 12, under: 'fade' }, phrase: { own: 8, under: 'fade' } },
+    exit: { return: { own: 3, under: 'add' }, phrase: { own: 8, under: 'fade' } },
   };
 
   private logo: THREE.Mesh;
@@ -1341,16 +1412,17 @@ export class Galaxy implements Scene {
   private want = {} as Levels;
   private encA = ENC_FAR; private encB = ENC_FAR; private bVis = 0;
   private chapter: Chapter | null = null;
-  private pose = new Pose(); private from = new Pose(); private goal = new Pose(); private dive = new Pose();
+  private pose = new Pose(); private from = new Pose(); private goal = new Pose(); private dive = new Pose(); private moonPose = new Pose();
   private glideIn = 1; private glideLen = 1;
   private lit = 0; private litFrom = 0; private litBeat = -1e9;
   private wv = new Float32Array(16); private wvBeat = -1e9;
   private breath = 1;
   private lift = 1;
   private route = 0;
+  private moonWas = 0;
   private snap = true;
   private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3(); private tmp3 = new THREE.Vector3();
-  private bAt = new THREE.Vector3(); private mat = new THREE.Matrix4();
+  private bAt = new THREE.Vector3(); private mat = new THREE.Matrix4(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
   private anchor = new THREE.Vector3(); private ahead = new THREE.Vector3(); private side = new THREE.Vector3();
 
   // uniforms owned by this scene (the shared ones come from U)
@@ -1382,9 +1454,9 @@ export class Galaxy implements Scene {
     uPulse: { value: 64 }, uWaveL: { value: 6.5 }, uWv: { value: this.wv }, uDeepWv: { value: this.wv },
     uPixAng: { value: 0.001 }, uDim: { value: 1 },
     uDisc: { value: 1 }, uThick: { value: 1 }, uMerge: { value: 0 }, uBurn: { value: 0 }, uTide: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uPx: { value: 1 }, uProj: { value: 1000 }, uFrameH: { value: 1 },
+    uPx: { value: 1 }, uProj: { value: 1000 },
     uTw: { value: 0 }, uLift: { value: 1 },
-    uForm: { value: 1 }, uBorn: { value: 1.1 }, uSpread: { value: 1 },
+    uForm: { value: 1 }, uBorn: { value: 1.1 }, uSpread: { value: 1 }, uTails: { value: 0 },
     uEncA: { value: 0 }, uEncB: { value: 0 }, uBVis: { value: 0 }, uBFar: { value: new THREE.Vector3() },
     uLit: { value: 1000 }, uLitFrom: { value: 1000 }, uLitAge: { value: 100 }, uKickNow: { value: 0 },
     uPops: { value: 0 }, uPopBeat: { value: 0 }, uSpikes: { value: 1 },
@@ -1401,8 +1473,9 @@ export class Galaxy implements Scene {
     uSunACol: { value: new THREE.Color() }, uSunBCol: { value: new THREE.Color() }, uSkyCol: { value: new THREE.Color() },
     uRise: { value: 0 }, uRockT: { value: 0 },
     uSince: { value: 100 }, uBurst: { value: 0 },
+    uMetBeat: { value: 0 }, uMeteors: { value: 0 },
     uShock: { value: new THREE.Vector4(0, 0, 0, 0) }, uShockCol: { value: new THREE.Color() }, uShockCol2: { value: new THREE.Color() },
-    uDeep: { value: 0 }, uDeepA: { value: new THREE.Color() }, uDeepB: { value: new THREE.Color() }, uDeepC: { value: new THREE.Color() }, uDeepAt: { value: new THREE.Vector3() },
+    uBeacon: { value: 0 }, uDeep: { value: 0 }, uDeepA: { value: new THREE.Color() }, uDeepB: { value: new THREE.Color() }, uDeepC: { value: new THREE.Color() }, uDeepAt: { value: new THREE.Vector3() },
     uFaceCol: { value: new THREE.Color() }, uRimCol: { value: new THREE.Color() }, uSideCol: { value: new THREE.Color() }, uSweepCol: { value: new THREE.Color() },
     uSweep: { value: 0 }, uSweepA: { value: 0 }, uGlow: { value: 0.2 }, uBlaze: { value: 0 }, uLogoOn: { value: 1 },
     uInA: { value: new THREE.Color() }, uInB: { value: new THREE.Color() },
@@ -1480,7 +1553,7 @@ export class Galaxy implements Scene {
     }
     // far stars, on a sphere that goes with the traveller: thicker along the river
     {
-      const n = 26000, pos = new Float32Array(n * 3), r = new Float32Array(n * 4), ax = new THREE.Vector3(0.35, 0.8, 0.48).normalize();
+      const n = 34000, pos = new Float32Array(n * 3), r = new Float32Array(n * 4), ax = new THREE.Vector3(0.35, 0.8, 0.48).normalize();
       for (let i = 0; i < n; i++) {
         let x = 0, y = 0, z = 0;
         for (;;) {
@@ -1491,7 +1564,7 @@ export class Galaxy implements Scene {
         pos[i * 3] = x * 900; pos[i * 3 + 1] = y * 900; pos[i * 3 + 2] = z * 900;
         r[i * 4] = rnd(); r[i * 4 + 1] = rnd(); r[i * 4 + 2] = 0.12 + 0.88 * Math.pow(rnd(), 5); r[i * 4 + 3] = rnd();
       }
-      part('far', 1, geo({ position: [pos, 3], aRand: [r, 4] }), STAR_VS, STAR_FS, Object.assign({ points: true, defines: { FAR: '' }, own: { uLift: { value: 1 } } }, ADD));
+      part('far', 1, geo({ position: [pos, 3], aRand: [r, 4] }), STAR_VS, STAR_FS, Object.assign({ points: true, defines: { FAR: '' }, own: { uLift: this.farLift } }, ADD));
     }
 
     // ---- bright stars with spikes: the first cloud's, some far away, and the ones that pop after a drop ----
@@ -1499,9 +1572,9 @@ export class Galaxy implements Scene {
       const nFar = 50, nPop = 128, n = LAMPS + nFar + nPop;
       const pos = new Float32Array(n * 3), r = new Float32Array(n * 4), id = new Float32Array(n), ord = new Float32Array(n).fill(-1), pop = new Float32Array(n).fill(-1);
       for (let i = 0; i < n; i++) {
-        r[i * 4] = rnd(); r[i * 4 + 1] = rnd(); r[i * 4 + 2] = Math.pow(rnd(), 2.5); r[i * 4 + 3] = rnd();
+        r[i * 4] = rnd(); r[i * 4 + 1] = rnd(); r[i * 4 + 2] = Math.pow(rnd(), 3.4); r[i * 4 + 3] = rnd();
         if (i < LAMPS) {
-          id[i] = Math.floor(rnd() * SIM_A); ord[i] = i;
+          do id[i] = Math.floor(rnd() * SIM_A); while (Math.hypot(this.enc.data[id[i] * 4], this.enc.data[id[i] * 4 + 2]) < 13 + 26 * rnd()); ord[i] = i;
           // the first ones stand well apart inside the dust, the very first near its middle and toward us
           if (i < LIT_DUST) { r[i * 4 + 2] = 0.55 + 0.35 * rnd(); r[i * 4 + 1] = i === 0 ? 0.55 : 0.2 + 0.6 * rnd(); r[i * 4] = (i * 0.381966 + 0.1) % 1; r[i * 4 + 3] = 0; if (i === 0) r[i * 4 + 2] = 0.12; }
           const o = id[i] * 4;
@@ -1532,7 +1605,7 @@ export class Galaxy implements Scene {
     };
     const enc = this.enc.data;
     // star-forming knots sit where the arms are
-    blobs('knots', 4, 1100, 1, 0, 160, true, function (k, p, q) {
+    blobs('knots', 4, 1100, 1, 16, 44, true, function (k, p, q) {
       let id = 0;
       for (let tries = 0; tries < 400; tries++) {
         id = Math.floor(rnd() * SIM_N);
@@ -1563,7 +1636,7 @@ export class Galaxy implements Scene {
     blobs('motes', 24, 500, 0.6, 6, 160, false, function (k, p, q) {
       const rr = Math.sqrt(rnd()) * 60, th = rnd() * TAU;
       p[0] = Math.cos(th) * rr; p[1] = gauss() * 6; p[2] = Math.sin(th) * rr;
-      q[0] = rnd(); q[1] = rnd(); q[2] = 0.05 + rnd() * 0.12; q[3] = 0.25 + rnd() * 0.5;
+      q[0] = rnd(); q[1] = rnd(); q[2] = 0.03 + rnd() * 0.06; q[3] = 0.25 + rnd() * 0.5;
       return 0;
     });
 
@@ -1577,13 +1650,13 @@ export class Galaxy implements Scene {
     part('cloud', 13, screen, QUAD_RAY_VS, CLOUD_FS, VOL);
     part('moon', 20, screen, QUAD_RAY_VS, MOON_FS, { blending: THREE.NormalBlending, depthWrite: true, depthFunc: THREE.AlwaysDepth });
     {
-      const base = new THREE.IcosahedronGeometry(1, 0), g = new THREE.InstancedBufferGeometry(), n = 260;
+      const base = new THREE.IcosahedronGeometry(1, 3), g = new THREE.InstancedBufferGeometry(), n = 420;
       g.setAttribute('position', base.getAttribute('position')); g.setAttribute('normal', base.getAttribute('normal'));
       const at = new Float32Array(n * 3), rk = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) {
         const d = 1.2 + 11 * Math.pow(rnd(), 1.3), a = (rnd() - 0.5) * 2.3; // ahead of the traveller, across what the camera sees
         at[i * 3] = Math.sin(a) * d; at[i * 3 + 1] = Math.cos(a) * d; at[i * 3 + 2] = Math.pow(rnd(), 0.75) * 0.95;
-        rk[i * 4] = 0.012 + 0.11 * Math.pow(rnd(), 3.5) * Math.min(1, d / 4); rk[i * 4 + 1] = rnd(); rk[i * 4 + 2] = rnd(); rk[i * 4 + 3] = rnd();
+        rk[i * 4] = 0.016 + 0.21 * Math.pow(rnd(), 3.6) * Math.min(1, d / 4); rk[i * 4 + 1] = rnd(); rk[i * 4 + 2] = rnd(); rk[i * 4 + 3] = rnd();
       }
       g.setAttribute('aFrom', new THREE.InstancedBufferAttribute(at, 3)); g.setAttribute('aRock', new THREE.InstancedBufferAttribute(rk, 4));
       g.instanceCount = n;
@@ -1604,6 +1677,20 @@ export class Galaxy implements Scene {
       g.instanceCount = n;
       part('burst', 26, g, BURST_VS, BURST_FS, Object.assign({ side: THREE.DoubleSide }, ADD));
     }
+    // ---- over the moon: shooting stars and a comet ----
+    {
+      const g = new THREE.InstancedBufferGeometry(), n = 9, way = new Float32Array(n * 4), when = new Float32Array(n * 4);
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0]), 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      for (let i = 0; i < n; i++) {
+        const right = i % 2 ? 1 : -1;
+        way.set(i ? [right * (0.1 + 0.75 * rnd()), 0.45 + 0.3 * rnd(), -right * (0.35 + 0.5 * rnd()), -0.16 - 0.22 * rnd()] : [0.62, 0.36, -0.5, 0.1], i * 4);
+        when.set(i ? [(i * 11) % 32, i % 3 ? 32 : 48, 2.6 + 1.6 * rnd(), 0.5 + 0.6 * rnd()] : [0, 192, 180, -0.34], i * 4);
+      }
+      g.setAttribute('aWay', new THREE.InstancedBufferAttribute(way, 4)); g.setAttribute('aWhen', new THREE.InstancedBufferAttribute(when, 4));
+      g.instanceCount = n;
+      part('meteors', 14, g, METEOR_VS, METEOR_FS, Object.assign({ side: THREE.DoubleSide, depthTest: false }, ADD));
+    }
     // ---- the outro's sky ----
     {
       const n = 14000, pos = new Float32Array(n * 3), r = new Float32Array(n * 4), kind = new Float32Array(n);
@@ -1614,10 +1701,12 @@ export class Galaxy implements Scene {
       }
       part('deep', 1, geo({ position: [pos, 3], aRand: [r, 4], aKind: [kind, 1] }), DEEP_VS, DEEP_FS, Object.assign({ points: true }, ADD));
     }
+    part('beacon', 5, geo({ position: [new Float32Array(3), 3] }), BEACON_VS, SPIKE_FS, Object.assign({ points: true }, ADD));
     part('flood', 40, screen, QUAD_RAY_VS, FLOOD_FS, { depthTest: false, blending: THREE.NormalBlending });
     LEVELS.forEach((k) => { this.lv[k] = this.want[k] = 0; });
   }
 
+  private farLift = { value: 1 };
   private blob: { [k: string]: { uGain: { value: number }; uBlobA: { value: THREE.Color }; uBlobB: { value: THREE.Color }; uBlobC: { value: THREE.Color } } } = {};
 
   enter(): void {
@@ -1643,7 +1732,7 @@ export class Galaxy implements Scene {
     if (after) { w.merge = 1; w.burn = 0.55; w.gas = 1; w.heart = 1.05; w.pops = 0.5; }
     if (c === 'intro') {
       w.form = 0.32 * smooth(0.72, 1, p); w.cloud = 1; w.glow = smooth(0.3, 1, p); w.born = 0.85 * smooth(0.35, 1, p); w.disc = 0; w.merge = 0; w.gas = 0; w.burn = 0;
-      w.heart = 0.58 * smooth(0.6, 1, p); w.neb = 0.4; w.river = 0.1; w.spin = 0.5; w.drift = 0.7; w.pops = 0;
+      w.heart = 0.58 * smooth(0.6, 1, p); w.neb = 0.22; w.river = 0.12; w.spin = 0.5; w.drift = 0.7; w.pops = 0;
       enc = ENC_FAR;
     } else if (c === 'groove') {
       w.pops = after ? 0.7 : 0.22;
@@ -1653,10 +1742,10 @@ export class Galaxy implements Scene {
       w.moon = 1; w.rise = p; w.river = 1 - 0.5 * p; w.neb = 0.9; w.spin = 0.8; w.heart = 0.6; w.gas = 0.5 + 0.7 * p; w.merge = 0; w.burn = 0.35 * p; w.pops = 0.4 * p;
       enc = encounterAt(p);
     } else if (c === 'drop') {
-      w.merge = 1; w.burn = 1; w.gas = 1.3; w.blaze = 1; w.heart = 1.05; w.pops = 1; w.neb = 1; w.spin = 3.2; w.drift = 1.6;
+      w.merge = 1; w.burn = 1; w.gas = 1.3; w.blaze = 1; w.heart = 1.05; w.pops = 1; w.neb = 0.55; w.spin = 3.2; w.drift = 1.6;
       enc = ENC_HIT + (ENC_END * 0.74 - ENC_HIT) * (1 - Math.pow(1 - clamp01(num(s.beatsIn, 0) / 16), 1.7));
     } else if (c === 'peak') {
-      w.merge = 1; w.burn = 0.7; w.gas = 1.1; w.heart = 1.15; w.pops = 1; w.spin = 2.6 + 0.6 * more; w.drift = 1.3;
+      w.merge = 1; w.burn = 0.7; w.gas = 1.4; w.heart = 1.5; w.pops = 1; w.spin = 2.6 + 0.6 * more; w.drift = 1.3;
       enc = ENC_END * (0.74 + 0.26 * (1 - Math.exp(-num(s.beatsIn, 0) / 60)));
     } else {
       w.deep = 1; w.pops = 0; w.river = 0.12; w.neb = 0.6; w.drift = 0.15; w.spin = after ? 2 : 1;
@@ -1665,7 +1754,7 @@ export class Galaxy implements Scene {
   }
 
   /** The moon's place under the traveller, and the pose that floats over it. */
-  private overMoon(f: Frame, g: Pose, lift: number, B: THREE.Vector3): void {
+  private overMoon(f: Frame, g: Pose, lift: number, B: THREE.Vector3): Pose {
     const az = MOON_AZ - this.rotA, ce = Math.cos(MOON_EL), t = f.t, u = this.u;
     const a = this.anchor.set(Math.sin(az) * ce, Math.sin(MOON_EL), Math.cos(az) * ce).multiplyScalar(MOON_D);
     const F = this.ahead.copy(a).multiplyScalar(-1 / MOON_D);
@@ -1675,7 +1764,7 @@ export class Galaxy implements Scene {
     u.uMoonE.value.crossVectors(F, up).normalize();
     u.uMoonN.value.crossVectors(up, u.uMoonE.value).normalize();
     const alt = MOON_ALT + 0.16 * Math.sin(t * 0.13);
-    u.uMoonC.value.copy(a).addScaledVector(up, -(MOON_R + MOON_ALT) - 34 * Math.pow(1 - this.lv.moon, 2));
+    u.uMoonC.value.copy(a).addScaledVector(up, -(MOON_R + MOON_ALT));
     // look a little down and to the side, breathing
     const pitch = -0.13 + 0.022 * Math.sin(t * 0.17) + 0.05 * lift, yaw = 0.13 + 0.06 * Math.sin(t * 0.07) + 0.17 * smooth(0, 0.35, lift);
     const rise = alt - MOON_ALT + 4.2 * Math.pow(lift, 2.4);
@@ -1687,6 +1776,17 @@ export class Galaxy implements Scene {
     if (lift > 0) g.look.lerp(this.tmp2.copy(B).multiplyScalar(0.42), 0.3 * lift * lift * lift);
     g.up.copy(up);
     g.fov = 52 + 9 * lift;
+    return g;
+  }
+
+  /** On the way to the moon, and off it, it rides under our own view and comes up from below the frame: we sink down to it from anywhere, and never through it. */
+  private carryMoon(pose: Pose, there: number): void {
+    const u = this.u, at = this.moonPose.pos(this.tmp), now = pose.pos(this.tmp2), m = this.mat;
+    this.q0.setFromRotationMatrix(m.lookAt(at, this.moonPose.look, this.moonPose.up));
+    this.q1.setFromRotationMatrix(m.lookAt(now, pose.look, pose.up));
+    const turn = this.q1.multiply(this.q0.invert());
+    [u.uMoonU.value, u.uMoonE.value, u.uMoonN.value].forEach(function (v) { v.applyQuaternion(turn); });
+    u.uMoonC.value.sub(at).applyQuaternion(turn).add(now).addScaledVector(u.uMoonU.value, -13 * Math.pow(1 - there, 1.6));
   }
 
   update(f: Frame): void {
@@ -1708,7 +1808,8 @@ export class Galaxy implements Scene {
     const pulse = a.beat * intensity;
     // Its own move: how far into the core's light (its exit, or its entrance played backwards). 0 while no own
     // move plays; a pure function of the value, and what moves with it moves by rates, so it runs back cleanly.
-    const glow = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+    const coming = f.own && f.exit <= 0 ? 1 - f.arrive : 0, begins = s.chapter === 'intro';
+    const glow = !f.own ? 0 : f.exit > 0 ? f.exit : begins ? 0 : coming;
     const gk = glow * glow * (3 - 2 * glow);
 
     // ---- the chapter: where every number should stand, and the way there ----
@@ -1729,9 +1830,11 @@ export class Galaxy implements Scene {
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
     LEVELS.forEach((k) => {
-      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (c === 'groove' ? 3.2 : 1.6) : k === 'moon' ? (hit ? 0.5 : 4) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
+      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (c === 'groove' ? 3.2 : 1.6) : k === 'moon' ? (hit ? 0.25 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
+    if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
+    this.moonWas = lv.moon;
     // The encounter: ours follows; the other galaxy never flies backwards in sight: it fades, and comes again from afar
     const kE = first ? 1 : 1 - Math.exp(-dB / (hit ? 0.35 : c === 'build' ? 0.8 : 5));
     this.encA = mix(this.encA, Math.max(encWant, 0), first ? 1 : hit || encWant >= this.encA ? kE : 1 - Math.exp(-dB / 3.5));
@@ -1777,10 +1880,9 @@ export class Galaxy implements Scene {
     const D = this.cD.step(view.d, k) * (1 + 0.13 * Math.sin(tr * TAU / 96)), el = this.cE.step(view.e, k) * (1 + 0.15 * Math.sin(tr * TAU / 150));
     const ox = this.cX.step(view.ox, k), vf = this.cF.step(view.fov, k), roll = this.cR.step(view.roll, k) + 0.04 * Math.sin(f.t * 0.11), vaz = this.cA.step(view.az, k);
     const g = this.goal;
-    if (c === 'breakdown' || c === 'build') this.overMoon(f, g, lv.rise, B);
+    if (c === 'breakdown' || c === 'build') this.moonPose.copy(this.overMoon(f, g, lv.rise, B));
     else {
-      // the moon stays where it was as we leave it
-      if (lv.moon > 0.003) this.overMoon(f, g, lv.rise, B);
+      if (lv.moon > 0.003) this.overMoon(f, this.moonPose, lv.rise, B); // the moon we are leaving
       g.az = this.az + vaz; g.el = el; g.lr = Math.log(D); g.fov = vf;
       let rl = roll, off = ox;
       if (c === 'intro') {
@@ -1791,7 +1893,7 @@ export class Galaxy implements Scene {
         g.lr = Math.log(mix(40, 74, x)); g.el = mix(0.3, 0.52, x); g.az = this.az; g.fov = 58; rl = 0.12 * x; off = 0;
       } else if (c === 'outro') {
         const x = 1 - Math.exp(-beatsIn / 30);
-        g.lr = mix(Math.log(70), Math.log(2500), x) + 0.05 * Math.sin(f.t * 0.05); g.el = mix(0.45, 0.62, x); g.az = this.az; g.fov = 50; rl = 0.1 * Math.sin(f.t * 0.04); off = 0;
+        g.lr = mix(Math.log(80), Math.log(1500), x) + 0.05 * Math.sin(f.t * 0.05); g.el = mix(0.45, 0.62, x); g.az = this.az; g.fov = 50; rl = 0.1 * Math.sin(f.t * 0.04); off = 0;
       }
       g.look.set(Math.cos(g.az) * off, c === 'outro' || hit ? 0 : -0.4, -Math.sin(g.az) * off);
       g.up.set(Math.sin(rl), Math.cos(rl), 0).applyAxisAngle(UP, g.az).normalize();
@@ -1799,16 +1901,13 @@ export class Galaxy implements Scene {
     const e = this.glideIn, w = hit ? 1 - Math.pow(1 - e, 3) : e * e * e * (e * (e * 6 - 15) + 10);
     const pose = this.pose.copy(first || w >= 1 ? g : this.from);
     if (w < 1 && !first) pose.toward(g, w);
+    if (lv.moon > 0.003) this.carryMoon(pose, lv.moon);
     const show = this.dive.copy(pose);
     // its own exit: a fall into the heart, from wherever we are
-    if (gk > 0) { show.lr = mix(pose.lr, Math.log(7), gk); show.look.multiplyScalar(1 - gk); show.fov = mix(pose.fov, 74, gk * gk); }
+    if (begins && coming > 0) show.lr += 0.5 * coming * coming;
+    if (gk > 0) { show.lr = mix(pose.lr, Math.log(11.5 * Math.max(0.55, lv.heart)), gk); show.look.multiplyScalar(1 - gk); show.fov = mix(pose.fov, 74, gk * gk); }
     const cam = this.camera, cp = show.pos(cam.position);
     const D1 = cp.length();
-    // on the way to the moon or off it we never cut through it
-    if (lv.moon > 0.003) {
-      const C = u.uMoonC.value, d = cp.distanceTo(C), clear = MOON_R + MOON_H + 0.25;
-      if (d < clear) cp.sub(C).multiplyScalar(clear / Math.max(d, 1e-3)).add(C);
-    }
     // the kick nudges us in; the build shakes; the hit kicks us back
     cp.multiplyScalar(1 - (hit || c === 'peak' ? 0.03 : 0.02) * a.kick * intensity * (lv.moon > 0.5 ? 0 : 1));
     const shake = 0.05 * Math.pow(lv.rise, 3) + (hit ? 1.5 * Math.exp(-beatsIn * 0.9) : 0);
@@ -1838,9 +1937,9 @@ export class Galaxy implements Scene {
       this.logo.quaternion.copy(m0.slerp(m1, Math.max(0.75 * smooth(0, 1, lv.moon) * w, lv.blaze)));
     }
     // edge to edge: 0.94 of the frame, breathing out on the hit
-    const wide = 0.93 * 2 * D1 * tanH * cam.aspect / (2 * LOGO_HW) * (hit ? 1 + 0.16 * Math.exp(-beatsIn * 2.2) * smooth(0, 0.12, beatsIn) : 1);
+    const wide = 0.92 * 2 * D1 * tanH * cam.aspect / (2 * LOGO_HW) * (hit ? 1 + 0.09 * Math.exp(-beatsIn * 2.2) * smooth(0, 0.12, beatsIn) : 1);
     const ls = Math.max(1e-3, Math.exp(mix(Math.log(Math.max(0.02, lv.heart)), Math.log(Math.max(0.02, wide)), lv.blaze))) * (1 + 0.012 * (this.breath - 1) + 0.02 * pulse);
-    this.logo.scale.setScalar(ls);
+    this.logo.scale.set(ls, ls, ls * mix(1, 0.3, lv.blaze)); // so large, its depth would push its ends off the screen
     this.logo.updateMatrixWorld();
     const m = this.logo.matrixWorld.elements;
     u.uLogoX.value.set(m[0], m[1], m[2]).normalize();
@@ -1858,7 +1957,7 @@ export class Galaxy implements Scene {
     // the hearts breathe with the pads (mid band), with a voice, and a little on their own
     const breathT = 0.8 + 0.45 * Math.min(1.4, a.mid) / 1.4 + 0.06 * Math.sin(f.t * 0.7) + 0.25 * voice;
     this.breath += (breathT - this.breath) * (1 - Math.exp(-dt / 0.45));
-    u.uBreath.value = (this.breath + 0.5 * bang) * (1 - 0.45 * lv.blaze * (1 - bang));
+    u.uBreath.value = (this.breath + 0.5 * bang) * (1 - 0.62 * lv.blaze * (1 - bang));
     // kicks lift the arms a touch (a lift, never a flash)
     this.lift += (0.85 + 0.2 * int1 + 0.28 * a.kick * intensity + 0.1 * pulse - this.lift) * (1 - Math.exp(-dt / 0.05));
     u.uArmLift.value = this.lift;
@@ -1916,14 +2015,17 @@ export class Galaxy implements Scene {
     u.uCrack.value = lv.crack * (0.75 + 0.35 * a.kick * int1 + 0.2 * Math.sin(f.t * 0.6));
     u.uRise.value = lv.rise * 1.02; u.uRockT.value = f.t % 1000;
     u.uSince.value = Math.min(since, 1000); u.uBurst.value = hit ? 1.25 : c === 'peak' ? 0.42 * int1 + 0.83 * Math.exp(-beatsIn * 0.4) : 0;
+    u.uMetBeat.value = ((pos % 192) + 192) % 192; u.uMeteors.value = lv.moon * lv.moon * (1 - 0.8 * lv.rise);
     const bar = ((pos % 4) + 4) % 4;
     u.uShock.value.set(0.02 + 0.98 * (1 - Math.exp(-since * 0.17)), 2.3 * Math.exp(-since * 0.3), 0.03 + bar * 0.19, 0.4 * lv.merge * int1 * Math.exp(-bar * 0.75) * smooth(0, 0.08, bar) * (c === 'outro' ? 0 : 1));
     u.uPops.value = lv.pops * (0.4 + 0.6 * int1); u.uPopBeat.value = ((pos % 8) + 8) % 8;
-    u.uDeep.value = lv.deep;
+    u.uDeep.value = lv.deep; u.uBeacon.value = lv.deep * smooth(180, 900, D1);
+    u.uTails.value = lv.merge;
     u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.6 * bang;
     u.uDim.value = 1 - 0.55 * lv.blaze; // the logo blazes against a darker galaxy
     u.uCrackCol.value.copy(this.colOth).lerp(WHITE, 0.25).multiplyScalar(1.1);
     u.uNebI.value = lv.neb * (1 + 0.25 * voice + 0.15 * more); u.uRiver.value = lv.river * (1 + 0.5 * voice);
+    this.farLift.value = 1 + 2.4 * lv.river + 0.5 * voice;
 
     // ---- the core's light ----
     u.uFlood.value = gk * gk;
@@ -1935,7 +2037,7 @@ export class Galaxy implements Scene {
     u.uPx.value = resY / 1080;
     u.uProj.value = resY / (2 * tanH);
     u.uPixAng.value = 2 * tanH / resY;
-    this.bloom = 0.6 + 0.12 * lv.cloud + 0.1 * lv.moon;
+    this.bloom = 0.6 + 0.12 * lv.cloud + 0.1 * lv.moon - 0.3 * lv.blaze * (1 - bang);
 
     // only what is in the picture is drawn
     const P = this.parts;
@@ -1944,9 +2046,11 @@ export class Galaxy implements Scene {
     P.other.visible = u.uOthI.value > 0.003;
     P.moon.visible = lv.moon > 0.003;
     P.rocks.visible = lv.moon > 0.003 && lv.rise > 0.003;
+    P.meteors.visible = u.uMeteors.value > 0.003;
     P.burst.visible = u.uBurst.value > 0.003;
     P.shock.visible = u.uShock.value.y > 0.003 || u.uShock.value.w > 0.003;
     P.deep.visible = lv.deep > 0.003;
+    P.beacon.visible = u.uBeacon.value > 0.003;
     P.gas.visible = lv.gas > 0.01 && lv.form > 0.5;
     P.logo.visible = u.uLogoOn.value > 0.001;
     P.flood.visible = u.uFlood.value > 0;
@@ -1992,8 +2096,8 @@ export class Galaxy implements Scene {
     u.uOthCore.value.copy(u.uCoreCol.value).lerp(this.colOth, 0.45);
     u.uOthKnot.value.copy(this.colOth).lerp(WHITE, 0.5);
     // the cloud: cold until its stars warm it
-    u.uCloudCold.value.copy(this.colNeb).lerp(this.colArm, 0.35).multiplyScalar(0.020);
-    u.uCloudEdge.value.copy(this.colArm).multiplyScalar(0.0085);
+    u.uCloudCold.value.copy(this.colNeb).lerp(this.colArm, 0.35).multiplyScalar(0.011);
+    u.uCloudEdge.value.copy(this.colArm).multiplyScalar(0.0045);
     u.uCloudWarm.value.copy(this.colOth).lerp(this.colArm, 0.4).multiplyScalar(0.05);
     for (let i = 0; i < LIT_DUST; i++) {
       const src = i % 3 === 0 ? u.uCoreCol.value : i % 3 === 1 ? this.colArm : this.colOth;
@@ -2002,13 +2106,13 @@ export class Galaxy implements Scene {
     // the moon: rock takes the hearts' light; a little of the sky's in its shadows
     u.uSunACol.value.copy(u.uCoreCol.value).lerp(this.colArm, 0.25).lerp(WHITE, 0.2).multiplyScalar(0.6 * (0.85 + 0.12 * this.breath));
     u.uSunBCol.value.copy(this.colOth).lerp(WHITE, 0.25);
-    u.uSkyCol.value.copy(this.colArm).lerp(this.colNeb, 0.5).multiplyScalar(0.085 + 0.03 * voice);
+    u.uSkyCol.value.copy(this.colArm).lerp(this.colNeb, 0.5).multiplyScalar(0.125 + 0.03 * voice);
     u.uShockCol.value.copy(u.uCoreCol.value).lerp(this.colOth, 0.35); u.uShockCol2.value.copy(this.colArm).lerp(this.colOth, 0.5);
     atLum(u.uDeepA.value, C.a, 0.75); atLum(u.uDeepB.value, C.b, 0.55).lerp(WHITE, 0.15); atLum(u.uDeepC.value, C.c, 0.5).lerp(WHITE, 0.1);
     // the logo: white-hot, tinted by the palette's brightest colour
     atLum(this.tc, C.a, 1).lerp(WHITE, 0.3);
     u.uFaceCol.value.copy(this.tc);
-    u.uGlow.value = 0.34 + 0.4 * Math.max(0, this.breath - 0.8) + 0.08 * pulse;
+    u.uGlow.value = 0.46 + 0.4 * Math.max(0, this.breath - 0.8) + 0.08 * pulse;
     u.uRimCol.value.copy(this.tc).lerp(WHITE, 0.4).multiplyScalar(2.2);
     u.uBlaze.value = lv.blaze;
     u.uInA.value.copy(this.colNeb).multiplyScalar(0.9);
