@@ -9,10 +9,23 @@
 // photon equation x'' = -1.5 h^2 x / r^5 (units of the horizon radius, h = |x cross x'|), which holds
 // 60 frames a second. It runs through the Shadertoy kit as the reference does: Buffer A traces this
 // frame's rays (jittered) and blends them with its last frame, Image applies the reference's tone curve.
-// Added for the show: the camera's slow orbit and its looks, the beat (the disk's heat, brightness,
-// thickness and spin, the photon ring, a wave each bar), the live palette, and the Aphex logo: an
-// inscription round a vast sign hanging far behind the hole, which the hole's lens wraps round itself.
-// Its own exit and entrance (a change of show): the camera falls into the hole, or comes back out of it.
+//
+// Added for the show: a story across one track (story.ts names the chapters):
+//   intro      a field of stars, a star among them that the camera comes to; it swells, falls in on itself and explodes
+//              on a beat; its shell washes over us and leaves a nebula, and in the middle a hole, its first gas round it
+//   groove     it feeds: the disk spreads, the hole comes nearer; everything pulses with the kick
+//   breakdown  the camera flies down into the disk and floats round the hole, slowly, among clouds, dust and rocks
+//   build      round and round, faster: a star comes too close and is torn into a rope of fire that winds round the hole
+//              (every second build: another hole spirals in, and the two of them ring through the picture); where the
+//              drop's beat is known, the hole takes the light just before it
+//   drop       the flash; we are thrown out of the hole's mouth; the jets break out; APHEX stands across the picture
+//              for three bars and then the hole takes it
+//   peak       the hole at its fullest: jets with a knot on every beat, shafts of light, rocks, a new shot each phrase
+//   outro      it has won: the disk shrinks and cools and everything falls in; held as long as the track winds down
+// The camera, the beat (the disk's heat, brightness, thickness and spin, the photon ring, a wave each bar), the live
+// palette, and the small APHEX: an inscription round a vast sign hanging far behind the hole, which the hole's lens
+// wraps round itself. Its own exit and entrance (a change of show): the camera falls into the hole, or comes back out
+// of it. What must be sharp (stars, dust, rocks, the big APHEX) is drawn over the trace at the page's full size.
 
 import * as THREE from 'three';
 import { Frame, Moves, Scene, U } from '../scene';
@@ -34,7 +47,7 @@ uniform vec3 uSignC, uSignR, uSignU, uSignN;
 uniform vec4 uCrown;       // the inscription, in angles seen from the camera: middle radius, half height, half arc, Einstein radius
 uniform float uSignDs;     // camera to sign distance
 uniform float uSweep;
-uniform float uJet;        // the jets' brightness (the reference's jet, switched on by the drop)
+uniform float uJet;        // the jets' brightness (from the drop on)
 uniform float uJetLen;     // how far up the axis they reach (horizon radii)
 uniform float uSignGlow;   // the inscription's light
 uniform float uLit;        // its own move: 1 while it plays, 0 fallen into the hole (all it draws and Buffer A's history gone)
@@ -46,6 +59,7 @@ uniform float uOuter;      // the reference's OuterRadius: the whole disk's size
 uniform vec3 uStar;        // the star before the hole: radius (0: none), heat 0..1, how far its surface has turned
 uniform vec4 uNova;        // the supernova: its shell's radius, the shell's light, the core's light, how far it has cooled
 uniform vec4 uGuest;       // the star that comes too close in the build: where, and its radius (0: none)
+uniform vec4 uTwin;        // a second hole on its way in: where, and its horizon's radius (0: none)
 uniform float uNebula;     // the light of what the supernova left behind, far out
 uniform float uKnots;      // the beat's knots running up the jets
 uniform float uKeep;       // Buffer A's history: how much of the last frame stays (trails)
@@ -189,8 +203,8 @@ float PerlinNoise1D(float Position) {
 }
 
 // ---- the reference's JetColor (its twisted jet shell at 0.8 c), for a Schwarzschild hole ----
-// The reference shows it only above an accretion rate of 1e-2 Eddington; here uJet (the drop, fading over about
-// 6 s) sets its brightness and uJetLen how far it reaches before it fades.
+// The reference shows it only above an accretion rate of 1e-2 Eddington; here uJet (the drop and the peak) sets its
+// brightness and uJetLen how far it reaches before it fades. Its bright heart is traceHole's (beam).
 vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float RayMarchPhase) {
   vec4 CurrentResult = BaseColor;
   const float InterRadius = iInterRadiusRs;
@@ -241,8 +255,8 @@ vec4 JetColor(vec4 BaseColor, vec3 StartPos, vec3 EndPos, vec3 dir, inout float 
     // Outflow at 0.8 c along the axis, seen by the ray: its Doppler and gravitational shift
     float E_emit = 1.6666667 * (1.0 + 0.8 * dir.y * sign(PosY)) * inversesqrt(max(0.05, 1.0 - 1.0 / PosR));
     float FreqRatio = 1.0 / max(1e-6, E_emit);
-    AccumColor.xyz *= DiskRgb(min(100000.0 * FreqRatio, 100000.0));
-    AccumColor.xyz *= min(pow(FreqRatio, 2.0), 3.0) * uJet * 0.5;
+    AccumColor.xyz *= mix(aphexColB, aphexColA, 0.35);
+    AccumColor.xyz *= min(pow(FreqRatio, 2.0), 3.0) * uJet * 0.42;
     float transmission = max(0.0, 1.0 - CurrentResult.a);
     float weightG = pow(transmission, 1.0 + iReddening * 2.0);
     CurrentResult.rgb += AccumColor.rgb * vec3(transmission, weightG, pow(transmission, 1.0 + iReddening * 5.0));
@@ -554,6 +568,14 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   float r = length(pos);
   if (uMass > 0.0) for (int i = 0; i < 150; i++) {
     float dt = r * mix(0.05, 0.12, smoothstep(3.0, 18.0, r));
+    if (uTwin.w > 0.01) { // it bends the ray as the first one does, in shorter steps near it
+      vec3 tp = pos - uTwin.xyz;
+      float tr = length(tp);
+      dt = min(dt, max(0.30 * uTwin.w, 0.28 * tr));
+      vec3 th = cross(tp, vel);
+      float t2 = max(tr, 0.6 * uTwin.w);
+      vel -= tp * (1.5 * dot(th, th) * uTwin.w / (t2 * t2 * t2 * t2 * t2) * dt);
+    }
     float r2 = r * r;
     vec3 vh = vel - pos * (bend / (r2 * r2 * r) * (0.5 * dt));
     vec3 np = pos + vh * dt;
@@ -571,6 +593,16 @@ vec4 traceHole(vec2 fragCoord, float seed) {
       Result.rgb += e.rgb * (1.0 - Result.a);
       Result.a = min(1.0, Result.a + e.a * (1.0 - Result.a));
     }
+    if (uTwin.w > 0.01) { // its shadow, and the ring of light round it
+      vec3 ab = np - pos;
+      float t = dot(uTwin.xyz - pos, ab) / max(dot(ab, ab), 1e-9);
+      if (t >= 0.0 && t < 1.0) {
+        float l = length(pos + ab * t - uTwin.xyz) / uTwin.w;
+        if (l < 1.05) { captured = true; r = 0.0; break; }
+        float ring = (l - 1.55) * 3.2, o = l - 1.0;
+        Result.rgb += (mix(aphexColA, vec3(1.0), 0.4) * exp(-ring * ring) * 0.46 + aphexColB * 0.24 * exp(-0.7 * o)) * (1.0 - Result.a) * smoothstep(9.0, 5.0, l);
+      }
+    }
     if (uGuest.w > 0.01) {
       vec4 e = guest(pos, np);
       Result.rgb += e.rgb * (1.0 - Result.a);
@@ -579,7 +611,7 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     if (uJet > 0.002) { // the jets' hearts: the closest this ray comes to the axis, a thin beam with a knot on every beat
       vec2 P0 = pos.xz, V = np.xz - P0;
       float tc = clamp(-dot(P0, V) / max(dot(V, V), 1e-8), 0.0, 1.0);
-      float y = abs(mix(pos.y, np.y, tc)), q = length(P0 + V * tc) / (0.16 + 0.045 * y);
+      float y = abs(mix(pos.y, np.y, tc)), q = length(P0 + V * tc) / (0.13 + 0.020 * y);
       if (q < 6.0 && y > 1.0) {
         float kn = 0.5 + 0.5 * cos(6.2831853 * (y / 9.0 - aphexBeats));
         float along = smoothstep(1.0, 3.0, y) * exp(-y * y / (uJetLen * uJetLen * 1.3)) * mix(1.0, 0.30 + 1.5 * kn * kn * kn, uKnots) * (1.0 - Result.a);
@@ -632,7 +664,7 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     }
     FinalColor.rgb += far * vec3(invA, pow(invA, 1.6), pow(invA, 2.5));
   }
-  FinalColor.rgb += (mix(aphexColA, vec3(1.0), 0.5) * beam.x * 0.95 + aphexColB * beam.y * 0.42) * min(uJet, 1.6);
+  FinalColor.rgb += (mix(aphexColA, vec3(1.0), 0.4) * beam.x * 0.62 + aphexColB * beam.y * 0.34) * min(uJet, 1.6);
   if (uNova.z > 0.0) { // the core, in the moment it bursts
     vec3 cp = uCamPos - rd * dot(uCamPos, rd);
     float q = dot(cp, cp);
@@ -663,6 +695,7 @@ const IMAGE = String.raw`
 uniform vec2 uHoleAt;      // where the hole stands in the picture (0..1)
 uniform vec3 uRipple, uRipple2; // a wave through the picture: its radius, its width (picture heights), its push
 uniform float uShafts;
+uniform vec2 uChirp;       // the waves of two holes going round each other: how strong, and their turn
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 uv = fragCoord / iResolution.xy, asp = vec2(iResolution.x / iResolution.y, 1.0);
   vec2 c = (uv - uHoleAt) * asp;
@@ -670,6 +703,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   // The hole rings: waves run out from it through the picture (the drop's, and a bar's in the peak)
   float w1 = (l - uRipple.x) / uRipple.y, w2 = (l - uRipple2.x) / uRipple2.y;
   float push = uRipple.z * w1 * exp(-w1 * w1) + uRipple2.z * w2 * exp(-w2 * w2);
+  if (uChirp.x > 0.0) push += uChirp.x * sin(l * 30.0 - 2.0 * atanSafe(c.y, c.x) - uChirp.y) * smoothstep(0.06, 0.30, l);
   vec2 at = uv - c / l * push / asp;
   vec3 color = texture(iChannel0, at).rgb;
   color *= 1.0 + 6.0 * abs(push);
@@ -770,7 +804,7 @@ varying float vBehind;
 void main() {
   float d = length(vec2(max(abs(vQ.x) - vQ.w, 0.0), vQ.y)) / vQ.z;
   float hidden = vBehind > 0.0 ? texture2D(uTrace, gl_FragCoord.xy / uRes).a * vBehind : 0.0;
-  float tail = vQ.w > 0.0 ? clamp(0.5 + 0.5 * vQ.x / vQ.w, 0.0, 1.0) : 1.0; // brightest where it is now
+  float tail = mix(1.0, clamp(0.5 + 0.5 * vQ.x / (vQ.w + vQ.z), 0.0, 1.0), clamp(vQ.w / vQ.z - 0.5, 0.0, 1.0)); // brightest where it is now
   gl_FragColor = vec4(vCol * exp(-1.8 * d * d) * (0.12 + 0.88 * tail * tail) * (1.0 - hidden), 1.0);
 }`;
 const STARS_VS = String.raw`
@@ -854,17 +888,19 @@ void main() {
   vec3 up = vec3(0.0, 1.0, 0.0), side = normalize(vec3(now.x, 0.0, now.z) + 1e-4);
   off = mix(off, (side * cos(st) + up * sin(st)) * (0.35 + 0.6 * a) + off * 0.7, drawn);
   float ends = smoothstep(0.0, 0.03, x) * smoothstep(1.0, 0.85, x) * step(w, 1.0) * step(0.0, w);
-  ends = mix(1.0, ends, drawn);
+  ends = mix(1.0, ends, drawn) * smoothstep(1.0, 0.90, w);
   float hot = clamp(0.95 - r / 40.0 - 0.42 * pow(c, 0.45) + 0.2 * (b - 0.5), 0.12, 0.95); // white in its heart, red at its skin
   streak(now + off * wide, old + off * wide, 0.018 + 0.026 * b * b, heatCol(hot) * (0.22 + 1.5 * b * b * b * b * b) * ends * uStream.z, 0.6 * behind(now));
 }`;
+const NOISE = String.raw`
+uniform highp sampler3D uNoise;
+float nz(vec3 p) { vec3 i = floor(p), f = p - i; return textureLod(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 64.0, 0.0).r; } // 0..1
+`;
 const ROCKS_VS = String.raw`
 attribute vec4 seed;
 uniform vec4 uRocks; // the disk's time, how many there are (0..1), how far the blast throws them, how hot they are
 varying vec3 vW, vN;
-varying float vR, vBehind, vS;
-uniform highp sampler3D uNoise;
-float nz(vec3 p) { return textureLod(uNoise, p / 64.0, 0.0).r; }
+varying float vR, vBehind;
 void main() {
   float a = fract(seed.w * 57.3), b = fract(seed.w * 713.9), c = fract(seed.w * 1931.7);
   float r = 5.5 + 15.0 * seed.x + uRocks.z * (6.0 + 30.0 * c);
@@ -882,7 +918,6 @@ void main() {
   vN = position * 2.3 + seed.xyz * 30.0;
   vW = at + q * size;
   vR = r;
-  vS = size;
   vBehind = behind(at);
   vec3 s = seen(shown + q * size, uCamPos, uCamR, uCamU, uCamF, uTanH);
   if (s.z < 0.15 || size < 1e-4) { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); return; }
@@ -890,11 +925,9 @@ void main() {
 }`;
 const ROCKS_FS = String.raw`
 uniform sampler2D uTrace;
-uniform highp sampler3D uNoise;
 uniform vec4 uRocks;
 varying vec3 vW, vN;
-varying float vR, vBehind, vS;
-float nz(vec3 p) { return textureLod(uNoise, p / 64.0, 0.0).r; }
+varying float vR, vBehind;
 void main() {
   vec3 V = normalize(uCamPos - vW);
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
@@ -905,10 +938,8 @@ void main() {
   float light = 0.35 + 60.0 / (vR * vR);
   vec3 fire = mix(uColB, uColA, clamp(1.3 - vR / 14.0, 0.0, 1.0));
   float dif = max(dot(n, L), 0.0), rim = pow(1.0 - max(dot(n, V), 0.0), 4.0) * max(dot(-V, L), 0.0);
-  vec3 col = fire * (0.10 + 0.45 * g * g2) * (dif * light * 0.9) + fire * rim * light * 0.35 + uColC * 0.02 * (0.5 + g);
-  float crack = 1.0 - min(1.0, abs(nz(vN * 1.3 + 3.0) - 0.5) * 7.0);
-  crack *= crack; crack *= crack;
-  col += mix(uColB, uColA, crack) * crack * crack * uRocks.w * 5.0 / (vR * 2.0);
+  vec3 col = fire * (0.16 + 0.60 * g * g2) * (dif * light) + fire * rim * light * 0.45 + mix(uColC, uColB, 0.3) * 0.03 * (0.4 + g);
+  col += uColB * smoothstep(0.62, 0.80, nz(vN * 1.6 + 3.0)) * uRocks.w * 6.0 / (vR * vR); // embers in them
   float hidden = texture2D(uTrace, gl_FragCoord.xy / uRes).a * vBehind * 0.92;
   gl_FragColor = vec4(col * uLit * uDim, 1.0 - hidden);
 }`;
@@ -916,14 +947,12 @@ void main() {
 // camera; at its end the hole takes it (it winds round it and falls in). Over it, the flash of an explosion.
 const FRONT_FS = String.raw`
 uniform sampler2D uSdf;
-uniform highp sampler3D uNoise;
 uniform vec2 uRes, uHoleAt;
 uniform vec4 uBig;   // where it stands (picture heights from the middle), half its width, its light
 uniform vec2 uBigIn; // how far the hole has taken it, the beat in it
 uniform float uBang, uLit, uTime;
 uniform vec3 uColA, uColB, uColC;
 varying vec2 vUv;
-float nz(vec3 p) { return textureLod(uNoise, p / 64.0, 0.0).r; }
 float dist(vec2 p) {
   vec2 b = vec2(1.0, 0.25), q = clamp(p, -b, b);
   return (texture2D(uSdf, vec2(q.x * 0.5 + 0.5, q.y * 2.0 + 0.5)).r - 0.5) * 0.25 + length(p - q);
@@ -949,16 +978,22 @@ void main() {
     vec2 st = (lh - lp) * (0.5 / 18.0), q = lp + st * j;
     for (int i = 0; i < 18; i++) { sh += smoothstep(0.02, -0.02, dist(q)) * w; sum += w; w *= 0.88; q += st; }
     sh /= sum;
-    float fire = nz(vec3(lp * vec2(9.0, 9.0) + vec2(0.0, -uTime * 1.6), uTime * 0.9)) * 0.6 + nz(vec3(lp * 23.0 + vec2(0.0, -uTime * 3.0), 9.0)) * 0.4;
-    float edge = exp(-abs(d) * 95.0), halo = exp(-max(d, 0.0) * 9.0);
+    vec2 q2 = lp * vec2(8.0, 9.0);
+    float wp = nz(vec3(q2 * 0.6, uTime * 0.5));
+    float fire = 0.52 * nz(vec3(q2 + wp * 2.2 + vec2(0.0, -uTime * 1.5), uTime * 0.5)) + 0.30 * nz(vec3(q2 * 2.4 + wp * 3.0 + vec2(0.0, -uTime * 3.2), 9.0 + uTime))
+      + 0.18 * nz(vec3(q2 * 5.6 + wp * 4.0 + vec2(0.0, -uTime * 5.5), 21.0));
+    float edge = exp(-abs(d) * 230.0) + 0.22 * exp(-abs(d) * 48.0), halo = exp(-max(d, 0.0) * 9.0);
     vec3 A = mix(uColA, vec3(1.0), 0.35);
-    float burn = clamp(0.42 + 2.2 * (fire - 0.5) + 0.38 * uBigIn.y, 0.0, 1.0);
-    vec3 c = body * mix(mix(uColB * 0.42, uColB * 0.75, burn), A * 0.85, burn * burn);
-    c += A * edge * (0.50 + 0.45 * uBigIn.y) + mix(uColB, uColA, 0.2) * sh * (0.16 + 0.26 * uBigIn.y) * (1.0 - body);
+    float burn = smoothstep(0.30, 0.74, fire + 0.10 * uBigIn.y);
+    vec3 c = body * mix(mix(uColB * 0.16, uColB * 0.95, smoothstep(0.0, 0.62, burn)), A * 1.35, smoothstep(0.52, 1.0, burn));
+    c += A * edge * (0.42 + 0.35 * uBigIn.y) + mix(uColB, uColA, 0.2) * sh * (0.12 + 0.20 * uBigIn.y) * (1.0 - body);
     float a = clamp(max(body, 0.12 + 0.70 * halo), 0.0, 1.0);
     col = vec4(c, a) * uBig.w;
   }
-  col.rgb += mix(uColA, vec3(1.0), 0.4) * uBang;
+  if (uBang > 0.001) { // it fills the picture, then falls back to where it came from
+    vec2 g = (vUv - uHoleAt) * vec2(uRes.x / uRes.y, 1.0);
+    col.rgb += mix(uColA, vec3(1.0), 0.4) * (0.30 * uBang * uBang + uBang * exp(-dot(g, g) * 5.0 / (0.25 + uBang)));
+  }
   gl_FragColor = col * uLit;
 }`;
 
@@ -1111,7 +1146,7 @@ export class Hole {
     uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
     uSignDs: { value: 40 }, uSweep: { value: -3 }, uSignGlow: { value: 1 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
     uMass: { value: 1 }, uReach: { value: 20 }, uOuter: { value: 20 }, uStar: { value: new THREE.Vector3() },
-    uNova: { value: new THREE.Vector4(1, 0, 0, 1) }, uGuest: { value: new THREE.Vector4() }, uNebula: { value: 0.5 }, uKnots: { value: 0 }, uKeep: { value: 0.5 },
+    uNova: { value: new THREE.Vector4(1, 0, 0, 1) }, uGuest: { value: new THREE.Vector4() }, uTwin: { value: new THREE.Vector4() }, uChirp: { value: new THREE.Vector2() }, uNebula: { value: 0.5 }, uKnots: { value: 0 }, uKeep: { value: 0.5 },
     uDim: { value: 1 }, uFaint: { value: 0.6 },
     uHoleAt: { value: new THREE.Vector2(0.5, 0.5) }, uRipple: { value: new THREE.Vector3(9, 1, 0) }, uRipple2: { value: new THREE.Vector3(9, 1, 0) },
     uShafts: { value: 0 },
@@ -1153,7 +1188,7 @@ export class Hole {
     const turn = function (list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; };
     // what most chapters share
     w.tau = 2.6; w.spin = 0.025; w.reach = 20; w.nebula = 0.5; w.dust = 0.5; w.fall = 0.04; w.rocks = 0.12; w.crown = 0.8; w.crownSize = 0.66;
-    w.jets = 0; w.shafts = 0; w.keep = 0.5; w.shake = 0; w.shutter = 1.2; w.hot = 1; w.rush = 1; w.bright = 1;
+    w.jets = 0; w.shafts = 0; w.keep = 0.5; w.shake = 0; w.shutter = 1.2; w.hot = 1; w.rush = 1; w.bright = 0.85;
     if (s.chapter === 'intro') {
       // the star, its end, and the young hole with the first ring of gas round it
       const g = this.born;
@@ -1179,14 +1214,14 @@ export class Hole {
     } else if (s.chapter === 'breakdown') {
       // down into the disk, and afloat in it: slowly round the hole among the dust and the rocks
       const sw = Math.sin(b * Math.PI / 24), sw2 = Math.sin(b * Math.PI / 38 + 1);
-      shot({ elev: 0.20 + 0.055 * sw, roll: -0.10 + 0.10 * sw2, dist: 11.5 + 1.2 * sw2, fov: 60, aim: 0.7, aimX: 2.4 * sw });
+      shot({ elev: 0.175 + 0.065 * Math.cos(b * Math.PI / 24), roll: -0.10 + 0.10 * sw2, dist: 11.5 + 1.4 * sw2, fov: 60, aim: 0.7, aimX: 2.4 * sw });
       w.tau = 3.8; w.spin = 0.030; w.keep = 0.72; w.shutter = 0.8;
       w.dust = 1.25; w.rocks = 0.55; w.crown = 0.5; w.crownSize = 0.5; w.nebula = 0.9; w.hot = 0.75; w.rush = 0.55; w.fall = 0.12; w.bright = 0.5;
     } else if (s.chapter === 'build') {
       // round and round, faster and nearer; a star comes too close and is torn apart
       const k = p * p;
       shot({ elev: lerp(0.22, 0.34, p), roll: -0.1 - 0.3 * p, dist: lerp(14.5, 11, p), fov: lerp(58, 82, k), aim: 0.4, aimX: 0 });
-      w.tau = 1.3; w.spin = 0.04 + 0.34 * p * k; w.keep = lerp(0.6, 0.78, p); w.shutter = lerp(1, 3.2, p); w.shake = k;
+      w.tau = 1.3; w.spin = 0.04 + 0.34 * p * k; w.keep = s.drops % 2 === 1 ? 0.5 : lerp(0.6, 0.78, p); // (a second hole's ring of light would leave rings behind) w.shutter = lerp(1, 3.2, p); w.shake = k;
       w.dust = lerp(1.2, 3.2, p); w.rocks = lerp(0.6, 1, p); w.crown = lerp(0.5, 1.1, p); w.crownSize = 0.5;
       w.hot = lerp(0.8, 1.7, k); w.rush = lerp(0.8, 4, k); w.fall = lerp(0.2, 0.6, p); w.nebula = 0.8; w.shafts = 0.35 * k; w.bright = lerp(0.5, 0.62, p);
     } else if (s.chapter === 'drop') {
@@ -1194,13 +1229,13 @@ export class Hole {
       shot({ elev: lerp(0.62, 0.20, ease(b / 8)), roll: lerp(-0.5, 0.2, ease(b / 10)), dist: lerp(17, 25, ease(b / 8)), fov: lerp(66, 46, ease(b / 6)), aim: 0, aimX: 0 });
       w.tau = 0.5; w.spin = 0.10 * (1 - ease(b / 16)) + 0.035;
       w.reach = 22; w.jets = 1; w.shafts = 0.9; w.keep = 0.4; w.shake = 0.7 * Math.exp(-b / 3); w.shutter = 2;
-      w.dust = 1.6; w.rocks = 1; w.crown = ease((b - 13) / 3); w.crownSize = 1; w.hot = 1.5; w.rush = 1.7; w.nebula = 1.1; w.bright = 0.7;
+      w.dust = 1.6; w.rocks = 1; w.crown = ease((b - 13) / 3); w.crownSize = 1; w.hot = 1.5; w.rush = 1.7; w.nebula = 1.1; w.bright = 0.6;
     } else if (s.chapter === 'peak') {
       // the hole at its fullest
       shot(turn(PEAKS, Math.floor(b / 16)));
       w.tau = 0.9; w.spin = 0.045 + 0.02 * more;
       w.reach = 22 + 2 * more; w.jets = 0.62 + 0.3 * more; w.shafts = 0.5 + 0.2 * more; w.shutter = 1.6;
-      w.dust = 1.4 + 0.6 * more; w.rocks = 0.9; w.crown = 1; w.crownSize = 1; w.hot = 1.35 + 0.3 * more; w.rush = 1.5; w.nebula = 1; w.fall = 0.25; w.bright = 0.72;
+      w.dust = 1.4 + 0.6 * more; w.rocks = 0.9; w.crown = 1; w.crownSize = 1; w.hot = 1.35 + 0.3 * more; w.rush = 1.5; w.nebula = 1; w.fall = 0.25; w.bright = 0.55;
     } else {
       // it has won: it draws everything in, and the camera with it, slower and slower, and never quite there
       const k = 1 - Math.exp(-b / 40), sw = Math.sin(b * Math.PI / 32);
@@ -1348,10 +1383,18 @@ export class Hole {
     const drawn = (0.05 + 0.03 * int) * G('rush2', w.rush) * db;
     u.uFall.value.x = (u.uFall.value.x + drawn) % 1; u.uFall.value.y = drawn; u.uFall.value.z = 0.35;
     u.uRocks.value.set(u.uDiskTime.value, star ? 0 : G('rocks', w.rocks), d < 40 ? 2.2 * (d / 2) * Math.exp(1 - d / 2) * 0.5 : 0, 0.25 + 0.6 * clamp01(w.hot - 0.8) + 0.5 * beat);
+    // Every second build brings another hole in place of the star: it spirals in, the two ring through space faster
+    // and faster, and on the drop they are one
+    const twin = s.chapter === 'build' && s.drops % 2 === 1;
+    if (s.chapter === 'build' && (s.entered || fresh)) this.streamAz = this.az + 2.4;
+    if (twin) {
+      const p = clamp01(s.p), near = 1 - ease(p * 0.97), far = 1.9 + 13 * Math.pow(near, 0.8), az = this.streamAz - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
+      u.uTwin.value.set(far * Math.cos(az), far * 0.22 * Math.sin(az * 0.8 + 1), far * Math.sin(az), 0.62 * ease(p / 0.08));
+      u.uChirp.value.set(0.0085 * ease(p / 0.9) * (1 - breath), -az * 2);
+    } else { u.uTwin.value.set(0, 0, 0, 0); u.uChirp.value.set(0, 0); }
     // the star torn apart: a ball that comes in, drawn out from a third of the build on, wound round the hole to its end
-    if (s.chapter === 'build') {
+    if (s.chapter === 'build' && !twin) {
       const p = clamp01(s.p);
-      if (s.entered || fresh) this.streamAz = this.az + 2.4;
       const head = 0.12 + 0.93 * ease(p / 0.8), was = u.uStream.value.x;
       const g3 = streamPath(head, this.streamAz, this.tmp);
       u.uGuest.value.set(g3.x, g3.y, g3.z, 1.7 * ease(p / 0.06) * (1 - ease((p - 0.18) / 0.36)) * (1 + 0.04 * beat));
@@ -1444,7 +1487,7 @@ class BlackHoleScene extends ShadertoyScene {
       name: 'Black Hole',
       kind: 'both',
       bloom: 0.28,
-      maxPixels: 1280 * 720, // the trace, filtered up
+      maxPixels: 1440 * 810, // the trace, filtered up
       common: COMMON,
       uniforms: Object.assign({ uNoise: { value: noiseTexture() } }, hole.u) as { [k: string]: THREE.IUniform },
       onFrame: function (f) { hole.update(f); },
@@ -1477,7 +1520,7 @@ class BlackHoleScene extends ShadertoyScene {
     rocks.setAttribute('position', ico.getAttribute('position'));
     rocks.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds(260, 5), 4));
     rocks.instanceCount = 260;
-    add(new THREE.Mesh(rocks, new THREE.ShaderMaterial({ uniforms, vertexShader: SEE + ROCKS_VS, fragmentShader: SEE + ROCKS_FS, transparent: true, depthTest: true, depthWrite: true })),
+    add(new THREE.Mesh(rocks, new THREE.ShaderMaterial({ uniforms, vertexShader: SEE + NOISE + ROCKS_VS, fragmentShader: SEE + NOISE + ROCKS_FS, transparent: true, depthTest: true, depthWrite: true })),
       1, function () { return u.uRocks.value.y > 0.001; });
     // the stars stand all round, in every direction alike
     add(points(9000, 11, STARS_VS, function (s) {
@@ -1490,7 +1533,7 @@ class BlackHoleScene extends ShadertoyScene {
     add(points(16000, 37, STREAM_VS), 4, function () { return u.uStream.value.z > 0.001; });
     add(points(6000, 41, SPARKS_VS), 5, function () { return u.uBurst.value.z > 0.001; });
     add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms,
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: FRONT_FS,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: NOISE + FRONT_FS,
       transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       depthTest: false, depthWrite: false })), 6, function () { return u.uBig.value.w > 0.001 || u.uBang.value > 0.001; });
   }
