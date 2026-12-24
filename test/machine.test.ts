@@ -842,7 +842,7 @@ test('early, middle and late in a long breakdown and a long groove are three dif
     return out;
   };
   const b = at('breakdown', 200, 'groove');
-  assert.ok(b[1].core > 1.15 * b[0].core && b[2].core > 1.4 * b[1].core, 'the core comes nearer: ' + b.map(function (x) { return x.core.toFixed(2); }));
+  assert.ok(b[1].core > 1.15 * b[0].core && b[2].core > 1.5 * b[1].core && b[2].core > 0.45, 'the core comes nearer: ' + b.map(function (x) { return x.core.toFixed(2); }));
   assert.ok(b[0].frost < 0.1 && b[1].frost > 0.3 && b[1].frost < 0.8 && b[2].frost > 0.9, 'the frost grows: ' + b.map(function (x) { return x.frost.toFixed(2); }));
   const g = at('groove', 132, 'intro');
   assert.ok(g[0].climb < 0.15 && g[1].climb > 0.35 && g[1].climb < 0.65 && g[2].climb > 0.85, 'the heat climbs: ' + g.map(function (x) { return x.climb.toFixed(2); }));

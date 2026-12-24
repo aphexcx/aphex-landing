@@ -760,6 +760,9 @@ void main() {
     // a dead panel under a lamp: the figure behind the glass, unlit
     col += shadeMetal(vW, N, V, vec3(0.015 + 0.05 * p), 0.3, 0.0) + lampC * vLamp.w * 0.05 * (0.2 + p) / (0.12 + dl2);
     col += ember(hot * (0.15 + 0.7 * vH.z * vH.z)) * 0.5;
+    // frost on the dead glass, from its frame inwards
+    float rime = uFrost * 1.25 - 1.6 * min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)) - 0.35 * vnoise(vec3(vUv * 9.0, vH.x * 40.0));
+    col += mix(normCol(uEdge), vec3(0.36), 0.6) * 0.11 * smoothstep(0.0, 0.25, rime) * step(0.001, uFrost) * smoothstep(3.0, 8.0, length(vW - uCoreP));
   } else if (vPart > 2.5) {
     col = lampC * vLamp.w * 3.2;
   } else if (vPart > 1.5) {
@@ -797,7 +800,8 @@ void main() {
       rough = mix(rough, 0.85, ice);
     }
     col = shadeMetal(vW, N, V, alb, rough, 1.0 - groove * 0.7);
-    // its crystals catch the camera's lamp
+    // it scatters what little light there is, and its crystals catch the camera's lamp
+    col += mix(normCol(uEdge), vec3(0.36), 0.6) * ice * (0.07 + 0.09 * tone) * (1.0 - 0.5 * groove);
     if (ice > 0.0) col += vec3(0.8) * ice * near1 * step(0.985, hash31(floor(vLoc * 42.0) + vH.x * 91.0)) * uTorch.w * smoothstep(0.72, 0.96, dot(-V, uTorch.xyz)) / (1.0 + dist * dist * 0.06);
     // light spilling from the module's own panel onto its lips and fins
     float near = 1.0 - smoothstep(-0.05, 0.6, vLoc.y);
@@ -2013,7 +2017,7 @@ export class Machine implements Scene {
     const fly = b < 1.5 ? Math.sin(clamp01(b / 1.5) * Math.PI) : 0;   // from inside the core, not past it
     const lz = (LOGO_Z + s.hub) * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
     const down = this.dive * (1 - Math.min(1, big));
-    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.38 * down);
+    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down);
 
     // ---- camera: always on the logo or the core, which stay level on screen ----
     const cam = this.camera;
@@ -2023,19 +2027,19 @@ export class Machine implements Scene {
     const go = 0.4 + 0.6 * inten;
     this.orbit = mod(this.orbit + P.angle * dt * (go + (1 - go) * s.free), Math.PI * 2);
     const tremble = 0.045 * s.shake * (0.4 + 0.6 * pulse) + 0.16 * hit;
-    const ox = Math.cos(this.orbit) * P.off * (1 - 0.62 * D) + Math.sin(t * 0.31) * 0.3 + tremble * Math.sin(t * 61);
-    const oy = Math.sin(this.orbit) * P.off * 0.85 * (1 - 0.62 * D) + P.y * bare + Math.cos(t * 0.23) * 0.22 + tremble * Math.sin(t * 73 + 1);
+    const ox = Math.cos(this.orbit) * P.off * (1 - 0.74 * D) + Math.sin(t * 0.31) * 0.3 + tremble * Math.sin(t * 61);
+    const oy = Math.sin(this.orbit) * P.off * 0.85 * (1 - 0.74 * D) + P.y * bare + Math.cos(t * 0.23) * 0.22 + tremble * Math.sin(t * 73 + 1);
     cam.position.set(ox, oy, P.z * bare + DIVE_Z * D + 0.9 * over * (b < 16 ? 1 : 0));
     const roll = P.roll + Math.sin(t * 0.13) * 0.06;
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
     const bigA = Math.min(1, big);
     const aim = P.aim * bare + 0.15 * D;
     cam.lookAt(ox * aim * (1 - 0.6 * bigA), oy * aim * (1 - 0.6 * bigA), (LOGO_Z - 3 + s.hub) * (1 - bigA) + BIG_Z * bigA);
-    cam.fov = P.fov * bare + 58 * D + 2.5 * pulse * (0.4 + 0.6 * Math.min(1, s.wave)) + 24 * hit * smooth01(b * 8) - s.close - 5 * this.lens;
+    cam.fov = P.fov * bare + 43 * D + 2.5 * pulse * (0.4 + 0.6 * Math.min(1, s.wave)) + 24 * hit * smooth01(b * 8) - s.close - 5 * this.lens;
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
 
-    this.logo.position.set(0, -down, lz);
+    this.logo.position.set(0, -1.12 * down, lz);
     this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.09 + ox * 0.035, -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
     this.logo.scale.setScalar(scale);
     this.logo.updateMatrixWorld();
