@@ -387,6 +387,44 @@ test('story: the camera never goes under the metal, and nothing that stands or f
   });
 });
 
+/** Beads well up in the air on frame `was` that have no bead near where they were on frame `now`. */
+function blinkedOut(was: Snap, now: Snap): number {
+  let n = 0;
+  for (let i = 0; i < was.lmBeads[0]; i++) {
+    const [x, y, z, r] = was.lmBead.slice(i * 4, i * 4 + 4);
+    if (r < 0.003 || z < 0.03) continue; // about to land, or as good as gone
+    let near = false;
+    for (let j = 0; j < now.lmBeads[0] && !near; j++) near = Math.hypot(now.lmBead[j * 4] - x, now.lmBead[j * 4 + 1] - y, now.lmBead[j * 4 + 2] - z) < 0.045;
+    if (!near) n++;
+  }
+  return n;
+}
+test('story: nothing in the air blinks out, however a chapter is left or a move begins and ends', function () {
+  let seen = 0;
+  ALL.forEach(function (from) {
+    ALL.forEach(function (to) {
+      if (to === from) return;
+      let was: Snap | null = null;
+      play([[from, 5.4], [to, 6]], { variant: 3, each: function (u, f) { // (the drop's first frame is a cut: it hits)
+        if (was && !(to === 'drop' && f.story.entered)) { seen += was.lmBeads[0]; const n = blinkedOut(was, u); assert.equal(n, 0, from + ' to ' + to + ': ' + n + ' beads gone in one frame at beat ' + f.beats.toFixed(2)); }
+        was = u;
+      } });
+    });
+    (['exit', 'arrive'] as const).forEach(function (side) {
+      let was: Snap | null = null;
+      const change = function (beat: number): Change {
+        const v = (beat - 2) / 4, own = { own: true, moment: 'phrase' as Moment, moveBeats: 4 };
+        return side === 'exit' ? (beat < 2 ? {} : Object.assign({ exit: Math.min(1, v) }, own)) : beat >= 6 ? {} : Object.assign({ arrive: Math.max(0, v) }, own);
+      };
+      play([[from, 9]], { change, each: function (u, f) {
+        if (was) assert.equal(blinkedOut(was, u), 0, from + ', its own ' + side + ': beads gone in one frame at beat ' + f.beats.toFixed(2));
+        was = u;
+      } });
+    });
+  });
+  assert.ok(seen > 1000, 'beads seen: ' + seen);
+});
+
 test('story: it declares that it tells its own, and draws its own drop', function () {
   assert.deepEqual(liquidMetal().story, { drop: 'own' });
   assert.ok(ownCount('C', /lmBolt/g) > 0);
@@ -444,7 +482,7 @@ ALL.forEach(function (c) {
             return Object.assign({ own: true, moment: m.moment, moveBeats: m.beats }, m.side === 'exit' ? { exit: v } : { arrive: v });
           };
           const len = Math.ceil(over) + 1, moved = play([[c, len]], { bpm, change, from: 1.3 }), plain = play([[c, len]], { bpm, from: 1.3 });
-          const fr = new THREE.Vector3();
+          const fr = new THREE.Vector4();
           let worst = 0;
           moved.forEach(function (u, i) {
             const beat = i / 60 * bpm / 60, seen = u.lmFront[0] < 2 || (i > 0 && moved[i - 1].lmFront[0] < 2);
@@ -453,6 +491,10 @@ ALL.forEach(function (c) {
             const seam = beat >= over && (m.side === 'arrive') === (peak < 1);
             if (i > 0 && seen && !seam) for (let s = 0; s <= 1; s += 0.02) worst = Math.max(worst, Math.abs(wetAt(u.lmFront, s) - wetAt(moved[i - 1].lmFront, s)));
             if (beat >= over) AT_HOME.forEach(function (k) { assert.deepEqual(u[k], plain[i][k], label + ': ' + k + ' at home, beat ' + beat.toFixed(2)); });
+            // across the first and the last frame of a move nothing seen jumps (a drop's flood hits at once)
+            if (i > 0 && !seam && !(c === 'drop' && i === 1) && m.moment !== 'drop') Object.keys(STEP).forEach(function (k) {
+              u[k].forEach(function (v, n) { if (k !== 'lmOut' || n !== 3) assert.ok(Math.abs(v - moved[i - 1][k][n]) <= STEP[k], label + ': ' + k + '[' + n + '] jumps at beat ' + beat.toFixed(2)); });
+            });
             fr.fromArray(u.lmFront);
             for (let j = 0; j < u.lmBeads[0]; j++) assert.ok(pourSureAt(fr, u.lmBead[j * 4], u.lmBead[j * 4 + 1]) > 0, label + ': a bead over the bare floor');
           });
@@ -507,14 +549,14 @@ test('moves: every part of the metal is behind the front, and the front\'s terms
 
 // The front is a share of what the camera sees: seenReach must be the farthest spot from the letters' midline over
 // the whole screen, for any camera the scene can set, at any aspect.
-test('moves: the front spans what the camera sees: seenReach is the farthest seen spot, over every pixel, any camera', function () {
+test('moves: the front spans what the camera sees: seenReach is the farthest seen spot, over every pixel, any camera, from a line or a spot', function () {
   {
     let st = 3;
     const R = function (): number { st = (st * 16807) % 2147483647; return st / 2147483647; };
     for (let n = 0; n < 300; n++) {
       const cam = new THREE.Vector4(R() * 1.5, (R() * 2 - 1) * 1.6, 0.5 + R() * 1.3, R() * 0.4 - 0.35);
       const camB = new THREE.Vector3(R() * 0.2 - 0.1, R() * 0.13, (R() * 2 - 1) * 0.05);
-      const aspect = [16 / 9, 4 / 3, 21 / 9, 1][n % 4];
+      const aspect = [16 / 9, 4 / 3, 21 / 9, 1][n % 4], cap = [0.42, 0, 0.2][n % 3];
       // the shader's camera, built as mainImage builds it
       const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y), cr = Math.cos(camB.z), sr = Math.sin(camB.z);
       const yaw = function (v: number[]): number[] { return [cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]]; };
@@ -527,11 +569,11 @@ test('moves: the front spans what the camera sees: seenReach is the farthest see
         let field = 4;
         if (d[2] < -1e-3) {
           const tp = ro[2] / -d[2];
-          field = Math.min(4, Math.hypot(Math.max(Math.abs(ro[0] + d[0] * tp) - 0.42, 0), ro[1] + d[1] * tp));
+          field = Math.min(4, Math.hypot(Math.max(Math.abs(ro[0] + d[0] * tp) - cap, 0), ro[1] + d[1] * tp));
         }
         most = Math.max(most, field);
       }
-      const reach = seenReach(cam, camB, aspect);
+      const reach = seenReach(cam, camB, aspect, cap);
       assert.ok(Math.abs(most - reach) < 1e-6, 'camera ' + n + ': the screen sees ' + most + ', seenReach says ' + reach);
     }
   }
