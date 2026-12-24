@@ -271,6 +271,23 @@ const ROWS: Array<[string, (f: Frame) => void]> = [
   ['a clock hours in', function (f) { f.t = 4e4; f.audio.beatPos += 1e6; }],
   ['a clock before zero', function (f) { f.audio.beatPos = -3.2; }],
 ];
+test('Chamber: whatever goes by with the hall or the corridor comes round without a seam: its length divides the period', function () {
+  const c = new Chamber(), text: string[] = [];
+  c.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) text.push(m.vertexShader, m.fragmentShader); });
+  const all = Array.from(new Set(text)).join('\n');
+  for (const [scroll, period, least] of [['uHScroll', 1200, 7], ['uScroll', 144, 1]] as Array<[string, number, number]>) {
+    // mod(<something> - uHScroll <something>, <length>)
+    const lengths = Array.from(all.matchAll(new RegExp('mod\\([^;]*?\\b' + scroll + '\\b[^;,]*, ([0-9.]+|BAY)\\)', 'g'))).map(function (m) { return m[1] === 'BAY' ? 10 : Number(m[1]); });
+    assert.ok(lengths.length >= least, scroll + ': found ' + lengths.join(' '));
+    for (const l of lengths) assert.ok(Math.abs(period / l - Math.round(period / l)) < 1e-9, scroll + ': ' + l + ' into ' + period);
+  }
+  // and the scroll does come round there
+  const p = new Player(150);
+  let most = 0;
+  p.play('peak', 480, { length: null, each: function () { most = Math.max(most, n1(p.scene, 'uHScroll')); } });
+  assert.ok(most > 1190 && most < 1200, 'the hall comes round at 1200 (' + most.toFixed(0) + ')');
+});
+
 test('Chamber: whatever one frame holds, no number breaks, in it or after it', function () {
   const p = new Player();
   for (const [what, bend] of ROWS) for (const c of CHAPTERS) {

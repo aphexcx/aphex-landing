@@ -40,7 +40,8 @@ const DUST = 2600;
 
 // ---- The hall: a nave of pillars before walls that are all window ----
 const BAY = 10;           // pillar to pillar
-const HALL_CELLS = 64;    // its pattern repeats after this many bays
+const HALL_CELLS = 120;   // its pattern repeats after this many bays (whole words of five letters, whole bars)
+// As in the corridor, whatever goes by with the scroll repeats on a length that divides this one (test/chamber.test.ts)
 const HALL_PERIOD = BAY * HALL_CELLS;
 const PILLAR_X = 8.5;     // the pillars' distance from the middle
 const WALL_X = 13;        // the walls'
@@ -49,7 +50,7 @@ const ROSE_Z = -84;       // the rose window at the far end
 const MOTES = 3200;
 const STONES = 520;
 const CANDLES = 760;
-const RINGS = 7;
+const RINGS = 8;
 const CROWD = 900;
 
 const CORRIDOR_GEO = /* glsl */ `
@@ -815,6 +816,17 @@ void main() {
     float lv = winLevel(id, sx);
     float shine = 0.8 + 0.5 * smoothstep(-0.2, 0.9, dot(rd, normalize(vec3(sx, uSun.x, uSun.y)))); // brighter towards the sun
     float tw = 1.0 + 0.35 * sin(uClock * (0.6 + 2.0 * g.a) + g.a * 60.0) * (1.0 - 0.6 * uWin.w);     // each pane breathes on its own
+    { // the word, a letter in the heart of each window's great flower; it reads from the left on either side
+      float k = mod(sx * id, 5.0);
+      vec2 e = vec2((uv.x - 0.5) * 7.8 * sx, uv.y * 34.0 - 28.0);
+      float r = length(e), dark = 1.0 - smoothstep(0.80 - fp, 0.80 + fp, r);
+      if (dark > 0.0) {
+        float w = clamp(log2(fp * 0.32 * 1024.0), 0.0, 6.0);
+        float l = abs(e.x) < 0.66 ? logoLod(vec2((k - 2.0) * 0.41166 + e.x * 0.32, e.y * 0.32), w).x : 0.0;
+        float rim = smoothstep(0.68, 0.72, r) * dark;
+        g.rgb = mix(g.rgb, vec3(1.25 * l, 0.10 * (1.0 - l) * step(r, 0.66), 0.55 * rim), dark);
+      }
+    }
     if (uWinBeat.z > 1.5) { // columns of light: each window filled to its own height, falling back until the next beat
       float lx = floor(uv.x * 4.0), top = (0.25 + 0.75 * hash21(vec2(mod(id, ${HALL_CELLS}.0) * 4.0 + lx, uWinBeat.y + sx * 70.0))) * (0.35 + 0.65 * uWinBeat.x);
       lv *= mix(1.0, 0.22 + 1.5 * (1.0 - smoothstep(top - 0.02, top + 0.02, uv.y)), uWin.w);
@@ -877,7 +889,7 @@ void main() {
       vec2 st = stones(vec2(pos.x, mod(zc, ${HALL_PERIOD.toFixed(1)})) / 2.5);
       float gone = smoothstep(0.0, 0.12, uOpen * 1.15 - 0.03 - 0.9 * mix(st.y, clamp(length(pos.xz - uColAt.xz) / 45.0, 0.0, 1.0), 0.6));
       vec2 sg = vec2(pos.x, zc) * 1.1;
-      float star = exp(-dot(fract(sg) - 0.5, fract(sg) - 0.5) * 90.0) * step(0.35, hash21(mod(floor(sg), 704.0)));
+      float star = exp(-dot(fract(sg) - 0.5, fract(sg) - 0.5) * 90.0) * step(0.35, hash21(mod(floor(sg), ${(HALL_PERIOD * 1.1).toFixed(1)})));
       col = vec3(0.11) * lit * ao * (0.8 + 0.4 * st.y);
       col += mix(uGA, uGC, 0.35) * star * (0.05 + 0.25 * lum1(lit)) * (1.0 - uCrack);
       float line = exp(-st.x * mix(26.0, 9.0, uCrack));
@@ -930,7 +942,7 @@ void main() {
       a0 = a1;
       if (abs(p.x) > WX || p.y < 0.0) continue;
       float lod = clamp(5.0 + log2(max(dt, 0.1) * 0.8), 4.2, 7.0);
-      float dens = 0.62 + 0.38 * sin(p.x * 0.45 + uClock * 0.35 + 1.3 * sin(p.y * 0.23 - uClock * 0.22)) * sin(p.z * 0.31 - uHScroll * 0.31 + p.y * 0.17);
+      float dens = 0.62 + 0.38 * sin(p.x * 0.45 + uClock * 0.35 + 1.3 * sin(p.y * 0.23 - uClock * 0.22)) * sin((p.z - uHScroll) * ${(Math.PI / 10).toFixed(7)} + p.y * 0.17);
       vec3 li = vec3(0.0);
       if (uSides.y > 0.0) li += winLight(p, 1.0, lod) * uSides.y;
       if (uSides.x > 0.0) li += winLight(p, -1.0, lod) * uSides.x;
@@ -1133,7 +1145,7 @@ varying vec3 vP, vW;
 varying float vTone;
 void main() {
   float x0 = (aSeed.x * 2.0 - 1.0) * 7.9;
-  float z = -mod(aSeed.y * 70.0 - uHScroll, 70.0) + 8.0;
+  float z = -mod(aSeed.y * 80.0 - uHScroll, 80.0) + 8.0;
   vec3 p0 = vec3(x0, HS + sqrt(max(249.0 - (abs(x0) + 7.28) * (abs(x0) + 7.28), 0.0)), z);
   vec3 p1 = vec3(x0 * (0.9 + 0.5 * aSpin.w) + 2.0 * (aSpin.x - 0.5), 17.0 + 34.0 * aSeed.z, z + 12.0 * (aSpin.y - 0.5));
   float f = clamp(uFly * (0.8 + 0.4 * aSeed.w), 0.0, 1.0);
@@ -1203,7 +1215,7 @@ varying vec2 vC;
 varying vec4 vCol;
 void main() {
   float x = (aRand.x * 2.0 - 1.0) * 11.0;
-  float z = -mod(aRand.y * 52.0 - uHScroll, 52.0) + 2.0;
+  float z = -mod(aRand.y * 50.0 - uHScroll, 50.0) + 2.0;
   float y = mod(aRand.z * 40.0 + uRise * (0.65 + 0.7 * aRand.w), 40.0);
   vec3 p = vec3(x + 0.7 * sin(uClock * 0.33 + aRand.w * 40.0), y * uMirror, z + 0.7 * cos(uClock * 0.27 + aRand.x * 40.0));
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -1244,7 +1256,7 @@ varying vec4 vWho;
 varying vec3 vRim;
 varying float vFar;
 void main() {
-  float z = -mod(aRand.y * 64.0 - uHScroll, 64.0) + 1.0;
+  float z = -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0;
   float x = (aRand.x * 2.0 - 1.0) * 6.9;
   float ph = fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0);
   float hop = uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w);
