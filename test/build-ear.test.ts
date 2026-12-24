@@ -123,6 +123,8 @@ const HEARD: { name: string; parts: Part[]; by: number }[] = [
   { name: 'a long, slow one', parts: [{ secs: 20, high: function () { return -24; } }, { secs: 40, high: function (k) { return -24 + 8 * k; } }], by: 14 },
   { name: 'a slow one with a thump in it', parts: [{ secs: 20, high: function () { return -24; } },
     { secs: 24, high: function (k) { return -24 + 5 * k; }, bass: function (t) { return t > 29 && t < 29.5 ? -18 : -45; } }], by: 14 },
+  { name: 'one after a breakdown that opened bright', parts: [{ secs: 12, high: function () { return -20; }, bass: kick(-20) },
+    { secs: 5, high: function () { return -20; } }, { secs: 5, high: function () { return -38; } }, { secs: 10, high: function (k) { return -38 + 20 * k; } }], by: 10 },
   { name: 'one over a held bass, in a second breakdown', parts: [calm, { secs: 6, high: function () { return -30; }, bass: kick(-20), breakdown: false },
     { secs: 2, high: function () { return -45; }, bass: function () { return -27; } }, Object.assign({}, rise, { bass: function () { return -27; } })], by: 13 },
 ];
@@ -156,8 +158,16 @@ for (const c of ROLLS) test('hits: ' + c.name + (c.is ? ' are a build' : ' are n
   assert.equal(spans(play([{ secs: 20, high: function () { return c.high; }, hits: c.hits }])).length > 0, c.is);
 });
 
-/** The engine itself on band energies: its callback gets buffers of the level asked for. Returns what it says from `from` on. */
-function drive(until: number, energies: (t: number) => [number, number, number], at?: (t: number, engine: AudioEngine, ctx: FakeContext) => void, dead?: (t: number) => boolean): Heard[] {
+interface Breaks {
+  /** No sound reaches the engine at these times. */
+  dead?: (t: number) => boolean;
+  /** The page draws no frame at these times: the sound goes on, its hops queue up (the frame after has the page's dt, at most 0.5 s). */
+  still?: (t: number) => boolean;
+  /** Called before each frame. */
+  at?: (t: number, engine: AudioEngine, ctx: FakeContext) => void;
+}
+/** The engine itself on band energies: its callback gets buffers of the level asked for. What it says on every frame it drew. */
+function drive(until: number, energies: (t: number) => [number, number, number], o: Breaks = {}): Heard[] {
   let now = 0;
   const real = Object.getOwnPropertyDescriptor(performance, 'now');
   Object.defineProperty(performance, 'now', { value: function () { return now * 1000; }, configurable: true, writable: true });
@@ -168,48 +178,68 @@ function drive(until: number, energies: (t: number) => [number, number, number],
     const ch = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
     const ev = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return ch[c]; } } };
     const out: Heard[] = [];
-    let fed = 0;
+    let fed = 0, drawn = 0;
     for (let k = 1; k / 60 <= until; k++) {
       const t = k / 60;
       while ((fed + 1) * 1024 / 48000 <= t) {
         now = (fed + 1) * 1024 / 48000;
         for (let h = 0; h < 2; h++) energies((fed * 1024 + h * 512) / 48000).forEach(function (x, c) { ch[c].fill(Math.sqrt(x), h * 512, h * 512 + 512); });
-        if (!dead || !dead(now)) ctx.processors[ctx.processors.length - 1].onaudioprocess!(ev);
+        if (!o.dead || !o.dead(now)) ctx.processors[ctx.processors.length - 1].onaudioprocess!(ev);
         fed++;
       }
       now = t;
-      if (at) at(t, engine, ctx);
-      const f = engine.update(t, 1 / 60);
+      if (o.still && o.still(t)) continue;
+      if (o.at) o.at(t, engine, ctx);
+      const f = engine.update(t, Math.min(0.5, t - drawn));
+      drawn = t;
       out.push({ t: t, value: f.build, started: f.onBuild });
     }
     return out;
   } finally { if (real) Object.defineProperty(performance, 'now', real); else delete (performance as { now?: unknown }).now; }
 }
-/** 20 s of a groove, 8 s of calm, then highs that climb for 20 s. */
-const song = function (t: number): [number, number, number] {
-  if (t < 20) return [e(kick(-20)(t)), e(-26), e(-26)];
-  return [e(-50), e(-28), e(t < 28 ? -48 : -48 + 24 * (t - 28) / 20)];
+/**
+ * 20 s of a groove, 8 s of calm, then highs that climb 1.2 dB a second. From `cut` on they stand still; from `back` on
+ * they climb as much again if `anew`.
+ */
+const song = function (cut = Infinity, back = Infinity, anew = false) {
+  return function (t: number): [number, number, number] {
+    if (t < 20) return [e(kick(-20)(t)), e(-26), e(-26)];
+    return [e(-50), e(-28), e(-48 + 1.2 * (Math.max(0, Math.min(t, cut) - 28) + (anew ? Math.max(0, t - back) : 0)))];
+  };
 };
-test('the engine hears that song\'s build', function () {
-  const s = spans(drive(47, song));
-  assert.equal(s.length, 1);
-  assert.ok(s[0][0] > 28 && s[0][0] < 45, 'started at ' + s[0][0]);
-});
-const SEAMS: { name: string; run: (cut: number) => Heard[] }[] = [
-  { name: 'its input stops for 3 s', run: function (cut) { return drive(47, song, undefined, function (t) { return t > cut && t < cut + 3; }); } },
-  { name: 'another input takes over', run: function (cut) {
+const START = spans(drive(47, song()))[0][0];
+test('the engine hears that song\'s build', function () { assert.ok(START > 28 && START < 45, 'started at ' + START); });
+
+// Every way the sound breaks off: whatever was heard before it is no part of what is heard next
+interface Gap { name: string; back: number; breaks: (cut: number) => Breaks }
+const GAPS: Gap[] = [
+  { name: 'nothing arrives for 1.5 s', back: 1.5, breaks: function (cut) { return { dead: function (t) { return t > cut && t <= cut + 1.5; } }; } },
+  { name: 'nothing arrives for 3 s', back: 3, breaks: function (cut) { return { dead: function (t) { return t > cut && t <= cut + 3; } }; } },
+  // The last second of what queued up is heard when the page draws again: the sound is back a second before that
+  { name: 'the page draws nothing for 6.5 s and throws hops away', back: 5.5, breaks: function (cut) { return { still: function (t) { return t > cut && t < cut + 6.5; } }; } },
+  { name: 'another input takes over', back: 0, breaks: function (cut) {
     let done = false;
-    return drive(47, song, function (t, engine, ctx) {
+    return { at: function (t, engine, ctx) {
       if (done || t < cut) return;
       done = true;
       engine.useSource(ctx as unknown as AudioContext, new FakeNode('source') as unknown as AudioNode);
-    });
+    } };
   } },
 ];
-for (const c of SEAMS) test('a build ends when ' + c.name + ', and nothing heard before it counts towards the next', function () {
-  const start = spans(drive(47, song))[0][0], cut = start + 1.5;
-  const s = spans(c.run(cut));
-  assert.ok(s[0][0] === start && s[0][1] < cut + 1.2, 'the first ' + JSON.stringify(s));
-  // A new climb needs 6 s of its own
-  for (const x of s.slice(1)) assert.ok(x[0] > cut + 6, 'again at ' + x[0].toFixed(1) + ' after the cut at ' + cut.toFixed(1));
+for (const g of GAPS) for (const w of [{ when: 'just before the build is heard', cut: START - 1 }, { when: 'in the build', cut: START + 1.5 }]) {
+  const back = w.cut + g.back, name = g.name + ', ' + w.when;
+  const heard = function (anew: boolean): [number, number][] { return spans(drive(back + 30, song(w.cut, back, anew), g.breaks(w.cut))); };
+  test(name + ': the build is over, and flat sound after it is none', function () {
+    const s = heard(false);
+    assert.ok(s.every(function (x) { return x[0] < w.cut && x[1] < back + 1.1; }), JSON.stringify(s) + ', the sound back at ' + back.toFixed(2));
+  });
+  test(name + ': a rise after it is a build once it has climbed for 6 s of its own', function () {
+    const s = heard(true).filter(function (x) { return x[0] > w.cut; });
+    assert.ok(s.length === 1 && s[0][0] >= back + 6 && s[0][0] < back + 15, JSON.stringify(s) + ', the sound back at ' + back.toFixed(2));
+  });
+}
+// A hitch that throws nothing away is no gap: the build goes on through it
+test('the page draws nothing for 0.8 s in the build: it goes on', function () {
+  const s = spans(drive(47, song(), { still: function (t) { return t > START + 1 && t < START + 1.8; } }));
+  assert.deepEqual(s, [[START, Infinity]]);
 });

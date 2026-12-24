@@ -140,11 +140,6 @@ export class BuildEar {
     const k = this.dense.length - 1, now = this.dense[k];
     const roll = k >= 8 && this.dense[k - 8] >= HITS_BASE && now >= HITS_MORE * Math.max(...this.dense.slice(0, k - 3)) &&
       at(this.highs, 0.9) >= loud + CLIMB_LEVEL;
-    const floors = this.floors;
-    // The first floor read wholly without the groove (it is read over FLOOR_SLOTS)
-    const free = floor - floors[floors.length - 1 - Math.min(floors.length - 1, Math.max(0, this.since - FLOOR_SLOTS))];
-    const climb = floor >= loud + CLIMB_LEVEL && free >= CLIMB_FREE && CLIMBS.some(function (n) { return climbs(floors, n); });
-
     push(this.mids, this.mid / n, 4);
     const bass = dB(this.bass / n) - dB(room.bassRef), mid = dB(sum(this.mids) / this.mids.length) - dB(room.midRef);
     this.lowest = Math.min(this.lowest, bass);
@@ -153,6 +148,11 @@ export class BuildEar {
     this.free = groove ? 0 : this.free + 1;
     this.since = this.drums >= GROOVE_SLOTS ? 0 : this.since + 1;
 
+    // Of a climb that began in the groove, only what came since counts: from the first floor read wholly without it
+    const floors = this.floors, last = floors.length - 1, alone = Math.max(0, this.since - FLOOR_SLOTS);
+    const climb = floor >= loud + CLIMB_LEVEL && CLIMBS.some(function (len) {
+      return climbs(floors, len) && floor - floors[last - Math.min(len - 1, alone)] >= CLIMB_FREE;
+    });
     this.rising = (climb || roll) && this.free >= FREE_SLOTS;
     if (this.value > 0) {
       this.top = Math.max(this.top, floor);

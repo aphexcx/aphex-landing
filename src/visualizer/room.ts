@@ -10,7 +10,7 @@ const FALL_HOPS = 4;       // on their mean over this many hops
 const FALL_DB = 6;         // a dry hat or click falls further than this in that time, a room's tail does not let it
 const FALLS_DRY = 0.01;    // the share of the time they are that far fallen: 0.03 and more on a dry track, under this in a room
 const FALLS_SEC = 300;     // over the last five minutes: a room does not change, and a long breakdown has no hats to tell by
-const FALLS_FIRST = 20;    // s of highs before it says anything
+const FALLS_FIRST = 90;    // s of highs before it says anything: a dry track can open on a pad, with nothing to fall
 const HEARD_DB = 20;       // counted only while the highs are this near their loud level: silence has no falls either
 const PULSE_SEC = 4;       // the bass's swell with the beat is read over about this long
 const PULSE_DB = 1;        // and is this deep (the amplitude of its once-a-beat part)
@@ -53,6 +53,15 @@ export class RoomPulse {
       this.c[i] += k * ((level - this.mean) * Math.cos(a) - this.c[i]);
       this.s[i] += k * ((level - this.mean) * Math.sin(a) - this.s[i]);
     }
+  }
+
+  /** The sound broke off: the bass's swell is read anew. The room is the same. */
+  broke(): void {
+    this.last = [];
+    this.tops = [];
+    this.mean = NaN;
+    this.c.fill(0);
+    this.s.fill(0);
   }
 
   /** Whether the sound comes with a room's tail. */
