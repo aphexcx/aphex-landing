@@ -1124,8 +1124,9 @@ void main() {
       vec3 fold = vec3(sin(q.x + 1.7 * sin(q.y * 1.3 + q.z)), 0.35 * sin(q.y * 2.1 + q.x), sin(q.z + 1.9 * sin(q.y * 1.1 - q.x)));
       N = normalize(N + fold * 0.3 * nearBy);
     } else if (vL.w > 3.5) {
-      // a flag: a white cross in its colour
-      alb = mix(alb, vec3(0.8), max(step(abs(vQ.x - 0.36), 0.07), step(abs(vQ.y - 0.5), 0.1)));
+      // a flag: two white chevrons on its colour (nobody's country)
+      float v = vQ.x + abs(vQ.y - 0.5) * 0.7;
+      alb = mix(alb, vec3(0.8), max(step(abs(v - 0.42), 0.07), step(abs(v - 0.78), 0.07)));
       nearBy = 0.0;
     } else if (vL.w > 2.5) {
       // a beach ball: six panels, every other one white, and its caps
@@ -1230,7 +1231,7 @@ void main() {
   if (band) vCol = bandLight(gBase.xz, gR) * (0.35 + 0.65 * gUp) * (2.4 + 11.0 * smoothstep(8.0, 45.0, z));
   else {
     float tw = 0.75 + 0.25 * sin(uTime * (0.6 + gR.x) + gR.z * 40.0);
-    vCol = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.9, 0.74), step(0.7, gR.w)) * tw * (1.5 + 2.2 * gR.x) * smoothstep(gQ.w, gQ.w + 0.06, uGlow.x * 0.86);
+    vCol = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.9, 0.74), step(0.7, gR.w)) * tw * (1.5 + 2.2 * gR.x) * (1.0 + 2.2 * uGlow.z * smoothstep(12.0, 45.0, z)) * smoothstep(gQ.w, gQ.w + 0.06, uGlow.x * 0.86);
   }
   float close = 1.0 - smoothstep(2.0, 9.0, z);               // one close by must not outshine the sign
   halo *= 1.0 - 0.5 * close;
