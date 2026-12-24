@@ -70,6 +70,7 @@ const KEYS = [
   'speed', 'surf',           // units a beat; 0 over the moon, 1 on the ring
   'lx', 'ly', 'lw', 'lit', 'float', // the logo: where on the screen (half heights), how wide (share of the screen), its light, how freely it drifts
   'bob',                     // how far we rise and sink (share of the height)
+  'wake',                    // how dark its own entrance begins: the page holds that beginning for as long as the hand-over takes
 ] as const;
 type Key = typeof KEYS[number];
 export type Look = Record<Key, number>;
@@ -89,10 +90,10 @@ const REST: Look = {
   ring: 0, ringIn: 1.38, ringOut: 2.15, sweep: 1, ring2: 0, sweep2: 1,
   haze: 0.9, stars: 0.5, nebula: 0.45, bars: 1, planet: 1, heat: 0.25,
   river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, jets: 1, lift: 0, quake: 0, speed: 5, surf: 0,
-  lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06,
+  lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06, wake: 0.6,
 };
 const CHAPTER: Record<Chapter, Partial<Look>> = {
-  intro: { jets: 0, py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
+  intro: { wake: 0, jets: 0, py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
   groove: {},
   breakdown: { jets: 0, lh: Math.log(52), pitch: -0.19, fov: 58, px: -70, py: 235, haze: 0.75, stars: 0.95, nebula: 0.9, bars: 0, heat: 0.35, grid: 0.22, pulse: 0.12, dust: 1,
     lift: 0.13, speed: 1.1, lx: 0, ly: 0.04, lw: 0.24, lit: 0.5, float: 1, bob: 0.3 },
@@ -201,12 +202,12 @@ export const SEEK = 3;
 function left(x: number): number { const t = 1 - clamp01(x); return t * t * t * (1 + 3 * (1 - t) + 6 * (1 - t) * (1 - t)); }
 
 /**
- * How far night has fallen: its own exit, or its own entrance played backwards. 0 while no own move of its plays (also on
+ * How far night has fallen: its own exit, or its own entrance played backwards from `wake`. 0 while no own move of its plays (also on
  * a frame without the change fields, or a broken one). A pure function of the frame, so a change that runs back runs the
  * picture back with it.
  */
-export function nightOf(f: Frame): number {
-  const n = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
+export function nightOf(f: Frame, wake = 1): number {
+  const n = !f.own ? 0 : f.exit > 0 ? f.exit : (1 - f.arrive) * wake;
   return n > 0 ? Math.min(1, n) : 0;
 }
 
@@ -1271,7 +1272,7 @@ export class ChillwavePlanet implements Scene {
     this.lastVariant = f.variant;
     this.hit = s.chapter === 'drop' ? Math.max(0, now.beatsIn) : Math.min(99, this.hit + beats);
 
-    const night = nightOf(f), day = 1 - night, pulse = a.beat * a.intensity;
+    const night = nightOf(f, L.wake), day = 1 - night, pulse = a.beat * a.intensity;
     // ---- Ways and turns: they add up, and wrap where every reader of them repeats ----
     const push = (1 - Math.pow(1 - a.beatPhase, 3) - a.beatPhase) * Math.min(1, a.intensity); // a shove on the beat
     const way = L.speed * beats;

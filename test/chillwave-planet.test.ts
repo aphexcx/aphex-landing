@@ -497,7 +497,10 @@ for (const [name, change] of WAYS) for (const ch of CHAPTERS) test('Chillwave Pl
     i++;
   } });
   assert.equal(i, n);
-  assert.ok(dark > 0.9, 'night fell: ' + dark);
+  // the page holds an entrance's first frame through the whole hand-over: the show is seen from there on, and an intro whole
+  if (name === 'its exit') assert.ok(dark > 0.9, 'night fell: ' + dark);
+  else if (ch === 'intro') assert.equal(dark, 0, 'the descent is its own entrance');
+  else assert.ok(dark > 0.4 && dark < 0.65, 'half a night: ' + dark);
 });
 
 test('Chillwave Planet: the page\'s warm-up leaves it unentered: its first real frame is a fresh show\'s', function () {
