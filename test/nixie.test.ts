@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  climb, DIGITS, emptyLook, Face, faceOf, LETTER_X, Look, LOOK_KEYS, lookOf, MOVES, nixie, NixieDriver, PowerStyle,
+  climb, DIGITS, emptyLook, Face, faceOf, FZ, LETTER_X, Look, LOOK_KEYS, lookOf, MOVES, nixie, NixieDriver, PowerStyle,
   TubePower, tubePower, tubeStrike,
 } from '../src/visualizer/scenes/nixie';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
@@ -90,7 +90,7 @@ test('a whole track with two breakdowns: every number stays a number, in the ran
 
 test('any chapter follows any other at any moment: nothing jumps, and only a drop cuts', function () {
   // the most one frame may move each number at 126 BPM (a share: 0.075)
-  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 75, fly: 0.3, gone: 2 };
+  const step: { [k: string]: number } = { px: 1.2, py: 0.9, pz: 1.4, tx: 1.2, ty: 1.2, tz: 7, fov: 1.8, roll: 0.02, rows: 36, fly: 0.3, gone: 2, wave: 0.12 };
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (const at of [0, 21]) {
     if (from === to) continue;
     const d = new NixieDriver(), a = audio(), f = frame(a), turn = 40 + 7 * 2.1;
@@ -198,11 +198,11 @@ test('nothing pops where a count comes round: the beat, the rows flown, the way 
   let was = -1, seam = 0;
   for (let n = 0; n < 600; n++) {
     a.beatPos = n / 26; a.beatPhase = a.beatPos % 1; a.beatIndex = Math.floor(a.beatPos); f.t = 1 + n / 60; f.travel = a.beatPos; f.story = story('peak', { beatsIn: 30 + a.beatPos, drops: 1 });
-    if (n === 100) (d as unknown as { scroll: number }).scroll = 3.8 * ROUND - 3;
+    if (n === 100) (d as unknown as { scroll: number }).scroll = FZ * ROUND - 3;
     d.update(f);
-    const v = d.uniforms.uNxField.value, at = v.x * 3.8 + v.y;
-    assert.ok(v.y >= 0 && v.y < 3.8 + 1e-6 && v.x >= 0 && v.x < ROUND);
-    if (n > 101) { const step = (at - was + 3.8 * ROUND) % (3.8 * ROUND); assert.ok(step >= 0 && step < 1, 'the field leaps by ' + step); if (at < was) seam++; }
+    const v = d.uniforms.uNxField.value, at = v.x * FZ + v.y;
+    assert.ok(v.y >= 0 && v.y < FZ + 1e-6 && v.x >= 0 && v.x < ROUND);
+    if (n > 101) { const step = (at - was + FZ * ROUND) % (FZ * ROUND); assert.ok(step >= 0 && step < 1, 'the field leaps by ' + step); if (at < was) seam++; }
     was = at;
   }
   assert.equal(seam, 1, 'the seam was crossed');
@@ -214,6 +214,102 @@ test('a returning scene shows what a fresh one shows, also when the director doe
   play(d, [['intro', 3]], function () { /* */ });
   let n = 0;
   play(d, [['peak', 10]], function () { assert.equal(snap(d), twin[n], 'frame ' + n); n++; });
+});
+
+/** Plays a list of story positions, one a frame, through a driver; `look` sees each frame. */
+function dj(d: NixieDriver, at: Array<[Chapter, number, number, Chapter | null]>, len: number, look: (i: number) => void, mic = false): void {
+  const a = audio(), f = frame(a);
+  a.intensity = 1;
+  at.forEach(function ([c, b, drops, from], i) {
+    const pos = 100 + i * 0.038;
+    a.beatPos = pos; a.beatIndex = Math.floor(pos); a.beatPhase = pos % 1; a.beat = Math.exp(-a.beatPhase * 5);
+    f.t = 1 + i / 60; f.travel = pos; f.variant = 3;
+    f.story = story(c, { beatsIn: b, p: Math.min(1, b / len), beatsLeft: mic ? null : Math.max(0, len - b), toDrop: !mic && c === 'build' ? Math.max(0, len - b) : null, drops, from });
+    d.update(f);
+    assert.equal(notNumbers(d), '', c + ' at ' + b);
+    look(i);
+  });
+}
+/** The most one frame may move what is seen, outside a drop's own first beat. */
+const STEP: { [k: string]: number } = { px: 1.6, py: 1.2, pz: 1.8, tx: 1.6, ty: 1.8, tz: 14, fov: 2.6, roll: 0.03, rows: 75, fly: 0.5, gone: 5, wave: 0.2 };
+function noStep(d: NixieDriver, was: Look | null, name: string): Look {
+  const now = Object.assign({}, d.look);
+  if (was) for (const k of LOOK_KEYS) assert.ok(Math.abs(now[k] - was[k]) <= (STEP[k] || 0.1), name + ': ' + k + ' steps from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3));
+  return now;
+}
+test('a jump inside a chapter, a cue into the middle of a drop, a second drop out of the first: it glides', function () {
+  const rows: Array<[string, [Chapter, number, number], [Chapter, number, number]]> = [
+    ['the breakdown, beat 2 to 10', ['breakdown', 2, 0], ['breakdown', 10, 0]], ['the intro, beat 5 to 20', ['intro', 5, 0], ['intro', 20, 0]],
+    ['the build, beat 2 to 28', ['build', 2, 0], ['build', 28, 0]], ['the first peak to the second', ['peak', 20, 1], ['peak', 20, 2]],
+    ['the groove into the middle of a drop', ['groove', 20, 0], ['drop', 7, 1]], ['the peak back into the drop', ['peak', 8, 1], ['drop', 8, 1]],
+    ['the first breakdown to the second', ['breakdown', 30, 0], ['breakdown', 30, 1]],
+  ];
+  for (const mic of [false, true]) for (const [name, a, b] of rows) {
+    const d = new NixieDriver(), at: Array<[Chapter, number, number, Chapter | null]> = [];
+    for (let i = 0; i < 40; i++) at.push([a[0], a[1] + i * 0.038, a[2], null]);
+    for (let i = 0; i < 240; i++) at.push([b[0], b[1] + i * 0.038, b[2], a[0] === b[0] ? null : a[0]]);
+    let was: Look | null = null;
+    dj(d, at, 32, function (i) { was = noStep(d, was, name + ', frame ' + (i - 40)); }, mic);
+  }
+});
+test('loops of half a beat to sixteen in every chapter, also over the line to the next: no step, no strobe, and it comes to rest', function () {
+  const next: { [c: string]: Chapter } = { intro: 'groove', groove: 'breakdown', breakdown: 'build', build: 'drop', drop: 'peak', peak: 'breakdown', outro: 'outro' };
+  for (const c of CHAPTERS) for (const loop of [0.5, 1, 2, 4, 16]) for (const over of [0, 0.5]) {
+    // the loop ends `over` of its length past the chapter's end
+    const d = new NixieDriver(), at: Array<[Chapter, number, number, Chapter | null]> = [], len = 24, end = len - 0.01 + loop * over;
+    const put = function (b: number): void { const past = b >= len; at.push([past ? next[c] : c, past ? b - len : b, c === 'peak' || c === 'drop' || (past && next[c] === 'drop') ? 1 : 0, past ? c : null]); };
+    for (let b = end - loop - 2; b < end; b += 0.038) put(b);
+    for (let n = 0; n < 12; n++) for (let b = end - loop; b < end; b += 0.038) put(b);
+    let was: Look | null = null, hits = 0, last = -99, flash = 0;
+    dj(d, at.slice(0, 1500), len, function (i) {
+      const s = at[i], name = c + ', a loop of ' + loop + (over ? ' over its end' : '') + ', frame ' + i, now = d.uniforms.uNxFlash.value;
+      if (s[0] === 'drop' && s[1] < 1) was = Object.assign({}, d.look); else was = noStep(d, was, name);
+      if (now > flash + 0.2) { hits++; assert.ok(i - last >= 119, name + ': two flashes in ' + (i - last) + ' frames'); assert.ok(s[0] === 'drop' && s[1] < 0.3, name + ': a flash with no hit under it'); last = i; }
+      flash = now;
+    });
+    if (c !== 'build' && c !== 'drop') assert.equal(hits, 0, c + ': a flash');
+  }
+});
+test('the race runs as fast at any place in the track, and the breath before the drop is let out in a loop', function () {
+  const counts = [64, 1024, 5000].map(function (from) {
+    const d = new NixieDriver(), a = audio(), f = frame(a);
+    let turns = 0, was = -1;
+    for (let n = 0; n < 480; n++) {
+      const b = n / 28;
+      a.beatPos = from + b; a.beatIndex = Math.floor(a.beatPos); a.beatPhase = a.beatPos % 1; f.t = 1 + n / 60; f.travel = a.beatPos;
+      f.story = story('build', { beatsIn: b, p: b / 32, beatsLeft: 32 - b });
+      d.update(f);
+      const x = d.uniforms.uNxFace.value[2].x;
+      if (x !== was) turns++;
+      was = x;
+    }
+    return turns;
+  });
+  for (const n of counts) assert.ok(Math.abs(n - counts[0]) <= 3 && n > 60, 'numbers in seventeen beats: ' + counts.join(', '));
+  const d = new NixieDriver(), at: Array<[Chapter, number, number, Chapter | null]> = [];
+  for (let b = 28; b < 32; b += 0.038) at.push(['build', b, 0, 'groove']);
+  const first = at.length;
+  for (let k = 0; k < 6; k++) for (let b = 31; b < 32; b += 0.038) at.push(['build', b, 0, 'groove']);
+  let least = 1;
+  dj(d, at, 32, function (i) { const l = d.uniforms.uNxField.value.w; if (i < first) least = Math.min(least, l); });
+  assert.ok(least < 0.15, 'no breath before the drop: ' + least);
+  assert.ok(d.uniforms.uNxField.value.w > 0.9, 'the loop holds its breath: ' + d.uniforms.uNxField.value.w);
+});
+test('from one chapter to the next the numbers roll, and a tube waits for its turn', function () {
+  const d = new NixieDriver();
+  let was = [0, 0, 0, 0, 0], leaps = 0;
+  play(d, [['groove', 32], ['breakdown', 8]], function (f) {
+    const now = d.uniforms.uNxFace.value.map(function (v) { return v.z < 0.5 ? v.y : v.x; }); // what is seen
+    if (f.story.chapter === 'breakdown' && f.story.beatsIn < 0.04) leaps = now.filter(function (x, i) { return x !== was[i]; }).length;
+    was = now;
+  });
+  assert.ok(leaps <= 1, leaps + ' tubes change on the line');
+  // tube 5's turn comes a fifth of a beat into the beat: till then it shows what it showed
+  const g = story('groove');
+  for (let b = 0; b < 64; b++) {
+    if (b % 4 === 0 && face(g, b + 0.9, 0, 4).now === 14) continue; // it lands on its letter in this beat: that begins at once
+    const before = face(g, b - 0.02, 0, 4), at = face(g, b + 0.1, 0, 4); assert.equal(at.mix < 0.5 ? at.was : at.now, before.now, 'beat ' + b);
+  }
 });
 
 test('a chapter of two beats or of ten minutes, a build that never says how long it is: the picture stands', function () {
@@ -249,7 +345,7 @@ test('the lab is gone after the drop, in the outro there are stars for the board
   const at = function (c: Chapter, b: number, drops: number): Look { return lookOf(story(c, { beatsIn: b, p: 0.5, beatsLeft: 20, drops }), 0, emptyLook()); };
   for (const b of [0, 5, 15]) { const l = at('drop', b, 1); assert.ok(l.lab === 0 && l.wall === 0 && l.world === 1 && l.word === 1 && l.wide > 0.9, 'the drop at ' + b); }
   const p = at('peak', 100, 1);
-  assert.ok(p.lab === 0 && p.world === 1 && p.word === 1 && p.rows > 300 && p.wave === 1);
+  assert.ok(p.lab === 0 && p.world === 1 && p.word === 1 && p.rows > 300 && p.wave >= 1 && p.wide > 0.8);
   const o = at('outro', 200, 1);
   assert.ok(o.bench === 1 && p.bench === 0 && o.wall === 0 && o.stars === 1 && o.lab > 0.3 && o.glow > 0.3 && o.glow < 0.6 && o.hero === 1);
   assert.equal(at('groove', 40, 0).wall, 1);
@@ -273,7 +369,7 @@ test('the logo is small on the bench and as wide as the screen at the drop', fun
   play(d, [['groove', 8], ['drop', 16]], function (f) { if (f.story.chapter === 'drop') assert.ok(d.uniforms.uNxFar.value.w >= 0.9); });
 });
 
-function face(s: Story, beat: number, race: number, i: number): Face { return faceOf(s, beat, race, i, { now: 0, was: 0, mix: 0, blur: 0, hit: 0 }); }
+function face(s: Story, beat: number, race: number, i: number): Face { return faceOf(s, beat, race, i, { now: 0, was: 0, mix: 0, blur: 0, hit: 0 }, beat * 8); }
 const FIVE = [0, 1, 2, 3, 4];
 test('in the groove the tubes find the logo a letter at a time, and in every eighth bar the word stands', function () {
   const g = story('groove'), stands = function (beat: number): boolean[] { return FIVE.map(function (i) { return face(g, beat, 0, i).now === 10 + i; }); };
@@ -458,7 +554,12 @@ test('every letter looks the logo field up inside its texture', function () {
   assert.ok(v1 <= 1 - halfTexelV && 1 - v1 >= halfTexelV);
   for (const [name, src] of shaders()) {
     const looks = calls(src, 'textureLod').concat(calls(src, 'texture2D')).filter(function (a) { return a[0] === 'uSdf'; }).length;
-    assert.equal(looks, src.indexOf('float letterSd(') >= 0 ? 1 : 0, name + ': the logo field is read in letterSd alone');
+    // letterSd, and the field's tubes that keep off the word in the sky
+    const word = calls(src, 'clamp').filter(function (a) { return a[0] === 'q' && a[1] === 'vec2(-0.998, -0.246)' && a[2] === 'vec2(0.998, 0.246)'; }).length;
+    assert.equal(looks, (src.indexOf('float letterSd(') >= 0 ? 1 : 0) + word, name + ': the logo field is read where its place is clamped');
+  }
+  assert.ok(0.998 * 0.5 + 0.5 <= 1 - halfTexelU && 0.246 * 2 + 0.5 <= 1 - halfTexelV);
+  {
   }
 });
 
