@@ -476,7 +476,7 @@ vec3 sky(vec3 rd) {
   }
   // ---- the pillar's light on the whole sky, and the bang: a ball of light out of the crater ----
   float ax = abs(az), blast = length(vec2(az, rd.y - 0.24));
-  col += (white(uPale, 0.5) * 2.2 * exp(-blast * blast * 34.0) + white(uWarm, 0.3) * 1.1 * exp(-blast * 3.6)) * uWay.x * uWay.x;
+  col += (white(uPale, 0.5) * 2.2 * exp(-blast * blast * 34.0) + white(uWarm, 0.35) * 2.0 * exp(-blast * 2.6)) * uWay.x * uWay.x;
   col += white(uWarm, 0.25) * uHeat.y * (0.10 * exp(-ax * 3.6) + 0.30 * exp(-ax * 11.0));
   // ---- three ranges of hills along the horizon ----
   float px = fwidth(rd.y) + 1e-5;
