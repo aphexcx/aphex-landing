@@ -140,6 +140,7 @@ test('a stopped deck that is searched through tells no story', function () {
   r.run(4);
   const said = trace(r);
   a.playing = false;
-  for (let i = 0; i < 18; i++) { r.run(0.1); a.ms = ms(first('drop') - 2 + i / 4); } // jogged over the drop
+  r.run(0.4); // the player has said that it stands
+  for (let i = 0; i < 14; i++) { r.run(0.1); a.ms = ms(first('drop') - 2 + i / 4); } // jogged over the drop
   assert.deepEqual([r.drops.length, said], [0, ['Horizon peak']]);
 });
