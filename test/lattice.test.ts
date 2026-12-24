@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COUNT, girders, Lattice, lattice, slab } from '../src/visualizer/scenes/lattice';
+import { COUNT, girders, Lattice, lattice, SHARES, slab } from '../src/visualizer/scenes/lattice';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -120,9 +120,7 @@ function eye(s: Lattice): THREE.Vector3 { return s.camera.position.clone(); }
 
 for (const to of CHAPTERS) {
   test('Lattice: ' + to + ' can follow any chapter: no jump of the camera or the logos on the way, and the same picture in the end', function () {
-    const plain = fresh();
     const LEN = 48;
-    for (let i = 0; i < 40 / STEP; i++) plain.update(at([['intro', 20.5], [to, LEN]], 20.5 + i * STEP));
     for (const before of CHAPTERS) {
       if (before === to) continue;
       const s = fresh();
@@ -145,11 +143,14 @@ for (const to of CHAPTERS) {
           assert.ok(far < 8, before + ' to ' + to + ': logo ' + which + ' moves ' + far.toFixed(2) + ' in a frame at beat ' + b.toFixed(2));
         }
         last = now;
+        // what is shown on the way lies between the two chapters: no light below nothing or over the top, no camera through the logo
+        SHARES.forEach((k) => assert.ok(s.now[k] >= 0 && s.now[k] <= 1, before + ' to ' + to + ': number ' + k + ' is ' + s.now[k] + ' at beat ' + b.toFixed(2)));
+        assert.ok(now.eye.length() > 13, before + ' to ' + to + ': ' + now.eye.length().toFixed(1) + ' from the big logo at beat ' + b.toFixed(2));
       }
       assert.deepEqual(broken(s), []);
-      for (let b = 20.5 + 12; b < 20.5 + 47.9; b += 0.1) s.update(at(track, b, {}, 0.1 * 60 / BPM));
+      for (let b = 20.5 + 12; b < 20.5 + 47.9; b += 0.25) s.update(at(track, b, {}, 0.25 * 60 / BPM));
       const p = fresh();
-      for (let b = 20.5; b < 20.5 + 47.9; b += 0.1) p.update(at([[before, 20.5], [to, LEN]], b, {}, 0.1 * 60 / BPM));
+      for (let b = 20.5; b < 20.5 + 47.9; b += 0.25) p.update(at([[before, 20.5], [to, LEN]], b, {}, 0.25 * 60 / BPM));
       assert.ok(eye(s).distanceTo(eye(p)) < 0.4, before + ' to ' + to + ': the camera ends where the chapter wants it');
       for (const k of ['uAir', 'uHero', 'uBore', 'uChamb']) {
         const x = uniforms(s)[k].value.toArray() as number[], y = uniforms(p)[k].value.toArray() as number[];
@@ -227,6 +228,96 @@ test('Lattice: a whole track, with a second breakdown and drop: nothing in the c
   }
 });
 
+test('Lattice: a DJ loops the last beats of a build: it holds its breath, and nothing runs back or piles up', function () {
+  const s = fresh();
+  const track: Track = [['breakdown', 32], ['build', 32], ['drop', 16]];
+  let b = 20, last: THREE.Vector3 | null = null;
+  const go = (to: number, look: (where: string) => void): void => { for (; b < to; b += STEP) { s.update(at(track, b, { audio: at(track, music).audio, t: music * 60 / BPM })); music += STEP; look('beat ' + b.toFixed(2)); } };
+  let music = 20;
+  const steady = (where: string): void => {
+    const e = eye(s);
+    if (last) assert.ok(e.distanceTo(last) < 3.2, where + ': the camera moves ' + e.distanceTo(last).toFixed(2) + ' in a frame');
+    last = e;
+  };
+  go(63.9, steady);
+  const near = eye(s).length();
+  for (let n = 0; n < 8; n++) {
+    b = 61.9;
+    go(63.9, (where) => { steady('loop ' + n + ', ' + where); assert.ok(eye(s).length() < near + 0.5, 'loop ' + n + ': it does not back out of the mouth: ' + eye(s).length().toFixed(1)); });
+  }
+  go(66, () => { /* the drop is a cut */ });
+  assert.deepEqual(broken(s), []);
+  const plain = fresh();
+  for (let x = 62; x < 66; x += STEP) plain.update(at(track, x));
+  assert.ok(Math.abs(eye(s).length() - eye(plain).length()) < 0.5, 'and drops as ever');
+  // chapters two beats long
+  const quick: Track = [['outro', 8], ['build', 2], ['drop', 2], ['breakdown', 2], ['build', 2], ['drop', 2], ['peak', 2], ['intro', 2], ['groove', 8]];
+  const q = fresh();
+  for (let x = 4; x < 28; x += STEP) { q.update(at(quick, x)); assert.deepEqual(broken(q), [], 'at beat ' + x); assert.ok(eye(q).length() > 13 && eye(q).length() < 140); }
+});
+
+test('Lattice: what has its place in a bar or a phrase counts on the music\'s bars, which a drop sets anew, not on the beats since the start', function () {
+  for (const chapter of ['groove', 'peak', 'breakdown'] as Chapter[]) {
+    const one = fresh(), other = fresh(), track: Track = [[chapter, 64]];
+    for (let b = 10; b < 14; b += STEP) {
+      const f = at(track, b), g = at(track, b);
+      Object.assign(g.audio, { beatPos: f.audio.beatPos + 5 });       // the same bar and phrase, five beats more on the free clock
+      one.update(f); other.update(g);
+    }
+    assert.deepEqual(snap(other), snap(one), chapter);
+  }
+});
+
+test('Lattice: a returning scene shows what a new one shows, also when the page brings it back without enter()', function () {
+  const back = fresh(), track: Track = [['intro', 12], ['groove', 12], ['breakdown', 12], ['build', 8], ['drop', 16], ['peak', 12], ['outro', 12]];
+  for (let b = 0; b < 84; b += 0.25) back.update(at(track, b, {}, 0.25 * 60 / BPM));
+  for (const [first, change] of [['intro', {}], ['peak', {}], ['build', { arrive: 0.3, own: true, moment: 'phrase', moveBeats: 3 }]] as Array<[Chapter, Partial<Frame>]>) {
+    const anew = fresh(), t2: Track = [[first, 32]];
+    for (let b = 0.2; b < 3; b += STEP) {
+      const f = at(t2, b, change);
+      f.story.entered = b === 0.2;
+      f.t -= 0.2 * 60 / BPM;
+      back.update(f); anew.update(f);
+      assert.deepEqual(snap(back), snap(anew), first + ' at beat ' + b.toFixed(2));
+    }
+  }
+});
+
+test('Lattice: nothing pops where a count comes round again: hours of flight, the rows, the dust', function () {
+  const s = fresh();
+  const inner = s as unknown as { scroll: number };
+  const track: Track = [['groove', 64]];
+  s.update(at(track, 3));
+  inner.scroll = 64 * 22 * 25 - 1 + 0.1;                     // a layer before it wraps
+  const dust = (): number => (uniforms(s).uDust.value as THREE.Vector3).x;
+  let pos = s.pos.slice(), size = s.size.slice(), d = dust(), wrapped = false, was = inner.scroll;
+  for (let b = 3 + STEP, n = 0; b < 6; b += STEP, n++) {
+    s.update(at(track, b));
+    wrapped = wrapped || inner.scroll < was; was = inner.scroll;
+    if (n > 2) {
+      for (let i = 0; i < COUNT; i += 3) if (size[i] > 0.1 && s.size[i] > 0.1) assert.ok(Math.abs(s.pos[i * 3 + 2] - pos[i * 3 + 2]) < 2, 'a logo moves ' + (s.pos[i * 3 + 2] - pos[i * 3 + 2]) + ' at beat ' + b);
+      const m = Math.abs(dust() - d) % 60;
+      assert.ok(Math.min(m, 60 - m) < 2, 'the dust moves ' + m);
+    }
+    pos = s.pos.slice(); size = s.size.slice(); d = dust();
+  }
+  assert.ok(wrapped, 'it came round');
+  const r = fresh(), rows: Track = [['outro', 200]];
+  pos = r.pos.slice(); size = new Float32Array(COUNT);
+  let rounds = 0;
+  for (let b = 30; b < 80; b += STEP * 2) {
+    r.update(at(rows, b, {}, 2 / 60));
+    const again = r.pos[2] < pos[2] ? 4 * 61 : 0;             // the rows come round by two: each logo stands where the one two rows on stood
+    if (again) rounds++;
+    for (let i = 0; i + again < COUNT; i += 3) {
+      const j = i + again;
+      if (size[j] > 0.1 && r.size[i] > 0.1) assert.ok(Math.hypot(r.pos[i * 3] - pos[j * 3], r.pos[i * 3 + 1] - pos[j * 3 + 1], r.pos[i * 3 + 2] - pos[j * 3 + 2]) < 0.5, 'a seat moves at beat ' + b);
+    }
+    pos = r.pos.slice(); size = r.size.slice();
+  }
+  assert.ok(rounds > 0, 'the rows came round');
+});
+
 test('Lattice: small through the story, as wide as the screen at the drop, whatever the screen', function () {
   for (const [w, h] of [[1920, 1080], [3840, 1080], [1024, 768]]) {
     const share = (track: Track, b: number): number => {
@@ -267,8 +358,11 @@ test('Lattice moves: its own exit and entrances, as the page plans them', functi
   assert.ok(drop.inOwn && drop.style === 'cut' && drop.beats <= 1, 'a drop: the cut on the kick, its own entrance inside the beat');
   for (const m of ['return', 'phrase'] as Moment[]) {
     const p = plan(m, OTHER, s, rnd, null);
-    assert.ok(p.inOwn && p.style === 'fade' && p.beats === 4, m + ': a fade and its own entrance, one bar in all');
+    assert.ok(p.inOwn && p.style === 'fade' && p.into === 3 && p.beats === (m === 'return' ? 4 : 8), m + ': a fade and its own entrance, in whole bars');
   }
+  const on = plan('phrase', s, OTHER, rnd, null);
+  assert.ok(on.outOwn && on.out === out.out && on.outMoment === 'break', 'between two tracks: the same great exit');
+  assert.deepEqual(s.story, { drop: 'own' }, 'it tells its own story, its drop included');
 });
 
 for (const chapter of CHAPTERS) {
