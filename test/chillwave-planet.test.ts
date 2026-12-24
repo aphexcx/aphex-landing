@@ -284,6 +284,18 @@ test('Chillwave Planet: nothing that is seen switches in one frame, but at a dro
   }
 });
 
+test('Chillwave Planet: a deck jumps out of the middle of a drop: the water goes with it and never flashes back', function () {
+  const s = show();
+  const beat = play(s, 'drop', 0, 5, { length: 16 });
+  let flood = (s.uniforms.uFlood.value as THREE.Vector4).y, jets = 0;
+  play(s, 'groove', beat, 20, { length: 64, variant: function (b) { return Math.floor(b / 4); }, each: function (at) { // (phrases come quickly here)
+    const w = (s.uniforms.uFlood.value as THREE.Vector4).y, j = (s.uniforms.uJet.value as THREE.Vector2).y;
+    assert.ok(w <= flood + 1e-9, 'at ' + at.toFixed(2)); flood = w;
+    assert.ok(Math.abs(j - jets) < 0.06, 'the fountains come back gently, at ' + at.toFixed(2) + ': ' + jets + ' to ' + j); jets = j;
+  } });
+  assert.ok(flood === 0 && jets > 0.5);
+});
+
 test('Chillwave Planet, a second drop: the river goes to the second ring from the first frame on, and a ring never unwinds as it comes', function () {
   const s = show();
   let beat = play(s, 'peak', 0, 8, { more: { drops: 1 } });

@@ -1232,6 +1232,8 @@ export class ChillwavePlanet implements Scene {
   private spin = 0;
   private hit = 99;        // beats since the drop's hit
   private back = 1;        // the stones' size as they come back after a drop
+  private poured = 0;      // how much of the river in the air is drawn
+  private calm = 1;        // how far the fountains are back after it
   private star = 9; private starSeed = 0;
   private sheen = 0;
   private aspect = 16 / 9;
@@ -1348,7 +1350,7 @@ export class ChillwavePlanet implements Scene {
       KEYS.forEach((k) => { this.held[k] = L[k] = to[k]; });
       this.roll = 0; this.side = riverX(0); this.run = this.rise = this.fall = this.drift = this.ringRun = this.turned = this.tumble = 0; this.spin = 0.6;
       this.hit = 99;
-      this.star = 9; this.starSeed = 0; this.back = 1;
+      this.star = 9; this.starSeed = 0; this.back = 1; this.poured = 0; this.calm = 1;
     } else {
       const turn = f.variant !== this.lastVariant && (s.chapter === 'groove' || s.chapter === 'peak');
       if (!same || turn || sought) {
@@ -1453,8 +1455,11 @@ export class ChillwavePlanet implements Scene {
     u.uDust.value.set(L.dust * swap, L.sand * swap, L.rain * swap, L.speed * bps * (onRing ? 3 : 1));
     u.uFlow.value.set(this.rise, this.fall, this.drift * (onRing ? 4 : 1), onRing ? 1 : 0);
     // the river in the air
-    const flood = this.hit < 15 ? smooth(15, 12.5, this.hit) * (s.chapter === 'drop' ? 1 : smooth(3, 0, this.gone)) : 0;
-    const jets = L.jets * (1 - L.surf) * Math.min(1, a.intensity * 1.3) * smooth(60, 25, h) * day;
+    // (a deck that leaves a drop in its middle takes the water with it, over three beats; the fountains wait for that)
+    this.poured = s.chapter === 'drop' ? 1 : Math.max(0, this.poured - beats / 3);
+    const flood = smooth(15, 12.5, this.hit) * this.poured;
+    this.calm = flood >= 0.01 ? 0 : Math.min(1, this.calm + beats / 2);
+    const jets = L.jets * (1 - L.surf) * Math.min(1, a.intensity * 1.3) * smooth(60, 25, h) * this.calm * day;
     u.uJet.value.set(a.barPhase * 4, jets);
     this.sheets.visible = flood > 0.001;
     this.walls.visible = flood > 0.001 && this.hit < 7.5; // the last of them has let go by then
