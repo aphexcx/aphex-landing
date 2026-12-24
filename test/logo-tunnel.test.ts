@@ -490,6 +490,23 @@ test('Logo Tunnel: where we see out, up is up: however the groove has rolled the
   assert.ok(rolled > 2.5, 'the groove did roll it: ' + rolled);
 });
 
+test('Logo Tunnel: cued into the middle of a chapter, the scene is there within two beats; walked into, it takes its time', function () {
+  const bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const after = function (beats: number, inn: number): number { // how far the breakdown has come over a groove
+    const s = pinned();
+    for (let beat = 0; beat < 16; beat += per) s.update(at(bpm, beat, dt, { story: told('groove', beat, 64) }));
+    for (let b = 0; b < beats; b += per) s.update(at(bpm, 16 + b, dt, { story: told('breakdown', inn + b, 96) }));
+    return lookNow(s).glass;
+  };
+  assert.ok(after(2.1, 40) > 0.999, 'cued: ' + after(2.1, 40));
+  assert.ok(after(2.1, 0) < 0.2, 'walked into: ' + after(2.1, 0));
+  // and the whales are where that beat of the breakdown has them
+  const s = pinned();
+  for (let beat = 0; beat < 8; beat += per) s.update(at(bpm, beat, dt, { story: told('groove', beat, 64) }));
+  for (let b = 0; b < 4; b += per) s.update(at(bpm, 8 + b, dt, { story: told('breakdown', 48 + b, 96) }));
+  assert.ok(Math.abs((s as unknown as { swimBy: number }).swimBy - 52) < 0.2);
+});
+
 // ---- What a live set does to a show ----
 
 /** The music's clock where the bars were set anew: beat `beat` of beatPos is beat `count` of the phrase count (a.beatIndex). */

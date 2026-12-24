@@ -55,7 +55,7 @@ uniform vec3 uCamPos;
 uniform mat3 uCamRot;
 uniform float uTanHalf, uDist;
 uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze, uCSea, uCRay;
-uniform sampler2D uNoise;   // r and g: two fields of soft noise, b: white noise; it repeats
+uniform sampler2D uNoise;   // r and g: two fields of soft noise; it repeats
 // Its own exit and entrance. uPow: how dark (x), the flare where the lights come on (y), how far the light behind
 // the logo opens (z), the power left beyond the front (w); (0, 0, 0, 1) while it simply plays. uPowFront: the depth
 // ahead of the camera where the dark ends, and how soft its edge is. uPowSun: the light's size (1 while it plays).
@@ -100,6 +100,7 @@ const QUAD_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(p
 // ---- The world outside: the deep sea, and after the drop the open light -------------------------------------------
 const OUTSIDE_FRAG = /* glsl */ `
 uniform float uSea, uAir, uRush, uDusk, uDepth;
+uniform sampler2D uHills;   // the seabed's height, 0..1, round and smooth; it repeats
 varying vec2 vUv;
 
 const vec3 SUNWARD = vec3(0.281, 0.899, 0.337);   // where the light falls from
@@ -109,12 +110,10 @@ vec3 seabed(vec3 rd) {
   float H = mix(60.0, 9.5, uDepth);
   float k = H / max(-rd.y, 1e-3), h = 0.0;
   vec2 q = vec2(0.0);
-  for (int i = 0; i < 4; i++) {                       // (a few steps toward where the ray meets the hills)
+  for (int i = 0; i < 3; i++) {                       // (a few steps toward where the ray meets the hills)
     q = uCamPos.xz + rd.xz * k + vec2(0.0, uDist);
-    vec2 g = q * (2.0 / 256.0);                       // (four taps of a small copy: round hills, no fine noise in the lines)
-    h = (textureLod(uNoise, g + vec2(0.008, 0.004), 2.6).r + textureLod(uNoise, g + vec2(-0.004, 0.008), 2.6).r
-       + textureLod(uNoise, g + vec2(-0.008, -0.004), 2.6).r + textureLod(uNoise, g + vec2(0.004, -0.008), 2.6).r) * 2.9;
-    k = mix(k, max(H + 3.5 - h, 1.0) / max(-rd.y, 1e-3), 0.75);
+    h = textureLod(uHills, q * (2.0 / 256.0), 0.0).r * 11.6;
+    k = mix(k, max(H + 3.5 - h, 1.0) / max(-rd.y, 1e-3), 0.8);
   }
   // its lines of height, as on a chart: thin ones, and every fourth a strong one
   float c = h * 2.6, f = max(fwidth(c), 1e-4);
@@ -142,15 +141,14 @@ vec3 sea(vec3 rd, float jit) {
   col += uCRay * (s4 * s4 * 0.22 * (1.0 - 0.7 * d0) + s4 * s4 * s4 * s4 * s4 * s4 * 0.5);
   // shafts of light standing in the water
   float acc = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float t = 4.0 + (float(i) + jit) * 4.2;
+  for (int i = 0; i < 9; i++) {
+    float t = 4.0 + (float(i) + jit) * 5.6;
     vec3 p = uCamPos + rd * t;
     vec2 q = p.xz - SUNWARD.xz / SUNWARD.y * p.y + vec2(0.0, uDist);
-    float d = textureLod(uNoise, q * (4.0 / 256.0) + vec2(uTime * 0.004, 0.0), 0.0).r * 0.62
-            + textureLod(uNoise, q * (13.0 / 256.0) - vec2(uTime * 0.006, 0.0), 0.0).g * 0.38;
-    acc += ss(0.50, 0.74, d) * exp(-t * 0.026) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
+    float d = textureLod(uNoise, q * (5.0 / 256.0) + vec2(uTime * 0.004, 0.0), 0.0).r;
+    acc += ss(0.52, 0.80, d) * exp(-t * 0.026) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
   }
-  col += uCRay * acc * 0.17 * calm * (1.0 - 0.6 * d0) * (1.0 + 0.8 * uVocal);     // (a voice opens the light)
+  col += uCRay * acc * 0.24 * calm * (1.0 - 0.6 * d0) * (1.0 + 0.8 * uVocal);     // (a voice opens the light)
   if (d0 > 0.04 && rd.y < -0.03) col += seabed(rd) * ss(0.04, 0.6, d0) * ss(0.03, 0.16, -rd.y) * calm;
   return col;
 }
@@ -1241,7 +1239,7 @@ const BUILD_END = look({ pace: 8, shove: 0.35, dist: 2.95, size: 2.2, face: 0.7,
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
   ring: 1.15, ringR: 5.2, sunSize: 1.5, sun: 1.05, portal: 0, dust: 0, fov: 0.8, bend: 0.5, sway: 1, escort: 1, cross: 0, alive: 1.9, roll: 1, ground: 0.45, bloom: 0.66, split: 0.6 });
 const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, sun: 1.3, ring: 1.3, escort: 0, split: 0.3 }, PEAK);
-const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.3, air: 0.08, dusk: 0.08, depth: 0.15, motes: 1, streak: 0.04, wake: 0, ring: 0.7, soft: 1, ringR: 4.2,
+const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.3, air: 0.08, dusk: 0.08, motes: 1, streak: 0.04, wake: 0, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 1, ahead: 1, cross: 1, alive: 0.8, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
@@ -1315,7 +1313,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
     case 'outro': {
       // As long as it is held it winds down: the logo draws off a little, the light goes lower
       const l = look({}, OUTRO), low = smooth01(p);
-      l.dist += 1.5 * low; l.sea *= 1 - 0.35 * low; l.depth += 0.3 * low; l.air *= 1 - 0.6 * low;
+      l.dist += 1.5 * low; l.sea *= 1 - 0.35 * low; l.air *= 1 - 0.6 * low;
       return l;
     }
     default: {
@@ -1375,43 +1373,51 @@ const CROSS_HALF = 46;    // half the width of their way
  */
 export function endOn(c: number): number { return 1 - smooth01((Math.abs(c) - 0.7) / 0.13); }
 
-/** Soft noise that repeats: r and g two sums of octaves, b white. Made once, by arithmetic only. */
-let noiseTex: THREE.DataTexture | null = null;
-function noise(): THREE.DataTexture {
-  if (noiseTex) return noiseTex;
-  const N = 256;
-  let seed = 20261;
-  const rnd = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const data = new Uint8Array(N * N * 4);
-  const sum = [new Float32Array(N * N), new Float32Array(N * N)];
-  for (const f of sum) {
-    let amp = 0.5;
-    for (let P = 8; P <= 128; P *= 2, amp *= 0.5) {
-      const g = new Float32Array(P * P);
-      for (let i = 0; i < g.length; i++) g[i] = rnd() - 0.5;
-      const k = P / N;
-      for (let y = 0; y < N; y++) {
-        const gy = y * k, y0 = Math.floor(gy), v = smooth01(gy - y0), r0 = (y0 % P) * P, r1 = ((y0 + 1) % P) * P;
-        for (let x = 0; x < N; x++) {
-          const gx = x * k, x0 = Math.floor(gx), u = smooth01(gx - x0), c0 = x0 % P, c1 = (x0 + 1) % P;
-          f[y * N + x] += amp * mix(mix(g[r0 + c0], g[r0 + c1], u), mix(g[r1 + c0], g[r1 + c1], u), v);
-        }
+/** A sum of octaves of smooth noise on an N x N square that repeats, about -1..1; `from` cells a side at first, `to` at last. */
+function octaves(N: number, from: number, to: number, rnd: () => number): Float32Array {
+  const f = new Float32Array(N * N);
+  for (let P = from, amp = 0.5; P <= to; P *= 2, amp *= 0.5) {
+    const g = new Float32Array(P * P);
+    for (let i = 0; i < g.length; i++) g[i] = rnd() - 0.5;
+    const k = P / N;
+    for (let y = 0; y < N; y++) {
+      const gy = y * k, y0 = Math.floor(gy), v = smooth01(gy - y0), r0 = (y0 % P) * P, r1 = ((y0 + 1) % P) * P;
+      for (let x = 0; x < N; x++) {
+        const gx = x * k, x0 = Math.floor(gx), u = smooth01(gx - x0), c0 = x0 % P, c1 = (x0 + 1) % P;
+        f[y * N + x] += amp * mix(mix(g[r0 + c0], g[r0 + c1], u), mix(g[r1 + c0], g[r1 + c1], u), v);
       }
     }
   }
+  return f;
+}
+function repeating(tex: THREE.DataTexture): THREE.DataTexture {
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+/** The scene's two textures, made once, by arithmetic only: soft noise (r and g, two fields), and the seabed's hills. */
+let made: { noise: THREE.DataTexture; hills: THREE.DataTexture } | null = null;
+function textures(): { noise: THREE.DataTexture; hills: THREE.DataTexture } {
+  if (made) return made;
+  let seed = 20261;
+  const rnd = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const N = 256, a = octaves(N, 8, 128, rnd), b = octaves(N, 8, 128, rnd), data = new Uint8Array(N * N * 4);
   for (let i = 0; i < N * N; i++) {
-    data[i * 4] = Math.round(255 * clamp01(0.5 + sum[0][i] * 1.25));
-    data[i * 4 + 1] = Math.round(255 * clamp01(0.5 + sum[1][i] * 1.25));
-    data[i * 4 + 2] = Math.floor(rnd() * 256);
+    data[i * 4] = Math.round(255 * clamp01(0.5 + a[i] * 1.25));
+    data[i * 4 + 1] = Math.round(255 * clamp01(0.5 + b[i] * 1.25));
     data[i * 4 + 3] = 255;
   }
-  noiseTex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping;
-  noiseTex.magFilter = THREE.LinearFilter;
-  noiseTex.minFilter = THREE.LinearMipmapLinearFilter;
-  noiseTex.generateMipmaps = true;
-  noiseTex.needsUpdate = true;
-  return noiseTex;
+  const noise = repeating(new THREE.DataTexture(data, N, N, THREE.RGBAFormat));
+  noise.minFilter = THREE.LinearMipmapLinearFilter;
+  noise.generateMipmaps = true;
+  // (half floats: in steps of 1/255 the lines of height would run in stairs)
+  const M = 128, h = octaves(M, 8, 16, rnd), half = new Uint16Array(M * M);
+  for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(clamp01(0.5 + h[i] * 1.2));
+  const hills = repeating(new THREE.DataTexture(half, M, M, THREE.RedFormat, THREE.HalfFloatType));
+  hills.minFilter = THREE.LinearFilter;
+  made = { noise, hills };
+  return made;
 }
 
 /** A whale, one unit long: nose at z 0.5, tail at -0.5, back up. aPart: see WHALE_VERT. */
@@ -1573,7 +1579,8 @@ export class LogoTunnel implements Scene {
     uCamRot: { value: new THREE.Matrix3() },
     uTanHalf: { value: 0.68 },
     uDist: { value: 0 },
-    uNoise: { value: noise() as THREE.Texture },
+    uNoise: { value: textures().noise as THREE.Texture },
+    uHills: { value: textures().hills as THREE.Texture },
     uZOff: { value: 0 },
     uSegBase: { value: 0 },
     uN: { value: 8 },
@@ -1743,7 +1750,11 @@ export class LogoTunnel implements Scene {
     else if (other || Math.abs(gap) > 0.75 && !looped) {
       Object.assign(this.before, now);
       this.age = 0;
-      this.beats = GLIDE[s.chapter] || 4;
+      // walked into at its start it comes over in its own time; cued into the middle of it, it is there in two beats
+      const cued = inn > 1.5;
+      this.beats = Math.min(GLIDE[s.chapter] || 4, cued ? 2 : 99);
+      if (now.pod <= 0.01) this.swimBy = cued && s.chapter === 'breakdown' ? inn : 0;
+      if (now.escort <= 0.01) this.leaping = cued && s.chapter === 'peak' ? inn + 4 : 0;
     }
     if (this.fresh) this.sinceDrop = 1e3;
     this.sinceDrop = s.chapter === 'drop' && (other || this.fresh) ? inn : Math.min(1e3, this.sinceDrop + dBeat);
@@ -2002,9 +2013,8 @@ export class LogoTunnel implements Scene {
   /** The whales: where each is, how it beats its tail, how much of it is there. */
   private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2): void {
     const drops = num(s.drops, 0) + L.more, song = clamp01(num(s.vocal, 0));
-    // a new breakdown calls the pod anew, a drop the leapers; in the build the pod falls behind us
-    if (L.pod <= 0.01) this.swimBy = this.behind = 0;
-    if (L.escort <= 0.01) this.leaping = 0;
+    // (a new breakdown called the pod anew, and a new drop the leapers: tell); in the build the pod falls behind us
+    if (L.pod <= 0.01) this.behind = 0;
     this.swimBy = (this.swimBy + dBeat) % (ROUND * 64);
     this.behind += dBeat * 7 * L.rush;
     this.leaping = (this.leaping + dBeat) % (LEAPS * 64);
