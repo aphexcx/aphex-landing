@@ -41,7 +41,6 @@ import { DOUBT_SEC } from './harness/rows';
 import { setRate, Track } from './harness/synth';
 import { AudioEngine, AudioFrame, returnVerdict } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
-import { Scene } from '../src/visualizer/scene';
 
 const T0 = 0.5;
 const PROOF_BEATS = 8;
@@ -51,18 +50,17 @@ interface Fields {
   t: number; backKick: number; backBreakSince: number; backLastDrop: number; lowSince: number; breakSince: number; lastDrop: number;
   lastWrong: number; waitKick: number; inBreakdown: boolean; kicks: number;
   onDrop: boolean; onBreakdown: boolean; onFalseReturn: boolean; breakdown: boolean;
-  scene: string; kind: string; role: string;
+  scene: string; chapter: string;
 }
 
 function snapshot(t: number, e: AudioEngine, d: Director, f: AudioFrame): Fields {
   const x = e as unknown as Record<string, number | boolean | number[]>;
-  const y = d as unknown as { cur: { scene: Scene; role: string } };
   return {
     t: t, backKick: x.backKick as number, backBreakSince: x.backBreakSince as number, backLastDrop: x.backLastDrop as number,
     lowSince: x.lowSince as number, breakSince: x.breakSince as number, lastDrop: x.lastDrop as number, lastWrong: x.lastWrong as number,
     waitKick: x.waitKick as number, inBreakdown: x.inBreakdown as boolean, kicks: (x.kickTimes as number[]).length,
     onDrop: f.onDrop, onBreakdown: f.onBreakdown, onFalseReturn: !!f.onFalseReturn, breakdown: f.breakdown,
-    scene: y.cur.scene.name, kind: y.cur.scene.kind, role: y.cur.role,
+    scene: d.cur.scene.name, chapter: d.cur.frame.story.chapter,
   };
 }
 
@@ -142,8 +140,8 @@ function checkEntry(w: ReturnType<typeof returnWindow>): void {
   assert.equal(e.backLastDrop, w.before.lastDrop, 'it saves the drop before its flash');
   assert.ok(near(e.lastDrop, e.t, 1e-9), 'its flash is the drop');
   assert.equal(e.waitKick, -1);
-  assert.equal(e.kind, 'peak', 'the first kick back cuts to a peak show');
-  assert.equal(e.role, 'peak');
+  assert.equal(e.chapter, 'drop', 'the first kick back is the drop of the show\'s story');
+  assert.equal(e.scene, w.before.scene, 'and the show stays');
   for (const f of w.inside) {
     assert.equal(f.lowSince, -1, 'nothing counts towards a breakdown while the return waits (' + f.t.toFixed(2) + ')');
     assert.equal(f.inBreakdown, false);
@@ -173,7 +171,7 @@ for (const bpm of TEMPOS) {
     assert.ok(x.lowSince < 0 || near(x.lowSince, x.t, 1e-9), 'no low time from before the proof');
     assert.ok(near(x.lastDrop, w.entry.t, 1e-9), 'the drop is spent');
     assert.equal(x.lastWrong, w.entry.lastWrong);
-    assert.equal(x.scene, w.entry.scene, 'the peak scene the drop cut to stays');
+    assert.equal(x.scene, w.entry.scene, 'the show stays');
     assert.ok(x.kicks >= 2, 'kickTimes runs on');
     for (const f of w.after) {
       assert.equal(f.onBreakdown || f.onFalseReturn || f.onDrop, false, 'nothing more after the proof (' + f.t.toFixed(2) + ')');
@@ -192,7 +190,7 @@ for (const bpm of TEMPOS) {
     assert.ok(w.exit.t - w.entry.t > b.win - 0.2, 'the proof came late in the window');
     for (const f of w.after) {
       assert.equal(f.onBreakdown || f.onFalseReturn || f.onDrop, false, 'nothing more after the proof (' + f.t.toFixed(2) + ')');
-      assert.equal(f.scene, w.entry.scene, 'one peak scene: no second cut (' + f.t.toFixed(2) + ')');
+      assert.equal(f.scene, w.entry.scene, 'one show (' + f.t.toFixed(2) + ')');
     }
   });
 
@@ -209,6 +207,7 @@ for (const bpm of TEMPOS) {
     assert.ok(x.t - w.entry.backKick > b.win && x.t - w.entry.backKick < b.win + 0.05, 'two bars after the hit');
     assert.equal(x.inBreakdown, true);
     assert.equal(x.breakdown, true);
+    assert.equal(x.chapter, 'breakdown', 'the story is back in the breakdown');
     assert.equal(x.onBreakdown, false, 'the breakdown goes on: no new one');
     assert.equal(x.breakSince, w.entry.backBreakSince, 'the breakdown as it was before the hit');
     assert.equal(x.lowSince, -1, 'in a breakdown nothing counts towards one');
