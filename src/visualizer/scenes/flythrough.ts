@@ -185,7 +185,7 @@ export function stateOf(s: Readonly<Story>): Look {
         pitch: -0.2 * fly - 0.46 * smooth(0.04, 0.3, p) * smooth(ROAD_AT, 0.36, p), yaw: 1 - smooth(0, 0.25, p),
         shake: 0.55 * near, city: (0.9 + 0.2 * near) * on, road: smooth(0.12, 0.4, p) * on, gates: on, lift: 1 - smooth(0.06, 0.42, p),
         dense: Math.max(1 - smooth(0, 0.3, p), 2 * smooth(ROAD_AT - 0.06, 0.94, p)), burn: again ? smooth(0.5, 0.9, p) : 0,
-        gap: 0.27 * smooth(ROAD_AT - 0.2, 1, p), dest: mix(0.12, 0.36, near * near), destOn: smooth(0.3, 0.6, p), destFire: near, core: mix(0.3, 1.9, smooth(0.35, 1, p)) * mix(1, 0.3, cut),
+        gap: 0.27 * smooth(ROAD_AT - 0.2, 1, p), dest: mix(0.12, 0.36, near * near), destOn: smooth(0.3, 0.6, p), destFire: near, core: mix(0.3, 0.9, smooth(0.35, 1, p)) * mix(1, 0.3, cut),
         cloud: 1 - smooth(ROAD_AT - 0.06, ROAD_AT + 0.16, p), streak: mix(0.3, 1.7, p) * on, rivals: on, beams: 0.3 * on,
         signs: 1 - smooth(0.06, 0.4, p), motes: 0.5 * (1 - smooth(0, 0.35, p)), aurora: (again ? 0.9 : 0.2) * fly });
     }
@@ -196,19 +196,19 @@ export function stateOf(s: Readonly<Story>): Look {
         blast: 0.6 + 1.1 * Math.exp(-b * 0.9) });
     }
     case 'peak':
-      return Object.assign(o, { stride: 58, camH: 7, alt: again ? 176 : 150, gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.4,
+      return Object.assign(o, { stride: 58, camH: 7, alt: again ? 176 : 150, gap: 0.05, leap: 1, curve: 0.8, fov: 86, shots: 1, shake: 0.35, city: 1.7,
         road: 1.25, burn: 1, signs: 1, dest: 0.12, core: 0.7, streak: 1.25, beams: 1, works: again ? 1 : 0.45, aurora: again ? 0.8 : 0,
         blast: 0.1 });
     case 'outro':
       return Object.assign(o, { stride: 36, camH: 4.6, curve: 0.3, fov: 64, pitch: 0.05, city: 0.4, open: 1, gap: 0.3, road: 0.55, gates: 0.75,
-        sparse: 1, dest: 0.19, motes: 0.22, core: 0.5, dawn: 0.6 + 0.4 * late, sunY: mix(0.04, 0.24, late), streak: 0.12, rivals: 0.6, beams: 0 });
+        sparse: 1, dest: 0.19, motes: 0.09, core: 0.5, dawn: 0.6 + 0.4 * late, sunY: mix(0.04, 0.24, late), streak: 0.12, rivals: 0.6, beams: 0 });
     default: // the groove; after a drop (a track can fall back into one) the race stays up on the roofs
       if (s.drops > 0) return Object.assign(stateOf(Object.assign({}, s, { chapter: 'peak' as Chapter })), { burn: 0.25, works: 0, streak: 1 });
-      return Object.assign(o, { shots: 1, tunnel: 1, signs: 1, destFire: 0.35 });
+      return Object.assign(o, { shots: 1, tunnel: 1, signs: 1, destFire: 0.35, core: 0.5 });
   }
 }
 /** How many beats the picture takes to become a chapter's. The drop is there at once. */
-const INTO: Record<Chapter, number> = { intro: 5, groove: 4, breakdown: 14, build: 6, drop: 0.3, peak: 7, outro: 16 };
+const INTO: Record<Chapter, number> = { intro: 5, groove: 4, breakdown: 14, build: 6, drop: 0, peak: 7, outro: 9 };   // (from the microphone an outro is 16 beats: the sun must be up by its middle)
 
 // ---------------------------------------------------------------------------
 // The race's lights, for its own exit and entrance (transitions-interface.md). Distance ahead is measured in the
@@ -282,13 +282,14 @@ uniform sampler3D uN3;
 uniform vec3 uLight;             // the light at the end of the road
 uniform vec4 uTitan;             // the great gate: its foot's middle, and its light on everything
 uniform vec4 uCloud;             // the cloud deck: its bottom, its top, how much of it there is, and its cover
+uniform vec2 uGateL[7];          // the burning gates near us: where, and how much each burns
 uniform vec2 uWave;              // the kick's wave of light down the road: how far ahead it is, how strong
 uniform float uRun, uLow, uGlow, uCity, uCore, uDawn, uFog;
 #define RW ${RW.toFixed(1)}
 
 // normalize() that a zero vector cannot turn into a NaN
 vec3 nrm(vec3 v) { return v / max(length(v), 1e-6); }
-// The road's middle at z: x, y, how much of a tunnel stands there, and how it banks
+// The road's middle at z: x, y, how much of a tunnel stands there (below 0: how much the road is glass there), and how it banks
 vec4 pathAt(float z) {
   float f = clamp((${PATH_Z0.toFixed(1)} - z) / ${PATH_DZ.toFixed(1)}, 0.0, ${(PATH_N - 1.01).toFixed(2)});
   int i = int(floor(f));
@@ -315,11 +316,20 @@ vec3 palCol(float t) {
   return t < 1.0 ? mix(uColA, uColB, t) : t < 2.0 ? mix(uColB, uColC, t - 1.0) : mix(uColC, uColA, t - 2.0);
 }
 // The heat of a flame, 0..1, in the live palette: deep at its edge, white where it is hottest
-vec3 fireCol(float f) {
+vec3 fireBody() {
   float hi = max(uColA.r, max(uColA.g, uColA.b)), lo = min(uColA.r, min(uColA.g, uColA.b));
-  vec3 body = mix(uColB, uColA, smoothstep(0.6, 0.9, 1.0 - lo / max(hi, 1e-3)));
+  return mix(uColB, uColA, smoothstep(0.6, 0.9, 1.0 - lo / max(hi, 1e-3)));
+}
+vec3 fireCol(float f) {
+  vec3 body = fireBody();
   return mix(uColC, body, 0.45) * smoothstep(0.02, 0.3, f) * 0.4 + body * smoothstep(0.2, 0.7, f) * 0.72
     + mix(uColA, vec3(1.0), 0.3) * smoothstep(0.62, 1.05, f) * 0.9;
+}
+// The light the burning gates throw on what lies at z
+vec3 gateLight(float z) {
+  float l = 0.0;
+  for (int i = 0; i < 7; i++) l += uGateL[i].y * exp(-abs(z - uGateL[i].x) * 0.05);
+  return fireBody() * l;
 }
 `;
 
@@ -364,7 +374,7 @@ const BG_FS = WORLD_FS + /* glsl */ `
 uniform vec3 uLightScr;   // xy = the core on screen (NDC), z = 1 when it is in front
 uniform vec4 uDest;       // the far logo: its half width (a slope), how much it is there, how much it burns, its lift
 uniform vec3 uSun;        // the sun's height (a slope), its radius, how much of it there is
-uniform float uTitanS, uAurora;
+uniform float uTitanS, uAurora, uDestLod;
 uniform mat4 uCamWorld, uInvProj;
 varying vec3 vDir;
 float vn(vec2 p) {
@@ -382,7 +392,7 @@ vec3 sky(vec3 rd) {
   vec2 sp = vec2(atan(rd.x, zz), asin(clamp(rd.y, -1.0, 1.0)));
   vec3 col = haze(rd);
   float up = smoothstep(-0.02, 0.3, sp.y);
-  float night = 1.0 - 0.85 * uDawn;
+  float night = 1.0 - smoothstep(0.0, 0.7, uDawn);
   float n = fbm(sp * 2.4 + vec2(uTime * 0.004, 0.0));
   float n2 = fbm(sp * 5.5 - vec2(0.0, uTime * 0.006) + n * 1.7);
   float neb = smoothstep(0.38, 0.95, n * 0.6 + n2 * 0.55);
@@ -416,12 +426,14 @@ vec3 sky(vec3 rd) {
     float lim = sqrt(max(1.0 - r * r / (uSun.y * uSun.y), 0.0));
     float hy = clamp(q.y / uSun.y * 0.5 + 0.5, 0.0, 1.0);
     // (a pale palette's sun is capped: it is the end of the night, not its brightest hour)
-    vec3 sun = mix(uColB * 0.9, mix(uColA, vec3(1.0), 0.12), smoothstep(0.25, 0.9, hy)) * (0.62 + 0.5 * lim);
+    vec3 sun = mix(mix(uColA, vec3(1.0), 0.35), mix(uColA, uColB, 0.3), smoothstep(0.1, 1.0, hy)) * (0.75 + 0.35 * lim);
     sun *= min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     float band = fbm(vec2(ax * 3.0 + uTime * 0.006, rd.y * 34.0 + 5.0));
     float cl = smoothstep(0.5, 0.72, band) * smoothstep(0.0, 0.03, rd.y) * smoothstep(0.42, 0.12, rd.y);
     float cl2 = smoothstep(0.5, 0.72, fbm(vec2(ax * 3.0 + uTime * 0.006, (rd.y + 0.006) * 34.0 + 5.0)));
-    col = mix(col, sun * (0.92 + 0.12 * uBeat), disc * uSun.z);
+    col = mix(col, sun * (0.92 + 0.12 * uBeat), disc * uSun.z * smoothstep(-0.01, 0.11, rd.y + 0.02 * band));      // its foot dissolves in the light on the horizon
+    float hz = exp(-e * 11.0) * exp(-ax * ax * 2.6);
+    col += (mix(uColA, vec3(1.0), 0.2) * hz * 0.5 + mix(uColA, uColB, 0.5) * exp(-e * 4.0) * exp(-ax * ax * 0.9) * 0.16) * uDawn * min(1.0, 0.72 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
     col += mix(uColA, uColB, 0.5) * exp(-max(r - uSun.y, 0.0) * 6.5) * (1.0 - disc) * 0.34 * uSun.z * (1.0 + 0.5 * uBeat);
     col = mix(col, uColC * 0.05 + col * 0.22, cl * 0.85 * uDawn);
     col += mix(uColA, uColB, 0.4) * max(cl2 - cl, 0.0) * 0.55 * uDawn * exp(-r * 1.6);
@@ -436,17 +448,23 @@ vec2 destP(vec3 rd, vec3 dirL, vec3 rt, vec3 up) {
   float R = destR();
   return vec2(q.x, q.y - uDest.w - uLights.w * 0.05) / R - vec2(0.0, 0.215);   // it stands: its foot is on the horizon
 }
+// (looked up at the level that fits its size: at the edges of its box and inside a loop there are no derivatives to pick one)
+vec2 logoAt(vec2 p) {
+  vec2 uv = vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec2(0.0);
+  return textureLod(uLogo, uv, uDestLod).rg;
+}
 vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col, float k) {
   float on = mix(uDest.y, 1.0, uLights.w) * k;
   if (on < 0.004 || dot(rd, dirL) < 0.8) return col;
   vec2 p = destP(rd, dirL, rt, up);
-  vec2 L = logo(p);
+  vec2 L = logoAt(p);
   vec2 e = 1.0 - abs(vec2(p.x, p.y * 4.0));
   L.y *= smoothstep(0.0, 0.3, min(e.x, e.y));    // its glow fades out before the edges of the logo's box
   float halo = L.y * (1.0 - L.x);
   vec3 dark = uColC * 0.02;
   vec3 lit = mix(uColA, vec3(1.0), 0.2) * (0.85 + 0.35 * uBeat);
-  vec3 face = mix(lit, dark, max(smoothstep(0.05, 0.6, uDawn), uLights.w));   // neon at night; black against the sun, and in its own move's eclipse
+  vec3 face = mix(lit, dark, max(smoothstep(0.0, 0.2, uDawn), uLights.w));   // neon at night; black against the sun, and in its own move's eclipse
   col = mix(col, face, L.x * on);
   col += mix(uColA, uColB, 0.35) * halo * (0.1 + 0.16 * uBeat + 0.7 * uLights.w) * on * (1.0 - 0.85 * uDawn);
   if (uDest.z > 0.004) {
@@ -456,7 +474,7 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col, float k) {
     float n2 = texture(uN3, vec3(p.x * 3.7 + 0.4, p.y * 3.1 - uTime * 1.05, uTime * 0.17)).r;
     for (int i = 0; i < 6; i++) {
       float h = (float(i) + 0.4) * 0.05 * (0.35 + 1.3 * n2);
-      f += logo(p - vec2((n1 - 0.5) * (0.03 + h * 0.8), h)).x * (1.0 - float(i) * 0.15) * 0.4;
+      f += logoAt(p - vec2((n1 - 0.5) * (0.03 + h * 0.8), h)).x * (1.0 - float(i) * 0.15) * 0.4;
     }
     f = smoothstep(0.1, 1.1, f * (0.3 + 1.35 * n2)) * (1.0 - 0.9 * L.x) * mix(0.3, 1.0, smoothstep(-0.12, 0.2, p.y));
     col += fireCol(f * 0.95) * uDest.z * on * (0.75 + 0.6 * uBeat);
@@ -504,7 +522,7 @@ void main() {
   vec2 dl = (sp - uLightScr.xy) * asp;
   col += mix(uColB, uColA, 0.35) * exp(-abs(dl.y) * 120.0) * exp(-abs(dl.x) * 1.3) * uLightScr.z * (0.2 + 0.3 * uBeat) * uCore * (1.0 - uDawn);
   // Beams fanning out from the core, cut by the far logo; or out of the great gate's letters
-  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0), vec2(0.06711056, 0.00583715))));
   float r = length(dl);
   vec2 ang = dl / max(r, 1e-4);
   float b1 = vn(ang * 4.5 + vec2(uTime * 0.05, 0.0));
@@ -525,7 +543,7 @@ void main() {
     seen /= max(wsum, 1e-4);
     col += mix(uColA, uColB, 0.45) * seen * (0.35 + 1.6 * beams) * min(uTitan.w, 1.6) * 0.34 * exp(-r * 0.55) * smoothstep(12.0, 90.0, -uTitan.z);
   }
-  float open = 1.0 - 0.6 * logo(destP(rd, toL, rt, up)).x * uDest.y;
+  float open = 1.0 - 0.6 * logoAt(destP(rd, toL, rt, up)).x * uDest.y;
   col += mix(uColB, uColA, 0.4) * beams * open * exp(-r * 1.7) * smoothstep(0.02, 0.14, r) * (0.2 + 0.26 * uBeat) * uGlow * uLightScr.z * min(uCore + uDawn * 0.7, 1.6) * step(-0.02, rd.y);
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
@@ -557,7 +575,7 @@ void main() {
   float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
   if (t1 <= t0 || t0 > 7000.0) discard;
   t1 = min(t1, t0 + mix(340.0, 1100.0, smoothstep(300.0, 1800.0, t0)));
-  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0), vec2(0.06711056, 0.00583715))));
   float inside = 1.0 - smoothstep(0.0, 70.0, t0);
   float thin = mix(1.0, 0.15, inside);
   float T = 1.0, last = t0;
@@ -583,7 +601,7 @@ void main() {
     // the city under it: districts brighter and darker, the avenue under the road brightest
     float dist = texture(uN3, vec3(p.x / 272.0, 0.37, (p.z - uRun) / 272.0)).r;
     float ave = exp(-abs(p.x - pathAt(p.z).x) * 0.02);
-    vec3 glow = (mix(uColA, uColB, 0.35) * smoothstep(0.32, 0.7, dist) * 0.62 + mix(uColA, uColB, 0.2) * ave * 0.5) * exp(-h * 3.4) * (1.0 - 0.6 * d) * uCity;
+    vec3 glow = (mix(uColA, uColB, 0.35) * smoothstep(0.32, 0.7, dist) * 0.95 + mix(uColA, uColB, 0.2) * ave * 0.8) * exp(-h * 3.0) * (1.0 - 0.6 * d) * uCity;
     vec3 c = mix(uColC, uColB, 0.35) * (0.022 + 0.2 * lit * h) + mix(uColB, uColA, 0.45) * lit * lit * h * 0.17 + glow;
     c += mix(uColA, uColB, 0.5) * lit * pow(fwd, 6.0) * 0.16 * (0.4 + uCore);
     c = mix(c, haze(vec3(rd.x, 0.0, rd.z)) * 1.1, smoothstep(700.0, 5000.0, t));
@@ -667,12 +685,13 @@ void main() {
 // The road: a slab that follows its path, with lines of light along it.
 const ROAD_VS = WORLD + /* glsl */ `
 varying vec3 vW;
-varying float vU, vS, vD;
+varying float vU, vS, vD, vAir;
 void main() {
   float z = position.z;
   vec4 pa = pathAt(z);
   vU = position.x * RW;
   vD = position.y;
+  vAir = max(-pa.z, 0.0);
   vec3 w = vec3(pa.x + vU, pa.y + 0.05 + position.y * 1.3 + position.x * pa.w * RW, z);
   vW = w;
   vS = z - uRun;   // the road comes toward the camera with the gates
@@ -682,7 +701,7 @@ void main() {
 export const ROAD_FS = WORLD_FS + /* glsl */ `
 uniform float uRoad, uRoadEnd, uLineZ, uLine, uStreakR, uRamp;
 varying vec3 vW;
-varying float vU, vS, vD;
+varying float vU, vS, vD, vAir;
 void main() {
   float ahead = -vW.z;
   float slab = floor(vU / 4.34 + 0.5);
@@ -744,7 +763,11 @@ void main() {
     col += titanLight(vW, vec3(0.0, 1.0, 0.0)) * 0.13;
     float fres = 0.05 + 0.95 * pow(max(1.0 - abs(V.y), 0.0), 5.0);
     a = mix(0.94, 0.16 + 0.3 * smoothstep(0.38, 0.66, puddle), fres);
+    col += gateLight(vW.z) * (0.07 + 0.5 * ed + 0.25 * exp(-max(edge, 0.0) * 0.25)) * on * (0.8 + 0.4 * uBeat);
     a = mix(1.0, a, uLow);
+    // in the air it is glass: only its lines and the ribs under it, over the city
+    col += ec * line(fract(vS / 17.0) * 17.0 - 8.5, 0.16) * vAir * 0.35 * on;
+    a = mix(a, clamp(0.16 + 1.5 * max(col.r, max(col.g, col.b)), 0.0, 1.0), vAir);
   }
   col = mix(col, haze(V), 1.0 - exp(-dist * uFog)) * veil(vW);
   a *= (1.0 - smoothstep(700.0, 920.0, dist)) * mix(litBase(ahead), 1.0, uLow);   // (a raised road goes out with its lights: nothing dark is left before the far logo)
@@ -955,7 +978,7 @@ varying vec3 vW;
 varying float vV;
 void main() {
   if (aInfo.x + aInfo.y < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vP = vec2(position.x * (PX + 5.0) * 2.0, (position.y + 0.5) * (PY + 16.0) - 1.0);
+  vP = vec2(position.x * (PX + 5.0) * 2.0, (position.y + 0.5) * (PY + 25.0) - 1.0);
   vInfo = aInfo;
   vec3 w = turn(vec3(vP, 0.0) * aRot.w, aRot.xyz) + aOff;
   vV = veil(w);
@@ -988,23 +1011,23 @@ void main() {
     float n2 = texture(uN3, vec3(vP.x * 0.055, vP.y * 0.04 - uTime * 1.25, sd + 0.3)).r;
     float f = 0.0;
     for (int i = 0; i < 6; i++) {
-      float h = (float(i) + 0.3) * 1.9 * (0.35 + 1.3 * n2);
+      float h = (float(i) + 0.3) * 2.7 * (0.35 + 1.3 * n2);
       float d = ribD(vP - vec2((n1 - 0.5) * (0.6 + h * 0.8), h));
-      f += exp(-d * d * (0.85 - 0.1 * float(i))) * (1.0 - float(i) * 0.15) * 0.42;
+      f += exp(-d * d * (0.6 - 0.07 * float(i))) * (1.0 - float(i) * 0.15) * 0.42;
     }
     f = smoothstep(0.12, 1.15, f * (0.3 + 1.35 * n2));
-    f *= mix(0.42, 1.0, smoothstep(PY - 9.0, PY - 2.0, vP.y));
-    col += fireCol(f) * vInfo.x * 1.25 * (1.0 - smoothstep(PY + 9.0, PY + 14.5, vP.y));
+    f *= mix(0.62, 1.0, smoothstep(PY - 9.0, PY - 2.0, vP.y));
+    col += fireCol(f) * vInfo.x * 1.35 * (1.0 - smoothstep(PY + 14.0, PY + 23.0, vP.y)) * (1.0 - smoothstep(PX + 2.5, PX + 5.0, abs(vP.x)));
   }
   if (vInfo.y > 0.004) {
     // the paper: brighter toward the flame at its foot, ribbed across
     vec2 q = abs(vec2(vP.x, vP.y - PY * 0.5)) - vec2(PX, PY * 0.5);
     float cut = (abs(vP.x) - PX + max(vP.y - PY + PC, 0.0));
     float in1 = (1.0 - smoothstep(-0.7, 0.0, max(max(q.x, q.y), cut)));
-    vec2 fl = (vP - vec2(0.0, 3.5)) / vec2(17.0, 11.0);
+    vec2 fl = (vP - vec2(0.0, 5.0)) / vec2(6.5, 5.0);
     float lampl = exp(-dot(fl, fl)) * (0.85 + 0.15 * sin(uTime * 2.3 + fract(vInfo.z) * 40.0));
     float rib = 0.86 + 0.14 * smoothstep(0.05, 0.2, abs(fract((vP.x + 0.012 * vP.x * (vP.y - PY * 0.5)) / 8.0) - 0.5));
-    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 1.05 + mix(uColA, uColB, 0.4) * lampl * 0.36 + palCol(vInfo.w) * 0.05) * in1 * rib * vInfo.y * (1.0 + 0.7 * uVocal);   // (a voice lights them up)
+    col += (mix(uColA, vec3(1.0), 0.1) * lampl * lampl * 1.5 + mix(uColA, uColB, 0.4) * lampl * 0.4 + mix(uColA, uColB, 0.5) * exp(-dot(fl, fl) * 0.12) * 0.09) * in1 * rib * vInfo.y * (1.0 + 0.7 * uVocal);   // (a voice lights them up)
   }
   col *= exp(-dist * 0.0022) * (1.0 - smoothstep(${(P_FAR * 0.6).toFixed(1)}, ${P_FAR.toFixed(1)}, dist)) * (1.0 - uMirror * 0.45) * vV;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -1033,7 +1056,8 @@ void main() {
   vSize = vec3(aT.z, aU.x * up, aT.w);
   vL = position * vSize;
   // and sink into the ground as their lights go out (the show's own exit and entrance): clipped at it, whole
-  float sunk = (1.0 - litBase(-z)) * (vSize.y + base + 1.0);
+  float held = litBase(-z);
+  float sunk = (1.0 - (aU.z > 4.5 ? smoothstep(0.55, 1.0, held) : held)) * (vSize.y + base + 1.0);
   vN = normal;
   vSeed = aU.y;
   vKind = aU.z;
@@ -1132,7 +1156,7 @@ void main() {
     vec2 g = vec2(e.x - 2.2, (fract(vL.z / 6.0) - 0.5) * 6.0);
     col += top * L * (mix(uColB, uColC, 0.6) * (0.012 + 0.03 * line(abs(fract(vL.x / 6.5) - 0.5) * 6.5, 0.05) + 0.03 * line(abs(fract(vL.z / 6.0) - 0.5) * 6.0, 0.05)) + trim * line(min(e.x, e.y) - 1.0, 0.3) * (0.8 + 0.6 * uBeat)
       + mix(uColA, vec3(1.0), 0.3) * exp(-dot(g, g) * 1.6) * (0.9 + 0.9 * uBeat)
-      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11);
+      + mix(uColB, uColC, 0.3) * step(0.5, fract((vL.x + abs(vL.z)) / 9.0)) * step(e.x, 9.0) * step(4.0, e.x) * 0.11 + gateLight(vW.z) * 0.1);
   } else if (top > 0.5) {
     // Roofs from above: machinery, a rim of light
     vec2 q = vec2(vL.x, vL.z);
@@ -1147,7 +1171,7 @@ void main() {
 }`;
 
 // ---------------------------------------------------------------------------
-// The solid logos: extruded, dark chrome with a neon inlay, LED cells and a seam of light through the slab. Small ones over
+// The solid logos: extruded, dark chrome with a neon inlay, LED cells and a seam of light through the slab. Small ones beside
 // every 8th gate; one of them, at the drop, as wide as the screen.
 const GATE_VS = WORLD + TURN + /* glsl */ `
 uniform vec3 uOff, uRotG;
@@ -1288,6 +1312,7 @@ void main() {
     vec2 g = vec2(vL.x - (float(i) - 2.0) * 3.6, vL.y - 9.2);
     glow += clamp(uLamps - float(i), 0.0, 1.0) * (exp(-dot(g, g) * 0.12) * 0.13 + exp(-dot(g, g) * 0.02) * 0.022);
   }
+  glow *= smoothstep(0.0, 5.0, 20.0 - abs(vL.x)) * smoothstep(0.0, 2.4, 16.0 - vL.y) * smoothstep(0.0, 4.0, vL.y);
   float a = solid * uOn;
   vec3 out1 = (col * solid + uColB * glow * (0.6 + 0.7 * uBeat)) * uOn * (1.0 - 0.45 * uMirror);
   gl_FragColor = vec4(safe(out1), a);
@@ -1469,16 +1494,16 @@ void main() {
   float t = sh.w;
   if (t < 0.0 || t > 2.8) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vX = 0.0; return; }
   float rnd = fract(aS.x * 43.7 + aS.y * 17.3 + aS.z * 91.1);
-  float reach = (105.0 + 50.0 * fract(aS.w * 0.618)) * (fract(aS.w * 0.37) < 0.4 ? 0.94 + 0.06 * rnd : 0.5 + 0.5 * rnd);
+  float reach = (170.0 + 75.0 * fract(aS.w * 0.618)) * (fract(aS.w * 0.37) < 0.4 ? 0.94 + 0.06 * rnd : 0.5 + 0.5 * rnd);
   vec4 a = viewMatrix * vec4(spark(sh, aS.xyz, reach, max(t - 0.1 - 0.12 * t, 0.0)), 1.0);
   vec4 b = viewMatrix * vec4(spark(sh, aS.xyz, reach, t), 1.0);
   vec2 d = b.xy / max(-b.z, 1.0) - a.xy / max(-a.z, 1.0);
   d /= max(length(d), 1e-6);
   vec4 q = mix(a, b, position.y);
-  q.xy += vec2(-d.y, d.x) * position.x * max(0.6, -q.z * 0.0024);
+  q.xy += vec2(-d.y, d.x) * position.x * max(0.8, -q.z * 0.0029);
   gl_Position = projectionMatrix * q;
   vX = position.x;
-  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * min(reach * (1.0 - exp(-2.3 * t)) / 46.0, 1.0);   // (all in one place at first: their light grows as they part)
+  float life = exp(-t * 0.75) * (1.0 - smoothstep(1.9, 2.8, t)) * min(reach * (1.0 - exp(-2.3 * t)) / 60.0, 1.0);   // (all in one place at first: their light grows as they part)
   float tw = mix(1.0, step(0.4, fract(rnd * 7.0 + uTime * 6.0)), smoothstep(1.0, 1.7, t) * 0.8);
   vec3 c = palCol(fract(aS.w * 0.41 + 0.1) * 3.0);
   vCol = mix(mix(c, vec3(1.0), 0.55), mix(c, uColA, 0.2), smoothstep(0.0, 0.5, t)) * life * tw * (0.14 + 0.86 * position.y * position.y) * 4.2 * uWorks * lightsOn(-sh.z);
@@ -1500,7 +1525,10 @@ void main() {
   vec3 c = vec3((aS.x - 0.5) * 360.0, mix(uCloud.x - 12.0, uCloud.y + 6.0, aS.y), z);
   float size = 46.0 + 70.0 * fract(aS.w * 7.0);
   vec4 mv = viewMatrix * vec4(c, 1.0);
-  mv.xy += position.xy * size * vec2(1.7, 1.0);
+  vec3 to = mat3(viewMatrix) * vec3(0.0, -0.55, -1.0);       // where we are going, as the camera sees it
+  vec2 rad = mv.xy / max(-mv.z, 1.0) - to.xy / max(-to.z, 1e-2);
+  rad /= max(length(rad), 1e-4);
+  mv.xy += rad * position.x * size * 2.3 + vec2(-rad.y, rad.x) * position.y * size * 0.42;
   vQ = position.xy;
   float fade = smoothstep(-530.0, -300.0, z) * (1.0 - smoothstep(-66.0, -18.0, z));
   gl_Position = uShred * fade < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;   // (one that is not seen costs nothing)
@@ -1516,7 +1544,7 @@ void main() {
   float m = texture(uN3, vec3(vQ * 1.5 - vInfo.x, vInfo.x * 1.7)).r;
   float a = smoothstep(0.4, 0.66, n + 0.6 * (m - 0.5) + 0.3 * (1.0 - r2) - 0.24) * smoothstep(0.0, 0.5, 1.0 - r2) * 0.85 * vInfo.y;
   float lit = clamp(0.1 + 0.5 * vInfo.z + 0.75 * vQ.y + 1.5 * (m - 0.45), 0.0, 1.4);
-  vec3 c = mix(uColC, uColB, 0.35) * (0.012 + 0.24 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.2
+  vec3 c = mix(uColC, uColB, 0.35) * (0.008 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.26
     + mix(uColA, uColB, 0.35) * (1.0 - vInfo.z) * 0.16 * uCity;
   gl_FragColor = vec4(safe(c * a), a);
 }`;
@@ -1561,7 +1589,11 @@ void main() {
 const FLASH_FS = /* glsl */ `
 uniform vec3 uColA;
 uniform float uFlashK;
-void main() { gl_FragColor = vec4(clamp(mix(uColA, vec3(1.0), 0.35) * uFlashK, 0.0, 8.0), 1.0); }`;
+uniform vec2 uRes, uFlashAt;   // where on the screen it bursts from
+void main() {
+  vec2 d = (gl_FragCoord.xy / uRes * 2.0 - 1.0 - uFlashAt) * vec2(uRes.x / uRes.y * 0.62, 1.0);
+  gl_FragColor = vec4(clamp(mix(uColA, vec3(1.0), 0.45) * uFlashK * (0.1 + 0.9 * exp(-dot(d, d) * 1.5)), 0.0, 8.0), 1.0);
+}`;
 
 // ---------------------------------------------------------------------------
 let noise: THREE.Data3DTexture | null = null;
@@ -1640,6 +1672,7 @@ export class Flythrough extends Base {
     uTitan: { value: new THREE.Vector4(0, 0, -TITAN_D, 0) },
     uCloud: { value: new THREE.Vector4(CLOUD_LO, CLOUD_HI, 0, 0.3) },
     uWave: { value: new THREE.Vector2(0, 0) },
+    uGateL: { value: [0, 1, 2, 3, 4, 5, 6].map(function () { return new THREE.Vector2(0, 0); }) },
     uRun: { value: 0 },
     uLow: { value: 1 },
     uGlow: { value: 1 },
@@ -1660,6 +1693,7 @@ export class Flythrough extends Base {
     uSun: { value: new THREE.Vector3(-0.3, 0.3, 0) },
     uTitanS: { value: 1 },
     uAurora: { value: 0 },
+    uDestLod: { value: 2 },
   };
   private roadU = { uRoad: { value: 1 }, uRoadEnd: { value: -1e5 }, uRamp: { value: 0 }, uLineZ: { value: -40 }, uLine: { value: 0 }, uStreakR: { value: 1 } };
   private floorU = { uRing: { value: new THREE.Vector4() }, uRoadLow: { value: 1 } };
@@ -1676,7 +1710,7 @@ export class Flythrough extends Base {
   private titanU: Uni;
   private fireU: Uni;
   private lineU: Uni;
-  private flashU = { uFlashK: { value: 0 } };
+  private flashU = { uFlashK: { value: 0 }, uFlashAt: { value: new THREE.Vector2() } };
 
   private path = new Float32Array(PATH_N * 4);
   private fOff: THREE.InstancedBufferAttribute;
@@ -2237,8 +2271,8 @@ export class Flythrough extends Base {
       this.gone += step;
     }
     if (!first) {
-      const way = smooth(0, this.over, this.gone);
-      for (const k of KEYS) S[k] = mix(this.was[k], T[k], way);   // always between the two, whatever T does meanwhile
+      const way = this.over > 0 ? smooth(0, this.over, this.gone) : 1;
+      for (const k of KEYS) S[k] = way < 1 ? mix(this.was[k], T[k], way) : T[k];   // always between the two, whatever T does meanwhile
     }
     const wildTo = st.drops >= 2 || (st.drops >= 1 && (ch === 'breakdown' || ch === 'build')) ? 1 : 0;
     if (S.leap < 0.01) this.wild = wildTo;           // (the roofs keep their places while we ride them)
@@ -2370,7 +2404,7 @@ export class Flythrough extends Base {
       // (a DJ may loop these beats: it never backs away from us)
       titan.z = Math.min(titan.z, TITAN_D * (1.05 - 0.05 * smooth(0, 12.8, inside)) * (1 - Math.pow(x, 2.1)) + 4 * x);
       // as wide as the screen, unless the screen is so wide that it would stand taller than the picture
-      titan.w = Math.min(2 * TITAN_D * TF * asp, 3.6 * TITAN_D * TF) * (1 + 0.12 * Math.exp(-this.hit * 7));
+      titan.w = Math.min(2 * TITAN_D * TF * asp, 3.6 * TITAN_D * TF) * (1 + 0.07 * this.wild + 0.12 * Math.exp(-this.hit * 7));
     } else if (titan.k > 0) {
       if (from === 'drop') titan.cut = titan.z > 60;
       titan.z -= moved + 40 * step;
@@ -2429,7 +2463,8 @@ export class Flythrough extends Base {
       for (let n = 0; n < 3; n++) d += (want - warp(d)) / warpRate(d);
       pt[i * 4] = (pathX(d) - X0) * bend;
       pt[i * 4 + 1] = this.roadY(d);
-      pt[i * 4 + 2] = S.tunnel > 0.001 ? this.tunnelAt(d) : 0;
+      const air = mod(d, 4);      // between two roofs the road is glass: we see the city under it
+      pt[i * 4 + 2] = S.tunnel > 0.001 ? this.tunnelAt(d) : -S.leap * smooth(LEAP_A, LEAP_A + 0.25, air) * (1 - smooth(LEAP_B - 0.25, LEAP_B, air));
       pt[i * 4 + 3] = clamp((pathX(d + 1) - 2 * pathX(d) + pathX(d - 1)) * bend * 0.02, -0.12, 0.12) * clamp(S.alt / 60, 0, 1);
     }
     this.u.uPathT.value.needsUpdate = true;
@@ -2452,10 +2487,13 @@ export class Flythrough extends Base {
     u.uOpen.value = S.open;
     u.uGap.value = S.gap;
     u.uFog.value = mix(0.0024, 0.0011, S.fly);
-    u.uCloud.value.set(CLOUD_LO, CLOUD_HI, clamp(S.cloud * smooth(60, 170, cy), 0, 1), 0.3 + 0.03 * drift2);
+    u.uCloud.value.set(CLOUD_LO, CLOUD_HI, clamp(S.cloud * smooth(60, 170, cy), 0, 1), 0.345 + 0.03 * drift2);
     u.uWave.value.set(20 + fb * fb * 60 + fb * 420, Math.pow(1 - fb, 1.6) * kin * (1 - S.fly));
     const destS = this.bgU.uDest.value;
     destS.set(S.dest, S.destOn, S.destFire, 0);
+    // (how many of the logo texture's 2048 texels fall on one pixel of it)
+    const across = mix(S.dest, DEST_FULL, gather) / (Math.tan(cam.fov * Math.PI / 360) * cam.aspect) * U.uRes.value.x;
+    this.bgU.uDestLod.value = clamp(Math.log2(2048 / Math.max(across, 1)), 0, 6);
     this.bgU.uSun.value.set(S.sunY, 0.44, S.dawn);
     this.bgU.uAurora.value = S.aurora * (1 - gather);
     const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
@@ -2489,7 +2527,8 @@ export class Flythrough extends Base {
     }
     const ro = this.rOff.array as Float32Array, ri = this.rInfo.array as Float32Array, rr = this.rRot.array as Float32Array;
     const fo = this.flOff.array as Float32Array, fi = this.flInfo.array as Float32Array, fr = this.flRot.array as Float32Array;
-    let n = 0, nf = 0;
+    let n = 0, nf = 0, nl = 0;
+    const gl = this.u.uGateL.value;
     const sub = S.dense > 1.001 ? 4 : S.dense > 0.001 ? 2 : 1;   // gates on every quarter, every half, every beat
     for (let m = Math.floor(vis * sub) + 1; n < NP; m++) {
       const kr = m / sub;
@@ -2508,7 +2547,7 @@ export class Flythrough extends Base {
       const down = whole && mod(kr, 4) === 0;
       const near = mix(0.5 + 0.5 * smooth(0.1, 1.2, r), smooth(46, 120, -z), lift);   // (a lantern goes out before it hangs in our face)
       const lit = lightsOn(Lt, Lw, -z);
-      const burnK = S.burn * (!whole ? 0 : mod(kr, 2) === 0 ? 1 : 1 - smooth(0.1, 0.9, S.leap)) * (1 - lift);
+      const burnK = S.burn * (!whole ? 0 : mod(kr, 2) === 0 ? 1 : 1 - 0.4 * smooth(0.1, 0.9, S.leap)) * (1 - lift);
       // floating: scattered above the clouds, each at its own slant, turning slowly
       const sdx = mod(m, 2) ? 1 : -1;
       const fx = sdx * (26 + 150 * h2 * h2 + 14 * Math.sin(at * 0.11 + h1 * 20));
@@ -2522,7 +2561,7 @@ export class Flythrough extends Base {
       rr[n * 4 + 1] = tilt * (1 - lift) + lift * 0.12 * Math.sin(at * 0.31 + h1 * 9);
       rr[n * 4 + 2] = lift * 0.16 * Math.sin(at * 0.23 + h3 * 30);
       rr[n * 4 + 3] = size;
-      ri[n * 4] = w * near * ((down ? 0.62 : 0.4) + 0.12 * kin + 1.1 * chaseAt(r) + 1.4 * wave) * lit * (1 - 0.55 * burnK) * (1 - 0.3 * lift);
+      ri[n * 4] = w * near * ((down ? 0.62 : 0.4) + 0.12 * kin + 1.1 * chaseAt(r) + 1.4 * wave) * lit * (1 - 0.55 * burnK) * (1 + 0.9 * lift);
       // Palette positions: 0 = A (often near white: the downbeats), 1 = B, 2 = C. A set of its own on every 32 beats of road
       const cv = mod(Math.floor(kr / 32), 4);
       ri[n * 4 + 1] = down ? (cv === 2 ? 1.0 : 0.4) : cv === 0 ? 1.0 : cv === 1 ? (mod(Math.floor(kr), 2) ? 1.0 : 1.6) : cv === 2 ? 1.25 + 0.35 * Math.sin(kr * 0.7) : 1.45;
@@ -2530,6 +2569,7 @@ export class Flythrough extends Base {
       ri[n * 4 + 2] = shape + 0.98 * h1;
       ri[n * 4 + 3] = lift;
       const fireK = burnK * w * lit * (0.35 + 0.65 * smooth(0.05, 0.8, r)), glowK = lift * w * lit * smooth(46, 120, -z);
+      if (nl < gl.length && fireK > 0.004) gl[nl++].set(z, fireK);
       if (nf < NF && fireK + glowK > 0.004) {
         for (let q = 0; q < 3; q++) fo[nf * 3 + q] = ro[n * 3 + q];
         for (let q = 0; q < 4; q++) fr[nf * 4 + q] = rr[n * 4 + q];
@@ -2539,11 +2579,12 @@ export class Flythrough extends Base {
       }
       n++;
     }
+    for (; nl < gl.length; nl++) gl[nl].set(0, 0);
     ro.fill(0, n * 3); ri.fill(0, n * 4); rr.fill(0, n * 4);   // the rest are not drawn
     fo.fill(0, nf * 3); fi.fill(0, nf * 4); fr.fill(0, nf * 4);
     for (const b of [this.rOff, this.rInfo, this.rRot, this.flOff, this.flInfo, this.flRot]) b.needsUpdate = true;
 
-    // ---- The small solid logos: over every 8th gate, and loose among the lanterns ----
+    // ---- The small solid logos: beside every 8th gate, and loose among the lanterns ----
     const gBase = Math.floor(vis / GATE);
     for (let j = 0; j < NG; j++) {
       const kg = (gBase + j) * GATE;
@@ -2553,17 +2594,18 @@ export class Flythrough extends Base {
       const show = S.signs;
       const visible = show > 0.004 && r > -0.6 && z > -759 && r < 30.9;
       const on = lightsOn(Lt, Lw, -z), lit = litBase(Lt, Lw, -z);
-      const size = mix(mix(2.7, 2.1, S.leap), 3.9, lift) * mix(0.6, 1, show) * smooth(760, 600, -z) * smooth(31, 27, r);
+      const size = mix(mix(2.7, 2.1, S.leap), 3.9, lift) * mix(0.6, 1, show) * smooth(760, 600, -z) * smooth(31, 27, r)
+        * mix(1, smooth(18, 80, -z), clamp(2 * lift, 0, 1));      // (one in the air shrinks away before it is in our face)
       const sd = mod(kg / GATE, 2) ? 1 : -1;
-      const x = mix(xOf(kg), sd * (30 + 60 * h1), lift);
-      const y = mix(this.roadY(kg) + PY + 6.4, S.floatY + (h2 - 0.4) * 46 + 3 * Math.sin(at * 0.43 + h1 * 9), lift);
+      const x = mix(xOf(kg) - sd * (PX + 19), sd * (30 + 60 * h1), lift);      // beside the road, across from the neon ones
+      const y = mix(this.roadY(kg) + 6.5, S.floatY + (h2 - 0.4) * 46 + 3 * Math.sin(at * 0.43 + h1 * 9), lift);
       const charge = smooth(4, 0.3, r) * (0.4 + 0.6 * kin);
       const sink = (y + 8) * (1 - lit) + (1 - show) * 46 * (1 - lift);
       const gu = this.gateU[j];
       this.gates[j * 2].visible = visible;
       this.gates[j * 2 + 1].visible = visible && mirrored;
       (gu.uOff.value as THREE.Vector3).set(x, y, z);
-      (gu.uRotG.value as THREE.Vector3).set(lift * (0.5 * Math.sin(at * 0.17 + h1 * 12) - sd * 0.25), 0, lift * 0.08 * Math.sin(at * 0.3 + h2 * 7));
+      (gu.uRotG.value as THREE.Vector3).set(mix(sd * 0.5, 0.5 * Math.sin(at * 0.17 + h1 * 12) - sd * 0.25, lift), 0, lift * 0.08 * Math.sin(at * 0.3 + h2 * 7));
       (gu.uSizeG.value as THREE.Vector2).set(size, size * 1.2);
       gu.uCharge.value = charge + 0.5 * pulse;
       gu.uFlashG.value = smooth(0.8, 0, Math.abs(r)) * kin;
@@ -2589,7 +2631,7 @@ export class Flythrough extends Base {
     (tu.uSizeG.value as THREE.Vector2).set(size, size * 0.34);
     tu.uSink.value = size * 2.2 * (1 - tLit) + (1 - titan.k) * size * 2.2;
     tu.uOn.value = tOn * titan.k;
-    tu.uFace.value = (1.25 + 0.7 * Math.exp(-this.hit * 1.1)) * (1 - 0.3 * this.wild);
+    tu.uFace.value = 1.25 + 0.25 * this.wild + 1.5 * Math.exp(-this.hit * 1.5);
     tu.uCharge.value = 0.6 + 0.7 * pulse;
     tu.uFlashG.value = 0.9 * Math.exp(-this.hit * 0.8) + 0.25 * pulse;
     (this.fireU.uOff.value as THREE.Vector3).set(tx, size * 1.0, -titan.z - size * 0.25);
@@ -2702,9 +2744,11 @@ export class Flythrough extends Base {
     }
 
     // ---- The flash: a single hit on the drop, a smaller one as we go through the gate ----
-    const fl = 1.7 * Math.exp(-this.hit * 9) + 0.6 * Math.exp(-this.through * 7);
+    const fl = 2.2 * Math.exp(-this.hit * 13) + 0.6 * Math.exp(-this.through * 7);
     this.flash.visible = fl > 0.004;
     this.flashU.uFlashK.value = fl;
+    this.flashU.uFlashAt.value.set(this.tmp.x, this.tmp.y + (this.hit < 4 ? 0.2 : 0));   // behind the letters, or at the road's end
+    this.bloom = 0.85 * (1 - 0.5 * Math.exp(-this.hit * 0.9));   // (the page's own bloom swells with the drop: here it would drown the letters)
 
     // ---- The ground ----
     this.floor.position.set(0, 0, -740);
