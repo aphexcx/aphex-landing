@@ -451,11 +451,12 @@ export const OWN_DROP_FLASH = 0.2;
 export const OVER_DROP_FLASH = 0.35;
 
 /**
- * How far main.ts's final pass pulls red and blue apart: the lens's own fringe, and what swells over it with the kick
- * and a drop and in the plain story (`plain`), of which the shows on screen take `share` (Scene.split).
+ * How far main.ts's final pass pulls red and blue apart: the lens's own fringe, and what swells over it with the beat
+ * and a drop and in the plain story (`plain`), of which the shows on screen take `share` (Scene.split). It is the beat
+ * clock's pulse, as for the bloom, not the kicks heard: a roll of eight a beat would shake the whole frame's edges.
  */
-export function splitLevel(kick: number, intensity: number, dropFlash: number, plain: number, share: number): number {
-  return 0.004 + 0.02 * kick * intensity * share + 0.05 * dropFlash * share + plain * share;
+export function splitLevel(beat: number, intensity: number, dropFlash: number, plain: number, share: number): number {
+  return 0.004 + 0.02 * beat * intensity * share + 0.05 * dropFlash * share + plain * share;
 }
 
 /** main.ts's final pass adds the palette's first colour times this over the frame on a drop (`share`: the director's). */

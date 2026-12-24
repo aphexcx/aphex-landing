@@ -1,0 +1,164 @@
+// The decks in the page against what a CDJ-3000 and the bridge really say (cdj.ts): positions run past the end of a loop,
+// a stopped deck that seems to play for a moment, a network that drops out, data that comes part by part.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+import { Chapter } from '../src/visualizer/story';
+
+const PAIRS = { 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' };
+function first(x: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === x; })[0].fromBeat; }
+/** The page with a deck for each beat given, playing its own track from there on the air. */
+function rig(...from: number[]): { r: Rig; decks: Cdj[] } {
+  const r = new Rig(PAIRS);
+  const decks = from.map(function (beat, i) {
+    const c = new Cdj(i + 1);
+    r.send({ t: 'track', deck: i + 1, analysis: named('AB'[i]) });
+    c.ms = ms(beat); c.playing = c.onAir = true;
+    return c;
+  });
+  r.cdjs = decks;
+  return { r, decks };
+}
+/** Every change of what the screen is told, from now on. */
+function trace(r: Rig): string[] {
+  const out: string[] = [];
+  let was = '';
+  r.each = function () {
+    const s = r.director.prev || r.director.cur, k = s.scene.name + ' ' + s.clock.story.chapter;
+    if (k !== was) out.push(k);
+    was = k;
+  };
+  return out;
+}
+
+test('a loop on the last beats before a drop never drops; let go, the drop is there within a tenth of a second', function () {
+  const drop = first('drop');
+  for (const packets of [false, true]) for (const len of [16, 8, 4, 2, 1]) for (const phase of [0, 0.006, 0.012, 0.018, 0.024]) {
+    const { r, decks: [c] } = rig(drop - 24);
+    c.beatPackets = packets; c.precisePhase = phase;
+    r.run(24 * BEAT / 1000 - 0.3);
+    c.loop = [ms(drop - len), ms(drop)];
+    const said = trace(r);
+    r.run(Math.max(16, 3 * len) * BEAT / 1000);
+    assert.deepEqual([r.drops.length, said], [0, ['Horizon build']], 'a loop of ' + len + ', beat packets ' + packets);
+    c.loop = null;
+    let gone = NaN;
+    r.each = function () { if (gone !== gone && c.ms > ms(drop)) gone = r.t; };
+    r.run((len + 2) * BEAT / 1000);
+    assert.equal(r.drops.length, 1);
+    assert.ok(r.drops[0] - gone < 0.11, 'the drop ' + (r.drops[0] - gone) + ' s late');
+  }
+});
+
+test('CUE on the leading deck: its story ends where it played, whatever its cue point is', function () {
+  for (const mixer of [false, true]) for (const cue of ['intro', 'drop'] as Chapter[]) for (const phase of [0, 0.05, 0.1, 0.15]) {
+    const { r, decks: [a] } = rig(first('outro') + 4);
+    r.mixer = mixer; a.statusPhase = phase;
+    r.run(1.5);
+    if (!mixer) { // the next track is running
+      const b = new Cdj(2); b.ms = ms(0); b.playing = true; r.cdjs.push(b);
+      r.send({ t: 'track', deck: 2, analysis: named('B') });
+    }
+    r.run(8);
+    const said = trace(r);
+    a.playing = false; a.ms = ms(first(cue));
+    r.run(1.9);
+    assert.deepEqual([r.drops.length, said], [0, ['Horizon outro']], (mixer ? 'mixer' : 'no mixer') + ', cue in the ' + cue);
+  }
+});
+
+test('the decks\' network drops out for a while in a blend: the same track leads, the same scene stays', function () {
+  for (const gap of [0.7, 0.9, 2.4, 2.6, 5, 20]) for (const second of [0, 1]) for (const late of [0.02, 0.1, 0.4]) {
+    const { r, decks } = rig(first('outro'), 0);
+    decks[1].playing = decks[1].onAir = false;
+    r.run(12);
+    decks[1].playing = decks[1].onAir = true;
+    r.run(22);
+    assert.equal(r.director.cur.scene.name, 'Sign');
+    const n = r.log.length;
+    decks[0].link = decks[1].link = false;
+    r.run(gap);
+    if (gap >= 2) assert.equal(r.lead, null, 'the microphone within two seconds');
+    decks[1 - second].link = true;
+    r.run(late);
+    decks[second].link = true;
+    r.run(12);
+    assert.deepEqual(r.log.slice(n).filter(function (x) { return /hand-over/.test(x); }), [], gap + ' s, deck ' + (2 - second) + ' first');
+    assert.equal(r.lead!.analysis.title, 'B');
+  }
+});
+
+test('the bridge joins the network again: the data comes part by part, and neither the scene nor the chapter changes', function () {
+  const { r, decks: [a] } = rig(first('breakdown') - 8);
+  r.ear = { breakdown: true };
+  r.run(4);
+  a.link = false;
+  r.run(5);
+  const said = trace(r);
+  r.send({ t: 'track', deck: 1, analysis: null }); // off the network: every deck is empty
+  r.send({ t: 'devices', decks: [], mixer: false });
+  r.run(1);
+  r.send({ t: 'devices', decks: [{ n: 1, name: 'CDJ-3000' }], mixer: true });
+  a.link = true;
+  r.run(0.4);
+  r.send({ t: 'track', deck: 1, analysis: null });
+  r.run(3);
+  for (const more of [{ wave: null, phrases: null, vocal: null }, { wave: null, vocal: null }, { vocal: null }, {}]) { r.send({ t: 'track', deck: 1, analysis: named('A', more) }); r.run(0.4); }
+  assert.deepEqual(said, ['Horizon breakdown']);
+  assert.equal(r.log.length, 1, r.log.join(' / '));
+  assert.equal(r.director.cur.frame.story.source, 'decks');
+});
+
+test('a roll shorter than a beat leaves the page\'s beat at its own pace', function () {
+  for (const len of [4, 2, 1, 0.75, 0.5, 0.25, 0.125]) {
+    const { r, decks: [c] } = rig(first('groove') + 8);
+    r.run(3);
+    const from = Math.ceil((c.ms - BASE.beats[0].ms) / BEAT);
+    c.ms = ms(from);
+    c.loop = [ms(from), ms(from + len)];
+    let was = r.a.beatPos, slow = 0, most = 0;
+    const b0 = was;
+    r.each = function () { const v = (r.a.beatPos - was) / (0.017 * BASE.bpm / 60); was = r.a.beatPos; slow = v < 0.5 ? slow + 1 : 0; most = Math.max(most, slow); };
+    r.run(8 * BEAT / 1000);
+    assert.ok(Math.abs(r.a.beatPos - b0 - 8) < (len < 0.2 ? 1.5 : 0.8) && most * 17 < 260, 'a loop of ' + len + ': ' + (r.a.beatPos - b0) + ' beats of 8, ' + most * 17 + ' ms under half speed');
+  }
+});
+
+test('a track mixed in on a loop brings its scene, also when the loop holds none of its four-bar lines', function () {
+  for (const [from, len] of [[0, 8], [4, 4], [8, 4], [8, 8], [5, 1]]) {
+    const { r, decks: [, b] } = rig(first('outro'), from);
+    b.onAir = b.playing = false;
+    r.run(12);
+    b.loop = [ms(from), ms(from + len)]; b.playing = b.onAir = true;
+    r.run(9);
+    assert.equal(r.director.cur.scene.name, 'Sign', 'a loop of ' + len + ' from ' + from);
+  }
+});
+
+test('a stopped deck that is searched through tells no story', function () {
+  const { r, decks: [a] } = rig(first('peak') + 4);
+  r.run(4);
+  const said = trace(r);
+  a.playing = false;
+  r.run(0.4); // the player has said that it stands
+  for (let i = 0; i < 14; i++) { r.run(0.1); a.ms = ms(first('drop') - 2 + i / 4); } // jogged over the drop
+  assert.deepEqual([r.drops.length, said], [0, ['Horizon peak']]);
+});
+
+test('the network drops out just before the lead was to pass: it still passes, whichever deck is heard first', function () {
+  for (const second of [0, 1]) {
+    const { r, decks } = rig(first('outro') + 1, 2);
+    decks[1].playing = decks[1].onAir = false;
+    r.run(9);
+    decks[1].playing = decks[1].onAir = true;
+    r.run(1);
+    assert.equal(r.director.cur.scene.name, 'Horizon', 'deck 2 is not at its line yet');
+    decks[0].link = decks[1].link = false;
+    r.run(3);
+    decks[1 - second].link = true;
+    r.run(0.1);
+    decks[second].link = true;
+    r.run(14);
+    assert.equal(r.director.cur.scene.name, 'Sign', 'deck ' + (2 - second) + ' first');
+  }
+});
