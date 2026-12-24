@@ -178,17 +178,22 @@ function runsOf(drive: number[], phraseAt: boolean[]): Run[] {
     against[0].push(against[0][i] + full);
     against[1].push(against[1][i] + 1 - full);
   });
-  const best: [number, number][] = [[0, 0]], came: [number, number][] = [[0, 0]];
+  // best[to][s]: the cheapest reading of the bars before `to` that ends in a run of s. A run of s that begins at
+  // `from` costs open(from, s) + against[s][to], so only the cheapest beginning so far has to be kept.
+  const best: [number, number][] = [[0, 0]], came: [number, number][] = [[0, 0]], from0 = [0, 0], least = [0, 0];
+  const open = function (from: number, s: number): number {
+    return best[from][1 - s] + TURN - (phraseAt[from] ? PHRASE_PULL : 0) - against[s][from];
+  };
+  const begin = function (from: number, s: number): void {
+    const cost = open(from, s);
+    if (cost < least[s]) { least[s] = cost; from0[s] = from; }
+  };
   for (let to = 1; to <= n; to++) {
-    best.push([Infinity, Infinity]); came.push([0, 0]);
-    for (let s = 0; s < 2; s++) {
-      for (let from = 0; from < to; from++) {
-        if (s === 0 && from > 0 && to < n && to - from < BREAK_BARS) continue;
-        const turn = from === 0 ? 0 : TURN - (phraseAt[from] ? PHRASE_PULL : 0);
-        const cost = (from === 0 ? 0 : best[from][1 - s]) + turn + against[s][to] - against[s][from];
-        if (cost < best[to][s]) { best[to][s] = cost; came[to][s] = from; }
-      }
-    }
+    if (to > 1) begin(to - 1, 1);
+    if (to < n && to - BREAK_BARS > 0) begin(to - BREAK_BARS, 0);
+    if (to === n) for (let from = Math.max(1, n - BREAK_BARS); from < n; from++) begin(from, 0); // the last run may be short
+    best.push([least[0] + against[0][to], least[1] + against[1][to]]);
+    came.push([from0[0], from0[1]]);
   }
   const runs: Run[] = [];
   for (let to = n, s = best[n][1] <= best[n][0] ? 1 : 0; to > 0; s = 1 - s) {
@@ -289,9 +294,11 @@ function climb(v: number[], from: number, to: number): { slope: number; end: num
 }
 
 /** The end of the opening inside the first groove: the bar where the bass and the rest come in over the drums. */
-function openingEnd(s: Bars, run: Run, labels: Labels): { bar: number; step: number } {
+function openingEnd(s: Bars, run: Run, usual: number, labels: Labels): { bar: number; step: number } {
   const both = s.weight.map(function (w, b) { return (w + s.bass[b]) / 2; });
-  const last = Math.min(run.from + 64, run.to - 4);
+  let last = run.from; // up to where the usual bass is in: what comes on top of it later is the groove filling out
+  while (last < run.to && mean(s.bass, last, last + 8) < 0.85 * usual) last++;
+  last = Math.min(last + 8, run.to - 4); // that mean already holds the bars after the step
   let bar = -1, most = 0.1;
   for (let b = run.from + 4; b <= last; b++) {
     if (s.drive[b] < DRIVE) continue;
@@ -370,7 +377,7 @@ function fromWave(s: Bars, labels: Labels): Start[] {
     }
   }
   else {
-    const open = openingEnd(s, first, labels);
+    const open = openingEnd(s, first, usual, labels);
     since = open.bar >= 0 ? open.bar : first.from ? landing(s, first, labels) : 0;
     let c = sure(open.step, since, labels);
     if (since < 4) { // the groove is there from the first bar: rekordbox's Intro, or half of what there is
