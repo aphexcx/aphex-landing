@@ -17,7 +17,7 @@ import { AT_REST, Colors, Frame, Moment, PALETTES, Scene, updateShared } from '.
 import { MAX_SCENE_SEC, StoryClock } from './story';
 import { Lead } from './story/decks';
 import { storyAt } from './story/map';
-import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
+import { at, At, Energy, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, Plan, plan, styleOf } from './transitions';
 
 /** A change that runs backwards is undone within this many beats. */
 export const UNDO_BEATS = 4;
@@ -535,7 +535,7 @@ export class Director {
   /** The drop: the show stays, and bursts. A change of show under way has the mixer: then the flash is the bang. */
   private drop(beats: number): void {
     const s = this.cur.clock.story;
-    if (s.entered && s.chapter === 'drop') {
+    if (s.entered && s.chapter === 'drop' && s.beatsIn < 1) { // (a deck can be cued into the middle of one)
       const own = this.cur.scene.story;
       const word = own ? own.drop : 'any';
       this.bang = null;
@@ -544,7 +544,7 @@ export class Director {
         const name = word === 'any' ? pickHandOver('hard', this.rnd, this.lastStyle.hard) : word;
         const style = styleOf(name);
         this.lastStyle.hard = name;
-        this.flash = HAND_OVERS[style].flash;
+        this.flash = HAND_OVERS[style].flash * OVER_DROP_FLASH;
         this.bang = { style, seed: this.rnd(), beats: HAND_OVERS[style].beats, p: 0 };
       }
       if (!this.change) this.nextPalette(); // the same show in new colours

@@ -68,7 +68,7 @@ const GRAIN_FPS = 30;
 
 const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn;
-uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom;
+uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom, uRush, uClose;
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -95,10 +95,23 @@ void main() {
   col.r = texture2D(tIn, uv + off).r;
   col.g = texture2D(tIn, uv).g;
   col.b = texture2D(tIn, uv - off).b;
+  // the plain story's rush: the light of what lies towards the middle trails outwards over the picture, which stays
+  // sharp under it (the taps' places are dithered: no steps along a trail)
+  if (uRush > 0.001) {
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uFilm, 64.0), vec2(0.06711056, 0.00583715))));
+    vec3 s = vec3(0.0);
+    for (int i = 0; i < 20; i++) {
+      float f = (float(i) + j) / 20.0;
+      vec3 t = texture2D(tIn, 0.5 + c / uZoom * (1.0 - uRush * f)).rgb;
+      float l = max(t.r, max(t.g, t.b));
+      s += t * smoothstep(0.12, 0.9, l) * (1.0 - f) * (1.0 - f);
+    }
+    col += s * (0.3 * smoothstep(0.0, 0.15, uRush) * smoothstep(0.0, 0.06, d)); // (0.15 would make the taps' weights 1)
+  }
   col *= uExposure;
   col += uFlashCol * uFlash;
   col = aces(col);
-  col *= 1.0 - smoothstep(0.18, 0.7, d) * 0.55;          // vignette
+  col *= 1.0 - smoothstep(mix(0.18, 0.04, uClose), mix(0.7, 0.5, uClose), d) * mix(0.55, 0.92, uClose); // vignette
   uvec3 p = uvec3(uvec2(gl_FragCoord.xy), uint(uFilm));
   float n = (white(p) + white(p + uvec3(1u, 0u, 0u)) + white(p + uvec3(0u, 1u, 0u)) + white(p + uvec3(1u, 1u, 0u))) * 0.25;
   // and half a step of 255 of dither (a hash of its own: uFilm stays under 65536): the 8-bit rounding keeps the
@@ -388,7 +401,7 @@ function setUp(restored: () => void): Stage {
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRush: { value: 0 }, uClose: { value: 0 },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -580,22 +593,25 @@ function setUp(restored: () => void): Stage {
   function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev']): void {
     const v = director.view;
     mixer.set(v.style, prev || v.over ? v.p : 1, v.seed, v.beats, W, H, v.phase, v.over); // v.phase: where in its beat the MIX began (push steps on the music's beats)
-    const page = director.page; // the plain story over the picture (as it is, for a show with its own)
+    // The plain story over the picture (as it is, for a show with its own), and the sound as the show hears it
+    const page = director.page, h = cur.frame.audio;
     renderer.setRenderTarget(rtMix);
     renderer.render(mixScene, quadCam);
 
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-    bloom.strength = sceneBloom * page.glow * (0.42 + 0.22 * a.beat * a.intensity + 0.5 * a.dropFlash);
+    bloom.strength = sceneBloom * page.glow * (0.42 + 0.22 * h.beat * h.intensity + 0.5 * a.dropFlash);
     bloom.render(renderer, rtMix, rtMix, dt, false);
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = 0.004 + 0.02 * a.kick * a.intensity + 0.05 * a.dropFlash + page.split;
+    fu.uAberr.value = 0.004 + 0.02 * h.kick * h.intensity + 0.05 * a.dropFlash + page.split;
     fu.uZoom.value = page.zoom;
+    fu.uRush.value = page.rush;
+    fu.uClose.value = page.close;
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
     fu.uFlashCol.value.copy(cur.frame.colors.a);
-    fu.uExposure.value = (0.75 + 0.2 * a.intensity) * page.light;
+    fu.uExposure.value = (0.75 + 0.2 * h.intensity) * page.light;
     renderer.setRenderTarget(null);
     renderer.render(finalScene, quadCam);
   }

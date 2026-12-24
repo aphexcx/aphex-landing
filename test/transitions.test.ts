@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { CLEAR_BEATS, Director } from '../src/visualizer/director';
 import { Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
-import { at, HAND_OVERS, HandOver, MOMENTS, OWN_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
+import { at, HAND_OVERS, HandOver, MOMENTS, OVER_DROP_FLASH, OWN_DROP_FLASH, pickHandOver, plan } from '../src/visualizer/transitions';
 
 function show(name: string, kind: Kind, moves?: Moves): Scene {
   return { name, kind, moves, scene: null as never, camera: null as never, bloom: 1,
@@ -169,7 +169,7 @@ for (const bpm of [120, 128, 140, 150, 160, 175]) {
           startedAt = b;
           assert.ok(v.over && v.p > 0, 'the effect is seen on the drop\'s frame');
           assert.equal(HAND_OVERS[v.style].energy, 'hard');
-          assert.equal(d.flash, HAND_OVERS[v.style].flash, 'the page\'s flash keeps the effect\'s share');
+          assert.equal(d.flash, HAND_OVERS[v.style].flash * OVER_DROP_FLASH, 'the page\'s flash keeps the effect\'s share');
           styles.add(v.style);
         } else if (wholeAt < 0) assert.ok(!v.over || v.p > last, 'it runs on');
         last = v.p;

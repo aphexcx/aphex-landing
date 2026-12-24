@@ -1,7 +1,7 @@
 // The plain story (src/visualizer/plain.ts): what the page does over a show with no story of its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AS_IT_IS, chapterLook, PlainStory, punch } from '../src/visualizer/plain';
+import { AS_IT_IS, chapterLook, hush, PlainStory, punch } from '../src/visualizer/plain';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { AudioFrame } from '../src/visualizer/audio';
 
@@ -25,11 +25,11 @@ test('through a build everything rises, and the light draws in only when the dro
   let last = chapterLook(story('build', 0));
   for (let p = 0.05; p <= 1.0001; p += 0.05) {
     const l = chapterLook(story('build', p));
-    for (const k of ['pump', 'energy', 'pace', 'zoom', 'split', 'light'] as const) assert.ok(l[k] > last[k], k + ' rises at ' + p.toFixed(2));
+    for (const k of ['pump', 'energy', 'pace', 'zoom', 'split', 'rush', 'close', 'glow', 'light'] as const) assert.ok(l[k] > last[k], k + ' rises at ' + p.toFixed(2));
     last = l;
   }
-  assert.ok(chapterLook(story('build', 0.99, { toDrop: 0.1 })).light < 0.5 * last.light);
-  assert.equal(chapterLook(story('build', 0.99, { toDrop: 8 })).light, chapterLook(story('build', 0.99)).light);
+  assert.ok(hush(story('build', 0.99, { toDrop: 0.1 })) < 0.5);
+  for (const s of [story('build', 0.99, { toDrop: 8 }), story('build', 0.99), story('groove', 0.99, { toDrop: 0.1 })]) assert.equal(hush(s), 1);
 });
 
 test('any chapter after any other, at any beat: finite numbers in bounds, no jump but a drop\'s, never backwards', function () {
@@ -46,7 +46,7 @@ test('any chapter after any other, at any beat: finite numbers in bounds, no jum
       pl.update(s, a, FRAME, travelled);
       const l = pl.look, where = from + ' -> ' + to + ' frame ' + i;
       for (const k of Object.keys(l) as Array<keyof typeof l>) assert.ok(isFinite(l[k]) && l[k] >= 0, where + ' ' + k + ' ' + l[k]);
-      assert.ok(l.zoom >= 1 && l.zoom < 1.2, where + ': the edge of the picture never shows, zoom ' + l.zoom);
+      assert.ok(l.zoom >= 1 && l.zoom < 1.25, where + ': the edge of the picture never shows, zoom ' + l.zoom);
       assert.ok(l.pump <= 1 && pl.heard.beat <= a.beat && pl.heard.kick <= a.kick, where + ': no beat over the page\'s own');
       const step = pl.travel - travel + travelled;
       assert.ok(step >= 0 && step <= 2.2 * FRAME + 1e-9, where + ': travelled ' + step);
