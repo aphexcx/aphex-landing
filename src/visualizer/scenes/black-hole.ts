@@ -29,7 +29,7 @@
 
 import * as THREE from 'three';
 import { Frame, Moves, Scene, U } from '../scene';
-import { Story } from '../story';
+import { Chapter, Story } from '../story';
 import { ShadertoyScene } from './shadertoy-kit';
 
 const COMMON = String.raw`
@@ -597,10 +597,11 @@ vec4 traceHole(vec2 fragCoord, float seed) {
       vec3 ab = np - pos;
       float t = dot(uTwin.xyz - pos, ab) / max(dot(ab, ab), 1e-9);
       if (t >= 0.0 && t < 1.0) {
-        float l = length(pos + ab * t - uTwin.xyz) / uTwin.w;
+        vec3 q = (pos + ab * t - uTwin.xyz) / uTwin.w;
+        float l = length(q);
         if (l < 1.05) { captured = true; r = 0.0; break; }
-        float ring = (l - 1.55) * 3.2, o = l - 1.0;
-        Result.rgb += (mix(aphexColA, vec3(1.0), 0.4) * exp(-ring * ring) * 0.46 + aphexColB * 0.24 * exp(-0.7 * o)) * (1.0 - Result.a) * smoothstep(9.0, 5.0, l);
+        float ring = (l - 1.5) * 3.8, o = l - 1.0, side = 1.0 - 0.75 * dot(q, uCamR) / l; // brighter where its gas comes toward us
+        Result.rgb += (mix(aphexColA, vec3(1.0), 0.4) * exp(-ring * ring) * 0.40 + aphexColB * 0.20 * exp(-0.7 * o)) * side * (1.0 - Result.a) * smoothstep(9.0, 5.0, l);
       }
     }
     if (uGuest.w > 0.01) {
@@ -737,6 +738,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 const SEE = String.raw`
 uniform vec3 uCamPos, uCamR, uCamU, uCamF, uOldPos, uOldR, uOldU, uOldF;
 uniform float uTanH, uOldTanH, uMass, uLit, uDim, uShutter;
+uniform vec4 uTwin;
 uniform vec2 uRes;
 uniform vec3 uColA, uColB, uColC;
 #define TAU 6.2831853
@@ -763,6 +765,11 @@ float depthOf(float z) { return 1.0 - 0.2 / max(z, 0.1); }
 // 1 when the gas or the hole may stand between the camera and the point (then the trace's coverage hides it)
 float behind(vec3 w) {
   float past = smoothstep(-1.0, 3.0, dot(w - uCamPos, -normalize(uCamPos)) - length(uCamPos));
+  if (uTwin.w > 0.01) { // or the second hole
+    vec3 v = w - uCamPos, n = uTwin.xyz - uCamPos;
+    float t = dot(v, n) / dot(n, n);
+    if (t > 1.0 && length(v / t - n) < 2.0 * uTwin.w) past = 1.0;
+  }
   return max(past, uCamPos.y * w.y < 0.0 ? 1.0 : 0.0);
 }
 float keplerian(float r) { return 0.70710678 / (r * sqrt(r)); } // the disk's own speed (its angle runs down)
@@ -933,12 +940,12 @@ void main() {
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
   if (dot(n, V) < 0.0) n = -n;
   float g = nz(vN * 3.0), g2 = nz(vN * 9.0 + 7.0);
-  n = normalize(n + 0.9 * (vec3(g, nz(vN * 3.0 + 21.0), g2) - 0.5));
+  n = normalize(n + 0.6 * (vec3(g, nz(vN * 3.0 + 21.0), g2) - 0.5));
   vec3 L = -normalize(vW);
   float light = 0.35 + 60.0 / (vR * vR);
   vec3 fire = mix(uColB, uColA, clamp(1.3 - vR / 14.0, 0.0, 1.0));
   float dif = max(dot(n, L), 0.0), rim = pow(1.0 - max(dot(n, V), 0.0), 4.0) * max(dot(-V, L), 0.0);
-  vec3 col = fire * (0.16 + 0.60 * g * g2) * (dif * light) + fire * rim * light * 0.45 + mix(uColC, uColB, 0.3) * 0.03 * (0.4 + g);
+  vec3 col = fire * (0.16 + 0.60 * g * g2) * (dif * light) + fire * rim * light * 0.16 + mix(uColC, uColB, 0.3) * 0.03 * (0.4 + g);
   col += uColB * smoothstep(0.62, 0.80, nz(vN * 1.6 + 3.0)) * uRocks.w * 6.0 / (vR * vR); // embers in them
   float hidden = texture2D(uTrace, gl_FragCoord.xy / uRes).a * vBehind * 0.92;
   gl_FragColor = vec4(col * uLit * uDim, 1.0 - hidden);
@@ -1163,6 +1170,7 @@ export class Hole {
     uOldF: { value: new THREE.Vector3() }, uOldTanH: { value: 0.38 },
   };
   private lastT = Infinity;
+  private last: Chapter | null = null; // the chapter of the frame before
   private az = 1.66;
   private cam = { elev: new Glide(0.14), roll: new Glide(0.42), dist: new Glide(Math.log(22)), fov: new Glide(42), aim: new Glide(0.8), aimX: new Glide(-0.6) };
   private g: { [k: string]: Glide } = {};
@@ -1220,8 +1228,9 @@ export class Hole {
     } else if (s.chapter === 'build') {
       // round and round, faster and nearer; a star comes too close and is torn apart
       const k = p * p;
+      w.keep = s.drops % 2 === 1 ? 0.5 : lerp(0.6, 0.78, p); // a second hole's ring of light would leave rings behind
       shot({ elev: lerp(0.22, 0.34, p), roll: -0.1 - 0.3 * p, dist: lerp(14.5, 11, p), fov: lerp(58, 82, k), aim: 0.4, aimX: 0 });
-      w.tau = 1.3; w.spin = 0.04 + 0.34 * p * k; w.keep = s.drops % 2 === 1 ? 0.5 : lerp(0.6, 0.78, p); // (a second hole's ring of light would leave rings behind) w.shutter = lerp(1, 3.2, p); w.shake = k;
+      w.tau = 1.3; w.spin = 0.04 + 0.34 * p * k; w.shutter = lerp(1, 3.2, p); w.shake = k;
       w.dust = lerp(1.2, 3.2, p); w.rocks = lerp(0.6, 1, p); w.crown = lerp(0.5, 1.1, p); w.crownSize = 0.5;
       w.hot = lerp(0.8, 1.7, k); w.rush = lerp(0.8, 4, k); w.fall = lerp(0.2, 0.6, p); w.nebula = 0.8; w.shafts = 0.35 * k; w.bright = lerp(0.5, 0.62, p);
     } else if (s.chapter === 'drop') {
@@ -1261,6 +1270,8 @@ export class Hole {
     this.keepOld();
     const fresh = f.t < this.lastT; // a fresh entry
     this.lastT = f.t;
+    const turned = fresh || s.chapter !== this.last; // a new chapter, by whatever way the music came to it
+    this.last = s.chapter;
     if (fresh) {
       u.uDiskTime.value = Math.random() * 40;
       this.az = 1.66;
@@ -1277,7 +1288,7 @@ export class Hole {
       }
     } else if (this.born < 0) {
       // it explodes on its beat; if the music has moved on to another chapter, at once
-      this.born = s.chapter === 'intro' ? s.beatsIn - this.bornAt : 0;
+      this.born = s.chapter === 'intro' ? Math.min(0, s.beatsIn - this.bornAt) : 0;
     } else this.born += db;
     if (this.born > 4096) this.born = Infinity;
     const g = this.born, star = g < 0;
@@ -1290,7 +1301,7 @@ export class Hole {
     const breath = s.chapter === 'build' && s.toDrop !== null ? clamp01(1 - s.toDrop / 2.5) : 0;
     if (breath > 0) { w.dist = lerp(w.dist, 5, ease(breath)); w.tau = 0.5; w.elev = lerp(w.elev, 0.7, ease(breath)); w.crown *= 1 - breath; }
     if (fresh) { c.elev.set(w.elev); c.roll.set(w.roll); c.dist.set(Math.log(w.dist)); c.fov.set(w.fov); c.aim.set(w.aim); c.aimX.set(w.aimX); }
-    if (hard && s.entered) { c.dist.set(Math.log(4.6)); c.elev.set(0.8); c.fov.set(84); c.dist.v = 1.5; } // out of its mouth
+    if (hard && turned) { c.dist.set(Math.log(4.6)); c.elev.set(0.8); c.fov.set(84); c.dist.v = 1.5; } // out of its mouth
     c.elev.to(w.elev, dt, w.tau); c.roll.to(w.roll, dt, w.tau * 1.2); c.dist.to(Math.log(w.dist), dt, w.tau); c.fov.to(w.fov, dt, w.tau);
     c.aim.to(w.aim, dt, w.tau); c.aimX.to(w.aimX, dt, w.tau);
     const tau = hard ? 0.35 : s.chapter === 'peak' ? 0.8 : s.chapter === 'build' ? 0.7 : 2;
@@ -1334,14 +1345,14 @@ export class Hole {
 
     // ---- the drop ----
     const d = s.chapter === 'drop' ? s.beatsIn : s.chapter === 'peak' ? 16 + s.beatsIn : Infinity; // beats since its first
-    u.uBang.value = Math.max(young ? 3.5 * Math.exp(-g / 0.22) : 0, d < 16 ? Math.max(0, 2.6 * Math.exp(-d / 0.25) - 1.5 * a.dropFlash * a.dropFlash) : 0);
+    u.uBang.value = Math.max(young ? 3.5 * Math.exp(-g / 0.22) : 0, d < 16 ? 2.6 * Math.exp(-d / 0.25) : 0);
     if (young && !(d < 16)) u.uBurst.value.set(g, db, 1.6 * (1 - ease((g - 8) / 8)), 0);
     else if (d < 16) u.uBurst.value.set(d, db, 2.0 * (1 - ease((d - 8) / 8)), 0.85);
     else u.uBurst.value.set(0, 0, 0, 0);
     // APHEX across the picture: it lands on the first kick, stands through three bars, and the hole takes it
     if (d < 16) {
-      const land = Math.exp(-d / 0.35), k = ease((d - 11.5) / 4);
-      u.uBig.value.set(0, 0, 0.72 * (1 + 0.5 * land + 0.05 * beat) * (1 - 0.35 * k), (1 - ease((d - 14.6) / 1.2)) * clamp01(d * 6));
+      const land = Math.exp(-d / 0.35), k = Math.max(ease((d - 11.5) / 4), fk); // (and when the show leaves under it)
+      u.uBig.value.set(0, 0, 0.72 * (1 + 0.5 * land + 0.05 * beat) * (1 - 0.35 * k), (1 - Math.max(ease((d - 14.6) / 1.2), ease((fk - 0.75) / 0.2))) * clamp01(d * 6));
       u.uBigIn.value.set(k, a.kick * int);
     } else { u.uBig.value.w = 0; u.uBigIn.value.set(0, 0); }
     // the picture rings: once at each explosion, then on every bar of the peak
@@ -1353,7 +1364,8 @@ export class Hole {
     // ---- the disk ----
     const G = (name: string, target: number): number => this.glide(name, target, dt, tau, fresh);
     // The reference's clock runs at 2 horizon radii a second; the room sets the pace
-    const step = dt * 2 * (0.35 + 0.9 * int) * G('rush', w.rush);
+    const rush = G('rush', w.rush);
+    const step = dt * 2 * (0.35 + 0.9 * int) * rush;
     u.uDiskTime.value += step;
     // Frame.t restarts with every visit, so this stays small; only a scene locked for hours wraps (one cut)
     if (u.uDiskTime.value > 20000) u.uDiskTime.value -= 20000;
@@ -1361,9 +1373,9 @@ export class Hole {
     u.uOuter.value = 20 + 5 * ease((u.uReach.value - 20) / 4);
     // The reference's iBrightmut is 1; 0.9 keeps the white-hot side from clipping in the white palettes
     u.uBright.value = (0.9 + 0.15 * this.heat) * G('bright', w.bright);
-    const calm = 1 - int;
+    const calm = 1 - int, voice = this.glide('voice', clamp01(s.vocal), dt, 0.25, fresh);
     u.uThin.value = 0.75 + 0.12 * a.bass + 0.1 * calm;
-    u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash + 0.8 * clamp01(s.vocal));
+    u.uRingBoost.value = 7 * (1 + 0.35 * a.kick * int + 0.3 * a.dropFlash + 0.8 * voice);
     // Hotter when the room goes harder (temperature goes as the fourth root of DiskArgument)
     u.uDiskArg.value = DISK_ARG * (0.55 + 0.45 * int + 0.25 * this.heat) * G('hot', w.hot);
     u.uWave.value = 2 + (1 - Math.pow(1 - bp, 2)) * 18;
@@ -1375,21 +1387,21 @@ export class Hole {
     u.uJetLen.value = 4 + 36 * Math.sqrt(clamp01(jets));
     u.uKnots.value = s.chapter === 'peak' || hard ? 1 : clamp01(jets * 2);
     u.uShafts.value = G('shafts', w.shafts) * (0.6 + 0.8 * a.kick * int);
-    u.uNebula.value = G('nebula', w.nebula) * (1 + 0.25 * beat);
+    u.uNebula.value = G('nebula', w.nebula) * (1 + 0.25 * beat + 0.6 * voice);
     u.uKeep.value = G('keep', w.keep);
     u.uFaint.value = star ? 0.75 : 0.55;
 
     // ---- the sharp things ----
     u.uStarsLit.value.set((star ? 1.15 : 0.85) * (1 + 0.2 * beat), 0.15 + 0.35 * clamp01(a.high));
     u.uDust.value.set(u.uDiskTime.value, step, star ? 0 : G('dust', w.dust) * (0.75 + 0.6 * beat), G('fall', w.fall));
-    const drawn = (0.05 + 0.03 * int) * G('rush2', w.rush) * db;
+    const drawn = (0.05 + 0.03 * int) * rush * db;
     u.uFall.value.x = (u.uFall.value.x + drawn) % 1; u.uFall.value.y = drawn; u.uFall.value.z = 0.35;
     u.uRocks.value.set(u.uDiskTime.value, star ? 0 : G('rocks', w.rocks), d < 40 ? 2.2 * (d / 2) * Math.exp(1 - d / 2) * 0.5 : 0, 0.25 + 0.6 * clamp01(w.hot - 0.8) + 0.5 * beat);
-    const built = s.chapter === 'build' ? clamp01(this.glide('built', clamp01(s.p), dt, 0.3, fresh || s.entered)) : 0;
+    const built = s.chapter === 'build' ? clamp01(this.glide('built', clamp01(s.p), dt, 0.3, turned)) : 0;
     // Every second build brings another hole in place of the star: it spirals in, the two ring through space faster
     // and faster, and on the drop they are one
     const twin = s.chapter === 'build' && s.drops % 2 === 1;
-    if (s.chapter === 'build' && (s.entered || fresh)) this.streamAz = this.az + 2.4;
+    if (s.chapter === 'build' && turned) this.streamAz = this.az + 2.4;
     if (twin) {
       const p = built, near = 1 - ease(p * 0.97), far = 1.9 + 13 * Math.pow(near, 0.8), az = this.streamAz - 1.6 - Math.PI * 2 * (0.8 * p + 2.7 * Math.pow(p, 3));
       u.uTwin.value.set(far * Math.cos(az), far * 0.22 * Math.sin(az * 0.8 + 1), far * Math.sin(az), 0.62 * ease(p / 0.08));
@@ -1402,7 +1414,7 @@ export class Hole {
       const g3 = streamPath(head, this.streamAz, this.tmp);
       u.uGuest.value.set(g3.x, g3.y, g3.z, 1.7 * ease(p / 0.06) * (1 - ease((p - 0.18) / 0.36)) * (1 + 0.04 * beat));
       u.uStream.value.set(head, 0.02 + 0.85 * ease((p - 0.16) / 0.64), ease((p - 0.10) / 0.12) * lerp(1.2, 2.0, p) * (1 + 0.5 * beat), (u.uStream.value.w + db * 0.03 * ease((p - 0.4) / 0.3)) % 1);
-      u.uStreamAt.value.set(this.streamAz, s.entered ? 0 : Math.min(0.03, Math.max(0, head - was)), db * 0.03 * ease((p - 0.4) / 0.3));
+      u.uStreamAt.value.set(this.streamAz, turned ? 0 : Math.min(0.03, Math.max(0, head - was)), db * 0.03 * ease((p - 0.4) / 0.3));
     } else { u.uStream.value.z = 0; u.uGuest.value.set(0, 0, 0, 0); }
 
     // ---- the camera ----
@@ -1411,12 +1423,12 @@ export class Hole {
     const shake = this.glide('shake', w.shake, dt, 0.4, fresh);
     this.place(f.t, star ? 0 : shove, fk, shake);
     u.uTanH.value = Math.tan(THREE.MathUtils.degToRad(c.fov.x + 0.8 * beat + 2 * a.dropFlash) / 2);
-    this.crown(G('crown', w.crown), G('crownSize', w.crownSize), fk);
     // the streaks are as long as a frame of the show takes, whatever the display's rate
     u.uShutter.value = dt > 0 ? G('shutter', w.shutter) * Math.min(2, 1 / 60 / dt) : 0;
     // where the hole stands in the picture
     const z = -u.uCamPos.value.dot(u.uCamF.value), t2 = 2 * u.uTanH.value * z;
     u.uHoleAt.value.set(0.5 - u.uCamPos.value.dot(u.uCamR.value) / t2 * U.uRes.value.y / U.uRes.value.x, 0.5 - u.uCamPos.value.dot(u.uCamU.value) / t2);
+    this.crown(G('crown', w.crown) * (1 + 0.5 * voice), G('crownSize', w.crownSize), fk);
     if (fresh) this.keepOld();
     this.bloom = 0.10 + 0.17 * ease((u.uCamPos.value.length() - 9) / 14);
   }
@@ -1463,7 +1475,7 @@ export class Hole {
   }
 
   /** The inscription: a sign straight behind the hole as the camera sees it, square to the disk's axis. */
-  private crown(light: number, size: number, _fk: number): void {
+  private crown(light: number, size: number, fk: number): void {
     const u = this.u, dist = u.uCamPos.value.length();
     const N = u.uSignN.value.copy(u.uCamPos.value).negate().normalize();
     u.uSignC.value.copy(N).multiplyScalar(SIGN_DEPTH);
@@ -1471,7 +1483,10 @@ export class Hole {
     u.uSignU.value.crossVectors(SR, N);
     const ds = dist + SIGN_DEPTH;
     const thetaE = Math.sqrt((2 * SIGN_DEPTH) / (dist * ds));
-    const mid = 1.32 * thetaE;
+    // round the hole just outside its Einstein ring, and never cut by the picture's top edge (as the camera falls into
+    // the hole it sweeps out past it: the camera falls through the ring)
+    const room = 0.94 * Math.atan((1 - u.uHoleAt.value.y) * 2 * u.uTanH.value) / (1 + 0.25 * size);
+    const mid = lerp(Math.min(1.32 * thetaE, Math.max(1.06 * thetaE, room)), 1.32 * thetaE, fk);
     u.uSignDs.value = ds;
     // Letters keep their own shape (height about 1.14 x width) with five across the arc
     u.uCrown.value.set(mid, mid * size * 0.25, size, thetaE);
