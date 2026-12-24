@@ -9,7 +9,7 @@
 // smoothly (the springs in update()).
 
 import * as THREE from 'three';
-import { Frame, Moves, ShaderScene } from '../scene';
+import { Frame, Moves, OwnStory, ShaderScene } from '../scene';
 import { Chapter, Story } from '../story';
 import { ease, journey, mod } from './kit';
 
@@ -854,7 +854,7 @@ export class Shaderlamp extends ShaderScene {
     arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
   };
   /** It tells its own story, and its drop's bang is its own. */
-  story = { drop: 'own' as const };
+  story: OwnStory = { drop: 'own' };
 
   private uCamPos = { value: new THREE.Vector3(0, 0, 1) };
   private uCamRot = { value: new THREE.Matrix3() };
