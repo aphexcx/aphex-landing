@@ -435,6 +435,7 @@ export class NixieDriver {
   private shot = 0;
   private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
   private face: Face = { now: 0, was: 0, mix: 1, blur: 0, hit: 0 };
+  private struck = [1, 1, 1, 1, 1]; // how far each tube has struck, without the chapter's low glow
   private lvl = 0;
   private lastT = 0;
   private lastBeat = NaN;
@@ -551,6 +552,7 @@ export class NixieDriver {
     const target = Math.min(1, 0.12 + 0.85 * pulse + 0.2 * bass * intensity);
     this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 24 : 4)));
     u.uNxLvl.value = this.lvl * L.glow;
+    const low = Math.min(1, L.glow); // a low glow is a tube with less power
     u.uNxBeat.value.set(mod(k, ROUND), ph, mod(k, 4), pulse);
     let step = 0;
     if (this.lastBeat === this.lastBeat) { step = run - this.lastBeat; if (!(step > 0 && step < 4)) step = 0; } // a jump moves nothing
@@ -571,7 +573,8 @@ export class NixieDriver {
       const w = faceOf(s, beat, L.race, i, this.face), strike = tubeStrike(s, i, t);
       u.uNxFace.value[i].set(w.now, w.was, w.mix, w.blur);
       u.uNxHit.value[i] = w.hit;
-      u.uNxPow.value[i] = strike;
+      this.struck[i] = strike;
+      u.uNxPow.value[i] = strike * low;
       u.uNxFill.value[i] = 1;
       room += strike;
     }
@@ -615,13 +618,15 @@ export class NixieDriver {
     // how far the power is gone: its exit, or its entrance played backwards; 0 while no own move plays
     const m = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
     if (!(m > 0)) return;
-    const style = powerStyle(f), q = 1 - Math.min(1, m);
+    // coming in at the story's beginning the intro strikes the tubes itself: the entrance only lets it
+    const begins = !(f.exit > 0) && this.told.chapter === 'intro';
+    const style = begins ? 'warm' : powerStyle(f), q = begins ? Math.min(1, (1 - m) / 0.12) : 1 - Math.min(1, m);
     let room = 0;
     for (let i = 0; i < 5; i++) {
       const p = tubePower(style, q, i, t, this.tp), face = u.uNxFace.value[i];
       u.uNxPow.value[i] *= p.pow;
       u.uNxFill.value[i] = p.fill;
-      room += u.uNxPow.value[i];
+      room += this.struck[i] * p.pow;
       u.uNxHit.value[i] = p.hit + u.uNxHit.value[i] * (1 - smooth(m / 0.15));
       if (p.roll) { const j = Math.floor(t * 22); face.set(digitAt(j, i), digitAt(j - 1, i), 0.6, 0.5); }
     }
@@ -1952,6 +1957,7 @@ class NixieScene extends ShadertoyScene {
     this.sheet.value = D.targets[D.latest].texture;
     this.back.value = I.targets[I.latest].texture;
     this.bloom = this.drv.bloom;
+    this.split = lerp(1, 0.3, this.drv.look.stars); // the stars stay white on the kick
     for (let i = 0; i < this.shown.length; i++) this.shown[i].mesh.visible = this.shown[i].on();
   }
 }
