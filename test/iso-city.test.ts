@@ -323,6 +323,15 @@ test('Iso City, outro: the windows go dark street by street, and never all of th
   for (let i = 1; i < seen.length; i++) assert.ok(seen[i] < seen[i - 1], 'fewer windows: ' + seen);
   play(s, 'outro', beat, 200, { length: 48, more: { p: 1, beatsIn: 300 } });
   assert.ok(channel(s, 1).every(function (x) { return x > 0.02; }), 'every house keeps a lamp');
+  // street by street: half way through, the houses of a street are all dark or all lit
+  const t = city();
+  play(t, 'outro', play(t, 'peak', 0, 8), 20, { length: 48 });
+  const mix: Record<number, boolean[]> = {};
+  B.forEach(function (b, i) { (mix[b.street] = mix[b.street] || []).push(t.state[i * 4 + 1] < 0.1); });
+  const streets = Object.keys(mix).map(function (k) { const d = mix[+k].filter(Boolean).length / mix[+k].length; return d; });
+  assert.equal(streets.length, 24);
+  assert.ok(streets.filter(function (d) { return d > 0.95 || d < 0.05; }).length >= 22, 'whole streets: ' + streets.map(function (d) { return d.toFixed(2); }));
+  assert.ok(streets.some(function (d) { return d > 0.95; }) && streets.some(function (d) { return d < 0.05; }));
   assert.ok(s.u.uGlow.value.x > 0.5, 'the logo is on watch');
 });
 
@@ -428,6 +437,7 @@ test('Iso City: nothing it lights pulses faster than the beat', function () {
 // exactly the usual show; a move is a pure function of exit / arrive (called off, it leaves no trace); it ends at home.
 // ---------------------------------------------------------------------------------------------------------------
 test('Iso City declares its own moves at every moment the contract gives it', function () {
+  assert.deepEqual(new IsoCity().story, { drop: 'own' }, 'it tells its own story, and draws its own drop');
   const m = new IsoCity().moves;
   assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });
   assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } });

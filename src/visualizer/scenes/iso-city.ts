@@ -44,6 +44,7 @@ export interface Building {
   street: number;           // the street it stands on (the outro's order)
   beat: 0 | 1;              // which of two beats it bounces on
   bounce: number;
+  turn: number;             // its turn in an intro: 0 rises first
   y: number; v: number;     // its height now, a spring
   neon: number;
   party: number;
@@ -105,7 +106,10 @@ export function planCity(): Plan {
   let id = 0, bx = 0, bz = 0, seed = 0;
   function found(x: number, z: number, h: number, climb: number): void {
     id = buildings.length; bx = x; bz = z; seed = rnd();
-    buildings.push({ x, z, h, r: 0, climb, order: rnd(), street: Math.floor(rnd() * 2) * BLOCKS + Math.floor((rnd() < 0.5 ? x : z) / PITCH),
+    // the street it stands on: the nearest one (0..11 along z, 12..23 along x)
+    const lx = Math.round(x / PITCH), lz = Math.round(z / PITCH);
+    const street = Math.abs(x - lx * PITCH) <= Math.abs(z - lz * PITCH) ? lx % BLOCKS : BLOCKS + lz % BLOCKS;
+    buildings.push({ x, z, h, r: 0, climb, order: rnd(), street, turn: 0,
       beat: (Math.floor(x / PITCH) + Math.floor(z / PITCH)) % 2 as 0 | 1, bounce: 0.5 + rnd() * 0.5, y: h, v: 0, neon: 0, party: 0, lit: 0 });
   }
   /** One part: middle, half sizes, from f0 * height + a0 up to f1 * height + a1; `open`: a roof to dance on. */
@@ -1267,6 +1271,8 @@ export class IsoCity implements Scene {
     exit: { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
     arrive: { drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' } },
   };
+  /** It tells its own story, and its drop is its own bang: the logo shoots up and the wave runs out from it. */
+  story = { drop: 'own' as const };
   readonly plan = planCity();
   /** The buildings' texels, as the shaders read them: height, windows, neon, party. */
   readonly state = new Float32Array(STATE_W * STATE_H * 4);
@@ -1331,7 +1337,6 @@ export class IsoCity implements Scene {
   private look: Look = { zoom: 10, elev: 0.6, night: 0, dawn: 0, lit: 0.1, tall: 0, ship: 0.3, sx: 0, sy: 0.1, land: 0, beams: 0, drive: 1, pan: 1, mist: 0 };
   private shipV = 0; private shipX = 0.3; // the logo's size, a spring
   private panX = 22; private panZ = 27;
-  private seedX = 22; private seedZ = 27; // where an intro's city began
   private az = BASE_AZ;
   private lastJ = -1;
   private variant = NaN;
@@ -1340,7 +1345,7 @@ export class IsoCity implements Scene {
   private drive = 0;
   private crowd = 0;              // how many people have come to the square
   private climb = 0;              // the step the build stands on
-  private grown = 2;              // how much of the city the intro has pushed up (2: all of it)
+  private grown = Infinity;       // how many buildings the intro has pushed up
   private bar = NaN; private beatN = NaN;
   private neon = 0; private party = 0;
   private swing = 0;              // how much the towers bounce
@@ -1505,6 +1510,13 @@ export class IsoCity implements Scene {
     if (this.seen.length > 7) this.seen.shift();
   }
 
+  /** An intro begins: the buildings stand in line, out from the middle of the picture, a little out of order. */
+  private line(): void {
+    const far = (b: Building): number => Math.hypot(wrap(b.x - this.panX), wrap(b.z - this.panZ)) + (b.order - 0.5) * 3;
+    this.plan.buildings.map(function (b) { return { b, d: far(b) }; }).sort(function (p, q) { return p.d - q.d; }).forEach(function (e, i) { e.b.turn = i; });
+    this.grown = 0;
+  }
+
   /** What each chapter asks for. */
   private ask(f: Frame): Look {
     const s = f.story, p = clamp01(s.p), v = f.variant, more = Math.min(2, Math.max(0, s.drops - 1));
@@ -1537,9 +1549,9 @@ export class IsoCity implements Scene {
     const p = clamp01(s.p);
     if (ch === 'build') { if (newBar || first || s.entered || (newBeat && p > 0.75)) this.climb = 0.12 + 0.95 * p; } else this.climb = 0;
     if (ch === 'intro') {
-      if (s.entered || first) { this.seedX = this.panX; this.seedZ = this.panZ; this.grown = 0; }
-      if (newBeat || first) this.grown = 0.004 + 0.42 * Math.pow(p, 1.7);
-    } else if (this.grown < 2) this.grown = first ? 2 : this.grown + dt * bps * (ch === 'drop' ? 1.2 : 0.35); // the rest of it rises, on out to the edges
+      if (s.entered || first) this.line();
+      if (newBeat || first || s.entered) this.grown = Math.floor(1 + 30 * p + 115 * Math.pow(p, 2.6));
+    } else if (this.grown < this.plan.buildings.length) this.grown = first ? Infinity : this.grown + dt * bps * this.plan.buildings.length * (ch === 'drop' ? 1.2 : 0.25); // the rest of it rises, on out to the edges
 
     // ---- What the chapter asks for, glided to ----
     const T = this.ask(f);
@@ -1639,7 +1651,7 @@ export class IsoCity implements Scene {
     const det = a11 * a22 - a12 * a21;
     u.uShipMat.value.set(a22 / det, -a12 / det, -a21 / det, a11 / det);
     ax.set(lx - tx, hover, lz - tz);
-    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.62 : ch === 'peak' ? 0.58 : 0.45, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
+    u.uShipAt.value.set(ax.dot(R) / zoom, ax.dot(Up) / zoom, ch === 'drop' ? 0.72 : ch === 'peak' ? 0.58 : 0.45, (0.06 + 0.5 * L.night) * (0.35 + 0.65 * hit * int) * (ch === 'drop' ? 2 : 1));
 
     // ---- The camera's own matrices ----
     const cam = this.camera;
@@ -1730,7 +1742,7 @@ export class IsoCity implements Scene {
     const wave = inDrop < 0 ? -9 : 8 * (wb + 1 - Math.pow(1 - wf, 2.2)) + 0.5 * wf;
     const sq = this.square, cq = Math.cos(sq.yaw), sqn = Math.sin(sq.yaw), W = this.u.uShip.value.w;
     const hw = W + 0.7, hd = deepHalf * 0.25 + 0.7, tan = sE / cE; // the square's half sizes
-    const cs = Math.cos(sq.yaw - this.az), ss = Math.sin(sq.yaw - this.az), vx = Math.sin(this.az), vz = Math.cos(this.az);
+    const cs = Math.max(0.2, Math.cos(sq.yaw - this.az)), ss = Math.sin(sq.yaw - this.az), vx = Math.sin(this.az), vz = Math.cos(this.az);
     // how far toward the camera the square reaches, seen `l` to the right of its middle (-99: it is not there)
     const near = function (l: number): number {
       let hi = (hd - l * ss) / cs, lo = (-hd - l * ss) / cs;
@@ -1744,11 +1756,7 @@ export class IsoCity implements Scene {
       const b = B[i];
       const dx = wrap(b.x - tx), dz = wrap(b.z - tz), wx = tx + dx, wz = tz + dz;
       // the intro: out from the middle, one after another
-      let up = 1;
-      if (this.grown < 2) {
-        const d = Math.hypot(wrap(b.x - this.seedX), wrap(b.z - this.seedZ));
-        up = d / 26 + (b.order - 0.5) * 0.12 < this.grown ? 1 : 0;
-      }
+      const up = b.turn < this.grown ? 1 : 0;
       let h = b.h * up * (1 + L.tall * b.climb * 1.55);
       // the square the logo comes down on, and nothing in front of it that would hide it
       if (land > 0.001) {
@@ -1797,7 +1805,7 @@ export class IsoCity implements Scene {
       return out;
     };
     const A = full(f.colors.a, u.uHa.value), B = full(f.colors.b, u.uHb.value), C = full(f.colors.c, u.uHc.value);
-    const pale = Math.min(1, 0.6 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
+    const pale = Math.min(1, 0.76 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
     u.uPale.value = lerp(1, pale, clamp01((this.shipX - 0.42) / 0.3)); // held back only when it fills the picture
     const tint = function (out: THREE.Vector3, r: number, g: number, b: number, h: THREE.Vector3, k: number, amt: number): THREE.Vector3 {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
