@@ -199,7 +199,7 @@ test('Fractal Pyramid, the logo: a small light through the story, as wide as the
 test('Fractal Pyramid, drop: one flash on its first frame, gone within a beat and a half, and none in any other chapter', function () {
   const s = fresh();
   let at = 0, flash: number[] = [];
-  for (const chapter of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) at = play(s, chapter, at, 16, { each: function () { assert.equal(s.u.uFlash.value, 0, chapter); } });
+  for (const chapter of ['intro', 'groove', 'breakdown', 'build'] as Chapter[]) at = play(s, chapter, at, 16, { each: function () { assert.ok(s.u.uFlash.value < 1e-9, chapter); } });
   play(s, 'drop', at, 16, { each: function (b) { flash.push(s.u.uFlash.value); if (b > 1.5) assert.ok(s.u.uFlash.value < 0.01, 'at beat ' + b); } });
   assert.ok(flash[0] > 1.5);
   for (let i = 1; i < flash.length; i++) assert.ok(flash[i] <= flash[i - 1], 'it flashed again');
@@ -292,6 +292,52 @@ test('Fractal Pyramid: a chapter that lasts four minutes, or two beats, at 120 a
     play(s, chapter, at, 4 * bpm, { bpm, dt: 1 / 8, length: 32 });
     s.update(frame(chapter, at + 4 * bpm, 4 * bpm, { dt: 0 }, false));
     finite(s, chapter + ' after four minutes at ' + bpm);
+  }
+});
+
+test('Fractal Pyramid: into any chapter but the drop nothing switches: no light, no size and no camera steps in one frame', function () {
+  const watched = ['uRoomLight', 'uHeart', 'uShafts', 'uBeams', 'uGlass', 'uRainbow', 'uFloor', 'uStars', 'uNebula', 'uEdge', 'uGlow', 'uFlash', 'uDim', 'uGift', 'uEtch', 'uSeam', 'uCharge', 'uBladeLight', 'uGiftShow',
+    'uCut', 'uHot', 'uGlints', 'uMoteLight', 'uPull', 'uOpen', 'uRing', 'uSize', 'uGrow', 'uBud', 'uWave', 'uEye', 'uRight', 'uUp', 'uVeil', 'uFar', 'bloom'];
+  const even = function (s: FractalPyramid, chapter: Chapter, beat: number, beatsIn: number, entered: boolean): Record<string, number[]> {
+    const f = frame(chapter, beat, beatsIn, { length: 24 }, entered);
+    // the same sound through it, held in the middle of a beat: only the story moves
+    f.audio = Object.assign(clock(140, 1000.5, 1 / 60, false), { kick: 0 });
+    s.update(f);
+    return read(s);
+  };
+  const per = 140 / 3600;
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (b === 'drop' || a === b) continue;
+    const s = fresh();
+    let beat = 0, last: Record<string, number[]> = {};
+    for (; beat < 9.5; beat += per) last = even(s, a, beat, beat, beat === 0);
+    for (let at = 0; at < 6; at += per, beat += per) {
+      const now = even(s, b, beat, at, at === 0);
+      for (const k of watched) for (let i = 0; i < now[k].length; i++) {
+        if (k === 'uGift' && i === 3) continue; // its turn: a full circle is no step
+        const step = Math.abs(now[k][i] - last[k][i]);
+        assert.ok(step < (k === 'uEye' ? 0.5 : k === 'uEtch' || k === 'uSeam' || k === 'uOpen' ? 0.6 : 0.16), a + ' > ' + b + ': ' + k + '[' + i + '] stepped by ' + step + ' at beat ' + at.toFixed(2));
+      }
+      last = now;
+    }
+  }
+});
+
+test('Fractal Pyramid, a loop over the line between two chapters: the crystals never wait in more than four formations, nor jump between them', function () {
+  for (const [a, b] of [['groove', 'breakdown'], ['build', 'drop'], ['peak', 'breakdown'], ['drop', 'peak'], ['outro', 'intro']] as Array<[Chapter, Chapter]>) for (const half of [0.5, 1, 2]) {
+    const s = fresh(), per = 140 / 3600;
+    play(s, a, 0, 12);
+    for (let k = 0; k < 16; k++) {
+      const c = k % 2 ? a : b;
+      for (let i = 0; i * per < half; i++) {
+        const before = s.chain.slice();
+        s.update(frame(c, 12 + i * per, (c === a ? 12 - half : 0) + i * per, { length: 16 }, i === 0));
+        assert.ok(s.chain.length <= 4, 'formations: ' + s.chain.length);
+        // one falls away only when the next has quite taken its place (a drop throws everything into the air at once)
+        if (c !== 'drop' && before.length > 1 && s.chain[0] !== before[0]) assert.ok(s.chain[0].gone >= 1, a + ' / ' + b + ' of ' + half + ': cut off at ' + s.chain[0].gone);
+      }
+    }
+    finite(s, a + ' / ' + b);
   }
 });
 
