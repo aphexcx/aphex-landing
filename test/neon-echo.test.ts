@@ -628,15 +628,13 @@ test('Neon Echo, every scroll through its wrap, both ways: a show that has gone 
   const s = scene(), road = s as unknown as { road: number; uRainT: { value: number }; uFall: { value: THREE.Vector4 } };
   play(138, 60, [['peak', 2, 1]], function () { /* under way */ }, 0, 0, s);
   for (const [c, at] of [['peak', 4], ['peak', 964], ['peak', -956], ['groove', -4], ['groove', 956], ['groove', 30716], ['peak', 30724]] as Array<[Chapter, number]>) {
-    road.road = at; road.uRainT.value = 4095.5; road.uFall.value.x = 955;
     const last: { at: number[] | null } = { at: null };
-    let first = true;
     // the show goes on where it is (no new entry): straight frames of the chapter
     for (let i = 0; i < 240; i++) {
       const beat = 100 + i * 138 / 3600, story = tale(c, 0.5, 1);
       s.update(Object.assign(at0(beat), { story }));
-      if (!first) scrolls(s, c + ' from ' + at, last);
-      first = false;
+      if (i === 0) { road.road = at; road.uRainT.value = 4095.5; road.uFall.value.x = 955; }
+      else if (i > 1) scrolls(s, c + ' from ' + at, last);
     }
   }
   function at0(beat: number): Frame { return at(138, beat, beat - 138 / 3600, 1 / 60, {}); }
@@ -708,4 +706,77 @@ test('Neon Echo, a board with one letter shows no part of its neighbours, for ea
   assert.ok(/vHalf\.x < 0\.5 \* vLogo\.y \? step\(abs\(p\.x - vLogo\.x\), 0\.215\) : 1\.0/.test(text), 'the shader\'s test for one letter');
   assert.ok(!/vLogo\.x\s*[!=]=/.test(text), 'a place is no flag');
   for (const l of text.split('\n').filter(function (x) { return /col \+=.*\bglass\b.*uLight\.w|col \+= lit \* .*glass/.test(x) && !/shop/.test(x); })) assert.ok(/\bin_\b/.test(l), 'glass past its letter: ' + l.trim());
+});
+
+// ---- A DJ loops, and the director comes back to a show without entering it ----
+
+/** Plays frames of a story given beat by beat of real time: what the music does there may jump about. */
+function dj(s: WireEcho, beats: number, story: (real: number) => Story, each: (f: Frame, real: number) => void, from = 100): void {
+  const step = 138 / 3600;
+  for (let i = 0; i * step < beats; i++) {
+    const f = Object.assign(at(138, from + i * step, from + (i - 1) * step, 1 / 60, {}), { story: story(i * step) });
+    s.update(f);
+    each(f, i * step);
+  }
+}
+const parts = function (s: WireEcho): { look: Look; bang: number; power: number } {
+  const m = s as unknown as { look: Look; uBang: { value: number }; w: { uClock: { value: THREE.Vector3 } } };
+  return { look: m.look, bang: m.uBang.value, power: m.w.uClock.value.z };
+};
+test('Neon Echo, a DJ loops the first beat of the drop eight times: one flash of white, not eight', function () {
+  const s = scene();
+  dj(s, 4, function (r) { return tale('build', (12 + r) / 16, 0, 16); }, function () { /* the end of the build */ });
+  let flashes = 0, last = 0;
+  dj(s, 8, function (r) { return tale('drop', (r % 1) / 16); }, function () { const b = parts(s).bang; if (b > last + 0.2) flashes++; last = b; }, 104);
+  assert.equal(flashes, 1);
+});
+test('Neon Echo, a DJ loops the end of the build: it holds what it has built, and the dark before the drop does not stay', function () {
+  for (const loop of [1, 2, 4]) {
+    const s = scene(), toEnd = function (r: number): Story { return tale('build', (32 - loop + r % loop) / 32, 0, 32); };
+    dj(s, 32 - loop, function (r) { return tale('build', r / 32, 0, 32); }, function () { /* up to the loop */ });
+    let stack = 0, dark = 0, most = 0;
+    dj(s, 8 * loop, toEnd, function () {
+      const p = parts(s);
+      assert.ok(p.look.stack >= stack - 1e-9, 'loop of ' + loop + ': the stack comes apart, ' + stack.toFixed(3) + ' to ' + p.look.stack.toFixed(3));
+      stack = p.look.stack;
+      dark = p.power < 0.4 ? dark + 138 / 3600 : 0;
+      most = Math.max(most, dark);
+    }, 132 - loop);
+    assert.ok(most < 2, 'loop of ' + loop + ': dark for ' + most.toFixed(1) + ' beats on end');
+  }
+});
+test('Neon Echo, a DJ loops in the intro and the outro: no tube goes out again, no sign lights up again', function () {
+  const intro = scene();
+  let caught = 0;
+  dj(intro, 40, function (r) { return tale('intro', (r < 20 ? r : 16 + r % 4) / 32, 0, 32); }, function () { const t = parts(intro).look.tubes; assert.ok(t >= caught - 1e-9, 'a tube went out: ' + caught.toFixed(2) + ' to ' + t.toFixed(2)); caught = t; });
+  const outro = scene();
+  let far = Infinity;
+  dj(outro, 40, function (r) { return tale('outro', (r < 20 ? r : 16 + r % 4) / 64, 1, 64); }, function () { const x = parts(outro).look.far; assert.ok(x <= far + 1e-9, 'signs lit up again: ' + far.toFixed(1) + ' to ' + x.toFixed(1)); far = x; });
+});
+test('Neon Echo, a DJ goes back to the start of the chapter: the story goes back with him', function () {
+  const s = scene();
+  dj(s, 30, function (r) { return tale('intro', r / 32, 0, 32); }, function () { /* nearly told */ });
+  dj(s, 4, function (r) { return tale('intro', r / 32, 0, 32); }, function () { /* from the top */ }, 130);
+  assert.ok(parts(s).look.tubes < 3, 'the sign catches anew: ' + parts(s).look.tubes);
+});
+for (const [c, d] of WAYS) test('Neon Echo, come back to without an entry, in ' + c + ' after ' + d + ' drops: what a fresh one shows', function () {
+  const back = scene(), fresh = scene();
+  play(138, 60, [['intro', 8, 0], ['groove', 12, 0], ['breakdown', 8, 0], ['build', 8, 0], ['drop', 6, 1], ['peak', 18, 1]], function () { /* it was on */ }, 0, 0, back);
+  // the change is called off after a while: its own time has gone on, nobody drew it
+  const f = Object.assign(at(138, 100.4, 100.36, 1 / 60, {}), { story: tale(c, 0.4, d) });
+  back.update(f); fresh.update(f);
+  assert.deepEqual(snapshot(back), snapshot(fresh));
+  for (let i = 1; i < 40; i++) {
+    const g = Object.assign(at(138, 100.4 + i * 138 / 3600, 100.4 + (i - 1) * 138 / 3600, 1 / 60, {}), { story: tale(c, 0.4, d) });
+    back.update(g); fresh.update(g);
+  }
+  assert.deepEqual(snapshot(back), snapshot(fresh), 'and goes on as it does');
+});
+
+// smoothstep with two equal edges, and a width that comes from fwidth can be 0, is a NaN on this GPU, and the bloom spreads it
+test('Neon Echo, no edge of the shaders can be as wide as nothing', function () {
+  const text = shaders(scene());
+  const widths = text.match(/=\s*fwidth\([^;]*;/g) || [];
+  assert.ok(widths.length >= 3);
+  for (const w of widths) assert.ok(/\+ (1e-4|0\.01)/.test(w), 'a width with no floor: ' + w);
 });

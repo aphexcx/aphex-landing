@@ -26,7 +26,7 @@
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { LETTERS, LETTER_CENTERS, letterGeometries, logoGeometry } from '../logo';
-import { Chapter, Story } from '../story';
+import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Base, ease, journey, mod, pageRenderer, persp } from './kit';
 
 const TAU = Math.PI * 2;
@@ -1080,7 +1080,7 @@ void main() {
     col += pal(uHue) * 0.022 * uSignLit * uLight.z * uClock.z * spillAt(d) * exp(-sq((vW.y - uHead.y) * 0.10) - sq((vW.z - uHead.z) * 0.05)) * (side ? 1.0 : 0.3);
     if (abs(vN.y) < 0.5) {
       vec2 cell = vec2(1.7 + 0.7 * fract(seed * 3.7), 2.3), c = (q + vec2(wide * 0.5, 0.0)) / cell;
-      vec2 id = floor(c), f = fract(c), fw = fwidth(c);
+      vec2 id = floor(c), f = fract(c), fw = fwidth(c) + 1e-4;
       float detail = 1.0 - smoothstep(0.25, 0.8, max(fw.x, fw.y));
       vec2 lo = smoothstep(vec2(0.20, 0.26) - fw, vec2(0.20, 0.26) + fw, f), hi = 1.0 - smoothstep(vec2(0.80, 0.80) - fw, vec2(0.80, 0.80) + fw, f);
       float pane = lo.x * hi.x * lo.y * hi.y;
@@ -1675,6 +1675,10 @@ export class WireEcho extends Base {
   private want: Look = Object.assign({}, this.look);
   private rig: Rig = Object.assign({}, STILL);
   private was: Chapter | null = null;
+  private told: Story = Object.assign({}, STORY_AT_REST);   // Frame.story as it is told here: it does not run back in a loop
+  private lastT = 0;
+  private hit = 99;                    // beats since the lightning struck the sign on the drop
+  private dark = 0;                    // beats the power has been out before a drop
 
   private uSpill = { value: new THREE.Vector3(SPILL_REST[0], SPILL_REST[1], SPILL_REST[2]) };
   private uLight = { value: new THREE.Vector4(LIGHT_REST[0], LIGHT_REST[1], LIGHT_REST[2], LIGHT_REST[3]) };
@@ -1928,11 +1932,22 @@ export class WireEcho extends Base {
     this.eAcc = 0;
     this.barEnv = 0;
     this.uRip.value.fill(0);
-    this.road = this.uRainT.value = 0;
-    this.uSparkAt.value.forEach(function (v) { v.w = 99; });
+    this.road = this.uRainT.value = this.uFall.value.x = 0;
+    this.uSparkAt.value.forEach(function (v) { v.set(0, 0, 0, 99); });
+    this.uSparkHow.value.forEach(function (v) { v.set(1, 0, 0, 0); });
+    this.eHead = this.ripNext = this.sparkNext = this.spark = this.dark = 0;
+    this.hit = 99;
     this.bolts.length = 0;
+    this.boltA.setXYZW(0, 0, 0, 0, 0);
     this.chain = null;
     this.w.uHit.value.set(-1, 0, -1, 0);
+    this.w.uStrike.value.set(0, 40, -100, 0);
+    this.w.uPat.value.set(1, 0, 0, 0);
+    this.w.uHue.value = HEAD_HUES[0];
+    this.hueDir = this.pose.uLean.value = 1;
+    this.camera.fov = 40;
+    this.camPos.set(0, 0, 0);
+    this.camLook.set(0, 0, 0);
     this.was = null;
     this.snap = true;
   }
@@ -1946,9 +1961,19 @@ export class WireEcho extends Base {
   }
 
   update(f: Frame): void {
-    const a = f.audio, story = f.story;
-    const dt = Math.max(0, Math.min(f.dt, 0.1));
+    const a = f.audio, story = this.told;
+    const dt = Math.max(0, Math.min(f.dt, 0.1)), beats = dt * a.bpm / 60;
     const t = f.t;
+    // A change of show that is called off comes back to this one without entering it, after a while in which nobody drew
+    // it: it shows what a fresh one would
+    if (t < this.lastT || t - this.lastT > 1) this.enter();
+    this.lastT = t;
+    // A DJ loops: a few beats of a chapter come again and again. The story stands where it had got to until the music is
+    // past it; only a longer way back is one (a cue)
+    const back = !this.snap && this.was === f.story.chapter && f.story.beatsIn < story.beatsIn && story.beatsIn - f.story.beatsIn < 8.5;
+    const p = back ? Math.max(story.p, f.story.p) : f.story.p, beatsIn = back ? story.beatsIn : f.story.beatsIn;
+    Object.assign(story, f.story);
+    story.p = p; story.beatsIn = beatsIn;
     // the music's own measure takes beats to rise after a drop: the street is awake from the first one
     const int = Math.max(story.chapter === 'drop' ? 0.9 : story.chapter === 'peak' ? 0.7 : 0, Math.min(1, a.intensity));
     const s = journey(f);
@@ -1957,10 +1982,14 @@ export class WireEcho extends Base {
     // The drop is a cut: the strike's white covers it. Everything else glides from chapter to chapter
     const cut = first || (story.chapter === 'drop' && this.was !== 'drop');
     this.was = story.chapter;
+    this.hit = cut && story.chapter === 'drop' ? story.beatsIn : Math.min(99, this.hit + beats);
     const headK = this.move(f);
 
     // ---- The look of the chapter, gliding
     const L = this.look, want = lookFor(story, this.want, Math.floor(f.variant / 2));
+    // the power fails for a beat, not for as long as a DJ loops that beat
+    this.dark = want.power < 0.1 ? this.dark + beats : Math.max(0, this.dark - beats / 4);
+    if (want.power < 0.1 && this.dark > 1.5) want.power = 0.7;
     for (const k of LOOKS) if (k !== 'tubes') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const step = TUBE_RATE * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
@@ -2017,9 +2046,9 @@ export class WireEcho extends Base {
     cam.rotateZ(Math.sin(t * 0.05) * 0.03 + big * 0.02 * Math.sin(TAU * s / 32 + 0.8));
     // the hit shakes it, for a beat
     if (story.chapter === 'drop') {
-      const sh = 0.02 * Math.exp(-story.beatsIn * 1.6);
-      cam.rotateX(sh * Math.sin(story.beatsIn * 31));
-      cam.rotateY(sh * Math.sin(story.beatsIn * 23 + 1));
+      const sh = 0.02 * Math.exp(-this.hit * 1.6);
+      cam.rotateX(sh * Math.sin(this.hit * 31));
+      cam.rotateY(sh * Math.sin(this.hit * 23 + 1));
     }
     cam.updateMatrixWorld();
     this.w.uEye.value.copy(cam.position);
@@ -2035,7 +2064,7 @@ export class WireEcho extends Base {
     const lean = story.chapter === 'groove' || story.chapter === 'intro' || story.chapter === 'outro' ? Math.sign(rig.x) : 0;
     this.pose.uLean.value += (lean - this.pose.uLean.value) * (first ? 1 : 1 - Math.exp(-dt / 2.2));
     this.pose.uTrail.value.set(L.trail, L.far, L.smoke, L.stack);
-    this.pose.uBurst.value = story.chapter === 'drop' ? c01(story.beatsIn / 2.2) : 0;
+    this.pose.uBurst.value = story.chapter === 'drop' ? c01(this.hit / 2.2) : 0;
 
     // ---- Its tubes: which have caught, and the light they give
     const on = this.uTubeOn.value;
@@ -2125,7 +2154,7 @@ export class WireEcho extends Base {
     this.uSeen.value.set(this.tv.x * 0.5 * cam.aspect, this.tv.y * 0.5, -F.y / Math.max(Math.hypot(F.x, F.z), 0.2) / (2 * th), L.wind);
     const per = 0.5 / (th * Math.max(3, cam.position.distanceTo(this.w.uHead.value)));
     this.uSeenBy.value.set(5.1 * scale * per, 1.15 * scale * per, lerp(1, 0.22, big));
-    this.uBang.value = story.chapter === 'drop' ? 1.5 * Math.exp(-Math.max(0, story.beatsIn) * 7) : 0;
+    this.uBang.value = story.chapter === 'drop' ? 1.5 * Math.exp(-Math.max(0, this.hit) * 7) : 0;
     this.bloom = (0.95 - 0.2 * big) * (1 - 0.45 * a.dropFlash);   // the page blooms harder on a drop: the strike is bright enough
 
     this.mirror();
