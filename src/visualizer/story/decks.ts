@@ -45,6 +45,18 @@ export interface Lead {
   positionMs: number;
 }
 
+/** A track that is heard and does not lead, or did a moment ago: its scene can tease itself over the one on the screen (hints.ts). */
+export interface Tease {
+  /** Another one for every time. */
+  key: string;
+  /** Its scene, by name. */
+  scene: string;
+  /** Its deck plays, and is on the air where a mixer says so. */
+  heard: boolean;
+  /** What the track sounds like where it is now, 0 to about 1.3 of its loud level; null: nobody knows. */
+  own: { low: number; mid: number; high: number } | null;
+}
+
 /** What the decks need of the director. */
 export interface Show {
   readonly cur: { scene: { name: string } };
@@ -115,6 +127,8 @@ const AT_LINE = 0.5;
 const JUMP_MS = 60;
 /** Decks heard within this long of the end of a silence were already playing: none of them is the newer (seconds). */
 const FOUND_SEC = 1;
+/** A deck is mixed in once it has been on the air this long: a flick of the fader is no mix (seconds). */
+export const MIXED_SEC = 1;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
@@ -270,6 +284,12 @@ export class Decks {
   private lead: { deck: Deck; since: number } | null = null;
   /** The track that led last (nameOf), also while none does: one that comes back is known; and the one before the last hand-over. */
   private last: { deck: Deck; name: string } | null = null;
+  /** The next track, once it is mixed in and as long as it does not lead; and the one whose scene the last hand-over took off the screen. */
+  coming: Tease | null = null;
+  leaving: Tease | null = null;
+  private left: { key: string; deck: Deck; load: number; scene: string; at: number } | null = null;
+  private hands = 0;
+  private led = 0;         // the load that leads, or led last
   private prior: string | null = null;
   /** The scene a track had when the lead left it: where a hand-over called off goes back to. */
   private had: { [name: string]: string } = {};
@@ -426,9 +446,13 @@ export class Decks {
 
   /** The pairing's scene for the deck's track, null for none (and until its data is here). */
   private wants(d: Deck): string | null {
+    if (d.id !== null) d.paired = true;
+    return this.pairs(d);
+  }
+
+  private pairs(d: Deck): string | null {
     const id = d.id;
     if (id === null) return null;
-    d.paired = true;
     const key = Object.keys(this.pairing).filter(function (k) { return sameTrack(k, id); });
     return key.length ? this.pairing[key.indexOf(id) >= 0 ? id : key[0]] : null;
   }
@@ -443,8 +467,11 @@ export class Decks {
   private take(d: Deck, a: AudioFrame, show: Show): string | null | undefined {
     const l = this.last, name = this.nameOf(d), wanted = this.wants(d); // asked now, and not again for this load
     this.lead = { deck: d, since: d.since };
+    const load = this.led;
     this.last = { deck: d, name };
+    this.led = d.load;
     if (l && l.name === name) return undefined; // it came back, or it is on two decks
+    this.left = l && show.cur.scene ? { key: 'left ' + ++this.hands, deck: l.deck, load, scene: show.cur.scene.name, at: this.frameAt } : null;
     this.chapter = ''; // the drop and the breakdown it is in, if any, are its own: they begin with it; and so are its phrase lines
     this.phrasedAt = -Infinity;
     this.broke = false;
@@ -562,6 +589,7 @@ export class Decks {
       const bad = this.decks.filter((d) => !this.sound(d));
       (bad.length ? bad : this.decks).forEach((d) => { this.cannot(d, e); d.failed = true; });
       if (this.lead && this.lead.deck.failed) this.lead = null;
+      this.coming = this.leaving = null;
       Object.assign(this, { beat, off, src, srcAt, roll, intensity });
       this.byEar(Object.assign(a, ear));
       return null;
@@ -595,7 +623,28 @@ export class Decks {
       lead = { map: d.track.map, analysis: d.track.data, positionMs: d.told };
     } else this.byEar(a);
     if (next) show.handOver(next.scene, a, next.drop); // on the frame's own beat: only now does it have one
+    this.tease(now);
     return lead;
+  }
+
+  /**
+   * Which tracks are heard beside the leading one. The next is only one that a mixer calls on the air (a cut on its fader of
+   * under RELEASE_SEC is none): without a mixer nobody can tell a track he mixes in from one he listens to in his headphones.
+   */
+  private tease(now: number): void {
+    const l = this.lead, x = this.left;
+    const own = function (d: Deck): Tease['own'] {
+      const t = d.track, w = t && t.data.wave, L = t && t.loud;
+      if (!w || !L) return null;
+      const of = function (b: Uint8Array, loud: number): number { return level(b, w.perSecond, loud, d.pos - 50, d.pos); };
+      return { low: of(w.low, L.low), mid: of(w.mid, L.mid), high: of(w.high, L.high) };
+    };
+    const d = !l ? undefined : this.decks.filter((y) => y !== l.deck && y.onAir !== null && now - y.since >= MIXED_SEC && y.since >= (l.deck.since === l.deck.since ? l.since : -Infinity) &&
+      this.nameOf(y) !== this.nameOf(l.deck) && !(x && x.deck === y && x.load === y.load && y.since <= x.at)).sort(function (y, z) { return z.since - y.since; })[0];
+    const scene = d ? this.had[this.nameOf(d)] || this.pairs(d) : null;
+    this.coming = d && scene ? { key: 'load ' + d.load, scene, heard: true, own: own(d) } : null;
+    const there = !!x && x.deck.load === x.load && x.deck.since === x.deck.since;
+    this.leaving = x ? { key: x.key, scene: x.scene, heard: there, own: there ? own(x.deck) : null } : null;
   }
 
   /** The pairing's scenes, once against those the page has. */

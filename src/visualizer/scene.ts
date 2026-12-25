@@ -113,6 +113,38 @@ export interface OwnStory {
   drop: HardHandOver | 'any' | 'own';
 }
 
+/** What a hint is told each frame (hints.ts says when there is one, and how strong). */
+export interface HintFrame {
+  /** How much of it there is, 0 to 1. At 0 nothing of it may be seen. */
+  level: number;
+  /** Its scene is the next one, or the one that has just left. */
+  side: 'coming' | 'leaving';
+  /** Seconds and beats since this hint began (the beats run on, whatever the decks do), and this frame's seconds. */
+  t: number;
+  beats: number;
+  dt: number;
+  /** The page's sound: its beat is the one to move to. */
+  audio: AudioFrame;
+  /** The levels of the hint's OWN track at this moment, 0 to about 1.3, also while its fader is still low (from its waveform; the room's when it has none). */
+  own: { low: number; mid: number; high: number };
+  /** The colours of the show on the screen. */
+  colors: Colors;
+}
+
+/**
+ * A few things a scene is known by, drawn over ANOTHER scene: while its track is being mixed in, and as it is mixed out.
+ * The page draws `scene` with `camera` over the finished picture, before the bloom, without clearing and without depth.
+ * Its shaders begin with GLSL_HINT (hints.ts), which has that picture to bend or to light. It is a few small things, never
+ * the logo, and no more than a millisecond.
+ */
+export interface Hint {
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  /** It begins: as if never shown before. */
+  enter(): void;
+  update(h: HintFrame): void;
+}
+
 export interface Scene {
   name: string;
   kind: Kind;
@@ -131,6 +163,8 @@ export interface Scene {
   moves?: Moves;
   /** Its own story, once it has one. Left out: the page tells the plain story over it (plain.ts). */
   story?: OwnStory;
+  /** What it teases itself with over the scene before it and the one after it. Left out: nothing. */
+  hint?: Hint;
   /**
    * Fetches the files the scene is made of (left out: it is made of none). The page calls it once, as soon as the scenes
    * are built, and draws no frame of the scene before it has ended; when it fails the scene is left out of the show, and
