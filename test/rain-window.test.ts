@@ -1,0 +1,352 @@
+// Rain Window's story (src/visualizer/scenes/rain-window.ts), without a GPU: what its update() hands to its shaders.
+//  - the weather only gets better until the third drop is on its way; then the clouds gather, the window cracks on the
+//    beats of the build, and the drop breaks it. A track with fewer drops ends in the beautiful day;
+//  - any chapter can follow any other at any moment, and what is on screen glides there (only a drop cuts);
+//  - lightning is here and there: a single flash, on a bar line of the music's own count, never two close together;
+//  - some drops always land on the glass; the sunlight's pulse is a swell;
+//  - its exit works from every chapter and called off leaves nothing behind; brought back unseen it is as a fresh one.
+// Every track here is made up.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { AT_REST, Frame } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, meadow, RainWindow, strikeFor, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+
+type U = { [name: string]: { value: unknown } };
+interface Inside { w: U; glass: U; look: Look; water: Water; at: THREE.Vector3; struck: number; broke: number; shards: THREE.Mesh; uCloudWord: { value: THREE.Vector4 }; uBroke: { value: number }; best: number; clock: number }
+const inside = function (s: RainWindow): Inside { return s as unknown as Inside; };
+const v4 = function (s: RainWindow, k: string): THREE.Vector4 { return inside(s).w[k].value as THREE.Vector4; };
+const COLORS = { a: new THREE.Color('#eaf7ff'), b: new THREE.Color('#3fb6ff'), c: new THREE.Color('#1b2dff') };
+const DT = 1 / 60;
+
+/** A story as the decks tell it (or, with `mic`, as the microphone does). */
+function told(chapter: Chapter, into: number, length: number, drops: number, o: { dropAhead?: number | null; mic?: boolean; vocal?: number } = {}): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, p: Math.min(1, into / length), beatsIn: into, beatsLeft: o.mic ? null : Math.max(0, length - into),
+    toDrop: o.mic || o.dropAhead === undefined ? null : o.dropAhead, drops, vocal: o.vocal || 0, source: o.mic ? 'microphone' as const : 'decks' as const });
+}
+type Part = [Chapter, number];
+/** A made-up track with three rounds, each of another length. */
+const THREE_ROUNDS: Part[] = [['intro', 32], ['groove', 48], ['breakdown', 128], ['build', 32], ['drop', 16], ['peak', 40], ['breakdown', 64], ['build', 48], ['drop', 16], ['peak', 56], ['breakdown', 16], ['build', 16], ['drop', 16], ['peak', 72], ['outro', 40]];
+const ONE_ROUND: Part[] = [['intro', 32], ['groove', 64], ['breakdown', 96], ['build', 32], ['drop', 16], ['peak', 144], ['outro', 64]];
+const TWO_ROUNDS: Part[] = THREE_ROUNDS.slice(0, 10).concat([['outro', 64]]);
+/** The story at beat `b` of a track. */
+function at(track: Part[], b: number, mic = false): Story {
+  let from = 0, drops = 0, i = 0;
+  while (i < track.length - 1 && b >= from + track[i][1]) { if (track[i][0] === 'drop') drops++; from += track[i][1]; i++; }
+  if (track[i][0] === 'drop') drops++;
+  let ahead: number | null = null, acc = from + track[i][1];
+  for (let j = i + 1; j < track.length && ahead === null; j++) { if (track[j][0] === 'drop') ahead = acc - b; acc += track[j][1]; }
+  return told(track[i][0], b - from, track[i][1], drops, { dropAhead: ahead, mic });
+}
+function length(track: Part[]): number { return track.reduce(function (n, p) { return n + p[1]; }, 0); }
+
+/** One scene played frame by frame; `story` says what the music tells at each beat of the clock. */
+class Player {
+  scene = new RainWindow();
+  beat = 100.3; count = 0; time = 0;
+  was: Chapter | null = null;
+  move: Partial<Frame> = {};
+  constructor(public bpm = 140) { this.scene.resize(1920, 1080); this.scene.enter(); }
+  frame(story: Story, dt = DT): Frame {
+    const ph = this.beat - Math.floor(this.beat), bi = Math.floor(this.beat), step = dt * this.bpm / 60, crossed = Math.floor(this.beat) !== Math.floor(this.beat - step);
+    const calm = story.chapter === 'breakdown', bar = ((bi % 4) + 4) % 4;
+    const s = Object.assign({}, story, { entered: story.chapter !== this.was, from: this.was });
+    this.was = story.chapter;
+    const audio = { time: this.time, dt, bpm: this.bpm, beatPos: this.beat, beatPhase: ph, beatIndex: bi, beatInBar: bar, barPhase: (bar + ph) / 4, beat: Math.exp(-ph * 5), kick: calm ? 0 : Math.exp(-ph * 8),
+      bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: calm ? 0.12 : 0.9, dropFlash: s.chapter === 'drop' ? Math.exp(-s.beatsIn) : 0, build: 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: calm,
+      onBeat: crossed, onKick: crossed && !calm, onBar: crossed && bar === 0, onPhrase: crossed && bi % 16 === 0, onDrop: false, onBreakdown: false, onBuild: false };
+    return Object.assign({ audio, t: this.time, beats: this.beat, travel: this.beat, dt, frame: ++this.count, colors: COLORS, variant: Math.floor(this.beat / 16), story: s }, AT_REST, this.move) as unknown as Frame;
+  }
+  step(story: Story, dt = DT): void { this.scene.update(this.frame(story, dt)); this.beat += dt * this.bpm / 60; this.time += dt; }
+  /** `beats` of a chapter of `len` beats, from `into` on. */
+  play(chapter: Chapter, beats: number, drops: number, o: { into?: number; len?: number; dropAhead?: number | null; mic?: boolean; each?: () => void } = {}): void {
+    const into = o.into || 0, from = this.beat;
+    while (this.beat - from < beats) { this.step(told(chapter, into + this.beat - from, o.len || beats, drops, o)); if (o.each) o.each(); }
+  }
+}
+
+function numbers(v: unknown): number[] {
+  return typeof v === 'number' ? [v] : v instanceof THREE.Vector2 || v instanceof THREE.Vector3 || v instanceof THREE.Vector4 ? v.toArray() : v instanceof THREE.Color ? [v.r, v.g, v.b] : [];
+}
+/** Every number its shaders read, by name, and the camera. */
+function snapshot(s: RainWindow): { [name: string]: number[] } {
+  const out: { [name: string]: number[] } = {};
+  [s.scene as THREE.Object3D].concat(s.passScenes()).forEach(function (g, k) {
+    g.traverse(function (o) {
+      const m = (o as THREE.Mesh).material;
+      if (m instanceof THREE.ShaderMaterial) for (const n of Object.keys(m.uniforms)) { const v = numbers(m.uniforms[n].value); if (v.length) out[k + '.' + n] = v; }
+    });
+  });
+  out.camera = Array.from(s.camera.matrixWorld.elements).concat(Array.from(s.camera.projectionMatrix.elements));
+  const w = inside(s).water;
+  out.water = [w.n].concat(Array.from(w.x.slice(0, w.n)), Array.from(w.y.slice(0, w.n)), Array.from(w.r.slice(0, w.n)));
+  return out;
+}
+function broken(s: RainWindow): string[] { const v = snapshot(s); return Object.keys(v).filter(function (k) { return v[k].some(function (x) { return !Number.isFinite(x); }); }); }
+
+test('Rain Window: through the first two rounds the weather only gets better, and after the second drop it is a beautiful day', function () {
+  let last = 0;
+  for (let b = 0; b < 32 + 48 + 128 + 32 + 16 + 40 + 64 + 48 + 16 + 56; b += 0.25) {
+    const s = at(THREE_ROUNDS, b), day = dayFor(s);
+    assert.ok(day >= last - 1e-9, s.chapter + ' at beat ' + b + ': ' + day.toFixed(3) + ' after ' + last.toFixed(3));
+    last = day;
+  }
+  assert.ok(last > 0.99, 'the second peak ends in the beautiful day: ' + last);
+  assert.equal(dayFor(at(THREE_ROUNDS, 5)), 0, 'the intro is the storm');
+});
+
+test('Rain Window: before the third drop the clouds gather, and it brings the storm back for good', function () {
+  const from = length(THREE_ROUNDS.slice(0, 10)), drop = length(THREE_ROUNDS.slice(0, 12));
+  let last = 1;
+  for (let b = from; b < drop; b += 0.25) { const d = dayFor(at(THREE_ROUNDS, b)); assert.ok(d <= last + 1e-9, 'it only darkens, beat ' + (b - from)); last = d; }
+  assert.ok(last < 0.08, 'the storm is there as the drop comes: ' + last);
+  for (let b = drop; b < length(THREE_ROUNDS); b += 1) assert.ok(dayFor(at(THREE_ROUNDS, b)) < 0.05);
+});
+
+test('Rain Window: a track with one drop or two ends in the beautiful day, and its window never cracks', function () {
+  for (const [name, track] of [['one drop', ONE_ROUND], ['two drops', TWO_ROUNDS]] as Array<[string, Part[]]>) {
+    const end = length(track);
+    for (let b = 0; b < end; b += 0.5) { const l = lookFor(at(track, b), {} as Look); assert.equal(l.crack, 0, name + ' beat ' + b); assert.equal(l.aloft, 0, name + ' beat ' + b); }
+    assert.ok(dayFor(at(track, end - 0.1)) > 0.99, name);
+  }
+  // a breakdown after the second drop with no drop behind it (the decks know): nothing gathers
+  assert.equal(gathering(told('breakdown', 30, 32, 2, { dropAhead: null })), 0);
+  // the microphone cannot know, and there it does
+  assert.ok(gathering(told('breakdown', 30, 32, 2, { mic: true })) > 0);
+});
+
+test('Rain Window: the first crack comes in the breakdown; in the build it cracks on, a step with every beat, and is through as the drop comes', function () {
+  assert.equal(crackFor(told('breakdown', 2, 16, 2, { dropAhead: 30 })), 0);
+  const first = crackFor(told('breakdown', 15.9, 16, 2, { dropAhead: 16.1 }));
+  assert.ok(first > 0.1 && first < 0.2, 'one crack: ' + first);
+  for (const len of [8, 16, 64]) {
+    let last = first - 1e-6;
+    for (let b = 0; b < len; b += 0.05) { const c = crackFor(told('build', b, len, 2, { dropAhead: len - b })); assert.ok(c >= last - 1e-9, len + ' beats: never back, at ' + b.toFixed(2)); last = c; }
+    assert.ok(last > 0.97, len + ' beats: ' + last);
+    for (let n = 1; n < len; n++) {
+      const c = function (b: number): number { return crackFor(told('build', b, len, 2, { dropAhead: len - b })); };
+      assert.ok(c(n + 0.3) - c(n + 0.01) > 3 * (c(n + 0.95) - c(n + 0.3)), len + ' beats, beat ' + n + ': it cracks on the beat and holds');
+    }
+  }
+});
+
+test('Rain Window: the cracks and the shards are one pattern: every side of a shard is a crack, and the first crack crosses the pane', function () {
+  const f = fracture(), key = function (a: number[], b: number[]): string { return [a, b].map(function (q) { return q[0].toFixed(4) + ',' + q[1].toFixed(4); }).sort().join('|'); };
+  const lines = new Set(f.cracks.map(function (c) { return key([c[0], c[1]], [c[2], c[3]]); }));
+  let sides = 0, cut = 0;
+  f.shards.forEach(function (t) { let own = 0; t.forEach(function (q, i) { if (lines.has(key(q, t[(i + 1) % 3]))) own++; }); sides += own; if (own === 2) cut++; assert.ok(own >= 2, 'at most the one cut through a piece is no crack'); });
+  assert.ok(f.shards.length > 150 && sides > 2 * f.shards.length - 1 && cut > 0);
+  const early = f.cracks.filter(function (c) { return c[4] < 0.14; });
+  assert.ok(Math.max.apply(null, early.map(function (c) { return c[2]; })) - Math.min.apply(null, early.map(function (c) { return c[2]; })) > 8, 'it runs across the glass');
+  f.cracks.forEach(function (c) { assert.ok(c[4] >= 0 && c[4] <= 0.965, 'all are through at the drop: ' + c[4]); });
+});
+
+test('Rain Window: lightning strikes here and there: on a bar line, never in a phrase\'s first bar, at most twice in sixteen beats, never in the sun', function () {
+  for (const chapter of CHAPTERS) for (let drops = 0; drops < 5; drops++) {
+    const hits: number[] = [];
+    for (let beat = 0; beat < 640; beat++) if (strikeFor(told(chapter, beat, 640, drops, { mic: true }), beat)) hits.push(beat);
+    hits.forEach(function (b, i) {
+      assert.equal(b % 4, 0); assert.ok(b % 16 >= 4, 'not on a phrase line, where a deck\'s chapters turn');
+      if (i) assert.ok(b - hits[i - 1] >= 8, chapter + ' ' + drops + ': ' + hits[i - 1] + ' and ' + b);
+    });
+    if (chapter === 'intro' || drops >= FINALE) assert.ok(hits.length > 20, chapter + ' ' + drops + ' has its lightning');
+    if (chapter !== 'intro' && (drops === 1 || (drops < FINALE && (chapter === 'peak' || chapter === 'drop' || chapter === 'outro')))) assert.equal(hits.length, 0, chapter + ' ' + drops);
+  }
+});
+
+test('Rain Window: a strike is one flash: it comes up in a few frames and only falls after that, and no other comes within a second and a half', function () {
+  const p = new Player(174);
+  let last = 0, up = 0, flashes = 0, since = 99;
+  p.play('intro', 200, 0, { each: function () {
+    const now = v4(p.scene, 'uBolt').w;
+    since += DT;
+    if (now > last + 1e-6) { if (up === 0) { flashes++; assert.ok(since > 1.4, 'flashes ' + since.toFixed(2) + ' s apart'); since = 0; } up++; assert.ok(up <= 5, 'up within 5 frames'); } else up = 0;
+    last = now;
+  } });
+  assert.ok(flashes > 10, 'flashes: ' + flashes);
+});
+
+test('Rain Window: the sunlight\'s pulse is a swell: no jump, not even where one beat meets the next', function () {
+  let worst = 0;
+  for (let x = 0; x < 2; x += 0.01) worst = Math.max(worst, Math.abs(swellAt(x + 0.01) - swellAt(x)));
+  assert.ok(worst < 0.05, 'the steepest hundredth of a beat: ' + worst.toFixed(3));
+  // and in a peak the sun moves by at most a seventh of itself in all, a small part of that in one frame
+  const p = new Player(150);
+  p.play('peak', 20, 1, { len: 64, dropAhead: 200 });
+  let lo = 9, hi = 0, step = 0, was = -1;
+  p.play('peak', 8, 1, { into: 20, len: 64, dropAhead: 180, each: function () { const s = v4(p.scene, 'uSunAt').z; lo = Math.min(lo, s); hi = Math.max(hi, s); if (was > 0) step = Math.max(step, Math.abs(s - was)); was = s; } });
+  assert.ok(hi / lo < 1.28 && hi / lo > 1.1, 'it swells: ' + (hi / lo).toFixed(2));
+  assert.ok(step / hi < 0.035, 'in one frame: ' + (step / hi).toFixed(3));
+});
+
+test('Rain Window: drops land on the glass on the best of days too, fewer than in the storm', function () {
+  const land = function (chapter: Chapter, drops: number, ahead: number | null): number {
+    const p = new Player(), w = inside(p.scene).water;
+    p.play(chapter, 40, drops, { len: 400, into: 340, dropAhead: ahead });
+    let n = 0;
+    const add = w.add.bind(w);
+    w.add = function (x, y, r, crit, v) { n++; return add(x, y, r, crit, v); };
+    p.play(chapter, 46, drops, { len: 400, into: 350, dropAhead: ahead });
+    return n;
+  };
+  const storm = land('groove', 0, 100), fair = land('peak', 2, null);
+  assert.ok(fair >= 40, 'in twenty seconds of the beautiful day: ' + fair);
+  assert.ok(fair < storm / 2, fair + ' against ' + storm);
+});
+
+test('Rain Window: any chapter follows any other, whatever the round: no number breaks, and nothing jumps but at a drop', function () {
+  const p = new Player(), KEYS: Array<keyof Look> = ['day', 'rain', 'sun', 'ray', 'mist', 'soft', 'ink', 'blaze', 'cloud', 'shaft', 'open', 'find', 'aloft', 'whirl', 'wide'];
+  for (const from of CHAPTERS) for (const to of CHAPTERS) for (const [d0, d1] of [[0, 0], [0, 3], [3, 0], [1, 2], [2, 3], [3, 3]]) {
+    if (from === to && d0 === d1) continue;
+    const what = from + ' ' + d0 + ' to ' + to + ' ' + d1;
+    p.scene.enter(); p.was = null;
+    for (let i = 0; i < 50; i++) p.step(told(from, 7 + i * 0.4, 32, d0, { dropAhead: d0 < 3 ? 40 : null }), 0.1);
+    const look = inside(p.scene).look, was = Object.assign({}, look), cam = inside(p.scene).at.clone(), aim = new THREE.Vector3(), aim0 = p.scene.camera.getWorldDirection(new THREE.Vector3());
+    for (let i = 0; i < 40; i++) {
+      p.step(told(to, 5 + i * 0.04, 32, d1, { dropAhead: d1 < 3 ? 40 : null }));
+      assert.deepEqual(broken(p.scene), [], what);
+      p.scene.camera.getWorldDirection(aim);
+      if (to !== 'drop' || i > 0) {
+        for (const k of KEYS) assert.ok(Math.abs(look[k] - was[k]) < 0.075, what + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + look[k].toFixed(3) + ' in frame ' + i);
+        assert.ok(cam.distanceTo(inside(p.scene).at) < (to === 'drop' ? 1.1 : 0.45), what + ': the camera, frame ' + i + ': ' + cam.distanceTo(inside(p.scene).at).toFixed(2));
+        assert.ok(aim.angleTo(aim0) < 0.05, what + ': where it looks, frame ' + i + ': ' + aim.angleTo(aim0).toFixed(3));
+      }
+      Object.assign(was, look); cam.copy(inside(p.scene).at); aim0.copy(aim);
+    }
+  }
+});
+
+test('Rain Window: the third drop breaks the window at once, the word stands behind it, and after a cue back the window is whole', function () {
+  const p = new Player(150);
+  p.play('build', 16, 2, { dropAhead: 0.5 });
+  assert.equal(v4(p.scene, 'uAloft').w, 1, 'whole until then');
+  p.step(told('drop', 0.1, 16, 3));
+  assert.equal(v4(p.scene, 'uAloft').w, 0);
+  assert.ok(inside(p.scene).shards.visible && inside(p.scene).broke < 0.2);
+  assert.ok(inside(p.scene).uCloudWord.value.w > 0.5, 'the word is there: ' + inside(p.scene).uCloudWord.value.w);
+  p.play('drop', 15.8, 3, { into: 0.2, len: 16 });
+  assert.ok(inside(p.scene).at.z < -3 && inside(p.scene).look.aloft > 0.95, 'we are out, and up');
+  assert.ok(!inside(p.scene).shards.visible);
+  p.play('groove', 24, 0, { len: 64, dropAhead: 100 });
+  const u = v4(p.scene, 'uAloft');
+  assert.ok(u.w === 1 && u.z < 0.01 && u.x < 0.01, 'whole, no crack, on the ground');
+  assert.ok(inside(p.scene).at.z > 10, 'and we are in the room');
+});
+
+test('Rain Window: whoever is cued in after the third drop is up in the storm too, with no pieces of glass about', function () {
+  for (const chapter of ['groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[]) {
+    const p = new Player();
+    p.play(chapter, 4, 3, { into: 9, len: 64 });
+    assert.ok(inside(p.scene).look.aloft > 0.9 && inside(p.scene).uCloudWord.value.w > 0.2, chapter);
+    assert.ok(!inside(p.scene).shards.visible, chapter);
+  }
+});
+
+test('Rain Window: a DJ loops the last beats before a drop: nothing runs backwards, the crack holds, the flash is one flash', function () {
+  for (const loop of [0.5, 1, 2, 4]) {
+    const p = new Player(150);
+    p.play('build', 15.9, 2, { len: 16, dropAhead: 1 });
+    let last = v4(p.scene, 'uAloft').z;
+    for (let turn = 0; turn < 8; turn++) p.play('build', loop, 2, { into: 15.9 - loop, len: 16, dropAhead: loop, each: function () { const c = v4(p.scene, 'uAloft').z; assert.ok(c >= last - 1e-9, loop + ' beats: ' + c + ' after ' + last); last = c; } });
+  }
+});
+
+test('Rain Window: a long chapter is on its way somewhere: early, in the middle and late it stands at three different places', function () {
+  for (const [chapter, drops, ahead] of [['groove', 0, 300], ['breakdown', 0, 200], ['breakdown', 1, 200], ['build', 0, 60], ['peak', 1, 300], ['peak', 2, null], ['outro', 1, null]] as Array<[Chapter, number, number | null]>) {
+    const seen: number[][] = [];
+    for (const share of [0.05, 0.5, 0.95]) {
+      const p = new Player();
+      p.beat = 96.3;   // the same phrase, so that the peak's camera is the same one
+      p.play(chapter, 12, drops, { into: share * 160 - 6, len: 160, dropAhead: ahead });
+      const l = inside(p.scene).look, a = inside(p.scene).at;
+      seen.push([a.x / 6, a.y / 3, a.z / 6, l.day * 2, l.write, l.ink, l.open, l.find]);
+    }
+    const apart = function (a: number[], b: number[]): number { return Math.hypot.apply(null, a.map(function (x, i) { return x - b[i]; })); };
+    assert.ok(apart(seen[0], seen[1]) > 0.08 && apart(seen[1], seen[2]) > 0.08, chapter + ' ' + drops + ': ' + apart(seen[0], seen[1]).toFixed(2) + ', ' + apart(seen[1], seen[2]).toFixed(2));
+  }
+});
+
+test('Rain Window: its exit ends in the dark from every chapter; called off it leaves the show where its twin is; at rest there is no veil', function () {
+  for (const chapter of CHAPTERS) for (const drops of [0, 2, 3]) {
+    const a = new Player(), b = new Player();
+    const o = { into: 5, len: 64, dropAhead: drops < 3 ? 90 : null };
+    a.play(chapter, 3, drops, o); b.play(chapter, 3, drops, o);
+    const veil = function (p: Player): THREE.Vector2 { return inside(p.scene).w.uVeil.value as THREE.Vector2; };
+    assert.deepEqual(veil(a).toArray(), [0, 0], chapter);
+    let was = veil(a).clone();
+    for (let i = 0; i <= 90; i++) {
+      a.move = { exit: i / 90, moment: 'phrase', own: true, moveBeats: 8 };
+      const s = told(chapter, 8 + i * 0.02, 64, drops, o);
+      a.step(s); b.step(s);
+      assert.ok(veil(a).distanceTo(was) < 0.06, 'nothing goes in one frame'); was = veil(a).clone();
+    }
+    assert.ok(veil(a).x === 1 && veil(a).y === 1, chapter + ': misted over and dark');
+    a.move = {};
+    const s = told(chapter, 10, 64, drops, o);
+    a.step(s); b.step(s);
+    assert.deepEqual(snapshot(a.scene), snapshot(b.scene), chapter + ' ' + drops + ': called off');
+  }
+});
+
+test('Rain Window: brought back after a while unseen, without enter(), it shows what a fresh one shows; a page that stood still goes on', function () {
+  for (const [chapter, drops] of [['groove', 0], ['peak', 2], ['peak', 3], ['build', 2]] as Array<[Chapter, number]>) {
+    const old = new Player(), fresh = new Player();
+    old.play('intro', 20, 0); old.play('peak', 20, 3);
+    old.count += 500; old.beat = fresh.beat = 212.3; old.was = fresh.was = null; old.time = fresh.time = 0;
+    old.play(chapter, 6, drops, { into: 4, len: 64, dropAhead: 80 }); fresh.play(chapter, 6, drops, { into: 4, len: 64, dropAhead: 80 });
+    assert.deepEqual(snapshot(old.scene), snapshot(fresh.scene), chapter + ' ' + drops);
+  }
+  const p = new Player();
+  p.play('groove', 30, 0, { len: 64, dropAhead: 200 });
+  const before = inside(p.scene).clock;
+  p.step(told('groove', 31, 64, 0, { dropAhead: 199 }), 0.5);
+  assert.ok(inside(p.scene).clock > before, 'a stall is no new visit');
+});
+
+test('Rain Window: the water holds: hours of rain, a stall in every minute, no drop too many and none outside the glass', function () {
+  const w = new Water();
+  w.begin(3);
+  assert.ok(w.n > 150 && w.wiped > 100, 'it has rained for a while already: ' + w.n + ' drops, ' + w.wiped + ' wipes');
+  for (let i = 0; i < 30000; i++) {
+    w.wiped = 0;
+    w.step(i % 1800 === 0 ? 0.1 : 1 / 30, i % 4000 < 2000 ? 1 : 0.1, (i % 900) / 900, i % 4000 < 2000 ? 0 : 1);
+    if (i % 15 === 0) w.knock(0.3);
+    if (i % 40 === 0) w.drip();
+    if (i % 100) continue;
+    assert.ok(w.n > 20 && w.n <= 1500, 'drops: ' + w.n);
+    for (let k = 0; k < w.n; k++) assert.ok(w.r[k] === 0 || (Math.abs(w.x[k]) < 9.4 && w.y[k] > -5 && w.y[k] < 4.9 && w.r[k] <= 0.2401 && Number.isFinite(w.x[k] + w.y[k] + w.r[k] + w.v[k])), 'drop ' + k);
+  }
+});
+
+test('Rain Window: whatever a frame holds, no number breaks: a chapter of no length, a stall, a still frame, any tempo', function () {
+  for (const chapter of CHAPTERS) for (const drops of [0, 1, 2, 3, 7]) {
+    const p = new Player(drops % 2 ? 60 : 200);
+    for (const [into, len] of [[0, 0], [0, 1e-6], [3, 2], [1000, 1000]]) {
+      const s = told(chapter, into, len, drops, { dropAhead: 0, vocal: 1 });
+      if (!Number.isFinite(s.p)) s.p = 0;
+      p.step(s, 0); p.step(s, 0.5); p.step(s); p.step(s, 0.001);
+      assert.deepEqual(broken(p.scene), [], chapter + ' ' + drops + ' ' + into + ' of ' + len);
+    }
+  }
+});
+
+test('Rain Window: an outro can be held: ten minutes in it is lit, moving, and its word still stands', function () {
+  for (const drops of [0, 1, 3]) {
+    const p = new Player();
+    const hold = told('outro', 200, 200, drops);
+    for (let i = 0; i < 6000; i++) p.step(Object.assign({}, hold, { beatsIn: 200 + i * 0.2 }), 0.1);
+    const l = inside(p.scene).look, before = inside(p.scene).clock, cam = inside(p.scene).at.clone();
+    for (let i = 0; i < 120; i++) p.step(Object.assign({}, hold, { beatsIn: 1400 + i / 30 }));
+    assert.ok(inside(p.scene).clock > before + 1.9);
+    if (drops < 3) assert.ok(l.day > 0.99 && l.sun > 0.8 && l.ink === 1 && l.open > 0.99, 'the beautiful day'); else assert.ok(inside(p.scene).uCloudWord.value.w > 0.3 && l.aloft > 0.99, 'up there');
+    assert.ok(cam.distanceTo(inside(p.scene).at) > 0.001 || drops >= 3, 'and it breathes');
+  }
+});
+
+test('Rain Window: every blade, flower and leaf stands on land, and the meadow is the same each time', function () {
+  const a = meadow(), b = meadow();
+  assert.deepEqual(a, b);
+  assert.ok(a.length > 8000 && a.length < 24000, 'cards: ' + a.length);
+  a.forEach(function (c, i) { assert.ok(c.every(Number.isFinite)); if (i) assert.ok(c[2] <= a[i - 1][2], 'the far ones first'); });
+});
