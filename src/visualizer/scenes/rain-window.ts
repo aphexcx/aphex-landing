@@ -581,7 +581,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning (a soft strike on the breakdown's last stab does not stand in its way)
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
