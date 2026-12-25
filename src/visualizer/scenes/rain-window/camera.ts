@@ -120,6 +120,7 @@ export class CameraWay {
   private goes: Pose = [0, 0, 0, 0, 0];      // how fast the pose moves (a second)
   private left: Pose = [0, 0, 0, 0, 0];      // how far from it we are still, and how fast that goes
   private leftGoes: Pose = [0, 0, 0, 0, 0];
+  private anew = false;                      // the frame before was a jump: how fast the new way goes shows only now
   /** Where it is now. */
   now: Pose = [0, 0, 0, 0, 0];
 
@@ -129,11 +130,12 @@ export class CameraWay {
     for (let i = 0; i < 5; i++) {
       if (how.cut) left[i] = leftGoes[i] = goes[i] = 0;
       else if (how.jump || far) { left[i] += pose[i] - to[i]; leftGoes[i] += goes[i]; goes[i] = 0; }
-      else if (dt > 0) goes[i] = (to[i] - pose[i]) / dt;
+      else if (dt > 0) { goes[i] = (to[i] - pose[i]) / dt; if (this.anew) leftGoes[i] -= goes[i]; }   // (so that both together go on as fast as it went)
       const j = leftGoes[i] + how.quick * left[i], e = Math.exp(-how.quick * dt);
       left[i] = (left[i] + j * dt) * e; leftGoes[i] = (leftGoes[i] - how.quick * j * dt) * e;
       pose[i] = to[i]; now[i] = to[i] + left[i];
     }
+    if (how.cut) this.anew = false; else if (how.jump || far) this.anew = true; else if (dt > 0) this.anew = false;
     return now;
   }
 }
