@@ -50,8 +50,8 @@ const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.
 /** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round), on the fair day in the room. */
 const STORM = [see(-0.5, 0.3, 7.6, -0.1, 0.4), see(1.9, 0.7, 8.6, 0.5, 0.6), see(-2.2, 0.1, 6.9, -0.6, 0.5), see(0.3, 1.1, 9.8, 0, 0.7)];
 const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0), see(3.2, 0.4, 13.8, 0.4, -0.85), see(-0.2, -1.4, 10.5, 0, 0.5)];
-/** How far out over the lake we are (m) when the clouds have closed: nobody sees it go on from there. */
-const OUT = -75;
+/** How far out we are (m) when nothing of the land has been seen for a while: there the way over it may end, the storm goes on (RainWindow.fly). */
+const OUT = -260;
 /** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
 const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 

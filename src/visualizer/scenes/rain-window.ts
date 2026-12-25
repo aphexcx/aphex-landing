@@ -29,7 +29,7 @@
 //   where a drop and the finger have wiped it away; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
 // - the room before it (room.ts, joinery.ts, curtains.ts, lit by indoors.ts) and the picture on the sill (photo.ts): a photograph of
 //   the place outside, taken in the scene itself, once
-// - and what whirls round us up in the storm (air.ts)
+// - and what comes at us with the wind up in the storm (air.ts)
 // The files they are made of are in live/rain-window/ and come through stock.ts; load() ends when every one is in.
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
@@ -684,7 +684,7 @@ export class RainWindow extends Base {
     W.uPace.value.set(this.way, units * shove, intro ? -0.3 * high - 1.2 * half : 0.6 * half, bendAt(this.way));
     // what is near passes at a speed one can see, whatever ours is: the rags of cloud, and what the wind carries (m)
     const slow = intro ? 0.35 : 1, near = slow * (4.5 * (1 - Math.exp(-this.fast / 45)) + this.fast / 350), past = slow * (6 + 30 * (1 - Math.exp(-this.fast / 60)) + this.fast / 80);
-    this.sky.pass(near * go, near * shove, W.uPace.value.z, this.way);
+    this.sky.pass(near * go, near * shove, W.uPace.value.z, this.way, ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1), dt);
     this.streams += past * go;
     this.air.uWhirl.value.set(this.look.whirl * high, this.streams, W.uPace.value.z);
   }

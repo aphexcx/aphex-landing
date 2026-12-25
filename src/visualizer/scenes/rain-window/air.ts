@@ -28,13 +28,13 @@ vec3 fromCamera(vec3 c) { return vec3(dot(c, uCamR), dot(c, uCamU), -dot(c, uCam
 /** How much of the light each of its pictures takes, so that all of them together are as thick as it is there on the whole. */
 float shareOf(float a, float stays) { return 1.0 - edgeOn(min(a, 0.995) * stays, 1.0 / (stays * float(BLUR))); }
 /** What part of the time it covers a place on its way: its own size and how far it goes meanwhile. */
-float staysAt(vec4 r, float size) { return size / (size + distance(whirlAt(r, uWhirl.z), whirlAt(r, uWhirl.z + uOpen))); }
+float staysAt(vec4 r, float size) { return size / (size + distance(whirlAt(r, uWhirl.y), whirlAt(r, uWhirl.y + uOpen))); }
 `;
 const WHIRL_VS = /* glsl */ `
 attribute vec4 aRnd;
 varying vec2 vP; varying vec3 vK; varying float vR;
 void main() {
-  float at = uWhirl.z + uOpen * (float(gl_InstanceID % BLUR) + 0.5) / float(BLUR), size = mix(0.02, 0.075, aRnd.y * aRnd.y);
+  float at = uWhirl.y + uOpen * (float(gl_InstanceID % BLUR) + 0.5) / float(BLUR), size = mix(0.02, 0.075, aRnd.y * aRnd.y);
   vec3 c = fromCamera(whirlAt(aRnd, at)); whirlFar = -c.z;
   float turn = at * (0.30 + 0.70 * aRnd.x) + aRnd.z * 40.0;
   vec3 v = vec3(cos(turn), sin(turn), 0.0) * position.x + vec3(-sin(turn), cos(turn), 0.0) * position.y * (0.10 + 0.9 * abs(sin(turn * 0.7)));
@@ -64,7 +64,7 @@ const WHIRL_LEAF_VS = /* glsl */ `
 attribute vec4 aRnd;
 varying vec3 vC, vN; varying vec2 vT; varying vec4 vK; varying vec3 vE;
 void main() {
-  float at = uWhirl.z + uOpen * (float(gl_InstanceID % BLUR) + 0.5) / float(BLUR), size = mix(0.16, 0.32, fract(aRnd.y * 17.0));
+  float at = uWhirl.y + uOpen * (float(gl_InstanceID % BLUR) + 0.5) / float(BLUR), size = mix(0.16, 0.32, fract(aRnd.y * 17.0));
   vec3 c = whirlAt(aRnd, at), q, n; vec2 t; int k = int(fract(aRnd.w * 57.0) * 14.99); leafAt(k, position.xy, q, n, t);
 
   q -= vec3(0.0, 0.45, 0.0);
@@ -73,13 +73,13 @@ void main() {
   const vec3 LONG = vec3(0.0, 1.0, 0.0);
   q = spun(spun(q, LONG, turn), axis, over); n = spun(spun(n, LONG, turn), axis, over);
   // (seen along its edge it has no width, and its pictures would stand apart like the teeth of a comb: each reaches as far as the next)
-  vec3 step_ = (whirlAt(aRnd, uWhirl.z + uOpen) - whirlAt(aRnd, uWhirl.z)) / float(BLUR), wide = spun(spun(vec3(1.0, 0.0, 0.0), LONG, turn), axis, over);
+  vec3 step_ = (whirlAt(aRnd, uWhirl.y + uOpen) - whirlAt(aRnd, uWhirl.y)) / float(BLUR), wide = spun(spun(vec3(1.0, 0.0, 0.0), LONG, turn), axis, over);
   vC = fromCamera(c + q * size + step_ * 1.2 * position.x * (dot(wide, step_) < 0.0 ? -1.0 : 1.0)); vN = fromCamera(n); vT = t; whirlFar = -fromCamera(c).z;
   // how far out of focus: the blur's width in lengths of the leaf
   float soft = 0.030 * max(1.0 / max(whirlFar, 0.5) - 1.0 / 8.0, 0.0) / size * whirlFar;
   float stays = staysAt(aRnd, 0.6 * size);
   vE = vec3(position.x, position.y * 2.0 - 1.0, clamp(max(soft, 0.9 * (0.6 / stays - 0.6) / float(BLUR)), 0.0, 0.30));   // (nor sharper than the steps between its pictures: no vein is seen seven times)
-  vK = vec4(whirlSeen * smoothstep(0.7, 1.5, whirlFar) * smoothstep(15.0, 7.0, whirlFar), stays, fract(aRnd.w * 91.0), whirlFar);
+  vK = vec4(whirlSeen * smoothstep(1.4, 3.0, whirlFar) * smoothstep(15.0, 7.0, whirlFar), stays, fract(aRnd.w * 91.0), whirlFar);
   gl_Position = vK.x > 0.002 ? projectionMatrix * vec4(vC, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const WHIRL_LEAF_FS = /* glsl */ `
