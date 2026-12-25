@@ -238,6 +238,23 @@ test('Chillwave Planet: a bar of the drop looped: the river goes on winding roun
   });
   near(sweep, 1, 1e-6, 'it closes');
 });
+test('Chillwave Planet: after a loop of the drop the picture stays ahead of the music (it does not go back to meet it) until a search or the next chapter', function () {
+  const s = show();
+  let beat = play(s, 'drop', 0, 6, { length: 16 });
+  beat = looped(s, 'drop', beat, 4, 6, 2, 16, function () { /* */ });
+  const hit = function (): number { return (s.uniforms.uFlood.value as THREE.Vector4).x; };
+  near(hit(), 10, 0.1, 'four beats of loops were played on');
+  const go = function (from: number, beats: number, each: (inn: number) => void): void {
+    for (let i = 0; i * 0.04 < beats; i++) {
+      const dt = 0.04 * 60 / 138, inn = from + i * 0.04; beat += 0.04;
+      s.update(Object.assign({ audio: clock(138, beat, dt), t: beat * 60 / 138, beats: beat, travel: beat, dt, colors, variant: 0, story: tell('drop', inn, 16) }, AT_REST) as Frame);
+      each(inn);
+    }
+  };
+  let last = hit();
+  go(6, 4, function (inn) { assert.ok(hit() >= last - 1e-9 && hit() > inn + 3.8, 'ahead at ' + inn); last = hit(); });
+  go(14, 1, function (inn) { near(hit(), inn, 1e-6, 'a jump on to another place is that place'); });
+});
 test('Chillwave Planet: a deck jumps into the middle of any chapter: the show is there within the bar, without a jump of the picture', function () {
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to) continue;
@@ -561,6 +578,48 @@ test('Chillwave Planet: the fountains fire on the bar the page counts, also afte
   for (const ch of ['intro', 'breakdown', 'drop', 'peak', 'outro'] as Chapter[]) { const q = show(); play(q, ch, 0, 1, { length: 64 }); assert.equal((q.uniforms.uJet.value as THREE.Vector2).y, 0, ch + ' has none'); }
 });
 
+/** The fountains' own lines out of the shader, as a function: which pair a drop stands in, its age and how high it is. */
+function fountain(): (roll: number, seedY: number, c: number, k: number, bar: number, strength: number) => { n: number; age: number; high: number } {
+  const src = materials(show()).map(function (m) { return bare(m.vertexShader); }).filter(function (v) { return v.indexOf('uniform vec2 uJet') >= 0; });
+  assert.equal(src.length, 1);
+  const from = src[0].indexOf('if (seed.w > 0.', src[0].indexOf('uFlood.y < 0.01')), body = src[0].slice(src[0].indexOf('}', from) + 1, src[0].indexOf('if (age < 0.0', from));
+  assert.ok(body.indexOf('high =') > 0, 'found them');
+  const js = body.replace(/\bfloat /g, 'var ').replace(/uRoll\.y/g, 'roll').replace(/seed\.y/g, 'seedY').replace(/uJet\.x/g, 'bar').replace(/uJet\.y/g, 'strength');
+  return Function('floor', 'mod', 'max', 'min', 'return function (roll, seedY, c, k, bar, strength) {' + js + '; return { n: n, age: age, high: high }; };')(
+    Math.floor, function (x: number, y: number) { return x - y * Math.floor(x / y); }, Math.max, Math.min);
+}
+const DROPS = Array.from({ length: 400 }, function (_, i) { return (i + 0.5) / 400; });
+
+test('Chillwave Planet: a drop belongs to its fountain for as long as that stands before us, also where the way begins again', function () {
+  const at = fountain();
+  // over every fountain's line, once round the whole way; the last line is where the way wraps
+  for (let line = C.JET; line <= C.ROLL_WRAP; line += C.JET) {
+    let kept = 0;
+    for (const y of DROPS) {
+      const a = at(line - 0.01, y, 0.5, 0, 0, 1).n, b = at((line + 0.01) % C.ROLL_WRAP, y, 0.5, 0, 0, 1).n, round = C.ROLL_WRAP / C.JET;
+      if (a * C.JET <= line) continue; // its fountain has just gone by under us: the drop goes to a new one, far away
+      kept++;
+      assert.equal(b % round, a % round, 'at ' + line + ' the drop of ' + y + ' changes from fountain ' + a + ' to ' + b);
+    }
+    assert.ok(kept > DROPS.length * 0.8, 'at ' + line + ': ' + kept);
+  }
+  // a new one is taken so far away that it is not drawn there yet (it fades in nearer than 6.6 fountains)
+  for (const y of DROPS) for (const roll of [0.01, 23.9, 700]) { const far = at(roll, y, 0.5, 0, 0, 1).n * C.JET - roll; assert.ok(far > 0 && far < C.JET * 8.01, 'ahead of us: ' + far); }
+  const next = DROPS.map(function (y) { return [at(23.99, y, 0.5, 0, 0, 1).n, at(24.01, y, 0.5, 0, 0, 1).n * C.JET - 24.01]; }).filter(function (q) { return q[0] === 1; });
+  assert.ok(next.length > 10 && next.every(function (q) { return q[1] > C.JET * 6.6; }), 'it comes where nothing is seen');
+});
+
+test('Chillwave Planet: every drop of a fountain is down again before it leaps the next time, however hard the build throws it', function () {
+  const at = fountain();
+  let top = 0;
+  for (const strength of [0.3, 0.6, 1, 1.25, 1.5]) for (const c of DROPS) for (const k of [0, 0.5, 1]) {
+    const n = at(0, 0.3, c, k, 0, strength).n;
+    assert.ok(at(0, 0.3, c, k, n % 4 + 4 - 1e-6, strength).high <= 0, 'strength ' + strength + ', drop ' + c + ': it vanishes ' + at(0, 0.3, c, k, n % 4 + 4 - 1e-6, strength).high.toFixed(2) + ' up in the air');
+    for (let b = 0; b < 4; b += 0.25) top = Math.max(top, at(0, 0.3, c, k, n % 4 + b, strength).high);
+  }
+  assert.ok(top > 6.5, 'and the build still throws them high: ' + top);
+});
+
 test('Chillwave Planet: the drop is one flash: it falls from its first frame and never comes back', function () {
   const s = show();
   const flash = function (): number { return (s.uniforms.uBang.value as THREE.Vector4).w; };
@@ -687,8 +746,10 @@ test('Chillwave Planet: the page\'s warm-up leaves it unentered: its first real 
   const live = Object.assign({ audio: clock(138, 8, 1 / 60), t: 4, beats: 8, travel: 40, dt: 1 / 60, colors, variant: 0, story: STORY_AT_REST }, AT_REST) as Frame;
   const first = Object.assign({ audio: clock(138, 40, 1 / 60), t: 0, beats: 0, travel: 900, dt: 1 / 60, colors, variant: 3, story: tell('intro', 0, 32, { entered: true }) }, AT_REST) as Frame;
   const fresh = C.chillwavePlanet(); fresh.resize(1920, 1080); fresh.enter(); fresh.update(first);
-  const warmed = C.chillwavePlanet(); warmed.resize(1920, 1080); warmed.enter(); warmed.update(warmFrame(live)); warmed.update(warmFrame(live)); warmed.enter(); warmed.update(first);
-  assert.deepEqual(read(warmed), read(fresh));
+  for (const entered of [true, false]) { // (the page enters a show before it shows it; this one does not lean on that)
+    const warmed = C.chillwavePlanet(); warmed.resize(1920, 1080); warmed.enter(); warmed.update(warmFrame(live)); warmed.update(warmFrame(live)); if (entered) warmed.enter(); warmed.update(first);
+    assert.deepEqual(read(warmed), read(fresh), entered ? 'entered' : 'not entered');
+  }
 });
 
 test('Chillwave Planet: the ground is baked once, and again when the GPU gives its context back', function () {
