@@ -166,8 +166,9 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
     o.poles = again ? 0 : 0.84 - 0.34 * p; o.trail = 1 - 0.45 * p;   // the water climbs the poles, the smoke thins
     const [over, shore] = awayFor(s);
     o.over = over; o.shore = shore;
-    // out there the rain thins and the sky opens over still water
-    o.rain = lerp(o.rain, 0.08, shore); o.storm = lerp(o.storm, 0.08, shore); o.mist = lerp(o.mist, 0.3, shore); o.chop = lerp(o.chop, 0.03, Math.max(over, shore));
+    // out there the rain thins and the sky opens over still water, until the storm comes up: over the last five phrases, where the end is known
+    const open = shore * (s.beatsLeft === null ? 1 : 1 - 0.9 * ease(1 - s.beatsLeft / 80));
+    o.rain = lerp(o.rain, 0.08, open); o.storm = lerp(o.storm, 0.08, open); o.mist = lerp(o.mist, 0.3, shore); o.chop = lerp(o.chop, 0.03, Math.max(over, shore));
     o.trail *= 1 - over - 0.5 * shore; o.lift += 1.2 * over + (again ? 0.6 : 3.4) * shore; o.flow = lerp(0.7, 2.2, over);   // the street goes by under us
   } else if (s.chapter === 'build') {
     o.rain = 0.62 + 0.38 * p; o.fall = 0.8 + 0.9 * p; o.wind = 0.1 + 0.5 * p; o.water = 1; o.chop = 0.2 + 0.8 * p; o.poles = again ? 0 : 0.5;
@@ -674,6 +675,8 @@ void main() {
     float mag = smoothstep(0.978, 1.0, st);
     col += mix(uColA, vec3(1.0), 0.4) * step(0.978, st) * (1.0 - smoothstep(0.0, 0.10 + 0.13 * mag, length(fract(sg) - 0.5))) * tw * (0.25 + 1.1 * mag * mag)
       * smoothstep(0.03, 0.25, h) * (1.0 - body) * (1.0 - smoothstep(0.15, 0.7, storm)) * sky;
+    // the storm on its way: its light comes up behind the city on the far shore
+    col += mix(uColB, uColA, 0.35) * uAway.y * storm * (0.35 + 1.3 * rim) * exp(-h * 4.0) * 0.55 * sky;
     // The far city, gone behind the street once that stands
     float town = 1.0 - uStreet.x, zoom = 1.0 + 2.6 * uAway.y;
     az /= zoom; h /= zoom;   // it comes near: all of it grows out of the middle of the horizon
@@ -691,7 +694,7 @@ void main() {
       float car = fract(back / 0.0575);
       float panes = step(0.06, car) * step(car, 0.94) * step(0.28, fract(back * 210.0)) * step(0.0070, h) * step(h, 0.0108);
       col = mix(col, dark * 0.4, train * town);
-      col += mix(neon(0.08), vec3(1.0, 0.85, 0.6), 0.35) * train * panes * 0.75 * town * sky * uSignLit * keep;
+      col += mix(neon(0.08), vec3(1.0, 0.85, 0.6), 0.35) * train * panes * mix(0.75, 0.32, uAway.y) * town * sky * uSignLit * keep;
       col += (neon(0.15 + 0.2 * hash11(floor(az * 60.0))) * far.x * (1.0 - near.y) * 0.5 + neon(0.33) * near.x * 0.7) * town * sky * keep;
     }
   }
@@ -805,7 +808,7 @@ void main() {
   vHue = vec2(fa.y, fb.y);
   vPulse = vec2(fa.w, fb.w);
   // white-hot cores: the sign's most of all when it leads its street (it is then the one white thing there), its copies' too
-  float wh = 1.0 + 1.5 * clamp((uHeadScale - 1.0) / 1.1, 0.0, 1.0);
+  float wh = 1.0 + 1.5 * clamp((uHeadScale - 1.0) / 1.1, 0.0, 1.0) + 1.1 * max(uAway.x, uAway.y);   // and where it is far off
   vWh = vec2(aX.x < 0.5 ? wh : 0.8, aX.y < 0.5 ? wh : 0.8);
   vU = aU.xy; vLen = aU.z; vPhase = aU.w;
   vHead = aX.x < 0.001 && aX.y < 0.001 && uRail < 0.5 ? 1.0 : 0.0;   // the sign's own tubes (they strike)
@@ -994,8 +997,8 @@ vec3 drowned(vec2 p, float dist) {
   vec3 c = uColC * 0.02;
   float z = p.y / 11.0 + 0.5 * east, i = floor(z), along = (fract(z) - 0.5) * 11.0, h = hash11(i + 40.0 * east), h2 = fract(h * 57.0), h3 = fract(h * 311.0);
   vec3 shop = neon(h * 0.75);
-  float bay = 1.0 - smoothstep(1.5, 5.5, abs(along));                            // dark where one house meets the next
-  c += shop * (exp(-kerb * kerb * 0.25) * 0.42 + exp(-abs(kerb) * 0.30) * 0.13) * bay * step(0.12, h2);
+  float bay = 1.0 - smoothstep(2.5, 5.5, abs(along));                            // dark where one house meets the next
+  c += shop * (exp(-kerb * kerb * 0.55) * 0.40 + exp(-abs(kerb) * 0.30) * 0.14) * bay * step(0.12, h2);
   c += uColB * 0.035 * exp(-sq(p.x * 0.16));                                     // the wet road
   vec2 lamp = vec2(kerb + 1.4, (fract(p.y / 5.5) - 0.5) * 5.5);                   // its lamps
   c += mix(uColA, vec3(1.0), 0.4) * (exp(-dot(lamp, lamp) * 14.0) * 0.8 + exp(-dot(lamp, lamp) * 1.1) * 0.08);
@@ -1007,7 +1010,7 @@ vec3 drowned(vec2 p, float dist) {
   float n = floor(p.y / 40.0), over = (fract(p.y / 40.0) - 0.5) * 40.0;
   vec2 a = vec2(max(x - 9.5, 0.0), over);
   c += neon(0.1 + 0.6 * hash11(n + 5.0)) * (exp(-dot(a, a) * 7.0) * 0.9 + exp(-dot(a, a) * 0.5) * 0.16);
-  // the roofs behind: neon round the edge of some, a skylight here and there
+  // the roofs behind, neon round the edge of most
   vec2 q = vec2(x - 13.0, along), cell = vec2(15.0, 11.0), f = vec2(fract(q.x / cell.x) * cell.x, along + 5.5);
   if (q.x > 0.0) {
     float r = hash21(vec2(floor(q.x / cell.x), i + 40.0 * east)), r2 = fract(r * 91.0);
@@ -1015,12 +1018,10 @@ vec3 drowned(vec2 p, float dist) {
     float edge = min(e.x, e.y) - 1.1, fade = exp(-0.035 * q.x);
     float word = step(0.42, r2);                                                 // the sign's giant copy lies on this one
     c += neon(r * 0.7 + 0.3) * (exp(-edge * edge * 26.0) * 0.26 + exp(-abs(edge) * 1.4) * 0.05) * step(0.2, r2) * fade;
-    vec2 box = f - cell * vec2(0.25 + 0.5 * r, 0.3 + 0.4 * r2);                    // on a bare one a lit skylight
-    c += mix(uColA, uColB, fract(r * 23.0)) * (1.0 - word) * exp(-sq(max(abs(box.x) - 1.6, 0.0) * 3.0) - sq(max(abs(box.y) - 0.7, 0.0) * 3.0)) * 0.20 * fade;
     vec2 l = (f - 0.5 * cell) / 6.0;
     l.x *= east * 2.0 - 1.0;                                                     // x counts from the road on both sides
     vec3 tx = textureLod(uLogo, clamp(vec2(l.x * 0.5 + 0.5, 0.5 - l.y * 2.0), 0.0, 1.0), clamp(log2(max(dist * 0.12, 1.0)), 1.0, 5.0)).rgb;
-    c += neon(r * 0.7) * word * step(abs(l.x), 0.98) * step(abs(l.y), 0.245) * (0.55 * tx.g + 0.35 * tx.r) * fade;
+    c += neon(r * 0.7) * word * step(abs(l.x), 0.98) * step(abs(l.y), 0.245) * (0.24 * tx.g + 0.16 * tx.r) * fade;
   }
   return c * far;
 }
@@ -1064,6 +1065,7 @@ void main() {
   float grazing = 1.0 - abs(dir.y);
   float fres = mix(mix(0.36, 0.24, water), 1.0, pow(max(grazing, 0.0), 4.0));
   float rough = mix(mix(0.80, 0.10, puddle), 0.05 + 0.25 * uChop, water);
+  rough = mix(rough, 0.7, uAway.x);   // from above the sign's mirror image is a smear of light, not a word lying on its side
   vec2 uv = gl_FragCoord.xy / uPx + n * vec2(0.05, 0.13) * (0.35 + 0.65 * close);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 refl = vec3(0.0);
@@ -1119,8 +1121,8 @@ void main() {
     col += water * (1.0 - fres) * exp(-dist * 0.03) * (uColC * 0.02 + neon(0.2 + 0.5 * h) * in_ * step(0.35, h) * (0.30 * tx.g + 0.20 * tx.r) * breath * uDeep * (1.0 - uAway.x)) * lit * uClock.z;
     col += cw * water * pool * 0.10 * (1.0 - fres) * uLight.z * uClock.z * uSignLit;
     if (uAway.x > 0.001) {
-      vec2 aside = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;                   // no light of it runs behind the sign
-      col += water * (1.0 - fres) * uAway.x * drowned(g + dir.xz / max(-dir.y, 0.16) * 7.0, dist) * mix(0.12, 1.0, smoothstep(0.0, 0.09, length(max(aside, 0.0)))) * lit * uClock.z;
+      vec2 aside = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;                   // no light of it runs into the sign
+      col += water * (1.0 - fres) * uAway.x * drowned(g + dir.xz / max(-dir.y, 0.16) * 7.0, dist) * mix(0.06, 1.0, smoothstep(0.01, 0.20, length(max(aside, 0.0)))) * lit * uClock.z;
     }
   }
   // rain where it hits
@@ -2297,7 +2299,7 @@ export class WireEcho extends Base {
     const F = this.bg.uCamF.value;
     this.uSeen.value.set(this.tv.x * 0.5 * cam.aspect, this.tv.y * 0.5, -F.y / Math.max(Math.hypot(F.x, F.z), 0.2) / (2 * th), L.wind);
     const per = 0.5 / (th * Math.max(3, cam.position.distanceTo(this.w.uHead.value)));
-    this.uSeenBy.value.set(5.1 * scale * per, 1.15 * scale * per, lerp(1, 0.22, big));
+    this.uSeenBy.value.set(5.1 * scale * per, 1.15 * scale * per, lerp(1, 0.22, Math.max(big, L.over, L.shore)));
     this.uBang.value = story.chapter === 'drop' ? 1.5 * Math.exp(-Math.max(0, this.hit) * 7) : 0;
     // The page blooms harder on a drop (the strike is bright enough) and on every beat, and on every beat it pulls the
     // colours apart: both over the whole picture, so the lit street takes less of them
