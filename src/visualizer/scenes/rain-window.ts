@@ -71,6 +71,8 @@ export interface Look {
   open: number; find: number;
   /** How far the window has cracked; how high we are, 0 the ground to 1 inside the clouds; what whirls round us there. */
   crack: number; aloft: number; whirl: number;
+  /** How far the sun has climbed on the beautiful day. */
+  climb: number;
   /** How wide the word in the clouds is (half of it, in the plane one unit ahead). */
   wide: number;
 }
@@ -118,7 +120,7 @@ export function dayFor(s: Readonly<Story>): number {
 
 export function lookFor(s: Readonly<Story>, o: Look): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s), later = c01(d / 2), g = gathering(s);
-  o.find = o.crack = o.aloft = o.whirl = 0; o.wide = 0.24;
+  o.find = o.crack = o.aloft = o.whirl = o.climb = 0; o.wide = 0.24;
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = 0;
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = 1; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = 0; o.shaft = 0.5 * o.sun; o.room = 1; o.open = 0;
@@ -138,9 +140,9 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
   } else if (s.chapter === 'peak') {
     const last = s.toDrop === null || d === FINALE - 1;
     o.rain = 0; o.sun = 0.7 + 0.1 * d; o.ray = lerp(0.3, 0.9, later); o.mist = lerp(0.62, 0.16, day); o.blaze = 1; o.shaft = 0.85; o.open = last ? ease((lastWay(s) - 0.25) / 0.3) : 0;
-    o.find = d === 1 ? lerp(1, 0.4, ease(p)) : 0;
+    o.find = d === 1 ? lerp(1, 0.4, ease(p)) : 0; o.climb = last ? 0.7 * lastWay(s) : 0;
   } else if (s.chapter === 'outro') {
-    o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35));
+    o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 + 0.3 * p;
   }
   if (g > 0) {
     // the clouds gather again, and the window cracks
@@ -159,7 +161,7 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, room: 1, open: 1, find: 0.8, crack: 0.05, aloft: 0.5, whirl: 1, wide: 0.8,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, room: 1, open: 1, find: 0.8, crack: 0.05, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -818,7 +820,7 @@ varying vec2 vP; varying vec4 vK; varying vec3 vF;
 void main() {
   float kind = vK.x, r = vK.y, day = uSky.x, sun = uSunAt.z, a = 1.0;
   float to = exp(-length((vF.xy - uSunAt.xy) * vec2(1.0, 0.7)) * 2.2);   // against the light everything thin glows
-  vec3 col, lit = uLand * mix(0.62, 1.0, day), through = mix(uLand * 6.0, uGlow, 0.35) * uSunC * sun * to;
+  vec3 col, lit = uLand * mix(0.62, 1.0, day), through = mix(uLand * 5.0, uGlow, kind > 2.5 ? 0.75 * step(0.35, fract(r * 17.0)) : 0.12) * uSunC * sun * to;
   if (kind < 0.5) {
     float up = vP.y * 0.5 + 0.5;
     a = smoothstep(1.0, 0.6, abs(vP.x));
@@ -1120,7 +1122,7 @@ varying vec3 vP, vN, vO;
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
   float grain = 0.75 + 0.35 * vnoise(vec2(vO.x * 1.2 + vO.z * 2.0, vO.y * 1.2 + vO.z * 9.0) * vec2(3.0, 9.0));
-  vec3 base = mix(vec3(0.30), uHaze, 0.25) * grain;
+  vec3 base = mix(mix(vec3(0.30), uHaze, 0.25), vec3(0.56, 0.38, 0.23), uSky.x) * grain;
   float day = uSky.x, front = max(n.z, 0.0), out_ = max(-n.z, 0.0), up = max(n.y, 0.0);
   // the sky's light comes in from outside: it lies on what faces the window and on the sill, less far into the room
   vec3 sky = mix(vec3(0.05, 0.06, 0.075), uHaze * 0.9, day);
@@ -1198,7 +1200,7 @@ void main() {
   vec3 behind = vec3(0.0);
   for (int i = 0; i < 6; i++) behind += textureLod(uView, clamp(vec2(mix(scr.x, 0.5, 0.35), scr.y + (float(i) - 2.5) * 0.05), 0.02, 0.98), 5.0).rgb / 6.0;
   vec3 col = behind * mix(0.22, 0.75, vFold) * mix(0.65, 1.0, uSky.x);
-  col += uSunC * uSunAt.z * 0.10 * vFold * uWord.w * smoothstep(1.2, 0.2, abs(scr.x - 0.5) * 2.0);
+  col += uSunC * uSunAt.z * mix(0.10, 0.22, uSky.x) * vFold * uWord.w * smoothstep(1.2, 0.2, abs(scr.x - 0.5) * 2.0);
   col *= 1.0 + 0.5 * smoothstep(0.985, 1.0, vC.x);
   float a = mix(0.96, 0.72, vFold);
   gl_FragColor = vec4(col * uRoom * (1.0 - uVeil.y) * a, a);
@@ -1214,7 +1216,7 @@ void main() {
 }`;
 const PICTURE_FS = /* glsl */ `
 uniform vec4 uWord;
-uniform vec3 uFairSky, uFairHaze;   // the day's own colours, whatever the weather
+uniform vec3 uFairSky, uFairHaze, uFairLand;   // the day's own colours, whatever the weather
 uniform float uRoom, uFind;
 varying vec3 vP, vN, vO;
 /** Someone standing at x, so tall: a head and a coat. */
@@ -1233,13 +1235,13 @@ void main() {
     vec3 c = mix(uFairHaze * 1.15, uFairSky * 1.4, smoothstep(0.35, 1.0, p.y));
     c += uSunC * (0.9 * smoothstep(0.075, 0.06, length(p - vec2(0.42, 0.72))) + 0.25 * exp(-length(p - vec2(0.42, 0.72)) * 6.0));
     float hill = 0.42 + 0.07 * sin(p.x * 4.0 + 0.6) + 0.03 * sin(p.x * 11.0);
-    c = mix(c, mix(uFairSky, uFairHaze, 0.55), smoothstep(0.006, -0.006, p.y - hill));
+    c = mix(c, mix(uFairLand, uFairHaze, 0.45), smoothstep(0.006, -0.006, p.y - hill));
     c = mix(c, uFairHaze * (0.9 + 0.3 * sin(p.y * 220.0)), smoothstep(0.006, -0.006, p.y - 0.36));
     float ground = 0.24 + 0.03 * sin(p.x * 3.0 + 2.0);
-    c = mix(c, uFairSky * (0.55 + 0.5 * vnoise(p * 60.0)), smoothstep(0.006, -0.006, p.y - ground));
+    c = mix(c, uFairLand * (1.1 + 1.2 * vnoise(p * vec2(70.0, 25.0))), smoothstep(0.006, -0.006, p.y - ground));
     float crown = length((p - vec2(1.02, 0.66)) * vec2(1.0, 1.25)) - 0.17 - 0.03 * vnoise(p * 16.0);
     c = mix(c, uGlow * 0.55 + 0.25 * uSunC * vnoise(p * 40.0), smoothstep(0.006, -0.006, crown));
-    c = mix(c, uFairSky * 0.25, smoothstep(0.004, -0.004, max(abs(p.x - 1.02) - 0.014, abs(p.y - 0.38) - 0.17)));
+    c = mix(c, uFairLand * 0.18, smoothstep(0.004, -0.004, max(abs(p.x - 1.02) - 0.014, abs(p.y - 0.38) - 0.17)));
     float two = min(min(who(p, 0.70, 0.34), who(p, 0.80, 0.29)), max(abs(p.x - 0.75) - 0.04, abs(p.y - 0.335) - 0.007));   // hand in hand
     c = mix(c, vec3(0.012), smoothstep(0.005, -0.005, two));
     float mat_ = min(min(vO.x, 1.0 - vO.x) * 1.36, min(vO.y, 1.0 - vO.y));
@@ -1543,6 +1545,7 @@ export class RainWindow extends Base {
   private uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
   private uFairSky = { value: new THREE.Vector3() };
   private uFairHaze = { value: new THREE.Vector3() };
+  private uFairLand = { value: new THREE.Vector3() };
   private uFind = { value: 0 };
   private uBeam = { value: new THREE.Vector4() };
   private uBroke = { value: 99 };
@@ -1628,7 +1631,7 @@ export class RainWindow extends Base {
     const inRoom = { uRoom: this.uRoom, uWord: this.glass.uWord };
     const china = new THREE.Mesh(cups(), mat(common + CUP_VS, CUP_FS, Object.assign({ uCup: this.uCup }, inRoom), over));
     const cloth = new THREE.Mesh(curtains(), mat(common + CLOTH_VS, CLOTH_FS, Object.assign({ uView: { value: this.view.texture }, uOpen: this.uOpen }, inRoom), Object.assign({ depthWrite: false }, over)));
-    const photo = new THREE.Mesh(picture(), mat(common + PICTURE_VS, PICTURE_FS, Object.assign({ uFairSky: this.uFairSky, uFairHaze: this.uFairHaze, uFind: this.uFind }, inRoom), {}));
+    const photo = new THREE.Mesh(picture(), mat(common + PICTURE_VS, PICTURE_FS, Object.assign({ uFairSky: this.uFairSky, uFairHaze: this.uFairHaze, uFairLand: this.uFairLand, uFind: this.uFind }, inRoom), {}));
     [this.frame, photo, cloth, china].forEach((o, i) => { o.frustumCulled = false; o.renderOrder = i; this.room.add(o); });
     this.scene.add(this.room);
 
@@ -1709,6 +1712,7 @@ export class RainWindow extends Base {
     this.at.y += (rig.y + 0.12 * Math.sin(t * 0.17 + 1) - this.at.y) * kz;
     this.at.z += (rig.z - this.at.z) * kz;
     this.to.lerp(TV.set(rig.lx, rig.ly, rig.lz), kz);
+    if (cut) { this.at.z = rig.z; this.to.copy(TV); }
     cam.position.copy(this.at);
     cam.fov = lerp(40, 52, L.aloft);
     cam.updateProjectionMatrix();
@@ -1741,7 +1745,7 @@ export class RainWindow extends Base {
     this.cracks.visible = L.crack > 0.002 && !finale;
     this.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.6), 1 - day);
-    W.uSunAt.value.set(0.03 + 0.05 * day, 0.19 + 0.07 * day, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny), c01(L.ray));
+    W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny), c01(L.ray));
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
@@ -1791,7 +1795,7 @@ export class RainWindow extends Base {
     return o;
   }
 
-  /** The hour's colours out of the palette: gray in the storm, the palette's own in the sun, each at the same brightness in all eight. */
+  /** The hour's colours: gray in the storm; in the sun the day's own and the palette's, each at the same brightness in all eight. */
   private colours(f: Frame, gray: number): void {
     const { a, b, c } = f.colors, W = this.w;
     const mix3 = function (o: THREE.Vector3, p: THREE.Color, q: THREE.Color, k: number, white: number, light: number, g: number): void {
@@ -1800,13 +1804,18 @@ export class RainWindow extends Base {
       o.multiplyScalar(s);
       o.set(lerp(o.x, light * 0.86, g), lerp(o.y, light * 0.99, g), lerp(o.z, light * 1.2, g));
     };
-    const day = W.uSky.value.x;
-    mix3(W.uZenith.value, b, c, 0.45, 0, lerp(0.05, 0.075, day), gray * 0.9);
-    mix3(W.uHaze.value, a, b, 0.68, 0.06, lerp(0.17, 0.26, day), gray * 0.8);
-    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.09, 0);
-    mix3(this.uFairHaze.value, a, b, 0.55, 0.08, 0.30, 0);
-    mix3(W.uSunC.value, a, b, 0.12, 0.35, 1, 0);
-    mix3(W.uLand.value, b, c, 0.3, 0, 0.11, gray * 0.85);
+    // The day has colours of its own, green land, a warm sun, a blue sky, and the palette tints them: the sky the most, the
+    // land the least. A palette with next to no colour in it (mono) leaves the sky its blue
+    const top = Math.max(b.r, b.g, b.b, 1e-3), pale = 1 - ease(((top - Math.min(b.r, b.g, b.b)) / top - 0.4) / 0.5), day = W.uSky.value.x;
+    const own = function (o: THREE.Vector3, n: number[], k: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z, m = l / (0.3 * n[0] + 0.55 * n[1] + 0.15 * n[2]); o.set(lerp(o.x, n[0] * m, k), lerp(o.y, n[1] * m, k), lerp(o.z, n[2] * m, k)); };
+    const wash = function (o: THREE.Vector3, g: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z; o.set(lerp(o.x, l * 0.86, g), lerp(o.y, l * 0.99, g), lerp(o.z, l * 1.2, g)); };
+    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(0.15, 0.92, pale));
+    mix3(this.uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(this.uFairHaze.value, HAZE_BLUE, lerp(0.12, 0.85, pale));
+    mix3(this.uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(this.uFairLand.value, LEAF_GREEN, lerp(0.62, 0.92, pale));
+    W.uZenith.value.copy(this.uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
+    W.uHaze.value.copy(this.uFairHaze.value).multiplyScalar(lerp(0.47, 0.95, day)); wash(W.uHaze.value, gray * 0.9);
+    W.uLand.value.copy(this.uFairLand.value).multiplyScalar(lerp(0.73, 1.1, day)); wash(W.uLand.value, gray * 0.92);
+    mix3(W.uSunC.value, a, b, 0.12, 0.35, 1, 0); own(W.uSunC.value, SUN_GOLD, 0.62);
     mix3(W.uGlow.value, a, b, 0.25, 0.05, 0.9, 0);
   }
 
@@ -1887,4 +1896,6 @@ export class RainWindow extends Base {
 }
 
 const TV = new THREE.Vector3();
+/** What a good day looks like before any palette: high sky, horizon, land, sun. */
+const SKY_BLUE = [0.05, 0.20, 0.72], HAZE_BLUE = [0.36, 0.62, 0.95], LEAF_GREEN = [0.16, 0.38, 0.05], SUN_GOLD = [1.35, 0.95, 0.42];
 function target(w: number, h: number): THREE.WebGLRenderTarget { return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); }
