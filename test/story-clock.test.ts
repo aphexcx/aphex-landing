@@ -1,7 +1,7 @@
 // The story clock from the microphone (src/visualizer/story.ts): rows of what the detector says, and the chapters it must give.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Chapter, MAX_SCENE_SEC, Story, StoryClock } from '../src/visualizer/story';
+import { Chapter, INTRO_BEATS, MAX_SCENE_SEC, Story, StoryClock } from '../src/visualizer/story';
 
 /** The detector says: a breakdown, the kick back (no event), a drop, a build, no build after all, the drop was a lone hit, nothing arrives. */
 type Ev = [number, 'bd' | 'kick' | 'drop' | 'build' | 'nobuild' | 'false' | 'dead'];
@@ -283,6 +283,43 @@ for (const r of CUES_ON) test('decks: a cue forward in the track\'s intro, ' + r
   d.pos = r.to;
   d.beats(28, true, each);
   assert.equal(got.join(' '), r.want);
+});
+
+// The scene's own intro, the one of its track, and the microphone's are one state: whatever tells the story, in whatever
+// order, every frame has a story, and its chapter is the map's. It may differ in two ways only: the scene still has its
+// own 16 beats, or the microphone has led it out of its intro and the track is still in its own.
+const ORDERS: { [key: string]: (d: Deck) => void } = {
+  'the decks play 6 beats': function (d) { d.beats(6, true); },
+  'the cable is out for 6 beats': function (d) { d.beats(6, false); },
+  'the cable is out for 20 beats': function (d) { d.beats(20, false); },
+  'a cue back to beat 10': function (d) { d.pos = 10; d.beats(3, true); },
+  'a cue on to beat 40': function (d) { d.pos = 40; d.beats(3, true); },
+  'a cue on to beat 80': function (d) { d.pos = 80; d.beats(3, true); },
+  'another track from its start': function (d) { d.beats(1, false); d.pos = 0; d.beats(3, true); },
+  'the breakdown': function (d) { d.pos = 140; d.beats(3, true); },
+};
+for (const from of [0, 30, 70]) test('the scene comes in at beat ' + from + ', then any four things in any order: every frame has a story, and its chapter is the map\'s', function () {
+  const names = Object.keys(ORDERS);
+  for (let n = 0; n < Math.pow(names.length, 4); n++) {
+    const row = [0, 1, 2, 3].map(function (i) { return names[Math.floor(n / Math.pow(names.length, i)) % names.length]; });
+    const d = new Deck(), update = d.c.update.bind(d.c);
+    let was: Story | null = null, out = false;       // out: the microphone has led it out of its intro, and the track is still in its own
+    d.c.update = function (a: Heard, told: Told | null = null): Story {
+      const s = update(a, told), where = row.join(', ') + ': at beat ' + d.pos.toFixed(1) + ', ' + d.b.toFixed(1) + ' beats after the scene came in: ';
+      if (!told) out = out || s.chapter !== 'intro';
+      else {
+        if (told.chapter !== 'intro') out = false;
+        const own = s.chapter === 'intro' && told.chapter === 'groove' && d.b < INTRO_BEATS + 4;
+        if (s.chapter !== told.chapter && !own && !(out && s.chapter === 'groove')) assert.fail(where + s.chapter + ', and the map says ' + told.chapter);
+        if (was && was.source === 'microphone' && was.chapter !== 'intro' && s.chapter === 'intro') assert.fail(where + 'a second intro as the decks are back');
+      }
+      if (![s.p, s.beatsIn, s.beatsLeft || 0].every(isFinite)) assert.fail(where + 'p ' + s.p + ', beats ' + s.beatsIn + ' and ' + s.beatsLeft);
+      return was = s;
+    };
+    d.pos = from;
+    d.beats(2, true);
+    for (const what of row) ORDERS[what](d);
+  }
 });
 
 test('decks: wherever the deck jumps, the right chapter on the next frame, entered once, and no intro again', function () {

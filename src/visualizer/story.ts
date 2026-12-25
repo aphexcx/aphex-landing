@@ -123,13 +123,13 @@ export class StoryClock {
   private alone = -Infinity;
   /** The decks took over in the middle of a chapter: from the p shown then to 1, as the map goes from its p to 1; and the beats the story was ahead. */
   private join: { p: number; mapP: number; ahead: number; told: Told } | null = null;
-  /** The decks took over while the map is still in the track's intro and the scene is past its own: it grooves on. */
-  private past = false;
   /**
-   * The decks brought the scene in when its track's intro had begun, or was over: it has an intro of its own all the same,
-   * from this beat to that one (NaN: it has not); `told`: how far into its chapter the track was a frame ago.
+   * How the scene's intro and its track's are apart; null: they are not, and the map speaks.
+   *   own    the decks brought it in when its track's intro had begun, or was over: it has one of its own all the same, from the beat `at`
+   *   past   the microphone led it out of its intro, and the track is still in its own: it grooves on
+   * `told`: how far into its intro the track was a frame ago.
    */
-  private opens = { at: NaN, till: NaN, told: 0 };
+  private apart: { how: 'own'; at: number; told: number } | { how: 'past'; told: number } | null = null;
   /** The last beat heard: the story's beats never run backwards when the beat clock is corrected. */
   private beat = 0;
 
@@ -167,26 +167,25 @@ export class StoryClock {
     this.beat = a.beatPos;
     if (first) {
       this.begun = true;
-      if (told.chapter === 'groove' || (told.chapter === 'intro' && told.beatsIn >= 1)) this.opens = { at: this.beat, till: this.beat + INTRO_BEATS, told: told.beatsIn };
-    } else if (last.source === 'microphone') {
-      this.past = told.chapter === 'intro' && last.chapter !== 'intro';
-      this.join = { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told };
-      if (!this.past && told.chapter !== last.chapter) this.join = null;
+      if (told.chapter === 'groove' || (told.chapter === 'intro' && told.beatsIn >= 1)) this.apart = { how: 'own', at: this.beat, told: told.beatsIn };
+    } else if (last.source === 'microphone') { // it has told the story meanwhile, and may have led the scene out of its intro
+      if (last.chapter !== 'intro') this.apart = told.chapter === 'intro' ? { how: 'past', told: told.beatsIn } : null;
+      this.join = told.chapter === last.chapter ? { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told } : null;
     }
     this.over = false;
     let s: Told = told;
-    const o = this.opens;
-    if (this.opening(told)) {
-      const inside = this.beat - o.at, left = Math.max(0, o.till - this.beat);
-      s = Object.assign({}, told, { chapter: 'intro', p: Math.max(first ? 0 : last.p, clamp01(inside / Math.max(0.01, o.till - o.at))), beatsIn: inside, beatsLeft: left });
+    const o = this.apart, till = o && o.how === 'own' ? this.opening(o, told) : null;
+    if (o && o.how === 'own' && till !== null) {
+      const inside = this.beat - o.at;
+      s = Object.assign({}, told, { chapter: 'intro', p: Math.max(first ? 0 : last.p, clamp01(inside / Math.max(0.01, till - o.at))), beatsIn: inside, beatsLeft: Math.max(0, till - this.beat) });
       this.join = null;
-    } else if (this.past && told.chapter === 'intro') {
-      const inside = last.chapter === 'groove' ? last.beatsIn + Math.max(0, told.beatsIn - this.join!.told.beatsIn) : 0;
-      this.join!.told = told;
+    } else if (o && o.how === 'past' && told.chapter === 'intro') {
+      const inside = last.chapter === 'groove' ? last.beatsIn + Math.max(0, told.beatsIn - o.told) : 0;
+      o.told = told.beatsIn;
       s = Object.assign({}, told, { chapter: 'groove', beatsLeft: null, beatsIn: inside, p: Math.max(last.chapter === 'groove' ? last.p : 0, this.reach('groove', inside, 0)) });
     } else {
-      if (this.past) { // the map's own groove: the one shown goes on into it
-        this.past = false;
+      this.apart = null;
+      if (o && o.how === 'past') { // the map's own groove: the one shown goes on into it
         this.join = told.chapter === last.chapter ? { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told } : null;
       }
       const j = this.join;
@@ -203,20 +202,18 @@ export class StoryClock {
   }
 
   /**
-   * The scene is in the intro it has of its own. That lasts as long as its track's, and 16 beats at the least, also over the groove's
-   * line; but no other line waits for it: where the groove has not even a bar more than that, it is what is left to the groove's end.
-   * Both from where the deck is now: a cue forward brings the line nearer.
+   * The beat the scene's own intro ends on; null: it is over. That lasts as long as its track's, and 16 beats at the least, also over the
+   * groove's line; but no other line waits for it: where the groove has not even a bar more than that, it is what is left to the groove's
+   * end. Both from where the deck is now: a cue forward brings the line nearer.
    * Once it is over, or the deck goes back or elsewhere, it does not come again.
    */
-  private opening(told: Told): boolean {
-    const o = this.opens;
-    if (!(o.till === o.till)) return false;
-    const line = told.beatsLeft === null ? Infinity : this.beat + told.beatsLeft;
-    const least = o.at + INTRO_BEATS;
-    if (told.chapter === 'intro' && told.beatsIn >= o.told - 0.5) { o.told = told.beatsIn; o.till = Math.max(least, line); return true; }
-    if (told.chapter === 'groove') { o.told = -1; o.till = line < least + 4 ? line : least; if (this.beat < o.till) return true; }
-    o.till = NaN;
-    return false;
+  private opening(o: { at: number; told: number }, told: Told): number | null {
+    const line = told.beatsLeft === null ? Infinity : this.beat + told.beatsLeft, least = o.at + INTRO_BEATS;
+    if (told.chapter === 'intro' && told.beatsIn >= o.told - 0.5) { o.told = told.beatsIn; return Math.max(least, line); }
+    if (told.chapter !== 'groove') return null;
+    o.told = -1;
+    const till = line < least + 4 ? line : least;
+    return this.beat < till ? till : null;
   }
 
   /** The decks fell silent: the microphone goes on in the chapter they were in. */
@@ -226,7 +223,7 @@ export class StoryClock {
     this.m = { chapter: s.chapter, at: a.beatPos - s.beatsIn, p: s.p };
     this.before = this.calm = this.undo = this.join = null;
     this.wasCalm = false;
-    this.past = false;
+    if (this.apart && this.apart.how === 'past') this.apart = null;
     this.kickAt = NaN;
     this.drops = s.drops;
     this.since = this.calmSince = a.time;
@@ -249,7 +246,7 @@ export class StoryClock {
   again(a: Heard): void {
     this.over = false;
     this.drops = 0;
-    this.before = this.calm = this.undo = null;
+    this.before = this.calm = this.undo = this.apart = null;
     this.kickAt = NaN;
     this.since = a.time;
     this.begin('intro', a.beatPos);
