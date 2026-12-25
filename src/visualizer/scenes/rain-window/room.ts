@@ -46,7 +46,7 @@ vec3 varnished(vec3 n, vec3 v, vec3 base, float rough, float f0, float ao, float
 `;
 const WOOD_FS = /* glsl */ `
 void main() {
-  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
   if (dot(g, v) < 0.0) g = -g;
   vec2 t = vT.xy / 7.4;
   vec3 base = pine(t), m = texture2D(uPineN, t).rgb;
@@ -68,7 +68,7 @@ const SILL_FS = /* glsl */ `
 /** What a wet cup once left on the varnish: a ring, not whole. */
 float ringAt(vec2 p, vec2 c, float r) { vec2 d = p - c; float l = length(d); return exp(-sq((l - r) / 0.022)) * smoothstep(0.25, 0.8, vnoise(d * 2.2 / max(l, 0.05) + c)); }
 void main() {
-  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
   // two boards, each from another place in the tree
   float second = step(2.58, vT.y);
   vec2 t = (vT.xy + mix(vec2(1.3, 0.35), vec2(4.35, 3.05), second)) / 7.4;
@@ -93,7 +93,7 @@ void main() {
   float flat_ = max(dot(g, v), 0.0);
   rough = mix(rough + 0.16 * dust, 0.05, wet * 0.9);
   base *= 1.0 - 0.42 * wet;
-  base = mix(base, vec3(0.42, 0.40, 0.37), dust * (0.07 + 0.34 * pow(1.0 - flat_, 3.0)));
+  base = mix(base, vec3(0.42, 0.40, 0.37), dust * (0.07 + 0.34 * edgeOn(flat_, 3.0)));
   n = unit(mix(n, g, 0.85 * wet));                                        // (water lies flat over the grain)
   rough = calmed(rough, g);
   vec3 s = sunIn();
@@ -102,14 +102,14 @@ void main() {
   float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1);
   vec3 col = varnished(n, v, base, rough, 0.045, ao, sun, past(vP, toFire(vP), 0.10), day);
   // the dust in the light that comes at us over it
-  col += dust * 0.085 * pow(1.0 - flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
+  col += dust * 0.085 * edgeOn(flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
 const PLASTER_FS = /* glsl */ `
 uniform sampler2D uPlaster;
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight(), m = texture2D(uPlaster, vT.xy / 9.0).rgb;
+  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight(), m = texture2D(uPlaster, vT.xy / 9.0).rgb;
   vec3 n = bumped(g, vP, vT.xy / 9.0, (m.xy - 0.5) * vec2(1.0, -1.0) * 1.6);
   vec3 base = vec3(0.60, 0.555, 0.49) * mix(1.0, m.z * 1.67, 0.8) * (0.86 + 0.22 * vnoise(vP.xy * 0.7 + vP.z));
   float hid = (1.0 - smoothstep(0.3, 1.9, vP.z)) * 0.55, ao = (1.0 - 0.6 * vT.w) * (1.0 - hid) * (1.0 - 0.5 * exp(-max(vP.y - SILL, 0.0) * 2.5));
@@ -119,7 +119,7 @@ void main() {
 const METAL_FS = /* glsl */ `
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
   if (dot(g, v) < 0.0) g = -g;
   // old brass: bright where it is touched, brown in the hollows
   float k = 0.6 * vnoise(vP.xy * 5.0 + vP.z * 3.0) + 0.4 * vnoise(vP.xy * 19.0);
@@ -127,7 +127,7 @@ void main() {
   float rough = calmed(mix(0.24, 0.55, k), g);
   vec3 n = unit(g + 0.05 * (vec3(vnoise(vP.xy * 23.0), vnoise(vP.yz * 23.0), vnoise(vP.zx * 23.0)) - 0.5)), r = reflect(-v, n), s = sunIn();
   float sun = through(cameBy(vP), 0.0) * step(0.05, vP.z);
-  vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 f = f0 + (1.0 - f0) * edgeOn(dot(n, v), 5.0);
   vec3 col = f * (mirrored(vP, r, rough, day) + sunlight() * sun * glint(n, v, s, rough)) + f0 * 0.25 * (windowOn(vP, n) * day + around(vP, n, day) + firelit(vP, n));
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
@@ -135,7 +135,7 @@ void main() {
 const PANES_FS = /* glsl */ `
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 n = unit(vN), v = normalize(uEye - vP), day = daylight();
   if (dot(n, v) < 0.0) n = -n;
   n = unit(n + 0.012 * (vec3(vnoise(vT.xy * 1.7), vnoise(vT.xy * 1.7 + 9.0), 0.5) - 0.5));
   vec3 r = reflect(-v, n);
@@ -157,7 +157,7 @@ const CHINA_FS = /* glsl */ `
 uniform sampler2D uTea, uTeaN;
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vP), day = daylight(), s = sunIn();
+  vec3 n = unit(vN), v = normalize(uEye - vP), day = daylight(), s = sunIn();
   if (dot(n, v) < 0.0) n = unit(n - 1.02 * dot(n, v) * v);                 // (the far side of a rim, within one pixel)
   float ao = clamp(vT.z * 1.15, 0.0, 1.0), h = vP.y - SILL, sun = through(cameBy(vP), 0.25) * smoothstep(0.02, 0.25, vT.z);
   vec3 r = reflect(-v, n), rays = sunlight() * sun, col;
@@ -171,11 +171,11 @@ void main() {
     // the light inside the clay: it wraps the edge, and comes through where the wall is thin
     e += vec3(1.0, 0.86, 0.68) * (0.13 * windowOn(vP, -n) * day + rays * (0.10 * max(dot(-n, s), 0.0) + 0.05)) * smoothstep(0.08, 0.6, h);
     col = base * (e + floor_) * (1.0 - gilt);
-    vec3 f0 = mix(vec3(0.052), vec3(1.0, 0.72, 0.32), gilt), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    vec3 f0 = mix(vec3(0.052), vec3(1.0, 0.72, 0.32), gilt), f = f0 + (1.0 - f0) * edgeOn(dot(n, v), 5.0);
     col += f * ((mirrored(vP, r, rough, day) + 1.6 * hearth(vP, r, rough) + gilt * (0.18 * day + 0.10 * uFire)) * mix(ao, 1.0, 0.3) + rays * glint(n, v, s, rough));
   } else {
     float rough = calmed(0.17 + 0.10 * vnoise(vT.xy * vec2(9.0, 40.0)), n);
-    vec3 f0 = vec3(0.72, 0.69, 0.63), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    vec3 f0 = vec3(0.72, 0.69, 0.63), f = f0 + (1.0 - f0) * edgeOn(dot(n, v), 5.0);
     vec3 e = mirrored(vP, r, rough, day);
     if (r.y < 0.0) e = mix(e, vec3(0.55) * (around(vP, n, day) + floor_ * 1.5 + firelit(vP, vec3(0.0, 1.0, 0.0))), smoothstep(0.0, -0.25, r.y));      // it shows the saucer it lies on
     col = f * (e * mix(ao, 1.0, 0.25) + rays * glint(n, v, s, rough));

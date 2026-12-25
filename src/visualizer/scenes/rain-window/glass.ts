@@ -493,7 +493,7 @@ vec2 fold(vec2 p) { return clamp(1.0 - abs(1.0 - mod(p, 2.0)), 0.002, 0.998); }
 void main() {
   if (paneAt(vG) < 0.5) discard;
   vec2 scr = gl_FragCoord.xy / uRes;
-  vec3 n = normalize(vN), v = normalize(vEye);
+  vec3 n = unit(vN), v = normalize(vEye);
   if (dot(n, v) < 0.0) n = -n;
   // the water it carries, and glass that is never quite flat
   vec4 f = texture2D(uGlassDrops, vG / GLASS_TILE);

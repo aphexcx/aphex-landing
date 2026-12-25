@@ -30,8 +30,8 @@ export const PIER = { x: -7.85, z: -21.3, slant: -0.082, deck: LAKE + 0.65 };
 export const ALL_LAND = /* glsl */ `
 /** What we leave behind goes away into the cloud as we rise. */
 vec3 risen(vec3 c) { return mix(c, vec3(0.10, 0.12, 0.15), smoothstep(0.10, 0.55, uAloft.x)); }
-/** From p to the eye, a hair shorter than 1: pow(1.0 - dot(n, v), 5.0) is no number where a rounding makes the dot 1.0000001. */
-vec3 eyeWay(vec3 p) { return unit(uStand - p) * 0.9999; }
+/** From p to the eye. */
+vec3 eyeWay(vec3 p) { return unit(uStand - p); }
 /** What still water on the land shows, looked at along v: the sky and the sun on the way back. sun: shadeAt() there. */
 vec3 stillAt(vec3 v, vec3 n, float sun) {
   vec3 back = reflect(-v, n);
@@ -223,8 +223,8 @@ void meadowLight(vec3 p, vec3 n, float rough, float under, float thin, vec3 thro
   much *= mix(1.0, 0.70, wet) * mix(1.8, 1.0, uSky.x);   // (the eye opens to the gloom of the storm)
   rough = mix(rough, 0.28, 0.75 * wet);
   vec3 h = unit(s + v);
-  float edge = 0.04 + (1.0 - rough) * 0.6 * pow(1.0 - nv, 5.0), a = max(rough * rough, 0.02);
-  more = skyLight(reflect(-v, n)) * edge * ao * mix(0.6, 1.0, wet) + sun * max(ns, 0.0) * min(ggx(max(dot(n, h), 0.0), a), 12.0) * (0.04 + 0.96 * pow(1.0 - clamp(dot(h, v), 0.0, 1.0), 5.0)) * 0.25;
+  float edge = 0.04 + (1.0 - rough) * 0.6 * edgeOn(nv, 5.0), a = max(rough * rough, 0.02);
+  more = skyLight(reflect(-v, n)) * edge * ao * mix(0.6, 1.0, wet) + sun * max(ns, 0.0) * min(ggx(max(dot(n, h), 0.0), a), 12.0) * (0.04 + 0.96 * edgeOn(dot(h, v), 5.0)) * 0.25;
   // rain on every blade: the gray sky lies on the meadow, and where a gust lays the grass over it shines, a wave that runs
   more += sheen * wet * (1.0 - uSky.x) * open * (uHaze * 0.8 + uZenith * 0.5) * (0.15 + 0.75 * blown * blown) * (0.45 + 0.55 * abs(n.y));
   // the air between, and the cloud we rise into
@@ -237,7 +237,7 @@ vec3 hourTint(float k) { return mix(vec3(1.0), uLand / max(lum(uLand), 1e-4) * v
 `;
 
 const BLADE_VS = /* glsl */ `
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec2 vPick;   // (its strip, how small it is drawn)
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec2 vPick;   // (its strip, how small it is drawn)
 void main() {
   float t = position.y, h = aHow.x * ${TALL.toFixed(2)}, k = aWho.w;
   vec3 b1, b2; stalk(h, 1.0, b1, b2);
@@ -262,14 +262,14 @@ void main() {
   vT = vec2(position.x, t); vPick = vec2(aWho.y, clamp(log2(26.0 * px / max(2.0 * w, 1e-5)), 0.0, 3.0));
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
-/** In the storm a colour is little more than its gray. (vMuch and vMore are `centroid`: a blade seen edge on is thinner than a pixel, and past its edge they run away.) */
+/** In the storm a colour is little more than its gray. (A blade seen edge on is thinner than a pixel.) */
 const GRAYED = /* glsl */ `
 vec3 sane(vec3 c) { return clamp(c, 0.0, 24.0); }
 vec3 grayed(vec3 c) { return mix(c, lum(c) * vec3(0.90, 1.0, 1.10), 0.62 * uSky.z); }
 `;
 const BLADE_FS = GRAYED + /* glsl */ `
 uniform sampler2D uBlades;
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec2 vPick;
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec2 vPick;
 void main() {
   vec3 c = textureLod(uBlades, vec2(vPick.x + vT.x * 0.40 / 16.0, 0.03 + 0.94 * vT.y), vPick.y).rgb;
   gl_FragColor = vec4(sane(grayed(c) * vMuch * (1.0 - 0.16 * (1.0 - min(abs(vT.x), 1.0))) + vMore), 1.0);
@@ -279,7 +279,7 @@ void main() {
 // it is turned, how much it hangs. position: across, along, and what it is: 0 the stalk, 1 and 2 the head's two leaves
 const HEAD_VS = /* glsl */ `
 attribute vec4 aHead;
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec3 vPick;
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec3 vPick;
 void main() {
   float t = position.y, h = aHow.x * ${TALL.toFixed(2)}, k = aWho.w, part = position.z;
   vec3 b1, b2; stalk(h, 0.62, b1, b2);
@@ -307,7 +307,7 @@ void main() {
 }`;
 const HEAD_FS = GRAYED + /* glsl */ `
 uniform sampler2D uBlades, uMeadow;
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec3 vPick;
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec3 vPick;
 void main() {
   if (vPick.x < 0.5) { gl_FragColor = vec4(sane(grayed(textureLod(uBlades, vec2(vPick.y + vT.x * 0.35 / 16.0, 0.03 + 0.94 * vT.y), vPick.z).rgb) * vMuch + vMore), 1.0); return; }
   vec4 c = texture2D(uMeadow, vec2(vPick.y + vT.x * 45.0 / 1024.0, 0.996 - 0.492 * vT.y));
@@ -321,7 +321,7 @@ const FIRST = 0.18, SPREAD = 0.44;
 const FLOWER_VS = /* glsl */ `
 attribute vec4 aHead; attribute float aPart;
 uniform vec4 uKind;    // which picture; how big its leaves; how flat it opens; which leaf
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec4 vPick;
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec4 vPick;
 void main() {
   float day = uSky.x, k = aWho.w, come = smoothstep(0.0, 0.16, day - ${FIRST} - ${SPREAD} * aHead.w + 0.55 * step(aHead.w, 0.10)), open = smoothstep(0.0, 0.20, day - 0.21 - 0.20 * fract(k * 6.7) - 0.05 * aHead.w);
   float t = position.y, h = aHow.x * ${TALL.toFixed(2)} * mix(0.15, 1.0, come), under;
@@ -366,7 +366,7 @@ void main() {
 const FLOWER_FS = GRAYED + /* glsl */ `
 uniform sampler2D uBlades, uMeadow;
 uniform vec4 uKind;
-centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec4 vPick;
+varying vec2 vT; varying vec3 vMuch, vMore; varying vec4 vPick;
 void main() {
   vec4 c;
   if (vPick.x < 0.5) c = vec4(textureLod(uBlades, vec2(vPick.y + vT.x * 0.35 / 16.0, 0.03 + 0.94 * vT.y), vPick.z).rgb, 1.0);

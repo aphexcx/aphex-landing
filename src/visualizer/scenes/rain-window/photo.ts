@@ -153,7 +153,7 @@ vec3 mirrored(vec3 p, vec3 r, float soft) {
 `;
 const LIE_VS = /* glsl */ `
 uniform vec4 uLies;
-centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
+varying vec3 vP, vN, vO; varying vec2 vT;
 void main() {
   float c = cos(uLies.w), s = sin(uLies.w);
   vO = position; vT = uv;
@@ -164,7 +164,7 @@ void main() {
 /** The print under its glass. */
 const PRINT_FS = /* glsl */ `
 uniform sampler2D uPrint;
-centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
+varying vec3 vP, vN, vO; varying vec2 vT;
 /** How high the frame stands over the print's edge as light from the direction d (the frame's own x, z) meets it: the tangent. */
 float rail(vec2 p, vec2 d) {
   vec2 t = (sign(d) * HALF - p) / (abs(d) * sign(d) + vec2(1e-4)); float l = max(min(abs(t.x), abs(t.y)), 0.004);
@@ -196,13 +196,13 @@ void main() {
   col = mix(col, vec3(0.34, 0.32, 0.29) * light, clamp(fluff, 0.0, 0.6));
   // ---- the glass
   vec3 r = reflect(-v, unit(n + 0.0035 * vec3(vnoise(f * 1.3) - 0.5, 0.0, vnoise(f * 1.3 + 9.0) - 0.5)));
-  float nv = clamp(dot(n, v), 0.0, 1.0), F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); F = 2.0 * F / (1.0 + F);
+  float nv = clamp(dot(n, v), 0.0, 1.0), F = 0.04 + 0.96 * edgeOn(nv, 5.0); F = 2.0 * F / (1.0 + F);
   float touch = finger(f, vec2(0.86, 0.40), 0.5, 1.0) + 0.8 * finger(f, vec2(0.74, 0.52), 0.9, 5.0) + 0.7 * finger(f, vec2(-0.90, 0.33), -0.6, 9.0) + 0.55 * finger(f, vec2(-0.20, 0.10), 0.2, 13.0);
   float wiped = smoothstep(0.35, 0.8, vnoise(vec2(f.x * 1.1 + f.y * 2.0, f.y * 14.0 - f.x * 9.0))) * exp(-dot((f - vec2(0.15, 0.05)) * vec2(1.1, 1.9), (f - vec2(0.15, 0.05)) * vec2(1.1, 1.9)));   // a sleeve went over it
   float film = clamp(touch * 0.9 + wiped * 0.30, 0.0, 1.0);
   col = col * (1.0 - F) + mirrored(vP, r, 0.12) * F * (1.0 - 0.6 * film);
   // skin's grease scatters what grazes it: seen towards the light only
-  float graze = pow(1.0 - nv, 2.0) * max(v.z, 0.0), at = pow(max(dot(r, sunWay()), 0.0), 26.0);
+  float graze = edgeOn(nv, 2.0) * max(v.z, 0.0), at = pow(max(dot(r, sunWay()), 0.0), 26.0);
   col += film * (graze * (paneLight() * 0.12 + uSunC * found * 0.25 + fireOn(vP, n) * 0.10) + uSunC * uSunAt.z * at * 0.55);
   vec3 over = max(col - 0.5, 0.0); col = min(col, vec3(0.5)) + over / (1.0 + 1.2 * over);   // it is a picture still where the sun lies on it
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
@@ -210,7 +210,7 @@ void main() {
 /** The frame's wood. */
 const FRAME_FS = /* glsl */ `
 uniform sampler2D uFrameC, uFrameN, uOak, uOakN;
-centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
+varying vec3 vP, vN, vO; varying vec2 vT;
 void main() {
   vec3 v = unit(uEye - vP), n0 = unit(vN); vec2 a = abs(vO.xz) - (OUTER - 0.45);
   bool side = a.x > a.y;                                                   // two rails run this way, two that way; they meet at the corners
@@ -230,7 +230,7 @@ void main() {
   vec3 s = normalize(vec3(uSunAt.x, 1.55, -1.0)); float ns = max(dot(n, s), 0.0) * 1.18, found = foundAt(vP); vec3 sun = sunOn(vP) + uSunC * found * 1.3;
   vec3 col = base * (light + sun * ns);
   // ---- the varnish
-  vec3 h = unit(s + v); float nv = max(dot(n, v), 0.03), f = 0.04 + 0.96 * pow(1.0 - nv, 5.0) * (1.0 - 0.6 * rough);
+  vec3 h = unit(s + v); float nv = max(dot(n, v), 0.03), f = 0.04 + 0.96 * edgeOn(nv, 5.0) * (1.0 - 0.6 * rough);
   col += mirrored(vP, reflect(-v, n), 0.4 + rough) * f * ao * (1.0 - 0.45 * wear);
   col += sun * ns * min(ggx(max(dot(n, h), 0.0), rough * rough), 12.0) * 0.012 * (1.0 - 0.5 * wear);
   col += light * 0.035 * smoothstep(0.75, 1.0, n0.y) * (0.4 + vnoise(vO.xz * 3.0)) * (0.6 + 0.8 * vnoise(vO.xz * 210.0)) * (1.0 - held);   // dust, not where the thumbs are
@@ -238,7 +238,7 @@ void main() {
 }`;
 /** What the frame takes from the sill's light and what the one ray adds to it: a number for each colour that the sill is multiplied by. */
 const UNDER_FS = /* glsl */ `
-centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
+varying vec3 vP, vN, vO; varying vec2 vT;
 /** The frame as light from d (its own x, z) meets it at p beside it: the tangent under which all is dark. */
 float hides(vec2 p, vec2 d) {
   vec2 k = 1.0 / (d + vec2(d.x < 0.0 ? -1e-4 : 1e-4, d.y < 0.0 ? -1e-4 : 1e-4)), a = (-OUTER - p) * k, b = (OUTER - p) * k, lo = min(a, b), hi = max(a, b);

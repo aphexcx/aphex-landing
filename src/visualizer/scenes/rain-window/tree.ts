@@ -60,7 +60,7 @@ void main() {
   vec3 col = lit(base, n, v, 0.82, (0.3 + 0.7 * vAo) * mix(0.45, 1.0, smoothstep(0.02, 0.22, l)), 0.0, sun);
   col += base * uSunC * uSunAt.z * mix(vec3(1.0), uLand / max(lum(uLand), 0.03), 0.45) * 0.62 * (0.6 - 0.4 * n.y) * (0.3 + 0.7 * vAo) * exp(-0.18 * vQ.y);
   // in the rain its ridges shine with what light there is, and the lightning finds all of it
-  col += (uHaze * 0.55 + uBolt.z * 0.35) * uGust.w * vAo * (0.25 + 3.0 * l) * (0.16 * pow(max(dot(n, vec3(-0.51, 0.69, 0.51)), 0.0), 5.0) + 0.30 * pow(1.0 - max(dot(n, v), 0.0), 4.0));
+  col += (uHaze * 0.55 + uBolt.z * 0.35) * uGust.w * vAo * (0.25 + 3.0 * l) * (0.16 * pow(max(dot(n, vec3(-0.51, 0.69, 0.51)), 0.0), 5.0) + 0.30 * edgeOn(dot(n, v), 4.0));
   col += base * (uHaze * 0.55 + uZenith) * (1.0 - uSky.x) * (0.35 + 0.65 * vAo) * 0.8;
   gl_FragColor = vec4(hazed(col, vP), 1.0);
 }`;

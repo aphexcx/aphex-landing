@@ -362,6 +362,9 @@ uniform vec4 uAloft;  // how high we are (0 the ground, 1 in the clouds), the wa
 #define POST ${POST.toFixed(3)}
 #define BAR ${BAR.toFixed(3)}
 float sq(float x) { return x * x; }
+/** (1 - c)^k, c a cosine: 0 seen head on, 1 along the surface. Rounding makes some a hair more than 1, and a power of less than 0 is
+ *  no number: ONE such pixel, through the mipmaps and the bloom, is a black picture. */
+float edgeOn(float c, float k) { return pow(clamp(1.0 - c, 0.0, 1.0), k); }
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.55, 0.15)); }
 vec3 ray(vec2 uv) { vec2 c = uv * 2.0 - 1.0; return uCamF + uCamR * c.x * uTan.x + uCamU * c.y * uTan.y; }
 vec2 plane(vec3 d) { return d.xy / max(-d.z, 1e-3); }

@@ -46,7 +46,7 @@ void main() {
   float ao = mix(0.42, 1.0, smoothstep(-0.65, 0.0, vP.y - ${PIER.deck.toFixed(3)}));
   float sun = shadeAt(vP);
   vec3 col = lit(base * mix(1.0, 0.7, film), n, v, mix(0.80, 0.12, film), ao, 0.0, sun);
-  col = mix(col, stillAt(v, n, sun), film * (0.02 + 0.75 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)));
+  col = mix(col, stillAt(v, n, sun), film * (0.02 + 0.75 * edgeOn(dot(n, v), 5.0)));
   gl_FragColor = vec4(risen(hazed(col, vP)), 1.0);
 }`;
 /** Leaves the two level sections of the model and drops what hangs on them: a third one that has sunk, and a ladder (all that is lower than `floor`). */

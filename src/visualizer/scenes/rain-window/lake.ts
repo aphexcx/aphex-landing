@@ -157,7 +157,7 @@ vec3 mirroredAt(vec3 p, vec3 r, float lod, float wide) {
 float glint(vec3 l, vec3 d, vec2 to, vec2 m, float v, float e) {
   vec3 h = unit(l - d);
   vec2 s = vec2(dot(h.xz, to), dot(h.xz, vec2(-to.y, to.x))) / max(h.y, 0.05) - m;
-  float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, l), 0.0), 5.0);
+  float f = 0.02 + 0.98 * edgeOn(dot(h, l), 5.0);
   return f * exp(-0.5 * dot(s, s) / v) / (TAU * v) / (4.0 * sq(sq(max(h.y, 0.3))) * e);
 }
 
@@ -242,7 +242,7 @@ void main() {
     for (int i = 0; i < 3; i++) {
       float g = float(i - 1), wt = i == 1 ? 0.6667 : 0.1667;
       vec3 n = unit(vec3(0.0, 1.0, 0.0) + us * (lean + g * 1.732 * wide) + across * t.y), r = reflect(d, n);
-      float fr = 0.02 + 0.98 * pow(1.0 - clamp(-dot(d, n), 0.0, 1.0), 5.0);
+      float fr = 0.02 + 0.98 * edgeOn(-dot(d, n), 5.0);
       col += wt * fr * mirroredAt(vec3(p.x, LAKE, p.y), r, lod, wide); F += wt * fr;
     }
     // ---- under it: the lake's own colour, and near the shore its stones

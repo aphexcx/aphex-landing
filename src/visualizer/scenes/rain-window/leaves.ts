@@ -70,10 +70,10 @@ vec3 leafLit(vec3 base, float vein, vec3 n, float upper, vec3 v, float ao, float
   vec3 thru = base / l * vec3(0.90, 1.04, 0.45) * mix(0.135, 0.205, clamp(l * 5.0, 0.0, 1.0)) * (1.0 - 0.6 * vein) * mix(1.0, 0.8, wet);
   vec3 col = off * (skyLight(n) * ao + S * sun * max(ns, 0.0));
   col += thru * (S * sun * (max(-ns, 0.0) + 0.45 * pow(max(dot(-v, s), 0.0), 8.0)) + skyLight(-n) * 0.42 * ao);
-  float rough = mix(mix(0.62, 0.40, upper) + 0.2 * vein, 0.20, 0.8 * wet), f = 0.04 + 0.96 * pow(1.0 - nv, 5.0), a = rough * rough;
+  float rough = mix(mix(0.62, 0.40, upper) + 0.2 * vein, 0.20, 0.8 * wet), f = 0.04 + 0.96 * edgeOn(nv, 5.0), a = rough * rough;
   col += skyLight(reflect(-v, n)) * f * (1.0 - rough) * 1.5 * mix(1.0, 2.2, wet) * ao;
   vec3 h = unit(s + v);
-  col += S * sun * smoothstep(0.0, 0.15, ns) * min(ggx(max(dot(n, h), 0.0), a), 30.0) * (0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0)) * 0.2;
+  col += S * sun * smoothstep(0.0, 0.15, ns) * min(ggx(max(dot(n, h), 0.0), a), 30.0) * (0.04 + 0.96 * edgeOn(dot(h, v), 5.0)) * 0.2;
   return col;
 }
 `;

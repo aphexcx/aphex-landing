@@ -92,9 +92,9 @@ vec3 lit(vec3 base, vec3 n, vec3 v, float rough, float ao, float thin, float sha
     col += thin * base * vec3(1.25, 1.15, 0.45) * (sun * (max(-ns, 0.0) * 0.9 + 0.35 * pow(to, 6.0)) + skyLight(-n) * 0.35 * ao);
   }
   vec3 h = unit(s + v);
-  float f = 0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0), a = max(rough * rough, 0.02);
+  float f = 0.04 + 0.96 * edgeOn(dot(h, v), 5.0), a = max(rough * rough, 0.02);
   col += sun * max(ns, 0.0) * min(ggx(max(dot(n, h), 0.0), a), 40.0) * f * 0.25 / max(mix(nv, 1.0, a) * mix(max(ns, 0.05), 1.0, a), 0.05);
-  float edge = 0.04 + (1.0 - rough) * 0.6 * pow(1.0 - nv, 5.0);
+  float edge = 0.04 + (1.0 - rough) * 0.6 * edgeOn(nv, 5.0);
   return col + skyLight(reflect(-v, n)) * edge * ao;
 }
 /** The air between: what is far off goes into the haze, sooner in the rain. */
@@ -163,8 +163,14 @@ export interface Part {
 // ---- Small helpers for the parts
 export const FULL_VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 export function mat(kit: Kit, vs: string, fs: string, own: { [name: string]: THREE.IUniform } = {}, how: object = {}): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({}, own, kit.shared, U), vertexShader: vs === FULL_VS ? vs : kit.common + LIT + vs, fragmentShader: kit.common + LIT + BUMP + fs }, how));
+  return new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({}, own, kit.shared, U), vertexShader: inside(vs === FULL_VS ? vs : kit.common + LIT + vs), fragmentShader: inside(kit.common + LIT + BUMP + fs) }, how));
 }
+/**
+ * What the corners of a triangle hand to a pixel is taken inside the triangle. With four samples to a pixel the pixel's own
+ * middle can lie outside it, and where a trunk turns away from us, seen nearly along its face, the normal there came out
+ * thousands long: no number, and then a black picture.
+ */
+function inside(glsl: string): string { return glsl.replace(/\bvarying\b/g, 'centroid varying'); }
 export function mesh(g: THREE.BufferGeometry, m: THREE.Material, order = 0): THREE.Mesh { const q = new THREE.Mesh(g, m); q.frustumCulled = false; q.renderOrder = order; return q; }
 export function full(m: THREE.Material, order = 0): THREE.Mesh { return mesh(new THREE.PlaneGeometry(2, 2), m, order); }
 export function alone(...o: THREE.Object3D[]): THREE.Scene { const s = new THREE.Scene(); s.add(...o); return s; }

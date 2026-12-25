@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as THREE from 'three';
-import { AT_REST, Frame } from '../src/visualizer/scene';
+import { AT_REST, Frame, GLSL_COMMON } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
 import { groundAt, LAKE } from '../src/visualizer/scenes/rain-window/contract';
@@ -715,6 +715,24 @@ test('Rain Window: by ear alone the fire takes the beat, few kicks as are heard;
   assert.equal(written(q), 1);
   q.play('groove', 16, 0, { into: 10, len: 64, dropAhead: 240 });
   assert.equal(written(q), 0, 'cued back to the groove');
+});
+
+// ---- One pixel that is no number is, through the mipmaps and the bloom, a black picture
+test('Rain Window: no shader can hand out a pixel that is no number: what a triangle gives a pixel is taken inside it, and no power is taken of a hair under 0', function () {
+  const scene = new RainWindow(), all = new Set<THREE.ShaderMaterial>();
+  [scene.scene as THREE.Object3D].concat(scene.passScenes()).forEach(function (o) { o.traverse(function (q) { const m = (q as THREE.Mesh).material; if (m instanceof THREE.ShaderMaterial) all.add(m); }); });
+  assert.ok(all.size > 40, all.size + ' materials');
+  let handed = 0;
+  all.forEach(function (m) {
+    for (const glsl of [m.vertexShader, m.fragmentShader]) {
+      const code = glsl.replace(GLSL_COMMON, '').replace(/\/\/.*|\/\*[^]*?\*\//g, ''), loose = code.match(/(?<!centroid )\bvarying\b[^;]*;/), twice = code.match(/centroid\s+centroid/), bare = code.match(/\bpow\(\s*1\.0 - [^;]{0,40}/);
+      handed += (code.match(/centroid varying/g) || []).length;
+      assert.equal(loose && !/^varying vec2 vUv;$/.test(loose[0]) ? loose[0] : null, null, 'taken at the pixel\'s middle, maybe outside the triangle');
+      assert.equal(twice, null);
+      assert.equal(bare ? bare[0] : null, null, 'edgeOn() has an answer where rounding makes the cosine more than 1');
+    }
+  });
+  assert.ok(handed > 80, handed + ' declarations');
 });
 
 // ---- The files it is made of

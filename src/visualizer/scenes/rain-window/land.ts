@@ -61,11 +61,11 @@ void main() {
   n = unit(mix(n, vec3(0.0, 1.0, 0.0), 0.72 * sheet)); rough = mix(rough, 0.10, sheet);
   float sun = shadeAt(vP);
   vec3 col = lit(base, n, v, rough, ao, 0.0, sun * mix(1.0, 0.25, vLie.x * (1.0 - bare)));
-  col = mix(col, stillAt(v, n, sun), 0.9 * sheet * (0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)));
+  col = mix(col, stillAt(v, n, sun), 0.9 * sheet * (0.02 + 0.98 * edgeOn(dot(n, v), 5.0)));
   if (puddle > 0.001) {
     vec2 r = ringsAt(q) * uAir.x * 0.09 + (vec2(vnoise(q * 9.0 + uAir.z), vnoise(q * 9.0 - uAir.z + 40.0)) - 0.5) * 0.035 * (0.3 + uAir.y);
     vec3 w = unit(vec3(r.x, 1.0, r.y));
-    float f = 0.02 + 0.98 * pow(1.0 - clamp(dot(w, v), 0.0, 1.0), 5.0);
+    float f = 0.02 + 0.98 * edgeOn(dot(w, v), 5.0);
     col = mix(col, mix(base * 0.35 * skyLight(vec3(0.0, 1.0, 0.0)), stillAt(v, w, sun), f), puddle);
   }
   gl_FragColor = vec4(risen(hazed(col, vP)), 1.0);

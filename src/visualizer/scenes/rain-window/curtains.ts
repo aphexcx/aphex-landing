@@ -73,7 +73,7 @@ const CLOTH_FS = /* glsl */ `
 uniform sampler2D uLinen, uLayers;
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 v = normalize(uEye - vP), n = normalize(vN), day = daylight();
+  vec3 v = normalize(uEye - vP), n = unit(vN), day = daylight();
   float face = dot(n, v) < 0.0 ? -1.0 : 1.0, open = face > 0.0 ? vT.z : vT.w, back = face > 0.0 ? vT.w : vT.z;
   open = folded(clamp(open * 1.1, 0.0, 1.0), 0.62); back = folded(back, 0.62);
   n *= face;
