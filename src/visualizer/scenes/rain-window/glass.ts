@@ -575,6 +575,8 @@ export class Glass implements Part {
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
   uBeam = { value: new THREE.Vector4() };
   uFind = { value: 0 };
+  /** The hand on the glass under the word: how much of it is there. */
+  uHand = { value: 0 };
   uShaft = { value: 0 };
   uBroke = { value: 99 };     // seconds since the window broke
   uLens = { value: 0 };

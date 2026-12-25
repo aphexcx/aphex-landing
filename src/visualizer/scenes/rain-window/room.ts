@@ -87,7 +87,7 @@ void main() {
   // the rain that came in: along the window it stands on the varnish in beads and a pool
   float in_ = vP.z - ${FACE.toFixed(3)}, wn = 0.65 * vnoise(vP.xz * vec2(1.1, 2.3)) + 0.35 * vnoise(vP.xz * vec2(4.0, 5.0) + 3.0), wet = uGust.w * top * smoothstep(0.50, 0.62, wn + 0.42 * exp(-max(in_, 0.0) * 1.5) - 0.10);
   // dust, that lies still: less where the picture lay before
-  vec2 q = vP.xz - vec2(-2.72, 2.62); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
+  vec2 q = vP.xz - vec2(-4.32, 2.62); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
   float lay = smoothstep(0.03, -0.03, max(abs(q.x) - 1.50, abs(q.y) - 1.22) + 0.03 * vnoise(vP.xz * 7.0));
   float dust = top * (1.0 - 0.88 * lay) * (1.0 - wet) * (0.35 + 0.65 * vnoise(vP.xz * vec2(1.6, 1.1) + 11.0)) * (0.65 + 0.7 * vnoise(vP.xz * 31.0)) * (1.0 - 0.7 * nose);
   float flat_ = max(dot(g, v), 0.0);
