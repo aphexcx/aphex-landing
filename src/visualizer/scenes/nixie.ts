@@ -358,7 +358,9 @@ const SHOT_GLIDE = 8;
 const LOOP = 8.5;
 /** And a way ahead of more than this in one frame is a jump. */
 const AHEAD = 1.5;
-/** A drop entered past its first beat (a deck cued into it, a loop over its end) has no hit to cut on: it glides, fast. */
+/** The drop's hit, the cut and the flash, is good for this long after its beat (beats): at 138 BPM the decks' clock says a drop 0.18 to 0.25 late. */
+const HIT = 0.5;
+/** A drop entered later than that (a deck cued into it, a loop over its end) has no hit to cut on: it glides, fast, and nothing flashes. */
 const DROP_GLIDE = 3;
 
 // ---- What the five tubes show ----
@@ -566,9 +568,11 @@ export class NixieDriver {
     // A loop of a few beats (a deck's) holds the picture where it is until the music comes by there again; a longer way
     // back is a jump, and the picture goes there as to a new chapter.
     const back = this.far - live.beatsIn, same = this.chapter === live.chapter;
-    const jump = same && (back > LOOP || back < -AHEAD || live.drops !== this.told.drops);
+    // Another teller (a deck takes over, or falls silent) counts, and knows the length, in its own way: a jump as well.
+    const jump = same && (back > LOOP || back < -AHEAD || live.drops !== this.told.drops || live.source !== this.told.source);
+    const turn = !same || jump, held = !turn && back > 0;
     Object.assign(this.told, live);
-    if (same && !jump && back > 0) {
+    if (held) {
       this.told.beatsIn = this.far;
       this.told.p = Math.max(this.toldP, live.p);
       if (live.beatsLeft !== null) this.told.beatsLeft = Math.max(0, live.beatsLeft - back);
@@ -577,17 +581,17 @@ export class NixieDriver {
     this.far = this.told.beatsIn;
     this.toldP = this.told.p;
     const s: Readonly<Story> = this.told;
-    if (!same || jump) { // the chapter's own count, brought onto the music's beats and bars
-      const off = live.beatsIn - ph, bar = live.beatsIn - ph - mod(k, 4);
-      this.late = Math.round(off) - off;
-      this.lateBar = Math.round(bar / 4) * 4 - bar;
-    }
+    // The chapter's own count, brought onto the music's beats and bars. The page's beat slides onto a deck's after it took
+    // over, and after a roll: while the story moves this goes along, never faster than the beat
+    const off = live.beatsIn - ph, bar = off - mod(k, 4), most = turn ? 4 : held || !(live.beatsIn > this.heard) ? 0 : db;
+    this.late += Math.max(-most, Math.min(most, Math.round(off) - off - this.late));
+    this.lateBar += Math.max(-most, Math.min(most, Math.round(bar / 4) * 4 - bar - this.lateBar));
     lookOf(s, variant, this.want, this.late, this.lateBar);
-    const shot = shotNo(s, variant), turn = !same || jump, first = this.chapter === '';
+    const shot = shotNo(s, variant), first = this.chapter === '', onHit = s.chapter === 'drop' && live.beatsIn < HIT;
     if (turn || shot !== this.shot) {
       const keys = turn ? LOOK_KEYS : CAMERA_KEYS;
       for (let i = 0; i < keys.length; i++) this.was[keys[i]] = L[keys[i]];
-      const cut = first || (s.chapter === 'drop' && live.beatsIn < 1);
+      const cut = first || onHit;
       if (turn) { this.span = cut ? 0 : GLIDE[s.chapter] || DROP_GLIDE; this.way = this.span > 0 ? 0 : 1; }
       this.panSpan = turn ? this.span : SHOT_GLIDE;
       this.pan = this.panSpan > 0 ? 0 : 1;
@@ -601,8 +605,8 @@ export class NixieDriver {
     if (this.way < 1) this.way = Math.min(1, this.way + db / this.span);
     if (this.pan < 1) this.pan = Math.min(1, this.pan + db / this.panSpan);
     // the breath before the drop: a deck that loops there lets it out again, over a beat
-    const breath = same && !jump && back > 0 ? 0 : this.want.hush, cutTo = s.chapter === 'drop' && live.beatsIn < 1;
-    this.hush = first || cutTo ? breath : this.hush + Math.max(-db, Math.min(db * 1.4, breath - this.hush));
+    const breath = held ? 0 : this.want.hush;
+    this.hush = first || onHit ? breath : this.hush + Math.max(-db, Math.min(db * 1.4, breath - this.hush));
     const way = smooth(this.way), pan = smooth(this.pan);
     for (let i = 0; i < LOOK_KEYS.length; i++) {
       // what burns in the sky and on the field goes out first; then the picture goes on
@@ -656,7 +660,7 @@ export class NixieDriver {
     u.uNxClick.value = this.click;
 
     // ---- the drop's flash: one hit, and never two within two seconds ----
-    const hit = s.chapter === 'drop' && live.beatsIn < 1 && (turn || live.beatsIn < this.heard - 0.2); // it begins, or a loop brings it round
+    const hit = onHit && (turn || live.beatsIn < this.heard - 0.2); // it begins, or a loop brings it round
     if (hit && t - this.flashAt >= FLASH_REST) this.flashAt = t;
     this.heard = live.beatsIn;
     u.uNxFlash.value = Math.exp(-Math.min(60, Math.max(0, t - this.flashAt) * bpm / 60 * 2.4)); // it dies away by itself, whatever comes next
