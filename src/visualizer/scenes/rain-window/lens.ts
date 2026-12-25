@@ -9,10 +9,12 @@
 // - the dust on the front glass, out of focus, lit where the sun is near
 //
 // While it blinds us the iris stands wide open: the ghosts are large and round. It closes as the eye recovers.
+//
+// All of it is soft light, so it is drawn on a small picture of its own, which is then laid over everything.
 
 import * as THREE from 'three';
 import { ease } from '../kit';
-import { ADD, c01, full, Kit, mat, Now, Part, TAU } from './contract';
+import { ADD, alone, c01, full, FULL_VS, Kit, mat, Now, Part, PLAIN, target, TAU } from './contract';
 import { GLASS, GlassUniforms } from './glass';
 
 const BLADES = 7;
@@ -22,13 +24,14 @@ function blades(f: (a: number, i: number) => number): string {
   return 'vec4(' + v.slice(0, 4).join(', ') + '), vec3(' + v.slice(4).join(', ') + ')';
 }
 
-// How much of the sun gets here: asked once for the whole picture (at its corners), so that it is the same everywhere
-const LENS_VS = GLASS + /* glsl */ `
+// Laid over everything. How much of the sun gets here is asked once for the whole picture (at its corners), so that it is the same
+// everywhere, and here, not on the small picture: that one is drawn before this frame's view is
+const OVER_VS = GLASS + /* glsl */ `
 uniform sampler2D uView;
 varying vec2 vUv; varying float vSeen;
 void main() {
   vUv = uv; vSeen = 0.0;
-  // the picture outside knows of the clouds, the leaves and the tree; the window of its own wood, its mist and the word
+  // the picture outside knows of the clouds, the leaves and the tree; the window of its own wood and of the word
   float lod = log2(max(uRes.y / 135.0, 1.0));
   for (int i = 0; i < 9; i++) {
     float a = float(i) * 2.4, r = sqrt(float(i) / 9.0);
@@ -39,10 +42,19 @@ void main() {
   }
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
-const LENS_FS = /* glsl */ `
-uniform vec4 uGlare;    // how much it blinds, the glare that goes slowly, the rest that stays, a breath of it from over the picture
-uniform vec2 uCentre;
+const OVER_FS = /* glsl */ `
+uniform sampler2D uLight;
 varying vec2 vUv; varying float vSeen;
+void main() {
+  // (a tent over its neighbours, or the fine rays show the small picture's steps)
+  vec2 e = 0.5 / vec2(textureSize(uLight, 0));
+  vec4 c = 0.25 * (texture2D(uLight, vUv + e) + texture2D(uLight, vUv - e) + texture2D(uLight, vUv + vec2(e.x, -e.y)) + texture2D(uLight, vUv + vec2(-e.x, e.y)));
+  gl_FragColor = vec4(c.rgb * vSeen * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0 - (1.0 - c.a) * vSeen);
+}`;
+const LENS_FS = /* glsl */ `
+uniform vec3 uGlare;    // how much it blinds, the glare that goes slowly, the rest that stays
+uniform vec2 uCentre;
+varying vec2 vUv;
 struct Seven { vec4 a; vec3 b; };
 const Seven BX = Seven(${blades(function (a) { return Math.cos(a); })}), BY = Seven(${blades(function (a) { return Math.sin(a); })}), LONG = Seven(${blades(function (_, i) { return [1, 0.62, 0.84, 0.5, 0.95, 0.7, 0.56][i]; })});
 vec2 S; float open_;   // where the sun is, from the picture's middle (the picture is 1 high); how far the iris stands open
@@ -82,8 +94,8 @@ float dustAt(vec2 p, float n, float seed) {
 void main() {
   vec2 asp = vec2(uRes.x / uRes.y, 1.0), p = (vUv - 0.5) * asp;
   S = (uCentre - 0.5) * asp;
-  vec2 to = p - S; float d = length(to), blind = uGlare.x * vSeen, slow = uGlare.y * vSeen, rest = uGlare.z * vSeen;
-  open_ = clamp(uGlare.y, 0.0, 1.0);
+  vec2 to = p - S; float d = length(to), blind = uGlare.x, slow = uGlare.y, rest = uGlare.z;
+  open_ = clamp(slow, 0.0, 1.0);
   vec2 way = to / max(d, 1e-4);
   vec3 gold = mix(uSunC, vec3(1.0), 0.25), warm = deeper(1.8), col = vec3(0.0);
 
@@ -123,10 +135,8 @@ void main() {
   // ---- The dust
   col += gold * (dustAt(p, 9.0, 3.0) + 0.7 * dustAt(p, 17.0, 11.0)) * exp(-d * 4.2) * (0.9 * blind + 0.6 * slow + 0.05 * rest);
 
-  // ---- The breath: the sun stands over the picture, and only what strays falls into it
-  if (uGlare.w > 0.0) col += uGlare.w * (warm * 0.10 * exp((p.y - 0.5) * 3.6) + gold * 0.50 * broad * exp((p.y - 0.5) * 2.4));
   // (what is dazzled sees the rest darker, most of all round the light: so the word stands clear of it again within half a beat)
-  gl_FragColor = vec4(min(col, vec3(24.0)) * (1.0 - uVeil.x) * (1.0 - uVeil.y), max(1.0 - 0.45 * blind - slow * (0.42 + 0.38 * exp(-d * d * 7.0)), 0.08));
+  gl_FragColor = vec4(min(col, vec3(24.0)), max(1.0 - 0.45 * blind - slow * (0.42 + 0.38 * exp(-d * d * 7.0)), 0.08));
 }`;
 
 /** How it comes and goes, `b` beats after the drop: how much it blinds (it holds for a tenth of a second and is gone by half a beat), and the glare that takes the eye eight beats to get over. */
@@ -140,17 +150,21 @@ const DAZZLED = Object.assign({}, ADD, { blendDst: THREE.SrcAlphaFactor, blendSr
 const RISE = 0.07;
 
 export class Lens implements Part {
-  private uGlare = { value: new THREE.Vector4() };
+  private uGlare = { value: new THREE.Vector3() };
   private up = 1;            // how far the flash has come up
-  private used = 0;          // the ray of the second breakdown, as the eye has got used to it
   private sun: THREE.Mesh;
+  private light = target(16, 16);
+  private lensPass: THREE.Scene;
+  private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   room: THREE.Object3D[];
+  passes: THREE.Object3D[];
   /** `view`: the picture outside; `uCentre`: where the sun is on the screen. */
   constructor(kit: Kit, glass: GlassUniforms, view: THREE.Texture, private uCentre: { value: THREE.Vector2 }) {
-    this.sun = full(mat(kit, LENS_VS, LENS_FS, Object.assign({ uView: { value: view }, uGlare: this.uGlare, uCentre }, glass), DAZZLED), 21);
+    this.passes = [this.lensPass = alone(full(mat(kit, FULL_VS, LENS_FS, { uGlare: this.uGlare, uCentre }, PLAIN)))];
+    this.sun = full(mat(kit, OVER_VS, OVER_FS, Object.assign({ uView: { value: view }, uLight: { value: this.light.texture } }, glass), DAZZLED), 21);
     this.room = [this.sun];
   }
-  enter(): void { this.up = 1; this.used = 0; this.uGlare.value.set(0, 0, 0, 0); }
+  enter(): void { this.up = 1; this.uGlare.value.set(0, 0, 0); }
   /**
    * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does; `there`: and we
    * have jumped into it, so it is there at once. Returns how much brighter the sun itself is by it, 0 to 1.
@@ -165,10 +179,11 @@ export class Lens implements Part {
   update(n: Now): void {
     const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * c01((n.look.sun - 0.45) / 0.3);
     G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny);
-    // (the ray that finds the photograph: it breathes in as that falls, and lets go while it lies there)
-    this.used = n.cut ? n.look.find : this.used + (n.look.find - this.used) * (1 - Math.exp(-n.dt / 2.4));
-    G.w = Math.max(0, n.look.find - this.used) * ease((c.y - 1) / 0.15) * n.through;
-    if (G.x + G.y + G.z + G.w < 0.004) G.set(0, 0, 0, 0);
-    this.sun.visible = G.x + G.y + G.z + G.w > 0;
+    this.sun.visible = G.x + G.y + G.z > 0.004;
+  }
+  resize(w: number, h: number): void { const k = Math.min(0.5, 720 / h); this.light.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
+  draw(r: THREE.WebGLRenderer): void {
+    if (!this.sun.visible) return;
+    r.setRenderTarget(this.light); r.render(this.lensPass, this.flat);
   }
 }
