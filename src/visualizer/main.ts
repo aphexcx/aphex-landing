@@ -29,6 +29,7 @@ import { initEnv } from './scenes/kit';
 import { Letters } from './scenes/letters';
 import { Particles } from './scenes/particles';
 import { WireEcho } from './scenes/neon-echo';
+import { RainWindow } from './scenes/rain-window';
 import { Chamber } from './scenes/chamber';
 import { Machine } from './scenes/machine';
 import { blackHole } from './scenes/black-hole';
@@ -460,6 +461,7 @@ function setUp(restored: () => void): Stage {
     function () { return new DancingCubes(); },
     liquidMetal,
     function () { return new Sign(); },
+    function () { return new RainWindow(); },
   ];
   const scenes: Scene[] = [];
   builders.forEach(function (b) {
