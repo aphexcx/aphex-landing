@@ -22,7 +22,7 @@ for (const rate of [44100, 48000]) test('the demo at ' + rate + ' Hz: each loop\
   const high = function (name: string): number { return part[name].sum / part[name].n; };
   const builds = buildsOf(r).map(function (b) { return (b.from - FROM) / BAR; });
   assert.ok(builds.length === 2 && builds.every(function (b, i) { const at = b - i * DemoSource.BARS; return at >= DemoSource.BUILD && at < DemoSource.DROP - 1.5; }), 'builds at bar ' + builds.map(function (b) { return b.toFixed(1); }).join(', '));
-  // Without the riser the peaks have 0.9 of the first groove's highs; with one 16 dB too loud they had 0.13
+  // The peaks have 0.85 of the first groove's highs (0.845 at least, over 8 noises and hop phases at both rates); with a riser 16 dB too loud they had 0.13
   for (const name of ['peak 1', 'groove 2', 'peak 2']) assert.ok(high(name) > 0.75 * high('groove 1'), name + ' ' + high(name).toFixed(2) + ' against ' + high('groove 1').toFixed(2));
   assert.ok(high('calm 1') < 0.5 * high('groove 1'), 'the breakdown before the build is calm: ' + high('calm 1').toFixed(2));
 });

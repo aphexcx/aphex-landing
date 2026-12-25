@@ -11,6 +11,7 @@ import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import { B_BEATS, BUILD_OVER, callOff, DROP_LATE, PHASE_MS, Row, rows } from './harness/rows';
+import { inRoom } from './harness/room';
 import { SR, setRate } from './harness/synth';
 // A plain ES module beside the sweep script (no types)
 // @ts-ignore
@@ -245,7 +246,7 @@ for (const row of chosen) {
     let res: Result;
     try {
       let r: Run;
-      try { r = run(row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
+      try { r = run(row.room ? inRoom(row.track, SR, row.room.name, row.room.seed) : row.track, { sampleRate: row.sampleRate }); } finally { setRate(was); }
       res = judge(row, r);
     } catch (e) {
       // A row that throws is recorded as a FAIL (with its own limit, and its signal dropped), so a sweep names it as a row

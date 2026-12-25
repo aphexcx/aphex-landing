@@ -193,6 +193,22 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
 
 for (const r of ROWS) test('what ends: ' + r.name, function () { r.run(led(r.from === undefined ? 100 : r.from, r)); });
 
+test('a load leaves nothing of the old track on its deck: every field is as on a deck that was never heard', function () {
+  const decks = new Decks(function () { return 100; });
+  const deck = function (): { [field: string]: unknown } { return (decks as unknown as { decks: { [field: string]: unknown }[] }).decks[0]; };
+  decks.receive({ t: 'track', deck: 1, ref: 'first', analysis: null });
+  const never = Object.assign({}, deck()), fields = Object.keys(never).filter(function (f) { return ['n', 'ref', 'load'].indexOf(f) < 0; });
+  assert.ok(fields.length > 15);
+  for (const ref of ['next', null, 'first']) {
+    const load = deck().load as number;
+    for (const f of fields) deck()[f] = 'the old track\'s';
+    decks.receive({ t: 'track', deck: 1, ref, analysis: null });
+    for (const f of fields) assert.deepEqual([f, deck()[f]], [f, never[f]]);
+    assert.deepEqual([deck().n, deck().ref], [1, ref]);
+    assert.ok(deck().load as number > load, 'another load');
+  }
+});
+
 test('data that cannot be used: the microphone, never a throw in a frame, and one word in the console', function (t) {
   const bad: [string, TrackAnalysis][] = [
     ['one beat', Object.assign(track('B'), { beats: TRACK.beats.slice(0, 1) })],
