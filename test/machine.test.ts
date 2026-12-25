@@ -485,21 +485,30 @@ test('no ring crosses the logo as it comes out of the core, and the thrown rings
   });
 });
 
+/** How many of the points round the three gimbals stand before the giant logo's letters, of how many. */
+function gimbalsOver(m: Machine): { over: number; points: number } {
+  const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+  const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv);
+  let over = 0, points = 0;
+  for (let g = 0; g < 3; g++) for (let i = 0; i < 48; i++) {
+    const a = i / 48 * Math.PI * 2, R = (u(m, 'uGimR') as THREE.Vector3).getComponent(g);
+    const p = new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0).applyMatrix4(u(m, 'uGimM')[g]).applyMatrix4(inv);
+    points++;
+    if (p.z <= 0.3 || p.z >= eye.z - 0.1) continue;   // behind the letters, or behind us
+    const t = eye.z / (eye.z - p.z), x = eye.x + (p.x - eye.x) * t, y = eye.y + (p.y - eye.y) * t;   // where it stands on the logo's plane
+    if (Math.abs(x) < 5 && Math.abs(y) < 1) over++;
+  }
+  return { over, points };
+}
+
 test('no hoop passes in front of the giant logo\'s letters, in any look and any stretch', function () {
   let over = 0, points = 0;
   const worst: { [k: string]: number } = {};
   tell([{ chapter: 'drop', beats: 16 }, { chapter: 'peak', beats: 280 }, { chapter: 'outro', beats: 64 }], 138, function (m, _a, s, k) {
     if (k % 6 !== 0 || (s.chapter === 'drop' && s.beatsIn < 0.7)) return;
-    const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
-    const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv);
-    for (let g = 0; g < 3; g++) for (let i = 0; i < 48; i++) {
-      const a = i / 48 * Math.PI * 2, R = (u(m, 'uGimR') as THREE.Vector3).getComponent(g);
-      const p = new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0).applyMatrix4(u(m, 'uGimM')[g]).applyMatrix4(inv);
-      points++;
-      if (p.z <= 0.3 || p.z >= eye.z - 0.1) continue;   // behind the letters, or behind us
-      const t = eye.z / (eye.z - p.z), x = eye.x + (p.x - eye.x) * t, y = eye.y + (p.y - eye.y) * t;   // where it stands on the logo's plane
-      if (Math.abs(x) < 5 && Math.abs(y) < 1) { over++; const w = s.chapter + ' ' + Math.floor(s.beatsIn / 16) * 16; worst[w] = (worst[w] || 0) + 1; }
-    }
+    const g = gimbalsOver(m);
+    over += g.over; points += g.points;
+    if (g.over) { const w = s.chapter + ' ' + Math.floor(s.beatsIn / 16) * 16; worst[w] = (worst[w] || 0) + g.over; }
   });
   assert.ok(over / points < 0.002, 'over the letters: ' + (100 * over / points).toFixed(2) + '% ' + JSON.stringify(worst));
 });
@@ -921,9 +930,8 @@ test('the steam thins out towards the block adrift: no flat sheet of it is cut b
  * middle, how far it reaches, and how far it has gone out to its band (0 in the shaft, 1 in the band).
  */
 function blocksOf(m: Machine, time: number): Array<{ at: THREE.Vector3; reach: number; go: number }> {
-  const fract = function (x: number): number { return x - Math.floor(x); }, mod = function (a: number, n: number): number { return ((a % n) + n) % n; };
+  const mod = function (a: number, n: number): number { return ((a % n) + n) % n; };
   const smooth = function (x: number): number { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
-  const hash11 = function (p: number): number { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); };
   const TAU = Math.PI * 2, step = TAU / 16, apart = u(m, 'uApart') as number, zm = u(m, 'uZm') as number, cz = (u(m, 'uCoreP') as THREE.Vector3).z;
   const turn = u(m, 'uTurn') as THREE.Vector2, lean = new THREE.Matrix4(), axis = new THREE.Vector3();
   const out: Array<{ at: THREE.Vector3; reach: number; go: number }> = [];
@@ -933,8 +941,8 @@ function blocksOf(m: Machine, time: number): Array<{ at: THREE.Vector3; reach: n
     const R = BANDS.OUT - BANDS.STEP * band, big = 1 + (BANDS.SIZE * R - 1) * go;
     const twist = (u(m, 'uTwistDir') as number) * (n * TAU * 78 / 4096 + 2.3 * Math.sin(n * TAU * 40 / 4096));
     const even = mod(twist + step / 2, step) - step / 2 - mod(Math.floor(rank * 0.5), 2) * step * 0.25;
-    const dir = BANDS.AXIS * Math.sin(band * 2.4 + 0.07 * time);
-    lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * (band % 2 < 0.5 ? 1 : -1) * (BANDS.LEAN + BANDS.MORE * hash11(band * 3.7 + 1) + BANDS.SWAY * Math.sin(0.09 * time + band)));
+    const dir = BANDS.AXIS * Math.sin(band * 0.4 + 0.07 * time);
+    lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * (BANDS.LEAN + BANDS.MORE * band + BANDS.SWAY * Math.sin(0.09 * time + band * 0.4)));
     const rin = 6 + 1.45 * (u(m, 'uOver') as number), rr = rin + (R - rin) * go + 1.3 * big * (1 - 0.65 * go);
     for (let k = 0; k < 16; k++) {
       const a = k * step + twist + (u(m, 'uSpin') as number) + (mod(n, 2) < 0.5 ? turn.x : turn.y) - go * even;
@@ -961,24 +969,41 @@ test('a long peak has three places, each for some phrases, and its first 48 beat
     assert.ok(l.reach < 1.04 && l.width > 0.4, 'the logo at beat ' + b.toFixed(1) + ': ' + (100 * l.width).toFixed(0) + '% of the frame, reach ' + l.reach.toFixed(2));
     if (!seen[Math.floor(b)]) seen[Math.floor(b)] = { star: star.y, apart: u(m, 'uApart'), z: m.camera.position.z, width: l.width, split: m.split };
   });
-  for (let b = 68; b < 112; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart === 0 && seen[b].width > 0.72, 'the star in the shaft at beat ' + b + ': ' + JSON.stringify(seen[b]));
-  for (let b = 132; b < 176; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart > 0.95 && seen[b].z > 8, 'out in the open at beat ' + b + ': ' + JSON.stringify(seen[b]));
-  for (let b = 198; b < 208; b++) assert.ok(seen[b].star < 0.05 && seen[b].apart === 0 && seen[b].z < 1 && seen[b].split === 1, 'home again at beat ' + b + ': ' + JSON.stringify(seen[b]));
+  for (let b = 68; b < 111; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart === 0 && seen[b].width > 0.72, 'the star in the shaft at beat ' + b + ': ' + JSON.stringify(seen[b]));
+  for (let b = 127; b < 176; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart > 0.95 && seen[b].z > 6, 'out in the open at beat ' + b + ': ' + JSON.stringify(seen[b]));
+  assert.ok(seen[112].apart < 0.1 && seen[114].apart > 0.1 && seen[118].apart > 0.5, 'it opens from the phrase line on');
+  assert.ok(seen[190].apart > 0.02 && seen[193].apart === 0, 'and is shut on one');
+  for (let b = 198; b < 208; b++) assert.ok(Math.abs(seen[b].star - WAY.REST) < 0.05 && seen[b].apart === 0 && seen[b].z < 1 && seen[b].split === 1, 'home again at beat ' + b + ': ' + JSON.stringify(seen[b]));
 });
 
 test('the way through a long peak: on the phrases, whole at every beat of ten minutes, without a step anywhere', function () {
   const per = 174 / 60 / 60;
-  let last = wayOf(0);
+  let last = wayOf(0, 2000), open = 0;
   for (let b = 0; b < 1500; b += per) {
-    const w = wayOf(b), s = stateOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 1, beatsIn: b, drops: 2 })) as State & { [k: string]: number };
-    [w.star, w.apart].forEach(function (v) { assert.ok(v >= 0 && v <= 1, 'at beat ' + b + ': ' + JSON.stringify(w)); });
-    assert.ok(w.apart <= w.star, 'the shaft is apart only round a star');
-    assert.ok(Math.abs(w.star - last.star) < 0.01 && Math.abs(w.apart - last.apart) < 0.01, 'a step at beat ' + b);
+    const w = wayOf(b, 2000 - b), s = stateOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 1, beatsIn: b, beatsLeft: 2000 - b, drops: 2 })) as State & { [k: string]: number };
+    [w.star, w.apart, w.near].forEach(function (v) { assert.ok(v >= 0 && v <= 1, 'at beat ' + b + ': ' + JSON.stringify(w)); });
+    assert.ok(w.apart <= WAY.STOP || w.star >= WAY.REST, 'the shaft is apart only round a star');
+    assert.ok(Math.abs(w.star - last.star) < 0.01 && Math.abs(w.apart - last.apart) < 0.01 && Math.abs(w.near - last.near) < 0.01, 'a step at beat ' + b);
     Object.keys(s).forEach(function (n) { assert.ok(Number.isFinite(s[n]) && s[n] >= 0 && s[n] <= 2, n + ' at beat ' + b + ': ' + s[n]); });
+    if (w.apart > 0.9) open += per;
     last = w;
   }
+  assert.ok(open > 300, 'it goes there again and again: ' + open.toFixed(0) + ' beats of 1500');
   [WAY.FIRST, WAY.LAP, WAY.TURN, WAY.APART, WAY.HOME].forEach(function (n) { assert.equal(n % 16, 0, 'a phrase'); });
-  assert.deepEqual(wayOf(-3), { star: 0, apart: 0 });
+  assert.deepEqual(wayOf(-3, null), { star: 0, apart: 0, near: 0 });
+});
+
+test('the shaft opens only for a chapter that leaves it open for two phrases or more: never by the microphone, which cannot know', function () {
+  const most = function (len: number | null, beats: number): number { let v = 0; for (let b = 0; b < beats; b += 0.25) v = Math.max(v, wayOf(b, len === null ? null : len - b).apart); return v; };
+  [48, 80, 112, 128, 144, 159].forEach(function (len) { assert.equal(most(len, len), 0, 'a peak of ' + len + ' beats'); });
+  assert.equal(most(null, 600), 0, 'from the microphone');
+  [160, 176, 208, 336].forEach(function (len) {
+    let open = 0;
+    for (let b = 0; b < len; b += 0.25) if (wayOf(b, len - b).apart > 0.9) open += 0.25;
+    assert.ok(open >= 32, 'a peak of ' + len + ' beats is open for ' + open);
+  });
+  // a second time round only when there is room for it too
+  for (let b = 192; b < 336; b++) assert.equal(wayOf(b, 336 - b).apart, 0, 'beat ' + b + ' of 336');
 });
 
 test('come apart, no block stands before the letters or comes near us, whenever the show began', function () {
@@ -986,12 +1011,14 @@ test('come apart, no block stands before the letters or comes near us, whenever 
   const main = mainOf(vertexOf(make(), 0));
   ['float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
     'float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);', 'er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go))',
-    'sin(band * 2.4 + 0.07 * uTime);', 'hash11(band * 3.7 + 1.0)', 'sin(0.09 * uTime + band));', 'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
-  [0, 120, 777, 2400].forEach(function (late) {
-    let most = 0, near = 99, looked = 0, gap = 99, touch = 99;
+    'sin(band * 0.4 + 0.07 * uTime);', ' * band + ', ' * sin(0.09 * uTime + band * 0.4);', 'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
+  [0, 120, 777, 1300, 2400, 3500].forEach(function (late) {
+    let most = 0, near = 99, looked = 0, gap = 99, touch = 99, over = 0, points = 0;
     longPeak(400, late, function (m, b, k, time) {
-      if (k % 15 || !(u(m, 'uApart') > 0)) return;
+      if (k % 11 || !(u(m, 'uApart') > 0)) return;
       looked++;
+      const g = gimbalsOver(m);
+      over += g.over; points += g.points;
       const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
       const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv), covered: { [cell: number]: boolean } = {};
       const all = blocksOf(m, time);
@@ -1015,6 +1042,7 @@ test('come apart, no block stands before the letters or comes near us, whenever 
     });
     assert.ok(looked > 100, 'it was apart');
     assert.ok(most < 0.04, 'the clock at ' + late + ' s: ' + (100 * most).toFixed(1) + '% of the letters covered');
+    assert.ok(over / points < 0.002, 'the clock at ' + late + ' s: the gimbals over the letters, ' + (100 * over / points).toFixed(2) + '%');
     assert.ok(touch > 0.1, 'the clock at ' + late + ' s: a block ' + touch.toFixed(2) + ' from the letters');
     assert.ok(near > 2.5, 'the clock at ' + late + ' s: a block ' + near.toFixed(2) + ' from us');
     assert.ok(gap > 1.5 && gap < 1.8, 'the blocks of a band stand evenly (64 round it are 1.68 apart, by their reach): ' + gap.toFixed(2));

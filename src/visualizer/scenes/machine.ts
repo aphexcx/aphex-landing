@@ -60,11 +60,12 @@ const ARMS = 12;         // the claws round the core
 const DIVE_Z = -7.6;     // where the camera stands at the end of a long breakdown: before the claws
 const HINGE = 4.55;      // the radius they are hinged at
 /**
- * The shaft come apart: eight bands round the star, the widest OUT, each STEP less; a block's size as a share of its band's;
- * how they lean. The narrowest (12.4) still goes round the ends of the giant logo where it crosses its plane, 6.4 before the
- * star; and a band is no thicker than a STEP, so no two run through each other.
+ * The shaft come apart: eight bands round the star, the widest OUT, each STEP less; a block's size as a share of its band's.
+ * They open like a fan: the widest leans by LEAN, each one further in by MORE more, over an axis that lies more or less level
+ * (AXIS, a little further round from one to the next). The narrowest (13.8) still goes round the ends of the giant logo where
+ * it crosses its plane; and a band is no thicker than a STEP, so no two run through each other.
  */
-export const BANDS = { OUT: 18.0, STEP: 0.8, SIZE: 0.048, AXIS: 0.8, LEAN: 0.6, MORE: 0.5, SWAY: 0.1 };
+export const BANDS = { OUT: 19.4, STEP: 0.8, SIZE: 0.048, AXIS: 0.8, LEAN: 0.35, MORE: 0.07, SWAY: 0.1 };
 
 function clamp01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 function smooth01(x: number): number { const t = clamp01(x); return t * t * (3 - 2 * t); }
@@ -158,14 +159,15 @@ export interface State {
   frost: number;    // on what is dead and far from the core
   stand: number;    // the gimbals round the giant logo: 0 wide hoops about it, 1 upright circles behind it
   star: number;     // the core: 0 a ball between the claws, 1 a star that fills the shaft
-  apart: number;    // the shaft: 0 whole, 1 come apart, its rings hung round the star
+  apart: number;    // the shaft: 0 whole, to WAY.STOP it comes to a stand, 1 come apart, its rings hung round the star
+  near: number;     // how far we have drawn nearer to them
 }
 
 const GROOVE: Readonly<State> = {
   speed: 1, hub: 0, big: 0, grid: 1, dead: 0, panel: 1, lampTo: 1, lamp: 0.7, windows: 0.35, heat: 0.5, core: 0.85, wave: 1,
   open: 0, over: 0, metal: 0, steam: 0.12, jets: 0.25, sparks: 0.3, arcs: 0, torch: 0, afloat: 0, gear: 1, counter: 0,
   gimbal: 0.7, haze: 0.7, face: 0.42, shake: 0, stand: 0, close: 0, floor: 0, free: 0,
-  climb: 0, dive: 0, frost: 0, star: 0, apart: 0,
+  climb: 0, dive: 0, frost: 0, star: 0, apart: 0, near: 0,
 };
 
 /** The groove after a drop goes a step further every 64 beats: how far its heat has got, and which stretch of its way it is on (WAY). */
@@ -173,15 +175,24 @@ function stageOf(s: Readonly<Story>): number { return s.chapter === 'peak' ? Mat
 function stretchOf(s: Readonly<Story>): number { const n = s.chapter === 'peak' ? Math.max(0, Math.floor(s.beatsIn / 64)) : 0; return n > 3 ? 1 + (n - 1) % 3 : n; }
 
 /**
- * The way through a long peak, on the music's own phrases: 48 beats as the drop left it; the core swells into a star that
- * fills the shaft (48 to 64); the shaft comes apart and its rings hang round the star, seen from outside (112 to 128); it
- * closes round us again (176 to 192), and 48 beats later it begins anew.
+ * The way through a long peak, on the music's own phrases. For 48 beats it is as the drop left it. Then the core swells into
+ * a star that fills the shaft (48 to 64). On beat 112 the shaft, which has stopped, comes apart, and its rings hang round
+ * the star, seen from outside; we draw nearer to them. By 192 it has closed round us again, the core still bigger than it
+ * was, and 48 beats later the way begins anew. The shaft opens only for a chapter that is known to leave it open for two
+ * phrases at the least (OPEN): by the microphone, which cannot know, the star stays.
  */
-export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128 };
-export function wayOf(beatsIn: number): { star: number; apart: number } {
-  const b = beatsIn - WAY.FIRST, c = b > 0 ? b % WAY.LAP : 0;
-  const ramp = (from: number): number => smooth01((c - from) / WAY.TURN);
-  return { star: ramp(0) - ramp(WAY.HOME), apart: ramp(WAY.APART) - ramp(WAY.HOME) };
+export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128, OPEN: 48, STOP: 0.15, REST: 0.4 };
+export function wayOf(beatsIn: number, beatsLeft: number | null): { star: number; apart: number; near: number } {
+  const b = beatsIn - WAY.FIRST;
+  if (!(b > 0)) return { star: 0, apart: 0, near: 0 };
+  const c = b % WAY.LAP, rest = b < WAY.LAP ? 0 : WAY.REST;
+  const star = rest + (1 - rest) * smooth01(c / WAY.TURN) - (1 - WAY.REST) * smooth01((c - WAY.HOME) / WAY.TURN);
+  if (beatsLeft === null || c + beatsLeft < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0 };
+  // up to STOP the shaft only comes to a stand (two bars before the line); from the line on it opens, at once and then ever
+  // slower; it shuts ever faster, so that it is whole on the line
+  const o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - WAY.HOME) / WAY.TURN);
+  const open = WAY.STOP * smooth01((c - WAY.APART + 8) / 8) + (1 - WAY.STOP) * (1 - (1 - o) * (1 - o));
+  return { star, apart: open * (1 - shut * shut), near: smooth01((c - WAY.APART - WAY.TURN) / 48) * (1 - shut) };
 }
 
 /** The chapter's state: a pure function of the story, finite and bounded for any progress and any number of drops. */
@@ -219,12 +230,17 @@ export function stateOf(s: Readonly<Story>): State {
     const step = stageOf(s);   // it runs further past its limits every 64 beats: hotter, faster, the gimbals another way
     Object.assign(v, {
       speed: 1.5 + 0.25 * again, floor: 0.95 * hit, big: 1 + 0.02 * again, panel: 0.8, lamp: 0.6, heat: 0.85 + 0.15 * hit, core: 0.6 + 0.1 * hit + 0.08 * step, wave: 1.15, open: 1, over: 1,
-      metal: Math.min(0.85, 0.28 + 0.1 * again + 0.16 * step), steam: 0.1 + 0.08 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again + 0.1 * step), gear: 1, stand: stretchOf(s) % 2,
+      metal: Math.min(0.85, 0.28 + 0.1 * again + 0.16 * step), steam: 0.1 + 0.08 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again + 0.1 * step), gear: 1, stand: stretchOf(s) > 0 ? 1 : 0,
       counter: 0.16 + 0.08 * again + 0.08 * step, gimbal: 0.55 + 0.15 * step, haze: 0.2, face: 0.62, shake: 0.12,
     });
     if (s.chapter === 'peak') {
-      const w = wayOf(s.beatsIn);
-      Object.assign(v, w, { arcs: v.arcs * (1 - 0.3 * w.star) * (1 - w.apart), jets: v.jets * (1 - w.apart), sparks: 1 - 0.6 * w.apart, haze: v.haze * (1 - 0.5 * w.star + 1.2 * w.apart), core: v.core * (1 - 0.25 * w.star + 0.15 * w.apart) });
+      const w = wayOf(s.beatsIn, s.beatsLeft), a = w.apart;
+      // in the open: no lightning and no steam from walls that are gone, the bands click round less than half as far (their
+      // blocks stand four times as close: a whole notch would look like a turn the other way)
+      Object.assign(v, w, {
+        hub: w.star, arcs: v.arcs * (1 - 0.3 * w.star) * (1 - a), jets: v.jets * (1 - a), sparks: 1 - 0.4 * a, gear: 1 - 0.6 * a, counter: v.counter * (1 - 0.5 * a),
+        haze: v.haze * (1 - 0.5 * w.star + 1.2 * a), core: v.core * (1 - 0.25 * w.star + 0.15 * a),
+      });
     }
   } else if (s.chapter === 'outro') {
     // the power goes for the last time, ring by ring into the core; what stays is the core, the hot metal and the steam
@@ -390,7 +406,8 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   vec3 c = h.w < 0.62 ? uP1 : h.w < 0.88 ? uP2 : uP3;
   c = normCol(c);
   // the beat's wave of light running down the shaft (sharp front, glowing wake)
-  float dz = z - uWave.x;
+  // (come apart, it runs the other way: out of the star, from the narrowest band to the widest)
+  float dz = z + uApart * (-60.0 - 2.0 * z) - uWave.x;
   float wave = uWave.y * (dz > 0.0 ? exp(-dz * 0.3) : exp(dz * 1.6));
   // chase lights running down the spiral rows
   float nm = mod(n, NPER);
@@ -665,15 +682,14 @@ void main() {
     // (the helix goes out of a band: its blocks stand in even steps, the neighbours' between them)
     float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);
     er = vec2(cos(a2), sin(a2)); et = vec2(er.y, -er.x);
-    vec3 q = vec3(et * lq.x * big + er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go)), lq.z * big);
-    // it leans over an axis that lies more or less level: the near side goes over the logo or under it, never across
-    float dir = ${BANDS.AXIS.toFixed(2)} * sin(band * 2.4 + 0.07 * uTime);
-    float lean = (mod(band, 2.0) < 0.5 ? 1.0 : -1.0) * (${BANDS.LEAN.toFixed(2)} + ${BANDS.MORE.toFixed(2)} * hash11(band * 3.7 + 1.0) + ${BANDS.SWAY.toFixed(2)} * sin(0.09 * uTime + band));
+    vec3 q = vec3(et * lq.x * big + er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go)), lq.z * big * (1.0 + 0.35 * go));
+    float dir = ${BANDS.AXIS.toFixed(2)} * sin(band * 0.4 + 0.07 * uTime);
+    float lean = ${BANDS.LEAN.toFixed(3)} + ${BANDS.MORE.toFixed(3)} * band + ${BANDS.SWAY.toFixed(3)} * sin(0.09 * uTime + band * 0.4);
     mat3 T = turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean);
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= 1.0 + 1.6 * go;
+    vEmit *= 1.0 + 2.2 * go;
   }
 #endif
 #ifdef HULK
@@ -1439,7 +1455,7 @@ void main() {
   // a lens flare: drawn over everything, absent across the logo, full from the logo's ends outwards
   float v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.0 * uDropE) * uPow.w * smoothstep(0.15, 0.95, uCoreI);
   v *= smoothstep(0.19, 0.28, x);
-  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v * uShade, 1.0);
+  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v * uShade * (1.0 - 0.7 * uApart), 1.0);
 }`;
 
 // Dust drifting through the haze
@@ -1483,7 +1499,7 @@ varying vec3 vCol;
 varying float vAcross;
 vec3 at(float age, vec3 born, vec3 vel) {
   float s = (1.0 - exp(-age * 1.5)) / 1.5;                 // the air slows them
-  return born + vel * s + vec3(0.0, -2.6, 0.0) * age * age;
+  return born + vel * s + vec3(0.0, -2.6, 0.0) * age * age * (1.0 - uApart);
 }
 void main() {
   float odd = step(0.5, aRand.w);
@@ -1500,6 +1516,9 @@ void main() {
   float v = 2.5 + 8.0 * h4 * h4;
   vec3 vel = vec3(et * v - er * (0.6 + 2.6 * h3), (h2 - 0.35) * 5.0);
   vec3 born = vec3(er * R, zz);
+  // the shaft come apart, there is no wall for them to come from: the star throws them off its limb
+  born = mix(born, vec3(er * 4.3, uCoreP.z), uApart);
+  vel = mix(vel, vec3(er * (2.0 + 10.0 * h4) + et * v * 0.25, (h2 - 0.3) * 6.0), uApart);
   float life = clamp(1.0 - age / (0.7 + 1.3 * h2), 0.0, 1.0);
   float on = clamp((uSparks - 0.9 * aRand.z) * 10.0, 0.0, 1.0) * clamp(uLive * 1.4, 0.0, 1.0) * uPow.w;
   // a few of them are the hot spot itself, where the metal grinds
@@ -2023,9 +2042,9 @@ export class Machine implements Scene {
     // ---- motion ----
     const live = 0.35 + 0.65 * inten;   // it slows when the music stops
     // the shaft comes apart only once it stands still: no ring goes from one end to the other while its place can be seen
-    const still = smooth01(s.apart / 0.15), apart = smooth01((s.apart - 0.15) / 0.85);
-    M.uApart.value = apart;
-    this.split = 1 - 0.6 * apart;   // small lit blocks on black: the page's colour split would take them to pieces on every beat
+    const still = smooth01(s.apart / WAY.STOP), open = clamp01((s.apart - WAY.STOP) / (1 - WAY.STOP)), apart = smooth01(open);
+    M.uApart.value = open;
+    this.split = 1 - apart;   // small lit blocks on black: the page's colour split would take them to pieces on every beat
     this.dist = mod(this.dist + db * s.speed * (1 - still) * (live + (1 - live) * s.free), 4096);
     const shove = (1 - Math.pow(1 - fb, 3) - fb) * inten * Math.min(1, s.speed) * (1 - still);
     const zT = (this.dist + shove) * Z_PER_BEAT;
@@ -2115,7 +2134,7 @@ export class Machine implements Scene {
     const fly = b < 1.5 ? Math.sin(clamp01(b / 1.5) * Math.PI) : 0;   // from inside the core, not past it
     const lz = (LOGO_Z + s.hub) * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
     const down = this.dive * (1 - Math.min(1, big));
-    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down) * (1 + 0.75 * apart);
+    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down) * (1 + 0.75 * apart * apart);   // (it grows after the bands have made way)
 
     // ---- camera: always on the logo or the core, which stay level on screen ----
     const cam = this.camera;
@@ -2127,7 +2146,7 @@ export class Machine implements Scene {
     const tremble = 0.045 * s.shake * (0.4 + 0.6 * pulse) + 0.16 * hit;
     const ox = Math.cos(this.orbit) * P.off * (1 - 0.74 * D) * (1 + 0.8 * apart) + Math.sin(t * 0.31) * 0.3 + tremble * Math.sin(t * 61);
     const oy = Math.sin(this.orbit) * P.off * 0.85 * (1 - 0.74 * D) * (1 + 0.8 * apart) + P.y * bare + Math.cos(t * 0.23) * 0.22 + tremble * Math.sin(t * 73 + 1);
-    cam.position.set(ox, oy, P.z * bare + DIVE_Z * D + 0.9 * over * (b < 16 ? 1 : 0) + 10 * apart);
+    cam.position.set(ox, oy, P.z * bare + DIVE_Z * D + 0.9 * over * (b < 16 ? 1 : 0) + (10 - 3 * s.near) * apart);
     const roll = P.roll + Math.sin(t * 0.13) * 0.06;
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
     const bigA = Math.min(1, big);
