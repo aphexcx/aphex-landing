@@ -13,7 +13,7 @@ import {
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Chapter, CHAPTERS, Story, StoryClock, STORY_AT_REST, Told } from '../src/visualizer/story';
 import { Cdj, MAP, ms, named, Rig } from './cdj';
 
 function audio(): AudioFrame {
@@ -655,6 +655,85 @@ test('a long peak goes somewhere: each view another place, the second time other
     assert.equal(viewNo(story('peak', { beatsIn: b, beatsLeft: left })), n, 'beat ' + b + ', ' + left + ' to go');
   assert.equal(viewNo(story('groove', { beatsIn: 100 })), -1);
   assert.ok(Number.isFinite(viewNo(story('peak', { beatsIn: NaN }))));
+});
+
+test('as the ground closes over us no image in the floor switches: those that stand on it keep theirs, those that have risen have none', function () {
+  const src = shaders().map(function (x) { return x[1]; }).join('\n');
+  const num = function (re: RegExp): number[] { const m = re.exec(src); assert.ok(m, 'the shader has no ' + re); return m!.slice(1).map(Number); };
+  const [at, r] = num(/FOLD_AT = ([\d.]+), FOLD_R = ([\d.]+)/), [f0, f1] = num(/flat1 = FOLD_AT \* \(1\.0 - smoothstep\(([\d.]+), ([\d.]+), uNxFold\)\)/);
+  const [hard, a, b, m0, m1] = num(/if \(uMir < 0\.0\) vFade\.x \*= mix\(1\.0 - step\(([\d.]+), th\), 1\.0 - smoothstep\(([\d.]+), ([\d.]+), th\), smoothstep\(([\d.]+), ([\d.]+), uNxFold\)\)/);
+  const step = function (x: number, p: number, q: number): number { const k = Math.min(1, Math.max(0, (x - p) / (q - p))); return k * k * (3 - 2 * k); };
+  const image = function (fold: number, column: number): number { // how much of its image a column keeps
+    const th = Math.max(column * 3.7 - at * (1 - step(fold, f0, f1)), 0) * fold / r, k = step(fold, m0, m1);
+    return (th < hard ? 1 : 0) * (1 - k) + (1 - step(th, a, b)) * k;
+  };
+  const d = new NixieDriver(), was: number[] = [];
+  let far = 0;
+  play(d, [['drop', 16], ['peak', 176]], function (f, beat) {
+    const fold = d.uniforms.uNxFold.value;
+    for (let c = 0; c < 10; c++) { // the columns that stand on the flat floor before it closes
+      const now = image(fold, c);
+      if (beat > 48) assert.ok(Math.abs(now - was[c]) <= 0.2, 'column ' + c + ' at peak beat ' + (beat - 16).toFixed(2) + ': its image goes from ' + was[c].toFixed(2) + ' to ' + now.toFixed(2));
+      was[c] = now;
+    }
+    if (beat > 112 && beat < 140) { far++; assert.ok(was[0] > 0.99 && was[1] > 0.9 && was[2] < 0.1, 'between the rows: ' + was.slice(0, 4).map(function (x) { return x.toFixed(2); }).join(' ')); }
+  }, { shape: function (f) { f.story.drops = 2; return f; } });
+  assert.ok(far > 100);
+});
+
+// ---- The chapter's length is not a fixed number: it is told anew, and past its end it grows with the beat ----
+
+const PER = 0.038; // beats a frame
+/** Plays the page's own story clock through a driver, a frame at a time; `next` gives it its story for frame i, or ends it. */
+function clocked(name: string, next: (c: StoryClock, a: AudioFrame, i: number) => boolean): void {
+  const d = new NixieDriver(), c = new StoryClock(), a = audio(), f = frame(a);
+  a.intensity = 1;
+  let was: Look | null = null;
+  for (let i = 0; ; i++) {
+    const pos = 100 + i * PER;
+    a.time = 1 + i / 60; a.beatPos = pos; a.beatIndex = Math.floor(pos); a.beatPhase = pos % 1; a.beatInBar = a.beatIndex % 4; a.beat = Math.exp(-a.beatPhase * 5);
+    if (!next(c, a, i)) return;
+    f.t = 1 + i / 60; f.travel = pos; f.variant = 3; f.story = c.story;
+    d.update(f);
+    was = noStep(d, was, name + ', beat ' + c.story.beatsIn.toFixed(2) + ' of ' + (c.story.beatsLeft === null ? '?' : (c.story.beatsIn + c.story.beatsLeft).toFixed(1)));
+  }
+}
+/** What a deck's map says at beat b of a chapter `len` long. */
+function mapSays(chapter: Chapter, b: number, len: number, drops: number): Told {
+  return { chapter, p: Math.min(1, b / len), beatsIn: b, beatsLeft: Math.max(0, len - b), toDrop: chapter === 'build' ? Math.max(0, len - b) : null, drops, vocal: 0 };
+}
+
+test('a scene that leaves runs its chapter on past its end: whatever the length and wherever it leaves, no view is cut to', function () {
+  for (const chapter of CHAPTERS) for (let len = 32; len <= 260; len += chapter === 'peak' ? 4 : 76) for (const left of [1, 9, 16]) for (const drops of [1, 2]) {
+    const from = len - left - 1;
+    clocked('a ' + chapter + ' ' + drops + ' of ' + len + ' beats, left ' + left + ' before its end', function (c, a, i) {
+      const b = from + i * PER;
+      if (b < len - left) c.update(a, mapSays(chapter, b, len, drops)); else c.coast(PER);
+      return b < len - left + 32;
+    });
+  }
+});
+
+test('the length is told anew inside a chapter (another deck, a corrected map, a take-over\'s head start dropped): it glides', function () {
+  for (const chapter of CHAPTERS) for (const at of [36, 62, 70, 100, 112, 150]) for (const drops of [1, 2]) {
+    // another deck, or the map corrected: near the same beat, another length
+    for (const [one, two] of [[at + 60, at + 6], [at + 6, at + 60], [at + 20, at + 200], [at + 200, at + 32]]) for (const off of [-8, -1, 0, 1.4]) {
+      clocked('a ' + chapter + ' ' + drops + ' of ' + one + ' beats, at beat ' + at + ' of ' + two + ' and ' + off + ' off', function (c, a, i) {
+        const b = at - 2 + i * PER;
+        c.update(a, b < at ? mapSays(chapter, b, one, drops) : mapSays(chapter, b + off, two, drops));
+        return b < at + 5;
+      });
+    }
+    // the decks took over from the microphone a few beats behind it; then a small jump back, and the head start is dropped
+    for (const ahead of [2, 5, 8]) for (const len of [at + 25, at + 32, at + 40]) {
+      clocked('a ' + chapter + ' ' + drops + ' taken over ' + ahead + ' beats behind, dropped at beat ' + at + ' of ' + len, function (c, a, i) {
+        const b = at - 2 + i * PER;
+        if (i === 0) { c.update(a, mapSays(chapter, b + ahead, len, drops)); (c.story as { source: string }).source = 'microphone'; return true; }
+        c.update(a, mapSays(chapter, b < at ? b : b - 0.3, len, drops));
+        return b < at + 5;
+      });
+    }
+  }
 });
 
 test('a cue inside a long peak, a roll over the line where a new view begins, a phrase looped there: it glides', function () {

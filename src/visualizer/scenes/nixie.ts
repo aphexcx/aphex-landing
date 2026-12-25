@@ -269,9 +269,9 @@ function toward(o: Look, b: Shot, k: number): void {
 }
 function shotOf(list: Shot[], n: number): Shot { return list[mod(n, list.length)]; }
 /** Which of its shots a chapter is in: a new one each phrase, where it has any (the intro after its first bars; a long peak travels instead). */
-function shotNo(s: Readonly<Story>, variant: number): number {
+function shotNo(s: Readonly<Story>, variant: number, view: number): number {
   const v = Math.floor(variant) || 0;
-  if (viewNo(s) >= 0) return -1;
+  if (view >= 0) return -1;
   return s.chapter === 'groove' || s.chapter === 'peak' || (s.chapter === 'intro' && s.beatsIn >= 24) ? v : 0;
 }
 
@@ -286,10 +286,10 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>, lateBar = 0
 /**
  * What a chapter looks like, from the story alone (and the phrase, for the camera): no memory, so a jump into the
  * middle of a chapter shows its middle. `late`, `lateBar`: what brings the chapter's count onto the music's beats and bars
- * (0 where it began on one, as a deck's map has it; the microphone's need not).
+ * (0 where it began on one, as a deck's map has it; the microphone's need not). `view`: the view a long peak is in.
  */
-export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0): Look {
-  const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant);
+export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0, view = viewNo(s)): Look {
+  const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant, view);
   o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
   o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1; o.near = 0; o.lift = 0;
   switch (s.chapter) {
@@ -383,7 +383,7 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, l
       o.swap = s.drops > 1 ? 1 : 0;
       o.fly = 4.2;
       o.warm = 0;
-      if (viewNo(s) < 0) aim(o, shotOf(WORLD_SHOTS, shot)); else travel(o, s.drops > 1 ? VIEWS_AGAIN : VIEWS, viewNo(s), b);
+      if (view < 0) aim(o, shotOf(WORLD_SHOTS, shot)); else travel(o, s.drops > 1 ? VIEWS_AGAIN : VIEWS, view, b);
       break;
     case 'outro':
       o.lab = 0.55; o.wall = 0; o.stars = 1;
@@ -514,6 +514,8 @@ export class NixieDriver {
   private told: Story = Object.assign({}, STORY_AT_REST);
   private chapter: Story['chapter'] | '' = '';
   private shot = 0;
+  private view = -1;             // the view a long peak is in
+  private length: number | null = null; // the chapter's, as it was last told
   private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
   private face: Face = { now: 0, was: 0, mix: 1, blur: 0, hit: 0 };
   private struck = [1, 1, 1, 1, 1]; // how far each tube has struck, without the chapter's low glow
@@ -589,6 +591,8 @@ export class NixieDriver {
     this.scroll = this.drift = this.haze = 0;
     this.chapter = '';
     this.shot = 0;
+    this.view = -1;
+    this.length = null;
     this.way = this.pan = 1;
     this.far = this.toldP = 0;
     this.flashAt = -1e9;
@@ -618,7 +622,12 @@ export class NixieDriver {
     // back is a jump, and the picture goes there as to a new chapter.
     const back = this.far - live.beatsIn, same = this.chapter === live.chapter;
     // Another teller (a deck takes over, or falls silent) counts, and knows the length, in its own way: a jump as well.
-    const jump = same && (back > LOOP || back < -AHEAD || live.drops !== this.told.drops || live.source !== this.told.source);
+    // And so does another length (another deck, a corrected map): the chapter's progress is another then. With no beat left
+    // there is none: a scene that is leaving runs its chapter on past its end.
+    const length = live.beatsLeft ? live.beatsIn + live.beatsLeft : same ? this.length : null;
+    const longer = length !== null && this.length !== null && Math.abs(length - this.length) > 0.5;
+    this.length = length;
+    const jump = same && (back > LOOP || back < -AHEAD || longer || live.drops !== this.told.drops || live.source !== this.told.source);
     const turn = !same || jump, held = !turn && back > 0;
     Object.assign(this.told, live);
     if (held) {
@@ -635,8 +644,11 @@ export class NixieDriver {
     const off = live.beatsIn - ph, bar = off - inBar, most = turn ? 4 : held || !(live.beatsIn > this.heard) ? 0 : db;
     this.late += Math.max(-most, Math.min(most, Math.round(off) - off - this.late));
     this.lateBar += Math.max(-most, Math.min(most, Math.round(bar / 4) * 4 - bar - this.lateBar));
-    lookOf(s, variant, this.want, this.late, this.lateBar);
-    const shot = shotNo(s, variant), first = this.chapter === '', onHit = s.chapter === 'drop' && live.beatsIn < HIT;
+    // A view begins on its own line, or where the picture jumps to it; between the two nothing changes it
+    const view = viewNo(s);
+    if (turn || (view > this.view && s.beatsIn - FIRST_LOOK - view * STAY <= AHEAD)) this.view = view;
+    lookOf(s, variant, this.want, this.late, this.lateBar, this.view);
+    const shot = shotNo(s, variant, this.view), first = this.chapter === '', onHit = s.chapter === 'drop' && live.beatsIn < HIT;
     if (turn || shot !== this.shot) {
       const keys = turn ? LOOK_KEYS : CAMERA_KEYS;
       for (let i = 0; i < keys.length; i++) this.was[keys[i]] = L[keys[i]];
@@ -661,7 +673,7 @@ export class NixieDriver {
       // what burns in the sky and on the field goes out first; then the picture goes on
       const n = LOOK_KEYS[i], out = (n === 'word' || n === 'rows') && this.want[n] < this.was[n];
       // and on a cue into one of a long peak's views the word lights up last, when the camera is nearly there
-      const last = n === 'word' && !out && viewNo(s) >= 0;
+      const last = n === 'word' && !out && this.view >= 0;
       const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : last ? smooth(this.way * 3 - 2) : way;
       L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
     }
@@ -979,7 +991,7 @@ void main() {
   if (uNxFold > 1.0) off = mix(off, min(off, offWord(q - vec2(0.0, 0.10))), smoothstep(1.0, 1.3, uNxFold)); // where they hang over us, those before its fire as well
   vFade.x *= mix(1.0, mix(0.10, 1.0, smoothstep(0.015, 0.085, off)), smoothstep(0.02, 0.08, th) * uNxFar.z);
   // the floor mirrors those that stand on it; as the ground closes over us its middle rises too, and their image goes little by little
-  if (uMir < 0.0) vFade.x *= mix(1.0 - step(0.02, th), 1.0 - smoothstep(0.08, 0.26, th), smoothstep(1.0, 1.08, uNxFold));
+  if (uMir < 0.0) vFade.x *= mix(1.0 - step(0.02, th), 1.0 - smoothstep(0.075, 0.15, th), smoothstep(1.0, 1.08, uNxFold));
   // what cannot be seen goes out of the picture before it costs anything
   if (l.x <= 0.002 || vFade.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #else
