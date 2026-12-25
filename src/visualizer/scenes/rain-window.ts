@@ -616,7 +616,7 @@ export class RainWindow extends Base {
     if (a.onKick) this.glass.water.knock(0.10 * int);
     if (stab > 0) this.glass.water.knock(0.05 * stab);
     this.dripDue += beats * (story.chapter === 'breakdown' ? 0.5 : 0.25);
-    if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen), this.hand > 0); }
+    if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen)); }
     this.glass.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 0.6 : 0.4);   // some always land, on the best of days
     this.glass.uShake.value = Math.min(1, a.kick * int + 0.6 * this.lit);
     this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm

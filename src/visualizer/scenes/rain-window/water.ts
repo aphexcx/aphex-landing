@@ -24,6 +24,8 @@ export class Water {
   vx = new Float32Array(DROPS); long = new Float32Array(DROPS); shake = new Float32Array(DROPS); feed = new Float32Array(DROPS);
   /** The wind on it, 0 to 1: out in the storm a gust tears the drops off, down and aside, and the glass is clear for a while. */
   blow = 0;
+  /** There is a hand on the glass under the word: none of the word's own drops runs over it, they would wash its fingers away. */
+  hand = false;
   /** What was wiped since the last flush: x0, y0, x1, y1, half width, age in seconds. */
   wipes = new Float32Array(WIPES * 6);
   wiped = 0;
@@ -180,10 +182,10 @@ export class Water {
   knock(share: number): void {
     for (let i = 0; i < this.n; i++) if (this.v[i] === 0 && this.r[i] > this.crit[i] * 0.72 && this.rnd() < share) this.v[i] = 0.05;
   }
-  /** The word drips: a drop hangs at a lower edge of one of its first `strokes` and runs. Before there is one it runs from anywhere. Over the hand (`hand`: there is one) none does: it would wash the fingers away. */
-  drip(strokes: number, hand = false): void {
+  /** The word drips: a drop hangs at a lower edge of one of its first `strokes` and runs. Before there is one it runs from anywhere. */
+  drip(strokes: number): void {
     const from = LEDGES.filter(function (l) { return l[3] < strokes; }), e = from.length ? from[Math.floor(this.rnd() * from.length)] : [-POST, POST, lerp(1, BAR, this.rnd())], x = lerp(e[0], e[1], this.rnd()), y = e[2] - 0.012;
-    if (!hand || x < HAND_WIDE[0] || x > HAND_WIDE[1]) this.gather([x, y]);
+    if (!this.hand || x < HAND_WIDE[0] || x > HAND_WIDE[1]) this.gather([x, y]);
   }
   /** Water runs together at a place of the glass until a drop of it lets go. */
   gather(at: number[]): void {

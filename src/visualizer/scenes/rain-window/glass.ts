@@ -728,8 +728,9 @@ export class Glass implements Part {
     this.pressed = hand > 0 ? Math.max(this.pressed, hand) : 0;
     this.uniforms.uSkin.value.set(this.pressed, this.pressed > 0 ? c01(-0.42 * Math.log(hand / this.pressed)) : 0);
     // once it is there its water gathers, and now and then a drop of it runs, the first ones from the heel
+    w.hand = hand > 0;
     if (hand < 0.75) this.weep = this.wept = 0;
-    else { this.weep -= n.beats; if (this.weep <= 0) { this.weep = this.wept < 1 ? 2 : 7; w.gather(HAND_LEDGES[this.wept++ % HAND_LEDGES.length]); } }
+    else if (n.f.audio.onBeat && --this.weep <= 0) { this.weep = this.wept < 1 ? 2 : 7; w.gather(HAND_LEDGES[this.wept++ % HAND_LEDGES.length]); }
 
     // the sun warms the glass within half a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
     const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) : 0;
