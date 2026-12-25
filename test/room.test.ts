@@ -82,10 +82,16 @@ const STARTS: { name: string; under: number[] }[] = [
   { name: 'a hop 38 dB short', under: [38] },
   { name: 'half a second of silence', under: new Array(47).fill(Infinity) },
 ];
-for (const s of STARTS) test('room: the sound comes back with ' + s.name + ': the kick is held within 2 s of it, and stays', function () {
-  const ear = hear(new RoomPulse(), [ROOM]);
-  ear.broke();
-  for (const under of s.under) ear.hop(HOP, e(LOUD - under), e(LOUD - under), 1);
+for (const s of STARTS) test('room: the sound comes back with ' + s.name + ': the kick is held within 2 s of it, and stays; a held bass is none', function () {
+  const back = function (): RoomPulse {
+    const ear = hear(new RoomPulse(), [ROOM]);
+    ear.broke();
+    for (const under of s.under) ear.hop(HOP, e(LOUD - under), e(LOUD - under), 1);
+    return ear;
+  };
+  const held = back();
+  for (let i = 0; i < 1000; i++) { held.hop(HOP, e(LOUD), e(LOUD), 1); assert.ok(!held.kick, 'a held bass, ' + (i * HOP).toFixed(1) + ' s after it'); }
+  const ear = back();
   hear(ear, [{ secs: 2, fall: 3, swell: 3 }]);
   for (let at = 2; at < 15; at += 0.5) { assert.ok(ear.kick, at + ' s after it'); hear(ear, [{ secs: 0.5, fall: 3, swell: 3 }]); }
 });
