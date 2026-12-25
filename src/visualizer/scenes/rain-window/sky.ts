@@ -228,8 +228,8 @@ vec3 skyAt(vec2 q) {
     float seen = sunSeen() * sunFree(), over = mix(b2.y, f2.y, k2), thin = mix(b2.x, f2.x, k2);
     col += uSunC * sun * k1 * (seen * glareOf(ds) + (1.0 - seen) * over * exp(-ds * 13.0) * (0.10 + 1.1 * thin * thin) + 1.3 * over * (1.0 - over) * exp(-ds * 7.5));
   }
-  float lifts = smoothstep(0.20, 0.42, day) * (1.0 - smoothstep(0.50, 0.72, day));
-  col += uHaze * mix(0.55, 1.9, lifts) * (1.0 - day) * exp(-sq((q.y - 0.012) * mix(26.0, 13.0, lifts)));   // the slit of light under the storm: when it leaves, there first it is bright
+  float lifts = smoothstep(0.20, 0.42, day) * (1.0 - smoothstep(0.50, 0.72, day)) * smoothstep(0.02, 0.25, sun);
+  col += uHaze * mix(0.55, 1.9, lifts) * (1.0 - day) * exp(-sq((q.y - 0.012) * mix(26.0, 13.0, lifts)));   // the slit of light under the storm; as it leaves, there first it gets bright
   float hang = fbm(vec2(q.x * 7.0 + q.y * 2.2 + uAir.w * 6.0, q.y * 0.8)) * smoothstep(0.32, 0.02, q.y);   // far rain hangs from the clouds
   col = mix(col, vec3(0.085, 0.10, 0.12) + uBolt.z * 0.12, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
   return col + cloudWord(q) * WORD_BEHIND;

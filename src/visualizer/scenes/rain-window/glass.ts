@@ -572,7 +572,7 @@ void main() {
   vec3 d = ray(scr); float beam = 0.0;
   if (uFind > 0.0) {
     // it stands in the room, from the glass down to the picture: how far off its middle we look past it, and how far up it (0 the picture, 1 the glass)
-    vec3 v = unit(d), b = normalize(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
+    vec3 v = unit(d), b = unit(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
     float sn = max(length(n), 0.05), side = dot(o, n) / (sn * uBeam.w), x = (dot(b, o) - dot(v, b) * dot(v, o)) / (sn * sn) * -b.z / uBeam.z;
     if (abs(side) < 1.7 && x > 0.0 && x < 2.6) {
       // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air

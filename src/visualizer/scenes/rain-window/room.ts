@@ -103,7 +103,7 @@ void main() {
   // the frame lies on it, and the one ray on both
   vec4 lies = top > 0.0 ? framed(vP) : vec4(1.0, 1.0, 1.0, 0.0);
   float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1) * lies.z * (1.0 - 0.8 * min(lies.w, 1.0));
-  vec3 col = varnished(n, v, base, rough, 0.045, ao * lies.x, sun, past(vP, toFire(vP), 0.10) * lies.y, day), found = uSunC * lies.w * 2.0, from = normalize(RAY);
+  vec3 col = varnished(n, v, base, rough, 0.045, ao * lies.x, sun, past(vP, toFire(vP), 0.10) * lies.y, day), found = uSunC * lies.w * 2.0, from = unit(RAY);
   col += base * found * max(dot(n, from), 0.0) + found * glint(n, v, from, rough) * fresnel(dot(unit(from + v), v), 0.045);
   // the dust in the light that comes at us over it
   col += dust * 0.085 * edgeOn(flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
