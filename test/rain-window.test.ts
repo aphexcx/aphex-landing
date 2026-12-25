@@ -10,14 +10,24 @@
 // Every track here is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as THREE from 'three';
-import { AT_REST, Frame } from '../src/visualizer/scene';
+import { AT_REST, Frame, GLSL_COMMON } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
-import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, meadow, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+import { groundAt, LAKE } from '../src/visualizer/scenes/rain-window/contract';
+import { meadow } from '../src/visualizer/scenes/rain-window/land';
+import { area, Piece } from '../src/visualizer/scenes/rain-window/pieces';
+import { Stock } from '../src/visualizer/scenes/rain-window/stock';
 
 type U = { [name: string]: { value: unknown } };
 interface Inside { w: U; glass: U; look: Look; water: Water; at: THREE.Vector3; struck: number; broke: number; shards: THREE.Mesh; uCloudWord: { value: THREE.Vector4 }; uBroke: { value: number }; best: number; clock: number }
-const inside = function (s: RainWindow): Inside { return s as unknown as Inside; };
+interface Parts { glass: Pick<Inside, 'water' | 'shards' | 'uBroke'> & { uniforms: U }; sky: Pick<Inside, 'uCloudWord'>; stock: Stock }
+/** The scene's own fields, and those of its parts that the tests look at. */
+const inside = function (s: RainWindow): Inside {
+  const p = s as unknown as Parts;
+  return Object.assign(Object.create(s), { glass: p.glass.uniforms, water: p.glass.water, shards: p.glass.shards, uBroke: p.glass.uBroke, uCloudWord: p.sky.uCloudWord }) as Inside;
+};
 const v4 = function (s: RainWindow, k: string): THREE.Vector4 { return inside(s).w[k].value as THREE.Vector4; };
 const COLORS = { a: new THREE.Color('#eaf7ff'), b: new THREE.Color('#3fb6ff'), c: new THREE.Color('#1b2dff') };
 const DT = 1 / 60;
@@ -130,15 +140,34 @@ test('Rain Window: the first crack comes in the breakdown, the build cracks on, 
   }
 });
 
-test('Rain Window: the cracks and the shards are one pattern: every side of a shard is a crack, and the first crack crosses the pane', function () {
-  const f = fracture(), key = function (a: number[], b: number[]): string { return [a, b].map(function (q) { return q[0].toFixed(4) + ',' + q[1].toFixed(4); }).sort().join('|'); };
-  const lines = new Set(f.cracks.map(function (c) { return key([c[0], c[1]], [c[2], c[3]]); }));
-  let sides = 0, cut = 0;
-  f.shards.forEach(function (t) { let own = 0; t.forEach(function (q, i) { const e = t[(i + 1) % 3]; if (lines.has(key(q, e)) || (Math.hypot(q[0], q[1]) > 9.5 && Math.hypot(e[0], e[1]) > 9.5)) own++; }); sides += own; if (own === 2) cut++; assert.ok(own >= 2, 'at most the one cut through a piece is no crack'); });
-  assert.ok(f.shards.length > 150 && sides > 2 * f.shards.length - 1 && cut > 0);
-  const early = f.cracks.filter(function (c) { return c[4] < 0.14; });
-  assert.ok(Math.max.apply(null, early.map(function (c) { return c[2]; })) - Math.min.apply(null, early.map(function (c) { return c[2]; })) > 8, 'it runs across the glass');
-  f.cracks.forEach(function (c) { assert.ok(c[4] >= 0 && c[4] <= 0.965, 'all are through at the drop: ' + c[4]); });
+test('Rain Window: the pieces are what the cracks cut, each pane breaks by itself, and the first crack crosses the pane', function () {
+  const f = fracture(), key = function (a: number[], b: number[]): string { return [a, b].map(function (q) { return q[0].toFixed(5) + ',' + q[1].toFixed(5); }).sort().join('|'); };
+  const lines = new Set<string>();
+  f.cracks.forEach(function (c) { c.way.forEach(function (q, i) { if (i) lines.add(key(c.way[i - 1], q)); }); });
+  // each pane's wood, from the pieces that touch it
+  const box = [0, 1, 2, 3, 4, 5].map(function (n) { const all = f.pieces.filter(function (p) { return p.pane === n; }).reduce(function (o: number[][], p) { return o.concat(p.edge); }, []), x = all.map(function (q) { return q[0]; }), y = all.map(function (q) { return q[1]; }); return [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)]; });
+  const onWood = function (b: number[], p: number[], q: number[]): boolean { return b.some(function (w, i) { const k = i < 2 ? 0 : 1; return Math.abs(p[k] - w) < 1e-6 && Math.abs(q[k] - w) < 1e-6; }); };
+  box.forEach(function (b, n) {
+    const whole = (b[1] - b[0]) * (b[3] - b[2]), sum = function (l: Piece[]): number { return l.filter(function (p) { return p.pane === n; }).reduce(function (s, p) { return s + area(p.edge); }, 0); };
+    assert.ok(Math.abs(sum(f.pieces) - whole) < 1e-6 * whole, 'pane ' + n + ': its pieces fill it, with no hole and none twice');
+    if (n === 0) assert.ok(Math.abs(sum(f.standing) - whole) < 1e-6 * whole, 'and so do those that still stand in it');
+  });
+  f.standing.forEach(function (p) { p.edge.forEach(function (q, i) { const e = p.edge[(i + 1) % p.edge.length]; assert.ok(lines.has(key(q, e)) || onWood(box[0], q, e), 'every side of a piece that stands in the struck pane is a crack or the wood'); }); });
+  // at the drop some of them break once more: the most of what flies is still what the cracks have cut
+  let own = 0, sides = 0;
+  f.pieces.filter(function (p) { return p.pane === 0; }).forEach(function (p) { p.edge.forEach(function (q, i) { const e = p.edge[(i + 1) % p.edge.length]; sides++; if (lines.has(key(q, e)) || onWood(box[0], q, e)) own++; }); });
+  assert.ok(f.standing.length > 40 && f.pieces.length > 100 && own > 0.85 * sides, f.standing.length + ' stand, ' + f.pieces.length + ' fly, ' + (own / sides).toFixed(2));
+  // wood stops a crack: each lies in one pane; and but for the struck one a pane has a few, late
+  const count = [0, 0, 0, 0, 0, 0];
+  f.cracks.forEach(function (c) {
+    const n = box.findIndex(function (b) { return c.way.every(function (q) { return q[0] > b[0] - 1e-6 && q[0] < b[1] + 1e-6 && q[1] > b[2] - 1e-6 && q[1] < b[3] + 1e-6; }); });
+    assert.ok(n >= 0, 'no crack runs through the wood');
+    count[n]++;
+    c.when.forEach(function (w, i) { assert.ok(w >= (n ? 0.6 : 0) && w <= 0.965 && (!i || w >= c.when[i - 1] - 1e-9), 'all are through at the drop, and none runs back: ' + w); });
+  });
+  assert.ok(count.slice(1).every(function (n) { return n <= 3; }), 'the other panes: ' + count);
+  const first = f.cracks.filter(function (c) { return c.when[0] === 0 && c.when[c.when.length - 1] < 0.14; }).map(function (c) { return c.way[c.way.length - 1]; });
+  assert.ok(first.length === 2 && first.every(function (q) { return onWood(box[0], q, q); }) && Math.hypot(first[0][0] - first[1][0], first[0][1] - first[1][1]) > 8, 'the first runs across the glass, from wood to wood');
 });
 
 test('Rain Window: lightning strikes here and there: on a bar line, never in a phrase\'s first bar, at most twice in sixteen beats, never in the sun', function () {
@@ -343,11 +372,17 @@ test('Rain Window: an outro can be held: ten minutes in it is lit, moving, and i
   }
 });
 
-test('Rain Window: every blade, flower and leaf stands on land, and the meadow is the same each time', function () {
-  const a = meadow(), b = meadow();
-  assert.deepEqual(a, b);
-  assert.ok(a.length > 8000 && a.length < 24000, 'cards: ' + a.length);
-  a.forEach(function (c, i) { assert.ok(c.every(Number.isFinite)); if (i) assert.ok(c[2] <= a[i - 1][2], 'the far ones first'); });
+test('Rain Window: every blade and flower stands on the ground, and none but the reeds in the water', function () {
+  const all = meadow(), REEDS = 9;
+  assert.ok(all.length > 100000 && all.length < 400000, 'plants: ' + all.length);
+  let bad = '', reeds = 0;
+  for (const c of all) {
+    const ground = groundAt(c[0], c[2]);
+    if (c[3] === REEDS) reeds++;
+    if (!c.every(Number.isFinite) || Math.abs(c[1] - ground) > 0.06 || (c[3] !== REEDS && ground < LAKE)) { bad = c.join(' ') + ', the ground ' + ground; break; }
+  }
+  assert.equal(bad, '');
+  assert.ok(reeds > 100 && reeds < all.length / 20, 'reeds: ' + reeds);
 });
 
 test('Rain Window: the rain on the glass never stands still: played from its first beat through a storm of minutes, drops keep landing and running', function () {
@@ -700,6 +735,55 @@ test('Rain Window: by ear alone the fire takes the beat, few kicks as are heard;
   assert.equal(written(q), 1);
   q.play('groove', 16, 0, { into: 10, len: 64, dropAhead: 240 });
   assert.equal(written(q), 0, 'cued back to the groove');
+});
+
+// ---- One pixel that is no number is, through the mipmaps and the bloom, a black picture
+test('Rain Window: no shader can hand out a pixel that is no number: what a triangle gives a pixel is taken inside it, and no power is taken of a hair under 0', function () {
+  const scene = new RainWindow(), all = new Set<THREE.ShaderMaterial>();
+  [scene.scene as THREE.Object3D].concat(scene.passScenes()).forEach(function (o) { o.traverse(function (q) { const m = (q as THREE.Mesh).material; if (m instanceof THREE.ShaderMaterial) all.add(m); }); });
+  assert.ok(all.size > 40, all.size + ' materials');
+  let handed = 0;
+  all.forEach(function (m) {
+    for (const glsl of [m.vertexShader, m.fragmentShader]) {
+      const code = glsl.replace(GLSL_COMMON, '').replace(/\/\/.*|\/\*[^]*?\*\//g, ''), loose = code.match(/(?<!centroid )\bvarying\b[^;]*;/), twice = code.match(/centroid\s+centroid/), bare = code.match(/\bpow\(\s*1\.0 - [^;]{0,40}/);
+      handed += (code.match(/centroid varying/g) || []).length;
+      assert.equal(loose && !/^varying vec2 vUv;$/.test(loose[0]) ? loose[0] : null, null, 'taken at the pixel\'s middle, maybe outside the triangle');
+      assert.equal(twice, null);
+      assert.equal(bare ? bare[0] : null, null, 'edgeOn() has an answer where rounding makes the cosine more than 1');
+    }
+  });
+  assert.ok(handed > 80, handed + ' declarations');
+});
+
+// ---- The files it is made of
+const FILES = 'live/rain-window/';
+test('Rain Window: every file it asks for is there, is credited with its source and its licence, and all of them together stay under 25 MB', function () {
+  const asked = (new RainWindow() as unknown as Parts).stock.files, there = fs.readdirSync(FILES).filter(function (f) { return f !== 'CREDITS.md'; }), credits = fs.readFileSync(FILES + 'CREDITS.md', 'utf8').split('\n');
+  assert.ok(asked.length > 10);
+  asked.forEach(function (f) { assert.ok(there.includes(f), f + ' is asked for and not there'); });
+  there.forEach(function (f) {
+    assert.ok(asked.includes(f), f + ' is there and nobody asks for it');
+    const row = credits.filter(function (l) { return l.startsWith('|') && l.includes('`' + f + '`'); });
+    assert.equal(row.length, 1, f + ' has its row in CREDITS.md');
+    assert.ok(/https:\/\/\S+/.test(row[0]) && /CC0|public domain/i.test(row[0]), f + ': its source and its licence');
+  });
+  const bytes = there.reduce(function (n, f) { return n + fs.statSync(FILES + f).size; }, 0);
+  assert.ok(bytes < 25e6, (bytes / 1e6).toFixed(1) + ' MB');
+});
+test('Rain Window: a file that cannot be had at first is asked for again; one that never comes fails the load and is named', async function () {
+  const waits: number[] = [], tries: { [url: string]: number } = {}, s = new Stock();
+  s.picture('a.webp'); s.model('b.gz', function () { /* */ });
+  const get = function (fail: (url: string, n: number) => boolean): (url: string) => Promise<Blob> {
+    return function (url) { tries[url] = (tries[url] || 0) + 1; return fail(url, tries[url]) ? Promise.reject(new Error('404')) : Promise.resolve(new Blob([])); };
+  };
+  // (node has no createImageBitmap: a picture that came stands for itself)
+  const g = globalThis as unknown as { createImageBitmap?: unknown };
+  g.createImageBitmap = function () { return Promise.resolve({ width: 1, height: 1 }); };
+  try {
+    await assert.rejects(s.load(get(function (url, n) { return url.endsWith('b.gz') || n < 3; }), function (sec) { waits.push(sec); return Promise.resolve(); }), /b\.gz could not be had/);
+  } finally { delete g.createImageBitmap; }
+  assert.deepEqual(Object.keys(tries).map(function (u) { return tries[u]; }), [3, 3]);
+  assert.deepEqual(waits.slice().sort(), [1, 1, 4, 4], 'it waits before it asks again');
 });
 
 test('Rain Window: past the first drop without its bang (a cue into the peak, a deck that takes over there) the word goes from the clouds to the glass in many frames, not in one', function () {

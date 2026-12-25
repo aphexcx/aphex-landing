@@ -9,6 +9,10 @@
 // page's own passes. Meanwhile the page shows its still logo. A scene that cannot be made ready is dropped
 // through the director, like one that fails in the show, and the others go on.
 //
+// A scene made of files (Scene.load) is fetched as the page opens and joins the round when every one of them is in; the
+// round waits for it, for LOAD_WAIT at most. So no show starts with a scene that is not whole, and one whose files
+// cannot be had goes the way of any other that cannot be made ready.
+//
 // The same round runs again whenever the GPU's state is new: after a restored context, and when the scene
 // targets come back of another kind (other samples or format: other pipelines).
 //
@@ -39,6 +43,8 @@ export interface WarmGpu {
 
 /** How long a round waits for programs compiling side by side before it draws the rest anyway (seconds). */
 export const COMPILE_WAIT = 10;
+/** How long a round waits for a scene's files (seconds). */
+export const LOAD_WAIT = 60;
 
 /** How far a round has come. */
 export interface Readiness {
@@ -48,50 +54,78 @@ export interface Readiness {
   ready: number;
   dropped: number;
   total: number;
+  /** The scenes whose files are still on their way; and the ones left out, each with why (as the opening page says it). */
+  fetching: string[];
+  left: string[];
 }
 
 export class Warmup implements Readiness {
   ready = 0;
   dropped = 0;
-  private cold: Scene[] = [];
+  left: string[] = [];
+  private cold: Array<{ s: Scene; since: number }> = [];   // compiling since
   private started = -1;   // when this round's compiles began; -1: not yet
+  private waiting: Scene[] = [];                           // for their files
+  private files = new Map<Scene, 'coming' | 'in' | 'lost'>();
+  private asked = -1;     // when the first round began: the files were asked for then
   private passes = true;  // the page's own passes are still to be drawn
 
   /** `show` is the director: its list is the one this round makes ready (read at each round's start). */
-  constructor(private show: { scenes: Scene[] }) { this.reset(); }
+  constructor(private show: { scenes: Scene[] }) {
+    show.scenes.forEach((s) => {
+      if (!s.load) return;
+      this.files.set(s, 'coming');
+      s.load().then(() => { if (this.files.get(s) === 'coming') this.files.set(s, 'in'); }, (e) => { this.lose(s, e); });
+    });
+    this.reset();
+  }
+  private lose(s: Scene, why: unknown): void {
+    if (this.files.get(s) !== 'coming') return;
+    this.files.set(s, 'lost');
+    console.error('the files of a scene could not be had', s.name, why);
+  }
 
   get total(): number { return this.show.scenes.length; }
-  get done(): boolean { return this.started >= 0 && !this.cold.length && !this.passes; }
+  get done(): boolean { return this.started >= 0 && !this.cold.length && !this.waiting.length && !this.passes; }
+  get fetching(): string[] { return this.waiting.filter((s) => this.files.get(s) === 'coming').map(function (s) { return s.name; }); }
 
   /** Everything cold again: a new round. */
   reset(): void {
-    this.cold = this.show.scenes.slice();
+    this.cold = [];
+    this.waiting = this.show.scenes.slice();
     this.started = -1;
     this.passes = true;
     this.ready = this.dropped = 0;
+    this.left = [];
   }
 
   /**
-   * One frame's work: in the first frame every scene's programs start compiling; from then on one scene is
-   * drawn a frame, the first in order whose programs are done (any of them once COMPILE_WAIT has passed);
-   * last, the page's own passes.
+   * One frame's work: in the first frame every scene's programs start compiling (a scene whose files are not in: in the
+   * frame they are); from then on one scene is drawn a frame, the first in order whose programs are done (any of them
+   * once COMPILE_WAIT has passed); last, the page's own passes.
    */
   step(now: number, gpu: WarmGpu): void {
     if (this.done) return;
-    if (this.started < 0) {
-      this.started = now;
-      this.cold = this.cold.filter((s) => this.attempt(s, gpu, function () { gpu.compile(s); return true; }));
-      return;
-    }
-    const late = now - this.started >= COMPILE_WAIT;
+    const first = this.started < 0;
+    if (first) this.started = now;
+    if (this.asked < 0) this.asked = now;
+    this.waiting = this.waiting.filter((s) => {
+      if (now - this.asked >= LOAD_WAIT) this.lose(s, 'not all in after ' + LOAD_WAIT + ' s');
+      const files = this.files.get(s);
+      if (files === 'coming') return true;
+      if (files === 'lost') this.out(s, gpu, 'its files could not be had');
+      else if (this.attempt(s, gpu, function () { gpu.compile(s); return true; })) this.cold.push({ s, since: now });
+      return false;
+    });
+    if (first) return;
     for (let i = 0; i < this.cold.length; i++) {
-      const s = this.cold[i];
+      const s = this.cold[i].s, late = now - this.cold[i].since >= COMPILE_WAIT;
       if (!late && !this.attempt(s, null, function () { return gpu.compiled(s); })) continue;
       this.cold.splice(i, 1);
       if (this.attempt(s, gpu, function () { return gpu.draw(s); })) this.ready++;
       return;
     }
-    if (!this.cold.length) {
+    if (!this.cold.length && !this.waiting.length) {
       this.passes = false;
       try { gpu.shared(); } catch (e) { console.error('the page\'s own passes could not be drawn', e); } // the show's frames say so
     }
@@ -104,12 +138,15 @@ export class Warmup implements Readiness {
       if (!gpu) return true; // it cannot say whether it compiled: drawing it will tell
       console.error('scene could not be made ready', s.name, e);
     }
-    if (!ok && gpu) {
-      console.error('scene dropped before it was shown', s.name);
-      this.dropped++;
-      gpu.drop(s);
-    }
+    if (!ok && gpu) this.out(s, gpu, 'it would not run');
     return ok;
+  }
+
+  private out(s: Scene, gpu: WarmGpu, why: string): void {
+    console.error('scene dropped before it was shown', s.name, why);
+    this.dropped++;
+    this.left.push(s.name + ' (' + why + ')');
+    gpu.drop(s);
   }
 }
 
@@ -226,8 +263,8 @@ export function showStarts(mode: Mode, asked: boolean, ready: boolean): boolean 
 /** What the intro says while the page sets up. */
 export function readyText(r: Readiness, asked: boolean): string {
   if (!r.done) {
-    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (asked ? ' · the show starts when they are' : '');
+    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') + (asked ? ' · the show starts when they are' : '');
   }
   return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
-    (r.dropped ? ' · ' + r.dropped + ' left out: ' + (r.dropped === 1 ? 'it' : 'they') + ' would not run' : '');
+    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '');
 }
