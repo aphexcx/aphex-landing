@@ -15,6 +15,8 @@ const BOXES = [
 ];
 /** Drops are of four kinds, small slow ones to big fast ones: metres a second, and how much of the wind they take. */
 const FALLS = [[5.2, 0.52], [6.4, 0.44], [7.6, 0.38], [8.8, 0.33]];
+/** Faster than this (m/s) no drop comes at us: it would be seen in no two places. */
+const MOST = 46;
 
 const DROP_VS = /* glsl */ `
 attribute vec4 aAt;           // where in its box (0..1), and a number of its own
@@ -94,11 +96,12 @@ void main() {
 export class Rain implements Part {
   outside: THREE.Object3D[];
   private uWay = { value: [] as THREE.Vector3[] };
-  private uFalls = { value: FALLS.map(function () { return new THREE.Vector3(0, -7, 0); }) };
+  private falls = FALLS.map(function () { return new THREE.Vector3(0, -7, 0); });   // how each kind falls in the world; and as we see it, who move
+  private uSeen = { value: FALLS.map(function () { return new THREE.Vector3(0, -7, 0); }) };
   private uRain = { value: 0 };
   private uSlant = { value: new THREE.Vector2() };
-  private way = 0;           // how far we had flown on the frame before (uAloft.y), and how fast we fly (m/s)
-  private flies = 0;
+  private stood = new THREE.Vector3();   // where we stood on the frame before; how fast we go (m/s)
+  private goes = new THREE.Vector3();
 
   constructor(private kit: Kit) {
     const all = BOXES.reduce(function (n, b) { return n + b.count; }, 0), g = quads(all, { aAt: 4, aBox: 2 });
@@ -110,23 +113,26 @@ export class Rain implements Part {
     });
     g.instanceCount = all;
     const how = Object.assign({}, OVER, { depthTest: true, depthWrite: false });
-    const drops = mesh(g, mat(kit, DROP_VS, DROP_FS, { uBox: { value: BOXES.map(function (b) { return new THREE.Vector4(b.size[0], b.size[1], b.size[2], b.from); }) }, uWay: this.uWay, uFalls: this.uFalls, uRain: this.uRain }, how), 10);
+    const drops = mesh(g, mat(kit, DROP_VS, DROP_FS, { uBox: { value: BOXES.map(function (b) { return new THREE.Vector4(b.size[0], b.size[1], b.size[2], b.from); }) }, uWay: this.uWay, uFalls: this.uSeen, uRain: this.uRain }, how), 10);
     this.outside = VEILS.map((v) => mesh(new THREE.PlaneGeometry(2, 2), mat(kit, VEIL_VS, VEIL_FS, { uVeilAt: { value: new THREE.Vector2(v[0], v[1]) }, uSlant: this.uSlant }, how), 10)).concat([drops]);
   }
-  enter(): void { this.way = this.flies = 0; for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
+  enter(): void { this.goes.set(0, 0, 0); this.stood.copy(this.kit.outside.position); for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
   update(n: Now): void {
     const rain = c01(n.look.rain), t = n.clock, seen = rain > 0.01;
-    for (const o of this.outside) o.visible = seen;
+    this.outside.forEach(function (o, i) { o.visible = seen && (i >= VEILS.length || n.look.aloft < 0.4); });   // (up there no veil hangs)
     if (!seen) return;
     // the gusts: they lean it over, and let it stand up again
     const gust = 0.72 + 0.26 * Math.sin(t * 0.83) * Math.sin(t * 0.37 + 1) + 0.22 * Math.sin(t * 1.9 + 2 * Math.sin(t * 0.5)), wind = n.wind * gust;
-    // up in the storm the wind takes all of it, and we fly into it a little: with the beat, as the way we fly goes
-    const up = c01((n.look.aloft - 0.2) / 0.5), way = (this.kit.shared.uAloft.value as THREE.Vector4).y;
-    if (n.dt > 0) this.flies += (Math.max(0, Math.min(12, (way - this.way) / n.dt * 70)) - this.flies) * (1 - Math.exp(-n.dt * 12));
-    this.way = way;
+    // we fly into it: over the land as fast as the land goes away under us, up in the storm as fast as a drop can still be seen
+    // (with the beat, as we fly). What a drop's streak is, is its fall and our way together: so they come at us from where we go
+    const up = c01((n.look.aloft - 0.2) / 0.5), pace = this.kit.shared.uPace.value as THREE.Vector4, here = this.kit.outside.position, g = this.goes;
+    if (n.cut || n.dt <= 0) g.set(0, 0, 0); else { const k = 1 - Math.exp(-n.dt * 12); g.x += ((here.x - this.stood.x) / n.dt - g.x) * k; g.y += ((here.y - this.stood.y) / n.dt - g.y) * k; g.z += ((here.z - this.stood.z) / n.dt - g.z) * k; }
+    this.stood.copy(here);
+    const fast = Math.hypot(g.x, g.y, g.z), slow = Math.min(1, MOST / Math.max(fast, 1)), flies = n.look.aloft * MOST * (1 - Math.exp(-pace.y / 1.5)), more = Math.max(0, flies - fast * slow), l = Math.hypot(1, pace.z);
     for (let k = 0; k < 4; k++) {
-      const v = this.uFalls.value[k].set(wind * FALLS[k][1], -FALLS[k][0], wind * FALLS[k][1] * 0.4);
-      if (up > 0) v.set(lerp(v.x, 2 + wind * (0.35 + FALLS[k][1]), up), lerp(v.y, v.y * 0.95, up), lerp(v.z, 1 + this.flies, up));
+      const v = this.falls[k].set(wind * FALLS[k][1], -FALLS[k][0], wind * FALLS[k][1] * 0.4);
+      if (up > 0) v.set(lerp(v.x, 1 + wind * (0.15 + FALLS[k][1]), up), v.y - more * pace.z / l, v.z + more / l);
+      this.uSeen.value[k].set(v.x - g.x * slow, v.y - g.y * slow, v.z - g.z * slow);
       for (let b = 0; b < 3; b++) {
         const w = this.uWay.value[b * 4 + k], s = BOXES[b].size;
         w.set((w.x + v.x * n.dt) % s[0], (w.y + v.y * n.dt) % s[1], (w.z + v.z * n.dt) % s[2]);

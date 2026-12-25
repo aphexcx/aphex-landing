@@ -1,52 +1,55 @@
-// Rain Window: a storm clears, and comes back. One window and one lake behind it (Frame.story, story.ts); lookFor() below is
-// the whole story, one state per chapter, each of which can hold:
+// Rain Window: a storm, a word and a hand on a misted window, the day that comes, and the storm again. One window and one lake
+// behind it (Frame.story, story.ts); lookFor() below is the whole story as numbers, camera.ts where we stand in it:
 //
-//   intro      we are out in the storm: low black clouds, rain on the lake, lightning inside the clouds
-//   groove     we stand behind the window. Rain hits the glass and runs down it; the word is still small, out in the clouds
-//   breakdown  right up to the glass, quiet: the water on it is the picture, the world behind it only a blur. In the first one
-//              a finger writes APHEX in the mist, a stroke with each stab of the synth (penLeast, penMost)
-//   build      it gets brighter: the rain thins, the mist lifts, the clouds tear
-//   drop       the sun comes through the letters, as wide as the screen; the first time one ray finds the picture on the sill
-//   peak       sunlight spills into the room and swells with the beat; after the second drop it is a beautiful day
-//   outro      and it stays one, with the window open
+//   intro        in the storm's clouds; down out of them over the lake, and back, until the wet glass is between us and it
+//   groove       behind the window. Rain hits the glass and runs down it; the word is still small, out in the clouds
+//   breakdown 1  back until the whole window is seen, and to the glass: fog, wind and rain. A finger writes APHEX in the mist, a stroke
+//                with each stab of the synth (penLeast, penMost); then, slowly, a hand is there under it (press)
+//   drop 1       into the word, until it fills the picture: and lightning. The storm goes on through the peak; the mist takes the hand
+//   breakdown 2  THE REVEAL (way.ts): it clears, and we draw back from the right: the cups and the pot on the sill; then the
+//                photograph, and one ray of sun finds it; the sun burns the mist away and lays the word on the wood
+//   drop 2       out of the open day into the word, and the sun right into the lens. The peak is the beautiful day
+//   drop 3       the clouds have gathered (gathering), the window has cracked, a step on every beat (crackFor): it breaks outwards in a
+//                flash of lightning, and we go after it, up into the storm, faster and faster, and stay there to the end
+//   outro        with fewer drops: the day stays fair, with the window open
 //
-// The weather is one number (dayFor): 0 the storm, 1 the beautiful day. It only gets better, until a THIRD drop is on its way
-// (FINALE): then the clouds gather again (gathering), the window cracks, a step on every beat (crackFor), and the drop breaks
-// it. We go out through the pieces and up into the storm, and stay there to the end. With fewer drops the day stays fair.
+// Until the first drop is long past nothing of what stands on the sill is in the picture. The weather is one number (dayFor): 0 the
+// storm, 1 the beautiful day; it only gets better, until the THIRD drop is on its way (FINALE). A track with one drop has its reveal
+// in that drop's peak; the microphone, which cannot know what comes, after 56 beats of it.
 //
 // What answers the music: in a breakdown and a build each stab of the synth (Stabs hears them one by one): lightning while
 // they are slow, and always the lamps across the lake, a glow that travels in the clouds, and the FIRE. That one burns in the
 // room, just off the picture (uFireAt, uFire; fireOn() is its light on anything); in a groove it flares with the kick.
 //
-// How it is made: this file has the story, the camera, the weather, the lightning, the music's answers and the light that all
-// share (WORLD). What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
+// How it is made: this file has the story, the weather, the lightning, the music's answers and the light that all share (WORLD).
+// What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
 // - outside, in metres, with an eye and a sun of its own (the picture `view`): the sky and the far shore (sky.ts), the lake (lake.ts),
 //   the ground, the grass and the pier (land.ts, grass.ts, pier.ts), the tree with its swing (tree.ts), leaves (leaves.ts), rain (rain.ts)
-// - the glass over it (glass.ts, water.ts, writing.ts): drops that land, meet and run, each bends the view as a lens does; the mist,
-//   where a drop and the finger have wiped it away; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
+// - the glass over it (glass.ts, water.ts, writing.ts, hand.ts): drops that land, meet and run, each bends the view as a lens does; the
+//   mist, where a drop, the finger and the hand have cleared it; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
 // - the room before it (room.ts, joinery.ts, curtains.ts, lit by indoors.ts) and the picture on the sill (photo.ts): a photograph of
 //   the place outside, taken in the scene itself, once
-// - and what whirls round us up in the storm (air.ts)
+// - what comes at us with the wind up in the storm (air.ts); and the lens we look through, which the sun shines into (lens.ts)
 // The files they are made of are in live/rain-window/ and come through stock.ts; load() ends when every one is in.
-
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Base, ease, mod, pageRenderer, persp } from './kit';
-import { CameraWay, poseFor } from './rain-window/camera';
-import { ADD, BAR, BLOW, c01, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
+import { CameraWay, metresAt, poseFor } from './rain-window/camera';
+import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
 import { Air } from './rain-window/air';
 import { Glass } from './rain-window/glass';
 import { Lake } from './rain-window/lake';
 import { Land } from './rain-window/land';
 import { Leaves } from './rain-window/leaves';
+import { Lens } from './rain-window/lens';
 import { Photo, PICTURE } from './rain-window/photo';
 import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { climbAt, downAt, fewBeats, FINALE, gathering, PHOTO_AT, revealFor } from './rain-window/way';
+import { bendAt, climbAt, downAt, FASTEST, fewBeats, FINALE, gathering, headingAt, highAt, INTO, PHOTO_AT, revealFor, speedFor, UNIT } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -112,7 +115,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   }
 }
 
-export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
+export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
   o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
@@ -123,14 +126,14 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
     o.rain = 1; o.wind = 1; o.blaze = 0.2; o.aloft = downAt(p); o.whirl = 0.55; o.cloud = ease((p - 0.44) / 0.16);
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up to the moment the ray falls
-    const few = fewBeats(s), u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
+    const u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(1.12 * u)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
     o.burn = lerp(1, 0.3, ease(u)) * (1 - falls);          // the drop's strike sets the word alight, and it burns until the sun takes it over
     o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.52, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
     o.sun = lerp(0.36 * Math.pow(u, 1.5), 0.76, falls); o.ray = lerp(0.5 * u * u, 0.8, falls); o.shaft = lerp(0.10 * u, 0.9, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u);
     o.find = falls * (1 - ease((r - 1.1) / 0.4));
-    if (s.chapter === 'outro') { o.rain = 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
+    if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
   } else if (s.chapter === 'breakdown') {
@@ -237,7 +240,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
     if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.85, bolt: true };
     return bar === 4 - near && hash(beat * 1.9) > 0.14 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
   }
-  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.8, bolt: true } : null;
+  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.74, bolt: true } : null;
   if (bar !== first) return null;
   if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.6, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
@@ -331,6 +334,9 @@ uniform vec2 uArcs;    // how deep in them it is, and what makes strikeAt() 1 ri
 uniform vec4 uFlick;     // between the strikes it flickers far off in the clouds: where, how bright, how wide
 uniform vec3 uZenith, uHaze, uSunC, uLand, uGlow; // the hour's colours: high sky, horizon, sun, land, the word
 uniform vec4 uAloft;  // how high we are (0 the ground, 1 in the clouds), the way flown there, how far the window has cracked, how whole it is
+uniform vec4 uFly;    // THE FLIGHT through the storm (a unit is a hundred metres): where we are in it, and which way we head
+uniform vec4 uPace;   // how far we have flown, how fast we fly (units a second), how steeply we climb (up for each unit ahead), how much we turn on each unit
+uniform vec3 uGoes;   // how fast the camera goes in the room's own space (units a second)
 #define WORD vec3(0.0, ${WORD_Y.toFixed(3)}, ${WORD_W.toFixed(3)})
 #define SHEET vec2(${SHEET[0].toFixed(3)}, ${SHEET[1].toFixed(3)})
 #define WIN vec4(${WIN.map(function (x) { return x.toFixed(3); }).join(', ')})
@@ -407,7 +413,11 @@ varying vec2 vP; varying vec3 vL;
 void main() {
   // (where two pieces of the line meet each gives way to the other: added up, every joint was a bright dot)
   float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5), k = max(min(2.5 * vL.y, 0.5 * vL.x), 1e-6);
-  float ends = smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x), past = mix(1.0, smoothstep(0.05, 0.75, textureLod(uClouds, gl_FragCoord.xy / uRes, 0.0).a), smoothstep(0.50, 0.60, uAloft.x));
+  float ends = smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x), past = 1.0;
+  if (uAloft.x >= 0.46) {                                // (four of its dots: one alone is noise)
+    vec2 at = gl_FragCoord.xy / uRes, e = 1.0 / vec2(textureSize(uClouds, 0));
+    past = smoothstep(0.05, 0.75, 0.25 * (textureLod(uClouds, at + e, 0.0).a + textureLod(uClouds, at - e, 0.0).a + textureLod(uClouds, at + vec2(e.x, -e.y), 0.0).a + textureLod(uClouds, at + vec2(-e.x, e.y), 0.0).a));
+  }
   // white in its middle, the palette's light round it
   vec3 c = vec3(1.0) * smoothstep(1.2, 0.4, d) * 10.0 + boltC(0.5) * exp(-d * 0.75) * smoothstep(6.5, 4.0, d);
   gl_FragColor = vec4(c * ends * past * vL.z, 0.0);
@@ -436,12 +446,16 @@ export class RainWindow extends Base {
   private want: Look = Object.assign({}, this.look);
   private eye = new CameraWay();
   private reveal = 0;        // how far the second round's reveal is (revealFor): it does not go back unless the decks do
+  private from: number | undefined;   // and how far it was as this chapter began (none: a cue brought us into the round)
   private penSeen = 0;       // how much is written, as the camera follows it
   private hand = 0;          // how much of the hand on the glass is there
   private whole = true;      // the window, on the frame before
   private broke = 99;        // seconds since the window broke
-  private way = 0;           // how far we have flown through the clouds, and what whirls there has turned
-  private turned = 0;
+  private way = 0;           // how far we have flown through the clouds (units, sky.ts), how fast now (m/s), and where that has brought us
+  private fast = 0;
+  private place = new THREE.Vector3();
+  private streams = 0;       // how far what flies there has come at us (m)
+  private stood = new THREE.Vector3();   // where the camera stood on the frame before
   private at = new THREE.Vector3(0, 0, 12);
   private told: Story = Object.assign({}, STORY_AT_REST);
   private was: Chapter | null = null;
@@ -455,7 +469,6 @@ export class RainWindow extends Base {
   private struck = 99;       // seconds since the lightning, and what it was
   private strike: Strike = { near: 0, gain: 0, bolt: false };
   private boltSeed = 1;
-  private dripDue = 0;
   private stabs = new Stabs();
   private stab = 99;         // seconds since a stab of the synth, how many there were, and beats without one in this breakdown
   private heard = 0;
@@ -472,7 +485,7 @@ export class RainWindow extends Base {
   private w = {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
     uStab: { value: new THREE.Vector4() }, uRollAt: { value: 0 }, uFireAt: { value: new THREE.Vector3() }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
-    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uFlick: { value: new THREE.Vector4(0, 0.1, 0, 1) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uFlick: { value: new THREE.Vector4(0, 0.1, 0, 1) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) }, uFly: { value: new THREE.Vector4() }, uPace: { value: new THREE.Vector4() }, uGoes: { value: new THREE.Vector3() },
     uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
@@ -505,7 +518,8 @@ export class RainWindow extends Base {
   private photo = new Photo(this.kit, this.glass.uniforms);
   private rain = new Rain(this.kit);
   private leaves = new Leaves(this.kit, this.glass.uniforms, this.view.texture);
-  private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.rain, this.leaves, this.glass, this.inside, this.photo];
+  private lens = new Lens(this.kit, this.glass.uniforms, this.view.texture, this.glass.uCentre);
+  private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.rain, this.leaves, this.glass, this.inside, this.photo, this.lens];
   private room = new THREE.Group();   // all that stands on our side of the glass
 
   private bolt: THREE.Mesh;
@@ -550,13 +564,15 @@ export class RainWindow extends Base {
     this.was = null;
     this.best = 0;
     this.hit = this.ring = this.broke = 99;
-    this.clock = this.drift = this.dripDue = this.way = this.turned = this.toldDrops = 0;
+    this.clock = this.drift = this.way = this.fast = this.streams = this.toldDrops = 0;
+    this.place.set(0, 0, 0);
     this.hitBy({ near: 0, gain: 0, bolt: false }, 1);
     this.struck = this.farOff = 99; this.farSeed = 1;
+    this.crackBeat = NaN;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
     this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.shown = 0;
-    this.eye = new CameraWay();
+    this.eye = new CameraWay(); this.from = undefined;
     this.given.fill(0); this.half.fill(0); this.lights.fill(0);
     this.wet = 0; this.blown = 0;
     for (const p of this.parts) if (p.enter) p.enter();
@@ -570,23 +586,31 @@ export class RainWindow extends Base {
     const story = this.tell(f.story), first = this.snap;
     this.snap = false;
     const again = story.chapter === 'drop' && this.was === 'drop' && story.beatsIn < 1.5 && this.hit > 8;   // cued back to its beginning
-    const cut = first || again || (story.chapter === 'drop' && (this.was !== 'drop' || story.drops !== this.toldDrops));
+    // (cued into the middle of the third drop from a window that stands: no cut, we go through it and up after the others)
+    const late = !first && this.whole && story.chapter === 'drop' && story.drops === FINALE && story.beatsIn > 1;
+    const cut = first || again || (!late && story.chapter === 'drop' && (this.was !== 'drop' || story.drops !== this.toldDrops));
     this.hit = cut && story.chapter === 'drop' ? story.beatsIn : Math.min(99, this.hit + beats);
 
     // ---- The look of the chapter, gliding; until the clouds gather for the finale the weather never gets worse
     const jump = first || story.chapter !== this.was || story.drops !== this.toldDrops || Math.abs(story.beatsIn - this.into - beats) > 1, decks = story.source === 'decks';
     // the decks jumped back to where less of the story is told (a loop is none, tell(); nor is the decks' taking over from the ear)
     const back = story.drops < this.toldDrops || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - 8.5)));
-    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story) : Math.max(this.reveal, revealFor(story));
-    const L = this.look, want = lookFor(story, this.want, r), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    if (first || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
+    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from);
+    const L = this.look, want = lookFor(story, this.want, r, few), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks;
     this.toldDrops = story.drops;
     this.best = want.day = Math.max(this.best, want.day);
     // it breaks at the third drop; and wherever a cue takes us from the room up into the storm, as we go
     const bang = cut && finale && story.chapter === 'drop' && story.drops === FINALE;
-    this.broke = bang ? story.beatsIn * 60 / a.bpm : finale && this.whole && !first ? 0 : finale ? Math.min(99, this.broke + dt) : 99;
-    this.cracking(a, want.crack, cut || finale, dt);
+    if (bang || (finale && this.whole && !first)) {
+      // (after a short build, by ear, and on a cue it is hardly cracked yet: then the cracks run through first)
+      this.broke = (bang ? story.beatsIn * 60 / a.bpm : 0) - (first || !this.whole || L.crack > 0.97 ? 0 : CRACKS_THROUGH);
+      this.crackFrom = L.crack;
+    } else this.broke = finale ? Math.min(99, this.broke + dt) : 99;
+    const stands = !finale || this.broke < 0;
+    this.cracking(story, a, want.crack, cut || finale, dt);
     this.whole = !finale;
     for (const k of LOOKS) if (k !== 'crack') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
@@ -599,26 +623,31 @@ export class RainWindow extends Base {
 
     const swell = swellAt(a.beatPhase), int = c01(a.intensity), sunny = c01(L.sun / 0.5);
     const burst = story.chapter === 'drop' ? Math.exp(-Math.max(0, this.hit) * 0.55) : 0;
+    // the second drop is the sun's own: it shines into the lens, and is that much brighter out there (the beat's swell waits until the eye has got over it: one flash)
+    const sunDrop = story.drops === FINALE - 1, flash = this.lens.flash(sunDrop ? this.hit : 99, cut && sunDrop, first || came !== 'build', dt);
 
     // ---- The camera
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut)
-    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen), dt, {
+    // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
+    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen, few), dt, {
       cut: first || (cut && came !== 'build' && came !== 'breakdown'), jump: jump || (story.chapter === 'peak' && f.variant !== this.shown),
-      quick: story.chapter === 'drop' ? 5 : 1.15, free: finale || story.chapter === 'intro',
+      quick: story.chapter === 'drop' ? 5 : 1.15 * (story.drops === 1 && r > 0 ? Math.max(1, 12 * few) : 1), free: finale || story.chapter === 'intro',
     });
     this.shown = f.variant;
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
+    this.w.uGoes.value.copy(this.at).sub(this.stood).multiplyScalar(cut || dt <= 0 ? 0 : 1 / dt);
+    this.stood.copy(this.at);
     cam.position.copy(this.at);
-    cam.fov = lerp(40, 52, L.aloft);
+    cam.fov = lerp(40, 52, L.aloft) + 7 * L.aloft * c01((this.fast - INTO) / (FASTEST - INTO));   // (the faster, the wider)
     cam.updateProjectionMatrix();
     cam.lookAt(TV.set(this.at.x + e[3], this.at.y + e[4], this.at.z - 1));
-    cam.rotateZ(0.004 * Math.sin(t * 0.21) + 0.10 * L.aloft * L.whirl * Math.sin(t * 0.31));
+    cam.rotateZ(0.004 * Math.sin(t * 0.21) + L.aloft * (0.025 * Math.sin(t * 0.31) - 1.3 * bendAt(this.way) * this.fast / UNIT));   // (it leans into its bends)
     cam.updateMatrixWorld();
 
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy(bang ? THIRD_STRIKE : FIRST_STRIKE, bang ? 11 : 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || !this.strike.big) && story.beatsIn < 1) this.hitBy(bang ? THIRD_STRIKE : FIRST_STRIKE, bang ? 11 : 7);   // the first drop and the third come in a flash of lightning (whatever struck just before does not stand in its way; but a DJ who cues back to it again and again gets no strobe)
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -627,18 +656,14 @@ export class RainWindow extends Base {
     W.uCamF.value.setFromMatrixColumn(cam.matrixWorld, 2).negate();
     const th = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
     W.uTan.value.set(th * cam.aspect, th);
-    // (it flies with the music: a steady way, and a shove on each beat)
-    const shove = beats * (0.55 + 0.9 * Math.exp(-a.beatPhase * 4)) * (0.3 + 0.7 * L.whirl);
-    this.way += shove * 0.030 * L.aloft;
-    this.turned += shove * 0.16;
-    W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, finale ? 0 : 1);
-    this.air.uWhirl.value.set(L.whirl * L.aloft, this.way * 2.2, this.turned);
+    this.fly(story, a, cut, bang, dt);
+    W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
-    this.glass.shards.visible = this.broke < 3.6;
-    this.glass.cracks.visible = L.crack > 0.002 && !finale;
+    this.glass.shards.visible = !stands && this.broke < 3.6;
+    this.glass.cracks.visible = L.crack > 0.002 && stands;
     this.glass.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 0.45 * L.burn);   // (after the first drop it is at its darkest: its lightning lights it, and the word)
-    W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
+    W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
@@ -646,8 +671,8 @@ export class RainWindow extends Base {
 
     const lands = finale && story.chapter === 'drop' ? 0.55 * Math.exp(-Math.max(0, this.hit) * 0.18) : 0;   // at the finale's hit it stands there as wide as the screen
     const inside = c01((this.at.z + 1) / 6);           // (seen from the room it stands clear of the window's wood)
-    this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, 0.02, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft), L.wide,
-      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(finale ? 0.28 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (finale ? 1 : 1 - L.write * this.penInk));   // (it goes from there to the glass)
+    this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, 0.02, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft) + (finale ? 0.13 * Math.sin(Math.PI * L.aloft) : 0), L.wide,
+      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(finale ? 0.28 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (stands ? 1 - L.write * this.penInk : 1));   // (it goes from there to the glass)
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
@@ -656,15 +681,14 @@ export class RainWindow extends Base {
     // ---- The glass
     if (a.onKick) this.glass.water.knock(0.10 * int);
     if (stab > 0) this.glass.water.knock(0.05 * stab);
-    this.dripDue += beats * (story.chapter === 'breakdown' ? 0.5 : 0.25);
-    if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen)); }
+    if (a.onBeat && mod(a.beatIndex, story.chapter === 'breakdown' ? 2 : 4) === 0) this.glass.water.drip(Math.floor(this.pen));
     this.glass.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 0.6 : 0.4);   // some always land, on the best of days
     this.glass.uShake.value = Math.min(1, a.kick * int + 0.6 * this.lit);
     this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft, 0.30 * L.burn) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm
     const through = this.glass.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uniforms.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
-    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * sunny * (swell - 0.5) + L.burn * (0.18 * strokeAt(a.beatPhase) - 0.04)) * int);
+    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * (1 - flash) * sunny * (swell - 0.5) + L.burn * (0.18 * strokeAt(a.beatPhase) - 0.04)) * int);
     this.glass.uniforms.uBurn.value = (L.burn < 0.002 ? 0 : L.burn) * (1 + 0.15 * burst + 0.15 * W.uBolt.value.z);
     this.burn(day, through);
     this.inside.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
@@ -687,16 +711,38 @@ export class RainWindow extends Base {
   private shown = 0;
 
   /**
-   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near, and the mist takes it
-   * back after the first drop. Whoever cues straight onto that drop finds it there.
+   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near (by ear nobody knows: there
+   * it always may be), and the mist takes it back after the first drop. Whoever cues straight onto that drop finds it there.
    */
   private press(s: Readonly<Story>, write: number, cut: boolean, dt: number, beats: number): void {
-    const stays = (s.drops === 0 && write >= 1 && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
+    const stays = (s.drops === 0 && write >= 1 && this.penTo === STROKES && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
     if (cut) this.hand = s.drops === 1 && s.chapter === 'drop' ? 1 : 0;
-    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
-    else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
-    if (this.hand < 0.002) this.hand = 0;
+    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.source === 'microphone' ? 5.5 : s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
+    else { this.hand *= Math.exp(-(s.drops === 1 ? beats / 3.6 : dt / 0.8)); if (this.hand < 0.01) this.hand = 0; }
     this.glass.uHand.value = this.hand;
+  }
+  /**
+   * The flight through the storm (way.ts says how fast): with the music, a steady way and on each beat a shove. We are at one
+   * place in it, and that moves on: the clouds, the rags, the rain and the leaves all pass us because of that. `bang`: the
+   * window breaks: we are far below the clouds still, and the way through them begins anew, at a place chosen for what comes.
+   */
+  private fly(story: Readonly<Story>, a: Frame['audio'], cut: boolean, bang: boolean, dt: number): void {
+    const W = this.w, high = this.look.aloft, want = speedFor(story, a.bpm / 60), intro = story.chapter === 'intro', at = this.place;
+    if (bang) { this.way = 0; at.set(61, 0, 23); }
+    this.fast = cut || (story.chapter === 'drop' && story.drops === FINALE) ? want : this.fast + (want - this.fast) * (1 - Math.exp(-dt / 0.35));
+    const shove = 1 + high * (intro ? 0.25 : 0.85) * (1.22 * Math.exp(-a.beatPhase * 4) - 0.30), go = shove * dt, head = headingAt(this.way), units = this.fast / UNIT;
+    this.way += units * go;
+    at.x = (at.x + Math.sin(head) * units * go) % AGAIN; at.z = (at.z - Math.cos(head) * units * go) % AGAIN;
+    // it goes up and down a little; in the intro we sink from the first beat on, and out of the cloud we came from below, or go down
+    at.y = 0.28 * Math.sin(this.way * 0.21) + 0.14 * Math.sin(this.way * 0.53 + 2) + (intro ? 0.9 * (1 - c01(story.p / 0.3)) : 0) - 2.4 * (1 - high);
+    const half = 4 * high * (1 - high);
+    W.uFly.value.set(at.x, at.y, at.z, head);
+    W.uPace.value.set(this.way, units * shove, intro ? -0.3 * high - 1.2 * half : 0.6 * half, bendAt(this.way));
+    // what is near passes at a speed one can see, whatever ours is: the rags of cloud, and what the wind carries (m)
+    const slow = intro ? 0.35 : 1, near = slow * (4.5 * (1 - Math.exp(-this.fast / 45)) + this.fast / 350), past = slow * (6 + 30 * (1 - Math.exp(-this.fast / 60)) + this.fast / 80);
+    this.sky.pass(near * go, near * shove, W.uPace.value.z, this.way, ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1), dt);
+    this.streams += past * go;
+    this.air.uWhirl.value.set(this.look.whirl * high, this.streams, W.uPace.value.z);
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
@@ -706,7 +752,7 @@ export class RainWindow extends Base {
     const L = this.look, o = this.outside, cam = this.camera, e = this.at;
     this.blow = 0.6 + 9 * L.wind; this.blown += dt * this.blow;
     this.wet += (c01(L.rain * 3) - this.wet) * (1 - Math.exp(-dt / (L.rain * 3 > this.wet ? 3 : 25)));
-    o.position.set(e.x * 0.1, 1.75 + e.y * 0.05 + 40 * L.aloft * L.aloft, e.z > 0 ? e.z * 0.1 : e.z * 1.2);
+    o.position.set(e.x * 0.1, 1.75 + e.y * 0.05 + highAt(L.aloft), metresAt(e.z));
     o.quaternion.copy(cam.quaternion);
     o.fov = cam.fov; o.aspect = cam.aspect;
     o.updateProjectionMatrix(); o.updateMatrixWorld();
@@ -794,17 +840,25 @@ export class RainWindow extends Base {
    * The window cracks on the music's beat, each time within the beat's first quarter, and holds until the next, wherever in
    * a beat the chapter began. Where no third drop comes it heals as slowly as the sky clears. `at`: it is there at once.
    */
-  private cracking(a: Frame['audio'], want: number, at: boolean, dt: number): void {
-    const L = this.look;
-    if (at) L.crack = want;
-    else if (!this.whole) L.crack = 0;                  // back from the storm: the window we come back to is a new one
-    else if (want < L.crack) L.crack += (want - L.crack) * (1 - Math.exp(-dt / GLIDE.crack));
-    else if (a.onBeat) { this.crackFrom = L.crack; this.crackTo = want; }
-    if (at || !this.whole || want < L.crack) this.crackTo = L.crack;
-    if (this.crackTo > L.crack) L.crack = Math.max(L.crack, lerp(this.crackFrom, this.crackTo, ease(a.beatPhase * 4)));
+  private cracking(story: Readonly<Story>, a: Frame['audio'], want: number, at: boolean, dt: number): void {
+    const L = this.look, beat = Math.floor(a.beatPos);
+    if (this.broke < 0) { L.crack = lerp(this.crackFrom, 1, ease(1 + this.broke / CRACKS_THROUGH)); return; }   // the drop is here, and the window hardly cracked: it cracks through
+    if (at) L.crack = this.crackTo = want;
+    else if (!this.whole) L.crack = this.crackTo = 0;   // back from the storm: the window we come back to is a new one
+    else if (want < L.crack) {
+      if (!(gathering(story) > 0)) L.crack += (want - L.crack) * (1 - Math.exp(-dt / GLIDE.crack));   // (never while the third drop is still ahead)
+      this.crackTo = L.crack;
+    } else if (a.beatPhase < 0.25 && (beat !== this.crackBeat || story.chapter !== this.crackIn)) {
+      // (not on audio.onBeat alone: the decks may tell of the chapter a moment after its first beat)
+      this.crackFrom = L.crack; this.crackTo = want; this.crackBeat = beat; this.crackIn = story.chapter; this.crackAt = a.beatPhase;
+    }
+    if (this.crackTo > L.crack) L.crack = Math.max(L.crack, beat === this.crackBeat ? lerp(this.crackFrom, this.crackTo, ease((a.beatPhase - this.crackAt) / (0.25 - this.crackAt))) : this.crackTo);
   }
-  private crackFrom = 0;
+  private crackFrom = 0;     // the step under way: from, to, in which beat and which chapter, and where in the beat it began
   private crackTo = 0;
+  private crackBeat = NaN;
+  private crackIn: Chapter | null = null;
+  private crackAt = 0;
 
   /** Frame.story as it is told here: a DJ's loop of a few beats does not turn the picture back. */
   private tell(s: Readonly<Story>): Story {
@@ -859,10 +913,9 @@ export class RainWindow extends Base {
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
-    // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire.
-    // On the way through the cloud (down in the intro, up at the third drop) only its light is seen
-    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24, hid = high > 0.57 ? ease((high - 0.57) / 0.24) : 1;
-    const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) * hid : 0;
+    // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire
+    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24;
+    const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;
     for (let i = 0; i < this.boltCount; i++) how.setY(i, light * this.boltLit[i] * c01(1 + (T / 0.034 - this.boltWhen[i]) * 4));
     how.needsUpdate = true;
     this.boltGeo.instanceCount = light > 0.004 ? this.boltCount : 1;
@@ -957,8 +1010,8 @@ export class RainWindow extends Base {
     const back = r.getRenderTarget(), auto = r.autoClear;
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
-    this.bolt.renderOrder = n.look.aloft > 0.57 ? 9.5 : 1;   // up there it is among the towers of cloud, not behind the land
-    r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye);
+    this.bolt.renderOrder = n.look.aloft >= 0.46 ? 9.5 : 1;   // up there it is among the clouds (they hide it, BOLT_FS), not behind the land
+    if (groundSeen(n.look.aloft)) { r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);
     this.glass.draw(r);
@@ -968,8 +1021,12 @@ export class RainWindow extends Base {
 }
 
 const TV = new THREE.Vector3();
+/** So many units on, the storm's noise is what it was (sky.ts reads it at scales that all go into it): the place is counted within that. */
+const AGAIN = 200;
 /** What answers a hit, in RainWindow.lights: the seconds it takes to come up (twice over), and how fast it goes out again. */
 const ANSWER = [[0.034, 9], [0.034, 9], [0.034, 9], [0.055, 4.5], [0.042, 9]], ROLL = 3, FLARE = 4;
+/** Seconds in which a window that is hardly cracked cracks through at the third drop, before it breaks. */
+const CRACKS_THROUGH = 0.07;
 /** Where the fire burns: on our left in the room, outside the picture wherever we stand, but close up the glass mirrors it; and its colour. */
 const FIRE = [-7.4, -2.2, 7.5], FIRE_RED = [1.0, 0.42, 0.12];
 /** What a good day looks like before any palette: high sky, horizon, land, sun. */

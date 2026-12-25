@@ -280,6 +280,8 @@ void main() {
 // The window in the air: its pieces, the slivers and the dust, one thing to draw.
 /** How thick the glass is; how many slivers come off the cracks, and how much dust. */
 const THICK = 0.031, SLIVERS = 120, SPLINTERS = 1900;
+/** Of the pieces that touch the wood, how many it holds. */
+const HELD = 0.4;
 /**
  * What flies, as one mesh. position: a place on the glass, and what it is of: 0 a piece's face, 1 its broken edge, 2 a splinter.
  * aMid: the piece's middle, its own number, how far it reaches. aGo: how fast it goes. aSpin: what it turns about, times how fast.
@@ -291,19 +293,21 @@ export function pieceGeometry(parts: Broken): { flying: THREE.BufferGeometry; st
   let seed = 11;
   const rnd = function (): number { return hash(seed++ * 1.618); };
   /**
-   * How something at x, y flies off: away from the blow and towards us, the nearer the blow the faster; the end the blow is at
-   * comes first. Four in ten of the light ones go the other way, out into the storm, and hang there: those we fly through.
+   * How something at x, y flies off: outwards, away from us into the storm, the nearer the blow the faster, and apart; the end
+   * the blow is at goes first. There it hangs and falls, and we come after it: what is right in our way makes room.
    */
   const flight = function (x: number, y: number, light: number): number[] {
     const dx = x - BLOW[0], dy = y - BLOW[1], far = Math.hypot(dx, dy), near = Math.exp(-far * 0.32), ax = dx / Math.max(far, 0.05), ay = dy / Math.max(far, 0.05);
-    const off = (0.55 + 2.3 * rnd() * rnd() + 0.5 * light) * (0.40 + near), out_ = light > 0 && rnd() < 0.40, on = out_ ? -0.5 - 2.6 * rnd() : (0.7 + 3.0 * near) * (0.12 + 1.05 * rnd() * (1 - 0.45 * light)), side = 0.7 * (rnd() - 0.5) * (1 + light);
-    const k = [-ay * 1.2 + 1.3 * (rnd() - 0.5), ax * 1.2 + 1.3 * (rnd() - 0.5), 0.9 * (rnd() - 0.5)], l = Math.max(0.1, Math.hypot(k[0], k[1], k[2])), fast = (0.55 + 0.9 * Math.min(1, 4 * light) + 2.6 * rnd() * rnd()) * (rnd() < 0.22 ? -1 : 1) * (1 + 6 * light);
+    const off = Math.max((0.60 + 2.4 * rnd() * rnd() + 0.5 * light) * (0.40 + near), (0.75 - far) / 1.4), on = -0.5 - (1.6 + 4.0 * near) * (0.12 + 1.15 * rnd() * (1 - 0.30 * light)), side = 0.7 * (rnd() - 0.5) * (1 + light);
+    const k = [ay * 1.2 + 1.3 * (rnd() - 0.5), -ax * 1.2 + 1.3 * (rnd() - 0.5), 0.9 * (rnd() - 0.5)], l = Math.max(0.1, Math.hypot(k[0], k[1], k[2])), fast = (0.55 + 0.9 * Math.min(1, 4 * light) + 2.6 * rnd() * rnd()) * (rnd() < 0.22 ? -1 : 1) * (1 + 6 * light);
     return [ax * off - ay * side, ay * off + ax * side, on, k[0] / l * fast, k[1] / l * fast, k[2] / l * fast];
   };
   const vert = function (p: number[], kind: number, m: number[], f: number[], o: number[]): number { pos.push(p[0], p[1], kind); mid.push(m[0], m[1], m[2], m[3]); go.push(f[0], f[1], f[2]); spin.push(f[3], f[4], f[5]); out.push(o[0], o[1], o[2], o[3]); return pos.length / 3 - 1; };
 
   const middle = function (e: number[][]): number[] { return e.reduce(function (s, q) { return [s[0] + q[0] / e.length, s[1] + q[1] / e.length]; }, [0, 0]); };
-  const flights = parts.pieces.map(function (p) { const c = middle(p.edge); return { e: p.edge, c, f: flight(c[0], c[1], 0) }; });
+  // (a few of those that touch the wood stay in it, torn off: it holds them)
+  const held = function (p: Piece): boolean { const b = PANES[p.pane], wood = p.edge.filter(function (q) { return Math.min(q[0] - b[0], b[1] - q[0], q[1] - b[2], b[3] - q[1]) < 1e-3; }).length; return wood > 0 && rnd() < HELD; };
+  const flights = parts.pieces.map(function (p) { const c = middle(p.edge), f = flight(c[0], c[1], 0); return { e: p.edge, c, f: held(p) ? [0, 0, 0, 0, 0, 0] : f }; });
   // slivers: they come off the cracks, long and thin, no two alike
   const lines = parts.cracks.filter(function (c) { return Math.hypot(c.way[0][0] - BLOW[0], c.way[0][1] - BLOW[1]) < 3; });
   const off = function (many: number): number[] { const c = lines[Math.floor(rnd() * lines.length)].way, p = c[Math.floor(Math.pow(rnd(), many) * c.length)]; return [p[0] + 0.05 * (rnd() - 0.5), p[1] + 0.05 * (rnd() - 0.5)]; };
@@ -312,7 +316,7 @@ export function pieceGeometry(parts: Broken): { flying: THREE.BufferGeometry; st
     const e = [[-1, 0.2 * (rnd() - 0.5)], [-0.5 + 0.3 * rnd(), -0.4 - 0.6 * rnd()], [0.2 + 0.4 * rnd(), -0.3 - 0.7 * rnd()], [1, -0.9 * blunt * rnd()], [1 - 0.5 * rnd(), 0.2 + 0.9 * blunt * rnd()], [-0.3 - 0.3 * rnd(), 0.4 + 0.6 * rnd()]].map(function (q) { return [c[0] + x * q[0] * l - y * q[1] * w, c[1] + y * q[0] * l + x * q[1] * w]; });
     flights.push({ e, c, f: flight(c[0], c[1], 0.25 + 0.3 * rnd()) });
   }
-  flights.sort(function (a, b) { return a.f[2] - b.f[2]; });      // those that come nearest last: over the others
+  flights.sort(function (a, b) { return a.f[2] - b.f[2]; });      // those that stay nearest last: over the others
   flights.forEach(function (q, number) {
     const e = q.e, n = e.length, m = [q.c[0], q.c[1], hash(number * 1.7 + 0.3), Math.max.apply(null, e.map(function (p) { return Math.hypot(p[0] - q.c[0], p[1] - q.c[1]); }))];
     const way = e.map(function (p, i) { const b = e[(i + 1) % n], l = Math.max(1e-7, Math.hypot(b[0] - p[0], b[1] - p[1])); return [(b[0] - p[0]) / l, (b[1] - p[1]) / l, l]; });
@@ -358,8 +362,8 @@ export function pieceGeometry(parts: Broken): { flying: THREE.BufferGeometry; st
   return { flying: g, standing: b };
 }
 
-// Nothing in the air is drawn sharper than a camera sees it: what comes near is out of focus, and what is quick is smeared
-// along its way in the time the shutter is open. Both move the outline: outwards on the one side of the rim, inwards on the other.
+// Nothing in the air is drawn sharper than a camera sees it: what we come near to is out of focus, and what is quick is smeared
+// along its way, its own and ours together, in the time the shutter is open. Both move the outline: outwards on the one side of the rim, inwards on the other.
 export const SHARD_VS = /* glsl */ `
 attribute vec4 aMid, aOut; attribute vec3 aGo, aSpin;
 uniform float uBroke;    // seconds since
@@ -369,14 +373,14 @@ varying vec2 vG; varying vec3 vN, vOut, vEye;
 #define THICK ${THICK.toFixed(3)}
 vec3 turned(vec3 v, vec3 k, float a) { float c = cos(a), n = sin(a); return v * c + cross(k, v) * n + k * dot(k, v) * (1.0 - c); }
 vec3 K; float fast;
-/** How far everything has come t seconds after the blow: it bursts, then hangs in the air and drifts on. */
+/** How far everything has come t seconds after the blow: it bursts, then hangs in the air and drifts on; and falls, but for what the wood holds. */
 float wayAt(float t) { return 1.05 * (1.0 - exp(-2.4 * t)) + 0.24 * t; }
-vec3 flown(vec3 q, float t) { float s = wayAt(t); return vec3(aMid.xy, 0.0) + aGo * s - vec3(0.0, 0.30 * t * t, 0.0) + turned(q, K, fast * s); }
+vec3 flown(vec3 q, float t) { float s = wayAt(t); return vec3(aMid.xy, 0.0) + aGo * s - vec3(0.0, 0.42 * t * t * step(0.01, -aGo.z), 0.0) + turned(q, K, fast * s); }
 void main() {
   fast = length(aSpin); K = aSpin / max(fast, 1e-5);
   float kind = position.z, t0 = max(uBroke - 0.011, 0.0), a = fast * wayAt(uBroke);
   vec3 q = kind > 1.5 ? vec3(0.0) : vec3(position.xy - aMid.xy, 0.0), p = flown(q, uBroke);
-  vec3 c = (viewMatrix * vec4(p, 1.0)).xyz, c0 = (viewMatrix * vec4(flown(q, t0), 1.0)).xyz;
+  vec3 c = (viewMatrix * vec4(p, 1.0)).xyz, c0 = (viewMatrix * vec4(flown(q, t0) + uGoes * 0.011, 1.0)).xyz;
   float d = max(-c.z, 0.05), d0 = max(-c0.z, 0.05), px = 2.0 * d * uTan.y / uRes.y;
   vec2 smear = (c.xy / d - c0.xy / d0) * d;
   float soft = 0.085 * max(1.0 - d / 3.5, 0.0) + 0.6 * px;
@@ -422,7 +426,7 @@ vec2 fold(vec2 p) { return clamp(1.0 - abs(1.0 - mod(p, 2.0)), 0.002, 0.998); }
 vec3 around(vec3 d, float lod) {
   float out_ = smoothstep(0.35, -0.10, d.z);
   vec3 far = min(textureLod(uView, fold(toScreen(d.xy / max(-d.z, 0.40))), lod).rgb, 6.0);
-  return far * out_ + (uHaze * (0.03 + 0.10 * max(d.y, 0.0)) + uFire * 0.35 * exp(5.0 * (dot(d, unit(uFireAt)) - 1.0))) * (1.0 - out_);
+  return far * out_ + (uHaze * (0.03 + 0.10 * max(d.y, 0.0)) + uFire * 0.10 * exp(5.0 * (dot(d, unit(uFireAt)) - 1.0))) * (1.0 - out_);
 }
 /** The one bright light there is: a long narrow gap in the clouds, overhead and behind us. Whoever turns through it flashes. */
 float gapAt(vec3 d, float wide) { return exp(-sq(dot(d, normalize(vec3(0.35, -0.50, 0.79))) / wide)) * smoothstep(0.15, 0.75, dot(d, normalize(vec3(-0.15, 0.80, 0.58)))); }

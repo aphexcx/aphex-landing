@@ -13,12 +13,14 @@
 import { Story } from '../../story';
 import { ease, mod } from '../kit';
 import { c01, lerp } from './contract';
-import { climbAt, downAt, fewBeats, FINALE, longOf, PHOTO_AT, revealFor, TEA_AT } from './way';
+import { downAt, fewBeats, FINALE, flownAt, longOf, PHOTO_AT, revealFor, TEA_AT } from './way';
 
 /** Where the camera stands (room units; z under 0: out in the storm) and which way it looks: so much to the side and up for every unit ahead. */
 export type Pose = [number, number, number, number, number];
 /** From x, y, z it looks at a place on the glass, or (`lz`) before it. */
 function see(x: number, y: number, z: number, lx: number, ly: number, lz = 0): Pose { return [x, y, z, (lx - x) / (z - lz), (ly - y) / (z - lz)]; }
+/** The same view from so much of the way to the glass. */
+function nearer(a: Pose, k: number): Pose { const by = a[2] * k; return [a[0] + a[3] * by, a[1] + a[4] * by, a[2] - by, a[3], a[4]]; }
 function between(a: Pose, b: Pose, k: number): Pose { return a.map(function (x, i) { return lerp(x, b[i], k); }) as Pose; }
 /**
  * A smooth way through poses, each at its own moment: it rests at both ends, and between two poses no number of it goes beyond
@@ -41,19 +43,21 @@ function along(way: Array<[number, Pose]>, x: number): Pose {
 /** The word as wide as the picture: at the first drop (the hand is under it), and at the others. */
 const WHOLE_1 = see(0, -0.12, 4.75, 0, 0.12), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
 /** Close behind the glass in the first groove, from its first beat to its last; and the whole window, with nothing of what stands on the sill. */
-const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 0.85, 10.6, 0, 0.75);
+const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 1.05, 10.6, 0, 1.02);
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
-/** In a peak four places, a phrase each: in the storm before the glass, on the fair day in the room. */
+/** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round), on the fair day in the room. */
 const STORM = [see(-0.5, 0.3, 7.6, -0.1, 0.4), see(1.9, 0.7, 8.6, 0.5, 0.6), see(-2.2, 0.1, 6.9, -0.6, 0.5), see(0.3, 1.1, 9.8, 0, 0.7)];
 const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0), see(3.2, 0.4, 13.8, 0.4, -0.85), see(-0.2, -1.4, 10.5, 0, 0.5)];
-/** Up in the storm: how far from the window (z) we have flown when the clouds have closed. */
-const OUT = -11.6;
+/** How far out we are (m) when nothing of the land has been seen for a while: there the way over it may end, the storm goes on (RainWindow.fly). */
+const OUT = -260;
+/** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
+const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 
 /** The reveal's way: back from the right, the cups and the pot, and further; at its moment the photograph, and down to it, the word's light beside it; up again, and into the word for the drop. */
-function revealWay(s: Readonly<Story>): Array<[number, Pose]> {
-  const few = fewBeats(s), down = PHOTO_AT + 2.4 * few, rest = 2 - down;
+function revealWay(few: number): Array<[number, Pose]> {
+  const down = PHOTO_AT + 2.4 * few, rest = 2 - down;
   return [
     [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [TEA_AT, see(4.0, 1.0, 10.6, 3.7, -1.3)], [PHOTO_AT - few, see(4.7, 0.9, 13.4, 4.1, -1.0)],
     [PHOTO_AT + 0.3 * few, see(0.2, 1.2, 12.6, -0.6, -1.6)], [down, see(-1.7, 2.3, 9.0, -2.3, -3.9, 2.7)], [down + 0.18 * rest, see(-2.3, 2.0, 8.2, -2.9, -3.9, 2.7)],
@@ -61,20 +65,25 @@ function revealWay(s: Readonly<Story>): Array<[number, Pose]> {
   ];
 }
 
-/** So many metres behind the window (under 0: before it) as the camera's z: outside a unit is 1.2 m (RainWindow.outsideEye), in the room 10 cm. */
-function zAt(m: number): number { return m < 0 ? m / 1.2 : m * 10; }
+/**
+ * So many metres behind the window (under 0: before it) as the camera's z. In the room a unit is 10 cm; outside it is that at
+ * the glass and longer and longer the further out: so nothing jumps where we go through, neither the land nor the pieces of
+ * the window, and it is never a long way back from anywhere. metresAt is the other way.
+ */
+function zAt(m: number): number { return m < 0 ? -1.95 * Math.log(1 - m / 0.195) : m * 10; }
+export function metresAt(z: number): number { return z < 0 ? -0.195 * (Math.exp(-z / 1.95) - 1) : z * 0.1; }
 
 /**
  * The camera's place as a pure function of the story. `t`: the weather's seconds (up in the storm it sways); `r`: how far the
- * reveal is; `pen`: how much of the word is written.
+ * reveal is, `few`: a few beats of that; `pen`: how much of the word is written.
  */
-export function poseFor(s: Readonly<Story>, variant: number, t: number, r = revealFor(s), pen = 1): Pose {
+export function poseFor(s: Readonly<Story>, variant: number, t: number, r = revealFor(s), pen = 1, few = fewBeats(s)): Pose {
   const p = c01(s.p), b = s.beatsIn, d = s.drops, v = mod(variant, 4);
   if (d >= FINALE && s.chapter !== 'intro') {
-    // through the window, slowly at first, and up; then slow turns, as on a ship
-    const hit = s.chapter === 'drop' && d === FINALE, up = hit ? climbAt(b) : 1, sway = hit ? ease((b - 8) / 8) : 1;
-    return [0, hit ? lerp(-0.5, 0, ease(b / 6)) : 0, hit ? Math.max(OUT, WHOLE[2] - 0.19 * b * b) : OUT,
-      sway * 0.17 * Math.sin(t * 0.17), lerp(WHOLE[4], 0.04, up) + 0.20 * Math.sin(Math.PI * up) + sway * 0.09 * Math.sin(t * 0.23 + 1)];
+    // through the window, slowly at first, and up, faster and faster (way.ts); then ahead, with the small turns of a ship
+    const hit = s.chapter === 'drop' && d === FINALE, sway = hit ? ease((b - 8) / 8) : 1;
+    return [0, hit ? lerp(-0.5, 0, ease(b / 6)) : 0, zAt(hit ? Math.max(OUT, WHOLE[2] / 10 - flownAt(b)) : OUT),
+      sway * 0.07 * Math.sin(t * 0.17), (hit ? along(NOSE, b)[4] : 0.04) + sway * 0.05 * Math.sin(t * 0.23 + 1)];
   }
   switch (s.chapter) {
     case 'intro': {
@@ -87,8 +96,8 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       if (d === 1) break;
       if (d > 1) return see(0.2, -0.3, 7.4, 0.1, 0.35);
       const known = s.beatsLeft !== null, wide = known ? 9 : 3, there = known ? 17 : 8, done = known ? (p - 0.72) / 0.28 : (b - 28) / 40;
-      const long = b < there ? along([[0, GROOVE[1]], [wide, WINDOW], [there, PEN[0][1]]], b) : between(along(PEN, pen), WRITTEN, ease(done));
-      return between(NEAR_BY, long, longOf(s));
+      const finger = between(along(PEN, pen), WRITTEN, ease(done));   // (in a short one it has begun before we are there)
+      return between(NEAR_BY, along([[0, GROOVE[1]], [wide, WINDOW], [there, finger]], b), longOf(s));
     }
     case 'build':
       if (d === 1) break;
@@ -97,11 +106,12 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       return d === 1 ? between(WHOLE_1, see(0, 0.05, 5.7, 0, 0.25), ease((b - 2) / 14)) : between(WHOLE, see(0, -0.5, 5.9, 0, 0.55), ease((b - 2) / 13));
     case 'peak':
       if (d === 1 && r > 0) break;
-      return d === 1 ? STORM[v] : FAIR[v];
+      return d === 1 ? nearer(STORM[v], 0.18 * p) : FAIR[v];
     case 'outro':
+      if (d === 1 && r < 1.4) break;
       return between(see(-1.0, 0.2, 16.2, 0, -0.45), see(0, 0.2, 13.0, 0, -0.45), ease(p));
   }
-  return along(revealWay(s), r);
+  return along(revealWay(few), r);
 }
 
 /**
@@ -121,7 +131,7 @@ export class CameraWay {
     const { pose, goes, left, leftGoes, now } = this, far = !how.free && Math.hypot(to[0] - pose[0], to[1] - pose[1], to[2] - pose[2]) > 0.35;
     for (let i = 0; i < 5; i++) {
       if (how.cut) left[i] = leftGoes[i] = goes[i] = 0;
-      else if (how.jump || far) { left[i] += pose[i] + goes[i] * dt - to[i]; leftGoes[i] += goes[i]; goes[i] = 0; }
+      else if (how.jump || far) { left[i] += pose[i] - to[i]; leftGoes[i] += goes[i]; goes[i] = 0; }
       else if (dt > 0) goes[i] = (to[i] - pose[i]) / dt;
       const j = leftGoes[i] + how.quick * left[i], e = Math.exp(-how.quick * dt);
       left[i] = (left[i] + j * dt) * e; leftGoes[i] = (leftGoes[i] - how.quick * j * dt) * e;
