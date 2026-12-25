@@ -350,3 +350,55 @@ test('Rain Window: every blade, flower and leaf stands on land, and the meadow i
   assert.ok(a.length > 8000 && a.length < 24000, 'cards: ' + a.length);
   a.forEach(function (c, i) { assert.ok(c.every(Number.isFinite)); if (i) assert.ok(c[2] <= a[i - 1][2], 'the far ones first'); });
 });
+
+test('Rain Window: the rain on the glass never stands still: played from its first beat through a storm of minutes, drops keep landing and running', function () {
+  const p = new Player(150), w = inside(p.scene).water;
+  let refused = 0, still = 0, longest = 0;
+  const add = w.add.bind(w);
+  w.add = function (x, y, r, crit, v) { const i = add(x, y, r, crit, v); if (i < 0) refused++; return i; };
+  const each = function (): void { let runs = false; for (let i = 0; i < w.n; i++) if (w.v[i] > 0.2 && Math.abs(w.x[i]) < 4.4 && w.r[i] > 0) runs = true; still = runs ? 0 : still + DT; longest = Math.max(longest, still); };
+  p.play('intro', 32, 0, { dropAhead: 292 });
+  p.play('groove', 64, 0, { dropAhead: 260, each });
+  p.play('breakdown', 164, 0, { dropAhead: 196, each });
+  assert.equal(refused, 0, 'drops with no place left: ' + refused);
+  assert.ok(longest < 3, 'the longest time without one running in the middle pane: ' + longest.toFixed(1) + ' s');
+});
+
+test('Rain Window: the glass never simply vanishes: whoever comes from the room into the storm sees it break, whichever chapter it is', function () {
+  for (const [from, d] of [['peak', 2], ['groove', 0], ['build', 2]] as Array<[Chapter, number]>) for (const to of ['peak', 'outro', 'breakdown', 'drop'] as Chapter[]) {
+    const p = new Player();
+    p.play(from, 6, d, { into: 20, len: 64, dropAhead: 40 });
+    assert.ok(!inside(p.scene).shards.visible);
+    p.step(told(to, 6, 64, 3));
+    assert.ok(v4(p.scene, 'uAloft').w === 0 && inside(p.scene).shards.visible && inside(p.scene).broke < 6 * 60 / 140 + 0.1, from + ' to ' + to);
+  }
+});
+
+test('Rain Window: at the third drop the word does not move: it stands in the storm where it stood on the glass', function () {
+  const p = new Player(150);
+  p.play('build', 15.9, 2, { len: 16, dropAhead: 1 });
+  p.step(told('drop', 0.02, 16, 3));
+  const w = inside(p.scene).uCloudWord.value;
+  assert.equal(w.x, 0);
+  // its half width on the glass, as the camera of the hit sees it
+  assert.ok(Math.abs(w.z - 2.6 / inside(p.scene).at.z) < 0.03, w.z + ' against ' + 2.6 / inside(p.scene).at.z);
+});
+
+test('Rain Window: a fourth drop strikes up there: nothing goes back into the room to break again', function () {
+  const p = new Player(150);
+  p.play('build', 16, 3, { len: 16 });
+  const z = inside(p.scene).at.z;
+  p.play('drop', 16, 4, { each: function () { assert.ok(Math.abs(inside(p.scene).at.z - z) < 1 && inside(p.scene).look.aloft > 0.95 && !inside(p.scene).shards.visible); } });
+});
+
+test('Rain Window: a drop cued back to its own beginning is a drop again; a roll in its first beats is not', function () {
+  const p = new Player(150);
+  p.play('drop', 13, 3, { len: 16 });
+  assert.ok(!inside(p.scene).shards.visible);
+  p.step(told('drop', 0.1, 16, 3));
+  assert.ok(inside(p.scene).shards.visible && inside(p.scene).broke < 0.2, 'it breaks again');
+  p.play('drop', 2, 3, { into: 0.2, len: 16 });
+  const since = inside(p.scene).broke;
+  p.step(told('drop', 0.2, 16, 3));
+  assert.ok(inside(p.scene).broke > since, 'a roll does not strike it anew');
+});

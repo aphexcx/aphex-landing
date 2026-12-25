@@ -93,6 +93,8 @@ export function gathering(s: Readonly<Story>): number {
   const p = c01(s.p);
   return s.chapter === 'breakdown' ? 0.5 * ease(p) : s.chapter === 'build' ? 0.5 + 0.5 * ease(p / 0.7) : 0;
 }
+/** How much of a journey a breakdown has time for: 0 a short one, or the one in which the clouds gather, 1 a long one. */
+function longOf(s: Readonly<Story>): number { return s.drops === FINALE - 1 ? 0 : s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
 /** How far the window has cracked: the first crack in the breakdown, then further with every beat of the build. */
 export function crackFor(s: Readonly<Story>): number {
   if (!(gathering(s) > 0)) return 0;
@@ -111,7 +113,7 @@ export function dayFor(s: Readonly<Story>): number {
   switch (s.chapter) {
     case 'groove': return at + 0.05 * p;
     case 'breakdown': return lerp(at + 0.05 + 0.02 * p, 0.05, gathering(s));
-    case 'build': return lerp(at + 0.07 + [0.18, 0.32, 0][d] * p, 0.05, gathering(s));
+    case 'build': return lerp(at + 0.07 + [0.36, 0.32, 0][d] * p, 0.05, gathering(s));
     case 'drop': return at;
     case 'peak': return s.toDrop === null || d === FINALE - 1 ? lerp(at, 1, ease(lastWay(s))) : at + 0.05 * p;
     case 'outro': return lerp(Math.max(at, 0.3), 1, ease(p / 0.5));
@@ -127,16 +129,16 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
   if (s.chapter === 'intro') {
     o.rain = 1; o.wind = 1; o.write = 0; o.blaze = 0.2; o.cloud = ease(p / 0.12) * (1 - ease((p - 0.94) / 0.06));
   } else if (s.chapter === 'groove') {
-    o.write = d ? 1 : c01(p / 0.8);
+    o.write = d ? 1 : c01(p / 0.5); o.mist = Math.min(o.mist, 0.66);
   } else if (s.chapter === 'breakdown') {
     o.rain = lerp(0.5, 0.04, later) * (1 - 0.3 * p); o.wind *= 0.5; o.soft = 1; o.heavy = 1;
-    o.mist = lerp(1, 0.55, later); o.ink = 1 - (d ? 0.2 : 0.35) * ease(p); o.sun = 0.16 * d; o.shaft = 0.12 * d; o.blaze = 0.2 + 0.1 * d;
+    o.mist = lerp(1, 0.55, later); o.ink = 1 - 0.8 * longOf(s) * ease((p - 0.10) / 0.18) * (1 - ease((p - 0.74) / 0.18)); o.sun = 0.34 * Math.min(1, d); o.ray = 0.16 * Math.min(1, d); o.shaft = 0.12 * d; o.blaze = 0.2 + 0.1 * d;
   } else if (s.chapter === 'build') {
     o.rain = lerp(0.6, 0.04, later) * (1 - p); o.wind = lerp(0.3, 0.9, p) * (1 - 0.5 * later); o.soft = 1 - ease(p / 0.7); o.heavy = 1 - 0.6 * p;
-    o.mist = lerp(1, 0.6, later) * (1 - 0.35 * p); o.ink = lerp(d ? 0.8 : 0.65, 1, ease(p / 0.6)); o.sun = 0.16 * d + 0.2 * p; o.ray = 0.12 * p * p; o.blaze = 0.25 + 0.55 * p; o.shaft = 0.1 + 0.25 * p;
+    o.mist = lerp(1, 0.6, later) * (1 - 0.35 * p);  o.sun = 0.34 * Math.min(1, d) + 0.42 * p * p; o.ray = 0.16 * Math.min(1, d) + 0.34 * p * p; o.blaze = 0.25 + 0.55 * p; o.shaft = 0.1 + 0.25 * p;
   } else if (s.chapter === 'drop') {
-    o.rain = 0; o.sun = 0.62 + 0.09 * d; o.ray = lerp(0.2, 0.9, later); o.mist = 0.8; o.blaze = 0.6; o.shaft = 1; o.wind = 0.3;
-    o.find = d === 1 ? ease((s.beatsIn - 6) / 3) : 0;
+    o.rain = 0; o.sun = 0.62 + 0.09 * d; o.ray = lerp(0.35, 0.9, later); o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3;
+    o.find = d === 1 ? ease((s.beatsIn - 4.5) / 2.5) : 0;
   } else if (s.chapter === 'peak') {
     const last = s.toDrop === null || d === FINALE - 1;
     o.rain = 0; o.sun = 0.7 + 0.1 * d; o.ray = lerp(0.3, 0.9, later); o.mist = lerp(0.62, 0.16, day); o.blaze = 1; o.shaft = 0.85; o.open = last ? ease((lastWay(s) - 0.25) / 0.3) : 0;
@@ -153,8 +155,9 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
     // up in the storm. Its eye (a breakdown) is quiet, its last chapter thins out, and in all of them the word stands in the clouds
     const b = s.beatsIn, eye = s.chapter === 'breakdown' ? 1 : s.chapter === 'build' ? 1 - ease(p) : s.chapter === 'outro' ? 0.7 * ease(p) : 0;
     o.rain = lerp(1, 0.15, eye); o.wind = lerp(1, 0.25, eye); o.sun = o.ray = o.shaft = o.mist = o.soft = o.open = 0; o.crack = 1;
-    o.aloft = s.chapter === 'drop' ? ease((b - 1) / 4.5) : 1; o.whirl = lerp(1, 0.2, eye); o.cloud = 1;
-    o.wide = s.chapter === 'drop' ? lerp(lerp(0.55, 0.74, o.aloft), 0.50, ease((b - 9) / 7)) : s.chapter === 'outro' ? lerp(0.34, 0.40, p) : 0.34;
+    o.aloft = s.chapter === 'drop' && d === FINALE ? ease((b - 3) / 4) : 1; o.cloud = 1;
+    o.whirl = s.chapter === 'peak' ? lerp(0.45, 1, ease(p)) : s.chapter === 'outro' ? lerp(0.9, 0.08, ease(p)) : lerp(1, 0.2, eye);
+    o.wide = s.chapter === 'peak' ? lerp(0.48, 0.28, ease(p)) : s.chapter === 'drop' ? lerp(lerp(0.55, 0.74, o.aloft), 0.50, ease((b - 9) / 7)) : s.chapter === 'outro' ? lerp(0.28, 0.44, ease(p)) : 0.34;
   }
   return o;
 }
@@ -172,7 +175,7 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
   const set = function (x: number, y: number, z: number, lx: number, ly: number, lz = z < 0 ? z - 12 : 0): Rig { o.x = x; o.y = y; o.z = z; o.lx = lx; o.ly = ly; o.lz = lz; return o; };
   if (d >= FINALE && s.chapter !== 'intro') {
     // through the window, and then up there: slow turns, as on a ship
-    const k = s.chapter === 'drop' ? ease(s.beatsIn / 3.2) : 1, z = lerp(4.7, -4.6, k), sway = s.chapter === 'drop' ? ease((s.beatsIn - 8) / 8) : 1;
+    const k = s.chapter === 'drop' && d === FINALE ? ease((s.beatsIn - 1.6) / 3.6) : 1, z = lerp(4.7, -4.6, k), sway = s.chapter === 'drop' ? ease((s.beatsIn - 8) / 8) : 1;
     return set(0, lerp(-0.5, 0, k), z, sway * 2.0 * Math.sin(t * 0.17), lerp(2.2, 0.5, k) + sway * 1.1 * Math.sin(t * 0.23 + 1), z - 12);
   }
   switch (s.chapter) {
@@ -181,18 +184,17 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
     case 'breakdown': {
       // it begins with what stands on the sill (the picture, the second time the cups), goes right up to the glass and along
       // the word, and comes away again. A short one has no time for that: it stays before the word
-      const side = d % 2 ? -1 : 1, long = d === FINALE - 1 ? 0 : s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40);
-      const k = function (i: number): number { return lerp(NEAR_BY[i], along(CLOSE, i, p), long); };
-      return set(side * k(0), k(1), k(2), side * k(3), k(4));
+      const long = longOf(s), way = d ? CLOSE_AGAIN : CLOSE, k = function (i: number): number { return lerp(NEAR_BY[i], along(way, i, p), long); };
+      return set(k(0), k(1), k(2), k(3), k(4));
     }
     case 'build': return set(lerp(0.8, 0, p), lerp(0.2, -1.0, p), lerp(7.2, 9.6, ease(p)), 0, 0.5);
     // (the first drop steps back into the room in its second half: the ray finds the picture)
     case 'drop': {
-      const k = d === 1 ? ease((s.beatsIn - 5.5) / 5) : 0;
+      const k = d === 1 ? ease((s.beatsIn - 3.5) / 4.5) : 0;
       return set(-1.4 * k, lerp(-0.5, -0.9, k), lerp(lerp(4.7, 5.9, ease((s.beatsIn - 2) / 13)), 12.6, k), -0.9 * k, lerp(0.55, -0.9, k));
     }
     case 'peak': {
-      const r = [[0, 0.2, 15.6, 0, -0.5], [-3.6, -0.6, 12.2, -0.6, 0.0], [3.4, 2.4, 13.6, 0.5, -1.5], [0, -1.4, 9.2, 0, 0.6]][v];
+      const r = [[0, -1.1, 14.6, 0, -0.45], [-3.6, -0.6, 12.2, -0.6, 0.0], [3.2, 0.4, 13.8, 0.4, -0.85], [0, -1.4, 9.2, 0, 0.6]][v];
       return set(r[0], r[1], r[2], r[3], r[4]);
     }
     case 'outro': return set(lerp(-1.0, 0, p), 0.2, lerp(16.2, 13.0, ease(p)), 0, -0.45);
@@ -201,6 +203,8 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
 
 /** The long breakdown's way, at even steps of p: x, y, z, and where it looks (x, y); and where a short one stays. */
 const CLOSE = [[-2.9, -1.7, 8.0, -2.4, -2.0], [-1.9, 0.1, 4.6, -1.75, 0.35], [0.2, 0.5, 3.5, 0.3, 0.55], [1.9, 0.6, 3.7, 1.8, 0.5], [0.3, -0.2, 7.6, 0.1, 0.4]];
+/** The second time, from the cups up to the sky over the word, where the sun already stands behind the drops. */
+const CLOSE_AGAIN = [[2.9, -1.7, 8.0, 2.5, -2.0], [2.2, -0.4, 5.4, 1.9, 0.2], [0.5, 1.5, 4.8, 0.4, 2.0], [-1.9, 1.0, 5.2, -1.6, 1.4], [0, -0.3, 7.8, 0, 0.4]];
 const NEAR_BY = [0.2, -0.3, 7.4, 0.1, 0.35];
 /** Column `i` of the way at p: a smooth line through its points. */
 function along(way: number[][], i: number, p: number): number {
@@ -228,7 +232,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   if (s.drops >= FINALE && s.chapter !== 'intro') {
     // up in the clouds: every other bar while it whirls, now and then in its eye
     if (s.chapter === 'breakdown' || s.chapter === 'outro') return bar === first ? { near: 0.4 * h, gain: 0.6, bolt: s.chapter === 'outro' } : null;
-    return mod(bar, 2) === 1 ? { near: 0.4 + 0.6 * hash(beat), gain: 1, bolt: true } : null;
+    return mod(bar, 2) === 1 && hash(beat * 0.37 + s.drops) > 0.28 ? { near: 0.4 + 0.6 * hash(beat), gain: 1, bolt: true } : null;
   }
   if (dayFor(s) > 0.34 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return null;
   if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.5 + 0.5 * hash(beat), gain: 1, bolt: bar === 3 || h > 0.5 } : null;
@@ -336,7 +340,7 @@ export class Water {
     for (let i = 0; i < this.n; i++) { const c = this.cell(this.x[i], this.y[i]); this.next[i] = this.head[c]; this.head[c] = i; }
   }
   add(x: number, y: number, r: number, crit: number, v = 0): number {
-    if (this.n >= DROPS) return -1;
+    if (this.n >= DROPS) return -1;                      // (it dries faster than that: see step())
     const i = this.n++;
     this.x[i] = x; this.y[i] = y; this.r[i] = r; this.v[i] = v; this.crit[i] = crit; this.run[i] = 0; this.seed[i] = this.rnd() * 100;
     return i;
@@ -357,13 +361,13 @@ export class Water {
     this.due += dt * rain * 62;
     while (this.due >= 1) {
       this.due -= 1;
-      const x = lerp(WIN[0], WIN[1], this.rnd()), y = lerp(WIN[2], WIN[3], this.rnd()), u = this.rnd(), r = 0.026 + 0.075 * u * u * u;
+      const x = lerp(WIN[0], WIN[1], this.rnd()), y = lerp(WIN[2], WIN[3], this.rnd()), u = this.rnd(), r = (rain < 0.12 ? 0.05 : 0.026) + 0.075 * u * u * u;
       const hit = this.near(x, y, r * 0.6, -1);
       if (hit >= 0) this.r[hit] = Math.cbrt(this.r[hit] ** 3 + r ** 3);
       else this.add(x, y, r, big * lerp(0.75, 1.25, this.rnd()));
     }
     for (let i = this.n - 1; i >= 0; i--) {
-      if (dry > 0) this.r[i] -= dt * dry * 0.006;
+      this.r[i] -= dt * dry * (0.006 + 0.010 * c01((this.n - 700) / 500));   // the fuller the glass, the faster
       if (this.r[i] < 0.012) { this.take(i); continue; }
       if (this.v[i] === 0) { if (this.r[i] > this.crit[i]) this.v[i] = 0.05; else continue; }
       this.roll(i, dt);
@@ -889,16 +893,16 @@ void main() {
 const CRACK_VS = /* glsl */ `
 attribute vec4 aSeg;
 attribute vec2 aHow;   // its turn (0 to 1), its half width
-varying float vK;
+varying vec2 vK;
 void main() {
   float grown = clamp((uAloft.z - aHow.x) / 0.035, 0.0, 1.0);
   vec2 a = aSeg.xy, b = mix(aSeg.xy, aSeg.zw, grown), u = normalize(aSeg.zw - aSeg.xy), n = vec2(-u.y, u.x);
   float per = projectionMatrix[1][1] * 0.5 * uRes.y / max(uEye.z, 0.3), w = max(aHow.y, 0.9 / per) * step(0.001, grown);   // never thinner than a pixel
   vec2 g = mix(a, b, position.x * 0.5 + 0.5) + n * position.y * w;
-  vK = position.y;
+  vK = vec2(position.y, (position.x * 0.5 + 0.5) * grown * length(aSeg.zw - aSeg.xy) * 7.0 + aHow.x * 90.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(g, 0.0, 1.0);
 }`;
-const CRACK_FS = 'varying float vK; void main() { gl_FragColor = vec4(0.0, 0.0, 1.0 - vK * vK, 1.0); }';
+const CRACK_FS = 'varying vec2 vK; void main() { float k = 0.25 + 1.1 * vnoise(vec2(vK.y, 3.0)); gl_FragColor = vec4(0.0, 0.0, k * smoothstep(k, 0.0, abs(vK.x)), 1.0); }';   // thick here, a hair there
 
 // The film: 1 where the mist has just been wiped away. A drop's way is a capsule; the whole sheet mists over again.
 const WIPE_VS = /* glsl */ `
@@ -1130,7 +1134,7 @@ void main() {
   vec3 base = mix(mix(vec3(0.30), uHaze, 0.25), vec3(0.56, 0.38, 0.23), uSky.x) * grain;
   float day = uSky.x, front = max(n.z, 0.0), out_ = max(-n.z, 0.0), up = max(n.y, 0.0);
   // the sky's light comes in from outside: it lies on what faces the window and on the sill, less far into the room
-  vec3 sky = mix(vec3(0.05, 0.06, 0.075), uHaze * 0.9, day);
+  vec3 sky = mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, day);
   vec3 col = base * sky * (0.10 + 0.9 * out_ + up * 1.1 / (1.0 + 0.3 * max(vP.z, 0.0)) + 0.5 * abs(n.x)) * uRoom;
   col += base * uBolt.z * (0.7 * up + 0.4 * abs(n.x));
   // the sun through the glass: the panes and the word lie on the sill
@@ -1228,12 +1232,12 @@ varying vec3 vP, vN, vO;
 float who(vec2 p, float x, float tall, float lean, float wide) {
   p = (p - vec2(x, 0.20)) / tall;
   float y = clamp(p.y / 0.80, 0.0, 1.0), w = mix(wide, 0.055, smoothstep(0.0, 0.62, y)) + 0.075 * smoothstep(0.55, 0.86, y) * smoothstep(1.02, 0.90, y);
-  float head = length((p - vec2(lean, 0.925)) * vec2(1.0, 0.85)) - 0.068;
+  float head = length((p - vec2(lean, 0.895)) * vec2(1.0, 0.85)) - 0.068;
   return min(head, max(abs(p.x) - w, max(-p.y, p.y - 0.84))) * tall;
 }
 void main() {
   vec3 n = normalize(vN), sky = mix(vec3(0.07, 0.08, 0.10), uHaze, uSky.x), col;
-  float lit = 0.32 + 0.5 * uSky.x + 1.1 * uFind * uWord.w;
+  float lit = 0.20 + 0.55 * uSky.x + 1.1 * uFind * uWord.w;
   if (vO.z < 0.5) {
     col = vec3(0.34) * (sky * (0.25 + 0.7 * max(n.y, 0.0) + 0.4 * abs(n.x)) + uSunC * uFind * (0.35 + 0.8 * max(n.y, 0.0)) * uWord.w) + uBolt.z * 0.05;
   } else {
@@ -1241,10 +1245,10 @@ void main() {
     vec3 c = mix(uFairHaze * 1.15, uFairSky * 1.4, smoothstep(0.35, 1.0, p.y));
     c += uSunC * (0.9 * smoothstep(0.075, 0.06, length(p - vec2(0.42, 0.72))) + 0.25 * exp(-length(p - vec2(0.42, 0.72)) * 6.0));
     float hill = 0.42 + 0.07 * sin(p.x * 4.0 + 0.6) + 0.03 * sin(p.x * 11.0);
-    c = mix(c, mix(uFairLand, uFairHaze, 0.45), smoothstep(0.006, -0.006, p.y - hill));
-    c = mix(c, uFairHaze * (0.9 + 0.3 * sin(p.y * 220.0)), smoothstep(0.006, -0.006, p.y - 0.36));
+    c = mix(c, mix(uFairLand, uFairHaze, 0.45), smoothstep(0.014, -0.014, p.y - hill));
+    c = mix(c, uFairHaze * (0.9 + 0.3 * sin(p.y * 220.0)), smoothstep(0.014, -0.014, p.y - 0.36));
     float ground = 0.24 + 0.03 * sin(p.x * 3.0 + 2.0);
-    c = mix(c, uFairLand * (1.1 + 1.2 * vnoise(p * vec2(70.0, 25.0))), smoothstep(0.006, -0.006, p.y - ground));
+    c = mix(c, uFairLand * (1.1 + 1.2 * vnoise(p * vec2(70.0, 25.0))), smoothstep(0.014, -0.014, p.y - ground));
     float crown = length((p - vec2(1.02, 0.66)) * vec2(1.0, 1.25)) - 0.165 - 0.05 * fbm(p * 26.0);
     c = mix(c, mix(uFairLand * 1.7, uGlow * 0.8, 0.35 + 0.5 * vnoise(p * 34.0)) * (0.55 + 0.75 * smoothstep(0.50, 0.85, p.y)), smoothstep(0.006, -0.006, crown));
     c = mix(c, uFairLand * 0.18, smoothstep(0.004, -0.004, max(abs(p.x - 1.02) - 0.014, abs(p.y - 0.38) - 0.17)));
@@ -1268,7 +1272,7 @@ void main() {
   float r = aMid.z, far = length(aMid.xy - BLOW), near = exp(-far * 0.30);
   vec2 away = (aMid.xy - BLOW) / max(far, 0.05);
   float s = 1.9 * (1.0 - exp(-uBroke * 0.9));          // it bursts, then hangs
-  vec3 mid = vec3(aMid.xy, 0.0) + vec3(away * (0.6 + 2.6 * fract(r * 7.3)) * (0.35 + near), (1.2 + 6.0 * near) * (0.25 + fract(r * 3.1))) * s;
+  vec3 mid = vec3(aMid.xy, 0.0) + vec3(away * (0.6 + 2.6 * fract(r * 7.3)) * (0.35 + near), (0.5 + 3.0 * near) * (0.25 + fract(r * 3.1))) * s;
   mid.y -= 0.35 * uBroke * uBroke;
   vec3 axis = normalize(vec3(fract(r * 11.3) - 0.5, fract(r * 5.7) - 0.5, 0.6 * fract(r * 2.3) + 0.05));
   float a = (1.0 + 5.0 * fract(r * 13.7)) * s, c = cos(a), n = sin(a);
@@ -1287,10 +1291,10 @@ void main() {
   vec2 scr = gl_FragCoord.xy / uRes;
   vec3 n = normalize(vN);
   float rim = smoothstep(0.07, 0.0, min(vC.x, min(vC.y, vC.z))), w = wordMask(vG);
-  vec3 behind = textureLod(uView, clamp(scr + n.xy * 0.16, 0.01, 0.99), 1.5).rgb;
+  vec3 behind = textureLod(uView, clamp(scr + n.xy * 0.42, 0.01, 0.99), 1.5).rgb;
   float glint = pow(abs(n.x * 0.6 + n.y * 0.7 + n.z * 0.3), 18.0);
-  vec3 col = behind * 0.75 + uHaze * 0.06 + (mix(uGlow, vec3(1.0), 0.5)) * (0.55 * rim + 0.9 * glint) * (0.45 + uBolt.z * 0.9) + uGlow * w * (0.45 + 0.5 * uBolt.z);
-  float a = clamp(0.35 + 0.6 * rim + 0.5 * w + 0.5 * glint, 0.0, 1.0) * smoothstep(3.6, 2.2, uBroke);
+  vec3 col = behind * 0.75 + uHaze * 0.06 + (mix(uGlow, vec3(1.0), 0.5)) * (0.26 * rim + 1.1 * glint) * (0.45 + uBolt.z * 0.9) + uGlow * w * (0.45 + 0.5 * uBolt.z);
+  float a = clamp(0.62 + 0.3 * rim + 0.5 * w + 0.5 * glint, 0.0, 1.0) * smoothstep(3.6, 2.2, uBroke);
   gl_FragColor = vec4(col * a * (1.0 - uVeil.y), a);
 }`;
 
@@ -1307,17 +1311,17 @@ void main() {
   float kind = step(0.35, aRnd.w) + step(0.55, aRnd.w);      // 0 a leaf, 1 a sliver, 2 rain
   float turn = uWhirl.z * (3.0 + 9.0 * aRnd.y) + aRnd.z * 40.0;
   vec3 v = kind < 1.5
-    ? (vec3(cos(turn), sin(turn), 0.0) * position.x + vec3(-sin(turn), cos(turn), 0.0) * position.y * (0.2 + 0.5 * abs(sin(turn * 0.7)))) * (kind < 0.5 ? 0.13 : 0.055)
+    ? (vec3(cos(turn), sin(turn), 0.0) * position.x + vec3(-sin(turn), cos(turn), 0.0) * position.y * (0.2 + 0.5 * abs(sin(turn * 0.7)))) * (kind < 0.5 ? 0.085 : 0.05)
     : along * position.x * 0.55 + vec3(along.y, -along.x, 0.0) * position.y * 0.010;
   vP = position.xy;
-  vK = vec3(kind, uWhirl.x * smoothstep(0.12, 0.45, f) * smoothstep(0.6, 2.2, deep) * step(aRnd.x * 0.98, uWhirl.x), abs(sin(turn * 1.3)));
+  vK = vec3(kind, uWhirl.x * smoothstep(0.12, 0.45, f) * smoothstep(1.2, 4.5, deep) * step(aRnd.x * 0.98, uWhirl.x), abs(sin(turn * 1.3)));
   gl_Position = projectionMatrix * vec4(c + v, 1.0);
 }`;
 const WHIRL_FS = /* glsl */ `
 varying vec2 vP; varying vec3 vK;
 void main() {
   float a; vec3 col;
-  if (vK.x < 0.5) { a = smoothstep(1.0, 0.8, length(vec2(vP.x, vP.y * (1.0 + 0.5 * vP.x)))); col = mix(uColB, uGlow, 0.35) * (0.05 + 0.16 * vK.z + uBolt.z * 0.35); }
+  if (vK.x < 0.5) { a = smoothstep(1.0, 0.8, length(vec2(vP.x, vP.y * (1.0 + 0.5 * vP.x)))); col = mix(uColB, uGlow, 0.35) * (0.02 + 0.10 * vK.z * vK.z + uBolt.z * 0.30); }
   else if (vK.x < 1.5) { a = smoothstep(1.0, 0.85, abs(vP.x) + abs(vP.y)) * (0.35 + 0.65 * vK.z); col = mix(uGlow, vec3(1.0), 0.5) * (0.12 + 0.9 * pow(vK.z, 6.0) + uBolt.z); }
   else { a = (1.0 - vP.y * vP.y) * (1.0 - vP.x * vP.x) * 0.55; col = vec3(0.16, 0.185, 0.22) + uHaze * 0.25 + uBolt.z * 0.6; }
   a *= vK.y;
@@ -1338,7 +1342,7 @@ void main() {
   if (uFind > 0.0) {
     vec2 asp = vec2(uRes.x / uRes.y, 1.0), a = uBeam.xy * asp, u = uBeam.zw * asp - a, p = scr * asp - a;
     float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = abs(p.x * u.y - p.y * u.x) / l, wide = mix(0.012, 0.085, clamp(x, 0.0, 1.2));
-    s += uFind * 0.42 * smoothstep(1.0, 0.35, off / wide) * smoothstep(0.02, 0.35, x) * smoothstep(1.12, 0.95, x);
+    s += uFind * 1.25 * smoothstep(1.0, 0.30, off / wide) * smoothstep(0.0, 0.06, x) * smoothstep(1.12, 0.95, x);
   }
   gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * dust * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
@@ -1507,7 +1511,7 @@ export class RainWindow extends Base {
   name = 'Rain Window';
   kind: Kind = 'both';
   bloom = 0.8;
-  split = 0.4;
+  split = 0.15;
   camera = persp(40);
   /** It tells its own story; the sun through the letters is its own bang. */
   story = { drop: 'own' as const };
@@ -1520,6 +1524,7 @@ export class RainWindow extends Base {
   private look: Look = lookFor(STORY_AT_REST, {} as Look);
   private want: Look = Object.assign({}, this.look);
   private rig: Rig = { x: 0, y: 0, z: 12, lx: 0, ly: 0, lz: 0 };
+  private whole = true;      // the window, on the frame before
   private broke = 99;        // seconds since the window broke
   private way = 0;           // how far we have flown through the clouds, and what whirls there has turned
   private turned = 0;
@@ -1682,7 +1687,7 @@ export class RainWindow extends Base {
   }
 
   enter(): void {
-    this.snap = true;
+    this.snap = this.whole = true;
     this.was = null;
     this.best = 0;
     this.hit = this.ring = this.struck = this.broke = 99;
@@ -1700,7 +1705,8 @@ export class RainWindow extends Base {
     const dt = Math.max(0, Math.min(f.dt, 0.1)), beats = dt * a.bpm / 60;
     const story = this.tell(f.story), first = this.snap;
     this.snap = false;
-    const cut = first || (story.chapter === 'drop' && this.was !== 'drop');
+    const again = story.chapter === 'drop' && this.was === 'drop' && story.beatsIn < 1.5 && this.hit > 8;   // cued back to its beginning
+    const cut = first || again || (story.chapter === 'drop' && this.was !== 'drop');
     this.hit = cut && story.chapter === 'drop' ? story.beatsIn : Math.min(99, this.hit + beats);
 
     // ---- The look of the chapter, gliding; until the clouds gather for the finale the weather never gets worse
@@ -1708,7 +1714,10 @@ export class RainWindow extends Base {
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || story.drops < this.toldDrops) this.best = 0;
     this.toldDrops = story.drops;
     this.best = want.day = Math.max(this.best, want.day);
-    this.broke = cut && finale && story.chapter === 'drop' ? story.beatsIn * 60 / a.bpm : finale ? Math.min(99, this.broke + dt) : 99;
+    // it breaks at the third drop; and wherever a cue takes us from the room up into the storm, as we go
+    const bang = cut && finale && story.chapter === 'drop' && story.drops === FINALE;
+    this.broke = bang ? story.beatsIn * 60 / a.bpm : finale && this.whole && !first ? 0 : finale ? Math.min(99, this.broke + dt) : 99;
+    this.whole = !finale;
     for (const k of LOOKS) L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     this.was = story.chapter;
 
@@ -1733,7 +1742,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && finale && story.chapter === 'drop' && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 0.55, bolt: true }, 7);   // it breaks in a flash
+    if (bang && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 0.55, bolt: true }, 7);   // it breaks in a flash
     this.lightning(story, a, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -1764,7 +1773,7 @@ export class RainWindow extends Base {
     this.uSway.value.set(0.12 + 0.75 * L.wind, a.kick * int, (0.16 + 0.34 * L.wind) * Math.sin(TAU * a.beatPos / 8), ease((day - 0.25) / 0.6));
 
     const lands = finale && story.chapter === 'drop' ? 0.55 * Math.exp(-Math.max(0, this.hit) * 0.18) : 0;   // at the finale's hit it stands there as wide as the screen
-    this.uCloudWord.value.set(lerp(-0.10, 0, L.aloft), lerp(0.215, 0.045, L.aloft), L.wide,
+    this.uCloudWord.value.set(finale ? 0 : lerp(-0.10, 0, L.aloft), lerp(0.215, 0.045, L.aloft), L.wide,
       L.cloud * (lerp(0.10, 0.42, L.aloft) + 0.9 * W.uBolt.value.w + 0.12 * a.kick * int + lands) * (finale ? 1 : c01((1 - this.at.z) / 2)));
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
@@ -1775,9 +1784,9 @@ export class RainWindow extends Base {
     if (a.onKick) this.water.knock(0.10 * int);
     this.dripDue += beats * (story.chapter === 'breakdown' ? 0.5 : 0.25) * L.write;
     if (this.dripDue >= 1) { this.dripDue -= 1; this.water.drip(); }
-    this.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 1 : 0);   // some always land, on the best of days
+    this.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 0.6 : 0.4);   // some always land, on the best of days
     this.uShake.value = a.kick * int;
-    this.bloom = 0.8 * (1 - 0.6 * c01(a.dropFlash)) * (1 - 0.25 * a.beat * int * sunny);   // the page's own bloom pumps too: the sun is bright enough
+    this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - 0.25 * a.beat * int * sunny);   // the page's own bloom pumps too: the sun is bright enough
     const through = this.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
@@ -1785,7 +1794,7 @@ export class RainWindow extends Base {
     this.uOpen.value = L.open;
     this.uRoom.value = L.room;
     this.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
-    this.uShaft.value = L.shaft * through * W.uSunAt.value.z * 0.40;
+    this.uShaft.value = L.shaft * through * W.uSunAt.value.z * lerp(0.36, 0.20, day);
     const c = this.uCentre.value, d = TV.set(W.uSunAt.value.x, W.uSunAt.value.y, -1), depth = Math.max(0.05, d.dot(W.uCamF.value));
     c.set(d.dot(W.uCamR.value) / depth / W.uTan.value.x * 0.5 + 0.5, d.dot(W.uCamU.value) / depth / W.uTan.value.y * 0.5 + 0.5);
     this.uFind.value = L.find < 0.002 ? 0 : L.find;
@@ -1819,7 +1828,7 @@ export class RainWindow extends Base {
     const top = Math.max(b.r, b.g, b.b, 1e-3), pale = 1 - ease(((top - Math.min(b.r, b.g, b.b)) / top - 0.4) / 0.5), day = W.uSky.value.x;
     const own = function (o: THREE.Vector3, n: number[], k: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z, m = l / (0.3 * n[0] + 0.55 * n[1] + 0.15 * n[2]); o.set(lerp(o.x, n[0] * m, k), lerp(o.y, n[1] * m, k), lerp(o.z, n[2] * m, k)); };
     const wash = function (o: THREE.Vector3, g: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z; o.set(lerp(o.x, l * 0.86, g), lerp(o.y, l * 0.99, g), lerp(o.z, l * 1.2, g)); };
-    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(0.15, 0.92, pale));
+    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(lerp(0.15, 0.5, b.g / top), 0.92, pale));   // (a green sky takes more blue than a red one)
     mix3(this.uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(this.uFairHaze.value, HAZE_BLUE, lerp(0.12, 0.85, pale));
     mix3(this.uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(this.uFairLand.value, LEAF_GREEN, lerp(0.86, 0.95, pale));   // (half of each would be gray, where the palette is its opposite)
     W.uZenith.value.copy(this.uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
