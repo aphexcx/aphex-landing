@@ -37,7 +37,7 @@ vec3 stillAt(vec3 v, vec3 n, float sun) {
   vec3 back = reflect(-v, n);
   vec3 sky = mix(uHaze * 1.05, uZenith * 1.7, smoothstep(0.05, 0.75, back.y)) * mix(0.75, 1.0, vnoise(back.xz * 5.0 + uAir.w * 8.0)) + uBolt.z * vec3(0.5, 0.56, 0.66);
   float to = max(dot(back, sunWay()), 0.0);                  // the sun in it, small and hard, and a little of its glow: the rest of a puddle shows the sky
-  return sky + uSunC * uSunAt.z * (5.0 * pow(to, 1400.0) + 0.55 * pow(to, 90.0)) * sun;
+  return sky + uSunC * uSunAt.z * (5.0 * pow(to, 1400.0) + 0.24 * pow(to, 90.0)) * sun;
 }
 `;
 export const LIE = /* glsl */ `

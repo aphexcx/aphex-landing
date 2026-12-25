@@ -53,7 +53,7 @@ void main() {
   float soaked = washedAt(vP), swash = swashAt(q), sheet = smoothstep(0.060 + 0.02 * n2, 0.0, over - swash) * soaked;
   base *= mix(1.0, 0.45, soaked * (1.0 - wet));
   vec3 n = bumped(unit(vN), vP, a, vec2(bn.r * 2.0 - 1.0, 1.0 - bn.g * 2.0) * mix(mix(1.1, 0.75, mud), 0.42, trod) * mix(1.0, 1.6, pebble) * (1.0 - 0.7 * smoothstep(8.0, 22.0, far)));
-  float rough = mix(mix(bn.b, 1.0 + 0.5 * wet, bare), 0.25, soaked);   // (trodden earth is dull even when it is wet; its puddles shine)
+  float rough = mix(mix(bn.b, 1.0 + 0.5 * wet, max(bare, wet)), 0.25, soaked);   // (earth is dull even when it is wet, trodden or between the grass; its puddles shine)
   // puddles: in the path's hollows, while it is wet
   float low = 0.62 * vnoise(q * vec2(1.5, 0.95) + 3.1) + 0.30 * n1 + 0.10 * n2, brim = mix(1.05, 0.40, smoothstep(0.25, 0.95, wet)) + 0.55 * smoothstep(0.05, 0.55, d);
   float puddle = smoothstep(brim, brim + 0.045, low) * bare;
