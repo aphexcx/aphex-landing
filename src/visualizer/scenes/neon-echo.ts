@@ -682,6 +682,7 @@ void main() {
     az /= zoom; h /= zoom;   // it comes near: all of it grows out of the middle of the horizon
     vec2 aside = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;
     float keep = uMirror > 0.5 ? 1.0 : mix(1.0, mix(0.15, 1.0, smoothstep(0.0, 0.08, length(max(aside, 0.0)))), uAway.y);   // the sign stands before it
+    keep *= mix(1.0, spill2(300.0).x, uAway.y);   // in the scene's own moves it lights last and goes dark first
     if (h < 0.11 && town > 0.0) {
       vec2 far = skyline(az, h, 0.0), near = skyline(az, h, 1.0);
       vec3 dark = hazeCol(vec3(dir.x, 0.02, dir.z)) * 0.45;
