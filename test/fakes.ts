@@ -63,6 +63,7 @@ class FakeNode {
 class FakeProc extends FakeNode {
   onaudioprocess: ((e: unknown) => void) | null = null;
   dead = false; // its callbacks stopped
+  fresh = true; // it has heard nothing yet
   constructor(public size: number, public stream: FakeStream | null) { super(); }
 }
 
@@ -94,6 +95,7 @@ export class FakeContext {
   private samples = Math.floor(world.t * 48000); // a context's clock starts when it is made
   private bufs = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
   private zeros = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)];
+  private firsts = [new Float32Array(1024), new Float32Array(1024), new Float32Array(1024)]; // a microphone's first buffer
   private lastSource: FakeStream | null = null;
   bornAt = world.t;
 
@@ -147,10 +149,15 @@ export class FakeContext {
         const e = world.gen(t0 + (h + 512) / this.sampleRate);
         for (let c = 0; c < 3; c++) this.bufs[c].fill(Math.sqrt(e[c]), h, h + 512);
       }
+      for (let c = 0; c < 3; c++) this.firsts[c].fill(0.16 * this.bufs[c][512], 512); // Chrome: a new stream mostly begins with a silent hop and one 16 dB short
       const ev = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.bufs[c]; } } };
+      const first = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.firsts[c]; } } };
       const quiet = { inputBuffer: { length: 1024, numberOfChannels: 3, getChannelData: function (c: number) { return self.zeros[c]; } } };
       this.procs.slice().forEach(function (p) {
-        if (!p.dead && p.onaudioprocess) { world.lastFire = world.t; p.onaudioprocess(p.stream && p.stream.dead ? quiet : ev); }
+        if (p.dead || !p.onaudioprocess) return;
+        world.lastFire = world.t;
+        p.onaudioprocess(p.stream && p.stream.dead ? quiet : p.stream && p.fresh ? first : ev);
+        p.fresh = false;
       });
     }
   }

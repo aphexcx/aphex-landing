@@ -76,6 +76,20 @@ test('room: after the sound broke off the room is known, the swell is read anew'
   assert.ok(hear(ear, [{ secs: 8, fall: 3, swell: 3 }]).kick);
 });
 
+// How far under its full level (dB) the bass of the first hops is when a microphone's stream begins; measured in Chrome but for the last
+const STARTS: { name: string; under: number[] }[] = [
+  { name: 'a silent hop, then one 16 dB short', under: [Infinity, 16] },
+  { name: 'a hop 38 dB short', under: [38] },
+  { name: 'half a second of silence', under: new Array(47).fill(Infinity) },
+];
+for (const s of STARTS) test('room: the sound comes back with ' + s.name + ': the kick is held within 2 s of it, and stays', function () {
+  const ear = hear(new RoomPulse(), [ROOM]);
+  ear.broke();
+  for (const under of s.under) ear.hop(HOP, e(LOUD - under), e(LOUD - under), 1);
+  hear(ear, [{ secs: 2, fall: 3, swell: 3 }]);
+  for (let at = 2; at < 15; at += 0.5) { assert.ok(ear.kick, at + ' s after it'); hear(ear, [{ secs: 0.5, fall: 3, swell: 3 }]); }
+});
+
 test('room: when the engine\'s sound breaks off, the pulse is read anew and the room stays known', function () {
   const engine = new AudioEngine() as unknown as { pulse: RoomPulse; soundBroke(): void };
   hear(engine.pulse, [ROOM]);
