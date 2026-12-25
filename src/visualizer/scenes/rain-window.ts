@@ -192,7 +192,7 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
 }
 
 /** The long breakdown's way, at even steps of p: x, y, z, and where it looks (x, y); and where a short one stays. */
-const CLOSE = [[-2.8, 0.6, 8.0, -3.0, -5.4], [-1.9, 0.1, 4.6, -1.75, 0.35], [0.2, 0.5, 3.5, 0.3, 0.55], [1.9, 0.6, 3.7, 1.8, 0.5], [0.3, -0.2, 7.6, 0.1, 0.4]];
+const CLOSE = [[-2.9, 0.4, 6.6, -3.05, -6.4], [-1.9, 0.1, 4.6, -1.75, 0.35], [0.2, 0.5, 3.5, 0.3, 0.55], [1.9, 0.6, 3.7, 1.8, 0.5], [0.3, -0.2, 7.6, 0.1, 0.4]];
 /** The second time, from the cups up to the sky over the word, where the sun already stands behind the drops. */
 const CLOSE_AGAIN = [[2.9, -1.7, 8.0, 2.5, -2.0], [2.2, -0.4, 5.4, 1.9, 0.2], [0.5, 1.5, 4.8, 0.4, 2.0], [-1.9, 1.0, 5.2, -1.6, 1.4], [0, -0.3, 7.8, 0, 0.4]];
 const NEAR_BY = [0.2, -0.3, 7.4, 0.1, 0.35];
@@ -409,12 +409,11 @@ export class RainWindow extends Base {
   /** Every file the scene is made of (Scene.load). */
   load(): Promise<void> {
     const r = pageRenderer;
-    // (what was drawn once is lost with the GPU's context, and drawn again)
-    if (r) r.domElement.addEventListener('webglcontextrestored', () => { this.taken = false; this.glass.again(); });
+    // (the tiles of fine drops are drawn once: lost with the GPU's context, they are drawn again. The photograph sees to itself)
+    if (r) r.domElement.addEventListener('webglcontextrestored', () => { this.glass.again(); });
     return this.stock.load().then(() => { this.whole_ = true; });
   }
   private whole_ = false;    // every file is in
-  private taken = false;     // the photograph on the sill has been taken
 
   /** The passes it draws by itself, for the page's warm-up. */
   passScenes(): THREE.Object3D[] { return this.parts.reduce(function (all: THREE.Object3D[], p) { return all.concat(p.passes || []); }, [this.shadePass, this.viewPass]); }
@@ -537,8 +536,7 @@ export class RainWindow extends Base {
     this.glass.uBeam.value.set(c.x, c.y, TV.x * 0.5 + 0.5, TV.y * 0.5 + 0.5);
 
     const now: Now = { f, story, look: L, dt, beats, clock: this.clock, day, swell, intensity: int, sunny, ring: this.ring, cut, finale, through, wind: this.blow, wet: this.wet };
-    if (this.whole_ && !this.taken && pageRenderer && cut) {
-      this.taken = true;
+    if (this.whole_ && !this.photo.taken && pageRenderer && cut) {   // once, as the page makes the scene ready
       this.photo.shoot(pageRenderer, this.viewPass, this.outside, { shades: this.shadePass, parts: [this.sky, this.lake, this.land, this.tree, this.rain, this.leaves], now });
     }
     for (const p of this.parts) if (p.update) p.update(now);

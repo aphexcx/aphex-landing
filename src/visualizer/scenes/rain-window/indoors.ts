@@ -5,8 +5,8 @@
 import { WIN } from './contract';
 import { RAIL, SASH_GLASS } from './joinery';
 
-/** What stands on the sill: where (x, z), how wide and how high; the first two are cups on saucers (indoors: CUP_ and DISH), the last the pot. */
-export const CUPS = [[2.45, 2.15, 2.15], [3.72, 1.18, 0.75]];   // x, z, how far it is turned
+/** What stands on the sill: x, z, and how far it is turned. Two cups, each on its saucer, and the pot. */
+export const CUPS = [[2.45, 2.15, 2.15], [3.72, 1.18, 0.75]];
 export const POT = [6.05, 1.55, -0.75];
 const f = function (x: number): string { return x.toFixed(4); };
 

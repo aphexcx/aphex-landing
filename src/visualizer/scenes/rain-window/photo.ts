@@ -22,9 +22,9 @@ export const SHOT = {
   /** Where the photographer stands (x, z), and how high over the ground there the camera is. */
   eye: [-0.9, -9.6], high: 1.5,
   /** Where the two stand (x, z), and on what height: null is the ground there, a number a deck's (the pier). */
-  two: [1.55, -15.6], on: null as number | null,
+  two: [1.35, -15.0], on: null as number | null,
   /** What the middle of the picture looks at: this far to the left of the two (m, across the view), this high over their feet. */
-  aside: 0.42, up: 1.22,
+  aside: 0.40, up: 1.14,
   /** Degrees seen from the bottom of the picture to its top. Smaller: they are larger in it. */
   fov: 34,
   /** The sun: degrees to the right of the view, degrees over the horizon. (They were lit with -9 and 19.) */
@@ -64,7 +64,7 @@ void main() {
   if (a.a < 0.004) discard;
   vec3 up = mix(uZenith * 2.2, uHaze, 0.45);
   // (their own shade is in the pictures: the tree's is asked for a step nearer to the sun)
-  vec3 col = a.rgb * 4.0 * uSunC * uSunAt.z * 2.6 * shadeAt(vP + sunWay() * 0.7) + b * 2.0 * mix(up, vec3(lum(up)), 0.35) * 1.25;
+  vec3 col = a.rgb * 4.0 * uSunC * uSunAt.z * 3.4 * shadeAt(vP + sunWay() * 0.7) + b * 2.0 * mix(up, vec3(lum(up)), 0.35) * 1.5;
   gl_FragColor = vec4(col, a.a);
 }`;
 /** Their shade on the grass: the card as the sun sees it. */
@@ -79,7 +79,7 @@ void main() { vT = uv; gl_Position = projectionMatrix * viewMatrix * vec4(positi
 const TOUCH_FS = /* glsl */ `
 varying vec2 vT;
 float foot(float x) { vec2 d = (vT - vec2(x, 0.02)) * vec2(9.0, 4.2); return exp(-dot(d, d)); }
-void main() { float a = 0.62 * (foot(-0.26) + foot(-0.085) + foot(0.06) + foot(0.28)) + 0.30 * exp(-dot(vT * vec2(2.4, 3.4), vT * vec2(2.4, 3.4))); gl_FragColor = vec4(0.0, 0.0, 0.0, min(a, 0.85)); }`;
+void main() { float a = 0.42 * (foot(-0.26) + foot(-0.085) + foot(0.06) + foot(0.28)) + 0.12 * exp(-dot(vT * vec2(2.2, 3.0), vT * vec2(2.2, 3.0))); gl_FragColor = vec4(0.0, 0.0, 0.0, min(a, 0.7)); }`;
 /** One of the shots, onto those before it. */
 const ADD_UP_FS = 'uniform sampler2D uFrom; uniform float uShare; varying vec2 vUv; void main() { gl_FragColor = vec4(min(texture2D(uFrom, vUv).rgb, vec3(24.0)) * uShare, 0.0); }';
 /** From what fell on the film to the print. */
@@ -103,7 +103,7 @@ void main() {
   // paper: its white is warm, its black is no longer quite black, and the years took a little of the blue
   vec3 white = vec3(0.80, 0.77, 0.70), black = vec3(0.020, 0.014, 0.011);
   p = mix(black, white, clamp(p, 0.0, 1.0)) * vec3(1.02, 1.0, 0.95);
-  vec3 paper = white * (0.985 + 0.02 * vnoise(vUv * vec2(420.0, 300.0)));
+  vec3 paper = white * vec3(0.90, 0.885, 0.85) * (0.985 + 0.02 * vnoise(vUv * vec2(420.0, 300.0)));
   vec2 in_ = smoothstep(vec2(0.0), vec2(0.0016), e - ${BORDER.toFixed(3)});
   gl_FragColor = vec4(mix(paper, p, in_.x * in_.y), 1.0);
 }`;
@@ -153,7 +153,7 @@ vec3 mirrored(vec3 p, vec3 r, float soft) {
 `;
 const LIE_VS = /* glsl */ `
 uniform vec4 uLies;
-varying vec3 vP, vN, vO; varying vec2 vT;
+centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
 void main() {
   float c = cos(uLies.w), s = sin(uLies.w);
   vO = position; vT = uv;
@@ -164,7 +164,7 @@ void main() {
 /** The print under its glass. */
 const PRINT_FS = /* glsl */ `
 uniform sampler2D uPrint;
-varying vec3 vP, vN, vO; varying vec2 vT;
+centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
 /** How high the frame stands over the print's edge as light from the direction d (the frame's own x, z) meets it: the tangent. */
 float rail(vec2 p, vec2 d) {
   vec2 t = (sign(d) * HALF - p) / (abs(d) * sign(d) + vec2(1e-4)); float l = max(min(abs(t.x), abs(t.y)), 0.004);
@@ -188,7 +188,7 @@ void main() {
   light += fireOn(vP, n) * 1.6 * smoothstep(-0.05, 0.10, toFire.y / fl - rail(f, fd / fl));
   vec2 sd = toFrame(vec2(uSunAt.x, -1.0)); float edge = smoothstep(-0.35, 0.35, 1.55 - rail(f, unit(vec3(sd, 0.0)).xy));
   float found = foundAt(vP);
-  light += sunOn(vP) * edge + uSunC * found * 1.15 * edge;
+  light += sunOn(vP) * edge + uSunC * found * 1.2 * edge;
   vec3 col = paper * light;
   // ---- dust, where the glass meets the wood
   vec2 e = HALF - abs(f); float corner = exp(-min(e.x, e.y) * 16.0) * 0.5 + exp(-length(max(vec2(f.x + HALF.x, HALF.y - f.y), 0.0)) * 5.0);
@@ -202,26 +202,27 @@ void main() {
   float film = clamp(touch * 0.9 + wiped * 0.30, 0.0, 1.0);
   col = col * (1.0 - F) + mirrored(vP, r, 0.12) * F * (1.0 - 0.6 * film);
   // skin's grease scatters what grazes it: seen towards the light only
-  float graze = pow(1.0 - nv, 2.0) * max(-v.z * -1.0, 0.0);
-  col += film * graze * (paneLight() * 0.10 + uSunC * (found * 0.22 + uSunAt.z * uSky.x * 0.05) + fireOn(vP, n) * 0.10);
+  float graze = pow(1.0 - nv, 2.0) * max(v.z, 0.0), at = pow(max(dot(r, sunWay()), 0.0), 26.0);
+  col += film * (graze * (paneLight() * 0.12 + uSunC * found * 0.25 + fireOn(vP, n) * 0.10) + uSunC * uSunAt.z * at * 0.55);
+  vec3 over = max(col - 0.5, 0.0); col = min(col, vec3(0.5)) + over / (1.0 + 1.2 * over);   // it is a picture still where the sun lies on it
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
 /** The frame's wood. */
 const FRAME_FS = /* glsl */ `
 uniform sampler2D uFrameC, uFrameN, uOak, uOakN;
-varying vec3 vP, vN, vO; varying vec2 vT;
+centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
 void main() {
   vec3 v = unit(uEye - vP), n0 = unit(vN); vec2 a = abs(vO.xz) - (OUTER - 0.45);
   bool side = a.x > a.y;                                                   // two rails run this way, two that way; they meet at the corners
-  vec2 along = side ? vO.zx : vO.xz, t = vec2(along.y * 0.42 + (side ? 0.13 : 0.57) + sign(along.y) * 0.21, along.x * 0.17 + (vO.x + vO.z > 0.0 ? 0.37 : 0.0));
+  vec2 along = side ? vO.zx : vO.xz, t = vec2((along.y + vO.y) * 0.42 + (side ? 0.13 : 0.57) + sign(along.y) * 0.21, along.x * 0.17 + sign(along.y) * 0.37);
   vec3 paint = texture2D(uFrameC, vT).rgb, oak = texture2D(uOak, t).rgb; vec3 bn = texture2D(uFrameN, vT).rgb, on = texture2D(uOakN, t).rgb;
   float raw = smoothstep(0.10, 0.45, (paint.r - paint.b) / max(paint.r, 0.05));                          // where the scan's edges are worn through
   // held by both hands, so often: the thumbs' places
   vec2 th = vec2(abs(vO.x) - 1.29, vO.z - 0.42); float held = exp(-dot(th * vec2(3.2, 1.7), th * vec2(3.2, 1.7))) * (0.65 + 0.5 * vnoise(vO.xz * 9.0));
-  float wear = clamp(0.62 * raw * smoothstep(0.02, 0.10, vO.y) + 0.85 * held + 0.25 * smoothstep(0.17, 0.20, vO.y) * vnoise(vO.xz * 7.0), 0.0, 1.0);
-  float l = lum(oak); vec3 stain = mix(vec3(0.055, 0.024, 0.011), vec3(0.24, 0.115, 0.052), smoothstep(0.12, 0.48, l)), base = mix(stain, vec3(0.50, 0.335, 0.20) * (0.55 + l), wear);
+  float wear = clamp(0.45 * raw * smoothstep(0.02, 0.10, vO.y) + 0.85 * held + 0.25 * smoothstep(0.17, 0.20, vO.y) * vnoise(vO.xz * 7.0), 0.0, 1.0);
+  float l = lum(oak); vec3 stain = mix(vec3(0.058, 0.029, 0.015), vec3(0.235, 0.125, 0.064), smoothstep(0.12, 0.48, l)), base = mix(stain, vec3(0.50, 0.335, 0.20) * (0.55 + l), wear);
   float rough = mix(0.36, 0.30, held) + 0.25 * (1.0 - on.b) * 0.5 + 0.18 * wear * (1.0 - held);
-  vec3 n = bumped(n0, vP, vT, (bn.xy * 2.0 - 1.0) * vec2(0.8, -0.8)); n = bumped(n, vP, t, (on.xy * 2.0 - 1.0) * vec2(0.7, -0.7));
+  vec3 n = bumped(n0, vP, vT, (bn.xy * 2.0 - 1.0) * vec2(0.25, -0.25)); n = bumped(n, vP, t, (on.xy * 2.0 - 1.0) * vec2(0.7, -0.7));
   // ---- light: the window before it (what faces it gets the most), the fire, the sun, the ray
   float in_ = smoothstep(0.0, 0.09, vO.y - ${DEEP.toFixed(3)} + 0.02), low = mix(0.35, 1.0, smoothstep(0.0, 0.12, vO.y)), ao = (max(abs(vO.x) - HALF.x, abs(vO.z) - HALF.y) < 0.10 ? in_ : 1.0) * low;
   float to = windowOn(vP.z, 0.0), face = max(dot(n, normalize(vec3(0.0, 0.62, -0.78))), 0.0) * 1.15 + 0.12 * max(n.y, 0.0) + 0.05;
@@ -232,13 +233,12 @@ void main() {
   vec3 h = unit(s + v); float nv = max(dot(n, v), 0.03), f = 0.04 + 0.96 * pow(1.0 - nv, 5.0) * (1.0 - 0.6 * rough);
   col += mirrored(vP, reflect(-v, n), 0.4 + rough) * f * ao * (1.0 - 0.45 * wear);
   col += sun * ns * min(ggx(max(dot(n, h), 0.0), rough * rough), 12.0) * 0.012 * (1.0 - 0.5 * wear);
-  float dusty = smoothstep(0.5, 0.9, vnoise(vO.xz * 60.0)) * smoothstep(0.75, 1.0, n0.y) * 0.05;
-  col += dusty * light;
+  col += light * 0.035 * smoothstep(0.75, 1.0, n0.y) * (0.4 + vnoise(vO.xz * 3.0)) * (0.6 + 0.8 * vnoise(vO.xz * 210.0)) * (1.0 - held);   // dust, not where the thumbs are
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
 /** What the frame takes from the sill's light and what the one ray adds to it: a number for each colour that the sill is multiplied by. */
 const UNDER_FS = /* glsl */ `
-varying vec3 vP, vN, vO; varying vec2 vT;
+centroid varying vec3 vP, vN, vO; centroid varying vec2 vT;
 /** The frame as light from d (its own x, z) meets it at p beside it: the tangent under which all is dark. */
 float hides(vec2 p, vec2 d) {
   vec2 k = 1.0 / (d + vec2(d.x < 0.0 ? -1e-4 : 1e-4, d.y < 0.0 ? -1e-4 : 1e-4)), a = (-OUTER - p) * k, b = (OUTER - p) * k, lo = min(a, b), hi = max(a, b);
@@ -277,6 +277,8 @@ export class Photo implements Part {
   uFairSky = { value: new THREE.Vector3() };
   uFairHaze = { value: new THREE.Vector3() };
   uFairLand = { value: new THREE.Vector3() };
+  /** Is the print there? False until shoot(), and again once the renderer has lost its context. */
+  taken = false;
   room: THREE.Object3D[];
   passes: THREE.Object3D[];
   private uTwo = { value: new THREE.Vector4() };
@@ -288,6 +290,7 @@ export class Photo implements Part {
   private develop: THREE.ShaderMaterial;
   private adding: THREE.Scene;
   private developing: THREE.Scene;
+  private minds: THREE.WebGLRenderer | null = null;
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   constructor(private kit: Kit, glass: GlassUniforms) {
@@ -299,12 +302,15 @@ export class Photo implements Part {
     stock.model('photo.bin.gz', function (p) { p.into(wood, 'frame'); });
     under.rotateX(-Math.PI / 2); under.translate(0.3, 0.004, 0.2);
     print.rotateX(-Math.PI / 2); print.translate(0, DEEP, 0);
+    const board = new THREE.PlaneGeometry(2 * OUTER[0] - 0.05, 2 * OUTER[1] - 0.05);   // (what is seen through the hair cracks of the scan)
+    board.rotateX(-Math.PI / 2); board.translate(0, 0.012, 0);
     const uFrameC = { value: stock.picture('frame.webp', { colour: true }) }, uFrameN = { value: stock.picture('frame-n.webp') };
     const uOak = { value: stock.picture('oak.webp', { repeat: true, colour: true }) }, uOakN = { value: stock.picture('oak-n.webp', { repeat: true }) };
+    const frame = mat(kit, LIE_VS, GLASS + SILL_LIGHT + FRAME_FS, Object.assign({ uFrameC, uFrameN, uOak, uOakN }, own));
     this.room = [
       mesh(under, mat(kit, LIE_VS, GLASS + SILL_LIGHT + UNDER_FS, own, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor }), 0.5),
       mesh(print, mat(kit, LIE_VS, GLASS + SILL_LIGHT + PRINT_FS, Object.assign({ uPrint: { value: this.print.texture } }, own)), 1),
-      mesh(wood, mat(kit, LIE_VS, GLASS + SILL_LIGHT + FRAME_FS, Object.assign({ uFrameC, uFrameN, uOak, uOakN }, own)), 1),
+      mesh(wood, frame, 1), mesh(board, frame, 1),
     ];
     // ---- for the photograph
     const card = new THREE.PlaneGeometry(CARD[0], CARD[1]), lit = { uTwo: this.uTwo, uInSun: { value: stock.picture('two-sun.webp', { colour: true }) }, uInSky: { value: stock.picture('two-sky.webp', { colour: true }) } };
@@ -320,11 +326,13 @@ export class Photo implements Part {
   }
 
   /**
-   * Takes the photograph. `view` is the outside pass and `outside` its camera. Call it once the files are in, before the
-   * parts' update() of a frame whose Now says `cut` (and again after the renderer has lost its context): the parts have been
-   * shown another day, and every uniform of Kit.shared, the camera and the renderer are as they were.
+   * Takes the photograph. `view` is the outside pass and `outside` its camera. Call it whenever `taken` is false and the
+   * files are in, before the parts' update() of a frame whose Now says `cut`: the parts have been shown another day. Every
+   * uniform of Kit.shared, the camera and the renderer are as they were.
    */
   shoot(r: THREE.WebGLRenderer, view: THREE.Scene, outside: THREE.PerspectiveCamera, set: Set): void {
+    if (this.minds !== r) { this.minds = r; r.domElement.addEventListener('webglcontextrestored', () => { this.taken = false; }); }
+    this.taken = true;
     const U_ = this.kit.shared, was: { [k: string]: unknown } = {}, put = function (k: string, ...v: number[]): void { (U_[k].value as THREE.Vector3).fromArray(v); };
     for (const k of Object.keys(U_)) { const v = U_[k].value; was[k] = v && typeof v.clone === 'function' && !v.isTexture ? v.clone() : v; }
     const back = r.getRenderTarget(), auto = r.autoClear, cam = outside.clone(), eyeWas = outside.position.clone(), turnWas = outside.quaternion.clone(), fov = outside.fov, asp = outside.aspect;
@@ -345,7 +353,7 @@ export class Photo implements Part {
     put('uZenith', ...DAY.zenith); put('uHaze', ...DAY.haze); put('uSunC', ...DAY.sun); put('uLand', ...DAY.land); put('uGlow', ...DAY.sun);
     U_.uLamps.value = 0;
     // ---- what the sun sees of it: the land, the tree and the two
-    const shade = new THREE.WebGLRenderTarget(4096, 2048, { depthTexture: new THREE.DepthTexture(4096, 2048, THREE.UnsignedIntType) }), sun = new THREE.OrthographicCamera(-15, 15, 8, -8, 1, 90);
+    const shade = new THREE.WebGLRenderTarget(4096, 2048, { depthTexture: new THREE.DepthTexture(4096, 2048, THREE.UnsignedIntType) }), sun = new THREE.OrthographicCamera(-15, 15, 8, -8, 20, 64);
     shade.depthTexture!.compareFunction = THREE.LessEqualCompare; shade.depthTexture!.minFilter = shade.depthTexture!.magFilter = THREE.LinearFilter;
     sun.position.set(feet.x, 0.5, feet.z).addScaledVector(new THREE.Vector3(sx, sy, -1).normalize(), 42); sun.lookAt(feet.x, 0.5, feet.z); sun.updateMatrixWorld();
     U_.uShadeM.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
@@ -364,7 +372,7 @@ export class Photo implements Part {
     const n = set.now, day: Now = Object.assign({}, n, { look: Object.assign({}, n.look, { day: 1, rain: 0, wind: 0.12, sun: 0.95, ray: 0.9, aloft: 0, whirl: 0, crack: 0, cloud: 0 }), dt: 0, beats: 0, clock: 40, day: 1, swell: 0.5, intensity: 0, sunny: 1, ring: 99, cut: true, finale: false, through: 0, wind: 1.7, wet: 0 });
     for (const p of set.parts) { if (p.update) p.update(day); }
     set.shades.add(this.twoShade); view.add(this.two, this.touch);
-    this.uTwo.value.x -= way.x * 0.09; this.uTwo.value.z -= way.z * 0.09;   // (a shade begins a little behind what throws it: the bias)
+    this.uTwo.value.x += way.x * 0.05; this.uTwo.value.z += way.z * 0.05;   // (a shade begins a little behind what throws it: the bias)
     r.setRenderTarget(shade); r.clear(); r.render(set.shades, sun);
     this.uTwo.value.x = feet.x; this.uTwo.value.z = feet.z;
     for (const p of set.parts) if (p.draw) p.draw(r, day);

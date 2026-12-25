@@ -65,6 +65,8 @@ void main() {
 const CLOTH_VS = clothVS(true, 'gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);');
 // (drawn before the room's camera is handed to anyone: the camera as every shader knows it)
 const LAYER_VS = clothVS(false, 'vec3 d = vP - uEye; gl_Position = vec4(dot(d, uCamR) / uTan.x, dot(d, uCamU) / uTan.y, 0.0, max(dot(d, uCamF), 1e-3));');
+/** Its nearest layer's place alone, a hair further off: then only what is in front is lit. */
+const FIRST_VS = clothVS(false, 'gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);');
 const LAYER_FS = 'varying vec4 vT; void main() { gl_FragColor = vec4(1.0 + step(0.965, vT.y) + step(vT.x, 0.022) + step(0.978, vT.x), 0.0, 0.0, 1.0); }';
 
 const CLOTH_FS = /* glsl */ `
@@ -90,7 +92,7 @@ void main() {
   vec3 base = vec3(0.66, 0.60, 0.50) * (1.0 + 0.28 * thread) * (1.0 - 0.30 * stitch);
   // through it: each layer takes more than half, and warms what it lets pass
   vec3 s = sunIn(), pass = vec3(0.40, 0.355, 0.285) * (1.0 - 0.42 * thread) * (1.0 - 0.5 * stitch) * pow(vec3(0.66, 0.60, 0.52), vec3(layers - 1.0));
-  float sun = through(cameBy(vP), 0.4), lean = abs(dot(n, s));
+  float sun = through(cameBy(vP), 0.0), lean = abs(dot(n, s));
   vec3 col = pass * (windowOn(vP, -n) * 1.5 * day * mix(0.45, 1.0, back) + sunlight() * sun * (0.35 + 0.65 * lean) * 1.15);
   // and from this side: the room, and the fire, which finds every fold
   col += base * ((windowOn(vP, n) * day + around(vP, n, day)) * open + firelit(vP, n) * open * 0.46 + sunlight() * sun * max(dot(n, s), 0.0));
@@ -116,7 +118,8 @@ export class Curtains {
     this.pass = alone(mesh(this.geo, mat(kit, LAYER_VS, LAYER_FS, how, Object.assign({}, ADD, { side: THREE.DoubleSide }))));
     this.passes = [this.pass];
     const cloth = mat(kit, CLOTH_VS, GLASS + INDOORS + CLOTH_FS, Object.assign({ uView: { value: view }, uLinen: { value: kit.stock.picture('linen-n.webp', { repeat: true }) }, uLayers: { value: this.layers.texture } }, how, glass), Object.assign({}, OVER));
-    this.room = [mesh(this.geo, cloth, 5)];
+    const first = mat(kit, FIRST_VS, 'void main() { gl_FragColor = vec4(0.0); }', how, Object.assign({}, OVER, { colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }));
+    this.room = [mesh(this.geo, first, 5), mesh(this.geo, cloth, 5.5)];
   }
 
   /** The simulated cloth, from its file: both sides in one. `rings`: where each pleat's ring holds it goes in here (x, z). */
@@ -137,7 +140,7 @@ export class Curtains {
       }
       const W = p.places('curtain' + k + '.w');
       for (let f = 0; f < frames; f++) for (let j = 0; j < COARSE; j++) for (let i = 0; i < COARSE; i++) for (let c = 0; c < 3; c++) {
-        sheet[(((f * COARSE + j) * 2 * COARSE) + k * COARSE + i) * 4 + c] = half(W[((f * COARSE + j) * COARSE + i) * 3 + c] * (k ? 9 : 14));
+        sheet[(((f * COARSE + j) * 2 * COARSE) + k * COARSE + i) * 4 + c] = half(W[((f * COARSE + j) * COARSE + i) * 3 + c] * (k ? 9 : 11.5));
       }
     });
     const g = this.geo, f = function (a: number[], n: number): THREE.BufferAttribute { return new THREE.Float32BufferAttribute(a, n); };

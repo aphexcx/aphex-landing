@@ -86,7 +86,6 @@ void main() {
   float rough = clamp(0.05 + 0.44 * m.z + 0.22 * rub - 0.08 * ring, 0.07, 0.9);
   // the rain that came in: along the window it stands on the varnish in beads and a pool
   float in_ = vP.z - ${FACE.toFixed(3)}, wn = 0.65 * vnoise(vP.xz * vec2(1.1, 2.3)) + 0.35 * vnoise(vP.xz * vec2(4.0, 5.0) + 3.0), wet = uGust.w * top * smoothstep(0.50, 0.62, wn + 0.42 * exp(-max(in_, 0.0) * 1.5) - 0.10);
-  float edge = wet * (1.0 - wet) * 4.0;
   // dust, that lies still: less where the picture lay before
   vec2 q = vP.xz - vec2(-2.72, 2.62); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
   float lay = smoothstep(0.03, -0.03, max(abs(q.x) - 1.50, abs(q.y) - 1.22) + 0.03 * vnoise(vP.xz * 7.0));
@@ -94,8 +93,8 @@ void main() {
   float flat_ = max(dot(g, v), 0.0);
   rough = mix(rough + 0.16 * dust, 0.05, wet * 0.9);
   base *= 1.0 - 0.42 * wet;
-  base = mix(base, vec3(0.42, 0.40, 0.37), dust * (0.05 + 0.20 * pow(1.0 - flat_, 3.0)));
-  n = unit(mix(n, g, 0.85 * wet) + vec3(dFdx(edge), 0.0, 0.0) * 0.0);
+  base = mix(base, vec3(0.42, 0.40, 0.37), dust * (0.07 + 0.34 * pow(1.0 - flat_, 3.0)));
+  n = unit(mix(n, g, 0.85 * wet));                                        // (water lies flat over the grain)
   rough = calmed(rough, g);
   vec3 s = sunIn();
   float ao = beside(vP.xz) * (1.0 - 0.60 * exp(-max(in_, 0.0) * 7.0)) * (1.0 - 0.45 * smoothstep(6.4, 7.4, abs(vP.x)) * smoothstep(3.0, 1.6, vP.z)) * (1.0 - 0.6 * seam);
@@ -103,7 +102,7 @@ void main() {
   float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1);
   vec3 col = varnished(n, v, base, rough, 0.045, ao, sun, past(vP, toFire(vP), 0.10), day);
   // the dust in the light that comes at us over it
-  col += dust * 0.055 * pow(1.0 - flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
+  col += dust * 0.085 * pow(1.0 - flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
 const PLASTER_FS = /* glsl */ `
@@ -172,8 +171,8 @@ void main() {
     // the light inside the clay: it wraps the edge, and comes through where the wall is thin
     e += vec3(1.0, 0.86, 0.68) * (0.13 * windowOn(vP, -n) * day + rays * (0.10 * max(dot(-n, s), 0.0) + 0.05)) * smoothstep(0.08, 0.6, h);
     col = base * (e + floor_) * (1.0 - gilt);
-    vec3 f0 = mix(vec3(0.045), vec3(1.0, 0.72, 0.32), gilt), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
-    col += f * ((mirrored(vP, r, rough, day) + gilt * (0.18 * day + 0.10 * uFire)) * mix(ao, 1.0, 0.3) + rays * glint(n, v, s, rough));
+    vec3 f0 = mix(vec3(0.052), vec3(1.0, 0.72, 0.32), gilt), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    col += f * ((mirrored(vP, r, rough, day) + 1.6 * hearth(vP, r, rough) + gilt * (0.18 * day + 0.10 * uFire)) * mix(ao, 1.0, 0.3) + rays * glint(n, v, s, rough));
   } else {
     float rough = calmed(0.17 + 0.10 * vnoise(vT.xy * vec2(9.0, 40.0)), n);
     vec3 f0 = vec3(0.72, 0.69, 0.63), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
