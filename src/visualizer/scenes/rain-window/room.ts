@@ -1,15 +1,21 @@
-// The room on our side of the glass: the window's wood, the sill, the curtains, the cups. What the sun lays on the sill comes
-// through the glass (GLASS): the panes, and the word in light.
+// The room on our side of the glass: the window's joinery and ironwork, the sill and what stands on it, the curtains, the
+// plaster of the deep opening. The shapes are made in joinery.ts, the cloth in curtains.ts, the light in indoors.ts; here is
+// what each of them is made of. What the sun lays on the sill comes through the glass: the panes, the drops, the word.
 
 import * as THREE from 'three';
-import { BAR, Kit, lerp, mat, merge, mesh, Now, OVER, Part, POST, WIN } from './contract';
+import { Kit, mat, mesh, Now, OVER, Part, WIN } from './contract';
+import { Curtains, RINGS } from './curtains';
 import { GLASS, GlassUniforms } from './glass';
+import { CUPS, INDOORS, POT } from './indoors';
+import { FACE, frame, metal, panes, plaster, sill } from './joinery';
+import { Packed } from './stock';
 
-// The wood: the frame, the posts, the casements, the sill
-const WOOD_VS = /* glsl */ `
+// All that is made of wood, plaster, metal and glass: the casements swing on their hinges
+const SOLID_VS = /* glsl */ `
 attribute float aPart; // 0 fixed, -1 the left casement, 1 the right one
+attribute vec2 aHow;   // how worn, how deep in a corner
 uniform float uOpen;
-varying vec3 vP, vN, vO;
+varying vec3 vP, vN; varying vec4 vT;
 void main() {
   vec3 p = position, n = normal;
   if (abs(aPart) > 0.5) {
@@ -19,163 +25,291 @@ void main() {
     n = vec3(c * n.x - s * n.z, n.y, s * n.x + c * n.z);
     p.x += hx;
   }
-  vP = p; vN = n; vO = position;
+  vP = p; vN = n; vT = vec4(uv, aHow);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
+const WOOD = /* glsl */ `
+uniform sampler2D uPine, uPineN;
+varying vec3 vP, vN; varying vec4 vT;
+/** The pine as it is after many winters: the scan is fresh varnish, orange and dark. */
+vec3 pine(vec2 t) { vec3 c = texture2D(uPine, t).rgb; return mix(vec3(lum(c)), c, 0.62) * vec3(2.1, 2.3, 2.65); }
+/** A varnished face in the room's light. ao: how open it lies; sun: how much of the sun reaches it; fire: how much of the fire. */
+vec3 varnished(vec3 n, vec3 v, vec3 base, float rough, float f0, float ao, float sun, float fire, vec3 day) {
+  vec3 s = sunIn(), r = reflect(-v, n), rays = sunlight() * sun;
+  // (a casement that stands open hangs in the day itself)
+  float outdoors = smoothstep(-0.10, -0.5, vP.z);
+  vec3 e = (mix(windowOn(vP, n) * day, skyLight(n) + uSunC * uSunAt.z * 1.6 * max(dot(n, sunWay()), 0.0), outdoors) + around(vP, n, day)) * ao + firelit(vP, n) * fire * mix(ao, 1.0, 0.35) + rays * max(dot(n, s), 0.0);
+  vec3 col = base * e;
+  col += mirrored(vP, r, rough, day) * fresnel(dot(n, v), f0) * (1.0 - 0.45 * rough) * sqrt(ao);
+  return col + rays * glint(n, v, s, rough) * fresnel(dot(unit(s + v), v), f0);
+}
+`;
 const WOOD_FS = /* glsl */ `
-varying vec3 vP, vN, vO;
 void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vP);
-  float grain = 0.75 + 0.35 * vnoise(vec2(vO.x * 1.2 + vO.z * 2.0, vO.y * 1.2 + vO.z * 9.0) * vec2(3.0, 9.0));
-  vec3 base = mix(mix(vec3(0.30), uHaze, 0.25), vec3(0.56, 0.38, 0.23), uSky.x) * grain;
-  float day = uSky.x, front = max(n.z, 0.0), out_ = max(-n.z, 0.0), up = max(n.y, 0.0);
-  // the sky's light comes in from outside: it lies on what faces the window and on the sill, less far into the room
-  vec3 sky = mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, day);
-  vec3 col = base * sky * (0.10 + 0.9 * out_ + up * 1.1 / (1.0 + 0.3 * max(vP.z, 0.0)) + 0.5 * abs(n.x));
-  col += base * uBolt.z * (0.7 * up + 0.4 * abs(n.x));
-  // the sun through the glass: the panes and the word lie on the sill
-  if (uSunAt.z > 0.01 && up > 0.5) {
-    vec2 g = vP.xy + vec2(uSunAt.x, 1.55) * max(vP.z, 0.0);
-    float w = wordMask(g) * uWord.y, l = paneAt(g) * mix(mix(0.5, 0.16, mistAt(g)), 1.1 + 0.5 * uWord.z, w);
-    col += base * uSunC * uSunAt.z * l * 1.5 * uWord.w;
-    col += uSunC * uSunAt.z * l * 0.25 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  }
-  col += uSunC * uSunAt.z * front * base * 0.05 * uWord.w;
+  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  if (dot(g, v) < 0.0) g = -g;
+  vec2 t = vT.xy / 7.4;
+  vec3 base = pine(t), m = texture2D(uPineN, t).rgb;
+  float near = smoothstep(17.0, 5.0, distance(uEye, vP)), worn = clamp(vT.z, 0.0, 1.0), dirt = clamp(vT.w, 0.0, 1.0);
+  vec3 n = bumped(g, vP, t, (m.xy - 0.5) * vec2(1.0, -1.0) * (0.7 + 0.9 * near));
+  // hands and years have rubbed its edges bare, and darkened what lies back
+  float rub = worn * smoothstep(0.30, 0.75, 0.65 * vnoise(vT.xy * vec2(1.3, 5.0)) + 0.35 * vnoise(vT.xy * vec2(9.0, 23.0)));
+  base = mix(base * 0.92, base * vec3(1.5, 1.45, 1.4) + 0.045, 0.75 * rub);
+  base *= 1.0 - 0.55 * dirt * (0.6 + 0.4 * vnoise(vT.xy * 6.0));
+  float rough = calmed(clamp(0.16 + 0.62 * m.z + 0.18 * rub + 0.20 * dirt, 0.12, 0.9), g);
+  // where the rain comes in it stands on the rail and in the corners
+  float low = vP.y - SILL, wet = uGust.w * smoothstep(1.3, 0.1, low + 1.2 * vnoise(vec2(vP.x * 1.7, 3.0))) * smoothstep(-0.5, 0.2, vP.z);
+  base *= 1.0 - 0.45 * wet; rough = mix(rough, 0.10, 0.8 * wet);
+  float ao = (1.0 - 0.50 * dirt) * (1.0 - 0.55 * exp(-max(low, 0.0) * 5.0) * step(-0.01, low)) * mix(1.0, 0.45, smoothstep(6.6, 8.2, abs(vP.x)) * step(0.0, vP.z) * (1.0 - 0.7 * uGlass.z));   // (the curtains stand before it)
+  vec3 col = varnished(n, v, base, rough, 0.045, ao, through(cameBy(vP + g * 0.02), 0.3) * step(0.02, vP.z), past(vP, toFire(vP), 0.10), day);
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
-
-// Two cups on the sill, warm again by the end: the clay (aPart 0), the tea (1) and the steam (2)
-const CUP_VS = /* glsl */ `
-attribute float aPart;
-varying vec3 vP, vN, vO;
+const SILL_FS = /* glsl */ `
+/** What a wet cup once left on the varnish: a ring, not whole. */
+float ringAt(vec2 p, vec2 c, float r) { vec2 d = p - c; float l = length(d); return exp(-sq((l - r) / 0.022)) * smoothstep(0.25, 0.8, vnoise(d * 2.2 / max(l, 0.05) + c)); }
 void main() {
-  vP = position; vN = normal; vO = vec3(uv, aPart);
+  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  // two boards, each from another place in the tree
+  float second = step(2.58, vT.y);
+  vec2 t = (vT.xy + mix(vec2(1.3, 0.35), vec2(4.35, 3.05), second)) / 7.4;
+  vec3 base = pine(t), m = texture2D(uPineN, t).rgb;
+  float near = smoothstep(17.0, 5.0, distance(uEye, vP)), top = smoothstep(0.6, 0.95, g.y), nose = clamp(vT.z, 0.0, 1.0);
+  float gap = abs(vT.y - 2.58 - 0.012 * (vnoise(vec2(vT.x * 2.0, 1.0)) - 0.5)), seam = smoothstep(0.022, 0.006, gap);
+  vec3 n = bumped(g, vP, t, (m.xy - 0.5) * vec2(1.0, -1.0) * (1.5 + 1.0 * near) + vec2(0.0, sign(vT.y - 2.58) * 0.5 * smoothstep(0.05, 0.015, gap)));
+  float tone = 1.02 + 0.30 * vnoise(vP.xz * vec2(0.22, 0.6) + second * 9.0);
+  base = base * tone * mix(1.0, 1.12, second);
+  float rub = max(nose * smoothstep(0.25, 0.7, vnoise(vec2(vT.x * 1.1, 7.0)) * 0.7 + 0.3 * vnoise(vT.xy * vec2(7.0, 20.0))), 0.35 * smoothstep(0.62, 0.8, vnoise(vP.xz * vec2(0.5, 0.9) + 4.0)));
+  base = mix(base, base * 1.45 + 0.04, 0.7 * rub);
+  float ring = top * max(ringAt(vP.xz, vec2(0.95, 3.35), 0.33), 0.7 * ringAt(vP.xz, vec2(1.32, 3.05), 0.33));
+  base = mix(base, base * vec3(0.62, 0.55, 0.50), 0.6 * ring);
+  base *= 1.0 - 0.8 * seam;
+  float rough = clamp(0.05 + 0.44 * m.z + 0.22 * rub - 0.08 * ring, 0.07, 0.9);
+  // the rain that came in: along the window it stands on the varnish in beads and a pool
+  float in_ = vP.z - ${FACE.toFixed(3)}, wn = 0.65 * vnoise(vP.xz * vec2(1.1, 2.3)) + 0.35 * vnoise(vP.xz * vec2(4.0, 5.0) + 3.0), wet = uGust.w * top * smoothstep(0.50, 0.62, wn + 0.42 * exp(-max(in_, 0.0) * 1.5) - 0.10);
+  float edge = wet * (1.0 - wet) * 4.0;
+  // dust, that lies still: less where the picture lay before
+  vec2 q = vP.xz - vec2(-2.72, 2.62); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
+  float lay = smoothstep(0.03, -0.03, max(abs(q.x) - 1.50, abs(q.y) - 1.22) + 0.03 * vnoise(vP.xz * 7.0));
+  float dust = top * (1.0 - 0.88 * lay) * (1.0 - wet) * (0.35 + 0.65 * vnoise(vP.xz * vec2(1.6, 1.1) + 11.0)) * (0.65 + 0.7 * vnoise(vP.xz * 31.0)) * (1.0 - 0.7 * nose);
+  float flat_ = max(dot(g, v), 0.0);
+  rough = mix(rough + 0.16 * dust, 0.05, wet * 0.9);
+  base *= 1.0 - 0.42 * wet;
+  base = mix(base, vec3(0.42, 0.40, 0.37), dust * (0.05 + 0.20 * pow(1.0 - flat_, 3.0)));
+  n = unit(mix(n, g, 0.85 * wet) + vec3(dFdx(edge), 0.0, 0.0) * 0.0);
+  rough = calmed(rough, g);
+  vec3 s = sunIn();
+  float ao = beside(vP.xz) * (1.0 - 0.60 * exp(-max(in_, 0.0) * 7.0)) * (1.0 - 0.45 * smoothstep(6.4, 7.4, abs(vP.x)) * smoothstep(3.0, 1.6, vP.z)) * (1.0 - 0.6 * seam);
+  if (g.y < -0.1 || vP.y < SILL - 0.35) ao *= 0.5;
+  float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1);
+  vec3 col = varnished(n, v, base, rough, 0.045, ao, sun, past(vP, toFire(vP), 0.10), day);
+  // the dust in the light that comes at us over it
+  col += dust * 0.055 * pow(1.0 - flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
+}`;
+const PLASTER_FS = /* glsl */ `
+uniform sampler2D uPlaster;
+varying vec3 vP, vN; varying vec4 vT;
+void main() {
+  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight(), m = texture2D(uPlaster, vT.xy / 9.0).rgb;
+  vec3 n = bumped(g, vP, vT.xy / 9.0, (m.xy - 0.5) * vec2(1.0, -1.0) * 1.6);
+  vec3 base = vec3(0.60, 0.555, 0.49) * mix(1.0, m.z * 1.67, 0.8) * (0.86 + 0.22 * vnoise(vP.xy * 0.7 + vP.z));
+  float hid = (1.0 - smoothstep(0.3, 1.9, vP.z)) * 0.55, ao = (1.0 - 0.6 * vT.w) * (1.0 - hid) * (1.0 - 0.5 * exp(-max(vP.y - SILL, 0.0) * 2.5));
+  vec3 col = base * ((windowOn(vP, n) * day + around(vP, n, day)) * ao + firelit(vP, n) * mix(ao, 1.0, 0.3));
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
+}`;
+const METAL_FS = /* glsl */ `
+varying vec3 vP, vN; varying vec4 vT;
+void main() {
+  vec3 g = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  if (dot(g, v) < 0.0) g = -g;
+  // old brass: bright where it is touched, brown in the hollows
+  float k = 0.6 * vnoise(vP.xy * 5.0 + vP.z * 3.0) + 0.4 * vnoise(vP.xy * 19.0);
+  vec3 f0 = mix(vec3(0.62, 0.42, 0.20), vec3(0.22, 0.14, 0.08), smoothstep(0.35, 0.75, k));
+  float rough = calmed(mix(0.24, 0.55, k), g);
+  vec3 n = unit(g + 0.05 * (vec3(vnoise(vP.xy * 23.0), vnoise(vP.yz * 23.0), vnoise(vP.zx * 23.0)) - 0.5)), r = reflect(-v, n), s = sunIn();
+  float sun = through(cameBy(vP), 0.0) * step(0.05, vP.z);
+  vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 col = f * (mirrored(vP, r, rough, day) + sunlight() * sun * glint(n, v, s, rough)) + f0 * 0.25 * (windowOn(vP, n) * day + around(vP, n, day) + firelit(vP, n));
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
+}`;
+// An open casement's pane: what it mirrors, most of all at a slant, and a little of the summer's dust on it
+const PANES_FS = /* glsl */ `
+varying vec3 vP, vN; varying vec4 vT;
+void main() {
+  vec3 n = normalize(vN), v = normalize(uEye - vP), day = daylight();
+  if (dot(n, v) < 0.0) n = -n;
+  n = unit(n + 0.012 * (vec3(vnoise(vT.xy * 1.7), vnoise(vT.xy * 1.7 + 9.0), 0.5) - 0.5));
+  vec3 r = reflect(-v, n);
+  float f = min(2.0 * fresnel(dot(n, v), 0.04), 0.9), film = 0.035 + 0.05 * smoothstep(0.4, 0.8, fbm(vT.xy * vec2(1.5, 0.6)));
+  vec3 sky = r.z < -0.02 ? textureLod(uView, clamp(toScreen(plane(r)), 0.03, 0.97), 1.5).rgb : mix(day * 0.25, uHaze, smoothstep(0.3, -0.02, r.z) * 0.6);
+  float a = f + film;
+  gl_FragColor = vec4((sky * f + day * film * 0.9) * (1.0 - uVeil.y), a) * smoothstep(0.03, 0.3, uGlass.z);
+}`;
+
+// The china: bone white under a clear glaze, a gilt line, thin enough for light to come through its rim; and the spoon
+const CHINA_VS = /* glsl */ `
+attribute float aOpen, aKind;  // how much of its sky each place sees; 0 china, 1 the spoon
+varying vec3 vP, vN; varying vec4 vT;
+void main() {
+  vP = position; vN = normal; vT = vec4(uv, aOpen, aKind);
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
-const CUP_FS = /* glsl */ `
-uniform vec4 uCup, uWord;  // the steam, the ring a kick makes in the tea (its age in beats, its strength), the clock
-varying vec3 vP, vN, vO;
+const CHINA_FS = /* glsl */ `
+uniform sampler2D uTea, uTeaN;
+varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vP), s = normalize(vec3(uSunAt.xy, -1.0));
-  if (!gl_FrontFacing) n = -n;
-  float sun = uSunAt.z, a = 1.0;
-  vec3 sky = mix(vec3(0.07, 0.08, 0.10), uHaze, uSky.x), col;
-  if (vO.z < 0.5) {
-    float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.5);
-    col = mix(vec3(0.8), uGlow, 0.35) * (sky * (0.10 + 0.8 * max(-n.z, 0.0) + 0.5 * max(n.y, 0.0) + 0.55 * rim) + uSunC * sun * (0.9 * max(dot(n, s), 0.0) + 0.9 * rim) * uWord.w * 0.6 + uBolt.z * 0.4 * rim);
-  } else if (vO.z < 1.5) {
-    float r = length(vO.xy - 0.5) * 2.0, w = uCup.z * sin(r * 9.0 - uCup.y * 7.0) * exp(-uCup.y * 1.6);
-    col = mix(uGlow, uColB, 0.5) * 0.05 + sky * (0.25 + 0.9 * w) + uSunC * sun * smoothstep(0.75, 1.0, 0.72 + w + 0.25 * vO.y) * 0.9;
+  vec3 n = normalize(vN), v = normalize(uEye - vP), day = daylight(), s = sunIn();
+  if (dot(n, v) < 0.0) n = unit(n - 1.02 * dot(n, v) * v);                 // (the far side of a rim, within one pixel)
+  float ao = clamp(vT.z * 1.15, 0.0, 1.0), h = vP.y - SILL, sun = through(cameBy(vP), 0.25) * smoothstep(0.02, 0.25, vT.z);
+  vec3 r = reflect(-v, n), rays = sunlight() * sun, col;
+  // the sill throws the light back up at what stands on it, and in the sun that is much
+  vec3 floor_ = vec3(0.24, 0.175, 0.11) * (max(-n.y, 0.0) * 0.7 + 0.3) * exp(-h * 0.9) * (0.4 * day * windowOn(vec3(vP.x, SILL, vP.z), vec3(0.0, 1.0, 0.0)) + 0.25 * sunlight() * through(cameBy(vec3(vP.x, SILL, vP.z + 0.5)), 0.0));
+  if (vT.w < 0.5) {
+    vec3 base = texture2D(uTea, vT.xy).rgb, m = texture2D(uTeaN, vT.xy).rgb;
+    float gilt = smoothstep(0.35, 0.65, m.z), rough = calmed(mix(0.10, 0.24, gilt), n);
+    base = mix(mix(vec3(lum(base)), base, 0.35) * 1.12, base, gilt);
+    vec3 e = (windowOn(vP, n) * day + around(vP, n, day) * 1.05) * mix(ao, 1.0, 0.15) + firelit(vP, n) * mix(ao, 1.0, 0.25) + rays * max(dot(n, s), 0.0) * smoothstep(0.1, 0.4, ao);
+    // the light inside the clay: it wraps the edge, and comes through where the wall is thin
+    e += vec3(1.0, 0.86, 0.68) * (0.13 * windowOn(vP, -n) * day + rays * (0.10 * max(dot(-n, s), 0.0) + 0.05)) * smoothstep(0.08, 0.6, h);
+    col = base * (e + floor_) * (1.0 - gilt);
+    vec3 f0 = mix(vec3(0.045), vec3(1.0, 0.72, 0.32), gilt), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    col += f * ((mirrored(vP, r, rough, day) + gilt * (0.18 * day + 0.10 * uFire)) * mix(ao, 1.0, 0.3) + rays * glint(n, v, s, rough));
   } else {
-    // steam: a thin veil that winds upwards
-    float up = vO.y, t = uCup.w;
-    float bend = (vnoise(vec2(up * 2.2 - t * 0.45, 3.0)) - 0.5) * 1.1 * up + (vnoise(vec2(up * 5.0 - t * 0.8, 9.0)) - 0.5) * 0.35 * up;
-    float x = (vO.x - 0.5) * 2.0 - bend, wide = 0.10 + 0.34 * up;
-    float veil = exp(-sq(x / wide)) * smoothstep(0.0, 0.10, up) * smoothstep(1.0, 0.35, up) * (0.35 + 0.9 * fbm(vec2(x * 4.0, up * 5.0 - t * 1.1)));
-    col = (uHaze * 0.35 + uSunC * sun * 0.40 * uWord.w) * veil * uCup.x;
-    a = 0.0;
+    float rough = calmed(0.17 + 0.10 * vnoise(vT.xy * vec2(9.0, 40.0)), n);
+    vec3 f0 = vec3(0.72, 0.69, 0.63), f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    vec3 e = mirrored(vP, r, rough, day);
+    if (r.y < 0.0) e = mix(e, vec3(0.55) * (around(vP, n, day) + floor_ * 1.5 + firelit(vP, vec3(0.0, 1.0, 0.0))), smoothstep(0.0, -0.25, r.y));      // it shows the saucer it lies on
+    col = f * (e * mix(ao, 1.0, 0.25) + rays * glint(n, v, s, rough));
   }
-  gl_FragColor = vec4(col * (1.0 - uVeil.y), a);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
-
-// The curtains: thin cloth, lit by what is behind it
-const CLOTH_VS = /* glsl */ `
-uniform float uOpen;
-varying vec2 vC; varying vec4 vS; varying float vFold;
+// The tea: nearly black from above, amber where the light goes through it at the edge; it mirrors the window, and a kick rings it
+const TEA_FS = /* glsl */ `
+uniform vec4 uCup;  // the steam, the ring a kick makes in the tea (its age in beats, its strength), the clock
+varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  float side = sign(position.x), u = uv.x, v = uv.y, low = 1.0 - v;   // u: 0 at the wall, 1 at the hem beside the glass
-  float puff = (0.10 + uOpen) * low * low * (0.55 + 0.45 * sin(uAir.z * 0.9 + side * 1.3 - low * 2.0));
-  float ph = u * 34.0 + 1.2 * sin(v * 2.0 + side) + 0.8 * low * sin(uAir.z * 0.7 + u * 4.0);
-  vec3 p = position;
-  p.x -= side * puff * (0.4 + 1.1 * u);
-  p.z += 0.20 * sin(ph) * (0.6 + 0.5 * low) + puff * 1.4;
-  vFold = cos(ph) * 0.5 + 0.5;
-  vC = vec2(u, v);
-  vS = projectionMatrix * viewMatrix * vec4(p, 1.0);
-  gl_Position = vS;
+  vec3 v = normalize(uEye - vP), day = daylight(), s = sunIn();
+  vec2 d = vT.xy; float r = min(length(d), 1.0), wall = 1.0 - r; vec2 u = d / max(r, 1e-3);
+  // rings that run out from the middle and come back from the wall; and a slow swing of its own
+  float age = uCup.y, live = uCup.z * exp(-age * 1.5) * 1.5;
+  float slope = live * (cos(r * 13.0 - age * 13.0) + 0.55 * cos(r * 13.0 + age * 13.0)) * smoothstep(0.0, 0.2, r);
+  float lip = 0.95 * exp(-wall / 0.035);                                  // where it climbs the wall
+  vec3 n = unit(vec3(-u.x * (slope - lip) + 0.010 * sin(uAir.z * 1.7 + d.y * 4.0), 1.0, -u.y * (slope - lip) + 0.012 * sin(uAir.z * 1.3 + d.x * 3.0)));
+  float c = max(dot(n, v), 0.0), f = fresnel(c, 0.022), sun = through(cameBy(vP), 0.0) * smoothstep(-0.25, 0.25, -d.y + 0.1);
+  vec3 deep = mix(vec3(0.055, 0.016, 0.004), vec3(0.42, 0.17, 0.035), exp(-wall / 0.10));
+  vec3 e = windowOn(vP, vec3(0.0, 1.0, 0.0)) * day * 0.8 + around(vP, n, day) + firelit(vP, n) + sunlight() * sun * 0.7;
+  vec3 col = deep * e + f * mirrored(vP, reflect(-v, n), 0.03, day) + sunlight() * sun * glint(n, v, s, 0.07) * f;
+  float foam = smoothstep(0.55, 0.8, vnoise(vec2(atan(d.y, d.x) * 5.0, 3.0))) * exp(-sq((wall - 0.035) / 0.022)) * step(0.4, fract(vnoise(d * 60.0) * 7.0));
+  col = mix(col, vec3(0.45, 0.34, 0.22) * e, 0.5 * foam);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
-const CLOTH_FS = /* glsl */ `
-uniform sampler2D uView;
-uniform vec4 uWord;
-varying vec2 vC; varying vec4 vS; varying float vFold;
+// The steam: thin sheets of it that turn and tear as they rise, seen because the light stands behind them
+const STEAM_VS = /* glsl */ `
+attribute float aKind;
+varying vec3 vP; varying vec4 vT;
 void main() {
-  vec2 scr = vS.xy / max(vS.w, 1e-3) * 0.5 + 0.5;
-  vec3 behind = vec3(0.0);
-  for (int i = 0; i < 6; i++) behind += textureLod(uView, clamp(vec2(mix(scr.x, 0.5, 0.35), scr.y + (float(i) - 2.5) * 0.05), 0.02, 0.98), 5.0).rgb / 6.0;
-  vec3 col = behind * mix(0.22, 0.75, vFold) * mix(0.65, 1.0, uSky.x);
-  col += uSunC * uSunAt.z * mix(0.10, 0.22, uSky.x) * vFold * uWord.w * smoothstep(1.2, 0.2, abs(scr.x - 0.5) * 2.0);
-  col *= 1.0 + 0.5 * smoothstep(0.985, 1.0, vC.x);
-  float a = mix(0.96, 0.72, vFold);
-  gl_FragColor = vec4(col * (1.0 - uVeil.y) * a, a);
+  vec3 side = normalize(vec3(uCamR.x, 0.0, uCamR.z)), c = position;
+  vP = vec3(c.x, SILL, c.z) + side * (uv.x - 0.5) * 2.3 + vec3(0.0, c.y - SILL + uv.y * 3.6, 0.0);
+  vT = vec4(uv, aKind, 0.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }`;
-/** The window's wood as boxes: middle, size, part (WOOD_VS). */
-function wood(): THREE.BufferGeometry {
-  const list: number[][] = [], mid = (WIN[2] + WIN[3]) / 2, high = WIN[3] - WIN[2], wide = WIN[1] - WIN[0];
-  const box = function (x: number, y: number, z: number, w: number, h: number, d: number, part = 0): void { list.push([x, y, z, w, h, d, part]); };
-  // the reveal, the outer frame
-  box(WIN[0] - 0.3, mid, 0.1, 0.6, high + 1.2, 1.4); box(WIN[1] + 0.3, mid, 0.1, 0.6, high + 1.2, 1.4);
-  box(0, WIN[3] + 0.3, 0.1, wide + 1.2, 0.6, 1.4);
-  // the posts and the bar
-  for (const s of [-1, 1]) { box(s * POST, mid, 0, 0.34, high, 0.5); box(s * POST, mid, 0.27, 0.16, high, 0.1); }
-  box(0, BAR, 0, wide, 0.24, 0.46); box(0, BAR, 0.25, wide, 0.1, 0.08);
-  // the casements: a frame each, on its hinge at the outer side
-  for (const s of [-1, 1]) {
-    const x0 = POST + 0.17, x1 = WIN[1], xm = s * (x0 + x1) / 2, w = x1 - x0, ym = (WIN[2] + BAR - 0.12) / 2, h = BAR - 0.12 - WIN[2];
-    box(s * (x0 + 0.11), ym, -0.05, 0.22, h, 0.22, s); box(s * (x1 - 0.11), ym, -0.05, 0.22, h, 0.22, s);
-    box(xm, WIN[2] + 0.13, -0.05, w, 0.26, 0.22, s); box(xm, BAR - 0.23, -0.05, w, 0.22, 0.22, s);
-  }
-  // the sill: a deep board with a round nose
-  box(0, WIN[2] - 0.2, 2.1, wide + 2.4, 0.4, 5.2); box(0, WIN[2] - 0.32, 4.75, wide + 2.4, 0.5, 0.2);
-  const geos = list.map(function (b) {
-    const g = new THREE.BoxGeometry(b[3], b[4], b[5]);
-    g.translate(b[0], b[1], b[2]);
-    return { g, part: b[6] };
-  });
-  return merge(geos);
+const STEAM_FS = /* glsl */ `
+uniform vec4 uCup;
+varying vec3 vP; varying vec4 vT;
+float wisp(vec2 p, float t, float seed) {
+  // the air it rises in turns it: two warps, the second within the first
+  vec2 q = vec2(fbm(p * vec2(1.1, 0.7) + vec2(seed, -t * 0.55)), fbm(p * vec2(1.1, 0.7) + vec2(seed + 7.7, -t * 0.55))) - 0.47;
+  vec2 w = vec2(fbm(p * 1.7 + q * 2.6 + vec2(seed + 1.3, -t * 0.80)), fbm(p * 1.7 + q * 2.6 + vec2(seed + 4.1, -t * 0.80))) - 0.47;
+  float n = fbm(vec2(p.x * 2.6, p.y * 0.9 - t * 0.95) + w * 2.4 + seed);
+  float sheet = 1.0 - abs(2.0 * n - 0.94) * 2.3;                          // where the noise turns over, a sheet seen from its edge
+  return smoothstep(0.0, 1.0, sheet) * 0.50 + 0.42 * smoothstep(0.38, 0.75, n);
 }
-/** The cups, one a little behind the other: x, z, how far the handle is turned. */
-const CUPS = [[2.55, 1.75, 0.6], [3.55, 1.35, 2.5]];
-/** Their clay and tea, and apart from them the steam, which hides nothing. */
-function cups(): { china: THREE.BufferGeometry; steam: THREE.BufferGeometry } {
-  const steams: Array<{ g: THREE.BufferGeometry; part: number }> = [], all: Array<{ g: THREE.BufferGeometry; part: number }> = [], y = WIN[2];
-  const turn = function (points: number[][]): THREE.LatheGeometry { return new THREE.LatheGeometry(points.map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 36); };
-  CUPS.forEach(function (c) {
-    const put = function (g: THREE.BufferGeometry, part: number): void { g.translate(c[0], y, c[1]); all.push({ g, part }); };
-    put(turn([[0, 0.05], [0.24, 0.05], [0.30, 0.09], [0.62, 0.13], [0.64, 0.16], [0.30, 0.13], [0, 0.12]]), 0);   // the saucer, then the cup
-    put(turn([[0, 0.14], [0.22, 0.14], [0.31, 0.24], [0.38, 0.48], [0.40, 0.76], [0.375, 0.76], [0.35, 0.5], [0.28, 0.26], [0, 0.2]]), 0);
-    const h = new THREE.TorusGeometry(0.17, 0.035, 8, 20, Math.PI * 1.1);
-    h.rotateZ(-Math.PI * 0.55); h.translate(0.40, 0.47, 0); h.rotateY(c[2]);
-    put(h, 0);
-    const tea = new THREE.CircleGeometry(0.36, 32);
-    tea.rotateX(-Math.PI / 2); tea.translate(0, 0.66, 0);
-    put(tea, 1);
-    const steam = new THREE.PlaneGeometry(1.5, 3.0);
-    steam.translate(c[0], y + 2.22, c[1]);
-    steams.push({ g: steam, part: 2 });
-  });
-  return { china: merge(all), steam: merge(steams) };
-}
-/** The two curtains, a sheet of cloth each; uv.x runs from the wall to the hem beside the glass. */
-function curtains(): THREE.BufferGeometry {
-  return merge([-1, 1].map(function (s) {
-    const g: THREE.BufferGeometry = new THREE.PlaneGeometry(1, 1, 90, 24), at = g.getAttribute('position');
-    for (let i = 0; i < at.count; i++) { const u = at.getX(i) + 0.5, v = at.getY(i) + 0.5; at.setXYZ(i, s * lerp(11.6, 6.7, u), lerp(-4.15, 5.6, v), 1.3); }
-    return { g, part: s };
-  }));
-}
+void main() {
+  if (uCup.x < 0.002) discard;
+  float y = vT.y, t = uCup.w, seed = vT.z * 13.7;
+  float sway = (vnoise(vec2(y * 1.4 - t * 0.35, seed)) - 0.5) * 1.5 * y + 0.55 * uGlass.z * y * y;
+  float x = (vT.x - 0.5) * 2.3 - sway, wide = 0.26 + 0.42 * y;
+  float body = exp(-sq(x / wide) * 1.5) * smoothstep(0.0, 0.06, y) * pow(max(1.0 - y, 0.0), 1.4) * smoothstep(0.0, 0.12, vT.x) * smoothstep(1.0, 0.88, vT.x);
+  float a = body * wisp(vec2(x * 1.25, y * 3.4), t, seed) * uCup.x * 0.55;
+  vec3 v = normalize(uEye - vP);
+  float to = max(dot(-v, normalize(vec3(uSunAt.xy, -1.0))), 0.0);        // it throws the light forwards: bright before the sun
+  vec3 light = daylight() * 0.75 + sunlight() * (0.10 + 0.55 * pow(to, 5.0)) + firelit(vP, v) * 0.6;
+  gl_FragColor = vec4(light * a, a * 0.75) * (1.0 - uVeil.y);
+}`;
 
 export class Room implements Part {
   uOpen = { value: 0 };
+  /** The steam, the ring in the tea (its age in beats, its strength), the clock: rain-window.ts writes it. */
   uCup = { value: new THREE.Vector4() };
   room: THREE.Object3D[];
+  passes: THREE.Object3D[];
+  private curtains: Curtains;
+
   constructor(kit: Kit, glass: GlassUniforms, view: THREE.Texture) {
-    const word = { uWord: glass.uWord }, two = cups(), cup = Object.assign({ uCup: this.uCup }, word);
+    const S = kit.stock, own = Object.assign({ uOpen: this.uOpen, uCup: this.uCup, uView: { value: view } }, glass), LIGHT = GLASS + INDOORS;
+    const pine = Object.assign({ uPine: { value: S.picture('pine.webp', { repeat: true, colour: true }) }, uPineN: { value: S.picture('pine-n.webp', { repeat: true }) } }, own);
+    const both = { side: THREE.DoubleSide };
+    this.curtains = new Curtains(kit, glass, view);
+    this.passes = this.curtains.passes;
+    const china = new THREE.BufferGeometry();
     this.room = [
-      mesh(wood(), mat(kit, WOOD_VS, GLASS + WOOD_FS, Object.assign({ uOpen: this.uOpen }, glass)), 0),
-      mesh(curtains(), mat(kit, CLOTH_VS, CLOTH_FS, Object.assign({ uView: { value: view }, uOpen: this.uOpen }, word), Object.assign({ depthWrite: false }, OVER)), 2),
-      mesh(two.china, mat(kit, CUP_VS, CUP_FS, cup, OVER), 3),
-      mesh(two.steam, mat(kit, CUP_VS, CUP_FS, cup, Object.assign({}, OVER, { depthWrite: false })), 4),
+      mesh(plaster(), mat(kit, SOLID_VS, LIGHT + PLASTER_FS, Object.assign({ uPlaster: { value: S.picture('plaster-n.webp', { repeat: true }) } }, own), both), 0),
+      mesh(sill(), mat(kit, SOLID_VS, LIGHT + WOOD + SILL_FS, pine, both), 0),
+      mesh(frame(), mat(kit, SOLID_VS, LIGHT + WOOD + WOOD_FS, pine, both), 0),
+      mesh(metal(RINGS), mat(kit, SOLID_VS, LIGHT + METAL_FS, own, both), 0),
+      mesh(china, mat(kit, CHINA_VS, LIGHT + CHINA_FS, Object.assign({ uTea: { value: S.picture('tea.webp', { colour: true }) }, uTeaN: { value: S.picture('tea-n.webp') } }, own), both), 0),
+      mesh(this.tea(), mat(kit, CHINA_VS, LIGHT + TEA_FS, own, both), 0),
+      mesh(panes(), mat(kit, SOLID_VS, LIGHT + PANES_FS, own, Object.assign({}, OVER, { depthWrite: false })), 4),
+      ...this.curtains.room,
+      mesh(this.steam(), mat(kit, '#define SILL ' + WIN[2].toFixed(4) + '\n' + STEAM_VS, LIGHT + STEAM_FS, own, Object.assign({}, OVER, { depthWrite: false })), 6),
     ];
+    S.model('room.bin.gz', (p) => { this.curtains.hang(p); this.lay(china, p); });
   }
-  update(n: Now): void { this.uOpen.value = n.look.open; }
+
+  /** The cups on their saucers, the spoon, the pot: each thing's own mesh, put where it stands. */
+  private lay(g: THREE.BufferGeometry, p: Packed): void {
+    const pos: number[] = [], nor: number[] = [], tex: number[] = [], open: number[] = [], kind: number[] = [], idx: number[] = [];
+    const put = function (name: string, x: number, z: number, turn: number, what = 0, shade = name): void {
+      const P = p.places(name + '.p'), N = p.numbers(name + '.n'), T = p.numbers(name + '.t'), A = p.numbers(shade + '.a'), I = p.numbers(name + '.i'), at = pos.length / 3, c = Math.cos(turn), s = Math.sin(turn);
+      for (let i = 0; i < P.length / 3; i++) {
+        pos.push(x + c * P[i * 3] + s * P[i * 3 + 2], WIN[2] + P[i * 3 + 1] + 0.004, z - s * P[i * 3] + c * P[i * 3 + 2]);
+        nor.push((c * N[i * 4] + s * N[i * 4 + 2]) / 127, N[i * 4 + 1] / 127, (-s * N[i * 4] + c * N[i * 4 + 2]) / 127);
+        tex.push(T[i * 2] / 65535, T[i * 2 + 1] / 65535); open.push(A[i] / 255); kind.push(what);
+      }
+      for (let i = 0; i < I.length; i++) idx.push(at + I[i]);
+    };
+    CUPS.forEach(function (c, i) { put('saucer', c[0], c[1], i ? 1.3 : 0.35, 0, i ? 'bare' : 'saucer'); put('cup', c[0], c[1], c[2]); });
+    put('spoon', CUPS[0][0], CUPS[0][1], 0.35, 1);                         // (turned as its saucer is: they shade each other)
+    put('pot', POT[0], POT[1], POT[2]); put('lid', POT[0], POT[1], POT[2]);
+    const f = function (a: number[], n: number): THREE.BufferAttribute { return new THREE.Float32BufferAttribute(a, n); };
+    g.setAttribute('position', f(pos, 3)); g.setAttribute('normal', f(nor, 3)); g.setAttribute('uv', f(tex, 2)); g.setAttribute('aOpen', f(open, 1)); g.setAttribute('aKind', f(kind, 1));
+    g.setIndex(idx);
+  }
+  /** A round of tea in each cup: uv runs from -1 to 1 over it. */
+  private tea(): THREE.BufferGeometry {
+    const pos: number[] = [], nor: number[] = [], tex: number[] = [], zero: number[] = [], idx: number[] = [], N = 72, R = 7;
+    CUPS.forEach(function (c, k) {
+      const at = pos.length / 3;
+      for (let j = 0; j <= R; j++) for (let i = 0; i < N; i++) {
+        const r = [0, 0.35, 0.65, 0.85, 0.93, 0.965, 0.985, 1][j], a = i / N * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        pos.push(c[0] + x * 0.4275, WIN[2] + 0.518 + 0.022 * Math.exp((r - 1) / 0.035), c[1] + z * 0.4275); nor.push(0, 1, 0); tex.push(x, z); zero.push(k);
+        if (j < R) { const n = (i + 1) % N, b = at + j * N; idx.push(b + i, b + n, b + N + n, b + i, b + N + n, b + N + i); }
+      }
+    });
+    const g = new THREE.BufferGeometry(), f = function (a: number[], n: number): THREE.BufferAttribute { return new THREE.Float32BufferAttribute(a, n); };
+    g.setAttribute('position', f(pos, 3)); g.setAttribute('normal', f(nor, 3)); g.setAttribute('uv', f(tex, 2)); g.setAttribute('aOpen', f(zero, 1)); g.setAttribute('aKind', f(zero, 1));
+    g.setIndex(idx);
+    return g;
+  }
+  private steam(): THREE.BufferGeometry {
+    const pos: number[] = [], tex: number[] = [], kind: number[] = [], idx: number[] = [];
+    CUPS.forEach(function (c, k) { const at = k * 4; for (const q of [[0, 0], [1, 0], [1, 1], [0, 1]]) { pos.push(c[0], WIN[2] + 0.52, c[1]); tex.push(q[0], q[1]); kind.push(k + 1); } idx.push(at, at + 1, at + 2, at, at + 2, at + 3); });
+    const g = new THREE.BufferGeometry(), f = function (a: number[], n: number): THREE.BufferAttribute { return new THREE.Float32BufferAttribute(a, n); };
+    g.setAttribute('position', f(pos, 3)); g.setAttribute('uv', f(tex, 2)); g.setAttribute('aKind', f(kind, 1)); g.setIndex(idx);
+    return g;
+  }
+
+  update(n: Now): void { this.uOpen.value = n.look.open; this.curtains.update(n); }
+  draw(r: THREE.WebGLRenderer): void { this.curtains.draw(r); }
+  resize(w: number, h: number): void { this.curtains.resize(w, h); }
 }
