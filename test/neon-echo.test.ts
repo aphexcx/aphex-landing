@@ -1039,11 +1039,6 @@ test('Neon Echo, a breakdown\'s first two phrases, and all of a short one, are w
     }
   }
 });
-test('Neon Echo, a long breakdown: the sky that has opened has no lightning in it', function () {
-  let open = 0, struck = 0;
-  for (let b = 0; b < 240; b += 16) { const s = calm(b, 240), st = strikeFor(s, b); if (awayFor(s)[1] > 0.1) { open++; assert.equal(st, null, 'beat ' + b); } else if (st) struck++; }
-  assert.ok(open >= 3 && struck >= 1, open + ' phrases under an open sky, ' + struck + ' strikes');
-});
 /** Plays a breakdown of `len` beats from beat `from` to beat `to` on. */
 function drift(s: WireEcho, len: number | null, from: number, to: number, drops: number, clock0: number, each: (s: WireEcho, t: number) => void, fps = 60): void {
   const step = 138 / 60 / fps;
@@ -1053,6 +1048,19 @@ function drift(s: WireEcho, len: number | null, from: number, to: number, drops:
     each(s, from + i * step);
   }
 }
+test('Neon Echo, a long breakdown lights the night less often than one that stays: no flash away from home, nor on the way back', function () {
+  const strikes = function (len: number | null, to: number): number[] {
+    const at: number[] = [];
+    drift(scene(), len, 0, to, 0, 64, function (s, t) {
+      const m = s as unknown as { bolts: Array<{ age: number }>; look: Look };
+      if (m.bolts.some(function (b) { return b.age === 0; })) { at.push(Math.round(t)); assert.ok(m.look.over + m.look.shore <= 0.02, 'a breakdown of ' + len + ' beats: a flash at beat ' + t.toFixed(1) + ' while it is away'); }
+    });
+    return at;
+  };
+  assert.deepEqual(strikes(112, 112), [64, 80, 96], 'one that stays has its glow in the clouds');
+  for (const len of [128, 160, 240, 272]) assert.deepEqual(strikes(len, len), [], 'a breakdown of ' + len + ' beats');
+  assert.deepEqual(strikes(null, 300), [32, 240, 256, 272], 'one that goes round: at home alone');
+});
 test('Neon Echo, a long breakdown: the whole word is in the picture all the way, and never small', function () {
   for (const len of [128, 240, 272, null]) for (const d of [0, 1]) {
     const v = new THREE.Vector3(), least = { wide: 9 }, say = 'a breakdown of ' + len + ' beats after ' + d + ' drops';

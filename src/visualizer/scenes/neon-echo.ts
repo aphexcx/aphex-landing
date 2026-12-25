@@ -132,7 +132,7 @@ export function awayFor(s: Readonly<Story>): [number, number] {
     stops = all < 48 ? 0 : all < 128 ? 1 : Math.max(2, Math.floor(all / 112));
     span = all / Math.max(1, stops);
   }
-  const place = function (k: number): number { return k < 0 || k >= stops ? 0 : 1 + (stops === Infinity ? (k + 1) % 3 === 0 ? -1 : k % 3 : k % 2); };   // 0 home
+  const place = function (k: number): number { return k < 0 || k >= stops ? 0 : stops === Infinity ? (k + 1) % 3 : 1 + k % 2; };   // 0 home, 1 the street, 2 the shore
   const starts = function (k: number): number { return STAY + 16 * Math.round(k * span / 16); };
   let k = -1;
   while (k < stops && s.beatsIn >= starts(k + 1)) k++;
@@ -250,7 +250,7 @@ export interface Strike {
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const every = function (n: number): boolean { return mod(beat, n) === 0; };
   const p = c01(s.p);
-  if (s.chapter === 'breakdown') return p > 0.55 && every(16) && awayFor(s)[1] < 0.1 ? { near: 0, gain: 0.35, on: 'cloud', wide: 1, rise: 0 } : null;   // a glow inside the clouds, no bolt, and none where the sky is open
+  if (s.chapter === 'breakdown') return p > 0.55 && every(16) ? { near: 0, gain: 0.35, on: 'cloud', wide: 1, rise: 0 } : null;   // a glow inside the clouds, no bolt
   if (s.chapter === 'build') {
     const n = p < 0.3 ? 8 : p < 0.6 ? 4 : p < 0.85 ? 2 : 1;
     return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky', wide: 1, rise: 0 } : null;
@@ -1751,7 +1751,8 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, over: number
     const a = (s.drops > 0 ? 0.30 : 0.46) * Math.sin(TAU * beats / 96), up = 0.5 + 0.5 * Math.sin(TAU * beats / 152 + 0.6), high = up * up * (3 - 2 * up), far = 23.5 - 4.0 * Math.sin(TAU * beats / 208 + 0.4);
     o.x = far * Math.sin(a); o.z = far * Math.cos(a); o.y = -1.3 + 8.6 * high; o.lx = 3.4 * Math.sin(TAU * beats / 128 + 2.2); o.ly = -0.6 - 1.2 * high; o.lz = -2; o.fov = 42;
     const again = s.drops > 0, t = TAU * s.beatsIn;
-    // high over the sign; on the street that stands, under its arches. Then far out and low before the city; there, from the foot of its houses
+    // a long breakdown's other places. Over the drowned street: from high above, or once the street stands from just under its
+    // arches. Before the far shore: far out and low; where the street hides that, from the foot of its houses up at the sky
     if (over > 0) mixRig(o, again ? { x: 3 * Math.sin(t / 160 + 0.4), y: 9.4, z: 11, lx: 0, ly: -2.6, lz: -2, fov: 52 } : { x: 5 * Math.sin(t / 160 + 0.4), y: 24, z: 13, lx: 1.5 * Math.sin(t / 128), ly: -1, lz: -3, fov: 46 }, over, o);
     if (shore > 0) mixRig(o, again ? { x: 4 * Math.sin(t / 128), y: -1.6, z: 13, lx: 0, ly: 4.2, lz: -4, fov: 56 } : { x: 11 * Math.sin(t / 160 - 0.31), y: -1.0, z: 31, lx: 0, ly: 1.9, lz: -2, fov: 44 }, shore, o);
     return s.chapter === 'build' ? mixRig(o, UNDER, ease(p), o) : o;
@@ -2102,7 +2103,6 @@ export class WireEcho extends Base {
     const back = !this.snap && this.was === f.story.chapter && f.story.beatsIn < story.beatsIn && story.beatsIn - f.story.beatsIn < 8.5;
     const p = back ? Math.max(story.p, f.story.p) : f.story.p, beatsIn = back ? story.beatsIn : f.story.beatsIn;
     Object.assign(story, f.story);
-    if (back && story.beatsLeft !== null) story.beatsLeft = Math.max(0, story.beatsLeft + f.story.beatsIn - beatsIn);   // it is as long as it was
     story.p = p; story.beatsIn = beatsIn;
     // the music's own measure takes beats to rise after a drop: the street is awake from the first one
     const int = Math.max(story.chapter === 'drop' ? 0.9 : story.chapter === 'peak' ? 0.7 : 0, Math.min(1, a.intensity));
@@ -2336,7 +2336,10 @@ export class WireEcho extends Base {
       B.push(b);
     };
     if (cut && story.chapter === 'drop' && story.beatsIn < 1) spawn({ near: 1, gain: 1.7, on: 'sign', wide: 1, rise: 0 });
-    else if (newBeat) { const st = strikeFor(story, beat); if (st) spawn(st); }
+    else if (newBeat) {
+      const st = strikeFor(story, beat);
+      if (st && !(st.on === 'cloud' && this.look.over + this.look.shore > 0.02)) spawn(st);   // a long breakdown's other places are quiet
+    }
 
     // the light they give, from the newest
     const L = this.w.uStrike.value;
