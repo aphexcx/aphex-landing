@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { bangOf, blur, CENTRE_Z, CyberFuji, erode, FOOT, gather, HUGE, hushOf, Look, lookOf, mountain, N, nightOf, sample, SUMMIT, surgeOf, vnoise } from '../src/visualizer/scenes/cyber-fuji';
+import { bangOf, blur, CENTRE_Z, CyberFuji, erode, FOOT, gather, HUGE, hushOf, logoTurn, Look, lookOf, mountain, N, nightOf, ringOf, ROUND, sample, SUMMIT, surgeOf, vnoise } from '../src/visualizer/scenes/cyber-fuji';
 import { LOGO_WIDTH } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
@@ -122,7 +122,7 @@ test('every chapter, at every odd moment of it: a finite look, its shares inside
   for (const c of CHAPTERS) for (const [name, over] of ODD) for (const from of [null, 'intro', 'peak'] as Array<Chapter | null>) {
     const l = lookOf(story(c, Object.assign({ from }, over))) as unknown as Record<string, number>;
     for (const k of Object.keys(l)) assert.ok(Number.isFinite(l[k]), c + ', ' + name + ': ' + k + ' is ' + l[k]);
-    for (const k of ['day', 'stars', 'moon', 'grid', 'neon', 'pills', 'gates', 'torii', 'tremble', 'ice', 'white', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoHeat', 'frost', 'ash', 'wide', 'molten', 'split', 'veil']) {
+    for (const k of ['day', 'stars', 'moon', 'grid', 'neon', 'pills', 'gates', 'torii', 'tremble', 'ice', 'white', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoHeat', 'frost', 'ash', 'wide', 'molten', 'split', 'veil', 'round']) {
       assert.ok(l[k] >= 0 && l[k] <= 1, c + ', ' + name + ': ' + k + ' is ' + l[k]);
     }
     const b = bangOf(story(c, over), 0.45) as unknown as Record<string, number>;
@@ -243,7 +243,8 @@ test('the logo is in the picture in every look of every chapter: small before th
       if (c === 'drop' ? n < 3 : i0 % 5) continue; // (in the drop's first beats it is on its way up)
       const [l, r, b, t] = onScreen(s), w = (r - l) / 2;
       assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + look + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
-      if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
+      if (c === 'peak' && n > ROUND) assert.ok(w > 0.38, 'on the way round, look ' + look + ', beat ' + n.toFixed(0) + ': it is ' + w.toFixed(2) + ' of the screen');
+      else if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
       else if (c === 'outro') assert.ok(w > 0.25 && w < 0.5, 'outro: ' + w.toFixed(2));
       else assert.ok(w > 0.17 && w < 0.42, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
     }
@@ -644,8 +645,218 @@ test('the world stands still while the camera moves: the torii, the pagoda, the 
 test('the peak grows: rivers, cracks and the lake, over minutes, and it never comes to a stop', function () {
   const at = function (b: number): Look { return lookOf(story('peak', { beatsIn: b })); };
   assert.ok(at(0).wide === 0 && at(0).molten === 0 && at(70).wide > 0.9 && at(120).molten > 0.95);
-  assert.ok(at(200).molten < 0.5 && at(264).molten > 0.95, 'then it breathes');
+  assert.ok(at(200).molten > 0.8 && at(264).molten > 0.8, 'and it burns on while we go round it');
   for (let b = 0; b < 560; b += 32) { const a = at(b), c = at(b + 32); assert.ok(Math.abs(a.molten - c.molten) + Math.abs(a.wide - c.wide) + Math.abs(a.crack - c.crack) > 0.02, 'something changes from beat ' + b); }
+});
+
+// ---------------------------------------------------------------- the second minute of a peak: round the mountain
+const HERE = ['intro', 'groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[];
+/** A peak on the decks, `n` beats in. */
+function late(n: number, over: Partial<Story> = {}): Story { return story('peak', Object.assign({ beatsIn: n, p: Math.min(1, n / 304), drops: 2, source: 'decks' }, over)); }
+/** What is wrong with where the camera stands: under the water, in the mountain, in the smoke. */
+function inside(p: THREE.Vector3): string {
+  const x = p.x, z = p.z - CENTRE_Z, h = Math.sqrt(x * x + z * z) < FOOT ? sample(mountain().height, N, x, z) : 0;
+  return p.y < Math.max(0, h) + 0.6 ? 'it is ' + (p.y - h).toFixed(1) + ' over the ground at ' + x.toFixed(0) + ', ' + z.toFixed(0)
+    : Math.abs(x) < 46 && Math.abs(z) < 20 && p.y > SUMMIT - 1 && p.y < SUMMIT + 58 ? 'it is in the smoke' : '';
+}
+/** Is the mountain between the camera and the word? */
+function hidden(s: CyberFuji): boolean {
+  s.scene.updateMatrixWorld(true);
+  for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) {
+    const q = new THREE.Vector3(x * LOGO_WIDTH, -0.1 * LOGO_WIDTH, 0).applyMatrix4(s.logo.matrixWorld);
+    for (let k = 0.02; k < 1; k += 0.02) {
+      const p = s.camera.position.clone().lerp(q, k), z = p.z - CENTRE_Z;
+      if (Math.sqrt(p.x * p.x + z * z) < FOOT && sample(mountain().height, N, p.x, z) > p.y) return true;
+    }
+  }
+  return false;
+}
+test('a peak of 128 beats or less has nothing of the way round the mountain', function () {
+  assert.equal(ROUND, 128);
+  for (let b = 0; b <= 128; b += 0.5) {
+    const l = lookOf(late(b));
+    assert.deepEqual([l.sun, l.sunAt, l.day, l.round, l.split, l.mist], [-0.32, 0, 0, 0, 0.8, 0.12], 'beat ' + b);
+  }
+  const s = pinned(); // its cuts are where they were: on every second phrase, to the next of the four views
+  const cuts: number[] = [], was = new THREE.Vector3();
+  play(s, 140, 64, ROUND * 60 / 140, function (n) { return late(n); }, function (beat, i) { if (i && was.distanceTo(s.camera.position) > 5) cuts.push(Math.round(beat - 64)); was.copy(s.camera.position); }, function (beat) { return { variant: Math.floor((beat - 64) / 16) }; });
+  assert.deepEqual(cuts, [32, 64, 96]);
+});
+test('a long peak goes somewhere: round to the flank, high over the island, far out over the lake, and round again', function () {
+  const from = function (b: number): { side: number; far: number; y: number } { const c = ringOf(b); return { side: Math.atan2(c[0], c[2] - CENTRE_Z), far: Math.hypot(c[0], c[2] - CENTRE_Z), y: c[1] }; };
+  assert.ok(from(ROUND + 28).side > 1.2 && from(ROUND + 28).y < 8, 'the flank');
+  assert.ok(from(ROUND + 106).y > 75, 'over it');
+  assert.ok(from(ROUND + 166).far > 125 && from(ROUND + 166).y < 9, 'far out');
+  for (let b = ROUND + 28; b < ROUND + 400; b += 7) assert.deepEqual(ringOf(b + 192).map(function (x) { return x.toFixed(9); }), ringOf(b).map(function (x) { return x.toFixed(9); }), 'round again, beat ' + b);
+  // the sun stands on the summit once, seen from the shore
+  const apart = function (b: number): number { return Math.abs(lookOf(late(b)).sunAt + from(b).side); }; // it stands at sunAt from everywhere, the summit at -side
+  assert.ok(apart(ROUND + 28) > 0.35 && apart(ROUND + 62) < 0.12, 'beside the mountain, then behind its top: ' + apart(ROUND + 28) + ', ' + apart(ROUND + 62));
+  // no two of its phrases look alike
+  for (let b = ROUND + 16; b < ROUND + 176; b += 16) { const p = ringOf(b), q = ringOf(b + 16); assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 7, 'it moves on, beat ' + b); }
+});
+test('the way round is one way: no jolt anywhere in it, the word in the picture and never behind the mountain, no camera in rock, water or smoke', function () {
+  for (let look = 0; look < 4; look++) {
+    const s = pinned(look), at: THREE.Vector3[] = [], dir: THREE.Vector3[] = [];
+    play(s, 140, 64, 480 * 60 / 140, function (n) { return late(n); }, function (beat, i) {
+      const n = beat - 64;
+      if (n < ROUND - 8) return; // (also the moment it sets off from the last of the four views)
+      at.push(s.camera.position.clone());
+      dir.push(new THREE.Vector3(0, 0, -1).applyQuaternion(s.camera.quaternion));
+      if (i % 12 || n < ROUND) return;
+      assert.equal(inside(s.camera.position), '', 'view ' + look + ', beat ' + n.toFixed(1));
+      assert.ok(!hidden(s), 'the word is behind the mountain, view ' + look + ', beat ' + n.toFixed(1));
+      const [l, r, b, t] = onScreen(s);
+      const edge = n < ROUND + 20 ? 0.97 : 0.92; // (it sets off from a view that has the word nearer)
+      assert.ok(l > -edge && r < edge && b > -edge && t < edge, 'view ' + look + ', beat ' + n.toFixed(1) + ': ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
+    }, function (beat) { return { variant: Math.floor((beat - 64) / 16) }; });
+    let speed = 0, jolt = 0, turn = 0, when = 0;
+    for (let i = 0; i + 24 < at.length; i++) {
+      const v0 = at[i + 12].clone().sub(at[i]).multiplyScalar(5), v1 = at[i + 24].clone().sub(at[i + 12]).multiplyScalar(5), acc = v1.clone().sub(v0).length() * 5;
+      speed = Math.max(speed, v0.length());
+      if (acc > jolt) { jolt = acc; when = ROUND - 8 + (i + 12) / 60 * 140 / 60; }
+      turn = Math.max(turn, dir[i].angleTo(dir[i + 1]) * 60);
+    }
+    assert.ok(speed < 22 && jolt < 14 && turn < 0.5, 'view ' + look + ': ' + speed.toFixed(1) + ' units a second, ' + jolt.toFixed(1) + ' a second more in a second at beat ' + when.toFixed(0) + ', ' + turn.toFixed(2) + ' radians a second');
+  }
+});
+test('onto the way round and off it, from and to every chapter, at every half beat, and by a cue inside it: nothing is there or gone in one frame', function () {
+  // what is followed: where the camera is, and every light that the way round brings
+  const lights = ['day', 'fire', 'molten', 'ash', 'round', 'split', 'mist'];
+  const s = pinned(), bad: string[] = [];
+  const go = function (name: string, a: (n: number) => Story, b: (n: number) => Story, start: number): void {
+    enter(s, 1);
+    const v = function (beat: number): Partial<Frame> { return { variant: Math.floor(beat / 16) }; };
+    const beat = play(s, 140, 320 + start, 0.4, a, undefined, v);
+    const pos = s.camera.position.clone();
+    let last = Object.assign({}, s.at) as unknown as Record<string, number>, sun = s.at.sunAt;
+    play(s, 140, beat + 0.03, 3.2, b, function (_beat, i) {
+      const now = Object.assign({}, s.at) as unknown as Record<string, number>, step = pos.distanceTo(s.camera.position);
+      if (step > 1.6) bad.push(name + ', frame ' + i + ': the camera steps ' + step.toFixed(1));
+      if (inside(s.camera.position)) bad.push(name + ', frame ' + i + ': ' + inside(s.camera.position));
+      for (const k of lights) if (Math.abs(now[k] - last[k]) > 0.06) bad.push(name + ', frame ' + i + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + now[k].toFixed(2));
+      if (s.at.sunAt !== sun && (last.day > 0.02 || last.sun > -0.19)) bad.push(name + ', frame ' + i + ': the sun slides while it is up');
+      sun = s.at.sunAt; pos.copy(s.camera.position); last = now;
+    }, v);
+  };
+  for (let half = 0; half < 8; half++) for (const w of [ROUND + 0.6, ROUND + 14, ROUND + 34, ROUND + 62, ROUND + 80, ROUND + 106, ROUND + 132, ROUND + 170]) {
+    const n0 = w + half / 2, on = function (n: number): Story { return late(n0 + n); };
+    for (const c of HERE) {
+      if (c === 'peak') continue;
+      const other = function (n: number): Story { return story(c, { beatsIn: 60 + n, p: 0.5, drops: 2 }); };
+      go(c + ' into beat ' + n0, other, function (n) { return late(n0 + n, { from: c }); }, half / 2);
+      go('beat ' + n0 + ' into ' + c, on, function (n) { return story(c, { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); }, half / 2);
+    }
+    if (half % 4 === 0) for (const to of [20, 100, ROUND + 40, ROUND + 100, ROUND + 160]) go('a cue from beat ' + n0 + ' to ' + to, on, function (n) { return late(to + n); }, half / 2);
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+/** Follows where the camera looks and where the word stands and how wide it is, frame by frame: what of it steps? */
+function watch(s: CyberFuji): (what: string) => string[] {
+  let was: { q: THREE.Quaternion; p: THREE.Vector3; w: number } | null = null;
+  return function (what) {
+    const now = { q: s.camera.quaternion.clone(), p: s.logo.position.clone(), w: s.logo.scale.x * LOGO_WIDTH }, bad: string[] = [];
+    if (was) {
+      const turn = now.q.angleTo(was.q), step = now.p.distanceTo(was.p), wide = Math.abs(now.w - was.w);
+      if (turn > 0.025) bad.push(what + ': the camera turns by ' + turn.toFixed(3));
+      if (step > 2.4) bad.push(what + ': the word steps by ' + step.toFixed(1));
+      if (wide > 2.4) bad.push(what + ': the word is ' + wide.toFixed(1) + ' wider or narrower');
+    }
+    was = now;
+    return bad;
+  };
+}
+test('the story changes a second time while we are still on the way off the round: neither the camera\'s aim nor the word steps', function () {
+  const s = pinned(), bad: string[] = [];
+  let cases = 0;
+  const places = [ROUND + 1, ROUND + 20, ROUND + 34, ROUND + 62, ROUND + 80, ROUND + 100, ROUND + 118, ROUND + 170];
+  places.forEach(function (w, place) {
+    for (const c of HERE) for (let at = 1 + place % 2; at <= 20; at += 2) for (const kind of ['its next view', 'another chapter', 'back onto the round', 'the peak before 128 and over it']) {
+      if (kind === 'its next view' && (c === 'peak' || c === 'groove')) continue; // (there a new view is a cut)
+      const next = HERE.filter(function (x) { return x !== c && x !== 'peak'; })[(place + at) % 4];
+      const first = function (n: number): Story { return c === 'peak' ? late(84 + n) : story(c, { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); };
+      const second = function (n: number): Story {
+        return kind === 'its next view' ? first(at + n) : kind === 'another chapter' ? story(next, { beatsIn: n, p: n / 64, drops: 2, from: c })
+          : late((kind === 'back onto the round' ? w + 8 : 125.5) + n, { from: c });
+      };
+      enter(s, place % 4);
+      const look = watch(s), name = 'beat ' + w + ' into ' + c + ', at beat ' + at + ' ' + kind;
+      const see = function (part: string): (b: number, i: number) => void { return function (_b, i) { bad.push(...look(name + ', ' + part + ' frame ' + i)); }; };
+      const beat = play(s, 140, 320, 0.1, function (n) { return late(w + n); }, see('first'));
+      const on = play(s, 140, beat + 0.04, at * 60 / 140, first, see('second'));
+      play(s, 140, on + 0.04, 2.2, second, see('third'), function () { return { variant: kind === 'its next view' ? 4 : 0 }; });
+      cases++;
+    }
+  });
+  assert.ok(cases > 1500, cases + ' cases');
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+test('changes in any order, on the way round and off it, some beats or half a beat apart: neither the camera\'s aim nor the word steps', function () {
+  const s = pinned(), look = watch(s), bad: string[] = [];
+  let seed = 11, beat = 320, last: Chapter = 'peak', rounds = 0;
+  const any = function (n: number): number { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let k = 0; k < 900; k++) {
+    // every second one is somewhere on the way round, or just before it
+    const c: Chapter = k % 2 ? HERE[any(HERE.length)] : 'peak', from = last, b0 = k % 2 ? 90 + any(30) : ROUND - 3 + any(190), len = 0.5 + any(24) / 2;
+    if (c === 'peak' && b0 > ROUND) rounds++;
+    beat = play(s, 140, beat + 0.04, len * 60 / 140, function (n) { return c === 'peak' ? late(b0 + n, { from }) : story(c, { beatsIn: 1 + n, p: n / 64, drops: 2, from }); },
+      function (_b, i) { bad.push(...look('change ' + k + ' (' + from + ' to ' + c + (c === 'peak' ? ' ' + b0 : '') + '), frame ' + i)); });
+    last = c;
+  }
+  assert.ok(rounds > 300, rounds + ' times on the way round');
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+test('back into the same peak before beat 128 the camera only goes there: the word is over the summit, nobody looks up for it', function () {
+  const s = pinned(), v = function (): Partial<Frame> { return { variant: 0 }; };
+  let most = 0;
+  for (const w of [ROUND + 30, ROUND + 80, ROUND + 100, ROUND + 170]) {
+    enter(s, 0);
+    const beat = play(s, 140, 320, 0.1, function (n) { return late(w + n); }, undefined, v);
+    const cam = (s as unknown as { cam: number[] }).cam, dir = new THREE.Vector3();
+    play(s, 140, beat + 0.04, 9, function (n) { return late(60 + n); }, function () {
+      const aim = new THREE.Vector3(cam[3], cam[4], cam[5]).sub(s.camera.position).normalize();
+      most = Math.max(most, Math.abs(Math.asin(s.camera.getWorldDirection(dir).y) - Math.asin(aim.y)));
+    }, v);
+  }
+  assert.ok(most < 0.01, 'it looks ' + most.toFixed(3) + ' radians past where the view looks');
+});
+test('a groove that follows the way round has its sun within two bars', function () {
+  const s = pinned();
+  const beat = play(s, 140, 320, 0.1, function (n) { return late(ROUND + 100 + n); });
+  let up = 99, seen = 0;
+  play(s, 140, beat + 0.04, 12, function (n) { return story('groove', { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); }, function (b, i) {
+    if (s.at.sunAt === 0 && s.at.sun > 0 && s.at.day > 0.2) up = Math.min(up, b - beat);
+    if (i > 0 && s.at.sunAt !== 0 && s.at.sun > -0.19) seen = b - beat;
+  });
+  assert.ok(up < 8, 'it is up ahead after ' + up.toFixed(1) + ' beats, the other one was gone after ' + seen.toFixed(1));
+});
+test('whatever comes after the way round, the word stays in the picture', function () {
+  // (all but the corner of a letter, for a moment, when a cue takes us from the flank back to the intro)
+  const s = pinned(), bad: string[] = [];
+  for (const c of HERE) if (c !== 'peak') for (let look = 0; look < 4; look++) for (let w = 4; w < 200; w += 12) {
+    enter(s, look);
+    const v = function (beat: number): Partial<Frame> { return { variant: Math.floor(beat / 16) }; };
+    const beat = play(s, 140, 320, 0.4, function (n) { return late(ROUND + w + n); }, undefined, v);
+    let out = 0, when = 0;
+    play(s, 140, beat + 0.03, 10, function (n) { return story(c, { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); }, function (at, i) {
+      if (i % 6) return;
+      const [l, r, b, t] = onScreen(s), x = Math.max(-1 - l, r - 1, -1 - b, t - 1);
+      if (x > out) { out = x; when = at - beat; }
+    }, v);
+    if (out > 0.08) bad.push(c + ' after beat ' + (ROUND + w) + ', view ' + look + ': ' + out.toFixed(2) + ' outside, ' + when.toFixed(1) + ' beats in');
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+test('the logo turns to whoever goes round it, as it did for the views of the lake, and leans back only for one high above', function () {
+  for (const a of [0, 0.2, -0.45, 0.6]) assert.deepEqual(logoTurn(a, 0.1), { lean: 0, turn: 0.85 * a });
+  let last = logoTurn(-3.1, 0);
+  for (let a = -3.1; a <= 3.1; a += 0.01) { const now = logoTurn(a, 0); assert.ok(now.turn >= last.turn - 1e-9 && now.turn - last.turn < 0.01 && Math.abs(now.turn) < 0.75, 'at ' + a); last = now; }
+  assert.ok(logoTurn(0, 0.95).lean > 0.6);
+});
+test('the snow at Fuji\'s foot is one thing on the slope and on the ice: both ask the same place of the same map', function () {
+  const s = pinned(), src: string[] = [];
+  s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.fragmentShader && !src.includes(m.fragmentShader)) src.push(m.fragmentShader); });
+  const asks = src.map(function (x) { return x.slice(x.indexOf('void main')).match(/shoreSnow\(.*?\)(?: \*|,)/g); }).filter(Boolean).flat();
+  assert.deepEqual(asks.sort(), ['shoreSnow(p - vec2(0.0, CZ)) *', 'shoreSnow(vP.xz),']);
 });
 
 test('no shader can make a NaN where bloom would blank the frame with it: the forms that did it here before', function () {
@@ -809,6 +1020,16 @@ test('the rivers start at the crater, reach the shore, and run on every side the
     return on;
   };
   const sides = function (on: number[]): number { return [[-80, -48], [-48, -16], [-16, 16], [16, 48], [48, 80]].filter(function (s) { return on.some(function (a) { return a >= s[0] && a <= s[1]; }); }).length; };
+  // and round the back, which the way round it shows: no third of it is dark. In a channel of their own: only there are they lit
+  for (const r of [12, 24, 40]) for (const from of [80, 147, 213]) {
+    let on = 0;
+    for (let a = from; a < from + 67; a++) { const x = Math.sin(a * Math.PI / 180) * r, z = Math.cos(a * Math.PI / 180) * r; if (d[(Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)) * 4 + 3] > 90) on++; }
+    assert.ok(on >= 2, 'behind, at ' + r + ', from ' + from + ' degrees: ' + on);
+  }
+  let own = 0, spoilt = 0; // where only a far river runs, the three channels the old views read are empty
+  for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 0 && d[k] === 0) { own++; if (d[k + 1] > 0 || d[k + 2] > 0) spoilt++; }
+  // (a near river's faintest edge is 0 deep, rounded, and has its path all the same: some dozens of texels)
+  assert.ok(own > 50000 && spoilt < own / 1000, spoilt + ' of ' + own + ' texels of the far rivers write into the near rivers\' channels');
   for (const r of [12, 24, 40]) { const on = ring(r); assert.ok(sides(on) >= 4, 'at ' + r + ': ' + on); assert.ok(on.length < 100, 'rivers, not a sheet, at ' + r + ': ' + on.length); }
 });
 
