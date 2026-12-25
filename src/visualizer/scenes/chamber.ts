@@ -1749,7 +1749,7 @@ export class Chamber implements Scene {
   private lastStep = NaN;
   private lastNotch = 0;
   private lastChapter: Chapter | null = null;
-  private lastTime = -Infinity;
+  private lastFrame = -Infinity;
   /** How far the chapter has come (a loop on the deck does not take it back), and the beats into it. */
   private p = 0;
   private into = 0;
@@ -1948,10 +1948,11 @@ export class Chamber implements Scene {
     const heard = s.chapter === 'build' && s.toDrop === null ? 1.4 : 1; // from the sound alone a build stands at about two thirds when its drop comes: it runs ahead
     const pNow = clamp(num(s.p, 0) * heard, 0, 1), intoNow = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
     const variant = num(f.variant, 0), c = s.chapter;
-    // Not drawn a moment ago, or at the start of a new story: it begins as a scene just entered does
-    const time = num(a.time, 0);
-    if (this.fresh || !(time - this.lastTime < 0.6) || (s.entered && s.from === null)) this.rest();
-    this.lastTime = time;
+    // Not seen on the page's last frame, or at the start of a new story: it begins as a scene just entered does. The
+    // count of the frames says so, not the time: when the page itself stood still, all goes on where it was
+    const count = f.frame ?? this.lastFrame + 1, unseen = count - this.lastFrame > 1;
+    this.lastFrame = count;
+    if (this.fresh || unseen || (s.entered && s.from === null)) this.rest();
     let db = this.lastBeat === this.lastBeat ? raw - this.lastBeat : 0;
     const back1 = db < 0;
     if (!(db >= 0 && db < 1)) db = 0; // a jump of the deck moves nothing
