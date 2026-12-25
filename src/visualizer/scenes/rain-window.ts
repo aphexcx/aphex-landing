@@ -584,15 +584,16 @@ export class RainWindow extends Base {
       o.multiplyScalar(s);
       o.set(lerp(o.x, light * 0.86, g), lerp(o.y, light * 0.99, g), lerp(o.z, light * 1.2, g));
     };
-    // The day has colours of its own, green land, a warm sun, a blue sky, and the palette tints them: the sky the most, the
-    // land the least. A palette with next to no colour in it (mono) leaves the sky its blue
-    const top = Math.max(b.r, b.g, b.b, 1e-3), pale = 1 - ease(((top - Math.min(b.r, b.g, b.b)) / top - 0.4) / 0.5), day = W.uSky.value.x;
+    // The day has colours of its own, green land, a warm sun, a blue sky, and the palette tints them as an evening does: the
+    // haze over the lake the most, the sky overhead and the land the least. (In a warm palette the haze goes from peach, not
+    // from blue: half orange and half blue is gray)
+    const top = Math.max(b.r, b.g, b.b, 1e-3), pale = 1 - ease(((top - Math.min(b.r, b.g, b.b)) / top - 0.4) / 0.5), day = W.uSky.value.x, warm = c01(0.5 + 1.2 * (b.r - b.b) / top);
     const own = function (o: THREE.Vector3, n: number[], k: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z, m = l / (0.3 * n[0] + 0.55 * n[1] + 0.15 * n[2]); o.set(lerp(o.x, n[0] * m, k), lerp(o.y, n[1] * m, k), lerp(o.z, n[2] * m, k)); };
     const wash = function (o: THREE.Vector3, g: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z; o.set(lerp(o.x, l * 0.86, g), lerp(o.y, l * 0.99, g), lerp(o.z, l * 1.2, g)); };
     const { uFairSky, uFairHaze, uFairLand } = this.photo;
-    mix3(uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(uFairSky.value, SKY_BLUE, lerp(lerp(0.12, 0.5, c01((b.g - b.r) / top)), 0.92, pale));   // (a green sky takes blue; in a gold or a red one it would only be gray)
-    mix3(uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(uFairHaze.value, HAZE_BLUE, lerp(0.12, 0.85, pale));
-    mix3(uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(uFairLand.value, LEAF_GREEN, lerp(0.86, 0.95, pale));   // (half of each would be gray, where the palette is its opposite)
+    mix3(uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(uFairSky.value, SKY_BLUE, lerp(0.74, 0.92, pale));
+    mix3(uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(uFairHaze.value, HAZE_BLUE.map(function (x, i) { return lerp(x, HAZE_WARM[i], warm); }), lerp(0.55, 0.85, pale));
+    mix3(uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(uFairLand.value, LEAF_GREEN, lerp(0.92, 0.96, pale));   // (half of each would be gray, where the palette is its opposite)
     W.uZenith.value.copy(uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
     W.uHaze.value.copy(uFairHaze.value).multiplyScalar(lerp(0.47, 0.95, day)); wash(W.uHaze.value, gray * 0.9);
     W.uLand.value.copy(uFairLand.value).multiplyScalar(lerp(0.73, 1.1, day)); wash(W.uLand.value, gray * 0.92);
@@ -659,4 +660,4 @@ export class RainWindow extends Base {
 
 const TV = new THREE.Vector3();
 /** What a good day looks like before any palette: high sky, horizon, land, sun. */
-const SKY_BLUE = [0.05, 0.20, 0.72], HAZE_BLUE = [0.36, 0.62, 0.95], LEAF_GREEN = [0.16, 0.38, 0.05], SUN_GOLD = [1.35, 0.95, 0.42];
+const SKY_BLUE = [0.05, 0.20, 0.72], HAZE_BLUE = [0.36, 0.62, 0.95], HAZE_WARM = [0.95, 0.72, 0.52], LEAF_GREEN = [0.16, 0.38, 0.05], SUN_GOLD = [1.35, 0.95, 0.42];
