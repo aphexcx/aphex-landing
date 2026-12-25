@@ -10,6 +10,7 @@ import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { warmFrame } from '../src/visualizer/warmup';
 import { between, COUNT, FORM, FractalPyramid, fractalPyramid, FULL, leaving, Look, lookOf } from '../src/visualizer/scenes/fractal-pyramid';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The shaders
@@ -394,15 +395,17 @@ test('Fractal Pyramid: in whatever part of a beat a chapter begins, what it time
 });
 
 test('Fractal Pyramid, a chapter begun half way between two beats: the two clocks may tremble, its count does not leap a beat', function () {
-  for (const chapter of ['groove', 'drop'] as Chapter[]) for (const drift of [0, 0.004, -0.004]) for (const side of [0.02, -0.02]) {
+  for (const chapter of ['groove', 'drop'] as Chapter[]) for (const slides of [false, true]) for (const side of [0.02, -0.02]) {
     const s = fresh(), per = 140 / 3600;
     let last: Look | null = null;
     for (let i = 0; i * per < 8; i++) {
-      const b = i * per, off = 0.5 + (i % 2 ? side : -side) + drift * i;
+      const b = i * per, slid = slides ? Math.min(0.5, Math.max(0, i - 10) * 0.8 * per) : 0;
+      // (a deck's clock then slides onto the beat it is nearer to)
+      const off = 0.5 + (i % 2 ? -side : side) * (slid < 0.5 ? 1 : 0) + (side > 0 ? slid : -slid);
       s.update(frame(chapter, 40 + off + b, b, { length: 32 }, i === 0));
       if (last && i > 0) {
         const most = chapter === 'drop' ? 0.2 : 0.4;
-        assert.ok(Math.abs(s.look.open - last.open) < most && Math.abs(s.look.folds - last.folds) < most, chapter + ' leapt at ' + b.toFixed(2) + ' with drift ' + drift);
+        assert.ok(Math.abs(s.look.open - last.open) < most && Math.abs(s.look.folds - last.folds) < most, chapter + ' leapt at ' + b.toFixed(2) + (slides ? ', sliding' : '') + ', from ' + (0.5 + side));
       }
       last = Object.assign({}, s.look);
     }
@@ -431,6 +434,129 @@ test('Fractal Pyramid, drop: the crystals and the ring keep the beat clock\'s co
   play(j, 'drop', 0, 1.5, { length: 16 });
   last = j.u.uBurst.value;
   for (let b = 9; b < 11; b += per) { j.update(frame('drop', b, b, { length: 16 }, false)); assert.ok(j.u.uBurst.value - last < 3 * per, 'they leapt by ' + (j.u.uBurst.value - last)); last = j.u.uBurst.value; }
+});
+
+// ---- a DJ's loops and rolls, as the decks really tell of them: a CDJ's packets, the page's deck code, its story clock ----
+interface Seen { s: FractalPyramid; story: Story; pace: number }   // pace: how far the page's beat clock went in this frame (it slides back onto a deck's beats a little faster or slower than they pass)
+/** Plays into `chapter` and on for `into` beats, holds a loop of `len` beats that ends there for `hold` beats, and lets go of it (`slip`: to where the track would be by now); `each` sees every frame of the scene. */
+function looped(chapter: Chapter, into: number, len: number, hold: number, slip: boolean, packets: boolean, phase: number, each: (at: 'before' | 'held' | 'after', since: number, x: Seen) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'horizon' }), c = new Cdj(1, packets), s = fresh();
+  const from = MAP.chapters.filter(function (x) { return x.chapter === chapter; })[0].fromBeat;
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from - 6); c.playing = c.onAir = true; c.precisePhase = phase; r.cdjs = [c];
+  let now: 'before' | 'held' | 'after' = 'before', since = 0, was = 0;
+  r.each = function () {
+    const story = r.director.cur.clock.story;
+    s.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors, variant: 0, story }, AT_REST) as Frame);
+    each(now, (r.t - since) * 1000 / BEAT, { s, story, pace: r.a.beatPos - was });
+    was = r.a.beatPos;
+  };
+  const go = function (beats: number): void { r.run(beats * BEAT / 1000); };
+  go(6 + into);
+  const end = c.ms;
+  c.loop = [end - len * BEAT, end]; now = 'held'; since = r.t;
+  go(hold);
+  c.loop = null; if (slip) c.ms = end + hold * BEAT; now = 'after'; since = r.t;
+  go(6);
+}
+const ROLLS = [0.125, 0.25, 0.5, 0.75, 1, 2];
+test('Fractal Pyramid, a loop roll of any length on a deck: let go, its count is the story\'s again', function () {
+  for (const len of ROLLS) for (const slip of [false, true]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
+    const where = 'a roll of ' + len + (slip ? ', slip' : '') + ', beat packets ' + packets + ', phase ' + phase;
+    looped('groove', 3, len, 4, slip, packets, phase, function (at, since, x) {
+      if (at !== 'after' || since < (slip ? 2.2 : 1.2) || x.story.chapter !== 'groove') return; // (slipped on, it is there within two beats)
+      const b = x.story.beatsIn, folds = function (beat: number): number { return lookOf(Object.assign({}, TELL, { chapter: 'groove' as Chapter, beatsIn: b }), { at: Math.max(0, beat), variant: 0 }).folds; };
+      const f = x.s.look.folds;
+      assert.ok(f >= folds(b - 0.55) - 1e-6 && f <= folds(b + 0.55) + 1e-6, where + ': ' + f.toFixed(2) + ' folds open at beat ' + b.toFixed(2) + ', where ' + folds(b).toFixed(2) + ' should be');
+    });
+  }
+});
+
+test('Fractal Pyramid, a loop roll in a drop: the crystals fly on at the music\'s pace, neither faster nor hanging, and the ring runs only when the sides have landed', function () {
+  for (const into of [0.7, 2.3, 3]) for (const len of ROLLS) for (const slip of [false, true]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
+    if (len > into) continue;
+    const where = 'a roll of ' + len + ' at ' + into + (slip ? ', slip' : '') + ', beat packets ' + packets + ', phase ' + phase;
+    let last = NaN;
+    looped('drop', into, len, 4, slip, packets, phase, function (at, since, x) {
+      if (x.story.chapter !== 'drop') { last = NaN; return; }
+      const b = x.s.u.uBurst.value, beats = 17 / BEAT, step = b - last, ring = x.s.u.uImpact.value;
+      if (last === last) assert.ok(step < Math.max(beats, x.pace) * 1.02 + 1e-6 && step > Math.min(beats, x.pace) * 0.98 - 1e-6, where + ': ' + (step / beats).toFixed(2) + ' of the pace, the clock at ' + (x.pace / beats).toFixed(2) + ', ' + at + ' ' + since.toFixed(2));
+      if (ring >= 0 && ring < 5) assert.ok(x.s.look.open > 0.9, where + ': the ring at ' + ring.toFixed(2) + ' with the sides at ' + x.s.look.open.toFixed(2));
+      last = b;
+    });
+  }
+});
+
+test('Fractal Pyramid, a loop held over a drop\'s first beat: never two flashes within a beat, and no flicker between them and the dark', function () {
+  for (const len of [0.5, 0.75, 1, 2]) for (const over of [0.2, 0.25, 0.4]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
+    let last = 0, since = Infinity, seen = 0;
+    looped('drop', over, len, 8, false, packets, phase, function (at, t, x) {
+      const f = x.s.u.uFlash.value;
+      since += 17 / BEAT;
+      if (seen) assert.ok(x.s.look.dim < 0.1, 'a loop of ' + len + ', ' + over + ' over the line: dark by ' + x.s.look.dim.toFixed(2) + ' again');
+      if (f > last + 0.05) { seen++; assert.ok(since > 0.97, 'a loop of ' + len + ', ' + over + ' over the line: flashes ' + since.toFixed(2) + ' beats apart'); since = 0; }
+      last = f;
+    });
+    assert.ok(seen >= 1, 'it flashed');
+  }
+});
+
+test('Fractal Pyramid, a drop first seen in its first beat strikes, as the page has it: cut to at once, its flash full, the breath let go', function () {
+  for (const late of [0, 0.17, 0.49, 0.51, 0.7, 0.95]) for (const a of CHAPTERS) {
+    if (a === 'drop') continue;
+    const s = fresh(), per = 140 / 3600, where = a + ' > the drop, seen ' + late + ' in';
+    const at = Math.round(play(s, a, 0, a === 'build' ? 19.8 : 9.5, a === 'build' ? { length: 20, more: { toDrop: 0.1 } } : { length: 20 }));
+    let ring = NaN, landed = NaN, was = -9;
+    for (let b = late; b < 3; b += per) {
+      s.update(frame('drop', at + b, b, { length: 16 }, b === late));
+      if (b === late) assert.ok(s.u.uFlash.value > 2.3 && s.look.dim < 1e-9 && s.chain[0].form === FORM.BURST, where + ': flash ' + s.u.uFlash.value + ', dark ' + s.look.dim);
+      if (isNaN(ring) && was < 0 && s.u.uImpact.value >= 0) ring = b;
+      if (isNaN(landed) && s.look.open > 0.985) landed = b;
+      was = s.u.uImpact.value;
+    }
+    assert.ok(Math.abs(ring - landed) <= 2 * per && Math.abs(landed - 1) <= 2 * per, where + ': the ring at ' + ring + ', the landing at ' + landed);
+  }
+});
+
+test('Fractal Pyramid, cued into a drop, or thrown ahead in it before its sides have landed: no ring without a landing', function () {
+  const per = 140 / 3600;
+  for (const a of ['groove', 'intro', 'build'] as Chapter[]) for (const [from, to] of [[NaN, 1.05], [NaN, 1.6], [NaN, 3], [0.3, 0.9], [0.3, 1.4], [0.5, 4], [0.9, 9]]) {
+    const s = fresh(), at = Math.round(play(s, a, 0, 9));
+    const see = function (b: number, entered: boolean): void {
+      s.update(frame('drop', at + b, b, { length: 16 }, entered));
+      const ring = s.u.uImpact.value;
+      if (ring >= 0 && ring < 5) assert.ok(s.look.open > 0.9, a + ', from ' + from + ' to ' + to + ': the ring at ' + ring.toFixed(2) + ' with the sides at ' + s.look.open.toFixed(2));
+    };
+    if (from === from) for (let b = 0; b < from; b += per) see(b, b === 0);
+    for (let b = to; b < to + 4; b += per) see(b, from !== from && b === to);
+  }
+});
+
+test('Fractal Pyramid: in every chapter, whatever part of a beat it began in, all that its own code makes strike strikes on a beat', function () {
+  const skip = /^(uForm|uPass|uFlash|uClock|uPhase|uSweep|uUp|uRight|uFwd|uPose|uRoom|uLogoRot|logo|camera|uGate|uGateAt|uSun|uBladeLight)$/;   // the event's own, cyclic counts, frames of reference, the light that goes out as the gift opens
+  let struck = 0;
+  for (const chapter of CHAPTERS) for (const part of [0.37, 0.8]) {
+    const s = fresh(), per = 128 / 3600, at = play(s, 'intro', part, 6, { bpm: 128 }) + 2 - (6 % 1);
+    const from = Math.floor(at) + part, rows: Array<Record<string, number[]>> = [];
+    for (let b = 0; b < 24; b += per) {
+      const f = frame(chapter, from + b, b, { bpm: 128, length: 24, more: { drops: 1 } }, b === 0);
+      f.audio = Object.assign(f.audio, { kick: 0 }); // (what follows the kick that is heard is on it by itself)
+      s.update(f);
+      rows.push(read(s));
+    }
+    for (const k of Object.keys(rows[0])) if (!skip.test(k)) for (let i = 0; i < rows[0][k].length; i++) {
+      const v = rows.map(function (x) { return x[k][i]; }), range = Math.max.apply(null, v) - Math.min.apply(null, v);
+      if (range < 1e-3) continue;
+      for (let j = 3; j < v.length; j++) {
+        const jolt = Math.abs((v[j] - v[j - 1]) - (v[j - 1] - v[j - 2])) / range;
+        if (jolt < 0.05) continue;
+        struck++;
+        const beat = from + (j - 1) * per;
+        assert.ok(offBeat(beat) <= 1.6 * per, chapter + ' begun ' + part + ' in: ' + k + '[' + i + '] strikes at beat ' + beat.toFixed(2) + ' (' + jolt.toFixed(2) + ' of its range)');
+      }
+    }
+  }
+  assert.ok(struck > 200, 'things that struck: ' + struck);
 });
 
 test('Fractal Pyramid, drop: the breath held before it is let go on its first frame', function () {
@@ -590,7 +716,7 @@ test('Fractal Pyramid, cued into the middle of a chapter: from any other it stan
 });
 
 test('Fractal Pyramid, cued into a drop that is under way: no flash, nothing cut in one frame, and the picture stands within two beats', function () {
-  for (const a of CHAPTERS) for (const into of [0.7, 1.5, 3, 6, 9, 13]) {
+  for (const a of CHAPTERS) for (const into of [1.05, 1.5, 3, 6, 9, 13]) {
     if (a === 'drop') continue;
     const s = fresh(), per = 140 / 3600, where = a + ' > the drop at ' + into;
     const at = Math.round(play(s, a, 0, a === 'build' ? 19.8 : 9.5, a === 'build' ? { length: 20, more: { toDrop: 0.1 } } : { length: 20 })) + into % 1;

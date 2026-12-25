@@ -1001,14 +1001,18 @@ const ORBIT: Record<Chapter, number> = { intro: 0, groove: 0.006, breakdown: 0.0
 const TAKES: Record<Chapter, [number, number]> = {
   intro: [FORM.DUST, 5], groove: [FORM.FOLD, 2.5], breakdown: [FORM.FLOWER, 14], build: [FORM.FOLD, 6], drop: [FORM.BURST, 0], peak: [FORM.PALACE, 8], outro: [FORM.FEW, 14],
 };
+/** So many beats after it began nothing is left of a flash, a ring or a burst. */
+const GONE_BY = 99;
 /** The gift's sides hit the floor this many beats into the drop. */
 const FALL = 1.0;
 /** The palace begins to stand up this many beats into the drop, and takes this many. */
 const RAISE = 5, RAISE_TAKES = 10.5;
 /** After a jump into the middle of a chapter the picture is there within so many beats. */
 const CUED = 2;
-/** A drop first seen within so many beats of its start strikes (a deck tells of it a moment late); later, it is one cued into. */
-const STRUCK = 0.5;
+/** A drop first seen within so many beats of its start strikes, as the page has it (a deck tells of it a moment late); later, it is one cued into. */
+const STRUCK = 1;
+/** A way ahead of more than this many beats is a jump (a deck can seem that far on for a moment as its loop comes round). */
+const SKIP = 0.5;
 /** A way back of up to this many beats inside one chapter is a loop. */
 const LOOP = 17;
 /** The folds' turns (degrees) and how far each moves: four families of patterns, one a phrase. */
@@ -1182,7 +1186,7 @@ export class FractalPyramid implements Scene {
   private was: Look | null = null;    // the look it comes from, and how far it has gone from it
   private gone = 1;
   private goes = 1;
-  private held: { chapter: Chapter; beatsIn: number; p: number; at: number; raw: number; part: number; looping: boolean } | null = null; // told(); raw: the story's own beats, as last heard; part: how far into a beat it began
+  private held: { chapter: Chapter; beatsIn: number; p: number; at: number; raw: number; part: number; looping: boolean; behind: boolean } | null = null; // told(); raw: the story's own beats, as last heard; part: how far into a beat it began; behind: the count waits for the music
   private variant: number | null = null;
   private settled = false; // the patterns stand where the beat has them
   private start = 40;
@@ -1194,9 +1198,10 @@ export class FractalPyramid implements Scene {
   private pulse = 0;
   private hush = 0;
   private voice = 0;
-  private burst = 99;    // beats since the gift last opened, on the beat clock while the drop lasts: the crystals' flight, the ring
+  private burst = GONE_BY; // beats since the gift last opened, on the beat clock while the drop lasts: the crystals' flight, the ring
   private ahead = 0;     // how far they flew on while the drop's count waited
-  private flash = 99;    // beats since the last drop struck
+  private ring = GONE_BY;  // beats since the sides landed; below nought: they are falling
+  private flash = GONE_BY; // beats since the last flash
   private q1 = new THREE.Quaternion();
   private e1 = new THREE.Euler();
   private v1 = new THREE.Vector3();
@@ -1291,7 +1296,7 @@ export class FractalPyramid implements Scene {
     this.chain = [];
     this.variant = null;
     this.gone = 1;
-    this.turn = 0.35; this.orbit = 0; this.spin = 0; this.pulse = 0; this.poseTurn = 0; this.hush = 0; this.voice = 0; this.burst = 99; this.ahead = 0; this.flash = 99;
+    this.turn = 0.35; this.orbit = 0; this.spin = 0; this.pulse = 0; this.poseTurn = 0; this.hush = 0; this.voice = 0; this.burst = this.ring = this.flash = GONE_BY; this.ahead = 0;
     this.flow = this.start;
     this.settled = false;
   }
@@ -1310,20 +1315,23 @@ export class FractalPyramid implements Scene {
    * The story as this scene tells it. A DJ loops: while a chapter goes on, the picture does not run back with the
    * music, it waits where it was until the loop is let go. A longer way back is a jump, and so is one ahead.
    */
-  private told(s: Story, beat: number, db: number): { chapter: Chapter; beatsIn: number; p: number; at: number; toDrop: number | null; drops: number; isNew: boolean; jumped: boolean; looping: boolean } {
+  private told(s: Story, beat: number, passed: number): { chapter: Chapter; beatsIn: number; p: number; at: number; toDrop: number | null; drops: number; isNew: boolean; jumped: boolean; waits: boolean } {
     const h = this.held, p = clamp01(s.p), b = Math.max(0, s.beatsIn || 0);
     const isNew = !h || s.entered || h.chapter !== s.chapter;
-    const jumped = !isNew && (b < h!.beatsIn - LOOP || b > h!.raw + db + 2);
-    // `at`: beats since the music's beat this chapter began nearest to. Which beat that is, is settled as it begins: a
-    // chapter begun half way between two, with clocks that tremble, does not count from the one now and then the other
-    const apart = beat - b, part = apart - Math.round(apart - (isNew ? 0 : h!.part)), at = Math.max(0, b + part);
-    if (isNew || jumped) this.held = { chapter: s.chapter, beatsIn: b, p, at, raw: b, part, looping: false };
+    const jumped = !isNew && (b < h!.beatsIn - LOOP || b > h!.raw + passed + SKIP);
+    // `at`: beats since the music's beat this chapter began nearest to. Which beat that is, is settled as it begins (a
+    // chapter begun half way between two, with clocks that tremble, does not count from the one now and then the other),
+    // and again wherever the story is put somewhere else: in a roll of part of a beat the beat clock runs on, the story does not
+    const apart = beat - b, near = apart - Math.round(apart);
+    const part = isNew || jumped || b < h!.raw - 0.02 ? near : apart - Math.round(apart - h!.part);
+    const at = Math.max(0, b + part), behind = !isNew && !jumped && at < h!.at, waits = behind || (!isNew && !jumped && h!.behind);
+    if (isNew || jumped) this.held = { chapter: s.chapter, beatsIn: b, p, at, raw: b, part, looping: false, behind };
     else {
       h!.looping = b < h!.beatsIn - 0.1 || (h!.looping && b <= h!.beatsIn);
-      h!.beatsIn = Math.max(h!.beatsIn, b); h!.p = Math.max(h!.p, p); h!.at = Math.max(h!.at, at); h!.raw = b; h!.part = part;
+      h!.beatsIn = Math.max(h!.beatsIn, b); h!.p = Math.max(h!.p, p); h!.at = Math.max(h!.at, at); h!.raw = b; h!.part = part; h!.behind = behind;
     }
     const n = this.held!;
-    return { chapter: s.chapter, beatsIn: n.beatsIn, p: n.p, at: n.at, toDrop: n.looping ? null : s.toDrop, drops: s.drops, isNew, jumped, looping: n.looping };
+    return { chapter: s.chapter, beatsIn: n.beatsIn, p: n.p, at: n.at, toDrop: n.looping ? null : s.toDrop, drops: s.drops, isNew, jumped, waits };
   }
 
   update(f: Frame): void {
@@ -1332,7 +1340,7 @@ export class FractalPyramid implements Scene {
     const inten = clamp01(a.intensity || 0), bps = a.bpm > 0 ? a.bpm / 60 : 2, db = dt * bps;
     // the music's clock, counted from the phrase (a drop sets it on its own downbeat)
     const phase = clamp01(a.beatPhase || 0), beat = (a.beatIndex | 0) + phase;
-    const s = this.told(f.story, beat, db), now: Now = { at: s.at, variant: f.variant | 0 };
+    const s = this.told(f.story, beat, Math.max(0, f.dt || 0) * bps), now: Now = { at: s.at, variant: f.variant | 0 };
 
     // ---- the look: the story's, reached from the one that was shown ----
     const target = lookOf(s, now), first = this.shown === null;
@@ -1343,7 +1351,7 @@ export class FractalPyramid implements Scene {
     if (!first && (s.isNew || s.jumped || phrase)) {
       this.was = Object.assign({}, this.shown!);
       this.gone = 0;
-      this.goes = cued || s.jumped ? CUED : s.isNew ? GLIDE[s.chapter] : SHOTS[s.chapter];
+      this.goes = cued || s.jumped ? CUED : struck ? Math.min(GLIDE.drop, Math.max(0.02, FALL - s.at)) : s.isNew ? GLIDE[s.chapter] : SHOTS[s.chapter]; // (a drop is cut to before its sides land)
       if (struck) this.was.dim = 0;
     }
     this.gone = Math.min(1, this.gone + db / this.goes);
@@ -1362,12 +1370,18 @@ export class FractalPyramid implements Scene {
     const chain = this.chain;
     for (let i = 1; i < chain.length; i++) chain[i].gone = Math.min(1, chain[i].gone + db / chain[i].beats);
     while (chain.length > 1 && chain[1].gone >= 1) chain.shift();
-    // the gift's opening counts on the music's beats; after a jump, in a loop and when the drop is over, what is in the air flies on
+    // the crystals' flight counts on the music's beats; while the count waits in a loop, after a jump and when the drop is over, they fly on
+    const was = this.burst;
     if (drop) {
-      this.ahead = s.isNew ? 0 : s.jumped ? this.burst + db - s.at : s.looping ? this.ahead + db : this.ahead;
+      if (s.isNew) this.ahead = 0; else if (s.jumped || s.waits) this.ahead = was + db - s.at;
       this.burst = s.at + this.ahead;
     } else this.burst += db;
-    this.flash = struck ? s.beatsIn : this.flash + db;
+    // the ring runs out from the sides as they land, and only then: not where the drop was cued into, or left or jumped on in before
+    if (struck || (this.ring < 0 && drop && !s.isNew && !s.jumped)) this.ring = s.at - FALL;
+    else if (cued || this.ring < 0) this.ring = GONE_BY;
+    else this.ring += this.burst - was;
+    // one flash as the drop strikes, full whenever in its first beat it is told of; a loop over the line does not make it flicker
+    this.flash = struck && this.flash >= 1 ? 0 : this.flash + db;
 
     // ---- slow motion: everything that turns by itself ----
     const quiet = s.chapter === 'breakdown', after = s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro';
@@ -1380,7 +1394,8 @@ export class FractalPyramid implements Scene {
     this.poseTurn += db * 0.05 * rush;
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 7), clamp01(a.kick || 0) * inten);
     this.voice += (clamp01(f.story.vocal) - this.voice) * (1 - Math.exp(-dt * 6));   // a voice lights the heart
-    this.hush = struck ? 0 : this.hush + (L.dim - this.hush) * (1 - Math.exp(-dt * 16));
+    // (no breath is held with the last drop hardly over: a loop over its line would flicker between dark and light)
+    this.hush = struck ? 0 : this.hush + ((this.flash < 2 ? 0 : L.dim) - this.hush) * (1 - Math.exp(-dt * 16));
 
     // ---- the change of show ----
     // (coming in on a drop needs no entrance beside the story's own: the gift opens, and that is the bang)
@@ -1484,7 +1499,7 @@ export class FractalPyramid implements Scene {
 
     // ---- how they shine, and the rest of the air ----
     u.uGlass.value = clamp01(L.glass); u.uRainbow.value = L.rainbow; u.uEdge.value = L.edge; u.uGlow.value = L.glow; u.uFar.value = L.far; u.uVeil.value = L.veil; u.uPulse.value = this.pulse;
-    u.uStars.value = L.stars; u.uNebula.value = L.nebula; u.uFloor.value = clamp01(L.floor); u.uRipple.value = inten * clamp01(L.floor); u.uImpact.value = this.burst - FALL;
+    u.uStars.value = L.stars; u.uNebula.value = L.nebula; u.uFloor.value = clamp01(L.floor); u.uRipple.value = inten * clamp01(L.floor); u.uImpact.value = this.ring;
     u.uBeams.value.set(L.beams, flow * 0.018, L.fan, L.rays);
     u.uGlints.value = L.glints; u.uPull.value = clamp01(L.pull); u.uMoteLight.value = L.motes; u.uShafts.value = L.shafts * (0.8 + 0.4 * this.pulse);
     u.uFlash.value = 2.4 * Math.exp(-this.flash * 4.2) * (1 - x);
