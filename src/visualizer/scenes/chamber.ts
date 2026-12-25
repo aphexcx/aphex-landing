@@ -176,7 +176,7 @@ vec3 lastSteps(vec3 col, vec2 q) {
   if (uSide > 1.5) col = mix(col, gateLight(q, uGate.z), uGate.y) + gateRim(q) * uGate.w;
   return mix(col, floodCol(), flooded()) * uBlack;
 }
-/** What only adds light to a picture that has had them adds as much as they leave of it. */
+/** What only adds light to a picture that has had them adds as much as they leave of it, pixel by pixel: in an exit the sparks and the motes go out from the middle, as the picture does. */
 vec3 lastStepsOfLight(vec3 light) {
   return light * ((uSide > 1.5 ? 1.0 - uGate.y : 1.0) * (1.0 - flooded()) * uBlack);
 }
@@ -1073,7 +1073,8 @@ void main() {
     vec3 L = logoAlong(ro, rd, uLogoHall, uLogoHallRot, 1.0);
     if (L.z < t) col = col * behindLogo(ro, rd, uLogoHall, uLogoHallRot, t) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.02);
   }
-  // The bang: a burst of light behind the logo; what stands before it (the letters, the stones, the crowd) is dark on it
+  // The bang: a burst of light behind the logo; what stands before it (the letters, the stones, the crowd) is dark on it.
+  // (It is part of the picture, so all of the last steps go over it. The gate's light never has to: the bang is out before the hall can stand behind the gate)
   if (uBang > 0.004) {
     vec3 c = safeNorm(uLogoHall - ro);
     vec3 rx = safeNorm(cross(c, vec3(0.0, 1.0, 0.0))), ry = cross(rx, c);
