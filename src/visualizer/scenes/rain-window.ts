@@ -184,7 +184,7 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
       return set(-1.7 * k - 1.2 * to, lerp(-0.5, 2.3, k) - 0.9 * to, lerp(lerp(4.7, 5.9, ease((s.beatsIn - 2) / 13)), 11.0 - 3.0 * to, k), lerp(-1.7 * k, PICTURE[0], to), lerp(lerp(0.55, -2.95, k), PICTURE[1] + 0.3, to), PICTURE[2] * to);
     }
     case 'peak': {
-      const r = [[0, -1.1, 14.6, 0, -0.45], [-3.6, -0.6, 12.2, -0.6, 0.0], [3.2, 0.4, 13.8, 0.4, -0.85], [0, -1.4, 9.2, 0, 0.6]][v];
+      const r = [[0, -1.1, 14.6, 0, -0.45], [-1.3, -0.6, 13.6, -0.4, 0.0], [3.2, 0.4, 13.8, 0.4, -0.85], [0, -1.4, 9.2, 0, 0.6]][v];
       return set(r[0], r[1], r[2], r[3], r[4]);
     }
     case 'outro': return set(lerp(-1.0, 0, p), 0.2, lerp(16.2, 13.0, ease(p)), 0, -0.45);
