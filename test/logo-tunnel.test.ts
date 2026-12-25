@@ -1,11 +1,13 @@
-// The Logo Tunnel scene: update() never throws and keeps every uniform finite, whatever the frame
-// holds; and everything that keeps time with the beat follows the MUSIC's beat clock, not the scene's
-// own count (a scene comes on mid-beat, so f.beats is off the music by a fraction of a beat).
+// The Logo Tunnel scene, the chase: update() never throws and keeps every uniform finite, whatever the frame holds;
+// everything that keeps time with the beat follows the MUSIC's beat clock, not the scene's own count (a scene comes on
+// mid-beat, so f.beats is off the music by a fraction of a beat); its story holds in every chapter, and any chapter can
+// follow any other; its own exit and entrance work from all of them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { tunnel } from '../src/visualizer/scenes/logo-tunnel';
+import { Look, LogoTunnel, lookOf, tunnel, whaleGeometry } from '../src/visualizer/scenes/logo-tunnel';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
+import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 function colors() {
   return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
@@ -19,7 +21,8 @@ function audio(over: Record<string, unknown> = {}): Frame['audio'] {
   }, over) as Frame['audio'];
 }
 function frame(over: Partial<Frame> = {}): Frame {
-  return Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors: colors(), variant: 0 }, over);
+  return Object.assign({ audio: audio(), t: 10, beats: 20, travel: 20, dt: 1 / 60, colors: colors(), variant: 0,
+    story: STORY_AT_REST }, AT_REST, over);
 }
 
 type Uniforms = Record<string, { value: unknown }>;
@@ -44,6 +47,9 @@ const ROWS: Array<[string, Partial<Frame>]> = [
   ['a negative variant', { variant: -7 }],
   ['a huge variant', { variant: 1e9 + 3 }],
   ['no colours', { colors: undefined as unknown as Frame['colors'] }],
+  ['no story', { story: undefined as unknown as Story }],
+  ['a story of no numbers', { story: { chapter: 'build', p: NAN, beatsIn: NAN, beatsLeft: NAN, toDrop: NAN, drops: NAN, vocal: NAN, source: 'decks', entered: true, from: null } }],
+  ['a build at its very first beat', { story: Object.assign({}, STORY_AT_REST, { chapter: 'build', entered: true, toDrop: 0 }) }],
   ['hours into a locked set', { t: 4e4, beats: 9e4, travel: 9e4, audio: audio({ beatPos: 1e6 + 0.3 }) }],
 ];
 
@@ -59,18 +65,23 @@ for (const [name, over] of ROWS) {
   });
 }
 
+/** A scene with enter()'s random picks pinned, so two of them draw the same frames alike. */
+function pinned(): LogoTunnel {
+  const random = Math.random;
+  Math.random = function () { return 0.6; };
+  try {
+    const s = new LogoTunnel();
+    s.enter();
+    return s;
+  } finally { Math.random = random; }
+}
+
 test('Logo Tunnel: the scene\'s own beat count moves nothing (only the music\'s clock does)', function () {
   // The same live moment, seen by a scene that came on at beat 0 and by one that came on at beat 0.4
   const runs = [20, 19.6].map(function (beats) {
-    const s = tunnel();
-    s.enter();
-    (s as unknown as { rollDir: number }).rollDir = 1;   // enter() picks a random roll direction and shaft;
-    (s as unknown as { u: Uniforms }).u.uN.value = 8;    // pin them so only the beat count differs
+    const s = pinned();
     for (let i = 0; i < 3; i++) s.update(frame({ beats: beats }));
-    const u = uniformsOf(s);
-    const out: Record<string, number[]> = {};
-    for (const k of Object.keys(u)) out[k] = numbers(u[k].value);
-    return out;
+    return ownUniforms(s);
   });
   assert.deepEqual(runs[0], runs[1]);
 });
@@ -92,14 +103,6 @@ test('Logo Tunnel: the portal clicks one dash on the music\'s beat, not on the s
 
 // ---- Its own exit and entrance (transitions-interface.md): the tunnel's power ----
 
-/** A scene with enter()'s random picks pinned, so two of them draw the same frames alike. */
-function pinned(): Scene {
-  const s = tunnel();
-  s.enter();
-  (s as unknown as { rollDir: number }).rollDir = 1;
-  (s as unknown as { u: Uniforms }).u.uN.value = 8;
-  return s;
-}
 /** The scene's own uniforms (not the shared ones), as numbers. */
 function ownUniforms(s: Scene): Record<string, number[]> {
   const u = (s as unknown as { u: Uniforms }).u;
@@ -116,13 +119,13 @@ function clock(bpm: number, beat: number, dt: number): Frame['audio'] {
 /** A frame of a show `beat` beats into a groove at `bpm`, with the change fields given. */
 function at(bpm: number, beat: number, dt: number, change: Partial<Frame>): Frame {
   return Object.assign({ audio: clock(bpm, beat, dt), t: beat * 60 / bpm, beats: beat, travel: beat, dt: dt,
-    colors: colors(), variant: 0 }, AT_REST, change);
+    colors: colors(), variant: 0, story: STORY_AT_REST }, AT_REST, change);
 }
 
 test('Logo Tunnel declares its own power moves where the contract allows them, and the zoom at a phrase', function () {
   const m = tunnel().moves!;
   assert.deepEqual(m.exit, { break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
-  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
+  assert.deepEqual(m.arrive, { drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' });
 });
 
 // Every way a frame says 'no own move of mine now': the uniforms are exactly those of the show simply playing.
@@ -216,7 +219,7 @@ for (const bpm of BPMS) {
         assert.ok(dark >= 0 && dark <= 1 && ign >= 0 && ign <= 2 && open >= 0 && open <= 1 && level >= 0 && level <= 1, 'uPow ' + u.uPow);
         assert.ok(u.uPowFront[0] >= 4.4 / 1.6 - 1e-9 && u.uPowFront[0] <= 4.4 / 0.07 + 1e-9 && u.uPowFront[1] > 0, 'front ' + u.uPowFront);
         assert.ok(u.uPowSun[0] > 0.5 && u.uPowSun[0] <= 1, 'sun ' + u.uPowSun);
-        assert.ok(u.uLogoPos[2] >= 4.4 - 0.35 - 1e-9 && u.uLogoPos[2] <= 4.4 + 3.5 + 1e-9, 'logo ' + u.uLogoPos);
+        assert.ok(u.uLogoPos[2] >= 6.3 * 0.92 - 1e-9 && u.uLogoPos[2] <= 7.6 + 3.5 + 1e-9, 'logo ' + u.uLogoPos);
         if (dark > 0.5) moved++;
         // the camera's drawn place in the tunnel never steps back (the drop's lunge only ever adds speed)
         const z = camZ(u);
@@ -228,3 +231,542 @@ for (const bpm of BPMS) {
     });
   }
 }
+
+// ---- The story ----
+
+/** A moment of a made-up track: `beatsIn` beats into a chapter of `len`, its first beat on a bar line. */
+function told(chapter: Chapter, beatsIn: number, len: number, over: Partial<Story> = {}): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn, p: Math.min(1, beatsIn / len), beatsLeft: Math.max(0, len - beatsIn),
+    toDrop: chapter === 'build' ? Math.max(0, len - beatsIn) : null, drops: ['drop', 'peak', 'outro'].indexOf(chapter) >= 0 ? 1 : 0 }, over);
+}
+const LOOK = Object.keys(lookOf(STORY_AT_REST, 0)) as Array<keyof Look>;
+let LOW = {} as Look, HIGH = {} as Look;
+/** How far each number of the look goes over all chapters: what a step is measured against. */
+const REACH = (function () {
+  const lo = {} as Look, hi = {} as Look;
+  for (const c of CHAPTERS) for (let b = 0; b <= 160; b += 0.25) for (const len of [64, 160]) {
+    const l = lookOf(told(c, b, len), b % 4);
+    for (const k of LOOK) { lo[k] = Math.min(l[k], lo[k] === undefined ? l[k] : lo[k]); hi[k] = Math.max(l[k], hi[k] === undefined ? l[k] : hi[k]); }
+  }
+  const out = {} as Look;
+  for (const k of LOOK) out[k] = hi[k] - lo[k];
+  LOW = lo; HIGH = hi;
+  return out;
+})();
+/** Every number of the look lies between the least and the most any chapter asks for: a change never goes past its two ends. */
+function inRange(l: Look, when: string): void {
+  for (const k of LOOK) assert.ok(l[k] >= LOW[k] - 1e-6 && l[k] <= HIGH[k] + 1e-6, k + ' is ' + l[k] + ', out of ' + LOW[k] + ' to ' + HIGH[k] + ': ' + when);
+}
+function lookNow(s: LogoTunnel): Look { return Object.assign({}, (s as unknown as { look: Look }).look); }
+
+for (const a of CHAPTERS) {
+  for (const b of CHAPTERS) {
+    test('Logo Tunnel, the story: ' + b + ' can follow ' + a + ' at any moment, with no jump in the picture but the drop\'s', function () {
+      const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+      const cut = 21.3;                     // in the middle of a beat, as a deck's jump may come
+      let beat = 0, last: Look | null = null, z = -Infinity;
+      for (let i = 0; beat < cut + 24; i++, beat += per) {
+        const after = beat >= cut;
+        const st = after ? told(b, a === b ? beat - cut : beat - cut + 5, 48) : told(a, beat, 32);
+        s.update(at(bpm, 16 + beat, dt, { story: st }));
+        const u = ownUniforms(s);
+        const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
+        assert.deepEqual(bad, [], 'beat ' + beat);
+        const now = lookNow(s);
+        inRange(now, 'beat ' + beat.toFixed(2));
+        // on a drop everything lands within half a beat; else no number goes more than a twelfth of its reach in a frame
+        if (last && !(b === 'drop' && after && beat < cut + 0.6)) for (const k of LOOK) {
+          const step = Math.abs(now[k] - last[k]) / (REACH[k] || 1);
+          assert.ok(step < 0.085, k + ' jumps by ' + step.toFixed(3) + ' of its reach at beat ' + beat.toFixed(2) + ' (cut at ' + cut + ')');
+        }
+        last = now;
+        const c = camZ(u);
+        assert.ok(c >= z - 1e-9 || c < z - 4000, 'the camera went back at beat ' + beat);
+        z = c;
+      }
+      // and there it is: the chapter's own look, whatever came before
+      const want = lookOf(told(b, a === b ? beat - per - cut : beat - per - cut + 5, 48), (16 + beat - per) % 4), got = lookNow(s);
+      for (const k of LOOK) assert.ok(Math.abs(got[k] - want[k]) < 0.02 * (REACH[k] || 1) + 1e-6, k + ': ' + got[k] + ', not ' + want[k]);
+    });
+  }
+}
+
+test('Logo Tunnel, every chapter holds for four minutes: finite, never black, something moves on every kick', function () {
+  for (const c of CHAPTERS) {
+    const s = pinned(), bpm = 138, len = 32;
+    let kicks = 0, still = 0;
+    for (let beat = 0; beat < bpm * 4; beat += 0.25) {
+      s.update(at(bpm, beat, 0.25 * 60 / bpm, { story: told(c, beat, len, { toDrop: null }), variant: Math.floor(beat / 16) }));
+      const u = ownUniforms(s);
+      const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
+      assert.deepEqual(bad, [], c + ' at beat ' + beat);
+      // the light the logo hangs in, and the logo
+      assert.ok(u.uLight[0] > 0.3 && u.uLight[1] > 0.3 && u.uLogoSize[0] > 1.9 && u.uLogoPos[2] < 18, c + ': the logo hangs in its light at beat ' + beat);
+      if (c === 'breakdown') continue;       // there is no kick in one
+      if (beat % 1 === 0) { kicks++; if (!(u.uHoop[2] > 0.25) || u.uWave[0] !== 0) still++; } // a ring sets off
+    }
+    assert.equal(still, 0, c + ': ' + still + ' of ' + kicks + ' kicks with nothing on them');
+  }
+});
+
+test('Logo Tunnel, the groove: the ribs of the tunnel pass on the beat', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const off: number[] = [];
+  let before = 0;
+  for (let beat = 3.37; beat < 90; beat += per) {
+    s.update(at(bpm, beat, dt, { story: told('groove', beat, 128) }));
+    const z = camZ(ownUniforms(s)) / 2;
+    if (beat > 60 && Math.floor(beat) !== Math.floor(beat - per)) { // the first frame of a beat: taken back to the beat itself
+      const on = z - (beat - Math.floor(beat)) * (z - before) / per;
+      off.push(Math.abs(on - Math.round(on)));
+    }
+    before = z;
+  }
+  assert.ok(off.length > 20 && Math.max.apply(null, off) < 0.12, 'segments off the beat: ' + Math.max.apply(null, off));
+});
+
+test('Logo Tunnel, the build: the logo comes nearer with every bar and the way goes faster, with the drop known or not', function () {
+  for (const known of [true, false]) {
+    let near = Infinity, pace = 0;
+    for (let bar = 0; bar < 8; bar++) {
+      const l = lookOf(told('build', bar * 4 + 2, 32, known ? {} : { toDrop: null }), 2);
+      assert.ok(l.dist < near, 'bar ' + bar + ': ' + l.dist);
+      assert.ok(l.pace > pace, 'bar ' + bar + ' pace ' + l.pace);
+      near = l.dist; pace = l.pace;
+    }
+    assert.ok(near < 5, 'it ends close: ' + near);
+  }
+});
+
+test('Logo Tunnel, the drop: one flash that only fades, no walls half a beat later, the logo big and staying', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  let flash = Infinity, first = 0;
+  for (let beat = -16; beat < 48; beat += per) {
+    const st = beat < 0 ? told('build', beat + 32, 32) : beat < 16 ? told('drop', beat, 16) : told('peak', beat - 16, 128);
+    s.update(at(bpm, 64 + beat, dt, { story: st }));
+    const u = ownUniforms(s);
+    if (beat < 0) { assert.equal(u.uFlash[0], 0); continue; }
+    if (!first) first = u.uFlash[0];
+    assert.ok(u.uFlash[0] <= flash, 'the flash came back at beat ' + beat);
+    flash = u.uFlash[0];
+    if (beat > 0.6) {
+      assert.deepEqual(u.uWalls, [1e5, 1e5], 'walls at beat ' + beat);
+      // its width as a share of a 16:9 frame, seen flat
+      const share = 2 * u.uLogoSize[0] / (u.uLogoPos[2] * 2 * u.uTanHalf[0]) * 9 / 16;
+      assert.ok(share > 0.55 && share < 1.1, 'the logo is ' + share.toFixed(2) + ' of the screen at beat ' + beat);
+    }
+  }
+  assert.ok(first > 0.8, 'there is a flash');
+});
+
+test('Logo Tunnel: the walls end ahead of us and fly past, and begin ahead of us when the tunnel takes us in again', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const seen: Record<string, number[]> = { out: [], back: [] };
+  for (let beat = 0; beat < 72; beat += per) {
+    s.update(at(bpm, beat, dt, { story: beat < 16 ? told('groove', beat, 16) : beat < 48 ? told('outro', beat - 16, 32) : told('breakdown', beat - 48, 32) }));
+    const w = ownUniforms(s).uWalls;
+    if (w[1] < 1e4) { assert.ok(beat >= 16 && beat < 48); seen.out.push(w[1]); }
+    if (w[0] > -1e4 && w[0] < 1e4) { assert.ok(beat >= 48); seen.back.push(w[0]); }
+  }
+  for (const k of ['out', 'back']) {
+    assert.ok(seen[k].length > 60, k + ' takes its time: ' + seen[k].length);
+    assert.ok(seen[k][0] > 50 && seen[k][seen[k].length - 1] < 3, k + ' from ' + seen[k][0] + ' to ' + seen[k][seen[k].length - 1]);
+    for (let i = 1; i < seen[k].length; i++) assert.ok(seen[k][i] <= seen[k][i - 1] + 1e-9, k + ' comes nearer all the way');
+  }
+});
+
+/** How many whales show in this frame. */
+function whalesOf(s: LogoTunnel): number {
+  return (s as unknown as { whales: Array<{ mesh: { visible: boolean } }> }).whales.filter(function (w) { return w.mesh.visible; }).length;
+}
+test('Logo Tunnel: whales swim by in the breakdown and fly with us after the drop, and there are more the second time', function () {
+  const count = function (c: Chapter, drops: number, beats = 48): number {
+    const s = pinned();
+    let most = 0;
+    for (let beat = 0; beat < beats; beat += 0.25) { s.update(at(138, beat, 0.25 * 60 / 138, { story: told(c, beat, beats, { drops }) })); most = Math.max(most, whalesOf(s)); }
+    return most;
+  };
+  assert.equal(count('intro', 0), 0);
+  assert.ok(count('breakdown', 0) >= 3);
+  assert.equal(count('drop', 1, 11), 0, 'the drop itself is the logo\'s alone');
+  assert.ok(count('breakdown', 1) > count('breakdown', 0));
+  assert.ok(count('peak', 1) >= 2);
+  assert.ok(count('outro', 1) >= 2, 'and in the outro they cross far ahead');
+  assert.ok(count('peak', 2) > count('peak', 1));
+  assert.ok(count('peak', 1, 140) > count('peak', 1), 'a long groove after the drop grows');
+});
+
+test('Logo Tunnel leaves from any chapter: its own exit called off leaves the show where it would have been', function () {
+  for (const c of CHAPTERS) {
+    const still = pinned(), moved = pinned(), N = 40;
+    let differed = false;
+    for (let i = 0; i <= 2 * N + 10; i++) {
+      const beat = 20 + i * (138 / 60) / 60, v = i <= N ? 0.7 * i / N : i <= 2 * N ? 0.7 * (2 * N - i) / N : 0;
+      const story = told(c, beat - 12, 64);
+      still.update(at(138, beat, 1 / 60, { story }));
+      moved.update(at(138, beat, 1 / 60, { story, exit: v, moment: 'phrase', own: true, moveBeats: 8 }));
+      if (i === N) differed = JSON.stringify(ownUniforms(moved)) !== JSON.stringify(ownUniforms(still));
+      if (i === 0 || i >= 2 * N) assert.deepEqual(ownUniforms(moved), ownUniforms(still), c + ' frame ' + i);
+    }
+    assert.ok(differed, c + ': the exit showed');
+  }
+});
+
+test('Logo Tunnel: every uniform its shaders declare is given, and is of the type they declare', function () {
+  const typeOf = function (v: unknown): string {
+    return typeof v === 'number' ? 'float' : v === null || (v as THREE.Texture).isTexture ? 'sampler2D' : v instanceof THREE.Vector2 ? 'vec2'
+      : v instanceof THREE.Vector3 || v instanceof THREE.Color ? 'vec3' : v instanceof THREE.Vector4 ? 'vec4' : v instanceof THREE.Matrix3 ? 'mat3' : v instanceof THREE.Matrix4 ? 'mat4' : '?';
+  };
+  let seen = 0;
+  tunnel().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (!m) return;
+    const src = m.vertexShader + m.fragmentShader, re = /uniform\s+(\w+)\s+([^;]+);/g;
+    for (let x = re.exec(src); x; x = re.exec(src)) for (const name of x[2].split(',').map(function (n) { return n.trim(); })) {
+      seen++;
+      assert.ok(m.uniforms[name], name + ' is declared and not given');
+      assert.equal(typeOf(m.uniforms[name].value), x[1], name);
+    }
+  });
+  assert.ok(seen > 100, 'uniforms seen: ' + seen);
+});
+
+test('Logo Tunnel: a whale is one unit long, the same on both sides, and finite', function () {
+  const g = whaleGeometry(), p = g.getAttribute('position'), n = g.getAttribute('normal');
+  g.computeBoundingBox();
+  const b = g.boundingBox!;
+  assert.ok(b.max.z > 0.49 && b.max.z < 0.52 && b.min.z < -0.5 && b.min.z > -0.75, 'from ' + b.min.z + ' to ' + b.max.z);
+  assert.ok(Math.abs(b.max.x + b.min.x) < 1e-6);
+  for (let i = 0; i < p.count; i++) assert.ok(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i)));
+});
+
+test('Logo Tunnel: no whale is ever seen end-on, in any chapter', function () {
+  for (const c of CHAPTERS) {
+    const s = pinned();
+    let shown = 0;
+    for (let beat = 0; beat < 240; beat += 0.5) {
+      s.update(at(138, beat, 0.5 * 60 / 138, { story: told(c, beat, 200, { drops: 2, toDrop: null }), variant: Math.floor(beat / 16) }));
+      const cam = ownUniforms(s).uCamPos;
+      for (const w of (s as unknown as { whales: Array<{ mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }> }).whales) {
+        if (!w.mesh.visible || w.glow.x < 0.12) continue;
+        shown++;
+        const m = w.pose.elements, len = Math.hypot(m[8], m[9], m[10]), d = [m[12] - cam[0], m[13] - cam[1], m[14] - cam[2]], far = Math.hypot(d[0], d[1], d[2]);
+        const cos = Math.abs((m[8] * d[0] + m[9] * d[1] + m[10] * d[2]) / (len * far));
+        assert.ok(cos < 0.82, c + ' at beat ' + beat + ': ' + (Math.acos(cos) * 180 / Math.PI).toFixed(0) + ' degrees off its axis');
+      }
+    }
+    if (c === 'breakdown' || c === 'peak' || c === 'outro') assert.ok(shown > 100, c + ': whales are there: ' + shown);
+  }
+});
+
+test('Logo Tunnel: a long chapter goes somewhere: early, middle and late are three pictures', function () {
+  const look = function (c: Chapter, p: number, len: number): Look { return lookOf(told(c, p * len, len), 2.5); };
+  // the breakdown: under the surface, over the seabed, then a light ahead
+  const a = look('breakdown', 0.05, 160), b = look('breakdown', 0.6, 160), z = look('breakdown', 0.98, 160);
+  assert.ok(a.depth < 0.1 && b.depth > 0.9 && z.depth < 0.6, 'deep: ' + [a.depth, b.depth, z.depth]);
+  assert.ok(z.sun > 2 * b.sun, 'the light opens: ' + [a.sun, b.sun, z.sun]);
+  // the groove: the steel gives way to windows; the peak: another step every 64 beats; the outro draws off
+  assert.ok(look('groove', 0.95, 256).windows > 2.5 * look('groove', 0.05, 256).windows);
+  assert.ok(look('groove', 0.95, 256).dist < look('groove', 0.05, 256).dist - 1);
+  assert.ok(look('peak', 0.05, 256).more < 0.01 && look('peak', 0.35, 256).more > 0.9 && look('peak', 0.9, 256).more > 1.9);
+  assert.ok(look('outro', 0.95, 120).dist > look('outro', 0.05, 120).dist + 1);
+});
+
+test('Logo Tunnel: where we see out, up is up: however the groove has rolled the camera, it comes upright, and gently', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  let last = 0, rolled = 0;
+  for (let beat = 0; beat < 160; beat += per) {
+    const story = beat < 100 ? told('groove', beat, 100) : beat < 144 ? told('breakdown', beat - 100, 44) : told('build', beat - 144, 16);
+    s.update(at(bpm, beat, dt, { story, variant: 2 }));                 // the look whose camera rolls the most
+    const m = ownUniforms(s).uCamRot, roll = Math.atan2(m[1], m[4]);
+    if (beat < 100) rolled = Math.max(rolled, Math.abs(roll));
+    else {
+      let step = Math.abs(roll - last); if (step > Math.PI) step = Math.abs(step - 2 * Math.PI);
+      assert.ok(step < 0.02, 'it swings by ' + step + ' in a frame at beat ' + beat);
+    }
+    if (beat > 118) assert.ok(Math.abs(roll) < 0.5, 'rolled by ' + roll.toFixed(2) + ' at beat ' + beat);
+    last = roll;
+  }
+  assert.ok(rolled > 2.5, 'the groove did roll it: ' + rolled);
+});
+
+test('Logo Tunnel: cued into the middle of a chapter, the scene is there within two beats; walked into, it takes its time', function () {
+  const bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const after = function (beats: number, inn: number): number { // how far the breakdown has come over a groove
+    const s = pinned();
+    for (let beat = 0; beat < 16; beat += per) s.update(at(bpm, beat, dt, { story: told('groove', beat, 64) }));
+    for (let b = 0; b < beats; b += per) s.update(at(bpm, 16 + b, dt, { story: told('breakdown', inn + b, 96) }));
+    return lookNow(s).glass;
+  };
+  assert.ok(after(2.1, 40) > 0.999, 'cued: ' + after(2.1, 40));
+  assert.ok(after(2.1, 0) < 0.2, 'walked into: ' + after(2.1, 0));
+  // and the whales are where that beat of the breakdown has them
+  const s = pinned();
+  for (let beat = 0; beat < 8; beat += per) s.update(at(bpm, beat, dt, { story: told('groove', beat, 64) }));
+  for (let b = 0; b < 4; b += per) s.update(at(bpm, 8 + b, dt, { story: told('breakdown', 48 + b, 96) }));
+  assert.ok(Math.abs((s as unknown as { swimBy: number }).swimBy - 52) < 0.2);
+});
+
+// ---- What a live set does to a show ----
+
+/** The music's clock where the bars were set anew: beat `beat` of beatPos is beat `count` of the phrase count (a.beatIndex). */
+function shifted(bpm: number, beat: number, count: number, dt: number): Frame['audio'] {
+  const bi = Math.floor(count);
+  return Object.assign(clock(bpm, beat, dt), { beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: (((bi % 4) + 4) % 4 + count - bi) / 4 });
+}
+/** How far the logo is rolled over on its long axis: 1 its face is upright, -1 it is upside down (its up against the camera's). */
+function upright(s: LogoTunnel): number {
+  const u = ownUniforms(s), l = u.uLogoRot, c = u.uCamRot;
+  return l[3] * c[3] + l[4] * c[4] + l[5] * c[5];
+}
+
+test('Logo Tunnel, fault: after a drop off the old grid the logo rolls on the new bars, over by their second beat', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60, dropAt = 37.4;  // its downbeat is on no old bar line
+  let rolled = 0;
+  for (let beat = 0; beat < dropAt + 64; beat += per) {
+    const inn = beat - dropAt;
+    const story = inn < 0 ? told('build', beat, dropAt) : inn < 16 ? told('drop', inn, 16) : told('peak', inn - 16, 128);
+    const f = at(bpm, beat, dt, { story });
+    f.audio = inn < 0 ? clock(bpm, beat, dt) : shifted(bpm, beat, inn, dt);
+    f.audio.beatPhase = inn < 0 ? beat - Math.floor(beat) : inn - Math.floor(inn);
+    s.update(f);
+    if (inn < 20) continue;
+    if (upright(s) < 0) { rolled++; assert.ok(inn % 4 < 1.7, 'upside down at beat ' + (inn % 4).toFixed(2) + ' of a bar'); }
+  }
+  assert.ok(rolled > 20, 'it rolls: ' + rolled);
+});
+
+test('Logo Tunnel, fault: every pattern along the way repeats where the counters of the way wrap', function () {
+  // seg wraps at 4096 segments, uDist at 4096 units: what reads them must come round in a whole number of its own periods
+  let src = '';
+  tunnel().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) src += m.vertexShader + m.fragmentShader; });
+  let seen = 0;
+  const whole = function (x: number, what: string): void { seen++; assert.ok(Math.abs(x - Math.round(x)) < 1e-6, what + ': ' + x + ' periods'); };
+  for (const m of src.match(/mod\(seg, [\d.]+\)/g) || []) whole(4096 / parseFloat(m.slice(9)), m);
+  for (const m of src.match(/floor\(seg \/ [\d.]+\)/g) || []) whole(4096 / parseFloat(m.slice(12)), m);
+  for (const m of src.match(/\buDist\) \* \([\d.]+ \/ 256\.0\)/g) || []) whole(4096 * parseFloat(m.split('(')[1]) / 256, m);
+  const units = src.match(/uDist \/ [\d.]+/g) || [];
+  for (const m of units) whole(4096 / parseFloat(m.slice(8)), m);
+  assert.ok(seen >= 8, 'patterns seen: ' + seen);
+  // and the counters themselves step by whole wraps, a move that runs the way back in it too
+  const s = pinned();
+  let last: Record<string, number[]> | null = null;
+  for (let i = 0; i < 9000; i++) {
+    const beat = i * 0.25;
+    s.update(at(138, beat, 0.25 * 60 / 138, { story: told('groove', beat, 256), arrive: i % 40 < 4 ? 0.25 * (i % 40) : 1, moment: 'drop', own: true }));
+    const u = ownUniforms(s);
+    if (last) {
+      const flown = (u.uZOff[0] + u.uSegBase[0] * 2) - (last.uZOff[0] + last.uSegBase[0] * 2);
+      const same = u.uDist[0] - last.uDist[0];
+      const off = (flown - same) / 4096;
+      assert.ok(Math.abs(off - Math.round(off)) < 1e-6, 'the two counters part at step ' + i + ': ' + flown + ', ' + same);
+    }
+    last = u;
+  }
+});
+
+test('Logo Tunnel, fault: a DJ loops the last two beats of the build, then the drop\'s first beat: nothing runs back, one flash', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  let beat = 0, near = Infinity, crack = 0, edge = Infinity, flashes = 0, flash = 0;
+  const play = function (story: Story): void {
+    s.update(at(bpm, beat, dt, { story }));
+    beat += per;
+    const u = ownUniforms(s), l = lookNow(s);
+    if (story.chapter === 'build') {
+      assert.ok(l.dist <= near + 1e-6, 'the logo falls back at beat ' + beat);
+      assert.ok(l.crack >= crack - 1e-6, 'the glass heals at beat ' + beat);
+      assert.ok(u.uWalls[1] <= edge + 1e-6, 'the tunnel\'s end moves away at beat ' + beat);
+      near = l.dist; crack = l.crack; edge = u.uWalls[1];
+    }
+    if (u.uFlash[0] > flash + 1e-9) flashes++;
+    flash = u.uFlash[0];
+  };
+  for (let b = 6; b < 32; b += per) play(told('build', b, 32));
+  for (let i = 0; i < 8; i++) for (let b = 30; b < 32; b += per) play(told('build', b, 32));
+  assert.ok(lookNow(s).lamps > 0.8, 'and it does not go dark while he loops');
+  for (let i = 0; i < 8; i++) for (let b = 0; b < 1; b += per) play(told('drop', b, 16));
+  assert.equal(flashes, 1);
+});
+
+test('Logo Tunnel, fault: a build of two beats after an outro, and chapters that follow each other in a hurry, stay in range', function () {
+  const s = pinned(), bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const order: Array<[Chapter, number]> = [['outro', 9], ['build', 2], ['drop', 3], ['breakdown', 1.5], ['groove', 2], ['build', 2], ['intro', 1], ['peak', 2.2], ['build', 0.6], ['drop', 0.4], ['outro', 3], ['breakdown', 2]];
+  let beat = 0;
+  for (let round = 0; round < 3; round++) for (const [c, len] of order) for (let b = 0; b < len; b += per, beat += per) {
+    s.update(at(bpm, beat, dt, { story: told(c, b, len) }));
+    inRange(lookNow(s), c + ' at beat ' + b.toFixed(2));
+    const u = ownUniforms(s);
+    assert.deepEqual(Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); }), []);
+  }
+});
+
+test('Logo Tunnel, fault: brought back without enter(), it shows what a fresh one shows', function () {
+  for (const c of CHAPTERS) {
+    const back = pinned(), fresh = pinned();
+    for (let beat = 0; beat < 90; beat += 0.1) back.update(at(138, beat, 0.1 * 60 / 138, { story: told(beat < 40 ? 'peak' : 'breakdown', beat, 90), variant: Math.floor(beat / 16) }));
+    for (let i = 0; i < 30; i++) {
+      const f = function (): Frame { return Object.assign(at(138, 200.6 + i / 26, 1 / 60, { story: told(c, 3 + i / 26, 32), variant: 6 }), { t: i / 60 }); };
+      back.update(f()); fresh.update(f());
+      assert.deepEqual(ownUniforms(back), ownUniforms(fresh), c + ' frame ' + i);
+      assert.equal(whalesOf(back), whalesOf(fresh));
+    }
+  }
+});
+
+test('Logo Tunnel, fault: a jump out of the drop cuts nothing off in one frame, nor does the first or last frame of its own moves', function () {
+  // the brightness of what is in the air, the camera, the logo: no step from frame to frame bigger than a glide makes
+  const bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  const seen = function (s: LogoTunnel): Record<string, number> {
+    const u = ownUniforms(s);
+    return { flash: u.uFlash[0], shards: u.uBurst[1], fov: u.uTanHalf[0], sun: u.uLight[1] * u.uPowSun[0], sea: u.uSea[0], air: u.uAir[0], wake: u.uWake[0], fish: u.uSchoolA[3], motes: u.uMotes[0], ring: u.uHoop[2], bloom: s.bloom, split: s.split,
+      power: u.uPow[3] * (1 - u.uPow[0]), camX: u.uCamPos[0], camY: u.uCamPos[1], logo: u.uLogoSize[0] / u.uLogoPos[2] };
+  };
+  for (const c of CHAPTERS) for (const side of ['exit', 'arrive']) {
+    const s = pinned();
+    let last: Record<string, number> | null = null;
+    for (let beat = 0; beat < 44; beat += per) {
+      const story = beat < 16.3 ? told('build', beat, 16.3) : beat < 17.1 ? told('drop', beat - 16.3, 16) : told(c, beat - 17.1 + (c === 'drop' ? 0.8 : 0), 48);
+      const v = beat < 30 ? 0 : (beat - 30) / 8;
+      if (side === 'exit' && v >= 1) break;       // it has left: nobody sees it any more
+      const own = v > 0 && v < 1 ? { [side]: v, moment: 'break' as Moment, own: true, moveBeats: 8 } : {};
+      s.update(at(bpm, beat, dt, Object.assign({ story }, own) as Partial<Frame>));
+      const now = seen(s);
+      // the drop itself may hit at once, and so may the first frame of an entrance (nothing was there before it)
+      if (last && !(beat >= 16.3 && beat < 16.3 + 0.5) && !(side === 'arrive' && v > 0 && v * 8 < 2 * per)) for (const k of Object.keys(now)) {
+        assert.ok(Math.abs(now[k] - last[k]) < 0.17, c + ', ' + side + ': ' + k + ' steps from ' + last[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' at beat ' + beat.toFixed(2));
+      }
+      last = now;
+    }
+  }
+});
+
+// ---- What the scene counts up itself keeps the music's time ----
+
+/** Steps of 1/27 beat from 10/27: a scene that comes on off the beat, with a frame exactly on every beat after it. */
+const FINE = 27;
+/** How far a place along the tunnel is from a rib (0..0.5) and from a gate (0..2), in segments. */
+function offRib(z: number): number { return Math.abs(z / 2 - Math.round(z / 2)); }
+function offGate(z: number): number { return Math.abs(z / 2 - 4 * Math.round(z / 8)); }
+/** The beats of the phrase count on which a leaping whale stands level, at the top of its leap, as it is seen. */
+function tops(s: LogoTunnel, last: Map<number, number>, count: number, out: number[]): void {
+  (s as unknown as { whales: Array<{ mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }> }).whales.forEach(function (w, i) {
+    if (i < 7 || i > 13) return;                              // the seven that leap
+    const up = w.pose.elements[9], was = last.get(i);
+    if (w.mesh.visible && w.glow.x > 0.2 && was !== undefined && was * up < 0) out.push(count - 1 / FINE * Math.abs(up) / (Math.abs(up) + Math.abs(was)));
+    if (w.mesh.visible) last.set(i, up); else last.delete(i);
+  });
+}
+/** A frame `count` beats after the drop's downbeat, that came at beat 37.4 of a clock that runs on. */
+function live(bpm: number, count: number, story: Story, change: Partial<Frame> = {}): Frame {
+  const dt = 60 / bpm / FINE;
+  const f = Object.assign(at(bpm, count, dt, { story }), change);
+  f.audio = Object.assign(shifted(bpm, 37.4 + count, count, dt), { beatPhase: count - Math.floor(count) });
+  return f;
+}
+
+test('Logo Tunnel, on the music\'s time: a scene that comes on off the beat, in any steady chapter, has its ribs and gates on the beat at once', function () {
+  for (const bpm of [128, 138, 150]) for (const c of ['groove', 'peak'] as Chapter[]) for (const N of [3, 37, 218]) {
+    const s = pinned();
+    for (let i = 10; i < 10 + 12 * FINE; i++) {
+      const n = N + i / FINE;
+      s.update(live(bpm, n, told(c, n, 400)));
+      if (i % FINE) continue;
+      const z = camZ(ownUniforms(s)), gate = c === 'groove' ? 2 : 4;   // two or three segments a beat: on a gate every second or fourth beat
+      assert.ok(offRib(z) < 0.02, c + ' at ' + bpm + ', beat ' + n + ': ' + offRib(z).toFixed(3) + ' of a segment off the rib');
+      if (n % gate === 0) assert.ok(offGate(z) < 0.02, c + ' at ' + bpm + ', beat ' + n + ': ' + offGate(z).toFixed(3) + ' segments off the gate');
+    }
+  }
+});
+
+test('Logo Tunnel, on the music\'s time: whatever chapter the groove follows, and wherever a deck jumps to, the ribs are on the beat as the change is over', function () {
+  for (const from of CHAPTERS) for (const cut of [16, 21 + 13 / FINE]) for (const bpm of [128, 138]) {
+    const s = pinned();
+    let z0 = -Infinity;
+    for (let i = 10; i < (cut + 12) * FINE; i++) {
+      const n = i / FINE, after = n >= cut;
+      s.update(live(bpm, n, after ? told('groove', from === 'groove' ? n - cut + 40 : n - cut, 128) : told(from, n, 64)));
+      const z = camZ(ownUniforms(s));
+      assert.ok(z >= z0 - 1e-9, from + ': the camera goes back at beat ' + n);
+      z0 = z;
+      if (n >= cut + 7 && i % FINE === 0) {
+        assert.ok(offRib(z) < 0.03, from + ' to groove at beat ' + cut.toFixed(2) + ', ' + bpm + ': ' + offRib(z).toFixed(3) + ' off the rib at beat ' + n);
+        if (n % 2 === 0) assert.ok(offGate(z) < 0.03, from + ' to groove: ' + offGate(z).toFixed(3) + ' off the gate at beat ' + n);
+      }
+    }
+  }
+  // the decks' clock itself jumps, inside the groove: made up within three beats
+  for (const jump of [0.5, 5.31, 37.62]) {
+    const s = pinned();
+    for (let i = 10; i < 24 * FINE; i++) {
+      const n = i / FINE + (i >= 12 * FINE ? jump : 0), k = Math.round(n * FINE);
+      s.update(live(138, n, told('groove', n, 400)));
+      if (i < 15.5 * FINE || Math.floor(n) === Math.floor(n - 1 / FINE)) continue;
+      const z = camZ(ownUniforms(s)), on = z - 2 * 2 * (n - Math.floor(n)) * 2.5;   // (taken back to the beat: a beat begins at 2.5 times its pace)
+      assert.ok(offRib(on) < 0.12, 'a jump of ' + jump + ' beats: ' + offRib(on).toFixed(3) + ' off the rib at beat ' + n.toFixed(2) + ' ' + k);
+    }
+  }
+});
+
+test('Logo Tunnel, on the music\'s time: every leap has its top on a bar line, come on fresh, cued or walked through the drop', function () {
+  const run = function (start: number, before: number): number[] {
+    const s = pinned(), out: number[] = [], last = new Map<number, number>();
+    for (let i = Math.round((start - before) * FINE); i < 116 * FINE; i++) {
+      const n = i / FINE;
+      const story = n < start ? told('groove', n - start + before, before + 1, { drops: 1 }) : n < 16 ? told('drop', n, 16) : told('peak', n - 16, 256);
+      s.update(live(138, n, story));
+      if (n >= start) tops(s, last, n, out);
+    }
+    return out;
+  };
+  const walked = run(0, 0);
+  assert.ok(walked.length >= 8, 'leaps seen: ' + walked.length);
+  const ways: Array<[string, number[], number]> = [['walked through the drop', walked, 0], ['fresh in the peak', run(53 + 11 / FINE, 0), 55.4],
+    ['fresh in the drop', run(6 + 11 / FINE, 0), 8.4], ['cued into the drop', run(5 + 11 / FINE, 9), 9], ['cued into the peak', run(41 + 11 / FINE, 9), 45]];
+  for (const [name, t, from] of ways) {
+    for (const x of t) assert.ok(Math.abs(x / 4 - Math.round(x / 4)) < 0.03, name + ': a top at beat ' + x.toFixed(2));
+    assert.deepEqual(t.filter(function (x) { return x > from; }).map(Math.round), walked.filter(function (x) { return x > from; }).map(Math.round), name + ': the leaps of a scene that was there all along');
+  }
+});
+
+test('Logo Tunnel, on the music\'s time: a stall of the page is no new visit', function () {
+  for (const c of ['breakdown', 'groove', 'outro'] as Chapter[]) for (const sec of [0.6, 1.5, 4]) {
+    const s = pinned(), bpm = 138;
+    const own = s as unknown as { swimBy: number; crossed: number; dist: number };
+    let gap = 0, last = -Infinity;
+    for (let i = 10; i < 30 * FINE; i++) {
+      if (i === 24 * FINE) gap = sec * bpm / 60;
+      const n = i / FINE + gap, before = [own.swimBy, own.crossed, own.dist];
+      s.update(live(bpm, n, told(c, n, 128), i === 24 * FINE ? { dt: sec } : {}));
+      assert.ok(own.dist >= last, c + ', ' + sec + ' s: the tunnel starts anew');
+      last = own.dist;
+      if (i === 24 * FINE) assert.ok((c !== 'breakdown' || own.swimBy >= before[0]) && own.crossed > before[1], c + ', ' + sec + ' s: the whales start anew');
+    }
+  }
+});
+
+test('Logo Tunnel, on the music\'s time: no lamp and no whale comes or goes in one frame, whatever chapter follows which, on any half beat', function () {
+  // the lamps' light at depth z, as the shader has it (lampsAt), from the nearest wall the widest look shows
+  const lamps = function (u: Record<string, number[]>, z: number): number {
+    const [level, front, soft, all] = u.uLamps, x = (z - front) / soft, c = Math.max(0, Math.min(1, x));
+    return level * (c * c * (3 - 2 * c) * (1 - all) + all) + 0.9 * Math.exp(-(x - 0.7) * (x - 0.7) * 5) * (1 - all);
+  };
+  const DEPTHS = [1.6, 2, 2.4, 2.9, 3.5, 5];     // (far down the tunnel a bank does light up on the beat: here they are as large as the frame)
+  const bpm = 138, dt = 1 / 60, per = dt * bpm / 60;
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (let half = 0; half < 8; half++) {
+    const cut = 24 + half * 4.5, s = pinned();
+    let last: number[] | null = null;
+    for (let beat = cut - 24; beat < cut + 9; beat += per) {
+      const on = beat >= cut;
+      s.update(at(bpm, beat, dt, { story: on ? told(b, beat - cut, 32, { drops: 1 }) : told(a, beat - cut + 24, 24.5, { drops: 0 }) }));
+      const u = ownUniforms(s);
+      const now = DEPTHS.map(function (z) { return lamps(u, z); }).concat(
+        (s as unknown as { whales: Array<{ mesh: { visible: boolean }; glow: THREE.Vector4 }> }).whales.map(function (w) { return w.mesh.visible ? w.glow.x : 0; }));
+      if (last && !(b === 'drop' && on && beat < cut + 0.6)) for (let i = 0; i < now.length; i++) {
+        const lamp = i < DEPTHS.length, step = Math.abs(now[i] - last[i]);
+        assert.ok(step < (lamp ? 0.3 : 0.17), (lamp ? 'the lamps ' + DEPTHS[i] + ' ahead' : 'whale ' + (i - DEPTHS.length)) + ' step by ' + step.toFixed(2)
+          + ', ' + a + ' to ' + b + ', ' + (beat - cut).toFixed(2) + ' beats from the change');
+      }
+      last = now;
+    }
+  }
+});
