@@ -19,6 +19,8 @@ import { climbAt, downAt, fewBeats, FINALE, longOf, PHOTO_AT, revealFor, TEA_AT 
 export type Pose = [number, number, number, number, number];
 /** From x, y, z it looks at a place on the glass, or (`lz`) before it. */
 function see(x: number, y: number, z: number, lx: number, ly: number, lz = 0): Pose { return [x, y, z, (lx - x) / (z - lz), (ly - y) / (z - lz)]; }
+/** The same view from so much of the way to the glass. */
+function nearer(a: Pose, k: number): Pose { const by = a[2] * k; return [a[0] + a[3] * by, a[1] + a[4] * by, a[2] - by, a[3], a[4]]; }
 function between(a: Pose, b: Pose, k: number): Pose { return a.map(function (x, i) { return lerp(x, b[i], k); }) as Pose; }
 /**
  * A smooth way through poses, each at its own moment: it rests at both ends, and between two poses no number of it goes beyond
@@ -45,7 +47,7 @@ const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
-/** In a peak four places, a phrase each: in the storm before the glass, on the fair day in the room. */
+/** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round), on the fair day in the room. */
 const STORM = [see(-0.5, 0.3, 7.6, -0.1, 0.4), see(1.9, 0.7, 8.6, 0.5, 0.6), see(-2.2, 0.1, 6.9, -0.6, 0.5), see(0.3, 1.1, 9.8, 0, 0.7)];
 const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0), see(3.2, 0.4, 13.8, 0.4, -0.85), see(-0.2, -1.4, 10.5, 0, 0.5)];
 /** Up in the storm: how far from the window (z) we have flown when the clouds have closed. */
@@ -97,7 +99,7 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       return d === 1 ? between(WHOLE_1, see(0, 0.05, 5.7, 0, 0.25), ease((b - 2) / 14)) : between(WHOLE, see(0, -0.5, 5.9, 0, 0.55), ease((b - 2) / 13));
     case 'peak':
       if (d === 1 && r > 0) break;
-      return d === 1 ? STORM[v] : FAIR[v];
+      return d === 1 ? nearer(STORM[v], 0.18 * p) : FAIR[v];
     case 'outro':
       if (d === 1 && r < 1.4) break;
       return between(see(-1.0, 0.2, 16.2, 0, -0.45), see(0, 0.2, 13.0, 0, -0.45), ease(p));
