@@ -109,6 +109,30 @@ for (const row of STALLS) for (const at of [18.2, 20.05]) {
   });
 }
 
+// ---- The room's ear (src/visualizer/room.ts) hears the place through one microphone: that one back knows the room, another does not ----
+
+/** A groove far from the speakers: the bass swells with the beat, the highs never fall. */
+const inRoom: Gen = function (t) { return [0.01 * Math.pow(10, 0.3 * Math.cos(2 * Math.PI * 2 * t)), 1e-3, 1e-3]; };
+const end = function (): void { world.streams.forEach(function (s) { if (!s.stopped) s.tracks.forEach(function (t) { t.end(); }); }); };
+const ROOMS: { name: string; fault: () => void; back: number; knows: boolean }[] = [
+  { name: 'the same microphone comes back after its track ended', fault: end, back: 10, knows: true },
+  { name: 'the microphone went quiet and is asked for anew', fault: function () { world.streams.forEach(function (s) { s.dead = true; }); }, back: 70, knows: true },
+  { name: 'the callbacks stop: a new graph on the same stream', fault: function () { world.contexts.forEach(function (c) { c.procs.forEach(function (p) { p.dead = true; }); }); }, back: 10, knows: true },
+  { name: 'the browser closed the context', fault: function () { world.contexts.forEach(function (c) { c.browserClose(); }); }, back: 10, knows: true },
+  { name: 'another microphone takes over', fault: function () { world.mic = 'Mixer'; end(); }, back: 10, knows: false },
+];
+for (const row of ROOMS) test('the room: ' + row.name, async function () {
+  const e = await startMic({ gen: inRoom }), room = function (): boolean { return (e as unknown as { pulse: { reverberant: boolean } }).pulse.reverberant; };
+  await run(e, 90);
+  assert.ok(hearing(e.frame) && room(), 'the room is known before the fault');
+  row.fault();
+  await run(e, 92.5);
+  assert.ok(!hearing(e.frame), 'nothing is heard after it');
+  await run(e, 90 + row.back);
+  assert.ok(hearing(e.frame), 'heard again');
+  assert.equal(room(), row.knows);
+});
+
 interface ReplaceRow {
   name: string;
   at: number;        // when the fault happens, during 15..135 s of digital silence (the watchdog re-opens the mic at 63 s and 123 s)

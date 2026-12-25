@@ -997,7 +997,10 @@ export class Lattice implements Scene {
   /** How wide the big logo must be to fill `share` of the frame's width, seen from `r` at focal length `foc`. */
   private wide(share: number, r: number, foc: number): number { return share * 0.5 * this.aspect * r / foc; }
 
-  /** What this chapter wants, all of it, as a pure function of the story and the clock. */
+  /**
+   * What this chapter wants, all of it. It keeps nothing and changes nothing: it reads the story as the scene follows it,
+   * the clock, and what update() has settled for this frame (the look, a build's way round, the gears' notches).
+   */
   private aim(s: Readonly<Tale>, t: number, w: Float64Array): void {
     const c = this.look, b = s.b, p = s.p;
     const again = Math.min(2, Math.max(0, s.drops - (s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro' ? 1 : 0))); // the second time round it is bigger
@@ -1140,10 +1143,10 @@ export class Lattice implements Scene {
       this.turnFrom = this.fresh ? -2.5 * Math.PI : this.now[K.PHI];
       this.turnTo = TAU * Math.ceil(this.turnFrom / TAU + 0.8);
     }
-    // a notch falls on the music's beat, wherever between two of them the drop was heard
-    const beatOut = Math.floor(beats) + 1 - Math.pow(1 - phase, 3);
-    if (this.fresh || begins || T.chapter !== 'drop' || T.b < 4) this.notchFrom = beatOut;
-    this.notches = beatOut - this.notchFrom;
+    // every notch falls on the music's beat, the first one too: on the next whole beat once the drop's first bar is over,
+    // wherever between two of them the drop was heard
+    if (this.fresh || begins || T.chapter !== 'drop' || T.b < 4) this.notchFrom = Math.floor(beats) + 1;
+    this.notches = Math.max(0, Math.floor(beats) + 1 - Math.pow(1 - phase, 3) - this.notchFrom);
     this.aim(T, t, this.want);
     const form = FORM[T.chapter];
     if (this.fresh) { this.form = form; this.flown = 1e9; this.scroll = Math.round(finite(f.travel, 0)); this.lastBeats = beats; }

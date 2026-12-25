@@ -160,8 +160,10 @@ for (const to of CHAPTERS) {
   });
 }
 
+/** Which formation the logos stand in, chapter by chapter. */
+const FORMS: Record<Chapter, string> = { intro: 'site', groove: 'crystal', breakdown: 'crystal', build: 'crystal', drop: 'crystal', peak: 'flock', outro: 'rows' };
+
 test('Lattice: what moves goes on moving when the chapter changes: neither the logos nor the camera stop dead on the change', function () {
-  const FORMS: Record<Chapter, string> = { intro: 'site', groove: 'crystal', breakdown: 'crystal', build: 'crystal', drop: 'crystal', peak: 'flock', outro: 'rows' };
   const wrong: string[] = [];
   for (const before of CHAPTERS) for (const to of CHAPTERS) {
     if (to === before || to === 'drop') continue;                      // (the drop is a cut)
@@ -302,14 +304,15 @@ test('Lattice: a whole track, with a second breakdown and drop: nothing in the c
   }
 });
 
-test('Lattice: the flock keeps off the big logo\'s letters also while it leaves for another chapter', function () {
+test('Lattice: the logos keep off the big one\'s letters on every flight from one formation to another', function () {
   const v = new THREE.Vector3(), wrong: string[] = [];
-  for (const to of ['intro', 'groove', 'breakdown', 'build', 'outro'] as Chapter[]) {
-    const s = fresh(), track: Track = [['peak', 48], [to, 64]];
+  for (const from of CHAPTERS) for (const to of CHAPTERS) {
+    if (FORMS[from] === FORMS[to] || to === 'drop') continue;
+    const s = fresh(), len = from === 'peak' ? 48 : 16, track: Track = [[from, len], [to, 64]];
     let worst = 0, when = 0;
-    for (let b = 40, n = 0; b < 56; b += STEP * 2, n++) {
+    for (let b = len - 8, n = 0; b < len + 10; b += STEP * 2, n++) {
       s.update(at(track, b, {}, 2 / 60));
-      if (b < 44 || n % 4) continue;
+      if (b < len + 0.3 || n % 4) continue;                            // (the breakdown's and the build's own window is another matter: this is the flight)
       const c = s.camera;
       c.updateMatrixWorld(true);
       const R = c.position.length(), H = (uniforms(s).uHero.value as THREE.Vector4).x;
@@ -320,9 +323,9 @@ test('Lattice: the flock keeps off the big logo\'s letters also while it leaves 
         const k = -R / v.z;                                              // (where it stands against the letters, seen from here)
         if (v.z < -1 && v.z > 1 - R && g.data[o + 3] > 0.1 && Math.abs(v.x * k) < H * 0.9 && Math.abs(v.y * k) < H * 0.2) covers++;
       }
-      if (covers > worst) { worst = covers; when = b - 48; }
+      if (covers > worst) { worst = covers; when = b - len; }
     }
-    if (worst > 12) wrong.push('peak to ' + to + ': ' + worst + ' birds over the letters, ' + when.toFixed(1) + ' beats into it');
+    if (worst > 3) wrong.push(from + ' to ' + to + ': ' + worst + ' logos over the letters, ' + when.toFixed(1) + ' beats into it');
   }
   // and as the walls let go: no loose one goes by close to us across the big logo
   for (const from of ['intro', 'groove', 'breakdown', 'build', 'drop', 'outro'] as Chapter[]) for (const len of [16, 16.17, 16.5]) {
@@ -422,23 +425,31 @@ test('Lattice: what moves on the beat moves on the music\'s, wherever between tw
     const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
     if (m) for (const src of [m.vertexShader, m.fragmentShader]) assert.ok(!/\buBeats\b/.test(src.replace(GLSL_COMMON, '')), 'a shader counts on uBeats');
   });
-  // the gears of the drop: a notch on every beat of the music, also when the drop was heard between two beats
-  for (const late of [0, 0.3, 0.6]) {
-    const s = fresh(), track: Track = [['drop', 16]];
-    let fast = 0, slow = 0, pos: Float32Array | null = null;
-    for (let b = 6; b < 12; b += STEP) {                               // (at() has the music's beats on the whole numbers)
+  // the gears of the drop, from its first frame on: still, then a notch on every beat of the music, the first one too,
+  // also when the drop was heard between two beats
+  for (const late of [0, 0.17, 0.3, 0.6]) {
+    const s = fresh(), track: Track = [['drop', 16]], how = 'a drop heard ' + late + ' of a beat late: ';
+    let fast = 0, slow = 0, first = -1, pos: Float32Array | null = null;
+    for (let b = late + 0.001; b < 12; b += STEP) {                    // (at() has the music's beats on the whole numbers)
       const f = at(track, b);
       f.story.beatsIn = b - late;
       s.update(f);
       if (pos) {
-        let turn = 0;
-        for (let i = 0; i < COUNT; i += 7) if (s.size[i] > 0.5) turn += Math.abs(Math.atan2(s.pos[i * 3 + 1], s.pos[i * 3]) - Math.atan2(pos[i * 3 + 1], pos[i * 3])) % 6;
-        const ph = b % 1;
-        if (ph < 0.25) fast += turn; else if (ph > 0.75) slow += turn;
+        let turn = 0, n = 0;
+        for (let i = 0; i < COUNT; i += 7) if (s.size[i] > 0.5) {      // (what the kick and the sway do to a place is no turn: they are far under this)
+          let d = Math.abs(Math.atan2(s.pos[i * 3 + 1], s.pos[i * 3]) - Math.atan2(pos[i * 3 + 1], pos[i * 3]));
+          if (d > Math.PI) d = Math.PI * 2 - d;
+          if (d < 0.5) { turn += d; n++; }
+        }
+        turn /= Math.max(1, n);
+        if (first < 0 && turn > 0.002) first = b;
+        if (b % 1 < 0.25) fast += turn; else if (b % 1 > 0.75) slow += turn;
       }
       pos = s.pos.slice();
     }
-    assert.ok(fast > 6 * slow, 'a drop heard ' + late + ' of a beat late: the layers turn ' + fast.toFixed(1) + ' in the first quarter of the music\'s beat, ' + slow.toFixed(1) + ' in the last');
+    assert.ok(first > 4 && first < 6.1, how + 'the layers begin to turn at beat ' + first.toFixed(2));
+    assert.ok(first % 1 < 0.1, how + 'their first notch begins ' + (first % 1).toFixed(2) + ' of a beat after the kick');
+    assert.ok(fast > 6 * slow, how + 'the layers turn ' + fast.toFixed(2) + ' in the first quarter of the music\'s beat, ' + slow.toFixed(2) + ' in the last');
   }
 });
 

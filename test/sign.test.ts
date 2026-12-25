@@ -740,7 +740,7 @@ test('Sign: every way of the sign that steps, in a chapter begun at any quarter 
 // Every shortcut (the snap into a drop, the early way out of a dive) from every state it can be taken in.
 /** Plays `before` (chapter, beats of it, its length) and then `to`; `each` on every frame of `to`, with the beats in it,
  *  and on the last one before it (below 0). */
-function shortcut(before: Array<[Chapter, number, number | null]>, to: Chapter, beats: number, each: (s: Sign, inn: number) => void): void {
+function shortcut(before: Array<[Chapter, number, number | null]>, to: Chapter, beats: number, each: (s: Sign, inn: number) => void, cue = 0): void {
   const s = new Sign(), DB = 2.1 / 60;
   s.enter();
   let last: Chapter | null = null, b = 200, k = 0, drops = 0;
@@ -752,7 +752,39 @@ function shortcut(before: Array<[Chapter, number, number | null]>, to: Chapter, 
   for (const [c, n, len] of before) { if (c === 'peak') drops = 1; for (let i = 0; i * DB < n; i++) step(c, i * DB, len); }
   each(s, -DB);      // the last frame before the change
   if (to === 'drop') drops++;
-  for (let i = 0; i * DB < beats; i++) { step(to, i * DB, to === 'drop' ? 16 : null); each(s, i * DB); }
+  for (let i = 0; i * DB < beats; i++) { step(to, cue + i * DB, to === 'drop' ? 16 : null); each(s, i * DB); }
+}
+/** How much of the frame shows the field: all of it but the dot's disc, none inside the sign, the orb's share as it opens. */
+function fieldSeen(s: Sign): number {
+  const g = guts(s), W = 1920, H = 1080, P = g.u.uPortal.value as THREE.Vector4, C = g.u.uTC.value as THREE.Vector4;
+  if (!g.world.visible) return 0;
+  if (!g.tunnelShown || C.w <= 0) return 1;
+  if (P.w > 0.5 && P.z < 1e5) return 1 - Math.min(1, Math.PI * P.z * P.z / (W * H));
+  const E = g.u.uExit.value as THREE.Vector4, d = Math.abs((g.u.uTP.value as THREE.Vector3).z - E.x);
+  const inside = d < E.y ? 1 : Math.min(1, Math.PI * Math.pow(E.y / Math.sqrt(Math.max(d * d - E.y * E.y, 1e-3)) / C.x * H / 2, 2) / (W * H));
+  return Math.max(inside * E.z, 1 - C.w);
+}
+/** Watches the camera, frame by frame, wherever some of the field is seen: `found` says the first jump, a frame's step far
+ *  over the steps before and after it. No state is let off: a cut is made where nothing of the field is seen. */
+class CameraWatch {
+  private was = -1;
+  private pos = new THREE.Vector3();
+  private quat = new THREE.Quaternion();
+  private steps: Array<[number, number, number]> = [];     // the beat, metres, degrees (-1: unseen)
+  frame(s: Sign, inn: number): void {
+    const now = fieldSeen(s), both = this.was > 0.1 && now > 0.1;
+    if (this.was >= 0) this.steps.push([inn, both ? this.pos.distanceTo(s.camera.position) : -1, both ? this.quat.angleTo(s.camera.quaternion) * 180 / Math.PI : -1]);
+    this.was = now; this.pos.copy(s.camera.position); this.quat.copy(s.camera.quaternion);
+  }
+  found(): string {
+    const t = this.steps;
+    for (let i = 0; i < t.length; i++) {
+      const by = function (j: number): number { return 1.5 * Math.max(i ? t[i - 1][j] : 0, i + 1 < t.length ? t[i + 1][j] : 0, 0); };
+      if (t[i][1] > by(1) + 0.06) return 'the camera jumps ' + t[i][1].toFixed(2) + ' m at beat ' + t[i][0].toFixed(2);
+      if (t[i][2] > by(2) + 1) return 'the camera turns ' + t[i][2].toFixed(1) + ' degrees at beat ' + t[i][0].toFixed(2);
+    }
+    return '';
+  }
 }
 
 test('Sign: a drop at every half beat of the intro, of a build, of a two-beat build after a short intro, of a dive, a breakdown, an outro: the word stands across the frame from the drop\'s first frame', function () {
@@ -779,37 +811,149 @@ test('Sign: a drop at every half beat of the intro, of a build, of a two-beat bu
   assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + rows.length);
 });
 
-test('Sign: a change of chapter at every half beat of a dive, and of a push through the crowd: the field is never cut away in a frame, the camera never steps while it is seen, and a dive is out again within eight beats', function () {
+for (const from of ['peak', 'build'] as Chapter[]) test('Sign: a change of chapter at every ' + (from === 'peak' ? 'half beat of a dive, every quarter of its first beat and of its way out' : 'half beat of a push through the crowd') + ': the field is never cut away in a frame, the camera never jumps or turns in one while it is seen, and a dive is out again within eight beats', function () {
   const bad: string[] = [];
-  /** How much of the frame shows the field: all of it but the dot's disc, none inside the sign, the orb's share as it opens. */
-  const field = function (s: Sign): number {
-    const g = guts(s), W = 1920, H = 1080, P = g.u.uPortal.value as THREE.Vector4, C = g.u.uTC.value as THREE.Vector4;
-    if (!g.world.visible) return 0;
-    if (!g.tunnelShown || C.w <= 0) return 1;
-    if (P.w > 0.5 && P.z < 1e5) return 1 - Math.min(1, Math.PI * P.z * P.z / (W * H));
-    const E = g.u.uExit.value as THREE.Vector4, d = Math.abs((g.u.uTP.value as THREE.Vector3).z - E.x);
-    const inside = d < E.y ? 1 : Math.min(1, Math.PI * Math.pow(E.y / Math.sqrt(Math.max(d * d - E.y * E.y, 1e-3)) / C.x * H / 2, 2) / (W * H));
-    return Math.max(inside * E.z, 1 - C.w);
-  };
-  for (const to of ['breakdown', 'outro', 'groove', 'build', 'intro'] as Chapter[]) for (const from of ['peak', 'build'] as Chapter[]) for (let n = 0.25; n < 16; n += 0.5) {
+  for (const to of ['breakdown', 'outro', 'groove', 'build', 'intro'] as Chapter[]) for (let n = 0.25; n < 16; n += from === 'peak' && (n < 1 || n >= 12) ? 0.25 : 0.5) {
     if (from === to) continue;
     const what = from + (from === 'peak' ? ', its dive at ' : ' at beat ') + n + ', then ' + to;
-    let was = -1, worst = '', still = true, dived = false;
-    const pos = new THREE.Vector3();
+    let was = -1, worst = '', dived = false;
+    const watch = new CameraWatch();
     shortcut(from === 'peak' ? [['peak', 16 + n, null]] : [['breakdown', 8, null], ['build', n, 16]], to, 9, function (s, inn) {
-      const g = guts(s), now = field(s), plain = now === 1 && !g.tunnelShown && !g.diving;
-      if (was >= 0 && !worst) {
-        if (Math.abs(now - was) > 0.5) worst = 'the field goes from ' + was.toFixed(2) + ' of the frame to ' + now.toFixed(2);
-        if (plain && !still && pos.distanceTo(s.camera.position) > 0.25) worst = 'the camera steps ' + pos.distanceTo(s.camera.position).toFixed(2) + ' m';
-        if (inn > 8 && g.diving) worst = 'still in the dive';
-        if (worst) worst += ' at beat ' + inn.toFixed(2);
+      const g = guts(s), now = fieldSeen(s);
+      watch.frame(s, inn);
+      if (was >= 0) {
+        if (!worst && Math.abs(now - was) > 0.5) worst = 'the field goes from ' + was.toFixed(2) + ' of the frame to ' + now.toFixed(2) + ' at beat ' + inn.toFixed(2);
+        if (!worst && inn > 8 && g.diving) worst = 'still in the dive at beat ' + inn.toFixed(2);
       }
-      was = now; still = !plain; dived = dived || g.diving; pos.copy(s.camera.position);
+      was = now; dived = dived || g.diving;
     });
+    worst = worst || watch.found();
     if (worst) bad.push(what + ': ' + worst);
     if (from === 'peak' && n > 1.5 && n < 15 && !dived) bad.push(what + ': there was no dive');
   }
   assert.deepEqual(bad.slice(0, 14), [], bad.length + ' faults');
+});
+
+test('Sign: a deck cued to any place in the first beat of a dive\'s phrase: the dive starts from where the camera is', function () {
+  const bad: string[] = [];
+  for (let c = 0; c < 0.95; c += 0.09) {
+    let dived = false;
+    const watch = new CameraWatch();
+    shortcut([['groove', 4 + c, null]], 'peak', 6, function (s, inn) { watch.frame(s, inn); dived = dived || guts(s).diving; }, 16 + c);
+    if (watch.found()) bad.push('cued to ' + (16 + c).toFixed(2) + ': ' + watch.found());
+    if (!dived) bad.push('cued to ' + (16 + c).toFixed(2) + ': no dive');
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Sign: at a phrase\'s line, however the sums of beats are rounded, the phrase and its beat agree: never the new phrase with a beat below 0', function () {
+  for (let k = 1; k < 12; k++) for (const e of [-2e-8, -1.5e-8, -1e-9, -1e-12, 0, 1e-12, 1e-9]) {
+    const at = e < 0 ? placeIn(16 * k + e, 400 + 16 * k + e, 3, 1 + e) : placeIn(16 * k + e, 400 + 16 * k + e, 0, e);
+    assert.ok(at.phrase === k ? at.pb >= 0 && at.pb < 1e-6 : at.phrase === k - 1 && at.pb > 15.9, k + ' phrases and ' + e + ': ' + JSON.stringify(at));
+  }
+});
+
+test('Sign: a deck with a longer or a shorter intro takes over from the microphone in the middle of one: no dot of the word that was lit goes out, and new ones go on coming on the kick', function () {
+  const bad: string[] = [], DB = 2.1 / 60;
+  for (const at of [4.3, 7, 10.4, 13.6]) for (const left of [2, 12, 62, 250]) {
+    const s = new Sign(), what = 'at beat ' + at + ', ' + left + ' beats left';
+    s.enter();
+    let last: Chapter | null = null, was: Float32Array | null = null, more = 0, off = 0;
+    for (let k = 0; k * DB < at + Math.min(left, 12) - 0.2; k++) {
+      const b = k * DB, st = told('intro', b, last, 16);
+      if (b >= at) { st.p = at / 16 + (1 - at / 16) * Math.min(1, (b - at) / left); st.beatsLeft = left - (b - at); st.source = 'decks'; } else st.source = 'microphone';
+      last = 'intro';
+      const f = storyFrame(100 + b, b, 5 + k / 60, k / 60, 1 / 60, st);
+      f.audio.kick = 0;
+      updateShared(f); s.update(f);
+      const d = s.pixels.data, wrapped = Math.floor(b + 1e-6) !== Math.floor(b - DB + 1e-6);
+      let gone = 0;
+      if (was) for (let i = 0; i < d.length; i += 4) {
+        const v = Math.max(d[i], d[i + 1], d[i + 2]), w = Math.max(was[i], was[i + 1], was[i + 2]);
+        if (w > 0.2 && v < 0.02) gone++;
+        if (b > at && v > w + 0.25) { more++; if (!wrapped) off++; }
+      }
+      if (gone) { bad.push(what + ': ' + gone + ' dots go out in one frame at beat ' + b.toFixed(2)); break; }
+      if (off) { bad.push(what + ': ' + off + ' dots come on off the kick at beat ' + b.toFixed(2)); break; }
+      was = d.slice();
+    }
+    if (!more && at < 12) bad.push(what + ': no more dots come on');      // (after 13 of 16 beats all of them are on)
+  }
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' faults');
+});
+
+test('Sign: a DJ loops four beats of the intro six times: the dots hold where they are, and go on when the music does', function () {
+  const s = new Sign(), DB = 2.1 / 60;
+  s.enter();
+  let last: Chapter | null = null;
+  const lit: number[] = [];      // the furthest dot that is on, in the order they come on, at each kick
+  for (let k = 0; k * DB < 34; k++) {
+    const b = k * DB, inn = b < 8 ? b : b < 28 ? 4 + ((b - 8) % 4) : b - 20;
+    const f = storyFrame(100 + b, b, 5 + k / 60, k / 60, 1 / 60, told('intro', inn, last, 16));
+    last = 'intro'; f.audio.kick = 0;
+    updateShared(f); s.update(f);
+    if (Math.floor(b + 1e-6) !== Math.floor(b - DB + 1e-6)) lit.push((s as unknown as { lit: number }).lit);
+  }
+  assert.ok(Math.abs(lit[7] - 0.5) < 0.01, 'after 8 of 16 beats: ' + lit[7].toFixed(3));
+  assert.ok(lit[27] - lit[7] < 1.01 / 16, 'after the loop no more than the beat that was due: ' + lit[27].toFixed(3));
+  assert.ok(lit[33] > lit[27] + 0.25, 'six beats later: ' + lit[33].toFixed(3));
+});
+
+/** Where a breakdown stands: how far out the phone lights are (m), how high the camera is over the field's ground (m of the totem). */
+function wayOf(s: Sign): [number, number] {
+  const u = guts(s).u, F = u.uFld.value as THREE.Vector4;
+  return [(u.uSpread.value as THREE.Vector4).z, s.camera.position.y - F.y];
+}
+/** A breakdown of `len` beats (null: the microphone's, its length unknown) after a groove or a peak; `at` gives the story's beat for a beat played. */
+function float(grown: boolean, len: number | null, beats: number, at: (b: number) => number, each: (s: Sign, b: number) => void, then: Chapter | null = null): void {
+  const s = new Sign(), DB = 2.1 / 60, before = 8;
+  s.enter();
+  let last: Chapter | null = null, k = 0;
+  for (let b = -before; b < beats + (then ? 6 : 0); b += DB, k++) {
+    const c: Chapter = b < 0 ? (grown ? 'peak' : 'groove') : b < beats ? 'breakdown' : then!;
+    const st = c === 'breakdown' ? told(c, at(b), last, len, null, grown ? 1 : 0) : told(c, b < 0 ? 32 + b + before : b - beats, last, 32, c === 'build' ? 32 - b + beats : null, grown ? 1 : 0);
+    last = c;
+    const f = storyFrame(400 + b, 400 + b, 5 + k / 60, k / 60, 1 / 60, st);
+    updateShared(f); s.update(f); each(s, b);
+  }
+}
+
+test('Sign: a long breakdown is on its way from its beginning to its end: the phone lights go from a few round us out over the whole field, and the camera goes up over them; a DJ\'s loop holds or goes on, it never takes them back', function () {
+  for (const grown of [false, true]) for (const len of [64, 160, 240]) for (const loop of [false, true]) {
+    const what = (grown ? 'grown' : 'in the hand') + ', ' + len + ' beats' + (loop ? ', the four beats at the middle eight times' : '');
+    const mid = len / 2, seen: Array<[number, number]> = [], beats = loop ? len + 28 : len;
+    let was = 0, back = 0, at = 0;
+    float(grown, len, beats, function (b) { return !loop || b < mid ? b : b < mid + 32 ? mid + ((b - mid) % 4) : b - 28; }, function (s, b) {
+      if (b < 0) return;
+      const [out, y] = wayOf(s);
+      if (b > 6) { back = Math.max(back, was / out); }     // (its first beats bring the lights in from where the chapter before had them)
+      was = out;
+      for (const share of [0.1, 0.5, 0.97]) if (b >= beats * share && at < beats * share) seen.push([out, y]);
+      at = b;
+    });
+    assert.equal(seen.length, 3, what);
+    assert.ok(seen[1][0] > seen[0][0] * 1.8 && seen[2][0] > seen[1][0] * 1.8, what + ': the lights reach ' + seen.map(function (x) { return x[0].toFixed(0); }).join(', ') + ' m');
+    assert.ok(seen[1][1] > seen[0][1] && seen[2][1] > seen[1][1], what + ': the camera is ' + seen.map(function (x) { return x[1].toFixed(2); }).join(', ') + ' up');
+    assert.ok(back < 1.001, what + ': the lights go back by ' + back.toFixed(3));
+  }
+});
+
+test('Sign: from a breakdown of 8, 16 or 160 beats, or one of the microphone\'s, into the build, or cut short into any chapter: the lights leave from where they are, and (into any but a drop) the camera too', function () {
+  const bad: string[] = [];
+  for (const grown of [false, true]) for (const [len, beats] of [[8, 8], [16, 16], [160, 160], [160, 50], [null, 40]] as Array<[number | null, number]>) for (const to of ['build', 'groove', 'outro', 'intro', 'peak', 'drop'] as Chapter[]) {
+    if (to !== 'build' && beats === 160) continue;
+    const watch = new CameraWatch(), what = (grown ? 'grown, ' : 'in the hand, ') + len + ' beats, after ' + beats + ' ' + to;
+    let was = 0, worst = 1;
+    float(grown, len, beats, function (b) { return b; }, function (s, b) {
+      if (b > beats - 2) watch.frame(s, b - beats);
+      const out = wayOf(s)[0];
+      if (was && b > 0) worst = Math.max(worst, out / was, was / out);
+      was = out;
+    }, to);
+    if (to !== 'drop' && watch.found()) bad.push(what + ': ' + watch.found());
+    if (worst > 1.25) bad.push(what + ': the lights\' edge goes ' + worst.toFixed(2) + ' times as far in one frame');
+  }
+  assert.deepEqual(bad, []);
 });
 
 test('Sign: chapters of two beats, one after the other, and a two-beat build after an outro: finite, the levels between those of the chapters, the camera above the ground', function () {
