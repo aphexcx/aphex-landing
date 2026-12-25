@@ -73,8 +73,8 @@ float patchAt(vec2 p) {
   float free = sunFree();
   if (free >= 1.0) return 1.0;
   vec2 q = (p - vec2(1.3, 0.35) * uGust.x) * vec2(0.075, 0.105);
-  float n = 0.68 * vnoise(q) + 0.32 * vnoise(q * 2.7 + 11.0), good = smoothstep(0.30, 0.80, uSky.x), at = mix(0.62, 0.26, good);
-  return mix(mix(mix(0.08, 0.46, good), 1.0, smoothstep(at, at + 0.16, n)), 1.0, free);
+  float n = 0.68 * vnoise(q) + 0.32 * vnoise(q * 2.7 + 11.0), good = smoothstep(0.30, 0.90, uSky.x), at = mix(0.62, 0.16, good);
+  return mix(mix(mix(0.08, 0.64, good), 1.0, smoothstep(at, at + 0.16, n)), 1.0, free);
 }
 /** 1 where the sun reaches p, 0 in the shade. */
 float shadeAt(vec3 p) {

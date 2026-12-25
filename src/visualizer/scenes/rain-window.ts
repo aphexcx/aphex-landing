@@ -101,7 +101,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   if (s.chapter === 'intro') return 0;
   if (s.drops >= FINALE) return 0.03;
   // it clears up to the moment the ray falls on the photograph, and that is the day the second drop comes into
-  const clears = r < PHOTO_AT ? lerp(at, 0.83, 1 - Math.pow(1 - r / PHOTO_AT, 1.7)) : lerp(DAY[2], 0.83, Math.pow(1 - c01((r - PHOTO_AT) / (1.6 - PHOTO_AT)), 2));
+  const clears = r < PHOTO_AT ? lerp(at, 0.83, 1 - Math.pow(1 - r / PHOTO_AT, 1.45)) : lerp(DAY[2], 0.83, Math.pow(1 - c01((r - PHOTO_AT) / (1.6 - PHOTO_AT)), 2));
   if (s.chapter === 'outro') return lerp(d ? Math.max(at, clears) : 0.3, 1, ease(p / 0.5));
   if (d === 1) return clears;
   switch (s.chapter) {
@@ -128,10 +128,10 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - 2.0) / 1.2), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
-    o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.62, Math.pow(1 - u, 2.2));
+    o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.62, Math.pow(1 - u, 1.7));
     // (the eye goes from the water on the glass to the land; and before the photograph the land is far off again)
     o.soft = calm ? Math.max(1 - ease((u - 0.08) / 0.30), 0.35 * ease((beats - 3) / 5) * (1 - ease((r - 1.08) / 0.16))) : 0;
-    o.sun = lerp(0.70 * ease((u - 0.12) / 0.5), lerp(lerp(0.56, 0.95, rises), 0.8, ease((r - 1.5) / 0.4)), falls); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, lerp(0.9, 0.7, rises), falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.5 * falls * (1 - rises);
+    o.sun = lerp(0.80 * ease((u - 0.10) / 0.78), lerp(lerp(0.56, 0.95, rises), 0.8, ease((r - 1.5) / 0.4)), falls); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, lerp(0.9, 0.7, rises), falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.5 * falls * (1 - rises);
     o.find = falls * (1 - ease((r - 1.15) / 0.35));
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {

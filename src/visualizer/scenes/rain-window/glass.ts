@@ -753,7 +753,7 @@ export class Glass implements Part {
     this.gust *= Math.exp(-n.dt / 0.9);
     w.blow = out && this.gust > 0.03 ? this.gust : 0;
     const wet = this.uniforms.uGlassWet.value, want = out ? 0.42 * c01(L.rain) * (1 - c01(1.6 * this.gust)) : L.rain > 0.02 ? 0.22 + 0.55 * c01(L.rain) : 0.05;
-    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * this.warm)));
+    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * Math.max(this.warm, 0.9 * n.day))));   // (they dry off the sooner the finer the day)
     wet.y = c01((L.rain - 0.78) / 0.2);
     wet.z = (wet.z + n.dt * (0.002 + 0.022 * L.rain)) % 1;
   }
