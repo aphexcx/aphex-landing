@@ -21,6 +21,8 @@ export const GROW = 16;
 /** A leaving one falls over so many beats, to this share of it, and holds that while its deck is heard. */
 export const FADE = 32;
 export const REST = 0.35;
+/** One that begins when its scene is gone from the picture already comes up over so many beats. */
+export const RISE = 2;
 /** A coming one that is called off goes out over so many beats; a leaving one whose deck is not heard any more over these. */
 export const OFF = 4;
 export const GONE = 8;
@@ -46,6 +48,7 @@ export class Hints {
   now: Shown | null = null;
   private on: { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null = null;
   private level = 0;       // before it is eased and before the picture's say in it
+  private rise = 1;        // how far a leaving one has come up
   private t = 0;
   private beats = 0;
   private gone = 0;        // beats since the leaving scene went out of the picture
@@ -81,6 +84,8 @@ export class Hints {
       if (!on) {
         this.t = this.beats = this.gone = 0;
         this.level = want.side === 'leaving' ? 1 : 0;
+        // (as a rule it comes up as its scene goes; the scene may have gone out by its own exit, while the coming hint was still there)
+        this.rise = want.side === 'leaving' && share(want.scene) < 0.5 ? 0 : 1;
         if (!this.run(want.hint, want.scene, function () { want!.hint.enter(); })) { this.on = null; this.now = null; return; }
       }
       if (want.side === 'leaving') this.played = want.key;
@@ -98,8 +103,9 @@ export class Hints {
     if (!on) { this.now = null; this.level = 0; return; }
     this.t += a.dt;
     this.beats += beats;
+    this.rise = Math.min(1, this.rise + beats / RISE);
     // The scene itself and its hint are never both in the picture: the one is out before the other is in
-    const x = clamp01(this.level), level = x * x * (3 - 2 * x) * clamp01(1 - 2 * share(on.scene));
+    const x = clamp01(this.level), level = x * x * (3 - 2 * x) * this.rise * clamp01(1 - 2 * share(on.scene));
     if (level <= 0) { this.now = null; return; }
     const tease = on.side === 'coming' ? coming : leaving, own = tease && tease.key === on.key ? tease.own : null;
     const f: HintFrame = { level, side: on.side, t: this.t, beats: this.beats, dt: a.dt, audio: a, own: own || { low: a.bass, mid: a.mid, high: a.high }, colors };

@@ -86,6 +86,21 @@ const EVENINGS: Evening[] = [
     p.run(RELEASE_SEC); p.beats(GONE + 1);
     assert.equal(p.what, '');
   } },
+  { name: 'the old scene has a long exit of its own: the coming hint stays through it, then the other lies over what is left', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
+    p.scenes[0].moves = { exit: { phrase: { own: 12, under: 'fade' } } };
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(33);
+    const n = p.seen.length;
+    p.beats(40);
+    const out = p.seen.slice(n).filter(function (s) { return s.leaves === 'Horizon' && s.exit > 0 && s.mix === 0; });
+    assert.ok(out.length > 100 && out.every(function (s) { return s.what === 'Sign coming' && s.level === 1; }), 'whole, until the new picture comes: ' + out.length);
+  } },
+  { name: 'the same, and nobody knows what comes: the old scene\'s own hint comes up as it goes out, over the dark it leaves', shown: ['Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon' }); }, run: function (p) {
+    p.scenes[0].moves = { exit: { phrase: { own: 12, under: 'fade' } } };
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(60);
+    const dark = p.seen.filter(function (s) { return s.leaves === 'Horizon' && s.exit > 0.99 && s.mix < 0.1; });
+    assert.ok(dark.length > 3 && dark.every(function (s) { return s.level > 0.9; }));
+    assert.ok(p.seen.every(function (s) { return !s.what || s.leaves !== 'Horizon' || s.exit > 0.5; }), 'not over the scene itself');
+  } },
   { name: 'he only listens to the next track in his headphones: none', shown: [], from: OUTRO - 24, run: function (p) {
     p.load(2, track('B'), { playing: true, onAir: false, ms: at(0) }); p.beats(60);
   } },
@@ -159,6 +174,18 @@ const EVENINGS: Evening[] = [
   { name: 'both tracks have the same scene: it does not hint over itself', shown: [], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'horizon' }); }, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(70);
     assert.equal(p.director.cur.scene.name, 'Horizon');
+    assert.deepEqual(p.entered, [], 'nor is one made ready');
+  } },
+  { name: 'the same track on the second deck, another scene picked with a key: that track\'s scene will not come, and does not hint', shown: [], from: DROP + 40, run: function (p) {
+    p.director.jump(p.scenes[3], p.a); p.beats(4);
+    p.load(2, track('A'), Object.assign({}, on, { ms: at(DROP + 40) })); p.beats(24);
+    assert.equal(p.director.cur.scene.name, 'Lattice');
+  } },
+  { name: 'the old deck has another track, one with no scene of its own: the old scene\'s hint goes with its track', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' }); }, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(50);
+    assert.equal(p.what, 'Horizon leaving');
+    p.load(1, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(GONE + 1);
+    assert.equal(p.what, '');
   } },
   { name: 'a track with no scene of its own: nobody knows which one comes, so none before; the old one lingers after', shown: ['Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon' }); }, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(60);
