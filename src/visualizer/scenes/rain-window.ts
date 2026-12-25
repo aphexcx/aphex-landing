@@ -302,8 +302,11 @@ function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758
 
 /** The frame's bands are eased over this long (audio.ts, midMid and highMid), and move this often (two hops). */
 const EASED_MID = 0.3, EASED_HIGH = 0.2, HOPS = 0.0232;
-/** How far the middle and the high band jump together at a stab (dB), and the shortest time between two (s). */
-const STAB = 11, STAB_GAP = 0.1;
+/**
+ * How far the middle and the high band jump together at a stab (dB; in a room, where each rings on into the next, the fast ones
+ * jump by no more than this), and the shortest time between two (s).
+ */
+const STAB = 7, STAB_GAP = 0.1;
 /** The share of itself a level moves between two hops, by the room's level alone; the share of it under which `fed` tells nothing. */
 const BY_ROOM = 0.008, HIDDEN = 0.2;
 /**
@@ -1966,12 +1969,12 @@ export class RainWindow extends Base {
 
   /**
    * What answers the music's hits: the lamps by turns, the word on the glass, the glow in the clouds, the fire's flare. In a
-   * breakdown and a build the hits are the synth's stabs, elsewhere the kick's (they flare the fire only). Hits that come fast
-   * flare it less each and heat it more: a fire is no metronome, and nothing may flicker hard at eight a second. Returns how
-   * much of a stab began with this frame, 0 to 1.
+   * breakdown and a build the hits are the synth's stabs (not up in the storm, which has its own lightning), elsewhere the
+   * kick's (they flare the fire only). Hits that come fast flare it less each and heat it more: a fire is no metronome, and
+   * nothing may flicker hard at eight a second. Returns how much of a stab began with this frame, 0 to 1.
    */
   private answer(story: Readonly<Story>, a: Frame['audio'], dt: number, beats: number): number {
-    const heard = this.stabs.hear(a.mid, a.high, dt), sung = story.chapter === 'breakdown' || story.chapter === 'build', b = this.look.day;
+    const heard = this.stabs.hear(a.mid, a.high, dt), sung = story.drops < FINALE && (story.chapter === 'breakdown' || story.chapter === 'build'), b = this.look.day;
     let stab = 0;
     this.stab = Math.min(99, this.stab + dt);
     this.without = story.chapter === 'breakdown' ? Math.min(99, this.without + beats) : 0;
@@ -2011,7 +2014,8 @@ export class RainWindow extends Base {
     // the decks jumped back to where less of it is written (a loop is none, tell(); nor is the decks' taking over from the ear)
     const again = back || (decks && this.penBy && story.chapter === 'breakdown' && (this.was === 'build' || (this.was === 'breakdown' && story.beatsIn < this.penAt - 8.5)));
     this.penBy = decks; this.penAt = story.beatsIn;
-    if (cut || story.drops > 0) { this.pen = this.penTo = Math.floor(least); this.penInk = 1; }
+    if (cut) { this.pen = this.penTo = Math.floor(least); this.penInk = 1; }
+    else if (story.drops > 0) this.penTo = STROKES;     // past the first drop without its bang: a cue, or a deck that takes over there
     else if (again && most < this.pen) this.penTo = Math.floor(least);
     // a cue back to before the breakdown, another track, or by ear a breakdown that was none (but then a whole word stays)
     else if (most === 0 && (story.chapter === 'intro' || (story.chapter === 'groove' && (this.pen < STROKES || decks)))) this.penTo = 0;
@@ -2097,13 +2101,13 @@ export class RainWindow extends Base {
     this.struck = Math.min(99, this.struck + dt);
     const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null;
     if (on) this.hitBy(on, this.heard % 997 + 1000);
-    else if (a.onBeat && this.struck > 1.5 && (story.chapter !== 'breakdown' || this.without > 32)) {
+    else if (a.onBeat && this.struck > 1.5 && (story.chapter !== 'breakdown' || story.drops >= FINALE || this.without > 32)) {
       const s = strikeFor(story, a.beatIndex);
       if (s) this.hitBy(s, mod(a.beatIndex, 997) + 1);
     }
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, rise = s.rise ?? 0.07, up = ease(this.struck / lerp(rise, 0.20, high)), left = up * s.gain * Math.exp(-this.struck * lerp(4.2, 3.2, high)) * lerp(1, 0.62, high), B = this.w.uBolt.value;
     B.set((hash(r * 1.3) - 0.5) * 0.9, lerp(0.10, 0.34, s.near), left * lerp(0.25, 1, s.near), left * 1.5);
-    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? ease(this.struck / lerp(0.07, 0.20, high)) * Math.exp(-this.struck * 7) * Math.max(s.gain, 0.6) : 0;
+    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? ease(this.struck / lerp(0.07, 0.20, high)) * Math.exp(-this.struck * 7) * (s.rise === undefined ? s.gain : 0.6) : 0;   // (a soft strike's bolt is seen too)
     for (let i = 0; i < BOLT_SEGS; i++) how.setY(i, light * (i < 48 ? 1 : 0.35));
     how.needsUpdate = true;
     this.boltGeo.instanceCount = light > 0.004 ? BOLT_SEGS : 1;

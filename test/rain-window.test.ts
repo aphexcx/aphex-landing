@@ -494,9 +494,9 @@ test('Rain Window: a loop leaves the chapter as long as it is: what is told of i
 /** The levels a scene gets from a made-up synth, eased and handed over as audio.ts does it: hops of 11.6 ms, two at a time, against a room that has heard a groove. */
 class Synth {
   private t = 0; private hop = 0; private m = 0; private h = 0; private room = [0.6, 0.6]; mid = 0; high = 0;
-  /** `stabs`: when (s); each stands for 90 ms, then falls away over `tail` s, much quieter, onto a held chord of `pad`. */
-  constructor(private stabs: number[], private pad = 0.03, private tail = 0.2) {}
-  private inAt(t: number): number { let e = this.pad; for (const s of this.stabs) if (t >= s && t < s + 1.2) e += t < s + 0.09 ? 1 : 0.12 * Math.exp(-(t - s - 0.09) / this.tail); return e; }
+  /** `stabs`: when (s); each stands for 90 ms, then falls away over `tail` s, `rings` as loud (a room: much louder), onto a held chord of `pad`. */
+  constructor(private stabs: number[], private pad = 0.03, private tail = 0.2, private rings = 0.12) {}
+  private inAt(t: number): number { let e = this.pad; for (const s of this.stabs) if (t >= s && t < s + 1.2) e += t < s + 0.09 ? 1 : this.rings * Math.exp(-(t - s - 0.09) / this.tail); return e; }
   step(dt: number): void {
     this.t += dt;
     while (this.hop + 2 * 0.0116 <= this.t) for (let i = 0; i < 2; i++) { this.hop += 0.0116; const e = this.inAt(this.hop); this.m += (1 - Math.exp(-0.0116 / 0.3)) * (e - this.m); this.h += (1 - Math.exp(-0.0116 / 0.2)) * (e - this.h); }
@@ -522,6 +522,16 @@ test('Rain Window: it hears the stabs of a synth in the eased levels, slow or th
     const held = new Stabs(); let n = 0;
     for (let t = 0; t < 20; t += 1 / fps) if (held.hear(0.6 + 0.4 * Math.sin(t), 0.5 + 0.3 * Math.sin(t * 1.3), 1 / fps)) n++;
     assert.equal(n, 0, what + ': in a held chord');
+  }
+});
+
+test('Rain Window: in a room, where each stab rings on into the next, it hears nearly all of them too, the fast ones as well', function () {
+  for (const [bpm, rings, tail] of [[150, 0.5, 0.08], [138, 0.5, 0.08]]) {
+    const at = faster(bpm), y = new Synth(at, 0.05, tail, rings), ear = new Stabs(), heard: number[] = [];
+    for (let t = 0; t < at[at.length - 1] + 3; t += DT) { y.step(DT); if (ear.hear(y.mid, y.high, DT)) heard.push(t + DT); }
+    const got = at.filter(function (x) { return heard.some(function (h) { return h >= x && h < x + 0.12; }); }).length;
+    assert.ok(got >= 0.85 * at.length, bpm + ' BPM, ringing at ' + rings + ': ' + got + ' of ' + at.length);
+    assert.ok(heard.length <= at.length + 1, bpm + ': ' + heard.length + ' for ' + at.length);
   }
 });
 
@@ -690,4 +700,45 @@ test('Rain Window: by ear alone the fire takes the beat, few kicks as are heard;
   assert.equal(written(q), 1);
   q.play('groove', 16, 0, { into: 10, len: 64, dropAhead: 240 });
   assert.equal(written(q), 0, 'cued back to the groove');
+});
+
+test('Rain Window: past the first drop without its bang (a cue into the peak, a deck that takes over there) the word goes from the clouds to the glass in many frames, not in one', function () {
+  for (const [from, mic] of [['groove', false], ['intro', false], ['breakdown', false], ['groove', true]] as Array<[Chapter, boolean]>) for (const to of ['peak', 'breakdown', 'groove'] as Chapter[]) {
+    const p = new Player(150), what = from + (mic ? ' by ear' : '') + ' to the first ' + to + ' after the drop';
+    p.play(from, 12, 0, { into: 1, len: 164, dropAhead: 200, mic });
+    let was = written(p), cloud = inside(p.scene).uCloudWord.value.w, step = 0, fall = 0;
+    assert.ok(was < 0.2, what + ': hardly begun');
+    p.play(to, 6, 1, { into: 20, len: 64, dropAhead: 120, each: function () {
+      const w = written(p), c = inside(p.scene).uCloudWord.value.w;
+      step = Math.max(step, w - was); fall = Math.max(fall, cloud - c); was = w; cloud = c;
+    } });
+    assert.equal(was, 1, what + ': and then it is whole');
+    assert.ok(step < 0.1, what + ': in one frame ' + step.toFixed(2) + ' of the word');
+    assert.ok(fall < 0.06, what + ': the word in the clouds goes in one frame: ' + fall.toFixed(2));
+  }
+});
+
+test('Rain Window: up in the storm the stabs change nothing: in its eye the lightning is its own, as bright as ever', function () {
+  const bpm = 150, fly = function (stabs: boolean): number[][] {
+    const p = new Player(bpm), y = new Synth(stabs ? faster(bpm) : []), frame = p.frame.bind(p), out: number[][] = [];
+    p.frame = function (s, dt) { y.step(DT); const f = frame(s, dt); Object.assign(f.audio, { mid: y.mid, high: y.high }); return f; };
+    p.beat = 0;
+    for (const chapter of ['breakdown', 'build'] as Chapter[]) p.play(chapter, 64, 3, { len: 64, each: function () { out.push(v4(p.scene, 'uBolt').toArray().concat(inside(p.scene).uCloudWord.value.toArray())); } });
+    return out;
+  };
+  const sung = fly(true), still = fly(false);
+  assert.deepEqual(sung, still);
+  // the strikes strikeFor asks for, from the eye's first phrase on
+  let up = false, last = 0, hits = 0, first = -1, most = 0;
+  still.slice(0, still.length / 2).forEach(function (q, i) { const w = q[3]; if (w > last + 1e-6 && !up) { up = true; hits++; if (first < 0) first = i * DT * bpm / 60; } else if (w < last) up = false; most = Math.max(most, w); last = w; });
+  assert.ok(hits === 4 && first < 16, 'one in each phrase of the eye: ' + hits + ', the first at beat ' + first.toFixed(1));
+  assert.ok(most > 0.3, 'as bright as ever: ' + most.toFixed(2));
+});
+
+test('Rain Window: the bolt in which the window breaks is as bright as its flash asks, not more', function () {
+  const p = new Player(150), light = function (): number { const g = (p.scene as unknown as { boltGeo: THREE.BufferGeometry }).boltGeo.getAttribute('aHow'); let m = 0; for (let i = 0; i < 48; i++) m = Math.max(m, g.getY(i)); return m; };
+  p.play('build', 16, 2, { dropAhead: 0.5 });
+  let most = 0;
+  p.play('drop', 2, 3, { len: 16, each: function () { most = Math.max(most, light() / Math.exp(-inside(p.scene).struck * 7)); } });
+  assert.ok(Math.abs(most - 0.55) < 0.01, 'gain 0.55: ' + most.toFixed(3));
 });
