@@ -7,6 +7,8 @@
 // - its own exit covers the frame from any chapter and is gone without a trace when it is called off.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as THREE from 'three';
 import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
 import { AudioFrame } from '../src/visualizer/audio';
@@ -403,4 +405,39 @@ test('Galaxy: from any chapter into any other, on the beat or between two, nothi
     } });
   }
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 20), []);
+});
+
+test('Galaxy: every number its shaders read is written: a mark set on each of them is gone after a whole story', function () {
+  // given once and for all; the camera's own matrices are three's to write
+  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv'], MARK = 12345.5;
+  const text = Object.keys(g.parts).map(function (k) { const m = (g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial; return m.vertexShader + m.fragmentShader; }).join('\n');
+  const names = Object.keys(g.u).filter(function (k) { return once.indexOf(k) < 0 && new RegExp('\\b' + k + '\\b').test(text); });
+  assert.ok(names.length > 80, 'found: ' + names.length);
+  const undo: Array<() => void> = [];
+  enter();
+  for (const k of names) {
+    const box = g.u[k], v = box.value;
+    if (typeof v === 'number') { undo.push(function () { if (box.value === MARK) box.value = v; }); box.value = MARK; }
+    else if (!(v instanceof Float32Array)) for (const o of (Array.isArray(v) ? v : [v]) as THREE.Vector3[]) { const was = o.toArray(); undo.push(function () { if (o.toArray()[0] === MARK) o.fromArray(was as [number, number, number]); }); o.fromArray(was.map(function () { return MARK; }) as [number, number, number]); }
+  }
+  play('intro', 32, { len: 32 }); play('groove', 8); play('breakdown', 8); play('build', 32, { len: 32 }); play('drop', 16, { len: 16, drops: 1 }); play('peak', 8, { drops: 1 }); play('outro', 32, { drops: 1 });
+  const left = names.filter(function (k) { return numbers(g.u[k].value).some(function (x) { return x === MARK; }); });
+  undo.forEach(function (f) { f(); });
+  assert.deepEqual(left, []);
+});
+
+test('Galaxy: the whole cloud glows at the end of the intro, and more on a kick and with a voice', function () {
+  const glow = function (over: Partial<AudioFrame>, vocal: number): number { enter(); play('intro', 56, { len: 60, audio: over, story: { vocal } }); return g.u.uCloudGlow.value as number; };
+  const still = glow({ kick: 0 }, 0);
+  assert.ok(still > 0.5, 'it glows: ' + still.toFixed(2));
+  assert.ok(glow({ kick: 1 }, 0) > still + 0.2, 'a kick');
+  assert.ok(glow({ kick: 0 }, 1) > still + 0.2, 'a voice');
+  enter(); play('intro', 4, { len: 60 });
+  assert.ok((g.u.uCloudGlow.value as number) < 0.05, 'cold as it begins');
+});
+
+test('Galaxy: no statement of the scene stands behind a comment on its line, where it would never run', function () {
+  const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'galaxy.ts'), 'utf8').split('\n');
+  const dead = lines.map(function (l, i) { return (i + 1) + ': ' + l.trim(); }).filter(function (l) { return /\/\/.*(\b(u|this|lv|w|s|b)\.\w[\w.]*(\[[^\]]*\])?\s*[-+*]?=[^=]|\.(copy|set|lerp|multiplyScalar)\([^)]*\).*;)/.test(l); });
+  assert.deepEqual(dead, []);
 });

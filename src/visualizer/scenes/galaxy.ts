@@ -2259,7 +2259,8 @@ export class Galaxy implements Scene {
       u.uLit.value = u.uLitFrom.value = this.lit; u.uLitAge.value = 100;
     }
     u.uKickNow.value = a.kick * int1;
-    u.uCloud.value = Math.max(0, (lv.cloud - 0.03) / 0.97); // the last wisps are not worth a march of their own u.uCloudGlow.value = lv.glow * (0.75 + 0.35 * a.kick * int1 + 0.3 * voice);
+    u.uCloud.value = Math.max(0, (lv.cloud - 0.03) / 0.97); // the last wisps are not worth a march of their own
+    u.uCloudGlow.value = lv.glow * (0.75 + 0.35 * a.kick * int1 + 0.3 * voice);
     u.uForm.value = lv.form > 0.998 ? 1 : lv.form;
     u.uBorn.value = lv.born > 1.05 ? 1.1 : lv.born;
     u.uSwirl.value = lv.form * 2.6; u.uFlat.value = mix(1, 0.24, smooth(0, 1, lv.form));
