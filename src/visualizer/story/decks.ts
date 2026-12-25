@@ -7,18 +7,14 @@
 // beat grid) the frame stays as the microphone made it, and the page goes on by the microphone.
 //
 // Who leads: the track whose story is on the screen, and the lead passes when that story is told (passes()):
-//   a mixer reports   to the deck that came on the air after it, at that track's next four-bar line, once the leading
-//                     track is in its outro and the new deck is the tempo master, or the leading deck is off the air or
-//                     stopped. Sooner only on a drop: when the new track's drop begins with both on the air, the lead
-//                     passes on its first beat, with a hard cut
-//   no mixer          the same, but nobody knows what is heard: to a deck that plays when the leading one stops, or that is
-//                     the tempo master, or has played 128 beats, while the leading track is in its outro
+//   a mixer reports   to the deck that came on the air after it, once the leading one is off the air or stopped, at the new
+//                     track's next four-bar line. While both are on the air he is mixing: the old scene stays, whatever chapter
+//                     its track is in (and the new one teases itself, tease()). Sooner only on a drop: when the new track's drop
+//                     begins with both on the air, the lead passes on its first beat, with a hard cut
+//   no mixer          nobody knows what is heard: to a deck that plays when the leading one stops, or that has played 128 beats
+//                     while the leading track is in its outro
 //   nobody            the leading deck is off the air, stopped, or has loaded another track, and no other is on: the
 //                     microphone. Nothing off the air drives the screen
-// The tempo master is the decks' own word: it passes when the DJ presses MASTER on the new deck, or when the old one stops or
-// loads another track (the CDJ-3000's manual, page 67; no fader moves it). So through a blend over an outro the old scene
-// stays until he has gone over to the new track.
-//
 // At most one hand-over per four bars, whatever the faders do. One called off inside its first four bars (the new track
 // pulled out again) is taken back at once: the old scene turns round in its exit.
 //
@@ -75,8 +71,8 @@ export interface Blend {
   free: boolean;
   /** The leading track: its chapter (null: nobody knows it); `gone`: its deck is off the air or stopped. */
   out: { chapter: Chapter | null; gone: boolean };
-  /** The new one: its chapter, the beats since that began, the beats it has played, whether it stands at a four-bar line, and whether its deck is the tempo master. */
-  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean; master: boolean };
+  /** The new one: its chapter, the beats since that began, the beats it has played, and whether it stands at a four-bar line. */
+  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean };
 }
 
 /**
@@ -88,7 +84,7 @@ export function passes(b: Blend): 'line' | 'drop' | null {
   if (!b.free) return null;
   if (b.in.chapter === 'drop' && b.in.beatsIn < 1 && (b.mixer || b.out.gone)) return 'drop';
   const told = b.out.chapter === null || b.out.chapter === 'outro';
-  return b.in.line && (b.out.gone || (told && (b.in.master || (!b.mixer && b.in.played >= BLEND_BEATS)))) ? 'line' : null;
+  return b.in.line && (b.out.gone || (told && !b.mixer && b.in.played >= BLEND_BEATS)) ? 'line' : null;
 }
 
 /**
@@ -265,8 +261,6 @@ function ema(dt: number, tau: number): number { return 1 - Math.exp(-dt / tau); 
 
 /** The deck that came on the air last, of several. */
 function newest(x: Deck, y: Deck): number { return y.since - x.since || Number(y.master) - Number(x.master) || x.n - y.n; }
-/** Which of several follows the leading one: the tempo master (he has gone over to it, whatever came on after it), else the newest. */
-function follows(x: Deck, y: Deck): number { return Number(y.master) - Number(x.master) || newest(x, y); }
 
 // ---- The decks ----
 
@@ -518,7 +512,7 @@ export class Decks {
     if (this.lead) {
       const led = this.lead.deck, since = this.lead.since, gone = led.since !== led.since;
       if (l) l.name = this.nameOf(led); // its data may have come
-      const next = on.filter(function (d) { return d !== led && (gone || d.since >= since); }).sort(follows)[0];
+      const next = on.filter(function (d) { return d !== led && (gone || d.since >= since); }).sort(newest)[0];
       if (!next) {
         if (gone) this.lead = null; // nothing off the air drives the screen
       } else if (gone && !free && this.prior === this.nameOf(next)) {
@@ -530,7 +524,7 @@ export class Decks {
         const s = this.storyOf(next), l0 = this.storyOf(led, led.held ? led.pos : led.told); // where the decks are
         const played = (now - next.since) * next.bpm / 60;
         const ask = (line: boolean): 'line' | 'drop' | null => passes({ mixer, free, out: { chapter: this.ends(led) ? 'outro' : l0 && l0.chapter, gone },
-          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line, master: next.master } });
+          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line } });
         const how = ask(this.lined(next, gone ? now - led.onAt : 0));
         if (how) return to(this.take(next, a, show), how === 'drop');
         // A track held in a loop may never come to its line: then after as long as one is away
@@ -634,7 +628,6 @@ export class Decks {
   /**
    * Which tracks are heard beside the leading one. The next is only one that a mixer calls on the air (a cut on its fader of
    * under RELEASE_SEC is none): without a mixer nobody can tell a track he mixes in from one he listens to in his headphones.
-   * The track that has just led is not the next one, however often its fader goes down and up, unless he goes back to it (MASTER).
    */
   private tease(now: number): void {
     const l = this.lead, x = this.left;
@@ -645,7 +638,7 @@ export class Decks {
       return { low: of(w.low, L.low), mid: of(w.mid, L.mid), high: of(w.high, L.high) };
     };
     const d = !l ? undefined : this.decks.filter((y) => y !== l.deck && y.onAir !== null && now - y.since >= MIXED_SEC && y.since >= (l.deck.since === l.deck.since ? l.since : -Infinity) &&
-      this.nameOf(y) !== this.nameOf(l.deck) && !(x && x.deck === y && x.load === y.load && !y.master)).sort(follows)[0];
+      this.nameOf(y) !== this.nameOf(l.deck)).sort(newest)[0];
     const scene = d ? this.had[this.nameOf(d)] || this.pairs(d) : null;
     this.coming = d && scene ? { key: 'load ' + d.load, scene, heard: true, own: own(d) } : null;
     const there = !!x && x.deck.load === x.load && x.deck.since === x.deck.since;

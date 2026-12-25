@@ -88,12 +88,13 @@ test('focus 3: a blend is one change of scene, called off it is the old one agai
   b.beats(40);
   assert.equal(b.on1, 'Horizon');
   b.left = [];
-  b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(0) });
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(0) }); b.set(1, { onAir: false });
   b.beats(60);
   assert.equal(b.on1, 'Sign');
   assert.deepEqual(b.entered(b.seen.findIndex(function (x) { return x.scene === 'Sign'; })), ['intro', 'groove'], 'its story begins with its own track');
   assert.equal(b.director.prev, null, 'the change is over');
   assert.ok(b.left.length > 60 && b.left.every(function (x) { return x.scene === 'Horizon' && x.story.chapter !== 'intro'; }));
+  b.set(1, { onAir: true });
   b.set(2, { onAir: false });
   b.beats(50);
   assert.equal(b.on1, 'Horizon');
@@ -159,7 +160,7 @@ test('a scene locked by the page\'s address keeps the screen through every hand-
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro') + 2) });
   b.beats(20);
   assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'outro']);
-  b.load(2, track('B'), { playing: true, onAir: true, master: true });
+  b.load(2, track('B'), { playing: true, onAir: true }); b.set(1, { onAir: false });
   b.beats(20);
   assert.deepEqual([b.on1, b.story.chapter], ['Black Hole', 'intro']);
 });
@@ -203,7 +204,7 @@ test('a scene picked with a key stays when the track\'s data comes after it; the
   b.data(1, track('A'));
   b.beats(40);
   assert.deepEqual([b.on1, b.story.source], ['Lattice', 'decks']);
-  b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(2) });
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) }); b.set(1, { onAir: false });
   b.beats(60);
   assert.equal(b.on1, 'Sign');
 });

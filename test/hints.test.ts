@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
-import { FADE, GLSL_HINT, GONE, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
+import { FADE, GLSL_HINT, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
 import { Hint, HintFrame, Scene } from '../src/visualizer/scene';
 import { MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
 import { Chapter } from '../src/visualizer/story';
@@ -62,12 +62,10 @@ class Page extends Booth {
       if (was && Math.abs(s.mix - was.mix) < 0.1 && Math.abs(s.exit - was.exit) < 0.1) assert.ok(Math.abs(s.level - was.level) < 0.03 + 2.1 * Math.max(Math.abs(s.mix - was.mix), Math.abs(s.exit - was.exit)), was.what + ' ' + was.level.toFixed(2) + ' to ' + s.what + ' ' + s.level.toFixed(2) + ' in one frame at ' + s.t.toFixed(1) + ' s');
       // what a hint is told only ever goes one way: a coming one's level up, until it is called off, a leaving one's down from the whole
       if (was && was.what === s.what && s.what.endsWith('leaving')) assert.ok(s.told <= was.told + 1e-9, 'a leaving one comes up again: ' + was.told + ' to ' + s.told);
-      if (s.what.endsWith('leaving') && (!was || was.what !== s.what) && !this.again) assert.ok(s.told > 0.99, 'it begins whole: ' + s.told);
+      if (s.what.endsWith('leaving') && (!was || was.what !== s.what) ) assert.ok(s.told > 0.95, 'it begins whole: ' + s.told);
       was = s;
     }
   }
-  /** (a row in which a hint goes out of the picture and is there again) */
-  again = false;
 }
 const on = { playing: true, onAir: true };
 /** Deck 1 plays track A from this beat, and has the screen; what was shown on the way there does not count. */
@@ -75,25 +73,26 @@ function led(from: number, p = new Page()): Page { p.load(1, track('A'), Object.
 
 interface Evening { name: string; run(p: Page): void; shown: string[]; from?: number; page?: () => Page; }
 const EVENINGS: Evening[] = [
-  { name: 'a mix over the outro: the new scene hints, the scene changes, the old one lingers', from: OUTRO - 24, shown: ['Sign coming', 'Horizon leaving'], run: function (p) {
+  { name: 'a mix over the outro: the new scene hints, the scene changes when the old fader is down, the old one lingers', from: OUTRO - 40, shown: ['Sign coming', 'Horizon leaving'], run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) }));
     p.run(MIXED_SEC - 0.1);
     assert.equal(p.what, '', 'a flick of the fader is no mix');
-    p.beats(GROW + 3);
-    assert.deepEqual([p.what, p.level], ['Sign coming', 1], 'whole after four bars');
+    p.beats(18);
+    assert.ok(p.level > 0.3 && p.level < 0.7, 'half way after four bars: ' + p.level);
+    p.beats(GROW);
+    assert.deepEqual([p.what, p.level], ['Sign coming', 1], 'whole after a phrase');
     p.beats(8);
-    assert.equal(p.director.cur.scene.name, 'Horizon', 'the picture is the old track\'s');
-    p.set(2, { master: true });
-    p.beats(60);
+    assert.equal(p.director.cur.scene.name, 'Horizon', 'both are heard: the picture is the old track\'s');
+    p.set(1, { onAir: false });
+    p.beats(30);
     assert.deepEqual([p.director.cur.scene.name, p.what], ['Sign', 'Horizon leaving']);
-    assert.ok(Math.abs(p.level - REST * REST * (3 - 2 * REST)) < 0.01, 'a rest of it, as long as the old deck is heard: ' + p.level);
-    p.set(1, { playing: false });
-    p.run(RELEASE_SEC); p.beats(GONE + 1);
-    assert.equal(p.what, '');
+    p.beats(FADE);
+    assert.equal(p.what, '', 'gone after a phrase');
   } },
   { name: 'the old scene has a long exit of its own: the coming hint stays through it, then the other lies over what is left', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
     p.scenes[0].moves = { exit: { phrase: { own: 12, under: 'fade' } } };
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(33);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(42);
+    p.set(1, { onAir: false }); p.beats(7);
     const n = p.seen.length;
     p.beats(40);
     const out = p.seen.slice(n).filter(function (s) { return s.leaves === 'Horizon' && s.exit > 0 && s.mix === 0; });
@@ -101,10 +100,10 @@ const EVENINGS: Evening[] = [
   } },
   { name: 'the same, and nobody knows what comes: the old scene\'s own hint comes up as it goes out, over the dark it leaves', shown: ['Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon' }); }, run: function (p) {
     p.scenes[0].moves = { exit: { phrase: { own: 12, under: 'fade' } } };
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(60);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(8); p.set(1, { onAir: false }); p.beats(50);
     const dark = p.seen.filter(function (s) { return s.leaves === 'Horizon' && s.exit > 0.99 && s.mix < 0.1; });
     assert.ok(dark.length > 3 && dark.every(function (s) { return s.level > 0.9; }));
-    assert.ok(p.seen.every(function (s) { return !s.what || s.leaves !== 'Horizon' || s.exit > 0.5; }), 'not over the scene itself');
+    assert.ok(p.seen.every(function (s) { return !s.what || s.leaves !== 'Horizon' || s.exit > 0.7; }), 'not over the scene itself');
   } },
   { name: 'he only listens to the next track in his headphones: none', shown: [], from: OUTRO - 24, run: function (p) {
     p.load(2, track('B'), { playing: true, onAir: false, ms: at(0) }); p.beats(60);
@@ -113,10 +112,10 @@ const EVENINGS: Evening[] = [
     p.set(1, { onAir: null });
     p.load(2, track('B'), { playing: true, onAir: null, ms: at(0) }); p.beats(24);
     assert.equal(p.what, '');
-    p.set(2, { master: true }); p.beats(40);
+    p.set(1, { playing: false }); p.beats(40);
   } },
   { name: 'the mix is called off: the hint goes, the scene stays', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
     p.set(2, { onAir: false }); p.run(RELEASE_SEC - 0.1);
     assert.equal(p.level, 1, 'a cut on the fader is none yet');
     p.run(0.2); p.beats(OFF + 0.5);
@@ -125,100 +124,63 @@ const EVENINGS: Evening[] = [
     assert.equal(p.director.cur.scene.name, 'Horizon');
   } },
   { name: 'cuts on the fader, half a second each: the hint does not flicker', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
     for (let i = 0; i < 8; i++) { p.set(2, { onAir: false }); p.run(0.5); p.set(2, { onAir: true }); p.run(0.5); assert.equal(p.level, 1); }
   } },
   { name: 'another track is loaded on the incoming deck: its hint goes, and the new one\'s comes when it is on the air', shown: ['Sign coming', 'Black Hole coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW);
     p.load(2, track('C'), { playing: false, onAir: true, ms: at(0) }); p.beats(OFF + 0.5);
     assert.equal(p.what, '');
     p.set(2, { playing: true }); p.beats(24);
     assert.deepEqual(p.entered, ['Sign', 'Black Hole']);
   } },
   { name: 'a hot cue on the incoming deck: the hint goes on', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(20);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
     const n = p.seen.length;
     p.cue(2, 70); p.beats(6); p.cue(2, 20); p.beats(6);
     assert.ok(p.seen.slice(n).every(function (s) { return s.level === 1; }));
     assert.deepEqual(p.entered, ['Sign'], 'it did not begin again');
   } },
-  { name: 'a mix on the drop: the hint is gone and the old scene lingers with the cut', shown: ['Sign coming', 'Horizon leaving'], from: DROP + 40, run: function (p) {
+  { name: 'a mix on the drop, both still heard: the old scene lingers with the cut, and a rest of it stays until its fader is down', shown: ['Sign coming', 'Horizon leaving'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(DROP - 20) })); p.beats(20.5);
     assert.equal(p.director.cur.scene.name, 'Sign');
-    p.beats(3);
-    assert.equal(p.what, 'Horizon leaving');
+    p.beats(FADE + 8);
+    assert.ok(p.what === 'Horizon leaving' && Math.abs(p.level - REST * REST * (3 - 2 * REST)) < 0.01, 'a rest of it: ' + p.level);
+    p.set(1, { onAir: false }); p.run(RELEASE_SEC); p.beats(FADE * REST + 1);
+    assert.equal(p.what, '');
   } },
-  { name: 'a mix of a few beats, the old deck stopped at once: a trace before, the fade after', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO, run: function (p) {
+  { name: 'after a drop the old track is cut on its fader and brought back: it is a mix again, and nothing jumps', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming'], from: DROP + 40, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(DROP - 20) })); p.beats(40);
+    p.set(1, { onAir: false }); p.run(3); p.set(1, { onAir: true }); p.beats(20);
+  } },
+  { name: 'a mix of a few beats: a trace before, the fade after', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO, run: function (p) {
     p.beats(2);
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(10) })); p.beats(4);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(8) })); p.beats(4);
     p.set(1, { playing: false }); p.beats(50);
     const top = function (w: string): number { return Math.max(0, ...p.seen.filter(function (s) { return s.what === w; }).map(function (s) { return s.level; })); };
     assert.ok(top('Sign coming') < 0.6 && top('Horizon leaving') > 0.9, 'before ' + top('Sign coming') + ', after ' + top('Horizon leaving'));
   } },
-  { name: 'a blend of three minutes: it holds', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(20);
+  { name: 'a blend of three minutes: it holds, through the old track\'s outro too', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
     const n = p.seen.length;
-    for (let i = 0; i < 6; i++) { p.cue(1, DROP + 40); p.cue(2, 0); p.beats(32); } // (the made-up track is not that long)
+    for (let i = 0; i < 6; i++) { p.cue(1, i % 2 ? OUTRO : DROP + 40); p.cue(2, 0); p.beats(32); } // (the made-up track is not that long)
     assert.ok(p.seen.slice(n).every(function (s) { return s.level === 1; }));
   } },
-  { name: 'the hand-over is called off in the middle of the change: it runs back, and the old scene has no hint over itself', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(33);
-    p.set(2, { onAir: false }); p.beats(40);
+  { name: 'the hand-over is called off in the middle of the change: it runs back, and the old scene has no hint over itself', shown: ['Sign coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(8) })); p.beats(20); p.set(1, { onAir: false }); p.beats(5.5);
+    p.set(1, { onAir: true }); p.set(2, { onAir: false }); p.beats(40);
     assert.deepEqual([p.director.cur.scene.name, p.what], ['Horizon', '']);
   } },
-  { name: 'the new track is pulled out soon after the change, and he goes back to the old one', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming', 'Sign leaving'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(41);
-    assert.equal(p.director.cur.scene.name, 'Sign');
-    p.beats(5);
-    p.set(2, { onAir: false }); p.set(1, { master: true }); p.beats(40);
-    assert.deepEqual([p.director.cur.scene.name, p.what], ['Horizon', '']);
-  } },
-  { name: 'the next track mixed in while the last one still lingers: the coming one first, the other is not taken up again', shown: ['Sign coming', 'Horizon leaving', 'Black Hole coming'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(56);
+  { name: 'the next track mixed in while the last one still lingers: the coming one has the turn, and the other has only its own time', shown: ['Sign coming', 'Horizon leaving', 'Black Hole coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(8); p.set(1, { onAir: false }); p.beats(24);
     assert.equal(p.what, 'Horizon leaving');
-    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(30);
+    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(40);
     assert.equal(p.what, 'Black Hole coming');
     p.set(3, { onAir: false }); p.run(RELEASE_SEC + 0.1); p.beats(20);
     assert.equal(p.what, '', 'what was over is over');
   } },
-  { name: 'the old track is cut on its fader and brought back, again and again: it is not coming, and its hint only falls', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
-    for (const sec of [1.5, 3, 4]) { p.set(1, { onAir: false }); p.run(sec); p.set(1, { onAir: true }); p.beats(6); }
-    p.cue(1, OUTRO); p.beats(40);
-    assert.equal(p.director.cur.scene.name, 'Sign');
-    assert.ok(p.seen.slice(-60).every(function (s) { return s.what !== 'Horizon coming'; }));
-  } },
-  { name: 'he goes back to the old track (MASTER on it again): then it is coming', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
-    p.set(1, { onAir: false }); p.run(3); p.beats(30);
-    p.cue(1, 40); p.set(1, { onAir: true, master: true }); p.beats(24);
-  } },
-  { name: 'the network drops out for a moment after the change: the same', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
-    p.alive = false; p.run(1.5); p.alive = true; p.beats(30);
-  } },
-  { name: 'a third deck comes on as the lead passes: its hint has the turn, and the old one\'s is not made up for later', shown: ['Sign coming', 'Black Hole coming'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(31);
-    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(50);
-    p.set(1, { playing: false }); p.beats(10);
-    p.set(3, { onAir: false }); p.beats(30);
-    assert.equal(p.director.cur.scene.name, 'Sign');
-  } },
-  { name: 'three decks: the hint and the scene are the tempo master\'s, whatever came on after it', shown: ['Sign coming', 'Black Hole coming', 'Sign coming', 'Black Hole coming'], from: OUTRO - 60, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(16);
-    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(20);
-    assert.equal(p.what, 'Black Hole coming');
-    p.set(2, { master: true }); p.beats(60);
-    assert.equal(p.director.cur.scene.name, 'Sign');
-    p.set(3, { onAir: false }); p.beats(1);
-  } },
-  { name: 'the lead passes under a lock: when it lets go, the locked scene\'s hint is not made up for', shown: ['Sign coming'], from: OUTRO - 20, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(14);
-    p.director.lock(p.scenes[0], false); p.set(2, { master: true }); p.beats(40);
-    p.director.lock(null, false); p.director.jump(1, p.a); p.beats(20);
-  } },
   { name: 'both tracks have the same scene: it does not hint over itself', shown: [], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'horizon' }); }, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(70);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(20); p.set(1, { onAir: false }); p.beats(50);
     assert.equal(p.director.cur.scene.name, 'Horizon');
     assert.deepEqual(p.entered, [], 'nor is one made ready');
   } },
@@ -227,14 +189,14 @@ const EVENINGS: Evening[] = [
     p.load(2, track('A'), Object.assign({}, on, { ms: at(DROP + 40) })); p.beats(24);
     assert.equal(p.director.cur.scene.name, 'Lattice');
   } },
-  { name: 'the old deck has another track, one with no scene of its own: the old scene\'s hint goes with its track', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' }); }, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(50);
+  { name: 'after a drop the old deck gets another track, one with no scene of its own: the old scene\'s hint goes with its track', shown: ['Sign coming', 'Horizon leaving'], from: DROP + 40, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(DROP - 20) })); p.beats(20.5 + FADE + 4);
     assert.equal(p.what, 'Horizon leaving');
-    p.load(1, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(GONE + 1);
+    p.load(1, track('D'), Object.assign({}, on, { ms: at(0) })); p.beats(FADE * REST + 2);
     assert.equal(p.what, '');
   } },
   { name: 'a track with no scene of its own: nobody knows which one comes, so none before; the old one lingers after', shown: ['Horizon leaving'], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon' }); }, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(60);
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(20); p.set(1, { onAir: false }); p.beats(30);
   } },
   { name: 'the next track\'s data comes late: its hint begins with it', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
     p.load(2, null, Object.assign({}, on, { ms: at(0) })); p.beats(20);
@@ -245,18 +207,18 @@ const EVENINGS: Evening[] = [
     p.director.markBroken(p.scenes[1], p.a);
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
   } },
-  { name: 'a scene locked with a key: the next one will not come, and does not hint', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
-    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
-    p.director.lock(p.scenes[3], false); p.beats(OFF + 0.5);
-    assert.deepEqual([p.what, p.director.cur.scene.name], ['', 'Lattice']);
-    p.beats(24);
-    assert.equal(p.what, '');
+  { name: 'a scene locked with a key: the next one will not come, and does not hint; nor is the locked one\'s hint made up for later', shown: ['Sign coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(20);
+    p.director.lock(p.scenes[0], false); p.beats(OFF + 0.5);
+    assert.deepEqual([p.what, p.director.cur.scene.name], ['', 'Horizon']);
+    p.set(1, { onAir: false }); p.beats(40);
+    p.director.lock(null, false); p.director.jump(1, p.a); p.beats(20);
   } },
   { name: 'the cable comes out while a hint shows: it goes; back again, it comes again', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(24);
     p.alive = false; p.run(1); p.beats(OFF + 0.5);
     assert.equal(p.what, '');
-    p.alive = true; p.beats(40);
+    p.alive = true; p.beats(GROW + 8);
     assert.deepEqual([p.what, p.level], ['Sign coming', 1]);
   } },
   { name: 'the first track of the night, and the last: none', shown: [], from: 20, run: function (p) {
@@ -266,11 +228,11 @@ const EVENINGS: Evening[] = [
   { name: 'a hint that throws: it is not shown again, its scene comes all the same', shown: [], from: OUTRO - 20, run: function (p) {
     p.bad = 'Sign';
     const e = console.error; console.error = function () { /* */ };
-    try { p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(30); } finally { console.error = e; }
+    try { p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(30); } finally { console.error = e; }
     assert.deepEqual([p.hints.silent, p.entered], [['Sign'], ['Sign']]);
     p.seen.length = 0;
     p.scenes[0].hint = undefined; // (the other end is not this row's)
-    p.beats(30);
+    p.set(1, { onAir: false }); p.beats(30);
     assert.equal(p.director.cur.scene.name, 'Sign');
   } },
 ];
@@ -301,7 +263,7 @@ test('hints: a hint hears its own track while the other one leads', function () 
   assert.ok(w.low.length > 0);
 });
 
-test('hints: the lengths are the ones agreed with the design', function () { assert.deepEqual([GROW, FADE, REST, OFF, GONE, MIXED_SEC], [16, 32, 0.35, 4, 8, 1]); });
+test('hints: the lengths are the ones Afik was told: phrases of 32 beats', function () { assert.deepEqual([GROW, FADE, REST, OFF, MIXED_SEC], [32, 32, 0.35, 4, 1]); });
 
 test('hints: the opening page names a scene whose hint would not run, beside the ones that will not play', function () {
   const r = { done: true, ready: 23, dropped: 1, total: 24, fetching: [], left: ['X (it would not run)'] };

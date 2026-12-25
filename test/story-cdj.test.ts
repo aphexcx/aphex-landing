@@ -72,8 +72,9 @@ test('the decks\' network drops out for a while in a blend: the same track leads
     const { r, decks } = rig(first('outro'), 0);
     decks[1].playing = decks[1].onAir = false;
     r.run(12);
-    decks[1].playing = decks[1].onAir = decks[1].master = true;
+    decks[1].playing = decks[1].onAir = true; decks[0].onAir = false;
     r.run(22);
+    decks[0].onAir = true;
     assert.equal(r.director.cur.scene.name, 'Sign');
     const n = r.log.length;
     decks[0].link = decks[1].link = false;
@@ -128,8 +129,8 @@ test('a track mixed in on a loop brings its scene, also when the loop holds none
     const { r, decks: [, b] } = rig(first('outro'), from);
     b.onAir = b.playing = false;
     r.run(12);
-    b.loop = [ms(from), ms(from + len)]; b.playing = b.onAir = b.master = true;
-    r.run(9);
+    b.loop = [ms(from), ms(from + len)]; b.playing = b.onAir = true; r.cdjs[0].onAir = false;
+    r.run(12);
     assert.equal(r.director.cur.scene.name, 'Sign', 'a loop of ' + len + ' from ' + from);
   }
 });
@@ -149,7 +150,7 @@ test('the network drops out just before the lead was to pass: it still passes, w
     const { r, decks } = rig(first('outro') + 1, 2);
     decks[1].playing = decks[1].onAir = false;
     r.run(9);
-    decks[1].playing = decks[1].onAir = decks[1].master = true;
+    decks[1].playing = decks[1].onAir = true; decks[0].onAir = false;
     r.run(1);
     assert.equal(r.director.cur.scene.name, 'Horizon', 'deck 2 is not at its line yet');
     decks[0].link = decks[1].link = false;

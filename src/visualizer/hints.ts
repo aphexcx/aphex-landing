@@ -3,7 +3,7 @@
 //   coming    its track is on the air and does not lead yet: the hint grows over GROW beats and holds. As the scene itself
 //             comes into the picture it goes out
 //   leaving   the track that has just led: its scene is gone from the picture and lingers as its hint, less and less over
-//             FADE beats, a REST of it for as long as its deck is heard, and then it goes out
+//             FADE beats (where its deck is still heard, after a mix on a drop, a REST of it stays until it is not)
 //
 // One hint at a time, the coming one first: another one waits until the one before it has gone out. Which tracks are heard
 // is decks.ts's to say (Tease). With the microphone alone nobody knows what comes, and there is no hint.
@@ -16,18 +16,17 @@ import { AudioFrame } from './audio';
 import { Colors, Hint, HintFrame, Scene, U } from './scene';
 import { Tease } from './story/decks';
 
-/** A coming hint is whole after so many beats on the air. */
-export const GROW = 16;
-/** A leaving one falls over so many beats, to this share of it, and holds that while its deck is heard. */
+/** A coming hint is whole after so many beats on the air: a phrase. */
+export const GROW = 32;
+/** A leaving one falls to nothing over so many beats from when its scene is gone; while its deck is still heard it stops at this share. */
 export const FADE = 32;
 export const REST = 0.35;
 /** The share of a scene's own exit in which it leaves the picture for good. */
 const LAST = 0.4;
 /** One that begins when its scene is gone from the picture already comes up over so many beats. */
 export const RISE = 2;
-/** A coming one that is called off goes out over so many beats; a leaving one whose deck is not heard any more over these. */
+/** A coming one that is called off goes out over so many beats. */
 export const OFF = 4;
-export const GONE = 8;
 
 /** What the hints need of the director. */
 export interface Screen {
@@ -53,9 +52,7 @@ export class Hints {
   private rise = 1;        // how far a leaving one has come up
   private t = 0;
   private beats = 0;
-  private gone = 0;        // beats since the leaving scene went out of the picture
-  private played = '';     // the last leaving one: it plays once
-  private late = { key: '', beats: 0 };   // for how long the leaving scene has been gone while its hint had to wait
+  private last = { key: '', level: 0 };   // the scene that has left, and what is left of its hint, also while another one has the turn
   private broken = new Set<Hint>();
   /** The scenes whose hint would not run (the opening page names them). */
   readonly silent: string[] = [];
@@ -71,23 +68,18 @@ export class Hints {
       const s = t ? screen.named(t.scene) : undefined;
       return t && s && s.hint && !this.broken.has(s.hint) ? { scene: s, hint: s.hint, side, key: t.key } : null;
     };
-    // Whether a leaving one may begin: not where the hand-over took no scene off the screen (a lock, the same scene, one that was
-    // called back), and not long after its scene, when it had to wait for a coming one: nobody knows then what it means
-    const left = leaving ? screen.named(leaving.scene) : undefined;
-    if (leaving && leaving.key !== this.late.key) {
-      this.late = { key: leaving.key, beats: 0 };
-      if (!left || !screen.prev || screen.prev.scene !== left) this.played = leaving.key;
-    } else if (leaving && left && share(left) <= 0 && (this.late.beats += beats) > GONE) this.played = leaving.key;
+    // What is left of a leaving one: it falls from when its scene is gone, and never comes up again. There is none where the
+    // hand-over took no scene off the screen (a lock, the same scene, one that was called back)
+    const left = leaving ? screen.named(leaving.scene) : undefined, last = this.last;
+    if (leaving && leaving.key !== last.key) this.last = { key: leaving.key, level: left && screen.prev && screen.prev.scene === left ? 1 : 0 };
+    else if (leaving && left && share(left) <= 0) last.level = Math.min(last.level, Math.max(leaving.heard ? REST : 0, last.level - beats / FADE));
 
     let on = this.on;
     let want = screen.follows ? of(coming, 'coming') : null;
     if (want && share(want.scene) > 0) want = null;                                     // it is on the screen already
     // its track leads now, and the picture has not changed yet: it stays until the scene comes in
     if (!want && on && on.side === 'coming' && screen.prev && on.scene === screen.cur.scene && screen.mix < 0.5) want = on;
-    if (!want) {
-      const l = of(leaving, 'leaving');
-      if (l && (l.key !== this.played || (on && on.key === l.key))) want = l;
-    }
+    if (!want && this.last.level > 0) want = of(leaving, 'leaving');
     if (on && (!want || want.scene !== on.scene || (want.key !== on.key && want.side === on.side))) {
       // called off, or another one's turn; at once when its scene has the picture, where it is not seen
       this.level -= share(on.scene) >= 0.5 ? 1 : beats / OFF;
@@ -95,23 +87,13 @@ export class Hints {
     }
     if (want && (!on || on.scene === want.scene)) {
       if (!on) {
-        this.t = this.beats = this.gone = 0;
-        this.level = want.side === 'leaving' ? 1 : 0;
+        this.t = this.beats = this.level = 0;
         // (as a rule it comes up as its scene goes; the scene may have gone out by its own exit, while the coming hint was still there)
         this.rise = want.side === 'leaving' && share(want.scene) < 0.5 ? 0 : 1;
         if (!this.run(want.hint, want.scene, function () { want!.hint.enter(); })) { this.on = null; this.now = null; return; }
       }
-      if (want.side === 'leaving') this.played = want.key;
-      if (on && on.side !== want.side) this.gone = 0;
+      this.level = want.side === 'coming' ? Math.min(1, this.level + beats / GROW) : on ? Math.min(this.level, this.last.level) : this.last.level;
       on = this.on = want;
-      if (on.side === 'coming') this.level = Math.min(1, this.level + beats / GROW);
-      else {
-        if (share(on.scene) <= 0) { // it fades from when its scene is gone, however soon the deck was stopped; and it never comes up again
-          this.gone += beats;
-          this.level = Math.min(this.level, Math.max(leaving!.heard ? 1 - (1 - REST) * clamp01(this.gone / FADE) : 0, this.level - beats / GONE));
-        }
-        if (this.level <= 0) on = this.on = null;
-      }
     }
     if (!on) { this.now = null; this.level = 0; return; }
     this.t += a.dt;

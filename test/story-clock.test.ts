@@ -236,6 +236,7 @@ for (const r of COMES_IN) for (const late of [0, 0.17]) test('decks: a scene tha
     if (was && !s.entered) assert.ok(s.p >= was.p && s.beatsIn >= was.beatsIn, 'forward only');
     if (s.chapter === 'intro') {
       if (!was) assert.ok(s.p < 0.01 && s.beatsIn < 0.1, 'it begins at its beginning: p ' + s.p);
+      if (!was && r.at < 48) assert.ok(Math.abs(s.beatsLeft! - (64 - r.at)) < 0.3, 'and lasts as long as the track\'s: ' + s.beatsLeft);
       assert.ok(Math.abs(s.beatsIn / (s.beatsIn + s.beatsLeft!) - s.p) < 0.03, 'p, the beats in and the beats left are of one intro: ' + s.p + ', ' + s.beatsIn + ' and ' + s.beatsLeft);
     } else if (was && was.chapter === 'intro') assert.ok(was.p > 0.95, 'and is told to its end: ' + was.p);
     was = s;

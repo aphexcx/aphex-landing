@@ -104,9 +104,10 @@ test('orders: two decks are found again in a blend, whichever is known first: th
   for (const o of some) for (const p of some.filter(function (_, i) { return i % 14 === 0; })) for (const how of ['drop', 'outro']) {
     const b = booth();
     b.load(1, track('A'), { playing: true, onAir: true, ms: at(how === 'drop' ? start('drop') + 18 : start('outro') - 60) }); b.run(5);
-    b.load(2, track('B'), { playing: true, onAir: true, master: how === 'outro', ms: at(how === 'drop' ? start('drop') - 40 : 2) }); b.run(1);
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(how === 'drop' ? start('drop') - 40 : 2) }); b.run(1);
     found(b, 3, [o, p], [track('A'), track('B')]);
-    b.beats(how === 'drop' ? 34 : 66);
+    b.beats(how === 'drop' ? 34 : 30);
+    if (how === 'outro') { b.set(1, { onAir: false }); b.beats(24); }
     assert.deepEqual(tos(b), ['horizon', 'sign'], how + ', deck 1: ' + word(o) + '; deck 2: ' + word(p));
     if (how === 'drop') assert.equal(b.calls[1].drop, true);
   }
