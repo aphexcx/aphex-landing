@@ -225,6 +225,47 @@ test('Flythrough: a visit that began 0.4 beat later shows the same picture at th
   }
 });
 
+test('Flythrough: in a build too, a visit that began later shows the same camera at the same live beat (its roll among the gates is on the music\'s phrase)', function () {
+  // entered at two places of the same build, 26 beats in all, then met at the same live beats
+  const run = function (from: number): number[][] {
+    const s = new Flythrough(), seen: number[][] = [];
+    s.enter();
+    s.resize(1920, 1080);
+    const n = Math.round((46 - from) / (DT * BPM / 60));
+    for (let i = 0; i <= n; i++) {
+      const pos = 46 - (n - i) * DT * BPM / 60;
+      s.update(Object.assign({ audio: audio(pos, 0.6), t: i * DT, beats: pos - from, travel: pos - from, dt: DT, colors: colors(), variant: 0, story: told('build', pos - 20, 32) }, AT_REST));
+      if (n - i < 120) seen.push(s.camera.quaternion.toArray());
+    }
+    return seen;
+  };
+  const a = run(36), b = run(36.4), c = run(41.7);
+  let worst = 0;
+  a.forEach(function (q, i) { q.forEach(function (v, k) { worst = Math.max(worst, Math.abs(v - b[i][k]), Math.abs(v - c[i][k])); }); });
+  assert.equal(a.length, 120);
+  assert.ok(worst < 1e-4, 'the camera differs by ' + worst.toFixed(4));
+});
+
+test('Flythrough: a loop of a build\'s last beats, or a step of the music\'s clock, does not jerk the camera\'s roll', function () {
+  const roll = new THREE.Euler(0, 0, 0, 'YXZ');
+  for (const back of [1, 2, 4, 7.3]) {
+    const s = new Flythrough();
+    s.enter();
+    s.resize(1920, 1080);
+    let live = 28, last = NaN, worst = 0;
+    for (let i = 0; i < 900; i++) {
+      live += DT * BPM / 60;
+      if (live >= 40) live -= back;            // the deck's loop: the music's beat and the story go back with it
+      s.update(Object.assign({ audio: audio(live, 0.6, { time: i * DT }), t: i * DT, beats: i * DT, travel: i * DT, dt: DT, colors: colors(), variant: 0, story: told('build', live - 9, 32) }, AT_REST));
+      roll.setFromQuaternion(s.camera.quaternion, 'YXZ');
+      const swing = roll.z;
+      if (i > 0) worst = Math.max(worst, Math.abs(swing - last));
+      last = swing;
+    }
+    assert.ok(worst < 0.012, 'looping ' + back + ' beats: the roll steps by ' + worst.toFixed(4) + ' in one frame');
+  }
+});
+
 // ---- 3b. Every way the travel leaves the music's clock and comes back --------------------------
 const GLIDE_MAX = 2.5;     // the fastest the travel may move, gates a beat (one a beat is normal); the drop's snap aside
 const REJOIN_BEATS = 32;   // back on the clock within this many beats of the road's return
@@ -403,11 +444,11 @@ test('Flythrough: the sparks of a landing reach the screen at 126 to 150 BPM, ah
 });
 
 // ---- 3d. The story ----------------------------------------------------------------------------
-/** Plays chapters one after another at `bpm`; `each` sees every frame. The kick's frame lands anywhere in the beat. */
+/** Plays chapters one after another at `bpm`; `each` sees every frame, the first at the music's beat `begin`. The kick's frame lands anywhere in the beat. */
 function tell(s: Flythrough, bpm: number, rows: Array<{ ch: Chapter; beats: number; drops?: number; from?: number; mic?: boolean; len?: number }>,
-  each: (x: { pos: number; ch: Chapter; inside: number; row: number; first: boolean }) => void, sound: (ch: Chapter, p: number) => number = level): void {
+  each: (x: { pos: number; ch: Chapter; inside: number; row: number; first: boolean }) => void, sound: (ch: Chapter, p: number) => number = level, begin = 0): void {
   const step = bpm * DT / 60;
-  let pos = 0, prev: Chapter | null = null;
+  let pos = begin, prev: Chapter | null = null;
   rows.forEach(function (r, row) {
     const at = r.from || 0, start = pos;
     for (let i = 0; pos < start + r.beats - 1e-9; i++, pos += step) {
@@ -608,19 +649,35 @@ test('Flythrough: nothing that shows switches in one frame, at any change of cha
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 14), [], bad.length + ' in all');
 });
 
-test('Flythrough: the lamps over the start line come on one by one, each on a beat, whatever the intro\'s length', function () {
-  for (const len of [16, 32, 44, 61]) {
-    const s = new Flythrough();
-    s.enter();
-    const at: number[] = [];
-    let last = 0;
-    tell(s, 145, [{ ch: 'intro', beats: len }], function (x) {
-      const n = (s as unknown as { lampsTo: number }).lampsTo;
-      if (n !== last) { assert.equal(n, last + 1, 'one at a time in an intro of ' + len); at.push(x.pos); }
-      last = n;
-    });
-    assert.equal(at.length, 5, len + ' beats: ' + at.length + ' lamps');
-    assert.deepEqual(at.filter(function (p) { return gmod(p + 1e-9, 1) > 145 * DT / 60 + 1e-6; }), [], 'off the beat in an intro of ' + len);
+/** The beats of the music on which more lamps are told to light. */
+function lampsLit(begin: number, rows: Parameters<typeof tell>[2]): Array<{ pos: number; row: number; from: number; to: number }> {
+  const s = new Flythrough();
+  s.enter();
+  const at: Array<{ pos: number; row: number; from: number; to: number }> = [];
+  let last = 0;
+  tell(s, 145, rows, function (x) {
+    const n = (s as unknown as { lampsTo: number }).lampsTo;
+    if (n > last) at.push({ pos: x.pos, row: x.row, from: last, to: n });
+    last = n;
+  }, level, begin);
+  return at;
+}
+const offBeat = function (x: { pos: number }): boolean { return gmod(x.pos + 1e-9, 1) > 145 * DT / 60 + 1e-6; };
+test('Flythrough: the lamps over the start line come on one by one, each on a beat of the music, whatever the intro\'s length and wherever between two beats it starts', function () {
+  for (const len of [16, 32, 44, 61]) for (const begin of [0, 3.3, 7.62]) {
+    const at = lampsLit(begin, [{ ch: 'intro', beats: len }]);
+    const tag = 'an intro of ' + len + ' from beat ' + begin;
+    assert.equal(at.length, 5, tag + ': ' + at.length + ' lamps');
+    assert.deepEqual(at.filter(function (x) { return x.to !== x.from + 1; }), [], tag + ': one at a time');
+    assert.deepEqual(at.filter(offBeat), [], tag + ': off the beat');
+  }
+});
+
+test('Flythrough: a deck cued back into the intro while the start line still stands lights its lamps on a beat too', function () {
+  for (const begin of [0, 0.41]) {
+    const at = lampsLit(begin, [{ ch: 'intro', beats: 20, len: 32 }, { ch: 'groove', beats: 0.77 }, { ch: 'intro', beats: 10, from: 19.3, len: 32 }]);
+    assert.ok(at.some(function (x) { return x.row === 2; }), 'they come on again');
+    assert.deepEqual(at.filter(offBeat), [], 'off the beat');
   }
 });
 

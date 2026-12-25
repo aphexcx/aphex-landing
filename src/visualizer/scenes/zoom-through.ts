@@ -258,7 +258,7 @@ uniform vec4 uBody;      // x: how far the letters are filled with light, y: the
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
 uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: how much of the hit is still let through (its own exit takes it)
-uniform float uRing;     // the drop's ring of light: beats since the last one began, on the music's beat
+uniform vec2 uRing;      // the drop's ring of light: x: beats since the last one began, y: how strong it began
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
 const float S = 6.0;
@@ -975,8 +975,8 @@ void main() {
     col += mix(mix(uColA, vec3(1.0), 0.45), neon(uColB) * 0.6, 0.45 * smoothstep(0.1, 1.0, rl)) * uCore.z * uFall.w * (1.0 - 0.93 * giant * (1.0 - ignite));
     // a ring of light running out over the hall
     // (a softer one follows on the first beat of each of the drop's bars)
-    float bb = uRing, rr = 0.12 + 0.62 * bb;
-    col += even(neon(uColB)) * exp(-sq((rl - rr) / (0.03 + 0.05 * bb))) * (b < 4.0 ? 0.55 : 0.22) * exp(-0.9 * bb) * smoothstep(0.0, 0.15, bb) * (1.0 - 0.8 * giant) * uFall.w;
+    float bb = uRing.x, rr = 0.12 + 0.62 * bb;
+    col += even(neon(uColB)) * exp(-sq((rl - rr) / (0.03 + 0.05 * bb))) * uRing.y * exp(-0.9 * bb) * smoothstep(0.0, 0.15, bb) * (1.0 - 0.8 * giant) * uFall.w;
     float ang = rl > 1e-6 ? atan(dp.y, dp.x) / TAU + 0.5 : 0.0;
     for (int l = 0; l < 3; l++) {
       float n = 46.0 + 31.0 * float(l);
@@ -1145,7 +1145,7 @@ class ZoomThrough extends ShaderScene {
     uHall: { value: new THREE.Vector4() },
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
     uLad: { value: new THREE.Vector4() },
-    uRing: { value: 0 },
+    uRing: { value: new THREE.Vector2(99, 0) },
     uBody: { value: new THREE.Vector4(0.3, 0, 1, 1) },
     uForm: { value: 0 },
     uSpin: { value: 0 },
@@ -1202,6 +1202,8 @@ class ZoomThrough extends ShaderScene {
   /** Which phrase since the drop: 0 the drop itself. It only rises: a loop over a phrase line does not turn it back and forth. */
   private nth = 0;
   private nthSoon = 0;
+  /** Which bar of the drop the last ring of light was for. */
+  private ringBar = 0;
   /** Beats since the last burst (99: none that is still seen). */
   private hit = 99;
 
@@ -1230,6 +1232,7 @@ class ZoomThrough extends ShaderScene {
     this.climb = 0; this.flow = 0; this.speed = 0; this.hit = 99;
     this.form = 0; this.built = 1; this.spin = 0; this.beamAng = 0; this.nth = 0; this.nthSoon = 0;
     this.stand = NaN; this.lock = null;
+    this.u.uRing.value.set(99, 0); this.ringBar = 0;
     this.fresh = true;
   }
 
@@ -1339,11 +1342,11 @@ class ZoomThrough extends ShaderScene {
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
     this.u.uBody.value.set(o.solid, o.fire, o.far, Math.min(1, Math.max(0.5, 1080 / Math.max(1, U.uRes.value.y))));
-    this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 16 ? hit : 99);
-    this.u.uRing.value = inn < 4 ? hit : inn % 4;
+    this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 20 ? hit : 99);
+    this.ring(st, inn, db, bang);
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
     this.flow = (this.flow + db * 0.25) % 2; // (its wheels turn two ways, one and one: it repeats every two planes)
-    this.build(st, after, db);
+    this.build(st, after, db, bang);
     const turned = this.spin + 0.5 * PUSH * inten * shove(phase);
     this.u.uForm.value = this.form;
     this.u.uSpin.value = turned * Math.PI / 12 % (Math.PI / 3);
@@ -1377,10 +1380,22 @@ class ZoomThrough extends ShaderScene {
     return next && this.nth >= 2 && this.nth % 2 === 0;
   }
 
+  /**
+   * The drop's rings of light: one with the burst, a softer one on the first beat of each bar that follows. Once begun
+   * a ring dies away by itself, whatever the music and the story do meanwhile: the next one waits until it is out of sight (three beats, also on a 4:1 screen).
+   */
+  private ring(st: Readonly<Story>, inn: number, db: number, bang: boolean): void {
+    const r = this.u.uRing.value, bar = Math.floor(inn / 4);
+    r.x = Math.min(99, r.x + db);
+    if (bang) r.set(this.hit, 0.55);
+    else if (st.chapter === 'drop' && inn < 16 && bar > this.ringBar && r.x >= 3) r.set(inn % 4, 0.22);
+    this.ringBar = st.chapter === 'drop' ? bar : 99;
+  }
+
   /** The hall is built another way every phrase after a drop (and begins another way after each): it goes dark for the last half beat, then comes up ring by ring. */
-  private build(st: Readonly<Story>, after: boolean, db: number): void {
+  private build(st: Readonly<Story>, after: boolean, db: number, bang: boolean): void {
     const want = after ? (Math.max(0, (st.drops || 1) - 1) + this.nthSoon) % 3 : this.form;
-    if (this.fresh || this.hit === 0) { this.form = want; this.built = 1; }
+    if (this.fresh || bang) { this.form = want; this.built = 1; }
     if (want !== this.form) {
       this.built -= 2.4 * db;
       if (this.built <= 0) { this.built = 0; this.form = want; }
@@ -1397,11 +1412,11 @@ class ZoomThrough extends ShaderScene {
     if (st.chapter === 'groove') {
       const now = fallAt(beat, push);
       if (this.fresh) this.lock = { ahead: 0, rest: 0, age: 0 };
-      else if (!this.lock || jumped) { // on from where it is: less than a logo to make up, forwards
+      else if (!this.lock || jumped) { // on from where it is: less than a logo to make up, forwards (or a tenth to wait for, over twice the time: never back)
         const ahead = Math.ceil(was - now - 0.1);
         this.lock = { ahead, rest: was - now - ahead, age: 0 };
       } else this.lock.age += db;
-      this.fall = now + this.lock.ahead + this.lock.rest * (1 - smooth(this.lock.age / 8));
+      this.fall = now + this.lock.ahead + this.lock.rest * (1 - smooth(this.lock.age / (this.lock.rest > 0 ? 16 : 8)));
     } else {
       const surge = o.rate * 0.6 * push * shove(phase);
       if (this.fresh) this.base = 0;

@@ -1286,11 +1286,13 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const BUILT_FS = WORLD + /* glsl */ `
-uniform vec4 uPaint;     // x neon edges, y windows, z its own light, w heat
+uniform vec4 uPaint;     // x neon edges, y windows, z its own light, w how much of it is there
 varying vec3 vN, vW;
 varying vec2 vU;
 varying float vPart;
 void main() {
+  // it goes grain by grain (an even noise), so that it stays a solid: in the mirror, and for all that is behind it
+  if (uPaint.w < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= uPaint.w) discard;
   vec3 V = vW - cameraPosition;
   float dist = length(V);
   V /= dist;
@@ -1597,6 +1599,25 @@ function toriiGeometry(): THREE.BufferGeometry {
   return join([[post(-4.5), 0], [post(4.5), 0], [foot(-4.5), 0], [foot(4.5), 0], [beam(11.2, 0.62, 0.5, 0, 7.1), 0], [beam(0.7, 1.3, 0.3, 0, 8.1), 0],
     [beam(12.6, 0.5, 0.8, 0, 9.0, 0, 0.35), 0], [beam(13.8, 0.55, 1.15, 0, 9.55, 0, 0.6), 0]]);
 }
+/**
+ * How much of a torii is there, 0..1: all of it while the word is seen free, through it or past it, and nothing of it
+ * before it would lie across the word. `eye` is the camera, `word` the word's four corners, both in the torii's own units.
+ */
+function clearOf(eye: THREE.Vector3, word: THREE.Vector3[]): number {
+  let l = 1e9, r = -1e9, b = 1e9, t = -1e9, off = 1e9;
+  for (const q of word) {
+    const d = eye.z - q.z, far = (eye.z + 0.58) / d, near = (eye.z - 0.58) / d; // where the sight line goes in and comes out
+    if (far < 0) return 1; // it is behind us
+    off = Math.min(off, near);
+    for (const k of [clamp01(near), clamp01(far)]) {
+      const x = eye.x + (q.x - eye.x) * k, y = eye.y + (q.y - eye.y) * k;
+      l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y);
+    }
+  }
+  const through = Math.min(l + 3.84, 3.84 - r, 6.79 - t), past = Math.max(l - 6.9, -6.9 - r, b - 10.4);
+  // it begins to go with some room left: little where the posts stand close round the word, more the nearer it is to us
+  return Math.max(ramp(Math.max(through, past), -0.1, 0.05 + 2.5 * (1 - clamp01(off))), ramp(off, 1, 1.01)); // over 1: it stands behind the word
+}
 /** A five-storeyed pagoda on its mound. */
 function pagodaGeometry(): THREE.BufferGeometry {
   const parts: Array<[THREE.BufferGeometry, number]> = [];
@@ -1768,9 +1789,9 @@ export class CyberFuji extends Base {
   private torii: THREE.Mesh;
   private ventY = 0;
   private hullU = { value: 1.7 };
-  private gateU = v4(1, 0, 1, 0);
-  private toriiU = v4(0.6, 0, 1, 0);
-  private pagodaU = v4(0.3, 1, 1, 0);
+  private gateU = [v4(1, 0, 1, 1), v4(1, 0, 1, 1)];
+  private toriiU = v4(0.6, 0, 1, 1);
+  private pagodaU = v4(0.3, 1, 1, 1);
   private craneU = v4(0, 0, 1, 0);
   private branch = new THREE.Group();
   private branchK = { value: 0 };
@@ -1791,6 +1812,8 @@ export class CyberFuji extends Base {
   private into = { x: 0, v: 0 };
   private lastT = 0;
   private lookAt = new THREE.Vector3();
+  private eye = new THREE.Vector3();
+  private corners = [0, 1, 2, 3].map(function () { return new THREE.Vector3(); });
 
   constructor() {
     super();
@@ -1843,10 +1866,10 @@ export class CyberFuji extends Base {
 
     // ---- what people built ----
     const gate = toriiGeometry();
-    for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }); g.scale.set(2.15, 1.75, 1.6); g.userData = { x: 0, run: 0 }; this.gates.push(g); } // the logo fits between their posts
+    for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU[i] }); g.scale.set(2.15, 1.75, 1.6); g.userData = { x: 0, run: 0, on: 0 }; this.gates.push(g); } // the logo fits between their posts
     this.torii = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.toriiU });
     this.torii.scale.setScalar(0.72);
-    this.torii.position.set(11, 0, -27); // every view of the lake is from its left, and so is the way over it: it never stands before the logo
+    this.torii.position.set(11, 0, -27); // every view of the lake is from its left, and so is the way over it: it never stands before the logo; when we come from elsewhere it waits (clearOf)
     this.torii.rotation.y = -0.22;
     const pagoda = add(pagodaGeometry(), 0, BUILT_VS, BUILT_FS, { uPaint: this.pagodaU });
     pagoda.position.set(-34, 0, SHORE_Z - 7);
@@ -2025,6 +2048,12 @@ export class CyberFuji extends Base {
     return Math.exp(-this.sinceStrike * 4.5) * comesOn(this.sinceStrike);
   }
 
+  /** clearOf() for a torii as it, the camera and the logo stand now. */
+  private wordClearOf(torii: THREE.Mesh): number {
+    this.corners.forEach((q, i) => { torii.worldToLocal(this.logo.localToWorld(q.set((i & 1 ? 0.5 : -0.5) * LOGO_WIDTH, (i & 2 ? 0.1 : -0.1) * LOGO_WIDTH, 0))); });
+    return clearOf(torii.worldToLocal(this.eye.copy(this.camera.position)), this.corners);
+  }
+
   update(f: Frame): void {
     const a = f.audio, s = f.story, w = this.w, l = this.at;
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1), t = f.t || 0;
@@ -2194,16 +2223,23 @@ export class CyberFuji extends Base {
     this.branchK.value = clamp01(bough * 1.5);
 
     // the road's gates rise out of the water at the far shore and come down the floor in a straight line: over us, and
-    // round the logo, which stands straight ahead in every view of the groove
+    // round the logo, which stands straight ahead in every view of the groove. With the groove they come and go where they
+    // are, on their way: one that is seen keeps its lane, any other takes that of the view we are in; none comes up after it
     for (let i = 0; i < this.gates.length; i++) {
       const g = this.gates[i], run1 = mod(scroll + i * GATE_GAP, 2 * GATE_GAP), z = SHORE_Z - 6 + run1;
-      if (fresh || cut || run1 < g.userData.run) g.userData.x = SHOTS.groove[mod(Math.floor(Math.floor(f.variant || 0) / 2) + this.seed, SHOTS.groove.length)][0];
+      if (fresh || cut || !g.visible || g.userData.run - run1 > GATE_GAP) { // (the shove on the beat can take it a step back)
+        g.userData.x = SHOTS.groove[mod(Math.floor(Math.floor(f.variant || 0) / 2) + this.seed, SHOTS.groove.length)][0];
+        g.userData.on = s.chapter === 'groove' ? 1 : 0;
+      }
       g.userData.run = run1;
-      g.position.set(g.userData.x, -20 * (1 - ramp(z, SHORE_Z - 6, SHORE_Z + 9) * l.gates), z);
+      g.position.set(g.userData.x, -20 * (1 - ramp(z, SHORE_Z - 6, SHORE_Z + 9)), z);
+      this.gateU[i].value.w = g.userData.on * ramp(l.gates, 0.08, 0.92) * this.wordClearOf(g);
+      g.visible = this.gateU[i].value.w > 0;
     }
     this.torii.position.y = -8 * (1 - l.torii);
-    this.toriiU.value.set(0.22 + 0.5 * l.grid, 0, 0.9, 0);
-    this.pagodaU.value.set(0.10 + 0.4 * l.neon, 0.35 + 0.65 * l.stars, 1, 0);
+    this.toriiU.value.set(0.22 + 0.5 * l.grid, 0, 0.9, this.wordClearOf(this.torii));
+    this.torii.visible = this.toriiU.value.w > 0;
+    this.pagodaU.value.set(0.10 + 0.4 * l.neon, 0.35 + 0.65 * l.stars, 1, 1);
     this.fresh = false;
   }
 }

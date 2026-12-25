@@ -36,6 +36,7 @@ export const ROLL_WRAP = TILE * TILE_BIG; // the way rolled over the moon wraps 
 export const RIVER_TURNS = [6, 13, 23, 31, 53]; // the river's bends and widths: whole turns in ROLL_WRAP
 export const GRID = 6;               // units between two lines of light on the ground
 export const JET = 24;               // units between two pairs of fountains; pair n fires on beat n of the bar
+export const JET_SETS = 8;           // sets of drops: pair n has set n mod this, a divisor of the pairs in the whole way (72)
 export const STONE_FIELD = 216;      // the stones repeat along the way after this many units
 export const BOX_Y = 46, BOX_Z = 96;   // the box of dust round the camera, up and along: its ways wrap at 100 of them
 export const RING_RUN = STONE_FIELD * 256, RING_TURNS = 16; // the way run along the ring wraps here, after this many turns of it
@@ -1047,16 +1048,18 @@ void main() {
   float a = fract(seed.w * 57.3), c = fract(seed.w * 713.9), k = fract(seed.w * 1931.7);
   vec3 col = mix(silver(), mix(uColB, uColA, 0.4), a * 0.7);
   if (uFlood.y < 0.01) {
-    if (seed.w > 0.55 || uJet.y < 0.01) { none(); return; }
-    // a pair stands at every JET units of the way; pair n leaps on beat n of the bar, and falls slowly, as things fall here
-    float n = floor(uRoll.y / ${g(JET)}) + 1.0 + floor(seed.y * 7.0), z = n * ${g(JET)}, along = z - uRoll.y;
+    if (seed.w > 0.63 || uJet.y < 0.01) { none(); return; }
+    // a pair stands at every JET units of the way; pair n leaps on beat n of the bar, and falls slowly, as things fall here.
+    // A drop keeps to its pair until that has gone by under us; then it goes to the one farthest ahead, where none is seen
+    float next = floor(uRoll.y / ${g(JET)}) + 1.0, n = next + mod(floor(seed.y * ${g(JET_SETS)}) - next, ${g(JET_SETS)}), z = n * ${g(JET)}, along = z - uRoll.y;
     float age = mod(uJet.x - mod(n, 4.0), 4.0) - 0.35 * k * k;
-    float v = (2.6 + 4.2 * c) * (0.6 + 0.4 * uJet.y), high = v * age - 1.9 * age * age;
+    // thrown harder, it is also drawn down harder: the fastest is on the ground again before its next leap
+    float force = 0.6 + 0.4 * uJet.y, pull = 1.9 * max(force, 1.0), v = (2.6 + 4.2 * c) * force, high = v * age - pull * age * age;
     if (age < 0.0 || high < 0.0) { none(); return; }
     float side = seed.x < 0.5 ? -1.0 : 1.0, th = seed.z * TAU, out1 = 0.22 * a + (0.12 + 0.50 * a * a) * age;
     vec3 at = vec3(riverX(z) + side * (riverW(z) + 0.7) - uRoll.x, 0.35 - uRoll.z - along * along * ${g(0.5 / MOON_R)}, -along);
     float was = max(age - 0.05, 0.0);
-    vec3 now = at + vec3(cos(th) * out1, high, sin(th) * out1), old = at + vec3(cos(th) * out1, v * was - 1.9 * was * was, sin(th) * out1);
+    vec3 now = at + vec3(cos(th) * out1, high, sin(th) * out1), old = at + vec3(cos(th) * out1, v * was - pull * was * was, sin(th) * out1);
     streak(now, old, 0.022 + 0.034 * a * a, col * 1.05 * min(uJet.y, 1.0) * exp(-age * 0.45) * smoothstep(0.02, 0.40, age) * (0.30 + 0.70 * smoothstep(0.0, 1.6, high)) * fall(${g(JET * 5)}, ${g(JET * 6.6)}, along) * smoothstep(5.0, 16.0, along) * (0.2 + 0.8 * clear(now)));
     return;
   }
@@ -1374,7 +1377,9 @@ export class ChillwavePlanet implements Scene {
     const same = !this.fresh && s.chapter === was.chapter && s.drops === was.drops;
     const step = s.beatsIn - this.place - beats;             // how far the music's place in the chapter jumped
     const sought = same && (step > 2 || step < -LOOP);
-    const loop = same && !sought && s.beatsIn < was.beatsIn; // back a little, and not yet where we had been
+    // back a little: from then on our place stays ahead of the music's by the beats that were looped, until the chapter
+    // changes or a search (only the drop's unfolding reads it: a river that is in the air is not poured back)
+    const loop = same && !sought && s.beatsIn < was.beatsIn;
     this.place = s.beatsIn;
     const now: Story = Object.assign({}, s);
     if (loop) {
