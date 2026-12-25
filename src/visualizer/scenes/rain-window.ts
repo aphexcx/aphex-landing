@@ -125,7 +125,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and the sun
     // comes down through them in patches (o.ray under a half); it stands free itself only when it falls on the photograph
-    const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - 1.8) / 1.4), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
+    const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - 2.0) / 1.2), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
     o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.62, Math.pow(1 - u, 2.2));
