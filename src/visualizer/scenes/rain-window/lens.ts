@@ -90,7 +90,7 @@ void main() {
   // ---- The veil: the further from the sun, the deeper its colour
   float ball = pow(1.0 + sq(d / 0.044), -1.30), wide = exp(-d * 3.4), out_ = smoothstep(0.0, 0.7, d), uneven = 0.80 + 0.40 * fbm(p * 2.1 + 7.0);
   col += gold * ball * (10.0 * blind + 2.4 * slow + 0.25 * rest);
-  col += uneven * (deeper(1.5 + 2.7 * out_) * (2.4 * wide + 0.62 * exp(-d * 0.9)) * blind + deeper(1.2 + 1.2 * out_) * (wide * (0.26 * slow + 0.03 * rest) + 0.10 * exp(-d * 0.9) * slow));
+  col += uneven * (deeper(1.5 + 2.7 * out_) * (2.1 * wide + 0.56 * exp(-d * 0.9)) * blind + deeper(1.2 + 1.2 * out_) * (wide * (0.26 * slow + 0.03 * rest) + 0.10 * exp(-d * 0.9) * slow));
 
   // ---- The star. Red is spread further than blue
   vec4 xa = abs(to.x * BY.a - to.y * BX.a), ya = to.x * BX.a + to.y * BY.a; vec3 xb = abs(to.x * BY.b - to.y * BX.b), yb = to.x * BX.b + to.y * BY.b;
@@ -106,7 +106,7 @@ void main() {
   float lies = 0.06 + 0.94 * smoothstep(-0.1, 0.95, dot(way, vec2(-0.80, -0.60)));
   col += (ring * vec3(1.0, 0.75, 0.62) + 0.12 * smoothstep(0.30, 0.43, d) * smoothstep(0.445, 0.43, d)) * lies * (0.55 + 0.9 * vnoise(way * 9.0 + 2.0)) * uSunC * (0.42 * slow + 0.04 * rest);
 
-  // ---- The ghosts
+  // ---- The ghosts, out of the blinding as it goes
   vec3 g = vec3(0.0);
   g += 0.15 * ghost(p, -8.2, 0.215, 0.10, vec3(0.55, 0.8, 0.55), vec2(1.9, 0.8));
   g += 0.10 * ghost(p, -6.1, 0.120, 0.16, vec3(0.20, 0.3, 0.0), vec2(0.2, 0.4));
@@ -118,7 +118,7 @@ void main() {
   g += 0.10 * ghost(p, 3.1, 0.075, 0.13, vec3(0.60, 0.8, 0.0), vec2(2.7, 0.5));
   g += 0.09 * ghost(p, 5.6, 0.150, 0.11, vec3(0.50, 0.8, 0.50), vec2(0.1, 0.7));
   g += 0.05 * ghost(p, 8.6, 0.330, 0.20, vec3(0.35, 0.8, 0.30), vec2(1.2, 0.9));
-  col += g * mix(vec3(1.0), uSunC, 0.5) * (2.0 * slow + 0.34 * rest);
+  col += g * mix(vec3(1.0), uSunC, 0.5) * (2.0 * slow * (1.0 - 0.7 * blind) + 0.34 * rest);
 
   // ---- The dust
   col += gold * (dustAt(p, 9.0, 3.0) + 0.7 * dustAt(p, 17.0, 11.0)) * exp(-d * 4.2) * (0.9 * blind + 0.6 * slow + 0.05 * rest);
@@ -129,10 +129,10 @@ void main() {
   gl_FragColor = vec4(min(col, vec3(24.0)) * (1.0 - uVeil.x) * (1.0 - uVeil.y), max(1.0 - 0.45 * blind - slow * (0.42 + 0.38 * exp(-d * d * 7.0)), 0.08));
 }`;
 
-/** How it comes and goes, `b` beats after the drop: how much it blinds (gone within a beat), and the glare that takes the eye eight beats to get over. */
+/** How it comes and goes, `b` beats after the drop: how much it blinds (it holds for a tenth of a second and is gone by half a beat), and the glare that takes the eye eight beats to get over. */
 export function glareAt(b: number): [number, number] {
   const x = Math.max(0, b);
-  return [Math.exp(-x / 0.24), Math.exp(-x / 2.2) * (1 - ease((x - 4) / 4))];
+  return [Math.exp(-Math.pow(x / 0.27, 1.6)), Math.exp(-x / 2.2) * (1 - ease((x - 4) / 4))];
 }
 /** Its light over the picture, and the picture as dark as its alpha says. */
 const DAZZLED = Object.assign({}, ADD, { blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
