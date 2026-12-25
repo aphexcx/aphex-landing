@@ -187,7 +187,9 @@ vec3 skyAt(vec2 q) {
   float back = exp(-ds * 2.6);                                      // clouds before the sun glow at their thin places
   vec2 b2 = vec2(pow(texture2D(uBroken, u).r, 1.6), texture2D(uBroken, u + d).r), f2 = vec2(pow(texture2D(uFair, u).r, 1.6), texture2D(uFair, u + d).r);
   vec3 white = mix(uHaze, vec3(lum(uHaze)), 0.55);
-  vec3 broken = mix(air, white * (0.25 + 1.9 * b2.x) + uSunC * sun * b2.x * (0.18 + 0.9 * back), b2.y);
+  // (while it breaks the clouds are still full of rain: their undersides dark, light only where the sun is behind them)
+  float heavy = 1.0 - smoothstep(0.46, 0.66, day);
+  vec3 broken = mix(air * mix(1.0, 0.72, heavy), white * mix(0.25 + 1.9 * b2.x, 0.10 + 1.55 * b2.x * b2.x, heavy) + uSunC * sun * b2.x * (0.18 * (1.0 - 0.6 * heavy) + 0.9 * back), max(b2.y, 0.55 * heavy * smoothstep(0.05, 0.5, abs(q.x - uSunAt.x))));
   vec3 fair = mix(air, white * (0.5 + 1.9 * f2.x) + uSunC * sun * f2.x * (0.25 + 0.7 * back), f2.y * 0.96);
   // one goes into the next where it is thin first
   float k1 = smoothstep(0.0, 1.0, clamp((day - 0.10) / 0.30 * 2.0 - 1.0 + b2.x * 1.0, 0.0, 1.0)), k2 = smoothstep(0.0, 1.0, clamp((day - 0.52) / 0.36 * 2.0 - f2.x, 0.0, 1.0));

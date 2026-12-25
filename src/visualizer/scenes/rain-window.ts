@@ -227,7 +227,7 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
  * The long breakdown's way, down at the picture on the sill first, at even steps of p: x, y, z, and where it looks (x, y); and where a short one stays. It goes with
  * the finger, and once the word is written all of it is in the picture, smaller than at the drop.
  */
-const CLOSE = [[-2.9, 0.4, 6.6, -3.05, -6.4], [-1.9, 0.1, 5.4, -1.7, 0.30], [-1.6, 0.2, 4.9, -1.4, 0.42], [-0.8, 0.4, 5.1, -0.65, 0.50], [-0.1, 0.5, 5.5, 0.0, 0.55],
+const CLOSE = [[-2.9, 0.4, 6.6, -3.05, -6.4], [-1.9, 0.1, 5.4, -1.7, 0.75], [-1.6, 0.2, 4.9, -1.4, 0.42], [-0.8, 0.4, 5.1, -0.65, 0.50], [-0.1, 0.5, 5.5, 0.0, 0.55],
   [0.4, 0.6, 5.7, 0.2, 0.56], [0.7, 0.7, 5.9, 0.35, 0.55], [0.55, 0.3, 6.7, 0.25, 0.48], [0.3, -0.2, 7.6, 0.1, 0.4]];
 /** The second time, from the cups up to the sky over the word, where the sun already stands behind the drops. */
 const CLOSE_AGAIN = [[2.9, -1.7, 8.0, 2.5, -2.0], [2.2, -0.4, 5.4, 1.9, 0.2], [0.5, 1.5, 4.8, 0.4, 2.0], [-1.9, 1.0, 5.2, -1.6, 1.4], [0, -0.3, 7.8, 0, 0.4]];
@@ -626,7 +626,7 @@ export class RainWindow extends Base {
     this.glass.shards.visible = this.broke < 3.6;
     this.glass.cracks.visible = L.crack > 0.002 && !finale;
     this.glass.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
-    W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.6), 1 - day);
+    W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 1 - day);
     W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
