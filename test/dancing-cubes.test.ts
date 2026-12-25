@@ -462,13 +462,71 @@ for (const [who, length, more] of [['the microphone', 16, { source: 'microphone'
     }
   });
 }
-test('Dancing Cubes, intro: a loop on the decks holds what has landed, and its beats stay the music\'s', function () {
-  for (const loop of [1, 4]) for (const late of [0, 0.5]) {
-    const s = cubes(), n0 = P.voxels.findIndex(function (v) { return v[0] === 0 && v[1] === 0 && v[2] === 2; }), y: number[] = [];
-    let beat = play(s, 'intro', 32 + late, 13, { length: 64 });
-    const many = shown(s, NE, s.N);
-    for (let k = 0; k < 3; k++) beat = play(s, 'intro', beat, loop, { length: 64, at: 13 - loop, each: function () { y.push(inPlace(s, n0).y); assert.ok(shown(s, NE, s.N) >= many, 'a cube is gone'); } });
-    for (let i = 1; i < y.length; i++) assert.ok(Math.abs(y[i] - y[i - 1]) < 0.3, 'the first cube jumps by ' + (y[i] - y[i - 1]).toFixed(2));
+/**
+ * The class: a motion ON the beat takes its place in the beat from the music (audio.beatPhase), never from the show's
+ * own count, which can stand still while the music plays: a deck loops, its story stalls, the beat clock is set back.
+ * At 120 BPM a beat is 30 frames, so each frame of a held state has its twin in a beat of free play.
+ */
+const HELD: Array<{ name: string; hold: (s: DancingCubes, beat: number, at: number, each: () => void) => void }> = [1, 2, 4].map(function (loop) {
+  return { name: 'the last ' + loop + ' beats looped', hold: function (s: DancingCubes, beat: number, at: number, each: () => void) { for (let k = 0; k * loop < 6; k++) beat = play(s, 'intro', beat, loop, { length: 64, bpm: 120, at: at - loop, each }); } };
+}).concat([
+  { name: 'the count stands still', hold: function (s, beat, at, each) { play(s, 'intro', beat, 6, { length: 64, bpm: 120, at, more: { beatsIn: at, p: at / 64, beatsLeft: 64 - at }, each }); } },
+].concat([-0.4, -0.2, 0.2, 0.4].map(function (shift) {
+  return { name: 'the beat clock set by ' + shift, hold: function (s: DancingCubes, beat: number, at: number, each: () => void) { play(s, 'intro', beat + shift, 6, { length: 64, bpm: 120, at, each, change: function (inn) { return { t: (32 + inn) / 2 }; } }); } }; // (the show's own time goes on from where it was)
+})));
+/** What the letters' cubes do in one beat of free play, frame by frame, from beat `at` of an intro. */
+function freeBeat(at: number, look: (s: DancingCubes) => number): number[] {
+  const s = cubes(), out: number[] = [], beat = play(s, 'intro', 32, at, { length: 64, bpm: 120 });
+  play(s, 'intro', beat, 1, { length: 64, bpm: 120, at, each: function () { out.push(look(s)); } });
+  return out;
+}
+const rowAt = function (gx: number): number { return P.voxels.findIndex(function (v) { return v[0] === gx && v[1] === 0 && v[2] === 2; }); };
+const inBeat = function (): number { return Math.round(U_PHASE.now * 30) % 30; };
+const U_PHASE = { now: 0 };
+for (const h of HELD) test('Dancing Cubes, intro, ' + h.name + ': the row hops and the first cube rolls on every beat of the music, as in free play', function () {
+  // the hop, after 13 beats: a cube that landed long ago
+  const n = rowAt(1), hop = freeBeat(14, function (s) { return inPlace(s, n).y; }), top = Math.max.apply(null, hop);
+  assert.ok(top > 0.3, 'it hops at all: ' + top);
+  let s = cubes(), beat = play(s, 'intro', 32, 13, { length: 64, bpm: 120 }), f = 0;
+  const spy = function (sc: DancingCubes): void { const up = sc.update.bind(sc); sc.update = function (fr: Frame) { U_PHASE.now = fr.audio.beatPhase; up(fr); }; };
+  spy(s);
+  h.hold(s, beat, 13, function () { if (f++ < 1) return; const y = inPlace(s, n).y, want = hop[inBeat()]; assert.ok(Math.abs(y - want) < 0.03, 'frame ' + f + ', ' + U_PHASE.now.toFixed(2) + ' into the beat: the cube stands ' + y.toFixed(2) + ' up, in free play ' + want.toFixed(2)); });
+  // whatever has landed hops along from the next beat on, also what landed just before
+  s = cubes(); beat = play(s, 'intro', 32, 13, { length: 64, bpm: 120 });
+  const lo = new Float32Array(75).fill(9), hi = new Float32Array(75).fill(-9), down: number[] = [];
+  for (let gx = -37; gx <= 37; gx++) if (rowAt(gx) >= 0 && half(s, NE + rowAt(gx)) > 0 && inPlace(s, rowAt(gx)).y < 0.3) down.push(gx);
+  f = 0;
+  h.hold(s, beat, 13, function () { if (f++ < 45) return; for (const gx of down) { const y = inPlace(s, rowAt(gx)).y; lo[gx + 37] = Math.min(lo[gx + 37], y); hi[gx + 37] = Math.max(hi[gx + 37], y); } });
+  assert.ok(down.length > 20, 'cubes that have landed: ' + down.length);
+  for (const gx of down) assert.ok(hi[gx + 37] - lo[gx + 37] > 0.2, 'cube ' + gx + ' stands still');
+  // the first cube's roll, after 5 beats
+  const m = rowAt(0), turn = freeBeat(5, function (sc) { return inPlace(sc, m).roll; });
+  s = cubes(); beat = play(s, 'intro', 32, 5, { length: 64, bpm: 120 }); f = 0;
+  spy(s);
+  const steps = new Set<number>();
+  h.hold(s, beat, 5, function () { if (f++ < 1 || f > 75) return; const d = inPlace(s, m).roll - turn[inBeat()], e = Math.abs(d - 90 * Math.round(d / 90)); steps.add(Math.round(inPlace(s, m).roll)); assert.ok(e < 3, 'frame ' + f + ', ' + U_PHASE.now.toFixed(2) + ' into the beat: the first cube is turned ' + e.toFixed(0) + ' degrees off'); });
+  assert.ok(steps.size > 10, 'it rolls');
+});
+test('Dancing Cubes, intro: a loop on the decks holds what has landed, and nobody jumps', function () {
+  for (const loop of [0.5, 1, 4]) for (const late of [0, 0.5]) {
+    const s = cubes(), y = new Float32Array(P.voxels.length);
+    let beat = play(s, 'intro', 32 + late, 13, { length: 64, bpm: 120 });
+    const many = shown(s, NE, s.N), row = P.voxels.map(function (_, n) { return n; }).filter(function (n) { return P.voxels[n][1] === 0 && half(s, NE + n) > 0 && inPlace(s, n).y < 0.6; }); // (those that have landed: what still falls is fast)
+    for (const n of row) y[n] = inPlace(s, n).y;
+    for (let k = 0; k * loop < 8; k++) beat = play(s, 'intro', beat, loop, { length: 64, bpm: 120, at: 13 - loop, each: function () {
+      assert.ok(shown(s, NE, s.N) >= many, 'a cube is gone');
+      for (const n of row) { const q = inPlace(s, n).y; assert.ok(Math.abs(q - y[n]) < 0.3, 'loop of ' + loop + ': cube ' + P.voxels[n] + ' jumps by ' + (q - y[n]).toFixed(2)); y[n] = q; }
+    } });
+  }
+});
+test('Dancing Cubes, intro: where the beat clock is set anew the eye glides on, and never backs up', function () {
+  for (const length of [16, 64]) for (const shift of [-0.45, -0.2, 0.2, 0.45]) {
+    const change = function (inn: number): Partial<Frame> { return { t: inn / 2 }; };
+    const track = function (by: number): number[] { const s = cubes(), from = length * 0.25, beat = play(s, 'intro', 32, from, { length, bpm: 120, change }), out = [Math.log(s.pose.ld)]; play(s, 'intro', beat + by, 3, { length, bpm: 120, at: from, change, each: function () { out.push(Math.log(s.pose.ld)); } }); return out; };
+    const steps = function (a: number[]): number[] { return a.slice(1).map(function (x, i) { return x - a[i]; }); };
+    const most = Math.max.apply(null, steps(track(0))), now = steps(track(shift));
+    assert.ok(Math.max.apply(null, now) < most * 2 + 1e-6, 'an intro of ' + length + ', set by ' + shift + ': the eye steps by ' + (Math.max.apply(null, now) * 100).toFixed(1) + '% of its distance in a frame, in free play by ' + (most * 100).toFixed(1) + '%');
+    assert.ok(Math.min.apply(null, now) > -1e-6, 'an intro of ' + length + ', set by ' + shift + ': the eye backs up');
   }
 });
 test('Dancing Cubes, intro: where the beat clock is set anew, as the decks take over, nothing that has landed goes back up', function () {

@@ -1029,30 +1029,38 @@ export class DancingCubes implements Scene {
    * The story as this show tells it: when a chapter's place goes back by up to four bars (a loop on the decks), what was
    * built, laid or thrown stays so, and goes on when the music passes that place again. Further back it is a jump.
    *
-   * An intro counts from the moment the show came in, which may fall anywhere in a beat. All that happens in it happens
-   * on the beat, so here its count is moved to the nearest one of the music's (by half a beat at the most): its whole
-   * numbers are the music's beats, `ph` into which we are.
+   * An intro counts from the moment the show came in, which may fall anywhere in a beat. What lands in it lands on the
+   * beat, so here its count is moved to the nearest beat of the music, at once as the intro begins. Where the beat clock
+   * is set anew later (the decks take over), the count goes half as fast again, or half as fast, until it is in step.
+   *
+   * This count can stand still while the music plays (a loop, a deck that is held). So what moves ON the beat takes its
+   * place in the beat from `ph`, and the count only says who takes part: as it stood when the music's beat began, so
+   * that nobody begins or ends in the middle of one.
    */
-  private hear(s: Story, first: boolean, ph: number): Story {
+  private hear(s: Story, first: boolean, ph: number, beat: number): Story {
     // the microphone does not know when a build ends, and its p has often come only two thirds of the way when the drop falls: the wall must stand by then
     const ear = s.chapter === 'build' && s.source === 'microphone' ? 1.55 : 1;
     const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = this.told - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
     const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
-    const wasP = h.p, was = h.beatsIn, jump = first || s.chapter !== h.chapter || Math.abs(back) > 1.5;
+    const wasP = h.p, jump = first || s.chapter !== h.chapter || Math.abs(back) > 1.5;
     Object.assign(h, s);
     if (!held) { // (a loop leaves the count and its lag where they are)
       if (jump) this.lag = 0;
-      const off = ph - b - this.lag; // (0 once it is set, or the beat clock is being corrected)
-      if (jump || b !== this.told) this.lag += off - Math.round(off);
-      if (!jump && s.chapter === 'intro') this.lag = Math.max(this.lag, was - b); // (where the beat is set back, as the decks take over, it waits for it)
+      const off = ph - b - this.lag, most = jump ? 1 : 0.5 * (b - this.told);
+      this.lag += Math.max(-most, Math.min(most, off - Math.round(off)));
       this.told = b;
     }
     h.beatsIn = s.chapter === 'intro' ? this.told + this.lag : this.told; h.p = held ? Math.max(p, wasP) : p;
+    if (jump && !held) this.begun = h.beatsIn - ph + 1e-6;
+    else if (beat !== this.beat || ph < this.phase - 0.5) this.begun = h.beatsIn + 1e-6; // a new beat (a loop of one has the same number again)
+    this.beat = beat; this.phase = ph;
     h.beatsLeft = s.beatsLeft === null ? null : Math.max(0, n - h.beatsIn);
     return h;
   }
   private heard: Story = Object.assign({}, STORY_AT_REST);
   private told = 0; private lag = 0;                  // the story's own count, and how far the music's beats lie from it
+  private begun = 0;                                  // the count as the music's beat under way began
+  private beat = 0; private phase = 0;                // that beat's number, and how far into it the last frame was
 
   update(f: Frame): void {
     const a = f.audio, dt = Math.min(0.5, Math.max(0, num(f.dt, 0)));
@@ -1060,7 +1068,7 @@ export class DancingCubes implements Scene {
     const ph = clamp01(num(a && a.beatPhase, 0)), int = clamp01(num(a && a.intensity, 0.5));
     const pos = num(a && a.beatIndex, 0) + ph, t = num(f.t, 0); // bars and phrases count on this one: it starts anew on a drop
     // (the director may come back to it without enter(): its clock then starts again, and so does all of it)
-    const first = this.fresh || t < this.lastT, s = this.hear(f.story, first, ph), ch = s.chapter, bIn = s.beatsIn;
+    const first = this.fresh || t < this.lastT, s = this.hear(f.story, first, ph, Math.floor(num(a && a.beatIndex, 0))), ch = s.chapter, bIn = s.beatsIn;
     this.lastT = t;
     if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = this.bang = this.laidTo = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.aside.fill(1); this.since = Infinity; }
     this.fresh = false;
@@ -1534,11 +1542,10 @@ export class DancingCubes implements Scene {
           ly += over * fall + V * 4 * bounce;
           half *= Math.min(1, x * 6);
           glow += 1.2 * Math.exp(-Math.max(0, x - d) * 2) * (k >= 1 ? 1 : 0);
-          // on every beat the row hops, and the first cube rolls over while it is alone; the hop runs out along the row.
-          // Whole beats decide who hops and rolls, so that nobody is caught in the middle of either
-          const beat = Math.floor(b), q = clamp01((b - beat) * 1.5 - Math.abs(gx) * 0.012);
-          if (gy === 0 && beat >= land) ly += V * (hero ? 0.75 : 0.45) * q * (1 - q) * 4 * (0.4 + 0.6 * int);
-          if (hero && beat < Math.floor(st.row) + 1) ax = ease(q) * Math.PI / 2;
+          // on every beat the row hops, and the first cube rolls over while it is alone; the hop runs out along the row
+          const q = clamp01(ph * 1.5 - Math.abs(gx) * 0.012);
+          if (gy === 0 && this.begun >= land) ly += V * (hero ? 0.75 : 0.45) * q * (1 - q) * 4 * (0.4 + 0.6 * int);
+          if (hero && this.begun < Math.floor(st.row) + 1) ax = ease(q) * Math.PI / 2;
         }
       } else if (ch === 'breakdown') {
         const w = V * 0.28;
