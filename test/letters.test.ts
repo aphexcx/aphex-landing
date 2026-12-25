@@ -810,6 +810,21 @@ test('Letters: a deck\'s intro whose end slides a little nearer, so that it is a
   assert.deepEqual(bad.slice(0, 6), [], bad.length + ' slides');
 });
 
+test('Letters: a DJ loops inside the intro: what has got up stays up through every round, and the rest get up as the track goes on', () => {
+  const bad: string[] = [], db = 1 / 26;
+  for (const loop of [0.5, 1, 4, 8]) for (let end = 10; end < 40; end += 1.7) {
+    const w = new Watched();
+    let last: Story | null = null, back = 0;
+    for (let b = 0, n = 0; b < 47.9; b += db, n++) {
+      if (b >= end && back < 6) { b -= loop; back++; }          // (the deck's own count goes back with it)
+      last = storyAt([['intro', 48], ['groove', 32]], b, last);
+      w.step(last, music(b), n ? db : 0);
+    }
+    if (w.down.size || w.twice || w.homes !== 14) bad.push('a loop of ' + loop + ' beats at beat ' + end.toFixed(1) + ': down ' + [...w.down] + ', twice ' + w.twice + ', home ' + w.homes);
+  }
+  assert.deepEqual(bad.slice(0, 6), [], bad.length + ' loops');
+});
+
 test('Letters: a track cued back to its start from the groove: the bars lie down and get up again, every one', () => {
   const bars = new Bars(SHAPES);
   let last: Story | null = null, lifts = 0, lands = 0;
