@@ -126,10 +126,10 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
     const few = fewBeats(s), u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(1.12 * u)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
+    o.burn = lerp(1, 0.3, ease(u)) * (1 - falls);          // the drop's strike sets the word alight, and it burns until the sun takes it over
     o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.52, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
     o.sun = lerp(0.36 * Math.pow(u, 1.5), 0.76, falls); o.ray = lerp(0.5 * u * u, 0.8, falls); o.shaft = lerp(0.10 * u, 0.9, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u);
     o.find = falls * (1 - ease((r - 1.1) / 0.4));
-    o.burn = lerp(1, 0.3, ease(u)) * (1 - falls);          // the drop's strike sets the word alight, and it burns until the sun takes it over
     if (s.chapter === 'outro') { o.rain = 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
