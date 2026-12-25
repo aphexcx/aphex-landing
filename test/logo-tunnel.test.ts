@@ -681,6 +681,17 @@ test('Logo Tunnel, on the music\'s time: a scene that comes on off the beat in t
     const s = pinned();
     for (let i = 14; i < 200; i++) { s.update(live(138, i / FINE, told(c, i / FINE, 64))); assert.deepEqual(ownUniforms(s).uWalls, [1e5, 1e5], c); }
   }
+  // walked in as well: a drop has no walls half a beat in, whatever came before it; a peak that comes without a drop flies
+  // out of them while the change is under way (its pace changes then too), and has none after it
+  for (const from of CHAPTERS) for (const [c, gone] of [['drop', 0.5], ['peak', 4]] as Array<[Chapter, number]>) {
+    if (from === c) continue;
+    const s = pinned();
+    for (let i = 0; i < 26 * FINE; i++) {
+      const n = i / FINE;
+      s.update(live(138, n, n < 16 ? told(from, n, 16, from === 'build' ? {} : { toDrop: null }) : told(c, n - 16, 64)));
+      if (n >= 16 + gone) assert.deepEqual(ownUniforms(s).uWalls, [1e5, 1e5], from + ' to ' + c + ', beat ' + (n - 16).toFixed(2));
+    }
+  }
 });
 
 test('Logo Tunnel, on the music\'s time: whatever chapter the groove follows, and wherever a deck jumps to, the ribs are on the beat as the change is over', function () {
@@ -830,13 +841,15 @@ function looped(c: Chapter, from: number, out: number, len: number, passes: numb
     const beat = i / FINE, over = Math.max(0, beat - (out - from)), again = Math.min(passes - 1, Math.ceil(over / len - 1e-9));
     const pos = from + beat - again * len;                             // where the deck stands, in beats of the chapter
     const f = at(bpm, beat, dt, { story: told(c, pos, c === 'drop' ? 16 : long, { toDrop: null }) });
-    f.audio = Object.assign(shifted(bpm, 512 + beat, 64 + pos, dt), { beatPhase: pos - Math.floor(pos) });
+    // (a roll, a loop that is no whole beat long: the beat runs on through it, and the index is what is nearest to the deck's)
+    const run = Math.floor(beat + 1e-9), count = len < 1 ? 64 + run - Math.round(beat - pos) + beat - run : 64 + pos;
+    f.audio = Object.assign(shifted(bpm, 512 + beat, count, dt), { beatPhase: count - Math.floor(count + 1e-9) });
     s.update(f);
     see(s, beat, pos, again > 0 && again < passes - 1 || (again > 0 && over < turns));
   }
 }
 const LOOPS: Array<[number, number]> = [];                             // [the beat it ends on, its length]
-for (const out of [1, 2, 5, 10, 14]) for (const len of [1, 2, 4]) if (len <= out) LOOPS.push([out, len]);
+for (const out of [1, 2, 5, 10, 14]) for (const len of [0.25, 0.5, 0.75, 1, 2, 4]) if (len <= out) LOOPS.push([out, len]);
 
 test('Logo Tunnel, a deck\'s loop: the way flies on at the pace of the place that is held, and does not surge when he lets go', function () {
   const bad: string[] = [];
@@ -850,7 +863,9 @@ test('Logo Tunnel, a deck\'s loop: the way flies on at the pace of the place tha
       if (!isNaN(last) && beat > 1) flown.push([Math.round(beat), d - last, pace / n]);
       last = d; pace = n = 0;
     });
-    for (const [beat, d, p] of flown) if (Math.abs(d - p) > 0.09 * p + 0.03) { bad.push(c + ', loop of ' + len + ' to beat ' + out + ', beat ' + beat + ': ' + d.toFixed(2) + ' segments at a pace of ' + p.toFixed(2)); break; }
+    // (in the groove the gates come back to the bar after it: over six beats, at most a sixth faster or slower)
+    const free = out + 7 * len;
+    for (const [beat, d, p] of flown) if (Math.abs(d - p) > (c === 'groove' && beat > free && beat <= free + 7 ? 0.17 : 0.09) * p + 0.03) { bad.push(c + ', loop of ' + len + ' to beat ' + out + ', beat ' + beat + ': ' + d.toFixed(2) + ' segments at a pace of ' + p.toFixed(2)); break; }
   }
   assert.deepEqual(bad, []);
 });
@@ -877,4 +892,64 @@ test('Logo Tunnel, a deck\'s loop: the logo never snaps, and the leaping whales 
     });
     assert.ok(off < 0.05, passes + ' passes of ' + len + ' beats: ' + off.toFixed(2) + ' beats off the bar after 24');
   }
+});
+
+test('Logo Tunnel, on the music\'s time: in the groove the gates stand on the bar\'s beats again seven beats after anything a DJ does', function () {
+  const bad = new Set<string>();
+  /** One flight over deck positions: `at(beat)` is the chapter and where the deck stands in the phrase; from `check` on every even beat is looked at. */
+  const fly = function (name: string, bpm: number, start: number, end: number, check: number, at: (beat: number) => { c: Chapter; inn: number; count: number }, jumpAt = Infinity, jump = 0): void {
+    const s = pinned(), dt = 60 / bpm / FINE;
+    (s as unknown as { start: number }).start = start;
+    for (let i = 10; i <= end * FINE; i++) {
+      const beat = i / FINE, w = at(beat), run = beat + (beat >= jumpAt ? jump : 0);
+      const f = Object.assign({}, live(bpm, w.count, told(w.c, w.inn, 200, { toDrop: null })), { t: beat * 60 / bpm, dt });
+      f.audio = Object.assign({}, f.audio, { beatPos: 512 + run, beatIndex: Math.floor(w.count + 1e-9), beatPhase: w.count - Math.floor(w.count + 1e-9) });
+      s.update(f);
+      const k = Math.round(w.count * FINE);
+      if (beat < check || k % (2 * FINE)) continue;
+      const off = offGate(camZ(ownUniforms(s)));
+      if (off > 0.03) bad.add(name + ': ' + off.toFixed(2) + ' segments off the gate');
+    }
+  };
+  for (const bpm of [128, 150]) for (const start of [0, 1, 2.3]) {
+    for (const c of CHAPTERS) {
+      fly('walked in from ' + c, bpm, start, 40, 16 + 7, function (b) { return b < 16 ? { c, inn: b, count: b } : { c: 'groove', inn: b - 16, count: b }; });
+      for (const to of [2, 32, 33, 47]) for (const cut of [14, 14 + 13 / FINE]) // cued: the deck stands on a whole beat, or jumps in the beat's own phase
+        fly('cued from ' + c + ' to beat ' + to, bpm, start, cut + 22, cut + 7, function (b) { return b < cut ? { c, inn: b, count: b } : { c: 'groove', inn: to + b - Math.floor(cut), count: to + b - Math.floor(cut) }; });
+    }
+    for (const jump of [0.5 + 0.5 / FINE, 3, 5 + 8 / FINE]) fly('the clock jumps by ' + jump, bpm, start, 40, 20 + 7, function (b) { return { c: 'groove', inn: b < 20 ? b : b + jump, count: b < 20 ? b : b + jump }; }, 20, jump);
+    // loops let go: `extra` passes of `len` beats that end on beat `out`; and one that begins while the change is still under way
+    for (const [out, len, extra] of [[17, 1, 1], [17, 1, 5], [18, 1, 6], [20, 3, 1], [20, 2, 3], [3, 1, 3], [4, 1, 2], [3, 2, 2]]) for (const c of ['groove', 'intro', 'breakdown'] as Chapter[]) {
+      const come = c === 'groove' ? 0 : 12;
+      fly('a loop of ' + len + ' to beat ' + out + ', ' + extra + ' more passes' + (come ? ', come from ' + c : ''), bpm, start, come + out + extra * len + 22, come + out + extra * len + 7, function (b) {
+        if (b < come) return { c, inn: b, count: b };
+        const over = Math.max(0, b - come - out), pos = b - come - Math.min(extra, Math.ceil(over / len - 1e-9)) * len;
+        return { c: 'groove', inn: pos, count: come + pos };
+      });
+    }
+  }
+  assert.deepEqual(Array.from(bad).slice(0, 12), [], bad.size + ' ways');
+});
+
+test('Logo Tunnel: the logo is as big as the frame lets it be, and never past its edge, in any chapter and any look', function () {
+  const bpm = 138, bad: string[] = [], widest: number[] = [];
+  for (let k = 0; k < 16; k++) {
+    const s = pinned(), t0 = k * 17.3;                                  // (its sway goes by the scene's own seconds)
+    for (let n = -16; n < 130; n += 1 / 20) {
+      const st = n < 0 ? told('build', n + 16, 16) : n < 16 ? told('drop', n, 16) : n < 114 ? told('peak', n - 16, 98) : told('outro', n - 114, 64);
+      s.update(Object.assign(at(bpm, 64 + n, 60 / bpm / 20, { story: st, variant: k + Math.floor((n + 16) / 16) }), { t: 1 + t0 + (n + 16) * 60 / bpm }));
+      const u = ownUniforms(s), R = u.uLogoRot, C = u.uCamRot;
+      let reach = 0;
+      for (const x of [-1, 1]) for (const y of [-0.2, 0.2]) {
+        const w = [0, 1, 2].map(function (a) { return u.uLogoPos[a] + u.uLogoSize[0] * (R[a] * x + R[3 + a] * y) - u.uCamPos[a]; });
+        const q = [0, 1, 2].map(function (a) { return C[a * 3] * w[0] + C[a * 3 + 1] * w[1] + C[a * 3 + 2] * w[2]; });
+        reach = Math.max(reach, Math.abs(q[0] / q[2] / u.uTanHalf[0]) * 9 / 16, Math.abs(q[1] / q[2] / u.uTanHalf[0]));
+      }
+      if (reach > 0.98) bad.push(st.chapter + ', beat ' + st.beatsIn.toFixed(1) + ': ' + reach.toFixed(2) + ' of the way to the edge');
+      if (n > 1 && n < 16) widest.push(reach);
+    }
+  }
+  assert.deepEqual(bad.slice(0, 5), [], bad.length + ' frames');
+  widest.sort(function (a, b) { return a - b; });
+  assert.ok(widest[widest.length >> 1] > 0.74, 'and it is big at the drop: ' + widest[widest.length >> 1].toFixed(2));
 });

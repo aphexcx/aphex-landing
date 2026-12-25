@@ -17,9 +17,9 @@ bridge run [--player 5] [--page <built site>] [--media <folder>] [--record <file
 bridge replay <recording> [--page <built site>] [--media <folder>]
     The same, from a recording instead of decks. It starts when a page connects, and again when the page is reloaded.
 
-bridge library <rekordbox share folder> --out <folder> [--match <text>]
+bridge library <rekordbox share folder> --out <folder> [--match <text>] [--dropbox ~/Dropbox]
     One analysis file per track of a rekordbox collection on this Mac, and index.tsv beside them.
-    The share folder is usually ~/Library/Pioneer/rekordbox/share
+    The share folder is usually ~/Library/Pioneer/rekordbox/share. The audio of its cloud library is looked for in --dropbox.
 """
 
 class UsageError(message: String) : Exception(message)
@@ -53,18 +53,20 @@ private fun path(text: String): Path =
     Path.of(if (text.startsWith("~/")) System.getProperty("user.home") + text.drop(1) else text).toAbsolutePath().normalize()
 
 private fun library(args: List<String>) {
-    val words = Words(args, setOf("--out", "--match"))
+    val words = Words(args, setOf("--out", "--match", "--dropbox"))
     val share = path(words.alone.singleOrNull() ?: throw UsageError("library needs one share folder"))
     val out = path(words["--out"] ?: throw UsageError("library needs --out <folder>"))
+    val dropbox = folder(words, "--dropbox") ?: path("~/Dropbox")
     val masterDb = share.resolveSibling("master.db")
     if (!masterDb.exists()) throw Trouble("there is no rekordbox collection at $masterDb")
     val keyFile = localData.resolve("rekordbox.key")
     if (!keyFile.exists()) throw Trouble("$keyFile is missing: it holds the key of rekordbox's collection (bridge/README.md says where it comes from)")
 
-    val result = Library(share, RekordboxDb.tracks(masterDb, keyFile.readText().trim())).write(out, words["--match"])
+    val result = Library(share, RekordboxDb.tracks(masterDb, keyFile.readText().trim()), dropbox).write(out, words["--match"])
     fun with(part: (TrackAnalysis) -> Any?) = result.lines.count { part(it.analysis) != null }
     println("${result.written} tracks written to $out")
     println("  with a three-band waveform: ${with { it.wave }}, with phrases: ${with { it.phrases }}, with vocal positions: ${with { it.vocal }}")
+    println("  with their audio file on this Mac: ${result.withAudio}")
     println("  left out: ${result.noBeatGrid} without a beat grid, ${result.sameId} second copies of a track, ${result.failed.size} unreadable")
     result.failed.forEach { println("  unreadable: ${printable(it)}") }
 }

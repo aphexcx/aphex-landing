@@ -3,6 +3,7 @@
 //  - a neon ring passes on every beat of the groove, the heavier one on the bar's first, whatever came before;
 //  - its door, its windows and its roof stand where the chapter's progress says, for a chapter of any length;
 //  - its exit works from every chapter, and called off it leaves the show as it was;
+//  - a page that stood still goes on where it was; a scene that was not seen, if only for a frame, begins anew;
 //  - an outro held for minutes is never a black screen; no number is ever broken, whatever a frame holds.
 // Run with `npm test` (esbuild bundles this for node, then node --test runs it).
 
@@ -28,6 +29,8 @@ class Player {
   scene = new Chamber();
   beat: number;
   time = 0;
+  /** The page's count of its frames (Frame.frame): it runs on while the scene is not seen, and not while the page stands still. */
+  count = 0;
   drops = 0;
   last: Chapter | null = null;
   from: Chapter | null = null;
@@ -52,7 +55,7 @@ class Player {
       dropFlash: chapter === 'drop' ? Math.exp(-into) : 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: !kick,
       onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: chapter === 'drop' && entered, onBreakdown: false, onFalseReturn: false,
     };
-    return Object.assign({ audio, t: this.time, beats: this.time * this.bpm / 60, travel: 0, dt, colors: COLORS, variant: Math.floor(this.beat / 16), story }, AT_REST, this.move) as unknown as Frame;
+    return Object.assign({ audio, t: this.time, beats: this.time * this.bpm / 60, travel: 0, dt, colors: COLORS, frame: ++this.count, variant: Math.floor(this.beat / 16), story }, AT_REST, this.move) as unknown as Frame;
   }
   /** `beats` of a chapter from `into` on; `each` sees the scene after every frame. */
   play(chapter: Chapter, beats: number, o: { into?: number; length?: number | null; each?: (into: number) => void } = {}): void {
@@ -545,7 +548,7 @@ test('Chamber: it is on its way from its second frame on, entered or brought bac
   const bays = function (p: Player): number { return (p.scene as unknown as { pos: number }).pos; }; // (the way itself, without the beat's shove)
   const p = new Player(150, 0.2);
   for (const how of ['entered', 'brought back']) {
-    if (how === 'brought back') { p.time += 30; p.last = null; } else p.enter();
+    if (how === 'brought back') { p.time += 30; p.count += 1800; p.last = null; } else p.enter();
     p.scene.update(p.frame('groove', 0, null));
     const first = bays(p);
     p.beat += 0.04; p.time += DT;
@@ -582,12 +585,13 @@ test('Chamber: a DJ loops the end of a build, the drop, the door: nothing goes b
   assert.ok(n1(j.scene, 'uCrack') < 0.3 && v4(j.scene, 'uWin').y > 40, 'back at the start of the build');
 });
 
+// the most a value may move in one frame, as a share of its whole range (a passage and a bar's look are quick, not a cut;
+// the shaft beats with the kick, and the wave of light begins on the bar)
+const STEPS: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
+  ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
+  ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uSpot', 1, 0.12], ['split', 1, 0.05], ['bloom', 1, 0.05], ['uFly', 1, 0.05], ['uLift', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
+
 test('Chamber: what is on screen goes from where it is when the chapter changes: only the drop cuts', function () {
-  // the most a value may move in one frame, as a share of its whole range (a passage and a bar's look are quick, not a cut;
-  // the shaft beats with the kick, and the wave of light begins on the bar)
-  const TABLE: Array<[string, number, number]> = [['uCorPos', 4, 0.03], ['uHallPos', 24, 0.05], ['uCorRot', 2, 0.03], ['uHallRot', 2, 0.03], ['uLogoS', 7.2, 0.05], ['uLogoLight', 1.2, 0.05], ['uInlay', 1, 0.05],
-    ['uLive', 1, 0.06], ['uSparkAmt', 3, 0.35], ['uDustAmt', 1, 0.11], ['uBeamAmt', 3, 0.35], ['uCrack', 1, 0.12], ['uCandle', 1, 0.05], ['uCrowd', 1, 0.05], ['uAir', 1, 0.05], ['uSides', 1, 0.08], ['uDance', 1, 0.05],
-    ['uGA', 1.8, 0.05], ['uGB', 1.8, 0.05], ['uGC', 1.8, 0.05], ['uOpen', 1, 0.12], ['uEdgeCol', 1.8, 0.05], ['uHazeCol', 1.8, 0.05], ['uPortalCol', 1.8, 0.05], ['uHot', 1, 0.08], ['uShockLight', 1, 0.36], ['uWinLight', 1, 0.08], ['uRoseTurn', 2, 0.05], ['uHScroll', 10, 0.08], ['uColLight', 1, 0.2], ['uBlack', 1, 0.05], ['uSpot', 1, 0.12], ['split', 1, 0.05], ['bloom', 1, 0.05], ['uFly', 1, 0.05], ['uLift', 1, 0.05], ['uGrit', 1, 0.05], ['fov', 40, 0.15]];
   const worst: { [k: string]: [number, string] } = {}; // of each value: its longest step, and where
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
     if (from === to || to === 'drop') continue;
@@ -597,7 +601,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
     let was = ALL(p.scene), hall = inside(p.scene).hall.visible, corridor = inside(p.scene).corridor.visible;
     p.play(to, 20, { length: 64, into: 1, each: function () {
       const now = ALL(p.scene), s = inside(p.scene);
-      for (const [k, range, most] of TABLE) {
+      for (const [k, range, most] of STEPS) {
         // a world that was not drawn the frame before may stand wherever it likes
         const ofHall = /Hall|uAir|uSides|uDance|uCrack|uCandle|uCrowd|uG|uOpen|uFly|uLift|uShock|uWin|uRose|uHScroll|uCol|uSpot/.test(k), ofCor = /Cor|uLive|uSpark|uDust|uBeamAmt/.test(k);
         if (!(ofHall && !hall) && !(ofCor && !corridor)) {
@@ -608,7 +612,7 @@ test('Chamber: what is on screen goes from where it is when the chapter changes:
       was = now; hall = s.hall.visible; corridor = s.corridor.visible;
     } });
   }
-  assert.deepEqual(TABLE.filter(function (r) { return worst[r[0]][0] > r[2]; }).map(function (r) { return r[0] + ' jumps by ' + worst[r[0]][0].toFixed(3) + ' of its range, ' + worst[r[0]][1]; }), []);
+  assert.deepEqual(STEPS.filter(function (r) { return worst[r[0]][0] > r[2]; }).map(function (r) { return r[0] + ' jumps by ' + worst[r[0]][0].toFixed(3) + ' of its range, ' + worst[r[0]][1]; }), []);
 });
 
 test('Chamber: nothing it shows is switched by the first or the last frame of its own exit and entrance', function () {
@@ -684,14 +688,51 @@ test('Chamber: a drop of two beats leaves nothing hanging: what it lit dies away
 
 test('Chamber: a scene the director brings back without entering it shows what a fresh one shows', function () {
   for (const before of ['peak', 'intro', 'build'] as Chapter[]) for (const c of CHAPTERS) {
-    const old = new Player(), fresh = new Player();
-    old.play(before, 11.3, { length: 32 });
-    // the same frames for both, a while later
-    [old, fresh].forEach(function (p) { p.beat = 200.1; p.time = 90; p.drops = 0; p.last = null; });
-    [old, fresh].forEach(function (p) { p.play(c, 3, { length: 32 }); });
-    const a = ALL(old.scene), b = ALL(fresh.scene);
-    assert.deepEqual(Object.keys(a).filter(function (k) { return a[k].some(function (x, i) { return Math.abs(x - b[k][i]) > 1e-6; }); }), [], before + ', then ' + c);
+    for (const [how, unseen] of [['one frame unseen', 1], ['a minute unseen', 3600], ['entered on the very next frame', 0]] as Array<[string, number]>) {
+      const old = new Player(), fresh = new Player();
+      old.play(before, 11.3, { length: 32 });
+      if (!unseen) { old.scene.enter(); inside(old.scene).route = 0; }
+      // the same frames for both; the story is not at its start, so it says nothing of a new visit
+      const time = old.time + unseen * DT, count = old.count + unseen;
+      [old, fresh].forEach(function (p) { p.beat = 200.1; p.time = time; p.count = count; p.drops = 0; p.last = 'groove'; });
+      [old, fresh].forEach(function (p) { p.play(c, 3, { length: 32 }); });
+      const a = ALL(old.scene), b = ALL(fresh.scene);
+      assert.deepEqual(Object.keys(a).filter(function (k) { return a[k].some(function (x, i) { return Math.abs(x - b[k][i]) > 1e-6; }); }), [], before + ', ' + how + ', then ' + c);
+    }
   }
+});
+
+test('Chamber: a page that stood still goes on where it was, in every chapter: the hall, its windows and its people stand where they stood', function () {
+  // What a new visit begins again, how far it runs before it comes round, and the most it may go on over the stall (the
+  // shove of a beat in the hall and in the corridor, a tenth of a second of what drifts)
+  const PLACES: Array<[string, number, number]> = [['uHScroll', 1200, 2], ['uScroll', 144, 2], ['uSparkZ', 600, 3], ['uFall', 3040, 2], ['uRise', 3200, 0.3], ['uBeamRot', 2 * Math.PI, 0.1]];
+  let stalls = 0;
+  for (const c of CHAPTERS) for (const at of [2.5, 9.3, 40.7]) for (const [seconds, source] of [[0.7, 'microphone'], [1, 'microphone'], [1, 'decks'], [8, 'decks']] as Array<[number, string]>) {
+    const p = new Player(140), length = c === 'drop' ? 16 : 128;
+    // what the page makes of it: the frame's dt is clamped, the microphone's beat goes on by that much, a deck's by all of it
+    const dt = Math.min(0.5, seconds), beats = (source === 'decks' ? seconds : dt) * p.bpm / 60;
+    if (at + beats > length) continue;
+    if (c === 'peak' || c === 'outro') p.play('drop', 16);
+    p.play(c, at, { length });
+    const was = ALL(p.scene), s = inside(p.scene), here = s.here, what = c + ', ' + seconds + ' s at beat ' + at + ' (' + source + ')';
+    p.time += seconds;
+    p.beat += beats;
+    p.scene.update(p.frame(c, at + beats, length, dt));
+    const now = ALL(p.scene);
+    for (const [k, round, most] of PLACES) {
+      const on = Math.abs(now[k][0] - was[k][0]), gone = Math.min(on, round - on);
+      assert.ok(gone <= most, what + ': ' + k + ' goes from ' + was[k][0].toFixed(2) + ' to ' + now[k][0].toFixed(2));
+    }
+    // the rest glides as in any other frame, for the tenth of a second it is given (six frames); the cameras' slow sway goes by the time
+    for (const [k, range, most] of STEPS) {
+      if (k === 'uHScroll') continue;
+      const d = Math.max.apply(null, now[k].map(function (x, i) { return Math.abs(x - was[k][i]); })) / range;
+      assert.ok(d <= 6 * most + (/^u(Cor|Hall)(Pos|Rot)$/.test(k) ? 0.05 * seconds : 0), what + ': ' + k + ' jumps by ' + d.toFixed(3) + ' of its range');
+    }
+    assert.ok(s.here === here && s.pass === 0, what + ': in the world it was in');
+    stalls++;
+  }
+  assert.ok(stalls > 70, stalls + ' stalls');
 });
 
 test('Chamber: whatever goes by with the hall or the corridor comes round without a seam: its length divides the period', function () {

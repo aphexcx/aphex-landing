@@ -1753,6 +1753,7 @@ export class Hero extends Base {
   private ringSpin = 0; private spinA = 0; private spinB = 0; private ballSpin = 0;
   private turnAt = 0; private turnLen = 0;   // the logo's turn under way in the build: beats into it, its length (0: it faces us)
   private breath = 0; private breathFor = 0; private breathOut = 0;   // how far the light is held back before a drop; for how many beats it has been; the beats since the music was last there
+  private nearest = 99; private breathAt = 2; private toward = 0;     // the nearest the music has come to the drop ahead; how near it has to come for the breath; which drop that is
   private ringAge = 99;     // seconds since the last kick's ring
   private sweepSlow = 0;
   private seek = 0; private lost = 1; private found = 0;   // the hunting laser: its clock, how far off it is, how much it has found
@@ -1975,7 +1976,7 @@ export class Hero extends Base {
   /** A story begins: nothing is left of the one before it, whether the page entered the scene again or not. */
   private anew(): void {
     this.lastVariant = -1;
-    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.ringAge = 99;
+    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.nearest = 99; this.breathAt = 2; this.ringAge = 99;
     this.seek = 0; this.lost = 1; this.found = 0;
     this.routed = false;
     this.was = ''; this.chapter = null;
@@ -2050,7 +2051,6 @@ export class Hero extends Base {
     const P = this.shown, W = poseFor(s, v, this.want);
     const key = s.chapter + (s.chapter === 'groove' || s.chapter === 'peak' ? at4(v) : '');
     const jumped = Math.abs(s.beatsIn - this.lastIn - db) > 0.3; // a loop or a cue inside the chapter
-    const back = jumped && s.beatsIn < this.lastIn;
     this.lastIn = s.beatsIn;
     const dropped = s.chapter === 'drop' && this.chapter !== 'drop';
     if (!this.was) { this.glideAt = 1; this.glideLen = 1; }
@@ -2079,15 +2079,21 @@ export class Hero extends Base {
     this.dropAge = dropped && (first || this.dropAge > 4) ? s.beatsIn : Math.min(99, this.dropAge + db);
     const since = this.dropAge;
     // the breath: when the drop's beat is known, the light is held back for the two beats before it. All that is left is
-    // the one laser of the intro, on the logo; it is this beam that shatters on the hit. (It is held for two beats and no
-    // longer: when the DJ loops them the light comes back and the roll goes on. With the first jump back out of it, it is
-    // spent, however short it was, and it is there again only after a beat and a half elsewhere: a loop of three beats is
-    // never away for so long, one of four beats is.)
-    const near = s.chapter === 'build' && s.toDrop !== null && s.toDrop < 2;
-    this.breathOut = near ? 0 : Math.min(99, this.breathOut + db);
-    if (back && this.breathFor > 0) this.breathFor = 99;
-    this.breathFor = this.breathOut > 1.5 ? 0 : Math.min(99, this.breathFor + (near ? db : 0));
-    const hold = near && this.breathFor < 2.4 ? 1 : 0;
+    // the one laser of the intro, on the logo; it is this beam that shatters on the hit.
+    // A DJ may loop these beats, or roll across the mark. So once the music has gone back, the breath comes again only
+    // where it gets nearer to the drop than it ever was: never inside the loop, and at once when the loop is let go. (Nearer
+    // by a fifth of a beat: the page runs past a loop's end by up to a sixth, now more, now less.) It is held for two beats
+    // and no longer, also when the music stands still there. A loop that ends within 0.7 of a beat of the drop leaves no
+    // room for another: after that one, a beat and a half elsewhere is a new way to the drop, and a loop of its last four
+    // beats has its breath on every pass.
+    const ahead = s.chapter === 'build' && s.toDrop !== null, toGo = ahead ? s.toDrop! : 99;
+    this.breathOut = toGo < 2 ? 0 : Math.min(99, this.breathOut + db);
+    if ((ahead && s.drops !== this.toward) || (this.nearest < 0.7 && this.breathOut > 1.5)) { this.nearest = 99; this.breathAt = 2; }
+    if (ahead) this.toward = s.drops;
+    if ((ahead && toGo > this.nearest + 0.05) || this.breathFor > 2.4) this.breathAt = Math.min(2, this.nearest - 0.2);
+    this.nearest = Math.min(this.nearest, toGo);
+    const hold = toGo < this.breathAt ? 1 : 0;
+    this.breathFor = hold ? this.breathFor + db : 0;
     this.breath = first ? hold : this.breath + (hold - this.breath) * (1 - Math.exp(-db * (inDrop ? 20 : 6)));
     const breath = this.breath, lit = 1 - 0.95 * breath;
     const bang = a.dropFlash * 0.35;                           // (the page's bloom swells with the drop as well)

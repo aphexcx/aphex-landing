@@ -16,7 +16,7 @@ export function gridBeat(m: number): number { let i = 0; while (i + 1 < BASE.bea
 
 /** A real player: a position in ms, playing, one loop. */
 export class Cdj {
-  ms = 0; playing = false; onAir = false; loop: [number, number] | null = null; master = false; link = true;
+  ms = 0; playing = false; onAir = false; loop: [number, number] | null = null; master = false; link = true; pitch = 1;
   statusPlaying = false; precisePhase = 0; statusPhase = 0;
   /** The track it holds, the one its last status named, when a status first did, and the one the bridge has told of. */
   ref: string; statusRef: string; namedAt = -9; told: string; data: TrackAnalysis | null = null; answer = 0;
@@ -29,7 +29,7 @@ export class Cdj {
     const was = this.ms;
     let beat = false;
     if (this.playing) {
-      this.ms += dt * 1000;
+      this.ms += dt * 1000 * this.pitch;
       if (gridBeat(this.ms) !== gridBeat(was)) beat = true;
       if (this.loop && this.ms >= this.loop[1]) { this.ms = this.loop[0] + (this.ms - this.loop[1]); beat = true; }
     }
@@ -76,7 +76,7 @@ export class Rig {
       const p = c.pos; if (!p || p.t < c.namedAt) continue;                                  // (one from before its name is the old track's)
       if (!p.playing && (this.k / 25) % 8 !== 0) continue;
       if (this.t - c.last > 1) continue;
-      this.send({ t: 'pos', deck: c.n, ref: c.statusRef, ms: p.playing ? p.ms + (this.t - p.t) * 1000 : p.ms, bpm: BASE.bpm, playing: p.playing, onAir: this.mixer ? c.onAir : null, master: c.master, at: this.t + 1000 });
+      this.send({ t: 'pos', deck: c.n, ref: c.statusRef, ms: p.playing ? p.ms + (this.t - p.t) * 1000 * c.pitch : p.ms, bpm: BASE.bpm * c.pitch, playing: p.playing, onAir: this.mixer ? c.onAir : null, master: c.master, at: this.t + 1000 });
     }
     if (this.k % 17 === 0) this.frame(0.017);
   }

@@ -1323,7 +1323,7 @@ export class OwnMove {
 
 /** The music's clock, and how loud it is: what the choreography dances to. */
 export interface Music {
-  pos: number;      // beats, continuous (the music's count, not the scene's)
+  pos: number;      // beats: the music's count, not the scene's (it starts anew at a drop and as a deck takes over)
   index: number;    // the beat it is in
   phase: number;    // 0..1 through it
   amp: number;      // how hard the choreography goes, 0..1
@@ -1405,9 +1405,9 @@ export class Bars {
   placed = [1, 1, 1, 1, 1];
   private aim: Pose[] = [];
   private off: Pose[] = [];   // the run-over: where each bar was when the chapter changed (its turn and size: how far off)
-  private left: boolean = false; // (to be taken on this frame)
-  private run = 0;            // beats into the run-over, and its length
-  private runLen = 0;
+  private left: boolean[] = []; // (to be taken on this frame)
+  private run: number[] = []; // beats into the run-over, and its length
+  private runLen: number[] = [];
   private fresh = true;
   private chapter: Chapter = 'groove';
   private lastPos = 0;
@@ -1428,6 +1428,8 @@ export class Bars {
   private held = [NaN, NaN, NaN, NaN, NaN];   // how far the ring had turned when a letter's bars left it (NaN: they have not)
   private rose: boolean[] = [];     // the intro: which have left the floor, and which are home
   private home: boolean[] = [];
+  private rises: number[] = [];     // and the beat of the music's count each leaves it on, and is home on
+  private lands: number[] = [];
   private a = pose();
   private b = pose();
   private v = new THREE.Vector3();
@@ -1437,7 +1439,8 @@ export class Bars {
 
   constructor(private shapes: PieceShape[]) {
     for (let i = 0; i < shapes.length; i++) {
-      this.shown.push(pose()); this.aim.push(pose()); this.off.push(pose()); this.rose.push(false); this.home.push(false);
+      this.shown.push(pose()); this.aim.push(pose()); this.off.push(pose()); this.rose.push(false); this.home.push(false); this.rises.push(0); this.lands.push(0);
+      this.left.push(false); this.run.push(0); this.runLen.push(0);
       copyPose(this.shown[i], { p: shapes[i].home, q: new THREE.Quaternion(), s: 1 });
     }
   }
@@ -1446,7 +1449,8 @@ export class Bars {
   enter(): void {
     this.fresh = true;
     this.spin = this.whirl = this.orbit = this.way = 0;
-    this.run = this.runLen = 0;
+    this.run.fill(0); this.runLen.fill(0);
+    this.rises.fill(0); this.lands.fill(0);
     this.lastIndex = NaN;
     this.wholeTurn = false;
     this.hits.length = 0;
@@ -1462,19 +1466,15 @@ export class Bars {
     const jumped = !turned && (Math.abs(m.pos - this.lastPos - db) > 0.4 || Math.abs(s.beatsIn - this.lastIn - db) > 0.6 || s.beatsIn < this.lastIn - 0.1 || Math.abs(len - this.lastLen) > 0.5
       || (len > 0 && m.pos + s.beatsLeft! < this.start + this.span - 0.4));
     this.lastLen = len;
-    if (!fresh && (turned || jumped)) {
-      this.left = true;
-      this.run = 0;
-      this.runLen = turned ? RUN[s.chapter] : 2;
-    }
+    this.left.fill(!fresh && (turned || jumped));
     const newBeat = !fresh && !jumped && m.index !== this.lastIndex;   // (a jump lands anywhere in a beat: it is none)
     // (seen late in a beat, it counts from the next one: the last bar of a short intro still has time to land)
     if (turned || jumped) {
       this.start = Math.floor(m.pos - s.beatsIn + 0.35);
       this.span = s.beatsLeft === null ? 32 : Math.floor(m.pos + s.beatsLeft + 0.35) - this.start;
     }
-    if (turned) this.begin(s, m, fresh);
-    else if (jumped) this.settle(s, m);
+    if (turned) this.begin(s, m, db, fresh);
+    else if (jumped) this.settle(s, m, m.pos - this.lastPos - db, db);
     this.fresh = false;
     this.chapter = s.chapter;
     this.lastPos = m.pos;
@@ -1490,9 +1490,8 @@ export class Bars {
     if (fresh || jumped || turned || newBeat) this.up = s.chapter === 'groove' ? THROWS[rowOf(variant)][mod(m.index, 16)] : 0;
 
     // where the story wants every bar, and what is left of the run-over
-    if (!this.left) this.run += db;
-    const over = this.runLen > 0 && this.run < this.runLen;
     for (let i = 0; i < this.shapes.length; i++) {
+      if (this.left[i]) { this.run[i] = 0; this.runLen[i] = turned ? RUN[s.chapter] : 2; } else this.run[i] += db;
       const p = this.shapes[i], out = this.aim[i];
       if (s.chapter === 'intro') this.intro(i, p, s, m, out);
       else if (s.chapter === 'groove') this.groove(p, s, m, variant, out);
@@ -1502,22 +1501,21 @@ export class Bars {
       else if (s.chapter === 'peak') this.dance(i, p, m, variant, out);
       else this.shiver(p, m, out);
       const sh = this.shown[i], o = this.off[i];
-      if (this.left) { // where it was, and how far it was turned from the turn it should have: that runs out, however the place moves
+      if (this.left[i]) { // where it was, and how far it was turned from the turn it should have: that runs out, however the place moves
         o.p.copy(sh.p);
         o.q.copy(sh.q).multiply(this.q.copy(out.q).conjugate());
         o.s = Math.log(sh.s);
       }
       copyPose(sh, out);
-      if (over) {
+      if (this.run[i] < this.runLen[i]) {
         const lag = s.chapter === 'drop' ? 0 : 0.3 * (p.order / PIECES);
-        const x = clamp01((this.run / this.runLen - lag) / (1 - lag));
+        const x = clamp01((this.run[i] / this.runLen[i] - lag) / (1 - lag));
         const rest = 1 - (s.chapter === 'drop' ? x : glideIn(x));
         sh.p.lerp(o.p, rest);
         sh.q.premultiply(this.q.identity().slerp(o.q, rest));
         sh.s = Math.exp(mix(Math.log(out.s), o.s, rest));
       }
     }
-    this.left = false;
     this.aligned = s.chapter === 'breakdown' ? this.straight() * smooth(4, 12, s.beatsIn) : 0;
     for (let l = 0; l < 5; l++) {
       this.placed[l] = s.chapter !== 'build' ? (s.chapter === 'intro' || s.chapter === 'breakdown' ? 0 : 1)
@@ -1530,24 +1528,35 @@ export class Bars {
   }
 
   /** A chapter begins (also in its middle, after a jump). */
-  private begin(s: Readonly<Story>, m: Music, fresh: boolean): void {
+  private begin(s: Readonly<Story>, m: Music, db: number, fresh: boolean): void {
     if (s.chapter === 'breakdown') { this.orbit = this.way = 0; this.side = s.drops % 2 ? -1 : 1; }
     if (s.chapter === 'build' && fresh) this.spin = 0;
-    this.settle(s, m);
+    this.rose.fill(false); this.home.fill(false);
+    this.settle(s, m, 0, db);
   }
 
-  /** What has already happened at this point of the chapter has happened: nothing is played again. */
-  private settle(s: Readonly<Story>, m: Music): void {
+  /** What has already happened at this point of the chapter has happened: nothing is played again. `jump`: the beats the music's count jumped. */
+  private settle(s: Readonly<Story>, m: Music, jump: number, db: number): void {
     if (s.chapter === 'build') {
       const due = s.beatsLeft === null ? null : lockBeats(s.beatsIn + s.beatsLeft);
       for (let k = 0; k < 4; k++) this.locks[k] = (due ? s.beatsIn >= due[k] && s.beatsIn > 0.5 : s.p >= HEARD_AT[k]) ? -99 : NaN;
       for (let l = 0; l < 5; l++) this.held[l] = l < 4 && this.locks[l] === this.locks[l] ? this.spin : NaN;
     }
     if (s.chapter === 'intro') {
-      const plan = introPlan(this.span);
+      // A bar that has got up stays up, and flies on as it was (a track's map can come late, its intro longer than the
+      // ear's), unless the new plan has it home sooner. Those that still lie take the new plan. (The count starts anew
+      // when a deck takes over, by whole beats, and slides on to the deck's; after any other jump what flies runs over too)
+      const plan = introPlan(this.span), slip = Math.round(jump), whole = Math.abs(jump - slip) < db + 0.01;
       for (let i = 0; i < this.shapes.length; i++) {
-        const at = plan.first + this.shapes[i].order * plan.gap;
-        this.rose[i] = m.pos - this.start > at + 0.05; this.home[i] = m.pos - this.start > at + plan.fly + 0.05;
+        const at = this.start + plan.first + this.shapes[i].order * plan.gap;
+        if (this.rose[i] && this.lands[i] + slip <= at + plan.fly) {
+          this.rises[i] += slip; this.lands[i] += slip;
+          if (whole) this.left[i] = false;
+        } else {
+          this.rises[i] = at; this.lands[i] = at + plan.fly;
+        }
+        this.rose[i] = this.rose[i] || m.pos > this.rises[i] + 0.05;
+        this.home[i] = this.home[i] || m.pos > this.lands[i] + 0.05;
       }
     }
   }
@@ -1584,11 +1593,10 @@ export class Bars {
 
   /** The intro: the bars whose turn it is leave the floor, others come home (some of them between two beats). */
   private getUp(s: Readonly<Story>, m: Music): void {
-    const plan = introPlan(this.span);
     for (let i = 0; i < this.shapes.length; i++) {
-      const p = this.shapes[i], at = plan.first + p.order * plan.gap;
-      if (!this.rose[i] && m.pos - this.start >= at) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
-      if (!this.home[i] && m.pos - this.start >= at + plan.fly) { this.home[i] = true; this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 }); }
+      const p = this.shapes[i];
+      if (!this.rose[i] && m.pos >= this.rises[i]) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
+      if (!this.home[i] && m.pos >= this.lands[i]) { this.home[i] = true; this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 }); }
     }
   }
 
@@ -1622,8 +1630,7 @@ export class Bars {
 
   /** It lies on the floor and jumps on the kick; its turn come, it rises, turns upright and goes home. */
   private intro(i: number, p: PieceShape, s: Readonly<Story>, m: Music, out: Pose): void {
-    const plan = introPlan(this.span);
-    const u = clamp01((m.pos - this.start - plan.first - p.order * plan.gap) / plan.fly);
+    const u = clamp01((m.pos - this.rises[i]) / (this.lands[i] - this.rises[i]));
     const hop = Math.sin(Math.PI * clamp01(m.phase / 0.3)) * m.amp * (0.4 + 0.6 * hash(i + 3.1));
     if (u >= 1) { this.atHome(p, m, out); return; }
     // heavy: slow off the floor, a long way up, then faster and faster into its place
