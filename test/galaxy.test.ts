@@ -1,0 +1,443 @@
+// Galaxy tells one story across a track (two galaxies collide), and any chapter can follow any other at any moment:
+// - whatever the frame holds, every number the shaders get is finite and the camera stands somewhere sane: never at
+//   the heart, never inside the moon;
+// - a chapter ends in the same picture whichever chapter came before it;
+// - the logo is small through the story and from edge to edge through the whole drop;
+// - what moves on the beat follows the music's clock, also when the music jumps;
+// - its own exit covers the frame from any chapter and is gone without a trace when it is called off.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as THREE from 'three';
+import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
+import { AudioFrame } from '../src/visualizer/audio';
+import { AT_REST, Frame } from '../src/visualizer/scene';
+import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+
+const BPM = 138, DT = 1 / 60, STEP = DT * BPM / 60;
+const s = new Galaxy();
+s.resize(1920, 1080);
+type Inner = {
+  u: { [k: string]: { value: unknown } }; pose: { lr: number; az: number; el: number }; lv: { [k: string]: number };
+  encA: number; encB: number; bVis: number; logo: THREE.Mesh; parts: { [k: string]: THREE.Object3D }; wv: Float32Array;
+};
+const g = s as unknown as Inner;
+
+function audio(pos: number, c: Chapter, over: Partial<AudioFrame> = {}): AudioFrame {
+  const bi = Math.floor(pos), ph = pos - bi, quiet = c === 'breakdown';
+  return Object.assign({
+    time: pos * 60 / BPM, dt: DT, bpm: BPM, beatPos: pos, beatPhase: ph, beatIndex: bi, beatInBar: ((bi % 4) + 4) % 4, barPhase: (((bi % 4) + 4) % 4 + ph) / 4,
+    beat: Math.exp(-ph * 5), kick: quiet ? 0 : Math.exp(-ph * 8), bass: 0.5, mid: 0.5, high: 0.4, level: 0.5, intensity: quiet ? 0.12 : 1, dropFlash: 0, micState: 'live',
+    hasSignal: true, locked: true, confidence: 1, breakdown: quiet, onBeat: false, onKick: false, onBar: false, onPhrase: false, onDrop: false, onBreakdown: false, build: 0, onBuild: false,
+  }, over) as AudioFrame;
+}
+function colors() { return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) }; }
+
+let pos = 0, from: Chapter | null = null;
+/** It comes in on a side of the galaxy picked by chance: here by `seed`, so that a run can be had again. */
+function enter(at = 100, seed = 1): void {
+  const chance = Math.random;
+  let n = seed * 0.6180339887;
+  Math.random = function () { n += 0.7548776662; return n - Math.floor(n); };
+  try { s.enter(); } finally { Math.random = chance; }
+  pos = at; from = null;
+}
+/** Plays `beats` of a chapter `len` beats long, from `start` beats into it. */
+function play(c: Chapter, beats: number, o: { len?: number; start?: number; drops?: number; frame?: Partial<Frame>; story?: Partial<Story>; audio?: Partial<AudioFrame>; each?: () => void } = {}): void {
+  const len = o.len || 64, n = Math.max(1, Math.round(beats / STEP));
+  for (let i = 0; i < n; i++) {
+    const inn = (o.start || 0) + i * STEP;
+    const story = Object.assign({}, STORY_AT_REST, { chapter: c, p: Math.min(1, inn / len), beatsIn: inn, beatsLeft: Math.max(0, len - inn), drops: o.drops || 0, entered: i === 0 && from !== c, from }, o.story || {});
+    s.update(Object.assign({ audio: audio(pos, c, o.audio), t: pos * 60 / BPM, beats: pos, travel: pos * 0.8, dt: DT, colors: colors(), variant: Math.floor(pos / 16), story }, AT_REST, o.frame || {}) as Frame);
+    if (o.each) o.each();
+    pos += STEP;
+  }
+  from = c;
+}
+function numbers(v: unknown): number[] {
+  if (typeof v === 'number') return [v];
+  if (Array.isArray(v)) return ([] as number[]).concat(...v.map(numbers));
+  if (v instanceof Float32Array) return Array.from(v);
+  if (v && typeof (v as THREE.Vector3).toArray === 'function' && !(v as THREE.Texture).isTexture) return (v as THREE.Vector3).toArray() as number[];
+  return [];
+}
+/** Names of the numbers that are not finite, and what is wrong with where the camera stands. */
+function wrong(): string[] {
+  const bad = Object.keys(g.u).filter(function (k) { return numbers(g.u[k].value).some(function (x) { return !Number.isFinite(x); }); });
+  const cam = s.camera, r = cam.position.length();
+  if (cam.matrixWorld.elements.some(function (x) { return !Number.isFinite(x); })) bad.push('the camera is nowhere');
+  if (!(r > 5)) bad.push('the camera is at the heart: ' + r.toFixed(2));
+  if (g.lv.moon > 0.003) {
+    const above = cam.position.distanceTo(g.u.uMoonC.value as THREE.Vector3) - 22.42; // its radius and its highest ground
+    if (above < 0.1) bad.push('the camera is in the moon: ' + above.toFixed(2));
+  }
+  return bad;
+}
+/** How much of the frame's width the logo takes. */
+function logoWidth(): number {
+  const d = s.camera.position.length();
+  return 20 * g.logo.scale.x / (2 * d * Math.tan(s.camera.fov * Math.PI / 360) * s.camera.aspect);
+}
+
+test('Galaxy: any chapter follows any other, early or late in it, and nothing breaks on the way', function () {
+  const bad: string[] = [];
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const start of [0, 40]) for (const seed of [1, 2, 3, 4]) {
+    enter(100 + seed * 0.37, seed);
+    play(a, 6, { start, drops: a === 'peak' ? 1 : 0, each: function () { wrong().forEach(function (w) { bad.push(a + ': ' + w); }); } });
+    play(b, 24, { start, drops: 1, each: function () { wrong().forEach(function (w) { bad.push(a + ' > ' + b + ' (from beat ' + start + '): ' + w); }); } });
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
+});
+
+test('Galaxy: neither the camera nor the logo jumps from one chapter to the next; only the drop may throw them', function () {
+  const bad: string[] = [], p0 = new THREE.Vector3(), q0 = new THREE.Quaternion();
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const seed of [1, 2, 3]) {
+    if (b === 'drop' || a === b) continue;
+    enter(100, seed);
+    play(a, 40, { len: 64, drops: a === 'peak' || a === 'drop' ? 1 : 0 });
+    const cam = s.camera;
+    p0.copy(cam.position); q0.copy(cam.quaternion);
+    const l0 = g.logo.quaternion.clone();
+    let far = 0, round = 0, logo = 0;
+    play(b, 24, { len: 64, drops: a === 'drop' || a === 'peak' ? 1 : 0, each: function () {
+      far = Math.max(far, cam.position.distanceTo(p0) / Math.max(cam.position.length(), p0.length()));
+      round = Math.max(round, 2 * Math.acos(Math.min(1, Math.abs(q0.dot(cam.quaternion)))) * 180 / Math.PI);
+      logo = Math.max(logo, 2 * Math.acos(Math.min(1, Math.abs(l0.dot(g.logo.quaternion)))) * 180 / Math.PI);
+      p0.copy(cam.position); q0.copy(cam.quaternion); l0.copy(g.logo.quaternion);
+    } });
+    if (logo > 4) bad.push(a + ' > ' + b + ' (start ' + seed + '): the logo snaps round by ' + logo.toFixed(1) + ' degrees');
+    if (far > 0.05 || round > 3.2) bad.push(a + ' > ' + b + ' (start ' + seed + '): a frame moves it ' + (far * 100).toFixed(1) + '% of its distance and turns it ' + round.toFixed(1) + ' degrees');
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('Galaxy: odd frames (no known lengths, a build of two beats, a breakdown of four minutes, silence) break nothing', function () {
+  const rows: Array<[string, () => void]> = [
+    ['no lengths known', function () { CHAPTERS.forEach(function (c) { play(c, 3, { story: { beatsLeft: null, toDrop: null, source: 'microphone' } }); }); }],
+    ['a progress that is not a number', function () { CHAPTERS.forEach(function (c) { play(c, 1, { story: { p: NaN, beatsIn: NaN, beatsLeft: NaN } }); }); }],
+    ['chapters of no length', function () { CHAPTERS.forEach(function (c) { play(c, 0.1, { story: { p: 1, beatsLeft: 0, beatsIn: 0 } }); }); }],
+    ['a build of two beats', function () { play('breakdown', 8); play('build', 2, { len: 2 }); play('drop', 16, { len: 16, drops: 1 }); }],
+    ['a breakdown of four minutes', function () { play('breakdown', 4 * BPM, { len: 4 * BPM }); }],
+    ['silence', function () { play('groove', 4, { audio: { bpm: 0, kick: 0, beat: 0, bass: 0, mid: 0, high: 0, intensity: 0, hasSignal: false, micState: 'off' as AudioFrame['micState'] } }); }],
+    ['odd variants', function () { play('groove', 1, { frame: { variant: -7 } }); play('peak', 1, { frame: { variant: 1e6 }, drops: 1 }); }],
+    ['no time passes', function () { play('groove', 1, { frame: { dt: 0 } }); }],
+  ];
+  for (const [name, run] of rows) { enter(); run(); assert.deepEqual(wrong(), [], name); }
+});
+
+test('Galaxy: a chapter ends in the same picture whichever one came before it', function () {
+  const read = function (): number[] { return Object.keys(g.lv).map(function (k) { return g.lv[k]; }).concat([g.encA, g.encB, g.bVis, g.pose.lr, g.pose.el]); };
+  for (const c of CHAPTERS) {
+    const drops = c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0, o = { len: 400, start: 100, drops, frame: { variant: 0 } };
+    enter(); play(c, 60, o);
+    const want = read(), last = want.length - 1;
+    for (const a of CHAPTERS) {
+      if (a === c) continue;
+      enter(100); play(a, 8, { drops: a === 'peak' ? 1 : 0 }); pos = 100; play(c, 60, o);
+      read().forEach(function (v, i) { assert.ok(Math.abs(v - want[i]) < (i >= last - 1 ? 0.3 : 0.12), c + // (the last two, how far and how high we are, sway by the way travelled)
+        ' after ' + a + ': number ' + i + ' is ' + v.toFixed(3) + ', alone it is ' + want[i].toFixed(3)); });
+    }
+  }
+});
+
+test('Galaxy: the logo is small through the story and from edge to edge through the whole drop', function () {
+  for (const c of CHAPTERS) {
+    if (c === 'drop') continue;
+    enter(); play(c, 60, { len: 64, drops: c === 'peak' ? 1 : 0 });
+    assert.ok(logoWidth() < 0.34, c + ': the logo takes ' + logoWidth().toFixed(2) + ' of the width');
+  }
+  enter(); play('build', 32, { len: 32 });
+  let least = 9;
+  play('drop', 1, { len: 16, drops: 1 });
+  play('drop', 15, { len: 16, start: 1, drops: 1, each: function () { least = Math.min(least, logoWidth()); } });
+  assert.ok(least > 0.85, 'at its smallest in the drop: ' + least.toFixed(2));
+});
+
+test('Galaxy: the second galaxy starts under the moon\'s horizon, stands clear of it before the middle of the build, and the hearts meet at the drop', function () {
+  /** How far above (+) or below (-) the horizon the second heart stands, in degrees. */
+  const height = function (): number {
+    const cam = s.camera.position, C = g.u.uMoonC.value as THREE.Vector3, B = new THREE.Vector3().setFromMatrixPosition((g.parts.other as THREE.Mesh).matrix);
+    const down = C.clone().sub(cam), l = down.length(), a = Math.acos(down.normalize().dot(B.sub(cam).normalize()));
+    return (a - Math.asin(22 / l)) * 180 / Math.PI;
+  };
+  enter(); play('breakdown', 60, { len: 60 }); play('build', 0.5, { len: 32 });
+  assert.ok(height() < 0, 'as the build begins: ' + height().toFixed(1));
+  play('build', 14.5, { len: 32, start: 0.5 });
+  assert.ok(height() > 6, 'near the middle: ' + height().toFixed(1));
+  play('build', 17, { len: 32, start: 15 });
+  assert.ok(g.encB > 9 && g.encB < ENC_HIT, 'at the end of the build it is close: ' + g.encB.toFixed(1));
+  play('drop', 16, { len: 16, drops: 1 });
+  assert.ok(g.encB > ENC_HIT + 10, 'after the drop the tails are out: ' + g.encB.toFixed(1));
+  assert.ok(encounterAt(0) === ENC_FAR && encounterAt(1) < ENC_HIT && ENC_END > ENC_HIT);
+  for (let i = 1; i <= 100; i++) assert.ok(encounterAt(i / 100) >= encounterAt((i - 1) / 100), 'it never turns back');
+});
+
+test('Galaxy: a deck that loops inside a chapter never throws the picture, and a roll on the drop is one hit', function () {
+  const cam = s.camera, p0 = new THREE.Vector3();
+  for (const c of CHAPTERS) for (const loop of [0.5, 4, 16]) {
+    const drops = c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0, len = c === 'drop' ? 16 : 64, at = c === 'drop' ? Math.min(loop, 12) : 40;
+    enter(); play(c, at, { len, drops });
+    p0.copy(cam.position);
+    let far = 0, lit = 0, most = 0, hits = 0, last = g.u.uSince.value as number;
+    const each = function (): void {
+      far = Math.max(far, cam.position.distanceTo(p0) / cam.position.length()); p0.copy(cam.position);
+      const n = g.u.uLit.value as number, since = g.u.uSince.value as number;
+      if (n < most) lit++;
+      most = Math.max(most, n);
+      if (since < last - 1) hits++;
+      last = since;
+    };
+    for (let i = 0; i < 24 / loop; i++) play(c, loop, { len, start: at - loop, drops, each });
+    assert.ok(far < 0.06, c + ' looping ' + loop + ' beats: a frame moves the camera by ' + (far * 100).toFixed(1) + '% of its distance');
+    assert.equal(lit, 0, c + ' looping ' + loop + ' beats: a star went out');
+    assert.equal(hits, 0, c + ' looping ' + loop + ' beats: hit again');
+  }
+  // a roll over the line from the build into the drop: into the drop twice a beat, and one hit
+  enter(); play('build', 32, { len: 32 });
+  let hits = 0, last = 1e4;
+  for (let i = 0; i < 12; i++) {
+    play('drop', 0.25, { len: 16, drops: 1, each: function () { const n = g.u.uSince.value as number; if (n < last - 1) hits++; last = n; } });
+    play('build', 0.25, { len: 32, start: 31.75, each: function () { last = g.u.uSince.value as number; } });
+  }
+  assert.equal(hits, 1);
+});
+
+test('Galaxy: the last two beats of a build looped eight times, and a build of two beats after an outro', function () {
+  enter(); play('breakdown', 32, { len: 32 }); play('build', 32, { len: 32 });
+  const p0 = s.camera.position.clone();
+  let far = 0, back = 0, was = g.encB;
+  const each = function (): void { far = Math.max(far, s.camera.position.distanceTo(p0) / p0.length()); p0.copy(s.camera.position); back = Math.max(back, was - g.encB); was = g.encB; };
+  for (let i = 0; i < 8; i++) play('build', 2, { len: 32, start: 30, each });
+  assert.ok(far < 0.03, 'a frame moves the camera by ' + (far * 100).toFixed(1) + '%');
+  assert.ok(back < 0.02, 'the other galaxy flies backwards: ' + back.toFixed(3));
+  assert.deepEqual(wrong(), []);
+  enter(); play('outro', 40, { drops: 1 }); play('build', 2, { len: 2, drops: 1, each: function () { assert.deepEqual(wrong(), []); } }); play('drop', 16, { len: 16, drops: 2 });
+  assert.ok(logoWidth() > 0.85, 'the logo has the frame at the end of that drop: ' + logoWidth().toFixed(2));
+});
+
+test('Galaxy: a bar\'s pattern goes by the music\'s count, which a drop sets anew; shown again after a while away it stands as a fresh one', function () {
+  // a drop on a beat that is no multiple of anything: beatIndex 0, beatPos runs on
+  enter(203.4); play('drop', 6, { len: 16, drops: 1, frame: {}, each: undefined, audio: {} });
+  const at = pos, f = function (index: number): void {
+    s.update(Object.assign({ audio: Object.assign(audio(at, 'drop'), { beatIndex: index }), t: at * 60 / BPM, beats: at, travel: at * 0.8, dt: DT, colors: colors(), variant: 1, story: Object.assign({}, STORY_AT_REST, { chapter: 'drop', p: 0.4, beatsIn: 6, drops: 1, from: 'build' }) }, AT_REST) as Frame);
+  };
+  f(0); const a = g.u.uSweep.value as number, b = g.u.uPopBeat.value as number;
+  f(8); assert.equal(g.u.uSweep.value, a); assert.equal(g.u.uPopBeat.value, b);
+  f(4); assert.notEqual(g.u.uSweep.value, a);
+  // left in the outro, shown again without enter() a minute on, in a breakdown
+  const read = function (): number[] { return Object.keys(g.lv).map(function (k) { return g.lv[k]; }).concat([g.encA, g.encB, g.bVis, g.pose.el, s.camera.position.length(), g.u.uSince.value as number]); };
+  enter(100, 5); play('outro', 60, { drops: 1 }); pos = 400; play('breakdown', STEP, { start: 20 });
+  const back = read();
+  enter(400, 5); play('breakdown', STEP, { start: 20 });
+  read().forEach(function (v, i) { assert.ok(Math.abs(v - back[i]) < 0.02 * Math.max(1, Math.abs(v)), 'number ' + i + ': ' + back[i] + ', fresh ' + v); });
+});
+
+test('Galaxy: nothing lights up or goes out from one frame to the next where a chapter ends', function () {
+  const lamps = function (): number { return (g.u.uLamp.value as THREE.Vector4[]).reduce(function (n, v) { return n + v.w; }, 0) * (g.u.uCloud.value as number); };
+  // cut out of an early intro: the stars that have not caught yet come up over some beats
+  enter(); play('intro', 3, { len: 60, audio: { kick: 0 } }); // (a kick lights the dust: not what is asked here)
+  let lit = g.u.uLit.value as number, light = lamps(), up = 0, more = 0;
+  play('groove', 12, { audio: { kick: 0 }, each: function () {
+    up = Math.max(up, (g.u.uLit.value as number) - lit); lit = g.u.uLit.value as number;
+    more = Math.max(more, lamps() - light); light = lamps();
+  } });
+  assert.ok(up <= 3 && lit === 90, 'stars in one frame: ' + up);
+  assert.ok(more < 0.5, 'light in the dust in one frame: ' + more.toFixed(2));
+  // out of the peak: the flying stars fade
+  for (const c of ['groove', 'breakdown', 'outro'] as Chapter[]) {
+    enter(); play('drop', 16, { len: 16, drops: 1 }); play('peak', 30, { drops: 1 });
+    let was = g.u.uBurst.value as number, step = 0;
+    play(c, 6, { drops: 1, each: function () { const n = g.u.uBurst.value as number; step = Math.max(step, Math.abs(n - was)); was = n; } });
+    assert.ok(step < 0.05 && was < 0.01, c + ': in one frame ' + step.toFixed(2) + ', left ' + was.toFixed(2));
+  }
+});
+
+test('Galaxy: after a drop the giant stays whole: a second build brings a new galaxy and never plays the collision backwards', function () {
+  enter(); play('drop', 16, { len: 16, drops: 1 }); play('peak', 128, { len: 128, drops: 1 }); play('breakdown', 48, { len: 48, drops: 1 });
+  let ours = 99, back = 0, was = -99;
+  play('build', 32, { len: 32, drops: 1, each: function () {
+    ours = Math.min(ours, g.encA);
+    if (g.bVis > 0.05) { if (g.encB < was - 1e-6) back = Math.max(back, was - g.encB); was = g.encB; }
+  } });
+  assert.ok(ours > ENC_END - 1.5, 'our galaxy went back to ' + ours.toFixed(1));
+  assert.equal(back, 0);
+  assert.ok(g.encB > 9 && g.encB < ENC_HIT, 'the new one is close: ' + g.encB.toFixed(1));
+});
+
+test('Galaxy: the encounter is real: every star finite, the tails reach far out, most stars stay with the hearts', function () {
+  const d = (g.u.uSim.value as THREE.DataTexture).image.data as unknown as Float32Array, n = SIM_A + SIM_B;
+  let far = 0, near = 0, bad = 0;
+  for (let i = 0; i < n; i++) {
+    const o = (ENC_END * SIM_N + (i < SIM_A ? i : i - SIM_A + HEAD_B)) * 4, r = Math.hypot(d[o], d[o + 1], d[o + 2]);
+    if (!Number.isFinite(r)) bad++;
+    if (r > 70) far++;
+    if (r < 25) near++;
+  }
+  assert.equal(bad, 0);
+  assert.ok(far > n * 0.04, 'in the tails: ' + far);
+  assert.ok(near > n * 0.25, 'round the heart: ' + near);
+});
+
+test('Galaxy: the first cloud: one star alone, then more and more, all of them before the groove', function () {
+  assert.equal(litAt(0), 0);
+  assert.equal(litAt(0.02), 1);
+  assert.equal(litAt(0.1), 1);
+  assert.equal(litAt(1), 90);
+  for (let i = 1; i <= 200; i++) assert.ok(litAt(i / 200) >= litAt((i - 1) / 200));
+  // they catch on the beat: never between two
+  enter(); let last = 0;
+  play('intro', 32, { len: 32, each: function () {
+    const lit = g.u.uLit.value as number;
+    if (lit !== last && last > 0) assert.ok(pos - Math.floor(pos) < 1.5 * STEP, 'a star caught at ' + pos.toFixed(2));
+    last = lit;
+  } });
+  assert.ok(last > 60, 'lit: ' + last);
+});
+
+test('Galaxy: every kick sends one wave out on the music\'s clock; a jump of the music leaves none of the old place', function () {
+  enter(100); play('groove', 12);
+  assert.ok(Math.abs((g.u.uPulse.value as number) - (64 + (pos - STEP) % 64)) < 1e-6);
+  assert.ok(g.wv.filter(function (x) { return x > 0.3; }).length >= 12);
+  pos = 500.7; // a cue into another place, past the beat's kick
+  play('groove', STEP);
+  assert.equal(g.wv.filter(function (x) { return x > 0; }).length, 0);
+  pos = 520; play('breakdown', 20);
+  assert.ok(g.wv.every(function (x) { return x < 0.05; }), 'no kick, no wave');
+});
+
+test('Galaxy: its own exit takes the whole frame from any chapter, and called off it leaves nothing behind', function () {
+  for (const c of CHAPTERS) {
+    const o = { len: 200, start: 60, drops: c === 'peak' ? 1 : 0 };
+    enter(); play(c, 8, o);
+    assert.equal(g.parts.flood.visible, false, c + ': nothing of it at rest');
+    const out = function (x: number): void { play(c, STEP, Object.assign({}, o, { start: 68, frame: { own: true, moment: 'phrase', moveBeats: 4, exit: x } })); };
+    for (let i = 1; i <= 40; i++) { out(i / 40); assert.deepEqual(wrong(), [], c + ' on its way out'); }
+    assert.ok((g.u.uFlood.value as number) > 0.999, c + ': the light has the frame');
+    assert.ok(s.camera.position.length() < 19 && (c === 'drop' || logoWidth() < 0.95), c + ': we have fallen into the heart: ' + s.camera.position.length().toFixed(1));
+    for (let i = 39; i >= 0; i--) out(i / 40);
+    assert.equal(g.parts.flood.visible, false, c + ': gone again');
+    const r = s.camera.position.length(), r0 = Math.exp(g.pose.lr);
+    assert.ok(Math.abs(r / r0 - 1) < 0.05, c + ': back where the chapter has us: ' + r.toFixed(1) + ' of ' + r0.toFixed(1));
+  }
+});
+
+test('Galaxy: it comes in through the dark as its story begins, out of the light in the middle of a track', function () {
+  const come = function (c: Chapter): number {
+    enter(); let most = 0;
+    for (let i = 0; i <= 40; i++) { play(c, STEP, { len: 200, start: i * STEP, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: 0, arrive: i / 40 } }); most = Math.max(most, g.u.uFlood.value as number); assert.deepEqual(wrong(), []); }
+    assert.equal(g.parts.flood.visible, false, c + ': the light is gone when it has come in');
+    return most;
+  };
+  assert.equal(come('intro'), 0);
+  assert.ok(come('groove') > 0.99);
+});
+
+test('Galaxy: nothing it draws switches in one frame at the first or the last frame of its own exit and entrance, also when the chapter changes in the middle', function () {
+  const measures = ['uFlood', 'uLogoOn', 'uVeil', 'uBurst', 'uRays', 'uDeep', 'uBeacon', 'uCloud', 'uMeteors', 'uNebI', 'uDisc', 'uRiver'];
+  const read = function (): number[] { return measures.map(function (k) { return g.u[k].value as number; }).concat([s.camera.fov / 30, Math.log(s.camera.position.length()) * 1.5]); };
+  const bad: string[] = [];
+  const follow = function (name: string, run: (each: () => void) => void): void {
+    let was: number[] | null = null;
+    run(function () {
+      const now = read();
+      if (was) now.forEach(function (v, i) { if (Math.abs(v - was![i]) > 0.12) bad.push(name + ': ' + (measures[i] || (i === measures.length ? 'the lens' : 'the way to the heart')) + ' ' + was![i].toFixed(2) + ' > ' + v.toFixed(2)); });
+      was = now;
+    });
+  };
+  const N = 110, quiet = { kick: 0, beat: 0 }; // 8 beats
+  for (const c of CHAPTERS) for (const next of CHAPTERS) {
+    if (c === 'drop' || next === 'drop') continue; // a drop may hit at once
+    const drops = c === 'peak' || c === 'outro' ? 1 : 0;
+    follow('exit, ' + c + ' > ' + next, function (each) {
+      enter(); play(c, 30, { len: 64, drops, audio: quiet }); play(c, STEP, { len: 64, start: 30, drops, audio: quiet, each });
+      for (let i = 0; i <= N; i++) play(i < N / 2 ? c : next, STEP, { len: 64, start: i < N / 2 ? 30 + i * STEP : (i - N / 2) * STEP, drops, audio: quiet, each, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: i / N } });
+    });
+    follow('entrance, ' + c + ' > ' + next, function (each) {
+      enter();
+      for (let i = 0; i <= N; i++) play(i < N / 2 ? c : next, STEP, { len: 64, start: i < N / 2 ? i * STEP : (i - N / 2) * STEP, drops, audio: quiet, each, frame: { own: true, moment: 'phrase', moveBeats: 8, exit: 0, arrive: i / N } });
+      play(next, 2, { len: 64, start: N / 2 * STEP, drops, audio: quiet, each });
+    });
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
+});
+
+test('Galaxy: a chapter that lasts for minutes goes somewhere: early, in the middle and late are three pictures', function () {
+  const at = function (c: Chapter, p: number, drops: number): number[] {
+    const len = 240;
+    enter(); play(c, 40, { len, start: p * len, drops, frame: { variant: 0 } });
+    const cam = s.camera.position, up = Math.atan2(cam.y, Math.hypot(cam.x, cam.z));
+    return [Math.log(cam.length()) * 2, up * 2, g.encA / 10, g.lv.grow * 2, g.lv.heart, (g.u.uSunA.value as THREE.Vector3).dot(g.u.uMoonU.value as THREE.Vector3) * 4 * g.lv.moon];
+  };
+  for (const [c, drops] of [['groove', 0], ['breakdown', 0], ['breakdown', 1], ['peak', 1]] as Array<[Chapter, number]>) {
+    const a = at(c, 0.05, drops), b = at(c, 0.45, drops), d = at(c, 0.8, drops);
+    const apart = function (x: number[], y: number[]): number { return x.reduce(function (n, v, i) { return n + Math.abs(v - y[i]); }, 0); };
+    assert.ok(apart(a, b) > 0.35 && apart(b, d) > 0.3, c + ' (' + drops + ' drops): early to middle ' + apart(a, b).toFixed(2) + ', middle to late ' + apart(b, d).toFixed(2));
+  }
+});
+
+test('Galaxy: a layer of added light is laid over by its light alone: its alpha has added up with every sprite', function () {
+  for (const k of ['gas', 'veils', 'rays']) {
+    const m = (g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial;
+    assert.equal(m.blending, THREE.AdditiveBlending, k);
+    assert.ok(m.defines && 'BEHIND' in m.defines && /#ifdef BEHIND[^#]*c\.a = 1\.0;/.test(m.fragmentShader), k + ' multiplies its light by the alpha of its layer');
+  }
+  for (const k of ['disc', 'cloud']) assert.ok(!('BEHIND' in (((g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial).defines || {})), k + ' needs its alpha: what shines through it');
+});
+
+test('Galaxy: from any chapter into any other, on the beat or between two, nothing seen comes or goes in one frame but with a drop', function () {
+  // what the frame is made of, without the kick's own pulse (the kick is held still; the ring on each bar's first beat is a pulse too)
+  const names = ['uLogoOn', 'uVeil', 'uBurst', 'uRays', 'uDeep', 'uBeacon', 'uCloud', 'uCloudGlow', 'uMeteors', 'uNebI', 'uDisc', 'uDim', 'uRiver', 'uMerge', 'uBurn', 'uCrack', 'uPops', 'uGrow', 'uBVis', 'uBridge', 'uWaveI', 'uSpikes', 'uForm', 'uOthI', 'uBlaze', 'uTails', 'uShade'];
+  const read = function (): number[] {
+    return names.map(function (k) { return g.u[k].value as number; }).concat([s.bloom * 2, s.split, s.camera.fov / 30, logoWidth() * 2, g.lv.moon, (g.lv.moon > 0.5 ? 2 * g.lv.moon - 1 : 0) * (g.u.uSunA.value as THREE.Vector3).dot(g.u.uMoonU.value as THREE.Vector3)]); // (half way up it is still under the frame)
+  };
+  const more = ['bloom', 'split', 'the lens', 'the logo\'s width', 'the moon', 'the light over the moon'];
+  const bad: string[] = [];
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const half of [0, 0.5]) for (const start of [0, 30]) {
+    if (a === b || b === 'drop') continue;
+    const still = { kick: 0, beat: 0, intensity: 0.8 }, drops = a === 'drop' || a === 'peak' ? 1 : 0;
+    enter(100 + half, 2); play(a, 20, { len: 64, drops, audio: still });
+    let was = read();
+    play(b, 6, { len: 64, start, drops, audio: still, each: function () {
+      const now = read();
+      now.forEach(function (v, i) { if (Math.abs(v - was[i]) > 0.13) bad.push(a + ' > ' + b + (half ? ' between two beats' : '') + (start ? ' into its middle' : '') + ': ' + (names[i] || more[i - names.length]) + ' ' + was[i].toFixed(2) + ' > ' + v.toFixed(2)); });
+      was = now;
+    } });
+  }
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 20), []);
+});
+
+test('Galaxy: every number its shaders read is written: a mark set on each of them is gone after a whole story', function () {
+  // given once and for all; the camera's own matrices are three's to write
+  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv'], MARK = 12345.5;
+  const text = Object.keys(g.parts).map(function (k) { const m = (g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial; return m.vertexShader + m.fragmentShader; }).join('\n');
+  const names = Object.keys(g.u).filter(function (k) { return once.indexOf(k) < 0 && new RegExp('\\b' + k + '\\b').test(text); });
+  assert.ok(names.length > 80, 'found: ' + names.length);
+  const undo: Array<() => void> = [];
+  enter();
+  for (const k of names) {
+    const box = g.u[k], v = box.value;
+    if (typeof v === 'number') { undo.push(function () { if (box.value === MARK) box.value = v; }); box.value = MARK; }
+    else if (!(v instanceof Float32Array)) for (const o of (Array.isArray(v) ? v : [v]) as THREE.Vector3[]) { const was = o.toArray(); undo.push(function () { if (o.toArray()[0] === MARK) o.fromArray(was as [number, number, number]); }); o.fromArray(was.map(function () { return MARK; }) as [number, number, number]); }
+  }
+  play('intro', 32, { len: 32 }); play('groove', 8); play('breakdown', 8); play('build', 32, { len: 32 }); play('drop', 16, { len: 16, drops: 1 }); play('peak', 8, { drops: 1 }); play('outro', 32, { drops: 1 });
+  const left = names.filter(function (k) { return numbers(g.u[k].value).some(function (x) { return x === MARK; }); });
+  undo.forEach(function (f) { f(); });
+  assert.deepEqual(left, []);
+});
+
+test('Galaxy: the whole cloud glows at the end of the intro, and more on a kick and with a voice', function () {
+  const glow = function (over: Partial<AudioFrame>, vocal: number): number { enter(); play('intro', 56, { len: 60, audio: over, story: { vocal } }); return g.u.uCloudGlow.value as number; };
+  const still = glow({ kick: 0 }, 0);
+  assert.ok(still > 0.5, 'it glows: ' + still.toFixed(2));
+  assert.ok(glow({ kick: 1 }, 0) > still + 0.2, 'a kick');
+  assert.ok(glow({ kick: 0 }, 1) > still + 0.2, 'a voice');
+  enter(); play('intro', 4, { len: 60 });
+  assert.ok((g.u.uCloudGlow.value as number) < 0.05, 'cold as it begins');
+});
+
+test('Galaxy: no statement of the scene stands behind a comment on its line, where it would never run', function () {
+  const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'galaxy.ts'), 'utf8').split('\n');
+  const dead = lines.map(function (l, i) { return (i + 1) + ': ' + l.trim(); }).filter(function (l) { return /\/\/.*(\b(u|this|lv|w|s|b)\.\w[\w.]*(\[[^\]]*\])?\s*[-+*]?=[^=]|\.(copy|set|lerp|multiplyScalar)\([^)]*\).*;)/.test(l); });
+  assert.deepEqual(dead, []);
+});

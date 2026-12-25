@@ -1,19 +1,30 @@
-// Liquid Metal: ported from 'Liquid metal pour' by JJCreate, shadertoy.com/view/sXy3Wd
-// (Common, Buffer A and Image, through the Shadertoy kit). A pool of iridescent liquid metal under
-// studio lights. Added for the page: the Aphex logo stands in the pool as polished chrome letters
-// that the metal pours around and mirrors; each kick splashes the metal and throws up beads, each
-// bar the letters thump and a logo-shaped swell runs out through the metal; the kick, bar, bands,
-// breakdowns and drops drive the splashes, the lights and the flow in place of the microphone; the
-// oil-film colours come from the live palette; the camera glides, one look a phrase, between the
-// original's straight-down view and tilted looks over the pool. Its own exit and entrance: the metal drains
-// away into the letters' feet, and pours back out from under them across the pool's bare floor.
+// Liquid Metal: grown from 'Liquid metal pour' by JJCreate, shadertoy.com/view/sXy3Wd (its ripples, swell, studio
+// and oil film, through the Shadertoy kit). A pool of iridescent liquid metal that is a real surface: it swells,
+// splashes, stands up in spikes, leaps in a crown and rolls like a sea, and the Aphex logo lives in it.
+//
+// Its story, one drop (story.ts names the chapters; each is a state that holds as long as the music stays):
+//   intro      a black, still mirror; drops fall one at a time, and their rings run out over it
+//   groove     the pool wakes: every kick is a splash that throws beads, small chrome letters stand in the shallows
+//   breakdown  down close to the surface: drops fall in slow motion, the oil's colours slide over the metal
+//   build      the metal stands up in thousands of spikes, taller every bar, leaning in to the middle, where a great
+//              drop gathers in the air
+//   drop       it falls: a crown of metal as wide as the screen, and the giant letters rise inside it, dripping
+//   peak       a storm at sea, in chrome: heavy waves round the giant letters, spikes that dance on the kick
+//   outro      the sea lies down, the letters melt until only their outline shows on it; now and then one more drop
+//
+// Its own exit and entrance, in any chapter: the metal drains away to the middle of the pool, and pours back out
+// from there across the pool's bare floor. Coming in at the start of a track, it spreads from the intro's first drop.
+//
+// The passes: A the ripples (a wave equation on a grid), B the metal's height baked for the ray march, C the picture
+// (the metal, the letters, everything in the air, traced), Image the lens (depth of field, edges, tone).
 
 import * as THREE from 'three';
 import { LETTERS } from '../logo';
 import { Frame, Moves } from '../scene';
+import { Chapter, Story } from '../story';
 import { ShadertoyScene } from './shadertoy-kit';
 
-// logo.ts's polygons as GLSL for the Image pass: every corner in one array, one distance call per polygon.
+// logo.ts's polygons as GLSL for the trace: every corner in one array, one distance call per polygon.
 const LOGO_POLY_DECL: string = (function () {
   const pts: string[] = [];
   let most = 0;
@@ -37,200 +48,87 @@ const LOGO_POLY_CALLS: string = (function () {
   return calls.join('\n');
 })();
 
-// ---- Common (the original's, then the page's additions below the line) ----
-const COMMON = String.raw`
-// liquid metal. the sheen layer from trippy, but as an actual surface you can stir
-// tweak these
+const BEADS = 64;  // most beads in the air at once (kicks 2 x 10, the crown's, the letters' drips)
+const PUSHES = 16; // most pushes into the ripples in one frame
+const FALLS = 4;   // drops with a body: two that fall by themselves, two thrown up by the last kicks
 
-#define MATERIAL  3       // 0 liquid gold, 1 chrome, 2 mercury, 3 prismatic
-#define FLOW      .23     // how fast the slow swell moves
-#define SWELL     1.      // size of the slow swell
-#define DAMP      .992    // ripple fade, closer to 1 = longer
-#define BRUSH     6.      // mouse stir size, pixels
-#define SPIN      .04     // how fast the studio lights turn
-#define AUDIO     1       // 0 = ignore the music on iChannel1
-#define AUDIO_AMT 1.      // how hard the kicks splash
+// ---- Common: the numbers the scene sets, and the metal's height (Buffer B bakes it, the trace shades by it) ----
+const COMMON = String.raw`
+#define FLOW .23          // how fast the slow swell moves
+#define SPIN .04          // how fast the studio lights turn
+#define DAMP .992         // ripple fade, closer to 1 = longer
+#define BRUSH 6.          // a push's size, in the original's pixels
+#define TAU 6.2831853
 
 float h21(vec2 p){ vec3 q = fract(p.xyx*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
 
-// ---- the page's additions ----
-uniform float lmSplashNow; // the kick's splash this frame: its strength (the scene sets it from the kick)
-uniform float lmThump;   // the letters thump: > 0 on the frame a bar starts (and at the drop)
-uniform float lmDrip;    // a drip lands this frame (every other beat in breakdowns, and on each phrase)
-uniform vec2 lmDripAt;   // where, in pool units
 uniform float lmSpin;    // the studio lights' turn, radians (a step on every bar)
 uniform float lmLift;    // the lights' beat lift
 uniform float lmSweep;   // a light sweeps across the letters once a bar: -1 .. 1
-uniform float lmRise;    // the letters jump on the kick and surge up out of the metal at the drop
 uniform float lmRainbow; // how much of the original's rainbow film is mixed into the palette's
+uniform float lmFlow;    // how far the metal has streamed, as drawn (set by the scene: never back)
+uniform float lmPulse;   // the beat in the light bars
+uniform float lmDawn;    // the breakdown's light along the horizon, that grows for as long as it lasts
+uniform float lmShade;   // how dark it is behind the standing letters, so they stand out
+uniform float lmThump;   // the letters thump: > 0 on the frame a bar starts (and at the drop)
 uniform vec4 lmCam;      // pitch from straight down, yaw, distance, look-at y
-uniform vec4 lmSplash;   // the last two kick splashes: xy where (pool units) ...
-uniform vec4 lmSplashB;  // ... and zw of lmSplash = seconds since each, strength; lmSplashB = the one before
-uniform float lmCalm;    // 0 while the kick is in, 1 in a breakdown (eased): the studio dims, the letters stay lit
-uniform float lmFlow;    // how far the metal has streamed toward the viewer, as drawn (set by the scene: never back)
-uniform vec3 lmFront;    // its own exit and entrance: x = how far out from the letters the metal reaches, y = the
+uniform vec3 lmCamB;     // look-at x, look-at z, roll
+uniform vec4 lmSea;      // the swell's height, the storm's, the spikes', how far out the spikes stand
+uniform vec4 lmSpike;    // the spikes: lean to the middle, spacing, the kick in them, 1 = only on the sea's crests
+uniform vec4 lmLetA;     // the letters: half width, stand (0 lying in the pool, PI/2 upright), height of their middle, melt
+uniform vec4 lmLetB;     // the letters' back and front (their own z), wet, their light
+uniform vec4 lmCrown;    // the crown: radius, height, flare, thickness
+uniform vec4 lmRing;     // the great wave: radius, height, width; the crater's depth
+uniform vec4 lmWave;     // the great wave of a phrase: where (across it), height, width, its direction
+uniform vec4 lmGiant;    // the great drop: where, radius (0: none)
+uniform vec4 lmLight;    // the studio: lamps, the glow round the horizon, the oil's soft lights, the storm's clouds
+uniform vec4 lmBolt;     // lightning: azimuth, strength, its shape's seed; w = the drop's flash
+uniform vec4 lmOut;      // the letters' outline on the water: half width, strength; z = the light bars round the horizon;
+                         // w = the live beat's phase
+uniform vec4 lmTune;     // the slope the light sees (x the real one), dust, haze, the kick's light
+uniform vec2 lmPost;     // depth of field: strength, distance in focus
+uniform vec4 lmBake;     // Buffer B: its middle in the pool; the march's step off the spikes; the highest the metal reaches
+uniform vec4 lmFall[${FALLS}];  // drops with a body: where, age (0 = it hits; its own unit), size (0: none)
+uniform vec4 lmPush[${PUSHES}]; // pushes into the ripples this frame: where, how hard, how wide
+uniform int lmPushes;
+uniform vec4 lmBead[${BEADS}];  // beads in the air: where, radius
+uniform int lmBeads;
+uniform vec4 lmFront;    // its own exit and entrance: x = how far out from the middle the metal reaches, y = the
                          // width of its edge (both shares of what the camera sees; x >= 2: all of it, no move of
-                         // mine), z = the farthest the camera sees, in pool units
+                         // mine), z = the farthest the camera sees, in pool units, w = it wells up from under the
+                         // letters' midline, pool x -w .. w (0: from one spot)
 
 #define SIM_H 600.       // the ripple grid's height in texels, whatever the screen's size
 #define SIM_EXT 1.       // it covers pool y -1 .. 1 (x by the screen's aspect)
-#define LOGO_S .5        // the logo's half width in pool units (1 = the screen's height, seen straight down)
 
 // The ripple grid sits in the corner of Buffer A, so it is the same grid at every screen size.
 vec2 simSize(){ float h = min(SIM_H, iResolution.y); return floor(vec2(h*iResolution.x/iResolution.y, h)); }
-// Signed distance to the logo in pool units, negative inside.
-float logoD(vec2 q){ return aphexLogoDist(q/LOGO_S)*LOGO_S; }
-// Bead fi of a kick's splash at 'at' (strength amp): its launch, xy across the pool and z up, per second.
-// It falls under BEAD_G and lands back in the metal after z/BEAD_G seconds.
-#define BEAD_G 1.6
-vec3 beadLaunch(vec2 at, float amp, float fi){
-    float a = h21(at*91.7 + fi)*6.2832, v = .1 + .2*h21(at.yx*53.1 + fi*1.7);
-    return vec3(cos(a)*v, sin(a)*v, (.45 + .35*h21(vec2(fi, at.x*17.3)))*amp);
-}
-
-// ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
-#define POUR_CAP .42    // the metal wells up from under the letters' midline, pool x -CAP .. CAP
-#define POUR_LOBE .22   // how far the swell's folds push the metal's front out (pool units): it flows in lobes
-#define SWELL_MAX .93   // the swell's highest (.6 + .25 + .08): pourWet(q, SWELL_MAX) is the metal SURELY at q
-// how far out a spot lies from where the metal wells up, as the vector from the nearest point of the midline
-// (a smooth field, so the front stays round; the logo's own field is stepped past its box)
-vec2 pourOut(vec2 q){ return vec2(max(abs(q.x) - POUR_CAP, 0.)*sign(q.x), q.y); }
-// how much metal lies at q, the swell there h0: 1 where the front has passed it. A spot past what the camera sees
-// counts as at its edge, so it is metal with the rest (the walls' grazing reflections reach out there).
-float pourWet(vec2 q, float h0){
-    return smoothstep(0., 1., (lmFront.x - min((length(pourOut(q)) + POUR_LOBE*h0)/lmFront.z, 1.))/lmFront.y);
-}
-`;
-
-// ---- Buffer A: the ripples. x = height, y = last height ----
-const BUF_A = String.raw`
-// ripples. x = height, y = last height. iChannel0 = buf A. The page's beat stands in for the music.
-
-void mainImage(out vec4 o, in vec2 fc){
-    vec2 S = simSize();
-    if(fc.x > S.x || fc.y > S.y){ o = vec4(0); return; }
-    ivec2 ip = ivec2(fc), m = ivec2(S) - 1;
-    // (the original's guard on the first two frames is gone: the kit clears this buffer before the scene's first frame, and
-    // the guard threw away the pushes of the first two frames: the drop's thump when the show cuts in on a drop)
-    vec2 c = texelFetch(iChannel0, ip, 0).xy;
-    float n = texelFetch(iChannel0, clamp(ip + ivec2(1, 0), ivec2(0), m), 0).x
-            + texelFetch(iChannel0, clamp(ip - ivec2(1, 0), ivec2(0), m), 0).x
-            + texelFetch(iChannel0, clamp(ip + ivec2(0, 1), ivec2(0), m), 0).x
-            + texelFetch(iChannel0, clamp(ip - ivec2(0, 1), ivec2(0), m), 0).x;
-    float h = (n*.5 - c.y)*DAMP;
-    float tpu = S.y/(2.*SIM_EXT);   // texels per pool unit
-    float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
-    vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
-    // its own exit and entrance: every push lands only where the metal surely is (none on the bare floor, so no
-    // ripple waits there for the metal to come); 1 while no move of mine plays
-    float sure = 1.;
-    if(lmFront.x < 2.) sure = pourWet(q, SWELL_MAX);
-
-    // (the original's 'drip now and then' is out: as written it pushed for 5 s, not 0.05, a pit 20 times a kick's
-    // depth; even put right it lands off the beat. The phrase's drip and the breakdown's drips do its job on the beat.)
-    // extra splashes on the kicks: the strength comes from the page's kick, frame by frame (the scene sets it)
-    if(lmSplashNow > 0.){
-        vec2 d = (q - lmSplash.xy)*tpu; // where the page threw it, so the beads fly from the same spot
-        h -= sure*lmSplashNow*exp(-dot(d, d)/(br*br*1.5));
-    }
-    // breakdown drips: one clean ring at a time
-    if(lmDrip > 0.){
-        vec2 d = (q - lmDripAt)*tpu;
-        h -= sure*lmDrip*exp(-dot(d, d)/(br*br*1.2));
-    }
-    // the beads land: a small ring where each one falls back in
-    for(int s = 0; s < 2; s++){
-        vec4 sp = s == 0 ? lmSplash : lmSplashB;
-        if(sp.w <= 0. || sp.z > .8) continue;
-        for(int i = 0; i < 10; i++){
-            vec3 L = beadLaunch(sp.xy, sp.w, float(i));
-            float tl = L.z/BEAD_G;
-            if(sp.z >= tl && sp.z - min(iTimeDelta, .1) < tl){ // the frame hook ages splashes by at most .1 s a frame
-                vec2 d = (q - sp.xy - L.xy*tl)*tpu;
-                h -= sure*.35*exp(-dot(d, d)/(br*br*.35));
-            }
-        }
-    }
-    // the letters thump: a broad logo-shaped swell runs out from them
-    float ld = logoD(q);
-    if(lmThump > 0.){
-        float x = ld*tpu/9. - 1.;
-        h -= sure*lmThump*exp(-x*x);
-    }
-    // the logo is solid: the metal pours around it
-    h *= smoothstep(0., 1.5/tpu, ld);
-    // the grid's border soaks waves up, so nothing bounces off its edge
-    float de = min(min(fc.x, S.x - fc.x), min(fc.y, S.y - fc.y));
-    h *= mix(.93, 1., smoothstep(0., 48., de));
-    o = vec4(h, c.x, 0, 1);
-}
-`;
-
-// ---- Image ----
-const IMAGE = String.raw`
-// iChannel0 = buf A (linear, clamp). iTime here is the set's travel: it slows right down in breakdowns.
 
 float noise(vec2 p){
     vec2 i = floor(p), f = fract(p);
     f = f*f*(3. - 2.*f);
     return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + 1.), f.x), f.y);
 }
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.)/k; return min(a, b) - h*h*k*.25; }
 
-// slow swell, warped so it pools and folds
-float swell(vec2 p, float t){
-    vec2 q = vec2(noise(p + t*.3), noise(p + 5.2 - t*.2));
-    p += 1.6*q;
-    return noise(p*1.3 + t*.1)*.6 + noise(p*2.7 - t*.15)*.25 + noise(p*5.3)*.08;
+// ---- the letters: chrome, lying in the pool or standing in it, their edges rounded ----
+// a point in the letters' own frame: x along the logo, y up its face, z out of its face
+vec3 toLet(vec3 p){ float c = cos(lmLetA.y), s = sin(lmLetA.y); p.z -= lmLetA.z; return vec3(p.x, p.y*c + p.z*s, p.z*c - p.y*s); }
+vec3 fromLet(vec3 v){ float c = cos(lmLetA.y), s = sin(lmLetA.y); return vec3(v.x, v.y*c - v.z*s, v.y*s + v.z*c); }
+// melting: each column of the letters sags by its own length
+vec2 sag(vec2 q){
+    if(lmLetA.w <= 0.) return q;
+    // slow round bellies, each stroke's lower edge a little ahead of its upper one
+    float x = q.x/lmLetA.x, y = q.y/lmLetA.x;
+    return q + vec2(.012*lmLetA.w*lmLetA.x*sin(y*21. + x*5.), lmLetA.w*lmLetA.x*(.05 + .035*sin(x*11. + 1.) + .03*sin(x*6.3 + y*7. + 2.) + .015*sin(x*23.)));
 }
-
-// studio seen from below: strip lights, a soft box and a ring round the top
-vec3 env(vec3 r, float t){
-    vec2 s = r.xy/(1. + max(r.z, -.9));
-    float a = t*SPIN*6.2832 + lmSpin, c0 = cos(a), s0 = sin(a);
-    s = mat2(c0, s0, -s0, c0)*s;
-    float l = length(s);
-    vec3 c = vec3(.05, .055, .07) + vec3(.6, .65, .75)*smoothstep(.2, 1., l)*smoothstep(1.6, 1., l);
-    c += vec3(.3, .2, .1)*smoothstep(1.2, 1.8, l);
-    c += vec3(1.3)*smoothstep(.12, .0, abs(s.x - .38))*smoothstep(.7, .5, abs(s.y));
-    c += vec3(1.)*smoothstep(.09, .0, abs(s.y + .45))*smoothstep(.8, .6, abs(s.x));
-    c += vec3(1.1)*smoothstep(.06, 0., abs(l - .8));
-    vec2 b = abs(s - vec2(-.3, .25)) - vec2(.15, .09);
-    c += vec3(1.4)*smoothstep(.1, -.02, max(b.x, b.y));
-    return c*(1. + lmLift);
-}
-
-// how far the metal has streamed toward the viewer, in beats of travel (the scene works it out: see flowStep)
-float flow(){ return lmFlow; }
-
-// the page's palette as display colours
-vec3 disp(vec3 c){ return pow(max(c, 0.), vec3(1./2.2)); }
-// oil film, colour from how thick it is: the live palette's three colours, with some of the original's rainbow
-vec3 film(float th){
-    vec3 w = .5 + .5*cos(6.2832*(th - vec3(0., 1./3., 2./3.)));
-    w *= w;
-    vec3 pc = (disp(aphexColA)*w.x + disp(aphexColB)*w.y + disp(aphexColC)*w.z)/(w.x + w.y + w.z);
-    vec3 rb = .6 + .4*cos(6.2832*(th + vec3(0, .33, .67)));
-    return mix(pc, rb, lmRainbow);
-}
-
-// ---- its own exit and entrance: the metal drains into the letters' feet and pours back out from under them ----
-// (the front's field, pourOut and pourWet, is in Common: Buffer A gates its pushes by it too)
-#define POUR_LIP .7     // how steeply the metal's rounded lip falls away at its front
-// the pool's bare floor where the metal is not: black glass, the studio faint in it
-vec3 bareFloor(vec3 rd){ return env(reflect(rd, vec3(0, 0, 1)), iTime)*.11; }
-
-// ---- the letters: chrome, standing LZ out of the metal, their edges rounded ----
-#define LZ .028
-#define RB .010
-float sdLogo(vec3 p){
-    float ld = logoD(p.xy);
+float letSolid(float ld, float z){
+    float S = lmLetA.x, rb = .034*S, mid = .5*(lmLetB.x + lmLetB.y), hz = .5*(lmLetB.y - lmLetB.x);
     // faces pillowed a little, so they catch the studio's lights across their width
-    vec2 w = vec2(ld + RB, p.z - LZ - lmRise - .006*smoothstep(0., -.03, ld) + RB);
-    return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - RB;
+    vec2 w = vec2(ld + rb - lmLetA.w*.012*S, abs(z - mid) - hz - .009*S*smoothstep(0., -.03*S, ld) + rb);
+    return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - rb;
 }
-// The letters' exact outline, for their surface and its normal: logo.ts's own polygons (LETTERS, SVG units,
-// viewBox 1200x300), written in here when the module loads. The distance field finds the letters (the march);
-// this settles the hit and shades it, since the field's 8-bit steps would band the light on the bevels.
+// The letters' exact outline, for every surface it shapes: the logo's field has 8-bit steps and is smeared past its box.
 ${LOGO_POLY_DECL}
 // distance to the polygon LPOLY[o .. o+n-1], negative inside (iq's crossing-number polygon distance)
 float sdPolySvg(vec2 p, int o, int n){
@@ -246,177 +144,519 @@ float sdPolySvg(vec2 p, int o, int n){
     }
     return s*sqrt(d);
 }
-float logoDExact(vec2 q){
-    vec2 p = vec2(q.x/LOGO_S*600. + 600., 150. - q.y/LOGO_S*600.); // pool units to SVG units
+// The letters' exact outline, for their surface and its normal: the field's 8-bit steps would band the light on
+// the bevels. Metal still runs down them while they are wet.
+float sdLogoExact(vec2 q){ // in the logo's units, as aphexLogoDist
+    vec2 p = vec2(q.x*600. + 600., 150. - q.y*600.); // to SVG units
     float d = 1e9;
 ${LOGO_POLY_CALLS}
-    return d/600.*LOGO_S;
+    return d/600.;
 }
-float sdLogoSmooth(vec3 p){
-    float ld = logoDExact(p.xy);
-    vec2 w = vec2(ld + RB, p.z - LZ - lmRise - .006*smoothstep(0., -.03, ld) + RB);
-    return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - RB;
+// how far a spot of the still metal is from the letters
+float letPool(vec2 q){
+    vec3 l = toLet(vec3(q, 0));
+    float S = lmLetA.x;
+    vec3 b = abs(l - vec3(0, 0, .5*(lmLetB.x + lmLetB.y))) - vec3(S, S*(.2 + .15*lmLetA.w), .5*(lmLetB.y - lmLetB.x));
+    float far = length(max(b, 0.));
+    return far > .12 ? far : mix(letSolid(sdLogoExact(sag(l.xy)/S)*S, l.z), far, smoothstep(.07, .12, far)); // far off, their box will do
 }
-vec3 logoNormal(vec3 p){
-    const vec2 k = vec2(1, -1)*.0015;
-    return normalize(k.xyy*sdLogoSmooth(p + k.xyy) + k.yyx*sdLogoSmooth(p + k.yyx) + k.yxy*sdLogoSmooth(p + k.yxy) + k.xxx*sdLogoSmooth(p + k.xxx) + vec3(0, 0, 1e-7));
+// how far a spot of the water is from the outline the letters leave on it (past their box, from the box)
+float outline(vec2 q){
+    q /= lmOut.x;
+    float far = length(max(abs(q) - vec2(1., .2), 0.));
+    return (far > .16 ? far : mix(sdLogoExact(q), far, smoothstep(.10, .16, far)))*lmOut.x;
 }
-// ray against the letters' box, then a short march; returns t or -1. px = a pixel's angle (0: no edge
-// smoothing); tc and cov say where a ray that missed passed closest to the letters and how much of its pixel
-// they would cover there, so the outline can be smoothed.
-float hitLogo(vec3 ro, vec3 rd, float tEnd, float px, out float tc, out float cov){
-    tc = -1.; cov = 0.;
-    vec3 bmin = vec3(-LOGO_S - .02, -LOGO_S*.25 - .02, -.01), bmax = vec3(LOGO_S + .02, LOGO_S*.25 + .02, LZ + lmRise + .008); // above the pillowed faces
+// distance to the letters for the march, a point in their own frame (the field is near enough to find them by)
+float sdLet(vec3 l){ return letSolid(aphexLogoDist(sag(l.xy)/lmLetA.x)*lmLetA.x, l.z); }
+
+// ---- its own exit and entrance: the metal drains into the middle of the pool and pours back out from there ----
+#define POUR_LOBE .22   // how far the swell's folds push the metal's front out (pool units): it flows in lobes
+#define SWELL_MAX .93   // the swell's highest (.6 + .25 + .08): pourWet(q, SWELL_MAX) is the metal SURELY at q
+// how far out a spot lies from where the metal wells up, as the vector from the nearest point of the midline
+vec2 pourOut(vec2 q){ return vec2(max(abs(q.x) - lmFront.w, 0.)*sign(q.x), q.y); }
+// how much metal lies at q, the swell there h0: 1 where the front has passed it. A spot past what the camera sees
+// counts as at its edge, so it is metal with the rest.
+float pourWet(vec2 q, float h0){
+    return smoothstep(0., 1., (lmFront.x - min((length(pourOut(q)) + POUR_LOBE*h0)/lmFront.z, 1.))/lmFront.y);
+}
+
+// ---- the metal's height ----
+// slow swell, warped so it pools and folds: 0 .. .93
+float swell(vec2 p, float t){
+    vec2 q = vec2(noise(p + t*.3), noise(p + 5.2 - t*.2));
+    p += 1.6*q;
+    return noise(p*1.3 + t*.1)*.6 + noise(p*2.7 - t*.15)*.25 + noise(p*5.3)*.08;
+}
+float crest(float x){ return 2.*pow(max(.5 + .5*x, 0.), 1.8) - 1.; } // clamped: a hair under 0 has no power
+// the storm: three long waves that cross, sharper at their crests than in their troughs, about -1 .. 1
+float storm(vec2 q){
+    float t = lmFlow*.42;
+    vec2 w = q + .10*vec2(sin(q.y*2.3 + t*.9), sin(q.x*1.9 - t*.7));
+    return .56*crest(sin(dot(w, vec2(.36, -.93))*5.6 + t*2.3))
+         + .30*crest(sin(dot(w, vec2(-.83, -.55))*8.7 + t*2.9 + 1.7))
+         + .14*crest(sin(dot(w, vec2(.94, -.34))*14.1 + t*3.9 + 4.));
+}
+// the spikes, as a magnet pulls them out of a black liquid: a honeycomb of sharp cones whose tips lean to the
+// middle. How high at q, in their own height; w: the sea there
+float spikes(vec2 q, float w, out float A){
+    float R = length(q);
+    A = smoothstep(lmSea.w, lmSea.w*.5, R)*mix(1., .42, smoothstep(.1, 1.5, R));
+    A *= mix(1., smoothstep(-.1, .75, w), lmSpike.w);
+    // in the storm none stand before the letters
+    A *= 1. - lmSpike.w*smoothstep(1.45, 1.05, abs(q.x)/lmLetA.x)*smoothstep(-.75, -.5, q.y)*smoothstep(.12, .02, q.y);
+    if(A < .004) return 0.;
+    // the honeycomb has faults, as the real one has
+    vec2 g = (q + .55*lmSpike.y*(vec2(noise(q*5.), noise(q*5. + 17.)) - .5))/lmSpike.y;
+    const vec2 r = vec2(1, 1.7320508);
+    vec2 a = mod(g, r) - .5*r, b = mod(g - .5*r, r) - .5*r;
+    vec2 v = dot(a, a) < dot(b, b) ? a : b, id = g - v;
+    v *= 2.; // 1 = the cell's edge
+    float rnd = h21(floor(id*2. + .5) + 3.7);
+    // the cone from the tip (moved off the cell's middle) to the cell's round edge: g = 0 at the tip, 1 at the edge
+    vec2 tip = -q/max(R, .06)*lmSpike.x*.62, u = v - tip;
+    float au = dot(tip, u), k = 1. - dot(tip, tip);
+    float c = (au + sqrt(au*au + k*dot(u, u)))/k;
+    c = 1. - min((sqrt(c*c + .006) - .0775)/.926, 1.);
+    return A*(.55 + .7*rnd + lmSpike.z*(.35 + .65*fract(rnd*7.3)))*(c*c*(.35 + .65*c));
+}
+float ripple(vec2 q){ // the ripples, from the grid in the corner of Buffer A; none past its edge
+    vec2 S = simSize();
+    float tpu = S.y/(2.*SIM_EXT);
+    vec2 inGrid = .5*S/tpu - abs(q);
+    float in1 = smoothstep(.04, .3, min(inGrid.x, inGrid.y));
+    if(in1 <= 0.) return 0.;
+    // a smooth curve through the grid (a cubic B-spline in four taps): straight lines between its texels would crease
+    // every reflection
+    vec2 st = q*tpu + .5*S - .5, i = floor(st), f = st - i, f2 = f*f, f3 = f2*f;
+    vec2 w1 = (4. - 6.*f2 + 3.*f3)/6., w3 = f3/6., g0 = (1. - 3.*f + 3.*f2 - f3)/6. + w1, g1 = 1. - g0;
+    vec2 a = (i - .5 + w1/g0)/iResolution.xy, b = (i + 1.5 + w3/g1)/iResolution.xy;
+    return in1*mix(mix(texture(iChannel0, b).x, texture(iChannel0, vec2(a.x, b.y)).x, g0.x),
+                   mix(texture(iChannel0, vec2(b.x, a.y)).x, texture(iChannel0, a).x, g0.x), g0.y);
+}
+// The metal's height at q (iTime here is the set's travel: it slows right down in breakdowns).
+// ld: how far the letters are at the water; h0: the swell's own value, for the oil film; sp: the spikes' share;
+// st: how much spikes can stand here (the march takes smaller steps there)
+float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
+    ld = letPool(q);
+    float free = smoothstep(0., .1, ld);
+    h0 = swell((q + vec2(0, lmFlow*.03))*2.2, iTime*FLOW);
+    float h = lmSea.x*(h0 - .45)*(.3 + .7*free);
+    float w = 0.;
+    sp = 0.; st = 0.;
+    if(lmSea.y > 0.){
+        w = storm(q);
+        // the waves break on the letters: they climb them
+        h += lmSea.y*(w + .5*max(w, 0.)*exp(-max(ld, 0.)/.05));
+        h += lmSea.y*.10*(noise(q*9. + vec2(lmFlow*.2, -lmFlow*.5)) - .5);
+        if(lmWave.y > 0.){ // steeper before than behind, and never quite straight
+            float x = dot(q, vec2(sin(lmWave.w), cos(lmWave.w))) + .05*sin(q.x*4. + lmFlow*.3) - lmWave.x;
+            x /= lmWave.z*(x < 0. ? .7 : 1.3);
+            float b = exp(-x*x);
+            h += lmWave.y*b; w += 1.4*b*smoothstep(0., .08, lmWave.y);
+        }
+    }
+    if(lmSea.z > 0.){ sp = spikes(q, w, st)*(.25 + .75*smoothstep(0., .06, ld)); h += lmSea.z*(sp + 1.25*(1. - lmSpike.w)*exp(-dot(q, q)/.055)); } // and the build draws it up to the great drop
+    // the drop's great wave, and the crater behind it
+    float R = length(q);
+    if(lmRing.y > 0.){ float x = (R - lmRing.x)/lmRing.z; h += lmRing.y*exp(-x*x); }
+    if(lmRing.w > 0.) h -= lmRing.w*(1. - smoothstep(.3, 1., R/max(lmCrown.x, .05)));
+    // drops that hit: a pit, and a small crown that runs out of it
+    for(int i = 0; i < ${FALLS}; i++){
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z <= 0. || f.z > 3.) continue;
+        vec2 d = q - f.xy;
+        float r = length(d)/f.w;
+        if(r > 9.) continue;
+        float rr = .9 + 2.1*sqrt(f.z);
+        h -= f.w*.9*exp(-r*r*.7)*sin(3.1416*min(f.z/.8, 1.));
+        h += f.w*(1.1 + .5*sin(atan(d.y, d.x + 1e-7)*9. + f.x*50.))*exp(-(r - rr)*(r - rr)*7.)*exp(-f.z*2.2)*smoothstep(0., .12, f.z);
+    }
+    h += .0045*ripple(q);
+    // the meniscus: the metal climbs the letters' sides
+    h += .012*exp(-max(ld, 0.)/.012);
+    // the outline the letters leave on the water
+    if(lmOut.y > 0.){ float o = outline(q); h += .002*lmOut.y*exp(-o*o/.00008); }
+    // its own exit and entrance: the metal ends in a rounded lip; past it the pool's bare floor
+    if(lmFront.x < 2.) h = mix(-.03, h, pow(pourWet(q, h0), .45));
+    return h;
+}
+
+// Buffer B holds the heights: finest where the camera looks, out to the horizon at its edges
+#define BAKE_K vec2(1.5, .8)
+vec2 bakeUV(vec2 q){ q -= lmBake.xy; return .5 + .5*q/(abs(q) + BAKE_K); }
+vec2 bakeQ(vec2 uv){ vec2 s = clamp(2.*uv - 1., -.985, .985); return lmBake.xy + BAKE_K*s/(1. - abs(s)); }
+`;
+
+// ---- Buffer A: the ripples. x = height, y = last height ----
+const BUF_A = String.raw`
+void mainImage(out vec4 o, in vec2 fc){
+    vec2 S = simSize();
+    if(fc.x > S.x || fc.y > S.y){ o = vec4(0); return; }
+    ivec2 ip = ivec2(fc), m = ivec2(S) - 1;
+    vec2 c = texelFetch(iChannel0, ip, 0).xy;
+    float n = texelFetch(iChannel0, clamp(ip + ivec2(1, 0), ivec2(0), m), 0).x
+            + texelFetch(iChannel0, clamp(ip - ivec2(1, 0), ivec2(0), m), 0).x
+            + texelFetch(iChannel0, clamp(ip + ivec2(0, 1), ivec2(0), m), 0).x
+            + texelFetch(iChannel0, clamp(ip - ivec2(0, 1), ivec2(0), m), 0).x;
+    float h = (n*.5 - c.y)*DAMP;
+    h = mix(h, n*.25*DAMP, .07); // heavy metal: the finest ripples die first, so a ring runs out clean
+    float tpu = S.y/(2.*SIM_EXT);   // texels per pool unit
+    float br = BRUSH*tpu/450.;      // the brush, scaled from the 450-pixel editor it was tuned in
+    vec2 q = (fc - .5*S)/tpu;       // this texel in the pool
+    // its own exit and entrance: every push lands only where the metal surely is (none on the bare floor, so no
+    // ripple waits there for the metal to come); 1 while no move of mine plays
+    float sure = 1.;
+    if(lmFront.x < 2.) sure = pourWet(q, SWELL_MAX);
+    // the pushes: kicks, drops, beads that land
+    for(int i = 0; i < ${PUSHES}; i++){
+        if(i >= lmPushes) break;
+        vec4 u = lmPush[i];
+        vec2 d = (q - u.xy)*tpu;
+        h -= sure*u.z*exp(-dot(d, d)/(br*br*u.w));
+    }
+    // the letters thump: a broad logo-shaped swell runs out from them
+    float ld = letPool(q);
+    if(lmThump > 0.){
+        float x = ld*tpu/9. - 1.;
+        h -= sure*lmThump*exp(-x*x);
+    }
+    // the letters are solid: the metal pours around them
+    h *= smoothstep(0., 1.5/tpu, ld);
+    // the grid's border soaks waves up, so nothing bounces off its edge
+    float de = min(min(fc.x, S.x - fc.x), min(fc.y, S.y - fc.y));
+    h *= mix(.93, 1., smoothstep(0., 48., de));
+    o = vec4(h, c.x, 0, 1);
+}
+`;
+
+// ---- Buffer B: the metal's height, baked for the march: height, the march's step there, the swell, the spikes ----
+const BUF_B = String.raw`
+void mainImage(out vec4 o, in vec2 fc){
+    float ld, h0, sp, st;
+    float h = poolH(bakeQ(fc/iResolution.xy), ld, h0, sp, st);
+    // the march's step: a share of the height over the metal, as steep as the metal can be here
+    o = vec4(h, mix(lmBake.z, .2, smoothstep(0., .02, st*lmSea.z)), h0, sp);
+}
+`;
+
+// ---- Buffer C: the picture, before the lens. rgb = light, a = how far away ----
+const BUF_C = String.raw`
+// iChannel0 = Buffer A, iChannel1 = Buffer B
+
+// ---- the studio: strip lights, a soft box and a ring overhead; a storm's sky; the oil's soft lights ----
+// the page's palette as display colours
+vec3 disp(vec3 c){ return pow(max(c, 0.), vec3(1./2.2)); }
+// oil film, colour from how thick it is: the live palette's three colours, with some of the original's rainbow
+vec3 film(float th){
+    vec3 w = .5 + .5*cos(6.2832*(th - vec3(0., 1./3., 2./3.)));
+    w *= w;
+    vec3 pc = (disp(aphexColA)*w.x + disp(aphexColB)*w.y + disp(aphexColC)*w.z)/(w.x + w.y + w.z);
+    vec3 rb = .6 + .4*cos(6.2832*(th + vec3(0, .33, .67)));
+    return mix(pc, rb, lmRainbow);
+}
+// How wide an angle of the studio this pixel sees, radians: where the metal curves tightly a line of light shrinks far
+// below a pixel and would sparkle as the metal moves, so each light is drawn as wide as the pixel sees it, and as much
+// dimmer. And how bright the light bars are seen (their mirror image is never brighter than they are).
+float gBlur = 0., gBars = 1.;
+float lamp(float e, float x){ float w = e + gBlur*.5; return smoothstep(w, 0., x)*e/w; }
+float clouds(vec2 p){ return noise(p)*.55 + noise(p*2.3 + 7.)*.28 + noise(p*5.1 + 3.)*.17; }
+vec3 env(vec3 r){
+    vec2 s = r.xy/(1. + max(r.z, -.9));
+    float a = iTime*SPIN*TAU + lmSpin, c0 = cos(a), s0 = sin(a);
+    vec2 s1 = s;
+    s = mat2(c0, s0, -s0, c0)*s;
+    float l = length(s);
+    vec3 c = vec3(.05, .055, .07)*(.3 + .7*lmLight.y);
+    c += lmLight.y*(vec3(.6, .65, .75)*smoothstep(.2, 1., l)*smoothstep(1.6, 1., l) + vec3(.3, .2, .1)*smoothstep(1.2, 1.8, l));
+    if(lmLight.x > 0.){
+        vec3 k = vec3(1.3)*lamp(.12, abs(s.x - .38))*smoothstep(.7, .5, abs(s.y));
+        k += vec3(1.)*lamp(.09, abs(s.y + .45))*smoothstep(.8, .6, abs(s.x));
+        k += vec3(1.1)*lamp(.06, abs(l - .8));
+        vec2 b = abs(s - vec2(-.3, .25)) - vec2(.15, .09);
+        k += vec3(1.4)*smoothstep(.1, -.02, max(b.x, b.y));
+        c += k*lmLight.x;
+    }
+    // tall bars of light round the horizon: long still streaks in a mirror, torn to ribbons in a sea
+    if(lmOut.z > 0.){
+        float az = atan(r.x, r.y + 1e-7)/TAU*31. + .5, id = mod(floor(az), 31.), f = fract(az) - .5;
+        float k = h21(vec2(id, 2.7)), e = r.z;
+        float w = .018 + .05*k*k, on = step(.38, k);
+        float x = abs(f + .4*(k - .5)), ends = smoothstep(.0, .02, e)*smoothstep(.22 + .5*k, .18 + .44*k, e);
+        vec3 tint = mix(mix(disp(aphexColB), disp(aphexColA), step(.62, k)), vec3(1), .25);
+        float soft = .03 + min(gBlur*4.9, .3), bar = smoothstep(w + soft, w, x)*(w + .015)/(w + .5*soft);
+        bar = mix(bar, .09, smoothstep(.06, .25, gBlur)); // so tight a curve sees them all at once
+        c += lmOut.z*gBars*on*ends*tint*(bar*(1.6 + 2.2*lmPulse*fract(k*7.7)) + .10*exp(-x*9.));
+    }
+    // the breakdown's: two wide soft sheets of light in the palette's colours, that drift through each other
+    if(lmLight.z > 0.){
+        float u = s1.x*1.1 + .35*sin(s1.y*2.1 + iTime*.23), v = s1.y*.9 - .3*sin(s1.x*1.7 - iTime*.17);
+        vec3 o = disp(aphexColB)*exp(-(u - .35)*(u - .35)*6.9) + disp(aphexColA)*.8*exp(-(v - .45)*(v - .45)*11.) + disp(aphexColC)*.9*exp(-(u + .5)*(u + .5)*4.9);
+        c += lmLight.z*o;
+    }
+    // the breakdown's dawn: a band along the horizon before us, that rises as it grows
+    if(lmDawn > 0.){
+        float e = max(r.z, 0.), front = .55 + .45*r.y/max(length(r.xy), 1e-4);
+        c += lmDawn*front*(disp(aphexColA)*1.1*exp(-e/(.02 + .07*lmDawn)) + disp(aphexColB)*.8*exp(-e/(.05 + .30*lmDawn)));
+    }
+    // the storm's: low clouds lit from inside, and lightning
+    if(lmLight.w > 0.){
+        vec2 p = r.xy/(abs(r.z) + .22);
+        float k = clouds(p*1.7 + vec2(iTime*.05, lmFlow*.02));
+        float az = atan(r.x, r.y + 1e-7), da = az - lmBolt.x;
+        float lit = lmBolt.y*exp(-da*da*2.2);
+        vec3 sky = mix(disp(aphexColC)*.12, disp(aphexColB)*.42, smoothstep(.4, .85, k))*smoothstep(.3, .8, k);
+        c += lmLight.w*sky*(1. + 5.*lit);
+        // the bolt itself: a crooked line from the clouds to the horizon
+        if(lmBolt.y > .02 && r.z > -.05){
+            float e = max(r.z, 0.);
+            float x = lmBolt.x + .10*(noise(vec2(e*16., lmBolt.z)) - .5) + .035*(noise(vec2(e*60., lmBolt.z + 9.)) - .5);
+            float w = abs(az - x), up = smoothstep(.42, .3, e);
+            c += lmLight.w*mix(disp(aphexColA), vec3(1), .6)*lmBolt.y*up*(3.5*exp(-w/.004) + .5*exp(-w/.035));
+        }
+    }
+    return c*(1. + lmLift + lmBolt.w);
+}
+// the pool's bare floor where the metal is not: black glass, the studio faint in it
+vec3 bareFloor(vec3 rd){ return env(reflect(rd, vec3(0, 0, 1)))*.11; }
+
+// ---- the letters ----
+float sdLetExact(vec3 l){
+    float S = lmLetA.x;
+    float wet = lmLetB.z > 0. ? lmLetB.z*S*.016*noise(vec2(l.x/S*34., l.y/S*5. + iTime*1.6))*noise(vec2(l.x/S*11. + 5., l.y/S*2. + iTime*.9)) : 0.;
+    return letSolid(sdLogoExact(sag(l.xy)/S)*S, l.z) - wet;
+}
+vec3 letNormal(vec3 l){
+    vec2 k = vec2(1, -1)*.003*lmLetA.x;
+    return normalize(k.xyy*sdLetExact(l + k.xyy) + k.yyx*sdLetExact(l + k.yyx) + k.yxy*sdLetExact(l + k.yxy) + k.xxx*sdLetExact(l + k.xxx) + vec3(0, 0, 1e-7));
+}
+// a ray (in the letters' frame) against their box, then a short march; the distance along it or -1
+float hitLet(vec3 ro, vec3 rd, float tEnd){
+    float S = lmLetA.x;
+    vec3 bmin = vec3(-S - .02, -S*(.25 + .2*lmLetA.w) - .02, lmLetB.x - .02*S), bmax = vec3(S + .02, S*.25 + .02, lmLetB.y + .02*S);
     vec3 ir = 1./mix(rd, vec3(1e-6), lessThan(abs(rd), vec3(1e-6))); // no 0 x inf at the box's planes
     vec3 t0 = (bmin - ro)*ir, t1 = (bmax - ro)*ir;
     vec3 tn = min(t0, t1), tf = max(t0, t1);
     float a = max(max(tn.x, tn.y), max(tn.z, 0.)), b = min(min(tf.x, tf.y), min(tf.z, tEnd));
     if(a > b) return -1.;
-    float t = a, kmin = 1e3;
-    for(int i = 0; i < 56; i++){
-        float d = sdLogo(ro + rd*t);
-        float eps = px > 0. ? px*t*.25 : .0003 + t*.0004;
-        if(d < eps) return t;
-        if(px > 0.){
-            float k = d/(px*t);
-            if(k < kmin){ kmin = k; tc = t; }
-        }
+    float t = a;
+    for(int i = 0; i < 48; i++){
+        float d = sdLet(ro + rd*t);
+        if(d < .0003 + t*.0004) return t;
         t += d;
         if(t > b) break;
     }
-    cov = tc > 0. ? clamp(.75 - kmin, 0., 1.) : 0.;
     return -1.;
 }
 
-// the pool's height field's slope at q: the slow swell, the ripples, the meniscus at the letters
-// (gs: the swell's own slope there, for the pour's front)
-vec2 poolSlope(vec2 q, float e, float t, vec2 S, vec2 R, out float h0, out vec2 gs){
-    vec2 sp = (q + vec2(0., flow()*.03))*2.2/SWELL;
-    float ld = logoD(q);
-    float calm = .35 + .65*smoothstep(0., .05, ld);
-    h0 = swell(sp, t);
-    float hx = swell(sp + vec2(e*2.2/SWELL*2., 0), t);
-    float hy = swell(sp + vec2(0, e*2.2/SWELL*2.), t);
-    gs = vec2(hx - h0, hy - h0)/(e*2.);
-    vec2 g = gs*.12*calm;
-    // ripples, from the grid in the corner of Buffer A
-    float tpu = S.y/(2.*SIM_EXT);
-    vec2 su = (q*tpu + .5*S)/R, tx = 1./R;
-    float wl = texture(iChannel0, su - vec2(tx.x, 0)).x, wr = texture(iChannel0, su + vec2(tx.x, 0)).x;
-    float wd = texture(iChannel0, su - vec2(0, tx.y)).x, wu = texture(iChannel0, su + vec2(0, tx.y)).x;
-    vec2 inGrid = .5*S/tpu - abs(q);
-    float edge = smoothstep(.04, .3, min(inGrid.x, inGrid.y));
-    g += vec2(wr - wl, wu - wd)*.25*edge;
-    // the meniscus: the metal climbs the letters' sides
-    float es = .004;
-    float m0 = exp(-max(ld, 0.)/.012);
-    float mx = exp(-max(logoD(q + vec2(es, 0)), 0.)/.012), my = exp(-max(logoD(q + vec2(0, es)), 0.)/.012);
-    g += vec2(mx - m0, my - m0)/es*.012;
-    return g;
+// ---- metal that stands up out of the pool ----
+// the drop's crown: a thin wall that leans out, drawn up into fingers with a bead on each; lower where the camera
+// looks in over it
+float crown(vec3 p){
+    float R = lmCrown.x, H = lmCrown.y, r = length(p.xy);
+    // far from the wall a plain distance will do
+    float off = max(max(r - R - lmCrown.z*2.2*H - .09, R - .07 - r), p.z - H*1.42);
+    if(off > .06) return off;
+    const float N = 34.;
+    float th = atan(p.y, p.x), a = th/TAU*N, id = floor(a), f = fract(a) - .5;
+    float rnd = h21(vec2(mod(id, N), 7.3)), front = .5 - .5*sin(th - lmCam.y);
+    float low = H*(1. - .84*front*front);
+    float top = low*(.70 + .10*sin(th*5. + 1.3) + .07*sin(th*11. + .4)), tip = low*(.80 + .52*rnd);
+    float z = max(p.z, 0.), rc = R + lmCrown.z*z*z/max(H, .05);
+    r += .0032*sin(th*27. + z*9.)*smoothstep(0., .1, z); // the wall runs in folds
+    float thick = lmCrown.w*(1. - .55*min(z/top, 1.));
+    vec2 w = vec2(abs(r - rc) - thick, p.z - top);
+    float wall = min(max(w.x, w.y), 0.) + length(max(w, 0.)) - .003;
+    float wide = TAU*r/N, side = f*wide, s = clamp((z - top*.7)/max(tip - top*.7, .01), 0., 1.);
+    float finger = length(vec3(r - rc, side, p.z - clamp(p.z, 0., tip))) - mix(min(.028, .2*wide), .0065, sqrt(s))*min(H*4., 1.);
+    float rt = R + lmCrown.z*tip*tip/max(H, .05);
+    float bead = length(vec3(r - rt, side, p.z - tip)) - (.010 + .010*fract(rnd*9.1))*min(H*4., 1.);
+    return smin(smin(wall, finger, min(.03, .25*wide)), bead, .012);
+}
+// What a drop leaves in the air: the column that jumps out of its pit, and the bead it lets go. Each by the drop's age, in
+// the drop's own size; both are nothing where standing() starts (.35) and stops (2.85) to draw them, and from 2.75 on.
+float columnHigh(float a){ return 4.6*sin(3.1416*clamp((a - .35)/2.5, 0., 1.)); }
+float columnWide(float a){ return smoothstep(.35, .7, a)*(1. - smoothstep(2.4, 2.75, a)); }
+float beadHigh(float a){ return 4.6*sin(3.1416*min((a - .35)/2.5, .5)) + .9*max(a - 1.6, 0.) - 4.6*max(a - 1.6, 0.)*max(a - 1.6, 0.); }
+float beadWide(float a){ return .42*smoothstep(.35, .9, a)*(1. - smoothstep(2.5, 2.75, a)); }
+float jet(vec3 p, vec4 f){
+    float a = f.z, S = f.w;
+    vec2 d = p.xy - f.xy;
+    float r = length(d), rad = S*(.20 + .75*exp(-max(p.z, 0.)/(S*.55)))*columnWide(a);
+    float col = max(r - rad, p.z - S*columnHigh(a))*.8;
+    return smin(col, length(vec3(d, p.z - S*beadHigh(a))) - S*beadWide(a), S*.5*columnWide(a) + 1e-5);
+}
+// all of it but the pool, at p; big when there is none near
+float standing(vec3 p){
+    float d = 1e3;
+    if(lmCrown.y > .004) d = crown(p);
+    for(int i = 0; i < ${FALLS}; i++){
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z <= .35 || f.z >= 2.85) continue;
+        float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
+        d = e > f.w ? min(d, e) : smin(d, jet(p, f), .02);
+    }
+    return d;
+}
+float heightAt(vec2 q){ return texture(iChannel1, bakeUV(q)).x; }
+float liquid(vec3 p){
+    vec4 b = texture(iChannel1, bakeUV(p.xy));
+    float d = (p.z - b.x)*b.y;
+    float s = standing(p)*.7;
+    return smin(d, s, .045);
+}
+// a ray against the metal: the distance along it, or -1
+float hitLiquid(vec3 ro, vec3 rd, float tEnd){
+    float t = 0., top = lmBake.w;
+    if(ro.z > top){ if(rd.z >= 0.) return -1.; t = (ro.z - top)/-rd.z; }
+    for(int i = 0; i < 80; i++){
+        if(t > tEnd) break;
+        vec3 p = ro + rd*t;
+        if(p.z > top && rd.z >= 0.) return -1.;
+        float d = liquid(p);
+        if(d < .00035*t) return t;
+        t += max(d, .0006*t);
+    }
+    return rd.z < -1e-4 ? max(t, min(ro.z/-rd.z, 400.)) : -1.; // the far pool is flat, out to the horizon
 }
 
-// the metal's colour for a ray rd meeting the surface with slope g (the original's shading)
-vec3 metal(vec3 rd, vec2 g, float h0, vec3 c){
-    vec3 n = normalize(vec3(-g, 1));
-    float fr = pow(clamp(1. - dot(n, -rd), 0., 1.), 5.); // clamped: 1 - dot can dip under 0
-    vec3 tint;
-    if(MATERIAL == 0) tint = vec3(1, .76, .33);
-    else if(MATERIAL == 1) tint = vec3(.95, .96, .98);
-    else if(MATERIAL == 2) tint = vec3(.78, .8, .84);
-    else {
-        // oil film, colour from how thick it is
-        float th = h0*3. + dot(g, g)*2. + iTime*.05;
-        tint = film(th);
+// ---- drops in the air: the falling ones and the great one, mirrors with a wobble ----
+// a ray against a drop that is k times as tall as wide; distance or -1, n its normal
+float hitDrop(vec3 ro, vec3 rd, vec3 c, float r, float k, out vec3 n){
+    vec3 o = ro - c, e = rd;
+    o.z /= k; e.z /= k;
+    float A = dot(e, e), B = dot(o, e), C = dot(o, o) - r*r, h = B*B - A*C;
+    n = vec3(0, 0, 1);
+    if(h < 0.) return -1.;
+    float t = (-B - sqrt(h))/A;
+    if(t < 0.) return -1.;
+    n = o + e*t; n.z /= k; n = normalize(n);
+    return t;
+}
+// a drop's look: the studio and the pool below it, both bent round its whole face
+vec3 dropCol(vec3 pos, vec3 rd, vec3 n, float seed){
+    vec3 r = reflect(rd, n);
+    float fr = pow(clamp(1. - dot(n, -rd), 0., 1.), 4.);
+    vec3 c = r.z < 0. ? env(vec3(r.xy, -r.z))*film(seed + r.x*.7)*.55 : env(r);
+    return c*mix(film(seed + dot(n, -rd)*.6), vec3(1), .25 + .75*fr) + disp(aphexColA)*(.05 + .55*fr);
+}
+// a falling drop's width as it goes under, by its age
+float dropWide(float a){ return 1. - smoothstep(.02, .25, a); }
+// the nearest falling or great drop before tBest
+bool airDrops(vec3 ro, vec3 rd, inout float tBest, out vec3 col){
+    bool hit = false;
+    col = vec3(0);
+    vec3 n;
+    if(lmGiant.w > 0.){
+        float b = aphexTime*5.;
+        float t = hitDrop(ro, rd, lmGiant.xyz, lmGiant.w*(1. - .03*sin(b)), 1.06 + .07*sin(b), n);
+        if(t > 0. && t < tBest){
+            tBest = t; hit = true;
+            vec3 p = ro + rd*t;
+            // slow waves run round its skin
+            n = normalize(n + .10*sin(n.yzx*5. + iTime*vec3(1.7, 2.3, 1.1) + p*9.) + .05*sin(n.zxy*11. - iTime*vec3(2.1, 1.3, 2.9)));
+            col = dropCol(p, rd, n, .2);
+        }
     }
-    vec3 col = c*mix(mix(tint*tint, tint, smoothstep(.2, 1., c.g)), vec3(1), fr*.6);
-    if(MATERIAL == 2) col = mix(col, vec3(dot(col, vec3(.33))), .4)*1.05;
-    if(MATERIAL == 1) col = pow(col, vec3(1.25))*1.2;
-    // brushed streak along the swell
-    float an = pow(abs(dot(normalize(g + 1e-5), normalize(vec2(1, .4)))), 24.);
-    col += tint*an*length(g)*.6;
-    return col;
+    for(int i = 0; i < 2; i++){
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z >= .25) continue;
+        // it falls a fixed way a beat (slow motion), and its skin rings long and flat as it does
+        float z = f.w*.6 - f.z*.28, k = 1. + .16*sin(f.z*7.);
+        float t = hitDrop(ro, rd, vec3(f.xy, z), f.w*dropWide(f.z)/sqrt(k), k, n);
+        if(t > 0. && t < tBest){ tBest = t; hit = true; col = dropCol(ro + rd*t, rd, n, .4 + f.x); }
+    }
+    return hit;
 }
 
 // the letters' own key light: hung where the camera sees it in their faces (set in mainImage)
 vec3 gKey = vec3(0, 0, 1);
 
-// chrome letters: the studio, the light that sweeps across them each bar, the metal they stand in
-vec3 chrome(vec3 pos, vec3 rd, vec3 n, float t, bool deep){
-    vec3 r = reflect(rd, n);
-    vec3 c;
-    if(r.z < 0. && deep){
-        // a wall looking down at the pool: the metal, mirrored
-        vec2 qq = pos.xy + r.xy*(pos.z/max(-r.z, .05));
-        float h0;
-        vec2 g = vec2(0);
-        vec2 sp = (qq + vec2(0., flow()*.03))*2.2/SWELL;
-        h0 = swell(sp, t);
-        float e = .004;
-        g = vec2(swell(sp + vec2(e*2.2, 0), t) - h0, swell(sp + vec2(0, e*2.2), t) - h0)/e*.12;
-        vec3 rn = normalize(vec3(-g, 1));
-        c = metal(r, g, h0, env(reflect(r, rn), iTime));
-        // while the metal is away the walls mirror the bare floor where it has gone
-        if(lmFront.x < 2.) c = mix(bareFloor(r), c, pourWet(qq, h0));
-    } else c = env(r, iTime);
+// the metal's colour: the studio's light c by the oil film's colour th, whiter at a grazing look
+vec3 metal(vec3 rd, vec3 n, float th, vec3 c){
     float fr = pow(clamp(1. - dot(n, -rd), 0., 1.), 5.); // clamped: 1 - dot can dip under 0
-    float face = smoothstep(.6, .95, n.z);
-    vec2 lp = pos.xy/LOGO_S;
+    vec3 tint = film(th);
+    return c*mix(mix(tint*tint, tint, smoothstep(.2, 1., c.g)), vec3(1), fr*.6);
+}
+// the pool as something far off sees it: its colour only, no ripples (the letters' and the drops' mirror of it)
+vec3 poolFar(vec3 pos, vec3 r){
+    vec2 q = pos.xy + r.xy*(max(pos.z, 0.)/max(-r.z, .05));
+    vec4 b = texture(iChannel1, bakeUV(q));
+    vec2 e = vec2(.012, 0);
+    vec2 g = vec2(texture(iChannel1, bakeUV(q + e)).x - b.x, texture(iChannel1, bakeUV(q + e.yx)).x - b.x)/e.x;
+    vec3 n = normalize(vec3(-g*lmTune.x, 1));
+    vec3 c = metal(r, n, b.z*3. + iTime*.05, env(reflect(r, n)));
+    if(lmFront.x < 2.) c = mix(bareFloor(r), c, pourWet(q, b.z));
+    return c;
+}
+
+// chrome letters: the studio, the light that sweeps across them each bar, the metal they stand in
+// l: the spot in their own frame, nl: its normal there; pos, rd: the spot and the ray in the pool's
+vec3 chrome(vec3 l, vec3 nl, vec3 pos, vec3 rd, bool deep){
+    vec3 n = fromLet(nl), r = reflect(rd, n);
+    vec3 c = r.z < 0. && deep ? poolFar(pos, r) : env(vec3(r.xy, abs(r.z)));
+    float fr = pow(clamp(1. - dot(n, -rd), 0., 1.), 5.);
+    float face = smoothstep(.6, .95, nl.z);
+    vec2 lp = l.xy/lmLetA.x;
     // brushed metal in the palette's light colours, darker toward the letters' feet
     vec3 alb = disp(mix(aphexColC, aphexColA, clamp(.6 + 2.4*lp.y, 0., 1.)));
-    float brush = .65 + .35*noise(vec2(lp.x*5., lp.y*300.));
-    vec3 col = c*mix(mix(vec3(.6), alb, .5), vec3(1), fr);
+    float brush = mix(.65 + .35*noise(vec2(lp.x*5., lp.y*300.)), .97, sin(lmLetA.y)); // brushed as they lie, polished as they stand
+    vec3 col = c*mix(mix(vec3(.6), alb, .5), vec3(1), fr)*mix(1., .7, sin(lmLetA.y));
     // an anodised film over the faces: the palette's colours, shifting with the angle they are seen from
     vec3 an = film(dot(n, -rd)*1.8 + lp.x*.4 + iTime*.03);
-    col += mix(alb, an, .6)*brush*.26*face;
+    col += mix(alb, an, .6)*brush*.26*face*lmLetB.w;
     // the key light's broad reflection
     float key = pow(max(dot(r, gKey), 0.), 10.);
-    col += mix(an, vec3(1), .45)*key*.55*brush;
+    col += mix(an, vec3(1), .45)*key*.55*brush*lmLetB.w;
     // the sweep: a soft bar of light gliding over the faces once a bar
     float sx = lp.x - lmSweep*1.3 + lp.y*1.2;
     float sw = exp(-sx*sx/.012)*face;
-    col += mix(disp(aphexColA), vec3(1), .5)*sw*(.6 + .6*aphexInt);
-    // the drop: the letters flare and cool over a couple of seconds
-    col += mix(disp(aphexColA), vec3(1), .3)*aphexDrop*.55*face;
+    col += mix(disp(aphexColA), vec3(1), .5)*sw*(.6 + .6*aphexInt)*lmLetB.w;
+    // a line of light runs round each stroke, so the letters stand out of the metal; it breathes with the beat
+    float ed = sdLogoExact(sag(l.xy)/lmLetA.x);
+    col += mix(disp(aphexColA), vec3(1), .25)*exp(-abs(ed + .012)/.007)*smoothstep(.2, .7, nl.z)*(.35 + .6*aphexBeat)*lmLetB.w*lmLetB.w;
+    // standing, their faces see the dark of the hall: a light of their own keeps them bright
+    col += mix(alb, vec3(1), .3)*brush*.46*lmLetB.w*lmLetB.w*face*sin(lmLetA.y);
+    // the drop: the letters flare and cool
+    col += mix(disp(aphexColA), vec3(1), .3)*min(lmBolt.w, 2.)*.25*face;
     return col;
 }
 
-// metal beads thrown up by a kick's splash: ten little chrome spheres on ballistic arcs
-void beads(vec3 ro, vec3 rd, vec4 sp, float amp, inout float tBest, inout vec3 col){
-    float age = sp.z;
-    // (its own exit and entrance: amp is the splash's strength as decided on its kick's frame, 0 for a kick on the
-    // bare floor, so such a splash never throws a bead however the metal comes after)
-    if(age > .55 || amp <= 0.) return;
-    for(int i = 0; i < 10; i++){
-        float fi = float(i);
-        vec3 L = beadLaunch(sp.xy, amp, fi);
-        vec3 c = vec3(sp.xy + L.xy*age, L.z*age - BEAD_G*age*age);
-        if(c.z < 0.) continue;
-        // each bead is drawn as the metal surely under it now: it shrinks away over the bare floor (a drain passing
-        // under it, or flying out past the metal's edge); 1 while no move of mine plays
-        float vb = lmFront.x < 2. ? pourWet(c.xy, SWELL_MAX) : 1.;
-        if(vb <= 0.) continue;
-        float rad = .0075*(1. - age*1.2)*(.6 + .6*h21(vec2(fi*3.3, 1.)))*vb;
-        vec3 oc = ro - c;
-        float b = dot(oc, rd), cc = dot(oc, oc) - rad*rad, hh = b*b - cc;
-        if(hh > 0.){
-            float tt = -b - sqrt(hh);
-            if(tt > 0. && tt < tBest){
-                tBest = tt;
-                vec3 nn = normalize(ro + rd*tt - c);
-                vec3 rr = reflect(rd, nn);
-                float fr = pow(clamp(1. - dot(nn, -rd), 0., 1.), 3.);
-                col = env(rr, iTime)*mix(film(fi*.21 + age), vec3(1), fr) + disp(aphexColA)*.15;
-            }
+vec3 up1(vec3 r){ return r.z < .03 ? normalize(vec3(r.xy, .03 + abs(r.z - .03)*.5)) : r; } // looking down it sees the pool: the studio again
+// what the metal at pos mirrors: the studio, or the letters, the drops and the metal that stands before it
+vec3 mirrored(vec3 pos, vec3 rd, vec3 n, float th){
+    vec3 r = reflect(rd, n);
+    float dim = mix(.5, 1., smoothstep(-.3, .05, r.z)); // (the pool's own light is less)
+    r = up1(r);
+    vec3 c = env(r);
+    // metal that stands in the way: dark, with a little of what it mirrors itself
+    // (not among the spikes: their valleys are dark by their own depth)
+    if(lmSea.y > .004 || lmCrown.y > .004){
+        float t = .010, occ = 1.;
+        for(int i = 0; i < 14; i++){
+            vec3 p = pos + r*t;
+            if(p.z > lmBake.w) break;
+            float g = p.z - heightAt(p.xy);
+            if(lmCrown.y > .004) g = min(g, crown(p)*.8);
+            occ = min(occ, .45 + 7.*(g + .0015)/t);
+            if(occ < .02) break;
+            t += clamp(g*.8, .006, .12);
         }
+        occ = clamp(occ, 0., 1.);
+        c = mix(env(normalize(vec3(-r.xy, r.z + .6)))*film(th + .3)*.28, c, occ);
     }
+    float tb = 1e3;
+    vec3 dc;
+    if(airDrops(pos, r, tb, dc)) c = dc;
+    vec3 lo = toLet(pos), ld = toLet(pos + r) - lo;
+    float tl = hitLet(lo, ld, min(tb, 3.));
+    if(tl > 0.){ vec3 l = lo + ld*tl; c = chrome(l, letNormal(l), pos + r*tl, r, false)*mix(1., .45, sin(lmLetA.y)); } // their image is never as strong as they are
+    return c*dim;
 }
 
 void mainImage(out vec4 O, in vec2 fc){
     vec2 R = iResolution.xy;
-    vec2 uv = fc/R;
     vec2 p = (fc - .5*R)/R.y;
-    float t = iTime*FLOW;
-    vec2 S = simSize();
+    float px = .6/R.y; // a pixel's angle
 
     // the camera: straight down at distance 1/.6 is the original's view (the pool under pixel p is p)
     float cp = cos(lmCam.x), spt = sin(lmCam.x), cy = cos(lmCam.y), sy = sin(lmCam.y);
@@ -424,83 +664,147 @@ void mainImage(out vec4 O, in vec2 fc){
     vec3 ro = vec3(0, -lmCam.z*spt, lmCam.z*cp);
     mat2 yr = mat2(cy, sy, -sy, cy);
     fw.xy = yr*fw.xy; up.xy = yr*up.xy; rt.xy = yr*rt.xy; ro.xy = yr*ro.xy;
-    ro.y += lmCam.w;
-    vec3 rd = normalize(rt*p.x*.6 + up*p.y*.6 + fw);
+    ro += vec3(lmCamB.x, lmCam.w, lmCamB.y);
+    float cr = cos(lmCamB.z), sr = sin(lmCamB.z);
+    p = mat2(cr, sr, -sr, cr)*p;
+    vec3 rd = normalize((rt*p.x + up*p.y)*.6 + fw);
     gKey = normalize(vec3(fw.x + .22*sin(lmSpin*.7), fw.y + .12*cos(lmSpin*.5), -fw.z));
 
-    // the pool
-    float tP = ro.z/max(-rd.z, 1e-3);
-    vec2 q = ro.xy + rd.xy*tP;
-    float e = tP*.6/R.y;     // a pixel, in pool units, where this ray meets the pool
-    float h0;
-    vec2 gs;
-    vec2 g = poolSlope(q, max(e, .0008), t, S, R, h0, gs);
-    float ld = logoD(q);
-    // its own exit and entrance: the metal reaches only so far out from the letters, its front a rounded lip that
-    // falls away outward (so the studio's lights roll along it); skipped while no move of mine plays
-    float wet = 1.;
-    if(lmFront.x < 2.){
-        wet = pourWet(q, h0);
-        vec2 po = pourOut(q);
-        vec2 gf = po/max(length(po), 1e-4) + POUR_LOBE*gs;
-        // (let go along the midline, where its lean away from the letters turns over in the gaps between them)
-        g -= gf/max(length(gf), 1e-4)*POUR_LIP*4.*wet*(1. - wet)*smoothstep(0., .03, length(po));
+    vec3 lo = toLet(ro), ldir = toLet(ro + rd) - lo;
+    const float FAR = 9.;
+    float tP = hitLiquid(ro, rd, FAR);
+    float tL = hitLet(lo, ldir, tP > 0. ? tP : FAR);
+    // the haze the far pool runs out into: the studio's own light along the horizon
+    vec3 hz = env(normalize(vec3(rd.xy, .03)))*.4*film(.12) + disp(aphexColC)*.05;
+    float tHit = FAR;
+    vec3 col, pos = vec3(0), n = vec3(0, 0, 1);
+    vec2 q = vec2(0), g = vec2(0);
+    float ld = 1., h0 = 0., sp = 0., h = 0., crowned = 0.; // crowned: 1 on the crown and the jets
+    vec3 l = vec3(0), nl = vec3(0, 0, 1); // on the letters: the spot and its normal, in their own frame
+    if(tL > 0.){
+        // settle the hit onto the smooth surface, so the bevels do not step with the field's texels
+        for(int j = 0; j < 3; j++) tL += sdLetExact(lo + ldir*tL);
+        l = lo + ldir*tL; pos = ro + rd*tL;
+        nl = letNormal(l); n = fromLet(nl);
+    } else if(tP > 0.){
+        pos = ro + rd*tP;
+        q = pos.xy;
+        float x0, x1, x2, x3;
+        // among the spikes the baked height is coarser than they are: a second round, from where the exact surface is
+        bool fine = lmSea.z > .004 && texture(iChannel1, bakeUV(q)).y < lmBake.z*.9;
+        for(int j = 0; j < 2; j++){
+            float e = clamp(tP*px/max(sqrt(-min(rd.z, -.02)), .2), .0007, .03); // about a pixel, where this ray meets the pool
+            h = poolH(q, ld, h0, sp, x3);
+            g = vec2(poolH(q + vec2(e, 0), x0, x1, x2, x3) - h, poolH(q + vec2(0, e), x0, x1, x2, x3) - h)/e;
+            if(!fine || j == 1) break;
+            float f1 = dot(g, rd.xy) - rd.z; // how fast the ray sinks into the metal
+            tP += clamp((pos.z - h)/max(f1, .2), -.02, .02);
+            pos = ro + rd*tP; q = pos.xy;
+        }
+        n = normalize(vec3(-g*lmTune.x, 1));
+        if(lmCrown.y > .004 || lmFall[0].z*lmFall[0].w > 0. || lmFall[1].z*lmFall[1].w > 0. || lmFall[2].w > 0. || lmFall[3].w > 0.){
+            float a = (pos.z - h)*lmBake.z, b = standing(pos)*.7;
+            if(b < .2){
+                const vec2 k = vec2(1, -1)*.0012;
+                vec3 nb = normalize(k.xyy*standing(pos + k.xyy) + k.yyx*standing(pos + k.yyx) + k.yxy*standing(pos + k.yxy) + k.xxx*standing(pos + k.xxx) + vec3(0, 0, 1e-7));
+                crowned = clamp(.5 + .5*(a - b)/.045, 0., 1.);
+                n = normalize(mix(n, nb, crowned));
+            }
+        }
+        if(dot(n, rd) > -.02) n = normalize(n - rd*(dot(n, rd) + .02)); // a slope the light sees steeper than it is
     }
-    vec3 n = normalize(vec3(-g, 1));
-    vec3 r = reflect(rd, n);
-    vec3 c = env(r, iTime);
-    // the letters, mirrored in the metal near them
-    if(ld < .25 && r.z > 0.){
-        float tc, cov;
-        float th = hitLogo(vec3(q, 0.), r, 1., 0., tc, cov);
-        if(th > 0.){
-            vec3 hp = vec3(q, 0.) + r*th;
-            c = chrome(hp, r, logoNormal(hp), t, false);
+    // how far the mirror turns from this pixel to the next (nothing across an edge)
+    vec3 nx = dFdx(n), ny = dFdy(n);
+    float turn = max(dot(nx, nx), dot(ny, ny));
+    gBlur = turn > 1.2 ? 0. : 2.*sqrt(turn);
+    if(tL > 0.){
+        col = chrome(l, nl, pos, rd, true);
+        // where the letters meet the metal, a line of light
+        float over = pos.z - heightAt(pos.xy);
+        col += disp(aphexColA)*exp(-max(over, 0.)/(.02*lmLetA.x))*(.25 + .6*aphexBeat)*lmLetB.w;
+        tHit = tL;
+    } else if(tP > 0.){
+        float wet = lmFront.x < 2. ? pourWet(q, h0) : 1.;
+        float th = h0*3.*smoothstep(0., .025, lmSea.x + lmSea.y) + dot(g, g)*.5 + iTime*.05 + pos.z*1.4*crowned;
+        // the oil: slow colours that slide over the metal
+        if(lmLight.z > 0.) th += lmLight.z*1.1*noise(q*3.1 + vec2(iTime*.11, -iTime*.07));
+        col = metal(rd, n, th, mirrored(pos + n*.002, rd, n, th));
+        if(crowned > 0. && lmCrown.y > .004) col += crowned*disp(mix(aphexColB, aphexColA, smoothstep(.3, 1., pos.z/lmCrown.y)))*(.10 + .55*pow(clamp(1. - dot(n, -rd), 0., 1.), 2.) + .35*smoothstep(.45, 1.05, pos.z/lmCrown.y));
+        // brushed streak along the swell
+        float an = pow(abs(dot(g/max(length(g), 1e-5), normalize(vec2(1, .4)))), 24.);
+        col += film(th)*an*min(length(g), 1.)*.3*lmLight.x*(1. - crowned);
+        col *= 1. + aphexBass*aphexInt*.4;
+        // the valleys between the spikes are dark, their tips catch the light
+        if(lmSea.z > .002){
+            float k = smoothstep(.0, .03, lmSea.z)*(1. - crowned);
+            col *= mix(1., .22 + 1.1*smoothstep(0., .55, sp), k*smoothstep(.02, .2, sp + .1));
+            col += disp(mix(aphexColB, aphexColA, .5))*pow(clamp(sp, 0., 1.4), 4.)*k*(.10 + .6*lmTune.w);
+            if(lmGiant.w > .004){
+                float g0 = smoothstep(0., .1, lmGiant.w), R1 = length(q);
+                vec3 L = lmGiant.xyz - pos;
+                float d2 = dot(L, L);
+                col += mix(disp(aphexColB), disp(aphexColA), exp(-d2*6.))*max(dot(n, L/sqrt(d2 + 1e-6)), 0.)*g0*(.6 + .5*aphexBeat)/(.07 + 1.7*d2)*.95*(.25 + .75*smoothstep(0., .7, sp));
+                float x = (R1 - 1.9*(1. - lmOut.w))/.10;
+                col += disp(aphexColB)*exp(-x*x)*smoothstep(.1, .8, sp)*g0*1.5*smoothstep(0., .25, R1);
+            }
+        }
+        // the crown shades the pool inside it
+        if(lmCrown.y > .004) col *= 1. - .6*smoothstep(0., .2, lmCrown.y)*smoothstep(1.02, .8, length(q)/lmCrown.x)*(1. - crowned);
+        // a wave's thin crest lets the light through
+        if(lmSea.y > .004) col += disp(aphexColB)*smoothstep(.45, 1.5, h/lmSea.y)*.16*lmLight.w;
+        // where the metal is not, the pool's bare floor
+        if(lmFront.x < 2.) col = mix(bareFloor(rd), col, wet);
+        // the letters hide the studio from the metal beside them
+        float S = lmLetA.x;
+        col *= mix(.3, 1., smoothstep(0., .10*S, ld));
+        // light leaks from under the letters
+        col += disp(aphexColA)*exp(-max(ld, 0.)/(.014*S))*(.18 + .5*aphexBeat)*lmLetB.w*wet;
+        col += disp(aphexColB)*exp(-max(ld, 0.)/(.1*S))*.05*(.5 + aphexBeat)*lmLetB.w*wet;
+        // the letters' outline, all that is left of them: light on the water, bent by its ripples
+        if(lmOut.y > 0.){
+            float o = abs(outline(q + n.xy*.05));
+            col += lmOut.y*wet*(mix(disp(aphexColA), vec3(1), .2)*exp(-o*o/.000009)*(1.5 + 2.2*aphexBeat) + disp(aphexColB)*exp(-o/.02)*(.22 + .5*aphexBeat));
+        }
+        float fog = (1. - exp(-max(tP - 1.7, 0.)*.5))*lmTune.z;
+        col = mix(col, hz, fog);
+        tHit = tP;
+    } else {
+        // past the pool: the studio itself, sunk in haze
+        float low = .09 + .55*exp(-rd.z*10.);
+        gBars = .8/low;
+        col = mix(env(rd)*low, hz, .35*lmTune.z*smoothstep(.2, 0., rd.z));
+    }
+
+    // behind the standing letters it is darker, whatever is there, so they stand out of it
+    if(tL <= 0. && lmShade > 0. && abs(ldir.z) > 1e-4){
+        float t = -lo.z/ldir.z;
+        if(t > 0. && t < tHit){
+            vec2 c = (lo + ldir*t).xy/lmLetA.x;
+            col *= 1. - lmShade*smoothstep(1.3, .95, abs(c.x))*smoothstep(.46, .18, abs(c.y));
         }
     }
-    vec3 col = metal(rd, g, h0, c);
-    float bass = 0.;
-#if AUDIO
-    bass = aphexBass*aphexInt*AUDIO_AMT;
-#endif
-    col *= 1. + bass*.4;
-    // where the metal is not, the pool's bare floor
-    if(lmFront.x < 2.) col = mix(bareFloor(rd), col, wet);
-    // breakdowns: the studio's lights go down over the pool
-    col *= 1. - .5*lmCalm;
-    // the letters hide the studio from the metal beside them, and cast a soft shadow down the pool
-    float ao = min(smoothstep(0., .07, ld), .3 + .7*smoothstep(0., .06, logoD(q + vec2(-.01, .03))));
-    col *= mix(.15, 1., ao);
-    // light leaks from under the letters
-    col += disp(aphexColA)*exp(-max(ld, 0.)/.007)*(.18 + .5*aphexBeat);
-    col += disp(aphexColB)*exp(-max(ld, 0.)/.05)*.05*(.5 + aphexBeat);
 
-    // the letters themselves
-    float tc, cov;
-    float tl = hitLogo(ro, rd, tP, .6/R.y, tc, cov);
-    if(tl > 0. || cov > 0.){
-        // settle the hit onto the smooth surface, so the bevels do not step with the field's texels
-        if(tl > 0.) for(int j = 0; j < 3; j++) tl += sdLogoSmooth(ro + rd*tl);
-        vec3 hp = ro + rd*(tl > 0. ? tl : tc);
-        vec3 lc = chrome(hp, rd, logoNormal(hp), t, true);
-        // where the letters meet the metal, a line of light
-        lc += disp(aphexColA)*exp(-max(hp.z, 0.)/.006)*(.25 + .6*aphexBeat);
-        col = mix(col, lc, tl > 0. ? 1. : cov);
-        if(tl > 0.) tP = tl;
+    // what is in the air
+    vec3 dc;
+    gBars = 1.; gBlur = .03;
+    if(airDrops(ro, rd, tHit, dc)) col = dc;
+    for(int i = 0; i < ${BEADS}; i++){
+        if(i >= lmBeads) break;
+        vec4 b = lmBead[i];
+        vec3 oc = ro - b.xyz;
+        float B = dot(oc, rd), hh = B*B - dot(oc, oc) + b.w*b.w;
+        if(hh > 0.){
+            float t = -B - sqrt(hh);
+            if(t > 0. && t < tHit){ tHit = t; gBlur = min(2.*px*t/b.w, 1.); vec3 ps = ro + rd*t; col = dropCol(ps, rd, normalize(ps - b.xyz), b.x*.8 + b.y*.6 + b.z); }
+        }
     }
-    beads(ro, rd, lmSplash, lmSplash.w, tP, col);
-    beads(ro, rd, lmSplashB, lmSplashB.w, tP, col);
-
-    // depth: haze over the far pool
-    float fog = 1. - exp(-max(tP - 1.9, 0.)*.45);
-    col = mix(col, disp(aphexColC)*.12 + vec3(.02), fog);
 
     // dust in the studio's air, three layers between the camera and the metal
     for(int i = 0; i < 3; i++){
         float fi = float(i);
         float z = .25 + fi*.42;
-        float tz = (z - ro.z)/rd.z;
-        if(tz <= 0. || tz >= tP) continue;
+        float tz = (z - ro.z)/(abs(rd.z) < 1e-3 ? 1e-3 : rd.z);
+        if(tz <= .15 || tz >= tHit || tz > 4.) continue;
         vec2 dpos = (ro.xy + rd.xy*tz)*(7. - fi*1.6) + vec2(iTime*(.05 + fi*.03), -iTime*.04);
         vec2 id = floor(dpos), f = fract(dpos) - .5;
         float hsh = h21(id + fi*17.);
@@ -509,34 +813,218 @@ void mainImage(out vec4 O, in vec2 fc){
         float d = length(f - o*.6);
         float tw = .5 + .5*sin(iTime*3. + hsh*40.);
         float a = (1. - smoothstep(sz*.2, sz, d))*step(.72, hsh)*(.35 + .65*tw)*(.25 + .75*aphexHigh)/(1. + fi*1.5);
-        col += mix(disp(aphexColA), vec3(1), .4)*a*.5;
+        col += mix(disp(aphexColA), vec3(1), .4)*a*.5*lmTune.y;
     }
+    O = vec4(clamp(col, 0., 24.), max(tHit, .01));
+}
+`;
 
-    col = 1. - exp(-col*1.3);
+// ---- Image: the lens. Depth of field, smooth edges, the tone ----
+const IMAGE = String.raw`
+vec3 tone(vec3 c){ return 1. - exp(-c*1.3); }
+float blurOf(float d){ return clamp(abs(1./d - 1./lmPost.y)*lmPost.x, 0., 1.); }
+void mainImage(out vec4 O, in vec2 fc){
+    vec2 R = iResolution.xy, uv = fc/R, tx = 1./R;
+    vec4 c = texture(iChannel0, uv);
+    float maxR = .016*R.y; // the widest blur, in pixels
+    float me = blurOf(c.a);
+    vec3 col = tone(c.rgb);
+    if(lmPost.x > .001){
+        // a disc of 40 taps by the golden angle; a tap counts as far as its own blur reaches here
+        vec3 sum = c.rgb; float n = 1.;
+        float a = h21(fc)*6.2832;
+        for(int i = 1; i <= 40; i++){
+            float r = sqrt(float(i)/40.);
+            a += 2.3999632;
+            vec4 s = texture(iChannel0, uv + vec2(cos(a), sin(a))*r*maxR*tx);
+            float b = blurOf(s.a);
+            if(s.a > c.a) b = min(b, me*2.); // what lies behind does not bleed over a sharp edge
+            float w = smoothstep(r - .12, r + .12, b);
+            sum += s.rgb*w; n += w;
+        }
+        col = tone(sum/n);
+    }
+    // edges: along them, a blend of the neighbours (FXAA's short form)
+    vec3 L = vec3(.299, .587, .114);
+    float m = dot(tone(c.rgb), L);
+    float nw = dot(tone(texture(iChannel0, uv + vec2(-1, -1)*tx).rgb), L), ne = dot(tone(texture(iChannel0, uv + vec2(1, -1)*tx).rgb), L);
+    float sw = dot(tone(texture(iChannel0, uv + vec2(-1, 1)*tx).rgb), L), se = dot(tone(texture(iChannel0, uv + vec2(1, 1)*tx).rgb), L);
+    float lo = min(m, min(min(nw, ne), min(sw, se))), hi = max(m, max(max(nw, ne), max(sw, se)));
+    if(hi - lo > max(.03, hi*.1)){
+        vec2 d = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+        float k = 1./(min(abs(d.x), abs(d.y)) + max((nw + ne + sw + se)*.03, .008));
+        d = clamp(d*k, -6., 6.)*tx;
+        vec3 a = .5*(tone(texture(iChannel0, uv - d/6.).rgb) + tone(texture(iChannel0, uv + d/6.).rgb));
+        vec3 b = a*.5 + .25*(tone(texture(iChannel0, uv - d*.5).rgb) + tone(texture(iChannel0, uv + d*.5).rgb));
+        float lb = dot(b, L);
+        col = mix(lb < lo || lb > hi ? a : b, col, smoothstep(.02, .12, me*step(.001, lmPost.x)));
+    }
     col *= .7 + .3*pow(16.*uv.x*uv.y*(1. - uv.x)*(1. - uv.y), .2);
     O = vec4(col, 1);
 }
 `;
 
-// The camera's looks: pitch from straight down, yaw, distance, look-at y. One per phrase, glided between.
-const LOOKS: number[][] = [
-  [0.0, 0.0, 1 / 0.6, 0.0],   // the original's: straight down
-  [0.74, 0.16, 1.62, 0.04],   // tilted, from the lower left: the pool runs off to a haze
-  [0.22, -0.12, 1.3, 0.0],    // close, a little tilted
-  [0.92, -0.2, 1.45, 0.04],   // low over the metal
+// ---------------------------------------------------------------------------------------------------------------
+// The story: what each chapter asks of the picture. A pure function of the story, so any chapter can follow any.
+
+const UP = Math.PI / 2; // the letters stand upright
+const SMALL = 0.26;     // the small letters' half width in pool units (1 = the screen's height, seen straight down)
+const BIG = 0.5;        // the giant letters'
+const TALL = 0.2;       // the letters' half height, of their half width
+
+const REST = {
+  // the camera: pitch from straight down, yaw, distance, what it looks at
+  pitch: 0.74, yaw: 0, dist: 1.5, lx: 0, ly: 0.04, lz: 0,
+  // the metal: the swell, the storm, the spikes and how far out they stand, their lean, the kick in them, 1 = on
+  // crests only, how far apart they stand
+  swell: 0.06, sea: 0, spikes: 0, reach: 2.6, lean: 0, dance: 0, crests: 0, grid: 0.05,
+  // the light the metal sees: the slope's share, lamps, horizon, oil, the dawn, clouds, light bars and the beat in
+  // them, the dark
+  // behind the standing letters; bloom; the page's
+  // colour split (it tears small bright points on black, so the still chapters and the spikes take less)
+  steep: 2, lamps: 1, glow: 1, oil: 0, dawn: 0, clouds: 0, bars: 0, pulse: 1, shade: 0, bloom: 0.8, split: 0.3, haze: 1, dust: 1,
+  // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave
+  size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0,
+  // the great drop: its radius and how high it hangs
+  giant: 0, high: 0.5,
+  // depth of field and the distance in focus
+  dof: 0, focus: 1.5,
+  // its own entrance and exit: the metal wells up from under the letters' midline, x -wells .. wells (0: from one spot)
+  wells: 0.42,
+};
+export type Pose = typeof REST;
+type Key = keyof Pose;
+const KEYS = Object.keys(REST) as Key[];
+
+function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
+function smooth(e0: number, e1: number, x: number): number { const k = clamp01((x - e0) / (e1 - e0)); return k * k * (3 - 2 * k); }
+
+type Shot = Partial<Pose>;
+// The groove, one look a phrase: the small letters stand in the shallows; once in four the original's view from above,
+// where they lie down
+const GROOVE: Shot[] = [
+  { pitch: 1.16, yaw: 0.16, dist: 1.02, ly: -0.05, lz: 0.05 },
+  { pitch: 0.96, yaw: -0.24, dist: 1.08, ly: -0.03, lz: 0.04 },
+  { pitch: 0.24, yaw: 0.1, dist: 1.2, ly: 0, lz: 0, stand: 0, deep: 0, bars: 0 },
+  { pitch: 1.31, yaw: -0.3, dist: 0.96, ly: -0.07, lz: 0.075 },
 ];
-const BREAK_LOOK = [0.12, 0.0, 1.95, 0.0]; // breakdowns: wide, from nearly straight above
-const BAR_TURN = 0.35; // radians the lights turn on each bar
+// The breakdown: low over the metal, one look every 32 beats
+const BREAK: Shot[] = [
+  { pitch: 1.42, yaw: 0.22, dist: 0.78, lx: 0, ly: -0.34, lz: 0.06 },
+  { pitch: 1.33, yaw: -0.42, dist: 0.66, lx: -0.04, ly: -0.34, lz: 0.05 },
+  { pitch: 0.46, yaw: 0.12, dist: 1.0, lx: 0, ly: -0.15, lz: 0, stand: 0, deep: 0 }, // up for a while: the rings from above
+  { pitch: 1.47, yaw: 0.56, dist: 0.95, lx: -0.05, ly: -0.26, lz: 0.08 },
+];
+// where its drops fall in each look, pool units: beside the letters as the camera sees them, never before or on them
+const BREAK_DROPS: number[][][] = [
+  [[-0.2, -0.42], [0.38, -0.36]],
+  [[0.2, -0.36], [-0.12, -0.52]],
+  [[0.16, -0.3], [-0.3, -0.24]],
+  [[-0.26, -0.38], [-0.04, -0.62]],
+];
+// After the drop: low before the giant letters, one look a phrase
+const PEAK: Shot[] = [
+  { pitch: 1.3, yaw: 0, dist: 1.12, lz: 0.1 },
+  { pitch: 1.42, yaw: 0.34, dist: 1.1, lx: 0.03, lz: 0.12 },
+  { pitch: 0.92, yaw: -0.2, dist: 1.34, lz: 0.05 },
+  { pitch: 1.4, yaw: -0.58, dist: 1.08, lx: -0.07, lz: 0.14 },
+];
+const DROP_AT: Shot = { pitch: 1.14, yaw: -0.12, dist: 1.5, lx: 0, ly: 0, lz: 0.13 }; // where the great drop falls: the build ends here and the drop begins here
+const HANG = 0.44;  // how high the great drop hangs
+const SEA = 0.082;  // the storm's height
+const CLEAR = 0.068; // how far over the still metal the giant letters' feet stand
+const FALL = 1.5;  // beats it falls, when the drop's beat is known
+const ROGUE = 0.1; // how much higher the great wave of a phrase is
+
+function at(list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; }
+
+/** How far down the great drop is by the beats left to the drop: 0 it hangs (or nobody knows the beat), 1 it hits. */
+function fallOf(s: Story): number { return s.chapter === 'build' && s.toDrop !== null ? clamp01(1 - s.toDrop / FALL) : 0; }
+/** What a chapter asks of the picture at this moment of the story; `shot` tells one camera look from another. `fallen`:
+ *  how far the great drop has already come down in this build (0..1), however often the DJ loops back. `bars`: the music's
+ *  bars since the chapter's first bar line, whole on a bar line: whatever happens ON a bar goes by it; the story's own
+ *  count (beatsIn, p) only says how far the chapter is. */
+export function poseOf(s: Story, variant: number, fallen = 0, bars = s.beatsIn / 4): { pose: Pose; shot: string } {
+  const o: Pose = Object.assign({}, REST);
+  const b = Math.max(0, s.beatsIn), p = clamp01(s.p);
+  const again = s.chapter === 'drop' || s.chapter === 'peak' ? s.drops > 1 : s.drops > 0; // the second time round
+  const eight = Math.max(0, bars) / 8, look = Math.floor(eight), inLook = eight - look; // a breakdown's look lasts eight bars
+  let shot = s.chapter as string;
+  const put = function (x: Shot): void { Object.assign(o, x); };
+  switch (s.chapter) {
+    case 'intro':
+      put({ pitch: 1.36, yaw: 0.1, dist: 1.15, ly: 0, lz: 0.06, swell: 0.006 * smooth(0.6, 1, p), lamps: 0.06, glow: 0.05, bars: 0.2 + 0.14 * p, pulse: 0, haze: 0.25, steep: 1.6,
+        deep: -0.2, lit: 0, bloom: 0.6, split: 0.2, dust: 0.5, dof: 0.012, focus: 1.15, wells: 0 });
+      break;
+    case 'groove':
+      // the pool wakes further as the groove goes on: a higher swell, more light
+      put({ swell: 0.04 + 0.036 * p, steep: 1.7, lamps: 0.6 + 0.35 * p, glow: 0.38 + 0.24 * p, bars: 0.3 + 0.25 * p, stand: UP, deep: SMALL * TALL + 0.006, lit: 1, shade: 0.4 });
+      put(at(GROOVE, variant));
+      shot += variant;
+      break;
+    case 'breakdown':
+      // the longer it lasts the lighter it gets: a dawn grows along the horizon, the metal breathes higher, we come nearer
+      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.4 * p, dawn: 0.75 * p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24,
+        deep: (again ? 0.33 : 0.24) * TALL + 0.006, lit: 0.9, shade: 0.5, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
+      put(at(BREAK, look));
+      // each look drifts on, slowly in and round, for as long as it stands
+      o.yaw += 0.16 * (inLook - 0.5); o.dist *= (1.08 - 0.16 * inLook) * (1.08 - 0.14 * p);
+      o.focus = o.dist;
+      if (again) { o.dist *= 1.3; o.focus = o.dist; } // bigger letters want more room
+      shot += look;
+      break;
+    case 'build': {
+      // the spikes rise all the way, with a push where every bar of the music begins
+      const bar = bars - Math.floor(bars);
+      put(DROP_AT);
+      put({ pitch: 1.36 - 0.22 * smooth(0.45, 1, p), yaw: DROP_AT.yaw! - 1.5 * Math.pow(1 - p, 1.6), dist: 1.2 + 0.3 * smooth(0, 1, p), lz: 0.17 - 0.04 * smooth(0.6, 1, p),
+        swell: 0.03 * (1 - p), steep: 1, spikes: 0.012 + (again ? 0.128 : 0.108) * Math.pow(p, 1.4) * (1 + 0.22 * Math.exp(-bar * 5)), reach: 0.5 + 2.6 * smooth(0, 0.55, p),
+        lean: 0.15 + 0.75 * p, dance: 0.5, lamps: 0.85, glow: 0.3, oil: 0.25 * (1 - p), bars: 0.5 + 0.5 * p,
+        stand: UP, size: BIG, deep: -0.2, lit: 0, giant: 0.018 + 0.115 * Math.pow(p, 0.9), high: HANG, bloom: 0.75, focus: 1.3 });
+      const x = Math.max(fallen, fallOf(s)); // it falls, and the lights hold their breath
+      if (x > 0) {
+        put({ high: 0.02 + (HANG - 0.02) * (1 - x * x), lamps: 0.85 - 0.6 * x, glow: 0.3 - 0.22 * x, bars: o.bars * (1 - 0.7 * x) });
+      }
+      break;
+    }
+    case 'drop': {
+      const rise = 1 - Math.pow(1 - clamp01(b / 3), 3); // the letters come up through the metal
+      put(DROP_AT);
+      put({ pitch: 1.14 + 0.16 * smooth(1, 16, b), yaw: -0.12 + 0.12 * smooth(0, 16, b), dist: 1.5 - 0.38 * smooth(2, 16, b), lz: 0.13 - 0.03 * smooth(4, 16, b),
+        swell: 0.02, steep: 1.2, sea: SEA * smooth(5, 16, b), spikes: 0.04 * smooth(9, 16, b), crests: 1, grid: 0.036, lean: 0.3, dance: 1,
+        lamps: 0.75, glow: 0.12, clouds: 0.35 + 0.65 * smooth(4, 16, b), bars: 1,
+        stand: UP, size: BIG, deep: -0.2 + (0.2 + BIG * TALL + CLEAR) * rise + 0.03 * Math.sin(Math.PI * clamp01(b / 6)), wet: 1 - 0.65 * smooth(6, 16, b), lit: 1, shade: 0.6, bloom: 0.75, focus: 1.3 });
+      break;
+    }
+    case 'peak':
+      put(at(PEAK, variant));
+      // the storm rises for as long as it lasts, and closes in
+      o.dist *= 1.05 - 0.07 * p;
+      put({ swell: 0.02, steep: 1.2, sea: (again ? 1.12 : 1) * SEA * (0.9 + 0.22 * p), spikes: 0.04, crests: 1, grid: 0.036, lean: 0.3, dance: 1, lamps: 0.8 + 0.3 * p, glow: 0.14 + 0.12 * p, clouds: 0.75 + 0.55 * p, bars: 0.85 + 0.3 * p,
+        stand: UP, size: BIG, deep: BIG * TALL + CLEAR, wet: 0.35, lit: 1, shade: 0.55, bloom: 0.8, split: 0.25, focus: 1.1 });
+      shot += variant;
+      break;
+    case 'outro': {
+      // from what stood before it: the giant letters in their storm, or, in a track with no drop, the small ones
+      const down = smooth(0, 13, b), stood = s.drops > 0 ? BIG : SMALL, over = stood * TALL + (s.drops > 0 ? CLEAR : 0.006);
+      // (and we drift up and away from it for as long as it is held)
+      put({ pitch: 0.76 - 0.26 * p, yaw: 0.08, dist: 1.28 + 0.3 * p, ly: 0, sea: s.drops > 0 ? SEA * (1 - smooth(0, 10, b)) : 0, swell: 0.008, steep: 1.6, lamps: 0.3, glow: 0.1, oil: 0.16,
+        clouds: s.drops > 0 ? 0.5 * (1 - down) : 0, bars: 0.45, pulse: 0.5, crests: s.drops > 0 ? 1 : 0, grid: 0.036,
+        stand: UP * (1 - smooth(5, 15, b)), size: stood, deep: over * (1 - down) - 0.2 * down, melt: smooth(0, 10, b), wet: s.drops > 0 ? 0.6 : 0, lit: 1 - down,
+        outline: smooth(5, 14, b), bloom: 0.75, split: 0.2, dust: 0.6 });
+      break;
+    }
+  }
+  return { pose: o, shot };
+}
+/** Beats the picture takes from what it showed to what the new chapter asks for. The drop takes none: it hits. */
+const GLIDE: { [c in Chapter]: number } = { intro: 6, groove: 6, breakdown: 14, build: 8, drop: 0, peak: 8, outro: 12 };
 
 // ---- Its own exit and entrance (transitions-interface.md) ----
-// The metal drains away into the letters' feet, and pours back out from under them: the letters stand on the pool's
-// bare floor (black glass under the studio, their light still leaking out beneath them) while it is away. The
-// drain is gentle at a breakdown and at a phrase; the pour is slow at a breakdown, quicker at a return and a phrase,
-// and on a drop it floods out from under the letters with the drop's shockwave, inside the kick's beat.
 const MOVES: Moves = {
   exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
   arrive: {
-    drop: { own: 1, under: 'cut' }, break: { own: 12, under: 'fade' },
+    drop: { own: 1, under: 'cut' }, break: { own: 8, under: 'fade' },
     return: { own: 3, under: 'fade' }, phrase: { own: 6, under: 'fade' },
   },
 };
@@ -548,11 +1036,10 @@ const POUR_RISE = 0.14; // how much farther off the pool the camera is once the 
  *  pool goes from bare to metal (or back) within a few frames, even at 174 BPM. */
 export function pourEdge(beats: number): number { return Math.min(0.5, 0.03 + 0.42 / Math.max(0.5, beats)); }
 /**
- * How far out from the letters the metal reaches, and its edge's width: [front, edge], as shares of what the camera
- * sees (front 0: no metal left; 1 + edge: all of it). A pure function of the frame's exit and arrive, so a change
- * that runs back pours the metal back; [POUR_FULL, 0] while no own move of mine plays, and at exit 0 and arrive 1.
- * The drain sets off gently and the last of the metal slips in under the letters; the pour wells up at once and
- * slows as it reaches the far pool.
+ * How far out the metal reaches, and its edge's width: [front, edge], as shares of what the camera sees (front 0: no
+ * metal left; 1 + edge: all of it). A pure function of the frame's exit and arrive, so a change that runs back pours
+ * the metal back; [POUR_FULL, 0] while no own move of mine plays, and at exit 0 and arrive 1. The drain sets off
+ * gently and the last of the metal slips away; the pour wells up at once and slows as it reaches the far pool.
  */
 export function pourFront(f: Pick<Frame, 'exit' | 'arrive' | 'own' | 'moveBeats'>): [number, number] {
   if (!f.own) return [POUR_FULL, 0];
@@ -564,73 +1051,110 @@ export function pourFront(f: Pick<Frame, 'exit' | 'arrive' | 'own' | 'moveBeats'
   if (f.arrive < 1) return [(1 + edge) * (1 - Math.pow(1 - Math.max(0, f.arrive), 1.5)), edge];
   return [POUR_FULL, 0];
 }
-const POUR_CAP = 0.42; // as the GLSL's: the metal wells up from under the letters' midline, pool x -CAP .. CAP
 const SWELL_MAX = 0.93; // as the GLSL's: the swell's highest
-const THUMP_REACH = 0.24; // the letters' thump ring's farthest from their midline (its peak .03 out of the outline, +1 width)
 /** The metal SURELY at pool spot (x, y) for the front `fr` (lmFront): the shader's pourWet at the swell's highest. */
-function pourSureAt(fr: THREE.Vector3, x: number, y: number): number {
+export function pourSureAt(fr: THREE.Vector4, x: number, y: number): number {
   if (fr.x >= 2) return 1;
-  const d = Math.sqrt(Math.pow(Math.max(Math.abs(x) - POUR_CAP, 0), 2) + y * y);
+  const d = Math.sqrt(Math.pow(Math.max(Math.abs(x) - fr.w, 0), 2) + y * y);
   const k = Math.min(1, Math.max(0, (fr.x - Math.min((d + POUR_LOBE * SWELL_MAX) / fr.z, 1)) / fr.y));
   return k * k * (3 - 2 * k);
 }
 /**
- * The farthest out from where the metal wells up (the distance to the letters' midline, the shader's pourOut, pool
- * units) that the camera lmCam sees on a screen of this aspect. The distance to a segment is convex, so its most
- * over the pool the screen sees is at one of the four corners' rays (as the shader casts them). A ray that grazes
- * the pool counts as reaching 4 out (the haze hides the rest).
+ * The farthest out from where the metal wells up (the distance to the line x -cap .. cap, the shader's pourOut, pool
+ * units) that the camera (lmCam, lmCamB) sees on a screen of this aspect. The distance to a segment is convex, so its
+ * most over the pool the screen sees is at one of the four corners' rays (as the shader casts them). A ray that grazes
+ * the pool, or looks over it, counts as reaching 4 out (the haze hides the rest).
  */
-export function seenReach(cam: THREE.Vector4, aspect: number): number {
+export function seenReach(cam: THREE.Vector4, camB: THREE.Vector3, aspect: number, cap: number): number {
   const cp = Math.cos(cam.x), sp = Math.sin(cam.x), cy = Math.cos(cam.y), sy = Math.sin(cam.y);
-  const ox = sy * cam.z * sp, oy = -cy * cam.z * sp + cam.w, oz = cam.z * cp;
+  const ox = sy * cam.z * sp + camB.x, oy = -cy * cam.z * sp + cam.w, oz = cam.z * cp + camB.y;
+  const cr = Math.cos(camB.z), sr = Math.sin(camB.z);
   let most = 0;
   for (let i = 0; i < 4; i++) {
-    const px = (i & 1 ? 0.5 : -0.5) * aspect * 0.6, py = (i & 2 ? 0.5 : -0.5) * 0.6;
+    const x0 = (i & 1 ? 0.5 : -0.5) * aspect, y0 = i & 2 ? 0.5 : -0.5;
+    const px = (cr * x0 - sr * y0) * 0.6, py = (sr * x0 + cr * y0) * 0.6;
     // rt * px + up * py + fw before the yaw (rt = x, up = (0, cp, sp), fw = (0, sp, -cp)), then the yaw on xy
     const dx = px, dy = cp * py + sp, dz = sp * py - cp;
     const rx = cy * dx - sy * dy, ry = sy * dx + cy * dy;
-    let qx: number, qy: number;
-    if (dz < -1e-3) { qx = ox + rx * oz / -dz; qy = oy + ry * oz / -dz; } else { qx = 4; qy = 4; }
-    const bx = Math.max(Math.abs(qx) - POUR_CAP, 0);
-    most = Math.max(most, Math.min(4, Math.sqrt(bx * bx + qy * qy)));
+    let far = 4;
+    if (dz < -1e-3) {
+      const bx = Math.max(Math.abs(ox + rx * oz / -dz) - cap, 0), qy = oy + ry * oz / -dz;
+      far = Math.min(4, Math.sqrt(bx * bx + qy * qy));
+    }
+    most = Math.max(most, far);
   }
   return most;
 }
 
-/** A spot in the pool off the letters (their box, with a margin), anywhere else within x and y (pool units). */
-function offLetters(out: { x: number; y: number }, xr: number, yr: number): void {
+// ---- What moves by itself: pure functions of the music's place, so a jump lands in the right picture ----
+
+/** 0..1 from two numbers, always the same (the CPU's own; no picture depends on it matching the shader's). */
+function rnd(a: number, b: number): number { const x = Math.sin(a * 127.1 + b * 311.7 + 1.3) * 43758.5453; return x - Math.floor(x); }
+
+/** The undersides of the letters' strokes, in SVG units: [x from, x to, y]. Metal drips from them. */
+const EDGES: number[][] = [];
+LETTERS.forEach(function (letter) {
+  letter.forEach(function (poly) {
+    const low = Math.max.apply(null, poly.map(function (q) { return q[1]; }));
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      if (a[1] === low && b[1] === low) EDGES.push([Math.min(a[0], b[0]), Math.max(a[0], b[0]), low]);
+    }
+  });
+});
+const DRIPS = 18, SPRAY = 24;
+
+/** The n-th spot in the pool off a box round the letters, anywhere else within x and y (pool units). */
+function offLetters(out: { x: number; y: number }, n: number, xr: number, yr: number, bx: number, by: number): void {
   for (let i = 0; i < 16; i++) {
-    const x = (Math.random() * 2 - 1) * xr, y = (Math.random() * 2 - 1) * yr;
-    if (Math.abs(x) >= 0.56 || Math.abs(y) >= 0.18) { out.x = x; out.y = y; return; }
+    const x = (rnd(n, 70 + i) * 2 - 1) * xr, y = (rnd(n, 90 + i) * 2 - 1) * yr;
+    if (Math.abs(x) >= bx || Math.abs(y) >= by) { out.x = x; out.y = y; return; }
   }
-  out.x = (Math.random() < 0.5 ? -1 : 1) * (0.56 + Math.random() * (xr - 0.56));
-  out.y = (Math.random() * 2 - 1) * yr;
+  out.x = (rnd(n, 70) < 0.5 ? -1 : 1) * (bx + rnd(n, 71) * Math.max(0, xr - bx));
+  out.y = (rnd(n, 90) * 2 - 1) * yr;
 }
 
-export function liquidMetal(): ShadertoyScene & { moves: Moves } {
+const BAR_TURN = 0.35; // radians the lights turn on each bar
+const BEAD_G = 1.6;    // a kick's beads fall back at this much a second a second (x2)
+interface Splash { x: number; y: number; age: number; amp: number; size: number; seed: number }
+
+export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' } } {
+  const v4 = function (): THREE.Vector4 { return new THREE.Vector4(); };
+  const list = function (n: number): THREE.Vector4[] { const r: THREE.Vector4[] = []; for (let i = 0; i < n; i++) r.push(v4()); return r; };
   const u = {
-    lmSplashNow: { value: 0 },
-    lmThump: { value: 0 },
-    lmDrip: { value: 0 },
-    lmDripAt: { value: new THREE.Vector2() },
-    lmSpin: { value: 0 },
-    lmLift: { value: 0 },
-    lmSweep: { value: -2 },
-    lmRise: { value: 0 },
-    lmRainbow: { value: 0 },
-    lmCam: { value: new THREE.Vector4(LOOKS[0][0], LOOKS[0][1], LOOKS[0][2], LOOKS[0][3]) },
-    lmSplash: { value: new THREE.Vector4(0, 0, 9, 0) },
-    lmSplashB: { value: new THREE.Vector4(0, 0, 9, 0) },
-    lmCalm: { value: 0 },
-    lmFlow: { value: 0 },
-    lmFront: { value: new THREE.Vector3(POUR_FULL, 0, 1) },
+    lmSpin: { value: 0 }, lmLift: { value: 0 }, lmSweep: { value: -2 }, lmRainbow: { value: 0 }, lmFlow: { value: 0 },
+    lmThump: { value: 0 }, lmPulse: { value: 0 }, lmDawn: { value: 0 }, lmShade: { value: 0 }, lmWave: { value: v4() },
+    lmCam: { value: v4() }, lmCamB: { value: new THREE.Vector3() }, lmSea: { value: v4() }, lmSpike: { value: v4() },
+    lmLetA: { value: v4() }, lmLetB: { value: v4() }, lmCrown: { value: v4() }, lmRing: { value: v4() }, lmGiant: { value: v4() },
+    lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: new THREE.Vector2() }, lmBake: { value: v4() },
+    lmFall: { value: list(FALLS) }, lmPush: { value: list(PUSHES) }, lmPushes: { value: 0 }, lmBead: { value: list(BEADS) }, lmBeads: { value: 0 },
+    lmFront: { value: new THREE.Vector4(POUR_FULL, 0, 1, 0) },
   };
   let spinTarget = 0;
   let lastT = Infinity;
   let rise = 0;
-  let surge = 0;
-  let splashMetal = 1; // the metal surely at the last splash's spot on its kick's frame (decided then, kept)
-  let thumpDue = NaN;  // the music's beat of a drop whose thump is owed (NaN: none)
+  let ringX = 0, ringY = 0, ringAmp = 0, ringWide = 1; // the last kick's push into the ripples
+  let drip = 0; // how much drips off the letters
+  let kicks = 0; // since the scene came on: each throws its splash somewhere else
+  let vocal = 0;
+  let boltAge = 9, boltAz = 0, boltSeed = 0;
+  let air = 99, aloft = 0; // the crown's spray: beats since its strike, and how much of it is left (1; less once the chapter was left)
+  let high = 1; // how high that crown stood: 1 the drop's, 0.5 its echo's
+  let struck = 9, flash = 0; // beats since the drop (or its echo in the storm) struck, and how bright its flash was
+  let wasBeads: number[] = []; // the height over the pool each timed bead had on the last frame, by its own number
+  const splashes: Splash[] = [{ x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }, { x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }];
+  // the picture as shown: a blend from what it showed when the chapter (or its look) changed to what is asked now,
+  // so nothing ever leaves the range between the two
+  const shown: Pose = Object.assign({}, REST), was: Pose = Object.assign({}, REST);
+  let leftBeats = 0, leftOf = 1;
+  let barLines = 0, lastBar = 0, countAt = 0; // bar lines since the chapter's first, by the music; the engine's count as it began
+  let fallen = 0; // how far the great drop has come down in this build
+  let lastChapter: Chapter | null = null, lastShot = '', lastIn = 0;
+  // the two drops that fall by themselves: where, their own size, age (0 = it hits) and how fast it runs, the bar line of
+  // the last landing; free: since when it can take another, in bars; held: it began
+  // in the last chapter and is still on its way; brings: the metal comes with it
+  const falls = [0, 1].map(function () { return { x: 0, y: 0, size: 0, age: 9, rate: 1, hit: -1, free: 0, held: false, brings: false }; });
+
   // The metal's stream, as drawn: the travel (slows right down in breakdowns) plus a shove on each beat. The
   // shove follows the MUSIC's beat phase (never the scene's own count) and its size is latched when the beat
   // starts. What is drawn moves by the frame's step of the two, and a step back (the shove's ease-out outrunning a
@@ -661,7 +1185,37 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves } {
     drawn += Math.max(0, step);
     u.lmFlow.value = drawn;
   }
-  const cam = [0, 0, 1 / 0.6, 0];
+
+  /** The picture this frame: the chapter's own, reached from the last one's over some beats. */
+  function glide(s: Story, variant: number, db: number, fresh: boolean, bars: number): boolean {
+    const back = s.beatsIn < lastIn - 0.01; // the deck went back (a loop, a roll, a cue) inside its chapter
+    // once the great drop is on its way it does not go back up with a loop: it hangs where it is, and rises only slowly
+    fallen = fresh || s.chapter !== 'build' ? 0 : Math.max(fallOf(s), fallen - db / 32);
+    const want = poseOf(s, variant, fallen, bars);
+    const turned = fresh || s.chapter !== lastChapter || (s.chapter === 'drop' && back && s.beatsIn < 1);
+    if (turned || back || want.shot !== lastShot) {
+      leftOf = fresh ? 0 : turned || want.shot !== lastShot ? GLIDE[s.chapter] : Math.min(1, GLIDE[s.chapter]);
+      leftBeats = leftOf;
+      KEYS.forEach(function (k) { was[k] = shown[k]; });
+      was.yaw = want.pose.yaw + Math.atan2(Math.sin(was.yaw - want.pose.yaw), Math.cos(was.yaw - want.pose.yaw)); // the short way round
+    } else leftBeats = Math.max(0, leftBeats - db);
+    const x = leftOf > 0 ? leftBeats / leftOf : 0, k1 = x * x * (3 - 2 * x);
+    KEYS.forEach(function (k) { shown[k] = want.pose[k] + (was[k] - want.pose[k]) * (k === 'spikes' ? k1 * k1 * k1 : k1); }); // (spikes draw in first)
+    lastChapter = s.chapter; lastShot = want.shot; lastIn = s.beatsIn;
+    return turned;
+  }
+
+  let pushes = 0, beads = 0;
+  function push(x: number, y: number, hard: number, wide: number): void {
+    if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
+  }
+  function bead(x: number, y: number, z: number, r: number): void {
+    // each bead is drawn as the metal surely under it now: it shrinks away over the bare floor
+    // (and grows out of the still metal and shrinks back into it: a wave's trough lies lower than where it ends)
+    const w = r * pourSureAt(u.lmFront.value, x, y) * smooth(0, 1, z / (2.4 * r));
+    if (beads < BEADS && w > 0.0004) u.lmBead.value[beads++].set(x, y, z, w);
+  }
+
   const scene = new ShadertoyScene({
     name: 'Liquid Metal',
     kind: 'both',
@@ -669,90 +1223,242 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves } {
     common: COMMON,
     passes: [
       { id: 'A', glsl: BUF_A, float: 'full', time: 'seconds', channels: { 0: { source: 'A' } } },
-      { id: 'image', glsl: IMAGE, time: 'travel', channels: { 0: { source: 'A', filter: 'linear' } } },
+      { id: 'B', glsl: BUF_B, float: 'full', time: 'travel', channels: { 0: { source: 'A' } } },
+      { id: 'C', glsl: BUF_C, time: 'travel', channels: { 0: { source: 'A' }, 1: { source: 'B' } } },
+      { id: 'image', glsl: IMAGE, time: 'travel', channels: { 0: { source: 'C' } } },
     ],
     uniforms: u,
     onFrame: function (f: Frame, kit: ShadertoyScene) {
-      const a = f.audio;
-      if (!a) return;
-      const dt = Math.max(0, Math.min(0.1, f.dt));
-      const entered = f.t < lastT;
+      const a = f.audio, s = f.story;
+      const dt = Math.max(0, Math.min(0.1, f.dt)), db = dt * a.bpm / 60;
+      // a returning scene starts as a new one does: everything kept from its last visit goes
+      const entered = f.t < lastT || (s.entered && s.from === null);
       lastT = f.t;
-      // breakdowns: the studio dims and the camera settles into a wide, calm view from above
-      // (the engine's breakdown flag, not its intensity: at a drop the intensity is still rising from the breakdown's,
-      // and the drop must open in the groove's light and look, not the calm one; the calm lets go fast)
-      const calmTarget = a.breakdown && !a.onDrop ? 1 - Math.min(1, Math.max(0, (a.intensity - 0.3) / 0.4)) : 0;
-      const calmRate = calmTarget < u.lmCalm.value ? 5 : 1.5;
-      u.lmCalm.value += (calmTarget - u.lmCalm.value) * (entered ? 1 : 1 - Math.exp(-dt * calmRate));
-      const look = calmTarget > 0.5 ? BREAK_LOOK : LOOKS[((f.variant % LOOKS.length) + LOOKS.length) % LOOKS.length];
-      // the camera glides to this phrase's look (slowly in breakdowns), with a slow drift on top
-      const k = entered ? 1 : 1 - Math.exp(-dt * (0.25 + 0.55 * Math.min(1, a.intensity)));
-      for (let i = 0; i < 4; i++) cam[i] += (look[i] - cam[i]) * k;
-      const t = f.t;
-      // its own exit and entrance: the camera rises off the pool as the metal drains and comes down as it pours
-      // back (exactly 1 while no move of mine plays)
+      if (entered) {
+        spinTarget = 0; rise = 0; kicks = 0; vocal = s.vocal || 0; boltAge = 9; boltAz = 0; boltSeed = 0; struck = 9; flash = 0; air = 99; aloft = 0; ringX = ringY = ringAmp = 0; ringWide = high = 1; wasBeads = [];
+        u.lmSpin.value = 0;
+        splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; });
+      }
+      flowStep(f, entered); // first: the sea, the camera and the clouds move by it
+      const int = Math.min(1, Math.max(0, a.intensity));
+      // Where in its bars the chapter is, by the music's clock: settled once, as the chapter turns, and then carried on by
+      // the bar lines as they pass. (The story counts beats from wherever the chapter began, which can be anywhere in a bar,
+      // and that count can slide against the music's.) A chapter that begins late in a bar takes the next line as its first.
+      const next = entered || s.chapter !== lastChapter;
+      if (next) { barLines = s.beatsIn < 4 ? (a.barPhase > 0.4 ? -1 : 0) : Math.round(s.beatsIn / 4 - a.barPhase); }
+      else if (a.barPhase < lastBar - 0.5) barLines++;
+      else if (a.barPhase > lastBar + 0.5) barLines--; // the engine moved its phase back over the line
+      lastBar = a.barPhase;
+      const bars = barLines + a.barPhase;
+      const count = a.beatIndex + a.beatPhase; // beats since the drop (the engine counts its phrases from there)
+      if (next) countAt = count;
+      const turned = glide(s, f.variant, db, entered, bars);
+      const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
+      pushes = 0; beads = 0;
+
+      // ---- the camera, with a slow drift on top ----
+      // its own exit and entrance: it rises off the pool as the metal drains and comes down as it pours back
+      // (exactly 1 while no move of mine plays)
       const pf = pourFront(f);
-      const lift = 1 + POUR_RISE * (pf[0] >= POUR_FULL ? 0 : 1 - pf[0] / (1 + pf[1]));
+      const met = pf[0] >= POUR_FULL ? 1 : pf[0] / (1 + pf[1]); // how much of the metal is here
+      const lift = 1 + POUR_RISE * (1 - met);
+      const low = smooth(0.9, 1.3, o.pitch); // near the metal the drift is smaller
       u.lmCam.value.set(
-        Math.max(0, cam[0] + 0.05 * Math.sin(t * 0.11)),
-        cam[1] + 0.06 * Math.sin(t * 0.07),
-        cam[2] * (1 + 0.04 * Math.sin(t * 0.09)) * lift,
-        cam[3],
+        Math.max(0, o.pitch + (0.05 - 0.035 * low) * Math.sin(t * 0.11)),
+        o.yaw + 0.06 * Math.sin(t * 0.07),
+        o.dist * (1 + 0.04 * Math.sin(t * 0.09)) * lift,
+        o.ly,
       );
+      u.lmCamB.value.set(o.lx, o.lz + 0.6 * o.sea * 0.25 * Math.sin(u.lmFlow.value * 0.5), o.sea * 0.5 * Math.sin(u.lmFlow.value * 0.37));
       // its own exit and entrance: how far out the metal reaches, as a share of what the camera sees now (set before
       // anything below decides by it)
-      const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, kit.h > 0 ? kit.w / kit.h : 16 / 9) + POUR_LOBE * 0.95);
-      // the kick: a splash somewhere off the letters throws up beads (the last two are tracked). Its strength is
-      // decided on the kick's frame by the metal surely at its spot then, and kept: a splash that struck the bare floor
-      // never throws a bead or pushes a ring, however the metal comes after (1 while no move of mine plays)
-      const sa = u.lmSplash.value, sb = u.lmSplashB.value;
-      if (entered) { sa.z = 9; sb.z = 9; splashMetal = pourSureAt(front, sa.x, sa.y); }
-      sa.z += dt; sb.z += dt;
+      const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, u.lmCamB.value, kit.h > 0 ? kit.w / kit.h : 16 / 9, o.wells) + POUR_LOBE * 0.95, o.wells);
+
+      // ---- the drop: the great drop hits on its first beat, and the crown and the great wave run from there ----
+      // In the storm it strikes again, smaller, on every second phrase line from the drop (the engine counts its beats
+      // from there).
+      const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1;
+      const strike = 32 * Math.floor(count / 32), y32 = count - strike;
+      const echo = s.chapter === 'peak' && y32 < 14 && strike > countAt - 0.5 ? y32 : -1; // (not one from before the chapter)
+      const hit = inDrop ? b : echo; // beats since it struck; -1: not now
+      const crown = u.lmCrown.value, ring = u.lmRing.value;
+      if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
+      if (hit >= 0) {
+        const k = (inDrop ? 1 : 0.42 + 0.22 * clamp01(s.p)) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
+        crown.set(0.2 + 0.46 * (1 - Math.exp(-hit * 1.1)) + 0.012 * hit, 0.36 * k * (1 - Math.exp(-hit * 2.4)) * (1 - stay), 0.22 + 0.03 * hit, 0.02 * (1 - 0.6 * stay));
+        ring.set(0.3 + 0.5 * hit, 0.085 * k * Math.exp(-hit * 0.4), 0.09 + 0.03 * hit, 0.05 * k * Math.exp(-hit * 0.7));
+      } else { // the chapter was left with the crown still up: it falls where it stands
+        const sink = Math.exp(-dt * 6);
+        crown.y = crown.y * sink * met < 0.002 ? 0 : crown.y * sink; ring.y = ring.y * sink * met < 0.002 ? 0 : ring.y * sink; ring.w *= sink; ring.x += 0.5 * db;
+      }
+      // its flash and its push into the ripples: one a strike, and never two within a beat, however short a loop the
+      // DJ rolls on the drop
+      struck += db;
+      if (hit >= 0 && hit < 1 && struck >= 1 && (inDrop ? turned : a.onBar)) { struck = 0; flash = inDrop ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
+
+      // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
+      const quiet = s.chapter === 'intro' || s.chapter === 'breakdown' || s.chapter === 'outro';
+      falls.forEach(function (d, i) {
+        const slot = u.lmFall.value[i];
+        if (entered) { d.x = d.y = d.size = d.free = 0; d.age = 9; d.rate = 1; d.hit = -1; d.held = d.brings = false; }
+        // one that is on its way when a quiet chapter follows another falls, rises and falls back to its end
+        if (next && !entered) { d.held = quiet && d.size > 0 && d.age < 3; d.hit = -1; }
+        if (d.held && d.age >= 3) d.held = false;
+        if (next || d.held) d.free = bars; // since when it can take another
+        // the intro and the breakdown: every two bars (a second one between them in the breakdown); the outro: every four
+        const every = s.chapter === 'outro' ? 4 : 2, off = s.chapter === 'outro' ? 3 : i === 0 ? 1 : 2;
+        const n = Math.floor((bars - off + 1) / every), hit = off + n * every, age = (bars - hit) * 4; // the bar line it lands on; beats since
+        // one that would already be in sight then is left out
+        const on = quiet && !d.held && n >= 0 && (hit - d.free) * 4 >= 2.39 && (i === 0 || (s.chapter === 'breakdown' && hit > 6));
+        const was = d.age;
+        if (on) {
+          const spot = s.chapter === 'breakdown' ? BREAK_DROPS[Math.floor(hit / 8) % BREAK_DROPS.length][i]
+            : s.chapter === 'outro' ? [(rnd(n, 1) - 0.5) * 0.9, rnd(n, 5) < 0.5 ? -0.27 : 0.27] : [o.lx, o.ly];
+          d.x = spot[0]; d.y = spot[1];
+          d.rate = s.chapter === 'breakdown' ? 0.8 : 1.1;
+          d.size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.034 : 0.027) * (0.75 + 0.6 * clamp01(s.p)) : 0.026) * (i ? 0.7 : 1)
+            * smooth(-4, -3, age); // (it gathers high up, over the first beat of its fall)
+          d.age = age * d.rate;
+          // coming in after another show, the first drop of the intro falls on the bare floor, and the metal of its own
+          // entrance spreads from where it lands
+          d.brings = s.chapter === 'intro' && n === 0;
+        } else {
+          d.age = Math.min(9, d.age + db * d.rate);
+          if (!d.held) d.size = d.size < 0.002 ? 0 : d.size * Math.exp(-dt * 9); // one left in the air is gone within a moment
+        }
+        const brings = d.brings && f.own && f.exit === 0 ? 1 - smooth(0, 1, d.age) : 0;
+        slot.set(d.x, d.y, d.age, d.size * Math.max(brings, pourSureAt(front, d.x, d.y)));
+        // it lands once, however the music's phase is nudged, and its column falls back once
+        const lands = on ? hit : 0;
+        if (d.age >= 0 && was < 0 && d.size > 0 && d.hit !== lands) { d.hit = lands; push(d.x, d.y, s.chapter === 'breakdown' ? 0.8 : 1.5, 2.6); }
+        if (d.age >= 2.8 && was < 2.8 && was > 0 && d.size > 0) push(d.x, d.y, 0.5, 2);
+      });
+
+      // ---- the kick: a splash off the letters throws up beads (the last two are kept) ----
+      // Its strength is decided on the kick's frame by the metal surely at its spot then, and kept: a splash that
+      // struck the bare floor never throws a bead or pushes a ring, however the metal comes after.
+      splashes[0].age += dt; splashes[1].age += dt;
+      const splashy = s.chapter === 'groove' || s.chapter === 'peak';
+      if (a.onKick && splashy && splashes[1].age * 4.2 >= 2.85) { // (the one it takes the place of is over: two beats, up to 176 BPM)
+        const n = splashes.pop()!;
+        splashes.unshift(n);
+        n.age = 0; n.seed = ++kicks;
+        offLetters(n, kicks, 0.8, 0.5, o.size * 1.12, o.size * (0.36 - 0.12 * clamp01(o.stand / UP)));
+        n.size = (s.chapter === 'peak' ? 0.032 : 0.021) * (0.85 + 0.45 * clamp01(s.p)) * (a.onPhrase ? 1.5 : 1); // a phrase begins with a big one
+        n.amp = Math.min(1, 0.3 + int) * pourSureAt(front, n.x, n.y);
+      }
+      // where the kick pushes the ripples: at its splash; elsewhere one soft ring from the middle of the picture
       if (a.onKick) {
-        sb.copy(sa);
-        offLetters(sa, 0.8, 0.55);
-        sa.z = 0;
-        splashMetal = pourSureAt(front, sa.x, sa.y);
-        sa.w = Math.min(1, 0.3 + a.intensity) * splashMetal;
+        ringX = splashy ? splashes[0].x : o.lx; ringY = splashy ? splashes[0].y : o.ly;
+        ringAmp = (splashy ? 0.22 : 0.05) * (splashy ? splashes[0].amp : Math.min(1, 0.3 + int) * pourSureAt(front, o.lx, o.ly)); ringWide = splashy ? 1.8 : 9;
       }
-      // the original's kick splash, its strength from the page's kick envelope (in place of the mic's 30-150 Hz band)
-      const kx = Math.min(1, Math.max(0, (a.kick - 0.55) / 0.45));
-      u.lmSplashNow.value = 0.25 * kx * kx * (3 - 2 * kx) * splashMetal;
-      // the letters thump once a bar and jump on every kick; the drop: a big thump. The drop's is owed on the drop's
-      // frame and lands inside the drop's beat on the first frame the metal surely covers its ring (on the drop's
-      // frame itself while no move of mine plays; on an own drop entrance a few frames into the flood)
-      if (entered) thumpDue = NaN;
-      if (a.onDrop) thumpDue = a.beatPos;
-      let thump = a.onBar ? 0.35 * Math.min(1, a.intensity + 0.2) : 0;
-      if (a.beatPos - thumpDue < 1 && pourSureAt(front, 0, THUMP_REACH) >= 0.9) { thump = 1.2; thumpDue = NaN; }
-      u.lmThump.value = thump;
-      // the letters jump on each kick; at the drop they surge up out of the metal and settle back over seconds
-      if (entered) { rise = 0; surge = 0; }
-      if (a.onKick) rise = Math.max(rise, 0.006 * Math.min(1, a.intensity + 0.2));
-      if (a.onDrop) surge = 0.028;
+      // (its strength from the page's kick envelope, in place of the original's 30-150 Hz band of the microphone)
+      const kx = clamp01((a.kick - 0.55) / 0.45);
+      push(ringX, ringY, ringAmp * kx * kx * (3 - 2 * kx), ringWide);
+      splashes.forEach(function (n, i) {
+        const slot = u.lmFall.value[2 + i];
+        slot.set(n.x, n.y, n.age * 4.2, n.size * n.amp);
+        if (n.size <= 0 || n.amp <= 0) return;
+        for (let j = 0; j < 10; j++) {
+          const an = rnd(n.seed, j) * 6.2832, v = (0.1 + 0.2 * rnd(n.seed + 0.5, j)) * (n.size / 0.024), vz = (0.45 + 0.35 * rnd(n.seed + 0.7, j)) * n.amp;
+          const z = (vz * n.age - BEAD_G * n.age * n.age) * n.size / 0.024, // (a bigger splash is higher, not longer)
+            bx = n.x + Math.cos(an) * v * n.age, by = n.y + Math.sin(an) * v * n.age, land = vz / BEAD_G;
+          if (z > 0) bead(bx, by, z, n.size * 0.32 * (0.5 + 0.7 * rnd(j, 3)) * n.amp);
+          else if (n.age >= land && n.age - dt < land) push(bx, by, 0.35 * n.amp, 0.35);
+        }
+      });
+
+      // ---- the crown's spray, and what drips off the letters: timed by the music ----
+      const beadsWere = wasBeads;
+      if (hit >= 0) high = inDrop ? 1 : 0.5;
+      wasBeads = [];
+      const timed = function (id: number, bx: number, by: number, z: number, r: number): void {
+        wasBeads[id] = z;
+        if (z > 0) bead(bx, by, z, r);
+        else if ((beadsWere[id] || 0) > 0) push(bx, by, 0.3 * pourSureAt(front, bx, by), 0.5);
+      };
+      if (hit >= 0) { air = hit; aloft = 1; } else { air += db; aloft = aloft < 0.01 ? 0 : aloft * Math.exp(-dt * 5); } // left early, it fades
+      const many = high > 0.7 ? SPRAY : SPRAY / 2; // the echo's crown is lower and throws half as many, all round it
+      if (aloft > 0 && met > 0) for (let i = 0; i < many; i++) {
+        // off a finger of the crown, up and out, and slowly back
+        const go = 0.7 + 2.6 * rnd(i, 21), y = air - go;
+        if (y < 0) continue;
+        const an = 6.2832 * (i + rnd(i, 22)) / many, r0 = 0.5 + 0.05 * go, z0 = (0.2 + 0.16 * rnd(i, 23) * big) * high;
+        const v = 0.02 + 0.05 * rnd(i, 24), z = z0 + (0.10 + 0.10 * rnd(i, 25)) * y - 0.026 * y * y;
+        timed(i, Math.cos(an) * (r0 + v * y), Math.sin(an) * (r0 + v * y), z, (0.006 + 0.011 * rnd(i, 26)) * aloft * smooth(0, 0.8, y));
+      }
+      const wets = o.wet * smooth(-0.02, 0.06, o.deep) * (o.stand / UP);
+      drip = entered ? wets : drip + (wets - drip) * (1 - Math.exp(-dt * 4)); // they gather, and dry up, over some moments
+      if (drip > 0.02) for (let i = 0; i < DRIPS; i++) {
+        const here = clamp01((drip - rnd(i, 31)) * 2);
+        if (here <= 0) continue;
+        // it gathers under a stroke, lets go, and falls
+        const every = 3 + 3 * rnd(i, 32), k = a.beatPos / every + rnd(i, 33), n = Math.floor(k), y = (k - n) * every;
+        const e = EDGES[Math.floor(rnd(n, 40 + i) * EDGES.length)];
+        const lx = (e[0] + (e[1] - e[0]) * (0.08 + 0.84 * rnd(n, 60 + i))) / 600 - 1, ly = (150 - e[2]) / 600;
+        const z0 = o.deep + ly * o.size, hang = every - 1.6, fell = Math.max(0, y - hang), r = 0.0065 * o.size / BIG * (0.7 + 0.6 * rnd(i, 34)) * smooth(0, hang, y) * here;
+        timed(SPRAY + i, lx * o.size, 0, z0 - r * 0.6 - 0.12 * fell * fell, r);
+      }
+
+      // ---- the letters: a thump once a bar and a jump on every kick, while they stand in a groove ----
+      if (a.onKick) rise = Math.max(rise, 0.006 * Math.min(1, int + 0.2));
       rise *= Math.exp(-dt * 7);
-      surge *= Math.exp(-dt * 0.9);
-      u.lmRise.value = rise + surge;
-      // breakdowns: a drip on every other beat, somewhere around the letters, never on them
-      u.lmDrip.value = 0;
-      // and a big one on every phrase
-      const breakdownDrip = a.onBeat && a.breakdown && !a.onDrop && a.intensity < 0.45 && a.beatIndex % 2 === 0;
-      if (breakdownDrip || (a.onPhrase && !a.onDrop)) {
-        offLetters(u.lmDripAt.value, 0.9, 0.6);
-        u.lmDrip.value = a.onPhrase ? 1.4 : 0.7;
-      }
+      u.lmThump.value = a.onBar && splashy ? 0.35 * Math.min(1, int + 0.2) : 0;
+      const st = clamp01(o.stand / UP);
+      u.lmLetA.value.set(o.size, o.stand, o.deep + rise * st + o.sea * 0.1 * Math.sin(u.lmFlow.value * 0.45), o.melt); // they ride the sea a little
+      u.lmLetB.value.set((1 - st) * -0.06 + st * -0.055 * o.size, 0.056 * o.size + (1 - st) * rise, o.wet, o.lit);
+
+      // ---- the metal ----
+      const kick = clamp01(a.kick) * int, cam0 = u.lmCam.value;
+      const hard = o.dance * kick;
+      u.lmSea.value.set(o.swell, o.sea, o.spikes * (1 + o.crests * (0.75 * kick - 0.45)), o.reach); // in the storm they jump with the kick
+      u.lmSpike.value.set(Math.min(0.92, o.lean), o.grid, hard, o.crests);
+      u.lmGiant.value.set(0, 0, o.high + 0.012 * Math.sin(t * 1.3), o.giant * met * (1 + 0.05 * kick));
+      // the great wave of each phrase of the storm: it comes from the horizon, breaks over the letters and sinks before it
+      // reaches the camera
+      const y16 = count - 16 * Math.floor(count / 16), at0 = 2.1 - 0.32 * y16;
+      const rogue = u.lmWave.value.set(at0, ROGUE * big * clamp01(o.sea / SEA) * smooth(0, 3, y16) * smooth(-0.7, -0.15, at0), 0.17, -cam0.y + 0.25 * Math.sin(Math.floor(count / 16) * 2.4));
+      const columns = u.lmFall.value.reduce(function (m, q) { return Math.max(m, q.z > 0 && q.z < 3 ? q.w * 5.4 : 0); }, 0);
+      const tall = u.lmSea.value.z;
+      const top = 0.02 + 0.5 * o.swell + 1.7 * o.sea + rogue.y + tall * (1.3 + hard + 1.25 * (1 - o.crests)) + u.lmRing.value.y + Math.max(u.lmCrown.value.y * 1.45, columns);
+      const slope = 3 * o.swell + 8 * o.sea + 1.3 * rogue.y / rogue.z + 1.2 * u.lmRing.value.y / u.lmRing.value.z + (columns > 0 ? 1 : 0); // off the spikes
+      const cam = cam0, foot = -Math.sin(cam.x) * cam.z * 0.45; // Buffer B is finest between the camera and what it looks at
+      u.lmBake.value.set(o.lx - Math.sin(cam.y) * foot, o.ly + Math.cos(cam.y) * foot, Math.max(0.3, 1 / Math.sqrt(1 + slope * slope)), top);
+
+      // ---- the light ----
+      vocal += ((s.vocal || 0) - vocal) * (1 - Math.exp(-dt * 3));
       // the lights turn a step on every bar; a light sweeps across the letters through the bar
-      if (a.onBar) spinTarget += BAR_TURN * Math.min(1, a.intensity + 0.2);
+      if (a.onBar) spinTarget += BAR_TURN * Math.min(1, int + 0.2) * o.glow;
       u.lmSpin.value += (spinTarget - u.lmSpin.value) * (1 - Math.exp(-dt * 4));
       if (spinTarget > 600) { spinTarget -= 2 * Math.PI * 90; u.lmSpin.value -= 2 * Math.PI * 90; }
-      const bp = a.barPhase;
-      u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, bp * 1.6), 3));
-      u.lmLift.value = 0.25 * a.beat * a.intensity;
-      flowStep(f, entered);
-      // colour routing: some phrases mix in the original's rainbow film
-      const wantRainbow = f.variant % 3 === 2 ? 0.45 : 0;
+      u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, a.barPhase * 1.6), 3));
+      u.lmLift.value = 0.25 * a.beat * int * (0.35 + 0.65 * o.pulse);
+      u.lmPulse.value = a.beat * int * o.pulse;
+      u.lmDawn.value = o.dawn;
+      u.lmShade.value = o.shade * clamp01(o.lit) * Math.sin(o.stand);
+      // lightning: one hit on every second bar line of the storm, on every one near its end
+      boltAge += dt;
+      if (a.onBar && o.clouds > 0.6 && Math.floor(a.beatIndex / 4) % (s.chapter === 'peak' && s.p > 0.7 ? 1 : 2) === 0) { // the bars count from the drop
+        boltAge = 0; boltSeed = (boltSeed + 7.31) % 97;
+        boltAz = -cam.y + (rnd(boltSeed, 1) < 0.5 ? -1 : 1) * (0.12 + 0.3 * rnd(boltSeed, 2));
+      }
+      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5), boltSeed, flash * Math.exp(-struck * 3));
+      u.lmTune.value.set(o.steep, o.dust, o.haze, 0.5 * kick);
+      u.lmPost.value.set(o.dof, o.focus);
+      kit.bloom = o.bloom;
+      kit.split = o.split;
+      // colour routing: some phrases mix in the original's rainbow film, and the second time round
+      // (a palette with little colour of its own gets some always: oil on chrome)
+      const hue = function (c: THREE.Color): number { const m = Math.max(c.r, c.g, c.b, 1e-4); return (m - Math.min(c.r, c.g, c.b)) / m; };
+      const pale = 1 - clamp01((hue(f.colors.a) + hue(f.colors.b) + hue(f.colors.c)) / 1.5);
+      const dim = 1 - 0.4 * pale; // white light is far brighter to the eye than the same of a colour
+      u.lmLight.value.set(o.lamps * dim, o.glow * dim, o.oil * (1 + 0.5 * vocal), o.clouds);
+      u.lmOut.value.set(0.42, o.outline, o.bars * dim, a.beatPhase);
+      const wantRainbow = Math.max(0.2 * pale, s.chapter === 'groove' && f.variant % 3 === 2 ? 0.45 : s.chapter === 'breakdown' && s.drops > 0 ? 0.35 : 0);
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
+      u.lmPushes.value = pushes;
+      u.lmBeads.value = beads;
     },
   });
-  return Object.assign(scene, { moves: MOVES });
+  return Object.assign(scene, { moves: MOVES, story: { drop: 'own' as const } });
 }

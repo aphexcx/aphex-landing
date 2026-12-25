@@ -65,8 +65,8 @@ export class DemoSource {
         if (s % 16 === 0 && bar === DemoSource.BREAK + 2) this.riser(this.next, sixteenth * 16 * (DemoSource.DROP - bar));
         if (bar >= DemoSource.BUILD) { // hats and a snare roll that rise and come closer together
           const up = (bar - DemoSource.BUILD + (s % 16) / 16) / (DemoSource.DROP - DemoSource.BUILD);
-          this.hat(this.next, 0.05 + 0.3 * up);
-          if (s % (up < 0.5 ? 4 : up < 0.75 ? 2 : 1) === 0) this.snare(this.next, 0.08 + 0.3 * up);
+          this.hat(this.next, 0.05 + 0.25 * up);
+          if (s % (up < 0.5 ? 4 : up < 0.75 ? 2 : 1) === 0) this.snare(this.next, 0.08 + 0.2 * up);
         }
       }
       this.next += sixteenth;
