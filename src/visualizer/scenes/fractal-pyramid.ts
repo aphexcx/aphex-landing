@@ -1011,8 +1011,10 @@ const RAISE = 5, RAISE_TAKES = 10.5;
 const CUED = 2;
 /** A drop first seen within so many beats of its start strikes, as the page has it (a deck tells of it a moment late); later, it is one cued into. */
 const STRUCK = 1;
-/** A way ahead of more than this many beats is a jump (a deck can seem that far on for a moment as its loop comes round). */
-const SKIP = 0.5;
+/** A way ahead of up to this many beats the picture makes good at twice the music's pace; a longer one is a jump, and it glides there. */
+const SKIP = 1;
+/** The count goes by the music's beat nearest to the story's own, and changes to the next only this far past half way: the clocks tremble. */
+const HALF = 0.56;
 /** A way back of up to this many beats inside one chapter is a loop. */
 const LOOP = 17;
 /** The folds' turns (degrees) and how far each moves: four families of patterns, one a phrase. */
@@ -1186,7 +1188,13 @@ export class FractalPyramid implements Scene {
   private was: Look | null = null;    // the look it comes from, and how far it has gone from it
   private gone = 1;
   private goes = 1;
-  private held: { chapter: Chapter; beatsIn: number; p: number; at: number; raw: number; part: number; looping: boolean; behind: boolean } | null = null; // told(); raw: the story's own beats, as last heard; part: how far into a beat it began; behind: the count waits for the music
+  /** told(): what is shown of the story, and what its count goes by. */
+  private held: {
+    chapter: Chapter; beatsIn: number; p: number; at: number; looping: boolean;
+    part: number;     // the count less the story's beats: how far into a beat the chapter began, and what a roll puts on it
+    run: number;      // beats that have really gone by since the chapter began, looped or not
+    astray: boolean;  // the count waits for the music, or makes up for it
+  } | null = null;
   private variant: number | null = null;
   private settled = false; // the patterns stand where the beat has them
   private start = 40;
@@ -1312,26 +1320,36 @@ export class FractalPyramid implements Scene {
   }
 
   /**
-   * The story as this scene tells it. A DJ loops: while a chapter goes on, the picture does not run back with the
-   * music, it waits where it was until the loop is let go. A longer way back is a jump, and so is one ahead.
+   * The story as this scene tells it. A DJ loops: while a chapter goes on, the picture does not run back with the music, it
+   * waits where it was until the loop is let go. A little way ahead (a roll let go in slip mode) it makes up for, and never
+   * leaps; a longer way back or ahead is a jump. `passed`: the beats since the last frame. `astray`: the count did not simply go
+   * along with the clock. `missed`: the jump was over music that has not been played (not the way back out of a roll).
    */
-  private told(s: Story, beat: number, passed: number): { chapter: Chapter; beatsIn: number; p: number; at: number; toDrop: number | null; drops: number; isNew: boolean; jumped: boolean; waits: boolean } {
-    const h = this.held, p = clamp01(s.p), b = Math.max(0, s.beatsIn || 0);
+  private told(s: Story, beat: number, passed: number): { chapter: Chapter; beatsIn: number; p: number; at: number; toDrop: number | null; drops: number; isNew: boolean; jumped: boolean; missed: boolean; astray: boolean } {
+    const p = clamp01(s.p), b = Math.max(0, s.beatsIn || 0), apart = beat - b, reach = 2 * passed; // (a deck's clock slides back onto its beats at up to 1.8 of their pace)
+    let h = this.held;
     const isNew = !h || s.entered || h.chapter !== s.chapter;
-    const jumped = !isNew && (b < h!.beatsIn - LOOP || b > h!.raw + passed + SKIP);
-    // `at`: beats since the music's beat this chapter began nearest to. Which beat that is, is settled as it begins (a
-    // chapter begun half way between two, with clocks that tremble, does not count from the one now and then the other),
-    // and again wherever the story is put somewhere else: in a roll of part of a beat the beat clock runs on, the story does not
-    const apart = beat - b, near = apart - Math.round(apart);
-    const part = isNew || jumped || b < h!.raw - 0.02 ? near : apart - Math.round(apart - h!.part);
-    const at = Math.max(0, b + part), behind = !isNew && !jumped && at < h!.at, waits = behind || (!isNew && !jumped && h!.behind);
-    if (isNew || jumped) this.held = { chapter: s.chapter, beatsIn: b, p, at, raw: b, part, looping: false, behind };
-    else {
-      h!.looping = b < h!.beatsIn - 0.1 || (h!.looping && b <= h!.beatsIn);
-      h!.beatsIn = Math.max(h!.beatsIn, b); h!.p = Math.max(h!.p, p); h!.at = Math.max(h!.at, at); h!.raw = b; h!.part = part; h!.behind = behind;
+    // `at`: beats since the music's beat this chapter began nearest to, on the clock's own beats. In a roll of part of a
+    // beat the clock runs on and the story does not: which beat is the nearest is asked anew every frame
+    if (isNew || !h) {
+      const part = apart - Math.round(apart), at = Math.max(0, b + part);
+      h = this.held = { chapter: s.chapter, beatsIn: b, p, at, looping: false, part, run: at, astray: false };
+      return { chapter: s.chapter, beatsIn: b, p, at, toDrop: s.toDrop, drops: s.drops, isNew, jumped: false, missed: false, astray: false };
     }
-    const n = this.held!;
-    return { chapter: s.chapter, beatsIn: n.beatsIn, p: n.p, at: n.at, toDrop: n.looping ? null : s.toDrop, drops: s.drops, isNew, jumped, waits };
+    h.part = apart - Math.round(apart - h.part);
+    if (Math.abs(h.part) > HALF) h.part -= Math.sign(h.part);
+    h.run += passed;
+    const to = Math.max(0, b + h.part), jumped = b < h.beatsIn - LOOP || to > h.at + reach + SKIP, missed = jumped && Math.abs(to - h.run) > SKIP;
+    const strays = h.astray;
+    if (jumped) { h.beatsIn = b; h.p = p; h.at = to; h.looping = h.astray = false; if (missed) h.run = to; }
+    else {
+      h.looping = b < h.beatsIn - 0.1 || (h.looping && b <= h.beatsIn);
+      h.p += Math.max(0, p - h.p) * (b - h.beatsIn > reach ? reach / (b - h.beatsIn) : 1);
+      h.beatsIn = Math.min(Math.max(h.beatsIn, b), h.beatsIn + reach);
+      h.at = Math.min(Math.max(h.at, to), h.at + reach);
+      h.astray = h.at !== to;
+    }
+    return { chapter: s.chapter, beatsIn: h.beatsIn, p: h.p, at: h.at, toDrop: h.looping ? null : s.toDrop, drops: s.drops, isNew, jumped, missed, astray: jumped || strays || h.astray };
   }
 
   update(f: Frame): void {
@@ -1365,14 +1383,14 @@ export class FractalPyramid implements Scene {
       if (struck || (first && drop)) { this.turn = 0; this.orbit = 0; }
     }
     if (drop && s.at >= RAISE) this.to(FORM.PALACE, RAISE_TAKES, s.drops);
-    if (s.jumped) for (const c of this.chain) c.beats = Math.min(c.beats, CUED); // a jump inside the chapter lands as soon as one into it
+    if (s.missed) for (const c of this.chain) c.beats = Math.min(c.beats, CUED); // a jump inside the chapter lands as soon as one into it
     const chain = this.chain;
     for (let i = 1; i < chain.length; i++) chain[i].gone = Math.min(1, chain[i].gone + db / chain[i].beats);
     while (chain.length > 1 && chain[1].gone >= 1) chain.shift();
-    // the crystals' flight counts on the music's beats; while the count waits in a loop, after a jump and when the drop is over, they fly on
+    // the crystals' flight counts on the music's beats; while the count is astray (a loop, a jump) and when the drop is over, they simply fly on
     const was = this.burst;
     if (drop) {
-      if (s.isNew) this.ahead = 0; else if (s.jumped || s.waits) this.ahead = was + db - s.at;
+      if (s.isNew) this.ahead = 0; else if (s.astray) this.ahead = was + db - s.at;
       this.burst = s.at + this.ahead;
     } else this.burst += db;
     // the ring runs out from the sides as they land, and only then: not where the drop was cued into, or left or jumped on in before
