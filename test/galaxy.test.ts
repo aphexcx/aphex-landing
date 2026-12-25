@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import * as THREE from 'three';
 import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
 import { AudioFrame } from '../src/visualizer/audio';
-import { AT_REST, Frame } from '../src/visualizer/scene';
+import { AT_REST, Frame, U } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 const BPM = 138, DT = 1 / 60, STEP = DT * BPM / 60;
@@ -407,23 +407,48 @@ test('Galaxy: from any chapter into any other, on the beat or between two, nothi
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 20), []);
 });
 
-test('Galaxy: every number its shaders read is written: a mark set on each of them is gone after a whole story', function () {
+test('Galaxy: in every chapter each frame writes every number that the parts in the picture read: a mark set on them is gone a frame later', function () {
   // given once and for all; the camera's own matrices are three's to write
-  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv'], MARK = 12345.5;
-  const text = Object.keys(g.parts).map(function (k) { const m = (g.parts[k] as THREE.Mesh).material as THREE.ShaderMaterial; return m.vertexShader + m.fragmentShader; }).join('\n');
-  const names = Object.keys(g.u).filter(function (k) { return once.indexOf(k) < 0 && new RegExp('\\b' + k + '\\b').test(text); });
-  assert.ok(names.length > 80, 'found: ' + names.length);
-  const undo: Array<() => void> = [];
-  enter();
-  for (const k of names) {
-    const box = g.u[k], v = box.value;
-    if (typeof v === 'number') { undo.push(function () { if (box.value === MARK) box.value = v; }); box.value = MARK; }
-    else if (!(v instanceof Float32Array)) for (const o of (Array.isArray(v) ? v : [v]) as THREE.Vector3[]) { const was = o.toArray(); undo.push(function () { if (o.toArray()[0] === MARK) o.fromArray(was as [number, number, number]); }); o.fromArray(was.map(function () { return MARK; }) as [number, number, number]); }
+  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv', 'tSoft', 'uSpin', 'uNearFade', 'uMaxPx'], MARK = 12345.5;
+  const page = Object.keys(U).map(function (k) { return U[k as keyof typeof U] as unknown; }); // the page's to write
+  type Box = { value: unknown };
+  /** The numbers read by what is in the picture now, by part and name: the scene's and the parts' own. */
+  const inPicture = function (): Array<[string, Box]> {
+    const seen = new Set<Box>(), out: Array<[string, Box]> = [];
+    for (const part of Object.keys(g.parts)) {
+      if (!g.parts[part.replace(' soft', '')].visible) continue;
+      const m = (g.parts[part] as THREE.Mesh).material as THREE.ShaderMaterial, text = (m.vertexShader + m.fragmentShader).replace(/uniform[^;]*;/g, '');
+      for (const k of Object.keys(m.uniforms)) {
+        const box = m.uniforms[k] as Box;
+        if (seen.has(box) || page.indexOf(box) >= 0 || once.indexOf(k) >= 0 || !new RegExp('\\b' + k + '\\b').test(text)) continue;
+        if (k === 'uBlobC' && !('FLOWN' in (m.defines || {}))) continue; // only the encounter's sprites have the other galaxy's colour
+        seen.add(box); out.push([part + ': ' + k, box]);
+      }
+    }
+    return out;
+  };
+  const left: string[] = [];
+  let least = 999;
+  for (const c of CHAPTERS) {
+    const drops = c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0;
+    enter(); play(c, 12, { len: 64, start: c === 'drop' ? 0 : 24, drops });
+    const undo: Array<() => void> = [], boxes = inPicture().filter(function (b) { return !(b[1].value instanceof Float32Array); });
+    least = Math.min(least, boxes.length);
+    for (const [, box] of boxes) {
+      const v = box.value;
+      if (typeof v === 'number') { undo.push(function () { if (box.value === MARK) box.value = v; }); box.value = MARK; }
+      else for (const o of (Array.isArray(v) ? v : [v]) as THREE.Vector3[]) { const was = o.toArray(); undo.push(function () { if (o.toArray()[0] === MARK) o.fromArray(was as [number, number, number]); }); o.fromArray(was.map(function () { return MARK; }) as [number, number, number]); }
+    }
+    play(c, STEP, { len: 64, start: c === 'drop' ? 12 : 36, drops });
+    for (const [name, box] of boxes) if (numbers(box.value).some(function (x) { return x === MARK; })) left.push(c + ', ' + name);
+    undo.forEach(function (f) { f(); });
   }
-  play('intro', 32, { len: 32 }); play('groove', 8); play('breakdown', 8); play('build', 32, { len: 32 }); play('drop', 16, { len: 16, drops: 1 }); play('peak', 8, { drops: 1 }); play('outro', 32, { drops: 1 });
-  const left = names.filter(function (k) { return numbers(g.u[k].value).some(function (x) { return x === MARK; }); });
-  undo.forEach(function (f) { f(); });
+  assert.ok(least > 45, 'numbers found in the poorest chapter: ' + least);
   assert.deepEqual(left, []);
+  // the waves of the kicks: one list for the disc and the far sky, all of it new when the scene comes in
+  assert.equal(g.u.uDeepWv.value, g.u.uWv.value);
+  enter(); g.wv.fill(MARK); play('groove', STEP);
+  assert.ok(Array.from(g.wv).every(function (x) { return x <= 1; }), 'waves of another visit are left');
 });
 
 test('Galaxy: the whole cloud glows at the end of the intro, and more on a kick and with a voice', function () {
@@ -436,8 +461,11 @@ test('Galaxy: the whole cloud glows at the end of the intro, and more on a kick 
   assert.ok((g.u.uCloudGlow.value as number) < 0.05, 'cold as it begins');
 });
 
-test('Galaxy: no statement of the scene stands behind a comment on its line, where it would never run', function () {
+test('Galaxy: no code of the scene stands behind a comment on its line, where it would never run', function () {
+  // code after which a comment ends as code ends (a statement's ; or a brace): prose behind code never does
+  const dead = function (l: string): boolean { return /^\s*[^\s/*].*?\/\/.*[;{}]\s*$/.test(l); };
+  assert.ok(dead('    a.b = 1; // because c.d = 2;') && dead('    f(); // now if (x) {') && dead('  look(); // up cam.lookAt(show.look);'), 'it sees a statement of any kind');
+  assert.ok(!dead('    a.b = 1; // this.far = 1 at the end') && !dead('    // a line of prose; it ends so;') && !dead('    a.b = 1; // one thing; another'), 'it lets prose be');
   const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'galaxy.ts'), 'utf8').split('\n');
-  const dead = lines.map(function (l, i) { return (i + 1) + ': ' + l.trim(); }).filter(function (l) { return /\/\/.*(\b(u|this|lv|w|s|b)\.\w[\w.]*(\[[^\]]*\])?\s*[-+*]?=[^=]|\.(copy|set|lerp|multiplyScalar)\([^)]*\).*;)/.test(l); });
-  assert.deepEqual(dead, []);
+  assert.deepEqual(lines.map(function (l, i) { return (i + 1) + ': ' + l; }).filter(function (l) { return dead(l.replace(/^\d+: /, '')); }), []);
 });
