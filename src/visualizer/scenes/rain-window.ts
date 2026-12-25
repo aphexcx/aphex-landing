@@ -1,16 +1,17 @@
-// Rain Window: the storm clears. One window, one lake behind it, and a morning that only ever gets better
-// (Frame.story, story.ts); lookFor() below is the whole of it, one state per chapter, each of which can hold:
+// Rain Window: a storm clears, and comes back. One window and one lake behind it (Frame.story, story.ts); lookFor() below is
+// the whole story, one state per chapter, each of which can hold:
 //
 //   intro      we are out in the storm: low black clouds, rain on the lake, lightning inside the clouds
 //   groove     we stand behind the window. Rain hits the glass and runs down it, and a finger writes APHEX in the mist
-//   breakdown  close to the glass, quiet: the water on it is the picture, the world behind it only a blur
+//   breakdown  right up to the glass, quiet: the water on it is the picture, the world behind it only a blur
 //   build      it gets brighter: the rain thins, the mist lifts, the clouds tear
-//   drop       a ray of sun comes through, and through the letters: they blaze, as wide as the screen
-//   peak       sunlight spills through the window into the room; it swells with the beat
-//   outro      a beautiful day: the window stands open, the lake is blue, the cup is warm again
+//   drop       the sun comes through the letters, as wide as the screen; the first time one ray finds the picture on the sill
+//   peak       sunlight spills into the room and swells with the beat; after the second drop it is a beautiful day
+//   outro      and it stays one, with the window open
 //
-// The weather is one number (dayFor): 0 the storm, 1 the beautiful day. Every drop opens the sky further, a breakdown
-// after it brings lighter rain under a brighter sky, and the storm does not come back.
+// The weather is one number (dayFor): 0 the storm, 1 the beautiful day. It only gets better, until a THIRD drop is on its way
+// (FINALE): then the clouds gather again (gathering), the window cracks, a step on every beat (crackFor), and the drop breaks
+// it. We go out through the pieces and up into the storm, and stay there to the end. With fewer drops the day stays fair.
 //
 // How it is made, back to front, in passes of its own (draw()):
 // - the clouds: a layer of air marched through a tiling 3D noise, on a sheet of the sky that does not turn with the camera
@@ -65,8 +66,8 @@ export interface Look {
   mist: number; soft: number; heavy: number;
   /** The word on the glass: how much of it is written, how clear it is, how much it blazes; in the storm's clouds: its glow. */
   write: number; ink: number; blaze: number; cloud: number;
-  /** The light in the room: the shafts, and what they leave on the sill. */
-  shaft: number; room: number;
+  /** The shafts of light in the room. */
+  shaft: number;
   /** The casements: 0 shut, 1 wide open. The one ray that finds the picture on the sill. */
   open: number; find: number;
   /** How far the window has cracked; how high we are, 0 the ground to 1 inside the clouds; what whirls round us there. */
@@ -125,7 +126,7 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
   o.find = o.crack = o.aloft = o.whirl = o.climb = 0; o.wide = 0.24;
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = 0;
-  o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = 1; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = 0; o.shaft = 0.5 * o.sun; o.room = 1; o.open = 0;
+  o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = 1; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = 0; o.shaft = 0.5 * o.sun; o.open = 0;
   if (s.chapter === 'intro') {
     o.rain = 1; o.wind = 1; o.write = 0; o.blaze = 0.2; o.cloud = ease(p / 0.12) * (1 - ease((p - 0.94) / 0.06));
   } else if (s.chapter === 'groove') {
@@ -164,7 +165,7 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, room: 1, open: 1, find: 0.8, crack: 0.05, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 0.05, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -1126,7 +1127,6 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 const WOOD_FS = /* glsl */ `
-uniform float uRoom;
 varying vec3 vP, vN, vO;
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
@@ -1135,14 +1135,14 @@ void main() {
   float day = uSky.x, front = max(n.z, 0.0), out_ = max(-n.z, 0.0), up = max(n.y, 0.0);
   // the sky's light comes in from outside: it lies on what faces the window and on the sill, less far into the room
   vec3 sky = mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, day);
-  vec3 col = base * sky * (0.10 + 0.9 * out_ + up * 1.1 / (1.0 + 0.3 * max(vP.z, 0.0)) + 0.5 * abs(n.x)) * uRoom;
+  vec3 col = base * sky * (0.10 + 0.9 * out_ + up * 1.1 / (1.0 + 0.3 * max(vP.z, 0.0)) + 0.5 * abs(n.x));
   col += base * uBolt.z * (0.7 * up + 0.4 * abs(n.x));
   // the sun through the glass: the panes and the word lie on the sill
   if (uSunAt.z > 0.01 && up > 0.5) {
     vec2 g = vP.xy + vec2(uSunAt.x, 1.55) * max(vP.z, 0.0);
     float w = wordMask(g) * uWord.y, l = paneAt(g) * mix(mix(0.5, 0.16, mistAt(g)), 1.1 + 0.5 * uWord.z, w);
-    col += base * uSunC * uSunAt.z * l * 1.5 * uWord.w * uRoom;
-    col += uSunC * uSunAt.z * l * 0.25 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * uRoom;
+    col += base * uSunC * uSunAt.z * l * 1.5 * uWord.w;
+    col += uSunC * uSunAt.z * l * 0.25 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
   }
   col += uSunC * uSunAt.z * front * base * 0.05 * uWord.w;
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
@@ -1158,7 +1158,6 @@ void main() {
 }`;
 const CUP_FS = /* glsl */ `
 uniform vec4 uCup, uWord;  // the steam, the ring a kick makes in the tea (its age in beats, its strength), the clock
-uniform float uRoom;
 varying vec3 vP, vN, vO;
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP), s = normalize(vec3(uSunAt.xy, -1.0));
@@ -1180,7 +1179,7 @@ void main() {
     col = (uHaze * 0.35 + uSunC * sun * 0.40 * uWord.w) * veil * uCup.x;
     a = 0.0;
   }
-  gl_FragColor = vec4(col * uRoom * (1.0 - uVeil.y), a);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), a);
 }`;
 
 // The curtains: thin cloth, lit by what is behind it
@@ -1201,7 +1200,6 @@ void main() {
 }`;
 const CLOTH_FS = /* glsl */ `
 uniform sampler2D uView;
-uniform float uRoom;
 uniform vec4 uWord;
 varying vec2 vC; varying vec4 vS; varying float vFold;
 void main() {
@@ -1212,7 +1210,7 @@ void main() {
   col += uSunC * uSunAt.z * mix(0.10, 0.22, uSky.x) * vFold * uWord.w * smoothstep(1.2, 0.2, abs(scr.x - 0.5) * 2.0);
   col *= 1.0 + 0.5 * smoothstep(0.985, 1.0, vC.x);
   float a = mix(0.96, 0.72, vFold);
-  gl_FragColor = vec4(col * uRoom * (1.0 - uVeil.y) * a, a);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y) * a, a);
 }`;
 
 // The picture on the sill: this same place on its best day, and two who stand there. It keeps its colours in the gray.
@@ -1226,7 +1224,7 @@ void main() {
 const PICTURE_FS = /* glsl */ `
 uniform vec4 uWord;
 uniform vec3 uFairSky, uFairHaze, uFairLand;   // the day's own colours, whatever the weather
-uniform float uRoom, uFind;
+uniform float uFind;
 varying vec3 vP, vN, vO;
 /** Someone standing at x, so tall, seen from behind and from far away: a head that leans, shoulders, a coat that widens so far. */
 float who(vec2 p, float x, float tall, float lean, float wide) {
@@ -1259,7 +1257,7 @@ void main() {
     c = mix(vec3(0.42) * mix(sky * 2.0, vec3(1.0), 0.25), c, smoothstep(0.055, 0.060, mat_));
     col = c * lit + uSunC * uFind * 0.30 * smoothstep(0.35, 0.0, abs(vO.x + vO.y * 0.6 - 0.95)) * uWord.w + uBolt.z * 0.10;   // and the light slides over its glass
   }
-  gl_FragColor = vec4(col * uRoom * (1.0 - uVeil.y), 1.0);
+  gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
 
 // The window in pieces: each turns away from the blow, into the room and past us, with the bit of mist and word it had
@@ -1568,7 +1566,6 @@ export class RainWindow extends Base {
   private uShake = { value: 0 };
   private uThrough = { value: 1 };
   private uOpen = { value: 0 };
-  private uRoom = { value: 1 };
   private uShaft = { value: 0 };
   private uKeep = { value: 0 };
 
@@ -1639,10 +1636,10 @@ export class RainWindow extends Base {
     // What the page draws: the glass, the wood, the shafts
     const own = Object.assign({ uView: { value: this.view.texture }, uBeads: { value: this.drops.texture }, uThrough: this.uThrough, uLens: this.uLens }, this.glass);
     this.scene.add(full(mat(FULL_VS, GLASS + PANE_FS, own, plain), -10));
-    this.frame = new THREE.Mesh(wood(), mat(common + WOOD_VS, GLASS + WOOD_FS, Object.assign({ uOpen: this.uOpen, uRoom: this.uRoom }, this.glass), {}));
+    this.frame = new THREE.Mesh(wood(), mat(common + WOOD_VS, GLASS + WOOD_FS, Object.assign({ uOpen: this.uOpen }, this.glass), {}));
     this.frame.frustumCulled = false;
     const over = { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide };
-    const inRoom = { uRoom: this.uRoom, uWord: this.glass.uWord };
+    const inRoom = { uWord: this.glass.uWord };
     const two = cups(), cupOf = Object.assign({ uCup: this.uCup }, inRoom);
     const china = new THREE.Mesh(two.china, mat(common + CUP_VS, CUP_FS, cupOf, over)), steam = new THREE.Mesh(two.steam, mat(common + CUP_VS, CUP_FS, cupOf, Object.assign({}, over, { depthWrite: false })));
     const cloth = new THREE.Mesh(curtains(), mat(common + CLOTH_VS, CLOTH_FS, Object.assign({ uView: { value: this.view.texture }, uOpen: this.uOpen }, inRoom), Object.assign({ depthWrite: false }, over)));
@@ -1792,7 +1789,6 @@ export class RainWindow extends Base {
     this.glass.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
     this.glass.uWord.value.set(L.write, L.ink, L.blaze * (1 + 0.5 * burst), 1 + 0.35 * (swell - 0.5) * int * sunny);
     this.uOpen.value = L.open;
-    this.uRoom.value = L.room;
     this.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
     this.uShaft.value = L.shaft * through * W.uSunAt.value.z * lerp(0.36, 0.20, day);
     const c = this.uCentre.value, d = TV.set(W.uSunAt.value.x, W.uSunAt.value.y, -1), depth = Math.max(0.05, d.dot(W.uCamF.value));
