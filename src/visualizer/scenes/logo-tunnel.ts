@@ -1845,7 +1845,7 @@ export class LogoTunnel implements Scene {
     // the share of what is astray that is made up in this frame: all of it by the end of a change, or of two beats after
     // the clock itself jumped; else soon, for the clock's own small corrections
     if (!runs && !fresh) this.settle = Math.max(this.settle, 2);
-    const mend = Math.min(1, this.settle > 0 ? 2 * dBeat / this.settle : dBeat * 2);   // (twice the even share: it fades out)
+    const mend = Math.min(1, this.settle > 0 ? dBeat / this.settle : dBeat * 2);
     this.settle = Math.max(0, this.settle - dBeat);
     const since = this.sinceDrop * 60 / bpm;
     const bang = since < 1.5 ? Math.exp(-since * since / 0.0125) : 0;   // full for a few frames, then gone
