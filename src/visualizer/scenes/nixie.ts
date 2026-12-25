@@ -560,6 +560,7 @@ export class NixieDriver {
     // The bars and phrases are counted on beatIndex, which the page sets to the drop's own downbeat; beatPos runs free
     const run = a && isFinite(a.beatPos) ? a.beatPos : 0, ph = a && isFinite(a.beatPhase) ? clamp01(a.beatPhase) : 0;
     const k = a && isFinite(a.beatIndex) ? Math.floor(a.beatIndex) : 0, beat = k + Math.min(ph, 0.999999);
+    const inBar = a && isFinite(a.beatInBar) ? mod(Math.floor(a.beatInBar), 4) : 0; // the grid's own bar: a track may begin with a pickup
     const bpm = a && a.bpm > 0 ? a.bpm : 120, db = dt * bpm / 60;
     const bass = a ? a.bass : 0, intensity = a ? a.intensity : 0.6;
     const variant = Math.floor(f.variant || 0);
@@ -583,7 +584,7 @@ export class NixieDriver {
     const s: Readonly<Story> = this.told;
     // The chapter's own count, brought onto the music's beats and bars. The page's beat slides onto a deck's after it took
     // over, and after a roll: while the story moves this goes along, never faster than the beat
-    const off = live.beatsIn - ph, bar = off - mod(k, 4), most = turn ? 4 : held || !(live.beatsIn > this.heard) ? 0 : db;
+    const off = live.beatsIn - ph, bar = off - inBar, most = turn ? 4 : held || !(live.beatsIn > this.heard) ? 0 : db;
     this.late += Math.max(-most, Math.min(most, Math.round(off) - off - this.late));
     this.lateBar += Math.max(-most, Math.min(most, Math.round(bar / 4) * 4 - bar - this.lateBar));
     lookOf(s, variant, this.want, this.late, this.lateBar);
@@ -622,7 +623,7 @@ export class NixieDriver {
     this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 24 : 4)));
     u.uNxLvl.value = this.lvl * L.glow;
     const low = Math.min(1, L.glow); // a low glow is a tube with less power
-    u.uNxBeat.value.set(mod(k, ROUND), ph, mod(k, 4), pulse);
+    u.uNxBeat.value.set(mod(k, ROUND), ph, inBar, pulse);
     let step = 0;
     if (this.lastBeat === this.lastBeat) { step = run - this.lastBeat; if (!(step > 0 && step < 4)) step = 0; } // a jump moves nothing
     // each beat pushes: it runs ahead on the kick and eases into the next

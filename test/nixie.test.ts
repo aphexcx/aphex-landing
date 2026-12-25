@@ -187,7 +187,7 @@ test('bars and phrases are the music\'s: a drop that moves the count moves them 
   const d = new NixieDriver(), a = audio(), f = frame(a);
   for (let n = 0; n < 400; n++) {
     const pos = 37.3 + n / 28, i = Math.floor(pos) - 37;
-    a.beatPos = pos; a.beatPhase = pos % 1; a.beatIndex = i; f.t = 1 + n / 60; f.travel = pos; f.story = story('groove', { beatsIn: 20 + n / 28 });
+    a.beatPos = pos; a.beatPhase = pos % 1; a.beatIndex = i; a.beatInBar = i % 4; f.t = 1 + n / 60; f.travel = pos; f.story = story('groove', { beatsIn: 20 + n / 28 });
     d.update(f);
     assert.equal(d.uniforms.uNxBeat.value.x, i);
     assert.equal(d.uniforms.uNxBeat.value.z, i % 4);
@@ -479,6 +479,17 @@ test('a deck takes over in the intro: the switch and the tubes come on the beat 
     assert.ok(taken);
     assert.ok(offBeat(click) > -0.06 && offBeat(click) < 0.1, q + ': the switch is down at beat ' + click.toFixed(2));
     at.forEach(function (x, i) { assert.ok(offBeat(x) > -0.03 && offBeat(x) < 0.08, q + ': tube ' + i + ' strikes at beat ' + x.toFixed(2)); });
+  }
+});
+
+test('the lamps on the box count the bar the music is in, also in an intro that begins with a pickup', function () {
+  const d = new NixieDriver(), a = audio(), f = frame(a);
+  for (let n = 0; n < 24 * 12; n++) { // two beats before the first bar: a deck's count of beats begins there, its bar does not
+    const x = n / 24, bi = Math.floor(x);
+    a.beatPos = x; a.beatIndex = bi; a.beatPhase = x - bi; a.beatInBar = (bi + 2) % 4;
+    f.t = 1 + n / 48; f.travel = x; f.story = story('intro', { source: 'decks', beatsIn: x, p: x / 34, beatsLeft: 34 - x });
+    d.update(f);
+    assert.equal(d.uniforms.uNxBeat.value.z, a.beatInBar, 'beat ' + x.toFixed(2));
   }
 });
 
