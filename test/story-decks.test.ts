@@ -113,14 +113,15 @@ test('focus 1: a cue, a loop and a needle search land in the right chapter at on
     b.cue(1, to);
     b.run(0.12, steady);
     assert.equal(b.chapter(), chapter, 'a jump to beat ' + to);
-    b.run(0.2, steady);
+    b.beats(4, steady); // (away from a chapter's first bar: test/story-cdj.test.ts, the rolls)
   }
-  // loops round and round over a chapter's edge. Of four beats: the chapter is where the deck is, the beats go on. Of two, a
-  // roll: the chapter began once, and is not left and begun again at every turn
+  // an eight-beat loop, round and round over a chapter's edge: the chapter is where the deck is, the beats go on
   const edge = first('breakdown');
-  for (const [len, back] of [[4, 'groove'], [2, 'breakdown']] as [number, string][]) {
-    b.cue(1, edge - 8); b.run(0.2, steady); b.cue(1, edge - 1);
-    for (let i = 0; i < 12; i++) { b.run(len * 60 / TRACK.bpm, steady); assert.equal(b.chapter(), 'breakdown'); b.cue(1, edge - 1); b.run(0.12, steady); assert.equal(b.chapter(), back, 'a loop of ' + len); }
+  b.cue(1, edge - 5);
+  for (let i = 0; i < 8; i++) {
+    b.beats(1.5, steady); assert.equal(b.chapter(), 'groove');
+    b.beats(6.5, steady); assert.equal(b.chapter(), 'breakdown');
+    b.cue(1, edge - 5);
   }
   assert.deepEqual(b.calls.length, 1, 'the scene stays the track\'s');
 });
