@@ -1828,7 +1828,7 @@ export class RainWindow extends Base {
     const top = Math.max(b.r, b.g, b.b, 1e-3), pale = 1 - ease(((top - Math.min(b.r, b.g, b.b)) / top - 0.4) / 0.5), day = W.uSky.value.x;
     const own = function (o: THREE.Vector3, n: number[], k: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z, m = l / (0.3 * n[0] + 0.55 * n[1] + 0.15 * n[2]); o.set(lerp(o.x, n[0] * m, k), lerp(o.y, n[1] * m, k), lerp(o.z, n[2] * m, k)); };
     const wash = function (o: THREE.Vector3, g: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z; o.set(lerp(o.x, l * 0.86, g), lerp(o.y, l * 0.99, g), lerp(o.z, l * 1.2, g)); };
-    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(lerp(0.15, 0.5, b.g / top), 0.92, pale));   // (a green sky takes more blue than a red one)
+    mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(lerp(0.12, 0.5, c01((b.g - b.r) / top)), 0.92, pale));   // (a green sky takes blue; in a gold or a red one it would only be gray)
     mix3(this.uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(this.uFairHaze.value, HAZE_BLUE, lerp(0.12, 0.85, pale));
     mix3(this.uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(this.uFairLand.value, LEAF_GREEN, lerp(0.86, 0.95, pale));   // (half of each would be gray, where the palette is its opposite)
     W.uZenith.value.copy(this.uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
