@@ -577,6 +577,56 @@ test('Shaderlamp: the great swallow starts on the phrase line, also after a drop
   }
 });
 
+test('Shaderlamp: the light that runs out along the strings keeps to the music\'s bars, and neither jumps nor runs back when the music does', function () {
+  // where that light stands, in bars, by the clock its own line in the shader reads
+  const line = /float bead = [^\n]* - (u\w+)(?: \* (\d+)\.0)?\)\), 16\.0\);/.exec(new Shaderlamp().material.fragmentShader);
+  assert.ok(line, 'the light on the strings is found in the shader');
+  const bpm = 136, per = bpm / 3600, turn = function (x: number): number { return x - Math.round(x); };
+  /** `beats` of a breakdown the scene comes into at beat `from`; `count` is the music's count of its beats. */
+  const run = function (from: number, beats: number, count: (beat: number) => number, look: (beat: number, off: number, step: number) => void): void {
+    const s = lamp();
+    let was = NaN;
+    for (let beat = from; beat < from + beats; beat += per) {
+      const f = told(bpm, beat, beat, 1 / 60, story('breakdown', beat - from, 128), { variant: 1 });
+      f.audio.beatIndex = Math.floor(count(beat));
+      s.update(f);
+      const at = (s.material.uniforms[line![1]].value as number) * Number(line![2] || 1);
+      look(beat, turn(at - count(beat) / 4), turn(at - was));
+      was = at;
+    }
+  };
+  // whenever the scene comes in, and wherever the last drop put the first beat of the bar
+  for (const from of [40.02, 41.3, 42.6, 43.9]) for (const origin of [0, 37, 38]) run(from, 24, (b) => b - origin, function (beat, off) {
+    assert.ok(Math.abs(off) < 1e-6, 'in at beat ' + from + ', bars from beat ' + origin + ': at beat ' + beat.toFixed(2) + ' it is ' + off.toFixed(3) + ' of a bar off');
+  });
+  // the beats are counted anew, by one, two or three of them: two bars later it is on the bar again
+  for (const by of [1, 2, 3]) run(40.02, 24, (b) => b < 50 ? b : b + by, function (beat, off, step) {
+    assert.ok(!(step < 0) && !(step > per / 2), 'counted anew by ' + by + ': at beat ' + beat.toFixed(2) + ' it moves by ' + step.toFixed(4) + ' of a bar in a frame');
+    if (beat > 58) assert.ok(Math.abs(off) < 0.01, 'counted anew by ' + by + ': at beat ' + beat.toFixed(2) + ' it is ' + off.toFixed(3) + ' of a bar off');
+  });
+  // a DJ loops two beats, or one
+  for (const loop of [2, 1]) run(40.02, 24, (b) => b < 48 ? b : 48 + (b - 48) % loop, function (beat, _off, step) {
+    assert.ok(!(step < 0) && !(step > per / 2), 'a loop of ' + loop + ': at beat ' + beat.toFixed(2) + ' it moves by ' + step.toFixed(4) + ' of a bar in a frame');
+  });
+});
+
+test('Shaderlamp: no heartbeat is cut off: in a build the walls let go no faster than a stroke does', function () {
+  for (const bpm of [128, 136, 174]) for (const p of [0.2, 0.5, 0.7, 0.8, 0.9, 1]) { // held there, as a build that waits for its drop
+    const s = lamp(), per = bpm / 3600;
+    let was = NaN, most = 0, least = 0, at = 0;
+    for (let i = 0; i < 700; i++) {
+      const beat = 40.02 + i * per;
+      s.update(told(bpm, beat, beat, 1 / 60, story('build', 32 * p, 32, { toDrop: 4 }), { variant: 1 }));
+      const x = s.material.uniforms.uBody.value.x as number;
+      if (i > 400) { least = Math.min(least, x - was); if (x - was > most) { most = x - was; at = beat % 4; } }
+      was = x;
+    }
+    // (a stroke is at most 0.13 high and lets go by at most 3.7 times its height a beat)
+    assert.ok(most < 0.5 * per, bpm + ' BPM, ' + p + ' of the way up: on beat ' + at.toFixed(2) + ' of the bar the walls let go by ' + most.toFixed(3) + ' in one frame');
+    if (p > 0.4) assert.ok(least < -0.03, 'and they do beat: ' + least.toFixed(3));
+  }
+});
+
 // A breakdown can run two minutes, a peak longer: its end is a place its beginning was not, and it goes there steadily.
 test('Shaderlamp: every chapter that can last goes somewhere with its progress', function () {
   const goes: Array<[Chapter, Array<[keyof ReturnType<typeof poseOf>, number]>]> = [ // what moves, and by how much at least

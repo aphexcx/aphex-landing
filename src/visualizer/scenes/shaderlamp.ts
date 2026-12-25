@@ -334,6 +334,7 @@ uniform mat3 uCamRot;     // camera to world: right, up, back
 uniform float uFocal;
 uniform float uFlow;      // the original's time, 0..1 (distort repeats every 1)
 uniform float uDrift;     // the slow clock of what floats, 0..1
+uniform float uBead;      // the light that leaves the lamp on every bar and runs out along the strings: its way, 0..1
 uniform vec3 uLogoPos;
 uniform mat3 uLogoRot;    // logo to world: right, up, out of its face
 uniform float uLogoScale; // world units per logo unit (the logo spans x -1..1)
@@ -685,7 +686,7 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     float fall = 1.0 / (1.0 + ld * ld * uLight.z), edge = side * side * side;
     // its fibres, twisted along it
     float fibre = 0.75 + 0.25 * sin(x * 210.0 + 9.0 * asin(clamp(dot(o, vec3(-di.y, 0.0, di.x)) / max(r, 1e-5), -1.0, 1.0)) + k);
-    float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uDrift * 16.0)), 16.0);
+    float bead = pow(0.5 + 0.5 * cos(TAU * (ld * 0.8 - uBead)), 16.0);
     vec3 c = body * (0.09 + 0.16 * root * (1.0 + uAwake.z) + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
     c += light * (0.35 * edge * fall * power + uAwake.z * (0.1 * edge + 0.4 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
     c += lampC * pow(max(dot(reflect(rd, n), l), 0.0), 30.0) * fall * power * 1.2;
@@ -955,6 +956,7 @@ export class Shaderlamp extends ShaderScene {
   private uFocal = { value: 1 };
   private uFlow = { value: 0 };
   private uDrift = { value: 0 };
+  private uBead = { value: 0 };
   private uLogoPos = { value: new THREE.Vector3(0, 0, 0.58) };
   private uLogoRot = { value: new THREE.Matrix3() };
   private uLogoScale = { value: 0.37 };
@@ -1004,6 +1006,8 @@ export class Shaderlamp extends ShaderScene {
   // the two-bar swing of the light across the logo (glides when a drop re-sets the phrase)
   private swing = 0;
   private swingSet = false;
+  // the bar the light on the strings is in, 0..1
+  private bar = 0;
 
   // scratch vectors (nothing is allocated per frame)
   private er = new THREE.Vector3();
@@ -1020,7 +1024,7 @@ export class Shaderlamp extends ShaderScene {
     super('Shaderlamp', 'peak', 1.0, FRAG);
     Object.assign(this.material.uniforms, {
       uVeins: { value: veinTexture() },
-      uCamPos: this.uCamPos, uCamRot: this.uCamRot, uFocal: this.uFocal, uFlow: this.uFlow, uDrift: this.uDrift,
+      uCamPos: this.uCamPos, uCamRot: this.uCamRot, uFocal: this.uFocal, uFlow: this.uFlow, uDrift: this.uDrift, uBead: this.uBead,
       uLogoPos: this.uLogoPos, uLogoRot: this.uLogoRot, uLogoScale: this.uLogoScale,
       uBody: this.uBody, uSwell: this.uSwell, uWave: this.uWave, uLight: this.uLight, uVein: this.uVein, uAwake: this.uAwake, uSmall: this.uSmall, uMore: this.uMore,
       uHot: this.uHot, uKickE: this.uKickE, uSweep: this.uSweep,
@@ -1145,16 +1149,23 @@ export class Shaderlamp extends ShaderScene {
     this.held = Math.max(this.held * easeOut, s.chapter === 'build' && s.toDrop !== null ? step(1, 0.2, s.toDrop) : 0);
     // (the drop hits once, as it comes: a DJ who loops its first beats does not flash the room each time round)
     if (s.chapter === 'drop') { this.held = 0; this.bang = Math.min(comes ? 1 : this.bang, Math.exp(-Math.max(0, s.beatsIn) * 3)); } else this.bang *= easeOut;
-    const up = this.rise;
-    const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.45, 0.68, up) * heartbeat(phase), step(0.74, 0.9, up) * 0.8 * heartbeat(phase % 0.5));
+    const up = this.rise, half = phase % 0.5; // (at two strokes a beat one begins while the last still lets go: that one is played out)
+    const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.45, 0.68, up) * heartbeat(phase), step(0.74, 0.9, up) * 0.8 * Math.max(heartbeat(half), heartbeat(half + 0.5)));
     // a light swings across the logo and back every two bars, on the music's bars; when a drop re-sets
     // the phrase it glides to its new place instead of jumping
     const target = (mod(fin(a.beatIndex, 0), 8) + phase) / 8;
-    if (!this.swingSet) { this.swing = target; this.swingSet = true; }
+    const go = dt * bps / 4; // a frame's share of a bar
+    if (!this.swingSet) { this.swing = target; this.bar = inBar / 4 - go; this.swingSet = true; }
     let off = target - this.swing;
     off -= Math.round(off);
     this.swing = mod(this.swing + dt * bps / 8 + off * Math.min(1, dt), 1);
     this.uSweep.value = -1.2 * Math.cos(this.swing * Math.PI * 2);
+    // the light that runs out along the strings keeps to the music's bars. When the music counts them anew (a drop, a
+    // DJ's loop) it hurries or lingers until it is on them again, and never runs back
+    let late = inBar / 4 - this.bar - go;
+    late -= Math.round(late);
+    this.bar = mod(this.bar + go * (1 + Math.max(-0.8, Math.min(0.8, late * 8))), 1);
+    this.uBead.value = this.bar;
 
     // ---- the body ----
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
