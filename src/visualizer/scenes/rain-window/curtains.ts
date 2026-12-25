@@ -152,6 +152,7 @@ export class Curtains {
     this.uBlow.value.z = frames;
   }
 
+  enter(): void { this.uBlow.value.x = 0; }
   /** The breeze: a draught through the shut window while it storms, the day's own air once the casements stand open. */
   update(n: Now): void {
     const b = this.uBlow.value, open = n.look.open, draught = 0.05 + 0.16 * n.look.wind;

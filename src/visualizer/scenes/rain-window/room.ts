@@ -308,6 +308,7 @@ export class Room implements Part {
     return g;
   }
 
+  enter(): void { this.curtains.enter(); }
   update(n: Now): void { this.uOpen.value = n.look.open; this.curtains.update(n); }
   draw(r: THREE.WebGLRenderer): void { this.curtains.draw(r); }
   resize(w: number, h: number): void { this.curtains.resize(w, h); }
