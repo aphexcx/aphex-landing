@@ -262,3 +262,36 @@ function programs(row: ProgRow): void {
     else assert.equal(d.alive, true);
     if (row.lock === 'gone') assert.equal(d.locked, null);
 }
+
+// ---- The frame's number: a scene's one way to know that it was not drawn on the frame before (bead al-cai) ----
+test('frame numbers: the next one on every frame a show is seen, also after a stall; a gap when it was not', function () {
+  const s = scenes([{ name: 'a', kind: 'peak' }, { name: 'b', kind: 'peak' }]);
+  const d = new Director(s, 0);
+  const last = new Map<Scene, number>();
+  let t = 0.5, gaps = 0, both = 0;
+  // as main.ts: only a show that is seen is updated
+  const tick = function (dt: number): void {
+    t += dt;
+    d.update(Object.assign(frame(t, false), { dt: Math.min(dt, 0.5) }));
+    const v = d.seen();
+    if (v.cur && v.prev && d.prev) { both++; assert.equal(d.cur.frame.frame, d.prev.frame.frame, 'one number for both shows of a frame'); }
+    for (const x of [v.cur ? d.cur : null, v.prev ? d.prev : null]) if (x) {
+      const n = x.frame.frame!, was = last.get(x.scene);
+      if (was !== undefined && n !== was + 1) gaps++;
+      last.set(x.scene, n);
+    }
+  };
+  for (let i = 0; i < 20; i++) tick(1 / 60);
+  tick(3); tick(60); tick(1 / 60);
+  assert.equal(gaps, 0, 'a page that stood still is no gap');
+  const first = d.cur.scene;
+  d.jump(1, frame(t, false));
+  for (let i = 0; i < 200 && d.cur.scene === first || d.prev; i++) tick(1 / 60);
+  assert.notEqual(d.cur.scene, first);
+  assert.ok(both > 0, 'both were seen at once on the way');
+  assert.equal(gaps, 0);
+  for (let i = 0; i < 5; i++) tick(1 / 60);
+  d.jump(-1, frame(t, false));
+  for (let i = 0; i < 5; i++) tick(1 / 60);
+  assert.equal(gaps, 1, 'the first show comes back after frames without it');
+});
