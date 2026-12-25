@@ -263,6 +263,11 @@ function level(b: Uint8Array, perSecond: number, loud: number, from: number, to:
 
 function ema(dt: number, tau: number): number { return 1 - Math.exp(-dt / tau); }
 
+/** The deck that came on the air last, of several. */
+function newest(x: Deck, y: Deck): number { return y.since - x.since || Number(y.master) - Number(x.master) || x.n - y.n; }
+/** Which of several follows the leading one: the tempo master (he has gone over to it, whatever came on after it), else the newest. */
+function follows(x: Deck, y: Deck): number { return Number(y.master) - Number(x.master) || newest(x, y); }
+
 // ---- The decks ----
 
 export class Decks {
@@ -287,7 +292,7 @@ export class Decks {
   /** The next track, once it is mixed in and as long as it does not lead; and the one whose scene the last hand-over took off the screen. */
   coming: Tease | null = null;
   leaving: Tease | null = null;
-  private left: { key: string; deck: Deck; load: number; scene: string; at: number } | null = null;
+  private left: { key: string; deck: Deck; load: number; scene: string } | null = null;
   private hands = 0;
   private led = 0;         // the load that leads, or led last
   private prior: string | null = null;
@@ -471,7 +476,7 @@ export class Decks {
     this.last = { deck: d, name };
     this.led = d.load;
     if (l && l.name === name) return undefined; // it came back, or it is on two decks
-    this.left = l && show.cur.scene ? { key: 'left ' + ++this.hands, deck: l.deck, load, scene: show.cur.scene.name, at: this.frameAt } : null;
+    this.left = l && show.cur.scene ? { key: 'left ' + ++this.hands, deck: l.deck, load, scene: show.cur.scene.name } : null;
     this.chapter = ''; // the drop and the breakdown it is in, if any, are its own: they begin with it; and so are its phrase lines
     this.phrasedAt = -Infinity;
     this.broke = false;
@@ -510,11 +515,10 @@ export class Decks {
     const l = this.last;
     const on = this.decks.filter(function (d) { return d.onAt === now && (d.id !== null || now - d.since > PATIENCE_SEC || (l !== null && l.name === 'load ' + d.load)); });
     const free = this.now(a) - this.handedAt >= HAND_OVER_BEATS;
-    const newest = function (x: Deck, y: Deck): number { return y.since - x.since || Number(y.master) - Number(x.master) || x.n - y.n; };
     if (this.lead) {
       const led = this.lead.deck, since = this.lead.since, gone = led.since !== led.since;
       if (l) l.name = this.nameOf(led); // its data may have come
-      const next = on.filter(function (d) { return d !== led && (gone || d.since >= since); }).sort(newest)[0];
+      const next = on.filter(function (d) { return d !== led && (gone || d.since >= since); }).sort(follows)[0];
       if (!next) {
         if (gone) this.lead = null; // nothing off the air drives the screen
       } else if (gone && !free && this.prior === this.nameOf(next)) {
@@ -630,6 +634,7 @@ export class Decks {
   /**
    * Which tracks are heard beside the leading one. The next is only one that a mixer calls on the air (a cut on its fader of
    * under RELEASE_SEC is none): without a mixer nobody can tell a track he mixes in from one he listens to in his headphones.
+   * The track that has just led is not the next one, however often its fader goes down and up, unless he goes back to it (MASTER).
    */
   private tease(now: number): void {
     const l = this.lead, x = this.left;
@@ -640,7 +645,7 @@ export class Decks {
       return { low: of(w.low, L.low), mid: of(w.mid, L.mid), high: of(w.high, L.high) };
     };
     const d = !l ? undefined : this.decks.filter((y) => y !== l.deck && y.onAir !== null && now - y.since >= MIXED_SEC && y.since >= (l.deck.since === l.deck.since ? l.since : -Infinity) &&
-      this.nameOf(y) !== this.nameOf(l.deck) && !(x && x.deck === y && x.load === y.load && y.since <= x.at)).sort(function (y, z) { return z.since - y.since; })[0];
+      this.nameOf(y) !== this.nameOf(l.deck) && !(x && x.deck === y && x.load === y.load && !y.master)).sort(follows)[0];
     const scene = d ? this.had[this.nameOf(d)] || this.pairs(d) : null;
     this.coming = d && scene ? { key: 'load ' + d.load, scene, heard: true, own: own(d) } : null;
     const there = !!x && x.deck.load === x.load && x.deck.since === x.deck.since;

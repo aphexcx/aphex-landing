@@ -57,7 +57,7 @@ export function storyText(s: Readonly<Story>): string {
 
 // ---- The clock: which chapter a show is in, from what the microphone hears --------------------------------------
 
-/** The scene's first beats are its intro (4 bars); from the decks too, when it comes in while its track grooves already. */
+/** The scene's first beats are its intro (4 bars); from the decks too, when it comes in late in its track's intro or in its groove. */
 export const INTRO_BEATS = 16;
 /** The drop chapter, from the drop's first beat (4 bars). */
 export const DROP_BEATS = 16;
@@ -125,8 +125,11 @@ export class StoryClock {
   private join: { p: number; mapP: number; ahead: number; told: Told } | null = null;
   /** The decks took over while the map is still in the track's intro and the scene is past its own: it grooves on. */
   private past = false;
-  /** The decks brought the scene in while its track grooves already: it has its intro all the same, from this beat to that one (NaN: it has not). */
-  private opens = { at: NaN, till: NaN };
+  /**
+   * The decks brought the scene in when its track's intro had begun, or was over: it has an intro of its own all the same,
+   * from this beat to that one (NaN: it has not); `told`: how far into its chapter the track was a frame ago.
+   */
+  private opens = { at: NaN, till: NaN, told: 0 };
   /** The last beat heard: the story's beats never run backwards when the beat clock is corrected. */
   private beat = 0;
 
@@ -164,8 +167,7 @@ export class StoryClock {
     this.beat = a.beatPos;
     if (first) {
       this.begun = true;
-      // No line of the track waits for it: with not even a bar more than an intro to its next chapter, the intro is what is left
-      if (told.chapter === 'groove') this.opens = { at: this.beat, till: this.beat + (told.beatsLeft !== null && told.beatsLeft < INTRO_BEATS + 4 ? told.beatsLeft : INTRO_BEATS) };
+      if (told.chapter === 'groove' || (told.chapter === 'intro' && told.beatsIn >= 1)) this.opens = { at: this.beat, till: this.beat + INTRO_BEATS, told: told.beatsIn };
     } else if (last.source === 'microphone') {
       this.past = told.chapter === 'intro' && last.chapter !== 'intro';
       this.join = { p: last.p, mapP: told.p, ahead: Math.max(0, last.beatsIn - told.beatsIn), told };
@@ -174,10 +176,9 @@ export class StoryClock {
     this.over = false;
     let s: Told = told;
     const o = this.opens;
-    // (the map turns a moment after its line, SURE_MS in decks.ts: until then it is the intro, not a groove of three frames)
-    if (told.chapter === 'groove' && (this.beat < o.till || (o.till === o.till && told.beatsLeft !== null && told.beatsLeft < 1))) {
+    if (this.opening(told)) {
       const inside = this.beat - o.at, left = Math.max(0, o.till - this.beat);
-      s = Object.assign({}, told, { chapter: 'intro', p: clamp01(inside / (o.till - o.at)), beatsIn: inside, beatsLeft: told.beatsLeft === null ? left : Math.min(left, told.beatsLeft) });
+      s = Object.assign({}, told, { chapter: 'intro', p: Math.max(first ? 0 : last.p, clamp01(inside / Math.max(0.01, o.till - o.at))), beatsIn: inside, beatsLeft: left });
       this.join = null;
     } else if (this.past && told.chapter === 'intro') {
       const inside = last.chapter === 'groove' ? last.beatsIn + Math.max(0, told.beatsIn - this.join!.told.beatsIn) : 0;
@@ -196,10 +197,24 @@ export class StoryClock {
         s = Object.assign({}, told, { p: clamp01(j.p + (1 - j.p) * (j.mapP < 1 ? (told.p - j.mapP) / (1 - j.mapP) : 1)), beatsIn: told.beatsIn + j.ahead });
       }
     }
-    if (s === told || told.chapter !== 'groove') o.till = NaN; // it is over, or the track is elsewhere: it does not come again
     const entered = first || s.chapter !== last.chapter;
     this.story = Object.assign({ source: 'decks' as const, entered, from: first ? null : entered ? last.chapter : last.from }, s);
     return this.story;
+  }
+
+  /**
+   * The scene is in the intro it has of its own. That lasts as long as its track's, and 16 beats at the least, also over the groove's
+   * line; but no other line waits for it: where the groove has not even a bar more than that, it is what is left to the groove's end.
+   * Once it is over, or the deck goes back or elsewhere, it does not come again.
+   */
+  private opening(told: Told): boolean {
+    const o = this.opens;
+    if (!(o.till === o.till)) return false;
+    const line = told.beatsLeft === null ? Infinity : this.beat + told.beatsLeft;
+    if (told.chapter === 'intro' && told.beatsIn >= o.told - 0.5) { o.told = told.beatsIn; o.till = Math.max(o.till, line); return true; }
+    if (told.chapter === 'groove') { if (line < o.till + 4) o.till = line; o.told = -1; if (this.beat < o.till) return true; }
+    o.till = NaN;
+    return false;
   }
 
   /** The decks fell silent: the microphone goes on in the chapter they were in. */

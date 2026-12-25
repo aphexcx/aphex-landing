@@ -208,8 +208,10 @@ class Deck {
 
 // The scene changes when the new deck is the tempo master (decks.ts): by then its track is often past its own intro
 const COMES_IN: { at: number; want: string }[] = [
-  { at: 40, want: 'intro@40 groove@64 breakdown@128' },     // the map's own intro: what is left of it
-  { at: 63, want: 'intro@63 groove@64 breakdown@128' },
+  { at: 0, want: 'intro@0 groove@64' },
+  { at: 40, want: 'intro@40 groove@64 breakdown@128' },     // as long as the track's own lasts
+  { at: 50, want: 'intro@50 groove@66 breakdown@128' },     // and 16 beats at the least: the groove's line does not cut it short
+  { at: 63, want: 'intro@63 groove@79 breakdown@128' },
   { at: 64, want: 'intro@64 groove@80 breakdown@128' },     // the track grooves: the scene has its 16 beats
   { at: 90, want: 'intro@90 groove@106 breakdown@128' },
   { at: 104, want: 'intro@104 groove@120 breakdown@128' },
@@ -232,7 +234,10 @@ for (const r of COMES_IN) for (const late of [0, 0.17]) test('decks: a scene tha
     const s = d.frame(true);
     if (s.entered) got.push(s.chapter + '@' + Math.round(d.pos));
     if (was && !s.entered) assert.ok(s.p >= was.p && s.beatsIn >= was.beatsIn, 'forward only');
-    if (s.chapter === 'intro') assert.ok(Math.abs(s.beatsIn / Math.max(1e-9, s.beatsIn + s.beatsLeft!) - s.p) < 1e-6 || r.at < 64, 'p, the beats in and the beats left are of one intro');
+    if (s.chapter === 'intro') {
+      if (!was) assert.ok(s.p < 0.01 && s.beatsIn < 0.1, 'it begins at its beginning: p ' + s.p);
+      assert.ok(Math.abs(s.beatsIn / (s.beatsIn + s.beatsLeft!) - s.p) < 0.03, 'p, the beats in and the beats left are of one intro: ' + s.p + ', ' + s.beatsIn + ' and ' + s.beatsLeft);
+    } else if (was && was.chapter === 'intro') assert.ok(was.p > 0.95, 'and is told to its end: ' + was.p);
     was = s;
   }
   assert.equal(got.slice(0, n).join(' '), r.want);
@@ -307,6 +312,7 @@ test('the decks take over a scene under way: no step back, the same chapter stil
 test('the decks fall silent in any chapter: the microphone goes on in it, forward only, and does not end the scene at once', function () {
   for (const at of [20, 100, 160, 200, 212, 300, 353, 440, 560]) {
     const d = new Deck();
+    if (at === 20) d.beats(20, true); // from its first beat on
     d.pos = at;
     d.beats(1, true);
     const deck = d.was!, where = 'silent at ' + at;

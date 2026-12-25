@@ -65,6 +65,16 @@ const ROWS: Row[] = [
   { name: 'a track held in a loop without a line of its own: after four bars', old: OUTRO + 1, new: 4, master: 4, then: [8, 12, 16, 20].map(function (t): [number, (b: Booth) => void] { return [t, function (b) { b.cue(2, 4); }]; }), watch: 24, want: [[NaN, /outro/, 'line']] },
 ];
 
+test('the lead: three decks: it passes to the tempo master, not to one that came on the air after it', function () {
+  const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign', 'C|nobody|167': 'blackhole' });
+  b.load(1, track('A'), { playing: true, onAir: true, master: true, ms: at(OUTRO) - 9000 }); b.run(9);
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(0) }); b.beats(6);
+  b.load(3, track('C'), { playing: true, onAir: true, ms: at(0) }); b.beats(6);
+  assert.equal(b.scene, 'horizon');
+  b.set(2, { master: true }); b.beats(17);
+  assert.equal(b.scene, 'sign');
+});
+
 for (const r of ROWS) test('the lead: ' + r.name, function () {
   const mixer = r.mixer !== false, b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
   b.load(1, track('A'), { playing: true, onAir: mixer || null, master: true, ms: at(r.old) - 9000 });
