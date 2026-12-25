@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
-import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, meadow, RainWindow, Stabs, strikeFor, strikeOn, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, meadow, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
 
 type U = { [name: string]: { value: unknown } };
 interface Inside { w: U; glass: U; look: Look; water: Water; at: THREE.Vector3; struck: number; broke: number; shards: THREE.Mesh; uCloudWord: { value: THREE.Vector4 }; uBroke: { value: number }; best: number; clock: number }
@@ -542,6 +542,7 @@ test('Rain Window: the finger writes in the first breakdown and not before, not 
     ['a breakdown of 16 beats', [['intro', 32], ['groove', 32], ['breakdown', 16], ['build', 16], ['drop', 16], ['peak', 32]]],
     ['no groove', [['intro', 64], ['breakdown', 96], ['build', 32], ['drop', 16], ['peak', 32]]],
     ['no groove and no breakdown', [['intro', 64], ['build', 32], ['drop', 16], ['peak', 32]]],
+    ['a breakdown the ear hears for 20 beats, no build', [['intro', 32], ['groove', 32], ['breakdown', 20], ['drop', 16], ['peak', 32]]],
     ['no build', [['intro', 32], ['groove', 32], ['breakdown', 48], ['drop', 16], ['peak', 32]]],
     ['neither breakdown nor build', [['intro', 32], ['groove', 64], ['drop', 16], ['peak', 32]]]];
   for (const [name, track] of SHAPES) for (const mic of [false, true]) for (const stabs of [false, true]) {
@@ -557,8 +558,8 @@ test('Rain Window: the finger writes in the first breakdown and not before, not 
       last = w;
     } });
     assert.equal(written(p), 1, what + ': whole at the drop');
-    if (!(mic && (straight || name === 'no build' || name === 'a breakdown of 16 beats'))) assert.ok(whole > 0 && whole < drop - 0.5, what + ': whole at beat ' + whole.toFixed(1) + ', the drop at ' + drop);
-    if (name === 'a long breakdown') assert.ok(began >= 96 + 8 && whole > began + 16, what + ': from ' + began.toFixed(1) + ' to ' + whole.toFixed(1));
+    if (!(mic && straight)) assert.ok(whole > 0 && whole < drop - 0.5, what + ': whole at beat ' + whole.toFixed(1) + ', the drop at ' + drop);
+    if (name === 'a long breakdown') assert.ok(began >= 96 + (mic ? 1 : 12) && whole > began + (mic ? 10 : 16) && whole > 96 + 8, what + ': from ' + began.toFixed(1) + ' to ' + whole.toFixed(1));
   }
 });
 
@@ -572,12 +573,28 @@ test('Rain Window: in a long breakdown each stroke of the word begins with a sta
 
 test('Rain Window: cued straight onto the first drop, or in after it, the word is whole; a track begun anew has a clean glass; a breakdown called off leaves one word, not two', function () {
   for (const chapter of ['drop', 'peak', 'outro'] as Chapter[]) { const p = new Player(); p.step(told(chapter, 0.1, 16, 1)); assert.equal(written(p), 1, chapter); }
+  const ink = function (q: Player): number { return (inside(q.scene).glass.uWord.value as THREE.Vector4).y; };
+  for (const into of [0.5, 1, 2, 4]) {
+    const q = new Player();
+    q.play('breakdown', 60, 0, { into: 90, len: 164, dropAhead: 100 }); q.play('groove', into, 0, { into: 20, len: 64, dropAhead: 240 });
+    q.step(told('drop', 0.1, 16, 1));
+    assert.ok(written(q) === 1 && ink(q) === 1, 'cued to the groove and ' + into + ' beats later onto the drop: as clear as ever: ' + ink(q).toFixed(2));
+  }
+  // cued back into the first breakdown the finger writes anew
+  for (const [from, drops] of [['peak', 1], ['build', 0], ['breakdown', 0]] as Array<[Chapter, number]>) {
+    const q = new Player();
+    q.play(from, 8, drops, { into: 120, len: 164, dropAhead: 60 });
+    q.play('breakdown', 12, 0, { len: 164, dropAhead: 196 });
+    assert.ok(written(q) === 0, 'from the ' + from + ' back to the breakdown: a clean glass: ' + written(q));
+    q.play('breakdown', 60, 0, { into: 12, len: 164, dropAhead: 184 });
+    assert.ok(written(q) > 0.2 && written(q) < 1 && ink(q) > 0.95, 'and then the finger: ' + written(q).toFixed(2));
+  }
   for (const from of ['intro', 'groove', 'breakdown'] as Chapter[]) { const p = new Player(); p.play(from, 10, 0, { len: 64, dropAhead: 200 }); p.step(told('drop', 0.1, 16, 1)); assert.equal(written(p), 1, from + ' to the drop'); }
   const p = new Player();
   p.play('peak', 10, 1, { len: 64 });
   p.play('intro', 12, 0, { len: 32, dropAhead: 200 });
   assert.equal(written(p), 0, 'the next track');
-  p.play('groove', 20, 0, { len: 32, dropAhead: 180 }); p.play('breakdown', 24, 0, { mic: true, len: 64 });
+  p.play('groove', 20, 0, { len: 32, dropAhead: 180 }); p.play('breakdown', 11, 0, { mic: true, len: 64 });
   let jump = 0, was = inside(p.scene).uCloudWord.value.w;
   p.play('groove', 20, 0, { mic: true, len: 64, each: function () { const w = inside(p.scene).uCloudWord.value.w; if (inside(p.scene).struck > 1) jump = Math.max(jump, Math.abs(w - was)); was = w; } });
   assert.equal(written(p), 0, 'begun and called off: it mists over');
@@ -586,20 +603,34 @@ test('Rain Window: cued straight onto the first drop, or in after it, the word i
 
 test('Rain Window: slow stabs strike in the clouds, fast ones do not; never more than two strikes in a second; the lamps, the glow and the fire answer every one', function () {
   const bpm = 150, S = 60 / bpm, slow: number[] = [], fast: number[] = [];
-  let last = 0, up = false, lampMost = 0, fireLow = 9, fireHigh = 0;
+  let last = 0, up = false;
+  const trace: number[][] = [];
   const times = faster(bpm).map(function (s) { return 96 + s / S; }), begin = times[24];
   sing([['intro', 32], ['groove', 64], ['breakdown', 164], ['build', 32], ['drop', 16]], true, { until: 96 + 80, bpm, each: function (b, _s, p) {
     const w = v4(p.scene, 'uBolt').w, g = v4(p.scene, 'uStab'), f = (inside(p.scene).w.uFire.value as THREE.Vector3).x;
     if (b > 98 && w > last + 1e-6 && !up) { (b < begin ? slow : fast).push(b); up = true; } else if (w < last) up = false;
     last = w;
-    if (b > begin + 4) { lampMost = Math.max(lampMost, g.x, g.y, g.z); fireLow = Math.min(fireLow, f); fireHigh = Math.max(fireHigh, f); }
+    if (b > begin) trace.push([b, g.x, g.y, g.z, f]);
   } });
   assert.ok(slow.length >= 10, 'strikes with the slow stabs: ' + slow.length);
   slow.slice(0, 6).forEach(function (b) { assert.ok(times.some(function (t) { return b - t > -0.05 && b - t < 0.35; }), 'at beat ' + (b - 96).toFixed(2)); });
   assert.ok(fast.length <= 1, 'with the fast ones: ' + fast.length);
   const all = slow.concat(fast);
   all.forEach(function (b, i) { if (i > 1) assert.ok((b - all[i - 2]) * S > 1, 'three in a second at ' + b.toFixed(1)); });
-  assert.ok(lampMost > 0.2 && fireLow > 0.2 && fireHigh > 1.15 * fireLow, 'fast stabs: lamps ' + lampMost.toFixed(2) + ', fire ' + fireLow.toFixed(2) + ' to ' + fireHigh.toFixed(2));
+  // each of the fast ones lights another third of the lamps (and letters) than the one before, up from nearly dark; the fire flares with it
+  const lit: number[][] = [];
+  for (const i of [1, 2, 3]) for (let k = 1, low = 9; k < trace.length - 1; k++) {
+    const x = trace[k][i]; low = Math.min(low, x);
+    if (x > trace[k - 1][i] && x >= trace[k + 1][i]) { lit.push([trace[k][0], i, x - low]); low = 9; }
+  }
+  const seen = lit.sort(function (q, w) { return q[0] - w[0]; }).filter(function (q) { return q[0] > times[25] && q[0] < times[47]; });
+  assert.ok(seen.length >= 20 && seen.length <= 23, 'fast stabs answered: ' + seen.length + ' of 22');
+  seen.forEach(function (q, i) { assert.ok(q[2] > 0.25, 'up by ' + q[2].toFixed(2)); if (i) assert.ok(q[1] !== seen[i - 1][1], 'by turns, beat ' + q[0].toFixed(2)); });
+  // (the fire's mean at six moments between a stab and the next: its own flicker falls out)
+  const sum = [0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0];
+  for (const q of trace) if (q[0] > times[25] && q[0] < times[47]) { const k = Math.floor((((q[0] - times[25]) * 3) % 1) * 6); sum[k] += q[4]; n[k]++; }
+  const mean = sum.map(function (x, k) { return x / n[k]; }), swing = Math.max.apply(null, mean) - Math.min.apply(null, mean);
+  assert.ok(swing > 0.08, 'the fire with each of them: ' + swing.toFixed(3));
   for (const chapter of CHAPTERS) if (chapter !== 'breakdown') assert.equal(strikeOn(told(chapter, 20, 64, 0, { dropAhead: 100 }), 3, 1), null, chapter);
   assert.equal(strikeOn(told('breakdown', 20, 64, 1, { dropAhead: 100 }), 3, 1), null, 'not in the sun');
 });
@@ -630,12 +661,18 @@ test('Rain Window: only the first bar of the third drop is kept free of lightnin
   assert.equal(first, 0); assert.ok(later > 20, 'strikes in later phrases: ' + later);
 });
 
-test('Rain Window: a DJ loops a bar of the first breakdown: the word is not taken back and no stroke is written twice', function () {
-  const p = new Player(150);
-  p.play('breakdown', 60, 0, { len: 164, dropAhead: 200 });
+test('Rain Window: a DJ loops a bar of the first breakdown, stabs and all: the word is not taken back, and it is written on, never beyond what the story allows', function () {
+  const bpm = 150, p = new Player(bpm), stabs: number[] = [];
+  for (let i = 0; i < 60; i++) stabs.push((2 + i * 2) * 60 / bpm);
+  const y = new Synth(stabs), frame = p.frame.bind(p);
+  p.frame = function (s, dt) { y.step(DT); const f = frame(s, dt); Object.assign(f.audio, { mid: y.mid, high: y.high }); return f; };
+  p.play('breakdown', 24, 0, { len: 164, dropAhead: 200 });
   let was = written(p);
-  for (let turn = 0; turn < 6; turn++) p.play('breakdown', 4, 0, { into: 56, len: 164, dropAhead: 140, each: function () { const w = written(p); assert.ok(w >= was - 1e-9, w + ' after ' + was); was = w; } });
-  assert.ok(was > 0 && was < 1);
+  assert.ok(was > 0 && was < 0.5, 'begun: ' + was.toFixed(2));
+  for (let turn = 0; turn < 8; turn++) p.play('breakdown', 4, 0, { into: 20, len: 164, dropAhead: 176, each: function () {
+    const w = written(p), told_ = (p.scene as unknown as { told: Story }).told;
+    assert.ok(w >= was - 1e-9, w + ' after ' + was); assert.ok(w <= penMost(told_) / STROKES + 1e-6, 'more than the story allows: ' + w); was = w;
+  } });
 });
 
 test('Rain Window: by ear alone the fire takes the beat, few kicks as are heard; a deck that takes over leaves what is written; a cue back to the groove has a clean glass', function () {
@@ -644,7 +681,7 @@ test('Rain Window: by ear alone the fire takes the beat, few kicks as are heard;
   p.play('groove', 40, 0, { mic: true, len: 64, each: function () { const ph = p.beat % 1, f = (inside(p.scene).w.uFire.value as THREE.Vector3).x; if (ph > 0.15 && ph < 0.4) on += f; else if (ph > 0.75) off += f; } });
   assert.ok(on > 1.2 * off, 'brighter after the beat: ' + (on / off).toFixed(2));
   const q = new Player(140);
-  q.play('breakdown', 34, 0, { mic: true, len: 64 });
+  q.play('breakdown', 11, 0, { mic: true, len: 64 });
   const was = written(q);
   assert.ok(was > 0.2 && was < 1);
   q.play('breakdown', 6, 0, { into: 3, len: 164, dropAhead: 190, each: function () { assert.ok(written(q) >= was - 1e-9, 'taken back'); } });

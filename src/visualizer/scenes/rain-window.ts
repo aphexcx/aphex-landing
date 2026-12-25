@@ -177,20 +177,26 @@ const DOWN = 0.82;
 /**
  * The finger writes the word in the FIRST BREAKDOWN: a stroke begins with each stab of the synth (RainWindow.write). So
  * that it is whole before the first drop on any track, with stabs or none, the story says how many strokes there are at
- * least by now, and so that it is not done at once, how many there may be. From the first drop on it is whole.
+ * least by now, and so that it is not done at once, how many there may be. By ear nobody knows how long the breakdown is,
+ * and it is noticed some ten beats late: there the word is whole after 18. From the first drop on it is whole.
  */
 export function penLeast(s: Readonly<Story>): number {
   if (s.drops > 0 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return STROKES;
-  if (s.chapter === 'breakdown') return STROKES * (s.beatsLeft === null ? c01((s.beatsIn - 16) / 36) : c01((c01(s.p) - 0.2) / 0.55));
-  if (s.chapter === 'build') return STROKES * (s.beatsLeft === null ? c01(s.beatsIn / 10) : c01((c01(s.p) - 0.05) / 0.55));
+  if (s.chapter === 'breakdown') return STROKES * (s.beatsLeft === null ? c01((s.beatsIn - 3) / 15) : c01((c01(s.p) - 0.2) / 0.55));
+  if (s.chapter === 'build') return STROKES * (s.beatsLeft === null ? c01((s.beatsIn - 1) / 10) : c01((c01(s.p) - 0.2) / 0.5));
   // the drop comes straight out of an intro or a groove, and the decks know it: then its last beats have to do
   return s.toDrop !== null && s.beatsLeft !== null && s.toDrop - s.beatsLeft < 1 ? STROKES * c01((16 - s.toDrop) / 12) : 0;
 }
-/** And at most: none in a long breakdown's first 16 beats, then over 24; in a short one's a tenth, then over the half of it. */
+/**
+ * And at most: none in a long breakdown's first 16 beats, then over 24; in a short one's first tenth, then over half of it.
+ * In a build with no breakdown before it none until the camera is in from the storm.
+ */
 export function penMost(s: Readonly<Story>): number {
-  if (s.drops > 0 || s.chapter !== 'breakdown') return s.drops > 0 || s.chapter === 'build' ? STROKES : penLeast(s);
-  const len = s.beatsLeft === null ? 160 : s.beatsIn + s.beatsLeft;
-  return Math.max(penLeast(s), STROKES * c01((s.beatsIn - Math.min(16, 0.1 * len)) / Math.min(24, 0.5 * len)));
+  const least = penLeast(s), len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
+  if (s.drops > 0) return STROKES;
+  if (s.chapter === 'build') return Math.max(least, STROKES * (len ? c01((c01(s.p) - 0.15) / 0.4) : c01(s.beatsIn / 8)));
+  if (s.chapter !== 'breakdown') return least;
+  return Math.max(least, STROKES * (len ? c01((s.beatsIn - Math.min(16, 0.1 * len)) / Math.min(24, 0.5 * len)) : c01((s.beatsIn - 1) / 12)));
 }
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
@@ -276,7 +282,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   if (dayFor(s) > 0.34 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return null;
   if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.5 + 0.5 * hash(beat), gain: 1, bolt: bar === 3 || h > 0.5 } : null;
   if (bar !== first) return null;
-  if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.7, bolt: h > 0.4 };
+  if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.6, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
 }
 /**
@@ -287,7 +293,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
 export function strikeOn(s: Readonly<Story>, gap: number, n: number): Strike | null {
   if (s.chapter !== 'breakdown' || dayFor(s) > 0.34 || gap < 0.5) return null;
   const quiet = c01((gap - 0.5) / 2.2);
-  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.30, 0.50, quiet), bolt: quiet > 0.3, rise: 0.15 };   // (it swells in the clouds: a breakdown is no strobe)
+  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.18, 0.45, quiet), bolt: quiet > 0.3, rise: 0.15 };   // (it swells in the clouds: a breakdown is no strobe)
 }
 function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
@@ -1032,11 +1038,23 @@ void main() {
 }`;
 const FADE_FS = 'uniform float uKeep; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uKeep); }';
 
+/** Which letter of the word is at x (-1 to 1 over the word), as GLSL: a step in each gap between two. */
+function letterStep(): string {
+  const xs = LETTERS.map(function (l) { const x = l.reduce(function (a: number[], b) { return a.concat(b.map(function (q) { return q[0]; })); }, []); return [Math.min.apply(null, x), Math.max.apply(null, x)]; });
+  return xs.slice(1).map(function (x, i) { return 'step(' + ((x[0] + xs[i][1]) / 1200 - 1).toFixed(4) + ', x)'; }).join(' + ');
+}
+
 // What the glass and the light through it share: where the word is, where the wood is, how misted the glass is
 const GLASS = /* glsl */ `
 uniform sampler2D uFilm, uStroke, uSdf;
 uniform vec4 uGlass;  // mist, out of focus, casements open, a breath on it (a voice)
 uniform vec4 uWord;   // how much is written, how clear, how much it blazes, its swell
+/** The letters by turns, with the lamps: what the last stabs have lit of this one. */
+float letterLit(vec2 g) {
+  float x = (g.x - WORD.x) / WORD.z, k = ${letterStep()};
+  k = mod(k, 3.0);
+  return k < 0.5 ? uStab.x : k < 1.5 ? uStab.y : uStab.z;
+}
 /** The word's edge: under 0 in it, and how much of it is written here (x: distance in glass units, y: 0..1). */
 vec2 wordAt(vec2 g) {
   vec2 p = (g - WORD.xy) / WORD.z;
@@ -1184,13 +1202,17 @@ void main() {
     }
     fog /= 1.0 + 0.9 * lum(fog);                       // (it spreads the sun, it does not become one)
     fog = mix(fog, vec3(lum(fog)) * vec3(0.92, 1.0, 1.08), 0.25 * (1.0 - uSky.x)) * (mix(0.78, 0.52, uSky.x) + 0.12 * vnoise(g * 40.0)) + uHaze * mix(0.05, 0.015, uSky.x);
-    // the fire lies on the mist, and stands small in the dark glass
-    fog += fireOn(vec3(g, 0.0), vec3(0.0, 0.0, 1.0)) * 0.085;
+    // the fire lies on the mist, and the glass mirrors it: a flame where it is clear, a glow where it is misted
+    fog += fireOn(vec3(g, 0.0), vec3(0.0, 0.0, 1.0)) * 0.045;
     vec3 back = normalize(vec3(uFireAt.xy, -uFireAt.z) - uEye);
-    clear_ += uFire * 0.16 * exp(-sq(length((normalize(d) - back).xy * vec2(1.0, 0.7)) * 14.0)) * (0.6 + 0.8 * vnoise(g * 2.0 + vec2(0.0, -uAir.z * 2.0)));
+    vec2 off = (normalize(d) - back).xy;
+    off.x += 0.03 * (vnoise(vec2(off.y * 14.0 - uAir.z * 2.6, 5.0)) - 0.5);   // it licks upwards
+    clear_ += uFire * 0.40 * exp(-sq(length(off * vec2(1.0, 0.6)) * 11.0));
+    fog += uFire * 0.12 * exp(-sq(length(off * vec2(1.0, 0.75)) * 5.0));
     col = mix(clear_, fog, m);
     // the word: the light comes through it
-    vec3 bright = clear_ * (1.0 + 0.8 * uWord.z) + uGlow * uWord.z * (0.12 + 0.80 * lum(clear_)) * uWord.w;
+    float blaze = uWord.z + 1.1 * letterLit(g);
+    vec3 bright = clear_ * (1.0 + 0.8 * blaze) + uGlow * blaze * (0.12 + 0.80 * lum(clear_)) * uWord.w;
     col = mix(col, bright, word);
     // water pushed aside by the finger stands along its edge
     float lip = exp(-sq((w.x - 0.022) / 0.016)) * w.y * uWord.y * smoothstep(0.2, 0.7, uGlass.x + 0.3) * (0.4 + 0.9 * vnoise(g * 14.0));
@@ -1823,8 +1845,8 @@ export class RainWindow extends Base {
     this.strike = { near: 0, gain: 0, bolt: false };
     this.boltSeed = 1;
     this.stabs = new Stabs();
-    this.stab = 99; this.penInk = 1;
-    this.heard = this.without = this.pen = this.penTo = this.roll = this.rollAt = this.flare = this.flareTo = this.heat = this.lit = this.rollTo = 0;
+    this.stab = 99; this.penInk = 1; this.penBy = false;
+    this.heard = this.without = this.pen = this.penTo = this.roll = this.rollAt = this.flare = this.flareTo = this.heat = this.lit = this.rollTo = this.penAt = 0;
     this.lamp.fill(0); this.lampTo.fill(0);
     this.water.begin(4711);
     this.fresh = true;
@@ -1900,7 +1922,7 @@ export class RainWindow extends Base {
     this.cracks.visible = L.crack > 0.002 && !finale;
     this.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.6), 1 - day);
-    W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny + 0.10 * this.lit), c01(L.ray));
+    W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
@@ -1928,7 +1950,7 @@ export class RainWindow extends Base {
     const through = this.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
-    this.glass.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst) + 0.45 * this.lit, 1 + 0.35 * (swell - 0.5) * int * sunny);
+    this.glass.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst) , 1 + 0.35 * (swell - 0.5) * int * sunny);
     this.burn(day, through);
     this.uOpen.value = L.open;
     this.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
@@ -1956,26 +1978,25 @@ export class RainWindow extends Base {
     this.without = story.chapter === 'breakdown' ? Math.min(99, this.without + beats) : 0;
     this.gap = 0;
     const go = function (rate: number): number { return Math.exp(-dt * rate); };
-    this.flareTo *= go(6); this.heat *= go(0.45); this.rollTo *= go(4.5);
+    this.flareTo *= go(9); this.heat *= go(0.45); this.rollTo *= go(4.5);
     for (const i of [0, 1, 2]) this.lampTo[i] *= go(9);
     // (by ear alone few of a track's kicks are heard, but its beat is: while it goes hard the fire takes that)
     const kicked = a.onKick || (story.source === 'microphone' && a.onBeat && a.intensity > 0.5);
     if (sung ? heard : kicked && story.chapter !== 'intro') {
       this.gap = this.stab; this.stab = 0; this.heard++;
-      const much = c01(0.25 + this.gap / 0.5) * (0.7 + 0.3 * hash(this.heard * 1.7));   // (no two flames are the same)
+      const much = c01(0.4 + this.gap / 0.5) * (0.7 + 0.3 * hash(this.heard * 1.7));   // (no two flames are the same)
       this.flareTo = Math.max(this.flareTo, sung ? much : 0.75 * much * c01(a.intensity));
       this.heat = Math.min(1, this.heat + 0.05);
       if (sung) {
         stab = much; this.without = 0;
-        this.lampTo[this.heard % 3] = 0.45 + 0.55 * much;
-        this.rollTo = Math.max(this.rollTo, 0.75 * much * (1 - c01(b / 0.5)));
+        this.lampTo[this.heard % 3] = 0.8;
+        this.rollTo = Math.max(this.rollTo, 0.55 * much * (1 - c01(b / 0.5)));
       }
     }
     // each comes up in a few frames; the glow goes over the sky and back, faster while the stabs do
-    const up = 1 - Math.exp(-dt / 0.065);
-    this.flare += (this.flareTo - this.flare) * up;
-    this.roll += (this.rollTo - this.roll) * up;
-    for (const i of [0, 1, 2]) this.lamp[i] += (this.lampTo[i] - this.lamp[i]) * (1 - Math.exp(-dt / 0.055));
+    this.flare += (this.flareTo - this.flare) * (1 - Math.exp(-dt / 0.062));
+    this.roll += (this.rollTo - this.roll) * (1 - Math.exp(-dt / 0.075));
+    for (const i of [0, 1, 2]) this.lamp[i] += (this.lampTo[i] - this.lamp[i]) * (1 - Math.exp(-dt / 0.052));
     this.lit = Math.max(this.lamp[0], this.lamp[1], this.lamp[2]);
     this.rollAt += beats * (0.02 + 0.05 * this.heat);
     this.w.uStab.value.set(this.lamp[0], this.lamp[1], this.lamp[2], this.roll);
@@ -1986,12 +2007,19 @@ export class RainWindow extends Base {
   private lampTo = [0, 0, 0];
   private rollTo = 0;
 
+  private penBy = false;     // the frame before: the decks told the story, and how far into the chapter it was
+  private penAt = 0;
+
   /** The finger: how much of the word is written, 0 to 1. A stab begins a stroke, within what the story allows and asks for. */
   private write(story: Readonly<Story>, a: Frame['audio'], stab: number, cut: boolean, back: boolean, dt: number): number {
-    const least = penLeast(story), most = penMost(story);
-    if (cut || story.drops > 0) this.pen = this.penTo = Math.floor(least);
+    const least = penLeast(story), most = penMost(story), decks = story.source === 'decks';
+    // the decks jumped back to where less of it is written (a loop is none, tell(); nor is the decks' taking over from the ear)
+    const again = back || (decks && this.penBy && story.chapter === 'breakdown' && (this.was === 'build' || (this.was === 'breakdown' && story.beatsIn < this.penAt - 8.5)));
+    this.penBy = decks; this.penAt = story.beatsIn;
+    if (cut || story.drops > 0) { this.pen = this.penTo = Math.floor(least); this.penInk = 1; }
+    else if (again && most < this.pen) this.penTo = Math.floor(least);
     // a cue back to before the breakdown, another track, or by ear a breakdown that was none (but then a whole word stays)
-    else if (most === 0 && story.chapter !== 'breakdown' && (this.pen < STROKES || back || story.source === 'decks' || story.chapter === 'intro')) this.penTo = 0;
+    else if (most === 0 && (story.chapter === 'intro' || (story.chapter === 'groove' && (this.pen < STROKES || decks)))) this.penTo = 0;
     else {
       if (stab > 0) this.penTo = Math.max(this.penTo, Math.min(Math.floor(most), Math.ceil(this.pen) + 1));
       if (a.onBeat) this.penTo = Math.max(this.penTo, Math.ceil(least));
@@ -2011,7 +2039,7 @@ export class RainWindow extends Base {
   private burn(day: number, through: number): void {
     const t = this.clock, wave = function (x: number, salt: number): number { const i = Math.floor(x); return lerp(hash(i + salt), hash(i + 1 + salt), ease(x - i)) - 0.5; };
     const lick = 0.5 * wave(t * 2.3, 1) + 0.35 * wave(t * 5.7, 40) + 0.22 * wave(t * 12.1, 80);
-    const level = through * lerp(1, 0.22, ease(day / 0.9)) * (0.42 + 0.34 * lick + 0.75 * this.flare + 0.30 * this.heat);
+    const level = through * lerp(1, 0.22, ease(day / 0.9)) * (0.42 + 0.34 * lick + this.flare + 0.25 * this.heat);
     this.w.uFireAt.value.set(FIRE[0] + 0.7 * wave(t * 3.1, 20), FIRE[1] + 0.6 * wave(t * 4.3, 60) + 0.5 * this.flare, FIRE[2]);
     this.w.uFire.value.set(FIRE_RED[0], FIRE_RED[1], FIRE_RED[2]).multiplyScalar(level);
   }
@@ -2148,8 +2176,8 @@ export class RainWindow extends Base {
 }
 
 const TV = new THREE.Vector3();
-/** Where the fire burns: to our left and before the window, just outside the picture wherever we stand; and its colour. */
-const FIRE = [-11, -2.2, 7.5], FIRE_RED = [1.0, 0.42, 0.12];
+/** Where the fire burns: on our left in the room, outside the picture wherever we stand, but close up the glass mirrors it; and its colour. */
+const FIRE = [-7.4, -2.2, 7.5], FIRE_RED = [1.0, 0.42, 0.12];
 /** What a good day looks like before any palette: high sky, horizon, land, sun. */
 const SKY_BLUE = [0.05, 0.20, 0.72], HAZE_BLUE = [0.36, 0.62, 0.95], LEAF_GREEN = [0.16, 0.38, 0.05], SUN_GOLD = [1.35, 0.95, 0.42];
 function target(w: number, h: number): THREE.WebGLRenderTarget { return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); }
