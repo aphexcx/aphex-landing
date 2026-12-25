@@ -107,6 +107,27 @@ for (const ear of [null, ROOM]) test('while a deck leads the kick is its track\'
   else assert.ok(groove.bass[1] > 0.8 && rest.bass[1] < 0.4, 'bass ' + groove.bass + ', ' + rest.bass);
 });
 
+test('no kick where the track\'s bass stops for a bar of the groove, and none under a bass that comes in for a bar of the breakdown', function () {
+  const low = Uint8Array.from(TRACK.wave!.low), stop = first('groove') + 8, held = first('breakdown') + 8;
+  const fill = function (beat: number, v: number): void { low.fill(v, Math.floor((at(beat) - 40) * TRACK.wave!.perSecond / 1000), Math.floor((at(beat + 4) - 40) * TRACK.wave!.perSecond / 1000)); };
+  fill(stop, 0);
+  fill(held, 255);
+  const made = Object.assign(track('A'), { wave: Object.assign({}, TRACK.wave, { low }) });
+  assert.deepEqual(buildMap(made).chapters.map(function (c) { return [c.chapter, c.fromBeat]; }), MAP.chapters.map(function (c) { return [c.chapter, c.fromBeat]; }), 'the same story');
+  const b = new Booth();
+  b.ear = ROOM;
+  b.load(1, made, { playing: true, onAir: true, ms: at(stop - 8) - 100 });
+  b.beats(4);
+  const on: number[] = [];
+  const count = function (): void { if (b.a.onKick) on.push(Math.round(beatAt(TRACK.beats, b.on[1].ms))); };
+  b.beats(12, count);
+  assert.deepEqual(on, [-4, -3, -2, -1, 4, 5, 6, 7].map(function (n) { return stop + n; }));
+  on.length = 0;
+  b.cue(1, held - 2);
+  b.beats(8, count);
+  assert.deepEqual(on, []);
+});
+
 test('the kick follows the track, not the mixer: it goes on with the bass turned down and through a cut on the fader; with the channel down for good the ear has it within two seconds', function () {
   const b = new Booth();
   b.ear = Object.assign({}, ROOM, { bass: 0, onKick: false, kick: 0 }); // the bass is out: the room has none, and the ear hears no kick
