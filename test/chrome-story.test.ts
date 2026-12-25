@@ -14,6 +14,7 @@ import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, PALETTES } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Hero, left, NB, NG, Pose, poseFor } from '../src/visualizer/scenes/chrome';
+import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 
 const FLOOR_Y = -2.0;
 type V4 = { value: THREE.Vector4 };
@@ -420,6 +421,101 @@ test('the last beats before a drop, looped: the breath is held once, and from th
     });
   });
   assert.deepEqual(again, []);
+});
+
+/** Follows how far the light is held back: `dip`, the most it has gone out again since it last came back. */
+class Dips {
+  low = 1; dip = 0;
+  see(breath: number): void { this.low = Math.min(this.low, breath); this.dip = Math.max(this.dip, breath - this.low); }
+}
+// Loops and rolls that end between the two-beat mark and a beat before the drop (their beats, of a build of 64), and some that end just before the mark
+const ACROSS = [[61.2, 62.2], [60.05, 62.05], [60.1, 62.1], [60.2, 62.2], [58.1, 62.1], [54.1, 62.1], [46.1, 62.1], [61.9, 62.15], [61.95, 62.075], [61.6, 62.1], [61, 63], [59, 63], [55, 63], [59.1, 63.1], [61.5, 62.9], [59.9, 61.9], [60, 62]];
+
+test('a loop or a roll across the two-beat mark: the hall dips no second time however long it is held, and let go, the dark moment comes before the drop', function () {
+  const again: string[] = [], missing: string[] = [];
+  const to = function (inn: number): Partial<Story> { return { toDrop: 64 - inn }; };
+  [120, 128, 140].forEach(function (bpm) {
+    ACROSS.forEach(function (loop) {
+      [1, 2, 3, 12].forEach(function (passes) { // how often it is played before the DJ lets go
+        const from = loop[0], len = loop[1] - from, h = make(), p = new Player(h, bpm), I = inside(h), step = bpm / 3600;
+        const what = bpm + ' BPM, beats ' + from + ' to ' + loop[1] + ' played ' + passes + ' times';
+        p.play('build', from, undefined, 64, to);
+        const d = new Dips();
+        for (let gone = 0; gone < passes * len; gone += step) {
+          const inn = from + gone % len;
+          h.update(p.frame('build', inn, inn / 64, 1 / 60, to(inn)));
+          if (gone >= len) d.see(I.breath);
+        }
+        if (d.dip > 0.02) again.push(what + ': the light dips by ' + (95 * d.dip).toFixed(0) + '% again');
+        // let go: on from the loop's end to the drop, dark 0.7 of a beat later (or as long after the mark)
+        let least = 1;
+        for (let inn = loop[1]; inn < 64; inn += step) { h.update(p.frame('build', inn, inn / 64, 1 / 60, to(inn))); if (inn > Math.max(62, loop[1]) + 0.7) least = Math.min(least, I.breath); }
+        if (least < 0.9) missing.push(what + ': let go, the light is held back by ' + (95 * least).toFixed(0) + '% only');
+      });
+    });
+  });
+  assert.deepEqual({ again, missing }, { again: [], missing: [] });
+});
+
+test('the same on the decks, whose page runs a little past a loop\'s end, now more, now less: one dark moment as the loop is met, one before the drop', function () {
+  const drop = MAP.chapters.filter(function (c) { return c.chapter === 'build'; })[0].toBeat;
+  const again: string[] = [], missing: string[] = [];
+  [[2, 2], [2, 1.9], [4, 2], [4, 1.9], [4, 1], [2, 1], [1, 2], [1, 1.8], [0.5, 1.9], [0.25, 1.85], [0.25, 2]].forEach(function (loop) { // its length, and how long before the drop it ends
+    [0, 0.009, 0.016, 0.024].forEach(function (phase) {
+      const len = loop[0], what = 'a loop of ' + len + ' that ends ' + loop[1] + ' beats before the drop, phase ' + phase;
+      const r = new Rig({ 'A|nobody|167': 'chrome' }), c = new Cdj(1), h = make(), I = inside(h);
+      r.send({ t: 'track', deck: 1, analysis: named('A') });
+      c.ms = ms(drop - 12); c.playing = c.onAir = true; c.precisePhase = phase; r.cdjs = [c];
+      const d = new Dips(); let least = 1, told = NaN, wraps = 0, held = true;
+      r.each = function () {
+        const s = r.director.cur.clock.story;
+        h.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors: COLORS, variant: 0, story: s }, AT_REST) as Frame);
+        if (s.chapter !== 'build' || s.toDrop === null) return;
+        if (s.beatsIn < told) wraps++;
+        told = s.beatsIn;
+        // (the page may meet the mark for the first time on the second pass: it ran past the loop's end by nothing on the first)
+        if (held && wraps > 1) d.see(I.breath);
+        if (!held && s.toDrop < loop[1] - 0.8) least = Math.min(least, I.breath);
+      };
+      c.loop = [ms(drop - loop[1] - len), ms(drop - loop[1])];
+      r.run((12 - loop[1] + 16) * BEAT / 1000);
+      assert.ok(wraps > 3, what + ': it was looped: ' + wraps);
+      held = false; c.loop = null;
+      r.run((loop[1] + len) * BEAT / 1000);
+      if (d.dip > 0.15) again.push(what + ': the light dips by ' + (95 * d.dip).toFixed(0) + '% again');
+      if (least < 0.9) missing.push(what + ': let go, the light is held back by ' + (95 * least).toFixed(0) + '% only');
+    });
+  });
+  assert.equal(BASE.bpm, 138);
+  assert.deepEqual({ again, missing }, { again: [], missing: [] });
+});
+
+test('a loop before one drop takes nothing from the next one\'s dark moment, and when the music stands still in it the light comes back, and goes again as it plays on', function () {
+  const to = function (inn: number): Partial<Story> { return { toDrop: 64 - inn }; };
+  /** A build from beat 60 to its drop: the dark is there half a beat after the two-beat mark. */
+  const whole = function (h: Hero, p: Player, what: string): void {
+    for (let inn = 60; inn < 64; inn += p.bpm / 3600) { h.update(p.frame('build', inn, inn / 64, 1 / 60, to(inn))); if (inn > 62.5) assert.ok(inside(h).breath > 0.9, what + ': at beat ' + inn.toFixed(2) + ' ' + inside(h).breath.toFixed(2)); }
+  };
+  const looped = function (): { h: Hero; p: Player } {
+    const h = make(), p = new Player(h);
+    p.play('build', 60, undefined, 64, to);
+    for (let k = 0; k < 208; k++) { const inn = 60 + (k / 26) % 2.9; h.update(p.frame('build', inn, inn / 64, 1 / 60, to(inn))); }
+    return { h, p };
+  };
+  // the DJ leaves the looped build for a drop, by a cue into its middle, and the next build comes
+  const a = looped();
+  for (let k = 0; k < 104; k++) a.h.update(a.p.frame('drop', 4 + k / 26, 0.3));
+  a.p.play('breakdown', 8);
+  whole(a.h, a.p, 'the next drop');
+  // the scene is entered anew
+  const b = looped(); b.h.enter(); whole(b.h, new Player(b.h), 'entered anew');
+  // the music stands still a beat and a half before the drop, then plays on
+  const c = make(), p = new Player(c), I = inside(c);
+  p.play('build', 62.5, undefined, 64, to);
+  for (let k = 0; k < 156; k++) c.update(p.frame('build', 62.5, 62.5 / 64, 1 / 60, to(62.5)));
+  assert.ok(I.breath < 0.01, 'the light is back after six beats: ' + I.breath.toFixed(2));
+  for (let inn = 62.5; inn < 64; inn += p.bpm / 3600) c.update(p.frame('build', inn, inn / 64, 1 / 60, to(inn)));
+  assert.ok(I.breath > 0.9, 'and the dark moment comes: ' + I.breath.toFixed(2));
 });
 
 test('the beads keep their way in the build: none is thrown round as they are drawn in, or as a build is called off', function () {
