@@ -17,6 +17,7 @@ import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story
 import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
 import { groundAt, LAKE } from '../src/visualizer/scenes/rain-window/contract';
 import { meadow } from '../src/visualizer/scenes/rain-window/land';
+import { area, Piece } from '../src/visualizer/scenes/rain-window/pieces';
 import { Stock } from '../src/visualizer/scenes/rain-window/stock';
 
 type U = { [name: string]: { value: unknown } };
@@ -139,15 +140,34 @@ test('Rain Window: the first crack comes in the breakdown, the build cracks on, 
   }
 });
 
-test('Rain Window: the cracks and the shards are one pattern: every side of a shard is a crack, and the first crack crosses the pane', function () {
-  const f = fracture(), key = function (a: number[], b: number[]): string { return [a, b].map(function (q) { return q[0].toFixed(4) + ',' + q[1].toFixed(4); }).sort().join('|'); };
-  const lines = new Set(f.cracks.map(function (c) { return key([c[0], c[1]], [c[2], c[3]]); }));
-  let sides = 0, cut = 0;
-  f.shards.forEach(function (t) { let own = 0; t.forEach(function (q, i) { const e = t[(i + 1) % 3]; if (lines.has(key(q, e)) || (Math.hypot(q[0], q[1]) > 9.5 && Math.hypot(e[0], e[1]) > 9.5)) own++; }); sides += own; if (own === 2) cut++; assert.ok(own >= 2, 'at most the one cut through a piece is no crack'); });
-  assert.ok(f.shards.length > 150 && sides > 2 * f.shards.length - 1 && cut > 0);
-  const early = f.cracks.filter(function (c) { return c[4] < 0.14; });
-  assert.ok(Math.max.apply(null, early.map(function (c) { return c[2]; })) - Math.min.apply(null, early.map(function (c) { return c[2]; })) > 8, 'it runs across the glass');
-  f.cracks.forEach(function (c) { assert.ok(c[4] >= 0 && c[4] <= 0.965, 'all are through at the drop: ' + c[4]); });
+test('Rain Window: the pieces are what the cracks cut, each pane breaks by itself, and the first crack crosses the pane', function () {
+  const f = fracture(), key = function (a: number[], b: number[]): string { return [a, b].map(function (q) { return q[0].toFixed(5) + ',' + q[1].toFixed(5); }).sort().join('|'); };
+  const lines = new Set<string>();
+  f.cracks.forEach(function (c) { c.way.forEach(function (q, i) { if (i) lines.add(key(c.way[i - 1], q)); }); });
+  // each pane's wood, from the pieces that touch it
+  const box = [0, 1, 2, 3, 4, 5].map(function (n) { const all = f.pieces.filter(function (p) { return p.pane === n; }).reduce(function (o: number[][], p) { return o.concat(p.edge); }, []), x = all.map(function (q) { return q[0]; }), y = all.map(function (q) { return q[1]; }); return [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)]; });
+  const onWood = function (b: number[], p: number[], q: number[]): boolean { return b.some(function (w, i) { const k = i < 2 ? 0 : 1; return Math.abs(p[k] - w) < 1e-6 && Math.abs(q[k] - w) < 1e-6; }); };
+  box.forEach(function (b, n) {
+    const whole = (b[1] - b[0]) * (b[3] - b[2]), sum = function (l: Piece[]): number { return l.filter(function (p) { return p.pane === n; }).reduce(function (s, p) { return s + area(p.edge); }, 0); };
+    assert.ok(Math.abs(sum(f.pieces) - whole) < 1e-6 * whole, 'pane ' + n + ': its pieces fill it, with no hole and none twice');
+    if (n === 0) assert.ok(Math.abs(sum(f.standing) - whole) < 1e-6 * whole, 'and so do those that still stand in it');
+  });
+  f.standing.forEach(function (p) { p.edge.forEach(function (q, i) { const e = p.edge[(i + 1) % p.edge.length]; assert.ok(lines.has(key(q, e)) || onWood(box[0], q, e), 'every side of a piece that stands in the struck pane is a crack or the wood'); }); });
+  // at the drop some of them break once more: the most of what flies is still what the cracks have cut
+  let own = 0, sides = 0;
+  f.pieces.filter(function (p) { return p.pane === 0; }).forEach(function (p) { p.edge.forEach(function (q, i) { const e = p.edge[(i + 1) % p.edge.length]; sides++; if (lines.has(key(q, e)) || onWood(box[0], q, e)) own++; }); });
+  assert.ok(f.standing.length > 40 && f.pieces.length > 100 && own > 0.85 * sides, f.standing.length + ' stand, ' + f.pieces.length + ' fly, ' + (own / sides).toFixed(2));
+  // wood stops a crack: each lies in one pane; and but for the struck one a pane has a few, late
+  const count = [0, 0, 0, 0, 0, 0];
+  f.cracks.forEach(function (c) {
+    const n = box.findIndex(function (b) { return c.way.every(function (q) { return q[0] > b[0] - 1e-6 && q[0] < b[1] + 1e-6 && q[1] > b[2] - 1e-6 && q[1] < b[3] + 1e-6; }); });
+    assert.ok(n >= 0, 'no crack runs through the wood');
+    count[n]++;
+    c.when.forEach(function (w, i) { assert.ok(w >= (n ? 0.6 : 0) && w <= 0.965 && (!i || w >= c.when[i - 1] - 1e-9), 'all are through at the drop, and none runs back: ' + w); });
+  });
+  assert.ok(count.slice(1).every(function (n) { return n <= 3; }), 'the other panes: ' + count);
+  const first = f.cracks.filter(function (c) { return c.when[0] === 0 && c.when[c.when.length - 1] < 0.14; }).map(function (c) { return c.way[c.way.length - 1]; });
+  assert.ok(first.length === 2 && first.every(function (q) { return onWood(box[0], q, q); }) && Math.hypot(first[0][0] - first[1][0], first[0][1] - first[1][1]) > 8, 'the first runs across the glass, from wood to wood');
 });
 
 test('Rain Window: lightning strikes here and there: on a bar line, never in a phrase\'s first bar, at most twice in sixteen beats, never in the sun', function () {

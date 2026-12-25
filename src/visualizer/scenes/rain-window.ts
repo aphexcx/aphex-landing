@@ -23,7 +23,7 @@
 // - outside, in metres, with an eye and a sun of its own (the picture `view`): the sky and the far shore (sky.ts), the lake (lake.ts),
 //   the ground, the grass and the pier (land.ts, grass.ts, pier.ts), the tree with its swing (tree.ts), leaves (leaves.ts), rain (rain.ts)
 // - the glass over it (glass.ts, water.ts, writing.ts): drops that land, meet and run, each bends the view as a lens does; the mist,
-//   where a drop and the finger have wiped it away; the cracks and the pieces; the shafts of light that come through it
+//   where a drop and the finger have wiped it away; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
 // - the room before it (room.ts, joinery.ts, curtains.ts, lit by indoors.ts) and the picture on the sill (photo.ts): a photograph of
 //   the place outside, taken in the scene itself, once
 // - and what whirls round us up in the storm (air.ts)

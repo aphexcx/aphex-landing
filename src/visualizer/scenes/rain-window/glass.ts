@@ -1,5 +1,5 @@
 // The glass and all that is on it: the rain that lands and runs (Water, water.ts, on the CPU), the mist and what wipes it away
-// (the film), the word a finger writes in it (writing.ts), the cracks, the pieces; and the light that comes through it into
+// (the film), the word a finger writes in it (writing.ts), the cracks, the pieces (pieces.ts); and the light that comes through it into
 // the room.
 //
 // All water is one field: a height, and which way it falls off, added up over every drop, so that drops that touch run
@@ -8,14 +8,16 @@
 // tile, much smaller. Where the field is high enough stands water, and there the world behind is bent as a drop bends it.
 //
 // Passes of its own: the two tiles (once), the film (a sheet that remembers where it was wiped until it has misted over
-// again), the drops, the cracks, the view out of focus and the view as the mist spreads it, the light behind each place of
+// again), the drops, the pieces of the cracked pane, the view out of focus and the view as the mist spreads it, the light behind each place of
 // the glass and that light smeared away from the sun (the shafts).
 
 import * as THREE from 'three';
 import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, SHEET, target, TAU, WIN } from './contract';
+import { CRACK_FS, CRACK_VS, crackGeometry, fracture, pieceGeometry, PIECE_FS, PIECE_VS, SHARD_FS, SHARD_VS } from './pieces';
 import { fineDrops, Water } from './water';
 import { letterStep, MORE, strokeTexture } from './writing';
 
+export { fracture } from './pieces';
 export { Water } from './water';
 
 /** A wipe this old has misted over again (seconds, the film's own time constant). */
@@ -111,34 +113,6 @@ void main() {
 const WHOSE_FS = /* glsl */ `
 varying vec2 vQ; varying vec4 vD;
 void main() { float d = length(vQ); if (d > 1.5) discard; gl_FragDepth = d / 1.6; gl_FragColor = vec4(vD.w); }`;
-// The cracks: red is how much of a crack is here, green how bright its broken edge is there, alpha the broken face itself, seen
-// slantwise through the glass beside it; blue is which piece of glass this will be. Each grows from the blow outwards as its
-// turn comes.
-const CRACK_VS = /* glsl */ `
-attribute vec4 aSeg;
-attribute vec2 aHow;   // its turn (0 to 1), its half width
-varying vec3 vK;
-void main() {
-  float grown = clamp((uAloft.z - aHow.x) / 0.035, 0.0, 1.0);
-  vec2 a = aSeg.xy, b = mix(aSeg.xy, aSeg.zw, grown), u = normalize(aSeg.zw - aSeg.xy), n = vec2(-u.y, u.x);
-  float per = projectionMatrix[1][1] * 0.5 * uRes.y / max(uEye.z, 0.3), w = max(aHow.y, 0.9 / per) * step(0.001, grown);   // never thinner than a pixel
-  float side = step(0.5, fract(aHow.x * 57.0)) * 2.0 - 1.0, y = position.y > 0.0 ? 5.0 : -1.0;
-  vec2 g = mix(a, b, position.x * 0.5 + 0.5) + n * side * y * w;
-  vK = vec3(y, (position.x * 0.5 + 0.5) * grown * length(aSeg.zw - aSeg.xy) * 7.0 + aHow.x * 90.0, u.x * 0.5 + 0.5);
-  gl_Position = projectionMatrix * viewMatrix * vec4(g, 0.0, 1.0);
-}`;
-const CRACK_FS = /* glsl */ `
-varying vec3 vK;
-void main() {
-  float k = 0.25 + 1.1 * vnoise(vec2(vK.y, 3.0)), here = k * smoothstep(k, 0.0, abs(vK.x));   // thick here, a hair there
-  float wide = 1.2 + 3.6 * vnoise(vec2(vK.y * 0.8, 7.0)), face = smoothstep(wide, 0.0, vK.x) * step(0.0, vK.x) * (0.25 + 0.75 * vnoise(vec2(vK.y * 5.0 + vK.x * 1.4, 11.0)));
-  gl_FragColor = vec4(here, here * (0.25 + 0.75 * vnoise(vec2(vK.y * 0.6, vK.z * 9.0))), 0.0, face);
-}`;
-const PIECE_VS = /* glsl */ `
-attribute vec3 aMid;
-varying float vR;
-void main() { vR = aMid.z - 1.0; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
-const PIECE_FS = 'varying float vR; void main() { gl_FragColor = vec4(0.0, 0.0, 0.1 + 0.9 * vR, 0.0); }';
 
 // The film: 1 where the mist has just been wiped away. A drop's way is a capsule; the whole sheet mists over again.
 const WIPE_VS = /* glsl */ `
@@ -425,10 +399,9 @@ void main() {
     col = (uHaze * 0.05 + vec3(0.004)) * (0.5 + 0.5 * vnoise(g * 3.0)) * exp(-e * 0.9);
     col = mix(open, col, uThrough);
   } else {
-    vec4 broken = uAloft.z > 0.0 ? texture2D(uBroken_, scr) : vec4(0.0);
     vec2 at = scr;
     if (uGlassWet.y > 0.0) at += sheetAt(g, uGlassWet.y);
-    if (broken.b > 0.05) at += (vec2(fract(broken.b * 17.0), fract(broken.b * 41.0)) - 0.5) * 0.026 * smoothstep(0.0, 0.25, uAloft.z * 1.15 - 0.075 * length(g - BLOW));   // each piece sits a little askew
+    if (uAloft.z > 0.0) at += texture2D(uBroken_, scr).xy;   // each piece sits a little askew
     vec2 slope = vec2(0.0);                              // (how the water in a track falls off, towards its edges)
     if (c > 0.01) { slope = vec2(clearAt(g - vec2(0.012, 0.0)) - clearAt(g + vec2(0.012, 0.0)), clearAt(g - vec2(0.0, 0.012)) - clearAt(g + vec2(0.0, 0.012))); at += slope * c * 0.030 / uEye.z; }
     vec3 clear_ = textureLod(uView, at, 0.0).rgb;
@@ -487,74 +460,15 @@ void main() {
       col = mix(col, drop_ + uGlow * word * uWord.z * 0.10 * way.z, water);
     }
 
-    // ---- The cracks: a bright broken edge, and beside it the view a little out of place
+    // ---- Where it was struck the glass is powder
     float hurt = length(g - BLOW), crushed = uAloft.z > 0.0 ? smoothstep(0.26, 0.04, hurt + 0.20 * vnoise(vec2(atan(g.y - BLOW.y, g.x - BLOW.x + 1e-5) * 5.0, 2.0))) * smoothstep(0.0, 0.05, uAloft.z) : 0.0;
-    if (broken.a > 0.01) {
-      vec3 face = textureLod(uView, fold(at + vec2(0.11, -0.07) * (fract(broken.b * 29.0) - 0.5)), 2.5).rgb;
-      col = mix(col, face * (0.55 + 1.3 * fract(broken.b * 13.0)) + uHaze * 0.10 + uBolt.z * 0.25, broken.a * 0.60 * paneAt(g));
-    }
-    if (crushed > 0.01) {                                // where it was struck the glass is powder
+    if (crushed > 0.01) {
       float bit = hash21(floor(g * 95.0 + 2.5 * vnoise(g * 60.0)));
       col = mix(col, textureLod(uView, fold(scr + vec2(bit - 0.5, fract(bit * 7.0) - 0.5) * 0.4), 2.0).rgb * 0.8 + (uHaze * 0.9 + uBolt.z * 0.7) * bit * bit, crushed * (0.35 + 0.65 * step(0.3, bit)));
-    }
-    if (broken.r > 0.01) {
-      float side = texture2D(uBroken_, scr + vec2(2.0, 1.0) * px).r - texture2D(uBroken_, scr - vec2(2.0, 1.0) * px).r, s = broken.g / broken.r;
-      vec3 bits = textureLod(uView, clamp(scr + vec2(0.05, 0.09) * (s - 0.5) + side * 0.06, 0.01, 0.99), 1.0).rgb;
-      bits = bits * (0.7 + 1.1 * s) + (uHaze * 0.60 + uGlow * 0.10 + uBolt.z * 1.2 + uSunC * uSunAt.z * 0.8) * (0.12 + 1.5 * s * s) * (0.75 + 0.5 * side);
-      col = mix(col, bits, smoothstep(0.05, 0.6, broken.r) * paneAt(g));
     }
     col = mix(open, col, uThrough * mix(1.0 - paneAt(g), 1.0, uAloft.w));
   }
   gl_FragColor = vec4(veiled(col, scr), 1.0);
-}`;
-// The window in pieces: each turns away from the blow, into the room and past us, with the bit of mist and word it had
-const SHARD_VS = /* glsl */ `
-attribute vec3 aMid;   // the piece's middle on the glass, and a number of its own
-attribute vec3 aCorner; // how far from each of its sides
-uniform float uBroke;  // seconds since
-varying vec2 vG; varying vec3 vC, vN, vEye; varying float vR;
-void main() {
-  float r = aMid.z, far = length(aMid.xy - BLOW), near = exp(-far * 0.30);
-  vec2 away = (aMid.xy - BLOW) / max(far, 0.05);
-  float s = 1.9 * (1.0 - exp(-uBroke * 0.9));          // it bursts, then hangs
-  vec3 mid = vec3(aMid.xy, 0.0) + vec3(away * (0.6 + 2.6 * fract(r * 7.3)) * (0.35 + near), (0.5 + 3.0 * near) * (0.25 + fract(r * 3.1))) * s;
-  mid.y -= 0.35 * uBroke * uBroke;
-  vec3 axis = normalize(vec3(fract(r * 11.3) - 0.5, fract(r * 5.7) - 0.5, 0.6 * fract(r * 2.3) + 0.05));
-  float a = (1.0 + 5.0 * fract(r * 13.7)) * s, c = cos(a), n = sin(a);
-  vec3 v = vec3(position.xy - aMid.xy, 0.0), z = vec3(0.0, 0.0, 1.0);
-  v = v * c + cross(axis, v) * n + axis * dot(axis, v) * (1.0 - c);
-  vN = z * c + cross(axis, z) * n + axis * axis.z * (1.0 - c);
-  vG = position.xy; vC = aCorner; vR = r;
-  vEye = uEye - (mid + v);
-  gl_Position = projectionMatrix * viewMatrix * vec4(mid + v, 1.0);
-}`;
-const SHARD_FS = FIELD + /* glsl */ `
-uniform sampler2D uView;
-uniform float uBroke;
-varying vec2 vG; varying vec3 vC, vN, vEye; varying float vR;
-vec2 fold(vec2 p) { return clamp(1.0 - abs(1.0 - mod(p, 2.0)), 0.002, 0.998); }
-void main() {
-  if (paneAt(vG) < 0.5) discard;
-  vec2 scr = gl_FragCoord.xy / uRes;
-  vec3 n = unit(vN), v = normalize(vEye);
-  if (dot(n, v) < 0.0) n = -n;
-  // the water it carries, and glass that is never quite flat
-  vec4 f = texture2D(uGlassDrops, vG / GLASS_TILE);
-  float has = step(fract(texture2D(uGlassWhose, vG / GLASS_TILE).r * 3.7), 0.45), drop_ = smoothstep(EDGE * 0.7, EDGE * 1.3, f.x) * has;
-  vec2 q = f.yz / (4.0 * RIM * sqrt(max(f.x, 1e-4)));
-  vec3 m = unit(n + vec3(vnoise(vG * 2.3) - 0.5, vnoise(vG * 2.3 + 9.0) - 0.5, 0.0) * 0.16 + vec3(q, 0.0) * drop_ * 0.8);
-  // its broken edge is thick: a band as wide as we see it slantwise, white and green
-  float in_ = min(vC.x, min(vC.y, vC.z)), slant = 0.012 + 0.05 * (1.0 - abs(dot(n, v))), band = smoothstep(slant * 1.15, slant * 0.85, in_), line = smoothstep(0.010, 0.0, abs(in_ - slant));
-  float w = wordMask(vG), nv = min(abs(dot(m, v)), 1.0), mirror = 0.05 + 0.95 * sq(sq(1.0 - nv));
-  vec2 off = (m.xy - v.xy * nv) * 0.34;
-  vec3 behind = textureLod(uView, fold(scr - off), 1.0 + 1.5 * drop_).rgb, up = reflect(-v, m);
-  vec3 seen = textureLod(uView, fold(vec2(0.5) + up.xy * 0.45), 3.0).rgb;                       // the sky it mirrors
-  float glint = pow(max(dot(up, unit(vec3(0.25, 0.75, 0.6))), 0.0), 60.0);
-  vec3 light = mix(uGlow, vec3(1.0), 0.5) * (0.45 + uBolt.z * 0.9);
-  vec3 col = mix(behind * vec3(0.86, 0.94, 0.91), seen * 1.3 + uHaze * 0.1, mirror) + light * (0.9 * glint + 0.35 * line) + uGlow * w * (0.30 + 0.5 * uBolt.z);
-  col = mix(col, (behind.brg * 0.4 + seen * 0.7 + uHaze * 0.35) * vec3(0.72, 1.0, 0.90) * (0.45 + 1.1 * vnoise(vec2(dot(vG, vec2(9.0, 7.0)), vR * 50.0))), band * 0.9);
-  float a = smoothstep(3.6, 2.2, uBroke) * mix(0.93, 1.0, max(band, w));
-  gl_FragColor = vec4(col * a * (1.0 - uVeil.y), a);
 }`;
 // The shafts, laid over the room
 const SHAFT_FS = /* glsl */ `
@@ -592,27 +506,6 @@ void main() {
   if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
   gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
-/**
- * How the window breaks: rings and spokes round the blow, crooked. `cracks`: x0, y0, x1, y1, its turn (0 to 1), its half
- * width; `shards`: three corners each. The shards' sides are the cracks.
- */
-export function fracture(): { cracks: number[][]; shards: number[][][] } {
-  let k = 77;
-  const rnd = function (): number { k = (k * 16807) % 2147483647; return k / 2147483647; };
-  const R = [0, 0.30, 0.72, 1.3, 2.1, 3.1, 4.5, 6.3, 9, 12.5], N = 19, at: number[][][] = [];
-  const spoke = Array.from({ length: N }, function (_, j) { return (j + 0.7 * (rnd() - 0.5)) / N * TAU; });
-  R.forEach(function (r, i) { at.push(spoke.map(function (a) { const t = a + 0.16 * (rnd() - 0.5), q = r * (1 + 0.30 * (rnd() - 0.5)); return i ? [BLOW[0] + Math.cos(t) * q, BLOW[1] + Math.sin(t) * q] : BLOW; })); });
-  const cracks: number[][] = [], shards: number[][][] = [], last = R.length - 1;
-  for (let i = 0; i < last; i++) for (let j = 0; j < N; j++) {
-    const a = at[i][j], b = at[i + 1][j], c = at[i + 1][(j + 1) % N], d = at[i][(j + 1) % N], first = j === 3 || j === 11;
-    cracks.push([a[0], a[1], b[0], b[1], first ? 0.012 * i : 0.14 + 0.52 * i / last + 0.26 * rnd(), first ? 0.016 : 0.010]);
-    if (i > 0) cracks.push([a[0], a[1], d[0], d[1], 0.26 + 0.55 * i / last + 0.13 * rnd(), 0.009]);
-    if (i === 0) shards.push([a, b, c]); else if (rnd() < 0.5) shards.push([a, b, c], [a, c, d]); else shards.push([a, b, d], [b, c, d]);
-  }
-  const inside = function (t: number[][]): boolean { return t.some(function (q) { return q[0] > WIN[0] && q[0] < WIN[1] && q[1] > WIN[2] && q[1] < WIN[3]; }); };
-  return { cracks, shards: shards.filter(inside) };
-}
-
 /** Uniforms the glass shares with what stands in the room (the sun through it lies on the sill): goes with the GLASS shader text. */
 export interface GlassUniforms { [name: string]: THREE.IUniform; uGlass: { value: THREE.Vector4 }; uWord: { value: THREE.Vector4 }; uGlassWarm: { value: THREE.Vector4 }; uGlassWet: { value: THREE.Vector4 } }
 
@@ -660,7 +553,7 @@ export class Glass implements Part {
   private soft = target(16, 16);
   private lamps = target(16, 16);
   private hazy = target(16, 16);
-  private broken = new THREE.WebGLRenderTarget(16, 16, { depthBuffer: false });
+  private broken = target(16, 16);
   private fine = tile(2048);
   private misty = tile(1024);
   private whose = new THREE.WebGLRenderTarget(2048, 2048, { format: THREE.RedFormat, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
@@ -694,20 +587,10 @@ export class Glass implements Part {
     this.finePass = alone(mesh(fine, mat(kit, TILE_VS, TILE_FS, { uCrooked: { value: 1 } }, ADD)));
     this.mistyPass = alone(mesh(laid(fineDrops(9000, 0.0030, 0.011, 2.2, 1.05, 11)), mat(kit, TILE_VS, TILE_FS, { uCrooked: { value: 0.8 } }, ADD)));
 
-    const parts = fracture(), lines = quads(parts.cracks.length, { aSeg: 4, aHow: 2 });
-    parts.cracks.forEach(function (c, i) { (lines.getAttribute('aSeg') as THREE.InstancedBufferAttribute).setXYZW(i, c[0], c[1], c[2], c[3]); (lines.getAttribute('aHow') as THREE.InstancedBufferAttribute).setXY(i, c[4], c[5]); });
-    lines.instanceCount = parts.cracks.length;
-    const pg = new THREE.BufferGeometry(), at: number[] = [], mid: number[] = [], corner: number[] = [];
-    parts.shards.forEach(function (t, i) {
-      const x = (t[0][0] + t[1][0] + t[2][0]) / 3, y = (t[0][1] + t[1][1] + t[2][1]) / 3;
-      t.forEach(function (q, k) { at.push(q[0], q[1], 0); mid.push(x, y, 1 + hash(i * 1.7)); const a = t[(k + 1) % 3], b = t[(k + 2) % 3], tall = Math.abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]); corner.push(k === 0 ? tall : 0, k === 1 ? tall : 0, k === 2 ? tall : 0); });
-    });
-    pg.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
-    pg.setAttribute('aMid', new THREE.Float32BufferAttribute(mid, 3));
-    pg.setAttribute('aCorner', new THREE.Float32BufferAttribute(corner, 3));
+    const broken = fracture(), pieces = pieceGeometry(broken);
     const most = Object.assign({}, ADD, { blendEquation: THREE.MaxEquation, side: THREE.DoubleSide });
-    this.cracks = mesh(lines, mat(kit, CRACK_VS, CRACK_FS, {}, most), 1);
-    this.brokenPass = alone(mesh(pg, mat(kit, PIECE_VS, PIECE_FS, {}, most), 0), this.cracks);
+    this.cracks = mesh(crackGeometry(broken.cracks), mat(kit, CRACK_VS, CRACK_FS, { uView, uThrough: this.uThrough }, Object.assign({ depthWrite: false }, OVER)), 0);
+    this.brokenPass = alone(mesh(pieces.standing, mat(kit, PIECE_VS, PIECE_FS, {}, Object.assign({ side: THREE.DoubleSide }, PLAIN))));
 
     this.filmPass.add(full(new THREE.ShaderMaterial({ uniforms: { uKeep: this.uKeep }, vertexShader: FULL_VS, fragmentShader: FADE_FS,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcAlphaFactor, transparent: true, depthTest: false, depthWrite: false }), 0));
@@ -721,9 +604,9 @@ export class Glass implements Part {
 
     const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
       uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), PLAIN), -10);
-    this.shards = mesh(pg, mat(kit, SHARD_VS, GLASS + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
+    this.shards = mesh(pieces.flying, mat(kit, SHARD_VS, GLASS + FIELD + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
     const shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
-    this.room = [pane, this.shards, shafts];
+    this.room = [pane, this.cracks, this.shards, shafts];
     this.passes = [this.dropPass, this.finePass, this.whosePass, this.mistyPass, this.brokenPass, this.filmPass, this.softPass, this.lampsPass, this.hazyPass, this.sourcePass as THREE.Object3D].concat(this.smears);
   }
 
