@@ -410,7 +410,6 @@ export class Decks {
     if (t && this.rolls(d)) {
       const end = timeOf(t.data.beats, t.map.chapters[chapterAt(t, d.told)].fromBeat + ROLL_BEATS - 0.01);
       d.told = Math.max(d.told, Math.min(end, d.told + step));
-      d.from = NaN;
       return;
     }
     if (!t || d.told !== d.told || c === chapterAt(t, d.told)) { d.told = d.pos; d.from = NaN; return; }

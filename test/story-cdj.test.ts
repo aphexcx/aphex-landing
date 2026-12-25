@@ -253,7 +253,7 @@ test('a drop that is truly played again strikes again: a loop of four beats or m
   const drop = first('drop');
   for (const [len, before] of [[4, 1], [4, 2], [4, 3], [8, 4], [16, 14]]) for (const phase of PHASES) {
     const n = roll(drop, len, before, 4, phase), what = 'a loop of ' + len + ', ' + before + ' before: ' + JSON.stringify(n);
-    assert.deepEqual([n.drops, n.flashes, n.colours, n.begins], [4, 4, 4, 4], what);
+    assert.deepEqual([n.drops, n.flashes, n.colours, n.begins, n.phrases], [4, 4, 4, 4, len < 16 ? 4 : 5], what); // (let go in the long one, it plays on to the next line)
   }
   for (const after of [0.6, 2, 6, 15]) for (const back of [4, 8, 32]) for (const phase of PHASES) {
     const { r, decks: [c] } = rig(drop - 6);
@@ -298,6 +298,62 @@ test('a roll at the drop, his hand on the fader or on CUE meanwhile: still one d
     r.run(3 * BEAT / 1000);
     for (let i = 0; i < 6; i++) { c.playing = false; c.ms = time(drop - 0.25); r.run(0.21); c.playing = true; r.run(0.45); }
     assert.deepEqual([n.drops, n.flashes, n.begins], [1, 1, 1], 'CUE: ' + JSON.stringify(n));
+  }
+});
+
+test('in a roll the story plays on from the chapter\'s first beat, so what burst there runs out, and waits a few beats in', function () {
+  for (const [len, before] of [[0.25, 0], [0.5, 0.25], [1, 0], [2, 1]]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(first('drop') - 6);
+    c.precisePhase = phase;
+    r.run(4 * BEAT / 1000);
+    c.loop = [time(first('drop') - before), time(first('drop') - before + len)];
+    let at = NaN, was = -1;
+    r.each = function () {
+      const s = r.director.cur.clock.story;
+      if (s.chapter !== 'drop') return;
+      if (at !== at) at = r.t;
+      const heard = (r.t - at) * 1000 / BEAT;
+      // (up to a beat ahead: beat-link takes the beat packet of a short loop's turn for the next beat)
+      assert.ok(s.beatsIn >= was && s.beatsIn > Math.min(3.5, heard) - 0.1 && s.beatsIn < heard + 1.1, 'a loop of ' + len + ': ' + s.beatsIn + ' beats in after ' + heard);
+      was = s.beatsIn;
+    };
+    r.run(12 * BEAT / 1000);
+    assert.ok(was > 3.4 && was < 3.5, 'it waits at ' + was);
+  }
+});
+
+test('a roll in the middle of a chapter is followed: the last beats of a build come round and round', function () {
+  for (const len of [1, 2]) for (const phase of PHASES) {
+    const n = roll(first('drop') - len, len, 0, 8, phase, function (x) { assert.equal(x.drops, 0); assert.ok(x.back >= 6, 'it went back ' + x.back + ' times'); }, 'build');
+    assert.equal(n.drops, 1, 'let go, it drops');
+  }
+});
+
+test('the drop has been, he goes back and rolls over it: one more drop', function () {
+  for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(first('drop') - 2);
+    c.precisePhase = phase;
+    r.run(12 * BEAT / 1000);
+    c.ms = time(first('drop') - 5);
+    const n = count(r, 'drop');
+    r.run(4 * BEAT / 1000);
+    c.loop = [time(first('drop') - 0.5), time(first('drop') + 0.5)];
+    r.run(9 * BEAT / 1000);
+    assert.deepEqual([n.drops, n.flashes, n.begins], [1, 1, 1], JSON.stringify(n));
+  }
+});
+
+test('a backspin out of a drop: the story goes back with the deck', function () {
+  for (const phase of PHASES) for (const steps of [16, 34, 36, 38, 40, 42]) {
+    const { r, decks: [c] } = rig(first('drop') - 4);
+    c.precisePhase = phase;
+    r.run(5 * BEAT / 1000);
+    assert.equal(r.director.cur.clock.story.chapter, 'drop');
+    const n = count(r, 'drop');
+    for (let i = 0; i < steps; i++) { c.ms -= 0.5 * BEAT; r.run(0.03); } // up to twenty beats back in little more than a second
+    r.run(0.15); // it plays on from there
+    assert.equal(r.director.cur.clock.story.chapter, 'build', 'after ' + steps / 2 + ' beats back');
+    assert.equal(n.drops, 0);
   }
 });
 

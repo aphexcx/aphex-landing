@@ -141,6 +141,15 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     b.beats(5, function () { assert.ok(!b.a.onDrop && b.a.dropFlash < 0.5, 'a false drop'); });
     assert.deepEqual(tos(b), ['horizon']);
   } },
+  { name: 'deck 2 plays into its drop off the air, is cued to two beats before it and brought on: the drop, when it comes', from: DROP + 18, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 5) }); b.beats(4.5);
+    b.set(2, { onAir: false }); b.beats(1);
+    b.set(2, { ms: at(DROP - 2), onAir: true });
+    b.beats(1.8);
+    assert.deepEqual(tos(b), ['horizon'], 'not before its drop');
+    b.beats(1);
+    assert.deepEqual([tos(b), b.calls[1] && b.calls[1].drop], [['horizon', 'sign'], true]);
+  } },
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {
     b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) }); b.beats(6);
