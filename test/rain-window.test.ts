@@ -335,7 +335,9 @@ test('Rain Window: the glass never simply vanishes: whoever comes from the room 
     p.play(from, 6, d, { into: 20, len: 64, dropAhead: 40 });
     assert.ok(!inside(p.scene).shards.visible);
     p.step(told(to, 6, 64, 3));
-    assert.ok(v4(p.scene, 'uAloft').w === 0 && inside(p.scene).shards.visible && inside(p.scene).broke < 6 * 60 / 140 + 0.1, from + ' to ' + to);
+    assert.ok(v4(p.scene, 'uAloft').w === 1 && v4(p.scene, 'uAloft').z > 0 && !inside(p.scene).shards.visible, from + ' to ' + to + ': it cracks through');
+    for (let i = 1; i < 6; i++) p.step(told(to, 6 + i * 0.04, 64, 3));
+    assert.ok(v4(p.scene, 'uAloft').w === 0 && inside(p.scene).shards.visible && inside(p.scene).broke < 0.1, from + ' to ' + to + ': and breaks');
   }
 });
 
@@ -786,4 +788,65 @@ test('Rain Window: the bolt in which the window breaks is as bright as its flash
   p.play('drop', 2, 3, { len: 16, each: function () { most = Math.max(most, light() / Math.exp(-inside(p.scene).struck * 7)); } });
   const gain = (p.scene as unknown as { strike: { gain: number } }).strike.gain;
   assert.ok(gain > 0.5 && Math.abs(most - gain) < 0.01, 'asked for ' + gain + ': ' + most.toFixed(3));
+});
+
+// ---- What the reads of the scene found
+test('Rain Window: the word drips on the music\'s beat, wherever between two beats the scene came in', function () {
+  for (const [chapter, every] of [['breakdown', 2], ['build', 4]] as Array<[Chapter, number]>) for (const start of [100.5, 100, 99.9]) {
+    const p = new Player(120), on: number[] = [], w = inside(p.scene).water, drip = w.drip.bind(w);
+    p.beat = start;
+    w.drip = function (strokes, hand) { on.push(p.beat); drip(strokes, hand); };
+    p.play(chapter, 40, 0, { into: 90, len: 164, dropAhead: 60 });
+    assert.ok(on.length >= 38 / every, chapter + ' from ' + start + ': ' + on.length + ' in 40 beats');
+    on.forEach(function (b, i) { assert.ok(b % 1 < 2 * DT * 2, chapter + ' from ' + start + ': one begins at beat ' + b.toFixed(3)); if (i) assert.equal(Math.floor(b) - Math.floor(on[i - 1]), every); });
+  }
+});
+
+test('Rain Window: a crack\'s step is not lost where the deck tells the chapter late in its first beat, or a beat is not told at all', function () {
+  const crack = function (p: Player): number { return v4(p.scene, 'uAloft').z; };
+  for (const late of [0, 0.1, 0.166, 0.2]) {   // (the page's clock confirms a chapter some 70 ms after its line)
+    const p = new Player(150); p.beat = 96;
+    p.play('breakdown', 16 + late, 2, { len: 16, dropAhead: 16 });
+    const was = crack(p);
+    while (p.beat < 112.4) p.step(told('build', p.beat - 112, 16, 2, { dropAhead: 128 - p.beat }));
+    assert.ok(crack(p) > was + 0.02, 'told ' + late + ' of a beat late: the first beat has its step: ' + crack(p).toFixed(3) + ' after ' + was.toFixed(3));
+  }
+  const p = new Player(150), frame = p.frame.bind(p); p.beat = 112;
+  p.frame = function (s, dt) { const f = frame(s, dt); if (Math.floor(p.beat) === 118) f.audio.onBeat = false; return f; };
+  p.play('build', 6, 2, { len: 16, dropAhead: 16 });
+  const was = crack(p);
+  p.play('build', 0.5, 2, { into: 6, len: 16, dropAhead: 10 });
+  assert.ok(crack(p) > was + 0.02, 'a beat nobody told of: ' + crack(p).toFixed(3) + ' after ' + was.toFixed(3));
+});
+
+test('Rain Window: a window that is hardly cracked yet cracks through before it breaks, and that within a tenth of a second of the hit', function () {
+  for (const beats of [1, 2, 4]) {
+    const p = new Player(150);
+    p.play('breakdown', 16, 2, { mic: true }); p.play('build', beats, 2, { len: 16, mic: true });
+    const at = v4(p.scene, 'uAloft').z, seen: number[] = [];
+    assert.ok(at < 0.6, 'hardly cracked: ' + at.toFixed(2));
+    let broke = -1, last = at;
+    p.play('drop', 1, 3, { len: 16, mic: true, each: function () {
+      const u = v4(p.scene, 'uAloft');
+      if (broke < 0 && u.w === 0) { broke = p.time; assert.ok(last > 0.8, 'the cracks are through as it breaks: ' + last.toFixed(2)); }
+      if (broke < 0) { assert.ok(!inside(p.scene).shards.visible, 'no piece flies while it stands'); assert.ok(u.z >= last - 1e-9); last = u.z; seen.push(p.time); } else assert.ok(inside(p.scene).shards.visible);
+    } });
+    assert.ok(broke > 0 && seen.length >= 3 && seen.length * DT < 0.1, beats + ' beats: it stands for ' + seen.length + ' frames');
+  }
+});
+
+test('Rain Window: while the third drop is ahead no crack heals, not on a cue back either; and a cue into the middle of that drop goes through the window, not past it', function () {
+  const p = new Player(150);
+  p.play('build', 14, 2, { len: 16, dropAhead: 16 });
+  let was = v4(p.scene, 'uAloft').z;
+  assert.ok(was > 0.8);
+  p.play('build', 6, 2, { into: 1, len: 16, dropAhead: 15, each: function () { const z = v4(p.scene, 'uAloft').z; assert.ok(z >= was - 1e-9, z + ' after ' + was); was = z; } });
+  for (const into of [2, 6, 12]) {
+    const q = new Player(150);
+    q.play('peak', 8, 2, { into: 20, len: 56, dropAhead: 60 });
+    const from = inside(q.scene).at.z; let last = from, first = 0;
+    q.play('drop', 1.5, 3, { into, len: 16, each: function () { const z = inside(q.scene).at.z; first = Math.max(first, last - z); last = z; } });
+    assert.ok(first < 2.5, into + ' beats in: it does not stand outside in one frame: ' + first.toFixed(1));
+    assert.ok(inside(q.scene).shards.visible && inside(q.scene).broke < 1.5 * 0.4 + 0.02, 'and the pieces fly: ' + inside(q.scene).broke.toFixed(2));
+  }
 });
