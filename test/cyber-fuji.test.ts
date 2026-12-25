@@ -672,7 +672,8 @@ function hidden(s: CyberFuji): boolean {
   return false;
 }
 test('a peak of 128 beats or less has nothing of the way round the mountain', function () {
-  for (let b = 0; b <= ROUND; b += 0.5) {
+  assert.equal(ROUND, 128);
+  for (let b = 0; b <= 128; b += 0.5) {
     const l = lookOf(late(b));
     assert.deepEqual([l.sun, l.sunAt, l.day, l.round, l.split, l.mist], [-0.32, 0, 0, 0, 0.8, 0.12], 'beat ' + b);
   }
@@ -698,10 +699,10 @@ test('the way round is one way: no jolt anywhere in it, the word in the picture 
     const s = pinned(look), at: THREE.Vector3[] = [], dir: THREE.Vector3[] = [];
     play(s, 140, 64, 480 * 60 / 140, function (n) { return late(n); }, function (beat, i) {
       const n = beat - 64;
-      if (n < ROUND) return;
+      if (n < ROUND - 8) return; // (also the moment it sets off from the last of the four views)
       at.push(s.camera.position.clone());
       dir.push(new THREE.Vector3(0, 0, -1).applyQuaternion(s.camera.quaternion));
-      if (i % 12) return;
+      if (i % 12 || n < ROUND) return;
       assert.equal(inside(s.camera.position), '', 'view ' + look + ', beat ' + n.toFixed(1));
       assert.ok(!hidden(s), 'the word is behind the mountain, view ' + look + ', beat ' + n.toFixed(1));
       const [l, r, b, t] = onScreen(s);
@@ -711,7 +712,7 @@ test('the way round is one way: no jolt anywhere in it, the word in the picture 
     for (let i = 0; i + 24 < at.length; i++) {
       const v0 = at[i + 12].clone().sub(at[i]).multiplyScalar(5), v1 = at[i + 24].clone().sub(at[i + 12]).multiplyScalar(5), acc = v1.clone().sub(v0).length() * 5;
       speed = Math.max(speed, v0.length());
-      if (acc > jolt) { jolt = acc; when = ROUND + (i + 12) / 60 * 140 / 60; }
+      if (acc > jolt) { jolt = acc; when = ROUND - 8 + (i + 12) / 60 * 140 / 60; }
       turn = Math.max(turn, dir[i].angleTo(dir[i + 1]) * 60);
     }
     assert.ok(speed < 22 && jolt < 14 && turn < 0.5, 'view ' + look + ': ' + speed.toFixed(1) + ' units a second, ' + jolt.toFixed(1) + ' a second more in a second at beat ' + when.toFixed(0) + ', ' + turn.toFixed(2) + ' radians a second');
