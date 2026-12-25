@@ -324,6 +324,25 @@ test('Lattice: the flock keeps off the big logo\'s letters also while it leaves 
     }
     if (worst > 12) wrong.push('peak to ' + to + ': ' + worst + ' birds over the letters, ' + when.toFixed(1) + ' beats into it');
   }
+  // and as the walls let go: no loose one goes by close to us across the big logo
+  for (const from of ['intro', 'groove', 'breakdown', 'build', 'drop', 'outro'] as Chapter[]) for (const len of [16, 16.17, 16.5]) {
+    const s = fresh(), track: Track = [[from, len], ['peak', 48]];
+    let widest = 0, when = 0;
+    for (let b = 10; b < len + 10; b += STEP * 2) {
+      s.update(at(track, b, {}, 2 / 60));
+      if (b < len) continue;
+      const c = s.camera;
+      c.updateMatrixWorld(true);
+      const R = c.position.length(), H = (uniforms(s).uHero.value as THREE.Vector4).x;
+      for (const g of batches(s)) for (let i = 0; i < g.n; i++) {
+        const o = i * 16;
+        v.set(g.data[o], g.data[o + 1], g.data[o + 2]).applyMatrix4(c.matrixWorldInverse);
+        const k = -R / v.z, w = g.data[o + 3] * k;                       // its half width against the big logo's, seen from here
+        if (v.z < -1 && v.z > 1 - R && w / H > widest && Math.abs(v.x * k) < H + w * 0.8 && Math.abs(v.y * k) < H * 0.25 + w * 0.2) { widest = w / H; when = b - len; }
+      }
+    }
+    if (widest > 0.25) wrong.push(from + ' (' + len + ' beats) to peak: a loose logo ' + widest.toFixed(2) + ' times as wide as the big one across it, ' + when.toFixed(1) + ' beats into it');
+  }
   assert.deepEqual(wrong, []);
 });
 

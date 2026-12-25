@@ -1558,6 +1558,14 @@ export class Lattice implements Scene {
           let sx = vx * rx + vy * ry + vz * rz, sy = vx * ux + vy * uy + vz * uz;
           // ---- the big logo stays readable: birds part round it, the crystal opens a window on it, whatever is behind it is dark ----
           const D = v[K.R], sizeAt = depth / D;
+          if (part > 0 && depth > 0.3 && depth < D - 1) {
+            // a loose one close to us stands large: across the big logo it is not seen
+            const own = sc * LS, large = ss(0.10, 0.20, own / (hero * sizeAt));
+            if (large > 0) {
+              const over = Math.max(((sx < 0 ? -sx : sx) - own) / (hero * sizeAt), ((sy < 0 ? -sy : sy) - own * 0.27) / (heroY * sizeAt));
+              sc *= 1 - part * large * (1 - ss(1, 1.5, over));
+            }
+          }
           if (depth > 3) {
             const qx2 = sx / (hero * 1.2 * sizeAt), qy2 = sy / (heroY * 1.6 * sizeAt), r2 = qx2 * qx2 + qy2 * qy2;
             if (part > 0 && r2 < 6.25 && depth < D + 8) {
