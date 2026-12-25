@@ -263,6 +263,126 @@ test('the torii in the lake and the moon keep clear of the logo, in every look, 
     }
   }
 });
+// ---------------------------------------------------------------- the way over the lake
+/** Where the lanterns lie: this far out (z) the camera is among them. */
+const AMONG = -16;
+/** A breakdown of `of` beats, `n` beats in, as the decks tell it. */
+function calm(n: number, of: number, over: Partial<Story> = {}): Story { return story('breakdown', Object.assign({ beatsIn: n, p: Math.min(1, n / of) }, over)); }
+test('a long breakdown goes somewhere: from the shore out over the lake, and its last third stands among the lanterns, whichever view it is in', function () {
+  for (let look = 0; look < 4; look++) {
+    const s = pinned(look), z: Record<number, number> = {};
+    play(s, 138, 64, 240 * 60 / 138, function (n) { return calm(n, 240); }, function (beat) { z[Math.floor(beat - 64)] = s.camera.position.z; });
+    assert.ok(z[15] > -11 && z[80] > -11, 'look ' + look + ', the first third is on the shore: ' + z[15] + ', ' + z[80]);
+    for (const b of [195, 215, 238]) assert.ok(z[b] < AMONG, 'look ' + look + ', beat ' + b + ' is among the lanterns: ' + z[b]);
+  }
+});
+test('a short breakdown stays on the shore, one of half the length gets half the way: nobody is rushed over the lake', function () {
+  for (const [of, least, most] of [[8, -11, 9], [32, -11, 9], [64, -16, 9], [128, -26, AMONG]] as Array<[number, number, number]>) {
+    const s = pinned();
+    let last: THREE.Vector3 | null = null, fastest = 0;
+    play(s, 138, 64, of * 60 / 138, function (n) { return calm(n, of); }, function () { if (last) fastest = Math.max(fastest, last.distanceTo(s.camera.position) * 60); last = s.camera.position.clone(); });
+    assert.ok(s.camera.position.z > least && s.camera.position.z < most, of + ' beats end at ' + s.camera.position.z);
+    assert.ok(fastest < 4, of + ' beats: ' + fastest + ' units a second');
+  }
+  // from the microphone nobody knows the end: it goes out all the same, and stays there
+  const mic = pinned();
+  play(mic, 138, 64, 260 * 60 / 138, function (n) { return story('breakdown', { beatsIn: n, p: 1 - Math.exp(-n / 32) }); });
+  assert.ok(mic.camera.position.z < AMONG, 'the microphone: ' + mic.camera.position.z);
+});
+test('p jumps back (a DJ loops, or goes back in the track) and forth: the camera turns round slowly, it never snaps', function () {
+  const jumps: Array<[string, (n: number) => number]> = [
+    ['a loop of 4 beats', function (n) { return n < 150 ? n : 146 + (n - 146) % 4; }],
+    ['a loop of 32 beats', function (n) { return n < 160 ? n : 128 + (n - 128) % 32; }],
+    ['back to its beginning', function (n) { return n < 200 ? n : n - 200; }],
+    ['on to its end', function (n) { return n < 20 ? n : 215 + (n - 20) * 0.1; }],
+  ];
+  for (const [name, at] of jumps) {
+    const s = pinned();
+    let last: THREE.Vector3 | null = null, was: THREE.Vector3 | null = null, fov = 0;
+    play(s, 174, 64, 280 * 60 / 174, function (n) { return calm(at(n), 240); }, function (beat) {
+      const p = s.camera.position.clone(), v = last ? p.clone().sub(last).multiplyScalar(60) : null;
+      if (v) assert.ok(v.length() < 5, name + ', beat ' + (beat - 64) + ': ' + v.length() + ' units a second');
+      if (v && was) assert.ok(v.distanceTo(was) < 0.12, name + ', beat ' + (beat - 64) + ': its speed changes in one frame, by ' + v.distanceTo(was));
+      if (last) assert.ok(Math.abs(s.camera.fov - fov) < 0.12, name + ': the lens');
+      last = p; was = v; fov = s.camera.fov;
+    });
+  }
+});
+test('the build begins where the breakdown has come to and stays there: among the lanterns as they lift, the word and the summit in the picture', function () {
+  for (const of of [16, 64, 96, 240]) for (const len of [8, 32]) {
+    const s = pinned();
+    const beat = play(s, 138, 64, of * 60 / 138, function (n) { return calm(n, of); });
+    const start = s.camera.position.z;
+    let last = s.camera.position.clone();
+    play(s, 138, beat + 0.04, len * 60 / 138, function (n) { return story('build', { beatsIn: n, p: Math.min(1, n / len), toDrop: len - n, source: 'decks', from: 'breakdown' }); }, function (b) {
+      const name = of + ' beats, then ' + len + ', beat ' + (b - beat).toFixed(1);
+      assert.ok(last.distanceTo(s.camera.position) < 0.35, name + ': the camera leaps ' + last.distanceTo(s.camera.position));
+      last = s.camera.position.clone();
+      const [l, r, lo, hi] = onScreen(s), w = (r - l) / 2, top = new THREE.Vector3(0, SUMMIT, CENTRE_Z).project(s.camera);
+      assert.ok(l > -0.98 && r < 0.98 && lo > -0.98 && hi < 0.98 && w > 0.17 && w < 0.42, name + ': the word at ' + [l, r, lo, hi].map(function (x) { return x.toFixed(2); }));
+      assert.ok(top.y < 0.93 && top.y > 0.2 && Math.abs(top.x) < 0.5, name + ': the summit at ' + top.x.toFixed(2) + ', ' + top.y.toFixed(2));
+      if (of === 240) assert.ok(s.camera.position.z < AMONG, name + ': still among the lanterns: ' + s.camera.position.z);
+    });
+    if (of === 240) assert.ok(start < AMONG);
+  }
+});
+test('a build that no long breakdown came before is as it was: it goes in over the lake by itself', function () {
+  const s = pinned();
+  s.update(frame(138, 200, 1 / 60, story('build', { beatsIn: 1, p: 0.03 })));
+  assert.ok(s.camera.position.z > -4, 'it begins on the shore: ' + s.camera.position.z);
+});
+test('a show that comes back in the last third of a breakdown is out on the lake at once', function () {
+  const back = pinned(), fresh = pinned(), f = frame(138, 900.25, 1 / 60, calm(220, 240));
+  play(back, 138, 16, 3, function (n) { return story('peak', { beatsIn: 40 + n }); });
+  back.update(f); fresh.update(f);
+  assert.ok(fresh.camera.position.z < AMONG, 'among the lanterns: ' + fresh.camera.position.z);
+  assert.deepEqual(back.camera.matrixWorld.toArray(), fresh.camera.matrixWorld.toArray());
+});
+test('the way over the lake is one way: no stall and no surge where the view changes in the middle of it, or where the build begins', function () {
+  for (const of of [64, 96, 128, 240]) for (let look = 0; look < 4; look++) {
+    const s = pinned(look), z: THREE.Vector3[] = [];
+    const over = function (beat: number): Partial<Frame> { return { variant: Math.floor(beat / 16) }; };
+    const keep = function (): void { z.push(s.camera.position.clone()); };
+    const beat = play(s, 138, 64, of * 60 / 138, function (n) { return calm(n, of); }, keep, over);
+    play(s, 138, beat + 0.038, 8 * 60 / 138, function (n) { return story('build', { beatsIn: n, p: n / 32, toDrop: 32 - n, source: 'decks', from: 'breakdown' }); }, keep, over);
+    // the change of its speed over a fifth of a second, from the eighth beat on
+    let worst = 0, at = 0;
+    for (let i = Math.round(8 * 60 / 138 * 60); i + 24 < z.length; i++) {
+      const v0 = z[i + 12].clone().sub(z[i]).multiplyScalar(5), v1 = z[i + 24].clone().sub(z[i + 12]).multiplyScalar(5), acc = v1.sub(v0).length() * 5;
+      if (acc > worst) { worst = acc; at = (i + 12) / 60 * 138 / 60; }
+    }
+    assert.ok(worst < 0.9, of + ' beats, view ' + look + ': ' + worst.toFixed(2) + ' units a second, a second, at beat ' + at.toFixed(1));
+  }
+});
+test('a DJ loops the build: the camera goes back as slowly as over the lake, it does not rush', function () {
+  for (const before of [0, 240]) for (const loop of [8, 32]) {
+    const s = pinned();
+    let beat = 64, last: THREE.Vector3 | null = null;
+    if (before) beat = play(s, 138, beat, before * 60 / 138, function (n) { return calm(n, before); });
+    play(s, 138, beat + 0.04, 100 * 60 / 138, function (n) { const b = n < 31 ? n : 31 - loop + (n - 31) % loop; return story('build', { beatsIn: b, p: b / 32, toDrop: 32 - b, source: 'decks', from: 'breakdown' }); }, function (b) {
+      if (last && b - beat > 12) assert.ok(last.distanceTo(s.camera.position) * 60 < 5, 'a loop of ' + loop + ' after ' + before + ', beat ' + (b - beat).toFixed(1) + ': ' + last.distanceTo(s.camera.position) * 60 + ' units a second');
+      last = s.camera.position.clone();
+    });
+  }
+});
+/** The lanterns' mesh. */
+function lanterns(): THREE.Mesh {
+  let mesh: THREE.Mesh | null = null;
+  pinned().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms && m.uniforms.uLamp) mesh = o as THREE.Mesh; });
+  assert.ok(mesh, 'the lanterns are there');
+  return mesh!;
+}
+test('the lanterns: dark before the lens would cut them, drawn from the far shore to us, and upside down in the water', function () {
+  const vs = (lanterns().material as THREE.ShaderMaterial).vertexShader;
+  const cut = /-v\.z > ([\d.]+)/.exec(vs), fade = /smoothstep\(([\d.]+), ([\d.]+), -v\.z\)/.exec(vs);
+  assert.ok(cut && fade, 'the cut and the fade are there');
+  assert.ok(Number(fade![1]) >= Number(cut![1]) && Number(fade![2]) > Number(fade![1]) + 1, 'dark before it is cut: ' + fade![0] + ', cut at ' + cut![1]);
+  const seed = lanterns().geometry.getAttribute('aSeed');
+  for (let i = 1; i < seed.count; i++) assert.ok(seed.getY(i) <= seed.getY(i - 1), 'lantern ' + i + ' lies before the one drawn ahead of it');
+  // the mirror's camera hangs head down under the water: what faces the camera must be turned with it
+  assert.match(vs, /sign\(viewMatrix\[1\]\[1\]\)/);
+});
+
 test('at the drop the logo stands over the summit and is wider than the mountain that is seen', function () {
   const s = pinned();
   play(s, 140, 64, 5, function (n, i) { return story('drop', { beatsIn: n, p: n / 16, entered: i === 0 }); });
