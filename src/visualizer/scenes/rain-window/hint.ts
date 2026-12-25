@@ -73,9 +73,9 @@ void main() {
   c += (round_ * 0.70 + vec3(0.020, 0.025, 0.032)) * rim * smoothstep(0.35, -0.85, up);                 // its lower one holds the light of all there is
   vec2 s = p - vec2(-0.30, 0.40);
   c += (round_ * 1.4 + vec3(0.07, 0.077, 0.09)) * smoothstep(0.20, 0.04, length(s * vec2(1.0, 1.6)));   // a window's worth of it as a spark
-  // the lightning stands in every drop, small
+  // the lit sky stands in every drop, upside down as all else, and where the strike is a point of it
   vec2 l = unit(uStorm.yz - vC.xy);
-  c += vec3(0.66, 0.78, 1.0) * uStorm.x * (0.10 + 0.85 * smoothstep(0.30, 0.0, length(p + l * 0.62)) + 0.55 * rim * max(dot(way, -l), 0.0));
+  c += vec3(0.66, 0.78, 1.0) * uStorm.x * (0.012 + 0.20 * smoothstep(0.15, -0.95, p.y) + 0.85 * smoothstep(0.28, 0.0, length(p + l * 0.62)) + 0.60 * rim * max(dot(way, -l), 0.0));
   // (the ring bends what is behind it, and shines a little)
   vec2 n = unit(vQ) * sign(r_ - ringAt);
   vec3 wet = behind(gl_FragCoord.xy / uHintRes - n * asp * 0.012, 1.0) * 1.10 + round_ * 0.10 + vec3(0.012, 0.014, 0.018);
@@ -219,12 +219,13 @@ export class RainHint implements Hint {
     const s = { uStorm: this.uStorm };
     const streaks = quads(STREAKS, {});
     streaks.instanceCount = STREAKS;
-    this.bolt = mesh(this.boltGeo, hintMaterial(BOLT_VS, BOLT_FS, s), 1);
-    this.leaf = mesh(leafSheet(4, 8), hintMaterial(LEAF_VS, LEAF_FS, Object.assign({ uLeafIs: this.uLeafIs, uLeafTurn: this.uLeafTurn }, s, leafUniforms(kit))), 3);
+    // from the back: the wet tracks (the lightning's light lies over them too), the light and the mist, the bolt, the rain, a leaf, the drops
+    this.bolt = mesh(this.boltGeo, hintMaterial(BOLT_VS, BOLT_FS, s), 2);
+    this.leaf = mesh(leafSheet(4, 8), hintMaterial(LEAF_VS, LEAF_FS, Object.assign({ uLeafIs: this.uLeafIs, uLeafTurn: this.uLeafTurn }, s, leafUniforms(kit))), 4);
     const air = hintQuad(AIR_FS, s);
-    air.renderOrder = 0;
-    this.scene.add(air, this.bolt, mesh(streaks, hintMaterial(RAIN_VS, RAIN_FS, s), 2), this.leaf,
-      mesh(this.trackGeo, hintMaterial(TRACK_VS, TRACK_FS), 4), mesh(this.dropGeo, hintMaterial(DROP_VS, DROP_FS, s), 5));
+    air.renderOrder = 1;
+    this.scene.add(mesh(this.trackGeo, hintMaterial(TRACK_VS, TRACK_FS), 0), air, this.bolt, mesh(streaks, hintMaterial(RAIN_VS, RAIN_FS, s), 3), this.leaf,
+      mesh(this.dropGeo, hintMaterial(DROP_VS, DROP_FS, s), 5));
     this.enter();
   }
 

@@ -150,7 +150,8 @@ const H = {
   uHintA: U.uColA, uHintB: U.uColB, uHintC: U.uColC,
 };
 
-function feed(f: HintFrame): void {
+/** Hands a hint's frame to its shaders. */
+export function feed(f: HintFrame): void {
   H.uHint.value = f.level;
   H.uHintT.value = f.t;
   H.uHintBeats.value = f.beats;
