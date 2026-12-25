@@ -131,6 +131,12 @@ export interface Scene {
   moves?: Moves;
   /** Its own story, once it has one. Left out: the page tells the plain story over it (plain.ts). */
   story?: OwnStory;
+  /**
+   * Fetches the files the scene is made of (left out: it is made of none). The page calls it once, as soon as the scenes
+   * are built, and draws no frame of the scene before it has ended; when it fails the scene is left out of the show, and
+   * the opening page says so (warmup.ts).
+   */
+  load?(): Promise<void>;
   enter(): void;
   update(f: Frame): void;
   resize(w: number, h: number): void;

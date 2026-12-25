@@ -299,10 +299,11 @@ interface Stage {
   window.addEventListener('mousedown', function (e) { if (e.button === 1) input({ type: 'aux' }, e); });
   window.addEventListener('wheel', function (e) { if (e.ctrlKey) input({ type: 'zoom' }, e); }, { passive: false });
   document.body.classList.add('nocursor');
-  // The intro fades by itself, 12 seconds after the scenes are ready, so an unattended screen never sits on it
+  // The intro fades by itself, 12 seconds after the scenes are ready, so an unattended screen never sits on it; when it
+  // says that a scene will not play it stands until the show is started
   let fading = false;
   function introFades(): void {
-    if (fading || (stage && !stage.readiness().done)) return;
+    if (fading || (stage && (!stage.readiness().done || stage.readiness().left.length))) return;
     fading = true;
     setTimeout(function () { intro.classList.add('gone'); }, 12000);
   }

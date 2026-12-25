@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPILE_WAIT, drawWhole, graphsOf, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
+import { COMPILE_WAIT, drawWhole, graphsOf, LOAD_WAIT, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
 import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
 import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
@@ -424,19 +424,20 @@ for (const row of SHOW_ROWS) {
   });
 }
 
-interface TextRow { name: string; done: boolean; ready: number; dropped: number; total: number; asked: boolean; text: string }
+interface TextRow { name: string; done: boolean; ready: number; dropped: number; total: number; fetching?: string[]; left?: string[]; asked: boolean; text: string }
 const TEXT_ROWS: TextRow[] = [
   { name: 'while it works', done: false, ready: 7, dropped: 0, total: 22, asked: false, text: 'getting scenes ready: 7 of 22' },
   { name: 'a dropped scene counts as dealt with', done: false, ready: 6, dropped: 1, total: 22, asked: false, text: 'getting scenes ready: 7 of 22' },
   { name: 'after a click', done: false, ready: 3, dropped: 0, total: 12, asked: true, text: 'getting scenes ready: 3 of 12 · the show starts when they are' },
   { name: 'ready', done: true, ready: 12, dropped: 0, total: 12, asked: false, text: '12 scenes ready' },
-  { name: 'ready, one left out', done: true, ready: 11, dropped: 1, total: 12, asked: false, text: '11 scenes ready · 1 left out: it would not run' },
-  { name: 'ready, two left out', done: true, ready: 10, dropped: 2, total: 12, asked: false, text: '10 scenes ready · 2 left out: they would not run' },
+  { name: 'ready, one left out', done: true, ready: 11, dropped: 1, total: 12, left: ['b (it would not run)'], asked: false, text: '11 scenes ready · WILL NOT PLAY: b (it would not run) · reload the page to try again' },
+  { name: 'ready, two left out', done: true, ready: 10, dropped: 2, total: 12, left: ['b (it would not run)', 'c (its files could not be had)'], asked: false, text: '10 scenes ready · WILL NOT PLAY: b (it would not run), c (its files could not be had) · reload the page to try again' },
+  { name: 'one still being fetched', done: false, ready: 11, dropped: 0, total: 12, fetching: ['c'], asked: true, text: 'getting scenes ready: 11 of 12 · fetching c · the show starts when they are' },
   { name: 'one scene', done: true, ready: 1, dropped: 0, total: 1, asked: false, text: '1 scene ready' },
 ];
 for (const row of TEXT_ROWS) {
   test('the setup says: ' + row.name, function () {
-    assert.equal(readyText(row, row.asked), row.text);
+    assert.equal(readyText(Object.assign({ fetching: [], left: [] }, row), row.asked), row.text);
   });
 }
 
@@ -491,4 +492,86 @@ test('a page element the page file lacks is a stand-in: the frame loop reads and
     e.textContent = 'x'; e.hidden = !e.hidden; e.style.display = 'none'; e.classList.add('gone');
     assert.equal(e.textContent, 'x');
   }
+});
+
+// ---- A scene made of files (Scene.load)
+interface Files { s: Scene; calls: number; come(): void; fail(): void }
+function withFiles(name: string): Files {
+  const o = { s: scene(name), calls: 0, come: function () { /* */ }, fail: function () { /* */ } };
+  o.s.load = function () { o.calls++; return new Promise<void>(function (yes, no) { o.come = yes; o.fail = function () { no(new Error('404')); }; }); };
+  return o;
+}
+/** A round played by hand: step(frames) steps on and lets what was promised come true. */
+function byHand(ss: Scene[]): { w: Warmup; log: string[]; drops: string[]; step(n: number, dt?: number): Promise<void> } {
+  const w = new Warmup({ scenes: ss }), log: string[] = [], drops: string[] = [];
+  let t = 0;
+  const gpu: WarmGpu = {
+    compile: function (s) { log.push('compile ' + s.name); }, compiled: function () { return true; }, draw: function (s) { log.push('draw ' + s.name); return true; },
+    shared: function () { log.push('shared'); }, drop: function (s) { drops.push(s.name); },
+  };
+  return { w, log, drops, step: async function (n: number, dt = 1 / 60): Promise<void> { for (let i = 0; i < n; i++) { w.step(t, gpu); t += dt; await Promise.resolve(); await Promise.resolve(); } } };
+}
+
+test('warm-up: a scene made of files is not touched before they are all in, and the show does not open without it', async function () {
+  const b = withFiles('b'), r = byHand([scene('a'), b.s, scene('c')]);
+  await r.step(200);
+  assert.deepEqual(r.log, ['compile a', 'compile c', 'draw a', 'draw c']);
+  assert.equal(r.w.done, false);
+  assert.deepEqual(r.w.fetching, ['b']);
+  b.come();
+  await r.step(6);
+  assert.deepEqual(r.log.slice(4), ['compile b', 'draw b', 'shared']);
+  assert.ok(r.w.done && r.w.ready === 3 && r.w.dropped === 0 && !r.w.fetching.length && !r.w.left.length);
+  assert.equal(b.calls, 1, 'fetched once');
+});
+
+test('warm-up: a scene whose files cannot be had is left out, it alone, and is named', async function () {
+  const b = withFiles('b'), r = byHand([scene('a'), b.s, scene('c')]);
+  await r.step(3);
+  b.fail();
+  await r.step(6);
+  assert.deepEqual(r.log, ['compile a', 'compile c', 'draw a', 'draw c', 'shared']);
+  assert.deepEqual(r.drops, ['b']);
+  assert.ok(r.w.done && r.w.ready === 2 && r.w.dropped === 1);
+  assert.deepEqual(r.w.left, ['b (its files could not be had)']);
+});
+
+test('warm-up: files that never come hold the show up for LOAD_WAIT and no longer, and coming after that they change nothing', async function () {
+  const b = withFiles('b'), r = byHand([scene('a'), b.s]);
+  await r.step(LOAD_WAIT, 0.98);
+  assert.equal(r.w.done, false);
+  await r.step(4, 1);
+  assert.ok(r.w.done);
+  assert.deepEqual(r.drops, ['b']);
+  b.come();
+  await r.step(5);
+  assert.deepEqual(r.log, ['compile a', 'draw a', 'shared']);
+});
+
+test('warm-up: files that come late still leave the scene its time to compile', async function () {
+  const b = withFiles('b'), w = new Warmup({ scenes: [b.s] }), log: string[] = [];
+  let compiledAt = Infinity;
+  const gpu: WarmGpu = { compile: function () { log.push('compile'); }, compiled: function () { return compiledAt <= 0; }, draw: function () { log.push('draw'); return true; }, shared: function () { /* */ }, drop: function () { log.push('drop'); } };
+  w.step(0, gpu);
+  b.come();
+  await Promise.resolve(); await Promise.resolve();
+  w.step(COMPILE_WAIT + 5, gpu); w.step(COMPILE_WAIT + 6, gpu); w.step(COMPILE_WAIT + 7, gpu);
+  assert.deepEqual(log, ['compile'], 'it is still compiling: not drawn, though the round is old');
+  compiledAt = 0;
+  w.step(COMPILE_WAIT + 8, gpu);
+  assert.deepEqual(log, ['compile', 'draw']);
+});
+
+test('warm-up: a restored GPU context makes every scene ready again and fetches nothing twice; one that was lost stays out', async function () {
+  const a = withFiles('a'), b = withFiles('b'), r = byHand([a.s, b.s]);
+  await r.step(1);
+  a.come(); b.fail();
+  await r.step(6);
+  assert.ok(r.w.done);
+  r.log.length = r.drops.length = 0;
+  r.w.reset();
+  await r.step(6);
+  assert.deepEqual(r.log, ['compile a', 'draw a', 'shared']);
+  assert.deepEqual(r.drops, ['b']);
+  assert.ok(r.w.done && a.calls === 1 && b.calls === 1);
 });
