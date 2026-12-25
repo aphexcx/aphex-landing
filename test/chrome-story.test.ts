@@ -229,6 +229,38 @@ test('through the floor: the lip of chrome sweeps over the horizon without a jum
   });
 });
 
+test('through the floor: the hall itself does not jump on the frame that turns over', function () {
+  // a place on the screen shows a point over the floor before the turn, and after it that point's mirror image
+  const row = function (h: Hero, y: number, z: number): number {
+    h.camera.updateMatrixWorld();
+    return new THREE.Vector3(0, FLOOR_Y + y * inside(h).S.uSide.value, z).project(h.camera).y;
+  };
+  const jumps: string[] = [];
+  (['groove', 'peak', 'intro', 'outro'] as Chapter[]).forEach(function (high) {
+    (['breakdown', 'build'] as Chapter[]).forEach(function (low) {
+      [false, true].forEach(function (up) {
+        for (let seed = 0; seed < 4; seed++) {
+          const h = make(seed), p = new Player(h), I = inside(h);
+          p.play(up ? low : high, 9.4, undefined, 32);
+          const rows: number[][] = [];
+          let turn = -1, side = I.S.uSide.value;
+          for (let k = 0; k < 220; k++) {
+            h.update(p.frame(up ? high : low, k * 138 / 3600, 0.3));
+            rows.push([row(h, 0, 0), row(h, 2 * (up ? -1 : 1), 5), row(h, -1, -20)]);
+            if (I.S.uSide.value !== side) { turn = k; side = I.S.uSide.value; }
+          }
+          [0, 1, 2].forEach(function (i) {
+            const step = function (k: number): number { return rows[k][i] - rows[k - 1][i]; };
+            const off = Math.abs(step(turn) - (step(turn - 1) + step(turn + 1)) / 2) * 540;
+            if (off > 1.5) jumps.push((up ? low + ' to ' + high : high + ' to ' + low) + ', look ' + seed + ', point ' + i + ': ' + off.toFixed(1) + ' lines of 1080');
+          });
+        }
+      });
+    });
+  });
+  assert.deepEqual(jumps, []);
+});
+
 test('the logo is upright, reads from left to right and is whole on the screen in every chapter: small in the story, as wide as the screen on the drop', function () {
   const widths: { [c: string]: [number, number] } = { intro: [0.24, 0.38], groove: [0.24, 0.38], breakdown: [0.26, 0.42], drop: [0.8, 0.98], peak: [0.6, 0.82], outro: [0.3, 0.46] };
   CHAPTERS.forEach(function (c) {
@@ -324,6 +356,26 @@ test('eight loops of the last two beats, a step out, then the drop: the breath s
     for (let k = 0; k < loops * 52; k++) { const inn = 62 + (k % 52) / 26; h.update(p.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn })); }
     for (let k = 0; k < 104; k++) { const inn = 60 + k / 26; h.update(p.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn })); }
     assert.ok(I.breath > 0.9, loops + ' loops: the breath before the drop is ' + I.breath.toFixed(2));
+  });
+});
+
+test('the last beats before a drop, looped: the breath is held once, and the light does not dip again on any pass', function () {
+  // (a loop is never cut on the very beat: it begins on it, or up to a fifth of a beat early or late)
+  [120, 128, 140].forEach(function (bpm) {
+    [[2, 0], [2, 0.08], [2, 0.19], [2, -0.1], [1, 0.1], [3, 0], [3, 0.1]].forEach(function (loop) {
+      const len = loop[0], early = loop[1], from = 64 - len - early;
+      const h = make(), p = new Player(h, bpm), I = inside(h), what = bpm + ' BPM, a loop of ' + len + ' begun ' + early + ' beats early';
+      p.play('build', from, undefined, 64, function (inn) { return { toDrop: 64 - inn }; });
+      let held = 0, dip = 0;
+      const start = p.beat;
+      while (p.beat - start < 24) {
+        const gone = p.beat - start, inn = from + gone % len;
+        h.update(p.frame('build', inn, inn / 64, 1 / 60, { toDrop: 64 - inn }));
+        if (gone < 3) held = Math.max(held, I.breath); else if (gone > 8) dip = Math.max(dip, I.breath);
+      }
+      assert.ok(held > 0.9, what + ': it is held the first time: ' + held.toFixed(2));
+      assert.ok(dip < 0.02, what + ': the light dips by ' + (95 * dip).toFixed(0) + '% on a later pass');
+    });
   });
 });
 

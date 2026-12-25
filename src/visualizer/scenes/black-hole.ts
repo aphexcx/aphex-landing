@@ -1102,6 +1102,18 @@ const PEAKS: Shot[] = [
   { elev: 0.36, roll: -0.45, dist: 13, fov: 60, aim: 0.4, aimX: 0.8 },
 ];
 
+// The breakdown's way (`at`: 0..1 of it): low in to the disk, through it, along its underside among the rocks, in to the
+// inner rim where the shadow fills the picture, then up high, the whole spiral below, and down to where the build begins.
+// (It looks a little over the hole: the inscription round it must stand clear of the picture's top edge.)
+const WAY: Array<Shot & { at: number }> = [
+  { at: 0.00, elev: 0.15, roll: -0.05, dist: 18, fov: 52, aim: 0.8, aimX: -0.6 },
+  { at: 0.20, elev: 0.11, roll: -0.14, dist: 10.5, fov: 64, aim: 0.9, aimX: 1.6 },
+  { at: 0.48, elev: -0.20, roll: 0.16, dist: 12, fov: 67, aim: 0.8, aimX: -1.6 },
+  { at: 0.72, elev: -0.07, roll: -0.10, dist: 6.9, fov: 84, aim: 1.0, aimX: 0.6 },
+  { at: 0.92, elev: 0.68, roll: 0.34, dist: 14, fov: 62, aim: 0.5, aimX: 0 },
+  { at: 1.00, elev: 0.50, roll: 0.32, dist: 16, fov: 60, aim: 0.4, aimX: 0 },
+];
+
 const SIGN_DEPTH = 18;  // how far behind the hole the sign hangs
 // The reference's disk temperature for its settings (10^7 solar masses, accretion 5e-4 Eddington, spin 0.99)
 const DISK_ARG = 1.0361e20;
@@ -1222,6 +1234,7 @@ export class Hole {
     uOldF: { value: new THREE.Vector3() }, uOldTanH: { value: 0.38 },
   };
   private lastT = Infinity;
+  private lastFrame = -Infinity;
   private last: Chapter | null = null; // the chapter of the frame before
   private az = 1.66;
   private cam = { elev: new Glide(0.14), roll: new Glide(0.42), dist: new Glide(Math.log(22)), fov: new Glide(42), aim: new Glide(0.8), aimX: new Glide(-0.6) };
@@ -1280,11 +1293,20 @@ export class Hole {
       w.fall = lerp(0.4, 0.1, k);
       w.dust = 0.7;
     } else if (s.chapter === 'breakdown') {
-      // down into the disk, and afloat in it: slowly round the hole among the dust and the rocks
-      const sw = Math.sin(b * Math.PI / 24), sw2 = Math.sin(b * Math.PI / 38 + 1);
-      shot({ elev: 0.115 + 0.055 * Math.cos(b * Math.PI / 24), roll: -0.12 + 0.12 * sw2, dist: 10.5 + 1.3 * sw2, fov: 64, aim: 0.9, aimX: 2.2 * sw });
+      // down into the disk, and afloat in it: slowly round the hole among the dust and the rocks. A long one goes a way
+      // (its shots by p, so that its end is a place its beginning was not); a short one has no time for it, and sways over
+      // the disk. From the microphone nobody knows the length: as long as p makes it, 40 beats at first
+      const len = s.beatsLeft !== null ? b + s.beatsLeft : p > 0.02 ? b / p : 40;
+      const far = ease((len - 16) / 48), sw = Math.sin(b * Math.PI / 24), sw2 = Math.sin(b * Math.PI / 38 + 1);
+      let i = 1;
+      while (i < WAY.length - 1 && p > WAY[i].at) i++;
+      const from = WAY[i - 1], to = WAY[i], x = (p - from.at) / (to.at - from.at);
+      const go = function (k: keyof Shot, sway: number, here: number): number { return lerp(here, lerp(from[k], to[k], x) + 0.4 * sway, far); };
+      shot({ elev: go('elev', 0, 0.115 + 0.055 * Math.cos(b * Math.PI / 24)), roll: go('roll', 0.12 * sw2, -0.12 + 0.12 * sw2), dist: go('dist', 1.3 * sw2, 10.5 + 1.3 * sw2),
+        fov: go('fov', 0, 64), aim: go('aim', 0, 0.9), aimX: go('aimX', 2.2 * sw, 2.2 * sw) });
+      const under = far * ease(1 - Math.abs(p - 0.5) / 0.3), rim = far * ease(1 - Math.abs(p - 0.75) / 0.2);
       w.tau = 3.8; w.spin = 0.030; w.keep = 0.72; w.shutter = 0.8;
-      w.dust = 1.25; w.rocks = 0.55; w.crown = 0.5; w.crownSize = 0.5; w.nebula = 0.9; w.hot = 0.75; w.rush = 0.55; w.fall = 0.12; w.bright = 0.5;
+      w.dust = 1.25; w.rocks = 0.55 + 0.35 * under; w.crown = 0.5; w.crownSize = 0.5; w.nebula = 0.9 - 0.35 * under; w.hot = 0.75 + 0.35 * rim; w.rush = 0.55; w.fall = 0.12 + 0.2 * rim; w.bright = 0.5;
     } else if (s.chapter === 'build') {
       // round and round, faster and nearer; a star comes too close and is torn apart
       const k = p * p;
@@ -1328,10 +1350,11 @@ export class Hole {
     const db = dt * Math.max(0, a.bpm || 0) / 60; // this frame in beats
     const int = clamp01(a.intensity);
     this.keepOld();
-    const fresh = f.t < this.lastT; // a fresh entry
-    // Unseen until now: its first frame, or frames went by without it (its clock ran on further than this frame's step).
-    // Where its move stands does not say so: an entrance under the star is lit at its very beginning
-    const unseen = fresh || f.t - this.lastT > 1.5 * f.dt + 0.001;
+    // Unseen until now: its first frame, or frames of the page went by without it. Where its move stands does not say
+    // so (an entrance under the star is lit at its very beginning), and time does not (the page may have stood still)
+    const n = f.frame ?? this.lastFrame + 1, unseen = n - this.lastFrame > 1;
+    this.lastFrame = n;
+    const fresh = f.t < this.lastT || (unseen && f.t === this.lastT); // a fresh entry (also after a visit of one frame)
     this.lastT = f.t;
     const turned = fresh || s.chapter !== this.last; // a new chapter, by whatever way the music came to it
     // A drop bursts as it begins. A loop on its first beats does not burst again within two seconds: it would strobe
@@ -1399,7 +1422,7 @@ export class Hole {
     // darkness of its own at all: the page's hand-over brings the star, and its story is short
     // (a move that began under the star stays so to its end, also past the explosion). What the next move is, is settled
     // where no change of it can be seen: at rest, and when the scene was unseen
-    if (unseen || fall <= 0) this.bare = star;
+    if (fresh || unseen || fall <= 0) this.bare = star;
     const lightOnly = this.bare;
     const fk = lightOnly ? 0 : f.moment === 'drop' ? fall * fall : fall * fall * (3 - 2 * fall);
     // Everything it draws, and Buffer A's history, goes out over the last 30 % of the fall, as the shadow takes the

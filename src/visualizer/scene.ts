@@ -35,6 +35,13 @@ export interface Frame {
   beats: number;  // beats since this scene started (continuous)
   travel: number; // like beats, but slows right down in breakdowns: use for motion
   dt: number;
+  /**
+   * The page's own count of its frames. A scene is updated only on frames it is seen on, so a step of more than 1
+   * says that it was not seen on the frame before (t and dt do not: a page that stood still clamps dt, not t). Two
+   * lines tell it: `const n = f.frame ?? this.lastFrame + 1, unseen = n - this.lastFrame > 1; this.lastFrame = n;`
+   * with `lastFrame = -Infinity` in a new scene. Left out: the frame after the last (the warm-up, a test).
+   */
+  frame?: number;
   colors: Colors;
   variant: number; // bumps every phrase; scenes use it to change camera etc.
   /** The chapter of the track's story this scene is in, how far through it, and what comes next (story.ts). */

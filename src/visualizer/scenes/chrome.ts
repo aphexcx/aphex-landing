@@ -249,6 +249,7 @@ const float SHAFT_CELLS = ${f(SHAFT_CELLS)};
 const float BALL_CELLS = ${f(BALL_CELLS)};
 const float LOGO_HD = ${f(DEPTH / 2 + 0.07)};   // half the logo's depth, bevel included (logo space)
 uniform vec2 uPx;                    // the size in pixels of the picture being drawn (the mirror's is smaller)
+uniform float uFoot;                 // what is made as wide as a pixel is made this much of it: 1, but in the mirror's picture as the surface clears a pixel of the page
 uniform vec3 uR0, uR1, uR2;          // routed palette: ring, lasers, gates/floor
 uniform vec4 uLv;                    // how much light: hall (gates, floor lines, fins), ring, studio, haze
 uniform vec3 uAir;                   // how thick the air is; the wave of light that runs down the hall on the beat; how far up the walls the light has climbed
@@ -589,6 +590,7 @@ vec3 traceWorld(vec3 p, vec3 rd, float rough) {
 // shaders only: it samples a blurred mip level.)
 const AURA = /* glsl */ `
 uniform sampler2D uSdf;
+uniform float uInMirror, uThrough;   // 1 while the picture the floor mirrors is drawn; how far the surface has cleared (1 as the camera goes through it)
 // Distance to the logo's outline in object units (negative inside), right
 // everywhere in the plane: the field is read only inside its texture (the A
 // and the X touch its edges, so a lookup past them would smear the edge's
@@ -600,7 +602,7 @@ float logoDist(vec2 o) {
   float d = (texture2D(uSdf, uv).r - 0.5) * 0.25;     // +-0.125 logo units
   return (d + length(p - pc)) * 5.0;
 }
-float logoAura(vec3 ro, vec3 rd) {
+float auraOf(vec3 ro, vec3 rd) {
   vec3 o = (uLogoInv * vec4(ro, 1.0)).xyz;
   vec3 d = mat3(uLogoInv) * rd;
   if (abs(d.z) < 1e-4) return 0.0;
@@ -608,6 +610,12 @@ float logoAura(vec3 ro, vec3 rd) {
   if (t <= 0.0) return 0.0;
   // a soft halo in the letters' own shape, gone half a unit out
   return 1.0 - smoothstep(-0.05, 0.55, logoDist((o + d * t).xy));
+}
+float logoAura(vec3 ro, vec3 rd) {
+  float a = auraOf(ro, rd);
+  // (in the floor's mirror, as the surface clears: that of the half past it, which is there turned over)
+  if (uInMirror * uThrough > 0.0) a = mix(a, auraOf(vec3(ro.x, 2.0 * FLOOR_Y - ro.y, ro.z), vec3(rd.x, -rd.y, rd.z)), uThrough);
+  return a;
 }
 // The logo as other chrome sees it: its letters, lit, where the ray meets their plane.
 vec3 logoSeen(vec3 ro, vec3 rd) {
@@ -663,7 +671,7 @@ const FLOOR_FS = /* glsl */ `
 uniform sampler2D uRefl;
 uniform vec4 uRip[NRIP];             // x, z, age in seconds, strength
 uniform float uChop, uSide;          // how restless the surface is; 1, or -1 under the floor
-uniform float uThrough;              // 1 as the camera goes through it: then it is a perfect mirror, so the two halves of the picture are alike and can change places
+// (as the camera goes through it, uThrough 1, it is a perfect mirror, so the two halves of the picture are alike and can change places)
 varying vec3 vW;
 void main() {
   vec3 p = vW;
@@ -704,7 +712,7 @@ void main() {
   vec2 uv = gl_FragCoord.xy / uPx + nv.xy * vec2(0.22, 0.30 * uSide) * (1.0 - 0.6 * fres);
   float rough = ((1.0 - gloss) * 3.0 + clamp(length(n) * 2.0, 0.0, 1.6)) * (1.0 - uThrough);
   vec3 m = vec3(0.0);
-  for (int i = 0; i < 3; i++) m += textureLod(uRefl, clamp(uv + vec2(0.0, (float(i) - 1.0) * 0.0016 * (1.0 + rough)), 0.001, 0.999), rough).rgb;
+  for (int i = 0; i < 3; i++) m += textureLod(uRefl, clamp(uv + vec2(0.0, (float(i) - 1.0) * 0.0016 * (1.0 + rough) * (1.0 - uThrough)), 0.001, 0.999), rough).rgb;
   m = min(m / 3.0, vec3(12.0));
   vec3 em = floorEmit(p, px) * (1.0 - liquid * 0.45);
   if (uSink.x > 0.0) {
@@ -721,50 +729,54 @@ void main() {
     em += mix(uR0, uR2, 0.4) * net * 0.10 * liquid * exp(-dist * 0.05) * uLv.w;
   }
   vec3 c = m * refl + (vec3(0.004) + uR2 * 0.002 + em) * (1.0 - uThrough);
-  gl_FragColor = vec4(mix(c, hazeCol() * 1.12, fogAmt(dist)), 1.0);
+  // (as a perfect mirror it has no haze of its own: what it shows has its haze already)
+  gl_FragColor = vec4(mix(c, hazeCol() * 1.12, fogAmt(dist) * (1.0 - uThrough)), 1.0);
 }`;
 
 // The chrome itself.
 const LOGO_VS = /* glsl */ `
-uniform float uPast, uThrough;
+uniform float uPast, uThrough;       // (see LOGO_FS)
 varying vec3 vW, vN, vO, vON, vTx, vTy;
 void main() {
   vO = position;
   vON = normal;
   vec4 w = modelMatrix * vec4(position, 1.0);
-  vW = w.xyz;
   mat3 m = mat3(modelMatrix);
   vN = m * normal;
   vTx = m * vec3(1.0, 0.0, 0.0);
   vTy = m * vec3(0.0, 1.0, 0.0);
-  gl_Position = projectionMatrix * viewMatrix * w;
   if (uPast > 0.5) {
-    // the half past the surface: nothing while the surface is a mirror; else over the floor that lies before it (its
-    // own near and far kept in order)
-    if (uThrough < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    else gl_Position.z = mix(-gl_Position.w, gl_Position.z, 0.02);
+    // the half past the surface, turned over at it, as all of the hall is in the floor's mirror: there it stands among
+    // the lasers and the beads at its true depth, and the mirror shows it where it is
+    w.y = 2.0 * FLOOR_Y - w.y;
+    vN.y = -vN.y; vTx.y = -vTx.y; vTy.y = -vTy.y;
   }
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+  if (uPast > 0.5 && uThrough <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 const LOGO_FS = /* glsl */ `
 uniform float uRim, uTile, uHeat;
-uniform float uMirror, uInMirror;    // in the picture the floor mirrors: how much darker the logo is there; 1 while that picture is drawn
-uniform float uPast, uThrough;       // 1: this is the half past the surface; how much of it is seen through it, in place of a mirror image
+uniform float uMirror;               // in the picture the floor mirrors: how much darker the logo is there
+uniform float uPast;                 // 1: this is the half past the surface, drawn in that picture only
+uniform float uLogoH;
 uniform vec2 uBall;                  // the mirror ball's turn; how much of it is there
 uniform vec3 uLightP[3];
 uniform vec3 uLightC[3];
 varying vec3 vW, vN, vO, vON, vTx, vTy;
 
 void main() {
-  // each half on its own side of the mirror; the near one's mirror image dissolves as the far one comes through
+  // only what is over the floor. In the floor's mirror the surface clears from the waterline on, and as far as it has
+  // cleared the half past it is there in place of the mirror image. Every point is one or the other, whole: nothing is
+  // half clear, so both keep their true depth
   bool past = uPast > 0.5;
-  if (past ? vW.y >= FLOOR_Y : vW.y < FLOOR_Y) discard;
-  if (uInMirror * uThrough > 0.0 && hash21(gl_FragCoord.xy) < uThrough) discard;
-  // the far half stands in the same hall turned over: it is lit as it will be when the picture turns over
-  vec3 flipY = vec3(1.0, past ? -1.0 : 1.0, 1.0);
-  vec3 P = vec3(vW.x, past ? 2.0 * FLOOR_Y - vW.y : vW.y, vW.z);
-  vec3 N = normalize(vN) * flipY;
-  vec3 V = normalize(cameraPosition - vW) * flipY;
+  float up = vW.y - FLOOR_Y;
+  if (up < 0.0) discard;
+  if (uInMirror > 0.5 && past != (up < uThrough * (1.4 * uLogoS + abs(uLogoH)))) discard;
+  vec3 P = vW;
+  vec3 N = normalize(vN);
+  vec3 V = normalize(cameraPosition - vW);
   float capness = smoothstep(0.6, 0.95, abs(vON.z));
   vec3 emit = vec3(0.0);
   float rough = 0.02;
@@ -776,7 +788,7 @@ void main() {
     float e = 0.012;
     vec2 g = vec2(logoDist(vO.xy + vec2(e, 0.0)) - logoDist(vO.xy - vec2(e, 0.0)),
                   logoDist(vO.xy + vec2(0.0, e)) - logoDist(vO.xy - vec2(0.0, e))) / (2.0 * e);
-    vec3 tx = normalize(vTx) * flipY, ty = normalize(vTy) * flipY;
+    vec3 tx = normalize(vTx), ty = normalize(vTy);
     if (uTile > 0.0 && vON.z > 0.0) {
       // the letters as windows on a turning mirror ball: its tiles run through them, each a small flat mirror
       vec2 ang = vec2(vO.x / 5.4 + uBall.x, vO.y / 5.4) * (BALL_CELLS / TAU);
@@ -786,7 +798,7 @@ void main() {
       float h1 = hash21(cell), h2 = hash21(cell + 17.3);
       vec2 tn = sin(c) * vec2(0.62, 1.0) + (vec2(h1, h2) - 0.5) * 0.30;
       vec3 nt = normalize(N + tx * tn.x + ty * tn.y);
-      vec2 aa = fwidth(ang);
+      vec2 aa = fwidth(ang) * uFoot;
       float grout = smoothstep(0.44, 0.44 + max(aa.x, aa.y) + 0.03, max(fr.x, fr.y));
       N = normalize(mix(N, nt, uTile * capness));
       tint *= 1.0 - 0.8 * grout * uTile;
@@ -829,7 +841,7 @@ void main() {
   vec3 F0 = mix(vec3(0.92), vec3(0.92) * mix(vec3(1.0), uR0, 0.18), 0.6);
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - ndv, 5.0);
   // widen the reflection by its footprint on screen, so thin lights do not sparkle
-  vec3 tw = traceWorld(P, R, rough + min(length(fwidth(R)), 0.5) * 0.6 * (1.0 - 0.8 * uTile));
+  vec3 tw = traceWorld(P, R, rough + min(length(fwidth(R)) * uFoot, 0.5) * 0.6 * (1.0 - 0.8 * uTile));
   vec3 col = tw * F * tint;
   if (mirrors > 0.0) col = mix(col, col * 0.55 + tileLight(P, R, tileH) * 0.75, mirrors);
 
@@ -875,7 +887,7 @@ void main() {
   // its own move: the metal is hot where it cuts the mirror (its reflection meets it there at a seam of light)
   if (uSink.x > 0.0) emit += mix(uR0, vec3(1.0), 0.5) * exp(-sq((vW.y - FLOOR_Y) / 0.07)) * 1.4 * uSink.x;
   col += emit;
-  gl_FragColor = vec4(min(col, vec3(24.0)) * (1.0 - uMirror), past ? uThrough : 1.0);
+  gl_FragColor = vec4(min(col, vec3(24.0)) * (past ? 1.0 : 1.0 - uMirror), 1.0);
 }`;
 
 // Gates: one quad per gate, drawn as glowing outlines with lamps, and shutters of light that slam open on the bar.
@@ -1078,7 +1090,7 @@ void ribbon(vec3 o, vec3 d, float len, float hw, vec3 col, float fadeIn, float f
   vec3 cr = cross(d, p - cameraPosition);
   vec3 side = cr / max(length(cr), 1e-5);   // a beam aimed straight at the lens has no side
   float distC = length(p - cameraPosition);
-  float pxw = distC * 2.0 / (uPx.y * abs(projectionMatrix[1][1]));
+  float pxw = distC * 2.0 / (uPx.y * abs(projectionMatrix[1][1])) * uFoot;
   float w = max(hw, pxw * 1.5);
   vHue = vec4(col, hw / w);
   p += side * position.x * w * 4.5;
@@ -1140,6 +1152,7 @@ uniform vec4 uRay;                   // how many each laser is split into; the b
 uniform float uRayBall;              // 1: they come off the ball or the burst, 0: off the lasers that strike the logo
 uniform vec2 uWheel;                 // the wheel's turn, and how far it leans to the audience
 uniform mat4 uLogoM;
+uniform float uSide;                 // 1, or -1 under the floor
 uniform vec4 uBallC;                 // the ball's middle and radius
 uniform vec2 uBall;
 vec2 turn(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x + s * v.y, c * v.y - s * v.x); }
@@ -1155,7 +1168,9 @@ void rayOf(out vec3 o, out vec3 d, out vec3 col, out float wide) {
   wide = 0.0;
   o = vec3(0.0, FLOOR_Y - 5.0, 0.0); d = vec3(0.0, 1.0, 0.0); col = vec3(0.0);
   if (uRayBall > 0.5) {
+    // (under the floor the letters are turned over, but a beam keeps its place in the hall as we go through the surface)
     vec3 at_ = (uLogoM * vec4(aAt, 1.0)).xyz;
+    at_.y = uLogoM[3].y + (at_.y - uLogoM[3].y) * uSide;
     if (aRay < NW - 0.5) {
       // the wheel: fat beams all round the ball, turning and leaning together
       float an = (aRay + 0.5) / NW * TAU + uWheel.x;
@@ -1173,6 +1188,7 @@ void rayOf(out vec3 o, out vec3 d, out vec3 col, out float wide) {
     float face = -dot(in_, n);
     vec3 d1 = reflect(in_, n);
     vec3 out_ = normalize(mat3(uLogoM) * vec3(aAt.x * 0.16 + aDir.x * 0.75, aAt.y * 0.5 + aDir.y, aDir.z * 0.55 - 0.45));
+    out_.y *= uSide;
     out_.xz = turn(out_.xz, 0.35 * sin(uBall.x * 3.0 + aSeed.x * TAU));
     o = mix(o1, at_, uRay.w);
     d = normalize(mix(d1, out_, uRay.w) + vec3(0.0, 1e-4, 0.0));
@@ -1410,7 +1426,7 @@ void main() {
   vec3 dir = el > 1e-4 ? e / el : vec3(0.0, -1.0, 0.0);
   vec3 cr = cross(dir, p - cameraPosition);
   vec3 sd = cr / max(length(cr), 1e-5);
-  float pxw = length(p - cameraPosition) * 2.0 / (uPx.y * abs(projectionMatrix[1][1]));
+  float pxw = length(p - cameraPosition) * 2.0 / (uPx.y * abs(projectionMatrix[1][1])) * uFoot;
   float w = max(0.018, pxw * 0.9);
   vec3 at = mix(q - dir * w, p + dir * w, position.y * 0.5 + 0.5) + sd * position.x * w * 2.0;
   vQ = position.xy;
@@ -1647,12 +1663,14 @@ export class Hero extends Base {
   private logoRig = new THREE.Group();
   private logo: THREE.Mesh;
   private sky: THREE.Mesh;
+  private floor: THREE.Mesh;
   private core: THREE.Mesh;
   private shafts: THREE.Mesh[] = [];
   private shaftU: Array<{ uCol: { value: THREE.Color }; uBright: { value: number } }> = [];
 
   private S = {
     uPx: { value: new THREE.Vector2(1920, 1080) },
+    uFoot: { value: 1 },
     uR0: { value: new THREE.Color(1, 1, 1) },
     uR1: { value: new THREE.Color(1, 1, 1) },
     uR2: { value: new THREE.Color(1, 1, 1) },
@@ -1726,7 +1744,7 @@ export class Hero extends Base {
   // the burst and tunnel laser patterns and the mirror ball in radians
   private ringSpin = 0; private spinA = 0; private spinB = 0; private ballSpin = 0;
   private turnAt = 0; private turnLen = 0;   // the logo's turn under way in the build: beats into it, its length (0: it faces us)
-  private breath = 0; private breathFor = 0;   // how far the light is held back before a drop, and for how many beats now
+  private breath = 0; private breathFor = 0; private breathOut = 0;   // how far the light is held back before a drop; for how many beats it has been; the beats since the music was last there
   private ringAge = 99;     // seconds since the last kick's ring
   private sweepSlow = 0;
   private seek = 0; private lost = 1; private found = 0;   // the hunting laser: its clock, how far off it is, how much it has found
@@ -1773,6 +1791,7 @@ export class Hero extends Base {
     for (let i = 0; i < NRIP; i++) S.uRip.value.push(new THREE.Vector4(0, 0, 0, 0));
     S.uRefl.value = this.refl.texture;
     this.camera.layers.enable(1);   // layer 1: what the floor does not mirror (itself, the glints, what is on the lens)
+    this.under.layers.enable(2);    // layer 2: what is in the floor's mirror only (the logo's half past the surface)
     this.under.matrixAutoUpdate = false;
     this.under.matrixWorldAutoUpdate = false;
     const uni = (extra?: object) => Object.assign({}, U, S, extra);
@@ -1809,15 +1828,14 @@ export class Hero extends Base {
     const geo = logoGeometry({ depth: DEPTH, bevel: 0.07 });
     this.logo = new THREE.Mesh(geo, solid(LOGO_VS, LOGO_FS, { uPast: { value: 0 } }));
     const farHalf = solid(LOGO_VS, LOGO_FS, { uPast: { value: 1 } });
-    farHalf.transparent = true;
     this.logoRig.matrixAutoUpdate = false;
     this.scene.add(this.logoRig);
     put(this.logo, 0, 0, this.logoRig);
-    put(new THREE.Mesh(geo, farHalf), 8, 1, this.logoRig);
+    put(new THREE.Mesh(geo, farHalf), 0, 2, this.logoRig);
 
     // The floor: a mirror
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2).translate(0, FLOOR_Y, 0), solid(SKY_VS, FLOOR_FS));
-    put(floor, 6, 1);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2).translate(0, FLOOR_Y, 0), solid(SKY_VS, FLOOR_FS));
+    put(this.floor, 6, 1);
 
     // The hall: fins, walls, trusses
     put(new THREE.Mesh(instanced(new THREE.BoxGeometry(1, 1, 1), NF, { aFin: [index(NF), 1] }), solid(FIN_VS, FIN_FS)), 4);
@@ -1942,7 +1960,7 @@ export class Hero extends Base {
   /** A story begins: nothing is left of the one before it, whether the page entered the scene again or not. */
   private anew(): void {
     this.lastVariant = -1;
-    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = 0; this.ringAge = 99;
+    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.ringAge = 99;
     this.seek = 0; this.lost = 1; this.found = 0;
     this.routed = false;
     this.was = ''; this.chapter = null;
@@ -2046,9 +2064,11 @@ export class Hero extends Base {
     const since = this.dropAge;
     // the breath: when the drop's beat is known, the light is held back for the two beats before it. All that is left is
     // the one laser of the intro, on the logo; it is this beam that shatters on the hit. (It is held for two beats and no
-    // longer: when the DJ loops them the light comes back and the roll goes on.)
+    // longer: when the DJ loops them the light comes back and the roll goes on. Then it is spent, and it is there again
+    // only after a beat and a half elsewhere: a loop of the two beats is never away for so long, one of four beats is.)
     const near = s.chapter === 'build' && s.toDrop !== null && s.toDrop < 2;
-    this.breathFor = near ? Math.min(2.4, this.breathFor + db) : Math.max(0, this.breathFor - 2 * db);
+    this.breathOut = near ? 0 : Math.min(99, this.breathOut + db);
+    this.breathFor = this.breathOut > 1.5 ? 0 : Math.min(99, this.breathFor + (near ? db : 0));
     const hold = near && this.breathFor < 2.4 ? 1 : 0;
     this.breath = first ? hold : this.breath + (hold - this.breath) * (1 - Math.exp(-db * (inDrop ? 20 : 6)));
     const breath = this.breath, lit = 1 - 0.95 * breath;
@@ -2113,9 +2133,12 @@ export class Hero extends Base {
     // ---- the camera ----
     this.drift = (this.drift + dt * (0.25 + 0.75 * inten));
     const yaw = P.yaw + Math.sin(this.drift * 0.21) * 0.05;
-    // (its true height over the surface, below 0 under it; the lens itself keeps a hair's breadth off the floor)
+    // (its true height over the surface, below 0 under it. It goes right through: a lens that kept off the surface would
+    // come out as far on its other side, and the whole hall would jump by that. It is the floor's own sheet that keeps off
+    // the lens, or the lens would cut it open: that close it is a perfect mirror, which looks the same wherever it lies)
     const trueH = (P.camH + Math.sin(this.drift * 0.17 + 1.0) * 0.12) * Math.max(-1, Math.min(1, P.side));
-    const camH = Math.max(0.05, Math.abs(trueH));
+    const camH = Math.abs(trueH);
+    this.floor.position.y = Math.min(0, camH - 0.05);
     const dist = P.dist - kick * 0.3;
     this.camera.position.set(Math.sin(yaw) * dist, FLOOR_Y + camH, Math.cos(yaw) * dist);
     // right at the surface it looks level, so the hall and its mirror image change places unseen
@@ -2130,8 +2153,8 @@ export class Hero extends Base {
       this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     }
     S.uSide.value = up ? 1 : -1;
-    // close to the surface it is no mirror to the logo: its half beyond it is seen through it, so the frame that turns the
-    // picture over shows the same whole logo as the one before
+    // close to the surface it is no mirror to the logo: its half beyond it is seen through it (turned over, in the picture
+    // the floor mirrors), so the frame that turns the picture over shows the same whole logo as the one before
     const through = 1 - ease(away / 0.35);
     S.uThrough.value = through;
     const aim = ease(away / 0.8);                              // (what is aimed at the logo turns over with it: it is dark at the surface)
@@ -2375,6 +2398,7 @@ export class Hero extends Base {
       m.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld);
       m.matrixWorldInverse.copy(m.matrixWorld).invert();
       px.set(this.refl.width, this.refl.height);
+      this.S.uFoot.value = 1 + (this.refl.height / Math.max(1, U.uRes.value.y) - 1) * this.S.uThrough.value;
       this.S.uInMirror.value = 1;
       this.S.uMirror.value = 0.65 * this.shown.cool;   // (under the floor the logo's other self stays in the background)
       r.setRenderTarget(this.refl);
@@ -2383,6 +2407,7 @@ export class Hero extends Base {
       r.render(this.scene, m);
       r.setRenderTarget(back);
       this.S.uMirror.value = this.S.uInMirror.value = 0;
+      this.S.uFoot.value = 1;
     }
     px.copy(U.uRes.value);
   }
