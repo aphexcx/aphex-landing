@@ -1028,19 +1028,31 @@ export class DancingCubes implements Scene {
   /**
    * The story as this show tells it: when a chapter's place goes back by up to four bars (a loop on the decks), what was
    * built, laid or thrown stays so, and goes on when the music passes that place again. Further back it is a jump.
+   *
+   * An intro counts from the moment the show came in, which may fall anywhere in a beat. All that happens in it happens
+   * on the beat, so here its count is moved to the nearest one of the music's (by half a beat at the most): its whole
+   * numbers are the music's beats, `ph` into which we are.
    */
-  private hear(s: Story, first: boolean): Story {
+  private hear(s: Story, first: boolean, ph: number): Story {
     // the microphone does not know when a build ends, and its p has often come only two thirds of the way when the drop falls: the wall must stand by then
     const ear = s.chapter === 'build' && s.source === 'microphone' ? 1.55 : 1;
-    const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = h.beatsIn - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
+    const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = this.told - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
     const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
-    const was = h.beatsIn, wasP = h.p;
+    const wasP = h.p, was = h.beatsIn, jump = first || s.chapter !== h.chapter || Math.abs(back) > 1.5;
     Object.assign(h, s);
-    h.beatsIn = held ? was : b; h.p = held ? Math.max(p, wasP) : p;
+    if (!held) { // (a loop leaves the count and its lag where they are)
+      if (jump) this.lag = 0;
+      const off = ph - b - this.lag; // (0 once it is set, or the beat clock is being corrected)
+      if (jump || b !== this.told) this.lag += off - Math.round(off);
+      if (!jump && s.chapter === 'intro') this.lag = Math.max(this.lag, was - b); // (where the beat is set back, as the decks take over, it waits for it)
+      this.told = b;
+    }
+    h.beatsIn = s.chapter === 'intro' ? this.told + this.lag : this.told; h.p = held ? Math.max(p, wasP) : p;
     h.beatsLeft = s.beatsLeft === null ? null : Math.max(0, n - h.beatsIn);
     return h;
   }
   private heard: Story = Object.assign({}, STORY_AT_REST);
+  private told = 0; private lag = 0;                  // the story's own count, and how far the music's beats lie from it
 
   update(f: Frame): void {
     const a = f.audio, dt = Math.min(0.5, Math.max(0, num(f.dt, 0)));
@@ -1048,7 +1060,7 @@ export class DancingCubes implements Scene {
     const ph = clamp01(num(a && a.beatPhase, 0)), int = clamp01(num(a && a.intensity, 0.5));
     const pos = num(a && a.beatIndex, 0) + ph, t = num(f.t, 0); // bars and phrases count on this one: it starts anew on a drop
     // (the director may come back to it without enter(): its clock then starts again, and so does all of it)
-    const first = this.fresh || t < this.lastT, s = this.hear(f.story, first), ch = s.chapter, bIn = s.beatsIn;
+    const first = this.fresh || t < this.lastT, s = this.hear(f.story, first, ph), ch = s.chapter, bIn = s.beatsIn;
     this.lastT = t;
     if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = this.bang = this.laidTo = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.aside.fill(1); this.since = Infinity; }
     this.fresh = false;
@@ -1117,6 +1129,7 @@ export class DancingCubes implements Scene {
     const since = this.clock - this.changeAt, settled = first || since > this.changeFor + this.spread;
     this.since = settled ? Infinity : since;
     this.anew = first || changed;
+    if (first || changed) this.flying.fill(0);
     if (changed) { this.grown.fill(1); this.aside.fill(1); } // (what it looked like when the chapter changed has all of that in it)
     if (!changed) for (let i = 0, o = 0; i < this.last.length; i += 3, o += STRIDE) { this.last[i] = this.cubes[o]; this.last[i + 1] = this.cubes[o + 1]; this.last[i + 2] = this.cubes[o + 2]; }
     const T = settled ? this.cubes : this.target;
@@ -1501,7 +1514,7 @@ export class DancingCubes implements Scene {
   /** The logo's own cubes. */
   private letters(T: Float32Array, f: Frame, s: Story, hit: number, int: number, ph: number, pos: number): void {
     const vx = this.plan.voxels, C = this.C, X = this.X, Y = this.Y, Z = this.Z, Q = this.LQ, V = this.pose.lw / 75;
-    const ch = s.chapter, b = Math.max(0, num(s.beatsIn, 0)), t = num(f.t, 0), kick = hit * int * this.pose.beat;
+    const ch = s.chapter, b = s.beatsIn, t = num(f.t, 0), kick = hit * int * this.pose.beat; // (b: an intro may begin a little before its first beat)
     const st = introSteps(s), ice = ch === 'breakdown' ? 1 : ch === 'build' ? 1 - ease(clamp01(s.p) * 3) : 0;
     const bar = Math.floor(pos / 4), barX = pos / 4 - bar;
     const loose = ch === 'drop' ? 1 - ease(b / 1.7) : 0;
@@ -1514,17 +1527,18 @@ export class DancingCubes implements Scene {
       if (ch === 'intro') {
         // one cube; the row it stands in, outwards; then the other rows
         const at = gx === 0 && gy === 0 ? (gl === 2 ? -0.1 : st.row) : gy === 0 ? lerp(st.row, st.all * 0.94, Math.abs(gx) / 37) : lerp(st.all, st.out, clamp01((Math.abs(gy) - 1) / 7 + 0.12 * r));
-        const x = b - Math.floor(at * 4) / 4, hero = gx === 0 && gy === 0, over = (hero ? 7 : gy === 0 ? 8 : 26) * V; // (the eye is close to the row: it falls from just above)
+        const hero = gx === 0 && gy === 0, d = hero ? 1.2 : 0.7, land = Math.floor(at * 4) / 4 + (hero ? 1.25 : 0.75), x = b - land + d, over = (hero ? 7 : gy === 0 ? 8 : 26) * V; // (the eye is close to the row: it falls from just above)
         if (x <= 0) { half = 0; ly += over; } // it waits over its place
         else {
-          const d = hero ? 1.2 : 0.7, k = x / d, fall = k < 1 ? 1 - k * k : 0, bounce = k >= 1 ? 0.12 * Math.exp(-(k - 1) * 3) * Math.abs(Math.sin((k - 1) * 5)) : 0;
+          const k = x / d, fall = k < 1 ? 1 - k * k : 0, bounce = k >= 1 ? 0.12 * Math.exp(-(k - 1) * 3) * Math.abs(Math.sin((k - 1) * 5)) : 0;
           ly += over * fall + V * 4 * bounce;
           half *= Math.min(1, x * 6);
           glow += 1.2 * Math.exp(-Math.max(0, x - d) * 2) * (k >= 1 ? 1 : 0);
-          // on every beat it hops and rolls over; the hop runs out along the row
-          const q = clamp01(ph * 1.5 - Math.abs(gx) * 0.012), hop = k >= 1 ? q * (1 - q) * 4 : 0;
-          ly += V * (hero ? 0.75 : 0.45) * hop * (b < st.all || gy === 0 ? 1 : 0) * (0.4 + 0.6 * int);
-          if (hero && b < st.row + 1) ax = ease(q) * Math.PI / 2;
+          // on every beat the row hops, and the first cube rolls over while it is alone; the hop runs out along the row.
+          // Whole beats decide who hops and rolls, so that nobody is caught in the middle of either
+          const beat = Math.floor(b), q = clamp01((b - beat) * 1.5 - Math.abs(gx) * 0.012);
+          if (gy === 0 && beat >= land) ly += V * (hero ? 0.75 : 0.45) * q * (1 - q) * 4 * (0.4 + 0.6 * int);
+          if (hero && beat < Math.floor(st.row) + 1) ax = ease(q) * Math.PI / 2;
         }
       } else if (ch === 'breakdown') {
         const w = V * 0.28;
@@ -1614,11 +1628,11 @@ export class DancingCubes implements Scene {
     u.uFog.value.set(P.fogA, Math.max(P.fogA + 1, P.fogB), (1 - 0.75 * away) * P.air, bang + (u.uMove.value.z > 1.5 ? 0.5 * away * away : 0));
     u.uHalo.value = P.halo * P.lit;
     // the letters' colour, for their halo and their mirror image: the mean of what the cubes show
-    let hue = 0;
-    for (let i = NE; i < this.N; i += 6) hue += this.cubes[i * STRIDE + 8];
-    hue /= Math.ceil((this.N - NE) / 6);
-    const Bf = full(f.colors.b, this.v0), Cf = full(f.colors.c, this.v1), A = f.colors.a, k1 = clamp01(hue), k2 = clamp01(hue - 1), tint = u.uTint.value;
-    tint.set(lerp(lerp(A.r, Bf.x, k1), Cf.x, k2), lerp(lerp(A.g, Bf.y, k1), Cf.y, k2), lerp(lerp(A.b, Bf.z, k1), Cf.z, k2));
+    let n1 = 0, n2 = 0;
+    for (let i = NE; i < this.N; i += 6) { const h = this.cubes[i * STRIDE + 8]; n1 += Math.max(0, 1 - Math.abs(h - 1)); n2 += clamp01(h - 1); }
+    const n = Math.ceil((this.N - NE) / 6), k1 = n1 / n, k2 = n2 / n, k0 = 1 - k1 - k2;
+    const Bf = full(f.colors.b, this.v0), Cf = full(f.colors.c, this.v1), A = f.colors.a, tint = u.uTint.value;
+    tint.set(A.r * k0 + Bf.x * k1 + Cf.x * k2, A.g * k0 + Bf.y * k1 + Cf.y * k2, A.b * k0 + Bf.z * k1 + Cf.z * k2);
     u.uPale.value = Math.min(1.6, 0.6 / Math.max(0.2126 * tint.x + 0.7152 * tint.y + 0.0722 * tint.z, 1e-3));
     u.uStudio.value.set(P.studio, 1 - 0.6 * P.studio, P.beat * P.sweep);
     u.uLight.value.set(P.sun, P.lamp * (1 + 0.35 * kick), P.back, P.edge);

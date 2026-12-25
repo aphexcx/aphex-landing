@@ -418,13 +418,80 @@ for (const length of [16, 64, 416]) test('Dancing Cubes, an intro of ' + length 
   const row = P.voxels.filter(function (v) { return v[1] === 0; }).length;
   assert.ok(t.row > 1 && t.row < t.all && t.all < t.out && t.out < length);
   const marks = [t.row * 0.28, t.row * 0.95, t.all, t.out + 1, length - 0.5];
-  for (const m of marks) { const q = cubes(); play(q, 'intro', 4, Math.min(m, 3), { length, at: Math.max(0, m - 3) }); log.push([shown(q, NE, q.N), shown(q)]); }
+  for (const m of marks) { const q = cubes(), cue = Math.max(0, m - 3); play(q, 'intro', 4 + cue, Math.min(m, 3), { length, at: cue }); log.push([shown(q, NE, q.N), shown(q)]); }
   assert.deepEqual(log[0], [1, 0], 'one cube: ' + log[0]);
   assert.deepEqual(log[1], [1, 0], 'still one: ' + log[1]);
   assert.ok(log[2][0] >= row * 0.9 && log[2][0] < total * 0.4, 'a row: ' + log[2]);
   assert.equal(log[3][0], total, 'the letters are whole');
   assert.ok(log[4][1] > NE * 0.55, 'they are everywhere: ' + log[4]);
   finite(s, 'intro');
+});
+
+/** A letter's cube as it stands in the logo's own frame, in cubes from its place: along x, up, and its roll about x in degrees. */
+function inPlace(s: DancingCubes, n: number): { x: number; y: number; roll: number } {
+  const u = s.u, d = at(s, NE + n).sub(u.uLogoPos.value), V = s.pose.lw / 75, o = (NE + n) * STRIDE + 4, v = P.voxels[n];
+  const Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(u.uLogoX.value, u.uLogoY.value, u.uLogoZ.value)).invert().multiply(new THREE.Quaternion(s.cubes[o], s.cubes[o + 1], s.cubes[o + 2], s.cubes[o + 3]));
+  return { x: d.dot(u.uLogoX.value) / V - v[0], y: d.dot(u.uLogoY.value) / V - v[1], roll: 2 * Math.atan2(Q.x, Q.w) * 180 / Math.PI };
+}
+/** The class: what happens ON the beat is told by the music's clock, never by the chapter's count from the moment the show came in. */
+const ENTRIES = [0, 0.25, 0.5, 0.75]; // how far into a beat the show comes in
+for (const [who, length, more] of [['the microphone', 16, { source: 'microphone' }], ['an intro of an odd length', 18, {}], ['a long intro', 64, {}]] as Array<[string, number, Partial<Story>]>) {
+  test('Dancing Cubes, intro (' + who + '): every cube lands and flashes at its own place in the beat, whatever moment the show came in at', function () {
+    const until = introSteps(tell('intro', 0, length)).out + 1.5;
+    let first: number[] | null = null;
+    for (const late of ENTRIES) {
+      const s = cubes(), landed = P.voxels.map(function () { return NaN; }), was = new Float32Array(P.voxels.length).fill(9);
+      play(s, 'intro', 32 + late, until, { length, more, each: function (b) { P.voxels.forEach(function (_, n) { const g = s.cubes[(NE + n) * STRIDE + 9]; if (g - was[n] > 0.5) landed[n] = (b + late) % 1; was[n] = g; }); } });
+      assert.ok(landed.filter(function (x) { return x === x; }).length > P.voxels.length * 0.9, 'they land: ' + landed.filter(function (x) { return x === x; }).length);
+      if (!first) { first = landed; continue; }
+      landed.forEach(function (x, n) { const d = x - first![n]; if (d === d) assert.ok(Math.abs(d - Math.round(d)) < 0.06, 'came in ' + late + ' into a beat: cube ' + P.voxels[n] + ' lands ' + x.toFixed(2) + ' into the beat, and ' + first![n].toFixed(2) + ' when the show comes in on one'); });
+    }
+  });
+  test('Dancing Cubes, intro (' + who + '): no cube of the row pops up or snaps round, whatever moment the show came in at', function () {
+    const until = introSteps(tell('intro', 0, length)).out + 1.5, row = P.voxels.map(function (_, n) { return n; }).filter(function (n) { return P.voxels[n][1] === 0; });
+    for (const late of ENTRIES) {
+      const s = cubes(), glow = new Float32Array(P.voxels.length).fill(9), y = new Float32Array(P.voxels.length), roll = new Float32Array(P.voxels.length), size = new Float32Array(P.voxels.length), down = new Uint8Array(P.voxels.length);
+      play(s, 'intro', 32 + late, until, { length, more, each: function (b) { for (const n of row) {
+        const q = inPlace(s, n), g = s.cubes[(NE + n) * STRIDE + 9], where = 'came in ' + late + ' into a beat, beat ' + b.toFixed(2) + ': cube ' + P.voxels[n];
+        if (g - glow[n] > 0.5) { down[n] = 1; assert.ok(q.y < 0.2, where + ' lands ' + q.y.toFixed(2) + ' of its height over its place'); }
+        else if (down[n]) assert.ok(Math.abs(q.y - y[n]) < 0.3, where + ' jumps by ' + (q.y - y[n]).toFixed(2) + ' of its height in a frame');
+        const turn = q.roll - roll[n]; // (a quarter turn of a cube is no turn)
+        if (size[n] > 0) assert.ok(Math.abs(turn - 90 * Math.round(turn / 90)) < 12, where + ' snaps round by ' + turn.toFixed(0) + ' degrees');
+        glow[n] = g; y[n] = q.y; roll[n] = q.roll; size[n] = half(s, NE + n);
+      } } });
+    }
+  });
+}
+test('Dancing Cubes, intro: a loop on the decks holds what has landed, and its beats stay the music\'s', function () {
+  for (const loop of [1, 4]) for (const late of [0, 0.5]) {
+    const s = cubes(), n0 = P.voxels.findIndex(function (v) { return v[0] === 0 && v[1] === 0 && v[2] === 2; }), y: number[] = [];
+    let beat = play(s, 'intro', 32 + late, 13, { length: 64 });
+    const many = shown(s, NE, s.N);
+    for (let k = 0; k < 3; k++) beat = play(s, 'intro', beat, loop, { length: 64, at: 13 - loop, each: function () { y.push(inPlace(s, n0).y); assert.ok(shown(s, NE, s.N) >= many, 'a cube is gone'); } });
+    for (let i = 1; i < y.length; i++) assert.ok(Math.abs(y[i] - y[i - 1]) < 0.3, 'the first cube jumps by ' + (y[i] - y[i - 1]).toFixed(2));
+  }
+});
+test('Dancing Cubes, intro: where the beat clock is set anew, as the decks take over, nothing that has landed goes back up', function () {
+  const row = P.voxels.map(function (_, n) { return n; }).filter(function (n) { return P.voxels[n][1] === 0; });
+  for (const shift of [-0.45, -0.2, 0.2, 0.45]) {
+    const s = cubes(), change = function (inn: number): Partial<Frame> { return { t: inn * 60 / 140 }; }; // (only the beat is set anew, the show's own time goes on)
+    let beat = play(s, 'intro', 32, 12, { length: 64, change }), y = row.map(function (n) { return inPlace(s, n).y; });
+    const landed = row.map(function (n, k) { return half(s, NE + n) > 0 && y[k] < 0.6; }), many = shown(s, NE, s.N);
+    beat = play(s, 'intro', beat + shift, 2, { length: 64, at: 12, change, each: function (b) {
+      assert.ok(shown(s, NE, s.N) >= many, 'set by ' + shift + ': a cube is gone at beat ' + b.toFixed(2));
+      row.forEach(function (n, k) { const q = inPlace(s, n).y; if (landed[k]) assert.ok(q < 0.75, 'set by ' + shift + ', beat ' + b.toFixed(2) + ': cube ' + P.voxels[n] + ' stands ' + q.toFixed(2) + ' over its place'); y[k] = q; });
+    } });
+  }
+});
+test('Dancing Cubes: in no other chapter does a letter\'s cube jump out of its place, whatever moment the chapter began at', function () {
+  for (const ch of ['groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[]) for (const late of ENTRIES) {
+    const s = cubes(), x = new Float32Array(P.voxels.length), y = new Float32Array(P.voxels.length);
+    play(s, ch, 32 + late, 8, { length: 17, more: { source: 'microphone' }, each: function (b) { for (let n = 0; n < P.voxels.length; n += 7) {
+      const q = inPlace(s, n);
+      if (b > 0) assert.ok(Math.hypot(q.x - x[n], q.y - y[n]) < 0.2, ch + ', begun ' + late + ' into a beat, beat ' + b.toFixed(2) + ': cube ' + P.voxels[n]);
+      x[n] = q.x; y[n] = q.y;
+    } } });
+  }
 });
 
 test('Dancing Cubes, groove: the bass cubes swell on the beat and the hats\' cubes between two, on the music\'s clock, not the scene\'s', function () {
@@ -546,6 +613,24 @@ test('Dancing Cubes, peak: the giants come nearer with the dawn, and never stand
     const c = s.u.uLogoPos.value.clone().applyMatrix4(s.camera.matrixWorldInverse).applyMatrix4(s.camera.projectionMatrix), w = logoShare(s);
     for (const i of P.giants) { const v = seen(s, i), r = half(s, i) * 1.4 / v.z / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect; assert.ok(half(s, i) === 0 || Math.abs(v.x - c.x) - r > w * 0.9, 'look ' + variant + ', p ' + p + ': a giant at ' + v.x.toFixed(2) + ', the letters reach ' + w.toFixed(2)); }
   }
+});
+
+test('Dancing Cubes, peak: the letters\' halo has the colours the letters have, and no third one on the way', function () {
+  const rgb = { a: new THREE.Color(1, 0, 0), b: new THREE.Color(0, 1, 0), c: new THREE.Color(0, 0, 1) }, s = cubes();
+  play(s, 'peak', 32, 16, { length: 64, change: function () { return { colors: rgb }; }, each: function (b) {
+    if (b < 1) return;
+    let second = 0;
+    for (let n = 0; n < P.voxels.length; n++) second += Math.max(0, 1 - Math.abs(s.cubes[(NE + n) * STRIDE + 8] - 1)) / P.voxels.length;
+    const g = s.u.uTint.value.y;
+    assert.ok(Math.abs(g - second) < 0.2, 'beat ' + b.toFixed(2) + ': ' + (second * 100).toFixed(0) + '% of the letters show the second colour, the halo ' + (g * 100).toFixed(0) + '%'); // (a deep third colour is lifted by a tenth of white)
+  } });
+});
+test('Dancing Cubes: a build cut short leaves no brick marked as on its way', function () {
+  const s = cubes(), flying = (s as unknown as { flying: Uint8Array }).flying, many = function (): number { return flying.reduce(function (n, x) { return n + x; }, 0); };
+  let beat = play(s, 'build', 0, 3, { length: 32, at: 12 });
+  assert.ok(many() > 10, 'bricks were on their way: ' + many());
+  beat = play(s, 'groove', beat, 1, { length: 32 });
+  assert.equal(many(), 0);
 });
 
 test('Dancing Cubes, outro: the waves settle into a level floor, and on every beat a key goes down', function () {
