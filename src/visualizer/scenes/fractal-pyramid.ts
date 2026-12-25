@@ -1352,7 +1352,6 @@ export class FractalPyramid implements Scene {
       this.was = Object.assign({}, this.shown!);
       this.gone = 0;
       this.goes = cued || s.jumped ? CUED : struck ? Math.min(GLIDE.drop, Math.max(0.02, FALL - s.at)) : s.isNew ? GLIDE[s.chapter] : SHOTS[s.chapter]; // (a drop is cut to before its sides land)
-      if (struck) this.was.dim = 0;
     }
     this.gone = Math.min(1, this.gone + db / this.goes);
     const L = this.was && this.gone < 1 ? between(this.was, target, ease(this.gone)) : target;
@@ -1394,8 +1393,8 @@ export class FractalPyramid implements Scene {
     this.poseTurn += db * 0.05 * rush;
     this.pulse = Math.max(this.pulse * Math.exp(-dt * 7), clamp01(a.kick || 0) * inten);
     this.voice += (clamp01(f.story.vocal) - this.voice) * (1 - Math.exp(-dt * 6));   // a voice lights the heart
-    // (no breath is held with the last drop hardly over: a loop over its line would flicker between dark and light)
-    this.hush = struck ? 0 : this.hush + ((this.flash < 2 ? 0 : L.dim) - this.hush) * (1 - Math.exp(-dt * 16));
+    // (no breath is held within three beats of the last drop's opening: a loop over its line would flicker between dark and light)
+    this.hush = struck ? 0 : this.hush + ((this.burst < 3 ? 0 : L.dim) - this.hush) * (1 - Math.exp(-dt * 16));
 
     // ---- the change of show ----
     // (coming in on a drop needs no entrance beside the story's own: the gift opens, and that is the bang)
