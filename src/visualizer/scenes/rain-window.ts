@@ -1983,8 +1983,8 @@ export class RainWindow extends Base {
     const kicked = a.onKick || (story.source === 'microphone' && a.onBeat && a.intensity > 0.5);
     if (sung ? heard : kicked && story.chapter !== 'intro') {
       this.gap = this.stab; this.stab = 0; this.heard++;
-      const much = c01(0.4 + this.gap / 0.5) * (0.7 + 0.3 * hash(this.heard * 1.7));   // (no two flames are the same)
-      given[FLARE] = Math.max(given[FLARE], sung ? much : 0.55 * much * c01(a.intensity));
+      const rested = c01(0.4 + this.gap / 0.5), alike = 0.7 + 0.3 * hash(this.heard * 1.7), much = rested * alike;   // (no two flames are the same)
+      given[FLARE] = Math.max(given[FLARE], alike * (sung ? Math.min(rested, 0.66) : 0.55 * rested * c01(a.intensity)));   // (a slow stab has the sky)
       this.heat = Math.min(1, this.heat + 0.05);
       if (sung) {
         stab = much; this.without = 0;
