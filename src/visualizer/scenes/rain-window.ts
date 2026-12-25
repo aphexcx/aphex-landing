@@ -316,7 +316,7 @@ export class RainWindow extends Base {
   name = 'Rain Window';
   kind: Kind = 'both';
   bloom = 0.8;
-  split = 0.15;
+  split = 0;                 // (a photograph has no colour split but the lens's own)
   camera = persp(40);
   /** It tells its own story; the sun through the letters is its own bang. */
   story = { drop: 'own' as const };
