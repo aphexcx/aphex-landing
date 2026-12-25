@@ -1,6 +1,5 @@
 // The old pier: two scanned sections (planks, and the poles they lie on) three times one behind the other, every other time
-// turned round, out into the lake. The path leads to it. What the lake shows of it is a mesh of its own: the pier upside
-// down, laid flat onto the water.
+// turned round, out into the lake. The path leads to it. (What the lake shows of it the lake draws itself: Land.standing.)
 
 import * as THREE from 'three';
 import { Kit, LAKE, mat, mesh } from './contract';
@@ -17,7 +16,8 @@ uniform float uNth;   // which time it is: 0 at the shore
 vec3 pierAt(vec3 p) {
   float back = mod(uNth, 2.0), out_ = mix(${FROM.toFixed(2)} - p.z, p.z - ${TO.toFixed(2)}, back) + uNth * ${LONG.toFixed(2)}, x = mix(p.x, -p.x, back);
   vec2 way = normalize(vec2(${PIER.slant.toFixed(3)}, -1.0));
-  float y = p.y - ${TOP.toFixed(2)} + 0.035 * sin(out_ * 0.71 + 0.6) + x * 0.018 * sin(out_ * 0.93) - 0.0015 * out_;
+  // (its posts stand higher over the deck than the scanned ones, boats were tied to them; and at the shore it comes down to the land)
+  float y = p.y - ${TOP.toFixed(2)} + max(p.y - 2.69, 0.0) * 1.5 - 0.36 * sq(1.0 - smoothstep(-0.4, 3.0, out_)) + 0.035 * sin(out_ * 0.71 + 0.6) + x * 0.018 * sin(out_ * 0.93) - 0.0015 * out_;
   vec2 q = vec2(${PIER.x.toFixed(2)}, ${PIER.z.toFixed(2)}) + way * out_ + vec2(-way.y, way.x) * (x + 0.05 * sin(out_ * 0.52));
   return vec3(q.x, ${PIER.deck.toFixed(3)} + y, q.y);
 }
@@ -49,27 +49,6 @@ void main() {
   col = mix(col, stillAt(v, n, sun), film * (0.02 + 0.75 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)));
   gl_FragColor = vec4(risen(hazed(col, vP)), 1.0);
 }`;
-// What the water shows of it. The mirrored place lies under the lake; it is drawn where the way to it goes through the
-// surface, a hair above that, the nearer parts a hair higher, so that the lake does not hide it and it hides itself
-const GLASS_VS = AT + /* glsl */ `
-varying vec3 vP; varying float vY;
-void main() {
-  vec3 p = pierAt(position); vY = p.y - LAKE; vP = p;
-  p.y = 2.0 * LAKE - max(p.y, LAKE - 0.01);
-  float far = distance(p, uStand);
-  p.x += (0.012 + 0.05 * uAir.y) * sin(p.y * 15.0 + uAir.z * 3.1 + p.z * 2.0) + (0.008 + 0.03 * uAir.y) * sin(p.y * 31.0 - uAir.z * 4.7 + p.z * 5.0);
-  vec3 q = uStand + (p - uStand) * min((LAKE - uStand.y) / min(p.y - uStand.y, -0.01), 1.0) * (0.997 + 0.002 * min(far / 60.0, 1.0));
-  gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0);
-}`;
-const GLASS_FS = ALL_LAND + /* glsl */ `
-varying vec3 vP; varying float vY;
-void main() {
-  if (vY < 0.0) discard;
-  float calm = 1.0 - uAir.y, broken = smoothstep(0.25, 0.75, vnoise(vec2(vP.x * 1.4, vY * 13.0 + uAir.z * 1.6)) + 0.35 * calm - 0.12 * vY);
-  vec3 col = uHaze * mix(0.055, 0.08, uSky.x) * vec3(0.85, 0.9, 0.8);
-  gl_FragColor = vec4(risen(hazed(col, vP)), 1.0) * broken * mix(0.55, 0.80, calm);
-}`;
-
 /** Leaves the two level sections of the model and drops what hangs on them: a third one that has sunk, and a ladder (all that is lower than `floor`). */
 function only(g: THREE.BufferGeometry, floor: number): void {
   const p = g.getAttribute('position'), ix = g.index!, keep: number[] = [];
@@ -88,9 +67,8 @@ export function pier(kit: Kit): { outside: THREE.Object3D[]; shades: THREE.Objec
   for (let nth = 0; nth < TIMES; nth++) {
     const uNth = { value: nth };
     const shade = mat(kit, PIER_VS, 'void main() { gl_FragColor = vec4(1.0); }', { uNth }, { side: THREE.DoubleSide });
-    const glass = mat(kit, GLASS_VS, GLASS_FS, { uNth }, { side: THREE.DoubleSide, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     for (const [g, name] of [[planks, 'pier-planks'], [poles, 'pier-poles']] as Array<[THREE.BufferGeometry, string]>) {
-      outside.push(mesh(g, mat(kit, PIER_VS, PIER_FS, { uNth, uWood: { value: S.picture(name + '.webp', { colour: true }) }, uWoodN: { value: S.picture(name + '-n.webp') } }), 4), mesh(g, glass, 7));
+      outside.push(mesh(g, mat(kit, PIER_VS, PIER_FS, { uNth, uWood: { value: S.picture(name + '.webp', { colour: true }) }, uWoodN: { value: S.picture(name + '-n.webp') } }), 4));
       shades.push(mesh(g, shade));
     }
   }

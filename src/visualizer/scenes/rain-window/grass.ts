@@ -6,7 +6,7 @@
 // worked out at its few vertices, not at its pixels: there are more vertices to a blade than it is pixels wide.
 
 import * as THREE from 'three';
-import { c01, groundAt, Kit, LAKE, lerp, mat, mesh, shoreAt, TAU } from './contract';
+import { c01, groundAt, Kit, LAKE, lerp, mat, mesh, Now, shoreAt, TAU, WIN } from './contract';
 
 // ---------------------------------------------------------------------------
 // Where the meadow is what (the ground's shader has the path as GLSL too: LIE)
@@ -19,13 +19,13 @@ export function noiseAt(x: number, z: number): number {
   return lerp(lerp(h(i, j), h(i + 1, j), u), lerp(h(i, j + 1), h(i + 1, j + 1), u), v);
 }
 /** The trodden path from the house to the pier: how far a place is from its middle (m); large where there is none. */
-export const PATH_END = 21;
-export function pathMid(z: number): number { return 1.7 - 8.6 * Math.pow(c01((-z - 1) / (PATH_END - 1)), 1.35) + 0.32 * Math.sin(z * 0.62); }
+export const PATH_END = 21.6;
+export function pathMid(z: number): number { return 1.7 - 9.3 * Math.pow(c01((-z - 1) / (PATH_END - 1)), 1.35) + 0.32 * Math.sin(z * 0.62); }
 export function pathAt(x: number, z: number): number {
   return Math.abs(x - pathMid(z)) * 0.9 + 3 * c01((-z - PATH_END) / 1.5);
 }
 /** Where the pier begins on our shore, how it runs (x for one metre out), and how high its deck lies. */
-export const PIER = { x: -6.35, z: -19.9, slant: 0.105, deck: LAKE + 0.45 };
+export const PIER = { x: -7.85, z: -21.3, slant: -0.082, deck: LAKE + 0.65 };
 /** What every shader of the land shares. Goes after LIT. */
 export const ALL_LAND = /* glsl */ `
 /** What we leave behind goes away into the cloud as we rise. */
@@ -42,7 +42,7 @@ vec3 stillAt(vec3 v, vec3 n, float sun) {
 export const LIE = /* glsl */ `
 float pathAt(vec2 p) {
   float t = clamp((-p.y - 1.0) / ${(PATH_END - 1).toFixed(1)}, 0.0, 1.0);
-  return abs(p.x - (1.7 - 8.6 * pow(t, 1.35) + 0.32 * sin(p.y * 0.62))) * 0.9 + 3.0 * clamp((-p.y - ${PATH_END.toFixed(1)}) / 1.5, 0.0, 1.0);
+  return abs(p.x - (1.7 - 9.3 * pow(t, 1.35) + 0.32 * sin(p.y * 0.62))) * 0.9 + 3.0 * clamp((-p.y - ${PATH_END.toFixed(1)}) / 1.5, 0.0, 1.0);
 }
 `;
 /** How high the grass stands at a place (m), and how thick, 0..1. */
@@ -51,20 +51,25 @@ export function lieAt(x: number, z: number, o: { h: number; c: number }): { h: n
   const bay = 0.075 * noiseAt(x * 0.33 + 11, 5.5);      // (where it leaves the shore to the stones, and where it hangs over the water)
   const trod = smooth(0.26, 0.95, d + 0.55 * (m - 0.5)), wet = 1 - smooth(0.915 - bay, 0.985 - bay, t + 0.02 * (m - 0.5));
   o.h = lerp(0.20, 0.60, smooth(0.25, 0.75, n)) * (0.75 + 0.5 * m) * lerp(0.42, 1, smooth(3.5, 9, -z)) * lerp(0.20, 1, trod) * lerp(0.45, 1, wet);
-  // (low where we look over it at the pier)
-  o.h *= lerp(1, lerp(0.45, 1, smooth(0.9, 2.8, Math.abs(x - z * (PIER.x / PIER.z)))), smooth(10.5, 14.5, -z));
+  // (where we look at the pier it is so low, trodden and grazed, that one sees the pier leave the shore over it)
+  const see = (1 - smooth(1.7, 3.4, Math.abs(x - 0.325 * z) * 28 / (4 - z))) * smooth(7.5, 11, -z);
+  if (see > 0) o.h = Math.min(o.h, lerp(o.h, 0.03 + 0.36 * Math.max(0, 1.75 - 2.9 * t - LAKE * Math.pow(Math.min(t, 1), 1.6)), see));
   o.c = lerp(0.03 + 0.5 * smooth(0.60, 0.80, noiseAt(x * 1.9 + 21, z * 1.1 + 4)), 1, trod) * lerp(0.03, 1, wet);
   return o;
 }
 
 /** One lot of plants: its places, and what its shader needs to know of each, by name (4 bytes each). */
 export interface Lot { n: number; foot: Float32Array; more: { [name: string]: Uint8Array } }
-export interface Grown { blades: Lot[]; heads: Lot; flowers: Lot[] }
+/** reeds: from which blade of blades[1] on they are reeds and sedge, and how many of the first heads stand on those. */
+export interface Grown { blades: Lot[]; heads: Lot; flowers: Lot[]; reeds: [number, number] }
 /** Metres that a byte of 255 stands for: a height, a width. */
 const TALL = 2.4, WIDE = 0.03;
 /** From how far off a blade has fewer bends: tuft by tuft, by its distance from the house. */
-const RINGS = [9, 15.5];
-export const HEAD_KINDS = 4;
+const RINGS = [8.5, 14], BENDS = [4, 3, 2];
+/** And there are fewer of them there, each a little broader: at a pixel's width nobody can count them. */
+const FEWER = [1, 0.9, 0.62], BROADER = [1, 1.1, 1.3];
+/** The low grass between the tufts: how many blades a patch of it has. Far off the high grass before it hides it. */
+const LOW = [30, 15, 7];
 
 let once: Grown | null = null;
 /** The whole meadow, each plant in its place: the same every time, so it is grown once. */
@@ -76,7 +81,7 @@ function planted(): Grown {
   const b8 = function (x: number): number { return x <= 0 ? 0 : x >= 1 ? 255 : Math.round(x * 255); };
   const put = function (l: Lot, name: string, a: number, b: number, c: number, d: number): void { const q = l.more[name], i = l.n * 4; q[i] = b8(a); q[i + 1] = b8(b); q[i + 2] = b8(c); q[i + 3] = b8(d); };
   const stand = function (l: Lot, x: number, y: number, z: number): void { const i = l.n * 3; l.foot[i] = x; l.foot[i + 1] = y; l.foot[i + 2] = z; };
-  const blades = [lot(120000, ['aHow', 'aWho']), lot(120000, ['aHow', 'aWho']), lot(150000, ['aHow', 'aWho'])];
+  const blades = [lot(90000, ['aHow', 'aWho']), lot(80000, ['aHow', 'aWho']), lot(100000, ['aHow', 'aWho'])];
   const heads = lot(12000, ['aHow', 'aWho', 'aHead']), flowers = [0, 1, 2, 3, 4].map(function () { return lot(4200, ['aHow', 'aWho', 'aHead']); });
   const lie = { h: 0, c: 0 };
   const FINE = [6, 7, 8, 9, 13], BROAD = [0, 1, 2, 3, 4, 5], DRY = [10, 11, 12, 13];
@@ -101,19 +106,20 @@ function planted(): Grown {
     lieAt(x, z, lie);
     if (rnd() > lie.c) continue;
     tuft(x, z);
-    const l = blades[d < RINGS[0] ? 0 : d < RINGS[1] ? 1 : 2], top = lie.h, dryness = smooth(0.52, 0.8, noiseAt(x * 0.3 + 70, z * 0.3 + 31));
+    const ring = d < RINGS[0] ? 0 : d < RINGS[1] ? 1 : 2, l = blades[ring], top = lie.h, dryness = smooth(0.52, 0.8, noiseAt(x * 0.3 + 70, z * 0.3 + 31));
     const low = rnd() < 0.30, sort = low ? 0 : rnd() < 0.10 + 0.36 * dryness ? 2 : rnd() < 0.42 ? 1 : 0, cols = sort === 2 ? DRY : sort === 1 ? BROAD : FINE;
-    const r = (low ? 0.24 : 0.06 + 0.13 * rnd()) * (1 + 0.035 * d), a0 = rnd() * TAU, lx = Math.cos(a0) * 0.45, lz = Math.sin(a0) * 0.45, out = 0.35 + 0.5 * rnd(), h0 = top * (low ? 0.62 : 0.82 + 0.42 * rnd()), col0 = Math.floor(rnd() * cols.length), count = low ? 34 : 17 + Math.floor(17 * rnd());
+    const r = (low ? 0.24 : 0.06 + 0.13 * rnd()) * (1 + 0.035 * d), a0 = rnd() * TAU, lx = Math.cos(a0) * 0.45, lz = Math.sin(a0) * 0.45, out = 0.35 + 0.5 * rnd(), h0 = top * (low ? 0.62 : 0.82 + 0.42 * rnd()), col0 = Math.floor(rnd() * cols.length), count = low ? LOW[ring] : (17 + Math.floor(17 * rnd())) * FEWER[ring];
     for (let j = 0; j < count; j++) {
       const a = rnd() * TAU, ca = Math.cos(a), sa = Math.sin(a), q = Math.sqrt(rnd()), ax = ca * q * out + lx, az = sa * q * out + lz;
-      const w = sort === 1 ? 0.0065 + 0.0055 * rnd() : 0.003 + 0.003 * rnd(), h = h0 * (0.62 + 0.5 * rnd());
+      const w = (sort === 1 ? 0.0065 + 0.0055 * rnd() : 0.003 + 0.003 * rnd()) * BROADER[ring], h = h0 * (0.62 + 0.5 * rnd());
       blade(l, ca * q * r, sa * q * r, h, w, Math.atan2(az, ax) + (rnd() - 0.5) * 0.9, sort === 2 ? 0.15 + 0.3 * rnd() : 0.25 + 0.65 * rnd(), 0.10 + 0.42 * q * out + 0.16 * rnd(), cols[(col0 + (rnd() < 0.35 ? 1 : 0)) % cols.length], top, LAKE + 0.03);
     }
   }
   // ---- Sedge on the bank and reeds in the shallows, in clumps with water between them
+  const reedsFrom = blades[1].n;
   for (let i = 0; i < 190; i++) {
     const x = (rnd() * 2 - 1) * 21, s = shoreAt(x), wet = rnd() < 0.6, thick = noiseAt(x * 0.42 + 3.3, 8.1);
-    if (thick < 0.42 || (x > -8.7 && x < -2.2)) continue;                         // (the pier has its place there)
+    if (thick < 0.42 || (x > -11.6 && x < -4.9)) continue;                         // (the pier has its place there)
     const z = -s * (wet ? 0.985 + 0.055 * rnd() : 0.945 + 0.045 * rnd()), r = 0.14 + 0.52 * rnd() * rnd(), tall = wet ? 0.75 + 0.95 * rnd() : 0.5 + 0.35 * rnd(), n = 20 + Math.floor(40 * rnd()), a0 = rnd() * TAU;
     tuft(x, z);
     for (let j = 0; j < n; j++) {
@@ -125,6 +131,7 @@ function planted(): Grown {
       }
     }
   }
+  const reeds: [number, number] = [reedsFrom, heads.n];
   // ---- Seed heads: they stand over the grass, in patches
   for (let i = 0; i < 16500 && heads.n < 11500; i++) {
     const d = 4.2 + 21 * Math.pow(rnd(), 1.15), x = across(d), z = -d;
@@ -161,13 +168,13 @@ function planted(): Grown {
     if (lie.h > 0.24 || lie.c < 0.10 || d > PATH_END || noiseAt(x * 1.3 + 9, z * 1.3 + 60) < 0.52) continue;
     stand(l, x, groundAt(x, z), z); put(l, 'aHow', (0.02 + 0.03 * rnd()) / TALL, 0.002 / WIDE, rnd(), 0.2); put(l, 'aWho', 0.1, 14.5 / 16, 0.5 * lie.h / TALL, rnd()); put(l, 'aHead', 0, 0.5, 0.5, 0); l.n++;
   }
-  return { blades, heads, flowers };
+  return { blades, heads, flowers, reeds };
 }
 
-/** Every plant's foot, one row each: x, y, z, and what it is (0..2 grass, 3 seed heads, 4..7 flowers, 8 broad leaves). */
+/** Every plant's foot, one row each: x, y, z, and what it is (0..2 grass, 3 seed heads, 4..7 flowers, 8 broad leaves, 9 reeds: they alone may stand in the lake). */
 export function meadow(): number[][] {
   const g = grow(), all: number[][] = [];
-  g.blades.concat([g.heads], g.flowers).forEach(function (l, kind) { for (let i = 0; i < l.n; i++) all.push([l.foot[i * 3], l.foot[i * 3 + 1], l.foot[i * 3 + 2], kind]); });
+  g.blades.concat([g.heads], g.flowers).forEach(function (l, kind) { for (let i = 0; i < l.n; i++) all.push([l.foot[i * 3], l.foot[i * 3 + 1], l.foot[i * 3 + 2], (kind === 1 && i >= g.reeds[0]) || (kind === 3 && i < g.reeds[1]) ? 9 : kind]); });
   return all;
 }
 
@@ -177,10 +184,18 @@ export function meadow(): number[][] {
 /** The curve of a stalk in the wind, and the light in the grass. Goes after LIT, in a vertex shader. */
 const STALK = ALL_LAND + /* glsl */ `
 attribute vec3 aFoot; attribute vec4 aHow, aWho;   // (height, width, where it leans to, how it bows), (lean, its strip in the picture, how high the grass stands round it, its own number)
+float blown, sheen = 1.0;                          // how hard the gust blows here now (stalk() finds it); how much of the gray sky a wet blade shows
+/** shadeAt() with one look: there are so many blades that no one sees the edge of a shade on one. */
+float shadeOn(vec3 p) {
+  vec4 q = uShadeM * vec4(p, 1.0);
+  vec3 c = q.xyz / q.w * 0.5 + 0.5;
+  return c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0 ? 1.0 : texture(uShade, c - vec3(0.0, 0.0, 0.0012));
+}
 float pixelAt(vec3 p) { return 2.0 * uTan.y * max(distance(p, uStand), 0.3) / uRes.y; }
 /** The three points of the curve: the foot, b1, b2. The gust leans it over, it trembles in it, on the beat it nods. */
 void stalk(float h, float flex, out vec3 b1, out vec3 b2) {
   float t = uAir.z, k = aWho.w, g = gustAt(aFoot.xz), a = aHow.z * TAU;
+  blown = g;
   vec2 w = vec2(0.912, 0.410), f = vec2(cos(a), sin(a));
   float at = dot(aFoot.xz, w);
   float push = flex * (0.16 * uGust.y + 1.05 * g + (0.035 + 0.17 * g) * sin(t * (2.6 + 1.9 * k) + k * 40.0 - at * 1.3));
@@ -201,15 +216,17 @@ vec3 along(vec3 a, vec3 b, vec3 c, float t) { return unit(mix(b - a, c - b, t));
 void meadowLight(vec3 p, vec3 n, float rough, float under, float thin, vec3 through, out vec3 much, out vec3 more) {
   vec3 v = eyeWay(p), s = sunWay();
   float wet = uGust.w, open = exp(-max(under, 0.0) * 7.0), ao = mix(0.30, 0.10, uSky.x) + mix(0.90, 0.90, uSky.x) * open;
-  vec3 sun = uSunC * uSunAt.z * 2.6 * exp(-max(under, 0.0) * 9.0) * shadeAt(p);
+  vec3 sun = uSunC * uSunAt.z * 2.6 * exp(-max(under, 0.0) * 9.0) * shadeOn(p);
   float ns = dot(n, s), nv = clamp(dot(n, v), 0.02, 1.0), to = clamp(dot(-v, s), 0.0, 1.0), to2 = to * to;
   much = skyLight(n) * ao + sun * max(ns, 0.0);
   much += thin * through * (sun * (0.25 + 0.60 * max(-ns, 0.0) + 0.55 * to2 * to2 * to2) + skyLight(-n) * 0.40 * ao);
-  much *= mix(1.0, 0.70, wet) * mix(1.45, 1.0, uSky.x);   // (the eye opens to the gloom of the storm)
+  much *= mix(1.0, 0.70, wet) * mix(1.8, 1.0, uSky.x);   // (the eye opens to the gloom of the storm)
   rough = mix(rough, 0.28, 0.75 * wet);
   vec3 h = unit(s + v);
   float edge = 0.04 + (1.0 - rough) * 0.6 * pow(1.0 - nv, 5.0), a = max(rough * rough, 0.02);
   more = skyLight(reflect(-v, n)) * edge * ao * mix(0.6, 1.0, wet) + sun * max(ns, 0.0) * min(ggx(max(dot(n, h), 0.0), a), 12.0) * (0.04 + 0.96 * pow(1.0 - clamp(dot(h, v), 0.0, 1.0), 5.0)) * 0.25;
+  // rain on every blade: the gray sky lies on the meadow, and where a gust lays the grass over it shines, a wave that runs
+  more += sheen * wet * (1.0 - uSky.x) * open * (uHaze * 0.8 + uZenith * 0.5) * (0.15 + 0.75 * blown * blown) * (0.45 + 0.55 * abs(n.y));
   // the air between, and the cloud we rise into
   float d = distance(p, uStand), air = exp(-d * mix(0.0016, 0.0075, uAir.x)), up = smoothstep(0.10, 0.55, uAloft.x);
   much *= air * (1.0 - up);
@@ -229,7 +246,7 @@ void main() {
   float a = aHow.z * TAU + (k - 0.5) * 1.6, px = pixelAt(p);
   vec3 s0 = vec3(-sin(a), 0.0, cos(a)), sv = unit(cross(T, v));
   vec3 S = unit(mix(s0 * (dot(s0, sv) < 0.0 ? -1.0 : 1.0), sv, 0.55));
-  float w0 = aHow.y * ${WIDE.toFixed(3)} * 0.5, taper = (1.0 - t * t * t) * (0.7 + 0.3 * smoothstep(0.0, 0.25, t)), w = max(w0 * taper, px * (t > 0.99 ? 0.12 : 0.55));
+  float w0 = aHow.y * ${WIDE.toFixed(3)} * 0.5, taper = (1.0 - t * t * t) * (0.7 + 0.3 * smoothstep(0.0, 0.25, t)), w = max(w0 * taper, px * (t > 0.99 ? 0.12 : mix(0.55, 0.72, smoothstep(11.0, 17.0, -aFoot.z))));
   vec3 n = unit(cross(S, T));
   if (dot(n, v) < 0.0) n = -n;
   n = unit(n + S * position.x * 0.55);
@@ -299,13 +316,15 @@ void main() {
 
 // A flower. aHead: how big (radius / 0.08), where it looks (x and z, 0.5 is straight up), how early it opens. position and
 // aPart: 0 the stalk (across, along), 1 a leaf (across, along, which), 2 a petal (how far out, where round, its petal's own middle)
+/** How far the day must be for the first flowers to come up, and how long after them the last. (One in ten braves the storm, closed.) */
+const FIRST = 0.18, SPREAD = 0.44;
 const FLOWER_VS = /* glsl */ `
 attribute vec4 aHead; attribute float aPart;
 uniform vec4 uKind;    // which picture; how big its leaves; how flat it opens; which leaf
 centroid varying vec2 vT; centroid varying vec3 vMuch, vMore; varying vec4 vPick;
 void main() {
-  float day = uSky.x, k = aWho.w, come = smoothstep(0.0, 0.16, day - 0.18 - 0.44 * aHead.w + 0.55 * step(aHead.w, 0.10)), open = smoothstep(0.0, 0.20, day - 0.21 - 0.20 * fract(k * 6.7) - 0.05 * aHead.w);
-  float t = position.y, h = aHow.x * ${TALL.toFixed(2)} * mix(0.55, 1.0, come), under;
+  float day = uSky.x, k = aWho.w, come = smoothstep(0.0, 0.16, day - ${FIRST} - ${SPREAD} * aHead.w + 0.55 * step(aHead.w, 0.10)), open = smoothstep(0.0, 0.20, day - 0.21 - 0.20 * fract(k * 6.7) - 0.05 * aHead.w);
+  float t = position.y, h = aHow.x * ${TALL.toFixed(2)} * mix(0.15, 1.0, come), under;
   vec3 b1, b2; stalk(h, 0.75, b1, b2);
   vec3 p, n, T, v, tone = vec3(1.25, 1.15, 0.5); float thin = 0.3, px;
   if (aPart < 0.5) {
@@ -326,7 +345,7 @@ void main() {
     // the head: every petal bends for itself, from a bud that stands upright to an open bowl
     vec2 look = (aHead.yz - 0.5) / 0.35;
     vec3 up = unit(mix(along(aFoot, b1, b2, 1.0), unit(vec3(look.x, 0.85, look.y)), 0.85)), ex = unit(cross(up, vec3(0.31, 0.12, 0.94))), ez = cross(ex, up);
-    float R = aHead.x * 0.08 * mix(0.55, 1.0, come), r = position.x, mid = position.z, own = fract(sin(mid * 91.7 + k * 57.0) * 437.5), a = mid + (position.y - mid) * mix(0.42, 1.0, open) + k * TAU;
+    float R = aHead.x * 0.08 * mix(0.15, 1.0, come), r = position.x, mid = position.z, own = fract(sin(mid * 91.7 + k * 57.0) * 437.5), a = mid + (position.y - mid) * mix(0.42, 1.0, open) + k * TAU;
     float lift = mix(1.38, uKind.z + 0.42 * (own - 0.45), open), curl = mix(-0.25, 0.55 * own - 0.15, open), body = min(r, 0.26), blade = max(r - 0.26, 0.0);
     float fly = lift + curl * blade * 1.3;
     vec3 way = ex * cos(a) + ez * sin(a);
@@ -338,6 +357,7 @@ void main() {
     T = up;
   }
   under = aWho.z * ${TALL.toFixed(2)} * 0.9 - (p.y - aFoot.y);
+  sheen = 0.22;                                          // (a broad leaf lies open to all of it)
   meadowLight(p, n, 0.6, under, thin, tone, vMuch, vMore);
   if (aPart < 1.5) vMuch *= vec3(0.80, 1.0, 0.55) * hourTint(0.3) * mix(1.0, 0.35 + 0.65 * t, step(0.5, aPart));
   vT = aPart > 1.5 ? vec2(cos(position.y), sin(position.y)) * position.x : vec2(position.x, t);
@@ -369,44 +389,121 @@ function ribbon(bends: number, z: number, from: number, pos: number[], idx: numb
   if (pointed) { const a = from + (rows - 1) * 2; pos.push(0, 1, z); idx.push(a, a + 1, a + 2); }
   return from + rows * 2 + (pointed ? 1 : 0);
 }
-function many(l: Lot, pos: number[], idx: number[], part?: number[]): THREE.InstancedBufferGeometry {
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  if (part) g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
-  g.setIndex(idx);
-  g.setAttribute('aFoot', new THREE.InstancedBufferAttribute(l.foot.subarray(0, l.n * 3), 3));
-  Object.keys(l.more).forEach(function (k) { g.setAttribute(k, new THREE.InstancedBufferAttribute(l.more[k].subarray(0, l.n * 4), 4, true)); });
-  g.instanceCount = l.n;
-  return g;
+/** A piece of the meadow: what stands in it, as one thing to draw, and where: a box, and in it the wedge between two directions from the house (left, right). */
+interface Plot { it: THREE.Mesh; x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; left: number; right: number; out: Uint32Array | null }
+/** How many plots lie side by side, how far to each side they reach (x for one metre away from the house and two more). */
+const ACROSS = 6, ASIDE = 1.1;
+/**
+ * Sorts a lot into plots, the near ones first (what is behind them is then not drawn), each a strip between two distances
+ * (`far`: where they end) and two directions. `draw` makes the thing to draw of one: its shape and what it is made of.
+ * In a plot of flowers the early ones come first, and Plot.out says how many are as early as that (0..255).
+ */
+function plots(l: Lot, far: number[], columns: number, early: boolean, draw: (strip: number, g: THREE.InstancedBufferGeometry) => THREE.Mesh): Plot[] {
+  const n = (far.length + 1) * columns, E = early ? 256 : 1, which = new Uint32Array(l.n), count = new Uint32Array(n * E + 1), all: Plot[] = [];
+  for (let i = 0; i < l.n; i++) {
+    const x = l.foot[i * 3], d = -l.foot[i * 3 + 2];
+    let s = 0;
+    while (s < far.length && d >= far[s]) s++;
+    which[i] = (s * columns + Math.max(0, Math.min(columns - 1, Math.floor((x / (d + 2) / ASIDE + 1) / 2 * columns)))) * E + (early ? l.more.aHead[i * 4 + 3] : 0);
+    count[which[i] + 1]++;
+  }
+  for (let c = 0; c < n * E; c++) count[c + 1] += count[c];
+  const to = count.slice(), foot = new Float32Array(l.n * 3), names = Object.keys(l.more), from = names.map(function (k) { return new Uint32Array(l.more[k].buffer); }), more = names.map(function () { return new Uint32Array(l.n); });
+  const box = Array.from({ length: n }, function () { return [99, -99, 99, -99, 99, -99, -99]; });
+  for (let i = 0; i < l.n; i++) {
+    const j = to[which[i]]++, b = box[Math.floor(which[i] / E)];
+    for (let k = 0; k < 3; k++) { const v = foot[j * 3 + k] = l.foot[i * 3 + k]; if (v < b[k * 2]) b[k * 2] = v; if (v > b[k * 2 + 1]) b[k * 2 + 1] = v; }
+    b[6] = Math.max(b[6], l.foot[i * 3 + 1] + l.more.aHow[i * 4] / 255 * TALL);
+    for (let k = 0; k < names.length; k++) more[k][j] = from[k][i];
+  }
+  for (let c = 0; c < n; c++) {
+    const a = count[c * E], z = count[(c + 1) * E], b = box[c];
+    if (a === z) continue;
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('aFoot', new THREE.InstancedBufferAttribute(foot.subarray(a * 3, z * 3), 3));
+    names.forEach(function (k, i) { g.setAttribute(k, new THREE.InstancedBufferAttribute(new Uint8Array(more[i].buffer, a * 4, (z - a) * 4), 4, true)); });
+    g.instanceCount = z - a;
+    // (the wind lays a stalk over; a seed head goes on where its stalk ends)
+    const col = c % columns, edge = function (k: number): number { return (k / columns * 2 - 1) * ASIDE; };
+    all.push({ it: draw(Math.floor(c / columns), g), left: col ? edge(col) : -99, right: col < columns - 1 ? edge(col + 1) : 99, x0: b[0] - 0.4, x1: b[1] + 0.8, y0: b[2] - 0.05, y1: b[6] + (l.more.aHead ? 0.25 : 0.03), z0: b[4] - 0.4, z1: b[5] + 0.6, out: early ? count.slice(c * E + 1, (c + 1) * E + 1).map(function (x) { return x - a; }) : null });
+  }
+  return all;
+}
+/** One shape, for all plots of a kind to share. */
+class Shape {
+  private pos: THREE.BufferAttribute;
+  private part: THREE.BufferAttribute | null;
+  private idx: THREE.BufferAttribute;
+  constructor(pos: number[], idx: number[], part?: number[]) {
+    this.pos = new THREE.Float32BufferAttribute(pos, 3); this.idx = new THREE.Uint16BufferAttribute(idx, 1); this.part = part ? new THREE.Float32BufferAttribute(part, 1) : null;
+  }
+  on(g: THREE.InstancedBufferGeometry): THREE.InstancedBufferGeometry {
+    g.setAttribute('position', this.pos); if (this.part) g.setAttribute('aPart', this.part);
+    g.setIndex(this.idx);
+    return g;
+  }
 }
 /** Where the petals of each head part, round its middle (as its photograph has them, y down), or how many even ones. */
 const PETALS: Array<number[] | number> = [[0.90, 2.164, 3.325, 4.712, 5.95], [0.375, 0.724, 1.134, 1.588, 2.042, 2.44, 2.749, 3.133, 3.52, 3.927, 4.581, 5.05, 5.411, 5.821, 6.178], 22, 17, 0];
 /** (which picture, how big its leaves, how flat it opens, which leaf); the last has leaves alone. */
 const KINDS = [[0, 1, 0.30, 1], [1, 1, 0.22, 2], [2, 1, 0.45, 0], [3, 1, 0.35, 2], [0, 1.35, 0, 0]];
 
-/** All that grows, as things to draw outside. */
-export function growth(kit: Kit, grown: Grown = grow()): THREE.Object3D[] {
-  const all: THREE.Object3D[] = [], own = { uBlades: { value: kit.stock.picture('blades.webp', { colour: true }) }, uMeadow: { value: kit.stock.picture('meadow.webp', { colour: true }) } };
-  const blade = mat(kit, STALK + BLADE_VS, BLADE_FS, own, { side: THREE.DoubleSide });
-  grown.blades.forEach(function (l, i) { const pos: number[] = [], idx: number[] = []; ribbon([6, 4, 3][i], 0, 0, pos, idx, true); all.push(mesh(many(l, pos, idx), blade, 5)); });
-  const cut = { side: THREE.DoubleSide, alphaToCoverage: true };
-  {
-    const pos: number[] = [], idx: number[] = [];
-    ribbon(3, 2, ribbon(3, 1, ribbon(5, 0, 0, pos, idx, false), pos, idx, false), pos, idx, false);
-    all.push(mesh(many(grown.heads, pos, idx), mat(kit, STALK + HEAD_VS, HEAD_FS, own, cut), 6));
-  }
-  grown.flowers.forEach(function (l, i) {
-    const pos: number[] = [], idx: number[] = [], part: number[] = [], P = PETALS[i], gaps = typeof P === 'number' ? Array.from({ length: P }, function (_, j) { return j / P * TAU; }) : P;
-    let at = ribbon(4, 0, 0, pos, idx, false);
-    for (let j = 0; j < at; j++) part.push(0);
-    for (let j = 0; j < (i === 4 ? 7 : 2); j++) { const to = ribbon(3, j, at, pos, idx, false); for (; at < to; at++) part.push(1); }
-    gaps.forEach(function (a, j) {
-      const b = j + 1 < gaps.length ? gaps[j + 1] : gaps[0] + TAU, mid = (a + b) / 2, R = [0, 0.26, 0.5, 0.76, 1.0], S = 2;
-      for (let r = 0; r < R.length; r++) for (let s = 0; s <= S; s++) { pos.push(R[r], a + (b - a) * s / S, mid); part.push(2); }
-      for (let r = 0; r + 1 < R.length; r++) for (let s = 0; s < S; s++) { const q = at + r * (S + 1) + s; idx.push(q, q + 1, q + S + 2, q, q + S + 2, q + S + 1); }
-      at += R.length * (S + 1);
-    });
-    all.push(mesh(many(l, pos, idx, part), mat(kit, STALK + FLOWER_VS, FLOWER_FS, Object.assign({ uKind: { value: new THREE.Vector4(...KINDS[i]) } }, own), cut), 6));
+/** A flower's shape: its stalk, two leaves (the rosettes: seven), its petals; `fine`: before the house, each petal of eight pieces and not of two (from the room a flower is ten pixels wide). */
+function flower(kind: number, fine: boolean): Shape {
+  const pos: number[] = [], idx: number[] = [], part: number[] = [], P = PETALS[kind], gaps = typeof P === 'number' ? Array.from({ length: P }, function (_, j) { return j / P * TAU; }) : P;
+  const R = fine ? [0, 0.26, 0.5, 0.76, 1.0] : [0, 0.45, 1.0], S = fine ? 2 : 1;
+  let at = ribbon(fine ? 4 : 2, 0, 0, pos, idx, false);
+  for (let j = 0; j < at; j++) part.push(0);
+  for (let j = 0; j < (kind === 4 ? 7 : fine ? 2 : 1); j++) { const to = ribbon(fine ? 3 : 2, j, at, pos, idx, false); for (; at < to; at++) part.push(1); }
+  gaps.forEach(function (a, j) {
+    const b = j + 1 < gaps.length ? gaps[j + 1] : gaps[0] + TAU, mid = (a + b) / 2;
+    for (let r = 0; r < R.length; r++) for (let s = 0; s <= S; s++) { pos.push(R[r], a + (b - a) * s / S, mid); part.push(2); }
+    for (let r = 0; r + 1 < R.length; r++) for (let s = 0; s < S; s++) { const q = at + r * (S + 1) + s; idx.push(q, q + 1, q + S + 2, q, q + S + 2, q + S + 1); }
+    at += R.length * (S + 1);
   });
-  return all;
+  return new Shape(pos, idx, part);
+}
+
+/** All that grows, to draw outside: only the plots that the camera sees, and from the room only what the window shows. */
+export class Growth {
+  outside: THREE.Object3D[];
+  private all: Plot[] = [];
+  constructor(private kit: Kit, grown: Grown = grow()) {
+    const own = { uBlades: { value: kit.stock.picture('blades.webp', { colour: true }) }, uMeadow: { value: kit.stock.picture('meadow.webp', { colour: true }) } };
+    const blade = mat(kit, STALK + BLADE_VS, BLADE_FS, own, { side: THREE.DoubleSide }), cut = { side: THREE.DoubleSide, alphaToCoverage: true };
+    grown.blades.forEach((l, i) => {
+      const pos: number[] = [], idx: number[] = []; ribbon(BENDS[i], 0, 0, pos, idx, true);
+      const shape = new Shape(pos, idx);
+      this.all.push(...plots(l, [[4.4, 5.6, 7], [11, 14.5], [18]][i], ACROSS, false, function (_, g) { return mesh(shape.on(g), blade, 5); }));
+    });
+    {
+      const pos: number[] = [], idx: number[] = [], head = mat(kit, STALK + HEAD_VS, HEAD_FS, own, cut);
+      ribbon(3, 2, ribbon(3, 1, ribbon(4, 0, 0, pos, idx, false), pos, idx, false), pos, idx, false);
+      const shape = new Shape(pos, idx);
+      this.all.push(...plots(grown.heads, [12], 3, false, function (_, g) { return mesh(shape.on(g), head, 6); }));
+    }
+    grown.flowers.forEach((l, i) => {
+      const m = mat(kit, STALK + FLOWER_VS, FLOWER_FS, Object.assign({ uKind: { value: new THREE.Vector4(...KINDS[i]) } }, own), cut), shape = [flower(i, true), flower(i, false)];
+      this.all.push(...plots(l, i === 4 ? [] : [7.5], 4, i < 4, function (strip, g) { return mesh(shape[strip].on(g), m, 6); }));
+    });
+    this.outside = this.all.map(function (p) { return p.it; });
+  }
+  /** Which plots are drawn in this frame. `here`: whether there is any land to be seen. */
+  update(n: Now, here: boolean): void {
+    const c = this.kit.outside, o = c.position, m = c.matrixWorld.elements, th = Math.tan(c.fov * Math.PI / 360) * 1.02, tw = th * c.aspect, e = this.kit.shared.uEye.value as THREE.Vector3;
+    // (the window as the room's eye sees it: how far to the side and down for each metre away; a little more, for the drops that bend the view)
+    const inside = n.through > 0 && e.z > 0.3, l = (WIN[0] - e.x) / e.z - 0.05, r = (WIN[1] - e.x) / e.z + 0.05, b = (WIN[2] - e.y) / e.z - 0.03;
+    const come = Math.min(255, Math.max(0.10, (c01(n.look.day) - FIRST) / SPREAD) * 255 | 0);     // (the flower's shader says the same: `come`)
+    for (const p of this.all) {
+      if (p.out) (p.it.geometry as THREE.InstancedBufferGeometry).instanceCount = p.out[come];
+      let out = here ? 255 : 0;                         // a bit for each side that all corners so far lie beyond
+      for (let i = 0; i < 8 && out; i++) {
+        const Z = i & 4 ? p.z1 : p.z0, x = (i & 1 ? Math.min(p.x1, p.right * (2 - Z) + 1.4) : Math.max(p.x0, p.left * (2 - Z) - 1)) - o.x, y = (i & 2 ? p.y1 : p.y0) - o.y, z = Z - o.z;
+        const far = -(m[8] * x + m[9] * y + m[10] * z), side = m[0] * x + m[1] * y + m[2] * z, up = m[4] * x + m[5] * y + m[6] * z;
+        out &= (far < 0.1 ? 1 : 0) | (side < -tw * far ? 2 : 0) | (side > tw * far ? 4 : 0) | (up < -th * far ? 8 : 0) | (up > th * far ? 16 : 0)
+          | (inside ? (x < l * -z ? 32 : 0) | (x > r * -z ? 64 : 0) | (y < b * -z ? 128 : 0) : 0);
+      }
+      p.it.visible = here && !out && !(p.out && !p.out[come]);
+    }
+  }
 }

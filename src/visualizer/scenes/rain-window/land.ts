@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 import { groundAt, hash, Kit, LAKE, mat, mesh, Now, Part, shoreAt, TREE } from './contract';
-import { growth, LIE, lieAt, pathMid, ALL_LAND } from './grass';
+import { ALL_LAND, Growth, LIE, lieAt, pathMid } from './grass';
+import { SHORE } from './lake';
 import { pier } from './pier';
 
 export { meadow } from './grass';
@@ -15,7 +16,7 @@ const GROUND_VS = /* glsl */ `
 attribute vec2 aLie;
 varying vec3 vP, vN; varying vec2 vLie;
 void main() { vP = position; vN = normal; vLie = aLie; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
-const GROUND_FS = LIE + ALL_LAND + /* glsl */ `
+const GROUND_FS = LIE + ALL_LAND + SHORE + /* glsl */ `
 uniform sampler2D uGround, uGroundN, uMud, uMudN, uStones, uStonesN;
 varying vec3 vP, vN; varying vec2 vLie;
 /** The rings that rain drops make on standing water: how the surface leans. */
@@ -48,8 +49,8 @@ void main() {
   vec3 bn = mix(mix(gn, mn, mud), sn, pebble);
   // the grass keeps the light from it, thickest in the middle of the meadow
   float ao = mix(1.0, 0.20, vLie.x * (1.0 - bare)) * mix(0.62, 1.0, max(smoothstep(0.55, 0.15, d), 1.0 - vLie.x));
-  // wet at the water's edge, and where the waves run up
-  float lap = 0.030 + 0.022 * sin(q.x * 1.7 + uAir.z * 0.9) + 0.016 * sin(q.x * 4.3 - uAir.z * 1.3) + 0.03 * n2, soaked = 1.0 - smoothstep(lap, lap + 0.05, over);
+  // wet at the water's edge: a dark band that never dries, and on it the sheet of water that a wave has just left
+  float soaked = washedAt(vP), swash = swashAt(q), sheet = smoothstep(0.060 + 0.02 * n2, 0.0, over - swash) * soaked;
   base *= mix(1.0, 0.45, soaked * (1.0 - wet));
   vec3 n = bumped(unit(vN), vP, a, vec2(bn.r * 2.0 - 1.0, 1.0 - bn.g * 2.0) * mix(mix(1.1, 0.75, mud), 0.42, trod) * mix(1.0, 1.6, pebble) * (1.0 - 0.7 * smoothstep(8.0, 22.0, far)));
   float rough = mix(mix(bn.b, 1.0 + 0.5 * wet, bare), 0.25, soaked);   // (trodden earth is dull even when it is wet; its puddles shine)
@@ -57,8 +58,10 @@ void main() {
   float low = 0.62 * vnoise(q * vec2(1.5, 0.95) + 3.1) + 0.30 * n1 + 0.10 * n2, brim = mix(1.05, 0.40, smoothstep(0.25, 0.95, wet)) + 0.55 * smoothstep(0.05, 0.55, d);
   float puddle = smoothstep(brim, brim + 0.045, low) * bare;
   base = mix(base, base * 0.55, smoothstep(brim - 0.14, brim, low) * bare);
+  n = unit(mix(n, vec3(0.0, 1.0, 0.0), 0.72 * sheet)); rough = mix(rough, 0.10, sheet);
   float sun = shadeAt(vP);
   vec3 col = lit(base, n, v, rough, ao, 0.0, sun * mix(1.0, 0.25, vLie.x * (1.0 - bare)));
+  col = mix(col, stillAt(v, n, sun), 0.9 * sheet * (0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)));
   if (puddle > 0.001) {
     vec2 r = ringsAt(q) * uAir.x * 0.09 + (vec2(vnoise(q * 9.0 + uAir.z), vnoise(q * 9.0 - uAir.z + 40.0)) - 0.5) * 0.035 * (0.3 + uAir.y);
     vec3 w = unit(vec3(r.x, 1.0, r.y));
@@ -90,12 +93,12 @@ vec3 turned(vec3 v, vec4 q) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.
 const ROCK_VS = STONE_AT + /* glsl */ `
 varying vec3 vP, vN; varying vec2 vT;
 void main() { vP = aAt.xyz + turned(position, aTurn) * aAt.w; vN = turned(normal, aTurn); vT = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`;
-const ROCK_FS = ALL_LAND + /* glsl */ `
+const ROCK_FS = ALL_LAND + SHORE + /* glsl */ `
 uniform sampler2D uRock, uRockN;
 varying vec3 vP, vN; varying vec2 vT;
 void main() {
   vec3 v = eyeWay(vP), base = texture2D(uRock, vT).rgb; vec2 b = texture2D(uRockN, vT).rg * 2.0 - 1.0;
-  float over = vP.y - LAKE, near = 1.0 - smoothstep(0.03, 0.16, over - 0.06 * vnoise(vP.xz * 7.0)), g = vP.y - groundAt(vP.xz);
+  float near = washedAt(vP - vec3(0.0, 0.05 + 0.06 * vnoise(vP.xz * 7.0), 0.0)), g = vP.y - groundAt(vP.xz);
   vec3 n = bumped(unit(vN), vP, vT, vec2(b.x, -b.y) * 1.3);
   base = mix(base * 1.75, base * vec3(1.05, 1.45, 0.58), smoothstep(0.45, 0.9, n.y + 0.5 * (vnoise(vP.xz * 5.0) - 0.5)) * 0.55);   // moss on top
   base *= mix(1.0, 0.42, near * (1.0 - uGust.w));
@@ -107,7 +110,7 @@ const ROCKS = [
   ['10', -4.0, 0.35, 0.62, 0.4, 0.16], ['08', -2.9, -0.25, 0.70, 2.1, 0.10], ['12', -4.9, 1.15, 0.52, 3.0, 0.16],
   ['12', 1.3, 0.55, 0.42, 1.2, 0.12], ['08', 2.1, 0.10, 0.52, 4.2, 0.08],
   ['07', 8.6, 0.45, 0.70, 0.3, 0.16], ['12', 10.3, -0.20, 0.62, 5.0, 0.12], ['08', 11.0, 0.95, 0.80, 1.1, 0.16], ['08', 7.0, 0.8, 0.55, 2.6, 0.12],
-  ['10', -11.2, 0.40, 0.80, 2.2, 0.18], ['08', -12.6, -0.15, 0.75, 0.7, 0.10], ['12', -10.0, 1.0, 0.50, 4.4, 0.14], ['07', -16.4, 0.3, 0.75, 3.3, 0.2], ['10', 15.6, 0.2, 0.7, 5.6, 0.16],
+  ['10', -11.2, 0.40, 0.80, 2.2, 0.18], ['08', -12.6, -0.15, 0.75, 0.7, 0.10], ['12', -10.6, 0.9, 0.50, 4.4, 0.14], ['07', -16.4, 0.3, 0.75, 3.3, 0.2], ['10', 15.6, 0.2, 0.7, 5.6, 0.16],
   ['12', 0.9, -9.2, 0.30, 1.0, 0.06, 1], ['08', -3.3, -13.2, 0.46, 2.0, 0.08, 1], ['10', 7.9, -12.4, 0.44, 4.0, 0.10, 1], ['12', -8.8, -14.8, 0.50, 0.2, 0.10, 1], ['08', 2.9, -17.4, 0.50, 5.2, 0.10, 1],
 ] as Array<[string, number, number, number, number, number, number?]>;
 function stones(kit: Kit): { outside: THREE.Object3D[]; shades: THREE.Object3D[] } {
@@ -137,10 +140,10 @@ void main() {
   vC = textureLod(uStones, seed.xy, 4.0).rgb * vec3(1.0, 0.92, 0.80) * (0.8 + 0.7 * seed.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }`;
-const PEBBLE_FS = ALL_LAND + /* glsl */ `
+const PEBBLE_FS = ALL_LAND + SHORE + /* glsl */ `
 varying vec3 vP, vN, vC;
 void main() {
-  float soaked = 1.0 - smoothstep(0.03, 0.09, vP.y - LAKE), low = smoothstep(-0.01, 0.03, vP.y - groundAt(vP.xz));
+  float soaked = washedAt(vP - vec3(0.0, 0.03, 0.0)), low = smoothstep(-0.01, 0.03, vP.y - groundAt(vP.xz));
   vec3 base = vC * mix(1.0, 0.5, soaked * (1.0 - uGust.w)) * (0.8 + 0.4 * vnoise(vP.xz * 90.0 + vP.y * 70.0));
   gl_FragColor = vec4(risen(hazed(lit(base, unit(vN), eyeWay(vP), mix(0.75, 0.25, soaked), mix(0.70, 1.15, low), 0.10, shadeAt(vP)), vP)), 1.0);
 }`;
@@ -167,16 +170,19 @@ export class Land implements Part {
   shades: THREE.Object3D[];
   /** What stands in the water or right at it: the lake mirrors it. */
   standing: THREE.Object3D[];
+  private growth: Growth;
   constructor(kit: Kit) {
     const S = kit.stock, own: { [name: string]: THREE.IUniform } = {};
     [['uGround', 'ground'], ['uMud', 'mud'], ['uStones', 'pebbles']].forEach(function (a) {
       own[a[0]] = { value: S.picture(a[1] + '.webp', { repeat: true, colour: true }) }; own[a[0] + 'N'] = { value: S.picture(a[1] + '-n.webp', { repeat: true }) };
     });
     const rocks = stones(kit), old = pier(kit);
-    this.outside = [mesh(ground(), mat(kit, GROUND_VS, GROUND_FS, own), 3), pebbles(kit, own.uStones) as THREE.Mesh].concat(rocks.outside as THREE.Mesh[], old.outside as THREE.Mesh[], growth(kit) as THREE.Mesh[]);
+    this.growth = new Growth(kit);
+    // (the ground last of all: most of it lies behind the grass, and what is hidden is not drawn)
+    this.outside = [mesh(ground(), mat(kit, GROUND_VS, GROUND_FS, own), 8), pebbles(kit, own.uStones) as THREE.Mesh].concat(rocks.outside as THREE.Mesh[], old.outside as THREE.Mesh[], this.growth.outside as THREE.Mesh[]);
     this.shades = rocks.shades.concat(old.shades);
     this.standing = rocks.outside.concat(old.outside);
   }
   /** Up in the cloud there is no land any more. */
-  update(n: Now): void { const here = n.look.aloft < 0.55; for (const o of this.outside) o.visible = here; }
+  update(n: Now): void { const here = n.look.aloft < 0.55; for (const o of this.outside) o.visible = here; this.growth.update(n, here); }
 }
