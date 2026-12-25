@@ -126,6 +126,7 @@ uniform mat4 uUnderM;       // its camera
 uniform float uStands;      // whether anything does
 uniform vec4 uTurn0, uTurn1, uTurn2;   // each tile's turn (cos, sin) over its width, and its texels to the metre
 varying vec3 vP;
+float still;                // how much of a fair day it is here, 0 to 1: on one the water lies smooth, but for the breeze under the sun
 vec2 on(vec2 p, vec4 t) { return vec2(t.x * p.x - t.y * p.y, t.y * p.x + t.x * p.y); }
 
 /** How rough the wind has made the water at p, 0 a smooth lane to 1.3 under a gust. fz: how much of it (m) a pixel sees at once. */
@@ -138,12 +139,32 @@ float ruffled(vec2 p, float fz) {
   }
   s /= 0.44 * (1.0 + 0.62 + 0.3844 + 0.2383 + 0.1478);
   float road = 0.13 * exp(-sq((p.x - uStand.x) / max(uStand.z - p.y, 1.0) - uSunAt.x) * 90.0);     // (there is a breath of wind under the sun)
-  return mix(0.12 + 0.88 * smoothstep(0.38, 0.66, s + road), 0.62 + 1.15 * smoothstep(0.30, 0.75, s), smoothstep(0.10, 0.55, uGust.y));
+  float old = mix(0.12 + 0.88 * smoothstep(0.38, 0.66, s + road), 0.62 + 1.15 * smoothstep(0.30, 0.75, s), smoothstep(0.10, 0.55, uGust.y));
+  if (still <= 0.0) return old;
+  // On a fair day the wind only touches the water here and there (cat's-paws), and between them it lies smooth. There are
+  // such patches of every size: far off they are laid out by how many times further, or they would all be too thin to see
+  vec2 o = p - uStand.xz; float len = max(length(o), 1.0), L = log(len);
+  float a_ = o.x / max(-o.y, 1.0) + 0.0016 * uGust.x;
+  float lane = 0.62 * vnoise(vec2(a_ * 3.6 + 7.0, L * 3.4)) + 0.38 * vnoise(vec2(a_ * 9.0 + 31.0, L * 8.5));
+  s = mix(s, lane, smoothstep(70.0, 220.0, len));
+  float paw = smoothstep(0.46, 0.58, s) * (1.0 - 0.9 * smoothstep(-0.25, 0.25, L - 5.5 - 1.6 * (vnoise(vec2(a_ * 2.3 + 60.0, 4.5)) - 0.5)));   // (and under the far shore it is sheltered)
+  return mix(old, 0.05 + 0.85 * paw, still);
 }
 /** What stands beyond the water in the way r goes; lod: over how much of it is seen at once. */
 vec3 mirrored(vec3 r, float lod) {
   float far = max(-r.z, 0.25), high = abs(r.y) / far;
-  return textureLod(uMirror, vec2(clamp(r.x / far / 2.72 + 0.5, 0.002, 0.998), clamp(high + 0.02, 0.022, 0.99)), lod + 3.0 * smoothstep(0.25, 0.8, high)).rgb;
+  vec2 at = vec2(clamp(r.x / far / 2.72 + 0.5, 0.002, 0.998), clamp(high + 0.02, 0.022, 0.99));
+  lod += 3.0 * smoothstep(0.25, 0.8, high);
+  if (still <= 0.0) return textureLod(uMirror, at, lod).rgb;
+  // seen along the water a wave throws the mirrored thing up and down, hardly aside: each point of it is drawn out to an upright line
+  float tall = exp2(lod) / 768.0;
+  vec3 c = textureGrad(uMirror, at, vec2(max(tall * mix(1.0, 0.09, still), 1.0 / 2048.0), 0.0), vec2(0.0, tall * mix(1.0, 2.3, still))).rgb;
+  return c * mix(1.0, 0.66 + 0.34 * smoothstep(0.10, 0.75, lum(c)), still);     // (what is dark over the water is darker in it: it shows us the side that is turned down)
+}
+/** How far under the horizon the far shore's water begins (in the plane one unit ahead), on a fair day: bays and points, and the stones of the bank. */
+float farShore(float x) {
+  float bay = vnoise(vec2(x * 3.3 + 5.0, 1.5)), point = smoothstep(0.58, 0.86, vnoise(vec2(x * 7.0 + 2.0, 7.5)));
+  return (0.0007 + 0.0022 * bay * bay + 0.0034 * point + 0.0007 * vnoise(vec2(x * 46.0, 3.5)) + 0.0005 * vnoise(vec2(x * 210.0, 9.5))) * (uStand.y - LAKE) / 2.9;
 }
 /** The same with what stands in the water, a few metres on from p in that way. */
 vec3 mirroredAt(vec3 p, vec3 r, float lod, float wide) {
@@ -189,8 +210,12 @@ void main() {
   float fx = Z * pix, fz = len * Z * pix / high;           // what a pixel covers, across and along
   vec2 q0 = dir.xy / Z, away = dir.xz / len, to = -away, P = vP.xz;
   float deep = LAKE - groundAt(P);                         // (how deep the water is)
+  float fair = smoothstep(0.20, 0.80, day) * (1.0 - smoothstep(0.45, 0.80, storm));
+  still = fair * (1.0 - exp(-sq(q0.x - uSunAt.x) * 85.0));
+  float up = fair > 0.0 ? q0.y + farShore(q0.x) * fair : -1.0;     // how far over the far shore's line this is
   float rough = ruffled(P, fz);
-  float a0 = (0.80 + 0.35 * rough) * smoothstep(-0.05, 0.10 + 5.0 * uWater.x, deep), a1 = rough * smoothstep(-0.08, 0.25, deep) * 0.9 + 0.1, a2 = rough;
+  rough = mix(rough, 0.75, still * smoothstep(0.0011, 0.0003, abs(up + 0.0026)) * smoothstep(0.50, 0.66, vnoise(vec2(q0.x * 6.0 + 90.0, 2.5))));   // (before it, here and there, a thin lane of wind: a bright line)
+  float a0 = mix(0.80 + 0.35 * rough, 0.42 + 0.60 * rough, still) * smoothstep(-0.05, 0.10 + 5.0 * uWater.x, deep), a1 = rough * smoothstep(-0.08, 0.25, deep) * 0.9 + mix(0.1, 0.05, still), a2 = rough;
   float near = 1.0 - smoothstep(70.0, 190.0, len);
   // the ground's light, for the foam and what floats
   vec3 sky = (uZenith * 1.4 + uHaze) * mix(0.72, 1.0, day), sunE = uSunC * uSunAt.z * (0.75 + 0.5 * uWater.w);
@@ -239,10 +264,13 @@ void main() {
     vec3 d = normalize(vec3(q, -1.0)), across = vec3(-to.y, 0.0, to.x), us = vec3(to.x, 0.0, to.y);
     vec3 col = vec3(0.0); float F = 0.0;
     float lod = log2(max(1.0, wide * 900.0)) - 0.5;
+    float two = smoothstep(0.55, 0.92, still);            // (three looks, spread as the slopes are; on smooth water each is drawn out so far that two do: the middle one fades)
     for (int i = 0; i < 3; i++) {
-      float g = float(i - 1), wt = i == 1 ? 0.6667 : 0.1667;
+      if (i == 1 && two >= 1.0) continue;
+      float side = 0.1667 + 0.3333 * two, g = float(i - 1) * inversesqrt(6.0 * side), wt = i == 1 ? 1.0 - 2.0 * side : side;
       vec3 n = unit(vec3(0.0, 1.0, 0.0) + us * (lean + g * 1.732 * wide) + across * t.y), r = reflect(d, n);
       float fr = 0.02 + 0.98 * edgeOn(-dot(d, n), 5.0);
+      fr *= mix(1.0, sqrt(fr), still);                    // (on a fair day the lake's own dark shows sooner towards us)
       col += wt * fr * mirroredAt(vec3(p.x, LAKE, p.y), r, lod, wide); F += wt * fr;
     }
     // ---- under it: the lake's own colour, and near the shore its stones
@@ -297,7 +325,19 @@ void main() {
     float k = clamp((uAloft.x - 0.10) / 0.45, 0.0, 1.0), wisp = fbm(q0 * vec2(2.6, 5.0) + vec2(uAir.w * 9.0, uAloft.y * 6.0));
     a = 1.0 - smoothstep(0.0, 1.0, k * 1.7 - 0.7 * clamp(wisp, 0.0, 1.0));
   }
-  gl_FragColor = vec4(clamp(sum, 0.0, 24.0) * a, a);
+  sum = clamp(sum, 0.0, 24.0) * a;
+  if (fair > 0.0 && uAloft.x <= 0.0) {
+    // the far shore: over its line there is land, as in the sky's picture. The bank's foot is dark, and so is its mirror
+    float dry = clamp(0.5 + up / pix, 0.0, 1.0);
+    vec3 bank = textureLod(uMirror, vec2(clamp(q0.x / 2.72 + 0.5, 0.002, 0.998), 0.0235 + max(up, 0.0)), 0.0).rgb;
+    float dark = fair * mix(0.62, 0.10, smoothstep(0.08, 0.45, lum(bank))) * (0.35 + 0.65 * smoothstep(0.25, 0.65, vnoise(vec2(q0.x * 24.0, 5.5))));   // (less where the haze lies before it)
+    float mist = smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day));      // (it lies on the water after the rain: the shore's line is lost in it)
+    dark *= 1.0 - 0.8 * mist;
+    sum *= 1.0 - dark * exp(min(up, 0.0) / 0.0011);
+    sum = mix(sum, bank, 0.62 * mist * exp(min(up, 0.0) / 0.0042) * (0.45 + 0.55 * vnoise(vec2(q0.x * 7.0 + uAir.w * 5.0, 8.5))));
+    sum = mix(sum, bank * (1.0 - dark * smoothstep(0.0018, 0.0, up)), dry);
+  }
+  gl_FragColor = vec4(sum, a);
 }`;
 
 /** The lake as a mesh: fine rows and columns where it meets our shore, a few wide ones to the horizon. */
@@ -363,7 +403,7 @@ class Tile {
       const k = this.wave[i], w = this.k[i], r = k / peak;
       // the slopes' mean square that belongs to this length: the wind's sea from its longest wave on, and the old swell
       const sea = this.how.long > 5 ? lerp(0.0002, 0.0140, long) * Math.exp(-1.25 / (r * r)) * (1 + 1.6 * Math.exp(-(r - 1) * (r - 1) / 0.08)) : lerp(0.0046, 0.0100, long);
-      const l = TAU / k, swell = 0.0004 * Math.exp(-(l - 6.5) * (l - 6.5) / 5);
+      const l = TAU / k, swell = 0.0004 * (1 + 1.4 * (1 - wind)) * Math.exp(-(l - 6.5) * (l - 6.5) / 5);
       w.z = Math.sqrt(2 * (sea + swell) * this.share) / k;
       w.w = (w.w - this.spin[i] * dt) % TAU;
       sum += w.z * w.z / 2;
@@ -398,6 +438,7 @@ export class Lake implements Part {
 
   constructor(private kit: Kit, mirror: THREE.Texture) {
     const T = this.tiles;
+    mirror.anisotropy = 6;                               // (it is read in upright lines)
     this.uFoam.value = this.foam[0].texture; this.uFoamNow.value = this.foam[1].texture;
     this.foamPass = alone(full(mat(kit, FULL_VS, FOAM_FS, { uBreak: { value: T[0].target.textures[1] }, uFoam: this.uFoam, uAge: this.uAge }, PLAIN)));
     this.ringPass = alone(full(mat(kit, FULL_VS, RINGS_FS, { uRain: this.uRain }, PLAIN)));

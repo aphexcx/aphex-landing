@@ -227,18 +227,57 @@ void main() {
 }`;
 
 // The view out of focus: every point of it a disc, and the lamps on the far shore the brightest ones
-const SOFT_FS = /* glsl */ `
+const CALMED = /* glsl */ `
+/** About how bright the lake is at most where nothing glitters. */
+float lakeLight() { return lum(uHaze) * mix(0.40, 0.88, uSky.x); }
+/** The sun's road is a crowd of bright points, and their mean a white field with straight sides. So the lake is taken without them here, in its own light: the points are drawn one by one. */
+vec3 calmed(vec3 c, float most) {
+  float l = lum(c), k = l > most ? (most + 0.08 * (l - most)) / l : 1.0;
+  return mix(c * k, uHaze * (most / max(lum(uHaze), 1e-4)), 0.9 * (1.0 - k));
+}
+`;
+const SOFT_FS = CALMED + /* glsl */ `
 uniform sampler2D uView;
 uniform vec4 uGlass;
 varying vec2 vUv;
 void main() {
   float r = 0.030 * uGlass.y, asp = uRes.x / uRes.y, lod = log2(max(r * uRes.y * 0.30, 1.0));
+  float most = lakeLight();
   vec3 s = vec3(0.0);
   for (int i = 0; i < 32; i++) {
     float k = float(i) + 0.5, a = k * 2.39996;
-    s += min(textureLod(uView, vUv + vec2(cos(a) / asp, sin(a)) * sqrt(k / 32.0) * r, lod).rgb, 6.0);
+    vec2 at = vUv + vec2(cos(a) / asp, sin(a)) * sqrt(k / 32.0) * r;
+    vec2 q = plane(ray(at));
+    vec3 c = min(textureLod(uView, at, lod).rgb, 6.0);
+    s += q.y < 0.0 && q.y > -0.115 && abs(q.x - uSunAt.x) < 0.30 ? calmed(c, most) : c;     // (what glitters on the lake is drawn by GLINT_FS)
   }
   gl_FragColor = vec4(s / 32.0, 1.0);
+}`;
+// What glitters on the lake, out of focus: every wave that throws the sun at us is a soft round disc, as large as all that is far
+// off, each as bright as it happens to be: most are faint, a few strong. How many there are is the picture's to say: they
+// stand dense where it glitters most and thin out to the sides. Each comes and goes in a second or two
+const GLINTS = 340;
+const GLINT_VS = CALMED + /* glsl */ `
+uniform sampler2D uView;
+uniform vec4 uGlass;
+varying vec2 vO; varying vec3 vL;
+void main() {
+  float i = float(gl_InstanceID), life = 1.1 + 1.7 * hash11(i * 1.31 + 2.0), t = uAir.z / life + 9.0 * hash11(i * 2.17 + 5.0), k = mod(floor(t), 251.0), age = fract(t);
+  float a = hash21(vec2(i, k)), b = hash21(vec2(i + 411.0, k * 1.7)), c = hash21(vec2(i * 1.9 + 77.0, k + 13.0)), e = hash21(vec2(i * 0.7 + 190.0, k * 2.3)), h = hash21(vec2(i * 1.3 + 33.0, k * 0.9 + 60.0));
+  vec2 q = vec2(uSunAt.x + 0.19 * (a + b + c - 1.5), -0.003 - 0.112 * e), at = toScreen(q);
+  vec3 l = textureLod(uView, clamp(at, 0.0, 1.0), max(log2(uRes.y / 1080.0) + 4.0, 0.0)).rgb;
+  // (sunlit flowers before the water are no glitter: it takes more light than theirs)
+  float share = 0.85 - 0.85 * exp(-5.5 * max(lum(l) - mix(1.95, 1.0, uSky.x) * lakeLight(), 0.0)) + 0.07 * step(-0.065, q.y) * min(uSunAt.z * 3.0, 1.0), first = 0.03 + 0.80 * fract(a * 57.0 + c * 13.0);
+  vL = mix(l / max(lum(l), 1e-3), vec3(1.0), 0.35) * (0.05 + 0.42 * h * h * h * h) * sq(sin(3.14159 * age)) * smoothstep(first, first + 0.12, share);
+  vO = position.xy;
+  float r = 0.030 * uGlass.y * (0.94 + 0.12 * b);
+  gl_Position = lum(vL) > 0.002 ? vec4(at * 2.0 - 1.0 + 2.0 * position.xy * r * vec2(uRes.y / uRes.x, 1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const GLINT_FS = /* glsl */ `
+varying vec2 vO; varying vec3 vL;
+void main() {
+  float q = length(vO);
+  gl_FragColor = vec4(vL * smoothstep(1.0, 0.82, q) * (0.82 + 0.12 * q * q + 0.16 * smoothstep(0.70, 0.88, q)), 0.0);
 }`;
 // The lamps on the far shore out of focus: each a whole round disc of its colour with a brighter rim, and a streak of it in
 // the lake. A picture of its own, for they shine through the mist as well. A hit that lights one (lampAt) opens it a little too
@@ -596,7 +635,9 @@ export class Glass implements Part {
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcAlphaFactor, transparent: true, depthTest: false, depthWrite: false }), 0));
     this.filmPass.add(mesh(this.wipeGeo, mat(kit, WIPE_VS, WIPE_FS, {}, most), 1));
 
-    this.softPass = alone(full(mat(kit, FULL_VS, SOFT_FS, { uView, uGlass: g.uGlass }, PLAIN)));
+    const glints = quads(GLINTS, {});
+    glints.instanceCount = GLINTS;
+    this.softPass = alone(full(mat(kit, FULL_VS, SOFT_FS, { uView, uGlass: g.uGlass }, PLAIN)), mesh(glints, mat(kit, GLINT_VS, GLINT_FS, { uView, uGlass: g.uGlass }, ADD), 1));
     this.lampsPass = alone(full(mat(kit, FULL_VS, LAMPS_FS, { uGlass: g.uGlass }, PLAIN)));
     this.hazyPass = alone(full(mat(kit, FULL_VS, HAZY_FS, { uView, uGlass: g.uGlass }, PLAIN)));
     this.sourcePass = alone(full(mat(kit, FULL_VS, GLASS + SOURCE_FS, g, PLAIN)));
