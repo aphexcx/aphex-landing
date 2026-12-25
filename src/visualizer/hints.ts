@@ -51,6 +51,8 @@ export class Hints {
   private gone = 0;        // beats since the leaving scene went out of the picture
   private played = '';     // the last leaving one: it plays once
   private broken = new Set<Hint>();
+  /** The scenes whose hint would not run (the opening page names them). */
+  readonly silent: string[] = [];
 
   /** One frame, after the director's update. */
   update(a: AudioFrame, coming: Tease | null, leaving: Tease | null, screen: Screen, colors: Colors): void {
@@ -110,6 +112,7 @@ export class Hints {
     if (!ok) {
       console.error('the hint of a scene would not run', scene.name);
       this.broken.add(hint);
+      this.silent.push(scene.name);
       if (this.on && this.on.hint === hint) this.on = this.now = null;
     }
     return ok;

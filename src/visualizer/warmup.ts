@@ -57,12 +57,15 @@ export interface Readiness {
   /** The scenes whose files are still on their way; and the ones left out, each with why (as the opening page says it). */
   fetching: string[];
   left: string[];
+  /** Scenes that play, but whose hint (Scene.hint) would not run: they do not tease themselves. */
+  silent?: string[];
 }
 
 export class Warmup implements Readiness {
   ready = 0;
   dropped = 0;
   left: string[] = [];
+  silent: string[] = [];
   private cold: Array<{ s: Scene; since: number }> = [];   // compiling since
   private started = -1;   // when this round's compiles began; -1: not yet
   private waiting: Scene[] = [];                           // for their files
@@ -266,5 +269,6 @@ export function readyText(r: Readiness, asked: boolean): string {
     return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') + (asked ? ' · the show starts when they are' : '');
   }
   return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
-    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '');
+    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '') +
+    (r.silent && r.silent.length ? ' · WITHOUT THEIR HINTS: ' + r.silent.join(', ') : '');
 }

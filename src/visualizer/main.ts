@@ -15,6 +15,7 @@ import { AudioEngine, AudioFrame } from './audio';
 import { Director, nameKey } from './director';
 import { rushSeen } from './plain';
 import { flashLevel, Mixer, splitLevel } from './transitions';
+import { HintLayer, Hints } from './hints';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
 import { storyText } from './story';
@@ -152,6 +153,7 @@ type Shown = 'shown' | 'failed' | 'no stage' | 'lost' | 'no targets' | 'no scene
 interface Stage {
   scenes: Scene[];
   director: Director;
+  hints: Hints;
   /** Before drawing: the quality governor hears of the last frame, and the targets are resized if it says so. */
   pace(now: number, interval: number): void;
   draw(a: AudioFrame, now: number, dt: number): Shown;
@@ -303,7 +305,8 @@ interface Stage {
   // says that a scene will not play it stands until the show is started
   let fading = false;
   function introFades(): void {
-    if (fading || (stage && (!stage.readiness().done || stage.readiness().left.length))) return;
+    const r = stage ? stage.readiness() : null;
+    if (fading || (r && (!r.done || r.left.length || (r.silent && r.silent.length)))) return;
     fading = true;
     setTimeout(function () { intro.classList.add('gone'); }, 12000);
   }
@@ -339,7 +342,7 @@ interface Stage {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
-        (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') + (stage && stage.hints.line() ? '\n' + stage.hints.line() : '') : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -383,6 +386,7 @@ interface Stage {
       if (stage) {
         if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
         stage.director.update(a, decks.step(a, stage.director)); // the deck that leads, or null: the microphone
+        stage.hints.update(a, decks.coming, decks.leaving, stage.director, stage.director.cur.frame.colors);
         shown = stage.draw(a, now, dt);
       }
     } catch (e) {
@@ -413,6 +417,9 @@ function setUp(restored: () => void): Stage {
   const rtB = new THREE.WebGLRenderTarget(16, 16, rtOpts);
   const rtMix = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
   const rtRush = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
+
+  const hints = new Hints();
+  const hintLayer = new HintLayer(rtMix.texture);
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -527,11 +534,12 @@ function setUp(restored: () => void): Stage {
   function build(r: Rung, w: number, h: number): void {
     const type = r.float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     // Every target is freed and made again, so that a retry never keeps an allocation that failed
-    [rtA, rtB, rtMix, rtRush].concat(bloomTargets).forEach(function (rt) { rt.dispose(); rt.texture.type = type; });
+    [rtA, rtB, rtMix, rtRush, hintLayer.behind].concat(bloomTargets).forEach(function (rt) { rt.dispose(); rt.texture.type = type; });
     rtA.samples = rtB.samples = r.samples;
     rtA.setSize(w, h);
     rtB.setSize(w, h);
     rtMix.setSize(w, h);
+    hintLayer.behind.setSize(w, h);
     rtRush.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
     bloom.setSize(w, h);
   }
@@ -545,7 +553,7 @@ function setUp(restored: () => void): Stage {
     if (gl.isContextLost()) return false;
     for (let i = 0; i < 32 && gl.getError() !== gl.NO_ERROR; i++) { /* errors left from before */ }
     let ok = true;
-    [rtA, rtB, rtMix, rtRush].concat(bloomTargets).forEach(function (rt) {
+    [rtA, rtB, rtMix, rtRush, hintLayer.behind].concat(bloomTargets).forEach(function (rt) {
       renderer.setRenderTarget(rt);
       const p = renderer.properties.get(rt) as { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFramebuffer?: WebGLFramebuffer };
       [p.__webglMultisampledFramebuffer, p.__webglFramebuffer].forEach(function (fb) {
@@ -629,6 +637,9 @@ function setUp(restored: () => void): Stage {
     const page = director.page, h = director.heard;
     renderer.setRenderTarget(rtMix);
     renderer.render(mixScene, quadCam);
+    // Another scene teases itself over it, as part of the picture: it blooms and is graded with it (hints.ts)
+    const tease = hints.now;
+    if (tease) hints.run(tease.hint, tease.scene, function () { hintLayer.draw(renderer, rtMix, tease.hint); });
 
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
@@ -655,8 +666,8 @@ function setUp(restored: () => void): Stage {
   }
 
   // ---- Every scene made ready before it can be shown (warmup.ts): one frame's step of the round ----
-  function materials(s: Scene, fn: (m: THREE.Material) => void): void {
-    graphsOf(s).forEach(function (g) {
+  function materials(graphs: THREE.Object3D[], fn: (m: THREE.Material) => void): void {
+    graphs.forEach(function (g) {
       g.traverse(function (o) {
         const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
         (Array.isArray(m) ? m : m ? [m] : []).forEach(fn);
@@ -670,10 +681,12 @@ function setUp(restored: () => void): Stage {
         if (director.cur.scene !== s && !(director.prev && director.prev.scene === s)) s.enter();
         renderer.setRenderTarget(rtB); // its programs as they are made for a scene target
         graphsOf(s).forEach(function (g) { renderer.compile(g, s.camera); });
+        const h = s.hint;
+        if (h) hints.run(h, s, function () { renderer.compile(h.scene, h.camera); });
       },
       compiled: function (s: Scene): boolean {
         let done = true;
-        materials(s, function (m) {
+        materials(graphsOf(s).concat(s.hint ? [s.hint.scene] : []), function (m) {
           const p = (renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
           if (done && p && !p.isReady()) done = false;
         });
@@ -687,7 +700,14 @@ function setUp(restored: () => void): Stage {
         // Every part of it, wherever its camera looks and whatever this frame of it hides
         drawWhole(s.scene, function () { renderSlot(s, rtB); });
         let ok = true;
-        materials(s, function (m) { if (!runs(m)) ok = false; });
+        materials(graphsOf(s), function (m) { if (!runs(m)) ok = false; });
+        // Its hint too, for itself: a hint that would not run costs the scene nothing
+        if (ok) hints.warm(s, f.audio, f.colors, function () {
+          let whole = true;
+          drawWhole(s.hint!.scene, function () { hintLayer.draw(renderer, rtMix, s.hint!); }); // into the target it is drawn into in the show
+          materials([s.hint!.scene], function (m) { if (!runs(m)) whole = false; });
+          return whole;
+        });
         return ok;
       },
       shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, true); },
@@ -696,7 +716,7 @@ function setUp(restored: () => void): Stage {
   }
 
   return {
-    scenes, director,
+    scenes, director, hints,
     pace: function (now: number, interval: number): void {
       if (director.cur !== paced) { paced = director.cur; gov.sceneChanged(); } // a new scene, a new cost
       if (fixedQ === null && gov.frame(now, interval)) resize();
@@ -725,7 +745,7 @@ function setUp(restored: () => void): Stage {
       return runs(mixMat) && runs(rushMat) && runs(finalMat) ? 'shown' : 'broken pass';
     },
     faults: function (): number { return faults; },
-    readiness: function (): Readiness { return warm; },
+    readiness: function (): Readiness { warm.silent = hints.silent; return warm; },
     lines: function (): string {
       return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
         ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
@@ -736,7 +756,7 @@ function setUp(restored: () => void): Stage {
     },
     info: function (): Record<string, unknown> {
       return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring,
-        ready: warm.done, warmed: warm.ready, dropped: warm.dropped };
+        ready: warm.done, warmed: warm.ready, dropped: warm.dropped, hint: hints.now ? { scene: hints.now.scene.name, side: hints.now.frame.side, level: hints.now.frame.level } : null };
     },
   };
 }
