@@ -2092,8 +2092,10 @@ export class Galaxy implements Scene {
     this.glideIn = Math.min(1, this.glideIn + dB / this.glideLen);
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
+    // The first groove must not open in the dark: the spiral's light is there within the beat, while its stars still fall into
+    // place, and what is left of the cloud glows to its last wisp (dark, its dust would only dim the spiral behind it)
     LEVELS.forEach((k) => {
-      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? (k === 'cloud' ? 1.9 : 2.8) : 1.6) : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
+      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? (k === 'cloud' ? 1.9 : k === 'form' ? 2.8 : 12) : 1.6) : k === 'disc' && !hit ? 1 : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
     if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
@@ -2261,12 +2263,12 @@ export class Galaxy implements Scene {
     }
     u.uKickNow.value = a.kick * int1;
     u.uCloud.value = Math.max(0, (lv.cloud - 0.03) / 0.97); // the last wisps are not worth a march of their own
-    u.uCloudGlow.value = lv.glow * (0.75 + 0.35 * a.kick * int1 + 0.3 * voice);
+    u.uCloudGlow.value = lv.glow * (0.75 + (0.35 + 0.65 * lv.disc) * a.kick * int1 + 0.3 * voice); // the groove's first kicks light the dust that is left
     u.uForm.value = lv.form > 0.998 ? 1 : lv.form;
     u.uBorn.value = lv.born > 1.05 ? 1.1 : lv.born;
     u.uSwirl.value = lv.form * 2.6; u.uFlat.value = mix(1, 0.24, smooth(0, 1, lv.form));
     u.uThick.value = mix(4.5, 1, smooth(0.2, 1, lv.form));
-    u.uDisc.value = lv.disc * smooth(0.25, 0.95, lv.form);
+    u.uDisc.value = lv.disc;
     for (let i = 0; i < LIT_DUST; i++) {
       const L = this.lampAt[i], v = this.cloudAt(this.tmp, L.p, L.r, u.uForm.value);
       turn(v);
