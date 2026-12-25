@@ -48,9 +48,10 @@ const LOGO_POLY_CALLS: string = (function () {
   return calls.join('\n');
 })();
 
-const BEADS = 64;  // most beads in the air at once (kicks 2 x 10, the crown's, the letters' drips)
+const BEADS = 64;  // most beads in the air at once (the kicks', ten a splash, the crown's, the letters' drips)
 const PUSHES = 16; // most pushes into the ripples in one frame
-const FALLS = 4;   // drops with a body: two that fall by themselves, two thrown up by the last kicks
+const KICKS = 4;   // splashes in the air at once: a kick every 0.17 s has its whole splash (see spent)
+const FALLS = 2 + KICKS; // drops with a body: two that fall by themselves, those thrown up by the last kicks
 
 // ---- Common: the numbers the scene sets, and the metal's height (Buffer B bakes it, the trace shades by it) ----
 const COMMON = String.raw`
@@ -89,6 +90,7 @@ uniform vec4 lmTune;     // the slope the light sees (x the real one), dust, haz
 uniform vec2 lmPost;     // depth of field: strength, distance in focus
 uniform vec4 lmBake;     // Buffer B: its middle in the pool; the march's step off the spikes; the highest the metal reaches
 uniform vec4 lmFall[${FALLS}];  // drops with a body: where, age (0 = it hits; its own unit), size (0: none)
+uniform int lmFalls;            // how many of them there are to look at: up to the last one with anything of it left
 uniform vec4 lmPush[${PUSHES}]; // pushes into the ripples this frame: where, how hard, how wide
 uniform int lmPushes;
 uniform vec4 lmBead[${BEADS}];  // beads in the air: where, radius
@@ -262,6 +264,7 @@ float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
     if(lmRing.w > 0.) h -= lmRing.w*(1. - smoothstep(.3, 1., R/max(lmCrown.x, .05)));
     // drops that hit: a pit, and a small crown that runs out of it
     for(int i = 0; i < ${FALLS}; i++){
+        if(i >= lmFalls) break;
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= 0. || f.z > 3.) continue;
         vec2 d = q - f.xy;
@@ -490,6 +493,7 @@ float standing(vec3 p){
     float d = 1e3;
     if(lmCrown.y > .004) d = crown(p);
     for(int i = 0; i < ${FALLS}; i++){
+        if(i >= lmFalls) break;
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= .35 || f.z >= 2.85) continue;
         float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
@@ -702,7 +706,7 @@ void mainImage(out vec4 O, in vec2 fc){
             pos = ro + rd*tP; q = pos.xy;
         }
         n = normalize(vec3(-g*lmTune.x, 1));
-        if(lmCrown.y > .004 || lmFall[0].z*lmFall[0].w > 0. || lmFall[1].z*lmFall[1].w > 0. || lmFall[2].w > 0. || lmFall[3].w > 0.){
+        if(lmCrown.y > .004 || lmFalls > 0){
             float a = (pos.z - h)*lmBake.z, b = standing(pos)*.7;
             if(b < .2){
                 const vec2 k = vec2(1, -1)*.0012;
@@ -1017,6 +1021,10 @@ export function poseOf(s: Story, variant: number, fallen = 0, bars = s.beatsIn /
   }
   return { pose: o, shot };
 }
+/** The music's bar lines since a chapter's first, for a chapter `beatsIn` beats old at this place in the bar: the first is
+ *  the line it began on or up to 0.4 bar after; one that began later in its bar takes the next line. The same whether the
+ *  scene was there as it began or comes on in the middle of it. */
+export function barLinesAt(beatsIn: number, barPhase: number): number { return Math.floor(0.4 + beatsIn / 4 - barPhase); }
 /** Beats the picture takes from what it showed to what the new chapter asks for. The drop takes none: it hits. */
 const GLIDE: { [c in Chapter]: number } = { intro: 6, groove: 6, breakdown: 14, build: 8, drop: 0, peak: 8, outro: 12 };
 
@@ -1116,7 +1124,12 @@ function offLetters(out: { x: number; y: number }, n: number, xr: number, yr: nu
 
 const BAR_TURN = 0.35; // radians the lights turn on each bar
 const BEAD_G = 1.6;    // a kick's beads fall back at this much a second a second (x2)
-interface Splash { x: number; y: number; age: number; amp: number; size: number; seed: number }
+/** A splash: where, seconds since its kick, how strong, its size, its number; left: how much of it is still there (1 but
+ *  for one that is being taken back for the next kick). */
+interface Splash { x: number; y: number; age: number; amp: number; size: number; seed: number; left: number }
+/** What is left, dt seconds on, of a splash with KICKS - 1 newer ones: it draws back into the pool, a third of it a frame
+ *  at most, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
+function spent(left: number, dt: number): number { return Math.max(0, (left + 0.054) * Math.exp(-dt / 0.0387) - 0.054); }
 
 export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' } } {
   const v4 = function (): THREE.Vector4 { return new THREE.Vector4(); };
@@ -1127,14 +1140,14 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
     lmCam: { value: v4() }, lmCamB: { value: new THREE.Vector3() }, lmSea: { value: v4() }, lmSpike: { value: v4() },
     lmLetA: { value: v4() }, lmLetB: { value: v4() }, lmCrown: { value: v4() }, lmRing: { value: v4() }, lmGiant: { value: v4() },
     lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: new THREE.Vector2() }, lmBake: { value: v4() },
-    lmFall: { value: list(FALLS) }, lmPush: { value: list(PUSHES) }, lmPushes: { value: 0 }, lmBead: { value: list(BEADS) }, lmBeads: { value: 0 },
+    lmFall: { value: list(FALLS) }, lmFalls: { value: 0 }, lmPush: { value: list(PUSHES) }, lmPushes: { value: 0 }, lmBead: { value: list(BEADS) }, lmBeads: { value: 0 },
     lmFront: { value: new THREE.Vector4(POUR_FULL, 0, 1, 0) },
   };
   let spinTarget = 0;
   let lastT = Infinity;
   let rise = 0;
   let ringX = 0, ringY = 0, ringAmp = 0, ringWide = 1; // the last kick's push into the ripples
-  let drip = 0; // how much drips off the letters
+  const drips: number[] = []; // how much of each drop that runs off the letters is there
   let kicks = 0; // since the scene came on: each throws its splash somewhere else
   let vocal = 0;
   let boltAge = 9, boltAz = 0, boltSeed = 0;
@@ -1142,18 +1155,19 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   let high = 1; // how high that crown stood: 1 the drop's, 0.5 its echo's
   let struck = 9, flash = 0; // beats since the drop (or its echo in the storm) struck, and how bright its flash was
   let wasBeads: number[] = []; // the height over the pool each timed bead had on the last frame, by its own number
-  const splashes: Splash[] = [{ x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }, { x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0 }];
+  const splashes: Splash[] = []; // the last kicks', the newest first
+  for (let i = 0; i < KICKS; i++) splashes.push({ x: 0, y: 0, age: 9, amp: 0, size: 0, seed: 0, left: 1 });
   // the picture as shown: a blend from what it showed when the chapter (or its look) changed to what is asked now,
   // so nothing ever leaves the range between the two
   const shown: Pose = Object.assign({}, REST), was: Pose = Object.assign({}, REST);
   let leftBeats = 0, leftOf = 1;
-  let barLines = 0, lastBar = 0, countAt = 0; // bar lines since the chapter's first, by the music; the engine's count as it began
+  let barLines = 0, lastBar = 0, countAt = 0; // bar lines since the chapter's first, by the music; the first beat of the engine's count that is this chapter's
   let fallen = 0; // how far the great drop has come down in this build
   let lastChapter: Chapter | null = null, lastShot = '', lastIn = 0;
-  // the two drops that fall by themselves: where, their own size, age (0 = it hits) and how fast it runs, the bar line of
-  // the last landing; free: since when it can take another, in bars; held: it began
+  // the two drops that fall by themselves: where, their own size, age (0 = it hits) and how fast it runs, the music's beat
+  // it hits on (beatPos), the bar line of the last landing; free: since when it can take another, in bars; held: it began
   // in the last chapter and is still on its way; brings: the metal comes with it
-  const falls = [0, 1].map(function () { return { x: 0, y: 0, size: 0, age: 9, rate: 1, hit: -1, free: 0, held: false, brings: false }; });
+  const falls = [0, 1].map(function () { return { x: 0, y: 0, size: 0, age: 9, rate: 1, land: -Infinity, hit: -1, free: 0, held: false, brings: false }; });
 
   // The metal's stream, as drawn: the travel (slows right down in breakdowns) plus a shove on each beat. The
   // shove follows the MUSIC's beat phase (never the scene's own count) and its size is latched when the beat
@@ -1237,7 +1251,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       if (entered) {
         spinTarget = 0; rise = 0; kicks = 0; vocal = s.vocal || 0; boltAge = 9; boltAz = 0; boltSeed = 0; struck = 9; flash = 0; air = 99; aloft = 0; ringX = ringY = ringAmp = 0; ringWide = high = 1; wasBeads = [];
         u.lmSpin.value = 0;
-        splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; });
+        splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; n.left = 1; });
       }
       flowStep(f, entered); // first: the sea, the camera and the clouds move by it
       const int = Math.min(1, Math.max(0, a.intensity));
@@ -1245,13 +1259,15 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // the bar lines as they pass. (The story counts beats from wherever the chapter began, which can be anywhere in a bar,
       // and that count can slide against the music's.) A chapter that begins late in a bar takes the next line as its first.
       const next = entered || s.chapter !== lastChapter;
-      if (next) { barLines = s.beatsIn < 4 ? (a.barPhase > 0.4 ? -1 : 0) : Math.round(s.beatsIn / 4 - a.barPhase); }
+      if (next) { barLines = barLinesAt(s.beatsIn, a.barPhase); }
       else if (a.barPhase < lastBar - 0.5) barLines++;
       else if (a.barPhase > lastBar + 0.5) barLines--; // the engine moved its phase back over the line
       lastBar = a.barPhase;
       const bars = barLines + a.barPhase;
       const count = a.beatIndex + a.beatPhase; // beats since the drop (the engine counts its phrases from there)
-      if (next) countAt = count;
+      // (a line that is this very frame's is the chapter's; and when a deck jumps back, the count begins again from there)
+      const since = a.onBar ? Math.floor(count) : count;
+      countAt = next ? since : Math.min(countAt, since);
       const turned = glide(s, f.variant, db, entered, bars);
       const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
       pushes = 0; beads = 0;
@@ -1279,7 +1295,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // from there).
       const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1;
       const strike = 32 * Math.floor(count / 32), y32 = count - strike;
-      const echo = s.chapter === 'peak' && y32 < 14 && strike > countAt - 0.5 ? y32 : -1; // (not one from before the chapter)
+      const echo = s.chapter === 'peak' && y32 < 14 && strike >= countAt ? y32 : -1; // (not one from before the chapter)
       const hit = inDrop ? b : echo; // beats since it struck; -1: not now
       const crown = u.lmCrown.value, ring = u.lmRing.value;
       if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
@@ -1300,7 +1316,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const quiet = s.chapter === 'intro' || s.chapter === 'breakdown' || s.chapter === 'outro';
       falls.forEach(function (d, i) {
         const slot = u.lmFall.value[i];
-        if (entered) { d.x = d.y = d.size = d.free = 0; d.age = 9; d.rate = 1; d.hit = -1; d.held = d.brings = false; }
+        if (entered) { d.x = d.y = d.size = d.free = 0; d.age = 9; d.rate = 1; d.land = -Infinity; d.hit = -1; d.held = d.brings = false; }
         // one that is on its way when a quiet chapter follows another falls, rises and falls back to its end
         if (next && !entered) { d.held = quiet && d.size > 0 && d.age < 3; d.hit = -1; }
         if (d.held && d.age >= 3) d.held = false;
@@ -1318,12 +1334,12 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
           d.rate = s.chapter === 'breakdown' ? 0.8 : 1.1;
           d.size = (s.chapter === 'breakdown' ? (s.drops > 0 ? 0.034 : 0.027) * (0.75 + 0.6 * clamp01(s.p)) : 0.026) * (i ? 0.7 : 1)
             * smooth(-4, -3, age); // (it gathers high up, over the first beat of its fall)
-          d.age = age * d.rate;
+          d.age = age * d.rate; d.land = a.beatPos - age;
           // coming in after another show, the first drop of the intro falls on the bare floor, and the metal of its own
           // entrance spreads from where it lands
           d.brings = s.chapter === 'intro' && n === 0;
         } else {
-          d.age = Math.min(9, d.age + db * d.rate);
+          d.age = Math.min(9, (a.beatPos - d.land) * d.rate); // left in the air, it still lands on the music's beat
           if (!d.held) d.size = d.size < 0.002 ? 0 : d.size * Math.exp(-dt * 9); // one left in the air is gone within a moment
         }
         const brings = d.brings && f.own && f.exit === 0 ? 1 - smooth(0, 1, d.age) : 0;
@@ -1334,15 +1350,16 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         if (d.age >= 2.8 && was < 2.8 && was > 0 && d.size > 0) push(d.x, d.y, 0.5, 2);
       });
 
-      // ---- the kick: a splash off the letters throws up beads (the last two are kept) ----
+      // ---- the kick: a splash off the letters throws up beads; every kick has its own, however close they come ----
       // Its strength is decided on the kick's frame by the metal surely at its spot then, and kept: a splash that
       // struck the bare floor never throws a bead or pushes a ring, however the metal comes after.
-      splashes[0].age += dt; splashes[1].age += dt;
+      splashes.forEach(function (n) { n.age += dt; });
+      splashes[KICKS - 1].left = spent(splashes[KICKS - 1].left, dt);
       const splashy = s.chapter === 'groove' || s.chapter === 'peak';
-      if (a.onKick && splashy && splashes[1].age * 4.2 >= 2.85) { // (the one it takes the place of is over: two beats, up to 176 BPM)
+      if (a.onKick && splashy) {
         const n = splashes.pop()!;
         splashes.unshift(n);
-        n.age = 0; n.seed = ++kicks;
+        n.age = 0; n.left = 1; n.seed = ++kicks;
         offLetters(n, kicks, 0.8, 0.5, o.size * 1.12, o.size * (0.36 - 0.12 * clamp01(o.stand / UP)));
         n.size = (s.chapter === 'peak' ? 0.032 : 0.021) * (0.85 + 0.45 * clamp01(s.p)) * (a.onPhrase ? 1.5 : 1); // a phrase begins with a big one
         n.amp = Math.min(1, 0.3 + int) * pourSureAt(front, n.x, n.y);
@@ -1357,16 +1374,18 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       push(ringX, ringY, ringAmp * kx * kx * (3 - 2 * kx), ringWide);
       splashes.forEach(function (n, i) {
         const slot = u.lmFall.value[2 + i];
-        slot.set(n.x, n.y, n.age * 4.2, n.size * n.amp);
-        if (n.size <= 0 || n.amp <= 0) return;
+        slot.set(n.x, n.y, n.age * 4.2, n.size * n.amp * n.left);
+        if (n.size <= 0 || n.amp <= 0 || n.left <= 0) return;
         for (let j = 0; j < 10; j++) {
           const an = rnd(n.seed, j) * 6.2832, v = (0.1 + 0.2 * rnd(n.seed + 0.5, j)) * (n.size / 0.024), vz = (0.45 + 0.35 * rnd(n.seed + 0.7, j)) * n.amp;
           const z = (vz * n.age - BEAD_G * n.age * n.age) * n.size / 0.024, // (a bigger splash is higher, not longer)
             bx = n.x + Math.cos(an) * v * n.age, by = n.y + Math.sin(an) * v * n.age, land = vz / BEAD_G;
-          if (z > 0) bead(bx, by, z, n.size * 0.32 * (0.5 + 0.7 * rnd(j, 3)) * n.amp);
-          else if (n.age >= land && n.age - dt < land) push(bx, by, 0.35 * n.amp, 0.35);
+          if (z > 0) bead(bx, by, z, n.size * 0.32 * (0.5 + 0.7 * rnd(j, 3)) * n.amp * n.left);
+          else if (n.age >= land && n.age - dt < land) push(bx, by, 0.35 * n.amp * n.left, 0.35);
         }
       });
+
+      u.lmFalls.value = u.lmFall.value.reduce(function (n, q, i) { return q.w > 0 && q.z <= 3 ? i + 1 : n; }, 0); // (from 3 on nothing of one is left)
 
       // ---- the crown's spray, and what drips off the letters: timed by the music ----
       const beadsWere = wasBeads;
@@ -1388,9 +1407,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         timed(i, Math.cos(an) * (r0 + v * y), Math.sin(an) * (r0 + v * y), z, (0.006 + 0.011 * rnd(i, 26)) * aloft * smooth(0, 0.8, y));
       }
       const wets = o.wet * smooth(-0.02, 0.06, o.deep) * (o.stand / UP);
-      drip = entered ? wets : drip + (wets - drip) * (1 - Math.exp(-dt * 4)); // they gather, and dry up, over some moments
-      if (drip > 0.02) for (let i = 0; i < DRIPS; i++) {
-        const here = clamp01((drip - rnd(i, 31)) * 2);
+      for (let i = 0; i < DRIPS; i++) {
+        // the wetter the letters the more of them, each of its full size; it gathers, and dries up, over some moments
+        const asked = wets > 0.02 ? clamp01((wets - rnd(i, 31)) * 8) : 0;
+        const here = drips[i] = entered ? asked : drips[i] + Math.max(-dt * 5, Math.min(dt * 5, asked - drips[i]));
         if (here <= 0) continue;
         // it gathers under a stroke, lets go, and falls
         const every = 3 + 3 * rnd(i, 32), k = a.beatPos / every + rnd(i, 33), n = Math.floor(k), y = (k - n) * every;
