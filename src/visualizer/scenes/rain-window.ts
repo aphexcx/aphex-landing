@@ -211,8 +211,8 @@ function strokeAt(phase: number): number { const x = mod(phase, 1); return ease(
  * the whole sky open, with a second way down to the lake and an arm along the clouds.
  */
 export interface Strike { near: number; gain: number; bolt: boolean; rise?: number; big?: boolean }
-/** The strike a drop comes in: the first one, and the third, in which the window breaks. */
-const DROP_STRIKE: Strike = { near: 1, gain: 1.3, bolt: true, big: true };
+/** The strike the first drop comes in, and the third one's, in which the window breaks: no mist and no glass keep that one from us, so it needs less. */
+const FIRST_STRIKE: Strike = { near: 1, gain: 1.3, bolt: true, big: true }, THIRD_STRIKE: Strike = { near: 1, gain: 1.05, bolt: true, big: true };
 /**
  * What the lightning does by itself as beat `beat` (AudioFrame.beatIndex) begins: here and there, on the first beat of a bar, never
  * the first bar of a phrase, at most twice in sixteen beats and only while the storm is with us. (The flash in which the
@@ -234,10 +234,10 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   // light up behind the hills, or nothing comes
   if (s.chapter === 'peak') {
     const near = hash(phrase * 5.3 + 2) < 0.5 ? 1 : 3;
-    if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.95, bolt: true };
+    if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.85, bolt: true };
     return bar === 4 - near && hash(beat * 1.9) > 0.14 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
   }
-  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.9, bolt: true } : null;
+  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.8, bolt: true } : null;
   if (bar !== first) return null;
   if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.6, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
@@ -618,7 +618,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy(DROP_STRIKE, bang ? 11 : 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy(bang ? THIRD_STRIKE : FIRST_STRIKE, bang ? 11 : 7);   // the first drop and the third come in a flash of lightning
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -647,7 +647,7 @@ export class RainWindow extends Base {
     const lands = finale && story.chapter === 'drop' ? 0.55 * Math.exp(-Math.max(0, this.hit) * 0.18) : 0;   // at the finale's hit it stands there as wide as the screen
     const inside = c01((this.at.z + 1) / 6);           // (seen from the room it stands clear of the window's wood)
     this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, 0.02, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft), L.wide,
-      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(finale ? 0.35 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (finale ? 1 : 1 - L.write * this.penInk));   // (it goes from there to the glass)
+      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(finale ? 0.28 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (finale ? 1 : 1 - L.write * this.penInk));   // (it goes from there to the glass)
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
@@ -664,7 +664,7 @@ export class RainWindow extends Base {
     const through = this.glass.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uniforms.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
-    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * sunny * (swell - 0.5) + L.burn * (0.24 * strokeAt(a.beatPhase) - 0.05)) * int);
+    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * sunny * (swell - 0.5) + L.burn * (0.18 * strokeAt(a.beatPhase) - 0.04)) * int);
     this.glass.uniforms.uBurn.value = (L.burn < 0.002 ? 0 : L.burn) * (1 + 0.15 * burst + 0.15 * W.uBolt.value.z);
     this.burn(day, through);
     this.inside.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
@@ -857,9 +857,8 @@ export class RainWindow extends Base {
     }
     this.flickers(story, a, dt);
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
-    const left = ease(T / soft) * s.gain * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high);
+    const left = Math.max(0, ease(T / soft) * s.gain * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
-    if (B.w < 0.003) B.z = B.w = 0;                     // (no light, no work)
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire.
     // On the way through the cloud (down in the intro, up at the third drop) only its light is seen
     const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24, hid = high > 0.57 ? ease((high - 0.57) / 0.24) : 1;

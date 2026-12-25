@@ -492,7 +492,7 @@ void main() {
     // beat, a third of the letters by turns takes the kick, as the lamps over there do, the fire flares in their edges, and a strike
     // makes it blaze (RainWindow: uBurn)
     if (uBurn > 0.0 && word > 0.0) {
-      float in_ = clamp(-(st.x + crept) / 0.105, 0.0, 1.0), own = uBurn * uWord.w * (1.0 + 0.16 * uKick * uInt * step(0.4, fract((turnOf(g) + floor(uBar * 4.0)) * 0.5)));
+      float in_ = clamp(-(st.x + crept) / 0.105, 0.0, 1.0), own = uBurn * uWord.w * (1.0 + 0.12 * uKick * uInt * step(0.4, fract((turnOf(g) + floor(uBar * 4.0)) * 0.5)));
       float skin = (0.17 + 0.88 * exp(-in_ * 4.0) + 0.22 * sq(st.z)) * rubbed;
       vec3 lit_ = clear_ * 1.20 + mix(uGlow, vec3(1.0), 0.45 * exp(-in_ * 7.0)) * own * skin + fireOn(vec3(g, 0.0), vec3(-0.5, -0.2, 0.84)) * 0.45 * exp(-in_ * 5.0);
       bright = mix(bright, lit_, min(uBurn, 1.0));
