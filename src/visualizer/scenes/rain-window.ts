@@ -654,7 +654,7 @@ export class RainWindow extends Base {
     else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
     else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
     if (this.hand < 0.002) this.hand = 0;
-    this.glass.hand = this.hand;
+    this.glass.uHand.value = this.hand;
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now

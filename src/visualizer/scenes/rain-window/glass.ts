@@ -144,7 +144,7 @@ uniform sampler2D uFilm, uStroke, uHandMap, uGlassDrops, uGlassWhose;   // (whos
 uniform vec4 uGlassWet;    // how many of the fine drops stand on the glass (0..1), the sheet of water that runs down in the hardest rain, how the fine ones come and go
 uniform vec4 uGlass;  // mist, out of focus, casements open, a breath on it (a voice)
 uniform vec4 uWord;   // how much is written, how clear, how much it blazes, its swell
-uniform vec2 uHand;        // the hand under the word: how far its warmth has come through the mist, how far the mist has closed over it again (0..1 both)
+uniform vec2 uSkin;        // the hand under the word: how far its warmth has come through the mist, how far the mist has closed over it again (0..1 both)
 uniform vec4 uGlassWarm;   // how warm the sun has made the glass (0..1), where it shines on it first (x, y), how old the word is (0..1)
 /** How much of it is written here, by when the finger comes past. */
 float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x - when); }
@@ -173,13 +173,13 @@ vec4 strokeAt(vec2 g) {
  */
 vec4 handAt(vec2 g) {
   vec2 p = (g - vec2(${HAND[0].toFixed(3)}, ${HAND[1].toFixed(3)})) / vec2(${(2 * HAND[2]).toFixed(3)}, ${(2 * HAND[3]).toFixed(3)});
-  if (uHand.x <= 0.0 || max(abs(p.x), abs(p.y)) > 0.499) return vec4(1.0, 0.0, 0.0, 0.0);
+  if (uSkin.x <= 0.0 || max(abs(p.x), abs(p.y)) > 0.499) return vec4(1.0, 0.0, 0.0, 0.0);
   vec4 h = texture2D(uHandMap, p + 0.5);
   if (h.x > 0.08) return vec4(h.x, 0.0, 0.0, 0.0);                                      // (off the skin and its water: no more work)
   float bead = vnoise(g * 47.0 + 9.0), lump = vnoise(g * 8.0 + 60.0), d = h.x + 0.010 * (bead - 0.5) + 0.006 * (vnoise(g * 110.0) - 0.5);
-  float come = smoothstep(0.0, 0.14, 1.32 * uHand.x - h.y - 0.17 * bead);
-  float back = smoothstep(0.0, 0.16, 1.60 * uHand.y - 0.62 * smoothstep(0.0, -0.09, h.x) - 0.55 * lump - 0.22 * bead);
-  return vec4(d, smoothstep(0.004, -0.006, d) * h.z * come * (1.0 - back), h.w, smoothstep(0.55, 1.0, uHand.x) * (1.0 - 0.9 * back));
+  float come = smoothstep(0.0, 0.14, 1.32 * uSkin.x - h.y - 0.17 * bead);
+  float back = smoothstep(0.0, 0.16, 1.60 * uSkin.y - 0.62 * smoothstep(0.0, -0.09, h.x) - 0.55 * lump - 0.22 * bead);
+  return vec4(d, smoothstep(0.004, -0.006, d) * h.z * come * (1.0 - back), h.w, smoothstep(0.55, 1.0, uSkin.x) * (1.0 - 0.9 * back));
 }
 /** The letters by turns, with the lamps: what the last stabs of the synth have lit of this one. */
 float letterLit(vec2 g) {
@@ -205,7 +205,7 @@ float mistAt(vec2 g, vec4 st, vec4 hand) {
   float cold = by.x + by.y - 0.55 * by.x * by.y, low = smoothstep(2.8, -4.2, g.y);
   float lies = 0.50 * vnoise(g * 0.62 + 3.0) + 0.30 * vnoise(vec2(g.x * 1.9 + 0.6 * g.y, 1.5 * g.y - 0.5 * g.x) + 11.0) + 0.20 * vnoise(g * vec2(8.3, 1.1) + 29.0);   // (the last: where water ran long ago)
   float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.145, 0.0, st.w);   // a breath of it stays round the word, most of it close to the strokes
-  if (hand.x < 0.30) round_ = max(round_, 1.05 * smoothstep(0.30, 0.0, hand.x + 0.16 * vnoise(g * 3.1 + 80.0)) * smoothstep(0.0, 0.5, uHand.x) * (1.0 - 0.75 * uHand.y));   // and a warm skin steams the cold glass round it, and in its hollow
+  if (hand.x < 0.30) round_ = max(round_, 1.05 * smoothstep(0.30, 0.0, hand.x + 0.16 * vnoise(g * 3.1 + 80.0)) * smoothstep(0.0, 0.5, uSkin.x) * (1.0 - 0.75 * uSkin.y));   // and a warm skin steams the cold glass round it, and in its hollow
   float m = uGlass.x * (0.22 + 0.86 * lies + 0.18 * low + 0.42 * cold) + uGlass.w * exp(-dot(g - WORD.xy, g - WORD.xy) * 0.08);
   // from where the sun shines through outwards, in patches, the edges last
   float gone = smoothstep(0.0, 0.40, uGlassWarm.x * 1.70 - 0.085 * length(g - uGlassWarm.yz) - 0.55 * lies - 0.35 * cold);
@@ -607,14 +607,14 @@ function tile(size: number): THREE.WebGLRenderTarget {
 export class Glass implements Part {
   water = new Water();
   /** For the room's shaders. */
-  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uHand: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) },
+  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uSkin: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) },
     uGlassDrops: { value: null as THREE.Texture | null }, uGlassWhose: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
   /** Where the sun is on the screen; the one ray (from the sun to the picture on the sill, on the screen) and how much of it is there. */
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
   uBeam = { value: new THREE.Vector4() };
   uFind = { value: 0 };
   /** The hand on the glass under the word: how much of it is there (0..1; the scene says so). */
-  hand = 0;
+  uHand = { value: 0 };
   private pressed = 0;        // the most of it there has been, and how many beats until its water lets go again
   private weep = 0; private wept = 0;
   uShaft = { value: 0 };
@@ -702,7 +702,7 @@ export class Glass implements Part {
   }
   /** The renderer has lost what was drawn: the tiles are laid out again. */
   again(): void { this.laidOut = false; this.fresh = true; }
-  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = this.gust = this.hand = this.pressed = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
+  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = this.gust = this.uHand.value = this.pressed = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
 
   /** What the water did in this frame goes into the buffers; and what sun, rain and time do to the glass. */
   update(n: Now): void {
@@ -724,10 +724,11 @@ export class Glass implements Part {
     this.fresh = false;
 
     // the hand comes with its warmth, and goes as the mist closes over it: from its edges, not back the way it came
-    this.pressed = this.hand > 0 ? Math.max(this.pressed, this.hand) : 0;
-    this.uniforms.uHand.value.set(this.pressed, this.pressed > 0 ? c01(-0.42 * Math.log(this.hand / this.pressed)) : 0);
+    const hand = this.uHand.value;
+    this.pressed = hand > 0 ? Math.max(this.pressed, hand) : 0;
+    this.uniforms.uSkin.value.set(this.pressed, this.pressed > 0 ? c01(-0.42 * Math.log(hand / this.pressed)) : 0);
     // once it is there its water gathers, and now and then a drop of it runs, the first ones from the heel
-    if (this.hand < 0.75) this.weep = this.wept = 0;
+    if (hand < 0.75) this.weep = this.wept = 0;
     else { this.weep -= n.beats; if (this.weep <= 0) { this.weep = this.wept < 1 ? 2 : 7; w.gather(HAND_LEDGES[this.wept++ % HAND_LEDGES.length]); } }
 
     // the sun warms the glass within half a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
