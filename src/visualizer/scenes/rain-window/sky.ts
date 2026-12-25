@@ -323,7 +323,7 @@ vec3 airAt(vec2 q) {
   col = mix(col, gray * 0.95, 0.62 * a.z); col = mix(col, gray * 1.05, 0.56 * a.y); col = mix(col, gray * 1.15, 0.46 * a.x);
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5));
   // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
-  col *= mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col)));
+  col *= mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w)));   // (a strike lights it, it does not lift all of it out of the dark at once)
   // the word burns in there: its light hangs in the rain and the haze round it
   vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
   col += uGlow * uCloudWord.w * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
