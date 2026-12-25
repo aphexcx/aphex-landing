@@ -397,7 +397,7 @@ function play(s: Solines, chapters: Array<[Chapter, number, number?]>, each: (f:
 function seen(s: Solines): number[] {
   const u = s.u, m = s.camera;
   return [m.position.y / 10, m.rotation.x, m.rotation.y, m.rotation.z, m.fov / 60, ...u.uSun.value.toArray(), ...u.uSun2.value.toArray(), u.uGlass.value.x, u.uGlass.value.y, u.uGlass.value.z,
-    u.uAir.value.x, u.uAir.value.y, u.uRide.value.z, u.uRide.value.w, u.uGiant.value.x / 20, u.uAiry.value.x, u.uAiry.value.y];
+    u.uAir.value.x, u.uAir.value.y, u.uAir.value.z / 4, u.uReach.value / 40, u.uGlass.value.w, u.uRide.value.z, u.uRide.value.w, u.uGiant.value.x / 20, u.uAiry.value.x, u.uAiry.value.y];
 }
 
 test('Solines: any chapter can follow any other: nothing on screen jumps, but on the drop', function () {
@@ -434,14 +434,14 @@ test('Solines: on its first frame a new chapter looks as if the old one had gone
     const u = s.u, m = s.camera;
     return [m.position.x / 10, m.position.y / 10, m.rotation.x, m.rotation.y, m.rotation.z, m.fov / 60, s.bloom, s.split, u.uCrest.value,
       ...[u.uSwa, u.uAir, u.uSun, u.uSun2, u.uGlass, u.uAiry, u.uRail, u.uBub, u.uMove, u.uMove2].reduce((o: number[], x) => o.concat(x.value.toArray()), []).map((x) => x > 50 ? x / 1000 : x > 5 ? x / 40 : x),
-      u.uLine.value.x, u.uLine.value.y, Math.log2(u.uLine.value.z + 0.5) / 10, u.uLine.value.w,
+      u.uReach.value / 40, u.uLine.value.x, u.uLine.value.y, Math.log2(u.uLine.value.z + 0.5) / 10, u.uLine.value.w,
       u.uSweep.value.y, u.uSweep.value.w, u.uRide.value.z, u.uRide.value.w, u.uSpark.value.x, u.uSpark.value.z, u.uSpark.value.w * Math.exp(-0.34 * u.uRide.value.y), u.uLens.value.y, u.uLens.value.z];
   };
-  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const beats of [9.1, 9.35, 9.8]) for (const turn of [0, 1]) {
-    if (a === b && !turn || b === 'drop' && a !== b) continue;
+  for (const a of CHAPTERS) for (const b of CHAPTERS) for (const beats of [9.1, 9.35, 9.8]) for (const turn of [0, 1]) for (const late of a === 'breakdown' ? [0.6, 1, 2] : [0.6]) {
+    if (a === b && !turn || b === 'drop' && a !== b) continue;    // (late: how far through it; 2 is its end after a drop)
     const stay = fresh(), go = fresh();
-    const n = Math.round(beats * 3600 / BPM), drops = a === 'drop' || a === 'peak' ? 1 : 0;
-    const old = (i: number): Partial<Story> => ({ chapter: a, p: 0.6 * i / n, beatsIn: i * BPM / 3600, drops });
+    const n = Math.round(beats * 3600 / BPM), drops = a === 'drop' || a === 'peak' || late === 2 ? 1 : 0;
+    const old = (i: number): Partial<Story> => ({ chapter: a, p: Math.min(1, late) * i / n, beatsIn: i * BPM / 3600, drops });
     const loud = { intensity: 1, kick: 0.8 };
     for (let i = 0; i < n; i++) { at1(stay, i, old(i), loud, { variant: 2 }); at1(go, i, old(i), loud, { variant: 2 }); }
     at1(stay, n, old(n), loud, { variant: 2 });
@@ -489,6 +489,27 @@ test('Solines: each chapter shows its own picture', function () {
   assert.ok(at('groove', 0.5).word === 0 && at('groove', 0.5).glass === 1 && at('groove', 0.5).glassW < 0.35, 'before it a small glass logo');
   assert.ok(at('outro', 0.5).ride === 0 && at('outro', 0.5).word === 0 && at('outro', 0.5).d > 0.3 && at('outro', 1).dusk > 0.3, 'the outro: off the ride, slow waves to the sun, never dark');
   assert.ok(at('build', 1, 20, 1).giant > at('build', 1).giant && at('breakdown', 1, 20, 1).tall > at('breakdown', 1).tall, 'the second time is bigger');
+});
+
+test('Solines: a long chapter goes somewhere: early, middle and late are three pictures', function () {
+  for (const drops of [0, 1]) {
+    const at = (p: number) => chapterLook('breakdown', { p, since: 999, pos: 5, drops, view: 0 });
+    const [a, b, c] = [at(0.06), at(0.5), at(0.95)], wide = (l: typeof a) => (drops ? l.wordW : l.glassW) / Math.tan(l.fov * Math.PI / 360);
+    assert.ok(a.reach > 60 && b.reach < 40 && c.reach < 0, 'the lights: far off, coming, over us');
+    assert.ok(c.pitch - a.pitch > 0.3 && c.pitch > b.pitch + 0.15, 'we tip up into them');
+    assert.ok(c.tall > b.tall + 0.4 && c.tall > a.tall + 0.4, 'at the end they stand as rays');
+    const logo = (l: typeof a) => drops ? l.sunY : l.glassY, off = (l: typeof a) => Math.abs(Math.atan(logo(l)) - l.pitch) / (l.fov * Math.PI / 360);
+    assert.ok(logo(a) < 0.13 && logo(c) > 0.5 && off(c) < 0.25, 'the logo rises from the horizon into the middle of their crown');
+    assert.ok(wide(c) > 0.97 * wide(a) && wide(c) < 0.95, 'it does not shrink on its way, and leaves the drop its size: ' + wide(a).toFixed(2) + ' ' + wide(c).toFixed(2));
+    assert.ok(b.pitch > a.pitch + 0.12, 'by the middle we are looking up');
+    assert.ok(drops ? c.hot > 2 * a.hot : c.dark < 0.1 && a.dark > 0.25, 'and takes light as it rises');
+    for (let p = 0; p <= 1; p += 0.02) assert.ok(off(at(p)) < 0.62, 'on its way it stays well inside the frame: ' + p.toFixed(2) + ' ' + off(at(p)).toFixed(2));
+  }
+  const g = (p: number) => chapterLook('groove', { p, since: 999, pos: 5, drops: 0, view: 0 });
+  assert.ok(g(1).sunY > g(0).sunY + 0.08 && g(1).a > 1.5 * g(0).a, 'the groove: the sun climbs, the waves rise');
+  // and it never runs back, whatever the music's position does with it
+  let last = chapterLook('breakdown', { p: 0, since: 999, pos: 0, drops: 0, view: 0 });
+  for (let p = 0.02; p <= 1; p += 0.02) { const n = chapterLook('breakdown', { p, since: 999, pos: 0, drops: 0, view: 0 }); assert.ok(n.reach <= last.reach && n.pitch >= last.pitch && n.glassY >= last.glassY && n.dark <= last.dark); last = n; }
 });
 
 test('Solines: the build only rises: the giant wave grows and comes nearer with every step of p', function () {
@@ -566,9 +587,13 @@ test('Solines moves: leaving from the climb, the wave lies down as the sun sets 
   assert.ok(s.u.uGiant.value.x > 12 && s.u.uGlass.value.z < 0.01, 'called off: the wave stands again');
 });
 
-test('Solines moves: the glass logo stays in the dusk as the sun sets behind it', function () {
-  const src = new Solines().materials()[0].fragmentShader;
-  assert.ok(/q\.y \+= sink;/.test(src) && /uGlass\.x - uSun\.x \+ uMove2\.x/.test(src), 'what counts from the sunk sun counts its way down back in');
+test('Solines: the glass logo faces us at its own height, wherever the sun stands: it stays in the dusk as the sun sets, and is not squashed high over a sun that is gone', function () {
+  for (const m of new Solines().materials()) {
+    const src = m.fragmentShader, own = /vec2 glassP\(vec3 dir\) \{([^}]*)\}/.exec(src);
+    if (!own) { assert.ok(!/glassP/.test(src)); continue; }
+    assert.ok(/facing\(dir, uGlass\.x\)/.test(own[1]) && !/uSun|uMove/.test(own[1]), own[1]);
+    assert.ok(!/glassP\((q|bq)\)/.test(src), 'and is asked by the direction, not by a place on the sun\'s plane');
+  }
 });
 
 test('Solines: what dims lines before the logo asks whether the logo is seen: never on the water, never where the giant wave stands before it', function () {
@@ -624,6 +649,42 @@ test('Solines: in the intro a line once lit stays lit as we travel, and none com
   });
   assert.ok(s.u.uEye.value.w >= 5, 'we travelled: ' + s.u.uEye.value.w);
   assert.ok(on > 1000 && worst < 0.2, 'the largest step in a frame is ' + worst.toFixed(2));
+});
+
+test('Solines: whatever came before and however long the intro is, a line of light is always seen on its water', function () {
+  const litAt = shaderFn('litAt', ['order', 'count'], {}) as (order: number, count: number) => number;
+  for (const from of CHAPTERS) for (const beats of from === 'peak' || from === 'intro' ? [8, 16, 64, 256] : [8, 32]) {
+    if (from === 'intro' && beats !== 64 && beats !== 256) continue;
+    const s = fresh();
+    let darkest = 1, where = 0, frame = 0;
+    play(s, from === 'intro' ? [['intro', beats]] : [[from, 6.4], ['intro', beats]], function (f) {
+      if (f.story.chapter !== 'intro' || frame++ % 12) return;
+      const e = s.u.uEye.value, line = s.u.uLine.value;
+      const order = shaderFn('orderOf', ['n', 'k', 'rnd'], { uEye: e, uFirst: s.u.uFirst.value }) as (n: number, k: number, rnd: number) => number;
+      let best = 0;
+      for (let n = 1; n < 24; n++) {
+        const d = n * 3.2 - e.z, x = Math.min(1, Math.max(0, (d - 0.8) / 2.6)), near = x * x * (3 - 2 * x);   // as the shader shows it: not under us, not lost in the haze
+        for (const k of [0, 1, 2, 3, 4]) best = Math.max(best, litAt(order(n, k, 0.9), line.z) * near * Math.exp(-d * 0.021));
+      }
+      best *= Math.min(1, line.x);
+      if (best < darkest) { darkest = best; where = f.story.beatsIn; }
+    });
+    assert.ok(darkest > 0.3, from + ' into an intro of ' + beats + ' beats: at beat ' + where.toFixed(1) + ' the brightest line is ' + darkest.toFixed(2));
+  }
+});
+
+test('Solines: a scene that comes in again counts its intro\'s first line anew, and a cue from the drop to the intro inside its entrance does not dim it', function () {
+  const s = fresh();
+  play(s, [['groove', 9], ['intro', 9], ['groove', 2]], () => { /* */ });
+  const f = fresh();
+  at1(s, 90000, { chapter: 'groove' }); at1(f, 90000, { chapter: 'groove' });
+  assert.equal(s.u.uFirst.value, f.u.uFirst.value);
+  const c = fresh();
+  for (let i = 0; i < 200; i++) {
+    const beat = i * BPM / 3600, drop = beat < 2;
+    at1(c, i, { chapter: drop ? 'drop' : 'intro', p: 0, beatsIn: drop ? beat : beat - 2, drops: 1 }, { onDrop: i === 0 }, { own: true, moment: 'phrase', moveBeats: 8, arrive: Math.min(1, beat / 8) });
+    assert.equal(mv2(c).z, 0, 'beat ' + beat.toFixed(2) + ': the light gone from the sea');
+  }
 });
 
 test('Solines: the drop\'s first frame is the drop, whole, also when the engine sets its beat clock back on it', function () {
@@ -740,6 +801,33 @@ test('Solines: the DJ loops the last beats of the build: the wave does not sink 
     for (let r = 0; r < 8; r++) for (let b = len - loop; b < len; b += per) step(b);
     assert.ok(worst < 0.12, len + ' beats, loop of ' + loop + ': the largest step in a frame is ' + worst.toFixed(3));
     assert.ok(s.u.uGiant.value.x > 20 && s.camera.position.y < 45, 'still at the top of the climb');
+  }
+});
+
+test('Solines: the way through the breakdown: of 8 beats or of 240, with the DJ looping in it, it only goes on, never jumps, and hands over to the build', function () {
+  for (const drops of [0, 1]) for (const [len, loop] of [[8, 0], [8, 2], [32, 4], [160, 8], [240, 0]]) {
+    const s = fresh(), name = len + ' beats, loop of ' + loop, per = BPM / 3600;
+    let i = 0, there = 0, reach = 1e9, logo = 0, last: number[] | null = null, worst = 0;
+    const step = (chapter: Chapter, inn: number, of: number): void => {
+      at1(s, i++, { chapter, p: Math.min(1, inn / of), beatsIn: inn, beatsLeft: of - inn, drops }, heard(chapter, inn / of));
+      const u = s.u, now = seen(s);
+      if (last) now.forEach(function (x, k) { worst = Math.max(worst, Math.abs(x - last![k])); });
+      last = now;
+      assert.deepEqual(badUniforms(s), [], name);
+      if (chapter !== 'breakdown') return;
+      const high = drops ? u.uSun.value.x : u.uGlass.value.x;
+      if ((there += per) > 12) assert.ok(u.uReach.value <= reach + 1e-6 && high >= logo - 1e-3, name + ': the way back at ' + inn.toFixed(2));
+      reach = u.uReach.value; logo = high;
+    };
+    for (let b = 0; b < 20; b += per) step('groove', b, 20);
+    const mid = 0.62 * len;                                              // (where the lights and the logo are on their way)
+    for (let b = 0; b < mid; b += per) step('breakdown', b, len);
+    for (let r = 0; r < 8 && loop; r++) for (let b = mid - loop; b < mid; b += per) step('breakdown', b, len);
+    for (let b = mid; b < len; b += per) step('breakdown', b, len);
+    if (len > 8 || loop) assert.ok(logo > 0.45 && s.camera.rotation.x > 0.4 && s.u.uReach.value < 4, name + ': it arrives in the crown: ' + logo.toFixed(2));
+    for (let b = 0; b < 16; b += per) step('build', b, 32);
+    assert.ok(worst < 0.09, name + (drops ? ', the second time' : '') + ': the largest step in a frame is ' + worst.toFixed(3));
+    assert.ok(s.u.uAir.value.x === 0 && s.camera.rotation.x < 0.3, name + ': and in the build the lines are the sea again');
   }
 });
 
