@@ -120,7 +120,7 @@ attribute vec4 aSeg;
 attribute vec2 aHow; // half width, how clear
 varying vec4 vP; varying vec3 vL;
 void main() {
-  vec2 a = aSeg.xy, b = aSeg.zw, u = length(b - a) > 1e-5 ? normalize(b - a) : vec2(0.0, -1.0), n = vec2(-u.y, u.x);
+  vec2 a = aSeg.xy, b = aSeg.zw, u = length(b - a) > 1e-5 ? unit(b - a) : vec2(0.0, -1.0), n = vec2(-u.y, u.x);
   float w = aHow.x * 1.6;
   vec2 g = mix(a - u * w, b + u * w, position.x * 0.5 + 0.5) + n * position.y * w;
   vP = vec4(dot(g - a, u), dot(g - a, n), g);

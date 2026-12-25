@@ -104,7 +104,8 @@ uniform vec3 uFrom, uTo;         // where the ropes come down from the bough
 uniform vec2 uOut;               // how far out on the limb those are
 varying vec3 vP, vN; varying vec2 vT; varying float vKind;
 void main() {
-  vec3 u = normalize(uTo - uFrom), p = position, n = normal, c = uFrom + u * dot(p - uFrom, u), at = mix(uFrom, uTo, clamp(dot(p - uFrom, u) / length(uTo - uFrom), 0.0, 1.0));
+  float apart = max(length(uTo - uFrom), 1e-6);
+  vec3 u = unit(uTo - uFrom), p = position, n = normal, c = uFrom + u * dot(p - uFrom, u), at = mix(uFrom, uTo, clamp(dot(p - uFrom, u) / apart, 0.0, 1.0));
   if (aKind.y > 0.5) {
     float down = max(c.y - p.y, 0.0), low = down / 5.0;
     float turn = uSwing.z * low * low; vec3 m = 0.5 * (uFrom + uTo);     // the seat turns a little, and the ropes with it
@@ -113,7 +114,7 @@ void main() {
     p = c + spun(p - c, u, by); n = spun(n, u, by);
     p += u * uSwing.y * down;
   }
-  vec3 w = vec3(mix(uOut.x, uOut.y, clamp(dot(at - uFrom, u) / length(uTo - uFrom), 0.0, 1.0)), 1.0, 0.0);
+  vec3 w = vec3(mix(uOut.x, uOut.y, clamp(dot(at - uFrom, u) / apart, 0.0, 1.0)), 1.0, 0.0);
   p += swayed(vec3(at.x, at.y, at.z), w, 0.0);
   vP = uFoot + p; vN = n; vT = uv; vKind = aKind.x;
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);

@@ -46,7 +46,7 @@ vec3 varnished(vec3 n, vec3 v, vec3 base, float rough, float f0, float ao, float
 `;
 const WOOD_FS = /* glsl */ `
 void main() {
-  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = unit(uEye - vP), day = daylight();
   if (dot(g, v) < 0.0) g = -g;
   vec2 t = vT.xy / 7.4;
   vec3 base = pine(t), m = texture2D(uPineN, t).rgb;
@@ -68,7 +68,7 @@ const SILL_FS = /* glsl */ `
 /** What a wet cup once left on the varnish: a ring, not whole. */
 float ringAt(vec2 p, vec2 c, float r) { vec2 d = p - c; float l = length(d); return exp(-sq((l - r) / 0.022)) * smoothstep(0.25, 0.8, vnoise(d * 2.2 / max(l, 0.05) + c)); }
 void main() {
-  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = unit(uEye - vP), day = daylight();
   // two boards, each from another place in the tree
   float second = step(2.58, vT.y);
   vec2 t = (vT.xy + mix(vec2(1.3, 0.35), vec2(4.35, 3.05), second)) / 7.4;
@@ -109,7 +109,7 @@ const PLASTER_FS = /* glsl */ `
 uniform sampler2D uPlaster;
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight(), m = texture2D(uPlaster, vT.xy / 9.0).rgb;
+  vec3 g = unit(vN), v = unit(uEye - vP), day = daylight(), m = texture2D(uPlaster, vT.xy / 9.0).rgb;
   vec3 n = bumped(g, vP, vT.xy / 9.0, (m.xy - 0.5) * vec2(1.0, -1.0) * 1.6);
   vec3 base = vec3(0.60, 0.555, 0.49) * mix(1.0, m.z * 1.67, 0.8) * (0.86 + 0.22 * vnoise(vP.xy * 0.7 + vP.z));
   float hid = (1.0 - smoothstep(0.3, 1.9, vP.z)) * 0.55, ao = (1.0 - 0.6 * vT.w) * (1.0 - hid) * (1.0 - 0.5 * exp(-max(vP.y - SILL, 0.0) * 2.5));
@@ -119,7 +119,7 @@ void main() {
 const METAL_FS = /* glsl */ `
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 g = unit(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 g = unit(vN), v = unit(uEye - vP), day = daylight();
   if (dot(g, v) < 0.0) g = -g;
   // old brass: bright where it is touched, brown in the hollows
   float k = 0.6 * vnoise(vP.xy * 5.0 + vP.z * 3.0) + 0.4 * vnoise(vP.xy * 19.0);
@@ -135,7 +135,7 @@ void main() {
 const PANES_FS = /* glsl */ `
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 n = unit(vN), v = normalize(uEye - vP), day = daylight();
+  vec3 n = unit(vN), v = unit(uEye - vP), day = daylight();
   if (dot(n, v) < 0.0) n = -n;
   n = unit(n + 0.012 * (vec3(vnoise(vT.xy * 1.7), vnoise(vT.xy * 1.7 + 9.0), 0.5) - 0.5));
   vec3 r = reflect(-v, n);
@@ -157,7 +157,7 @@ const CHINA_FS = /* glsl */ `
 uniform sampler2D uTea, uTeaN;
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 n = unit(vN), v = normalize(uEye - vP), day = daylight(), s = sunIn();
+  vec3 n = unit(vN), v = unit(uEye - vP), day = daylight(), s = sunIn();
   if (dot(n, v) < 0.0) n = unit(n - 1.02 * dot(n, v) * v);                 // (the far side of a rim, within one pixel)
   float ao = clamp(vT.z * 1.15, 0.0, 1.0), h = vP.y - SILL, sun = through(cameBy(vP), 0.25) * smoothstep(0.02, 0.25, vT.z);
   vec3 r = reflect(-v, n), rays = sunlight() * sun, col;
@@ -187,7 +187,7 @@ const TEA_FS = /* glsl */ `
 uniform vec4 uCup;  // the steam, the ring a kick makes in the tea (its age in beats, its strength), the clock
 varying vec3 vP, vN; varying vec4 vT;
 void main() {
-  vec3 v = normalize(uEye - vP), day = daylight(), s = sunIn();
+  vec3 v = unit(uEye - vP), day = daylight(), s = sunIn();
   vec2 d = vT.xy; float r = min(length(d), 1.0), wall = 1.0 - r; vec2 u = d / max(r, 1e-3);
   // rings that run out from the middle and come back from the wall; and a slow swing of its own
   float age = uCup.y, live = uCup.z * exp(-age * 1.5) * 1.5;
@@ -207,7 +207,7 @@ const STEAM_VS = /* glsl */ `
 attribute float aKind;
 varying vec3 vP; varying vec4 vT;
 void main() {
-  vec3 side = normalize(vec3(uCamR.x, 0.0, uCamR.z)), c = position;
+  vec3 side = unit(vec3(uCamR.x, 0.0, uCamR.z)), c = position;
   vP = vec3(c.x, SILL, c.z) + side * (uv.x - 0.5) * 2.3 + vec3(0.0, c.y - SILL + uv.y * 3.6, 0.0);
   vT = vec4(uv, aKind, 0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
@@ -230,7 +230,7 @@ void main() {
   float x = (vT.x - 0.5) * 2.3 - sway, wide = 0.26 + 0.42 * y;
   float body = exp(-sq(x / wide) * 1.5) * smoothstep(0.0, 0.06, y) * pow(max(1.0 - y, 0.0), 1.4) * smoothstep(0.0, 0.12, vT.x) * smoothstep(1.0, 0.88, vT.x);
   float a = body * wisp(vec2(x * 1.25, y * 3.4), t, seed) * uCup.x * 0.55;
-  vec3 v = normalize(uEye - vP);
+  vec3 v = unit(uEye - vP);
   float to = max(dot(-v, normalize(vec3(uSunAt.xy, -1.0))), 0.0);        // it throws the light forwards: bright before the sun
   vec3 light = daylight() * 0.75 + sunlight() * (0.10 + 0.55 * pow(to, 5.0)) + firelit(vP, v) * 0.6;
   gl_FragColor = vec4(light * a, a * 0.75) * (1.0 - uVeil.y);

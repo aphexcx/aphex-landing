@@ -69,7 +69,7 @@ void main() {
 
   q -= vec3(0.0, 0.45, 0.0);
   float turn = at * (24.0 + 50.0 * aRnd.y) + aRnd.z * 40.0, over = at * (9.0 + 22.0 * fract(aRnd.z * 9.0)) + aRnd.x * 30.0;
-  vec3 axis = normalize(vec3(sin(aRnd.z * 60.0), cos(aRnd.y * 70.0), sin(aRnd.x * 80.0) + 0.02));
+  vec3 axis = unit(vec3(sin(aRnd.z * 60.0), cos(aRnd.y * 70.0), sin(aRnd.x * 80.0) + 0.02));
   const vec3 LONG = vec3(0.0, 1.0, 0.0);
   q = spun(spun(q, LONG, turn), axis, over); n = spun(spun(n, LONG, turn), axis, over);
   // (seen along its edge it has no width, and its pictures would stand apart like the teeth of a comb: each reaches as far as the next)
