@@ -78,20 +78,52 @@ test('breakdown, drop and intensity are the map\'s; the drop is on its own first
   assert.ok(b.a.intensity > 0.9 && b.a.dropFlash < 0.2);
 });
 
-test('with no microphone the levels and the kicks are the waveform\'s; with one they are the room\'s', function () {
+/** What the microphone hears in every frame: the room's levels, and a kick of its own where the track has none, the whole time. */
+const ROOM = { micState: 'live' as const, hasSignal: true, bass: 0.123, mid: 0.2, high: 0.3, level: 0.4, onKick: true, kick: 0.5 };
+/** Of the next `n` beats: those with a kick, every kick beside the beat, and the highest and lowest bass and kick of the frames. */
+function hits(b: Booth, n: number): { on: number; beside: number; bass: number[]; kick: number[] } {
+  const r = { on: 0, beside: 0, bass: [9, -9], kick: [9, -9] };
+  b.beats(n, function () {
+    if (b.a.onKick) { if (b.a.onBeat) r.on++; else r.beside++; }
+    for (const k of ['bass', 'kick'] as const) r[k] = [Math.min(r[k][0], b.a[k]), Math.max(r[k][1], b.a[k])];
+  });
+  return r;
+}
+
+for (const ear of [null, ROOM]) test('while a deck leads the kick is its track\'s, on its beat, and none in a breakdown; the levels are ' + (ear ? 'the room\'s, which a microphone hears' : 'the waveform\'s, with no microphone'), function () {
   const b = new Booth();
+  b.ear = ear || {};
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 4) });
   b.run(1);
-  let kicks = 0, bass = 0;
-  b.beats(16, function () { if (b.a.onKick) kicks++; bass = Math.max(bass, b.a.bass); });
-  assert.ok(kicks >= 15 && kicks <= 17 && bass > 0.8, kicks + ' kicks, bass ' + bass);
+  const groove = hits(b, 16);
+  assert.ok(groove.on >= 15 && groove.on <= 17 && groove.beside === 0, groove.on + ' kicks on 16 beats, ' + groove.beside + ' beside them');
+  assert.ok(groove.kick[1] === 1 && groove.kick[0] < 0.05, 'it falls away between two beats: ' + groove.kick);
   b.cue(1, first('breakdown') + 4);
   b.run(0.5);
-  b.beats(8, function () { assert.equal(b.a.onKick, false); assert.ok(b.a.bass < 0.4, 'bass ' + b.a.bass); });
-  const a = heard(b.t + 0.01, 0.01, 0);
-  Object.assign(a, { micState: 'live', hasSignal: true, bass: 0.123, kick: 0.5 });
-  b.decks.step(a, b.show);
-  assert.deepEqual([a.bass, a.kick], [0.123, 0.5]);
+  const rest = hits(b, 8);
+  assert.deepEqual([rest.on, rest.beside], [0, 0]);
+  assert.ok(rest.kick[1] < 0.05, 'none is left over: ' + rest.kick);
+  if (ear) assert.deepEqual([groove.bass, rest.bass], [[ear.bass, ear.bass], [ear.bass, ear.bass]]);
+  else assert.ok(groove.bass[1] > 0.8 && rest.bass[1] < 0.4, 'bass ' + groove.bass + ', ' + rest.bass);
+});
+
+test('the kick follows the track, not the mixer: it goes on with the bass turned down and through a cut on the fader; with the channel down for good the ear has it within two seconds', function () {
+  const b = new Booth();
+  b.ear = Object.assign({}, ROOM, { bass: 0, onKick: false, kick: 0 }); // the bass is out: the room has none, and the ear hears no kick
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 4) });
+  b.run(1);
+  const out = hits(b, 8);
+  assert.ok(out.on >= 7 && out.on <= 9 && out.bass[1] === 0, out.on + ' kicks on 8 beats, bass ' + out.bass);
+  b.set(1, { onAir: false });
+  const cut = hits(b, 3);
+  assert.ok(cut.on >= 2, cut.on + ' kicks on the 3 beats of a cut');
+  b.set(1, { onAir: true });
+  b.beats(8);
+  b.set(1, { onAir: false });
+  b.run(2.1);
+  assert.equal(b.chapter(), 'microphone');
+  const down = hits(b, 8);
+  assert.deepEqual([down.on, down.beside], [0, 0]);
 });
 
 // ---- The plan's review focus ------------------------------------------------------------------------------------
