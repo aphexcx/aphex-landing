@@ -11,8 +11,6 @@ import { U } from '../../scene';
 import { ease } from '../kit';
 import { alone, c01, FULL_VS, full, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
 
-/** The sheet the clouds up there were once drawn on. Nothing reads these any more but rain-window.ts, which hands them to every shader. */
-export const SKY_W = 1.3, SKY_LO = -0.02, SKY_HI = 0.98, SINK = 0.48;
 
 // ---------------------------------------------------------------------------
 // The clouds' noise: a small tiling block, once for the page
@@ -133,7 +131,7 @@ void main() {
       float x = wordAt((p + vec3(-uCloudWord.xy * WORD_FAR, WORD_FAR)) / wide, crease);
       if (x > 0.0) {
         float a = 1.0 - exp(-clamp(x * 1.7, 0.0, 1.0) * 0.7);
-        col += T * a * mix(glow, vec3(1.0), 0.45) * uCloudWord.w * mix(1.45, 1.0, smoothstep(0.28, 0.50, uCloudWord.z)) * (0.32 + 1.40 * crease) * (0.75 + 0.35 * clamp(x, 0.0, 1.0)); T *= 1.0 - a;
+        col += T * a * mix(glow, vec3(1.0), 0.30) * uCloudWord.w * mix(1.75, 1.15, smoothstep(0.28, 0.50, uCloudWord.z)) * (0.42 + 1.40 * crease) * (0.75 + 0.35 * clamp(x, 0.0, 1.0)); T *= 1.0 - a;
         t += 0.012 * wide * (0.7 + 0.6 * j);
         continue;
       }
@@ -155,7 +153,7 @@ void main() {
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     float o2 = dot(p - bolt, p - bolt);
     c += glow * uBolt.w * (3.2 / (1.0 + 1.6 * o2) + 0.10 / (1.0 + 0.10 * o2)) * (0.5 + 0.8 * crease);
-    c += glow * uCloudWord.w * 0.30 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
+    c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
     c = mix(murk(d.y), c, exp(-max(t - 1.0, 0.0) * 0.085));
     col += T * a * c;
     T *= 1.0 - a;
@@ -324,6 +322,11 @@ vec3 airAt(vec2 q) {
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z; a *= 1.0 - 0.45 * smoothstep(1.4, 0.8, abs(u.x)) * smoothstep(0.7, 0.2, abs(u.y));   // (never so thick that the word cannot be read)
   col = mix(col, gray * 0.95, 0.62 * a.z); col = mix(col, gray * 1.05, 0.56 * a.y); col = mix(col, gray * 1.15, 0.46 * a.x);
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5));
+  // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
+  col *= mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col)));
+  // the word burns in there: its light hangs in the rain and the haze round it
+  vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
+  col += uGlow * uCloudWord.w * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
   // on the way up we go through the cloud: it closes over the land, and opens
   float n = textureLod(uPuffs, vec3(q * vec2(0.35, 0.6) + vec2(0.0, 1.6 * uAloft.x), 0.3), 0.0).b, m = textureLod(uPuffs, vec3(q * vec2(0.9, 1.5) + vec2(0.0, 4.0 * uAloft.x), 0.6), 0.0).b;
   return mix(col, (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + uBolt.w * 0.2) * (0.3 + 0.9 * n + 0.55 * m), 0.96 * (1.0 - risen_(n)));

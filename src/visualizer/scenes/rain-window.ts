@@ -42,7 +42,7 @@ import { Leaves } from './rain-window/leaves';
 import { Photo, PICTURE } from './rain-window/photo';
 import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
-import { SKY_HI, SKY_LO, SKY_W, SINK, Sky } from './rain-window/sky';
+import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
 import { STROKES } from './rain-window/writing';
@@ -352,10 +352,6 @@ uniform vec4 uAir;    // rain, wind, the weather's clock in seconds, how the clo
 uniform vec4 uBolt;   // a strike: where, how bright it lights everything, how bright the clouds round it
 uniform vec3 uZenith, uHaze, uSunC, uLand, uGlow; // the hour's colours: high sky, horizon, sun, land, the word
 uniform vec4 uAloft;  // how high we are (0 the ground, 1 in the clouds), the way flown there, how far the window has cracked, how whole it is
-#define SKY_W ${SKY_W.toFixed(3)}
-#define SKY_LO ${SKY_LO.toFixed(3)}
-#define SKY_HI ${SKY_HI.toFixed(3)}
-#define SINK ${SINK.toFixed(3)}
 #define WORD vec3(0.0, ${WORD_Y.toFixed(3)}, ${WORD_W.toFixed(3)})
 #define SHEET vec2(${SHEET[0].toFixed(3)}, ${SHEET[1].toFixed(3)})
 #define WIN vec4(${WIN.map(function (x) { return x.toFixed(3); }).join(', ')})
