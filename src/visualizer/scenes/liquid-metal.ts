@@ -48,10 +48,11 @@ const LOGO_POLY_CALLS: string = (function () {
   return calls.join('\n');
 })();
 
-const BEADS = 64;  // most beads in the air at once (the kicks', ten a splash, the crown's, the letters' drips)
 const PUSHES = 16; // most pushes into the ripples in one frame
-const KICKS = 4;   // splashes in the air at once: a kick every 0.17 s has its whole splash (see spent)
+const KICKS = 4;   // splashes in the air at once: kicks 0.22 s apart and more each have their whole splash (see spent)
 const FALLS = 2 + KICKS; // drops with a body: two that fall by themselves, those thrown up by the last kicks
+const DRIPS = 18, SPRAY = 24; // beads that run off the letters, and those off the crown
+const BEADS = 10 * KICKS + SPRAY + DRIPS + 1; // room for every bead there can be at once (ten a splash), so none is ever left out
 
 // ---- Common: the numbers the scene sets, and the metal's height (Buffer B bakes it, the trace shades by it) ----
 const COMMON = String.raw`
@@ -1110,7 +1111,6 @@ LETTERS.forEach(function (letter) {
     }
   });
 });
-const DRIPS = 18, SPRAY = 24;
 
 /** The n-th spot in the pool off a box round the letters, anywhere else within x and y (pool units). */
 function offLetters(out: { x: number; y: number }, n: number, xr: number, yr: number, bx: number, by: number): void {
@@ -1127,8 +1127,8 @@ const BEAD_G = 1.6;    // a kick's beads fall back at this much a second a secon
 /** A splash: where, seconds since its kick, how strong, its size, its number; left: how much of it is still there (1 but
  *  for one that is being taken back for the next kick). */
 interface Splash { x: number; y: number; age: number; amp: number; size: number; seed: number; left: number }
-/** What is left, dt seconds on, of a splash with KICKS - 1 newer ones: it draws back into the pool, a third of it a frame
- *  at most, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
+/** What is left, dt seconds on, of a splash with KICKS - 1 newer ones: it draws back into the pool, under two fifths of it a
+ *  frame, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
 function spent(left: number, dt: number): number { return Math.max(0, (left + 0.054) * Math.exp(-dt / 0.0387) - 0.054); }
 
 export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' } } {
@@ -1162,7 +1162,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   const shown: Pose = Object.assign({}, REST), was: Pose = Object.assign({}, REST);
   let leftBeats = 0, leftOf = 1;
   let barLines = 0, lastBar = 0; // bar lines since the chapter's first, by the music
-  let line = NaN, countOff = 0; // the beat of the engine's count the storm's last strike was on; how that count stands to beatPos
+  let line = -Infinity, tall0 = 0; // the beat (beatPos) the storm's last strike was on, and how high it throws the crown
   let fallen = 0; // how far the great drop has come down in this build
   let lastChapter: Chapter | null = null, lastShot = '', lastIn = 0;
   // the two drops that fall by themselves: where, their own size, age (0 = it hits) and how fast it runs, the music's beat
@@ -1252,6 +1252,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       if (entered) {
         spinTarget = 0; rise = 0; kicks = 0; vocal = s.vocal || 0; boltAge = 9; boltAz = 0; boltSeed = 0; struck = 9; flash = 0; air = 99; aloft = 0; ringX = ringY = ringAmp = 0; ringWide = high = 1; wasBeads = [];
         u.lmSpin.value = 0;
+        line = -Infinity; tall0 = 0;
         splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; n.left = 1; });
       }
       flowStep(f, entered); // first: the sea, the camera and the clouds move by it
@@ -1289,22 +1290,20 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, u.lmCamB.value, kit.h > 0 ? kit.w / kit.h : 16 / 9, o.wells) + POUR_LOBE * 0.95, o.wells);
 
       // ---- the drop: the great drop hits on its first beat, and the crown and the great wave run from there ----
-      // In the storm it strikes again, smaller, on every second phrase line of the engine's count: crown, flash and push
-      // together from the frame of that line, or not at all. A deck counts anew from the storm's first beat, and its story
-      // turns a moment after it: so the drop's last beats are the storm's here. A strike ends when a deck jumps.
-      const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1, storm = s.chapter === 'peak' || (inDrop && b > 14);
+      // In the storm it strikes again, smaller, on every second phrase line from the drop. The microphone's count begins there;
+      // a deck's begins with the storm, 16 beats on. (So no line of it is where a chapter begins: the page runs a moment past
+      // such an edge before it knows whether the deck does, story/decks.ts, SURE_MS.) A strike begins on the frame of its line
+      // or not at all, runs whole by the music's beats, whatever a deck does meanwhile, and none begins while one still stands.
+      const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1;
       struck += db;
-      const off = a.beatIndex - Math.floor(a.beatPos);
-      if (entered || !storm || off !== countOff) line = NaN;
-      countOff = off;
-      const lined = storm && a.onBeat && a.beatIndex % 32 === 0 && struck >= 1;
-      if (lined) line = a.beatIndex;
-      const echo = count - line < 14 ? count - line : -1, own = inDrop && !(echo >= 0); // own: it is the drop's
-      const hit = own ? b : echo; // beats since it struck; under 0: not now
+      const lined = s.chapter === 'peak' && a.onBeat && (((a.beatIndex - (s.source === 'decks' ? 16 : 0)) % 32) + 32) % 32 === 0 && struck >= 7.5;
+      if (lined) { line = Math.floor(a.beatPos); tall0 = 0.42 + 0.22 * clamp01(s.p); }
+      const echo = s.chapter === 'peak' && a.beatPos - line < 14 ? Math.max(0, a.beatPos - line) : -1;
+      const hit = inDrop ? b : echo; // beats since it struck; -1: not now
       const crown = u.lmCrown.value, ring = u.lmRing.value;
       if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
       if (hit >= 0) {
-        const k = (own ? 1 : 0.42 + 0.22 * (inDrop ? 0 : clamp01(s.p))) * big * met, stay = own ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
+        const k = (inDrop ? 1 : tall0) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
         crown.set(0.2 + 0.46 * (1 - Math.exp(-hit * 1.1)) + 0.012 * hit, 0.36 * k * (1 - Math.exp(-hit * 2.4)) * (1 - stay), 0.22 + 0.03 * hit, 0.02 * (1 - 0.6 * stay));
         ring.set(0.3 + 0.5 * hit, 0.085 * k * Math.exp(-hit * 0.4), 0.09 + 0.03 * hit, 0.05 * k * Math.exp(-hit * 0.7));
       } else { // the chapter was left with the crown still up: it falls where it stands
@@ -1313,7 +1312,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       }
       // its flash and its push into the ripples: one a strike, and never two within a beat, however short a loop the
       // DJ rolls on the drop
-      if (lined || (own && turned && b < 1 && struck >= 1)) { struck = 0; flash = own ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
+      if (lined || (inDrop && turned && b < 1 && struck >= 1)) { struck = 0; flash = inDrop ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
 
       // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
       const quiet = s.chapter === 'intro' || s.chapter === 'breakdown' || s.chapter === 'outro';
@@ -1392,7 +1391,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
 
       // ---- the crown's spray, and what drips off the letters: timed by the music ----
       const beadsWere = wasBeads;
-      if (hit >= 0) high = own ? 1 : 0.5;
+      if (hit >= 0) high = inDrop ? 1 : 0.5;
       wasBeads = [];
       const timed = function (id: number, bx: number, by: number, z: number, r: number): void {
         wasBeads[id] = z;
