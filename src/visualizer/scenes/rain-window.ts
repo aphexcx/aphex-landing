@@ -565,9 +565,10 @@ export class RainWindow extends Base {
 
     // ---- The camera
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut)
+    // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
     const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen, few), dt, {
       cut: first || (cut && came !== 'build' && came !== 'breakdown'), jump: jump || (story.chapter === 'peak' && f.variant !== this.shown),
-      quick: story.chapter === 'drop' ? 5 : 1.15, free: finale || story.chapter === 'intro',
+      quick: story.chapter === 'drop' ? 5 : 1.15 * (story.drops === 1 && r > 0 ? Math.max(1, 12 * few) : 1), free: finale || story.chapter === 'intro',
     });
     this.shown = f.variant;
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
@@ -653,7 +654,7 @@ export class RainWindow extends Base {
    * it always may be), and the mist takes it back after the first drop. Whoever cues straight onto that drop finds it there.
    */
   private press(s: Readonly<Story>, write: number, cut: boolean, dt: number, beats: number): void {
-    const stays = (s.drops === 0 && write >= 1 && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
+    const stays = (s.drops === 0 && write >= 1 && this.penTo === STROKES && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
     if (cut) this.hand = s.drops === 1 && s.chapter === 'drop' ? 1 : 0;
     else if (stays) this.hand = Math.min(1, this.hand + beats / (s.source === 'microphone' ? 5.5 : s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
     else { this.hand *= Math.exp(-(s.drops === 1 ? beats / 3.6 : dt / 0.8)); if (this.hand < 0.01) this.hand = 0; }

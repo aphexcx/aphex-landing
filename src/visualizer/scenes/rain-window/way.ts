@@ -35,13 +35,14 @@ export function revealFor(s: Readonly<Story>, from = s.chapter === 'outro' ? 1.4
 /** The share of an outro in which it goes what is left of that way. */
 const OUTRO_WAY = 0.6;
 /**
- * What takes a few beats on that way takes so much of it: four beats of its breakdown, and in a short one no more than a fifth. By
- * ear nobody knows how long it is. A build or an outro that has the photograph still before it (`from`: revealFor) goes faster.
+ * What takes a few beats on that way takes so much of it: four beats, by how fast this chapter goes along it, and in a short one
+ * no more than a fifth. By ear nobody knows how long a breakdown is, but how fast it is told is known (StoryClock.reach). A build
+ * and an outro that have the photograph still before them (`from`: revealFor) go faster.
  */
 export function fewBeats(s: Readonly<Story>, from = 1): number {
   const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft, late = from < PHOTO_AT;
-  const long = s.chapter === 'breakdown' ? len || 64 : late && s.chapter === 'build' ? (len || 32) / (2 - from) : late && s.chapter === 'outro' ? (len || 32) * OUTRO_WAY / (1.4 - from) : 64;
-  return Math.min(0.2, Math.max(0.05, 4 / Math.max(1, long)));
+  const long = s.chapter === 'breakdown' ? len || 40 / (1 - PHOTO_AT) : s.chapter === 'peak' ? (len ? 0.75 * len : 72) / 1.4 : late && s.chapter === 'build' ? (len || 32) / (2 - from) : late && s.chapter === 'outro' ? (len || 32) * OUTRO_WAY / (1.4 - from) : 64;
+  return Math.min(0.2, Math.max(0.02, 4 / Math.max(1, long)));
 }
 
 /**
