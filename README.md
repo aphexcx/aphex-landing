@@ -35,7 +35,7 @@ A change of show is one of two moments, which set how long it is. The hand-over 
 
 ### The decks
 
-When the page is opened from the deck bridge on the same Mac (`bridge/`: `http://127.0.0.1:17352/live/`), it asks the bridge for the decks, and as long as one leads, the story, the beat, the tempo, the breakdowns and the drops are its track's (`src/visualizer/story/decks.ts`). Where no microphone hears the room, the levels come from the track's waveform too. The page at any other address never looks for decks.
+When the page is opened from the deck bridge on the same Mac (`bridge/`: `http://127.0.0.1:17352/live/`), it asks the bridge for the decks, and as long as one leads, the story, the beat, the kick, the tempo, the breakdowns and the drops are its track's (`src/visualizer/story/decks.ts`). So the kick goes on when the bass is turned down on the mixer. Where no microphone hears the room, the levels come from the track's waveform too. The page at any other address never looks for decks.
 
 | | Which deck leads |
 | --- | --- |

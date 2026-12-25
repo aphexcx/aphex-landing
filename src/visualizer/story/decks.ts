@@ -651,7 +651,7 @@ export class Decks {
     this.ease(a);
   }
 
-  /** A deck leads: the breakdown and the drops are its story's (s); the beat clock, and the levels where no microphone hears, those of the deck that is heard. */
+  /** A deck leads: the breakdown and the drops are its story's (s); the beat clock, the kick, and the levels where no microphone hears, those of the deck that is heard. */
   private byTrack(a: AudioFrame, d: Deck, t: Track, s: Pick<Story, 'chapter' | 'p' | 'beatsIn'>): void {
     const an = t.data;
     const bpm = d.bpm > 0 ? d.bpm : an.bpm;
@@ -685,19 +685,21 @@ export class Decks {
     this.intensity += ema(a.dt, target > this.intensity ? 0.3 : 1.5) * (target - this.intensity);
     a.intensity = this.intensity;
 
-    if (w && L && !(a.micState === 'live' && a.hasSignal)) this.hear(a, d, w, L);
+    if (!w || !L) return;
+    // The kick is the track's own, on its beat: of a loud master's kicks the microphone hears one in ten
+    a.onKick = a.onBeat && !low && level(w.low, w.perSecond, L.low, d.pos, d.pos + 80) > 0.55;
+    this.kick = a.onKick ? 1 : this.kick * Math.exp(-a.dt * 9);
+    a.kick = this.kick;
+    if (!(a.micState === 'live' && a.hasSignal)) this.hear(a, d, w, L);
   }
 
-  /** No microphone hears the room: the levels and the kicks are the waveform's. */
+  /** No microphone hears the room: the levels are the waveform's. */
   private hear(a: AudioFrame, d: Deck, w: NonNullable<TrackAnalysis['wave']>, L: Loud): void {
     const from = d.pos - 50;
     a.bass = level(w.low, w.perSecond, L.low, from, d.pos);
     a.mid = level(w.mid, w.perSecond, L.mid, from, d.pos);
     a.high = level(w.high, w.perSecond, L.high, from, d.pos);
     a.level = Math.max(a.bass, a.mid, a.high);
-    a.onKick = a.onBeat && !a.breakdown && level(w.low, w.perSecond, L.low, d.pos, d.pos + 80) > 0.55;
-    this.kick = a.onKick ? 1 : this.kick * Math.exp(-a.dt * 9);
-    a.kick = this.kick;
   }
 
   /** Writes the beat clock into the frame, every field of it from the one position. */
