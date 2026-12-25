@@ -21,7 +21,7 @@ attribute vec4 aAt;           // where in its box (0..1), and a number of its ow
 attribute vec2 aBox;          // which box, which kind
 uniform vec4 uBox[3];         // width, height, depth, where it begins
 uniform vec3 uWay[12];        // how far each kind has fallen in each box (within the box)
-uniform vec3 uFalls[4];       // how fast each kind falls now (m/s)
+uniform vec3 uFalls[4];       // how fast each kind falls now, seen from us (m/s)
 uniform float uRain;
 varying vec2 vP; varying vec2 vA;
 void main() {
@@ -42,6 +42,7 @@ void main() {
   float in_ = step(aAt.w, uRain) * smoothstep(0.4, 0.8, far) * (uStand.z > 0.0 ? step(p.z, -0.15) : 1.0);   // (none falls in the room)
   float edge = smoothstep(B.w, B.w + 0.12 * B.z, far) * smoothstep(B.w + B.z, B.w + 0.75 * B.z, far);
   vA = vec2(in_ * edge * fine * 2.7 / (w * (1.0 + 1.1 * fine)), aAt.w);   // (a close one is wide and faint: it is gone from each place at once)
+  vA.x *= mix(1.0, 0.5 + 2.6 * pow(fract(aAt.w * 37.0), 3.0), smoothstep(0.2, 0.7, uAloft.x));   // (in the storm some catch the light, most do not)
   gl_Position = vA.x > 0.002 && Z.w > 0.1 ? q : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const DROP_FS = /* glsl */ `
@@ -49,7 +50,7 @@ varying vec2 vP; varying vec2 vA;
 void main() {
   float a = vA.x * (1.0 - sq(vP.x) * sq(vP.x)) * sq(1.0 - vP.y * vP.y) * (0.18 + 0.24 * fract(vA.y * 17.0));
   vec3 light = uHaze * 1.15 + vec3(0.045, 0.05, 0.057) + uSunC * uSunAt.z * 0.25 + uBolt.z * vec3(0.75, 0.82, 0.95);
-  gl_FragColor = vec4(light * a, a * 0.8) * (1.0 - 0.8 * smoothstep(0.2, 0.7, uAloft.x));
+  gl_FragColor = vec4(light * a, a * 0.8);
 }`;
 
 /** How far off each veil hangs (m), and how much of what is behind it hides where it is thick. */
@@ -97,8 +98,10 @@ export class Rain implements Part {
   private uFalls = { value: FALLS.map(function () { return new THREE.Vector3(0, -7, 0); }) };
   private uRain = { value: 0 };
   private uSlant = { value: new THREE.Vector2() };
+  private way = 0;           // how far we had flown on the frame before (uAloft.y), and how fast we fly (m/s)
+  private flies = 0;
 
-  constructor(kit: Kit) {
+  constructor(private kit: Kit) {
     const all = BOXES.reduce(function (n, b) { return n + b.count; }, 0), g = quads(all, { aAt: 4, aBox: 2 });
     const at = g.getAttribute('aAt') as THREE.InstancedBufferAttribute, box = g.getAttribute('aBox') as THREE.InstancedBufferAttribute;
     let i = 0;
@@ -111,15 +114,20 @@ export class Rain implements Part {
     const drops = mesh(g, mat(kit, DROP_VS, DROP_FS, { uBox: { value: BOXES.map(function (b) { return new THREE.Vector4(b.size[0], b.size[1], b.size[2], b.from); }) }, uWay: this.uWay, uFalls: this.uFalls, uRain: this.uRain }, how), 10);
     this.outside = VEILS.map((v) => mesh(new THREE.PlaneGeometry(2, 2), mat(kit, VEIL_VS, VEIL_FS, { uVeilAt: { value: new THREE.Vector2(v[0], v[1]) }, uSlant: this.uSlant }, how), 10)).concat([drops]);
   }
-  enter(): void { for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
+  enter(): void { this.way = this.flies = 0; for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
   update(n: Now): void {
     const rain = c01(n.look.rain), t = n.clock, seen = rain > 0.01;
     for (const o of this.outside) o.visible = seen;
     if (!seen) return;
     // the gusts: they lean it over, and let it stand up again
     const gust = 0.72 + 0.26 * Math.sin(t * 0.83) * Math.sin(t * 0.37 + 1) + 0.22 * Math.sin(t * 1.9 + 2 * Math.sin(t * 0.5)), wind = n.wind * gust;
+    // up in the storm the wind takes all of it, and we fly into it a little: with the beat, as the way we fly goes
+    const up = c01((n.look.aloft - 0.2) / 0.5), way = (this.kit.shared.uAloft.value as THREE.Vector4).y;
+    if (n.dt > 0) this.flies += (Math.max(0, Math.min(12, (way - this.way) / n.dt * 70)) - this.flies) * (1 - Math.exp(-n.dt * 12));
+    this.way = way;
     for (let k = 0; k < 4; k++) {
       const v = this.uFalls.value[k].set(wind * FALLS[k][1], -FALLS[k][0], wind * FALLS[k][1] * 0.4);
+      if (up > 0) v.set(lerp(v.x, 2 + wind * (0.35 + FALLS[k][1]), up), lerp(v.y, v.y * 0.95, up), lerp(v.z, 1 + this.flies, up));
       for (let b = 0; b < 3; b++) {
         const w = this.uWay.value[b * 4 + k], s = BOXES[b].size;
         w.set((w.x + v.x * n.dt) % s[0], (w.y + v.y * n.dt) % s[1], (w.z + v.z * n.dt) % s[2]);

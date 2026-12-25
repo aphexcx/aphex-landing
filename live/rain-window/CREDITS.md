@@ -10,8 +10,8 @@ the United States, which asks for the credit line below the table.
 | `sky-storm.webp` | a storm's sky | https://polyhaven.com/a/overcast_soil_puresky | CC0 | 140 by 40 degrees cut out, its light only, the falling-off of the light taken out |
 | `sky-broken.webp` | a sky of breaking clouds | https://polyhaven.com/a/quarry_cloudy | CC0 | 140 by 40 degrees cut out; above the clouds' light, below how much cloud there is |
 | `sky-fair.webp` | a fair day's sky | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 | as the one above |
-| `far.webp` | the mountains on the far shore: colour, and where there is land | https://registry.opendata.aws/terrain-tiles/ | public domain (USGS 3DEP) | drawn by a script of our own from the elevation, a third taller, with trees, rock and snow grown on it |
-| `far-n.webp` | the same: which way the ground faces, and how far it is | https://registry.opendata.aws/terrain-tiles/ | public domain (USGS 3DEP) | as above |
+| `far.webp` | the mountains on the far shore: colour, and where there is land | https://registry.opendata.aws/terrain-tiles/ | public domain (USGS 3DEP) | drawn by a script of our own from the elevation, a third taller, with rock, scree, meadow, snow and a wood of single trees on it |
+| `far-n.webp` | the same: how much of the sun and of the sky reaches each place, and how far off it is | https://registry.opendata.aws/terrain-tiles/ | public domain (USGS 3DEP) | as above |
 | `tree.bin.gz` | the tree: its trunk, its twigs, the places of its leaves; the swing | https://polyhaven.com/a/island_tree_02 | CC0 | three limbs bent, sawn ends drawn out to points, twigs made simpler, sway and shade per point worked out, packed; the swing is our own |
 | `leaf.webp` | its leaves: colour and cut-out | https://polyhaven.com/a/island_tree_02 | CC0 | smaller, both in one |
 | `leaf-n.webp` | its leaves: bumps and veins | https://polyhaven.com/a/island_tree_02 | CC0 | the veins taken from the roughness |
