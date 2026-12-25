@@ -482,6 +482,25 @@ test('a deck takes over in the intro: the switch and the tubes come on the beat 
   }
 });
 
+test('a deck rolls half a beat, or stands still while the beat runs on: the light in the room does not flutter, no row comes and goes', function () {
+  const holds: Array<[string, (x: number) => number]> = [['a roll of half a beat', function (x) { return x % 0.5; }], ['a roll of three quarters', function (x) { return x % 0.75; }], ['a deck that stands still', function () { return 0; }]];
+  for (const [name, hold] of holds) for (const c of ['intro', 'build'] as Chapter[]) for (let q = 0; q < 8; q++) {
+    const d = new NixieDriver(), a = audio(), f = frame(a), from = 8 + q / 8, held: number[][] = [];
+    a.bpm = 120;
+    for (let n = 0; n < 24 * 24; n++) {
+      const x = n / 24, bi = Math.floor(x), b = x < from ? x : from + hold(x - from);
+      a.beatPos = x; a.beatIndex = bi; a.beatPhase = x - bi; a.beatInBar = bi % 4;
+      f.t = 1 + n / 48; f.dt = 1 / 48; f.travel = x; f.story = story(c, { source: 'decks', beatsIn: b, p: b / 32, beatsLeft: 32 - b });
+      d.update(f);
+      if (x > from + 2) held.push([d.uniforms.uNxSet.value.x, d.uniforms.uNxField.value.z / 150]);
+    }
+    held[0].forEach(function (_x, i) {
+      const line = held.map(function (h) { return h[i]; }), moves = Math.max(...line) - Math.min(...line);
+      assert.ok(moves < 0.02, name + ' at beat ' + from + ' of the ' + c + ': the ' + (i ? 'rows' : 'room') + ' moves by ' + moves.toFixed(3));
+    });
+  }
+});
+
 test('the decks take over in a build, and fall silent in it: no row of tubes comes or goes in one frame, and new ones come on the bar', function () {
   for (let q = 0; q < 6; q++) {
     const { r, d, deck, each } = booth({ breakdown: true, build: 0.85 }), said: string[] = [], bars: number[] = [];
