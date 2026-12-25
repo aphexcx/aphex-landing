@@ -12,6 +12,7 @@ import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
 import { STORY_AT_REST } from '../src/visualizer/story';
 import { blackHole } from '../src/visualizer/scenes/black-hole';
 import { nixie } from '../src/visualizer/scenes/nixie';
+import { chillwavePlanet } from '../src/visualizer/scenes/chillwave-planet';
 import { AudioFrame } from '../src/visualizer/audio';
 
 interface Spec {
@@ -363,7 +364,9 @@ test('warm-up: a scene the director is not drawing is drawn with the live sound 
 // round drew them: that frame must leave the show as a fresh show's first frame does.
 
 type Kit = { uniforms: { [k: string]: { value: unknown } } };
-function kitStep(s: ShadertoyScene): (f: Frame) => void {
+/** One frame of the show's own state: a kit show's onFrame, another show's whole update. */
+function kitStep(s: Scene & Kit): (f: Frame) => void {
+  if (!(s instanceof ShadertoyScene)) return function (f: Frame) { s.update(f); };
   const on = (s as unknown as { desc: { onFrame?: (f: Frame, s: ShadertoyScene) => void } }).desc.onFrame;
   return function (f: Frame) { if (on) on(f, s); };
 }
@@ -383,10 +386,11 @@ function withRandom<T>(seed: number, fn: () => T): T {
   Math.random = function () { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
   try { return fn(); } finally { Math.random = was; }
 }
-const ENTRY_ROWS: Array<{ name: string; make: () => ShadertoyScene }> = [
+const ENTRY_ROWS: Array<{ name: string; make: () => Scene & Kit }> = [
   { name: 'Liquid Metal (its camera and light take the entry look, not a glide from the warm-up\'s)', make: liquidMetal },
   { name: 'Black Hole (a fresh disk time at entry)', make: blackHole },
   { name: 'Nixie (its driver enters again when the clock runs back)', make: nixie },
+  { name: 'Chillwave Planet (its ways and its story begin anew)', make: chillwavePlanet },
 ];
 for (const row of ENTRY_ROWS) {
   test('warm-up leaves no show entered: ' + row.name, function () {
@@ -448,6 +452,9 @@ test('warm-up checks every graph a show draws: a kit show\'s passes with its own
     gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
     s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });
   }
+  const planet = chillwavePlanet(); // no kit show, with a pass of its own (its ground's baking)
+  assert.deepEqual(graphsOf(planet), [planet.scene as THREE.Object3D].concat(planet.passScenes()), 'Chillwave Planet: its own scene, then its pass');
+  assert.equal(graphsOf(planet).length, 2);
   const plain = scene('a plain show');
   (plain as { scene: THREE.Scene }).scene = new THREE.Scene();
   assert.deepEqual(graphsOf(plain), [plain.scene], 'a show without passes: its scene alone');
