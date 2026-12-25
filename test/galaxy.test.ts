@@ -173,6 +173,89 @@ test('Galaxy: the second galaxy starts under the moon\'s horizon, stands clear o
   for (let i = 1; i <= 100; i++) assert.ok(encounterAt(i / 100) >= encounterAt((i - 1) / 100), 'it never turns back');
 });
 
+/** How high the moon's horizon stands in the middle of the frame: 0 at its bottom edge or below it, 1 at its top. */
+function horizon(): number {
+  const cam = s.camera, m = cam.matrixWorld.elements, tan = Math.tan(cam.fov * Math.PI / 360), ro = cam.position.clone().sub(g.u.uMoonC.value as THREE.Vector3), out = ro.lengthSq() - 22 * 22;
+  const up = new THREE.Vector3(m[4], m[5], m[6]), on = new THREE.Vector3(-m[8], -m[9], -m[10]), d = new THREE.Vector3();
+  const hit = function (y: number): boolean { d.copy(on).addScaledVector(up, y * tan).normalize(); const b = ro.dot(d); return b < 0 && b * b > out; };
+  if (g.lv.moon <= 0.003 || !hit(-1)) return 0;
+  let lo = -1, hi = 1;
+  for (let i = 0; i < 20; i++) { const y = (lo + hi) / 2; if (hit(y)) lo = y; else hi = y; }
+  return 0.5 + lo / 2;
+}
+
+test('Galaxy: the moon is what a breakdown is about: in the frame within six beats, well in it soon after and to the end, under a logo that stands free, however long it lasts', function () {
+  const bad: string[] = [], at = new THREE.Vector3();
+  let runs = 0;
+  // from every chapter, before a drop and after one (the camera then comes from far out), from other views; null: the microphone, which knows no length
+  for (const a of CHAPTERS) for (const len of [16, 24, 32, 64, 96, 164, 288, null]) for (const drops of [0, 1]) for (const from of [100, 116.5, 132]) {
+    if (a === 'breakdown' || a === 'build' || (from > 100 && (len === null || len > 100))) continue;
+    enter(from); play(a, 24, { len: 24, drops });
+    const n = len || 128, name = a + ' > breakdown of ' + (len || 'unknown') + ' beats, ' + drops + ' drops, from ' + from + ': ';
+    let seen = -1, inn = 0, low = 1, high = 0, free = 1;
+    play('breakdown', n, { len: n, drops, story: len ? {} : { beatsLeft: null }, each: function () {
+      inn += STEP;
+      const h = horizon();
+      if (h > 0 && seen < 0) seen = inn;
+      high = Math.max(high, h);
+      if (inn < Math.min(10, 0.6 * n)) return;
+      low = Math.min(low, h);
+      // the logo's middle, a share of the frame's height over the horizon and under the top
+      const y = 0.5 + at.setFromMatrixPosition(g.logo.matrixWorld).project(s.camera).y / 2;
+      free = Math.min(free, y - h, 1 - y);
+    } });
+    runs++;
+    if (seen < 0 || seen > Math.min(6, 0.25 * n)) bad.push(name + 'first seen at beat ' + seen.toFixed(1));
+    if (low < 0.27) bad.push(name + 'its horizon sinks to ' + low.toFixed(2) + ' of the frame');
+    if (high > 0.5) bad.push(name + 'it takes ' + high.toFixed(2) + ' of the frame');
+    if (free < 0.18) bad.push(name + 'the logo has ' + free.toFixed(2) + ' of the frame to itself');
+  }
+  assert.ok(runs > 100, 'runs: ' + runs);
+  assert.deepEqual(bad.slice(0, 12), []);
+});
+
+test('Galaxy: a float of four minutes over the moon never stands still: the ground goes by, the horizon rises, sinks and tilts, and we go on round the galaxy', function () {
+  const ground = function (): THREE.Vector2 { return (g.u.uMoonAt.value as THREE.Vector2).clone(); };
+  /** How far we bank against the moon's ground. */
+  const bank = function (): number { const m = s.camera.matrixWorld.elements, U = g.u.uMoonU.value as THREE.Vector3; return Math.asin(m[0] * U.x + m[1] * U.y + m[2] * U.z); };
+  for (const drops of [0, 1]) {
+    enter(); play('groove', 16); play('breakdown', 24, { len: 560, drops });
+    for (let from = 24; from < 536; from += 32) {
+      const g0 = ground(), az = g.pose.az;
+      let lo = 1, hi = 0, left = 1, right = -1;
+      play('breakdown', 32, { len: 560, start: from, drops, each: function () { const h = horizon(), b = bank(); lo = Math.min(lo, h); hi = Math.max(hi, h); left = Math.min(left, b); right = Math.max(right, b); } });
+      const g1 = ground(), way = Math.hypot((g1.x - g0.x + 72) % 72, (g1.y - g0.y + 72) % 72);
+      assert.ok(way > 0.6, 'beat ' + from + ': the ground goes by ' + way.toFixed(2));
+      if (from < 400) assert.ok(hi - lo + right - left > 0.03, 'beat ' + from + ': the horizon moves ' + (hi - lo).toFixed(3) + ' and tilts ' + (right - left).toFixed(3)); // (then it comes to rest for the build)
+      assert.ok(Math.abs(g.pose.az - az) > 0.01, 'beat ' + from + ': round the galaxy by ' + Math.abs(g.pose.az - az).toFixed(3));
+    }
+  }
+});
+
+test('Galaxy: the moon rises and sinks, it never jumps: into a breakdown on any half beat, out of it early on any half beat, back into it by a cue', function () {
+  const bad: string[] = [], still = { kick: 0, beat: 0 }; // (a kick nudges us on: not what is asked here)
+  let was = 0, most = 0;
+  const each = function (): void { const h = horizon(); most = Math.max(most, Math.abs(h - was)); was = h; };
+  const run = function (name: string, f: () => void): void { was = horizon(); most = 0; f(); if (most > 0.02) bad.push(name + ': in one frame ' + most.toFixed(3) + ' of the height'); };
+  for (const a of CHAPTERS) for (let half = 0; half < 24; half++) {
+    if (a === 'breakdown' || a === 'drop') continue;
+    const drops = a === 'peak' || a === 'outro' ? 1 : 0, name = ' (' + half / 2 + ' beats)';
+    enter(100 + half / 2, half + 1); play(a, 8 + half / 2, { len: 64, drops, audio: still });
+    run(a + ' > breakdown' + name, function () { play('breakdown', half / 2 + 0.5, { len: 64, drops, audio: still, each }); });
+    run('breakdown > ' + a + name, function () { play(a, 3, { len: 64, drops, audio: still, each }); });
+    run(a + ' > back into the breakdown' + name, function () { play('breakdown', 14, { len: 64, start: 30, drops, audio: still, each }); });
+  }
+  assert.deepEqual(bad.slice(0, 12), []);
+});
+
+test('Galaxy: the build finds the moon where it always stood: what we bow to it in the breakdown is gone by its end', function () {
+  for (const len of [32, 96, 288]) for (const drops of [0, 1]) {
+    enter(); play('groove', 16); play('breakdown', len, { len, drops });
+    const m = s.camera.matrixWorld.elements, up = g.u.uMoonU.value as THREE.Vector3, down = Math.asin(m[8] * up.x + m[9] * up.y + m[10] * up.z);
+    assert.ok(Math.abs(down - 0.13) < 0.03, 'a breakdown of ' + len + ' beats ends looking down by ' + down.toFixed(3)); // (0.02 of it is our breathing)
+  }
+});
+
 test('Galaxy: a deck that loops inside a chapter never throws the picture, and a roll on the drop is one hit', function () {
   const cam = s.camera, p0 = new THREE.Vector3();
   for (const c of CHAPTERS) for (const loop of [0.5, 4, 16]) {
