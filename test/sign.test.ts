@@ -899,6 +899,37 @@ test('Sign: a DJ loops four beats of the intro six times: the dots hold where th
   assert.ok(lit[33] > lit[27] + 0.25, 'six beats later: ' + lit[33].toFixed(3));
 });
 
+/** The share of the people d metres from where the phone lights begin who hold one up now (the shaders' gHold and upBy, the mean of all who stand there). */
+function lightsAt(s: Sign, d: number): number {
+  const u = guts(s).u, up = Math.min(1, (u.uGlow.value as THREE.Vector4).x * 0.86), edge = (u.uSpread.value as THREE.Vector4).z;
+  let sum = 0;
+  for (let r = 0.1; r < 1; r += 0.2) { const x = Math.min(1, Math.max(0, (d * (0.7 + 0.6 * r) / edge - 0.8) / 0.2)); sum += 1 - x * x * (3 - 2 * x); }
+  return up * sum / 5;
+}
+/** How far the camera stands from where the phone lights begin (m of the field). */
+function cameraFromLights(s: Sign): number {
+  const u = guts(s).u, F = u.uFld.value as THREE.Vector4, at = u.uSpread.value as THREE.Vector4, c = s.camera.position;
+  return Math.hypot((c.x - F.x) * F.w - at.x, (c.z - F.z) * F.w - at.y);
+}
+/** Watches people who stand still, all over the field from the sign's foot to the horizon: the largest share of those at any place who raised a phone and put it down again. */
+class LightWatch {
+  private at: Array<[number, number]> = [];
+  private low: number[] = [];
+  private top: number[] = [];
+  worst = 0;
+  where = '';
+  constructor() { for (const d of [0, 2, 4, 7, 11, 16, 23, 32, 45, 64, 90, 130, 180, 250]) for (let a = 0; a < (d ? 8 : 1); a++) this.at.push([d * Math.sin(a * Math.PI / 4), d * Math.cos(a * Math.PI / 4)]); }
+  frame(s: Sign, b: number): void {
+    const o = guts(s).u.uSpread.value as THREE.Vector4;
+    this.at.forEach((p, i) => {
+      const x = lightsAt(s, Math.hypot(p[0] - o.x, p[1] - o.y));
+      if (this.low[i] === undefined || x < this.low[i]) this.low[i] = this.top[i] = x;      // still going out from the chapter before: none has come up yet
+      this.top[i] = Math.max(this.top[i], x);
+      const again = Math.min(this.top[i] - x, this.top[i] - this.low[i]);
+      if (again > this.worst) { this.worst = again; this.where = (100 * again).toFixed(1) + '% of the people ' + Math.hypot(p[0], p[1]).toFixed(0) + ' m from the sign, by beat ' + b.toFixed(1); }
+    });
+  }
+}
 /** Where a breakdown stands: how far out the phone lights are (m), how high the camera is over the field's ground (m of the totem). */
 function wayOf(s: Sign): [number, number] {
   const u = guts(s).u, F = u.uFld.value as THREE.Vector4;
@@ -922,19 +953,70 @@ test('Sign: a long breakdown is on its way from its beginning to its end: the ph
   for (const grown of [false, true]) for (const len of [64, 160, 240]) for (const loop of [false, true]) {
     const what = (grown ? 'grown' : 'in the hand') + ', ' + len + ' beats' + (loop ? ', the four beats at the middle eight times' : '');
     const mid = len / 2, seen: Array<[number, number]> = [], beats = loop ? len + 28 : len;
-    let was = 0, back = 0, at = 0;
+    let at = 0;
+    const lights = new LightWatch();      // from the breakdown's first frame
     float(grown, len, beats, function (b) { return !loop || b < mid ? b : b < mid + 32 ? mid + ((b - mid) % 4) : b - 28; }, function (s, b) {
       if (b < 0) return;
       const [out, y] = wayOf(s);
-      if (b > 6) { back = Math.max(back, was / out); }     // (its first beats bring the lights in from where the chapter before had them)
-      was = out;
+      lights.frame(s, b);
       for (const share of [0.1, 0.5, 0.97]) if (b >= beats * share && at < beats * share) seen.push([out, y]);
       at = b;
     });
     assert.equal(seen.length, 3, what);
     assert.ok(seen[1][0] > seen[0][0] * 1.8 && seen[2][0] > seen[1][0] * 1.8, what + ': the lights reach ' + seen.map(function (x) { return x[0].toFixed(0); }).join(', ') + ' m');
     assert.ok(seen[1][1] > seen[0][1] && seen[2][1] > seen[1][1], what + ': the camera is ' + seen.map(function (x) { return x[1].toFixed(2); }).join(', ') + ' up');
-    assert.ok(back < 1.001, what + ': the lights go back by ' + back.toFixed(3));
+    assert.ok(lights.worst < 0.02, what + ': lights come up and go out again: ' + lights.where);
+  }
+});
+
+test('Sign: a breakdown opens dark, from any chapter and wherever that left the camera, in the hand and under the grown sign: from its first frame on no light comes up that goes out again, none far out in its first six beats; the first ones come up round the camera, and within ten beats one in five there has theirs up', function () {
+  const bad: string[] = [], DB = 2.1 / 60;
+  // the chapter before, how long it is, how much of it is played (a build broken off early, half way, at its end), how long the breakdown is
+  const from: Array<[Chapter, number, number, number | null]> = [];
+  for (const len of [8, 160, null]) from.push(['intro', 16, 16, len], ['groove', 32, 32, len], ['build', 32, 3, len], ['build', 32, 16, len], ['build', 32, 32, len], ['drop', 16, 4, len], ['drop', 16, 16, len], ['outro', 32, 32, len], ['outro', 32, 6, len]);
+  for (let n = 16; n <= 128; n += 16) from.push(['peak', n, n, 160], ['groove', n, n, 160]);
+  for (const [before, long, played, len] of from) for (const drops of [0, 1, 2, 3]) {
+    if (drops === 0 && (before === 'drop' || before === 'peak')) continue;
+    const s = new Sign(), what = before + ' (' + played + ' of ' + long + '), ' + drops + ' drops, then a breakdown of ' + (len || 'the microphone\'s') + ' beats', lights = new LightWatch();
+    // (after an intro or an outro the sign grows under a breakdown with a drop behind it, and the field shrinks round us: its people do not stand still)
+    const still = drops === 0 || (before !== 'intro' && before !== 'outro');
+    s.enter();
+    let last: Chapter | null = null, k = 0, far = 0, least = 1, farWas = 0, seen = false;
+    for (let b = -Math.min(played, 17); b < Math.min(len || 10, 10); b += DB, k++) {
+      const st = b < 0 ? told(before, b + played, last, long, before === 'build' ? long - b - played : null, drops) : told('breakdown', b, last, len, null, drops);
+      last = st.chapter;
+      const f = storyFrame(400 + b, 400 + b, 5 + k / 60, k / 60, 1 / 60, st);
+      updateShared(f); s.update(f);
+      const out = lightsAt(s, 90) + lightsAt(s, 180), up = lightsAt(s, 0), off = cameraFromLights(s), reach = wayOf(s)[0];
+      if (b >= 0) {
+        if (still) lights.frame(s, b);
+        if (b < 6) far = Math.max(far, out - farWas);
+        if (!seen && up > least + 0.05) { seen = true; if (off > 0.95 * reach) bad.push(what + ': the first lights come up ' + off.toFixed(0) + ' m from the camera, and reach ' + reach.toFixed(0) + ' m, at beat ' + b.toFixed(1)); }
+      }
+      least = b < 0 ? up : Math.min(least, up);
+      farWas = b < 0 ? out : Math.min(farWas, out);
+    }
+    if (lights.worst > 0.02) bad.push(what + ': up and out again: ' + lights.where);
+    if (far > 0.002) bad.push(what + ': ' + (50 * far).toFixed(1) + '% of the people far out raise a phone');
+    const round = lightsAt(s, cameraFromLights(s));
+    if (len !== 8 && round < 0.2) bad.push(what + ': only ' + (100 * round).toFixed(0) + '% of those round the camera have theirs up after ten beats');
+  }
+  assert.deepEqual(bad.slice(0, 40), [], bad.length + ' faults');
+});
+
+test('Sign: a deck cued to the beginning of a long breakdown: for its first two phrases the camera stands well among the first phone lights, in the hand and under the sign grown once, twice, three times', function () {
+  for (const drops of [0, 1, 2, 3]) {
+    const s = new Sign();
+    let worst = 0, at = 0, last: Chapter | null = null;
+    s.enter();
+    for (let k = 0; k * 0.035 < 32; k++) {
+      const b = k * 0.035, f = storyFrame(400 + b, 400 + b, 5 + k / 60, k / 60, 1 / 60, told('breakdown', b, last, 160, null, drops));
+      last = 'breakdown';
+      updateShared(f); s.update(f);
+      const off = cameraFromLights(s) / wayOf(s)[0];
+      if (off > worst) { worst = off; at = b; }
+    }
+    assert.ok(worst < 0.65, drops + ' drops: at beat ' + at.toFixed(1) + ' the camera is ' + worst.toFixed(2) + ' of their reach from where they begin');
   }
 });
 
