@@ -81,6 +81,7 @@ npm ci
 npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
 npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test; among them a table of the detector's decisions on named signals (printed, and in dist/test/)
 npm run detect -- recording.wav   # what the detector decides on a recording
+node tools/mic-check.mjs <recording>   # can the microphone be trusted where the laptop stands? One plain line, from 3 to 5 minutes recorded there with QuickTime (how: the head of the file); --room far tries a clean track in a made-up room
 node tools/map-picture.mjs <analysis.json>... --out <folder outside the repo>   # pictures of the track maps (src/visualizer/story/map.ts); needs rsvg-convert
 ```
 

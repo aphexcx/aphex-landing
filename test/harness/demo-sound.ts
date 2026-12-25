@@ -71,11 +71,8 @@ export function demoSound(rate: number, seconds: number): Source {
       ph += s.frequency.at(s.from + i / rate) / rate;
     }
     for (let n = s.to; n; n = n.to) {
-      if (n.kind === 'filter') {
-        // A bandpass (the snare's) as its two sides
-        if (n.type === 'bandpass') { new Biquad('highpass', n.frequency.value, 0, rate).run(x, x); new Biquad('lowpass', n.frequency.value, 0, rate).run(x, x); }
-        else new Biquad(n.type, n.frequency.value, 1, rate).run(x, x);
-      } else if (n.kind === 'gain') for (let i = 0; i < x.length; i++) x[i] *= n.gain.at(s.from + i / rate);
+      if (n.kind === 'filter') new Biquad(n.type, n.frequency.value, 1, rate).run(x, x); // 1: the Q a filter node has unless told otherwise
+      else if (n.kind === 'gain') for (let i = 0; i < x.length; i++) x[i] *= n.gain.at(s.from + i / rate);
       if (n === end) break;
     }
     for (let i = 0; i < x.length; i++) out[a + i] += x[i];

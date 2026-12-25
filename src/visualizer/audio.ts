@@ -5,6 +5,7 @@
 // What it says about its input comes from samples actually arriving.
 
 import { BuildEar } from './build-ear';
+import { RoomPulse } from './room';
 
 export interface AudioFrame {
   time: number;
@@ -96,6 +97,8 @@ export const KB_LANE_ROOM = 1.6;
 // Beats after a kick beat its run proved: a single kick beat (on any lane) counts for this long, within the groove
 // that run was in (a breakdown's start and a lane's skipped beat end it, as a seam does)
 export const KB_HOLD = 8;
+// In a reverberant room (room.ts) this many beats in a row of a full bass that swells with the beat count as kick beats
+export const KB_ROOM = 3;
 const HEAR_SEC = 1;  // no hop for this long: nothing is heard, whatever the last hop said
 const STALL_SEC = 2;  // no hop for this long with an input attached: recover it
 const SPARE_SEC = 2;  // a replacement input gets this long to deliver its first hop
@@ -264,6 +267,8 @@ export class AudioEngine {
   private beatKick = -1e9;    // the last kick beat counted (its bass peak's time)
   private beatHeardAt = -1e9; // when the state heard it (its beat judged)
   private beatKickTimes: number[] = [];
+  private pulse = new RoomPulse(); // the kick in a reverberant room, where none stands out,
+  private roomBeats = 0;           // and the beats in a row it was in
 
   // Tempo
   private bpm = DEFAULT_BPM;
@@ -469,6 +474,7 @@ export class AudioEngine {
     this.silentSince = 0;
     this.signal = false;
     this.state = 'live';
+    if (!old || old.stream !== inp.stream) this.pulse = new RoomPulse(); // another microphone may hear another room
     this.soundBroke();
   }
 
@@ -583,7 +589,10 @@ export class AudioEngine {
       const cand = time - this.produced * this.hop;
       // A gap (no frame drawn for a while: a hidden tab, a long hitch; hops thrown away above) is a seam:
       // the beat reading starts over on the clock the hops now get
-      if (time - this.drainedAt > 0.25 || !(Math.abs(cand - this.clockOffset) < 0.5)) { this.clockOffset = cand; this.kbOver(); }
+      // and where the sample clock jumped, sound is missing that no frame saw missing (the main thread stalled)
+      const jumped = !(Math.abs(cand - this.clockOffset) < 0.5);
+      if (jumped) this.soundBroke();
+      if (jumped || time - this.drainedAt > 0.25) { this.clockOffset = cand; this.kbOver(); }
       else this.clockOffset = Math.min(cand, this.clockOffset + dt * 0.001);
       this.drainedAt = time;
     }
@@ -696,7 +705,7 @@ export class AudioEngine {
     // follows within two bars, and soon after a return that was called off it waits inside the breakdown
     // for that second kick, by either reading. On a counted kick beat alone (the kick test heard no kick
     // back: a kick whose bass comes late) the breakdown is left at once, proven already by its run of
-    // KB_RUN steady kicks, without a flash (a flash marks a kick the kick test heard) and with the phrase
+    // KB_RUN steady kicks (or KB_ROOM beats of a room's pulse), without a flash (a flash marks a kick the kick test heard) and with the phrase
     // left as the clock has it, as a breakdown left without a flash always is
     const proven = this.waitKick >= 0 && heard !== this.waitKick && fullBassHeard;
     if (this.inBreakdown && fullBassHeard) {
@@ -851,6 +860,7 @@ export class AudioEngine {
         else this.kickWait = t;
       }
     }
+    this.pulse.hop(dt, eB, eH, this.bassMid / this.bassRef);
     this.readBeat(t, now, eB, dB, fM + fH);
     this.room.bassRef = this.bassRef;
     this.room.midRef = this.midRef;
@@ -914,7 +924,8 @@ export class AudioEngine {
   /**
    * A beat read on a lane (at hop time t): its run of kick beats, and a kick beat the state hears from KB_RUN
    * in a row, or alone within KB_HOLD beats of the last kick beat counted by its run (a flat bass top or a
-   * fill breaks a run that the groove goes on through).
+   * fill breaks a run that the groove goes on through); in a reverberant room, where no kick stands out, every
+   * beat from KB_ROOM in a row of the bass's pulse (room.ts).
    */
   private judgeBeat(L: KbLane, t: number): void {
     L.done = true;
@@ -924,7 +935,9 @@ export class AudioEngine {
     L.gap = -Infinity;
     L.lastPlace = L.place;
     const proven = L.run >= KB_RUN;
-    if (!proven && !(L.run >= 1 && L.maxT - this.kbProvenAt <= KB_HOLD * 60 / this.bpm)) return;
+    if (L.shift === 0) this.roomBeats = this.pulse.kick ? this.roomBeats + 1 : 0;
+    const inRoom = L.shift === 0 && this.roomBeats >= KB_ROOM;
+    if (!proven && !inRoom && !(L.run >= 1 && L.maxT - this.kbProvenAt <= KB_HOLD * 60 / this.bpm)) return;
     // A kick the kick test heard, or a kick beat another lane counted, this close is that kick, not a second one
     const same = sameKickSec(this.bpm);
     if (this.lastKick > L.maxT - same || this.beatKick > L.maxT - same) return;
@@ -949,6 +962,8 @@ export class AudioEngine {
   private soundBroke(): void {
     this.kbOver();
     this.ear = new BuildEar();
+    this.pulse.broke();
+    this.roomBeats = 0;
   }
 
   /**
