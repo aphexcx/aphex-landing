@@ -64,6 +64,8 @@ export interface Look {
   /** The word on the glass: how much of it is written at least (RainWindow.pen has the finger), how clear it is, how much it
    *  blazes; in the storm's clouds: its glow. */
   write: number; ink: number; blaze: number; cloud: number;
+  /** How much the word on the glass is a light of its own: in the storm after the first drop no sun lights it, and that storm is the darker for it. */
+  burn: number;
   /** The shafts of light in the room. */
   shaft: number;
   /** The casements: 0 shut, 1 wide open. The one ray that finds the picture on the sill. */
@@ -112,7 +114,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
 
 export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
-  o.find = o.crack = o.aloft = o.whirl = o.climb = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = 0;
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -124,9 +126,10 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
     const few = fewBeats(s), u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(1.12 * u)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
-    o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.62, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
+    o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.52, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
     o.sun = lerp(0.36 * Math.pow(u, 1.5), 0.76, falls); o.ray = lerp(0.5 * u * u, 0.8, falls); o.shaft = lerp(0.10 * u, 0.9, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u);
     o.find = falls * (1 - ease((r - 1.1) / 0.4));
+    o.burn = lerp(1, 0.3, ease(u)) * (1 - falls);          // the drop's strike sets the word alight, and it burns until the sun takes it over
     if (s.chapter === 'outro') { o.rain = 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
@@ -148,7 +151,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
   if (g > 0) {
     // the clouds gather again, and the window cracks
     o.rain = lerp(o.rain, 0.95, g * g); o.wind = lerp(o.wind, 1, g); o.sun *= 1 - g; o.ray *= 1 - g; o.shaft *= 1 - g; o.mist = lerp(o.mist, 0.75, g); o.soft *= 0.35; o.blaze = lerp(o.blaze, 0.9, g);
-    o.crack = crackFor(s);
+    o.crack = crackFor(s); o.burn = g * g;                 // (as the sun goes the word burns by itself again)
   }
   if (d >= FINALE && s.chapter !== 'intro') {
     // up in the storm. Its eye (a breakdown) is quiet, its last chapter thins out, and in all of them the word stands in the clouds
@@ -156,6 +159,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
     o.rain = lerp(1, 0.15, eye); o.wind = lerp(1, 0.25, eye); o.sun = o.ray = o.shaft = o.mist = o.soft = o.open = 0; o.crack = 1;
     o.aloft = s.chapter === 'drop' && d === FINALE ? climbAt(b) : 1; o.cloud = 1;
     o.whirl = s.chapter === 'peak' ? lerp(0.45, 1, ease(p)) : s.chapter === 'outro' ? lerp(0.9, 0.08, ease(p)) : lerp(1, 0.2, eye);
+    o.burn = 0.6 * (1 - o.aloft);                            // (the glass is gone: here it is only how dark the storm is that we go out into)
     o.wide = s.chapter === 'peak' ? lerp(0.48, 0.28, ease(p)) : s.chapter === 'drop' ? lerp(lerp(0.55, 0.74, o.aloft), 0.50, ease((b - 9) / 7)) : s.chapter === 'outro' ? lerp(0.28, 0.44, ease(p)) : 0.34;
   }
   return o;
@@ -188,7 +192,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -198,15 +202,21 @@ export function swellAt(phase: number): number {
   return x < 0.34 ? ease(x / 0.34) : 1 - ease((x - 0.34) / 0.66);
 }
 
+/** The light one beat gives to the word that burns in the storm: up within an eighth of the beat, and down over the rest. */
+function strokeAt(phase: number): number { const x = mod(phase, 1); return ease(x / 0.12) * Math.exp(-3 * x) * (1 - ease((x - 0.8) / 0.2)); }
+
 /**
- * A flash of lightning: how near (0 behind the hills, 1 over us), how bright, whether its bolt is seen, and in how many
- * seconds the sky is lit (left out: 0.07).
+ * A flash of lightning: how near (0 behind the hills, 1 over us), how bright, whether its bolt is seen (without one it is a light
+ * in the clouds behind the hills), in how many seconds the sky is lit (left out: 0.07), and whether it is a drop's: that one tears
+ * the whole sky open, with a second way down to the lake and an arm along the clouds.
  */
-export interface Strike { near: number; gain: number; bolt: boolean; rise?: number }
+export interface Strike { near: number; gain: number; bolt: boolean; rise?: number; big?: boolean }
+/** The strike a drop comes in: the first one, and the third, in which the window breaks. */
+const DROP_STRIKE: Strike = { near: 1, gain: 1.3, bolt: true, big: true };
 /**
  * What the lightning does by itself as beat `beat` (AudioFrame.beatIndex) begins: here and there, on the first beat of a bar, never
  * the first bar of a phrase, at most twice in sixteen beats and only while the storm is with us. (The flash in which the
- * window breaks, on the third drop's first beat, is one of the two.)
+ * window breaks, on the third drop's first beat, is one of the two; so is the first drop's.)
  */
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const phrase = Math.floor(beat / 16), bar = mod(beat, 16) / 4, h = hash(phrase * 3.1 + 5), first = 1 + Math.floor(h * 1.99);
@@ -219,12 +229,24 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   }
   if (dayFor(s) > 0.34 || (s.drops !== 1 && (s.chapter === 'drop' || s.chapter === 'peak')) || s.chapter === 'outro') return null;
   // after the first drop the storm goes on: that drop's own flash is one of the two in its first sixteen beats
-  if (s.chapter === 'drop') return bar === 2 ? { near: 0.6, gain: 0.8, bolt: true } : null;
-  if (s.chapter === 'peak') return bar === 1 || bar === 3 ? { near: 0.35 + 0.6 * hash(beat), gain: 0.8, bolt: hash(beat * 1.9) > 0.3 } : null;
-  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.5 + 0.5 * hash(beat), gain: 1, bolt: bar === 3 || h > 0.5 } : null;
+  if (s.chapter === 'drop') return bar === 2 ? { near: 0.55, gain: 0.8, bolt: true } : null;
+  // and then it is a storm's, no beat's: in each phrase one comes near, with its bolt, now early, now late; the other time the clouds
+  // light up behind the hills, or nothing comes
+  if (s.chapter === 'peak') {
+    const near = hash(phrase * 5.3 + 2) < 0.5 ? 1 : 3;
+    if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.95, bolt: true };
+    return bar === 4 - near && hash(beat * 1.9) > 0.25 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
+  }
+  if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.9, bolt: true } : null;
   if (bar !== first) return null;
   if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.6, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
+}
+
+/** What is left of a strike's light after `t` seconds, 1 to 0, `k` times as fast as e. It goes in steps, as the sky's does, each of its own (`own`: 0 to 1): it holds, and falls, and holds. But it never comes up again: a strike is ONE flash. */
+export function afterglow(t: number, k: number, own: number): number {
+  const u = k * t, long = 0.8 + 0.5 * own;
+  return Math.exp(-(u - 0.90 * long / TAU * Math.sin(TAU * u / long)));
 }
 
 /**
@@ -299,10 +321,14 @@ function fed(a: number, b: number, over: number, tau: number): number {
 const WORLD = /* glsl */ `
 uniform vec3 uEye, uCamR, uCamU, uCamF;
 uniform vec2 uTan;
-uniform vec4 uSky;    // the day, how much of the sky the clouds cover, how much of all colour is gray, the storm's dark
+uniform vec4 uSky;    // the day, how much of the sky the clouds cover, how much of all colour is gray, how much darker than its day the storm is
 uniform vec4 uSunAt;  // where it stands (in the plane one unit ahead), how much of it reaches us, how wide the break is
 uniform vec4 uAir;    // rain, wind, the weather's clock in seconds, how the clouds have drifted
 uniform vec4 uBolt;   // a strike: where, how bright it lights everything, how bright the clouds round it
+uniform vec4 uArc[6];  // its way down the sky, roughly, piece by piece (from, to): what lights the clouds
+uniform float uArcLit[6]; // how bright each is
+uniform vec2 uArcs;    // how deep in them it is, and what makes strikeAt() 1 right beside it
+uniform vec4 uFlick;     // between the strikes it flickers far off in the clouds: where, how bright, how wide
 uniform vec3 uZenith, uHaze, uSunC, uLand, uGlow; // the hour's colours: high sky, horizon, sun, land, the word
 uniform vec4 uAloft;  // how high we are (0 the ground, 1 in the clouds), the way flown there, how far the window has cracked, how whole it is
 #define WORD vec3(0.0, ${WORD_Y.toFixed(3)}, ${WORD_W.toFixed(3)})
@@ -346,33 +372,48 @@ vec3 lampAt(int i) {
 }
 /** And its colour: the palette's, the one thing out there that has any while it storms. */
 vec3 lampCol(int i) { return mix(uColB * 1.5, uGlow, 0.15 + 0.7 * hash11(float(i) * 2.3)); }
+/** The light of a strike: cold and white, and some of the palette's glow in it. */
+vec3 boltC(float white) { return mix(uGlow, vec3(0.82, 0.93, 1.26), white); }
+/** A strike's light on what stands at q (the plane one unit ahead) as far off as it is: about 1 beside its line, less and less further off. */
+float strikeAt(vec2 q) {
+  float s = 0.0;
+  for (int i = 0; i < 6; i++) {
+    vec2 u = uArc[i].zw - uArc[i].xy, p = q - uArc[i].xy; float l = dot(u, u);
+    p -= u * clamp(dot(p, u) / max(l, 1e-8), 0.0, 1.0);
+    s += uArcLit[i] * sqrt(l) / (dot(p, p) + uArcs.x);
+  }
+  return s * uArcs.y;
+}
 float dither(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 `;
-// The bolt: capsules in the plane of the sky, behind the hills (they have written their alpha)
+// The bolt: capsules in the plane of the sky, behind the hills (they have written their alpha); up in the storm among its towers
 const BOLT_VS = /* glsl */ `
 attribute vec4 aSeg; // from, to
 attribute vec2 aHow; // half width, light
 varying vec2 vP; varying vec3 vL;
 void main() {
   vec2 a = aSeg.xy, b = aSeg.zw, u = (b - a) / max(length(b - a), 1e-5), n = vec2(-u.y, u.x);
-  float w = aHow.x * 9.0;
+  float thin = max(aHow.x, 1.5 * uTan.y / uRes.y), w = thin * 9.0;   // (never thinner than a pixel and a half: it would come and go along its way)
   vec2 q = mix(a - u * w, b + u * w, position.x * 0.5 + 0.5) + n * position.y * w;
   vP = vec2(dot(q - a, u), dot(q - a, n));
-  vL = vec3(length(b - a), aHow);
+  vL = vec3(length(b - a), thin, aHow.y * aHow.x / thin);
   vec3 d = vec3(q, -1.0);
   float f = dot(d, uCamF);
   gl_Position = vec4(dot(d, uCamR) / uTan.x, dot(d, uCamU) / uTan.y, 0.0, f);
 }`;
 const BOLT_FS = /* glsl */ `
+uniform sampler2D uClouds; // up in the storm: how much of what is behind them they leave (alpha)
 varying vec2 vP; varying vec3 vL;
 void main() {
   // (where two pieces of the line meet each gives way to the other: added up, every joint was a bright dot)
   float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5), k = max(min(2.5 * vL.y, 0.5 * vL.x), 1e-6);
-  float c = (smoothstep(1.2, 0.4, d) * 9.0 + 0.7 * exp(-d * 0.75) * smoothstep(9.0, 6.0, d)) * smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x);
-  gl_FragColor = vec4(mix(uGlow, vec3(1.0), 0.6) * c * vL.z, 0.0);
+  float ends = smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x), past = mix(1.0, smoothstep(0.05, 0.75, textureLod(uClouds, gl_FragCoord.xy / uRes, 0.0).a), smoothstep(0.50, 0.60, uAloft.x));
+  // white in its middle, the palette's light round it
+  vec3 c = vec3(1.0) * smoothstep(1.2, 0.4, d) * 10.0 + boltC(0.5) * exp(-d * 0.75) * smoothstep(9.0, 6.0, d);
+  gl_FragColor = vec4(c * ends * past * vL.z, 0.0);
 }`;
-/** The line from the cloud to the hills, its arms, the pieces of each. */
-const BOLT_MAIN = 96, BOLT_ARMS = 10, BOLT_ARM = 16, BOLT_SEGS = BOLT_MAIN + BOLT_ARMS * BOLT_ARM;
+/** The pieces of its line from the cloud to the hills, and how many it has at most with all its arms. */
+const BOLT_MAIN = 128, BOLT_SEGS = 720;
 
 export { fracture, Water } from './rain-window/glass';
 export { STROKES } from './rain-window/writing';
@@ -431,7 +472,7 @@ export class RainWindow extends Base {
   private w = {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
     uStab: { value: new THREE.Vector4() }, uRollAt: { value: 0 }, uFireAt: { value: new THREE.Vector3() }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
-    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uFlick: { value: new THREE.Vector4(0, 0.1, 0, 1) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) },
     uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
@@ -474,7 +515,7 @@ export class RainWindow extends Base {
     this.shade.depthTexture!.compareFunction = THREE.LessEqualCompare;
     this.shade.depthTexture!.minFilter = this.shade.depthTexture!.magFilter = THREE.LinearFilter;
     this.uShade.value = this.shade.depthTexture;
-    this.viewPass.add(this.bolt = mesh(this.boltGeo, mat(this.kit, BOLT_VS, BOLT_FS, {}, Object.assign({}, ADD, { blendSrc: THREE.OneMinusDstAlphaFactor, side: THREE.DoubleSide })), 1));
+    this.viewPass.add(this.bolt = mesh(this.boltGeo, mat(this.kit, BOLT_VS, BOLT_FS, { uClouds: { value: this.sky.cloudsAt } }, Object.assign({}, ADD, { blendSrc: THREE.OneMinusDstAlphaFactor, side: THREE.DoubleSide })), 1));
     for (const p of this.parts) {
       (p.outside || []).forEach((o) => { this.viewPass.add(o); });
       (p.shades || []).forEach((o) => { this.shadePass.add(o); });
@@ -508,10 +549,10 @@ export class RainWindow extends Base {
     this.snap = this.whole = true;
     this.was = null;
     this.best = 0;
-    this.hit = this.ring = this.struck = this.broke = 99;
+    this.hit = this.ring = this.broke = 99;
     this.clock = this.drift = this.dripDue = this.way = this.turned = this.toldDrops = 0;
-    this.strike = { near: 0, gain: 0, bolt: false };
-    this.boltSeed = 1;
+    this.hitBy({ near: 0, gain: 0, bolt: false }, 1);
+    this.struck = this.farOff = 99; this.farSeed = 1;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
     this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.shown = 0;
@@ -577,7 +618,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy(DROP_STRIKE, bang ? 11 : 7);   // the first drop and the third come in a flash of lightning
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -596,7 +637,7 @@ export class RainWindow extends Base {
     this.glass.shards.visible = this.broke < 3.6;
     this.glass.cracks.visible = L.crack > 0.002 && !finale;
     this.glass.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
-    W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 1 - day);
+    W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 0.45 * L.burn);   // (after the first drop it is at its darkest: its lightning lights it, and the word)
     W.uSunAt.value.set(0.03 + 0.05 * day - 0.30 * L.climb, 0.19 + 0.07 * day + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.22 * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
@@ -606,7 +647,7 @@ export class RainWindow extends Base {
     const lands = finale && story.chapter === 'drop' ? 0.55 * Math.exp(-Math.max(0, this.hit) * 0.18) : 0;   // at the finale's hit it stands there as wide as the screen
     const inside = c01((this.at.z + 1) / 6);           // (seen from the room it stands clear of the window's wood)
     this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, 0.02, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft), L.wide,
-      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (finale ? 1 : 1 - L.write * this.penInk));   // (it goes from there to the glass)
+      L.cloud * (lerp(0.10 + 0.07 * inside, 0.42, L.aloft) + lerp(finale ? 0.35 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.12 * (1 - L.aloft) * a.kick * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (finale ? 1 : 1 - L.write * this.penInk));   // (it goes from there to the glass)
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
@@ -619,11 +660,12 @@ export class RainWindow extends Base {
     if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen)); }
     this.glass.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 0.6 : 0.4);   // some always land, on the best of days
     this.glass.uShake.value = Math.min(1, a.kick * int + 0.6 * this.lit);
-    this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm
+    this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft, 0.30 * L.burn) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm
     const through = this.glass.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uniforms.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
-    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + 0.35 * (swell - 0.5) * int * sunny);
+    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * sunny * (swell - 0.5) + L.burn * (0.24 * strokeAt(a.beatPhase) - 0.05)) * int);
+    this.glass.uniforms.uBurn.value = (L.burn < 0.002 ? 0 : L.burn) * (1 + 0.15 * burst + 0.15 * W.uBolt.value.z);
     this.burn(day, through);
     this.inside.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
     this.glass.uShaft.value = L.shaft * through * W.uSunAt.value.z * lerp(0.36, 0.20, day);
@@ -793,8 +835,9 @@ export class RainWindow extends Base {
     mix3(uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(uFairSky.value, SKY_BLUE, lerp(0.74, 0.92, pale));
     mix3(uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(uFairHaze.value, HAZE_BLUE.map(function (x, i) { return lerp(x, HAZE_WARM[i], warm); }), lerp(0.55, 0.85, pale));
     mix3(uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(uFairLand.value, LEAF_GREEN, lerp(0.92, 0.96, pale));   // (half of each would be gray, where the palette is its opposite)
-    W.uZenith.value.copy(uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
-    W.uHaze.value.copy(uFairHaze.value).multiplyScalar(lerp(0.47, 0.95, day)); wash(W.uHaze.value, gray * 0.9);
+    const dark = 1 - W.uSky.value.w;
+    W.uZenith.value.copy(uFairSky.value).multiplyScalar(dark * lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
+    W.uHaze.value.copy(uFairHaze.value).multiplyScalar(dark * lerp(0.47, 0.95, day)); wash(W.uHaze.value, gray * 0.9);
     W.uLand.value.copy(uFairLand.value).multiplyScalar(lerp(0.73, 1.1, day)); wash(W.uLand.value, gray * 0.92);
     mix3(W.uSunC.value, a, b, 0.12, 0.35, 1, 0); own(W.uSunC.value, SUN_GOLD, 0.62);
     mix3(W.uGlow.value, a, b, 0.25, 0.05, 0.9, 0);
@@ -812,41 +855,97 @@ export class RainWindow extends Base {
       const s = strikeFor(story, a.beatIndex);
       if (s) this.hitBy(s, mod(a.beatIndex, 997) + 1);
     }
-    const s = this.strike, r = this.boltSeed, high = this.look.aloft, rise = s.rise ?? 0.07, up = ease(this.struck / lerp(rise, 0.20, high)), left = up * s.gain * Math.exp(-this.struck * lerp(4.2, 3.2, high)) * lerp(1, 0.62, high), B = this.w.uBolt.value;
-    B.set((hash(r * 1.3) - 0.5) * 0.9, lerp(0.10, 0.34, s.near), left * lerp(0.25, 1, s.near), left * 1.5);
-    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? ease(this.struck / lerp(0.07, 0.20, high)) * Math.exp(-this.struck * 7) * (1 - ease((this.struck - 0.24) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;   // (a soft strike's bolt is seen too; and none hangs there as a gray wire)
-    for (let i = 0; i < BOLT_SEGS; i++) how.setY(i, light * this.boltLit[i]);
+    this.flickers(story, a, dt);
+    const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
+    const left = ease(T / soft) * s.gain * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high);
+    B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
+    // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire.
+    // On the way through the cloud (down in the intro, up at the third drop) only its light is seen
+    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24, hid = high > 0.57 ? ease((high - 0.57) / 0.24) : 1;
+    const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) * hid : 0;
+    for (let i = 0; i < this.boltCount; i++) how.setY(i, light * this.boltLit[i] * c01(1 + (T / 0.034 - this.boltWhen[i]) * 4));
     how.needsUpdate = true;
-    this.boltGeo.instanceCount = light > 0.004 ? BOLT_SEGS : 1;
+    this.boltGeo.instanceCount = light > 0.004 ? this.boltCount : 1;
   }
+  /**
+   * Between the strikes the storm goes on far off: here and there a cloud lights up from inside, softly, two or three times in half
+   * a second, never more of the sky than a corner of it. In the intro and in the storm after the first drop.
+   */
+  private flickers(story: Readonly<Story>, a: Frame['audio'], dt: number): void {
+    this.farOff = Math.min(99, this.farOff + dt);
+    const on = story.chapter === 'intro' || (story.drops === 1 && (story.chapter === 'drop' || story.chapter === 'peak') && dayFor(story) < 0.34);
+    if (on && a.onBeat && this.farOff > 0.9 && this.struck > 0.5 && hash(a.beatIndex * 2.9 + story.drops) < 0.42) { this.farOff = 0; this.farSeed = mod(a.beatIndex, 997) + 3; }
+    const r = this.farSeed, F = this.w.uFlick.value;
+    let l = 0;
+    for (let i = 0; i < 3; i++) { const x = (this.farOff - 0.02 - i * (0.13 + 0.08 * hash(r + i))) / (0.10 + 0.05 * i); if (x > 0 && x < 3) l += (1 - 0.25 * i) * (0.5 + 0.5 * hash(r * 3 + i)) * ease(x) * (1 - ease((x - 1) / 2)); }
+    F.set((hash(r * 5.1) - 0.5) * 1.3, 0.05 + 0.20 * hash(r * 7.7), Math.min(1, l) * 0.55, 0.13 + 0.10 * hash(r * 9.3));
+  }
+  private farOff = 99;       // seconds since it flickered far off, and which one it was
+  private farSeed = 1;
   private hitBy(s: Strike, seed: number): void { this.strike = s; this.struck = 0; this.boltSeed = seed; this.writeBolt(); }
-  private boltLit = new Float32Array(BOLT_SEGS);   // how bright each piece of it is beside the brightest
-  /** One broken line from the clouds to the hills, and what branches off it. */
+  private boltX = 0;                                 // where it is, in the middle of its way
+  private boltCount = 1;                             // how many pieces this one has; how bright each is beside the brightest, how far down its way
+  private boltLit = new Float32Array(BOLT_SEGS);
+  private boltWhen = new Float32Array(BOLT_SEGS);
+  /** The way of the strike down the sky: a broken line from the clouds to the hills, what branches off it, and roughly the same for the light (uArc). */
   private writeBolt(): void {
-    const r = this.boltSeed, x0 = (hash(r * 1.3) - 0.5) * 0.9, top = lerp(0.24, 0.5, this.strike.near), seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
-    const X: number[] = [], Y: number[] = [], N = BOLT_MAIN, thick = lerp(0.0010, 0.0020, this.strike.near), lit = this.boltLit;
-    X[0] = x0; Y[0] = top; X[N] = x0 + (hash(r * 2.1) - 0.5) * 0.22; Y[N] = 0.005;
-    for (let h = N; h > 1; h = Math.ceil(h / 2)) for (let i = 0; i + h <= N; i += h) {
-      const m = i + (h >> 1), rough = Math.pow(h / N, 0.88);        // (as broken in its small pieces as in its large ones, and a little more)
-      if (X[m] !== undefined) continue;
-      X[m] = (X[i] + X[i + h]) / 2 + (hash(r + m * 3.3) - 0.5) * 0.30 * rough * top * 2; Y[m] = (Y[i] + Y[i + h]) / 2 + (hash(r + m * 7.1) - 0.5) * 0.08 * h / N;
+    const s = this.strike, r = this.boltSeed, seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
+    const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : (hash(r * 1.3) - 0.5) * (s.rise === undefined ? 0.66 : 0.9), top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near);
+    this.boltCount = 1; this.boltLit[0] = 0; this.boltX = x0;
+    this.w.uArcLit.value.forEach(function (_, i, all) { all[i] = s.big && i > 2 ? [0.30, 0.55, 0.16][i - 3] : 1; });
+    if (!s.bolt) {                                      // a light in the clouds behind the hills, as wide as they are
+      arcs.forEach(function (q, i) { const x = x0 + (i - 3) * 0.09; q.set(x, 0.05 + 0.07 * hash(r + i), x + 0.09, 0.05 + 0.07 * hash(r + i + 1)); });
+      this.w.uArcs.value.set(0.016, 0.060);
+      return;
     }
-    for (let i = 0; i <= N; i++) if (X[i] === undefined) { X[i] = (X[i - 1] + (X[i + 1] ?? X[N])) / 2; Y[i] = (Y[i - 1] + (Y[i + 1] ?? Y[N])) / 2; }
-    // it comes out of the cloud: its first stretch is hidden in it, more and more of it shows
-    for (let i = 0; i < N; i++) { seg.setXYZW(i, X[i], Y[i], X[i + 1], Y[i + 1]); how.setX(i, thick * (1 - 0.45 * i / N)); lit[i] = ease((i - 1) / (0.22 * N)); }
-    // the arms: six off the line, four off those, each thinner and dimmer to its end
-    const AX: number[][] = [], AY: number[][] = [];
-    for (let j = 0; j < BOLT_ARMS; j++) {
-      const off = j < 6 ? -1 : j - 6, i0 = off < 0 ? Math.floor(N * (0.14 + 0.66 * (j + hash(r + j * 5.7)) / 6)) : 3 + Math.floor(hash(r + j * 5.7) * 7);
-      const side = off < 0 ? (hash(r + j * 2.3) < 0.5 ? -1 : 1) : (hash(r + off * 2.3) < 0.5 ? 1 : -1), long = (off < 0 ? 0.55 + 0.75 * hash(r + j * 9.1) : 0.45) * top * 2, wide = off < 0 ? 0.55 - 0.03 * j : 0.3;
-      let x = off < 0 ? X[i0] : AX[off][i0], y = off < 0 ? Y[i0] : AY[off][i0];
-      const ax = AX[j] = [x], ay = AY[j] = [y];
-      for (let i = 0; i < BOLT_ARM; i++) {
-        const n = BOLT_MAIN + j * BOLT_ARM + i, x1 = x + side * 0.0105 * long * (1.9 * hash(r + j * 31 + i) - 0.15), y1 = Math.max(0.004, y - 0.0115 * long * (1.8 * hash(r + j * 17 + i * 1.7) - 0.25));
-        seg.setXYZW(n, x, y, x1, y1); how.setX(n, thick * wide * (1 - 0.75 * i / BOLT_ARM)); lit[n] = (off < 0 ? 0.42 : 0.22) * (1 - i / BOLT_ARM) * (off < 0 ? lit[i0] : 1);
-        x = x1; y = y1; ax.push(x); ay.push(y);
+    let n = 0;
+    /** A broken line of `count` pieces (a power of 2), as broken in its small ones as in its large ones: its corners. */
+    const line = function (a: number[], b: number[], count: number, rough: number, salt: number): number[][] {
+      const p: number[][] = []; p[0] = a; p[count] = b;
+      for (let h = count; h > 1; h /= 2) for (let i = 0; i < count; i += h) {
+        const u = p[i], v = p[i + h], k = (hash(salt + (i + h / 2) * 3.31) - 0.5) * rough;
+        p[i + h / 2] = [(u[0] + v[0]) / 2 - (v[1] - u[1]) * k, (u[1] + v[1]) / 2 + (v[0] - u[0]) * k];
       }
+      return p;
+    };
+    /** Puts it in the sky: how wide it begins and how bright, how much of both is left at its end, how far down the way it begins and ends. */
+    const put = (p: number[][], wide: number, lit: number, left: number, from: number, to: number, out = 0): void => {
+      for (let i = 0; i + 1 < p.length && n < BOLT_SEGS; i++, n++) {
+        const k = i / (p.length - 1);
+        seg.setXYZW(n, p[i][0], Math.max(p[i][1], 0.003), p[i + 1][0], Math.max(p[i + 1][1], 0.003)); how.setX(n, wide * lerp(1, left, k));
+        this.boltLit[n] = lit * (out > 0 ? ease(k / out) : lerp(1, left, k)); this.boltWhen[n] = lerp(from, to, k);
+      }
+    };
+    /** What branches off p: each bends away from it, downwards, and ends in the air. */
+    const arms = (p: number[][], many: number, long: number, wide: number, lit: number, salt: number, begins: number): number[][][] => {
+      const all: number[][][] = [];
+      for (let j = 0; j < many; j++) {
+        const N = p.length - 1, i = Math.min(N - 1, Math.floor(N * (0.10 + 0.78 * (j + hash(salt + j * 5.7)) / many))), k = Math.min(N, i + (N >> 3) + 1);
+        const turn = (0.45 + 0.65 * hash(salt + j * 2.3)) * (hash(salt + j * 8.9) < 0.5 ? -1 : 1), l = long * (0.35 + 0.95 * hash(salt + j * 9.1)) * (1 - 0.4 * i / N);
+        const dx = p[k][0] - p[i][0], dy = p[k][1] - p[i][1], d = Math.max(Math.hypot(dx, dy), 1e-6), c = Math.cos(turn), z = Math.sin(turn);
+        const q = line(p[i], [p[i][0] + (dx * c - dy * z) / d * l, p[i][1] + (dx * z + dy * c) / d * l - 0.12 * l], 16, 0.55, salt + j * 41);
+        put(q, wide, lit, 0.15, begins + (1 - begins) * i / N, begins + (1 - begins) * i / N + 0.3); all.push(q);
+      }
+      return all;
+    };
+    // the line itself comes out of the cloud: its first stretch is hidden in it, more and more of it shows
+    const main = line([x0, top], [x0 + (s.big ? 0.05 : (hash(r * 2.1) - 0.5) * 0.22), 0.004], BOLT_MAIN, 0.62, r), at = function (p: number[][], k: number): number[] { return p[Math.round(k * (p.length - 1))]; };
+    put(main, thick, 1, 0.75, 0, 1, s.big ? 0.10 : 0.22);
+    const lay = function (i: number, a: number[], b: number[]): void { arcs[i].set(a[0], a[1], b[0], b[1]); };
+    if (s.big) {
+      // the second way down goes off to the right, over the word, and comes down beside the tree; an arm runs along the clouds to the left
+      const fork = at(main, 0.40), turn = [0.25, 0.27], over = line(fork, turn, 32, 0.5, r + 200), down = line(turn, [0.285, 0.004], 64, 0.55, r + 300), run = line(at(main, 0.34), [-0.66, 0.33], 32, 0.55, r + 400);
+      put(over, thick * 0.72, 0.8, 0.85, 0.40, 0.7); put(down, thick * 0.66, 0.75, 0.7, 0.7, 1.1); put(run, thick * 0.5, 0.55, 0.3, 0.34, 0.8);
+      arms(arms(main, 7, 0.24, thick * 0.42, 0.42, r + 500, 0)[2], 2, 0.10, thick * 0.3, 0.25, r + 600, 0.6);
+      arms(over, 4, 0.16, thick * 0.38, 0.36, r + 700, 0.5); arms(down, 5, 0.15, thick * 0.36, 0.34, r + 800, 0.7); arms(run, 4, 0.13, thick * 0.32, 0.26, r + 900, 0.4);
+      lay(0, at(main, 0), at(main, 0.4)); lay(1, at(main, 0.4), at(main, 0.7)); lay(2, at(main, 0.7), at(main, 1)); lay(3, fork, at(over, 1)); lay(4, at(down, 0), at(down, 1)); lay(5, at(run, 0), at(run, 1));
+    } else {
+      const off = arms(main, 6, 0.42 * top, thick * 0.45, 0.42, r + 500, 0);
+      for (let j = 0; j < 6; j += 2) arms(off[j], 2, 0.16 * top, thick * 0.3, 0.22, r + 600 + j * 50, 0.5);
+      for (let i = 0; i < 6; i++) lay(i, at(main, i / 6), at(main, (i + 1) / 6));
     }
+    this.w.uArcs.value.set(0.0016, s.big ? 0.0070 : 0.015);
+    this.boltCount = n; this.boltX = arcs[2].x;
     seg.needsUpdate = how.needsUpdate = true;
   }
 
@@ -857,7 +956,7 @@ export class RainWindow extends Base {
     const back = r.getRenderTarget(), auto = r.autoClear;
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
-    this.bolt.renderOrder = n.look.aloft > 0.3 ? 9.5 : 1;   // up there it is before the cloud, not behind the land
+    this.bolt.renderOrder = n.look.aloft > 0.57 ? 9.5 : 1;   // up there it is among the towers of cloud, not behind the land
     r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye);
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);

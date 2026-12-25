@@ -119,7 +119,7 @@ float wordAt(vec3 o, out float crease) {
 }
 void main() {
   vec3 d = unit(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = storms(-EYE) + vec3(0.0, -2.4 * (1.0 - uAloft.x), 0.0);
-  vec3 bolt = vec3(uBolt.x, uBolt.y * 0.7, -1.0) * 4.6, sun = vec3(0.40, 0.43, 0.475) + uHaze * 0.8, sky = vec3(0.012, 0.017, 0.025) + uHaze * 0.09, glow = mix(uGlow, vec3(1.0), 0.25);
+  vec3 bolt = vec3(uBolt.x, 0.0, -1.0) * 4.6, sun = vec3(0.40, 0.43, 0.475) + uHaze * 0.8, sky = vec3(0.012, 0.017, 0.025) + uHaze * 0.09, glow = mix(uGlow, vec3(1.0), 0.25);
   float j = dither(gl_FragCoord.xy), t = 0.10 + 0.25 * j, T = 1.0, crease;
   // round the word the clouds stand back, those before it so that it is seen, those behind it in their own shade
   vec2 u = (d.xy / max(-d.z, 0.1) - uCloudWord.xy) / uCloudWord.z; float at = WORD_FAR / max(-d.z, 0.1), wide = uCloudWord.z * WORD_FAR, deep = WORD_DEEP * wide / max(-d.z, 0.1), clear = smoothstep(1.45, 0.95, abs(u.x)) * smoothstep(0.85, 0.25, abs(u.y));
@@ -151,8 +151,10 @@ void main() {
     float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
     lit_ *= 0.35 + 1.25 * smoothstep(0.36, 0.66, textureLod(uPuffs, vec3(w.xz * 0.075, 0.55), 0.0).b);   // (the deck over them lets it through in places)
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
-    float o2 = dot(p - bolt, p - bolt);
-    c += glow * uBolt.w * (3.2 / (1.0 + 1.6 * o2) + 0.10 / (1.0 + 0.10 * o2)) * (0.5 + 0.8 * crease);
+    // (the strike comes down among them: they are lit all along its line; and another one far off, that lights them from behind)
+    vec3 o3 = p - bolt; o3.y = max(abs(p.y - uBolt.y * 3.4) - uBolt.y * 3.0, 0.0); float o2 = dot(o3, o3);
+    c += boltC(0.45) * uBolt.w * (3.6 / (1.0 + 0.7 * o2) + 0.16 / (1.0 + 0.10 * o2)) * (0.3 + 1.0 * crease);
+    o3 = p - vec3(uFlick.xy, -1.0) * 8.0; c += boltC(0.45) * uFlick.z * 1.6 / (1.0 + 0.45 * dot(o3, o3)) * (0.3 + crease);
     c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
     c = mix(murk(d.y), c, exp(-max(t - 1.0, 0.0) * 0.085));
     col += T * a * c;
@@ -210,12 +212,20 @@ vec3 skyAt(vec2 q) {
   air += uSunC * sun * (0.10 * exp(-ds * 4.0) + 0.35 * exp(-ds * 14.0));
   vec2 t = onPhoto(q, 0.30), u = vec2(t.x, 0.5 * clamp(t.y, 0.002, 0.998)), d = vec2(0.0, 0.5);
   // the storm: the photograph's own light and dark, deeper
-  float s = pow(texture2D(uStorm, clamp(t, vec2(0.0, 0.002), vec2(1.0, 0.998))).r, 1.6), near = exp(-sq(length((q - uBolt.xy) * vec2(1.0, 1.5)) * 3.4));
-  vec3 storm = mix(vec3(0.016, 0.020, 0.028), vec3(0.34, 0.385, 0.44), s * s * 1.1) + uHaze * 0.16 * s;
-  storm += mix(uGlow, vec3(1.0), 0.45) * (0.10 + 1.5 * s * s) * (uBolt.w * near * 0.85 + uBolt.z * 0.10 + uStab.w * exp(-sq(length((q - vec2(uRollAt, 0.17)) * vec2(1.0, 1.5)) * 3.8)));   // (uStab.w: the glow that travels with the synth)
+  float s = pow(texture2D(uStorm, clamp(t, vec2(0.0, 0.002), vec2(1.0, 0.998))).r, 1.6);
+  vec3 storm = mix(vec3(0.016, 0.020, 0.028), vec3(0.34, 0.385, 0.44), s * s * 1.1) * (1.0 - uSky.w) + uHaze * 0.16 * s;
+  storm += mix(uGlow, vec3(1.0), 0.45) * (0.10 + 1.5 * s * s) * uStab.w * exp(-sq(length((q - vec2(uRollAt, 0.17)) * vec2(1.0, 1.5)) * 3.8));   // (uStab.w: the glow that travels with the synth)
   float back = exp(-ds * 2.6);                                      // clouds before the sun glow at their thin places
   vec2 b2 = vec2(pow(texture2D(uBroken, u).r, 1.6), texture2D(uBroken, u + d).r), f2 = fairAt(t); f2.x = pow(f2.x, 1.6);
-  vec3 white = mix(uHaze, vec3(lum(uHaze)), 0.55);
+  vec3 white = mix(uHaze, vec3(lum(uHaze)), 0.55), struck = vec3(0.0);
+  if (uBolt.w + uFlick.z > 0.002) {
+    // the lightning: it is among the clouds and lights them from inside. What by day is one gray deck has heaps then, light where
+    // they are thin and dark where they are not; white beside its line, further off the palette's light
+    float near = strikeAt(q), thin = (0.10 + 1.5 * s * s) * (0.35 + 2.0 * b2.x); near /= 1.0 + 0.45 * near;
+    struck = mix(boltC(0.45), vec3(1.0), smoothstep(0.10, 0.9, near)) * uBolt.w * (near * (0.06 + 1.1 * thin) + 0.05 * thin);
+    struck += boltC(0.45) * uFlick.z * (0.05 + 1.5 * thin) * exp(-dot((q - uFlick.xy) * vec2(1.0, 1.6), (q - uFlick.xy) * vec2(1.0, 1.6)) / (uFlick.w * uFlick.w));
+    storm += struck;
+  }
   // (while it breaks the clouds are still full of rain: their undersides dark, light only where the sun is behind them)
   float heavy = 1.0 - smoothstep(0.46, 0.66, day);
   vec3 broken = mix(air * mix(1.0, 0.72, heavy), white * mix(0.25 + 1.9 * b2.x, 0.10 + 1.55 * b2.x * b2.x, heavy) + uSunC * sun * b2.x * (0.18 * (1.0 - 0.6 * heavy) + 0.9 * back), max(b2.y, 0.55 * heavy * smoothstep(0.05, 0.5, abs(q.x - uSunAt.x))));
@@ -230,7 +240,7 @@ vec3 skyAt(vec2 q) {
   }
   col += uHaze * 0.55 * (1.0 - day) * exp(-sq((q.y - 0.012) * 26.0));   // the slit of light under the storm
   float hang = fbm(vec2(q.x * 7.0 + q.y * 2.2 + uAir.w * 6.0, q.y * 0.8)) * smoothstep(0.32, 0.02, q.y);   // far rain hangs from the clouds
-  col = mix(col, vec3(0.085, 0.10, 0.12) + uBolt.z * 0.12, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
+  col = mix(col, vec3(0.085, 0.10, 0.12) * (1.0 - uSky.w) + uBolt.z * 0.03 + struck * 0.55, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
   return col + cloudWord(q) * WORD_BEHIND;
 }
 /** How much air of the kind that lies deep metres thick over the lake is on the way to a place far metres off and high metres up (as metres of it at its thickest). */
@@ -260,6 +270,7 @@ vec3 vista(vec2 q) {
     + uSunC * sun * open_ * (2.3 * g.x + 0.40 * g.y)) + uBolt.z * base * 2.6 * g.y;
   float near = exp(-ds * 3.2);
   vec3 air = mix(mix(uHaze * 0.60, mix(uHaze, uZenith * 2.0, 0.42), day), uSunC * 0.75, 0.55 * near * min(sun, 1.0)) + uBolt.z * 0.05;
+  if (uBolt.w > 0.002) air += boltC(0.6) * uBolt.w * 0.22 * strikeAt(q);   // (where it comes down the air before the hills stands lit)
   float far = km * 1000.0, haze = (far + 1.6 * airTo(far, high, 130.0)) * 0.0005 * (mix(0.115, 0.030, day) + 0.55 * uAir.x * uAir.x);
   float bank = 0.25 + 1.5 * vnoise(vec2(q.x * 7.0 + uAir.w * 5.0, 3.0)) * vnoise(vec2(q.x * 21.0 + uAir.w * 9.0, high * 0.012));
   float mist = 0.0012 * smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day)) * bank * airTo(far, high, 34.0);
@@ -314,11 +325,11 @@ vec3 airAt(vec2 q) {
   float heads = texture2D(uBroken, h).r, there = texture2D(uBroken, h + vec2(0.0, 0.5)).r * smoothstep(0.62, 0.20, el) * smoothstep(-0.25, 0.05, el);
   far = mix(far * (0.35 + 1.9 * deck * deck), far * 0.5 + (vec3(0.15, 0.165, 0.19) + uHaze * 0.2) * pow(heads, 2.2), there * 0.75);
   // (the lightning is in there: its glow, and the cloud it comes out of, lit through)
-  vec2 from = (q - vec2(uBolt.x, 1.083 * uBolt.y + 0.14)) * vec2(1.0, 1.5);
-  far += mix(uGlow, vec3(1.0), 0.45) * uBolt.w * (0.25 + 1.6 * deck * deck) * (0.35 * exp(-sq(length((q - uBolt.xy) * vec2(1.0, 1.4)) * 2.4)) + 0.9 * exp(-dot(from, from) * 60.0));
+  vec2 off = (q - uFlick.xy) * vec2(1.0, 1.4) / (1.4 * uFlick.w); float near = strikeAt(q);
+  far += boltC(0.45 + 0.45 * min(near, 1.0)) * (0.06 + 1.8 * deck * deck) * (0.10 + 2.2 * heads) * (uBolt.w * (0.70 * near + 0.05) + uFlick.z * 0.9 * exp(-dot(off, off)));
   vec3 col = c.rgb + far * c.a;
   col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0);
-  vec3 gray = murk(q.y + 0.25) * 2.2 + uBolt.w * mix(uGlow, vec3(1.0), 0.5) * 0.12, a = scudAt(q);
+  vec3 gray = murk(q.y + 0.25) * 2.2 + uBolt.w * boltC(0.5) * (0.05 + 0.14 * near), a = scudAt(q);
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z; a *= 1.0 - 0.45 * smoothstep(1.4, 0.8, abs(u.x)) * smoothstep(0.7, 0.2, abs(u.y));   // (never so thick that the word cannot be read)
   col = mix(col, gray * 0.95, 0.62 * a.z); col = mix(col, gray * 1.05, 0.56 * a.y); col = mix(col, gray * 1.15, 0.46 * a.x);
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5));
@@ -329,7 +340,9 @@ vec3 airAt(vec2 q) {
   col += uGlow * uCloudWord.w * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
   // on the way up we go through the cloud: it closes over the land, and opens
   float n = textureLod(uPuffs, vec3(q * vec2(0.35, 0.6) + vec2(0.0, 1.6 * uAloft.x), 0.3), 0.0).b, m = textureLod(uPuffs, vec3(q * vec2(0.9, 1.5) + vec2(0.0, 4.0 * uAloft.x), 0.6), 0.0).b;
-  return mix(col, (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + uBolt.w * 0.2) * (0.3 + 0.9 * n + 0.55 * m), 0.96 * (1.0 - risen_(n)));
+  // (a strike in there has no line any more: it is a light in the fog, here)
+  vec3 lit_ = boltC(0.5) * (uBolt.w * (0.03 + 0.42 * sqrt(near)) + 0.25 * uFlick.z * exp(-dot(off, off) * 0.5));
+  return mix(col, (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + lit_) * (0.3 + 0.9 * n + 0.55 * m), 0.96 * (1.0 - risen_(n)));
 }
 void main() {
   float up = smoothstep(0.06, 0.42, uAloft.x);
@@ -374,6 +387,8 @@ export class Sky implements Part {
   private sheet = new THREE.WebGLRenderTarget(2048, 768, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   /** What the lake shows (see above); with mipmaps. */
   get mirror(): THREE.Texture { return this.sheet.texture; }
+  /** The towers of the storm as the camera sees them; alpha: how much of what is behind them is seen. */
+  get cloudsAt(): THREE.Texture { return this.clouds.texture; }
   private march: THREE.Scene;
   private air: THREE.Mesh;
   private mirrorPass: THREE.Scene;

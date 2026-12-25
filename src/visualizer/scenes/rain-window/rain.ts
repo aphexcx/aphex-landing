@@ -87,8 +87,7 @@ void main() {
   a *= mix(1.0, 0.30, smoothstep(0.05, 0.26, (vP.y - uStand.y) / d));   // (up there it is the clouds we want to see)
   a += 0.13 * fall * uAir.x * (0.15 + 1.1 * s) * smoothstep(0.0, 2.9, h);
   a = clamp(a, 0.0, 0.92) * (1.0 - smoothstep(0.05, 0.4, uAloft.x));
-  float near = exp(-3.0 * length(vec2(vP.x - uStand.x, vP.y - uStand.y) / d - uBolt.xy));
-  vec3 col = (uHaze * mix(0.52, 0.70, s) + vec3(0.018, 0.022, 0.028)) * (1.0 + 0.5 * fall) + mix(uGlow, vec3(1.0), 0.6) * uBolt.w * (0.05 + 0.20 * near);
+  vec3 col = (uHaze * mix(0.52, 0.70, s) + vec3(0.018, 0.022, 0.028)) * (1.0 + 0.5 * fall) + boltC(0.6) * uBolt.w * (0.012 + 0.13 * strikeAt(vec2(vP.x - uStand.x, vP.y - uStand.y) / d));
   gl_FragColor = vec4(col * a, a);
 }`;
 
