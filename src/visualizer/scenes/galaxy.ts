@@ -1554,8 +1554,10 @@ const LAMPS = 90, LIT_DUST = 8;
 /** Which way round (from the encounter's own frame) the moon stands: our heart ahead, the other galaxy to its right. */
 const MOON_AZ = 0.2;
 const MOON_D = 47, MOON_EL = 0.17, MOON_ALT = 0.95, MOON_LEAN = -0.1;
+/** How far we bow to the moon while we float over it (radians). */
+const MOON_BOW = 0.07;
 /** How many beats the camera takes into each chapter. */
-const GLIDE: { [c in Chapter]: number } = { intro: 8, groove: 12, breakdown: 18, build: 8, drop: 0.6, peak: 12, outro: 16 };
+const GLIDE: { [c in Chapter]: number } = { intro: 8, groove: 12, breakdown: 12, build: 8, drop: 0.6, peak: 12, outro: 16 };
 
 /** How many of the first cloud's stars are lit at `p` of the intro: one alone for a while, then more and more. */
 export function litAt(p: number): number { return p <= 0 ? 0 : Math.min(LAMPS, 1 + Math.floor((LAMPS - 1) * Math.pow(clamp01(p / 0.92), 2.1))); }
@@ -2009,8 +2011,10 @@ export class Galaxy implements Scene {
     u.uMoonN.value.crossVectors(up, u.uMoonE.value).normalize();
     const alt = MOON_ALT + 0.16 * Math.sin(t * 0.13);
     u.uMoonC.value.copy(a).addScaledVector(up, -(MOON_R + MOON_ALT));
+    // we float: bowed to the moon, on a slow swell of our own, banking a little; it dies down towards the breakdown's end, so the build finds its own view
+    const afloat = 1 - smooth(0.45, 0.85, this.sink);
     // look a little down and to the side, breathing
-    const pitch = -0.13 + 0.022 * Math.sin(t * 0.17) + 0.05 * lift, yaw = 0.13 + 0.06 * Math.sin(t * 0.07) + 0.17 * smooth(0, 0.35, lift);
+    const pitch = -0.13 - afloat * (MOON_BOW + 0.018 * Math.sin(t * 0.29 + 1)) + 0.022 * Math.sin(t * 0.17) + 0.05 * lift, yaw = 0.13 + 0.06 * Math.sin(t * 0.07) + 0.17 * smooth(0, 0.35, lift);
     const rise = alt - MOON_ALT + 4.2 * Math.pow(lift, 2.4);
     const p = this.tmp.copy(a).addScaledVector(up, rise).addScaledVector(F, 3.5 * lift * lift);
     g.at(p);
@@ -2018,7 +2022,7 @@ export class Galaxy implements Scene {
     g.look.copy(F).multiplyScalar(Math.cos(pitch) * Math.cos(yaw)).addScaledVector(E, Math.sin(yaw)).addScaledVector(up, Math.sin(pitch)).multiplyScalar(far).add(p);
     // as the other galaxy comes in the look goes to the space between the two hearts
     if (lift > 0) g.look.lerp(this.tmp2.copy(B).multiplyScalar(0.42), 0.3 * lift * lift * lift);
-    g.up.copy(up);
+    g.up.copy(up).addScaledVector(E, afloat * 0.055 * Math.sin(t * 0.12)).normalize();
     g.fov = 52 + 9 * lift;
     return g;
   }
@@ -2100,7 +2104,7 @@ export class Galaxy implements Scene {
       const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : k === 'glow' && c !== 'intro' ? 12 : c === 'groove' ? (k === 'cloud' ? 1.9 : 2.8) : 1.6) : k === 'disc' && !hit ? 1 : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
-    if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
+    if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0, 0.8, this.glideIn)); // it is there before we are
     this.moonWas = lv.moon;
     const sunk = c === 'breakdown' ? this.far : 1;
     this.sink = first || (changed && lv.moon < 0.05) ? sunk : mix(this.sink, sunk, 1 - Math.exp(-dB / (c === 'breakdown' ? 5 : 4)));
