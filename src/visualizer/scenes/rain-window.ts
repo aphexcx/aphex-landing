@@ -18,14 +18,16 @@
 // they are slow, and always the lamps across the lake, a glow that travels in the clouds, and the FIRE. That one burns in the
 // room, just off the picture (uFireAt, uFire; fireOn() is its light on anything); in a groove it flares with the kick.
 //
-// How it is made, back to front, in passes of its own (draw()):
-// - the clouds: a layer of air marched through a tiling 3D noise, on a sheet of the sky that does not turn with the camera
-// - the view: the clouds lit, the hills, the lake that mirrors them, the meadow, the tree, the lightning, the rain
-// - the water: a few hundred drops that land, grow, meet and run (Water, on the CPU), drawn as a height; and the film,
-//   a sheet that remembers where a drop has wiped the mist away until it has misted over again
-// - the glass puts the two together: each drop bends the view as a lens does (upside down), the mist blurs it, and the
-//   word is where a finger took the mist away
-// - the light: what comes through the glass, smeared away from the sun, is the shafts in the room
+// How it is made: this file has the story, the camera, the weather, the lightning, the music's answers and the light that all
+// share (WORLD). What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
+// - outside, in metres, with an eye and a sun of its own (the picture `view`): the sky and the far shore (sky.ts), the lake (lake.ts),
+//   the ground, the grass and the pier (land.ts, grass.ts, pier.ts), the tree with its swing (tree.ts), leaves (leaves.ts), rain (rain.ts)
+// - the glass over it (glass.ts, water.ts, writing.ts): drops that land, meet and run, each bends the view as a lens does; the mist,
+//   where a drop and the finger have wiped it away; the cracks and the pieces; the shafts of light that come through it
+// - the room before it (room.ts, joinery.ts, curtains.ts, lit by indoors.ts) and the picture on the sill (photo.ts): a photograph of
+//   the place outside, taken in the scene itself, once
+// - and what whirls round us up in the storm (air.ts)
+// The files they are made of are in live/rain-window/ and come through stock.ts; load() ends when every one is in.
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
@@ -337,7 +339,6 @@ function fed(a: number, b: number, over: number, tau: number): number {
   return 10 * Math.log10(Math.max(0.01, HIDDEN * b, (b - a * k) / (1 - k)));
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Shaders
 
