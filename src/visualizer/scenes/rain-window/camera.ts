@@ -52,8 +52,8 @@ const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0)
 const OUT = -11.6;
 
 /** The reveal's way: back from the right, the cups and the pot, and further; at its moment the photograph, and down to it, the word's light beside it; up again, and into the word for the drop. */
-function revealWay(s: Readonly<Story>): Array<[number, Pose]> {
-  const few = fewBeats(s), down = PHOTO_AT + 2.4 * few, rest = 2 - down;
+function revealWay(few: number): Array<[number, Pose]> {
+  const down = PHOTO_AT + 2.4 * few, rest = 2 - down;
   return [
     [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [TEA_AT, see(4.0, 1.0, 10.6, 3.7, -1.3)], [PHOTO_AT - few, see(4.7, 0.9, 13.4, 4.1, -1.0)],
     [PHOTO_AT + 0.3 * few, see(0.2, 1.2, 12.6, -0.6, -1.6)], [down, see(-1.7, 2.3, 9.0, -2.3, -3.9, 2.7)], [down + 0.18 * rest, see(-2.3, 2.0, 8.2, -2.9, -3.9, 2.7)],
@@ -66,9 +66,9 @@ function zAt(m: number): number { return m < 0 ? m / 1.2 : m * 10; }
 
 /**
  * The camera's place as a pure function of the story. `t`: the weather's seconds (up in the storm it sways); `r`: how far the
- * reveal is; `pen`: how much of the word is written.
+ * reveal is, `few`: a few beats of that; `pen`: how much of the word is written.
  */
-export function poseFor(s: Readonly<Story>, variant: number, t: number, r = revealFor(s), pen = 1): Pose {
+export function poseFor(s: Readonly<Story>, variant: number, t: number, r = revealFor(s), pen = 1, few = fewBeats(s)): Pose {
   const p = c01(s.p), b = s.beatsIn, d = s.drops, v = mod(variant, 4);
   if (d >= FINALE && s.chapter !== 'intro') {
     // through the window, slowly at first, and up; then slow turns, as on a ship
@@ -99,9 +99,10 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       if (d === 1 && r > 0) break;
       return d === 1 ? STORM[v] : FAIR[v];
     case 'outro':
+      if (d === 1 && r < 1.4) break;
       return between(see(-1.0, 0.2, 16.2, 0, -0.45), see(0, 0.2, 13.0, 0, -0.45), ease(p));
   }
-  return along(revealWay(s), r);
+  return along(revealWay(few), r);
 }
 
 /**

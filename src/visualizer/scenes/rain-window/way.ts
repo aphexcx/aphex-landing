@@ -4,7 +4,7 @@
 
 import { Story } from '../../story';
 import { ease } from '../kit';
-import { c01 } from './contract';
+import { c01, lerp } from './contract';
 
 /** The drop that breaks the window: from it on we are up in the storm. */
 export const FINALE = 3;
@@ -18,22 +18,29 @@ export const TEA_AT = 0.19, PHOTO_AT = 0.744;
 
 /**
  * Where on that way we are. Where no second drop is ahead (the decks know; by ear nobody does, and a long peak has to do) the
- * first peak goes most of it, so that nothing is left out.
+ * first peak goes most of it, so that nothing is left out. `from`: how far it was as this chapter began. A build after a short
+ * breakdown by ear, or after none, and an outro straight after the drop go on from there, through both moments.
  */
-export function revealFor(s: Readonly<Story>): number {
+export function revealFor(s: Readonly<Story>, from = s.chapter === 'outro' ? 1.4 : 1): number {
   if (s.chapter === 'intro' || s.drops < 1) return 0;
   if (s.drops > 1) return 2;
   switch (s.chapter) {
     case 'breakdown': return c01(s.p);
-    case 'build': return 1 + c01(s.p);
+    case 'build': return lerp(from, 2, c01(s.p));
     case 'peak': return s.source === 'decks' ? (s.toDrop === null ? 1.4 * c01((s.p - 0.25) / 0.75) : 0) : 1.4 * c01((s.beatsIn - 56) / 72);
-    case 'outro': return 1.4;
+    case 'outro': return lerp(from, 1.4, c01(s.p / OUTRO_WAY));
     default: return 0;
   }
 }
-/** What takes a few beats on that way takes so much of it: four beats of its breakdown, and in a short one no more than a fifth. By ear nobody knows how long it is. */
-export function fewBeats(s: Readonly<Story>): number {
-  const long = s.beatsLeft === null || s.chapter !== 'breakdown' ? 64 : s.beatsIn + s.beatsLeft;
+/** The share of an outro in which it goes what is left of that way. */
+const OUTRO_WAY = 0.6;
+/**
+ * What takes a few beats on that way takes so much of it: four beats of its breakdown, and in a short one no more than a fifth. By
+ * ear nobody knows how long it is. A build or an outro that has the photograph still before it (`from`: revealFor) goes faster.
+ */
+export function fewBeats(s: Readonly<Story>, from = 1): number {
+  const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft, late = from < PHOTO_AT;
+  const long = s.chapter === 'breakdown' ? len || 64 : late && s.chapter === 'build' ? (len || 32) / (2 - from) : late && s.chapter === 'outro' ? (len || 32) * OUTRO_WAY / (1.4 - from) : 64;
   return Math.min(0.2, Math.max(0.05, 4 / Math.max(1, long)));
 }
 
