@@ -2063,7 +2063,7 @@ function fullGroove(tr: Track, bpm: number, kind: RoomGroove, b0: number, b1: nu
   }
 }
 
-/** The room is known after 90 s of hats: from 100 s on the show stays up through the groove. `after`: this groove came first, and told of the room. */
+/** The room is known after a minute of clear groove (room.ts FIRST), here within 100 s: from then on the show stays up through the groove. `after`: this groove came first, and told of the room. */
 function roomGroove(kind: RoomGroove, bpm: number, room: string, seed: number, after?: RoomGroove): Row {
   const secs = after ? 180 : 130, from = after ? Math.ceil(100 * bpm / 240) * 4 : 0, tr = new Track(secs, 501);
   if (after) fullGroove(tr, bpm, after, 0, from);
