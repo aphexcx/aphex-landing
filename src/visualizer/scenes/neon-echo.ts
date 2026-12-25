@@ -6,7 +6,9 @@
 //   breakdown  it rains. The sign floats over deep, still water and its old copies drift off like smoke
 //   build      a storm closes in: lightning far away, then nearer. The copies are pulled back and stack up
 //   drop       lightning strikes the sign, and a street of giant neon signs lights at once, to the horizon
-//   peak       we fly down that street; lightning jumps from sign to sign on the beat, the rain is neon
+//   peak       we fly down that street; lightning jumps from sign to sign on the beat, the rain is neon. It can last
+//              for minutes on a wall in a dark room: after the drop's hit nothing flashes the whole picture (Strike.wide,
+//              Look.swing); the beat is on the sign, on the arc and on the sign it lands on
 //   outro      the rain stops, the signs go dark from the far end, one sign hums alone over still water
 //
 // Once there has been a drop the street stays in the picture: a second breakdown floats among its dark giants.
@@ -60,7 +62,7 @@ const CLOCK = 48;
 export const WRAPS: Array<[string, number, number]> = [
   ['the street', WORLD, LEN], ['the four laps', WORLD, 4 * LEN], ['the dust', WORLD, DUST_DEPTH], ['the rain\'s depth', WORLD, RAIN[2]], ['the rain\'s fall', FALL, RAIN[1] * 10],
   ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the copies', 4096, GAP], ['the path', 4096, 64],
-  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16],
+  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16], ['the signs that take turns', CLOCK, 2],
 ];
 /** Where on the palette the sign sits, per colour routing (A = 0, B = 1/3, C = 2/3). */
 const HEAD_HUES = [0.30, 0.22, 0.40];
@@ -102,6 +104,8 @@ export interface Look {
   flow: number;
   /** The colour in the rain; the light of everything but the lightning. */
   neon: number; power: number;
+  /** How far the world's light swings with the beat: 1 all the way, less where the lit street is the whole picture. */
+  swing: number;
   /** How many of the sign's tubes have caught (TUBES + 1: all, steady). */
   tubes: number;
 }
@@ -119,7 +123,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
   o.rain = 0.1; o.fall = 1; o.wind = 0.06; o.water = 0; o.chop = 0.1; o.deep = 1; o.storm = 0.35; o.mist = 0.3;
   o.trail = 1; o.far = ALL_FAR; o.smoke = 0; o.stack = 0;
   o.rise = again ? 1 : 0; o.lit = again ? 0.35 : 0; o.poles = again ? 0 : 1;
-  o.lift = again ? 0.6 : 0; o.size = 1; o.amp = again ? 0.45 : 1; o.flow = 1; o.neon = 0; o.power = 1; o.tubes = ALL_TUBES;
+  o.lift = again ? 0.6 : 0; o.size = 1; o.amp = again ? 0.45 : 1; o.flow = 1; o.neon = 0; o.power = 1; o.swing = 1; o.tubes = ALL_TUBES;
   const now = mod(turn, 4);
   if (s.chapter === 'groove') {
     if (now === 1) { o.rain = 0; o.storm = 0.06; o.mist = 0.15; }                                          // it clears: stars, an aurora
@@ -141,7 +145,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
     if (s.toDrop !== null && s.toDrop < 1) o.power = 0.06;
   } else if (s.chapter === 'drop' || s.chapter === 'peak') {
     o.rain = 1; o.fall = 1.5; o.wind = 0.12; o.storm = 0.85; o.mist = 0.5; o.trail = 0; o.rise = 1; o.lit = 1; o.poles = 0;
-    o.lift = 5; o.size = 2.1; o.amp = 0; o.neon = 1;
+    o.lift = 5; o.size = 2.1; o.amp = 0; o.neon = 1; o.swing = 0.3;
     o.flow = s.chapter === 'drop' ? -0.8 - 5.2 * ease((s.beatsIn - 3) / 11) : -6;
   } else if (s.chapter === 'outro') {
     o.rain = 0.6 * c01(1 - 5 * p); o.neon = again ? c01(1 - 4 * p) : 0; o.fall = 0.8; o.water = ease(p / 0.35); o.chop = 0.04;
@@ -162,7 +166,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
   rain: 1.2, fall: 1.2, wind: 1.2, water: 1.6, chop: 1.2, deep: 1.2, storm: 1.6, mist: 1.6, trail: 1.0, far: 0.35, smoke: 1.4, stack: 0.3,
-  rise: 0.7, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, tubes: 0,
+  rise: 0.7, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, swing: 0.4, tubes: 0,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 /** Tubes that catch (or go out) in a second when a chapter does not wait for them. */
@@ -182,27 +186,36 @@ export function tubeLight(k: number, caught: number, t: number, kick: number): n
 }
 
 /** The peak's phrases of 16 beats: how much of the street is lit at `at`, the page's place in its bars and phrases
- *  (AudioFrame.beatIndex + beatPhase). Its signs go out one after another over the last two beats, and the strike on the
- *  next phrase line (strikeFor) lights them all again. */
-export function hushFor(at: number): number { return 1 - 0.8 * ease((mod(at, 16) - 13.6) / 2.2); }
+ *  (AudioFrame.beatIndex + beatPhase). Some of its signs go out one after another over the last two beats; from the
+ *  strike on the next phrase line on (strikeFor) they catch again one after another, over RELIGHT beats. */
+export function hushFor(at: number): number { return 1 - HUSH * ease((mod(at, 16) - 13.6) / 2.2); }
+const HUSH = 0.45, RELIGHT = 1.5;
 
 /** Lightning: how near (0 on the horizon, 1 at the sign), how bright, and where: inside the clouds, a bolt from the sky,
  *  one on the sign, an arc along the street. */
-export interface Strike { near: number; gain: number; on: 'cloud' | 'sky' | 'sign' | 'street' }
+export interface Strike {
+  near: number; gain: number; on: 'cloud' | 'sky' | 'sign' | 'street';
+  /** How much of its light falls on the world: 1 lights the whole night, near 0 it stays with the bolt and what it is on. */
+  wide: number;
+  /** Seconds in which it comes up: 0 at once, as a storm's does and the drop's hit. */
+  rise: number;
+}
 /**
  * What the lightning does as beat `beat` (AudioFrame.beatIndex, the music's own count) begins. Once a beat at the most,
- * so a flash is a single hit and never faster than the beat. It comes nearer and more often through the build.
+ * so a flash is a single hit and never faster than the beat. It comes nearer and more often through the build. On the
+ * street it is on every beat, for minutes: there it comes up softly and its light stays where it lands.
  */
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const every = function (n: number): boolean { return mod(beat, n) === 0; };
   const p = c01(s.p);
-  if (s.chapter === 'breakdown') return p > 0.55 && every(16) ? { near: 0, gain: 0.35, on: 'cloud' } : null;   // a glow inside the clouds, no bolt
+  if (s.chapter === 'breakdown') return p > 0.55 && every(16) ? { near: 0, gain: 0.35, on: 'cloud', wide: 1, rise: 0 } : null;   // a glow inside the clouds, no bolt
   if (s.chapter === 'build') {
     const n = p < 0.3 ? 8 : p < 0.6 ? 4 : p < 0.85 ? 2 : 1;
-    return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky' } : null;
+    return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky', wide: 1, rise: 0 } : null;
   }
-  if (s.chapter === 'drop') return s.beatsIn < 0.9 ? null : every(4) ? { near: 1, gain: 0.8, on: 'sign' } : { near: 1, gain: 0.6, on: 'street' };
-  if (s.chapter === 'peak') return every(16) ? { near: 1, gain: 0.8, on: 'sign' } : { near: 1, gain: 0.6, on: 'street' };
+  if (s.chapter === 'peak' || (s.chapter === 'drop' && s.beatsIn >= 0.9)) {
+    return every(s.chapter === 'peak' ? 16 : 4) ? { near: 1, gain: 0.6, on: 'sign', wide: 0.08, rise: 0.07 } : { near: 1, gain: 0.45, on: 'street', wide: 0.03, rise: 0.07 };
+  }
   return null;
 }
 
@@ -462,15 +475,19 @@ float signOn(float id, float side, float z, float lap) {
   float up = smoothstep(seed - 0.05, seed + 0.05, uStreet.y * 1.1);   // part of the street lit: some signs on, the rest dead
   float beat = energyAt(d * 0.42);                                    // the kick runs down the street
   float all = 0.6 + 0.9 * beat;
-  float wave = 0.28 + 1.5 * exp(-5.0 * fract(uClock.x * 0.25 - d / 72.0));
-  float sides = 0.3 + 1.2 * (mod(floor(uClock.x) + step(0.0, side), 2.0) < 0.5 ? exp(-1.6 * fract(uClock.x)) : 0.0);
-  float some = 0.35 + 1.1 * step(0.5, fract(seed * 7.0 + floor(uClock.x * 0.5) * 0.381)) * exp(-0.8 * fract(uClock.x * 0.5) * 2.0);
+  // a wave down the street; its two sides in turn; one half of its signs and then another. As some come up the others go
+  // down: the light walks about the street, and the whole of it stays about as bright
+  float run = fract(uClock.x * 0.25 - d / 72.0), one = fract(uClock.x), two = fract(uClock.x * 0.5), pair = floor(uClock.x * 0.5);
+  float wave = 0.44 + 0.8 * exp(-5.0 * run) * smoothstep(0.0, 0.06, run);
+  float turn = smoothstep(0.0, 0.3, one);
+  float sides = 0.42 + 0.4 * (mod(floor(uClock.x) + step(0.0, side), 2.0) < 0.5 ? turn : 1.0 - turn);
+  float some = 0.42 + 0.4 * mix(step(0.5, fract(seed * 7.0 + mod(pair - 1.0, ${CLOCK / 2}.0) * 0.381)), step(0.5, fract(seed * 7.0 + pair * 0.381)), smoothstep(0.0, 0.15, two));
   float lit = dot(uPat, vec4(all, wave, sides, some));
   lit *= step(0.14, hash11(id * 0.37 + lap * 7.1));                   // some are dead this time
   // one in nine has a bad tube
   lit *= seed * 9.0 < 1.0 ? 0.55 + 0.45 * step(0.35, hash11(floor(uTime * 11.0) + id)) : 1.0;
   float hit = (abs(uHit.x - id) < 0.5 ? uHit.y : 0.0) + (abs(uHit.z - id) < 0.5 ? uHit.w : 0.0);
-  return (0.78 * lit * up * reach + 2.2 * hit) * ends * spillAt(d) * uClock.z * smoothstep(1.5, 7.0, uEye.z - z);
+  return (0.78 * lit * up * reach + 1.1 * hit) * ends * spillAt(d) * uClock.z * smoothstep(1.5, 7.0, uEye.z - z);
 }
 // Horizon haze and the glow the road runs into, behind the sign
 vec3 hazeCol(vec3 dir) {
@@ -1647,7 +1664,7 @@ function rigFor(s: Readonly<Story>, variant: number, beats: number, o: Rig): Rig
 }
 
 /** A bolt under way. from / to: in the world; mark: the sign it lands on. */
-interface Bolt { age: number; seed: number; gain: number; width: number; on: Strike['on']; from: THREE.Vector3; to: THREE.Vector3; mark: Mark | null; fromMark: Mark | null }
+interface Bolt { age: number; seed: number; gain: number; wide: number; rise: number; width: number; on: Strike['on']; from: THREE.Vector3; to: THREE.Vector3; mark: Mark | null; fromMark: Mark | null }
 const BOLTS = 4, BOLT_SEGS = 32, BRANCHES = 5, BRANCH_SEGS = 9;
 const MAX_SEGS = BOLTS * (BOLT_SEGS + BRANCHES * BRANCH_SEGS);
 
@@ -1656,6 +1673,7 @@ export class WireEcho extends Base {
   name = 'Neon Echo';
   kind: Kind = 'break';
   bloom = 0.95;
+  split = 1;
   camera = persp(40);
   /** It tells its own story; the strike on the drop is its own bang. */
   story = { drop: 'own' as const };
@@ -2010,7 +2028,8 @@ export class WireEcho extends Base {
     if (a.onBar) this.barEnv = 1;
     this.barEnv *= Math.exp(-dt * 3.0);
     const kick = a.kick * int * (story.chapter === 'outro' ? 0.45 : 1);   // an ending only nods
-    const e = Math.max(kick, this.barEnv * 0.45 * (1 - int * 0.6), a.dropFlash * 1.3);
+    // (where it swings less it swings about its own middle: the street stays as bright; the drop's flash is always whole)
+    const e = Math.max(lerp(0.2, Math.max(kick, this.barEnv * 0.45 * (1 - int * 0.6)), L.swing), a.dropFlash * 1.3);
     this.eAcc += dt * ENERGY_HZ;
     while (this.eAcc >= 1) {
       this.eAcc -= 1;
@@ -2065,7 +2084,8 @@ export class WireEcho extends Base {
     this.pose.uAge1.value = s - Math.floor(s / GAP) * GAP;
     this.w.uPh.value.set(TAU * mod(s / 32, 1), TAU * mod(s / 16, 1), TAU * mod(s / 64, 1));
     this.pose.uYawX.value = Math.atan2(this.camPos.x - hx, Math.max(6, this.camPos.z)) * lerp(0.5, 0.25, big);
-    const pulse = 0.35 * kick + 0.25 * a.dropFlash;
+    const calm = (1 - L.swing) * (1 - c01(a.dropFlash));       // over the lit street, but never of the drop's own flash
+    const pulse = 0.35 * kick * (1 - 0.55 * calm) + 0.25 * a.dropFlash;   // there the sign is as wide as the screen: it swells less
     const scale = L.size * (1 + 0.025 * pulse);
     this.w.uHeadScale.value = scale;
     this.pose.uTau.value = 15 + 5 * (1 - int);   // a longer, calmer trail in a breakdown
@@ -2125,9 +2145,9 @@ export class WireEcho extends Base {
 
     // ---- The weather
     this.w.uWeather.value.set(L.rain, L.storm, L.water, L.mist);
-    // (a strike on the sign lights the street at once, see lightning(); by itself it goes no faster than a phrase's end does)
-    const hush = story.chapter === 'peak' ? hushFor(place) : 1, most = 3 * dt;
-    this.hush = cut ? hush : this.hush + Math.max(-most, Math.min(most, hush - this.hush));
+    // (it goes dark no faster than a phrase's end does, and comes back over RELIGHT beats)
+    const hush = story.chapter === 'peak' ? hushFor(place) : 1;
+    this.hush = cut ? hush : this.hush + Math.max(-3 * dt, Math.min(beats * HUSH / RELIGHT, hush - this.hush));
     this.w.uStreet.value.set(L.rise, L.lit * this.hush, L.far, L.poles);
     this.w.uNeon.value = L.neon;
     this.w.uClock.value.set(mod(place, CLOCK), a.barPhase, L.power);
@@ -2163,7 +2183,10 @@ export class WireEcho extends Base {
     const per = 0.5 / (th * Math.max(3, cam.position.distanceTo(this.w.uHead.value)));
     this.uSeenBy.value.set(5.1 * scale * per, 1.15 * scale * per, lerp(1, 0.22, big));
     this.uBang.value = story.chapter === 'drop' ? 1.5 * Math.exp(-Math.max(0, this.hit) * 7) : 0;
-    this.bloom = (0.95 - 0.2 * big) * (1 - 0.45 * a.dropFlash);   // the page blooms harder on a drop: the strike is bright enough
+    // The page blooms harder on a drop (the strike is bright enough) and on every beat, and on every beat it pulls the
+    // colours apart: both over the whole picture, so the lit street takes less of them
+    this.bloom = (0.95 - 0.2 * big) * (1 - 0.45 * a.dropFlash) * (1 - 0.45 * calm * a.beat * a.intensity);
+    this.split = 1 - calm;
 
     this.mirror();
   }
@@ -2171,17 +2194,15 @@ export class WireEcho extends Base {
   /** Strikes on the beat (strikeFor), and what is left of the ones before: the bolts, their light, the signs they are on. */
   private lightning(story: Readonly<Story>, a: Frame['audio'], dt: number, beat: number, newBeat: boolean, cut: boolean, hx: number, hy: number, scale: number, roll: number): void {
     const hit = this.w.uHit.value, B = this.bolts;
-    hit.y *= Math.exp(-dt * 3.2); hit.w *= Math.exp(-dt * 3.2);
     B.forEach(function (b) { b.age += dt; if (b.on === 'sky' || b.on === 'cloud') { b.from.z -= roll; b.to.z -= roll; } });
     while (B.length && (B[0].age > 0.9 || B.length > BOLTS)) B.shift();
     const r = function (k: number): number { return hash(beat * 3.7 + k * 17.3); };
     const spawn = (st: Strike): void => {
-      const b: Bolt = { age: 0, seed: mod(beat, 512) + 1, gain: st.gain, width: 0.10, on: st.on, from: new THREE.Vector3(), to: new THREE.Vector3(), mark: null, fromMark: null };
+      const b: Bolt = { age: 0, seed: mod(beat, 512) + 1, gain: st.gain, wide: st.wide, rise: st.rise, width: 0.10, on: st.on, from: new THREE.Vector3(), to: new THREE.Vector3(), mark: null, fromMark: null };
       if (st.on === 'sky' || st.on === 'cloud') {
         const z = lerp(-150, -12, st.near), wide = lerp(70, 13, st.near), x = (r(1) < 0.5 ? -1 : 1) * wide * (0.35 + 0.65 * r(2));
         b.to.set(x, FLOOR_Y, z); b.from.set(x + (r(3) - 0.5) * 30, lerp(62, 44, st.near), z - 6); b.width = lerp(0.34, 0.14, st.near);
       } else if (st.on === 'sign') {
-        if (story.chapter === 'peak') { this.hush = 1; this.w.uStreet.value.y = this.look.lit; }   // it lights the street again
         b.from.set(hx + (r(1) - 0.5) * 16, hy + 46, -16); b.to.set(hx + (r(2) - 0.5) * 7 * scale, hy + scale, 0); b.width = 0.15 + 0.1 * st.gain;
         this.sparks(b.to.x, b.to.y, 0.4, 7, this.w.uHue.value, 1, 1.5);
       } else {
@@ -2189,24 +2210,28 @@ export class WireEcho extends Base {
         const n = mod(beat, 4), deep = [9, 21, 36, 56][n], side = mod(beat, 2) ? 1 : -1;
         let best: Mark | null = null, bd = Infinity;
         for (const m of this.marks) { if (m.side !== side || m.y > 16) continue; const d = Math.abs(-this.beltZ(m.anchor) - deep); if (d < bd) { bd = d; best = m; } }
-        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.19;
+        b.mark = best; b.fromMark = n === 0 ? null : this.chain; b.width = 0.12;
         this.chain = best;
         if (best) {
-          hit.z = hit.x; hit.w = hit.y; hit.x = best.id; hit.y = 1;
-          this.sparks(best.x, FLOOR_Y + best.y, this.beltZ(best.anchor) + 0.5, 8, 0.1, 0.8, 2);
+          hit.z = hit.x; hit.x = best.id;
+          this.sparks(best.x, FLOOR_Y + best.y, this.beltZ(best.anchor) + 0.5, 5, 0.1, 0.6, 2);
         }
       }
       B.push(b);
     };
-    if (cut && story.chapter === 'drop' && story.beatsIn < 1) spawn({ near: 1, gain: 1.7, on: 'sign' });
+    if (cut && story.chapter === 'drop' && story.beatsIn < 1) spawn({ near: 1, gain: 1.7, on: 'sign', wide: 1, rise: 0 });
     else if (newBeat) { const st = strikeFor(story, beat); if (st) spawn(st); }
 
     // the light they give, from the newest
     const L = this.w.uStrike.value;
-    L.w = 0;
+    L.w = hit.y = hit.w = 0;
     let n = 0;
     for (const b of B) {
-      const env = Math.exp(-b.age * (b.gain > 1 ? 10 : 6.5)) * b.gain, l = env * (b.on === 'street' ? 0.22 : 1);
+      const up = b.rise > 0 ? ease(b.age / b.rise) : 1, env = up * Math.exp(-b.age * (b.gain > 1 ? 10 : 6.5)) * b.gain, l = env * b.wide;
+      if (b.on === 'street' && b.mark) {
+        const on = up * Math.exp(-b.age * 3.2) * (1 - ease((b.age - 0.5) / 0.35));   // out before its bolt is let go
+        if (b.mark.id === hit.x) hit.y = Math.max(hit.y, on); else if (b.mark.id === hit.z) hit.w = Math.max(hit.w, on);
+      }
       if (b.on === 'sign') b.to.y = hy + scale;
       if (b.on === 'street' && b.mark) {
         b.to.set(b.mark.x, FLOOR_Y + b.mark.y, this.beltZ(b.mark.anchor) + 0.3);
