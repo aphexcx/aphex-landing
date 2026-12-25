@@ -1417,6 +1417,8 @@ export class Bars {
    * story's own count (beatsIn) is then that much off the kick, all through the chapter.
    */
   private start = 0;
+  /** How many of the music's beats it has from there, fixed with it (32 when nobody knows): whole ones, all inside the chapter. */
+  private span = 32;
   private lastIn = 0;
   private lastLen = 0;        // the intro's length as it was known (0: not known, or no intro)
   private lastIndex = NaN;
@@ -1454,9 +1456,11 @@ export class Bars {
     this.hits.length = 0;
     const fresh = this.fresh;
     const turned = fresh || s.chapter !== this.chapter;
-    // the deck jumped inside the chapter: what is shown runs over to where the story is now
+    // the deck jumped inside the chapter: what is shown runs over to where the story is now. So it does when the intro is
+    // to end earlier than its plan allows for (the decks take over, and their beats are not where the ear had them)
     const len = s.chapter === 'intro' && s.beatsLeft !== null ? s.beatsIn + s.beatsLeft : 0;
-    const jumped = !turned && (Math.abs(m.pos - this.lastPos - db) > 0.4 || Math.abs(s.beatsIn - this.lastIn - db) > 0.6 || s.beatsIn < this.lastIn - 0.1 || Math.abs(len - this.lastLen) > 0.5);
+    const jumped = !turned && (Math.abs(m.pos - this.lastPos - db) > 0.4 || Math.abs(s.beatsIn - this.lastIn - db) > 0.6 || s.beatsIn < this.lastIn - 0.1 || Math.abs(len - this.lastLen) > 0.5
+      || (len > 0 && m.pos + s.beatsLeft! < this.start + this.span - 0.4));
     this.lastLen = len;
     if (!fresh && (turned || jumped)) {
       this.left = true;
@@ -1465,7 +1469,10 @@ export class Bars {
     }
     const newBeat = !fresh && !jumped && m.index !== this.lastIndex;   // (a jump lands anywhere in a beat: it is none)
     // (seen late in a beat, it counts from the next one: the last bar of a short intro still has time to land)
-    if (turned || jumped) this.start = Math.floor(m.pos - s.beatsIn + 0.35);
+    if (turned || jumped) {
+      this.start = Math.floor(m.pos - s.beatsIn + 0.35);
+      this.span = s.beatsLeft === null ? 32 : Math.floor(m.pos + s.beatsLeft + 0.35) - this.start;
+    }
     if (turned) this.begin(s, m, fresh);
     else if (jumped) this.settle(s, m);
     this.fresh = false;
@@ -1537,7 +1544,7 @@ export class Bars {
       for (let l = 0; l < 5; l++) this.held[l] = l < 4 && this.locks[l] === this.locks[l] ? this.spin : NaN;
     }
     if (s.chapter === 'intro') {
-      const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
+      const plan = introPlan(this.span);
       for (let i = 0; i < this.shapes.length; i++) {
         const at = plan.first + this.shapes[i].order * plan.gap;
         this.rose[i] = m.pos - this.start > at + 0.05; this.home[i] = m.pos - this.start > at + plan.fly + 0.05;
@@ -1577,7 +1584,7 @@ export class Bars {
 
   /** The intro: the bars whose turn it is leave the floor, others come home (some of them between two beats). */
   private getUp(s: Readonly<Story>, m: Music): void {
-    const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
+    const plan = introPlan(this.span);
     for (let i = 0; i < this.shapes.length; i++) {
       const p = this.shapes[i], at = plan.first + p.order * plan.gap;
       if (!this.rose[i] && m.pos - this.start >= at) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
@@ -1615,7 +1622,7 @@ export class Bars {
 
   /** It lies on the floor and jumps on the kick; its turn come, it rises, turns upright and goes home. */
   private intro(i: number, p: PieceShape, s: Readonly<Story>, m: Music, out: Pose): void {
-    const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
+    const plan = introPlan(this.span);
     const u = clamp01((m.pos - this.start - plan.first - p.order * plan.gap) / plan.fly);
     const hop = Math.sin(Math.PI * clamp01(m.phase / 0.3)) * m.amp * (0.4 + 0.6 * hash(i + 3.1));
     if (u >= 1) { this.atHome(p, m, out); return; }
@@ -2371,7 +2378,7 @@ export class Letters extends Base {
     // ---- The bars ----
     const bars = this.bars;
     bars.step(s, m, db, f.variant);
-    this.happen(s, t, beats, mv);
+    this.happen(s, t, beats, m.index, mv);
     this.placeBars(m, t, mv);
     this.voice += (clamp01(s.vocal) - this.voice) * (fresh ? 1 : 1 - Math.exp(-dt * 4));
     this.near += (bars.aligned - this.near) * (fresh ? 1 : 1 - Math.exp(-dt * 2));
@@ -2433,7 +2440,7 @@ export class Letters extends Base {
   }
 
   /** What happened to the word on this frame: sparks, rings on the water, the heaving floor, the edges' flash. */
-  private happen(s: Readonly<Story>, t: number, beats: number, mv: OwnMove): void {
+  private happen(s: Readonly<Story>, t: number, beats: number, index: number, mv: OwnMove): void {
     const sh = this.shapes;
     const hits = this.bars.hits;
     for (let k = 0; k < hits.length; k++) {
@@ -2457,16 +2464,16 @@ export class Letters extends Base {
       } else if (h.what === 'lift') {
         this.ripple(t, h.x, h.z, 1);
       } else if (h.what === 'drip') { // somewhere in front of us
-        const n = Math.floor(beats), c = this.shown;
+        const n = index, c = this.shown;
         this.ripple(t, c.x + (c.lx - c.x) * 0.4 + (hash(n) - 0.5) * 12, c.z + (c.lz - c.z) * 0.4 + (hash(n + 0.5) - 0.5) * 10, h.hard);
       } else if (h.what === 'home') {
         this.sparks(t, h.x, h.half, 0.45, 0.6);
         for (let i = 0; i < PIECES; i++) if (Math.abs(sh[i].home.x - h.x) < 0.01 && sh[i].letter === h.letter) this.glow[i] = 0.8;
       } else if (s.chapter === 'intro') {
         // a kick: the water shivers under two of the bars
-        for (let j = 0; j < 2; j++) { const i = Math.floor(hash(Math.floor(beats) * 2 + j) * PIECES), p = this.bars.shown[i].p; if (p.y < -0.6) this.ripple(t, p.x, p.z, 0.55 * h.hard + 0.15); }
+        for (let j = 0; j < 2; j++) { const i = Math.floor(hash(index * 2 + j) * PIECES), p = this.bars.shown[i].p; if (p.y < -0.6) this.ripple(t, p.x, p.z, 0.55 * h.hard + 0.15); }
       } else if (s.chapter === 'outro') {
-        const i = Math.floor(hash(Math.floor(beats)) * 5);
+        const i = Math.floor(hash(index) * 5);
         this.ripple(t, LETTER_CENTERS[i], 0.5, 0.5 * h.hard);
       } else if (s.chapter === 'drop') {
         this.shake = Math.max(this.shake, 0.3); this.heave(beats, 0.7, 9, 2.2);
