@@ -647,7 +647,7 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   }
   if (r < 1.6 * uMass) captured = true;
   vec3 d = normalize(vel);
-  if (!signDone && !captured) {
+  if (!signDone && !captured && Result.a <= 0.99) { // (one that ended in thick gas sees nothing beyond it, least of all in the shadow)
     float s0 = dot(pos - uSignC, uSignN), dn = dot(d, uSignN);
     if (s0 * dn < 0.0) {
       vec3 hp = pos - d * (s0 / dn);
@@ -745,6 +745,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   fragColor = vec4(color, 1.0);
 }`;
 
+/**
+ * How far the disk lies between an eye and a point, by their heights over it: 1 on the other side. An eye that goes
+ * through the disk (the breakdown's way) is in the gas for a moment, and the points change sides as it does.
+ * Floats only: the test runs this very text.
+ */
+export const ACROSS = String.raw`float across(float eye, float y) { return smoothstep(-0.3, 0.3, y > 0.0 ? -eye : eye); }`;
+
 // ---- Over the trace, at the page's full size: what must be sharp ----
 // The bright stars, the dust that rides the disk, the sparks of the two explosions, the star that is torn apart in the
 // build, the rocks and the big APHEX are drawn over the traced picture as meshes, through the same camera and a point
@@ -776,6 +783,7 @@ vec3 seen(vec3 w, vec3 pos, vec3 R, vec3 U, vec3 F, float tanH) {
   return vec3(vec2(dot(v, R), dot(v, U)) / (2.0 * tanH * max(z, 1e-3)) + uShake, z);
 }
 float depthOf(float z) { return 1.0 - 0.2 / max(z, 0.1); }
+${ACROSS}
 // 1 when the gas or the hole may stand between the camera and the point (then the trace's coverage hides it)
 float behind(vec3 w) {
   float past = smoothstep(-1.0, 3.0, dot(w - uCamPos, -normalize(uCamPos)) - length(uCamPos));
@@ -784,7 +792,7 @@ float behind(vec3 w) {
     float t = dot(v, n) / dot(n, n);
     if (t > 1.0 && length(v / t - n) < 2.0 * uTwin.w) past = 1.0;
   }
-  return max(past, uCamPos.y * w.y < 0.0 ? 1.0 : 0.0);
+  return max(past, across(uCamPos.y, w.y));
 }
 float keplerian(float r) { return 0.70710678 / (r * sqrt(r)); } // the disk's own speed (its angle runs down)
 `;
@@ -1294,8 +1302,9 @@ export class Hole {
       w.dust = 0.7;
     } else if (s.chapter === 'breakdown') {
       // down into the disk, and afloat in it: slowly round the hole among the dust and the rocks. A long one goes a way
-      // (its shots by p, so that its end is a place its beginning was not); a short one has no time for it, and sways over
-      // the disk. From the microphone nobody knows the length: as long as p makes it, 40 beats at first
+      // (its shots by p, so that its end is a place its beginning was not); a short one from the decks has no time for
+      // it, and sways over the disk. From the microphone nobody knows the length: it sets out half way (40 beats, as p has
+      // it at first), and a breakdown that ends while it is under the disk is lifted up through it by the build
       const len = s.beatsLeft !== null ? b + s.beatsLeft : p > 0.02 ? b / p : 40;
       const far = ease((len - 16) / 48), sw = Math.sin(b * Math.PI / 24), sw2 = Math.sin(b * Math.PI / 38 + 1);
       let i = 1;
@@ -1575,8 +1584,9 @@ export class Hole {
   /** fk: how deep its own move has fallen into the hole (0: exactly the usual camera). */
   private place(t: number, shove: number, fk: number): void {
     const u = this.u, L = this.cam;
-    // The fall: the camera rises over the disk early (so it never flies through it), spirals round the hole and
-    // closes in on it evenly to the eye (the distance geometric in the fall). Each term is exact at fk = 0.
+    // The fall: the camera rises over the disk early (from over it, it never flies through it; from under it, in a
+    // long breakdown, it comes up through it at the very start), spirals round the hole and closes in on it evenly to
+    // the eye (the distance geometric in the fall). Each term is exact at fk = 0.
     const rise = 1 - Math.pow(1 - fk, 4);
     const elev0 = L.elev.x + 0.02 * Math.sin(t * 0.13);
     const elev = elev0 + (FALL.ELEV - elev0) * rise;
@@ -1617,7 +1627,9 @@ export class Hole {
     u.uSignDs.value = ds;
     // Letters keep their own shape (height about 1.14 x width) with five across the arc
     u.uCrown.value.set(mid, mid * size * 0.25, size, thetaE);
-    u.uSignGlow.value = light < 0.004 ? 0 : light;
+    // (from under the disk the letters are seen through its near side: more light, by where the camera stands)
+    const under = ease(-u.uCamPos.value.y / dist / 0.12) * (1 - fk);
+    u.uSignGlow.value = light < 0.004 ? 0 : light * (1 + 1.4 * under);
   }
 }
 

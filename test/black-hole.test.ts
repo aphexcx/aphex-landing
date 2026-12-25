@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FALL, Hole, MOTION, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
+import { ACROSS, FALL, Hole, MOTION, MOVES, blackHole, fallOf, novaBeat } from '../src/visualizer/scenes/black-hole';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
@@ -935,5 +935,41 @@ test('black hole: the way through a breakdown is gentle: any length, loops, cues
       if (ch === 'breakdown') assert.ok(d > 5.5, tag + 'not nearer than the inner rim: ' + d.toFixed(1));
       last = { d, e, F };
     }, row.beat);
+  }
+});
+
+// ---- After pull request 141 (bead al-6o1) ----
+
+test('black hole: a camera that goes through the disk: no point or rock is hidden, or free, from one frame to the next', function () {
+  const across = new Function('const smoothstep = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };' +
+    ACROSS.replace(/\bfloat (?=\w+\()/, 'function ').replace(/\bfloat /g, '') + '; return across;')() as (eye: number, y: number) => number;
+  for (const y of [-2, -0.1, 0.1, 2]) for (const eye of [-9, -0.6, 0.6, 9]) assert.equal(across(eye, y), eye * y < 0 ? 1 : 0, 'clear of the disk it is as it was: an eye at ' + eye + ', a point at ' + y);
+  for (const row of [['decks', 64], ['decks', 160], ['decks', 272], ['microphone', 24], ['microphone', 32], ['microphone', 48]] as Array<['decks' | 'microphone', number]>) {
+    let last = NaN, through0 = 0;
+    through(row[1], row[0], function (h, ch, b) {
+      const eye = h.u.uCamPos.value.y;
+      if (eye * last < 0) through0++;
+      if (last === last) for (const y of [-0.2, 0.2]) {
+        const was = across(last, y), is = across(eye, y);
+        assert.ok(Math.abs(is - was) < 0.25, row.join(' ') + ', ' + ch + ' ' + b.toFixed(1) + ': a point at ' + y + ' hidden ' + was.toFixed(2) + ', then ' + is.toFixed(2) + ' (the eye from ' + last.toFixed(3) + ' to ' + eye.toFixed(3) + ')');
+      }
+      last = eye;
+    });
+    assert.equal(through0, 2, row.join(' ') + ': it goes through the disk and back');
+  }
+});
+
+test('black hole: from under the disk the inscription is lit against the gas before it, and from over it as ever', function () {
+  for (const len of [96, 160, 272]) {
+    let least = Infinity, where = 0, last = NaN;
+    through(len, 'decks', function (h, ch, b) {
+      const glow = h.u.uSignGlow.value, e = elevation(h);
+      if (ch !== 'breakdown') return;
+      if (last === last) assert.ok(Math.abs(glow - last) < 0.02, len + ' beats, ' + b.toFixed(1) + ': its light steps from ' + last.toFixed(2) + ' to ' + glow.toFixed(2));
+      if (e > 0 && b > 24) assert.ok(Math.abs(glow - 0.5) < 0.02, len + ' beats, ' + b.toFixed(1) + ', over the disk: ' + glow.toFixed(2));
+      if (e < -0.12 && glow < least) { least = glow; where = b; }
+      last = glow;
+    });
+    assert.ok(least > 1, len + ' beats: under the disk its light is ' + least.toFixed(2) + ' at beat ' + where.toFixed(0));
   }
 });

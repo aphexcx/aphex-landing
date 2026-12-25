@@ -11,6 +11,7 @@ export const world = {
   gesture: false,     // a user gesture is being handled right now
   failBuild: false,   // the next context's createScriptProcessor throws
   gum: 'ok' as 'ok' | 'deny' | 'notfound' | 'hang',
+  mic: 'Built-in',    // the name of the microphone getUserMedia gives
   gumCalls: [] as number[],
   contexts: [] as FakeContext[],
   streams: [] as FakeStream[],
@@ -32,6 +33,7 @@ export function reset(): void {
   world.gesture = false;
   world.failBuild = false;
   world.gum = 'ok';
+  world.mic = 'Built-in';
   world.gumCalls = [];
   world.contexts = [];
   world.streams = [];
@@ -66,6 +68,7 @@ class FakeProc extends FakeNode {
 
 class FakeTrack {
   readyState: 'live' | 'ended' = 'live';
+  label = world.mic; // Chrome: the same at every new request of the same microphone (its deviceId is just "default")
   private ls: Array<() => void> = [];
   addEventListener(_t: string, fn: () => void): void { this.ls.push(fn); }
   stop(): void { this.readyState = 'ended'; }

@@ -269,6 +269,7 @@ export class AudioEngine {
   private beatKickTimes: number[] = [];
   private pulse = new RoomPulse(); // the kick in a reverberant room, where none stands out,
   private roomBeats = 0;           // and the beats in a row it was in
+  private mic = '';                // the microphone it is heard with, by name ('': a source the page made)
 
   // Tempo
   private bpm = DEFAULT_BPM;
@@ -474,7 +475,10 @@ export class AudioEngine {
     this.silentSince = 0;
     this.signal = false;
     this.state = 'live';
-    if (!old || old.stream !== inp.stream) this.pulse = new RoomPulse(); // another microphone may hear another room
+    // Another microphone may hear another room; the same one, back on a new stream, hears the one it did
+    const mic = inp.stream ? inp.stream.getAudioTracks()[0].label : '';
+    if (mic !== this.mic) this.pulse = new RoomPulse();
+    this.mic = mic;
     this.soundBroke();
   }
 
