@@ -458,10 +458,10 @@ uniform vec4 uLogoInv;
 uniform float uWave, uKickL, uSweep, uGlow, uRingRot, uTrail, uBeatPos;
 // The story. uBend: the way ahead curves by this much times depth squared. uWalls: the walls stand from x to y ahead
 // of the camera. uGlass: x the plates turned to glass, y the cracks in it, z how much sea light falls in, w windows in
-// the steel. uLamps: x the lamps' level, y the depth from which they are on, z how soft that edge is.
+// the steel. uLamps: x the lamps' level, y the depth from which they are on, z how soft that edge is, w 1 once all are on.
 uniform vec2 uBend, uWalls;
 uniform vec4 uGlass;
-uniform vec3 uLamps;
+uniform vec4 uLamps;
 uniform vec4 uHoop;     // the rings of light: units a beat, radius, how bright, how soft
 uniform vec4 uLight;    // the light behind the logo: its size, its strength, the mouth ahead of us, the portal's ring
 uniform vec2 uShock;      // the ring thrown out from the logo: how wide, how bright
@@ -614,7 +614,7 @@ void faceAt(vec2 xy, out vec2 n, out vec2 tg, out float u) {
 float lampsAt(float z) {
   float x = (z - uLamps.y) / uLamps.z;
   float y = x - 0.7;
-  return powerAt(z) * (uLamps.x * ss(0.0, 1.0, x) + exp(-y * y * 5.0) * 0.9 * step(0.01, uLamps.y));
+  return powerAt(z) * (uLamps.x * mix(ss(0.0, 1.0, x), 1.0, uLamps.w) + exp(-y * y * 5.0) * 0.9 * (1.0 - uLamps.w));
 }
 // Is there a wall at depth z?
 float wallAt(float z) { return step(uWalls.x, z) * step(z, uWalls.y); }
@@ -900,7 +900,7 @@ vec4 walls(vec3 ro, vec3 rd, float pxAng, out float hitT) {
     col += re * gloss * (0.2 + 0.8 * fres);
     // glints from the light at the end of the tunnel on edges that face it
     float sp = pow(max(rr.z, 0.0), 90.0);
-    col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y * (uLamps.y > 0.0 ? 0.3 + 0.7 * ss(uLamps.y * 0.8, uLamps.y * 1.3, zRel) : 1.0);
+    col += uCSun * sp * 0.35 * (0.6 + 0.4 * uBass) * uLight.y * mix(0.3 + 0.7 * ss(uLamps.y * 0.8, uLamps.y * 1.3, zRel), 1.0, uLamps.w);
     if (gls > 0.0) {
       vec3 g = e * 0.6 + re * (0.10 + 0.8 * fres) + uCSun * sp * 0.2 * uLight.y;   // the beams' light in the pane, and what it mirrors
       g += uCRay * day * 0.12 * fres;
@@ -994,7 +994,7 @@ void main() {
       float d = abs(rr - uHoop.y);
       float first = step(mod(floor(uBar * 4.0 - uWave + 0.5) + float(i), 4.0), 0.5);
       float fade = exp(-zp * 0.02) * ss(8.0, 6.0, k + 1.0) * ss(0.35, 2.0, zp) * powerAt(zp)
-                 * (uLamps.y > 0.0 ? ss(uLamps.y * 0.8, uLamps.y * 1.3, zp) : 1.0);   // in the intro as far as the lamps are on
+                 * mix(ss(uLamps.y * 0.8, uLamps.y * 1.3, zp), 1.0, uLamps.w);   // in the intro as far as the lamps are on
       float w = (0.02 + 0.02 * first) * (1.0 + (0.6 + 2.2 * first) * open * (1.0 - uHoop.w)) + 0.05 * uHoop.w;
       float line = aline(d, w) * (1.0 - 0.55 * uHoop.w);
       float halo = exp(-d * (9.0 - 5.0 * uHoop.w)) * 0.12 + exp(-d * 2.2) * 0.02;
@@ -1179,6 +1179,13 @@ function num(x: number | null | undefined, or: number): number { return typeof x
 
 /** How far ahead of a steady pace the shove of a beat has us, `fb` through the beat. */
 function shoveAt(fb: number): number { return 1 - Math.pow(1 - fb, 3) - fb; }
+/**
+ * How far a count of the scene's own is from its place in the music: `due`, and that comes again every `period`.
+ * What must land on a beat or a bar is held to it: at once where nothing of it was on screen, else within the change.
+ */
+function astray(at: number, due: number, period: number): number { return at - due - period * Math.round((at - due) / period); }
+/** Of a glide `x` of the way through (smooth01), how much of what it began with is still to come, as a share of its length. */
+function restOf(x: number): number { return 0.5 - x + x * x * x - x * x * x * x / 2; }
 
 /** A step from cur to target; at once at an endless rate. */
 function toward(cur: number, target: number, rate: number, dt: number): number {
@@ -1360,7 +1367,7 @@ const ESCORT: Leap[] = [
   { dir: 1, z: 17, height: 9.6, size: 15, start: 0, from: 0 },
   { dir: -1, z: 21, height: -11.5, size: 17, start: 16, from: 0 },
   { dir: -1, z: 24, height: 13.5, size: 19, start: 32, from: 0 },
-  { dir: 1, z: 15, height: 8.2, size: 6, start: 3, from: 0 },
+  { dir: 1, z: 15, height: 8.2, size: 6, start: 4, from: 0 },
   { dir: 1, z: 19, height: -10.5, size: 14, start: 8, from: 2 },
   { dir: -1, z: 18, height: 10.2, size: 15, start: 24, from: 0 },
   { dir: 1, z: 27, height: 15, size: 20, start: 40, from: 2 },
@@ -1617,7 +1624,7 @@ export class LogoTunnel implements Scene {
     uBend: { value: new THREE.Vector2() },
     uWalls: { value: new THREE.Vector2(-NOWHERE, NOWHERE) },
     uGlass: { value: new THREE.Vector4() },
-    uLamps: { value: new THREE.Vector3(1, 0, 1) },
+    uLamps: { value: new THREE.Vector4(1, 2.4, 0.7, 1) },
     uHoop: { value: new THREE.Vector4(HOOP, 2.6, 1, 0) },
     uLight: { value: new THREE.Vector4(1, 1, 0, 1) },
     uFlash: { value: new THREE.Vector3() },
@@ -1644,6 +1651,8 @@ export class LogoTunnel implements Scene {
   private before: Look = Object.assign({}, GROOVE);
   private age = 1;          // 0..1 of that way
   private beats = 1;        // and how many beats it takes
+  private goal = 0;         // the pace the chapter itself has
+  private settle = 0;       // beats left until what the scene counts itself must stand in its place in the music again
   private chapter: Chapter | null = null;
   private heard = 0;        // the story's beatsIn on the last frame
   private inn = 0;          // how far into the chapter the show is, and its p: a loop of the DJ's does not take them back
@@ -1666,6 +1675,7 @@ export class LogoTunnel implements Scene {
   private stroke = 0;       // the whales' tail beats
   private fishBy = 0;       // how far we have drifted past the schools
   private crossed = 0;      // crossings made by the ones far ahead
+  private company = 0;      // the drops so far, as the whales count them: gliding
   private leaping = 0;      // beats since the leaping began
   private behind = 0;       // how far the pod has fallen behind us
   // smoothed state
@@ -1741,7 +1751,7 @@ export class LogoTunnel implements Scene {
   resize(_w: number, _h: number): void { /* uRes is shared */ }
 
   /** The look of this frame: the story's, or on its way there from what was on screen when the chapter changed. */
-  private tell(s: Readonly<Story>, inBar: number, dBeat: number): Look {
+  private tell(s: Readonly<Story>, inBar: number, dBeat: number, count: number): Look {
     const now = this.look, inn = Math.max(0, num(s.beatsIn, 0)), p = clamp01(s.p);
     const other = s.chapter !== this.chapter;
     const gap = inn - this.heard - dBeat;
@@ -1759,8 +1769,16 @@ export class LogoTunnel implements Scene {
       // walked into at its start it comes over in its own time; cued into the middle of it, it is there in two beats
       const cued = inn > 1.5;
       this.beats = Math.min(GLIDE[s.chapter] || 4, cued ? 2 : 99);
-      if (now.pod <= 0.01) this.swimBy = cued && s.chapter === 'breakdown' ? inn : 0;
-      if (now.escort <= 0.01) this.leaping = cued && s.chapter === 'peak' ? inn + 16 : 0;   // (counted from the drop)
+      this.settle = Math.max(this.beats, 2);
+    }
+    // The whales are where this beat of the story has them, however we came to it (unless they are on screen already): the
+    // pod counts from the breakdown's first beat, the leaps from the drop's, on its bar lines
+    if (this.fresh || other || this.age === 0) {
+      if (this.fresh || now.pod <= 0.01) this.swimBy = (s.chapter === 'breakdown' ? inn : 0) - dBeat;
+      if (this.fresh || now.escort <= 0.01) {
+        const since = s.chapter === 'drop' ? inn : s.chapter === 'peak' ? inn + 16 : 0;
+        this.leaping = since - astray(since, count, 4) - dBeat;
+      }
     }
     if (this.fresh) this.sinceDrop = 1e3;
     this.sinceDrop = s.chapter === 'drop' && (other || this.fresh) ? inn : Math.min(1e3, this.sinceDrop + dBeat);
@@ -1768,6 +1786,7 @@ export class LogoTunnel implements Scene {
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
     const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
+    this.goal = target.pace;
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
     if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
@@ -1792,10 +1811,10 @@ export class LogoTunnel implements Scene {
     const bpm = Math.max(60, Math.min(200, (a as { bpm?: number }).bpm || 120));
     const clock = num((a as { beatPos?: number }).beatPos, 0);
     const count = num((a as { beatIndex?: number }).beatIndex, Math.floor(clock)) + fb;
-    // Another visit (its clock ran back, or stood still for more than a second): as if it had never been shown
-    if (t < this.lastT - 1e-3 || t > this.lastT + 1.2) this.fresh = true;
+    // Another visit (its clock ran back: it counts from 0 on each): as if it had never been shown
+    if (t < this.lastT - 1e-3) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.swimBy = this.behind = this.leaping = this.fishBy = this.stroke = this.crossed = 0; this.dist = this.start; this.wake.clear(); }
+    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.behind = this.settle = this.fishBy = this.stroke = this.crossed = 0; this.dist = this.start; this.wake.clear(); }
     const fresh = this.fresh;
     // beats gone by since the last frame; where the clock itself jumped (a cue, a correction) what the tempo says
     let dBeat = clock - this.lastBeat;
@@ -1807,8 +1826,13 @@ export class LogoTunnel implements Scene {
     this.lastPush = push;
 
     // --- the story ---
-    const L = this.tell(s, inBar, dBeat);
+    const L = this.tell(s, inBar, dBeat, count);
     this.fresh = false;
+    // the share of what is astray that is made up in this frame: all of it by the end of a change, or of two beats after
+    // the clock itself jumped; else soon, for the clock's own small corrections
+    if (!runs && !fresh) this.settle = Math.max(this.settle, 2);
+    const mend = Math.min(1, this.settle > 0 ? dBeat / this.settle : dBeat * 2);
+    this.settle = Math.max(0, this.settle - dBeat);
     const since = this.sinceDrop * 60 / bpm;
     const bang = since < 1.5 ? Math.exp(-since * since / 0.0125) : 0;   // full for a few frames, then gone
     this.bloom = L.bloom * (1 - 0.7 * bang);
@@ -1838,15 +1862,16 @@ export class LogoTunnel implements Scene {
     const lunge = drop ? LUNGE * e * e : 0;         // on a drop the camera is hurled forward (fast from the kick)
 
     // --- the way: so many segments a beat, with a shove from each beat ---
-    // Steady in the groove the ribs pass on the beat: what is off is made up unseen.
+    // In a chapter of an even pace (the groove, the groove after the drop) the ribs pass on the beat and the gates on the
+    // bar's: what the way will be off by when the change is over is made up on the way there, and nobody sees it.
     const kickIn = clamp01(L.shove * Math.min(1, int * 1.2));
     let step = Math.max(0, L.pace) * Math.max(0, dBeat + kickIn * dPush);
-    const P = Math.round(L.pace);
-    if (P >= 1 && Math.abs(L.pace - P) < 0.01) {
-      const due = P * (count + kickIn * push);
-      let off = this.dist + step - due;
-      off -= GATE * Math.round(off / GATE);
-      step -= Math.max(-0.4 * step, Math.min(0.4 * step, off * (1 - Math.exp(-dt * 0.8))));
+    const P = this.goal;
+    if (P >= 1 && P === Math.round(P)) {
+      const ahead = (this.before.pace - P) * this.beats * restOf(this.age);
+      const off = astray(this.dist + step - L.pace * kickIn * push + ahead, P * count, GATE);
+      if (fresh) this.dist -= off;
+      else step -= Math.max(-0.6 * step, Math.min(0.6 * step, off * mend));
     }
     this.dist += step;
     const camZ = this.dist * SEG - lunge;
@@ -1991,8 +2016,10 @@ export class LogoTunnel implements Scene {
 
     // --- the look's plain numbers ---
     u.uGlass.value.set(clamp01(L.glass), clamp01(L.crack) * inside, L.sea * clamp01(L.glass) * inside, L.windows > 0.001 ? clamp01(L.windows * 6) * inside : 0);
-    const lit = 1 / mix(1 / 46, 1 / 2.4, clamp01(L.banks)); // its size on screen grows by even steps, to the frame's corners
-    u.uLamps.value.set(L.lamps, L.banks > 0.9995 ? 0 : lit, L.banks > 0.9995 ? 1e-3 : 0.4 + lit * 0.12);
+    // the lamps' front: its size on screen grows by even steps, to the frame's corners; over the last of them the nearest
+    // lamps come on too and its flare dies away, so nothing is switched when they are all on
+    const on = clamp01(L.banks), lit = 1 / mix(1 / 46, 1 / 2.4, on);
+    u.uLamps.value.set(L.lamps, lit, 0.4 + lit * 0.12, smooth01((on - 0.88) / 0.12));
     u.uHoop.value.set(HOOP, L.ringR, L.ring, clamp01(L.soft));
     u.uLight.value.set(L.sunSize, L.sun, L.mouth * inside, L.portal);
     u.uFlash.value.set(bang * 1.6, L.face, L.dust);
@@ -2011,19 +2038,23 @@ export class LogoTunnel implements Scene {
     u.uMoteIn.value = L.moteIn;
     u.uBurst.value.set(Math.min(since, 5), Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5));
 
-    this.swim(s, L, dBeat, bpm, t, bend);
+    this.swim(s, L, dBeat, bpm, t, bend, count, mend, fresh);
     u.uWake.value = L.wake * (1 - 0.5 * down);
     this.wake.update(this.m4b, u.uLogoPos.value, size, bend, step * SEG);
   }
 
   /** The whales: where each is, how it beats its tail, how much of it is there. */
-  private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2): void {
-    const drops = num(s.drops, 0) + L.more, song = clamp01(num(s.vocal, 0));
+  private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2, count: number, mend: number, fresh: boolean): void {
+    // (the ones a drop brings come over three beats: a deck may jump past a drop)
+    const had = num(s.drops, 0);
+    this.company = fresh ? had : this.company + Math.max(-dBeat / 3, Math.min(dBeat / 3, had - this.company));
+    const drops = this.company + L.more, song = clamp01(num(s.vocal, 0));
     // (a new breakdown called the pod anew, and a new drop the leapers: tell); in the build the pod falls behind us
     if (L.pod <= 0.01) this.behind = 0;
     this.swimBy = (this.swimBy + dBeat) % (ROUND * 64);
     this.behind += dBeat * 7 * L.rush;
-    this.leaping = (this.leaping + dBeat) % (LEAPS * 64);
+    const late = astray(this.leaping + dBeat, count, 4) * mend;
+    this.leaping = (this.leaping + dBeat - Math.max(-0.6 * dBeat, Math.min(0.6 * dBeat, late))) % (LEAPS * 64);
     this.crossed = (this.crossed + dBeat / 110) % 1;
     this.fishBy = (this.fishBy + dBeat * 2 * Math.max(0.35, L.pace)) % 74;
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.4, clamp01(L.escort - L.ahead + L.rush))) % (Math.PI * 4);
