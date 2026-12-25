@@ -1969,10 +1969,10 @@ export class LogoTunnel implements Scene {
     // end, on beats of its own: in a DJ's loop the bar jumps back, and the logo must not.
     this.figureAt += dBeat;
     if (fresh) this.figure = 0;
-    else if (inBar < this.lastBar && inBar < 0.5 && (!this.figure || this.figureAt > 3.9)) {
+    else if (inBar < this.lastBar && inBar < 0.5 && (!this.figure || this.figureAt > 3.7)) {
       const bar = Math.round((count - inBar) / 4), four = ((bar % 4) + 4) % 4;
       this.figure = L.roll > 0.5 ? (four % 2 ? 2 : 1) : L.turn > 0.5 && ((bar % 8) + 8) % 8 === 7 ? 3 : 0;
-      this.figureAt = inBar;
+      this.figureAt = 0;
       this.side = four === 1 ? 1 : -1;
     }
     this.lastBar = inBar;

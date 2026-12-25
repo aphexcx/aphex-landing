@@ -841,13 +841,15 @@ function looped(c: Chapter, from: number, out: number, len: number, passes: numb
     const beat = i / FINE, over = Math.max(0, beat - (out - from)), again = Math.min(passes - 1, Math.ceil(over / len - 1e-9));
     const pos = from + beat - again * len;                             // where the deck stands, in beats of the chapter
     const f = at(bpm, beat, dt, { story: told(c, pos, c === 'drop' ? 16 : long, { toDrop: null }) });
-    f.audio = Object.assign(shifted(bpm, 512 + beat, 64 + pos, dt), { beatPhase: pos - Math.floor(pos) });
+    // (a roll, a loop that is no whole beat long: the beat runs on through it, and the index is what is nearest to the deck's)
+    const run = Math.floor(beat + 1e-9), count = len < 1 ? 64 + run - Math.round(beat - pos) + beat - run : 64 + pos;
+    f.audio = Object.assign(shifted(bpm, 512 + beat, count, dt), { beatPhase: count - Math.floor(count + 1e-9) });
     s.update(f);
     see(s, beat, pos, again > 0 && again < passes - 1 || (again > 0 && over < turns));
   }
 }
 const LOOPS: Array<[number, number]> = [];                             // [the beat it ends on, its length]
-for (const out of [1, 2, 5, 10, 14]) for (const len of [1, 2, 4]) if (len <= out) LOOPS.push([out, len]);
+for (const out of [1, 2, 5, 10, 14]) for (const len of [0.25, 0.5, 0.75, 1, 2, 4]) if (len <= out) LOOPS.push([out, len]);
 
 test('Logo Tunnel, a deck\'s loop: the way flies on at the pace of the place that is held, and does not surge when he lets go', function () {
   const bad: string[] = [];
