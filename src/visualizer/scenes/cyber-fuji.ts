@@ -179,7 +179,7 @@ export function gather(h: Float32Array): Float32Array {
 export interface Mountain {
   height: Float32Array;     // N x N, world units
   surf: THREE.DataTexture;  // normal x, normal z, how hollow the ground is, the veins (where water would gather)
-  lava: THREE.DataTexture;  // the rivers: how deep in one, how far down it (0 at its spring, 1 at the shore)
+  lava: THREE.DataTexture;  // the rivers: how deep in one, how far down it (0 at its spring, 1 at the shore), the vent's; a: the far side's
   vol: THREE.Data3DTexture; // a tiling cloud of noise: soft in r, billows in g
 }
 let baked: Mountain | null = null;
@@ -224,13 +224,13 @@ export function mountain(): Mountain {
   }
   for (let i = 0; i < 3; i++) runs.push({ x: VENT[0] + (i - 1) * 0.8, z: VENT[1] + 1.2, dx: 0.5 + 0.25 * i, dz: 0.8, far: 0, w: 0.2, vent: 1, aim: 0.55 + 0.24 * i, kids: 1 });
   const step = 0.09, scale = NL / SPAN;
-  let behind = 8; // and on the side that only the way round it shows (ringOf), after all the others: those stay as they were
+  let behind = 8; // and on the far side, which only the way round it shows (ringOf): in a channel of their own, lit only there
   while (runs.length || behind) {
     if (!runs.length) {
       const a = Math.PI + (--behind - 3.5) * 0.3;
       runs.push({ x: Math.sin(a) * RIM * 1.05, z: Math.cos(a) * RIM * 1.05, dx: Math.sin(a), dz: Math.cos(a), far: 0, w: 0.17 + 0.15 * R(), vent: 0, aim: a, kids: 2 });
     }
-    const c = runs.pop() as Run;
+    const c = runs.pop() as Run, far = behind < 8;
     let next = 5 + 9 * R();
     for (let i = 0; i < 900; i++) {
       const e = 0.35;
@@ -252,7 +252,9 @@ export function mountain(): Mountain {
         for (let u = Math.max(0, Math.floor(cu) - rr); u <= Math.min(NL - 1, Math.floor(cu) + rr); u++) {
           const ex = (u + 0.5 - cu) / scale, ez = (v + 0.5 - cv) / scale, g = Math.exp(-(ex * ex + ez * ez) / (w * w)) * 255;
           const k = (v * NL + u) * 4;
-          if (g > riv[k]) { riv[k] = g; riv[k + 1] = Math.round(path * 255); riv[k + 2] = c.vent * 255; }
+          if (far) {
+            if (g > riv[k + 3]) { riv[k + 3] = g; if (!riv[k]) riv[k + 1] = Math.round(path * 255); }
+          } else if (g > riv[k]) { riv[k] = g; riv[k + 1] = Math.round(path * 255); riv[k + 2] = c.vent * 255; }
         }
       }
       if (c.far > next && c.kids > 0) {
@@ -622,6 +624,7 @@ void main() {
 
   // ---- cracks of light climbing the worn gullies ----
   vec4 r = texture2D(tLava, uv);
+  r.x = max(r.x, r.w * uRound.x);
   float vent = mix(1.0, uCrack.z, step(0.5, r.z));
   if (uCrack.y > 0.003) {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
@@ -645,6 +648,7 @@ void main() {
     col += hot(t) * 1.15;
     // the light it throws on the ground beside it: its own map, blurred
     vec4 g = textureLod(tLava, uv, 4.5);
+    g.x += g.w * uRound.x;
     col += (uWarm * 1.3) * (alb * 3.0 + 0.05) * g.x * fall(uLava.x + 0.1, uLava.x - 0.1, g.y / max(g.x * 1.2, 0.05) * 0.5) * uLava.y * (1.1 + 0.8 * slug);
   }
   // ---- seen from all round, the burning lake eats into the foot: bays and spits, no round edge ----

@@ -941,10 +941,10 @@ test('the rivers start at the crater, reach the shore, and run on every side the
     return on;
   };
   const sides = function (on: number[]): number { return [[-80, -48], [-48, -16], [-16, 16], [16, 48], [48, 80]].filter(function (s) { return on.some(function (a) { return a >= s[0] && a <= s[1]; }); }).length; };
-  // and round the back, which the way round it shows: no third of it is dark
+  // and round the back, which the way round it shows: no third of it is dark. In a channel of their own: only there are they lit
   for (const r of [12, 24, 40]) for (const from of [80, 147, 213]) {
     let on = 0;
-    for (let a = from; a < from + 67; a++) { const x = Math.sin(a * Math.PI / 180) * r, z = Math.cos(a * Math.PI / 180) * r; if (d[(Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)) * 4] > 90) on++; }
+    for (let a = from; a < from + 67; a++) { const x = Math.sin(a * Math.PI / 180) * r, z = Math.cos(a * Math.PI / 180) * r; if (d[(Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)) * 4 + 3] > 90) on++; }
     assert.ok(on >= 2, 'behind, at ' + r + ', from ' + from + ' degrees: ' + on);
   }
   for (const r of [12, 24, 40]) { const on = ring(r); assert.ok(sides(on) >= 4, 'at ' + r + ': ' + on); assert.ok(on.length < 100, 'rivers, not a sheet, at ' + r + ': ' + on.length); }
