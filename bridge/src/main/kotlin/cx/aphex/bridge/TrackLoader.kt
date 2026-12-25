@@ -30,20 +30,34 @@ class TrackLoader<R>(
     private val say: (String) -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger("tracks")
-    private val held = HashMap<Int, R?>()
-    private val found = HashMap<Int, LoadedTrack<R>>()
+
+    /** What a deck's own status says it holds, and since when. */
+    private class Held<R>(val ref: R?, val since: Long)
+    private val held = HashMap<Int, Held<R>>()
+
+    /** What beat-link told last of a deck. It tells it once, and maybe late: it stays, also while the deck holds another. */
+    private val told = HashMap<Int, LoadedTrack<R>>()
+
+    /** The track whose data is asked for and sent: always the one the deck holds. */
+    private val onDeck = HashMap<Int, LoadedTrack<R>>()
     private val workers = Executors.newCachedThreadPool { Thread(it, "track data").apply { isDaemon = true } }
 
-    /** What the deck itself says it holds; null: nothing, or a track without a name. */
+    /** What the deck itself said at `at` that it holds; null: nothing, or a track without a name. */
     @Synchronized
-    fun holds(number: Int, ref: R?) {
-        if (number in held && held[number] == ref) return
-        if (ref == null && held[number] != null) say("Deck $number is empty")
-        held[number] = ref
-        if (ref == null) found.remove(number) // the next stick may have another track under the same name
+    fun holds(number: Int, ref: R?, at: Long = System.nanoTime()) {
+        val before = held[number]
+        if (before != null && before.ref == ref) return
+        if (ref == null && before?.ref != null) say("Deck $number is empty")
+        held[number] = Held(ref, at)
+        onDeck.remove(number)
+        if (ref == null) told.remove(number) // the next stick may have another track under the same name
         hub.send(TrackFrame(number, ref?.let(name), null))
         askForData(number)
     }
+
+    /** When the deck first said that it holds this track; null: we have not heard that it does. */
+    @Synchronized
+    fun since(number: Int, ref: R?): Long? = held[number]?.takeIf { it.ref == ref }?.since
 
     /**
      * The track beat-link has found for a deck. That it has none (any more) is no news of the deck, whose own status says
@@ -51,25 +65,24 @@ class TrackLoader<R>(
      */
     @Synchronized
     fun deck(number: Int, track: LoadedTrack<R>?) {
-        if (found[number] == track) return
-        if (track == null) { found.remove(number); return }
-        found[number] = track
+        if (told[number] == track) return
+        if (track == null) { told.remove(number); return }
+        told[number] = track
         askForData(number)
     }
 
-    /** beat-link tells of a track once: one that the deck does not hold now is kept, it may be loaded again. */
     private fun askForData(number: Int) {
-        val track = found[number]?.takeIf { it.ref == held[number] }?.copy() ?: return
-        found[number] = track // one of its own for each load: what still runs for an earlier one ends
+        val track = told[number]?.takeIf { it.ref == held[number]?.ref }?.copy() ?: return
+        onDeck[number] = track // an object of its own each time: what still runs for an earlier one ends
         workers.execute { gather(number, track) }
     }
 
     /** We are off the network and know nothing of any deck. That is no news of them either: they may play on. */
     @Synchronized
-    fun clear() { held.clear(); found.clear() }
+    fun clear() { held.clear(); told.clear(); onDeck.clear() }
 
     @Synchronized
-    private fun stillThere(number: Int, track: LoadedTrack<R>) = found[number] === track && held[number] == track.ref
+    private fun stillThere(number: Int, track: LoadedTrack<R>) = onDeck[number] === track
 
     @Synchronized
     private fun sendIfStillThere(number: Int, track: LoadedTrack<R>, analysis: TrackAnalysis) {
