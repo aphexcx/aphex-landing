@@ -15,7 +15,7 @@ const DROP = start('drop'), OUTRO = start('outro');
 function led(beat: number, more: { mixer?: boolean; known?: boolean } = {}): Booth {
   const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign', 'C|nobody|167': 'blackhole' });
   const sec = more.known === false ? 12 : 9;
-  b.load(1, more.known === false ? null : track('A'), { playing: true, onAir: more.mixer === false ? null : true, ms: at(beat) - sec * 1000 });
+  b.load(1, more.known === false ? null : track('A'), { playing: true, onAir: more.mixer === false ? null : true, ms: at(Math.floor(beat)) + (beat % 1) * 60000 / TRACK.bpm - sec * 1000 });
   b.run(sec);
   assert.equal(b.calls.length, 1);
   return b;
@@ -149,6 +149,16 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     assert.deepEqual(tos(b), ['horizon'], 'not before its drop');
     b.beats(1);
     assert.deepEqual([tos(b), b.calls[1] && b.calls[1].drop], [['horizon', 'sign'], true]);
+  } },
+  { name: 'the same, just as the leading track goes into its peak: that is no matter of deck 2', from: DROP + 9.5, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 5) }); b.beats(4.5);
+    b.set(2, { onAir: false }); b.beats(1);
+    b.set(2, { playing: false }); b.run(0.4);
+    b.set(2, { ms: at(start('groove') + 5) }); b.run(0.3);
+    assert.equal(b.chapter(), 'peak');
+    b.set(2, { playing: true, onAir: true });
+    b.beats(5, function () { assert.ok(!b.a.onDrop && b.a.dropFlash < 0.5, 'a false drop'); });
+    assert.deepEqual(tos(b), ['horizon']);
   } },
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {

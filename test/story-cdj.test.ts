@@ -317,7 +317,13 @@ test('a roll in the middle of a chapter is followed: the last beats of a build c
     r.run(4 * BEAT / 1000);
     c.loop = [time(first('drop') - 4), time(first('drop') - 4 + len)];
     let turns = 0, was = 0;
-    r.each = function () { const s = r.director.cur.clock.story; assert.equal(s.chapter, 'build'); if (s.beatsIn < was - 0.5) turns++; was = s.beatsIn; };
+    r.each = function () {
+      const s = r.director.cur.clock.story, off = Math.abs(s.beatsIn - ((c.ms - ms(first('build'))) / BEAT));
+      assert.equal(s.chapter, 'build');
+      assert.ok(off < 0.3 || Math.abs(off - len) < 0.3 || Math.abs(off - 1) < 0.3, 'the story is with the deck (or a late packet, or a beat packet, ahead of its turn): off by ' + off);
+      if (s.beatsIn < was - 0.5) turns++;
+      was = s.beatsIn;
+    };
     r.run(14 * BEAT / 1000);
     assert.ok(turns >= 12 / len - 1, 'a loop of ' + len + ': it came round ' + turns + ' times');
   }
