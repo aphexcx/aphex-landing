@@ -3,10 +3,11 @@
 // during the round.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { COMPILE_WAIT, drawWhole, graphsOf, LOAD_WAIT, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
 import { Director } from '../src/visualizer/director';
-import { AT_REST, Frame, Kind, Scene } from '../src/visualizer/scene';
+import { AT_REST, Frame, Kind, Scene, updateShared } from '../src/visualizer/scene';
 import { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
 import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
 import { STORY_AT_REST } from '../src/visualizer/story';
@@ -410,17 +411,20 @@ for (const row of ENTRY_ROWS) {
   });
 }
 
-interface ShowRow { name: string; mode: 'setup' | 'show'; asked: boolean; ready: boolean; starts: boolean }
+interface ShowRow { name: string; mode: 'setup' | 'show'; asked: boolean; ready: boolean; lost?: boolean; now?: boolean; starts: boolean }
 const SHOW_ROWS: ShowRow[] = [
   { name: 'setup, nobody asked: it stays in setup', mode: 'setup', asked: false, ready: true, starts: false },
   { name: 'a click while the scenes are being made ready: not yet', mode: 'setup', asked: true, ready: false, starts: false },
   { name: 'that click, once they are ready: the show starts', mode: 'setup', asked: true, ready: true, starts: true },
   { name: 'a page already in the show (a recovery reload) stays in it', mode: 'show', asked: false, ready: false, starts: false },
   { name: 'the show never starts twice', mode: 'show', asked: true, ready: true, starts: false },
+  { name: 'a scene was lost, and the click waited for the scenes: not by itself', mode: 'setup', asked: true, ready: true, lost: true, starts: false },
+  { name: 'a scene was lost, and the click is made now', mode: 'setup', asked: true, ready: true, lost: true, now: true, starts: true },
+  { name: 'a click made now, before the scenes are ready: not yet', mode: 'setup', asked: true, ready: false, lost: true, now: true, starts: false },
 ];
 for (const row of SHOW_ROWS) {
   test('the show starts: ' + row.name, function () {
-    assert.equal(showStarts(row.mode, row.asked, row.ready), row.starts);
+    assert.equal(showStarts(row.mode, row.asked, row.ready, row.lost, row.now), row.starts);
   });
 }
 
@@ -575,3 +579,118 @@ test('warm-up: a restored GPU context makes every scene ready again and fetches 
   assert.deepEqual(r.drops, ['b']);
   assert.ok(r.w.done && a.calls === 1 && b.calls === 1);
 });
+
+// ---- A scene that is dropped takes no other with it
+// The director puts another show in the dropped one's place in the same step, and the round goes on and draws the next
+// scene with what the director holds: that must be whole by then. Played with the real director, as main.ts plays it.
+type On = 'locked by ?scene=' | 'on the screen' | 'not on the screen';
+interface DropRow { fails: number[]; how: 'files' | 'compile'; on: On; apart: boolean }
+const DROP_ROWS: DropRow[] = [];
+for (const how of ['files', 'compile'] as const) for (const on of ['locked by ?scene=', 'on the screen', 'not on the screen'] as On[]) {
+  for (const fails of [[0], [2], [4]]) DROP_ROWS.push({ fails, how, on, apart: false });
+  for (const fails of [[0, 1], [0, 4], [3, 4]]) for (const apart of [false, true]) DROP_ROWS.push({ fails, how, on, apart });
+}
+for (const row of DROP_ROWS) {
+  const what = 'scene ' + row.fails.map(function (i) { return i + 1; }).join(' and ') + ' of 5' + (row.fails.length > 1 ? (row.apart ? ', one after the other' : ', at once') : '');
+  test('warm-up: a scene that is dropped (' + (row.how === 'files' ? 'its files' : 'its shaders') + '; ' + row.on + ') takes no other with it: ' + what, async function () {
+    for (let seed = 1; seed <= 6; seed++) await withRandomAsync(seed, async function () {
+      const drawn: string[] = [];
+      const made = ['a', 'b', 'c', 'd', 'e'].map(function (n, i) {
+        const f = row.fails.includes(i) ? withFiles(n) : { s: scene(n), come: function () { /* */ }, fail: function () { /* */ } };
+        f.s.update = function (fr: Frame) {
+          assert.ok(fr.audio && fr.audio.bpm === 124 && fr.colors && fr.story, n + ' is drawn with a whole frame');
+          for (const k of ['t', 'beats', 'travel', 'dt', 'exit', 'arrive'] as const) assert.ok(Number.isFinite(fr[k]), n + ': ' + k);
+          drawn.push(n);
+        };
+        return f;
+      });
+      const list = made.map(function (m) { return m.s; }), failing = row.fails.map(function (i) { return list[i].name; });
+      const d = new Director(list, 0, seed);
+      d.open = false;
+      const w = new Warmup(d), a = Object.assign(audioFrame(), { onDrop: false }), drops: string[] = [];
+      const on = row.on === 'not on the screen' ? list[row.fails[0] === 2 ? 1 : 2] : list[row.fails[0]];
+      if (row.on === 'on the screen') d.handOver(on.name, a); else d.lock(on, true);
+      const step = async function (t: number): Promise<void> {
+        a.time = t; a.beatPos = 20.5 + t * 124 / 60;
+        d.update(a);
+        assert.equal(d.alive, true);
+        w.step(t, {
+          compile: function (s) { if (row.how === 'compile' && failing.includes(s.name)) throw new Error('no'); if (d.cur.scene !== s) s.enter(); },
+          compiled: function () { return true; },
+          draw: function (s) { // main.ts, the stage's draw
+            const c = d.cur, p = d.prev, f = c.scene === s ? c.frame : p && p.scene === s ? p.frame : warmFrame(c.frame);
+            updateShared(f); s.update(f); return true;
+          },
+          shared: function () { assert.ok(d.cur.frame.audio, 'the page\'s own passes too'); },
+          drop: function (s) { drops.push(s.name); d.markBroken(s, a); },
+        });
+        await Promise.resolve(); await Promise.resolve();
+      };
+      await step(12);
+      await step(12.02);
+      const end = function (i: number): void { if (row.how === 'files') made[i].fail(); else made[i].come(); }; // (come: its shaders are tried only then)
+      end(row.fails[0]);
+      if (!row.apart) row.fails.slice(1).forEach(end);
+      for (let i = 2; i < 12; i++) { await Promise.resolve(); await Promise.resolve(); await step(12 + i * 0.02); if (row.apart && i === 2) row.fails.slice(1).forEach(end); }
+      assert.ok(w.done);
+      assert.deepEqual(drops.slice().sort(), failing, 'they alone are dropped');
+      assert.equal(w.ready, 5 - failing.length);
+      assert.deepEqual(drawn.slice().sort(), list.map(function (s) { return s.name; }).filter(function (n) { return !failing.includes(n); }), 'each of the others drawn once');
+      assert.ok(!failing.includes(d.cur.scene.name) && (d.locked === null || !failing.includes(d.locked.name)), 'and the show opens on one that plays');
+    });
+  });
+}
+async function withRandomAsync(seed: number, fn: () => Promise<void>): Promise<void> {
+  const was = Math.random;
+  let x = seed >>> 0;
+  Math.random = function () { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+  try { await fn(); } finally { Math.random = was; }
+}
+
+// ---- A start asked for while the scenes are made ready, and a scene is lost: the opening page says so first
+// The page's own lines (main.ts): what a click does, and what a frame does after its draw.
+const MAIN = readFileSync('src/visualizer/main.ts', 'utf8');
+function ofMain(re: RegExp, what: string): string {
+  const m = re.exec(MAIN);
+  assert.ok(m, what + ': not in main.ts as this test knows it; update this test with it');
+  return m![1].replace(/\): (void|boolean) \{/g, ') {').replace(/(\w): boolean/g, '$1');
+}
+interface Opening { click(): void; frame(): void; shows(): string }
+/** The opening page on this round: shows() is what it says, or 'THE SHOW'. */
+function opening(w: Warmup): Opening {
+  const start = ofMain(/\n(  let asked = false;[\s\S]*?\n  function startShow\([\s\S]*?\n  \}\n)/, 'the start');
+  const click = ofMain(/\n    if \(e\.mode === 'show' && mode === 'setup'\) \{ (.*) \}\n/, 'a click in setup');
+  const frame = ofMain(/\n    try \{ (startShow\([^)]*\);) introFades\(\); \} catch/, 'the start in the frame loop');
+  const make = new Function('showStarts', 'readyText', 'stage', 'let mode = "setup";\nfunction enterShow() { mode = "show"; }\n' + start +
+    '\nreturn { click() { if (mode === "setup") { ' + click + ' } }, frame() { ' + frame + ' }, shows() { return mode === "show" ? "THE SHOW" : readyText(stage.readiness(), asked); } };');
+  return make(showStarts, readyText, { readiness: function () { return w; } }) as Opening;
+}
+interface OpenRow { name: string; click: 'while loading' | 'when ready' | 'both'; lost: 'files' | 'shader' | null; /** What the page says or shows once the round is done, and after one more click. */ then: string; after: string }
+const SAYS = { files: '2 scenes ready · WILL NOT PLAY: b (its files could not be had) · reload the page to try again', shader: '2 scenes ready · WILL NOT PLAY: b (it would not run) · reload the page to try again' };
+const OPEN_ROWS: OpenRow[] = [
+  { name: 'nothing lost, a click while loading: the show starts by itself', click: 'while loading', lost: null, then: 'THE SHOW', after: 'THE SHOW' },
+  { name: 'nothing lost, no click yet: the page waits for one', click: 'when ready', lost: null, then: '3 scenes ready', after: 'THE SHOW' },
+  { name: 'files lost, a click while loading: it is said, and the next click starts the show', click: 'while loading', lost: 'files', then: SAYS.files, after: 'THE SHOW' },
+  { name: 'files lost, many clicks while loading: the same', click: 'both', lost: 'files', then: SAYS.files, after: 'THE SHOW' },
+  { name: 'files lost, no click yet: it is said, and the first click starts the show', click: 'when ready', lost: 'files', then: SAYS.files, after: 'THE SHOW' },
+  { name: 'a shader that would not run, a click while loading: it is said, and the next click starts the show', click: 'while loading', lost: 'shader', then: SAYS.shader, after: 'THE SHOW' },
+];
+for (const row of OPEN_ROWS) {
+  test('the opening page: ' + row.name, async function () {
+    const b = withFiles('b'), w = new Warmup({ scenes: [scene('a'), b.s, scene('c')] }), page = opening(w), seen: string[] = [];
+    const gpu: WarmGpu = { compile: function () { /* */ }, compiled: function () { return true; }, draw: function (s) { return !(row.lost === 'shader' && s === b.s); }, shared: function () { /* */ }, drop: function () { /* */ } };
+    let t = 0;
+    const frames = async function (n: number): Promise<void> { for (let i = 0; i < n; i++) { w.step(t += 1 / 60, gpu); page.frame(); seen.push(page.shows()); await Promise.resolve(); await Promise.resolve(); } };
+    await frames(3);
+    if (row.click !== 'when ready') page.click();
+    if (row.click === 'both') { await frames(1); page.click(); }
+    assert.ok(page.shows().startsWith('getting scenes ready'), 'no show before the scenes are ready');
+    if (row.lost === 'files') b.fail(); else b.come();
+    await frames(400);
+    assert.ok(w.done);
+    assert.equal(page.shows(), row.then);
+    if (row.lost) assert.ok(!seen.includes('THE SHOW'), 'it waits for the next click');
+    page.click();
+    assert.equal(page.shows(), row.after);
+  });
+}

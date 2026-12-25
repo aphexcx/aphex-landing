@@ -459,6 +459,7 @@ export class Director {
     this.shownNow(s);
     this.nextPalette();
     this.settle(slot);
+    this.fill(slot, a, 'in'); // whole at once: this frame may still draw with it (the warm-up's round goes on)
   }
 
   markBroken(s: Scene, a: AudioFrame): void {
