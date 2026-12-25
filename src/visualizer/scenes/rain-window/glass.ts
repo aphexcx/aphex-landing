@@ -536,18 +536,20 @@ void main() {
     // it stands in the room, from the glass down to the picture: how far off its middle we look past it, and how far up it (0 the picture, 1 the glass)
     vec3 v = unit(d), b = normalize(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
     float sn = max(length(n), 0.05), side = dot(o, n) / (sn * uBeam.w), x = (dot(b, o) - dot(v, b) * dot(v, o)) / (sn * sn) * -b.z / uBeam.z;
-    // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
-    float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
-    float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
-    float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = clamp((2.6 - x) / 1.8, 0.0, 1.0);
-    // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
-    beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up * up;
+    if (abs(side) < 1.7 && x > 0.0 && x < 2.6) {
+      // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
+      float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
+      float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
+      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.8, 1.0);
+      // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
+      beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up * up;
+    }
   }
   // and the dust itself: specks that drift through the light, seen only in it
   s *= dust;
   if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
   if (beam > 0.02) beam += min(beam, 0.8) * 6.0 * (motes(d, 7.4, 61.0) + motes(d, 6.1, 17.0));
-  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + mix(uSunC, vec3(lum(uSunC)), 0.30) * beam * 0.25) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
+  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + mix(uSunC, vec3(lum(uSunC)), 0.14) * beam * 0.24) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
 /** Uniforms the glass shares with what stands in the room (the sun through it lies on the sill): goes with the GLASS shader text. */
 export interface GlassUniforms { [name: string]: THREE.IUniform; uGlass: { value: THREE.Vector4 }; uWord: { value: THREE.Vector4 }; uGlassWarm: { value: THREE.Vector4 }; uGlassWet: { value: THREE.Vector4 } }
@@ -616,6 +618,7 @@ export class Glass implements Part {
   private dropGeo = quads(1500, { aDrop: 4, aHow: 4 });
   private wipeGeo = quads(8192, { aSeg: 4, aHow: 2 });
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private uLamps: THREE.IUniform;
   cracks: THREE.Mesh;
   shards: THREE.Mesh;
   room: THREE.Object3D[];
@@ -624,6 +627,7 @@ export class Glass implements Part {
   /** `view`: the picture outside; `camera`: the room's. */
   constructor(kit: Kit, view: THREE.Texture, private camera: THREE.Camera) {
     const g = this.uniforms, uView = { value: view };
+    this.uLamps = kit.shared.uLamps;
     g.uFilm.value = this.film.texture; g.uGlassDrops.value = this.fine.texture; g.uGlassWhose.value = this.whose.texture;
     this.dropPass = alone(mesh(this.dropGeo, mat(kit, DROP_VS, DROP_FS, { uShake: this.uShake, uLens: this.uLens }, ADD)));
     // the fine rain, and the mist's own beads
@@ -714,7 +718,7 @@ export class Glass implements Part {
     pass(this.film, this.filmPass, this.flat, false);
     pass(this.drops, this.dropPass, this.camera, true);
     if (this.cracks.visible) pass(this.broken, this.brokenPass, this.camera, true);
-    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); pass(this.lamps, this.lampsPass, this.flat, false); }
+    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); if (this.uLamps.value > 0.01) pass(this.lamps, this.lampsPass, this.flat, false); }
     pass(this.hazy, this.hazyPass, this.flat, false);
     pass(this.rays[0], this.sourcePass, this.flat, false);
     pass(this.rays[1], this.smears[0], this.flat, false);
