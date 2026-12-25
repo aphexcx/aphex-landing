@@ -23,7 +23,7 @@ const OUTRO = first('outro'), DROP = first('drop');
 
 const NAMES = ['Horizon', 'Sign', 'Black Hole', 'Lattice', 'Nixie'];
 /** One frame of the page, as far as a hint goes. */
-interface Seen { t: number; beat: number; what: string; level: number; own: HintFrame['own'] | null; on: string; mix: number; leaves: string; exit: number }
+interface Seen { t: number; beat: number; what: string; level: number; told: number; own: HintFrame['own'] | null; on: string; mix: number; leaves: string; exit: number }
 
 /** The page but for its pictures: the made-up booth, the real decks, director and hints. Every scene has a hint that only counts. */
 class Page extends Booth {
@@ -43,7 +43,7 @@ class Page extends Booth {
     d.update(this.a, this.lead);
     this.hints.update(this.a, this.decks.coming, this.decks.leaving, d, d.cur.frame.colors);
     const n = this.hints.now;
-    this.seen.push({ t: this.t, beat: this.a.beatPos, what: n ? n.scene.name + ' ' + n.frame.side : '', level: n ? n.frame.level : 0, own: n ? n.frame.own : null, on: d.cur.scene.name, mix: d.mix, leaves: d.prev ? d.prev.scene.name : '', exit: d.prev ? d.prev.frame.exit : 0 });
+    this.seen.push({ t: this.t, beat: this.a.beatPos, what: n ? n.scene.name + ' ' + n.frame.side : '', level: n ? n.frame.level * n.seen : 0, told: n ? n.frame.level : 0, own: n ? n.frame.own : null, on: d.cur.scene.name, mix: d.mix, leaves: d.prev ? d.prev.scene.name : '', exit: d.prev ? d.prev.frame.exit : 0 });
   }
   /** Every hint there was from frame `from` on, in order, once each. */
   shown(from = 0): string[] { return this.seen.slice(from).map(function (s) { return s.what; }).filter(function (w, i, all) { return w && w !== all.slice(0, i).reverse().filter(Boolean)[0]; }); }
@@ -60,9 +60,14 @@ class Page extends Booth {
       }
       // nothing comes or goes in one frame, but where the picture itself changes
       if (was && Math.abs(s.mix - was.mix) < 0.1 && Math.abs(s.exit - was.exit) < 0.1) assert.ok(Math.abs(s.level - was.level) < 0.03 + 2.1 * Math.max(Math.abs(s.mix - was.mix), Math.abs(s.exit - was.exit)), was.what + ' ' + was.level.toFixed(2) + ' to ' + s.what + ' ' + s.level.toFixed(2) + ' in one frame at ' + s.t.toFixed(1) + ' s');
+      // what a hint is told only ever goes one way: a coming one's level up, until it is called off, a leaving one's down from the whole
+      if (was && was.what === s.what && s.what.endsWith('leaving')) assert.ok(s.told <= was.told + 1e-9, 'a leaving one comes up again: ' + was.told + ' to ' + s.told);
+      if (s.what.endsWith('leaving') && (!was || was.what !== s.what) && !this.again) assert.ok(s.told > 0.99, 'it begins whole: ' + s.told);
       was = s;
     }
   }
+  /** (a row in which a hint goes out of the picture and is there again) */
+  again = false;
 }
 const on = { playing: true, onAir: true };
 /** Deck 1 plays track A from this beat, and has the screen; what was shown on the way there does not count. */
@@ -156,7 +161,12 @@ const EVENINGS: Evening[] = [
     for (let i = 0; i < 6; i++) { p.cue(1, DROP + 40); p.cue(2, 0); p.beats(32); } // (the made-up track is not that long)
     assert.ok(p.seen.slice(n).every(function (s) { return s.level === 1; }));
   } },
-  { name: 'the hand-over is taken back: the old scene is there again, no hint of it, and the other\'s fades', shown: ['Sign coming', 'Horizon leaving', 'Sign leaving'], from: OUTRO - 20, run: function (p) {
+  { name: 'the hand-over is called off in the middle of the change: it runs back, and the old scene has no hint over itself', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(33);
+    p.set(2, { onAir: false }); p.beats(40);
+    assert.deepEqual([p.director.cur.scene.name, p.what], ['Horizon', '']);
+  } },
+  { name: 'the new track is pulled out soon after the change, and he goes back to the old one', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming', 'Sign leaving'], from: OUTRO - 20, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(41);
     assert.equal(p.director.cur.scene.name, 'Sign');
     p.beats(5);
@@ -170,6 +180,42 @@ const EVENINGS: Evening[] = [
     assert.equal(p.what, 'Black Hole coming');
     p.set(3, { onAir: false }); p.run(RELEASE_SEC + 0.1); p.beats(20);
     assert.equal(p.what, '', 'what was over is over');
+  } },
+  { name: 'the old track is cut on its fader and brought back, again and again: it is not coming, and its hint only falls', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
+    for (const sec of [1.5, 3, 4]) { p.set(1, { onAir: false }); p.run(sec); p.set(1, { onAir: true }); p.beats(6); }
+    p.cue(1, OUTRO); p.beats(40);
+    assert.equal(p.director.cur.scene.name, 'Sign');
+    assert.ok(p.seen.slice(-60).every(function (s) { return s.what !== 'Horizon coming'; }));
+  } },
+  { name: 'he goes back to the old track (MASTER on it again): then it is coming', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
+    p.set(1, { onAir: false }); p.run(3); p.beats(30);
+    p.cue(1, 40); p.set(1, { onAir: true, master: true }); p.beats(24);
+  } },
+  { name: 'the network drops out for a moment after the change: the same', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(46);
+    p.alive = false; p.run(1.5); p.alive = true; p.beats(30);
+  } },
+  { name: 'a third deck comes on as the lead passes: its hint has the turn, and the old one\'s is not made up for later', shown: ['Sign coming', 'Black Hole coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(31);
+    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(50);
+    p.set(1, { playing: false }); p.beats(10);
+    p.set(3, { onAir: false }); p.beats(30);
+    assert.equal(p.director.cur.scene.name, 'Sign');
+  } },
+  { name: 'three decks: the hint and the scene are the tempo master\'s, whatever came on after it', shown: ['Sign coming', 'Black Hole coming', 'Sign coming', 'Black Hole coming'], from: OUTRO - 60, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(16);
+    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.beats(20);
+    assert.equal(p.what, 'Black Hole coming');
+    p.set(2, { master: true }); p.beats(60);
+    assert.equal(p.director.cur.scene.name, 'Sign');
+    p.set(3, { onAir: false }); p.beats(1);
+  } },
+  { name: 'the lead passes under a lock: when it lets go, the locked scene\'s hint is not made up for', shown: ['Sign coming'], from: OUTRO - 20, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(14);
+    p.director.lock(p.scenes[0], false); p.set(2, { master: true }); p.beats(40);
+    p.director.lock(null, false); p.director.jump(1, p.a); p.beats(20);
   } },
   { name: 'both tracks have the same scene: it does not hint over itself', shown: [], from: OUTRO - 20, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'horizon' }); }, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { master: true, ms: at(0) })); p.beats(70);
@@ -260,7 +306,7 @@ test('hints: the lengths are the ones agreed with the design', function () { ass
 test('hints: the opening page names a scene whose hint would not run, beside the ones that will not play', function () {
   const r = { done: true, ready: 23, dropped: 1, total: 24, fetching: [], left: ['X (it would not run)'] };
   assert.equal(readyText(r, false), '23 scenes ready · WILL NOT PLAY: X (it would not run) · reload the page to try again');
-  assert.equal(readyText(Object.assign({ silent: ['Sign', 'Nixie'] }, r, { left: [] }), false), '23 scenes ready · WITHOUT THEIR HINTS: Sign, Nixie');
+  assert.equal(readyText(Object.assign({}, r, { left: [] }), false, ['Sign', 'Nixie']), '23 scenes ready · WITHOUT THEIR HINTS: Sign, Nixie');
 });
 
 // ---------------------------------------------------------------------------
@@ -328,6 +374,9 @@ for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few smal
     }
     Object.keys(m.uniforms).forEach(function (k) { assert.ok(['uLogo', 'uSdf'].indexOf(k) < 0, k); });
   }
+  h.enter();
+  h.update({ level: 1, side: 'coming', t: 0, beats: 0, dt: 0, audio: Object.assign(sound(0, 0, 0), { dt: 0 }), own: { low: 0, mid: 0, high: 0 }, colors: COLORS });
+  for (const x of given(h)) assert.ok(isFinite(x), 'the warm-up\'s call: ' + x);
   for (const side of ['coming', 'leaving'] as const) {
     play(h, side, 64, function () { for (const x of given(h)) assert.ok(isFinite(x) && Math.abs(x) < 1e7, 'a number that is none, or is far out: ' + x); });
     const once = given(h);

@@ -21,6 +21,8 @@ export const GROW = 16;
 /** A leaving one falls over so many beats, to this share of it, and holds that while its deck is heard. */
 export const FADE = 32;
 export const REST = 0.35;
+/** The share of a scene's own exit in which it leaves the picture for good. */
+const LAST = 0.4;
 /** One that begins when its scene is gone from the picture already comes up over so many beats. */
 export const RISE = 2;
 /** A coming one that is called off goes out over so many beats; a leaving one whose deck is not heard any more over these. */
@@ -41,18 +43,19 @@ export interface Screen {
 
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 
-/** The hint of this frame, if there is one: what is drawn, and what it is told. */
-export interface Shown { scene: Scene; hint: Hint; frame: HintFrame }
+/** The hint of this frame, if there is one: what is drawn, what it is told, and how far the page has faded it in (0..1) while its scene goes or comes. */
+export interface Shown { scene: Scene; hint: Hint; frame: HintFrame; seen: number }
 
 export class Hints {
   now: Shown | null = null;
   private on: { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null = null;
-  private level = 0;       // before it is eased and before the picture's say in it
+  private level = 0;       // before it is eased
   private rise = 1;        // how far a leaving one has come up
   private t = 0;
   private beats = 0;
   private gone = 0;        // beats since the leaving scene went out of the picture
   private played = '';     // the last leaving one: it plays once
+  private late = { key: '', beats: 0 };   // for how long the leaving scene has been gone while its hint had to wait
   private broken = new Set<Hint>();
   /** The scenes whose hint would not run (the opening page names them). */
   readonly silent: string[] = [];
@@ -60,12 +63,22 @@ export class Hints {
   /** One frame, after the director's update. */
   update(a: AudioFrame, coming: Tease | null, leaving: Tease | null, screen: Screen, colors: Colors): void {
     const beats = Math.max(0, a.dt) * Math.max(0, a.bpm) / 60;
-    // How much of the picture a scene is: a leaving one goes with its own exit, which can end in the dark before the next one comes
-    const share = function (s: Scene): number { return screen.prev && s === screen.prev.scene ? 1 - Math.max(screen.mix, screen.prev.frame.exit) : s === screen.cur.scene ? screen.mix : 0; };
+    // How much of the picture a scene is. A leaving one goes with the last of its own exit (LAST), which can end in the dark before the next one comes
+    const share = function (s: Scene): number {
+      return screen.prev && s === screen.prev.scene ? 1 - Math.max(screen.mix, clamp01((screen.prev.frame.exit - 1 + LAST) / LAST)) : s === screen.cur.scene ? screen.mix : 0;
+    };
     const of = (t: Tease | null, side: 'coming' | 'leaving'): { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null => {
       const s = t ? screen.named(t.scene) : undefined;
       return t && s && s.hint && !this.broken.has(s.hint) ? { scene: s, hint: s.hint, side, key: t.key } : null;
     };
+    // Whether a leaving one may begin: not where the hand-over took no scene off the screen (a lock, the same scene, one that was
+    // called back), and not long after its scene, when it had to wait for a coming one: nobody knows then what it means
+    const left = leaving ? screen.named(leaving.scene) : undefined;
+    if (leaving && leaving.key !== this.late.key) {
+      this.late = { key: leaving.key, beats: 0 };
+      if (!left || !screen.prev || screen.prev.scene !== left) this.played = leaving.key;
+    } else if (leaving && left && share(left) <= 0 && (this.late.beats += beats) > GONE) this.played = leaving.key;
+
     let on = this.on;
     let want = screen.follows ? of(coming, 'coming') : null;
     if (want && share(want.scene) > 0) want = null;                                     // it is on the screen already
@@ -73,7 +86,7 @@ export class Hints {
     if (!want && on && on.side === 'coming' && screen.prev && on.scene === screen.cur.scene && screen.mix < 0.5) want = on;
     if (!want) {
       const l = of(leaving, 'leaving');
-      if (l && l.scene !== screen.cur.scene && (l.key !== this.played || (on && on.key === l.key))) want = l;
+      if (l && (l.key !== this.played || (on && on.key === l.key))) want = l;
     }
     if (on && (!want || want.scene !== on.scene || (want.key !== on.key && want.side === on.side))) {
       // called off, or another one's turn; at once when its scene has the picture, where it is not seen
@@ -93,9 +106,9 @@ export class Hints {
       on = this.on = want;
       if (on.side === 'coming') this.level = Math.min(1, this.level + beats / GROW);
       else {
-        if (share(on.scene) <= 0) { // it fades from when its scene is gone, however soon the deck was stopped
+        if (share(on.scene) <= 0) { // it fades from when its scene is gone, however soon the deck was stopped; and it never comes up again
           this.gone += beats;
-          this.level = Math.max(leaving!.heard ? 1 - (1 - REST) * clamp01(this.gone / FADE) : 0, this.level - beats / GONE);
+          this.level = Math.min(this.level, Math.max(leaving!.heard ? 1 - (1 - REST) * clamp01(this.gone / FADE) : 0, this.level - beats / GONE));
         }
         if (this.level <= 0) on = this.on = null;
       }
@@ -104,13 +117,14 @@ export class Hints {
     this.t += a.dt;
     this.beats += beats;
     this.rise = Math.min(1, this.rise + beats / RISE);
-    // The scene itself and its hint are never both in the picture: the one is out before the other is in
-    const x = clamp01(this.level), level = x * x * (3 - 2 * x) * this.rise * clamp01(1 - 2 * share(on.scene));
-    if (level <= 0) { this.now = null; return; }
-    const tease = on.side === 'coming' ? coming : leaving, own = tease && tease.key === on.key ? tease.own : null;
-    const f: HintFrame = { level, side: on.side, t: this.t, beats: this.beats, dt: a.dt, audio: a, own: own || { low: a.bass, mid: a.mid, high: a.high }, colors };
+    // As its scene comes or goes the page fades the hint, whatever its level: the one is out before the other is half in
+    const x = clamp01(this.level), level = x * x * (3 - 2 * x), seen = this.rise * clamp01(1 - 2 * share(on.scene));
+    if (level <= 0 || seen <= 0) { this.now = null; return; }
+    const tease = on.side === 'coming' ? coming : leaving, mine = tease && tease.key === on.key;
+    const own = !mine ? { low: 0, mid: 0, high: 0 } : tease.own || { low: a.bass, mid: a.mid, high: a.high };
+    const f: HintFrame = { level, side: on.side, t: this.t, beats: this.beats, dt: a.dt, audio: a, own, colors };
     const { scene, hint } = on;
-    this.now = this.run(hint, scene, function () { feed(f); hint.update(f); }) ? { scene, hint, frame: f } : null;
+    this.now = this.run(hint, scene, function () { feed(f); hint.update(f); }) ? { scene, hint, frame: f, seen } : null;
   }
 
   /** Does something with a hint; one that throws is not shown again. Its scene plays all the same. */
@@ -138,7 +152,7 @@ export class Hints {
   }
 
   /** For the stats. */
-  line(): string { const n = this.now; return n ? 'hint of ' + n.scene.name + ' (' + n.frame.side + ') ' + Math.round(n.frame.level * 100) + '%' : ''; }
+  line(): string { const n = this.now; return n ? 'hint of ' + n.scene.name + ' (' + n.frame.side + ') ' + Math.round(n.frame.level * n.seen * 100) + '%' : ''; }
 }
 
 // ---- What a hint is drawn with ----
@@ -215,6 +229,8 @@ export class HintLayer {
   /** The picture as it was before the hint, with its smaller sizes: what the hint bends. */
   readonly behind = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   private copy = new THREE.Scene();
+  private back = new THREE.Scene();
+  private uBack = { value: 0 };
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   constructor(picture: THREE.Texture) {
@@ -224,15 +240,20 @@ export class HintLayer {
     }));
     q.frustumCulled = false;
     this.copy.add(q);
+    this.back.add(hintQuad('uniform float uBack; void main() { gl_FragColor = vec4(texture2D(uBehind, vUv).rgb * uBack, uBack); }', { uBack: this.uBack }));
     H.uBehind.value = this.behind.texture;
   }
 
-  draw(r: THREE.WebGLRenderer, picture: THREE.WebGLRenderTarget, hint: Hint): void {
+  /** `seen`: how much of it, 0 to 1; the rest is the picture as it was. */
+  draw(r: THREE.WebGLRenderer, picture: THREE.WebGLRenderTarget, hint: Hint, seen = 1): void {
     r.setRenderTarget(this.behind);
     r.render(this.copy, this.flat);
     const auto = r.autoClear;
     r.autoClear = false;
     r.setRenderTarget(picture);
-    try { r.render(hint.scene, hint.camera); } finally { r.autoClear = auto; }
+    try {
+      r.render(hint.scene, hint.camera);
+      if (seen < 1) { this.uBack.value = 1 - seen; r.render(this.back, this.flat); }
+    } finally { r.autoClear = auto; }
   }
 }

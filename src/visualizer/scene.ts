@@ -115,7 +115,7 @@ export interface OwnStory {
 
 /** What a hint is told each frame (hints.ts says when there is one, and how strong). */
 export interface HintFrame {
-  /** How much of it there is, 0 to 1. At 0 nothing of it may be seen. */
+  /** How much of it there is, 0 to 1: a coming one's rises from 0, a leaving one's falls from 1. At 0 nothing of it may be seen. */
   level: number;
   /** Its scene is the next one, or the one that has just left. */
   side: 'coming' | 'leaving';
@@ -125,7 +125,7 @@ export interface HintFrame {
   dt: number;
   /** The page's sound: its beat is the one to move to. */
   audio: AudioFrame;
-  /** The levels of the hint's OWN track at this moment, 0 to about 1.3, also while its fader is still low (from its waveform; the room's when it has none). */
+  /** The levels of the hint's OWN track at this moment, 0 to about 1.3, also while its fader is still low (from its waveform; the room's when it has none; 0 when its deck is gone). */
   own: { low: number; mid: number; high: number };
   /** The colours of the show on the screen. */
   colors: Colors;

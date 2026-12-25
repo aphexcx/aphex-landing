@@ -306,7 +306,7 @@ interface Stage {
   let fading = false;
   function introFades(): void {
     const r = stage ? stage.readiness() : null;
-    if (fading || (r && (!r.done || r.left.length || (r.silent && r.silent.length)))) return;
+    if (fading || (r && (!r.done || r.left.length || stage!.hints.silent.length))) return;
     fading = true;
     setTimeout(function () { intro.classList.add('gone'); }, 12000);
   }
@@ -330,7 +330,7 @@ interface Stage {
     const note = [decks.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
-    const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked) : '';
+    const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked, stage.hints.silent) : '';
     if (readyLine.textContent !== readyNote) readyLine.textContent = readyNote;
 
     if (hudOn && now > hudUntil) hudOn = false; // what an operator turned on turns itself off
@@ -639,7 +639,7 @@ function setUp(restored: () => void): Stage {
     renderer.render(mixScene, quadCam);
     // Another scene teases itself over it, as part of the picture: it blooms and is graded with it (hints.ts)
     const tease = hints.now;
-    if (tease) hints.run(tease.hint, tease.scene, function () { hintLayer.draw(renderer, rtMix, tease.hint); });
+    if (tease) hints.run(tease.hint, tease.scene, function () { hintLayer.draw(renderer, rtMix, tease.hint, tease.seen); });
 
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
@@ -704,7 +704,7 @@ function setUp(restored: () => void): Stage {
         // Its hint too, for itself: a hint that would not run costs the scene nothing
         if (ok) hints.warm(s, f.audio, f.colors, function () {
           let whole = true;
-          drawWhole(s.hint!.scene, function () { hintLayer.draw(renderer, rtMix, s.hint!); }); // into the target it is drawn into in the show
+          drawWhole(s.hint!.scene, function () { hintLayer.draw(renderer, rtMix, s.hint!, 0.5); }); // into the target it is drawn into in the show
           materials([s.hint!.scene], function (m) { if (!runs(m)) whole = false; });
           return whole;
         });
@@ -745,7 +745,7 @@ function setUp(restored: () => void): Stage {
       return runs(mixMat) && runs(rushMat) && runs(finalMat) ? 'shown' : 'broken pass';
     },
     faults: function (): number { return faults; },
-    readiness: function (): Readiness { warm.silent = hints.silent; return warm; },
+    readiness: function (): Readiness { return warm; },
     lines: function (): string {
       return 'q ' + quality().toFixed(2) + (fixedQ !== null ? ' (fixed by ?q)' :
         ' · display ' + (isFinite(gov.period) ? (1000 / gov.period).toFixed(0) + ' Hz' : '?') +
@@ -756,7 +756,7 @@ function setUp(restored: () => void): Stage {
     },
     info: function (): Record<string, unknown> {
       return { quality: quality(), lost: lost, restores: restores, targets: targetsNote, size: [W, H], period: gov.period, measuring: gov.measuring,
-        ready: warm.done, warmed: warm.ready, dropped: warm.dropped, hint: hints.now ? { scene: hints.now.scene.name, side: hints.now.frame.side, level: hints.now.frame.level } : null };
+        ready: warm.done, warmed: warm.ready, dropped: warm.dropped, hint: hints.now ? { scene: hints.now.scene.name, side: hints.now.frame.side, level: hints.now.frame.level * hints.now.seen } : null };
     },
   };
 }
