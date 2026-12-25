@@ -12,8 +12,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { Chapter, CHAPTERS, STORY_AT_REST, Story } from '../src/visualizer/story';
-import { ADRIFT, BANDS, Machine, POWER, State, stateOf, WAY, wayOf } from '../src/visualizer/scenes/machine';
+import { Chapter, CHAPTERS, STORY_AT_REST, Story, StoryClock } from '../src/visualizer/story';
+import { ADRIFT, BANDS, Machine, POWER, State, stateOf, WAY, wayOf, wholeOf } from '../src/visualizer/scenes/machine';
 
 function uniformsOf(m: Machine): { [name: string]: THREE.IUniform } {
   return ((m.scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
@@ -978,9 +978,9 @@ test('a long peak has three places, each for some phrases, and its first 48 beat
 
 test('the way through a long peak: on the phrases, whole at every beat of ten minutes, without a step anywhere', function () {
   const per = 174 / 60 / 60;
-  let last = wayOf(0, 2000), open = 0;
+  let last = wayOf(0, 1500), open = 0;
   for (let b = 0; b < 1500; b += per) {
-    const w = wayOf(b, 2000 - b), s = stateOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 1, beatsIn: b, beatsLeft: 2000 - b, drops: 2 })) as State & { [k: string]: number };
+    const w = wayOf(b, 1500), s = stateOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 1, beatsIn: b, beatsLeft: 1500 - b, drops: 2 })) as State & { [k: string]: number };
     [w.star, w.apart, w.near].forEach(function (v) { assert.ok(v >= 0 && v <= 1, 'at beat ' + b + ': ' + JSON.stringify(w)); });
     assert.ok(w.apart <= WAY.STOP || w.star >= WAY.REST, 'the shaft is apart only round a star');
     assert.ok(Math.abs(w.star - last.star) < 0.01 && Math.abs(w.apart - last.apart) < 0.01 && Math.abs(w.near - last.near) < 0.01, 'a step at beat ' + b);
@@ -994,16 +994,16 @@ test('the way through a long peak: on the phrases, whole at every beat of ten mi
 });
 
 test('the shaft opens only for a chapter that leaves it open for two phrases or more: never by the microphone, which cannot know', function () {
-  const most = function (len: number | null, beats: number): number { let v = 0; for (let b = 0; b < beats; b += 0.25) v = Math.max(v, wayOf(b, len === null ? null : len - b).apart); return v; };
+  const most = function (len: number | null, beats: number): number { let v = 0; for (let b = 0; b < beats; b += 0.25) v = Math.max(v, wayOf(b, len).apart); return v; };
   [48, 80, 112, 128, 144, 159].forEach(function (len) { assert.equal(most(len, len), 0, 'a peak of ' + len + ' beats'); });
   assert.equal(most(null, 600), 0, 'from the microphone');
   [160, 176, 208, 336].forEach(function (len) {
     let open = 0;
-    for (let b = 0; b < len; b += 0.25) if (wayOf(b, len - b).apart > 0.9) open += 0.25;
-    assert.ok(open >= 32, 'a peak of ' + len + ' beats is open for ' + open);
+    for (let b = 0; b < len; b += 0.25) if (wayOf(b, len).apart > 0.9) open += 0.25;
+    assert.ok(open >= (len < 176 ? 24 : 40), 'a peak of ' + len + ' beats is open for ' + open);
   });
   // a second time round only when there is room for it too
-  for (let b = 192; b < 336; b++) assert.equal(wayOf(b, 336 - b).apart, 0, 'beat ' + b + ' of 336');
+  for (let b = 192; b < 336; b++) assert.equal(wayOf(b, 336).apart, 0, 'beat ' + b + ' of 336');
 });
 
 test('come apart, no block stands before the letters or comes near us, whenever the show began', function () {
@@ -1083,4 +1083,88 @@ test('cues into a long peak and out of it, from every chapter and on every half 
   });
   assert.ok(shown > 1e5);
   assert.deepEqual(faults.slice(0, 12), [], faults.length + ' faults');
+});
+
+// ---- A long peak's end: a show that leaves, a chapter that is over, decks that fall silent -----------------------
+
+/** The frames of `beats` of a peak of `len` beats from `from`, and then `on` beats of it coasting, as a show that is leaving does. */
+function leaving(len: number, from: number, beats: number, on: number): Array<{ s: Partial<Story> }> {
+  const frames = stretch('peak', len, from, beats, 145, 'drop', 2), clock = new StoryClock(), per = DT * 145 / 60;
+  clock.story = Object.assign({}, STORY_AT_REST, { source: 'decks' }, frames[frames.length - 1].s) as Story;
+  for (let b = 0; b < on; b += per) frames.push({ s: clock.coast(per) });
+  return frames;
+}
+
+test('a show that leaves near the end of a peak never opens a shaft that was to stay shut', function () {
+  const faults: string[] = [];
+  [130, 144, 159, 322, 336, 351].forEach(function (len) {
+    [16, 8, 2, 0.5].forEach(function (left) {
+      let most = 0;
+      drive(leaving(len, len - 40, 40 - left, 32 + left), 145, function (m) { most = Math.max(most, u(m, 'uApart')); });
+      if (most > 0) faults.push('a peak of ' + len + ' beats, left ' + left + ' beats before its end: apart ' + most.toFixed(2));
+    });
+  });
+  assert.deepEqual(faults, []);
+});
+
+test('a peak that ends while the shaft would be apart has shut it on its last beat: the next chapter begins inside it', function () {
+  const faults: string[] = [];
+  [160, 168, 176, 184, 191, 208, 368].forEach(function (len) {
+    let open = 0, then = -1, z = 0;
+    drive(stretch('peak', len, len - 72, 72, 145, 'drop', 2).concat(stretch('breakdown', 64, 0, 1, 145, 'peak', 2)), 145, function (m, k) {
+      if (k * DT * 145 / 60 < 72) open = Math.max(open, u(m, 'uApart'));
+      else if (then < 0) { then = u(m, 'uApart'); z = m.camera.position.z; }
+    });
+    if (open < 0.95) faults.push(len + ' beats: it never opened, ' + open.toFixed(2));
+    if (then > 0.02 || z > 1) faults.push(len + ' beats: apart ' + then.toFixed(2) + ' on the breakdown\'s first frame, the camera at ' + z.toFixed(1));
+  });
+  assert.deepEqual(faults, []);
+});
+
+test('the decks fall silent while the shaft is apart: it stays so, and shuts on the line it was to shut on', function () {
+  const frames = stretch('peak', 208, 100, 100, 145, 'drop', 2);
+  frames.forEach(function (f) { if (f.s.beatsIn! > 140) f.s = Object.assign({}, f.s, { beatsLeft: null, source: 'microphone' }); });
+  let least = 1, after = 1;
+  drive(frames, 145, function (m, k) {
+    const b = frames[k].s.beatsIn!;
+    if (b > 130 && b < 174) least = Math.min(least, u(m, 'uApart'));
+    if (b > 194) after = u(m, 'uApart');
+  });
+  assert.ok(least > 0.95, 'it shuts in the middle of the phrases: ' + least.toFixed(2));
+  assert.equal(after, 0);
+});
+
+test('every peak from 100 to 400 beats, left on any beat and run on for 32: the way has no step, opens in no short one, and is shut at the end', function () {
+  const faults: string[] = [], per = 0.5, clock = new StoryClock();
+  for (let len = 100; len <= 400; len++) {
+    const told = function (b: number): Story { return Object.assign({}, STORY_AT_REST, { source: 'decks', chapter: 'peak', beatsIn: b, beatsLeft: Math.max(0, len - b), p: b / len, drops: 2 }) as Story; };
+    // played to its end, as the decks tell it
+    const known: Array<number | null> = [];
+    let whole: number | null = null, most = 0;
+    for (let b = 0.3; b < len; b += per) {
+      whole = wholeOf(whole, told(b));
+      known.push(whole);
+      const apart = wayOf(b, whole).apart;
+      most = Math.max(most, apart);
+      if (Math.abs(wayOf(b + per, whole).apart - apart) > 0.09) faults.push(len + ': a step at beat ' + b);
+    }
+    const opens = [0, 1].some(function (lap) { return len - WAY.FIRST - lap * WAY.LAP >= WAY.APART + WAY.OPEN; });
+    if (opens ? most < 0.95 : most > 0) faults.push(len + ': open to ' + most);
+    if (wayOf(len, whole).apart > 1e-6) faults.push(len + ': open at its end, ' + wayOf(len, whole).apart);
+    // and left on every beat of it: the story runs on, past the chapter's end with nothing left of it
+    for (let k = 1; k < known.length; k += 2) {
+      const at = 0.3 + k * per;
+      let w = known[k], last = wayOf(at, w).apart;
+      clock.story = told(at);
+      for (let on = 0; on < 32; on += per) {
+        const s = clock.coast(per);
+        w = wholeOf(w, s);
+        const now = wayOf(s.beatsIn, w).apart;
+        if (Math.abs(now - last) > 0.09) faults.push(len + ', left on beat ' + at + ': a step at ' + s.beatsIn);
+        if (s.beatsIn > len && now > 0) faults.push(len + ', left on beat ' + at + ': open past its end, at ' + s.beatsIn);
+        last = now;
+      }
+    }
+  }
+  assert.deepEqual(faults.slice(0, 8), [], faults.length + ' faults');
 });

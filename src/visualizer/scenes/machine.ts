@@ -177,26 +177,38 @@ function stretchOf(s: Readonly<Story>): number { const n = s.chapter === 'peak' 
 /**
  * The way through a long peak, on the music's own phrases. For 48 beats it is as the drop left it. Then the core swells into
  * a star that fills the shaft (48 to 64). On beat 112 the shaft, which has stopped, comes apart, and its rings hang round
- * the star, seen from outside; we draw nearer to them. By 192 it has closed round us again, the core still bigger than it
- * was, and 48 beats later the way begins anew. The shaft opens only for a chapter that is known to leave it open for two
- * phrases at the least (OPEN): by the microphone, which cannot know, the star stays.
+ * the star, seen from outside; we draw nearer to them. By 192, or by the chapter's end when that comes first, it has closed
+ * round us again; the core stays bigger than it was, and 48 beats later the way begins anew. The shaft opens only in a
+ * chapter whose length (whole, in beats) is known and leaves two phrases for it and one to shut (OPEN): by the microphone,
+ * which cannot know, the star stays.
  */
 export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128, OPEN: 48, STOP: 0.15, REST: 0.4 };
-export function wayOf(beatsIn: number, beatsLeft: number | null): { star: number; apart: number; near: number } {
+export function wayOf(beatsIn: number, whole: number | null): { star: number; apart: number; near: number } {
   const b = beatsIn - WAY.FIRST;
   if (!(b > 0)) return { star: 0, apart: 0, near: 0 };
-  const c = b % WAY.LAP, rest = b < WAY.LAP ? 0 : WAY.REST;
+  const lap = Math.floor(b / WAY.LAP), c = b - lap * WAY.LAP, rest = lap > 0 ? WAY.REST : 0;
   const star = rest + (1 - rest) * smooth01(c / WAY.TURN) - (1 - WAY.REST) * smooth01((c - WAY.HOME) / WAY.TURN);
-  if (beatsLeft === null || c + beatsLeft < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0 };
+  const room = whole === null ? 0 : whole - WAY.FIRST - lap * WAY.LAP;   // from this lap's start to the chapter's end: the same all through the lap
+  if (room < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0 };
   // up to STOP the shaft only comes to a stand (two bars before the line); from the line on it opens, at once and then ever
-  // slower; it shuts ever faster, so that it is whole on the line
-  const o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - WAY.HOME) / WAY.TURN);
+  // slower; it shuts ever faster, so that it is whole on the line, or on the chapter's last beat
+  const o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - Math.min(WAY.HOME + WAY.TURN, room)) / WAY.TURN + 1);
   const open = WAY.STOP * smooth01((c - WAY.APART + 8) / 8) + (1 - WAY.STOP) * (1 - (1 - o) * (1 - o));
   return { star, apart: open * (1 - shut * shut), near: smooth01((c - WAY.APART - WAY.TURN) / 48) * (1 - shut) };
 }
 
+/**
+ * How long the chapter is (beats), as far as it was ever told; was: what was known a frame ago. A show that is leaving runs on
+ * past its chapter's end with nothing left of it (StoryClock.coast), and decks that fall silent say no more: it stays.
+ */
+export function wholeOf(was: number | null, s: Readonly<Story>): number | null {
+  if (!s.beatsLeft) return was;
+  const now = s.beatsIn + s.beatsLeft;
+  return was !== null && Math.abs(now - was) < 0.01 ? was : now;   // (one number all through, whatever the sum rounds to)
+}
+
 /** The chapter's state: a pure function of the story, finite and bounded for any progress and any number of drops. */
-export function stateOf(s: Readonly<Story>): State {
+export function stateOf(s: Readonly<Story>, whole: number | null = wholeOf(null, s)): State {
   const p = clamp01(s.p);
   const again = Math.min(2, Math.max(0, s.drops - (s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro' ? 1 : 0)));
   const v: State = Object.assign({}, GROOVE);
@@ -234,7 +246,7 @@ export function stateOf(s: Readonly<Story>): State {
       counter: 0.16 + 0.08 * again + 0.08 * step, gimbal: 0.55 + 0.15 * step, haze: 0.2, face: 0.62, shake: 0.12,
     });
     if (s.chapter === 'peak') {
-      const w = wayOf(s.beatsIn, s.beatsLeft), a = w.apart;
+      const w = wayOf(s.beatsIn, whole), a = w.apart;
       // in the open: no lightning and no steam from walls that are gone, the bands click round less than half as far (their
       // blocks stand four times as close: a whole notch would look like a turn the other way)
       Object.assign(v, w, {
@@ -1837,6 +1849,7 @@ export class Machine implements Scene {
   private snap = true;
   private lastBeat = 0;
   private far = 0;                   // how far through the chapter, never back in a loop
+  private whole: number | null = null; // how long the chapter is, once that was told
   private dive = 0;                  // how far we have sunk towards the core
   private stepP = 0;                 // the progress the grid and the lamps show: it moves on the beat
   private orbit = 0; private spin = 0; private ringTarget = 0; private ringRot = 0; private aim = 0;
@@ -1967,7 +1980,8 @@ export class Machine implements Scene {
     // (what follows the progress goes on through a DJ's loop: it is held, and only a cue far back lets go of it)
     const p0 = clamp01(st.p);
     this.far = snap || st.entered || p0 < this.far - 0.5 ? p0 : Math.max(this.far, p0);
-    const T = stateOf(Object.assign({}, st, { p: this.far })), s = this.s;
+    this.whole = wholeOf(snap || st.entered ? null : this.whole, st);
+    const T = stateOf(Object.assign({}, st, { p: this.far }), this.whole), s = this.s;
     const k = ease(PACE[ch]);
     const wasApart = s.apart;
     (Object.keys(s) as Array<keyof State>).forEach((n) => { s[n] += (T[n] - s[n]) * k; });
