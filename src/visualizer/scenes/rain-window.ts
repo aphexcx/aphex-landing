@@ -235,7 +235,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   if (s.chapter === 'peak') {
     const near = hash(phrase * 5.3 + 2) < 0.5 ? 1 : 3;
     if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.95, bolt: true };
-    return bar === 4 - near && hash(beat * 1.9) > 0.25 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
+    return bar === 4 - near && hash(beat * 1.9) > 0.14 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
   }
   if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.9, bolt: true } : null;
   if (bar !== first) return null;
@@ -393,7 +393,7 @@ attribute vec2 aHow; // half width, light
 varying vec2 vP; varying vec3 vL;
 void main() {
   vec2 a = aSeg.xy, b = aSeg.zw, u = (b - a) / max(length(b - a), 1e-5), n = vec2(-u.y, u.x);
-  float thin = max(aHow.x, 1.5 * uTan.y / uRes.y), w = thin * 9.0;   // (never thinner than a pixel and a half: it would come and go along its way)
+  float thin = max(aHow.x, 1.5 * uTan.y / uRes.y), w = thin * 6.5;   // (never thinner than a pixel and a half: it would come and go along its way)
   vec2 q = mix(a - u * w, b + u * w, position.x * 0.5 + 0.5) + n * position.y * w;
   vP = vec2(dot(q - a, u), dot(q - a, n));
   vL = vec3(length(b - a), thin, aHow.y * aHow.x / thin);
@@ -409,7 +409,7 @@ void main() {
   float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5), k = max(min(2.5 * vL.y, 0.5 * vL.x), 1e-6);
   float ends = smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x), past = mix(1.0, smoothstep(0.05, 0.75, textureLod(uClouds, gl_FragCoord.xy / uRes, 0.0).a), smoothstep(0.50, 0.60, uAloft.x));
   // white in its middle, the palette's light round it
-  vec3 c = vec3(1.0) * smoothstep(1.2, 0.4, d) * 10.0 + boltC(0.5) * exp(-d * 0.75) * smoothstep(9.0, 6.0, d);
+  vec3 c = vec3(1.0) * smoothstep(1.2, 0.4, d) * 10.0 + boltC(0.5) * exp(-d * 0.75) * smoothstep(6.5, 4.0, d);
   gl_FragColor = vec4(c * ends * past * vL.z, 0.0);
 }`;
 /** The pieces of its line from the cloud to the hills, and how many it has at most with all its arms. */
@@ -859,6 +859,7 @@ export class RainWindow extends Base {
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = ease(T / soft) * s.gain * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high);
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
+    if (B.w < 0.003) B.z = B.w = 0;                     // (no light, no work)
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire.
     // On the way through the cloud (down in the intro, up at the third drop) only its light is seen
     const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24, hid = high > 0.57 ? ease((high - 0.57) / 0.24) : 1;
@@ -890,7 +891,8 @@ export class RainWindow extends Base {
   /** The way of the strike down the sky: a broken line from the clouds to the hills, what branches off it, and roughly the same for the light (uArc). */
   private writeBolt(): void {
     const s = this.strike, r = this.boltSeed, seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
-    const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : (hash(r * 1.3) - 0.5) * (s.rise === undefined ? 0.66 : 0.9), top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near);
+    const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : s.rise === undefined ? (hash(r * 1.3) - 0.5) * 0.60 - 0.06 : (hash(r * 1.3) - 0.5) * 0.9,   // (a bolt not behind the tree)
+      top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near);
     this.boltCount = 1; this.boltLit[0] = 0; this.boltX = x0;
     this.w.uArcLit.value.forEach(function (_, i, all) { all[i] = s.big && i > 2 ? [0.30, 0.55, 0.16][i - 3] : 1; });
     if (!s.bolt) {                                      // a light in the clouds behind the hills, as wide as they are

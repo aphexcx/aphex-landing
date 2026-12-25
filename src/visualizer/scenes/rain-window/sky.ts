@@ -152,9 +152,8 @@ void main() {
     lit_ *= 0.35 + 1.25 * smoothstep(0.36, 0.66, textureLod(uPuffs, vec3(w.xz * 0.075, 0.55), 0.0).b);   // (the deck over them lets it through in places)
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     // (the strike comes down among them: they are lit all along its line; and another one far off, that lights them from behind)
-    vec3 o3 = p - bolt; o3.y = max(abs(p.y - uBolt.y * 3.4) - uBolt.y * 3.0, 0.0); float o2 = dot(o3, o3);
-    c += boltC(0.45) * uBolt.w * (3.6 / (1.0 + 0.7 * o2) + 0.16 / (1.0 + 0.10 * o2)) * (0.3 + 1.0 * crease);
-    o3 = p - vec3(uFlick.xy, -1.0) * 8.0; c += boltC(0.45) * uFlick.z * 1.6 / (1.0 + 0.45 * dot(o3, o3)) * (0.3 + crease);
+    if (uBolt.w > 0.002) { vec3 o = p - bolt; o.y = max(abs(p.y - uBolt.y * 3.4) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); c += boltC(0.45) * uBolt.w * (3.6 / (1.0 + 0.7 * o2) + 0.16 / (1.0 + 0.10 * o2)) * (0.3 + 1.0 * crease); }
+    if (uFlick.z > 0.002) { vec3 o = p - vec3(uFlick.xy, -1.0) * 8.0; c += boltC(0.45) * uFlick.z * 1.6 / (1.0 + 0.45 * dot(o, o)) * (0.3 + crease); }
     c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
     c = mix(murk(d.y), c, exp(-max(t - 1.0, 0.0) * 0.085));
     col += T * a * c;
@@ -221,7 +220,7 @@ vec3 skyAt(vec2 q) {
   if (uBolt.w + uFlick.z > 0.002) {
     // the lightning: it is among the clouds and lights them from inside. What by day is one gray deck has heaps then, light where
     // they are thin and dark where they are not; white beside its line, further off the palette's light
-    float near = strikeAt(q), thin = (0.10 + 1.5 * s * s) * (0.35 + 2.0 * b2.x); near /= 1.0 + 0.45 * near;
+    float near = uBolt.w > 0.002 ? strikeAt(q) : 0.0, thin = (0.10 + 1.5 * s * s) * (0.35 + 2.0 * b2.x); near /= 1.0 + 0.45 * near;
     struck = mix(boltC(0.45), vec3(1.0), smoothstep(0.10, 0.9, near)) * uBolt.w * (near * (0.06 + 1.1 * thin) + 0.05 * thin);
     struck += boltC(0.45) * uFlick.z * (0.05 + 1.5 * thin) * exp(-dot((q - uFlick.xy) * vec2(1.0, 1.6), (q - uFlick.xy) * vec2(1.0, 1.6)) / (uFlick.w * uFlick.w));
     storm += struck;
@@ -325,7 +324,7 @@ vec3 airAt(vec2 q) {
   float heads = texture2D(uBroken, h).r, there = texture2D(uBroken, h + vec2(0.0, 0.5)).r * smoothstep(0.62, 0.20, el) * smoothstep(-0.25, 0.05, el);
   far = mix(far * (0.35 + 1.9 * deck * deck), far * 0.5 + (vec3(0.15, 0.165, 0.19) + uHaze * 0.2) * pow(heads, 2.2), there * 0.75);
   // (the lightning is in there: its glow, and the cloud it comes out of, lit through)
-  vec2 off = (q - uFlick.xy) * vec2(1.0, 1.4) / (1.4 * uFlick.w); float near = strikeAt(q);
+  vec2 off = (q - uFlick.xy) * vec2(1.0, 1.4) / (1.4 * uFlick.w); float near = uBolt.w > 0.002 ? strikeAt(q) : 0.0;
   far += boltC(0.45 + 0.45 * min(near, 1.0)) * (0.06 + 1.8 * deck * deck) * (0.10 + 2.2 * heads) * (uBolt.w * (0.70 * near + 0.05) + uFlick.z * 0.9 * exp(-dot(off, off)));
   vec3 col = c.rgb + far * c.a;
   col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0);
