@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, STORY_AT_REST, Story } from '../src/visualizer/story';
-import { ADRIFT, Machine, POWER, State, stateOf } from '../src/visualizer/scenes/machine';
+import { ADRIFT, BANDS, Machine, POWER, State, stateOf, WAY, wayOf } from '../src/visualizer/scenes/machine';
 
 function uniformsOf(m: Machine): { [name: string]: THREE.IUniform } {
   return ((m.scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
@@ -390,13 +390,13 @@ test('its beat patterns are the music\'s: a scene that came in at another moment
   a.forEach(function (v, i) { assert.ok(Math.abs(v - b[i]) < 1e-6, 'value ' + i + ': ' + v + ' and ' + b[i]); });
 });
 
-test('a chapter held for four minutes stays whole and keeps moving, and the camera stays inside the shaft', function () {
+test('a chapter held for four minutes stays whole and keeps moving, and the camera stays inside the shaft while there is one', function () {
   (['breakdown', 'outro', 'peak'] as Chapter[]).forEach(function (chapter) {
     let still = 0, worst = 0;
     let last: number[] | null = null;
     tell([{ chapter, beats: 560, p: 1, drops: 1 }], 140, function (m, _a, _s, k) {
       const c = m.camera.position;
-      worst = Math.max(worst, Math.hypot(c.x, c.y));
+      if (!(u(m, 'uApart') > 0)) worst = Math.max(worst, Math.hypot(c.x, c.y));   // (come apart: another test below)
       if (k % 120 !== 0) return;
       snap(m).forEach(function (n, i) { assert.ok(Number.isFinite(n), chapter + ': value ' + i + ' at frame ' + k); });
       const moves = [u(m, 'uZm') as number, u(m, 'uFlow') as number, c.x, c.y];
@@ -485,21 +485,30 @@ test('no ring crosses the logo as it comes out of the core, and the thrown rings
   });
 });
 
+/** How many of the points round the three gimbals stand before the giant logo's letters, of how many. */
+function gimbalsOver(m: Machine): { over: number; points: number } {
+  const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+  const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv);
+  let over = 0, points = 0;
+  for (let g = 0; g < 3; g++) for (let i = 0; i < 48; i++) {
+    const a = i / 48 * Math.PI * 2, R = (u(m, 'uGimR') as THREE.Vector3).getComponent(g);
+    const p = new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0).applyMatrix4(u(m, 'uGimM')[g]).applyMatrix4(inv);
+    points++;
+    if (p.z <= 0.3 || p.z >= eye.z - 0.1) continue;   // behind the letters, or behind us
+    const t = eye.z / (eye.z - p.z), x = eye.x + (p.x - eye.x) * t, y = eye.y + (p.y - eye.y) * t;   // where it stands on the logo's plane
+    if (Math.abs(x) < 5 && Math.abs(y) < 1) over++;
+  }
+  return { over, points };
+}
+
 test('no hoop passes in front of the giant logo\'s letters, in any look and any stretch', function () {
   let over = 0, points = 0;
   const worst: { [k: string]: number } = {};
   tell([{ chapter: 'drop', beats: 16 }, { chapter: 'peak', beats: 280 }, { chapter: 'outro', beats: 64 }], 138, function (m, _a, s, k) {
     if (k % 6 !== 0 || (s.chapter === 'drop' && s.beatsIn < 0.7)) return;
-    const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
-    const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv);
-    for (let g = 0; g < 3; g++) for (let i = 0; i < 48; i++) {
-      const a = i / 48 * Math.PI * 2, R = (u(m, 'uGimR') as THREE.Vector3).getComponent(g);
-      const p = new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0).applyMatrix4(u(m, 'uGimM')[g]).applyMatrix4(inv);
-      points++;
-      if (p.z <= 0.3 || p.z >= eye.z - 0.1) continue;   // behind the letters, or behind us
-      const t = eye.z / (eye.z - p.z), x = eye.x + (p.x - eye.x) * t, y = eye.y + (p.y - eye.y) * t;   // where it stands on the logo's plane
-      if (Math.abs(x) < 5 && Math.abs(y) < 1) { over++; const w = s.chapter + ' ' + Math.floor(s.beatsIn / 16) * 16; worst[w] = (worst[w] || 0) + 1; }
-    }
+    const g = gimbalsOver(m);
+    over += g.over; points += g.points;
+    if (g.over) { const w = s.chapter + ' ' + Math.floor(s.beatsIn / 16) * 16; worst[w] = (worst[w] || 0) + g.over; }
   });
   assert.ok(over / points < 0.002, 'over the letters: ' + (100 * over / points).toFixed(2) + '% ' + JSON.stringify(worst));
 });
@@ -762,6 +771,8 @@ test('no change of chapter between two beats switches anything seen in one frame
   const watch = function (m: Machine): { [n: string]: [number, number] } {
     const out: { [n: string]: [number, number] } = { fov: [m.camera.fov, 1], plate: [plate(m), 0.13], x: [m.camera.position.x, 0.15], y: [m.camera.position.y, 0.15], z: [m.camera.position.z, 0.35] };   // (z: a twentieth of its way between the shaft and the core)
     [['uCoreI', 0.15], ['uHeat', 0.13], ['uLive', 0.13], ['uPulse', 0.13], ['uOver', 0.13], ['uOpen', 0.13], ['uMetal', 0.13], ['uSparks', 0.13], ['uArcs', 0.13], ['uGrip', 0.13], ['uHubZ', 0.25]].forEach(function (e) { out[e[0]] = [u(m, e[0] as string) as number, e[1] as number]; });
+    const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+    out['the star'] = [(u(m, 'uStar') as THREE.Vector2).x, 0.2]; out['the shaft apart'] = [u(m, 'uApart'), 0.06]; out['the split'] = [m.split, 0.06]; out['the logo'] = [logo.scale.x, 0.06];
     ['uFrost', 'uClimb'].forEach(function (n) { if (uniformsOf(m)[n]) out[n] = [u(m, n) as number, 0.13]; });
     ['uGrid', 'uLamp', 'uAir', 'uLogoK', 'uTorch'].forEach(function (n) { (u(m, n).toArray() as number[]).forEach(function (v, i) { out[n + '[' + i + ']'] = [v, n === 'uGrid' && i === 1 ? 0.2 : 0.13]; }); });
     out['the wave'] = [u(m, 'uWave').y, 0.13]; out['the shock'] = [u(m, 'uShock').y, 0.13]; out['loose parts'] = [u(m, 'uLoose').x, 0.13];
@@ -769,22 +780,25 @@ test('no change of chapter between two beats switches anything seen in one frame
     return out;
   };
   const faults: string[] = [];
-  CHAPTERS.forEach(function (from) {
-    CHAPTERS.forEach(function (to) {
-      if (from === to || to === 'drop') return;
+  // every chapter from its beginning, and the two places a long peak goes to (a cue can land in them, and leave from them)
+  const spots: Array<{ ch: Chapter; at: number }> = CHAPTERS.map(function (ch) { return { ch, at: 0 }; }).concat([{ ch: 'peak', at: 88 }, { ch: 'peak', at: 150 }]);
+  spots.forEach(function (A) {
+    spots.forEach(function (B) {
+      if (A === B || B.ch === 'drop') return;
+      const from = A.ch, to = B.ch;
       const m = make(), clk = new Clock(120), per = DT * 2;
       let last: { [n: string]: [number, number] } = {};
       for (let k = 0; k < 304 + 40; k++) {
         const now = k < 304, ch = now ? from : to, a = clk.step(DT, ch === 'breakdown');
         a.intensity = 0.3;   // quiet, and the same on both sides: only the chapter changes
-        const beatsIn = now ? 2 + k * per : (k - 304) * per;
-        const s: Story = { chapter: ch, p: now ? 0.97 : 0.03, beatsIn, beatsLeft: null, toDrop: from === 'build' && now ? 0.4 : null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || k === 304, from: k < 304 ? null : from };
+        const beatsIn = now ? 2 + A.at + k * per : B.at + (k - 304) * per;
+        const s: Story = { chapter: ch, p: now ? 0.97 : 0.03, beatsIn, beatsLeft: null, toDrop: from === 'build' && now ? 0.4 : null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || (k === 304 && from !== to), from: k < 304 ? null : from };
         m.update(Object.assign(frame(a, 0, null), { story: s }));
         const seen = watch(m);
         // the first frames of the new chapter lie between two beats (the change is at 10.5)
         if (k >= 304 && k < 316) Object.keys(seen).forEach(function (n) {
           const d = Math.abs(seen[n][0] - last[n][0]);
-          if (d > seen[n][1]) faults.push(from + ' to ' + to + ', frame ' + (k - 304) + ': ' + n + ' ' + last[n][0].toFixed(2) + ' to ' + seen[n][0].toFixed(2));
+          if (d > seen[n][1]) faults.push(from + ' ' + A.at + ' to ' + to + ' ' + B.at + ', frame ' + (k - 304) + ': ' + n + ' ' + last[n][0].toFixed(2) + ' to ' + seen[n][0].toFixed(2));
         });
         last = seen;
       }
@@ -907,4 +921,166 @@ test('the steam thins out towards the block adrift: no flat sheet of it is cut b
   const steam = shaders().filter(function (s) { return /fbm3\(vec3\(vQ/.test(s) && /\* vS\.y;/.test(s); });
   assert.equal(steam.length, 1, 'the steam\'s shader');
   assert.ok(/d \*= smoothstep\([^;]*uHulkInv \* vec4\(vAt, 1\.0\)/.test(mainOf(steam[0])), 'its density goes by the distance to the block');
+});
+
+// ---- A long peak goes somewhere: the star, and the shaft come apart ----------------------------------------------
+
+/**
+ * Where the shaft's blocks stand, worked out as BLOCK_VS does it (the test below holds its lines to this): each block's
+ * middle, how far it reaches, and how far it has gone out to its band (0 in the shaft, 1 in the band).
+ */
+function blocksOf(m: Machine, time: number): Array<{ at: THREE.Vector3; reach: number; go: number }> {
+  const mod = function (a: number, n: number): number { return ((a % n) + n) % n; };
+  const smooth = function (x: number): number { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+  const TAU = Math.PI * 2, step = TAU / 16, apart = u(m, 'uApart') as number, zm = u(m, 'uZm') as number, cz = (u(m, 'uCoreP') as THREE.Vector3).z;
+  const turn = u(m, 'uTurn') as THREE.Vector2, lean = new THREE.Matrix4(), axis = new THREE.Vector3();
+  const out: Array<{ at: THREE.Vector3; reach: number; go: number }> = [];
+  for (let r = 0; r < 32; r++) {
+    const z0 = -mod(r * 2 - zm, 64), n = r + 32 * ((u(m, 'uZb') as number) - Math.floor((r * 2 - zm) / 64)), rank = Math.floor(-z0 / 2), band = Math.floor(rank * 0.25);
+    const go = smooth(apart * 1.5 - 0.5 * Math.min(1, z0 > cz ? (z0 - cz) / (POWER.NEAR - cz) : (cz - z0) / (cz - POWER.FAR)));
+    const R = BANDS.OUT - BANDS.STEP * band, big = 1 + (BANDS.SIZE * R - 1) * go;
+    const twist = (u(m, 'uTwistDir') as number) * (n * TAU * 78 / 4096 + 2.3 * Math.sin(n * TAU * 40 / 4096));
+    const even = mod(twist + step / 2, step) - step / 2 - mod(Math.floor(rank * 0.5), 2) * step * 0.25;
+    const dir = BANDS.AXIS * Math.sin(band * 0.4 + 0.07 * time);
+    lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * (BANDS.LEAN + BANDS.MORE * band + BANDS.SWAY * Math.sin(0.09 * time + band * 0.4)));
+    const rin = 6 + 1.45 * (u(m, 'uOver') as number), rr = rin + (R - rin) * go + 1.3 * big * (1 - 0.65 * go);
+    for (let k = 0; k < 16; k++) {
+      const a = k * step + twist + (u(m, 'uSpin') as number) + (mod(n, 2) < 0.5 ? turn.x : turn.y) - go * even;
+      const at = new THREE.Vector3(Math.cos(a) * rr, Math.sin(a) * rr, 0).applyMatrix4(lean);
+      at.z += z0 + (cz - z0) * go;
+      out.push({ at, reach: 1.25 * big, go });
+    }
+  }
+  return out;
+}
+/** The drop and the long peak after it, the page's clock `late` seconds in. */
+function longPeak(beats: number, late: number, see: (m: Machine, b: number, k: number, time: number) => void): void {
+  const clk = new Clock(145);
+  clk.time = late;
+  const frames = stretch('drop', 16, 0, 16, 145, 'build', 2).concat(stretch('peak', beats, 0, beats, 145, 'drop', 2));
+  drive(frames, 145, function (m, k, a) { if (frames[k].s.chapter === 'peak') see(m, frames[k].s.beatsIn!, k, a.time); }, make(), clk);
+}
+
+test('a long peak has three places, each for some phrases, and its first 48 beats are as the drop left them', function () {
+  const seen: { [b: number]: { star: number; apart: number; z: number; width: number; split: number } } = {};
+  longPeak(208, 0, function (m, b) {
+    const star = u(m, 'uStar') as THREE.Vector2, l = logoOnScreen(m);
+    if (b <= 48) assert.ok(star.x === 1 && star.y === 0 && u(m, 'uApart') === 0 && m.split === 1, 'nothing of it at beat ' + b);
+    assert.ok(l.reach < 1.04 && l.width > 0.4, 'the logo at beat ' + b.toFixed(1) + ': ' + (100 * l.width).toFixed(0) + '% of the frame, reach ' + l.reach.toFixed(2));
+    if (!seen[Math.floor(b)]) seen[Math.floor(b)] = { star: star.y, apart: u(m, 'uApart'), z: m.camera.position.z, width: l.width, split: m.split };
+  });
+  for (let b = 68; b < 111; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart === 0 && seen[b].width > 0.72, 'the star in the shaft at beat ' + b + ': ' + JSON.stringify(seen[b]));
+  for (let b = 127; b < 176; b++) assert.ok(seen[b].star > 0.95 && seen[b].apart > 0.95 && seen[b].z > 6, 'out in the open at beat ' + b + ': ' + JSON.stringify(seen[b]));
+  assert.ok(seen[112].apart < 0.1 && seen[114].apart > 0.1 && seen[118].apart > 0.5, 'it opens from the phrase line on');
+  assert.ok(seen[190].apart > 0.02 && seen[193].apart === 0, 'and is shut on one');
+  for (let b = 198; b < 208; b++) assert.ok(Math.abs(seen[b].star - WAY.REST) < 0.05 && seen[b].apart === 0 && seen[b].z < 1 && seen[b].split === 1, 'home again at beat ' + b + ': ' + JSON.stringify(seen[b]));
+});
+
+test('the way through a long peak: on the phrases, whole at every beat of ten minutes, without a step anywhere', function () {
+  const per = 174 / 60 / 60;
+  let last = wayOf(0, 2000), open = 0;
+  for (let b = 0; b < 1500; b += per) {
+    const w = wayOf(b, 2000 - b), s = stateOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak', p: 1, beatsIn: b, beatsLeft: 2000 - b, drops: 2 })) as State & { [k: string]: number };
+    [w.star, w.apart, w.near].forEach(function (v) { assert.ok(v >= 0 && v <= 1, 'at beat ' + b + ': ' + JSON.stringify(w)); });
+    assert.ok(w.apart <= WAY.STOP || w.star >= WAY.REST, 'the shaft is apart only round a star');
+    assert.ok(Math.abs(w.star - last.star) < 0.01 && Math.abs(w.apart - last.apart) < 0.01 && Math.abs(w.near - last.near) < 0.01, 'a step at beat ' + b);
+    Object.keys(s).forEach(function (n) { assert.ok(Number.isFinite(s[n]) && s[n] >= 0 && s[n] <= 2, n + ' at beat ' + b + ': ' + s[n]); });
+    if (w.apart > 0.9) open += per;
+    last = w;
+  }
+  assert.ok(open > 300, 'it goes there again and again: ' + open.toFixed(0) + ' beats of 1500');
+  [WAY.FIRST, WAY.LAP, WAY.TURN, WAY.APART, WAY.HOME].forEach(function (n) { assert.equal(n % 16, 0, 'a phrase'); });
+  assert.deepEqual(wayOf(-3, null), { star: 0, apart: 0, near: 0 });
+});
+
+test('the shaft opens only for a chapter that leaves it open for two phrases or more: never by the microphone, which cannot know', function () {
+  const most = function (len: number | null, beats: number): number { let v = 0; for (let b = 0; b < beats; b += 0.25) v = Math.max(v, wayOf(b, len === null ? null : len - b).apart); return v; };
+  [48, 80, 112, 128, 144, 159].forEach(function (len) { assert.equal(most(len, len), 0, 'a peak of ' + len + ' beats'); });
+  assert.equal(most(null, 600), 0, 'from the microphone');
+  [160, 176, 208, 336].forEach(function (len) {
+    let open = 0;
+    for (let b = 0; b < len; b += 0.25) if (wayOf(b, len - b).apart > 0.9) open += 0.25;
+    assert.ok(open >= 32, 'a peak of ' + len + ' beats is open for ' + open);
+  });
+  // a second time round only when there is room for it too
+  for (let b = 192; b < 336; b++) assert.equal(wayOf(b, 336 - b).apart, 0, 'beat ' + b + ' of 336');
+});
+
+test('come apart, no block stands before the letters or comes near us, whenever the show began', function () {
+  // the lines of the shader that blocksOf() follows
+  const main = mainOf(vertexOf(make(), 0));
+  ['float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
+    'float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);', 'er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go))',
+    'sin(band * 0.4 + 0.07 * uTime);', ' * band + ', ' * sin(0.09 * uTime + band * 0.4);', 'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
+  [0, 120, 777, 1300, 2400, 3500].forEach(function (late) {
+    let most = 0, near = 99, looked = 0, gap = 99, touch = 99, over = 0, points = 0;
+    longPeak(400, late, function (m, b, k, time) {
+      if (k % 11 || !(u(m, 'uApart') > 0)) return;
+      looked++;
+      const g = gimbalsOver(m);
+      over += g.over; points += g.points;
+      const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+      const inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv), covered: { [cell: number]: boolean } = {};
+      const all = blocksOf(m, time);
+      // settled, the 64 blocks of a band stand side by side, none inside another
+      if (b % 192 > 132 && b % 192 < 170) for (let i = 0; i < 512; i += 1) {
+        const q = all[i];
+        let next = 99;
+        all.forEach(function (o, j) { if (j !== i && o.reach === q.reach) next = Math.min(next, o.at.distanceTo(q.at)); });
+        gap = Math.min(gap, next / q.reach);
+      }
+      all.forEach(function (q) {
+        near = Math.min(near, q.at.distanceTo(m.camera.position) - q.reach);
+        const l = q.at.clone().applyMatrix4(inv);
+        // how far it is from the letters themselves (a box in the logo's own frame): a band may not run through their ends
+        touch = Math.min(touch, Math.hypot(Math.max(0, Math.abs(l.x) - 5), Math.max(0, Math.abs(l.y) - 1.2), Math.max(0, Math.abs(l.z) - 0.35)) * logo.scale.x - q.reach);
+        if (l.z <= 0.3 || l.z >= eye.z - 0.1) return;   // behind the letters, or behind us
+        const t = eye.z / (eye.z - l.z), x = eye.x + (l.x - eye.x) * t, y = eye.y + (l.y - eye.y) * t, r = q.reach * t / logo.scale.x;
+        for (let i = 0; i < 50; i++) for (let j = 0; j < 12; j++) if (Math.hypot(-4.9 + i * 0.2 - x, -1.1 + j * 0.2 - y) < r) covered[i * 12 + j] = true;
+      });
+      most = Math.max(most, Object.keys(covered).length / 600);
+    });
+    assert.ok(looked > 100, 'it was apart');
+    assert.ok(most < 0.04, 'the clock at ' + late + ' s: ' + (100 * most).toFixed(1) + '% of the letters covered');
+    assert.ok(over / points < 0.002, 'the clock at ' + late + ' s: the gimbals over the letters, ' + (100 * over / points).toFixed(2) + '%');
+    assert.ok(touch > 0.1, 'the clock at ' + late + ' s: a block ' + touch.toFixed(2) + ' from the letters');
+    assert.ok(near > 2.5, 'the clock at ' + late + ' s: a block ' + near.toFixed(2) + ' from us');
+    assert.ok(gap > 1.5 && gap < 1.8, 'the blocks of a band stand evenly (64 round it are 1.68 apart, by their reach): ' + gap.toFixed(2));
+  });
+});
+
+test('cues into a long peak and out of it, from every chapter and on every half beat: no block that can be seen jumps, and none hits us', function () {
+  const spots: Array<{ chapter: Chapter; at: number }> = CHAPTERS.filter(function (c) { return c !== 'drop'; }).map(function (chapter) { return { chapter, at: 6 }; });
+  const faults: string[] = [];
+  let shown = 0;
+  [88, 120, 150, 184].forEach(function (into) {
+    spots.forEach(function (o) {
+      [0, 0.5].forEach(function (half) {
+        // the other chapter, the cue into the peak, and before it has settled (or after) the cue back out
+        [3, 9].forEach(function (stay) {
+          const part = function (chapter: Chapter, from: number, beats: number, before: Chapter): Array<{ s: Partial<Story> }> { return stretch(chapter, 208, from + half, beats, 145, before, 2); };
+          const frames = part(o.chapter, o.at, 4, 'intro').concat(part('peak', into, stay, o.chapter), part(o.chapter, o.at, 8, 'peak'));
+          const name = o.chapter + ' to the peak at ' + (into + half) + ' for ' + stay + ' beats and back';
+          let last: THREE.Vector3[] = [], z = NaN;
+          drive(frames, 145, function (m, k, a) {
+            if (k < 60) return;
+            const now = blocksOf(m, a.time), eye = m.camera.position.z;
+            if (z === z && Math.abs(eye - z) > 0.36) faults.push(name + ': the camera goes ' + (eye - z).toFixed(2) + ' in frame ' + k);
+            z = eye;
+            const seen = now.map(function (q) { return q.at.clone().project(m.camera); });
+            seen.forEach(function (p, i) {
+              const q = last[i];
+              if (now[i].go > 0 && now[i].at.distanceTo(m.camera.position) - now[i].reach < 1.5) faults.push(name + ': a block at us in frame ' + k);
+              if (!q || p.z > 0.9995 || q.z > 0.9995 || p.z < -1 || q.z < -1 || Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(q.x), Math.abs(q.y)) > 1) return;
+              shown++;
+              if (Math.hypot(p.x - q.x, p.y - q.y) > 0.3) faults.push(name + ': a block jumps ' + Math.hypot(p.x - q.x, p.y - q.y).toFixed(2) + ' of the screen in frame ' + k);
+            });
+            last = seen;
+          });
+        });
+      });
+    });
+  });
+  assert.ok(shown > 1e5);
+  assert.deepEqual(faults.slice(0, 12), [], faults.length + ' faults');
 });

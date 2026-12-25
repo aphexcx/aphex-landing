@@ -23,7 +23,10 @@
 //              up the walls and throws the blocks back; the gimbals fly out past us
 //   peak       overload: the blocks stay thrown back from a wall of running plasma, neighbouring rings spin against
 //              each other, the gimbals go round the giant logo, white-hot sparks and arcs on the kick. Every 64 beats
-//              it goes a step further: hotter, faster, the gimbals and the camera another way
+//              it goes a step further: hotter, faster, the gimbals and the camera another way. A long one goes
+//              somewhere (WAY): the core swells into a molten star that fills the shaft; then the shaft cannot hold it
+//              and comes apart, and we see it from outside, its rings hung round the star in the dark; then it closes
+//              round us again
 //   outro      it winds down: the panels go out ring by ring, the metal glows and cools, steam hangs in the shaft
 // The core swells with a voice, when one is known (Story.vocal).
 // A second breakdown and a second drop are the same chapters with more of everything (Story.drops).
@@ -56,6 +59,13 @@ const SMALL = 0.56;      // the small logo's scale (its geometry is 10 units wid
 const ARMS = 12;         // the claws round the core
 const DIVE_Z = -7.6;     // where the camera stands at the end of a long breakdown: before the claws
 const HINGE = 4.55;      // the radius they are hinged at
+/**
+ * The shaft come apart: eight bands round the star, the widest OUT, each STEP less; a block's size as a share of its band's.
+ * They open like a fan: the widest leans by LEAN, each one further in by MORE more, over an axis that lies more or less level
+ * (AXIS, a little further round from one to the next). The narrowest (13.8) still goes round the ends of the giant logo where
+ * it crosses its plane; and a band is no thicker than a STEP, so no two run through each other.
+ */
+export const BANDS = { OUT: 19.4, STEP: 0.8, SIZE: 0.048, AXIS: 0.8, LEAN: 0.35, MORE: 0.07, SWAY: 0.1 };
 
 function clamp01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 function smooth01(x: number): number { const t = clamp01(x); return t * t * (3 - 2 * t); }
@@ -148,17 +158,42 @@ export interface State {
   dive: number;     // how far we have sunk towards the core: 0 in the shaft, 1 between the claws
   frost: number;    // on what is dead and far from the core
   stand: number;    // the gimbals round the giant logo: 0 wide hoops about it, 1 upright circles behind it
+  star: number;     // the core: 0 a ball between the claws, 1 a star that fills the shaft
+  apart: number;    // the shaft: 0 whole, to WAY.STOP it comes to a stand, 1 come apart, its rings hung round the star
+  near: number;     // how far we have drawn nearer to them
 }
 
 const GROOVE: Readonly<State> = {
   speed: 1, hub: 0, big: 0, grid: 1, dead: 0, panel: 1, lampTo: 1, lamp: 0.7, windows: 0.35, heat: 0.5, core: 0.85, wave: 1,
   open: 0, over: 0, metal: 0, steam: 0.12, jets: 0.25, sparks: 0.3, arcs: 0, torch: 0, afloat: 0, gear: 1, counter: 0,
   gimbal: 0.7, haze: 0.7, face: 0.42, shake: 0, stand: 0, close: 0, floor: 0, free: 0,
-  climb: 0, dive: 0, frost: 0,
+  climb: 0, dive: 0, frost: 0, star: 0, apart: 0, near: 0,
 };
 
-/** The groove after a drop goes a step further every 64 beats. */
+/** The groove after a drop goes a step further every 64 beats: how far its heat has got, and which stretch of its way it is on (WAY). */
 function stageOf(s: Readonly<Story>): number { return s.chapter === 'peak' ? Math.min(3, Math.max(0, Math.floor(s.beatsIn / 64))) : 0; }
+function stretchOf(s: Readonly<Story>): number { const n = s.chapter === 'peak' ? Math.max(0, Math.floor(s.beatsIn / 64)) : 0; return n > 3 ? 1 + (n - 1) % 3 : n; }
+
+/**
+ * The way through a long peak, on the music's own phrases. For 48 beats it is as the drop left it. Then the core swells into
+ * a star that fills the shaft (48 to 64). On beat 112 the shaft, which has stopped, comes apart, and its rings hang round
+ * the star, seen from outside; we draw nearer to them. By 192 it has closed round us again, the core still bigger than it
+ * was, and 48 beats later the way begins anew. The shaft opens only for a chapter that is known to leave it open for two
+ * phrases at the least (OPEN): by the microphone, which cannot know, the star stays.
+ */
+export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128, OPEN: 48, STOP: 0.15, REST: 0.4 };
+export function wayOf(beatsIn: number, beatsLeft: number | null): { star: number; apart: number; near: number } {
+  const b = beatsIn - WAY.FIRST;
+  if (!(b > 0)) return { star: 0, apart: 0, near: 0 };
+  const c = b % WAY.LAP, rest = b < WAY.LAP ? 0 : WAY.REST;
+  const star = rest + (1 - rest) * smooth01(c / WAY.TURN) - (1 - WAY.REST) * smooth01((c - WAY.HOME) / WAY.TURN);
+  if (beatsLeft === null || c + beatsLeft < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0 };
+  // up to STOP the shaft only comes to a stand (two bars before the line); from the line on it opens, at once and then ever
+  // slower; it shuts ever faster, so that it is whole on the line
+  const o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - WAY.HOME) / WAY.TURN);
+  const open = WAY.STOP * smooth01((c - WAY.APART + 8) / 8) + (1 - WAY.STOP) * (1 - (1 - o) * (1 - o));
+  return { star, apart: open * (1 - shut * shut), near: smooth01((c - WAY.APART - WAY.TURN) / 48) * (1 - shut) };
+}
 
 /** The chapter's state: a pure function of the story, finite and bounded for any progress and any number of drops. */
 export function stateOf(s: Readonly<Story>): State {
@@ -195,9 +230,18 @@ export function stateOf(s: Readonly<Story>): State {
     const step = stageOf(s);   // it runs further past its limits every 64 beats: hotter, faster, the gimbals another way
     Object.assign(v, {
       speed: 1.5 + 0.25 * again, floor: 0.95 * hit, big: 1 + 0.02 * again, panel: 0.8, lamp: 0.6, heat: 0.85 + 0.15 * hit, core: 0.6 + 0.1 * hit + 0.08 * step, wave: 1.15, open: 1, over: 1,
-      metal: Math.min(0.85, 0.28 + 0.1 * again + 0.16 * step), steam: 0.1 + 0.08 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again + 0.1 * step), gear: 1, stand: step % 2,
+      metal: Math.min(0.85, 0.28 + 0.1 * again + 0.16 * step), steam: 0.1 + 0.08 * hit, jets: 0.45, sparks: 1, arcs: Math.min(1, 0.7 + 0.15 * again + 0.1 * step), gear: 1, stand: stretchOf(s) > 0 ? 1 : 0,
       counter: 0.16 + 0.08 * again + 0.08 * step, gimbal: 0.55 + 0.15 * step, haze: 0.2, face: 0.62, shake: 0.12,
     });
+    if (s.chapter === 'peak') {
+      const w = wayOf(s.beatsIn, s.beatsLeft), a = w.apart;
+      // in the open: no lightning and no steam from walls that are gone, the bands click round less than half as far (their
+      // blocks stand four times as close: a whole notch would look like a turn the other way)
+      Object.assign(v, w, {
+        hub: w.star, arcs: v.arcs * (1 - 0.3 * w.star) * (1 - a), jets: v.jets * (1 - a), sparks: 1 - 0.4 * a, gear: 1 - 0.6 * a, counter: v.counter * (1 - 0.5 * a),
+        haze: v.haze * (1 - 0.5 * w.star + 1.2 * a), core: v.core * (1 - 0.25 * w.star + 0.15 * a),
+      });
+    }
   } else if (s.chapter === 'outro') {
     // the power goes for the last time, ring by ring into the core; what stays is the core, the hot metal and the steam
     const w = smooth01(p);
@@ -271,6 +315,8 @@ const M = {
   uFrost: { value: 0 },
   uGrip: { value: 0 },                                       // the held breath before a drop: dark but for the core's rim
   uHubZ: { value: 0 },
+  uStar: { value: new THREE.Vector2(1, 0) },                 // the core as a star: its size (1: the ball), how far it is one
+  uApart: { value: 0 },                                      // the shaft come apart: 0 whole (exactly), 1 its rings round the star
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
   uSparks: { value: 0 },
   uArcs: { value: 0 },
@@ -287,9 +333,9 @@ const M = {
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
 uniform float uBeatM, uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
-uniform float uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip, uLive, uBurst, uClimb, uFrost;
+uniform float uApart, uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip, uLive, uBurst, uClimb, uFrost;
 uniform vec4 uWave;
-uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose;
+uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose, uStar;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze, uEmber, uLamp;
 uniform mat4 uLogoInv;
 uniform vec4 uPow, uGrid, uTorch, uAir, uLogoK;
@@ -360,7 +406,8 @@ vec3 blockLight(float n, float k, float z, vec4 h) {
   vec3 c = h.w < 0.62 ? uP1 : h.w < 0.88 ? uP2 : uP3;
   c = normCol(c);
   // the beat's wave of light running down the shaft (sharp front, glowing wake)
-  float dz = z - uWave.x;
+  // (come apart, it runs the other way: out of the star, from the narrowest band to the widest)
+  float dz = z + uApart * (-60.0 - 2.0 * z) - uWave.x;
   float wave = uWave.y * (dz > 0.0 ? exp(-dz * 0.3) : exp(dz * 1.6));
   // chase lights running down the spiral rows
   float nm = mod(n, NPER);
@@ -412,7 +459,7 @@ vec3 envRefl(vec3 P, vec3 R, float rough) {
     float disc = b * b - a * cc;
     if (disc > 0.0) {
       float t = (-b + sqrt(disc)) / a;
-      if (t > 0.0) c += panelSeen(P + R * t, rough * 0.5 + t * 0.012) * exp(-t * FOGK * 1.5);
+      if (t > 0.0) c += panelSeen(P + R * t, rough * 0.5 + t * 0.012) * exp(-t * FOGK * 1.5) * (1.0 - uApart);
     }
   }
   return c;
@@ -426,7 +473,7 @@ vec3 shadeMetal(vec3 P, vec3 N, vec3 V, vec3 alb, float rough, float specK) {
   vec3 Hv = L + V;
   vec3 Hh = Hv * inversesqrt(max(dot(Hv, Hv), 1e-8));
   float sp = pow(max(dot(N, Hh), 0.0), mix(160.0, 14.0, rough)) * mix(3.0, 0.5, rough);
-  vec3 core = normCol(uCore) * uCoreI * 3.0 / (1.0 + d2 * 0.06);
+  vec3 core = normCol(uCore) * uCoreI * 3.0 * (1.0 + 4.0 * uApart) / (1.0 + d2 * 0.06);   // (come apart, a star lights the bands)
   // the beat wave is a ring of light on the axis
   vec3 Lw = vec3(0.0, 0.0, uWave.x) - P;
   float dw2 = dot(Lw, Lw);
@@ -444,7 +491,7 @@ vec3 shadeMetal(vec3 P, vec3 N, vec3 V, vec3 alb, float rough, float specK) {
   return lit + mix(0.02, 0.32, fres) * (1.0 - 0.55 * rough) * specK * (env + core * sp * 0.45);
 }
 vec3 fogIt(vec3 col, float dist) {
-  float f = exp(-dist * FOGK);
+  float f = exp(-dist * FOGK * (1.0 - 0.6 * uApart));   // (come apart, we look at it from further off)
   return col * f + normCol(uHaze) * (1.0 - f) * 0.015;
 }
 `;
@@ -547,6 +594,12 @@ varying vec4 vH;
 varying float vPart, vRing;
 flat varying vec3 vPow;    // per module: its power (the move's and the grid's), the move's alone with the dark's breath, the climbing heat
 flat varying vec4 vLamp;   // per module: where its small lamp is (local), and how bright
+mat3 turnAbout(vec3 ax, float a) {
+  float c = cos(a), s = sin(a), t = 1.0 - c;
+  return mat3(t * ax.x * ax.x + c, t * ax.x * ax.y + s * ax.z, t * ax.x * ax.z - s * ax.y,
+              t * ax.x * ax.y - s * ax.z, t * ax.y * ax.y + c, t * ax.y * ax.z + s * ax.x,
+              t * ax.x * ax.z + s * ax.y, t * ax.y * ax.z - s * ax.x, t * ax.z * ax.z + c);
+}
 void main() {
   float r = aInst.x, k = aInst.y;
   float z0 = -mod(r * SP - uZm, SLEN);
@@ -618,6 +671,27 @@ void main() {
   vPart = aPart;
   vRing = nm;
   vEmit = blockLight(n, k, z0, h);
+#ifndef HULK
+  // the shaft come apart: four neighbouring rings close up into one band, and eight bands hang round the star, each at
+  // its own tilt, the nearest to us the widest. What was nearest to the star goes first
+  if (uApart > 0.0) {
+    float rank = floor(-z0 / SP), band = floor(rank * 0.25);
+    float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);
+    go *= go * (3.0 - 2.0 * go);
+    float R = ${BANDS.OUT.toFixed(2)} - ${BANDS.STEP.toFixed(2)} * band, big = mix(1.0, ${BANDS.SIZE.toFixed(4)} * R, go);
+    // (the helix goes out of a band: its blocks stand in even steps, the neighbours' between them)
+    float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);
+    er = vec2(cos(a2), sin(a2)); et = vec2(er.y, -er.x);
+    vec3 q = vec3(et * lq.x * big + er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go)), lq.z * big * (1.0 + 0.35 * go));
+    float dir = ${BANDS.AXIS.toFixed(2)} * sin(band * 0.4 + 0.07 * uTime);
+    float lean = ${BANDS.LEAN.toFixed(3)} + ${BANDS.MORE.toFixed(3)} * band + ${BANDS.SWAY.toFixed(3)} * sin(0.09 * uTime + band * 0.4);
+    mat3 T = turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean);
+    w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
+    vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
+    vW = w;
+    vEmit *= 1.0 + 2.2 * go;
+  }
+#endif
 #ifdef HULK
   w = (uHulkM * vec4(lp - vec3(0.0, 1.3, 0.0), 1.0)).xyz;
   vN = normalize(mat3(uHulkM) * (normal / sc));
@@ -840,10 +914,17 @@ void main() {
 // ---------------------------------------------------------------------------
 // Outer wall: deep machinery seen through the gaps between modules; in the overload a wall of running plasma
 const WALL_VS = /* glsl */ `
-varying vec3 vW;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+uniform float uApart;
+varying vec3 vW, vAt;   // its place in the shaft, and where it stands: it draws far back as the shaft comes apart
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  w.xyz += (w.xyz - vec3(0.0, 0.0, ${CORE_Z.toFixed(1)})) * 5.0 * smoothstep(0.0, 0.6, uApart);
+  vAt = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
 const WALL_FS = GLSL_MACHINE + /* glsl */ `
-varying vec3 vW;
+varying vec3 vW, vAt;
 void main() {
   float u = uZb * SLEN + uZm - vW.z;
   float nc = u / SP;
@@ -860,7 +941,7 @@ void main() {
   float mv = powerAt(vW.z, jit), gr = gridAt(vW.z, jit, 0.35 + 0.65 * hh);
   float wp = mv * gr;
   vec3 lamp = normCol(hh > 0.95 ? uP3 : uP2) * win * blink * 0.9 * (wp + 0.25 * uLamp.z * mv);
-  float dist = length(cameraPosition - vW);
+  float dist = length(cameraPosition - vAt);
   // a hot band of light running down the wall with the beat
   float dz = vW.z - uWave.x;
   float wave = uWave.y * (dz > 0.0 ? exp(-dz * 0.15) : exp(dz * 1.2)) * (0.3 + rib) * mix(1.0, wp, 0.7);
@@ -878,7 +959,8 @@ void main() {
   col += ember((uMetal + 0.95 * climbAt(vW.z) * mv) * (0.15 + 0.35 * rib + 0.5 * hh * hh)) * 0.25;
   float dzc = vW.z - uCoreP.z;
   col += normCol(uCore) * uCoreI * 0.6 / (1.0 + dzc * dzc * 0.02) * (0.15 + rib * 0.4) * (1.0 - 0.7 * uOver);
-  gl_FragColor = vec4(fogIt(col, dist), 1.0);
+  // (come apart, the bands hang in the open: next to nothing of it is left)
+  gl_FragColor = vec4(fogIt(col, dist) * (1.0 - 0.96 * smoothstep(0.0, 0.7, uApart)), 1.0);
 }`;
 
 // ---------------------------------------------------------------------------
@@ -1209,11 +1291,12 @@ void main() {
 // it burns to white. Drawn on a quad that faces the camera; everything that moves in it runs on uFlow.
 const CORE_Q = 5.0;      // half the quad, world units
 const CORE_VS = /* glsl */ `
+uniform vec2 uStar;
 varying vec2 vQ;
 void main() {
-  vQ = position.xy * ${CORE_Q.toFixed(1)};
+  vQ = position.xy * ${CORE_Q.toFixed(1)} * (1.0 - 0.32 * uStar.y);   // (a star's glow ends nearer to it: it need not cover the whole screen)
   vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  mv.xy += vQ;
+  mv.xy += vQ * uStar.x;
   gl_Position = projectionMatrix * mv;
 }`;
 const CORE_FS = GLSL_MACHINE + /* glsl */ `
@@ -1231,27 +1314,38 @@ void main() {
     float mu = n.z;
     n.xz = rot(uFlow * 0.21) * n.xz;
     n.xy = rot(0.4) * n.xy;
-    float f = fbm3(n * 2.4 + vec3(0.0, uFlow * 0.22, 0.0));
-    float g = fbm3(n * 5.5 + f * 2.2 - vec3(uFlow * 0.15, 0.0, 0.0));
+    float f = fbm3(n * (2.4 + 1.6 * uStar.y) + vec3(0.0, uFlow * 0.22, 0.0));   // (a star has finer grain)
+    float g = fbm3(n * (5.5 + 6.5 * uStar.y) + f * 2.2 - vec3(uFlow * 0.15, 0.0, 0.0));
     float crack = 1.0 - smoothstep(0.0, 0.05 + 0.13 * h1, abs(g - 0.47));
     float body = crack * (0.55 + 0.7 * h1) + h1 * (0.18 + 1.1 * f * f + 0.5 * white);
     body *= 0.45 + 0.55 * mu;
     col = deep * body * 1.6 + mid * body * body * 0.9 * h1 + vec3(1.0) * white * body * body * 0.5;
     float rim = 1.0 - mu;
     col += deep * rim * rim * rim * (0.3 + 0.8 * h1);
+    // a star that fills the shaft would be one white disc behind white letters: it is molten, dark plates between
+    // streams of light, and it glows at its limb
+    if (uStar.y > 0.0) {
+      float hotter = smoothstep(0.42, 0.66, f);            // where the plates are thin the streams run wide
+      float seam = 1.0 - smoothstep(0.0, 0.03 + 0.11 * hotter, abs(g - 0.47));
+      vec3 molten = deep * (0.05 + 0.5 * f * f + 0.25 * hotter + seam * (0.3 + 1.1 * f)) + mid * seam * seam * (0.15 + 0.75 * hotter) + deep * rim * rim * 0.9;
+      col = mix(col, molten, uStar.y);
+    }
   }
-  // the corona: tongues that stream off the ball
-  float o = max(r - R, 0.0);
-  vec2 d = vQ / max(r, 1e-3);
-  float tong = fbm3(vec3(d * 2.6, r * 0.9 - uFlow * 0.55));
-  float cor = exp(-o * mix(5.0, 1.7, h1)) * smoothstep(R - 0.03, R + 0.03, r) * (0.25 + 1.5 * tong * tong) * (0.35 + 0.85 * h1);
-  float loop = 1.0 - smoothstep(0.0, 0.05, abs(fbm3(vec3(d * 3.4, r * 1.7 - uFlow * 0.3)) - 0.5));
-  cor += loop * exp(-o * 2.6) * smoothstep(R, R + 0.05, r) * 0.55 * h1;
-  col += deep * cor * 1.5 + mid * cor * cor * 0.5;
+  // the corona: tongues that stream off the ball (inside it they are nothing: not worked out)
+  if (r > R - 0.03) {
+    float o = max(r - R, 0.0);
+    vec2 d = vQ / max(r, 1e-3);
+    float tong = fbm3(vec3(d * 2.6, r * 0.9 - uFlow * 0.55));
+    float cor = exp(-o * (mix(5.0, 1.7, h1) + 2.0 * uStar.y)) * smoothstep(R - 0.03, R + 0.03, r) * (0.25 + 1.5 * tong * tong) * (0.35 + 0.85 * h1);
+    float loop = 1.0 - smoothstep(0.0, 0.05, abs(fbm3(vec3(d * 3.4, r * 1.7 - uFlow * 0.3)) - 0.5));
+    cor += loop * exp(-o * 2.6) * smoothstep(R, R + 0.05, r) * 0.55 * h1;
+    col += deep * cor * 1.5 + mid * cor * cor * 0.5;
+  }
   // the bang: white in the middle, falling through the palette's colour to nothing inside the frame
   col += (hueOf(uP1) * 1.1 * exp(-r * 0.75) + hueOf(uEdge) * 1.6 * exp(-r * r * 0.5)) * uBurst;
-  col *= lvl * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)}, ${(CORE_Q * 0.98).toFixed(2)}, r));
-  gl_FragColor = vec4(min(col, vec3(3.0)), 1.0);
+  col *= lvl * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)} * (1.0 - 0.32 * uStar.y), ${(CORE_Q * 0.98).toFixed(2)} * (1.0 - 0.32 * uStar.y), r));
+  // a star is solid: it hides the shaft behind it (the ball's light is only added to it)
+  gl_FragColor = vec4(min(col, vec3(3.0)), uStar.y * (1.0 - smoothstep(R - 0.05, R, r)));
 }`;
 
 // ---------------------------------------------------------------------------
@@ -1287,7 +1381,7 @@ void main() {
   float plate = tL > 0.0 ? (1.0 - smoothstep(-0.12, 0.05, max(pq.x, pq.y))) * min(1.0, shut * 8.0) : 0.0;
 
   // 1. glow of the haze in the shaft, lit by the core (no shadows: cheap)
-  float a = dot(rd.xy, rd.xy), b = dot(ro.xy, rd.xy), c = dot(ro.xy, ro.xy) - 5.5 * 5.5;
+  float a = dot(rd.xy, rd.xy), b = dot(ro.xy, rd.xy), rh = 5.5 + 14.0 * uApart, c = dot(ro.xy, ro.xy) - rh * rh;
   float tEnd = 48.0;
   if (a > 1e-5) tEnd = min(tEnd, (-b + sqrt(max(b * b - a * c, 0.0))) / a);
   if (rd.z < -1e-3) tEnd = min(tEnd, (uCoreP.z - 22.0 - ro.z) / rd.z);
@@ -1363,7 +1457,7 @@ void main() {
   // a lens flare: drawn over everything, absent across the logo, full from the logo's ends outwards
   float v = exp(-y * y * 18.0) * (1.0 - x) * (1.0 - x) * (0.3 + 0.5 * uPulse + 1.0 * uDropE) * uPow.w * smoothstep(0.15, 0.95, uCoreI);
   v *= smoothstep(0.19, 0.28, x);
-  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v * uShade, 1.0);
+  gl_FragColor = vec4(mix(normCol(uCore), normCol(uEdge), 0.4) * v * uShade * (1.0 - 0.7 * uApart), 1.0);
 }`;
 
 // Dust drifting through the haze
@@ -1407,7 +1501,7 @@ varying vec3 vCol;
 varying float vAcross;
 vec3 at(float age, vec3 born, vec3 vel) {
   float s = (1.0 - exp(-age * 1.5)) / 1.5;                 // the air slows them
-  return born + vel * s + vec3(0.0, -2.6, 0.0) * age * age;
+  return born + vel * s + vec3(0.0, -2.6, 0.0) * age * age * (1.0 - uApart);
 }
 void main() {
   float odd = step(0.5, aRand.w);
@@ -1424,6 +1518,9 @@ void main() {
   float v = 2.5 + 8.0 * h4 * h4;
   vec3 vel = vec3(et * v - er * (0.6 + 2.6 * h3), (h2 - 0.35) * 5.0);
   vec3 born = vec3(er * R, zz);
+  // the shaft come apart, there is no wall for them to come from: the star throws them off its limb
+  born = mix(born, vec3(er * 4.3, uCoreP.z), uApart);
+  vel = mix(vel, vec3(er * (2.0 + 10.0 * h4) + et * v * 0.25, (h2 - 0.3) * 6.0), uApart);
   float life = clamp(1.0 - age / (0.7 + 1.3 * h2), 0.0, 1.0);
   float on = clamp((uSparks - 0.9 * aRand.z) * 10.0, 0.0, 1.0) * clamp(uLive * 1.4, 0.0, 1.0) * uPow.w;
   // a few of them are the hot spot itself, where the metal grinds
@@ -1712,6 +1809,7 @@ export class Machine implements Scene {
   name = 'Machine';
   kind: Kind = 'peak';
   bloom = 0.8;
+  split = 1;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(66, 16 / 9, 0.05, 400);
   /**
@@ -1796,7 +1894,8 @@ export class Machine implements Scene {
     this.plate = put(new THREE.Mesh(new THREE.PlaneGeometry(PLATE.W * 2, PLATE.H * 2), mat(LOGO_VS, PLATE_FS, { transparent: true })), 2);
 
     // the core, and the streak
-    this.core = put(new THREE.Mesh(quad, mat(CORE_VS, CORE_FS, add)), 1);
+    const over = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };   // it adds its light and hides alpha of what is behind it
+    this.core = put(new THREE.Mesh(quad, mat(CORE_VS, CORE_FS, over)), 1);
     this.streak = put(new THREE.Mesh(quad, mat(GLOW_VS, GLOW_FS, Object.assign({}, add, {
       depthTest: false, // a lens flare, over everything (behind the shaft walls its wings were never drawn)
       uniforms: Object.assign({}, uni, { uSize: { value: new THREE.Vector2(34, 0.38) } }),
@@ -1870,7 +1969,10 @@ export class Machine implements Scene {
     this.far = snap || st.entered || p0 < this.far - 0.5 ? p0 : Math.max(this.far, p0);
     const T = stateOf(Object.assign({}, st, { p: this.far })), s = this.s;
     const k = ease(PACE[ch]);
+    const wasApart = s.apart;
     (Object.keys(s) as Array<keyof State>).forEach((n) => { s[n] += (T[n] - s[n]) * k; });
+    // (a cue into the open or out of it takes a second at the least: we go ten units with it; a drop may throw us)
+    if (!snap && ch !== 'drop') s.apart = wasApart + Math.max(-0.9 * dt, Math.min(0.9 * dt, s.apart - wasApart));
     // the sound's intensity takes beats to rise after a drop, and is low through a build: there the story leads. Only a
     // drop does so at once
     if (ch === 'drop') s.floor = T.floor;
@@ -1913,7 +2015,7 @@ export class Machine implements Scene {
 
     // ---- the look for this phrase, glided ----
     const v = Math.max(0, f.variant | 0);
-    const L = LOOKS[ch][ch === 'peak' ? stageOf(st) * 2 + v % 2 : v % LOOKS[ch].length], P = this.pose;
+    const L = LOOKS[ch][ch === 'peak' ? stretchOf(st) * 2 + v % 2 : v % LOOKS[ch].length], P = this.pose;
     const kl = ease(ch === 'drop' ? 7 : ch === 'breakdown' ? 0.55 : 0.9);
     (Object.keys(P) as Array<keyof Look>).forEach((n) => { P[n] += (L[n] - P[n]) * kl; });
     M.uAper.value = P.aper;
@@ -1941,8 +2043,12 @@ export class Machine implements Scene {
 
     // ---- motion ----
     const live = 0.35 + 0.65 * inten;   // it slows when the music stops
-    this.dist = mod(this.dist + db * s.speed * (live + (1 - live) * s.free), 4096);
-    const shove = (1 - Math.pow(1 - fb, 3) - fb) * inten * Math.min(1, s.speed);
+    // the shaft comes apart only once it stands still: no ring goes from one end to the other while its place can be seen
+    const still = smooth01(s.apart / WAY.STOP), open = clamp01((s.apart - WAY.STOP) / (1 - WAY.STOP)), apart = smooth01(open);
+    M.uApart.value = open;
+    this.split = 1 - apart;   // small lit blocks on black: the page's colour split would take them to pieces on every beat
+    this.dist = mod(this.dist + db * s.speed * (1 - still) * (live + (1 - live) * s.free), 4096);
+    const shove = (1 - Math.pow(1 - fb, 3) - fb) * inten * Math.min(1, s.speed) * (1 - still);
     const zT = (this.dist + shove) * Z_PER_BEAT;
     const laps = Math.floor(zT / LEN);
     M.uZb.value = laps;
@@ -1957,7 +2063,10 @@ export class Machine implements Scene {
     };
     const cw = db * s.counter * live;
     this.turnA = mod(this.turnA + step(0) * s.gear * (Math.PI * 2 / PER) + cw, Math.PI * 2);
-    this.turnB = mod(this.turnB - step(1) * s.gear * (Math.PI * 2 / PER) - cw, Math.PI * 2);
+    // (come apart, two neighbours are one band: they turn as one, half a block apart)
+    const turned = this.turnB + (step(0) * still - step(1) * (1 - still)) * s.gear * (Math.PI * 2 / PER) + cw * (2 * still - 1);
+    const half = Math.PI / PER, off = mod(this.turnA + half - turned + half, 2 * half) - half;
+    this.turnB = mod(turned + off * still * ease(3), Math.PI * 2);
     M.uTurn.value.set(this.turnA, this.turnB);
     this.lastBeat = a.beatPos;
     // every beat pattern runs on the music's beat clock, never on the scene's own count
@@ -2018,7 +2127,7 @@ export class Machine implements Scene {
     M.uLevel.value.set(Math.min(1.5, this.lvB), Math.min(1.5, this.lvM), Math.min(1.5, this.lvH));
     // the core: it jumps on the beat; in a breakdown it breathes, two bars in, two bars out
     const breathe = 0.5 + 0.5 * Math.sin(a.beatPos * Math.PI / 4);
-    M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave * (1 - 0.6 * s.over)) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 0.35 * hit) * (1 + 0.45 * this.voice * (1 - s.over)) * (1 - 0.6 * hush) * coreF;
+    M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave * (1 - 0.6 * s.over)) * (1 - 0.6 * s.star) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 0.35 * hit) * (1 + 0.45 * this.voice * (1 - s.over)) * (1 - 0.6 * hush) * coreF;
     M.uHeat.value = s.heat * (1 - 0.25 * this.calm * (1 - breathe)) + 0.2 * hit;
 
     // ---- the logo: small on its plate before the core; at the drop it comes out of the core at us ----
@@ -2027,7 +2136,7 @@ export class Machine implements Scene {
     const fly = b < 1.5 ? Math.sin(clamp01(b / 1.5) * Math.PI) : 0;   // from inside the core, not past it
     const lz = (LOGO_Z + s.hub) * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
     const down = this.dive * (1 - Math.min(1, big));
-    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down);
+    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down) * (1 + 0.75 * apart * apart);   // (it grows after the bands have made way)
 
     // ---- camera: always on the logo or the core, which stay level on screen ----
     const cam = this.camera;
@@ -2037,9 +2146,9 @@ export class Machine implements Scene {
     const go = 0.4 + 0.6 * inten;
     this.orbit = mod(this.orbit + P.angle * dt * (go + (1 - go) * s.free), Math.PI * 2);
     const tremble = 0.045 * s.shake * (0.4 + 0.6 * pulse) + 0.16 * hit;
-    const ox = Math.cos(this.orbit) * P.off * (1 - 0.74 * D) + Math.sin(t * 0.31) * 0.3 + tremble * Math.sin(t * 61);
-    const oy = Math.sin(this.orbit) * P.off * 0.85 * (1 - 0.74 * D) + P.y * bare + Math.cos(t * 0.23) * 0.22 + tremble * Math.sin(t * 73 + 1);
-    cam.position.set(ox, oy, P.z * bare + DIVE_Z * D + 0.9 * over * (b < 16 ? 1 : 0));
+    const ox = Math.cos(this.orbit) * P.off * (1 - 0.74 * D) * (1 + 0.8 * apart) + Math.sin(t * 0.31) * 0.3 + tremble * Math.sin(t * 61);
+    const oy = Math.sin(this.orbit) * P.off * 0.85 * (1 - 0.74 * D) * (1 + 0.8 * apart) + P.y * bare + Math.cos(t * 0.23) * 0.22 + tremble * Math.sin(t * 73 + 1);
+    cam.position.set(ox, oy, P.z * bare + DIVE_Z * D + 0.9 * over * (b < 16 ? 1 : 0) + (10 - 3 * s.near) * apart);
     const roll = P.roll + Math.sin(t * 0.13) * 0.06;
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
     const bigA = Math.min(1, big);
@@ -2050,7 +2159,7 @@ export class Machine implements Scene {
     cam.updateMatrixWorld();
 
     this.logo.position.set(0, -1.12 * down, lz);
-    this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.09 + ox * 0.035, -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
+    this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.09 + ox * 0.035 * (1 - 0.6 * apart), -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
     this.logo.scale.setScalar(scale);
     this.logo.updateMatrixWorld();
     this.plate.position.copy(this.v0.set(0, 0, -0.42).applyMatrix4(this.logo.matrixWorld));
@@ -2064,6 +2173,7 @@ export class Machine implements Scene {
     // ---- the hub ----
     const cz = CORE_Z + s.hub;
     M.uCoreP.value.set(0, 0, cz);
+    M.uStar.value.set(1 + 2.2 * s.star, s.star);
     this.core.position.set(0, 0, cz);
     this.streak.position.set(0, 0, (cz + 0.5) * (1 - big) + (lz - 0.6) * big);
     this.ring.position.z = RING_Z + s.hub;
@@ -2079,7 +2189,7 @@ export class Machine implements Scene {
     const R = M.uGimR.value, A = M.uGimA.value, mm = M.uGimM.value;
     for (let i = 0; i < 3; i++) {
       const H = HOOP[i];
-      const rr = (1.9 + 0.32 * i) * (1 - o) + (H.r * (1 - rise) + H.up * rise) * o + out;
+      const rr = ((1.9 + 0.32 * i) * (1 - o) + (H.r * (1 - rise) + H.up * rise) * o) * (1 + 0.8 * apart) + out;
       if (i === 0) R.x = rr; else if (i === 1) R.y = rr; else R.z = rr;
       const own = (i === 1 ? -1 : 1) * g * (0.7 + 0.15 * i);
       if (i === 0) A.x = own; else if (i === 1) A.y = own; else A.z = own;
