@@ -462,37 +462,38 @@ test('Galaxy: the whole cloud glows at the end of the intro, and more on a kick 
 });
 
 test('Galaxy: the groove does not open in the dark: what the cloud loses the spiral already has, on each of its first eight beats', function () {
-  // shares of the light each has when it has the picture to itself; the disc's shader takes uDisc twice
+  // shares of the light each has when it has the picture to itself; the disc's shader takes uDisc twice, and a thick disc shines more
   const cloud = function (): number { return (g.u.uCloud.value as number) * (g.u.uCloudGlow.value as number) / 0.75; };
-  const disc = function (): number { return Math.pow(g.u.uDisc.value as number, 2); };
+  const disc = function (): number { return Math.pow(g.u.uDisc.value as number, 2) * (g.u.uThick.value as number); };
   const still = { kick: 0, beat: 0 }, bad: string[] = [];
   for (const len of [16, 64, 128]) for (const half of [0, 0.5]) { // the groove also comes between two beats
     enter(100 + half); play('intro', len, { len, audio: still });
     const before = cloud();
     const glow = g.u.uCloudGlow.value as number;
-    let ember = 1;
+    let ember = 1, most = 0;
     assert.ok(before > 0.9 && disc() === 0, 'the intro ends in the cloud alone: ' + before.toFixed(2));
     for (let beat = 0; beat < 8; beat++) {
       let least = 9;
       play('groove', 1, { len: 64, start: beat, audio: still, each: function () {
-        least = Math.min(least, cloud() + disc());
+        least = Math.min(least, cloud() + disc()); most = Math.max(most, disc());
         if ((g.u.uCloud.value as number) > 0) ember = Math.min(ember, (g.u.uCloudGlow.value as number) / glow);
       } });
       if (least < 0.75 * before) bad.push('intro of ' + len + ', beat ' + (beat + 1) + ' of the groove: ' + least.toFixed(2) + ' of the light');
     }
+    if (most > 1.05) bad.push('intro of ' + len + ': the spiral outshines the logo that is still coming: ' + most.toFixed(2) + ' of its light');
     if (ember < 0.5) bad.push('intro of ' + len + ': the last dust hangs dark before the spiral, its glow at ' + ember.toFixed(2));
     assert.ok(g.u.uCloud.value === 0 && disc() > 0.9, 'after two bars the spiral has the picture: ' + disc().toFixed(2) + ', cloud ' + (g.u.uCloud.value as number).toFixed(2));
   }
   assert.deepEqual(bad, []);
 });
 
-test('Galaxy: the kick is seen from the first beat of the groove: it lights the dust that is left, more than it did in the intro', function () {
+test('Galaxy: the kick is seen from the first beat of the groove: on the first two it lights the dust as much as in the intro, and what is left after them ever more', function () {
   const glow = function (c: Chapter, start: number, kick: number): number { // the dust's light in the middle of the chapter's next beat
     play(c, 0.5, { len: 64, start, audio: { kick, beat: 0 } });
     return (g.u.uCloud.value as number) * (g.u.uCloudGlow.value as number);
   };
-  /** How much a kick adds to the dust's light, `beat` beats into the groove (-1: at the end of the intro). */
-  const adds = function (beat: number): number {
+  /** The dust's light without a kick and what a kick adds to it, `beat` beats into the groove (-1: at the end of the intro). */
+  const adds = function (beat: number): { still: number; kick: number } {
     const at = function (kick: number): number {
       enter(); play('intro', 63.5, { len: 64, audio: { kick: 0, beat: 0 } });
       if (beat < 0) return glow('intro', 63.5, kick);
@@ -500,11 +501,15 @@ test('Galaxy: the kick is seen from the first beat of the groove: it lights the 
       if (beat > 0) play('groove', beat, { len: 64, audio: { kick: 0, beat: 0 } });
       return glow('groove', beat, kick);
     };
-    return at(1) / at(0) - 1;
+    const still = at(0);
+    return { still, kick: at(1) - still };
   };
-  const intro = adds(-1), groove = [0, 1, 2, 3].map(adds);
-  assert.ok(intro > 0.3 && intro < 0.6, 'the intro swells with it: ' + intro.toFixed(2));
-  assert.deepEqual(groove.map(function (x, i) { return 'beat ' + (i + 1) + ': ' + (x > intro + 0.1 ? 'more' : x.toFixed(2)); }), ['beat 1: more', 'beat 2: more', 'beat 3: more', 'beat 4: more']);
+  const intro = adds(-1), groove = [0, 1, 2, 3].map(adds), share = intro.kick / intro.still;
+  assert.ok(share > 0.3 && share < 0.6, 'the intro swells with it: ' + share.toFixed(2));
+  groove.forEach(function (x, i) {
+    assert.ok(x.kick / x.still > share + 0.1, 'beat ' + (i + 1) + ': a kick adds ' + (x.kick / x.still).toFixed(2) + ' of the dust\'s light, in the intro ' + share.toFixed(2));
+    if (i < 2) assert.ok(x.kick > 0.9 * intro.kick, 'beat ' + (i + 1) + ': it adds ' + x.kick.toFixed(2) + ', in the intro ' + intro.kick.toFixed(2));
+  });
 });
 
 test('Galaxy: no code of the scene stands behind a comment on its line, where it would never run', function () {

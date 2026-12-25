@@ -2092,8 +2092,8 @@ export class Galaxy implements Scene {
     this.glideIn = Math.min(1, this.glideIn + dB / this.glideLen);
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
-    // The first groove must not open in the dark: the spiral's light is there within the beat, while its stars still fall into
-    // place, and what is left of the cloud glows to its last wisp (dark, its dust would only dim the spiral behind it)
+    // The first groove must not open in the dark: the spiral's light comes up in about a beat, while its stars still fall into
+    // place, and what is left of the cloud keeps its glow (dark, its dust would only dim the spiral behind it)
     LEVELS.forEach((k) => {
       const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? (k === 'cloud' ? 1.9 : k === 'form' ? 2.8 : 12) : 1.6) : k === 'disc' && !hit ? 1 : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
@@ -2268,7 +2268,7 @@ export class Galaxy implements Scene {
     u.uBorn.value = lv.born > 1.05 ? 1.1 : lv.born;
     u.uSwirl.value = lv.form * 2.6; u.uFlat.value = mix(1, 0.24, smooth(0, 1, lv.form));
     u.uThick.value = mix(4.5, 1, smooth(0.2, 1, lv.form));
-    u.uDisc.value = lv.disc;
+    u.uDisc.value = lv.disc / Math.sqrt(u.uThick.value); // no brighter while it is still thick: its heart would outshine the logo
     for (let i = 0; i < LIT_DUST; i++) {
       const L = this.lampAt[i], v = this.cloudAt(this.tmp, L.p, L.r, u.uForm.value);
       turn(v);
