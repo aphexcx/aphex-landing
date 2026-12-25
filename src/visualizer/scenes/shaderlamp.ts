@@ -956,8 +956,9 @@ class Round {
   constructor(private beats: number) {}
   /** The next frame starts where the music is. */
   fresh(): void { this.count = NaN; this.back = this.wait = 0; }
-  /** On by a frame of `passed` beats, to where the music counts beat `count`. */
-  go(count: number, passed: number): void {
+  /** On by a frame of `passed` beats, to where the music counts beat `count`. True on a round's first frame (and on the clock's). */
+  go(count: number, passed: number): boolean {
+    const was = this.count === this.count ? this.at : 2;
     if (this.count !== this.count) this.at = mod(count / this.beats, 1);
     else {
       this.wait -= passed;
@@ -972,6 +973,7 @@ class Round {
       this.at = mod(this.at + (passed + Math.max(-passed / 2, Math.min(passed / 2, late * Math.min(1, passed * 2)))) / this.beats, 1);
     }
     this.count = count;
+    return this.at < was - 0.5;
   }
 }
 
@@ -1045,6 +1047,8 @@ export class Shaderlamp extends ShaderScene {
   // the two-bar swing of the light across the logo, and the bar of the light on the strings
   private swing = new Round(8);
   private bar = new Round(4);
+  // the bar it is in is a phrase's first
+  private firstBar = false;
 
   // scratch vectors (nothing is allocated per frame)
   private er = new THREE.Vector3();
@@ -1189,19 +1193,22 @@ export class Shaderlamp extends ShaderScene {
     if (s.chapter === 'drop') { this.held = 0; this.bang = Math.min(comes ? 1 : this.bang, Math.exp(-Math.max(0, s.beatsIn) * 3)); } else this.bang *= easeOut;
     const up = this.rise, half = phase % 0.5; // (at two strokes a beat one begins while the last still lets go: that one is played out)
     const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.45, 0.68, up) * heartbeat(phase), step(0.74, 0.9, up) * 0.8 * Math.max(heartbeat(half), heartbeat(half + 0.5)));
-    // on the music's bars: a light swings across the logo and back every two, and one runs out along the strings on each
+    // on the music's bars: a light swings across the logo and back every two; on each, one runs out along the strings and
+    // the great swallow comes. In a DJ's loop they go on with the beat. The drop hits at once, and its bars are there with it
     // (a frame that takes long counts whole here, as it does in the music's count)
     const count = fin(a.beatIndex, 0) + phase, passed = Math.max(0, fin(f.dt, 0)) * bps;
     this.swing.go(count, passed);
-    this.bar.go(count, passed);
+    if (comes && s.chapter === 'drop') this.bar.fresh();
+    if (this.bar.go(count, passed)) this.firstBar = mod(inPhrase + 0.5, 16) < 4; // (its first frame can come just before the line)
     this.uSweep.value = -1.2 * Math.cos(this.swing.at * Math.PI * 2);
     this.uBead.value = this.bar.at;
 
     // ---- the body ----
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
-    // the great swallow: a bar long, from the deep to the eye, on the first bar of every phrase (in a build, on every bar)
-    const gone = inBar / 4, swell = Math.sin(Math.PI * gone), wave = L.wave * swell * (inPhrase < 4 ? 1 : Math.min(1, up * 4));
+    // the great swallow: a bar long, from the deep to the eye, on the first bar of every phrase (in a build, on every bar);
+    // it is over when the breath is held
+    const gone = this.bar.at, swell = Math.sin(Math.PI * gone), wave = L.wave * swell * (this.firstBar ? 1 : Math.min(1, up * 4)) * (1 - this.held);
     this.uWave.value.set(wave, 3.2 * (1 - gone), 3.2 * wave * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
     const held = 1 - 0.9 * this.held;

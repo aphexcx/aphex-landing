@@ -668,17 +668,28 @@ test('Shaderlamp: a frame that takes long is no new count: what keeps to the bar
   }
 });
 
+/** The simulated decks (test/cdj.ts) with the made-up track, which plays from 14 beats before its beat `from`; `each` sees every frame of the scene. */
+function onDecks(s: Shaderlamp, from: number, each: (a: Frame['audio'], st: Story) => void): { rig: Rig; deck: Cdj } {
+  const rig = new Rig(), deck = new Cdj(1);
+  rig.send({ t: 'track', deck: 1, analysis: named('A') });
+  deck.ms = ms(from - 14); deck.playing = deck.onAir = true;
+  rig.cdjs.push(deck);
+  rig.each = function () {
+    const a = rig.a, st = rig.director.cur.clock.story;
+    s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos, dt: a.dt, colors: colors(), variant: 1, story: st }, AT_REST));
+    each(a, st);
+  };
+  while (deck.ms < ms(from) + 5) rig.step();
+  return { rig, deck };
+}
+
 test('Shaderlamp: on the decks, in a loop held in the breakdown or on the last beats before the drop, the lights go on with the beat, and to the bars after it', function () {
   const br = MAP.chapters.find((c) => c.chapter === 'breakdown')!, drop = MAP.chapters.find((c) => c.chapter === 'drop')!.fromBeat;
   for (const loop of [0.5, 1, 2, 3, 4]) for (const from of [br.fromBeat + 9, drop - loop]) {
-    const rig = new Rig(), deck = new Cdj(1), s = lamp(), was = [NaN, NaN], name = 'a loop of ' + loop + ' from the track\'s beat ' + from + ': ';
-    rig.send({ t: 'track', deck: 1, analysis: named('A') });
-    deck.ms = ms(from - 14); deck.playing = deck.onAir = true;
-    rig.cdjs.push(deck);
+    const s = lamp(), was = [NaN, NaN], name = 'a loop of ' + loop + ' from the track\'s beat ' + from + ': ';
     let held = -1, turns = 0, count = NaN;
-    rig.each = function () {
-      const a = rig.a, by = a.dt * a.bpm / 60;
-      s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos, dt: a.dt, colors: colors(), variant: 1, story: rig.director.cur.clock.story }, AT_REST));
+    const { rig, deck } = onDecks(s, from, function (a) {
+      const by = a.dt * a.bpm / 60;
       if (a.beatIndex + a.beatPhase < count - 0.5) turns++;
       count = a.beatIndex + a.beatPhase;
       FOLLOWS.forEach(function ([what, round, at], i) {
@@ -689,8 +700,7 @@ test('Shaderlamp: on the decks, in a loop held in the breakdown or on the last b
         if (held > 0.2 && loop >= 1) assert.ok(Math.abs(off) < 0.05, name + what + ' is ' + off.toFixed(2) + ' of a beat off the beat, ' + held.toFixed(1) + ' beats into it');
       });
       if (held >= 0) held += by;
-    };
-    while (deck.ms < ms(from) + 5) rig.step();
+    });
     deck.loop = [ms(from), ms(from + loop)];
     held = 0; turns = 0;
     rig.run(12 * BEAT / 1000);
@@ -698,6 +708,48 @@ test('Shaderlamp: on the decks, in a loop held in the breakdown or on the last b
     deck.loop = null; held = -1;
     rig.run((2 * loop + 0.5 + 1.2 * 8) * BEAT / 1000);
     for (const [what, round, at] of FOLLOWS) assert.ok(Math.abs(past(at(s) - count / round)) < 0.01, name + 'let go, ' + what + ' is still ' + (past(at(s) - count / round) * round).toFixed(2) + ' beats off the bars');
+  }
+});
+
+test('Shaderlamp: on the decks, a loop held anywhere does not jerk the great swallow back; let go into the drop, it is over as the drop hits', function () {
+  const at = (c: Chapter): number => MAP.chapters.find((x) => x.chapter === c)!.fromBeat, build = at('build'), drop = at('drop');
+  /** The most the swallow moves a wall in one frame, and its light; how far it closes at most; and how it stands as the drop hits. */
+  const play = function (from: number, loop: number): { wall: number; light: number; closed: number; last: number[]; hit: number[] } {
+    const s = lamp(), depths = Array.from({ length: 33 }, (_, i) => i / 10), out = { wall: 0, light: 0, closed: 0, last: [0, 0], hit: [NaN, NaN] };
+    let held = 0, was: number[] | null = null, y = NaN;
+    const { rig, deck } = onDecks(s, from, function (a, st) {
+      const w = s.material.uniforms.uWave.value as THREE.Vector3, now = [w.z].concat(depths.map((d) => w.x * Math.exp(-Math.pow((d - w.y) * 2.6, 2))));
+      if (st.chapter === 'drop' && !(out.hit[0] >= 0)) out.hit = [w.x, w.z];
+      if (!(out.hit[0] >= 0) || from > drop) {
+        if (was && held) {
+          out.light = Math.max(out.light, Math.abs(now[0] - was[0]));
+          for (let i = 1; i < now.length; i++) out.wall = Math.max(out.wall, Math.abs(now[i] - was[i]));
+          assert.ok(w.y < y + 1e-9 || w.y > y + 2, 'a loop of ' + loop + ' from the track\'s beat ' + from + ': the swallow runs back from ' + y.toFixed(2) + ' to ' + w.y.toFixed(2) + ' away');
+        }
+        if (held === 1) out.closed = Math.max(out.closed, w.x);
+        out.last = [w.x, w.z];
+      }
+      was = now; y = w.y;
+    });
+    held = 1;
+    if (loop) deck.loop = [ms(from), ms(from + loop)];
+    rig.run(8 * BEAT / 1000);
+    deck.loop = null; held = 2;
+    rig.run((from > drop ? 8 : drop - from + 2) * BEAT / 1000);
+    return out;
+  };
+  // in the build, on its last beats, and where a phrase's one swallow ends (in the groove and in the peak)
+  for (const from of [build + 11, build + 20, build + 27, NaN, at('groove') + 18, at('peak') + 19]) {
+    const free = play(from === from ? from : drop - 6, 0);
+    for (const loop of [0.25, 0.5, 1, 2, 3]) {
+      const x = from === from ? from : drop - loop, r = play(x, loop), name = 'a loop of ' + loop + ' from the track\'s beat ' + x + ': ';
+      // (a light that follows the bar goes at one and a half times its pace at most)
+      assert.ok(r.wall < free.wall * 1.6 + 0.001, name + 'a wall steps by ' + r.wall.toFixed(3) + ' in one frame, without the loop by ' + free.wall.toFixed(3));
+      // (where the breath is held it goes out within most of a beat: all of it is 0.32)
+      assert.ok(r.light < (x < drop - 4 || x > drop ? free.light * 1.6 : 0.035), name + 'its light steps by ' + r.light.toFixed(3) + ' in one frame, without the loop by ' + free.light.toFixed(3));
+      if (x > build + 15 && x < drop - 4) assert.ok(r.closed > 0.04, name + 'the body goes on swallowing: ' + r.closed.toFixed(3));
+      if (x < drop) for (const [when, v] of [['before the drop', r.last], ['as the drop hits', r.hit]] as Array<[string, number[]]>) assert.ok(v[0] < 0.02 && v[1] < 0.02, name + 'the swallow is over ' + when + ': closed by ' + v[0].toFixed(3) + ', its light ' + v[1].toFixed(3));
+    }
   }
 });
 
