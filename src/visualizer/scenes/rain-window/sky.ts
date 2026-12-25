@@ -153,13 +153,14 @@ vec3 airAt(vec2 q) {
   float heart = exp(-dot(q, q) * 5.0);
   col += uColB * (0.10 + 0.05 * uKick) * heart * (0.35 + 1.5 * c.g * c.g);
   col += cloudWord(q) * (0.55 + 0.45 * (1.0 - c.a));
-  float r = max(length(q), 0.02), a = atan(q.y, q.x), s = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float k = float(i), n = 130.0 + 90.0 * k, id = floor(a / 6.2832 * n), h = hash11(id + k * 57.0);
-    float u = log(r) * (1.1 + 0.4 * k) - uAir.z * (1.5 + 1.1 * h) + h * 31.0, f = fract(u);
-    s += step(0.45, hash21(vec2(id, floor(u)))) * smoothstep(0.5, 0.0, abs(fract(a / 6.2832 * n) - 0.5) * (1.0 + 1.5 / (r * 6.0))) * smoothstep(0.0, 0.5, f) * smoothstep(1.0, 0.75, f) * smoothstep(0.08, 0.5, r);
+  float r = max(length(q), 0.02), a = atan(q.y, q.x) / 6.2832, s = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float k = float(i), n = 46.0 + 52.0 * k * (1.0 + 0.5 * k), id = floor(a * n), h = hash11(id + k * 57.0 + 3.0), h2 = hash11(id * 1.7 + k * 31.0);
+    float u = log(r) * (1.6 + 0.5 * k) - uAir.z * (1.9 + 1.3 * h) + h * 31.0, turn = floor(u), f = fract(u), b = hash21(vec2(id + k * 13.0, turn));
+    float long_ = 0.10 + 0.22 * b, off = (fract(a * n) - 0.2 - 0.6 * h2) * 6.2832 * r / n * 700.0, wide = 0.7 + (3.0 - 0.7 * k) * r;   // (its width on the screen grows as it comes)
+    s += step(0.62 - 0.08 * k, b) * exp(-off * off / (wide * wide)) * smoothstep(0.0, long_, f) * smoothstep(2.2 * long_, long_, f) * smoothstep(0.06, 0.45, r) * (0.5 + 0.5 * h) / (1.0 + 0.5 * wide);
   }
-  return col + (vec3(0.016, 0.019, 0.023) + uHaze * 0.03 + uBolt.z * 0.12) * s * uAir.x;
+  return col + (vec3(0.030, 0.036, 0.043) + uHaze * 0.06 + uBolt.z * 0.16) * s * uAir.x;
 }
 
 /** Where a direction is on a photographed sky: 140 degrees across, 40 up; it drifts, and its shapes work a little. */
@@ -194,7 +195,7 @@ vec3 skyAt(vec2 q) {
   col += uHaze * 0.55 * (1.0 - day) * exp(-sq((q.y - 0.012) * 26.0));   // the slit of light under the storm
   float hang = fbm(vec2(q.x * 7.0 + q.y * 2.2 + uAir.w * 6.0, q.y * 0.8)) * smoothstep(0.32, 0.02, q.y);   // far rain hangs from the clouds
   col = mix(col, vec3(0.085, 0.10, 0.12) + uBolt.z * 0.12, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
-  return col + cloudWord(q);
+  return col + cloudWord(q) * WORD_BEHIND;
 }
 /**
  * Sky, and the far shore against it: real mountains round a real lake, drawn once into a picture of their colour, slope and
@@ -222,10 +223,20 @@ vec3 vista(vec2 q) {
   return mix(col, mix(land, air, clamp(max(thick, 0.85 * mist), 0.0, 1.0)), c.a);
 }
 `;
-/** Up in the storm there is no land any more: the cloud closes over it. Its alpha leaves the lightning free. */
+/**
+ * What stands before the land once the window is broken: the word (as wide as the screen at the hit: no tree may cover it),
+ * and, as we rise, the cloud that closes over everything. Its alpha leaves the lightning free.
+ */
 const AIR_FS = /* glsl */ `
 varying vec2 vUv;
-void main() { float up = smoothstep(0.10, 0.55, uAloft.x); gl_FragColor = vec4(min(airAt(plane(ray(vUv))), vec3(24.0)) * up, up); }`;
+void main() {
+  float up = smoothstep(0.10, 0.55, uAloft.x);
+  vec2 q = plane(ray(vUv));
+  vec3 col = up > 0.0 ? airAt(q) * up : vec3(0.0);
+  gl_FragColor = vec4(min(col + cloudWord(q) * (1.0 - up), vec3(24.0)), up);
+}`;
+/** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
+const BEHIND = '#define WORD_BEHIND uAloft.w\n';
 const BACK_FS = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -255,7 +266,7 @@ void main() { gl_FragColor = vec4(min(vista(vec2((vUv.x - 0.5) * 2.72, vUv.y - 0
 
 export class Sky implements Part {
   uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
-  private clouds = target(1280, 500);
+  private clouds = target(1920, 750);
   private sheet = new THREE.WebGLRenderTarget(2048, 768, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   /** What the lake shows (see above); with mipmaps. */
   get mirror(): THREE.Texture { return this.sheet.texture; }
@@ -269,12 +280,12 @@ export class Sky implements Part {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
     const own = { uClouds: { value: this.clouds.texture }, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     this.march = alone(full(mat(kit, FULL_VS, CLOUD_FS, { uPuffs: { value: cloudNoise() } }, PLAIN)));
-    this.mirrorPass = alone(full(mat(kit, FULL_VS, SKY + MIRROR_FS, own, PLAIN)));
-    this.air = full(mat(kit, FULL_VS, SKY + AIR_FS, own, Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
-    this.outside = [full(mat(kit, FULL_VS, SKY + BACK_FS, own, PLAIN), 0), this.air];
+    this.mirrorPass = alone(full(mat(kit, FULL_VS, '#define WORD_BEHIND 1.0\n' + SKY + MIRROR_FS, own, PLAIN)));
+    this.air = full(mat(kit, FULL_VS, BEHIND + SKY + AIR_FS, own, Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
+    this.outside = [full(mat(kit, FULL_VS, BEHIND + SKY + BACK_FS, own, PLAIN), 0), this.air];
     this.passes = [this.march, this.mirrorPass];
   }
-  update(n: Now): void { this.air.visible = n.look.aloft > 0.1; }
+  update(n: Now): void { this.air.visible = n.finale || n.look.aloft > 0.1; }
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
     if (n.look.aloft < 0.7) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }
