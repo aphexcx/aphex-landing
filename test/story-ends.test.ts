@@ -175,6 +175,19 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     b.beats(8);
     assert.deepEqual(tos(b), ['horizon'], 'he made it longer');
   } },
+  { name: 'the leading deck goes back out of a chapter\'s first beats and is stopped, its cue point in the outro: it is not over', from: start('breakdown') - 2, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(16) + 60000 / TRACK.bpm * 11.5 }); // its line is four and a half beats on
+    b.beats(3); b.cue(1, start('breakdown') - 3); b.beats(0.3);
+    b.set(1, { playing: false, ms: at(OUTRO + 4) });
+    b.beats(3); // (its line has gone by; two seconds after the stop the track is over)
+    assert.deepEqual(tos(b), ['horizon']);
+  } },
+  { name: 'the lead passes two beats after the old track\'s phrase line, on the new one\'s: that is a phrase line too', from: OUTRO - 6, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: b.on[1].ms - at(OUTRO - 6) + at(24) });
+    const lines: string[] = [];
+    b.beats(12, function () { if (b.a.onPhrase) lines.push(b.lead!.analysis.title); });
+    assert.deepEqual([tos(b), lines], [['horizon', 'sign'], ['A', 'B']]);
+  } },
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {
     b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) }); b.beats(6);

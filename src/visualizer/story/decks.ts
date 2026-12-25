@@ -25,7 +25,8 @@
 // He rolls: a loop of a beat held over a drop, CUE tapped just before it, two cues in turn. The deck comes to the drop at every
 // turn, and a flash at every turn is a strobe. So the leading deck's story does not go back out of a chapter's first bar
 // (HOLD_BEATS): it plays on there, and then is with the deck again. And no drop strikes within REST_SEC of the last one, from
-// wherever the deck comes; but one that may strike does, also out of another chapter's first bar.
+// wherever the deck comes; one that may strike does, also out of another chapter's first bar. A drop strikes as the deck comes
+// to it or not at all: a flash that waited for its time would be off the beat.
 
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
@@ -147,6 +148,8 @@ interface Deck {
   from: number;
   /** The story tells a chapter's first bar to its end: the deck itself has gone back. */
   held: boolean;
+  /** It came to this drop too soon after the last one struck: this one does not, and the story waits until its first beat is over. */
+  missed: boolean;
   /** When it came on (playing, and on air where a mixer says so); NaN: it is not on. */
   since: number;
   /** When it was last seen on. */
@@ -156,7 +159,7 @@ interface Deck {
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
   return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
-    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, since: NaN, onAt: -Infinity };
+    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity };
 }
 
 // ---- The socket's frames ----
@@ -402,11 +405,13 @@ export class Decks {
     const leads = this.leads(d), holds = d.held = leads && d.pos < d.told && d.told <= bar, next = Math.min(bar, d.told + step);
     if (c === was) { d.told = holds ? next : d.pos; d.from = NaN; return; }
     // Played into it: from the chapter's edge on. Jumped there: from where it landed
-    const on = d.pos > d.told && d.pos - d.told < 2 * SURE_MS;
-    if (!(d.ms >= d.from)) d.from = on ? timeOf(t.data.beats, all[c].fromBeat) : d.ms;
-    const strikes = leads && all[c].chapter === 'drop' && beatAt(t.data.beats, d.pos) - all[c].fromBeat < 1;
-    if (strikes ? this.rests() : holds && d.told < bar) { if (holds) d.told = next; }
-    else if (d.ms - d.from >= SURE_MS) { d.told = d.pos; d.from = NaN; d.held = false; }
+    // (while the story is held the deck may have played there from the chapter before: that is measured anew)
+    const on = d.pos > d.told && d.pos - d.told < 2 * SURE_MS, edge = timeOf(t.data.beats, all[c].fromBeat);
+    if (!(d.ms >= d.from) || d.from < edge) d.from = on ? edge : d.ms;
+    const sure = d.ms - d.from >= SURE_MS, strikes = leads && all[c].chapter === 'drop' && beatAt(t.data.beats, d.pos) - all[c].fromBeat < 1;
+    d.missed = strikes && sure && (d.missed || this.rests());
+    if (strikes ? d.missed : holds && d.told < bar) { if (holds) d.told = next; }
+    else if (sure) { d.told = d.pos; d.from = NaN; d.held = false; }
   }
 
   private leads(d: Deck): boolean { return this.lead !== null && this.lead.deck === d; }
@@ -435,7 +440,8 @@ export class Decks {
     this.lead = { deck: d, since: d.since };
     this.last = { deck: d, name };
     if (l && l.name === name) return undefined; // it came back, or it is on two decks
-    this.chapter = ''; // the drop and the breakdown it is in, if any, are its own: they begin with it
+    this.chapter = ''; // the drop and the breakdown it is in, if any, are its own: they begin with it; and so are its phrase lines
+    this.phrasedAt = -Infinity;
     this.broke = false;
     if (l && show.cur.scene) this.had[l.name] = show.cur.scene.name;
     this.prior = l ? l.name : null;
@@ -465,6 +471,7 @@ export class Decks {
         d.onAt = now;
       } else if (now - d.onAt > RELEASE_SEC || d.quiet >= QUIET_SEC) d.since = NaN; // off, or not there any more
       if (d.playing && d.since === d.since) this.tell(d, a.dt * 1000 * this.rate(d));
+      else d.held = false; // nothing is told of it now
     }
     const waited = this.waits;
     this.waits = null;

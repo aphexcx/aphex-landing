@@ -196,14 +196,18 @@ const barOf = (beat: number): number => BASE.beats.slice(0, beat + 1).filter(fun
 const time = (b: number): number => ms(Math.floor(b)) + (b - Math.floor(b)) * BEAT;
 const PHASES = [0, 0.006, 0.012, 0.018, 0.024];
 
-/** When (on the page's beats) a chapter begins for whom, from now on; and how far the story ran back inside it. */
-interface Told { at: number[]; drop: number[]; flash: number[]; breakdown: number[]; phrase: number[]; colours: number[]; effect: number[]; begins: number[]; back: number }
+/** When (on the page's beats) a chapter begins for whom, from now on; how long after the deck came to a drop's first beat it struck; and how far the story ran back. */
+interface Told { at: number[]; late: number[]; drop: number[]; flash: number[]; breakdown: number[]; phrase: number[]; colours: number[]; effect: number[]; begins: number[]; back: number }
 function listen(r: Rig, chapter: Chapter = 'drop'): Told {
-  const n: Told = { at: [], drop: [], flash: [], breakdown: [], phrase: [], colours: [], effect: [], begins: [], back: 0 };
+  const n: Told = { at: [], late: [], drop: [], flash: [], breakdown: [], phrase: [], colours: [], effect: [], begins: [], back: 0 };
   let flash = r.a.dropFlash, colours = r.director.paletteName(), over: unknown = null, was = r.director.cur.clock.story;
+  let came = NaN, there = false, on = true, place = 0; // the deck itself: when it came to the first beat of a drop, by playing, a cue or his hand
   r.each = function () {
+    const deck = r.cdjs[0], heard = deck.playing && deck.onAir, here = MAP.chapters.some(function (x) { return x.chapter === 'drop' && deck.ms >= ms(x.fromBeat) && deck.ms < ms(x.fromBeat + 1); });
+    if (here && (!there || deck.ms < place || heard && !on)) came = r.t;
+    there = here; place = deck.ms; on = heard;
     const a = r.a, s = r.director.cur.clock.story, o = r.director.view.over, at = a.beatPos;
-    if (a.onDrop) { n.drop.push(at); n.at.push(r.t); }
+    if (a.onDrop) { n.drop.push(at); n.at.push(r.t); n.late.push(r.t - came); }
     if (a.onBreakdown) n.breakdown.push(at);
     if (a.onPhrase) n.phrase.push(at);
     if (a.dropFlash > flash + 0.05) n.flash.push(at);
@@ -224,6 +228,10 @@ function onceABar(n: Told, what: string): void {
 function seconds(n: Told, what: string): void {
   for (let i = 1; i < n.at.length; i++) assert.ok(n.at[i] - n.at[i - 1] > 1, what + ': drops at ' + n.at.map(function (x) { return x.toFixed(2); }).join(', ') + ' s');
 }
+/** A drop strikes as the deck comes to it (as soon as that is sure), or not at all: a flash later in the beat is off the music. */
+function onTime(n: Told, what: string, most = 0.17): void {
+  for (const x of n.late) assert.ok(!(x > most), what + ': struck ' + n.late.map(function (y) { return y.toFixed(2); }).join(', ') + ' s after the deck came to the drop');
+}
 /** The deck plays from ten beats before `line`, turns in a loop of `len` beats of which `before` lie before the line, for `held` beats, and is let go. */
 function roll(o: { line: number; len: number; before: number; held: number; phase?: number; pitch?: number; chapter?: Chapter }): { n: Told; let: number; r: Rig } {
   const { r, decks: [c] } = rig(o.line - 10), beat = BEAT / 1000 / (o.pitch || 1);
@@ -242,7 +250,7 @@ test('a roll over a drop: the drop, its flash, its burst and new colours once a 
   for (const [len, before] of [[0.25, 0.125], [0.5, 0.25], [0.5, 0.125], [1, 0.8], [1, 0.75], [1, 0.5], [1, 0.25], [2, 1.75], [2, 1.5], [2, 1], [3, 1]]) for (const pitch of [1, 1.06, 0.94]) for (const phase of PHASES) {
     const held = len === 3 ? 12 : 16, what = 'a loop of ' + len + ', ' + before + ' of it before the drop, pitch ' + pitch + ', phase ' + phase;
     const { n, let: at } = roll({ line: first('drop'), len, before, held, phase, pitch });
-    onceABar(n, what);
+    onceABar(n, what); onTime(n, what);
     // let go at the loop's beginning, the drop is `before` beats on: it is told, or has been in the last bar. (With less than half
     // a beat of the build in it the loop is the drop's own sound: it may never have been left)
     if (before >= 0.5) assert.ok(n.drop.some(function (x) { return x > at + before - 3.9 && x < at + before + 0.6; }), what + ': let go at ' + at.toFixed(2) + ', drops at ' + n.drop.map(function (x) { return x.toFixed(2); }).join(', '));
@@ -377,20 +385,20 @@ test('his hand on the fader, on CUE or on two cues at the drop: no drop at every
       c.loop = [time(drop - before), time(drop + before)];
       r.run(3 * beat);
       for (let i = 0; i < 24; i++) { c.onAir = i % 2 === 1; r.run(cut); }
-      seconds(n, 'the fader, every ' + cut + ' s');
+      seconds(n, 'the fader, every ' + cut + ' s'); onTime(n, 'the fader, every ' + cut + ' s');
       assert.ok(n.drop.length >= 1);
     }
     for (const on of [0.2, 0.3, 0.45]) for (const off of [0.21, 0.4, 0.5]) { // it plays from a quarter beat before the drop, stops, and is back there
       const { r, c, n } = up(phase);
       r.run(3 * beat);
       for (let i = 0; i < 10; i++) { c.playing = false; c.ms = time(drop - 0.25); r.run(off); c.playing = true; r.run(on); }
-      seconds(n, 'CUE, ' + off + ' s off, ' + on + ' s on');
+      seconds(n, 'CUE, ' + off + ' s off, ' + on + ' s on'); onTime(n, 'CUE', 0.37); // (that it plays again is told with the next status)
     }
     for (const far of [1, 2, 4, 8, 40]) for (const every of [0.4, 0.5, 1]) {
       const { r, c, n } = up(phase);
       r.run(2.5 * beat);
       for (let i = 0; i < 24; i++) { c.ms = time(i % 2 ? drop : drop - far); r.run(every * beat); }
-      seconds(n, 'two cues, ' + far + ' beats apart, every ' + every + ' beat');
+      seconds(n, 'two cues, ' + far + ' beats apart, every ' + every + ' beat'); onTime(n, 'two cues, ' + far + ' beats apart, every ' + every + ' beat');
     }
   }
 });
@@ -405,7 +413,60 @@ test('two or three cues in turn, one of them at the drop, the others anywhere in
     const n = listen(r);
     r.run(2.5 * beat);
     for (let i = 0; i < 30; i++) { c.ms = time(cues[i % cues.length]); r.run(every * beat); }
+    onTime(n, 'cues ' + cues.map(function (x) { return x - drop; }).join(', ') + ' from the drop, every ' + every + ' beat');
+    if (cues[0] === drop && cues[1] >= peak) assert.ok(n.at.length > 2, 'and it does strike again: ' + n.at.length + ' times, every ' + every);
     for (let i = 1; i < n.at.length; i++) assert.ok(n.at[i] - n.at[i - 1] > 0.9, 'cues ' + cues.map(function (x) { return x - drop; }).join(', ') + ' from the drop, every ' + every + ' beat: drops at ' + n.at.map(function (x) { return x.toFixed(2); }).join(', ') + ' s');
+  }
+});
+
+test('he comes back to the drop too soon after it struck: it does not strike late, and the story is in the drop a beat on', function () {
+  const drop = first('drop');
+  for (const away of [0.2, 0.3, 0.45]) for (const back of [0.45, 0.55, 0.7, 0.8]) for (const phase of PHASES) {
+    if (back <= away) continue;
+    const { r, decks: [c] } = rig(drop - 4);
+    c.precisePhase = phase;
+    r.run(4 * BEAT / 1000);
+    const n = listen(r);
+    r.run(away); c.ms = time(first('peak') + 8);
+    r.run(back - away); c.ms = time(drop);
+    r.run(3 * BEAT / 1000);
+    assert.deepEqual([n.at.length, r.director.cur.clock.story.chapter], [1, 'drop'], 'away after ' + away + ' s, back after ' + back);
+    onTime(n, 'away after ' + away + ' s, back after ' + back);
+    // with the deck; or, when it was away too shortly to be followed, a beat or so ahead, in the first bar told to its end
+    assert.ok(r.director.cur.clock.story.beatsIn > 2.7 && r.director.cur.clock.story.beatsIn < 3.95, 'three beats on: ' + r.director.cur.clock.story.beatsIn);
+  }
+});
+
+test('a drop he came to too soon, and its cue once more: that one strikes', function () {
+  const drop = first('drop');
+  for (const again of [0.84, 0.85, 0.86]) for (const phase of PHASES) { // seconds after it struck; the first beat he came to at 0.45 lasts to 0.885
+    const { r, decks: [c] } = rig(drop - 4);
+    c.precisePhase = phase;
+    while (!r.a.onDrop) r.run(0.001);
+    const n = listen(r);
+    r.run(0.15); c.ms = time(first('peak') + 8);
+    r.run(0.3); c.ms = time(drop); // too soon
+    r.run(again - 0.45); c.ms = time(drop);
+    r.run(1.5 * BEAT / 1000);
+    assert.equal(n.at.length, 1, 'again after ' + again + ' s');
+    onTime(n, 'again after ' + again + ' s');
+  }
+});
+
+test('out of a chapter\'s first beats into a loop that ends on the drop: no late packet sets it off', function () {
+  const drop = first('drop');
+  for (const where of ['peak', 'outro', 'breakdown'] as Chapter[]) for (const into of [0.5, 1.5, 3]) for (const len of [1, 2]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(first(where) - 4);
+    c.precisePhase = phase;
+    r.run((4 + into) * BEAT / 1000);
+    c.loop = [time(drop - len), time(drop)]; c.ms = time(drop - len);
+    const n = listen(r);
+    r.run(8 * BEAT / 1000);
+    assert.equal(n.at.length, 0, into + ' beats into the ' + where + ', a loop of ' + len);
+    c.loop = null;
+    r.run((len + 1) * BEAT / 1000);
+    assert.equal(n.at.length, 1, 'let go, it drops');
+    onTime(n, 'let go');
   }
 });
 
