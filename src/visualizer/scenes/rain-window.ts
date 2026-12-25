@@ -1821,7 +1821,7 @@ export class RainWindow extends Base {
     const wash = function (o: THREE.Vector3, g: number): void { const l = 0.3 * o.x + 0.55 * o.y + 0.15 * o.z; o.set(lerp(o.x, l * 0.86, g), lerp(o.y, l * 0.99, g), lerp(o.z, l * 1.2, g)); };
     mix3(this.uFairSky.value, b, c, 0.45, 0, 0.10, 0); own(this.uFairSky.value, SKY_BLUE, lerp(0.15, 0.92, pale));
     mix3(this.uFairHaze.value, a, b, 0.68, 0.06, 0.36, 0); own(this.uFairHaze.value, HAZE_BLUE, lerp(0.12, 0.85, pale));
-    mix3(this.uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(this.uFairLand.value, LEAF_GREEN, lerp(0.62, 0.92, pale));
+    mix3(this.uFairLand.value, b, c, 0.3, 0, 0.15, 0); own(this.uFairLand.value, LEAF_GREEN, lerp(0.86, 0.95, pale));   // (half of each would be gray, where the palette is its opposite)
     W.uZenith.value.copy(this.uFairSky.value).multiplyScalar(lerp(0.5, 0.92, day)); wash(W.uZenith.value, gray * 0.95);
     W.uHaze.value.copy(this.uFairHaze.value).multiplyScalar(lerp(0.47, 0.95, day)); wash(W.uHaze.value, gray * 0.9);
     W.uLand.value.copy(this.uFairLand.value).multiplyScalar(lerp(0.73, 1.1, day)); wash(W.uLand.value, gray * 0.92);
