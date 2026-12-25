@@ -2413,6 +2413,7 @@ export class Sign extends Base {
   // state
   private mood: Mood = Object.assign({}, MOODS.groove);
   private want: Mood = Object.assign({}, MOODS.groove);
+  private glide = 0;          // how much of the way to the chapter's levels this frame goes
   private flare = 0;
   private wall = 0;           // how much the drop's wall of light, the countdown, a build's rise and the lasers are on
   private counted = 0;
@@ -2785,9 +2786,10 @@ export class Sign extends Base {
     const cam: Place = { beat: camBeat, phrase: camPhrase, pb: camPhrase > 0 ? Math.max(0, camBeat - camPhrase * 16) : camBeat };
     moodFor(chapter, p, drops, this.want);
     // the levels glide to the chapter's; into the drop they are there with it
-    const g = 1 - Math.exp(-dt * (chapter === 'drop' ? 16 : chapter === 'build' ? 2.6 : 1.3));
+    // (the phone lights' with the edge they come up within: festival())
+    const g = this.glide = 1 - Math.exp(-dt * (chapter === 'drop' ? 16 : chapter === 'build' ? 2.6 : 1.3));
     if (first) Object.assign(this.mood, this.want);
-    else for (const key of MOOD_KEYS) this.mood[key] += (this.want[key] - this.mood[key]) * (key === 'calm' && chapter !== 'drop' ? 1 - Math.exp(-dt * 1.1) : g);
+    else for (const key of MOOD_KEYS) if (key !== 'phones') this.mood[key] += (this.want[key] - this.mood[key]) * (key === 'calm' && chapter !== 'drop' ? 1 - Math.exp(-dt * 1.1) : g);
     const calm = this.mood.calm;
     const peak = 1 - calm;
     // what belongs to one chapter leaves with it at a glide, whenever that is; only a drop is there (and clears) at once
@@ -3730,8 +3732,15 @@ export class Sign extends Base {
     const from = mix(5, 20, big), wayOut = s.chapter === 'breakdown' ? wayThrough(p, cam.beat) : 1;
     const out = Math.log(from) + (Math.log(FULL) - Math.log(from)) * Math.pow(wayOut, 1 + 0.7 * big);   // (over the grown sign's field we see further)
     this.spread += (out - this.spread) * (this.snap && s.chapter !== 'drop' ? 1 : 1 - Math.exp(-dt * (out < this.spread ? 3 : 1.6)));
-    const F = u.uFld.value, ds = mix(2.5, 1.75 * F.w, big), as = BASE_YAW - 0.4 * (1 - big);
-    u.uSpread.value.set((this.restBar.x - F.x) * F.w * big + Math.sin(as) * ds, (this.restBar.z - F.z) * F.w * big + Math.cos(as) * ds, Math.exp(this.spread), calm);
+    // (they begin round the breakdown's camera: in the middle of its way through its first two phrases, shotFor)
+    const F = u.uFld.value, ds = mix(2.5, 1.75 * F.w, big), as = BASE_YAW - 0.28;
+    const x = (this.restBar.x - F.x) * F.w * big + Math.sin(as) * ds, z = (this.restBar.z - F.z) * F.w * big + Math.cos(as) * ds, reach = Math.exp(this.spread);
+    u.uSpread.value.set(x, z, reach, calm);
+    // a breakdown opens dark: its lights come up once their edge has come in from the horizon, and round us: once the
+    // camera, on its way from the shot before, stands among them
+    const away = Math.hypot((this.usualPos.x - F.x) * F.w - x, (this.usualPos.z - F.z) * F.w - z) / reach;
+    const early = s.chapter === 'breakdown' && this.want.phones > M.phones ? Math.max(smooth(0.05, 0.4, this.spread - out), smooth(0.5, 1, away)) : 0;
+    M.phones += (this.want.phones - M.phones) * this.glide * (1 - early);
     u.uGlow.value.set(M.phones, M.bands * (1 - 0.9 * this.dark), big, ((beatPos % 64) + 64) % 64);
     // the drop's ring: out from the sign at a run, once; and again, fainter, on every second phrase after it
     // (it runs on when the chapter ends under it; a new one starts where the last has long faded)
