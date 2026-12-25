@@ -55,13 +55,13 @@ interface Pose {
   // the eclipse: how far the corona reaches, where the shadow's front is and how dark it is behind it; the second time
   reach: number; front: number; shadow: number; stake: number;
   // the light: all of it (down to a fifth in the breath before a drop), the corona's share, the drop's burst, a bead of
-  // the sun on a phrase line; how high the monument stands over its place (< 0: still in the ground)
-  light: number; crown: number; burst: number; glint: number; lift: number;
+  // the sun on a phrase line; how high the monument stands over its place (< 0: still in the ground); the camera's shake
+  light: number; crown: number; burst: number; glint: number; lift: number; shake: number;
 }
 const KEYS: Array<keyof Pose> = ['h', 'x', 'roll', 'pitch', 'yaw', 'foc', 'size', 'lit', 'burn', 'silver', 'sunAz', 'sunEl', 'sunR', 'slats',
   'moonAz', 'moonEl', 'moonR', 'full', 'night', 'violet', 'glow', 'valley', 'relief', 'wire', 'mist', 'river', 'lake', 'town', 'rings', 'beams',
   'rays', 'meteors', 'aurora', 'planets', 'embers', 'rush', 'reach', 'front', 'shadow', 'stake',
-  'light', 'crown', 'burst', 'glint', 'lift'];
+  'light', 'crown', 'burst', 'glint', 'lift', 'shake'];
 
 /** The road by night: what the show is before anything has happened. The chapters are written as changes to it. */
 const NIGHT_ROAD: Pose = {
@@ -69,7 +69,7 @@ const NIGHT_ROAD: Pose = {
   sunAz: 0, sunEl: -0.3, sunR: 0.2, slats: 1, moonAz: 0.5, moonEl: -0.45, moonR: 0.3, full: 0.6,
   night: 1, violet: 0, glow: 0.35, valley: 0.2, relief: 1.1, wire: 0.4, mist: 0, river: 0, lake: 0, town: 1,
   rings: 0.35, beams: 0, rays: 0, meteors: 0.07, aurora: 0, planets: 0, embers: 0, rush: 0,
-  reach: 0.7, front: NO_SHADOW, shadow: 0, stake: 0, light: 1, crown: 1, burst: 0, glint: 0, lift: 0,
+  reach: 0.7, front: NO_SHADOW, shadow: 0, stake: 0, light: 1, crown: 1, burst: 0, glint: 0, lift: 0, shake: 0,
 };
 
 /** A place to look from. A shot lasts two phrases (Frame.variant); the camera crosses the road between the two. */
@@ -82,7 +82,7 @@ const GROOVE: Shot[] = [
   // high over the valley
   { h: 14, x: 0, pitch: 0.055, relief: 1.35, beams: 0.8 },
   // a long lens: the sun fills the end of the road
-  { h: 2.6, x: -2, roll: 0.02, pitch: 0.105, foc: 1.75, beams: 0.5 },
+  { h: 2.6, x: -2, roll: 0.02, pitch: 0.15, foc: 1.65, beams: 0.5 },
   // banking over the hills' feet
   { h: 7, x: -9, roll: 0.075, pitch: 0.09, relief: 1.25, planets: 1, beams: 1 },
 ];
@@ -101,8 +101,8 @@ const PEAK: Shot[] = [
   { h: 1.2, x: 4, roll: -0.03, pitch: 0.29, foc: 0.98 },
 ];
 
-/** Where the moon hangs in the breakdown, from the sun; the build brings this to nothing. */
-const APART_AZ = 0.44, APART_EL = 0.17;
+/** Where a breakdown has come to at its end, and a build begins: the sun half under, the moon high beside it. */
+const DUSK = { sunEl: 0.005, moonAz: 0.4, moonEl: 0.33, moonR: 0.32, full: 0.8, h: 33, pitch: 0.165, yaw: 0.21, night: 0.55 };
 const ECLIPSE_EL = 0.42;
 
 function clamp(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
@@ -138,7 +138,7 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     // night of the intro does it begin under the horizon
     const start = s.from === 'intro' ? -0.22 : 0.04;
     const up = ease(beats / 24);
-    o.sunEl = mix(start, 0.115, up) + 0.05 * p;
+    o.sunEl = mix(start, 0.1, up) + 0.15 * p;
     o.night = s.from === 'intro' ? 0.75 * (1 - ease(beats / 20)) : 0;
     o.glow = s.from === 'intro' ? 1 - up : 0;
     o.wire = 1; o.rings = 1; o.town = 0.6; o.meteors = 0.05; o.violet = 0.32 * up;
@@ -146,45 +146,48 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     const again = Math.min(s.drops, 1);
     // the moon was already up when this follows the eclipse
     const risen = s.from === 'peak' || s.from === 'drop' || s.from === 'outro' ? 0.55 : 0;
-    // most of the way up in ten bars; then it goes on climbing and crossing, slower and slower, however long this lasts
-    const rise = Math.max(risen, 0.8 * ease(by(40) * 1.1)) + (1 - Math.max(risen, 0.8)) * (1 - Math.exp(-beats / 60));
-    const late = 1 - Math.exp(-Math.max(0, beats - 30) / 90);
-    o.h = 13 + 12 * ease(beats / 40) + 3.5 * Math.sin(t * 0.17) + 5 * late;
+    // we lift off and the moon comes over the hills in the first ten bars; then everything goes on with the chapter: the
+    // moon climbs, fills and nears, the sun sinks, the night comes, and we rise
+    const rise = Math.max(risen, 0.62 * ease(by(40) * 1.1) + 0.38 * p);
+    o.h = mix(21, DUSK.h, p) - 8 * (1 - ease(beats / 40)) + 3.5 * Math.sin(t * 0.17);
     o.x = 9 * Math.sin(t * 0.083);
     o.roll = 0.035 * Math.sin(t * 0.11);
-    o.pitch = 0.085 + 0.012 * Math.sin(t * 0.13);
-    o.yaw = 0.15 + 0.05 * Math.sin(t * 0.09);
-    o.sunEl = 0.045 - 0.03 * p; o.sunR = 0.17; o.slats = 0.6;
-    o.moonAz = APART_AZ + 0.03 - 0.05 * late; o.moonR = 0.285 + 0.055 * again; o.full = 0.3 + 0.2 * rise + 0.15 * late;
-    o.moonEl = mix(-0.34, APART_EL + 0.06, rise);
-    o.night = 0.25; o.violet = 1; o.glow = 0;
+    o.pitch = mix(0.085, DUSK.pitch, p) + 0.012 * Math.sin(t * 0.13);
+    o.yaw = mix(0.13, DUSK.yaw, p) + 0.05 * Math.sin(t * 0.09);
+    o.sunEl = mix(0.055, DUSK.sunEl, p); o.sunR = 0.17; o.slats = 0.6;
+    o.moonAz = mix(0.47, DUSK.moonAz, p); o.moonR = mix(0.27, DUSK.moonR, p) + 0.055 * again; o.full = mix(0.2, DUSK.full, p);
+    o.moonEl = mix(-0.34, DUSK.moonEl, rise);
+    o.night = mix(0.15, DUSK.night, p); o.violet = 1; o.glow = 0;
     o.lit = 0.55; o.silver = 0.8;
-    o.wire = 0.3; o.mist = 1; o.town = 0.8; o.rings = 0.5; o.meteors = 0.12 + 0.2 * again;
-    o.aurora = 0.75 * again; o.valley = 0.2; o.relief = 1.35;
+    o.wire = 0.3; o.mist = 1; o.town = 0.8; o.rings = 0.5; o.meteors = 0.12 + 0.2 * again + 0.12 * p;
+    o.aurora = Math.max(0.75 * again, 0.5 * ease((p - 0.45) / 0.5)); o.valley = 0.2; o.relief = 1.35;
   } else if (s.chapter === 'build') {
     const again = Math.min(s.drops, 1);
     // how far: the moon moves on every beat (this beat's step is what one beat is of the way), and stops at the last
     // sliver of the sun: the rest is the drop's
     // What one beat is of the way: known from the decks; else no more than the build's own pace now, which slows down
-    const beat = s.beatsLeft !== null ? 1 / Math.max(1, beats + s.beatsLeft) : (1 - p) * p / Math.max(1, beats);
-    const u = Math.min(0.975, clamp(p + Math.min(0.03, shove * beat * Math.min(1, beats)), 0, 1));
+    // and the microphone hears no end coming: the drop may fall at two thirds of what it says, so the moon hurries ahead
+    const known = s.beatsLeft !== null, q = known ? p : 1 - (1 - p) * (1 - p);
+    const beat = known ? 1 / Math.max(1, beats + s.beatsLeft!) : 2 * (1 - p) * (1 - p) * p / Math.max(1, beats);
+    const u = Math.min(0.975, clamp(q + Math.min(0.03, shove * beat * Math.min(1, beats)), 0, 1));
     // after a night (a track that builds right out of its intro) the sun comes up first
     const night = s.from === 'intro';
     const up = night ? ease(u / 0.3) : 1, m = night ? clamp((u - 0.25) / 0.75, 0, 1) : u;
     // first the shadow runs down the valley, seen from high up; then we dive to the road and look up at the two
     const climb = ease((u - 0.3) / 0.6), dive = ease((u - 0.6) / 0.36);
-    const el = mix(0.045, ECLIPSE_EL, climb);
+    const el = mix(DUSK.sunEl, ECLIPSE_EL, climb), dusk = night ? 0.25 : DUSK.night;
     o.sunEl = mix(-0.24, el, up); o.sunR = mix(0.17, 0.158, u); o.slats = 0.6 * (1 - u);
-    o.moonAz = (APART_AZ + 0.03) * (1 - m); o.moonEl = el + (APART_EL + 0.03) * (1 - m);
-    o.moonR = mix(0.285 + 0.055 * again, 0.163, Math.pow(m, 0.7)); o.full = mix(0.6, -1, Math.pow(m, 0.8));
-    o.h = mix(night ? 19 : 25, 1.7, dive); o.pitch = mix(0.075, 0.29, ease((u - 0.42) / 0.5)); o.yaw = 0.15 * (1 - ease(m * 1.3));
+    o.moonAz = DUSK.moonAz * (1 - m); o.moonEl = el + (DUSK.moonEl - DUSK.sunEl) * (1 - m);
+    o.moonR = mix(DUSK.moonR + 0.055 * again, 0.163, Math.pow(m, 0.7)); o.full = mix(DUSK.full, -1, Math.pow(m, 0.8));
+    o.h = mix(night ? 19 : DUSK.h, 1.7, dive); o.pitch = mix(DUSK.pitch, 0.29, ease((u - 0.42) / 0.5)); o.yaw = DUSK.yaw * (1 - ease(m * 1.3));
     o.roll = 0.05 * Math.sin(u * 9) * (1 - u);
     o.foc = 1.25 + 0.18 * dive;
-    o.night = night ? mix(0.8, 0.25 * (1 - u), up) : 0.25 * (1 - u); o.violet = (1 - 0.6 * u) * (night ? 0.3 + 0.7 * up : 1); o.glow = night ? 1 - up : 0;
+    o.night = night ? mix(0.8, dusk * (1 - u), up) : dusk * (1 - u); o.violet = (1 - 0.6 * u) * (night ? 0.3 + 0.7 * up : 1); o.glow = night ? 1 - up : 0;
     o.lit = 0.55 * (1 - u); o.silver = 0.8 * (1 - u); o.mist = 1 - ease((u - 0.5) / 0.3); o.wire = mix(0.3, 1, dive);
     o.front = mix(FAR, 0, ease((u - 0.33) / 0.62)); o.shadow = 1; o.town = 1;
-    o.rings = 0.7 + 0.4 * u; o.rush = 0.6 * u + 2.2 * u * u * u; o.meteors = 0.1; o.aurora = 0.75 * again * (1 - u);
+    o.rings = 0.7 + 0.4 * u; o.rush = 0.6 * u + 2.2 * u * u * u; o.meteors = 0.1; o.aurora = Math.max(0.75 * again, night ? 0 : 0.5) * (1 - u);
     o.valley = 0.2; o.relief = 1.3; o.reach = 0.10; o.crown = 0.2;
+    o.shake = Math.max(0, p - 0.6) * 0.012;                              // its last bars shake
     // it holds its breath: in the last beat before a drop that is known only the last bead of the sun is left
     const near = s.toDrop !== null ? s.toDrop : s.beatsLeft;
     o.light = near !== null ? 1 - 0.8 * (1 - ease((near - 0.15) / 1.35)) : 1;
@@ -202,14 +205,14 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     const again = clamp(s.drops - 1, 0, 1);
     const drop = s.chapter === 'drop';
     if (!drop) shot(PEAK);
-    o.sunEl = ECLIPSE_EL + (drop ? 0.045 : 0); o.sunR = (drop ? 0.162 : 0.155) + 0.02 * again; o.slats = 0;
+    o.sunEl = ECLIPSE_EL + (drop ? 0.045 : 0); o.sunR = (drop ? 0.162 : 0.15 + 0.036 * p) + 0.02 * again; o.slats = 0;
     o.moonAz = 0; o.moonEl = o.sunEl; o.moonR = o.sunR * 1.03; o.full = -1;
     o.night = 0.3; o.glow = 0; o.wire = drop ? 1 : 0.8; o.town = 1; o.front = 0; o.shadow = 1;
     o.stake = again; o.planets = Math.max(o.planets, again * (drop ? ease((beats - 2) / 6) : 1));
     if (drop) {
       o.h = 1.9; o.pitch = 0.285; o.size = 1.16; o.burn = 1; o.valley = 0.68; o.embers = 1;
       o.foc = 1.25 - 0.10 * Math.exp(-beats * 1.1);                      // the hit throws us back
-      o.burst = Math.exp(-beats * 1.5);                                  // one white breath out of the ring
+      o.burst = Math.exp(-beats * 1.5); o.shake = 0.02 * o.burst;        // one white breath out of the ring
       // the eruption: under the ground at the hit, in its place a beat and a half later
       o.lift = s.from !== null ? eruption(clamp(1 - beats / 1.5, 0, 1)) : 0;
       o.aurora = 0.35 * again * ease((beats - 6) / 10);
@@ -217,8 +220,8 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
       o.rays = (0.75 + 0.35 * again) * ease((beats - 3) / 10); o.river = 0.8 * ease((beats - 2) / 10); o.meteors = (0.7 + 0.3 * again) * ease((beats - 6) / 6);
       o.rings = 1.5; o.rush = 0.9 * Math.exp(-beats * 0.35);             // nor does the journey
     } else {
-      o.size = 0.62; o.burn = 0.85; o.valley = 0.33; o.embers = 0.5; o.reach = 1.3 + 0.35 * again + 0.2 * p;
-      // it grows for as long as it lasts: more rays, more meteors, and the aurora comes
+      o.size = 0.62; o.burn = 0.85; o.valley = 0.33; o.embers = 0.5; o.reach = 1.1 + 0.35 * again + 0.55 * p;
+      // it grows for as long as it lasts: the eclipse comes nearer, more rays, more meteors, and the aurora comes
       o.rays = (0.75 + 0.35 * again + 0.4 * p) * ease(beats / 8); o.river = ease(beats / 16);
       o.meteors = Math.min(1, 0.6 + 0.4 * again + 0.4 * p); o.rings = 1.1; o.rush = 0.15;
       o.aurora = Math.max(0.55 * again, 0.5 * ease((p - 0.35) / 0.4));
@@ -231,7 +234,7 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
 /** The monument's height over its place with `sunk` (1 to 0) of its eruption to go: back-out eased (+ 0: never -0). */
 function eruption(sunk: number): number { return SUNK * sunk * sunk * (1 + (1 + BACK) * (sunk - 1)) + 0; }
 /** How many beats the picture takes from wherever it was into a chapter. The drop is there on its first beat. */
-const WAY: Record<Chapter, number> = { intro: 12, groove: 16, breakdown: 24, build: 10, drop: 0, peak: 14, outro: 16 };
+const WAY: Record<Chapter, number> = { intro: 12, groove: 16, breakdown: 24, build: 6, drop: 0, peak: 14, outro: 16 };
 /** The ground's reach (FAR in the shader). */
 const FAR = 240;
 
@@ -355,7 +358,7 @@ float ringLight(float dm, float fw) {
 // Mountains on both sides of the valley. They stand only outside the
 // monument's outline as the camera sees it (and off the road), so they frame
 // it and never cover it; they grow with distance into ranges on the horizon.
-float shore(vec2 xz) {   // how much wider than the road the still lake lies here
+float shore(vec2 xz) {   // how much wider than the road the still lake lies here; xz.x from the middle of the water
   if (uShow2.w < 0.01) return 0.0;
   float side = sign(xz.x) * 3.0;
   return uShow2.w * (14.0 + 44.0 * vnoise(vec2(xz.y * 0.03125, side + 9.0)) + 7.0 * vnoise(vec2(xz.y * 0.15625, side + 20.0)));
@@ -364,11 +367,12 @@ float shore(vec2 xz) {   // how much wider than the road the still lake lies her
 // width here (the river swells, the lake has a shore), z how much of that is the lake's. Whatever stands on the land or
 // lies on the water asks this one place.
 vec3 water(vec2 xz, float dz) {
-  float mid = 0.0, w = ROAD, sh = shore(xz);
+  float mid = 0.0, w = ROAD;
   if (uLife.x > 0.0) {
     mid = uLife.x * (9.0 * sin(xz.y * (87.0 * WZ)) + 4.0 * sin(xz.y * (211.0 * WZ) + 1.0)) * smoothstep(8.0, 110.0, dz);
     w = ROAD * (1.0 + uLife.x * 0.35 * (vnoise(vec2(xz.y * 0.0625, 5.0)) - 0.3));
   }
+  float sh = shore(vec2(xz.x - mid, xz.y));
   return vec3(xz.x - mid, w + sh, sh);
 }
 float valley(vec2 xz, float dz) {
@@ -688,7 +692,8 @@ vec3 sky(vec3 rd, float detail) {
     if (uEcl.z > 0.001) {
       vec2 away = from(vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y)), uSun.xy);
       float turn = uTurn;                            // in totality: anywhere on the edge, a new place each phrase
-      vec2 bp = sv + (length(away) > 1e-4 ? normalize(away) : vec2(cos(turn), sin(turn))) * R;
+      float rim = length(away) > 1e-4 ? R : uMoon.z;     // on the edge one sees: in totality the moon's
+      vec2 bp = sv + (length(away) > 1e-4 ? normalize(away) : vec2(cos(turn), sin(turn))) * rim;
       float bd = length(bp);
       float star = exp(-abs(bp.x) * 260.0) * exp(-abs(bp.y) * 9.0) + exp(-abs(bp.y) * 260.0) * exp(-abs(bp.x) * 6.0);
       bead = nW * uEcl.z * SUN_UP * (2.6 * exp(-bd * 95.0) + 0.35 * exp(-bd * 14.0) + 0.6 * star);
@@ -1285,6 +1290,8 @@ class Horizon implements Scene {
   name = 'Horizon';
   kind: Kind = 'peak';
   bloom = BLOOM;
+  /** Its share of the page's colour split (update). */
+  split = 1;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** It tells its own story, and draws its own bang on the drop: the light that bursts out around the moon. */
@@ -1388,7 +1395,10 @@ class Horizon implements Scene {
     else if (l.chapter !== s.chapter || jumped || l.shot !== shot) {
       Object.assign(this.start, L);
       this.wayAt = 0;
-      this.wayLen = l.chapter !== s.chapter ? WAY[s.chapter] : jumped ? 6 : 8;
+      // ... but no longer than what is left of the chapter, where that is known: cued in late, it still arrives. A step
+      // back in the same chapter (a loop) keeps its length, so that the picture does not swing with it
+      const rest = s.beatsLeft !== null && !(jumped && s.beatsIn < l.beatsIn) ? Math.max(1, s.beatsLeft) : Infinity;
+      this.wayLen = Math.min(rest, l.chapter !== s.chapter ? WAY[s.chapter] : jumped ? 6 : 8);
     }
     this.last = { chapter: s.chapter, beatsIn: s.beatsIn, shot };
     this.wayAt += db;
@@ -1415,20 +1425,22 @@ class Horizon implements Scene {
     // the page's bloom is light spilled over everything near: under the eclipse it would fill the black of the moon
     this.bloom = mix(BLOOM, 0.42, total * dim);
 
+    // the kick's colour split tears small stars on black into red, green and blue: under the night sky, less of it
+    this.split = mix(1, 0.3, ease((Math.max(L.night, nightK) - 0.4) / 0.5));
+
     // ---- travel
     const j = f.travel + shove * intensity;
     this.rushed += db * L.rush * SPEED;
     this.u.uZ.value = -(j * SPEED + this.rushed);
 
     const u = this.u;
-    // a small dip on every kick, as if the ground took the hit; the last bars of the build shake
+    // a small dip on every kick, as if the ground took the hit
     const kick = a ? a.kick * intensity : 0;
-    const shake = s.chapter === 'build' ? Math.max(0, s.p - 0.6) * 0.012 : L.burst * 0.02;
     u.uCam.value.set(
       Math.max(0.6, L.h + Math.sin(t * 0.21) * 0.25 * (0.5 + L.h * 0.05) - kick * (0.1 + L.h * 0.012)),
       L.x + Math.sin(t * 0.093) * 1.2,
-      L.roll + Math.sin(t * 0.071) * 0.02 + shake * Math.sin(t * 41),
-      L.pitch + Math.sin(t * 0.13) * 0.006 + shake * Math.sin(t * 53 + 1),
+      L.roll + Math.sin(t * 0.071) * 0.02 + L.shake * Math.sin(t * 41),
+      L.pitch + Math.sin(t * 0.13) * 0.006 + L.shake * Math.sin(t * 53 + 1),
     );
     u.uCam2.value.set(L.yaw, L.foc, clamp(s.vocal, 0, 1), L.light);
     u.uMon.value.set(Math.max(LEAST, L.size), mix(L.lit, 1, litK) * (leaving ? 1 : dim), L.burn * dim, L.silver * dim);
