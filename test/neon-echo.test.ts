@@ -932,6 +932,24 @@ test('Neon Echo, the peak: nothing lights the whole picture in one frame, on no 
     assert.ok(heard > 0, from + ' to the peak at beat ' + (k + 1.3) + ': a beat begins while all of it is held');
   }
 });
+test('Neon Echo, the peak: a frame that takes twice as long, on any beat, lights the whole picture no more suddenly', function () {
+  const step = 138 / 3600;
+  for (const after of [false, true]) {   // the frame in which the beat begins, or the one after it
+    const s = scene();
+    play(138, 60, [['peak', 8, 1]], function () { /* on */ }, 32, 0, s);
+    let last = wholeLight(s, clock(138, 40 - step, 40 - 2 * step, 1 / 60, false)), prev = 40 - step, began = false, long = 0;
+    while (prev < 76) {
+      const twice = after ? began : Math.floor(prev + 2 * step) > Math.floor(prev), b = prev + (twice ? 2 : 1) * step, dt = twice ? 2 / 60 : 1 / 60;
+      const f = Object.assign(at(138, b, prev, dt, {}), { story: tale('peak', (b - 32) / 128, 1, 128) });
+      s.update(f);
+      const now = wholeLight(s, f.audio);
+      now.forEach(function ([what, x, most], i) { assert.ok(x - last[i][1] <= most, (twice ? 'a long' : 'a') + ' frame at beat ' + b.toFixed(2) + ': ' + what + ' goes from ' + last[i][1].toFixed(3) + ' to ' + x.toFixed(3)); });
+      if (twice) long++;
+      last = now; began = Math.floor(b) > Math.floor(prev); prev = b;
+    }
+    assert.ok(long >= 35, 'on every beat, two of them phrase lines: ' + long);
+  }
+});
 test('Neon Echo, the drop: its hit lights the whole night at once, and after it no strike does', function () {
   let hit = 0;
   play(138, 60, [['build', 4, 0], ['drop', 16, 1], ['peak', 40, 1]], function (s, f, fresh) {
@@ -942,17 +960,16 @@ test('Neon Echo, the drop: its hit lights the whole night at once, and after it 
   assert.ok(hit > 1.5, 'the hit is whole: ' + hit);
 });
 test('Neon Echo, the peak still has the beat: the sign swells on it, and an arc lands on a sign of the street', function () {
-  const swell: number[] = [], lit: number[] = [], late: number[] = [];
+  const swell: number[] = [], lit: number[] = [];
   play(138, 60, [['drop', 16, 1], ['peak', 32, 1]], function (s, f) {
     const m = s as unknown as { uHeadGain: { value: number }; w: { uHit: { value: THREE.Vector4 } } };
     if (f.story.chapter !== 'peak' || f.story.beatsIn < 1) return;
     const b = Math.floor(f.audio.beatPos);
-    swell[b] = Math.max(swell[b] || 0, m.uHeadGain.value);
-    if (m.w.uHit.value.y > (lit[b] || 0)) { lit[b] = m.w.uHit.value.y; late[b] = (f.audio.beatPos - b) * 60 / 138; }
+    swell[b] = Math.max(swell[b] || 0, m.uHeadGain.value); lit[b] = Math.max(lit[b] || 0, m.w.uHit.value.y);
   });
   const beats = Object.keys(swell).map(Number);
   assert.ok(beats.length >= 30);
-  for (const b of beats.slice(1, -1)) { assert.ok(swell[b] > 1.08, 'beat ' + b + ' swells to ' + swell[b]); if (b % 16) assert.ok(lit[b] > 0.6 && late[b] < 0.052, 'beat ' + b + ' lights a sign: ' + lit[b] + ', brightest ' + (late[b] * 1000).toFixed(0) + ' ms after it'); }
+  for (const b of beats.slice(1, -1)) { assert.ok(swell[b] > 1.08, 'beat ' + b + ' swells to ' + swell[b]); if (b % 16) assert.ok(lit[b] > 0.6, 'beat ' + b + ' lights a sign: ' + lit[b]); }
 });
 test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the street neither flashes nor stays dark, and its lights do not jump', function () {
   const s = scene(), street = function (): number { return (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y; };

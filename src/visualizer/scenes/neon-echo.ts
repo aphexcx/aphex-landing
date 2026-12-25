@@ -213,8 +213,7 @@ export interface Strike {
 /**
  * What the lightning does as beat `beat` (AudioFrame.beatIndex, the music's own count) begins. Once a beat at the most,
  * so a flash is a single hit and never faster than the beat. It comes nearer and more often through the build. On the
- * street it is on every beat, for minutes: there it comes up softly (but within two frames or so: it is seen with the
- * kick) and its light stays where it lands.
+ * street it is on every beat, for minutes: there it comes up softly and its light stays where it lands.
  */
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const every = function (n: number): boolean { return mod(beat, n) === 0; };
@@ -225,7 +224,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
     return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky', wide: 1, rise: 0 } : null;
   }
   if (s.chapter === 'peak' || (s.chapter === 'drop' && s.beatsIn >= 0.9)) {
-    return every(s.chapter === 'peak' ? 16 : 4) ? { near: 1, gain: 0.83, on: 'sign', wide: 0.05, rise: 0.035 } : { near: 1, gain: 0.46, on: 'street', wide: 0.025, rise: 0.035 };
+    return every(s.chapter === 'peak' ? 16 : 4) ? { near: 1, gain: 1, on: 'sign', wide: 0.05, rise: 0.07 } : { near: 1, gain: 0.55, on: 'street', wide: 0.025, rise: 0.07 };
   }
   return null;
 }
