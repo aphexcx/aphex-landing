@@ -318,6 +318,7 @@ void main() {
 }`;
 /** The big logo: glowing faces, dark polished sides. */
 const HERO_FS = /* glsl */ `
+uniform float uEight;  // how far through eight beats of the music we are (0..1)
 varying vec3 vQ, vN, vW;
 varying float vF;
 void main() {
@@ -333,7 +334,7 @@ void main() {
   float edge = exp(-sq((s + 0.0055) / max(0.0028, px * 0.7)));
   float tube = (1.0 - smoothstep(-0.026, -0.012, s + px * 0.5)) * fine + (1.0 - fine) * 0.75;
   float cells = 0.86 + 0.14 * smoothstep(-0.4, 0.4, cos(vQ.x * 420.0)) * (1.0 - smoothstep(0.0012, 0.0035, px));
-  float sweep = exp(-sq(fract(vQ.x * 0.32 + vQ.y * 0.3 - uBeats * 0.125) - 0.5) * 90.0);
+  float sweep = exp(-sq(fract(vQ.x * 0.32 + vQ.y * 0.3 - uEight) - 0.5) * 90.0);
   vec3 core = (uHeroCol * (0.62 + 0.3 * shimmer) + vec3(1.0) * (0.10 + 0.32 * hot)) * lines * cells;
   vec3 col = front * (core * tube * (0.75 + 0.55 * uHero.z + 0.35 * sweep) + mix(uRimCol, uHeroCol, 0.5) * edge * (1.0 + 0.9 * uHero.z) + uHeroCol * 0.05);
   vec3 r = reflect(rd, normalize(vN));
@@ -673,6 +674,8 @@ const FORM: Record<Chapter, Form> = {
 const SETTLE: Record<Chapter, number> = { intro: 6, groove: 8, breakdown: 12, build: 6, drop: 0, peak: 10, outro: 16 };
 /** Beats the logos take to fly to a new formation: each its own flight, and how much later the last ones leave. */
 const FLY = 5, LATE = 4;
+/** The fastest a logo flies on in any direction (units a beat): a little over the flock's own fastest, the wheel tipping over. */
+const FAST = 26;
 /** The flight's count of layers starts again after this many (hours): the crystal's numbers and the dust both come round in it. */
 const SCROLL_WRAP = 64 * NL * 25;
 
@@ -815,11 +818,11 @@ export class Lattice implements Scene {
   rot = new Float32Array(COUNT * 4);
   size = new Float32Array(COUNT);
   lit = new Float32Array(COUNT * 4);
-  // ---- as they would stand if nothing had to make way, now and a frame ago ----
+  // ---- as they would stand if nothing had to make way ----
   private home = new Float32Array(COUNT * 3);
   private homeS = new Float32Array(COUNT);
   private homeL = new Float32Array(COUNT * 4);
-  private was = new Float32Array(COUNT * 3);
+  private pace = new Float32Array(COUNT * 3);   // how fast each flies (a beat), over the last quarter of a beat: a kick's shove goes out of it
   // ---- a change of formation: where each was when it began, and how fast it flew (a beat) ----
   private from = new Float32Array(COUNT * 3);
   private fromV = new Float32Array(COUNT * 3);
@@ -845,6 +848,8 @@ export class Lattice implements Scene {
   private lastBeats = 0;
   private lastT = 0;
   private bars = 0;                             // the flock's own clock, in bars: it runs on and keeps to the music's bar lines
+  private notches = 0;                          // how many notches the drop's gears have turned: from its second bar on, one a beat
+  private notchFrom = 0;                        // the music's beat they began at
   private part = 0;                             // how far the birds part round the big logo
   private belt = 0;                             // how far the belt round the crystal has gone
   private hush = 1;                             // the lights, going out in the last beat before a drop that is known to come
@@ -884,7 +889,7 @@ export class Lattice implements Scene {
       uRimCol: { value: new C(0.5, 0.5, 0.5) }, uHeroCol: { value: new C(1, 1, 1) }, uFogCol: { value: new C(0.1, 0.1, 0.1) }, uFaceCol: { value: new C(0.1, 0.1, 0.1) },
       uSun: { value: new V3(-0.5, -0.16, -0.85).normalize() }, uEnvRot: { value: 0 },
       uGone: { value: new V4(FRONT_REST, FRONT_BAND, FRONT_JIT, 0) },
-      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uEchoes: { value: 1 }, uDay: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
+      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uEchoes: { value: 1 }, uDay: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uEight: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
       uSheet: { value: new THREE.Vector2(0, 0) }, uGlow: { value: new V4() }, uDust: { value: new V3() }, uBang: { value: 0 },
     }, U) as Record<string, THREE.IUniform>;
     this.plant();
@@ -1042,9 +1047,8 @@ export class Lattice implements Scene {
         w[K.R] = r; w[K.FOC] = foc; w[K.HW] = hw; w[K.CORE] = 1.15; w[K.PHI] = 0.10 * Math.sin(b * 0.22); w[K.EL] = 0.05 * Math.sin(b * 0.17);
         w[K.ROLL] = 0.05 * Math.sin(b * 0.3); w[K.SPACE] = 0.25; w[K.FOG] = 0.016; w[K.HAZE] = 0.35; w[K.FACE] = 0; w[K.CHX] = hw + 0.5; w[K.CHY] = hw * 0.25 + 1.2; w[K.CHL] = 24;
         w[K.BW] = 3.6; w[K.BH] = 3; w[K.BR] = 3; w[K.STREAM] = 1; w[K.LX_] = 1; w[K.HOT] = Math.exp(-1.2 * b); w[K.YAW] = 0; w[K.DEEP] = 17;
-        // from the second bar on the layers turn like gears, a notch on every beat
-        const g = Math.max(0, b - 4), n = Math.floor(g), f = g - n;
-        w[K.GEAR] = 0.15 * (n + 1 - Math.pow(1 - f, 3)) * (g > 0 ? 1 : 0);
+        // from the second bar on the layers turn like gears, a notch on every beat of the music
+        w[K.GEAR] = 0.15 * this.notches;
         break;
       }
       case 'peak':
@@ -1093,7 +1097,7 @@ export class Lattice implements Scene {
       this.held.set(v);
       this.held[K.PHI] += TAU * Math.round((w[K.PHI] - v[K.PHI]) / TAU);   // the shorter way round
       for (let i = 0; i < CAMERA; i++) this.heldV[i] = Math.max(-SWING[i], Math.min(SWING[i], this.vel[i]));
-      this.since = 0;
+      this.since = db;                                                    // (this frame is already on its way)
     } else this.since += db;
     const u = over > 0 ? clamp01(this.since / over) : 1, e = u * u * u * (u * (6 * u - 15) + 10), on = 1 - Math.exp(-Math.min(50, this.since));
     for (let i = 0; i < K.N; i++) {
@@ -1136,10 +1140,14 @@ export class Lattice implements Scene {
       this.turnFrom = this.fresh ? -2.5 * Math.PI : this.now[K.PHI];
       this.turnTo = TAU * Math.ceil(this.turnFrom / TAU + 0.8);
     }
+    // a notch falls on the music's beat, wherever between two of them the drop was heard
+    const beatOut = Math.floor(beats) + 1 - Math.pow(1 - phase, 3);
+    if (this.fresh || begins || T.chapter !== 'drop' || T.b < 4) this.notchFrom = beatOut;
+    this.notches = beatOut - this.notchFrom;
     this.aim(T, t, this.want);
     const form = FORM[T.chapter];
     if (this.fresh) { this.form = form; this.flown = 1e9; this.scroll = Math.round(finite(f.travel, 0)); this.lastBeats = beats; }
-    else if (form !== this.form || (begins && form === Form.Site)) this.takeOff(form, T.chapter === 'drop' ? 1e9 : 0, db);
+    else if (form !== this.form || (begins && form === Form.Site)) this.takeOff(form, T.chapter === 'drop' ? 1e9 : db);
     else this.flown += db;
     this.settle(begins, db);
     const v = this.now;
@@ -1172,22 +1180,17 @@ export class Lattice implements Scene {
 
     this.film(v, kick, HURL * hurl);
     this.paint(f, v, { count, phase, kick, inten, gone, front, dt, onKick: !!(a && a.onKick) });
-    this.place(v, { beats, count, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
-    this.was.set(this.home);
+    this.place(v, { db, beats, count, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
     this.fresh = false;
   }
 
   /** The logos leave for another formation: each remembers where it is and how it flies. */
-  private takeOff(form: Form, flown: number, db: number): void {
+  private takeOff(form: Form, flown: number): void {
     this.form = form;
     this.flown = flown;
     if (flown > 1e8) return;
     this.from.set(this.home); this.fromQ.set(this.rot); this.fromS.set(this.homeS); this.fromL.set(this.homeL);
-    const k = db > 1e-3 ? 1 / db : 0;
-    for (let i = 0; i < COUNT * 3; i++) {
-      const d = (this.home[i] - this.was[i]) * k;
-      this.fromV[i] = d > 12 ? 12 : d < -12 ? -12 : d;
-    }
+    this.fromV.set(this.pace);
   }
 
   /** The camera, from its numbers. */
@@ -1241,7 +1244,8 @@ export class Lattice implements Scene {
     this.heart.visible = u.uGlow.value.z > 0.002;
     u.uGird.value = ss(0.5, 1, v[K.OUT]) * left * (0.15 + 0.85 * hush);
     this.lamps.visible = u.uGird.value > 0.002;
-    u.uShips.value.set(u.uGird.value * v[K.SHIPS], v[K.LG] * left * (1 - v[K.OUT]), mod(m.count / 8, 1), 0.16);
+    u.uEight.value = mod(m.count / 8, 1);
+    u.uShips.value.set(u.uGird.value * v[K.SHIPS], v[K.LG] * left * (1 - v[K.OUT]), u.uEight.value, 0.16);
     this.ships.visible = u.uShips.value.x + u.uShips.value.y > 0.002;
     this.rails.visible = u.uRails.value > 0.002 || this.lamps.visible;
 
@@ -1300,8 +1304,8 @@ export class Lattice implements Scene {
   }
 
   /** Every logo's place, turn, size and light, and the two draws' lists of them. */
-  private place(v: Float64Array, m: { beats: number; count: number; phase: number; kick: number; front: number; t: number; shove: number; bar: number }): void {
-    const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS, fromL, home, homeS, homeL } = this;
+  private place(v: Float64Array, m: { db: number; beats: number; count: number; phase: number; kick: number; front: number; t: number; shove: number; bar: number }): void {
+    const { pos, rot, size, lit, h1, h2, h3, h4, blob, lag, seat, from, fromV, fromQ, fromS, fromL, home, homeS, homeL, pace } = this;
     const e = this.eye, ex = e.x, ey = e.y, ez = e.z, fx = e.f.x, fy = e.f.y, fz = e.f.z, rx = e.r.x, ry = e.r.y, rz = e.r.z, ux = e.u.x, uy = e.u.y, uz = e.u.z;
     const T = this.tale, b = T.b, p = T.p, t = m.t, phase = m.phase, kick = m.kick, beat = Math.round(m.count - phase), hush = this.hush;
     const out = v[K.OUT], drive = v[K.DRIVE], gear = v[K.GEAR], belt = this.belt;
@@ -1335,6 +1339,8 @@ export class Lattice implements Scene {
     const tip = 0.50 * Math.cos(Math.PI * (bar0 + ss(0, 0.35, barF))), tipC = Math.cos(tip), tipS = Math.sin(tip);   // the wheel's tilt: over to the other side
     const sheetZ = ez * m.bar, sheetK = v[K.SHEET];
     const beltC = Math.cos(0.10), beltS = Math.sin(0.10);
+    const perBeat = m.db > 1e-3 ? 1 / m.db : 0, blend = this.fresh || m.db <= 1e-3 ? 0 : 1 - Math.exp(-m.db * 4);
+    if (this.fresh) pace.fill(0);
     const part = this.part, clear = v[K.CLEAR], deepest = v[K.DEEP] + 60 * ss(0.4, 0.95, out), window = ss(0, 0.3, out), nearFade = v[K.NEAR], open = v[K.OPEN], twist = v[K.TWIST], facing = v[K.FACE] * (1 - ss(0.1, 0.5, out)), lamps = v[K.LAMPS], far01 = v[K.WAY];
     const NB = this.near, FB = this.far;
     let nn = 0, nf = 0;
@@ -1533,6 +1539,12 @@ export class Lattice implements Scene {
           }
 
           const j3 = i * 3, j4 = i * 4;
+          if (blend > 0) {
+            const px = (x - home[j3]) * perBeat, py = (y - home[j3 + 1]) * perBeat, pz = (z - home[j3 + 2]) * perBeat; // (a layer that comes round again: at most FAST)
+            pace[j3] += ((px > FAST ? FAST : px < -FAST ? -FAST : px) - pace[j3]) * blend;
+            pace[j3 + 1] += ((py > FAST ? FAST : py < -FAST ? -FAST : py) - pace[j3 + 1]) * blend;
+            pace[j3 + 2] += ((pz > FAST ? FAST : pz < -FAST ? -FAST : pz) - pace[j3 + 2]) * blend;
+          }
           home[j3] = x; home[j3 + 1] = y; home[j3 + 2] = z; homeS[i] = sc; homeL[j4] = L; homeL[j4 + 1] = F; homeL[j4 + 2] = tint; homeL[j4 + 3] = dim;
 
           // ---- nothing flies into the camera: they make way ----

@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { COUNT, girders, Lattice, lattice, SHARES, slab } from '../src/visualizer/scenes/lattice';
-import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
+import { AT_REST, Frame, GLSL_COMMON, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
@@ -159,6 +159,35 @@ for (const to of CHAPTERS) {
     }
   });
 }
+
+test('Lattice: what moves goes on moving when the chapter changes: neither the logos nor the camera stop dead on the change', function () {
+  const FORMS: Record<Chapter, string> = { intro: 'site', groove: 'crystal', breakdown: 'crystal', build: 'crystal', drop: 'crystal', peak: 'flock', outro: 'rows' };
+  const wrong: string[] = [];
+  for (const before of CHAPTERS) for (const to of CHAPTERS) {
+    if (to === before || to === 'drop') continue;                      // (the drop is a cut)
+    for (const phase of [0.02, 0.17, 0.5]) {                           // on the beat, as late as the decks say it, off the beat
+      const s = fresh(), when = 24 + phase, track: Track = [[before, when], [to, 32]];
+      let b = 16 + phase / 2;
+      for (; b < when - 3; b += 0.1) s.update(at(track, b, {}, 0.1 * 60 / BPM));
+      let pos = s.pos.slice(), size = s.size.slice(), e = eye(s), was = [0, 0];
+      for (; ; b += STEP) {
+        s.update(at(track, b));
+        let sum = 0, n = 0;
+        for (let i = 0; i < COUNT; i += 3) if (size[i] > 0.25 && s.size[i] > 0.25) { sum += Math.hypot(s.pos[i * 3] - pos[i * 3], s.pos[i * 3 + 1] - pos[i * 3 + 1], s.pos[i * 3 + 2] - pos[i * 3 + 2]); n++; }
+        const now = [n ? sum / n : 0, eye(s).distanceTo(e)];
+        pos = s.pos.slice(); size = s.size.slice(); e = eye(s);
+        if (b >= when) {
+          const how = before + ' to ' + to + ' at ' + phase + ' of a beat: ';
+          if (FORMS[before] !== FORMS[to] && was[0] > 0.02 && now[0] < 0.5 * was[0]) wrong.push(how + 'the logos go from ' + was[0].toFixed(3) + ' a frame to ' + now[0].toFixed(3));
+          if (was[1] > 0.02 && now[1] < 0.3 * was[1]) wrong.push(how + 'the camera goes from ' + was[1].toFixed(3) + ' a frame to ' + now[1].toFixed(3));
+          break;
+        }
+        was = now;
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
 
 test('Lattice: nothing switches in one frame when a chapter gives way to another: not a light, not a colour, not a uniform', function () {
   const glow = (s: Lattice): number[] => {
@@ -340,6 +369,32 @@ test('Lattice: what has its place in a bar or a phrase counts on the music\'s ba
       one.update(f); other.update(g);
     }
     assert.deepEqual(snap(other), snap(one), chapter);
+  }
+});
+
+test('Lattice: what moves on the beat moves on the music\'s, wherever between two beats the scene or its chapter began', function () {
+  // no shader of its own reads the beats since the scene began
+  lattice().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m) for (const src of [m.vertexShader, m.fragmentShader]) assert.ok(!/\buBeats\b/.test(src.replace(GLSL_COMMON, '')), 'a shader counts on uBeats');
+  });
+  // the gears of the drop: a notch on every beat of the music, also when the drop was heard between two beats
+  for (const late of [0, 0.3, 0.6]) {
+    const s = fresh(), track: Track = [['drop', 16]];
+    let fast = 0, slow = 0, pos: Float32Array | null = null;
+    for (let b = 6; b < 12; b += STEP) {                               // (at() has the music's beats on the whole numbers)
+      const f = at(track, b);
+      f.story.beatsIn = b - late;
+      s.update(f);
+      if (pos) {
+        let turn = 0;
+        for (let i = 0; i < COUNT; i += 7) if (s.size[i] > 0.5) turn += Math.abs(Math.atan2(s.pos[i * 3 + 1], s.pos[i * 3]) - Math.atan2(pos[i * 3 + 1], pos[i * 3])) % 6;
+        const ph = b % 1;
+        if (ph < 0.25) fast += turn; else if (ph > 0.75) slow += turn;
+      }
+      pos = s.pos.slice();
+    }
+    assert.ok(fast > 6 * slow, 'a drop heard ' + late + ' of a beat late: the layers turn ' + fast.toFixed(1) + ' in the first quarter of the music\'s beat, ' + slow.toFixed(1) + ' in the last');
   }
 });
 
