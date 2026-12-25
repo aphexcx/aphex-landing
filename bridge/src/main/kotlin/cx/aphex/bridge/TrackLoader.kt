@@ -1,5 +1,6 @@
 package cx.aphex.bridge
 
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import org.slf4j.LoggerFactory
 
@@ -28,6 +29,7 @@ class TrackLoader<R>(
     private val pauseMs: Long = 3000,
     private val name: (R) -> String = { it.toString() },
     private val say: (String) -> Unit = {},
+    private val workers: Executor = Executors.newCachedThreadPool { Thread(it, "track data").apply { isDaemon = true } },
 ) {
     private val log = LoggerFactory.getLogger("tracks")
 
@@ -40,7 +42,6 @@ class TrackLoader<R>(
 
     /** The track whose data is asked for and sent: always the one the deck holds. */
     private val onDeck = HashMap<Int, LoadedTrack<R>>()
-    private val workers = Executors.newCachedThreadPool { Thread(it, "track data").apply { isDaemon = true } }
 
     /** What the deck itself said at `at` that it holds; null: nothing, or a track without a name. */
     @Synchronized
