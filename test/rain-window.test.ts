@@ -851,3 +851,22 @@ test('Rain Window: while the third drop is ahead no crack heals, not on a cue ba
     assert.ok(inside(q.scene).shards.visible && inside(q.scene).broke < 1.5 * 0.4 + 0.02, 'and the pieces fly: ' + inside(q.scene).broke.toFixed(2));
   }
 });
+
+test('Rain Window: up in the storm nothing that stands on the ground is drawn, the tree neither; down there, before and after, it is', function () {
+  const p = new Player(150), parts = p.scene as unknown as { tree: { outside: THREE.Object3D[] }; land: { outside: THREE.Object3D[] }; lake: { outside: THREE.Object3D[] } };
+  const drawn = function (): number[] { return [parts.tree, parts.land, parts.lake].map(function (q) { return q.outside.filter(function (o) { return o.visible; }).length; }); };
+  p.play('groove', 1, 0, { into: 8, len: 64, dropAhead: 200 });
+  const ground = drawn();
+  assert.ok(ground.every(function (n) { return n > 0; }), 'on the ground: ' + ground);
+  p.play('build', 16, 2, { dropAhead: 0.5 }); p.play('drop', 16, 3, { len: 16 });
+  assert.deepEqual(drawn(), [0, 0, 0], 'the clouds have closed');
+  p.play('peak', 8, 3, { len: 64 });
+  assert.deepEqual(drawn(), [0, 0, 0]);
+  p.play('groove', 12, 0, { len: 64, dropAhead: 200 });
+  assert.deepEqual(drawn(), ground, 'cued back');
+  const q = new Player(150), of = q.scene as unknown as typeof parts;
+  q.play('intro', 4, 0, { len: 32 });
+  assert.ok(of.tree.outside.every(function (o) { return !o.visible; }), 'an intro begins in the clouds');
+  q.play('intro', 27, 0, { into: 4, len: 32 });
+  assert.ok(of.tree.outside.some(function (o) { return o.visible; }), 'and comes down');
+});

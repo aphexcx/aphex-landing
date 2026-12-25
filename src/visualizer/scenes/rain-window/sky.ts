@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { U } from '../../scene';
 import { ease } from '../kit';
-import { alone, c01, FULL_VS, full, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
+import { alone, c01, FULL_VS, full, groundSeen, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
 
 
 // ---------------------------------------------------------------------------
@@ -446,7 +446,7 @@ export class Sky implements Part {
     this.uDots.value = (this.uDots.value + 0.618034) % 1;
   }
   enter(): void { this.uRags.value.set(0, 0, 0, 0); this.uWall.value.set(0, 0, 0, 0); this.uDots.value = 0; }
-  update(n: Now): void { this.air.visible = n.finale || n.look.aloft > 0.002; this.back.visible = n.look.aloft < 0.5; }   // (once the cloud has closed nothing is seen behind it)
+  update(n: Now): void { this.air.visible = n.finale || n.look.aloft > 0.002; this.back.visible = groundSeen(n.look.aloft); }   // (once the cloud has closed nothing is seen behind it)
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
     if (n.look.aloft < 0.7) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }

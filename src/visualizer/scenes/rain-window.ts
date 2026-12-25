@@ -36,7 +36,7 @@ import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Base, ease, mod, pageRenderer, persp } from './kit';
 import { CameraWay, metresAt, poseFor } from './rain-window/camera';
-import { ADD, BAR, BLOW, c01, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
+import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
 import { Air } from './rain-window/air';
 import { Glass } from './rain-window/glass';
 import { Lake } from './rain-window/lake';
@@ -908,7 +908,7 @@ export class RainWindow extends Base {
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
     this.bolt.renderOrder = n.look.aloft > 0.3 ? 9.5 : 1;   // up there it is before the cloud, not behind the land
-    r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye);
+    if (groundSeen(n.look.aloft)) { r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);
     this.glass.draw(r);
