@@ -116,18 +116,15 @@ test('Rain Window: a track with one drop or two ends in the beautiful day, and i
   assert.ok(gathering(told('breakdown', 30, 32, 2, { mic: true })) > 0);
 });
 
-test('Rain Window: the first crack comes in the breakdown; in the build it cracks on, a step with every beat, and is through as the drop comes', function () {
+test('Rain Window: the first crack comes in the breakdown, the build cracks on, and its last beat brings the window to breaking point', function () {
   assert.equal(crackFor(told('breakdown', 2, 16, 2, { dropAhead: 30 })), 0);
   const first = crackFor(told('breakdown', 15.9, 16, 2, { dropAhead: 16.1 }));
   assert.ok(first > 0.1 && first < 0.2, 'one crack: ' + first);
-  for (const len of [8, 16, 64]) {
+  for (const len of [2, 8, 16, 64]) for (const mic of [false, true]) {
     let last = first - 1e-6;
-    for (let b = 0; b < len; b += 0.05) { const c = crackFor(told('build', b, len, 2, { dropAhead: len - b })); assert.ok(c >= last - 1e-9, len + ' beats: never back, at ' + b.toFixed(2)); last = c; }
-    assert.ok(last > 0.97, len + ' beats: ' + last);
-    for (let n = 1; n < len; n++) {
-      const c = function (b: number): number { return crackFor(told('build', b, len, 2, { dropAhead: len - b })); };
-      assert.ok(c(n + 0.3) - c(n + 0.01) > 3 * (c(n + 0.95) - c(n + 0.3)), len + ' beats, beat ' + n + ': it cracks on the beat and holds');
-    }
+    for (let b = 0; b < len; b += 0.05) { const c = crackFor(told('build', b, len, 2, { dropAhead: len - b, mic })); assert.ok(c >= last - 1e-9, len + ' beats: never back, at ' + b.toFixed(2)); last = c; }
+    assert.ok(last > 0.97);
+    if (!mic) assert.equal(crackFor(told('build', len - 1, len, 2, { dropAhead: 1 })), 1, len + ' beats');
   }
 });
 
@@ -401,4 +398,93 @@ test('Rain Window: a drop cued back to its own beginning is a drop again; a roll
   const since = inside(p.scene).broke;
   p.step(told('drop', 0.2, 16, 3));
   assert.ok(inside(p.scene).broke > since, 'a roll does not strike it anew');
+});
+
+test('Rain Window: the window cracks on the music\'s beat, wherever between two beats the chapter began, from the decks and by ear', function () {
+  const late: string[] = [];
+  for (const mic of [false, true]) for (const off of [0, 0.3, 0.5, 0.7]) for (const [chapter, len] of [['breakdown', 16], ['build', 16], ['build', 64]] as Array<[Chapter, number]>) {
+    const p = new Player(150), what = (mic ? 'ear, ' : 'decks, ') + chapter + ' of ' + len + ', begun ' + off + ' of a beat in';
+    p.beat = 100 + off;
+    let was = 0, worst = 0, steps = 0, on = -1, back = 0;
+    if (chapter === 'build') { p.play('breakdown', 16, 2, { dropAhead: 80, mic }); was = v4(p.scene, 'uAloft').z; p.beat = 200 + off; }
+    for (let b = 0; b < len; b += DT * 2.5) {
+      const phase = p.beat - Math.floor(p.beat), n = Math.floor(p.beat);
+      const s = told(chapter, b, len, 2, { dropAhead: chapter === 'build' ? len - b : len - b + 16, mic });
+      if (mic) s.p = 0.9 * (1 - Math.exp(-2 * b / len));   // by ear p is an estimate, and no straight line
+      p.step(s);
+      const now = v4(p.scene, 'uAloft').z;
+      back = Math.max(back, was - now);
+      if (now > was + 1e-6) { worst = Math.max(worst, phase); if (n !== on) { steps++; on = n; } }
+      was = now;
+    }
+    if (back > 1e-9) late.push(what + ': a crack goes back by ' + back.toFixed(4));
+    if (worst > 0.25 + DT * 2.5) late.push(what + ': still cracking at ' + worst.toFixed(2) + ' of a beat');
+    if (chapter === 'build') assert.ok(steps >= len - 2, what + ': a step with every beat: ' + steps);
+    if (chapter === 'build' && !mic) assert.ok(was > 0.97, what + ': through as the drop comes: ' + was.toFixed(2));
+    if (chapter === 'breakdown') assert.ok(was > 0.1 && was < 0.2 && steps <= 4, what + ': the first crack: ' + was.toFixed(2) + ' in ' + steps);
+  }
+  assert.deepEqual(late, []);
+});
+
+test('Rain Window: the same chapter of another round is no loop of this one: a cue from round to round is told at once, and the drop there strikes whole', function () {
+  for (const chapter of CHAPTERS) for (const [d0, d1] of [[1, 2], [2, 3], [3, 2]]) {
+    const p = new Player(150);
+    p.play(chapter, 6, d0, { len: 64, dropAhead: 60 });
+    p.step(told(chapter, 1, 64, d1, { dropAhead: 60 }));
+    const o = (p.scene as unknown as { told: Story }).told;
+    assert.equal(o.beatsIn, 1, chapter + ' ' + d0 + ' to ' + d1);
+    assert.equal(o.p, 1 / 64, chapter + ' ' + d0 + ' to ' + d1);
+  }
+  for (const into of [2, 5, 8, 12]) {
+    const cued = new Player(150), came = new Player(150);
+    cued.play('drop', into, 2, { len: 16, dropAhead: 100 });
+    came.play('build', 16, 2, { dropAhead: 1 });
+    cued.step(told('drop', 0, 16, 3)); came.step(told('drop', 0, 16, 3));
+    for (let i = 0; i < 6; i++) { const s = told('drop', 0.05 * (i + 1), 16, 3); cued.step(s); came.step(s); }
+    assert.ok(inside(cued.scene).shards.visible && inside(cued.scene).broke < 0.3, 'after ' + into + ' beats of the second drop: it breaks');
+    assert.ok(v4(cued.scene, 'uBolt').w > 0.3, 'after ' + into + ' beats: in a flash: ' + v4(cued.scene, 'uBolt').w.toFixed(2));
+    const a = inside(cued.scene).uCloudWord.value, b = inside(came.scene).uCloudWord.value;
+    assert.ok(a.w > 0.8 * b.w && Math.abs(a.z - b.z) < 0.02, 'after ' + into + ' beats: the word lands as big: ' + a.w.toFixed(2) + ' of ' + b.w.toFixed(2));
+  }
+});
+
+test('Rain Window: when no third drop comes the window heals as slowly as the sky clears', function () {
+  for (const [chapter, into] of [['breakdown', 14], ['build', 12]] as Array<[Chapter, number]>) for (const to of ['groove', 'peak'] as Chapter[]) {
+    const p = new Player(150);
+    p.play('breakdown', 16, 2, { mic: true });
+    p.play(chapter, into, 2, { len: 16, mic: true });
+    const from = v4(p.scene, 'uAloft').z;
+    let was = from, fall = 0;
+    p.play(to, 2.5, 2, { len: 64, mic: true, each: function () { const z = v4(p.scene, 'uAloft').z; fall = Math.max(fall, was - z); was = z; } });
+    assert.ok(from > 0.1 && was > 0.4 * from, chapter + ' to ' + to + ': a second later ' + was.toFixed(2) + ' of ' + from.toFixed(2));
+    assert.ok(fall < 0.03 * from, 'in one frame ' + fall.toFixed(3));
+    p.play(to, 50, 2, { into: 3, len: 64, mic: true });
+    assert.equal(v4(p.scene, 'uAloft').z, 0, 'and then it is whole');
+  }
+});
+
+test('Rain Window: the flash in which the window breaks counts too: through the finale at most two flashes in any sixteen beats, none close together', function () {
+  // (on the decks the count of beats begins at the drop; by ear it is set there too: every phrase it could stand in)
+  for (const bpm of [120, 140, 150, 174]) for (const mic of [false, true]) for (let start = -16; start < 160; start += 16) {
+    const p = new Player(bpm), hits: number[] = [];
+    p.beat = start;
+    let last = 0, up = false;
+    const each = function (): void { const w = v4(p.scene, 'uBolt').w; if (w > last + 1e-6 && !up) { hits.push(p.beat); up = true; } else if (w < last) up = false; last = w; };
+    p.play('build', 16, 2, { dropAhead: 1, mic, each });
+    const at = p.beat;
+    p.play('drop', 16, 3, { mic, each }); p.play('peak', 80, 3, { mic, each }); p.play('outro', 32, 3, { mic, each });
+    assert.ok(hits.some(function (h) { return Math.abs(h - at) < 0.2; }), bpm + ': it breaks in a flash');
+    hits.forEach(function (h, i) {
+      if (i) assert.ok((h - hits[i - 1]) * 60 / bpm > 1.4, bpm + ': ' + hits[i - 1].toFixed(1) + ' and ' + h.toFixed(1));
+      if (i > 1) assert.ok(h - hits[i - 2] > 15.5, bpm + (mic ? ' by ear' : '') + ': three from beat ' + (hits[i - 2] - at).toFixed(1) + ' to ' + (h - at).toFixed(1) + ' of the finale');
+    });
+  }
+});
+
+test('Rain Window: a loop leaves the chapter as long as it is: what is told of its length does not move', function () {
+  for (const chapter of ['breakdown', 'build', 'peak'] as Chapter[]) for (const loop of [0.5, 2, 4]) {
+    const p = new Player(150), o = (p.scene as unknown as { told: Story }).told;
+    p.play(chapter, 20, 1, { len: 40, dropAhead: 60 });
+    for (let turn = 0; turn < 4; turn++) p.play(chapter, loop, 1, { into: 20 - loop, len: 40, dropAhead: 60, each: function () { assert.ok(Math.abs(o.beatsIn + o.beatsLeft! - 40) < 1e-9, chapter + ', loop of ' + loop + ': ' + (o.beatsIn + o.beatsLeft!)); } });
+  }
 });

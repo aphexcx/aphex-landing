@@ -96,14 +96,15 @@ export function gathering(s: Readonly<Story>): number {
 }
 /** How much of a journey a breakdown has time for: 0 a short one, or the one in which the clouds gather, 1 a long one. */
 function longOf(s: Readonly<Story>): number { return s.drops === FINALE - 1 ? 0 : s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
-/** How far the window has cracked: the first crack in the breakdown, then further with every beat of the build. */
+/**
+ * How far the window is cracked once the beat that begins now has struck: the first crack in the breakdown, then further
+ * with every beat of the build. When it cracks is the music's to say, not the chapter's count (RainWindow.cracking).
+ */
 export function crackFor(s: Readonly<Story>): number {
   if (!(gathering(s) > 0)) return 0;
-  const p = c01(s.p);
-  if (s.chapter === 'breakdown') return 0.14 * ease((p - 0.35) / 0.12);
-  // each beat takes its share in its first quarter, and then it holds
-  const b = Math.max(0, s.beatsIn), on = b > 0.01 ? c01(p * (Math.floor(b) + ease((b % 1) * 4)) / b) : 0;
-  return 0.14 + 0.86 * Math.pow(on, 1.25);
+  // the decks know how long the chapter is: its last beat brings the window to breaking point. By ear nobody knows
+  const to = s.beatsLeft === null ? c01(s.p) : c01((s.beatsIn + 1) / Math.max(1, s.beatsIn + s.beatsLeft));
+  return s.chapter === 'breakdown' ? 0.14 * ease((to - 0.35) / 0.12) : 0.14 + 0.86 * Math.pow(to, 1.25);
 }
 
 /** The weather, as a pure function of the story: 0 the storm, 1 the beautiful day. */
@@ -163,9 +164,9 @@ export function lookFor(s: Readonly<Story>, o: Look): Look {
   return o;
 }
 
-/** Seconds in which each number of the look goes most of its way to a new chapter's. */
+/** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 0.05, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -225,7 +226,8 @@ export function swellAt(phase: number): number {
 export interface Strike { near: number; gain: number; bolt: boolean }
 /**
  * What the lightning does as beat `beat` (AudioFrame.beatIndex) begins: here and there, on the first beat of a bar, never
- * the first bar of a phrase, at most twice in sixteen beats and only while the storm is with us.
+ * the first bar of a phrase, at most twice in sixteen beats and only while the storm is with us. (The flash in which the
+ * window breaks, on the third drop's first beat, is one of the two.)
  */
 export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   const phrase = Math.floor(beat / 16), bar = mod(beat, 16) / 4, h = hash(phrase * 3.1 + 5), first = 1 + Math.floor(h * 1.99);
@@ -233,6 +235,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   if (s.drops >= FINALE && s.chapter !== 'intro') {
     // up in the clouds: every other bar while it whirls, now and then in its eye
     if (s.chapter === 'breakdown' || s.chapter === 'outro') return bar === first ? { near: 0.4 * h, gain: 0.6, bolt: s.chapter === 'outro' } : null;
+    if (s.chapter === 'drop' && s.drops === FINALE && bar === 1) return null;
     return mod(bar, 2) === 1 && hash(beat * 0.37 + s.drops) > 0.28 ? { near: 0.4 + 0.6 * hash(beat), gain: 1, bolt: true } : null;
   }
   if (dayFor(s) > 0.34 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return null;
@@ -1299,7 +1302,7 @@ void main() {
 // What whirls round us up there: leaves off the tree, slivers of the window, rain. It comes from ahead and passes us.
 const WHIRL_VS = /* glsl */ `
 attribute vec4 aRnd;
-uniform vec4 uWhirl;   // how much, the way flown, how far it has turned, the kick
+uniform vec3 uWhirl;   // how much, the way flown, how far it has turned (both go with the beat)
 varying vec2 vP; varying vec3 vK;
 void main() {
   float f = fract(aRnd.x + uWhirl.y * (0.6 + 0.8 * aRnd.w)), deep = 34.0 * (1.0 - f) + 0.6;
@@ -1561,7 +1564,7 @@ export class RainWindow extends Base {
   private uFind = { value: 0 };
   private uBeam = { value: new THREE.Vector4() };
   private uBroke = { value: 99 };
-  private uWhirl = { value: new THREE.Vector4() };
+  private uWhirl = { value: new THREE.Vector3() };
   private uLens = { value: 0 };
   private uShake = { value: 0 };
   private uThrough = { value: 1 };
@@ -1703,7 +1706,7 @@ export class RainWindow extends Base {
     const story = this.tell(f.story), first = this.snap;
     this.snap = false;
     const again = story.chapter === 'drop' && this.was === 'drop' && story.beatsIn < 1.5 && this.hit > 8;   // cued back to its beginning
-    const cut = first || again || (story.chapter === 'drop' && this.was !== 'drop');
+    const cut = first || again || (story.chapter === 'drop' && (this.was !== 'drop' || story.drops !== this.toldDrops));
     this.hit = cut && story.chapter === 'drop' ? story.beatsIn : Math.min(99, this.hit + beats);
 
     // ---- The look of the chapter, gliding; until the clouds gather for the finale the weather never gets worse
@@ -1714,8 +1717,9 @@ export class RainWindow extends Base {
     // it breaks at the third drop; and wherever a cue takes us from the room up into the storm, as we go
     const bang = cut && finale && story.chapter === 'drop' && story.drops === FINALE;
     this.broke = bang ? story.beatsIn * 60 / a.bpm : finale && this.whole && !first ? 0 : finale ? Math.min(99, this.broke + dt) : 99;
+    this.cracking(a, want.crack, cut || finale, dt);
     this.whole = !finale;
-    for (const k of LOOKS) L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    for (const k of LOOKS) if (k !== 'crack') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     this.was = story.chapter;
 
     const swell = swellAt(a.beatPhase), int = c01(a.intensity), sunny = c01(L.sun / 0.5);
@@ -1753,7 +1757,7 @@ export class RainWindow extends Base {
     this.way += shove * 0.030 * L.aloft;
     this.turned += shove * 0.16;
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, finale ? 0 : 1);
-    this.uWhirl.value.set(L.whirl * L.aloft, this.way * 2.2, this.turned, a.kick * int);
+    this.uWhirl.value.set(L.whirl * L.aloft, this.way * 2.2, this.turned);
     this.whirl.visible = L.whirl * L.aloft > 0.01;
     this.uBroke.value = this.broke;
     this.shards.visible = this.broke < 3.6;
@@ -1801,12 +1805,29 @@ export class RainWindow extends Base {
   }
   private toldDrops = 0;
 
+  /**
+   * The window cracks on the music's beat, each time within the beat's first quarter, and holds until the next, wherever in
+   * a beat the chapter began. Where no third drop comes it heals as slowly as the sky clears. `at`: it is there at once.
+   */
+  private cracking(a: Frame['audio'], want: number, at: boolean, dt: number): void {
+    const L = this.look;
+    if (at) L.crack = want;
+    else if (!this.whole) L.crack = 0;                  // back from the storm: the window we come back to is a new one
+    else if (want < L.crack) L.crack += (want - L.crack) * (1 - Math.exp(-dt / GLIDE.crack));
+    else if (a.onBeat) { this.crackFrom = L.crack; this.crackTo = want; }
+    if (at || !this.whole || want < L.crack) this.crackTo = L.crack;
+    if (this.crackTo > L.crack) L.crack = Math.max(L.crack, lerp(this.crackFrom, this.crackTo, ease(a.beatPhase * 4)));
+  }
+  private crackFrom = 0;
+  private crackTo = 0;
+
   /** Frame.story as it is told here: a DJ's loop of a few beats does not turn the picture back. */
   private tell(s: Readonly<Story>): Story {
-    const o = this.told, back = !this.snap && this.was === s.chapter && s.beatsIn < o.beatsIn && o.beatsIn - s.beatsIn < 8.5;
+    const o = this.told, back = !this.snap && this.was === s.chapter && s.drops === o.drops && s.beatsIn < o.beatsIn && o.beatsIn - s.beatsIn < 8.5;
     const p = back ? Math.max(o.p, s.p) : s.p, b = back ? o.beatsIn : s.beatsIn;
     Object.assign(o, s);
     o.p = p; o.beatsIn = b;
+    if (s.beatsLeft !== null) o.beatsLeft = Math.max(0, s.beatsLeft + s.beatsIn - b);   // (the chapter stays as long as it is)
     return o;
   }
 
