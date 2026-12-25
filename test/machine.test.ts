@@ -762,6 +762,8 @@ test('no change of chapter between two beats switches anything seen in one frame
   const watch = function (m: Machine): { [n: string]: [number, number] } {
     const out: { [n: string]: [number, number] } = { fov: [m.camera.fov, 1], plate: [plate(m), 0.13], x: [m.camera.position.x, 0.15], y: [m.camera.position.y, 0.15], z: [m.camera.position.z, 0.35] };   // (z: a twentieth of its way between the shaft and the core)
     [['uCoreI', 0.15], ['uHeat', 0.13], ['uLive', 0.13], ['uPulse', 0.13], ['uOver', 0.13], ['uOpen', 0.13], ['uMetal', 0.13], ['uSparks', 0.13], ['uArcs', 0.13], ['uGrip', 0.13], ['uHubZ', 0.25]].forEach(function (e) { out[e[0]] = [u(m, e[0] as string) as number, e[1] as number]; });
+    const logo = m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0];
+    out['the star'] = [(u(m, 'uStar') as THREE.Vector2).x, 0.2]; out['the shaft apart'] = [u(m, 'uApart'), 0.06]; out['the split'] = [m.split, 0.06]; out['the logo'] = [logo.scale.x, 0.06];
     ['uFrost', 'uClimb'].forEach(function (n) { if (uniformsOf(m)[n]) out[n] = [u(m, n) as number, 0.13]; });
     ['uGrid', 'uLamp', 'uAir', 'uLogoK', 'uTorch'].forEach(function (n) { (u(m, n).toArray() as number[]).forEach(function (v, i) { out[n + '[' + i + ']'] = [v, n === 'uGrid' && i === 1 ? 0.2 : 0.13]; }); });
     out['the wave'] = [u(m, 'uWave').y, 0.13]; out['the shock'] = [u(m, 'uShock').y, 0.13]; out['loose parts'] = [u(m, 'uLoose').x, 0.13];
@@ -769,22 +771,25 @@ test('no change of chapter between two beats switches anything seen in one frame
     return out;
   };
   const faults: string[] = [];
-  CHAPTERS.forEach(function (from) {
-    CHAPTERS.forEach(function (to) {
-      if (from === to || to === 'drop') return;
+  // every chapter from its beginning, and the two places a long peak goes to (a cue can land in them, and leave from them)
+  const spots: Array<{ ch: Chapter; at: number }> = CHAPTERS.map(function (ch) { return { ch, at: 0 }; }).concat([{ ch: 'peak', at: 88 }, { ch: 'peak', at: 150 }]);
+  spots.forEach(function (A) {
+    spots.forEach(function (B) {
+      if (A === B || B.ch === 'drop') return;
+      const from = A.ch, to = B.ch;
       const m = make(), clk = new Clock(120), per = DT * 2;
       let last: { [n: string]: [number, number] } = {};
       for (let k = 0; k < 304 + 40; k++) {
         const now = k < 304, ch = now ? from : to, a = clk.step(DT, ch === 'breakdown');
         a.intensity = 0.3;   // quiet, and the same on both sides: only the chapter changes
-        const beatsIn = now ? 2 + k * per : (k - 304) * per;
-        const s: Story = { chapter: ch, p: now ? 0.97 : 0.03, beatsIn, beatsLeft: null, toDrop: from === 'build' && now ? 0.4 : null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || k === 304, from: k < 304 ? null : from };
+        const beatsIn = now ? 2 + A.at + k * per : B.at + (k - 304) * per;
+        const s: Story = { chapter: ch, p: now ? 0.97 : 0.03, beatsIn, beatsLeft: null, toDrop: from === 'build' && now ? 0.4 : null, drops: 1, vocal: 0, source: 'microphone', entered: k === 0 || (k === 304 && from !== to), from: k < 304 ? null : from };
         m.update(Object.assign(frame(a, 0, null), { story: s }));
         const seen = watch(m);
         // the first frames of the new chapter lie between two beats (the change is at 10.5)
         if (k >= 304 && k < 316) Object.keys(seen).forEach(function (n) {
           const d = Math.abs(seen[n][0] - last[n][0]);
-          if (d > seen[n][1]) faults.push(from + ' to ' + to + ', frame ' + (k - 304) + ': ' + n + ' ' + last[n][0].toFixed(2) + ' to ' + seen[n][0].toFixed(2));
+          if (d > seen[n][1]) faults.push(from + ' ' + A.at + ' to ' + to + ' ' + B.at + ', frame ' + (k - 304) + ': ' + n + ' ' + last[n][0].toFixed(2) + ' to ' + seen[n][0].toFixed(2));
         });
         last = seen;
       }
