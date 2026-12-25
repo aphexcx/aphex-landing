@@ -269,6 +269,10 @@ float vnoise(vec2 p) {
 float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; } return s; }
 uniform float uLamps;    // the lamps on the far shore: how bright
 uniform vec2 uVeil;      // its own exit and entrance: how far the mist has closed over everything, and the dark after it
+uniform vec3 uFireAt;    // THE FIRE in the room, just off the picture: where it burns
+uniform vec3 uFire;      // and its light, colour times level
+/** The firelight on what lies at p (room units) and faces n. */
+vec3 fireOn(vec3 p, vec3 n) { vec3 d = uFireAt - p; float l = length(d); return uFire * max(0.25 + 0.75 * dot(n, d / l), 0.0) * 90.0 / (30.0 + l * l); }
 #define LAMPS 14
 /** Lamp i on the far shore: where, and how bright (they nod with the kick by turns). */
 vec3 lampAt(int i) {
@@ -343,7 +347,7 @@ export class RainWindow extends Base {
   private dripDue = 0;
   private w = {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
-    uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
+    uFireAt: { value: new THREE.Vector3(-11, -2.2, 7.5) }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
     uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) },
     uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
   };
@@ -487,6 +491,7 @@ export class RainWindow extends Base {
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
     this.outsideEye(dt, a.kick * int);
+    W.uFire.value.set(1.0, 0.42, 0.12).multiplyScalar(lerp(0.55, 0.12, day) * (0.75 + 0.25 * Math.sin(t * 5.1) * Math.sin(t * 7.7 + 1) + 0.6 * a.kick * int));   // (the music session's fire takes its place)
 
     const lands = finale && story.chapter === 'drop' ? 0.55 * Math.exp(-Math.max(0, this.hit) * 0.18) : 0;   // at the finale's hit it stands there as wide as the screen
     this.sky.uCloudWord.value.set(finale ? 0 : lerp(-0.10, 0, L.aloft), lerp(0.215, 0.045, L.aloft), L.wide,
