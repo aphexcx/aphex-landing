@@ -1017,6 +1017,7 @@ uniform sampler2D uSdf;
 uniform vec4 uGlow;  // the rim's, the slit's, the sheen's place, how much of the letters is lit
 uniform vec3 uView;
 uniform float uPale; // how much a pale palette's light is held back, so that the letters never burn out
+uniform float uCap;  // the most light the letters may have
 varying vec3 vP, vNw, vW;
 ` + SHARED + LIGHT + /* glsl */ `
 void main() {
@@ -1041,7 +1042,10 @@ void main() {
     + uHb * slit * uGlow.y + uHa * win * 0.7 + uHa * smoothstep(0.82, 1.0, side) * 0.3;
   vec3 hv = normalize(uSunDir - uView);
   vec3 glint = uHa * pow(max(dot(n, hv), 0.0), 40.0) * 0.5;
-  gl_FragColor = vec4(min((mix(wall, roof, top) + glint) * uPale, vec3(6.0)), 1.0);
+  vec3 col = (mix(wall, roof, top) + glint) * uPale;
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col *= min(1.0, uCap / max(lum, 1e-3));
+  gl_FragColor = vec4(col, 1.0);
 }`;
 /** The light that falls from its underside: the letters again and again, each lower and fainter. */
 const FALL_VS = SHARED + /* glsl */ `
@@ -1272,6 +1276,7 @@ export class IsoCity implements Scene {
   name = 'Iso City';
   kind: Kind = 'both';
   bloom = 0.6;
+  split = 1;
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 120);
   /**
@@ -1331,6 +1336,7 @@ export class IsoCity implements Scene {
     uGlow: { value: new THREE.Vector4() },
     uView: { value: new THREE.Vector3() },
     uPale: { value: 1 },
+    uCap: { value: 6 },
     uFall: { value: 1 },
     uFallAmt: { value: 0 },
     uSee: { value: new THREE.Vector3() },
@@ -1605,7 +1611,8 @@ export class IsoCity implements Scene {
     const D = ch === 'drop', lamp = this.lamp, soon = D ? 1e3 : 6;
     lamp.face = g(lamp.face, D ? 0.45 : ch === 'peak' ? 0.22 : 0.06, soon); lamp.hit = g(lamp.hit, D ? 0.4 : ch === 'peak' ? 0.2 * int : 0, soon);
     lamp.scrim = g(lamp.scrim, D ? 0.72 : down ? 0.4 : 0.6, soon); lamp.pool = g(lamp.pool, D ? 2 : 1, soon);
-    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); lamp.street = g(lamp.street, D ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1, soon);
+    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); this.split = g(this.split, D ? lerp(1, 0.3, ease((s.beatsIn - 1) / 2)) : lerp(1, 0.3, L.night), soon); // the page's colour split tears a night of small lit windows into colours: less of it, but for the drop's first beat
+    lamp.street = g(lamp.street, D ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1, soon);
 
     // ---- The camera: the city slides under it from sight to sight; a phrase turns it ----
     const j = journey(f);
@@ -1826,7 +1833,7 @@ export class IsoCity implements Scene {
       let lit = L.lit * (0.22 + 0.62 * b.order);
       if (ch === 'outro' && (b.street * 7 + 5) % 24 < dark) lit = 0.035 + 0.05 * b.order;
       // dark until the drop's wave comes by, then on at once
-      b.lit = ch === 'drop' ? (d >= wave ? lit * 0.06 : inDrop < 12 ? lit : b.lit + (lit - b.lit) * kL) : first ? lit : b.lit + (lit - b.lit) * kL;
+      b.lit = ch === 'drop' ? (d >= wave ? lit * 0.06 : inDrop < 12 || first ? lit : b.lit + (lit - b.lit) * kL) : first ? lit : b.lit + (lit - b.lit) * kL;
       const q = (d - wave) / 2.4, bump = inDrop >= 1 && inDrop < 12 ? Math.exp(-q * q) * Math.exp(-(inDrop - 1) * 0.07) : 0;
       let rise = 1;
       if (fr.w > 0) { const e = clamp01((fr.z - Math.hypot(wx - fr.x, wz - fr.y)) / fr.w); rise = e * e * (3 - 2 * e); }
@@ -1848,6 +1855,10 @@ export class IsoCity implements Scene {
     const A = full(f.colors.a, u.uHa.value), B = full(f.colors.b, u.uHb.value), C = full(f.colors.c, u.uHc.value);
     const pale = Math.min(1, 0.76 / Math.max(0.2126 * A.x + 0.7152 * A.y + 0.0722 * A.z, 1e-3));
     u.uPale.value = lerp(1, pale, clamp01((this.shipX - 0.42) / 0.3)); // held back only when it fills the picture
+    // letters as wide as the picture stay under the light where the page's bloom begins (0.75, main.ts): over it all of
+    // them bloom at once on each beat, a grey veil over the city. The drop's first beat blazes
+    const s = f.story, big = clamp01((this.shipX - 0.45) / 0.25) * (s.chapter === 'drop' ? ease(s.beatsIn - 1) : 1);
+    u.uCap.value = 0.74 * Math.pow(8, 1 - big);
     const tint = function (out: THREE.Vector3, r: number, g: number, b: number, h: THREE.Vector3, k: number, amt: number): THREE.Vector3 {
       return out.set(lerp(r, h.x, k), lerp(g, h.y, k), lerp(b, h.z, k)).multiplyScalar(amt);
     };

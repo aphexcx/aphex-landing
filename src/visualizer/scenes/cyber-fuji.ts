@@ -3,6 +3,7 @@
 //   intro      before dawn: mist over black water, the mountain showing through it and hiding again
 //   groove     the striped sun comes up beside Fuji; light runs over the grid and up the mountain on every beat
 //   breakdown  night: the grid lets go into a still lake full of stars; blossom falls, lanterns float out
+//              (a long one takes us out over the lake: its last third stands among them)
 //   build      the lake trembles, cracks of light climb the mountain, the lanterns lift off, the snow glows
 //   drop       Fuji erupts: a pillar of light, and the logo rises out of it, wider than the mountain
 //   peak       a burning sky, rivers of light down to the grid, embers on every kick
@@ -1117,38 +1118,73 @@ void main() {
 const LAMP_VS = PLACE + /* glsl */ `
 attribute vec4 aSeed;
 uniform vec4 uLamp;      // x how many are lit (share), y how far they have risen (0..1), z their drift, w their light
+uniform float uOut;      // how far out on the lake we are: there they lift past us, and then hang in the picture
+uniform vec4 uWord;      // the logo: x, y, half its width, z
 varying vec2 vQ;
-varying vec3 vC;
+varying vec4 vC;         // its light, its own number, how far it has risen, how it is turned to us (radians)
+varying float vH;        // the height over the water
 void main() {
   float s = aSeed.w, own = fract(s * 5.77);
   vec3 p = vec3((aSeed.x - 0.5) * 84.0, 0.42, mix(-15.0, ${(SHORE_Z + 3).toFixed(1)}, pow(aSeed.y, 0.8)));
   p.x = mod(p.x + uLamp.z * (0.6 + 0.6 * own) + 42.0, 84.0) - 42.0;
   p.z += sin(uTime * 0.13 + s * 30.0) * 0.8;
+  // the water we come over is free: as near as this they keep out of our lane
+  float lit = mix(1.0, smoothstep(3.0, 4.4, abs(p.x - cameraPosition.x)), smoothstep(-26.0, -24.4, p.z));
   float go = clamp((uLamp.y - 0.35 * s) / 0.65, 0.0, 1.0);
-  p.y += 0.05 * sin(uTime * 1.1 + s * 50.0) * (1.0 - go) + go * go * (13.0 + 22.0 * own);
+  p.y += 0.05 * sin(uTime * 1.1 + s * 50.0) * (1.0 - go) + (13.0 + 22.0 * own) * mix(go * go, 0.42 * smoothstep(0.0, 0.85, go), uOut);
   p.xz += go * vec2(sin(s * 80.0 + uTime * 0.4), cos(s * 60.0)) * 2.2;
-  float lit = smoothstep(s * 0.97, s * 0.97 + 0.03, uLamp.x) * (1.0 - smoothstep(33.0, 41.0, abs(p.x)));
+  // one that lifts off between us and the word burns low while it passes it. (The mirror's camera stands under ours)
+  vec3 eye = vec3(cameraPosition.x, abs(cameraPosition.y), cameraPosition.z);
+  float far = (uWord.w - eye.z) / min(p.z - eye.z, -0.5);
+  vec2 past = 1.0 - smoothstep(vec2(0.0), vec2(1.2), abs(eye.xy + (p.xy - eye.xy) * far - uWord.xy) - uWord.z * vec2(1.0, 0.2) - 0.4 * far);
+  lit *= 1.0 - 0.85 * past.x * past.y * smoothstep(0.03, 0.15, go);
   vec4 v = viewMatrix * vec4(p, 1.0);
+  lit *= smoothstep(s * 0.97, s * 0.97 + 0.03, uLamp.x) * (1.0 - smoothstep(33.0, 41.0, abs(p.x))) * smoothstep(2.5, 4.0, -v.z);
   float size = 0.46 * (0.8 + 0.4 * own);
-  v.xy += position.xy * size * vec2(2.6, 2.6);
+  float roll = 0.07 * sin(uTime * 0.9 + s * 70.0), c = cos(roll), n = sin(roll);
+  vec2 q = mat2(c, n, -n, c) * position.xy * size * 2.6;
+  v.xy += q * sign(viewMatrix[1][1]); // the mirror's camera hangs head down: there they do too
+  vH = p.y + q.y;
   vQ = position.xy * 2.6;
-  vC = vec3(lit, own, go);
+  vC = vec4(lit, own, go, 0.56 * sin(uTime * 0.11 + s * 90.0));
   gl_Position = lit > 0.002 && -v.z > 2.5 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const LAMP_FS = WORLD + /* glsl */ `
 uniform vec4 uLamp;
 varying vec2 vQ;
-varying vec3 vC;
+varying vec4 vC;
+varying float vH;
+// From afar a glowing box. Close to, a frame of wood with paper on it and a candle inside: its front and, as it turns, a side
 void main() {
-  vec2 b = vec2(0.52 + 0.08 * vC.z * vQ.y, 0.72);
-  vec2 d2 = abs(vQ) - b + 0.12;
-  float d = length(max(d2, vec2(0.0))) + min(max(d2.x, d2.y), 0.0) - 0.12, px = fwidth(vQ.x) + 1e-4;
-  float in1 = fall(px, -px, d), y = vQ.y / 0.72;
+  float px = fwidth(vQ.x) + 1e-4, near = fall(0.075, 0.022, px); // near: how much of its make can be seen
+  float turn = abs(vC.w) * near, cs = cos(turn), sn = sin(turn), way = vC.w < 0.0 ? -1.0 : 1.0, x = way * vQ.x;
+  float a = 0.52 + 0.08 * vC.z * vQ.y * (1.0 - near), soft = mix(0.12, 0.03, near);
+  // the corner between them is nearest to us: from it both run away, and their edges with them (we look down on it a little)
+  float edge = x - a * (sn - cs), deep = min(edge < 0.0 ? -edge * cs / max(sn, 0.02) : edge * sn / cs, 1.04) * near;
+  vec2 q = vec2(vQ.x, vQ.y / (1.0 - (vQ.y > 0.0 ? 0.10 : 0.24) * deep));
+  float y = q.y / 0.72;
+  vec2 d2 = abs(q) - vec2(a * (cs + sn), 0.72) + soft;
+  float d = length(max(d2, vec2(0.0))) + min(max(d2.x, d2.y), 0.0) - soft;
+  float in1 = fall(px, -px, d), halo = length(max(vec2(d2.x, abs(vQ.y) - 0.72 + soft), vec2(0.0))) - soft; // (of the plain box)
   float flick = 0.88 + 0.12 * sin(uTime * (3.0 + 2.0 * vC.y) + vC.y * 70.0);
   float flame = exp(-length(vec2(vQ.x * 1.5, y + 0.45)) * 1.7);
   float rib = 1.0 - 0.32 * smoothstep(0.75, 0.95, abs(fract(y * 2.5) - 0.5) * 2.0);
-  vec3 c = hot(0.34 + 0.85 * flame * flick) * rib * in1 * 1.05;
-  c += (uWarm * 0.9 + uPale * 0.1) * exp(-max(d, 0.0) * 3.2) * (1.0 - in1) * 0.24 * flick * fall(2.55, 1.2, length(vQ));
+  vec3 c = hot(0.34 + 0.85 * flame * flick) * rib;
+  // where we are on the front, or on the side beyond the corner: u from -1 to 1 across it
+  float side = 1.0 - smoothstep(-px, px, edge);
+  float u = mix((x - a * sn) / (a * cs), (x + a * cs) / max(a * sn, 0.02), side);
+  float fibre = vol(vec3(vec2(way * u + 2.0 * side, y) * vec2(0.17, 0.05) + vC.y * 7.0, 0.3)) - 0.5;
+  float glow = exp(-length(vec2(u * 0.8, y + 0.5)) * 2.1), candle = exp(-length(vec2(u * 2.2, max(abs(y + 0.44) - 0.12, 0.0) * 2.0)) * 5.0);
+  vec3 paper = hot((0.16 + 0.80 * glow * flick) * (1.0 + 0.8 * fibre)) * (1.0 - 0.5 * side) + white(uPale, 0.5) * candle * flick * 0.8 * (1.0 - side);
+  // on every second one a cherry blossom in ink; the posts, and a rail above and below
+  vec2 m = vec2(u * 0.52, q.y - 0.12);
+  float r = length(m), five = abs(fract(atan(m.x, m.y + 1e-5) * 5.0 / 6.28318 + 0.5) - 0.5) * 2.0;
+  float petal = 0.255 * (0.62 + 0.38 * sqrt(max(1.0 - five * five, 0.0))) - 0.035 * fall(0.16, 0.0, five);
+  paper *= 1.0 - 0.72 * step(0.5, fract(vC.y * 13.7)) * fall(px, -px, r - petal) * smoothstep(-px, px, r - 0.052) * (1.0 - side);
+  paper *= 1.0 - 0.86 * max(smoothstep(0.90 - px, 0.90 + px, abs(u)), smoothstep(0.86 - px, 0.86 + px, abs(y)));
+  c = mix(c, paper * 1.25, near) * in1 * 1.05;
+  // its glow, down to the water as bright as the water gives it back
+  c += (uWarm * 0.9 + uPale * 0.1) * exp(-max(halo, 0.0) * 3.2) * (1.0 - in1) * 0.24 * flick * fall(2.55, 1.2, length(vQ)) * mix(0.4, 1.0, smoothstep(0.0, 0.6, vH));
   float k = vC.x * uLamp.w * (1.0 - uNight.x);
   gl_FragColor = vec4(max(c, 0.0) * k, in1 * 0.9 * k);
 }`;
@@ -1372,6 +1408,9 @@ export function lookOf(s: Story): Look {
       l.petals = 0.25 + 0.6 * ramp(b, 4, 48) + 0.15 * more; l.lamps = clamp01(Math.max(p, b / 160) * 1.15) * ramp(b, 6, 16);
       l.split = 0.2; l.branch = ramp(b, 10, 34); l.lava = 0.16 * after; l.lavaTo = after; l.crater = 0.06 + 0.16 * after; l.ash = 0.34 * after; l.logoLight = 0.62;
       l.white = 0.12;
+      // out there it is still: the water a mirror full of stars, the mist and most of the blossom left behind
+      const out = crossOf(s);
+      l.ripple = mix(l.ripple, 0.16, out); l.mist = mix(l.mist, 0.16, out); l.petals *= 1 - 0.55 * out;
       break;
     }
     case 'build': {
@@ -1457,8 +1496,23 @@ const SHOTS: { [k in Story['chapter']]: Shot[] } = {
   peak: [[0, 2.4, 2, 0, 22, CENTRE_Z, 41, 0], [-34, 1.4, -30, -1, 25, CENTRE_Z, 50, 0], [0, 44, -4, 0, 20.5, CENTRE_Z, 47, 0], [30, 4, -12, -2, 22.5, CENTRE_Z, 45, 0]],
   outro: [[-2, 2.8, 2, 0, 16.4, CENTRE_Z, 39, 0], [-11, 2.2, -2, 1, 16.4, CENTRE_Z, 40, 0], [-6, 6.5, 2, 0, 14.6, CENTRE_Z, 40, 0]],
 };
+/**
+ * The same four views of the breakdown from out on the lake, among the lanterns: low over the water, Fuji and the word grown, with
+ * the torii and the branch left behind on the shore. crossOf() says how far we are on the way from one to the other.
+ */
+const LAKE: Shot[] = [[-5.5, 1.35, -19.5, 0.8, 8.8, CENTRE_Z, 46.5, 0], [-7, 2.3, -18, 0.5, 8, CENTRE_Z, 46, 0], [-6.5, 1.2, -20, 1.5, 9.4, CENTRE_Z, 47, 0], [-4.5, 3.6, -18.5, 0.6, 6.6, CENTRE_Z, 47, 0]];
+/** The build, when it begins out there: we stay among the lanterns as they lift off. */
+const LAKE_BUILD: Shot = [-5.5, 1.4, -20, 0.4, 8.8, CENTRE_Z, 46.5, 0];
+/**
+ * How far over the lake a breakdown has come (0 the shore, 1 among the lanterns): its middle part is the way there. By p,
+ * so that a long one arrives in its last third, however long it is; and never faster than the beats allow, so that a short
+ * one stays on the shore. A pure function of the story: the way itself is the camera's (glide()).
+ */
+export function crossOf(s: Story): number {
+  return s.chapter === 'breakdown' ? Math.min(ramp(clamp01(s.p), 0.34, 0.76), ramp(s.beatsIn > 0 ? s.beatsIn : 0, 24, 136)) : 0;
+}
 /** How long the camera's way into a chapter is, in beats, when it does not cut. */
-const WAY_BEATS: { [k in Story['chapter']]: number } = { intro: 12, groove: 12, breakdown: 16, build: 8, drop: 2, peak: 8, outro: 16 };
+const WAY_BEATS: { [k in Story['chapter']]: number } = { intro: 12, groove: 12, breakdown: 16, build: 14, drop: 2, peak: 8, outro: 16 };
 /** Where the moon stands: left of all that matters. */
 const MOON_AZ = -0.31;
 
@@ -1572,6 +1626,15 @@ function swarm(count: number, seed: number, slots = 0): THREE.InstancedBufferGeo
   for (let i = 0; i < count; i++) { s[i * 4] = R(); s[i * 4 + 1] = R(); s[i * 4 + 2] = R(); s[i * 4 + 3] = slots ? i % slots : R(); }
   g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(s, 4));
   g.instanceCount = count;
+  return g;
+}
+
+/** A swarm whose second number says how far off each one lies, put in the order to draw it in: the farthest first. */
+function farFirst(g: THREE.InstancedBufferGeometry): THREE.InstancedBufferGeometry {
+  const a = g.getAttribute('aSeed') as THREE.InstancedBufferAttribute, one: number[][] = [];
+  for (let i = 0; i < a.count; i++) one.push([a.getX(i), a.getY(i), a.getZ(i), a.getW(i)]);
+  one.sort(function (p, q) { return q[1] - p[1]; });
+  one.forEach(function (v, i) { a.setXYZW(i, v[0], v[1], v[2], v[3]); });
   return g;
 }
 
@@ -1699,6 +1762,8 @@ export class CyberFuji extends Base {
   private throwU = v4();
   private throwB = v4(1e3, 0, 0, 0);
   private lampU = v4();
+  private outU = { value: 0 };
+  private wordU = v4();
   private gates: THREE.Mesh[] = [];
   private torii: THREE.Mesh;
   private ventY = 0;
@@ -1710,12 +1775,21 @@ export class CyberFuji extends Base {
   private branch = new THREE.Group();
   private branchK = { value: 0 };
 
-  // where the camera is (a Shot), the view it goes to, where it came from, how far it has come and over how many beats
+  // where the camera is (a Shot) and where it is steered to (aim, and how fast that moves, a beat); the view it goes to, how
+  // far beside that it began and how fast it was moving against it, how far it has come and over how many beats
   private cam: number[] = SHOTS.groove[0].slice();
   private shot = '';
-  private from: number[] = SHOTS.groove[0].slice();
+  private aim: number[] = SHOTS.groove[0].slice();
+  private speed: number[] = SHOTS.groove[0].map(function () { return 0; });
+  private beside: number[] = this.speed.slice();
+  private run: number[] = this.speed.slice();
   private way = 1;
+  private gone = 0;
   private wayBeats = 8;
+  // how far over the lake it is (crossOf), and how far into the build's own way (its p): each with its speed, a beat
+  private cross = { x: 0, v: 0 };
+  private into = { x: 0, v: 0 };
+  private lastT = 0;
   private lookAt = new THREE.Vector3();
 
   constructor() {
@@ -1772,7 +1846,7 @@ export class CyberFuji extends Base {
     for (let i = 0; i < 2; i++) { const g = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.gateU }); g.scale.set(2.15, 1.75, 1.6); g.userData = { x: 0, run: 0 }; this.gates.push(g); } // the logo fits between their posts
     this.torii = add(gate, 0, BUILT_VS, BUILT_FS, { uPaint: this.toriiU });
     this.torii.scale.setScalar(0.72);
-    this.torii.position.set(11, 0, -27); // every view of the lake is from its left: it never stands before the logo
+    this.torii.position.set(11, 0, -27); // every view of the lake is from its left, and so is the way over it: it never stands before the logo
     this.torii.rotation.y = -0.22;
     const pagoda = add(pagodaGeometry(), 0, BUILT_VS, BUILT_FS, { uPaint: this.pagodaU });
     pagoda.position.set(-34, 0, SHORE_Z - 7);
@@ -1813,7 +1887,7 @@ export class CyberFuji extends Base {
     this.scene.add(this.branch);
 
     // ---- in the air ----
-    add(swarm(130, 3), 6, LAMP_VS, LAMP_FS, { uLamp: this.lampU }, OVER);
+    add(farFirst(swarm(200, 3)), 6, LAMP_VS, LAMP_FS, { uLamp: this.lampU, uOut: this.outU, uWord: this.wordU }, OVER);
     add(swarm(2400, 4, 8), 7, BOMB_VS, BOMB_FS, { uThrow: this.throwU, uThrowB: this.throwB }, OVER);
     [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i, 1, 0, 1) };
@@ -1854,15 +1928,21 @@ export class CyberFuji extends Base {
   }
 
   /** Where the camera wants to be (Shot), with the slow ways of its own that every chapter has. */
-  private shotOf(s: Story, index: number, t: number, b: number, more: number): number[] {
+  private shotOf(s: Story, index: number, t: number, b: number, more: number, over: number, into: number): number[] {
     const c = SHOTS[s.chapter][index].slice() as number[];
     if (s.chapter === 'breakdown') {
-      // adrift on the lake: a long slow way there and back, that never ends
-      c[0] += 4 * Math.sin(t * 0.045); c[2] += 3 * Math.sin(t * 0.031 + 1); c[1] += 0.7 * Math.sin(t * 0.06);
+      // out over the lake in a long one; and adrift all the time, a long slow way there and back that never ends
+      for (let i = 0; i < c.length; i++) c[i] = mix(c[i], LAKE[index][i], over);
+      const k = 1 - 0.55 * over;
+      c[0] += 4 * k * Math.sin(t * 0.045); c[2] += 3 * k * Math.sin(t * 0.031 + 1); c[1] += 0.7 * (1 - 0.65 * over) * Math.sin(t * 0.06);
       c[3] += 1.5 * Math.sin(t * 0.045 + 0.6);
     } else if (s.chapter === 'build') {
-      const p = clamp01(s.p), e = p * p;
-      c[2] -= 17 * e; c[1] += 0.7 * p; c[4] += 3.5 * e; c[6] -= 4.5 * e; c[0] += 1.6 * Math.sin(t * 0.09) * (1 - p);
+      const p = into, e = p * p;
+      c[2] -= 17 * e; c[1] += 0.7 * p; c[4] += 3.5 * e; c[6] -= 4.5 * e;
+      const l = LAKE_BUILD.slice(); // from out there: up with the lanterns and a little back, as the lens closes: Fuji grows
+      l[1] += 1.4 * p; l[2] += 2.4 * e; l[4] += 5 * e; l[6] -= 4 * e;
+      for (let i = 0; i < c.length; i++) c[i] = mix(c[i], l[i], over);
+      c[0] += 1.6 * Math.sin(t * 0.09) * (1 - p);
     } else if (s.chapter === 'drop') {
       c[6] += 9 * Math.exp(-b / 1.6) + 2 * more; c[2] -= 4 * Math.exp(-b / 2.5);
     } else {
@@ -1873,26 +1953,64 @@ export class CyberFuji extends Base {
   }
 
   /**
+   * The way over the lake and the build's way in: after what the story says as a weight on a damped spring, so that they set
+   * off and come to rest softly, and a p that jumps (a DJ's loop, a cue) turns the camera round and never throws it. The
+   * build stays where the breakdown has come to; in any other chapter nobody sees that and it goes back to the shore.
+   */
+  private glide(s: Story, beats: number, fresh: boolean): void {
+    const follow = function (q: { x: number; v: number }, to: number, w: number): void {
+      const e = q.x - to, j = q.v + w * e, k = Math.exp(-w * beats);
+      q.x = clamp01(to + (e + j * beats) * k);
+      q.v = (q.v - w * j * beats) * k;
+    };
+    const build = s.chapter === 'build', p = clamp01(s.p);
+    if (fresh) { this.cross.x = crossOf(s); this.cross.v = 0; }
+    else { const to = build ? this.cross.x : crossOf(s); follow(this.cross, to, to < this.cross.x ? 1 / 12 : 1 / 6); }
+    if (fresh || (build && this.shot.indexOf('build') !== 0)) { this.into.x = build ? p : 0; this.into.v = 0; }
+    else if (build) follow(this.into, p, p < this.into.x - 0.02 ? 1 / 7 : mix(3, 0.4, ramp(p - this.into.x, 0.2, 0.5))); // close behind as it plays, slowly after a jump
+  }
+
+  /**
    * Moves the camera (this.cam). In the groove and the peak it cuts to a new view on every second phrase; a drop cuts;
-   * everything else is one slow way, eased in and out, from where the camera is. Returns whether it cut.
+   * everything else is one slow way, eased in and out, from where the camera is: it runs along beside the new view, as far
+   * off as it was and still at its own speed for a moment, and closes in. Returns whether it cut.
    */
   private fly(s: Story, variant: number, t: number, beats: number, hit: boolean, more: number): boolean {
     const list = SHOTS[s.chapter], every = s.chapter === 'groove' || s.chapter === 'peak' ? 2 : 4;
     const index = mod(Math.floor(variant / every) + this.seed, list.length), key = s.chapter + index;
-    const want = this.shotOf(s, index, t, this.sinceHit, more), c = this.cam;
+    const over = this.cross, into = this.into;
+    const want = this.shotOf(s, index, t, this.sinceHit, more, over.x, into.x), c = this.cam;
     const same = this.shot.replace(/\d+$/, '') === s.chapter;
+    const step = Math.abs(t - this.lastT) < 0.2 ? t - this.lastT : 0; // 0: the clock jumped, or this is the first frame
+    this.lastT = t;
     let cut = this.fresh || hit;
     if (key !== this.shot) {
       if ((same || this.shot.indexOf('drop') === 0) && every === 2) cut = true;
       this.shot = key;
-      this.from = c.slice();
       this.way = 0;
+      this.gone = 0;
       this.wayBeats = same ? 24 : WAY_BEATS[s.chapter];
+      // where the new view was a frame ago, beside where we were: and how fast it moves by itself
+      const was = this.shotOf(s, index, t - step, this.sinceHit, more, clamp01(over.x - over.v * beats), clamp01(into.x - into.v * beats));
+      for (let i = 0; i < c.length; i++) {
+        this.beside[i] = this.aim[i] - was[i];
+        this.run[i] = beats > 1e-6 && step > 0 ? this.speed[i] - (want[i] - was[i]) / beats : 0;
+      }
     }
-    if (cut) { this.way = 1; for (let i = 0; i < c.length; i++) c[i] = want[i]; return true; }
+    if (cut) {
+      this.way = 1;
+      for (let i = 0; i < c.length; i++) { c[i] = this.aim[i] = want[i]; this.speed[i] = 0; }
+      return true;
+    }
     this.way = Math.min(1, this.way + beats / this.wayBeats);
-    const k = this.way * this.way * this.way * (this.way * (this.way * 6 - 15) + 10), near = 1 - Math.exp(-beats / 0.5);
-    for (let i = 0; i < c.length; i++) c[i] += (this.from[i] + (want[i] - this.from[i]) * k - c[i]) * near;
+    this.gone += beats;
+    const k = this.way * this.way * this.way * (this.way * (this.way * 6 - 15) + 10), near = 1 - Math.exp(-beats / 0.5), coast = 4 * (1 - Math.exp(-this.gone / 4));
+    for (let i = 0; i < c.length; i++) {
+      const aim = want[i] + (this.beside[i] + this.run[i] * coast) * (1 - k);
+      if (beats > 1e-6) this.speed[i] = (aim - this.aim[i]) / beats;
+      this.aim[i] = aim;
+      c[i] += (aim - c[i]) * near;
+    }
     return false;
   }
 
@@ -1943,7 +2061,8 @@ export class CyberFuji extends Base {
     // ---- from the look it is in to the chapter's: at once as it begins and in a drop, else in a glide ----
     const to = lookOf(told) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
     for (const k of KEYS) {
-      const slow = k === 'rise' && to[k] < at[k] ? 10 : SLOW[k] || GLIDE; // lanterns come down as slowly as paper does
+      const slow = k === 'rise' && to[k] < at[k] ? 10 // lanterns come down as slowly as paper does
+        : k === 'lamps' && to[k] < at[k] && s.chapter === 'breakdown' ? 20 : SLOW[k] || GLIDE; // and stay lit while a story that went back takes us to the shore
       at[k] = fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / slow));
     }
     // how big it has become: a drop says it at once, a drop taken back lets it go slowly
@@ -1957,6 +2076,7 @@ export class CyberFuji extends Base {
     const dim = 1 - 0.85 * this.hush;
 
     // ---- the camera ----
+    this.glide(s, beats, fresh);
     const cut = this.fly(s, Math.floor(f.variant || 0), t, beats, hit, more), c = this.cam;
     const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.22 * surge + 0.05 * l.fire * pump;
     const qx = quake * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71 + 1)) * 0.5, qy = quake * (Math.sin(t * 53 + 2) + 0.6 * Math.sin(t * 83)) * 0.5;
@@ -2032,6 +2152,7 @@ export class CyberFuji extends Base {
     this.logo.rotation.set(0, Math.atan2(c[0] - x, c[2] - place.z) * 0.85 + 0.05 * Math.sin(t * 0.21) * l.logoAt, 0);
     this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(a.beatPos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
     const seen = 1 - 0.45 * this.hush; // the word is never lost, also not in the dark before the drop
+    this.wordU.value.set(x, place.y, 0.5 * place.w, place.z);
     this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * seen, mix(0.8, 0.3, l.logoAt));
     this.auraU.value.set(l.logoLight * seen * (0.75 - 0.42 * l.logoAt + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
 
@@ -2060,15 +2181,17 @@ export class CyberFuji extends Base {
     spark.field.value.set(l.sparks, mod(this.fell * 2, 224), this.wind, 0.06);
     spark.kind.value.w = Math.max(-1, Math.min(1, sink));
     this.lampU.value.set(l.lamps, l.rise, t * 0.28, dim);
+    this.outU.value = this.cross.x;
 
     // the cranes cross in 48 beats of every 64, one time from the left, the next from the right, and are lost in the distance
     const trip = Math.floor(a.beatPos / 64), way = mod(a.beatPos, 64) / 48;
     this.craneU.value.set(way < 1 ? l.cranes * ramp(way, 0, 0.06) * (1 - ramp(way, 0.8, 1)) : 0, clamp01(way), mod(trip, 2) ? -1 : 1, mod(a.beatPos, 64));
     // the branch hangs before the lens, swaying, and is drawn aside when it goes
     this.branch.quaternion.copy(this.camera.quaternion);
-    this.branch.position.set(0.05 * Math.sin(t * 0.5) + 1.6 * (1 - l.branch), 0.04 * Math.sin(t * 0.37 + 1) + 1.0 * (1 - l.branch), -5).applyQuaternion(this.camera.quaternion).add(cp);
+    const bough = l.branch * (1 - ramp(this.cross.x, 0.12, 0.6)); // it grows on the shore: out on the lake it is behind us
+    this.branch.position.set(0.05 * Math.sin(t * 0.5) + 1.6 * (1 - bough), 0.04 * Math.sin(t * 0.37 + 1) + 1.0 * (1 - bough), -5).applyQuaternion(this.camera.quaternion).add(cp);
     this.branch.scale.setScalar(Math.tan(fov * Math.PI / 360) / Math.tan(20 * Math.PI / 180));
-    this.branchK.value = clamp01(l.branch * 1.5);
+    this.branchK.value = clamp01(bough * 1.5);
 
     // the road's gates rise out of the water at the far shore and come down the floor in a straight line: over us, and
     // round the logo, which stands straight ahead in every view of the groove

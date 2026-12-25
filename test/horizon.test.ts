@@ -201,10 +201,11 @@ test('horizon: the build takes the sun bite by bite, and is total only as it end
       assert.ok(d <= last + 1e-9, 'the moon goes back at beat ' + b + ' of ' + len);
       if (d < last - 1e-9) bites++;
       last = d; n++;
-      if (b < len * 0.85) assert.equal(vec(s, 'uEcl').x, 0, 'a corona already at ' + b + ' of ' + len);
+      if (known && b < len * 0.85) assert.equal(vec(s, 'uEcl').x, 0, 'a corona already at ' + b + ' of ' + len);
       assert.ok(vec(s, 'uEcl').x < 0.25, 'the corona is the drop\'s: only a thread of it shows before');
     }
-    assert.ok(bites > n * 0.9, 'it moves all the way: ' + bites + ' of ' + n);
+    // with no known end it is at the last bead sooner, and waits there
+    assert.ok(bites > n * (known ? 0.9 : 0.75), 'it moves all the way: ' + bites + ' of ' + n);
     assert.ok(last < 0.02, 'it ends on the sun: ' + last + ' at the end of ' + len);
     s.update(frame(n, tell('drop', 0, 16, 1, { from: 'build' })));
     assert.ok(apart(s) < 1e-6 && vec(s, 'uEcl').x === 1, 'total on the drop\'s first frame');
@@ -347,7 +348,8 @@ test('horizon: the drop hits in full on its first kick, however quiet the breakd
 test('horizon: the second breakdown, the second drop and the peak after it are bigger than the first', function () {
   const at = function (c: Chapter, drops: number): Scene { const s = fresh(); s.update(frame(0, tell(c, 14, 16, drops, { from: 'groove' }))); return s; };
   assert.ok(vec(at('breakdown', 1), 'uMoon').z > vec(at('breakdown', 0), 'uMoon').z, 'a larger moon');
-  assert.ok(vec(at('breakdown', 1), 'uShow').z > 0 && vec(at('breakdown', 0), 'uShow').z === 0, 'curtains of aurora');
+  const early = function (drops: number): number { const s = fresh(); s.update(frame(0, tell('breakdown', 4, 64, drops, { from: 'groove' }))); return vec(s, 'uShow').z; };
+  assert.ok(early(1) > 0.5 && early(0) === 0 && vec(at('breakdown', 1), 'uShow').z > vec(at('breakdown', 0), 'uShow').z + 0.2, 'curtains of aurora from its first beats, and more of them');
   for (const c of ['drop', 'peak'] as Chapter[]) {
     assert.ok(vec(at(c, 2), 'uEcl').y > vec(at(c, 1), 'uEcl').y, c + ': the corona reaches farther');
     assert.ok(vec(at(c, 2), 'uShow2').y * vec(at(c, 2), 'uShow').w > 0.9 && vec(at(c, 1), 'uShow2').y === 0, c + ': the planets stand in a line');
@@ -490,7 +492,7 @@ test('horizon: no lamp and no hill stands on the lake or on the river', function
 // on any beat of audio.beatPos: the bead must break out ON the line, also when the shot changes there (it always does),
 // and stay in its place on the moon's edge until it is gone.
 test('horizon: the peak\'s bead breaks out on the phrase line and stays where it is, wherever the drop lay', function () {
-  const turn = part('where on the edge the bead is', /float turn = ([^;]+);[^\n]*\n\s*vec2 bp =/);
+  const turn = part('where on the edge the bead is', /float turn = ([^;]+);[^\n]*\n\s*float rim =/);
   const where = made('function(uBP, uTurn) { return ' + turn + '; }', {}) as (uBP: number, uTurn: number) => number;
   const wrong: string[] = [];
   for (let origin = 40; origin < 56; origin++) {
@@ -513,6 +515,115 @@ test('horizon: the peak\'s bead breaks out on the phrase line and stays where it
   assert.deepEqual(wrong, []);
 });
 
+// In totality the moon is a little larger than the sun: the bead must stand on the edge one sees, or the mask that keeps
+// its light off the black moon takes the bead itself.
+test('horizon: the peak\'s bead stands on the moon\'s visible edge, at full strength', function () {
+  const rim = part('how far from the sun\'s centre the bead is', /float rim = ([^;]+);/), mask = part('what the black moon hides of it', /bead \*= ([^;]+);/);
+  for (const drops of [1, 2]) {
+    const s = fresh();
+    s.update(frame(0, tell('peak', 32, 128, drops, { from: 'drop' })));
+    const scope: Scope = { uEcl: vec(s, 'uEcl'), uMoon: vec(s, 'uMoon'), R: vec(s, 'uSun').z, away: null, length: function () { return apart(s); } };
+    const at = made(rim, scope) as number, shown = made(mask, Object.assign({ mr: at / vec(s, 'uMoon').z }, scope)) as number;
+    assert.equal(at, vec(s, 'uMoon').z, 'after drop ' + drops + ' the bead stands ' + at + ' out, the moon\'s edge is at ' + vec(s, 'uMoon').z);
+    assert.ok(shown > 0.99, 'after drop ' + drops + ' only ' + shown.toFixed(2) + ' of the bead is left at its heart');
+  }
+});
+
+// While the river gives way to the lake both are there: the lake's two shores are told apart from the middle of the water,
+// wherever that has bent to, not from the old middle of the valley.
+test('horizon: the water\'s width makes no step anywhere but in its own middle', function () {
+  // the two shores as unlike as they can be: the noise is 1 on one side, 0 on the other
+  const scope: Scope = { vnoise: function (p: { y: number }) { return p.y === 12 || p.y === 23 ? 1 : 0; }, uLife: { x: 0.5 }, uShow2: { w: 0.5 } };
+  scope.shore = shaderFunction<number>('shore', 'xz', scope);
+  const water = shaderFunction<Xyz>('water', 'xz, dz', scope);
+  let looked = 0;
+  for (let dz = 20; dz < 240; dz += 4) for (let x = -20; x < 20; x += 0.25) {
+    const y = -1000 - dz * 7.3, a = water({ x: x - 0.01, y }, dz), b = water({ x: x + 0.01, y }, dz);
+    if (a.x < 0 && b.x > 0) continue; // the middle of the water
+    looked++;
+    assert.ok(Math.abs(a.y - b.y) < 0.01, 'at x ' + x + ', ' + dz + ' off, ' + a.x.toFixed(1) + ' from the middle, the water is ' + a.y.toFixed(1) + ' wide on one side and ' + b.y.toFixed(1) + ' on the other');
+  }
+  assert.ok(looked > 5000, 'places were looked at: ' + looked);
+});
+
+// The page splits the picture's colours on every kick. On a night full of small stars that is what one sees of a kick, so
+// the scene takes less of it there; it takes all of it where the split is part of the hit; and it glides between the two.
+test('horizon: it takes less of the page\'s colour split under the stars of the intro and the outro, all of it on the drop', function () {
+  const at = function (c: Chapter, beats: number): number { const s = fresh(); s.update(frame(0, tell(c, beats, 64, 1, { from: c === 'outro' ? 'peak' : 'intro' }))); return s.split === undefined ? 1 : s.split; };
+  assert.ok(at('intro', 8) <= 0.5 && at('intro', 60) <= 0.5 && at('outro', 40) <= 0.5, 'under the stars: ' + [at('intro', 8), at('intro', 60), at('outro', 40)]);
+  for (const c of ['groove', 'drop', 'peak'] as Chapter[]) assert.equal(at(c, 40), 1, c);
+  const s = fresh();
+  let was = -1;
+  play(s, [['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 32], ['drop', 16], ['peak', 32], ['outro', 40]], function (x) {
+    const now = s.split === undefined ? 1 : s.split;
+    assert.ok(now > 0 && now <= 1, 'a share: ' + now);
+    if (was >= 0 && !(x.story.chapter === 'drop' && x.beat === 0)) assert.ok(Math.abs(now - was) < 0.05, 'the split steps from ' + was + ' to ' + now + ' at beat ' + x.beat.toFixed(2) + ' of ' + x.story.chapter);
+    was = now;
+  });
+});
+
+// THE CLASS: something seen that switches with the chapter's name. The build's last bars shake the camera; a build cut
+// short does not stop that in one frame.
+test('horizon: the build\'s shake runs out when the build is cut short, it does not stop', function () {
+  const s = fresh();
+  let i = 0;
+  const shaken = function (): number { return Math.abs(vec(s, 'uCam').w - pose(s).pitch - Math.sin((3 + (i - 1) / 60) * 0.13) * 0.006); };
+  let before = 0, after = 0;
+  for (; i * DB < 63; i++) { s.update(frame(i, tell('build', i * DB, 64, 1, { from: 'breakdown' }))); if (i * DB > 62) { i++; before = Math.max(before, shaken()); i--; } }
+  for (let n = 0; n < 12; n++) { s.update(frame(i, tell('breakdown', n * DB, 64, 1, { from: 'build' }))); i++; after = Math.max(after, shaken()); }
+  assert.ok(before > 0.003, 'the build shakes: ' + before);
+  assert.ok(after > 0.5 * before, 'in the next fifth of a second it shakes by ' + after.toFixed(5) + ', in the build by ' + before.toFixed(5));
+});
+
+// THE CLASS: a long chapter that holds one picture. A breakdown can last two minutes, a peak longer: what the audience
+// sees goes on with the story's p all the way, so that the end of a chapter is a place its beginning was not.
+test('horizon: a long chapter is somewhere else early, in the middle and late', function () {
+  const at = function (c: Chapter, share: number, len: number): Scene {
+    const s = fresh();
+    s.update(frame(0, tell(c, share * len, len, c === 'peak' ? 1 : 0, { from: c === 'peak' ? 'drop' : 'groove' })));
+    return s;
+  };
+  const ways: Array<{ chapter: Chapter; len: number; what: string; see: (s: Scene) => number; least: number }> = [
+    { chapter: 'breakdown', len: 160, what: 'the moon climbs', see: (s) => vec(s, 'uMoon').y, least: 0.05 },
+    { chapter: 'breakdown', len: 160, what: 'it fills', see: (s) => vec(s, 'uMoon').w, least: 0.1 },
+    { chapter: 'breakdown', len: 160, what: 'night comes', see: (s) => vec(s, 'uSky').x, least: 0.08 },
+    { chapter: 'breakdown', len: 160, what: 'we rise', see: (s) => pose(s).h, least: 3 },
+    { chapter: 'groove', len: 256, what: 'the sun climbs', see: (s) => vec(s, 'uSun').y, least: 0.04 },
+    { chapter: 'peak', len: 288, what: 'the eclipse comes nearer', see: (s) => vec(s, 'uSun').z, least: 0.01 },
+    { chapter: 'peak', len: 288, what: 'the corona reaches farther', see: (s) => vec(s, 'uEcl').y, least: 0.15 },
+  ];
+  const still: string[] = [];
+  for (const w of ways) {
+    const early = w.see(at(w.chapter, 0.3, w.len)), middle = w.see(at(w.chapter, 0.6, w.len)), late = w.see(at(w.chapter, 0.95, w.len));
+    if (!(middle - early >= w.least && late - middle >= w.least)) still.push(w.chapter + ', ' + w.what + ': ' + [early, middle, late].map(function (x) { return x.toFixed(3); }).join(', ') + ' (at least ' + w.least + ' each time)');
+  }
+  assert.deepEqual(still, []);
+});
+
+// A deck cued in four beats before the drop: the way into the build is as long as what is left of it, so the sun is down
+// to its last bead when the drop comes.
+test('horizon: cued in late, a chapter still gets where it is going before it ends', function () {
+  for (const from of CHAPTERS) for (const left of [2, 4, 8]) {
+    if (from === 'build') continue;
+    const s = fresh(), len = 32;
+    let i = 0;
+    for (; i * DB < 30; i++) s.update(frame(i, tell(from, i * DB, 64, 1, { from: 'groove' })));
+    for (let n = 0; n * DB < left; n++, i++) s.update(frame(i, tell('build', len - left + n * DB, len, 1, { from })));
+    assert.ok(vec(s, 'uEcl').z > 0.9, 'from ' + from + ' into the last ' + left + ' beats of a build: the bead is at ' + vec(s, 'uEcl').z.toFixed(2) + ', the moon ' + apart(s).toFixed(3) + ' off the sun');
+  }
+});
+
+// The microphone hears a build late and does not know its end: after some 9 beats its p stands at about two thirds when
+// the drop falls. The sun must be nearly gone by then all the same.
+test('horizon: a build heard by the microphone has nearly covered the sun when the drop falls at two thirds of it', function () {
+  const s = fresh();
+  let i = 0;
+  for (; i * DB < 14; i++) s.update(frame(i, tell('breakdown', i * DB, 0, 0, { from: 'groove', p: 1 - Math.exp(-i * DB / 40), beatsLeft: null })));
+  for (let n = 0; n * DB < 9; n++, i++) s.update(frame(i, tell('build', n * DB, 0, 0, { from: 'breakdown', p: 0.67 * n * DB / 9, beatsLeft: null, toDrop: null })));
+  const d = apart(s), R = vec(s, 'uSun').z;
+  assert.ok(d < 0.6 * R, 'the moon is ' + d.toFixed(3) + ' off a sun of radius ' + R.toFixed(3));
+});
+
 // The monument is far off, farther than the ground is drawn: below its foot the ground is still in front of it.
 test('horizon: the monument ends at the ground, also when it stands past the ground\'s reach', function () {
   const seen = made('function(tm, tg, tFloor) { return ' + part('what of the monument is seen', /float lc = ([^;]+);/) + '; }', {}) as (tm: number, tg: number, tFloor: number) => number;
@@ -532,10 +643,10 @@ test('horizon: the moon\'s steps on the beat neither snap nor go back, wherever 
       const f = frame(i, tell('build', b, len, 0, mic ? { from: 'breakdown', p: 1 - Math.pow(0.5, b / 6), beatsLeft: null, toDrop: null } : { from: 'breakdown' }));
       f.audio = Object.assign({}, f.audio, { beatPos: pos, beatPhase: pos - Math.floor(pos), beatIndex: Math.floor(pos) });
       s.update(f);
-      const az = vec(s, 'uMoon').x / 0.47;           // 1 as the build begins, 0 at its end
+      const az = vec(s, 'uMoon').x / 0.4;           // 1 as the build begins, 0 at its end
       if (i > 0) {
         const at = (mic ? 'microphone' : 'decks') + ', begun ' + off + ' into a beat, beat ' + b.toFixed(2) + ': ';
-        const most = 4.2 * DB * (mic ? Math.LN2 / 6 : 1 / len);
+        const most = 4.2 * DB * (mic ? 2 * Math.LN2 / 6 : 1 / len);
         assert.ok(was - az <= most, at + 'a snap of ' + (was - az).toFixed(4) + ' (at most ' + most.toFixed(4) + ' a frame)');
         assert.ok(az <= was + 1e-9, at + 'the moon goes back');
       }
