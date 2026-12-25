@@ -1,14 +1,26 @@
-// Nixie: a divergence meter of five nixie tubes whose cathodes are the Aphex
-// logo's own letters, driven by the page's beat.
+// Nixie: a divergence meter of five nixie tubes whose cathodes are the Aphex logo's own letters, and the story of
+// which world it stands in (story.ts names the chapters):
+//   intro      a dark lab bench; a switch clicks; the five tubes strike one by one and flicker through numbers
+//   groove     the numbers roll on the beat; a tube lands on its letter, holds it, loses it again; equations write
+//              themselves in the air, and the board behind is full of them
+//   breakdown  inside the glass: wires and numbers stand around us like a forest, equations drift by like smoke
+//   build      the numbers race; every bar more tubes light up behind the five
+//   drop       the tubes lock and the lab is gone: another world, five giant letters burning in its sky
+//   peak       tubes without end, out to the horizon, in patterns that roll on the beat under the letters
+//   outro      back at the bench, with stars where the wall was; the five glow low and tick slowly
 //
-// Ported from 'NIXIE' by objreader, shadertoy.com/view/NfSyWz. Its passes
-// (Image, Cube A and Buffers A and B, which decode the handwritten equations
-// behind the tubes) run as they are; its microphone pass (Buffer C) is
-// replaced by the beat clock below.
+// Grown from 'NIXIE' by objreader, shadertoy.com/view/NfSyWz. Its Cube A and Buffers A and B, which decode the
+// handwritten equations, run as they are (the end of this file); pass D makes a sheet of them that everything here
+// writes with. The Image pass is the far picture (the board, the sky, the letters). The tubes, the bench, the wires and
+// the equations stand in front of it as meshes, seen by one camera. Each tube is traced inside its own cylinder: glass,
+// anode mesh, ten cathodes one behind the other, the lit one in its glow.
 
 import * as THREE from 'three';
-import { Frame, Moves, Scene } from '../scene';
-import { LETTER_CENTERS, LOGO_WIDTH } from '../logo';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Frame, Moves, OwnStory, U } from '../scene';
+import { STORY_AT_REST, Story } from '../story';
+import { LETTERS, LETTER_CENTERS, LOGO_WIDTH } from '../logo';
 import { ShadertoyScene } from './shadertoy-kit';
 
 /** Letter centres in logo space (the logo spans x -1..1), for the cathodes. */
@@ -26,16 +38,23 @@ LC.forEach(function (c) {
   LETTER_X.push(Math.max(-0.203, -1 + HALF_TEXEL - c), Math.min(0.203, 1 - HALF_TEXEL - c));
 });
 
+function clamp01(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x; }
 function smooth(x: number): number { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
+/** 0 before a, 1 after b, smooth between. */
+function ramp(x: number, a: number, b: number): number { return smooth((x - a) / (b - a)); }
+function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
+function mod(a: number, n: number): number { return ((a % n) + n) % n; }
+function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+// ---- Its own exit and entrance: the tubes' power ----
 
 /**
- * Its own exit and entrance (transitions-interface.md): the tubes' power. Leaving into a breakdown the tubes go
- * out one by one, right to left, each cathode's glow drawing back from the plate to its wire and dying there,
- * the light leaving the room with them, until a row of cold tubes with dark metal letters hangs in the
- * equations. At a phrase each tube scrambles off its letter as it goes out. Coming in they strike left to right:
- * gently, the glow catching on the wire and filling the plate, into a breakdown; at a return or a phrase each
- * tube rolls through its digits and lands on its letter, A P H E X, like the divergence meter it is; on a drop
- * all five strike on the kick, scrambling, and land in the beat.
+ * Its own exit and entrance (transitions-interface.md): the tubes' power. Leaving, the tubes go out one by one, right
+ * to left, each cathode's glow drawing back from the plate to its wire and dying there, and everything they light goes
+ * with them: the room, the letters in the sky, the field from the horizon in, the forest. Leaving at a phrase each tube
+ * scrambles off its letter as it goes out. Coming in they strike left to right: gently, the glow catching on the wire
+ * and filling the plate, into a breakdown; at a return or a phrase each tube rolls through its digits and lands on its
+ * letter; on a drop all five strike on the kick, scrambling, and land in the beat.
  */
 export const MOVES: Moves = {
   exit: { break: { own: 8, under: 'fade' }, phrase: { own: 4, under: 'fade' } },
@@ -61,10 +80,7 @@ export function powerStyle(f: Pick<Frame, 'exit' | 'moment'>): PowerStyle {
 export interface TubePower { pow: number; fill: number; roll: boolean; hit: number; on: boolean }
 
 /** A tube's stutter as its neon catches or dies: a deterministic flicker on the show's clock (about 15 Hz). */
-function stutter(t: number, i: number): number {
-  const x = Math.sin((Math.floor(t * 15) * 0.37 + i * 1.7) * 127.1) * 43758.5453;
-  return x - Math.floor(x);
-}
+function stutter(t: number, i: number): number { return hash(Math.floor(t * 15) * 0.37 + i * 1.7); }
 
 /**
  * Tube i's power in a move, a pure function of q (1 = the usual picture, 0 = cold: the exit is 1 - exit, the
@@ -82,7 +98,7 @@ export function tubePower(style: PowerStyle, q: number, i: number, t: number, o:
     o.pow = s;
     o.fill = q >= land ? 1 : 0;
     o.roll = q > i * 0.025 && q < land;
-    o.hit = 0; // the page's drop flash is the bang
+    o.hit = 0; // the drop's flash is the bang
     o.on = q >= land;
     return o;
   }
@@ -116,708 +132,1978 @@ export function tubePower(style: PowerStyle, q: number, i: number, t: number, o:
   return o;
 }
 
-/** Framings, one per phrase variant: zoom (< 1 = wider), pan x, pan y. */
-const SHOTS: Array<[number, number, number]> = [
-  [1.0, 0, 0],          // the original's framing: the row fills the screen
-  [0.84, 0, -0.22],     // pulled back: the floor's reflection of the letters below
-  [0.92, 0.05, -0.07],
-  [0.8, -0.03, -0.26],  // wide
-];
+// ---- The story: what each chapter asks for ----
+
+/** Between two of the five tubes (a tube's glass has radius 1), and the top of the box they stand on. */
+const HX = 2.4;
+const HY = 0.95;
+/** The field: between two columns, between two rows, how many of each, and where its first row stands. */
+export const FX = 3.7, FZ = 4.6;
+const COLS = 91, ROWS = 96;
+const FIRST = 29.6; // rows stand at FIRST - k * FZ: one of them just behind the five
+const HORIZON = 420; // as far out as a tube burns; from there the floor carries their light on to the horizon
+/** Where the board hangs behind the bench, and where the letters burn behind the field. */
+const WALL = -14, SKY = -150;
+/** The beat and the rows flown are counted round this: a whole number of turns for every pattern (2, 9, 12, 16, 32, 64). */
+const ROUND = 4608;
 
 /**
- * The beat in place of the original's microphone pass: glow level, the
- * phrase-end roll of the cathodes, the decimal point that steps with the
- * beat, the flare on the one, the light sweep, the background's travel and
- * the framing. Fills uniforms; nothing is allocated per frame.
+ * The numbers one frame of the picture is made of. A chapter asks for them (lookOf); on a change the picture goes
+ * from what was on screen to what is asked for over a few beats, never past either, so any chapter follows any other with
+ * no jump, and only a drop cuts.
  */
+export const LOOK_KEYS = [
+  'lab',    // the room's light on the box, the instruments and the bench
+  'bench',  // the box and the instruments: standing (1) or sunk into the bench (0)
+  'wall',   // the board behind the bench
+  'work',   // how much of it is written
+  'stars',  // the sky in the wall's place (outro)
+  'hero',   // the five tubes on their box: shown
+  'gone',   // how far they have been left behind (world units toward us)
+  'glow',   // how bright the tubes burn
+  'race',   // how fast the numbers run: 0 on the beat, 1 too fast to read
+  'air',    // equations writing themselves in the air
+  'inside', // inside the glass
+  'again',  // the second time round: the forest burns in the night's colours, and the letters stand in it
+  'deep',   // how far we have come in there: past the ten great numbers from the 9 to the 0, and more and more wires burn
+  'rows',   // how far out the field of tubes stands and burns (world units from the five)
+  'wave',   // how hard the patterns roll over it
+  'hush',   // the breath before the drop: the field goes dark and only the five burn
+  'fold',   // how far the world folds up at its sides
+  'world',  // the other world's sky and floor
+  'word',   // the letters in the sky: burning
+  'wide',   // their width, as a share of the screen's
+  'fly',    // how fast we fly over the field (world units a beat)
+  'split',  // how much of the page's colour split it takes
+  'swap',   // the night's two colours: 1 the other way round (after a second drop)
+  'warm',   // the gas: 1 neon's own orange, 0 the colour of the night
+  'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll', // the camera: its place, what it looks at, its lens, its lean
+] as const;
+export type LookKey = typeof LOOK_KEYS[number];
+export type Look = { [K in LookKey]: number };
+/** The camera's keys: a new phrase moves only these. */
+const CAMERA_KEYS: LookKey[] = ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll'];
+
+export function emptyLook(): Look {
+  const o = {} as Look;
+  for (let i = 0; i < LOOK_KEYS.length; i++) o[LOOK_KEYS[i]] = 0;
+  return o;
+}
+
+type Shot = [number, number, number, number, number, number, number, number]; // px py pz tx ty tz fov roll
+/** At the bench, one per phrase. The five are about half the picture wide: small, till the drop. */
+const LAB_SHOTS: Shot[] = [
+  [0, 3.4, 25, 0, 3.3, 0, 32, 0],               // from the front
+  [-13.5, 2.3, 17.5, 0.3, 3.1, -1.5, 34, 0.02], // low, along the row from the left
+  [9.5, 9.6, 19.5, 0.3, 2.3, -0.8, 33, -0.02],  // from above, on the right
+  [6.6, 2.9, 14.6, -1.6, 3.2, -2.0, 38, 0],     // close, past the last tube
+  [0, 1.5, 17.5, 0, 3.9, -3, 42, 0],            // from the bench, looking up at them
+  [-8.6, 5.2, 18.5, -1.4, 3.2, -1.5, 36, -0.015], // over the oscilloscope's shoulder
+];
+/** Over the field, one per phrase: high enough to see the patterns, low enough for the letters to stand over us. */
+const WORLD_SHOTS: Shot[] = [
+  [0, 13.5, 27, 0, 23.5, SKY, 46, 0],
+  [1.6, 8.2, 26, -3, 28, SKY, 50, 0.035],
+  [-30, 16, 22, -6, 20, SKY, 44, -0.05],
+  [26, 11.4, 26, 6, 25, SKY, 47, 0.045],
+];
+const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
+const GLASS: Shot = [0, 2.95, 2.3, 0, 2.9, -4, 62, 0];          // against the middle tube's glass, going in
+const RISE: Shot = [0, 12.2, 31, 0, 4.6, -16, 38, 0];           // over the five, the rows behind them in sight
+const LOW: Shot = [0, 3.7, 19.5, 0, 3.5, -2, 35, 0];            // before the five, as the race begins
+const UNDER: Shot = [0, 7.4, 25.5, 0, 25, SKY, 48, 0];           // under the letters, on the drop
+const NIGHT: Shot = [0, 2.6, 26, 0, 6.2, 0, 34, 0];             // the bench under the stars
+
+function aim(o: Look, a: Shot): void {
+  o.px = a[0]; o.py = a[1]; o.pz = a[2]; o.tx = a[3]; o.ty = a[4]; o.tz = a[5]; o.fov = a[6]; o.roll = a[7];
+}
+function toward(o: Look, b: Shot, k: number): void {
+  o.px = lerp(o.px, b[0], k); o.py = lerp(o.py, b[1], k); o.pz = lerp(o.pz, b[2], k);
+  o.tx = lerp(o.tx, b[3], k); o.ty = lerp(o.ty, b[4], k); o.tz = lerp(o.tz, b[5], k);
+  o.fov = lerp(o.fov, b[6], k); o.roll = lerp(o.roll, b[7], k);
+}
+function shotOf(list: Shot[], n: number): Shot { return list[mod(n, list.length)]; }
+/** Which of its shots a chapter is in: a new one each phrase, where it has any (the intro after its first bars). */
+function shotNo(s: Readonly<Story>, variant: number): number {
+  const v = Math.floor(variant) || 0;
+  return s.chapter === 'groove' || s.chapter === 'peak' || (s.chapter === 'intro' && s.beatsIn >= 24) ? v : 0;
+}
+
+/** How far a build has come, in steps: every bar more tubes light up, over the bar's first beat and a half. */
+export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>, lateBar = 0): number {
+  const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
+  if (!(len >= 8)) return clamp01(s.p); // the length is not known, or too short for bars: as far as the build itself says
+  const bars = len / 4, b = Math.max(0, s.beatsIn + lateBar), bar = Math.floor(b / 4);
+  return clamp01((bar + smooth((b - bar * 4) / 1.5)) / bars);
+}
+
+/**
+ * What a chapter looks like, from the story alone (and the phrase, for the camera): no memory, so a jump into the
+ * middle of a chapter shows its middle. `late`, `lateBar`: what brings the chapter's count onto the music's beats and bars
+ * (0 where it began on one, as a deck's map has it; the microphone's need not).
+ */
+export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0): Look {
+  const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant);
+  o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
+  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1;
+  switch (s.chapter) {
+    case 'intro': {
+      // the switch clicks on beat 4; the tubes strike from there (tubeStrike); the room comes up with them
+      o.lab = 0.45 + 0.55 * ramp(onBeat, 4, 12);
+      o.work = 0.3;
+      o.wall = 0.10 + 0.75 * ramp(b, 6, 16);
+      o.glow = 0.8;
+      aim(o, SWITCH);
+      toward(o, shotOf(LAB_SHOTS, shot), ramp(b, 4.5, 15));
+      break;
+    }
+    case 'groove':
+      o.air = 1;
+      o.work = 0.3 + 0.7 * clamp01(s.p); // the board fills as long as it goes on
+      aim(o, shotOf(LAB_SHOTS, shot));
+      break;
+    case 'breakdown': {
+      // down into the glass: the camera goes to the tube and through it, and the forest comes up round us
+      const k = ramp(b, 0, 9);
+      o.inside = ramp(b, 6, 9.5);
+      o.deep = clamp01(s.p);
+      o.lab = o.wall = o.hero = 1 - ramp(b, 5.5, 8.5);
+      o.air = 1 - ramp(b, 2, 7);
+      if (again) { // from the other world: the field burns down as we sink into it
+        o.lab = o.wall = o.bench = 0;
+        o.air = 0;
+        o.split = 0.35;
+        o.world = 1 - ramp(b, 4, 9);
+        o.word = 1 - ramp(b, 0, 6);
+        o.rows = lerp(HORIZON, 0, ramp(b, 0, 9));
+        o.wide = 0.62;
+        o.warm = 0;
+        o.hero = 0;
+        aim(o, WORLD_SHOTS[1]);
+      } else aim(o, LAB_SHOTS[0]);
+      toward(o, GLASS, k);
+      break;
+    }
+    case 'build': {
+      // out of the glass again if we were inside, and the race is on
+      const up = climb(s, lateBar), p = clamp01(s.p);
+      o.inside = s.from === 'breakdown' ? 1 - ramp(b, 0.5, 3.5) : 0;
+      o.deep = 1;
+      o.race = 0.35 + 0.65 * p;
+      o.glow = 1 + 0.25 * p;
+      o.lab = again ? 0 : 1 - ramp(p, 0.05, 0.45);
+      o.bench = again ? 0 : 1 - ramp(p, 0.08, 0.4);
+      o.wall = again ? 0 : 1 - ramp(p, 0, 0.22);
+      o.air = again ? 0 : 1 - ramp(p, 0, 0.3);
+      o.rows = 2 + 150 * up * (0.35 + 0.65 * up);
+      o.wave = 0.25 + 0.5 * p;
+      if (s.toDrop !== null) o.hush = 1 - ramp(s.toDrop, 0.35, 1.5); // only where the drop's beat is known
+      if (again) { // the second time the ground begins to fold up round them
+        o.fold = 0.6 * up;
+        o.warm = 0;
+      }
+      o.world = 0.32 * ramp(p, 0.15, 1); // over them another sky begins to show
+      o.split = 0.6;
+      if (s.from === 'breakdown') { aim(o, GLASS); toward(o, LOW, ramp(b, 0, 6)); } else aim(o, LOW);
+      toward(o, RISE, ramp(p, 0.1, 1));
+      break;
+    }
+    case 'drop':
+      // the lab is gone on the beat; the field lights up under the ring that runs out from the hit
+      o.lab = o.wall = o.bench = 0;
+      o.hero = 1 - ramp(b, 2, 4);
+      o.gone = 7 * Math.min(b, 6);
+      o.world = 1; o.word = 1;
+      o.glow = 1.15;
+      o.rows = Math.min(HORIZON, 16 + 26 * b + 1.1 * b * b);
+      o.wave = 0.5 + 0.5 * ramp(b, 4, 8);
+      o.fold = s.drops > 1 ? 0.6 + 0.4 * ramp(b, 0, 10) : 0;
+      o.swap = s.drops > 1 ? 1 : 0;
+      o.fly = 5.2;
+      o.split = 0.45;
+      o.warm = 1 - ramp(b, 0.5, 6);
+      aim(o, UNDER);
+      toward(o, WORLD_SHOTS[0], ramp(b, 7, 16) * 0.55);
+      break;
+    case 'peak':
+      o.lab = o.wall = o.hero = o.bench = 0;
+      o.world = 1; o.word = 1;
+      o.split = 0.35; // a field of small lights: the split would tear every one of them in three
+      o.wide = 0.95 - 0.12 * ramp(b, 0, 8);
+      o.glow = 1.1;
+      o.rows = HORIZON;
+      o.wave = 1.5;
+      o.fold = s.drops > 1 ? 1 : 0.42 * clamp01(s.p); // as long as it goes on the ground curls up at its sides
+      o.swap = s.drops > 1 ? 1 : 0;
+      o.fly = 4.2;
+      o.warm = 0;
+      aim(o, shotOf(WORLD_SHOTS, shot));
+      break;
+    case 'outro':
+      o.lab = 0.55; o.wall = 0; o.stars = 1;
+      o.split = 0.3;
+      o.glow = 0.46;
+      o.air = 0.4;
+      aim(o, NIGHT);
+      o.pz += 7 * (1 - 1 / (1 + b / 48)); // it draws back for as long as it holds, slower and slower
+      break;
+  }
+  return o;
+}
+
+/** Over how many beats the picture runs from what was on screen to the new chapter's. A drop cuts. */
+export const GLIDE: { [K in Story['chapter']]: number } = { intro: 6, groove: 6, breakdown: 5, build: 4, drop: 0, peak: 6, outro: 6 };
+const SHOT_GLIDE = 8;
+/** A way back of no more than this many beats inside a chapter is a deck's loop: the picture holds. */
+const LOOP = 8.5;
+/** And a way ahead of more than this in one frame is a jump. */
+const AHEAD = 1.5;
+/** A drop entered past its first beat (a deck cued into it, a loop over its end) has no hit to cut on: it glides, fast. */
+const DROP_GLIDE = 3;
+
+// ---- What the five tubes show ----
+
+/**
+ * The groove's sixteen bars: which tubes stand on their letter. One lands at a time; the whole word stands in every
+ * eighth bar.
+ */
+const FOUND: number[][] = [
+  [1, 0, 0, 0, 0], [1, 0, 0, 1, 0], [0, 0, 1, 1, 0], [0, 0, 1, 1, 1], [0, 1, 1, 0, 1], [1, 1, 1, 0, 1], [1, 1, 0, 1, 1], [1, 1, 1, 1, 1],
+  [0, 0, 0, 0, 1], [0, 1, 0, 0, 1], [0, 1, 0, 1, 1], [0, 1, 1, 1, 0], [1, 1, 1, 0, 0], [1, 0, 1, 1, 0], [1, 1, 1, 1, 0], [1, 1, 1, 1, 1],
+];
+/** One tube's face: the digit (10 + i: its letter), the one before, how far it has turned to the new one, how blurred
+ *  the race is, and the flash of a cathode that has just landed on its letter. */
+export interface Face { now: number; was: number; mix: number; blur: number; hit: number }
+
+/** The digit tube i shows in step k of a row of numbers: never the same twice running. */
+function digitAt(k: number, i: number): number { return mod(Math.floor(hash(mod(k, 8192) * 1.37 + i * 17.3) * 9) + k, 10); }
+
+/** A roll through numbers, from step k on, `x` 0..1 through it: it runs, slows and lands on `to`. */
+function rollTo(o: Face, x: number, k: number, i: number, was: number, to: number): void {
+  x = Math.max(0, x); // before its turn it shows what it showed
+  if (x >= 1) { o.now = to; o.was = to; o.mix = 1; o.blur = 0; return; }
+  const n = 5, y = (1 - (1 - x) * (1 - x)) * n, j = Math.floor(y);
+  o.now = j >= n - 1 ? to : digitAt(k * 7 + j, i + 40);
+  o.was = j === 0 ? was : digitAt(k * 7 + j - 1, i + 40);
+  o.mix = smooth((y - j) / 0.6);
+  o.blur = 0.6 * (1 - x);
+}
+
+/**
+ * What tube i shows, from the story and the music's own beat (never the scene's count), so a jump shows the right face.
+ * `beat` is the music's position in beats, `raced` how many numbers the build's race has run through.
+ */
+export function faceOf(s: Readonly<Story>, beat: number, race: number, i: number, o: Face, raced: number): Face {
+  const k = Math.floor(beat), ph = beat - k, letter = 10 + i;
+  o.hit = 0; o.blur = 0; o.mix = 1;
+  switch (s.chapter) {
+    case 'drop': case 'peak':
+      o.now = o.was = letter;
+      o.hit = s.chapter === 'drop' ? Math.exp(-s.beatsIn * 1.6) : 0;
+      return o;
+    case 'groove': {
+      const bar = Math.floor(k / 4), row = FOUND[mod(bar, FOUND.length)][i], before = FOUND[mod(bar - 1, FOUND.length)][i];
+      const inBar = beat - bar * 4;
+      if (row && before) { o.now = o.was = letter; return o; }
+      if (row) { // it lands on its letter in the bar's first beat
+        rollTo(o, inBar / 0.75, bar, i, digitAt(k - 1, i), letter);
+        if (inBar >= 0.75) o.hit = Math.exp(-(inBar - 0.75) * 2.4);
+        return o;
+      }
+      // on the beat, one tube after the other
+      rollTo(o, (ph - i * 0.05) / 0.4, k, i, inBar < 1 && before ? letter : digitAt(k - 1, i), digitAt(k, i));
+      return o;
+    }
+    case 'intro': case 'breakdown': case 'outro': {
+      // slowly: one tube a beat, the others stand. In the outro they stand on their letters
+      const mine = s.chapter === 'outro' ? mod(Math.floor(k / 4) * 2, 5) === i : mod(k, 5) === i;
+      if (s.chapter === 'outro') {
+        const last = mod(k, 4) === 3;
+        if (!mine) { o.now = o.was = letter; return o; }
+        rollTo(o, ph / 0.5, k, i, mod(k, 4) === 0 ? letter : digitAt(k - 1, i), last ? letter : digitAt(k, i));
+        return o;
+      }
+      const turn = Math.floor((k - i) / 5); // how often it has turned
+      if (mine) rollTo(o, ph / 0.5, k, i, digitAt(turn - 1, i), digitAt(turn, i)); else o.now = o.was = digitAt(turn, i);
+      return o;
+    }
+    default: { // build: they race. Faster than a frame can show, the numbers run into each other
+      const y = raced + i * 0.37, j = Math.floor(y);
+      o.now = digitAt(j, i); o.was = digitAt(j - 1, i);
+      o.mix = lerp(smooth((y - j) / 0.5), 0.5, race * 0.8);
+      o.blur = 0.25 + 0.75 * race;
+      return o;
+    }
+  }
+}
+
+/** How far tube i has struck in the intro: cold until the switch clicks on beat 4, then one on every second beat. */
+export function tubeStrike(s: Readonly<Story>, i: number, t: number, late = 0): number {
+  if (s.chapter !== 'intro') return 1;
+  const x = clamp01((s.beatsIn + late - 4 - i * 2) / 1.5);
+  return smooth(x) * (1 - 0.5 * 4 * x * (1 - x) * stutter(t, i));
+}
+
+// ---- The driver ----
+
+/** The most of its own flashes: one in two seconds, whatever a deck does with a loop on the drop. */
+const FLASH_REST = 2;
+
+/** The scene's own state: what is on screen, the glide to what the story asks for, the flight. Fills the uniforms. */
 export class NixieDriver {
   bloom = 0.15;
+  readonly look = emptyLook();   // what is on screen
+  private want = emptyLook();    // what the story asks for
+  private was = emptyLook();     // what was on screen as the chapter (for the camera: the shot) changed
+  private way = 1;               // how far from there to here (0..1), and over how many beats
+  private span = 1;
+  private pan = 1;               // the camera's own way: a new shot begins it anew
+  private panSpan = 1;
+  private far = 0;               // the furthest beat of this chapter shown yet: a deck's loop holds the picture there
+  private toldP = 0;
+  private late = 0;
+  private lateBar = 0;
+  private told: Story = Object.assign({}, STORY_AT_REST);
+  private chapter: Story['chapter'] | '' = '';
+  private shot = 0;
+  private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
+  private face: Face = { now: 0, was: 0, mix: 1, blur: 0, hit: 0 };
+  private struck = [1, 1, 1, 1, 1]; // how far each tube has struck, without the chapter's low glow
+  private click = 1;
+  private held = [0, 0, 0, 0, 0]; // what each tube showed as the chapter changed, and how many beats ago that was
+  private rolled = 99;
+  private raced = 0;             // how many numbers the race has run through
+  private hush = 0;
+  private heard = -1;            // where in its chapter the story was a frame ago
+  private voice = 0;
+  private lvl = 0;
+  private lastT = 0;
+  private lastBeat = NaN;
+  private lastTravel = NaN;
+  private scroll = 0;            // how far we have flown over the field (world units)
+  private drift = 0;             // inside the glass: how far the forest has gone by
+  private haze = 0;              // slow time: smoke, clouds, stars
+  private flashAt = -1e9;
+  private ring = 99;             // beats since the last hit
+  private pattern = 0;
+  private patternWas = 0;
+  private patternAt = -1e9;
+  aspect = 16 / 9;
+
   readonly uniforms = {
     uNxLvl: { value: 0 },
-    uNxRoll: { value: [-1, -1, -1, -1, -1] },
+    uNxFace: { value: [0, 1, 2, 3, 4].map(function () { return new THREE.Vector4(0, 0, 1, 0); }) },
     uNxHit: { value: [0, 0, 0, 0, 0] },
-    uNxDot: { value: -1 },
-    uNxFlare: { value: 0 },
-    uNxCalm: { value: 0 },
-    uNxSweep: { value: -1 },
-    uNxTime: { value: 0 },
-    uNxCam: { value: new THREE.Vector2() },
-    uNxZoom: { value: 1 },
-    uNxLC: { value: LC.slice() },
-    uNxLX: { value: LETTER_X.slice() },
-    // its own exit and entrance: each tube's glow power and plate fill, and the light the tubes give the room
-    // (all exactly 1 while no own move plays, so the shader's products are the usual picture bit for bit)
+    // each tube's glow power and plate fill, and the light the tubes give the room (all 1 while no own move plays)
     uNxPow: { value: [1, 1, 1, 1, 1] },
     uNxFill: { value: [1, 1, 1, 1, 1] },
     uNxRoom: { value: 1 },
+    uNxLC: { value: LC.slice() },
+    uNxLX: { value: LETTER_X.slice() },
+    uNxTime: { value: 0 },                          // slow time
+    uNxBeat: { value: new THREE.Vector4() },        // the music's beat (whole, wrapped), its part, the bar's beat, its pulse
+    uNxSet: { value: new THREE.Vector4(1, 1, 0, 0) },   // the room's light, the five shown, the other world, inside
+    uNxFar: { value: new THREE.Vector4(1, 0, 0, 0.95) },// the board, the stars, the letters' fire, their width
+    uNxField: { value: new THREE.Vector4() },       // whole rows flown, the part of one, how far out it burns, its light
+    uNxFold: { value: 0 },                          // how far the other world folds up at its sides
+    uNxPat: { value: new THREE.Vector4() },         // the pattern, the one before, how far between, how hard
+    uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
+    uNxWarm: { value: 1 },
+    uNxAir: { value: new THREE.Vector4() },         // equations in the air: how much, the beat they are timed by, how deep inside we are, race
+    uNxIn: { value: new THREE.Vector4() },          // inside: how far gone by, slow beats, the second time (1), a voice
+    uNxFlash: { value: 0 },
+    uNxClick: { value: 0 },                         // the switch: 0 up, 1 thrown
+    uNxHero: { value: new THREE.Vector3(HX, HY, 0) },
+    uNxBench: { value: 1 },
+    uNxSwap: { value: 0 },
+    uNxWork: { value: 1 },                          // how much of the board is written
+    uNxCamP: { value: new THREE.Vector3(0, 3, 25) },
+    uNxCamX: { value: new THREE.Vector3(1, 0, 0) },
+    uNxCamY: { value: new THREE.Vector3(0, 1, 0) },
+    uNxCamZ: { value: new THREE.Vector3(0, 0, -1) },
+    uNxPx: { value: 0.001 },
+    uNxInCam: { value: new THREE.Matrix4() },
+    uNxInEye: { value: new THREE.Vector3() },
+    uNxInX: { value: new THREE.Vector3(1, 0, 0) },
+    uNxInY: { value: new THREE.Vector3(0, 1, 0) },
+    uNxInZ: { value: new THREE.Vector3(0, 0, -1) },
   };
-  private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
-  private lvl = 0;
-  private calm = 0;
-  private tb = 0;
-  private lastTravel = NaN;
-  private dropAt = -1e9;
-  private shot = -1;
-  private glide = 1;
-  private from = [1, 0, 0];
-  private cur = [1, 0, 0];
-  private lastT = 0;
-  private landed = [-1e9, -1e9, -1e9, -1e9, -1e9];
-  private wasRolling = [false, false, false, false, false];
+  readonly camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.3, 1200);
+  private inCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.2, 200);
 
   enter(): void {
     this.lvl = 0;
-    this.lastTravel = NaN;
-    this.dropAt = -1e9;
-    this.shot = -1;
-    this.glide = 1;
     this.lastT = 0;
-    for (let i = 0; i < 5; i++) { this.landed[i] = -1e9; this.wasRolling[i] = false; }
+    this.lastBeat = NaN;
+    this.lastTravel = NaN;
+    this.scroll = this.drift = this.haze = 0;
+    this.chapter = '';
+    this.shot = 0;
+    this.way = this.pan = 1;
+    this.far = this.toldP = 0;
+    this.flashAt = -1e9;
+    this.ring = this.rolled = 99;
+    this.raced = this.hush = this.voice = 0;
+    this.heard = -1;
+    this.pattern = this.patternWas = 0;
+    this.patternAt = -1e9;
   }
 
   update(f: Frame): void {
-    const a = f.audio;
+    const a = f.audio, live = f.story || STORY_AT_REST, u = this.uniforms, L = this.look;
     const t = f.t || 0;
-    if (t < this.lastT) this.enter(); // Frame.t restarts when the director brings the scene back
+    if (t < this.lastT || t === 0) this.enter(); // Frame.t restarts when the director brings the scene back
     this.lastT = t;
     const dt = Math.max(0, Math.min(0.1, f.dt || 0));
-    const intensity = a ? a.intensity : 0.6;
-    const kick = a ? a.kick : 0;
-    const bass = a ? a.bass : 0;
-    const beatPhase = a ? a.beatPhase : 0;
-    const beatInBar = a ? a.beatInBar : 0;
-    const beatIndex = a ? a.beatIndex : 0;
-    const peak = smooth((intensity - 0.3) / 0.4); // 0 in a breakdown, 1 with the kick in
-    const u = this.uniforms;
-    this.calm += (1 - peak - this.calm) * (1 - Math.exp(-dt * 1.5));
-    u.uNxCalm.value = this.calm;
+    // The bars and phrases are counted on beatIndex, which the page sets to the drop's own downbeat; beatPos runs free
+    const run = a && isFinite(a.beatPos) ? a.beatPos : 0, ph = a && isFinite(a.beatPhase) ? clamp01(a.beatPhase) : 0;
+    const k = a && isFinite(a.beatIndex) ? Math.floor(a.beatIndex) : 0, beat = k + Math.min(ph, 0.999999);
+    const bpm = a && a.bpm > 0 ? a.bpm : 120, db = dt * bpm / 60;
+    const bass = a ? a.bass : 0, intensity = a ? a.intensity : 0.6;
+    const variant = Math.floor(f.variant || 0);
 
-    // Glow level: the original's fast attack and slow release, fed by the kick
-    const target = peak * Math.min(1, 0.15 + 0.85 * kick * intensity + 0.2 * bass * intensity)
-      + (1 - peak) * (0.12 + 0.1 * (0.5 + 0.5 * Math.sin(t * 0.9)));
-    this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 20 : 3)));
-    u.uNxLvl.value = this.lvl;
+    // ---- what the story asks for, and the way there from what is on screen ----
+    // A loop of a few beats (a deck's) holds the picture where it is until the music comes by there again; a longer way
+    // back is a jump, and the picture goes there as to a new chapter.
+    const back = this.far - live.beatsIn, same = this.chapter === live.chapter;
+    const jump = same && (back > LOOP || back < -AHEAD || live.drops !== this.told.drops);
+    Object.assign(this.told, live);
+    if (same && !jump && back > 0) {
+      this.told.beatsIn = this.far;
+      this.told.p = Math.max(this.toldP, live.p);
+      if (live.beatsLeft !== null) this.told.beatsLeft = Math.max(0, live.beatsLeft - back);
+      if (live.toDrop !== null) this.told.toDrop = Math.max(0, live.toDrop - back);
+    }
+    this.far = this.told.beatsIn;
+    this.toldP = this.told.p;
+    const s: Readonly<Story> = this.told;
+    if (!same || jump) { // the chapter's own count, brought onto the music's beats and bars
+      const off = live.beatsIn - ph, bar = live.beatsIn - ph - mod(k, 4);
+      this.late = Math.round(off) - off;
+      this.lateBar = Math.round(bar / 4) * 4 - bar;
+    }
+    lookOf(s, variant, this.want, this.late, this.lateBar);
+    const shot = shotNo(s, variant), turn = !same || jump, first = this.chapter === '';
+    if (turn || shot !== this.shot) {
+      const keys = turn ? LOOK_KEYS : CAMERA_KEYS;
+      for (let i = 0; i < keys.length; i++) this.was[keys[i]] = L[keys[i]];
+      const cut = first || (s.chapter === 'drop' && live.beatsIn < 1);
+      if (turn) { this.span = cut ? 0 : GLIDE[s.chapter] || DROP_GLIDE; this.way = this.span > 0 ? 0 : 1; }
+      this.panSpan = turn ? this.span : SHOT_GLIDE;
+      this.pan = this.panSpan > 0 ? 0 : 1;
+      if (turn) { // the numbers roll over to the new chapter's (on a drop they lock at once)
+        for (let i = 0; i < 5; i++) { const v = u.uNxFace.value[i]; this.held[i] = v.z < 0.5 ? v.y : v.x; }
+        this.rolled = cut ? 99 : 0;
+      }
+      this.chapter = s.chapter;
+      this.shot = shot;
+    }
+    if (this.way < 1) this.way = Math.min(1, this.way + db / this.span);
+    if (this.pan < 1) this.pan = Math.min(1, this.pan + db / this.panSpan);
+    // the breath before the drop: a deck that loops there lets it out again, over a beat
+    const breath = same && !jump && back > 0 ? 0 : this.want.hush, cutTo = s.chapter === 'drop' && live.beatsIn < 1;
+    this.hush = first || cutTo ? breath : this.hush + Math.max(-db, Math.min(db * 1.4, breath - this.hush));
+    const way = smooth(this.way), pan = smooth(this.pan);
+    for (let i = 0; i < LOOK_KEYS.length; i++) {
+      // what burns in the sky and on the field goes out first; then the picture goes on
+      const n = LOOK_KEYS[i], out = (n === 'word' || n === 'rows') && this.want[n] < this.was[n];
+      const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : way;
+      L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
+    }
 
-    // The roll: in the phrase's last bar the tubes scramble one at a time, left
-    // to right (never more than one at once, so the logo always reads), and the
-    // one lights them all together. A drop scrambles them all at once, unless the drop is its own entrance (the
-    // frame says so): then the entrance's strike is the drop's scramble, and it lands in the beat (power, below).
-    if (a && a.onDrop && !(f.own && f.moment === 'drop' && !(f.exit > 0))) this.dropAt = t;
-    const pp = ((beatIndex % 16) + 16) % 16 + beatPhase;
-    const phrase = Math.floor(beatIndex / 16); // the music's phrase count (never the scene's own beats)
-    const bar = Math.floor(pp / 4);
+    // ---- the beat ----
+    // the page's beat, never its raw kick: in a roll that comes eight times a beat, and light on it would strobe
+    const pulse = a ? clamp01(a.beat * intensity) : 0;
+    const target = Math.min(1, 0.12 + 0.85 * pulse + 0.2 * bass * intensity);
+    this.lvl += (target - this.lvl) * (1 - Math.exp(-dt * (target > this.lvl ? 24 : 4)));
+    u.uNxLvl.value = this.lvl * L.glow;
+    const low = Math.min(1, L.glow); // a low glow is a tube with less power
+    u.uNxBeat.value.set(mod(k, ROUND), ph, mod(k, 4), pulse);
+    let step = 0;
+    if (this.lastBeat === this.lastBeat) { step = run - this.lastBeat; if (!(step > 0 && step < 4)) step = 0; } // a jump moves nothing
+    // each beat pushes: it runs ahead on the kick and eases into the next
+    const surge = function (x: number): number { const p = x - Math.floor(x); return x + 0.55 * (1 - Math.pow(1 - p, 3) - p); };
+    const go = step > 0 ? surge(run) - surge(run - step) : 0;
+    this.lastBeat = run;
+    this.scroll = mod(this.scroll + go * L.fly, FZ * ROUND);
+    let tr = 0;
+    if (this.lastTravel === this.lastTravel) { tr = (f.travel || 0) - this.lastTravel; if (tr < -1000) tr += 4096; if (!(tr > 0 && tr < 8)) tr = 0; }
+    this.lastTravel = f.travel || 0;
+    this.voice += (clamp01(s.vocal || 0) - this.voice) * (1 - Math.exp(-dt * 5));
+    this.haze = mod(this.haze + tr * 0.2 + dt * 0.12, 50000);
+    this.drift = mod(this.drift + db * (0.55 + 1.6 * L.race), 4096);
+
+    // ---- the five ----
+    let room = 0;
+    this.rolled = Math.min(99, this.rolled + db);
+    this.raced = mod(this.raced + step * (6 + 12 * L.race * L.race), 8192);
     for (let i = 0; i < 5; i++) {
-      let r = -1;
-      const s = 12 + i * 0.75;
-      if (peak > 0.5 && pp >= s && pp < s + 0.6) r = phrase * 5 + i;
-      // and on the one of the phrase's first three bars, one tube (a different one each bar) rolls quickly
-      if (peak > 0.5 && bar < 3 && pp - bar * 4 < 0.3 && i === (phrase * 3 + bar) % 5) r = 500 + phrase * 5 + i;
-      if (t >= this.dropAt && t - this.dropAt < 0.45 + i * 0.07) r = 1000 + i;
-      u.uNxRoll.value[i] = r;
-      // the moment a cathode lands back on its letter, the tube flashes
-      if (this.wasRolling[i] && r < 0) this.landed[i] = t;
-      this.wasRolling[i] = r >= 0;
-      u.uNxHit.value[i] = t >= this.landed[i] ? Math.exp(-(t - this.landed[i]) * 9) : 0;
+      const w = faceOf(s, beat, L.race, i, this.face, this.raced), over = (this.rolled - i * 0.06) / 0.5;
+      if (over < 1 && this.held[i] !== w.now) rollTo(w, over, k, i, this.held[i], w.now);
+      // it strikes or goes out over two thirds of a beat at the least, also where the story jumps
+      const to = tubeStrike(s, i, t, this.late), most = db * 1.5;
+      const strike = first ? to : this.struck[i] + Math.max(-most, Math.min(most, to - this.struck[i]));
+      u.uNxFace.value[i].set(w.now, w.was, w.mix, w.blur);
+      u.uNxHit.value[i] = w.hit;
+      this.struck[i] = strike;
+      u.uNxPow.value[i] = strike * low;
+      u.uNxFill.value[i] = 1;
+      room += strike;
     }
-    u.uNxDot.value = peak > 0.5 ? beatInBar : -1;
-    const one = beatInBar === 0 ? Math.exp(-beatPhase * 3) * peak * (pp < 1 ? 1 : 0.35) : 0;
-    u.uNxFlare.value = one + (a ? a.dropFlash : 0);
-    // A band of light crosses the glass every other bar (once a phrase, slowly, in a breakdown)
-    u.uNxSweep.value = peak > 0.5 ? (bar % 2 === 0 ? Math.min(1.2, (pp % 4) / 2.5) : -1) : pp / 16;
+    u.uNxRoom.value = room / 5;
+    const thrown = s.chapter === 'intro' ? ramp(s.beatsIn + this.late, 3.86, 4) : 1;
+    this.click = first ? thrown : this.click + Math.max(-db * 7, Math.min(db * 7, thrown - this.click));
+    u.uNxClick.value = this.click;
 
-    // The background layers travel with the music (and so slow down in a breakdown).
-    // Wrapped at 50000: a whole number of turns for the equations, the clock rings and the binary bands,
-    // and so long (about 13 hours at full speed) that the non-periodic faint layers (bokeh, haze, dust)
-    // never meet the wrap in a set.
-    const tr = f.travel || 0;
-    if (this.lastTravel === this.lastTravel) {
-      let d = tr - this.lastTravel;
-      if (d < -1000) d += 4096; // the director wraps travel at 4096 beats
-      if (d > 0 && d < 50) this.tb += d * 0.5;
-    }
-    this.lastTravel = tr;
-    if (this.tb > 50000) this.tb -= 50000;
-    u.uNxTime.value = this.tb;
+    // ---- the drop's flash: one hit, and never two within two seconds ----
+    const hit = s.chapter === 'drop' && live.beatsIn < 1 && (turn || live.beatsIn < this.heard - 0.2); // it begins, or a loop brings it round
+    if (hit && t - this.flashAt >= FLASH_REST) this.flashAt = t;
+    this.heard = live.beatsIn;
+    u.uNxFlash.value = Math.exp(-Math.min(60, Math.max(0, t - this.flashAt) * bpm / 60 * 2.4)); // it dies away by itself, whatever comes next
+    this.ring = s.chapter === 'drop' ? s.beatsIn : Math.min(99, this.ring + db);
+    u.uNxRing.value.set(this.ring * 26, Math.exp(-this.ring * 0.35));
 
-    // Framing: one per phrase variant, glided between, with a slow breathing push
-    const v = ((Math.floor(f.variant || 0) % SHOTS.length) + SHOTS.length) % SHOTS.length;
-    if (v !== this.shot) {
-      if (this.shot < 0) { this.cur[0] = SHOTS[v][0]; this.cur[1] = SHOTS[v][1]; this.cur[2] = SHOTS[v][2]; this.glide = 1; }
-      else { this.from[0] = this.cur[0]; this.from[1] = this.cur[1]; this.from[2] = this.cur[2]; this.glide = 0; }
-      this.shot = v;
-    }
-    if (this.glide < 1) {
-      this.glide = Math.min(1, this.glide + dt / (2 + 2 * this.calm));
-      const k = smooth(this.glide);
-      for (let j = 0; j < 3; j++) this.cur[j] = this.from[j] + (SHOTS[v][j] - this.from[j]) * k;
-    }
-    u.uNxZoom.value = this.cur[0] * (1 + 0.02 * Math.sin(t * 0.15)) * (1 + 0.012 * kick * intensity);
-    u.uNxCam.value.set(this.cur[1], this.cur[2]);
+    // ---- the pattern on the field: a new one each phrase, laid over the old one in a beat ----
+    const pat = mod(variant, 6);
+    if (pat !== this.pattern) { this.patternWas = this.pattern; this.pattern = pat; this.patternAt = run; }
+    const over = run - this.patternAt;
+    u.uNxPat.value.set(this.pattern, this.patternWas, over >= 0 && over < 1 ? smooth(over) : 1, L.wave);
+
+    const rowsGone = Math.floor(this.scroll / FZ);
+    u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, 1 - 0.94 * this.hush);
+    u.uNxFold.value = L.fold;
+    u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
+    u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
+    u.uNxWarm.value = L.warm;
+    u.uNxAir.value.set(L.air, mod(run, ROUND), L.deep, L.race);
+    u.uNxIn.value.set(this.drift, mod(run, ROUND), L.again, this.voice);
+    u.uNxTime.value = this.haze;
+    u.uNxHero.value.set(HX, HY * L.bench, L.gone);
+    u.uNxBench.value = L.bench;
+    u.uNxSwap.value = L.swap;
+    u.uNxWork.value = L.work;
+    // bright letters and a bright field need less of the page's bloom than a dark bench
+    this.bloom = lerp(lerp(0.27, 0.12, L.world), 0.2, L.inside);
 
     this.power(f, t);
+    this.place(t, pulse);
   }
 
   /**
-   * Its own exit and entrance, over what the beat wrote above: written from the change's value alone (no state
+   * Its own exit and entrance, over what the story wrote above: written from the change's value alone (no state
    * of its own, nothing the driver's state sees), so it runs back frame for frame and leaves nothing behind.
    */
   private power(f: Frame, t: number): void {
     const u = this.uniforms;
     // how far the power is gone: its exit, or its entrance played backwards; 0 while no own move plays
     const m = !f.own ? 0 : f.exit > 0 ? f.exit : 1 - f.arrive;
-    if (!(m > 0)) {
-      for (let i = 0; i < 5; i++) { u.uNxPow.value[i] = 1; u.uNxFill.value[i] = 1; }
-      u.uNxRoom.value = 1;
-      return;
-    }
-    const style = powerStyle(f);
-    const q = 1 - Math.min(1, m);
-    // The move holds the cathodes: its own roll, or the letter (lit or cold). The beat's rolls wait till it is
-    // done (so one tube rolls at a time and the logo reads), and their flashes fade out with the move's start
-    // (in again with its end); a drop that cuts into its move as it leaves scrambles the tubes still lit.
-    const k = 1 - smooth(m / 0.15);
+    if (!(m > 0)) return;
+    // coming in at the story's beginning the intro strikes the tubes itself: the entrance only lets it
+    const begins = !(f.exit > 0) && ((this.told.chapter === 'intro' && this.told.from === null) || this.told.from === 'intro');
+    const style = begins ? 'warm' : powerStyle(f), q = begins ? Math.min(1, (1 - m) / 0.12) : 1 - Math.min(1, m);
     let room = 0;
     for (let i = 0; i < 5; i++) {
-      const p = tubePower(style, q, i, t, this.tp);
-      u.uNxPow.value[i] = p.pow;
+      const p = tubePower(style, q, i, t, this.tp), face = u.uNxFace.value[i];
+      u.uNxPow.value[i] *= p.pow;
       u.uNxFill.value[i] = p.fill;
-      room += p.pow;
-      const r = u.uNxRoll.value[i];
-      u.uNxRoll.value[i] = p.roll ? 2000 + i : r >= 1000 && p.on ? r : -1;
-      u.uNxHit.value[i] = p.hit + u.uNxHit.value[i] * k;
+      room += this.struck[i] * p.pow;
+      u.uNxHit.value[i] = p.hit + u.uNxHit.value[i] * (1 - smooth(m / 0.15));
+      if (p.roll) { const j = Math.floor(t * 22); face.set(digitAt(j, i), digitAt(j - 1, i), 0.6, 0.5); }
     }
-    room /= 5;
-    u.uNxRoom.value = room;
-    u.uNxLvl.value *= room;                       // the beat's glow leaves with the power
-    // the frame draws back as the power goes (and pushes in as it comes; on a drop, in the beat)
-    const e = f.moment === 'drop' ? m : smooth(m);
-    u.uNxZoom.value *= 1 - (f.moment === 'drop' ? 0.08 : 0.05) * e;
+    u.uNxRoom.value = room / 5;
+    u.uNxLvl.value *= room / 5;
+    u.uNxFlash.value *= f.exit > 0 ? q : 1;
+  }
+
+  /** The camera, where the look has it, breathing a little and pushed by the kick; and the one inside the glass. */
+  private place(t: number, pulse: number): void {
+    const L = this.look, c = this.camera, u = this.uniforms;
+    const sway = 0.35 + 0.65 * (1 - L.world), wide = 1 + 1.5 * L.world;
+    c.position.set(L.px + Math.sin(t * 0.13) * 0.55 * wide, L.py + Math.sin(t * 0.17 + 1) * 0.22 * wide, L.pz + Math.sin(t * 0.11 + 2) * 0.6 * sway - pulse * 0.22);
+    if (c.position.y < 0.5) c.position.y = 0.5;
+    c.up.set(Math.sin(L.roll + Math.sin(t * 0.09) * 0.008), Math.cos(L.roll), 0);
+    c.lookAt(L.tx, L.ty, L.tz);
+    c.fov = Math.max(10, L.fov);
+    c.aspect = this.aspect;
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld();
+    const h = Math.tan(c.fov * Math.PI / 360), e = c.matrixWorld.elements;
+    u.uNxCamP.value.copy(c.position);
+    u.uNxCamX.value.set(e[0], e[1], e[2]).multiplyScalar(h * c.aspect);
+    u.uNxCamY.value.set(e[4], e[5], e[6]).multiplyScalar(h);
+    u.uNxCamZ.value.set(-e[8], -e[9], -e[10]);
+    u.uNxPx.value = 2 * h / Math.max(1, U.uRes.value.y);
+    // inside the glass: we float through the wires, looking about
+    const d = this.inCam;
+    d.aspect = this.aspect;
+    d.fov = 58 + 26 * (1 - smooth(L.inside)); // it opens up as we come through the glass
+    d.position.set(Math.sin(t * 0.07) * 1.3, 0.4 + Math.sin(t * 0.09 + 1.3) * 0.9, 0);
+    d.up.set(Math.sin(Math.sin(t * 0.05) * 0.07), 1, 0);
+    d.lookAt(Math.sin(t * 0.045 + 0.6) * 3.2, 0.9 + Math.sin(t * 0.06) * 1.6, -12);
+    d.updateProjectionMatrix();
+    d.updateMatrixWorld();
+    u.uNxInCam.value.multiplyMatrices(d.projectionMatrix, d.matrixWorldInverse);
+    u.uNxInEye.value.copy(d.position);
+    const j = Math.tan(d.fov * Math.PI / 360), m = d.matrixWorld.elements;
+    u.uNxInX.value.set(m[0], m[1], m[2]).multiplyScalar(j * d.aspect);
+    u.uNxInY.value.set(m[4], m[5], m[6]).multiplyScalar(j);
+    u.uNxInZ.value.set(-m[8], -m[9], -m[10]);
   }
 }
 
-/** The scene: the original's passes through the shared Shadertoy kit, with the driver's uniforms. */
-export function nixie(): ShadertoyScene {
-  const drv = new NixieDriver();
-  const scene = new ShadertoyScene({
-    name: 'Nixie',
-    kind: 'both',
-    bloom: drv.bloom,
-    time: 'seconds',
-    cubeSize: 1024,
-    common: COMMON,
-    uniforms: drv.uniforms,
-    onFrame: function (f: Frame) { drv.update(f); },
-    passes: [
-      { id: 'A', glsl: BUF_A },
-      { id: 'B', glsl: BUF_B },
-      { id: 'cube', glsl: CUBE_A, float: 'full', channels: { 0: { source: 'A' }, 1: { source: 'B' }, 2: { source: 'cube' } } },
-      { id: 'image', glsl: IMAGE, channels: { 0: { source: 'cube' } } },
-    ],
-  });
-  // the director's enter() reaches the driver too, so every visit starts calm
-  const kitEnter = scene.enter.bind(scene);
-  scene.enter = function (): void { kitEnter(); drv.enter(); };
-  // its own exit and entrance: the tubes' power (MOVES, NixieDriver.power)
-  const s: Scene = scene;
-  s.moves = MOVES;
-  return scene;
-}
+/** Where the brass top spins on the bench. */
+const TOP = [3.55, 0.01, 4.6];
 
-// Aphex: the driver's uniforms, declared once for every pass
-const COMMON = String.raw`
-uniform float uNxLvl, uNxDot, uNxFlare, uNxCalm, uNxSweep, uNxTime, uNxZoom;
-uniform float uNxRoll[5];
-uniform float uNxHit[5];
-uniform float uNxPow[5], uNxFill[5], uNxRoom;
-uniform float uNxLC[5];
-uniform float uNxLX[10];
-uniform vec2 uNxCam;
+// ---- What every shader here knows ----
+
+const UNIFORMS = /* glsl */ `
+uniform float uNxLvl, uNxRoom, uNxTime, uNxWarm, uNxFlash, uNxClick, uNxPx, uNxFold, uNxBench, uNxSwap, uNxWork;
+uniform vec4 uNxFace[5];
+uniform float uNxHit[5], uNxPow[5], uNxFill[5], uNxLC[5], uNxLX[10];
+uniform vec4 uNxBeat, uNxSet, uNxFar, uNxField, uNxPat, uNxAir, uNxIn;
+uniform vec2 uNxRing;
+uniform vec3 uNxHero, uNxCamP, uNxCamX, uNxCamY, uNxCamZ, uNxInX, uNxInY, uNxInZ, uNxInEye;
+uniform mat4 uNxInCam;
+const vec3 NEON = vec3(1.0, 0.31, 0.045); // the gas as it burns on a lab bench
+const float WALL = ${WALL.toFixed(1)}, SKY = ${SKY.toFixed(1)}, ROUND = ${ROUND.toFixed(1)};
+float sq(float x) { return x * x; }
+vec3 nrm(vec3 v) { return v / max(length(v), 1e-6); }
+float h11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int k = 0; k < 4; k++) { s += a * vn(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; a *= 0.5; } return s; }
+// the word in the sky: half its width in the world, and the height of its middle
+vec2 wordPlace() { float hw = uNxFar.w * (uNxCamP.z - SKY) * length(uNxCamX) * (1.0 + 0.012 * uNxLvl); return vec2(hw, 13.0 + hw * 0.30); }
+float fbm2(vec2 p) { return 0.62 * vn(p) + 0.38 * vn(mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3); }
+// a palette colour as a light: its hue at full strength, a pale one held back so it does not outshine the others
+vec3 lamp(vec3 c) { float m = max(max(c.r, c.g), max(c.b, 1e-3)); c /= m; return c * (1.0 - 0.35 * min(c.r, min(c.g, c.b))); }
 `;
 
-// ---------------------------------------------------------------------------
-// The passes. Cube A and Buffers A and B are the original tabs, unchanged: they
-// decode the picture of handwritten equations (JPEG 2000 coefficients) that the
-// Image pass floats behind and in front of the tubes. The original's Buffer C
-// (its microphone state) is gone: NixieDriver feeds the Image pass instead.
+/** What the meshes know besides: the palette, the textures, the letters and digits as distances. */
+const MESH = UNIFORMS + /* glsl */ `
+uniform vec3 uColA, uColB, uColC;
+uniform float uBass, uMid, uHigh, uTime, uInt;
+uniform sampler2D uSdf, uDigits, uSheet, uBack;
+#define flatout flat varying
+// the gas: neon on the bench, the colour of the night in the other world
+vec3 gasOf(float pick) { float k = smoothstep(0.55, 0.8, pick); return mix(mix(lamp(uColB), lamp(uColA), mix(k, 1.0 - k, uNxSwap)), NEON, uNxWarm); }
+vec3 hazeOf() { return mix(lamp(uColB), lamp(uColC), 0.4) * 0.098 * uNxSet.z * uNxSet.z * (0.85 + 0.35 * uNxLvl) * mix(1.0, uNxRoom, 0.8); }
+vec3 hotOf(vec3 g) { return mix(g, vec3(1.0, 0.80, 0.55), 0.5); }
+`;
+
+/** The cathodes' shapes. Digit n in a box x -0.5..0.5, y -1..1; letter i 1.36 wide, 1.56 tall. */
+const SHAPES = /* glsl */ `
+const float LETTER = 3.9; // a letter's size in the tube: logo units times this
+float digitSd(vec2 q, float n) {
+  vec2 c = clamp(q, vec2(-0.78, -1.28), vec2(0.78, 1.28));
+  return textureLod(uDigits, vec2((n + c.x / 1.6 + 0.5) * 0.1, c.y / 2.6 + 0.5), 0.0).r + length(q - c);
+}
+// The lookup stays inside the texture (uNxLX: each letter's x range, half a texel in from the edges): past its edge
+// clamp-to-edge would repeat the border texel and draw a flag out of the A's foot and the X's tips.
+float letterSd(vec2 q, int i) {
+  vec2 qc = vec2(clamp(q.x, uNxLX[2 * i], uNxLX[2 * i + 1]), clamp(q.y, -0.235, 0.235));
+  vec2 uv = vec2((uNxLC[i] + qc.x) * 0.5 + 0.5, qc.y * 2.0 + 0.5);
+  return (textureLod(uSdf, uv, 0.0).r - 0.5) * 0.25 + length(q - qc);
+}
+`;
+
+/** The field of tubes: where each stands and how bright it burns. The same sum lights the floor under it. */
+const FIELD = /* glsl */ `
+const float FX = ${FX.toFixed(2)}, FZ = ${FZ.toFixed(2)}, FIRST = ${FIRST.toFixed(2)};
+const float FOLD_AT = 34.0, FOLD_R = 92.0;
+// how bright pattern k has tube 'id' burn; w: where it stands. All of them move on the music's beat
+float pattern(float k, vec2 id, vec2 w) {
+  float b = uNxBeat.x, ph = uNxBeat.y, go = b + 1.0 - pow(max(1.0 - ph, 0.0), 3.0);
+  if (k < 0.5) { // rings run out from under the letters
+    float d = length(vec2(w.x, (w.y + 60.0) * 0.8)), s = 0.0;
+    for (int j = 0; j < 5; j++) { float fj = float(j), r = (ph + fj) * 22.0; s += exp(-sq((d - r) / (3.0 + fj * 1.4))) * (1.0 - fj * 0.17); }
+    return s * 1.15;
+  }
+  if (k < 1.5) { // a chessboard turns over
+    float on = mod(floor(id.x * 0.5) + floor(id.y * 0.5) + b, 2.0);
+    return on < 0.5 ? 0.16 + 0.84 * exp(-ph * 2.0) : 0.3 * exp(-ph * 7.0);
+  }
+  if (k < 2.5) { // walls of light march at us, two rows a beat
+    float f = fract((id.y + go * 2.0) / 9.0);
+    return exp(-sq((f - 0.5) * 6.0)) * (0.85 + 0.35 * exp(-ph * 4.0));
+  }
+  if (k < 3.5) { // the music's bands stand as columns, bass in the middle
+    float lane = floor(abs(id.x + 0.5) / 2.0), far = 24.0 - w.y;
+    float band = lane < 2.0 ? uBass : lane < 6.0 ? mix(uBass, uMid, (lane - 1.0) / 5.0) : mix(uMid, uHigh, min((lane - 6.0) / 8.0, 1.0));
+    float top = (0.12 + band * (0.75 + 0.5 * h11(lane * 3.7 + floor(id.x / 40.0)))) * 125.0;
+    return smoothstep(5.0, -5.0, far - top) * (0.16 + 0.42 * exp(-ph * 3.0)) + exp(-sq((far - top) / 3.0)) * 0.7;
+  }
+  if (k < 4.5) { // three arms turn, an eighth of the way round a beat
+    vec2 q = vec2(w.x, w.y + 55.0);
+    float a = atan(q.y, abs(q.x) < 1e-3 ? 1e-3 : q.x), d = length(q);
+    float f = fract((a / 6.2831853) * 3.0 + d * 0.011 - go * 0.375);
+    return exp(-sq((f - 0.5) * 4.6)) * 1.1;
+  }
+  float r = h21(vec2(id.x, mod(id.y, ROUND)) + mod(b, 128.0) * 3.0 + 0.5); // rain: some of them, others on each beat
+  return step(0.8, r) * (0.25 + 1.15 * exp(-ph * 2.4)) + 0.12;
+}
+// x: how far this tube is up (0 under the floor), y: how bright it burns
+vec2 cellLight(vec2 id, vec2 w, float reach) { // reach: how far out it burns
+  float m = length(vec2(w.x * 0.62, w.y)); // from the five outwards
+  float up = smoothstep(0.0, 9.0, reach * uNxRoom - m);
+  up *= mix(1.0, smoothstep(0.35, 0.65, uNxSet.z), smoothstep(-2.5, -1.2, w.y)); // before the five none stands till the lab is gone
+  up *= 1.0 - smoothstep(0.0, 0.3, uNxSet.y) * smoothstep(8.8, 7.4, abs(w.x)) * smoothstep(5.0, 2.55, abs(w.y - uNxHero.z)); // room for the five
+  if (up <= 0.0) return vec2(0.0);
+  float p = mix(pattern(uNxPat.y, id, w), pattern(uNxPat.x, id, w), uNxPat.z) * uNxPat.w;
+  p = 1.25 * (1.0 - exp(-p * 1.1)); // a crest stands out, a field all alight does not white out
+  float ring = uNxRing.y * exp(-sq((m - uNxRing.x) / 8.0)) * 1.8;
+  float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * (1.0 - smoothstep(150.0, 220.0, uNxField.z)); // the newest burn brightest
+  return vec2(up, up * (0.055 + p + ring + edge) * (0.74 + 0.52 * uNxBeat.w) * uNxRoom * uNxField.w);
+}
+`;
+
+// ---- One tube, traced in its own space: the axis is y, the glass has radius 1 ----
+
+const TUBE_VS = MESH + SHAPES + FIELD + /* glsl */ `
+#ifdef FIELD_TUBES
+attribute vec2 aCell; // column, row
+#else
+attribute float aTube;
+#endif
+uniform float uMir; // 1, or -1 for its image in the floor
+varying vec3 vL;
+flatout vec3 vCam;
+flatout vec4 vA;    // power, how far the plate glows, the flash of a landing, how near (0: far, drawn plainly)
+flatout vec4 vFace; // the digit, the one before, how far between, blur
+flatout vec3 vGas;
+flatout vec2 vFade; // how much of it is there, the haze of the distance
+void main() {
+  vL = position;
+  vec3 at, cam = cameraPosition;
+  cam.y *= uMir; // the camera under the floor sees the tube itself
+#ifdef FIELD_TUBES
+  vec2 w = vec2(aCell.x * FX, FIRST - aCell.y * FZ + uNxField.y), id = vec2(aCell.x, mod(aCell.y + uNxField.x, ROUND));
+  vec2 l = cellLight(id, w, uNxField.z);
+  // the second time round the world folds up at its sides
+  float g = w.x < 0.0 ? -1.0 : 1.0, a = max(abs(w.x) - FOLD_AT, 0.0), curl = uNxFold / FOLD_R, th = a * curl;
+  float along = th > 1e-3 ? sin(th) / curl : a, rise = th > 1e-3 ? (1.0 - cos(th)) / curl : 0.0;
+  at = vec3(g * (min(abs(w.x), FOLD_AT) + along), rise - 4.7 * (1.0 - l.x), w.y);
+  vec2 T = vec2(cos(th), g * sin(th)), N = vec2(-g * sin(th), cos(th));
+  vec3 d = cam - at;
+  vCam = vec3(dot(d.xy, T), dot(d.xy, N), d.z);
+  vec3 p = vec3(at.xy + T * position.x + N * position.y, at.z + position.z);
+  float dist = length(d);
+  vec3 f = p - cameraPosition * vec3(1.0, uMir, 1.0);
+  float pick = h21(id * 1.7 + 3.1);
+  float n = floor(h21(vec2(id.x * 3.1 + 0.5, id.y + 7.0) + mod(uNxBeat.x + floor(h21(id) * 4.0), 64.0) * 0.61) * 10.0);
+  float r = uNxAir.w > 0.02 ? floor(uNxBeat.x * 8.0 + uNxBeat.y * 8.0 + pick * 9.0) : 0.0;
+  if (r > 0.0) n = floor(h11(mod(r, 911.0) + pick * 31.0) * 10.0);
+  // on the first bar of a phrase the whole field stands on the word
+  if (mod(uNxBeat.x, 16.0) < 4.0 && uNxAir.w <= 0.02) n = 10.0 + mod(id.x + 2.0, 5.0);
+  vFace = vec4(n, n, 1.0, 0.0);
+  vA = vec4(l.y, 1.0, 0.0, uMir < 0.0 ? 0.0 : 1.0 - smoothstep(22.0, 34.0, dist)); // in the floor its number is enough
+  vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
+  vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * 0.0042));
+  // and where the ground has folded up, those before a letter are only just there
+  vec2 word = wordPlace(), see = cameraPosition.xy + (at.xy + N * 2.0 - cameraPosition.xy) * ((SKY - cameraPosition.z) / min(at.z - cameraPosition.z, -0.5));
+  vec2 q = vec2(see.x, see.y - word.y) / word.x, qc = clamp(q, vec2(-0.998, -0.246), vec2(0.998, 0.246)); // inside the texture
+  float off = (textureLod(uSdf, vec2(qc.x * 0.5 + 0.5, qc.y * 2.0 + 0.5), 0.0).r - 0.5) * 0.25 + length(q - qc);
+  vFade.x *= mix(1.0, mix(0.10, 1.0, smoothstep(0.015, 0.085, off)), smoothstep(0.02, 0.08, th) * uNxFar.z);
+  // what cannot be seen goes out of the picture before it costs anything
+  if (l.x <= 0.002 || vFade.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4 || (uMir < 0.0 && th > 0.02)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#else
+  int i = int(aTube + 0.5);
+  at = vec3((aTube - 2.0) * uNxHero.x, uNxHero.y, uNxHero.z);
+  vCam = cam - at;
+  vec3 p = at + position;
+  vFace = uNxFace[i];
+  vA = vec4(uNxPow[i] * (0.46 + 0.52 * uNxLvl), uNxFill[i], uNxHit[i], 1.0);
+  vGas = mix(gasOf(0.5), NEON, uNxSet.x);
+  vFade = vec2(uNxSet.y, 1.0);
+#endif
+  gl_Position = projectionMatrix * viewMatrix * vec4(p.x, p.y * uMir, p.z, 1.0);
+}`;
+
+const TUBE_FS = MESH + SHAPES + /* glsl */ `
+uniform float uMir;
+varying vec3 vL;
+flatout vec3 vCam;
+flatout vec4 vA;
+flatout vec4 vFace;
+flatout vec3 vGas;
+flatout vec2 vFade;
+const float YB = 0.46, YT = 3.2, DH = 0.74; // the base's top, where the dome begins, how high it is
+const float RC = 0.82, MID = 1.88;          // the anode mesh, the middle of the cathodes
+vec3 col = vec3(0.0);
+float al = 0.0;
+void over(vec3 c, float a) { col = c * a + col * (1.0 - a); al = a + al * (1.0 - a); }
+// the wires of a honeycomb; w: a pixel in its cells (it becomes an even veil where they are finer than that)
+float hexLine(vec2 p, float w) {
+  vec2 r = vec2(1.0, 1.7320508), h = r * 0.5, a = mod(p, r) - h, b = mod(p - h, r) - h, g = dot(a, a) < dot(b, b) ? a : b;
+  g = abs(g);
+  float e = 0.5 - max(dot(g, vec2(0.5, 0.8660254)), g.x);
+  return mix(1.0 - smoothstep(0.055 - 0.5 * w, 0.055 + 0.5 * w + 0.015, e), 0.24, smoothstep(0.3, 0.9, w));
+}
+// what the glass mirrors: a tall window of the room's colour on the left with its bars, a thin strip on the right,
+// and the neighbours' light at both sides
+vec3 roomIn(vec3 r) {
+#ifdef FIELD_TUBES
+  return mix(lamp(uColC), lamp(uColB), 0.4) * 0.16 * smoothstep(-0.1, 0.9, r.y) * uNxRoom + gasOf(0.9) * 0.9 * uNxFar.z * uNxRoom * exp(-sq((r.y - 0.30) * 3.6)) * smoothstep(-0.1, -0.8, r.z);
+#endif
+  float a = atan(r.x, abs(r.z) < 1e-4 ? 1e-4 : r.z), y = r.y;
+  float win = smoothstep(-1.62, -1.54, a) * (1.0 - smoothstep(-1.06, -0.98, a)) * smoothstep(-0.42, -0.36, y) * (1.0 - smoothstep(0.62, 0.70, y));
+  win *= 1.0 - 0.8 * smoothstep(0.035, 0.02, abs(a + 1.30)) - 0.8 * smoothstep(0.03, 0.015, abs(y - 0.14));
+  float strip = smoothstep(1.10, 1.14, a) * (1.0 - smoothstep(1.22, 1.26, a)) * smoothstep(-0.7, -0.5, y) * (1.0 - smoothstep(0.5, 0.8, y));
+  vec3 c = mix(vec3(1.0), lamp(uColA), 0.6) * win * 0.85 + lamp(uColB) * strip * 0.8;
+  c += vGas * vA.x * 0.35 * exp(-sq((abs(a) - 1.75) * 3.4)) * exp(-y * y * 3.0);
+  c += lamp(uColC) * 0.10 * smoothstep(0.0, 0.9, y);
+  return c;
+}
+vec3 wire(float d, vec3 gas, vec3 hot, float px) {
+  return gas * (exp(-d * 2.6) * 0.12 + exp(-d * 8.0) * 0.34 + smoothstep(0.17, 0.06, d) * 0.80) + hot * smoothstep(0.075 + px, 0.030, d) * 1.05 * min(1.0, 0.07 / px);
+}
+// the light of cathode n at q in its plane
+vec3 cathode(vec2 q, float n, float fill, vec3 gas, vec3 hot, float px) {
+  if (n < 9.5) return wire(digitSd(q, n), gas, hot, px);
+  float s = letterSd(q / LETTER, int(n - 9.5)) * LETTER;
+  float in1 = smoothstep(px, -px, s);
+  // a plate cut to the letter, the hot wire round its edge
+  return wire(abs(s + 0.035), gas, hot, px) * mix(0.75, 1.0, fill) + (gas * 0.80 + hot * 0.06) * in1 * fill;
+}
+float depthOf(float k) { return (k - 4.5) * 0.072; }
+void main() {
+  vec3 ro = vCam, dir = vL - vCam;
+  float len = max(length(dir), 1e-4);
+  vec3 rd = dir / len;
+  float px = max(uNxPx * len, 1e-5); // one pixel, here
+  float A = max(dot(rd.xz, rd.xz), 1e-5), tm = -dot(ro.xz, rd.xz) / A, inv = inversesqrt(max(A, 1e-5));
+  float rho = length(ro.xz + rd.xz * tm);
+  // the glass: a cylinder, and a dome on it
+  float hc = sqrt(max(1.0 - rho * rho, 0.0)) * inv, y0 = ro.y + rd.y * (tm - hc), y1 = ro.y + rd.y * (tm + hc);
+  vec3 sc = vec3(1.0, 1.0 / DH, 1.0), so = (ro - vec3(0.0, YT, 0.0)) * sc, sd = rd * sc;
+  float a2 = max(dot(sd, sd), 1e-6), tq = -dot(so, sd) / a2, rr = length(so + sd * tq), hd = sqrt(max(1.0 - rr * rr, 0.0) / a2);
+  bool dome = y0 > YT;
+  float cov = dome ? 1.0 - smoothstep(1.0 - px * 1.7, 1.0, rr) : 1.0 - smoothstep(1.0 - px * 1.5, 1.0, rho);
+  float tF = dome ? tq - hd : tm - hc, tE = y1 > YT ? tq + hd : tm + hc;
+  vec3 pF = ro + rd * tF;
+  if (dome && pF.y < YT - 0.03) cov = 0.0;
+  cov *= step(YB, y0);
+  // the base: a disc of bakelite with a bright rim
+  float rb = 1.05, tb = tm - sqrt(max(rb * rb - rho * rho, 0.0)) * inv, yb = ro.y + rd.y * tb;
+  float covB = (1.0 - smoothstep(rb - px * 1.5, rb, rho)) * step(yb, YB) * step(-0.05, yb);
+  if (cov + covB <= 0.002) discard;
+  vec3 gas = vGas, hot = hotOf(vGas);
+  float pw = vA.x, L = pw * (1.0 + 1.1 * vA.z), near = vA.w;
+  if (covB > 0.0) {
+    vec3 p = ro + rd * tb, n = vec3(p.x, 0.0, p.z) / rb;
+    float an = atan(p.x, abs(p.z) < 1e-4 ? 1e-4 : p.z);
+    vec3 c = vec3(0.020, 0.019, 0.022) + gas * L * 0.16 * exp(-(YB - p.y) * 5.0) + roomIn(reflect(rd, n)) * 0.10;
+    c *= 0.65 + 0.35 * smoothstep(-0.3, 0.3, sin(an * 44.0)) * step(p.y, YB - 0.16);
+    float rim = smoothstep(YB - 0.105 - px, YB - 0.095, p.y);
+    c = mix(c, vec3(0.09, 0.085, 0.085) + gas * L * 0.55 + roomIn(reflect(rd, n)) * 0.6, rim);
+    over(c, covB);
+  }
+  if (cov > 0.0) {
+    vec3 keep = col; float keepA = al;
+    col = vec3(0.0); al = 0.0;
+    float tf = rd.y < -1e-4 ? (YB - ro.y) / rd.y : 1e9, lvl = L;
+    if (tf < tE) { // looking down into it: the base's top, lit by the cathode
+      vec3 p = ro + rd * tf;
+      float r = length(p.xz);
+      over(vec3(0.03, 0.027, 0.028) + gas * lvl * (0.10 + 0.22 * exp(-r * r * 3.0)) + vec3(0.10) * smoothstep(0.05, 0.02, abs(r - 0.6)), 1.0);
+    } else { // the back of the glass, dark
+      vec3 p = ro + rd * tE;
+      over(vec3(0.010, 0.008, 0.010) + gas * lvl * 0.05, 0.42);
+      if (near > 0.0 && p.y > YT) { // the getter's mirror inside the dome
+        float g = smoothstep(YT + 0.20, YT + 0.36, p.y + 0.05 * sin(atan(p.x, abs(p.z) < 1e-4 ? 1e-4 : p.z) * 3.0));
+#ifdef FIELD_TUBES
+        g *= 0.35;
+#endif
+        over(vec3(0.05, 0.048, 0.055) + gas * lvl * 0.34 + roomIn(vec3(-p.x, 0.4, p.z)) * 0.25, g * 0.85);
+      }
+    }
+    float hm = sqrt(max(RC * RC - rho * rho, 0.0)) * inv, inMesh = smoothstep(RC, RC - 2.0 * px - 0.004, rho);
+    if (near > 0.0) {
+      // the back of the anode mesh
+      vec3 p = ro + rd * (tm + hm);
+      float m = inMesh * step(0.84, p.y) * step(p.y, 3.0);
+      if (m > 0.0) over(vec3(0.016) + gas * lvl * 0.42 * exp(-sq(p.y - MID) * 0.7), m * 0.62 * hexLine(vec2(atan(p.x, abs(p.z) < 1e-4 ? 1e-4 : p.z) * RC, p.y) * 9.0, px * 9.0));
+      // the mica discs the cathodes hang between, and the ring over them
+      for (int j = 0; j < 2; j++) {
+        float yd = j == 0 ? 0.80 : 3.05, ay = max(abs(rd.y), 1e-3), td = (yd - ro.y) / (rd.y < 0.0 ? -ay : ay);
+        float r = length(ro.xz + rd.xz * td), wd = px / ay;
+        float in2 = smoothstep(0.86, 0.86 - wd - 0.005, r);
+        over(vec3(0.05, 0.045, 0.042) + gas * lvl * (0.14 + 0.5 * exp(-r * 2.5)), in2 * 0.45);
+        over(vec3(0.11, 0.10, 0.095) + gas * lvl * 0.5, smoothstep(0.02 + wd, 0.0, abs(r - 0.85)) * min(1.0, 0.03 / wd + 0.35) * 0.8);
+        if (j == 1) col += (gas + hot * 0.5) * lvl * (smoothstep(0.035 + wd, 0.0, abs(r - 0.46)) * 0.9 + exp(-abs(r - 0.46) * 7.0) * 0.16) * in2;
+      }
+      // four rods hold it all
+      vec2 u = rd.xz * inv;
+      for (int j = 0; j < 4; j++) {
+        vec2 q = vec2(j < 2 ? -0.60 : 0.60, (j == 0 || j == 2) ? -0.44 : 0.44) - ro.xz;
+        float d = u.x * q.y - u.y * q.x, y = ro.y + rd.y * dot(q, u) * inv;
+        float m = smoothstep(0.034 + px, 0.034 - px, abs(d)) * step(YB, y) * step(y, 3.05);
+        over(vec3(0.035) + gas * lvl * (0.32 - 0.25 * abs(d) / 0.034) + vec3(0.10) * smoothstep(0.012, 0.0, abs(d + 0.012)), m * 0.9);
+      }
+    }
+    // the cathodes, from the back to the front: nine cold ones of thin dark wire, and the one that burns
+    float rz = abs(rd.z) < 1e-3 ? (rd.z < 0.0 ? -1e-3 : 1e-3) : rd.z;
+    if (near > 0.0) {
+      float before = 1.0; // the cold wires in front of the lit one cut it up less than they would
+      for (int k = 0; k < 10; k++) {
+        float fk = rz < 0.0 ? float(k) : 9.0 - float(k), n = mod(fk * 7.0 + 3.0, 10.0);
+        float t = (depthOf(fk) - ro.z) / rz;
+        vec2 q = ro.xy + rd.xy * t - vec2(0.0, MID);
+        if (abs(q.x) > 0.8 || abs(q.y) > 1.3) continue;
+        float d = digitSd(q, n);
+        over(vec3(0.030, 0.026, 0.026) + gas * lvl * 0.13, smoothstep(0.034 + px, 0.018, d) * 0.85 * near * before);
+        float lit = (n == vFace.x ? vFace.z : 0.0) + (n == vFace.y ? 1.0 - vFace.z : 0.0);
+        if (lit > 0.0) before = 0.32;
+        if (lit > 0.0) col += wire(d + vFace.w * 0.02, gas, hot, px + 0.03 * vFace.w) * lvl * lit * (1.0 - 0.25 * vFace.w);
+      }
+    }
+    if (near < 1.0) { // far away one plane carries it all
+      vec2 q = ro.xy + rd.xy * (-ro.z / rz) - vec2(0.0, MID);
+      float dot1 = smoothstep(0.035, 0.11, px); // narrower than about twenty pixels it is a glow
+      vec3 c = mix(cathode(q, vFace.x, 1.0, gas, hot, px), (gas * 0.62 + hot * 0.10) * exp(-dot(q * vec2(1.5, 0.8), q * vec2(1.5, 0.8)) * 1.1), dot1) * lvl * (1.0 - near);
+      col += c;
+      al = max(al, mix(0.5, 0.85, dot1) * (1.0 - near));
+    }
+    if (near > 0.0) {
+      // the letter's plate hangs before them all: dark metal when it is cold
+      float t = (0.42 - ro.z) / rz;
+      vec2 q = ro.xy + rd.xy * t - vec2(0.0, MID);
+      float now = vFace.x > 9.5 ? vFace.z : 0.0, was = vFace.y > 9.5 ? 1.0 - vFace.z : 0.0, lit = clamp(now + was, 0.0, 1.0);
+      float n = vFace.x > 9.5 ? vFace.x : vFace.y;
+      if (lit > 0.0) {
+        float s = letterSd(q / LETTER, int(n - 9.5)) * LETTER;
+        over(vec3(0.050, 0.040, 0.036), smoothstep(px, -px, s) * 0.9 * near * lit);
+        col += cathode(q, n, vA.y, gas, hot, px) * lvl * lit * near;
+      }
+      // the gas between
+      col += gas * lvl * 0.085 * sqrt(max(RC * RC - rho * rho, 0.0)) * exp(-sq((ro.y + rd.y * tm - MID) * 0.8)) * near;
+      // the front of the mesh, dark against the light
+      vec3 p = ro + rd * (tm - hm);
+      float m = inMesh * step(0.84, p.y) * step(p.y, 3.0) * step(0.0, tm - hm);
+      over(vec3(0.012) + gas * lvl * 0.075, m * 0.74 * near * hexLine(vec2(atan(p.x, abs(p.z) < 1e-4 ? 1e-4 : p.z) * RC, p.y) * 9.0, px * 9.0));
+      if (dome) {
+        float g = smoothstep(YT + 0.30, YT + 0.46, pF.y + 0.04 * sin(atan(pF.x, abs(pF.z) < 1e-4 ? 1e-4 : pF.z) * 3.0 + 1.0));
+#ifdef FIELD_TUBES
+        g *= 0.35; // we look down on these: their numbers are to be seen through the dome
+#endif
+        over(vec3(0.030, 0.029, 0.034) + roomIn(vec3(pF.x, 0.5, pF.z)) * 0.18 + gas * lvl * 0.10, g * 0.72 * near);
+      }
+    }
+    // the front of the glass: its edge, and the room in it
+    vec3 n = dome ? nrm(vec3(pF.x, (pF.y - YT) / (DH * DH), pF.z)) : vec3(pF.x, 0.0, pF.z);
+    float face = clamp(-dot(n, rd), 0.0, 1.0), fres = pow(max(1.0 - face, 0.0), 3.0);
+    vec3 mir = roomIn(reflect(rd, n));
+    al = max(al, 0.6 * fres);
+    col += mir * (0.035 + 0.75 * fres) * mix(0.4, 1.0, near) + gas * lvl * fres * 0.22 + mix(vec3(0.05), lamp(uColA) * 0.07, 0.6) * fres;
+    col = keep * (1.0 - cov * al) + col * cov;
+    al = al * cov + keepA * (1.0 - al * cov);
+  }
+  float k = vFade.x;
+  if (uMir < 0.0) k *= 0.42 * exp(-max(vL.y, 0.0) * 0.30); // in the lacquer
+  gl_FragColor = vec4(max(col, 0.0) * vFade.y + hazeOf() * al * (1.0 - vFade.y), al) * k;
+}`;
+
+// ---- The bench, and the floor of the other world ----
+
+const FLOOR_VS = /* glsl */ `
+varying vec3 vW;
+void main() { vW = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
+const FLOOR_FS = MESH + FIELD + /* glsl */ `
+varying vec3 vW;
+vec3 unpage(vec3 c) { // the far picture's display values, back to light
+  c = mix(c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+  vec3 a = 2.51 - 2.43 * c, b = 0.03 - 0.59 * c;
+  return (-b + sqrt(max(b * b + 0.56 * a * c, 0.0))) / (2.0 * a);
+}
+// the far picture where the ray R from here meets it
+vec3 farIn(vec3 R, float z) {
+  float k = max(z - vW.z, -5000.0) / min(R.z, -0.02);
+  if (k <= 0.0) return vec3(0.0);
+  vec3 d = vW + R * k - uNxCamP;
+  float zz = max(dot(d, uNxCamZ), 0.01);
+  vec2 q = vec2(dot(d, uNxCamX) / (dot(uNxCamX, uNxCamX) * zz), dot(d, uNxCamY) / (dot(uNxCamY, uNxCamY) * zz));
+  float in1 = (1.0 - smoothstep(0.86, 1.0, abs(q.x))) * (1.0 - smoothstep(0.80, 1.0, abs(q.y)));
+  return unpage(textureLod(uBack, q * 0.5 + 0.5, 0.0).rgb) * in1;
+}
+void main() {
+  vec3 V = vW - cameraPosition;
+  float len = max(length(V), 1e-3);
+  V /= len;
+  vec2 w = vW.xz;
+  float reach = uNxField.z + 600.0 * smoothstep(${(HORIZON - 80).toFixed(1)}, ${HORIZON.toFixed(1)}, uNxField.z);
+  float lab = uNxSet.x, world = uNxSet.z, foot = uNxPx * len / max(-V.y, 0.02); // a pixel along the floor
+  float fine = 1.0 - smoothstep(0.1, 0.6, foot);
+  // the lacquer is not quite even
+  vec2 bump = (vec2(vn(w * 0.7 + 3.0), vn(w * 0.7 + 19.0)) - 0.5) * mix(0.010, 0.030, world);
+  bump += (vec2(vn(w * vec2(3.0, 9.0)), vn(w * vec2(3.0, 9.0) + 31.0)) - 0.5) * 0.012 * fine;
+  vec3 R = reflect(V, nrm(vec3(bump.x, 1.0, bump.y)));
+  float F = 0.05 + 0.95 * pow(max(1.0 + V.y, 0.0), 5.0);
+  vec3 mir = vec3(0.0);
+  float board = uNxFar.x, past = smoothstep(SKY + 70.0, SKY + 8.0, vW.z);
+  for (int j = 0; j < 5; j++) {
+    vec3 q = R;
+    q.y *= 1.0 + (float(j) - 2.0) * 0.07;
+    if (board > 0.003) mir += farIn(q, WALL) * board;
+    if (board < 0.997 && past < 0.997) mir += farIn(q, SKY) * (1.0 - board) * (1.0 - past);
+    if (board < 0.997 && past > 0.003) mir += farIn(q, SKY - 4000.0) * (1.0 - board) * past;
+  }
+  vec3 c = mir * 0.2 * mix(0.25 + 0.75 * F, 0.03 + 0.80 * F, world) * mix(0.55, 1.0, world);
+  // the five light the bench
+  vec3 gas = mix(gasOf(0.5), NEON, lab);
+  float pool = 0.0;
+  for (int i = 0; i < 5; i++) {
+    vec2 d = w - vec2((float(i) - 2.0) * uNxHero.x, uNxHero.z);
+    pool += uNxPow[i] * (0.55 + 0.6 * uNxLvl) * (1.0 + uNxHit[i]) / (1.0 + dot(d, d) * 0.055) * 0.075;
+  }
+  float grain = 0.75 + 0.5 * vn(w * vec2(0.6, 7.0)) * fine;
+  vec3 wood = mix(vec3(0.42, 0.36, 0.34), lamp(uColC) * 0.5 + 0.12, 0.35);
+  c += gas * pool * uNxSet.y * grain * wood * exp(-len * 0.012);
+  // a rule engraved along the bench, and a grid too fine to see from afar
+  vec2 g1 = abs(fract(w * 0.5 + 0.5) - 0.5) * 2.0, g5 = abs(fract(w * 0.1 + 0.5) - 0.5) * 10.0;
+  float lines = (1.0 - smoothstep(0.012, 0.012 + foot, min(g1.x, g1.y))) * 0.35 + (1.0 - smoothstep(0.018, 0.018 + foot, min(g5.x, g5.y))) * 0.65;
+  c += lamp(uColB) * lines * (0.010 + 0.05 * pool) * lab * exp(-len * 0.03) * min(1.0, 0.06 / foot + 0.1);
+  // the field's light under each tube, and the lines of current between the columns
+  if (uNxField.z > 0.5) {
+    float ci = floor(w.x / FX + 0.5), ri = floor((FIRST + uNxField.y - w.y) / FZ + 0.5), s = 0.0, far = smoothstep(FZ * 0.35, FZ * 0.9, foot);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 k = vec2(ci + float(i), ri + float(j)), at = vec2(k.x * FX, FIRST - k.y * FZ + uNxField.y), d = w - at;
+      if (abs(k.x) > ${((COLS - 1) / 2 + 0.5).toFixed(1)}) continue;
+      s += cellLight(vec2(k.x, mod(k.y + uNxField.x, ROUND)), at, reach).y * mix(exp(-dot(d, d) * 0.42), 0.17, far) * mix(1.0, 3.2, smoothstep(330.0, 430.0, len));
+    }
+    float haze = exp(-len * 0.0042);
+    c += gasOf(0.5) * s * 0.30 * haze;
+    float lane = abs(fract(w.x / FX) - 0.5) * FX, run = fract((w.y - uNxField.y - uNxField.x * FZ) / (12.0 * FZ) + uNxBeat.x * 0.5 + 0.5 * (1.0 - pow(max(1.0 - uNxBeat.y, 0.0), 3.0)));
+    float thin = 0.022 + 0.7 * uNxPx * len, on = smoothstep(thin + 0.02, thin, lane) + 0.6 * smoothstep(thin + 0.02, thin, abs(lane - 0.34));
+    float m = length(vec2(w.x * 0.62, w.y)), up = smoothstep(0.0, 9.0, reach * uNxRoom - m) * mix(1.0, smoothstep(0.35, 0.65, world), smoothstep(-2.5, -1.2, w.y));
+    c += lamp(mix(uColA, uColB, 0.4)) * on * min(1.0, 0.05 / thin) * up * (0.02 + 0.42 * exp(-run * 7.0) * uNxPat.w) * haze * uNxRoom * uNxField.w;
+  }
+  float veil = 1.0 - exp(-len * 0.0042);
+  c = mix(c, hazeOf(), veil * uNxSet.z);
+  float end = 1.0 - smoothstep(700.0, 1100.0, len) * (1.0 - uNxSet.z), there = 1.0 - uNxFar.x * step(w.y, WALL); // behind the board there is none
+  gl_FragColor = vec4(max(c, 0.0) * end, 1.0) * there;
+}`;
+
+// ---- What stands on the bench: the box with its lamps and its switch, an oscilloscope, a meter, their cables ----
+
+const PROP_VS = /* glsl */ `
+attribute vec2 aMat; // what it is made of, which one of its kind
+attribute vec3 aLoc; // its place in the room, or on its own face (the screen, the dial)
+varying vec3 vW, vN, vO;
+flat varying vec2 vMat;
+uniform float uNxClick, uNxTime, uNxBench, uMir;
+void main() {
+  vMat = aMat;
+  vec3 p = position, n = normal;
+  if (aMat.x > 6.5 && aMat.x < 7.5 && aMat.y < 0.5) { // the switch's lever turns about its pivot
+    vec3 o = vec3(${(HX * 2.02).toFixed(3)}, 0.5, 1.62);
+    float a = mix(-0.55, 0.55, uNxClick), c = cos(a), s = sin(a);
+    p -= o; p.yz = vec2(c * p.y - s * p.z, s * p.y + c * p.z); p += o;
+    n.yz = vec2(c * n.y - s * n.z, s * n.y + c * n.z);
+  }
+  if (aMat.x > 8.5) { // the top: it spins on its point, leaning a little, and goes on spinning
+    vec3 o = vec3(${TOP[0].toFixed(2)}, ${TOP[1].toFixed(2)}, ${TOP[2].toFixed(2)});
+    float lean = 0.10 + 0.035 * sin(uNxTime * 0.9), a = uNxTime * 2.6, spin = mod(uNxTime * 90.0, 6.2831853), c = cos(spin), s = sin(spin);
+    p -= o; p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z); n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
+    vec2 l = vec2(cos(a), sin(a)) * lean;
+    p.xz += l * p.y; p.y -= dot(l, p.xz) * 0.8; n.xz += l * n.y; n.y -= dot(l, n.xz);
+    p += o;
+  }
+  p.y -= (1.0 - uNxBench) * 6.2; // when the lab goes, it goes down
+  vO = aLoc; vN = n; vW = p;
+  p.y *= uMir;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+/** What a prop is made of (aMat.x). */
+const MAT = { metal: 0, wood: 1, brass: 2, lamp: 3, screen: 4, dial: 5, rubber: 6, lever: 7, socket: 8, top: 9 };
+const PROP_FS = MESH + /* glsl */ `
+varying vec3 vW, vN, vO;
+flat varying vec2 vMat;
+uniform float uMir;
+void main() {
+  vec3 N = nrm(vN), V = nrm(cameraPosition * vec3(1.0, uMir, 1.0) - vW);
+  float m = vMat.x, lab = uNxSet.x;
+  vec3 alb = vec3(0.10, 0.105, 0.115), own = vec3(0.0);
+  float gloss = 0.55, metal = 0.6;
+  if (m > 0.5 && m < 1.5) { // walnut
+    float ring = fbm(vec2(vO.x * 0.35, vO.y * 5.0 + vO.z * 5.0) + 0.6 * vn(vO.xy * 0.8));
+    alb = mix(vec3(0.16, 0.075, 0.035), vec3(0.34, 0.17, 0.08), smoothstep(0.3, 0.7, ring)) * (0.85 + 0.3 * vn(vec2(vO.x * 1.5, vO.y * 60.0)));
+    gloss = 0.7; metal = 0.0;
+  } else if (m > 1.5 && m < 2.5) { alb = vec3(0.74, 0.46, 0.15); gloss = 0.85; metal = 1.0; }
+  else if (m > 2.5 && m < 3.5) { // a jewel: one of four counts the beat, the red one says the power is on
+    float on = vMat.y < 3.5 ? (abs(uNxBeat.z - vMat.y) < 0.5 ? exp(-uNxBeat.y * 2.6) : 0.0) * uNxClick : uNxClick;
+    vec3 c = vMat.y < 3.5 ? lamp(uColA) : vec3(1.0, 0.10, 0.05);
+    own = c * (0.05 + 2.4 * on) * (0.35 + 0.65 * pow(max(dot(N, V), 0.0), 1.5)) * uNxRoom;
+    alb = c * 0.12; gloss = 0.95; metal = 0.0;
+  } else if (m > 3.5 && m < 4.5) { // the oscilloscope's tube: the bass turns the figure, the beat kicks it
+    vec2 q = vO.xy; // laid out by the builder in the screen's own plane
+    float r = length(q), a = uNxTime * 0.9, amp = 0.30 + 0.25 * uNxLvl;
+    float d = 1e3;
+    vec2 was = vec2(0.0);
+    for (int i = 0; i <= 28; i++) {
+      float x = float(i) / 28.0 * 6.2831853;
+      vec2 p = vec2(sin(x * 2.0 + a), sin(x * 3.0 + 0.7 * a) * (0.7 + 0.3 * uBass)) * amp * vec2(1.0, 0.85);
+      if (i > 0) { vec2 e = p - was, f = q - was; d = min(d, length(f - e * clamp(dot(f, e) / max(dot(e, e), 1e-6), 0.0, 1.0))); }
+      was = p;
+    }
+    vec3 ph = lamp(mix(uColB, vec3(0.2, 1.0, 0.6), 0.25));
+    vec2 gr = abs(fract(q * 5.0 + 0.5) - 0.5);
+    own = ph * (0.035 + 0.03 * smoothstep(0.04, 0.0, min(gr.x, gr.y))) + ph * (smoothstep(0.022, 0.006, d) * 1.7 + exp(-d * 14.0) * 0.28);
+    own *= smoothstep(0.92, 0.80, r) * (0.35 + 0.65 * lab);
+    alb = vec3(0.02); gloss = 0.95; metal = 0.0;
+  } else if (m > 4.5 && m < 5.5) { // a dial: its needle kicks
+    vec2 q = vO.xy - vec2(0.0, -0.55);
+    float r = length(q), a = atan(q.x, max(q.y, 1e-3));
+    float want = mix(-0.75, 0.75, clamp(0.12 + 0.8 * uNxLvl, 0.0, 1.0));
+    vec3 paper = mix(vec3(0.95, 0.80, 0.55), lamp(uColA), 0.35);
+    float tick = smoothstep(0.06, 0.02, abs(fract(a * 6.6 + 0.5) - 0.5)) * step(0.98, r) * step(r, 1.12) * step(abs(a), 0.80);
+    float arc = smoothstep(0.018, 0.006, abs(r - 0.98)) * step(abs(a), 0.80);
+    float needle = smoothstep(0.022, 0.006, abs(r * sin(a - want))) * step(r, 1.10) * step(0.0, cos(a - want));
+    vec3 ink = a > 0.42 && r > 0.95 ? vec3(0.8, 0.05, 0.02) : vec3(0.05);
+    own = mix(mix(paper, ink, clamp(tick + arc, 0.0, 1.0)), vec3(0.03), needle) * (0.10 + 0.30 * lab) * (0.6 + 0.5 * uNxLvl);
+    alb = vec3(0.03); gloss = 0.9; metal = 0.0;
+  } else if (m > 5.5 && m < 6.5) { alb = vec3(0.030); gloss = 0.35; metal = 0.0; }
+  else if (m > 6.5 && m < 7.5) { alb = vec3(0.55, 0.56, 0.60); gloss = 0.95; metal = 1.0; }
+  else if (m > 7.5 && m < 8.5) { alb = vec3(0.45, 0.40, 0.36); gloss = 0.8; metal = 1.0; }
+  else if (m > 8.5) { alb = vec3(0.86, 0.52, 0.15) * (0.8 + 0.4 * step(0.0, sin(atan(vO.z - ${TOP[2].toFixed(2)}, abs(vO.x - ${TOP[0].toFixed(2)}) + 1e-3) * 5.0))); gloss = 0.92; metal = 1.0; }
+  else { // black crackle paint, brushed where it is flat
+    alb *= 0.7 + 0.6 * vn(vO.xz * vec2(1.0, 40.0) + vO.y * 40.0);
+  }
+  vec3 c = own;
+  float sp = mix(10.0, 90.0, gloss);
+  vec3 F0 = mix(vec3(0.05), alb, metal);
+  for (int i = 0; i < 5; i++) {
+    vec3 l = vec3((float(i) - 2.0) * uNxHero.x, uNxHero.y + 1.9, uNxHero.z) - vW;
+    float d2 = dot(l, l);
+    l /= sqrt(max(d2, 1e-4));
+    float w = uNxPow[i] * (0.5 + 0.7 * uNxLvl) * (1.0 + uNxHit[i]) * 2.4 / (1.0 + d2 * 0.30);
+    c += NEON * w * (alb * max(dot(N, l), 0.0) * (1.0 - 0.6 * metal) + F0 * pow(max(dot(N, nrm(l + V)), 0.0), sp) * gloss * 2.2);
+  }
+  vec3 sw = vec3(${(HX * 2.02).toFixed(3)}, 1.25, 2.9) - vW; // a small lamp over the switch: the only thing to see till it is thrown
+  c += vec3(1.0, 0.72, 0.42) * (alb * max(dot(N, nrm(sw)), 0.0) * 2.6 + F0 * pow(max(dot(N, nrm(nrm(sw) + V)), 0.0), sp) * gloss * 1.6) * exp(-dot(sw, sw) * 0.55) * (1.0 - 0.75 * uNxClick);
+  // the room's own light: a window of the night's colour, high on the left
+  vec3 K = nrm(vec3(-0.55, 0.62, 0.45)), H = nrm(K + V), B = nrm(vec3(0.35, 0.5, -0.8));
+  vec3 night = mix(lamp(uColB), vec3(1.0, 0.93, 0.84), 0.62);
+  float dim = 0.16 + 0.84 * lab;
+  c += night * dim * (alb * max(dot(N, K), 0.0) * 0.30 + F0 * pow(max(dot(N, H), 0.0), sp) * gloss * 0.7);
+  c += lamp(uColC) * dim * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.0) * (0.12 + 0.5 * max(dot(N, B), 0.0));
+  float k = smoothstep(0.0, 0.12, uNxBench);
+  if (uMir < 0.0) k *= 0.30 * exp(-max(vW.y, 0.0) * 0.5);
+  gl_FragColor = vec4(max(c, 0.0) * k, 1.0) * (uMir < 0.0 ? 1.0 : k);
+  gl_FragColor.a = uMir < 0.0 ? 0.0 : k;
+}`;
+
+// ---- Equations that write themselves in the air ----
+
+/** The sheet's five lines: left edge, middle, width, half height (shares of the sheet, v up). */
+const LINES = [[0.008, 0.836, 0.988, 0.066], [0.412, 0.734, 0.485, 0.056], [0.004, 0.645, 0.262, 0.052], [0.672, 0.266, 0.305, 0.056], [0.0, 0.100, 0.672, 0.066]];
+/**
+ * Where they are written, round the five and never over them, each place with room for the lines it takes:
+ * x, y, z, half a line's height, then the two lines that take turns there.
+ */
+const PLACES = [
+  [0.8, 8.7, 1.6, 0.56, 4, 1], [-8.3, 8.6, -3.2, 0.60, 3, 2], [8.0, 8.9, -4.2, 0.58, 1, 3],
+  [-10.6, 6.5, 0.4, 0.52, 2, 3], [10.4, 6.6, -0.6, 0.52, 3, 2],
+];
+const AIR_VS = MESH + /* glsl */ `
+attribute vec4 aAt;   // where, and half a line's height
+attribute vec4 aLine; // the line of the sheet it takes first
+attribute vec4 aNext; // and the one after
+attribute float aOne;
+varying vec2 vUv;
+flatout vec4 vLine; // where on the sheet: left, middle, width, half height
+flatout vec4 vLife; // written so far, gone so far, how bright, seed
+void main() {
+  vUv = uv;
+  const float SPAN = 32.0;
+  float b = uNxAir.y / SPAN + aOne * 0.29, gen = mod(floor(b), ROUND / SPAN), x = fract(b) * SPAN;
+  vLine = mod(gen, 2.0) < 0.5 ? aLine : aNext;
+  vLife = vec4(x / 8.0, smoothstep(21.0, 29.0, x), uNxAir.x * smoothstep(0.0, 0.6, x) * (1.0 - smoothstep(28.0, 30.0, x)), h21(vec2(gen, aOne)));
+  float wide = aAt.w * vLine.z / vLine.w, side = sign(aAt.x + 0.01); // half its width: the sheet is twice as wide as tall
+  vec3 at = aAt.xyz + vec3(side * (x / SPAN - 0.5) * 0.9, sin(uNxTime * 0.5 + aOne * 2.0) * 0.16 + uNxFar.y * 1.2, 0.0);
+  vec3 q = vec3(position.x * wide, position.y * aAt.w, 0.0);
+  float turn = -0.016 * at.x; // each a little toward us
+  vec3 p = at + vec3(q.x * cos(turn), q.y, -q.x * sin(turn));
+  // in the build the numbers' rush blows them away
+  p += (p - vec3(0.0, 3.0, 0.0)) * uNxAir.w * 1.5;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  if (vLife.z <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const AIR_FS = MESH + /* glsl */ `
+varying vec2 vUv;
+flatout vec4 vLine;
+flatout vec4 vLife;
+void main() {
+  vec2 uv = vec2(vLine.x + vUv.x * vLine.z, vLine.y + (vUv.y - 0.5) * 2.0 * vLine.w);
+  vec3 s = texture2D(uSheet, uv).rgb;
+  float front = vLife.x * 1.06, wet = exp(-max(front - vUv.x, 0.0) * 9.0) * step(vLife.x, 1.15);
+  float there = smoothstep(front, front - 0.012, vUv.x), edge = smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.985, vUv.x) * smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+  // it goes as dust: the ink breaks up into grains
+  float grit = vn(uv * vec2(420.0, 210.0)) * 0.6 + vn(uv * vec2(90.0, 45.0)) * 0.4, stay = smoothstep(vLife.y * 1.2 - 0.12, vLife.y * 1.2, grit);
+  vec3 ink = mix(lamp(uColB), lamp(uColA), 0.35 + 0.4 * vLife.w), c = ink * (s.r * 0.68 + s.g * 0.17 + s.b * 0.07) * stay;
+  c = mix(c, (NEON + 0.30) * (s.r * 1.5 + s.g * 0.5), wet * 0.8); // the ink is hot where it has just been put down
+  vec2 pen = (vUv - vec2(front, 0.5 + 0.20 * sin(front * 60.0))) * vec2(vLine.z / vLine.w, 1.0);
+  c += (NEON + 0.3) * exp(-dot(pen, pen) * 70.0) * smoothstep(1.02, 0.98, vLife.x) * 1.1;
+  float beat = 0.75 + 0.5 * uNxLvl;
+  gl_FragColor = vec4(max(c, 0.0) * there * edge * vLife.z * beat * uNxRoom, 1.0);
+}`;
+
+// ---- Dust over the bench, embers in the other world ----
+
+const MOTE_VS = MESH + /* glsl */ `
+attribute vec4 aSeed;
+varying vec2 vQ;
+varying vec4 vC;
+void main() {
+  float world = step(0.5, uNxSet.z), t = uNxTime;
+  vec3 lo = mix(vec3(-15.0, 0.1, -9.0), vec3(-105.0, 0.0, SKY), world), hi = mix(vec3(15.0, 11.0, 19.0), vec3(105.0, 78.0, 20.0), world);
+  vec3 v = mix(vec3(0.010, 0.006, 0.004), vec3(0.004, 0.024 + 0.03 * aSeed.w, 0.012), world);
+  vec3 f = fract(aSeed.xyz + v * t * (0.5 + aSeed.w) + 0.01 * sin(t * (0.6 + aSeed.w) + aSeed.zxy * 40.0));
+  vec3 p = mix(lo, hi, f);
+  vec4 q = viewMatrix * vec4(p, 1.0);
+  float d = max(-q.z, 0.01), size = mix(0.014 + 0.024 * aSeed.w * aSeed.w, 0.07 + 0.13 * aSeed.w * aSeed.w, world);
+  float r = max(size, uNxPx * d * 0.9), dim = min(1.0, sq(size / r));
+  vQ = position.xy;
+  float glow = exp(-dot(p - vec3(clamp(p.x, -5.0, 5.0), 3.0, 0.0), p - vec3(clamp(p.x, -5.0, 5.0), 3.0, 0.0)) * 0.035) * uNxRoom;
+  vec3 labc = mix(lamp(uColB) * 0.18, NEON * 1.2, glow) * (0.25 + uNxSet.x);
+  vec3 wor = mix(gasOf(aSeed.w), NEON, step(0.6, aSeed.x)) * (1.0 + 0.8 * uNxLvl) * uNxSet.z * uNxFar.z * uNxRoom;
+  float twinkle = 0.55 + 0.45 * sin(t * (2.0 + 5.0 * aSeed.w) + aSeed.y * 50.0);
+  float edge = smoothstep(0.0, 0.08, f.y) * smoothstep(1.0, 0.8, f.y) * smoothstep(0.0, 0.05, f.x) * smoothstep(1.0, 0.95, f.x) * smoothstep(0.0, 0.05, f.z) * smoothstep(1.0, 0.95, f.z) * smoothstep(1.5, 4.0, d); // each way comes round unseen
+  vC = vec4(mix(labc, wor, world) * twinkle * dim * edge * smoothstep(0.0, 0.25, abs(uNxSet.z - 0.5)), 1.0); // none as the one becomes the other
+  q.xy += position.xy * r;
+  gl_Position = projectionMatrix * q;
+  if (d < 1.0 || edge <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const MOTE_FS = /* glsl */ `
+varying vec2 vQ;
+varying vec4 vC;
+void main() { gl_FragColor = vec4(vC.rgb * exp(-dot(vQ, vQ) * 3.5) * smoothstep(1.0, 0.7, length(vQ)), 1.0); }`;
+
+/** A soft light round each of the five. */
+const HALO_VS = MESH + /* glsl */ `
+attribute float aTube;
+varying vec2 vQ;
+flatout vec3 vC;
+void main() {
+  int i = int(aTube + 0.5);
+  vQ = position.xy;
+  vC = mix(gasOf(0.5), NEON, uNxSet.x) * uNxPow[i] * (0.55 + 0.75 * uNxLvl + 1.2 * uNxHit[i]) * uNxSet.y;
+  vec4 q = viewMatrix * vec4((aTube - 2.0) * uNxHero.x, uNxHero.y + 1.9, uNxHero.z - 1.1, 1.0);
+  q.xy += position.xy * vec2(4.6, 5.0);
+  gl_Position = projectionMatrix * q;
+  if (uNxSet.y <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const HALO_FS = /* glsl */ `
+varying vec2 vQ;
+flat varying vec3 vC;
+void main() { float d = dot(vQ, vQ); gl_FragColor = vec4(vC * (exp(-d * 5.0) * 0.10 + exp(-d * 2.0) * 0.035) * smoothstep(1.0, 0.55, d), 1.0); }`;
+
+// ---- Inside the glass ----
+
+const INSIDE = MESH + /* glsl */ `
+const float DEEP = 64.0; // the forest's length: it comes round again
+float inGone() { return uNxIn.x * 1.5; }
+// the gas in here: neon the first time, the night's colour the second
+vec3 inGas(float pick) { return mix(NEON, mix(lamp(uColB), lamp(uColA), step(0.5, pick)), uNxIn.z); }
+vec3 inFog(vec3 d) {
+  vec3 low = inGas(0.2), deep = lamp(mix(uColC, uColB, 0.35));
+  float up = d.y;
+  return low * 0.075 * exp(-sq(max(up + 0.40, 0.0) * 2.9)) + deep * (0.012 + 0.018 * smoothstep(-0.1, 0.8, up)) + low * 0.024 * exp(-dot(d.xy - vec2(0.0, 0.06), d.xy - vec2(0.0, 0.06)) * 9.0);
+}
+float inDim(float dist) { return exp(-dist * 0.036); }
+// one burns, then another: each has its turn, slowly
+float inLit(float seed) { float x = fract(uNxIn.y / 32.0 + seed * 7.13); float on = 0.24 + 0.34 * uNxAir.z; return smoothstep(0.0, 0.10, x) * (1.0 - smoothstep(on, on + 0.28, x)); }
+// Where a number hangs. The forest comes round and round; down its middle hangs the tube's own stack, ten numbers as
+// tall as houses, 9 the nearest, and the breakdown's own way through it (uNxAir.z) carries us past them to the 0.
+float inZ(vec4 at, vec4 how) {
+  if (how.z > 1.5) return -((10.0 - how.w) * 0.1 - uNxAir.z) * 170.0 - 8.0;
+  return mod(at.z * DEEP + inGone(), DEEP) - DEEP + 3.0;
+}
+float inThere(float z, vec4 how) { // how much of it is there
+  float h = smoothstep(1.5, -3.0, z);
+  if (how.z > 1.5) return h * smoothstep(-95.0, -55.0, z);
+  return h * smoothstep(-DEEP + 3.0, -DEEP + 14.0, z) * mix(1.0, uNxIn.z, step(0.5, how.z)); // the letters come the second time
+}
+// how bright it burns; a great one goes by softly
+float inBurn(float z, vec4 how) { return how.z > 1.5 ? (0.25 + 0.85 * smoothstep(-75.0, -18.0, z)) * mix(1.0, 0.30, smoothstep(-17.0, -4.0, z)) : inLit(how.y) * (0.8 + 0.5 * uNxIn.w); }
+vec4 inClip(vec3 p) { vec4 c = uNxInCam * vec4(p, 1.0); c.z = c.z * 0.4 - 0.6 * c.w; return c; } // before all that stands on the bench
+`;
+const WIRE_VS = INSIDE + /* glsl */ `
+attribute vec4 aAt;  // x, y, how far along (0..1), size
+attribute vec4 aHow; // how it is turned, seed, its kind (0 the forest's, 1 a letter, 2 one of the great stack), its shape
+varying vec3 vN, vP;
+flatout vec3 vS; // how bright it burns, seed, how much of it is there
+void main() {
+  float z = inZ(aAt, aHow), a = aHow.x + (aHow.z > 1.5 ? 0.05 : 0.16) * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
+  vec3 p = position * aAt.w, n = normal;
+  p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z); n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
+  p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
+  vP = p; vN = n;
+  vS = vec3(inBurn(z, aHow), aHow.y, inThere(z, aHow));
+  gl_Position = inClip(p);
+  if (vS.z <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const WIRE_FS = INSIDE + /* glsl */ `
+varying vec3 vN, vP;
+flatout vec3 vS;
+void main() {
+  vec3 d = vP - uNxInEye;
+  float dist = max(length(d), 1e-3);
+  vec3 V = -d / dist, N = nrm(vN), gas = inGas(vS.y), hot = hotOf(gas);
+  float f = max(dot(N, V), 0.0), dim = inDim(dist), L = vS.x * uNxRoom;
+  // cold it is dark metal with the forest's light on its sides; burning, a sheath of gas round a white wire
+  vec3 metal = vec3(0.020) + inGas(0.2) * (0.10 * max(-N.y, 0.0) + 0.16 * pow(max(1.0 - f, 0.0), 2.5)) + lamp(uColB) * 0.16 * pow(max(dot(N, nrm(V + vec3(-0.5, 0.8, 0.3))), 0.0), 24.0) + lamp(uColB) * 0.03 * max(N.y, 0.0);
+  vec3 c = metal * uNxRoom + (gas * (0.26 + 1.15 * f * f) + hot * 2.6 * sq(sq(f)) * f * f) * L;
+  c = mix(inFog(-V) * uNxRoom, c, dim);
+  gl_FragColor = vec4(max(c, 0.0), 1.0) * (vS.z * uNxSet.w);
+}`;
+const GLOW_VS = INSIDE + /* glsl */ `
+attribute vec4 aAt;
+attribute vec4 aHow;
+varying vec2 vQ;
+flatout vec4 vS; // how bright, seed, which shape, haze
+void main() {
+  float z = inZ(aAt, aHow), a = aHow.x + (aHow.z > 1.5 ? 0.05 : 0.16) * sin(uNxTime * 0.35 + aHow.y * 40.0), c = cos(a), s = sin(a);
+  vQ = position.xy * vec2(1.9, 2.4);
+  vec3 p = vec3(vQ * aAt.w, 0.0);
+  p.xz = vec2(c * p.x, -s * p.x);
+  p += vec3(aAt.x, aAt.y + 0.25 * sin(uNxTime * 0.5 + aHow.y * 30.0), z);
+  vS = vec4(inBurn(z, aHow) * inThere(z, aHow) * uNxRoom * uNxSet.w, aHow.y, aHow.w, inDim(length(p - uNxInEye)));
+  gl_Position = inClip(p);
+  if (vS.x <= 0.003) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const GLOW_FS = INSIDE + SHAPES + /* glsl */ `
+varying vec2 vQ;
+flatout vec4 vS;
+void main() {
+  float d = vS.z < 9.5 ? digitSd(vQ, vS.z) : max(letterSd(vQ * 0.2, int(vS.z - 9.5)) * 5.0, 0.0);
+  float e = smoothstep(1.9, 1.1, abs(vQ.x)) * smoothstep(2.4, 1.5, abs(vQ.y));
+  gl_FragColor = vec4(inGas(vS.y) * (exp(-d * 6.0) * 0.30 + exp(-d * 1.9) * 0.085) * vS.x * vS.w * e, 1.0);
+}`;
+const ROD_VS = INSIDE + /* glsl */ `
+attribute vec4 aAt; // x, how thick, how far along, seed
+varying vec3 vN, vP;
+flatout vec2 vS;
+void main() {
+  float z = mod(aAt.z * DEEP + inGone(), DEEP) - DEEP + 3.0;
+  vec3 p = vec3(position.x * aAt.y, position.y, position.z * aAt.y);
+  p.x += sin(p.y * 0.11 + aAt.w * 30.0) * 0.5 * step(aAt.y, 0.05); // the thin ones sag a little, like wire
+  p += vec3(aAt.x, 2.0, z);
+  vP = p; vN = normal;
+  vS = vec2(aAt.w, smoothstep(1.0, -4.0, z) * smoothstep(-DEEP + 3.0, -DEEP + 12.0, z));
+  gl_Position = inClip(p);
+}`;
+const ROD_FS = INSIDE + /* glsl */ `
+varying vec3 vN, vP;
+flatout vec2 vS;
+void main() {
+  vec3 d = vP - uNxInEye;
+  float dist = max(length(d), 1e-3);
+  vec3 V = -d / dist, N = nrm(vN), gas = inGas(fract(vS.x * 7.0));
+  float f = max(dot(N, V), 0.0), low = exp(-max(vP.y + 7.0, 0.0) * 0.16);
+  vec3 c = vec3(0.016) + inGas(0.2) * (0.05 + 0.30 * low) * (0.35 + 0.65 * pow(max(1.0 - f, 0.0), 1.5)) + lamp(uColB) * 0.20 * pow(max(dot(N, nrm(V + vec3(-0.8, 0.0, 0.2))), 0.0), 20.0);
+  // current climbs some of them
+  float on = step(vS.x, 0.34), y = fract(vP.y * 0.035 - uNxIn.y / 16.0 + vS.x * 11.0);
+  c += (gas * 0.7 + hotOf(gas) * 1.1 * f * f) * on * (exp(-y * 9.0) + 0.10);
+  c = mix(inFog(-V), c, inDim(dist)) * uNxRoom;
+  gl_FragColor = vec4(max(c, 0.0), 1.0) * (vS.y * uNxSet.w);
+}`;
+/** The glass far round us, the mesh on it, the smoke. A picture as big as the screen, behind the forest. */
+const DEEP_FS = INSIDE + /* glsl */ `
+varying vec2 vUv;
+float hexIn(vec2 p, float w) {
+  vec2 r = vec2(1.0, 1.7320508), h = r * 0.5, a = mod(p, r) - h, b = mod(p - h, r) - h, g = dot(a, a) < dot(b, b) ? a : b;
+  g = abs(g);
+  float e = 0.5 - max(dot(g, vec2(0.5, 0.8660254)), g.x);
+  return 1.0 - smoothstep(0.045 - 0.5 * w, 0.045 + 0.5 * w + 0.02, e);
+}
+void main() {
+  vec2 q = vUv * 2.0 - 1.0;
+  vec3 d = nrm(uNxInZ + uNxInX * q.x + uNxInY * q.y);
+  float t = uNxTime, a = atan(d.x, max(-d.z, 1e-3)), y = d.y / max(length(d.xz), 1e-3);
+  float s = fbm(vec2(a * 1.6 + t * 0.05, y * 1.8 - t * 0.09) + 1.3 * fbm2(vec2(a, y) * 1.1 - t * 0.04));
+  vec3 c = inFog(d) * (0.55 + 1.0 * s);
+  c += inGas(0.8) * 0.035 * sq(s) * exp(-sq((y + 0.1) * 1.4));
+  float hex = hexIn(vec2(a, y) * 13.0 + vec2(t * 0.02, 0.0), 0.05), show = smoothstep(0.34, 0.66, fbm2(vec2(a, y) * 2.2 + 5.0 + t * 0.02)); // the light picks out a part of the mesh, now here, now there
+  c *= 1.0 - 0.35 * hex;
+  c += (inGas(0.2) * 0.10 * exp(-sq((y + 0.25) * 2.2)) + lamp(uColB) * 0.022) * hex * show;
+  c += lamp(uColA) * 0.10 * (exp(-sq((a + 0.92) * 13.0)) + 0.5 * exp(-sq((a - 1.02) * 26.0))) * smoothstep(-0.7, 0.3, y); // the lab's window, from in here
+  // as we come through it, the mesh goes past
+  float go = uNxSet.w, near = go * (1.0 - go) * 4.0;
+  c += inGas(0.2) * near * 0.10;
+  gl_FragColor = vec4(max(c, 0.0) * uNxRoom, 1.0) * smoothstep(0.0, 1.0, go);
+}`;
+const SMOKE_VS = INSIDE + /* glsl */ `
+attribute float aOne;
+varying vec2 vQ;
+flatout vec3 vS;
+void main() {
+  float s = h11(aOne * 3.7 + 0.3), z = mod(aOne / 6.0 * DEEP + inGone() * 1.25, DEEP) - DEEP + 2.0;
+  vQ = uv;
+  float side = mod(aOne, 2.0) < 0.5 ? -1.0 : 1.0, a = side * (0.35 + 0.3 * s), c = cos(a), n = sin(a);
+  vec2 q = position.xy * vec2(17.0, 8.5) * (0.8 + 0.5 * s);
+  vec3 p = vec3(q.x * c, q.y, -q.x * n) + vec3(side * (6.5 + 4.5 * s), 1.4 + 5.0 * (s - 0.45) + 0.6 * sin(uNxTime * 0.3 + aOne), z);
+  p.y += 0.8 * sin(q.x * 0.35 + uNxTime * 0.5 + aOne * 2.0); p.z += 1.2 * sin(q.x * 0.28 + uNxTime * 0.4 + aOne);
+  vS = vec3(aOne, smoothstep(-0.5, -9.0, z) * smoothstep(-DEEP + 2.0, -DEEP + 20.0, z), s);
+  gl_Position = inClip(p);
+}`;
+const SMOKE_FS = INSIDE + /* glsl */ `
+varying vec2 vQ;
+flatout vec3 vS;
+void main() {
+  float t = uNxTime;
+  // the writing curls and thins like smoke
+  if (vS.y * uNxSet.w <= 0.003) discard;
+  vec2 w = vec2(fbm2(vQ * vec2(5.0, 3.0) + t * 0.16 + vS.x * 3.0), fbm2(vQ * vec2(5.0, 3.0) - t * 0.13 + vS.x * 5.0 + 9.0)) - 0.5;
+  vec2 q = vQ + w * vec2(0.05, 0.17);
+  vec3 s = textureLod(uSheet, q, 0.0).rgb;
+  float thin = smoothstep(0.32, 0.74, fbm2(vQ * vec2(3.0, 2.0) + vec2(t * 0.07, vS.x * 7.0)));
+  float e = smoothstep(0.0, 0.18, vQ.x) * smoothstep(1.0, 0.82, vQ.x) * smoothstep(0.0, 0.12, vQ.y) * smoothstep(1.0, 0.88, vQ.y);
+  vec3 ink = mix(lamp(uColB), lamp(uColA), vS.z);
+  gl_FragColor = vec4(ink * (s.r * 0.34 + s.g * 0.20 + s.b * 0.20) * thin * e * vS.y * uNxSet.w * uNxRoom * (0.85 + 0.6 * uNxIn.w), 1.0);
+}`;
+const ION_VS = INSIDE + /* glsl */ `
+attribute vec4 aSeed;
+varying vec2 vQ;
+flatout vec3 vC;
+void main() {
+  float z = mod(aSeed.z * DEEP + inGone(), DEEP) - DEEP + 2.0, t = uNxTime;
+  vec3 p = vec3((aSeed.x - 0.5) * 34.0 + sin(t * 0.4 + aSeed.w * 40.0) * 0.6, fract(aSeed.y + t * (0.010 + 0.014 * aSeed.w)) * 20.0 - 7.5, z);
+  float h = fract(aSeed.y + t * (0.010 + 0.014 * aSeed.w)), round1 = smoothstep(0.0, 0.06, h) * smoothstep(1.0, 0.94, h) * smoothstep(-DEEP + 2.0, -DEEP + 14.0, z); // it comes round unseen
+  float dist = length(p - uNxInEye), r = max(0.018 + 0.05 * aSeed.w * aSeed.w, dist * 0.0011);
+  vec4 c = inClip(p);
+  c.xy += position.xy * r * vec2(uNxInCam[0][0] == 0.0 ? 1.0 : length(vec3(uNxInCam[0][0], uNxInCam[1][0], uNxInCam[2][0])), length(vec3(uNxInCam[0][1], uNxInCam[1][1], uNxInCam[2][1])));
+  vQ = position.xy;
+  vC = mix(inGas(aSeed.x), hotOf(inGas(0.2)), 0.4) * (0.5 + 0.5 * sin(t * (1.0 + aSeed.w * 2.0) + aSeed.y * 60.0)) * inDim(dist) * smoothstep(1.0, 4.0, dist) * round1 * uNxSet.w * uNxRoom * 0.9;
+  gl_Position = c;
+  if (z > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const ION_FS = /* glsl */ `
+varying vec2 vQ;
+flat varying vec3 vC;
+void main() { gl_FragColor = vec4(vC * exp(-dot(vQ, vQ) * 4.0) * smoothstep(1.0, 0.6, length(vQ)), 1.0); }`;
+
+/** The hit: one flash out of the five tubes. */
+const FLASH_FS = MESH + /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vec2 q = (vUv - vec2(0.5, 0.20)) * vec2(1.0, 1.5);
+  float d = dot(q, q);
+  gl_FragColor = vec4(mix(NEON, vec3(1.0, 0.90, 0.76), 0.5 * uNxFlash) * uNxFlash * (0.035 + 0.95 * exp(-d * 8.0)), 1.0);
+}`;
+const SCREEN_VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+
+// ---- The far picture (the kit's Image pass): the board, the sky, the letters burning in it ----
+
+/** Pass D: the decoded handwriting as a sheet. r the ink, g a near glow, b a wide one. Drawn while it is decoded, then kept. */
+const SHEET = /* glsl */ `
+float inkAt(vec2 u) {
+  const vec2 size = vec2(1024.0, 512.0);
+  vec2 p = clamp(vec2(u.x, 1.0 - u.y) * size, vec2(0.5), size - 0.5), st = p / 512.0 - 1.0;
+  float y = textureLod(iChannel0, vec3(1.0, -st.y, -st.x), 0.0).r;
+  return clamp((y + 128.0) / 255.0, 0.0, 1.0);
+}
+void mainImage(out vec4 o, in vec2 fc) {
+  if (iFrame > 24) discard; // it does not change any more: what is there stays
+  o = vec4(0.0);
+  if (iFrame < 19) return;
+  vec2 u = fc / iResolution.xy;
+  float g = 0.0, b = 0.0;
+  for (int k = 0; k < 12; k++) {
+    float a = float(k) * 0.5235988;
+    vec2 d = vec2(cos(a), 2.0 * sin(a)) / 1024.0;
+    g += inkAt(u + d * 2.5) + inkAt(u + d * 5.0);
+    b += inkAt(u + d * 9.0) + inkAt(u + d * 16.0);
+  }
+  o = vec4(inkAt(u), g / 24.0, b / 24.0, 1.0);
+}`;
 
 /** The Image pass (exported for the test that keeps it free of undefined maths). */
-export const IMAGE = String.raw`// Nixie (Aphex) - Image pass.
-// Ported from 'NIXIE' by objreader, shadertoy.com/view/NfSyWz (Nixie Divergence Meter).
-// Aphex changes, marked "Aphex:" below: five tubes whose cathodes are the logo's letters
-// (from the logo's distance field), the page's beat clock in place of the microphone pass
-// (Buffer C), a decimal point that steps with the beat, the palette in the world around the
-// tubes, and extra eye candy (light sweep, dust, deep bokeh).
-// iChannel0 = Cube A (Wavelet2GLSL equations picture)
-
-// Aphex: the uNx* uniforms are declared in Common; aphex* are the kit's page values.
-
-#define NT 5.0
-#define GLOW_GAIN 1.4   // audio glow gain: higher = tubes reach full brightness on quieter music
-// ---- brightness swing: LOW = level in silence, SWING = extra at full volume ----
-#define TUBE_LOW    0.85    // tubes + digits
-#define TUBE_SWING  0.35
-#define FLICKER     0.08    // neon flicker strength at full volume
-#define BLOOM_LOW   0.75    // glow spilling out of the bulbs
-#define BLOOM_SWING 0.6
-#define EQ_LOW      0.8     // equations
-#define EQ_SWING    0.5
-// ---- bulb 3D look ----
-#define BULB_REFRACT 0.0    // glass refraction: content squeezed toward the sides (0 = off, as in the clip)
-#define BULB_CURVE   0.05   // horizontal lines bow into arcs, cylinder seen slightly from above
-#define BULB_SHADE   0.85   // darkening toward the sides of the bulb
-#define BULB_RIMS    1.0    // elliptical rims and anode ring, tube seen slightly from above
-#define BULB_STEM    1.0    // metal support structure visible below the digit
-#define BASE_CURVE   0.06   // bottom of the tube seen from above: elliptical, lowest at the centre
-#define GLASS_EDGE   0.35   // strength of the glass outline (1 = previous look, 0 = invisible)
-
-float hash11(float n){ return fract(sin(n*127.1)*43758.5453); }
-float hash21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-// Aphex: x*x in place of the original's nxSq(x): pow of a negative base is undefined in GLSL and gives
-// NaN on some GPUs (Direct3D), which the page's bloom would spread into a black blot
-float nxSq(float x){ return x*x; }
-
-float sdSeg(vec2 p, vec2 a, vec2 b){
-    vec2 pa=p-a, ba=b-a;
-    float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0);
-    return length(pa-ba*h);
+export const IMAGE = /* glsl */ `
+// iChannel0 = the sheet of equations (pass D)
+vec3 toPage(vec3 x) { // light to display values: the kit turns them back into the same light
+  x = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  return mix(x * 12.92, 1.055 * pow(max(x, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, x));
 }
-// arc from angle a0 to a1 (radians, a1>a0), ellipse radii r
-float gCut=1e5;   // arcs farther than this are skipped (cheap pass for the unlit digits)
-float sdArc(vec2 p, vec2 c, vec2 r, float a0, float a1){
-    vec2 bb=max(abs(p-c)-r,0.0);                    // outside the arc's box by more than gCut: skip
-    if(dot(bb,bb)>gCut*gCut) return 1e5;
-    float d=1e5;
-    float da=(a1-a0)/28.0;
-    float cd=cos(da), sd=sin(da);
-    vec2 cs=vec2(cos(a0),sin(a0));
-    vec2 q0=c+r*cs;
-    for(int i=1;i<=28;i++){
-        cs=vec2(cs.x*cd-cs.y*sd, cs.x*sd+cs.y*cd);  // rotate instead of cos/sin per segment
-        vec2 q1=c+r*cs;
-        d=min(d,sdSeg(p,q0,q1));
-        q0=q1;
-    }
-    return d;
-}
-const float PI=3.14159265;
+float sheetOn() { return clamp(float(iFrame - 20) / 24.0, 0.0, 1.0); }
 
-// digit strokes in box x[-0.5,0.5] y[-1,1]
-float digit(vec2 p, int n){
-    float d=1e5;
-    if(n==0){ d=sdArc(p,vec2(0),vec2(0.48,0.98),0.0,2.0*PI); }
-    else if(n==1){ d=sdSeg(p,vec2(0.0,-1.0),vec2(0.0,1.0)); d=min(d,sdSeg(p,vec2(0.0,1.0),vec2(-0.18,0.78))); }
-    else if(n==2){ d=sdArc(p,vec2(0.0,0.5),vec2(0.46,0.48),-0.6,PI);
-                   d=min(d,sdSeg(p,vec2(0.38,0.22),vec2(-0.48,-1.0)));
-                   d=min(d,sdSeg(p,vec2(-0.48,-1.0),vec2(0.5,-1.0))); }
-    else if(n==3){ d=sdSeg(p,vec2(-0.46,1.0),vec2(0.46,1.0));
-                   d=min(d,sdSeg(p,vec2(0.46,1.0),vec2(-0.05,0.12)));
-                   d=min(d,sdArc(p,vec2(0.0,-0.44),vec2(0.48,0.56),-PI*0.85,PI*0.62)); }
-    else if(n==4){ d=sdSeg(p,vec2(0.22,1.0),vec2(-0.5,-0.4));
-                   d=min(d,sdSeg(p,vec2(-0.5,-0.4),vec2(0.5,-0.4)));
-                   d=min(d,sdSeg(p,vec2(0.22,1.0),vec2(0.22,-1.0))); }
-    else if(n==5){ d=sdSeg(p,vec2(0.44,1.0),vec2(-0.38,1.0));
-                   d=min(d,sdSeg(p,vec2(-0.38,1.0),vec2(-0.44,0.08)));
-                   d=min(d,sdArc(p,vec2(0.0,-0.44),vec2(0.48,0.56),-PI*0.85,PI*0.75)); }
-    else if(n==6){ d=sdArc(p,vec2(0.0,-0.46),vec2(0.48,0.54),0.0,2.0*PI);
-                   d=min(d,sdArc(p,vec2(0.48,-0.46),vec2(0.96,1.46),PI*0.5,PI*0.97)); }
-    else if(n==7){ d=sdSeg(p,vec2(-0.48,1.0),vec2(0.48,1.0));
-                   d=min(d,sdSeg(p,vec2(0.48,1.0),vec2(-0.18,-1.0))); }
-    else if(n==8){ d=sdArc(p,vec2(0.0,0.52),vec2(0.38,0.46),0.0,2.0*PI);
-                   d=min(d,sdArc(p,vec2(0.0,-0.46),vec2(0.48,0.54),0.0,2.0*PI)); }
-    else if(n==9){ d=sdArc(p,vec2(0.0,0.46),vec2(0.48,0.54),0.0,2.0*PI);
-                   d=min(d,sdArc(p,vec2(-0.48,0.46),vec2(0.96,1.46),-PI*0.5,-PI*0.03)); }
-    return d;
+// ---- the board behind the bench: what was worked out, wiped and worked out again ----
+vec3 boardAt(vec3 ro, vec3 rd) {
+  if (rd.z > -0.01) return vec3(0.0);
+  vec2 q = (ro + rd * ((WALL - ro.z) / rd.z)).xy;
+  vec2 b = q - vec2(0.0, 7.6);          // from the board's middle: it is 38 wide and 11.4 tall
+  vec2 e = abs(b) - vec2(19.0, 5.7);
+  float in1 = smoothstep(0.04, -0.04, max(e.x, e.y));
+  // light on it: from the five, and a lamp on the board's top edge
+  float warm = 0.0;
+  for (int i = 0; i < 5; i++) { vec2 d = q - vec2((float(i) - 2.0) * uNxHero.x, uNxHero.y + 2.4); warm += uNxPow[i] * (0.55 + 0.6 * uNxLvl) / (1.0 + dot(d, d) * 0.045); }
+  vec3 light = NEON * warm * 0.24;
+  float lampAt = 0.0;
+  for (int i = 0; i < 3; i++) { vec2 d = q - vec2((float(i) - 1.0) * 12.5, 14.2); lampAt += exp(-sq(d.x / max(2.2 - d.y * 0.75, 0.1)) * 1.1) * exp(d.y * 0.16) * step(d.y, 0.0); }
+  light += mix(vec3(1.0), lamp(aphexColB), 0.75) * (0.035 + 0.20 * lampAt);
+  float dusty = fbm(q * vec2(0.45, 0.22) + 3.0) * 0.7 + 0.3 * fbm(q * vec2(3.0, 0.8));
+  vec3 slate = mix(vec3(0.050, 0.062, 0.062), lamp(aphexColC) * 0.09 + 0.02, 0.45) * (0.7 + 0.9 * dusty);
+  // chalk: the lines of the sheet, some large, some small, broken by the grain of the board
+  float grain = 0.55 + 0.45 * vn(q * 46.0);
+  vec2 u1 = vec2(b.x / 27.0 + 0.5, b.y / 13.0 + 0.5), u2 = vec2(b.x / 15.5 + 0.13, b.y / 7.6 + 0.22);
+  float line = floor((1.0 - clamp(u1.y, 0.0, 0.999)) * 6.0), done = uNxWork * 7.2; // line by line, from the top
+  float ink = texture(iChannel0, vec2(fract(u1.x), clamp(u1.y, 0.0, 1.0))).r * step(abs(u1.x - 0.5), 0.5) * smoothstep(0.0, 0.03, done - line - clamp(u1.x, 0.0, 1.0));
+  float small = texture(iChannel0, vec2(fract(u2.x), fract(u2.y))).r * smoothstep(0.35, 0.65, vn(q * 0.23 + 11.0)) * smoothstep(0.0, 0.06, uNxWork * 1.1 - fract(b.x / 38.0 + 0.5));
+  float old = texture(iChannel0, vec2(fract(b.x / 21.0 + 0.4), fract(b.y / 10.0 + 0.55))).b; // wiped, not quite gone
+  float chalk = (max(ink * 0.95, small * 0.6) * grain + old * 0.22) * sheetOn();
+  vec3 c = (slate + mix(vec3(0.75), lamp(aphexColA), 0.35) * chalk * 0.46) * light * 1.6;
+  // its frame, the ledge, and the dark wall round it
+  float frame = smoothstep(0.55, 0.50, max(e.x, e.y)) * (1.0 - in1);
+  vec3 wood = vec3(0.20, 0.10, 0.05) * (0.6 + 0.8 * vn(q * vec2(0.8, 14.0))) * light * 1.1;
+  float tiles = max(smoothstep(0.96, 0.99, abs(fract(q.x * 0.42) * 2.0 - 1.0)), smoothstep(0.96, 0.99, abs(fract(q.y * 0.42) * 2.0 - 1.0)));
+  vec3 wall = mix(vec3(0.09, 0.09, 0.10), lamp(aphexColC) * 0.10, 0.5) * (0.75 + 0.35 * dusty) * (1.0 - 0.45 * tiles) * light * 1.2;
+  return mix(mix(wall, wood, frame), c, in1);
 }
 
-// Aphex: the logo's letter i as a cathode. q is in logo units around the letter's centre
-// (a letter is 0.35 x 0.4); returns the signed distance to the letter's outline (< 0 inside).
-// The lookup stays inside the texture (uNxLX: each letter's x range, half a texel in from the
-// edges, from NixieDriver): past its edge clamp-to-edge would repeat the border texel and draw a
-// bright flag out of the A's foot and the X's tips; the length() term carries the rest.
-float letterSd(vec2 q, int i){
-    vec2 qc=vec2(clamp(q.x,uNxLX[2*i],uNxLX[2*i+1]), clamp(q.y,-0.235,0.235));
-    vec2 uv=vec2((uNxLC[i]+qc.x)*0.5+0.5, qc.y*2.0+0.5);
-    return (texture(aphexSdfTex,uv).r-0.5)*0.25+length(q-qc);
+// ---- the sky ----
+vec3 starsAt(vec2 p, float n, float t) {
+  vec3 c = vec3(0.0);
+  for (int k = 0; k < 3; k++) {
+    float fk = float(k), sc = n * (1.0 + fk * 0.9);
+    vec2 q = p * sc + fk * 17.3, id = floor(q), f = fract(q) - 0.5;
+    float h = h21(id + fk * 5.1), r = h21(id + 9.7);
+    vec2 o = (vec2(h21(id + 2.3), h21(id + 4.9)) - 0.5) * 0.8;
+    float d = length(f - o), big = pow(max(r, 0.0), 9.0), w = 1.6 * sc * uNxPx;
+    float s = smoothstep(0.016 + 0.014 * r + 0.045 * big + w, 0.0, d) * min(1.0, 0.05 / max(w, 1e-4));
+    float tw = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * h) + h * 60.0);
+    c += mix(vec3(1.0), lamp(h < 0.5 ? aphexColB : aphexColA), 0.55) * (s * (0.22 + 0.5 * r * r + 2.6 * big) + big * exp(-d * 16.0) * 0.4) * step(0.66, h) * tw;
+  }
+  return c;
+}
+vec3 skyAt(vec3 rd, float world, float stars) {
+  vec2 p = rd.xy / max(-rd.z, 0.25);
+  float t = uNxTime, up = rd.y;
+  vec3 b = lamp(aphexColB), c = lamp(aphexColC), a = lamp(aphexColA);
+  vec2 q = p * 1.25 + vec2(t * 0.006, 0.0), w = vec2(fbm(q * 1.4 + 2.0), fbm(q * 1.4 + 8.0));
+  float n = fbm(q * 1.6 + 1.9 * w + t * 0.012), m = fbm(q * 3.1 - 1.4 * w - t * 0.01);
+  float cloud = smoothstep(0.42, 0.86, n), vein = smoothstep(0.10, 0.0, abs(m - 0.5)) * cloud;
+  vec3 col = c * 0.010 + (mix(c, b, smoothstep(0.35, 0.75, m)) * cloud * cloud * 0.15 + a * vein * 0.07) * (0.35 + 0.75 * world);
+  float band = exp(-sq((p.y - 0.42 - p.x * 0.30 + 0.10 * (n - 0.5)) * 3.0)); // the milky way over the bench
+  col += (mix(b, vec3(1.0), 0.35) * 0.085 * band * n * (0.5 + m)) * stars;
+  col *= 1.0 - 0.35 * stars * (1.0 - band); // dark over the bench but for the milky way
+  col += starsAt(p, 26.0, t) * (0.55 + 0.75 * band * stars) * (1.0 - 0.7 * cloud * world);
+  col += mix(b, c, 0.4) * exp(-max(up, 0.0) * 13.0) * (0.105 * world + 0.055 * stars) * (0.85 + 0.35 * uNxLvl); // light over the horizon
+  return col * smoothstep(-0.03, 0.01, up);
+}
+// equations wheel round the letters like the stars round the pole
+vec3 wheelAt(vec2 p, float much) {
+  vec2 d = p - vec2(0.0, 0.17);
+  float r = length(d), a = atan(d.y, abs(d.x) < 1e-5 ? 1e-5 : d.x) / 6.2831853;
+  vec3 c = vec3(0.0);
+  for (int k = 0; k < 3; k++) {
+    float fk = float(k), r0 = 0.62 + 0.21 * fk, h = 0.045 + 0.008 * fk;
+    float v = (r - r0) / h;
+    if (abs(v) > 1.0) continue;
+    float row = k == 0 ? 0.850 : k == 1 ? 0.104 : 0.720;
+    vec2 u = vec2(fract(-a * (4.0 + 2.0 * fk) + uNxTime * 0.012 * (k == 1 ? -1.0 : 1.0)), row + v * 0.062);
+    vec3 s = textureLod(iChannel0, u, 0.0).rgb;
+    c += lamp(k == 1 ? aphexColA : aphexColB) * (s.r * 0.55 + s.g * 0.25) * smoothstep(1.0, 0.8, abs(v)) * (1.0 - 0.2 * fk);
+  }
+  return c * much * sheetOn() * smoothstep(0.02, 0.2, p.y);
 }
 
-float wireY(int n){
-    if(n==2||n==9) return 0.46;
-    if(n==3||n==5||n==6) return -0.44;
-    if(n==7) return 0.55;
-    if(n==4) return -0.4;
-    return 0.0;
+// ---- the letters: five cathodes as wide as the sky, on fire ----
+float inkOf(vec2 q) { return smoothstep(0.006, -0.006, aphexLogoDist(q)); }
+vec3 wordAt(vec3 ro, vec3 rd) {
+  if (rd.z > -0.02) return vec3(0.0);
+  float hw = wordPlace().x, fire = uNxFar.z;
+  vec2 mid = vec2(0.0, wordPlace().y), q = ((ro + rd * ((SKY - ro.z) / rd.z)).xy - mid) / hw;
+  if (abs(q.x) > 1.7 || q.y > 1.0 || q.y < -0.75) return vec3(0.0);
+  float pw[5];
+  int ni = 0;
+  float best = 9.0, glow = 0.0, soft = 0.0, all = 1e-4;
+  for (int i = 0; i < 5; i++) {
+    pw[i] = uNxPow[i];
+    float d = abs(q.x - uNxLC[i]);
+    if (d < best) { best = d; ni = i; }
+    vec2 g = (q - vec2(uNxLC[i], 0.0)) * vec2(2.6, 3.2);
+    glow += pw[i] * exp(-dot(g, g));
+    float near = exp(-sq(d * 5.5));
+    soft += pw[i] * near; all += near;
+  }
+  float p = pw[ni], round1 = soft / all, t = uNxTime; // a letter's own power, and what it is between two of them
+  vec3 gas = mix(mix(lamp(aphexColB), lamp(aphexColA), uNxSwap), NEON, uNxWarm), hi = mix(lamp(aphexColA), lamp(aphexColB), uNxSwap), hot = mix(hi, vec3(1.0, 0.95, 0.88), 0.35);
+  float d = aphexLogoDist(q), in1 = smoothstep(0.004, -0.004, d);
+  vec3 c = gas * glow * 0.060;
+  // they are thick: behind the face its sides go back into the sky
+  for (int k = 6; k >= 1; k--) {
+    float z = SKY - float(k) * 2.4;
+    vec2 u = ((ro + rd * ((z - ro.z) / rd.z)).xy - mid) / hw;
+    c = mix(c, mix(gas, lamp(aphexColC), 0.35) * (0.40 - 0.045 * float(k)) * p, inkOf(u) * 0.85);
+  }
+  // flames climb off every edge: how far above the ink are we, and does the fire reach there
+  if (abs(q.x) < 1.12 && q.y > -0.32 && q.y < 0.62) { // no fire reaches further
+    float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
+    float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
+    for (int k = 0; k <= 26; k++) {
+      float fk = float(k) / 26.0;
+      high = min(high, fk + 2.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
+    }
+    float tongue = fbm(vec2(q.x * 24.0 + 9.0 * lean, q.y * 5.0 - t * 3.6)) * 1.05 + 0.75 * sq(vn(vec2(q.x * 9.0 + t * 0.7, t * 1.9))) + 0.02;
+    float fl = smoothstep(0.0, 0.36, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
+    c += (mix(gas, NEON, 0.85) * fl * 0.62 + mix(hi, NEON, 0.75) * sq(fl) * 0.42 + hot * sq(sq(fl)) * 0.16) * round1;
+  }
+  c += aphexLogo(q).y * gas * 0.16 * round1 * (1.0 - in1);
+  // the face: a plate under a mesh, white-hot along its edge
+  float e = abs(d + 0.007), scale = 78.0;
+  vec2 hp = q * scale, r2 = vec2(1.0, 1.7320508), hh = r2 * 0.5, ga = mod(hp, r2) - hh, gb = mod(hp - hh, r2) - hh, gg = abs(dot(ga, ga) < dot(gb, gb) ? ga : gb);
+  float cell = 0.5 - max(dot(gg, vec2(0.5, 0.8660254)), gg.x), w = scale * uNxPx * length(rd) / max(length(uNxCamX) * uNxFar.w, 1e-3);
+  float mesh = mix(smoothstep(0.03, 0.03 + 0.10 + w, cell), 0.8, smoothstep(0.35, 0.9, w));
+  float roil = 0.75 + 0.55 * fbm(vec2(q.x * 7.0, q.y * 7.0 - t * 1.6));
+  vec3 plate = (gas * 0.55 + hi * 0.10) * roil * roil * mix(0.30, 1.0, mesh);
+  vec3 rim = hot * smoothstep(0.010, 0.002, e) * 1.25 + mix(gas, hi, 0.35) * exp(-e * 105.0) * 0.70;
+  c = mix(c, plate * p, in1) + rim * p * smoothstep(0.06, 0.02, d);
+  return c * fire * (0.80 + 0.34 * uNxLvl + 0.45 * uNxFlash);
 }
 
-// audio state, set once in mainImage. Aphex: from the page's beat (no microphone pass)
-float gLvl=0.0, gTrig=-100.0, gSeed=0.0;
-
-// Aphex: which cathode tube i shows: its own letter (10 + i), or scrambling digits
-int tubeDigit(float i, float t){
-    int ii=int(i);
-    float r=uNxRoll[ii];
-    if(r<0.0) return 10+ii;
-    return int(floor(hash11(i*1.7+floor(t*22.0)*0.37+r*3.1)*10.0));
-}
-
-// ellipse ring distance (approx), center c, radii r
-float ring(vec2 p, vec2 c, vec2 r){ vec2 q=(p-c)/r; return abs(length(q)-1.0)*min(r.x,r.y); }
-
-// honeycomb: distance to hex cell edge
-float hexEdge(vec2 p){
-    vec2 r=vec2(1.0,1.7320508), hh=r*0.5;
-    vec2 a=mod(p,r)-hh, b=mod(p-hh,r)-hh;
-    vec2 gv=dot(a,a)<dot(b,b)?a:b;
-    gv=abs(gv);
-    return 0.5-max(dot(gv,vec2(0.5,0.8660254)),gv.x);
-}
-
-float gTw=0.4, gTh=0.74;   // Aphex: slot width and tube height (screen units), set in mainImage
-
-vec3 tube(vec2 uv, float i, float t, out float mask){
-    // uv: x[-1,1] across slot, y[-1,1]; glass envelope narrower than slot
-    float gx=uv.x/0.86;
-    float ax=abs(gx);
-    float domeY=0.66+0.26*sqrt(max(1.0-gx*gx,0.0));
-    // elliptical bottom: every horizontal edge of the base drops by BASE_CURVE at the centre
-    float bz=sqrt(max(1.0-min(ax/1.04,1.0)*min(ax/1.04,1.0),0.0));
-    float yTop=-0.72-BASE_CURVE*bz;                  // glass meets base
-    float yBot=-0.86-BASE_CURVE*bz;                  // bottom edge of the base
-    float inGlass=(1.0-smoothstep(0.98,1.0,ax))*(1.0-smoothstep(domeY-0.01,domeY,uv.y))*step(yTop,uv.y);
-    float inBase=step(yBot,uv.y)*step(uv.y,yTop)*step(ax,1.04);
-    float pinX=abs(fract(gx*5.5+0.5)-0.5);           // Aphex: more pins on the wider tubes
-    float inPins=step(uv.y,yBot)*step(-0.97-BASE_CURVE*bz,uv.y)*step(ax,0.80)*smoothstep(0.10,0.06,pinX);
-    mask=max(max(inGlass,inBase),inPins);
-    if(mask<=0.0) return vec3(0);
-    int n=tubeDigit(i,t);
-    bool lit=true;                                   // Aphex: every tube is lit (no decimal-point tube)
-    float flick=(TUBE_LOW+TUBE_SWING*gLvl)*(1.0-FLICKER*gLvl*hash11(floor(t*30.0)+i));
-    flick*=1.0+0.8*uNxHit[int(i)];                  // Aphex: a tube flashes as its cathode lands
-    float pw=uNxPow[int(i)];                         // Aphex: its power in the show's own exit and entrance (1 at rest)
-    flick*=pw;
-    vec3 neon=vec3(1.0,0.36,0.05);
-    vec3 col=vec3(0.0);
-    if(inPins>0.0 && inGlass<=0.0 && inBase<=0.0){
-        // copper pins
-        float sh=1.0-pinX/0.10;
-        return vec3(0.35,0.20,0.10)*(0.3+0.7*sh);
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+  vec2 p = (2.0 * fragCoord - iResolution.xy) / iResolution.xy;
+  vec3 ray = uNxCamZ + uNxCamX * p.x + uNxCamY * p.y, rd = nrm(ray), ro = uNxCamP, col = vec3(0.0);
+  if (uNxSet.w < 0.995) { // inside the glass nothing of it is seen
+    float world = uNxSet.z, stars = uNxFar.y, sky = max(world, stars);
+    if (uNxFar.x > 0.002) col += boardAt(ro, rd) * uNxFar.x;
+    if (sky > 0.002) {
+      col += skyAt(rd, world, stars) * sky * mix(1.0, uNxRoom, 0.8);
+      col += wheelAt(rd.xy / max(-rd.z, 0.25), max(world * 0.30, stars * 0.10)) * sky * uNxRoom;
     }
-    if(inBase>0.0 && inGlass<=0.0){
-        // dark bakelite base disc with silver top rim
-        float nz=sqrt(max(1.0-min(ax/1.04,1.0)*min(ax/1.04,1.0),0.0));
-        col=vec3(0.05,0.045,0.045)*(0.15+0.85*pow(max(nz,0.0),1.5));
-        col+=vec3(0.10,0.09,0.09)*exp(-nxSq((gx/1.04+0.45)*4.0))*nz;       // soft sheen on the left
-        col+=vec3(0.35,0.33,0.32)*exp(-nxSq((uv.y-yTop+0.005)*50.0))*nz;    // silver top rim, elliptical
-        col+=vec3(0.18,0.17,0.17)*exp(-nxSq((uv.y-yBot-0.005)*60.0))*nz;    // lower edge, elliptical
-        col+=neon*0.05*nz*(lit?1.0:0.4)*pw;
-        return col;
-    }
-    float nz=sqrt(max(1.0-ax*ax,0.0));
-    // seen through the curved glass: refraction squeezes the content toward the sides
-    float rx=mix(gx,asin(clamp(gx*0.97,-1.0,1.0))/0.97,BULB_REFRACT);   // centre unchanged, sides compressed
-    float ux=rx*0.86;                                   // refracted uv.x for everything inside
-    float uy=uv.y+BULB_CURVE*nz;                        // front parts (mesh, cage) bow into arcs
-    float rax=abs(rx);
-    // inside the glass: very dark, warm from the glow
-    col=vec3(0.035,0.030,0.034)*(0.5+0.5*nz);
-    // cage area
-    vec2 dp=vec2(ux/0.66*0.5, (uv.y+BULB_CURVE*0.4*nz-0.02)/0.56);
-    float cage=step(rax,0.80)*step(abs(uy-0.02),0.64);
-    // Aphex: the digit box is drawn at the original's 8-tube proportions, centred in the wider cage
-    vec2 dpd=vec2(dp.x*(gTw/0.4444), dp.y);
-    // unlit cathode stack
-    float du=1e5;
-    gCut=0.03;                                      // unlit digits only need a thin line
-    for(int k=0;k<10;k++){
-        float o=(float(k)-4.5)*0.008;
-        du=min(du,digit(dpd+vec2(o,o*0.5),k));
-    }
-    gCut=1e5;
-    col+=vec3(0.10,0.07,0.05)*smoothstep(0.020,0.0,du)*cage;
-    float glow=0.0;
-    float plateGlow=0.0;
-    if(lit){
-        float d;
-        // Aphex: the tube's own letter, in screen units scaled to logo units: a cathode plate cut to the
-        // logo's shape (so it reads as the solid mark from the back of the room), with the hot wire
-        // running round its edge when it is lit
-        vec2 sp=vec2(dp.x*0.66*gTw, dp.y*0.56*gTh);             // screen units from the cage centre
-        // letter 0.4 logo units tall: by the tube's height, and never wider than 84 % of the cage
-        // (on 16:10 and 4:3 screens the tubes are narrower than at 16:9)
-        float k=0.4/min(0.62*gTh*1.12, 0.84*0.8*gTw/0.875);
-        float ls=letterSd(sp*k*vec2(1.0,1.0)+vec2(0.0,0.0), int(i));
-        float fill=smoothstep(0.004,-0.004,ls);
-        float pf=uNxFill[int(i)];                        // Aphex: the plate's glow (its own exit and entrance; 1 at rest)
-        // Aphex: a cold plate is dark metal: the letter still reads, also behind a digit rolling in front of it
-        // (so the plate never goes off or on in one frame as a roll starts or ends near no power; 0 at rest)
-        col+=vec3(0.075,0.062,0.055)*fill*(1.0-pf);
-        if(n>=10){
-            float lw=abs(ls+0.006)/k/(0.56*gTh);               // back to the digit box's units
-            float body=smoothstep(-0.004,-0.03,ls);
-            d=lw;
-            col+=neon*fill*pf*(0.5+0.2*body)*flick;
-            plateGlow=fill*pf*0.8;
-        } else {
-            d=digit(dpd,n);
-        }
-        glow=exp(-d*5.0)*0.45+exp(-d*12.0)*0.55+exp(-d*28.0)*0.6;
-        glow=max(glow,plateGlow);                        // Aphex: the mesh in front of the plate is lit by it
-        col+=neon*glow*flick;
-        float vy=smoothstep(0.80,0.45,abs(uv.y-0.02));
-        col+=mix(vec3(0.05,0.01,0.0),vec3(0.42,0.15,0.04),pow(max(nz,0.0),2.2))*vy*flick;   // glowing gas fills the bulb
-        // Aphex: the hot wire is the tube's light, laid over the plate as far as the tube has power: a cold tube
-        // shows its dark metal letter and the cathode stack under it, never black (exactly the original at power 1)
-        col=mix(col,vec3(1.0,0.42,0.08)*flick,smoothstep(0.090,0.060,d)*pw);
-        col=mix(col,vec3(1.0,0.74,0.40)*flick,smoothstep(0.055,0.020,d)*pw);
-    }
-    // Aphex: the decimal point, bottom right, lit on its beat
-    if(i<4.0){
-        float dd=length(uv-vec2(0.60,-0.58));
-        float on=1.0-step(0.5,abs(uNxDot-i));
-        col+=neon*exp(-dd*16.0)*(0.15+0.9*on)*flick;
-        col=mix(col,vec3(1.0,0.74,0.40)*(0.25+0.9*on)*pw,smoothstep(0.05,0.03,dd)*pw);
-    }
-    // honeycomb anode mesh in front: dark wires, lit by the glow
-    float he=hexEdge(vec2(ux*gTw*0.5/gTh*0.74,uy*0.74)*34.0);   // Aphex: regular hexagons at any tube width
-    float wire=smoothstep(0.09,0.02,he)*cage;
-    col=mix(col,neon*(0.05+0.45*clamp(glow*pw,0.0,1.0))*(lit?1.0:0.5),wire*0.75);
-    // cage frame
-    float fr=min(abs(rax-0.80),abs(abs(uy-0.02)-0.64));
-    col+=vec3(0.22,0.16,0.12)*smoothstep(0.012,0.0,fr)*step(rax,0.81)*step(abs(uy-0.02),0.65);
-    // metal support structure below the digit: stem block, two posts, mica disc
-    if(uv.y<-0.62 && uv.y>-0.72){
-        float sy=(uv.y+0.67)/0.05;
-        float blk=step(abs(rx),0.30)*step(abs(sy),0.8);                         // stem block
-        float posts=smoothstep(0.05,0.02,abs(abs(rx)-0.55));                     // side posts
-        float disc=exp(-nxSq((uv.y+0.625+BULB_CURVE*0.8*nz)*90.0))*step(rax,0.85);   // mica disc edge
-        vec3 metal=vec3(0.12,0.11,0.10)*(0.4+0.6*nz)+vec3(0.35,0.16,0.05)*0.25*(lit?1.0:0.4)*pw;
-        col=mix(col,metal*0.6,max(blk,posts)*BULB_STEM);
-        col+=vec3(0.55,0.50,0.46)*0.25*exp(-nxSq((rx+0.18)*14.0))*blk*BULB_STEM;  // glint on the block
-        col+=vec3(0.45,0.40,0.36)*disc*0.35*BULB_STEM;
-    }
-    // cylinder shading: darker toward the sides
-    col*=1.0-BULB_SHADE*(1.0-smoothstep(0.0,0.75,nz));
-    // glass envelope: edge outline, fresnel, specular streaks, dome highlight
-    float fres=pow(max(1.0-nz,0.0),3.0);
-    col+=mix(vec3(0.22,0.20,0.22),aphexColA*0.35,0.5)*fres*GLASS_EDGE;   // Aphex: the rim reflects the room's palette
-    col+=vec3(0.45,0.44,0.46)*smoothstep(0.03,0.0,1.0-ax)*step(uv.y,0.66)*GLASS_EDGE;
-    // glass thickness: dark band just inside the outline, thin bright refracted rim
-    col*=1.0-0.55*smoothstep(0.84,0.93,ax)*(1.0-smoothstep(0.96,0.99,ax));
-    col+=vec3(0.30,0.26,0.24)*smoothstep(0.955,0.985,ax)*step(uv.y,0.66)*0.6*GLASS_EDGE;
-    // highlights: sharp streak + broad soft sheen on the left, faint streak on the right
-    col+=vec3(0.60,0.58,0.60)*exp(-nxSq((gx+0.66)*12.0))*0.45*smoothstep(-0.7,-0.3,uv.y)*smoothstep(0.85,0.5,uv.y);
-    col+=vec3(0.55,0.53,0.55)*exp(-nxSq((gx+0.48)*3.5))*0.07*smoothstep(-0.8,-0.2,uv.y)*smoothstep(0.9,0.4,uv.y);
-    col+=vec3(0.40,0.40,0.42)*exp(-nxSq((gx-0.72)*24.0))*0.14;
-    // rims seen slightly from above: top ellipse at the dome base, glowing anode ring, bottom front arc
-    float ey=0.045*BULB_RIMS;
-    float topE=abs(length(vec2(gx,(uv.y-0.66)/max(ey,1e-3)))-1.0);
-    col+=vec3(0.55,0.52,0.50)*smoothstep(0.10,0.0,topE)*0.45*BULB_RIMS*(0.5+0.5*nz)*(0.4+0.6*GLASS_EDGE);
-    float anE=abs(length(vec2(gx/0.55,(uv.y-0.70)/max(ey*0.8,1e-3)))-1.0);
-    col+=neon*(smoothstep(0.14,0.0,anE)*0.9+exp(-anE*6.0)*0.25)*BULB_RIMS*(lit?1.0:0.35)*flick;
-    col+=vec3(0.70,0.66,0.62)*exp(-nxSq((uv.y-yTop-0.012)*110.0))*0.55*BULB_RIMS*(0.3+0.7*nz);   // bottom glass arc
-    float dome=length(vec2(gx,(uv.y-0.66)/0.26));
-    col+=vec3(0.45,0.44,0.46)*smoothstep(0.04,0.0,abs(dome-0.97))*step(0.66,uv.y)*GLASS_EDGE;
-    col+=vec3(0.5,0.5,0.52)*exp(-length(vec2(gx+0.35,(uv.y-0.80)*2.5))*9.0)*0.35*step(0.62,uv.y);
-    // warm reflection of the glow on the glass walls
-    col+=neon*fres*0.35*(lit?1.0:0.35)*pw;
-    // Aphex: a band of palette light sweeping across the glass on the bar
-    if(uNxSweep>=0.0){
-        float sx=(uNxSweep*(NT+1.0)-0.5-i)*2.0-gx*0.6;
-        col+=mix(aphexColA,aphexColB,0.5)*exp(-sx*sx*18.0)*0.35*(0.3+0.7*nz)*step(uv.y,0.9);
-    }
-    return col;
-}
-
-// handwritten equations: Wavelet2GLSL picture decoded in Cube A (iChannel0), grey, 1024x512
-float eqTex(vec2 u){
-    const vec2 size=vec2(1024.,512.);
-    vec2 p=clamp(vec2(u.x,1.0-u.y)*size,vec2(.5),size-.5);
-    vec2 st=p/512.-1.;
-    float y=textureLod(iChannel0,vec3(1.,-st.y,-st.x),0.).r;
-    return clamp((y+128.)/255.,0.,1.);
-}
-
-vec3 eqLayer(vec2 p, float t, float aspect, float sc, float spd, float ox, float oy, float amp){
-    if(iFrame<18) return vec3(0);
-    // Aphex: the picture is decoded again on every visit (the kit starts iFrame at 0): fade it in over 24
-    // frames once it is ready, never a pop in the show's own entrance (exactly 1 from frame 42 on)
-    amp*=min(float(iFrame-18)/24.0,1.0);
-    vec2 u=vec2(p.x/(2.0*aspect)*sc+0.5+ox+t*spd, p.y*0.5*sc+0.5+oy);
-    if(u.y<0.0||u.y>1.0) return vec3(0);
-    u.x=fract(u.x);
-    float v=eqTex(u);
-    // soft glow: two rings of taps
-    float g=0.0;
-    for(int k=0;k<8;k++){
-        float a=float(k)*0.785398;
-        vec2 d=vec2(cos(a),sin(a));
-        g+=eqTex(u+d*vec2(4.0/1024.,4.0/512.));
-        g+=eqTex(u+d*vec2(9.0/1024.,9.0/512.));
-    }
-    g/=16.0;
-    vec3 ink=mix(vec3(1.0,0.30,0.06),aphexColB,0.75);    // Aphex: the ink takes the palette
-    return (ink*v*0.85+vec3(1.0,0.55,0.20)*v*v*0.25+ink*g*0.9)*amp;
-}
-
-// ---- Aphex: eye candy around the original's tubes ----
-float vnoise(vec2 p){
-    vec2 i=floor(p), f=fract(p);
-    f=f*f*(3.0-2.0*f);
-    float a=hash21(i), b=hash21(i+vec2(1,0)), c=hash21(i+vec2(0,1)), d=hash21(i+vec2(1,1));
-    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-}
-float fbm(vec2 p){ float s=0.0, a=0.5; for(int k=0;k<4;k++){ s+=a*vnoise(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; } return s; }
-
-// deep bokeh: three layers of out-of-focus lights far behind the tubes, in the palette
-vec3 bokeh(vec2 p, float t){
-    vec3 c=vec3(0.0);
-    for(int L=0;L<3;L++){
-        float fl=float(L);
-        float sc=1.6+fl*1.1;
-        vec2 q=p*sc+vec2(t*(0.06+0.035*fl)+fl*3.7, fl*5.3+sin(t*0.05+fl)*0.3);
-        vec2 id=floor(q), f=fract(q)-0.5;
-        float h=hash21(id+fl*13.7);
-        vec2 o=(vec2(hash21(id+3.1),hash21(id+5.7))-0.5)*0.45;
-        float d=length(f-o);
-        float r=0.12+0.14*hash21(id+9.3);
-        float disc=smoothstep(r,r-0.025,d)*(0.7+0.3*smoothstep(r-0.06,r-0.01,d));
-        vec3 bc=h<0.25?aphexColA:(h<0.5?aphexColB:(h<0.8?aphexColC:vec3(1.0,0.36,0.06)));
-        float on=step(0.45,hash21(id+fl*2.9));
-        float tw=0.6+0.4*sin(t*1.3+h*40.0);
-        c+=bc*disc*on*tw*(0.22/(1.0+fl*0.7))*(0.75+0.5*aphexBeat);
-    }
-    return c;
-}
-// haze rising behind the tubes: warm near them, the palette above and below
-vec3 haze(vec2 p, float t){
-    float n=fbm(vec2(p.x*1.3,p.y*1.8-t*0.08)+vec2(0.0,fbm(p*0.8+t*0.03)*1.2));
-    // light rising from each tube's anode ring into the haze
-    float tw=min(2.0*(iResolution.x/iResolution.y)/NT,0.78);
-    float cx=(floor(p.x/tw+NT*0.5)+0.5-NT*0.5)*tw;
-    float up=max(p.y-0.55,0.0);
-    float shaft=exp(-nxSq((p.x-cx)/(0.13+up*0.35)))*smoothstep(0.5,0.75,p.y)*exp(-up*1.3)*step(abs(p.x),tw*NT*0.5);
-    shaft*=uNxPow[int(clamp(floor(p.x/tw+NT*0.5),0.0,NT-1.0))];   // Aphex: each tube's shaft goes with its power
-    float band=exp(-nxSq((p.y-0.05)*1.6));
-    vec3 warm=vec3(1.0,0.32,0.05);
-    vec3 cool=mix(aphexColC,aphexColB,0.5+0.5*sin(t*0.07));
-    return mix(cool,warm,band*0.5)*n*n*(0.06+0.05*band)*(0.7+0.4*gLvl)
-          +warm*shaft*(0.03+0.12*n)*(0.5+0.6*gLvl);
-}
-// dust and sparks drifting in front of the tubes, glinting with the highs
-vec3 dust(vec2 p, float t, float tt){
-    vec3 c=vec3(0.0);
-    for(int L=0;L<2;L++){
-        float fl=float(L);
-        float sc=7.0+fl*5.0;
-        vec2 q=p*sc+vec2(t*(0.4+0.3*fl), -tt*(0.12+0.08*fl)+fl*11.0);
-        vec2 id=floor(q), f=fract(q)-0.5;
-        float h=hash21(id+fl*7.7);
-        if(h>0.3) continue;
-        vec2 o=(vec2(hash21(id+1.3),hash21(id+2.9))-0.5)*0.6;
-        o+=0.12*vec2(sin(tt*0.7+h*30.0),cos(tt*0.6+h*20.0));
-        float d=length(f-o);
-        float tw=0.5+0.5*sin(tt*(2.0+h*9.0)+h*50.0);
-        float near=exp(-nxSq(p.y*1.4));
-        vec3 dc=mix(mix(aphexColA,aphexColB,h*5.0),vec3(1.0,0.45,0.12),near*0.8);
-        c+=dc*(smoothstep(0.06,0.0,d)*0.6+exp(-d*14.0)*0.15)*tw*(0.25+0.6*aphexHigh+0.4*aphexBeat);
-    }
-    return c;
-}
-
-// Aphex: ps = screen space (the far layers), pz = the tubes' space (zoomed and panned per phrase)
-vec3 background(vec2 ps, vec2 pz, float t){
-    vec2 p=ps;
-    vec3 col=vec3(0.018,0.008,0.008)*(1.0+1.5*smoothstep(0.2,-1.0,pz.y));
-    col=mix(col,aphexColC*0.03*(1.0+1.5*smoothstep(0.2,-1.0,pz.y)),0.6);   // Aphex: the room takes the palette
-    // Aphex: a soft backlight behind the row, in the palette, so the glass reads against it
-    col+=mix(aphexColB,aphexColC,0.4)*0.06*exp(-pz.y*pz.y*2.5-pz.x*pz.x*0.25)*(0.8+0.3*gLvl)*uNxRoom;
-    // rotating clock-like rings (bottom right corner)
-    vec2 c=p-vec2(0.9,-0.45);
-    float r=length(c);
-    float a=atan(c.y,abs(c.x)<1e-6?1e-6:c.x);    // Aphex: atan is undefined where x and y are both 0
-    for(int k=0;k<6;k++){
-        float rr=0.25+float(k)*0.16;
-        float seg=step(0.5,fract(a/(2.0*PI)*float(3+k)+t*0.05*(k%2==0?1.0:-1.0)));
-        col+=mix(vec3(0.9,0.25,0.04),aphexColB,0.6)*exp(-abs(r-rr)*160.0)*0.05*seg;
-    }
-    // drifting horizontal streaks (binary bands)
-    float band=exp(-nxSq((p.y+0.72)*9.0));
-    float bits=step(0.5,hash21(vec2(floor((p.x+t*0.15)*40.0),3.0)));
-    col+=mix(vec3(0.35,0.12,0.04),aphexColA*0.4,0.5)*band*bits*0.03;
-    float band2=exp(-nxSq((p.y-0.78)*10.0));
-    float bits2=step(0.5,hash21(vec2(floor((p.x-t*0.1)*36.0),7.0)));
-    col+=mix(vec3(0.3,0.1,0.03),aphexColA*0.4,0.5)*band2*bits2*0.02;
-    col+=bokeh(mix(ps,pz,0.3),t)*smoothstep(-0.74,-0.6,pz.y);   // Aphex: deep, so it barely moves with the framing
-    if(pz.y<-0.72){                                              // Aphex: and the glossy floor reflects it
-        vec2 pm=vec2(pz.x,-1.44-pz.y);
-        col+=bokeh(mix(vec2(ps.x,pm.y),pm,0.3),t)*0.3*exp((pz.y+0.72)*1.5);
-    }
-    col+=haze(pz,t);          // Aphex
-    return col;
-}
-
-void mainImage(out vec4 fragColor, in vec2 fragCoord){
-    vec2 p=(2.0*fragCoord-iResolution.xy)/iResolution.y;
-    float t=iTime;
-    float tb=uNxTime;                      // Aphex: the background layers travel with the music
-    // slow camera drift
-    p+=vec2(sin(t*0.13)*0.03,cos(t*0.11)*0.02);
-    p*=1.0+0.02*sin(t*0.2);
-    vec2 ps=p;                             // Aphex: screen space for the far and near layers
-    p=p/uNxZoom+uNxCam;                    // Aphex: framing per phrase
-    // Aphex: the page's beat in place of Buffer C
-    gLvl=clamp(uNxLvl*GLOW_GAIN,0.0,1.0);
-    float aspect=iResolution.x/iResolution.y;
-    vec3 col=background(ps,p,tb);
-    col+=eqLayer(ps+uNxCam*0.25,tb,aspect,1.25,0.006,0.31,0.0,0.22*(EQ_LOW+EQ_SWING*gLvl));   // far layer, behind the tubes
-    float tw=(2.0*aspect*1.0)/NT;
-    tw=min(tw,0.78);                      // Aphex: tubes keep their shape on very wide screens
-    float th=0.74;
-    gTw=tw; gTh=th;
-    float x0=-tw*NT*0.5;                  // Aphex: the row is centred
-    float fx=(p.x-x0)/tw;
-    float i=floor(fx);
-    if(i>=0.0 && i<NT){
-        vec2 uv=vec2((fract(fx)-0.5)*2.0, (p.y-0.02)/th);
-        float m;
-        vec3 tc=tube(uv,i,t,m);
-        col=mix(col,tc,m);
-    }
-    // glow spilling out of the bulbs
-    {
-        float fxb=(p.x-x0)/tw; float ib=floor(fxb);
-        float bl=0.0;
-        for(int k=-1;k<=1;k++){
-            float j=ib+float(k);
-            if(j<0.0||j>=NT) continue;
-            float cxk=x0+(j+0.5)*tw;
-            vec2 q=vec2((p.x-cxk)/(tw*0.5),(p.y-0.02)/(th*0.75));
-            float a=uNxPow[int(j)];                    // Aphex: each tube's spill goes with its power (1 at rest)
-            bl+=a*exp(-dot(q,q)*1.2);
-        }
-        col+=vec3(1.0,0.32,0.04)*bl*0.10*(BLOOM_LOW+BLOOM_SWING*gLvl+0.4*uNxFlare);
-    }
-    // floor reflection
-    if(p.y<-th+0.02){
-        vec2 q=vec2(p.x,-2.0*th+0.04-p.y);
-        float fx2=(q.x-x0)/tw; float i2=floor(fx2);
-        if(i2>=0.0&&i2<NT){
-            float m2; vec3 r=tube(vec2((fract(fx2)-0.5)*2.0,(q.y-0.02)/th),i2,t,m2);
-            col+=r*m2*0.30*exp(-(-th+0.02-p.y)*1.1);        // Aphex: a glossier floor that reaches the screen's bottom in the wide framings (was 0.18, cut at y = -1)
-        }
-        // Aphex: the floor catches the palette and the tubes' warm light along the base line
-        float fy=-th+0.02-p.y;
-        col+=mix(aphexColB,aphexColC,0.5)*0.07*exp(-fy*5.0)*(0.8+0.4*gLvl);
-        col+=vec3(1.0,0.32,0.05)*0.10*exp(-fy*12.0)*(0.5+0.5*gLvl)*uNxRoom;
-    }
-    col+=eqLayer(ps,tb,aspect,0.92,-0.010,0.0,0.0,0.75*(EQ_LOW+EQ_SWING*gLvl));   // near layer, in front
-    col+=dust(mix(ps,p,1.3),tb,t);        // Aphex: dust is nearest, so it moves most with the framing
-    // vignette (Aphex: no grain of its own: the page's film grain keeps black black)
-    vec2 v=fragCoord/iResolution.xy;
-    col*=0.35+0.65*pow(max(16.0*v.x*v.y*(1.0-v.x)*(1.0-v.y),0.0),0.25);
-    col=clamp(col,0.0,1.0);
-    fragColor=vec4(col,1.0);
+    if (uNxFar.z > 0.002) { vec3 w = wordAt(ro, rd); col = col * (1.0 - min(1.0, max(w.r, max(w.g, w.b)))) + w; }
+  }
+  fragColor = vec4(toPage(max(col, 0.0)), 1.0);
 }
 `;
+
+// ---- The shapes of the numbers ----
+
+type Line = Array<[number, number]>;
+/** An arc of an ellipse as a line: centre, radii, from angle a0 to a1. */
+function arc(cx: number, cy: number, rx: number, ry: number, a0: number, a1: number): Line {
+  const out: Line = [], n = 44;
+  for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
+  return out;
+}
+const TURN = 2 * Math.PI;
+/** The ten digits as bent wire, in a box x -0.5..0.5, y -1..1 (the strokes of the scene this one grew from). */
+export const DIGITS: Line[][] = [
+  [arc(0, 0, 0.48, 0.98, 0, TURN)],
+  [[[-0.18, 0.78], [0, 1], [0, -1]]],
+  [arc(0, 0.5, 0.46, 0.48, Math.PI, -0.6).concat([[-0.48, -1], [0.5, -1]])],
+  [[[-0.46, 1], [0.46, 1], [-0.05, 0.12]], arc(0, -0.44, 0.48, 0.56, Math.PI * 0.62, -Math.PI * 0.85)],
+  [[[0.22, -1], [0.22, 1], [-0.5, -0.4], [0.5, -0.4]]],
+  [[[0.44, 1], [-0.38, 1], [-0.44, 0.08]], arc(0, -0.44, 0.48, 0.56, Math.PI * 0.75, -Math.PI * 0.85)],
+  [arc(0, -0.46, 0.48, 0.54, 0, TURN), arc(0.48, -0.46, 0.96, 1.46, Math.PI * 0.5, Math.PI * 0.97)],
+  [[[-0.48, 1], [0.48, 1], [-0.18, -1]]],
+  [arc(0, 0.52, 0.38, 0.46, 0, TURN), arc(0, -0.46, 0.48, 0.54, 0, TURN)],
+  [arc(0, 0.46, 0.48, 0.54, 0, TURN), arc(-0.48, 0.46, 0.96, 1.46, -Math.PI * 0.5, -Math.PI * 0.03)],
+];
+/** The logo's letters as bent wire round their outlines, 2 tall like the digits. */
+const LETTER_WIRES: Line[][] = LETTERS.map(function (polys, i) {
+  const cx = 600 + LETTER_CENTERS[i] * 1200 / LOGO_WIDTH;
+  return polys.map(function (p) {
+    const l: Line = p.map(function (v) { return [(v[0] - cx) / 120, (150 - v[1]) / 120] as [number, number]; });
+    l.push(l[0]);
+    return l;
+  });
+});
+
+/** How far (x, y) is from a set of lines. */
+function lineDist(lines: Line[], x: number, y: number): number {
+  let best = 1e9;
+  for (let l = 0; l < lines.length; l++) {
+    const p = lines[l];
+    for (let i = 1; i < p.length; i++) {
+      const ax = p[i - 1][0], ay = p[i - 1][1], dx = p[i][0] - ax, dy = p[i][1] - ay;
+      const t = clamp01(((x - ax) * dx + (y - ay) * dy) / Math.max(1e-12, dx * dx + dy * dy));
+      const ex = ax + dx * t - x, ey = ay + dy * t - y, d = ex * ex + ey * ey;
+      if (d < best) best = d;
+    }
+  }
+  return Math.sqrt(best);
+}
+/** The digits as distances: ten cells side by side, each x -0.8..0.8, y -1.3..1.3. */
+function digitTexture(): THREE.DataTexture {
+  const w = 80, h = 130, data = new Uint16Array(w * 10 * h);
+  for (let n = 0; n < 10; n++) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const d = lineDist(DIGITS[n], ((i + 0.5) / w - 0.5) * 1.6, ((j + 0.5) / h - 0.5) * 2.6);
+    data[j * w * 10 + n * w + i] = THREE.DataUtils.toHalfFloat(d);
+  }
+  const t = new THREE.DataTexture(data, w * 10, h, THREE.RedFormat, THREE.HalfFloatType);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Bent wire: a round tube of radius r along each line (all in the plane z = 0). */
+function wireGeometry(lines: Line[], r: number, sides: number): THREE.BufferGeometry {
+  const pos: number[] = [], nor: number[] = [], idx: number[] = [];
+  lines.forEach(function (p) {
+    const closed = Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 1e-6;
+    const base = pos.length / 3, n = p.length;
+    const dir = function (i: number): [number, number] { const a = p[i], b = p[i + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+    for (let i = 0; i < n; i++) {
+      const d0 = i > 0 ? dir(i - 1) : closed ? dir(n - 2) : dir(0), d1 = i < n - 1 ? dir(i) : closed ? dir(0) : dir(n - 2);
+      let nx = -(d0[1] + d1[1]), ny = d0[0] + d1[0];
+      const l = Math.hypot(nx, ny) || 1;
+      nx /= l; ny /= l;
+      const wide = Math.min(2.5, 1 / Math.max(0.3, -d0[1] * nx + d0[0] * ny)); // a corner is mitred
+      for (let k = 0; k < sides; k++) {
+        const a = k / sides * TURN, c = Math.cos(a), s = Math.sin(a);
+        pos.push(p[i][0] + nx * c * r * wide, p[i][1] + ny * c * r * wide, s * r);
+        nor.push(nx * c, ny * c, s);
+      }
+    }
+    for (let i = 0; i + 1 < n; i++) for (let k = 0; k < sides; k++) {
+      const a = base + i * sides + k, b = base + i * sides + (k + 1) % sides, c = a + sides, d = b + sides;
+      idx.push(a, b, c, b, d, c);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** Numbers that look random and are the same on every visit. */
+function dice(seed: number): () => number {
+  let s = seed >>> 0;
+  return function () {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** `g` drawn once for each row of the attributes given. */
+function many(g: THREE.BufferGeometry, rows: { [name: string]: [Float32Array, number] }): THREE.InstancedBufferGeometry {
+  const o = new THREE.InstancedBufferGeometry();
+  if (g.index) o.setIndex(g.index);
+  Object.keys(g.attributes).forEach(function (k) { o.setAttribute(k, g.getAttribute(k)); });
+  let n = 0;
+  Object.keys(rows).forEach(function (k) { const a = new THREE.InstancedBufferAttribute(rows[k][0], rows[k][1]); o.setAttribute(k, a); n = a.count; });
+  o.instanceCount = n;
+  return o;
+}
+
+/** The cylinder a tube is traced in. */
+function tubeBox(sides: number): THREE.BufferGeometry {
+  const r = 1.07 / Math.cos(Math.PI / sides);
+  return new THREE.CylinderGeometry(r, r, 4.05, sides, 1).translate(0, 1.98, 0);
+}
+
+/** Everything that stands on the bench, as one mesh. */
+function bench(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  /** `loc`: the part's own coordinates times this (the screen, the dial), in place of its place in the room. */
+  const add = function (g0: THREE.BufferGeometry, mat: number, id: number, m: THREE.Matrix4, loc?: number): void {
+    const g = g0.index ? g0.toNonIndexed() : g0, n = g.getAttribute('position').count;
+    Object.keys(g.attributes).forEach(function (k) { if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); });
+    const own = loc ? (g.getAttribute('position').clone() as THREE.BufferAttribute) : null;
+    g.applyMatrix4(m);
+    const at = own || (g.getAttribute('position').clone() as THREE.BufferAttribute);
+    if (loc) for (let i = 0; i < at.count; i++) at.setXYZ(i, at.getX(i) * loc, at.getY(i) * loc, at.getZ(i) * loc);
+    g.setAttribute('aLoc', at);
+    const a = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { a[i * 2] = mat; a[i * 2 + 1] = id; }
+    g.setAttribute('aMat', new THREE.BufferAttribute(a, 2));
+    parts.push(g);
+  };
+  const at = function (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 {
+    return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
+  };
+  const box = function (w: number, h: number, d: number, r: number): THREE.BufferGeometry { return new RoundedBoxGeometry(w, h, d, 4, r); };
+  const Q = Math.PI / 2;
+  // the box the five stand on
+  add(box(13.8, 0.86, 3.3, 0.13), MAT.wood, 0, at(0, 0.45, 0));
+  add(box(13.3, 0.10, 2.8, 0.04), MAT.metal, 0, at(0, 0.90, 0));
+  add(box(12.9, 0.56, 0.10, 0.04), MAT.metal, 0, at(0, 0.46, 1.65));
+  for (let i = 0; i < 5; i++) {
+    const x = (i - 2) * HX;
+    add(new THREE.TorusGeometry(1.12, 0.075, 10, 48), MAT.socket, 0, at(x, 0.97, 0, Q));
+    for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), MAT.brass, 0, at(x + Math.cos(Q * k + Q / 2) * 1.52, 0.965, Math.sin(Q * k + Q / 2) * 1.28));
+  }
+  for (let k = 0; k < 4; k++) {
+    const x = -5.9 + k * 0.46;
+    add(new THREE.SphereGeometry(0.125, 18, 12), MAT.lamp, k, at(x, 0.48, 1.70));
+    add(new THREE.TorusGeometry(0.15, 0.028, 8, 28), MAT.brass, 0, at(x, 0.48, 1.71));
+  }
+  const sx = HX * 2.02;
+  add(new THREE.SphereGeometry(0.14, 18, 12), MAT.lamp, 4, at(sx + 0.72, 0.50, 1.70));
+  add(new THREE.TorusGeometry(0.17, 0.03, 8, 28), MAT.brass, 0, at(sx + 0.72, 0.50, 1.71));
+  add(box(0.42, 0.50, 0.05, 0.02), MAT.brass, 0, at(sx, 0.5, 1.71));
+  add(new THREE.CylinderGeometry(0.15, 0.17, 0.12, 6), MAT.lever, 1, at(sx, 0.5, 1.77, Q));
+  add(new THREE.CylinderGeometry(0.075, 0.045, 0.46, 14), MAT.lever, 0, at(sx, 0.5, 1.90, Q));
+  add(new THREE.SphereGeometry(0.10, 16, 12), MAT.lever, 0, at(sx, 0.5, 2.14));
+  for (let k = 0; k < 3; k++) {
+    const x = 1.9 + k * 0.72;
+    add(new THREE.CylinderGeometry(0.19, 0.23, 0.22, 22), MAT.rubber, 0, at(x, 0.47, 1.80, Q));
+    add(box(0.035, 0.17, 0.03, 0.01), MAT.lever, 1, at(x + 0.05 * (k - 1), 0.55, 1.915, 0, 0, -0.5 * (k - 1)));
+  }
+  add(box(2.6, 0.26, 0.03, 0.01), MAT.brass, 0, at(-1.8, 0.47, 1.70)); // a plate with nothing on it any more
+  // the oscilloscope, on the left
+  const L = at(-12.4, 0, -4.4, 0, 0.42);
+  const put = function (g: THREE.BufferGeometry, mat: number, id: number, frame: THREE.Matrix4, m: THREE.Matrix4, loc?: number): void { add(g, mat, id, new THREE.Matrix4().multiplyMatrices(frame, m), loc); };
+  put(box(5.4, 4.5, 5.0, 0.18), MAT.metal, 0, L, at(0, 2.45, 0));
+  put(box(5.0, 4.1, 0.12, 0.05), MAT.metal, 0, L, at(0, 2.45, 2.5));
+  put(new THREE.CircleGeometry(1.32, 48), MAT.screen, 0, L, at(-0.95, 2.95, 2.58), 0.70);
+  put(new THREE.TorusGeometry(1.36, 0.10, 12, 56), MAT.lever, 1, L, at(-0.95, 2.95, 2.58));
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) put(new THREE.CylinderGeometry(0.19, 0.22, 0.24, 20), MAT.rubber, 0, L, at(1.15 + i * 0.75, 1.25 + j * 0.85, 2.66, Q));
+  for (let i = 0; i < 4; i++) put(new THREE.CylinderGeometry(0.10, 0.10, 0.18, 14), MAT.brass, 0, L, at(-1.95 + i * 0.66, 0.95, 2.62, Q));
+  put(new THREE.TorusGeometry(1.1, 0.09, 10, 28, Math.PI), MAT.lever, 1, L, at(0, 4.68, 0));
+  // the meter, on the right
+  const R = at(12.2, 0, -4.2, 0, -0.44);
+  put(box(4.6, 3.5, 3.4, 0.16), MAT.wood, 0, R, at(0, 1.80, 0));
+  put(box(4.1, 3.0, 0.12, 0.05), MAT.metal, 0, R, at(0, 1.80, 1.70));
+  put(new THREE.PlaneGeometry(3.3, 1.75), MAT.dial, 0, R, at(0, 2.25, 1.78), 0.72);
+  put(box(3.55, 0.10, 0.10, 0.03), MAT.lever, 1, R, at(0, 3.16, 1.79));
+  put(box(3.55, 0.10, 0.10, 0.03), MAT.lever, 1, R, at(0, 1.34, 1.79));
+  put(box(0.10, 1.90, 0.10, 0.03), MAT.lever, 1, R, at(-1.72, 2.25, 1.79));
+  put(box(0.10, 1.90, 0.10, 0.03), MAT.lever, 1, R, at(1.72, 2.25, 1.79));
+  for (let i = 0; i < 3; i++) put(new THREE.CylinderGeometry(0.20, 0.24, 0.24, 20), MAT.rubber, 0, R, at(-1.1 + i * 1.1, 0.78, 1.86, Q));
+  // a brass top. It spins, whichever world this is
+  add(new THREE.LatheGeometry([[0, 0], [0.035, 0.05], [0.10, 0.20], [0.42, 0.34], [0.46, 0.40], [0.42, 0.46], [0.13, 0.54], [0.06, 0.60], [0.05, 0.92], [0.075, 0.95], [0.06, 0.99], [0, 1.0]].map(function (v) { return new THREE.Vector2(v[0], v[1]); }), 40), MAT.top, 0, at(TOP[0], TOP[1], TOP[2]));
+  // cables on the bench
+  const cable = function (p: number[][], r: number): void {
+    const c = new THREE.CatmullRomCurve3(p.map(function (v) { return new THREE.Vector3(v[0], v[1], v[2]); }));
+    add(new THREE.TubeGeometry(c, 60, r, 9), MAT.rubber, 0, new THREE.Matrix4());
+  };
+  cable([[-6.8, 0.5, -0.4], [-8.0, 0.14, 0.6], [-9.4, 0.12, 1.8], [-11.4, 0.12, 1.0], [-11.7, 0.4, -1.4], [-11.6, 0.95, -1.9]], 0.11);
+  cable([[-6.8, 0.42, 0.3], [-8.4, 0.12, 1.6], [-10.6, 0.12, 3.0], [-13.6, 0.12, 2.4], [-17.0, 0.12, 4.6]], 0.09);
+  cable([[6.8, 0.5, -0.4], [8.2, 0.13, 0.4], [9.2, 0.12, 1.5], [10.6, 0.12, 0.8], [10.9, 0.5, -1.6], [11.3, 0.78, -2.3]], 0.11);
+  cable([[6.8, 0.42, 0.5], [8.6, 0.12, 2.2], [11.5, 0.12, 3.4], [14.5, 0.12, 2.2], [19.0, 0.12, 3.6]], 0.08);
+  return mergeGeometries(parts);
+}
+
+/** One blending for what covers (its colour comes with its cover), one for what only shines. */
+const COVERS = { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
+const SHINES = { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthWrite: false };
+
+/** The scene: the far picture through the Shadertoy kit, and before it the bench, the tubes, the field, the forest. */
+class NixieScene extends ShadertoyScene {
+  moves = MOVES;
+  /** It tells its own story, and its drop is its own bang. */
+  story: OwnStory = { drop: 'own' };
+  private back = { value: null as THREE.Texture | null };
+  private sheet = { value: null as THREE.Texture | null };
+  private shown: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
+
+  constructor(private drv: NixieDriver) {
+    super({
+      name: 'Nixie',
+      kind: 'both',
+      bloom: drv.bloom,
+      time: 'seconds',
+      cubeSize: 1024,
+      common: UNIFORMS,
+      uniforms: drv.uniforms,
+      onFrame: function (f: Frame) { drv.update(f); },
+      passes: [
+        { id: 'A', glsl: BUF_A },
+        { id: 'B', glsl: BUF_B },
+        { id: 'D', glsl: SHEET, channels: { 0: { source: 'cube' } } },
+        { id: 'cube', glsl: CUBE_A, float: 'full', channels: { 0: { source: 'A' }, 1: { source: 'B' }, 2: { source: 'cube' } } },
+        { id: 'image', glsl: IMAGE, channels: { 0: { source: 'D', wrap: 'repeat' } } },
+      ],
+    });
+    this.camera = drv.camera as unknown as THREE.OrthographicCamera; // the kit's own pictures fill the frame whatever the camera
+    const v = drv.uniforms;
+    const uniforms = Object.assign({ uBack: this.back, uSheet: this.sheet, uDigits: { value: digitTexture() }, uSdf: U.uSdf,
+      uColA: U.uColA, uColB: U.uColB, uColC: U.uColC, uBass: U.uBass, uMid: U.uMid, uHigh: U.uHigh, uTime: U.uTime, uInt: U.uInt }, v) as { [k: string]: THREE.IUniform };
+    const plain = { value: 1 }, image = { value: -1 };
+    const add = (order: number, g: THREE.BufferGeometry, vs: string, fs: string, o: THREE.ShaderMaterialParameters, on: () => boolean, mirror = plain): void => {
+      const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({ uMir: mirror }, uniforms), vertexShader: vs, fragmentShader: fs }, o)));
+      mesh.renderOrder = order;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.shown.push({ mesh, on });
+    };
+    const out = function (): boolean { return v.uNxSet.value.w < 0.995; };               // anything but deep inside the glass
+    const lab = function (): boolean { return out() && v.uNxBench.value > 0.002; };
+    const five = function (): boolean { return out() && v.uNxSet.value.y > 0.002; };
+    const field = function (): boolean { return out() && v.uNxField.value.z > 2.5; };
+    const world = function (): boolean { return out(); };
+    const inside = function (): boolean { return v.uNxSet.value.w > 0.002; };
+
+    // ---- the bench, the five, the field ----
+    add(1, new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2), FLOOR_VS, FLOOR_FS, Object.assign({}, COVERS, { depthWrite: true }), world);
+    const props = bench();
+    const row = { aTube: [new Float32Array([0, 1, 2, 3, 4]), 1] as [Float32Array, number] };
+    const cells = new Float32Array(COLS * ROWS * 2);
+    for (let r = 0, i = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++, i += 2) { // the farthest first: each lies over those behind it
+      cells[i] = c % 2 ? (c + 1) / 2 : -c / 2;
+      cells[i + 1] = ROWS - 1 - r;
+    }
+    const hero = many(tubeBox(24), row), all = many(tubeBox(8), { aCell: [cells, 2] });
+    const FIELDS = { defines: { FIELD_TUBES: 1 } };
+    const under = { side: THREE.BackSide, depthTest: false, depthWrite: false };
+    add(2, props, PROP_VS, PROP_FS, Object.assign({}, COVERS, under), lab, image);
+    add(3, all, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, under, FIELDS), field, image);
+    add(4, hero, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, under), five, image);
+    add(5, props, PROP_VS, PROP_FS, Object.assign({}, COVERS, { depthWrite: true }), lab);
+    add(6, many(new THREE.PlaneGeometry(2, 2), row), HALO_VS, HALO_FS, SHINES, five);
+    add(7, all, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, { depthWrite: false }, FIELDS), field);
+    add(8, hero, TUBE_VS, TUBE_FS, Object.assign({}, COVERS, { depthWrite: false }), five);
+    const count = function (n: number): Float32Array { return new Float32Array(n).map(function (_x, i) { return i; }); };
+    const pick = function (f: (p: number[]) => number[]): [Float32Array, number] { return [new Float32Array(([] as number[]).concat(...PLACES.map(f))), 4]; };
+    add(9, many(new THREE.PlaneGeometry(2, 2), { aOne: [count(PLACES.length), 1], aAt: pick(function (p) { return p.slice(0, 4); }), aLine: pick(function (p) { return LINES[p[4]]; }), aNext: pick(function (p) { return LINES[p[5]]; }) }), AIR_VS, AIR_FS, SHINES, function () { return out() && v.uNxAir.value.x > 0.002; });
+    const seeds = function (n: number, seed: number): Float32Array { const r = dice(seed); return new Float32Array(n * 4).map(function () { return r(); }); };
+    add(10, many(new THREE.PlaneGeometry(2, 2), { aSeed: [seeds(1400, 7), 4] }), MOTE_VS, MOTE_FS, SHINES, out);
+
+    // ---- the forest inside the glass ----
+    add(20, new THREE.PlaneGeometry(2, 2), SCREEN_VS, DEEP_FS, Object.assign({}, COVERS, { depthTest: false, depthWrite: false }), inside);
+    const r = dice(20), glowAt: number[] = [], glowHow: number[] = [];
+    for (let n = 0; n < 15; n++) {
+      const letter = n >= 10, wild = letter ? 3 : 11, c = letter ? wild : wild + 1, at = new Float32Array(c * 4), how = new Float32Array(c * 4);
+      for (let i = 0; i < wild; i++) {
+        const side = letter ? (n + i) % 2 ? 1 : -1 : r() < 0.5 ? -1 : 1, off = r(), size = letter ? 4.4 + 1.2 * r() : 2.1 + 3.2 * r() * r();
+        const x = side * (letter ? 7.2 + 3 * off : 3.6 + size * 0.45 + 15 * off * off), y = letter ? 1.5 + 2 * r() : (r() - 0.42) * 9;
+        at.set([x, y, letter ? ((n - 10) / 5 + i) / wild : (i + r()) / wild, size], i * 4);
+        how.set([-side * (0.15 + 0.55 * r()), r(), letter ? 1 : 0, n], i * 4);
+      }
+      if (!letter) { at.set([0, 0.9, 0, 5.2], wild * 4); how.set([0, 0.13 + n * 0.07, 2, n], wild * 4); }
+      for (let i = 0; i < c * 4; i++) { glowAt.push(at[i]); glowHow.push(how[i]); }
+      add(21, many(wireGeometry(letter ? LETTER_WIRES[n - 10] : DIGITS[n], letter ? 0.03 : 0.042, 9), { aAt: [at, 4], aHow: [how, 4] }), WIRE_VS, WIRE_FS, Object.assign({}, COVERS, { depthWrite: true }), inside);
+    }
+    const rods = new Float32Array(230 * 4), q = dice(77);
+    for (let i = 0; i < 230; i++) { const side = q() < 0.5 ? -1 : 1, off = q(); rods.set([side * (2.4 + 23 * off * off), 0.018 + 0.10 * Math.pow(q(), 5), (i + q()) / 230, q()], i * 4); }
+    add(22, many(new THREE.CylinderGeometry(1, 1, 46, 7, 60, true), { aAt: [rods, 4] }), ROD_VS, ROD_FS, Object.assign({}, COVERS, { depthWrite: true }), inside);
+    add(23, many(new THREE.PlaneGeometry(2, 2, 48, 14), { aOne: [count(6), 1] }), SMOKE_VS, SMOKE_FS, Object.assign({ side: THREE.DoubleSide }, SHINES), inside);
+    add(24, many(new THREE.PlaneGeometry(2, 2), { aAt: [new Float32Array(glowAt), 4], aHow: [new Float32Array(glowHow), 4] }), GLOW_VS, GLOW_FS, Object.assign({ side: THREE.DoubleSide }, SHINES), inside);
+    add(25, many(new THREE.PlaneGeometry(2, 2), { aSeed: [seeds(700, 11), 4] }), ION_VS, ION_FS, SHINES, inside);
+    add(30, new THREE.PlaneGeometry(2, 2), SCREEN_VS, FLASH_FS, Object.assign({}, SHINES, { depthTest: false }), function () { return v.uNxFlash.value > 0.002; });
+  }
+
+  enter(): void { super.enter(); this.drv.enter(); } // every visit starts anew
+
+  resize(w: number, h: number): void {
+    super.resize(w, h);
+    this.drv.aspect = w / h;
+  }
+
+  update(f: Frame): void {
+    super.update(f);
+    const D = this.passes[2], I = this.passes[4];
+    this.sheet.value = D.targets[D.latest].texture;
+    this.back.value = I.targets[I.latest].texture;
+    this.bloom = this.drv.bloom;
+    this.split = this.drv.look.split;
+    for (let i = 0; i < this.shown.length; i++) this.shown[i].mesh.visible = this.shown[i].on();
+  }
+}
+
+export function nixie(): ShadertoyScene { return new NixieScene(new NixieDriver()); }
+
+// ---------------------------------------------------------------------------
+// Cube A and Buffers A and B are the original's tabs, unchanged: they decode the picture of handwritten equations
+// (JPEG 2000 coefficients). The original's microphone pass is gone: NixieDriver hears the page's beat instead.
 
 const CUBE_A = String.raw`/*
 Adapted from Selfie, Tonny Espeset, 2026
