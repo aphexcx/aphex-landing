@@ -163,7 +163,7 @@ vec4 strokeAt(vec2 g) {
   float wa = writtenAt(a.y), wb = writtenAt(b.y), in_ = smoothstep(0.005, -0.005, b.x) * wb;
   if (wa <= 0.0) a.x = 1.0;
   if (wb <= 0.0) b.x = 1.0;
-  float seam = exp(-sq((b.x - 0.003) / 0.008)) * wb * smoothstep(-0.004, -0.030, a.x) * smoothstep(0.10, 0.80, vnoise(g * 26.0));
+  float seam = a.x < 0.0 && b.x < 0.03 ? exp(-sq((b.x - 0.003) / 0.008)) * wb * smoothstep(-0.004, -0.030, a.x) * smoothstep(0.0, 0.65, vnoise(g * 26.0)) : 0.0;
   return vec4(min(a.x, b.x), b.x < max(a.x, 0.0) ? b.y : a.y, max(mix(b.x < a.x ? b.z : a.z, b.z, in_), 1.7 * seam), all_);
 }
 /**
@@ -175,6 +175,7 @@ vec4 handAt(vec2 g) {
   vec2 p = (g - vec2(${HAND[0].toFixed(3)}, ${HAND[1].toFixed(3)})) / vec2(${(2 * HAND[2]).toFixed(3)}, ${(2 * HAND[3]).toFixed(3)});
   if (uHand.x <= 0.0 || max(abs(p.x), abs(p.y)) > 0.499) return vec4(1.0, 0.0, 0.0, 0.0);
   vec4 h = texture2D(uHandMap, p + 0.5);
+  if (h.x > 0.08) return vec4(h.x, 0.0, 0.0, 0.0);                                      // (off the skin and its water: no more work)
   float bead = vnoise(g * 47.0 + 9.0), lump = vnoise(g * 8.0 + 60.0), d = h.x + 0.010 * (bead - 0.5) + 0.006 * (vnoise(g * 110.0) - 0.5);
   float come = smoothstep(0.0, 0.14, 1.32 * uHand.x - h.y - 0.17 * bead);
   float back = smoothstep(0.0, 0.16, 1.60 * uHand.y - 0.62 * smoothstep(0.0, -0.09, h.x) - 0.55 * lump - 0.22 * bead);
@@ -204,7 +205,7 @@ float mistAt(vec2 g, vec4 st, vec4 hand) {
   float cold = by.x + by.y - 0.55 * by.x * by.y, low = smoothstep(2.8, -4.2, g.y);
   float lies = 0.50 * vnoise(g * 0.62 + 3.0) + 0.30 * vnoise(vec2(g.x * 1.9 + 0.6 * g.y, 1.5 * g.y - 0.5 * g.x) + 11.0) + 0.20 * vnoise(g * vec2(8.3, 1.1) + 29.0);   // (the last: where water ran long ago)
   float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.145, 0.0, st.w);   // a breath of it stays round the word, most of it close to the strokes
-  if (uHand.x > 0.0) round_ = max(round_, 1.05 * smoothstep(0.30, 0.0, hand.x + 0.16 * vnoise(g * 3.1 + 80.0)) * smoothstep(0.0, 0.5, uHand.x) * (1.0 - 0.75 * uHand.y));   // and a warm skin steams the cold glass round it, and in its hollow
+  if (hand.x < 0.30) round_ = max(round_, 1.05 * smoothstep(0.30, 0.0, hand.x + 0.16 * vnoise(g * 3.1 + 80.0)) * smoothstep(0.0, 0.5, uHand.x) * (1.0 - 0.75 * uHand.y));   // and a warm skin steams the cold glass round it, and in its hollow
   float m = uGlass.x * (0.22 + 0.86 * lies + 0.18 * low + 0.42 * cold) + uGlass.w * exp(-dot(g - WORD.xy, g - WORD.xy) * 0.08);
   // from where the sun shines through outwards, in patches, the edges last
   float gone = smoothstep(0.0, 0.40, uGlassWarm.x * 1.70 - 0.085 * length(g - uGlassWarm.yz) - 0.55 * lies - 0.35 * cold);
@@ -494,8 +495,7 @@ void main() {
     float left_ = 0.04 + 0.50 * sq(min(st.z, 1.0)) * (0.25 + 0.75 * smoothstep(-0.09, 0.0, st.x)) + 0.65 * max(st.z - 1.0, 0.0);
     m *= mix(1.0, left_, word);
     // the skin leaves a film, in the fine lines of the hand, where they are wide enough to be seen
-    float skin = hd.y * (0.075 + 0.055 * sin(hd.z * 44.0 + 2.0 * vnoise(g * 30.0)) * smoothstep(140.0, 300.0, per) + 0.09 * vnoise(g * 13.0 + 3.0));
-    m = max(m, skin);
+    if (hd.y > 0.0) m = max(m, hd.y * (0.075 + 0.055 * sin(hd.z * 44.0 + 2.0 * vnoise(g * 30.0)) * smoothstep(140.0, 300.0, per) + 0.09 * vnoise(g * 13.0 + 3.0)));
     // a track is wet along its edges: there the water stands up, bright on the side the light comes from, dark on the other
     float raw = c > 0.01 ? clearAt(g) : 0.0, brim = c * smoothstep(0.80, 0.36, raw), lean = dot(slope, vec2(0.75, -0.66)) / max(length(slope), 0.05);
     // its beads are too small to be seen one by one: what is seen is a grain like satin's, as fine as the picture can show it
