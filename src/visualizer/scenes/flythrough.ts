@@ -1787,6 +1787,7 @@ export class Flythrough extends Base {
   private lastT = 0;         // the scene's and the page's clock last frame: a visit that did not begin with enter()
   private lastAt = 0;
   private shots = 0;         // fireworks sent up so far
+  private swing = 0;         // the music's beat in its phrase of 16, for the camera's roll: a loop or a step of the clock is made up over some beats
   private flow = 0;          // beats played, for motion that runs free: it never goes back when the music does
   private wild = 0;          // the second time round (eased)
   private ramp = { k: 0, up: false, age: 0, d: 0, end: 0, top: 0 };   // the road's lifted end: how far up, rising, since when, from where, to where, and the height it aims for
@@ -2255,6 +2256,8 @@ export class Flythrough extends Base {
     this.lastAt = at;
     this.flow += step;
     const first = !this.started;
+    if (first) this.swing = live;
+    else this.swing += step + (mod(live - this.swing - step + 8, 16) - 8) * (1 - Math.exp(-step / 1.5));
     const ch = st.chapter;
     const inside = Math.max(0, num(st.beatsIn, 0));
     const T = stateOf(st), S = this.look;
@@ -2445,7 +2448,7 @@ export class Flythrough extends Base {
     else if (this.barrel > 0) { this.barrel += step / 1.5; if (this.barrel >= 1 || this.barrel < 0.02) this.barrel = 0; }
     const barrel = this.barrel;
     const roll = -accel * 0.05 * (1 - S.fly) + c.sway * S.shots * Math.sin(at * 0.37 + 1.0) + S.fly * 0.035 * drift2
-      + (S.dense > 0.01 ? 0.05 * clamp(S.dense, 0, 1) * (1 - S.fly) * Math.sin(this.flow * Math.PI / 8) : 0) - barrel * Math.PI * 2;
+      + (S.dense > 0.01 ? 0.05 * clamp(S.dense, 0, 1) * (1 - S.fly) * Math.sin(this.swing * Math.PI / 8) : 0) - barrel * Math.PI * 2;
     cam.rotation.set(
       mix(onP, 0.03 * drift2, S.fly) + S.pitch * (1 - 0.75 * gather * S.fly) + S.shots * c.pitch * (1 - S.fly) + 0.01 * landK + shook * 0.006 * Math.sin(fb * 53),
       mix(onY + S.shots * c.x * 0.006, 0.34 * S.yaw * Math.sin(at * 0.05), S.fly), roll);
@@ -2670,7 +2673,7 @@ export class Flythrough extends Base {
     this.lineU.uOn.value = clamp(S.line * 1.5, 0, 1) * clamp(lOn, 0, 1);
     // one after another through the intro, each on a beat of the music, and out as we go
     if (ch !== 'intro') this.lampsTo = 0;
-    else if (first || changed || beatOver) this.lampsTo = Math.floor(clamp(num(st.p, 0), 0, 0.999) * 6);
+    else if (first || beatOver) this.lampsTo = Math.floor(clamp(num(st.p, 0), 0, 0.999) * 6);
     this.lamps = first ? this.lampsTo : this.lamps + clamp(this.lampsTo - this.lamps, -step * 14, step * 7);
     this.lineU.uLamps.value = this.lamps;
     const ru = this.roadU;
