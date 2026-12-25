@@ -2070,6 +2070,8 @@ export class Galaxy implements Scene {
       this.far = p >= this.far ? p : mix(this.far, p, 1 - Math.exp(-dB / 24));
     }
     const beatsIn = this.inn, ph = clamp01(num(a.beatPhase, 0));
+    // in the groove the kick is on every beat, but on many a track the ear misses it or hears it early: there it is the clock's
+    const kick = c === 'groove' ? a.beat : a.kick;
     this.hitAge = Math.min(1e4, this.hitAge + dB);
     if (first) this.hitAge = hit ? told : c === 'peak' ? 16 + told : 1e4;
     else if (hit && changed && this.hitAge > 8) this.hitAge = told;
@@ -2092,10 +2094,10 @@ export class Galaxy implements Scene {
     this.glideIn = Math.min(1, this.glideIn + dB / this.glideLen);
     if (first) this.glideIn = 1;
     const quick = hit ? 0.12 : 1.1; // beats: a drop changes everything at once
-    // The first groove must not open in the dark: the spiral's light comes up in about a beat, while its stars still fall into
+    // What follows the intro must not open in the dark: the spiral's light comes up in about a beat, while its stars still fall into
     // place, and what is left of the cloud keeps its glow (dark, its dust would only dim the spiral behind it)
     LEVELS.forEach((k) => {
-      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : c === 'groove' ? (k === 'cloud' ? 1.9 : k === 'form' ? 2.8 : 12) : 1.6) : k === 'disc' && !hit ? 1 : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
+      const slow = k === 'cloud' || k === 'form' || k === 'glow' ? (hit ? 0.2 : k === 'glow' && c !== 'intro' ? 12 : c === 'groove' ? (k === 'cloud' ? 1.9 : 2.8) : 1.6) : k === 'disc' && !hit ? 1 : k === 'moon' ? (hit ? 0.06 : 2.2) : k === 'deep' ? 6 : k === 'crack' ? 2 : k === 'veil' ? (hit ? 0.8 : 4) : k === 'burst' ? (hit ? 0.05 : 1.2) : k === 'blaze' ? (hit ? 0.12 : 1.6) : k === 'merge' || k === 'burn' ? (hit ? 0.3 : 5) : quick * (hit ? 1 : 1.8);
       lv[k] = first ? this.want[k] : mix(lv[k], this.want[k], 1 - Math.exp(-dB / slow));
     });
     if (this.want.moon > 0) lv.moon = first ? 1 : Math.max(this.moonWas, smooth(0.15, 1, this.glideIn)); // it is there as we are
@@ -2179,7 +2181,7 @@ export class Galaxy implements Scene {
     const cam = this.camera, cp = show.pos(cam.position);
     const D1 = cp.length();
     // the kick nudges us in; the build shakes; the hit kicks us back
-    cp.multiplyScalar(1 - (0.02 + 0.01 * lv.merge) * a.kick * intensity * (1 - lv.moon));
+    cp.multiplyScalar(1 - (0.02 + 0.01 * lv.merge) * kick * intensity * (1 - lv.moon));
     const shake = 0.05 * Math.pow(lv.rise, 3) + 1.5 * Math.exp(-this.hitAge * 0.9) * lv.blaze * (1 - Math.min(1, 4 * lv.moon)); // (never into the ground)
     if (shake > 1e-4) {
       const tt = f.t * 9;
@@ -2230,7 +2232,7 @@ export class Galaxy implements Scene {
     this.breath += (breathT - this.breath) * (1 - Math.exp(-dt / 0.45));
     u.uBreath.value = this.breath * (1 - 0.62 * lv.blaze * (1 - bang));
     // kicks lift the arms a touch (a lift, never a flash)
-    this.lift += (0.85 + 0.2 * int1 + 0.28 * a.kick * intensity + 0.1 * pulse - this.lift) * (1 - Math.exp(-dt / 0.05));
+    this.lift += (0.85 + 0.2 * int1 + 0.28 * kick * intensity + 0.1 * pulse - this.lift) * (1 - Math.exp(-dt / 0.05));
     u.uArmLift.value = this.lift;
     u.uLift.value = 0.85 + 0.15 * int1 + 0.25 * pulse;
     u.uTw.value = Math.min(1, 0.15 + 0.9 * a.high);
@@ -2243,7 +2245,7 @@ export class Galaxy implements Scene {
       this.wvBeat = beat;
     }
     const slot = ((beat % 16) + 16) % 16;
-    if (ph < 0.6) this.wv[slot] = Math.max(this.wv[slot], Math.min(1, a.kick * intensity * (a.beatInBar === 0 ? 1.25 : 0.55)));
+    if (ph < 0.6) this.wv[slot] = Math.max(this.wv[slot], Math.min(1, kick * intensity * (a.beatInBar === 0 ? 1.25 : 0.55)));
     u.uPulse.value = 64 + ((pos % 64) + 64) % 64;
     u.uWaveL.value = 6.5 + 2.5 * lv.merge;
     // a bright arc sweeps across the logo every two bars
@@ -2261,9 +2263,9 @@ export class Galaxy implements Scene {
       this.lit = first || hit ? LAMPS : Math.min(LAMPS, this.lit + dB * 22);
       u.uLit.value = u.uLitFrom.value = this.lit; u.uLitAge.value = 100;
     }
-    u.uKickNow.value = a.kick * int1;
+    u.uKickNow.value = kick * int1;
     u.uCloud.value = Math.max(0, (lv.cloud - 0.03) / 0.97); // the last wisps are not worth a march of their own
-    u.uCloudGlow.value = lv.glow * (0.75 + (0.35 + 0.65 * lv.disc) * a.kick * int1 + 0.3 * voice); // the groove's first kicks light the dust that is left
+    u.uCloudGlow.value = lv.glow * (0.75 + (0.35 + 0.65 * lv.disc) * kick * int1 + 0.3 * voice); // the groove's first kicks light the dust that is left
     u.uForm.value = lv.form > 0.998 ? 1 : lv.form;
     u.uBorn.value = lv.born > 1.05 ? 1.1 : lv.born;
     u.uSwirl.value = lv.form * 2.6; u.uFlat.value = mix(1, 0.24, smooth(0, 1, lv.form));
@@ -2276,7 +2278,7 @@ export class Galaxy implements Scene {
       const on = u.uCloud.value <= 0 ? 0 : i < u.uLitFrom.value ? 1 : i < u.uLit.value ? smooth(0, 0.12, age) * (1 + 2.6 * Math.exp(-age * 1.1)) : 0;
       // on a beat in the intro; when the cloud goes they come up softly
       this.lampOn[i] = first ? on : mix(this.lampOn[i], on, 1 - Math.exp(-dB / (c === 'intro' ? 0.03 : 2)));
-      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 1.2, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
+      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 1.2, lv.glow) * (1.15 + 0.9 * kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
     }
 
     this.colours(f, first, dt, bang, voice);
@@ -2290,11 +2292,11 @@ export class Galaxy implements Scene {
     u.uSunB.value.copy(toB).multiplyScalar(1 / Math.max(1, dBm)).addScaledVector(u.uMoonU.value, 0.14).normalize();
     u.uSunBCol.value.multiplyScalar(this.bVis * Math.min(2.4, 2600 / (dBm * dBm)) * (1 - smooth(ENC_HIT, ENC_HIT + 6, eB)));
     u.uMoonAt.value.set((tr * 0.021 + f.t * 0.006) % (8 * MOON_TILE), (tr * 0.034 + f.t * 0.010) % (8 * MOON_TILE));
-    u.uCrack.value = lv.crack * (0.75 + 0.35 * a.kick * int1 + 0.2 * Math.sin(f.t * 0.6));
+    u.uCrack.value = lv.crack * (0.75 + 0.35 * kick * int1 + 0.2 * Math.sin(f.t * 0.6));
     u.uRise.value = lv.rise * 1.02; u.uRockT.value = f.t;
     u.uSince.value = since; u.uBurst.value = lv.burst;
     u.uMetBeat.value = ((pos % 192) + 192) % 192; u.uMeteors.value = lv.moon * lv.moon * (1 - 0.8 * lv.rise);
-    u.uRays.value = lv.blaze * (0.42 + 0.35 * a.kick * int1 + 0.12 * bang);
+    u.uRays.value = lv.blaze * (0.42 + 0.35 * kick * int1 + 0.12 * bang);
     const bar = 4 * clamp01(num(a.barPhase, 0));
     u.uShock.value.set(0.02 + 0.98 * (1 - Math.exp(-since * 0.17)), 1.25 * Math.exp(-since * 0.3), 0.03 + bar * 0.19, 0.4 * lv.merge * int1 * Math.exp(-bar * 0.75) * smooth(0, 0.08, bar) * (1 - lv.deep));
     u.uPops.value = lv.pops * (0.4 + 0.6 * int1); u.uPopBeat.value = ((count % 8) + 8) % 8;
@@ -2303,7 +2305,7 @@ export class Galaxy implements Scene {
     u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.25 * bang;
     // the logo blazes against a darker galaxy, whose torn arms come up behind it as the drop goes on; over the moon it is quieter
     u.uDim.value = (1 - lv.blaze * (0.6 - 0.8 * smooth(0, 14, since))) * (1 - 0.36 * lv.moon * (1 - lv.rise));
-    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * a.kick * int1); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
+    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * kick * int1); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
     u.uCrackCol.value.copy(this.colOth).lerp(WHITE, 0.25).multiplyScalar(1.1);
     u.uNebI.value = lv.neb * (1 + 0.25 * voice + 0.15 * more); u.uRiver.value = lv.river * (1 + 0.5 * voice);
     this.farLift.value = 0.9 + 3.6 * lv.river * lv.moon + 0.5 * voice;
