@@ -218,7 +218,7 @@ interface View { from: Shot; to: Shot; wide: number; lift: number; fold: number;
 const FIRST_LOOK = 32, STAY = 48, TRAVEL = 14, LEAST = 30.5; // LEAST: with fewer beats to go no new view begins, it would be over as we come there
 /** The first time: high over the field, where the patterns are figures; down between two rows, the tubes taller than we; home. */
 const VIEWS: View[] = [
-  { from: [-14, 44, 27, 3, 31, SKY, 60, 0.03], to: [16, 62, 22, -5, 34, SKY, 62, -0.03], wide: 0.56, lift: 50, fold: 0.15, near: 0 },
+  { from: [-14, 29, 27, 3, 27, SKY, 58, 0.03], to: [16, 44, 22, -5, 32, SKY, 60, -0.03], wide: 0.62, lift: 33, fold: 0.05, near: 0 },
   { from: [FX / 2, 2.4, 24, 3, 32, SKY, 60, 0], to: [FX / 2, 1.5, 24, 0, 38, SKY, 64, 0], wide: 0.48, lift: 58, fold: 0.3, near: 1 },
   { from: [0, 13.5, 27, 0, 23.5, SKY, 46, 0], to: [-14, 10, 24, -4, 25, SKY, 48, -0.03], wide: 0.83, lift: 0, fold: 0.3, near: 0 },
 ];
@@ -660,7 +660,9 @@ export class NixieDriver {
     for (let i = 0; i < LOOK_KEYS.length; i++) {
       // what burns in the sky and on the field goes out first; then the picture goes on
       const n = LOOK_KEYS[i], out = (n === 'word' || n === 'rows') && this.want[n] < this.was[n];
-      const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : way;
+      // and on a cue into one of a long peak's views the word lights up last, when the camera is nearly there
+      const last = n === 'word' && !out && viewNo(s) >= 0;
+      const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : last ? smooth(this.way * 3 - 2) : way;
       L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
     }
 
@@ -915,8 +917,8 @@ vec2 cellLight(vec2 id, vec2 w, float reach) { // reach: how far out it burns
   p = 1.25 * (1.0 - exp(-p * 1.1)); // a crest stands out, a field all alight does not white out
   float ring = uNxRing.y * exp(-sq((m - uNxRing.x) / 8.0)) * 1.8;
   float edge = exp(-sq((uNxField.z - 9.0 - m) / 5.0)) * 0.6 * (1.0 - smoothstep(150.0, 220.0, uNxField.z)); // the newest burn brightest
-  float high = 1.0 + 0.45 * smoothstep(8.0, 36.0, uNxLift) * (1.0 - uNxNear); // from high up they are further off, and burn brighter
-  return vec2(up, up * (0.055 + p + ring + edge) * (0.74 + 0.52 * uNxBeat.w) * high * uNxRoom * uNxField.w);
+  float high = smoothstep(8.0, 30.0, uNxLift); // from high up they are further off: they burn brighter, and swing less on the beat
+  return vec2(up, up * (0.055 + p + ring + edge) * mix(0.74 + 0.52 * uNxBeat.w, 1.18 + 0.30 * uNxBeat.w, high) * uNxRoom * uNxField.w);
 }
 `;
 
@@ -957,7 +959,7 @@ void main() {
   float dist = length(d);
   // those beside us burn steadily, whatever pattern runs over the field: as large as they are there, it would flash
   float beside = uNxNear * (1.0 - smoothstep(16.0, 60.0, dist));
-  l.y = mix(l.y, l.x * uNxRoom * uNxField.w * (0.42 + 0.05 * uNxBeat.w + 0.07 * min(l.y, 1.5)), beside);
+  l.y = mix(l.y, l.x * uNxRoom * uNxField.w * (0.36 + 0.05 * uNxBeat.w + 0.07 * min(l.y, 1.5)), beside);
   vec3 f = p - cameraPosition * vec3(1.0, uMir, 1.0);
   vD = p - cameraPosition;
   float pick = h21(id * 1.7 + 3.1);
@@ -969,15 +971,17 @@ void main() {
   vFace = vec4(n, n, 1.0, 0.0);
   vA = vec4(l.y, 1.0 - 0.9 * beside, 0.0, uMir < 0.0 ? 0.0 : 1.0 - smoothstep(22.0, 34.0, dist)); // in the floor its number is enough
   vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
-  vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0, 5.0, dist), exp(-dist * 0.0042));
+  vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0 + uNxNear, 5.0 + 2.0 * uNxNear, dist), exp(-dist * 0.0042));
   // and where the ground has folded up, those before a letter are only just there
   vec2 word = wordPlace(), see = cameraPosition.xy + (at.xy + N * 2.0 - cameraPosition.xy) * ((SKY - cameraPosition.z) / min(at.z - cameraPosition.z, -0.5));
   vec2 q = vec2(see.x, see.y - word.y) / word.x;
   float off = offWord(q);
   if (uNxFold > 1.0) off = mix(off, min(off, offWord(q - vec2(0.0, 0.10))), smoothstep(1.0, 1.3, uNxFold)); // where they hang over us, those before its fire as well
   vFade.x *= mix(1.0, mix(0.10, 1.0, smoothstep(0.015, 0.085, off)), smoothstep(0.02, 0.08, th) * uNxFar.z);
+  // the floor mirrors those that stand on it; as the ground closes over us its middle rises too, and their image goes little by little
+  if (uMir < 0.0) vFade.x *= mix(1.0 - step(0.02, th), 1.0 - smoothstep(0.08, 0.26, th), smoothstep(1.0, 1.08, uNxFold));
   // what cannot be seen goes out of the picture before it costs anything
-  if (l.x <= 0.002 || vFade.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4 || (uMir < 0.0 && th > 0.02)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (l.x <= 0.002 || vFade.x <= 0.002 || dot(f, uNxCamZ * vec3(1.0, uMir, 1.0)) < 0.4) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #else
   int i = int(aTube + 0.5);
   at = vec3((aTube - 2.0) * uNxHero.x, uNxHero.y, uNxHero.z);
@@ -1178,7 +1182,7 @@ void main() {
   if (uNxNear > 0.002 && uMir > 0.0) { // down between the rows the glass is clear where the word stands behind it
     vec2 word = wordPlace(), q = (uNxCamP.xy + vD.xy * ((SKY - uNxCamP.z) / min(vD.z, -0.05)) - vec2(0.0, word.y)) / word.x;
     float off = min(offWord(q), offWord(q - vec2(0.0, 0.10)));
-    k *= mix(1.0, mix(0.12, 1.0, smoothstep(0.01, 0.10, off)), uNxNear * uNxFar.z);
+    k *= mix(1.0, mix(0.12, 1.0, smoothstep(0.01, 0.20, off)), uNxNear * uNxFar.z);
   }
 #endif
   if (uMir < 0.0) k *= 0.42 * exp(-max(vL.y, 0.0) * 0.30); // in the lacquer

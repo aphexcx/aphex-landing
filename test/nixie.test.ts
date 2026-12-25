@@ -613,6 +613,22 @@ test('the word in the sky is whole in every shot over the field, with room at it
   }
 });
 
+test('a cue from any chapter into any view of a long peak: the word is whole when it burns', function () {
+  for (const from of CHAPTERS) for (const drops of [1, 2]) for (const at of [46, 64, 78, 94, 110, 126, 144, 170]) {
+    const d = new NixieDriver();
+    dj(d, Array.from({ length: 420 }, function (_x, i): [Chapter, number, number, Chapter | null] {
+      return i < 60 ? [from, 9 + i * 0.038, from === 'drop' || from === 'peak' ? drops : drops - 1, null] : ['peak', at + (i - 60) * 0.038, drops, from];
+    }), 400, function (i) {
+      const u = d.uniforms, c = d.camera, half = u.uNxFar.value.w * (c.position.z + 150) * u.uNxCamX.value.length(), mid = 13 + u.uNxLift.value + half * 0.3;
+      if (i < 60 || u.uNxFar.value.z < 0.25) return;
+      for (const [x, y] of [[-1, 0.2], [1, 0.2], [-1, -0.2], [1, -0.2]]) {
+        const p = new THREE.Vector3(x * half, mid + y * half, -150).project(c);
+        assert.ok(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1, from + ' to beat ' + at + ' of peak ' + drops + ', ' + ((i - 60) * 0.038).toFixed(1) + ' beats on: a corner at ' + p.x.toFixed(2) + ', ' + p.y.toFixed(2) + ' with its fire at ' + u.uNxFar.value.z.toFixed(2));
+      }
+    });
+  }
+});
+
 /** What a peak shows at beat b of `len` (null: nobody knows). */
 function peakAt(b: number, drops: number, len: number | null = 176, variant = 0): Look { return lookOf(story('peak', { beatsIn: b, p: len ? b / len : 0.5, beatsLeft: len === null ? null : len - b, drops }), variant, emptyLook()); }
 
