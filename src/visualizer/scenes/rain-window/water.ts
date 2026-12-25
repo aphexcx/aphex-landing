@@ -137,19 +137,20 @@ export class Water {
   private roll(i: number, dt: number): void {
     const s = this.seed[i];
     // the glass is not the same everywhere: here it holds a drop, there it lets it go
-    const site = hash(Math.floor(this.x[i] * 4) * 3.7 + Math.floor(this.y[i] * 4.5) * 17.3), hold = site < 0.17 ? 0.17 : 0.45 + 0.95 * site;
+    const site = hash(Math.floor(this.x[i] * 4) * 3.7 + Math.floor(this.y[i] * 4.5) * 17.3), hold = site < 0.26 ? 0.10 : 0.35 + 1.25 * site;
     const wx = Math.floor((this.x[i] + 9) / WC), wy = Math.floor((this.y[i] + 4.5) / WR) - 1, here = this.track(wx, wy);
     const gust = this.blow * (0.35 + 0.65 * hash(s * 3.1)), want = (0.22 + 34 * Math.max(0, this.r[i] - 0.040)) * Math.min(1.5, hold + 0.7 * here) + 5 * gust;
     this.v[i] += (want - this.v[i]) * Math.min(1, dt * (want > this.v[i] ? 3 : 10));   // it gets going slowly, and stops short
     this.long[i] += (c01(this.v[i] * 0.75 + 0.12) - this.long[i]) * Math.min(1, dt * 5);
     // it swerves, and falls in with a way that is wet already
-    const lean = 0.6 * wander(this.y[i] * 1.7 + s * 7) + 0.7 * wander(this.y[i] * 6.5 + s * 31) + 0.6 * (this.track(wx + 1, wy) + 0.5 * this.track(wx + 2, wy) - this.track(wx - 1, wy) - 0.5 * this.track(wx - 2, wy)) * (1 - here);
+    const lean = 0.35 * wander(this.y[i] * 1.3 + s * 7) + 1.1 * wander(this.y[i] * 5.5 + s * 31) + 0.35 * (this.track(wx + 1, wy) + 0.5 * this.track(wx + 2, wy) - this.track(wx - 1, wy) - 0.5 * this.track(wx - 2, wy)) * (1 - here);
     this.vx[i] += (this.v[i] * Math.max(-0.7, Math.min(0.7, lean + 1.2 * gust)) - this.vx[i]) * Math.min(1, dt * 7);
     const steps = Math.max(1, Math.min(8, Math.ceil(this.v[i] * dt / (this.r[i] * 0.6)))), h = dt / steps;
     for (let a = 0; a < steps; a++) {
       const x0 = this.x[i], y0 = this.y[i], go = this.v[i] * h, x1 = Math.max(-9, Math.min(9, x0 + this.vx[i] * h)), y1 = y0 - go;
       this.x[i] = x1; this.y[i] = y1;
-      this.wipe(x0, y0 + this.r[i] * 0.4, x1, y1, this.r[i] * 0.64);
+      // its track is narrower than its head, the narrower the faster it goes, and nowhere as wide as a hand's width further on
+      this.wipe(x0, y0 + this.r[i] * 0.4, x1, y1, this.r[i] * (0.60 + 0.55 * wander(y1 * 9 + s * 13) + 0.20 * Math.exp(-3 * this.v[i])));
       const cx = Math.floor((x1 + 9) / WC), cy = Math.floor((y1 + 4.5) / WR);
       if (cx >= 0 && cx < WX && cy >= 0 && cy < WY) this.wet[cy * WX + cx] = this.now;
       // what it touches it swallows: it is drawn over to it, and the heavier, the faster
@@ -160,12 +161,12 @@ export class Water {
         this.v[i] += 0.12;
       }
       this.run[i] += go;
-      const gap = this.r[i] * (0.8 + 1.9 * hash(s + Math.floor(this.y[i] * 3.0)));
+      const gap = this.r[i] * (0.5 + 4.2 * hash(s + Math.floor(this.y[i] * 5.0)) ** 2);
       if (this.run[i] > gap && gust < 0.1) {
         this.run[i] = 0;
-        const u = this.rnd(), b = this.r[i] * (0.14 + 0.26 * u * u);
+        const u = this.rnd(), b = this.r[i] * (0.13 + 0.42 * u * u * u);
         this.r[i] = Math.cbrt(Math.max(1e-6, this.r[i] ** 3 - 1.3 * b ** 3));
-        if (b > 0.011) { const o = this.add(this.x[i] + (this.rnd() - 0.5) * this.r[i] * 0.5, y1 + this.r[i] * (1.7 + 0.5 * this.rnd()), b, 0.13); if (o >= 0) this.shake[o] = 0.6; }
+        if (b > 0.011) { const o = this.add(this.x[i] + (this.rnd() - 0.5) * this.r[i] * 0.4, y1 + this.r[i] * (2.0 + 0.8 * this.rnd()), b, 0.13); if (o >= 0) this.shake[o] = 0.6; }
       }
       this.r[i] -= go * 0.0022;                          // and it leaves a wet skin behind
     }
