@@ -205,14 +205,16 @@ export class StoryClock {
   /**
    * The scene is in the intro it has of its own. That lasts as long as its track's, and 16 beats at the least, also over the groove's
    * line; but no other line waits for it: where the groove has not even a bar more than that, it is what is left to the groove's end.
+   * Both from where the deck is now: a cue forward brings the line nearer.
    * Once it is over, or the deck goes back or elsewhere, it does not come again.
    */
   private opening(told: Told): boolean {
     const o = this.opens;
     if (!(o.till === o.till)) return false;
     const line = told.beatsLeft === null ? Infinity : this.beat + told.beatsLeft;
-    if (told.chapter === 'intro' && told.beatsIn >= o.told - 0.5) { o.told = told.beatsIn; o.till = Math.max(o.till, line); return true; }
-    if (told.chapter === 'groove') { if (line < o.till + 4) o.till = line; o.told = -1; if (this.beat < o.till) return true; }
+    const least = o.at + INTRO_BEATS;
+    if (told.chapter === 'intro' && told.beatsIn >= o.told - 0.5) { o.told = told.beatsIn; o.till = Math.max(least, line); return true; }
+    if (told.chapter === 'groove') { o.told = -1; o.till = line < least + 4 ? line : least; if (this.beat < o.till) return true; }
     o.till = NaN;
     return false;
   }

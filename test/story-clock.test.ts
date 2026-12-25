@@ -265,6 +265,26 @@ test('decks: the intro a scene has late is over at a jump out of the groove, and
   assert.equal(e.was!.chapter, 'breakdown');
 });
 
+// (found on a real track: the scene's intro kept the length the track's had before the cue)
+const CUES_ON: { after: number; to: number; want: string }[] = [
+  { after: 20, to: 60, want: 'intro groove@64' },      // it has had its 16 beats: the groove comes on its line
+  { after: 20, to: 40, want: 'intro groove@64' },
+  { after: 4, to: 60, want: 'intro groove@72' },       // it has not: what is left of them
+  { after: 4, to: 126, want: 'intro breakdown@128' },  // and no other line waits for it
+  { after: 20, to: 70, want: 'intro groove@70' },      // over the groove's line: the same
+  { after: 4, to: 70, want: 'intro groove@82' },
+];
+for (const r of CUES_ON) test('decks: a cue forward in the track\'s intro, ' + r.after + ' beats after the scene came in, to beat ' + r.to + ': ' + r.want, function () {
+  const d = new Deck(), got: string[] = [];
+  d.pos = 10;
+  const each = function (s: Story): void { if (s.entered) got.push(s.chapter + (s.chapter === 'intro' ? '' : '@' + Math.round(d.pos))); };
+  each(d.frame(true));
+  d.beats(r.after, true, each);
+  d.pos = r.to;
+  d.beats(28, true, each);
+  assert.equal(got.join(' '), r.want);
+});
+
 test('decks: wherever the deck jumps, the right chapter on the next frame, entered once, and no intro again', function () {
   const d = new Deck();
   d.beats(10, true);
