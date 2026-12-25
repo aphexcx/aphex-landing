@@ -2,6 +2,7 @@
 // that only stand there (fineDrops: laid out once, drawn once into a tile).
 
 import { BAR, c01, hash, lerp, POST, WIN } from './contract';
+import { HAND_WIDE } from './hand';
 import { LEDGES } from './writing';
 
 const DROPS = 1500, WIPES = 8192;
@@ -179,10 +180,14 @@ export class Water {
   knock(share: number): void {
     for (let i = 0; i < this.n; i++) if (this.v[i] === 0 && this.r[i] > this.crit[i] * 0.72 && this.rnd() < share) this.v[i] = 0.05;
   }
-  /** The word drips: a drop hangs at a lower edge of one of its first `strokes` and runs. Before there is one it runs from anywhere. */
-  drip(strokes: number): void {
+  /** The word drips: a drop hangs at a lower edge of one of its first `strokes` and runs. Before there is one it runs from anywhere. Over the hand (`hand`: there is one) none does: it would wash the fingers away. */
+  drip(strokes: number, hand = false): void {
     const from = LEDGES.filter(function (l) { return l[3] < strokes; }), e = from.length ? from[Math.floor(this.rnd() * from.length)] : [-POST, POST, lerp(1, BAR, this.rnd())], x = lerp(e[0], e[1], this.rnd()), y = e[2] - 0.012;
-    const o = this.near(x, y, 0.03, -1), i = o >= 0 && this.v[o] === 0 ? o : this.add(x, y, 0.016, 0.060 + 0.030 * this.rnd());
+    if (!hand || x < HAND_WIDE[0] || x > HAND_WIDE[1]) this.gather([x, y]);
+  }
+  /** Water runs together at a place of the glass until a drop of it lets go. */
+  gather(at: number[]): void {
+    const o = this.near(at[0], at[1], 0.03, -1), i = o >= 0 && this.v[o] === 0 ? o : this.add(at[0], at[1], 0.016, 0.060 + 0.030 * this.rnd());
     if (i >= 0) this.feed[i] = 0.022;
   }
 }

@@ -1,12 +1,26 @@
-// The word as a finger writes it in the mist: the logo's own shapes (LETTERS), each one stroke of a fingertip. The ends are
+// The word as a finger writes it in the mist: the logo's own shapes (LETTERS), each one stroke of a fingertip, the A two. The ends are
 // round where the finger was put down and lifted, the edges are not quite straight, and each place knows when it is written.
 
 import * as THREE from 'three';
 import { LETTERS } from '../../logo';
 import { c01, hash, lerp, WORD_W, WORD_Y } from './contract';
 
-/** The strokes in the order a finger writes them: LETTERS' polygons, flat. */
-const BARS: number[][][] = LETTERS.reduce(function (all: number[][][], l) { return all.concat(l); }, []);
+/**
+ * The A is one polygon of six corners, and a hand writes it in two strokes: the left leg from the top down, then the right one.
+ * Each leg goes on up to the letter's other side: together they have the logo's outline. The finger comes down for the second one a little
+ * lower, on what the first has cleared (LATER, logo units), so that one sees where it goes over the other.
+ */
+const LATER = 18;
+function legs(a: number[][]): number[][][] {
+  const [left, top, right, rightIn, crotch, leftIn] = a, up = function (from: number[], end: number[]): number[] {   // where the line from a foot through the crotch meets the other side
+    const u = [crotch[0] - from[0], crotch[1] - from[1]], v = [end[0] - top[0], end[1] - top[1]], k = ((top[0] - from[0]) * v[1] - (top[1] - from[1]) * v[0]) / (u[0] * v[1] - u[1] * v[0]);
+    return [from[0] + u[0] * k, from[1] + u[1] * k];
+  };
+  const on = function (p: number[], q: number[]): number[] { const k = LATER / Math.hypot(q[0] - p[0], q[1] - p[1]); return [lerp(p[0], q[0], k), lerp(p[1], q[1], k)]; };
+  return [[top, up(leftIn, right), leftIn, left], [on(up(rightIn, left), rightIn), on(top, right), right, rightIn]];
+}
+/** The strokes in the order a finger writes them: LETTERS' polygons, flat, and the A's two legs. */
+const BARS: number[][][] = LETTERS.reduce(function (all: number[][][], l) { return all.concat(l.length === 1 ? legs(l[0]) : l); }, []);
 export const STROKES = BARS.length;
 /** The part of its turn a stroke takes: then the finger is up. */
 const DOWN = 0.82;
@@ -14,8 +28,8 @@ const DOWN = 0.82;
 const K = WORD_W / 600, W = 1024, H = 256, REACH = 60;
 export const MORE = [40, 10];
 
-/** How round the corners are, in logo units (a bar is 48 thick). */
-const ROUND = 17;
+/** How round the corners are, in logo units (a bar is 48 thick): a bar's, and those of the A, whose legs are thinner at the top. */
+const ROUND = 17, ROUND_A = 15;
 /** A polygon with each side moved inwards by r. */
 function inset(b: number[][], r: number): number[][] {
   const n = b.length;
@@ -42,9 +56,7 @@ function toEdge(b: number[][], x: number, y: number): number {
 /** The way the finger's middle goes in a stroke. */
 function wayOf(b: number[][]): number[][] {
   const mid = function (p: number[], q: number[]): number[] { return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; };
-  if (b.length === 6) return [mid(b[0], b[5]), [b[1][0], lerp(b[1][1], b[4][1], 0.42)], mid(b[2], b[3])];   // the A: up one leg, down the other
-  const across = b[1][0] - b[0][0] > b[2][1] - b[1][1] ? [mid(b[0], b[3]), mid(b[1], b[2])] : [mid(b[0], b[1]), mid(b[2], b[3])];
-  return across;
+  return b[1][0] - b[0][0] > b[2][1] - b[1][1] ? [mid(b[0], b[3]), mid(b[1], b[2])] : [mid(b[0], b[1]), mid(b[2], b[3])];
 }
 const ANY = Float32Array.from({ length: 1024 }, function (_, i) { return hash(i) * 2 - 1; });
 function noise(x: number): number { const i = Math.floor(x), f = x - i; return lerp(ANY[i & 1023], ANY[(i + 1) & 1023], f * f * (3 - 2 * f)); }
@@ -52,43 +64,36 @@ function noise(x: number): number { const i = Math.floor(x), f = x - i; return l
 let made: THREE.DataTexture | null = null;
 /**
  * Over the logo's box and a little more: red the distance to the strokes' edge (logo units, under 0 inside), green when the finger comes past
- * here (0..1 over the whole word), blue the fine lines a fingertip leaves along its way (0..1), alpha how far across the
- * stroke (-1..1).
+ * here (0..1 over the whole word), blue the fine lines a fingertip leaves along its way (0..1). In two layers, one above the
+ * other, the strokes by turns: two that cross or meet (the A's, the X's) follow each other, so that each keeps its own edge and
+ * lines there (strokeAt() in glass.ts lays the later one over the other).
  */
 export function strokeTexture(): THREE.DataTexture {
   if (made) return made;
-  const data = new Uint16Array(W * H * 4), half = THREE.DataUtils.toHalfFloat;
+  const data = new Uint16Array(W * H * 2 * 4), half = THREE.DataUtils.toHalfFloat;
   const strokes = BARS.map(function (b, i) {
-    const thin = Math.min(b[1][0] - b[0][0] > 0 ? Math.abs(b[1][0] - b[0][0]) : 99, 48), r = b.length === 6 ? 15 : Math.min(ROUND, thin * 0.36);
-    const xs = b.map(function (q) { return q[0]; }), ys = b.map(function (q) { return q[1]; });
-    const way = wayOf(b), legs: number[][] = [];
-    let long = 0;
-    for (let k = 1; k < way.length; k++) { const l = Math.hypot(way[k][0] - way[k - 1][0], way[k][1] - way[k - 1][1]); legs.push([way[k - 1][0], way[k - 1][1], (way[k][0] - way[k - 1][0]) / l, (way[k][1] - way[k - 1][1]) / l, l, long]); long += l; }
-    return { i, r, long, legs, inner: inset(b, r), box: [Math.min.apply(null, xs), Math.max.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, ys)] };
+    const r = i < 2 ? ROUND_A : Math.min(ROUND, Math.min(b[1][0] - b[0][0], 48) * 0.36), xs = b.map(function (q) { return q[0]; }), ys = b.map(function (q) { return q[1]; });
+    const way = wayOf(b), long = Math.hypot(way[1][0] - way[0][0], way[1][1] - way[0][1]);
+    return { i, r, long, from: way[0], to: [(way[1][0] - way[0][0]) / long, (way[1][1] - way[0][1]) / long], inner: inset(b, r), box: [Math.min.apply(null, xs), Math.max.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, ys)] };
   });
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const lx = (x + 0.5) / W * (1200 + 2 * MORE[0]) - MORE[0], ly = 300 + MORE[1] - (y + 0.5) / H * (300 + 2 * MORE[1]), o = (y * W + x) * 4;
-    let best = REACH, at = strokes[0], sure = false;
-    for (const s of strokes) {
-      const b = s.box;
+  for (let layer = 0; layer < 2; layer++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lx = (x + 0.5) / W * (1200 + 2 * MORE[0]) - MORE[0], ly = 300 + MORE[1] - (y + 0.5) / H * (300 + 2 * MORE[1]), o = ((layer * H + y) * W + x) * 4;
+    let best = REACH, at = strokes[layer];
+    for (let i = layer; i < strokes.length; i += 2) {
+      const s = strokes[i], b = s.box;
       if (Math.max(b[0] - lx, lx - b[1], b[2] - ly, ly - b[3]) > REACH) continue;
       // the hand is not a ruler: each stroke wanders a little, and presses harder here than there
-      const n = s.i * 13.7, px = lx + 2.0 * noise(ly * 0.021 + n) + 0.8 * noise(ly * 0.09 + n), py = ly + 2.4 * noise(lx * 0.013 + n + 5) + 1.0 * noise(lx * 0.07 + n);
+      const n = i * 13.7, px = lx + 2.0 * noise(ly * 0.021 + n) + 0.8 * noise(ly * 0.09 + n), py = ly + 2.4 * noise(lx * 0.013 + n + 5) + 1.0 * noise(lx * 0.07 + n);
       const d = toEdge(s.inner, px, py) - s.r + 1.3 * noise((lx + ly) * 0.031 + n + 9);
-      if (d < best) { best = d; if (!sure) at = s; sure = sure || d < 0; }   // (where two cross, the first one's time counts)
+      if (d < best) { best = d; at = s; }
     }
-    let near = Infinity, along = 0, over = 0;
-    for (const g of at.legs) {
-      const vx = lx - g[0], vy = ly - g[1], t = Math.max(0, Math.min(g[4], vx * g[2] + vy * g[3])), c = vx * -g[3] + vy * g[2], q = Math.hypot(vx - g[2] * t, vy - g[3] * t);
-      if (q < near) { near = q; along = g[5] + t; over = c / 25; }
-    }
-    over = Math.max(-1, Math.min(1, over));
+    const vx = lx - at.from[0], vy = ly - at.from[1], along = Math.max(0, Math.min(at.long, vx * at.to[0] + vy * at.to[1])), over = Math.max(-1, Math.min(1, (vy * at.to[0] - vx * at.to[1]) / 25));
     // the fingertip is round: the middle of a stroke is written before its sides
     const when = c01((along + 14 * (1 - Math.sqrt(1 - over * over))) / (at.long + 14)), k = over * 6.5 + at.i * 7.3 + 0.5 * noise(along * 0.02);
     const lines = 0.5 + 0.30 * noise(k + 0.4 * noise(along * 0.013 + 3)) + 0.20 * noise(k * 2.7 + 11);
-    data[o] = half(best); data[o + 1] = half((at.i + DOWN * when) / STROKES); data[o + 2] = half(c01(lines)); data[o + 3] = half(over);
+    data[o] = half(best); data[o + 1] = half((at.i + DOWN * when) / STROKES); data[o + 2] = half(c01(lines));
   }
-  made = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+  made = new THREE.DataTexture(data, W, 2 * H, THREE.RGBAFormat, THREE.HalfFloatType);
   made.minFilter = made.magFilter = THREE.LinearFilter;
   made.needsUpdate = true;
   return made;

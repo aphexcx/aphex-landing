@@ -22,8 +22,8 @@
 // share (WORLD). What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
 // - outside, in metres, with an eye and a sun of its own (the picture `view`): the sky and the far shore (sky.ts), the lake (lake.ts),
 //   the ground, the grass and the pier (land.ts, grass.ts, pier.ts), the tree with its swing (tree.ts), leaves (leaves.ts), rain (rain.ts)
-// - the glass over it (glass.ts, water.ts, writing.ts): drops that land, meet and run, each bends the view as a lens does; the mist,
-//   where a drop and the finger have wiped it away; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
+// - the glass over it (glass.ts, water.ts, writing.ts, hand.ts): drops that land, meet and run, each bends the view as a lens does; the
+//   mist, where a drop, the finger and the hand have cleared it; the shafts of light that come through it; the cracks and the pieces (pieces.ts)
 // - the room before it (room.ts, joinery.ts, curtains.ts, lit by indoors.ts) and the picture on the sill (photo.ts): a photograph of
 //   the place outside, taken in the scene itself, once
 // - and what whirls round us up in the storm (air.ts)
@@ -616,7 +616,7 @@ export class RainWindow extends Base {
     if (a.onKick) this.glass.water.knock(0.10 * int);
     if (stab > 0) this.glass.water.knock(0.05 * stab);
     this.dripDue += beats * (story.chapter === 'breakdown' ? 0.5 : 0.25);
-    if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen)); }
+    if (this.dripDue >= 1) { this.dripDue -= 1; this.glass.water.drip(Math.floor(this.pen), this.hand > 0); }
     this.glass.water.step(dt, Math.max(L.rain, 0.10) * lerp(1, 0.55, L.heavy), L.heavy, L.rain < 0.05 ? 0.6 : 0.4);   // some always land, on the best of days
     this.glass.uShake.value = Math.min(1, a.kick * int + 0.6 * this.lit);
     this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm
@@ -654,7 +654,7 @@ export class RainWindow extends Base {
     else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
     else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
     if (this.hand < 0.002) this.hand = 0;
-    this.glass.uHand.value = this.hand;
+    this.glass.hand = this.hand;
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
