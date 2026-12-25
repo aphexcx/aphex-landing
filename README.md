@@ -44,9 +44,9 @@ When the page is opened from the deck bridge on the same Mac (`bridge/`: `http:/
 
 There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. Nothing off the air drives the screen: when the leading deck is off the air, stopped, or loads another track and no other deck is on, and when the bridge or the decks fall silent, the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet, or cannot be used (the console says so), plays by the microphone. A scene picked with a key stays until the next hand-over.
 
-The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop.
+The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop (in a roll of half a beat a late packet now and then does).
 
-A chapter that has begun is told for its first bar, wherever the deck goes back to; then the story is with the deck again. So a short loop held over a drop, CUE tapped before it, or two cues in turn flash and burst about once a bar, not at every turn (when the deck was stopped or cut off on the fader meanwhile, not within a second), and the drop the loop is let go into is told.
+The first bar of a chapter is told to its end when the leading deck goes back out of it; then the story is with the deck again. So a short loop held over a drop flashes and bursts about once a bar, not at every turn. Whatever he does with cues and faders, the leading track's drop does not strike again within 0.9 seconds.
 
 Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
 

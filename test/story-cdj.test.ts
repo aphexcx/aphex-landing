@@ -395,6 +395,33 @@ test('his hand on the fader, on CUE or on two cues at the drop: no drop at every
   }
 });
 
+test('two or three cues in turn, one of them at the drop, the others anywhere in the track: never a strobe', function () {
+  const drop = first('drop'), beat = BEAT / 1000, peak = first('peak');
+  const sets = [[drop, peak + 8], [drop, peak + 16], [drop, first('outro') + 8], [drop, first('breakdown') + 8], [drop, drop + 8], [drop - 0.25, drop + 8], [drop - 0.25, peak + 8], [drop - 0.25, drop + 8, first('groove') + 8]];
+  for (const cues of sets) for (const every of [0.33, 0.5, 0.75, 1]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(drop - 6);
+    c.precisePhase = phase;
+    r.run(4 * beat);
+    const n = listen(r);
+    r.run(2.5 * beat);
+    for (let i = 0; i < 30; i++) { c.ms = time(cues[i % cues.length]); r.run(every * beat); }
+    for (let i = 1; i < n.at.length; i++) assert.ok(n.at[i] - n.at[i - 1] > 0.9, 'cues ' + cues.map(function (x) { return x - drop; }).join(', ') + ' from the drop, every ' + every + ' beat: drops at ' + n.at.map(function (x) { return x.toFixed(2); }).join(', ') + ' s');
+  }
+});
+
+test('a cue back to the drop out of any chapter\'s first beats: it drops, on time', function () {
+  for (const where of ['peak', 'outro', 'groove', 'breakdown'] as Chapter[]) for (const into of [0.5, 1, 2, 3]) for (const to of [-0.5, -1, -2, -4]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(first(where) - 4);
+    c.precisePhase = phase;
+    r.run((4 + into) * BEAT / 1000);
+    c.ms = time(first('drop') + to);
+    const n = listen(r);
+    r.run((1 - to) * BEAT / 1000);
+    assert.equal(n.at.length, 1, into + ' beats into the ' + where + ', cued to ' + to);
+    assert.ok((r.t - n.at[0]) * 1000 / BEAT > 0.65, 'on time: ' + (1 - (r.t - n.at[0]) * 1000 / BEAT) + ' beats after its beat');
+  }
+});
+
 test('a jump away in a chapter\'s first beats, a backspin, a build of one bar: the story is with the deck a bar later at the most', function () {
   const drop = first('drop'), beat = BEAT / 1000;
   for (const phase of PHASES) {

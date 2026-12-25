@@ -150,15 +150,30 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     b.beats(1);
     assert.deepEqual([tos(b), b.calls[1] && b.calls[1].drop], [['horizon', 'sign'], true]);
   } },
-  { name: 'the same, just as the leading track goes into its peak: that is no matter of deck 2', from: DROP + 9.5, run: function (b) {
+  { name: 'the same, just after the leading track\'s own drop: that is no matter of deck 2', from: DROP - 6.5, run: function (b) {
     b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 5) }); b.beats(4.5);
     b.set(2, { onAir: false }); b.beats(1);
     b.set(2, { playing: false }); b.run(0.4);
     b.set(2, { ms: at(start('groove') + 5) }); b.run(0.3);
-    assert.equal(b.chapter(), 'peak');
+    assert.equal(b.chapter(), 'drop');
+    assert.ok(b.a.dropFlash > 0.4, 'it has just struck');
     b.set(2, { playing: true, onAir: true });
-    b.beats(5, function () { assert.ok(!b.a.onDrop && b.a.dropFlash < 0.5, 'a false drop'); });
+    b.beats(5, function () { assert.ok(!b.a.onDrop, 'a false drop'); });
     assert.deepEqual(tos(b), ['horizon']);
+  } },
+  { name: 'deck 2 comes to its drop too soon after a hand-over and is cued back a little: its drop takes the lead when it may', from: DROP + 18, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 5) }); b.beats(5.5);
+    b.load(3, track('C'), { playing: true, onAir: true, ms: at(DROP - 14) });
+    assert.deepEqual(tos(b), ['horizon', 'sign'], 'deck 2 dropped');
+    b.beats(14.5); // deck 3 is in its drop, not four bars after the last
+    b.cue(3, DROP - 2); b.beats(3);
+    assert.deepEqual([tos(b), b.calls[2] && b.calls[2].drop], [['horizon', 'sign', 'blackhole'], true]);
+  } },
+  { name: 'the leading track just goes into its outro and is jumped back sixteen beats: it is not over', from: OUTRO - 6, run: function (b) {
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(16) + 60000 / TRACK.bpm * 7.5 }); // its line is two beats after the outro's
+    b.beats(6.5); b.cue(1, OUTRO - 16);
+    b.beats(8);
+    assert.deepEqual(tos(b), ['horizon'], 'he made it longer');
   } },
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {
@@ -178,7 +193,7 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     assert.deepEqual(tos(b), ['horizon', 'blackhole']);
   } },
   // ---- The lead passes
-  ...[2, 6, 14].map(function (ago) {
+  ...[1, 2, 6, 14].map(function (ago) {
     return { name: 'a double drop, ' + ago + ' beats after the old track\'s own: the new one\'s drop flashes', from: DROP + ago - 8, run: function (b: Booth): void {
       b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 8) });
       let drops = 0;
