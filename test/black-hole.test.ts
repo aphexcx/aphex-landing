@@ -9,6 +9,7 @@ import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { AudioFrame } from '../src/visualizer/audio';
 import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
 import { at as whereIn, plan } from '../src/visualizer/transitions';
+import type { ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
 
 function audio(o: Partial<AudioFrame>): AudioFrame {
   return Object.assign({
@@ -972,4 +973,31 @@ test('black hole: from under the disk the inscription is lit against the gas bef
     });
     assert.ok(least > 1, len + ' beats: under the disk its light is ' + least.toFixed(2) + ' at beat ' + where.toFixed(0));
   }
+});
+
+// ---- After pull request 156 (bead al-3ji): what no test here can run (the ray loop) is held by the shader's own text ----
+
+test('black hole: a ray that ends in thick gas loses the letters only on its way in, and one line says so', function () {
+  const trace = (blackHole() as ShadertoyScene).desc.common!.split('vec4 traceHole(')[1], end = trace.split('vec3 d = normalize(vel);');
+  // the loop's last line: on its way in, straight on lies the hole (letters there are a ghost in its shadow); on its way
+  // out nothing is before it but the letters, and the gas only dims them (the peak from high over the disk)
+  assert.match(end[0], /if \(Result\.a > 0\.99\) \{ blind = dot\(pos, vel\) < 0\.0; break; \}\n  \}\n/, 'set where the loop ends');
+  assert.match(end[1], /^\s*if \(!signDone && !captured && !blind\) \{/, 'and asked where the letters are looked for beyond the loop');
+  assert.equal(trace.match(/\bblind\b/g)!.length, 3, 'made, set and asked once');
+  assert.equal(trace.match(/0\.99\b/g)!.length, 1, 'how thick is thick is written once');
+});
+
+test('black hole: every shader that asks what stands before a point blends it across the disk', function () {
+  let asked = 0;
+  blackHole().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    for (const text of m ? [m.vertexShader, m.fragmentShader] : []) {
+      const rule = /float behind\(vec3 w\) \{([\s\S]*?)\n\}/.exec(text);
+      if (!rule) continue;
+      asked++;
+      assert.ok(text.includes(ACROSS), 'the text the test above runs');
+      assert.match(rule[1], /return max\(past, across\(uCamPos\.y, w\.y\)\);/, 'and its use');
+    }
+  });
+  assert.ok(asked >= 5, 'the rocks and four systems of points: ' + asked);
 });
