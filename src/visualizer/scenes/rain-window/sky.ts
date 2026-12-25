@@ -131,7 +131,13 @@ void main() {
 const SKY = /* glsl */ `
 uniform sampler2D uClouds, uSdf, uStorm, uBroken, uFair, uFar, uFarN;
 uniform vec4 uCloudWord; // the word in the storm: where, how wide, its light
-vec4 cloudAt(vec2 q) { return texture2D(uClouds, vec2(q.x / (2.0 * SKY_W) + 0.5, (q.y + SINK * uAloft.x - SKY_LO) / (SKY_HI - SKY_LO))); }
+/** The march begins each pixel's steps a little further on than the next one's (dither): the mean of three by three has all of them, and no comb. */
+vec4 cloudAt(vec2 q) {
+  vec2 u = vec2(q.x / (2.0 * SKY_W) + 0.5, (q.y + SINK * uAloft.x - SKY_LO) / (SKY_HI - SKY_LO)), e = 1.0 / vec2(textureSize(uClouds, 0));
+  vec4 c = vec4(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += textureLod(uClouds, u + e * vec2(x, y), 0.0);
+  return c / 9.0;
+}
 /** The word where it stands in the clouds, its edges as torn as theirs. */
 vec3 cloudWord(vec2 q) {
   if (uCloudWord.w < 0.002) return vec3(0.0);
@@ -206,11 +212,11 @@ vec3 skyAt(vec2 q) {
  */
 vec3 vista(vec2 q) {
   vec3 col = q.y > -0.01 ? skyAt(q) : uHaze;
-  if (q.y > 0.195) return col;
+  // (both pictures are read before any pixel leaves: beside one that has left, a pixel cannot tell how small they are drawn here,
+  // and takes them at their smallest, a gray line)
   vec2 t = vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2);
-  vec4 c = texture2D(uFar, t);
-  if (c.a < 0.004) return col;
-  vec3 g = texture2D(uFarN, t).rgb, n = vec3(g.xy * 2.0 - 1.0, 0.0);
+  vec4 c = texture2D(uFar, t); vec3 g = texture2D(uFarN, t).rgb, n = vec3(g.xy * 2.0 - 1.0, 0.0);
+  if (q.y > 0.195 || c.a < 0.004) return col;
   n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
   float km = 0.25 * pow(120.0, g.b), day = uSky.x, sun = uSunAt.z, ds = length(q - uSunAt.xy), high = max(q.y, 0.0) * km * 1000.0;
   // where the clouds let the sun down on them: patches that travel; on the beautiful day nearly everywhere
@@ -260,7 +266,8 @@ void main() {
     float a = atan(to.x, to.y), rays = 0.35 + 1.3 * vnoise(vec2(a * 5.0, uAir.z * 0.05)) * (0.5 + vnoise(vec2(a * 13.0 + 4.0, uAir.z * 0.07)));
     col += uSunC * sun * s / 14.0 * rays * (1.0 - 0.75 * uSky.x) * exp(-length(to) * 1.2) * 0.75;
   }
-  gl_FragColor = vec4(min(col, vec3(24.0)), q.y < 0.195 ? texture2D(uFar, vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2)).a : 0.0);   // alpha: what stands before the lightning
+  float land = texture2D(uFar, vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2)).a;
+  gl_FragColor = vec4(min(col, vec3(24.0)), q.y < 0.195 ? land : 0.0);   // alpha: what stands before the lightning
 }`;
 const MIRROR_FS = /* glsl */ `
 varying vec2 vUv;

@@ -35,17 +35,20 @@ void main() {
 }`;
 const WHIRL_FS = /* glsl */ `
 varying vec2 vP; varying vec3 vK; varying float vR;
+float within(vec2 a, vec2 b) { vec2 e = unit(vec3(b - a, 0.0)).xy, q = vP - a; return e.x * q.y - e.y * q.x; }   // how far inside the side from a to b
 void main() {
   float a; vec3 col;
   if (vK.x < 0.5) {
     // a splinter of the pane, three sides: next to nothing to see, but for the one broken edge that faces the light, and
     // once in a turn the whole of it flashes
-    float w = 0.9 + 1.6 * fract(vR * 17.0), light = 6.2832 * vK.z;
-    vec3 d = vec3(vP.y + 0.8, 0.85 - 0.5 * vP.y - w * vP.x, 0.85 - 0.5 * vP.y + (2.4 - w) * vP.x); float m = min(d.x, min(d.y, d.z)), e = max(fwidth(m), 0.01);
+    float r1 = fract(vR * 17.0), r2 = fract(vR * 43.0), light = 6.2832 * vK.z;
+    vec2 A = vec2(-0.94, mix(-0.90, -0.10, r1)), B = vec2(0.94, mix(-0.90, 0.0, r2)), C = vec2(mix(-0.75, 0.75, fract(vR * 71.0)), 0.94);
+    vec3 d = vec3(within(A, B), within(B, C), within(C, A)); float m = min(d.x, min(d.y, d.z)), e = max(fwidth(m), 0.01);
     vec3 lit_ = pow(max(cos(light + vec3(0.0, 2.1, 4.2) + vR * 30.0), 0.0) * vec3(1.0), vec3(3.0)), edge = smoothstep(vec3(0.20 + e), vec3(0.02), d) * lit_;
-    float flash = pow(vK.z, 12.0), rim = max(edge.x, max(edge.y, edge.z));
-    a = smoothstep(0.0, e, m) * (0.07 + 0.08 * smoothstep(-0.8, 0.8, vP.y) + 0.70 * rim + 0.65 * flash);
-    col = mix(uGlow, vec3(1.0), 0.5) * (0.05 + 0.55 * rim + 0.9 * flash + uBolt.z) + uHaze * 0.55;
+    // (what flashes is a mirror's picture of the light: it runs over the splinter, and never fills it)
+    float flash = pow(vK.z, 24.0) * smoothstep(0.75, 0.0, abs(vP.y * 0.8 + vP.x * 0.6 - 2.2 * cos(light * 2.0))), rim = max(edge.x, max(edge.y, edge.z));
+    a = smoothstep(0.0, e, m) * (0.08 + 0.10 * smoothstep(-0.8, 0.8, vP.y) + 0.12 * smoothstep(0.24, 0.0, m) + 0.70 * rim + 0.60 * flash);
+    col = mix(uGlow, vec3(1.0), 0.5) * (0.05 + 0.55 * rim + 0.9 * flash + uBolt.z) + mix(uHaze, vec3(0.30, 0.42, 0.40), 0.35) * 0.55;
   }
   else { a = (1.0 - vP.y * vP.y) * (1.0 - vP.x * vP.x) * 0.55; col = vec3(0.16, 0.185, 0.22) + uHaze * 0.25 + uBolt.z * 0.6; }
   a *= vK.y;
