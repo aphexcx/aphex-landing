@@ -1,25 +1,28 @@
-// Rain Window: a storm clears, and comes back. One window and one lake behind it (Frame.story, story.ts); lookFor() below is
-// the whole story, one state per chapter, each of which can hold:
+// Rain Window: a storm, a word and a hand on a misted window, the day that comes, and the storm again. One window and one lake
+// behind it (Frame.story, story.ts); lookFor() below is the whole story as numbers, camera.ts where we stand in it:
 //
-//   intro      we are out in the storm: low black clouds, rain on the lake, lightning inside the clouds
-//   groove     we stand behind the window. Rain hits the glass and runs down it; the word is still small, out in the clouds
-//   breakdown  right up to the glass, quiet: the water on it is the picture, the world behind it only a blur. In the first one
-//              a finger writes APHEX in the mist, a stroke with each stab of the synth (penLeast, penMost)
-//   build      it gets brighter: the rain thins, the mist lifts, the clouds tear
-//   drop       the sun comes through the letters, as wide as the screen; the first time one ray finds the picture on the sill
-//   peak       sunlight spills into the room and swells with the beat; after the second drop it is a beautiful day
-//   outro      and it stays one, with the window open
+//   intro        in the storm's clouds; down out of them over the lake, and back, until the wet glass is between us and it
+//   groove       behind the window. Rain hits the glass and runs down it; the word is still small, out in the clouds
+//   breakdown 1  back until the whole window is seen, and to the glass: fog, wind and rain. A finger writes APHEX in the mist, a stroke
+//                with each stab of the synth (penLeast, penMost); then, slowly, a hand is there under it (press)
+//   drop 1       into the word, until it fills the picture: and lightning. The storm goes on through the peak; the mist takes the hand
+//   breakdown 2  THE REVEAL (way.ts): it clears, and we draw back from the right: the cups and the pot on the sill; then the
+//                photograph, and one ray of sun finds it; the sun burns the mist away and lays the word on the wood
+//   drop 2       out of the open day into the word, and the sun right into the lens. The peak is the beautiful day
+//   drop 3       the clouds have gathered (gathering), the window has cracked, a step on every beat (crackFor): it breaks outwards in a
+//                flash of lightning, and we go after it, up into the storm, faster and faster, and stay there to the end
+//   outro        with fewer drops: the day stays fair, with the window open
 //
-// The weather is one number (dayFor): 0 the storm, 1 the beautiful day. It only gets better, until a THIRD drop is on its way
-// (FINALE): then the clouds gather again (gathering), the window cracks, a step on every beat (crackFor), and the drop breaks
-// it. We go out through the pieces and up into the storm, and stay there to the end. With fewer drops the day stays fair.
+// Until the first drop is long past nothing of what stands on the sill is in the picture. The weather is one number (dayFor): 0 the
+// storm, 1 the beautiful day; it only gets better, until the THIRD drop is on its way (FINALE). A track with one drop has its reveal
+// in that drop's peak; the microphone, which cannot know what comes, after 56 beats of it.
 //
 // What answers the music: in a breakdown and a build each stab of the synth (Stabs hears them one by one): lightning while
 // they are slow, and always the lamps across the lake, a glow that travels in the clouds, and the FIRE. That one burns in the
 // room, just off the picture (uFireAt, uFire; fireOn() is its light on anything); in a groove it flares with the kick.
 //
-// How it is made: this file has the story, the camera, the weather, the lightning, the music's answers and the light that all
-// share (WORLD). What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
+// How it is made: this file has the story, the weather, the lightning, the music's answers and the light that all share (WORLD).
+// What is seen is in parts, one file each in rain-window/, put together here (contract.ts says what a part is):
 // - outside, in metres, with an eye and a sun of its own (the picture `view`): the sky and the far shore (sky.ts), the lake (lake.ts),
 //   the ground, the grass and the pier (land.ts, grass.ts, pier.ts), the tree with its swing (tree.ts), leaves (leaves.ts), rain (rain.ts)
 // - the glass over it (glass.ts, water.ts, writing.ts): drops that land, meet and run, each bends the view as a lens does; the mist,
@@ -28,7 +31,6 @@
 //   the place outside, taken in the scene itself, once
 // - and what whirls round us up in the storm (air.ts)
 // The files they are made of are in live/rain-window/ and come through stock.ts; load() ends when every one is in.
-
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
@@ -110,7 +112,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   }
 }
 
-export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
+export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
   o.find = o.crack = o.aloft = o.whirl = o.climb = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
@@ -121,13 +123,13 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
     o.rain = 1; o.wind = 1; o.blaze = 0.2; o.aloft = downAt(p); o.whirl = 0.55; o.cloud = ease((p - 0.44) / 0.16);
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up to the moment the ray falls
-    const few = fewBeats(s), u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
+    const u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(1.12 * u)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
     o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.62, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
     o.sun = lerp(0.36 * Math.pow(u, 1.5), 0.76, falls); o.ray = lerp(0.5 * u * u, 0.8, falls); o.shaft = lerp(0.10 * u, 0.9, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u);
     o.find = falls * (1 - ease((r - 1.1) / 0.4));
-    if (s.chapter === 'outro') { o.rain = 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
+    if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
   } else if (s.chapter === 'breakdown') {
@@ -398,6 +400,7 @@ export class RainWindow extends Base {
   private want: Look = Object.assign({}, this.look);
   private eye = new CameraWay();
   private reveal = 0;        // how far the second round's reveal is (revealFor): it does not go back unless the decks do
+  private from: number | undefined;   // and how far it was as this chapter began (none: a cue brought us into the round)
   private penSeen = 0;       // how much is written, as the camera follows it
   private hand = 0;          // how much of the hand on the glass is there
   private whole = true;      // the window, on the frame before
@@ -522,7 +525,7 @@ export class RainWindow extends Base {
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
     this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.shown = 0;
-    this.eye = new CameraWay();
+    this.eye = new CameraWay(); this.from = undefined;
     this.given.fill(0); this.half.fill(0); this.lights.fill(0);
     this.wet = 0; this.blown = 0;
     for (const p of this.parts) if (p.enter) p.enter();
@@ -543,8 +546,9 @@ export class RainWindow extends Base {
     const jump = first || story.chapter !== this.was || story.drops !== this.toldDrops || Math.abs(story.beatsIn - this.into - beats) > 1, decks = story.source === 'decks';
     // the decks jumped back to where less of the story is told (a loop is none, tell(); nor is the decks' taking over from the ear)
     const back = story.drops < this.toldDrops || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - 8.5)));
-    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story) : Math.max(this.reveal, revealFor(story));
-    const L = this.look, want = lookFor(story, this.want, r), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    if (first || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
+    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from);
+    const L = this.look, want = lookFor(story, this.want, r, few), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks;
     this.toldDrops = story.drops;
@@ -568,9 +572,10 @@ export class RainWindow extends Base {
 
     // ---- The camera
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut)
-    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen), dt, {
+    // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
+    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen, few), dt, {
       cut: first || (cut && came !== 'build' && came !== 'breakdown'), jump: jump || (story.chapter === 'peak' && f.variant !== this.shown),
-      quick: story.chapter === 'drop' ? 5 : 1.15, free: finale || story.chapter === 'intro',
+      quick: story.chapter === 'drop' ? 5 : 1.15 * (story.drops === 1 && r > 0 ? Math.max(1, 12 * few) : 1), free: finale || story.chapter === 'intro',
     });
     this.shown = f.variant;
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
@@ -586,7 +591,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning (a soft strike on the breakdown's last stab does not stand in its way)
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -650,15 +655,14 @@ export class RainWindow extends Base {
   private shown = 0;
 
   /**
-   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near, and the mist takes it
-   * back after the first drop. Whoever cues straight onto that drop finds it there.
+   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near (by ear nobody knows: there
+   * it always may be), and the mist takes it back after the first drop. Whoever cues straight onto that drop finds it there.
    */
   private press(s: Readonly<Story>, write: number, cut: boolean, dt: number, beats: number): void {
-    const stays = (s.drops === 0 && write >= 1 && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
+    const stays = (s.drops === 0 && write >= 1 && this.penTo === STROKES && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
     if (cut) this.hand = s.drops === 1 && s.chapter === 'drop' ? 1 : 0;
-    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
-    else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
-    if (this.hand < 0.002) this.hand = 0;
+    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.source === 'microphone' ? 5.5 : s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
+    else { this.hand *= Math.exp(-(s.drops === 1 ? beats / 3.6 : dt / 0.8)); if (this.hand < 0.01) this.hand = 0; }
     this.glass.uHand.value = this.hand;
   }
   /**
