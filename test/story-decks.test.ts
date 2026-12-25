@@ -101,7 +101,7 @@ test('focus 1: a cue, a loop and a needle search land in the right chapter at on
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(4) });
   b.run(1);
   const jumps: [string, number][] = [];
-  for (const c of MAP.chapters) { jumps.push([c.chapter, c.fromBeat], [c.chapter, c.toBeat - 2]); }
+  for (const c of MAP.chapters) { jumps.push([c.chapter, c.fromBeat], [c.chapter, c.toBeat - 6]); }
   jumps.reverse().push(['intro', 0], ['drop', first('drop') + 3]);
   let beat = b.a.beatPos;
   const steady = function (): void {
@@ -113,12 +113,16 @@ test('focus 1: a cue, a loop and a needle search land in the right chapter at on
     b.cue(1, to);
     b.run(0.12, steady);
     assert.equal(b.chapter(), chapter, 'a jump to beat ' + to);
-    b.run(0.2, steady);
+    b.beats(4, steady); // (away from a chapter's first bar: test/story-cdj.test.ts, the rolls)
   }
-  // a two-beat loop, round and round over a chapter's edge: the chapter is where the deck is, the beats go on
+  // an eight-beat loop, round and round over a chapter's edge: the chapter is where the deck is, the beats go on
   const edge = first('breakdown');
-  b.cue(1, edge - 1);
-  for (let i = 0; i < 12; i++) { b.run(2 * 60 / TRACK.bpm, function () { steady(); }); b.cue(1, edge - 1); b.run(0.12, steady); assert.equal(b.chapter(), 'groove'); }
+  b.cue(1, edge - 5);
+  for (let i = 0; i < 8; i++) {
+    b.beats(1.5, steady); assert.equal(b.chapter(), 'groove');
+    b.beats(6.5, steady); assert.equal(b.chapter(), 'breakdown');
+    b.cue(1, edge - 5);
+  }
   assert.deepEqual(b.calls.length, 1, 'the scene stays the track\'s');
 });
 
