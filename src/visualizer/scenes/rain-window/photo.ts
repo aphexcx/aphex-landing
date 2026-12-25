@@ -34,7 +34,7 @@ export const SHOT = {
   lens: 0.008, light: 1.0,
 };
 /** THE PLACE ON THE SILL (room units): the frame's middle, x and z, and how far it is turned (degrees, against the clock seen from above). */
-export const LIES = { x: -4.75, z: 2.4, turn: -7 };
+export const LIES = { x: -4.85, z: 2.4, turn: -7 };
 
 /** The print: its pixels, and how much of it is the white border. */
 const PRINT_W = 1536, PRINT_H = 1112, BORDER = 0.038;

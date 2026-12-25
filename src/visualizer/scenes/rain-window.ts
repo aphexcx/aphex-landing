@@ -112,7 +112,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   }
 }
 
-export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
+export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
   o.find = o.crack = o.aloft = o.whirl = o.climb = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
@@ -124,15 +124,15 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s)): Look {
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and the sun
     // comes down through them in patches (o.ray under a half); it stands free itself only when it falls on the photograph
-    const beats = 4 * (r - PHOTO_AT) / fewBeats(s), u = c01(r / PHOTO_AT), falls = ease((beats - 1.2) / 1.8), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
+    const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - 1.8) / 1.4), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
     o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.62, Math.pow(1 - u, 2.2));
     // (the eye goes from the water on the glass to the land; and before the photograph the land is far off again)
     o.soft = calm ? Math.max(1 - ease((u - 0.08) / 0.30), 0.35 * ease((beats - 3) / 5) * (1 - rises)) : 0;
-    o.sun = lerp(0.70 * ease((u - 0.12) / 0.5), lerp(0.56, 0.95, rises), falls); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, 0.9, falls) + 0.3 * Math.sin(Math.PI * c01((r - 1.2) / 0.5)); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.5 * falls * (1 - rises);
+    o.sun = lerp(0.70 * ease((u - 0.12) / 0.5), lerp(lerp(0.56, 0.95, rises), 0.8, ease((r - 1.5) / 0.4)), falls); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, 0.9, falls) + 0.3 * Math.sin(Math.PI * c01((r - 1.2) / 0.5)); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.5 * falls * (1 - rises);
     o.find = falls * (1 - ease((r - 1.15) / 0.35));
-    if (s.chapter === 'outro') { o.rain = 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
+    if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
   } else if (s.chapter === 'breakdown') {
@@ -400,6 +400,7 @@ export class RainWindow extends Base {
   private want: Look = Object.assign({}, this.look);
   private eye = new CameraWay();
   private reveal = 0;        // how far the second round's reveal is (revealFor): it does not go back unless the decks do
+  private from: number | undefined;   // and how far it was as this chapter began (none: a cue brought us into the round)
   private penSeen = 0;       // how much is written, as the camera follows it
   private hand = 0;          // how much of the hand on the glass is there
   private whole = true;      // the window, on the frame before
@@ -520,7 +521,7 @@ export class RainWindow extends Base {
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
     this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.shown = 0;
-    this.eye = new CameraWay();
+    this.eye = new CameraWay(); this.from = undefined;
     this.given.fill(0); this.half.fill(0); this.lights.fill(0);
     this.wet = 0; this.blown = 0;
     for (const p of this.parts) if (p.enter) p.enter();
@@ -541,8 +542,9 @@ export class RainWindow extends Base {
     const jump = first || story.chapter !== this.was || story.drops !== this.toldDrops || Math.abs(story.beatsIn - this.into - beats) > 1, decks = story.source === 'decks';
     // the decks jumped back to where less of the story is told (a loop is none, tell(); nor is the decks' taking over from the ear)
     const back = story.drops < this.toldDrops || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - 8.5)));
-    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story) : Math.max(this.reveal, revealFor(story));
-    const L = this.look, want = lookFor(story, this.want, r), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    if (first || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
+    const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from);
+    const L = this.look, want = lookFor(story, this.want, r, few), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks;
     this.toldDrops = story.drops;
@@ -566,9 +568,10 @@ export class RainWindow extends Base {
 
     // ---- The camera
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut)
-    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen), dt, {
+    // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
+    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, f.variant, t, r, this.penSeen, few), dt, {
       cut: first || (cut && came !== 'build' && came !== 'breakdown'), jump: jump || (story.chapter === 'peak' && f.variant !== this.shown),
-      quick: story.chapter === 'drop' ? 5 : 1.15, free: finale || story.chapter === 'intro',
+      quick: story.chapter === 'drop' ? 5 : 1.15 * (story.drops === 1 && r > 0 ? Math.max(1, 12 * few) : 1), free: finale || story.chapter === 'intro',
     });
     this.shown = f.variant;
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
@@ -582,7 +585,7 @@ export class RainWindow extends Base {
     // ---- The weather
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
-    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && this.struck > 0.9 && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning
+    if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || this.strike.rise !== undefined) && story.beatsIn < 1) this.hitBy({ near: 0.75, gain: 1, bolt: true }, 7);   // the first drop and the third come in a flash of lightning (a soft strike on the breakdown's last stab does not stand in its way)
     this.lightning(story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
@@ -649,15 +652,14 @@ export class RainWindow extends Base {
   private shown = 0;
 
   /**
-   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near, and the mist takes it
-   * back after the first drop. Whoever cues straight onto that drop finds it there.
+   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near (by ear nobody knows: there
+   * it always may be), and the mist takes it back after the first drop. Whoever cues straight onto that drop finds it there.
    */
   private press(s: Readonly<Story>, write: number, cut: boolean, dt: number, beats: number): void {
-    const stays = (s.drops === 0 && write >= 1 && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
+    const stays = (s.drops === 0 && write >= 1 && this.penTo === STROKES && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
     if (cut) this.hand = s.drops === 1 && s.chapter === 'drop' ? 1 : 0;
-    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
-    else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
-    if (this.hand < 0.002) this.hand = 0;
+    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.source === 'microphone' ? 5.5 : s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
+    else { this.hand *= Math.exp(-(s.drops === 1 ? beats / 3.6 : dt / 0.8)); if (this.hand < 0.01) this.hand = 0; }
     this.glass.uHand.value = this.hand;
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
