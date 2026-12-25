@@ -883,15 +883,28 @@ function wholeLight(s: WireEcho, a: Frame['audio']): Array<[string, number, numb
     ['the sign that is struck', m.w.uHit.value.y, 0.5], ['the page\'s bloom', s.bloom * (0.42 + 0.22 * a.beat * a.intensity) / 0.42, 0.08], ['the page\'s colour split', 0.02 * a.beat * a.intensity * s.split, 0.0075],
   ];
 }
+/** How the street's lights take turns, as its signs get it: [the wave's place, the right side's share, each half's share]. */
+function turns(s: WireEcho): number[] {
+  const w = (s as unknown as { w: { uRun: { value: THREE.Vector3 }; uHalf: { value: THREE.Vector2 } } }).w, r = w.uRun.value, h = w.uHalf.value;
+  const out = [r.x, r.y];
+  for (let i = 0; i < 24; i++) out.push((h.x === i ? 1 - r.z : 0) + (h.y === i ? r.z : 0));
+  return out;
+}
+/** The largest step any of them makes in a frame (the wave comes round at 1). */
+function turned(now: number[], last: number[]): number {
+  return Math.max(...now.map(function (x, i) { const d = Math.abs(x - last[i]); return i ? d : 4 * Math.min(d, 1 - d); }));
+}
 test('Neon Echo, the peak: nothing lights the whole picture in one frame, on no beat, from whatever chapter and at any half beat it comes', function () {
   for (const [from, fd] of WAYS) for (let k = 0; k < 16; k += 0.5) {
-    let last: Array<[string, number, number]> | null = null, inPeak = 0;
+    let last: Array<[string, number, number]> | null = null, inPeak = 0, ways: number[] | null = null;
     play(138, 60, [[from, 1.3, fd], ['peak', 3, Math.max(1, fd)]], function (s, f) {
       const now = wholeLight(s, f.audio);
       // (its first two beats glide from the other chapter's light: they are held by the tests of every chapter into every other)
       if (last && f.story.chapter === 'peak' && f.story.beatsIn > 0) now.forEach(function ([what, x, most], i) {
         if (inPeak > 60 || i < 2) assert.ok(x - last![i][1] <= most, from + ' to the peak at beat ' + (k + 1.3) + ' of a phrase, peak beat ' + f.story.beatsIn.toFixed(2) + ': ' + what + ' goes from ' + last![i][1].toFixed(3) + ' to ' + x.toFixed(3));
       });
+      if (ways) assert.ok(turned(turns(s), ways) < 0.25, 'the street\'s lights change over in a frame, ' + from + ' to the peak at beat ' + (k + 1.3));
+      ways = turns(s);
       if (f.story.chapter === 'peak') inPeak++;
       last = now;
     }, 32 + k);
@@ -918,10 +931,11 @@ test('Neon Echo, the peak still has the beat: the sign swells on it, and an arc 
   assert.ok(beats.length >= 30);
   for (const b of beats.slice(1, -1)) { assert.ok(swell[b] > 1.08, 'beat ' + b + ' swells to ' + swell[b]); if (b % 16) assert.ok(lit[b] > 0.6, 'beat ' + b + ' lights a sign: ' + lit[b]); }
 });
-test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the street neither flashes nor stays dark', function () {
+test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the street neither flashes nor stays dark, and its lights do not jump', function () {
   const s = scene(), street = function (): number { return (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y; };
-  for (const loop of [1, 2, 4]) {
-    let last = NaN;
+  assert.ok(!/uClock\.x/.test(/float signOn[\s\S]*?\n}/.exec(shaders(s))![0]), 'the signs do not read the music\'s place themselves: it jumps with a loop');
+  for (const loop of [1, 2, 3, 4]) {
+    let last = NaN, ways: number[] | null = null;
     dj(s, 12, function (r) { return tale('peak', r / 64); }, function () { /* on */ }, 16);
     // the music's own place jumps back with the loop, then it runs on past it
     for (let i = 0; i * 138 / 3600 < loop * 8 + 4; i++) {
@@ -929,6 +943,8 @@ test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the str
       s.update(Object.assign(at(138, b, i ? b - 138 / 3600 : b, 1 / 60, {}), { t: (28 + r) * 60 / 138, story: tale('peak', (16 + q) / 64) }));
       if (last === last) assert.ok(Math.abs(street() - last) < 0.06, 'a loop of ' + loop + ' beats: from ' + last.toFixed(2) + ' to ' + street().toFixed(2));
       last = street();
+      if (ways) assert.ok(turned(turns(s), ways) < 0.25, 'a loop of ' + loop + ' beats, ' + r.toFixed(2) + ' beats in: the lights change over in a frame');
+      ways = turns(s);
     }
     assert.equal(street(), 1);
     s.enter();

@@ -62,7 +62,7 @@ const CLOCK = 48;
 export const WRAPS: Array<[string, number, number]> = [
   ['the street', WORLD, LEN], ['the four laps', WORLD, 4 * LEN], ['the dust', WORLD, DUST_DEPTH], ['the rain\'s depth', WORLD, RAIN[2]], ['the rain\'s fall', FALL, RAIN[1] * 10],
   ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the copies', 4096, GAP], ['the path', 4096, 64],
-  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16], ['the signs that take turns', CLOCK, 2],
+  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16],
 ];
 /** Where on the palette the sign sits, per colour routing (A = 0, B = 1/3, C = 2/3). */
 const HEAD_HUES = [0.30, 0.22, 0.40];
@@ -155,7 +155,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
       // the street goes dark from its far end, and what is dark sinks
       o.trail = 0; o.far = 215 * Math.pow(1 - q, 2.2) - 50 * q; o.lit = 1; o.rise = 1 - ease((p - 0.5) / 0.22);
       const down = ease((p - 0.08) / 0.7);
-      o.lift = lerp(5, 0.35, down); o.size = lerp(2.1, 1, down); o.amp = 0.25 * down; o.flow = lerp(-6, 0.12, ease(p / 0.3));
+      o.lift = lerp(5, 0.35, down); o.size = lerp(2.1, 1, down); o.amp = 0.25 * down; o.flow = lerp(-6, 0.12, ease(p / 0.3)); o.swing = lerp(0.3, 1, down);
     } else {
       o.far = 52 * (1 - out) - 6; o.amp = 1 - 0.7 * out; o.flow = lerp(1, 0.15, ease(p / 0.5)); o.lift = 0.35 * out;
     }
@@ -214,7 +214,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
     return every(n) ? { near: p * p, gain: 0.35 + 0.65 * p, on: 'sky', wide: 1, rise: 0 } : null;
   }
   if (s.chapter === 'peak' || (s.chapter === 'drop' && s.beatsIn >= 0.9)) {
-    return every(s.chapter === 'peak' ? 16 : 4) ? { near: 1, gain: 0.6, on: 'sign', wide: 0.08, rise: 0.07 } : { near: 1, gain: 0.45, on: 'street', wide: 0.03, rise: 0.07 };
+    return every(s.chapter === 'peak' ? 16 : 4) ? { near: 1, gain: 1, on: 'sign', wide: 0.05, rise: 0.07 } : { near: 1, gain: 0.55, on: 'street', wide: 0.025, rise: 0.07 };
   }
   return null;
 }
@@ -425,7 +425,9 @@ uniform vec4 uWeather;     // rain, storm, water, mist
 uniform vec4 uStreet;      // the street: how far it stands, how much is lit, how far down the lights reach; w: the roadside
 uniform vec4 uStrike;      // lightning: where its light is, how bright
 uniform vec4 uHit;         // the signs the lightning is on: id and light, and the one before
-uniform vec4 uPat;         // how the street's lights run: weights of all together, a wave, left and right, letters
+uniform vec4 uPat;         // how the street's lights run: weights of all together, a wave, left and right, one half and then another
+uniform vec3 uRun;         // where those have got to: the wave down the street, the right side's share, how far the half uHalf.y has taken over from uHalf.x
+uniform vec2 uHalf;
 uniform float uHue, uHeadScale, uSignLit, uNeon;   // the sign: its place on the palette, its size, how much of it is lit; the colour in the rain
 uniform vec3 uClock;       // the beat's place in the page's bars and phrases (mod ${CLOCK}), its bar 0..1, the power of all lights
 uniform vec3 uSpill;       // its own moves: the front of the light in reach (x), its soft width (y), the crest's gain (z); (2, 1, 0) at rest
@@ -465,6 +467,8 @@ vec3 neon(float h) {
   float m = max(max(c.r, c.g), max(c.b, 1e-3));
   return c * (max(m, 0.72) / m);
 }
+// How much of the lightning is on the sign \`id\`
+float struck(float id) { return (abs(uHit.x - id) < 0.5 ? uHit.y : 0.0) + (abs(uHit.z - id) < 0.5 ? uHit.w : 0.0); }
 // The light of the street's sign \`id\` (on side -1 or 1) at z: 0 dark, 1 on, more on the beat
 float signOn(float id, float side, float z, float lap) {
   if (id > 999.5 && mod(lap, 2.0) > 0.5) return 0.0;                  // where the street has a crossroads this time
@@ -477,17 +481,15 @@ float signOn(float id, float side, float z, float lap) {
   float all = 0.6 + 0.9 * beat;
   // a wave down the street; its two sides in turn; one half of its signs and then another. As some come up the others go
   // down: the light walks about the street, and the whole of it stays about as bright
-  float run = fract(uClock.x * 0.25 - d / 72.0), one = fract(uClock.x), two = fract(uClock.x * 0.5), pair = floor(uClock.x * 0.5);
+  float run = fract(uRun.x - d / 72.0);
   float wave = 0.44 + 0.8 * exp(-5.0 * run) * smoothstep(0.0, 0.06, run);
-  float turn = smoothstep(0.0, 0.3, one);
-  float sides = 0.42 + 0.4 * (mod(floor(uClock.x) + step(0.0, side), 2.0) < 0.5 ? turn : 1.0 - turn);
-  float some = 0.42 + 0.4 * mix(step(0.5, fract(seed * 7.0 + mod(pair - 1.0, ${CLOCK / 2}.0) * 0.381)), step(0.5, fract(seed * 7.0 + pair * 0.381)), smoothstep(0.0, 0.15, two));
+  float sides = 0.42 + 0.4 * (side > 0.0 ? uRun.y : 1.0 - uRun.y);
+  float some = 0.42 + 0.4 * mix(step(0.5, fract(seed * 7.0 + uHalf.x * 0.381)), step(0.5, fract(seed * 7.0 + uHalf.y * 0.381)), uRun.z);
   float lit = dot(uPat, vec4(all, wave, sides, some));
   lit *= step(0.14, hash11(id * 0.37 + lap * 7.1));                   // some are dead this time
   // one in nine has a bad tube
   lit *= seed * 9.0 < 1.0 ? 0.55 + 0.45 * step(0.35, hash11(floor(uTime * 11.0) + id)) : 1.0;
-  float hit = (abs(uHit.x - id) < 0.5 ? uHit.y : 0.0) + (abs(uHit.z - id) < 0.5 ? uHit.w : 0.0);
-  return (0.78 * lit * up * reach + 1.1 * hit) * ends * spillAt(d) * uClock.z * smoothstep(1.5, 7.0, uEye.z - z);
+  return (0.78 * lit * up * reach + 1.1 * struck(id)) * ends * spillAt(d) * uClock.z * smoothstep(1.5, 7.0, uEye.z - z);
 }
 // Horizon haze and the glow the road runs into, behind the sign
 vec3 hazeCol(vec3 dir) {
@@ -1168,7 +1170,7 @@ void main() {
   vP = corner * aFace.xy; vHalf = aFace.xy;
   vLogo = aFace.zw;
   vec3 w = vec3(aAt.x + cos(aAt.w) * vP.x, FLOOR_Y + aAt.y + vP.y, z0 + aAt.z - sin(aAt.w) * vP.x);
-  float lap = lapOf(aSign.x), hit = (abs(uHit.x - aSign.y) < 0.5 ? uHit.y : 0.0);
+  float lap = lapOf(aSign.x), hit = struck(aSign.y);
   vCol = mix(neon(aSign.w + 0.21 * lap), vec3(1.0), 0.8 * hit) * signOn(aSign.y, aSign.z, z0, lap);
   vCross = aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 1.0 : 0.0;
   vDir = w - uEye;
@@ -1230,7 +1232,7 @@ void main() {
   }
   float dist = length(0.5 * (a + b) - uEye);
   bool seen = caps(corner, projectionMatrix * viewMatrix * vec4(a, 1.0), projectionMatrix * viewMatrix * vec4(b, 1.0), kind > 1.5 ? 0.035 : kind > 0.5 ? 0.17 : 0.075, kind > 1.5 ? 4.0 : 5.0, thin);
-  float lap = lapOf(aSign.x), hit = kind < 1.5 && abs(uHit.x - aSign.y) < 0.5 ? uHit.y : 0.0;
+  float lap = lapOf(aSign.x), hit = kind < 1.5 ? struck(aSign.y) : 0.0;
   // glass with nothing in it still shows, a little
   float light = kind < 1.5 ? signOn(aSign.y, aSign.z, z0, lap) + (aSign.y > 999.5 && mod(lap, 2.0) > 0.5 ? 0.0 : 0.035 * uStreet.x * uStreet.x * uLight.w * spillAt(max(uHead.z - z0, 0.0))) : 1.0;
   vCol = mix(neon(aU.z + (kind < 1.5 ? 0.21 * lap : 0.0)), vec3(1.0), 0.8 * hit) * light * thin * exp(-max(dist - 14.0, 0.0) * 0.0050) * smoothstep(1.0, 5.0, dist);
@@ -1709,7 +1711,7 @@ export class WireEcho extends Base {
     uPx: { value: new THREE.Vector2(1920, 1080) }, uSeen: this.uSeen, uSeenBy: this.uSeenBy, uMirror: this.uMirror, uEye: { value: new THREE.Vector3() }, uVanish: { value: new THREE.Vector3(0, 0, -1) },
     uHead: { value: new THREE.Vector3() }, uPh: { value: new THREE.Vector3() }, uPath: { value: new THREE.Vector3(1, 0, 0) },
     uWeather: { value: new THREE.Vector4() }, uStreet: { value: new THREE.Vector4() }, uStrike: { value: new THREE.Vector4(0, 40, -100, 0) },
-    uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uClock: { value: new THREE.Vector3(0, 0, 1) },
+    uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uRun: { value: new THREE.Vector3() }, uHalf: { value: new THREE.Vector2() }, uClock: { value: new THREE.Vector3(0, 0, 1) },
     uHue: { value: 0.3 }, uHeadScale: { value: 1 }, uSignLit: { value: 1 }, uNeon: { value: 0 },
     uSpill: this.uSpill, uLight: this.uLight, uEnergy: { value: new Float32Array(NENERGY) },
   };
@@ -1763,6 +1765,8 @@ export class WireEcho extends Base {
   private lastBeat = 0;
   private lastCaught = ALL_TUBES;
   private way: 'catch' | 'strike' | 'lit' | null = null;   // how the entrance under way brings the sign in (move())
+  private right = 0;                   // the lights of the street take turns: the right side's share
+  private over = 1;                    // and how far one half of the signs has taken over from the one before
   private hush = 1;                    // how much of the street a phrase's end leaves lit
   private chain: Mark | null = null;   // where the lightning is on the street
   private camPos = new THREE.Vector3();
@@ -2085,7 +2089,7 @@ export class WireEcho extends Base {
     this.w.uPh.value.set(TAU * mod(s / 32, 1), TAU * mod(s / 16, 1), TAU * mod(s / 64, 1));
     this.pose.uYawX.value = Math.atan2(this.camPos.x - hx, Math.max(6, this.camPos.z)) * lerp(0.5, 0.25, big);
     const calm = (1 - L.swing) * (1 - c01(a.dropFlash));       // over the lit street, but never of the drop's own flash
-    const pulse = 0.35 * kick * (1 - 0.55 * calm) + 0.25 * a.dropFlash;   // there the sign is as wide as the screen: it swells less
+    const pulse = 0.35 * kick * (1 - 0.55 * calm) + 0.25 * a.dropFlash;   // there the sign is twice as big: it swells less
     const scale = L.size * (1 + 0.025 * pulse);
     this.w.uHeadScale.value = scale;
     this.pose.uTau.value = 15 + 5 * (1 - int);   // a longer, calmer trail in a breakdown
@@ -2120,6 +2124,14 @@ export class WireEcho extends Base {
     const err = mod(target - this.spark + 0.5, 1) - 0.5;
     this.spark = mod(this.spark + err * (first ? 1 : 1 - Math.exp(-dt / 0.4)), 1);
     this.uSpark.value = this.spark;
+    // How the street's lights take turns: the wave goes with the spark, a turn a bar; the sides change every beat, the
+    // halves every two. Each comes from where it was (a DJ's loop sets the music's place back), over 0.3 of a beat
+    const turn = beats / 0.3, odd = mod(Math.floor(place), 2), half = mod(Math.floor(place / 2), CLOCK / 2), halves = this.w.uHalf.value;
+    if (first) { this.right = odd; halves.set(half, half); this.over = 1; }
+    this.right += Math.max(-turn, Math.min(turn, odd - this.right));
+    if (this.over >= 1 && half !== halves.y) { halves.set(halves.y, half); this.over = 0; }
+    this.over = Math.min(1, this.over + turn);
+    this.w.uRun.value.set(this.spark, ease(this.right), ease(this.over));
     // Glint sweeps the glass on the first beat of the bar, entering and leaving off the glass
     const gb = a.barPhase * 4;
     this.uGlint.value = gb < 1.6 ? -1.9 + (gb / 1.6) * 3.8 : -9;
@@ -2145,7 +2157,7 @@ export class WireEcho extends Base {
 
     // ---- The weather
     this.w.uWeather.value.set(L.rain, L.storm, L.water, L.mist);
-    // (it goes dark no faster than a phrase's end does, and comes back over RELIGHT beats)
+    // (where a peak begins in a phrase's end it dims within a fifth of a second, and it always comes back over RELIGHT beats)
     const hush = story.chapter === 'peak' ? hushFor(place) : 1;
     this.hush = cut ? hush : this.hush + Math.max(-3 * dt, Math.min(beats * HUSH / RELIGHT, hush - this.hush));
     this.w.uStreet.value.set(L.rise, L.lit * this.hush, L.far, L.poles);
