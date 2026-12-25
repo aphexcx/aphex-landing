@@ -537,11 +537,12 @@ void main() {
   vec3 d = ray(scr);
   if (uFind > 0.0) {
     vec2 asp = vec2(uRes.x / uRes.y, 1.0), a = uBeam.xy * asp, u = uBeam.zw * asp - a, p = scr * asp - a;
-    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = (p.x * u.y - p.y * u.x) / l, wide = mix(0.014, 0.090, clamp(x, 0.0, 1.2)), side = off / wide;
+    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = (p.x * u.y - p.y * u.x) / l, wide = mix(0.014, 0.115, clamp(x, 0.0, 1.2)), side = off / wide;
     // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
     float strands = 0.55 + 0.9 * vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.11)) * (0.6 + 0.8 * vnoise(vec2(side * 5.3, 3.0 + uAir.z * 0.17)));
     float air = 0.45 + 1.1 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * l * 5.0 - uAir.z * 0.035));
-    s += uFind * 1.15 * exp(-side * side * 1.7) * strands * air * smoothstep(0.0, 0.10, x) * smoothstep(0.96, 0.55, x);
+    // it comes into the room, over the sill and down to the picture, and lets go only where it lies on it: the print stays clear
+    s += uFind * 1.45 * exp(-side * side * 1.7) * strands * air * smoothstep(0.0, 0.10, x) * smoothstep(1.03, 0.74, x);
   }
   // and the dust itself: specks that drift through the light, seen only in it
   s *= dust;

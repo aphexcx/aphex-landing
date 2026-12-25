@@ -127,7 +127,7 @@ float windowOn(float z, float t) {
 float foundAt(vec3 p) {
   vec2 d = p.xz - uLies.xy; d.x -= uSunAt.x * d.y; d = toFrame(d) / vec2(2.35, 1.85);
   float a = 0.80 + 0.30 * fbm(p.xz * 1.7 + vec2(uAir.z * 0.05, 3.0));        // (it came through leaves)
-  return uFind * uWord.w * a * smoothstep(1.25, 0.35, length(d));
+  return uFind * uWord.w * a * smoothstep(1.18, 0.55, length(d));
 }
 /** The sun through the panes, as it lies on the sill (room.ts). */
 vec3 sunOn(vec3 p) {
@@ -227,7 +227,7 @@ void main() {
   float in_ = smoothstep(0.0, 0.09, vO.y - ${DEEP.toFixed(3)} + 0.02), low = mix(0.35, 1.0, smoothstep(0.0, 0.12, vO.y)), ao = (max(abs(vO.x) - HALF.x, abs(vO.z) - HALF.y) < 0.10 ? in_ : 1.0) * low;
   float to = windowOn(vP.z, 0.0), face = max(dot(n, normalize(vec3(0.0, 0.62, -0.78))), 0.0) * 1.15 + 0.12 * max(n.y, 0.0) + 0.05;
   vec3 light = paneLight() * to * 2.0 * face * ao + fireOn(vP, n) * 1.4 * ao;
-  vec3 s = normalize(vec3(uSunAt.x, 1.55, -1.0)); float ns = max(dot(n, s), 0.0) * 1.18, found = foundAt(vP); vec3 sun = sunOn(vP) + uSunC * found * 1.3;
+  vec3 s = normalize(vec3(uSunAt.x, 1.55, -1.0)); float ns = max(dot(n, s), 0.0) * 1.18, found = foundAt(vP); vec3 sun = sunOn(vP) + uSunC * found * 1.7;
   vec3 col = base * (light + sun * ns);
   // ---- the varnish
   vec3 h = unit(s + v); float nv = max(dot(n, v), 0.03), f = 0.04 + 0.96 * edgeOn(nv, 5.0) * (1.0 - 0.6 * rough);
@@ -249,11 +249,13 @@ void main() {
   vec2 p = vO.xz, q = abs(p) - OUTER; float away = length(max(q, 0.0));
   float open = 0.0, all = windowOn(vP.z, 0.0);
   for (int i = 0; i < 7; i++) { float a = (float(i) - 3.0) * 0.36; open += windowOn(vP.z, hides(p, toFrame(vec2(sin(a), -cos(a))))) * cos(a) / 5.05; }
-  vec3 up = vec3(0.0, 1.0, 0.0), window = paneLight() * 0.74, fire = fireOn(vP, up), sun = sunOn(vP), ray_ = uSunC * foundAt(vP) * 1.5;
+  vec3 up = vec3(0.0, 1.0, 0.0), window = paneLight() * 0.74, fire = fireOn(vP, up), sun = sunOn(vP), ray_ = uSunC * foundAt(vP) * 2.3;
   vec3 toFire = uFireAt - vP; vec2 fd = toFrame(toFire.xz); float fl = max(length(fd), 1e-3), el = toFire.y / fl;
   float seen = 1.0 - smoothstep(0.55 * el, 1.5 * el, hides(p, fd / fl)), sunny = 1.0 - smoothstep(1.2, 1.9, hides(p, unit(vec3(toFrame(vec2(uSunAt.x, -1.0)), 0.0)).xy));
   float touch = mix(0.55, 1.0, smoothstep(0.0, 0.16, away));                // right beside it, dark on every side
-  vec3 total = window + fire + sun + 0.004, left = (window * open / max(all, 1e-3) + fire * seen) * touch + sun * sunny + ray_ * sunny * smoothstep(0.0, 0.03, away) + 0.004;
+  // (the clouds have opened for this one ray only: round its pool the sill is darker than before)
+  float dim = 1.0 - 0.34 * uFind * (1.0 - smoothstep(1.30, 0.55, length(p / vec2(2.35, 1.85))));
+  vec3 total = window + fire + sun + 0.004, left = ((window * open / max(all, 1e-3) + fire * seen) * touch + sun * sunny) * dim + ray_ * sunny * smoothstep(0.0, 0.03, away) + 0.004;
   vec2 rim = smoothstep(vec2(1.0), vec2(0.72), abs(vT * 2.0 - 1.0));
   gl_FragColor = vec4(mix(vec3(1.0), clamp(left / total, 0.0, 14.0), rim.x * rim.y), 1.0);
 }`;

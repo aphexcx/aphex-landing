@@ -417,11 +417,13 @@ void main() {
 const BOLT_FS = /* glsl */ `
 varying vec2 vP; varying vec3 vL;
 void main() {
-  float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5);
-  float c = smoothstep(1.2, 0.4, d) * 9.0 + 0.7 * exp(-d * 0.75) * smoothstep(9.0, 6.0, d);
+  // (where two pieces of the line meet each gives way to the other: added up, every joint was a bright dot)
+  float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5), k = max(min(2.5 * vL.y, 0.5 * vL.x), 1e-6);
+  float c = (smoothstep(1.2, 0.4, d) * 9.0 + 0.7 * exp(-d * 0.75) * smoothstep(9.0, 6.0, d)) * smoothstep(-k, k, vP.x) * smoothstep(-k, k, vL.x - vP.x);
   gl_FragColor = vec4(mix(uGlow, vec3(1.0), 0.6) * c * vL.z, 0.0);
 }`;
-const BOLT_SEGS = 96;
+/** The line from the cloud to the hills, its arms, the pieces of each. */
+const BOLT_MAIN = 96, BOLT_ARMS = 10, BOLT_ARM = 16, BOLT_SEGS = BOLT_MAIN + BOLT_ARMS * BOLT_ARM;
 
 export { fracture, Water } from './rain-window/glass';
 export { STROKES } from './rain-window/writing';
@@ -842,32 +844,37 @@ export class RainWindow extends Base {
     }
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, rise = s.rise ?? 0.07, up = ease(this.struck / lerp(rise, 0.20, high)), left = up * s.gain * Math.exp(-this.struck * lerp(4.2, 3.2, high)) * lerp(1, 0.62, high), B = this.w.uBolt.value;
     B.set((hash(r * 1.3) - 0.5) * 0.9, lerp(0.10, 0.34, s.near), left * lerp(0.25, 1, s.near), left * 1.5);
-    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? ease(this.struck / lerp(0.07, 0.20, high)) * Math.exp(-this.struck * 7) * (s.rise === undefined ? s.gain : 0.6) : 0;   // (a soft strike's bolt is seen too)
-    for (let i = 0; i < BOLT_SEGS; i++) how.setY(i, light * (i < 48 ? 1 : 0.35));
+    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? ease(this.struck / lerp(0.07, 0.20, high)) * Math.exp(-this.struck * 7) * (1 - ease((this.struck - 0.24) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;   // (a soft strike's bolt is seen too; and none hangs there as a gray wire)
+    for (let i = 0; i < BOLT_SEGS; i++) how.setY(i, light * this.boltLit[i]);
     how.needsUpdate = true;
     this.boltGeo.instanceCount = light > 0.004 ? BOLT_SEGS : 1;
   }
   private hitBy(s: Strike, seed: number): void { this.strike = s; this.struck = 0; this.boltSeed = seed; this.writeBolt(); }
+  private boltLit = new Float32Array(BOLT_SEGS);   // how bright each piece of it is beside the brightest
   /** One broken line from the clouds to the hills, and what branches off it. */
   private writeBolt(): void {
     const r = this.boltSeed, x0 = (hash(r * 1.3) - 0.5) * 0.9, top = lerp(0.24, 0.5, this.strike.near), seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
-    const X: number[] = [], Y: number[] = [], N = 48;
+    const X: number[] = [], Y: number[] = [], N = BOLT_MAIN, thick = lerp(0.0010, 0.0020, this.strike.near), lit = this.boltLit;
     X[0] = x0; Y[0] = top; X[N] = x0 + (hash(r * 2.1) - 0.5) * 0.22; Y[N] = 0.005;
     for (let h = N; h > 1; h = Math.ceil(h / 2)) for (let i = 0; i + h <= N; i += h) {
-      const m = i + (h >> 1);
+      const m = i + (h >> 1), rough = Math.pow(h / N, 0.88);        // (as broken in its small pieces as in its large ones, and a little more)
       if (X[m] !== undefined) continue;
-      X[m] = (X[i] + X[i + h]) / 2 + (hash(r + m * 3.3) - 0.5) * 0.30 * h / N * top * 2; Y[m] = (Y[i] + Y[i + h]) / 2 + (hash(r + m * 7.1) - 0.5) * 0.08 * h / N;
+      X[m] = (X[i] + X[i + h]) / 2 + (hash(r + m * 3.3) - 0.5) * 0.30 * rough * top * 2; Y[m] = (Y[i] + Y[i + h]) / 2 + (hash(r + m * 7.1) - 0.5) * 0.08 * h / N;
     }
     for (let i = 0; i <= N; i++) if (X[i] === undefined) { X[i] = (X[i - 1] + (X[i + 1] ?? X[N])) / 2; Y[i] = (Y[i - 1] + (Y[i + 1] ?? Y[N])) / 2; }
-    const thick = lerp(0.0011, 0.0022, this.strike.near);
-    for (let i = 0; i < N; i++) { seg.setXYZW(i, X[i], Y[i], X[i + 1], Y[i + 1]); how.setX(i, thick * (1 - 0.5 * i / N)); }
-    for (let j = 0; j < 4; j++) {
-      let i0 = 6 + Math.floor(hash(r + j * 5.7) * 30), x = X[i0], y = Y[i0];
-      const side = hash(r + j * 2.3) < 0.5 ? -1 : 1;
-      for (let i = 0; i < 12; i++) {
-        const x1 = x + side * 0.011 * (0.3 + hash(r + j * 31 + i)) * 1.4, y1 = y - 0.012 * (hash(r + j * 17 + i * 1.7) - 0.15);
-        seg.setXYZW(N + j * 12 + i, x, y, x1, y1); how.setX(N + j * 12 + i, thick * 0.5 * (1 - i / 13));
-        x = x1; y = y1;
+    // it comes out of the cloud: its first stretch is hidden in it, more and more of it shows
+    for (let i = 0; i < N; i++) { seg.setXYZW(i, X[i], Y[i], X[i + 1], Y[i + 1]); how.setX(i, thick * (1 - 0.45 * i / N)); lit[i] = ease((i - 1) / (0.22 * N)); }
+    // the arms: six off the line, four off those, each thinner and dimmer to its end
+    const AX: number[][] = [], AY: number[][] = [];
+    for (let j = 0; j < BOLT_ARMS; j++) {
+      const off = j < 6 ? -1 : j - 6, i0 = off < 0 ? Math.floor(N * (0.14 + 0.66 * (j + hash(r + j * 5.7)) / 6)) : 3 + Math.floor(hash(r + j * 5.7) * 7);
+      const side = off < 0 ? (hash(r + j * 2.3) < 0.5 ? -1 : 1) : (hash(r + off * 2.3) < 0.5 ? 1 : -1), long = (off < 0 ? 0.55 + 0.75 * hash(r + j * 9.1) : 0.45) * top * 2, wide = off < 0 ? 0.55 - 0.03 * j : 0.3;
+      let x = off < 0 ? X[i0] : AX[off][i0], y = off < 0 ? Y[i0] : AY[off][i0];
+      const ax = AX[j] = [x], ay = AY[j] = [y];
+      for (let i = 0; i < BOLT_ARM; i++) {
+        const n = BOLT_MAIN + j * BOLT_ARM + i, x1 = x + side * 0.0105 * long * (1.9 * hash(r + j * 31 + i) - 0.15), y1 = Math.max(0.004, y - 0.0115 * long * (1.8 * hash(r + j * 17 + i * 1.7) - 0.25));
+        seg.setXYZW(n, x, y, x1, y1); how.setX(n, thick * wide * (1 - 0.75 * i / BOLT_ARM)); lit[n] = (off < 0 ? 0.42 : 0.22) * (1 - i / BOLT_ARM) * (off < 0 ? lit[i0] : 1);
+        x = x1; y = y1; ax.push(x); ay.push(y);
       }
     }
     seg.needsUpdate = how.needsUpdate = true;
