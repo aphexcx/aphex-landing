@@ -255,9 +255,12 @@ export function warmFrame(like: Frame): Frame {
   return Object.assign({ audio, t: WARM_T, beats, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant, story: STORY_AT_REST }, AT_REST); // it simply plays
 }
 
-/** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */
-export function showStarts(mode: Mode, asked: boolean, ready: boolean): boolean {
-  return mode === 'setup' && asked && ready;
+/**
+ * A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). When one of them
+ * was `lost`, only a click made `now` starts it: one that waited for the scenes has not seen which one will not play.
+ */
+export function showStarts(mode: Mode, asked: boolean, ready: boolean, lost = false, now = false): boolean {
+  return mode === 'setup' && asked && ready && (now || !lost);
 }
 
 /** What the intro says while the page sets up. */

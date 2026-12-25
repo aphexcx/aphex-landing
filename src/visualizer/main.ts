@@ -202,8 +202,9 @@ interface Stage {
   // A page that a recovery reload opened goes straight to the show
   let mode: Mode = takeRecovery(store) ? 'show' : 'setup';
   let asked = false; // a click or key asked for the show: it starts once the scenes are ready
-  function startShow(): void {
-    if (showStarts(mode, asked, !stage || stage.readiness().done)) enterShow();
+  function startShow(now: boolean): void { // now: by this click; else by one that waited for the scenes
+    const r = stage ? stage.readiness() : null;
+    if (showStarts(mode, asked, !r || r.done, !!r && r.left.length > 0, now)) enterShow();
   }
   function enterShow(): void {
     mode = 'show';
@@ -273,7 +274,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(); }
+    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(true); }
     if (e.poke) {
       audio.poke();
       if (demo) demo.resume();
@@ -391,7 +392,7 @@ interface Stage {
     }
     lastShown = shown === 'shown';
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
-    try { startShow(); introFades(); } catch (e) { console.error(e); }
+    try { startShow(false); introFades(); } catch (e) { console.error(e); }
     try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
     try { picture(shown, dt); } catch (e) { console.error(e); }
   }

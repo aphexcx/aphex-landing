@@ -134,7 +134,7 @@ export interface Scene {
   /**
    * Fetches the files the scene is made of (left out: it is made of none). The page calls it once, as soon as the scenes
    * are built, and draws no frame of the scene before it has ended; when it fails the scene is left out of the show, and
-   * the opening page says so (warmup.ts).
+   * the opening page says so (warmup.ts). It ends within LOAD_WAIT, and puts nothing into the scene after that.
    */
   load?(): Promise<void>;
   enter(): void;

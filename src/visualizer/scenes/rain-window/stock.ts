@@ -1,13 +1,19 @@
 // The files Rain Window is made of (live/rain-window/, each named in the CREDITS.md there with its source and licence). A part
 // asks for a file as it is built and gets the texture or the geometry at once, still empty; load() fetches them all and
 // ends when every one is in. The page draws no frame of the scene before that (Scene.load, warmup.ts), and a file that
-// cannot be had takes the scene out of the show: there is no picture of it with a piece missing.
+// cannot be had takes the scene out of the show: there is no picture of it with a piece missing. Once load() has ended
+// nothing more is put in: what is still on its way is given up, and what comes all the same is thrown away.
 
 import * as THREE from 'three';
+import { LOAD_WAIT } from '../../warmup';
 
 const WHERE = '/live/rain-window/';
 /** Seconds to wait before each try. */
 const TRIES = [0, 1, 4];
+/** Seconds without a byte of any file, after which those still missing are asked for again (their last try has until LOAD_WAIT). */
+const HUSH = 10;
+/** Gets a file: `stop` takes the request back, `came` says that something of it came in. */
+type Get = (url: string, stop: AbortSignal, came: () => void) => Promise<Blob>;
 
 /** An array of a packed model file: its type, how many numbers an item has, where it lies, and what a whole step is worth. */
 interface Head { t: string; i: number; o: number; n: number; k?: number; m?: number[] }
@@ -48,6 +54,7 @@ export interface Reads { repeat?: boolean; colour?: boolean }
 export class Stock {
   private jobs: { [file: string]: Array<(b: Blob) => Promise<void>> } = {};
   private textures: { [key: string]: THREE.Texture } = {};
+  private over = false; // the load has ended
 
   /** The files asked for so far. */
   get files(): string[] { return Object.keys(this.jobs); }
@@ -60,38 +67,74 @@ export class Stock {
     if (how.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     if (how.colour) t.colorSpace = THREE.SRGBColorSpace;
     t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.flipY = false;
-    this.ask(file, async function (b) {
-      t.image = await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    this.ask(file, async (b) => {
+      const image = await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      if (this.over) return;
+      t.image = image;
       t.needsUpdate = true;
     });
     return t;
   }
   /** A packed model file: `then` gets its arrays. */
   model(file: string, then: (p: Packed) => void): void {
-    this.ask(file, async function (b) { then(new Packed(await new Response(b.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())); });
+    this.ask(file, async (b) => {
+      const all = await new Response(b.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      if (!this.over) then(new Packed(all));
+    });
   }
   private ask(file: string, job: (b: Blob) => Promise<void>): void { (this.jobs[file] = this.jobs[file] || []).push(job); }
 
-  /** Fetches every file asked for. Ends when all of them are in; fails, and says which file it was, when one cannot be had. */
-  load(get: (url: string) => Promise<Blob> = fetched, wait: (sec: number) => Promise<void> = slept): Promise<void> {
-    const jobs = this.jobs;
-    return Promise.all(this.files.map(async function (file) {
+  /** Fetches every file asked for. Ends when all of them are in; fails, and says which were missing, when one cannot be had or LOAD_WAIT is over. */
+  load(get: Get = fetched, wait: (sec: number) => Promise<void> = slept): Promise<void> {
+    const jobs = this.jobs, missing = new Set(this.files), trying = new Map<AbortController, boolean>(); // the tries under way: is it the file's last
+    let hush = 0;
+    const came = function (): void { hush = 0; };
+    const one = async (file: string): Promise<void> => {
       let why: unknown = null;
-      for (const sec of TRIES) {
-        if (sec) await wait(sec);
+      for (let i = 0; i < TRIES.length && !this.over; i++) {
+        if (TRIES[i]) await wait(TRIES[i]);
+        if (this.over) break;
+        const t = new AbortController();
+        trying.set(t, i === TRIES.length - 1);
+        came();
         try {
-          const b = await get(WHERE + file);
-          for (const job of jobs[file]) await job(b);
+          const b = await unless(t.signal, get(WHERE + file, t.signal, came));
+          for (const job of jobs[file]) await unless(t.signal, job(b));
+          missing.delete(file);
           return;
-        } catch (e) { why = e; }
+        } catch (e) { why = e; } finally { trying.delete(t); }
       }
       throw new Error(WHERE + file + ' could not be had: ' + why);
-    })).then(function () { /* all in */ });
+    };
+    return new Promise((yes, no) => {
+      const end = (why: Error | null): void => {
+        if (this.over) return;
+        this.over = true;
+        clearTimeout(late); clearInterval(ear);
+        trying.forEach(function (_, t) { t.abort(new Error('the load is over')); });
+        if (why) no(why); else yes();
+      };
+      const late = setTimeout(function () { end(new Error('not in after ' + LOAD_WAIT + ' s: ' + Array.from(missing, function (f) { return WHERE + f; }).join(', '))); }, LOAD_WAIT * 1000);
+      // (counted in seconds the page could listen: one long step of the warm-up is no silence)
+      const ear = setInterval(function () {
+        if (++hush >= HUSH) trying.forEach(function (last, t) { if (!last) t.abort(new Error('nothing came for ' + HUSH + ' s')); });
+      }, 1000);
+      Promise.all(this.files.map(one)).then(function () { end(null); }, end);
+    });
   }
 }
-async function fetched(url: string): Promise<Blob> {
-  const r = await fetch(url);
+/** What `p` comes to, unless it is stopped first. */
+function unless<T>(stop: AbortSignal, p: Promise<T>): Promise<T> {
+  return new Promise(function (yes, no) {
+    if (stop.aborted) no(stop.reason); else stop.addEventListener('abort', function () { no(stop.reason); });
+    p.then(yes, no);
+  });
+}
+async function fetched(url: string, stop: AbortSignal, came: () => void): Promise<Blob> {
+  const r = await fetch(url, { signal: stop });
   if (!r.ok) throw new Error('status ' + r.status);
-  return r.blob();
+  const from = r.body!.getReader(), parts: BlobPart[] = [];
+  for (let p = await from.read(); !p.done; p = await from.read()) { came(); parts.push(p.value); }
+  return new Blob(parts, { type: r.headers.get('content-type') || '' });
 }
 function slept(sec: number): Promise<void> { return new Promise(function (go) { setTimeout(go, sec * 1000); }); }
