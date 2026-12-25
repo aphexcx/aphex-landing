@@ -707,26 +707,122 @@ test('Letters: opened in the middle of a beat, from the microphone, by the page\
   }
 });
 
+/**
+ * The bars of an intro, and what went wrong with them on the way: which were up and came down, how many got up or landed
+ * twice, and how far from its place a bar was drawn on the frame its landing was played.
+ */
+class Watched {
+  bars = new Bars(SHAPES);
+  down = new Set<number>();
+  short = 0;
+  private flags = this.bars as unknown as { rose: boolean[]; home: boolean[] };
+  private was = SHAPES.map(() => ({ rose: false, home: false, high: 0, stood: false }));   // (high: how far from where it lay it has been, up to 1)
+  private lifts = 0;
+  private lands = 0;
+  step(s: Story, m: Music, db: number): void {
+    const bars = this.bars;
+    bars.step(s, m, db, 0);
+    this.lifts += bars.hits.filter((h) => h.what === 'lift').length;
+    this.lands += bars.hits.filter((h) => h.what === 'home').length;
+    SHAPES.forEach((p, i) => {
+      const w = this.was[i], rose = this.flags.rose[i], home = this.flags.home[i], far = bars.shown[i].p.distanceTo(p.lie.p), off = bars.shown[i].p.distanceTo(p.home);
+      if (home && !w.home && bars.hits.some((h) => h.what === 'home' && h.x === p.home.x && h.letter === p.letter)) this.short = Math.max(this.short, off);
+      if (far < w.high - 0.1 || (w.stood && off > 0.1) || (w.rose && !rose) || (w.home && !home)) this.down.add(i);
+      this.was[i] = { rose, home, high: Math.min(1, Math.max(w.high, far)), stood: w.stood || off < 0.06 };
+    });
+  }
+  get up(): number { return this.was.filter((w) => w.rose).length; }
+  get homes(): number { return this.was.filter((w) => w.home).length; }
+  get twice(): number { return Math.max(0, this.lifts - 14) + Math.max(0, this.lands - 14); }
+}
+
+/**
+ * The ear opens the scene `off` into a beat; `at` beats later a deck leads (or its track's map is there at last), the
+ * track's intro of `len` beats `ago` beats older than the scene, its beats `skew` away from the ear's: the page's beat
+ * slides on to them, and its count starts from the track's chapter (decks.ts, follow and byTrack) unless `ears` is set.
+ * Runs to the intro's end; `up`: how many had got up when the deck took over.
+ */
+function takeover(len: number, ago: number, at: number, off: number, skew: number, ears = false): { homes: number; up: number; down: number[]; twice: number; short: number } {
+  const db = 1 / 26, clock = new StoryClock(), w = new Watched();
+  let slip = skew, up = 0;
+  for (let n = 0; ; n++) {
+    const deck = 32 + off + n * db + skew, told = n * db >= at;   // where the deck is, in beats; its intro began at 32 - ago
+    if (told) slip -= Math.sign(slip) * Math.min(Math.abs(slip), 0.8 * db);
+    const beat = deck - slip, into = deck - 32 + ago, index = Math.floor(beat) - (told && !ears ? 32 - ago : 0), phase = beat - Math.floor(beat);
+    const st = clock.update({ time: n * db * 60 / 140, beatPos: beat, hasSignal: true, breakdown: false, onBar: false, onPhrase: false, onDrop: false } as AudioFrame,
+      !told ? null : { chapter: into < len ? 'intro' : 'groove', p: Math.min(1, into / len), beatsIn: into < len ? into : into - len, beatsLeft: into < len ? len - into : 64, toDrop: null, drops: 0, vocal: 0 });
+    if (st.chapter !== 'intro') break;
+    w.step(st, { pos: index + phase, index, phase, amp: 1, bass: 0.6, mid: 0.5, high: 0.4, t: n * db * 60 / 140 }, n ? db : 0);
+    if (!told) up = w.up;
+  }
+  return { homes: w.homes, up, down: [...w.down], twice: w.twice, short: w.short };
+}
+
 test('Letters: the decks take over inside the intro, their beats not yet the ear\'s: every bar still comes home before the intro ends', () => {
-  const db = 1 / 26, bad: string[] = [];
+  const bad: string[] = [];
   for (const len of [12, 16, 17, 24, 32]) for (const ago of [-1, 0, 1, 4]) for (const at of [2.3, 5.6]) for (let off = 0; off < 0.99; off += 0.05) for (const skew of [-0.45, -0.2, 0, 0.1, 0.3, 0.45]) {
-    // the ear opens the scene `off` into a beat; `at` beats later a deck leads, its track\'s intro `ago` beats older than the
-    // scene, its beats `skew` away from the ear\'s: the page\'s beat slides on to them (decks.ts, follow)
-    const clock = new StoryClock(), bars = new Bars(SHAPES);
-    let slip = skew;
-    for (let n = 0; ; n++) {
-      const deck = 32 + off + n * db + skew;                    // where the deck is, in beats; its intro began at 32 - ago
-      if (n * db >= at) slip -= Math.sign(slip) * Math.min(Math.abs(slip), 0.8 * db);
-      const pos = deck - slip, index = Math.floor(pos), into = deck - 32 + ago;
-      const told = n * db < at ? null : { chapter: (into < len ? 'intro' : 'groove') as Chapter, p: Math.min(1, into / len), beatsIn: into < len ? into : into - len, beatsLeft: into < len ? len - into : 64, toDrop: null, drops: 0, vocal: 0 };
-      const st = clock.update({ time: n * db * 60 / 140, beatPos: pos, hasSignal: true, breakdown: false, onBar: false, onPhrase: false, onDrop: false } as AudioFrame, told);
-      bars.step(st, { pos, index, phase: pos - index, amp: 1, bass: 0.6, mid: 0.5, high: 0.4, t: n * db * 60 / 140 }, n ? db : 0, 0);
-      if (st.chapter !== 'intro') break;
-    }
-    const homes = (bars as unknown as { home: boolean[] }).home.filter(Boolean).length;
+    const { homes } = takeover(len, ago, at, off, skew, true);
     if (homes !== 14) bad.push('an intro of ' + len + ', opened at ' + off.toFixed(2) + ', a deck ' + skew + ' off after ' + at + ' beats (' + ago + ' older): ' + homes + ' are home');
   }
   assert.deepEqual(bad.slice(0, 6), [], bad.length + ' takeovers');
+});
+
+test('Letters: a track\'s map that arrives late, its intro longer than the ear\'s: the bars that have got up stay up', () => {
+  assert.ok(SHAPES.every((p) => p.home.distanceTo(p.lie.p) > 1), 'each lies well away from its place in the word');
+  // a track's intro of 64 beats, its map there 15 beats after the scene came in; one of 32, its map there after 12
+  const runs = [takeover(64, 0, 15, 0, 0), takeover(32, 0, 12, 0, 0)].map(({ homes, up, down, twice }) => ({ homes, up, down, twice }));
+  assert.deepEqual(runs, [{ homes: 14, up: 14, down: [], twice: 0 }, { homes: 14, up: 10, down: [], twice: 0 }]);
+});
+
+test('Letters: a bar in the air as a track\'s map arrives flies on as it was: its landing is played as it comes home, not before', () => {
+  const bad: string[] = [];
+  for (const ears of [false, true]) for (const len of [16, 24, 32, 64]) for (let at = 7.2; at < 15.8; at += 0.4) {
+    const { short } = takeover(len, 0, at, 0, 0, ears);
+    if (short > 0.1) bad.push('an intro of ' + len + ', its map there after ' + at.toFixed(1) + ' beats: ' + short.toFixed(2) + ' from its place');
+  }
+  assert.deepEqual(bad.slice(0, 6), [], bad.length + ' late maps');
+});
+
+test('Letters: whenever in the ear\'s intro the decks take over, and however long theirs is: no bar comes down again, none gets up or lands twice', () => {
+  const bad: string[] = [];
+  for (const ears of [false, true]) for (const len of [16, 24, 32, 64]) for (const ago of [-1, 0, 4, 8]) for (let at = 6.5; at < 15.8; at += 1.3) for (const off of [0, 0.3, 0.7]) for (const skew of [-0.45, 0, 0.3]) {
+    if (at + ago > len - 2) continue;
+    const r = takeover(len, ago, at, off, skew, ears);
+    if (r.down.length || r.twice || r.homes !== 14) bad.push('an intro of ' + len + ', opened at ' + off + ', its map there after ' + at.toFixed(1) + ' beats (' + ago + ' older, ' + skew + ' off): down ' + r.down + ', twice ' + r.twice + ', home ' + r.homes);
+  }
+  assert.deepEqual(bad.slice(0, 6), [], bad.length + ' late maps');
+});
+
+test('Letters: a deck\'s intro whose end slides a little nearer, so that it is a beat shorter to plan with: no bar comes down again', () => {
+  // (24 beats fly for three, the 23 left for two, and with twice the gap between them: many a bar\'s turn is later)
+  const bad: string[] = [], db = 1 / 26;
+  for (const len of [24, 32, 48]) for (let at = 7; at < len - 2; at += 0.13) {
+    const w = new Watched();
+    let last: Story | null = null;
+    for (let n = 0; n * db < len - 0.6; n++) {
+      const b = n * db, st = storyAt([['intro', len], ['groove', 32]], b, last);
+      if (b >= at) st.beatsLeft! -= 0.45;
+      w.step(st, music(32 + b), n ? db : 0);
+      last = st;
+    }
+    if (w.down.size || w.twice) bad.push('an intro of ' + len + ', its end nearer from beat ' + at.toFixed(2) + ' on: down ' + [...w.down] + ', twice ' + w.twice);
+  }
+  assert.deepEqual(bad.slice(0, 6), [], bad.length + ' slides');
+});
+
+test('Letters: a track cued back to its start from the groove: the bars lie down and get up again, every one', () => {
+  const bars = new Bars(SHAPES);
+  let last: Story | null = null, lifts = 0, lands = 0;
+  for (let b = 0; b < 48; b += 1 / 26) {
+    const s = storyAt([['intro', 16], ['groove', 16], ['intro', 16]], b, last);
+    bars.step(s, music(b), last ? 1 / 26 : 0, 0);
+    last = s;
+    if (b < 32) continue;
+    lifts += bars.hits.filter((h) => h.what === 'lift').length;
+    lands += bars.hits.filter((h) => h.what === 'home').length;
+    if (s.beatsIn > 4.5 && s.beatsIn < 6.5) SHAPES.forEach((p, i) => assert.ok(bars.shown[i].p.distanceTo(p.lie.p) < 0.1, 'bar ' + i + ' lies on the floor at beat ' + s.beatsIn.toFixed(1)));
+  }
+  assert.deepEqual([lifts, lands], [14, 14]);
 });
 
 test('Letters: an intro of any length from nine beats on, first seen anywhere in a beat: every bar is home before it ends', () => {
@@ -742,25 +838,32 @@ test('Letters: an intro of any length from nine beats on, first seen anywhere in
   assert.deepEqual(bad.slice(0, 6), [], bad.length + ' intros');
 });
 
-test('Letters: what falls where is the music\'s too: a scene opened a hair before a beat and one opened a hair after it show the same', () => {
-  const rings = (from: number): string[] => {
-    const s = new Letters(), out: string[] = [];
+test('Letters: what falls where is the music\'s too: of a scene opened a hair before a beat and one opened a hair after it the same rings are on the water', () => {
+  // every ring that begins, by the beat of the music's count it falls on: where
+  const rings = (from: number): Map<number, Array<[number, number]>> => {
+    const s = new Letters(), out = new Map<number, Array<[number, number]>>(), was: number[] = [];
     s.enter();
     let last: Story | null = null;
-    for (let n = 0; n < 1400; n++) {
+    for (let n = 0; n < 1600; n++) {
       const b = from + n * DT * 140 / 60, st = storyAt([['intro', 16], ['breakdown', 16], ['outro', 32]], b, last), i = Math.floor(b);
       s.update(frameOf(st, b, n ? DT : 0, 140, from));
       last = st;
-      if (st.chapter === 'intro' || i % 2) continue;
-      // (in the outro: under which letter)
-      const newest = (s as unknown as { rips: Array<{ x: number; z: number; at: number }> }).rips.reduce((m, r) => (r.at > m.at ? r : m));
-      if (st.chapter === 'outro') out[i] = newest.x.toFixed(2);
+      (s as unknown as { rips: Array<{ x: number; z: number; at: number }> }).rips.forEach((r, k) => {
+        if (n && r.at !== was[k]) { if (!out.has(i)) out.set(i, []); out.get(i)!.push([r.x, r.z]); }
+        was[k] = r.at;
+      });
     }
     return out;
   };
-  const a = rings(1e-7), b = rings(DT * 0.4);
-  assert.ok(a.filter(Boolean).length > 10);
-  a.forEach((x, i) => { if (x && b[i]) assert.equal(x, b[i], 'beat ' + i); });
+  const a = rings(1 - 0.01), b = rings(1 + 0.01), bad: string[] = [], seen = { shiver: 0, drip: 0, outro: 0 };
+  for (let i = 2; i < 60; i++) {
+    const p = (a.get(i) || []).sort((x, y) => x[0] - y[0]), q = (b.get(i) || []).sort((x, y) => x[0] - y[0]);
+    if (i < 7) seen.shiver += p.length; else if (i >= 16 && i < 32) seen.drip += p.length; else if (i >= 32) seen.outro += p.length;
+    // (the camera floats a hair further on in one of them, and the drops fall before it)
+    if (p.length !== q.length || p.some((x, k) => Math.hypot(x[0] - q[k][0], x[1] - q[k][1]) > 0.2)) bad.push('beat ' + i + ': ' + JSON.stringify(p) + ' and ' + JSON.stringify(q));
+  }
+  assert.deepEqual(bad.slice(0, 6), [], bad.length + ' beats');
+  assert.ok(seen.shiver >= 8 && seen.drip === 8 && seen.outro > 25, 'under the bars of the intro, in the breakdown, in the outro: ' + JSON.stringify(seen));
 });
 
 test('Letters: in a breakdown a drop falls into the water on every second beat, at any frame rate', () => {
