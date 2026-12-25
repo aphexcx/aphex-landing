@@ -76,3 +76,31 @@ test('Rain Window, the room: it is there as soon as the scene is made, and its c
   assert.ok(g.getAttribute('position').count > 50000, String(g.getAttribute('position').count));
   each(g, 'position', function (x, y, z, i) { assert.ok(Number.isFinite(x + y + z) && Math.sign(x) === side.getW(i)); });
 });
+
+test('Rain Window, the room: the breeze goes through every frame of its file and round again, and where it begins anew the cloth does not jerk', function () {
+  const s = new RainWindow() as unknown as { inside: { curtains: Curtains } }, c = s.inside.curtains;
+  c.hang(file);
+  const blow = (c as unknown as { uBlow: { value: THREE.Vector3 } }).uBlow.value, W = [0, 1].map(function (k) { return file.places('curtain' + k + '.w'); }), frames = W[0].length / (25 * 25 * 3);
+  assert.ok(frames > 40, 'frames in the file: ' + frames);
+  assert.equal(blow.z, frames, 'and the scene knows how many');
+  /** Where the cloth is at x of the breeze (frames), at place i: the shader's own line through four frames. */
+  const cloth = function (w: ArrayLike<number>, i: number, x: number): number {
+    const f = Math.floor(x), k = x - f, at = function (n: number): number { return w[(((n % frames) + frames) % frames) * 25 * 25 * 3 + i]; };
+    return 0.5 * (at(f - 1) * (-k * k * k + 2 * k * k - k) + at(f) * (3 * k * k * k - 5 * k * k + 2) + at(f + 1) * (-3 * k * k * k + 4 * k * k + k) + at(f + 2) * (k * k * k - k * k));
+  };
+  for (const [open, wind] of [[0, 1], [1, 0.12]]) {
+    const now = { look: { open, wind }, dt: 1 / 60 } as unknown as Parameters<Curtains['update']>[0], seen = new Set<number>();
+    let was = blow.x, rounds = 0, most = 0, turn = 0;
+    for (let i = 0; i < 60 * 14; i++) {
+      c.update(now);
+      assert.ok(blow.x >= 0 && blow.x < frames, 'frame ' + blow.x);
+      seen.add(Math.floor(blow.x));
+      let step = 0;
+      for (let p = 0; p < 25 * 25 * 3; p += 37) for (const w of W) step = Math.max(step, Math.abs(cloth(w, p, blow.x) - cloth(w, p, was)));
+      if (blow.x < was) { rounds++; turn = Math.max(turn, step); } else most = Math.max(most, step);
+      was = blow.x;
+    }
+    assert.ok(rounds >= 1 && seen.size === frames, rounds + ' times round, ' + seen.size + ' frames seen');
+    assert.ok(turn <= 1.05 * most, 'where it begins anew: ' + turn.toFixed(4) + ' in a frame, elsewhere at most ' + most.toFixed(4));
+  }
+});
