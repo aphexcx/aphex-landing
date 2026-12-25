@@ -1651,7 +1651,6 @@ export class LogoTunnel implements Scene {
   private before: Look = Object.assign({}, GROOVE);
   private age = 1;          // 0..1 of that way
   private beats = 1;        // and how many beats it takes
-  private goal = 0;         // the pace the chapter itself has
   private settle = 0;       // beats left until what the scene counts itself must stand in its place in the music again
   private chapter: Chapter | null = null;
   private heard = 0;        // the story's beatsIn on the last frame
@@ -1662,7 +1661,8 @@ export class LogoTunnel implements Scene {
   private fresh = true;     // the next frame is the first of a visit
   private lastT = 0;
   private lastBar = 0;
-  private figure = 0;       // what the logo does in this bar: 0 nothing, 1 a roll over, 2 a bank, 3 a turn about
+  private figure = 0;       // what the logo does: 0 nothing, 1 a roll over, 2 a bank, 3 a turn about
+  private figureAt = 0;     // and the beats since it began that
   private side = 1;
   // the walls: which end of them is in sight while they are neither all there nor all gone
   private ending = true;
@@ -1786,7 +1786,6 @@ export class LogoTunnel implements Scene {
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
     const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
-    this.goal = target.pace;
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
     if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
@@ -1862,14 +1861,14 @@ export class LogoTunnel implements Scene {
     const lunge = drop ? LUNGE * e * e : 0;         // on a drop the camera is hurled forward (fast from the kick)
 
     // --- the way: so many segments a beat, with a shove from each beat ---
-    // In a chapter of an even pace (the groove, the groove after the drop) the ribs pass on the beat and the gates on the
-    // bar's: what the way will be off by when the change is over is made up on the way there, and nobody sees it.
+    // In the groove the ribs pass on the beat and the gates on the bar's: what the way will be off by when the change is
+    // over is made up on the way there, and nobody sees it. In a DJ's loop the bar jumps back and the beat does not: then
+    // only the ribs are held. No other chapter is held to anything: its pace changes, or there are no walls to see.
     const kickIn = clamp01(L.shove * Math.min(1, int * 1.2));
     let step = Math.max(0, L.pace) * Math.max(0, dBeat + kickIn * dPush);
-    const P = this.goal;
-    if (P >= 1 && P === Math.round(P)) {
-      const ahead = (this.before.pace - P) * this.beats * restOf(this.age);
-      const off = astray(this.dist + step - L.pace * kickIn * push + ahead, P * count, GATE);
+    if (s.chapter === 'groove') {
+      const P = GROOVE.pace, ahead = (this.before.pace - P) * this.beats * restOf(this.age);
+      const off = astray(this.dist + step - L.pace * kickIn * push + ahead, P * count, this.settle > 0 && !this.loops || fresh ? GATE : 1);
       if (fresh) this.dist -= off;
       else step -= Math.max(-0.6 * step, Math.min(0.6 * step, off * mend));
     }
@@ -1962,16 +1961,21 @@ export class LogoTunnel implements Scene {
     u.uTanHalf.value = L.fov * (1 + 0.03 * (a.kick || 0) * int);
 
     // After the drop it rolls with the music: over on its long axis on one bar, a bank to the side on the next. In the
-    // outro it swings slowly, and turns once about in every eighth bar. What a bar has begun it brings to its end.
-    if (inBar < this.lastBar || fresh) {
+    // outro it swings slowly, and turns once about in every eighth bar. What it has begun on a bar line it brings to its
+    // end, on beats of its own: in a DJ's loop the bar jumps back, and the logo must not.
+    this.figureAt += dBeat;
+    if (fresh) this.figure = 0;
+    else if (inBar < this.lastBar && inBar < 0.5 && (!this.figure || this.figureAt > 3.9)) {
       const bar = Math.round((count - inBar) / 4), four = ((bar % 4) + 4) % 4;
-      this.figure = fresh ? 0 : L.roll > 0.5 ? (four % 2 ? 2 : 1) : L.turn > 0.5 && ((bar % 8) + 8) % 8 === 7 ? 3 : 0;
+      this.figure = L.roll > 0.5 ? (four % 2 ? 2 : 1) : L.turn > 0.5 && ((bar % 8) + 8) % 8 === 7 ? 3 : 0;
+      this.figureAt = inBar;
       this.side = four === 1 ? 1 : -1;
     }
     this.lastBar = inBar;
-    const over = this.figure === 1 ? smooth01(inBar / 1.6) * Math.PI * 2 : 0;
-    const tilt = this.figure === 2 ? Math.sin(inBar / 4 * Math.PI) * 0.3 * this.side : 0;
-    const about = (this.figure === 3 ? smooth01(inBar / 4) * Math.PI * 2 : 0) + L.turn * 0.55 * Math.sin(count / 32 * Math.PI * 2);
+    const way = Math.min(4, this.figureAt);
+    const over = this.figure === 1 ? smooth01(way / 1.6) * Math.PI * 2 : 0;
+    const tilt = this.figure === 2 ? Math.sin(way / 4 * Math.PI) * 0.3 * this.side : 0;
+    const about = (this.figure === 3 ? smooth01(way / 4) * Math.PI * 2 : 0) + L.turn * 0.55 * Math.sin(clock / 32 * Math.PI * 2);
     const square = 1 - 0.85 * Math.exp(-this.sinceDrop * 0.4);   // (at the drop it stands square to us)
     this.euler.set(Math.sin(t * 0.37) * 0.1 * square, Math.sin(t * 0.29) * 0.2 * square, roll + Math.sin(t * 0.25) * 0.04 + tilt);
     this.m4b.makeRotationFromEuler(this.euler);
@@ -2038,13 +2042,13 @@ export class LogoTunnel implements Scene {
     u.uMoteIn.value = L.moteIn;
     u.uBurst.value.set(Math.min(since, 5), Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5));
 
-    this.swim(s, L, dBeat, bpm, t, bend, count, mend, fresh);
+    this.swim(s, L, dBeat, bpm, t, bend, count, fresh);
     u.uWake.value = L.wake * (1 - 0.5 * down);
     this.wake.update(this.m4b, u.uLogoPos.value, size, bend, step * SEG);
   }
 
   /** The whales: where each is, how it beats its tail, how much of it is there. */
-  private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2, count: number, mend: number, fresh: boolean): void {
+  private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2, count: number, fresh: boolean): void {
     // (the ones a drop brings come over three beats: a deck may jump past a drop)
     const had = num(s.drops, 0);
     this.company = fresh ? had : this.company + Math.max(-dBeat / 3, Math.min(dBeat / 3, had - this.company));
@@ -2053,8 +2057,9 @@ export class LogoTunnel implements Scene {
     if (L.pod <= 0.01) this.behind = 0;
     this.swimBy = (this.swimBy + dBeat) % (ROUND * 64);
     this.behind += dBeat * 7 * L.rush;
-    const late = astray(this.leaping + dBeat, count, 4) * mend;
-    this.leaping = (this.leaping + dBeat - Math.max(-0.6 * dBeat, Math.min(0.6 * dBeat, late))) % (LEAPS * 64);
+    // (a DJ's loop moves the bars: they come back to them by and by, and nobody sees it)
+    const late = astray(this.leaping + dBeat, count, 4);
+    this.leaping = (this.leaping + dBeat * (1 - Math.max(-0.25, Math.min(0.25, late)))) % (LEAPS * 64);
     this.crossed = (this.crossed + dBeat / 110) % 1;
     this.fishBy = (this.fishBy + dBeat * 2 * Math.max(0.35, L.pace)) % 74;
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.4, clamp01(L.escort - L.ahead + L.rush))) % (Math.PI * 4);
