@@ -3,9 +3,9 @@
 // the corners, thin rain in the air before the picture, a leaf blown across, and far lightning: once in a phrase at most,
 // a flicker from above that is seen most of all in the drops.
 //
-// Screen units: y -1 to 1, x as wide as the picture is. The drops live here on the CPU (some eighty of them, no more); the
+// Screen units: y -1 to 1, x as wide as the picture is. The drops live here on the CPU (DROPS of them at the most); the
 // glass of the scene itself (glass.ts, water.ts) has thousands and four passes of its own, which a hint has no time for.
-// The middle, where the leading scene has its word, gets only small ones.
+// In the middle, where the leading scene as a rule has its word, only small ones land and none runs.
 
 import * as THREE from 'three';
 import { hintMaterial, hintQuad } from '../../hints';
@@ -16,6 +16,8 @@ import { LEAF_AT, leafSheet, leafUniforms, SHAPES } from './leaves';
 /** Most drops there are at once, the pieces of wet track they leave, the pieces of a bolt. */
 export const DROPS = 230;
 const TRACKS = 220, SEGS = 110;
+/** No drop runs nearer to the middle than this: it would cross the word. */
+const SIDES = 0.86;
 /** Beats between two flashes of lightning, at least: it is a storm's, not the music's. */
 export const CALM = 16;
 /** No drop gets bigger. */
@@ -114,7 +116,7 @@ void main() {
   float long_ = mix(0.10, 0.30, near), on = step(b, 0.85 * uHint);
   vec2 way = unit(vec2(-0.13, -1.0)), at = vec2((a * 2.0 - 1.0) * asp * 1.1, 1.3 - f * 2.7);
   vec2 g = at + way * position.y * long_ + vec2(way.y, -way.x) * position.x * mix(0.0016, 0.0042, near);
-  vQ = position.xy; vK = on * mix(0.16, 0.07, near);
+  vQ = position.xy; vK = on * mix(0.20, 0.10, near);
   gl_Position = vec4(g.x / asp, g.y, 0.0, 1.0);
 }`;
 const RAIN_FS = /* glsl */ `
@@ -139,7 +141,7 @@ void main() {
   if (uStorm.x > 0.0) {
     vec2 to = vec2((vUv.x * 2.0 - 1.0) * uHintRes.x / uHintRes.y - uStorm.y, vUv.y * 2.0 - 1.0 - 1.15);
     float fall = exp(-dot(to * vec2(0.62, 1.05), to * vec2(0.62, 1.05))) * (0.35 + 1.1 * cloud);
-    light = (vec3(0.13, 0.165, 0.24) + behind(vUv, 0.0) * vec3(0.50, 0.58, 0.72)) * fall * uStorm.x;
+    light = (vec3(0.075, 0.097, 0.145) + behind(vUv, 0.0) * vec3(0.50, 0.58, 0.72)) * fall * uStorm.x;
   }
   gl_FragColor = vec4(fog * mist + light, mist);
 }`;
@@ -245,7 +247,7 @@ export class RainHint implements Hint {
   private land(level: number): void {
     const u = this.rnd(), x = (this.rnd() * 2 - 1) * this.wide, y = this.rnd() * 2.1 - 1.0;
     const middle = c01(1.5 - Math.hypot(x / 0.95, y / 0.42));      // the word is there: only small ones
-    const r = lerp(0.011 + 0.056 * u * u * u + (u > 0.93 ? 0.026 : 0), 0.010, middle);
+    const r = lerp(0.011 + 0.056 * u * u * u + (u > 0.88 ? 0.024 : 0), 0.010, middle);
     if (middle > 0 && this.rnd() < 0.75 * middle) return;
     const on = this.drops.filter(function (d) { return Math.hypot(d.x - x, d.y - y) < d.r + 0.6 * r; })[0];
     if (on) { on.r = Math.min(MOST, Math.cbrt(on.r ** 3 + r ** 3)); on.age = Math.min(on.age, 0.05); return; }
@@ -268,7 +270,7 @@ export class RainHint implements Hint {
       const d = this.drops[i];
       d.age += dt;
       d.r -= dt * (0.0006 + 0.012 * over * (d.v > 0 ? 0 : 1));
-      if (d.v === 0 && (d.r > d.crit || (beat && d.r > 0.034 && d.age > 1.5 && this.rnd() < 0.10 * level)) && !(Math.abs(d.x) < 0.8 && d.y > 0 && d.y < 0.7)) d.v = 0.04;
+      if (d.v === 0 && Math.abs(d.x) > SIDES && (d.r > d.crit || (beat && d.r > 0.034 && d.age > 1.2 && this.rnd() < 0.16 * level))) d.v = 0.04;
       if (d.v > 0) {
         // in fits: here the glass holds it, there it lets it go
         const hold = 0.25 + 1.5 * hash(Math.floor(d.y * 7) + d.seed), want = (0.10 + 9 * d.r) * hold;
@@ -276,11 +278,11 @@ export class RainHint implements Hint {
         const x0 = d.x, y0 = d.y;
         d.y -= d.v * dt;
         d.x += (hash(Math.floor(d.y * 9) + d.seed * 3) - 0.5) * 0.5 * d.v * dt;
+        if (Math.abs(d.x) < SIDES) d.x = SIDES * Math.sign(d.x);
         d.run += y0 - d.y;
-        const t = this.tracks[this.tracks.length - 1];
         const mine = this.tracks.filter(function (s) { return s.x1 === x0 && s.y1 === y0; })[0];
         if (mine && mine.y0 - mine.y1 < 0.05) { mine.x1 = d.x; mine.y1 = d.y; mine.age = 0; }
-        else if (this.tracks.length < TRACKS || t) { if (this.tracks.length >= TRACKS) this.tracks.shift(); this.tracks.push({ x0, y0, x1: d.x, y1: d.y, w: d.r * 0.55, age: 0 }); }
+        else { if (this.tracks.length >= TRACKS) this.tracks.shift(); this.tracks.push({ x0, y0, x1: d.x, y1: d.y, w: d.r * 0.55, age: 0 }); }
         if (d.run > 0.09 * (0.6 + hash(d.seed + Math.floor(d.y * 5)))) { d.run = 0; d.r *= 0.965; this.add(d.x + (this.rnd() - 0.5) * d.r * 0.5, d.y + d.r * 2.1, d.r * lerp(0.10, 0.26, this.rnd())); }
         for (const o of this.drops) if (o !== d && o.y < d.y && Math.hypot(o.x - d.x, o.y - d.y) < d.r + o.r * 0.5) { d.r = Math.min(MOST, Math.cbrt(d.r ** 3 + o.r ** 3)); o.r = 0; }
       }
@@ -318,7 +320,7 @@ export class RainHint implements Hint {
     this.wide = res.x / Math.max(1, res.y);
     if (this.fresh) {
       this.fresh = false;
-      this.quiet = h.side === 'leaving' ? 3 : 8;
+      this.quiet = h.side === 'leaving' ? 5 : 8;
       this.nextLeaf = h.side === 'leaving' ? 5 : 12;
       if (h.side === 'leaving') for (let i = 0; i < 90; i++) this.rain(0.1, 1, 0.3, false);   // it was out in the storm a moment ago
     }

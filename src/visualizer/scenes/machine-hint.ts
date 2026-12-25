@@ -174,12 +174,12 @@ void main() {
   float fast = 0.5 + 2.3 * h1 * h1;
   vec2 v = (dir + across * (h3 / max(uThrown[g].z, 0.01) - 0.5) * 0.9) * fast, born = uShower[g].xy + across * (h2 - 0.5) * 0.05;
   vec2 p0 = at(born, v, age, 1.7), p1 = at(born, v, max(age - 0.030 - 0.022 * h2, 0.0), 1.7);
-  float asp = uHintRes.x / uHintRes.y, wide = max(1.1 / uHintRes.y, 0.0011 + 0.0016 * h4);
+  float asp = uHintRes.x / uHintRes.y, least = 2.0 / uHintRes.y, wide = max(least, 0.0011 + 0.0016 * h4);   // (two pixels at the least, soft to both sides: there is no antialiasing)
   vec2 u = unit(p0 - p1 + vec2(1e-5, 0.0)), g2 = mix(p1, p0, position.x * 0.5 + 0.5) + u * position.x * wide + vec2(-u.y, u.x) * position.y * wide * (0.55 + 0.45 * k);
   gl_Position = vec4(g2.x / asp, g2.y, 0.0, 1.0);
   vec3 c = mix(vec3(0.75, 0.10, 0.02), vec3(1.0, 0.46, 0.12), smoothstep(0.05, 0.45, k));
   c = mix(c, vec3(1.0, 0.90, 0.72), smoothstep(0.45, 0.85, k));
-  vCol = c * (0.55 + 3.2 * k * k) * smoothstep(0.0, 0.25, k) * min(uHint * 2.5, 1.0) * (0.45 + 0.55 * h1);
+  vCol = c * (0.45 + 2.2 * k * k) * smoothstep(0.0, 0.25, k) * min(uHint * 2.5, 1.0) * (0.45 + 0.55 * h1);
 }`;
 const SPARK_FS = /* glsl */ `
 varying vec3 vCol; varying vec2 vQ;
