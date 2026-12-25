@@ -133,6 +133,10 @@ build/install/bridge/bin/bridge library ~/Library/Pioneer/rekordbox/share --out 
 It writes one JSON file per track and `index.tsv`, which says which file is which track, what is in it, and where its
 audio file is. `--match` keeps the tracks whose title, artist or file path contains every word given.
 
+rekordbox names the files of its cloud library by their path from the Dropbox folder on (`/Music/...`). The index has the whole
+path, for a file that is there: the folder is `~/Dropbox`, or the one `--dropbox <folder>` names. A file that is found with
+the other AIFF ending (`.aif`, `.aiff`) is named as it lies. A file that is not on this Mac keeps rekordbox's path.
+
 One file is one `TrackAnalysis`, the shape the page also gets from a deck:
 
 | Field | What it is |

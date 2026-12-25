@@ -4,15 +4,20 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
 /**
  * `library`: one [TrackAnalysis] file per track of a rekordbox collection on this Mac, and `index.tsv`, which says which
- * file is which track, what is in it and where its audio is. rekordbox's own files are only read.
+ * file is which track, what is in it and where its audio is. rekordbox's own files are only read. `dropbox` is the folder
+ * that the paths of its cloud library start in.
  */
-class Library(private val share: Path, private val collection: List<LibraryTrack>) {
-    class Result(val written: Int, val noBeatGrid: Int, val sameId: Int, val failed: List<String>, val lines: List<IndexLine>)
+class Library(private val share: Path, private val collection: List<LibraryTrack>, private val dropbox: Path) {
+    class Result(val written: Int, val noBeatGrid: Int, val sameId: Int, val failed: List<String>, val lines: List<IndexLine>) {
+        /** How many of the tracks have their audio file on this Mac. */
+        val withAudio = lines.count { Path.of(it.audio).isRegularFile() }
+    }
 
     class IndexLine(val file: String, val analysis: TrackAnalysis, val audio: String) {
         override fun toString() = listOf(
@@ -38,7 +43,7 @@ class Library(private val share: Path, private val collection: List<LibraryTrack
         // The page tells tracks apart by id alone, so of two copies of one track the fuller one stays.
         val lines = gridded.groupBy { (_, analysis) -> analysis.id }.values
             .map { copies -> copies.maxBy { (_, a) -> listOfNotNull(a.wave, a.phrases, a.vocal).size } }
-            .map { (track, analysis) -> IndexLine(fileName(analysis), analysis, track.audio) }
+            .map { (track, analysis) -> IndexLine(fileName(analysis), analysis, onThisMac(track.audio)) }
             .sortedBy { it.file }
 
         lines.parallelStream().forEach { out.resolve(it.file).writeText(json.encodeToString(it.analysis)) }
@@ -46,6 +51,15 @@ class Library(private val share: Path, private val collection: List<LibraryTrack
             (listOf("file\tid\tbpm\tbeats\twave\tphrases\tvocal\taudio") + lines).joinToString("\n", postfix = "\n"),
         )
         return Result(lines.size, bare.size, gridded.size - lines.size, failed, lines)
+    }
+
+    /**
+     * Where the audio file lies. rekordbox keeps a path of its cloud library from the Dropbox folder on ("/Music/x.aiff"), and
+     * the file may have the other AIFF ending. What is nowhere here (a stream, a stick that is out) stays as rekordbox has it.
+     */
+    private fun onThisMac(audio: String): String {
+        val other = if (audio.endsWith(".aiff")) audio.dropLast(1) else if (audio.endsWith(".aif")) "${audio}f" else audio
+        return listOf(audio, "$dropbox$audio", other, "$dropbox$other").firstOrNull { Path.of(it).isRegularFile() } ?: audio
     }
 
     private fun LibraryTrack.matches(text: String): Boolean {

@@ -68,7 +68,7 @@ class LibraryTest {
         val before = db.readBytes()
 
         val out = dir.resolve("out")
-        val result = Library(dir.resolve("share"), RekordboxDb.tracks(db, KEY)).write(out)
+        val result = Library(dir.resolve("share"), RekordboxDb.tracks(db, KEY), dir.resolve("Dropbox")).write(out)
 
         assertEquals(2, result.written)
         val read = result.lines.associate { it.analysis.title to json.decodeFromString<TrackAnalysis>(out.resolve(it.file).readText()) }
@@ -107,7 +107,7 @@ class LibraryTest {
         val noGrid = analysisFiles("001/nogrid", MadeUp.file(MadeUp.beatGrid(emptyList(), 140.0)))
         val tracks = listOf(track("Twice", good), track("Twice", fuller), track("Bad", bad), track("No Grid", noGrid))
 
-        val result = Library(dir.resolve("share"), tracks).write(dir.resolve("out"))
+        val result = Library(dir.resolve("share"), tracks, dir.resolve("Dropbox")).write(dir.resolve("out"))
 
         assertEquals(listOf("Twice"), result.lines.map { it.analysis.title })
         assertEquals(Bytes(byteArrayOf(1)), result.lines.single().analysis.vocal!!.values)
@@ -119,10 +119,36 @@ class LibraryTest {
     fun `match takes the tracks that have every word, in any case`() {
         val at = analysisFiles("002/a", MadeUp.file(MadeUp.beatGrid(beats, 140.0)))
         val tracks = listOf(track("Silver Lines", at), track("Silver", at, artist = "Someone"), track("Lead", at))
-        val result = Library(dir.resolve("share"), tracks).write(dir.resolve("out"), match = "silver NOBODY")
+        val result = Library(dir.resolve("share"), tracks, dir.resolve("Dropbox")).write(dir.resolve("out"), match = "silver NOBODY")
         assertEquals(listOf("Silver Lines"), result.lines.map { it.analysis.title })
         assertEquals("nobody-silver-lines-", result.lines.single().file.substring(0, 20))
         assertEquals(listOf("index.tsv", result.lines.single().file), dir.resolve("out").listDirectoryEntries().map { it.name }.sorted())
+    }
+
+    @Test
+    fun `the index says where the audio is on this Mac, also for a path from the Dropbox folder on or with the other AIFF ending`() {
+        val at = analysisFiles("003/a", MadeUp.file(MadeUp.beatGrid(beats, 140.0)))
+        val dropbox = dir.resolve("Dropbox")
+        fun file(path: String) = dir.resolve(path).also { it.parent.createDirectories(); it.writeBytes(byteArrayOf(0)) }.toString()
+        val local = file("local/Here.wav")
+        val cases = listOf(
+            local to local,
+            "/Music/Cloud.aiff" to file("Dropbox/Music/Cloud.aiff"),
+            "/Music/Shorter.aiff" to file("Dropbox/Music/Shorter.aif"),
+            "$dir/local/Longer.aif" to file("local/Longer.aiff"),
+            // Nowhere on this Mac: as rekordbox has it
+            "/Music/Gone.aiff" to "/Music/Gone.aiff",
+            "/Music" to "/Music",
+            "spotify:track:1" to "spotify:track:1",
+            "" to "",
+        )
+        val tracks = cases.mapIndexed { i, (says, _) -> LibraryTrack("T$i", "Nobody", 300, 140.0, at, says) }
+        val out = dir.resolve("out")
+        val result = Library(dir.resolve("share"), tracks, dropbox).write(out)
+
+        val index = out.resolve("index.tsv").readLines().drop(1).map { it.split('\t') }.associate { it[1].substringBefore('|') to it[7] }
+        assertEquals(cases.mapIndexed { i, (_, found) -> "T$i" to found }.toMap(), index)
+        assertEquals(4, result.withAudio)
     }
 
     @Test
