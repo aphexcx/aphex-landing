@@ -806,3 +806,79 @@ test('Zoom Through: the ladder\'s columns of light fade out towards the level we
   const columns = src.slice(from, to);
   assert.ok(/col \+=[^;]*\* upLight;/.test(columns), 'the columns are drawn by the weight that is nothing on the level');
 });
+
+/** How bright the drop's ring of light is drawn, by the shader's own line (its falloff across the ring left out); 0 when its block is not drawn. */
+function ringLight(u: Record<string, number[]>, src: string): number {
+  const m = /exp\(-sq\(\(rl - rr\) \/ \([^;]*?\)\)\) \* ([^;]+?) \* \(1\.0 - 0\.8 \* giant\)/.exec(src);
+  const gate = /if \(uCore\.w < ([\d.]+)\) \{\s+vec3 hv/.exec(src);
+  assert.ok(m && gate, 'the ring\'s line was found');
+  if (!(u.uCore[3] < parseFloat(gate[1]))) return 0;
+  const f = new Function('b', 'bb', 'uRing', 'exp', 'smoothstep', 'return ' + m[1] + ';');
+  return f(u.uCore[3], u.uRing[0], { x: u.uRing[0], y: u.uRing[1] }, Math.exp, function (a: number, b: number, x: number) { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); });
+}
+
+test('Zoom Through: a ring of the drop only dies away, it is never cut: also when the drop is reported between two beats, looped, or left early', function () {
+  const src = infiniteZoom().material.fragmentShader;
+  const run = function (what: string, late: number, go: (pl: Player, see: (u: Record<string, number[]>, inn: number) => void) => void): number {
+    const pl = new Player();
+    pl.play('breakdown', 32, 32);
+    pl.c.beatPos = Math.round(pl.c.beatPos) + late;
+    let last = 0, rings = 0, up = false;
+    go(pl, function (u, inn) {
+      const l = ringLight(u, src);
+      assert.ok(last - l < 0.04, what + ', reported ' + late + ' of a beat off: ' + inn.toFixed(2) + ' beats in the ring goes from ' + last.toFixed(3) + ' to ' + l.toFixed(3) + ' in one frame');
+      if (l > last + 1e-6 && !up) rings++;
+      up = l > last + 1e-6;
+      last = l;
+    });
+    return rings;
+  };
+  for (const late of [0, 0.2, 0.4, 0.49, -0.3, -0.49]) {
+    assert.equal(run('a whole drop', late, (pl, see) => pl.play('drop', 16, 16, see).play('peak', 20, 64, see)), 4, 'one ring for each bar of the drop, ' + late);
+    for (const at of [1.3, 4.3, 5.1, 8.2]) for (const to of ['breakdown', 'groove', 'outro'] as Chapter[]) {
+      run('left for the ' + to + ' at beat ' + at, late, (pl, see) => pl.play('drop', at, 16, see).play(to, 12, 64, see));
+    }
+  }
+  // a DJ's loops inside the drop: over a bar line, and of the line itself
+  for (const [from, len] of [[3, 2], [3.75, 0.5], [7.5, 1], [2, 4]]) {
+    const rings = run('a loop of ' + len + ' from ' + from, 0, (pl, see) => { pl.play('drop', from, 16, see); for (let i = 0; i < 16 / len; i++) pl.play('drop', len, 16, see, from); });
+    assert.ok(rings <= 7, rings + ' rings in 16 beats');
+  }
+});
+
+test('Zoom Through: a drop whose first frame comes late still has its own hall at once', function () {
+  for (const inn of [0, 0.02, 0.3, 0.9]) {
+    for (const nth of [1, 2, 3]) {
+      const pl = new Player();
+      pl.play('drop', 16, 16).play('peak', 20, 64).play('build', 8, 8);
+      pl.drops = nth - 1;
+      let first = true;
+      pl.play('drop', 0.5, 16, function (u) { if (first) assert.equal(u.uForm[0], (nth - 1) % 3, 'drop ' + nth + ', first seen ' + inn + ' beats in'); first = false; }, inn);
+    }
+  }
+});
+
+test('Zoom Through: into the groove from anywhere, at any moment of the beat and at full power, the fall never runs backwards', function () {
+  LOUD.groove = 1;
+  let worst = 0, at = '';
+  for (const bpm of [120, 138, 174]) {
+    for (let i = 0; i < 48; i++) {
+      const pl = new Player(bpm);
+      pl.play('build', 4 + i * 0.13, 32); // (where the fall stands and where the beat is, all the ways they can meet)
+      let last = snap(pl.s).uZoom[0];
+      pl.play('groove', 20, 64, function (u, inn) {
+        const d = zoomStep(last, u.uZoom[0]);
+        if (d < worst) { worst = d; at = bpm + ' BPM, way in ' + i + ', ' + inn.toFixed(2) + ' beats in'; }
+        last = u.uZoom[0];
+      });
+      // and a jump of the clock in the groove itself
+      pl.c.beatPos += 0.6 + 0.31 * i;
+      pl.play('groove', 20, 64, function (u, inn) {
+        const d = zoomStep(last, u.uZoom[0]);
+        if (d < worst) { worst = d; at = bpm + ' BPM, a jump of ' + (0.6 + 0.31 * i).toFixed(2) + ' beats, ' + inn.toFixed(2) + ' beats after'; }
+        last = u.uZoom[0];
+      }, 20);
+    }
+  }
+  assert.ok(worst > -1e-9, 'it runs back by ' + (-worst).toExponential(2) + ' of a logo in a frame (' + at + ')');
+});

@@ -320,11 +320,38 @@ test('Particles: the same frame shows the same story to a scene that comes back 
     for (const to of CHAPTERS) {
       const back = show(0), cb = new Clock(138);
       play(back, cb, from, 20, 32, null, function () { /* */ });
+      update(back, frame(cb.step(1 / 60, false), { story: Object.assign({}, STORY_AT_REST, { chapter: from, p: 0.7, beatsIn: 20 }), frame: 4000 }));
       const fresh = show(1), cf = new Clock(138);
       cf.time = cb.time += 6; cf.beatPos = cb.beatPos += 14;    // six seconds in which nobody drew it
-      play(back, cb, to, 0, 32, from, function () { /* */ }, 9);
-      play(fresh, cf, to, 0, 32, null, function () { /* */ }, 9);
+      const st: Story = { chapter: to, p: 9 / 32, beatsIn: 9, beatsLeft: 23, toDrop: null, drops: 1, vocal: 0, source: 'decks', entered: true, from };
+      for (const [s, c] of [[back, cb], [fresh, cf]] as Array<[Show, Clock]>) update(s, frame(c.step(1 / 60, false), { story: st, frame: 5000 }));
       assert.deepEqual(at(back), at(fresh), from + ', unseen, then ' + to);
+    }
+  }
+});
+
+test('Particles: a page that stood still for a second goes on where it was: nothing leaps, in any chapter', function () {
+  for (const ch of CHAPTERS) {
+    for (const at0 of [2.5, 5, 20]) {
+      if (ch === 'drop' && at0 > 15) continue;
+      const s = show(0), c = new Clock(138);
+      let n = 0;
+      const go = function (seconds: number, beatsIn: number, entered: boolean): void {
+        const a = c.step(seconds, KICKLESS.indexOf(ch) >= 0);
+        a.dt = Math.min(0.5, seconds);           // the page clamps a stall's dt, not its time
+        update(s, frame(a, { frame: ++n, story: { chapter: ch, p: Math.min(1, beatsIn / 64), beatsIn, beatsLeft: 64 - beatsIn, toDrop: null, drops: 1, vocal: 0, source: 'decks', entered, from: null } }));
+      };
+      let b = 0;
+      for (; b < at0; b += 138 / 3600) go(1 / 60, b, b === 0);
+      const was = at(s), cam = s.p.camera.position.clone(), since = drawn(s)['u.uS'][11];
+      go(1, b + 2.3, false);
+      const is = at(s), what = ch + ', a stall at beat ' + at0;
+      // (a second's worth of gliding at most: the quickest goes its whole way in three beats)
+      for (const k of ['big', 'fire', 'ash', 'storm', 'tight', 'wings', 'fold', 'coal', 'rise', 'rage', 'cool', 'fill', 'debris'] as const) {
+        assert.ok(Math.abs(is[k] - was[k]) <= 0.45, what + ': ' + k + ' leaps from ' + was[k] + ' to ' + is[k]);
+      }
+      if (ch === 'drop') assert.ok(drawn(s)['u.uS'][11] < since + 1.1, what + ': the drop is suddenly ' + drawn(s)['u.uS'][11] + ' s ago');
+      assert.ok(s.p.camera.position.distanceTo(cam) < 2.2, what + ': the camera leaps ' + s.p.camera.position.distanceTo(cam).toFixed(1));
     }
   }
 });
