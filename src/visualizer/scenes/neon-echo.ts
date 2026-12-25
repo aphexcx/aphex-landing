@@ -62,7 +62,7 @@ const CLOCK = 48;
 export const WRAPS: Array<[string, number, number]> = [
   ['the street', WORLD, LEN], ['the four laps', WORLD, 4 * LEN], ['the dust', WORLD, DUST_DEPTH], ['the rain\'s depth', WORLD, RAIN[2]], ['the rain\'s fall', FALL, RAIN[1] * 10],
   ['the poles', LEN, POLE_GAP], ['the bollards', LEN, BOLLARD_GAP], ['the copies', 4096, GAP], ['the path', 4096, 64],
-  ['the marquees\' chase of three', CLOCK * 2, 3], ['the lights\' waves', CLOCK, 16],
+  ['the marquees\' chase of three', CLOCK * 2, 3],
 ];
 /** Where on the palette the sign sits, per colour routing (A = 0, B = 1/3, C = 2/3). */
 const HEAD_HUES = [0.30, 0.22, 0.40];
@@ -183,6 +183,16 @@ export function tubeLight(k: number, caught: number, t: number, kick: number): n
   if (x <= 0) return 0.22 * c01(kick) * (hash(k * 7 + Math.floor(t * 24)) > 0.5 ? 1 : 0);
   const on = hash(k * 13 + Math.floor(t * 17)) < 0.12 + 0.85 * x * x ? 1 : 0;
   return on * (0.35 + 0.65 * x) + (1 - on) * 0.06;
+}
+
+/**
+ * Where a light at `x` on its round (0 to 1, `rate` rounds a beat) goes in a frame of `beats`: with the music's own place
+ * `to`. Where that has jumped the light is back with it within a beat and a bit, faster or standing still: never
+ * backwards, and never there in one frame.
+ */
+function follow(x: number, to: number, rate: number, beats: number): number {
+  const on = x + rate * beats, off = mod(to - on + 0.3, 1) - 0.3;
+  return mod(on + Math.max(-rate * beats, Math.min(0.7 * beats, off)), 1);
 }
 
 /** The peak's phrases of 16 beats: how much of the street is lit at `at`, the page's place in its bars and phrases
@@ -426,7 +436,8 @@ uniform vec4 uStreet;      // the street: how far it stands, how much is lit, ho
 uniform vec4 uStrike;      // lightning: where its light is, how bright
 uniform vec4 uHit;         // the signs the lightning is on: id and light, and the one before
 uniform vec4 uPat;         // how the street's lights run: weights of all together, a wave, left and right, one half and then another
-uniform vec3 uRun;         // where those have got to: the wave down the street, the right side's share, how far the half uHalf.y has taken over from uHalf.x
+uniform vec4 uRun;         // where the lights have got to: the wave down the street, the right side's share, how far the half uHalf.y has
+                           // taken over from uHalf.x, the light that climbs the houses
 uniform vec2 uHalf;
 uniform float uHue, uHeadScale, uSignLit, uNeon;   // the sign: its place on the palette, its size, how much of it is lit; the colour in the rain
 uniform vec3 uClock;       // the beat's place in the page's bars and phrases (mod ${CLOCK}), its bar 0..1, the power of all lights
@@ -1133,7 +1144,7 @@ void main() {
       col += tint * exp(-sq((vP.y - 3.95) * 9.0)) * 0.9 * uStreet.y * reach * step(0.3, fract(seed * 9.1));
       // neon up its corners, a chase of light climbing it on the beat
       float edge = min(q.x + wide * 0.5, wide * 0.5 - q.x);
-      float climb = 0.35 + 1.3 * exp(-4.0 * fract(uClock.x * 0.5 - vP.y / 26.0 + seed));
+      float climb = 0.35 + 1.3 * exp(-4.0 * fract(uRun.w - vP.y / 26.0 + seed));
       col += tint * exp(-sq((edge - 0.18) * 11.0)) * climb * 0.8 * step(0.55, fract(seed * 3.3)) * step(4.2, vP.y) * uStreet.y * reach;
     } else col += flash * 0.5;
   }
@@ -1711,7 +1722,7 @@ export class WireEcho extends Base {
     uPx: { value: new THREE.Vector2(1920, 1080) }, uSeen: this.uSeen, uSeenBy: this.uSeenBy, uMirror: this.uMirror, uEye: { value: new THREE.Vector3() }, uVanish: { value: new THREE.Vector3(0, 0, -1) },
     uHead: { value: new THREE.Vector3() }, uPh: { value: new THREE.Vector3() }, uPath: { value: new THREE.Vector3(1, 0, 0) },
     uWeather: { value: new THREE.Vector4() }, uStreet: { value: new THREE.Vector4() }, uStrike: { value: new THREE.Vector4(0, 40, -100, 0) },
-    uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uRun: { value: new THREE.Vector3() }, uHalf: { value: new THREE.Vector2() }, uClock: { value: new THREE.Vector3(0, 0, 1) },
+    uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uRun: { value: new THREE.Vector4() }, uHalf: { value: new THREE.Vector2() }, uClock: { value: new THREE.Vector3(0, 0, 1) },
     uHue: { value: 0.3 }, uHeadScale: { value: 1 }, uSignLit: { value: 1 }, uNeon: { value: 0 },
     uSpill: this.uSpill, uLight: this.uLight, uEnergy: { value: new Float32Array(NENERGY) },
   };
@@ -2124,14 +2135,16 @@ export class WireEcho extends Base {
     const err = mod(target - this.spark + 0.5, 1) - 0.5;
     this.spark = mod(this.spark + err * (first ? 1 : 1 - Math.exp(-dt / 0.4)), 1);
     this.uSpark.value = this.spark;
-    // How the street's lights take turns: the wave goes with the spark, a turn a bar; the sides change every beat, the
-    // halves every two. Each comes from where it was (a DJ's loop sets the music's place back), over 0.3 of a beat
+    // How the street's lights take turns: the wave goes round once a bar, the light up the houses every two beats, the
+    // sides change every beat, the halves every two. The music's place jumps in a DJ's loop, on a drop and after a frame
+    // that took long: the first two come after it (follow()), the others from where they were, over 0.3 of a beat
     const turn = beats / 0.3, odd = mod(Math.floor(place), 2), half = mod(Math.floor(place / 2), CLOCK / 2), halves = this.w.uHalf.value;
     if (first) { this.right = odd; halves.set(half, half); this.over = 1; }
     this.right += Math.max(-turn, Math.min(turn, odd - this.right));
     if (this.over >= 1 && half !== halves.y) { halves.set(halves.y, half); this.over = 0; }
     this.over = Math.min(1, this.over + turn);
-    this.w.uRun.value.set(this.spark, ease(this.right), ease(this.over));
+    const at = this.w.uRun.value, two = mod(place / 2, 1);
+    at.set(first ? a.barPhase : follow(at.x, a.barPhase, 0.25, beats), ease(this.right), ease(this.over), first ? two : follow(at.w, two, 0.5, beats));
     // Glint sweeps the glass on the first beat of the bar, entering and leaving off the glass
     const gb = a.barPhase * 4;
     this.uGlint.value = gb < 1.6 ? -1.9 + (gb / 1.6) * 3.8 : -9;
