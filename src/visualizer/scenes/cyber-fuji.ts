@@ -252,9 +252,7 @@ export function mountain(): Mountain {
         for (let u = Math.max(0, Math.floor(cu) - rr); u <= Math.min(NL - 1, Math.floor(cu) + rr); u++) {
           const ex = (u + 0.5 - cu) / scale, ez = (v + 0.5 - cv) / scale, g = Math.exp(-(ex * ex + ez * ez) / (w * w)) * 255;
           const k = (v * NL + u) * 4;
-          if (far) {
-            if (g > riv[k + 3]) { riv[k + 3] = g; if (!riv[k]) riv[k + 1] = Math.round(path * 255); }
-          } else if (g > riv[k]) { riv[k] = g; riv[k + 1] = Math.round(path * 255); riv[k + 2] = c.vent * 255; }
+          if (far) { if (g > riv[k + 3]) riv[k + 3] = g; } else if (g > riv[k]) { riv[k] = g; riv[k + 1] = Math.round(path * 255); riv[k + 2] = c.vent * 255; }
         }
       }
       if (c.far > next && c.kids > 0) {
@@ -624,7 +622,7 @@ void main() {
 
   // ---- cracks of light climbing the worn gullies ----
   vec4 r = texture2D(tLava, uv);
-  r.x = max(r.x, r.w * uRound.x);
+  if (r.w * uRound.x > r.x) r = vec4(r.w * uRound.x, clamp((length(vP.xz) - ${RIM.toFixed(1)}) / 45.0, 0.0, 1.0), 0.0, r.w); // a far river: how far down it is, by its place
   float vent = mix(1.0, uCrack.z, step(0.5, r.z));
   if (uCrack.y > 0.003) {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
@@ -1368,6 +1366,13 @@ function clamp01(x: number): number { return x > 0 ? Math.min(1, x) : 0; } // Na
 function ramp(x: number, a: number, b: number): number { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
 function mix(a: number, b: number, t: number): number { return a + (b - a) * t; }
 
+/** A weight (0..1) on a damped spring: it sets off and comes to rest softly, wherever `to` goes; `w`: how stiff, a beat. */
+function follow(q: { x: number; v: number }, to: number, w: number, beats: number): void {
+  const e = q.x - to, j = q.v + w * e, k = Math.exp(-w * beats);
+  q.x = clamp01(to + (e + j * beats) * k);
+  q.v = (q.v - w * j * beats) * k;
+}
+
 /** Everything a chapter sets, as plain numbers: update() glides from one to the next. */
 export interface Look {
   sun: number;      // the sun's height (radians); under -0.15 it is gone
@@ -1933,6 +1938,8 @@ export class CyberFuji extends Base {
   private wayBeats = 8;
   private roundAt = 0;       // where on the way round the mountain it was (beats into the peak)
   private offRound = false;  // it is on its way down from there into another chapter
+  private wait = 0;          // how far the logo is held over the summit then, 0..1
+  private up = { x: 0, v: 0 }; // and how far we look up at it
   // how far over the lake it is (crossOf), and how far into the build's own way (its p): each with its speed, a beat
   private cross = { x: 0, v: 0 };
   private into = { x: 0, v: 0 };
@@ -2108,16 +2115,11 @@ export class CyberFuji extends Base {
    * build stays where the breakdown has come to; in any other chapter nobody sees that and it goes back to the shore.
    */
   private glide(s: Story, beats: number, fresh: boolean): void {
-    const follow = function (q: { x: number; v: number }, to: number, w: number): void {
-      const e = q.x - to, j = q.v + w * e, k = Math.exp(-w * beats);
-      q.x = clamp01(to + (e + j * beats) * k);
-      q.v = (q.v - w * j * beats) * k;
-    };
     const build = s.chapter === 'build', p = clamp01(s.p);
     if (fresh) { this.cross.x = crossOf(s); this.cross.v = 0; }
-    else { const to = build ? this.cross.x : crossOf(s); follow(this.cross, to, to < this.cross.x ? 1 / 12 : 1 / 6); }
+    else { const to = build ? this.cross.x : crossOf(s); follow(this.cross, to, to < this.cross.x ? 1 / 12 : 1 / 6, beats); }
     if (fresh || (build && this.shot.indexOf('build') !== 0)) { this.into.x = build ? p : 0; this.into.v = 0; }
-    else if (build) follow(this.into, p, p < this.into.x - 0.02 ? 1 / 7 : mix(3, 0.4, ramp(p - this.into.x, 0.2, 0.5))); // close behind as it plays, slowly after a jump
+    else if (build) follow(this.into, p, p < this.into.x - 0.02 ? 1 / 7 : mix(3, 0.4, ramp(p - this.into.x, 0.2, 0.5)), beats); // close behind as it plays, slowly after a jump
   }
 
   /**
@@ -2223,12 +2225,13 @@ export class CyberFuji extends Base {
 
     // ---- from the look it is in to the chapter's: at once as it begins and in a drop, else in a glide ----
     const to = lookOf(told) as unknown as { [k: string]: number }, at = l as unknown as { [k: string]: number };
+    let hurry = false;
     // the sun never slides along the horizon: when it is wanted elsewhere it goes down first, and comes up there
     if (fresh || drop || (l.day < 0.01 && l.sun < -0.2)) l.sunAt = to.sunAt;
-    else if (l.sunAt !== to.sunAt) { to.day = 0; to.sun = -0.32; }
+    else if (l.sunAt !== to.sunAt) { hurry = to.day > 0.5; to.day = 0; to.sun = -0.32; } // (quickly when a groove waits for it)
     for (const k of KEYS) {
       const slow = k === 'rise' && to[k] < at[k] ? 10 // lanterns come down as slowly as paper does
-        : k === 'lamps' && to[k] < at[k] && s.chapter === 'breakdown' ? 20 : SLOW[k] || GLIDE; // and stay lit while a story that went back takes us to the shore
+        : k === 'lamps' && to[k] < at[k] && s.chapter === 'breakdown' ? 20 : hurry && k === 'day' ? 0.8 : hurry && k === 'sun' ? 2.5 : SLOW[k] || GLIDE; // and stay lit while a story that went back takes us to the shore
       at[k] = fresh || drop ? to[k] : at[k] + (to[k] - at[k]) * (1 - Math.exp(-beats / slow));
     }
     // how big it has become: a drop says it at once, a drop taken back lets it go slowly
@@ -2244,13 +2247,19 @@ export class CyberFuji extends Base {
     // ---- the camera ----
     this.glide(s, beats, fresh);
     const cut = this.fly(s, Math.floor(f.variant || 0), t, beats, hit, more), c = this.cam;
-    // when we leave from the way round the mountain the logo waits over the summit until we have its place on the shore
-    // before us, and we look up at it
-    const wait = this.offRound ? shoreAside(c) * (1 - ramp(this.way, 0.7, 1)) : 0;
+    // When we leave from the way round the mountain into a chapter that has the logo on the shore, it waits over the summit
+    // until we have its place there before us, and we look up at it. Both are states that glide: the story can change again
+    // at any moment of that way, which then begins anew
+    const down = to.logoAt < 1, aside = down && this.offRound ? shoreAside(c) : 0;
+    if (cut) this.wait = this.up.x = this.up.v = 0;
+    else if (down) this.wait = Math.max(this.wait + (aside - this.wait) * (1 - Math.exp(-beats)), Math.min(aside, l.logoAt)); // (under logoAt nobody sees it)
+    else if (l.logoAt >= 0.999 * this.wait) this.wait = 0; // it rises from where it waits
+    if (!cut) follow(this.up, down ? this.wait : 0, 0.7, beats);
+    const wait = this.wait;
     const quake = 0.10 * l.tremble * l.tremble + 0.9 * bang.shake + 0.22 * surge + 0.05 * l.fire * pump;
     const qx = quake * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71 + 1)) * 0.5, qy = quake * (Math.sin(t * 53 + 2) + 0.6 * Math.sin(t * 83)) * 0.5;
     this.camera.position.set(c[0], Math.max(0.7, c[1]), c[2]);
-    this.lookAt.set(c[3] + qx * 2.2, c[4] + qy * 2.2 + 9 * wait * ramp(this.way, 0, 0.35), c[5]);
+    this.lookAt.set(c[3] + qx * 2.2, c[4] + qy * 2.2 + 9 * this.up.x, c[5]);
     this.camera.up.set(Math.sin(0.010 * Math.sin(t * 0.17) + qx * 0.012), 1, 0);
     this.camera.lookAt(this.lookAt);
     const fov = c[6] - 0.5 * l.fire * pump;

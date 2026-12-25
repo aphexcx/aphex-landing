@@ -750,6 +750,85 @@ test('onto the way round and off it, from and to every chapter, at every half be
   }
   assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
 });
+/** Follows where the camera looks and where the word stands and how wide it is, frame by frame: what of it steps? */
+function watch(s: CyberFuji): (what: string) => string[] {
+  let was: { q: THREE.Quaternion; p: THREE.Vector3; w: number } | null = null;
+  return function (what) {
+    const now = { q: s.camera.quaternion.clone(), p: s.logo.position.clone(), w: s.logo.scale.x * LOGO_WIDTH }, bad: string[] = [];
+    if (was) {
+      const turn = now.q.angleTo(was.q), step = now.p.distanceTo(was.p), wide = Math.abs(now.w - was.w);
+      if (turn > 0.025) bad.push(what + ': the camera turns by ' + turn.toFixed(3));
+      if (step > 2.4) bad.push(what + ': the word steps by ' + step.toFixed(1));
+      if (wide > 2.4) bad.push(what + ': the word is ' + wide.toFixed(1) + ' wider or narrower');
+    }
+    was = now;
+    return bad;
+  };
+}
+test('the story changes a second time while we are still on the way off the round: neither the camera\'s aim nor the word steps', function () {
+  const s = pinned(), bad: string[] = [];
+  let cases = 0;
+  const places = [ROUND + 1, ROUND + 20, ROUND + 34, ROUND + 62, ROUND + 80, ROUND + 100, ROUND + 118, ROUND + 170];
+  places.forEach(function (w, place) {
+    for (const c of HERE) for (let at = 1 + place % 2; at <= 20; at += 2) for (const kind of ['its next view', 'another chapter', 'back onto the round', 'the peak before 128 and over it']) {
+      if (kind === 'its next view' && (c === 'peak' || c === 'groove')) continue; // (there a new view is a cut)
+      const next = HERE.filter(function (x) { return x !== c && x !== 'peak'; })[(place + at) % 4];
+      const first = function (n: number): Story { return c === 'peak' ? late(84 + n) : story(c, { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); };
+      const second = function (n: number): Story {
+        return kind === 'its next view' ? first(at + n) : kind === 'another chapter' ? story(next, { beatsIn: n, p: n / 64, drops: 2, from: c })
+          : late((kind === 'back onto the round' ? w + 8 : 125.5) + n, { from: c });
+      };
+      enter(s, place % 4);
+      const look = watch(s), name = 'beat ' + w + ' into ' + c + ', at beat ' + at + ' ' + kind;
+      const see = function (part: string): (b: number, i: number) => void { return function (_b, i) { bad.push(...look(name + ', ' + part + ' frame ' + i)); }; };
+      const beat = play(s, 140, 320, 0.1, function (n) { return late(w + n); }, see('first'));
+      const on = play(s, 140, beat + 0.04, at * 60 / 140, first, see('second'));
+      play(s, 140, on + 0.04, 2.2, second, see('third'), function () { return { variant: kind === 'its next view' ? 4 : 0 }; });
+      cases++;
+    }
+  });
+  assert.ok(cases > 1500, cases + ' cases');
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+test('changes in any order, on the way round and off it, some beats or half a beat apart: neither the camera\'s aim nor the word steps', function () {
+  const s = pinned(), look = watch(s), bad: string[] = [];
+  let seed = 11, beat = 320, last: Chapter = 'peak', rounds = 0;
+  const any = function (n: number): number { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let k = 0; k < 900; k++) {
+    // every second one is somewhere on the way round, or just before it
+    const c: Chapter = k % 2 ? HERE[any(HERE.length)] : 'peak', from = last, b0 = k % 2 ? 90 + any(30) : ROUND - 3 + any(190), len = 0.5 + any(24) / 2;
+    if (c === 'peak' && b0 > ROUND) rounds++;
+    beat = play(s, 140, beat + 0.04, len * 60 / 140, function (n) { return c === 'peak' ? late(b0 + n, { from }) : story(c, { beatsIn: 1 + n, p: n / 64, drops: 2, from }); },
+      function (_b, i) { bad.push(...look('change ' + k + ' (' + from + ' to ' + c + (c === 'peak' ? ' ' + b0 : '') + '), frame ' + i)); });
+    last = c;
+  }
+  assert.ok(rounds > 300, rounds + ' times on the way round');
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
+});
+test('back into the same peak before beat 128 the camera only goes there: the word is over the summit, nobody looks up for it', function () {
+  const s = pinned(), v = function (): Partial<Frame> { return { variant: 0 }; };
+  let most = 0;
+  for (const w of [ROUND + 30, ROUND + 80, ROUND + 100, ROUND + 170]) {
+    enter(s, 0);
+    const beat = play(s, 140, 320, 0.1, function (n) { return late(w + n); }, undefined, v);
+    const cam = (s as unknown as { cam: number[] }).cam, dir = new THREE.Vector3();
+    play(s, 140, beat + 0.04, 9, function (n) { return late(60 + n); }, function () {
+      const aim = new THREE.Vector3(cam[3], cam[4], cam[5]).sub(s.camera.position).normalize();
+      most = Math.max(most, Math.abs(Math.asin(s.camera.getWorldDirection(dir).y) - Math.asin(aim.y)));
+    }, v);
+  }
+  assert.ok(most < 0.01, 'it looks ' + most.toFixed(3) + ' radians past where the view looks');
+});
+test('a groove that follows the way round has its sun within two bars', function () {
+  const s = pinned();
+  const beat = play(s, 140, 320, 0.1, function (n) { return late(ROUND + 100 + n); });
+  let up = 99, seen = 0;
+  play(s, 140, beat + 0.04, 12, function (n) { return story('groove', { beatsIn: n, p: n / 64, drops: 2, from: 'peak' }); }, function (b, i) {
+    if (s.at.sunAt === 0 && s.at.sun > 0 && s.at.day > 0.2) up = Math.min(up, b - beat);
+    if (i > 0 && s.at.sunAt !== 0 && s.at.sun > -0.19) seen = b - beat;
+  });
+  assert.ok(up < 8, 'it is up ahead after ' + up.toFixed(1) + ' beats, the other one was gone after ' + seen.toFixed(1));
+});
 test('whatever comes after the way round, the word stays in the picture', function () {
   // (all but the corner of a letter, for a moment, when a cue takes us from the flank back to the intro)
   const s = pinned(), bad: string[] = [];
@@ -947,6 +1026,10 @@ test('the rivers start at the crater, reach the shore, and run on every side the
     for (let a = from; a < from + 67; a++) { const x = Math.sin(a * Math.PI / 180) * r, z = Math.cos(a * Math.PI / 180) * r; if (d[(Math.round((z / 100 + 0.5) * n) * n + Math.round((x / 100 + 0.5) * n)) * 4 + 3] > 90) on++; }
     assert.ok(on >= 2, 'behind, at ' + r + ', from ' + from + ' degrees: ' + on);
   }
+  let own = 0, spoilt = 0; // where only a far river runs, the three channels the old views read are empty
+  for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 0 && d[k] === 0) { own++; if (d[k + 1] > 0 || d[k + 2] > 0) spoilt++; }
+  // (a near river's faintest edge is 0 deep, rounded, and has its path all the same: some dozens of texels)
+  assert.ok(own > 50000 && spoilt < own / 1000, spoilt + ' of ' + own + ' texels of the far rivers write into the near rivers\' channels');
   for (const r of [12, 24, 40]) { const on = ring(r); assert.ok(sides(on) >= 4, 'at ' + r + ': ' + on); assert.ok(on.length < 100, 'rivers, not a sheet, at ' + r + ': ' + on.length); }
 });
 
