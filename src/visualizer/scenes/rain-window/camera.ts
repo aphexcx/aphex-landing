@@ -51,13 +51,17 @@ const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0)
 /** Up in the storm: how far from the window (z) we have flown when the clouds have closed. */
 const OUT = -11.6;
 
-/** The reveal's way: back from the right, the cups and the pot, and further; at its moment the photograph, and down to it, the word's light beside it; up again, and into the word for the drop. */
+/**
+ * The reveal's way: back from the right, the cups and the pot, and further, the photograph still just beyond the picture's left
+ * edge; at its moment that too, and down to it: we stand at the sill's left end and look along it, the photograph before us, then
+ * the word's light on the wood, and the cups. Up again into the open day, and into the word for the drop.
+ */
 function revealWay(s: Readonly<Story>): Array<[number, Pose]> {
-  const few = fewBeats(s), down = PHOTO_AT + 2.4 * few, rest = 2 - down;
+  const few = fewBeats(s), down = Math.min(1, PHOTO_AT + 2.4 * few);
   return [
-    [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [TEA_AT, see(4.0, 1.0, 10.6, 3.7, -1.3)], [PHOTO_AT - few, see(4.7, 0.9, 13.4, 4.1, -1.0)],
-    [PHOTO_AT + 0.3 * few, see(0.2, 1.2, 12.6, -0.6, -1.6)], [down, see(-1.7, 2.3, 9.0, -2.3, -3.9, 2.7)], [down + 0.18 * rest, see(-2.3, 2.0, 8.2, -2.9, -3.9, 2.7)],
-    [down + 0.45 * rest, see(0, 0, 13.4, 0, -0.5)], [down + 0.97 * rest, WHOLE],
+    [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [TEA_AT, see(5.2, 1.0, 9.8, 3.9, -1.45)], [PHOTO_AT - 0.85 * few, see(7.6, 1.0, 11.6, 5.3, -1.05)],
+    [PHOTO_AT + 0.05 * few, see(0.0, 1.2, 12.3, -1.0, -2.2)], [down, see(-4.2, 0.8, 8.4, -2.0, -3.4, 2.0)], [1.11, see(-4.7, 0.5, 7.8, -2.45, -3.6, 2.1)],
+    [1.26, see(-2.8, 0.8, 10.8, -1.5, -2.2)], [1.4, see(0, 0.1, 13.4, 0, -0.7)], [1.97, WHOLE],
   ];
 }
 

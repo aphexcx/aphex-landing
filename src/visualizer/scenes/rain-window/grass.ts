@@ -190,7 +190,7 @@ float blown, sheen = 1.0;                          // how hard the gust blows he
 float shadeOn(vec3 p) {
   vec4 q = uShadeM * vec4(p, 1.0);
   vec3 c = q.xyz / q.w * 0.5 + 0.5;
-  return c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0 ? 1.0 : texture(uShade, c - vec3(0.0, 0.0, 0.0012));
+  return c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0 ? patchAt(p.xz) : patchAt(p.xz) * texture(uShade, c - vec3(0.0, 0.0, 0.0012));
 }
 float pixelAt(vec3 p) { return 2.0 * uTan.y * max(distance(p, uStand), 0.3) / uRes.y; }
 /** The three points of the curve: the foot, b1, b2. The gust leans it over, it trembles in it, on the beat it nods. */

@@ -27,6 +27,8 @@ export const SHEET = [8.8, 4.4];
 export const WORD_Y = 0.5, WORD_W = 2.6;
 /** Where the window is struck. */
 export const BLOW = [0.45, 0.30];
+/** The one ray of sun that finds the photograph: which way it comes from (past the post, through the middle pane). */
+export const RAY = [1.10, 1.55, -1.0];
 
 // ---- The place outside (metres)
 /** The lake's level. */
@@ -62,14 +64,24 @@ float gustAt(vec2 p) {
 vec3 unit(vec3 v) { return v / max(length(v), 1e-6); }
 vec2 unit(vec2 v) { return v / max(length(v), 1e-6); }
 vec3 sunWay() { return normalize(vec3(uSunAt.xy, -1.0)); }   // towards the sun: it stands over the lake, before us
+/** How free the sun stands: 0 behind the clouds, 1 nothing before it. */
+float sunFree() { return smoothstep(0.50, 0.85, uSunAt.w); }
+/** While they break the clouds let it down in patches only, which travel over the land with the wind, more and wider ones the better the day; and the clouds themselves grow thin. */
+float patchAt(vec2 p) {
+  float free = sunFree();
+  if (free >= 1.0) return 1.0;
+  vec2 q = (p - vec2(1.3, 0.35) * uGust.x) * vec2(0.075, 0.105);
+  float n = 0.68 * vnoise(q) + 0.32 * vnoise(q * 2.7 + 11.0), good = smoothstep(0.30, 0.80, uSky.x), at = mix(0.62, 0.26, good);
+  return mix(mix(mix(0.08, 0.46, good), 1.0, smoothstep(at, at + 0.16, n)), 1.0, free);
+}
 /** 1 where the sun reaches p, 0 in the shade. */
 float shadeAt(vec3 p) {
   vec4 q = uShadeM * vec4(p, 1.0);
   vec3 c = q.xyz / q.w * 0.5 + 0.5;
-  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return patchAt(p.xz);
   vec2 e = 1.2 / vec2(textureSize(uShade, 0));
   c.z -= 0.0012;
-  return 0.2 * (texture(uShade, c) + texture(uShade, c + vec3(e.x, 0.4 * e.y, 0.0)) + texture(uShade, c + vec3(-0.4 * e.x, e.y, 0.0)) + texture(uShade, c + vec3(-e.x, -0.4 * e.y, 0.0)) + texture(uShade, c + vec3(0.4 * e.x, -e.y, 0.0)));
+  return patchAt(p.xz) * 0.2 * (texture(uShade, c) + texture(uShade, c + vec3(e.x, 0.4 * e.y, 0.0)) + texture(uShade, c + vec3(-0.4 * e.x, e.y, 0.0)) + texture(uShade, c + vec3(-e.x, -0.4 * e.y, 0.0)) + texture(uShade, c + vec3(0.4 * e.x, -e.y, 0.0)));
 }
 /** The sky's own light on a surface that faces n: from above, from the bright band over the lake, back up from the ground. */
 vec3 skyLight(vec3 n) {
