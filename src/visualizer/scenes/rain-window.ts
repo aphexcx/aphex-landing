@@ -175,10 +175,11 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
       return set(k(0), k(1), k(2), k(3), k(4));
     }
     case 'build': return set(lerp(0.8, 0, p), lerp(0.2, -1.0, p), lerp(7.2, 9.6, ease(p)), 0, 0.5);
-    // (the first drop steps back into the room in its second half: the ray finds the picture)
+    // (the first drop steps back into the room in its second half and rises: the ray finds the picture that lies on the sill,
+    // and from up there it can be seen, with the word still over it)
     case 'drop': {
       const k = d === 1 ? ease((s.beatsIn - 3.5) / 4.5) : 0;
-      return set(-1.4 * k, lerp(-0.5, -0.9, k), lerp(lerp(4.7, 5.9, ease((s.beatsIn - 2) / 13)), 12.6, k), -0.9 * k, lerp(0.55, -0.9, k));
+      return set(-2.1 * k, lerp(-0.5, 2.3, k), lerp(lerp(4.7, 5.9, ease((s.beatsIn - 2) / 13)), 9.6 - 0.8 * ease((s.beatsIn - 8) / 8), k), -2.1 * k, lerp(0.55, -2.5, k));
     }
     case 'peak': {
       const r = [[0, -1.1, 14.6, 0, -0.45], [-3.6, -0.6, 12.2, -0.6, 0.0], [3.2, 0.4, 13.8, 0.4, -0.85], [0, -1.4, 9.2, 0, 0.6]][v];
@@ -189,7 +190,7 @@ function rigFor(s: Readonly<Story>, variant: number, t: number, o: Rig): Rig {
 }
 
 /** The long breakdown's way, at even steps of p: x, y, z, and where it looks (x, y); and where a short one stays. */
-const CLOSE = [[-2.9, -1.7, 8.0, -2.4, -2.0], [-1.9, 0.1, 4.6, -1.75, 0.35], [0.2, 0.5, 3.5, 0.3, 0.55], [1.9, 0.6, 3.7, 1.8, 0.5], [0.3, -0.2, 7.6, 0.1, 0.4]];
+const CLOSE = [[-2.7, 0.2, 7.2, -2.9, -4.6], [-1.9, 0.1, 4.6, -1.75, 0.35], [0.2, 0.5, 3.5, 0.3, 0.55], [1.9, 0.6, 3.7, 1.8, 0.5], [0.3, -0.2, 7.6, 0.1, 0.4]];
 /** The second time, from the cups up to the sky over the word, where the sun already stands behind the drops. */
 const CLOSE_AGAIN = [[2.9, -1.7, 8.0, 2.5, -2.0], [2.2, -0.4, 5.4, 1.9, 0.2], [0.5, 1.5, 4.8, 0.4, 2.0], [-1.9, 1.0, 5.2, -1.6, 1.4], [0, -0.3, 7.8, 0, 0.4]];
 const NEAR_BY = [0.2, -0.3, 7.4, 0.1, 0.35];

@@ -8,14 +8,22 @@
 // Every track here is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as THREE from 'three';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
-import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, meadow, RainWindow, strikeFor, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, RainWindow, strikeFor, swellAt, Water } from '../src/visualizer/scenes/rain-window';
+import { meadow } from '../src/visualizer/scenes/rain-window/land';
+import { Stock } from '../src/visualizer/scenes/rain-window/stock';
 
 type U = { [name: string]: { value: unknown } };
-interface Inside { w: U; glass: U; look: Look; water: Water; at: THREE.Vector3; struck: number; broke: number; shards: THREE.Mesh; uCloudWord: { value: THREE.Vector4 }; uBroke: { value: number }; best: number; clock: number }
-const inside = function (s: RainWindow): Inside { return s as unknown as Inside; };
+interface Inside { w: U; look: Look; water: Water; at: THREE.Vector3; struck: number; broke: number; shards: THREE.Mesh; uCloudWord: { value: THREE.Vector4 }; uBroke: { value: number }; best: number; clock: number }
+interface Parts { glass: Pick<Inside, 'water' | 'shards' | 'uBroke'>; sky: Pick<Inside, 'uCloudWord'>; stock: Stock }
+/** The scene's own fields, and those of its parts that the tests look at. */
+const inside = function (s: RainWindow): Inside {
+  const p = s as unknown as Parts;
+  return Object.assign(Object.create(s), { water: p.glass.water, shards: p.glass.shards, uBroke: p.glass.uBroke, uCloudWord: p.sky.uCloudWord }) as Inside;
+};
 const v4 = function (s: RainWindow, k: string): THREE.Vector4 { return inside(s).w[k].value as THREE.Vector4; };
 const COLORS = { a: new THREE.Color('#eaf7ff'), b: new THREE.Color('#3fb6ff'), c: new THREE.Color('#1b2dff') };
 const DT = 1 / 60;
@@ -487,4 +495,35 @@ test('Rain Window: a loop leaves the chapter as long as it is: what is told of i
     p.play(chapter, 20, 1, { len: 40, dropAhead: 60 });
     for (let turn = 0; turn < 4; turn++) p.play(chapter, loop, 1, { into: 20 - loop, len: 40, dropAhead: 60, each: function () { assert.ok(Math.abs(o.beatsIn + o.beatsLeft! - 40) < 1e-9, chapter + ', loop of ' + loop + ': ' + (o.beatsIn + o.beatsLeft!)); } });
   }
+});
+
+// ---- The files it is made of
+const FILES = 'live/rain-window/';
+test('Rain Window: every file it asks for is there, is credited with its source and its licence, and all of them together stay under 25 MB', function () {
+  const asked = (new RainWindow() as unknown as Parts).stock.files, there = fs.readdirSync(FILES).filter(function (f) { return f !== 'CREDITS.md'; }), credits = fs.readFileSync(FILES + 'CREDITS.md', 'utf8').split('\n');
+  assert.ok(asked.length > 10);
+  asked.forEach(function (f) { assert.ok(there.includes(f), f + ' is asked for and not there'); });
+  there.forEach(function (f) {
+    assert.ok(asked.includes(f), f + ' is there and nobody asks for it');
+    const row = credits.filter(function (l) { return l.startsWith('|') && l.includes('`' + f + '`'); });
+    assert.equal(row.length, 1, f + ' has its row in CREDITS.md');
+    assert.ok(/https:\/\/\S+/.test(row[0]) && /CC0|public domain/i.test(row[0]), f + ': its source and its licence');
+  });
+  const bytes = there.reduce(function (n, f) { return n + fs.statSync(FILES + f).size; }, 0);
+  assert.ok(bytes < 25e6, (bytes / 1e6).toFixed(1) + ' MB');
+});
+test('Rain Window: a file that cannot be had at first is asked for again; one that never comes fails the load and is named', async function () {
+  const waits: number[] = [], tries: { [url: string]: number } = {}, s = new Stock();
+  s.picture('a.webp'); s.model('b.gz', function () { /* */ });
+  const get = function (fail: (url: string, n: number) => boolean): (url: string) => Promise<Blob> {
+    return function (url) { tries[url] = (tries[url] || 0) + 1; return fail(url, tries[url]) ? Promise.reject(new Error('404')) : Promise.resolve(new Blob([])); };
+  };
+  // (node has no createImageBitmap: a picture that came stands for itself)
+  const g = globalThis as unknown as { createImageBitmap?: unknown };
+  g.createImageBitmap = function () { return Promise.resolve({ width: 1, height: 1 }); };
+  try {
+    await assert.rejects(s.load(get(function (url, n) { return url.endsWith('b.gz') || n < 3; }), function (sec) { waits.push(sec); return Promise.resolve(); }), /b\.gz could not be had/);
+  } finally { delete g.createImageBitmap; }
+  assert.deepEqual(Object.keys(tries).map(function (u) { return tries[u]; }), [3, 3]);
+  assert.deepEqual(waits.slice().sort(), [1, 1, 4, 4], 'it waits before it asks again');
 });

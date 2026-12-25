@@ -28,3 +28,6 @@ export class Land implements Part {
     this.outside = [mesh(ground(), mat(kit, GROUND_VS, GROUND_FS, { uGround: { value: kit.stock.picture('ground.webp', { repeat: true, colour: true }) } }), 3)];
   }
 }
+
+/** (Stand-in until the grass is in.) */
+export function meadow(): number[][] { return []; }
