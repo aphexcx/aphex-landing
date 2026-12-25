@@ -936,34 +936,42 @@ function heartbeat(x: number): number {
   return one(x) + 0.6 * one(x - 0.36);
 }
 
-/** From a round's place to the nearest one a whole number of rounds away: -0.5..0.5. */
+/** How far x is over the nearest whole number: -0.5..0.5. */
 function nearest(x: number): number { return x - Math.round(x); }
 
+/** A deck that goes back by fewer beats than this may be held in a loop (one of 16 leaves every bar in its place). */
+const LOOP_BEATS = 16;
+
 /**
- * A round of so many beats, 0..1, that keeps to the music's count of its beats. The music may count anew (a drop, a
- * chapter from the decks): then it goes at half to one and a half times the music's pace until it is on the count again,
- * so it never jumps and never runs back. When that happens again before a whole round has passed, a DJ holds a loop: it
- * goes evenly on at the music's pace, and to the count only once that has run a round undisturbed.
+ * A round of so many beats, 0..1, that keeps to the music's count of its beats, and never jumps or runs back. Where the
+ * music counts anew (a drop, a deck's jump) it goes at half to one and a half times the music's pace until it is on the
+ * count again. A count that goes back by a few beats may be a DJ's loop, and then does so again once it has run that
+ * far: until it has run half a beat further the round goes on with the beat, and only then to the count.
  */
 class Round {
   at = 0;
-  private count = NaN;   // the music's place in the round on the last frame
-  private run = 1;       // how long the music has counted on undisturbed, in rounds
-  private loop = false;
+  private count = NaN; // the music's count on the last frame
+  private back = 0;    // by how many beats it went back the last time it was set anew (under 0: on)
+  private wait = 0;    // for so many beats a loop may be held
   constructor(private beats: number) {}
   /** The next frame starts where the music is. */
-  fresh(): void { this.count = NaN; this.run = 1; this.loop = false; }
+  fresh(): void { this.count = NaN; this.back = this.wait = 0; }
   /** On by a frame of `passed` beats, to where the music counts beat `count`. */
   go(count: number, passed: number): void {
-    const to = mod(count / this.beats, 1), by = passed / this.beats;
-    if (this.count !== this.count) this.at = to;
+    if (this.count !== this.count) this.at = mod(count / this.beats, 1);
     else {
-      if (Math.abs(nearest(to - this.count - by)) > 0.5 / this.beats) { this.loop = this.run < 1; this.run = 0; } // (it is counted anew by whole beats)
-      else if ((this.run += by) >= 1) this.loop = false;
-      const late = this.loop ? 0 : nearest(to - this.at - by) * Math.min(1, by * 8);
-      this.at = mod(this.at + by + Math.max(-by / 2, Math.min(by / 2, late)), 1);
+      this.wait -= passed;
+      const back = Math.round(this.count + passed - count);
+      if (back !== 0) {
+        // (the decks count from their chapter's first beat: a loop that runs over one goes back in two steps)
+        const loop = back > 0 && back < LOOP_BEATS ? back : back + this.back;
+        this.wait = loop > 0 && loop < LOOP_BEATS ? loop + 0.5 : 0;
+        this.back = back;
+      }
+      const off = count - passed - this.at * this.beats, late = this.wait > 0 ? nearest(off) : nearest(off / this.beats) * this.beats;
+      this.at = mod(this.at + (passed + Math.max(-passed / 2, Math.min(passed / 2, late * Math.min(1, passed * 2)))) / this.beats, 1);
     }
-    this.count = to;
+    this.count = count;
   }
 }
 
@@ -1182,8 +1190,10 @@ export class Shaderlamp extends ShaderScene {
     const up = this.rise, half = phase % 0.5; // (at two strokes a beat one begins while the last still lets go: that one is played out)
     const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.45, 0.68, up) * heartbeat(phase), step(0.74, 0.9, up) * 0.8 * Math.max(heartbeat(half), heartbeat(half + 0.5)));
     // on the music's bars: a light swings across the logo and back every two, and one runs out along the strings on each
-    this.swing.go(inPhrase, dt * bps);
-    this.bar.go(inPhrase, dt * bps);
+    // (a frame that takes long counts whole here, as it does in the music's count)
+    const count = fin(a.beatIndex, 0) + phase, passed = Math.max(0, fin(f.dt, 0)) * bps;
+    this.swing.go(count, passed);
+    this.bar.go(count, passed);
     this.uSweep.value = -1.2 * Math.cos(this.swing.at * Math.PI * 2);
     this.uBead.value = this.bar.at;
 
