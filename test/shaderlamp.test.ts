@@ -577,7 +577,7 @@ test('Shaderlamp: the great swallow starts on the phrase line, also after a drop
   }
 });
 
-test('Shaderlamp: the light that runs out along the strings keeps to the music\'s bars, and neither jumps nor runs back when the music does', function () {
+test('Shaderlamp: the light that runs out along the strings keeps to the music\'s bars, and neither jumps nor runs back when they are counted anew', function () {
   // where that light stands, in bars, by the clock its own line in the shader reads
   const line = /float bead = [^\n]* - (u\w+)(?: \* (\d+)\.0)?\)\), 16\.0\);/.exec(new Shaderlamp().material.fragmentShader);
   assert.ok(line, 'the light on the strings is found in the shader');
@@ -604,10 +604,36 @@ test('Shaderlamp: the light that runs out along the strings keeps to the music\'
     assert.ok(!(step < 0) && !(step > per / 2), 'counted anew by ' + by + ': at beat ' + beat.toFixed(2) + ' it moves by ' + step.toFixed(4) + ' of a bar in a frame');
     if (beat > 58) assert.ok(Math.abs(off) < 0.01, 'counted anew by ' + by + ': at beat ' + beat.toFixed(2) + ' it is ' + off.toFixed(3) + ' of a bar off');
   });
-  // a DJ loops two beats, or one
-  for (const loop of [2, 1]) run(40.02, 24, (b) => b < 48 ? b : 48 + (b - 48) % loop, function (beat, _off, step) {
-    assert.ok(!(step < 0) && !(step > per / 2), 'a loop of ' + loop + ': at beat ' + beat.toFixed(2) + ' it moves by ' + step.toFixed(4) + ' of a bar in a frame');
-  });
+});
+
+// What follows the music's count of its beats must not chase it while a DJ holds a loop: the count steps back on every
+// pass, and what chases it creeps, whips, or stands still for as long as the loop is held.
+test('Shaderlamp: in a held loop what keeps to the music\'s bars goes evenly on, and is on them again after it', function () {
+  const bpm = 136, per = bpm / 3600, turn = function (x: number): number { return x - Math.round(x); };
+  const follows: Array<[string, number, (s: Shaderlamp) => number]> = [['the light on the strings', 4, (s) => s['bar'].at], ['the light across the logo', 8, (s) => s['swing'].at]];
+  for (const [what, round, at] of follows) for (const loop of [1, 2, 3, 4]) for (const from of [48, 49, 50, 51]) {
+    const s = lamp(), name = what + ', a loop of ' + loop + ' from beat ' + (from % 4) + ' of the bar: ', end = from + loop * Math.ceil(16 / loop);
+    const count = function (b: number): number { return b < from ? b : b < end ? from + (b - from) % loop : b - end + from + loop; };
+    /** How fast it goes, over every beat and over every pass: 1 is the music's pace. */
+    const beats: number[] = [], passes: number[] = [];
+    let was = NaN, a = 0, b = 0, na = 0, nb = 0;
+    for (let beat = 40.02; beat < end + 3 * round; beat += per) {
+      const f = told(bpm, beat, beat, 1 / 60, story('breakdown', beat - 40, 128), { variant: 1 });
+      f.audio.beatIndex = Math.floor(count(beat));
+      s.update(f);
+      const x = at(s), step = turn(x - was) * round / per;
+      was = x;
+      assert.ok(!(step < 0), name + 'at beat ' + beat.toFixed(2) + ' it runs back');
+      if (beat >= from && beat < end) {
+        if (beat >= from + beats.length + 1) { beats.push(a / na); a = na = 0; }
+        if (beat >= from + (passes.length + 1) * loop) { passes.push(b / nb); b = nb = 0; }
+        a += step; na++; b += step; nb++;
+      }
+      if (beat > end + 2.5 * round) assert.ok(Math.abs(turn(x - count(beat) / round)) < 0.01, name + 'at beat ' + (beat - end).toFixed(1) + ' after it, it is still off');
+    }
+    beats.forEach(function (v, k) { assert.ok(v > 0.49 && v < 1.51, name + 'in beat ' + (k + 1) + ' of the hold it goes at ' + v.toFixed(2) + ' of the music\'s pace (' + beats.map((y) => y.toFixed(1)).join(' ') + ')'); });
+    passes.slice(2).forEach(function (v, k) { assert.ok(Math.abs(v - passes[2]) < 0.01, name + 'pass ' + (k + 3) + ' goes at ' + v.toFixed(2) + ', pass 3 at ' + passes[2].toFixed(2)); });
+  }
 });
 
 test('Shaderlamp: no heartbeat is cut off: in a build the walls let go no faster than a stroke does', function () {

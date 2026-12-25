@@ -936,6 +936,37 @@ function heartbeat(x: number): number {
   return one(x) + 0.6 * one(x - 0.36);
 }
 
+/** From a round's place to the nearest one a whole number of rounds away: -0.5..0.5. */
+function nearest(x: number): number { return x - Math.round(x); }
+
+/**
+ * A round of so many beats, 0..1, that keeps to the music's count of its beats. The music may count anew (a drop, a
+ * chapter from the decks): then it goes at half to one and a half times the music's pace until it is on the count again,
+ * so it never jumps and never runs back. When that happens again before a whole round has passed, a DJ holds a loop: it
+ * goes evenly on at the music's pace, and to the count only once that has run a round undisturbed.
+ */
+class Round {
+  at = 0;
+  private count = NaN;   // the music's place in the round on the last frame
+  private run = 1;       // how long the music has counted on undisturbed, in rounds
+  private loop = false;
+  constructor(private beats: number) {}
+  /** The next frame starts where the music is. */
+  fresh(): void { this.count = NaN; this.run = 1; this.loop = false; }
+  /** On by a frame of `passed` beats, to where the music counts beat `count`. */
+  go(count: number, passed: number): void {
+    const to = mod(count / this.beats, 1), by = passed / this.beats;
+    if (this.count !== this.count) this.at = to;
+    else {
+      if (Math.abs(nearest(to - this.count - by)) > 0.5 / this.beats) { this.loop = this.run < 1; this.run = 0; } // (it is counted anew by whole beats)
+      else if ((this.run += by) >= 1) this.loop = false;
+      const late = this.loop ? 0 : nearest(to - this.at - by) * Math.min(1, by * 8);
+      this.at = mod(this.at + by + Math.max(-by / 2, Math.min(by / 2, late)), 1);
+    }
+    this.count = to;
+  }
+}
+
 /** lherm's torus tunnel as something alive, with the Aphex logo as the light inside it. */
 export class Shaderlamp extends ShaderScene {
   /**
@@ -1003,11 +1034,9 @@ export class Shaderlamp extends ShaderScene {
   private rise = 0;
   private held = 0;
   private bang = 0;
-  // the two-bar swing of the light across the logo (glides when a drop re-sets the phrase)
-  private swing = 0;
-  private swingSet = false;
-  // the bar the light on the strings is in, 0..1
-  private bar = 0;
+  // the two-bar swing of the light across the logo, and the bar of the light on the strings
+  private swing = new Round(8);
+  private bar = new Round(4);
 
   // scratch vectors (nothing is allocated per frame)
   private er = new THREE.Vector3();
@@ -1049,7 +1078,8 @@ export class Shaderlamp extends ShaderScene {
     this.nodV = 0;
     this.kickE = 0;
     this.lastJ = NaN;
-    this.swingSet = false;
+    this.swing.fresh();
+    this.bar.fresh();
   }
 
   resize(w: number, h: number): void {
@@ -1151,21 +1181,11 @@ export class Shaderlamp extends ShaderScene {
     if (s.chapter === 'drop') { this.held = 0; this.bang = Math.min(comes ? 1 : this.bang, Math.exp(-Math.max(0, s.beatsIn) * 3)); } else this.bang *= easeOut;
     const up = this.rise, half = phase % 0.5; // (at two strokes a beat one begins while the last still lets go: that one is played out)
     const heart = Math.max(heartbeat(inBar), step(0.12, 0.4, up) * heartbeat(inBar % 2), step(0.45, 0.68, up) * heartbeat(phase), step(0.74, 0.9, up) * 0.8 * Math.max(heartbeat(half), heartbeat(half + 0.5)));
-    // a light swings across the logo and back every two bars, on the music's bars; when a drop re-sets
-    // the phrase it glides to its new place instead of jumping
-    const target = (mod(fin(a.beatIndex, 0), 8) + phase) / 8;
-    const go = dt * bps / 4; // a frame's share of a bar
-    if (!this.swingSet) { this.swing = target; this.bar = inBar / 4 - go; this.swingSet = true; }
-    let off = target - this.swing;
-    off -= Math.round(off);
-    this.swing = mod(this.swing + dt * bps / 8 + off * Math.min(1, dt), 1);
-    this.uSweep.value = -1.2 * Math.cos(this.swing * Math.PI * 2);
-    // the light that runs out along the strings keeps to the music's bars. When the music counts them anew (a drop, a
-    // DJ's loop) it hurries or lingers until it is on them again, and never runs back
-    let late = inBar / 4 - this.bar - go;
-    late -= Math.round(late);
-    this.bar = mod(this.bar + go * (1 + Math.max(-0.8, Math.min(0.8, late * 8))), 1);
-    this.uBead.value = this.bar;
+    // on the music's bars: a light swings across the logo and back every two, and one runs out along the strings on each
+    this.swing.go(inPhrase, dt * bps);
+    this.bar.go(inPhrase, dt * bps);
+    this.uSweep.value = -1.2 * Math.cos(this.swing.at * Math.PI * 2);
+    this.uBead.value = this.bar.at;
 
     // ---- the body ----
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
@@ -1203,7 +1223,7 @@ export class Shaderlamp extends ShaderScene {
     if (a.onKick) this.nodV += 0.9 * Math.min(1, 0.3 + (a.intensity || 0));
     this.nodV += (-70 * this.nod - 10 * this.nodV) * dt;
     this.nod += this.nodV * dt;
-    const yaw = L.sway * 0.16 * Math.sin(t * 0.37) + 0.06 * (1 - 0.6 * step(0.4, 0.8, L.size)) * Math.sin(this.swing * Math.PI * 4);
+    const yaw = L.sway * 0.16 * Math.sin(t * 0.37) + 0.06 * (1 - 0.6 * step(0.4, 0.8, L.size)) * Math.sin(this.swing.at * Math.PI * 4);
     const pitch = L.sway * 0.08 * Math.sin(t * 0.29) - this.nod;
     this.lf.copy(this.fwd).negate();
     this.lr.copy(this.right).multiplyScalar(Math.cos(yaw)).addScaledVector(this.lf, Math.sin(yaw));
