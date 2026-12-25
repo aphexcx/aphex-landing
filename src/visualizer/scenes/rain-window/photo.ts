@@ -22,7 +22,7 @@ export const SHOT = {
   /** Where the photographer stands (x, z), and how high over the ground there the camera is. */
   eye: [1.0, -10.6], high: 1.5,
   /** Where the two stand (x, z), and on what height: null is the ground there, a number a deck's (the pier). */
-  two: [1.35, -15.0], on: null as number | null,
+  two: [3.3, -16.0], on: null as number | null,
   /** What the middle of the picture looks at: this far to the left of the two (m, across the view), this high over their feet. */
   aside: 0.40, up: 1.14,
   /** Degrees seen from the bottom of the picture to its top. Smaller: they are larger in it. */
