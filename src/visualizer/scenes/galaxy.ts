@@ -960,7 +960,8 @@ void main() {
       float up = den > 0.05 ? grainAt(p + vec3(1.6, 2.6, 0.8), z) : 0.0;
       float face = clamp(den - up, 0.0, 1.0);
       vec3 L = uCloudCold * (0.16 + 2.4 * face) + uCloudEdge * pow(clamp(1.0 - den, 0.0, 1.0), 2.0) * 0.5;
-      L += uCloudWarm * uCloudGlow * (0.10 + 2.3 * face + 1.2 * a.g * a.g) * exp(-dot(p, p) * 0.0011);
+      // all of it glows in the end, from whichever side it is seen: also where the dust is thin or turned away
+      L += uCloudWarm * uCloudGlow * (0.85 + 1.2 * face + 0.8 * a.g * a.g) * exp(-dot(p, p) * 0.0004);
       float most = 0.0; int who = -1;
       vec3 lead = vec3(0.0);
       for (int k = 0; k < 8; k++) {
@@ -2273,7 +2274,7 @@ export class Galaxy implements Scene {
       const on = u.uCloud.value <= 0 ? 0 : i < u.uLitFrom.value ? 1 : i < u.uLit.value ? smooth(0, 0.12, age) * (1 + 2.6 * Math.exp(-age * 1.1)) : 0;
       // on a beat in the intro; when the cloud goes they come up softly
       this.lampOn[i] = first ? on : mix(this.lampOn[i], on, 1 - Math.exp(-dB / (c === 'intro' ? 0.03 : 2)));
-      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 0.9, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
+      u.uLamp.value[i].set(v.x, v.y, v.z, this.lampOn[i] * mix(1.5, 1.2, lv.glow) * (1.15 + 0.9 * a.kick * int1) * (i ? 0.6 + 0.6 * L.r[2] : 1.5));
     }
 
     this.colours(f, first, dt, bang, voice);

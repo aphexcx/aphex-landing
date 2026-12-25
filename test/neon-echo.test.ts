@@ -647,16 +647,19 @@ test('Neon Echo, the belts\' scroll is read only where it comes out even, the gr
   for (const l of uses) assert.ok(even.some(function (e) { return e.test(l); }), 'the belts\' scroll in: ' + l.trim());
 });
 
+/** How far apart two places are on a circle once round 1. */
+function apart(a: number, b: number): number { const d = a - b; return Math.abs(d - Math.round(d)); }
 // The page's bars and phrases count on AudioFrame.beatIndex, which a drop sets anew; beatPos never starts again.
 test('Neon Echo, everything with a place in a bar or a phrase keeps the page\'s bars and phrases, wherever they begin', function () {
   for (let origin = 0; origin < 16; origin++) {
     const say = 'phrases from beat ' + origin + ': ';
     let relit = 0, before = 1, signs = 0, struck: number | null = null;
     play(138, 60, [['drop', 16, 1], ['peak', 40, 1]], function (s, f, fresh) {
-      const m = s as unknown as { bolts: Array<{ age: number; on: string }>; w: { uStreet: { value: THREE.Vector4 }; uClock: { value: THREE.Vector3 } } };
+      const m = s as unknown as { bolts: Array<{ age: number; on: string }>; w: { uStreet: { value: THREE.Vector4 }; uRun: { value: THREE.Vector4 } } };
       const a = f.audio, lit = m.w.uStreet.value.y, sky = m.bolts.some(function (b) { return b.age === 0 && b.on === 'sign'; });
-      const off = m.w.uClock.value.x / 4 - a.barPhase;   // whole bars apart, or not on the bar
-      assert.ok(Math.abs(off - Math.round(off)) < 1e-6, say + 'the lights\' waves are on the bar at ' + a.beatPos.toFixed(2));
+      const run = m.w.uRun.value;
+      assert.ok(apart(run.x, a.barPhase) < 1e-6, say + 'the wave down the street is on the bar at ' + a.beatPos.toFixed(2) + ': ' + run.x.toFixed(3) + ', the bar at ' + a.barPhase.toFixed(3));
+      assert.ok(apart(run.w, (a.beatIndex + a.beatPhase) / 2) < 1e-6, say + 'the light up the houses is on the beat at ' + a.beatPos.toFixed(2));
       if (f.story.chapter === 'peak') {
         // the street is dimmer just before a phrase, the sign is struck on the phrase's first frame and at no other time,
         // and from there the street comes back, sign by sign, within two beats
@@ -670,6 +673,23 @@ test('Neon Echo, everything with a place in a bar or a phrase keeps the page\'s 
     assert.ok(relit === 2 && signs === 3, say + relit + ' phrase lines, ' + signs + ' strikes in the drop');
   }
 });
+test('Neon Echo, the peak: where the music\'s place jumps or the page stalls, the street\'s lights are back on it within a beat and a half, and never run backwards', function () {
+  for (const [origin, gap] of [[1, 0], [2, 0], [3, 0], [0, 0.6], [0, 1.1], [0, 2.1], [1, 1.6]]) {   // beats the bars begin later; beats nobody drew
+    const say = 'bars ' + origin + ' beats later, ' + gap + ' beats not drawn: ', s = scene();
+    play(138, 60, [['peak', 8, 1]], function () { /* on */ }, 32, 0, s);
+    let n = 0, last: THREE.Vector4 | null = null;
+    play(138, 60, [['peak', 6, 1]], function (_s, f) {
+      const run = (s as unknown as { w: { uRun: { value: THREE.Vector4 } } }).w.uRun.value, a = f.audio;
+      if (last) for (const k of ['x', 'w'] as const) assert.ok((run[k] - last[k] + 1.001) % 1 < 0.1, say + k + ' goes from ' + last[k].toFixed(3) + ' to ' + run[k].toFixed(3));
+      last = run.clone();
+      if (n++ * 138 / 3600 > 1.5) {
+        assert.ok(apart(run.x, a.barPhase) < 1e-6, say + 'the wave is ' + apart(run.x, a.barPhase).toFixed(3) + ' of a bar off, ' + (n * 138 / 3600).toFixed(2) + ' beats on');
+        assert.ok(apart(run.w, (a.beatIndex + a.beatPhase) / 2) < 1e-6, say + 'the light up the houses is off');
+      }
+    }, 40 + gap, origin, s);
+  }
+});
+
 test('Neon Echo, a peak that begins late in a phrase (a deck jumps): the street does not go dark in one frame', function () {
   for (let k = 0; k < 16; k += 0.5) {
     let last = NaN;
@@ -883,21 +903,21 @@ function wholeLight(s: WireEcho, a: Frame['audio']): Array<[string, number, numb
     ['the sign that is struck', m.w.uHit.value.y, 0.5], ['the page\'s bloom', s.bloom * (0.42 + 0.22 * a.beat * a.intensity) / 0.42, 0.08], ['the page\'s colour split', 0.02 * a.beat * a.intensity * s.split, 0.0075],
   ];
 }
-/** How the street's lights take turns, as its signs get it: [the wave's place, the right side's share, each half's share]. */
+/** How the street's lights take turns, as its signs get it: [the wave's place, the place of the light up the houses, the right side's share, each half's share]. */
 function turns(s: WireEcho): number[] {
-  const w = (s as unknown as { w: { uRun: { value: THREE.Vector3 }; uHalf: { value: THREE.Vector2 } } }).w, r = w.uRun.value, h = w.uHalf.value;
-  const out = [r.x, r.y];
+  const w = (s as unknown as { w: { uRun: { value: THREE.Vector4 }; uHalf: { value: THREE.Vector2 } } }).w, r = w.uRun.value, h = w.uHalf.value;
+  const out = [r.x, r.w, r.y];
   for (let i = 0; i < 24; i++) out.push((h.x === i ? 1 - r.z : 0) + (h.y === i ? r.z : 0));
   return out;
 }
-/** The largest step any of them makes in a frame (the wave comes round at 1). */
+/** The largest step any of them makes in a frame (the first two come round at 1). */
 function turned(now: number[], last: number[]): number {
-  return Math.max(...now.map(function (x, i) { const d = Math.abs(x - last[i]); return i ? d : 4 * Math.min(d, 1 - d); }));
+  return Math.max(...now.map(function (x, i) { const d = Math.abs(x - last[i]); return i > 1 ? d : 4 * Math.min(d, 1 - d); }));
 }
 test('Neon Echo, the peak: nothing lights the whole picture in one frame, on no beat, from whatever chapter and at any half beat it comes', function () {
   for (const [from, fd] of WAYS) for (let k = 0; k < 16; k += 0.5) {
-    let last: Array<[string, number, number]> | null = null, inPeak = 0, ways: number[] | null = null;
-    play(138, 60, [[from, 1.3, fd], ['peak', 3, Math.max(1, fd)]], function (s, f) {
+    let last: Array<[string, number, number]> | null = null, inPeak = 0, heard = 0, ways: number[] | null = null;
+    play(138, 60, [[from, 1.3, fd], ['peak', 4, Math.max(1, fd)]], function (s, f) {
       const now = wholeLight(s, f.audio);
       // (its first two beats glide from the other chapter's light: they are held by the tests of every chapter into every other)
       if (last && f.story.chapter === 'peak' && f.story.beatsIn > 0) now.forEach(function ([what, x, most], i) {
@@ -905,9 +925,29 @@ test('Neon Echo, the peak: nothing lights the whole picture in one frame, on no 
       });
       if (ways) assert.ok(turned(turns(s), ways) < 0.25, 'the street\'s lights change over in a frame, ' + from + ' to the peak at beat ' + (k + 1.3));
       ways = turns(s);
+      if (inPeak > 60 && f.audio.onBeat) heard++;
       if (f.story.chapter === 'peak') inPeak++;
       last = now;
     }, 32 + k);
+    assert.ok(heard > 0, from + ' to the peak at beat ' + (k + 1.3) + ': a beat begins while all of it is held');
+  }
+});
+test('Neon Echo, the peak: a frame that takes twice as long, on any beat, lights the whole picture no more suddenly', function () {
+  const step = 138 / 3600;
+  for (const after of [false, true]) {   // the frame in which the beat begins, or the one after it
+    const s = scene();
+    play(138, 60, [['peak', 8, 1]], function () { /* on */ }, 32, 0, s);
+    let last = wholeLight(s, clock(138, 40 - step, 40 - 2 * step, 1 / 60, false)), prev = 40 - step, began = false, long = 0;
+    while (prev < 76) {
+      const twice = after ? began : Math.floor(prev + 2 * step) > Math.floor(prev), b = prev + (twice ? 2 : 1) * step, dt = twice ? 2 / 60 : 1 / 60;
+      const f = Object.assign(at(138, b, prev, dt, {}), { story: tale('peak', (b - 32) / 128, 1, 128) });
+      s.update(f);
+      const now = wholeLight(s, f.audio);
+      now.forEach(function ([what, x, most], i) { assert.ok(x - last[i][1] <= most, (twice ? 'a long' : 'a') + ' frame at beat ' + b.toFixed(2) + ': ' + what + ' goes from ' + last[i][1].toFixed(3) + ' to ' + x.toFixed(3)); });
+      if (twice) long++;
+      last = now; began = Math.floor(b) > Math.floor(prev); prev = b;
+    }
+    assert.ok(long >= 35, 'on every beat, two of them phrase lines: ' + long);
   }
 });
 test('Neon Echo, the drop: its hit lights the whole night at once, and after it no strike does', function () {
@@ -933,7 +973,7 @@ test('Neon Echo, the peak still has the beat: the sign swells on it, and an arc 
 });
 test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the street neither flashes nor stays dark, and its lights do not jump', function () {
   const s = scene(), street = function (): number { return (s as unknown as { w: { uStreet: { value: THREE.Vector4 } } }).w.uStreet.value.y; };
-  assert.ok(!/uClock\.x/.test(/float signOn[\s\S]*?\n}/.exec(shaders(s))![0]), 'the signs do not read the music\'s place themselves: it jumps with a loop');
+  for (const l of shaders(s).split('\n').filter(function (x) { return /uClock\.x/.test(x); })) assert.ok(/floor\(uClock\.x \* 2\.0\)/.test(l), 'the music\'s place jumps with a loop, only the marquees\' lamps, which step, may read it themselves: ' + l.trim());
   for (const loop of [1, 2, 3, 4]) {
     let last = NaN, ways: number[] | null = null;
     dj(s, 12, function (r) { return tale('peak', r / 64); }, function () { /* on */ }, 16);

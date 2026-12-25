@@ -50,6 +50,7 @@ const CASES: Case[] = [
   { name: 'a slow swell of the bass (once a bar), in a room', sounds: [ROOM, { secs: 30, fall: 3, swell: 3, bpm: 32 }], room: true, kick: false },
   { name: 'a groove at 90 BPM in a room', sounds: [{ secs: 80, fall: 3, swell: 3, bpm: 90 }], room: true, kick: true },
   { name: 'a groove at 150 BPM in a room', sounds: [{ secs: 80, fall: 3, swell: 3, bpm: 150 }], room: true, kick: true },
+  { name: 'a groove at 174 BPM in a room, over the tempos it listens for', sounds: [{ secs: 80, fall: 3, swell: 3, bpm: 174 }], room: true, kick: true },
 ];
 for (const c of CASES) test('room: ' + c.name, function () {
   const ear = hear(new RoomPulse(), c.sounds);
@@ -57,12 +58,12 @@ for (const c of CASES) test('room: ' + c.name, function () {
   assert.equal(ear.kick, c.kick);
 });
 
-test('room: a bass that comes in at once, however loud, passes for a beat for less than three beats in a row (KB_ROOM), at any tempo', function () {
+test('room: a bass that comes in at once, however loud, passes for a beat for less than three beats in a row (KB_ROOM), up to the beat clock\'s 170 BPM', function () {
   for (const rise of [6, 10, 20, 40]) {
     const ear = hear(new RoomPulse(), [ROOM, { secs: 14, fall: 3, swell: 0, level: e(-rise) }]);
     let on = 0, longest = 0;
     for (let i = 0; i < 2000; i++) { ear.hop(HOP, e(LOUD), e(LOUD), 1); on = ear.kick ? on + HOP : 0; longest = Math.max(longest, on); }
-    assert.ok(longest < (KB_ROOM - 1) * 60 / 174, rise + ' dB: for ' + longest.toFixed(2) + ' s');
+    assert.ok(longest < (KB_ROOM - 1) * 60 / 170, rise + ' dB: for ' + longest.toFixed(2) + ' s');
   }
 });
 

@@ -23,7 +23,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
 
@@ -49,7 +48,6 @@ class Client(port: Int, origin: String? = "http://127.0.0.1:$port") : WebSocket.
     fun text(): String = texts.poll(5, TimeUnit.SECONDS) ?: error("no message came")
     fun next(): Frame = json.decodeFromString(text())
     fun next(count: Int) = List(count) { next() }
-    fun silent(ms: Long) = assertNull(texts.poll(ms, TimeUnit.MILLISECONDS))
     fun leave() { socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join(); closed.get(5, TimeUnit.SECONDS) }
 }
 
@@ -57,6 +55,12 @@ class ServerTest {
     @TempDir lateinit var dir: Path
     private val hub = Hub()
     private val servers = mutableListOf<Server>()
+
+    /** What a page that connects now is told: all of it, for the hub hands it over at once. */
+    private fun state(): List<Frame> {
+        val page = hub.connect()
+        return generateSequence { page.tryReceive().getOrNull() }.map { json.decodeFromString<Frame>(it) }.toList().also { hub.disconnect(page) }
+    }
 
     private fun serve(server: Server) = server.also { servers += it }.start()
 
@@ -93,17 +97,13 @@ class ServerTest {
 
     @Test
     fun `an unloaded deck has no old position for the next page`() {
-        val port = serve(Server(hub, port = 0))
         hub.send(TrackFrame(1, "a", analysis)); hub.send(pos); hub.send(TrackFrame(1, null, null))
-        val page = Client(port)
-        assertEquals(TrackFrame(1, null, null), page.next())
-        page.silent(200)
+        assertEquals(listOf<Frame>(TrackFrame(1, null, null)), state())
     }
 
     @Test
     fun `a page that comes while the decks are found again gets the data and the position we have`() {
-        val port = serve(Server(hub, port = 0))
-        fun told(vararg frames: Frame) { Client(port).run { assertEquals(frames.toList(), next(frames.size)); silent(100); leave() } }
+        fun told(vararg frames: Frame) = assertEquals(frames.toList(), state())
         hub.send(TrackFrame(1, null, null)) // the first word of a deck, and it holds none: else its positions mean nothing to the page
         told(TrackFrame(1, null, null))
         hub.send(TrackFrame(1, "a", analysis)); hub.send(pos)

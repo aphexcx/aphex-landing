@@ -8,6 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story } from '../src/visualizer/story';
@@ -224,6 +225,25 @@ test('Chamber: the bang is one hit: brightest on the drop\'s first beat, only ev
   p.play('peak', 32, { each: function () { assert.ok(n1(p.scene, 'uBang') < 1e-6, 'and never again without a drop'); } });
 });
 
+test('Chamber: the bang is out before the hall can be seen through the gate, however short the drop and whatever comes after it', function () {
+  const least = parseFloat((/if \(uBang > ([0-9.]+)\)/.exec(material(inside(new Chamber()).hall).fragmentShader) || ['', 'NaN'])[1]);
+  let behind = 0, alight = 0;
+  for (const bpm of [90, 174]) for (const short of [0.1, 1, 2]) for (const out of ['intro', 'groove'] as Chapter[]) for (const back of ['breakdown', 'peak', 'outro'] as Chapter[]) for (const stay of [1, 2.1, 4.1]) {
+    const p = new Player(bpm);
+    const look = function (): void {
+      const bang = n1(p.scene, 'uBang');
+      if (bang > least) alight++;
+      if (worlds(p.scene).hallSide.value !== 2) return;
+      behind++;
+      assert.ok(bang <= least, 'a drop of ' + short + ', ' + stay + ' of ' + out + ', then ' + back + ': a bang of ' + bang.toFixed(3) + ' behind the gate');
+    };
+    p.play('drop', short, { length: 16, each: look });
+    p.play(out, stay, { length: 32, each: look });
+    p.play(back, 2, { length: 32, each: look });
+  }
+  assert.ok(behind > 100 && alight > 100, 'both were seen: ' + behind + ' frames through the gate, ' + alight + ' with the bang');
+});
+
 test('Chamber: the windows light one after another through a build of any length, and the roof is whole again for it', function () {
   for (const length of [2, 16, 64]) {
     const p = new Player();
@@ -434,6 +454,24 @@ test('Chamber: a candle is mirrored where the picture is the hall\'s floor, and 
       for (const o of w.hallGroup.children.concat(w.corGroup.children, logo)) if (o !== mirrored[0]) assert.ok(o.renderOrder > at, 'before ' + o.type + ' ' + o.id + ', whose alpha says something else');
     } });
   }
+});
+
+test('Chamber: the page draws a scene into a target that has an alpha: without one the candles would be mirrored on everything', function () {
+  const main = readFileSync('src/visualizer/main.ts', 'utf8');
+  const calls = Array.from(main.matchAll(/(?<!function )\brenderSlot\((.*)\)/g)).map(function (m) { return m[1]; });
+  const targets = Array.from(new Set(calls.join(' ').match(/\brt[A-Z]\w*/g) || []));
+  assert.ok(calls.length >= 2 && targets.length > 0, 'where the page draws a scene: ' + calls.join(' | '));
+  const plain = new THREE.WebGLRenderTarget(4, 4).texture;
+  assert.ok(plain.format === THREE.RGBAFormat && plain.internalFormat === null, 'three gives a target an alpha when it is told nothing of its format');
+  const made = new Map(Array.from(main.matchAll(/const (\w+) = new THREE\.WebGLRenderTarget\(\d+, \d+, (\w+|\{[^}]*\})\);/g)).map(function (m) { return [m[1], m[2]]; }));
+  const objects = new Map(Array.from(main.matchAll(/const (\w+) = (\{[^}]*\});/g)).map(function (m) { return [m[1], m[2]]; }));
+  for (const name of targets) {
+    const given = made.get(name) || '', options = given[0] === '{' ? given : objects.get(given);
+    assert.ok(options, name + ': how the page makes it');
+    const format = /\bformat:\s*([\w.]+)/.exec(options!);
+    assert.ok((!format || format[1] === 'THREE.RGBAFormat') && !/\binternalFormat\b/.test(options!), name + ' has red, green, blue and an alpha: ' + options);
+  }
+  assert.ok(!/\.(format|internalFormat)\s*=[^=]/.test(main), 'and no target is given another format later on');
 });
 
 test('Chamber: a passage ends with the gate past every corner of the picture, on a screen of any width', function () {

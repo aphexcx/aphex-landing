@@ -15,7 +15,7 @@
 // is of each thing. After a change what is shown goes from the picture there was to the new row over a few beats, always
 // between the two, so any chapter can follow any other and a chapter can hold for as long as the music does.
 //
-// The floor is a true mirror: update() draws the hall once more from under it, at half size or less, and the floor shows
+// The floor is a true mirror: update() draws the hall once more from under it, at half size or less (twice that as we go through it), and the floor shows
 // that picture through its ripples. Under the floor is the same hall, mirrored: the camera never goes below it, the
 // picture is turned over instead (and the logo the other way round, so it stays upright). A camera right at the
 // surface sees the two halves alike, so the crossing has no seam; a lip of liquid chrome runs over the lens there.
@@ -669,6 +669,7 @@ void main() {
 const FLOOR_FS = /* glsl */ `
 #define NRIP ${NRIP}
 uniform sampler2D uRefl;
+uniform float uReflLod;              // the level of it that is as sharp as at half size (see mirror())
 uniform vec4 uRip[NRIP];             // x, z, age in seconds, strength
 uniform float uChop, uSide;          // how restless the surface is; 1, or -1 under the floor
 // (as the camera goes through it, uThrough 1, it is a perfect mirror, so the two halves of the picture are alike and can change places)
@@ -712,7 +713,7 @@ void main() {
   vec2 uv = gl_FragCoord.xy / uPx + nv.xy * vec2(0.22, 0.30 * uSide) * (1.0 - 0.6 * fres);
   float rough = ((1.0 - gloss) * 3.0 + clamp(length(n) * 2.0, 0.0, 1.6)) * (1.0 - uThrough);
   vec3 m = vec3(0.0);
-  for (int i = 0; i < 3; i++) m += textureLod(uRefl, clamp(uv + vec2(0.0, (float(i) - 1.0) * 0.0016 * (1.0 + rough) * (1.0 - uThrough)), 0.001, 0.999), rough).rgb;
+  for (int i = 0; i < 3; i++) m += textureLod(uRefl, clamp(uv + vec2(0.0, (float(i) - 1.0) * 0.0016 * (1.0 + rough) * (1.0 - uThrough)), 0.001, 0.999), rough + uReflLod).rgb;
   m = min(m / 3.0, vec3(12.0));
   vec3 em = floorEmit(p, px) * (1.0 - liquid * 0.45);
   if (uSink.x > 0.0) {
@@ -1582,6 +1583,7 @@ void main() { vP = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const LENS_FS = /* glsl */ `
 uniform vec3 uLens;                  // the surface's height on the lens (-1.6 below it, 1.6 above it), how wild it is, the flash
 uniform sampler2D uRefl;
+uniform float uReflLod;
 varying vec2 vP;
 void main() {
   vec3 c = vec3(0.0);
@@ -1597,7 +1599,7 @@ void main() {
       // swell and die along it
       float n = u + 0.45 * (vnoise(vec2(x * 3.0 + t, u * 1.5)) - 0.5), rnd = sqrt(max(1.0 - u * u, 0.0));
       vec2 at_ = vec2(0.5 + 0.5 * x + 0.05 * sin(x * 7.0 + u * 2.0 + t * 2.0), 0.5 - 0.42 * u * (1.4 - 0.6 * rnd));
-      c = min(textureLod(uRefl, clamp(at_, 0.01, 0.99), 1.5).rgb, vec3(4.0)) * (0.7 + 0.5 * rnd) + hazeCol() * 2.0;
+      c = min(textureLod(uRefl, clamp(at_, 0.01, 0.99), 1.5 + uReflLod).rgb, vec3(4.0)) * (0.7 + 0.5 * rnd) + hazeCol() * 2.0;
       float glow = vnoise(vec2(x * 2.2 - t * 1.3, 3.0)), glow2 = vnoise(vec2(x * 2.9 + t * 1.7, 11.0));
       c += mix(uR0, vec3(1.0), 0.45) * (exp(-sq((n - 0.52) / 0.10)) * 2.6 * glow * glow + exp(-sq((n + 0.55) / 0.06)) * 1.5 * glow2 * glow2) * (0.45 + 0.55 * uLv.z);
       a = smoothstep(1.0, 0.86, abs(u));
@@ -1612,6 +1614,11 @@ void main() {
 
 // ---------------------------------------------------------------------------
 const TAU = Math.PI * 2;
+
+/** What a picture the floor mirrors is drawn into. */
+function reflTarget(): THREE.WebGLRenderTarget {
+  return new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+}
 
 /** Brightest channel to 1: the palette's hue at full strength. */
 function norm(c: THREE.Color, out: THREE.Color): THREE.Color {
@@ -1724,6 +1731,7 @@ export class Hero extends Base {
     uLogoH: { value: 2 },
     uLens: { value: new THREE.Vector3(-1.6, 0, 0) },
     uRefl: { value: null as THREE.Texture | null },
+    uReflLod: { value: 0 },
   };
 
   // The story: the chapter's row, the picture there was when it came, and what is shown (always between the two)
@@ -1779,7 +1787,11 @@ export class Hero extends Base {
   // The hall as the floor sees it: drawn from under it, at half size
   private under = new THREE.PerspectiveCamera();
   private flip = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 2 * FLOOR_Y, 0, 0, 1, 0, 0, 0, 0, 1);
-  private refl = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+  private refl = reflTarget();
+  // The same at twice the size, for the two beats or so in which we go through the floor: half of the logo is seen only
+  // in it then, and at the surface the two halves of the picture change places
+  private sharp = reflTarget();
+  private sharpMade = false;
 
   constructor() {
     super();
@@ -1949,7 +1961,10 @@ export class Hero extends Base {
     super.resize(w, h);
     // (half the picture's size, and no more than 1280 wide: its ripples hide the rest, and at 4K it would cost a picture of its own)
     const k = Math.min(0.5, 1280 / Math.max(1, w));
-    this.refl.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+    const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
+    this.refl.setSize(rw, rh);
+    this.sharp.setSize(rw * 2, rh * 2);
+    this.sharpMade = false;
   }
 
   enter(): void {
@@ -2035,6 +2050,7 @@ export class Hero extends Base {
     const P = this.shown, W = poseFor(s, v, this.want);
     const key = s.chapter + (s.chapter === 'groove' || s.chapter === 'peak' ? at4(v) : '');
     const jumped = Math.abs(s.beatsIn - this.lastIn - db) > 0.3; // a loop or a cue inside the chapter
+    const back = jumped && s.beatsIn < this.lastIn;
     this.lastIn = s.beatsIn;
     const dropped = s.chapter === 'drop' && this.chapter !== 'drop';
     if (!this.was) { this.glideAt = 1; this.glideLen = 1; }
@@ -2064,10 +2080,12 @@ export class Hero extends Base {
     const since = this.dropAge;
     // the breath: when the drop's beat is known, the light is held back for the two beats before it. All that is left is
     // the one laser of the intro, on the logo; it is this beam that shatters on the hit. (It is held for two beats and no
-    // longer: when the DJ loops them the light comes back and the roll goes on. Then it is spent, and it is there again
-    // only after a beat and a half elsewhere: a loop of the two beats is never away for so long, one of four beats is.)
+    // longer: when the DJ loops them the light comes back and the roll goes on. With the first jump back out of it, it is
+    // spent, however short it was, and it is there again only after a beat and a half elsewhere: a loop of three beats is
+    // never away for so long, one of four beats is.)
     const near = s.chapter === 'build' && s.toDrop !== null && s.toDrop < 2;
     this.breathOut = near ? 0 : Math.min(99, this.breathOut + db);
+    if (back && this.breathFor > 0) this.breathFor = 99;
     this.breathFor = this.breathOut > 1.5 ? 0 : Math.min(99, this.breathFor + (near ? db : 0));
     const hold = near && this.breathFor < 2.4 ? 1 : 0;
     this.breath = first ? hold : this.breath + (hold - this.breath) * (1 - Math.exp(-db * (inDrop ? 20 : 6)));
@@ -2397,11 +2415,18 @@ export class Hero extends Base {
       m.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
       m.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld);
       m.matrixWorldInverse.copy(m.matrixWorld).invert();
-      px.set(this.refl.width, this.refl.height);
-      this.S.uFoot.value = 1 + (this.refl.height / Math.max(1, U.uRes.value.y) - 1) * this.S.uThrough.value;
+      // (the larger one is made with the scene's first picture, not on the frame that first needs it. It comes in as soft as
+      // the other: read a level up, with every width that of the other's pixel. As the surface clears it goes over to its
+      // own sharpness and to the page's pixel)
+      if (!this.sharpMade) { r.initRenderTarget(this.sharp); this.sharpMade = true; }
+      const through = this.S.uThrough.value, to = through > 0 ? this.sharp : this.refl, soft = to.height / this.refl.height;
+      this.S.uRefl.value = to.texture;
+      this.S.uReflLod.value = Math.log2(soft) * (1 - through);
+      px.set(to.width, to.height);
+      this.S.uFoot.value = soft + (to.height / Math.max(1, U.uRes.value.y) - soft) * through;
       this.S.uInMirror.value = 1;
       this.S.uMirror.value = 0.65 * this.shown.cool;   // (under the floor the logo's other self stays in the background)
-      r.setRenderTarget(this.refl);
+      r.setRenderTarget(to);
       r.setClearColor(0x000000, 1);
       r.clear();
       r.render(this.scene, m);

@@ -62,9 +62,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
                 LoadedTrack(it.trackReference, it.title.orEmpty(), it.artist?.label.orEmpty(), it.duration, it.tempo / 100.0)
             })
         })
-        virtualPlayer.addUpdateListener(DeviceUpdateListener { update ->
-            if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
-        })
+        virtualPlayer.addUpdateListener(DeviceUpdateListener(::heard))
         BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
 
         hub.send(Hello(1, player))
@@ -167,6 +165,19 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         lastDevices = now
     }
 
+    /** What a device says of itself, several times a second: a player's status names the track it holds. */
+    internal fun heard(update: DeviceUpdate) {
+        if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
+    }
+
+    /** What the page is told of where a deck is, by the deck's latest status and when it last sent anything (`last`). */
+    internal fun posOf(position: TrackPositionUpdate, status: CdjStatus, last: Long, master: Int?, now: Long): Pos? {
+        val deck = status.deviceNumber
+        val track = trackOn(status)
+        val named = loader.since(deck, track) ?: return null // its status is here, but not at the loader yet
+        return pos(deck, track, named, position, last, tempo(status), onAir, master, now)
+    }
+
     private var tick = 0
 
     private fun sendPositions() {
@@ -177,13 +188,10 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             val master = virtualPlayer.tempoMaster?.deviceNumber
             for ((deck, position) in time.latestPositions) {
                 val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
-                val track = trackOn(status)
-                val named = loader.since(deck, track) ?: continue // its status is here, but not at the loader yet
                 // A deck that stands still says so five times a second.
                 if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
                 val last = time.getLatestUpdateFor(deck) ?: continue
-                pos(deck, track, named, position, last.timestamp, tempo(status), onAir, master, System.nanoTime())
-                    ?.let(hub::send)
+                posOf(position, status, last.timestamp, master, System.nanoTime())?.let(hub::send)
             }
         } catch (e: Exception) {
             log.warn("positions", e)
