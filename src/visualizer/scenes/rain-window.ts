@@ -382,12 +382,14 @@ export class RainWindow extends Base {
   private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.glass, this.inside, this.photo];
   private room = new THREE.Group();   // all that stands on our side of the glass
 
+  private bolt: THREE.Mesh;
+
   constructor() {
     super();
     this.shade.depthTexture!.compareFunction = THREE.LessEqualCompare;
     this.shade.depthTexture!.minFilter = this.shade.depthTexture!.magFilter = THREE.LinearFilter;
     this.uShade.value = this.shade.depthTexture;
-    this.viewPass.add(mesh(this.boltGeo, mat(this.kit, BOLT_VS, BOLT_FS, {}, Object.assign({}, ADD, { blendSrc: THREE.OneMinusDstAlphaFactor, side: THREE.DoubleSide })), 1));
+    this.viewPass.add(this.bolt = mesh(this.boltGeo, mat(this.kit, BOLT_VS, BOLT_FS, {}, Object.assign({}, ADD, { blendSrc: THREE.OneMinusDstAlphaFactor, side: THREE.DoubleSide })), 1));
     for (const p of this.parts) {
       (p.outside || []).forEach((o) => { this.viewPass.add(o); });
       (p.shades || []).forEach((o) => { this.shadePass.add(o); });
@@ -644,6 +646,7 @@ export class RainWindow extends Base {
     const back = r.getRenderTarget(), auto = r.autoClear;
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
+    this.bolt.renderOrder = n.look.aloft > 0.3 ? 9.5 : 1;   // up there it is before the cloud, not behind the land
     r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye);
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);

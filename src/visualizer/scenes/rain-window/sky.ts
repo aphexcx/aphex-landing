@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { U } from '../../scene';
 import { ease } from '../kit';
-import { alone, c01, FULL_VS, full, hash, Kit, lerp, mat, Now, Part, PLAIN, target } from './contract';
+import { alone, c01, FULL_VS, full, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN, target } from './contract';
 
 /** The sheet of sky the clouds are drawn on, in the plane one unit ahead: half its width, its lowest and highest. */
 export const SKY_W = 1.3, SKY_LO = -0.02, SKY_HI = 0.98;
@@ -129,7 +129,7 @@ void main() {
 
 /** skyAt(q), vista(q): what is seen in the direction q (the plane one unit ahead), without the land on our side. */
 const SKY = /* glsl */ `
-uniform sampler2D uClouds, uSdf, uStorm, uBroken, uFair;
+uniform sampler2D uClouds, uSdf, uStorm, uBroken, uFair, uFar, uFarN;
 uniform vec4 uCloudWord; // the word in the storm: where, how wide, its light
 vec4 cloudAt(vec2 q) { return texture2D(uClouds, vec2(q.x / (2.0 * SKY_W) + 0.5, (q.y + SINK * uAloft.x - SKY_LO) / (SKY_HI - SKY_LO))); }
 /** The word where it stands in the clouds, its edges as torn as theirs. */
@@ -196,31 +196,40 @@ vec3 skyAt(vec2 q) {
   col = mix(col, vec3(0.085, 0.10, 0.12) + uBolt.z * 0.12, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
   return col + cloudWord(q);
 }
-float ridge(float x, float seed) { return mix(1.0 - abs(2.0 * fbm(vec2(x + seed * 7.7, seed)) - 0.95) * 1.7, fbm(vec2(x * 1.3 + seed * 3.1, seed + 5.0)), 0.45); }
-/** Sky, and the hills that stand against it. */
+/**
+ * Sky, and the far shore against it: real mountains round a real lake, drawn once into a picture of their colour, slope and
+ * distance (far.webp, far-n.webp), and lit here by the hour. The sun stands behind them: what models them is the light
+ * from the side of the sky, the haze between one ridge and the next, and the mist that lies on the water after the rain.
+ */
 vec3 vista(vec2 q) {
   vec3 col = q.y > -0.01 ? skyAt(q) : uHaze;
-  float day = uSky.x, sun = uSunAt.z, wet = uAir.x;
-  for (int i = 0; i < 4; i++) {
-    float k = float(i), near = k / 3.0;
-    float top = mix(0.092, 0.020, near) * (0.2 + 1.1 * ridge(q.x * mix(3.4, 6.5, near), 1.0 + k)) - 0.008 * near;
-    float e = top - q.y;
-    float in_ = smoothstep(0.0, 0.0016 + 0.004 * wet, e);
-    float tex = fbm(vec2(q.x * mix(40.0, 90.0, near), q.y * 160.0) + k * 9.0);
-    vec3 land = uLand * (0.16 + 0.5 * tex) * mix(0.35, 1.0, day);
-    land += uLand * uSunC * sun * (0.5 + tex) * 0.55 * exp(-abs(q.x - uSunAt.x) * 1.2);
-    vec3 hazed = mix(land * mix(1.0, 0.45, near), mix(uHaze * 0.62, uHaze * 0.85, day), mix(0.80, 0.10, near) + 0.12 * wet);
-    col = mix(col, hazed + uBolt.z * 0.05, in_);
-  }
-  return col;
+  if (q.y > 0.195) return col;
+  vec2 t = vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2);
+  vec4 c = texture2D(uFar, t);
+  if (c.a < 0.004) return col;
+  vec3 g = texture2D(uFarN, t).rgb, n = vec3(g.xy * 2.0 - 1.0, 0.0);
+  n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+  float km = 0.25 * pow(120.0, g.b), day = uSky.x, sun = uSunAt.z, ds = length(q - uSunAt.xy), high = max(q.y, 0.0) * km * 1000.0;
+  // where the clouds let the sun down on them: patches that travel; on the beautiful day nearly everywhere
+  float open_ = mix(smoothstep(0.45, 0.70, vnoise(vec2(q.x * 6.0 - uAir.w * 9.0, km * 0.22))), 1.0, smoothstep(0.55, 0.95, day));
+  vec3 base = mix(c.rgb, uLand * lum(c.rgb) * 5.0, 0.30);
+  vec3 land = base * (mix(uHaze, uZenith * 2.4, 0.45) * (0.45 + 0.75 * max(n.y, 0.0)) * mix(0.55, 1.25, day)
+    + uSunC * sun * open_ * (2.3 * max(dot(n, vec3(0.62, 0.72, 0.30)), 0.0) + 0.35)) + uBolt.z * base * 2.0;
+  float near = exp(-ds * 3.2);
+  vec3 air = mix(mix(uHaze * 0.60, mix(uHaze, uZenith * 2.0, 0.42), day), uSunC * 0.75, 0.55 * near * min(sun, 1.0)) + uBolt.z * 0.05;
+  float thick = 1.0 - exp(-km * (mix(0.115, 0.030, day) + 0.55 * uAir.x * uAir.x));
+  float mist = exp(-high / 45.0) * smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day)) * (0.35 + 0.9 * vnoise(vec2(q.x * 9.0 + uAir.w * 5.0, high * 0.02)));
+  return mix(col, mix(land, air, clamp(max(thick, 0.85 * mist), 0.0, 1.0)), c.a);
 }
 `;
+/** Up in the storm there is no land any more: the cloud closes over it. Its alpha leaves the lightning free. */
+const AIR_FS = /* glsl */ `
+varying vec2 vUv;
+void main() { float up = smoothstep(0.10, 0.55, uAloft.x); gl_FragColor = vec4(min(airAt(plane(ray(vUv))), vec3(24.0)) * up, up); }`;
 const BACK_FS = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vec2 q = plane(ray(vUv));
-  float up = smoothstep(0.10, 0.55, uAloft.x);         // as we rise the ground falls away under us, into the clouds
-  if (up >= 1.0) { gl_FragColor = vec4(min(airAt(q), vec3(24.0)), 0.0); return; }
   vec3 col = vista(q);
   if (uLamps > 0.01 && abs(q.y - 0.03) < 0.05) for (int i = 0; i < LAMPS; i++) {
     vec3 l = lampAt(i); vec2 o = q - l.xy;
@@ -238,8 +247,7 @@ void main() {
     float a = atan(to.x, to.y), rays = 0.35 + 1.3 * vnoise(vec2(a * 5.0, uAir.z * 0.05)) * (0.5 + vnoise(vec2(a * 13.0 + 4.0, uAir.z * 0.07)));
     col += uSunC * sun * s / 14.0 * rays * (1.0 - 0.75 * uSky.x) * exp(-length(to) * 1.2) * 0.75;
   }
-  if (up > 0.0) col = mix(col, airAt(q), up);
-  gl_FragColor = vec4(min(col, vec3(24.0)), smoothstep(0.02, 0.0, q.y - 0.03) * (1.0 - up));   // alpha: what stands before the lightning
+  gl_FragColor = vec4(min(col, vec3(24.0)), q.y < 0.195 ? texture2D(uFar, vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2)).a : 0.0);   // alpha: what stands before the lightning
 }`;
 const MIRROR_FS = /* glsl */ `
 varying vec2 vUv;
@@ -252,18 +260,21 @@ export class Sky implements Part {
   /** What the lake shows (see above); with mipmaps. */
   get mirror(): THREE.Texture { return this.sheet.texture; }
   private march: THREE.Scene;
+  private air: THREE.Mesh;
   private mirrorPass: THREE.Scene;
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   outside: THREE.Object3D[];
   passes: THREE.Object3D[];
   constructor(kit: Kit) {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
-    const own = { uClouds: { value: this.clouds.texture }, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp') };
+    const own = { uClouds: { value: this.clouds.texture }, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     this.march = alone(full(mat(kit, FULL_VS, CLOUD_FS, { uPuffs: { value: cloudNoise() } }, PLAIN)));
     this.mirrorPass = alone(full(mat(kit, FULL_VS, SKY + MIRROR_FS, own, PLAIN)));
-    this.outside = [full(mat(kit, FULL_VS, SKY + BACK_FS, own, PLAIN), 0)];
+    this.air = full(mat(kit, FULL_VS, SKY + AIR_FS, own, Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
+    this.outside = [full(mat(kit, FULL_VS, SKY + BACK_FS, own, PLAIN), 0), this.air];
     this.passes = [this.march, this.mirrorPass];
   }
+  update(n: Now): void { this.air.visible = n.look.aloft > 0.1; }
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
     if (n.look.aloft < 0.7) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }
