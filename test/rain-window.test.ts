@@ -335,8 +335,9 @@ test('Rain Window: the glass never simply vanishes: whoever comes from the room 
     p.play(from, 6, d, { into: 20, len: 64, dropAhead: 40 });
     assert.ok(!inside(p.scene).shards.visible);
     p.step(told(to, 6, 64, 3));
-    assert.ok(v4(p.scene, 'uAloft').w === 1 && v4(p.scene, 'uAloft').z > 0 && !inside(p.scene).shards.visible, from + ' to ' + to + ': it cracks through');
-    for (let i = 1; i < 6; i++) p.step(told(to, 6 + i * 0.04, 64, 3));
+    p.step(told(to, 6.04, 64, 3)); p.step(told(to, 6.08, 64, 3));
+    assert.ok(v4(p.scene, 'uAloft').w === 1 && v4(p.scene, 'uAloft').z > 0.1 && !inside(p.scene).shards.visible, from + ' to ' + to + ': it cracks through');
+    for (let i = 3; i < 7; i++) p.step(told(to, 6 + i * 0.04, 64, 3));
     assert.ok(v4(p.scene, 'uAloft').w === 0 && inside(p.scene).shards.visible && inside(p.scene).broke < 0.1, from + ' to ' + to + ': and breaks');
   }
 });
