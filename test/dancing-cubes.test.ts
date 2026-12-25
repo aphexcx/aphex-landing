@@ -507,6 +507,23 @@ for (const h of HELD) test('Dancing Cubes, intro, ' + h.name + ': the row hops a
   h.hold(s, beat, 5, function () { if (f++ < 1 || f > 75) return; const d = inPlace(s, m).roll - turn[inBeat()], e = Math.abs(d - 90 * Math.round(d / 90)); steps.add(Math.round(inPlace(s, m).roll)); assert.ok(e < 3, 'frame ' + f + ', ' + U_PHASE.now.toFixed(2) + ' into the beat: the first cube is turned ' + e.toFixed(0) + ' degrees off'); });
   assert.ok(steps.size > 10, 'it rolls');
 });
+for (const h of HELD.slice(0, 4)) test('Dancing Cubes, intro, ' + h.name + ': what was falling comes down and joins in, its flash goes out, and nothing new begins to fall', function () {
+  for (const at of [9.4, 13, 13.6, 22.2]) { // in the row, and in the other rows of the letters
+    const s = cubes(), N = P.voxels.length, hi = new Float32Array(N).fill(-9), lo = new Float32Array(N).fill(9), beat = play(s, 'intro', 32, at, { length: 64, bpm: 120 });
+    const there = P.voxels.map(function (_, n) { return half(s, NE + n) > 0; }), falling = P.voxels.filter(function (_, n) { return there[n] && inPlace(s, n).y > 0.6; }).length;
+    assert.ok(falling > 0, 'some are falling at ' + at);
+    let f = 0;
+    h.hold(s, beat, at, function () { if (f++ < 60) return; P.voxels.forEach(function (v, n) { if (!there[n]) return; const y = inPlace(s, n).y; hi[n] = Math.max(hi[n], y); lo[n] = Math.min(lo[n], y); assert.ok(s.cubes[(NE + n) * STRIDE + 9] < 0.4, 'held at ' + at + ': cube ' + v + ' still flashes'); }); });
+    P.voxels.forEach(function (v, n) {
+      assert.equal(half(s, NE + n) > 0, there[n], 'held at ' + at + ': cube ' + v + (there[n] ? ' is gone' : ' has begun to fall'));
+      if (!there[n]) return;
+      assert.ok(hi[n] < 0.8 && lo[n] < 0.15, /* (the first cube's own hop is 0.71) */ 'held at ' + at + ': cube ' + v + ' hangs ' + lo[n].toFixed(2) + ' over its place');
+      if (v[1] === 0) assert.ok(hi[n] - lo[n] > 0.2, 'held at ' + at + ': cube ' + v + ' stands still');
+    });
+    // and as the story goes on nobody goes back up
+    play(s, 'intro', beat + (h.name.includes('looped') ? 8 : 6), 3, { length: 64, bpm: 120, at, each: function () { P.voxels.forEach(function (v, n) { if (there[n]) assert.ok(inPlace(s, n).y < 0.8, 'let go at ' + at + ': cube ' + v + ' is up in the air again'); }); } });
+  }
+});
 test('Dancing Cubes, intro: a loop on the decks holds what has landed, and nobody jumps', function () {
   for (const loop of [0.5, 1, 4]) for (const late of [0, 0.5]) {
     const s = cubes(), y = new Float32Array(P.voxels.length);
