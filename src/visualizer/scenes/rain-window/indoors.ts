@@ -49,20 +49,13 @@ vec3 around(vec3 p, vec3 n, vec3 day) {
 }
 
 /** The sun through the glass at g (fine: how much of the drops' small pattern is left by where it lands): the wood's shade, the mist, the word a finger cleared, the drops, and the glass, which is old and not quite flat. */
-float drops(vec2 g, float s, float seed) {
-  vec2 c = mat2(0.883, 0.469, -0.469, 0.883) * g * s + seed, i = floor(c), q = fract(c) - 0.5;
-  float a = hash21(i + seed), b = hash21(i + seed + 19.7), k = hash21(i + seed + 41.3), r = mix(0.09, 0.27, k * k) * step(0.42, a);
-  q = (q - (vec2(b, fract(a * 7.3)) - 0.5) * (0.94 - 2.0 * r)) / max(r, 1e-3);
-  float d = length(q);
-  return 1.0 - 0.62 * smoothstep(1.15, 0.75, d) + 2.1 * exp(-d * d * 14.0) * step(1e-3, r);   // dark, and all it caught in one point
-}
 float through(vec2 g, float fine) {
   if (uSunAt.z < 0.002) return 0.0;                                       // (no sun, no work)
   float open = openAt(g, 0.028); if (open <= 0.0) return 0.0;
   float gone = step(POST, abs(g.x)) * step(g.y, BAR) * uGlass.z, m = mistAt(g);
   vec2 w = wordAt(g);
-  float word = smoothstep(0.040, -0.030, w.x) * w.y * uWord.y, halo = 0.16 * exp(-max(w.x, 0.0) * 5.0) * w.y * uWord.y, wet = smoothstep(0.05, 0.5, uGlass.x);
-  float small = fine > 0.0 ? mix(1.0, drops(g, 5.5, 3.0) * drops(g + 0.37, 11.0, 57.0), (0.30 + 0.55 * wet) * fine) : 1.0, ripple = 1.0 + 0.30 * (vnoise(g * vec2(1.3, 0.55) + 5.0) - 0.5) + 0.22 * (vnoise(g * vec2(3.1, 1.2) + vec2(0.7 * g.y, 0.0)) - 0.5);
+  float word = smoothstep(0.040, -0.030, w.x) * w.y * uWord.y, halo = 0.16 * exp(-max(w.x, 0.0) * 5.0) * w.y * uWord.y;
+  float small = fine > 0.0 ? mix(1.0, flecksAt(g), fine) : 1.0, ripple = 1.0 + 0.30 * (vnoise(g * vec2(1.3, 0.55) + 5.0) - 0.5) + 0.22 * (vnoise(g * vec2(3.1, 1.2) + vec2(0.7 * g.y, 0.0)) - 0.5);
   float l = mix(0.44, 0.16, m) * ripple * small;
   l = mix(l + halo * (0.6 + 0.4 * uWord.z), 1.55 + 0.65 * uWord.z, word);
   return open * mix(l, 0.62, gone);

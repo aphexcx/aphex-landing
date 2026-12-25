@@ -10,8 +10,9 @@ const BARS: number[][][] = LETTERS.reduce(function (all: number[][][], l) { retu
 export const STROKES = BARS.length;
 /** The part of its turn a stroke takes: then the finger is up. */
 const DOWN = 0.82;
-/** One logo unit on the glass; the picture's size (the logo's box, 1200 by 300); how far off an edge the distance still counts. */
+/** One logo unit on the glass; the picture's size (the logo's box, 1200 by 300, and MORE all round it: strokeAt() in glass.ts reads it so); how far off an edge the distance still counts. */
 const K = WORD_W / 600, W = 1024, H = 256, REACH = 60;
+export const MORE = [40, 10];
 
 /** How round the corners are, in logo units (a bar is 48 thick). */
 const ROUND = 17;
@@ -50,7 +51,7 @@ function noise(x: number): number { const i = Math.floor(x), f = x - i; return l
 
 let made: THREE.DataTexture | null = null;
 /**
- * Over the logo's box: red the distance to the strokes' edge (logo units, under 0 inside), green when the finger comes past
+ * Over the logo's box and a little more: red the distance to the strokes' edge (logo units, under 0 inside), green when the finger comes past
  * here (0..1 over the whole word), blue the fine lines a fingertip leaves along its way (0..1), alpha how far across the
  * stroke (-1..1).
  */
@@ -66,7 +67,7 @@ export function strokeTexture(): THREE.DataTexture {
     return { i, r, long, legs, inner: inset(b, r), box: [Math.min.apply(null, xs), Math.max.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, ys)] };
   });
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const lx = (x + 0.5) / W * 1200, ly = 300 - (y + 0.5) / H * 300, o = (y * W + x) * 4;
+    const lx = (x + 0.5) / W * (1200 + 2 * MORE[0]) - MORE[0], ly = 300 + MORE[1] - (y + 0.5) / H * (300 + 2 * MORE[1]), o = (y * W + x) * 4;
     let best = REACH, at = strokes[0], sure = false;
     for (const s of strokes) {
       const b = s.box;

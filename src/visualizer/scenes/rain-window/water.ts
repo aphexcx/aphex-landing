@@ -21,6 +21,8 @@ export class Water {
   v = new Float32Array(DROPS); crit = new Float32Array(DROPS); run = new Float32Array(DROPS); seed = new Float32Array(DROPS);
   /** How fast it goes sideways; how far it is drawn out (0 round to 1); how much it still shakes; how fast it is fed. */
   vx = new Float32Array(DROPS); long = new Float32Array(DROPS); shake = new Float32Array(DROPS); feed = new Float32Array(DROPS);
+  /** The wind on it, 0 to 1: out in the storm a gust tears the drops off, down and aside, and the glass is clear for a while. */
+  blow = 0;
   /** What was wiped since the last flush: x0, y0, x1, y1, half width, age in seconds. */
   wipes = new Float32Array(WIPES * 6);
   wiped = 0;
@@ -38,7 +40,7 @@ export class Water {
   /** A glass it has rained on for a while already. */
   begin(seed: number): void {
     this.sd = 1 + Math.floor(seed) % 2147483646;
-    this.n = 0; this.wiped = 0; this.due = 0; this.now = 0; this.turn = 0;
+    this.n = 0; this.wiped = 0; this.due = 0; this.now = 0; this.turn = 0; this.blow = 0;
     this.wet.fill(-99);
     const T = 24, dt = 1 / 12;
     for (let t = 0; t < T; t += dt) {
@@ -84,7 +86,7 @@ export class Water {
 
   /** `rain` drops land, the ones that sit let go above their size (`heavy`: they get bigger first), `dry`: they shrink. */
   step(dt: number, rain: number, heavy: number, dry: number): void {
-    const big = lerp(0.080, 0.112, heavy), full = c01((this.n - 900) / 450);
+    const big = lerp(0.086, 0.116, heavy), full = c01((this.n - 900) / 450);
     this.now += dt;
     this.index();
     this.due += dt * rain * 62;
@@ -95,6 +97,11 @@ export class Water {
       if (hit >= 0) { this.r[hit] = Math.min(MOST, Math.cbrt(this.r[hit] ** 3 + r ** 3)); this.shake[hit] = Math.min(1, this.shake[hit] + 0.5); }
       else { const i = this.add(x, y, r, big * lerp(0.75, 1.3, this.rnd())); if (i >= 0) this.shake[i] = 1; }
     }
+    // the frame's own water gathers along its upper edge and comes down in long runs
+    if (this.rnd() < dt * (0.05 + 0.75 * rain)) {
+      const x = lerp(WIN[0], WIN[1], this.rnd()), i = this.add(x, (this.rnd() < 0.3 ? WIN[3] : BAR - 0.15) - 0.05 * this.rnd(), 0.030, lerp(0.074, 0.098, this.rnd()));
+      if (i >= 0) this.feed[i] = 0.018;
+    }
     for (let i = this.n - 1; i >= 0; i--) {
       let r = this.r[i];
       // the rain that falls on a big one feeds it; the small ones dry, the fuller the glass, the faster
@@ -102,7 +109,7 @@ export class Water {
       if (r < 0.011) { this.take(i); continue; }
       this.r[i] = r;
       this.shake[i] *= Math.exp(-dt * 5);
-      if (this.v[i] === 0) { this.long[i] *= Math.exp(-dt * 3); if (r > this.crit[i]) { this.v[i] = 0.05; this.feed[i] = 0; } else continue; }
+      if (this.v[i] === 0) { this.long[i] *= Math.exp(-dt * 3); if (r > this.crit[i] || (this.blow > 0 && this.rnd() < this.blow * dt * 2.6)) { this.v[i] = 0.05; this.feed[i] = 0; } else continue; }
       this.roll(i, dt);
     }
     // two that have grown into each other are one: a few are looked at in every step
@@ -132,17 +139,17 @@ export class Water {
     // the glass is not the same everywhere: here it holds a drop, there it lets it go
     const site = hash(Math.floor(this.x[i] * 4) * 3.7 + Math.floor(this.y[i] * 4.5) * 17.3), hold = site < 0.17 ? 0.17 : 0.45 + 0.95 * site;
     const wx = Math.floor((this.x[i] + 9) / WC), wy = Math.floor((this.y[i] + 4.5) / WR) - 1, here = this.track(wx, wy);
-    const want = (0.16 + 25 * Math.max(0, this.r[i] - 0.040)) * Math.min(1.5, hold + 0.7 * here);
+    const gust = this.blow * (0.35 + 0.65 * hash(s * 3.1)), want = (0.22 + 34 * Math.max(0, this.r[i] - 0.040)) * Math.min(1.5, hold + 0.7 * here) + 5 * gust;
     this.v[i] += (want - this.v[i]) * Math.min(1, dt * (want > this.v[i] ? 3 : 10));   // it gets going slowly, and stops short
     this.long[i] += (c01(this.v[i] * 0.75 + 0.12) - this.long[i]) * Math.min(1, dt * 5);
     // it swerves, and falls in with a way that is wet already
     const lean = 0.6 * wander(this.y[i] * 1.7 + s * 7) + 0.7 * wander(this.y[i] * 6.5 + s * 31) + 0.6 * (this.track(wx + 1, wy) + 0.5 * this.track(wx + 2, wy) - this.track(wx - 1, wy) - 0.5 * this.track(wx - 2, wy)) * (1 - here);
-    this.vx[i] += (this.v[i] * Math.max(-0.7, Math.min(0.7, lean)) - this.vx[i]) * Math.min(1, dt * 7);
+    this.vx[i] += (this.v[i] * Math.max(-0.7, Math.min(0.7, lean + 1.2 * gust)) - this.vx[i]) * Math.min(1, dt * 7);
     const steps = Math.max(1, Math.min(8, Math.ceil(this.v[i] * dt / (this.r[i] * 0.6)))), h = dt / steps;
     for (let a = 0; a < steps; a++) {
       const x0 = this.x[i], y0 = this.y[i], go = this.v[i] * h, x1 = Math.max(-9, Math.min(9, x0 + this.vx[i] * h)), y1 = y0 - go;
       this.x[i] = x1; this.y[i] = y1;
-      this.wipe(x0, y0 + this.r[i] * 0.4, x1, y1, this.r[i] * 0.62);
+      this.wipe(x0, y0 + this.r[i] * 0.4, x1, y1, this.r[i] * 0.64);
       const cx = Math.floor((x1 + 9) / WC), cy = Math.floor((y1 + 4.5) / WR);
       if (cx >= 0 && cx < WX && cy >= 0 && cy < WY) this.wet[cy * WX + cx] = this.now;
       // what it touches it swallows: it is drawn over to it, and the heavier, the faster
@@ -154,7 +161,7 @@ export class Water {
       }
       this.run[i] += go;
       const gap = this.r[i] * (0.8 + 1.9 * hash(s + Math.floor(this.y[i] * 3.0)));
-      if (this.run[i] > gap) {
+      if (this.run[i] > gap && gust < 0.1) {
         this.run[i] = 0;
         const u = this.rnd(), b = this.r[i] * (0.14 + 0.26 * u * u);
         this.r[i] = Math.cbrt(Math.max(1e-6, this.r[i] ** 3 - 1.3 * b ** 3));
@@ -162,7 +169,8 @@ export class Water {
       }
       this.r[i] -= go * 0.0022;                          // and it leaves a wet skin behind
     }
-    if (this.r[i] < STOPS) { this.v[i] = this.vx[i] = 0; this.crit[i] = STOPS * lerp(1.5, 2.2, this.rnd()); }
+    if (this.x[i] > 8.7 && gust > 0) this.r[i] = 0;
+    if (this.r[i] < STOPS && gust < 0.1) { this.v[i] = this.vx[i] = 0; this.crit[i] = STOPS * lerp(1.5, 2.2, this.rnd()); }
     if (this.y[i] < WIN[2] - 0.3) this.r[i] = 0;
   }
 
@@ -173,7 +181,7 @@ export class Water {
   /** The word drips: a drop hangs at a lower edge of one of its first `strokes` and runs. Before there is one it runs from anywhere. */
   drip(strokes: number): void {
     const from = LEDGES.filter(function (l) { return l[3] < strokes; }), e = from.length ? from[Math.floor(this.rnd() * from.length)] : [-POST, POST, lerp(1, BAR, this.rnd())], x = lerp(e[0], e[1], this.rnd()), y = e[2] - 0.012;
-    const o = this.near(x, y, 0.03, -1), i = o >= 0 && this.v[o] === 0 ? o : this.add(x, y, 0.016, 0.050 + 0.026 * this.rnd());
+    const o = this.near(x, y, 0.03, -1), i = o >= 0 && this.v[o] === 0 ? o : this.add(x, y, 0.016, 0.060 + 0.030 * this.rnd());
     if (i >= 0) this.feed[i] = 0.022;
   }
 }
@@ -192,16 +200,18 @@ export function fineDrops(count: number, lo: number, hi: number, steep: number, 
   for (let i = 0; i < count; i++) {
     const r = Math.pow(a + (i + 0.5) / count * (b - a), -1 / steep);
     for (let tries = 0; tries < 8; tries++) {
-      const x = rnd(), y = rnd(), cx = Math.floor(x * N), cy = Math.floor(y * N), near = rnd() < 0.12 ? 0.72 : gap;   // (some have run into each other)
-      let free = true;
+      const x = rnd(), y = rnd(), cx = Math.floor(x * N), cy = Math.floor(y * N), near = rnd() < 0.12 ? 0.72 : gap;   // (some have run into each other: those have one number)
+      let free = true, own = -1;
       for (let j = -1; j <= 1 && free; j++) for (let k = -1; k <= 1 && free; k++) for (const d of cells[((cy + j + N) % N) * N + (cx + k + N) % N]) {
         let dx = Math.abs(d[0] - x), dy = Math.abs(d[1] - y);
         if (dx > 0.5) dx = 1 - dx;
         if (dy > 0.5) dy = 1 - dy;
-        if (dx * dx + dy * dy < (d[2] + r) * (d[2] + r) * near * near) { free = false; break; }
+        const e = dx * dx + dy * dy, t = (d[2] + r) * (d[2] + r);
+        if (e < t * near * near || (own >= 0 && own !== d[3] && e < t * gap * gap)) { free = false; break; }
+        if (e < t * gap * gap) own = d[3];
       }
       if (!free) continue;
-      const d = [x, y, r, rnd()];
+      const d = [x, y, r, own >= 0 ? own : rnd()];
       cells[cy * N + cx].push(d); out.push(d);
       break;
     }

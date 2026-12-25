@@ -14,12 +14,12 @@
 import * as THREE from 'three';
 import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, SHEET, target, TAU, WIN } from './contract';
 import { fineDrops, Water } from './water';
-import { letterStep, strokeTexture } from './writing';
+import { letterStep, MORE, strokeTexture } from './writing';
 
 export { Water } from './water';
 
 /** A wipe this old has misted over again (seconds, the film's own time constant). */
-const MIST_BACK = 7;
+const MIST_BACK = 9;
 /** How wide the fine rain's tile is on the glass. */
 const TILE = 4.4;
 
@@ -53,7 +53,8 @@ void main() {
   p.x += aHow.y * p.y;                                   // it leans the way it came
   if (uLens > 0.0) {
     float high = 3.9;
-    r *= 2.6 * step(fract(aHow.x), 0.42);
+    float u = fract(aHow.x);                             // here and there a big one, most of them small
+    r *= u < 0.10 ? 2.3 : u < 0.55 ? 0.80 : 0.0;
     vD.w = r;
     vec2 g = aDrop.xy * vec2(1.0, 0.92) + p * r;
     gl_Position = vec4(g.x / (high * uRes.x / uRes.y), g.y / high, 0.0, 1.0);
@@ -93,6 +94,10 @@ void main() {
   p.x *= 1.0 + 0.32 * fract(s) * uCrooked; p = vec2(c * p.x - n * p.y, c * p.y + n * p.x);
   gl_FragColor = dropAt(crooked(p, vD.w * 57.0, uCrooked) * RIM, vD.w);
 }`;
+// And whose place it is: at each place of the tile the number of the drop that is highest there, not mixed with the next one's
+const WHOSE_FS = /* glsl */ `
+varying vec2 vQ; varying vec4 vD;
+void main() { float d = length(vQ); if (d > 1.5) discard; gl_FragDepth = d / 1.6; gl_FragColor = vec4(vD.w); }`;
 // The cracks: red is how much of a crack is here, green how bright its broken edge is there, alpha the broken face itself, seen
 // slantwise through the glass beside it; blue is which piece of glass this will be. Each grows from the blow outwards as its
 // turn comes.
@@ -140,14 +145,14 @@ varying vec4 vP; varying vec3 vL;
 void main() {
   float d = length(vec2(vP.x - clamp(vP.x, 0.0, vL.x), vP.y)) / max(vL.y, 1e-5);
   d *= 0.72 + 0.40 * vnoise(vP.zw * 11.0) + 0.22 * vnoise(vP.zw * 31.0);        // (the water does not wet the glass evenly)
-  gl_FragColor = vec4(smoothstep(1.12, 0.86, d) * vL.z);
+  gl_FragColor = vec4(max(1.0 - d * d, 0.0) * vL.z);      // (highest in the middle: the older the track, the thinner, wipedAt())
 }`;
 const FADE_FS = 'uniform float uKeep; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uKeep); }';
 
 // What the glass and the light through it share: where the word is, where the wood is, how misted the glass is
 export const GLASS = /* glsl */ `
 #define GLASS_TILE ${TILE.toFixed(3)}
-uniform sampler2D uFilm, uStroke, uGlassDrops;
+uniform sampler2D uFilm, uStroke, uGlassDrops, uGlassWhose;   // (whose: the number of the drop at each place of the tile)
 uniform vec4 uGlassWet;    // how many of the fine drops stand on the glass (0..1), the sheet of water that runs down in the hardest rain, how the fine ones come and go
 uniform vec4 uGlass;  // mist, out of focus, casements open, a breath on it (a voice)
 uniform vec4 uWord;   // how much is written, how clear, how much it blazes, its swell
@@ -156,7 +161,7 @@ uniform vec4 uGlassWarm;   // how warm the sun has made the glass (0..1), where 
 vec4 strokeAt(vec2 g) {
   vec2 p = (g - WORD.xy) / WORD.z;
   if (abs(p.x) > 1.06 || abs(p.y) > 0.266) return vec4(1.0, 1.0, 0.0, 1.0);
-  return texture2D(uStroke, vec2(p.x * 0.46875 + 0.5, p.y * 1.875 + 0.5)) * vec4(WORD.z / 600.0, 1.0, 1.0, 1.0);
+  return texture2D(uStroke, vec2(p.x * ${(600 / (1200 + 2 * MORE[0])).toFixed(5)} + 0.5, p.y * ${(600 / (300 + 2 * MORE[1])).toFixed(5)} + 0.5)) * vec4(WORD.z / 600.0, 1.0, 1.0, 1.0);
 }
 /** How much of it is written here, by when the finger comes past. */
 float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x - when); }
@@ -175,24 +180,26 @@ float paneAt(vec2 g) {
   return a.x * a.y * smoothstep(0.0, 0.03, abs(abs(g.x) - POST) - 0.2) * smoothstep(0.0, 0.03, abs(g.y - BAR) - 0.14);
 }
 float clearAt(vec2 g) { return texture2D(uFilm, g / SHEET * 0.5 + 0.5).r; }
+/** How much of the mist the film has taken here: a track mists over from its edges, unevenly, until only beads of clear glass are left of it. */
+float wipedAt(vec2 g) { float c = clearAt(g); return c < 0.1 ? 0.0 : smoothstep(0.17, 0.40, c - 0.16 * vnoise(g * 9.0) * (1.0 - c) - 0.14 * vnoise(g * 34.0)); }
 /** How misted it is here, 0 clear glass to 1 white: in patches, thicker low down and along the cold wood; wiped by the drops; burnt away by the sun. */
 float mistAt(vec2 g) {
-  float c = clearAt(g), side = step(POST, abs(g.x));
+  float c = wipedAt(g), side = step(POST, abs(g.x));
   float wood = min(min(abs(abs(g.x) - POST), WIN.y - abs(g.x)), min(abs(g.y - BAR), g.y - WIN.z));
   float cold = exp(-max(wood, 0.0) * 1.7), low = smoothstep(2.8, -4.2, g.y), lies = 0.62 * vnoise(g * 0.62 + 3.0) + 0.38 * vnoise(g * vec2(2.3, 1.7) + 11.0);
-  float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.25, 0.0, strokeAt(g).x);   // a breath of it stays round the word, most of it close to the strokes
+  float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.145, 0.0, strokeAt(g).x);   // a breath of it stays round the word, most of it close to the strokes
   float m = uGlass.x * (0.50 + 0.62 * lies + 0.20 * low + 0.45 * cold) + uGlass.w * exp(-dot(g - WORD.xy, g - WORD.xy) * 0.08);
   // from where the sun shines through outwards, in patches, the edges last
   float gone = smoothstep(0.0, 0.40, uGlassWarm.x * 1.70 - 0.085 * length(g - uGlassWarm.yz) - 0.55 * lies - 0.35 * cold);
   m *= 1.0 - 0.96 * gone;
   m = max(m, round_ * (0.75 + 0.5 * lies) * smoothstep(0.0, 0.15, uGlass.x));
-  return (1.0 - exp(-3.2 * pow(max(m, 0.0), 1.5))) * (1.0 - smoothstep(0.08, 0.55, c)) * (1.0 - side * uGlass.z);
+  return (1.0 - exp(-3.2 * pow(max(m, 0.0), 1.5))) * (1.0 - 0.88 * c) * (1.0 - side * uGlass.z);
 }
-/** What the drops do to the sunlight that falls through the glass here (times it: 1 none): a dark ring each, and a fleck of light in it. */
+/** What the drops do to the sunlight that falls through the glass here (times it: 1 none): a dark ring each, and a fleck of light in it, as soft as the sun's own width leaves them at a hand's distance. */
 float flecksAt(vec2 g) {
-  vec4 f = textureLod(uGlassDrops, g / GLASS_TILE, 1.5);
-  float on = smoothstep(0.0, 0.12, uGlassWet.x * (0.45 + 1.1 * vnoise(g * 0.85 + 5.0)) + 0.12 - fract(f.w / max(f.x, 1e-4) + uGlassWet.z)) * (1.0 - clearAt(g));
-  return 1.0 + on * (1.5 * smoothstep(0.45, 0.9, f.x) - 0.55 * smoothstep(0.03, 0.2, f.x));
+  float h = textureLod(uGlassDrops, g / GLASS_TILE, 2.7).x;
+  float on = smoothstep(0.0, 0.12, uGlassWet.x * (0.45 + 1.1 * vnoise(g * 0.85 + 5.0)) + 0.12 - fract(texture2D(uGlassWhose, g / GLASS_TILE).r + uGlassWet.z)) * (1.0 - wipedAt(g));
+  return 1.0 + on * (1.35 * smoothstep(0.35, 0.8, h) - 0.42 * smoothstep(0.02, 0.24, h));
 }
 `;
 
@@ -206,7 +213,7 @@ void main() {
   float s = 0.0;
   if (uEye.z > 0.1) {
     float near = exp(-length((q - uSunAt.xy) * vec2(0.8, 1.0)) * 3.2), m = mistAt(g), w = wordMask(g);
-    s = paneAt(g) * near * mix(mix(0.55, 0.10, m), 0.6 + 1.1 * uWord.z, w);
+    s = paneAt(g) * near * mix(mix(0.34, 0.10, m), 0.6 + 1.1 * uWord.z, w);
   }
   gl_FragColor = vec4(s, s, s, 1.0);
 }`;
@@ -238,17 +245,24 @@ void main() {
     float k = float(i) + 0.5, a = k * 2.39996;
     s += min(textureLod(uView, vUv + vec2(cos(a) / asp, sin(a)) * sqrt(k / 32.0) * r, lod).rgb, 6.0);
   }
-  s /= 32.0;
-  if (uLamps > 0.01) {
-    float wide = 0.060 * uGlass.y;
-    for (int i = 0; i < LAMPS; i++) {
-      vec3 l = lampAt(i);
-      float own = 0.45 + 0.85 * hash11(float(i) * 9.3);
-      vec2 o = (vUv - toScreen(l.xy)) * vec2(asp, 1.0), m = (vUv - toScreen(vec2(l.x, -0.030 - 1.3 * l.y))) * vec2(asp, 0.55);
-      float q = length(o) / (wide * own), k = length(m) / (wide * own);
-      float disc = smoothstep(1.0, 0.90, q) * (0.55 + 0.45 * q * q) + 0.30 * smoothstep(1.0, 0.55, k);   // (and in the lake)
-      s += lampCol(i) * l.z * disc * 0.30 * min(1.0, uGlass.y * 1.5) / (0.6 + 0.6 * own);
-    }
+  gl_FragColor = vec4(s / 32.0, 1.0);
+}`;
+// The lamps on the far shore out of focus: each a whole round disc of its colour with a brighter rim, and a streak of it in
+// the lake. A picture of its own, for they shine through the mist as well. A hit that lights one (lampAt) opens it a little too
+const LAMPS_FS = /* glsl */ `
+uniform vec4 uGlass;
+varying vec2 vUv;
+void main() {
+  float asp = uRes.x / uRes.y;
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < LAMPS; i++) {
+    vec3 l = lampAt(i);
+    float k = float(i), own = 0.50 + 0.62 * hash11(k * 9.3), light = l.z / (1.0 + 0.28 * l.z), r = 0.060 * uGlass.y * own * (0.97 + 0.09 * light);
+    vec2 o = (vUv - toScreen(l.xy)) * vec2(asp, 1.0), m = (vUv - toScreen(vec2(l.x, -0.075))) * vec2(asp, 1.0) / r;
+    float q = length(o) / r;
+    float disc = smoothstep(1.0, 0.91, q) * (0.66 + 0.16 * q * q + 0.42 * smoothstep(0.78, 0.92, q)) + 0.06 * exp(-q * 0.9);
+    disc += 0.20 * exp(-m.x * m.x * 1.7 - m.y * m.y * 0.16) * smoothstep(-0.8, 1.2, -o.y / r);
+    s += lampCol(i) * light * disc * 0.60 * min(1.0, uGlass.y * 1.5) / (0.55 + 0.6 * own);
   }
   gl_FragColor = vec4(s, 1.0);
 }`;
@@ -268,7 +282,7 @@ void main() {
 
 // The glass itself, and the wall round it
 const PANE_FS = FIELD + /* glsl */ `
-uniform sampler2D uView, uBeads, uMisty, uSoft, uHazy, uBroken_;
+uniform sampler2D uView, uBeads, uMisty, uSoft, uLampsSoft, uHazy, uBroken_;
 uniform float uThrough, uLens;  // 0 out in the storm, 1 behind the glass; the rain on the camera's own glass out there
 varying vec2 vUv;
 /** Off the picture it goes on as if a mirror stood at its edge: a drop sees further than the picture does. */
@@ -304,16 +318,16 @@ vec3 inDrop(vec2 q, vec3 at, float lod, vec2 g, vec2 sun, float shines) {
   vec3 c = textureLod(uView, fold(at.xy), clamp(lod, 0.0, 7.0)).rgb * at.z * (1.0 + 0.9 * smoothstep(0.7, 1.7, at.y));   // (the sky is brighter overhead)
   float asp = uRes.x / uRes.y, wide = 0.014, foot = exp2(lod) * 0.5 / uRes.y, off = length((at.xy - sun) * vec2(asp, 1.0));
   float w2 = wide * wide + foot * foot;
-  c += uSunC * uSunAt.z * shines * at.z * 30.0 * min(1.0, 0.0016 / w2) * exp(-off * off / w2 * 0.8);
+  c += uSunC * uSunAt.z * shines * at.z * 22.0 * min(1.0, 0.0010 / w2) * exp(-off * off / w2 * 0.8);
   // the room behind us: dark, but for the fire
   vec3 n = vec3(q * 0.78, 0.0), L = unit(uFireAt - vec3(g, 0.0)), h = unit(L + unit(uEye - vec3(g, 0.0)));
-  float f = smoothstep(0.17, 0.04, length(n.xy - h.xy)), b = smoothstep(0.30, 0.0, length(q + h.xy * 1.75));
-  return c + uFire * uThrough * (1.5 * f * f + 0.10 * b + 0.05 * (1.0 - at.z)) + uHaze * 0.012 * (1.0 - at.z);
+  float f = smoothstep(0.17, 0.04, length(n.xy - h.xy)), b = smoothstep(0.30, 0.0, length(q + h.xy * 1.75)), small = smoothstep(5.2, 3.2, lod);   // (in the smallest ones too fine to see)
+  return c + uFire * uThrough * ((1.5 * f * f + 0.10 * b) * mix(0.25, 1.0, small) + 0.05 * (1.0 - at.z)) + uHaze * 0.012 * (1.0 - at.z);
 }
 /** The sheet of water that runs down the glass in the hardest rain: how it bends the view. */
 vec2 sheetAt(vec2 g, float much) {
   vec2 e = vec2(0.012, 0.0), p = g + vec2(0.10 * sin(g.y * 1.7 + 0.4 * uAir.z), 0.0);
-  #define RUNS(q) (vnoise(vec2((q).x * 4.2, (q).y * 0.42 + uAir.z * 1.9)) + 0.5 * vnoise(vec2((q).x * 9.0 + 3.0, (q).y * 0.85 + uAir.z * 3.3)) + 0.10 * vnoise(vec2((q).x * 17.0, (q).y * 1.5 + uAir.z * 5.1)))
+  #define RUNS(q) (vnoise(vec2((q).x * 2.6, (q).y * 0.42 + uAir.z * 1.7)) + 0.42 * vnoise(vec2((q).x * 5.7 + 3.0, (q).y * 0.8 + uAir.z * 2.9)) + 0.06 * vnoise(vec2((q).x * 13.0, (q).y * 1.5 + uAir.z * 4.6)))
   float h = RUNS(p);
   return vec2(h - RUNS(p + e.xy), h - RUNS(p + e.yx)) / e.x * 0.0038 * much;
 }
@@ -329,33 +343,34 @@ void main() {
   // ---- What the finger, the drops and the sun have left of the mist
   vec4 st = strokeAt(g);
   st.x += 0.007 * (vnoise(g * 55.0) - 0.5);                                              // (its edge is made of beads)
-  float c = uLens > 0.0 ? 0.0 : clearAt(g), written = writtenAt(st.y) * step(uLens, 0.0), m = uLens > 0.0 ? 0.0 : mistAt(g);
+  float c = wipedAt(uLens > 0.0 ? (scr * 2.0 - 1.0) * vec2(asp, 1.0) * 3.9 / vec2(1.0, 0.92) : g), written = writtenAt(st.y) * step(uLens, 0.0), m = uLens > 0.0 ? 0.0 : mistAt(g);
   float crept = uGlassWarm.w * 0.020 * vnoise(g * 9.0) * (1.0 - 0.6 * uGlassWarm.x);           // the older the word, the further the mist has crept in
   float stroke = smoothstep(0.007, -0.007, st.x + crept) * written, word = stroke * uWord.y;
 
   // ---- The water: the living drops, the fine ones, and what the finger has pushed aside
   vec4 live = texture2D(uBeads, scr), fine = texture2D(uGlassDrops, g / GLASS_TILE);
-  float own = fine.w / max(fine.x, 1e-4), age = fract(own + uGlassWet.z), patchy = 0.45 + 1.1 * vnoise(g * 0.85 + 5.0);
+  float own = texture2D(uGlassWhose, g / GLASS_TILE).r, age = fract(own + uGlassWet.z), patchy = 0.45 + 1.1 * vnoise(g * 0.85 + 5.0);
   float misty = smoothstep(0.02, 0.35, uGlass.x) * written * uWord.y * (1.0 - 0.75 * uGlassWarm.x);
   // the finger pushes the water aside: it stands along the stroke in a bank of drops, the most of it below, the wettest where it has just been
   vec2 lie = vec2(dFdx(st.x), dFdy(st.x));
   float below = max(-lie.y / max(length(lie), 1e-6), 0.0), just = exp(-max(uWord.x - st.y, 0.0) * 22.0);
   float ridge = smoothstep(-0.006, 0.008, st.x) * smoothstep(0.062, 0.030, st.x) * misty;
-  float many = uGlassWet.x * patchy * (1.0 - pow(max(c, 1e-4), 0.6)) * (1.0 - 0.65 * word) * (1.0 - 0.6 * uGlassWet.y) + 0.45 * ridge + 0.35 * just * stroke;
+  float many = uGlassWet.x * patchy * (1.0 - 0.9 * c) * (1.0 - 0.65 * word) * (1.0 - 0.6 * uGlassWet.y) + 0.45 * ridge + 0.35 * just * stroke;
   float here = smoothstep(0.0, 0.006, age) * sqrt(smoothstep(0.0, 0.22, many - age));
-  here = max(here, (0.35 + 0.5 * fract(own * 3.1)) * step(fract(own * 7.13), 0.42) * smoothstep(0.10, 0.45, c));       // what a running drop left standing in its way
+  here = max(here, (0.35 + 0.5 * fract(own * 3.1)) * step(fract(own * 7.13), 0.42) * c);       // what a running drop left standing in its way
   vec3 f = live.xyz + grown(fine, here);
   vec4 coarse = texture2D(uGlassDrops, g / (GLASS_TILE * 1.9) + vec2(0.31, 0.77));                   // the finger's bank: beads twice as large
-  float bank = ridge * (0.22 + 0.85 * vnoise(g * 5.0 + 40.0) + 0.55 * below + 0.8 * just) - coarse.w / max(coarse.x, 1e-4);
+  float bank = ridge * (0.22 + 0.85 * vnoise(g * 5.0 + 40.0) + 0.55 * below + 0.8 * just) - texture2D(uGlassWhose, g / (GLASS_TILE * 1.9) + vec2(0.31, 0.77)).r;
   if (ridge > 0.02) f += grown(coarse, sqrt(smoothstep(0.0, 0.35, bank)));
   float size = live.w / max(live.x, 1e-3);
   vec2 q = placeIn(f);
   float ql = min(length(q), 1.0);
   q *= mix(1.0, pow(ql + 1e-3, 0.55), smoothstep(0.03, 0.12, size) * step(0.01, live.x));   // a big one is flat in the middle
-  vec3 way = bend(q, 0.79, mix(1.0, 0.91, smoothstep(1.3, 2.2, f.x / EDGE)));   // (only its edge mirrors, not the seam where two have met)
+  float close = step(1e-4, uLens);                       // (the camera's own glass is too near to be sharp, and its drops lie flat)
+  vec3 way = bend(q, mix(0.79, 0.60, close), mix(1.0, 0.91, smoothstep(1.3, 2.2, f.x / EDGE)));   // (only its edge mirrors, not the seam where two have met)
   way.xy += scr;
-  float lod = log2(max(max(length(dFdx(way.xy) * uRes), length(dFdy(way.xy) * uRes)), 1.0));
-  float water = smoothstep(-0.55, 0.55, (f.x - EDGE) / max(fwidth(f.x), 1e-4)) * glass;
+  float lod = log2(max(max(length(dFdx(way.xy) * uRes), length(dFdy(way.xy) * uRes)), 1.0)) + 1.5 * close;
+  float water = smoothstep(-0.55 - 1.6 * close, 0.55 + 1.6 * close, (f.x - EDGE) / max(fwidth(f.x), 1e-4)) * glass;
 
   if (uLens > 0.0) {                                     // (out there the only glass is the camera's own)
     if (water > 0.0) open = mix(open, inDrop(q, way, lod, g, vec2(9.0), 0.0), water);
@@ -373,6 +388,7 @@ void main() {
     vec2 at = scr;
     if (uGlassWet.y > 0.0) at += sheetAt(g, uGlassWet.y);
     if (broken.b > 0.05) at += (vec2(fract(broken.b * 17.0), fract(broken.b * 41.0)) - 0.5) * 0.026 * smoothstep(0.0, 0.25, uAloft.z * 1.15 - 0.075 * length(g - BLOW));   // each piece sits a little askew
+    if (c > 0.01) at += vec2(clearAt(g - vec2(0.012, 0.0)) - clearAt(g + vec2(0.012, 0.0)), clearAt(g - vec2(0.0, 0.012)) - clearAt(g + vec2(0.0, 0.012))) * c * 0.030 / uEye.z;
     vec3 clear_ = textureLod(uView, at, 0.0).rgb;
     if (uGlass.y > 0.01) clear_ = mix(clear_, texture2D(uSoft, at).rgb, smoothstep(0.01, 0.16, uGlass.y));
 
@@ -381,12 +397,14 @@ void main() {
     far /= 1.0 + 0.9 * lum(far);                         // (it spreads the sun, it does not become one)
     vec3 fog = mix(far, clear_ / (1.0 + 0.9 * lum(clear_)), 0.08);
     fog = mix(fog, vec3(lum(fog)) * vec3(0.94, 1.0, 1.06), 0.35 * (1.0 - uSky.x)) * mix(1.10, 0.70, uSky.x) + uHaze * mix(0.08, 0.02, uSky.x) + fireOn(vec3(g, 0.0), vec3(0.0, 0.0, 1.0)) * 0.05;
+    float per = 540.0 / (uTan.y * max(uEye.z, 0.5)), near = smoothstep(90.0, 330.0, per);
+    clear_ = mix(clear_, fog, mix(0.48, 0.28, near) * c * (1.0 - uSky.x));  // a wet track is no hole: the skin of water in it holds some of the sky's light
     // near a drop there is less of it: the drop has drunk it up. Where the finger went only its lines are left
     m *= 1.0 - 0.80 * smoothstep(0.01, EDGE, f.x);
     float left_ = 0.04 + 0.50 * sq(st.z) * (0.25 + 0.75 * smoothstep(-0.09, 0.0, st.x));
     m *= mix(1.0, left_, word);
     // its beads: always as large as can just be seen, but never smaller than they are
-    float per = 540.0 / (uTan.y * max(uEye.z, 0.5)), k = log2(max(2.3 / (0.0085 * per), 0.60)) + 0.6 * smoothstep(0.35, 0.85, vnoise(g * 1.1 + 70.0) + 0.25 * smoothstep(1.5, -4.0, g.y)), o = floor(k), near = smoothstep(90.0, 330.0, per);
+    float k = log2(max(2.3 / (0.0085 * per), 0.60)) + 0.6 * smoothstep(0.35, 0.85, vnoise(g * 1.1 + 70.0) + 0.25 * smoothstep(1.5, -4.0, g.y)), o = floor(k);
     vec3 grain = vec3(0.0);
     for (int i = 0; i < 2; i++) {
       float part_ = i == 0 ? 1.0 - (k - o) : k - o, s = exp2(o + float(i));
@@ -402,9 +420,15 @@ void main() {
     }
     col = mix(clear_, fog, m) + grain * mix(0.35, 0.95, near) * sqrt(m);
 
+    // the lamps shine through mist and glass alike, and light its beads
+    // (most of all where a finger or a drop has cleared it: so the word stands before them)
+    vec3 lamps = uGlass.y > 0.01 && uLamps > 0.01 ? texture2D(uLampsSoft, at).rgb : vec3(0.0);
+    col += lamps * mix(0.95, 0.62, m) * (1.0 + clamp(1.6 * lum(grain) / max(lum(far), 0.02), -0.35, 0.6) * m);
+
     // ---- The word: the light comes through it
     float rubbed = 0.80 + 0.42 * st.z;                   // thinner and thicker in lines, as a fingertip leaves it
     float blaze = uWord.z + 1.1 * letterLit(g);
+    clear_ += lamps * 0.85;
     vec3 bright = (clear_ * (mix(1.25, 1.08, uSky.x) + 0.8 * blaze) + uGlow * blaze * (0.12 + 0.80 * lum(clear_)) * uWord.w) * rubbed;
     col = mix(col, mix(bright, fog, 0.8 * left_), word);
 
@@ -473,7 +497,7 @@ void main() {
   if (dot(n, v) < 0.0) n = -n;
   // the water it carries, and glass that is never quite flat
   vec4 f = texture2D(uGlassDrops, vG / GLASS_TILE);
-  float has = step(fract(f.w / max(f.x, 1e-4) * 3.7), 0.45), drop_ = smoothstep(EDGE * 0.7, EDGE * 1.3, f.x) * has;
+  float has = step(fract(texture2D(uGlassWhose, vG / GLASS_TILE).r * 3.7), 0.45), drop_ = smoothstep(EDGE * 0.7, EDGE * 1.3, f.x) * has;
   vec2 q = f.yz / (4.0 * RIM * sqrt(max(f.x, 1e-4)));
   vec3 m = unit(n + vec3(vnoise(vG * 2.3) - 0.5, vnoise(vG * 2.3 + 9.0) - 0.5, 0.0) * 0.16 + vec3(q, 0.0) * drop_ * 0.8);
   // its broken edge is thick: a band as wide as we see it slantwise, white and green
@@ -495,17 +519,34 @@ uniform sampler2D uShafts;
 uniform float uShaft, uFind;
 uniform vec4 uBeam;    // the one ray: from (the sun), to (the picture), on the screen
 varying vec2 vUv;
+/** Specks of dust that hang in the air so far before us: each turns and shines in its own time. */
+float motes(vec3 d, float far, float seed) {
+  vec3 p = uEye + d * far;
+  vec2 q = vec2(p.x, 0.8 * p.y - 0.6 * p.z) * 5.5 + vec2(0.16 * uAir.z + 0.5 * sin(uAir.z * 0.21 + seed), 0.11 * sin(uAir.z * 0.33) - 0.05 * uAir.z) + seed;
+  vec2 i = floor(q), f = fract(q) - 0.5;
+  float a = hash21(i), b = hash21(i + 7.3), c = hash21(i + 31.9);
+  float px = far * uTan.y * 2.0 / uRes.y * 5.5, r = max(mix(0.012, 0.034, c * c * c), 0.9 * px);      // (never smaller than a pixel)
+  f -= 0.7 * (vec2(a, b) - 0.5) + 0.08 * sin(uAir.z * vec2(0.7, 0.5) + a * 40.0);
+  return step(0.45, c) * smoothstep(r, 0.2 * r, length(f)) * (0.35 + 0.65 * sq(0.5 + 0.5 * sin(uAir.z * (0.5 + 1.3 * b) + a * 60.0)));
+}
 void main() {
   vec2 scr = gl_FragCoord.xy / uRes;
   vec2 e = 0.75 / vec2(textureSize(uShafts, 0));
   float s = 0.25 * (texture2D(uShafts, scr + e).r + texture2D(uShafts, scr - e).r + texture2D(uShafts, scr + vec2(e.x, -e.y)).r + texture2D(uShafts, scr + vec2(-e.x, e.y)).r);
   float dust = 0.7 + 0.6 * fbm(scr * vec2(5.0, 3.0) + vec2(uAir.z * 0.03, -uAir.z * 0.02));
+  vec3 d = ray(scr);
   if (uFind > 0.0) {
     vec2 asp = vec2(uRes.x / uRes.y, 1.0), a = uBeam.xy * asp, u = uBeam.zw * asp - a, p = scr * asp - a;
-    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = abs(p.x * u.y - p.y * u.x) / l, wide = mix(0.012, 0.085, clamp(x, 0.0, 1.2));
-    s += uFind * 1.25 * smoothstep(1.0, 0.30, off / wide) * smoothstep(0.0, 0.06, x) * smoothstep(1.12, 0.95, x);
+    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = (p.x * u.y - p.y * u.x) / l, wide = mix(0.014, 0.090, clamp(x, 0.0, 1.2)), side = off / wide;
+    // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
+    float strands = 0.55 + 0.9 * vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.11)) * (0.6 + 0.8 * vnoise(vec2(side * 5.3, 3.0 + uAir.z * 0.17)));
+    float air = 0.45 + 1.1 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * l * 5.0 - uAir.z * 0.035));
+    s += uFind * 1.15 * exp(-side * side * 1.7) * strands * air * smoothstep(0.0, 0.10, x) * smoothstep(0.96, 0.55, x);
   }
-  gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * dust * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
+  // and the dust itself: specks that drift through the light, seen only in it
+  s *= dust;
+  if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
+  gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
 /**
  * How the window breaks: rings and spokes round the blow, crooked. `cracks`: x0, y0, x1, y1, its turn (0 to 1), its half
@@ -553,7 +594,7 @@ export class Glass implements Part {
   water = new Water();
   /** For the room's shaders. */
   uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) },
-    uGlassDrops: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
+    uGlassDrops: { value: null as THREE.Texture | null }, uGlassWhose: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
   /** Where the sun is on the screen; the one ray (from the sun to the picture on the sill, on the screen) and how much of it is there. */
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
   uBeam = { value: new THREE.Vector4() };
@@ -568,20 +609,25 @@ export class Glass implements Part {
   private laidOut = false;    // the tiles are drawn
   private warm = 0;           // what the sun has done to the glass
   private old = 0;            // how old the word is
+  private gust = 0;           // the wind's last blow at the camera's own glass, dying down
   private drops = target(16, 16);
   private film = new THREE.WebGLRenderTarget(4096, 2048, { type: THREE.HalfFloatType, format: THREE.RedFormat, depthBuffer: false });
   private rays = [target(16, 16), target(16, 16), target(16, 16)];
   private soft = target(16, 16);
+  private lamps = target(16, 16);
   private hazy = target(16, 16);
   private broken = new THREE.WebGLRenderTarget(16, 16, { depthBuffer: false });
   private fine = tile(2048);
   private misty = tile(1024);
+  private whose = new THREE.WebGLRenderTarget(2048, 2048, { format: THREE.RedFormat, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
   private dropPass: THREE.Scene;
   private brokenPass: THREE.Scene;
   private filmPass = new THREE.Scene();
   private finePass: THREE.Scene;
+  private whosePass: THREE.Scene;
   private mistyPass: THREE.Scene;
   private softPass: THREE.Scene;
+  private lampsPass: THREE.Scene;
   private hazyPass: THREE.Scene;
   private sourcePass: THREE.Scene;
   private smears: THREE.Scene[];
@@ -596,10 +642,12 @@ export class Glass implements Part {
   /** `view`: the picture outside; `camera`: the room's. */
   constructor(kit: Kit, view: THREE.Texture, private camera: THREE.Camera) {
     const g = this.uniforms, uView = { value: view };
-    g.uFilm.value = this.film.texture; g.uGlassDrops.value = this.fine.texture;
+    g.uFilm.value = this.film.texture; g.uGlassDrops.value = this.fine.texture; g.uGlassWhose.value = this.whose.texture;
     this.dropPass = alone(mesh(this.dropGeo, mat(kit, DROP_VS, DROP_FS, { uShake: this.uShake, uLens: this.uLens }, ADD)));
     // the fine rain, and the mist's own beads
-    this.finePass = alone(mesh(laid(fineDrops(12000, 0.0055 / TILE, 0.046 / TILE, 1.9, 1.05, 7)), mat(kit, TILE_VS, TILE_FS, { uCrooked: { value: 1 } }, ADD)));
+    const fine = laid(fineDrops(12000, 0.0055 / TILE, 0.046 / TILE, 1.9, 1.05, 7));
+    this.whosePass = alone(mesh(fine, mat(kit, TILE_VS, WHOSE_FS)));
+    this.finePass = alone(mesh(fine, mat(kit, TILE_VS, TILE_FS, { uCrooked: { value: 1 } }, ADD)));
     this.mistyPass = alone(mesh(laid(fineDrops(7000, 0.0032, 0.019, 1.8, 1.16, 11)), mat(kit, TILE_VS, TILE_FS, { uCrooked: { value: 0.8 } }, ADD)));
 
     const parts = fracture(), lines = quads(parts.cracks.length, { aSeg: 4, aHow: 2 });
@@ -622,28 +670,29 @@ export class Glass implements Part {
     this.filmPass.add(mesh(this.wipeGeo, mat(kit, WIPE_VS, WIPE_FS, {}, most), 1));
 
     this.softPass = alone(full(mat(kit, FULL_VS, SOFT_FS, { uView, uGlass: g.uGlass }, PLAIN)));
+    this.lampsPass = alone(full(mat(kit, FULL_VS, LAMPS_FS, { uGlass: g.uGlass }, PLAIN)));
     this.hazyPass = alone(full(mat(kit, FULL_VS, HAZY_FS, { uView }, PLAIN)));
     this.sourcePass = alone(full(mat(kit, FULL_VS, GLASS + SOURCE_FS, g, PLAIN)));
     this.smears = [0.62, 0.62 / 20].map((long, i) => alone(full(mat(kit, FULL_VS, SMEAR_FS, { uFrom: { value: this.rays[i].texture }, uCentre: this.uCentre, uLong: { value: long } }, PLAIN))));
 
-    const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture },
+    const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
       uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), PLAIN), -10);
     this.shards = mesh(pg, mat(kit, SHARD_VS, GLASS + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
     const shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
     this.room = [pane, this.shards, shafts];
-    this.passes = [this.dropPass, this.finePass, this.mistyPass, this.brokenPass, this.filmPass, this.softPass, this.hazyPass, this.sourcePass as THREE.Object3D].concat(this.smears);
+    this.passes = [this.dropPass, this.finePass, this.whosePass, this.mistyPass, this.brokenPass, this.filmPass, this.softPass, this.lampsPass, this.hazyPass, this.sourcePass as THREE.Object3D].concat(this.smears);
   }
 
   resize(w: number, h: number): void {
     this.drops.setSize(w, h);
     this.broken.setSize(w, h);
-    this.soft.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+    this.soft.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); this.lamps.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
     this.hazy.setSize(Math.ceil(w / 8), Math.ceil(h / 8));
     for (const r of this.rays) r.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
   }
   /** The renderer has lost what was drawn: the tiles are laid out again. */
   again(): void { this.laidOut = false; this.fresh = true; }
-  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
+  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = this.gust = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
 
   /** What the water did in this frame goes into the buffers; and what sun, rain and time do to the glass. */
   update(n: Now): void {
@@ -664,15 +713,21 @@ export class Glass implements Part {
     this.uKeep.value = this.fresh ? 0 : Math.exp(-n.dt / MIST_BACK);
     this.fresh = false;
 
-    // the sun warms the glass within a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
+    // the sun warms the glass within half a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
     const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) : 0;
-    this.warm = c01(this.warm + n.beats * (sun / 11 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
+    if (n.cut && sun > 0 && n.story.chapter === 'drop') { this.warm = Math.max(this.warm, 0.42); this.uniforms.uGlassWet.value.x *= 0.55; }   // the first ray strikes: at once there is a place to look through, and it grows
+    this.warm = c01(this.warm + n.beats * (sun / 6 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
     this.old = L.write < 0.995 ? 0 : Math.min(1, this.old + n.dt / 60);
     // (the glass the sun stands behind, seen from the middle of the room)
     this.uniforms.uGlassWarm.value.set(this.warm, 0.4, 1.7, this.old);
-    const wet = this.uniforms.uGlassWet.value, want = L.rain > 0.02 ? 0.22 + 0.55 * c01(L.rain) : 0.05;
-    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? 10 : 24 - 14 * this.warm)));
-    wet.y = c01((L.rain - 0.6) / 0.35);
+    // out in the storm, twice in sixteen beats, a gust sweeps the camera's own glass
+    const out = this.uLens.value > 0, a = n.f.audio;
+    if (out && a.onBeat && a.beatIndex % 8 === 6) this.gust = 0.35 + 0.65 * c01(L.wind);
+    this.gust *= Math.exp(-n.dt / 0.9);
+    w.blow = out && this.gust > 0.03 ? this.gust : 0;
+    const wet = this.uniforms.uGlassWet.value, want = out ? 0.42 * c01(L.rain) * (1 - c01(1.6 * this.gust)) : L.rain > 0.02 ? 0.22 + 0.55 * c01(L.rain) : 0.05;
+    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * this.warm)));
+    wet.y = c01((L.rain - 0.78) / 0.2);
     wet.z = (wet.z + n.dt * (0.002 + 0.022 * L.rain)) % 1;
   }
   draw(r: THREE.WebGLRenderer): void {
@@ -681,11 +736,11 @@ export class Glass implements Part {
       if (clear) { r.setClearColor(0x000000, 0); r.clear(); }
       r.render(s, cam);
     };
-    if (!this.laidOut) { this.laidOut = true; pass(this.fine, this.finePass, this.flat, true); pass(this.misty, this.mistyPass, this.flat, true); }
+    if (!this.laidOut) { this.laidOut = true; pass(this.fine, this.finePass, this.flat, true); pass(this.whose, this.whosePass, this.flat, true); pass(this.misty, this.mistyPass, this.flat, true); }
     pass(this.film, this.filmPass, this.flat, false);
     pass(this.drops, this.dropPass, this.camera, true);
     if (this.cracks.visible) pass(this.broken, this.brokenPass, this.camera, true);
-    if (this.uniforms.uGlass.value.y > 0.01) pass(this.soft, this.softPass, this.flat, false);
+    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); pass(this.lamps, this.lampsPass, this.flat, false); }
     pass(this.hazy, this.hazyPass, this.flat, false);
     pass(this.rays[0], this.sourcePass, this.flat, false);
     pass(this.rays[1], this.smears[0], this.flat, false);
