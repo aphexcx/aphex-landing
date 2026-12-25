@@ -68,6 +68,24 @@ class DeckLinkTest {
     }
 
     @Test
+    fun `a deck has a position once its status was heard, from that status on, and again so after a load`() {
+        val said = mutableListOf<Frame>()
+        val link = DeckLink(5, Hub().also { it.tap(said::add) }) {}
+        fun sent(status: CdjStatus, at: Long) = link.posOf(position(at = at), status, at, null, at)?.ref
+        val first = status(track = 42)
+        assertNull(sent(first, first.timestamp), "the page has not been told what it holds")
+        link.heard(first)
+        val again = status(track = 42)
+        link.heard(again)
+        assertEquals(listOf(null, "1/USB_SLOT/42/REKORDBOX"), listOf(sent(again, first.timestamp - 1), sent(again, first.timestamp)))
+        val loaded = status(track = 43)
+        assertNull(sent(loaded, loaded.timestamp))
+        link.heard(loaded)
+        assertEquals(listOf(null, "1/USB_SLOT/43/REKORDBOX"), listOf(sent(loaded, loaded.timestamp - 1), sent(loaded, loaded.timestamp)))
+        assertEquals(listOf<Frame>(TrackFrame(2, "1/USB_SLOT/42/REKORDBOX", null), TrackFrame(2, "1/USB_SLOT/43/REKORDBOX", null)), said)
+    }
+
+    @Test
     fun `the tempo is the player's own to a hundredth, pitch included, and 0 when it has none`() {
         assertEquals(138.02, DeckLink.tempo(status(bpm = 13802)))
         assertEquals(140.76, DeckLink.tempo(status(bpm = 13800, pitch = 1.02)))
