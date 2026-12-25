@@ -10,6 +10,7 @@ import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { warmFrame } from '../src/visualizer/warmup';
 import { between, COUNT, FORM, FractalPyramid, fractalPyramid, FULL, leaving, Look, lookOf } from '../src/visualizer/scenes/fractal-pyramid';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { HOLD_BEATS, REST_SEC } from '../src/visualizer/story/decks';
 import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,6 +463,10 @@ function looped(chapter: Chapter, into: number, len: number, hold: number, slip:
   go(6);
 }
 const ROLLS = [0.125, 0.25, 0.5, 0.75, 1, 2];
+/** The count goes by the beat nearest to the story's own, and stays with it a hair past half way. */
+const NEAR = 0.57;
+/** The decks tell a chapter's first bar to its end, wherever the deck goes: there the story stands until the deck has come, and the count with it, up to NEAR ahead. Past this beat both have gone on. */
+const GONE_ON = HOLD_BEATS + NEAR;
 test('Fractal Pyramid, a loop roll of any length on a deck: let go, its count is the story\'s again', function () {
   for (const into of [3, 2.3]) for (const len of ROLLS) for (const slip of [false, true]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
     const where = 'a roll of ' + len + ' at ' + into + (slip ? ', slip' : '') + ', beat packets ' + packets + ', phase ' + phase;
@@ -469,12 +474,13 @@ test('Fractal Pyramid, a loop roll of any length on a deck: let go, its count is
       if (at !== 'after' || since < (slip ? 2.2 : 1.2) || x.story.chapter !== 'groove') return; // (slipped on, it is there within two beats)
       const b = x.story.beatsIn, folds = function (beat: number): number { return lookOf(Object.assign({}, TELL, { chapter: 'groove' as Chapter, beatsIn: b }), { at: Math.max(0, beat), variant: 0 }).folds; };
       const f = x.s.look.folds;
-      assert.ok(f >= folds(b - 0.55) - 1e-6 && f <= folds(b + 0.55) + 1e-6, where + ': ' + f.toFixed(2) + ' folds open at beat ' + b.toFixed(2) + ', where ' + folds(b).toFixed(2) + ' should be');
+      assert.ok(f >= folds(b - NEAR) - 1e-6 && f <= folds(b + NEAR) + 1e-6, where + ': ' + f.toFixed(2) + ' folds open at beat ' + b.toFixed(2) + ', where ' + folds(b).toFixed(2) + ' should be');
     });
   }
 });
 
 test('Fractal Pyramid, a loop roll held for any time, in a chapter begun in any part of a beat: its count never leaps, and let go it is the story\'s, not a beat beside it', function () {
+  let settled = 0;   // frames in which the count had to be the story's again
   /** What must hold of every frame: `b` the story's beats, `at` the scene's count, `glides`: the picture sets out for another place, `since` the roll was let go (beats), `off` how far from the story's beats the page's are for good. */
   const watch = function (where: string): (b: number, at: number, glides: boolean, beats: number, since: number, off: number) => void {
     let was = NaN;
@@ -482,8 +488,12 @@ test('Fractal Pyramid, a loop roll held for any time, in a chapter begun in any 
       // a way ahead of up to a beat it makes good at twice the pace at most; a longer one is a jump, and the picture glides
       const step = at - was;
       if (was === was) assert.ok(step <= 2 * beats + 1e-6 ? step >= -1e-9 && !glides : step > 1 && glides, where + ': the count went ' + step.toFixed(3) + ' in a frame of ' + beats.toFixed(3) + (glides ? ', with' : ', without') + ' a glide, ' + since.toFixed(2) + ' after');
-      if (since > 1.1) assert.ok(at > b - 0.57, where + ': ' + (b - at).toFixed(2) + ' behind the story, ' + since.toFixed(2) + ' after');
-      if (since > 3.5) assert.ok(at < b + 0.57 && offBeat(at - b - off) < 0.03, where + ': the count is ' + (at - b).toFixed(2) + ' of a beat off, ' + since.toFixed(2) + ' after');
+      if (since > 1.1) assert.ok(at > b - NEAR, where + ': ' + (b - at).toFixed(2) + ' behind the story, ' + since.toFixed(2) + ' after');
+      if (since > 3.5) {
+        const on = b > GONE_ON;
+        if (on) settled++;
+        assert.ok(at < b + NEAR && (!on || offBeat(at - b - off) < 0.03), where + ': the count is ' + (at - b).toFixed(2) + ' of a beat off, ' + since.toFixed(2) + ' after, at beat ' + b.toFixed(2));
+      }
       was = at;
     };
   };
@@ -509,11 +519,13 @@ test('Fractal Pyramid, a loop roll held for any time, in a chapter begun in any 
     played++;
     const see = watch(chapter + ', a roll of ' + len + ' at ' + into + (slip ? ', slip' : '') + ' held for ' + hold.toFixed(2) + ', begun ' + begun + ' in, beat packets ' + packets + ', phase ' + phase);
     let gone = 0;
+    const before = settled;
     looped(chapter, into, len, hold, slip, packets, phase, function (at, since, x) {
       if (x.story.chapter !== chapter || (at === 'before' && since < 7.5)) return;
       see(x.story.beatsIn, x.s['held']!.at, x.s['gone'] < gone, 17 / BEAT, at === 'after' ? since : -1, 0);
       gone = x.s['gone'];
     }, begun);
+    assert.ok(settled - before > 40, chapter + ', a roll of ' + len + ' at ' + into + ' held for ' + hold.toFixed(2) + ': its count was looked at in ' + (settled - before) + ' frames');
   }
   assert.ok(played > 300, 'rolls played: ' + played);
 });
@@ -550,17 +562,38 @@ test('Fractal Pyramid, a loop roll in a drop: the crystals fly on at the music\'
   }
 });
 
-test('Fractal Pyramid, a loop held over a drop\'s first beat: never two flashes within a beat, and no flicker between them and the dark', function () {
+test('Fractal Pyramid, a loop held over a drop\'s first beat: never two flashes within the decks\' rest, and no flicker between them and the dark', function () {
+  // as the decks tell of it: the drop's first bar is told to its end, then the story is back in the build with the deck, its
+  // breath held, and the drop strikes again. In the three beats after a flash nothing darkens
+  let again = 0;
   for (const len of [0.5, 0.75, 1, 2]) for (const over of [0.2, 0.25, 0.4]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
+    const where = 'a loop of ' + len + ', ' + over + ' over the line';
     let last = 0, since = Infinity, seen = 0;
     looped('drop', over, len, 8, false, packets, phase, function (at, t, x) {
       const f = x.s.u.uFlash.value;
       since += 17 / BEAT;
-      if (seen) assert.ok(x.s.look.dim < 0.1, 'a loop of ' + len + ', ' + over + ' over the line: dark by ' + x.s.look.dim.toFixed(2) + ' again');
-      if (f > last + 0.05) { seen++; assert.ok(since > 0.97, 'a loop of ' + len + ', ' + over + ' over the line: flashes ' + since.toFixed(2) + ' beats apart'); since = 0; }
+      if (f > last + 0.05) { seen++; assert.ok(since * BEAT / 1000 > REST_SEC - 0.02, where + ': flashes ' + since.toFixed(2) + ' beats apart'); since = 0; }
+      if (seen && since < 3) assert.ok(x.s.look.dim < 0.1, where + ': dark by ' + x.s.look.dim.toFixed(2) + ', ' + since.toFixed(2) + ' beats after a flash');
       last = f;
     });
     assert.ok(seen >= 1, 'it flashed');
+    if (seen > 1) again++;
+  }
+  assert.ok(again > 50, 'loops in which the drop struck again: ' + again);
+  // and by itself, should it be told of the drop at every turn: one flash a beat at most, and the build's dark not between them
+  for (const len of [0.5, 0.75, 1, 2]) for (const over of [0.2, 0.4]) {
+    const s = fresh(), per = 140 / 3600, start = Math.round(play(s, 'build', 0, 8)), where = 'told at every turn, a loop of ' + len + ', ' + over + ' over the line';
+    let last = 0, since = Infinity, seen = 0, was = 'build';
+    for (let i = 0; i * per < 8; i++) {
+      const b = i * per, turn = b % len, chapter: Chapter = turn < over ? 'drop' : 'build', left = len - turn;
+      s.update(frame(chapter, start + b, chapter === 'drop' ? turn : 8 - left, { length: chapter === 'drop' ? 16 : 8, more: chapter === 'drop' ? {} : { toDrop: left } }, chapter !== was));
+      const f = s.u.uFlash.value;
+      since += per;
+      if (f > last + 0.05) { seen++; assert.ok(since > 0.97, where + ': flashes ' + since.toFixed(2) + ' beats apart'); since = 0; }
+      assert.ok(s.look.dim < 0.1, where + ': dark by ' + s.look.dim.toFixed(2));
+      last = f; was = chapter;
+    }
+    assert.ok(seen > 3, where + ': ' + seen + ' flashes');
   }
 });
 
