@@ -185,3 +185,141 @@ test('a stopped track is loaded over the one that plays, in the bridge\'s own or
     if (!two) { a.playing = true; r.run(1); assert.equal(r.lead!.analysis.title, 'C', what); }
   }
 });
+
+// ---- Rolls: a loop of less than four beats held over, or right at, the beginning of a chapter. The music arrives there
+// once: the page and the shows are told so once, however often the deck's position crosses the line
+
+/** What the page and the shows are told of a chapter's beginning, counted from now on. */
+interface Told { drops: number; flashes: number; breakdowns: number; phrases: number; colours: number; effects: number; begins: number; back: number }
+function count(r: Rig, chapter: Chapter): Told {
+  const n: Told = { drops: 0, flashes: 0, breakdowns: 0, phrases: 0, colours: 0, effects: 0, begins: 0, back: 0 };
+  let flash = r.a.dropFlash, colours = r.director.paletteName(), over: unknown = null, was = r.director.cur.clock.story, frame = r.frames;
+  r.each = function () {
+    const a = r.a, s = r.director.cur.clock.story, o = r.director.view.over;
+    if (a.onDrop) n.drops++;
+    if (a.onBreakdown) n.breakdowns++;
+    if (a.onPhrase) n.phrases++;
+    if (a.dropFlash > flash + 0.05) n.flashes++;
+    if (r.director.paletteName() !== colours) n.colours++;
+    if (o && !over) n.effects++;
+    if (s.chapter === chapter && (was.chapter !== chapter || s.beatsIn < was.beatsIn - 0.2)) n.begins++;
+    if (s.chapter === chapter && was.chapter === chapter && s.beatsIn < was.beatsIn - 0.02) n.back++;
+    flash = a.dropFlash; colours = r.director.paletteName(); over = o; was = s; frame++;
+  };
+  return n;
+}
+/** The bar a beat is the first of, as he counts them: from 1. */
+const barOf = (beat: number): number => BASE.beats.slice(0, beat + 1).filter(function (b) { return b.bar === 1; }).length;
+/** A beat of the track as a time, also between two beats. */
+const time = (b: number): number => ms(Math.floor(b)) + (b - Math.floor(b)) * BEAT;
+/** The deck plays up to a loop of `len` beats of which `before` lie before `line`, turns in it for `turns`, and is let go. */
+function roll(line: number, len: number, before: number, turns: number, phase: number, held?: (n: Told) => void, chapter: Chapter = 'drop'): Told {
+  const { r, decks: [c] } = rig(line - 10);
+  c.precisePhase = phase;
+  r.run(8 * BEAT / 1000);
+  const n = count(r, chapter);
+  c.loop = [time(line - before), time(line - before + len)];
+  r.run((2 + (turns - 1) * len + 0.2) * BEAT / 1000);
+  if (held) held(n);
+  c.loop = null;
+  r.run((len + 6) * BEAT / 1000);
+  return n;
+}
+const PHASES = [0, 0.006, 0.012, 0.018, 0.024];
+
+test('a roll over a drop, or right at it: one drop, one flash, one burst, new colours once, and the story never runs back', function () {
+  for (const [len, before] of [[0.25, 0.125], [0.25, 0], [0.5, 0.25], [0.5, 0.125], [0.5, 0], [1, 0.75], [1, 0.5], [1, 0.25], [1, 0], [2, 1.5], [2, 1], [2, 0], [3, 1]]) for (const phase of PHASES) {
+    const what = 'a loop of ' + len + ', ' + before + ' of it before the drop, phase ' + phase;
+    const n = roll(first('drop'), len, before, 8, phase, function (x) { assert.ok(x.drops <= 1 && x.flashes <= 1 && x.begins <= 1, what + ', held: ' + JSON.stringify(x)); });
+    assert.deepEqual([n.drops, n.flashes, n.colours, n.effects, n.begins, n.back], [1, 1, 1, 1, 1, 0], what + ': ' + JSON.stringify(n));
+  }
+});
+
+test('a roll over the beginning of a breakdown, a build or a peak: it begins once', function () {
+  for (const chapter of ['breakdown', 'build', 'peak'] as Chapter[]) for (const [len, before] of [[0.5, 0.25], [1, 0.5], [2, 1], [1, 0]]) for (const phase of PHASES) {
+    const n = roll(first(chapter), len, before, 8, phase, undefined, chapter), what = chapter + ', a loop of ' + len + ': ' + JSON.stringify(n);
+    assert.deepEqual([n.begins, n.breakdowns, n.back], [1, chapter === 'breakdown' ? 1 : 0, 0], what);
+  }
+});
+
+test('a roll on a phrase line, in the middle of a chapter too: one phrase', function () {
+  for (const line of [first('groove') + 16, first('drop')]) for (const [len, before] of [[0.5, 0], [1, 0], [1, 0.5], [2, 1]]) for (const phase of PHASES) {
+    const n = roll(line, len, before, 8, phase);
+    assert.equal(n.phrases, 1, 'beat ' + line + ', a loop of ' + len + ', ' + before + ' before: ' + JSON.stringify(n));
+  }
+});
+
+test('a drop that is truly played again strikes again: a loop of four beats or more, and a cue back', function () {
+  const drop = first('drop');
+  for (const [len, before] of [[4, 1], [4, 2], [4, 3], [8, 4], [16, 14]]) for (const phase of PHASES) {
+    const n = roll(drop, len, before, 4, phase), what = 'a loop of ' + len + ', ' + before + ' before: ' + JSON.stringify(n);
+    assert.deepEqual([n.drops, n.flashes, n.colours, n.begins], [4, 4, 4, 4], what);
+  }
+  for (const after of [0.6, 2, 6, 15]) for (const back of [4, 8, 32]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(drop - 6);
+    c.precisePhase = phase;
+    r.run((6 + after) * BEAT / 1000);
+    const n = count(r, 'drop');
+    c.ms = time(drop + after - back);
+    if (drop + after - back >= drop) continue; // not back over the line
+    r.run((back + 3) * BEAT / 1000);
+    assert.deepEqual([n.drops, n.flashes, n.begins], [1, 1, 1], after + ' beats into the drop, back by ' + back + ': ' + JSON.stringify(n));
+  }
+  // out of a roll at the drop, and back to eight beats before it
+  const { r, decks: [c] } = rig(drop - 6);
+  r.run(6 * BEAT / 1000);
+  c.loop = [time(drop), time(drop + 0.5)];
+  r.run(6 * BEAT / 1000);
+  c.loop = null; c.ms = time(drop - 8);
+  const n = count(r, 'drop');
+  r.run(2 * BEAT / 1000);
+  assert.equal(r.director.cur.clock.story.chapter, 'build', 'it is told where it is');
+  r.run(9 * BEAT / 1000);
+  assert.deepEqual([n.drops, n.flashes], [1, 1]);
+});
+
+test('a roll at the drop, his hand on the fader or on CUE meanwhile: still one drop', function () {
+  const drop = first('drop');
+  for (const cut of [0.1, 0.25]) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(drop - 6);
+    c.precisePhase = phase;
+    r.run(4 * BEAT / 1000);
+    const n = count(r, 'drop');
+    c.loop = [time(drop - 0.5), time(drop + 0.5)];
+    r.run(3 * BEAT / 1000);
+    for (let i = 0; i < 12; i++) { c.onAir = i % 2 === 1; r.run(cut); } // the fader, cut in and out
+    assert.deepEqual([n.drops, n.flashes, n.begins], [1, 1, 1], 'the fader, every ' + cut + ' s: ' + JSON.stringify(n));
+  }
+  for (const phase of PHASES) { // CUE tapped: it plays from a quarter beat before the drop, stops, and is back there
+    const { r, decks: [c] } = rig(drop - 6);
+    c.precisePhase = phase;
+    r.run(4 * BEAT / 1000);
+    const n = count(r, 'drop');
+    r.run(3 * BEAT / 1000);
+    for (let i = 0; i < 6; i++) { c.playing = false; c.ms = time(drop - 0.25); r.run(0.21); c.playing = true; r.run(0.45); }
+    assert.deepEqual([n.drops, n.flashes, n.begins], [1, 1, 1], 'CUE: ' + JSON.stringify(n));
+  }
+});
+
+test('a roll in a build of one bar never drops, wherever in it; let go, the drop is there', function () {
+  // (its map: the build is cut to its last bar by hand)
+  const drop = first('drop'), starts = MAP.chapters.map(function (x) { return { chapter: x.chapter, bar: barOf(x.fromBeat) }; });
+  const build = starts.filter(function (x) { return x.chapter === 'build'; })[0];
+  build.bar = barOf(drop) - 1;
+  for (const [from, len] of [[1, 1], [2, 1], [2, 2], [4, 3], [4, 0.5]]) for (const phase of PHASES) {
+    const r = new Rig(PAIRS), c = new Cdj(1);
+    r.page.setLocal(PAIRS, [{ id: 'A|nobody|167', starts }]);
+    assert.equal(r.page.trouble(), '');
+    r.send({ t: 'track', deck: 1, analysis: named('A') });
+    c.precisePhase = phase; c.ms = ms(drop - 10); c.playing = c.onAir = true; r.cdjs = [c];
+    r.run(5.5 * BEAT / 1000);
+    assert.equal(r.director.cur.clock.story.chapter, 'breakdown');
+    const n = count(r, 'drop');
+    c.loop = [time(drop - from), time(drop - from + len)];
+    r.run(12 * BEAT / 1000);
+    assert.deepEqual([n.drops, r.director.cur.clock.story.chapter], [0, 'build'], 'from ' + from + ' beats before the drop, a loop of ' + len);
+    c.loop = null;
+    r.run((from + 2) * BEAT / 1000);
+    assert.deepEqual([n.drops, n.flashes], [1, 1]);
+  }
+});

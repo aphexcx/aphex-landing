@@ -21,6 +21,10 @@
 // the bridge runs it on in between: past the end of a loop, or on from the cue point of a deck that was just stopped.
 // So the story follows a deck into another chapter only once it has played on from there (SURE_MS). And silence is
 // never news: a network that drops out for a while changes no lead and no scene.
+//
+// A roll is not played again. He holds a loop of a beat over a drop, or taps CUE just before it: the deck crosses the line
+// at every turn, and the music has arrived there once. So the beginning of a chapter is told once: the story plays on into
+// it and waits there for the deck (rolls()). A drop played again from four beats back or more strikes again.
 
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
@@ -86,6 +90,8 @@ export type DeckMessage =
 export const QUIET_SEC = 0.8;
 /** Another chapter counts once the deck has played this far into it, or on from where it jumped to (ms). */
 export const SURE_MS = 70;
+/** A jump back by fewer beats than this is a roll; one of four beats or more (less a frame, and a message under way) is not. */
+export const ROLL_BEATS = 3.5;
 /** A deck whose track nobody knows waits this long for its data before it is a new track without any (seconds). */
 export const PATIENCE_SEC = 10;
 /** A deck that goes quiet (off the air, or stopped) keeps its place this long: a cut on the fader is no change. */
@@ -136,6 +142,10 @@ interface Deck {
   /** Where its story is: `pos`, once that is sure (NaN: not yet anywhere); and from where on another chapter waits to be sure. */
   told: number;
   from: number;
+  /** The farthest it has played since it last went back by more than a roll: before it is a roll's next turn (NaN as `told`). */
+  far: number;
+  /** The phrase line it told last (a beat of its grid); NaN: none since then. */
+  phrase: number;
   /** When it came on (playing, and on air where a mixer says so); NaN: it is not on. */
   since: number;
   /** When it was last seen on. */
@@ -145,7 +155,7 @@ interface Deck {
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
   return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
-    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, since: NaN, onAt: -Infinity };
+    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, far: NaN, phrase: NaN, since: NaN, onAt: -Infinity };
 }
 
 // ---- The socket's frames ----
@@ -375,13 +385,34 @@ export class Decks {
   }
 
   /**
+   * The deck turns in a roll that reaches into the story's chapter, and the story is no more than a roll's length into it (or
+   * the deck was just let go, and is not yet where the story waits).
+   */
+  private rolls(d: Deck): boolean {
+    const t = d.track;
+    if (!t || d.told !== d.told) return false;
+    const beat = (ms: number): number => beatAt(t.data.beats, ms), line = t.map.chapters[chapterAt(t, d.told)].fromBeat;
+    const pos = beat(d.pos), told = beat(d.told), far = beat(d.far);
+    return told - line < ROLL_BEATS && far >= line && (pos < far ? far - pos < ROLL_BEATS : pos < told && told - pos < ROLL_BEATS);
+  }
+
+  /**
    * Moves the story of a playing deck to where the deck is. Into another chapter only once it is sure: the deck has
    * played on into it, by what it says itself (not by where this page has run it on to). A loop's end run past, or the
    * cue point of a deck that was stopped, never gets that far. (Only for a deck that is on: one that stands still, or is
-   * searched through off the air, keeps its story where it was last heard.)
+   * searched through off the air, keeps its story where it was last heard.) In a roll at a chapter's beginning it plays on
+   * by itself (`step` ms), and waits a roll's length into the chapter.
    */
-  private tell(d: Deck): void {
+  private tell(d: Deck, step: number): void {
     const t = d.track, c = t ? chapterAt(t, d.pos) : 0;
+    if (!t || !(d.pos < d.far)) d.far = d.pos;
+    else if (beatAt(t.data.beats, d.far) - beatAt(t.data.beats, d.pos) >= ROLL_BEATS) { d.far = d.pos; d.phrase = NaN; } // played again
+    if (t && this.rolls(d)) {
+      const end = timeOf(t.data.beats, t.map.chapters[chapterAt(t, d.told)].fromBeat + ROLL_BEATS - 0.01);
+      d.told = Math.max(d.told, Math.min(end, d.told + step));
+      d.from = NaN;
+      return;
+    }
     if (!t || d.told !== d.told || c === chapterAt(t, d.told)) { d.told = d.pos; d.from = NaN; return; }
     // Played into it: from the chapter's edge on. Jumped there: from where it landed
     const on = d.pos > d.told && d.pos - d.told < 2 * SURE_MS;
@@ -435,10 +466,11 @@ export class Decks {
       if (plays.indexOf(d) >= 0 && (!mixer || d.onAir === true)) {
         if (d.since !== d.since) d.since = now - this.heardAt < FOUND_SEC ? this.heardAt : now;
         // It comes on, however short it was off: where it was when it was last on is nothing to it, unless it goes on there
-        if (d.onAt !== before && !(Math.abs(d.pos - d.told) < JUMP_MS)) d.told = d.from = NaN;
+        // (nor a cut of his on the fader in a roll of the track that leads: that is still the one roll)
+        if (d.onAt !== before && !(Math.abs(d.pos - d.told) < JUMP_MS) && !(this.lead && this.lead.deck === d && this.rolls(d))) d.told = d.from = d.far = d.phrase = NaN;
         d.onAt = now;
       } else if (now - d.onAt > RELEASE_SEC || d.quiet >= QUIET_SEC) d.since = NaN; // off, or not there any more
-      if (d.playing && d.since === d.since) this.tell(d);
+      if (d.playing && d.since === d.since) this.tell(d, a.dt * 1000 * this.rate(d));
     }
     const waited = this.waits;
     this.waits = null;
@@ -630,6 +662,8 @@ export class Decks {
     a.locked = true;
     a.confidence = 1;
     this.stamp(a, beat, was, k - Math.round(phraseFrom(t, at)), inBar(an.beats, k));
+    if (a.onPhrase && k === d.phrase) a.onPhrase = false; // a roll comes round to a line that was told
+    if (a.onPhrase) d.phrase = k;
 
     // The chapters decide: a breakdown is one until its drop, and the drop is on its first beat
     const low = s.chapter === 'breakdown' || s.chapter === 'build';
