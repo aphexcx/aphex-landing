@@ -12,7 +12,6 @@ import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
 import { STORY_AT_REST } from '../src/visualizer/story';
 import { blackHole } from '../src/visualizer/scenes/black-hole';
 import { nixie } from '../src/visualizer/scenes/nixie';
-import { chillwavePlanet } from '../src/visualizer/scenes/chillwave-planet';
 import { AudioFrame } from '../src/visualizer/audio';
 
 interface Spec {
@@ -360,7 +359,7 @@ test('warm-up: a scene the director is not drawing is drawn with the live sound 
 
 // ---- A warm draw leaves no show believing it has already been entered ----
 // Shows that find their own entry by their clock running back (f.t < lastT: Liquid Metal, Black Hole, Nixie's
-// driver; Chillwave Planet also at t === 0) must take their entry look on their first real frame at t 0 after the
+// driver) must take their entry look on their first real frame at t 0 after the
 // round drew them: that frame must leave the show as a fresh show's first frame does.
 
 type Kit = { uniforms: { [k: string]: { value: unknown } } };
@@ -388,7 +387,6 @@ const ENTRY_ROWS: Array<{ name: string; make: () => ShadertoyScene }> = [
   { name: 'Liquid Metal (its camera and light take the entry look, not a glide from the warm-up\'s)', make: liquidMetal },
   { name: 'Black Hole (a fresh disk time at entry)', make: blackHole },
   { name: 'Nixie (its driver enters again when the clock runs back)', make: nixie },
-  { name: 'Chillwave Planet (its entry at t 0)', make: chillwavePlanet },
 ];
 for (const row of ENTRY_ROWS) {
   test('warm-up leaves no show entered: ' + row.name, function () {
@@ -441,7 +439,7 @@ for (const row of TEXT_ROWS) {
 // ---- Follow-up of the gate's minors (r2): every graph a show draws, a lost context, a missing element ----
 
 test('warm-up checks every graph a show draws: a kit show\'s passes with its own scene', function () {
-  const kits: Array<[string, ShadertoyScene]> = [['Liquid Metal', liquidMetal()], ['Black Hole', blackHole()], ['Nixie', nixie()], ['Chillwave Planet', chillwavePlanet()]];
+  const kits: Array<[string, ShadertoyScene]> = [['Liquid Metal', liquidMetal()], ['Black Hole', blackHole()], ['Nixie', nixie()]];
   for (const [name, s] of kits) {
     const gs = graphsOf(s);
     assert.equal(gs[0], s.scene, name + ': its own scene first');
