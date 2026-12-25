@@ -647,15 +647,14 @@ export class RainWindow extends Base {
   private shown = 0;
 
   /**
-   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near, and the mist takes it
-   * back after the first drop. Whoever cues straight onto that drop finds it there.
+   * The hand on the glass: it comes slowly once the word is whole, faster only where the drop is near (by ear nobody knows: there
+   * it always may be), and the mist takes it back after the first drop. Whoever cues straight onto that drop finds it there.
    */
   private press(s: Readonly<Story>, write: number, cut: boolean, dt: number, beats: number): void {
     const stays = (s.drops === 0 && write >= 1 && (s.chapter === 'breakdown' || s.chapter === 'build')) || (s.drops === 1 && s.chapter === 'drop' && s.beatsIn < 6);
     if (cut) this.hand = s.drops === 1 && s.chapter === 'drop' ? 1 : 0;
-    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
-    else this.hand *= Math.exp(-dt / (s.drops === 1 ? 2.6 : 0.8));
-    if (this.hand < 0.002) this.hand = 0;
+    else if (stays) this.hand = Math.min(1, this.hand + beats / (s.source === 'microphone' ? 5.5 : s.toDrop === null || s.drops > 0 ? 20 : Math.max(4, Math.min(20, s.toDrop - 2))));
+    else { this.hand *= Math.exp(-(s.drops === 1 ? beats / 3.6 : dt / 0.8)); if (this.hand < 0.01) this.hand = 0; }
     this.glass.uHand.value = this.hand;
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it

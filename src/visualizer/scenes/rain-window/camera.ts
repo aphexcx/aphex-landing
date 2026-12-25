@@ -41,7 +41,7 @@ function along(way: Array<[number, Pose]>, x: number): Pose {
 /** The word as wide as the picture: at the first drop (the hand is under it), and at the others. */
 const WHOLE_1 = see(0, -0.12, 4.75, 0, 0.12), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
 /** Close behind the glass in the first groove, from its first beat to its last; and the whole window, with nothing of what stands on the sill. */
-const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 0.85, 10.6, 0, 0.75);
+const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 1.05, 10.6, 0, 1.02);
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
@@ -87,8 +87,8 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       if (d === 1) break;
       if (d > 1) return see(0.2, -0.3, 7.4, 0.1, 0.35);
       const known = s.beatsLeft !== null, wide = known ? 9 : 3, there = known ? 17 : 8, done = known ? (p - 0.72) / 0.28 : (b - 28) / 40;
-      const long = b < there ? along([[0, GROOVE[1]], [wide, WINDOW], [there, PEN[0][1]]], b) : between(along(PEN, pen), WRITTEN, ease(done));
-      return between(NEAR_BY, long, longOf(s));
+      const finger = between(along(PEN, pen), WRITTEN, ease(done));   // (in a short one it has begun before we are there)
+      return between(NEAR_BY, along([[0, GROOVE[1]], [wide, WINDOW], [there, finger]], b), longOf(s));
     }
     case 'build':
       if (d === 1) break;
@@ -121,7 +121,7 @@ export class CameraWay {
     const { pose, goes, left, leftGoes, now } = this, far = !how.free && Math.hypot(to[0] - pose[0], to[1] - pose[1], to[2] - pose[2]) > 0.35;
     for (let i = 0; i < 5; i++) {
       if (how.cut) left[i] = leftGoes[i] = goes[i] = 0;
-      else if (how.jump || far) { left[i] += pose[i] + goes[i] * dt - to[i]; leftGoes[i] += goes[i]; goes[i] = 0; }
+      else if (how.jump || far) { left[i] += pose[i] - to[i]; leftGoes[i] += goes[i]; goes[i] = 0; }
       else if (dt > 0) goes[i] = (to[i] - pose[i]) / dt;
       const j = leftGoes[i] + how.quick * left[i], e = Math.exp(-how.quick * dt);
       left[i] = (left[i] + j * dt) * e; leftGoes[i] = (leftGoes[i] - how.quick * j * dt) * e;
