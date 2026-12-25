@@ -293,7 +293,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
 export function strikeOn(s: Readonly<Story>, gap: number, n: number): Strike | null {
   if (s.chapter !== 'breakdown' || dayFor(s) > 0.34 || gap < 0.5) return null;
   const quiet = c01((gap - 0.5) / 2.2);
-  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.18, 0.38, quiet), bolt: quiet > 0.3, rise: 0.15 };   // (it swells in the clouds: a breakdown is no strobe)
+  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.18, 0.36, quiet), bolt: quiet > 0.3, rise: 0.22 };   // (it swells in the clouds: a breakdown is no strobe)
 }
 function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
