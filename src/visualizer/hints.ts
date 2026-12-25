@@ -28,7 +28,7 @@ export const GONE = 8;
 /** What the hints need of the director. */
 export interface Screen {
   readonly cur: { scene: Scene };
-  readonly prev: { scene: Scene } | null;
+  readonly prev: { scene: Scene; frame: { exit: number } } | null;
   /** The current show's share of the picture. */
   readonly mix: number;
   /** A hand-over by the decks would bring the next track's scene in (no lock, no rehearsal). */
@@ -57,7 +57,8 @@ export class Hints {
   /** One frame, after the director's update. */
   update(a: AudioFrame, coming: Tease | null, leaving: Tease | null, screen: Screen, colors: Colors): void {
     const beats = Math.max(0, a.dt) * Math.max(0, a.bpm) / 60;
-    const share = function (s: Scene): number { return screen.prev && s === screen.prev.scene ? 1 - screen.mix : s === screen.cur.scene ? screen.mix : 0; };
+    // How much of the picture a scene is: a leaving one goes with its own exit, which can end in the dark before the next one comes
+    const share = function (s: Scene): number { return screen.prev && s === screen.prev.scene ? 1 - Math.max(screen.mix, screen.prev.frame.exit) : s === screen.cur.scene ? screen.mix : 0; };
     const of = (t: Tease | null, side: 'coming' | 'leaving'): { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null => {
       const s = t ? screen.named(t.scene) : undefined;
       return t && s && s.hint && !this.broken.has(s.hint) ? { scene: s, hint: s.hint, side, key: t.key } : null;
@@ -87,9 +88,10 @@ export class Hints {
       on = this.on = want;
       if (on.side === 'coming') this.level = Math.min(1, this.level + beats / GROW);
       else {
-        if (share(on.scene) <= 0) this.gone += beats;
-        const to = leaving!.heard ? 1 - (1 - REST) * clamp01(this.gone / FADE) : 0;
-        this.level = Math.max(to, this.level - beats / GONE);
+        if (share(on.scene) <= 0) { // it fades from when its scene is gone, however soon the deck was stopped
+          this.gone += beats;
+          this.level = Math.max(leaving!.heard ? 1 - (1 - REST) * clamp01(this.gone / FADE) : 0, this.level - beats / GONE);
+        }
         if (this.level <= 0) on = this.on = null;
       }
     }
