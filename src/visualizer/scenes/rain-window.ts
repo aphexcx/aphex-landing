@@ -293,7 +293,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
 export function strikeOn(s: Readonly<Story>, gap: number, n: number): Strike | null {
   if (s.chapter !== 'breakdown' || dayFor(s) > 0.34 || gap < 0.5) return null;
   const quiet = c01((gap - 0.5) / 2.2);
-  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.18, 0.36, quiet), bolt: quiet > 0.3, rise: 0.22 };   // (it swells in the clouds: a breakdown is no strobe)
+  return { near: lerp(0.10, 0.30, quiet) + 0.15 * hash(n), gain: lerp(0.18, 0.32, quiet), bolt: quiet > 0.3, rise: 0.28 };   // (it swells in the clouds: a breakdown is no strobe)
 }
 function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
@@ -1984,12 +1984,12 @@ export class RainWindow extends Base {
     if (sung ? heard : kicked && story.chapter !== 'intro') {
       this.gap = this.stab; this.stab = 0; this.heard++;
       const much = c01(0.4 + this.gap / 0.5) * (0.7 + 0.3 * hash(this.heard * 1.7));   // (no two flames are the same)
-      given[FLARE] = Math.max(given[FLARE], sung ? much : 0.75 * much * c01(a.intensity));
+      given[FLARE] = Math.max(given[FLARE], sung ? much : 0.55 * much * c01(a.intensity));
       this.heat = Math.min(1, this.heat + 0.05);
       if (sung) {
         stab = much; this.without = 0;
         given[this.heard % 3] = 1;
-        given[ROLL] = Math.max(given[ROLL], 0.6 * much * (1 - c01(b / 0.5)));
+        given[ROLL] = Math.max(given[ROLL], 0.5 * much * (1 - c01(b / 0.5)));
       }
     }
     // each comes up in a few frames; the glow goes over the sky and back, faster while the stabs do
@@ -2034,7 +2034,7 @@ export class RainWindow extends Base {
   private burn(day: number, through: number): void {
     const t = this.clock, wave = function (x: number, salt: number): number { const i = Math.floor(x); return lerp(hash(i + salt), hash(i + 1 + salt), ease(x - i)) - 0.5; };
     const lick = 0.5 * wave(t * 2.3, 1) + 0.35 * wave(t * 5.7, 40) + 0.22 * wave(t * 12.1, 80);
-    const level = through * lerp(1, 0.22, ease(day / 0.9)) * (0.42 + 0.34 * lick + 1.3 * this.lights[FLARE] + 0.25 * this.heat);
+    const level = through * lerp(1, 0.22, ease(day / 0.9)) * (0.42 + 0.34 * lick + 1.75 * this.lights[FLARE] + 0.25 * this.heat);
     this.w.uFireAt.value.set(FIRE[0] + 0.7 * wave(t * 3.1, 20), FIRE[1] + 0.6 * wave(t * 4.3, 60) + 0.5 * this.lights[FLARE], FIRE[2]);
     this.w.uFire.value.set(FIRE_RED[0], FIRE_RED[1], FIRE_RED[2]).multiplyScalar(level);
   }
@@ -2172,7 +2172,7 @@ export class RainWindow extends Base {
 
 const TV = new THREE.Vector3();
 /** What answers a hit, in RainWindow.lights: the seconds it takes to come up (twice over), and how fast it goes out again. */
-const ANSWER = [[0.03, 9], [0.03, 9], [0.03, 9], [0.04, 4.5], [0.035, 9]], ROLL = 3, FLARE = 4;
+const ANSWER = [[0.034, 9], [0.034, 9], [0.034, 9], [0.055, 4.5], [0.042, 9]], ROLL = 3, FLARE = 4;
 /** Where the fire burns: on our left in the room, outside the picture wherever we stand, but close up the glass mirrors it; and its colour. */
 const FIRE = [-7.4, -2.2, 7.5], FIRE_RED = [1.0, 0.42, 0.12];
 /** What a good day looks like before any palette: high sky, horizon, land, sun. */
