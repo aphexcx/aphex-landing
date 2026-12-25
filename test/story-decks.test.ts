@@ -211,7 +211,7 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   b.run(3);
-  b.load(2, track('B'), { playing: true, ms: at(1) });
+  b.load(2, track('B'), { playing: true, master: true, ms: at(1) });
   b.run(2);
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon'], 'a deck off the air is nothing yet');
   b.set(2, { onAir: true });
@@ -229,7 +229,7 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   const e = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
   e.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   e.run(12);
-  e.load(2, track('B'), { playing: true, onAir: true, ms: at(0) });
+  e.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(0) });
   e.run(0.5);
   assert.equal(e.scene, 'sign');
   e.set(2, { onAir: false });
@@ -245,7 +245,7 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   c.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   c.run(3);
   const was = c.scene;
-  c.load(2, track('B'), { playing: true, onAir: true, ms: at(1) });
+  c.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(1) });
   c.beats(20);
   assert.notEqual(c.scene, was);
   c.set(2, { onAir: false });

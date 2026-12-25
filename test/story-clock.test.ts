@@ -158,7 +158,7 @@ test('the decks fall silent in the sixth minute of a groove: the five minutes co
   let s = c.story;
   for (let b = 0; b <= 1500; b++) {
     s = c.update({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: b % 4 === 0, onPhrase: b % 16 === 0 }, b < 800 ? groove : null);
-    if (b < 800 + 640) assert.equal(s.chapter, 'groove', 'at beat ' + b);
+    if (b < 800 + 640) assert.equal(s.chapter, b < 16 ? 'intro' : 'groove', 'at beat ' + b);
   }
   assert.equal(s.chapter, 'outro');
 });
@@ -188,10 +188,12 @@ function toldAt(pos: number): Told {
 /** A clock fed by hand, one frame of 1/30 beat at a time, with the claims that hold on every frame. */
 class Deck {
   c = new StoryClock(); b = 0; pos = 0; was: Story | null = null; entries = 0; bd = false;
+  /** The story follows a deck this many beats after it (SURE_MS in decks.ts). */
+  late = 0;
   frame(decks: boolean, o: Partial<Heard> = {}): Story {
     this.b += 1 / 30; this.pos += 1 / 30;
     const whole = Math.floor(this.b + 1e-9), on = whole > Math.floor(this.b - 1 / 30 + 1e-9);
-    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, bpm: 128, hasSignal: true, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos) : null);
+    const s = this.c.update(Object.assign({ time: this.b * 60 / 128, beatPos: this.b, bpm: 128, hasSignal: true, breakdown: this.bd, onDrop: false, onBar: on && whole % 4 === 0, onPhrase: on && whole % 16 === 0 }, o), decks ? toldAt(this.pos - this.late) : null);
     assert.ok(s.p >= 0 && s.p <= 1 && s.beatsIn >= -1e-9, s.chapter + ' p ' + s.p + ' in ' + s.beatsIn);
     assert.equal(s.entered, !this.was || this.was.chapter !== s.chapter, 'entered exactly when the chapter changes, at ' + this.pos.toFixed(1));
     assert.equal(s.source, decks ? 'decks' : 'microphone');
@@ -203,6 +205,59 @@ class Deck {
     for (let i = 0; i < Math.round(n * 30); i++) { const w = this.was; const s = this.frame(decks); if (each && w) each(s, w); }
   }
 }
+
+// The scene changes when the new deck is the tempo master (decks.ts): by then its track is often past its own intro
+const COMES_IN: { at: number; want: string }[] = [
+  { at: 40, want: 'intro@40 groove@64 breakdown@128' },     // the map's own intro: what is left of it
+  { at: 63, want: 'intro@63 groove@64 breakdown@128' },
+  { at: 64, want: 'intro@64 groove@80 breakdown@128' },     // the track grooves: the scene has its 16 beats
+  { at: 90, want: 'intro@90 groove@106 breakdown@128' },
+  { at: 104, want: 'intro@104 groove@120 breakdown@128' },
+  { at: 109, want: 'intro@109 breakdown@128' },             // not a groove of a few beats: the intro goes on to the line
+  { at: 112, want: 'intro@112 breakdown@128' },
+  { at: 120, want: 'intro@120 breakdown@128' },             // fewer to the next line: what is left, and the breakdown on its line
+  { at: 127, want: 'intro@127 breakdown@128' },
+  { at: 130, want: 'breakdown@130 build@192' },             // any other chapter: there
+  { at: 200, want: 'build@200 drop@208' },
+  { at: 212, want: 'drop@212 peak@224' },
+  { at: 230, want: 'peak@230 breakdown@320' },
+  { at: 460, want: 'outro@460' },
+];
+for (const r of COMES_IN) for (const late of [0, 0.17]) test('decks: a scene that comes in at beat ' + r.at + ' of its track' + (late ? ', told a moment late' : '') + ': ' + r.want, function () {
+  const d = new Deck(), got: string[] = [];
+  d.pos = r.at + late; d.late = late;
+  const n = r.want.split(' ').length, end = MAP.filter(function (c) { return c[1] > r.at; }).map(function (c) { return c[1]; });
+  let was: Story | null = null;
+  for (let i = 0; i < 30 * 100 && got.length <= n; i++) {
+    const s = d.frame(true);
+    if (s.entered) got.push(s.chapter + '@' + Math.round(d.pos));
+    if (was && !s.entered) assert.ok(s.p >= was.p && s.beatsIn >= was.beatsIn, 'forward only');
+    if (s.chapter === 'intro') assert.ok(Math.abs(s.beatsIn / Math.max(1e-9, s.beatsIn + s.beatsLeft!) - s.p) < 1e-6 || r.at < 64, 'p, the beats in and the beats left are of one intro');
+    was = s;
+  }
+  assert.equal(got.slice(0, n).join(' '), r.want);
+  assert.ok(end.length || got.length === 1);
+});
+
+test('decks: the intro a scene has late is over at a jump out of the groove, and does not come again', function () {
+  const d = new Deck();
+  d.pos = 70;
+  d.beats(5, true);
+  assert.equal(d.was!.chapter, 'intro');
+  d.pos = 209; d.frame(true);
+  assert.equal(d.was!.chapter, 'drop');
+  d.pos = 72; d.frame(true);
+  assert.equal(d.was!.chapter, 'groove');
+  // a cue inside the groove: it goes on, and ends with the line that is nearer now
+  const e = new Deck();
+  e.pos = 70;
+  e.beats(4, true);
+  e.pos = 120;
+  e.beats(1, true);
+  assert.deepEqual([e.was!.chapter, Math.round(e.was!.beatsLeft!)], ['intro', 7]);
+  e.beats(7.1, true);
+  assert.equal(e.was!.chapter, 'breakdown');
+});
 
 test('decks: wherever the deck jumps, the right chapter on the next frame, entered once, and no intro again', function () {
   const d = new Deck();
@@ -257,7 +312,8 @@ test('the decks fall silent in any chapter: the microphone goes on in it, forwar
     const deck = d.was!, where = 'silent at ' + at;
     d.bd = deck.chapter === 'breakdown' || deck.chapter === 'build';
     const s = d.frame(false);
-    if (deck.chapter === 'intro') assert.equal(s.chapter, 'groove', where + ': the track\'s long intro is a groove to the microphone');
+    if (at === 20) assert.equal(s.chapter, 'groove', where + ': the track\'s long intro is a groove to the microphone');
+    else if (at === 100) assert.equal(s.chapter, 'intro', where + ': the scene has only just come in');
     else if (deck.chapter === 'build') assert.equal(s.chapter, 'breakdown', where + ': nobody hears a build');
     else { assert.equal(s.chapter, deck.chapter, where); assert.ok(s.p >= deck.p && s.drops === deck.drops, where); }
     d.beats(15, false, function (n, w) { if (n.chapter === w.chapter) assert.ok(n.p >= w.p, where); assert.ok(!d.c.over, where + ': taken for told'); });
@@ -269,5 +325,5 @@ test('a cable that comes and goes every two seconds: chapters do not flicker', f
   const d = new Deck();
   d.pos = 66;
   for (let i = 0; i < 12; i++) d.beats(4.3, i % 2 === 0, function (n, w) { if (n.chapter === w.chapter) assert.ok(n.p >= w.p - 1e-9); });
-  assert.deepEqual([d.entries, d.was!.chapter], [1, 'groove']);
+  assert.deepEqual([d.entries, d.was!.chapter], [2, 'groove'], 'its intro, and then the groove, whoever tells it');
 });

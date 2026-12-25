@@ -8,12 +8,17 @@
 //
 // Who leads: the track whose story is on the screen, and the lead passes when that story is told (passes()):
 //   a mixer reports   to the deck that came on the air after it, at that track's next four-bar line, once the leading
-//                     track is in its outro, or its deck is off the air or stopped. Sooner only on a drop: when the new
-//                     track's drop begins with both on the air, the lead passes on its first beat, with a hard cut
-//   no mixer          the same, but nobody knows what is heard: to a deck that plays when the leading one stops, or that
-//                     has played 128 beats while the leading track is in its outro
+//                     track is in its outro and the new deck is the tempo master, or the leading deck is off the air or
+//                     stopped. Sooner only on a drop: when the new track's drop begins with both on the air, the lead
+//                     passes on its first beat, with a hard cut
+//   no mixer          the same, but nobody knows what is heard: to a deck that plays when the leading one stops, or that is
+//                     the tempo master, or has played 128 beats, while the leading track is in its outro
 //   nobody            the leading deck is off the air, stopped, or has loaded another track, and no other is on: the
 //                     microphone. Nothing off the air drives the screen
+// The tempo master is the decks' own word: it passes when the DJ presses MASTER on the new deck, or when the old one stops or
+// loads another track (the CDJ-3000's manual, page 67; no fader moves it). So through a blend over an outro the old scene
+// stays until he has gone over to the new track.
+//
 // At most one hand-over per four bars, whatever the faders do. One called off inside its first four bars (the new track
 // pulled out again) is taken back at once: the old scene turns round in its exit.
 //
@@ -58,8 +63,8 @@ export interface Blend {
   free: boolean;
   /** The leading track: its chapter (null: nobody knows it); `gone`: its deck is off the air or stopped. */
   out: { chapter: Chapter | null; gone: boolean };
-  /** The new one: its chapter, the beats since that began, the beats it has played, and whether it stands at a four-bar line. */
-  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean };
+  /** The new one: its chapter, the beats since that began, the beats it has played, whether it stands at a four-bar line, and whether its deck is the tempo master. */
+  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean; master: boolean };
 }
 
 /**
@@ -71,7 +76,7 @@ export function passes(b: Blend): 'line' | 'drop' | null {
   if (!b.free) return null;
   if (b.in.chapter === 'drop' && b.in.beatsIn < 1 && (b.mixer || b.out.gone)) return 'drop';
   const told = b.out.chapter === null || b.out.chapter === 'outro';
-  return b.in.line && (b.out.gone || (told && (b.mixer || b.in.played >= BLEND_BEATS))) ? 'line' : null;
+  return b.in.line && (b.out.gone || (told && (b.in.master || (!b.mixer && b.in.played >= BLEND_BEATS)))) ? 'line' : null;
 }
 
 /**
@@ -494,7 +499,7 @@ export class Decks {
         const s = this.storyOf(next), l0 = this.storyOf(led, led.held ? led.pos : led.told); // where the decks are
         const played = (now - next.since) * next.bpm / 60;
         const ask = (line: boolean): 'line' | 'drop' | null => passes({ mixer, free, out: { chapter: this.ends(led) ? 'outro' : l0 && l0.chapter, gone },
-          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line } });
+          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line, master: next.master } });
         const how = ask(this.lined(next, gone ? now - led.onAt : 0));
         if (how) return to(this.take(next, a, show), how === 'drop');
         // A track held in a loop may never come to its line: then after as long as one is away

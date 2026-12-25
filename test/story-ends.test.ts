@@ -99,7 +99,7 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     assert.deepEqual(tos(b), ['horizon', 'sign']);
   } },
   { name: 'a cut of three seconds on its fader does not shut out the deck that came after it', from: OUTRO - 40, run: function (b) {
-    b.load(2, track('B'), { playing: true, onAir: true, ms: at(1) }); b.run(1);
+    b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(1) }); b.run(1);
     b.set(1, { onAir: false }); b.run(2.6);
     assert.equal(b.calls.length, 1, 'deck 2 is not at its line yet');
     b.set(1, { onAir: true }); b.beats(60);
@@ -183,14 +183,14 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     assert.deepEqual(tos(b), ['horizon']);
   } },
   { name: 'the lead passes two beats after the old track\'s phrase line, on the new one\'s: that is a phrase line too', from: OUTRO - 6, run: function (b) {
-    b.load(2, track('B'), { playing: true, onAir: true, ms: b.on[1].ms - at(OUTRO - 6) + at(24) });
+    b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: b.on[1].ms - at(OUTRO - 6) + at(24) });
     const lines: string[] = [];
     b.beats(12, function () { if (b.a.onPhrase) lines.push(b.lead!.analysis.title); });
     assert.deepEqual([tos(b), lines], [['horizon', 'sign'], ['A', 'B']]);
   } },
   // ---- The deck that waits for its line leaves
   { name: 'the waiting deck is pulled out and comes again later: at its line, not at once', from: OUTRO + 2, run: function (b) {
-    b.load(2, track('B'), { playing: true, onAir: true, ms: at(2) }); b.beats(6);
+    b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(2) }); b.beats(6);
     b.set(2, { onAir: false }); b.beats(14);
     b.set(2, { onAir: true, ms: at(5) }); b.beats(9);
     assert.equal(b.calls.length, 1, 'beat 14 is no line');
@@ -198,9 +198,9 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
     assert.deepEqual(tos(b), ['horizon', 'sign']);
   } },
   { name: 'another deck comes while one waits: it waits for a line of its own', from: OUTRO + 2, run: function (b) {
-    b.load(2, track('B'), { playing: true, onAir: true, ms: at(4) }); b.beats(2);
+    b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(4) }); b.beats(2);
     for (let i = 0; i < 6; i++) { b.beats(2); b.cue(2, 4); } // held in a loop with no line in it
-    b.load(3, track('C'), { playing: true, onAir: true, ms: at(2) }); b.beats(8);
+    b.load(3, track('C'), { playing: true, onAir: true, master: true, ms: at(2) }); b.beats(8);
     assert.equal(b.calls.length, 1, 'beat 10 is no line');
     b.beats(8);
     assert.deepEqual(tos(b), ['horizon', 'blackhole']);
@@ -224,11 +224,11 @@ const ROWS: { name: string; run: (b: Booth) => void; from?: number; known?: fals
   // ---- The keys win
   { name: 'a track that comes again has the scene a key gave it, also four bars later', from: OUTRO + 2, run: function (b) {
     b.scene = 'picked';
-    b.load(2, track('B'), { playing: true, onAir: true, ms: at(8) }); b.beats(20);
+    b.load(2, track('B'), { playing: true, onAir: true, master: true, ms: at(8) }); b.beats(20);
     b.set(1, { playing: false, onAir: false }); b.run(3);
     b.set(2, { ms: at(OUTRO + 2) }); b.beats(4);
     b.load(1, null, { playing: false, onAir: false }); b.run(0.3); b.data(1, track('A'));
-    b.set(1, { playing: true, onAir: true, ms: at(8) }); b.beats(60);
+    b.set(1, { playing: true, onAir: true, master: true, ms: at(8) }); b.beats(60);
     assert.deepEqual(tos(b), ['horizon', 'sign', 'picked']);
   } },
   { name: 'a key pressed before the track\'s data came: the key\'s scene stays', known: false, run: function (b) {
@@ -321,7 +321,7 @@ test('a deck whose data throws is given up until it loads again; the others go o
   b.run(5);
   assert.equal(b.lead!.analysis.title, 'A');
   b.run(1.5);
-  b.set(2, { onAir: true });
+  b.set(2, { onAir: true, master: true });
   b.beats(20);
   assert.equal(b.lead && b.lead.analysis.title, 'B', 'the sound one leads');
   b.run(3);

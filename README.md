@@ -39,8 +39,10 @@ When the page is opened from the deck bridge on the same Mac (`bridge/`: `http:/
 
 | | Which deck leads |
 | --- | --- |
-| a mixer is on the network | the deck whose story is on the screen, until that story is told. A second deck on the air takes the lead at its own next four-bar line once the leading track is in its outro, or the leading deck is off the air or stopped; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
-| no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the leading track is in its outro |
+| a mixer is on the network | the deck whose story is on the screen, until that story is told. A second deck on the air takes the lead at its own next four-bar line once the leading track is in its outro and the second deck is the tempo master (the DJ pressed MASTER on it, or the old deck stopped), or the leading deck is off the air or stopped; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
+| no mixer | the deck that plays. The next one takes over when it stops, or, while the leading track is in its outro, once the next is the tempo master or has played 128 beats |
+
+A show that comes in while its track is in its groove already has its intro all the same: 16 beats, or what is left to the track's next chapter if that is less. In any other chapter it comes in there.
 
 There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. Nothing off the air drives the screen: when the leading deck is off the air, stopped, or loads another track and no other deck is on, and when the bridge or the decks fall silent, the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet, or cannot be used (the console says so), plays by the microphone. A scene picked with a key stays until the next hand-over.
 
