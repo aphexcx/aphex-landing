@@ -367,7 +367,7 @@ test('Chamber: while two worlds are on screen, everything either of them draws a
     for (const o of group.children) {
       const m = material(o), end = m.fragmentShader.slice(m.fragmentShader.lastIndexOf('void main()'));
       assert.ok(m.uniforms.uSide === side, what + ': ' + o.type + ' ' + o.id + ' knows which side it is on');
-      assert.ok(/float seen = ofWorld\(q\);\s*drawn\(\);\s*if \(seen <= 0\.0\) discard;/.test(end) && /\bseen\b[^;]*;\s*\}$/.test(end.trim()), what + ': ' + o.type + ' ' + o.id + ' is drawn on its side alone, and comes as far as the gate has cleared');
+      assert.ok(/bool here = ofWorld\(q\);\s*drawn\(\);\s*if \(!here\) discard;/.test(end), what + ': ' + o.type + ' ' + o.id + ' is drawn on its side alone');
     }
   }
   // The world seen through the gate comes from nothing: on the first frame its light still covers all of it, at the end none
@@ -386,6 +386,53 @@ test('Chamber: while two worlds are on screen, everything either of them draws a
       } else if (!first) assert.ok(w.corSide.value === 0 && w.hallSide.value === 0, 'and then there is one world');
     } });
     assert.ok(!first && cleared < 0.001, from + ' to ' + to + ': clear at the end');
+  }
+});
+
+test('Chamber: all that is drawn in either world takes the same last steps, the gate\'s light, its rim, the exit\'s light and the dark, from the one place that has them', function () {
+  const c = new Chamber(), w = worlds(c);
+  const all: Array<[string, THREE.Object3D, boolean]> = [['the corridor', inside(c).corridor, false], ['the hall', inside(c).hall, false]];
+  for (const g of [w.corGroup, w.hallGroup]) for (const o of g.children) all.push([o.type + ' ' + o.id, o, material(o).blending !== THREE.NormalBlending]);
+  assert.ok(all.length >= 10);
+  for (const [what, o, adds] of all) {
+    const text = material(o).fragmentShader;
+    assert.ok(/vec3 lastSteps\(vec3 col, vec2 q\) \{\s*if \(uSide > 1\.5\) col = mix\(col, gateLight\(q, uGate\.z\), uGate\.y\) \+ gateRim\(q\) \* uGate\.w;\s*return mix\(col, floodCol\(\), flooded\(\)\) \* uBlack;\s*\}/.test(text), what + ' has the steps, in their order');
+    // what is left when the functions themselves are taken out: one call of them, and nothing of any step beside it
+    const own = text.replace(/\n(vec3|float) (flooded|floodCol|lastSteps|lastStepsOfLight)\([^)]*\) \{[\s\S]*?\n\}/g, '').replace(/uniform [^;]*;/g, '');
+    const calls = own.match(/\blastSteps(OfLight)?\(/g) || [];
+    assert.deepEqual(calls, [adds ? 'lastStepsOfLight(' : 'lastSteps('], what + (adds ? ' adds light: as much as the steps leave of it' : ' covers what is behind it: the steps go over it'));
+    const alone = /flooded\(|floodCol\(|\buBlack\b|uGate\.[yw]/.exec(own);
+    assert.ok(!alone, what + ' does a step of its own: ' + (alone ? own.slice(Math.max(0, alone.index - 60), alone.index + 60) : ''));
+    assert.ok(!/gl_FragColor\.rgb|gl_FragColor =/.test(own.slice(own.lastIndexOf('lastSteps')).replace(/^[^;]*;/, '')), what + ': they are the last');
+  }
+  // so the scene hands down no light that its exit has dimmed already: that would be dimmed twice
+  for (const chapter of ['groove', 'peak', 'outro'] as Chapter[]) {
+    const p = new Player(), q = new Player();
+    q.move = { own: true, moment: 'phrase', moveBeats: 8, exit: 0.7 } as Partial<Frame>;
+    for (const x of [p, q]) x.play(chapter, 6, { length: 64 });
+    assert.ok(n1(q.scene, 'uFlood') > 0.3);
+    for (const k of ['uSparkAmt', 'uDustAmt', 'uMoteAmt']) assert.ok(Math.abs(n1(p.scene, k) - n1(q.scene, k)) < 1e-9, chapter + ': ' + k + ' is ' + n1(q.scene, k) + ' in the exit, ' + n1(p.scene, k) + ' without it');
+  }
+});
+
+test('Chamber: a candle is mirrored where the picture is the hall\'s floor, and nowhere else', function () {
+  const p = new Player(), w = worlds(p.scene), { corridor, hall, logo } = inside(p.scene);
+  // each full picture says in its alpha how much of a floor a pixel is
+  assert.ok(/gl_FragColor = vec4\(lastSteps\(col, gq\), hit && m < 0\.5 \? 1\.0 : 0\.0\);/.test(material(hall).fragmentShader), 'the hall: its material 0 is the floor');
+  assert.ok(/gl_FragColor = vec4\(lastSteps\(col, q\), 0\.0\);/.test(material(corridor).fragmentShader), 'the corridor has no such floor');
+  const mirrored = w.hallGroup.children.filter(function (o) { const u = material(o).uniforms.uMirror; return !!u && u.value < 0; });
+  assert.equal(mirrored.length, 1);
+  const m = material(mirrored[0]);
+  assert.deepEqual([m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.CustomBlending, THREE.DstAlphaFactor, THREE.OneFactor, THREE.ZeroFactor, THREE.OneFactor], 'it adds as much light as the picture is floor, and leaves that as it is');
+  assert.ok(!m.depthTest && !m.depthWrite && !m.transparent);
+  for (const [from, to] of [['groove', 'outro'], ['outro', 'groove'], ['peak', 'outro']] as Array<[Chapter, Chapter]>) {
+    p.enter();
+    p.play(from, 12, { length: 32 });
+    p.play(to, 9, { length: 64, each: function () {
+      const at = mirrored[0].renderOrder;
+      assert.ok(at > hall.renderOrder && at > corridor.renderOrder, 'after both full pictures');
+      for (const o of w.hallGroup.children.concat(w.corGroup.children, logo)) if (o !== mirrored[0]) assert.ok(o.renderOrder > at, 'before ' + o.type + ' ' + o.id + ', whose alpha says something else');
+    } });
   }
 });
 

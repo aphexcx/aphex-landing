@@ -137,6 +137,7 @@ uniform vec3 uGateC;    // its middle, in view space
 uniform mat3 uGateR;    // view space to its own
 uniform vec4 uGate;     // 1 while a passage is under way, how much its own light still covers what is behind, its turn, its rim
 uniform vec3 uFrameCol;
+uniform float uSide;    // of what is being drawn: 0 its world is alone; 1 it lies around the gate; 2 it is seen through it
 bool gateHit(vec3 rdV, out vec2 q, out float tg) {
   vec3 o = uGateR * -uGateC, d = uGateR * rdV;
   q = vec2(0.0); tg = 1e4;
@@ -169,39 +170,48 @@ vec3 gateRim(vec2 q) {
   float a = abs(oc - 4.65);
   return (uFrameCol * 1.3 + 0.2) * (1.0 - smoothstep(0.0, 0.16, a)) + uFrameCol * exp(-a * 3.0) * 0.35;
 }
+// The last steps of all that is drawn in either world, in this order and only here: what is seen through the gate has the
+// gate's light over it and its rim before it; then comes the light of the scene's own exit, and then the dark
+vec3 lastSteps(vec3 col, vec2 q) {
+  if (uSide > 1.5) col = mix(col, gateLight(q, uGate.z), uGate.y) + gateRim(q) * uGate.w;
+  return mix(col, floodCol(), flooded()) * uBlack;
+}
+/** What only adds light to a picture that has had them adds as much as they leave of it. */
+vec3 lastStepsOfLight(vec3 light) {
+  return light * ((uSide > 1.5 ? 1.0 - uGate.y : 1.0) * (1.0 - flooded()) * uBlack);
+}
 `;
 
 // ---- The border: whatever stands in one of the two worlds asks the gate which side of it a pixel is on. The world that lies
-// around the gate is seen up to it, the one behind it only through it, and as far as the gate's own light has cleared ----
+// around the gate is seen up to it, the one behind it only through it ----
 const BORDER = /* glsl */ `
 uniform mat4 uInvProj;
 uniform vec2 uDepthAB;
-uniform float uSide; // 0: this world alone; 1: it lies around the gate; 2: it is seen through it
 vec3 pixelRay() {
   vec4 v = uInvProj * vec4(gl_FragCoord.xy / uRes * 2.0 - 1.0, 1.0, 1.0);
   return safeNorm(v.xyz / v.w);
 }
-/** How much of this pixel's thing is seen: 0 on the wrong side. q: where its ray meets the gate. */
-float ofWorld(out vec2 q) {
+/** Whether this pixel's thing is on its own side. q: where its ray meets the gate. */
+bool ofWorld(out vec2 q) {
   q = vec2(0.0);
-  if (uSide < 0.5) return 1.0;
+  if (uSide < 0.5) return true;
   vec3 r = pixelRay();
   float tg;
   bool through = gateHit(r, q, tg);
-  if (uSide > 1.5) return through ? 1.0 - uGate.y : 0.0;
+  if (uSide > 1.5) return through;
   float far = -uDepthAB.y / min(gl_FragCoord.z * 2.0 - 1.0 + uDepthAB.x, -1e-6) / min(r.z, -1e-3); // how far along its ray it is
-  return through && far > tg ? 0.0 : 1.0;
+  return !(through && far > tg);
 }
 `;
-/** Its own main() is drawn, then the border has its say: what adds light fades out, what covers goes into the gate's light. */
+/** Its own main() gives the thing as it is; then the border has its say, and it takes the last steps like the world it stands in. */
 function bordered(fragment: string, adds: boolean): string {
   return GLSL_COMMON + SHARED + FLOOD + GATE + BORDER + fragment.replace('void main()', 'void drawn()') + `
 void main() {
   vec2 q;
-  float seen = ofWorld(q);
+  bool here = ofWorld(q);
   drawn();
-  if (seen <= 0.0) discard;
-  ` + (adds ? 'gl_FragColor.rgb *= seen;' : 'if (seen < 1.0) gl_FragColor.rgb = mix(gateLight(q, uGate.z), gl_FragColor.rgb, seen);') + '\n}';
+  if (!here) discard;
+  gl_FragColor.rgb = ` + (adds ? 'lastStepsOfLight(gl_FragColor.rgb)' : 'lastSteps(gl_FragColor.rgb, q)') + ';\n}';
 }
 
 const QUAD_VS = /* glsl */ `
@@ -386,7 +396,6 @@ uniform float uHaze, uFloorGloss, uPix, uFlare, uLampStep;
 uniform vec2 uFR; // cos and sin of the frames' turn (spin + twist), once per frame
 uniform vec4 uTurn, uFree; // the door's four rings, from the middle out: how far each has turned, how far it is unlocked
 uniform vec2 uDepthAB;
-uniform float uSide; // 0: this world alone; 1: it lies around the gate; 2: it is seen through it
 varying vec3 vRay;
 
 // Distances to the two kinds of neon, for the glow in the haze
@@ -765,10 +774,8 @@ void main() {
     vec3 L = logoAlong(ro, rd, uLogoCor, uLogoCorRot, 1.0);
     if (L.z < t) col = col * behindLogo(ro, rd, uLogoCor, uLogoCorRot, t) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.03);
   }
-  if (uSide > 1.5) col = mix(col, gateLight(q, uGate.z), uGate.y) + gateRim(q) * uGate.w;
 
-  col = mix(col, floodCol(), flooded()) * uBlack;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(lastSteps(col, q), 0.0); // (its alpha: how much of the hall's floor a pixel is)
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
   gl_FragDepth = (hit || gate) ? clamp(nd * 0.5 + 0.5, 0.0, 1.0) : 1.0;
@@ -776,7 +783,7 @@ void main() {
 
 const HALL_FS = /* glsl */ `
 uniform vec2 uDepthAB;
-uniform float uSide, uPix, uAir, uCrack, uDance;
+uniform float uPix, uAir, uCrack, uDance;
 uniform vec4 uBeamO[14], uBeamD[14]; // the narrow beams: where each begins and its light; where it goes and how far
 uniform vec3 uBeamC[14];
 uniform float uBang;                 // the drop's one flash: 1 on its first beat, gone within the second
@@ -1066,7 +1073,6 @@ void main() {
     vec3 L = logoAlong(ro, rd, uLogoHall, uLogoHallRot, 1.0);
     if (L.z < t) col = col * behindLogo(ro, rd, uLogoHall, uLogoHallRot, t) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.02);
   }
-  if (uSide > 1.5) col = mix(col, gateLight(gq, uGate.z), uGate.y) + gateRim(gq) * uGate.w;
   // The bang: a burst of light behind the logo; what stands before it (the letters, the stones, the crowd) is dark on it
   if (uBang > 0.004) {
     vec3 c = safeNorm(uLogoHall - ro);
@@ -1077,8 +1083,7 @@ void main() {
     col += mix(uColCol, vec3(1.0), 0.5) * uBang * (1.5 * exp(-e.x * e.x * 7.0) * smoothstep(-0.62, -0.1, e.y) + 0.55 * exp(-r * r * 3.0) + 0.42 * rays * exp(-r * 1.5));
   }
 
-  col = mix(col, floodCol(), flooded()) * uBlack;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(lastSteps(col, gq), hit && m < 0.5 ? 1.0 : 0.0); // its alpha: how much of the floor a pixel is, for the candles' reflections
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
   gl_FragDepth = hit && !isSky ? clamp(nd * 0.5 + 0.5, 0.0, 1.0) : 1.0;
@@ -1282,7 +1287,7 @@ void main() {
   vec3 col = vec3(0.09 + 0.06 * vTone) * lit * 1.4;
   col += uGA * uHot * (0.05 + 0.95 * fresnel(safeNorm(vP), nV, 3.0)) * 1.1; // still glowing along its edges
   col = mix(uHazeCol * 0.02, col, exp(min(vP.z, 0.0) * 0.012));
-  gl_FragColor = vec4(mix(col, floodCol(), flooded()) * uBlack, 1.0);
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 // The neon rings: in the hall they hang over the nave like crowns of light; after the drop they spin round the logo
@@ -1305,7 +1310,7 @@ varying vec3 vP;
 void main() {
   float corner = pow(clamp(0.5 + 0.5 * cos(vA * 8.0), 0.0, 1.0), 24.0);
   vec3 c = (vGlow.rgb * (1.1 + 1.4 * corner) + 0.18 + 0.5 * corner) * vGlow.a * smoothstep(1.0, 7.0, -vP.z);
-  gl_FragColor = vec4(c * exp(min(vP.z, 0.0) * 0.012) * (1.0 - flooded()) * uBlack, 1.0);
+  gl_FragColor = vec4(c * exp(min(vP.z, 0.0) * 0.012), 1.0);
 }`;
 
 // Candles: small lights that rise through the hall and out under the sky
@@ -1332,20 +1337,8 @@ void main() {
 }`;
 const CANDLE_FS = /* glsl */ `
 uniform vec3 uFlame;
-uniform float uMirror;
 varying vec2 vC;
 varying vec4 vCol;
-/** 1 where this pixel's ray comes to the floor of the hall with no pillar before it. */
-float onFloor() {
-  vec3 r = uHallRot * pixelRay(), o = uHallPos;
-  if (r.y > -1e-3) return 0.0;
-  float t = o.y / -r.y, clear = step(abs(o.x + r.x * t), WX);
-  for (int i = 0; i < 2; i++) {
-    float tp = ((i == 0 ? -PX : PX) - o.x) / (abs(r.x) < 1e-4 ? 1e-4 : r.x);
-    if (tp > 0.0 && tp < t) clear *= step(1.15, abs(mod(o.z + r.z * tp - uHScroll + 0.5 * BAY, BAY) - 0.5 * BAY));
-  }
-  return clear;
-}
 void main() {
   // the wax below, lit from its own flame; the flame, a drop of light; and its glow
   // (a small quad in the page's 4-sample target reads vC far outside -1..1: held there, or the exp below runs away)
@@ -1357,8 +1350,7 @@ void main() {
   float glow = exp(-dot(f, f) * 9.0) * 0.16 + exp(-dot(f, f) * 60.0) * 0.3;
   vec3 c = uFlame * (glow + wax * (0.10 + 0.55 * exp(min(p.y + 0.07, 0.0) * 9.0))) + mix(uFlame, vec3(1.0), 0.6) * flame * 2.2;
   float edge = smoothstep(1.0, 0.7, max(abs(p.x), abs(p.y)));
-  if (uMirror < 0.0) c *= onFloor();
-  gl_FragColor = vec4(c * vCol.a * edge * (1.0 - flooded()) * uBlack, 1.0);
+  gl_FragColor = vec4(c * vCol.a * edge, 1.0);
 }`;
 
 // The crowd: people on the floor after the drop, dark against the light, each jumping with the beat and landing on it
@@ -1431,7 +1423,7 @@ void main() {
   vec3 col = vRim * (0.012 + 0.34 * rim * smoothstep(4.0, 16.0, vFar)) + uHazeCol * 0.006;
   col = mix(uHazeCol * 0.02, col, exp(-max(vFar, 0.0) * 0.016));
   col += uFlame * fl * 2.4 + uFlame * vWho.y * exp(-dot(q, q) * 14.0) * 0.18 * solid;
-  gl_FragColor = vec4(mix(col, floodCol(), flooded()) * uBlack, a);
+  gl_FragColor = vec4(col, a);
 }`;
 
 // ---- The windows, painted once ----
@@ -1679,8 +1671,8 @@ interface Now {
   /** The music's beat since its last downbeat (a drop begins it anew); and the scene's own count, on that beat and bar, which a loop on the deck does not take back. */
   beat: number; run: number; since: number; phase: number; bar: number; variant: number;
   fresh: boolean; bang: boolean;
-  /** How far it has fallen into the light of its own exit or entrance, and how much of what glows is seen. */
-  fk: number; seen: number;
+  /** How far it has fallen into the light of its own exit or entrance. */
+  fk: number;
   /** How much of the hall is on screen (0 the corridor alone, 1 the hall alone). */
   share: number;
 }
@@ -1851,7 +1843,7 @@ export class Chamber implements Scene {
     // GLSL_COMMON + SHARED and its own main)
     const put = (parent: THREE.Group, o: THREE.Mesh | THREE.Points): void => {
       const m = o.material as THREE.ShaderMaterial;
-      m.fragmentShader = bordered(m.fragmentShader, m.blending === THREE.AdditiveBlending);
+      m.fragmentShader = bordered(m.fragmentShader, m.blending !== THREE.NormalBlending);
       m.uniforms = Object.assign({}, m.uniforms, { uSide: parent === this.hallGroup ? this.hallSide : this.corSide });
       o.frustumCulled = false;
       parent.add(o);
@@ -1901,13 +1893,17 @@ export class Chamber implements Scene {
     }));
     put(this.hallGroup, this.crowd);
 
-    // The candles, and their reflections: those are laid on the floor before anything that stands on it is drawn
+    // The candles, and their reflections: those are laid on what the two full pictures say is floor, before anything that
+    // stands on it is drawn
+    const onFloor: THREE.ShaderMaterialParameters = {
+      depthTest: false, transparent: false, // (not transparent: drawn with the solid things, in their order)
+      blending: THREE.CustomBlending, blendSrc: THREE.DstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    };
     const cg = quads([-1, -1, 1, -1, 1, 1, -1, 1], CANDLES);
     for (const mirror of [1, -1]) {
-      const m = new THREE.Mesh(cg, light(H + CANDLE_VS, HALL_LIB + CANDLE_FS, {
-        side: THREE.DoubleSide, depthTest: mirror > 0, transparent: mirror > 0, // (not transparent: drawn with the solid things, in their order)
-        uniforms: Object.assign({}, all, { uMirror: { value: mirror } }),
-      }));
+      const m = new THREE.Mesh(cg, light(H + CANDLE_VS, CANDLE_FS, Object.assign({
+        side: THREE.DoubleSide, uniforms: Object.assign({}, all, { uMirror: { value: mirror } }),
+      }, mirror < 0 ? onFloor : {})));
       m.renderOrder = mirror > 0 ? 0 : -1;
       put(this.hallGroup, m);
       this.candles.push(m);
@@ -2007,7 +2003,7 @@ export class Chamber implements Scene {
     u.uSweep.value = -2.2 + bar * 4.4;
 
     const n: Now = { c, p, into, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, fresh, bang, fk,
-      seen: (1 - u.uFlood.value) * u.uBlack.value, share: hallShare };
+      share: hallShare };
     this.colours(f, n);
     this.moveCorridor(n);
     this.moveHall(n);
@@ -2116,7 +2112,7 @@ export class Chamber implements Scene {
     this.sparkZ = (this.sparkZ + gone * 1.2 + dt * (0.6 + 1.2 * inten)) % 600;
     u.uSparkZ.value = this.sparkZ;
     u.uStreak.value = 0.25 + Math.min(3, gone / Math.max(dt, 1e-3) * 0.06) * inten + 1.2 * this.kickE;
-    const air = n.seen * (0.10 + 0.9 * wide);
+    const air = 0.10 + 0.9 * wide;
     u.uSparkAmt.value = (0.25 + 0.75 * inten) * (0.8 + 0.8 * this.kickE) * air;
     u.uDustAmt.value = air;
     u.uHigh2.value = clamp(0.3 + n.high, 0, 1.5);
@@ -2204,7 +2200,7 @@ export class Chamber implements Scene {
     u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 3200);
     // The page's colour split tears thin lights apart: a little of it, all of it only as the drop hits
     this.split = mix(mix(0.3, 0.12, clamp(L.candle, 0, 1) * n.share), 1, Math.exp(-hit * 1.6));
-    u.uMoteAmt.value = n.seen * (0.75 + 0.5 * n.pulse);
+    u.uMoteAmt.value = 0.75 + 0.5 * n.pulse;
   }
 
   /** The two cameras (the page's own stands still, and each world moves round it), the gate between the worlds, and the logo. */
