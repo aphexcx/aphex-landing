@@ -39,7 +39,7 @@ export function groundAt(x: number, z: number): number {
   return (t < 1 ? LAKE * Math.pow(t, 1.6) : LAKE - (t - 1) * s * 0.13) + k * (0.06 * Math.sin(x * 0.60 + z * 0.35) + 0.04 * Math.sin(x * 1.10 - z * 0.80 + 2.0));
 }
 /** Where the tree stands. */
-export const TREE = [4.3, -14.0];
+export const TREE = [7.0, -16.0];
 
 /** What every shader outside knows: the ground, the wind, the light. Goes after GLSL_COMMON and WORLD. */
 export const LIT = /* glsl */ `

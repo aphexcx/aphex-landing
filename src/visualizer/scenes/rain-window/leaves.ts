@@ -67,7 +67,7 @@ vec3 leafLit(vec3 base, float vein, vec3 n, float upper, vec3 v, float ao, float
   float l = max(lum(base), 0.02), ns = dot(n, s), nv = clamp(dot(n, v), 0.02, 1.0);
   base = mix(base, uLand / max(lum(uLand), 0.02) * l, 0.22);
   vec3 off = mix(mix(base, vec3(l) * vec3(0.96, 1.06, 0.84), 0.4) * 1.2, base, upper) * mix(1.0, 0.70, wet);
-  vec3 thru = base / l * vec3(0.90, 1.04, 0.45) * mix(0.15, 0.24, clamp(l * 5.0, 0.0, 1.0)) * (1.0 - 0.6 * vein) * mix(1.0, 0.8, wet);
+  vec3 thru = base / l * vec3(0.90, 1.04, 0.45) * mix(0.135, 0.205, clamp(l * 5.0, 0.0, 1.0)) * (1.0 - 0.6 * vein) * mix(1.0, 0.8, wet);
   vec3 col = off * (skyLight(n) * ao + S * sun * max(ns, 0.0));
   col += thru * (S * sun * (max(-ns, 0.0) + 0.45 * pow(max(dot(-v, s), 0.0), 8.0)) + skyLight(-n) * 0.42 * ao);
   float rough = mix(mix(0.62, 0.40, upper) + 0.2 * vein, 0.20, 0.8 * wet), f = 0.04 + 0.96 * pow(1.0 - nv, 5.0), a = rough * rough;
@@ -306,12 +306,20 @@ export class Leaves implements Part {
   private slap(): void {
     const s = this.slaps.find(function (q) { return !q.state; });
     if (!s) return;
-    const r = ++this.slapped, h = function (k: number): number { return hash(r * 3.37 + k * 1.71 + 0.3); };
-    // never on the word, on a post or on the bar: beside it, in a casement, or under it
-    const where = h(1), side = h(2) < 0.5 ? -1 : 1;
-    if (where < 0.5) { s.x = side * lerp(3.05, POST - 0.75, h(3)); s.y = lerp(-0.6, 2.3, h(4)); }
-    else if (where < 0.75) { s.x = side * lerp(POST + 0.8, 7.6, h(3)); s.y = lerp(-1.0, 2.3, h(4)); }
-    else { s.x = lerp(-3.2, 3.2, h(3)); s.y = lerp(-2.4, -1.4, h(4)); }
+    let r = 0;
+    const h = function (k: number): number { return hash(r * 3.37 + k * 1.71 + 0.3); };
+    for (let tries = 0; tries < 5; tries++) {
+      r = ++this.slapped;
+      // never on the word, on a post or on the bar: beside it, in a casement, or under it
+      const where = h(1), side = h(2) < 0.5 ? -1 : 1;
+      if (where < 0.5) { s.x = side * lerp(3.05, POST - 0.75, h(3)); s.y = lerp(-0.6, 2.3, h(4)); }
+      else if (where < 0.75) { s.x = side * lerp(POST + 0.8, 7.6, h(3)); s.y = lerp(-1.0, 2.3, h(4)); }
+      else { s.x = lerp(-3.2, 3.2, h(3)); s.y = lerp(-2.4, -1.4, h(4)); }
+      // and not where one hangs already, nor in the way one slides
+      let free = true;
+      for (const q of this.slaps) if (q !== s && q.state && Math.abs(q.x - s.x) < 1.5 && Math.abs(q.y - s.y) < 2.6) free = false;
+      if (free) break;
+    }
     s.seed = r * 7.7; s.state = 1; s.t = 0; s.off = 7; s.turn = 6.28 * h(5); s.long = lerp(0.95, 1.4, h(6)); s.kind = (1 + Math.floor(h(7) * (SHAPES - 0.01))) * (h(8) < 0.4 ? -1 : 1);
     s.stays = 3.5 + 5 * h(9); s.next = 0.7 + h(10); s.from = s.to = s.y; s.slip = 1; s.axis = 6.28 * h(11);
     this.since = 0;

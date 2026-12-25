@@ -93,7 +93,7 @@ void main() {
   // what the sun does not reach straight it reaches through other leaves, and each of them makes it greener
   float sun = shadeAt(vP) * mix(0.35, 1.0, vK.y);
   vec3 col = leafLit(base, 0.35 * smoothstep(0.13, 0.22, lum(c.rgb)), up > 0.5 ? n : -n, up, v, 0.22 + 0.78 * vK.z, sun, uGust.w);
-  col += base * vec3(0.85, 1.15, 0.30) * uSunC * uSunAt.z * 1.3 * vK.y * (0.4 + 0.6 * vK.z);
+  col += base * vec3(0.85, 1.15, 0.30) * uSunC * uSunAt.z * 1.05 * vK.y * (0.4 + 0.6 * vK.z);
   gl_FragColor = vec4(hazed(col, vP), a);
 }`;
 const SHADE_FS = 'void main() { gl_FragColor = vec4(1.0); }';
@@ -127,10 +127,10 @@ void main() {
     // a board that has hung out in all weathers: gray, its grain open, a dark ring where each rope goes through
     vec3 o = texture2D(uOak, vec2(vT.y * 1.6 + 0.31, vT.x * 1.1 + 0.4)).rgb; float l = lum(o), crack = smoothstep(0.62, 0.70, vnoise(vec2(vT.y * 140.0, vT.x * 5.0)));
     base = mix(vec3(l) * vec3(1.0, 0.97, 0.90), o, 0.30) * (0.75 + 0.5 * vnoise(vec2(vT.y * 260.0, vT.x * 9.0))) * (1.0 - 0.6 * crack) * 1.15;
-    base *= mix(1.15, 0.8, smoothstep(0.05, 0.24, abs(vT.x))); base *= 0.35 + 0.65 * smoothstep(0.018, 0.034, length(vec2(abs(vT.x) - 0.22, vT.y)));
+    base *= mix(1.15, 0.8, smoothstep(0.05, 0.24, abs(vT.x))); base *= 0.35 + 0.65 * smoothstep(0.027, 0.046, length(vec2(abs(vT.x) - 0.25, vT.y)));
   } else {
     // three strands laid round each other
-    float s = fract(vT.x * 1.5 + vT.y * 13.0), k = abs(s * 2.0 - 1.0);
+    float s = fract(vT.x * 1.5 + vT.y * 9.0), k = abs(s * 2.0 - 1.0);
     base = vec3(0.34, 0.265, 0.165) * (0.75 + 0.5 * vnoise(vT * vec2(18.0, 420.0))) * (vKind > 1.5 ? 1.35 : 1.0);
     ao *= vKind > 1.5 ? 1.0 : 1.0 - 0.65 * smoothstep(0.55, 1.0, k);
   }
@@ -185,7 +185,8 @@ export class Tree implements Part {
     if (n.cut) { this.swung = want; this.lean = wind; }
     this.swung += (want - this.swung) * k; this.lean += (wind - this.lean) * k;
     const w = TAU * mod(n.f.audio.beatPos / 8, 1), T = n.clock, S = this.uSwing.value;
-    S.set(this.swung * Math.sin(w), -(0.010 + 0.075 * this.lean + (0.008 + 0.030 * this.lean) * Math.sin(T * 0.83) + 0.012 * Math.sin(w * 0.5)), (0.10 + 0.30 * this.lean) * Math.sin(T * 0.61 + 0.6 * Math.sin(T * 0.37)), 0.05 + 0.35 * this.swung * (1 + Math.cos(2 * w)));
+    // (it swings mostly towards us and away; what the room sees of it is how it goes from side to side with that, a long oval)
+    S.set(this.swung * Math.sin(w), -(0.010 + 0.075 * this.lean + (0.008 + 0.030 * this.lean) * Math.sin(T * 0.83)) + 0.62 * this.swung * Math.sin(w + 0.9), (0.10 + 0.30 * this.lean) * Math.sin(T * 0.61 + 0.6 * Math.sin(T * 0.37)), 0.05 + 0.35 * this.swung * (1 + Math.cos(2 * w)));
   }
 }
 

@@ -20,7 +20,7 @@ import { GLASS, GlassUniforms } from './glass';
 /** THE SHOT, in metres outside. Move the camera and the two as you like; keep the way from it to them within some 12 degrees of level and the sun before them (their light was made for that). */
 export const SHOT = {
   /** Where the photographer stands (x, z), and how high over the ground there the camera is. */
-  eye: [-0.9, -9.6], high: 1.5,
+  eye: [1.0, -10.6], high: 1.5,
   /** Where the two stand (x, z), and on what height: null is the ground there, a number a deck's (the pier). */
   two: [1.35, -15.0], on: null as number | null,
   /** What the middle of the picture looks at: this far to the left of the two (m, across the view), this high over their feet. */
