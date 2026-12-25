@@ -1,28 +1,28 @@
-// What the storm carries round with it up there: leaves off the tree, splinters of the window. (The rain is rain.ts's.)
+// What the storm carries: leaves off the tree, splinters of the window. (The rain is rain.ts's.)
 
 import * as THREE from 'three';
 import { hash, Kit, mat, mesh, Now, OVER, Part, quads } from './contract';
 import { LEAF_AT, LEAF_LIT, LEAF_NEAR, leafSheet, leafUniforms } from './leaves';
 
-// The storm turns round its eye, before us (sky.ts, STORM): so do they, from left to right on our side of it and back again
-// far behind it, the inner ones faster, and they climb. In metres from the camera, but the way the world lies: we sway, they
-// do not. While a picture is taken they go on: each is drawn BLUR times along the way it goes in that time, thinner by as much.
+// We fly through them (RainWindow.fly): they come at us out of the depth, turning slowly about the way we go, and are past. In
+// metres from the camera, but the way the world lies: we sway, they do not. While a picture is taken they go on: each is drawn
+// BLUR times along the way it goes in that time, thinner by as much.
 const BLUR = 13;
 const WHIRL_WAY = /* glsl */ `
 #define BLUR ${BLUR}
-uniform vec3 uWhirl;   // how much, the way flown, how far it has turned (both go with the beat)
-uniform float uOpen;   // how much further it turns while a picture is taken
+uniform vec3 uWhirl;   // how much of it, how far it has come at us (m; with the beat), how steeply we climb
+uniform float uOpen;   // how much further it comes while a picture is taken
+#define DEEP 36.0
 float whirlFar, whirlSeen;
-/** Where the one with these four numbers is when the storm has turned by \`turn\`. */
-vec3 whirlAt(vec4 r, float turn) {
+/** Where the one with these four numbers is when they have come so far. */
+vec3 whirlAt(vec4 r, float way) {
   // most fly in gusts, close together; a few alone
-  float gang = floor(r.w * 13.0) / 13.0, alone_ = step(0.72, fract(r.w * 13.0)), far = mix(6.0 + 11.0 * hash11(gang * 91.0 + 3.0), 3.0 + 16.0 * r.y, alone_) + 5.0 * (r.y - 0.5);
-  float a = 6.2832 * (alone_ > 0.5 ? r.x : gang * 3.0 + 0.16 * (r.x - 0.5) + 0.05 * r.z) - turn * 34.0 / (far + 3.5), up = fract(r.z + 0.05 * turn * (1.0 + r.y));
-  far += 1.1 * sin(a * 3.0 + r.x * 40.0) + 0.5 * sin(a * 7.0 + r.z * 50.0);
-  vec3 c = vec3(3.0 + far * cos(a), 0.0, -13.0 + far * sin(a));
-  c.y = mix(-9.0, 10.0, up) + 0.20 * c.x + 0.7 * sin(a * 5.0 + r.y * 30.0) + 0.35 * sin(a * 13.0 + r.w * 60.0);
-  whirlSeen = smoothstep(0.0, 0.06, up) * smoothstep(1.0, 0.94, up) * step(fract(r.y * 7.3 + r.x) * 0.98, uWhirl.x);
-  return c;
+  float gang = floor(r.w * 13.0) / 13.0, alone_ = step(0.72, fract(r.w * 13.0)), h = hash11(gang * 91.0 + 3.0);
+  float on = fract(mix(gang * 5.3 + 0.16 * (r.x - 0.5), r.x, alone_) + way / DEEP * mix(0.80 + 0.35 * h, 0.75 + 0.5 * r.z, alone_)), z = -DEEP * (1.0 - on) + 1.0;
+  float far = mix(2.2 + 7.5 * h, 1.3 + 11.0 * r.y, alone_) + 3.4 * (r.y - 0.5) * (1.0 - alone_), a = 6.2832 * mix(gang * 3.0 + 0.26 * (r.z - 0.5), r.z, alone_) - 0.045 * z;
+  far = max(far + 0.5 * sin(z * 0.7 + r.x * 40.0), 0.9);
+  whirlSeen = smoothstep(0.0, 0.10, on) * step(fract(r.y * 7.3 + r.x) * 0.98, uWhirl.x);
+  return vec3(far * cos(a), 0.72 * far * sin(a) - uWhirl.z * z + 0.25 * sin(z * 1.3 + r.w * 60.0), z);
 }
 vec3 fromCamera(vec3 c) { return vec3(dot(c, uCamR), dot(c, uCamU), -dot(c, uCamF)); }
 /** How much of the light each of its pictures takes, so that all of them together are as thick as it is there on the whole. */
@@ -36,10 +36,10 @@ varying vec2 vP; varying vec3 vK; varying float vR;
 void main() {
   float at = uWhirl.z + uOpen * (float(gl_InstanceID % BLUR) + 0.5) / float(BLUR), size = mix(0.02, 0.075, aRnd.y * aRnd.y);
   vec3 c = fromCamera(whirlAt(aRnd, at)); whirlFar = -c.z;
-  float turn = at * (40.0 + 90.0 * aRnd.x) + aRnd.z * 40.0;
+  float turn = at * (0.30 + 0.70 * aRnd.x) + aRnd.z * 40.0;
   vec3 v = vec3(cos(turn), sin(turn), 0.0) * position.x + vec3(-sin(turn), cos(turn), 0.0) * position.y * (0.10 + 0.9 * abs(sin(turn * 0.7)));
   vR = aRnd.z; vP = position.xy;
-  vK = vec3(staysAt(aRnd, 2.0 * size), whirlSeen * smoothstep(1.0, 2.0, whirlFar) * smoothstep(30.0, 18.0, whirlFar), abs(sin(turn * 1.3)));
+  vK = vec3(staysAt(aRnd, 2.0 * size), whirlSeen * smoothstep(1.0, 2.0, whirlFar) * smoothstep(26.0, 14.0, whirlFar), abs(sin(turn * 1.3)));
   gl_Position = vK.y > 0.002 ? projectionMatrix * vec4(c + v * size, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const WHIRL_FS = /* glsl */ `
@@ -68,7 +68,7 @@ void main() {
   vec3 c = whirlAt(aRnd, at), q, n; vec2 t; int k = int(fract(aRnd.w * 57.0) * 14.99); leafAt(k, position.xy, q, n, t);
 
   q -= vec3(0.0, 0.45, 0.0);
-  float turn = at * (24.0 + 50.0 * aRnd.y) + aRnd.z * 40.0, over = at * (9.0 + 22.0 * fract(aRnd.z * 9.0)) + aRnd.x * 30.0;
+  float turn = at * (0.18 + 0.38 * aRnd.y) + aRnd.z * 40.0, over = at * (0.07 + 0.17 * fract(aRnd.z * 9.0)) + aRnd.x * 30.0;
   vec3 axis = unit(vec3(sin(aRnd.z * 60.0), cos(aRnd.y * 70.0), sin(aRnd.x * 80.0) + 0.02));
   const vec3 LONG = vec3(0.0, 1.0, 0.0);
   q = spun(spun(q, LONG, turn), axis, over); n = spun(spun(n, LONG, turn), axis, over);
@@ -79,7 +79,7 @@ void main() {
   float soft = 0.030 * max(1.0 / max(whirlFar, 0.5) - 1.0 / 8.0, 0.0) / size * whirlFar;
   float stays = staysAt(aRnd, 0.6 * size);
   vE = vec3(position.x, position.y * 2.0 - 1.0, clamp(max(soft, 0.9 * (0.6 / stays - 0.6) / float(BLUR)), 0.0, 0.30));   // (nor sharper than the steps between its pictures: no vein is seen seven times)
-  vK = vec4(whirlSeen * smoothstep(0.7, 1.5, whirlFar), stays, fract(aRnd.w * 91.0), whirlFar);
+  vK = vec4(whirlSeen * smoothstep(0.7, 1.5, whirlFar) * smoothstep(15.0, 7.0, whirlFar), stays, fract(aRnd.w * 91.0), whirlFar);
   gl_Position = vK.x > 0.002 ? projectionMatrix * vec4(vC, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const WHIRL_LEAF_FS = /* glsl */ `
@@ -106,14 +106,14 @@ void main() {
   a = shareOf(a, vK.y) * vK.x;
   gl_FragColor = vec4(col * a * (1.0 - uVeil.y), a);
 }`;
-const SPLINTERS = 420, LEAVES = 1500;
-/** How long the shutter stands open (s), and how far the storm may turn in it at the most. */
-const SHUTTER = 1 / 40, MOST = 0.02;
+const SPLINTERS = 420, LEAVES = 700;
+/** How long the shutter stands open (s), and how far they may come in it at the most (m). */
+const SHUTTER = 1 / 40, MOST = 1.4;
 
 export class Air implements Part {
   uWhirl = { value: new THREE.Vector3() };
   private uOpen = { value: 0 };
-  private was = 0;           // how far it had turned on the frame before
+  private was = 0;           // how far they had come on the frame before
   whirl = new THREE.Group();
   room: THREE.Object3D[];
   constructor(kit: Kit) {
@@ -132,8 +132,8 @@ export class Air implements Part {
   enter(): void { this.was = 0; this.uOpen.value = 0; }
   update(n: Now): void {
     this.whirl.visible = n.look.whirl * n.look.aloft > 0.01;
-    const turned = this.uWhirl.value.z;
-    if (n.dt > 0) this.uOpen.value = Math.max(0, Math.min(MOST, (turned - this.was) / n.dt * SHUTTER));
-    this.was = turned;
+    const way = this.uWhirl.value.y;
+    if (n.dt > 0) this.uOpen.value = Math.max(0, Math.min(MOST, (way - this.was) / n.dt * SHUTTER));
+    this.was = way;
   }
 }
