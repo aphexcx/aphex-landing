@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LOAD_WAIT, WarmGpu, Warmup } from '../src/visualizer/warmup';
 import { Scene } from '../src/visualizer/scene';
+import { RainWindow } from '../src/visualizer/scenes/rain-window';
 import { Stock } from '../src/visualizer/scenes/rain-window/stock';
 
 const FROM = '/live/rain-window/';
@@ -157,7 +158,7 @@ test('the files: what the page fetches with: whole, with its kind, and taken bac
   } finally { g.fetch = was; delete b.createImageBitmap; }
 });
 
-test('the files and the warm-up: the round lets a hung scene go at LOAD_WAIT, the console names the file, and what comes after that changes nothing', async function () {
+test('the files and the warm-up: the round lets a hung scene go when LOAD_WAIT is over, the console names the file, and what comes after that changes nothing', async function () {
   const said: string[] = [], was = console.error;
   console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
   try {
@@ -168,8 +169,8 @@ test('the files and the warm-up: the round lets a hung scene go at LOAD_WAIT, th
       };
       const s = { name: 'Window', kind: 'both', scene: null, camera: null, bloom: 1, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ },
         load: function () { return p.stock.load(get); } } as unknown as Scene;
-      const w = new Warmup({ scenes: [s] });
-      const gpu: WarmGpu = { compile: function () { /* */ }, compiled: function () { return true; }, draw: function () { return true; }, shared: function () { /* */ }, drop: function (x) { drops.push(x.name); } };
+      const broken = new Map<Scene, string>(), w = new Warmup({ scenes: [s], broken });
+      const gpu: WarmGpu = { compile: function () { /* */ }, compiled: function () { return true; }, draw: function () { return true; }, shared: function () { /* */ }, drop: function (x, why) { drops.push(x.name); broken.set(x, why); } };
       let t = 0.4; // the page's first frame comes a little after the files are asked for
       w.step(t, gpu);
       await p.run(LOAD_WAIT, function () { t++; w.step(t, gpu); });
@@ -182,4 +183,57 @@ test('the files and the warm-up: the round lets a hung scene go at LOAD_WAIT, th
       assert.equal(p.has('b.webp'), false);
     });
   } finally { console.error = was; }
+});
+
+// The minute is over: a frame of the page may come before the timer that says so, or after it, and a picture may be read
+// in between. Whichever comes first, the scene is whole and plays, or it is out, the console names the file, and nothing
+// is put in any more.
+for (const first of ['the frame', 'the timer'] as const) for (const read of ['before the timer', 'after it', 'never'] as const) {
+  test('the files and the warm-up: at the end of the minute ' + first + ' comes first, and a picture is read ' + read, async function () {
+    const said: string[] = [], was = console.error, reads: Array<() => void> = [];
+    console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
+    try {
+      await played(['a.webp'], async function (p) {
+        const broken = new Map<Scene, string>();
+        const s = { name: 'Window', kind: 'both', scene: null, camera: null, bloom: 1, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ },
+          load: function () { return p.stock.load(function () { return Promise.resolve(new Blob(['x'])); }); } } as unknown as Scene;
+        const w = new Warmup({ scenes: [s], broken });
+        const gpu: WarmGpu = { compile: function () { /* */ }, compiled: function () { return true; }, draw: function () { return true; }, shared: function () { /* */ }, drop: function (x, why) { assert.equal(p.has('a.webp'), false); broken.set(x, why); } };
+        const frame = async function (t: number): Promise<void> { w.step(t, gpu); await settle(); };
+        const readNow = async function (): Promise<void> { reads.forEach(function (go) { go(); }); await settle(); };
+        await frame(0);
+        await p.run(LOAD_WAIT - 1);
+        await frame(LOAD_WAIT - 1);
+        if (first === 'the frame') { await frame(LOAD_WAIT + 0.01); await frame(LOAD_WAIT + 0.02); }
+        if (read === 'before the timer') await readNow();
+        await p.run(1);
+        for (let i = 3; i < 8; i++) await frame(LOAD_WAIT + i / 100);
+        if (read === 'after it') await readNow();
+        await p.run(5);
+        assert.ok(w.done);
+        if (broken.size) {
+          assert.equal(p.has('a.webp'), false, 'out: nothing of it is put in');
+          assert.ok(said.some(function (l) { return l.includes('Window') && l.includes(FROM + 'a.webp'); }), 'and the console names the file: ' + said.join('\n'));
+        } else assert.ok(p.has('a.webp') && w.ready === 1, 'it plays: it is whole');
+        assert.equal(broken.size, read === 'before the timer' ? 0 : 1);
+      }, function () { return new Promise(function (yes) { reads.push(function () { yes({ width: 1, height: 1 }); }); }); });
+    } finally { console.error = was; }
+  });
+}
+
+test('the files: Rain Window\'s load() ends by itself within LOAD_WAIT when no request is ever answered (the round has no clock of its own for it)', async function () {
+  const g = globalThis as unknown as { fetch: unknown }, was = g.fetch;
+  g.fetch = function () { return new Promise(function () { /* never */ }); };
+  const s = new RainWindow(), files = (s as unknown as { stock: Stock }).stock.files;
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  try {
+    let why = '';
+    s.load().then(function () { why = 'in'; }, function (e: Error) { why = e.message; });
+    for (let i = 0; i < LOAD_WAIT - 1; i++) { mock.timers.tick(1000); await settle(); }
+    assert.equal(why, '');
+    mock.timers.tick(1000);
+    await settle();
+    assert.ok(files.length > 10);
+    files.forEach(function (f) { assert.ok(why.includes(FROM + f), f + ' is named'); });
+  } finally { mock.timers.reset(); g.fetch = was; }
 });

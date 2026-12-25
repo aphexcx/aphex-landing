@@ -202,7 +202,7 @@ interface Stage {
   // A page that a recovery reload opened goes straight to the show
   let mode: Mode = takeRecovery(store) ? 'show' : 'setup';
   let asked = false; // a click or key asked for the show: it starts once the scenes are ready
-  function startShow(now: boolean): void { // now: by this click; else by one that waited for the scenes
+  function startShow(now: boolean): void { // now: by this click or key; else by one that waited for the scenes, or a double click's second
     const r = stage ? stage.readiness() : null;
     if (showStarts(mode, asked, !r || r.done, !!r && r.left.length > 0, now)) enterShow();
   }
@@ -274,7 +274,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(true); }
+    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(!((ev as UIEvent).detail > 1)); }
     if (e.poke) {
       audio.poke();
       if (demo) demo.resume();
@@ -301,12 +301,16 @@ interface Stage {
   window.addEventListener('wheel', function (e) { if (e.ctrlKey) input({ type: 'zoom' }, e); }, { passive: false });
   document.body.classList.add('nocursor');
   // The intro fades by itself, 12 seconds after the scenes are ready, so an unattended screen never sits on it; when it
-  // says that a scene will not play it stands until the show is started
-  let fading = false;
+  // says that a scene will not play it stands until the show is started (and comes back for it)
+  let fading = 0;
   function introFades(): void {
-    if (fading || (stage && (!stage.readiness().done || stage.readiness().left.length))) return;
-    fading = true;
-    setTimeout(function () { intro.classList.add('gone'); }, 12000);
+    const r = stage ? stage.readiness() : null;
+    if (mode === 'show') return;
+    if (r && (!r.done || r.left.length)) {
+      window.clearTimeout(fading);
+      fading = 0;
+      if (r.left.length) intro.classList.remove('gone');
+    } else if (!fading) fading = window.setTimeout(function () { intro.classList.add('gone'); }, 12000);
   }
 
   // ---- Render loop ----
@@ -692,7 +696,7 @@ function setUp(restored: () => void): Stage {
         return ok;
       },
       shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, true); },
-      drop: function (s: Scene): void { faults++; director.markBroken(s, a); },
+      drop: function (s: Scene, why: string): void { faults++; director.markBroken(s, a, why); },
     });
   }
 
