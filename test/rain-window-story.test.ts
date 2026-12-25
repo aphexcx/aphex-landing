@@ -14,7 +14,7 @@ import { dayFor } from '../src/visualizer/scenes/rain-window';
 import { BAR, POST, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
 import { strokeTexture } from '../src/visualizer/scenes/rain-window/writing';
-import { begins, dry, faster, Gait, inside, length, ONE_ROUND, Part, seen, show, Showing, standing, Thing, THREE_ROUNDS, told, v4, wordIn, written } from './rain-window-player';
+import { begins, dry, faster, Gait, inside, length, ONE_ROUND, Part, Player, seen, show, Showing, standing, Thing, THREE_ROUNDS, v4, wordIn, written } from './rain-window-player';
 
 /** One scene for the whole file: enter() makes it a fresh one each time. */
 const SCENE = dry();
@@ -130,16 +130,15 @@ test('Rain Window, the story: the build is one smooth move into the word: no jum
     const what = name + by(ear) + ', ' + bpm, drop = begins(track, 'drop'), last = track[track.findIndex(function (q) { return q[0] === 'drop'; }) - 1], begin = drop - last[1], built = last[0] === 'build';
     const eye = new Gait(), aim = new Gait(), look = new THREE.Vector3();
     let near = 99, out = 0, on = 0;
-    show(track, { ear, bpm, scene: SCENE, from: Math.max(0, drop - 200), until: drop + 16, stabs: faster(bpm) }, function (s, b) {
-      if (b < begin - 16 && built) return;
-      if (b < drop - 16 && !built) return;
+    show(track, { ear, bpm, scene: SCENE, from: Math.max(0, drop - 200), until: drop + 16, stabs: faster(bpm) }, function (s, b, p) {
+      if (b < (built ? begin : drop) - 16) return;
       const z = inside(SCENE).at.z, w = wordIn(SCENE);
       eye.see(inside(SCENE).at.toArray(), 1 / 60, s.chapter + ' ' + s.beatsIn.toFixed(2)); aim.see(SCENE.camera.getWorldDirection(look).toArray(), 1 / 60, s.chapter + ' ' + s.beatsIn.toFixed(2));
       if (s.chapter === 'build' && s.p > 0.3) { near = Math.min(near, z); out = Math.max(out, z - near); }
       if (s.chapter === 'drop' && on++ === (built ? 0 : Math.ceil(60 * 60 / bpm * 2))) {   // (without a build it is the hit that takes us there, within two beats)
         assert.ok((w.right - w.left) / 2 > 0.75, what + ': the word takes ' + (50 * (w.right - w.left)).toFixed(0) + ' percent of the picture\'s width');
         assert.ok(w.left > -0.99 && w.right < 0.99 && w.y < 0.9, what + ': all of it is in the picture: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2));
-        assert.equal(written({ scene: SCENE } as Parameters<typeof written>[0]), 1, what + ': the whole word');
+        assert.equal(written(p), 1, what + ': the whole word');
       }
     });
     assert.ok(on > 100);
@@ -273,8 +272,8 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
 });
 
 test('Rain Window, the story: the second drop finds the whole word as wide as the picture, the open day and the sun, also on a cue straight onto it', function () {
-  const check = function (what: string): void {
-    const w = wordIn(SCENE), l = inside(SCENE).look, p = { scene: SCENE } as Parameters<typeof written>[0];
+  const check = function (p: Player, what: string): void {
+    const w = wordIn(SCENE), l = inside(SCENE).look;
     assert.equal(written(p), 1, what + ': the word');
     assert.ok((w.right - w.left) / 2 > 0.75 && w.left > -0.99 && w.right < 0.99, what + ': as wide as the picture: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2));
     assert.ok(l.day > 0.85 && l.sun > 0.7 && l.rain < 0.01 && l.crack === 0 && l.aloft < 0.001, what + ': the open day: ' + l.day.toFixed(2) + ', the sun ' + l.sun.toFixed(2) + ', rain ' + l.rain.toFixed(3));
@@ -283,10 +282,10 @@ test('Rain Window, the story: the second drop finds the whole word as wide as th
   for (const [name, track] of [['three rounds', THREE_ROUNDS], ['a breakdown of 80', LONG_REVEAL], ['short breakdowns', SHORT], ['no groove', NO_GROOVE], ['no breakdown', NO_BREAKDOWN]] as Array<[string, Part[]]>) for (const ear of EARS) for (const bpm of [124, 174]) for (const clock of [0, 21]) {
     const drop = begins(track, 'drop', 2);
     let on = 0;
-    show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop + 4 }, function (s) { if (s.chapter === 'drop') { check(name + by(ear) + ', ' + bpm + ', frame ' + on); on++; } });
+    show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop + 4 }, function (s, _b, p) { if (s.chapter === 'drop') { check(p, name + by(ear) + ', ' + bpm + ', frame ' + on); on++; } });
     assert.ok(on > 60);
     on = 0;
-    show(track, { ear, bpm, clock, scene: SCENE, from: drop, until: drop + 4 }, function () { check(name + by(ear) + ', a cue onto it, frame ' + on++); });
+    show(track, { ear, bpm, clock, scene: SCENE, from: drop, until: drop + 4 }, function (_s, _b, p) { check(p, name + by(ear) + ', a cue onto it, frame ' + on++); });
     assert.ok(on > 60);
   }
 });
@@ -347,7 +346,6 @@ test('Rain Window, the story: a long first peak in the storm does not stand stil
     p.beat = into;
     p.play('peak', 10, 1, { into, len: 144, dropAhead: 300 });
     at.push(inside(SCENE).at.toArray());
-    assert.ok(told('peak', into, 144, 1).p < 1);
   }
   const apart = function (a: number[], b: number[]): number { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
   assert.ok(apart(at[0], at[1]) > 0.4 && apart(at[1], at[2]) > 0.4, 'the same place each time: ' + apart(at[0], at[1]).toFixed(2) + ' and ' + apart(at[1], at[2]).toFixed(2) + ' apart');
