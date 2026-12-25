@@ -588,6 +588,7 @@ export class RainWindow extends Base {
     this.cracking(a, want.crack, cut || finale, dt);
     this.whole = !finale;
     for (const k of LOOKS) if (k !== 'crack') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
     const stab = this.answer(story, a, dt, beats);
     L.write = this.write(story, a, stab, cut, back, dt);
     this.was = story.chapter;
