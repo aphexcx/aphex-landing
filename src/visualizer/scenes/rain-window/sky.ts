@@ -9,16 +9,17 @@
 import * as THREE from 'three';
 import { U } from '../../scene';
 import { ease } from '../kit';
-import { alone, c01, FULL_VS, full, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
+import { alone, c01, FULL_VS, full, groundSeen, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
 
 
 // ---------------------------------------------------------------------------
 // The clouds' noise: a small tiling block, once for the page
 
-let puffs: THREE.Data3DTexture | null = null;
+let puffs: THREE.Data3DTexture | null = null, towers: THREE.DataTexture | null = null;
 /**
  * 64^3, tiling. Red: billows, heaped domes with creases between them (the inside of round cells, three sizes); green: the same,
- * fine; blue: smooth noise, for what has no heads: how high the towers stand, and scud.
+ * fine; blue: smooth noise, for what has no heads: rags of cloud. And with it a tiling map (one tile is 1 / 0.055 units wide)
+ * that is asked at every step of the march: how high the towers stand (red, 0..1), how much light the deck over them lets through (green).
  */
 function cloudNoise(): THREE.Data3DTexture {
   if (puffs) return puffs;
@@ -62,39 +63,56 @@ function cloudNoise(): THREE.Data3DTexture {
   puffs.magFilter = THREE.LinearFilter;
   puffs.generateMipmaps = true;
   puffs.needsUpdate = true;
+  const M = 256, high = new Uint16Array(M * M * 4), blue = function (u: number, v: number, w: number): number { return 0.55 * s1(u, v, w) + 0.3 * s2(u, v, w) + 0.15 * s3(u, v, w); }, H = THREE.DataUtils.toHalfFloat;
+  for (let y = 0, o = 0; y < M; y++) for (let x = 0; x < M; x++, o += 4) {
+    const u = (x + 0.5) / M, v = (y + 0.5) / M;
+    high[o] = H(ease((0.6 * blue(u, v, 0.21) + 0.4 * blue(3 * u + 0.4, 3 * v + 0.4, 0.73) - 0.28) / 0.50)); high[o + 1] = H(0.35 + 1.25 * ease((blue(u, v, 0.55) - 0.36) / 0.30)); high[o + 3] = H(1);
+  }
+  towers = new THREE.DataTexture(high, M, M, THREE.RGBAFormat, THREE.HalfFloatType);
+  towers.wrapS = towers.wrapT = THREE.RepeatWrapping; towers.minFilter = towers.magFilter = THREE.LinearFilter;
+  towers.needsUpdate = true;
   return puffs;
 }
-// Up in the storm. We are among its towers, in the ring of cloud round its eye: static heaps of cloud in a world that turns
-// round the eye (STORM), which lies ahead of us, so that what is near passes from left to right and what is behind the eye the
-// other way. They are marched on a picture of their own, as the camera sees it. One unit is some hundred metres.
+// Up in the storm we fly, through a lane between towers of cloud: they stand still in a world of their own, we are at one place
+// in it (uFly) and that moves on. They are marched on a picture of their own, as the camera sees it. One unit is a hundred metres.
 const STORM = /* glsl */ `
 uniform highp sampler3D uPuffs;
-const vec3 EYE = vec3(2.2, 0.0, -6.5);                    // what it all turns round
+uniform vec4 uWall;                                       // the next wall of cloud across our way: how far off, how much of a wall it is; while we are in it: how much of a white-out that is, how light
+uniform float uDots;                                      // where the march's dots stand in this frame
 #define WORD_FAR 6.5                                      // how far off the word stands, and how deep it is to either side (a share of half its width)
 #define WORD_DEEP 0.075
-/** How far the storm has turned: with the way flown, so with the beat. */
-float turned() { return 1.70 * uAloft.y; }
-vec3 storms(vec3 v) { float c = cos(turned()), s = sin(turned()); return vec3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
+/** From the way the world lies to the way the storm does: we turn in it as we fly. */
+vec3 storms(vec3 v) { float c = cos(uFly.w), s = sin(uFly.w); return vec3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
 /** What is far off in there: the gray it all goes into, lighter above. */
 vec3 murk(float up) { return mix(vec3(0.010, 0.013, 0.019), vec3(0.030, 0.036, 0.046) + uHaze * 0.12, smoothstep(-0.50, 0.40, up)); }
+/** How far we have come out of the cloud on our way up, n: here sooner, there later. */
+float risen_(float n) { return smoothstep(0.42 + 0.30 * n, 0.62 + 0.38 * n, uAloft.x); }
 `;
 const CLOUD_FS = /* glsl */ `
 varying vec2 vUv;
-uniform sampler2D uSdf;
+uniform sampler2D uSdf, uTowers;
 uniform vec4 uCloudWord;                                  // the word in the storm: where, how wide, its light
+uniform vec4 uRags;                                       // the rags of cloud right before us: how far we have come through them, and how far up; how fast that goes, ahead and up
+layout(location = 1) out highp vec4 gFar;                 // how far off what is seen here is: how much of a blur our speed makes of it (AIR_FS)
 const vec3 KEY = vec3(-0.42, 0.74, -0.52);                // where the light comes from: high up on the left and behind them: it takes their edges
-/** How high the cloud stands at x (in the storm), c: the same place from us. There is a lane before us, as far as the word and on. */
+/** How high the cloud stands at x (in the storm), c: the same place from us. There is a lane before us, the way we shall fly: it bends as we do, wanders a little, and here and there a wall stands across it. */
 float topAt(vec2 x, vec2 c) {
-  float a = textureLod(uPuffs, vec3(x * 0.055, 0.21), 0.0).b, b = textureLod(uPuffs, vec3(x * 0.16 + 0.4, 0.73), 0.0).b;
-  float h = -2.6 + 6.4 * smoothstep(0.28, 0.78, 0.6 * a + 0.4 * b);
-  vec2 o = vec2(c.x, max(c.y, 0.0) + min(c.y + 9.0, 0.0) * 0.7);
-  return h - 4.2 * exp(-dot(o, o) * 0.28);
+  float h = -2.6 + 6.4 * textureLod(uTowers, x * 0.055, 0.0).r;
+  float ahead = -c.y, on = uPace.x + ahead, o = c.x - 0.5 * uPace.w * ahead * ahead + 0.45 * sin(on * 0.31);
+  float deep = 4.3 + 0.8 * sin(on * 0.47 + 1.0) - 3.2 * exp(-sq((ahead - uWall.x) * 1.5)) * smoothstep(11.0, 4.0, uWall.x) * uWall.y;
+  return h - deep * exp(-o * o * 0.42);
 }
+/** (Their sides are no walls: they lean out and in. So slowly that all that lies round a place leans as it does) */
+vec2 leanAt(vec3 w) { return (textureLod(uPuffs, w * 0.10 + 0.7, 2.0).b - 0.5) * vec2(4.5, -4.5); }
 /** How deep in the cloud a place is (under 0: outside, about so far). fine: 0 its heaps only, 1 the heads on them, 2 all of it. */
-float deepAt(vec3 w, vec2 c, float lod, int fine, out float crease) {
+float roof;
+float deepAt(vec3 w, vec2 c, vec2 lean, float lod, int fine, out float crease) {
   crease = 0.5;
-  vec2 lean = (textureLod(uPuffs, w * 0.10 + 0.7, 2.0).b - 0.5) * vec2(4.5, -4.5);   // (their sides are no walls: they lean out and in)
-  float x = 0.50 * (topAt(w.xz + lean, c + lean) - w.y) + (textureLod(uPuffs, w * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 1.9;
+  float swell = (textureLod(uPuffs, w * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 1.9, x = 0.50 * (topAt(w.xz + lean, c + lean) - w.y) + swell;
+  if (fine > 1) {                                         // over us hangs a deck, in places low: we go under it. (It gets no light but from the side: it is not asked for that)
+    float y = 0.55 * (w.y - 6.6 + 5.0 * textureLod(uTowers, (w.xz - lean) * 0.055 + 0.37, 0.0).r - 1.5 * exp(-c.x * c.x * 0.4)) + swell;
+    roof = smoothstep(-0.2, 0.2, y - x); x = max(x, y);
+  }
   if (fine < 1 || x < -0.40) return x;
   float b = textureLod(uPuffs, w * 0.83 + 0.31, max(lod - 0.3, 0.0)).r;
   x += (b - 0.62) * 0.75; crease = b;
@@ -111,32 +129,51 @@ float deepAt(vec3 w, vec2 c, float lod, int fine, out float crease) {
 float wordAt(vec3 o, out float crease) {
   crease = 0.0;
   if (abs(o.x) > 1.06 || abs(o.y) > 0.31 || abs(o.z) > WORD_DEEP) return -1.0;
-  vec3 at = o * vec3(2.0, 2.4, 2.0) + vec3(-0.35 * uAloft.y, 0.0, 0.5 * uAloft.y);
+  vec3 at = o * vec3(2.0, 2.4, 2.0) + vec3(-0.020 * uAir.z, 0.0, 0.030 * uAir.z);
   vec4 n = textureLod(uPuffs, at, 0.0); float b = n.r, h = textureLod(uPuffs, at * 2.7 + 0.4, 0.0).r, rag = textureLod(uPuffs, at * 1.6 + 0.2, 0.0).b;
   float e = (textureLod(uSdf, clamp(vec2(o.x * 0.5 + 0.5, o.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + max(abs(o.x) - 1.0, 0.0) + max(abs(o.y) - 0.25, 0.0);
   crease = clamp(0.40 + 0.34 * h + 0.55 * (b - 0.5) + 0.75 * (h - textureLod(uPuffs, at * 2.7 + 0.4 + vec3(-0.06, 0.10, -0.03), 0.0).r), 0.0, 1.3);
   return (0.033 - length(vec2(max(e + 0.030, 0.0), o.z)) + (b - 0.62) * 0.040 + (h - 0.62) * 0.030 + (rag - 0.5) * 0.034) * 22.0;
 }
+#define RAGS 5
+#define GAP 0.55
+/** Rags of cloud in our way, sheet behind sheet: each comes at us, grows, and is past, smeared by its speed. They lie over col, T: how much is seen of what is behind them. */
+void ragged(vec2 q, float many, float light, inout vec3 col, inout float T) {
+  float first = floor(uRags.x / GAP); vec3 gray = murk(q.y + 0.25) * 2.2 * light + uBolt.w * mix(uGlow, vec3(1.0), 0.5) * 0.12;
+  for (int i = RAGS; i > 0; i--) {
+    float k = first + float(i), s = k * GAP - uRags.x, r = hash11(mod(k, 640.0) * 1.7 + 3.0);
+    vec3 at = vec3((q * s + vec2(0.0, uRags.y)) * vec2(0.36, 0.52) + vec2(r * 7.0, fract(r * 17.0) * 3.0), fract(r * 5.3)), by = vec3((vec2(0.0, uRags.w) - q * uRags.z) * 0.0030, 0.0);
+    float lod = log2(max(length(by) * 64.0, 1.0));
+    vec4 a = textureLod(uPuffs, at - by, lod), b = textureLod(uPuffs, at + by, lod), c = textureLod(uPuffs, at * vec3(2.7, 2.7, 1.0) + 0.4, lod + 1.2);
+    float n = 0.5 * (a.b + b.b), heads = 0.5 * (a.r + b.r), thick = 0.62 * n + 0.22 * heads + 0.26 * c.b;
+    float all_ = many * smoothstep(0.02, 0.95, s) * smoothstep(GAP * float(RAGS), GAP * float(RAGS) * 0.60, s) * smoothstep(0.52, 0.76, thick) * (0.55 + 0.35 * r);
+    all_ = min(all_, 0.90);
+    col = mix(col, gray * (0.50 + 0.85 * r) * (0.30 + 1.4 * c.r), all_); T *= 1.0 - all_;
+  }
+}
 void main() {
-  vec3 d = unit(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = storms(-EYE) + vec3(0.0, -2.4 * (1.0 - uAloft.x), 0.0);
+  vec2 q = plane(ray(vUv));
+  vec3 d = unit(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = uFly.xyz;
   vec3 bolt = vec3(uBolt.x, uBolt.y * 0.7, -1.0) * 4.6, sun = vec3(0.40, 0.43, 0.475) + uHaze * 0.8, sky = vec3(0.012, 0.017, 0.025) + uHaze * 0.09, glow = mix(uGlow, vec3(1.0), 0.25);
-  float j = dither(gl_FragCoord.xy), t = 0.10 + 0.25 * j, T = 1.0, crease;
+  float j = fract(dither(gl_FragCoord.xy) + uDots), inWall = smoothstep(1.5, 0.4, uWall.x) * smoothstep(-0.7, -0.1, uWall.x) * uWall.y, t = 0.10 + 0.25 * j, T = 1.0, crease;
   // round the word the clouds stand back, those before it so that it is seen, those behind it in their own shade
-  vec2 u = (d.xy / max(-d.z, 0.1) - uCloudWord.xy) / uCloudWord.z; float at = WORD_FAR / max(-d.z, 0.1), wide = uCloudWord.z * WORD_FAR, deep = WORD_DEEP * wide / max(-d.z, 0.1), clear = smoothstep(1.45, 0.95, abs(u.x)) * smoothstep(0.85, 0.25, abs(u.y));
-  vec3 col = vec3(0.0);
-  for (int i = 0; i < 110; i++) {
+  vec2 u = (d.xy / max(-d.z, 0.1) - uCloudWord.xy) / uCloudWord.z; float at = WORD_FAR / max(-d.z, 0.1), wide = uCloudWord.z * WORD_FAR, deep = WORD_DEEP * wide / max(-d.z, 0.1), clear = smoothstep(1.0, 0.0, length(max(abs(u) - vec2(0.80, 0.12), 0.0) / vec2(0.75, 0.80))) * smoothstep(0.0, 0.12, uCloudWord.w);
+  vec3 col = vec3(0.0); float far = 0.0, open0 = smoothstep(0.42, 0.44, uAloft.x);
+  if (open0 > 0.0) for (int i = 0; i < 110; i++) {   // (below that the cloud has closed over us, and nothing is seen of what is in it)
     if (t > 17.0 || T < 0.02) break;
     vec3 p = d * t, w = wo + wd * t;
+    if (w.y > 7.2 && wd.y > 0.0) break;                    // (over all of them)
     if (abs(t - at) < deep && uCloudWord.w > 0.002) {
       float x = wordAt((p + vec3(-uCloudWord.xy * WORD_FAR, WORD_FAR)) / wide, crease);
       if (x > 0.0) {
         float a = 1.0 - exp(-clamp(x * 1.7, 0.0, 1.0) * 0.7);
-        col += T * a * mix(glow, vec3(1.0), 0.30) * uCloudWord.w * mix(1.75, 1.15, smoothstep(0.28, 0.50, uCloudWord.z)) * (0.42 + 1.40 * crease) * (0.75 + 0.35 * clamp(x, 0.0, 1.0)); T *= 1.0 - a;
+        col += T * a * mix(glow, vec3(1.0), 0.30) * uCloudWord.w * mix(1.75, 1.15, smoothstep(0.28, 0.50, uCloudWord.z)) * (0.42 + 1.40 * crease) * (0.75 + 0.35 * clamp(x, 0.0, 1.0)); far += T * a * t; T *= 1.0 - a;
         t += 0.012 * wide * (0.7 + 0.6 * j);
         continue;
       }
     }
-    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x - 1.3 * clear * smoothstep(at + 1.2, at - 0.4, t);
+    vec2 lean = leanAt(w);
+    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lean, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x * (1.0 - 0.7 * inWall) - mix(3.0, 1.3, uWall.y) * clear * smoothstep(at + 1.2, at - 0.4, t) * (1.0 - inWall);   // (what is right before us opens; but now and then we go through a wall. Where we go slowly nothing may hang before the word)
     if (x <= 0.0) {
       float go = clamp(-x * 0.60, 0.025 + 0.007 * t, 1.2);
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
@@ -145,20 +182,31 @@ void main() {
     }
     float ds = (0.016 + 0.012 * t) * (0.7 + 0.6 * j), a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * ds * 17.0);
     // the light that gets here: through the heads right before it, and past the towers further off
-    float od = 0.0, no, k = 0.09;
-    for (int s = 0; s < 4; s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
-    float lit_ = 0.86 * exp(-od * 8.0) + 0.14 * exp(-od * 1.6), open_ = clamp(1.0 - 1.1 * deepAt(w + vec3(0.0, 0.45, 0.0), p.xz, lod, 0, no), 0.0, 1.0);
+    float under = roof, od = 0.0, no, k = 0.09;
+    for (int s = 0; s < 4; s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lean, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
+    float lit_ = 0.86 * exp(-od * 8.0) + 0.14 * exp(-od * 1.6), open_ = clamp(1.0 - 1.1 * deepAt(w + vec3(0.0, 0.45, 0.0), p.xz, lean, lod, 0, no), 0.0, 1.0);
     float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
-    lit_ *= 0.35 + 1.25 * smoothstep(0.36, 0.66, textureLod(uPuffs, vec3(w.xz * 0.075, 0.55), 0.0).b);   // (the deck over them lets it through in places)
+    lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * under); open_ *= 1.0 - 0.75 * under;   // (the deck over them lets it through in places)
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     float o2 = dot(p - bolt, p - bolt);
     c += glow * uBolt.w * (3.2 / (1.0 + 1.6 * o2) + 0.10 / (1.0 + 0.10 * o2)) * (0.5 + 0.8 * crease);
     c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
-    c = mix(murk(d.y), c, exp(-max(t - 1.0, 0.0) * 0.085));
+    c = mix(murk(d.y), c * mix(0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
     col += T * a * c;
-    T *= 1.0 - a;
+    far += T * a * t; T *= 1.0 - a;
     t += ds;
   }
+  gFar = vec4(far + T * 17.0);
+  // on the way up we go through the cloud: here and there first, then all over, it closes over the land; and it opens
+  float n = textureLod(uPuffs, vec3(q * vec2(0.35, 0.60) + vec2(0.0, 0.1 * uRags.y), 0.3 + 0.03125 * uRags.x), 0.0).b;
+  float shut = smoothstep(0.16 + 0.17 * n, 0.27 + 0.17 * n, uAloft.x) * (1.0 - risen_(n));
+  vec3 fog = (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + uBolt.w * 0.2) * (0.45 + 1.1 * n);
+  col = mix(col, fog, shut); T *= 1.0 - shut;
+  float word = smoothstep(1.4, 0.8, abs(u.x)) * smoothstep(0.7, 0.2, abs(u.y)), inCloud = shut * smoothstep(0.1, 0.3, uAloft.x);
+  // (in a wall there is nothing round us but it, for a moment. It is about as light as the storm is: so fast in and out, anything else is a flash)
+  float in_ = uWall.z * open0;
+  col = mix(col, murk(q.y + 0.3) * mix(2.2, 3.4, uWall.w) * (0.6 + 0.8 * n), in_); T *= 1.0 - in_;
+  ragged(q, smoothstep(0.03, 0.14, uAloft.x) * mix(mix(0.85, 0.42, smoothstep(0.5, 0.9, uAloft.x)), 1.0, inCloud) * (1.0 - 0.60 * word * step(0.44, uAloft.x)), mix(1.0, 1.55, inCloud), col, T);   // (never so thick that the word cannot be read)
   gl_FragColor = vec4(col, T);                            // (alpha: how much of what is behind them is seen)
 }`;
 
@@ -272,26 +320,20 @@ vec3 vista(vec2 q) {
  * and, as we rise, the storm that closes over everything. Its alpha leaves the lightning free.
  */
 const AIR_FS = /* glsl */ `
-uniform sampler2D uClouds;
+uniform sampler2D uClouds, uCloudsFar;
 varying vec2 vUv;
-/** The march begins each pixel's steps a little further on than the next one's (dither): the mean of three by three has all of them, and no comb. */
-vec4 cloudAt() {
-  vec2 e = 1.0 / vec2(textureSize(uClouds, 0));
+/**
+ * The march begins each pixel's steps a little further on than the next one's (dither): the mean of three by three has all of
+ * them, and no comb. The same nine are drawn out along the way things go past us, as far as they go while a picture is taken.
+ */
+vec4 cloudAt(vec2 q) {
+  vec2 e = 1.0 / vec2(textureSize(uClouds, 0)), from = q - vec2(0.0, uPace.z), by = toScreen(q + from * 0.02) - vUv;   // (by: where this place is when we are a fiftieth nearer)
+  float far = min(textureLod(uCloudsFar, vUv, 0.0).r, min(textureLod(uCloudsFar, vUv - by, 0.0).r, textureLod(uCloudsFar, vUv + by, 0.0).r) + 0.3);
+  by *= 50.0 * min(uPace.y / 120.0 / max(far, 0.25), 0.10);
+  float half_ = 0.5 * min(length(by / e) * 0.25, 1.0);     // (drawn out, nine single dots make a pattern: there each is the mean of four)
   vec4 c = vec4(0.0);
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += textureLod(uClouds, vUv + e * vec2(x, y), 0.0);
+  for (int i = 0; i < 9; i++) { vec2 o = vec2(i % 3, i / 3) - 1.0; c += textureLod(uClouds, vUv + e * (o + half_) + by * (float((i * 4) % 9) - 4.0) / 9.0, 0.0); }
   return c / 9.0;
-}
-/** Scud: rags of cloud close to us that the wind drives past, too near to be sharp. How thick, at three distances. */
-vec3 scudAt(vec2 q) {
-  vec3 a;
-  for (int i = 0; i < 3; i++) {
-    float k = float(i), d = 0.55 + 0.75 * k * k + 0.5 * k;
-    vec2 p = q * d + vec2(-9.0 * uAloft.y, 0.35 * uAloft.y + 0.23 * k);
-    vec3 at = vec3(p.x * 0.34, p.y * 0.80 - 0.10 * p.x, 0.37 * k + 0.05 * uAloft.y);
-    float n = textureLod(uPuffs, at, 0.0).b, m = textureLod(uPuffs, at * vec3(2.1, 2.6, 1.0) + 0.4, 0.0).b, gap = textureLod(uPuffs, vec3(p.x * 0.09, 0.5, 0.21 * k), 0.0).b;
-    a[i] = smoothstep(0.50, 0.85, n * 0.7 + m * 0.45) * smoothstep(0.42, 0.58, gap);
-  }
-  return a;
 }
 /** Rain that hangs from the clouds in curtains and leans with the wind, at three distances. */
 float curtainAt(vec2 q) {
@@ -303,41 +345,35 @@ float curtainAt(vec2 q) {
   }
   return all_;
 }
-/** How far we have come out of the cloud on our way up, n: here sooner, there later. */
-float risen_(float n) { return smoothstep(0.42 + 0.30 * n, 0.62 + 0.38 * n, uAloft.x); }
-/** Inside the storm: the far wall of it (a photograph), the towers between which we fly, the word, the scud and the rain. */
-vec3 airAt(vec2 q) {
-  vec4 c = cloudAt();
+/** Inside the storm: the far wall of it (a photograph), the towers between which we fly, the word, the rags and the rain. */
+vec3 airAt(vec2 q, vec4 c) {
   vec3 far = murk(q.y / sqrt(1.0 + dot(q, q)));
-  // (a deck of cloud over all of it, and the heads of the furthest towers under that; both turn with the storm)
-  float az = (atan(q.x) - turned()) / 2.4435, el = atan(q.y, sqrt(1.0 + q.x * q.x)) / 0.6981;
+  // (a deck of cloud over all of it, and the heads of the furthest towers under that; both turn as we do)
+  float az = (atan(q.x) + uFly.w) / 2.4435, el = atan(q.y, sqrt(1.0 + q.x * q.x)) / 0.6981;
   float deck = texture2D(uStorm, vec2(az * 0.8 + 0.3, clamp(0.90 - el, 0.002, 0.998))).r; vec2 h = vec2(az + 0.18, 0.5 * clamp(0.93 - el * 1.1, 0.002, 0.998));
   float heads = texture2D(uBroken, h).r, there = texture2D(uBroken, h + vec2(0.0, 0.5)).r * smoothstep(0.62, 0.20, el) * smoothstep(-0.25, 0.05, el);
   far = mix(far * (0.35 + 1.9 * deck * deck), far * 0.5 + (vec3(0.15, 0.165, 0.19) + uHaze * 0.2) * pow(heads, 2.2), there * 0.75);
   // (the lightning is in there: its glow, and the cloud it comes out of, lit through)
   vec2 from = (q - vec2(uBolt.x, 1.083 * uBolt.y + 0.14)) * vec2(1.0, 1.5);
   far += mix(uGlow, vec3(1.0), 0.45) * uBolt.w * (0.25 + 1.6 * deck * deck) * (0.35 * exp(-sq(length((q - uBolt.xy) * vec2(1.0, 1.4)) * 2.4)) + 0.9 * exp(-dot(from, from) * 60.0));
-  vec3 col = c.rgb + far * c.a;
+  vec3 col = c.rgb + far * c.a, gray = murk(q.y + 0.25) * 2.2 + uBolt.w * mix(uGlow, vec3(1.0), 0.5) * 0.12; float out_ = smoothstep(0.50, 0.90, uAloft.x);
   col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0);
-  vec3 gray = murk(q.y + 0.25) * 2.2 + uBolt.w * mix(uGlow, vec3(1.0), 0.5) * 0.12, a = scudAt(q);
-  vec2 u = (q - uCloudWord.xy) / uCloudWord.z; a *= 1.0 - 0.45 * smoothstep(1.4, 0.8, abs(u.x)) * smoothstep(0.7, 0.2, abs(u.y));   // (never so thick that the word cannot be read)
-  col = mix(col, gray * 0.95, 0.62 * a.z); col = mix(col, gray * 1.05, 0.56 * a.y); col = mix(col, gray * 1.15, 0.46 * a.x);
-  col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5));
+  vec2 u = (q - uCloudWord.xy) / uCloudWord.z;
+  col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5) * out_);
   // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
-  col *= mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w)));   // (a strike lights it, it does not lift all of it out of the dark at once)
+  col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_);   // (a strike lights it, it does not lift all of it out of the dark at once)
   // the word burns in there: its light hangs in the rain and the haze round it
   vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
-  col += uGlow * uCloudWord.w * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
-  // on the way up we go through the cloud: it closes over the land, and opens
-  float n = textureLod(uPuffs, vec3(q * vec2(0.35, 0.6) + vec2(0.0, 1.6 * uAloft.x), 0.3), 0.0).b, m = textureLod(uPuffs, vec3(q * vec2(0.9, 1.5) + vec2(0.0, 4.0 * uAloft.x), 0.6), 0.0).b;
-  return mix(col, (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + uBolt.w * 0.2) * (0.3 + 0.9 * n + 0.55 * m), 0.96 * (1.0 - risen_(n)));
+  return col + uGlow * uCloudWord.w * out_ * (1.0 - 0.80 * uWall.z) * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
 }
 void main() {
-  float up = smoothstep(0.06, 0.42, uAloft.x);
   vec2 q = plane(ray(vUv));
-  vec3 col = up > 0.0 ? airAt(q) * up : vec3(0.0);
+  vec4 c = uAloft.x > 0.0 ? cloudAt(q) : vec4(0.0, 0.0, 0.0, 1.0);   // (on the ground nobody has drawn them)
+  float up = uAloft.x < 0.46 ? 1.0 - c.a : 1.0;            // (until the cloud has closed, the land is behind it)
+  vec3 col = uAloft.x < 0.46 ? c.rgb : airAt(q, c);
   // (cued back to before the window broke, the word stands behind the land again: here only what of it the air still covers)
-  gl_FragColor = vec4(min(col + cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(1.0, up, uAloft.w), vec3(24.0)), up);
+  if (uAloft.x < 0.90) col += cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(1.0, up, uAloft.w);
+  gl_FragColor = vec4(min(col, vec3(24.0)), up);
 }`;
 /** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
 const BEHIND = '#define WORD_BEHIND uAloft.w\n';
@@ -369,30 +405,49 @@ const MIRROR_FS = /* glsl */ `
 varying vec2 vUv;
 void main() { gl_FragColor = vec4(min(vista(vec2((vUv.x - 0.5) * 2.72, vUv.y - 0.02)), vec3(24.0)), 1.0); }`;
 
+/** One wall of cloud across our way in so many units. */
+const WALLS = 26;
+
 export class Sky implements Part {
   uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
-  private clouds = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, depthBuffer: false });
+  uRags = { value: new THREE.Vector4() };
+  uWall = { value: new THREE.Vector4() };
+  uDots = { value: 0 };
+  private clouds = new THREE.WebGLRenderTarget(16, 16, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
   private sheet = new THREE.WebGLRenderTarget(2048, 768, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   /** What the lake shows (see above); with mipmaps. */
   get mirror(): THREE.Texture { return this.sheet.texture; }
   private march: THREE.Scene;
   private air: THREE.Mesh;
+  private back: THREE.Mesh;
   private mirrorPass: THREE.Scene;
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   outside: THREE.Object3D[];
   passes: THREE.Object3D[];
   constructor(kit: Kit) {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
-    const own = { uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
+    const own = { uWall: this.uWall, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     const noise = { uPuffs: { value: cloudNoise() } };
-    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord }, noise), PLAIN)));
+    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uRags: this.uRags, uWall: this.uWall, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
     this.mirrorPass = alone(full(mat(kit, FULL_VS, '#define WORD_BEHIND 1.0\n' + SKY + MIRROR_FS, own, PLAIN)));
-    this.air = full(mat(kit, FULL_VS, BEHIND + SKY + STORM + AIR_FS, Object.assign({ uClouds: { value: this.clouds.texture } }, noise, own), Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
-    this.outside = [full(mat(kit, FULL_VS, BEHIND + SKY + BACK_FS, own, PLAIN), 0), this.air];
+    this.air = full(mat(kit, FULL_VS, BEHIND + SKY + STORM + AIR_FS, Object.assign({ uClouds: { value: this.clouds.textures[0] }, uCloudsFar: { value: this.clouds.textures[1] } }, noise, own), Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
+    this.back = full(mat(kit, FULL_VS, BEHIND + SKY + BACK_FS, own, PLAIN), 0);
+    this.outside = [this.back, this.air];
     this.passes = [this.march, this.mirrorPass];
   }
   resize(w: number, h: number): void { const k = Math.min(1, 1080 / h); this.clouds.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
-  update(n: Now): void { this.air.visible = n.finale || n.look.aloft > 0.1; }
+  /** We have come `by` further through the rags, at `fast` a second, and up so much for each unit ahead; and `way` units through the storm. `walls`: how much there are walls in our way: none where we go slowly, we would hang in them. */
+  pass(by: number, fast: number, up: number, way: number, walls: number, dt: number): void {
+    const wall = function (k: number): number { return WALLS * (k + 0.35 + 0.5 * hash(k * 2.3 + 1)); }, k = Math.floor(way / WALLS), next = wall(k) - way > -1.5 ? k : k + 1;
+    const R = this.uRags.value, W = this.uWall.value;
+    R.set((R.x + by) % (640 * 0.55), (R.y + by * up) % 250, fast, fast * up);
+    const off = wall(next) - way, in_ = 0.92 * walls * ease((1.6 - off) / 1.0) * ease((off + 0.7) / 0.5);
+    // (at our fastest it is past in five frames: what we see of it comes up and goes out over more)
+    W.set(off, walls, W.z + (in_ - W.z) * (1 - Math.exp(-dt / (in_ > W.z ? 0.06 : 0.15))), off < 1.6 ? hash(next * 5.7 + 2) : W.w);
+    this.uDots.value = (this.uDots.value + 0.618034) % 1;
+  }
+  enter(): void { this.uRags.value.set(0, 0, 0, 0); this.uWall.value.set(0, 0, 0, 0); this.uDots.value = 0; }
+  update(n: Now): void { this.air.visible = n.finale || n.look.aloft > 0.002; this.back.visible = groundSeen(n.look.aloft); }   // (once the cloud has closed nothing is seen behind it)
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
     if (n.look.aloft < 0.7) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }

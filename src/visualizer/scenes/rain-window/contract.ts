@@ -40,6 +40,8 @@ export function groundAt(x: number, z: number): number {
   const s = shoreAt(x), t = Math.max(-z, 0) / s, k = c01((1.15 - t) / 0.5);
   return (t < 1 ? LAKE * Math.pow(t, 1.6) : LAKE - (t - 1) * s * 0.13) + k * (0.06 * Math.sin(x * 0.60 + z * 0.35) + 0.04 * Math.sin(x * 1.10 - z * 0.80 + 2.0));
 }
+/** Is anything on the ground seen from so high up? From 0.46 on the cloud has closed over all of it (sky.ts, AIR_FS). */
+export function groundSeen(aloft: number): boolean { return aloft < 0.5; }
 /** Where the tree stands. */
 export const TREE = [7.0, -16.0];
 

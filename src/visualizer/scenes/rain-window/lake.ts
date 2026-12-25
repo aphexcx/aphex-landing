@@ -12,7 +12,7 @@
 // What it mirrors is the sheet the sky draws (sky.ts), and what stands in it (Lake.standing), drawn once more upside down.
 
 import * as THREE from 'three';
-import { alone, c01, FULL_VS, full, groundAt, hash, Kit, LAKE, lerp, mat, mesh, Now, OVER, Part, PLAIN, shoreAt, TAU } from './contract';
+import { alone, c01, FULL_VS, full, groundAt, groundSeen, hash, Kit, LAKE, lerp, mat, mesh, Now, OVER, Part, PLAIN, shoreAt, TAU } from './contract';
 
 // ---------------------------------------------------------------------------
 // The shore, for the land too
@@ -461,7 +461,7 @@ export class Lake implements Part {
     this.uWater.value.set(high, Math.min(a, 2), ring * ring * (3 - 2 * ring), Math.min(1, n.f.audio.high));
     this.uAge.value = Math.exp(-n.dt / 2.2);
     this.uRain.value.set(n.clock % 3600, c01(n.look.rain));
-    this.surface.visible = n.look.aloft < 0.55;
+    this.surface.visible = groundSeen(n.look.aloft);
   }
   draw(r: THREE.WebGLRenderer): void {
     if (!this.surface.visible) return;

@@ -13,7 +13,7 @@
 import { Story } from '../../story';
 import { ease, mod } from '../kit';
 import { c01, lerp } from './contract';
-import { climbAt, downAt, fewBeats, FINALE, longOf, PHOTO_AT, revealFor, TEA_AT } from './way';
+import { downAt, fewBeats, FINALE, flownAt, longOf, PHOTO_AT, revealFor, TEA_AT } from './way';
 
 /** Where the camera stands (room units; z under 0: out in the storm) and which way it looks: so much to the side and up for every unit ahead. */
 export type Pose = [number, number, number, number, number];
@@ -50,8 +50,10 @@ const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.
 /** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round), on the fair day in the room. */
 const STORM = [see(-0.5, 0.3, 7.6, -0.1, 0.4), see(1.9, 0.7, 8.6, 0.5, 0.6), see(-2.2, 0.1, 6.9, -0.6, 0.5), see(0.3, 1.1, 9.8, 0, 0.7)];
 const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0), see(3.2, 0.4, 13.8, 0.4, -0.85), see(-0.2, -1.4, 10.5, 0, 0.5)];
-/** Up in the storm: how far from the window (z) we have flown when the clouds have closed. */
-const OUT = -11.6;
+/** How far out we are (m) when nothing of the land has been seen for a while: there the way over it may end, the storm goes on (RainWindow.fly). */
+const OUT = -260;
+/** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
+const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 
 /**
  * The reveal's way: back from the right, the cups and the pot, and further, the photograph still just beyond the picture's left
@@ -67,8 +69,13 @@ function revealWay(few: number): Array<[number, Pose]> {
   ];
 }
 
-/** So many metres behind the window (under 0: before it) as the camera's z: outside a unit is 1.2 m (RainWindow.outsideEye), in the room 10 cm. */
-function zAt(m: number): number { return m < 0 ? m / 1.2 : m * 10; }
+/**
+ * So many metres behind the window (under 0: before it) as the camera's z. In the room a unit is 10 cm; outside it is that at
+ * the glass and longer and longer the further out: so nothing jumps where we go through, neither the land nor the pieces of
+ * the window, and it is never a long way back from anywhere. metresAt is the other way.
+ */
+function zAt(m: number): number { return m < 0 ? -1.95 * Math.log(1 - m / 0.195) : m * 10; }
+export function metresAt(z: number): number { return z < 0 ? -0.195 * (Math.exp(-z / 1.95) - 1) : z * 0.1; }
 
 /**
  * The camera's place as a pure function of the story. `t`: the weather's seconds (up in the storm it sways); `r`: how far the
@@ -77,10 +84,10 @@ function zAt(m: number): number { return m < 0 ? m / 1.2 : m * 10; }
 export function poseFor(s: Readonly<Story>, variant: number, t: number, r = revealFor(s), pen = 1, few = fewBeats(s)): Pose {
   const p = c01(s.p), b = s.beatsIn, d = s.drops, v = mod(variant, 4);
   if (d >= FINALE && s.chapter !== 'intro') {
-    // through the window, slowly at first, and up; then slow turns, as on a ship
-    const hit = s.chapter === 'drop' && d === FINALE, up = hit ? climbAt(b) : 1, sway = hit ? ease((b - 8) / 8) : 1;
-    return [0, hit ? lerp(-0.5, 0, ease(b / 6)) : 0, hit ? Math.max(OUT, WHOLE[2] - 0.19 * b * b) : OUT,
-      sway * 0.17 * Math.sin(t * 0.17), lerp(WHOLE[4], 0.04, up) + 0.20 * Math.sin(Math.PI * up) + sway * 0.09 * Math.sin(t * 0.23 + 1)];
+    // through the window, slowly at first, and up, faster and faster (way.ts); then ahead, with the small turns of a ship
+    const hit = s.chapter === 'drop' && d === FINALE, sway = hit ? ease((b - 8) / 8) : 1;
+    return [0, hit ? lerp(-0.5, 0, ease(b / 6)) : 0, zAt(hit ? Math.max(OUT, WHOLE[2] / 10 - flownAt(b)) : OUT),
+      sway * 0.07 * Math.sin(t * 0.17), (hit ? along(NOSE, b)[4] : 0.04) + sway * 0.05 * Math.sin(t * 0.23 + 1)];
   }
   switch (s.chapter) {
     case 'intro': {

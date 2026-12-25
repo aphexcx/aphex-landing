@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { mod } from '../kit';
-import { groundAt, hash, Kit, mat, mesh, Now, Part, TAU, TREE } from './contract';
+import { groundAt, groundSeen, hash, Kit, mat, mesh, Now, Part, TAU, TREE } from './contract';
 import { LEAF_AT, LEAF_LIT, leafSheet, leafUniforms } from './leaves';
 
 const SWAY = /* glsl */ `
@@ -180,6 +180,7 @@ export class Tree implements Part {
   }
 
   update(n: Now): void {
+    const here = groundSeen(n.look.aloft); for (const o of this.outside) o.visible = here;
     // The swing goes to and fro once in eight beats, near enough its own time on ropes this long: a little on a quiet day,
     // harder in the wind. The bough gives as it passes the lowest point, where it weighs the most
     const wind = Math.min(1, n.look.wind), want = 0.050 + 0.028 * n.intensity + 0.085 * wind, k = 1 - Math.exp(-n.dt / 1.2);
