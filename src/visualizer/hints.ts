@@ -92,7 +92,7 @@ export class Hints {
         this.rise = want.side === 'leaving' && share(want.scene) < 0.5 ? 0 : 1;
         if (!this.run(want.hint, want.scene, function () { want!.hint.enter(); })) { this.on = null; this.now = null; return; }
       }
-      this.level = want.side === 'coming' ? Math.min(1, this.level + beats / GROW) : on ? Math.min(this.level, this.last.level) : this.last.level;
+      this.level = want.side === 'coming' ? Math.min(1, this.level + beats / GROW) : on ? Math.max(this.last.level, this.level - beats / OFF) : this.last.level;
       on = this.on = want;
     }
     if (!on) { this.now = null; this.level = 0; return; }

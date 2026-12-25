@@ -151,7 +151,12 @@ const EVENINGS: Evening[] = [
   } },
   { name: 'after a drop the old track is cut on its fader and brought back: it is a mix again, and nothing jumps', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(DROP - 20) })); p.beats(40);
-    p.set(1, { onAir: false }); p.run(3); p.set(1, { onAir: true }); p.beats(20);
+    p.set(1, { onAir: false }); p.run(6); p.set(1, { onAir: true }); p.beats(20);
+  } },
+  { name: 'the same sooner, and pulled again: it falls back to what was left of it', shown: ['Sign coming', 'Horizon leaving', 'Horizon coming', 'Horizon leaving'], from: DROP + 40, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(DROP - 20) })); p.beats(25);
+    p.set(1, { onAir: false }); p.run(2.2); p.set(1, { onAir: true }); p.beats(12);
+    p.set(1, { onAir: false }); p.beats(12);
   } },
   { name: 'a mix of a few beats: a trace before, the fade after', shown: ['Sign coming', 'Horizon leaving'], from: OUTRO, run: function (p) {
     p.beats(2);

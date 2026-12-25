@@ -50,6 +50,7 @@ const ROWS: Row[] = [
   { name: 'pulled out before the lead passed: nothing', old: DROP + 40, new: 0, then: [[30, off(2)]], watch: 60, want: [] },
   { name: 'pulled out in the hand-over, the old fader up again: back at once', old: OUTRO + 1, new: 8, then: [[8.5, off(1)], [18, function (b) { b.set(1, { onAir: true }); b.set(2, { onAir: false }); }]], watch: 60, want: [[16, /outro/, 'line'], [22.6, /outro/, 'line']] },
   // Without a mixer
+  { name: 'a mixer, and 150 beats of both in the old one\'s outro: he is still mixing', old: OUTRO - 8, new: 0, watch: 150, want: [] },
   { name: 'no mixer: 128 beats of the new one, with the old one in its outro', mixer: false, old: OUTRO - 8, new: 0, watch: 150, want: [[128, /outro/, 'line']] },
   { name: 'no mixer: not on a drop nobody may hear', mixer: false, old: DROP + 40, new: DROP - 20, watch: 60, want: [] },
   { name: 'no mixer: the old deck stops', mixer: false, old: DROP + 40, new: 0, then: [[20, stop(1)]], watch: 40, want: [[32, /peak/, 'line']] },
