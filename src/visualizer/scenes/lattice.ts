@@ -1153,7 +1153,7 @@ export class Lattice implements Scene {
     const v = this.now;
     const dark = T.chapter === 'build' ? ss(0, 1.2, T.toDrop) : 1;
     this.belt += db * v[K.BELT];
-    const parts = form === Form.Flock || (form === Form.Rows && this.flown < FLY + LATE) ? 1 : 0;
+    const parts = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;   // on their way to any formation, too
     this.part = this.fresh ? parts : this.part < parts ? Math.min(parts, this.part + db / 1.5) : Math.max(parts, this.part - db / 1.5);
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
 

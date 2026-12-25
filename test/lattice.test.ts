@@ -302,6 +302,31 @@ test('Lattice: a whole track, with a second breakdown and drop: nothing in the c
   }
 });
 
+test('Lattice: the flock keeps off the big logo\'s letters also while it leaves for another chapter', function () {
+  const v = new THREE.Vector3(), wrong: string[] = [];
+  for (const to of ['intro', 'groove', 'breakdown', 'build', 'outro'] as Chapter[]) {
+    const s = fresh(), track: Track = [['peak', 48], [to, 64]];
+    let worst = 0, when = 0;
+    for (let b = 40, n = 0; b < 56; b += STEP * 2, n++) {
+      s.update(at(track, b, {}, 2 / 60));
+      if (b < 44 || n % 4) continue;
+      const c = s.camera;
+      c.updateMatrixWorld(true);
+      const R = c.position.length(), H = (uniforms(s).uHero.value as THREE.Vector4).x;
+      let covers = 0;
+      for (const g of batches(s)) for (let i = 0; i < g.n; i++) {
+        const o = i * 16;
+        v.set(g.data[o], g.data[o + 1], g.data[o + 2]).applyMatrix4(c.matrixWorldInverse);
+        const k = -R / v.z;                                              // (where it stands against the letters, seen from here)
+        if (v.z < -1 && v.z > 1 - R && g.data[o + 3] > 0.1 && Math.abs(v.x * k) < H * 0.9 && Math.abs(v.y * k) < H * 0.2) covers++;
+      }
+      if (covers > worst) { worst = covers; when = b - 48; }
+    }
+    if (worst > 12) wrong.push('peak to ' + to + ': ' + worst + ' birds over the letters, ' + when.toFixed(1) + ' beats into it');
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test('Lattice: a DJ loops the last beats of a build: it holds its breath, and nothing runs back or piles up', function () {
   const s = fresh();
   const track: Track = [['breakdown', 32], ['build', 32], ['drop', 16]];
