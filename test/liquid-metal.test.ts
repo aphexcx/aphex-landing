@@ -9,7 +9,8 @@ import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { ShadertoyDesc, ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
-import { POUR_FULL, Pose, liquidMetal, poseOf, pourEdge, pourFront, pourSureAt, seenReach } from '../src/visualizer/scenes/liquid-metal';
+import { BASE, BEAT, Cdj, ms, Rig } from './cdj';
+import { POUR_FULL, Pose, barLinesAt, liquidMetal, poseOf, pourEdge, pourFront, pourSureAt, seenReach } from '../src/visualizer/scenes/liquid-metal';
 
 const BPM = 132;
 const COLORS = { a: new THREE.Color(1, 0.3, 0.8), b: new THREE.Color(0.2, 0.9, 1), c: new THREE.Color(0.4, 0, 1) };
@@ -39,6 +40,14 @@ interface Play {
   /** How far the story's count of beats has slid against the music's own at this many beats from the start (the decks
    *  settle their offset; the engine nudges its phase). */
   slide?: (beat: number) => number;
+  /** How far the music's own clock has been moved at this many beats from the start (a phase correction). */
+  nudge?: (beat: number) => number;
+  /** One frame that takes this many seconds more, from this beat on: [beat, seconds]. */
+  hitch?: [number, number];
+  /** The scene comes on this many beats into the first chapter. */
+  late?: number;
+  /** Where in a bar the kicks are, in beats (left out: one on every beat). */
+  kicks?: number[];
   /** The change of show at this many beats from the start. */
   change?: (beat: number) => Change;
   /** Plays on a scene that has played before (it gets no enter()), in place of a fresh one. */
@@ -54,23 +63,27 @@ function play(parts: Part[], o: Play = {}): Snap[] {
     const out: Snap[] = [];
     const bpm = o.bpm || BPM, start = o.from || 0, dt = 1 / 60;
     const total = parts.reduce(function (n, p) { return n + p[1]; }, 0);
-    let origin = 0, travel = 50, kick = 0, was = NaN, last: Chapter | null = null, from: Chapter | null = null;
-    for (let i = 0; i * dt * bpm / 60 < total; i++) {
-      const sec = i * dt, beat = sec * bpm / 60;
+    let origin = 0, travel = 50, kick = 0, was = NaN, last: Chapter | null = null, from: Chapter | null = null, lost = 0, wasPos = -Infinity;
+    for (let i = 0; (i * dt + lost) * bpm / 60 < total; i++) {
+      const long = o.hitch && lost === 0 && i * dt * bpm / 60 >= o.hitch[0] ? o.hitch[1] : 0;
+      lost += long;
+      const sec = i * dt + lost, beat = sec * bpm / 60;
       let k = 0, at = 0, drops = 0;
       while (k < parts.length - 1 && beat >= at + parts[k][1]) { if (parts[k][0] === 'drop') drops++; at += parts[k][1]; k++; }
-      const c = parts[k][0], len = parts[k][1], b = beat - at;
+      const late = k === 0 && o.late || 0, c = parts[k][0], len = parts[k][1] + late, b = beat - at + late;
       if (c === 'drop' || (k === 0 && c === 'peak')) drops++;
       let to: number | null = null;
-      for (let j = k + 1, a = at + len; j < parts.length && to === null; j++) { if (parts[j][0] === 'drop') to = a - beat; a += parts[j][1]; }
+      for (let j = k + 1, a = at + parts[k][1]; j < parts.length && to === null; j++) { if (parts[j][0] === 'drop') to = a - beat; a += parts[j][1]; }
       const entered = c !== last;
       if (entered) from = last;
       last = c;
-      const pos = start + beat, bi = Math.floor(pos + 1e-9), fb = Math.max(0, pos - bi), onBeat = bi !== was && (was === was || fb < 0.05);
-      was = bi;
+      const pos = start + beat + (o.nudge ? o.nudge(beat) : 0), bi = Math.floor(pos + 1e-9), fb = Math.max(0, pos - bi), onBeat = was === was ? bi > was : fb < 0.05;
+      was = was === was ? Math.max(was, bi) : bi; // (a clock nudged back over a beat has that beat once)
       if (entered && c === 'drop') origin = bi;
       const idx = bi - origin, inBar = ((idx % 4) + 4) % 4;
-      const quiet = c === 'breakdown', onKick = onBeat && !quiet, step = i === 0 ? 0 : dt;
+      const struck = !o.kicks ? onBeat : o.kicks.some(function (at) { return Math.floor((pos - origin - at) / 4 + 1e-9) > Math.floor((wasPos - origin - at) / 4 + 1e-9); });
+      wasPos = pos;
+      const quiet = c === 'breakdown', onKick = struck && !quiet, step = i === 0 ? 0 : dt + long;
       kick = onKick ? 1 : kick * Math.exp(-step * 9);
       const level = quiet ? 0.15 : c === 'build' ? 0.5 : 1;
       travel += step * bpm / 60 * Math.min(1, 0.12 + 0.9 * level);
@@ -328,12 +341,14 @@ test('story: between two chapters every value stays between where it was and whe
   ALL.forEach(function (from) {
     ALL.forEach(function (to) {
       if (to === from) return;
-      let start: number[] = [], last: number[] = [];
-      play([[from, 8], [to, 16]], { variant: 1, each: function (u, f) { // (on a bar line: poseOf's own count of bars is the scene's)
+      let start: number[] = [], last: number[] = [], lines = 0, phase = -1;
+      play([[from, 9.4], [to, 16]], { variant: 1, each: function (u, f) { // 9.4: off the bar, as a deck or the microphone may turn it
         const now = shownOf(u);
+        lines = f.story.entered ? barLinesAt(f.story.beatsIn, f.audio.barPhase) : lines + (barBegan(f, phase) ? 1 : 0);
+        phase = f.audio.barPhase;
         if (f.story.chapter === to) {
           if (f.story.entered) start = last;
-          const goal = carried(poseOf(f.story, 1).pose);
+          const goal = carried(poseOf(f.story, 1, 0, lines + phase).pose);
           now.forEach(function (v, i) {
             assert.ok(v >= Math.min(start[i], goal[i]) - 1e-9 && v <= Math.max(start[i], goal[i]) + 1e-9, from + ' to ' + to + ': value ' + i + ' is ' + v + ', from ' + start[i] + ' to ' + goal[i]);
           });
@@ -393,6 +408,9 @@ test('story: a scene the page comes back to without enter() plays exactly as a n
   (['intro', 'groove', 'breakdown', 'drop', 'peak'] as Chapter[]).forEach(function (c) {
     assert.deepEqual(play([[c, 6]], { scene: s }), play([[c, 6]]), c);
   });
+  // and when it comes back in the middle of a strike of the storm, it left in that very strike
+  assert.ok(play([['peak', 6]], { scene: s, from: 32, mic: true }).some(function (u) { return u.lmCrown[1] > 0.1; }), 'a strike');
+  assert.deepEqual(play([['peak', 6]], { scene: s, from: 35.3, mic: true }), play([['peak', 6]], { from: 35.3, mic: true }), 'in the middle of a strike');
 });
 
 test('story: lightning strikes on a bar line, every second bar from the drop, every one near the end, wherever in the count the drop fell', function () {
@@ -435,7 +453,7 @@ test('story: the march begins above all that stands (lmBake.w): the pool, the sp
     const pool = u.lmSea[0] * 0.48 + u.lmSea[1] * 1.55 + u.lmSea[2] * (1.25 + u.lmSpike[2] + 1.25 * (1 - u.lmSpike[3])) + u.lmWave[1] + u.lmRing[1] + 0.012;
     assert.ok(top >= pool, 'the pool stands at ' + pool + ', the march begins at ' + top + ' (beat ' + f.beats.toFixed(1) + ')');
     assert.ok(u.lmCrown[1] === 0 || top >= u.lmCrown[1] * 1.34 + 0.02, 'the crown at beat ' + f.beats.toFixed(1));
-    for (let i = 0; i < 4; i++) if (u.lmFall[i * 4 + 2] > 0.35 && u.lmFall[i * 4 + 2] < 2.85) assert.ok(top >= u.lmFall[i * 4 + 3] * 5.3, 'a column');
+    for (let i = 0; i * 4 < u.lmFall.length; i++) if (u.lmFall[i * 4 + 2] > 0.35 && u.lmFall[i * 4 + 2] < 2.85) assert.ok(top >= u.lmFall[i * 4 + 3] * 5.3, 'a column');
   } });
 });
 
@@ -595,6 +613,141 @@ test('clock: the breakdown changes its look, and the storm strikes, flashes, thu
   });
 });
 
+test('clock: a drop in the air when its chapter is left lands where the bar begins, once, through a long frame and a nudge of the clock', function () {
+  const runs: Array<[string, Play]> = [
+    ['the clock runs on', {}], ['the story\'s count slides', { slide: function (b) { return 0.3 * Math.sin(b * 0.9); } }],
+    ['a frame of a quarter second', { hitch: [11.45, 0.25] }], ['the clock is nudged on', { nudge: function (b) { return 0.2 * smooth01((b - 10) / 2); } }], ['the clock is nudged back', { nudge: function (b) { return -0.2 * smooth01((b - 10) / 2); } }],
+  ];
+  (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (a) { ALL.forEach(function (b) {
+    if (a === b || b === 'drop') return; // (the drop's first beat is a cut)
+    [8.8, 9.7, 10.5, 11.4].forEach(function (turn) { runs.forEach(function ([name, o]) { // each has a drop that lands on the bar line at beat 12
+      const label = a + ' to ' + b + ' at beat ' + turn + ', ' + name + ': ';
+      let w: number[] | null = null, phase = -1, landed = 0;
+      play([[a, turn], [b, 4]], Object.assign({}, o, { each: function (u: Snap, f: Frame) {
+        const bar = barBegan(f, phase), age = u.lmFall[2], size = u.lmFall[3];
+        if (w && w[2] < 0 && age >= 0 && age < 1 && size > 0.003) { assert.ok(bar, label + 'it lands at bar phase ' + f.audio.barPhase.toFixed(3)); if (f.beats > turn) landed++; }
+        if (w && w[2] < 0 && size > 0.003 && f.dt < 0.02) assert.ok(age > w[2] && age - w[2] < 0.1, label + 'its fall jumps from ' + w[2].toFixed(2) + ' to ' + age.toFixed(2));
+        for (let i = 0; i < u.lmPushes[0]; i++) if (Math.abs(u.lmPush[i * 4 + 3] - 2.6) < 1e-9) assert.ok(bar, label + 'its landing pushes the metal at bar phase ' + f.audio.barPhase.toFixed(3));
+        w = u.lmFall.slice(0, 4); phase = f.audio.barPhase;
+      } }));
+      if (b === 'intro' || b === 'breakdown' || b === 'outro') assert.equal(landed, 1, label + 'landings');
+    }); });
+  }); });
+});
+
+test('clock: a scene that comes on in the middle of a chapter counts its bars as one that was there from its beginning', function () {
+  (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (c) { [0, 1, 2, 3].forEach(function (from) {
+    // where the drops land, and where the breakdown looks from above and back, in the music's beats
+    const seen = function (late: number): number[] {
+      const at: number[] = [];
+      let w: Snap | null = null;
+      play([[c, 76 - late]], { from: from + late, late, each: function (u, f) {
+        const beat = f.audio.beatPos - from, v = w;
+        if (v && beat > 10.5) { // (a drop that would be in sight already as the scene comes on is left out)
+          for (let k = 0; k < 2; k++) if (v.lmFall[k * 4 + 2] < 0 && u.lmFall[k * 4 + 2] >= 0 && u.lmFall[k * 4 + 2] < 1 && u.lmFall[k * 4 + 3] > 0.003) at.push(Math.round(beat * 4) / 4);
+          if (c === 'breakdown' && (v.lmLetA[1] === Math.PI / 2) !== (u.lmLetA[1] === Math.PI / 2)) at.push(-Math.round(beat * 4) / 4);
+        }
+        w = u;
+      } });
+      return at;
+    };
+    const whole = seen(0);
+    assert.ok(whole.length >= (c === 'outro' ? 3 : 7), c + ' begun ' + from + ' beats into a bar: ' + whole);
+    [0.3, 1, 2, 3, 3.6, 4, 5, 6, 7, 7.9].forEach(function (late) { assert.deepEqual(seen(late), whole, c + ' begun ' + from + ' beats into a bar, the scene comes on ' + late + ' beats later'); });
+  }); });
+});
+
+/** The strikes of a run: where, how bright, and each held to be whole: its flash, its broad push and its crown together, the
+ *  crown to its full height and down again; and no crown without a flash, nor one that jumps. */
+class Strikes {
+  at: number[] = []; bright: number[] = []; chapter: Chapter[] = [];
+  private flash = 0; private crown = 0; private top = 0; private since = Infinity;
+  frame(label: string, u: Snap, f: Frame, where: number): void {
+    const c = u.lmCrown[1], storm = f.story.chapter === 'peak', here = label + ', ' + f.story.chapter + ' at ' + where.toFixed(2) + ': ';
+    this.since += f.dt * f.audio.bpm / 60;
+    if (u.lmBolt[3] > this.flash + 0.01) {
+      let broad = 0;
+      for (let i = 0; i < u.lmPushes[0]; i++) if (u.lmPush[i * 4 + 3] === 90) broad++;
+      assert.equal(broad, 1, here + 'a strike pushes the whole pool, once');
+      if (storm) { assert.ok(f.audio.onBeat && f.audio.beatIndex % 16 === 0, here + 'a strike off a phrase line'); assert.ok(this.since >= 7.4, here + 'a strike ' + this.since.toFixed(2) + ' beats after the last'); }
+      this.at.push(where); this.bright.push(u.lmBolt[3]); this.chapter.push(f.story.chapter);
+      this.since = 0; this.top = 0;
+    } else if (storm) {
+      assert.ok(c <= this.crown + 1e-9 || this.since < 7.6, here + 'the crown rises to ' + c.toFixed(3) + ' without its flash');
+      assert.ok(Math.abs(c - this.crown) < 0.03, here + 'the crown jumps from ' + this.crown.toFixed(3) + ' to ' + c.toFixed(3));
+      this.top = Math.max(this.top, c);
+      if (this.since > 3 && this.since < 3.1 && this.chapter[this.chapter.length - 1] === 'peak') assert.ok(this.top > 0.12, here + 'a strike whose crown came to ' + this.top.toFixed(3) + ' only');
+    }
+    this.flash = u.lmBolt[3]; this.crown = c;
+  }
+}
+test('clock: from the microphone the storm strikes on every second phrase line from the drop, whole or not at all, wherever it began', function () {
+  const run = function (label: string, parts: Part[], o: Play): number[] {
+    const k = new Strikes();
+    play(parts, Object.assign({ mic: true }, o, { each: function (u: Snap, f: Frame) { k.frame(label, u, f, f.beats); } }));
+    return k.at.map(Math.round);
+  };
+  assert.deepEqual(run('after a drop', [['drop', 16], ['peak', 90]], {}), [0, 32, 64, 96]);
+  // begun on a line, just after and long after it
+  [0, 0.1, 0.3, 0.45, 0.6, 2, 13].forEach(function (after) {
+    const lines = [0, 32, 64].map(function (n) { return Math.round(n - after); }).filter(function (n, i) { return (i > 0 || after === 0) && n < 60; });
+    assert.deepEqual(run('begun ' + after + ' beats after a line', [['peak', 60]], { from: 32 + after }), lines, 'begun ' + after + ' beats after a line');
+  });
+  // the clock is nudged back over the line just after the storm began, or struck
+  assert.deepEqual(run('nudged back', [['peak', 60]], { from: 0.06, nudge: function (b) { return -0.05 * smooth01((b - 0.05) * 4); } }), [32]);
+  assert.deepEqual(run('nudged back', [['peak', 60]], { from: 31.98, nudge: function (b) { return -0.05 * smooth01((b - 0.05) * 4); } }), [0, 32]);
+});
+
+/** The scene on the page's own clock with a CDJ playing the made-up track of cdj.ts (its drop at beat 160, its storm from 176
+ *  to 224, then a breakdown): from this beat of it on, with a loop, or a jump when it reaches a beat. */
+function onDeck(label: string, from: number, beats: number, o: { loop?: [number, number]; jump?: [number, number]; phase?: number } = {}): Strikes {
+  const r = new Rig({}, ['Liquid Metal']), s = liquidMetal(), c = new Cdj(1), k = new Strikes();
+  (r.director.cur.scene as unknown as { story: { drop: 'own' } }).story = s.story;
+  c.precisePhase += o.phase || 0;
+  c.load(BASE, 0.05, ms(from), true);
+  c.onAir = c.master = true;
+  if (o.loop) c.loop = [ms(o.loop[0]), ms(o.loop[1])];
+  r.cdjs.push(c);
+  let jump = o.jump;
+  r.each = function () {
+    if (!r.lead) return;
+    const f = r.director.cur.frame as Frame, at = (c.ms - BASE.beats[0].ms) / BEAT;
+    onFrame(s)(f, s);
+    k.frame(label, snapshot(s), f, at);
+    if (jump && at >= jump[0]) { c.ms = ms(jump[1]); jump = undefined; }
+  };
+  r.run(beats * BEAT / 1000);
+  return k;
+}
+test('clock: from the decks too, through loops, rolls and jumps: a strike is whole, and none is where the deck may not have played on', function () {
+  const near = function (k: Strikes, want: number[], label: string): void {
+    assert.ok(k.at.length === want.length && want.every(function (w, i) { return Math.abs(k.at[i] - w) < 0.25; }), label + ': strikes at ' + k.at.map(function (v) { return v.toFixed(2); }) + ', not at ' + want);
+  };
+  [0, 0.009, 0.018, 0.027].forEach(function (phase) {
+    // it plays on: the drop, the second phrase line from it, and nothing as the breakdown begins
+    const on = onDeck('it plays on', 152, 100, { phase });
+    near(on, [160, 192], 'it plays on');
+    assert.ok(on.bright[0] > 3 && on.bright[1] < 2);
+    // the whole drop looped: its bang, whole, on every turn; its last bars looped: nothing more
+    const drops = onDeck('the drop looped', 152, 70, { loop: [160, 176], phase });
+    assert.ok(drops.at.length === 4 && drops.bright.every(function (v) { return v > 3; }), 'the drop looped: flashes of ' + drops.bright.map(function (v) { return v.toFixed(1); }));
+    [168, 172, 174, 175].forEach(function (a) { near(onDeck('the drop from ' + a + ' looped', 165, 40, { loop: [a, 176], phase }), [], 'the drop from ' + a + ' looped'); });
+    // the storm's own loops: one strike a turn where the line is in it, never two within eight beats
+    near(onDeck('its first eight bars looped', 170, 100, { loop: [176, 208], phase }), [192, 192, 192], 'its first eight bars looped');
+    near(onDeck('its first two bars looped', 170, 60, { loop: [176, 184], phase }), [], 'its first two bars looped');
+    [[176, 192], [184, 192], [188, 192], [190, 192], [191, 192], [192, 196], [192, 193], [208, 224], [220, 224]].forEach(function (loop) { // (Strikes holds each to be whole)
+      onDeck('beats ' + loop + ' looped', loop[0] - 4, 60, { loop: loop as [number, number], phase });
+    });
+    // it jumps, on and back, from between two strikes and out of one, also when the scene came on late in the storm
+    [[210, 186], [200, 180], [194, 186], [193.5, 200], [180, 200], [195, 193], [180, 193], [199, 190]].forEach(function ([a, b]) { [177, 192.5].forEach(function (from) {
+      if (from >= a) return;
+      const k = onDeck('it jumps from ' + a + ' to ' + b, from, a - from + 26, { jump: [a, b], phase }), before = from < 191 && a > 192;
+      const again = b < 192 && !(before && a - 192 + 192 - b < 7.5);
+      near(k, (before ? [192] : []).concat(again ? [192] : []), 'from ' + from + ', it jumps from ' + a + ' to ' + b);
+    }); });
+  });
+});
+
 // ---- Nothing is cut off by a limit it has not reached (round 2 of the read, its finding 3) ----
 
 /** A scalar helper of the shader (`float name(float a){ return ...; }`) as a function here. */
@@ -625,7 +778,25 @@ test('limits: what a drop leaves in the air is gone, or not there yet, where the
   for (let a = from; a < to; a += 0.01) assert.ok(Math.abs(bead(a + 0.01) - bead(a)) < 0.12, 'the bead jumps at age ' + a.toFixed(2));
 });
 
-/** Things in the air on frame `a` with nothing near them on frame `b`, as wide as can be seen (a pool unit is about 1000 pixels). */
+test('limits: the drops that fall off the wet letters are of their full size, but for the few that come and go with the wet', function () {
+  // the second breakdown's letters stand as wet as 0.5, and nothing else is in the air
+  const wide: number[] = [];
+  let was: Snap | null = null;
+  play([['drop', 16], ['breakdown', 60]], { each: function (u, f) {
+    const w = was;
+    was = u;
+    if (!w || f.beats < 36) return;
+    for (let i = 0; i < u.lmBeads[0]; i++) for (let j = 0; j < w.lmBeads[0]; j++) {
+      const [x, y, z, r] = u.lmBead.slice(i * 4, i * 4 + 4), [x0, y0, z0] = w.lmBead.slice(j * 4, j * 4 + 3);
+      if (x === x0 && y === y0 && z0 - z > 0.003 && z > 0.02) wide.push(r / (0.0065 * u.lmLetA[0] / 0.5)); // it falls; in a drop's own size, 0.7 to 1.3
+    }
+  } });
+  const full = wide.filter(function (r) { return r > 0.65; }).length / wide.length;
+  assert.ok(wide.length > 60 && full > 0.6, (full * 100).toFixed(0) + '% of ' + wide.length + ' are of their full size: ' + wide.filter(function (_, i) { return i % 7 === 0; }).map(function (r) { return r.toFixed(2); }));
+});
+
+/** Things in the air on frame `a` with nothing near them, two thirds as wide at least, on frame `b`: those as wide as can be
+ *  seen (a pool unit is about 1000 pixels). */
 function missing(a: Snap, b: Snap): string[] {
   const out: string[] = [];
   for (let i = 0; i < a.lmBeads[0]; i++) {
@@ -633,10 +804,10 @@ function missing(a: Snap, b: Snap): string[] {
     if (z - r < 0.036) continue; // its lower edge meets the metal within the frame: the fastest (the storm's biggest splash) falls 2.1 a second
     if (r < 0.0016 || (a.lmFall[10] < 0.3 && Math.hypot(x - a.lmFall[8], y - a.lmFall[9]) < 0.05)) continue; // (a kick throws its beads out of the metal as it hits)
     let near = false;
-    for (let j = 0; j < b.lmBeads[0] && !near; j++) near = Math.hypot(b.lmBead[j * 4] - x, b.lmBead[j * 4 + 1] - y, b.lmBead[j * 4 + 2] - z) < 0.045 && Math.abs(b.lmBead[j * 4 + 3] - r) < 0.35 * r + 0.0012;
+    for (let j = 0; j < b.lmBeads[0] && !near; j++) near = Math.hypot(b.lmBead[j * 4] - x, b.lmBead[j * 4 + 1] - y, b.lmBead[j * 4 + 2] - z) < 0.045 && b.lmBead[j * 4 + 3] > 0.65 * r - 0.0012;
     if (!near) out.push('a bead ' + (r * 2000).toFixed(0) + ' pixels wide at height ' + z.toFixed(3));
   }
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k * 4 < a.lmFall.length; k++) {
     const [x, y, age, w] = a.lmFall.slice(k * 4, k * 4 + 4);
     // a splash begins with nothing (its pit opens, its column rises); from 2.75 on nothing of a drop is left
     if (w < 0.0016 || age >= 2.75 || (k > 1 && age < 0.3)) continue;
@@ -645,9 +816,9 @@ function missing(a: Snap, b: Snap): string[] {
       if (on[0] < -0.03 || on[0] > 1.03 || on[1] < -0.03 || on[1] > 1.03) continue; // still over the picture
     }
     let near = false;
-    for (let j = 0; j < 4 && !near; j++) {
+    for (let j = 0; j * 4 < b.lmFall.length && !near; j++) {
       const n = b.lmFall.slice(j * 4, j * 4 + 4);
-      near = Math.hypot(n[0] - x, n[1] - y) < 0.02 && Math.abs(n[2] - age) < 0.6 && Math.abs(n[3] - w) < 0.35 * w + 0.0012;
+      near = Math.hypot(n[0] - x, n[1] - y) < 0.02 && Math.abs(n[2] - age) < 0.6 && n[3] > 0.65 * w - 0.0012;
     }
     if (!near) out.push('drop ' + k + ' of age ' + age.toFixed(2) + ', ' + (w * 2000).toFixed(0) + ' pixels wide');
   }
@@ -660,14 +831,20 @@ test('limits: no bead, drop or spray comes or goes in one frame, in any chapter,
     runs.push([bpm + ' BPM', [['drop', 16], ['peak', 72], ['outro', 40]], { bpm }]);
   });
   // left in the middle of the storm's second strike, for each chapter; and quiet chapters after each other, off the bar
-  ALL.forEach(function (to) { if (to !== 'drop' && to !== 'peak') runs.push(['the storm left while it strikes', [['drop', 16], ['peak', 19.3], [to, 12]], {}]); });
+  ALL.forEach(function (to) { if (to !== 'drop' && to !== 'peak') runs.push(['the storm left while it strikes', [['drop', 16], ['peak', 19.3], [to, 12]], { mic: true }]); });
   (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (a) { (['intro', 'breakdown', 'outro'] as Chapter[]).forEach(function (b) {
     if (a !== b) [4.4, 6.2, 9.7, 13].forEach(function (n) { runs.push([a + ' left after ' + n + ' beats', [[a, n], [b, 14]], { from: 1.3 }]); });
   }); });
+  // the most there can be in the air: a deck cued out of a drop, its spray still up, into quick kicks
+  (['groove', 'peak'] as Chapter[]).forEach(function (to) { [3.5, 4.5].forEach(function (n) { [0, 0.5].forEach(function (from) {
+    runs.push(['the drop left after ' + n + ' beats for quick kicks', [['drop', n], [to, 8]], { bpm: 120, from, kicks: [0, 0.25, 0.5, 1, 1.25, 1.5, 2, 2.25, 2.5, 3, 3.25, 3.5] }]);
+  }); }); });
+  const room = liquidMetal().uniforms.lmBead.value.length;
   let seen = 0;
   runs.forEach(function ([name, parts, o]) {
     let was: Snap | null = null;
     play(parts, Object.assign({}, o, { each: function (u: Snap, f: Frame) {
+      assert.ok(u.lmPushes[0] < 16 && u.lmBeads[0] < room, name + ': the lists fill: ' + u.lmBeads[0] + ' beads, ' + u.lmPushes[0] + ' pushes at beat ' + f.beats.toFixed(2));
       if (was && !(f.story.entered && f.story.chapter === 'drop')) {
         seen += was.lmBeads[0];
         const label = name + ', ' + f.story.chapter + ' at beat ' + f.story.beatsIn.toFixed(2) + ': ';
@@ -680,12 +857,44 @@ test('limits: no bead, drop or spray comes or goes in one frame, in any chapter,
   assert.ok(seen > 5000, 'beads seen: ' + seen);
 });
 
-test('limits: every kick of a groove and of the storm has its splash, up to 174 BPM', function () {
-  [120, 150, 174].forEach(function (bpm) { (['groove', 'peak'] as Chapter[]).forEach(function (c) {
-    let kicks = 0, splashes = 0;
-    play([[c, 40]], { bpm, each: function (u, f) { if (f.audio.onKick) { kicks++; if (u.lmFall[10] < 0.1 && u.lmFall[11] > 0.01) splashes++; } } });
-    assert.ok(kicks >= 39 && splashes === kicks, c + ' at ' + bpm + ' BPM: ' + splashes + ' splashes of ' + kicks + ' kicks');
-  }); });
+/** Kicks as close together as the detector says them (measured on the real engine: 0.117 s at the closest, broken beats and
+ *  triplets at 0.13 to 0.25 s, up to five within a splash's life) and as fast as a deck plays them. */
+const KICKED: Array<[string, number[], number[]]> = [
+  ['on every beat', [0, 1, 2, 3], [120, 150, 174, 178, 181, 185]], ['a beat, its half and the next', [0, 0.5, 1, 2, 2.5, 3], [120, 128, 140, 150]],
+  ['on every half beat', [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [120, 128, 140, 150, 174]], ['a quarter before the beat', [0, 0.75, 1, 1.75, 2, 2.75, 3, 3.75], [120, 128]],
+  ['triplets in the last two beats', [0, 1, 2, 2 + 1 / 3, 2 + 2 / 3, 3, 3 + 1 / 3, 3 + 2 / 3], [120, 128, 150]], ['on every quarter beat', [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], [120, 128]],
+];
+test('limits: every kick of a groove and of the storm has its splash, however close the kicks are, and none goes in one frame for it', function () {
+  KICKED.forEach(function ([name, kicks, tempos]) { tempos.forEach(function (bpm) { (['groove', 'peak'] as Chapter[]).forEach(function (c) {
+    const label = c + ' at ' + bpm + ' BPM, kicks ' + name + ': ';
+    let heard = 0, splashes = 0, was: Snap | null = null;
+    const close = Math.min.apply(null, kicks.map(function (k, i) { return (i + 1 < kicks.length ? kicks[i + 1] : 4 + kicks[0]) - k; })) * 60 / bpm;
+    const full: { [spot: string]: number } = {}; // each splash's size as it began
+    play([[c, 68]], { bpm, kicks, each: function (u, f) {
+      if (f.audio.onKick) { heard++; if (u.lmFall[10] < 0.1 && u.lmFall[11] > 0.01) splashes++; }
+      for (let i = 8; i < u.lmFall.length; i += 4) {
+        const [x, y, age, w] = u.lmFall.slice(i, i + 4), spot = x + ',' + y;
+        if (!(spot in full) && age < 0.2) full[spot] = w;
+        if (close > 0.22 && age < 2.75 && spot in full) assert.equal(w, full[spot], label + 'a splash is taken back at age ' + age.toFixed(2) + ' with kicks ' + close.toFixed(3) + ' s apart');
+      }
+      assert.ok(u.lmPushes[0] < 16, label + 'the pushes fill');
+      u.lmFall.forEach(function (w, i) { if (i % 4 === 3 && w > 0 && u.lmFall[i - 1] < 3) assert.ok(i < 4 * u.lmFalls[0], label + 'the shader stops before a splash of age ' + u.lmFall[i - 1].toFixed(2) + ' at beat ' + f.beats.toFixed(2)); });
+      if (was) {
+        assert.deepEqual(missing(was, u).map(function (x) { return label + x + ' is gone in one frame at beat ' + f.beats.toFixed(2); }), []);
+        assert.deepEqual(missing(u, was).map(function (x) { return label + x + ' is there in one frame at beat ' + f.beats.toFixed(2); }), []);
+      }
+      was = u;
+    } });
+    assert.ok(heard >= 17 * kicks.length - 1 && splashes === heard, label + splashes + ' splashes of ' + heard + ' kicks');
+  }); }); });
+});
+
+test('limits: every loop of the shader over the drops goes to the last there is, and stops at lmFalls', function () {
+  const src = passSource('B') + passSource('C'), n = liquidMetal().uniforms.lmFall.value.length;
+  const loops = src.match(/for\(int i = 0; i < \d+; i\+\+\)\{\s*(if\(i >= lmFalls\) break;\s*)?vec4 f = lmFall\[i\];/g) || [];
+  loops.forEach(function (x) { assert.ok(/i < 2;/.test(x) || (x.indexOf('i < ' + n + ';') > 0 && x.indexOf('lmFalls') > 0), x); }); // (two fall by themselves)
+  assert.equal(loops.length, (src.match(/lmFall\[i\]/g) || []).length, 'lmFall is read in these loops only');
+  assert.equal((src.match(/if\(lmCrown\.y > \.004 \|\| lmFalls > 0\)/g) || []).length, 1, 'what stands on the pool has its own slopes, whichever drop it is');
 });
 
 test('limits: the light bars only dim while the great drop falls, however short the build', function () {
@@ -810,7 +1019,7 @@ test('moves\' ends: an exit leaves no metal and an entrance begins with none; at
   // with the metal all gone nothing of it stands: no crown, no great drop, no falling drop, no bead
   ALL.forEach(function (c) {
     play([[c, 12]], { change: function () { return { exit: 1, own: true, moment: 'break', moveBeats: 8 }; }, each: function (u) {
-      assert.deepEqual([u.lmBeads[0], u.lmCrown[1], u.lmRing[1], u.lmGiant[3], u.lmFall[3], u.lmFall[7], u.lmFall[11], u.lmFall[15]], [0, 0, 0, 0, 0, 0, 0, 0], c);
+      assert.deepEqual([u.lmBeads[0], u.lmCrown[1], u.lmRing[1], u.lmGiant[3]].concat(u.lmFall.filter(function (_, i) { return i % 4 === 3 && i > 0; })).filter(function (v) { return v !== 0; }), [], c);
     } });
   });
 });
