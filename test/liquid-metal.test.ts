@@ -45,6 +45,9 @@ interface Play {
   hitch?: [number, number];
   /** The deck jumps at this beat: its bars and phrases count on from this many beats further: [beat, beats]. */
   jump?: [number, number];
+  /** As the decks tell it: the beats count anew from every chapter's first, and the story turns only this many seconds
+   *  after it, once the deck has surely played into the chapter (story/decks.ts, SURE_MS). */
+  sure?: number;
   /** The scene comes on this many beats into the first chapter. */
   late?: number;
   /** Where in a bar the kicks are, in beats (left out: one on every beat). */
@@ -68,7 +71,9 @@ function play(parts: Part[], o: Play = {}): Snap[] {
     for (let i = 0; (i * dt + lost) * bpm / 60 < total; i++) {
       const long = o.hitch && lost === 0 && i * dt * bpm / 60 >= o.hitch[0] ? o.hitch[1] : 0;
       lost += long;
-      const sec = i * dt + lost, beat = sec * bpm / 60;
+      const sec = i * dt + lost, now = sec * bpm / 60;
+      let edge = 0, beat = now; // the story's beat: held just before a chapter's edge until the deck is surely past it
+      parts.reduce(function (n, x) { if (now >= n) { edge = n; if (n > 0 && now - n < (o.sure || 0) * bpm / 60) beat = n - 1e-3; } return n + x[1]; }, 0);
       let k = 0, at = 0, drops = 0;
       while (k < parts.length - 1 && beat >= at + parts[k][1]) { if (parts[k][0] === 'drop') drops++; at += parts[k][1]; k++; }
       const late = k === 0 && o.late || 0, c = parts[k][0], len = parts[k][1] + late, b = beat - at + late;
@@ -78,10 +83,10 @@ function play(parts: Part[], o: Play = {}): Snap[] {
       const entered = c !== last;
       if (entered) from = last;
       last = c;
-      const pos = start + beat + (o.nudge ? o.nudge(beat) : 0), bi = Math.floor(pos + 1e-9), fb = Math.max(0, pos - bi), onBeat = bi !== was && (was === was || fb < 0.05);
-      was = bi;
-      if (entered && c === 'drop') origin = bi;
-      const idx = bi - origin + (o.jump && beat >= o.jump[0] ? o.jump[1] : 0), inBar = ((idx % 4) + 4) % 4;
+      const pos = start + now + (o.nudge ? o.nudge(now) : 0), bi = Math.floor(pos + 1e-9), fb = Math.max(0, pos - bi), onBeat = was === was ? bi > was : fb < 0.05;
+      was = was === was ? Math.max(was, bi) : bi; // (a clock nudged back over a beat has that beat once)
+      if (o.sure ? now - edge < 1 && onBeat : entered && c === 'drop') origin = bi;
+      const idx = bi - origin + (o.jump && now >= o.jump[0] ? o.jump[1] : 0), inBar = ((idx % 4) + 4) % 4;
       const struck = !o.kicks ? onBeat : o.kicks.some(function (at) { return Math.floor((pos - origin - at) / 4 + 1e-9) > Math.floor((wasPos - origin - at) / 4 + 1e-9); });
       wasPos = pos;
       const quiet = c === 'breakdown', onKick = struck && !quiet, step = i === 0 ? 0 : dt + long;
@@ -97,8 +102,8 @@ function play(parts: Part[], o: Play = {}): Snap[] {
         bass: 0.4, mid: 0.4, high: 0.4, level: 0.5, intensity: level, dropFlash: 0, micState: 'live', hasSignal: true, locked: true, confidence: 1,
         breakdown: quiet || c === 'build', onBeat, onKick, onBar: onBeat && inBar === 0, onPhrase: onBeat && idx % 16 === 0, onDrop: c === 'drop' && entered, onBreakdown: quiet && entered,
       } as unknown as AudioFrame;
-      const f = Object.assign({ audio, t: sec, beats: beat, travel, dt: step, colors: COLORS, variant: o.variant === undefined ? Math.floor(pos / 16) : o.variant, story },
-        AT_REST, o.change ? o.change(beat) : {}) as Frame;
+      const f = Object.assign({ audio, t: sec, beats: now, travel, dt: step, colors: COLORS, variant: o.variant === undefined ? Math.floor(pos / 16) : o.variant, story },
+        AT_REST, o.change ? o.change(now) : {}) as Frame;
       onFrame(s)(f, s);
       const snap = snapshot(s);
       if (o.each) o.each(snap, f, i); else out.push(snap);
@@ -409,6 +414,9 @@ test('story: a scene the page comes back to without enter() plays exactly as a n
   (['intro', 'groove', 'breakdown', 'drop', 'peak'] as Chapter[]).forEach(function (c) {
     assert.deepEqual(play([[c, 6]], { scene: s }), play([[c, 6]]), c);
   });
+  // and when it comes back in the middle of a strike of the storm, it left in that very strike
+  play([['peak', 6]], { scene: s, from: 32 });
+  assert.deepEqual(play([['peak', 6]], { scene: s, from: 35.3 }), play([['peak', 6]], { from: 35.3 }), 'in the middle of a strike');
 });
 
 test('story: lightning strikes on a bar line, every second bar from the drop, every one near the end, wherever in the count the drop fell', function () {
@@ -655,26 +663,49 @@ test('clock: a scene that comes on in the middle of a chapter counts its bars as
   }); });
 });
 
-test('clock: the storm strikes whole or not at all: its crown never without its flash, and on its lines after a deck has jumped back', function () {
-  // a storm that begins on, just after and long after a line of its strikes (every 32 beats from the drop)
+/** Plays a storm and gives the beats (from its start) of its strikes: each on its line, and its crown never without one.
+ *  (A strike hits: a deck that loops back onto the line in the middle of one begins it anew.) */
+function strikesOf(label: string, parts: Part[], o: Play): number[] {
+  const at: number[] = [];
+  let flash = 0, crown = 0;
+  play(parts, Object.assign({}, o, { each: function (u: Snap, f: Frame) {
+    const c = u.lmCrown[1], where = label + ', at beat ' + f.beats.toFixed(2) + ' (the count at ' + f.audio.beatIndex + '): ';
+    if (u.lmBolt[3] > flash + 0.01 && !(f.story.chapter === 'drop' && f.story.entered)) {
+      at.push(Math.round(f.beats * 100) / 100);
+      assert.ok(f.audio.onBeat && f.audio.beatIndex % 32 === 0, where + 'a strike off its line');
+      assert.ok(u.lmPushes[0] > 0 && u.lmBolt[3] < 2, where + 'an echo, with its push');
+    }
+    if (f.story.chapter === 'peak' || f.story.beatsIn > 13) {
+      const since = at.length ? f.beats - at[at.length - 1] : Infinity;
+      assert.ok(c <= crown + 1e-9 || since < 8, where + 'the crown rises to ' + c.toFixed(3) + ' without its flash');
+      assert.ok(Math.abs(c - crown) < 0.03 || since < 0.01, where + 'the crown jumps from ' + crown.toFixed(3) + ' to ' + c.toFixed(3));
+    }
+    flash = u.lmBolt[3]; crown = c;
+  } }));
+  return at;
+}
+test('clock: the storm strikes whole or not at all: on its line, its crown never without its flash, wherever the storm begins and a deck jumps', function () {
+  const storm: Part[] = [['peak', 60]];
+  // begun on a line of its strikes (every 32 beats of the count), just after and long after it
   [0, 0.1, 0.3, 0.45, 0.6, 2, 13].forEach(function (after) {
-    let flash = 0, strikes = 0, high = 0;
-    play([['peak', 40]], { from: 32 + after, each: function (u, f) {
-      if (u.lmBolt[3] > flash + 0.01) { strikes++; assert.ok(f.audio.onBar && f.audio.beatIndex % 32 === 0, 'a strike at beat ' + f.audio.beatIndex); }
-      flash = u.lmBolt[3]; high = Math.max(high, u.lmCrown[1]);
-      assert.ok(u.lmCrown[1] === 0 || strikes > 0, 'begun ' + after + ' beats after the line: a crown ' + u.lmCrown[1].toFixed(3) + ' high without its flash, at beat ' + f.audio.beatIndex);
-    } });
-    assert.equal(strikes, after === 0 ? 2 : 1, 'begun ' + after + ' beats after the line: strikes');
-    assert.ok(high > 0.05);
+    const lines = [0, 32, 64].map(function (n) { return Math.round(n - after); }).filter(function (n, i) { return (i > 0 || after === 0) && n < 60; });
+    assert.deepEqual(strikesOf('begun ' + after + ' after a line', storm, { from: 32 + after }).map(Math.round), lines, 'begun ' + after + ' beats after the line');
   });
-  // the scene comes on late in a long storm, and the deck jumps back by whole bars: the next line has its strike
-  [-32, -64, -84].forEach(function (by) {
-    const at: number[] = [];
-    let flash = 0;
-    play([['peak', 60]], { from: 100, jump: [6.5, by], each: function (u, f) { if (u.lmBolt[3] > flash + 0.01) at.push(f.audio.beatIndex); flash = u.lmBolt[3]; } });
-    const first = 32 * Math.ceil((107 + by) / 32);
-    assert.deepEqual(at.slice(0, 1), [first], 'the deck jumps by ' + by + ' beats: strikes at ' + at);
-  });
+  // from the decks the count begins with the storm, and the story turns a moment later: its first strike is on that beat
+  [120, 128, 150, 174].forEach(function (bpm) { [0.07, 0.085, 0.12].forEach(function (sure) {
+    const at = strikesOf('from the decks at ' + bpm + ' BPM, sure after ' + sure + ' s', [['drop', 16], ['peak', 40]], { bpm, sure });
+    assert.ok(at.length === 2 && at[0] - 16 < 0.06 && at[1] - 48 < 0.06, 'from the decks at ' + bpm + ' BPM: strikes at ' + at);
+  }); });
+  // the microphone's count begins with the drop
+  assert.deepEqual(strikesOf('from the microphone', [['drop', 16], ['peak', 60]], { mic: true }).map(Math.round), [32, 64]);
+  // a deck jumps, on and back, from between two strikes and from the middle of one, to between two and to the middle of one
+  [6.5, 30, 33.5].forEach(function (when) { [-84, -64, -34, -32, -8, 8, 24, 31, 32, 61].forEach(function (by) {
+    const at = strikesOf('the deck jumps by ' + by + ' at ' + when, storm, { from: 100, jump: [when, by] });
+    const line = 32 * Math.ceil((100 + when + by) / 32) - 100 - by; // the first line after the jump
+    if (line < 59) assert.ok(at.some(function (v) { return Math.abs(v - line) < 0.06; }), 'the deck jumps by ' + by + ' at ' + when + ': strikes at ' + at + ', the next line at ' + line);
+  }); });
+  // the clock is nudged back over the line just after the storm began, or struck
+  [0.02, 31.98].forEach(function (from) { strikesOf('nudged back from ' + from, storm, { from, nudge: function (b) { return -0.05 * smooth01((b - 0.05) * 4); } }); });
 });
 
 // ---- Nothing is cut off by a limit it has not reached (round 2 of the read, its finding 3) ----

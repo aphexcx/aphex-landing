@@ -1161,7 +1161,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   // so nothing ever leaves the range between the two
   const shown: Pose = Object.assign({}, REST), was: Pose = Object.assign({}, REST);
   let leftBeats = 0, leftOf = 1;
-  let barLines = 0, lastBar = 0, countAt = 0; // bar lines since the chapter's first, by the music; the first beat of the engine's count that is this chapter's
+  let barLines = 0, lastBar = 0; // bar lines since the chapter's first, by the music
+  let line = NaN, countOff = 0; // the beat of the engine's count the storm's last strike was on; how that count stands to beatPos
   let fallen = 0; // how far the great drop has come down in this build
   let lastChapter: Chapter | null = null, lastShot = '', lastIn = 0;
   // the two drops that fall by themselves: where, their own size, age (0 = it hits) and how fast it runs, the music's beat
@@ -1264,10 +1265,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       else if (a.barPhase > lastBar + 0.5) barLines--; // the engine moved its phase back over the line
       lastBar = a.barPhase;
       const bars = barLines + a.barPhase;
-      const count = a.beatIndex + a.beatPhase; // beats since the drop (the engine counts its phrases from there)
-      // (a line that is this very frame's is the chapter's; and when a deck jumps back, the count begins again from there)
-      const since = a.onBar ? Math.floor(count) : count;
-      countAt = next ? since : Math.min(countAt, since);
+      const count = a.beatIndex + a.beatPhase; // beats the engine counts its phrases by: from the drop, or a deck's chapter
       const turned = glide(s, f.variant, db, entered, bars);
       const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
       pushes = 0; beads = 0;
@@ -1291,16 +1289,22 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const front = u.lmFront.value.set(pf[0], pf[1], seenReach(u.lmCam.value, u.lmCamB.value, kit.h > 0 ? kit.w / kit.h : 16 / 9, o.wells) + POUR_LOBE * 0.95, o.wells);
 
       // ---- the drop: the great drop hits on its first beat, and the crown and the great wave run from there ----
-      // In the storm it strikes again, smaller, on every second phrase line from the drop (the engine counts its beats
-      // from there).
-      const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1;
-      const strike = 32 * Math.floor(count / 32), y32 = count - strike;
-      const echo = s.chapter === 'peak' && y32 < 14 && strike >= countAt ? y32 : -1; // (not one from before the chapter)
-      const hit = inDrop ? b : echo; // beats since it struck; -1: not now
+      // In the storm it strikes again, smaller, on every second phrase line of the engine's count: crown, flash and push
+      // together from the frame of that line, or not at all. A deck counts anew from the storm's first beat, and its story
+      // turns a moment after it: so the drop's last beats are the storm's here. A strike ends when a deck jumps.
+      const inDrop = s.chapter === 'drop', big = s.drops > 1 ? 1.15 : 1, storm = s.chapter === 'peak' || (inDrop && b > 14);
+      struck += db;
+      const off = a.beatIndex - Math.floor(a.beatPos);
+      if (entered || !storm || off !== countOff) line = NaN;
+      countOff = off;
+      const lined = storm && a.onBeat && a.beatIndex % 32 === 0 && struck >= 1;
+      if (lined) line = a.beatIndex;
+      const echo = count - line < 14 ? count - line : -1, own = inDrop && !(echo >= 0); // own: it is the drop's
+      const hit = own ? b : echo; // beats since it struck; under 0: not now
       const crown = u.lmCrown.value, ring = u.lmRing.value;
       if (entered) { crown.set(0.66, 0, 0.3, 0.01); ring.set(9, 0, 0.1, 0); }
       if (hit >= 0) {
-        const k = (inDrop ? 1 : 0.42 + 0.22 * clamp01(s.p)) * big * met, stay = inDrop ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
+        const k = (own ? 1 : 0.42 + 0.22 * (inDrop ? 0 : clamp01(s.p))) * big * met, stay = own ? smooth(5, 12.5, hit) : smooth(2, 7.5, hit);
         crown.set(0.2 + 0.46 * (1 - Math.exp(-hit * 1.1)) + 0.012 * hit, 0.36 * k * (1 - Math.exp(-hit * 2.4)) * (1 - stay), 0.22 + 0.03 * hit, 0.02 * (1 - 0.6 * stay));
         ring.set(0.3 + 0.5 * hit, 0.085 * k * Math.exp(-hit * 0.4), 0.09 + 0.03 * hit, 0.05 * k * Math.exp(-hit * 0.7));
       } else { // the chapter was left with the crown still up: it falls where it stands
@@ -1309,8 +1313,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       }
       // its flash and its push into the ripples: one a strike, and never two within a beat, however short a loop the
       // DJ rolls on the drop
-      struck += db;
-      if (hit >= 0 && hit < 1 && struck >= 1 && (inDrop ? turned : a.onBar)) { struck = 0; flash = inDrop ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
+      if (lined || (own && turned && b < 1 && struck >= 1)) { struck = 0; flash = own ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
 
       // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
       const quiet = s.chapter === 'intro' || s.chapter === 'breakdown' || s.chapter === 'outro';
@@ -1389,7 +1392,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
 
       // ---- the crown's spray, and what drips off the letters: timed by the music ----
       const beadsWere = wasBeads;
-      if (hit >= 0) high = inDrop ? 1 : 0.5;
+      if (hit >= 0) high = own ? 1 : 0.5;
       wasBeads = [];
       const timed = function (id: number, bx: number, by: number, z: number, r: number): void {
         wasBeads[id] = z;
