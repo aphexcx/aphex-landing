@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Look, TUBE_ORDER, WRAPS, WireEcho, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
+import { Look, TUBE_ORDER, WRAPS, WireEcho, awayFor, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
@@ -495,6 +495,7 @@ function shown(s: WireEcho): { [k: string]: number } {
   const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3; look: Look };
   const we = m.w.uWeather.value, st = m.w.uStreet.value, tr = m.pose.uTrail.value;
   return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w,
+    over: m.w.uAway.value.x, shore: m.w.uAway.value.y, tilt: (m.pose.uPitchX as unknown as { value: number }).value,
     size: (m.w.uHeadScale as unknown as { value: number }).value, headY: m.w.uHead.value.y / 8, camX: m.camPos.x / 20, camY: m.camPos.y / 20, camZ: m.camPos.z / 20, fov: m.camera.fov / 60 };
 }
 
@@ -555,7 +556,7 @@ test('Neon Echo, the camera never runs into the world: clear of the poles on the
     const m = s as unknown as { look: Look }, cam = s.camera.position;
     // the poles stand 19 from the road's middle, which winds up to 3.8 of its path; the street's blades hang 11 from its middle
     if (m.look.poles > 0.05) assert.ok(Math.abs(cam.x) < 19 - 1.2 - 3.8 * m.look.amp - 0.5, c + ' after ' + d + ': a pole at ' + cam.x.toFixed(1));
-    if (m.look.rise > 0.05) assert.ok(Math.abs(cam.x) < 10.5, c + ' after ' + d + ': a sign at ' + cam.x.toFixed(1));
+    if (m.look.rise > 0.05) assert.ok(Math.abs(cam.x) < 10.5 && cam.y < 10.6, c + ' after ' + d + ': a sign at ' + cam.x.toFixed(1) + ', or an arch at ' + cam.y.toFixed(1));
     assert.ok(cam.y > -2.25 + 0.2, c + ' after ' + d + ': over the ground');
   });
 });
@@ -988,5 +989,120 @@ test('Neon Echo, a DJ loops the end of a phrase of the peak eight times: the str
     }
     assert.equal(street(), 1);
     s.enter();
+  }
+});
+
+// ---- A long breakdown goes places (awayFor): over the drowned street, before the far shore, and home ----
+
+/** A breakdown of `len` beats (null: nobody knows how long), `t` beats in. */
+function calm(t: number, len: number | null, drops = 0): Story {
+  return Object.assign(tale('breakdown', len === null ? 1 - Math.exp(-t / 40) : t / len, drops), { beatsIn: t, beatsLeft: len === null ? null : len - t });
+}
+test('Neon Echo, a long breakdown: it stays for two phrases, sets out on phrase lines only, and is home before the build', function () {
+  for (let len = 16; len <= 600; len += 4) {
+    let last = [0, 0], over = 0, shore = 0;
+    const say = 'a breakdown of ' + len + ' beats';
+    for (let t = 0; t <= len; t += 0.25) {
+      const now = awayFor(calm(t, len)), sum = now[0] + now[1];
+      assert.ok(now[0] >= 0 && now[1] >= 0 && sum <= 1 + 1e-9, say + ' at ' + t + ': ' + now);
+      assert.ok(Math.max(Math.abs(now[0] - last[0]), Math.abs(now[1] - last[1])) < 0.02, say + ': it moves by itself and not in a jump, at ' + t);
+      if (t <= 32 || t >= len - 8) assert.equal(sum, 0, say + ': home at ' + t);
+      if ((now[0] !== last[0] || now[1] !== last[1]) && awayFor(calm(t - 0.5, len)).join() === last.join()) assert.equal((t - 0.25) % 16, 0, say + ' sets out at ' + (t - 0.25));
+      if (now[0] === 1) over += 0.25;
+      if (now[1] === 1) shore += 0.25;
+      last = now;
+    }
+    assert.ok(len < 120 ? over + shore === 0 : over >= 15.9, say + ' is ' + over + ' beats over the drowned street');
+    assert.ok(len < 200 ? shore === 0 : shore >= 31.9, say + ' is ' + shore + ' beats before the far shore');
+  }
+  for (const c of CHAPTERS) if (c !== 'breakdown') for (const p of PS) assert.deepEqual(awayFor(tale(c, p, 1, 240)), [0, 0], c);
+});
+test('Neon Echo, a breakdown whose length nobody knows goes round: over the street, to the shore, home, for as long as it lasts', function () {
+  let last = [0, 0], been = '';
+  for (let t = 0; t <= 600; t += 0.25) {
+    const now = awayFor(calm(t, null));
+    assert.ok(Math.max(Math.abs(now[0] - last[0]), Math.abs(now[1] - last[1])) < 0.02, 'at ' + t);
+    const at = now[0] === 1 ? 'o' : now[1] === 1 ? 's' : now[0] + now[1] === 0 ? 'h' : '';
+    if (at && been[been.length - 1] !== at) been += at;
+    last = now;
+  }
+  assert.equal(been, 'hoshosho');
+});
+test('Neon Echo, a breakdown\'s first two phrases, and all of a short one, are what they were', function () {
+  for (const d of [0, 1]) {
+    // as told before it went anywhere: the numbers of the look a breakdown changes with its progress, and the ones it holds
+    for (const [len, upTo] of [[16, 16], [32, 32], [64, 64], [112, 112], [240, 32], [272, 32]]) for (let t = 0; t <= upTo; t += 4) {
+      const l = look(calm(t, len, d)), p = t / len;
+      const was = { rain: 0.32 + 0.3 * p, storm: 0.4 + 0.3 * p, mist: 0.8, chop: 0.1, trail: 1 - 0.45 * p, lift: 0.45, flow: 0.7, water: 1, smoke: 1, poles: d ? 0 : 0.84 - 0.34 * p };
+      for (const k of Object.keys(was) as Array<keyof typeof was>) assert.ok(Math.abs(l[k] - was[k]) < 1e-12, len + ' beats, at ' + t + ': ' + k + ' is ' + l[k] + ', it was ' + was[k]);
+      assert.ok(l.over === 0 && l.shore === 0);
+    }
+  }
+});
+test('Neon Echo, a long breakdown: the sky that has opened has no lightning in it', function () {
+  let open = 0, struck = 0;
+  for (let b = 0; b < 240; b += 16) { const s = calm(b, 240), st = strikeFor(s, b); if (awayFor(s)[1] > 0.1) { open++; assert.equal(st, null, 'beat ' + b); } else if (st) struck++; }
+  assert.ok(open >= 3 && struck >= 1, open + ' phrases under an open sky, ' + struck + ' strikes');
+});
+/** Plays a breakdown of `len` beats from beat `from` to beat `to` on. */
+function drift(s: WireEcho, len: number | null, from: number, to: number, drops: number, clock0: number, each: (s: WireEcho, t: number) => void, fps = 60): void {
+  const step = 138 / 60 / fps;
+  for (let i = 0; from + i * step < to; i++) {
+    const b = clock0 + i * step;
+    s.update(Object.assign(at(138, b, b - step, 1 / fps, {}, true), { story: calm(from + i * step, len, drops) }));
+    each(s, from + i * step);
+  }
+}
+test('Neon Echo, a long breakdown: the whole word is in the picture all the way, and never small', function () {
+  for (const len of [128, 240, 272, null]) for (const d of [0, 1]) {
+    const v = new THREE.Vector3(), least = { wide: 9 }, say = 'a breakdown of ' + len + ' beats after ' + d + ' drops';
+    drift(scene(), len, 0, len || 300, d, 64, function (s, t) {
+      const m = (s as unknown as { body: THREE.Mesh }).body.matrix;
+      const [l, r] = [-5, 5].map(function (x) { return v.set(x, 0, 0).applyMatrix4(m).project(s.camera).toArray(); });
+      for (const e of [l, r]) assert.ok(Math.abs(e[0]) < 0.8 && Math.abs(e[1]) < 0.6, say + ' at ' + t.toFixed(1) + ': an end of the word is at ' + e[0].toFixed(2) + ', ' + e[1].toFixed(2));
+      least.wide = Math.min(least.wide, (r[0] - l[0]) / 2);
+    }, 12);
+    assert.ok(least.wide > 0.18, say + ': the word is ' + (100 * least.wide).toFixed(0) + '% of the picture');
+  }
+});
+/** The largest step in a frame of all that is seen of the look and the camera. */
+function steps(): { see: (s: WireEcho, say: string) => void } {
+  let last: { [k: string]: number } | null = null;
+  return { see: function (s, say) {
+    const now = shown(s);
+    if (last) for (const k of Object.keys(now)) assert.ok(Math.abs(now[k] - last[k]) < 0.13, say + ': ' + k + ' goes from ' + last[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' in a frame');
+    last = now;
+  } };
+}
+test('Neon Echo, into a long breakdown anywhere in it from every chapter, out of it early into every other, at every half beat: nothing jumps', function () {
+  for (const [c, d] of WAYS) for (let k = 0; k < 16; k++) {
+    const into = 15 * k + 0.5 * (k % 2) + 0.25, st = steps(), s = scene(), say = c + ' into beat ' + into + ' of a breakdown';
+    play(138, 60, [[c, 1.2, d]], function (x) { st.see(x, c); }, 32 + k / 2, 0, s);
+    drift(s, 240, into, into + 4, d, 33.2 + k / 2, function (x) { st.see(x, say); });
+    finite(s, say);
+    if (c === 'drop') continue;   // a drop is a cut
+    const back = steps(), t = scene();
+    drift(t, 240, into, into + 1.2, d, 32 + k / 2, function (x) { back.see(x, 'a breakdown from beat ' + into); });
+    play(138, 60, [[c, 4, d]], function (x) { back.see(x, 'beat ' + into + ' of a breakdown into ' + c); }, 33.2 + k / 2, 0, t);
+    finite(t, 'into ' + c);
+  }
+});
+test('Neon Echo, a cue back into a long breakdown: it glides to where the music is, and is there within two phrases', function () {
+  for (const [from, to] of [[200, 0], [180, 40], [100, 8], [90, 150]]) {
+    const s = scene(), st = steps(), say = 'from beat ' + from + ' to beat ' + to;
+    drift(s, 240, from - 40, from, 0, 32, function (x) { st.see(x, say); });
+    drift(s, 240, to, to + 32, 0, 72, function (x) { st.see(x, say); });
+    const m = s as unknown as { look: Look }, want = awayFor(calm(to + 32, 240));
+    assert.ok(Math.abs(m.look.over - want[0]) < 0.12 && Math.abs(m.look.shore - want[1]) < 0.12, say + ': ' + m.look.over.toFixed(2) + ', ' + m.look.shore.toFixed(2) + ' where the music is at ' + want);
+  }
+});
+test('Neon Echo, a drop out of the middle of a long breakdown: its first frame is all the drop\'s', function () {
+  for (const t of [90, 170]) {
+    const s = scene(), f = scene(), one = tale('drop', 0, 1);
+    drift(s, 240, t - 20, t, 0, 32, function () { /* away */ });
+    s.update(Object.assign(at(138, 52, 51.96, 1 / 60, {}), { story: one }));
+    f.update(Object.assign(at(138, 52, 51.96, 1 / 60, {}), { story: one }));
+    const a = shown(s), b = shown(f);
+    for (const k of ['over', 'shore', 'tilt', 'camY', 'camZ', 'fov', 'headY']) assert.ok(Math.abs(a[k] - b[k]) < 1e-9, 'from beat ' + t + ': ' + k + ' is ' + a[k] + ', of a fresh one ' + b[k]);
   }
 });
