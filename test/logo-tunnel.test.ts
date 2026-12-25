@@ -770,3 +770,39 @@ test('Logo Tunnel, on the music\'s time: no lamp and no whale comes or goes in o
     }
   }
 });
+
+test('Logo Tunnel, on the music\'s time: the way never surges: it slows evenly out of a drop into the groove after it, on the beat, and a held build runs evenly', function () {
+  /** Segments flown in each beat, from one beat to the next, as `story` tells it; and how far each beat was off a rib. */
+  const run = function (from: number, to: number, bpm: number, intensity: number, start: number, story: (n: number) => Story): Array<{ n: number; flown: number; off: number }> {
+    const s = pinned(), out: Array<{ n: number; flown: number; off: number }> = [];
+    (s as unknown as { start: number }).start = start;            // wherever along the tunnel the visit began
+    let last = NaN;
+    for (let i = Math.round(from * FINE); i <= to * FINE; i++) {
+      const n = i / FINE, f = live(bpm, n + 200, story(n));       // (200: a whole number of bars, so that no count is below 0)
+      f.audio.intensity = intensity;
+      s.update(f);
+      if (i % FINE) continue;
+      const d = (s as unknown as { dist: number }).dist;
+      if (!isNaN(last)) out.push({ n, flown: d - last, off: Math.abs(d - Math.round(d)) });
+      last = d;
+    }
+    return out;
+  };
+  const walked = function (n: number): Story { return n < 0 ? told('build', n + 32, 32) : n < 16 ? told('drop', n, 16) : told('peak', n - 16, 128); };
+  for (const bpm of [128, 150]) for (const intensity of [0.4, 0.7, 1]) for (const start of [0, 1.3, 2.6]) {
+    const way = ', ' + bpm + ' BPM, intensity ' + intensity + ', from ' + start;
+    // walked through the drop, and cued into it: no beat is flown faster than the one before, but for a hair, and never far off the look's pace
+    for (const cue of [-16, 0, 5 + 11 / FINE]) {
+      const beats = run(cue, 30, bpm, intensity, start, cue === 0 ? function (n) { return walked(n); } : walked).filter(function (b) { return b.n > Math.max(cue, 0) + 3; });
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i], pace = (lookOf(walked(b.n - 1), 0).pace + lookOf(walked(b.n - 0.5), 2).pace * 4 + lookOf(walked(b.n - 1e-6), 0).pace) / 6;
+        assert.ok(Math.abs(b.flown / pace - 1) < 0.09, 'beat ' + b.n + ' after the drop: ' + b.flown.toFixed(2) + ' segments flown, its pace is ' + pace.toFixed(2) + way + ', cue ' + cue);
+        if (i) assert.ok(b.flown < beats[i - 1].flown + 0.08, 'beat ' + b.n + ' after the drop surges: ' + beats[i - 1].flown.toFixed(2) + ' then ' + b.flown.toFixed(2) + way);
+        if (b.n >= 17) assert.ok(b.off < 0.03, 'beat ' + b.n + ' after the drop: ' + b.off.toFixed(3) + ' off the rib' + way);
+      }
+    }
+    // a build whose end does not come: it stays at its fastest, evenly
+    const held = run(-8, 44, bpm, intensity, start, function (n) { return n < 0 ? told('breakdown', n + 60, 60) : Object.assign(told('build', n, 32), { toDrop: null }); });
+    for (const b of held) if (b.n > 33) assert.ok(Math.abs(b.flown - 8) < 0.1, 'a held build, beat ' + b.n + ': ' + b.flown.toFixed(2) + ' segments, not 8' + way);
+  }
+});

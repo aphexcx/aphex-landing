@@ -1267,6 +1267,21 @@ function blend(a: Look, b: Look, x: number): Look {
   return out;
 }
 
+/** The drop's rush holds for so many beats, and eases into the groove after it over so many more. */
+const RUSH = 3, EASE = 12;
+/**
+ * The even pace a chapter runs at or comes down to, `inn` beats in: segments a beat, a whole number, so the ribs can pass
+ * on the beat. `more`: the segments the chapter itself still flies over that pace, and `over` how many beats. No pace:
+ * nothing in the chapter keeps to the ribs (a build only rises), and nothing holds it to them.
+ */
+function evenPace(chapter: Chapter, inn: number): { pace: number; more: number; over: number } {
+  if (chapter === 'groove') return { pace: GROOVE.pace, more: 0, over: 0 };
+  if (chapter === 'peak') return { pace: PEAK.pace, more: 0, over: 0 };
+  if (chapter !== 'drop') return { pace: 0, more: 0, over: 0 };
+  const held = Math.max(0, RUSH - inn), eased = clamp01((inn - RUSH) / EASE);
+  return { pace: PEAK.pace, more: (DROP.pace - PEAK.pace) * (held + EASE * restOf(eased)), over: held + EASE * (1 - eased) };
+}
+
 /** The look of this moment of the story. `inBar`: beats since the bar's first (the music's clock). A pure function. */
 export function lookOf(s: Readonly<Story>, inBar: number): Look {
   const p = clamp01(s.p), inn = Math.max(0, num(s.beatsIn, 0));
@@ -1310,7 +1325,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       return l;
     }
     case 'drop': {
-      const l = blend(DROP, PEAK, smooth01((inn - 3) / 12));
+      const l = blend(DROP, PEAK, smooth01((inn - RUSH) / EASE));
       // the logo slams in, overshoots and holds
       l.dist -= 0.2 * Math.exp(-inn * 1.6) * Math.cos(inn * 2.4);
       l.escort = smooth01((inn - 12) / 4);           // (its four bars are the logo's and the light's alone)
@@ -1651,7 +1666,7 @@ export class LogoTunnel implements Scene {
   private before: Look = Object.assign({}, GROOVE);
   private age = 1;          // 0..1 of that way
   private beats = 1;        // and how many beats it takes
-  private goal = 0;         // the pace the chapter itself has
+  private even = { pace: 0, more: 0, over: 0 }; // the pace it holds the ribs to (evenPace)
   private settle = 0;       // beats left until what the scene counts itself must stand in its place in the music again
   private chapter: Chapter | null = null;
   private heard = 0;        // the story's beatsIn on the last frame
@@ -1786,7 +1801,8 @@ export class LogoTunnel implements Scene {
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
     const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
-    this.goal = target.pace;
+    this.even = evenPace(s.chapter, this.inn);
+    this.settle = Math.max(this.settle, this.even.over);   // what is astray is made up over the whole slowing down
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
     if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
@@ -1831,7 +1847,7 @@ export class LogoTunnel implements Scene {
     // the share of what is astray that is made up in this frame: all of it by the end of a change, or of two beats after
     // the clock itself jumped; else soon, for the clock's own small corrections
     if (!runs && !fresh) this.settle = Math.max(this.settle, 2);
-    const mend = Math.min(1, this.settle > 0 ? dBeat / this.settle : dBeat * 2);
+    const mend = Math.min(1, this.settle > 0 ? 2 * dBeat / this.settle : dBeat * 2);   // (twice the even share: it fades out)
     this.settle = Math.max(0, this.settle - dBeat);
     const since = this.sinceDrop * 60 / bpm;
     const bang = since < 1.5 ? Math.exp(-since * since / 0.0125) : 0;   // full for a few frames, then gone
@@ -1862,13 +1878,13 @@ export class LogoTunnel implements Scene {
     const lunge = drop ? LUNGE * e * e : 0;         // on a drop the camera is hurled forward (fast from the kick)
 
     // --- the way: so many segments a beat, with a shove from each beat ---
-    // In a chapter of an even pace (the groove, the groove after the drop) the ribs pass on the beat and the gates on the
-    // bar's: what the way will be off by when the change is over is made up on the way there, and nobody sees it.
+    // In a chapter of an even pace (evenPace) the ribs pass on the beat and the gates on the bar's: what the way will be
+    // off by when the change, or the slowing down after a drop, is over is made up on the way there, and nobody sees it.
     const kickIn = clamp01(L.shove * Math.min(1, int * 1.2));
     let step = Math.max(0, L.pace) * Math.max(0, dBeat + kickIn * dPush);
-    const P = this.goal;
-    if (P >= 1 && P === Math.round(P)) {
-      const ahead = (this.before.pace - P) * this.beats * restOf(this.age);
+    const P = this.even.pace;
+    if (P) {
+      const ahead = (this.before.pace - P) * this.beats * restOf(this.age) + this.even.more;
       const off = astray(this.dist + step - L.pace * kickIn * push + ahead, P * count, GATE);
       if (fresh) this.dist -= off;
       else step -= Math.max(-0.6 * step, Math.min(0.6 * step, off * mend));
