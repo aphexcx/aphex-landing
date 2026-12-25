@@ -1517,7 +1517,7 @@ export class RainWindow extends Base {
   story = { drop: 'own' as const };
   /** It leaves behind mist that closes over the glass, and comes in as that mist lifts. */
   moves: Moves = {
-    arrive: { break: { own: 8, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
+    arrive: { break: { own: 6, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
     exit: { return: { own: 3, under: 'fade' }, phrase: { own: 8, under: 'fade' } },
   };
 
@@ -1778,7 +1778,7 @@ export class RainWindow extends Base {
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
-    W.uVeil.value.set(Math.max(ease(out / 0.8), ease(into)), ease((out - 0.6) / 0.4));
+    W.uVeil.value.set(Math.max(ease(out / 0.8), ease((into - 0.35) / 0.65)), ease((out - 0.6) / 0.4));
 
     // ---- The glass
     if (a.onKick) this.water.knock(0.10 * int);
