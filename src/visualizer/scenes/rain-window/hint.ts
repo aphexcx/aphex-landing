@@ -219,11 +219,12 @@ export class RainHint implements Hint {
 
   constructor(kit: Kit) {
     const s = { uStorm: this.uStorm };
-    const streaks = quads(STREAKS, {});
+    const streaks = quads(STREAKS, {}), sheet = leafSheet(4, 8);
     streaks.instanceCount = STREAKS;
+    sheet.instanceCount = 1; // (one leaf: of a geometry that does not say how many the GPU draws none)
     // from the back: the wet tracks (the lightning's light lies over them too), the light and the mist, the bolt, the rain, a leaf, the drops
     this.bolt = mesh(this.boltGeo, hintMaterial(BOLT_VS, BOLT_FS, s), 2);
-    this.leaf = mesh(leafSheet(4, 8), hintMaterial(LEAF_VS, LEAF_FS, Object.assign({ uLeafIs: this.uLeafIs, uLeafTurn: this.uLeafTurn }, s, leafUniforms(kit))), 4);
+    this.leaf = mesh(sheet, hintMaterial(LEAF_VS, LEAF_FS, Object.assign({ uLeafIs: this.uLeafIs, uLeafTurn: this.uLeafTurn }, s, leafUniforms(kit))), 4);
     const air = hintQuad(AIR_FS, s);
     air.renderOrder = 1;
     this.scene.add(mesh(this.trackGeo, hintMaterial(TRACK_VS, TRACK_FS), 0), air, this.bolt, mesh(streaks, hintMaterial(RAIN_VS, RAIN_FS, s), 3), this.leaf,
@@ -316,7 +317,7 @@ export class RainHint implements Hint {
   }
 
   update(h: HintFrame): void {
-    const a = h.audio, dt = Math.min(0.1, h.dt), beats = dt * Math.max(0, a.bpm) / 60, res = (this.leaf.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
+    const o = h.own, dt = Math.min(0.1, h.dt), beats = dt * o.bpm / 60, res = (this.leaf.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
     this.wide = res.x / Math.max(1, res.y);
     if (this.fresh) {
       this.fresh = false;
@@ -325,14 +326,14 @@ export class RainHint implements Hint {
       if (h.side === 'leaving') for (let i = 0; i < 90; i++) this.rain(0.1, 1, 0.3, false);   // it was out in the storm a moment ago
     }
     // its own track's hats bring the rain down, whoever leads
-    const hats = c01((h.own.high - this.high - 0.04) * 3.5);
-    this.high += (h.own.high - this.high) * Math.min(1, dt * 5);
-    if (dt > 0) this.rain(dt, h.level, hats, a.onBeat);
+    const hats = c01((o.high - this.high - 0.04) * 3.5);
+    this.high += (o.high - this.high) * Math.min(1, dt * 5);
+    if (dt > 0) this.rain(dt, h.level, hats, o.onBeat);
 
-    // Lightning: on a beat, once in a phrase at the most, and only once the hint is well there
+    // Lightning: on a beat of its track, once in a phrase at the most, and only once the hint is well there
     this.quiet -= beats;
     this.struck += dt;
-    if (a.onBeat && this.quiet <= 0 && h.level > 0.5) { this.strike(); this.quiet = CALM + 8 * this.rnd(); }
+    if (o.onBeat && this.quiet <= 0 && h.level > 0.5) { this.strike(); this.quiet = CALM + 8 * this.rnd(); }
     const t = this.struck, on = Math.min(1, h.level * 1.4);
     // it comes up in three frames, sinks, comes up once more, weaker, and dies away
     const glow = Math.min(1, t / 0.05) * Math.exp(-t * 7) + 0.55 * c01((t - 0.17) / 0.05) * Math.exp(-Math.max(0, t - 0.17) * 5.5);
@@ -343,7 +344,7 @@ export class RainHint implements Hint {
     // A leaf, every now and then: in at one side, over its length again and again, out at the other
     this.nextLeaf -= beats;
     this.blown += dt;
-    if (this.nextLeaf <= 0 && h.level > 0.45) { this.blown = 0; this.nextLeaf = 18 + 14 * this.rnd(); this.uLeafIs.value.w = Math.floor(this.rnd() * (SHAPES - 0.01)); this.uLeafIs.value.z = lerp(0.13, 0.22, this.rnd()); this.leafWay = [this.rnd() * 1.2 - 0.25, this.rnd() < 0.5 ? 1 : -1, this.rnd() * 6]; }
+    if (o.onBeat && this.nextLeaf <= 0 && h.level > 0.45) { this.blown = 0; this.nextLeaf = 18 + 14 * this.rnd(); this.uLeafIs.value.w = Math.floor(this.rnd() * (SHAPES - 0.01)); this.uLeafIs.value.z = lerp(0.13, 0.22, this.rnd()); this.leafWay = [this.rnd() * 1.2 - 0.25, this.rnd() < 0.5 ? 1 : -1, this.rnd() * 6]; }
     const f = this.blown / 2.1, w = this.leafWay;
     this.leaf.visible = f < 1;
     if (f < 1) {

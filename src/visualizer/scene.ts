@@ -113,20 +113,37 @@ export interface OwnStory {
   drop: HardHandOver | 'any' | 'own';
 }
 
+/** The track a hint belongs to, at this moment: what the hint moves to, whichever track leads. */
+export interface OwnTrack {
+  /** Its levels, 0 to about 1.3, also while its fader is still low (from its waveform). 0 when it is not heard, or has no waveform. */
+  low: number;
+  mid: number;
+  high: number;
+  bpm: number;
+  /** The beat it is at, on its own grid: how far through that beat (0 to 1), which of its bar it is (0 to 3), and which bar. When its deck is gone the beat runs on from there. */
+  beatPos: number;
+  beatPhase: number;
+  beatInBar: number;
+  bar: number;
+  /** In this frame: a beat of its own, a bar line, and a kick (a beat whose lows are loud; none in its breakdown, and none when it is not heard). */
+  onBeat: boolean;
+  onBar: boolean;
+  onKick: boolean;
+}
+
 /** What a hint is told each frame (hints.ts says when there is one, and how strong). */
 export interface HintFrame {
   /** How much of it there is, 0 to 1: a coming one's rises from 0, a leaving one's falls from 1. At 0 nothing of it may be seen. */
   level: number;
   /** Its scene is the next one, or the one that has just left. */
   side: 'coming' | 'leaving';
-  /** Seconds and beats since this hint began (the beats run on, whatever the decks do), and this frame's seconds. */
+  /** Seconds since this hint began, and this frame's. No beat counts from there: those are `own`'s. */
   t: number;
-  beats: number;
   dt: number;
-  /** The page's sound: its beat is the one to move to. */
+  /** The page's sound: that of the track that leads, which is another one. What moves to a beat moves to `own`'s. */
   audio: AudioFrame;
-  /** The levels of the hint's OWN track at this moment, 0 to about 1.3, also while its fader is still low (from its waveform; the room's when it has none; 0 when its deck is gone). */
-  own: { low: number; mid: number; high: number };
+  /** The hint's own track. */
+  own: OwnTrack;
   /** The colours of the show on the screen. */
   colors: Colors;
 }

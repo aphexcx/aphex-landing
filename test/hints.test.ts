@@ -8,11 +8,11 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
 import { FADE, GLSL_HINT, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
-import { Hint, HintFrame, Scene } from '../src/visualizer/scene';
-import { MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
+import { Hint, HintFrame, OwnTrack, Scene } from '../src/visualizer/scene';
+import { beatAt, MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
 import { Chapter } from '../src/visualizer/story';
 import { readyText } from '../src/visualizer/warmup';
-import { at, Booth, MAP, track } from './booth';
+import { at, Booth, MAP, TRACK, track } from './booth';
 import { SCENES } from './scenes';
 
 function first(chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; }
@@ -108,11 +108,21 @@ const EVENINGS: Evening[] = [
   { name: 'he only listens to the next track in his headphones: none', shown: [], from: OUTRO - 24, run: function (p) {
     p.load(2, track('B'), { playing: true, onAir: false, ms: at(0) }); p.beats(60);
   } },
-  { name: 'no mixer on the network: none before the change, for nobody knows what is heard; the old scene lingers after it', shown: ['Horizon leaving'], from: OUTRO - 20, run: function (p) {
-    p.set(1, { onAir: null });
-    p.load(2, track('B'), { playing: true, onAir: null, ms: at(0) }); p.beats(24);
+  { name: 'the next track has the same scene as the one that was coming: its hint begins anew', shown: ['Sign coming'], from: DROP + 40, page: function () { return new Page({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign', 'C|nobody|167': 'sign' }); }, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
+    p.load(3, track('C'), Object.assign({}, on, { ms: at(0) })); p.run(MIXED_SEC); p.beats(OFF + 8);
+    assert.deepEqual(p.entered, ['Sign', 'Sign'], 'as if never shown before');
+    assert.ok(p.level < 0.4, 'a quarter of its way, not whole: ' + p.level);
+    p.beats(GROW);
+    assert.equal(p.level, 1);
+  } },
+  { name: 'the scene breaks while it hints: its hint is gone on that frame', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
+    p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
+    p.director.markBroken(p.scenes[1], p.a); p.frame();
     assert.equal(p.what, '');
-    p.set(1, { playing: false }); p.beats(40);
+    p.beats(20);
+    assert.equal(p.what, '');
+    p.seen.length = 0; p.seen.push(...[{ what: 'Sign coming', level: 0 } as Seen]); // (hold() is about fades, and this is none)
   } },
   { name: 'the mix is called off: the hint goes, the scene stays', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
@@ -125,7 +135,8 @@ const EVENINGS: Evening[] = [
   } },
   { name: 'cuts on the fader, half a second each: the hint does not flicker', shown: ['Sign coming'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW + 6);
-    for (let i = 0; i < 8; i++) { p.set(2, { onAir: false }); p.run(0.5); p.set(2, { onAir: true }); p.run(0.5); assert.equal(p.level, 1); }
+    const low = function (n: number): number { return Math.max(...p.seen.slice(-n).map(function (s) { return s.own!.low; })); };
+    for (let i = 0; i < 8; i++) { p.set(2, { onAir: false }); p.run(0.5); assert.equal(low(20), 0, 'it is not heard while the fader is down'); p.set(2, { onAir: true }); p.run(0.5); assert.equal(p.level, 1); assert.ok(low(28) > 0.5); }
   } },
   { name: 'another track is loaded on the incoming deck: its hint goes, and the new one\'s comes when it is on the air', shown: ['Sign coming', 'Black Hole coming'], from: DROP + 40, run: function (p) {
     p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(GROW);
@@ -248,6 +259,95 @@ for (const e of EVENINGS) test('hints: ' + e.name, function () {
   p.hold();
 });
 
+// ---------------------------------------------------------------------------
+// Who may have a hint: only a track that a mixer calls, or called, on the air. Nobody else knows what is heard
+
+/** What a mixer says of a deck: on the air, off it, or nothing (there is none, or it does not know). */
+type Air = true | false | null;
+interface Who { mixer: string; coming: Air; then?: Air; want: string[] }
+// Deck 1 leads; deck 2 plays the next track beside it, `coming` is what is said of it, and `then` what is said of it 12 beats later.
+// After that deck 1 stops, the lead passes, and the old scene may linger
+const WHO: Who[] = [
+  { mixer: 'there', coming: true, want: ['Sign coming', 'Horizon leaving'] },
+  { mixer: 'there', coming: false, want: [] },                                   // in his headphones; and with nothing on the air nobody leads
+  { mixer: 'there', coming: null, want: [] },
+  { mixer: 'never there', coming: null, want: [] },
+  { mixer: 'appears', coming: null, then: true, want: ['Sign coming', 'Horizon leaving'] },
+  { mixer: 'appears', coming: null, then: false, want: [] },                      // it has played for long: it is in his headphones all the same
+  { mixer: 'goes', coming: true, then: null, want: ['Sign coming'] },             // and what was on the air then is not known to be now
+  { mixer: 'there', coming: true, then: false, want: ['Sign coming'] },
+  { mixer: 'there', coming: false, then: true, want: ['Sign coming', 'Horizon leaving'] },
+];
+const air = function (a: Air): string { return a === true ? 'on the air' : a === false ? 'off the air' : 'not known'; };
+for (const w of WHO) test('hints: who may have one: a mixer ' + w.mixer + ', the next track ' + air(w.coming) + (w.then === undefined ? '' : ', then ' + air(w.then)) + ': ' + (w.want.join(', ') || 'none'), function () {
+  const p = led(OUTRO - 40), first = w.mixer === 'never there' || w.mixer === 'appears' ? null : true;
+  p.set(1, { onAir: first }); p.run(3); p.seen.length = 0; p.entered.length = 0;
+  p.load(2, track('B'), { playing: true, onAir: w.coming, ms: at(0) }); p.beats(12);
+  if (w.then !== undefined) { p.set(1, { onAir: w.mixer === 'goes' ? null : true }); p.set(2, { onAir: w.then }); }
+  p.beats(20);
+  if (w.mixer === 'goes') assert.equal(p.what, '', 'the mixer is gone, and the hint with it');
+  p.set(1, { playing: false }); p.beats(60);
+  assert.deepEqual(p.shown(), w.want);
+  p.hold();
+});
+test('hints: a mixer that goes while the old scene lingers takes its hint along, for good; one that was not there at the change brings none', function () {
+  const p = led(OUTRO - 20), tell = function (x: Air): void { for (const n of [1, 2]) p.set(n, { onAir: x }); };
+  p.load(2, track('B'), Object.assign({}, on, { ms: at(0) })); p.beats(12); p.set(1, { playing: false }); p.beats(16);
+  assert.equal(p.what, 'Horizon leaving');
+  tell(null); p.beats(OFF + 0.5);
+  assert.equal(p.what, '');
+  tell(true); p.beats(20);
+  assert.equal(p.what, '');
+  // without one both decks play on after the change: there is nobody to say that the old one is heard
+  const q = led(OUTRO - 8);
+  q.set(1, { onAir: null }); q.run(3);
+  q.load(2, track('B'), { playing: true, onAir: null, ms: at(0) }); q.beats(150);
+  assert.deepEqual([q.director.cur.scene.name, q.shown()], ['Sign', []]);
+});
+
+// ---------------------------------------------------------------------------
+// A hint moves to its own track's beat, whichever track leads
+
+/** Where a deck of the booth is in its beat, 0 to 1. */
+function phase(p: Page, n: number): number { const b = beatAt(TRACK.beats, p.on[n].ms); return b - Math.floor(b); }
+/** Deck 2 comes on half a beat beside deck 1, near this beat of its track. */
+function half(p: Page, beat: number): void { p.load(2, track('B'), Object.assign({}, on, { ms: at(beat) + ((phase(p, 1) + 0.5) % 1) * 60000 / TRACK.bpm })); }
+interface Apart { name: string; side: 'coming' | 'leaving'; deck: 1 | 2; run(p: Page): void; from: number; heard: boolean }
+const APART: Apart[] = [
+  { name: 'the next track, over the one that leads', side: 'coming', deck: 2, from: DROP + 40, heard: true, run: function (p) { half(p, DROP + 40); p.beats(24); } },
+  { name: 'the same, with a hot cue on it', side: 'coming', deck: 2, from: DROP + 40, heard: true, run: function (p) { half(p, DROP + 40); p.beats(12); p.set(2, { ms: at(DROP + 41) + 200 }); p.beats(12); } },
+  { name: 'the old one after a mix on the drop, both heard', side: 'leaving', deck: 1, from: DROP + 40, heard: true, run: function (p) { half(p, DROP - 20); p.beats(44); } },
+  { name: 'the old one with its fader down, its deck plays on', side: 'leaving', deck: 1, from: DROP + 40, heard: false, run: function (p) { half(p, 0); p.beats(12); p.set(1, { onAir: false }); p.beats(40); } },
+  { name: 'the old one, its deck stopped: its beat runs on', side: 'leaving', deck: 1, from: DROP + 40, heard: false, run: function (p) { half(p, 0); p.beats(12); p.set(1, { playing: false }); p.beats(40); } },
+  { name: 'the old one, another track on its deck: its beat runs on', side: 'leaving', deck: 1, from: DROP + 40, heard: false, run: function (p) { half(p, 0); p.beats(12); p.load(1, track('C'), { playing: false, onAir: false }); p.beats(40); } },
+];
+for (const r of APART) test('hints: the decks half a beat apart, ' + r.name + ': every beat its hint gets is its own track\'s', function () {
+  const p = led(r.from), sec = 60 / TRACK.bpm, seen: { t: number; ph: number; own: OwnTrack; lead: number }[] = [];
+  // where its track is, or would be if it had played on: from the last frame its deck was seen playing it
+  let ref = '', pos = NaN;
+  const frame = p.frame.bind(p);
+  p.frame = function (dt = 1 / 60): void {
+    frame(dt);
+    const d = p.on[r.deck];
+    if (d) { ref = ref || d.ref; pos = d.ref === ref && d.playing ? beatAt(TRACK.beats, d.ms) : pos + dt / sec; }
+    const n = p.hints.now;
+    if (n && n.frame.side === r.side) seen.push({ t: p.t, ph: pos - Math.floor(pos), own: Object.assign({}, n.frame.own), lead: p.a.beatPhase });
+  };
+  r.run(p);
+  assert.ok(seen.length > 300, 'it was there: ' + seen.length + ' frames');
+  assert.ok(seen.some(function (x) { return Math.abs(x.lead - x.ph) > 0.3 && Math.abs(x.lead - x.ph) < 0.7; }), 'and the two tracks were apart');
+  const off = function (x: number): number { return Math.min(x, 1 - x); };
+  for (const x of seen) {
+    assert.ok(off(Math.abs(x.own.beatPhase - x.ph)) < 0.08, 'at ' + x.t.toFixed(2) + ' its phase is ' + x.own.beatPhase + ', its track\'s ' + x.ph);
+    if (x.own.onBeat || x.own.onBar || x.own.onKick) assert.ok(x.own.onBeat && off(x.ph) < 0.08, 'at ' + x.t.toFixed(2) + ' a beat at ' + x.ph.toFixed(2) + ' of its track\'s');
+    assert.equal(x.own.onBar, x.own.onBeat && x.own.beatInBar === 0);
+    if (!r.heard) assert.deepEqual([x.own.low, x.own.mid, x.own.high, x.own.onKick], [0, 0, 0, false], 'nothing of it is heard, and the new track is not its own');
+  }
+  const got = seen.filter(function (x) { return x.own.onBeat; }).length, long = (seen[seen.length - 1].t - seen[0].t) / sec;
+  assert.ok(Math.abs(got - long) <= 2, got + ' beats in ' + long.toFixed(1));
+  if (r.heard) assert.ok(seen.some(function (x) { return x.own.low > 0.8; }), 'its own levels');
+});
+
 test('hints: the microphone alone: none, also over the page\'s own change of scene', function () {
   const p = new Page();
   p.ear = { hasSignal: true };
@@ -297,6 +397,11 @@ function sound(t: number, beat: number, was: number): AudioFrame {
     dropFlash: 0, build: 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: false, onBeat: k > was, onKick: k > was, onBar: k > was && k % 4 === 0, onPhrase: k > was && k % 16 === 0, onDrop: false, onBreakdown: false, onBuild: false, onFalseReturn: false };
 }
 const COLORS = { a: new THREE.Color('#ffffff'), b: new THREE.Color('#3fb6ff'), c: new THREE.Color('#1b2dff') };
+/** Its own track at this beat, a kick on every one: `was` is the beat it was at a frame ago. */
+function own(beat: number, was: number): OwnTrack {
+  const k = Math.floor(beat), on = k > Math.floor(was), hat = Math.exp(-((beat * 2) % 1) * 6);
+  return { low: Math.exp(-(beat - k) * 4), mid: 0.5, high: hat, bpm: 140, beatPos: beat, beatPhase: beat - k, beatInBar: k % 4, bar: Math.floor(k / 4), onBeat: on, onBar: on && k % 4 === 0, onKick: on };
+}
 /** Everything a hint hands the GPU: its uniforms and its buffers, as far as they are drawn. */
 function given(h: Hint): number[] {
   const out: number[] = [];
@@ -305,8 +410,8 @@ function given(h: Hint): number[] {
     const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined;
     if (!g) return;
     const n = g.instanceCount;
-    if (n !== undefined && isFinite(n)) out.push(n);
-    Object.keys(g.attributes).forEach(function (k) { const a = g.attributes[k] as THREE.InstancedBufferAttribute; if (a.isInstancedBufferAttribute) { assert.ok(!isFinite(n) || n <= a.count, k + ': ' + n + ' instances of ' + a.count); for (let i = 0; i < Math.min(a.count, n) * a.itemSize; i++) out.push(a.array[i]); } });
+    if (g.isInstancedBufferGeometry) { assert.ok(isFinite(n), 'a geometry of instances says how many: without a number the GPU draws none'); out.push(n); }
+    Object.keys(g.attributes).forEach(function (k) { const a = g.attributes[k] as THREE.InstancedBufferAttribute; if (a.isInstancedBufferAttribute) { assert.ok(n <= a.count, k + ': ' + n + ' instances of ' + a.count); for (let i = 0; i < Math.min(a.count, n) * a.itemSize; i++) out.push(a.array[i]); } });
   });
   for (const m of materials(h)) Object.keys(m.uniforms).forEach(function (k) {
     const v = m.uniforms[k].value;
@@ -314,15 +419,15 @@ function given(h: Hint): number[] {
   });
   return out;
 }
-/** Plays a hint through: it comes over `beats`, or it is there and goes. */
-function play(h: Hint, side: HintFrame['side'], beats: number, each?: () => void): void {
+/** Plays a hint through: it comes over `beats`, or it is there and goes. Its track begins at beat `from`; the one that leads is `apart` beats beside it. */
+function play(h: Hint, side: HintFrame['side'], beats: number, each?: (o: OwnTrack) => void, from = 0, apart = 0.5): void {
   h.enter();
-  let was = -1;
+  let was = from - 1e-6;
   for (let i = 0; i < beats * 60 * 60 / 140; i++) {
-    const t = i / 60, beat = t * 140 / 60, a = sound(t, beat, was);
-    was = Math.floor(beat);
-    h.update({ level: side === 'coming' ? Math.min(1, beat / GROW) : Math.max(0, 1 - beat / FADE), side, t, beats: beat, dt: 1 / 60, audio: a, own: { low: a.bass, mid: a.mid, high: a.high }, colors: COLORS });
-    if (each) each();
+    const t = i / 60, b = t * 140 / 60, beat = from + b, o = own(beat, was);
+    h.update({ level: side === 'coming' ? Math.min(1, b / GROW) : Math.max(0, 1 - b / FADE), side, t, dt: 1 / 60, audio: sound(t, b + apart, Math.floor(b + apart - 140 / 3600)), own: o, colors: COLORS });
+    was = beat;
+    if (each) each(o);
   }
 }
 
@@ -342,7 +447,7 @@ for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few smal
     Object.keys(m.uniforms).forEach(function (k) { assert.ok(['uLogo', 'uSdf'].indexOf(k) < 0, k); });
   }
   h.enter();
-  h.update({ level: 1, side: 'coming', t: 0, beats: 0, dt: 0, audio: Object.assign(sound(0, 0, 0), { dt: 0 }), own: { low: 0, mid: 0, high: 0 }, colors: COLORS });
+  h.update({ level: 1, side: 'coming', t: 0, dt: 0, audio: Object.assign(sound(0, 0, 0), { dt: 0 }), own: Object.assign(own(0, 0), { low: 0, onBeat: false, onBar: false, onKick: false }), colors: COLORS });
   for (const x of given(h)) assert.ok(isFinite(x), 'the warm-up\'s call: ' + x);
   for (const side of ['coming', 'leaving'] as const) {
     play(h, side, 64, function () { for (const x of given(h)) assert.ok(isFinite(x) && Math.abs(x) < 1e7, 'a number that is none, or is far out: ' + x); });
@@ -350,5 +455,42 @@ for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few smal
     play(h, 'coming', 9);
     play(h, side, 64);
     assert.deepEqual(given(h), once, side + ': enter() is as if never shown before');
+    for (const apart of [0, 0.27, 0.73]) { play(h, side, 64, undefined, 0, apart); assert.deepEqual(given(h), once, side + ': the beat of the track that leads, ' + apart + ' beside its own, is nothing to it'); }
   }
+});
+
+function hintOf(name: string): Hint { return SCENES.filter(function (s) { return s.name === name; })[0].hint!; }
+/** What is seen to strike: whatever goes from nothing to something, on a beat (to be seen it may take a frame more). */
+function strikes(name: string, what: { [name: string]: () => number }): void {
+  const h = hintOf(name), all: { [name: string]: number } = {};
+  for (const side of ['coming', 'leaving'] as const) for (const from of [0, 0.3, 0.8, 5.55]) {
+    const was: { [name: string]: number } = {};
+    Object.keys(what).forEach(function (k) { was[k] = 0; });
+    play(h, side, 96, function (o) {
+      Object.keys(what).forEach(function (k) {
+        const v = what[k]();
+        if (v > 0 && !(was[k] > 0)) { all[k] = (all[k] || 0) + 1; assert.ok(o.beatPhase < 0.08, k + ' at ' + o.beatPhase.toFixed(2) + ' of a beat, ' + side + ' from ' + from); }
+        was[k] = v;
+      });
+    }, from);
+  }
+  assert.deepEqual(Object.keys(what).filter(function (k) { return !all[k]; }), [], 'it was seen to');
+}
+test('the hint of Machine: sparks and steam begin on a beat of its own track, whenever it came in', function () {
+  const u = materials(hintOf('Machine')).map(function (m) { return m.uniforms; }), of = function (n: string): THREE.IUniform { return u.filter(function (x) { return x[n]; })[0][n]; };
+  strikes('Machine', { sparks: function () { return of('uShower').value.some(function (v: THREE.Vector4) { return v.z < 0.02; }) ? 1 : 0; }, steam: function () { return of('uSteam').value.w > 0 && of('uSteam').value.w < 1 ? 1 : 0; } });
+});
+test('the hint of Rain Window: lightning and a leaf begin on a beat of its own track, whenever it came in', function () {
+  const h = hintOf('Rain Window'), storm = materials(h).filter(function (m) { return m.uniforms.uStorm; })[0].uniforms.uStorm;
+  const leaf = h.scene.children.filter(function (o) { return ((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uLeaf; })[0];
+  strikes('Rain Window', { lightning: function () { return storm.value.w; }, leaf: function () { return leaf.visible ? 1 : 0; } });
+});
+test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
+  const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];
+  for (const from of [8, 8.13, 8.5, 8.97, 9.4, 11.99]) {
+    let there: number[] | null = null;
+    play(h, 'coming', 24, function (o) { if (!there && o.beatPos >= 27.9) there = [ring.value.x, ring.value.w - o.beatPos]; }, from);
+    got.push(there!);
+  }
+  for (const g of got) for (let i = 0; i < 2; i++) assert.ok(Math.abs(g[i] - got[0][i]) < 1e-3, 'as in the first: ' + g + ' and ' + got[0]);
 });

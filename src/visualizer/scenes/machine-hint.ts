@@ -228,10 +228,9 @@ export class MachineHint implements Hint {
   private sparks: THREE.Mesh;
   private steam: THREE.Mesh;
   private sd = 1;
-  private notch = 0;         // notches it has clicked, and seconds since the last
+  private notch = 0;         // notches it has clicked: its track's bars; and seconds since the last
   private click = 99;
   private lit = 0;           // lamps that are to be lit, a step on every beat
-  private kick = 0;          // its own track's lows, a little behind: a kick stands out over it
   private calm = 0;          // beats until sparks may fly again; and until the next breath of steam
   private still = 0;
   private next = 0;          // which shower is the next
@@ -251,7 +250,7 @@ export class MachineHint implements Hint {
 
   enter(): void {
     this.sd = 1701;
-    this.notch = this.lit = this.kick = this.next = 0;
+    this.notch = this.lit = this.next = 0;
     this.click = 99;
     this.calm = 5; this.still = 9;
     this.uRing.value.set(0, 0, 0, 0);
@@ -270,35 +269,34 @@ export class MachineHint implements Hint {
   }
 
   update(h: HintFrame): void {
-    const a = h.audio, dt = Math.min(0.1, h.dt), beats = dt * Math.max(0, a.bpm) / 60, R = this.uRing.value, leaving = h.side === 'leaving';
+    const o = h.own, dt = Math.min(0.1, h.dt), beats = dt * o.bpm / 60, R = this.uRing.value, leaving = h.side === 'leaving';
     const near = function (from: number, to: number, sec: number): number { return from + (to - from) * (1 - Math.exp(-dt / sec)); };
 
     // The ring: a notch on the bar, quick, a little too far and back
-    if (a.onBar) { this.notch++; this.click = 0; }
+    if (this.fresh) this.notch = o.bar - (o.onBar ? 1 : 0);
+    if (o.onBar) { this.notch++; this.click = 0; }
     this.click += dt;
     const c = c01(this.click / 0.34), over = 1 + 2.2 * Math.pow(c - 1, 3) + 1.2 * Math.pow(c - 1, 2);
-    R.x = -(this.notch - 1 + (this.notch ? over : 1)) * Math.PI * 2 / BLOCKS / 2;
+    R.x = -(this.notch - 1 + over) * Math.PI * 2 / BLOCKS / 2;
     // The lamps: on every beat as many more, or fewer, as the hint has grown or gone; when it goes fast they go with it
     const due = h.level * (BLOCKS + 1);
     if (this.fresh && leaving) { this.lit = R.y = BLOCKS; R.z = h.level; } // it has just run: every lamp burns, and the metal is hot
     this.fresh = false;
-    if (a.onBeat || h.dt === 0) this.lit = due > this.lit ? Math.min(BLOCKS, Math.floor(due)) : Math.ceil(due);
+    if (o.onBeat || h.dt === 0) this.lit = due > this.lit ? Math.min(BLOCKS, Math.floor(due)) : Math.ceil(due);
     R.y = dt > 0 ? near(R.y, Math.min(this.lit, due + 2), 0.09) : this.lit;
     // The metal: hot from the machine it has just been, and cooling; cold when it is only coming
     R.z = dt > 0 ? near(R.z, leaving ? h.level : 0, 0.5) : R.z;
-    R.w += beats;
+    R.w = o.beatPos;
     const S = this.uSound.value;
-    S.set(near(S.x, c01(h.own.low), 0.12), near(S.y, c01(h.own.mid), 0.10), near(S.z, c01(h.own.high), 0.08));
+    S.set(near(S.x, c01(o.low), 0.12), near(S.y, c01(o.mid), 0.10), near(S.z, c01(o.high), 0.08));
 
     // Sparks: on a kick of its own track, now and then; a track that has none yet throws a few as the ring clicks
-    const hit = h.own.low > 0.45 && h.own.low > this.kick * 1.18 + 0.06;
-    this.kick = near(this.kick, h.own.low, 0.10);
     this.calm -= beats;
-    if (h.level > 0.75 && this.calm <= 0 && (hit || (a.onBar && this.calm < -8))) {
+    if (h.level > 0.75 && this.calm <= 0 && (o.onKick || (o.onBar && this.calm < -8))) {
       const p = this.place(), s = this.uShower.value[this.next], t = this.uThrown.value[this.next];
       const down = lerp(-0.25, 0.75, this.rnd()) * (p.turn > 0 ? 1 : -1.1), x = -p.side, l = Math.hypot(x, -down);
       s.set(p.x, p.y, 0, 1 + Math.floor(this.rnd() * 500));
-      t.set(x / l, -down / l, hit ? 1 : 0.6, 0);
+      t.set(x / l, -down / l, o.onKick ? 1 : 0.6, 0);
       this.next = (this.next + 1) % SHOWERS;
       this.calm = REST_SPARKS + 6 * this.rnd();
     }
@@ -308,7 +306,7 @@ export class MachineHint implements Hint {
 
     // Steam: a breath from a corner, four seconds of it
     this.still -= beats;
-    if (h.level > 0.4 && this.still <= 0) {
+    if (o.onBeat && h.level > 0.4 && this.still <= 0) {
       const p = this.place();
       this.uSteam.value.set(p.x + p.side * 0.05, -Math.abs(p.y) - 0.04, p.side > 0 ? Math.PI - lerp(0.05, 0.5, this.rnd()) : lerp(0.05, 0.5, this.rnd()), 1e-4);
       this.still = REST_STEAM + 10 * this.rnd();

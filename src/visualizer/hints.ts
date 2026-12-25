@@ -5,16 +5,17 @@
 //   leaving   the track that has just led: its scene is gone from the picture and lingers as its hint, less and less over
 //             FADE beats (where its deck is still heard, after a mix on a drop, a REST of it stays until it is not)
 //
-// One hint at a time, the coming one first: another one waits until the one before it has gone out. Which tracks are heard
-// is decks.ts's to say (Tease). With the microphone alone nobody knows what comes, and there is no hint.
+// One hint at a time, the coming one first: another one waits until the one before it has gone out. Which tracks may have one
+// is decks.ts's to say (Tease): only a mixer knows what is heard, so without one there is none, and none by the microphone.
+// What moves in a hint to a beat moves to its own track's (HintFrame.own), not to that of the track that leads.
 //
 // How it is drawn: over the finished picture of the frame, before the bloom, by the hint's own graph. Its shaders have that
 // picture to bend or to light (GLSL_HINT). While there is no hint nothing is drawn, and the picture is what it was to the bit.
 
 import * as THREE from 'three';
 import { AudioFrame } from './audio';
-import { Colors, Hint, HintFrame, Scene, U } from './scene';
-import { Tease } from './story/decks';
+import { Colors, Hint, HintFrame, OwnTrack, Scene, U } from './scene';
+import { runOn, Tease } from './story/decks';
 
 /** A coming hint is whole after so many beats on the air: a phrase. */
 export const GROW = 32;
@@ -45,13 +46,15 @@ function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 /** The hint of this frame, if there is one: what is drawn, what it is told, and how far the page has faded it in (0..1) while its scene goes or comes. */
 export interface Shown { scene: Scene; hint: Hint; frame: HintFrame; seen: number }
 
+/** The hint that is on: whose, which end of its scene it is, which load it belongs to (Tease.key), and its track as last told. */
+interface On { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string; own: OwnTrack }
+
 export class Hints {
   now: Shown | null = null;
-  private on: { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null = null;
+  private on: On | null = null;
   private level = 0;       // before it is eased
   private rise = 1;        // how far a leaving one has come up
   private t = 0;
-  private beats = 0;
   private last = { key: '', level: 0 };   // the scene that has left, and what is left of its hint, also while another one has the turn
   private broken = new Set<Hint>();
   /** The scenes whose hint would not run (the opening page names them). */
@@ -64,9 +67,9 @@ export class Hints {
     const share = function (s: Scene): number {
       return screen.prev && s === screen.prev.scene ? 1 - Math.max(screen.mix, clamp01((screen.prev.frame.exit - 1 + LAST) / LAST)) : s === screen.cur.scene ? screen.mix : 0;
     };
-    const of = (t: Tease | null, side: 'coming' | 'leaving'): { scene: Scene; hint: Hint; side: 'coming' | 'leaving'; key: string } | null => {
+    const of = (t: Tease | null, side: 'coming' | 'leaving'): On | null => {
       const s = t ? screen.named(t.scene) : undefined;
-      return t && s && s.hint && !this.broken.has(s.hint) ? { scene: s, hint: s.hint, side, key: t.key } : null;
+      return t && s && s.hint && !this.broken.has(s.hint) ? { scene: s, hint: s.hint, side, key: t.key, own: t.own } : null;
     };
     // What is left of a leaving one: it falls from when its scene is gone, and never comes up again. There is none where the
     // hand-over took no scene off the screen (a lock, the same scene, one that was called back)
@@ -75,19 +78,22 @@ export class Hints {
     else if (leaving && left && share(left) <= 0) last.level = Math.min(last.level, Math.max(leaving.heard ? REST : 0, last.level - beats / FADE));
 
     let on = this.on;
+    if (on && !screen.named(on.scene.name)) { on = this.on = null; this.level = 0; }   // its scene broke: nothing of it is drawn any more
     let want = screen.follows ? of(coming, 'coming') : null;
     if (want && share(want.scene) > 0) want = null;                                     // it is on the screen already
     // its track leads now, and the picture has not changed yet: it stays until the scene comes in
     if (!want && on && on.side === 'coming' && screen.prev && on.scene === screen.cur.scene && screen.mix < 0.5) want = on;
     if (!want && this.last.level > 0) want = of(leaving, 'leaving');
-    if (on && (!want || want.scene !== on.scene || (want.key !== on.key && want.side === on.side))) {
+    // the same one goes on; also as its track passes from one end to the other. Another load is another track, if its scene is the same
+    const same = !!on && !!want && want.scene === on.scene && (want.key === on.key || want.side !== on.side);
+    if (on && !same) {
       // called off, or another one's turn; at once when its scene has the picture, where it is not seen
       this.level -= share(on.scene) >= 0.5 ? 1 : beats / OFF;
       if (this.level <= 0) on = this.on = null;
     }
-    if (want && (!on || on.scene === want.scene)) {
+    if (want && (!on || same)) {
       if (!on) {
-        this.t = this.beats = this.level = 0;
+        this.t = this.level = 0;
         // (as a rule it comes up as its scene goes; the scene may have gone out by its own exit, while the coming hint was still there)
         this.rise = want.side === 'leaving' && share(want.scene) < 0.5 ? 0 : 1;
         if (!this.run(want.hint, want.scene, function () { want!.hint.enter(); })) { this.on = null; this.now = null; return; }
@@ -96,15 +102,14 @@ export class Hints {
       on = this.on = want;
     }
     if (!on) { this.now = null; this.level = 0; return; }
+    const tease = on.side === 'coming' ? coming : leaving;
+    on.own = tease && tease.key === on.key ? tease.own : runOn(on.own, a.dt); // (called off, or its track leads now: the beat runs on)
     this.t += a.dt;
-    this.beats += beats;
     this.rise = Math.min(1, this.rise + beats / RISE);
     // As its scene comes or goes the page fades the hint, whatever its level: the one is out before the other is half in
     const x = clamp01(this.level), level = x * x * (3 - 2 * x), seen = this.rise * clamp01(1 - 2 * share(on.scene));
     if (level <= 0 || seen <= 0) { this.now = null; return; }
-    const tease = on.side === 'coming' ? coming : leaving, mine = tease && tease.key === on.key;
-    const own = !mine ? { low: 0, mid: 0, high: 0 } : tease.own || { low: a.bass, mid: a.mid, high: a.high };
-    const f: HintFrame = { level, side: on.side, t: this.t, beats: this.beats, dt: a.dt, audio: a, own, colors };
+    const f: HintFrame = { level, side: on.side, t: this.t, dt: a.dt, audio: a, own: on.own, colors };
     const { scene, hint } = on;
     this.now = this.run(hint, scene, function () { feed(f); hint.update(f); }) ? { scene, hint, frame: f, seen } : null;
   }
@@ -127,7 +132,8 @@ export class Hints {
     const hint = scene.hint;
     if (!hint || this.broken.has(hint)) return;
     this.run(hint, scene, function () {
-      const f: HintFrame = { level: 1, side: 'coming', t: 0, beats: 0, dt: 0, audio: a, own: { low: 0, mid: 0, high: 0 }, colors };
+      const own: OwnTrack = { low: 0, mid: 0, high: 0, bpm: 120, beatPos: 0, beatPhase: 0, beatInBar: 0, bar: 0, onBeat: false, onBar: false, onKick: false };
+      const f: HintFrame = { level: 1, side: 'coming', t: 0, dt: 0, audio: a, own, colors };
       hint.enter(); feed(f); hint.update(f);
       return draw();
     });
@@ -156,9 +162,9 @@ const H = {
 export function feed(f: HintFrame): void {
   H.uHint.value = f.level;
   H.uHintT.value = f.t;
-  H.uHintBeats.value = f.beats;
-  H.uHintPhase.value = f.audio.beatPhase;
-  H.uHintBeat.value = f.audio.beat * f.audio.intensity;
+  H.uHintBeats.value = f.own.beatPos;
+  H.uHintPhase.value = f.own.beatPhase;
+  H.uHintBeat.value = Math.exp(-5 * f.own.beatPhase) * Math.min(1, f.own.low);
   H.uHintOwn.value.set(f.own.low, f.own.mid, f.own.high);
 }
 
@@ -166,8 +172,9 @@ export function feed(f: HintFrame): void {
 export const GLSL_HINT = /* glsl */ `
 uniform sampler2D uBehind;             // the picture behind the hint, linear light (over 1 where it glows), with its smaller sizes
 uniform float uHint;                   // how much of the hint there is, 0..1
-uniform float uHintT, uHintBeats;      // seconds and beats since it began
-uniform float uHintPhase, uHintBeat;   // 0..1 within the music's beat, and the beat's pulse
+uniform float uHintT;                  // seconds since it began
+uniform float uHintBeats;              // the beat its own track is at: what moves to the beat moves to this one
+uniform float uHintPhase, uHintBeat;   // 0..1 within that beat, and the pulse of its kick (0 when it is not heard)
 uniform vec3 uHintOwn;                 // the hint's own track: low, mid, high, 0 to about 1.3
 uniform vec2 uHintRes;                 // the picture's size in pixels
 uniform vec3 uHintA, uHintB, uHintC;   // the colours of the show on the screen
