@@ -60,6 +60,7 @@ float gustAt(vec2 p) {
 }
 /** normalize() that has an answer for a way of no length too: one pixel that is no number blackens the whole picture. */
 vec3 unit(vec3 v) { return v / max(length(v), 1e-6); }
+vec2 unit(vec2 v) { return v / max(length(v), 1e-6); }
 vec3 sunWay() { return normalize(vec3(uSunAt.xy, -1.0)); }   // towards the sun: it stands over the lake, before us
 /** 1 where the sun reaches p, 0 in the shade. */
 float shadeAt(vec3 p) {

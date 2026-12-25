@@ -17,7 +17,7 @@ import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story
 import { crackFor, dayFor, FINALE, fracture, gathering, Look, lookFor, penMost, RainWindow, Stabs, strikeFor, strikeOn, STROKES, swellAt, Water } from '../src/visualizer/scenes/rain-window';
 import { groundAt, LAKE } from '../src/visualizer/scenes/rain-window/contract';
 import { meadow } from '../src/visualizer/scenes/rain-window/land';
-import { area, Piece } from '../src/visualizer/scenes/rain-window/pieces';
+import { area, Piece, pieceGeometry } from '../src/visualizer/scenes/rain-window/pieces';
 import { Stock } from '../src/visualizer/scenes/rain-window/stock';
 
 type U = { [name: string]: { value: unknown } };
@@ -753,6 +753,66 @@ test('Rain Window: no shader can hand out a pixel that is no number: what a tria
     }
   });
   assert.ok(handed > 80, handed + ' declarations');
+});
+
+/** What a call hands over, one by one: `code` from its opening bracket on. */
+function handedTo(code: string, from: number): string[] {
+  const out: string[] = [];
+  let depth = 0, one = '';
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if (c === ')' && depth === 1) break;
+    if (c === ',' && depth === 1) { out.push(one.trim()); one = ''; continue; }
+    if (c === '(') depth++; else if (c === ')') depth--;
+    if (i > from) one += c;
+  }
+  return out.concat(one.trim());
+}
+/** `code` from `from` to the end of the block that lies in. */
+function blockFrom(code: string, from: number): string {
+  let i = from;
+  for (let depth = 0; i < code.length && depth >= 0; i++) depth += code[i] === '{' ? 1 : code[i] === '}' ? -1 : 0;
+  return code.slice(from, i);
+}
+/** What plain normalize() may be given without a number in it: its name, how it is made, and why it is never (0, 0, 0). */
+const HAS_LENGTH: Array<[string, RegExp, string]> = [
+  ['KEY', /const vec3 KEY = vec3\(-0\.42, /, 'numbers: where the light on the storm\'s clouds comes from'],
+  ['uK[i].xy', /uniform vec4 uK\[WAVES\]/, 'a wave of the lake: whole numbers, never both 0 (counted below)'],
+  ['k', /vec2 k = uK\[i\]\.xy \* k1, u = normalize\(k\)/, 'the same wave, by the metre'],
+];
+test('Rain Window: no shader calls normalize(), or divides by a length, where that can be 0: a number stands in the vector, or it goes through unit(), or it is on a short list', function () {
+  const scene = new RainWindow(), all = new Set<THREE.ShaderMaterial>(), sure = new Set<string>(), open = new Set<string>(), used = new Set<string>();
+  [scene.scene as THREE.Object3D].concat(scene.passScenes()).forEach(function (o) { o.traverse(function (q) { const m = (q as THREE.Mesh).material; if (m instanceof THREE.ShaderMaterial) all.add(m); }); });
+  let waves = 0;
+  all.forEach(function (m) {
+    for (const glsl of [m.vertexShader, m.fragmentShader]) {
+      const code = glsl.replace(/\/\/.*|\/\*[^]*?\*\//g, '');
+      for (const hit of code.matchAll(/\bnormalize\s*(?=\()/g)) {
+        const what = handedTo(code, hit.index! + hit[0].length).join(', '), known = HAS_LENGTH.find(function (k) { return k[0] === what && k[1].test(code); });
+        // vec3(anything, anything, -1.0): one of its numbers is written down, and is not 0 (one vector, not a sum of two)
+        const parts = /^vec[23]\(/.test(what) ? handedTo(what, 4) : [], bare = function (t: string): string { return t.replace(/\s/g, ''); };
+        const written = bare(what.slice(5)) === bare(parts.join(',') + ')') && parts.some(function (n) { return /^-?\d+\.\d*$/.test(n) && Number(n) !== 0; });
+        if (known) used.add(known[0]); else (written ? sure : open).add('normalize(' + what + ')');
+      }
+      // the same by hand: v / length(v), v * inversesqrt(dot(v, v)), and float l = length(v); v / l
+      for (const hit of code.matchAll(/(\/\s*(length|distance)|(\/\s*|inverse)sqrt\(\s*dot)\([^;]*/g)) open.add(hit[0]);
+      for (const hit of code.matchAll(/\b(\w+)\s*=\s*(length|distance)\(/g)) {
+        const by = blockFrom(code, hit.index!).match(new RegExp('[^;]{0,30}/\\s*' + hit[1] + '\\b[^;]{0,20}'));
+        if (by) open.add(hit[0] + '...: ' + by[0].trim());
+      }
+    }
+    if (m.uniforms.uK) (m.uniforms.uK.value as THREE.Vector4[]).slice(0, m.uniforms.uCount.value as number).forEach(function (k) { waves++; assert.ok(Number.isInteger(k.x) && Number.isInteger(k.y) && (k.x || k.y), 'a wave of the lake: ' + k.x + ', ' + k.y); });
+  });
+  assert.deepEqual([...open], [], 'unit() has an answer for a vector of length 0 too');
+  assert.ok(sure.size > 10 && waves > 100, sure.size + ' vectors with a number in them, ' + waves + ' waves');
+  assert.equal(used.size, HAS_LENGTH.length, 'and the list holds nothing the shaders do not: ' + [...used]);
+});
+test('Rain Window: every stretch of a flying piece\'s broken edge knows which way is outwards: its shader takes the edge\'s light from that', function () {
+  const g = pieceGeometry(fracture()).flying, kind = g.getAttribute('position'), out = g.getAttribute('aOut');
+  let edges = 0, least = Infinity;
+  for (let i = 0; i < kind.count; i++) if (kind.getZ(i) === 1) { edges++; least = Math.min(least, Math.hypot(out.getX(i), out.getY(i))); }
+  assert.ok(edges > 4000, edges + ' corners of edges');
+  assert.ok(least > 0.5, 'the shortest: ' + least);
 });
 
 // ---- The files it is made of

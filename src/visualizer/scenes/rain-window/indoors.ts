@@ -30,7 +30,7 @@ float openAt(vec2 g, float e) {
 vec3 rim(vec3 a, vec3 b) { float x = dot(a, b), y = abs(x), v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y); return cross(a, b) * (x > 0.0 ? v : 0.5 * inversesqrt(max(1.0 - x * x, 1e-6)) - v); }
 float windowOn(vec3 p, vec3 n) {
   p.z = max(p.z, 0.06);
-  vec3 a = normalize(vec3(WIN.xz, 0.0) - p), b = normalize(vec3(WIN.yz, 0.0) - p), c = normalize(vec3(WIN.yw, 0.0) - p), d = normalize(vec3(WIN.xw, 0.0) - p);
+  vec3 a = unit(vec3(WIN.xz, 0.0) - p), b = unit(vec3(WIN.yz, 0.0) - p), c = unit(vec3(WIN.yw, 0.0) - p), d = unit(vec3(WIN.xw, 0.0) - p);
   vec3 s = rim(a, d) + rim(d, c) + rim(c, b) + rim(b, a);
   float l = length(s);
   return clamp((l * l + dot(s, n)) / (l + 1.0), 0.0, 1.0);
@@ -63,7 +63,7 @@ float through(vec2 g, float fine) {
 
 /** How the flames look from here along r: a hearth's mouth, brightest low in its middle, never still. */
 vec3 hearth(vec3 p, vec3 r, float rough) {
-  vec3 f = normalize(uFireAt - p), s = normalize(vec3(-f.z, 0.0, f.x)), t = cross(s, f);
+  vec3 f = unit(uFireAt - p), s = unit(vec3(-f.z, 0.0, f.x)), t = cross(s, f);
   float c = dot(r, f); if (c < 0.1) return vec3(0.0);
   vec2 q = vec2(dot(r, s), dot(r, t)) / c, w = vec2(0.14, 0.17) + 0.6 * rough;
   float lick = 0.7 + 0.6 * vnoise(vec2(q.x * 9.0, q.y * 5.0 - uAir.z * 3.1));
@@ -136,5 +136,5 @@ vec3 firelit(vec3 p, vec3 n) { return 1.6 * fireOn(p, n); }
 /** Light that has found its way into a fold of something pale by way of the fold's other side. */
 float folded(float ao, float pale) { return ao / (1.0 - pale * (1.0 - ao)); }
 /** The way to the fire (it leaps: the shadows it throws are never still). */
-vec3 toFire(vec3 p) { return normalize(uFireAt + vec3(0.5 * sin(uAir.z * 3.7), 0.35 * sin(uAir.z * 5.3 + 1.0), 0.4 * sin(uAir.z * 4.3 + 2.0)) - p); }
+vec3 toFire(vec3 p) { return unit(uFireAt + vec3(0.5 * sin(uAir.z * 3.7), 0.35 * sin(uAir.z * 5.3 + 1.0), 0.4 * sin(uAir.z * 4.3 + 2.0)) - p); }
 `;

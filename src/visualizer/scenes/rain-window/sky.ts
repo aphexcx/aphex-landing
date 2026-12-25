@@ -118,7 +118,7 @@ float wordAt(vec3 o, out float crease) {
   return (0.033 - length(vec2(max(e + 0.030, 0.0), o.z)) + (b - 0.62) * 0.040 + (h - 0.62) * 0.030 + (rag - 0.5) * 0.034) * 22.0;
 }
 void main() {
-  vec3 d = normalize(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = storms(-EYE) + vec3(0.0, -2.4 * (1.0 - uAloft.x), 0.0);
+  vec3 d = unit(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = storms(-EYE) + vec3(0.0, -2.4 * (1.0 - uAloft.x), 0.0);
   vec3 bolt = vec3(uBolt.x, uBolt.y * 0.7, -1.0) * 4.6, sun = vec3(0.40, 0.43, 0.475) + uHaze * 0.8, sky = vec3(0.012, 0.017, 0.025) + uHaze * 0.09, glow = mix(uGlow, vec3(1.0), 0.25);
   float j = dither(gl_FragCoord.xy), t = 0.10 + 0.25 * j, T = 1.0, crease;
   // round the word the clouds stand back, those before it so that it is seen, those behind it in their own shade
@@ -335,7 +335,8 @@ void main() {
   float up = smoothstep(0.06, 0.42, uAloft.x);
   vec2 q = plane(ray(vUv));
   vec3 col = up > 0.0 ? airAt(q) * up : vec3(0.0);
-  gl_FragColor = vec4(min(col + cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)), vec3(24.0)), up);
+  // (cued back to before the window broke, the word stands behind the land again: here only what of it the air still covers)
+  gl_FragColor = vec4(min(col + cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(1.0, up, uAloft.w), vec3(24.0)), up);
 }`;
 /** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
 const BEHIND = '#define WORD_BEHIND uAloft.w\n';

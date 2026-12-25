@@ -397,7 +397,7 @@ void main() {
     } else {
       float w = dot(SEEN(vN * THICK), n) * (0.45 + 1.2 * vnoise(position.xy * 5.0 + aMid.z * 20.0)), h = max(0.5 * abs(w), 0.30 * px), s = soft + length(by);
       c.xy += n * aOut.z * (h + s);
-      vOut = normalize(o);
+      vOut = unit(o);
       vS = vec4(aOut.z * (h + s) * (w < 0.0 ? -1.0 : 1.0) / px, h / px, s / px, aOut.w);
     }
   } else {

@@ -383,7 +383,7 @@ uniform vec2 uVeil;      // its own exit and entrance: how far the mist has clos
 uniform vec3 uFireAt;    // THE FIRE in the room, just off the picture: where it burns
 uniform vec3 uFire;      // and its light, colour times level
 /** The firelight on what lies at p (room units) and faces n. */
-vec3 fireOn(vec3 p, vec3 n) { vec3 d = uFireAt - p; float l = length(d); return uFire * max(0.25 + 0.75 * dot(n, d / l), 0.0) * 90.0 / (30.0 + l * l); }
+vec3 fireOn(vec3 p, vec3 n) { vec3 d = uFireAt - p; float l = length(d); return uFire * max(0.25 + 0.75 * dot(n, d / max(l, 1e-6)), 0.0) * 90.0 / (30.0 + l * l); }
 #define LAMPS 14
 /** Lamp i on the far shore: where, and how bright (they nod with the kick by turns). */
 vec3 lampAt(int i) {

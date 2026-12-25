@@ -116,7 +116,7 @@ void main() {
     there = smoothstep(0.0, 0.04, f) * smoothstep(1.0, 0.94, f) * smoothstep(0.0, 0.06, uTorn.x - fract(aSeed.z * 7.13 + h * 0.31));
   }
   // half of them rock, as a sheet of paper falls; the others go head over heels round their own length
-  vec3 axis = normalize(vec3(sin(r2 * 50.0), 0.35 * cos(r1 * 80.0), cos(r2 * 50.0)));
+  vec3 axis = unit(vec3(sin(r2 * 50.0), 0.35 * cos(r1 * 80.0), cos(r2 * 50.0)));
   float turn = aWho < 0.0 ? 0.9 * sin(rock) + aSeed.z * 6.0 : r1 > 0.45 ? T * mix(7.0, 15.0, r2) * (aSeed.z > 0.5 ? 1.0 : -1.0) + r2 * 20.0 : 1.25 * sin(rock);
   float over = r2 * 6.0 + 0.8 * sin(rock * 0.5 + 1.0) + T * (r1 - 0.5) * (aWho < 0.0 ? 1.0 : 3.0);
   const vec3 LONG = vec3(0.0, 1.0, 0.0);
@@ -150,7 +150,7 @@ void main() {
   vE = vec2(min(q.x - e.x, e.y - q.x), min(q.y, 1.0 - q.y));      // how far inside the leaf's edge
   float off = aHow.y, flat_ = 1.0 - smoothstep(0.0, 0.12, off);
   q.z = q.z * mix(1.0, 0.10, flat_) + 0.10 * aHow.w * pow(max(q.y - 0.35, 0.0), 1.5) * flat_;   // its tip lifts in the wind
-  n = normalize(vec3(n.xy * mix(1.0, 0.25, flat_), n.z));
+  n = unit(vec3(n.xy * mix(1.0, 0.25, flat_), n.z));
   q.y -= 0.5; q.x *= side; n.x *= side; q.z *= side;
   float c = cos(aAt.z), s = sin(aAt.z);
   q = vec3(c * q.x - s * q.y, s * q.x + c * q.y, q.z); n = vec3(c * n.x - s * n.y, s * n.x + c * n.y, n.z);
