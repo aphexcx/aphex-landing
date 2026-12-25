@@ -4,7 +4,8 @@
 //    drop slams. The intro gets every bar up in time, the build locks A, P, H, E on the beat and never the X, the X
 //    lands with the drop, the word of the peak is whole on the beats that say so, from EYE the breakdown is the word.
 // 2. The picture (Letters): every number of it stays finite through a whole track from the decks and from the
-//    microphone, with jumps, a frame of dt 0 and a stall; no bar goes into the floor, the camera never into a bar; the
+//    microphone, with jumps, a frame of dt 0 and a stall; whatever happens on a beat happens on the music's, wherever
+//    between two beats the scene was first seen; no bar goes into the floor, the camera never into a bar; the
 //    word is as wide as the screen at the drop, on every shape of screen; a gate passes the word on the bar line.
 // 3. Its own exit and entrance (OwnMove, from any chapter): with no own move, or at exit 0 and arrive 1, the scene is
 //    its usual one; a move run part way and back leaves it where it would be had it never moved, frame for frame; every
@@ -20,7 +21,7 @@ import {
 } from '../src/visualizer/scenes/letters';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { Chapter, CHAPTERS, Story } from '../src/visualizer/story';
+import { Chapter, CHAPTERS, Story, StoryClock } from '../src/visualizer/story';
 
 const FPS = 60, DT = 1 / FPS;
 const SHAPES = pieceShapes();
@@ -649,6 +650,76 @@ test('Letters: in the peak the A outside only ever comes nearer, however far off
 
 test('Letters: it declares a story with a bang of its own', () => {
   assert.deepEqual(new Letters().story, { drop: 'own' });
+});
+
+/** What began on this frame: the bars' hits, and the scene's new rings on the water, sparks and waves of the floor. */
+function begun(s: Letters, was: Map<string, number>): string[] {
+  const o = s as unknown as { rips: Array<{ at: number }>; waves: Array<{ at: number }>; bars: Bars };
+  const out = o.bars.hits.map((h) => h.what);
+  const look = (name: string, at: number): void => { if (was.has(name) && was.get(name) !== at) out.push(name.replace(/\d+$/, '') as never); was.set(name, at); };
+  o.rips.forEach((r, i) => look('ring' + i, r.at));
+  o.waves.forEach((w, i) => look('wave' + i, w.at));
+  (inside(s).sparkU.uBT.value as number[]).forEach((x, i) => look('sparks' + i, x));
+  return out;
+}
+
+test('Letters: whatever happens on a beat happens on the music\'s, in every chapter, wherever between two beats the scene was first seen', () => {
+  const step = DT * 140 / 60, bad: string[] = [], seen = new Map<string, number>();
+  for (const mic of [true, false]) for (const off of [0, 0.2, 0.37, 0.5, 0.63, 0.81]) {
+    const s = new Letters(), was = new Map<string, number>();
+    s.enter();
+    let last: Story | null = null;
+    // the story's count begins with the scene, `off` into a beat; a drop comes on the beat, as the detector has it
+    const tr: Track = [['intro', 16], ['groove', 16 - off], ['breakdown', 16], ['build', 16], ['drop', 16], ['peak', 32], ['outro', 16]];
+    for (let n = 0; n * step < 127; n++) {
+      const b = n * step, st = storyAt(tr, b, last, mic), clock = b + off;
+      s.update(frameOf(st, b, n ? DT : 0, 140, 0, {}, clock));
+      last = st;
+      const ph = clock - Math.floor(clock);
+      for (const what of begun(s, was)) {
+        seen.set(st.chapter + ' ' + what, (seen.get(st.chapter + ' ' + what) || 0) + 1);
+        // (the short intro has two bars a beat: one of them half way to the next)
+        if (ph > step + 1e-6 && !(st.chapter === 'intro' && ph >= 0.5 - 1e-6 && ph <= 0.5 + step + 1e-6)) bad.push('first seen at ' + off + (mic ? ' (microphone)' : '') + ': ' + st.chapter + ', ' + what + ' at ' + ph.toFixed(2) + ' of a beat');
+      }
+    }
+  }
+  for (const what of ['intro lift', 'intro home', 'intro ring', 'intro sparks', 'groove land', 'breakdown ring', 'build lock', 'build wave', 'drop drop', 'peak lock', 'peak wave', 'outro ring']) assert.ok(seen.get(what), 'there was a ' + what);
+  assert.deepEqual([...new Set(bad)].slice(0, 12), [], bad.length + ' off the beat');
+});
+
+test('Letters: opened in the middle of a beat, from the microphone, by the page\'s own story clock: the intro\'s bars leave and land on the kick', () => {
+  for (const off of [0.25, 0.5, 0.7]) {
+    const s = new Letters(), clock = new StoryClock();
+    s.enter();
+    let lifts = 0, homes = 0;
+    for (let n = 0; n < 17 / (140 / 60) * FPS; n++) {
+      const b = n * DT * 140 / 60, f = frameOf(storyAt([['intro', 16], ['groove', 32]], b, null, true), b, n ? DT : 0, 140, 0, {}, 32 + off + b);
+      f.story = clock.update(f.audio);
+      s.update(f);
+      const ph = f.audio.beatPhase % 0.5;
+      for (const h of (s as unknown as { bars: Bars }).bars.hits) {
+        if (h.what !== 'lift' && h.what !== 'home') continue;
+        if (h.what === 'lift') lifts++; else homes++;
+        assert.ok(ph <= DT * 140 / 60 + 1e-6, 'opened at ' + off + ': a ' + h.what + ' at ' + f.audio.beatPhase.toFixed(2) + ' of a beat');
+      }
+    }
+    assert.equal(lifts, 14); assert.equal(homes, 14);
+  }
+});
+
+test('Letters: in a breakdown a drop falls into the water on every second beat, at any frame rate', () => {
+  for (const fps of [30, 60, 120]) for (const bpm of [128, 174]) {
+    const s = new Letters(), was = new Map<string, number>();
+    s.enter();
+    let last: Story | null = null, rings = 0;
+    for (let n = 0; n * bpm / 60 / fps < 32.5; n++) {
+      const b = n * bpm / 60 / fps, st = storyAt([['breakdown', 64]], b, last);
+      s.update(frameOf(st, b, n ? 1 / fps : 0, bpm, 0));
+      last = st;
+      rings += begun(s, was).filter((w) => (w as string) === 'ring').length;
+    }
+    assert.equal(rings, 16, fps + ' frames a second at ' + bpm + ' BPM');
+  }
 });
 
 test('Letters: a live drop starts the count of the beats anew, wherever it comes: the peak dances from its own one', () => {

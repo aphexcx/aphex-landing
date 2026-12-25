@@ -1333,7 +1333,7 @@ export interface Music {
 
 /** Something that happened to the word on this frame, for the sparks, the water and the camera. */
 export interface Hit {
-  what: 'lift' | 'home' | 'land' | 'lock' | 'drop' | 'beat';
+  what: 'lift' | 'home' | 'land' | 'lock' | 'drop' | 'beat' | 'drip';
   x: number; z: number;   // where
   half: number;           // half its width
   hard: number;           // how hard, 0..1
@@ -1411,6 +1411,12 @@ export class Bars {
   private fresh = true;
   private chapter: Chapter = 'groove';
   private lastPos = 0;
+  /**
+   * The beat of the music's count that the chapter began on, a whole one, fixed as it begins and after a jump. What is
+   * planned in beats counts from it (m.pos - start): a scene may be first seen anywhere between two beats, and the
+   * story's own count (beatsIn) is then that much off the kick, all through the chapter.
+   */
+  private start = 0;
   private lastIn = 0;
   private lastLen = 0;        // the intro's length as it was known (0: not known, or no intro)
   private lastIndex = NaN;
@@ -1458,8 +1464,10 @@ export class Bars {
       this.runLen = turned ? RUN[s.chapter] : 2;
     }
     const newBeat = !fresh && !jumped && m.index !== this.lastIndex;   // (a jump lands anywhere in a beat: it is none)
-    if (turned) this.begin(s, fresh);
-    else if (jumped) this.settle(s);
+    // (seen late in a beat, it counts from the next one: the last bar of a short intro still has time to land)
+    if (turned || jumped) this.start = Math.floor(m.pos - s.beatsIn + 0.35);
+    if (turned) this.begin(s, m, fresh);
+    else if (jumped) this.settle(s, m);
     this.fresh = false;
     this.chapter = s.chapter;
     this.lastPos = m.pos;
@@ -1468,7 +1476,7 @@ export class Bars {
     if (fresh || jumped || newBeat) this.wholeTurn = m.amp >= 0.5;
 
     this.move(s, m, db, newBeat);
-    if (s.chapter === 'intro') this.getUp(s);
+    if (s.chapter === 'intro') this.getUp(s, m);
     if ((turned || jumped) && s.chapter === 'drop' && s.beatsIn < 1) this.hit('drop', -1, 1);
     else if (newBeat) this.onBeat(s, m);
     // the letters in the air on this beat: they land on the next
@@ -1515,14 +1523,14 @@ export class Bars {
   }
 
   /** A chapter begins (also in its middle, after a jump). */
-  private begin(s: Readonly<Story>, fresh: boolean): void {
+  private begin(s: Readonly<Story>, m: Music, fresh: boolean): void {
     if (s.chapter === 'breakdown') { this.orbit = this.way = 0; this.side = s.drops % 2 ? -1 : 1; }
     if (s.chapter === 'build' && fresh) this.spin = 0;
-    this.settle(s);
+    this.settle(s, m);
   }
 
   /** What has already happened at this point of the chapter has happened: nothing is played again. */
-  private settle(s: Readonly<Story>): void {
+  private settle(s: Readonly<Story>, m: Music): void {
     if (s.chapter === 'build') {
       const due = s.beatsLeft === null ? null : lockBeats(s.beatsIn + s.beatsLeft);
       for (let k = 0; k < 4; k++) this.locks[k] = (due ? s.beatsIn >= due[k] && s.beatsIn > 0.5 : s.p >= HEARD_AT[k]) ? -99 : NaN;
@@ -1532,7 +1540,7 @@ export class Bars {
       const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
       for (let i = 0; i < this.shapes.length; i++) {
         const at = plan.first + this.shapes[i].order * plan.gap;
-        this.rose[i] = s.beatsIn > at + 0.05; this.home[i] = s.beatsIn > at + plan.fly + 0.05;
+        this.rose[i] = m.pos - this.start > at + 0.05; this.home[i] = m.pos - this.start > at + plan.fly + 0.05;
       }
     }
   }
@@ -1568,12 +1576,12 @@ export class Bars {
   }
 
   /** The intro: the bars whose turn it is leave the floor, others come home (some of them between two beats). */
-  private getUp(s: Readonly<Story>): void {
+  private getUp(s: Readonly<Story>, m: Music): void {
     const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
     for (let i = 0; i < this.shapes.length; i++) {
       const p = this.shapes[i], at = plan.first + p.order * plan.gap;
-      if (!this.rose[i] && s.beatsIn >= at) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
-      if (!this.home[i] && s.beatsIn >= at + plan.fly) { this.home[i] = true; this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 }); }
+      if (!this.rose[i] && m.pos - this.start >= at) { this.rose[i] = true; this.hit('lift', p.letter, 0.7, p.lie.p.x, p.lie.p.z); }
+      if (!this.home[i] && m.pos - this.start >= at + plan.fly) { this.home[i] = true; this.hits.push({ what: 'home', letter: p.letter, hard: 0.5, x: p.home.x, z: 0, half: 0.5 }); }
     }
   }
 
@@ -1593,6 +1601,7 @@ export class Bars {
       else if (n >= 12) this.hit('lock', n - 12, 0.8);
       else this.hit('beat', -1, 0.8);
     } else if (s.chapter === 'outro') this.hit('beat', -1, 0.6 * m.amp);
+    else if (mod(m.index, 2) === 0) this.hit('drip', -1, 0.7);      // a breakdown: a drop falls into the water
   }
 
   // ---- One chapter each: where the bar p is --------------------------------------------------------------------------
@@ -1607,7 +1616,7 @@ export class Bars {
   /** It lies on the floor and jumps on the kick; its turn come, it rises, turns upright and goes home. */
   private intro(i: number, p: PieceShape, s: Readonly<Story>, m: Music, out: Pose): void {
     const plan = introPlan(s.beatsLeft === null ? 32 : s.beatsIn + s.beatsLeft);
-    const u = clamp01((s.beatsIn - plan.first - p.order * plan.gap) / plan.fly);
+    const u = clamp01((m.pos - this.start - plan.first - p.order * plan.gap) / plan.fly);
     const hop = Math.sin(Math.PI * clamp01(m.phase / 0.3)) * m.amp * (0.4 + 0.6 * hash(i + 3.1));
     if (u >= 1) { this.atHome(p, m, out); return; }
     // heavy: slow off the floor, a long way up, then faster and faster into its place
@@ -2447,6 +2456,9 @@ export class Letters extends Base {
         for (let i = 0; i < PIECES; i++) if (sh[i].letter === h.letter) this.glow[i] = Math.max(this.glow[i], 0.6 * h.hard);
       } else if (h.what === 'lift') {
         this.ripple(t, h.x, h.z, 1);
+      } else if (h.what === 'drip') { // somewhere in front of us
+        const n = Math.floor(beats), c = this.shown;
+        this.ripple(t, c.x + (c.lx - c.x) * 0.4 + (hash(n) - 0.5) * 12, c.z + (c.lz - c.z) * 0.4 + (hash(n + 0.5) - 0.5) * 10, h.hard);
       } else if (h.what === 'home') {
         this.sparks(t, h.x, h.half, 0.45, 0.6);
         for (let i = 0; i < PIECES; i++) if (Math.abs(sh[i].home.x - h.x) < 0.01 && sh[i].letter === h.letter) this.glow[i] = 0.8;
@@ -2466,11 +2478,6 @@ export class Letters extends Base {
       } else if (s.chapter === 'build') {
         this.heave(beats, 0.22 * h.hard, 9, 1.6);
       }
-    }
-    // A breakdown's water: a drop falls into it now and then
-    if (s.chapter === 'breakdown' && Math.floor(beats / 2) !== Math.floor((beats - 0.02) / 2) && this.rips[mod(this.rip - 1, RIPPLES)].at < t - 0.4) {
-      const n = Math.floor(beats / 2), c = this.shown;
-      this.ripple(t, c.x + (c.lx - c.x) * 0.4 + (hash(n) - 0.5) * 12, c.z + (c.lz - c.z) * 0.4 + (hash(n + 0.5) - 0.5) * 10, 0.7);
     }
     // Its own entrance lands: into the intro with a thud a beat, else with one lock-in when the last bar is home
     if (mv.entering) {
