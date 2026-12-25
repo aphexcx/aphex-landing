@@ -1015,6 +1015,10 @@ const STRUCK = 1;
 const SKIP = 1;
 /** The count goes by the music's beat nearest to the story's own, and changes to the next only this far past half way: the clocks tremble. */
 const HALF = 0.56;
+/** Turns back from within so many beats of one place to within as many of another are one loop's: a deck's clock runs on past its end by a little, never by the same. */
+const SAME = 0.35;
+/** This many beats past where the last loop turned back, the loops are done with. (Held on from a shorter one, a loop of 4 beats runs on nearly that far before it turns back.) */
+const STRAIGHT = 4.5;
 /** A way back of up to this many beats inside one chapter is a loop. */
 const LOOP = 17;
 /** The folds' turns (degrees) and how far each moves: four families of patterns, one a phrase. */
@@ -1192,7 +1196,9 @@ export class FractalPyramid implements Scene {
   private held: {
     chapter: Chapter; beatsIn: number; p: number; at: number; looping: boolean;
     part: number;     // the count less the story's beats: how far into a beat the chapter began, and what a roll puts on it
-    run: number;      // beats that have really gone by since the chapter began, looped or not
+    last: number;     // the story's beats a frame ago (a deck's packet can throw them ahead for a frame, by less than SKIP)
+    turn: number;     // where a loop last turned them back
+    loops: Array<{ start: number; end: number; now: number }>; // the loops not done with yet (STRAIGHT); `now`: where they would be, had they run on from its end
     astray: boolean;  // the count waits for the music, or makes up for it
   } | null = null;
   private variant: number | null = null;
@@ -1333,15 +1339,23 @@ export class FractalPyramid implements Scene {
     // beat the clock runs on and the story does not: which beat is the nearest is asked anew every frame
     if (isNew || !h) {
       const part = apart - Math.round(apart), at = Math.max(0, b + part);
-      h = this.held = { chapter: s.chapter, beatsIn: b, p, at, looping: false, part, run: at, astray: false };
+      h = this.held = { chapter: s.chapter, beatsIn: b, p, at, looping: false, part, last: b, turn: NaN, loops: [], astray: false };
       return { chapter: s.chapter, beatsIn: b, p, at, toDrop: s.toDrop, drops: s.drops, isNew, jumped: false, missed: false, astray: false };
     }
+    // let go of a loop in slip mode, the track is where it would be had it run on from where the loop first turned it back. Which
+    // loops are in slip mode nobody tells, nor which was held on from the one before: each has its own such place
+    if (b < h.last) {
+      const end = h.last;
+      if (!h.loops.some(function (l) { return Math.abs(end - l.end) < SAME && Math.abs(b - l.start) < SAME; })) h.loops.push({ start: b, end, now: end });
+      h.turn = end;
+    } else if (h.last - h.turn > STRAIGHT) h.loops = [];
+    for (const l of h.loops) l.now += passed;
+    h.last = b;
     h.part = apart - Math.round(apart - h.part);
     if (Math.abs(h.part) > HALF) h.part -= Math.sign(h.part);
-    h.run += passed;
-    const to = Math.max(0, b + h.part), jumped = b < h.beatsIn - LOOP || to > h.at + reach + SKIP, missed = jumped && Math.abs(to - h.run) > SKIP;
+    const to = Math.max(0, b + h.part), jumped = b < h.beatsIn - LOOP || to > h.at + reach + SKIP, missed = jumped && !h.loops.some(function (l) { return Math.abs(b - l.now) <= SKIP; });
     const strays = h.astray;
-    if (jumped) { h.beatsIn = b; h.p = p; h.at = to; h.looping = h.astray = false; if (missed) h.run = to; }
+    if (jumped) { h.beatsIn = b; h.p = p; h.at = to; h.looping = h.astray = false; }
     else {
       h.looping = b < h.beatsIn - 0.1 || (h.looping && b <= h.beatsIn);
       h.p += Math.max(0, p - h.p) * (b - h.beatsIn > reach ? reach / (b - h.beatsIn) : 1);

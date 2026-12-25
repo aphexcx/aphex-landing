@@ -535,6 +535,111 @@ test('Fractal Pyramid, let go of a slip roll: what was on its way goes on at its
   assert.ok(s.chain[s.chain.length - 1].form === FORM.FLOWER && s.chain[s.chain.length - 1].gone > 0.99, 'thrown ahead by seven beats it is there within two');
 });
 
+// ---- several loops in one chapter ----
+/** One loop: played for `before` beats, then `len` beats go round for `hold`; then out of it to where the track would be (slip), on from where it is (stay), or straight into the next loop (on: the next pad is held before this one is let go). `again`: back into the loop before (reloop). */
+type Loop = [before: number, len: number, hold: number, then: 'slip' | 'stay' | 'on', again?: boolean];
+/** What each chapter's crystals set out for, and in how many beats they are there. */
+const WAYS: Array<[Chapter, Chapter, number, number]> = [['intro', 'outro', FORM.DUST, 5], ['groove', 'intro', FORM.FOLD, 2.5], ['breakdown', 'groove', FORM.FLOWER, 14], ['build', 'breakdown', FORM.FOLD, 6], ['drop', 'build', FORM.PALACE, 10.5], ['peak', 'groove', FORM.PALACE, 8], ['outro', 'groove', FORM.FEW, 14]];
+/** Watches one formation: in every frame it has come as far as the clock says, whatever was looped. How far it was when last seen. */
+function onItsWay(form: number, takes: number, where: string): (s: FractalPyramid, beats: number) => number {
+  let gone = NaN;
+  return function (s, beats) {
+    const way = s.chain[s.chain.length - 1];
+    if (way.form !== form) return 0;
+    gone = gone === gone ? gone + beats : beats;
+    const due = Math.min(1, gone / takes);
+    assert.ok(Math.abs(way.gone - due) < 0.02, where + ': the crystals have come ' + way.gone.toFixed(2) + ' of their way, where the clock says ' + due.toFixed(2));
+    return due;
+  };
+}
+test('Fractal Pyramid, several loops and rolls in one chapter, on any chapter\'s way: the crystals stand where the clock says, as after the first', function () {
+  const per = 140 / 3600;
+  const run = function ([chapter, before, form, takes]: typeof WAYS[number], loops: Loop[], what: string): number {
+    const s = fresh(), at = Math.round(play(s, before, 0, 8)), see = onItsWay(form, takes, chapter + ', ' + what + ', loops ' + JSON.stringify(loops));
+    let story = 0, track = 0, t = 0, due = 0, out = 0;
+    const step = function (): void { s.update(frame(chapter, at + t, story, { length: 32 }, t === 0)); due = see(s, per); t += per; track += per; story += per; };
+    for (const [first, len, hold, then, again] of loops) {
+      for (const end = t + first; t < end;) step();
+      if (again) story = out - len; else out = story + len;
+      for (const end = t + hold; t < end;) { if (story >= out) story -= len; step(); }
+      if (then === 'slip') story = track; else if (then === 'stay') track = story;
+    }
+    const letGo = due;
+    for (const end = t + 3; t < end;) step();
+    return letGo;
+  };
+  // the case it was found in: a 4-beat loop let go without slip, a beat later a slip roll held for two
+  for (const len of ROLLS) assert.ok(run(WAYS[2], [[0.2, 4, 8, 'stay'], [1, len, 2, 'slip']], 'the case') < 1, 'still on its way');
+  // back into the loop that was let go of; and two more while the picture is still on its way out of a long slip roll
+  assert.ok(run(WAYS[2], [[0.2, 1, 3, 'stay'], [1.8, 1, 2, 'slip', true]], 'reloop') < 1, 'still on its way');
+  assert.ok(run(WAYS[2], [[0.2, 1, 6, 'slip'], [0.4, 0.5, 2, 'stay'], [0.4, 0.5, 1.7, 'slip']], 'after a long roll') < 1, 'still on its way');
+  let onWay = 0;
+  for (const way of WAYS) {
+    const start = way[0] === 'drop' ? 5.2 : 0.2;   // (the palace sets out in the drop's sixth beat)
+    for (const a of [0.25, 0.5, 1]) for (const b of [0.25, 0.5, 1, 2]) for (const gap of [0.4, 1, 2.3]) for (const held of [1.3, 2, 3.1]) {
+      // two: the first let go without slip
+      if (run(way, [[start, a, held + a, 'stay'], [gap, b, held, 'slip']], 'two') < 1) onWay |= 1 << WAYS.indexOf(way);
+      if (gap > 0.4 || held === 2) continue;
+      // three one after another: in slip; without; and from pad to pad, none let go before the next is held
+      run(way, [[start, a, held, 'slip'], [gap, b, held, 'slip'], [gap, a, held, 'slip']], 'three');
+      run(way, [[start, a, held + a, 'stay'], [gap, b, held + b, 'stay'], [gap, a, held, 'slip']], 'three');
+      run(way, [[start, a, held, 'on'], [0, b, held, 'on'], [0, a, held, 'slip']], 'from pad to pad');
+    }
+  }
+  // (the groove's crystals are there before two loops of over a beat are over)
+  assert.equal(onWay, (1 << WAYS.length) - 1 - (1 << 1), 'the second loop is let go while they are on their way, in every chapter but the groove');
+});
+
+test('Fractal Pyramid, a jump ahead by as much as an earlier loop took is a jump all the same: what was on its way is there within two beats', function () {
+  const per = 140 / 3600;
+  for (const [held, lost] of [[false, 1.5], [false, 2], [false, 3], [true, 3], [true, 4]] as Array<[boolean, number]>) {
+    const s = fresh(), at = Math.round(play(s, 'groove', 0, 8));
+    const gone = function (): number { const w = s.chain[s.chain.length - 1]; assert.equal(w.form, FORM.FLOWER); return w.gone; };
+    let t = 0, story = 0;
+    const go = function (beats: number): void { for (const end = t + beats; t < end; t += per, story += per) s.update(frame('breakdown', at + t, story, { length: 32 }, t === 0)); };
+    go(1.5);
+    for (const end = t + lost; t < end;) { story -= 0.5; go(0.5); }
+    if (!held) go(5);
+    assert.ok(gone() < 0.75, 'on its way still: ' + gone());
+    story += held ? lost / 2 + 0.3 : Math.round(lost / 0.5) * 0.5; // (out of a held one: not to where the track would be)
+    go(2.1);
+    assert.ok(gone() > 0.99, (held ? 'out of' : 'after') + ' a loop held for ' + lost + ' beats, a jump ahead: ' + gone().toFixed(2));
+  }
+});
+
+test('Fractal Pyramid, several loops in one chapter on a deck: the crystals stand where the clock says', function () {
+  let n = 0;
+  for (const [chapter, , form, takes] of WAYS) for (const loops of [
+    [[0.3, 4, 8, 'stay'], [1, 0.5, 2, 'slip']], [[1, 1, 3, 'stay'], [1, 0.25, 2, 'slip']], [[1, 0.5, 1.5, 'slip'], [0.7, 0.25, 1.5, 'slip'], [0.7, 1, 2, 'slip']], [[1, 0.25, 1.5, 'on'], [0, 1, 2, 'on'], [0, 0.5, 1.5, 'slip']], [[0.3, 0.5, 8, 'slip']], [[0.6, 1, 8, 'slip']],
+  ] as Loop[][]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
+    if (chapter === 'intro' || chapter === 'peak') continue; // (on a deck its crystals are there when it begins)
+    const c = MAP.chapters.filter(function (x) { return x.chapter === chapter; })[0];
+    const r = new Rig({ 'A|nobody|167': 'horizon' }), deck = new Cdj(1, packets), s = fresh(), first = chapter === 'drop' ? 5 : 0;
+    r.send({ t: 'track', deck: 1, analysis: named('A') });
+    deck.ms = ms(c.fromBeat - 6); deck.playing = deck.onAir = true; deck.precisePhase = phase; r.cdjs = [deck];
+    const see = onItsWay(form, takes, chapter + ', loops ' + JSON.stringify(loops) + ', beat packets ' + packets + ', phase ' + phase);
+    let on = false;
+    r.each = function () {
+      const story = r.director.cur.clock.story;
+      s.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors, variant: 0, story }, AT_REST) as Frame);
+      on = on || (story.chapter === chapter && r.t > 1);
+      if (on && story.chapter === chapter) { see(s, 17 / BEAT); assert.ok(s['held']!.loops.length <= 2 * loops.length, chapter + ', loops ' + JSON.stringify(loops) + ', beat packets ' + packets + ', phase ' + phase + ': ' + s['held']!.loops.length + ' loops counted'); } // (a beat packet can make one look like two)
+    };
+    const go = function (beats: number): void { r.run(beats * BEAT / 1000); };
+    go(6 + first);
+    for (const [before, len, hold, then] of loops) {
+      go(before);
+      const at = deck.ms;
+      deck.loop = [at, at + len * BEAT];
+      go(hold);
+      if (then !== 'on') { deck.loop = null; if (then === 'slip') deck.ms = at + hold * BEAT; }
+    }
+    go(3);
+    n++;
+  }
+  assert.ok(n > 100, 'played: ' + n);
+});
+
 test('Fractal Pyramid, a loop roll in a drop: the crystals fly on at the music\'s pace, neither faster nor hanging, and the ring runs only when the sides have landed', function () {
   for (const into of [0.7, 0.9, 2.3, 3]) for (const len of ROLLS) for (const slip of [false, true]) for (const packets of [false, true]) for (const phase of [0, 0.011, 0.023]) {
     if (len > into) continue;
