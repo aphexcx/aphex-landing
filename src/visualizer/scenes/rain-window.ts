@@ -789,6 +789,9 @@ void main() {
       vec2 top = foot.xy + vec2(bend * aHow.x * 0.8, aHow.x * (1.0 - 0.25 * bend * bend));
       at = top + p * aHow.y * vec2(1.0, 0.8) * mix(0.45, 1.0, uSway.w);
     }
+  } else if (kind > 4.5) {                             // 5 a bird, over the lake on the good days: its wings go with the beat
+    float s = aHow.x * smoothstep(0.72, 0.95, uSky.x), flap = sin(6.2832 * (uPhase + r * 3.0)) * step(0.35, fract(uAir.z * 0.07 + r * 5.0));
+    at = vec2((fract(r * 3.7 + uAir.z * (0.012 + 0.010 * r)) * 2.8 - 1.4) * foot.z, foot.y + 0.25 * sin(uAir.z * 0.31 + r * 30.0)) + vec2(p.x * (1.0 - 0.18 * abs(flap)), p.y * 0.17 * (1.0 - 0.5 * abs(p.x)) + pow(abs(p.x), 0.7) * (0.34 + 0.42 * flap)) * s;
   } else {                                             // 2 wood, 3 a leaf, 4 the swing
     float high = max(foot.y, 0.0);
     vec2 push = vec2(gust * 0.10 * high * high, -0.02 * gust * high);
@@ -839,9 +842,11 @@ void main() {
   } else if (kind < 3.5) {
     a = smoothstep(1.0, 0.8, length(vec2(vP.x, vP.y * (1.0 + 0.55 * vP.x))));
     col = lit * (0.10 + 0.55 * r * r) + through * (0.12 + 0.75 * r);
-  } else {
-    a = r < 0.5 ? 1.0 : 1.0;
+  } else if (kind < 4.5) {
     col = uLand * mix(0.07, 0.25, day) + through * 0.05;
+  } else {
+    a = smoothstep(1.0, 0.4, abs(vP.y) + 0.75 * abs(vP.x)) * smoothstep(1.0, 0.8, abs(vP.x));
+    col = mix(uLand * 0.25, uHaze, 0.25);
   }
   float haze = clamp((vK.z - 2.0) * 0.02, 0.0, 0.2) + 0.10 * uAir.x;
   col = mix(col, uHaze * 0.5, haze) + uBolt.z * 0.02;
@@ -991,7 +996,7 @@ vec3 soft(vec2 uv, float lod) {
   for (int i = 0; i < 8; i++) {
     float k = (float(i) + 0.5) / 8.0;
     vec2 o = vec2(cos(a + float(i) * 2.399), sin(a + float(i) * 2.399)) * sqrt(k) * r;
-    s += textureLod(uView, uv + o / uRes, max(lod - 1.0, 0.0)).rgb;
+    s += textureLod(uView, uv + o / uRes, max(lod - 0.6, 0.0)).rgb;
   }
   return s / 9.0;
 }
@@ -1219,11 +1224,12 @@ uniform vec4 uWord;
 uniform vec3 uFairSky, uFairHaze, uFairLand;   // the day's own colours, whatever the weather
 uniform float uRoom, uFind;
 varying vec3 vP, vN, vO;
-/** Someone standing at x, so tall: a head and a coat. */
-float who(vec2 p, float x, float tall) {
+/** Someone standing at x, so tall, seen from behind and from far away: a head that leans, shoulders, a coat that widens so far. */
+float who(vec2 p, float x, float tall, float lean, float wide) {
   p = (p - vec2(x, 0.20)) / tall;
-  float w = mix(0.17, 0.10, clamp(p.y / 0.75, 0.0, 1.0));
-  return min(length(p - vec2(0.0, 0.90)) - 0.11, max(abs(p.x) - w, abs(p.y - 0.38) - 0.38)) * tall;
+  float y = clamp(p.y / 0.80, 0.0, 1.0), w = mix(wide, 0.055, smoothstep(0.0, 0.62, y)) + 0.075 * smoothstep(0.55, 0.86, y) * smoothstep(1.02, 0.90, y);
+  float head = length((p - vec2(lean, 0.925)) * vec2(1.0, 0.85)) - 0.068;
+  return min(head, max(abs(p.x) - w, max(-p.y, p.y - 0.84))) * tall;
 }
 void main() {
   vec3 n = normalize(vN), sky = mix(vec3(0.07, 0.08, 0.10), uHaze, uSky.x), col;
@@ -1239,11 +1245,12 @@ void main() {
     c = mix(c, uFairHaze * (0.9 + 0.3 * sin(p.y * 220.0)), smoothstep(0.006, -0.006, p.y - 0.36));
     float ground = 0.24 + 0.03 * sin(p.x * 3.0 + 2.0);
     c = mix(c, uFairLand * (1.1 + 1.2 * vnoise(p * vec2(70.0, 25.0))), smoothstep(0.006, -0.006, p.y - ground));
-    float crown = length((p - vec2(1.02, 0.66)) * vec2(1.0, 1.25)) - 0.17 - 0.03 * vnoise(p * 16.0);
-    c = mix(c, uGlow * 0.55 + 0.25 * uSunC * vnoise(p * 40.0), smoothstep(0.006, -0.006, crown));
+    float crown = length((p - vec2(1.02, 0.66)) * vec2(1.0, 1.25)) - 0.165 - 0.05 * fbm(p * 26.0);
+    c = mix(c, mix(uFairLand * 1.7, uGlow * 0.8, 0.35 + 0.5 * vnoise(p * 34.0)) * (0.55 + 0.75 * smoothstep(0.50, 0.85, p.y)), smoothstep(0.006, -0.006, crown));
     c = mix(c, uFairLand * 0.18, smoothstep(0.004, -0.004, max(abs(p.x - 1.02) - 0.014, abs(p.y - 0.38) - 0.17)));
-    float two = min(min(who(p, 0.70, 0.34), who(p, 0.80, 0.29)), max(abs(p.x - 0.75) - 0.04, abs(p.y - 0.335) - 0.007));   // hand in hand
+    float two = min(min(who(p, 0.700, 0.36, 0.030, 0.085), who(p, 0.785, 0.32, -0.045, 0.17)), max(abs(p.x - 0.742) - 0.03, abs(p.y - 0.355) - 0.006));   // hand in hand
     c = mix(c, vec3(0.012), smoothstep(0.005, -0.005, two));
+    c *= 0.86 + 0.20 * vnoise(p * vec2(9.0, 30.0)) - 0.35 * dot(vO.xy - 0.5, vO.xy - 0.5);   // printed, a while ago
     float mat_ = min(min(vO.x, 1.0 - vO.x) * 1.36, min(vO.y, 1.0 - vO.y));
     c = mix(vec3(0.42) * mix(sky * 2.0, vec3(1.0), 0.25), c, smoothstep(0.055, 0.060, mat_));
     col = c * lit + uSunC * uFind * 0.30 * smoothstep(0.35, 0.0, abs(vO.x + vO.y * 0.6 - 0.95)) * uWord.w + uBolt.z * 0.10;   // and the light slides over its glass
@@ -1396,8 +1403,9 @@ function quads(count: number, sizes: { [name: string]: number }): THREE.Instance
 
 /** The cups, one a little behind the other: x, z, how far the handle is turned. */
 const CUPS = [[2.55, 1.75, 0.6], [3.55, 1.35, 2.5]];
-function cups(): THREE.BufferGeometry {
-  const all: Array<{ g: THREE.BufferGeometry; part: number }> = [], y = WIN[2];
+/** Their clay and tea, and apart from them the steam, which hides nothing. */
+function cups(): { china: THREE.BufferGeometry; steam: THREE.BufferGeometry } {
+  const steams: Array<{ g: THREE.BufferGeometry; part: number }> = [], all: Array<{ g: THREE.BufferGeometry; part: number }> = [], y = WIN[2];
   const turn = function (points: number[][]): THREE.LatheGeometry { return new THREE.LatheGeometry(points.map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 36); };
   CUPS.forEach(function (c) {
     const put = function (g: THREE.BufferGeometry, part: number): void { g.translate(c[0], y, c[1]); all.push({ g, part }); };
@@ -1410,10 +1418,10 @@ function cups(): THREE.BufferGeometry {
     tea.rotateX(-Math.PI / 2); tea.translate(0, 0.66, 0);
     put(tea, 1);
     const steam = new THREE.PlaneGeometry(1.5, 3.0);
-    steam.translate(0, 2.22, 0);
-    put(steam, 2);
+    steam.translate(c[0], y + 2.22, c[1]);
+    steams.push({ g: steam, part: 2 });
   });
-  return merge(all);
+  return { china: merge(all), steam: merge(steams) };
 }
 /** The two curtains, a sheet of cloth each; uv.x runs from the wall to the hem beside the glass. */
 function curtains(): THREE.BufferGeometry {
@@ -1489,6 +1497,7 @@ export function meadow(): number[][] {
   const sx = TREE[0] + SWING[0], sz = TREE[1] - 0.02;
   all.push([TREE[0] - 0.02, SWING[1] - 0.10, TREE[1], 2, 0.62, 0.022, -1.36, 0.5]);
   all.push([sx, SWING[1], sz, 4, SWING[2], 0.0035, -0.075, 0.1], [sx, SWING[1], sz, 4, SWING[2], 0.0035, 0.075, 0.1], [sx, SWING[1], sz, 4, SWING[2], 0.010, 0.10, 0.9]);
+  for (let i = 0; i < 9; i++) all.push([0, 2.4 + 1.5 * rnd(), 9.0 + rnd(), 5, 0.10 + 0.07 * rnd(), 0, 0, rnd()]);
   return all.sort(function (p, q) { return q[2] - p[2]; });
 }
 
@@ -1629,10 +1638,11 @@ export class RainWindow extends Base {
     this.frame.frustumCulled = false;
     const over = { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide };
     const inRoom = { uRoom: this.uRoom, uWord: this.glass.uWord };
-    const china = new THREE.Mesh(cups(), mat(common + CUP_VS, CUP_FS, Object.assign({ uCup: this.uCup }, inRoom), over));
+    const two = cups(), cupOf = Object.assign({ uCup: this.uCup }, inRoom);
+    const china = new THREE.Mesh(two.china, mat(common + CUP_VS, CUP_FS, cupOf, over)), steam = new THREE.Mesh(two.steam, mat(common + CUP_VS, CUP_FS, cupOf, Object.assign({}, over, { depthWrite: false })));
     const cloth = new THREE.Mesh(curtains(), mat(common + CLOTH_VS, CLOTH_FS, Object.assign({ uView: { value: this.view.texture }, uOpen: this.uOpen }, inRoom), Object.assign({ depthWrite: false }, over)));
     const photo = new THREE.Mesh(picture(), mat(common + PICTURE_VS, PICTURE_FS, Object.assign({ uFairSky: this.uFairSky, uFairHaze: this.uFairHaze, uFairLand: this.uFairLand, uFind: this.uFind }, inRoom), {}));
-    [this.frame, photo, cloth, china].forEach((o, i) => { o.frustumCulled = false; o.renderOrder = i; this.room.add(o); });
+    [this.frame, photo, cloth, china, steam].forEach((o, i) => { o.frustumCulled = false; o.renderOrder = i; this.room.add(o); });
     this.scene.add(this.room);
 
     // The window in pieces, and what whirls up there
@@ -1826,7 +1836,7 @@ export class RainWindow extends Base {
       const s = strikeFor(story, a.beatIndex);
       if (s) this.hitBy(s, mod(a.beatIndex, 997) + 1);
     }
-    const s = this.strike, r = this.boltSeed, up = c01(this.struck / 0.05), left = up * s.gain * Math.exp(-this.struck * 4.2), B = this.w.uBolt.value;
+    const s = this.strike, r = this.boltSeed, high = this.look.aloft, up = ease(this.struck / lerp(0.07, 0.20, high)), left = up * s.gain * Math.exp(-this.struck * lerp(4.2, 3.2, high)) * lerp(1, 0.62, high), B = this.w.uBolt.value;
     B.set((hash(r * 1.3) - 0.5) * 0.9, lerp(0.10, 0.34, s.near), left * lerp(0.25, 1, s.near), left * 1.5);
     const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, light = s.bolt ? up * Math.exp(-this.struck * 7) * s.gain : 0;
     for (let i = 0; i < BOLT_SEGS; i++) how.setY(i, light * (i < 48 ? 1 : 0.35));
