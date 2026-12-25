@@ -1294,7 +1294,7 @@ const CORE_VS = /* glsl */ `
 uniform vec2 uStar;
 varying vec2 vQ;
 void main() {
-  vQ = position.xy * ${CORE_Q.toFixed(1)};
+  vQ = position.xy * ${CORE_Q.toFixed(1)} * (1.0 - 0.32 * uStar.y);   // (a star's glow ends nearer to it: it need not cover the whole screen)
   vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   mv.xy += vQ * uStar.x;
   gl_Position = projectionMatrix * mv;
@@ -1331,17 +1331,19 @@ void main() {
       col = mix(col, molten, uStar.y);
     }
   }
-  // the corona: tongues that stream off the ball
-  float o = max(r - R, 0.0);
-  vec2 d = vQ / max(r, 1e-3);
-  float tong = fbm3(vec3(d * 2.6, r * 0.9 - uFlow * 0.55));
-  float cor = exp(-o * (mix(5.0, 1.7, h1) + 2.0 * uStar.y)) * smoothstep(R - 0.03, R + 0.03, r) * (0.25 + 1.5 * tong * tong) * (0.35 + 0.85 * h1);
-  float loop = 1.0 - smoothstep(0.0, 0.05, abs(fbm3(vec3(d * 3.4, r * 1.7 - uFlow * 0.3)) - 0.5));
-  cor += loop * exp(-o * 2.6) * smoothstep(R, R + 0.05, r) * 0.55 * h1;
-  col += deep * cor * 1.5 + mid * cor * cor * 0.5;
+  // the corona: tongues that stream off the ball (inside it they are nothing: not worked out)
+  if (r > R - 0.03) {
+    float o = max(r - R, 0.0);
+    vec2 d = vQ / max(r, 1e-3);
+    float tong = fbm3(vec3(d * 2.6, r * 0.9 - uFlow * 0.55));
+    float cor = exp(-o * (mix(5.0, 1.7, h1) + 2.0 * uStar.y)) * smoothstep(R - 0.03, R + 0.03, r) * (0.25 + 1.5 * tong * tong) * (0.35 + 0.85 * h1);
+    float loop = 1.0 - smoothstep(0.0, 0.05, abs(fbm3(vec3(d * 3.4, r * 1.7 - uFlow * 0.3)) - 0.5));
+    cor += loop * exp(-o * 2.6) * smoothstep(R, R + 0.05, r) * 0.55 * h1;
+    col += deep * cor * 1.5 + mid * cor * cor * 0.5;
+  }
   // the bang: white in the middle, falling through the palette's colour to nothing inside the frame
   col += (hueOf(uP1) * 1.1 * exp(-r * 0.75) + hueOf(uEdge) * 1.6 * exp(-r * r * 0.5)) * uBurst;
-  col *= lvl * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)}, ${(CORE_Q * 0.98).toFixed(2)}, r));
+  col *= lvl * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)} * (1.0 - 0.32 * uStar.y), ${(CORE_Q * 0.98).toFixed(2)} * (1.0 - 0.32 * uStar.y), r));
   // a star is solid: it hides the shaft behind it (the ball's light is only added to it)
   gl_FragColor = vec4(min(col, vec3(3.0)), uStar.y * (1.0 - smoothstep(R - 0.05, R, r)));
 }`;
