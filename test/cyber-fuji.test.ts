@@ -685,7 +685,7 @@ test('a peak of 128 beats or less has nothing of the way round the mountain', fu
 test('a long peak goes somewhere: round to the flank, high over the island, far out over the lake, and round again', function () {
   const from = function (b: number): { side: number; far: number; y: number } { const c = ringOf(b); return { side: Math.atan2(c[0], c[2] - CENTRE_Z), far: Math.hypot(c[0], c[2] - CENTRE_Z), y: c[1] }; };
   assert.ok(from(ROUND + 28).side > 1.2 && from(ROUND + 28).y < 8, 'the flank');
-  assert.ok(from(ROUND + 106).y > 95, 'over it');
+  assert.ok(from(ROUND + 106).y > 75, 'over it');
   assert.ok(from(ROUND + 166).far > 125 && from(ROUND + 166).y < 9, 'far out');
   for (let b = ROUND + 28; b < ROUND + 400; b += 7) assert.deepEqual(ringOf(b + 192).map(function (x) { return x.toFixed(9); }), ringOf(b).map(function (x) { return x.toFixed(9); }), 'round again, beat ' + b);
   // the sun stands on the summit once, seen from the shore
@@ -706,7 +706,8 @@ test('the way round is one way: no jolt anywhere in it, the word in the picture 
       assert.equal(inside(s.camera.position), '', 'view ' + look + ', beat ' + n.toFixed(1));
       assert.ok(!hidden(s), 'the word is behind the mountain, view ' + look + ', beat ' + n.toFixed(1));
       const [l, r, b, t] = onScreen(s);
-      assert.ok(l > -0.99 && r < 0.99 && b > -0.99 && t < 0.99, 'view ' + look + ', beat ' + n.toFixed(1) + ': ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
+      const edge = n < ROUND + 20 ? 0.97 : 0.92; // (it sets off from a view that has the word nearer)
+      assert.ok(l > -edge && r < edge && b > -edge && t < edge, 'view ' + look + ', beat ' + n.toFixed(1) + ': ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
     }, function (beat) { return { variant: Math.floor((beat - 64) / 16) }; });
     let speed = 0, jolt = 0, turn = 0, when = 0;
     for (let i = 0; i + 24 < at.length; i++) {

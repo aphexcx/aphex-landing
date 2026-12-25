@@ -328,6 +328,7 @@ uniform vec4 uMoon;      // x azimuth, y height, z size, w light
 uniform vec4 uHeat;      // x the crater's glow, y the pillar, z lightning, w where the lightning is
 uniform vec4 uWay;       // x the bang (drop), y ring's reach, z ring's strength, w sky turn
 uniform float uFog;      // the light that lies in the mist
+uniform vec2 uRound;     // the way round the mountain (ringOf): x 1 while we are on it, y how high above we are
 // Its own exit and entrance, the night (nightOf): x the sky, y how far from the camera the floor has gone out, z the
 // shadow's height on Fuji, w the logo's light. At rest 0, -100, -100, 1
 uniform vec4 uNight;
@@ -336,6 +337,11 @@ float vol(vec3 p) { return texture(uVol, p).r; }
 float bil(vec3 p) { return texture(uVol, p).g; }
 float fall(float hi, float lo, float x) { return 1.0 - smoothstep(lo, hi, x); }
 vec3 white(vec3 c, float k) { return mix(c, vec3(1.0), k); }
+// The black crust of the burning lake: low where the light comes through
+float crust(vec2 p) {
+  float warp = vol(vec3(p * 0.05, 0.8)) * 0.12;
+  return bil(vec3(p * 0.05 + warp, 0.3)) * 0.6 + bil(vec3(p * 0.15 - warp, 0.7)) * 0.4;
+}
 // How much snow lies at the end where slope and lake meet (p from Fuji's middle): it runs out over the ice in tongues, and
 // between them the shore is bare. The mountain and the floor both ask here, so that no line shows where one ends
 float shoreSnow(vec2 p) {
@@ -564,6 +570,8 @@ uniform vec4 uSnow;      // x where its line stands (height), y its own light, z
 uniform vec4 uCrack;     // x how high the cracks have climbed (height), y their light, z the vent, w flow (scrolls)
 uniform vec4 uLava;      // x how far down the rivers have run (0..1), y their heat, z the slug of the beat (0..1), w its light
 uniform float uWide;     // how far the rivers have left their beds
+uniform vec4 uGrid;      // the floor's: y its scroll
+uniform float uMolten;   // how much of the lake burns
 uniform vec2 uPulse;     // the light that runs up the contours on the beat: its height, its strength
 varying vec3 vP;
 void main() {
@@ -639,6 +647,15 @@ void main() {
     vec4 g = textureLod(tLava, uv, 4.5);
     col += (uWarm * 1.3) * (alb * 3.0 + 0.05) * g.x * fall(uLava.x + 0.1, uLava.x - 0.1, g.y / max(g.x * 1.2, 0.05) * 0.5) * uLava.y * (1.1 + 0.8 * slug);
   }
+  // ---- seen from all round, the burning lake eats into the foot: bays and spits, no round edge ----
+  if (uRound.x > 0.003 && h < 6.0) {
+    vec2 p = W.xz;
+    float bay = 12.0 * smoothstep(0.34, 0.66, vol(vec3(p * 0.021, 0.44)) * 0.65 + vol(vec3(p * 0.075, 0.12)) * 0.35);
+    float drowned = smoothstep(-1.2, 1.2, length(vP.xz) - FOOT + bay) * uRound.x * uMolten;
+    float open = fall(0.53, 0.37, crust(vec2(p.x, p.y - uGrid.y)));
+    col = mix(col, uDeep * 0.02 + uWarm * 0.012 + hot(open * open * (0.42 + 0.16 * uBeat)) * 0.8 * (1.0 - 0.4 * uRound.y), drowned);
+    col += hot(0.5 * exp(-abs(length(vP.xz) - FOOT + bay) * 0.9)) * 0.5 * uRound.x * uMolten; // where rock and fire meet
+  }
   // the crater's edge burning
   float lip = smoothstep(SUMMIT - 1.6, SUMMIT + 0.4, h) * fall(5.0, 2.0, length(vP.xz));
   col += hot(lip * (uHeat.x * 0.9 + uHeat.y * 1.6));
@@ -690,7 +707,6 @@ uniform vec4 uGrid;      // x the grid's light, y its scroll (floor units), z th
 uniform vec4 uWater;     // x ripples, y the trembling, z ice, w rings of the kick
 uniform vec4 uWave;      // x the light wave's place (z in the world), y its strength, z the ring's radius, w the kick's ring strength
 uniform float uMolten;   // how much of the lake burns
-uniform float uRound;    // the light wave's shape: 0 a line across the road, 1 a ring round the mountain
 uniform vec4 uRingAt;    // xy where the kick's ring starts, z beat count, w petals lying on the water
 varying vec4 vR;
 varying vec3 vW;
@@ -756,13 +772,13 @@ void main() {
   vec2 fw = fwidth(g) + 1e-5;
   // How far out from Fuji's foot, on every side of it: the floor lies all round the mountain and on to the horizon
   float out1 = max(length(p - vec2(0.0, CZ)) - FOOT, 0.0);
-  float wave = exp(-abs(mix(p.y, CZ + FOOT + out1, uRound) - uWave.x) * 0.17) * uWave.y;
+  float wave = exp(-abs(mix(p.y, CZ + FOOT + out1, uRound.x) - uWave.x) * 0.17) * uWave.y;
   float kf = uBeat;
   vec3 lc = mix(uMidc, uPale, 0.18) * 1.35;
-  float lines = hatch(g, fw, 1.7), fine = hatch(g * 4.0, fw * 4.0, 1.3) * near * near;
+  float lines = hatch(g, fw, 1.7) * mix(1.0, smoothstep(0.0, 16.0, out1), uRound.x), fine = hatch(g * 4.0, fw * 4.0, 1.3) * near * near;
   float haloed = exp(-min(abs(fract(g.x - 0.5) - 0.5), abs(fract(g.y - 0.5) - 0.5)) * 9.0) * near;
   float awake = 0.04 + 0.96 * smoothstep(uNight.y - 3.0, uNight.y + 9.0, dist), lit = uGrid.x * awake * (1.0 - bank);
-  float burns = mix(1.0, awake, uRound);
+  float burns = mix(1.0, awake, uRound.x) * (1.0 - 0.4 * uRound.y);
   vec3 gl = mix(lc, white(uPale, 0.3) * 1.5, clamp(wave, 0.0, 1.0)) * (0.50 + 0.85 * wave + 0.22 * kf);
   col = mix(col, gl, lines * lit * (0.35 + 0.65 * near));
   col += gl * (fine * 0.10 + haloed * 0.07) * lit;
@@ -775,10 +791,9 @@ void main() {
   col += white(uPale, 0.5) * step(0.94, gh) * exp(-dot(gf, gf) * 260.0) * 2.4 * uBeat * near * lit;
   // ---- the lake takes fire: a black crust that comes towards us with the floor, light in its cracks ----
   if (uMolten > 0.003) {
-    vec2 mp = vec2(p.x, p.y - uGrid.y); // the scroll wraps at ${(2 * GATE_GAP).toFixed(0)}, where these come round
-    float warp = vol(vec3(mp * 0.05, 0.8)) * 0.12, cr = bil(vec3(mp * 0.05 + warp, 0.3)) * 0.6 + bil(vec3(mp * 0.15 - warp, 0.7)) * 0.4;
+    float cr = crust(vec2(p.x, p.y - uGrid.y)); // the scroll wraps at ${(2 * GATE_GAP).toFixed(0)}, where it comes round
     float vein = fall(0.53, 0.37, cr), from = exp(-out1 * 0.016), on = uMolten * smoothstep(1.05 - 1.15 * uMolten, 1.35 - 1.15 * uMolten, from + 0.12 * cr);
-    on *= mix(1.0, smoothstep(0.30, 0.72, from + 0.35 * (cr - 0.5)), uRound); // seen whole, it is a burning shore in dark water
+    on *= mix(1.0, smoothstep(0.30, 0.72, from + 0.35 * (cr - 0.5)), uRound.x); // seen whole, it is a burning shore in dark water
     col = mix(col, col * 0.30 + uWarm * 0.012, on * 0.8);
     col += hot(vein * vein * (0.42 + 0.26 * wave + 0.16 * uBeat)) * on * 0.8 * burns;
   }
@@ -786,11 +801,11 @@ void main() {
   if (uGrid.w > 0.003) {
     float cr = 0.6 + 0.6 * vol(vec3(p.x * 0.4, p.y * 0.12 - uClock * 0.125, 0.2));
     float far = 0.45 * exp(-out1 * 0.006) + 0.55 * exp(-out1 * 0.03);
-    if (uRound < 0.997) col += hot(river(g.x, floor(g.x + 0.5), fw.x, -p.y, wave) * cr * far) * uGrid.w * (1.0 - uRound);
-    if (uRound > 0.003) {
+    if (uRound.x < 0.997) col += hot(river(g.x, floor(g.x + 0.5), fw.x, -p.y, wave) * cr * far) * uGrid.w * (1.0 - uRound.x);
+    if (uRound.x > 0.003) {
       // seen from every side they run from the foot straight out: ${RAYS} beds round the mountain
       float ray = atan(p.x, p.y - CZ) * ${(RAYS / (2 * Math.PI)).toFixed(5)}, rw = ${(RAYS / (2 * Math.PI)).toFixed(5)} / (FOOT + out1);
-      col += hot(river(ray, mod(floor(ray + 0.5), ${RAYS}.0), rw * max(fwidth(p.x), fwidth(p.y)), out1, wave) * cr * far) * uGrid.w * uRound * burns;
+      col += hot(river(ray, mod(floor(ray + 0.5), ${RAYS}.0), rw * max(fwidth(p.x), fwidth(p.y)), out1, wave) * cr * far) * uGrid.w * uRound.x * burns;
     }
   }
   // the crests of the trembling catch the light, more and more
@@ -964,7 +979,8 @@ float dens(vec3 p, out float y) {
   float b = bil(q) * 0.62 + bil(q * 2.0 + vec3(0.3, -uAsh.y, 0.0)) * 0.27 + vol(q * 5.0) * 0.11;
   float body = 1.0 - smoothstep(0.25, 1.25, r);
   float reach = fall(uAsh.x * 62.0, uAsh.x * 62.0 - 16.0, y);
-  return clamp((b + body * 0.85 - 1.02) * 3.4, 0.0, 1.0) * reach * smoothstep(0.0, 1.5, y);
+  float side = mix(1.0, fall(20.0, 9.0, abs(p.z)), uRound.x); // from the flank its box is seen from its narrow side
+  return clamp((b + body * 0.85 - 1.02) * 3.4, 0.0, 1.0) * reach * smoothstep(0.0, 1.5, y) * side;
 }
 void main() {
   if (uAsh.x < 0.01) discard;
@@ -1563,14 +1579,14 @@ export const ROUND = 128;
 const SUN_AZ = -0.925;
 /** Beats after ROUND, and where the camera is then. From the third on (LOOP) they come round again every RING_BEATS. */
 const RING: Array<[number, Shot]> = [
-  [0, [16, 2.0, -4, 0, 20, CENTRE_Z, 45, 0]],               // off, low over the burning lake
-  [13, [62, 3, -14, 0, 20, CENTRE_Z + 2, 49, 0]],           // wide of it, so that the whole word stays in the picture
-  [28, [90, 5, -72, 0, 21.5, CENTRE_Z + 4, 48, 0]],           // round to the flank: the sun comes up under the word's near end
-  [62, [73, 8, -43, 0, 20, CENTRE_Z + 4, 47, 0]],           // back along the shore, until the summit stands before it
-  [77, [50, 46, -8, 0, 17, CENTRE_Z + 6, 49, 0]],           // out and up
-  [92, [9, 100, -34, 0, 9, CENTRE_Z + 8, 47, 0]],           // over it: the whole island burning
-  [120, [-9, 110, -27, 0, 8, CENTRE_Z + 8, 47, 0]],
-  [148, [57, 9, 15, -14, 17, CENTRE_Z, 46, 0]],             // from far out over the lake, the sun beside it
+  [0, [16, 2.0, -4, 0, 20, CENTRE_Z, 45, 0]],           // off, low over the burning lake
+  [13, [62, 3, -14, 0, 21, CENTRE_Z + 2, 50, 0]],       // wide of it, so that the whole word stays in the picture
+  [28, [94, 5, -72, 0, 23.5, CENTRE_Z + 4, 52, 0]],     // round to the flank: the sun comes up under the word's near end
+  [62, [76, 8, -42, 0, 21.5, CENTRE_Z + 4, 48, 0]],     // back along the shore, until the summit stands before it
+  [77, [50, 42, -8, 0, 23, CENTRE_Z + 6, 51, 0]],       // out and up
+  [92, [9, 82, -20, 0, 25, CENTRE_Z + 6, 51, 0]],       // over it: the whole island burning
+  [120, [-10, 90, -14, 0, 23, CENTRE_Z + 6, 51, 0]],
+  [148, [57, 9, 15, -14, 17, CENTRE_Z, 46, 0]],         // from far out over the lake, the sun beside it
   [184, [46, 4, 31, -14, 18, CENTRE_Z, 45, 0]],
 ];
 const LOOP = 2, RING_BEATS = 192;
@@ -1601,10 +1617,10 @@ function shoreAside(c: number[]): number {
   const x = c[7] - c[0], y = 0.55 + 0.1 * SMALL - c[1], z = SHORE_Z + 4.5 - c[2], lx = c[3] - c[0], lz = c[5] - c[2];
   const side = mod(Math.atan2(x, -z) - Math.atan2(lx, -lz) + Math.PI, 2 * Math.PI) - Math.PI;
   const up = Math.atan2(y, Math.sqrt(x * x + z * z)) - Math.atan2(c[4] - c[1], Math.sqrt(lx * lx + lz * lz));
-  return Math.max(ramp(Math.abs(side), 0.25, 0.7), ramp(Math.abs(up), 0.18, 0.5));
+  return Math.max(ramp(Math.abs(side), 0.25, 0.7), ramp(Math.abs(up), 0.14, 0.38));
 }
 /** How far above the mountain that way is, 0..1: the smoke makes room for the look down. */
-function aloftOf(b: number): number { return ramp(ringOf(b)[1], 26, 96); }
+function aloftOf(b: number): number { return ramp(ringOf(b)[1], 26, 84); }
 /** How long the camera's way into a chapter is, in beats, when it does not cut. */
 const WAY_BEATS: { [k in Story['chapter']]: number } = { intro: 12, groove: 12, breakdown: 16, build: 14, drop: 2, peak: 8, outro: 16 };
 const AHEAD = new THREE.Vector3(0, 0, 1);
@@ -1866,14 +1882,14 @@ export class CyberFuji extends Base {
   private w: Uni = {  // shared by every material of the place
     uVol: { value: null }, uClock: { value: 0 }, uPale: { value: new THREE.Color() }, uMidc: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
     uWarm: { value: new THREE.Color() }, uCool: { value: new THREE.Color() }, uSunD: { value: new THREE.Vector3(0, 0.1, -1) }, uKeyD: { value: new THREE.Vector3(0.8, 0.4, 0.3) },
-    uSky: v4(), uFog: { value: 0 }, uMist: v4(), uMoon: v4(), uHeat: v4(), uWay: v4(), uNight: v4(0, -100, -100, 1),
+    uSky: v4(), uFog: { value: 0 }, uMist: v4(), uMoon: v4(), uHeat: v4(), uWay: v4(), uNight: v4(0, -100, -100, 1), uRound: { value: new THREE.Vector2() },
   };
   private sunS = v4(0.112, 0, 0, 1);
   private shootU = v4(0, 0, 0, 2);
   private fujiU: Uni = {};
   private edgeU = v4(1, 0, 0, 0);
   private floor: Reflector;
-  private floorU = { uGrid: v4(), uWater: v4(), uWave: v4(), uRingAt: v4(), uMolten: { value: 0 }, uRound: { value: 0 } };
+  private floorU = { uGrid: v4(), uWater: v4(), uWave: v4(), uRingAt: v4(), uMolten: { value: 0 } };
   readonly logo = new THREE.Group();
   private bodyU = v4(0, 0, 1, 1);
   private auraU = v4(1, 0.7, 0, 1);
@@ -1944,7 +1960,7 @@ export class CyberFuji extends Base {
     const geo = fujiGeometry(640, 190), far = fujiGeometry(320, 110);
     this.fujiU = {
       tSurf: { value: m.surf }, tLava: { value: m.lava }, uShake: { value: new THREE.Vector2() }, uHull: { value: 0 },
-      uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 },
+      uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 }, uGrid: this.floorU.uGrid, uMolten: this.floorU.uMolten,
     };
     const fuji = add(geo, 0, FUJI_VS, FUJI_FS, this.fujiU, {}, 1);
     fuji.position.z = CENTRE_Z;
@@ -2110,7 +2126,7 @@ export class CyberFuji extends Base {
     const list = SHOTS[s.chapter], every = s.chapter === 'groove' || s.chapter === 'peak' ? 2 : 4;
     const round = s.chapter === 'peak' && s.beatsIn > ROUND, was0 = this.shot === 'round';
     const index = mod(Math.floor(variant / every) + this.seed, list.length), key = round ? 'round' : s.chapter + index;
-    const over = this.cross, into = this.into, b = round ? s.beatsIn : this.sinceHit;
+    const over = this.cross, into = this.into, b = round ? Math.min(1e6, s.beatsIn) : this.sinceHit;
     const want = this.shotOf(s, index, t, b, more, over.x, into.x), c = this.cam;
     const leapt = round && was0 && Math.abs(b - this.roundAt - beats) > 1; // the music jumped: a cue, a loop
     this.roundAt = b;
@@ -2134,10 +2150,12 @@ export class CyberFuji extends Base {
     }
     if (cut) {
       this.way = 1;
+      this.offRound = false;
       for (let i = 0; i < c.length; i++) { c[i] = this.aim[i] = want[i]; this.speed[i] = 0; }
       return true;
     }
     this.way = Math.min(1, this.way + beats / this.wayBeats);
+    if (this.way >= 1) this.offRound = false;
     this.gone += beats;
     const k = this.way * this.way * this.way * (this.way * (this.way * 6 - 15) + 10), near = 1 - Math.exp(-beats / 0.5), coast = 4 * (1 - Math.exp(-this.gone / 4));
     for (let i = 0; i < c.length; i++) {
@@ -2291,16 +2309,18 @@ export class CyberFuji extends Base {
     this.floorU.uWater.value.set(l.ripple, l.tremble * dim, l.ice, mix(1, 0.35, clamp01(l.grid * 2)));
     this.floorU.uWave.value.set(SHORE_Z + Math.pow(ph, 0.8) * (4 - SHORE_Z), run, 1 + ph * 46, ringK);
     this.floorU.uMolten.value = l.molten;
-    this.floorU.uRound.value = l.round;
+    (w.uRound.value as THREE.Vector2).set(l.round, l.round * ramp(c[1], 46, 78));
 
     // the logo: on the shore where the view has it, over the summit when it has risen
     const risen = Math.max(l.logoAt, wait);
+    const roams = this.shot === 'round' || this.offRound;
     const place = logoPlace(risen, Math.max(l.logoW, 38 * wait), bang.land), x = c[7] * (1 - risen);
+    if (roams) place.y += 13 * ramp(c[1], 46, 78); // from high above the crater is seen under it
     const bob = 0.12 * Math.sin(t * 0.5) * (1 + 4 * risen);
     this.logo.position.set(x + qx * 0.1, place.y + bob + 0.012 * place.w * pump * risen, place.z);
     this.logo.scale.setScalar(place.w / LOGO_WIDTH * (1 + 0.012 * pump));
     const off = Math.sqrt((c[0] - x) * (c[0] - x) + (c[2] - place.z) * (c[2] - place.z));
-    const side = Math.atan2(c[0] - x, c[2] - place.z), roams = this.shot === 'round' || this.offRound;
+    const side = Math.atan2(c[0] - x, c[2] - place.z);
     const stand = roams ? logoTurn(side, Math.atan2(Math.max(0, c[1] - place.y), off)) : { lean: 0, turn: 0.85 * side };
     this.logo.rotation.set(-stand.lean, stand.turn + 0.05 * Math.sin(t * 0.21) * risen, 0, 'YXZ');
     const face = this.faceU.value.set(0, 0, 1).applyEuler(this.logo.rotation);
@@ -2365,7 +2385,7 @@ export class CyberFuji extends Base {
     this.torii.position.y = -8 * (1 - l.torii);
     this.toriiU.value.set(0.22 + 0.5 * l.grid, 0, 0.9, this.wordClearOf(this.torii));
     this.torii.visible = this.toriiU.value.w > 0;
-    this.pagodaU.value.set(0.10 + 0.4 * l.neon, 0.35 + 0.65 * l.stars, 1 - 0.8 * ramp(c[1], 48, 80), 1); // from high above nobody would know it
+    this.pagodaU.value.set(0.10 + 0.4 * l.neon, 0.35 + 0.65 * l.stars, 1, 1 - ramp(c[1], 46, 70)); // from high above nobody would know it
     this.fresh = false;
   }
 }
