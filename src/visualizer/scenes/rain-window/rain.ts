@@ -111,7 +111,7 @@ export class Rain implements Part {
     const drops = mesh(g, mat(kit, DROP_VS, DROP_FS, { uBox: { value: BOXES.map(function (b) { return new THREE.Vector4(b.size[0], b.size[1], b.size[2], b.from); }) }, uWay: this.uWay, uFalls: this.uFalls, uRain: this.uRain }, how), 10);
     this.outside = VEILS.map((v) => mesh(new THREE.PlaneGeometry(2, 2), mat(kit, VEIL_VS, VEIL_FS, { uVeilAt: { value: new THREE.Vector2(v[0], v[1]) }, uSlant: this.uSlant }, how), 10)).concat([drops]);
   }
-  enter(): void { for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.y = 0; }
+  enter(): void { for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
   update(n: Now): void {
     const rain = c01(n.look.rain), t = n.clock, seen = rain > 0.01;
     for (const o of this.outside) o.visible = seen;

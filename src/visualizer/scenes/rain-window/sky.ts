@@ -183,7 +183,7 @@ vec3 skyAt(vec2 q) {
   // the storm: the photograph's own light and dark, deeper
   float s = pow(texture2D(uStorm, clamp(t, vec2(0.0, 0.002), vec2(1.0, 0.998))).r, 1.6), near = exp(-sq(length((q - uBolt.xy) * vec2(1.0, 1.5)) * 3.4));
   vec3 storm = mix(vec3(0.016, 0.020, 0.028), vec3(0.34, 0.385, 0.44), s * s * 1.1) + uHaze * 0.16 * s;
-  storm += mix(uGlow, vec3(1.0), 0.45) * (0.10 + 1.5 * s * s) * (uBolt.w * near * 0.85 + uBolt.z * 0.10);
+  storm += mix(uGlow, vec3(1.0), 0.45) * (0.10 + 1.5 * s * s) * (uBolt.w * near * 0.85 + uBolt.z * 0.10 + uStab.w * exp(-sq(length((q - vec2(uRollAt, 0.17)) * vec2(1.0, 1.5)) * 3.8)));   // (uStab.w: the glow that travels with the synth)
   float back = exp(-ds * 2.6);                                      // clouds before the sun glow at their thin places
   vec2 b2 = vec2(pow(texture2D(uBroken, u).r, 1.6), texture2D(uBroken, u + d).r), f2 = vec2(pow(texture2D(uFair, u).r, 1.6), texture2D(uFair, u + d).r);
   vec3 white = mix(uHaze, vec3(lum(uHaze)), 0.55);

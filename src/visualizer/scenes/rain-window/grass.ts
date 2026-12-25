@@ -66,8 +66,10 @@ const TALL = 2.4, WIDE = 0.03;
 const RINGS = [9, 15.5];
 export const HEAD_KINDS = 4;
 
-/** Puts the whole meadow in its place. The same every time. */
-export function grow(): Grown {
+let once: Grown | null = null;
+/** The whole meadow, each plant in its place: the same every time, so it is grown once. */
+export function grow(): Grown { return once || (once = planted()); }
+function planted(): Grown {
   let k = 20261;
   const rnd = function (): number { k ^= k << 13; k ^= k >>> 17; k ^= k << 5; return (k >>> 0) / 4294967296; };
   const lot = function (cap: number, names: string[]): Lot { const more: Lot['more'] = {}; names.forEach(function (s) { more[s] = new Uint8Array(cap * 4); }); return { n: 0, foot: new Float32Array(cap * 3), more }; };

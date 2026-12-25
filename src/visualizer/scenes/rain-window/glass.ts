@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, SHEET, target, TAU, WIN } from './contract';
 import { fineDrops, Water } from './water';
-import { strokeTexture } from './writing';
+import { letterStep, strokeTexture } from './writing';
 
 export { Water } from './water';
 
@@ -159,7 +159,13 @@ vec4 strokeAt(vec2 g) {
   return texture2D(uStroke, vec2(p.x * 0.46875 + 0.5, p.y * 1.875 + 0.5)) * vec4(WORD.z / 600.0, 1.0, 1.0, 1.0);
 }
 /** How much of it is written here, by when the finger comes past. */
-float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x * 1.01 - when); }
+float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x - when); }
+/** The letters by turns, with the lamps: what the last stabs of the synth have lit of this one. */
+float letterLit(vec2 g) {
+  float x = (g.x - WORD.x) / WORD.z, k = ${letterStep()};
+  k = mod(k, 3.0);
+  return k < 0.5 ? uStab.x : k < 1.5 ? uStab.y : uStab.z;
+}
 /** The word's edge: under 0 in it, and how much of it is written here (x: distance in glass units, y: 0..1). */
 vec2 wordAt(vec2 g) { vec4 s = strokeAt(g); return vec2(s.x, writtenAt(s.y)); }
 float wordMask(vec2 g) { vec2 w = wordAt(g); return smoothstep(0.012, -0.012, w.x) * w.y; }
@@ -333,7 +339,7 @@ void main() {
   float misty = smoothstep(0.02, 0.35, uGlass.x) * written * uWord.y * (1.0 - 0.75 * uGlassWarm.x);
   // the finger pushes the water aside: it stands along the stroke in a bank of drops, the most of it below, the wettest where it has just been
   vec2 lie = vec2(dFdx(st.x), dFdy(st.x));
-  float below = max(-lie.y / max(length(lie), 1e-6), 0.0), just = exp(-max(uWord.x * 1.01 - st.y, 0.0) * 22.0);
+  float below = max(-lie.y / max(length(lie), 1e-6), 0.0), just = exp(-max(uWord.x - st.y, 0.0) * 22.0);
   float ridge = smoothstep(-0.006, 0.008, st.x) * smoothstep(0.062, 0.030, st.x) * misty;
   float many = uGlassWet.x * patchy * (1.0 - pow(max(c, 1e-4), 0.6)) * (1.0 - 0.65 * word) * (1.0 - 0.6 * uGlassWet.y) + 0.45 * ridge + 0.35 * just * stroke;
   float here = smoothstep(0.0, 0.006, age) * sqrt(smoothstep(0.0, 0.22, many - age));
@@ -398,7 +404,8 @@ void main() {
 
     // ---- The word: the light comes through it
     float rubbed = 0.80 + 0.42 * st.z;                   // thinner and thicker in lines, as a fingertip leaves it
-    vec3 bright = (clear_ * (mix(1.25, 1.08, uSky.x) + 0.8 * uWord.z) + uGlow * uWord.z * (0.12 + 0.80 * lum(clear_)) * uWord.w) * rubbed;
+    float blaze = uWord.z + 1.1 * letterLit(g);
+    vec3 bright = (clear_ * (mix(1.25, 1.08, uSky.x) + 0.8 * blaze) + uGlow * blaze * (0.12 + 0.80 * lum(clear_)) * uWord.w) * rubbed;
     col = mix(col, mix(bright, fog, 0.8 * left_), word);
 
     // and round it the water stands up in a low wall: bright on its under side, dark on the upper one, as a drop is

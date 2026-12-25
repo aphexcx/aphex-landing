@@ -8,6 +8,8 @@ import { c01, hash, lerp, WORD_W, WORD_Y } from './contract';
 /** The strokes in the order a finger writes them: LETTERS' polygons, flat. */
 const BARS: number[][][] = LETTERS.reduce(function (all: number[][][], l) { return all.concat(l); }, []);
 export const STROKES = BARS.length;
+/** The part of its turn a stroke takes: then the finger is up. */
+const DOWN = 0.82;
 /** One logo unit on the glass; the picture's size (the logo's box, 1200 by 300); how far off an edge the distance still counts. */
 const K = WORD_W / 600, W = 1024, H = 256, REACH = 60;
 
@@ -83,7 +85,7 @@ export function strokeTexture(): THREE.DataTexture {
     // the fingertip is round: the middle of a stroke is written before its sides
     const when = c01((along + 14 * (1 - Math.sqrt(1 - over * over))) / (at.long + 14)), k = over * 6.5 + at.i * 7.3 + 0.5 * noise(along * 0.02);
     const lines = 0.5 + 0.30 * noise(k + 0.4 * noise(along * 0.013 + 3)) + 0.20 * noise(k * 2.7 + 11);
-    data[o] = half(best); data[o + 1] = half((at.i + 0.86 * when) / STROKES); data[o + 2] = half(c01(lines)); data[o + 3] = half(over);
+    data[o] = half(best); data[o + 1] = half((at.i + DOWN * when) / STROKES); data[o + 2] = half(c01(lines)); data[o + 3] = half(over);
   }
   made = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
   made.minFilter = made.magFilter = THREE.LinearFilter;
@@ -91,12 +93,17 @@ export function strokeTexture(): THREE.DataTexture {
   return made;
 }
 
-/** The word's lower edges on the glass, where its water gathers and drips: x from, x to, y. */
-export const LEDGES: number[][] = BARS.reduce(function (all: number[][], b) {
+/** The word's lower edges on the glass, where its water gathers and drips: x from, x to, y, and the stroke it belongs to. */
+export const LEDGES: number[][] = BARS.reduce(function (all: number[][], b, stroke) {
   const low = Math.max.apply(null, b.map(function (z) { return z[1]; }));
   b.forEach(function (q, i) {
     const r = b[(i + 1) % b.length];
-    if (q[1] === r[1] && q[1] === low) all.push([(Math.min(q[0], r[0]) + 9 - 600) * K, (Math.max(q[0], r[0]) - 9 - 600) * K, WORD_Y + (150 - q[1]) * K]);
+    if (q[1] === r[1] && q[1] === low) all.push([(Math.min(q[0], r[0]) + 9 - 600) * K, (Math.max(q[0], r[0]) - 9 - 600) * K, WORD_Y + (150 - q[1]) * K, stroke]);
   });
   return all;
 }, []);
+/** Which letter of the word is at x (-1 to 1 over the word), as GLSL: a step in each gap between two. */
+export function letterStep(): string {
+  const xs = LETTERS.map(function (l) { const x = l.reduce(function (a: number[], b) { return a.concat(b.map(function (q) { return q[0]; })); }, []); return [Math.min.apply(null, x), Math.max.apply(null, x)]; });
+  return xs.slice(1).map(function (x, i) { return 'step(' + ((x[0] + xs[i][1]) / 1200 - 1).toFixed(4) + ', x)'; }).join(' + ');
+}
