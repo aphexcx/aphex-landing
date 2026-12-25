@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { growVeins, poseOf, Shaderlamp } from '../src/visualizer/scenes/shaderlamp';
 import { AT_REST, Frame, Moment, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 
 function colors() {
   return { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
@@ -606,33 +607,97 @@ test('Shaderlamp: the light that runs out along the strings keeps to the music\'
   });
 });
 
-// What follows the music's count of its beats must not chase it while a DJ holds a loop: the count steps back on every
-// pass, and what chases it creeps, whips, or stands still for as long as the loop is held.
-test('Shaderlamp: in a held loop what keeps to the music\'s bars goes evenly on, and is on them again after it', function () {
-  const bpm = 136, per = bpm / 3600, turn = function (x: number): number { return x - Math.round(x); };
-  const follows: Array<[string, number, (s: Shaderlamp) => number]> = [['the light on the strings', 4, (s) => s['bar'].at], ['the light across the logo', 8, (s) => s['swing'].at]];
-  for (const [what, round, at] of follows) for (const loop of [1, 2, 3, 4]) for (const from of [48, 49, 50, 51]) {
-    const s = lamp(), name = what + ', a loop of ' + loop + ' from beat ' + (from % 4) + ' of the bar: ', end = from + loop * Math.ceil(16 / loop);
-    const count = function (b: number): number { return b < from ? b : b < end ? from + (b - from) % loop : b - end + from + loop; };
-    /** How fast it goes, over every beat and over every pass: 1 is the music's pace. */
-    const beats: number[] = [], passes: number[] = [];
-    let was = NaN, a = 0, b = 0, na = 0, nb = 0;
-    for (let beat = 40.02; beat < end + 3 * round; beat += per) {
+// What keeps to the music's bars must not chase its count of the beats while a DJ holds a loop: the count goes back on
+// every pass, and what chases it creeps, whips, stands still, or is left between two beats for as long as the loop is held.
+const FOLLOWS: Array<[string, number, (s: Shaderlamp) => number]> = [['the light on the strings', 4, (s) => s['bar'].at], ['the light across the logo', 8, (s) => s['swing'].at]];
+/** From x to the nearest whole number. */
+function past(x: number): number { return x - Math.round(x); }
+
+test('Shaderlamp: in a held loop what keeps to the music\'s bars goes on with the beat, and is on the bars again soon after it', function () {
+  const bpm = 136, per = bpm / 3600;
+  // the decks count from their chapter's first beat, and the page runs a few frames past a loop's end before it hears of the turn
+  for (const where of ['inside a chapter', 'over a chapter\'s first beat', 'up to a chapter\'s first beat']) for (let loop = 1; loop <= 16; loop++) for (const from of [48, 49, 50, 51]) {
+    const s = lamp(), end = from + loop * Math.max(3, Math.ceil(12 / loop)), late = where === 'inside a chapter' ? 0 : 2 * per;
+    const edge = where === 'inside a chapter' ? 1e9 : where === 'up to a chapter\'s first beat' ? from + loop : from + Math.ceil(loop / 2);
+    const place = function (b: number): number { return b < from + late ? b : b < end ? from + late + (b - from - late) % loop : b - end + from + loop; };
+    const count = function (b: number): number { const x = place(b); return edge > 1e8 ? x : x < edge ? x - edge + 64 : x - edge; };
+    const home = end + (late ? loop : 0) + 0.5, was = [NaN, NaN];
+    for (let beat = 40.02; beat < home + 12; beat += per) {
       const f = told(bpm, beat, beat, 1 / 60, story('breakdown', beat - 40, 128), { variant: 1 });
-      f.audio.beatIndex = Math.floor(count(beat));
+      f.audio.beatIndex = Math.floor(beat) + Math.round(count(beat) - beat); // (whole beats back: the phase runs on)
       s.update(f);
-      const x = at(s), step = turn(x - was) * round / per;
-      was = x;
-      assert.ok(!(step < 0), name + 'at beat ' + beat.toFixed(2) + ' it runs back');
-      if (beat >= from && beat < end) {
-        if (beat >= from + beats.length + 1) { beats.push(a / na); a = na = 0; }
-        if (beat >= from + (passes.length + 1) * loop) { passes.push(b / nb); b = nb = 0; }
-        a += step; na++; b += step; nb++;
-      }
-      if (beat > end + 2.5 * round) assert.ok(Math.abs(turn(x - count(beat) / round)) < 0.01, name + 'at beat ' + (beat - end).toFixed(1) + ' after it, it is still off');
+      FOLLOWS.forEach(function ([what, round, at], i) {
+        const x = at(s), pace = past(x - was[i]) * round / per;
+        was[i] = x;
+        const say = function (t: string): string { return what + ', a loop of ' + loop + ' ' + where + ', from beat ' + (from % 4) + ' of the bar: ' + (beat < end ? (beat - from).toFixed(2) + ' beats into it' : (beat - end).toFixed(2) + ' beats after it') + ' ' + t; };
+        if (beat < from) return;
+        assert.ok(pace > 0.49 && pace < 1.51, say('it goes at ' + pace.toFixed(2) + ' of the music\'s pace'));
+        if (beat < end) {
+          assert.ok(Math.abs(pace - 1) < 0.02, say('it goes at ' + pace.toFixed(2) + ' of the music\'s pace'));
+          assert.ok(Math.abs(past(x * round - beat)) < 0.02, say('it is ' + past(x * round - beat).toFixed(2) + ' of a beat off the beat'));
+        } else if (beat > home + 1.2 * round) assert.ok(Math.abs(past(x - count(beat) / round)) < 0.01, say('it is ' + (past(x - count(beat) / round) * round).toFixed(2) + ' beats off the bars'));
+      });
     }
-    beats.forEach(function (v, k) { assert.ok(v > 0.49 && v < 1.51, name + 'in beat ' + (k + 1) + ' of the hold it goes at ' + v.toFixed(2) + ' of the music\'s pace (' + beats.map((y) => y.toFixed(1)).join(' ') + ')'); });
-    passes.slice(2).forEach(function (v, k) { assert.ok(Math.abs(v - passes[2]) < 0.01, name + 'pass ' + (k + 3) + ' goes at ' + v.toFixed(2) + ', pass 3 at ' + passes[2].toFixed(2)); });
+  }
+});
+
+test('Shaderlamp: a loop that begins while a light is still on its way to the bars leaves it on the beat', function () {
+  const bpm = 136, per = bpm / 3600;
+  for (const by of [1, 3, 5, 6]) for (const gone of [0.6, 1.3, 2.2]) for (const loop of [1, 2, 3, 5]) {
+    const s = lamp(), from = 48 + gone;
+    for (let beat = 40.02; beat < from + 12; beat += per) { // counted anew by `by` at beat 48, looped from a little later on
+      const f = told(bpm, beat, beat, 1 / 60, story('breakdown', beat - 40, 128), { variant: 1 }), n = beat < from ? beat : from + (beat - from) % loop;
+      f.audio.beatIndex = Math.floor(beat) + Math.round(n - beat) + (beat < 48 ? 0 : by);
+      s.update(f);
+      if (beat > from + loop + 2.5) for (const [what, round, at] of FOLLOWS) {
+        const off = past(at(s) * round - beat);
+        assert.ok(Math.abs(off) < 0.02, what + ', counted anew by ' + by + ', a loop of ' + loop + ' from ' + gone + ' beats later: ' + (beat - from).toFixed(1) + ' beats into it, it is ' + off.toFixed(2) + ' of a beat off the beat');
+      }
+    }
+  }
+});
+
+test('Shaderlamp: a frame that takes long is no new count: what keeps to the bars is on them on the next one', function () {
+  const bpm = 136, s = lamp();
+  let beat = 40.02;
+  for (let i = 0; i < 400; i++) {
+    const dt = i === 200 || i === 230 ? 0.4 : 1 / 60; // (the page hands on up to half a second)
+    beat += dt * bpm / 60;
+    s.update(told(bpm, beat, beat, dt, story('breakdown', beat - 40, 128), { variant: 1 }));
+    for (const [what, round, at] of FOLLOWS) assert.ok(Math.abs(past(at(s) - beat / round)) < 1e-6, what + ', frame ' + i + ': ' + (past(at(s) - beat / round) * round).toFixed(2) + ' beats off');
+  }
+});
+
+test('Shaderlamp: on the decks, in a loop held in the breakdown or on the last beats before the drop, the lights go on with the beat, and to the bars after it', function () {
+  const br = MAP.chapters.find((c) => c.chapter === 'breakdown')!, drop = MAP.chapters.find((c) => c.chapter === 'drop')!.fromBeat;
+  for (const loop of [0.5, 1, 2, 3, 4]) for (const from of [br.fromBeat + 9, drop - loop]) {
+    const rig = new Rig(), deck = new Cdj(1), s = lamp(), was = [NaN, NaN], name = 'a loop of ' + loop + ' from the track\'s beat ' + from + ': ';
+    rig.send({ t: 'track', deck: 1, analysis: named('A') });
+    deck.ms = ms(from - 14); deck.playing = deck.onAir = true;
+    rig.cdjs.push(deck);
+    let held = -1, turns = 0, count = NaN;
+    rig.each = function () {
+      const a = rig.a, by = a.dt * a.bpm / 60;
+      s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos, dt: a.dt, colors: colors(), variant: 1, story: rig.director.cur.clock.story }, AT_REST));
+      if (a.beatIndex + a.beatPhase < count - 0.5) turns++;
+      count = a.beatIndex + a.beatPhase;
+      FOLLOWS.forEach(function ([what, round, at], i) {
+        const x = at(s), pace = past(x - was[i]) * round / by, off = past(x * round - a.beatPhase);
+        was[i] = x;
+        if (held >= 0) assert.ok(pace > 0.49 && pace < 1.51, name + what + ' goes at ' + pace.toFixed(2) + ' of the music\'s pace, ' + held.toFixed(1) + ' beats into it');
+        // (in a roll of half a beat the page's own beat hurries and lingers, more than a light may)
+        if (held > 0.2 && loop >= 1) assert.ok(Math.abs(off) < 0.05, name + what + ' is ' + off.toFixed(2) + ' of a beat off the beat, ' + held.toFixed(1) + ' beats into it');
+      });
+      if (held >= 0) held += by;
+    };
+    while (deck.ms < ms(from) + 5) rig.step();
+    deck.loop = [ms(from), ms(from + loop)];
+    held = 0; turns = 0;
+    rig.run(12 * BEAT / 1000);
+    assert.ok(turns >= 2, name + 'the page heard it go back ' + turns + ' times');
+    deck.loop = null; held = -1;
+    rig.run((2 * loop + 0.5 + 1.2 * 8) * BEAT / 1000);
+    for (const [what, round, at] of FOLLOWS) assert.ok(Math.abs(past(at(s) - count / round)) < 0.01, name + 'let go, ' + what + ' is still ' + (past(at(s) - count / round) * round).toFixed(2) + ' beats off the bars');
   }
 });
 

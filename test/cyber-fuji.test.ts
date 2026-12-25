@@ -35,11 +35,15 @@ function frame(bpm: number, beat: number, dt: number, s: Story, over: Partial<Fr
 }
 /** A scene with enter()'s random pick pinned, so that two of them draw the same frames alike. */
 function pinned(seed = 0): CyberFuji {
-  const s = new CyberFuji(), r = Math.random;
-  Math.random = function () { return (seed + 0.5) / 1000; };
-  try { s.enter(); } finally { Math.random = r; }
+  const s = new CyberFuji();
+  enter(s, seed);
   s.resize(1920, 1080);
   return s;
+}
+function enter(s: CyberFuji, seed: number): void {
+  const r = Math.random;
+  Math.random = function () { return (seed + 0.5) / 1000; };
+  try { s.enter(); } finally { Math.random = r; }
 }
 /** Every number the scene hands the GPU (its own uniforms, each once), and where its camera and its things stand. */
 function numbers(s: CyberFuji): Record<string, number[]> {
@@ -261,6 +265,102 @@ test('the torii in the lake and the moon keep clear of the logo, in every look, 
       for (let i = 0; i < p.count; i += 7) left = Math.min(left, new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(t.matrixWorld).project(s.camera).x);
       assert.ok(left > r, c + ' look ' + look + ' at ' + sec + ' s: the torii from ' + left.toFixed(2) + ', the logo to ' + r.toFixed(2));
     }
+  }
+});
+/** A torii's posts, feet and beams as boxes in its own units: x, y and z, from and to. */
+const TIMBER = [[-4.96, -4.04, -0.3, 9.1, -0.4, 0.4], [4.04, 4.96, -0.3, 9.1, -0.4, 0.4], [-5.16, -3.84, -0.3, 0.7, -0.6, 0.6], [3.84, 5.16, -0.3, 0.7, -0.6, 0.6],
+  [-5.6, 5.6, 6.79, 7.41, -0.25, 0.25], [-0.35, 0.35, 7.45, 8.75, -0.15, 0.15], [-6.3, 6.3, 8.75, 9.4, -0.4, 0.4], [-6.9, 6.9, 9.27, 10.2, -0.58, 0.58]];
+interface Built { gates: THREE.Mesh[]; torii: THREE.Mesh }
+/** How much of a torii is there, 0..1. */
+function there(m: THREE.Mesh): number { return m.visible ? ((m.material as THREE.ShaderMaterial).uniforms.uPaint.value as THREE.Vector4).w : 0; }
+/** The share of the word that a torii lies before, over the water, by sight lines from the camera to points of the word. */
+function before(s: CyberFuji, m: THREE.Mesh): number {
+  m.updateMatrixWorld(true); s.logo.updateMatrixWorld(true);
+  const inv = m.matrixWorld.clone().invert(), e = s.camera.position.clone().applyMatrix4(inv), dry = -m.position.y / m.scale.y, q = new THREE.Vector3();
+  let n = 0;
+  for (let i = 0; i < 20; i++) for (let j = 0; j < 5; j++) {
+    q.set(((i + 0.5) / 20 - 0.5) * LOGO_WIDTH, ((j + 0.5) / 5 - 0.5) * 0.2 * LOGO_WIDTH, 0).applyMatrix4(s.logo.matrixWorld).applyMatrix4(inv);
+    const from = [e.x, e.y, e.z], way = [q.x - e.x, q.y - e.y, q.z - e.z];
+    if (TIMBER.some(function (b) {
+      let a = 0, z = 1;
+      for (let k = 0; k < 3; k++) { const u = (b[2 * k] - from[k]) / way[k], v = (b[2 * k + 1] - from[k]) / way[k]; a = Math.max(a, Math.min(u, v)); z = Math.min(z, Math.max(u, v)); }
+      return a < z && from[1] + way[1] * a > dry;
+    })) n++;
+  }
+  return n / 100;
+}
+/** What the page gives a chapter: how loud it is, a view that changes every 16 beats, and a road that is anywhere. */
+function heard(c: Chapter, beat: number, road: number): Partial<Frame> {
+  return { variant: Math.floor(beat / 16), travel: road + beat, audio: clock(138, beat, 1 / 60, { intensity: c === 'breakdown' ? 0.12 : c === 'build' ? 0.3 : c === 'intro' || c === 'outro' ? 0.7 : 1 }) };
+}
+test('no torii lies across the word, whichever chapter follows which, in every view, wherever on the road the gates are', function () {
+  const s = pinned(), built = s as unknown as Built, bad: string[] = [];
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (a === b) continue;
+    let worst = 0, where = '';
+    for (let look = 0; look < 4; look++) for (let road = 0; road < 32; road += 4) {
+      enter(s, look);
+      // 6 beats of the one, 20 of the other
+      for (let i = 0; i <= 104; i++) {
+        const n = i / 4 - 6, beat = 320 + n, st = n < 0 ? story(a, { beatsIn: 46 + n }) : story(b, { beatsIn: n, p: n / 64, from: a });
+        s.update(frame(138, beat, 0.25 * 60 / 138, st, heard(st.chapter, beat, road)));
+        if (n < 0) continue;
+        for (const m of [built.torii, built.gates[0], built.gates[1]]) {
+          const k = there(m) > 0 ? there(m) * before(s, m) : 0;
+          if (k > worst) { worst = k; where = (m === built.torii ? 'the lake\'s' : 'a gate') + ', view ' + look + ', road ' + road + ', beat ' + n; }
+        }
+      }
+    }
+    if (worst > 0.05) bad.push(a + ' to ' + b + ': ' + (worst * 100).toFixed(0) + '% (' + where + ')');
+  }
+  assert.deepEqual(bad, []);
+});
+test('while a chapter holds every torii is whole; between two chapters none comes or goes in less than three frames', function () {
+  const s = pinned(), built = s as unknown as Built;
+  for (const c of ['intro', 'groove', 'breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
+    enter(s, look);
+    let seen = 0;
+    for (let i = 0; i <= 2400; i++) {
+      const n = i * 0.1 * 138 / 60;
+      s.update(frame(138, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: 60 + n, p: Math.min(1, i / 2400) })));
+      if (c !== 'groove') { assert.equal(there(built.torii), 1, c + ' look ' + look + ' at beat ' + n); seen++; } else {
+        for (const g of built.gates) if (g.position.z < s.camera.position.z) { assert.equal(there(g), 1, 'look ' + look + ', a gate at ' + g.position.z.toFixed(1)); seen++; }
+      }
+    }
+    assert.ok(seen > 400, c + ': ' + seen);
+  }
+  for (const a of CHAPTERS) for (const b of CHAPTERS) {
+    if (a === b || b === 'drop') continue;
+    enter(s, 0);
+    const beat = play(s, 138, 332, 1, function (n) { return story(a, { beatsIn: 40 + n }); });
+    let last: number[] | null = null;
+    play(s, 138, beat + 0.04, 8, function (n) { return story(b, { beatsIn: n, p: n / 64, from: a }); }, function (_at, i) {
+      const was = last, now = [built.torii, built.gates[0], built.gates[1]].map(function (m) { return m.position.z < s.camera.position.z ? there(m) : -1; });
+      if (was) now.forEach(function (v, k) { if (v >= 0 && was[k] >= 0) assert.ok(Math.abs(v - was[k]) < 1 / 3, a + ' to ' + b + ', frame ' + i + ', torii ' + k + ': ' + was[k].toFixed(2) + ' to ' + v.toFixed(2)); });
+      last = now;
+    });
+  }
+});
+test('a gate stays in its lane for as long as it is seen, also when the level falls; none comes up once the groove is over', function () {
+  const s = pinned(), built = s as unknown as Built;
+  for (const b of CHAPTERS) for (let look = 0; look < 4; look++) for (let road = 0; road < 32; road += 2) {
+    if (b === 'groove') continue;
+    enter(s, look);
+    const was = built.gates.map(function () { return { x: 0, z: 1e3, on: 0 }; }), from = 312 - 0.1 * look;
+    play(s, 138, from, 14 * 60 / 138, function (n) { return n < 8 ? story('groove', { beatsIn: 40 + n }) : story(b, { beatsIn: n - 8, p: (n - 8) / 64, from: 'groove' }); }, function (beat) {
+      built.gates.forEach(function (g, i) {
+        const q = was[i], on = there(g), z = g.position.z, over = beat - from >= 8;
+        if (over && on > 0 && q.on > 0) assert.equal(g.position.x, q.x, b + ' look ' + look + ' road ' + road + ', beat ' + (beat - from - 8).toFixed(2) + ': gate ' + i + ' at ' + z.toFixed(0) + ' jumped');
+        // (a peak may cut to another view; and in an outro the word flies off through a gate that stands just round it, at -46)
+        if (over && b !== 'drop' && b !== 'peak' && (z > -44 || b !== 'outro') && Math.abs(z - q.z) < 9 && z < s.camera.position.z) assert.ok(Math.abs(on - q.on) < 1 / 3, b + ' look ' + look + ' road ' + road + ', beat ' + (beat - from - 8).toFixed(2) + ': gate ' + i + ' at ' + z.toFixed(0) + ' jumped from ' + q.on.toFixed(2) + ' to ' + on.toFixed(2));
+        if (over && z < q.z - 100) q.on = -1;
+        if (q.on < 0) assert.equal(on, 0, b + ' look ' + look + ' road ' + road + ': a gate comes up in ' + g.position.x); else was[i] = { x: g.position.x, z, on };
+      });
+    }, function (beat) {
+      // the level falls over some beats and the road slows down with it: the shove on the beat takes the gates a step back
+      const m = Math.max(0, beat - from - 8), low = b === 'breakdown' ? 0.12 : 0.3;
+      return { variant: Math.floor(beat / 16), travel: road + beat - 0.65 * m, audio: clock(138, beat, 1 / 60, { intensity: low + (1 - low) * Math.exp(-m / 1.5) }) };
+    });
   }
 });
 // ---------------------------------------------------------------- the way over the lake

@@ -379,7 +379,7 @@ void main() {
     vec3 cf = mix(uFireB, uFireA, clamp(0.35 + 0.65 * tongue - 0.25 * aA.y, 0.0, 1.0));
     c = mix(c, mix(mix(uFireC * 1.5, uFireB, tongue), cf, wall), fire);          // the faces red hot, the edges white
     lift *= mix(1.0, mix(0.12 + 0.30 * tongue, 0.25 + 0.55 * tongue, wall), fire);
-    // burnt down: embers that hold the letters, breathing with the bar, fanned by the kick
+    // burnt down: embers that hold the letters, each breathing at a pace of its own, all of them fanned by the kick
     float seed = fract(aB.y * 9.7 + aC.w * 4.3);
     float breath = 0.5 + 0.5 * sin(s.a.x * (0.6 + 0.7 * seed) + seed * 40.0 + aA.x * 0.8);
     float glow = (0.16 + 0.95 * breath * breath * step(0.35, seed)) * (0.7 + 0.9 * uKickG) + 0.5 * wall;
@@ -1315,7 +1315,7 @@ export class Particles extends Base {
   private way = 0;                          // how far through its chapter the story has come (a loop does not take it back)
   private lastIn = 0;
   private fresh = true;                     // the first frame it is seen: nothing glides, it is simply there
-  private lastT = 0;
+  private lastFrame = -Infinity;
   private coming = false;                   // its own entrance is under way,
   private bySelf = 0;                       // and this much of it is the intro's own gathering
   private camT = 0;
@@ -1458,7 +1458,7 @@ export class Particles extends Base {
     this.gather = this.debris = this.flock = this.memory = 0;
     this.sinceDrop = this.outOf = 99;
     this.blown = Math.random() * 50; this.whirl = 0; this.fallen = 0;
-    this.flap = this.way = this.lastIn = this.lastT = 0;
+    this.flap = this.way = this.lastIn = 0;
     this.fresh = true;
     this.coming = false; this.bySelf = 0;
     this.camT = Math.random() * 100;
@@ -1575,9 +1575,11 @@ export class Particles extends Base {
     const fb = a.beatPhase || 0;
 
     // ---- The story ----
-    // Seen for the first time, or again after a while unseen (a change of show that was called off): it is simply there
-    if (f.t < this.lastT || f.t - this.lastT > dt + 0.5) this.fresh = true;
-    this.lastT = f.t;
+    // Seen for the first time, or again after a while unseen (a change of show that was called off): it is simply there.
+    // The page's count of its frames tells it, not the time: a page that stood still goes on where it was
+    const n = f.frame ?? this.lastFrame + 1;
+    if (n - this.lastFrame > 1) this.fresh = true;
+    this.lastFrame = n;
     const first = this.fresh;
     this.fresh = false;
     // How far through the chapter: a loop does not take it back, a longer jump does

@@ -560,6 +560,7 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   float JetPhase = RayMarchPhase, ShellPhase = RayMarchPhase;
   float ThetaInShell = 0.0;
   bool captured = false;
+  bool blind = false; // it ended in thick gas on its way in: straight on from there lies the hole, not the letters
   bool signDone = false;
   bool gas = uReach > iInterRadiusRs, blown = uNova.y > 0.002;
   vec2 slp = vec2(9.0);
@@ -643,11 +644,11 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     r = nr;
     if (r < uMass) { captured = true; break; }
     if (r > 48.0 && dot(pos, vel) > 0.0) break;
-    if (Result.a > 0.99) break;
+    if (Result.a > 0.99) { blind = dot(pos, vel) < 0.0; break; }
   }
   if (r < 1.6 * uMass) captured = true;
   vec3 d = normalize(vel);
-  if (!signDone && !captured && Result.a <= 0.99) { // (one that ended in thick gas sees nothing beyond it, least of all in the shadow)
+  if (!signDone && !captured && !blind) {
     float s0 = dot(pos - uSignC, uSignN), dn = dot(d, uSignN);
     if (s0 * dn < 0.0) {
       vec3 hp = pos - d * (s0 / dn);
