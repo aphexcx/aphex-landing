@@ -379,7 +379,7 @@ test('hints: the opening page names a scene whose hint would not run, beside the
 // What every scene's hint has to keep to
 
 /** The scenes that have no hint yet. A scene that gets one leaves this list; nothing is ever added to it. */
-const OWED = ['Flythrough', 'Logo Tunnel', 'Neon Echo', 'Iso City', 'Chillwave Planet',
+const OWED = ['Flythrough', 'Logo Tunnel', 'Neon Echo', 'Chillwave Planet',
   'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Sign'];
 
 test('hints: the scenes here are the ones the page builds, and each has a hint or is still owed one', function () {
@@ -623,7 +623,21 @@ const BODIES: { [name: string]: (h: Hint) => Bodies } = {
     const h = hint as unknown as { uFall: U4; webb: THREE.Mesh; inset: Seen }, m = h.webb.matrix.elements, f = h.uFall.value;
     return { webb: { x: m[12], y: m[13], r: 0.21, seen: h.inset.uSeen.value }, nebula: { x: WIDE - 0.155, y: 0.355, r: 0.2 * f.w, seen: Math.min(1, f.w * 3) } };
   },
+  'Iso City': function (hint) {
+    const h = hint as unknown as { uClub: U3; uYard: U3; uSky: U3; uLaid: { value: number[] }; men: { uMan: U4 }[]; cars: { uRide: U3; mesh: THREE.Mesh }[]; club: Seen; yard: Seen; sky: Seen }, out: Bodies = {};
+    // (the toy city as its eye sees it: a place along x, up and along z from the middle of a thing)
+    const at = function (from: THREE.Vector3, x: number, y: number, z: number): { x: number; y: number } { const k = Math.SQRT1_2, s = Math.sin(0.6), c = Math.cos(0.6); return { x: from.x + (x - z) * k, y: from.y - (x + z) * k * s + y * c }; };
+    const club = h.uClub.value, yard = h.uYard.value, sky = h.uSky.value;
+    out.roof = { x: club.x, y: club.y - 0.05, r: 0.15, seen: h.club.uSeen.value };
+    // (where a dancer stands: its hop is struck on the beat, and stays on it through a cue)
+    h.men.forEach(function (m, i) { const u = m.uMan.value; out['dancer' + i] = Object.assign(at(club, u.x * 0.128, 0.04, u.y * 0.128), { r: 0.045, seen: h.club.uSeen.value * u.w }); });
+    h.uLaid.value.forEach(function (k, i) { out['piece' + i] = Object.assign(at(yard, 0, 0.10 * (1 - k), -(i - 2.5) * 0.155), { r: 0.06, seen: h.yard.uSeen.value * k }); });
+    h.cars.forEach(function (c, i) { out['car' + i] = Object.assign(at(yard, 0, 0.03, -c.uRide.value.x), { r: 0.05, seen: c.mesh.visible ? h.yard.uSeen.value : 0 }); });
+    out.plane = { x: sky.x, y: sky.y, r: 0.11, seen: h.sky.uSeen.value };
+    return out;
+  },
 };
+interface U3 { value: THREE.Vector3 }
 interface U4 { value: THREE.Vector4 }
 interface Seen { uSeen: { value: number } }
 /** How much of the crown, the column and their beads there is at this age (liquid-metal-hint.ts). */
@@ -675,3 +689,20 @@ for (const name of Object.keys(BODIES)) {
     for (const cue of [16, -16, 5.4, -2.7, 33]) for (let at = 40; at < 72; at += 1.3) check(all({ side: 'coming', bpm: 128, on: 90, cue, at }), plain, ', a cue of ' + cue + ' at beat ' + at.toFixed(1));
   });
 }
+test('the hint of Iso City: the train and the plane set off on a bar line of its own track, a dancer comes on a beat, and through hot cues they go on', function () {
+  const h = hintOf('Iso City') as unknown as { ride: number; flight: number; here: number; laid: number; there: number[] };
+  let trains = 0, planes = 0;
+  for (const side of ['coming', 'leaving'] as const) for (const cues of CUES) {
+    let ride = NaN, flight = NaN;
+    cued(hintOf('Iso City'), side, cues, 72, function (o) {
+      const say = ' (' + side + ', cues ' + JSON.stringify(cues) + ', beat ' + o.beatPos.toFixed(2) + ')', on = o.beatInBar === 0 && o.beatPhase < 0.08;
+      if (h.ride >= 0 && !(ride >= 0)) { trains++; assert.ok(on, 'the train sets off on a bar line' + say); } else if (h.ride >= 0) assert.ok(h.ride - ride < 0.05 && h.ride > ride, 'it goes on' + say); else assert.ok(!(ride < 7.9), 'it is gone on its way' + say);
+      if (h.flight >= 0 && !(flight >= 0)) { planes++; assert.ok(on, 'the plane sets off on a bar line' + say); } else if (h.flight >= 0) assert.ok(h.flight - flight < 0.05 && h.flight > flight, 'it goes on' + say); else assert.ok(!(flight < 7.4), 'it is gone on its way' + say);
+      ride = h.ride; flight = h.flight;
+    });
+  }
+  assert.ok(trains >= 15 && planes >= 15, trains + ' trains, ' + planes + ' planes');
+  let was = 0, came = 0;
+  play(hintOf('Iso City'), 'coming', 40, function (o) { if (h.here !== was) { came++; assert.ok(o.beatPhase < 0.08, 'a dancer at ' + o.beatPhase.toFixed(2) + ' of a beat'); } was = h.here; }, 0.4);
+  assert.equal(came, 6);
+});
