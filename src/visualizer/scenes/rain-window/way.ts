@@ -78,8 +78,8 @@ export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE):
   if (s.drops > 0 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return 1;
   const p = c01(s.p), len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
   if (s.chapter === 'intro') {
-    // (all of it in one intro: slow in the clouds, slow again as we come to the glass)
-    const half = len ? c01((len - 16) / 16) : 0;
+    // (all of it in one intro: slow in the clouds, slow again as we come to the glass; so too where the drop comes so soon after it that nothing slow can follow)
+    const soon = s.toDrop === null || s.beatsLeft === null ? 1 : c01((s.toDrop - s.beatsLeft - 48) / 48), half = len ? c01((len - 16) / 16) * soon : 0;
     return lerp(1, OVER_THE_LAKE, half) * lerp(p - 0.55 * Math.sin(2 * Math.PI * p) / (2 * Math.PI), p * (1.5 - 0.5 * p), half);
   }
   if (from.at > 0.995) return 1;                           // (as good as there: the last hair of it is nobody's to wait for)
