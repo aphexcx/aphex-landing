@@ -76,6 +76,8 @@ function solid(name: string, inset: Inset, mesh: THREE.Object3D, place: (p: THRE
   return { name, whole, px: drawn * whole, at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)] || [NaN, NaN]; }), light };
 }
 const smooth = function (a: number, b: number, x: number): number { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** Where a hint's own quad stands on the screen: how far from the side, how high, as its vertex shader has it. */
+const placed = function (m: THREE.Object3D): number[] { const at = /uHintRes\.x \/ uHintRes\.y [+-] ([\d.]+), ([\d.]+)/.exec(((m as THREE.Mesh).material as THREE.ShaderMaterial).vertexShader)!; return [Number(at[1]), Number(at[2])]; };
 /** A car as FLYTHROUGH's and NEON ECHO's shaders stand it: turned about its own origin, then put at uCar. */
 const parked = function (car: THREE.Vector4) { return function (p: THREE.Vector3): void { const c = Math.cos(car.w), s = Math.sin(car.w); p.set(c * p.x + s * p.z + car.x, p.y + car.y, c * p.z - s * p.x + car.z); }; };
 const street = function (car: THREE.Vector4, w: number, z: number, d: number) { return function (p: THREE.Vector3): void { p.set(car.x + p.x * w, 0, car.z + z + p.y * d); }; };
@@ -91,6 +93,32 @@ const metalAt = function (x: number, q: number, up: number): P { onMetal(v.set(x
 const inCity = function (p: THREE.Vector3, from: THREE.Vector3): void { const k = Math.SQRT1_2, s = Math.sin(0.60), c = Math.cos(0.60), x = p.x, y = p.y, z = p.z; p.set(from.x + (x - z) * k, from.y - (x + z) * k * s + y * c, from.z + (x + z) * k * c + y * s); };
 /** Everything of the hint of this name, as it stands after update(); `level`: what it was told. */
 export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
+  'Fractal Pyramid': function (h) {
+    return h.uAt.value.map(function (a: THREE.Vector4, i: number) {
+      const w = 0.42 * a.z, y = 0.5 * a.y, high = 0.9 * a.z, c = [px(0.5 * a.x - w / 2, y), px(0.5 * a.x, y + high / 2), px(0.5 * a.x + w / 2, y), px(0.5 * a.x, y - high / 2)], whole = area(c, 0, 0, W, H);
+      return { name: 'crystal ' + i, whole, px: whole * h.uHow.value[i].y, at: c, light: false };
+    });
+  },
+  'Galaxy': function (h, level) {
+    // (Voyager is seen flat on by an eye of its own: from the picture's upper right corner, in heights of it)
+    const a = h.probe.geometry.getAttribute('position'), step = Math.max(1, Math.floor(a.count / 600)), all: P[] = [];
+    for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(h.probe.matrix); all.push(px(WIDE + v.x, 0.5 + v.y)); }
+    const [x0, y0] = px(WIDE + h.eye.left, 0.5 + h.eye.bottom), whole = area(all, x0, y0, W, H);
+    return [{ name: 'Voyager', whole, px: whole * smooth(0, 0.10, level), at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)]; }), light: false }];
+  },
+  'Horizon': function (h, level) {
+    const e = h.uEclipse.value, k = placed(h.scene.children[0]), x = k[0] - WIDE, y = k[1] - 0.05 * e.w, on = smooth(0, 0.14, level);
+    return [disc('the sun', x, y, 0.082, on), disc('the Moon', x + e.x, y + e.y, 0.0865, on), glow('the corona', e.z * on)];
+  },
+  'Chamber': function (h, level) {
+    const k = placed(h.scene.children[0]), rose = disc('the rose', WIDE - k[0], k[1], 0.1445 * 1.07, smooth(0, 0.16, level)), a = h.uWindow.value.x;
+    rose.at = [0, 1, 2].map(function (i) { return px(WIDE - k[0] + 0.1445 * Math.cos(a + 2 * i), k[1] + 0.1445 * Math.sin(a + 2 * i)); });
+    return [rose, glow('its panes', h.uWindow.value.y / 1.2)];
+  },
+  'Particles': function (h) {
+    const b = h.uBird.value;
+    return [glow('the firebird', b.w * (1 - h.uBeats.value.y), [px(b.x, b.y)])];
+  },
   'Flythrough': function (h, level) {
     const [ground, car] = h.inset.scene.children, up = h.uDown.value, k = 0.0185, at = WIDE - 0.085;
     return [

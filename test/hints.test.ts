@@ -496,6 +496,27 @@ test('the hint of Rain Window: lightning and a leaf begin on a beat of its own t
 });
 /** The first uniform of a hint with this name. */
 function uniformOf(name: string, u: string): THREE.IUniform { return materials(hintOf(name)).filter(function (m) { return m.uniforms[u]; })[0].uniforms[u]; }
+test('the hint of Rain Window: large drops run down through the middle of the picture too, and none that runs jumps or is gone while it is seen, a hot cue or not', function () {
+  interface Drop { x: number; y: number; r: number; v: number }
+  const h = hintOf('Rain Window') as unknown as { drops: Drop[] };
+  let across = 0;
+  for (const side of ['coming', 'leaving'] as const) for (const cues of [{}, { 9.3: 16 }, { 20.2: -8, 41.7: 5.4 }] as { [beat: number]: number }[]) {
+    let was = new Map<Drop, Drop>();
+    cued(hintOf('Rain Window'), side, cues, 96, function (o) {
+      const say = ' (' + side + ', cues ' + JSON.stringify(cues) + ', beat ' + o.beatPos.toFixed(2) + ')', now = new Map<Drop, Drop>();
+      h.drops.forEach(function (d) { now.set(d, Object.assign({}, d)); });
+      was.forEach(function (b, d) {
+        const n = now.get(d);
+        if (!(b.v > 0)) return;
+        if (n) { assert.ok(Math.hypot(n.x - b.x, n.y - b.y) < 0.05, 'it goes from ' + [b.x, b.y] + ' to ' + [n.x, n.y] + say); if (Math.abs(n.x) < 0.7 && b.y > 0 && n.y <= 0 && n.r > 0.03) across++; }
+        // (one that is gone ran out at the foot, has dried, or went into a larger one)
+        else assert.ok(b.y < -1.15 || b.r < 0.004 || h.drops.some(function (k) { return k.r >= b.r && Math.hypot(k.x - b.x, k.y - b.y) < k.r + b.r; }), 'a drop of ' + b.r.toFixed(3) + ' is gone at ' + [b.x.toFixed(2), b.y.toFixed(2)] + say);
+      });
+      was = now;
+    });
+  }
+  assert.ok(across >= 6, across + ' large ones ran through the middle');
+});
 test('the hints of Horizon, Nixie and Galaxy: a bead, a tube, a rolling numeral and a kick\'s wave begin on a beat of their own track, a bead on a bar line, whenever they came in', function () {
   const bead = uniformOf('Horizon', 'uBead'), face = uniformOf('Nixie', 'uFace'), disc = uniformOf('Galaxy', 'uDisc');
   strikes('Horizon', { bead: function () { return bead.value.y; } });
