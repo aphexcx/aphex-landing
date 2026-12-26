@@ -24,6 +24,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { LOGO_WIDTH, logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Stock } from '../stock';
+import { CyberFujiHint } from './cyber-fuji-hint';
 import { Story, STORY_AT_REST } from '../story';
 import { Base, journey, mod, persp } from './kit';
 
@@ -2122,6 +2123,7 @@ export class CyberFuji extends Base {
   private hush = 0;
 
   // the bough's bark is Rain Window's, the Milky Way is there for every scene
+  hint: CyberFujiHint;
   private bark = new Stock('rain-window');
   private night = new Stock('night');
   private stock = new Stock('cyber-fuji');
@@ -2304,6 +2306,8 @@ export class CyberFuji extends Base {
       add(swarm(1100, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
       this.great.push({ mesh, to, fly, hot, lit: this.floorU.uStone.value[i], k: 0, age: APART, on: 0 });
     }
+    this.hint = new CyberFujiHint({ mountain: far, foot: FOOT, summit: SUMMIT, span: SPAN, surf: m.surf, shade: m.shade, moon: MOONLIGHT, ribs: this.fujiU.uRibs.value as THREE.Texture,
+      wood: tree.wood, twigs: tree.twigs, bark: this.bark.picture('bark.webp', { repeat: true, colour: true }), stone: this.great[0].mesh.geometry });
     [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i - 1, 1, 0, 1) }, over = Object.assign({}, OVER, { side: THREE.DoubleSide });
       this.fields.push(f);

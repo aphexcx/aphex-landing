@@ -90,6 +90,9 @@ export class Aside {
     this.sheet.frustumCulled = false;
   }
 
+  /** What was drawn last: light times how much it covers, and that. */
+  get picture(): THREE.Texture { return this.drawn.texture; }
+
   /** One more thing in it. `light`: it only adds light, and hides nothing. */
   add(shape: THREE.BufferGeometry, vertex: string, fragment: string, own: { [name: string]: THREE.IUniform }, light = false): THREE.Mesh {
     const m = hintMaterial(ASIDE + vertex, ASIDE + fragment, Object.assign({ uAside: this.uAside }, own));
