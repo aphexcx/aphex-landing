@@ -1,7 +1,7 @@
 // Lattice: the station. A crystal built from twelve thousand solid Aphex logos, with a tunnel bored through it and one
 // big logo glowing at its heart.
 //
-// The story (story.ts): a few dark logos hang in space over a planet, and more click into place on every beat until
+// The story (story.ts): a few dark logos hang in space over Italy at night, and more click into place on every beat until
 // they are walls around us (intro); we fly down the tunnel, light running along its rails to the logo on every beat
 // (groove); we slip out between the logos and the whole crystal hangs in the dawn, turning, its thousand lamps blinking
 // (breakdown); the orbit gets lower and faster, all the lights run to the mouth, and we dive in (build); every logo
@@ -15,12 +15,17 @@
 // instanced calls: near ones with their edges cut, the rest plain. The camera always looks at the big logo, which
 // stands at the origin of the world: the crystal streams past both of them while we fly.
 //
+// The Earth below is the real one, from NASA's maps (live/lattice/): the lamps of its cities, its land in December, and
+// near us the streets of a town as an astronaut photographed them. The station comes in over the Alps, flies down over
+// Italy and hovers over Tuscany; the sun stands where it rises there on New Year's morning.
+//
 // Any chapter can follow any other: what a chapter wants of the camera and the light is a pure function of the story
 // (aim), and on a change what is shown keeps its place and speed and falls into it (the offsets in settle()).
 
 import * as THREE from 'three';
 import { LETTERS } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
+import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -48,6 +53,20 @@ const FRONT_REST = -(FRONT_BAND + FRONT_JIT + 2); // behind us: nothing in front
 const FRONT_K = 2.5;
 const DROP_FROM = 0.72;
 const HURL = 30;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The Earth below: real, as NASA's satellites measured it (live/lattice/, one flat map round one place)
+// ---------------------------------------------------------------------------------------------------------------
+/** The planet's radius and how far below the big logo its ground is; so a unit is EARTH / GLOBE kilometres. */
+const GLOBE = 2400, BELOW = 48, EARTH = 6371;
+/** The maps reach HALF km from their middle to each side. Up to CORE km distances on them are true, farther out drawn together, so that all we see is on them. */
+const HALF = 1536, CORE = 1000;
+/** The picture of a town's streets comes round again after this many km. */
+const STREETS = 56;
+/** The station's way over the ground: straight over the maps' middle on this course (the world's -z), from BEHIND km before it. */
+const COURSE = 145 * Math.PI / 180, BEHIND = 340;
+/** How fast it goes as a visit begins (km a beat), and how far it gets if the visit never ends: it goes ever slower, and stays over the map. */
+const PACE = 2.3, FAR = 470;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The logo as a solid
@@ -236,6 +255,9 @@ const BACK_VS = 'void main() { gl_Position = vec4(position.xy, 0.99999, 1.0); }'
 
 const SKY_FS = /* glsl */ `
 uniform float uPlanet;  // the light on the planet's edge
+uniform float uGird;    // how much we see the crystal from outside
+uniform sampler2D uLights, uLand, uStreets; // the Earth's lamps at night, its land in December, how a town's light falls into streets (1/8 on the average)
+uniform mat3 uEarth;    // from the station's directions to the maps': x east, y up, z south at their middle
 float n3(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   vec2 e = vec2(0.0, 1.0);
@@ -258,16 +280,24 @@ void main() {
   float px = 1.0 / (uRes.y * uFocal);
   vec3 col = haze(rd) * uAir.z * (1.0 - exp(-uAir.x * 110.0));
   float space = uAir.y;
+  // the planet far below: how near the ray passes by its middle, against its radius
+  const float PR = ${GLOBE.toFixed(1)};
+  vec3 pc = vec3(0.0, ${(-GLOBE - BELOW).toFixed(1)}, 0.0) - uCam;
+  float D = length(pc);
+  vec3 pd = pc / D;
+  float ca = dot(rd, pd);
+  float b = D * length(cross(rd, pd));       // closest approach
+  float over = ca > 0.0 ? b - PR : D - PR - ca * 200.0;   // height above the ground where it passes (looking up, away from it, ever more)
+  // the place on the maps under this pixel, and how fine they are read there: by how much it changes to the next pixel, and a
+  // little coarser, or the smallest lamps flicker as we fly (worked out for every pixel: inside the if it would not be defined)
+  float t = D * ca - sqrt(max(-over * (PR + b), 0.0));
+  vec3 g = uEarth * ((rd * t - pc) / PR);
+  float off = length(g.xz), km = atan(off, g.y) * ${EARTH.toFixed(1)};
+  km = min(km, ${CORE.toFixed(1)} + ${(HALF - CORE).toFixed(1)} * (1.0 - exp(-max(km - ${CORE.toFixed(1)}, 0.0) / ${(HALF - CORE).toFixed(1)})));
+  vec2 at = 0.5 + g.xz * (off > 1e-5 ? km / off : ${EARTH.toFixed(1)}) / ${(2 * HALF).toFixed(1)};
+  vec2 atX = 1.4 * dFdx(at), atY = 1.4 * dFdy(at);
   if (space > 0.001) {
     vec3 sky = vec3(0.0);
-    // the planet far below: how near the ray passes by its middle, against its radius
-    const float PR = 2400.0;
-    vec3 pc = vec3(0.0, -2448.0, 0.0) - uCam;
-    float D = length(pc);
-    vec3 pd = pc / D;
-    float ca = dot(rd, pd);
-    float b = D * length(cross(rd, pd));       // closest approach
-    float over = ca > 0.0 ? b - PR : D - PR - ca * 200.0;   // height above the ground where it passes (looking up, away from it, ever more)
     float az = max(dot(rd.xz / max(length(rd.xz), 1e-4), uSun.xz / max(length(uSun.xz), 1e-4)), 0.0);
     float dawn = 0.10 + 0.9 * pow(az, 3.0);
     float glare = max(dot(rd, uSun), 0.0);
@@ -280,23 +310,19 @@ void main() {
       sky += mix(uRimCol, uHeroCol, 0.35 * exp(-over / 9.0)) * (exp(-over / 5.0) * 0.55 + exp(-over / 34.0) * 0.10) * dawn * uPlanet;
       sky += uHeroCol * smoothstep(0.35, 0.8, space) * (pow(glare, 2600.0) * 3.0 + pow(glare, 160.0) * 0.12 + pow(glare, 14.0) * 0.045) * uPlanet;
     } else {
-      // its night side: dark ground, lamps along the coasts
-      float t = D * ca - sqrt(max(-over * (PR + b), 0.0));
-      vec3 g = uCam + rd * t;
+      // its night side: the land under the moon, and the lamps of its cities
       float lim = -over;                         // how far inside its edge
-      vec2 q = g.xz * 0.028 + vec2(uSeed * 0.1, uTravel * 0.004);
-      float land = n3(vec3(q * 0.35, 1.0)) * 0.65 + n3(vec3(q * 1.1, 4.0)) * 0.35;
-      float lamp = 0.0;
-      for (int k = 0; k < 2; k++) {
-        vec2 cq = q * (k == 0 ? 7.0 : 17.0) + float(k) * 3.7, ci = floor(cq);
-        float lh = hash21(ci), l2 = hash21(ci + 19.3);
-        vec2 cf = fract(cq) - 0.25 - 0.5 * vec2(lh, l2);
-        float fa = length(fwidth(cq));
-        lamp += mix(exp(-dot(cf, cf) * 60.0) * step(0.45, l2) * (0.3 + 1.2 * lh * lh), 0.03, smoothstep(0.25, 0.9, fa)) * (k == 0 ? 1.0 : 0.6);
-      }
-      float town = n3(vec3(q * 2.3, 9.0));
-      sky += mix(uHeroCol, uRimCol, 0.4) * lamp * smoothstep(0.50, 0.62, land) * smoothstep(0.35, 0.75, town) * 0.75 * (1.0 - exp(-lim / 8.0));
-      sky += uFogCol * (0.012 + 0.02 * land);
+      float land = textureGrad(uLand, at, atX, atY).r, lamp = textureGrad(uLights, at, atX, atY).r;
+      float clear = exp(-0.2 / max(dot(rd, pc - rd * t) / PR, 0.02));    // the air between: the flatter we look through it, the less comes through
+      lamp *= 8.0 * textureGrad(uStreets, at * ${(2 * HALF / STREETS).toFixed(4)}, atX * ${(2 * HALF / STREETS).toFixed(4)}, atY * ${(2 * HALF / STREETS).toFixed(4)}).r;
+      float about = textureGrad(uLights, at, 14.0 * atX, 14.0 * atY).r;  // the light in the air round a city
+      lamp = 1.35 * pow(lamp, 1.25) / (1.0 + 1.1 * lamp) + 0.13 * about;
+      // no city outshines the big logo: they go by its light; and through the crystal they come dimmer than beside it
+      lamp *= clear * (0.5 + 0.55 * uHero.y) * (1.0 - 0.5 * uGird * (1.0 - smoothstep(28.0, 46.0, length(cross(uCam, rd)))));
+      sky += mix(uRimCol, uHeroCol, 0.1 + 0.8 * smoothstep(0.04, 0.45, lamp)) * lamp;
+      sky += uFogCol * (0.012 + 0.014 * exp(-lim / 60.0)) + mix(uFogCol, vec3(dot(uFogCol, vec3(0.4, 0.5, 0.1))), 0.7) * 0.17 * land * clear;
+      float water = 1.0 - smoothstep(0.0, 0.03, textureGrad(uLand, at, 5.0 * atX, 5.0 * atY).r);
+      sky += mix(uRimCol, uHeroCol, 0.3) * water * pow(az, 7.0) * exp(-lim / 55.0) * 0.05 * uPlanet;   // the dawn on the sea
       sky += mix(uRimCol, uHeroCol, 0.3) * (exp(-lim / 3.0) * 0.5 + exp(-lim / 26.0) * 0.14) * dawn * uPlanet;
     }
     col += sky * space;
@@ -858,7 +884,10 @@ export class Lattice implements Scene {
   private envTarget = 0;
   private aspect = 16 / 9;
 
+  private aloft = 0;                            // beats this visit has lasted: how far the station has flown over the Earth
+
   // ---- what is drawn ----
+  private stock = new Stock('lattice');
   private u: Record<string, THREE.IUniform>;
   private near: Batch;
   private far: Batch;
@@ -889,7 +918,7 @@ export class Lattice implements Scene {
       uRimCol: { value: new C(0.5, 0.5, 0.5) }, uHeroCol: { value: new C(1, 1, 1) }, uFogCol: { value: new C(0.1, 0.1, 0.1) }, uFaceCol: { value: new C(0.1, 0.1, 0.1) },
       uSun: { value: new V3(-0.5, -0.16, -0.85).normalize() }, uEnvRot: { value: 0 },
       uGone: { value: new V4(FRONT_REST, FRONT_BAND, FRONT_JIT, 0) },
-      uSeed: { value: 0 }, uPlanet: { value: 1 }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uEchoes: { value: 1 }, uDay: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uEight: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
+      uSeed: { value: 0 }, uPlanet: { value: 1 }, uLights: { value: this.stock.picture('lights.webp', { colour: true }) }, uLand: { value: this.stock.picture('land.webp', { colour: true }) }, uStreets: { value: this.stock.picture('streets.webp', { colour: true, repeat: true }) }, uEarth: { value: new THREE.Matrix3() }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uEchoes: { value: 1 }, uDay: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uEight: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
       uSheet: { value: new THREE.Vector2(0, 0) }, uGlow: { value: new V4() }, uDust: { value: new V3() }, uBang: { value: 0 },
     }, U) as Record<string, THREE.IUniform>;
     this.plant();
@@ -983,6 +1012,9 @@ export class Lattice implements Scene {
       this.seat[i * 3 + 2] = row;
     }
   }
+
+  /** Every file the scene is made of (Scene.load). */
+  load(): Promise<void> { return this.stock.load(); }
 
   enter(): void {
     this.seedLook = Math.floor(Math.random() * LOOKS.length);
@@ -1128,7 +1160,7 @@ export class Lattice implements Scene {
     // The first frame of a visit, also of one that comes without enter(): nothing of the last visit is left
     if (t < this.lastT - 1e-3 || (s.entered && s.from === null)) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.envRot = this.envTarget = 0; this.hush = 1; this.belt = 0; this.bars = count / 4; }
+    if (this.fresh) { this.envRot = this.envTarget = 0; this.hush = 1; this.belt = 0; this.bars = count / 4; this.aloft = 0; }
 
     // ---- the look of the tunnel: another one each phrase, over a couple of beats ----
     const variant = Math.floor(finite(f.variant, 0));
@@ -1156,6 +1188,7 @@ export class Lattice implements Scene {
     const v = this.now;
     const dark = T.chapter === 'build' ? ss(0, 1.2, T.toDrop) : 1;
     this.belt += db * v[K.BELT];
+    this.aloft += db;
     const parts = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;   // on their way to any formation, too
     this.part = this.fresh ? parts : this.part < parts ? Math.min(parts, this.part + db / 1.5) : Math.max(parts, this.part - db / 1.5);
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
@@ -1182,6 +1215,7 @@ export class Lattice implements Scene {
     const hurl = slam ? gone * gone : 0;
 
     this.film(v, kick, HURL * hurl);
+    this.overEarth();
     this.paint(f, v, { count, phase, kick, inten, gone, front, dt, onKick: !!(a && a.onKick) });
     this.place(v, { db, beats, count, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
     this.fresh = false;
@@ -1221,6 +1255,13 @@ export class Lattice implements Scene {
     this.u.uCam.value.set(e.x, e.y, e.z);
     this.u.uCamM.value.set(e.r.x, e.u.x, -e.f.x, e.r.y, e.u.y, -e.f.y, e.r.z, e.u.z, -e.f.z);
     this.u.uFocal.value = foc;
+  }
+
+  /** The Earth turns away under the station: from the world's directions (-z is where it flies) to the maps' own. */
+  private overEarth(): void {
+    const a = (FAR * (1 - Math.exp(-this.aloft * PACE / FAR)) - BEHIND) / EARTH, ca = Math.cos(a), sa = Math.sin(a), e = Math.sin(COURSE), s = -Math.cos(COURSE);
+    // its right, up and back, each as east, up, south at the maps' middle
+    this.u.uEarth.value.set(-s, e * sa, -e * ca, 0, ca, sa, e, s * sa, -s * ca);
   }
 
   /** Everything the shaders ask for: the air, the colours, the big logo's light. */

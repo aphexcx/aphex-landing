@@ -594,6 +594,37 @@ for (const bpm of [120, 174]) {
 
 // ---- what it is made of ---------------------------------------------------------------------------------------------
 
+test('Lattice: the station comes in over the Alps, flies on over Italy, and never leaves its maps, however long a visit lasts', function () {
+  const s = fresh(), M = new THREE.Matrix3(), up = new THREE.Vector3(); 
+  const KM = 6371, HALF = 1536, CORE = 1000;                                 // the Earth, the maps' reach and how far they are true (km)
+  const sit = function (): { east: number; south: number } {                 // the ground right under the station, from the maps' middle
+    M.copy(uniforms(s).uEarth.value as THREE.Matrix3);
+    assert.ok(Math.abs(M.determinant() - 1) < 1e-9 && M.clone().multiply(M.clone().transpose()).elements.every((x, i) => Math.abs(x - (i % 4 ? 0 : 1)) < 1e-9), 'a turn, nothing else');
+    up.set(0, 1, 0).applyMatrix3(M);
+    const off = Math.hypot(up.x, up.z), a = Math.atan2(off, up.y) * KM / Math.max(off, 1e-12);
+    return { east: up.x * a, south: up.z * a };
+  };
+  const held: Track = [['intro', 128], ['groove', 192], ['breakdown', 160], ['build', 64], ['drop', 16], ['peak', 1e6]];
+  let was = -Infinity, step = Infinity, lastBeat = 0;
+  for (const [until, dt] of [[128, 1 / 10], [320, 1 / 10], [560, 1 / 10], [6000, 0.25]]) for (let b = lastBeat; b < until; b += dt * BPM / 60) {
+    s.update(at(held, b, {}, dt)); lastBeat = b;
+    const w = sit(), way = w.east * Math.sin(145 * Math.PI / 180) - w.south * Math.cos(145 * Math.PI / 180);
+    if (was > -Infinity) {
+      assert.ok(way > was - 1e-6, 'it flies on, at beat ' + b);
+      if (dt < 0.2) { assert.ok(way - was <= step + 1e-6, 'and never faster, at beat ' + b); step = way - was; }
+    }
+    was = way;
+    // the farthest ground the highest camera sees: over the station's own place, out where it circles the crystal, and on to the horizon
+    const far = Math.hypot(w.east, w.south) + (152 + Math.sqrt(2 * 2400 * 115)) * KM / 2400;
+    const drawn = far < CORE ? far : CORE + (HALF - CORE) * (1 - Math.exp(-(far - CORE) / (HALF - CORE)));
+    assert.ok(drawn < HALF - 5, 'the horizon is on the maps, at beat ' + b + ': ' + drawn.toFixed(0));
+  }
+  assert.ok(was > 60 && was < 180, 'it hovers over Tuscany in the end, and the peak looks down the whole of Italy: ' + was.toFixed(0) + ' km past the middle of the maps');
+  s.enter(); s.update(at(held, 0));
+  const w = sit();
+  assert.ok(w.south < -200 && w.east < -100, 'and the next visit comes in over the Alps again: ' + w.east.toFixed(0) + ' km east, ' + w.south.toFixed(0) + ' south of the middle');
+});
+
 test('Lattice: the logo is a closed solid whose faces look outward', function () {
   for (const bevel of [0, 0.012, 0.022]) {
     const g = slab(bevel);
