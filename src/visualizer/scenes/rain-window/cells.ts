@@ -61,9 +61,9 @@ export function pulses(n: number): number[] {
   const h = function (k: number): number { return hash(n * 1.7 + k * 3.1); }, first = 0.62 + 0.38 * h(1), second = h(2) < 0.5 ? 1 : 0.55 + 0.3 * h(3), out = [0, 0];
   let t = 0;
   const to = function (by: number, light: number): void { out.push(t += by, light); };
-  to(0.066 + 0.02 * h(4), first); to(0.08 + 0.06 * h(5), first * (0.45 + 0.2 * h(6)));
+  to(0.066 + 0.02 * h(4), first); to(0.08 + 0.06 * h(5), first * (0.52 + 0.2 * h(6)));
   to(0.066 + 0.02 * h(7), second);
-  if (h(8) > 0.45) { to(0.10 + 0.05 * h(9), second * (0.35 + 0.2 * h(10))); to(0.07, second * (0.55 + 0.15 * h(11))); }
+  if (h(8) > 0.45) { to(0.10 + 0.05 * h(9), second * (0.42 + 0.2 * h(10))); to(0.07, second * (0.55 + 0.15 * h(11))); }
   to(0.20 + 0.10 * h(12), 0);
   return out;
 }
@@ -81,13 +81,13 @@ export function pulseAt(p: readonly number[], t: number): number {
 export function litFor(s: Readonly<Story>, beat: number, off: boolean, up: boolean): number {
   const p = c01(s.p), n = beat * 2 + (off ? 1 : 0), mood = hash(Math.floor(beat / 4) * 2.3 + 7), of = mood < 0.25 ? 0.45 : mood > 0.68 ? 1.45 : 1;
   let on = 0, half = 0, more = 0;                          // the chance on the beat, on its half, and that it is two of them
-  if (s.chapter === 'intro') { on = up ? 0.85 : 0.45; half = up ? 0.24 : 0.08; more = up ? 0.25 : 0; }
+  if (s.chapter === 'intro') { on = up ? 0.85 : 0.45; half = up ? 0.16 : 0.08; more = up ? 0.14 : 0; }
   else if (s.drops >= FINALE) {
     if (!up) return 0;
     if (s.chapter === 'breakdown') on = 0.14;
     else if (s.chapter === 'build') { on = lerp(0.14, 0.6, p); half = 0.3 * p * p; more = 0.3 * p; }
     else if (s.chapter === 'outro') { on = lerp(0.55, 0.06, p); half = 0.2 * (1 - p) * (1 - p); }
-    else { const w = s.chapter === 'peak' ? s.source === 'decks' ? p : c01(s.beatsIn / 96) : 0; on = lerp(0.52, 0.82, w); half = lerp(0.2, 0.44, w); more = lerp(0.22, 0.42, w); }
+    else { const w = s.chapter === 'peak' ? s.source === 'decks' ? p : c01(s.beatsIn / 96) : 0; on = lerp(0.58, 0.90, w); half = lerp(0.22, 0.50, w); more = lerp(0.24, 0.50, w); }
   } else if (s.drops < 1 && s.chapter === 'groove') on = lerp(0.42, 0.16, ease(p));
   else if (s.drops === 1 && (s.chapter === 'drop' || s.chapter === 'peak')) return !off && hash(beat * 2.9 + 1) < 0.42 ? 1 : 0;   // (the storm after the first drop)
   if (hash(n * 0.731 + s.drops * 5.3) >= (off ? half : on) * of) return 0;
@@ -102,9 +102,9 @@ export function crawlsFor(s: Readonly<Story>, beat: number): boolean {
 }
 
 /** The most light there is of them all at once: each counts by how much of the picture it takes. */
-export const SHINE = 0.30;
+export const SHINE = 0.24;
 /** How much of the picture a cell takes, about: nearer and wider ones more, never more than a part. */
-function shareOf(wide: number, off: number): number { return Math.min(0.5, 0.8 * wide * wide / Math.max(1, off * off)); }
+function shareOf(wide: number, off: number): number { return Math.min(0.5, 1.6 * wide * wide / Math.max(1, off * off)); }
 
 /** What it needs to know in a frame. */
 export interface Sees {
@@ -190,7 +190,7 @@ export class Cells implements Part {
     if (a.onBeat) this.half = false; else if (off) this.half = true;
     if (!o.still && (a.onBeat || off)) {
       if (up && a.onBeat && !this.crawls && crawlsFor(s, a.beatIndex)) this.strike(o);
-      else { const n = litFor(s, a.beatIndex, off, up); for (let i = 0; i < n; i++) this.light(o, i === 0 ? 0 : 0.07 + 0.13 * hash(this.count * 1.3)); }
+      else { const n = Math.max(litFor(s, a.beatIndex, off, up), up && s.drops >= FINALE && (s.chapter === 'peak' || s.chapter === 'drop') && this.since > 90 / a.bpm ? 1 : 0); for (let i = 0; i < n; i++) this.light(o, i === 0 ? 0 : 0.07 + 0.13 * hash(this.count * 1.3)); }
     }
     this.show(o.head);
   }
@@ -205,10 +205,10 @@ export class Cells implements Part {
       this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.55 : 0.42) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
-    // near by as we pass (from one side), in a tower ahead, or far off behind them: of eight places the one that is best for that
+    // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that
     const kind = h(5) < 0.24 ? 0 : h(5) < 0.62 ? 1 : 2, ahead = o.fast * 0.25;   // (where we are in the middle of it)
     let best = -99, bx = 0, by = 0, bz = 0;
-    for (let k = 0; k < 8; k++) {
+    for (let k = 0; k < 14; k++) {
       const r = function (j: number): number { return hash(n * 3.3 + k * 7.1 + j * 1.9); }, side = r(1) < 0.5 ? -1 : 1;
       const z = kind === 0 ? 1.6 + 2.2 * r(2) : kind === 1 ? 4.5 + 4.0 * r(2) : 9 + 4.5 * r(2), qx = side * (kind === 0 ? 1.0 + 0.5 * r(3) : 0.10 + 0.85 * r(3)), y = kind === 0 ? -0.8 + 2.4 * r(4) : z * (-0.30 + 0.62 * r(4)), x = qx * z;
       const fit = this.fits(o, kind, x, y, z + ahead) - (Math.abs(qx - o.word.x) < o.word.z + 0.05 && Math.abs(y / z - o.word.y) < 0.28 * o.word.z + 0.04 ? 0.7 : 0)
@@ -217,7 +217,7 @@ export class Cells implements Part {
     }
     this.lastAt = [bx / bz, by / bz, this.lastAt[0], this.lastAt[1]];
     TO.set(bx, by, -bz); inStorm(TO, o.head);
-    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (kind === 0 ? 0.8 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
+    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (kind === 0 || o.story.chapter === 'intro' ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
   }
   private put(n: number, at: THREE.Vector3, sky: boolean, wide: number, light: number, behind: number, wait: number): void {
     const off = at.length();
@@ -227,7 +227,7 @@ export class Cells implements Part {
     if (light < 0.12) return;
     this.all.push({ at, sky, wide, light, behind, age: -wait, pulse: pulses(n) }); this.since = 0;
   }
-  /** How good a place is, z units ahead of us: 0 (near by) beside a tower, 1 inside one, 2 behind one that hides it. */
+  /** How good a place is, z units ahead of us: 0 (near by) beside a tower, 1 inside one that we see, 2 right over the heads of those before it. */
   private fits(o: Sees, kind: number, x: number, y: number, z: number): number {
     const over = (k: number): number => {                  // how much tower there is over the way to it, k of the way there
       TO.set(x * k, 0, -z * k); inStorm(TO, o.head);
@@ -235,16 +235,18 @@ export class Cells implements Part {
       return towerAt(o.place.x + TO.x, o.place.z + TO.z) - (4.3 + 0.8 * Math.sin((o.way + z * k) * 0.47 + 1)) * Math.exp(-lane * lane * 0.42) - o.place.y - y * k;
     };
     const here = over(1);
-    if (kind === 0) return 1 - Math.min(1, Math.abs(here - 0.2) * 0.6);
-    if (kind === 1) return (1 - Math.min(1, Math.abs(here - 0.9) * 0.6)) + 0.5 * c01(0.6 - over(0.7));
-    return 0.8 * c01(over(0.55) + 0.6) + 0.4 * c01(0.8 - here);
+    let hid = -9;                                          // (the highest of the towers before it)
+    for (let k = 0.25; k < (kind === 1 ? 0.8 : 0.9); k += 0.13) hid = Math.max(hid, over(k));
+    if (kind === 0) return 1 - Math.min(1, Math.abs(here - 0.1) * 0.6) - 0.5 * c01(hid);
+    if (kind === 1) return 1 - Math.min(1, Math.abs(here - 0.8) * 0.7) - 1.2 * c01(hid + 0.4);
+    return 1 - Math.min(1.5, Math.abs(hid + 0.45) * 0.9);
   }
 
   /** A bolt from one tower to another: a broken line, its arms, and the light it has in the clouds at both its ends. */
   private strike(o: Sees): void {
     const n = ++this.count, h = function (k: number): number { return hash(n * 1.91 + k * 4.7); }, intro = o.story.chapter === 'intro';
     // (in the flight behind the word and over it, so that it crosses no letter)
-    const z = (intro ? 4.6 : 7.2) + 2.8 * h(1), long = (0.30 + 0.20 * h(2)) * z, side = h(3) < 0.5 ? -1 : 1, x = side * z * (0.15 + 0.32 * h(4)), y = z * ((intro ? 0.10 : 0.24) + 0.14 * h(5)), tilt = (h(6) - 0.4) * 0.6;
+    const z = (intro ? 4.6 : 7.2) + 2.8 * h(1), long = (0.30 + 0.20 * h(2)) * z, side = h(3) < 0.5 ? -1 : 1, x = side * z * (0.15 + 0.32 * h(4)), y = z * ((intro ? 0.10 : 0.29) + 0.12 * h(5)), tilt = (h(6) - 0.45) * 0.5;
     const a = [-long * side, -long * tilt, 0.5 * long * (h(7) - 0.5)], b = [long * side, long * tilt, -0.5 * long * (h(7) - 0.5)];
     const from = this.segs.getAttribute('aFrom') as THREE.InstancedBufferAttribute, to = this.segs.getAttribute('aTo') as THREE.InstancedBufferAttribute, how = this.segs.getAttribute('aHow') as THREE.InstancedBufferAttribute;
     let m = 0;
