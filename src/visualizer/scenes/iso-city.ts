@@ -2065,7 +2065,7 @@ export class IsoCity implements Scene {
       C.v += (vT - C.v) * (1 - Math.exp(-beats * (D ? 9 : 2)));
       C.x = Math.min(OUT + 0.1, C.x + C.v * beats);
     }
-    u.uBank.value.set(C.x, L.sy, zoom, this.aspect);
+    u.uBank.value.set(C.x, L.sy + 1.3 * ease(fallen), zoom, this.aspect); // (as the city goes or comes they are drawn up on their threads, or let down)
     u.uBankH.value = 10.6 + 9 * Math.min(1, L.tall * 1.6); // (over the plane)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----

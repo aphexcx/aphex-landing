@@ -198,6 +198,16 @@ for (const [what, at, to] of CUES) test('Iso City, on the decks: a cue ' + what 
   assert.deepEqual(jumps(run), []);
   if (to !== U.from + 24) assert.ok(range(run.slice(cued), to + 8, to + 13)[0] > 0.7, 'and it is there again within two bars: ' + range(run.slice(cued), to + 8, to + 13));
 });
+test('Iso City: the clouds go with the city: up on their threads and out of the picture as it sinks, and down again', function () {
+  const s = new IsoCity(), at: number[] = []; let n = 0;
+  play(s, 'isocity', A, G.from + 24, G.from + 34, null, function () { n++; at.push(s.u.uBank.value.y); });
+  assert.ok(n > 100 && Math.abs(s.u.uBank.value.x) < 0.4, 'they hang in the picture: ' + s.u.uBank.value.x);
+  const f = { audio: { time: 99, dt: 1 / 60, bpm: 138, beatPos: 90, beatPhase: 0, beatIndex: 90, barPhase: 0.5, beat: 0, kick: 0, bass: 0, mid: 0, high: 0, level: 0, intensity: 0.6, dropFlash: 0 }, t: 99, beats: 90, travel: 90, dt: 1 / 60, variant: 1,
+    colors: { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0, 0.5, 1), c: new THREE.Color(0, 0, 1) }, moment: 'phrase', own: true, moveBeats: 6, exit: 0, arrive: 1, story: { chapter: 'groove', p: 0.5, beatsIn: 34, beatsLeft: 30, toDrop: null, drops: 0, vocal: 0, source: 'decks', entered: false, from: 'intro' } };
+  let last = at[at.length - 1];
+  for (let i = 0; i <= 150; i++) { s.update(Object.assign({}, f, { exit: i / 150 }) as unknown as Frame); const y = s.u.uBank.value.y; assert.ok(y - last > -0.02 && y - last < 0.03, 'up and never in a jump: ' + (y - last)); last = y; }
+  assert.ok(last > 1.2, 'out over the top edge: ' + last);
+});
 test('Iso City: a bank of clouds sets out only where it is out of the picture before the chapter ends', function () {
   for (const ch of ['intro', 'groove', 'breakdown', 'build', 'drop', 'peak', 'outro'] as const) for (let len = 8; len <= 300; len += 4) for (let b = 0; b <= len; b += 0.5) {
     const x = bankFor({ chapter: ch, beatsIn: b, beatsLeft: len - b });
