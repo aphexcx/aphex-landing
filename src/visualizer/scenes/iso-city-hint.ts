@@ -121,8 +121,9 @@ void main() {
 const MAN_FS = ISO + LIGHT + /* glsl */ `
 varying vec3 vC;
 void main() {
-  vec3 n = unit(vN), floor_ = mix(hue(uHintB), hue(uHintA), 0.4) * (0.55 + 0.75 * exp(-3.0 * uHintPhase));
-  gl_FragColor = vec4(shone(vC * 1.5 + 0.02, n, 0.06) + (vC * 1.3 + 0.05) * floor_ * (0.75 - 0.55 * n.y), 1.0);   // (the floor lights them from below)
+  // (at a figure's very edge the colour its corners hand over can fall under nothing: one such pixel darkens the picture about it)
+  vec3 n = unit(vN), cloth = max(vC, 0.0), floor_ = mix(hue(uHintB), hue(uHintA), 0.4) * (0.55 + 0.75 * exp(-3.0 * uHintPhase));
+  gl_FragColor = vec4(shone(cloth * 1.5 + 0.02, n, 0.06) + (cloth * 1.3 + 0.05) * floor_ * (0.75 - 0.55 * n.y), 1.0);   // (the floor lights them from below)
 }`;
 
 /** What of the scene's the hint is made of: its toys and three of its people (there once the files are in), its pictures, and its shaders' way with a figure and with the propellers. */
