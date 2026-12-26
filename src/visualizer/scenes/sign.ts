@@ -1852,17 +1852,17 @@ function furGeometry(fds: FurData[], seg: number): THREE.InstancedBufferGeometry
   return g;
 }
 
-/** The locks rooted within `reach` (m) of the bar's left end: for the scene's hint, which shows no more of the sign. */
-function furOfEnd(fds: FurData[], reach: number): THREE.InstancedBufferGeometry {
+/** The fur of the pole, and of the bar within `reach` (m) of its left end: for the scene's hint, which shows no more of the sign. */
+function furFor(fds: FurData[], reach: number): THREE.InstancedBufferGeometry {
   return furGeometry(fds.map(function (fd) {
     const near: FurData = { root: [], dir: [], p: [], q: [] };
     for (let i = 0; i < fd.p.length / 4; i++) {
-      if (fd.root[i * 3] > -BAR_X + reach || fd.q[i * 4 + 1] > 0) continue;       // (nor the long ones, the pole's)
+      if (fd.root[i * 3] > -BAR_X + reach) continue;
       near.root.push(...fd.root.slice(i * 3, i * 3 + 3)); near.dir.push(...fd.dir.slice(i * 3, i * 3 + 3));
       near.p.push(...fd.p.slice(i * 4, i * 4 + 4)); near.q.push(...fd.q.slice(i * 4, i * 4 + 4));
     }
     return near;
-  }), 12);
+  }), 10);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -2657,7 +2657,7 @@ export class Sign extends Base {
     // ---- other people's totems, and the big wheel ----
     this.totems = new Totems(this.stock, CELL, FIELD_GLSL, PEOPLE_GLSL, PEOPLE_FS, LAMP_FS, mat);
     this.totems.meshes.forEach((x) => this.world.add(x));
-    this.hint = new SignHint(GEOM, furOfEnd(locks, 0.52), this.totems.duck, this.totems.gnome, this.totems.pictures);
+    this.hint = new SignHint(GEOM, furFor(locks, 0.86), this.totems.duck, this.totems.gnome, this.totems.pictures);
     this.wheel = new Wheel(this.stock, FIELD_GLSL, LAMP_FS, mat);
     this.wheel.meshes.forEach((x) => this.world.add(x));
 

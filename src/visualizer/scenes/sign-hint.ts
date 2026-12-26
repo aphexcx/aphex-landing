@@ -1,5 +1,5 @@
 // Sign's hint over another scene (Scene.hint, hints.ts): the festival is about to come. At the upper right one end of the
-// furry sign itself pushes into the picture, its dots a meter that dances to its own track (never a word); at the lower left
+// furry sign itself leans into the picture on its furry pole, its dots a meter that dances to its own track (never a word); at the lower left
 // two of the totems come up from below, the rubber duck and the garden gnome, each on its pole in a string of lamps. All of
 // them are pumped on the beat of their own track. As it leaves they are carried off the way they came.
 
@@ -8,11 +8,11 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, FAR, Inset, landing, LENS, ON_SCREEN, PARTS, quads } from './hint-parts';
 
 /** The sign's measures (GEOM, sign.ts), in metres. */
-interface Bar { BAR_X: number; BAR_Y: number; BAR_BACK: number; WIN_X: number; WIN_Y: number; PITCH: number; ROW_PITCH: number }
+interface Bar { BAR_X: number; BAR_Y: number; BAR_BACK: number; WIN_X: number; WIN_Y: number; PITCH: number; ROW_PITCH: number; POLE_Z: number; POLE_R: number; POLE_TOP: number }
 /** A metre of the sign, and of a totem, in heights of the picture; how sharp they are drawn (pixels a height). */
-const SIGN = 0.60, TOTEM = 0.245, SHARP = 1300;
+const SIGN = 0.46, TOTEM = 0.245, SHARP = 1300;
 /** Half the parts of the screen that the sign and the totems are drawn in. */
-const CORNER_W = 0.34, CORNER_H = 0.235, CROWD_W = 0.26, CROWD_H = 0.20;
+const CORNER_W = 0.235, CORNER_H = 0.295, CROWD_W = 0.26, CROWD_H = 0.20;
 const LAMPS = 38;       // on a totem's string: up the pole, then round the thing
 
 /** What a solid thing is lit by: the picture behind it, a little light of its own from above, and the glow of what stands by it. */
@@ -49,13 +49,14 @@ void main() {
   // how deep in the pile it is, and which way is out of it
   vec3 q = abs(P - vec3(0.0, 0.0, ${(b.BAR_BACK / 2).toFixed(4)})) - vec3(${b.BAR_X.toFixed(4)}, ${b.BAR_Y.toFixed(4)}, ${(-b.BAR_BACK / 2).toFixed(4)});
   vec3 away = max(q, 0.0) * sign(P - vec3(0.0, 0.0, ${(b.BAR_BACK / 2).toFixed(4)})); float deep = 1.0 - clamp(length(away) / 0.09, 0.0, 1.0);
-  vec4 w = modelMatrix * vec4(P, 1.0); vec3 n = mat3(modelMatrix) * unit(away + vec3(0.0, 0.0, 0.012)), t = unit(mat3(modelMatrix) * T);
+  if (aQ.y > 0.5) { away = vec3(P.x, 0.0, P.z - ${b.POLE_Z.toFixed(4)}); deep = 1.0 - clamp((length(away) - ${b.POLE_R.toFixed(4)}) / 0.09, 0.0, 1.0); }     // the pole's
+  vec4 w =modelMatrix * vec4(P, 1.0); vec3 n = mat3(modelMatrix) * unit(away + vec3(0.0, 0.0, 0.012)), t = unit(mat3(modelMatrix) * T);
   float shade = exp(-1.7 * deep), alb = (0.55 + 0.45 * fract(aP.y * 7.13)) * (aQ.w > 0.5 ? 0.7 : 1.0) * mix(0.28, 1.0, smoothstep(0.0, 0.8, s));
   // the dots' light on the nearest of it, and what the pile carries on, deep and soft
   vec3 to = P - vec3(max(P.x, ${(-b.WIN_X).toFixed(4)}), clamp(P.y, ${(-b.WIN_Y).toFixed(4)}, ${b.WIN_Y.toFixed(4)}), 0.0); float d = length(to);
   vec3 glow = uDots * ((0.75 / (1.0 + d * d * 380.0)) + 0.30 * exp(-d * 18.0)) * clamp(1.0 + P.z / 0.06, 0.15, 1.0);
   float hair = sqrt(max(1.0 - sq(dot(t, vec3(0.37, 0.56, 0.74))), 0.0));
-  vCol = (lit(w.xyz, n, vec3(0.0)) * (0.35 + 0.75 * hair) * (0.25 + 0.95 * shade) + glow) * alb;
+  vCol = (lit(w.xyz, n, vec3(0.0)) * (0.35 + 0.75 * hair) * (0.25 + 0.95 * shade) + glow) * alb * (1.0 - 0.38 * smoothstep(0.35, 1.3, lum(min(behind(onScreen(w.xyz), 5.0), 2.0))));     // (white over white is seen as a dark edge)
   float wide = aP.w * (1.0 - 0.6 * s * s) * uSwing.z, seen = max(wide, 1.1);
   vec4 mv = viewMatrix * w;
   mv.xy += unit(vec2(t.y, -t.x)) * position.y * 0.5 * seen / ${SHARP.toFixed(1)};
@@ -81,7 +82,7 @@ void main() {
   // seven rows of dots on dark strips; each column's height is one band's, the lowest at this end of the sign
   float cols = ${(2 * b.WIN_X / b.PITCH).toFixed(1)}, ry = ${(b.ROW_PITCH / b.PITCH).toFixed(4)};
   vec2 g = vec2(vUv.x * cols, vUv.y * 7.0), cell = floor(g), f = (g - cell - 0.5) * vec2(1.0, ry);
-  float px = max(fwidth(g.x), 1e-4), x = cell.x / 26.0, two = floor(cell.x * 0.5);
+  float px = max(fwidth(g.x), 1e-4), x = cell.x / 44.0, two = floor(cell.x * 0.5);
   float band = mix(mix(uMeter.x, uMeter.y, smoothstep(0.15, 0.55, x)), uMeter.z, smoothstep(0.55, 1.0, x));
   float high = (0.12 + 0.88 * vnoise(vec2(two * 3.7, uHintBeats * 2.0))) * band * (1.0 + 0.30 * uMeter.w) * 6.6 + 0.7;
   float on = smoothstep(cell.y, cell.y + 0.8, high), r = length(f);
@@ -100,7 +101,7 @@ uniform sampler2D uThing, uThingN;
 uniform vec4 uGlow;       // the light of its own lamps on it, and how it is pumped
 varying vec2 vUv; varying vec3 vN, vW;
 void main() {
-  vec3 alb = texture2D(uThing, vUv).rgb, N = unit(vN);
+  vec3 alb = texture2D(uThing, vUv).rgb, N = unit(vN); alb = mix(vec3(lum(alb)), alb, 0.82);
   // its picture's bumps, from how the place and the picture run over the screen
   vec2 b = (texture2D(uThingN, vUv).rg - 0.5) * 2.0;
   vec3 px = dFdx(vW), py = dFdy(vW), r1 = cross(py, N), r2 = cross(N, px); vec2 qx = dFdx(vUv), qy = dFdy(vUv);
@@ -109,7 +110,7 @@ void main() {
   vec3 show = min(behind(onScreen(vW), 5.0), 1.6), L = lit(vW, N, uGlow.rgb * (0.75 - 0.25 * N.y));
   float rim = clamp(1.0 - N.z, 0.0, 1.0); rim *= rim * rim;
   float shine = max(dot(N, unit(vec3(0.20, 0.55, 0.81))), 0.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-  gl_FragColor = vec4(alb * L * 1.9 + (show * 0.5 + uGlow.rgb * 0.6) * rim + (0.05 + show * 0.12) * shine * shine, 1.0);
+  gl_FragColor = vec4(alb * L * 1.65 + (show * 0.5 + uGlow.rgb * 0.6) * rim + (0.05 + show * 0.12) * shine * shine, 1.0);
 }`;
 const POLE_FS = LIT + /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vW;
@@ -123,7 +124,7 @@ void main() {
   vec3 p = vec3(cos(turn) * r, a < 0.42 ? mix(-0.62, -0.02, a / 0.42) : k * uString.x * 1.03, sin(turn) * r);
   // light runs up the string, a wave in every two beats
   float w = 0.5 + 0.5 * cos(6.2831853 * (a * 2.0 - uHintBeats * 0.5 + uString.z * 0.37));
-  vCol = mix(hue(uHintA), hue(uHintB), step(0.5, fract(float(gl_InstanceID) * 0.5))) * (0.45 + 1.8 * w * w);
+  vCol = mix(hue(uHintA), hue(uHintB), step(0.5, fract(float(gl_InstanceID) * 0.5))) * (0.45 + 1.8 * w * w) * (k > 0.35 && sin(turn) > 0.2 ? 0.0 : 1.0);     // (none hangs before a face)
   vP = position.xy * 3.2;
   vec4 mv = viewMatrix * (modelMatrix * vec4(p, 1.0));
   mv.xy += vP * 0.0033;
@@ -153,8 +154,8 @@ export class SignHint implements Hint {
   private loud = 0;         // how hard they pump: as its track is heard
   private kick = 0;
 
-  /** `fur`: the locks of the bar's left end. The things and their pictures are there once the scene is loaded. */
-  constructor(private bar: Bar, fur: THREE.InstancedBufferGeometry, duck: THREE.BufferGeometry, gnome: THREE.BufferGeometry, pictures: { [name: string]: THREE.IUniform }) {
+  /** `fur`: the pole's locks and those of most of the bar. The things and their pictures are there once the scene is loaded. */
+  constructor(bar: Bar, fur: THREE.InstancedBufferGeometry, duck: THREE.BufferGeometry, gnome: THREE.BufferGeometry, pictures: { [name: string]: THREE.IUniform }) {
     const c = this.corner, u = { uDots: this.uDots, uMeter: this.uMeter };
     const face = c.add(new THREE.PlaneGeometry(2 * bar.WIN_X, 2 * bar.WIN_Y), PLAIN_VS, dotsFS(bar), u);
     face.position.z = 0.0006;
@@ -162,7 +163,9 @@ export class SignHint implements Hint {
     body.position.z = bar.BAR_BACK / 2;
     const coat = c.add(fur, furVS(bar), FUR_FS, { uSwing: this.uSwing, uDots: this.uDots }), m = coat.material as THREE.ShaderMaterial;
     m.alphaToCoverage = true; m.side = THREE.DoubleSide;
-    this.sign.add(face, body, coat);
+    const post = c.add(new THREE.CylinderGeometry(0.9 * bar.POLE_R, 0.9 * bar.POLE_R, bar.POLE_TOP + 2, 12, 1, true), PLAIN_VS, POLE_FS, {});
+    post.position.set(0, (bar.POLE_TOP - 2) / 2, bar.POLE_Z);
+    this.sign.add(face, body, coat, post);
     this.upper.add(this.sign);
     c.scene.add(this.upper);
     this.crowd.scene.add(this.lower);
@@ -191,12 +194,12 @@ export class SignHint implements Hint {
     const hard = 0.25 + 0.75 * this.loud, C = h.colors, turn = 2 * Math.PI * o.beatPos;
     const bob = pumped(o.beatPhase), late = pumped((o.beatPhase + 0.86) % 1);      // (the fur's tips are a seventh of a beat behind)
 
-    // the sign: in from beyond the right edge, held a little aslant
+    // the sign: in from beyond the right edge, held aslant, so that its pole runs out of the picture there
     const come = landing(h.level * 1.05), lean = Math.sin(turn / 8), seen = clamp01(h.level / 0.06);
-    const k = this.upper.position.set(wide - 0.17 + 0.45 * (1 - come), 0.315 + 0.03 * (1 - come), -FAR);
+    const k = this.upper.position.set(wide - 0.105 + 0.45 * (1 - come), 0.365 + 0.03 * (1 - come), -FAR);
     this.sign.scale.setScalar(SIGN);
-    this.sign.rotation.set(0.10, 0.34 + 0.03 * lean, -0.17 + 0.035 * lean, 'ZYX');
-    this.sign.position.set(-0.10, 0.016 * hard * (bob - 0.5), 0).add(this.at.set(this.bar.BAR_X, 0, 0).applyEuler(this.sign.rotation).multiplyScalar(SIGN));
+    this.sign.rotation.set(0.10, 0.22 + 0.03 * lean, 0.36 + 0.03 * lean, 'ZYX');
+    this.sign.position.y = 0.014 * hard * (bob - 0.5);
     this.uSwing.value.x = -0.035 * Math.cos(turn / 8); this.uSwing.value.y = 0.085 * hard * (late - bob);
     // its dots: the light of the show on the screen, nearly white
     const top = Math.max(C.a.r, C.a.g, C.a.b, 0.05);
@@ -208,13 +211,12 @@ export class SignHint implements Hint {
     this.uGlow.value.set(C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b, 0).multiplyScalar(0.13 / Math.max(0.3, C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b));
     this.totems.forEach((t, i) => {
       const up = landing(clamp01(h.level * 1.5 - 0.42 * i)), b = pumped((o.beatPhase + (i ? 0.93 : 0)) % 1), sway = Math.sin(turn / 8 + 0.6 + i * 2.1);
-      t.all.position.set(i ? 0.115 : -0.095, (i ? -0.105 : -0.055) - 0.40 * (1 - up) + 0.020 * hard * (b - 0.5), i ? -0.6 : 0);
+      t.all.position.set(i ? 0.115 : -0.095, (i ? -0.128 : -0.055) - 0.40 * (1 - up) + 0.020 * hard * (b - 0.5), i ? -0.6 : 0);
       t.all.rotation.set(0, 0, 0.055 * sway + (i ? -0.05 : 0.04));
-      t.all.scale.setScalar(TOTEM * (i ? 0.88 : 1));
+      t.all.scale.setScalar(TOTEM * (i ? 1.06 : 1));
       t.thing.rotation.y = (i ? 0.15 : 0.95) + 0.30 * Math.sin(turn / 16 + i);
     });
-    this.corner.draw(k.x - CORNER_W, k.y - CORNER_H, 2 * CORNER_W, 2 * CORNER_H, LENS, seen);
+    this.corner.draw(k.x - 0.10 - CORNER_W, k.y - 0.133 - CORNER_H, 2 * CORNER_W, 2 * CORNER_H, LENS, seen);
     this.crowd.draw(q.x - CROWD_W, q.y - CROWD_H, 2 * CROWD_W, 2 * CROWD_H, LENS, seen);
   }
-  private at = new THREE.Vector3();
 }

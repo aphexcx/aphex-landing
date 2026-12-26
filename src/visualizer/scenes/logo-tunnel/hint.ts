@@ -10,9 +10,9 @@ import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS } from '../hint-parts';
 import { BUMPED, WHALE_SWIM } from './deep';
 
 /** How long she is and how long her calf is, in heights of the picture. */
-const LONG = 0.60, CALF = 0.22;
+const LONG = 0.52, CALF = 0.20;
 /** Half the part of the screen the two are drawn in. */
-const WIDE = 0.53, HIGH = 0.19;
+const WIDE = 0.47, HIGH = 0.17;
 /** Beats for the whole way from beyond one edge to beyond the other; as it leaves she is this much quicker; beats until she comes back. */
 const WAY = 104, AWAY = 1.3, REST = 6;
 /** Beats a hoop takes past us. */
@@ -79,7 +79,7 @@ void main() {
     float shaft = vnoise(vec2(x * 6.0 / wide + uHintT * 0.050, uHintT * 0.06)) * (0.35 + 0.65 * vnoise(vec2(x * 21.0 / wide - uHintT * 0.11, 7.0 + uHintT * 0.09)));
     light += (ink * 0.75 + min(behind(vec2(vUv.x, 0.85), 7.0), 1.0) * 0.5) * sq(max(shaft - 0.12, 0.0)) * down * 1.05;
   }
-  // a hoop of the tunnel: a band of glass that bends what is behind it, a line of light along its inner edge
+  // a hoop of the tunnel: a dark rib that bends what is behind it, a line of light along its inner edge, small lamps on its face
   if (uHoop.y > 0.0) {
     float d = eight(p) / uHoop.x - 1.0, px = 1.0 / (uHintRes.y * uHoop.x), far = d * uHoop.x;
     if (d > -0.35 && d < 0.40) {
@@ -87,7 +87,8 @@ void main() {
       float w = 0.0030 + 0.0028 * uHoop.x, core = exp(-sq(far / w)), second = exp(-sq((d - 0.13) * uHoop.x / (0.6 * w))) * 0.30, glow = exp(-abs(far) / (0.04 * uHoop.x)) * 0.05;
       vec3 bent = behind(vUv - p * vec2(uHintRes.y / uHintRes.x, 1.0) * 0.16 * (x - 0.5), 1.0);
       solid = band * 0.90 * uHoop.y;
-      light += bent * 0.85 * solid + (mix(ink, vec3(0.8), 0.35) * (core * 0.85 + second) + ink * glow) * uHoop.y;
+      float lamps = smoothstep(0.30, 0.42, abs(fract(atan(p.y, p.x) * 11.459) - 0.5)) * smoothstep(0.012, 0.004, abs(d - 0.088));
+      light += (bent * 0.40 + ink * 0.02) * solid + (mix(ink, vec3(0.8), 0.35) * (core * 0.85 + second) + ink * (glow + lamps * 0.9)) * uHoop.y;
     }
   }
   gl_FragColor = vec4(light, solid);
@@ -96,7 +97,7 @@ void main() {
 export class LogoTunnelHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private pod = new Inset(1380, 496);
+  private pod = new Inset(1222, 442);
   private both = new THREE.Group();
   private uHoop = { value: new THREE.Vector2(1, 0) };
   private uSong = { value: new THREE.Vector2() };
@@ -146,14 +147,14 @@ export class LogoTunnelHint implements Hint {
       const m = w.mesh;
       m.rotation.copy(this.euler.set(0.10 + 0.10 * lean, this.way * (Math.PI / 2 - 0.26 - 0.10 * lean), this.way * (i ? 0.10 : -0.03 * on) + 0.03 * Math.sin(h.t * 0.31 + i)));
       m.scale.setScalar(size);
-      m.position.set(this.way * (i ? -0.30 : 0.10), i ? -0.072 + 0.010 * Math.sin(h.t * 0.53) : 0.02, i ? 1 : 0);
+      m.position.set(this.way * (i ? -0.27 : 0.09), i ? -0.072 + 0.010 * Math.sin(h.t * 0.53) : 0.02, i ? 1 : 0);
     });
 
     // a hoop sets off on a bar line of its own track
     if (o.onBar) this.hoop = true;
     const u = (o.beatInBar + o.beatPhase) / PASS;
     if (u >= 1) this.hoop = false;
-    this.uHoop.value.set(0.40 / (1 - 0.80 * clamp01(u)), this.hoop ? clamp01(u * 6) * clamp01((1 - u) * 5) * clamp01(h.level * 1.4) * 0.75 : 0);
+    this.uHoop.value.set(0.60 / (1 - 0.42 * clamp01(u)), this.hoop ? clamp01(u * 6) * clamp01((1 - u) * 5) * clamp01(h.level * 1.4) * 0.6 : 0);
     this.pod.draw(at.x - WIDE, at.y - HIGH, 2 * WIDE, 2 * HIGH, LENS, clamp01(h.level / 0.22));
   }
 }

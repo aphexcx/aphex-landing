@@ -2306,7 +2306,7 @@ export class CyberFuji extends Base {
       add(swarm(1100, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
       this.great.push({ mesh, to, fly, hot, lit: this.floorU.uStone.value[i], k: 0, age: APART, on: 0 });
     }
-    this.hint = new CyberFujiHint({ mountain: far, foot: FOOT, summit: SUMMIT, span: SPAN, surf: m.surf, shade: m.shade, moon: MOONLIGHT, ribs: this.fujiU.uRibs.value as THREE.Texture,
+    this.hint = new CyberFujiHint({ mountain: far, summit: SUMMIT, span: SPAN, surf: m.surf, shade: m.shade, moon: MOONLIGHT, ribs: this.fujiU.uRibs.value as THREE.Texture,
       wood: tree.wood, twigs: tree.twigs, bark: this.bark.picture('bark.webp', { repeat: true, colour: true }), stone: this.great[0].mesh.geometry });
     [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i - 1, 1, 0, 1) }, over = Object.assign({}, OVER, { side: THREE.DoubleSide });

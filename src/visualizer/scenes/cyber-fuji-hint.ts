@@ -10,7 +10,7 @@ import { clamp01, FAR, Inset, landing, LENS, numbers, ON_SCREEN, PARTS, quads } 
 
 /** What it is made of: the scene's own things (cyber-fuji.ts), filled as its files come in. */
 export interface FujiParts {
-  mountain: THREE.BufferGeometry; foot: number; summit: number; span: number;     // its radius at the foot, its height, the side of its maps
+  mountain: THREE.BufferGeometry; summit: number; span: number;     // its height, the side of its maps
   surf: THREE.Texture; shade: THREE.Texture; moon: readonly number[]; ribs: THREE.Texture;
   wood: THREE.BufferGeometry; twigs: THREE.InstancedBufferGeometry; bark: THREE.Texture;
   stone: THREE.BufferGeometry;
@@ -88,7 +88,7 @@ void main() {
   vec3 col = (sky * 0.62 * (1.0 - 0.9 * f.a) + f.rgb * 0.55) * mix(1.0, 0.62, clamp(out_, 0.0, 1.0)) + ink * (0.012 + 0.030 * max(a * b - 0.30, 0.0) * 3.0);
   col += (ink * 0.35 + sky * 0.4) * max(ring, 0.0) + hot(glow * 1.05) * (0.45 + 0.55 * b) * 0.7 * step(0.001, glow);
   // to the right it is thinner and thinner, until there is only the picture
-  float k = smoothstep(0.0, 0.0025, d) * mix(1.0, 0.0, smoothstep(uLake.z + 0.42, uLake.z + 1.05, vP.x)) * uLake.y;
+  float k = smoothstep(0.0, 0.015, d) * mix(1.0, 0.0, smoothstep(uLake.z + 0.42, uLake.z + 1.05, vP.x)) * uLake.y;
   gl_FragColor = vec4(col, 1.0) * k;
 }`;
 
@@ -235,13 +235,15 @@ export class CyberFujiHint implements Hint {
   private uStone = { value: new THREE.Vector4(0, 0, 0.43, 0) };
   private uFrom = { value: new THREE.Vector4() };
   private uTo = { value: new THREE.Vector4() };
+  private fresh = true;
+  private up = 1;           // how far the lake has come up since the scene's own mountain has gone, 0 to 1
   private from = NaN;       // the beat of its own track the last stone was thrown at
   private calm = 0;         // beats until the next one
   private heat = 0;         // of the crater
   private gust = 0;
   private size: THREE.Vector2;
 
-  constructor(private f: FujiParts) {
+  constructor(f: FujiParts) {
     const scale = HIGH / f.summit;
     this.fuji = this.place.add(f.mountain, FUJI_VS, fujiFS(f), { uSurf: { value: f.surf }, uShade: { value: f.shade }, uRibs: { value: f.ribs }, uCrater: this.uCrater });
     this.fuji.scale.setScalar(scale); this.fuji.rotation.x = 0.055;
@@ -276,7 +278,7 @@ export class CyberFujiHint implements Hint {
   private share: () => void;
 
   enter(): void {
-    this.from = NaN; this.calm = 3; this.heat = 0; this.gust = 0; this.uWind.value = 0;
+    this.fresh = true; this.from = NaN; this.calm = 3; this.heat = 0; this.gust = 0; this.uWind.value = 0;
     this.uAir.value.x = 0; this.uStone.value.set(0, 0, 0.43, 0); this.uFall.value.set(0, 0, 0, 0);
   }
 
@@ -284,7 +286,9 @@ export class CyberFujiHint implements Hint {
     this.share();
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y);
     // the lake rises, and the mountain out of it
-    const rise = landing(h.level * 1.05), shore = SHORE - (HIGH + 0.10) * (1 - rise), x = -wide + STANDS;
+    if (this.fresh) { this.up = h.side === 'leaving' && h.dt > 0 ? 0 : 1; this.fresh = false; }
+    this.up = Math.min(1, this.up + beats / 8);
+    const rise = landing(h.level * 1.05) * landing(this.up), shore = SHORE - (HIGH + 0.10) * (1 - rise), x = -wide + STANDS;
     this.uLake.value.set(shore, clamp01(h.level / 0.08), x, wide);
     this.uFujiAt.value.x = x; this.uFujiAt.value.y = shore - 0.022 + PLACE_H;
     this.fuji.position.set(x, shore, -FAR);
