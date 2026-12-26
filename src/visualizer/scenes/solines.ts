@@ -15,6 +15,9 @@
 //   outro      the ride coasts out: a great sun half in the water, slow waves rolling toward it, a ring of light
 //              running out over the lines on every kick
 //
+// The sun is the real one: a time-lapse of eight hours from NASA's Solar Dynamics Observatory (live/solines/), a loop over 64
+// beats. The water is a wind sea grown from a spectrum of waves (windSea): each wave that leans the right way mirrors the sun.
+//
 // Every chapter is a set of numbers (LOOK below: how tall the waves are, how far the lines have lifted, where the sun
 // stands...), a function of how far through it the story is; a change of chapter eases from the numbers on screen to the
 // new chapter's. So a chapter holds as long as the music holds it, and any chapter can follow any other. What moves on
@@ -28,6 +31,8 @@
 import * as THREE from 'three';
 import { Chapter, Story } from '../story';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
+import { Stock } from '../stock';
+import { pageRenderer } from './kit';
 
 const TAU = Math.PI * 2;
 /** Distance between two bundles of lines (world units; the camera floats one to two above the water). */
@@ -50,6 +55,9 @@ const ARCHES = 4, ARCH_LINES = 34;
 const RIBBONS = 3, RIBBON_LINES = 7, TIES = 48;
 const SPARKS = 1500;
 const BUBBLES = 12;
+/** The Sun's time-lapse (live/solines/): its steps, ten minutes each, a loop that lasts 64 beats; and how much of the sky a picture holds, in the Sun's radii from its middle: to both sides, up, down. */
+const SUN_STEPS = 48;
+const SUN_SIDE = 1.3, SUN_TOP = 1.3, SUN_FOOT = 0.86;
 
 const f1 = (x: number): string => { const s = String(x); return /[.e]/.test(s) ? s : s + '.0'; };
 
@@ -212,11 +220,48 @@ vec3 duskAt(vec3 dir, vec2 q) {
 /** The sky: dusk, stars, clouds, the sun (a ball or the logo) and the glass logo before it. */
 const SKY_FS = /* glsl */ `
 varying vec2 vUv;
-vec3 sunFace(vec2 q, float sd) {
-  // plasma: noise folded into threads, dragged by slower noise; on the ball it bulges
-  float rr = clamp(length(q) / uSun.y, 0.0, 1.0);
-  vec2 ball = q / uSun.y * (0.62 + 0.38 * rr * rr) * 1.5;
-  vec2 uv = mix(ball, q / uSun.w * 7.0, gWord);
+uniform sampler2D uSunA, uSunB, uSunC;   // the steps of the Sun's time-lapse before, at and after this moment
+uniform vec3 uSunW;                      // and the share of each
+// ---- the ball: the real Sun, from NASA's Solar Dynamics Observatory (live/solines/) ----
+// Three steps of its time-lapse, each by its share, at p in radii from its middle. Inside the rim they hold the face, outside it
+// the loops and plumes that stand on it; both as square roots.
+float sunRead(vec2 p, float px) {
+  vec2 uv = vec2((p.x + ${f1(SUN_SIDE)}) / ${f1(2 * SUN_SIDE)}, (${f1(SUN_TOP)} - p.y) / ${f1(SUN_TOP + SUN_FOOT)});
+  float lod = max(log2(px / uSun.y * float(textureSize(uSunB, 0).y) / ${f1(SUN_TOP + SUN_FOOT)}) - 0.35, 0.0);
+  vec3 v = vec3(textureLod(uSunA, uv, lod).r, textureLod(uSunB, uv, lod).r, textureLod(uSunC, uv, lod).r);
+  return sq(dot(v, uSunW));
+}
+vec3 ballFace(vec2 q, float px) {
+  vec2 p = q / uSun.y;
+  float r = min(length(p), 0.996);
+  p *= r / max(length(p), 1e-4);
+  // it seethes between the steps of the time-lapse: a slow drag, none at the rim
+  vec2 w = vec2(fbm(p * 0.055 + vec2(uTime * 0.010, 0.0)), fbm(p * 0.055 + vec2(0.37, 0.11 - uTime * 0.010))) - 0.5;
+  float f = sunRead(p + w * 0.030 * (1.0 - r * r), px);
+  vec3 c = mix(uDeep * 0.22, mix(uDeep, uMidC, 0.72) * 0.66, smoothstep(0.05, 0.27, f));
+  c = mix(c, uMidC * 1.22, smoothstep(0.20, 0.44, f));
+  c = mix(c, mix(uHot, vec3(max(uHot.r, max(uHot.g, uHot.b))), 0.45) * 1.25, smoothstep(0.32, 0.88, f));
+  c += mix(uMidC, uHot, 0.35) * sq(sq(r * r)) * 0.14;                          // more of its air lies along our sight at the rim
+  return c * uSun2.x * 1.10 * (1.0 + 0.18 * uBeat);
+}
+vec3 ballFire(vec2 q, float px) {
+  vec2 p = q / uSun.y;
+  float r = max(length(p), 1e-3), s = max(r - 1.0, 0.0);
+  // the loops rise on every beat and sink back
+  float r2 = max(1.0 + (r - 1.0) / (1.0 + 0.30 * uBeat), 1.004);
+  float f = r2 < 1.29 ? sunRead(p * (r2 / r), px) : 0.0;
+  vec3 c = mix(uMidC * 1.15, uHot, smoothstep(0.22, 0.80, f) * exp(-s * 5.0)) * (0.40 * f + 1.20 * f * f) * (1.0 - 0.45 * exp(-s * 45.0));
+  float streams = pow(clamp(fbm(vec2(atan(p.y, p.x + 1e-5) * 0.715, s * 0.06 - uTime * 0.012)) * 1.35, 0.0, 1.0), 3.0);
+  streams *= 0.35 + 1.3 * smoothstep(0.3, 0.7, noiseAt(vec2(atan(p.y, p.x + 1e-5) * 0.035 + 0.2, uTime * 0.0006)).x);   // some of them stronger
+  c += mix(uLn2, uHot, 0.25) * exp(-s * 2.6) * (0.10 + 0.9 * streams) * 0.34;      // beyond the picture its light goes on in beams
+  c += mix(uMidC, uHot, 0.5) * exp(-s * 16.0) * 0.08;
+  return c * uSun2.y * uSun2.x;
+}
+
+// ---- the burning word ----
+vec3 wordFace(vec2 q, float sd) {
+  // plasma: noise folded into threads, dragged by slower noise
+  vec2 uv = q / uSun.w * 7.0;
   float t = uTime * 0.012;
   vec2 w = vec2(fbm(uv * 0.030 + vec2(t, 0.0)), fbm(uv * 0.030 + vec2(0.37, 0.11 - t))) - 0.5;
   float n = fbm(uv * 0.055 + w * 0.16 + vec2(0.0, t * 0.6));
@@ -226,16 +271,13 @@ vec3 sunFace(vec2 q, float sd) {
   vec3 c = mix(mix(uDeep, uMidC, 0.45) * 0.75, uMidC * 0.95, cell);
   float big = fbm(uv * 0.016 + vec2(-t, t * 0.7));                       // slow, wide shoals of heat
   c *= 0.62 + 0.75 * smoothstep(0.3, 0.7, big);
-  c += mix(uMidC, uHot, 0.35) * smoothstep(0.45, 0.75, big) * 0.22 * (1.0 - gWord);
-  c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * mix(0.35, 0.18, gWord);
-  c += uHot * thread * mix(0.17, 0.34, gWord);
-  c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.7 * (1.0 - 0.6 * gWord));   // spots
-  c = mix(c, uHot, 0.75 * gWord * smoothstep(1.25, 1.6, uSun2.x));            // white-hot at the height of a breakdown
-  float depth = mix(uSun.y * 0.5, uSun.w * 0.034, gWord);
-  float edge = clamp(1.0 + sd / depth, 0.0, 1.0);                       // 1 at the edge, 0 deep inside
-  c *= mix(1.0 - 0.45 * edge * edge, 1.0, gWord);                      // a ball darkens to its limb
-  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * mix(0.55, 0.42, gWord);   // and its edge burns
-  return c * uSun2.x * (1.0 + 0.18 * uBeat) * mix(1.0, 1.12, gWord);
+  c += mix(uMidC, uHot, 0.6) * smoothstep(0.55, 0.85, n) * 0.18;
+  c += uHot * thread * 0.34;
+  c = mix(c, uDeep * 0.35, (1.0 - smoothstep(0.22, 0.33, n)) * 0.28);     // spots
+  c = mix(c, uHot, 0.75 * smoothstep(1.25, 1.6, uSun2.x));                // white-hot at the height of a breakdown
+  float edge = clamp(1.0 + sd / (uSun.w * 0.034), 0.0, 1.0);              // 1 at the edge, 0 deep inside
+  c += mix(uMidC, uHot, 0.7) * pow(edge, 6.0) * 0.42;                     // its edge burns
+  return c * uSun2.x * (1.0 + 0.18 * uBeat) * 1.12;
 }
 // How much a place lies between the letters of the burning word: x for the flames (they leave it by its top and its ends),
 // y, with no edge anywhere, for the glow, which only swells outside
@@ -245,11 +287,9 @@ vec2 between(vec2 q) {
   vec2 e = vec2(p.x * 0.82, p.y * 2.3);
   return gWord * vec2(ends * top, exp(-dot(e * e, e * e) * 1.6));
 }
-vec3 corona(vec2 q, float sd) {
-  float s = max(sd, 0.0);
-  float size = mix(uSun.y, uSun.w * 0.25, gWord);
-  float a = atan(q.y, q.x + 1e-5);
-  vec2 flow = mix(vec2(a * 0.55, length(q) * 1.2 / max(size, 0.02) * 0.12), q / uSun.w * vec2(1.1, 0.7), gWord);
+vec3 wordFire(vec2 q, float sd) {
+  float s = max(sd, 0.0), size = uSun.w * 0.25;
+  vec2 flow = q / uSun.w * vec2(1.1, 0.7);
   float t = uTime * 0.020;
   float n = fbm(flow * 0.5 - vec2(0.0, t) + vec2(0.0, -s * 0.6));
   float streams = pow(clamp(fbm(vec2(flow.x * 1.3, s * 0.5 - t * 1.4)) * 1.35, 0.0, 1.0), 3.0);
@@ -257,8 +297,8 @@ vec3 corona(vec2 q, float sd) {
   float tongue = smoothstep(0.0, 1.0, 1.0 - s / max(h, 1e-3)) * smoothstep(0.35, 0.65, n);
   vec2 btw = between(q);
   vec3 c = mix(uMidC * 0.8, uHot, tongue * tongue) * tongue * tongue * 0.75 * (1.0 - 0.93 * btw.x);
-  c += mix(uLn2, uHot, 0.25) * exp(-s / size * mix(2.6, 3.4, gWord)) * (0.06 + 0.9 * streams) * mix(0.42, 0.34, gWord) * (1.0 - 0.72 * btw.y);
-  c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * mix(0.45, 0.34, gWord) * (1.0 - 0.45 * btw.x);
+  c += mix(uLn2, uHot, 0.25) * exp(-s / size * 3.4) * (0.06 + 0.9 * streams) * 0.34 * (1.0 - 0.72 * btw.y);
+  c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * 0.34 * (1.0 - 0.45 * btw.x);
   return c * uSun2.y * uSun2.x;
 }
 vec3 skyAt(vec3 dir, vec2 q, float detail) {
@@ -301,15 +341,15 @@ vec3 sunOver(vec3 sky, vec2 q, float word, float px) {
   gWord = word;
   float sd = sunDist(q);
   if (sd > 1.5) return sky;
-  vec3 c = sky * (1.0 - 0.50 * between(q).y) + corona(q, sd);
+  vec3 c = sky * (1.0 - 0.50 * between(q).y) + (word > 0.5 ? wordFire(q, sd) : ballFire(q, px));
   float in01 = 1.0 - smoothstep(-px, px, sd);
-  return in01 > 0.0 ? mix(c, sunFace(q, sd), in01 * smoothstep(0.0, 0.08, uSun2.x)) : c;
+  return in01 > 0.0 ? mix(c, word > 0.5 ? wordFace(q, sd) : ballFace(q, px), in01 * smoothstep(0.0, 0.08, uSun2.x)) : c;
 }
 /** One of the two suns as the glass bends it. */
 vec3 sunBent(vec3 sky, vec2 q, float word, float px) {
   gWord = word;
   float sd = sunDist(q);
-  return mix(sky + corona(q, sd) * 0.6, sunFace(q, sd), 1.0 - smoothstep(-px, px, sd));
+  return mix(sky + (word > 0.5 ? wordFire(q, sd) : ballFire(q, px)) * 0.6, word > 0.5 ? wordFace(q, sd) : ballFace(q, px), 1.0 - smoothstep(-px, px, sd));
 }
 void main() {
   vec2 v = (vUv * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
@@ -327,6 +367,8 @@ void main() {
   }
   // the glass logo: a rounded bevel from the distance field, the sky and the sun bent in it
   vec2 lp = glassP(dir);
+  float behindIt = uGlass.z * uGlass.w * (1.0 - smoothstep(0.95, 1.25, abs(lp.x))) * (1.0 - smoothstep(0.20, 0.42, abs(lp.y)));
+  col *= 1.0 - 0.38 * behindIt * smoothstep(0.35, 1.1, max(col.r, max(col.g, col.b)));   // the sun's hottest places are calmer behind it
   if (uGlass.z > 0.003 && abs(lp.x) < 1.4) {
     float g = sdLogo(lp);
     float gp = px / uGlass.y;
@@ -380,6 +422,15 @@ void main() {
 const SEA_FS = /* glsl */ `
 centroid varying vec3 vW;
 uniform float uWay;     // how far the camera has come over the water (mod the lap)
+uniform sampler2D uWind;   // a tile of a wind sea (windSea): its slopes to the side and ahead, and their squares
+// One size of the wind's waves: the slope there, and what of it is too fine to be seen (x, y; z: how steep that is, squared).
+// By whole turns of the tile over the water's lap, each size turned its own way.
+vec3 waves(vec2 w, vec2 turn, vec2 run, float steep) {
+  vec2 uv = vec2(w.x * turn.x + w.y * turn.y, w.y * turn.x - w.x * turn.y) + run * uTime;
+  vec4 a = textureGrad(uWind, uv, dFdx(uv) * 1.5, dFdy(uv) * 1.5);
+  vec2 g = vec2(a.x * turn.x - a.y * turn.y, a.x * turn.y + a.y * turn.x) / length(turn);
+  return vec3(g * steep, max(a.z + a.w - dot(a.xy, a.xy), 0.0) * steep * steep);
+}
 vec4 soft(vec2 uv) {
   vec2 p = uv * 64.0 + 0.5, i = floor(p), f = fract(p);
   f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -393,36 +444,44 @@ void main() {
   float e = 0.12 + 0.012 * dist;
   float h0 = seaAt(p);
   vec2 g = vec2(seaAt(p + vec2(e, 0.0)) - h0, seaAt(p + vec2(0.0, e)) - h0) / e;
-  // ripples: three sizes of noise drifting over each other, finer near us
+  // the wind's own waves on the swells, three sizes of them running over each other
   vec2 w = vec2(p.x, p.y + uWay);
   float t = uTime;
-  vec2 r1 = soft(w * vec2(0.0125, 0.03125) + vec2(t * 0.004, -t * 0.007)).xy - 0.5;
-  vec2 r2 = soft(w * vec2(0.040, 0.0875) + vec2(-t * 0.009, -t * 0.012)).zw - 0.5;
-  vec2 r3 = soft(w * vec2(0.130, 0.25) + vec2(t * 0.02, -t * 0.03)).xz - 0.5;
-  vec2 r4 = soft(w * vec2(0.41, 0.72) + vec2(-t * 0.05, -t * 0.07)).yw - 0.5;                 // and the finest, right before us
-  float close = 1.0 / (1.0 + dist * dist * 0.03);
-  float calm = 0.35 + 0.65 * clamp(uSwa.x + uSwa.y + uSwa.w + uGiant.x * 0.1, 0.0, 1.0);
-  vec2 rip = (r1 * 0.34 + r2 * 0.22 + r3 * 0.16 / (1.0 + dist * 0.16) + r4 * 0.20 * close) * calm / (1.0 + dist * 0.012);
-  rip *= 1.0 - 0.68 * uRide.z;                                                  // from the ride, high above, ripples melt together
-  vec3 N = normalize(vec3(-g.x - rip.x * 0.8, 1.0, g.y + rip.y));
+  float calm = 0.30 + 0.70 * clamp(uSwa.x + uSwa.y + uSwa.w + uGiant.x * 0.1, 0.0, 1.0);
+  vec3 wind = waves(w, vec2(0.0375, 0.0125), vec2(0.004, 0.021), 0.070) + waves(w, vec2(0.1375, -0.0375), vec2(-0.012, 0.045), 0.105) + waves(w, vec2(0.45, 0.1375), vec2(0.03, 0.085), 0.085);
+  float melt = 1.0 - 0.68 * uRide.z;                                            // from the ride, high above and fast, they melt together
+  vec2 rip = wind.xy * calm * melt;
+  float fine = sqrt(wind.z) * calm + 0.05 * uRide.z;                            // what is too fine to be seen makes the mirror dull
+  vec3 N = normalize(vec3(-g.x - rip.x, 1.0, g.y + rip.y));
   vec3 R = reflect(-V, N);
-  R.y = abs(R.y) + 0.002;
+  R.y = sqrt(R.y * R.y + 0.004 / (1.0 + dist * 0.05));                          // (a wave that leans away mirrors the horizon's haze: no hard fold)
   R = normalize(R);
   float F = 0.03 + 0.80 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
   vec2 q = sunQ(R);
   q.y += uMove2.x;
-  vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9;
-  // the sun on the water: its shape blurred by the ripples, the glass logo dark or bright in it
-  float blur = 0.045 + 0.06 * length(rip) + 0.05 * close + 0.02 * uSun.w * uSun.z;
-  float shape = sunSoft(q * vec2(1.0, mix(0.62, 0.30, uSun.z)), blur + 0.05 * uSun.z) * (1.0 + 1.3 * uSun.z);
+  // the sun on the water: every wave that leans the right way mirrors a piece of it; far off they melt into one road of light
+  float size = mix(uSun.y, uSun.w * 0.25, uSun.z);
+  float blur = 0.55 * size + 1.8 * fine;
+  vec2 tall = vec2(1.0, mix(0.62, 0.30, uSun.z));
+  float shape = sunSoft(q * tall, blur) * (1.0 + 1.3 * uSun.z), core = sunSoft(q * tall * 2.3, 0.6 * size + 1.8 * fine);
+  // the road they lie on: the sun in the swells alone, drawn out toward us
+  vec3 R0 = reflect(-V, normalize(vec3(-g.x * 0.6, 1.0, g.y * 0.6)));
+  vec2 q0 = sunQ(normalize(vec3(R0.x, abs(R0.y) + 0.002, R0.z)));
+  q0.y += uMove2.x;
+  float road = sunSoft(q0 * vec2(1.15, 0.42), 1.1 * size) * (1.0 - uSun.z) * (0.45 + 1.1 * clamp(0.5 + 5.0 * rip.y, 0.0, 1.0));
   if (uGlass.z > 0.003) {
-    float lg = logoAt(glassP(R), 3.0) * uGlass.z;
+    vec2 b = abs(glassP(R));                                                      // (the word is one soft shade on the far water: near us each wave would show a scrap of it)
+    float lg = 0.5 * uGlass.z * smoothstep(8.0, 60.0, dist) * (1.0 - smoothstep(0.75, 1.25, b.x)) * (1.0 - smoothstep(0.05, 0.45, b.y));
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
+    core *= 1.0 - lg * uGlass.w;
   }
   float above = 1.0 - uMove2.y;
-  float glit = 0.30 + 1.6 * smoothstep(0.42, 0.98, r2.x + r3.y / (1.0 + dist * 0.05) + r4.x * close + 0.5);
-  glit = mix(glit, 0.85, 0.75 * uRide.z);
-  col += mix(uMidC, uHot, smoothstep(0.6, 1.5, glit)) * shape * glit * (0.05 + 0.80 * F) * 1.05 * uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + mix(uSun.y, uSun.w * 0.25, uSun.z));
+  float near = 1.0 / (1.0 + 60.0 * fine * fine);                                // a wave seen whole is brighter than the road they make far off
+  float up = uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + size);
+  vec3 sunny = mix(uMidC * 1.2, uHot, 0.30);
+  vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9 * (1.0 - 0.85 * min(road * up, 1.0));       // (where the sun stands the haze behind it is not seen)
+  col += (sunny * (shape * shape * 0.45 + road * road * mix(0.60, 0.22, near)) + mix(uMidC, uHot, 0.72) * core * core * near * 0.95) * (0.16 + 0.42 * F) * up;
+  col += mix(uOut, uMidC, 0.35) * 0.030 * clamp(0.4 + 6.0 * rip.y, 0.0, 1.6) * uSun2.w * above * melt;   // and the open sky on their faces
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
@@ -443,11 +502,11 @@ void main() {
   float hw = fwidth(hq);
   float hair = (1.0 - smoothstep(0.0, 1.4 * hw + 0.02, abs(fract(hq) - 0.5))) * (1.0 - smoothstep(0.25, 0.7, hw));
   float some = smoothstep(0.42, 0.72, texture2D(uNoise, w * vec2(0.0125, 0.0125) + vec2(t * 0.002, 0.0)).z);
-  col += mix(uLn, uLn2, 0.4) * hair * (0.02 + 0.16 * some + 0.10 * shape) * lit * uLine.x * moveLight(p.y) * (1.0 + sweepAt(p.y)) * (0.7 + 0.5 * uKick * uInt);
+  col += mix(uLn, uLn2, 0.4) * hair * (0.02 + 0.12 * some + 0.06 * shape) * lit * uLine.x * moveLight(p.y) * (1.0 + sweepAt(p.y)) * (0.7 + 0.5 * uKick * uInt);
   // far water goes into the haze
   float fog = 1.0 - exp(-dist * 0.0035);
   vec3 hz = duskAt(vec3(-V.x, 0.012, -V.z), sunQ(normalize(vec3(-V.x, 0.012, -V.z))) + vec2(0.0, uMove2.x));
-  col = mix(col, hz * 0.85, fog * fog * 0.9);
+  col = mix(col, hz * mix(0.72, 0.40, road * up) + sunny * road * road * 0.62 * up, fog * fog * 0.9);   // (the road shines through it, up to the sun's foot)
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }
 `;
@@ -1068,6 +1127,57 @@ function noiseTexture(): THREE.DataTexture {
   return tex;
 }
 
+/** Turns numbers of a wave spectrum (re, im, by whole waves a tile) into the waves themselves, in place: n a power of 2, `step` from one number to the next. */
+function unmix(re: Float32Array, im: Float32Array, from: number, step: number, n: number): void {
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { const a = from + i * step, b = from + j * step, x = re[a], y = im[a]; re[a] = re[b]; im[a] = im[b]; re[b] = x; im[b] = y; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    for (let k = 0; k < len >> 1; k++) {
+      const c = Math.cos(TAU * k / len), s = Math.sin(TAU * k / len);
+      for (let i = k; i < n; i += len) {
+        const a = from + i * step, b = a + (len >> 1) * step, x = re[b] * c - im[b] * s, y = re[b] * s + im[b] * c;
+        re[b] = re[a] - x; im[b] = im[a] - y; re[a] += x; im[a] += y;
+      }
+    }
+  }
+}
+let wind: THREE.DataTexture | null = null;
+/**
+ * A tile of a wind sea, 512 x 512, the same on every run: thousands of waves, each size with its share, most of them running
+ * the wind's way (toward us). It holds their slopes to the side and ahead (one on average) and the squares of both, so that a coarser level of
+ * it still knows how steep the waves are that it no longer shows.
+ */
+function windSea(): THREE.DataTexture {
+  if (wind) return wind;
+  const n = 512, re = new Float32Array(n * n), im = new Float32Array(n * n);
+  let s = 0x51ed27;
+  const draw = function (): number { s = Math.imul(s ^ (s >>> 15), 0x85ebca6b) + 0x6d2b79f5 | 0; return ((s ^ (s >>> 14)) >>> 0) / 4294967296; };
+  for (let ky = -90; ky <= 90; ky++) for (let kx = -90; kx <= 90; kx++) {
+    const k = Math.hypot(kx, ky);
+    if (k < 2.5 || k > 90) continue;
+    // a wave (kx, ky) with its own phase; as slopes: to the side in the real part, ahead in the imaginary one
+    const way = ky / k, size = Math.pow(k, -2.15) * Math.exp(-k * k / 2200) * (0.12 + 0.88 * way * way) * Math.sqrt(-2 * Math.log(1 - 0.999 * draw())), turn = TAU * draw();
+    const a = size * Math.cos(turn), b = size * Math.sin(turn), at = ((ky + n) % n) * n + (kx + n) % n, back = ((n - ky) % n) * n + (n - kx) % n;
+    re[at] += -b * kx - a * ky; im[at] += a * kx - b * ky;               // i k h, with h = a + ib
+    re[back] += -b * kx + a * ky; im[back] += -a * kx - b * ky;          // and its other half, that makes the height a real number
+  }
+  for (let i = 0; i < n; i++) unmix(re, im, i * n, 1, n);
+  for (let i = 0; i < n; i++) unmix(re, im, i, n, n);
+  let sum = 0;
+  for (let i = 0; i < n * n; i++) sum += re[i] * re[i] + im[i] * im[i];
+  const one = 1 / Math.sqrt(sum / (n * n)), data = new Uint16Array(n * n * 4), half = THREE.DataUtils.toHalfFloat;
+  for (let i = 0; i < n * n; i++) { const x = re[i] * one, y = im[i] * one; data[i * 4] = half(x); data[i * 4 + 1] = half(y); data[i * 4 + 2] = half(x * x); data[i * 4 + 3] = half(y * y); }
+  wind = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
+  wind.wrapS = wind.wrapT = THREE.RepeatWrapping;
+  wind.minFilter = THREE.LinearMipmapLinearFilter; wind.magFilter = THREE.LinearFilter; wind.generateMipmaps = true; wind.anisotropy = 16;
+  wind.needsUpdate = true;
+  return wind;
+}
+
 /** How far under the horizon the sun sinks at the end of its sunset (tangents below the horizon, from its top). */
 export const SUN_UNDER = 0.16;
 /** Where the light's front starts and ends a move, less its half width (1 = the frame's lower edge). */
@@ -1199,8 +1309,14 @@ export class Solines implements Scene {
     uCam: { value: new THREE.Matrix3() },
     uIn: { value: new THREE.Color() }, uOut: { value: new THREE.Color() }, uLn: { value: new THREE.Color() }, uLn2: { value: new THREE.Color() },
     uHot: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
+    uSunA: { value: null as THREE.Texture | null }, uSunB: { value: null as THREE.Texture | null }, uSunC: { value: null as THREE.Texture | null }, uSunW: { value: new THREE.Vector3(0, 1, 0) },
+    uWind: { value: windSea() },
     uCrest: { value: 0 }, uFirst: { value: 3 }, uReach: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
+  private stock = new Stock('solines');
+  /** The Sun's time-lapse, and whether the graphics card has all of it: a step sent over when it is first seen would hold that frame up. */
+  private sun: THREE.Texture[] = [];
+  private sent = false;
   private mirror: THREE.Mesh;
   private veils: THREE.Mesh;
   private track: THREE.Mesh;
@@ -1249,7 +1365,17 @@ export class Solines implements Scene {
     };
     const quad = new THREE.PlaneGeometry(2, 2);
     const solid = { transparent: false, blending: THREE.NoBlending };
-    add(quad, QUAD_VS, SKY + SKY_FS, 0, Object.assign({ depthTest: false }, solid));
+    for (let i = 0; i < SUN_STEPS; i++) {
+      const t = this.stock.picture('sun-' + (i < 10 ? '0' : '') + i + '.webp');
+      t.format = THREE.RedFormat;                                            // grey: a quarter of the memory
+      this.sun.push(t);
+    }
+    this.lapse(0);
+    add(quad, QUAD_VS, SKY + SKY_FS, 0, Object.assign({ depthTest: false }, solid)).onBeforeRender = (r) => {
+      if (this.sent) return;
+      this.sent = true;
+      this.sun.forEach(function (t) { r.initTexture(t); });
+    };
     add(seaGeometry(), SEA_VS, SKY + SEA_FS, 1, Object.assign({ depthWrite: true }, solid));
     // the mirrored lines and curtains lie under the water: drawn over it without its depth, only where it is still
     this.mirror = add(ribbons(BUNDLES * LINES, PIECES, -1), lineVS(seaLines(true)), LINE_FS, 2, { depthTest: false });
@@ -1264,6 +1390,19 @@ export class Solines implements Scene {
 
   /** Its materials (the tests read them). */
   materials(): THREE.ShaderMaterial[] { return this.scene.children.map((o) => (o as THREE.Mesh).material as THREE.ShaderMaterial); }
+
+  /** Every file the scene is made of (Scene.load). */
+  load(): Promise<void> {
+    if (pageRenderer) pageRenderer.domElement.addEventListener('webglcontextrestored', () => { this.sent = false; });
+    return this.stock.load();
+  }
+
+  /** The Sun at a moment of its time-lapse (steps, in a loop): three of them, so that it is as sharp between two as on one. */
+  private lapse(at: number): void {
+    const n = SUN_STEPS, near = Math.round(at), d = at - near, u = this.u;
+    u.uSunA.value = this.sun[mod(near - 1, n)]; u.uSunB.value = this.sun[mod(near, n)]; u.uSunC.value = this.sun[mod(near + 1, n)];
+    u.uSunW.value.set(0.5 * (0.5 - d) * (0.5 - d), 0.75 - d * d, 0.5 * (0.5 + d) * (0.5 + d));
+  }
 
   enter(): void {
     this.u.uSeed.value = Math.floor(Math.random() * 1000);
@@ -1344,6 +1483,7 @@ export class Solines implements Scene {
     }
     u.uFirst.value = mod(this.line - way + IDS / 2, IDS) - IDS / 2;
     const ride = mod(pos + shove * 0.45, 64);
+    this.lapse(ride / 64 * SUN_STEPS);
     const since = Math.min(999, fell + shove * 0.45);
 
     // ---- the sea ----
