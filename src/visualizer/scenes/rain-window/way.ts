@@ -82,19 +82,19 @@ export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE):
     const half = len ? c01((len - 16) / 16) : 0;
     return lerp(1, OVER_THE_LAKE, half) * lerp(p - 0.55 * Math.sin(2 * Math.PI * p) / (2 * Math.PI), p * (1.5 - 0.5 * p), half);
   }
-  if (from.at >= 1) return 1;
+  if (from.at > 0.995) return 1;                           // (as good as there: the last hair of it is nobody's to wait for)
   let w = 0, beats = 64;                                   // how far through what is left of it, and how many beats that takes
   if (s.chapter === 'groove') {
     const end = len ? Math.max(from.p + 0.02, 1 + TEASE / len) : 1;
     w = c01((p - from.p) / (end - from.p)); if (len) beats = len * (end - from.p);
-  } else { beats = TEASE > 0 ? TEASE : Math.min(24, Math.max(3, 0.2 * (len || 48))); w = c01(s.beatsIn / beats); }
+  } else { beats = TEASE > 0 ? TEASE : Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE)); w = c01(s.beatsIn / Math.max(0.01, beats)); }
   const a = Math.min(2, from.by * beats / Math.max(1e-6, 1 - from.at));   // (it goes on as fast as it went)
   return from.at + (1 - from.at) * (a * w + (1 - a) * w * w);
 }
 /** On that way: how far up in the clouds we are (1 in them, 0 out of them); how high over where we stand at the window (m); how far behind it (m; under 0: before it). */
 export function sinkAt(u: number): number { return 1 - ease((u - 0.02) / 0.38); }
 export function heightAt(u: number): number { return 90 * Math.pow(1 - c01(u), 2.3); }
-const LAKE_M = -25, IN_M = 0.68, EASE_IN = 2.2;
+const LAKE_M = -13, IN_M = 0.68, EASE_IN = 2.0;
 export function behindAt(u: number): number {
   return u < OVER_THE_LAKE ? LAKE_M - EASE_IN * (IN_M - LAKE_M) / (1 - OVER_THE_LAKE) * (OVER_THE_LAKE - u) : IN_M - (IN_M - LAKE_M) * Math.pow(1 - c01((u - OVER_THE_LAKE) / (1 - OVER_THE_LAKE)), EASE_IN);
 }
