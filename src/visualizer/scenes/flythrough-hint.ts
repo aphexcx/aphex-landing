@@ -28,13 +28,13 @@ void main() {
   float s = uGate.x * ${LENS.toFixed(2)};                                          // units of the gate's plane in a height of the picture
   vec2 p = (vUv - 0.5) * vec2(uHintRes.x / uHintRes.y, 1.0) * s + vec2(0.0, ${UNDER.toFixed(1)}); p.x = abs(p.x);
   float d = min(min(seg(p, vec2(0.0, PY), vec2(PX - PC, PY)), seg(p, vec2(PX - PC, PY), vec2(PX, PY - PC))), seg(p, vec2(PX, PY - PC), vec2(PX, 0.0)));
-  float foot = smoothstep(-0.5, 7.0, p.y), px = 1.5 * s / uHintRes.y, w = 0.15;
+  float foot = smoothstep(-0.5, 7.0, p.y), px = 1.5 * s / uHintRes.y, w = 0.11;
   vec3 c = mix(hue(uHintB), hue(uHintA), 0.35);
-  float core = smoothstep(w + px, w - px * 0.5, d), halo = exp(-d * 1.7) * 0.42 + exp(-d * 0.62) * 0.035;
+  float core = smoothstep(w + px, w - px * 0.5, d), halo = exp(-d * 1.9) * 0.28 + exp(-d * 0.70) * 0.018;
   // the rows of small dashes inside and outside of it, as the scene's gates have
   float along = p.y > PY - 2.5 ? p.x : p.y, dash = smoothstep(0.10 + px, 0.10 - px * 0.5, abs(abs(d) - 1.35)) * smoothstep(0.30, 0.34, abs(fract(along / 3.0) - 0.5));
   float k = uGate.y * foot;
-  gl_FragColor = vec4((mix(c, vec3(0.36), 0.55) * core * 2.4 + c * (halo + dash * 0.55)) * k, clamp(core * 0.7 + hold(vUv, 0.5) * halo, 0.0, 0.9) * k);
+  gl_FragColor = vec4((mix(c, vec3(0.36), 0.55) * core * 1.7 + c * (halo + dash * 0.22)) * k, clamp(core * 0.7 + hold(vUv, 0.5) * halo, 0.0, 0.9) * k);
 }`;
 
 /** The piece of the start line, in the scene's units: its lamps 3.6 apart, the middle of the last pair at x 0. */
@@ -42,7 +42,7 @@ const LINE_VS = /* glsl */ `
 varying vec2 vP;
 uniform float uDown;   // how far it still hangs above the picture
 void main() {
-  vP = vec2(-19.0 + 28.0 * (position.x * 0.5 + 0.5), 4.0 + 12.0 * (position.y * 0.5 + 0.5));
+  vP = vec2(-24.0 + 33.0 * (position.x * 0.5 + 0.5), 1.0 + 15.0 * (position.y * 0.5 + 0.5));
   float wide = 0.5 * uHintRes.x / uHintRes.y, k = 0.0185;
   vec2 at = vec2(wide - 0.085 + vP.x * k, 0.5 + (vP.y - 13.7) * k + 0.0011 * vP.x + 0.22 * uDown);
   gl_Position = uHint > 0.0 ? vec4(at.x / wide, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -70,7 +70,7 @@ void main() {
   float glow = 0.0, up = 0.0;
   for (int i = 0; i < ${LAMPS}; i++) {
     vec2 g = p - vec2((float(i) - 4.0) * 3.6, 9.2); float l = uLit[i];
-    glow += l * (exp(-dot(g, g) * 0.16) * 0.16 + exp(-dot(g, g) * 0.035) * 0.05); up += l * exp(-g.x * g.x * 0.12) * exp(-abs(p.y - 11.3) * 1.2);
+    glow += l * (exp(-dot(g, g) * 0.16) * 0.16 + exp(-dot(g, g) * 0.050) * 0.05); up += l * exp(-g.x * g.x * 0.12) * exp(-abs(p.y - 11.3) * 1.2);
   }
   col += truss * warm * up * (0.5 - 0.5 * lean.y) * 0.8;
   // the housings that hang under it: a box with a bright rim, two lamps in it
@@ -92,7 +92,7 @@ void main() {
     h = mix(h, mix(cold, hot * (1.0 + 0.25 * uHintBeat), lit) + vec3(0.10) * smoothstep(0.30, 0.0, length((c - vec2(-0.26, 0.34)) * vec2(1.0, 1.8))) * (1.0 - lit), lens);
     col = mix(col, h, in_); al = max(al, in_);
   }
-  float far = smoothstep(4.0, 6.5, p.y) * smoothstep(-19.0, -15.5, p.x);
+  float far = smoothstep(1.0, 6.0, p.y) * smoothstep(-24.0, -17.5, p.x);
   gl_FragColor = vec4(col + warm * glow * (1.15 + 0.35 * uHintBeat) * (1.0 - 0.7 * al) * far, clamp(al + hold(uv, 0.7) * min(glow * 4.0, 1.0) * far * (1.0 - al), 0.0, 1.0)) * smoothstep(0.0, 0.06, uHint);
 }`;
 
@@ -121,7 +121,11 @@ varying vec3 vP, vN, vW; flat varying float vKind;
 const vec3 HUB[5] = vec3[5](vec3(0.0), vec3(-2.147, 0.845, -7.535), vec3(2.147, 0.845, -7.535), vec3(-2.166, 0.845, -1.378), vec3(2.166, 0.845, -1.378));
 void main() {
   vec3 p = position, n = normal; int wheel = int(aKind.y + 0.5);
-  if (wheel > 0) { float c = cos(uRun.x), s = sin(uRun.x); p -= HUB[wheel]; p.yz = vec2(c * p.y + s * p.z, c * p.z - s * p.y); n.yz = vec2(c * n.y + s * n.z, c * n.z - s * n.y); p += HUB[wheel]; }
+  if (wheel > 0) {
+    p -= HUB[wheel];
+    if (wheel < 3) { const vec2 T = vec2(0.8660254, 0.5); p.xz = vec2(T.x * p.x + T.y * p.z, T.x * p.z - T.y * p.x); n.xz = vec2(T.x * n.x + T.y * n.z, T.x * n.z - T.y * n.x); }   // (the model's front wheels are steered by 30 degrees: straight, or they reel as they roll)
+    float c = cos(uRun.x), s = sin(uRun.x); p.yz = vec2(c * p.y + s * p.z, c * p.z - s * p.y); n.yz = vec2(c * n.y + s * n.z, c * n.z - s * n.y); p += HUB[wheel];
+  }
   vP = p; vKind = aKind.x; vN = place(n);
   vec3 w = place(p) + uCar.xyz; vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -133,7 +137,7 @@ void main() {
   float ndv = clamp(-dot(V, N), 0.0, 1.0), fr = pow(clamp(1.0 - ndv, 0.0, 1.0), 5.0), clear = 1.0 - smoothstep(0.15, 0.7, length(fwidth(N)));   // (a crease finer than a pixel mirrors nothing sharp)
   vec3 room = min(behind(vec2(0.5), 7.0), 1.2), c = hue(uHintB), lampC = mix(hue(uHintA), hue(uHintB), 0.35), col;
   float shade = mix(1.0, smoothstep(-0.1, 1.3, vP.y), 0.75 * smoothstep(0.3, -0.5, N.y)), brake = uRun.w;
-  if (vKind < 0.5) col = sees(vW, R, 0.0) * (0.06 + 0.94 * fr) * clear + sees(vW, R, 0.09) * (c + 0.05) * 1.1 + (c * 0.5 + room * 0.15) * (0.05 + 0.05 * max(N.y, 0.0));
+  if (vKind < 0.5) col = sees(vW, R, 0.0) * (0.06 + 0.94 * fr) * clear + sees(vW, R, 0.09) * (c * 0.75 + 0.04) * 1.1 + (c * 0.5 + room * 0.15) * (0.05 + 0.05 * max(N.y, 0.0));
   else if (vKind < 1.5) col = sees(vW, R, 0.02) * (0.05 + 0.95 * fr) * clear + 0.003;
   else if (vKind < 2.5) col = sees(vW, R, 0.2) * (0.02 + 0.3 * fr);
   else if (vKind < 3.5) col = sees(vW, R, 0.0) * (0.10 + 0.90 * fr) * clear;

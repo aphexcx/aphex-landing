@@ -1,7 +1,7 @@
 // Neon Echo's hint over another scene (Scene.hint, hints.ts): its street. Three of its small neon signs hang at the upper left,
 // dead at first; one after another, each on a beat of its own track, they buzz, flicker and catch. At the lower right one of
 // its cruisers stands in the wet, chrome and a fin, a long tube of neon over the pavement behind it, and its paint takes up
-// every light that comes on. A little rain falls through the light. As it leaves the tubes flicker and go out, one by one.
+// every light that comes on. As it leaves the tubes flicker and go out, one by one.
 
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
@@ -9,13 +9,13 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, Inset, landing, PARTS, quads } from './hint-parts';
 
 /** The eye over the road, in the scene's units, and how much of the world a unit before it is as high as the picture. */
-const EYE = 4.5, LENS = 0.8;
+const EYE = 5.2, LENS = 0.8;
 /** The cruiser's middle: how far to the right (at 16:9) and ahead, and how it is turned. Its part of the screen. */
-const CAR_X = 0.545, CAR_Z = -15.6, YAW = 0.10, PART_W = 0.60, PART_H = 0.36;
+const CAR_X = 0.590, CAR_Z = -18.0, YAW = 0.10, PART_W = 0.54, PART_H = 0.34;
 /** The long tube: how far to the side, how high, and from where to where it runs. */
-const TUBE_X = 8.9, TUBE_Y = 3.1, TUBE_NEAR = 9.4, TUBE_FAR = 19.0;
-/** The tubes that catch: the three signs, then the long one. How many beats one takes to catch, and how many streaks of rain. */
-const SIGNS = 3, TUBES = SIGNS + 1, CATCH = 2.5, RAIN = 30;
+const TUBE_X = 10.6, TUBE_Y = 3.4, TUBE_NEAR = 11.0, TUBE_FAR = 22.0;
+/** The tubes that catch: the three signs, then the long one. How many beats one takes to catch. */
+const SIGNS = 3, TUBES = SIGNS + 1, CATCH = 2.5;
 /** Each sign: its place from the upper left corner, half its size. */
 const AT = [[0.125, -0.120, 0.064], [0.285, -0.145, 0.042], [0.395, -0.165, 0.028]];
 /** In which turn they catch: the nearest sign, the long tube, the others. */
@@ -27,7 +27,7 @@ vec3 gas(int i) { return i == 0 ? mix(hue(uHintB), vec3(0.36), 0.08) : i == 1 ? 
 /** The reddest colour the show has: for tail lights. */
 vec3 reddest() {
   const vec3 R = vec3(1.0, -0.5, -0.5); vec3 r = vec3(dot(uHintA, R), dot(uHintB, R), dot(uHintC, R));
-  return mix(r.x >= r.y && r.x >= r.z ? hue(uHintA) : r.y >= r.z ? hue(uHintB) : hue(uHintC), vec3(0.75, 0.05, 0.04), 0.55);
+  return mix(r.x >= r.y && r.x >= r.z ? hue(uHintA) : r.y >= r.z ? hue(uHintB) : hue(uHintC), vec3(0.80, 0.030, 0.020), 0.80);
 }
 `;
 
@@ -126,12 +126,12 @@ void main() {
   // the light that falls on it: the picture's, the signs', the long tube's
   vec3 fall = room * (0.20 + 0.25 * max(N.y, 0.0)) + 0.030 + gas(${SIGNS}) * uTubes[${SIGNS}] * sq(clamp(N.x * 0.6 + 0.4, 0.0, 1.0)) * (0.35 + 0.35 * max(N.y, 0.0));
   for (int i = 0; i < ${SIGNS}; i++) fall += gas(i) * uTubes[i] * sq(clamp(-N.x * 0.5 + 0.35 * N.y + 0.25, 0.0, 1.0)) * 0.28;
-  vec3 seen = sees(vW, R, kind < 0.5 || kind > 5.5 ? 0.010 : kind < 1.5 ? 0.02 : 0.2) * (0.25 + 0.75 * ao), col, paint = mix(vec3(0.015), hue(uHintB) * 0.38, 0.45);
+  vec3 seen = sees(vW, R, kind < 0.5 || kind > 5.5 ? 0.010 : kind < 1.5 ? 0.02 : 0.2) * (0.25 + 0.75 * ao), col, paint = mix(vec3(0.012), hue(uHintB) * 0.24, 0.40);
   if (kind < 0.5) col = fall * paint * ao * ao * 1.6 + seen * mix(0.30, 1.0, rim) * mix(vec3(1.0), paint * 2.2 + 0.3, 0.35);
   else if (kind < 1.5) col = seen * 1.0 + fall * 0.22;                                       // chrome
   else if (kind < 2.5) col = fall * mix(0.05, 0.75, vPart.z) * (0.3 + 0.7 * ao) + seen * 0.03;
   else if (kind < 3.5) col = seen * 0.6 + fall * 0.7;
-  else if (kind < 4.5) col = seen * 0.12 + reddest() * (1.5 + 2.6 * uBrake) * (0.6 + 0.4 * max(-dot(N, V), 0.0));
+  else if (kind < 4.5) col = seen * 0.12 + reddest() * (1.1 + 1.7 * uBrake) * (0.6 + 0.4 * max(-dot(N, V), 0.0));
   else if (kind < 5.5) col = fall * 0.10 * ao;
   else col = seen * mix(0.10, 0.55, rim) + 0.002;                                              // its panes: what they mirror
   gl_FragColor = vec4(min(col, 10.0), 1.0);
@@ -156,25 +156,6 @@ void main() {
   float left = vW.x / max(-vW.z, 1.0) / ${LENS.toFixed(2)} - (0.5 * uHintRes.x / uHintRes.y - ${PART_W.toFixed(2)});
   float fade = smoothstep(1.0, 0.35, length((vW.xz - uCar.xz - vec2(0.0, 1.5)) / vec2(5.4, 7.0))) * smoothstep(0.01, 0.16, left);
   gl_FragColor = vec4(min(col, 3.0) * fade, clamp(0.25 + 0.65 * under, 0.0, 1.0) * fade);
-}`;
-
-/** Rain: thin streaks that fall aslant, seen where they pass before a light. */
-const RAIN_VS = /* glsl */ `
-varying vec2 vP; varying float vL; flat varying int vI;
-void main() {
-  float i = float(gl_InstanceID), wide = 0.5 * uHintRes.x / uHintRes.y; vI = gl_InstanceID; vP = position.xy;
-  vec4 h = vec4(hash11(i * 1.31 + 1.0), hash11(i * 2.17 + 5.0), hash11(i * 0.73 + 11.0), hash11(i * 3.7 + 17.0));
-  float lap = fract(uHintT * (0.75 + 0.5 * h.z) + h.w), side = mod(i, 2.0) < 1.0 ? -1.0 : 1.0;
-  vec2 way = unit(vec2(-0.10, -1.0)), at = vec2(side * (wide - 0.50 * h.x * h.x - 0.01) - 0.10 * lap, 0.58 - 1.16 * lap) + way * position.y * (0.022 + 0.020 * h.y) + vec2(1.0, -0.10) * position.x * 1.6 / uHintRes.y;
-  vL = smoothstep(h.y, h.y + 0.2, uHint * 1.2) * (0.4 + 0.6 * h.z);
-  gl_Position = vL > 0.0 ? vec4(at.x / wide, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
-}`;
-const RAIN_FS = LIGHTS + /* glsl */ `
-varying vec2 vP; varying float vL; flat varying int vI;
-void main() {
-  float a = smoothstep(1.0, 0.2, abs(vP.x)) * smoothstep(-1.0, 0.9, -vP.y) * smoothstep(1.0, 0.9, abs(vP.y)); int k = vI % 2 == 0 ? vI % 3 : ${SIGNS};
-  vec3 c = gas(k) * (0.12 + 0.75 * min(uTubes[k], 1.0)) + min(behind(gl_FragCoord.xy / uHintRes, 5.0), 1.0) * 0.25;
-  gl_FragColor = vec4(c * a * vL, 0.0);
 }`;
 
 function hash(x: number): number { const s = Math.sin(x * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
@@ -205,7 +186,6 @@ export class NeonEchoHint implements Hint {
     const first = add(1, LONG_VS, LONG_FS, { uFrom: this.uFrom, uTo: this.uTo, uSide: this.uSide });
     this.inset.lay.renderOrder = 1; this.scene.add(this.inset.lay);
     add(SIGNS, SIGN_VS, SIGN_FS, { uSign: this.uSign });
-    add(RAIN, RAIN_VS, RAIN_FS, {});
     const wet = this.inset.add(new THREE.PlaneGeometry(2, 2), WET_VS, WET_FS, own), m = wet.material as THREE.ShaderMaterial;
     m.blending = THREE.CustomBlending; m.depthTest = m.depthWrite = false; m.side = THREE.DoubleSide; wet.renderOrder = -1;
     for (const g of [car, panes]) (this.inset.add(g, CAR_VS, CAR_FS, own).material as THREE.ShaderMaterial).side = THREE.DoubleSide;

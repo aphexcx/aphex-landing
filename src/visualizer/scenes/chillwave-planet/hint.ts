@@ -15,11 +15,11 @@ type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far at both: there a unit is a height of the picture. */
 const FAR = 6;
 /** The moon: its radius, and its middle from the lower left corner. */
-const R = 0.62, MOON_X = 0.03, MOON_Y = -0.425;
+const R = 0.50, MOON_X = 0.035, MOON_Y = -0.345;
 /** The rocks on it: how many, all the way round, how many of them stand in the picture at most, and how far it turns in a beat. */
 const ROCKS = 17, NEAR = 8, TURN = 2 * Math.PI / 288;
 /** The parts of the screen the two stand in. */
-const MAN_W = 0.42, MAN_H = 0.46, MOON_W = 0.62, MOON_H = 0.36;
+const MAN_W = 0.42, MAN_H = 0.46, MOON_W = 0.54, MOON_H = 0.33;
 
 // The light on them is the picture's: what glows in the middle lights them from there, with a little of its own for a dark one
 const LIGHT = PARTS + BUMPED + /* glsl */ `
@@ -42,6 +42,7 @@ void main() {
   vec3 n = bumped(unit(vN), vPos, vT, vec2(b.x, -b.y)); if (dot(n, V) > 0.2) n = -n;
   root = mix(root, 0.27 + 0.70 * root, smoothstep(0.05, 0.16, root));      // (the dust on the cloth is grey, not soot)
   vec3 col = (0.018 + root * root) * lit(n, unit(vec3(-0.75, -0.10, 0.62)), V) * 1.15;
+  col *= 0.30 + 0.70 * smoothstep(-0.55, 0.45, dot(n, unit(vec3(-0.75, -0.10, 0.62))));   // one side of him is in the dark
   col /= 1.0 + 0.5 * max(col.r, max(col.g, col.b));                        // white cloth in full light keeps its folds
   if (!gl_FrontFacing) col *= 0.06;                                        // inside a sleeve it is dark
   gl_FragColor = vec4(col, 1.0);
@@ -67,7 +68,7 @@ void main() {
   vec3 V = unit(vPos); float skin = texture2D(uSkin, vT).r; vec2 b = texture2D(uSkinN, vT).rg * 2.0 - 1.0;
   vec3 n = bumped(unit(vN), vPos, vT, vec2(b.x, -b.y) * 1.25);
   float high = length(vPos - uMoon.xyz) - uMoon.w;                           // dark where it lies in the soil
-  vec3 col = stoneOf(skin) * 0.95 * mix(vec3(1.0), 0.35 + 2.0 * hue(uHintB), 0.35) * lit(n, unit(vec3(0.80, 0.52, 0.22)), V) * mix(0.30, 1.0, smoothstep(-0.004, 0.022, high)) * 1.25;
+  vec3 col = stoneOf(skin) * 0.95 * mix(vec3(1.0), 0.35 + 2.0 * hue(uHintB), 0.35) * lit(n, unit(vec3(0.86, 0.46, 0.10)), V) * mix(0.30, 1.0, smoothstep(-0.004, 0.022, high)) * 1.25;
   gl_FragColor = vec4(col, 1.0);
 }`;
 const GROUND_VS = /* glsl */ `
@@ -91,9 +92,9 @@ void main() {
   vec3 e = unit(cross(vec3(0.0, 0.0, 1.0), N)), u = cross(N, e), n = unit(N - e * k.x * 0.8 - u * k.y * 0.8);
   float shade = 1.0;
   for (int i = 0; i < ${NEAR}; i++) { vec4 s = uShade[i]; if (s.w <= 0.0) break; shade *= 1.0 - 0.75 * smoothstep(1.25, 0.35, length(N - s.xyz) / s.w); }
-  vec3 L = unit(vec3(0.86, 0.42, 0.02)), base = stoneOf(texture2D(uSkin, q).r) * 0.62 * mix(vec3(1.0), 0.35 + 2.0 * hue(uHintB), 0.35);
+  vec3 L = unit(vec3(0.90, 0.34, -0.04)), base = stoneOf(texture2D(uSkin, q).r) * 0.62 * mix(vec3(1.0), 0.35 + 2.0 * hue(uHintB), 0.22);
   float day = smoothstep(-0.05, 0.75, dot(N, L));                              // low light: it falls off round the ball, and every bowl shows
-  gl_FragColor = vec4(base * lit(n, L, V) * shade * (0.10 + 0.90 * day * day) * 1.5, 1.0);
+  gl_FragColor = vec4(base * lit(n, L, V) * shade * (0.05 + 0.95 * day * day) * 1.7, 1.0);
 }`;
 
 const RING_VS = /* glsl */ `
@@ -109,13 +110,13 @@ uniform vec4 uRing;
 varying vec2 vP;
 void main() {
   // it lies aslant: an ellipse about the moon
-  vec2 q = mat2(0.940, 0.342, -0.342, 0.940) * vP / vec2(1.0, 0.86); float r = length(q), a = atan(q.y, q.x + (q.x == 0.0 ? 1e-6 : 0.0));
+  vec2 q = mat2(0.940, 0.342, -0.342, 0.940) * vP / vec2(1.0, 0.86) / ${(R / 0.62).toFixed(4)}; float r = length(q), a = atan(q.y, q.x + (q.x == 0.0 ? 1e-6 : 0.0));
   float in_ = smoothstep(0.735, 0.740, r) * smoothstep(0.792, 0.787, r);
   if (in_ <= 0.0) { gl_FragColor = vec4(0.0); return; }
   // fine grooves, a gap, and grains of ice that run round with it
   float x = (r - 0.738) / 0.052, g = 0.25 + 0.75 * vnoise(vec2(x * 15.0, 3.0)), gap = 1.0 - 0.9 * smoothstep(0.060, 0.030, abs(x - 0.62));
   vec2 c = vec2((a - uRing.z) * 95.0, x * 7.0), id = floor(c), f = fract(c) - 0.5; float h = hash21(vec2(mod(id.x, 597.0), id.y));
-  float grain = smoothstep(0.30, 0.05, length(f)) * step(0.80, h) * (0.5 + 1.6 * fract(h * 17.0));
+  float big = fract(h * 17.0), grain = smoothstep(0.12 + 0.28 * big * big, 0.02, length(f)) * step(0.90, h) * (0.25 + 0.9 * big * big);
   float sweep = smoothstep(0.0, 0.30, uRing.w - (1.75 - a) / 2.6);            // it is drawn from the left edge round to the foot
   vec3 A = mix(hue(uHintA), vec3(0.36), 0.35), B = hue(uHintB);
   float k = in_ * gap * sweep;
@@ -193,7 +194,7 @@ export class ChillwaveHint implements Hint {
     const come = landing((h.level - 0.06) / 0.52), off = 1 - come;
     this.man.position.set(wide - 0.150 + 0.34 * off + 0.006 * Math.sin(t * 0.23 + 1), 0.300 + 0.20 * off + 0.009 * Math.sin(t * 0.37), -FAR);
     this.man.scale.setScalar(0.150);
-    this.man.rotation.set(0.12 + 0.10 * Math.sin(t * 0.17), -0.72 + 2.2 * off + 0.16 * Math.sin(t * 0.11), 0.30 + 0.12 * Math.sin(t * 0.13 + 2) - 0.5 * off, 'ZXY');
+    this.man.rotation.set(0.12 + 0.10 * Math.sin(t * 0.17), -0.72 + 2.2 * off + 0.16 * Math.sin(t * 0.11), 0.50 + 0.12 * Math.sin(t * 0.13 + 2) - 0.6 * off, 'ZXY');
     this.uLimbs.value.set(0.42 + 0.12 * Math.sin(t * 0.43), 0.86 + 0.12 * Math.sin(t * 0.37 + 2), 0.78 + 0.16 * Math.sin(t * 0.43 + 0.9), 1.18 + 0.14 * Math.sin(t * 0.37 + 3));
     this.uArms.value.set(-0.34 + 0.12 * Math.sin(t * 0.33 + 1), 0.52 + 0.13 * Math.sin(t * 0.29));
     this.above.draw(wide - MAN_W, 0.5 - MAN_H, MAN_W, MAN_H, 1 / FAR, come > 0 ? 1 : 0);

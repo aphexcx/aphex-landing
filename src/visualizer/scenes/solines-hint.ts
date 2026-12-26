@@ -9,7 +9,7 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, landing, PARTS, quads } from './hint-parts';
 
 /** The Sun: its radius, and its middle from the lower right corner, in heights of the picture. */
-const R = 0.33, SUN_X = -0.085, SUN_Y = -0.035;
+const R = 0.29, SUN_X = -0.075, SUN_Y = -0.030;
 /** Its time-lapse goes round once in so many beats, as in the scene. */
 const ROUND = 64;
 const LINES = 7, BUBBLES = 12;
@@ -51,6 +51,8 @@ void main() {
   vec3 fire = mix(mid * 1.15, hot, smoothstep(0.22, 0.80, g) * exp(-s * 5.0)) * (0.50 * g + 1.5 * g * g) * 1.9;
   float a = atan(vP.x, vP.y + (vP.y == 0.0 ? 1e-6 : 0.0)), beams = 0.35 + 1.1 * vnoise(vec2(a * 9.0, uHintT * 0.10 + s * 0.6)) * vnoise(vec2(a * 23.0 + 5.0, 3.0));
   fire += mix(B, hot, 0.30) * (exp(-s * 3.8) * 0.09 * beams + exp(-s * 15.0) * 0.16);
+  float glare = 1.0 + 0.9 * min(lum(behind(vec2(0.5), 7.0)), 1.6);                    // over a bright picture it burns brighter
+  face *= glare; fire *= glare;
   float disc = smoothstep(1.0 + px, 1.0 - px, r), up = smoothstep(0.0, 0.10, uHint);
   vec3 col = mix(fire * window, face * (1.0 + 0.06 * uHintBeat), disc);
   float dark = max(0.45 * exp(-s * 5.0), hold(gl_FragCoord.xy / uHintRes, 0.55) * smoothstep(0.75, 0.05, s)) * window;
@@ -77,7 +79,7 @@ vec2 wave(float k, float x, float swing) {
 void main() {
   float wide = 0.5 * uHintRes.x / uHintRes.y, px = 1.0 / uHintRes.y, along = (vP.x + wide) / (2.0 * wide - 0.32);
   vec3 col = vec3(0.0); float al = 0.0;
-  float ends = 0.40 + 0.60 * smoothstep(0.15, 0.95, abs(vP.x) / wide), pulse = uRun.y * exp(-sq((along - uRun.x) / 0.055));
+  float ends = 0.25 + 0.75 * smoothstep(0.15, 0.95, abs(vP.x) / wide), pulse = uRun.y * exp(-sq((along - uRun.x) / 0.055));
   for (int i = 0; i < ${LINES}; i++) {
     vec4 l = uLine[i]; if (l.x <= 0.0) continue;
     float k = float(i), h = hash11(k * 3.31 + 2.0); vec2 w = wave(k, vP.x, l.y);
@@ -100,7 +102,7 @@ void main() {
   vec4 h = vec4(hash11(i * 1.13 + 2.0), hash11(i * 2.71 + 7.0), hash11(i * 0.77 + 13.0), hash11(i * 3.19 + 21.0));
   float lap = fract(uHintBeats / (26.0 + 14.0 * h.x) + h.w), side = mod(i, 3.0) < 1.0 ? 1.0 : -1.0;
   float r = (0.013 + 0.030 * h.z * h.z) * (0.85 + 0.35 * uSwell * h.y);
-  vec2 at = vec2(side * (wide - 0.05 - 0.42 * h.y) + 0.018 * sin(uHintT * 0.5 + h.w * 20.0), -0.47 + lap * 0.80 + 0.006 * sin(uHintT * 0.9 + h.x * 30.0));
+  vec2 at = vec2(side * (wide - 0.04 - 0.27 * h.y) + 0.018 * sin(uHintT * 0.5 + h.w * 20.0), -0.47 + lap * 0.80 + 0.006 * sin(uHintT * 0.9 + h.x * 30.0));
   float on = smoothstep(h.x * 0.6, h.x * 0.6 + 0.25, uHint) * smoothstep(0.0, 0.10, lap) * (1.0 - smoothstep(0.55, 0.95, lap));
   vQ = position.xy * 1.15; vB = vec4(on, r * uHintRes.y, h.w, 0.0);
   at += vQ * r;

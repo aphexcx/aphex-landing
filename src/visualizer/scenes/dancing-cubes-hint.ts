@@ -14,13 +14,12 @@ type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
 /** The block: half its size, its place from the lower right corner, and how much of it the body fills. */
-const HALF = 0.132, BLOCK_X = -0.195, BLOCK_Y = 0.200, FILLS = 0.9;
+const HALF = 0.132, BLOCK_X = -0.195, BLOCK_Y = 0.200, FILLS = 0.84;
 /** The parts of the screen: the block's with the cubes beside it, and the upper left corner's. */
 const RIGHT = { w: 0.50, h: 0.72 }, LEFT = { w: 0.40, h: 0.34 };
 /** The small cubes: at the right (1) or in the upper left corner (-1), their place from that corner of the picture, half their size, ice or glossy, a number of their own. */
 const SMALL: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-  [1, -0.070, 0.440, 0.032, 0, 0.13], [-1, 0.090, -0.085, 0.042, 1, 0.41], [1, -0.045, 0.545, 0.020, 1, 0.77], [-1, 0.215, -0.060, 0.025, 0, 0.62],
-  [-1, 0.070, -0.215, 0.022, 0, 0.29], [1, -0.385, 0.055, 0.026, 0, 0.88], [-1, 0.310, -0.125, 0.015, 1, 0.05],
+  [1, -0.070, 0.440, 0.032, 0, 0.13], [-1, 0.095, -0.090, 0.044, 0, 0.41], [-1, 0.215, -0.060, 0.022, 1, 0.77], [-1, 0.065, -0.215, 0.020, 0, 0.29],
 ];
 
 const CUBE_VS = PARTS + /* glsl */ `
@@ -46,7 +45,7 @@ vec3 past(vec3 w, vec3 r, float far, float lod) {
 vec4 frozen(vec3 p, vec3 r, vec3 d) {
   vec3 b = mix(d, r, 0.30), q = p - b * dot(p, d) / max(dot(b, d), 0.25);
   vec2 uv = (screenOf(uAt.xyz + turned(uTurn, q * uAt.w)) - uPart.xy) / uPart.zw, in_ = step(vec2(0.004), uv) * step(uv, vec2(0.996));
-  return texture2D(uBody, clamp(uv, 0.004, 0.996)) * in_.x * in_.y;
+  return texture2D(uBody, clamp(uv, 0.004, 0.996), 0.3) * in_.x * in_.y;                             // (a little out of focus: there is ice before it)
 }
 vec3 ice(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float edge, vec3 L, vec3 lamp) {
   vec3 d = back(uTurn, V), f = a.x >= m1 ? vec3(1.0, 0.0, 0.0) : (a.y >= m1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)), nl = back(uTurn, N), tint = tintOf(uOwn.y);
@@ -72,7 +71,7 @@ vec3 ice(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float edge, vec3 L, vec3 lamp
   col += (tint * (0.10 + 0.55 * grain * into) + tint * 0.9 * l2 * (0.35 + 1.05 * grain)) * lamp * 0.55 + white * milk * 0.14 * into;
   col *= 0.66 + 0.75 * grain;
   col += white * (0.24 * crack * (0.35 + 0.65 * into + l2) + 0.12 * seam * (0.4 + l2));
-  if (big > 0.5) { vec4 th = frozen(p, r, d); col = mix(col, col * (1.0 - th.a) + th.rgb * mix(vec3(1.0), deep, 0.35), 1.0 - 0.45 * cloud - 0.30 * min(crack, 1.0)); }
+  if (big > 0.5) { vec4 th = frozen(p, r, d); col = mix(col, col * (1.0 - th.a) + th.rgb * mix(vec3(1.0), deep, 0.45) * 0.88, 1.0 - 0.45 * cloud - 0.30 * min(crack, 1.0)); }
   // its skin
   vec3 Ns = unit(N + turned(uTurn, lifted(bump, f) * 0.30 + wob * 0.4)); float fr = 0.04 + 0.5 * pow(clamp(1.0 + dot(V, Ns), 0.0, 1.0), 5.0);
   col = mix(col, past(vW, reflect(V, Ns), 0.3, 4.0) + lamp * 0.05, fr);
@@ -97,7 +96,7 @@ void main() {
   if (uOwn.x > 0.5) col = ice(V, N, p, a, m1, edge, L, lamp);
   else {
     vec3 tint = tintOf(uOwn.y); vec2 q = a.x >= m1 ? p.yz : (a.y >= m1 ? p.zx : p.xy), pt = pattern(q, uOwn.y, px); float fr = 0.07 + 0.93 * pow(clamp(1.0 + dot(V, N), 0.0, 1.0), 5.0), s = max(dot(N, L), 0.0);
-    vec3 R = reflect(V, N), body = (tint * 0.9 + 0.02) * (1.0 - 0.6 * pt.x) * mix(1.0, 0.75, pt.y);
+    vec3 R = reflect(V, N), body = (tint * 0.55 + 0.02) * (1.0 - 0.6 * pt.x) * mix(1.0, 0.75, pt.y);
     col = body * lamp * (0.16 + 1.25 * s) + (past(vW, R, 0.35, 3.0) + lamp * 1.1 * exp(-sq((R.y - 0.45) / 0.12))) * mix(fr, 1.0, 0.13) * (1.0 - 0.6 * pt.x);
     col += lamp * pow(max(dot(N, unit(L - V)), 0.0), 40.0) * 0.6;
     col += tint * (edge * (0.25 + 1.3 * uOwn.z) + pt.x * (0.10 + 3.4 * uOwn.z));
@@ -180,7 +179,7 @@ export class DancingCubesHint implements Hint {
     }
     // the great block: in from beyond the right edge, one side turned to us; its beast looks to the middle
     const come = landing((h.level - 0.03) / 0.48), off = 1 - come, bx = wide + BLOCK_X + 0.46 * off, by = -0.5 + BLOCK_Y + 0.008 * Math.sin(t * 0.37);
-    this.q.setFromEuler(this.e.set(0.10 + 0.05 * Math.sin(t * 0.19), Math.PI - 0.30 + 0.16 * Math.sin(t * 0.15) + 0.9 * off, 0.09 * Math.sin(t * 0.21 + 2) - 0.05, 'YXZ'));
+    this.q.setFromEuler(this.e.set(0.17 + 0.04 * Math.sin(t * 0.19), Math.PI - 0.27 + 0.10 * Math.sin(t * 0.15) + 0.9 * off, 0.09 * Math.sin(t * 0.21 + 2) - 0.05, 'YXZ'));
     this.e.order = 'XYZ';
     this.block.uAt.value.set(bx, by, -FAR, HALF); this.block.uTurn.value.set(this.q.x, this.q.y, this.q.z, this.q.w);
     this.block.mesh.visible = come > 0;
