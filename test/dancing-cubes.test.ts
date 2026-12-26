@@ -10,6 +10,8 @@ import { AT_REST, Frame, Moment, Scene, U } from '../src/visualizer/scene';
 import { COLS, DancingCubes, HOLDS, introSteps, laid, lengthOf, MOVE_LN, MOVE_R0, NE, NX, NZ, PITCH, planCubes, ROWS, setMove, softCube, STRIDE, WALL_Z } from '../src/visualizer/scenes/dancing-cubes';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
+import { buildMap } from '../src/visualizer/story/map';
+import { BEAT, Cdj, ms, named, Rig } from './cdj';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The shaders
@@ -372,6 +374,67 @@ test('Dancing Cubes: the great block does not jump when the length of a breakdow
   for (const [length, inn] of [[64, 12], [256, 20], [30, 28]] as Array<[number, number]>) { play(s, 'breakdown', beat, 8, { length, at: inn, more: { source: 'microphone', beatsLeft: null }, each }); beat += 8; }
   play(s, 'breakdown', beat, 6, { length: 256, at: 30, more: { source: 'microphone', beatsLeft: null }, each }); beat += 6;
   play(s, 'build', beat, 12, { length: 32, more: { source: 'microphone', beatsLeft: null }, each });
+});
+/**
+ * The class: two breakdowns (or two builds) are two chapters, though they share a name. The drops before them tell them
+ * apart, and with the drops the great block's side, its beast, and the blocks' size and colours: a cue from the one into the
+ * other changes these through the scene's own change, never in one frame. On the page's own deck clock (cdj.ts).
+ */
+/** Points of a picture 1920 wide a block may go in one frame (on its way from one chapter into the next one goes 48 at the most; a jump was 100 to 1200). */
+const FAST = 60;
+const TRACK = named('A'), PARTS = [['intro', 1], ['groove', 9], ['breakdown', 17], ['build', 29], ['drop', 37], ['breakdown', 53], ['build', 65], ['drop', 73], ['outro', 89]].map(function ([chapter, bar]) { return { chapter: chapter as Chapter, bar: bar as number }; });
+const TWICE = buildMap(TRACK, [{ id: TRACK.id, starts: PARTS }]).chapters;
+for (const ch of ['breakdown', 'build'] as Chapter[]) for (const [way, a, b] of [['the second back into the first', 1, 0], ['the first on into the second', 0, 1]] as Array<[string, number, number]>) {
+  test('Dancing Cubes, on the decks: a cue from ' + way + ' ' + ch + ' moves no block with something in it in one frame', function () {
+    const two = TWICE.filter(function (c) { return c.chapter === ch; });
+    assert.ok(two.length === 2 && two.every(function (c) { return c.toBeat - c.fromBeat >= (ch === 'build' ? 32 : 48); }), 'two of them, long enough: ' + JSON.stringify(TWICE.map(function (c) { return [c.chapter, c.fromBeat]; })));
+    const bad = new Map<string, string>();
+    for (const inside of ch === 'build' ? [2, 5, 9, 16] : [1, 5, 9, 12, 16, 20, 40]) for (const lands of [0, 3]) {
+      const rig = new Rig(), deck = new Cdj(1), s = cubes(), was: THREE.Vector3[] = [], seenWas: number[] = [], name = 'from beat ' + inside + ' onto beat ' + lands + ': ';
+      rig.page.setLocal({}, [{ id: TRACK.id, starts: PARTS }]);
+      rig.send({ t: 'track', deck: 1, analysis: TRACK });
+      deck.ms = ms(two[a].fromBeat + inside - Math.min(12, inside + 4)); deck.playing = deck.onAir = true;
+      rig.cdjs.push(deck);
+      let cued = false, drops = NaN, met = 0, hue: Float32Array | null = null;
+      rig.each = function () {
+        const f = rig.a, st = rig.director.cur.clock.story;
+        s.update(Object.assign({ audio: f, t: rig.t, beats: f.beatPos, travel: f.beatPos, dt: f.dt, colors, variant: 1, story: st }, AT_REST) as Frame);
+        if (cued && st.drops !== drops) met++;
+        drops = st.drops;
+        P.holds.forEach(function (i, k) {
+          const v = seen(s, i), there = v.z > 1 && half(s, i) > 0.05 ? s.u.uFrozenOn.value[k].z : 0;
+          if (cued && there > 0.05 && seenWas[k] > 0.05 && Math.min(Math.abs(v.x), Math.abs(was[k].x)) < 1.3 && Math.min(Math.abs(v.y), Math.abs(was[k].y)) < 1.3) {
+            const far = Math.hypot((v.x - was[k].x) * 960, (v.y - was[k].y) * 540);
+            if (far >= FAST && !bad.has(name + k)) bad.set(name + k, name + 'block ' + k + ' goes ' + far.toFixed(0) + ' of 1920 points in one frame, x ' + ((was[k].x + 1) * 960).toFixed(0) + ' to ' + ((v.x + 1) * 960).toFixed(0) + ', its beast ' + (100 * there).toFixed(0) + '% there');
+          }
+          was[k] = v; seenWas[k] = there;
+        });
+        const now = hues(s), n = cued && hue ? recoloured(hue, now, 0.3) : 0;
+        if (n >= 120 && !bad.has(name)) bad.set(name, name + n + ' cubes change colour at once');
+        hue = now;
+      };
+      while (deck.ms < ms(two[a].fromBeat + inside)) rig.step();
+      cued = true;
+      deck.ms = ms(two[b].fromBeat + lands);
+      rig.run(14 * BEAT / 1000);
+      assert.equal(met, 1, name + 'the story went from the one to the other once');
+      assert.equal(s.beast(), b ? 'triceratops' : 'mammoth', name + 'the other beast is in it now');
+    }
+    assert.deepEqual(Array.from(bad.values()), []);
+  });
+}
+test('Dancing Cubes: the decks take over from the microphone inside a breakdown and count other drops: no block with something in it jumps', function () {
+  for (const [heard, told] of [[0, 1], [1, 0], [0, 2]]) for (const at0 of [6, 14, 30]) {
+    const s = cubes(), was: THREE.Vector3[] = [];
+    let beat = play(s, 'breakdown', 40, at0, { length: 64, more: { drops: heard, source: 'microphone', beatsLeft: null } }), there: number[] = [];
+    const look = function (): void { P.holds.forEach(function (i, k) {
+      const v = seen(s, i), on = v.z > 1 && half(s, i) > 0.05 ? s.u.uFrozenOn.value[k].z : 0;
+      if (was[k] && on > 0.05 && there[k] > 0.05 && Math.abs(was[k].x) < 1.3 && Math.abs(was[k].y) < 1.3) { const far = Math.hypot((v.x - was[k].x) * 960, (v.y - was[k].y) * 540); assert.ok(far < FAST, heard + ' drops heard, ' + told + ' told at beat ' + at0 + ': block ' + k + ' goes ' + far.toFixed(0) + ' of 1920 points in one frame'); }
+      was[k] = v; there[k] = on;
+    }); };
+    beat = play(s, 'breakdown', beat, 0.2, { length: 64, at: at0, more: { drops: heard, source: 'microphone', beatsLeft: null }, each: look });
+    play(s, 'breakdown', beat, 12, { length: 64, at: at0 + 0.2, more: { drops: told }, each: look });
+  }
 });
 test('Dancing Cubes: what is frozen in a block is looked at through that block, whole, and only in ice', function () {
   for (const ch of CHAPTERS) {

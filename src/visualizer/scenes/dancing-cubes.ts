@@ -1177,8 +1177,10 @@ export class DancingCubes implements Scene {
     // the microphone does not know when a build ends, and its p has often come only two thirds of the way when the drop falls: the wall must stand by then
     const ear = s.chapter === 'build' && s.source === 'microphone' ? 1.55 : 1;
     const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = this.told - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
-    const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
-    const wasP = h.p, was = h.beatsIn, jump = first || s.chapter !== h.chapter || Math.abs(back) > 1.5;
+    // two breakdowns (or builds, or peaks) are two chapters, though they share a name: the drops before them tell them apart
+    const same = s.chapter === h.chapter && num(s.drops, 0) === num(h.drops, 0), held = !first && same && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
+    this.other = !same;
+    const wasP = h.p, was = h.beatsIn, jump = first || !same || Math.abs(back) > 1.5;
     Object.assign(h, s);
     if (!held) { // (a loop leaves the count and its lag where they are)
       if (jump) this.lag = 0;
@@ -1194,6 +1196,7 @@ export class DancingCubes implements Scene {
     return h;
   }
   private heard: Story = Object.assign({}, STORY_AT_REST);
+  private other = false;                              // the story is in another chapter than a frame ago
   private told = 0; private lag = 0;                  // the story's own count, and how far the music's beats lie from it
   private turned = 0;                                 // 1: a beat of the music begins with this frame; 2: the story begins or jumps
   private run = 0;                                    // the beats that pass in this frame while the count stands still
@@ -1216,7 +1219,7 @@ export class DancingCubes implements Scene {
 
     // ---- What changed: the chapter, a jump within it, or the look (only the camera minds that one) ----
     const jumped = Math.abs(bIn - this.lastIn - step) > 1.5;
-    const changed = !first && (ch !== this.chapter || (jumped && ch === this.chapter));
+    const changed = !first && (this.other || jumped);
     const from = this.chapter;
     const turned = look !== this.look;
     if (first || changed) this.cued = bIn > 4; // a deck was cued into the middle of a chapter: it gets there at once, not at the chapter's own pace
