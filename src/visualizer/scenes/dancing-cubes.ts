@@ -689,7 +689,7 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec
     float k = dot(uLogoPos - cameraPosition, uLogoZ) / min(dot(to, uLogoZ), -1e-3);
     vec2 lq = onLogo(cameraPosition + to * k), uv = clamp(vec2(lq.x * 0.5 + 0.5, lq.y * 2.0 + 0.5), 0.0, 1.0);
     vec2 on = 1.0 - smoothstep(vec2(0.9, 0.2), vec2(1.0, 0.25), abs(lq));
-    shine = (0.55 * textureLod(uLogo, uv, 3.5).r + 0.5 * textureLod(uLogo, uv, 5.0).r) * on.x * on.y * step(length(vW - cameraPosition) + 0.4, k) * step(vR.z, 0.5);
+    shine = (0.6 * textureLod(uLogo, uv, 4.2).r + 0.5 * textureLod(uLogo, uv, 5.2).r) * on.x * on.y * step(length(vW - cameraPosition) + 0.4, k) * step(vR.z, 0.5);
   }
   float net = web(vW.xz * 0.8 + vW.y * 0.3, uTime * 0.7);
   col += mix(tint, vec3(1.0), 0.3) * net * max(N.y, 0.0) * 0.35 * uLight.x * uAir.y * mix(1.0, 0.5 + 0.8 * grain, see);
