@@ -230,7 +230,7 @@ void main() {
   float shut = smoothstep(0.16 + 0.17 * n, 0.27 + 0.17 * n, uAloft.x) * (1.0 - risen_(n));
   // (a strike in there has no line any more: it is a light in the fog, here)
   float heap, bank = bankAt(q, uCloudWord.xy, heap) * open0, near = uBolt.w > 0.002 && shut + bank > 0.0 ? strikeAt(q) : 0.0;
-  vec3 fog = (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + boltC(0.5) * (uBolt.w * (0.03 + 0.42 * sqrt(near)) + 0.25 * cells)) * (0.45 + 1.1 * n);
+  vec3 fog = (vec3(0.060, 0.069, 0.084) + uHaze * 0.12 + boltC(0.5) * (uBolt.w * (0.03 + 0.33 * sqrt(near)) + 0.25 * cells)) * (0.45 + 1.1 * n);
   col = mix(col, fog, shut); T *= 1.0 - shut;
   // the bank: heaps in their own shade, what strikes in there is a light in it, and so is the word: where it stands the cloud is a little lighter
   if (bank > 0.0) {
