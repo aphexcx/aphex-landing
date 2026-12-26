@@ -8,8 +8,8 @@ import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
 import { clamp01, landing, numbers, PARTS, quads } from './hint-parts';
 
-/** The sun's size and the Moon's, and how far off the Moon begins, in heights of the picture. */
-const SUN = 0.076, MOON = 0.080, WAY = [-0.018, -0.200];
+/** The sun's size and the Moon's, and how far off the Moon begins, in heights of the picture: it comes in from beyond the edge, never over a word that fills the picture. */
+const SUN = 0.076, MOON = 0.080, WAY = [-0.185, 0.004];
 /** Beats of rest between two beads, and how long one shines. */
 const REST = 14, SHINE = 3.5;
 
@@ -18,7 +18,7 @@ varying vec2 vP;
 uniform vec4 uEclipse;
 void main() {
   vP = position.xy * 0.35;
-  vec2 at = vec2(-0.5 * uHintRes.x / uHintRes.y + 0.140, 0.375 - 0.05 * uEclipse.w) + vP;
+  vec2 at = vec2(-0.5 * uHintRes.x / uHintRes.y + 0.155, 0.396 - 0.05 * uEclipse.w) + vP;
   gl_Position = uHint > 0.0 ? vec4(at.x * 2.0 * uHintRes.y / uHintRes.x, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const FS = PARTS + /* glsl */ `
