@@ -13,9 +13,9 @@ import { FOIL } from './zoom-through-webb';
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
 /** The telescope: how large ten metres of it are, its place from the upper left corner, and the part of the screen it is drawn in. */
-const SIZE = 0.205, WEBB_X = 0.205, WEBB_Y = -0.150, PART = { w: 0.44, h: 0.36 };
+const SIZE = 0.155, WEBB_X = 0.150, WEBB_Y = -0.116, PART = { w: 0.34, h: 0.28 };
 /** The point of light from the upper right corner, and how far out the nebula reaches. */
-const STAR_X = -0.155, STAR_Y = -0.145, REACH = 0.200;
+const STAR_X = -0.118, STAR_Y = -0.120, REACH = 0.130;
 /** How much larger each nebula is than the next one in it, and how many are drawn. */
 const NEST = 2.7, SHELLS = 3;
 const MOTES = 44;
@@ -126,7 +126,7 @@ function near(x: number): number { return x - Math.round(x); }
 export class ZoomThroughHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private inset = new Inset(800, 656);
+  private inset = new Inset(700, 576);
   private uFall = { value: new THREE.Vector4() };
   private uTrip = { value: new THREE.Vector3() };
   private uGlint = { value: new THREE.Vector2(-2, 0) };
@@ -176,7 +176,7 @@ export class ZoomThroughHint implements Hint {
     // The telescope: in from beyond the left edge, its back to us at first, then its mirror
     const come = landing((h.level - 0.36) / 0.50), off = 1 - come;   // (it is gone when the hint only lingers: never one half of it at the edge)
     const m = this.webb.matrix.makeRotationZ(-0.10 + 0.05 * Math.sin(t * 0.17) - 0.20 * off).multiply(this.turn.makeRotationX(0.40)).multiply(this.pose.makeRotationY(0.42 - 1.9 * off + 0.10 * Math.sin(t * 0.13))).multiply(this.own).multiply(this.turn.makeScale(SIZE, SIZE, SIZE));
-    m.setPosition(-wide + WEBB_X - 0.50 * off, 0.5 + WEBB_Y + 0.006 * Math.sin(t * 0.29), -FAR);
+    m.setPosition(-wide + WEBB_X - 0.38 * off, 0.5 + WEBB_Y + 0.006 * Math.sin(t * 0.29), -FAR);
     this.webb.matrixWorldNeedsUpdate = true;
     this.inset.draw(-wide, 0.5 - PART.h, PART.w, PART.h, 1 / FAR, come > 0 ? 1 : 0);
   }

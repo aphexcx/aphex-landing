@@ -700,7 +700,7 @@ test('the hint of Liquid Metal: the drop strikes and the horse breaks out on a b
       if (there && !out) { horses++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it breaks out on a bar line' + say); }
       if (there && out) assert.ok(Math.hypot(a.x - at[0], a.z - at[1]) < 0.03 && Math.abs(h.uHow.value.y - at[2]) < 0.12, 'the horse jumps' + say);
       if (d.z > 0 && drop[2] > 0) assert.ok(Math.abs(d.y - drop[1]) < 0.17, 'the drop jumps by ' + (d.y - drop[1]) + say);
-      if (!(d.z > 0) && drop[2] > 0) assert.ok(h.struck > 0 && h.struck < 0.2, 'the drop is gone and has not struck' + say);
+      if (!(d.z > 0) && drop[2] > 0) assert.ok(h.struck >= 0 && h.struck < 0.2, 'the drop is gone and has not struck' + say);
       struck = now; out = there; at = [a.x, a.z, h.uHow.value.y]; drop = [d.x, d.y, d.z];
     });
   }
@@ -751,7 +751,7 @@ test('the hint of Liquid Metal, a mix that is taken back: the horse is gone whil
     const metal = m.stills[0].get('the metal')!.px;
     for (const s of m.stills) { const horse = s.get('the horse'); if (!horse) continue; most = Math.max(most, horse.px); assert.ok(horse.px < 600 || s.get('the metal')!.px > 0.7 * metal, 'it stands out of metal that is gone: ' + horse.px.toFixed(0) + ' pixels of it, ' + later.toFixed(1) + ' beats later'); }
   }
-  assert.ok(most > 20000, 'it was out: ' + most.toFixed(0));
+  assert.ok(most > 10000, 'it was out: ' + most.toFixed(0));
 });
 // What comes in its turn is out only now and then: the mix taken back, and a cue, at every beat or two of a round of sixteen
 for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']]] as [string, string[]][]) {

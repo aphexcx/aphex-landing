@@ -122,7 +122,7 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
     return [solid('the block', h.right, h.block.mesh, turned(h.block)), ...h.small.map(function (c: Any, i: number) { return solid('cube ' + i, h.right.scene.children.includes(c.mesh) ? h.right : h.left, c.mesh, turned(c)); })];
   },
   'Liquid Metal': function (h, level) {
-    const at = h.uAt.value, how = h.uHow.value, s = h.uSplash.value, a = s.z, S = s.w, rise = h.uRise.value, here = smooth(0, 0.06, level), basin = uniforms(h.basin.lay).uSeen.value as number, d = h.uDrop.value, hang = h.uHang.value;
+    const at = h.uAt.value, how = h.uHow.value, s = h.uSplash.value, a = s.z, S = s.w, rise = h.uRise.value, here = smooth(0, 0.06, level), basin = uniforms(h.basin.lay).uSeen.value as number, d = h.uDrop.value;
     // the horse: its nose up, turned to where it looks; what is under the metal is not seen
     const horse = solid('the horse', h.stall, h.stall.scene.children[1], function (p) {
       let c = Math.cos(how.y), n = Math.sin(how.y); const x = p.x - 0.10, z = p.z + 0.10; p.set((x * c + z * n + 0.10) * how.x, p.y * how.x, (z * c - x * n - 0.10) * how.x);
@@ -132,8 +132,8 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
     horse.at = [metalAt(at.x, at.y, at.z)];
     const up = function (name: string, r: number, high: number): Body { const o = metalAt(s.x - r, 0, 0), e = metalAt(s.x + r, 0, high), whole = area([o, [e[0], o[1]], e, [o[0], e[1]]], 0, 0, W, H); return { name, whole, px: whole * basin, at: [o], light: false }; };
     const wide = smooth(0.35, 0.7, a) * (1 - smooth(2.4, 2.75, a)), foot = metalAt(0, 0, 0)[1], shore = Math.max(0, metalAt(0, -0.34 + 0.37 * rise, 0)[1]);
-    // the drop: it hangs, falls, and goes under where it meets the metal
-    const ball = d[0].z > 0 ? d[0] : hang, r = ball.z * (d[0].z > 0 ? 1 : hang.w), round = Array.from({ length: 24 }, function (_, i) { return px(ball.x + r * Math.cos(i * Math.PI / 12), ball.y + r * (d[0].z > 0 ? ball.w : 1) * Math.sin(i * Math.PI / 12)); }), drop = r > 0 ? area(round, 0, foot, W, H) : 0;
+    // the drop: it comes out of the metal and goes under again
+    const ball = d[0], r = ball.z, round = Array.from({ length: 24 }, function (_, i) { return px(ball.x + r * Math.cos(i * Math.PI / 12), ball.y + r * ball.w * Math.sin(i * Math.PI / 12)); }), drop = r > 0 ? area(round, 0, foot, W, H) : 0;
     return there([
       { name: 'the metal', whole: W * shore, px: W * shore * here, at: [], light: false }, horse,
       up('the crown', S * (1.3 + 1.9 * Math.sqrt(a)), a < 1.6 ? S * 3.4 * Math.pow(Math.max(0, Math.sin(Math.PI * a / 1.6)), 0.8) : 0), up('the column', S * 0.95 * wide, S * 4.6 * Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, (a - 0.35) / 2.5))))),
@@ -144,18 +144,18 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
   },
   'Zoom Through': function (h, level) {
     return there([
-      solid('the telescope', h.inset, h.webb, function (p) { p.applyMatrix4(h.webb.matrix); }), disc('the nebula', WIDE - 0.155, 0.355, 0.2 * h.uFall.value.w, 1),
+      solid('the telescope', h.inset, h.webb, function (p) { p.applyMatrix4(h.webb.matrix); }), disc('the nebula', WIDE - 0.118, 0.380, 0.13 * h.uFall.value.w, 1),
       glow('the star', smooth(0, 0.12, level)), glow('the dust', smooth(0, 0.2, level)),
     ]);
   },
   'Iso City': function (h) {
     const club = h.uClub.value, yard = h.uYard.value, plane = h.uPlane.value.elements, track = h.yard.scene.children[0];
     return there([
-      solid('the roof', h.club, h.club.scene.children[0], function (p) { p.set(p.x * 0.128, (p.y - 1) * 0.30, p.z * 0.128); inCity(p, club); }),
-      ...h.men.map(function (m: Any, i: number) { const u = m.uMan.value; v.set(u.x * 0.128, 0.04 * u.w, u.y * 0.128); inCity(v, club); return disc('dancer ' + i, v.x, v.y, 0.036 * u.w, 1); }),
-      ...h.uLaid.value.map(function (k: number, i: number) { return solid('piece ' + i, h.yard, track, function (p) { p.set(p.x * 0.040 * k, p.y * 0.006 * k + 0.10 * (1 - k) - 0.006, p.z * 0.07564 * k - (i - 2.5) * 0.155); inCity(p, yard); }); }),
+      solid('the roof', h.club, h.club.scene.children[0], function (p) { p.set(p.x * 0.105, (p.y - 1) * 0.30, p.z * 0.105); inCity(p, club); }),
+      ...h.men.map(function (m: Any, i: number) { const u = m.uMan.value; v.set(u.x * 0.105, 0.035 * u.w, u.y * 0.105); inCity(v, club); return disc('dancer ' + i, v.x, v.y, 0.031 * u.w, 1); }),
+      ...h.uLaid.value.map(function (k: number, i: number) { return solid('piece ' + i, h.yard, track, function (p) { p.set(p.x * 0.034 * k, p.y * 0.006 * k + 0.06 * (1 - k) - 0.006, p.z * 0.07564 * k - (i - 1.5) * 0.155); inCity(p, yard); }); }),
       ...h.cars.map(function (c: Any, i: number) { const r = c.uRide.value; return solid('car ' + i, h.yard, c.mesh, function (p) { p.set(p.x * r.y, p.y * r.y, p.z * r.y - r.x); inCity(p, yard); }); }),
-      solid('the plane', h.sky, h.sky.scene.children[0], function (p) { const x = p.x, y = p.y, z = p.z; p.set(plane[0] * x + plane[4] * y + plane[8] * z, plane[1] * x + plane[5] * y + plane[9] * z, plane[2] * x + plane[6] * y + plane[10] * z).multiplyScalar(0.360); inCity(p, h.uSky.value); }),
+      solid('the plane', h.sky, h.sky.scene.children[0], function (p) { const x = p.x, y = p.y, z = p.z; p.set(plane[0] * x + plane[4] * y + plane[8] * z, plane[1] * x + plane[5] * y + plane[9] * z, plane[2] * x + plane[6] * y + plane[10] * z).multiplyScalar(0.280); inCity(p, h.uSky.value); }),
     ]);
   },
   'Neon Echo': function (h, level) {
