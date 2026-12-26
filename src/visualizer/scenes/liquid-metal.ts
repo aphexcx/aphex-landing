@@ -1663,7 +1663,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const y16 = count - 16 * Math.floor(count / 16), slid = Math.abs(((y16 - waveAge - db + 24) % 16) - 8) > 0.5, calm = 8.8;
       waveAge = entered || !slid || o.sea < 0.002 || (waveAge > calm && (y16 > calm || y16 < 0.3)) ? y16 : waveAge + db;
       const n16 = a.beatIndex - (s.source === 'decks' ? 16 : 0), strikes = ((n16 % 32) + 32) % 32 < 16; // (the phrases that lightning opens)
-      if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveHigh = strikes ? 0 : 1; }
+      if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveHigh = waveAge < 1 && !strikes && s.beatsIn >= 12 ? 1 : 0; } // (only one that sets out now; and none at the storm's very beginning: the drop has only just brought them up)
       const at0 = 2.1 - 0.32 * waveAge;
       const rogue = u.lmWave.value.set(at0, (ROGUE * big + (OVER - ROGUE) * waveHigh * smooth(1, 5.5, waveAge)) * clamp01(o.sea / SEA) * smooth(0, 3, waveAge) * smooth(-0.7, -0.15, at0), 0.17 + 0.09 * waveHigh * smooth(1, 5.5, waveAge), -cam0.y + 0.25 * Math.sin(waveOf * 2.4));
       // ---- the horses: on every second phrase line of the storm, the ones without a strike, a herd of them bursts out of
@@ -1735,8 +1735,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmSpin.value += (spinTarget - u.lmSpin.value) * (1 - Math.exp(-dt * 4));
       if (spinTarget > 600) { spinTarget -= 2 * Math.PI * 90; u.lmSpin.value -= 2 * Math.PI * 90; }
       u.lmSweep.value = -1.4 + 2.8 * (1 - Math.pow(1 - Math.min(1, a.barPhase * 1.6), 3));
-      u.lmLift.value = 0.25 * a.beat * int * (0.35 + 0.65 * o.pulse);
-      u.lmPulse.value = a.beat * int * o.pulse;
+      // (while the wave has the letters under, it and the horse before us fill the picture with mirrors: their light beats softer)
+      u.lmLift.value = 0.25 * a.beat * int * (0.35 + 0.65 * o.pulse) * (1 - 0.5 * under);
+      u.lmPulse.value = a.beat * int * o.pulse * (1 - 0.5 * under);
       u.lmDawn.value = o.dawn;
       u.lmShade.value = o.shade * clamp01(o.lit) * (1 - under) * Math.sin(o.stand);
       // lightning: one hit on every second bar line of the storm, on every one near its end
@@ -1745,7 +1746,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         boltAge = 0; boltSeed = (boltSeed + 7.31) % 97;
         boltAz = -cam.y + (rnd(boltSeed, 1) < 0.5 ? -1 : 1) * (0.12 + 0.3 * rnd(boltSeed, 2));
       }
-      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5), boltSeed, flash * Math.exp(-struck * 3));
+      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5) * (1 - 0.45 * soaked), boltSeed, flash * Math.exp(-struck * 3));
       u.lmTune.value.set(o.steep, o.dust, o.haze, 0.5 * kick);
       u.lmPost.value.set(o.dof, o.focus);
       kit.bloom = o.bloom;

@@ -1167,24 +1167,27 @@ function horseOnScreen(s: ReturnType<typeof liquidMetal>, u: Snap, i: number): n
   const across = x * cy + y * sy, into = y * cy - x * sy, far = into * sp - z * cp, up = into * cp + z * sp;
   return [across / far / 0.6 * 1080, up / far / 0.6 * 1080, h.size / far / 0.6 * 1080];
 }
-test('horses: played by a deck, on and through one hot cue, none jumps in the picture or is gone in one frame', function () {
+test('horses: played by a deck, on and through one hot cue, none jumps in the picture or is gone in one frame; and the letters go down only as the great wave goes over them', function () {
   // the deck model's track: its drop on beat 160, the storm from 176. A cue from inside the storm, at every moment of a herd's and of
   // the single ones' time, back onto the storm's first beat, onto the drop's, and from one breakdown into the other
   const runs: Array<[number, number, number]> = [[150, 130, NaN]];
   // (a herd is out from 177 to 182, single ones from 184, 187 and 200)
   for (let b = 177.75; b < 191; b += 0.75) runs.push([170, b, 176], [170, b, 160]);
   for (let b = 201; b < 205; b += 1) runs.push([196, b, 176], [196, b, 160]);
-  let worst = 0, seen = 0, where = '';
+  let worst = 0, seen = 0, where = '', dips = 0;
   runs.forEach(function ([from, cue, to]) {
     const r = new Rig({}, ['Liquid Metal']), s = liquidMetal(), c = new Cdj(1);
     (r.director.cur.scene as unknown as { story: { drop: 'own' } }).story = s.story;
     c.load(BASE, 0.05, ms(from), true); c.onAir = c.master = true; r.cdjs.push(c);
-    let was: Array<number[] | null> | null = null, jump = to === to, chapter = '';
+    let was: Array<number[] | null> | null = null, jump = to === to, chapter = '', low = false;
     r.each = function () {
       if (!r.lead) return;
       const f = r.director.cur.frame as Frame, at = (c.ms - BASE.beats[0].ms) / BEAT;
       onFrame(s)(f, s);
       const u = snapshot(s), now = s.herd.horses.map(function (h, i) { return outOf(h) > 0 ? horseOnScreen(s, u, i).concat(outOf(h)) : null; });
+      const down = f.story.chapter === 'peak' && chapter === 'peak' && thereNow(u) < 0.5;
+      if (down && !low) { dips++; assert.ok(u.lmWave[1] > 0.2 && Math.abs(u.lmWave[0]) < 0.6, 'cue ' + cue + ' to ' + to + ', beat ' + at.toFixed(2) + ': the letters go down, and the wave is ' + u.lmWave[1].toFixed(2) + ' high and ' + u.lmWave[0].toFixed(2) + ' off'); }
+      low = down;
       const cut = f.story.chapter === 'drop' && chapter !== 'drop'; // the drop's own bang: the camera cuts to it, the horses go on
       const label = 'cue ' + cue + ' to ' + to + ', ' + f.story.chapter + ' at ' + at.toFixed(2) + ': horse ';
       if (was) was.forEach(function (w, i) {
@@ -1201,6 +1204,7 @@ test('horses: played by a deck, on and through one hot cue, none jumps in the pi
     r.run((to === to ? cue - from + 8 : 130) * BEAT / 1000);
   });
   assert.ok(seen > 3000, 'horses seen: ' + seen);
+  assert.ok(dips > 0, 'the letters never went down');
   assert.ok(worst < 60, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
 });
 test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
