@@ -1,22 +1,22 @@
 // Logo Tunnel's hint over another scene (Scene.hint, hints.ts): the scene's own humpback and her calf swim by along the upper
-// edge of the picture, side-on, a row of lamps down her side; light falls from a surface above them; and on every bar line of
-// its own track one of the tunnel's eight-sided hoops of light comes past us, out of the picture. As it leaves they swim out of
-// sight, and the light from above goes.
+// edge of the picture, over the highest word there is (WORDS), side-on, a row of lamps down her side; light falls from a surface
+// above them; and on every bar line of its own track one of the tunnel's eight-sided hoops of light comes past us, out of the
+// picture. As it leaves they swim out of sight, and the light from above goes.
 
 import * as THREE from 'three';
 import { hintQuad } from '../../hints';
 import { Hint, HintFrame } from '../../scene';
-import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS } from '../hint-parts';
+import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS, WORDS } from '../hint-parts';
 import { BUMPED, WHALE_SWIM } from './deep';
 
 /** How long she is and how long her calf is, in heights of the picture. */
-const LONG = 0.52, CALF = 0.20;
+const LONG = 0.20, CALF = 0.09;
 /** Half the part of the screen the two are drawn in. */
-const WIDE = 0.47, HIGH = 0.17;
+const WIDE = 0.28, HIGH = 0.06;
 /** Beats for the whole way from beyond one edge to beyond the other; as it leaves she is this much quicker; beats until she comes back. */
 const WAY = 104, AWAY = 1.3, REST = 6;
-/** Beats a hoop takes past us. */
-const PASS = 2.5;
+/** Beats a hoop takes past us, and how much of what is behind its rib shines through it: it passes over the ends of a wide word. */
+export const PASS = 2.5, CLEAR = 0.75;
 
 const WHALE_VS = WHALE_SWIM + /* glsl */ `
 uniform float uSwim, uTurn;
@@ -88,7 +88,7 @@ void main() {
       vec3 bent = behind(vUv - p * vec2(uHintRes.y / uHintRes.x, 1.0) * 0.16 * (x - 0.5), 1.0);
       solid = band * 0.90 * uHoop.y;
       float lamps = smoothstep(0.30, 0.42, abs(fract(atan(p.y, p.x) * 11.459) - 0.5)) * smoothstep(0.012, 0.004, abs(d - 0.088));
-      light += (bent * 0.40 + ink * 0.02) * solid + (mix(ink, vec3(0.8), 0.35) * (core * 0.85 + second) + ink * (glow + lamps * 0.9)) * uHoop.y;
+      light += (bent * ${CLEAR.toFixed(2)} + ink * 0.02) * solid + (mix(ink, vec3(0.8), 0.35) * (core * 0.85 + second) + ink * (glow + lamps * 0.9)) * uHoop.y;
     }
   }
   gl_FragColor = vec4(light, solid);
@@ -97,7 +97,7 @@ void main() {
 export class LogoTunnelHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private pod = new Inset(1222, 442);
+  private pod = new Inset(1120, 240);
   private both = new THREE.Group();
   private uHoop = { value: new THREE.Vector2(1, 0) };
   private uSong = { value: new THREE.Vector2() };
@@ -131,16 +131,16 @@ export class LogoTunnelHint implements Hint {
   update(h: HintFrame): void {
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y), out = wide + 0.5 * LONG + 0.03;
     this.beat = this.fresh ? o.beatPos % 16 : (this.beat + beats) % 16;
-    if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? 0.42 * wide : -out; this.fresh = false; }   // (as it leaves she is past the middle already: a word may stand high)
+    if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? 0.42 * wide : -out; this.fresh = false; }   // (as it leaves she is past the middle already)
 
-    // she swims along the upper edge, over whatever stands in the middle, and comes back the other way
+    // she swims along the upper edge, her fins over the letters, and comes back the other way
     this.x += this.way * beats * 2 * out / WAY * (h.side === 'leaving' ? AWAY : 1);
-    if (this.x * this.way > out + 0.35) {
+    if (this.x * this.way > out + 0.23) {
       this.rest += beats;
       if (this.rest > REST) { this.rest = 0; this.way = -this.way; this.x = -out * this.way; }
     }
-    const on = clamp01(Math.abs(this.x) / wide), y = 0.36 + 0.045 * (1 - on * on) + 0.008 * Math.sin(h.t * 0.4);
-    const at = this.both.position.set(this.x - 0.10 * this.way, y - 0.02, -FAR);
+    const on = clamp01(Math.abs(this.x) / wide), y = WORDS.top + 0.037 + 0.003 * Math.sin(h.t * 0.4);
+    const at = this.both.position.set(this.x - 0.045 * this.way, y, -FAR);
     this.uSong.value.set((o.beatInBar + o.beatPhase) / 4, clamp01(o.mid));
     this.swim.forEach((w, i) => {
       const size = i ? CALF : LONG, stroke = this.beat * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
@@ -149,7 +149,7 @@ export class LogoTunnelHint implements Hint {
       const m = w.mesh;
       m.rotation.copy(this.euler.set(0.10 + 0.10 * lean, this.way * (Math.PI / 2 - 0.26 - 0.10 * lean), this.way * (i ? 0.10 : -0.03 * on) + 0.03 * Math.sin(h.t * 0.31 + i)));
       m.scale.setScalar(size);
-      m.position.set(this.way * (i ? -0.27 : 0.09), i ? -0.072 + 0.010 * Math.sin(h.t * 0.53) : 0.02, i ? 1 : 0);
+      m.position.set(this.way * (i ? -0.13 : 0.035), i ? -0.063 + 0.004 * Math.sin(h.t * 0.53) : 0, i ? 1 : 0);
     });
 
     // a hoop sets off on a bar line of its own track, and then it passes, whatever is cued

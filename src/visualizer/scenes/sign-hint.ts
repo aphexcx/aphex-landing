@@ -1,18 +1,18 @@
-// Sign's hint over another scene (Scene.hint, hints.ts): the festival is about to come. At the upper right one end of the
-// furry sign itself leans into the picture on its furry pole, its dots a meter that dances to its own track (never a word); at the lower left
-// two of the totems come up from below, the rubber duck and the garden gnome, each on its pole in a string of lamps. All of
-// them are pumped on the beat of their own track. As it leaves they are carried off the way they came.
+// Sign's hint over another scene (Scene.hint, hints.ts): the festival is about to come. In the lower corners of the picture,
+// where no word reaches (WORDS), its crowd holds things up from below: at the right one end of the furry sign itself, its dots a
+// meter that dances to its own track (never a word), at the left two of the totems, the rubber duck and the garden gnome, each in
+// a string of lamps. All of them are pumped on the beat of their own track. As it leaves they are carried off the way they came.
 
 import * as THREE from 'three';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, FAR, Inset, landing, LENS, ON_SCREEN, PARTS, quads } from './hint-parts';
+import { clamp01, FAR, Inset, landing, LENS, ON_SCREEN, PARTS, quads, WORDS } from './hint-parts';
 
 /** The sign's measures (GEOM, sign.ts), in metres. */
 interface Bar { BAR_X: number; BAR_Y: number; BAR_BACK: number; WIN_X: number; WIN_Y: number; PITCH: number; ROW_PITCH: number; POLE_Z: number; POLE_R: number; POLE_TOP: number }
 /** A metre of the sign, and of a totem, in heights of the picture; how sharp they are drawn (pixels a height). */
-const SIGN = 0.46, TOTEM = 0.245, SHARP = 1300;
+const SIGN = 0.27, TOTEM = 0.155, SHARP = 1500;
 /** Half the parts of the screen that the sign and the totems are drawn in. */
-const CORNER_W = 0.235, CORNER_H = 0.295, CROWD_W = 0.26, CROWD_H = 0.20;
+const CORNER_W = 0.14, CORNER_H = 0.06, CROWD_W = 0.15, CROWD_H = 0.06;
 const LAMPS = 38;       // on a totem's string: up the pole, then round the thing
 
 /** What a solid thing is lit by: the picture behind it, a little light of its own from above, and the glow of what stands by it. */
@@ -127,7 +127,7 @@ void main() {
   vCol = mix(hue(uHintA), hue(uHintB), step(0.5, fract(float(gl_InstanceID) * 0.5))) * (0.45 + 1.8 * w * w) * (k > 0.35 && sin(turn) > 0.2 ? 0.0 : 1.0);     // (none hangs before a face)
   vP = position.xy * 3.2;
   vec4 mv = viewMatrix * (modelMatrix * vec4(p, 1.0));
-  mv.xy += vP * 0.0033;
+  mv.xy += vP * 0.0024;
   gl_Position = projectionMatrix * mv;
 }`;
 const LAMP_FS = /* glsl */ `
@@ -197,12 +197,12 @@ export class SignHint implements Hint {
     const hard = 0.25 + 0.75 * this.loud, C = h.colors, turn = 2 * Math.PI * this.beat;
     const bob = pumped(o.beatPhase), late = pumped((o.beatPhase + 0.86) % 1);      // (the fur's tips are a seventh of a beat behind)
 
-    // the sign: in from beyond the right edge, held aslant, so that its pole runs out of the picture there
+    // the sign: up from below, nearly level, so that its fur keeps under the letters, its far end beyond the edge
     const come = landing(h.level * 1.05), lean = Math.sin(turn / 8), seen = clamp01(h.level / 0.06);
-    const k = this.upper.position.set(wide - 0.105 + 0.45 * (1 - come), 0.365 + 0.03 * (1 - come), -FAR);
+    const k = this.upper.position.set(wide - 0.050, WORDS.low - 0.068 - 0.16 * (1 - come), -FAR);
     this.sign.scale.setScalar(SIGN);
-    this.sign.rotation.set(0.10, 0.22 + 0.03 * lean, 0.36 + 0.03 * lean, 'ZYX');
-    this.sign.position.y = 0.014 * hard * (bob - 0.5);
+    this.sign.rotation.set(0.10, -0.20 + 0.05 * lean, 0.075 + 0.02 * lean, 'ZYX');
+    this.sign.position.y = 0.008 * hard * (bob - 0.5);
     this.uSwing.value.x = -0.035 * Math.cos(turn / 8); this.uSwing.value.y = 0.085 * hard * (late - bob);
     // its dots: the light of the show on the screen, nearly white
     const top = Math.max(C.a.r, C.a.g, C.a.b, 0.05);
@@ -210,16 +210,16 @@ export class SignHint implements Hint {
     this.uMeter.value.set(clamp01(o.low), clamp01(o.mid), clamp01(o.high), this.kick);
 
     // the totems: up from below, the duck first
-    const q = this.lower.position.set(-wide + 0.24, -0.335, -FAR);
+    const q = this.lower.position.set(-wide + 0.120, WORDS.low - 0.06, -FAR);
     this.uGlow.value.set(C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b, 0).multiplyScalar(0.13 / Math.max(0.3, C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b));
     this.totems.forEach((t, i) => {
       const up = landing(clamp01(h.level * 1.5 - 0.42 * i)), b = pumped((o.beatPhase + (i ? 0.93 : 0)) % 1), sway = Math.sin(turn / 8 + 0.6 + i * 2.1);
-      t.all.position.set(i ? 0.115 : -0.095, (i ? -0.128 : -0.055) - 0.40 * (1 - up) + 0.020 * hard * (b - 0.5), i ? -0.6 : 0);
+      t.all.position.set(i ? -0.034 : -0.060, (i ? -0.092 : -0.042) - 0.20 * (1 - up) + 0.010 * hard * (b - 0.5), i ? -0.6 : 0);
       t.all.rotation.set(0, 0, 0.055 * sway + (i ? -0.05 : 0.04));
       t.all.scale.setScalar(TOTEM * (i ? 1.06 : 1));
       t.thing.rotation.y = (i ? 0.15 : 0.95) + 0.30 * Math.sin(turn / 16 + i);
     });
-    this.corner.draw(k.x - 0.10 - CORNER_W, k.y - 0.133 - CORNER_H, 2 * CORNER_W, 2 * CORNER_H, LENS, seen);
+    this.corner.draw(k.x - 0.078 - CORNER_W, WORDS.low - 0.05 - CORNER_H, 2 * CORNER_W, 2 * CORNER_H, LENS, seen);
     this.crowd.draw(q.x - CROWD_W, q.y - CROWD_H, 2 * CROWD_W, 2 * CROWD_H, LENS, seen);
   }
 }
