@@ -27,6 +27,7 @@ import { Chapter, Story, STORY_AT_REST } from '../story';
 import { logoGeometry } from '../logo';
 import { Base, persp } from './kit';
 import { Stock } from '../stock';
+import { FlythroughHint } from './flythrough-hint';
 
 const GATE = 8;         // every 8th gate of light carries the logo: one every two bars
 const LOGO_AT = 4;      // a neon logo stands beside the road on beat 4 of those 8
@@ -1924,6 +1925,8 @@ export class Flythrough extends Base {
   private stock = new Stock('flythrough');
   /** The pictures of the facades (live/flythrough/). */
   load(): Promise<void> { return this.stock.load(); }
+  /** Its hint over another scene (hints.ts). */
+  hint = new FlythroughHint();
 
   private path = new Float32Array(PATH_N * 4);
   private fOff: THREE.InstancedBufferAttribute;
@@ -2223,10 +2226,11 @@ export class Flythrough extends Base {
     vg.setAttribute('aR', new THREE.Float32BufferAttribute(rr, 4));
     vg.setIndex(ri);
     twice(vg, RIVAL_VS, RIVAL_FS, this.rivU, 6, -4, Object.assign({ side: THREE.DoubleSide }, glow));
-    const cg = new THREE.InstancedBufferGeometry();
+    const cg = new THREE.InstancedBufferGeometry(), hint = this.hint;
     this.stock.model('car.bin.gz', function (p) {
       p.into(cg, 'car');
       cg.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('car.m') as Uint8Array, 4));
+      hint.drives(cg);
     });
     cg.setAttribute('aAt', this.carAt = inst(RIVALS, 4));
     cg.setAttribute('aTurn', this.carTurn = inst(RIVALS, 4));

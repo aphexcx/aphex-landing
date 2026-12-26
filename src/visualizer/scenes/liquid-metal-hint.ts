@@ -127,7 +127,7 @@ void main() {
   }
   if (cover <= 0.0) { gl_FragColor = vec4(0.0); return; }
   vec3 w = vec3(vS, -FAR), c = metal(w, reflect(vec3(0.0, 0.0, -1.0), n), 3.2, 0.15) + behind(uvOf(vS + n.xy * 0.10), 4.0) * 0.15 * n.z;
-  gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.10, uHint);
+  gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.06, uHint);
 }`;
 
 const HORSE_VS = GROUND + HORSE_MOVES + /* glsl */ `
@@ -222,10 +222,12 @@ export class LiquidMetalHint implements Hint {
   private size: THREE.Vector2;
   private rnd = numbers(2207);
   // Ages are beats of its own track, counted on from a bar line or a kick: what is on its way goes on through a hot cue
+  private was = 0;                    // the level a frame ago
   private calm = 0;                   // beats until the next one's turn
   private drops = true;               // whose turn it is: the drop's or the horse's
   private falls = NaN;                // the drop's age: it swells, falls, and strikes at 4, on the bar line
   private struck = NaN;               // beats since it struck
+  private crowned = true;             // whether it throws up a crown: no more when the hint is all but gone
   private at = 0;                     // where: from the right edge
   private horse = { age: 0, len: 0, lean: HORSE.lean };
   private turn = 0;                   // which way it looks
@@ -256,7 +258,7 @@ export class LiquidMetalHint implements Hint {
 
   enter(): void {
     this.rnd = numbers(2207);
-    this.calm = 0; this.drops = true; this.falls = this.struck = NaN; this.at = 0.17; this.turn = 0; this.rings = 0; this.side = 1;
+    this.was = this.calm = 0; this.drops = true; this.falls = this.struck = NaN; this.at = 0.17; this.turn = 0; this.rings = 0; this.side = 1;
     this.horse.age = this.horse.len = 0;
     for (const r of this.uRing.value) r.set(0, 0, 0, 0);
     for (const b of this.beads) { b.x = b.q = b.r = 0; b.age = b.long = 1; }
@@ -267,6 +269,7 @@ export class LiquidMetalHint implements Hint {
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beats = h.dt * o.bpm / 60, warm = h.dt <= 0;
     const rise = this.uRise.value = soft(h.level / 0.16), at = o.beatInBar + o.beatPhase;
+    const off = this.was - h.level > 0.1 * beats, size = DROP * soft(h.level / 0.24);   // is it called off (it goes far faster than it lingers); a drop draws back into the edge with the hint
     this.calm -= beats;
     for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 5.5) r.w = 0; }
 
@@ -276,14 +279,17 @@ export class LiquidMetalHint implements Hint {
     if (!(this.struck < GONE)) this.struck = NaN;
     if (this.horse.age < this.horse.len) this.horse.age += beats;
     if (o.onBar) {
-      if (this.falls > 3.5) { this.falls = NaN; this.struck = 0; this.ring(wide - this.at, 0, 1.7); }
-      // (while the hint lingers, faint, over the next scene only a drop falls now and then)
+      if (this.falls > 3.5) { this.falls = NaN; this.struck = 0; this.crowned = h.level > (off ? 0.6 : 0.1); if (this.crowned) this.ring(wide - this.at, 0, 1.7); }
+      // (while the hint lingers, faint, over the next scene only a drop falls now and then;
+      // and nothing begins while the hint is called off)
       const faint = h.side === 'leaving' && h.level <= 0.5;
-      if (this.calm <= 0 && (this.drops || faint) && h.level > 0.08) { this.falls = 0; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
+      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = 0; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
       else if (this.calm <= 0 && !this.drops && h.level > 0.5) {
         this.horse.age = 0; this.horse.len = HORSE.len; this.turn = 2.62 + 0.24 * (this.rnd() - 0.5); this.ring(HORSE.x - wide, HORSE.q, 1.9); this.drops = true; this.calm = APART;
       }
     }
+
+    this.was = h.level;
 
     // A kick: a ring, now at this side, now at that, and two beads thrown out of it
     if (o.onKick && rise > 0.6) {
@@ -302,21 +308,21 @@ export class LiquidMetalHint implements Hint {
     });
 
     const x = wide - this.at, s = warm ? 3 : this.falls, foot = height(0, 0), f = clamp01((s - SWELL) / FALL), full = soft(s / SWELL);
-    const out = 0.5 + 0.8 * DROP - 2.2 * DROP * full;                                                         // where the one that hangs has got to
+    const out = 0.5 + 0.8 * size - 2.2 * size * full;                                                         // where the one that hangs has got to
     if (s >= 0) {
-      this.uDrop.value[0].set(x, out + (foot - out) * f * f, f > 0 ? DROP : 0, 1 + 0.55 * f);
-      this.uHang.value.set(x, f > 0 ? out + 2.2 * DROP * soft(f * 3) : out, DROP * (0.75 + 0.25 * full) * (f > 0 ? 1 - 0.35 * soft(f * 3) : 1), soft(s * 1.5) * (1 - soft((f - 0.3) * 2)));
+      this.uDrop.value[0].set(x, out + (foot - out) * f * f, f > 0 ? size : 0, 1 + 0.55 * f);
+      this.uHang.value.set(x, f > 0 ? out + 2.2 * size * soft(f * 3) : out, size * (0.75 + 0.25 * full) * (f > 0 ? 1 - 0.35 * soft(f * 3) : 1), soft(s * 1.5) * (1 - soft((f - 0.3) * 2)));
     } else {
       const under = foot - 2 * (0.5 - 1.4 * DROP - foot) / FALL * this.struck;                             // (it goes under as fast as it came)
-      if (this.struck < 0.1) this.uDrop.value[0].set(x, under, DROP, 1.55); else this.uDrop.value[0].set(0, 0, 0, 1);
+      if (this.struck < 0.1) this.uDrop.value[0].set(x, under, size, 1.55); else this.uDrop.value[0].set(0, 0, 0, 1);
       this.uHang.value.set(0, 0, 0, 0);
     }
 
     // The crown and the column where it struck
-    const a = warm ? 0.6 : this.struck, there = a > 0 && a < GONE;
+    const a = warm ? 0.6 : this.struck, there = a > 0 && a < GONE && (warm || this.crowned);
     this.uSplash.value.set(x, 0, there ? a : 0, DROP);
     this.uBasin.value.set(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h);
-    this.basin.draw(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h, 1 / FAR, there ? soft((h.level - 0.03) / 0.07) : 0);
+    this.basin.draw(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h, 1 / FAR, there ? soft((h.level - 0.02) / 0.22) : 0);
 
     // The horse. When the hint is called off it goes under before the metal is gone
     const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse, HORSE.under) * soft((h.level - 0.12) / 0.16), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke, HORSE.under);
