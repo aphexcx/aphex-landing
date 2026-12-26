@@ -330,8 +330,8 @@ export function awayAt(chapter: Chapter, b: number, n: number): { lost: number; 
   return { lost, under };
 }
 
-/** The picture a chapter asks for: a plain function of the story, the look (it changes every phrase) and the clocks. */
-export function poseOf(s: Story, look: number, beat: number, aspect: number, out: Pose): Pose {
+/** The picture a chapter asks for: a plain function of the story, the look (it changes every phrase) and the clocks; `block`: where on its way the great block is. */
+export function poseOf(s: Story, look: number, beat: number, aspect: number, out: Pose, block = gone(s)): Pose {
   Object.assign(out, REST);
   const b = Math.max(0, num(s.beatsIn, 0)), p = clamp01(s.p), v = ((look % 4) + 4) % 4, more = s.drops > 1 ? 1 : 0;
   const w = function (n: number, at = 0): number { return Math.sin((beat / n + at) * TAU); };
@@ -370,7 +370,7 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       break;
     case 'breakdown':
       out.y = 0.35 * w(64); out.x = 0.3 * w(88, 0.2); out.z = 0.4; out.deep = p; out.pitch = lerp(0.2, -0.05, ease(p)) + 0.04 * w(72, 0.6); out.roll = 0.06 * w(80); out.fov = 50;
-      out.ld = 6.1 + 4.6 * madeWay(gone(s)); out.lw = wide(lerp(0.28, 0.36, p)); out.ly = lerp(-0.7, 0.15, ease(p)) + 0.1 * w(32); out.air = lerp(1.25, 0.5, p); out.lyaw = 0.3 * w(64);
+      out.ld = 6.1 + 4.6 * madeWay(block); out.lw = wide(lerp(0.28, 0.36, p)); out.ly = lerp(-0.7, 0.15, ease(p)) + 0.1 * w(32); out.air = lerp(1.25, 0.5, p); out.lyaw = 0.3 * w(64);
       out.water = 1; out.beat = 0; out.dust = 1.6; out.lamp = 0.12; out.back = lerp(0.4, 2.2, p); out.sun = lerp(1.25, 0.6, p) + 0.3 * more; out.edge = 0.25; out.haze = 0.4; out.fogA = 2; out.fogB = 20; out.bloom = 0.9;
       break;
     case 'build': {
@@ -1309,7 +1309,7 @@ export class DancingCubes implements Scene {
     this.route = first || ahead <= step / 4 ? wantHue : (this.route + step / 4) % 3;
 
     // ---- The camera, the logo's place, the light ----
-    poseOf(s, look, this.clock, this.aspect, this.want);
+    poseOf(s, look, this.clock, this.aspect, this.want, first || changed ? gone(s) : this.gone);
     const P = this.pose, W = this.want, Lf = this.left;
     if (first) { for (const k of KEYS_OF) P[k] = Lf[k] = W[k]; this.poseAt = -1e9; }
     else {
