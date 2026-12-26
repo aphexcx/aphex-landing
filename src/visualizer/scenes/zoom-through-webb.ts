@@ -64,6 +64,8 @@ export class Webb {
   readonly camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20);
   private target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true });
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The same shape drawn first, for its depth alone: then only what one sees of it is lit. */
+  private hull: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private made = false; // drawn once since the GPU knows of it
 
   /** `shared`: the scene's own uniforms that light it (uFine, uRoute, uLad, uFall, uFoc). */
@@ -77,10 +79,14 @@ export class Webb {
     });
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: Object.assign({}, U, shared, { uNebula: this.uniforms.uNebula, uNeb: this.uniforms.uNeb }),
-      vertexShader: WEBB_VS, fragmentShader: WEBB_FS, side: THREE.DoubleSide, blending: THREE.NoBlending,
+      vertexShader: WEBB_VS, fragmentShader: WEBB_FS, side: THREE.DoubleSide, blending: THREE.NoBlending, depthFunc: THREE.EqualDepth, depthWrite: false,
     }));
-    this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false;
-    this.scene.add(this.mesh);
+    this.hull = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      vertexShader: 'invariant gl_Position; void main() { vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+      side: THREE.DoubleSide, blending: THREE.NoBlending, colorWrite: false,
+    }));
+    for (const m of [this.hull, this.mesh]) { m.frustumCulled = false; m.matrixAutoUpdate = false; this.scene.add(m); }
+    this.hull.renderOrder = 0; this.mesh.renderOrder = 1;
     this.camera.matrixAutoUpdate = false;
   }
   restored(): void { this.made = false; }
@@ -96,7 +102,8 @@ export class Webb {
     const pose = new THREE.Matrix4().makeRotationZ(at.roll).multiply(new THREE.Matrix4().makeRotationX(0.42)).multiply(new THREE.Matrix4().makeRotationY(at.turn));
     const m = this.mesh.matrix.copy(view).multiply(pose).multiply(own).scale(new THREE.Vector3(at.size, at.size, at.size));
     m.setPosition(right.multiplyScalar(at.x).addScaledVector(up, at.y).add(ahead).multiplyScalar(at.off).add(new THREE.Vector3(0, 0, 1)));
-    this.mesh.matrixWorldNeedsUpdate = true;
+    this.hull.matrix.copy(m);
+    this.mesh.matrixWorldNeedsUpdate = this.hull.matrixWorldNeedsUpdate = true;
   }
 
   /** Draws it as the scene's camera sees it (its place; right, up and ahead are the columns of `look`; its focal length). */
@@ -125,6 +132,7 @@ varying vec3 vP, vO;
 centroid varying vec3 vN;
 varying float vLit;
 flat varying int vKind;
+invariant gl_Position;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
   vP = w.xyz; vO = position; vN = mat3(modelMatrix) * normal;

@@ -381,6 +381,7 @@ vec3 film(float th){
 // below a pixel and would sparkle as the metal moves, so each light is drawn as wide as the pixel sees it, and as much
 // dimmer. And how bright the light bars are seen (their mirror image is never brighter than they are).
 float gBlur = 0., gBars = 1.;
+float gSky = 1.; // the storm's clouds: a little brighter where one looks at them than in the mirror
 float lamp(float e, float x){ float w = e + gBlur*.5; return smoothstep(w, 0., x)*e/w; }
 #define DAWN_FINE 1.7  // how much smaller than life the clouds stand: low over the pool one sees only the sky's lowest ten degrees
 #define STORM_FINE 1.6
@@ -441,7 +442,10 @@ vec3 env(vec3 r){
         float lit = lmBolt.y*exp(-da*da*2.2);
         float up = asin(clamp(abs(r.z), 0., 1.));
         float k = skyAt(lmStormSky, vec2(az*STORM_FINE + iTime*.012, up*STORM_FINE + .10), vec2(2.443, .698), STORM_FINE);
-        vec3 sky = mix(disp(aphexColC)*.25, disp(aphexColB)*.80, smoothstep(.42, .92, k))*smoothstep(.28, .92, k);
+        // no brighter on the whole than a storm may be: all the metal mirrors it (its even light taken out, row by row)
+        float v = (up*STORM_FINE + .10)/.698;
+        k = mix(.5 + 1.35*(k - mix(.585, .77, smoothstep(.35, 1., v))), .57, smoothstep(.85, 1.3, v));
+        vec3 sky = gSky*mix(disp(aphexColC)*.12, disp(aphexColB)*.42, smoothstep(.4, .85, k))*smoothstep(.3, .8, k);
         c += lmLight.w*sky*(1. + 5.*lit);
         // the bolt itself: a crooked line from the clouds to the horizon
         if(lmBolt.y > .02 && r.z > -.05){
@@ -577,9 +581,18 @@ float standing(vec3 p){
 float heightAt(vec2 q){ return texture(iChannel1, bakeUV(q)).x; }
 float liquid(vec3 p){
     vec4 b = texture(iChannel1, bakeUV(p.xy));
-    float d = (p.z - b.x)*b.y;
-    float s = standing(p)*.7, soft, c = splashes(p, soft)*.6;
-    return smin(smin(d, s, .045), c, soft);
+    float d = (p.z - b.x)*b.y, s = 1e3, c = 1e3, soft = .01;
+    if(lmCrown.y > .004) s = crown(p);
+    for(int i = 0; i < ${FALLS}; i++){
+        if(i >= lmFalls) break;
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z <= 0. || f.z >= 2.85) continue;
+        float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
+        if(e > f.w){ s = min(s, e); continue; }
+        if(f.z > .35) s = smin(s, jet(p, f), .02);
+        if(f.z < 1.6){ float w = splash(p, f); if(w < c){ c = w; soft = f.w*.45; } }
+    }
+    return smin(smin(d, s*.7, .045), c*.6, soft);
 }
 // a ray against the metal: the distance along it, or -1
 float hitLiquid(vec3 ro, vec3 rd, float tEnd){
@@ -691,7 +704,7 @@ vec3 steed(vec3 pos, vec3 rd, vec3 n, float deep){
 vec3 herdIn(vec3 pos, vec3 r, vec3 c){
     vec2 R = iResolution.xy;
     float t = .03;
-    for(int i = 0; i < 14; i++){
+    for(int i = 0; i < 11; i++){
         vec3 v = pos + r*t - gRo;
         float z = dot(v, gFw);
         if(z < .05) break;
@@ -700,8 +713,8 @@ vec3 herdIn(vec3 pos, vec3 r, vec3 c){
         if(any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(R)))) break;
         vec4 h = texelFetch(lmHerd, at, 0);
         float past = length(v) - h.a;
-        if(h.a > 0. && past > 0. && past < .16){ vec3 p = gRo + normalize(v)*h.a; return steed(p, r, h.xyz, 0.)*.75; }
-        t = t*1.27 + .012;
+        if(h.a > 0. && past > 0. && past < .20){ vec3 p = gRo + normalize(v)*h.a; return steed(p, r, h.xyz, 0.)*.75; }
+        t = t*1.36 + .016;
     }
     return c;
 }
@@ -761,17 +774,16 @@ vec3 mirrored(vec3 pos, vec3 rd, vec3 n, float th){
         occ = clamp(occ, 0., 1.);
         c = mix(env(normalize(vec3(-r.xy, r.z + .6)))*film(th + .3)*.28, c, occ);
     }
-    if(lmHerds > 0) c = herdIn(pos, r, c);
-    // the crowns and the columns of the drops that hit, and their beads
-    for(int i = 0; i < ${FALLS}; i++){
-        if(i >= lmFalls) break;
+    if(lmHerds > 0 && dot(r.xy, gFw.xy) > 0.) c = herdIn(pos, r, c);
+    // the crowns and the columns of the drops that fall by themselves, and their beads (a storm's kicks: its waves tear any image of them)
+    for(int i = 0; i < 2; i++){
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= 0. || f.z >= 2.85) continue;
         vec2 to = f.xy - pos.xy;
         float a = dot(r.xy, r.xy), mid = dot(to, r.xy)/max(a, 1e-4), by = length(to - r.xy*mid), wide = 4.2*f.w;
         if(mid < 0. || by > wide || pos.z + r.z*(mid - wide) > 6.*f.w) continue;
         float half1 = sqrt(max(wide*wide - by*by, 0.)/max(a, 1e-4)), t = max(mid - half1, .3*f.w), far = mid + half1;
-        for(int j = 0; j < 22; j++){
+        for(int j = 0; j < 16; j++){
             vec3 p = pos + r*t;
             float d = f.z < 1.6 ? splash(p, f)*.7 : 1e3;
             if(f.z > .35) d = min(d, jet(p, f)*.8);
@@ -849,7 +861,8 @@ void mainImage(out vec4 O, in vec2 fc){
             pos = ro + rd*tP; q = pos.xy;
         }
         n = normalize(vec3(-g*lmTune.x, 1));
-        float soft, thin = splashes(pos, soft)*.6;
+        float soft = .01, thin = 1e3;
+        if(lmFalls > 0) thin = splashes(pos, soft)*.6;
         if(lmCrown.y > .004 || lmFalls > 0){
             float a = (pos.z - h)*lmBake.z, b = standing(pos)*.7;
             if(b < .2){
@@ -938,7 +951,7 @@ void mainImage(out vec4 O, in vec2 fc){
     } else {
         // past the pool: the studio itself, sunk in haze
         float low = .09 + .55*exp(-rd.z*10.);
-        gBars = .8/low;
+        gBars = .8/low; gSky = 1.4;
         col = mix(env(rd)*low, hz, .35*lmTune.z*smoothstep(.2, 0., rd.z));
     }
 
@@ -953,7 +966,7 @@ void mainImage(out vec4 O, in vec2 fc){
 
     // what is in the air
     vec3 dc;
-    gBars = 1.; gBlur = .03;
+    gBars = 1.; gSky = 1.; gBlur = .03;
     if(airDrops(ro, rd, tHit, dc)) col = dc;
     for(int i = 0; i < ${BEADS}; i++){
         if(i >= lmBeads) break;
