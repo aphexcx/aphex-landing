@@ -2984,8 +2984,8 @@ export class Sign extends Base {
     // ---- the camera ----
     this.placeCamera(b, count, phase, inten, calm, time, m, chapter, this.diving && b >= 12 ? at : cam, p, drops, big);
     this.placeCrowd(dt, chapter, big);
-    this.ground.visible = big > 0.3 && this.poseLow > 0.001;
-    this.ground.position.set(this.camera.position.x, this.u.uFld.value.y - 0.05 / this.u.uFld.value.w, this.camera.position.z);
+    // (out of the way it lies far below, never hidden: the page's warm-up draws it once, and it costs nothing on its first beat)
+    this.ground.position.set(this.camera.position.x, big > 0.3 && this.poseLow > 0.001 ? this.u.uFld.value.y - 0.05 / this.u.uFld.value.w : -1e5, this.camera.position.z);
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, this.hit);
