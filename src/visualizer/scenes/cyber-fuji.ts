@@ -477,7 +477,7 @@ vec3 sky(vec3 rd) {
     float in1 = smoothstep(0.0, 0.16, g.x) * fall(1.0, 0.84, g.x) * smoothstep(0.0, 0.26, g.y) * fall(1.0, 0.74, g.y);
     vec3 far = texture2D(uMilky, g).rgb;
     float l = dot(far, vec3(0.3, 0.5, 0.2)), cloud = dot(texture2D(uMilky, g, 5.0).rgb, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.04, 0.30, l - cloud);
-    col += (mix(mix(uCool, uMidc, 0.5), uPale, smoothstep(0.05, 0.30, l)) * max(l - 0.035, 0.0) * 1.7 + white(uPale, 0.6) * point * l * 1.1) * in1 * st * (1.0 - dayK);
+    col += (mix(uDeep * 2.4 + uCool * 0.25, white(uPale, 0.45), smoothstep(0.05, 0.42, l)) * max(l - 0.035, 0.0) * 1.8 + white(uPale, 0.6) * point * l * 1.1) * in1 * st * (1.0 - dayK);
   }
   if (uMoon.w > 0.004) {
     vec3 md = vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y));
@@ -534,7 +534,7 @@ vec3 sky(vec3 rd) {
     float sun = pow(max(dot(rd, uSunD), 0.0), 6.0), core = exp(-length(vec2(az * 0.8, rd.y - 0.26)) * 2.0);
     vec3 lit = (uWarm * 0.6 + uPale * 0.12) * sun * dayK * (0.25 + seam)
       + hot((0.002 + 0.95 * core * core * seam * s + 0.055 * core * s + (0.10 + 0.75 * core) * core * max(face, 0.0) * (0.4 + s)) * (1.0 + 0.18 * uBeat)) * fire * 0.8
-      + white(uPale, 0.4) * uHeat.y * core * (0.15 + seam + 0.6 * max(face, 0.0)) * 0.45
+      + white(uPale, 0.4) * uHeat.y * core * (0.06 + seam + 0.6 * max(face, 0.0)) * 0.34
       + uCool * (0.012 + 0.05 * s);
     lit += white(uCool, 0.55) * uHeat.z * exp(-abs(az - uHeat.w) * 3.0) * (0.15 + 1.2 * seam) * 0.9;
     float vis = thick * smoothstep(0.0, 0.05, rd.y) * clamp(uSky.w * 1.3, 0.0, 1.0);
@@ -614,6 +614,13 @@ vec3 sector(sampler2D t, vec2 p, vec4 d, float k, float size) {
   vec2 n = c.xy * 2.0 - 1.0;
   return vec3(T * n.x - D * n.y, c.z);
 }
+// The veins, one texel wide and laid from cell to cell: read as a cubic they are lines and no stairs
+float veinAt(vec2 uv) {
+  vec2 p = uv * ${N.toFixed(1)} - 0.5, i = floor(p), f = p - i, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+  vec2 s0 = w0 + w1, s1 = w2 + w3, a = (i - 0.5 + w1 / s0) / ${N.toFixed(1)}, b = (i + 1.5 + w3 / s1) / ${N.toFixed(1)};
+  return (texture2D(tSurf, a).a * s0.x + texture2D(tSurf, vec2(b.x, a.y)).a * s1.x) * s0.y + (texture2D(tSurf, vec2(a.x, b.y)).a * s0.x + texture2D(tSurf, b).a * s1.x) * s1.y;
+}
 vec3 skin(sampler2D t, vec2 p, vec4 d, float size) {
   float a = atan(p.x, p.y) / TAU * 10.0, k = floor(a);
   return mix(sector(t, p, d, k, size), sector(t, p, d, k + 1.0, size), smoothstep(0.32, 0.68, a - k));
@@ -626,22 +633,23 @@ void main() {
   vec4 s = texture2D(tSurf, uv);
   vec3 n = vec3(s.x * 2.0 - 1.0, 0.0, s.y * 2.0 - 1.0);
   n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.02));
-  float cav = s.z, vein = s.w;
+  float cav = s.z;
   float g1 = vol(vP * vec3(0.05, 0.02, 0.05)), g2 = vol(vP * 0.19 + 0.3), g3 = vol(vP * vec3(0.7, 0.5, 0.7));
   vec4 dp = vec4(dFdx(vP.xz), dFdy(vP.xz));
   vec3 ribs = skin(uRibs, vP.xz, dp, 19.0), cracks = skin(uCracks, vP.xz, dp, 7.0);
-  float stone = ribs.z * 0.6 + cracks.z * 0.4;
+  float stone = ribs.z * 0.6 + cracks.z * 0.4, vein = veinAt(uv + (cracks.xy * 0.5 + ribs.xy) * 0.0022);
   vec3 nb = normalize(n + vec3(ribs.x, 0.0, ribs.y) * 0.95 + vec3(cracks.x, 0.0, cracks.y) * 0.6);
 
   // ---- rock, forest at the foot, snow lying deeper in the gullies ----
   vec3 rock = mix(uDeep, uMidc, 0.25) * (0.10 + 0.16 * g2) * (0.45 + 1.1 * stone) * (1.25 - 0.7 * cav);
   float wood = fall(6.5, 2.0, h + (g2 - 0.5) * 5.0);
-  rock = mix(rock, uDeep * 0.05 * (0.5 + g3), wood);
+  rock = mix(rock, uDeep * 0.05 * (0.5 + g3), wood * (1.0 - uSnow.z));
+  rock += (uCool * 0.10 + uPale * 0.05) * stone * uSnow.z; // a winter's bare rock is frosted
   float line = h - uSnow.x + (g1 - 0.5) * 6.0 + (cav - 0.5) * 9.0 + (vein - 0.3) * 1.5 + (0.5 - stone) * 7.0 + 7.0 * uSnow.z;
   float snow = smoothstep(-0.5, 0.7, line + (g3 - 0.5) * 1.4) * smoothstep(0.30, 0.52, n.y + 0.30 * (cav - 0.4) + 0.5 * uSnow.z);
   snow *= 1.0 - 0.9 * smoothstep(0.62, 0.74, stone + 0.5 * (0.82 - n.y) - 0.10 * cav); // what stands out steep stays bare
-  if (uSnow.z > 0.25) snow *= mix(1.0, shoreSnow(vP.xz), smoothstep(0.25, 0.9, uSnow.z));
-  vec3 snowC = white(uPale, 0.45);
+  if (uSnow.z > 0.25) snow *= mix(1.0, smoothstep(0.0, 0.3, shoreSnow(vP.xz) + 0.45 - 0.75 * smoothstep(0.42, 0.62, stone)), smoothstep(0.25, 0.9, uSnow.z));
+  vec3 snowC = white(uPale, 0.45 + 0.3 * uSnow.z);
   vec3 alb = mix(rock, snowC * 0.95 * (0.82 + 0.18 * g3) * (1.1 - 0.35 * cav), snow);
 
   // ---- light: the sunrise raking it from the sun's side, the moon, the sky, and its own fire ----
@@ -674,7 +682,7 @@ void main() {
   if (uCrack.y > 0.003) {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
     float tip = exp(-abs(h - uCrack.x + (g1 - 0.5) * 7.0) * 0.45);
-    float thin = smoothstep(0.12, 0.60, vein), web = thin * thin + 0.8 * smoothstep(0.25, 0.9, r.x);
+    float thin = smoothstep(0.14, 0.46, vein), web = thin * thin + 0.8 * smoothstep(0.25, 0.9, r.x);
     float beatK = 0.55 + 0.75 * uBeat;
     col += hot(web * (0.35 + 0.65 * tip) * up * beatK) * uCrack.y * 1.5;
     col += uWarm * 0.10 * up * uCrack.y * smoothstep(0.1, 0.5, vein) * beatK;
@@ -688,8 +696,9 @@ void main() {
     float open = fall(0.78, 0.38, cr);
     float slug = exp(-abs(path - uLava.z) * 14.0) * uLava.w;
     float front = exp(-abs(path - uLava.x) * 18.0) * step(uLava.x, 0.99);
-    float t = bed * on * (0.26 + 0.62 * open + 0.45 * slug + 0.7 * front) * uLava.y;
-    col = mix(col, col * 0.25, bed * on * min(uLava.y, 1.0));
+    float cold = fall(0.75, 0.25, uLava.y), ember = smoothstep(0.55, 0.95, r.x) * open;
+    float t = bed * on * mix(0.26 + 0.62 * open + 0.45 * slug + 0.7 * front, 1.9 * ember * (0.8 + 0.4 * uBeat) + 0.10 * open, cold) * uLava.y;
+    col = mix(col, col * 0.25, bed * on * mix(min(uLava.y, 1.0), 0.85 * min(uLava.y * 7.0, 1.0), cold));
     col += hot(t) * 1.15;
     // the light it throws on the ground beside it: its own map, blurred
     vec4 g = textureLod(tLava, uv, 4.5);
@@ -826,7 +835,7 @@ void main() {
     col = mix(col, (ice + white(uPale, 0.5) * (0.035 + 0.05 * uMoon.w)) * (0.7 + 0.6 * d2), drift * uWater.z * 0.75);
     bank = shoreSnow(p - vec2(0.0, CZ)) * smoothstep(0.25, 0.9, uWater.z);
     vec3 lies = (uDeep * 0.7 + uCool * 0.14) * (0.30 + 0.27 * uSky.y) + white(uCool, 0.55) * 0.65 * uMoon.w; // the slope's light, on level ground
-    col = mix(col, white(uPale, 0.45) * (0.72 + 0.3 * d2) * lies, bank);
+    col = mix(col, white(uPale, 0.45 + 0.3 * smoothstep(0.25, 0.9, uWater.z)) * (0.72 + 0.3 * d2) * lies, bank);
   }
   // ---- the grid ----
   vec2 g = vec2(p.x + uGrid.z, p.y - uGrid.y) / CELL;
@@ -958,7 +967,7 @@ void main() {
   float edge = fall(1.42, 1.0, abs(vQ.x)) * fall(0.62, 0.3, abs(vQ.y));
   float neon = (exp(-d * 60.0) * 0.9 + exp(-d * 13.0) * 0.16) * edge;
   vec3 col = mix(uMidc * 1.2, hot(0.75), uAura.z) * neon * uAura.x * (0.6 + 0.55 * uBeat);
-  float shade = exp(-d * 9.0) * edge * uAura.y;
+  float shade = exp(-d * mix(9.0, 6.0, smoothstep(0.6, 0.85, uAura.y))) * edge * uAura.y;
   float k = uNight.w;
   gl_FragColor = vec4(max(col * k, 0.0), clamp(shade, 0.0, 1.0) * k); // the dark takes light away, the neon adds it
 }`;
@@ -1065,7 +1074,7 @@ void main() {
       float o = 1.0 - exp(-d * dt * 0.62 * mix(0.35, 1.0, uAsh.w));
       float fire = exp(-y * 0.085) * (1.0 + 0.7 * uBeat);
       vec3 l = hot((0.03 + fire) * (0.05 + sh * sh) * 0.62) * (0.3 + 0.6 * uHeat.x) * mix(0.35, 1.0, uAsh.w);
-      l += (uDeep * 0.16 + uCool * 0.02) * (0.3 + 0.7 * sh);
+      l += (uDeep * 0.07 + uWarm * 0.035 * uSky.z + uCool * 0.025) * (0.3 + 0.7 * sh);
       l += white(uPale, 0.4) * uHeat.y * exp(-length(p.xz) * 0.16) * 1.3;
       vec3 bp = p - vec3(uBolt.w * (4.0 + uBolt.z * 0.3), uBolt.z, 2.0);
       l += white(uCool, 0.6) * uBolt.x * exp(-dot(bp, bp) * 0.012) * (0.4 + sh) * 1.6;
@@ -1133,6 +1142,7 @@ void main() {
   mat3 r = turn(vec3(uTime * (0.7 + s) + s * 40.0, uTime * (0.5 + how.z * 0.8) + how.z * 40.0, s * 6.28));
   vN = r * normal;
   vK = aKind;
+  how.x *= smoothstep(4.0, 11.0, -(viewMatrix * vec4(p, 1.0)).z);
   vC = vec2(s, how.x);
   p += r * position * uField.w * (0.45 + 0.6 * how.z);
   gl_Position = how.x > 0.002 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -1231,7 +1241,7 @@ centroid varying vec3 vN, vW, vR; // vR: x and y as above, z its heat
 void main() {
   vec3 p, vel; vec4 how; float t;
   thrown(p, vel, how, t);
-  float size = mix(0.42, 1.5, how.z * how.z) * smoothstep(0.0, 0.08, uThrow.w - aSeed.y) * how.x;
+  float size = mix(0.42, 1.5, how.z * how.z) * smoothstep(0.0, 0.08, uThrow.w - aSeed.y) * how.x * (vel.z > 1.0 ? step(0.6, how.w) : 1.0); // (few of them fly between us and the word)
   mat3 m = turn(aSeed.xyz * TAU + (0.8 + 2.6 * aSeed.yzx) * t);
   vN = m * normal;
   vW = p + m * position * size;
@@ -1258,13 +1268,13 @@ void main() {
   V /= dist;
   vec3 n = vN / max(length(vN), 1e-4);
   // black stone, lit by the fire it comes from and by the burning sky; what looks away from both is nearly night
-  vec3 alb = mix(uDeep, uMidc, 0.30) * (0.05 + 0.62 * vR.x * vR.x) * (1.2 - 0.9 * deep);
+  vec3 alb = mix(uDeep * 0.5, vec3(0.05), 0.55) * (0.10 + 1.1 * vR.x * vR.x) * (1.2 - 0.9 * deep);
   vec3 light = (uDeep * 0.6 + uCool * 0.12) * (0.6 + 0.4 * n.y) + (uWarm * 2.0 + uPale * 0.5) * max(dot(n, toC / far), 0.0) * (uHeat.x + 2.0 * uHeat.y) * 26.0 / (12.0 + far);
   light += uWarm * uSky.z * (0.10 + 0.55 * max(-n.y, 0.0)) + white(uCool, 0.5) * uHeat.z * (0.4 + 0.5 * n.y);
   vec3 col = alb * light;
   // it cools from its ridges in: the hollows glow last
-  float e = vR.z * 1.25 + deep * 2.1 - 1.75;
-  col += hot(e * (0.85 + 0.15 * uBeat)) * smoothstep(0.0, 0.5, e);
+  float e = vR.z * 1.15 + deep * 2.9 - 2.35, rim = pow(1.0 - min(abs(dot(n, V)), 1.0), 3.0);
+  col += hot(e * (0.95 + 0.15 * uBeat)) * smoothstep(0.0, 0.4, e) + hot(0.55 * rim * (0.4 + vR.z));
   col = aerial(col, cameraPosition, V, dist);
   gl_FragColor = vec4(max(col, 0.0) * (1.0 - 0.97 * uNight.x), 1.0);
 }`;
@@ -1279,7 +1289,7 @@ varying vec3 vK;         // x heat, y how much it hides, z its light when cold
 varying float vOwn;
 void main() {
   bool wet = aSeed.z > 0.62; // of the fountain
-  float own = fract(aSeed.x * 7.13 + aSeed.y * 3.7), puff = step(wet ? 0.93 : 0.72, own);
+  float own = fract(aSeed.x * 7.13 + aSeed.y * 3.7), puff = step(wet ? 0.95 : 0.55, own);
   float at = wet ? 1.0 : mix(0.06, 0.34, puff) + mix(0.94, 0.66, puff) * aSeed.w, s = (uFly.x - at) * uFly.y;
   vec3 p = mix(vec3(0.0, SUMMIT, CZ), uTo.xyz, at) + vec3(0.0, uTo.w * 4.0 * at * (1.0 - at), 0.0);
   vec3 r = vec3(aSeed.x, aSeed.y, fract(aSeed.x * 17.0 + aSeed.w * 9.0)) * 2.0 - 1.0;
@@ -1289,24 +1299,26 @@ void main() {
     p.y = 0.0;
     // a crown: what flies steeply flies high, the rest falls wide of it
     float a = aSeed.x * TAU, steep = aSeed.w * aSeed.w;
-    vec3 v = vec3(sin(a), 0.0, cos(a)) * mix(4.6 - 3.4 * steep + own, 0.6 + 2.6 * aSeed.y, puff) + vec3(0.0, mix(4.0 + 9.5 * steep, 1.0 + 2.6 * aSeed.w, puff), 0.0);
+    bool jet = aSeed.y > 0.55; // (half of it a column straight up, half a ring thrown wide)
+    vec3 v = vec3(sin(a), 0.0, cos(a)) * mix(jet ? 0.3 + 1.1 * own : 3.4 + 1.5 * own * own, 0.8 + 3.4 * aSeed.y, puff) + vec3(0.0, mix(jet ? 5.0 + 9.0 * aSeed.w : 3.2 + 3.0 * steep, 0.6 + 2.2 * aSeed.w, puff), 0.0);
     p += v * s - vec3(0.0, mix(7.0, 0.5, puff) * s * s, 0.0);
     vel = v - vec3(0.0, 14.0 * s, 0.0);
     life = clamp(1.0 - s / mix(1.5, 1.7, puff), 0.0, 1.0) * step(-0.3, p.y);
-    size = mix(0.022 + 0.04 * own * own, 0.5 + 1.5 * s, puff);
-    vK = vec3(mix(1.25, 0.26, puff) * life, puff * 0.30 * life, mix(0.9, 0.10, puff) * life);
+    size = mix(0.018 + 0.05 * own * own * own, 0.4 + 1.4 * s, puff);
+    vK = vec3(mix(1.25, 0.26, puff) * life, puff * 0.16 * life, mix(0.9, 0.07, puff) * life);
   } else {
     p += r * mix(0.55, 0.35, puff) * uFly.w + r * s * mix(0.7, 0.3, puff) + vec3(0.0, mix(-1.6, 0.5, puff) * s, 0.0);
-    life = exp(-s * mix(1.7, 1.3, puff)) * (1.0 - smoothstep(1.2, 1.7, uFly.x));
-    size = mix(0.022 + 0.045 * own * own, 0.4 + 0.9 * s, puff) * uFly.w;
-    vK = vec3(mix(1.5, 0.55 * exp(-s * 2.6), puff) * life, puff * 0.20 * life, puff * 0.03 * life);
+    vel = (uTo.xyz - vec3(0.0, SUMMIT, CZ) + vec3(0.0, uTo.w * 4.0 * (1.0 - 2.0 * at), 0.0)) / uFly.y;
+    life = exp(-s * mix(2.6, 1.6, puff)) * (1.0 - smoothstep(1.2, 1.7, uFly.x));
+    size = mix(0.02 + 0.05 * own * own, 0.45 + 1.0 * s, puff) * uFly.w;
+    vK = vec3(mix(1.5, 0.75 * exp(-s * 3.2), puff) * life, puff * 0.26 * life, puff * 0.02 * life);
   }
   float on = step(0.0, s) * step(0.01, life) * uFly.z;
   vK *= uFly.z;
   vec4 v = viewMatrix * vec4(p, 1.0);
   vK *= smoothstep(mix(1.0, 7.0, puff), mix(4.0, 18.0, puff), -v.z); // no puff of steam lies on the lens
   vec2 dv = (mat3(viewMatrix) * vel).xy, d = dir2(dv);
-  v.xy += puff > 0.5 || !wet ? position.xy * size : d * position.y * (size + length(dv) * 0.022) + vec2(d.y, -d.x) * position.x * size;
+  v.xy += puff > 0.5 ? position.xy * size : d * position.y * (size + length(dv) * (wet ? 0.008 : 0.016)) + vec2(d.y, -d.x) * position.x * size;
   vOwn = own;
   vQ = position.xy;
   gl_Position = on > 0.004 && -v.z > 1.0 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
@@ -1443,10 +1455,11 @@ void main() {
 /** The light on the bough: from the moon's side on the land, and through the petals from the moon itself, which stands behind them. */
 const BOUGH = /* glsl */ `
 uniform float uBloomK;
+uniform vec3 uLook;      // the way the camera looks
 vec3 boughLight(vec3 n, float thin) {
   vec3 md = vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y));
-  float front = 0.5 + 0.5 * dot(n, MOONLIGHT), back = max(dot(-n, md), 0.0), edge = max(dot(n, md), 0.0);
-  return white(uCool, 0.75) * (0.05 + uMoon.w * (0.62 * front * front + 0.42 * back * thin + 0.35 * edge) + 0.55 * uSky.x * (0.4 + 0.6 * front))
+  float front = 0.5 + 0.5 * dot(n, MOONLIGHT), back = max(dot(-n, md), 0.0), edge = max(dot(n, md), 0.0), rim = pow(1.0 - min(abs(dot(n, uLook)), 1.0), 3.0);
+  return white(uCool, 0.75) * (0.05 + uMoon.w * (0.62 * front * front + 0.55 * back * thin + 0.35 * edge + 0.75 * rim) + 0.55 * uSky.x * (0.4 + 0.6 * front))
     + uWarm * (0.05 + 0.25 * uHeat.x + 0.5 * uSky.z) * max(-n.y * 0.7 + 0.3, 0.0);
 }
 // A place on the scan in this light. k: the photographed colour, and how open to the light it lies. The colours name the part, the
@@ -1455,7 +1468,7 @@ vec3 blossom(vec4 k, vec3 n) {
   vec3 c = k.rgb * k.rgb;
   float l = dot(c, vec3(0.3, 0.55, 0.15));
   float red = clamp((c.r - c.g) / max(c.r, 1e-3) * 1.9 - 0.12, 0.0, 1.0), gold = clamp((c.g - c.b) / max(c.g, 1e-3) * 1.5 - 0.35, 0.0, 1.0);
-  vec3 alb = white(uPale, 0.6) * l * 1.9;
+  vec3 alb = mix(white(uPale, 0.55), white(uCool, 0.35) * 1.5, 0.40) * l * 2.0;
   alb = mix(alb, uWarm * (0.05 + 1.7 * l), red * 0.85);
   alb = mix(alb, (uWarm + uPale * 0.5) * (0.04 + 1.3 * l), gold * 0.75);
   return alb * boughLight(n, smoothstep(0.25, 0.5, l)) * (0.14 + 1.05 * k.a * k.a);
@@ -1469,7 +1482,7 @@ void main() {
   if (uBloomK < 1.0 && ${GRAIN} >= uBloomK) discard;
   vec3 N = vN / max(length(vN), 1e-4), T = vT / max(length(vT), 1e-4), b = texture2D(uBarkN, vQ).xyz * 2.0 - 1.0, n = normalize(N + 0.9 * (b.x * cross(T, N) + b.y * T));
   float l = dot(texture2D(uBark, vQ).rgb, vec3(0.3, 0.55, 0.15));
-  vec3 c = (mix(uDeep, uWarm, 0.35) * 0.5 + uPale * 0.10) * (0.25 + 2.4 * l) * boughLight(n, 0.0) * 1.3;
+  vec3 c = (mix(uDeep, uWarm, 0.35) * 0.4 + uPale * 0.14) * (0.15 + 2.6 * l) * boughLight(n, 0.0) * 1.7;
   gl_FragColor = vec4(max(c, 0.0) * (1.0 - uNight.x), 1.0);
 }`;
 const BLOSSOM_VS = PLACE + /* glsl */ `
@@ -1698,7 +1711,7 @@ export function lookOf(s: Story): Look {
     case 'outro': {
       const c = Math.max(ramp(b, 0, 40), ramp(p, 0, 0.8)); // sixteen beats, from the microphone
       l.sun = -0.32; l.day = 0; l.stars = 0.35 + 0.5 * c; l.clouds = 0.42 * (1 - 0.6 * c); l.mist = 0.5; l.mistTop = 4; l.fog = 0.14; l.moon = c; l.moonAt = 0.30;
-      l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.3 * (1 - 0.7 * c); l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
+      l.fire = 0; l.grid = 0.17; l.neon = 0.07; l.edge = 0.42; l.pills = 0; l.gates = 0; l.torii = 1; l.ripple = 0.16; l.ice = c;
       l.snowLine = mix(12, -3, c); l.white = c; l.lava = 0.20 * after * (1 - c); l.lavaTo = after; l.crater = 0.10 * after; l.ash = 0.30 * after * (1 - c);
       l.split = 0.15; l.petals = 0; l.flakes = 1; l.snowing = c; l.logoAt = 1; l.logoW = 40; l.frost = c; l.logoLight = 0.75;
       break;
@@ -2134,6 +2147,7 @@ export class CyberFuji extends Base {
   private boltU = v4();
   private fields: Array<{ field: { value: THREE.Vector4 }; kind: { value: THREE.Vector4 } }> = [];
   private boxC = { value: new THREE.Vector3() };
+  private look = { value: new THREE.Vector3(0, 0, -1) };
   private throwU = v4();
   private throwB = v4(1e3, 0, 0, 0);
   private great: Array<{ mesh: THREE.Mesh; to: { value: THREE.Vector4 }; fly: { value: THREE.Vector4 }; hot: { value: number }; k: number; lit: THREE.Vector4 }> = [];
@@ -2268,8 +2282,8 @@ export class CyberFuji extends Base {
     add(craneGeometry(), 3, CRANE_VS, CRANE_FS, { uCrane: this.craneU }, Object.assign({}, OVER, { side: THREE.DoubleSide }));
     const tree = boughGeometry();
     this.stock.model('cherry.bin.gz', function (p) { p.into(tree.twigs, 'twig'); tree.twigs.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('twig.k') as Uint8Array, 4, true)); });
-    this.branch.add(add(tree.wood, 0, BARK_VS, BARK_FS, { uBloomK: this.branchK, uBark: { value: this.bark.picture('bark.webp', { repeat: true, colour: true }) }, uBarkN: { value: this.bark.picture('bark-n.webp', { repeat: true }) } }, { side: THREE.DoubleSide }, 1),
-      add(tree.twigs, 0, BLOSSOM_VS, BLOSSOM_FS, { uBloomK: this.branchK }, { side: THREE.DoubleSide }, 1));
+    this.branch.add(add(tree.wood, 0, BARK_VS, BARK_FS, { uBloomK: this.branchK, uLook: this.look, uBark: { value: this.bark.picture('bark.webp', { repeat: true, colour: true }) }, uBarkN: { value: this.bark.picture('bark-n.webp', { repeat: true }) } }, { side: THREE.DoubleSide }, 1),
+      add(tree.twigs, 0, BLOSSOM_VS, BLOSSOM_FS, { uBloomK: this.branchK, uLook: this.look }, { side: THREE.DoubleSide }, 1));
     this.scene.add(this.branch);
 
     // ---- in the air ----
@@ -2284,7 +2298,7 @@ export class CyberFuji extends Base {
       const to = v4(), fly = v4(), hot = { value: 0 };
       const mesh = add(rock(this.stock, new THREE.BufferGeometry(), i, 'near'), 0, ROCK_VS, STONE_FS, { uRockHot: hot });
       mesh.visible = false;
-      add(swarm(760, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
+      add(swarm(1100, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
       this.great.push({ mesh, to, fly, hot, k: NaN, lit: this.floorU.uStone.value[i] });
     }
     [900, 1700, 900].forEach((n, i) => {
@@ -2294,7 +2308,7 @@ export class CyberFuji extends Base {
       for (let j = 0; j < 3; j++) { // three petals of the scanned blossom
         const g = swarm(n / 3, 10 + 20 * j);
         this.stock.model('cherry.bin.gz', function (p) { p.into(g, 'petal' + j); g.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('petal' + j + '.k') as Uint8Array, 4, true)); });
-        add(g, 8, PETAL_VS, PETAL_FS, { uField: f.field, uBoxC: this.boxC, uBloomK: { value: 1 } }, over, 1);
+        add(g, 8, PETAL_VS, PETAL_FS, { uField: f.field, uBoxC: this.boxC, uBloomK: { value: 1 }, uLook: this.look }, over, 1);
       }
     });
   }
@@ -2560,7 +2574,7 @@ export class CyberFuji extends Base {
     const run = comesOn(ph) * (1 - ramp(ph, 0.75, 1)) * lvl;
     (fu.uPulse.value as THREE.Vector2).set(ph * (SUMMIT + 5) - 1, run);
     this.edgeU.value.set(l.edge * dim, clamp01(l.fire * 0.8 + 0.6 * l.snowGlow), 0, 0);
-    this.hullU.value = 1.7 * (1 - 0.95 * l.white); // no black line round a white mountain
+    this.hullU.value = 1.7 * (1 - 0.55 * l.white);
 
     // the floor
     const scroll = mod(journey(f) * PACE, 2 * GATE_GAP);
@@ -2589,7 +2603,7 @@ export class CyberFuji extends Base {
     const seen = 1 - 0.45 * this.hush; // the word is never lost, also not in the dark before the drop
     this.wordU.value.set(x, place.y, 0.5 * place.w, place.z);
     this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * seen, mix(0.8, 0.3, risen));
-    this.auraU.value.set(l.logoLight * seen * (0.75 - 0.42 * risen + 0.5 * bang.flash), 0.55 + 0.25 * l.fire, clamp01(l.fire * 0.9 + l.logoHeat), 1);
+    this.auraU.value.set(l.logoLight * seen * (0.75 - 0.42 * risen + 0.5 * bang.flash), 0.55 + 0.25 * l.fire + 0.35 * l.tremble * (1 - risen), clamp01(l.fire * 0.9 + l.logoHeat), 1);
 
     // the clouds: they drift, and bob on the bar
     for (const q of this.pills) {
@@ -2638,6 +2652,7 @@ export class CyberFuji extends Base {
     this.craneU.value.set(way < 1 ? l.cranes * ramp(way, 0, 0.06) * (1 - ramp(way, 0.8, 1)) : 0, clamp01(way), mod(trip, 2) ? -1 : 1, mod(a.beatPos, 64));
     // the branch hangs before the lens, swaying, and is drawn aside when it goes
     this.branch.quaternion.copy(this.camera.quaternion);
+    this.look.value.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const bough = l.branch * (1 - ramp(this.cross.x, 0.12, 0.6)); // it grows on the shore: out on the lake it is behind us
     this.branch.position.set(0.05 * Math.sin(t * 0.5) + 2.1 * (1 - bough), 0.04 * Math.sin(t * 0.37 + 1) + 1.4 * (1 - bough), -5).applyQuaternion(this.camera.quaternion).add(cp);
     this.branch.scale.setScalar(Math.tan(fov * Math.PI / 360) / Math.tan(20 * Math.PI / 180));

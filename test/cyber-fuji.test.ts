@@ -855,8 +855,8 @@ test('the logo turns to whoever goes round it, as it did for the views of the la
 test('the snow at Fuji\'s foot is one thing on the slope and on the ice: both ask the same place of the same map', function () {
   const s = pinned(), src: string[] = [];
   s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.fragmentShader && !src.includes(m.fragmentShader)) src.push(m.fragmentShader); });
-  const asks = src.map(function (x) { return x.slice(x.indexOf('void main')).match(/shoreSnow\(.*?\)(?: \*|,)/g); }).filter(Boolean).flat();
-  assert.deepEqual(asks.sort(), ['shoreSnow(p - vec2(0.0, CZ)) *', 'shoreSnow(vP.xz),']);
+  const asks = src.map(function (x) { return x.slice(x.indexOf('void main')).match(/shoreSnow\((?:p - vec2\(0\.0, CZ\)|[\w.]+)\)/g); }).filter(Boolean).flat();
+  assert.deepEqual(asks.sort(), ['shoreSnow(p - vec2(0.0, CZ))', 'shoreSnow(vP.xz)']);
 });
 
 test('no shader can make a NaN where bloom would blank the frame with it: the forms that did it here before', function () {
