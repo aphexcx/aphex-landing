@@ -543,7 +543,7 @@ test('the hint of Liquid Metal: the drop strikes and the horse breaks out on a b
       if (there && !out) { horses++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it breaks out on a bar line' + say); }
       if (there && out) assert.ok(Math.hypot(a.x - at[0], a.z - at[1]) < 0.03 && Math.abs(h.uHow.value.y - at[2]) < 0.12, 'the horse jumps' + say);
       if (d.z > 0 && drop[2] > 0) assert.ok(Math.abs(d.y - drop[1]) < 0.17, 'the drop jumps by ' + (d.y - drop[1]) + say);
-      if (!(d.z > 0) && drop[2] > 0) assert.ok(now && !struck, 'the drop is gone and has not struck' + say);
+      if (!(d.z > 0) && drop[2] > 0) assert.ok(h.struck > 0 && h.struck < 0.2, 'the drop is gone and has not struck' + say);
       struck = now; out = there; at = [a.x, a.z, h.uHow.value.y]; drop = [d.x, d.y, d.z];
     });
   }

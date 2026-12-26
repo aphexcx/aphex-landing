@@ -1742,7 +1742,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   });
   const passes = scene.passScenes.bind(scene);
   return Object.assign(scene, {
-    moves: MOVES, story: { drop: 'own' as const }, herd, hint: new LiquidMetalHint(herd),
+    moves: MOVES, story: { drop: 'own' as const }, herd, hint: new LiquidMetalHint(herd), stock: own,
     passScenes: function () { return passes().concat(herd.scene); },
     load: function () {
       const c = pageRenderer && pageRenderer.domElement;

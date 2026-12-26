@@ -19,7 +19,7 @@ const FAR = 5, FOOT = -0.435, TILT = 0.30, SIN = Math.sin(TILT), COS = Math.cos(
 const HORSE = { len: 7.8, under: 2.6, size: 0.33, lean: 0.10, x: 0.190, q: 0.03 }, STALL = { w: 0.44, h: 0.40 };
 /** The drop: its size, beats it swells and falls for (a bar in all), and beats until the crown and the column it leaves are gone. */
 const DROP = 0.0235, SWELL = 2.6, FALL = 4 - SWELL, GONE = 2.85, BASIN = { w: 0.32, h: 0.24 };
-const POINTS = 17, RINGS = 6, BEADS = 6;
+const POINTS = 17, RINGS = 8, BEADS = 6;
 /** Beats from the drop to the horse, and to the next drop. */
 const APART = 7.5;
 
@@ -85,7 +85,7 @@ void main() {
   for (int i = 0; i < ${RINGS}; i++) {
     vec4 k = uRing[i]; if (k.w <= 0.0) continue;
     vec2 d = p - k.xy; float r = length(d), front = r - 0.03 - 0.26 * k.z;
-    g += unit(d) * cos(front * 105.0) * exp(-sq((front + 0.035) / 0.055)) * exp(-0.55 * k.z) * smoothstep(0.0, 0.2, k.z) * k.w * 0.42 / (1.0 + 3.0 * r);
+    g += unit(d) * cos(front * 105.0) * exp(-sq((front + 0.035) / 0.055)) * exp(-0.55 * k.z) * smoothstep(0.0, 0.3, k.z) * smoothstep(5.5, 2.5, k.z) * k.w * 0.42 / (1.0 + 3.0 * r);
   }
   vec2 d = p - uHump.xy; float hump = exp(-dot(d, d) / sq(uHump.w)); g -= d * (2.0 * uHump.z / sq(uHump.w)) * hump;
   vec3 n = unit(way(vec3(-g, 1.0))), r = reflect(unit(w), n);
@@ -127,7 +127,7 @@ void main() {
   }
   if (cover <= 0.0) { gl_FragColor = vec4(0.0); return; }
   vec3 w = vec3(vS, -FAR), c = metal(w, reflect(vec3(0.0, 0.0, -1.0), n), 3.2, 0.15) + behind(uvOf(vS + n.xy * 0.10), 4.0) * 0.15 * n.z;
-  gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.06, uHint);
+  gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.10, uHint);
 }`;
 
 const HORSE_VS = GROUND + HORSE_MOVES + /* glsl */ `
@@ -268,7 +268,7 @@ export class LiquidMetalHint implements Hint {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beats = h.dt * o.bpm / 60, warm = h.dt <= 0;
     const rise = this.uRise.value = soft(h.level / 0.16), at = o.beatInBar + o.beatPhase;
     this.calm -= beats;
-    for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 8) r.w = 0; }
+    for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 5.5) r.w = 0; }
 
     // The drop: a bar long, so that it strikes on the next bar line. If a hot cue moves that line it falls a little faster, or slower to the one after
     if (this.falls >= 0) { const left = Math.max(4 - at, 0.02), go = (4 - this.falls) / left; this.falls += beats * Math.max(0, go > 1.2 ? (4 - this.falls) / (left + 4) : go); }
@@ -306,7 +306,11 @@ export class LiquidMetalHint implements Hint {
     if (s >= 0) {
       this.uDrop.value[0].set(x, out + (foot - out) * f * f, f > 0 ? DROP : 0, 1 + 0.55 * f);
       this.uHang.value.set(x, f > 0 ? out + 2.2 * DROP * soft(f * 3) : out, DROP * (0.75 + 0.25 * full) * (f > 0 ? 1 - 0.35 * soft(f * 3) : 1), soft(s * 1.5) * (1 - soft((f - 0.3) * 2)));
-    } else { this.uDrop.value[0].set(0, 0, 0, 1); this.uHang.value.set(0, 0, 0, 0); }
+    } else {
+      const under = foot - 2 * (0.5 - 1.4 * DROP - foot) / FALL * this.struck;                             // (it goes under as fast as it came)
+      if (this.struck < 0.1) this.uDrop.value[0].set(x, under, DROP, 1.55); else this.uDrop.value[0].set(0, 0, 0, 1);
+      this.uHang.value.set(0, 0, 0, 0);
+    }
 
     // The crown and the column where it struck
     const a = warm ? 0.6 : this.struck, there = a > 0 && a < GONE;
