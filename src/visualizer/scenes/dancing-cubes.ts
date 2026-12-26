@@ -1559,10 +1559,12 @@ export class DancingCubes implements Scene {
       m.iPos.value.set(A[o], A[o + 1], A[o + 2], half); m.iRot.value.set(A[o + 4], A[o + 5], A[o + 6], A[o + 7]);
     }
   }
-  private freeze(r: THREE.WebGLRenderer): void {
+  /** `first`: the scene comes in, or is made ready: each of the bodies is drawn once, too small to be seen, so that the card has them long before the ice comes. */
+  private freeze(r: THREE.WebGLRenderer, first: boolean): void {
     const rt = this.frozenRt, B = this.bodies, col = r.getClearColor(this.clearWas), alpha = r.getClearAlpha();
     r.setClearColor(0x000000, 0);
     rt.scissorTest = true;
+    if (first) { rt.viewport.set(0, 0, PART, PART); rt.scissor.set(0, 0, PART, PART); r.setRenderTarget(rt); r.render(this.frozenScene, this.frozenCams[0]); }
     for (let k = 0; k < HOLDS; k++) {
       const on = this.u.uFrozenOn.value[k], x = on.x * 3 * PART, y = on.y * 2 * PART, wide = k ? PART : 2 * PART;
       if (on.z <= 0) continue;
@@ -1902,7 +1904,7 @@ export class DancingCubes implements Scene {
     if (!r) return;
     const was = r.getRenderTarget(), face0 = r.getActiveCubeFace();
     if (this.u.uLight.value.x > 0.01) { r.setRenderTarget(this.shadowRt); r.render(this.shadowScene, cam); }
-    this.freeze(r);
+    this.freeze(r, first);
     // one face of the mirrors' map a frame (all six when the scene comes in)
     const cc = this.envCams;
     if (cc.coordinateSystem !== r.coordinateSystem) { cc.coordinateSystem = r.coordinateSystem; cc.updateCoordinateSystem(); }
