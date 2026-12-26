@@ -27,6 +27,8 @@ import { LETTERS } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
+import { earthUnder, GLOBE, GLSL_EARTH } from './lattice-earth';
+import { LatticeHint } from './lattice-hint';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The crystal's measures (world units). A logo is 2 * LS wide.
@@ -55,16 +57,12 @@ const DROP_FROM = 0.72;
 const HURL = 30;
 
 // ---------------------------------------------------------------------------------------------------------------
-// The Earth below: real, as NASA's satellites measured it (live/lattice/, one flat map round one place)
+// The Earth below (lattice-earth.ts)
 // ---------------------------------------------------------------------------------------------------------------
-/** The planet's radius and how far below the big logo its ground is; so a unit is EARTH / GLOBE kilometres. */
-const GLOBE = 2400, BELOW = 48, EARTH = 6371;
-/** The maps reach HALF km from their middle to each side. Up to CORE km distances on them are true, farther out drawn together, so that all we see is on them. */
-const HALF = 1536, CORE = 1000;
-/** The picture of a town's streets comes round again after this many km. */
-const STREETS = 56;
-/** The station's way over the ground: straight over the maps' middle on this course (the world's -z), from BEHIND km before it. */
-const COURSE = 145 * Math.PI / 180, BEHIND = 340;
+/** How far below the big logo its ground is. */
+const BELOW = 48;
+/** The station flies straight over the maps' middle on their course (the world's -z), from BEHIND km before it. */
+const BEHIND = 340;
 /** How fast it goes as a visit begins (km a beat), and how far it gets if the visit never ends: it goes ever slower, and stays over the map. */
 const PACE = 2.3, FAR = 470;
 
@@ -253,11 +251,9 @@ void main() {
 /** Drawn over the whole frame, at the back. */
 const BACK_VS = 'void main() { gl_Position = vec4(position.xy, 0.99999, 1.0); }';
 
-const SKY_FS = /* glsl */ `
+const SKY_FS = GLSL_EARTH + /* glsl */ `
 uniform float uPlanet;  // the light on the planet's edge
 uniform float uGird;    // how much we see the crystal from outside
-uniform sampler2D uLights, uLand, uStreets; // the Earth's lamps at night, its land in December, how a town's light falls into streets (1/8 on the average)
-uniform mat3 uEarth;    // from the station's directions to the maps': x east, y up, z south at their middle
 float n3(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   vec2 e = vec2(0.0, 1.0);
@@ -292,9 +288,7 @@ void main() {
   // little coarser, or the smallest lamps flicker as we fly (worked out for every pixel: inside the if it would not be defined)
   float t = D * ca - sqrt(max(-over * (PR + b), 0.0));
   vec3 g = uEarth * ((rd * t - pc) / PR);
-  float off = length(g.xz), km = atan(off, g.y) * ${EARTH.toFixed(1)};
-  km = min(km, ${CORE.toFixed(1)} + ${(HALF - CORE).toFixed(1)} * (1.0 - exp(-max(km - ${CORE.toFixed(1)}, 0.0) / ${(HALF - CORE).toFixed(1)})));
-  vec2 at = 0.5 + g.xz * (off > 1e-5 ? km / off : ${EARTH.toFixed(1)}) / ${(2 * HALF).toFixed(1)};
+  vec2 at = onMaps(g);
   vec2 atX = 1.4 * dFdx(at), atY = 1.4 * dFdy(at);
   if (space > 0.001) {
     vec3 sky = vec3(0.0);
@@ -312,11 +306,8 @@ void main() {
     } else {
       // its night side: the land under the moon, and the lamps of its cities
       float lim = -over;                         // how far inside its edge
-      float land = textureGrad(uLand, at, atX, atY).r, lamp = textureGrad(uLights, at, atX, atY).r;
+      float land = textureGrad(uLand, at, atX, atY).r, lamp = shine(at, atX, atY);
       float clear = exp(-0.2 / max(dot(rd, pc - rd * t) / PR, 0.02));    // the air between: the flatter we look through it, the less comes through
-      lamp *= 8.0 * textureGrad(uStreets, at * ${(2 * HALF / STREETS).toFixed(4)}, atX * ${(2 * HALF / STREETS).toFixed(4)}, atY * ${(2 * HALF / STREETS).toFixed(4)}).r;
-      float about = textureGrad(uLights, at, 14.0 * atX, 14.0 * atY).r;  // the light in the air round a city
-      lamp = 1.35 * pow(lamp, 1.25) / (1.0 + 1.1 * lamp) + 0.13 * about;
       // no city outshines the big logo: they go by its light; and through the crystal they come dimmer than beside it
       lamp *= clear * (0.5 + 0.55 * uHero.y) * (1.0 - 0.5 * uGird * (1.0 - smoothstep(28.0, 46.0, length(cross(uCam, rd)))));
       sky += mix(uRimCol, uHeroCol, 0.1 + 0.8 * smoothstep(0.04, 0.45, lamp)) * lamp;
@@ -889,6 +880,8 @@ export class Lattice implements Scene {
 
   // ---- what is drawn ----
   private stock = new Stock('lattice');
+  /** Over another scene: the Earth's edge in its own lights (lattice-hint.ts), from the same maps. */
+  hint: LatticeHint;
   private u: Record<string, THREE.IUniform>;
   private near: Batch;
   private far: Batch;
@@ -922,6 +915,7 @@ export class Lattice implements Scene {
       uSeed: { value: 0 }, uPlanet: { value: 1 }, uLights: { value: this.stock.picture('lights.webp', { colour: true }) }, uLand: { value: this.stock.picture('land.webp', { colour: true }) }, uStreets: { value: this.stock.picture('streets.webp', { colour: true, repeat: true }) }, uEarth: { value: new THREE.Matrix3() }, uEcho: { value: 0.3 }, uHalo: { value: 1 }, uEchoes: { value: 1 }, uDay: { value: 1 }, uRails: { value: 1 }, uGird: { value: 0 }, uTwist: { value: 0 }, uShips: { value: new V4(0, 0, 0, 0.16) }, uCall: { value: 0 }, uEight: { value: 0 }, uTurn: { value: 0 }, uPulse: { value: new THREE.Vector2(1, 1) },
       uSheet: { value: new THREE.Vector2(0, 0) }, uGlow: { value: new V4() }, uDust: { value: new V3() }, uBang: { value: 0 },
     }, U) as Record<string, THREE.IUniform>;
+    this.hint = new LatticeHint(this.u);
     this.plant();
 
     const mat = (vs: string, fs: string, o: THREE.ShaderMaterialParameters = {}): THREE.ShaderMaterial => new THREE.ShaderMaterial(Object.assign({
@@ -1216,7 +1210,7 @@ export class Lattice implements Scene {
     const hurl = slam ? gone * gone : 0;
 
     this.film(v, kick, HURL * hurl);
-    this.overEarth();
+    earthUnder(FAR * (1 - Math.exp(-this.aloft * PACE / FAR)) - BEHIND, this.u.uEarth.value);   // the Earth turns away under the station
     this.paint(f, v, { count, phase, kick, inten, gone, front, dt, onKick: !!(a && a.onKick) });
     this.place(v, { db, beats, count, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
     this.fresh = false;
@@ -1256,13 +1250,6 @@ export class Lattice implements Scene {
     this.u.uCam.value.set(e.x, e.y, e.z);
     this.u.uCamM.value.set(e.r.x, e.u.x, -e.f.x, e.r.y, e.u.y, -e.f.y, e.r.z, e.u.z, -e.f.z);
     this.u.uFocal.value = foc;
-  }
-
-  /** The Earth turns away under the station: from the world's directions (-z is where it flies) to the maps' own. */
-  private overEarth(): void {
-    const a = (FAR * (1 - Math.exp(-this.aloft * PACE / FAR)) - BEHIND) / EARTH, ca = Math.cos(a), sa = Math.sin(a), e = Math.sin(COURSE), s = -Math.cos(COURSE);
-    // its right, up and back, each as east, up, south at the maps' middle
-    this.u.uEarth.value.set(-s, e * sa, -e * ca, 0, ca, sa, e, s * sa, -s * ca);
   }
 
   /** Everything the shaders ask for: the air, the colours, the big logo's light. */
