@@ -121,7 +121,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
   if (s.chapter === 'intro') {
     // down out of the storm's clouds; the word is seen once we are under them
-    o.rain = 1; o.wind = 1; o.blaze = 0.2; o.aloft = downAt(p); o.whirl = 0.55; o.cloud = ease((p - 0.44) / 0.16);
+    o.rain = 1; o.wind = 1; o.blaze = 0.2; o.mist = 0.34; o.aloft = downAt(p); o.whirl = 0.55; o.cloud = ease((p - 0.44) / 0.16);
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and the sun
     // comes down through them in patches (o.ray under a half); it stands free itself only when it falls on the photograph
