@@ -612,17 +612,21 @@ test('Iso City: a slow frame moves the logo and the camera no further than its o
 
 test('Iso City: the dancers on a round roof stand on it, and not in what is built on it', function () {
   const s = new IsoCity();
-  let man: number[] = [], n = 0, off = 0, k = 0;
-  s.scene.traverse(function (o) { const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined; if (g && g.attributes.iMan && g.attributes.iWho) man = Array.from(g.attributes.iMan.array as ArrayLike<number>); });
-  for (const r of s.plan.roofs) {
-    const many = r.many || Math.min(26, Math.floor(r.hx * r.hz * 36));
-    for (let i = 0; i < many; i++, k++) {
-      if (!r.round) continue;
-      const d = Math.hypot(man[k * 4] - r.x, man[k * 4 + 1] - r.z);
-      n++; if (d > r.hx || d < r.hx * 0.417) off++;
-    }
+  let n = 0, off = 0, all = 0;
+  for (const q of s.floors) {
+    const r = q.r;
+    let many = 0;
+    s.dancers.forEach(function (men, k) {
+      for (let i = q.from[k]; i < q.to[k]; i += 10, many++) {
+        if (!r.round) continue;
+        const d = Math.hypot(men[i + 4] - r.x, men[i + 5] - r.z);
+        n++; if (d > r.hx || d < r.hx * 0.417) off++;
+      }
+    });
+    assert.equal(many, r.many || Math.min(26, Math.floor(r.hx * r.hz * 36)));
+    all += many;
   }
-  assert.equal(k * 4, man.length);
+  assert.equal(all, s.dancers.reduce(function (sum, men) { return sum + men.length / 10; }, 0));
   assert.ok(n > 100, 'round roofs have dancers: ' + n);
   assert.equal(off, 0, off + ' of ' + n + ' stand in the air or in a wall');
 });
