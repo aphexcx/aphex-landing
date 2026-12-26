@@ -20,7 +20,7 @@ import { buildMap, TrackAnalysis } from '../src/visualizer/story/map';
 import { BASE, BEAT, Cdj, Rig } from './cdj';
 import { madeUp, Section } from './made-up-tracks';
 import { SCENES } from './scenes';
-import { behindCubes, camera, farLogoSeen, Fly, hides, hole, inTunnel, onPole, tunnelCovers } from './word-cover';
+import { behindCubes, camera, cloudHides, farLogoSeen, Fly, hides, hole, inTunnel, onPole, tunnelCovers } from './word-cover';
 
 /** A number, the most it may move in a frame of 17 ms, and how much of what it places is to be seen (0..1; left out: all of it). */
 type Part = [value: number, most: number, shown?: number];
@@ -61,11 +61,11 @@ function word(p: { x: number; y: number; wide: number }, far = 0.05, shown = 1):
 const outside = function (p: { x: number; y: number; wide: number }): number { return c01((Math.max(Math.abs(p.x) - p.wide, Math.abs(p.y) - 0.45 * p.wide) - 0.9) * 10); };
 
 const ROWS: Row[] = [
-  { name: 'Rain Window', moments: [['three', 'groove 0', 11, 34, 42], ['three', 'groove 0', 20, 30, 37], ['three', 'peak 3', 14, 24, 28], ['three', 'peak 3', 46, 56, 60]], see: function (s) {
-    const bank = s.sky.uBank.value, scud = s.sky.uScud.value, W = s.sky.uCloudWord.value, storm = s.whole === false;
-    const lies = scud.z * c01((scud.y + 0.65 - Math.abs(scud.x)) / 0.5), closed = c01(0.5 + (2.3 * Math.pow(bank.x, 1.5) - 0.55) / 0.3) * (1 - c01(0.5 + (2.7 * bank.y - 0.6) / 0.5));
+  { name: 'Rain Window', moments: [['three', 'groove 0', 11, 34, 42], ['three', 'groove 0', 20, 30, 37], ['three', 'peak 3', 14, 24, 28], ['three', 'peak 3', 34, 37.5, 39], ['three', 'peak 3', 46, 56, 60]], see: function (s) {
+    const B = s.sky.uBody.value, scud = s.sky.uScud.value, W = s.sky.uCloudWord.value, storm = s.whole === false;
+    const lies = scud.z * c01((scud.y + 0.65 - Math.abs(scud.x)) / 0.5), closed = cloudHides(s.sky), there = storm ? B.z * c01(1.4 + B.y) * c01((17 - B.x) / 3) : 0;   // (none of it is seen once it lies behind us, nor beyond 17 units)
     return { gone: storm ? closed : scud.z * c01(0.5 + (0.85 * scud.y - Math.abs(W.x - scud.x)) / 0.1), parts: {
-      'the low cloud, where it is': [scud.x, 0.03, storm ? 0 : lies], 'the low cloud, how much of it': [storm ? 0 : lies, 0.08], 'the bank, how far it is shut': [bank.x, 0.05], 'the bank, how far it opens': [bank.y, 0.05, bank.x], 'the towers before the word': [storm ? bank.z : 0, 0.05], 'the word, how wide it is up there': [storm ? W.z / s.w.uTan.value.x : 0, 0.02],
+      'the low cloud, where it is': [scud.x, 0.03, storm ? 0 : lies], 'the low cloud, how much of it': [storm ? 0 : lies, 0.08], 'the cloud in our way, how much of it': [B.z, 0.05, there], 'the cloud, its near side': [B.x, 0.35, there], 'the cloud, its far side': [B.y, 0.35, there], 'the cloud, how far it has closed over the word': [closed, 0.16], 'the towers before the word': [storm ? s.sky.uHeads.value : 0, 0.05], 'the word, how wide it is up there': [storm ? W.z / s.w.uTan.value.x : 0, 0.02],
     } };
   } },
   { name: 'Chillwave Planet', moments: [['loud', 'groove 0', 67, 83, 92], ['calm', 'breakdown 0', 31, 47, 58], ['calm', 'breakdown 0', 85, 100, 114], ['loud', 'peak 1', 36, 51, 60]], see: function (s) {

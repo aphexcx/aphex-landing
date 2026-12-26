@@ -12,16 +12,17 @@ import { INDOORS } from '../src/visualizer/scenes/rain-window/indoors';
 import { HELD } from '../src/visualizer/scenes/rain-window/flashes';
 import { glareAt } from '../src/visualizer/scenes/rain-window/lens';
 import { pieceGeometry } from '../src/visualizer/scenes/rain-window/pieces';
-import { PHOTO_AT, speedFor } from '../src/visualizer/scenes/rain-window/way';
+import { Ahead, cloudFor, PHOTO_AT, speedFor } from '../src/visualizer/scenes/rain-window/way';
 import { strokeTexture } from '../src/visualizer/scenes/rain-window/writing';
 import { at, begins, dry, DT, Gait, heard, inside, length, Part, Player, show, Showing, standing, Synth, THREE_ROUNDS, told, v4 } from './rain-window-player';
+import { cloudHides } from './word-cover';
 
 const SCENE = dry(), EARS = [false, true];
 const PARTS = SCENE as unknown as {
   fast: number; reveal: number; struck: number; strike: Strike; farOff: number;
   glass: { uniforms: { uBurn: { value: number } } };
   lens: { uGlare: { value: THREE.Vector3 }; sun: THREE.Mesh; passes: THREE.Object3D[] };
-  air: { uWhirl: { value: THREE.Vector3 } }; sky: { uWall: { value: THREE.Vector4 } };
+  air: { uWhirl: { value: THREE.Vector3 } }; sky: { uBody: { value: THREE.Vector4 }; uHollow: { value: number } };
 };
 const by = function (ear: boolean): string { return ear ? ', by ear' : ', by the decks'; };
 
@@ -133,22 +134,28 @@ test('Rain Window, the flight: faster and faster from the third drop\'s hit to t
   }
 });
 
-test('Rain Window, the flight: walls of cloud stand in our way only where we fly fast, and none hides the word for more than half a second', function () {
-  let slow = 0, walls = 0, whites = 0, longest = 0, where = '';
-  const W = PARTS.sky.uWall.value;
+test('Rain Window, the flight: we are in each cloud in our way, and out of it, on the beats the story says, and the word is out again by the eighth and by the next phrase', function () {
+  let heaps = 0, banks = 0, was: Ahead | null = null, late = 0, where = '';
+  const B = PARTS.sky.uBody.value;
   for (const [ear, peak] of [[false, 32], [false, 144], [true, 128]] as Array<[boolean, number]>) for (const bpm of [124, 174]) for (const early of [0, 8]) {
     const track = storm(peak), hit = begins(track, 'drop', 3);
-    let white = 0;
+    let near = NaN, far = NaN;                              // where its sides were on the frame before
     show(([['intro', 16 + early]] as Part[]).concat(track), { ear, bpm, scene: SCENE, from: 0 }, function (s, b) {
       if (s.chapter !== 'intro' && b < hit + 16 + early) return;
-      if (PARTS.fast < 180) { slow++; assert.equal(W.y, 0, s.chapter + ' ' + s.drops + ', beat ' + s.beatsIn.toFixed(1) + by(ear) + ': a wall at ' + PARTS.fast.toFixed(0) + ' m a second'); }
-      if (W.y > 0.99) walls++;
-      // (how much of a white-out the wall is: from here on less than a third of the word's light is left)
-      if (W.z > 0.7) { if (white === 0) whites++; white += 1 / 60; if (white > longest) { longest = white; where = s.chapter + ' ' + s.drops + ', beat ' + s.beatsIn.toFixed(1) + by(ear) + ', ' + bpm; } } else white = 0;
+      const c = s.chapter === 'intro' ? null : cloudFor(s), what = s.chapter + ' ' + s.drops + ', beat ' + s.beatsIn.toFixed(2) + by(ear) + ', ' + bpm;
+      // (that one stands there whole; its side passes us within so many beats of its moment)
+      if (c && was && c.bank === was.bank && c.in < was.in) for (const [x, y, side] of [[c.in, B.x, near], [c.out, B.y, far]]) if (side > 0 && y <= 0) {
+        if (side === near) { if (c.bank) banks++; else heaps++; }
+        if (Math.abs(x) > late) { late = Math.abs(x); where = what; }
+        assert.equal(B.z, 1, what + ': all of it is there: ' + B.z.toFixed(2));
+      }
+      if (c && c.in < -0.4 && c.out > 0.4) assert.ok(B.x < 0 && B.y > 0, what + ': we are in it: ' + B.x.toFixed(2) + ' to ' + B.y.toFixed(2));
+      if (s.chapter === 'peak' && s.beatsIn > 31 && (s.beatsIn % 32 < 3 || Math.abs(s.beatsIn % 32 - 9) < 1)) assert.ok(cloudHides(PARTS.sky) < 0.12, what + ': the word is out: ' + cloudHides(PARTS.sky).toFixed(2));
+      was = c; near = B.x; far = B.y;
     });
   }
-  assert.ok(slow > 10000 && walls > 10000 && whites > 40, slow + ' slow frames, ' + walls + ' with walls, ' + whites + ' walls flown through');
-  assert.ok(longest <= 0.5, 'the word is hidden for ' + longest.toFixed(2) + ' s: ' + where);
+  assert.ok(heaps >= 30 && banks >= 30, heaps + ' heaps and ' + banks + ' banks flown into');
+  assert.ok(late < 0.4, late.toFixed(2) + ' beats off: ' + where);
 });
 
 // ---- The reveal

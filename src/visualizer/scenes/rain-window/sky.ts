@@ -516,24 +516,27 @@ export class Sky implements Part {
   }
   resize(w: number, h: number): void { const k = Math.min(1, 1080 / h); this.clouds.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
   /**
-   * THE CLOUD IN OUR WAY. It stands in the storm's world and we fly to it, into it and out of it again: `go` units with this frame (`pace`: a beat),
-   * of the way that heads for `head`. `want`: how far off its near side and its far side have to be, so that we are in it when the
-   * music wants it; what is left of that it goes itself, as clouds do (`most`: units at the most), and where we fly slowly it comes to us. One
-   * that nobody wants any more dissolves over `beats`, and so one gathers that a hot cue wants round us. `at`: the picture is cut.
+   * THE CLOUD IN OUR WAY. It stands in the storm's world and we fly to it, into it and out of it again: `go` units with this frame, on
+   * the way that heads for `head`, and where we fly slowly it comes to us as well, by `comes`; `pace`: both together, a beat. `want`: how
+   * far off its near side and its far side have to be, so that we are in it when the music wants it, and whether it is a bank; what is
+   * left of that it moves, a little at a time. One that nobody wants any more dissolves over `beats`, and so one gathers that a hot
+   * cue wants round us. `at`: the picture is cut.
    */
-  meet(want: [number, number, boolean] | null, go: number, pace: number, head: number, beats: number, most: number, high: number, at: boolean): void {
-    const B = this.uBody.value, M = this.uMoved.value;
-    B.x -= go; B.y -= go;
+  meet(want: [number, number, boolean] | null, go: number, comes: number, pace: number, head: number, beats: number, high: number, at: boolean): void {
+    const B = this.uBody.value, M = this.uMoved.value, moves = function (by: number): void { B.x += by; B.y += by; M.x -= by * Math.sin(head); M.z += by * Math.cos(head); };
+    B.x -= go; B.y -= go; moves(-comes);
     const gone = B.z <= 0 || B.y < -1.5, same = want !== null && !gone && (B.x > 1 ? Math.abs(want[0] - B.x) < 3 + 0.3 * B.x : want[0] < 1.5);
-    if (want && (at || gone)) { B.set(want[0], want[1], at || want[0] > 17 ? 1 : 0.003, want[2] ? 4.5 : 2.6); M.set(0, 0, 0, want[2] ? 3.2 : 2.2); this.top = M.w; }
-    else if (same) {
-      const left = B.x > 0 ? want![0] - B.x : want![1] - B.y, by = Math.max(-most, Math.min(most, left * (1 - Math.exp(-beats / 1.5))));
-      if (B.x > 0) B.y += (want![1] - want![0] - (B.y - B.x)) * (1 - Math.exp(-beats / 2));
-      B.x += by; B.y += by; M.x -= by * Math.sin(head); M.z += by * Math.cos(head);
+    if (want && (at || gone)) { B.set(want[0], want[1], at || want[0] > 17 ? 1 : 0.003, want[2] ? 4.5 : 2.6); M.set(0, 0, 0, 0); this.top = want[2] ? 3.2 : 2.2; }
+    else if (want && same) {
+      // (it comes a third faster at the most; in a DJ's loop, which holds the story, it stands off and waits. Once we are in it only its far side does: what is in it goes past us as ever)
+      const far = B.x <= 0, left = far ? want[1] - B.y : want[0] - B.x, by = Math.max(-0.35 * (go + comes), Math.min(go + comes, left * (1 - Math.exp(-beats))));
+      if (far && by > 0) B.y += by; else moves(by);
+      if (!far) B.y += (want[1] - want[0] - (B.y - B.x)) * (1 - Math.exp(-beats / 2));
       B.z = Math.min(1, B.z + 0.3 * beats);
     } else B.z = at ? 0 : Math.max(0, B.z - 0.3 * beats);
     M.w = this.top - high;
-    this.uHollow.value = ease((B.x / pace - 0.8) / 2.8);   // (it closes over the word in the last beats before we are in it)
+    const H = this.uHollow, open = ease((B.x / pace - 0.8) / 2.8);   // (it closes over the word in the last beats before we are in it)
+    H.value = at || B.z < 0.01 ? open : H.value + Math.max(-0.6 * beats, Math.min(0.6 * beats, open - H.value));
     this.uDots.value = (this.uDots.value + 0.618034) % 1;
   }
   private top = 0;           // how high the top of that cloud is in the storm's world
