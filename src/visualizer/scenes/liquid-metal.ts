@@ -1749,7 +1749,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         boltAge = 0; boltSeed = (boltSeed + 7.31) % 97;
         boltAz = -cam.y + (rnd(boltSeed, 1) < 0.5 ? -1 : 1) * (0.12 + 0.3 * rnd(boltSeed, 2));
       }
-      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5) * (1 - 0.45 * soaked), boltSeed, flash * Math.exp(-struck * 3));
+      const wetter = 1 - 0.45 * soaked; // (the wave has just gone over it all: wet metal throws lightning back harder)
+      u.lmBolt.value.set(boltAz, Math.exp(-boltAge * 5.5) * wetter, boltSeed, flash * Math.exp(-struck * 3) * wetter);
       u.lmTune.value.set(o.steep, o.dust, o.haze, 0.5 * kick);
       u.lmPost.value.set(o.dof, o.focus);
       kit.bloom = o.bloom;
