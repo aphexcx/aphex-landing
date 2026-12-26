@@ -25,7 +25,7 @@ const PETALS = 34, SPARKS = 130;
 const PLACE_W = 0.325, PLACE_H = 0.095, BOUGH_W = 0.235, BOUGH_H = 0.165, STONE_R = 0.05, SHARP = 1500;
 const FIRE = /* glsl */ `
 /** The colour of heat: a dull glow, then orange, then nearly white. */
-vec3 hot(float t) { t = max(t, 0.0); return mix(hue(uHintA), vec3(0.75, 0.27, 0.05), 0.72) * 1.7 * min(t, 1.3) + vec3(0.95, 0.80, 0.55) * smoothstep(0.55, 1.5, t); }
+vec3 hot(float t) { t = max(t, 0.0); return mix(hue(uHintA), vec3(0.85, 0.22, 0.02), 0.84) * 1.8 * min(t, 1.3) + vec3(0.80, 0.55, 0.22) * smoothstep(0.75, 1.9, t); }
 `;
 
 const FUJI_VS = /* glsl */ `
@@ -45,8 +45,8 @@ void main() {
   vec3 room = min(behind(vec2(0.5), 7.0), 1.2), show = min(behind(onScreen(vW), 5.0), 1.6), cool = mix(hue(uHintB), vec3(0.36), 0.45);
   float moon = max(dot(n, vec3(${f.moon.map(function (x) { return x.toFixed(3); }).join(', ')})), 0.0) * texture2D(uShade, uv).r;
   vec3 N = vTurn * n; float edge = clamp(1.0 - abs(N.z), 0.0, 1.0); edge *= edge * edge;
-  vec3 light = (cool * 0.10 + room * 0.35) * (0.4 + 0.6 * n.y) * (1.2 - 0.8 * hollow) + (cool * 1.15 + room * 0.9) * moon + show * 0.20;
-  vec3 col = mix((cool * 0.10 + 0.012) * (0.4 + 1.2 * stone), vec3(0.95), snow) * light + (show * 0.12 + cool * 0.10) * edge;
+  vec3 light = (cool * 0.15 + room * 0.37) * (0.4 + 0.6 * n.y) * (1.2 - 0.8 * hollow) + (cool * 1.15 + room * 0.9) * moon + show * 0.20;
+  vec3 col = mix((cool * 0.13 + 0.015) * (0.4 + 1.2 * stone), vec3(0.95), snow) * light + (show * 0.25 + cool * 0.22) * edge;
   // its lit crater, and a little fire in the gullies under it
   float lip = smoothstep(0.93, 1.02, h);
   col += hot(lip * uCrater.x) + hot(smoothstep(0.35, 0.8, s.w) * smoothstep(0.45, 1.0, h) * uCrater.x * (0.35 + 0.3 * uCrater.y)) * 0.55;
@@ -106,7 +106,7 @@ vec3 falls(vec3 at, vec3 n) {
 const WOOD_FS = BOUGH_LIGHT + /* glsl */ `
 uniform sampler2D uBark;
 varying vec3 vN, vW; varying vec2 vUv;
-void main() { float l = dot(texture2D(uBark, vUv).rgb, vec3(0.3, 0.55, 0.15)); gl_FragColor = vec4(falls(vW, unit(vN)) * (0.03 + 0.75 * l) * vec3(0.62, 0.50, 0.44), 1.0); }`;
+void main() { float l = dot(texture2D(uBark, vUv).rgb, vec3(0.3, 0.55, 0.15)); gl_FragColor = vec4(falls(vW, unit(vN)) * (0.07 + 1.05 * l) * vec3(0.62, 0.50, 0.44), 1.0); }`;
 const TWIG_VS = PARTS + /* glsl */ `
 attribute vec4 aKind;    // the scan's colours, and how open to the light it lies
 attribute vec4 aAt;      // where on the bough this twig sits, its size
@@ -176,7 +176,7 @@ void main() {
   vec3 n = unit(vN), show = min(behind(onScreen(vW), 5.0), 1.6);
   float rim = clamp(1.0 - abs(n.z), 0.0, 1.0); rim *= rim * rim;
   // it cools from its ridges in: the hollows glow last
-  float e = uHeat * 1.15 + vR.y * 2.9 - 2.0;
+  float e = uHeat * 1.20 + vR.y * 2.4 - 1.50;
   gl_FragColor = vec4((show * 0.25 + 0.05) * (0.10 + 1.1 * vR.x * vR.x) * (0.6 + 0.4 * n.y) + hot(e) * smoothstep(0.0, 0.4, e) + hot(0.8 * rim * (0.4 + uHeat)), 1.0);
 }`;
 const SPARK_VS = PARTS + /* glsl */ `
@@ -295,7 +295,7 @@ export class CyberFujiHint implements Hint {
     const age = o.beatPos - this.from, flies = age >= 0 && age <= LIFE, s = this.uStone.value;
     if (flies) s.x = age; else this.from = NaN;           // (its track jumped, or it is over: what is left goes out where it is)
     s.y += ((flies ? 1 : 0) * clamp01(h.level * 2.5) - s.y) * (flies && age < 0.3 ? 1 : 1 - Math.exp(-h.dt * 6)); s.z = 60 / Math.max(60, o.bpm);
-    const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.155;
+    const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.088;
     this.uFrom.value.set(x, y0, bulge, 0); this.uTo.value.set(x + INTO_X, y1, 0, 0);
     const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u), -FAR);
     this.stone.scale.setScalar(0.014 + 0.024 * u);
