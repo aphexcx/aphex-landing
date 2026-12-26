@@ -317,6 +317,6 @@ export class CyberFujiHint implements Hint {
     const seen = clamp01(h.level / 0.08);
     this.place.draw(x - PLACE_W, this.uFujiAt.value.y - PLACE_H, 2 * PLACE_W, 2 * PLACE_H, LENS, seen);
     this.branch.draw(wide - 0.225 - BOUGH_W, 0.355 - BOUGH_H, 2 * BOUGH_W, 2 * BOUGH_H, LENS, seen);
-    this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, s.x < FLIGHT ? s.y * clamp01(s.x * 6) : 0);
+    this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, h.dt <= 0 && h.t <= 0 ? 1 : s.x < FLIGHT ? s.y * clamp01(s.x * 6) : 0);   // (the warm-up sees one too)
   }
 }

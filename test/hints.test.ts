@@ -457,6 +457,7 @@ for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few smal
   h.enter();
   h.update({ level: 1, side: 'coming', t: 0, dt: 0, audio: Object.assign(sound(0, 0, 0), { dt: 0 }), own: Object.assign(own(0, 0), { low: 0, onBeat: false, onBar: false, onKick: false }), colors: COLORS });
   for (const x of given(h)) assert.ok(isFinite(x), 'the warm-up\'s call: ' + x);
+  insets(h).forEach(function (a, i) { assert.ok((a.lay.material as THREE.ShaderMaterial).uniforms.uSeen.value > 0, 'the warm-up draws every solid thing once, or its shader and its shape come in the middle of the show: ' + i); });
   for (const side of ['coming', 'leaving'] as const) {
     play(h, side, 64, function () { for (const x of given(h)) assert.ok(isFinite(x) && Math.abs(x) < 1e7, 'a number that is none, or is far out: ' + x); });
     const once = given(h);
