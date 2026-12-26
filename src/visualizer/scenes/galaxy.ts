@@ -1525,7 +1525,7 @@ interface View { d: number; e: number; fov: number; roll: number; az: number; ox
 /** The groove's vantage points, one a phrase; the camera glides between them. */
 const VIEWS: View[] = [
   { d: 36, e: 0.4, fov: 50, roll: 0.0, az: 0.0, ox: 0 },       // three-quarter: the classic
-  { d: 27, e: 0.15, fov: 60, roll: 0.15, az: 1.1, ox: 3 },     // low over the arms, banked
+  { d: 27, e: 0.05, fov: 60, roll: 0.15, az: 1.1, ox: 3 },     // down in the disc, banked: its dust goes by before the heart
   { d: 46, e: 1.08, fov: 50, roll: -0.05, az: -0.7, ox: 0 },   // high above: the whole spiral
   { d: 21, e: 0.3, fov: 56, roll: -0.08, az: 1.9, ox: 3.2 },   // close to the heart, the arms sweeping past
   { d: 52, e: 0.24, fov: 42, roll: -0.16, az: 0.6, ox: -5 },   // from the rim, a long lens across the arms
@@ -1570,8 +1570,9 @@ interface Levels {
   veil: number;   // the tails' glow
   waves: number;  // how much the kick's waves show
   grow: number;   // how far out the disc has grown
+  set: number;    // over the moon: the heart, and the logo in it, has gone under the horizon
 }
-const LEVELS: Array<keyof Levels> = ['form', 'born', 'cloud', 'glow', 'disc', 'merge', 'burn', 'gas', 'moon', 'crack', 'rise', 'deep', 'heart', 'blaze', 'pops', 'river', 'neb', 'spin', 'drift', 'burst', 'veil', 'waves', 'grow'];
+const LEVELS: Array<keyof Levels> = ['form', 'born', 'cloud', 'glow', 'disc', 'merge', 'burn', 'gas', 'moon', 'crack', 'rise', 'deep', 'heart', 'blaze', 'pops', 'river', 'neb', 'spin', 'drift', 'burst', 'veil', 'waves', 'grow', 'set'];
 
 /** The most lines the disc's and the sheets' own layers have. */
 const FINE = 1152;
@@ -1584,13 +1585,18 @@ const MOON_D = 47, MOON_EL = 0.17, MOON_ALT = 0.95, MOON_LEAN = -0.1;
 /** How far we bow to the moon while we float over it (radians). */
 const MOON_BOW = 0.07;
 /** The large rocks of the build: how far round from ahead, how far off, when each lets go, how large, and its throws. */
-const BOULDERS = [[-0.36, 5.2, 0.16, 0.40, 0.3, 0.35, 0.7], [0.46, 4.6, 0.24, 0.46, 0.6, 0.10, 0.4], [0.86, 5.4, 0.34, 0.52, 0.2, 0.30, 0.6], [0.60, 6.6, 0.44, 0.62, 0.8, 0.45, 0.2], [-0.44, 6.0, 0.52, 0.44, 0.5, 0.20, 0.8], [0.74, 4.4, 0.62, 0.36, 0.4, 0.50, 0.5]];
+const BOULDERS = [[-0.36, 5.2, 0.16, 0.40, 0.3, 0.35, 0.7], [0.46, 4.6, 0.24, 0.46, 0.6, 0.10, 0.4], [0.86, 5.4, 0.34, 0.52, 0.2, 0.30, 0.6], [0.60, 6.6, 0.44, 0.62, 0.8, 0.45, 0.2], [-0.44, 6.0, 0.52, 0.44, 0.5, 0.20, 0.8], [0.74, 4.4, 0.62, 0.36, 0.4, 0.50, 0.5],
+  [0.01, 4.4, 0.20, 0.60, 0.5, 0.20, 0.5]]; // (this one goes up right before the logo)
 /** Voyager's way past us, in beats: how long it takes, how far into a breakdown it comes and how much of that must be left, and how often in a long one. */
 const PASS = 76, PASS_AT = 10, PASS_LEFT = 44, PASS_EVERY = 128;
 /** How far on its way the first of it comes into the picture, at the earliest. */
 const PASS_SEEN = 3;
 /** Its size, and where on it the record of gold is (and which way that looks). */
 const PROBE = 0.21, RECORD_AT = [0.97, 0, 0], RECORD_N = [1, 0, 0];
+/** Where in a long breakdown the heart goes under the moon's horizon (from, to), and where it rises again; how far it goes (radians). */
+const SET = [0.50, 0.66, 0.74, 0.90], SET_BY = 0.46;
+/** The peak's collapses: how far into it the first comes, how many beats one takes (it ends on a phrase line), how often. */
+const FALL_AT = 64, FALL_LONG = 32, FALL_EVERY = 128;
 /** How many beats the camera takes into each chapter. */
 const GLIDE: { [c in Chapter]: number } = { intro: 8, groove: 12, breakdown: 12, build: 8, drop: 0.6, peak: 12, outro: 16 };
 
@@ -2035,7 +2041,7 @@ export class Galaxy implements Scene {
   private chapterLevels(f: Frame, w: Levels): number {
     const s = f.story, c = s.chapter, p = this.far, inn = this.inn, after = num(s.drops, 0) > 0, more = Math.min(2, Math.max(0, num(s.drops, 0) - 1));
     w.form = 1; w.born = 1.1; w.cloud = 0; w.glow = 0; w.disc = 1; w.merge = 0; w.burn = 0; w.gas = 0.35; w.moon = 0; w.crack = after ? 1 : 0; w.rise = 0; w.deep = 0;
-    w.heart = 0.58; w.blaze = 0; w.pops = 0; w.river = 0.25; w.neb = 0.75; w.spin = 1; w.drift = 1; w.burst = 0; w.veil = 0; w.waves = 1; w.grow = 1;
+    w.heart = 0.58; w.blaze = 0; w.pops = 0; w.river = 0.25; w.neb = 0.75; w.spin = 1; w.drift = 1; w.burst = 0; w.veil = 0; w.waves = 1; w.grow = 1; w.set = 0;
     let enc = after ? ENC_END : ENC_FAR;
     if (after) { w.merge = 1; w.burn = 0.55; w.gas = 1; w.heart = 1.05; w.pops = 0.5; w.veil = 0.6; }
     if (c === 'intro') {
@@ -2046,6 +2052,9 @@ export class Galaxy implements Scene {
       w.pops = after ? 0.7 : 0.12 + 0.4 * p; w.neb = 0.42; if (!after) { w.grow = 0.5 + 0.5 * p; w.heart = 0.5 + 0.14 * p; } // the young spiral grows out to its full size
     } else if (c === 'breakdown') {
       w.moon = 1; w.river = 1; w.neb = 0.5; w.spin = 0.8; w.waves = 0.5; w.heart = after ? 0.85 : 0.6; w.pops = 0;
+      // in the second half of a long one the heart sets behind the moon, the logo with it, and rises again before the build
+      const left = num(s.beatsLeft, NaN), len = left === left ? inn + left : p > 0.02 ? inn / p : 0;
+      w.set = smooth(44, 72, len) * smooth(SET[0], SET[1], p) * (1 - smooth(SET[2], SET[3], p));
     } else if (c === 'build') {
       w.moon = 1; w.rise = p; w.river = 1 - 0.5 * p; w.neb = 0.55; w.spin = 0.8; w.heart = 0.6; w.gas = 0.5 + 0.7 * p; w.burn = Math.max(w.burn, 0.35 * p); w.pops = 0.4 * p;
       enc = encounterAt(p);
@@ -2054,12 +2063,19 @@ export class Galaxy implements Scene {
       enc = ENC_HIT + (ENC_END * 0.74 - ENC_HIT) * (1 - Math.pow(1 - clamp01(inn / 16), 1.7));
     } else if (c === 'peak') {
       w.merge = 1; w.burn = 0.7; w.gas = 1.4; w.heart = 1.5; w.pops = 1; w.spin = 2.6 + 0.6 * more; w.drift = 1.3; w.burst = 0.22; w.veil = 1;
-      w.pops = 0.6 + 0.6 * p; w.heart = 1.25 + 0.5 * p;
+      w.pops = 0.6 + 0.6 * p; w.heart = (1.25 + 0.5 * p) * (1 - this.fallen(inn, s.beatsLeft));
       enc = ENC_END * (0.74 + 0.1 * (1 - Math.exp(-inn / 40)) + 0.16 * p); // the tails draw out as long as it lasts
     } else {
       w.deep = 1; w.pops = 0; w.river = 0.12; w.neb = 0.4; w.waves = 0.3; w.drift = 0.15; w.spin = after ? 2 : 1;
     }
     return enc;
+  }
+
+  /** In a long peak the giant's heart falls in on itself, and the logo with it; what is left is light. On a phrase line it is there again. */
+  private fallen(inn: number, left: number | null | undefined): number {
+    const n = Math.floor(inn / FALL_EVERY), b = inn - n * FALL_EVERY - FALL_AT;
+    if (b <= 0 || b >= FALL_LONG || (left !== null && left !== undefined && FALL_LONG - b > num(left, 0))) return 0;
+    return smooth(0, 7, b) * (1 - smooth(FALL_LONG - 8, FALL_LONG - 3, b)); // (its size follows two beats behind)
   }
 
   /** The moon's place under the traveller, and the pose that floats over it. */
@@ -2071,6 +2087,9 @@ export class Galaxy implements Scene {
     const side = this.side.crossVectors(F, UP).normalize();
     // the ground's own up leans against the galaxy's plane, so its disc crosses the sky aslant
     const up = u.uMoonU.value.crossVectors(side, F).multiplyScalar(Math.cos(MOON_LEAN)).addScaledVector(side, Math.sin(MOON_LEAN)).normalize();
+    // the heart sets: the ground leans up before us, and we look on with it by the most of that
+    const down = SET_BY * this.lv.set, on = 0.62 * down, dir = this.tmp3.copy(F).multiplyScalar(Math.cos(on)).addScaledVector(up, Math.sin(on));
+    if (down > 0) up.multiplyScalar(Math.cos(down)).addScaledVector(F, -Math.sin(down)).normalize();
     u.uMoonE.value.crossVectors(F, up).normalize();
     u.uMoonN.value.crossVectors(up, u.uMoonE.value).normalize();
     const alt = MOON_ALT + 0.16 * Math.sin(t * 0.13);
@@ -2083,7 +2102,7 @@ export class Galaxy implements Scene {
     const p = this.tmp.copy(a).addScaledVector(up, rise).addScaledVector(F, 3.5 * lift * lift);
     g.at(p);
     const E = u.uMoonE.value;
-    g.look.copy(F).multiplyScalar(Math.cos(pitch) * Math.cos(yaw)).addScaledVector(E, Math.sin(yaw)).addScaledVector(up, Math.sin(pitch)).multiplyScalar(far).add(p);
+    g.look.copy(dir).multiplyScalar(Math.cos(pitch) * Math.cos(yaw)).addScaledVector(E, Math.sin(yaw)).addScaledVector(up, Math.sin(pitch)).multiplyScalar(far).add(p);
     // as the other galaxy comes in the look goes to the space between the two hearts
     if (lift > 0) g.look.lerp(this.tmp2.copy(B).multiplyScalar(0.42), 0.3 * lift * lift * lift);
     g.up.copy(up).addScaledVector(E, afloat * 0.055 * Math.sin(t * 0.12)).normalize();
@@ -2355,7 +2374,7 @@ export class Galaxy implements Scene {
     const heart = this.tmp.copy(u.uMoonC.value).addScaledVector(u.uMoonU.value, MOON_R); // where we stand on it
     u.uSunA.value.copy(heart).multiplyScalar(-1).normalize();
     // the ground's light comes in a little higher than the heart stands, or every hollow would be black; it swings slowly
-    u.uSunA.value.addScaledVector(u.uMoonU.value, 0.03 + 0.15 * this.sink + 0.02 * Math.sin(tr * TAU / 70)).normalize();
+    u.uSunA.value.addScaledVector(u.uMoonU.value, 0.03 + 0.15 * this.sink + 0.36 * lv.set + 0.02 * Math.sin(tr * TAU / 70)).normalize();
     const toB = this.tmp2.copy(B).sub(heart), dBm = toB.length();
     u.uSunB.value.copy(toB).multiplyScalar(1 / Math.max(1, dBm)).addScaledVector(u.uMoonU.value, 0.14).normalize();
     u.uSunBCol.value.multiplyScalar(this.bVis * Math.min(2.4, 2600 / (dBm * dBm)) * (1 - smooth(ENC_HIT, ENC_HIT + 6, eB)));
@@ -2432,19 +2451,19 @@ export class Galaxy implements Scene {
     if (calm) this.late = Math.max(0, due - this.passed);
     if (first || this.lv.moon <= 0.003 || this.passed >= PASS || (this.passed < PASS_SEEN && calm && !time)) this.passed = -1;
     else if (this.passed >= 0) {
-      const more = Math.min(this.late, 3.5 * dB * smooth(8, 26, this.passed));
+      const more = Math.min(this.late, 2.8 * dB * smooth(8, 26, this.passed));
       this.late -= more;
       this.passed = Math.min(PASS, this.passed + dB + more);
     }
     if (this.passed < 0 && this.lv.moon > 0.003 && time && this.glideIn > 0.8) this.passed = 0; // (not while we are still coming down to the moon)
     if (this.passed < 0) return;
     const q = this.passed / PASS, r = 1 - q, r4 = r * r * r * r, come = r4 * r4 * r * r;
-    const ang = 0.40 + 0.72 * r4 + 0.3 * come, far = 3.2 + 2 * q + 46 * Math.pow(q, 7) + 6 * come, el = -0.07 + 0.11 * q;
+    const ang = 0.40 + 0.72 * r4 + 0.3 * come - 0.64 * smooth(0.28, 0.62, q), far = 3.2 + 2 * q + 46 * Math.pow(q, 7) + 6 * come, el = -0.07 + 0.11 * q;
     const E = u.uMoonE.value, N = u.uMoonN.value, U1 = u.uMoonU.value, m = this.mat, at = this.tmp, size = PROBE * smooth(1, 0.94, q);
     at.copy(u.uMoonC.value).addScaledVector(U1, MOON_R + MOON_ALT + far * Math.sin(el)).addScaledVector(E, far * Math.cos(el) * Math.sin(ang)).addScaledVector(N, far * Math.cos(el) * Math.cos(ang));
     // its dish looks up and back over its shoulder; round that it turns
     const Z = this.tmp2.copy(U1).multiplyScalar(0.80).addScaledVector(N, -0.42).addScaledVector(E, -0.38).normalize(), X = this.tmp3.crossVectors(N, Z).normalize(), Y = this.side.crossVectors(Z, X);
-    // it shows us the record first, near; then its long boom swings up and away from us, never over the letters
+    // it shows us the record first, near; then it goes by before the heart: for some beats the logo stands behind its dish
     const turn = 4.5 - this.passed * TAU / 110, c = Math.cos(turn), k = Math.sin(turn), px = X.x, py = X.y, pz = X.z;
     X.multiplyScalar(c).addScaledVector(Y, k); Y.multiplyScalar(c); Y.x -= k * px; Y.y -= k * py; Y.z -= k * pz;
     m.makeBasis(X, Y, Z);

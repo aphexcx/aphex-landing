@@ -186,7 +186,7 @@ function horizon(): number {
   return 0.5 + lo / 2;
 }
 
-test('Galaxy: the moon is what a breakdown is about: in the frame within six beats, well in it soon after and to the end, under a logo that stands free, however long it lasts', function () {
+test('Galaxy: the moon is what a breakdown is about: in the frame within six beats, well in it soon after and to the end, under a logo that stands free but for the bars in a long one when it has set behind it', function () {
   const bad: string[] = [], at = new THREE.Vector3();
   let runs = 0;
   // from every chapter, before a drop and after one (the camera then comes from far out), from other views; null: the microphone, which knows no length
@@ -194,23 +194,28 @@ test('Galaxy: the moon is what a breakdown is about: in the frame within six bea
     if (a === 'breakdown' || a === 'build' || (from > 100 && (len === null || len > 100))) continue;
     enter(from); play(a, 24, { len: 24, drops });
     const n = len || 128, name = a + ' > breakdown of ' + (len || 'unknown') + ' beats, ' + drops + ' drops, from ' + from + ': ';
-    let seen = -1, inn = 0, low = 1, high = 0, free = 1;
+    let seen = -1, inn = 0, low = 1, high = 0, free = 1, under = 0, last = 0;
     play('breakdown', n, { len: n, drops, story: len ? {} : { beatsLeft: null }, each: function () {
       inn += STEP;
       const h = horizon();
       if (h > 0 && seen < 0) seen = inn;
-      high = Math.max(high, h);
+      const set = g.lv.set || 0;
+      high = Math.max(high, h - 0.10 * set);
       if (inn < Math.min(10, 0.6 * n)) return;
       low = Math.min(low, h);
       // the logo's middle, a share of the frame's height over the horizon and under the top
       const y = 0.5 + at.setFromMatrixPosition(g.logo.matrixWorld).project(s.camera).y / 2;
-      free = Math.min(free, y - h, 1 - y);
+      if (set < 0.02) free = Math.min(free, y - h, 1 - y);
+      if (y + 0.03 < h) under += STEP;
+      last = set;
     } });
     runs++;
     if (seen < 0 || seen > Math.min(6, 0.25 * n)) bad.push(name + 'first seen at beat ' + seen.toFixed(1));
     if (low < 0.27) bad.push(name + 'its horizon sinks to ' + low.toFixed(2) + ' of the frame');
     if (high > 0.5) bad.push(name + 'it takes ' + high.toFixed(2) + ' of the frame');
     if (free < 0.18) bad.push(name + 'the logo has ' + free.toFixed(2) + ' of the frame to itself');
+    if (len && (len >= 72 ? under < 0.12 * n || under > 0.36 * n : len <= 32 && under > 0)) bad.push(name + 'the logo is behind the moon for ' + under.toFixed(1) + ' beats');
+    if (len && last > 0.03) bad.push(name + 'the heart has not risen again: ' + last.toFixed(2));
   }
   assert.ok(runs > 100, 'runs: ' + runs);
   assert.deepEqual(bad.slice(0, 12), []);
@@ -630,11 +635,11 @@ function onScreen(p: THREE.Vector3): { x: number; y: number; far: number } {
   return { x: q.x, y: q.y, far };
 }
 
-test('Galaxy: Voyager glides past in a breakdown that has time for it: in from the right, clear of the letters and of the ground, never a jump, gone before the next chapter', function () {
+test('Galaxy: Voyager glides past in a breakdown that has time for it: in from the right, once right before the letters, clear of the ground, never a jump, gone before the next chapter', function () {
   const at = new THREE.Vector3(), was = new THREE.Vector3(), bad: string[] = [];
   for (const [len, drops] of [[96, 0], [160, 1], [288, 0]] as Array<[number, number]>) {
     enter(); play('groove', 16, { drops });
-    let seen = 0, shown = false, near = 99, last = '';
+    let seen = 0, shown = false, near = 99, over = 0, first = 0;
     play('breakdown', len, { len, drops, each: function () {
       const now = g.parts.probe.visible, name = len + ' beats, ' + drops + ' drops: ';
       if (now) {
@@ -645,18 +650,16 @@ test('Galaxy: Voyager glides past in a breakdown that has time for it: in from t
         if (shown && was.distanceTo(seenAt) > 0.12 + 0.06 * q.far) bad.push(name + 'it jumps by ' + was.distanceTo(seenAt).toFixed(2) + ', ' + q.far.toFixed(1) + ' off');
         was.copy(seenAt);
         if (stand < 0.9 * 0.42) bad.push(name + 'it is in the ground: ' + stand.toFixed(2));
-        // its dish, its long boom and its two antennas keep clear of the letters (their place in its own frame: read off the model)
+        // its dish goes by before the word: its middle over the letters
         const box = new THREE.Box3(), word = g.logo.geometry.boundingBox || (g.logo.geometry.computeBoundingBox(), g.logo.geometry.boundingBox!);
         for (const x of [word.min.x, word.max.x]) for (const y of [word.min.y, word.max.y]) box.expandByPoint(new THREE.Vector3(x, y, 0).applyMatrix4(g.logo.matrixWorld).project(s.camera));
-        for (const end of [[0.1, -12.7, 8.92], [3.87, -2.72, -2], [-3.88, -2.72, -2], [1.85, 0, 2.2], [-1.85, 0, 2.2]]) for (let k = 0.2; k <= 1; k += 0.1) {
-          const p = new THREE.Vector3(end[0], end[1], end[2]).multiplyScalar(k).applyMatrix4(g.parts.probe.matrix).project(s.camera);
-          if (p.x < box.max.x + 0.01 && p.x > box.min.x - 0.01 && p.y < box.max.y + 0.02 && p.y > box.min.y - 0.02) last = name + 'over the letters at beat ' + (seen * STEP + 10).toFixed(0) + ' with ' + end;
-        }
+        const dish = new THREE.Vector3(0, 0, 1).applyMatrix4(g.parts.probe.matrix).project(s.camera);
+        if (dish.x > box.min.x && dish.x < box.max.x && Math.abs(dish.y - (box.min.y + box.max.y) / 2) < 0.12) { over += STEP; if (!first) first = seen * STEP; }
         near = Math.min(near, q.far); seen++;
       }
       shown = now;
     } });
-    if (last) bad.push(last);
+    if (over < 3 || over > 14 || first < 20) bad.push(len + ' beats, ' + drops + ' drops: its dish is before the letters for ' + over.toFixed(1) + ' beats, from beat ' + first.toFixed(0) + ' of its way');
     if (seen * STEP < 60 || near > 4) bad.push(len + ' beats: seen for ' + (seen * STEP).toFixed(0) + ', nearest ' + near.toFixed(1));
     if (len === 96 && shown) bad.push('it is still there as the build begins');
   }
