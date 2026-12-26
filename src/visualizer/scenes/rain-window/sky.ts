@@ -171,12 +171,12 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
 }
 /** How much of it is in the light's way at a place near by, 0..1: its masses and its outline, no more. */
 float shadeOf(vec3 m, vec3 p) { return clamp(3.0 * min(0.7 * outline(p) + swell, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full), 0.0, 1.0); }
-/** What a strike, and the flicker far off, light at p. */
-vec3 struckAt(vec3 p, float crease) {
+/** What a strike, and the flicker far off, light at p. within: how far we are in the cloud with it: there it strikes near us, and what stands between takes most of its light: it is a light at a place. */
+vec3 struckAt(vec3 p, float crease, float within) {
   vec3 c = vec3(0.0);
   // (the strike comes down among them: they are lit all along its line; and another one far off, that lights them from behind)
-  if (uBolt.w > 0.002) { vec3 o = p - vec3(uBolt.x, 0.0, -1.0) * 4.6; o.y = max(abs(p.y - uBolt.y * 3.4) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); c += boltC(0.45) * uBolt.w * (5.0 / (1.0 + 0.6 * o2) + 0.20 / (1.0 + 0.08 * o2)) * (0.3 + 1.0 * crease); }
-  if (uFlick.z > 0.002) { vec3 o = p - vec3(uFlick.xy, -1.0) * 8.0; c += boltC(0.45) * uFlick.z * 1.6 / (1.0 + 0.45 * dot(o, o)) * (0.3 + crease); }
+  if (uBolt.w > 0.002) { vec3 o = p - vec3(uBolt.x, 0.0, -1.0) * mix(4.6, 2.2, within); o.y = max(abs(p.y - uBolt.y * 3.4) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); c += boltC(0.45) * uBolt.w * (5.0 / (1.0 + 0.6 * o2) + 0.20 / (1.0 + 0.08 * o2)) * exp(-1.2 * within * sqrt(o2)) * (0.3 + 1.0 * crease); }
+  if (uFlick.z > 0.002) { vec3 o = p - vec3(uFlick.xy, -1.0) * mix(8.0, 3.0, within); c += boltC(0.45) * uFlick.z * 1.6 / (1.0 + 0.45 * dot(o, o)) * (0.3 + crease); }
   return c;
 }
 void main() {
@@ -254,13 +254,13 @@ void main() {
       c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     }
     if (a > 0.0) {
-      c += struckAt(p, crease) + glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
+      c += struckAt(p, mass ? 1.4 * crease * crease : crease, mass ? apart : 0.0) + glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
       c = mix(murk(d.y), c * mix(mass ? 0.70 : 0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
       col += T * a * c; far += T * a * t; T *= 1.0 - a;
     }
     if (thick > 0.0) {                                     // the air in there is gray
       float h = 1.0 - exp(-(0.10 + 0.10 * uDeck.w) * thick * seen * go);
-      col += T * h * (air + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
+      col += T * h * (air + struckAt(p, 0.3, apart) * 0.4); far += T * h * t; T *= 1.0 - h;
     }
     if (mass && T < 0.05) { col += T * (x > 0.0 ? c : air); far += T * t; T = 0.0; }   // (deep in it: the rest is as this is)
     t += go;
@@ -428,7 +428,7 @@ float curtainAt(vec2 q) {
   }
   return all_;
 }
-/** Inside the storm: the far wall of it (a photograph), the towers between which we fly, the word, the rags and the rain. */
+/** Inside the storm: the far wall of it (a photograph), the towers between which we fly, the word and the rain. */
 vec3 airAt(vec2 q, vec4 c) {
   vec3 far = murk(q.y / sqrt(1.0 + dot(q, q)));
   // (a deck of cloud over all of it, and the heads of the furthest towers under that; both turn as we do)

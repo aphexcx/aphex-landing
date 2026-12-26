@@ -790,7 +790,7 @@ export class RainWindow extends Base {
   }
   /**
    * The flight through the storm (way.ts says how fast): with the music, a steady way and on each beat a shove. We are at one
-   * place in it, and that moves on: the clouds, the rags, the rain and the leaves all pass us because of that. `bang`: the
+   * place in it, and that moves on: the clouds, the rain and the leaves all pass us because of that. `bang`: the
    * window breaks: we are far below the clouds still, and the way through them begins anew, at a place chosen for what comes. `anew`: the picture is cut.
    */
   private fly(story: Readonly<Story>, a: Frame['audio'], cut: boolean, bang: boolean, anew: boolean, dt: number, beats: number): void {
